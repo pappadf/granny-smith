@@ -339,7 +339,7 @@ and `predecode.profile(path)`: per code page, the instructions retired on
 the predecoded tier, the visits (runs of instructions inside one page,
 entry to exit or sprint end), the stores into it and the stores that reset
 decoded entries; with histograms of visit and sprint lengths and the
-slow-path accesses made from a predecoded page.  `page_heat.py` boots
+slow-path accesses made from a predecoded page.  `page-heat.py` boots
 PowerPC rows on such a build and prints how few pages carry the window,
 how often they are written, and how many translations a page-granular
 translation tier would make at a given heat threshold.  The profiler costs
@@ -349,7 +349,7 @@ for timing.
 ```bash
 make -f Makefile.headless MODE=fast BUILD_DIR=build/headless-prof \
     EXTRA_CFLAGS=-DPD_PROFILE -j$(nproc)
-python3 scripts/bench/page_heat.py --bin build/headless-prof/gs-headless
+python3 scripts/bench/page-heat.py --bin build/headless-prof/gs-headless
 ```
 
 ## Adding a row

@@ -88,7 +88,7 @@ INCLUDE_FLAGS ?= -I$(UNIT_ROOT)/support \
                  -include $(UNIT_ROOT)/support/platform.h \
                  -include $(UNIT_ROOT)/support/log.h
 
-# The predecoded cores include generated T1 headers (scripts/gen_pd_cases.py);
+# The predecoded cores include generated T1 headers (scripts/gen-pd-cases.py);
 # they are produced once into $(WORKSPACE_ROOT)/build/gen for every suite.
 GS_ROOT := $(WORKSPACE_ROOT)/
 include $(WORKSPACE_ROOT)/src/core/cpu/pdgen.mk

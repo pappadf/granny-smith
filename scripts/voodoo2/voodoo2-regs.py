@@ -15,7 +15,7 @@ logged by NAME rather than by offset, and importable from other scripts:
     reg_name(0x210)            -> "fbiInit0"
     reg_name(0x020, alt=True)  -> "startR"   (the remapped location)
 
-THE POSITIVE CONTROL (run `voodoo2_regs.py --check`).  A hand-built
+THE POSITIVE CONTROL (run `voodoo2-regs.py --check`).  A hand-built
 register table fails by transposition, and a transposed entry produces
 confident, wrong trace output (it has happened: a "CONFIG_CNTL never
 appears" was raised as blocking before it was found to be an instrument

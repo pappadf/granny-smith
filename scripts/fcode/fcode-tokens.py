@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) pappadf
 #
-# fcode_tokens.py
+# fcode-tokens.py
 # The IEEE 1275-1994 Annex A FCode number assignments, plus the operand
 # shapes the detokenizer needs to walk a token stream.
 #

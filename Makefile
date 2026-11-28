@@ -36,7 +36,7 @@ EMSDK_REQUIRED_VERSION := 6.0.7
 .PHONY: check-emcc
 check-emcc:
 	@command -v $(CC) >/dev/null 2>&1 || { \
-		echo "emcc not found. Run scripts/setup_emsdk.sh $(EMSDK_REQUIRED_VERSION)"; exit 1; }
+		echo "emcc not found. Run scripts/setup-emsdk.sh $(EMSDK_REQUIRED_VERSION)"; exit 1; }
 	@line=$$($(CC) --version 2>/dev/null | head -n1); \
 	case "$$line" in *emcc*) ;; *) echo "Compiler is '$$line'. Expected emcc."; exit 1;; esac; \
 	ver=$$(echo "$$line" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1); \
@@ -416,9 +416,9 @@ endif
 RUN_PORT ?= 8080
 run: all ui2
 ifneq ($(strip $(RUN_PARAMS)),)
-	python3 scripts/dev_server.py --root $(WEB2_DIST) --port $(RUN_PORT) $(RUN_SERVER_FLAGS) $(RUN_PARAMS)
+	python3 scripts/dev-server.py --root $(WEB2_DIST) --port $(RUN_PORT) $(RUN_SERVER_FLAGS) $(RUN_PARAMS)
 else
-	python3 scripts/dev_server.py --root $(WEB2_DIST) --port $(RUN_PORT)
+	python3 scripts/dev-server.py --root $(WEB2_DIST) --port $(RUN_PORT)
 endif
 
 # -- Headless native build --
@@ -497,7 +497,7 @@ ui2-check-dist:
 # environment GitHub Pages provides. Requires Playwright + chromium
 # already installed via tests/e2e/ (`cd tests/e2e && npm ci &&
 # npx playwright install chromium`). The webServer block in the
-# config starts scripts/dev_server.py (--subpath, --no-coi-headers)
+# config starts scripts/dev-server.py (--subpath, --no-coi-headers)
 # automatically.
 ui2-prod-smoke: ui2 ui2-check-dist
 	cd tests/e2e && npx playwright test --config=playwright.prod-smoke.config.ts

@@ -28,7 +28,7 @@ Mach64 GX page is follow-on work.
 Delivered in steps; this document grows as each one lands.
 
 - **Substrate (landed):** `PIXEL_16BPP_565` in the display layer
-  (below), the register-name table `scripts/voodoo2/voodoo2_regs.py`,
+  (below), the register-name table `scripts/voodoo2/voodoo2-regs.py`,
   this directory.
 - **Enumeration and bring-up (landed):** the card model in
   [`voodoo2.c`](../../../../../../src/core/peripherals/pci/cards/voodoo2.c)
@@ -206,7 +206,7 @@ Each rule lives in exactly one place in `voodoo2.c`:
 - **Register decode** (`v2_reg_face_*`): wrap aliases discarded, chip
   select routes TMU writes (reads always answer from Chuck), bit 21
   selects the alternate triangle mapping under `fbiInit3[0]`
-  (`v2_alt_to_std`, the same generation rule `voodoo2_regs.py --check`
+  (`v2_alt_to_std`, the same generation rule `voodoo2-regs.py --check`
   validates), bit 20 selects the per-access byte swizzle under
   `fbiInit0[3]`. Narrow register accesses are undefined bus behaviour:
   logged once, reads all-ones.
@@ -580,7 +580,7 @@ mechanics).
 
 ## The register-name table
 
-`scripts/voodoo2/voodoo2_regs.py` — register offset → name / width /
+`scripts/voodoo2/voodoo2-regs.py` — register offset → name / width /
 R-W class / FIFO / pipelined flags, transcribed from V2 spec pp.22-26,
 plus the alternate triangle mapping (`fbiInit3[0]` + address bit 21)
 from pp.27-29. Used so traces and logpoints name registers instead of

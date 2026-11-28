@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Copyright (c) pappadf
-# fetch_platen.sh — fetch EfterScript's prebuilt session library for a
+# fetch-platen.sh — fetch EfterScript's prebuilt session library for a
 # pinned release into the local cache, verified against the release's
 # SHA256SUMS.
 #
-#   scripts/fetch_platen.sh <version> <cache-dir> <asset> [<asset>...]
+#   scripts/fetch-platen.sh <version> <cache-dir> <asset> [<asset>...]
 #
 # Every EfterScript tag v<version> attaches to its GitHub release:
 #   libplaten-<version>-<host triple>.a           the host archive

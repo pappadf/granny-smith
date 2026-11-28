@@ -29,13 +29,13 @@
 
     <!-- Cross-origin isolation service worker. Required on static hosts
          like GitHub Pages that can't set COOP/COEP headers themselves.
-         Locally, scripts/dev_server.py and Vite's dev server send the
+         Locally, scripts/dev-server.py and Vite's dev server send the
          real headers, so the SW is unnecessary on localhost. -->
     <script>
       if ('serviceWorker' in navigator) {
         const isLocalhost = ['localhost', '127.0.0.1', ''].includes(location.hostname);
         if (isLocalhost) {
-          // A dev server (scripts/dev_server.py, Vite) sends the COOP/COEP
+          // A dev server (scripts/dev-server.py, Vite) sends the COOP/COEP
           // headers itself.  A worker registered by an earlier build would
           // still be controlling this origin and re-wrapping every
           // response -- which is how a 2 MB main.wasm streamed through it

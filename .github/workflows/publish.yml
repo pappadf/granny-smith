@@ -9,8 +9,8 @@
 #   4. Regenerates the landing page (index.html) listing all versions.
 #   5. Pushes the changes to gs-pages, which publishes via GitHub Pages.
 #   6. Packages the same build as granny-smith-web-<tag>.zip (web/ +
-#      dev_server.py), for projects that serve a pinned emulator build
-#      themselves (scripts/package_web.py).
+#      dev-server.py), for projects that serve a pinned emulator build
+#      themselves (scripts/package-web.py).
 #   7. (job `headless`) Builds statically linked gs-headless binaries for
 #      Linux x86_64 and arm64, so projects, their devcontainers and coding
 #      agents can script the emulator without building it.
@@ -68,11 +68,11 @@ jobs:
         run: |
           make clean && make && make ui2
 
-      # 2b. Package the same build as a release asset (web/ + dev_server.py).
+      # 2b. Package the same build as a release asset (web/ + dev-server.py).
       - name: Package web distribution
         working-directory: ./source
         run: |
-          python3 scripts/package_web.py "${{ github.event.release.tag_name }}" \
+          python3 scripts/package-web.py "${{ github.event.release.tag_name }}" \
             app/web2/dist "granny-smith-web-${{ github.event.release.tag_name }}.zip"
 
       # 3. Checkout the deployment repository

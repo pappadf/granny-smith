@@ -61,7 +61,7 @@ Output goes to the `build/` directory.
 make run               # Build and start HTTP server on :8080
 ```
 
-Or use `scripts/dev_server.py` directly. The dev server sets the required COOP/COEP headers for SharedArrayBuffer support.
+Or use `scripts/dev-server.py` directly. The dev server sets the required COOP/COEP headers for SharedArrayBuffer support.
 
 ## Testing
 

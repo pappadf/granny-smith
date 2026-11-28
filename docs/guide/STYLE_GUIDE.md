@@ -21,6 +21,7 @@ other compilers.
 ### Naming Conventions
 
 - Use `snake_case` for identifiers: `parse_header()`, `file_info`.
+- Use hyphens for multi-word file names of scripts and tools (`scripts/fetch-test-data.sh`, not `fetch_test_data.sh`).
 - Constants and macros are `ALL_CAPS_WITH_UNDERSCORES`.
 - Prefix internal/private functions with `static` and, if needed, a module prefix: `static int hqx_decode_byte(...)`.
 - The `gs_` prefix is used only where it is needed to avoid a collision with

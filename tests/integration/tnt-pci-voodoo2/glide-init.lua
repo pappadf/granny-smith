@@ -12,7 +12,7 @@
 -- cfg_wr/cfg_rd/idle3 defined there.
 --
 -- Register offsets are the V2 spec's (pp.22-26), cross-validated by
--- scripts/voodoo2/voodoo2_regs.py --check.
+-- scripts/voodoo2/voodoo2-regs.py --check.
 
 -- --- Step 0: the initEnable gate, negatively first. -------------------------
 -- Writes to fbiInit* are silently dropped while initEnable[0] is clear

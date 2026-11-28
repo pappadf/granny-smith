@@ -5,9 +5,9 @@ from __future__ import annotations
 """The project's one static server: `make run`, the release package and every
 Playwright config serve through it.  No caching, COOP/COEP headers (unless
 --no-coi-headers), an optional fallback root and an optional URL subpath.
-Usage: python scripts/dev_server.py --root build --port 8080
-       python scripts/dev_server.py --root build --port 8080 --fallback-root .
-       python scripts/dev_server.py --root dist --strict-port --no-coi-headers --subpath /sub/path/
+Usage: python scripts/dev-server.py --root build --port 8080
+       python scripts/dev-server.py --root build --port 8080 --fallback-root .
+       python scripts/dev-server.py --root dist --strict-port --no-coi-headers --subpath /sub/path/
 """
 import argparse, os, urllib.parse
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
