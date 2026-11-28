@@ -111,7 +111,7 @@ struct lisa_fdc {
     // the install — LisaOS SOURCE-FSINIT2 rbd / boot_remount).  Our host reinsert
     // opens a fresh image (a new delta) each time, which would lose the write.  So
     // we cache every inserted image by base path and re-use it (with its delta)
-    // when the same disk is reinserted.  See docs/notes/lisa_disk_insertion_los.md §5.
+    // when the same disk is reinserted.  See docs/notes/2026-06-23-lisa-disk-insertion-los.md §5.
     image_t *disk_cache[8];
     int n_cache;
 
@@ -453,10 +453,10 @@ void lisa_fdc_insert(lisa_fdc_t *fdc, image_t *image) {
     if (image) {
         // Disk insertion raises FDIR (IPL 1) so the OS Sony driver's DISK_INT runs,
         // reads $C05F, sees the disk-inserted event, and sets disk_present:=gooddisk
-        // (LisaOS SOURCE-SONY DISK_INT; see docs/notes/lisa_disk_insertion_los.md §2.2).
+        // (LisaOS SOURCE-SONY DISK_INT; see docs/notes/2026-06-23-lisa-disk-insertion-los.md §2.2).
         // The Lisa-2 internal Sony is the UPPER drive ($80): its disk-in event is
         // DISKIN2 (bit4) + the upper-drive summary (bit7) = $90 (the $C05F per-drive
-        // nibble layout — docs/notes/lisa_disk_insertion_los.md §1.1).  (The earlier
+        // nibble layout — docs/notes/2026-06-23-lisa-disk-insertion-los.md §1.1).  (The earlier
         // COMPLETE1|OR1=$0c was the lower-drive nibble, which the OS never matched to
         // the upper drive, so Mount kept returning nodiskpres/614 and the installer
         // silently re-prompted.)
