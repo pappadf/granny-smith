@@ -27,7 +27,7 @@ case there is nothing to do.
   internals; `docs/user/` (end-user docs, no source checkout needed);
   `docs/reference/` (granny-smith-agnostic hardware/protocol/format
   reference: `hardware/`, `machines/<family>/`, `protocols/`, `formats/`,
-  planned `os/`), with one family/machine/device page set per machine
+  `os/`), with one family/machine/device page set per machine
   family — pages not yet written are placeholder stubs, marked
   `<!-- gs-doc-status: stub -->`; `docs/articles/` (curated long-form);
   `docs/notes/` (investigation logs, not reference). `docs/internals/`
