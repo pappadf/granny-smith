@@ -18,7 +18,7 @@ All models run their original ROMs unpatched, with devices emulated closely enou
 
 - **Apple Lisa 2 and Macintosh XL**
 - **Macintosh 128K, 512K, 512Ke, Plus, SE, SE FDHD, and Classic** (the compact 68000 Macs)
-- **Macintosh SE/30, IIx, and IIcx** (the "GLUE" family)
+- **Macintosh II, II FDHD, SE/30, IIx, and IIcx** (the "GLUE" family)
 - **Macintosh IIfx**
 - **Macintosh IIci and IIsi** (the "MDU" family)
 - **Macintosh LC II, Classic II, and Color Classic** (the "V8" family)

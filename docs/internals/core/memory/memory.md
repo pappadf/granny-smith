@@ -32,6 +32,15 @@ All memory accesses are masked by `g_address_mask` before page table lookup:
 - **Plus (24-bit):** `g_address_mask = 0x00FFFFFF` — upper 8 bits discarded
 - **IIcx (32-bit):** `g_address_mask = 0xFFFFFFFF` — full 32-bit addressing
 
+A board can narrow the mask at run time with `memory_map_set_cpu_decode`,
+which also replaces the bus-error window: the Macintosh II's AMU in 24-bit
+mode ignores the top eight address bits, so the board sets `0x00FFFFFF`
+and remaps the pages of the 24-bit window
+([amu.md](../../machines/glue/amu.md)).  The mask the page table was built
+with stays the map's own (`address_mask`); region registration uses it, so
+a region registered while the decode is narrowed still lands at its full
+address.
+
 ## Access Paths
 
 ### Fast Path (Inline)

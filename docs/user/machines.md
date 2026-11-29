@@ -17,7 +17,8 @@ with this checksum in lower case and continues with a second, longer one
 | ROM checksum | ROM | Boots |
 |---|---|---|
 | `4D1EEEE1`, `4D1EEAE1`, `4D1F8172` | Macintosh Plus, revisions 1, 2, 3 | Plus, 512K enhanced |
-| `97221136` | Universal IIx/IIcx/SE/30 ROM | SE/30, IIx, IIcx |
+| `97221136` | Universal IIx/IIcx/SE/30 ROM | SE/30, IIx, IIcx, II FDHD |
+| `97851DB6`, `9779D2C4` | Macintosh II (800K), v1 and v2 | II, II with the 68851 PMMU |
 | `368CADFE` | Macintosh IIci | IIci |
 | `36B7FB6C` | Macintosh IIsi | IIsi |
 | `35C28F5F` | Macintosh LC II | LC II |
@@ -105,6 +106,9 @@ would.
 
 | Model | id | Memory (default; choices) | Video | Floppy | Slots |
 |---|---|---|---|---|---|
+| Macintosh II | `macii` | 8 MB; 1–128 MB | Macintosh II Video Card in slot 1 | internal 800K + optional second | NuBus 1–6 |
+| Macintosh II with the 68851 PMMU | `macii_pmmu` | 8 MB; 1–128 MB | Macintosh II Video Card in slot 1 | internal 800K + optional second | NuBus 1–6 |
+| Macintosh II FDHD | `maciifdhd` | 8 MB; 1–128 MB | Macintosh II Video Card in slot 1 | two internal 1.4 MB | NuBus 1–6 |
 | Macintosh IIx | `iix` | 8 MB; 1–128 MB | Display Card 8•24 in slot 1 | two internal 1.4 MB | NuBus 1–6 |
 | Macintosh IIcx | `iicx` | 8 MB; 1–128 MB | Display Card 8•24 in slot 1 | internal + optional external | NuBus 1–3 |
 | Macintosh IIci | `iici` | 8 MB; 1–128 MB | built-in (13″ RGB or 15″ Portrait) | internal + optional external | NuBus 4–6 |
@@ -116,13 +120,14 @@ would.
 
 All have SCSI with a hard disk at ID 0 and a CD-ROM drive at ID 3 by
 default. Cards you can add: **Macintosh Display Card 8•24**, **Macintosh
-Display Card 24AC** and **Macintosh Display Card 8•24 GC**.
+Display Card 24AC**, **Macintosh Display Card 8•24 GC** and **Macintosh
+II Video Card**.
 
 **Addressing.** These machines start in 24-bit mode (as System 6 needs).
 Mac OS 7.6 and later need 32-bit: choose **32-bit** under **Addressing**
 (or `addressing=32` in a link), otherwise the system switches itself and
-restarts. The SE/30, IIx and IIcx ROMs are not 32-bit clean, so 32-bit mode
-on them also needs MODE32 installed on the startup disk.
+restarts. The II, SE/30, IIx and IIcx ROMs are not 32-bit clean, so 32-bit
+mode on them also needs MODE32 installed on the startup disk.
 
 ## 4. Quadra and Centris
 
@@ -210,6 +215,7 @@ Combinations the project tests regularly. Others may well work too.
 | Machines | System software |
 |---|---|
 | Macintosh Plus | System 2.0 – 4.2, System 6.0.8, System 7.0, 7.1 (and 7.5 from a hard disk) |
+| II, II FDHD | System 6.0.8, 7.1 |
 | SE/30, IIx, IIcx | System 6.0.x – 7.5; A/UX 3.0.1 (SE/30, IIx) |
 | IIci, IIsi | System 6.0.8 – 7.5, 7.6 (IIci); A/UX 3.0.1 (IIci) |
 | IIfx | System 6.0.8 – 7.6; A/UX 3.0.1 with X11; Mac OS 8.1 |
