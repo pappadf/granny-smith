@@ -50,6 +50,7 @@ export async function applyCapabilities(model: string): Promise<void> {
       const k = parsed.capabilities?.mmu?.kind;
       const KINDS: readonly MmuKind[] = [
         '68030_pmmu',
+        '68851',
         '68040',
         'ppc_601',
         'ppc_604',
