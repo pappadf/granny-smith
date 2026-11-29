@@ -1080,9 +1080,30 @@ static const memory_interface_t iwm_iface = {
     MEMORY_IFACE_OPEN_BUS_WIDE_FIELDS(iwm_wide),
 };
 
-// Sets up the IWM memory interface callbacks on the floppy controller
+// The chip's own interface, addressed by register index (0-15), for a board
+// that decodes the window itself (the Macintosh II's GLUE, through board_io):
+// the same register file as iwm_iface behind the compact boards' wiring.
+static uint8_t iwm_index_read_uint8(void *floppy, uint32_t addr) {
+    return floppy_iwm_read((floppy_t *)floppy, addr & 0x0F);
+}
+static uint8_t iwm_index_peek_uint8(void *floppy, uint32_t addr) {
+    return floppy_iwm_peek((floppy_t *)floppy, addr & 0x0F);
+}
+static void iwm_index_write_uint8(void *floppy, uint32_t addr, uint8_t value) {
+    floppy_iwm_write((floppy_t *)floppy, addr & 0x0F, value);
+}
+static const memory_interface_t iwm_index_iface = {
+    .read_uint8 = iwm_index_read_uint8,
+    .peek_uint8 = iwm_index_peek_uint8,
+    .write_uint8 = iwm_index_write_uint8,
+    MEMORY_IFACE_OPEN_BUS_WIDE_FIELDS(iwm_wide),
+};
+
+// Sets up the IWM memory interface callbacks on the floppy controller: the
+// index-addressed one floppy_get_memory_interface hands a decoding board
+// (the compact boards map iwm_iface through floppy_map_stride_window).
 static void floppy_iwm_setup(floppy_t *floppy) {
-    floppy->memory_interface = &iwm_iface;
+    floppy->memory_interface = &iwm_index_iface;
 }
 
 // Map the compact boards' window (floppy.h).  The two chips keep their own

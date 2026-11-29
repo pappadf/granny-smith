@@ -1004,6 +1004,11 @@ static inline int quick_data(uint16_t op) {
 #define OP_LSL_W_EA           OP(SHIFT_EA_L(ea << 1); CC_X = CC_C)
 #define OP_ROXL_W_EA          OP(SHIFT_EA_L(ea << 1 | (CC_X ? 1 : 0)); CC_X = CC_C)
 #define OP_ROL_W_EA           OP(SHIFT_EA_L(ea << 1 | ea >> 15))
+// The MC68851's PScc/PDBcc/PTRAPcc (cpID 0, type 1): no 68030 or 68040
+// implements them, so they take the line-F exception; cpu_68020.c hands them
+// to its 851 when the board fits one.
+#define OP_PMMU_SCCDBCC OP(EXC_FTRAP())
+
 // The 68040's own line-F instructions.  A 68030 has none of them, so the
 // line-F exception is the correct behaviour here; cpu_68040.c overrides them.
 #define OP_CINVL_CACHES_AN   OP(EXC_FTRAP())

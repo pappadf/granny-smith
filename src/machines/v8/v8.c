@@ -2,8 +2,8 @@
 // Copyright (c) pappadf
 
 // v8.c
-// The V8 family substrate -- see v8.h.  One build for the LC II (V8), the
-// Classic II (Eagle) and the Color Classic (Spice): the II-family core, VIA1
+// The V8 family substrate -- see v8.h.  One build for the LC and LC II (V8),
+// the Classic II (Eagle) and the Color Classic (Spice): the II-family core, VIA1
 // with the Egret or Cuda companion on its shift register, the Combo's SCC and 5380,
 // the sound block (an ASC subset), SWIM, the RBV-style pseudo-VIA2 at
 // $50F26000, the Ariel CLUT and the built-in video, and the V8's RAM decode.
@@ -58,6 +58,8 @@
 LOG_USE_CATEGORY_NAME("board");
 
 #define MB (1024u * 1024u)
+
+#define V8_DATAB_MAP32 0x08u // RvDataB bit 3: 1 = the 32-bit map (the LC's map select)
 
 // ============================================================
 // I/O island
@@ -151,6 +153,24 @@ static void v8_ram_reg_written(void *ctx, uint8_t value) {
     st->ram_exp = value;
     if (!st->overlay.armed)
         v8_ops(cfg)->map_ram_decode(cfg, value);
+}
+
+// The LC's map select (v8_board_t.map_select): RvDataB bit 3 clear decodes
+// the 24-bit map, the address bus's top byte ignored; set, all 32 lines.
+static void v8_apply_map_select(config_t *cfg) {
+    v8_state_t *st = v8_st(cfg);
+    if (!v8_board(cfg)->map_select)
+        return;
+    bool map32 = (rbv_datab(st->rbv) & V8_DATAB_MAP32) != 0;
+    const m68k_board_desc_t *desc = &v8_ops(cfg)->desc;
+    memory_bus_err_window_t bus_err = {.lo = desc->bus_err_lo, .hi = desc->bus_err_hi};
+    memory_map_set_cpu_decode(cfg->memory_map, map32 ? 0xFFFFFFFFu : 0x00FFFFFFu, bus_err);
+}
+
+// RvDataB written: the map select may have changed.
+static void v8_datab_written(void *ctx, uint8_t value) {
+    (void)value;
+    v8_apply_map_select((config_t *)ctx);
 }
 
 // Split the configured total into the SIMM bank and the soldered RAM and lay
@@ -384,6 +404,8 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
             rbv_set_blank_callback(st->rbv, v8_rbv_blank, cfg);
     }
     rbv_set_exp_callback(st->rbv, v8_ram_reg_written, cfg);
+    if (b->map_select)
+        rbv_set_datab_callback(st->rbv, v8_datab_written, cfg);
 
     st->mmu = m68k_board_build_mmu(cfg, ops->desc.rom_base, ops->desc.rom_end);
     if (!st->mmu)
@@ -412,6 +434,7 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
             m68k_board_overlay_drop(&st->overlay);
     }
     machine_part(cfg, cp, "v8", part_save_v8, cfg);
+    v8_apply_map_select(cfg); // the map RvDataB selects (restored, or its reset value)
 
     machine_part_pmmu(cfg, cp, st->mmu, cfg->via1, NULL);
     m68k_board_finish(cfg, cp, &st->io);
@@ -428,6 +451,7 @@ static void v8_bus_reset(config_t *cfg) {
         v8_ops(cfg)->bus_reset(cfg);
     rbv_reset(st->rbv);
     st->ram_exp = 0;
+    v8_apply_map_select(cfg); // RvDataB's reset value selects the map
 }
 
 // A power cycle's power-on-only half: the sound block's power-on clear.

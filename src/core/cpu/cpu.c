@@ -32,6 +32,7 @@
 static const class_desc_t cpu_class;
 static const class_desc_t fpu_class;
 static const class_desc_t mmu_class;
+static const class_desc_t mmu851_class;
 static const class_desc_t mmu040_class;
 
 // The checkpointed plain-data prefixes: cpu_t up to its first host pointer,
@@ -39,8 +40,9 @@ static const class_desc_t mmu040_class;
 CHECKPOINT_PREFIX(cpu_t, mmu);
 CHECKPOINT_PREFIX(mmu040_state_t, bus);
 
-// Declare decoder functions (defined in cpu_68000.c, cpu_68030.c, cpu_68040.c)
+// Declare decoder functions (defined in cpu_68000.c, cpu_68020.c, cpu_68030.c, cpu_68040.c)
 void cpu_run_68000(cpu_t *restrict cpu, uint32_t *instructions);
+void cpu_run_68020(cpu_t *restrict cpu, uint32_t *instructions);
 void cpu_run_68030(cpu_t *restrict cpu, uint32_t *instructions);
 void cpu_run_68040(cpu_t *restrict cpu, uint32_t *instructions);
 
@@ -187,6 +189,7 @@ void cpu_pd_prop_init(void) {
 // module implements answer true.
 bool cpu_has_fpu(int cpu_model) {
     switch (cpu_model) {
+    case CPU_MODEL_68020: // paired 68881/68882
     case CPU_MODEL_68030: // paired 68882
     case CPU_MODEL_68040: // on-chip FPU
     case CPU_MODEL_PPC601: // on-chip FPU
@@ -505,7 +508,12 @@ void cpu_attach_mmu(cpu_t *cpu, void *mmu) {
         return;
     if (cpu->mmu_object)
         return; // already attached (idempotent)
-    cpu->mmu_object = object_new(&mmu_class, mmu, "mmu");
+    // An empty PMMU socket (a 68020 without an MC68851) has no MMU to show:
+    // the state is only the bus map behind it.
+    mmu_state_t *state = (mmu_state_t *)mmu;
+    if (state->pmmu_model == MMU_PMMU_ABSENT)
+        return;
+    cpu->mmu_object = object_new(state->pmmu_model == MMU_PMMU_68851 ? &mmu851_class : &mmu_class, mmu, "mmu");
     if (cpu->mmu_object)
         object_attach(cpu->cpu_object, cpu->mmu_object);
 }
@@ -726,6 +734,8 @@ void cpu_run_sprint(cpu_t *restrict cpu, uint32_t *instructions) {
         cpu_run_68040(cpu, instructions);
     else if (cpu->cpu_model == CPU_MODEL_68030)
         cpu_run_68030(cpu, instructions);
+    else if (cpu->cpu_model == CPU_MODEL_68020)
+        cpu_run_68020(cpu, instructions);
     else
         cpu_run_68000(cpu, instructions);
 }
@@ -1107,6 +1117,57 @@ static DEF_GETTER(attr_mmu_mmusr) {
     return val_uint(4, mmu->mmusr);
 }
 
+static DEF_GETTER(attr_mmu_drp_hi) {
+    mmu_state_t *mmu = mmu_from(self);
+    if (!mmu)
+        return val_err("mmu not present");
+    return val_uint(4, (uint32_t)(mmu->drp >> 32));
+}
+
+static DEF_GETTER(attr_mmu_drp_lo) {
+    mmu_state_t *mmu = mmu_from(self);
+    if (!mmu)
+        return val_err("mmu not present");
+    return val_uint(4, (uint32_t)(mmu->drp & 0xFFFFFFFF));
+}
+
+// The MC68851's narrow registers (PCSR, AC, CAL, VAL, SCC), read through one
+// getter per register.
+static DEF_GETTER(attr_mmu_pcsr) {
+    mmu_state_t *mmu = mmu_from(self);
+    if (!mmu)
+        return val_err("mmu not present");
+    return val_uint(2, mmu->pcsr);
+}
+
+static DEF_GETTER(attr_mmu_ac) {
+    mmu_state_t *mmu = mmu_from(self);
+    if (!mmu)
+        return val_err("mmu not present");
+    return val_uint(2, mmu->ac);
+}
+
+static DEF_GETTER(attr_mmu_cal) {
+    mmu_state_t *mmu = mmu_from(self);
+    if (!mmu)
+        return val_err("mmu not present");
+    return val_uint(1, mmu->cal);
+}
+
+static DEF_GETTER(attr_mmu_val) {
+    mmu_state_t *mmu = mmu_from(self);
+    if (!mmu)
+        return val_err("mmu not present");
+    return val_uint(1, mmu->val);
+}
+
+static DEF_GETTER(attr_mmu_scc) {
+    mmu_state_t *mmu = mmu_from(self);
+    if (!mmu)
+        return val_err("mmu not present");
+    return val_uint(1, mmu->scc);
+}
+
 static DEF_GETTER(attr_mmu_enabled) {
     mmu_state_t *mmu = mmu_from(self);
     if (!mmu)
@@ -1411,6 +1472,102 @@ static const class_desc_t mmu_class = {
     .doc = "The 68030 PMMU: translation registers; translate, walk, map, descriptor and peek",
     .members = mmu_members,
     .n_members = sizeof(mmu_members) / sizeof(mmu_members[0]),
+};
+
+// === CPU.mmu child class (MC68851) ==========================================
+//
+// The 68020's coprocessor PMMU: the same mmu_state_t and walker as the 68030
+// PMMU (so translate/walk/map/descriptor/peek are the shared methods), with
+// the 851's register set -- no transparent-translation registers, the DMA
+// root pointer, PCSR and the access-control registers.
+
+static const member_t mmu851_members[] = {
+    {.kind = MK_ATTR,
+     .name = "tc",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Translation control: the enable bit, page size, and the initial-shift/table-index split",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U32_GET(mmu_state_t, tc), .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "crp_hi",
+     .flags = M_CAT_ADVANCED,
+     .doc = "CPU root pointer, high longword — descriptor type and limit for the user-space table",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_crp_hi, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "crp_lo",
+     .flags = M_CAT_ADVANCED,
+     .doc = "CPU root pointer, low longword — physical address of the user-space root table",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_crp_lo, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "srp_hi",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Supervisor root pointer, high longword; used only when TC selects a separate supervisor tree",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_srp_hi, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "srp_lo",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Supervisor root pointer, low longword — physical address of the supervisor root table",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_srp_lo, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "drp_hi",
+     .flags = M_CAT_ADVANCED,
+     .doc = "DMA root pointer, high longword; translates only DMA masters (function code bit 3), never the CPU",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_drp_hi, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "drp_lo",
+     .flags = M_CAT_ADVANCED,
+     .doc = "DMA root pointer, low longword — physical address of the DMA root table",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_drp_lo, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "psr",
+     .flags = M_CAT_ADVANCED,
+     .doc = "PMMU status of the last PTEST: bus error, limit, supervisor, write-protected, invalid, levels",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_mmusr, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "pcsr",
+     .flags = M_CAT_ADVANCED,
+     .doc = "PMMU cache status: the task alias of the CPU root pointer, and whether loading it flushed entries",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_pcsr, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "ac",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Access control: module control, access-level bits in use, module descriptor size",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_ac, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "cal",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Current access level (bits 7:5)",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_cal, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "val",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Validate access level: the caller's level, for PVALID (bits 7:5)",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_val, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "scc",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Stack change control: which access-level changes switch stacks in a module call",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = attr_mmu_scc, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "enabled",
+     .doc = "Nonzero when TC's enable bit is set and translation is actually in effect",
+     .attr = {.type = VK_UINT, .get = attr_mmu_enabled, .set = NULL}},
+    MMU68K_METHODS,
+    {.kind = MK_METHOD,
+     .name = "descriptor",
+     .examples = EXAMPLES("machine.cpu.mmu.descriptor 0x3000 4", "machine.cpu.mmu.descriptor 0x3000 2 long"),
+     .doc = "Decode raw PMMU descriptors at a physical address",
+     .method = {.result_doc = "[{addr, desc, desc_lo?, dt, type, ...}]",
+                .args = mmu030_desc_args,
+                .nargs = 3,
+                .result = VK_LIST,
+                .fn = mmu030_method_descriptor}},
+};
+
+static const class_desc_t mmu851_class = {
+    .name = "mmu851",
+    .doc = "The MC68851 PMMU: translation and access-control registers; translate, walk, map, descriptor and peek",
+    .members = mmu851_members,
+    .n_members = sizeof(mmu851_members) / sizeof(mmu851_members[0]),
 };
 
 // === CPU.mmu child class (68040) ============================================

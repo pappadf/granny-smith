@@ -137,6 +137,8 @@ struct rbv {
     void *mode_ctx;
     void (*exp_cb)(void *ctx, uint8_t value); // RvExp writes (the V8's RAM decode)
     void *exp_ctx;
+    void (*datab_cb)(void *ctx, uint8_t value); // RvDataB writes (the LC's map select)
+    void *datab_ctx;
     struct object *object; // machine.rbv; after the blob, never saved
 };
 
@@ -286,6 +288,8 @@ static void rbv_write_byte(void *device, uint32_t addr, uint8_t value) {
                 rbv->power_cb(rbv->power_ctx);
         }
         rbv->reg_datab = value;
+        if (rbv->datab_cb)
+            rbv->datab_cb(rbv->datab_ctx, value);
         return;
     }
     case RV_EXP:
@@ -589,6 +593,15 @@ void rbv_set_exp_callback(rbv_t *rbv, void (*cb)(void *ctx, uint8_t value), void
 
 uint8_t rbv_exp(rbv_t *rbv) {
     return rbv->reg_exp;
+}
+
+void rbv_set_datab_callback(rbv_t *rbv, void (*cb)(void *ctx, uint8_t value), void *ctx) {
+    rbv->datab_cb = cb;
+    rbv->datab_ctx = ctx;
+}
+
+uint8_t rbv_datab(rbv_t *rbv) {
+    return rbv->reg_datab;
 }
 
 // === Interrupt sources ======================================================

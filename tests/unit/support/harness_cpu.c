@@ -30,7 +30,7 @@ test_context_t *test_harness_init(void) {
     // Set as active context BEFORE cpu_init (CPU may call system_memory())
     test_set_active_context(ctx);
 
-    // Initialize CPU (no checkpoint restore).  CPU_TEST_MODEL=68030 points the
+    // Initialize CPU (no checkpoint restore).  CPU_TEST_MODEL=68030 (or 68020) points the
     // same conformance vectors at the 68030 core, which is a separate
     // implementation from the 68000 one and is otherwise untested for the
     // instructions the two share.
@@ -38,6 +38,8 @@ test_context_t *test_harness_init(void) {
     const char *model_env = getenv("CPU_TEST_MODEL");
     if (model_env && strcmp(model_env, "68030") == 0)
         model = CPU_MODEL_68030;
+    else if (model_env && strcmp(model_env, "68020") == 0)
+        model = CPU_MODEL_68020; // the 68020 core: no PMMU, CALLM/RTM
     // CPU_TEST_PREDECODE=1 routes every sprint through the predecoded
     // executor (CI runs the conformance suites both ways); CPU_TEST_ELIDE
     // picks the flag-liveness level (0/1/2) for that run.

@@ -315,11 +315,21 @@ test('Save State with a floppy re-opens through Open Checkpoint', async ({ page 
   expect(bytes.subarray(0, 7).toString('latin1')).toBe('GSCHKPT');
 
   // A fresh page; decline the resume offer if the store has a checkpoint.
+  // The offer comes up only after the page's own checkpoint.probe returns,
+  // which can be after the Welcome view is up: ask the same probe, and when
+  // it finds a checkpoint wait for the offer instead of racing it.
   await page.reload();
   const openCheckpoint = page.getByRole('button', { name: 'Open Checkpoint...' });
-  const startFresh = page.getByRole('button', { name: 'Start fresh' });
-  await expect(openCheckpoint.or(startFresh).first()).toBeVisible({ timeout: 60_000 });
-  if (await startFresh.isVisible()) await startFresh.click();
+  await expect(openCheckpoint).toBeVisible({ timeout: 60_000 });
+  await page.waitForFunction(() => '__gsEvalForTests' in window, undefined, { timeout: 60_000 });
+  if ((await gsEvalInPage(page, 'checkpoint.probe')) === true) {
+    const resume = page
+      .locator('.modal, [role="dialog"]')
+      .filter({ hasText: 'Continue from saved checkpoint?' });
+    await expect(resume).toBeVisible({ timeout: 60_000 });
+    await page.getByRole('button', { name: 'Start fresh' }).click();
+    await expect(resume).toHaveCount(0);
+  }
 
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), openCheckpoint.click()]);
   await chooser.setFiles({ name: 'saved-state.bin', mimeType: 'application/octet-stream', buffer: bytes });

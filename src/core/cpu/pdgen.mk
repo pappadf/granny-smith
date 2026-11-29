@@ -22,7 +22,7 @@ PDGEN_HEADERS := $(PDGEN_CPU_HEADERS) $(PDGEN_PPC_HEADERS)
 
 # The objects that instantiate a predecoded executor, under an includer's
 # object root for src/core ($(1)); each depends on its architecture's set.
-pdgen_cpu_objs = $(addprefix $(1)/cpu/,cpu.o cpu_68000.o cpu_68030.o cpu_68040.o)
+pdgen_cpu_objs = $(addprefix $(1)/cpu/,cpu.o cpu_68000.o cpu_68020.o cpu_68030.o cpu_68040.o)
 pdgen_ppc_objs = $(addprefix $(1)/cpu/ppc/,ppc.o ppc_run.o)
 
 # T1 ids start right after the shared control ids (PD_CONTROL_END = 16).

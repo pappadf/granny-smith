@@ -17,8 +17,10 @@
   let { regs, loaded, live = false }: Props = $props();
 
   const byName = $derived(Object.fromEntries(regs.map((r) => [r.name, r.value])));
-  // The 68030's TC / root pointers get their fields decoded as well.
-  const pmmu = $derived(machine.mmuKind === '68030_pmmu' && 'tc' in byName);
+  // The 68030's (and the 68851's) TC / root pointers get their fields decoded as well.
+  const pmmu = $derived(
+    (machine.mmuKind === '68030_pmmu' || machine.mmuKind === '68851') && 'tc' in byName,
+  );
   const tc = $derived(pmmu ? decodeTc(byName.tc) : null);
   const crp = $derived(pmmu ? decodeRootPointer(byName.crp_hi, byName.crp_lo) : null);
   const srp = $derived(pmmu ? decodeRootPointer(byName.srp_hi, byName.srp_lo) : null);
@@ -26,6 +28,7 @@
 
   const KIND_LABEL: Record<string, string> = {
     '68030_pmmu': '68030 PMMU',
+    '68851': 'MC68851 PMMU',
     '68040': '68040 MMU',
     ppc_601: 'PowerPC 601 MMU',
     ppc_604: 'PowerPC 604 MMU',

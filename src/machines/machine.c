@@ -41,7 +41,7 @@ LOG_USE_CATEGORY_NAME("system");
 #include <time.h>
 
 // The built-in machine profiles, each defined in its family's machine file
-// (compact/compact.c, glue/{se30,iicx,iix}.c, mdu/{iici,iisi}.c, oss/iifx.c,
+// (compact/compact.c, glue/{se30,iicx,iix}.c (iix.c: the Macintosh IIs too), mdu/{iici,iisi}.c, oss/iifx.c,
 // mcu/, av/, pdm/, tnt/, gossamer/, lisa/lisa.c).  Declared here, not in
 // machine.h: the registry below is their only reader, so no other file has
 // to see every machine.
@@ -75,6 +75,7 @@ extern const hw_profile_t machine_mac512ke;
 extern const hw_profile_t machine_se;
 extern const hw_profile_t machine_sefdhd;
 extern const hw_profile_t machine_classic;
+extern const hw_profile_t machine_lc;
 extern const hw_profile_t machine_lcii;
 extern const hw_profile_t machine_classicii;
 extern const hw_profile_t machine_colorclassic;
@@ -98,6 +99,9 @@ extern const hw_profile_t machine_q800;
 extern const hw_profile_t machine_lc475;
 extern const hw_profile_t machine_lc575;
 extern const hw_profile_t machine_q605;
+extern const hw_profile_t machine_macii;
+extern const hw_profile_t machine_macii_pmmu;
+extern const hw_profile_t machine_maciifdhd;
 
 // Registry of built-in machine profiles.  A static const array iterated
 // directly: adding a machine is its extern above plus one entry here (this
@@ -113,6 +117,7 @@ static const hw_profile_t *const builtin_machines[] = {
     &machine_pm9600,  &machine_wgs9150,        &machine_wgs9150_120, &machine_lciii,  &machine_lciiip, &machine_lc520,
     &machine_lc550,   &machine_colorclassicii, &machine_c610,        &machine_c650,   &machine_q610,   &machine_q650,
     &machine_q800,    &machine_pm7200,         &machine_lc475,       &machine_lc575,  &machine_q605,
+    &machine_macii,   &machine_macii_pmmu,     &machine_maciifdhd,   &machine_lc,
 };
 // clang-format on
 static const size_t builtin_machine_count = sizeof(builtin_machines) / sizeof(builtin_machines[0]);
@@ -131,7 +136,7 @@ const char *floppy_kind_to_string(floppy_kind_t kind) {
 }
 
 // Convert an mmu_kind_t to its wire string ("none" / "68030_pmmu" / "68040" /
-// "ppc_601" / "ppc_604" / "lisa_segment").  This is the value the capability probe exports as
+// "ppc_601" / "ppc_604" / "lisa_segment" / "68851").  This is the value the capability probe exports as
 // `mmu.kind` so the debug UI can pick the right register views.
 const char *mmu_kind_to_string(mmu_kind_t kind) {
     switch (kind) {
@@ -147,6 +152,8 @@ const char *mmu_kind_to_string(mmu_kind_t kind) {
         return "ppc_601";
     case MMU_PPC_604:
         return "ppc_604";
+    case MMU_68851:
+        return "68851";
     }
     return "none";
 }
@@ -479,7 +486,7 @@ static DEF_GETTER(attr_machine_created) {
 // from the model's display name.
 static value_t build_capabilities(const hw_profile_t *p) {
     value_map_builder_t *cpu = val_map_new();
-    val_map_put(cpu, "model", val_int((int64_t)p->cpu_model)); // 68000 / 68030 / 68040 / 601 / 604
+    val_map_put(cpu, "model", val_int((int64_t)p->cpu_model)); // 68000 / 68020 / 68030 / 68040 / 601 / 604
     val_map_put(cpu, "address_bits", val_int((int64_t)p->address_bits));
     val_map_put(cpu, "fpu", val_bool(profile_has_fpu(p)));
 

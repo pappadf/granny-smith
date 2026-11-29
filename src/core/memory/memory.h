@@ -145,6 +145,14 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
 
 void memory_map_delete(memory_map_t *mem);
 
+// Change the CPU's address decode at run time: the mask every guest access
+// is reduced by before the page-table lookup (g_address_mask) and the
+// bus-error window.  For a board whose address translation is a fixed
+// function of a mode line, such as the Macintosh II's AMU in 24-bit mode
+// (the top eight address bits ignored).  The page table keeps the span it
+// was built with, and regions register at their full addresses.
+void memory_map_set_cpu_decode(memory_map_t *mem, uint32_t cpu_address_mask, memory_bus_err_window_t bus_err);
+
 // The fast-path globals (g_page_table, the SoA arrays, the logpoint counts,
 // g_address_mask, the CPU hooks, g_mmu / g_lisa_mmu, the bus-error window)
 // are ALIASES of one memory map's own state: the map selected here.

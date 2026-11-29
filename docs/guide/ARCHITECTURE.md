@@ -94,7 +94,7 @@ approach promotes encapsulation, testability, and code reuse.
 
 Key subsystems (modules) include:
 
-- **CPU** (`cpu`) — Motorola 68000 and 68030 emulation cores (the 68030 with integrated PMMU/FPU), template-instantiated from a shared decoder
+- **CPU** (`cpu`) — Motorola 68000, 68020, 68030 and 68040 emulation cores (the 68030 with integrated PMMU, the 68020 with an optional MC68851), template-instantiated from a shared decoder
 - **Checkpoint** (`checkpoint`) — Checkpoint file I/O and serialization
 - **Scheduler** (`scheduler`) — Event scheduling and timing
 - **VIA** (`via`) — Versatile Interface Adapter (I/O controller)
@@ -412,8 +412,10 @@ The repository is organized as follows:
     - **cpu/** — CPU emulation
       - _cpu.c_ — Lifecycle, public API, runtime dispatch
       - _cpu_68000.c_ — 68000 instruction decoder instantiation
+      - _cpu_68020.c_ — 68020 decoder instantiation (CALLM/RTM; an MC68851 or an empty socket on coprocessor ID 0)
       - _cpu_68030.c_ — 68030 decoder instantiation (integrated PMMU/FPU)
       - _cpu_68040.c_ — 68040 decoder instantiation (integrated MMU/FPU)
+      - _cpu_pmmu.h_ — MOVEC and the PMMU instruction steps the 68020/851 and 68030 share
       - _cpu_internal.h_ — Shared struct and static inline helpers
       - _cpu_ops.h_ / _cpu_decode.h_ — Template-based decoder generation
       - _cpu_disasm.c_ — Disassembler
@@ -577,7 +579,7 @@ include the public `core/machine_profile.h` but **not** any machine
 **Capability probe (no machine knowledge in the UI).** `catalog.profile(id)`
 returns a JSON map that includes a *derived* `capabilities` block
 (`cpu.{model,address_bits,fpu}`, a **typed** `mmu.{present,kind}` —
-`none`/`68030_pmmu`/`68040`/`ppc_601`/`ppc_604`/`lisa_segment` — plus `nubus`
+`none`/`68030_pmmu`/`68851`/`68040`/`ppc_601`/`ppc_604`/`lisa_segment` — plus `nubus`
 and `pci`) with a per-slot/per-card `video_slots` block carrying each card's
 `requires_vrom` and a `pci_slots` block carrying each PCI socket's topology
 and computed card list. The frontend probes

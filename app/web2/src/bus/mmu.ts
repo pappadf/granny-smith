@@ -199,6 +199,7 @@ export async function mapRange(
 export function descriptorFormats(kind: MmuKind): string[] {
   switch (kind) {
     case '68030_pmmu':
+    case '68851':
       return ['short', 'long'];
     case '68040':
       return ['page', 'pointer', 'root'];
@@ -276,6 +277,22 @@ function registerPaths(kind: MmuKind): string[] {
       return ['tc', 'crp_hi', 'crp_lo', 'srp_hi', 'srp_lo', 'tt0', 'tt1', 'mmusr'].map(
         (n) => `machine.cpu.mmu.${n}`,
       );
+    case '68851':
+      return [
+        'tc',
+        'crp_hi',
+        'crp_lo',
+        'srp_hi',
+        'srp_lo',
+        'drp_hi',
+        'drp_lo',
+        'psr',
+        'pcsr',
+        'ac',
+        'cal',
+        'val',
+        'scc',
+      ].map((n) => `machine.cpu.mmu.${n}`);
     case '68040':
       return ['tc', 'urp', 'srp', 'itt0', 'itt1', 'dtt0', 'dtt1', 'mmusr'].map(
         (n) => `machine.cpu.mmu.${n}`,

@@ -452,6 +452,34 @@
       "instr": 212000000,
       "tolerance": 0.2
     },
+    "suite-macii/macii-608-fd": {
+      "instr": 343777459,
+      "tolerance": 0.2
+    },
+    "suite-macii/macii-71-hd": {
+      "instr": 344951113,
+      "tolerance": 0.2
+    },
+    "suite-macii/macii-checkpoint": {
+      "instr": 348774753,
+      "tolerance": 0.2
+    },
+    "suite-macii/macii-v1-608-fd": {
+      "instr": 343790464,
+      "tolerance": 0.2
+    },
+    "suite-macii/maciifdhd-608-hd": {
+      "instr": 346768821,
+      "tolerance": 0.2
+    },
+    "suite-macii/maciifdhd-71-fd": {
+      "instr": 345519664,
+      "tolerance": 0.2
+    },
+    "suite-macii/maciipmmu-71-hd": {
+      "instr": 344940869,
+      "tolerance": 0.2
+    },
     "suite-memc/c610-71-hd": {
       "instr": 383964123,
       "tolerance": 0.2
@@ -690,6 +718,22 @@
     },
     "suite-iix/iix-portrait-603": {
       "instr": 120171488,
+      "tolerance": 0.2
+    },
+    "suite-lc/lc-12in-checkpoint": {
+      "instr": 427580112,
+      "tolerance": 0.2
+    },
+    "suite-lc/lc-608-fd": {
+      "instr": 338297189,
+      "tolerance": 0.2
+    },
+    "suite-lc/lc-71-hd": {
+      "instr": 343358123,
+      "tolerance": 0.2
+    },
+    "suite-lc/lc-753-hd-addr32": {
+      "instr": 342661997,
       "tolerance": 0.2
     },
     "suite-lisa/lisa-checkpoint": {
