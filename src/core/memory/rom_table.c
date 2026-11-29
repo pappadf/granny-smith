@@ -27,10 +27,13 @@ static const char *const MAC64K_512[] = {"mac512k", "mac128k", NULL};
 static const char *const SE[] = {"se", NULL};
 static const char *const SEFDHD[] = {"sefdhd", NULL};
 static const char *const CLASSIC[] = {"classic", NULL};
-// Universal ROM: same bytes for IIx, IIcx, SE/30. Listed in machine_register
+// Universal ROM: same bytes for IIx, IIcx, SE/30 (and the Macintosh II FDHD). Listed in machine_register
 // order so the *first* entry serves as a UI default (for tests that don't pick
 // explicitly), but the API never auto-selects.
-static const char *const UNIVERSAL[] = {"se30", "iicx", "iix", NULL};
+static const char *const UNIVERSAL[] = {"se30", "iicx", "iix", "maciifdhd", NULL};
+// The Macintosh II's 256 KB 800K ROMs, both revisions (the II FDHD runs the
+// universal ROM above), with the AMU or the optional MC68851.
+static const char *const MACII[] = {"macii", "macii_pmmu", NULL};
 static const char *const IIFX[] = {"iifx", NULL};
 // Dedicated 512 KB Macintosh IIci ("Aurora") ROM — not the universal ROM.
 static const char *const IICI[] = {"iici", NULL};
@@ -107,8 +110,8 @@ const rom_info_t rom_table[] = {
     {"PowerBook 100 ROM", NONE, "96645f9c", 256 * 1024, 0, 0},
     {"Mac Portable ROM", NONE, "96ca3846", 256 * 1024, 0, 0},
     {"Universal IIx/IIcx/SE/30 ROM", UNIVERSAL, "97221136", 256 * 1024, 0, 0},
-    {"MacII (800k v2) ROM", NONE, "9779d2c4", 256 * 1024, 0, 0},
-    {"MacII (800k v1) ROM", NONE, "97851db6", 256 * 1024, 0, 0},
+    {"MacII (800k v2) ROM", MACII, "9779d2c4", 256 * 1024, 0, 0, "v2"},
+    {"MacII (800k v1) ROM", MACII, "97851db6", 256 * 1024, 0, 0, "v1"},
     {"Mac SE ROM", SE, "b2e362a8", 256 * 1024, 0, 0},
     {"Mac SE FDHD ROM", SEFDHD, "b306e171", 256 * 1024, 0, 0},
     {"Classic II ROM", CLASSICII, "3193670e", 512 * 1024, 0, 0},

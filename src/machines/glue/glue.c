@@ -7,6 +7,8 @@
 
 #include "glue.h"
 
+#include "amu.h"
+
 #include "config_seed.h"
 #include "machine_teardown.h"
 
@@ -55,7 +57,9 @@ int glue_build_peripherals(config_t *cfg, checkpoint_t *cp, glue_state_t *st, co
     asc_set_mix(st->asc, desc->asc_mix); // board speaker fold (not checkpointed)
 
     machine_part_begin(cfg, cp, "floppy");
-    cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM, cfg->scheduler, machine_floppy_count(cfg), cp, config_images(cfg));
+    const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
+    floppy_type_t chip = board->iwm ? FLOPPY_TYPE_IWM : FLOPPY_TYPE_SWIM; // the II's IWM; the others' SWIM
+    cfg->floppy = floppy_init(chip, cfg->scheduler, machine_floppy_count(cfg), cp, config_images(cfg));
     machine_part(cfg, cp, "floppy", part_save_floppy, cfg->floppy);
 
     glue_io_bind(&st->glue_io, cfg, desc, st->asc, cfg->floppy);
@@ -164,7 +168,18 @@ int glue_init(config_t *cfg, checkpoint_t *cp, const glue_board_t *board) {
     st->mmu = m68k_board_build_mmu(cfg, board->desc->rom_base, board->desc->rom_end);
     if (!st->mmu)
         return -1; // m68k_board_build_mmu reported the reason
-    st->mmu->tt1 = st->mmu->tt1_board = M68K_BOARD_TT1_NUBUS_SUPER;
+    // TT1 is a 68030 PMMU register: the Macintosh II's MC68851 has none, and
+    // an AMU (or an empty socket) has no translation unit at all.
+    if (st->mmu->pmmu_model == MMU_PMMU_68030)
+        st->mmu->tt1 = st->mmu->tt1_board = M68K_BOARD_TT1_NUBUS_SUPER;
+    // The Macintosh II's AMU: a 68020 board with no PMMU in the socket
+    if (st->mmu->pmmu_model == MMU_PMMU_ABSENT) {
+        st->amu = amu_new(cfg, board->desc);
+        if (!st->amu) {
+            LOG(0, "Error: out of memory allocating the AMU for %s", cfg->machine->name);
+            return -1;
+        }
+    }
 
     cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, cp);
     if (board->post_nubus)
@@ -173,6 +188,7 @@ int glue_init(config_t *cfg, checkpoint_t *cp, const glue_board_t *board) {
     glue_memory_layout(cfg, board->desc);
     if (board->memory_layout_tail)
         board->memory_layout_tail(cfg);
+    amu_arm(st->amu); // the 32-bit map is complete: the AMU may now remap it
 
     // VIA2 drives GLUE outputs too: re-driven once the PMMU is bound
     machine_part_pmmu(cfg, cp, st->mmu, cfg->via1, cfg->via2);
@@ -261,6 +277,8 @@ static void glue_teardown(config_t *cfg) {
             asc_delete(st->asc);
             st->asc = NULL;
         }
+        amu_delete(st->amu);
+        st->amu = NULL;
     }
     machine_teardown_config_devices(cfg); // floppy, adb, scsi, VIAs, ... (machine_teardown.h)
 }
