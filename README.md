@@ -3,7 +3,7 @@
 [![CI](https://github.com/pappadf/granny-smith/actions/workflows/tests.yml/badge.svg)](https://github.com/pappadf/granny-smith/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Granny Smith** is a browser-first Macintosh and Apple Lisa emulator spanning 53 computer models, from the Lisa 2 to the beige Power Macintosh G3 and the Apple Network Server.
+**Granny Smith** is a browser-first Macintosh and Apple Lisa emulator spanning 56 computer models, from the Lisa 2 to the beige Power Macintosh G3 and the Apple Network Server.
 
 > **See it:** [Demos of PlainTalk speech recognition, A/UX, Marathon, and more](GALLERY.md)
 
@@ -21,7 +21,7 @@ All models run their original ROMs unpatched, with devices emulated closely enou
 - **Macintosh II, II FDHD, SE/30, IIx, and IIcx** (the "GLUE" family)
 - **Macintosh IIfx**
 - **Macintosh IIci and IIsi** (the "MDU" family)
-- **Macintosh LC II, Classic II, and Color Classic** (the "V8" family)
+- **Macintosh LC, LC II, Classic II, and Color Classic** (the "V8" family)
 - **Macintosh LC III, LC III+, LC 520, LC 550, and Color Classic II** (the "Sonora" family)
 - **Macintosh Quadra 700, 900, and 950** (the "MCU" family)
 - **Macintosh Centris 610 and 650, and Quadra 610, 650, and 800** (the "MEMC" family)

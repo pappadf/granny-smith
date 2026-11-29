@@ -678,10 +678,14 @@ end
 -- read first waits, in 1,000-instruction steps, for the 68k emulator to be
 -- in user mode (MSR[PR]) -- so it RUNS the machine there, and a row reads it
 -- at the same point of its timeline every time.  A second read straight
--- after the first runs nothing.
+-- after the first runs nothing.  With no MMU (a 68020 with an empty PMMU
+-- socket: the LC) logical is physical, and it reads the bus directly.
 function M.boxflag()
   if gs.try(function() return machine.cpu.msr end, nil) ~= nil then
     while (machine.cpu.msr & 0x4000) == 0 do scheduler.run(1000) end
+  end
+  if gs.try(function() return machine.cpu.mmu end, nil) == nil then
+    return machine.memory.peek.b(0xCB3)
   end
   return machine.cpu.mmu.peek(0xCB3, 1)
 end

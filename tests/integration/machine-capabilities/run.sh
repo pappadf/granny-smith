@@ -498,7 +498,7 @@ assert_contains mac512ke '{"id":"fd0","label":"Internal floppy drive","types":[{
 assert_contains se '{"id":"fd1","label":"Second internal floppy drive","types":[{"id":"none","label":"None"},{"id":"800k","label":"800K drive"}],"default":"800k"}' "se has two internal 800K drives"
 assert_contains sefdhd '{"id":"fd1","label":"Second internal floppy drive","types":[{"id":"none","label":"None"},{"id":"hd","label":"SuperDrive (1.4 MB)"}],"default":"hd"}' "sefdhd has two internal SuperDrives"
 assert_contains classic '{"id":"fd1","label":"External floppy drive","types":[{"id":"none","label":"None"},{"id":"hd","label":"SuperDrive (1.4 MB)"}],"default":"none"}' "classic's external floppy port ships empty"
-# The V8 family (LC II, Classic II, Color Classic): a 68030 with its PMMU,
+# The V8 family's 68030 boards (LC II, Classic II, Color Classic): a 68030 with its PMMU,
 # no NuBus, built-in video, AppleTalk; the Classic II alone keeps an
 # external floppy port.
 for m in lcii classicii colorclassic; do
@@ -512,6 +512,16 @@ done
 assert_contains classicii '{"id":"fd1","label":"External floppy drive"' "classicii's external floppy port"
 assert_absent lcii '"id":"fd1"' "lcii has one floppy drive"
 assert_absent colorclassic '"id":"fd1"' "colorclassic has one floppy drive"
+# The LC: the same V8 board with a 68020 and no PMMU (the V8 decodes the
+# 24-bit map itself), 2 MB soldered and two SIMM sockets.
+assert_contains lc '"cpu":{"model":68020,"address_bits":32,"fpu":false}' "lc has a 68020 and no FPU"
+assert_contains lc '"mmu":{"present":false,"kind":"none"}' "lc has no PMMU"
+assert_contains lc '"nubus":false,"pci":false' "lc has no NuBus or PCI"
+assert_contains lc '"freq":15667200' "lc runs at 15.6672 MHz"
+assert_contains lc '"values":[{"id":"2048","label":"2 MB"},{"id":"4096","label":"4 MB"},{"id":"6144","label":"6 MB"},{"id":"10240","label":"10 MB"}],"default":"10240"' "lc has 2 MB soldered and tops out at 10 MB"
+assert_contains lc '{"id":"appletalk","label":"AppleTalk","kind":"choice","values":[{"id":"active","label":"Active"},{"id":"inactive","label":"Inactive"}],"default":"active"}' "lc has the AppleTalk option"
+assert_contains lc '"monitors":["13in_rgb","12in_rgb"]' "lc drives the 13\" and 12\" RGB displays"
+assert_absent lc '"id":"fd1"' "lc has one floppy drive"
 
 # The Sonora boards of the V8 family (LC III, LC III+, LC 520, LC 550, Color
 # Classic II): a 68030 with its PMMU, no NuBus, built-in video, AppleTalk,

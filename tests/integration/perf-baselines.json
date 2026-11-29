@@ -720,6 +720,22 @@
       "instr": 120171488,
       "tolerance": 0.2
     },
+    "suite-lc/lc-12in-checkpoint": {
+      "instr": 427580112,
+      "tolerance": 0.2
+    },
+    "suite-lc/lc-608-fd": {
+      "instr": 338297189,
+      "tolerance": 0.2
+    },
+    "suite-lc/lc-71-hd": {
+      "instr": 343358123,
+      "tolerance": 0.2
+    },
+    "suite-lc/lc-753-hd-addr32": {
+      "instr": 342661997,
+      "tolerance": 0.2
+    },
     "suite-lisa/lisa-checkpoint": {
       "instr": 55108750,
       "tolerance": 0.2

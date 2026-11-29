@@ -33,10 +33,13 @@ All memory accesses are masked by `g_address_mask` before page table lookup:
 - **IIcx (32-bit):** `g_address_mask = 0xFFFFFFFF` — full 32-bit addressing
 
 A board can narrow the mask at run time with `memory_map_set_cpu_decode`,
-which also replaces the bus-error window: the Macintosh II's AMU in 24-bit
-mode ignores the top eight address bits, so the board sets `0x00FFFFFF`
-and remaps the pages of the 24-bit window
-([amu.md](../../machines/glue/amu.md)).  The mask the page table was built
+which also replaces the bus-error window.  Two boards switch between a
+24-bit and a 32-bit decode with no PMMU in the way: the Macintosh II's AMU
+in 24-bit mode ignores the top eight address bits, so the board sets
+`0x00FFFFFF` and remaps the pages of the 24-bit window
+([amu.md](../../machines/glue/amu.md)); the Macintosh LC's V8 only narrows
+the mask, its 24-bit map being the low 16 MB of its 32-bit one
+([v8.md](../../machines/v8/v8.md) §3.1).  The mask the page table was built
 with stays the map's own (`address_mask`); region registration uses it, so
 a region registered while the decode is narrowed still lands at its full
 address.
