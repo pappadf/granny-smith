@@ -142,6 +142,7 @@ else ifeq ($(TEST_HARNESS),cpu)
                $(UNIT_ROOT)/support/stub_assert.c
   EMU_SRCS += $(EMU_ROOT)/core/cpu/cpu.c \
               $(EMU_ROOT)/core/cpu/cpu_68000.c \
+              $(EMU_ROOT)/core/cpu/cpu_68020.c \
               $(EMU_ROOT)/core/cpu/cpu_68030.c \
               $(EMU_ROOT)/core/cpu/cpu_68040.c \
               $(EMU_ROOT)/core/cpu/predecode.c \
@@ -154,6 +155,7 @@ else ifeq ($(TEST_HARNESS),cpu)
               $(EMU_ROOT)/core/memory/memory_class.c \
               $(EMU_ROOT)/core/memory/mmu.c \
               $(EMU_ROOT)/core/memory/mmu040.c \
+              $(EMU_ROOT)/core/memory/mmu851.c \
               $(EMU_ROOT)/core/debug/debug_mmu.c \
               $(EMU_ROOT)/core/object/alias.c \
               $(EMU_ROOT)/core/object/meta.c \

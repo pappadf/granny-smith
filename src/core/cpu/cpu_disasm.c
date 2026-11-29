@@ -532,6 +532,22 @@ static void disasm_pmmu(uint16_t opcode, uint16_t ext, char *buf, size_t cap, ui
             uint32_t mask = x.mask;
             const char *ea = disasm_ea(4, ea_m, ea_r, fetch_src, 1, (ea_control & ea_alterable));
             snprintf(buf, cap, "PFLUSH\t%s,#%d,%s", fc, (int)mask, ea);
+        } else if (mode == 5 || mode == 7) {
+            // MC68851 PFLUSHS FC,#MASK[,<ea>]: shared entries too; a four-bit mask
+            const char *fc = disasm_pmmu_fc(x.fc5);
+            unsigned mask = (ext >> 5) & 0xFu;
+            if (mode == 7) {
+                const char *ea = disasm_ea(4, ea_m, ea_r, fetch_src, 1, (ea_control & ea_alterable));
+                snprintf(buf, cap, "PFLUSHS\t%s,#%u,%s", fc, mask, ea);
+            } else {
+                snprintf(buf, cap, "PFLUSHS\t%s,#%u", fc, mask);
+                *fetch_src += 2;
+            }
+        } else if (ext == 0x2800u || (ext & 0xFFF8u) == 0x2C00u) {
+            // MC68851 PVALID VAL,<ea> / PVALID An,<ea>
+            const char *src = ext == 0x2800u ? "VAL" : an[ext & 7u];
+            const char *ea = disasm_ea(4, ea_m, ea_r, fetch_src, 1, (ea_control & ea_alterable));
+            snprintf(buf, cap, "PVALID\t%s,%s", src, ea);
         } else {
             snprintf(buf, cap, "PMMU");
             *fetch_src += 1;
@@ -544,18 +560,13 @@ static void disasm_pmmu(uint16_t opcode, uint16_t ext, char *buf, size_t cap, ui
         uint32_t fd = x.fd;
         const char *mnem = fd ? "PMOVEFD" : "PMOVE";
         const char *rname;
-        if (preg == 0)
-            rname = "TC";
-        else if (preg == 2)
-            rname = "SRP";
-        else if (preg == 3)
-            rname = "CRP";
-        else {
-            snprintf(buf, cap, "PMMU");
-            *fetch_src += 1;
-            return;
-        }
-        const char *ea = disasm_ea(4, ea_m, ea_r, fetch_src, 1, (ea_control & ea_alterable));
+        // TC, the MC68851's DRP, SRP, CRP, then the 851's CAL, VAL, SCC, AC
+        static const char *const pregs[8] = {"TC", "DRP", "SRP", "CRP", "CAL", "VAL", "SCC", "AC"};
+        // Operand sizes for an immediate source; SRP and CRP keep the listing
+        // the 68030 corpus (disasm.txt) was generated with.
+        static const uint8_t psize[8] = {4, 8, 4, 4, 1, 1, 1, 2};
+        rname = pregs[preg & 7u];
+        const char *ea = disasm_ea(psize[preg & 7u], ea_m, ea_r, fetch_src, 1, (ea_control & ea_alterable));
         if (rw)
             snprintf(buf, cap, "%s\t%s,%s", mnem, rname, ea);
         else
@@ -563,12 +574,18 @@ static void disasm_pmmu(uint16_t opcode, uint16_t ext, char *buf, size_t cap, ui
         break;
     }
     case PMMU_OP_PMOVE_MMUSR: {
+        // MMUSR (the MC68851's PSR); the 851's PCSR, BADx and BACx
         uint32_t rw = x.rw;
+        unsigned num = (ext >> 2) & 7u;
+        const char *rname = x.sel == 1   ? "PCSR"
+                            : x.sel == 4 ? tmp_buf_printf("BAD%u", num)
+                            : x.sel == 5 ? tmp_buf_printf("BAC%u", num)
+                                         : "MMUSR";
         const char *ea = disasm_ea(2, ea_m, ea_r, fetch_src, 1, (ea_control & ea_alterable));
         if (rw)
-            snprintf(buf, cap, "PMOVE\tMMUSR,%s", ea);
+            snprintf(buf, cap, "PMOVE\t%s,%s", rname, ea);
         else
-            snprintf(buf, cap, "PMOVE\t%s,MMUSR", ea);
+            snprintf(buf, cap, "PMOVE\t%s,%s", ea, rname);
         break;
     }
     case PMMU_OP_PTEST: {
@@ -584,11 +601,56 @@ static void disasm_pmmu(uint16_t opcode, uint16_t ext, char *buf, size_t cap, ui
             snprintf(buf, cap, "%s\t%s,%s,#%d", rw ? "PTESTR" : "PTESTW", fc, ea, (int)level);
         break;
     }
+    case 5:
+        if (ext == 0xA000u) {
+            // MC68851 PFLUSHR <ea>: a quad-word root pointer operand
+            const char *ea = disasm_ea(8, ea_m, ea_r, fetch_src, 1, ea_memory);
+            snprintf(buf, cap, "PFLUSHR\t%s", ea);
+            break;
+        }
+        snprintf(buf, cap, "PMMU");
+        *fetch_src += 1;
+        break;
     default:
         snprintf(buf, cap, "PMMU");
         *fetch_src += 1;
         break;
     }
+}
+
+// disassemble a cpID 0 type 1 instruction, the MC68851's PDBcc / PTRAPcc /
+// PScc; false for a condition word the 851 does not define (data, then)
+static bool disasm_pmmu_sccdbcc(uint16_t opcode, uint16_t ext, char *buf, size_t cap, uint16_t **fetch_src) {
+    if (ext > 0x0Fu)
+        return false;
+    unsigned ea_m = (opcode >> 3) & 7u;
+    unsigned ea_r = opcode & 7u;
+    const char *pcc = disasm_pbcc(ext);
+    if (ea_m == 1) {
+        // PDBcc Dn,<displacement>
+        int16_t disp = (int16_t)(*fetch_src)[2];
+        *fetch_src += 3;
+        snprintf(buf, cap, "PDB%s\t%s,%s", pcc, dn[ea_r], format_pc_displacement(disp + 2));
+    } else if (ea_m == 7 && ea_r == 2) {
+        // PTRAPcc.W #<data>
+        uint16_t data = (*fetch_src)[2];
+        *fetch_src += 3;
+        snprintf(buf, cap, "PTRAP%s.W\t#$%04X", pcc, (unsigned)data);
+    } else if (ea_m == 7 && ea_r == 3) {
+        // PTRAPcc.L #<data>
+        uint32_t data = ((uint32_t)(*fetch_src)[2] << 16) | (*fetch_src)[3];
+        *fetch_src += 4;
+        snprintf(buf, cap, "PTRAP%s.L\t#$%08X", pcc, (unsigned)data);
+    } else if (ea_m == 7 && ea_r == 4) {
+        // PTRAPcc (no operand)
+        *fetch_src += 2;
+        snprintf(buf, cap, "PTRAP%s", pcc);
+    } else {
+        // PScc <ea>
+        const char *ea = disasm_ea(1, ea_m, ea_r, fetch_src, 1, ea_alterable & ea_data);
+        snprintf(buf, cap, "PS%s\t%s", pcc, ea);
+    }
+    return true;
 }
 
 // FPU arithmetic opcode → mnemonic
@@ -1268,7 +1330,12 @@ static void disasm_atrap(uint16_t opcode, char *buf, size_t cap) {
 #define OP_MOVE16_XXX_L_AN   ASM("MOVE16\t$%08X,(%s)", SRC_LONG, AY)
 #define OP_MOVE16_AN_P_AN_P  ASM("MOVE16\t(%s)+,(%s)+", AY, an[SRC_WORD >> 12 & 7])
 #define OP_PMMU_GENERAL      disasm_pmmu(opcode, ext_word, buf, cap, &fetch_pos_src)
-#define OP_FTRAP             OP_UNDEFINED
+#define OP_PMMU_SCCDBCC                                                                                                \
+    do {                                                                                                               \
+        if (!disasm_pmmu_sccdbcc(opcode, ext_word, buf, cap, &fetch_pos_src))                                          \
+            goto illegal;                                                                                              \
+    } while (0)
+#define OP_FTRAP OP_UNDEFINED
 
 // The disassembler has the full instruction in a buffer, so it reads the
 // MOVES direction bit from there rather than through a live CPU.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 
-// test.c — m68k-test conformance vectors against the 68000/68030/68040 cores.
+// test.c — m68k-test conformance vectors against the 68000/68020/68030/68040 cores.
 //
 // The PowerPC core replays powerpc-test (suites/ppc_vectors/); this is the
 // 68K equivalent over the sister project.  third-party/m68k-test ships
@@ -12,7 +12,7 @@
 // runner from the submodule; this file supplies the one piece it asks an
 // emulator author to write — the backend `step` below — and an entry point
 // that points it at the in-tree smoke tier for the members this emulator has
-// a core for (68000, 68030, 68040; the 68010 and 68020 tiers are not run).
+// a core for (68000, 68020, 68030, 68040; the 68010 tier is not run).
 //
 // What a pass means: agreement with the model, NOT with silicon (the
 // m68k-test integration guide).  What the suite tests independently of that: the read set
@@ -199,6 +199,12 @@ static bool custom_configure(backend *b, const char *cpu_name, const char *fpu_n
     if (!strcmp(cpu_name, "68000")) {
         model = CPU_MODEL_68000;
         fpu_expected = "none";
+    } else if (!strcmp(cpu_name, "68020")) {
+        // The 68020 tier pairs with a 68881; the core's coprocessor FPU is the
+        // 68882 model, whose arithmetic is the same (the two differ in their
+        // FSAVE frames and speed: exclusions.txt).
+        model = CPU_MODEL_68020;
+        fpu_expected = "68881";
     } else if (!strcmp(cpu_name, "68030")) {
         model = CPU_MODEL_68030;
         fpu_expected = "68882";
@@ -230,7 +236,7 @@ static bool custom_configure(backend *b, const char *cpu_name, const char *fpu_n
 // --- 1. load: establish the vector's input state in the core ---------------
 static void load_state(const state_t *st) {
     cpu_t *cpu = CTX->cpu;
-    bool has_m = cpu->cpu_model >= CPU_MODEL_68030;
+    bool has_m = cpu->cpu_model >= CPU_MODEL_68020;
 
     for (int i = 0; i < 8; i++)
         cpu->d[i] = get32(st, ei_d[i]);
@@ -322,7 +328,7 @@ static void run_one(void) {
 // --- 3. store: the core's state back into `st` ------------------------------
 static void store_state(state_t *st) {
     cpu_t *cpu = CTX->cpu;
-    bool has_m = cpu->cpu_model >= CPU_MODEL_68030;
+    bool has_m = cpu->cpu_model >= CPU_MODEL_68020;
 
     for (int i = 0; i < 8; i++)
         set32(st, ei_d[i], cpu->d[i]);
@@ -536,7 +542,7 @@ static const char *find_vectors_dir(void) {
 }
 
 // The family members this emulator has a core for, in tier-directory names.
-static const char *const members[] = {"68000", "68030", "68040"};
+static const char *const members[] = {"68000", "68020", "68030", "68040"};
 
 int main(int argc, char **argv) {
     resolve_elements();
@@ -573,7 +579,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    // One runner pass over the three member directories (hand-driven
+    // One runner pass over the member directories (hand-driven
     // invocations can still pass runner flags: tests/unit/build/m68k_vectors
     // --replays 8 --seed 7 -v).
     size_t nmembers = sizeof members / sizeof members[0];

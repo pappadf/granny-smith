@@ -38,19 +38,25 @@
 #define M68K_VEC_SPURIOUS   0x060u // 24: spurious interrupt; autovectors 1-7 follow
 #define M68K_VEC_TRAP0      0x080u // 32: TRAP #0; TRAP #n follow
 #define M68K_VEC_MMU_CONFIG 0x0E0u // 56: MMU configuration error
+#define M68K_VEC_MMU_ILLOP  0x0E4u // 57: MC68851 illegal operation (PTEST/PLOAD with TC.E clear)
+#define M68K_VEC_MMU_ACCESS 0x0E8u // 58: MC68851 access-level violation (PVALID)
 
 // 68K model predicates.  A decoder translation unit that only ever runs one
-// model folds them to constants: the 68000 core and the 040 core.  The 030
-// unit (whose reset half also serves the 68000) and the shared units
-// (cpu.c, fpu.c) compare the model, relying on 68000 < 68030 < 68040.
+// model folds them to constants: the 68000, 68020 and 040 cores.  The 030
+// unit (whose reset half also serves the 68000 and the 68020) and the shared
+// units (cpu.c, fpu.c) compare the model, relying on
+// 68000 < 68020 < 68030 < 68040.
 #if defined(CPU_DECODER_IS_68040)
 #define CPU_IS_020PLUS(cpu) 1
 #define CPU_IS_68040(cpu)   1
+#elif defined(CPU_DECODER_IS_68020)
+#define CPU_IS_020PLUS(cpu) 1
+#define CPU_IS_68040(cpu)   0
 #elif defined(CPU_DECODER_IS_68000)
 #define CPU_IS_020PLUS(cpu) 0
 #define CPU_IS_68040(cpu)   0
 #else
-#define CPU_IS_020PLUS(cpu) ((cpu)->cpu_model >= CPU_MODEL_68030)
+#define CPU_IS_020PLUS(cpu) ((cpu)->cpu_model >= CPU_MODEL_68020)
 #define CPU_IS_68040(cpu)   ((cpu)->cpu_model >= CPU_MODEL_68040)
 #endif
 
@@ -86,7 +92,7 @@ struct cpu {
     // exception is taken.
     uint32_t nmi_edge;
 
-    // CPU model (CPU_MODEL_68000 or CPU_MODEL_68030)
+    // CPU model (CPU_MODEL_68000 / 68020 / 68030 / 68040)
     int cpu_model;
 
     // CPU halted (double bus error on 68030, double bus fault on 68000).
@@ -853,9 +859,10 @@ static inline void enter_exception_supervisor(cpu_t *restrict cpu) {
 }
 
 // Raise a CPU exception by pushing state and loading exception vector.
-// On 68030, determines frame format from vector number: vectors 5 (divide by
-// zero), 6 (CHK/CHK2), 7 (TRAPV/TRAPcc), and 9 (trace) use Format $2 (adds
-// instruction address); all others use Format $0. Uses VBR on 68030.
+// On the 68020+ the frame is Format `format` ($0, or $2/$3, which add the
+// instruction address); exception() below picks it from the vector: 5
+// (divide by zero), 6 (CHK/CHK2), 7 (TRAPV/TRAPcc) and 9 (trace) take $2,
+// all others $0.  Uses VBR on the 68020+.
 //
 // Neither the frame push nor the vector fetch is checked for a fault here
 // (a VBR or SSP pointing at unmapped memory).  Such a fault leaves
@@ -865,7 +872,7 @@ static inline void enter_exception_supervisor(cpu_t *restrict cpu) {
 // during their own frame push or vector fetch as the double fault that halts
 // the CPU (M68000PRM / MC68030UM: a bus error while processing a bus error,
 // address error or reset).
-static inline void exception(cpu_t *restrict cpu, uint32_t vector, uint32_t pc, uint16_t sr) {
+static inline void exception_format(cpu_t *restrict cpu, uint32_t vector, uint32_t pc, uint16_t sr, int format) {
     // A 68000 address error is pending: the instruction stopped at the
     // faulting access, so whatever it would have raised after it (CHK, a
     // divide by zero from the suppressed operand, TRAPV) never happens.
@@ -879,20 +886,6 @@ static inline void exception(cpu_t *restrict cpu, uint32_t vector, uint32_t pc, 
     enter_exception_supervisor(cpu);
 
     if (CPU_IS_020PLUS(cpu)) {
-        // Determine frame format from exception vector number
-        uint32_t vec_num = vector / 4;
-        int format = 0;
-        // Vectors 5,6,7,9 and FPU exceptions (48-54) use Format $2 on 68020+.
-        // On the 68040, FP post-instruction exceptions use Format $3 instead —
-        // same 6-word size, but the extra long is the effective address.  Our
-        // synchronous FPU model has no pending mid-instruction EA, so the
-        // instruction address stands in for it (documented divergence).
-        if (vec_num == 5 || vec_num == 6 || vec_num == 7 || vec_num == 9 || (vec_num >= 48 && vec_num <= 54)) {
-            format = 2;
-            if (CPU_IS_68040(cpu) && vec_num >= 48 && vec_num <= 54)
-                format = 3;
-        }
-
         if (format == 2 || format == 3) {
             // Format $2/$3: push instruction address (4 bytes) before format word
             cpu->a[7] -= 4;
@@ -918,6 +911,28 @@ static inline void exception(cpu_t *restrict cpu, uint32_t vector, uint32_t pc, 
         cpu->pc = memory_read_uint32(vector);
         cpu->trace = 0;
     }
+}
+
+// exception_format with the format the vector implies.  The coprocessor
+// interface's post-instruction exceptions (an MC68851's configuration error,
+// for one) choose Format $2 themselves through exception_format.
+static inline void exception(cpu_t *restrict cpu, uint32_t vector, uint32_t pc, uint16_t sr) {
+    int format = 0;
+    if (CPU_IS_020PLUS(cpu)) {
+        // Determine frame format from exception vector number
+        uint32_t vec_num = vector / 4;
+        // Vectors 5,6,7,9 and FPU exceptions (48-54) use Format $2 on 68020+.
+        // On the 68040, FP post-instruction exceptions use Format $3 instead —
+        // same 6-word size, but the extra long is the effective address.  Our
+        // synchronous FPU model has no pending mid-instruction EA, so the
+        // instruction address stands in for it (documented divergence).
+        if (vec_num == 5 || vec_num == 6 || vec_num == 7 || vec_num == 9 || (vec_num >= 48 && vec_num <= 54)) {
+            format = 2;
+            if (CPU_IS_68040(cpu) && vec_num >= 48 && vec_num <= 54)
+                format = 3;
+        }
+    }
+    exception_format(cpu, vector, pc, sr, format);
 }
 
 // Push the MC68040 format $7 access-error frame (30 words, MC68040UM §8.4.4).
