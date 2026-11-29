@@ -154,6 +154,13 @@ void memory_map_delete(memory_map_t *mem);
 // state, and deleting it touches no alias.
 void memory_map_select(memory_map_t *mem);
 
+// Change the bus address mask of a 32-bit map at run time: $00FFFFFF decodes
+// only A23-A0 (a board's 24-bit map with no paged MMU in the way -- the
+// Macintosh LC's V8 with its map-select bit clear), $FFFFFFFF all 32 lines.
+// The fast tables stay sized for the 32-bit space, so either mask is safe;
+// updates g_address_mask when the map is selected.
+void memory_map_set_address_mask(memory_map_t *mem, uint32_t mask);
+
 // What the main CPU hangs on its map (the PowerPC front end): see
 // g_user_soa_reserved, g_mem_map_changed and g_mem_logical_xlate below.
 typedef struct memory_cpu_hooks {

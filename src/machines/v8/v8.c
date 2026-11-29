@@ -59,6 +59,8 @@ LOG_USE_CATEGORY_NAME("board");
 
 #define MB (1024u * 1024u)
 
+#define V8_DATAB_MAP32 0x08u // RvDataB bit 3: 1 = the 32-bit map (the LC's map select)
+
 // ============================================================
 // I/O island
 // ============================================================
@@ -151,6 +153,22 @@ static void v8_ram_reg_written(void *ctx, uint8_t value) {
     st->ram_exp = value;
     if (!st->overlay.armed)
         v8_ops(cfg)->map_ram_decode(cfg, value);
+}
+
+// The LC's map select (v8_board_t.map_select): RvDataB bit 3 clear decodes
+// the 24-bit map, the address bus's top byte ignored; set, all 32 lines.
+static void v8_apply_map_select(config_t *cfg) {
+    v8_state_t *st = v8_st(cfg);
+    if (!v8_board(cfg)->map_select)
+        return;
+    bool map32 = (rbv_datab(st->rbv) & V8_DATAB_MAP32) != 0;
+    memory_map_set_address_mask(cfg->memory_map, map32 ? 0xFFFFFFFFu : 0x00FFFFFFu);
+}
+
+// RvDataB written: the map select may have changed.
+static void v8_datab_written(void *ctx, uint8_t value) {
+    (void)value;
+    v8_apply_map_select((config_t *)ctx);
 }
 
 // Split the configured total into the SIMM bank and the soldered RAM and lay
@@ -384,6 +402,8 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
             rbv_set_blank_callback(st->rbv, v8_rbv_blank, cfg);
     }
     rbv_set_exp_callback(st->rbv, v8_ram_reg_written, cfg);
+    if (b->map_select)
+        rbv_set_datab_callback(st->rbv, v8_datab_written, cfg);
 
     st->mmu = m68k_board_build_mmu(cfg, ops->desc.rom_base, ops->desc.rom_end);
     if (!st->mmu)
@@ -412,6 +432,7 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
             m68k_board_overlay_drop(&st->overlay);
     }
     machine_part(cfg, cp, "v8", part_save_v8, cfg);
+    v8_apply_map_select(cfg); // the map RvDataB selects (restored, or its reset value)
 
     machine_part_pmmu(cfg, cp, st->mmu, cfg->via1, NULL);
     m68k_board_finish(cfg, cp, &st->io);
@@ -428,6 +449,7 @@ static void v8_bus_reset(config_t *cfg) {
         v8_ops(cfg)->bus_reset(cfg);
     rbv_reset(st->rbv);
     st->ram_exp = 0;
+    v8_apply_map_select(cfg); // RvDataB's reset value selects the map
 }
 
 // A power cycle's power-on-only half: the sound block's power-on clear.

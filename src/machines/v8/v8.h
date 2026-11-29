@@ -7,7 +7,7 @@
 // video timing of a Macintosh IIci into a single gate array.  Three chips of
 // the lineage are modelled here, each a model profile over one substrate:
 //
-//   V8    Macintosh LC II       external monitor, VRAM SIMM, Ariel CLUT
+//   V8    Macintosh LC, LC II   external monitor, VRAM SIMM, Ariel CLUT
 //   Eagle Macintosh Classic II  built-in 512x342 1-bit CRT, frame buffer in DRAM
 //   Spice Macintosh Color Classic built-in 512x384 colour CRT, VRAM, Ariel CLUT
 //
@@ -73,6 +73,11 @@ typedef struct v8_board {
     // (LC II, Classic II) or Cuda (Color Classic -- its ROM opens with Cuda's
     // TIP/ByteAck/TReq handshake).
     bool cuda;
+
+    // The V8 decodes its 24-bit map itself while RvDataB bit 3 (the map
+    // select) is clear: A31-A24 are ignored.  The LC only -- its 68020 has no
+    // PMMU; on the 68030 boards the ROM's PMMU tables do the 24-bit map.
+    bool map_select;
 
     // Sonora only: the CPU ID register at $5FFFFFFC (signature $A55A in the
     // high half, the board ID in the low half).

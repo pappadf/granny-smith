@@ -3,11 +3,14 @@
 
 // v8_models.c
 // The V8 family's model profiles, each a hw_profile_t over v8_substrate and a
-// v8_board_t of its hardware deltas (see v8.h).  Every member is a 68030 with
-// no FPU fitted (none on board, or an empty 68882 socket), a SCSI hard-disk
-// bay, LocalTalk and the IIci's PRAM defaults; the decoder kind picks the
-// descriptor (v8.c, sonora.c).
+// v8_board_t of its hardware deltas (see v8.h).  Every member is a 68030 (the
+// LC a 68020 with no PMMU) with no FPU fitted (none on board, or an empty
+// 68882 socket), a SCSI hard-disk bay, LocalTalk and the IIci's PRAM
+// defaults; the decoder kind picks the descriptor (v8.c, sonora.c).
 //
+//   LC             ("Elsie", 16 MHz, 1990): the V8 board, a 68020, 2 MB
+//                  soldered, 512 KB ROM.  Apple, *Macintosh LC Computer*
+//                  Developer Note (1990).
 //   LC II          ("Foster Farms", 16 MHz, 1992; Performa 400/405/410/430):
 //                  the Macintosh LC's V8 board with a 68030 and 4 MB soldered.
 //                  Apple, *Macintosh LC II* Developer Note (1992), a delta to
@@ -112,6 +115,19 @@ V8_BUILTIN_CRT(lc520_builtin_video, "Ardbeg, 640 \xc3\x97 480", "builtin_14in_co
 // Boards
 // ============================================================
 
+// The LC: VIA1 PA6/PA4/PA2/PA1 = 1/1/1/0; 2 MB soldered; the 68020 has no
+// PMMU, so the V8 itself decodes the 24-bit map while RvDataB bit 3 is clear
+// (LC Developer Note p. 9, Table 1-1: "in the 24-bit mode, the highest
+// address byte (8 bits) is not used").
+static const v8_board_t lc_board = {
+    .id_strap = 0x54,
+    .pcb_ram = 2 * MB,
+    .fb_source = V8_FB_VRAM,
+    .vram_size = 256u * 1024, // the standard VRAM SIMM
+    .asc_version = 0xE8,
+    .map_select = true,
+};
+
 // The LC II: VIA1 PA6/PA4/PA2/PA1 = 1/1/1/0, the LC's code -- the two share a
 // logic-board ID (LC II Developer Note, "Identifying the LC II").
 static const v8_board_t lcii_board = {
@@ -184,11 +200,14 @@ static const v8_board_t colorclassicii_board =
 // Profiles
 // ============================================================
 
-// What every member's profile shares.
-#define V8_PROFILE_COMMON                                                                                              \
-    .cpu_model = 68030, .mmu_kind = MMU_68030_PMMU, .fpu_absent = true, .address_bits = 32,                            \
-    .storage = mac_storage_scsi_hd_bay, .default_storage = mac_default_storage_hd0_cd3, .appletalk = true,             \
-    .cdrom_drive = &scsi_cd_drive_applecd_sc_plus, .pram = &pram_defaults_iici, .substrate = &v8_substrate
+// What every member's profile shares but the CPU.
+#define V8_PROFILE_BASE                                                                                                \
+    .fpu_absent = true, .address_bits = 32, .storage = mac_storage_scsi_hd_bay,                                        \
+    .default_storage = mac_default_storage_hd0_cd3, .appletalk = true, .cdrom_drive = &scsi_cd_drive_applecd_sc_plus,  \
+    .pram = &pram_defaults_iici, .substrate = &v8_substrate
+
+// ...and with the 68030 every member but the LC has.
+#define V8_PROFILE_COMMON .cpu_model = 68030, .mmu_kind = MMU_68030_PMMU, V8_PROFILE_BASE
 
 // The V8 decoders: a 10 MB RAM space (soldered RAM plus a pair of 1, 2 or 4 MB
 // SIMMs; with 4 MB SIMMs the space hides 2 MB of a 4 MB soldered bank).
@@ -201,9 +220,25 @@ static const v8_board_t colorclassicii_board =
     .ram_default = 0x800000, .ram_max = 0x2400000, .ram_options = mac_ram_options_4mb_72pin_kb, .rom_size = 0x100000,  \
     .floppy_slots = mac_floppy_slots_1hd
 
+static const uint32_t lc_ram_options_kb[] = {2048, 4096, 6144, 10240, 0}; // LC Developer Note p. 11
 static const uint32_t lcii_ram_options_kb[] = {4096, 6144, 8192, 10240, 0};
 static const uint32_t classicii_ram_options_kb[] = {2048, 4096, 6144, 10240, 0}; // Developer Note p. 7
 static const uint32_t colorclassic_ram_options_kb[] = {4096, 6144, 8192, 10240, 0}; // Developer Note Figure 1-3
+
+const hw_profile_t machine_lc = {
+    .name = "Macintosh LC",
+    .id = "lc",
+    .freq = 15667200, // 15.6672 MHz
+    .rom_size = 0x80000, // 512 KB
+    V8_RAM,
+    .ram_options = lc_ram_options_kb,
+    .floppy_slots = mac_floppy_slots_1hd,
+    .builtin_video = &lcii_builtin_video,
+    .board = &lc_board,
+    .cpu_model = 68020,
+    .mmu_kind = MMU_NONE, // the PMMU socket a 68020 board leaves empty
+    V8_PROFILE_BASE,
+};
 
 const hw_profile_t machine_lcii = {
     .name = "Macintosh LC II",

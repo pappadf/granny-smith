@@ -75,6 +75,7 @@ extern const hw_profile_t machine_mac512ke;
 extern const hw_profile_t machine_se;
 extern const hw_profile_t machine_sefdhd;
 extern const hw_profile_t machine_classic;
+extern const hw_profile_t machine_lc;
 extern const hw_profile_t machine_lcii;
 extern const hw_profile_t machine_classicii;
 extern const hw_profile_t machine_colorclassic;
@@ -112,7 +113,7 @@ static const hw_profile_t *const builtin_machines[] = {
     &machine_lcii,    &machine_classicii,      &machine_colorclassic, &machine_pm7300, &machine_pm7600, &machine_pm8600,
     &machine_pm9600,  &machine_wgs9150,        &machine_wgs9150_120, &machine_lciii,  &machine_lciiip, &machine_lc520,
     &machine_lc550,   &machine_colorclassicii, &machine_c610,        &machine_c650,   &machine_q610,   &machine_q650,
-    &machine_q800,    &machine_pm7200,         &machine_lc475,       &machine_lc575,  &machine_q605,
+    &machine_q800,    &machine_pm7200,         &machine_lc475,       &machine_lc575,  &machine_q605,   &machine_lc,
 };
 // clang-format on
 static const size_t builtin_machine_count = sizeof(builtin_machines) / sizeof(builtin_machines[0]);

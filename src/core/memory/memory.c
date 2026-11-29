@@ -2495,6 +2495,18 @@ void memory_populate_ram_mirror(memory_map_t *mem, uint32_t mirror_start, uint32
 // Selection: the fast-path aliases
 // ============================================================================
 
+// Change a 32-bit map's bus address mask at run time (see memory.h).
+void memory_map_set_address_mask(memory_map_t *mem, uint32_t mask) {
+    if (!mem)
+        return;
+    // A 24-bit map's tables cover 16 MB only: its mask cannot widen.
+    GS_ASSERTF(mem->page_count == 1 << (32 - MEM_PAGE_SHIFT) || mask == 0x00FFFFFFUL,
+               "memory_map_set_address_mask: $%08X on a 24-bit map", mask);
+    mem->address_mask = mask;
+    if (mem == g_installed_map)
+        g_address_mask = mask;
+}
+
 void memory_map_select(memory_map_t *mem) {
     memory_map_t *prev = g_installed_map;
     g_installed_map = mem;
