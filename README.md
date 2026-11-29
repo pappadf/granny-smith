@@ -21,7 +21,7 @@ All models run their original ROMs unpatched, with devices emulated closely enou
 - **Macintosh SE/30, IIx, and IIcx** (the "GLUE" family)
 - **Macintosh IIfx**
 - **Macintosh IIci and IIsi** (the "MDU" family)
-- **Macintosh LC II, Classic II, and Color Classic** (the "V8" family)
+- **Macintosh LC, LC II, Classic II, and Color Classic** (the "V8" family)
 - **Macintosh LC III, LC III+, LC 520, LC 550, and Color Classic II** (the "Sonora" family)
 - **Macintosh Quadra 700, 900, and 950** (the "MCU" family)
 - **Macintosh Centris 610 and 650, and Quadra 610, 650, and 800** (the "MEMC" family)

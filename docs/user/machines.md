@@ -20,6 +20,7 @@ with this checksum in lower case and continues with a second, longer one
 | `97221136` | Universal IIx/IIcx/SE/30 ROM | SE/30, IIx, IIcx |
 | `368CADFE` | Macintosh IIci | IIci |
 | `36B7FB6C` | Macintosh IIsi | IIsi |
+| `350EACF0` | Macintosh LC | LC |
 | `35C28F5F` | Macintosh LC II | LC II |
 | `3193670E` | Macintosh Classic II | Classic II |
 | `ECD99DC0` | Macintosh Color Classic | Color Classic |
@@ -112,6 +113,7 @@ would.
 | Macintosh IIfx | `iifx` | 8 MB; 4–128 MB | Display Card 8•24 in slot 1 | two internal 1.4 MB | NuBus 1–6 |
 | Macintosh LC III (Performa 450) | `lciii` | 8 MB; 4, 5, 6, 8, 12, 20, 36 MB | built-in (13″ RGB 640×480 or 12″ RGB 512×384, up to 256 colours) | one internal 1.4 MB | — (PDS empty) |
 | Macintosh LC III+ (Performa 460–467) | `lciiip` | 8 MB; 4, 5, 6, 8, 12, 20, 36 MB | built-in (13″ RGB 640×480 or 12″ RGB 512×384, up to 256 colours) | one internal 1.4 MB | — (PDS empty) |
+| Macintosh LC | `lc` | 10 MB; 2, 4, 6, 10 MB | built-in (13″ RGB 640×480 up to 16 colours, or 12″ RGB 512×384 up to 256) | one internal 1.4 MB | — (PDS empty) |
 | Macintosh LC II (Performa 400–430) | `lcii` | 10 MB; 4, 6, 8, 10 MB | built-in (13″ RGB 640×480 up to 16 colours, or 12″ RGB 512×384 up to 256) | one internal 1.4 MB | — (PDS empty) |
 
 All have SCSI with a hard disk at ID 0 and a CD-ROM drive at ID 3 by
@@ -122,7 +124,8 @@ Display Card 24AC** and **Macintosh Display Card 8•24 GC**.
 Mac OS 7.6 and later need 32-bit: choose **32-bit** under **Addressing**
 (or `addressing=32` in a link), otherwise the system switches itself and
 restarts. The SE/30, IIx and IIcx ROMs are not 32-bit clean, so 32-bit mode
-on them also needs MODE32 installed on the startup disk.
+on them also needs MODE32 installed on the startup disk. The LC uses only
+8 MB in 24-bit mode; choose **32-bit** to use all 10 MB.
 
 ## 4. Quadra and Centris
 
@@ -213,6 +216,7 @@ Combinations the project tests regularly. Others may well work too.
 | SE/30, IIx, IIcx | System 6.0.x – 7.5; A/UX 3.0.1 (SE/30, IIx) |
 | IIci, IIsi | System 6.0.8 – 7.5, 7.6 (IIci); A/UX 3.0.1 (IIci) |
 | IIfx | System 6.0.8 – 7.6; A/UX 3.0.1 with X11; Mac OS 8.1 |
+| LC | System 6.0.8, 7.0.1, 7.1, 7.5.3 |
 | LC II, Classic II | System 7.0.1, 7.1; 7.5.3 (LC II) |
 | Color Classic | System 7.5.3, 7.6 (7.1 needs the machine's System Enabler) |
 | LC III, LC III+, LC 520, LC 550, Color Classic II | System 7.5.3, 7.6 (7.1 needs the machine's System Enabler) |

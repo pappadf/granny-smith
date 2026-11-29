@@ -32,6 +32,14 @@ All memory accesses are masked by `g_address_mask` before page table lookup:
 - **Plus (24-bit):** `g_address_mask = 0x00FFFFFF` — upper 8 bits discarded
 - **IIcx (32-bit):** `g_address_mask = 0xFFFFFFFF` — full 32-bit addressing
 
+The mask is the map's own (`memory_map_t.address_mask`, aliased by
+`g_address_mask` while the map is selected).  A board whose decoder switches
+between a 24-bit and a 32-bit map with no PMMU in the way — the Macintosh
+LC's V8 ([v8.md](../../machines/v8/v8.md) §3.1) — narrows and widens it at run
+time with `memory_map_set_address_mask`; the tables stay sized for the
+32-bit space, so either mask indexes inside them.  A 24-bit map's mask
+cannot widen.
+
 ## Access Paths
 
 ### Fast Path (Inline)

@@ -2,8 +2,8 @@
 // Copyright (c) pappadf
 
 // v8.c
-// The V8 family substrate -- see v8.h.  One build for the LC II (V8), the
-// Classic II (Eagle) and the Color Classic (Spice): the II-family core, VIA1
+// The V8 family substrate -- see v8.h.  One build for the LC and LC II (V8),
+// the Classic II (Eagle) and the Color Classic (Spice): the II-family core, VIA1
 // with the Egret or Cuda companion on its shift register, the Combo's SCC and 5380,
 // the sound block (an ASC subset), SWIM, the RBV-style pseudo-VIA2 at
 // $50F26000, the Ariel CLUT and the built-in video, and the V8's RAM decode.
