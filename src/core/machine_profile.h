@@ -60,10 +60,11 @@ typedef enum mmu_kind {
     MMU_68040, // Motorola 68040 integrated MMU (URP/SRP, fixed 3-level walk)
     MMU_PPC_601, // MPC601 integrated MMU (BAT + segment + hashed page table)
     MMU_PPC_604, // MPC604 integrated MMU (architected split I/D BATs + hashed page table)
+    MMU_68851, // Motorola MC68851 PMMU on a 68020's coprocessor interface
 } mmu_kind_t;
 
 // Wire string for an mmu_kind_t ("none" / "68030_pmmu" / "lisa_segment" /
-// "68040" / "ppc_601" / "ppc_604").
+// "68040" / "ppc_601" / "ppc_604" / "68851").
 const char *mmu_kind_to_string(mmu_kind_t kind);
 
 // Main-CPU architecture of a machine.  The tagged
@@ -71,7 +72,7 @@ const char *mmu_kind_to_string(mmu_kind_t kind);
 // core pointers is non-NULL, selected by this tag.  Derived from
 // hw_profile_t.cpu_model — never stored in the profile separately.
 typedef enum cpu_arch {
-    CPU_ARCH_M68K = 0, // Motorola 68000/68030/68040 (src/core/cpu/)
+    CPU_ARCH_M68K = 0, // Motorola 68000/68020/68030/68040 (src/core/cpu/)
     CPU_ARCH_PPC, // PowerPC — MPC601 / MPC604 / MPC750 (src/core/cpu/ppc/)
 } cpu_arch_t;
 
@@ -420,7 +421,7 @@ typedef struct hw_profile {
     const char *id; // Short token, e.g. "plus"
 
     // Processor
-    int cpu_model; // 68000, 68030
+    int cpu_model; // 68000, 68020, 68030, 68040, or a PowerPC id below
     uint32_t freq; // CPU clock in Hz
     // Typed MMU kind — the single source of truth behind the exported
     // `mmu.kind` capability.  FPU presence is derived from

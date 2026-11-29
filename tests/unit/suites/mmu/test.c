@@ -7,6 +7,7 @@
 #include "debug_mmu.h"
 #include "memory.h"
 #include "mmu.h"
+#include "mmu851.h"
 #include "test_assert.h"
 
 #include <stdint.h>
@@ -976,6 +977,92 @@ TEST(test_physical_read_bounds) {
 // Main
 // ============================================================================
 
+// ============================================================================
+// MC68851: the shared walker reporting in the 851's PSR layout
+// ============================================================================
+//
+// The 851's PSR (MC68851UM 6.1.8) agrees with the 68030's MMUSR on B, L, S,
+// W, I and N, puts M at bit 9 and adds G and C; an ATC (level-0) search
+// reports a refused translation as B and I and never L, S or N.  Its PSR is
+// written only by PTEST, PMOVE and PRESTORE -- a faulting access leaves it.
+TEST(test_68851_psr_layout) {
+    memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL, NULL);
+    uint8_t *ram = ram_native_pointer(mem, 0);
+    mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0, 0);
+    mmu_set_pmmu_model(mmu, MMU_PMMU_68851);
+    g_mmu = mmu;
+
+    // One long-format level (IS 0, TIA 8, PS 24): entry 0 a page with M, G
+    // and SG set; entry 1 supervisor-only; entry 2 invalid.
+    uint32_t level_a = 0x10000;
+    store_be32(ram + level_a + 0, (1u << 9) | (1u << 7) | (1u << 4) | DESC_DT_PAGE); // SG, G, M
+    store_be32(ram + level_a + 4, 0x00000000);
+    store_be32(ram + level_a + 8, (1u << 8) | DESC_DT_PAGE); // S
+    store_be32(ram + level_a + 12, 0x01000000);
+    store_be32(ram + level_a + 16, 0);
+    store_be32(ram + level_a + 20, 0);
+    mmu->tc = (1u << 31) | (24u << 20) | (8u << 12);
+    mmu->crp = ((uint64_t)((0x7FFFu << 16) | DESC_DT_TABLE8) << 32) | level_a;
+    mmu->enabled = true;
+    mmu_invalidate_tlb(mmu);
+
+    uint16_t psr = mmu_ptest(mmu, 0x00000000, false, true, 7, NULL);
+    ASSERT_EQ_INT(psr, PSR851_M | PSR851_G | PSR851_C | 1);
+    // A user test of the supervisor-only entry: S at levels 1-7, B|I at 0
+    psr = mmu_ptest(mmu, 0x01000000, false, false, 7, NULL);
+    ASSERT_EQ_INT(psr & (MMUSR_S | MMUSR_I | MMUSR_B), MMUSR_S);
+    psr = mmu_ptest(mmu, 0x01000000, false, false, 0, NULL);
+    ASSERT_EQ_INT(psr, MMUSR_B | MMUSR_I);
+    // The supervisor may use it: no S
+    psr = mmu_ptest(mmu, 0x01000000, false, true, 7, NULL);
+    ASSERT_EQ_INT(psr & MMUSR_S, 0);
+    // Invalid: I and the level count
+    psr = mmu_ptest(mmu, 0x02000000, false, true, 7, NULL);
+    ASSERT_EQ_INT(psr, MMUSR_I | 1);
+
+    // A faulting access does not touch the PSR
+    mmu->mmusr = 0x1234;
+    ASSERT_TRUE(!mmu_handle_fault(mmu, 0x02000000, false, true));
+    ASSERT_EQ_INT(mmu->mmusr, 0x1234);
+    // ...while the 68030's MMUSR takes the walk's status (A/UX relies on it)
+    mmu->pmmu_model = MMU_PMMU_68030;
+    ASSERT_TRUE(!mmu_handle_fault(mmu, 0x02000000, false, true));
+    ASSERT_TRUE((mmu->mmusr & MMUSR_I) != 0);
+
+    cleanup(mem, mmu);
+}
+
+// The 851 conditions test PSR bits B, L, S, A, W, I, G, C in pairs (set,
+// clear); its PSAVE frame is idle unless a breakpoint is enabled; and the
+// model setter strips transparent translation, which the 851 does not have.
+TEST(test_68851_conditions_frames_and_model) {
+    mmu_state_t *mmu = mmu_init(NULL, 0, 0, NULL, 0, 0, 0);
+    mmu->tt1_board = 0x00FF8507u;
+    mmu->tt0 = 0x40008507u;
+    mmu_set_pmmu_model(mmu, MMU_PMMU_68851);
+    ASSERT_EQ_INT((int)mmu->tt0, 0);
+    ASSERT_EQ_INT((int)mmu->tt1_board, 0);
+
+    mmu->mmusr = MMUSR_W | PSR851_G;
+    for (unsigned c = 0; c < 16; c++) {
+        bool set = (c >> 1) == 4 || (c >> 1) == 6; // W and G
+        ASSERT_EQ_INT(mmu851_condition(mmu, c), (c & 1) ? !set : set);
+    }
+
+    uint32_t frame[MMU851_FRAME_MAX_LONGS];
+    ASSERT_EQ_INT((int)mmu851_psave(mmu, frame), (int)MMU851_FRAME_IDLE_BYTES);
+    ASSERT_EQ_INT((int)(frame[0] >> 16), 0xC020);
+    ASSERT_EQ_INT((int)mmu851_frame_bytes(frame[0]), (int)MMU851_FRAME_IDLE_BYTES);
+    ASSERT_EQ_INT((int)mmu851_frame_bytes(0x00000000u), 4);
+    ASSERT_EQ_INT((int)mmu851_frame_bytes(0xC0280000u), (int)MMU851_FRAME_MID_BYTES);
+    ASSERT_EQ_INT((int)mmu851_frame_bytes(0xC0300000u), 0);
+    ASSERT_EQ_INT((int)mmu851_frame_bytes(0xA0200000u), 0);
+    mmu->bac[7] = BAC851_BPE;
+    ASSERT_EQ_INT((int)mmu851_psave(mmu, frame), (int)MMU851_FRAME_BKPT_BYTES);
+    ASSERT_EQ_INT((int)(frame[0] >> 16), 0xC048);
+    mmu_delete(mmu);
+}
+
 int main(void) {
     RUN(test_soa_identity_mapping);
     RUN(test_mmu_init_delete);
@@ -997,6 +1084,8 @@ int main(void) {
     RUN(test_physical_read_bounds);
     RUN(test_translate_with_crp_leaves_crp_untouched);
     RUN(test_write_physical_is_all_or_nothing);
+    RUN(test_68851_psr_layout);
+    RUN(test_68851_conditions_frames_and_model);
     printf("[PASS] All MMU tests passed\n");
     return 0;
 }

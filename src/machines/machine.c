@@ -131,7 +131,7 @@ const char *floppy_kind_to_string(floppy_kind_t kind) {
 }
 
 // Convert an mmu_kind_t to its wire string ("none" / "68030_pmmu" / "68040" /
-// "ppc_601" / "ppc_604" / "lisa_segment").  This is the value the capability probe exports as
+// "ppc_601" / "ppc_604" / "lisa_segment" / "68851").  This is the value the capability probe exports as
 // `mmu.kind` so the debug UI can pick the right register views.
 const char *mmu_kind_to_string(mmu_kind_t kind) {
     switch (kind) {
@@ -147,6 +147,8 @@ const char *mmu_kind_to_string(mmu_kind_t kind) {
         return "ppc_601";
     case MMU_PPC_604:
         return "ppc_604";
+    case MMU_68851:
+        return "68851";
     }
     return "none";
 }
@@ -479,7 +481,7 @@ static DEF_GETTER(attr_machine_created) {
 // from the model's display name.
 static value_t build_capabilities(const hw_profile_t *p) {
     value_map_builder_t *cpu = val_map_new();
-    val_map_put(cpu, "model", val_int((int64_t)p->cpu_model)); // 68000 / 68030 / 68040 / 601 / 604
+    val_map_put(cpu, "model", val_int((int64_t)p->cpu_model)); // 68000 / 68020 / 68030 / 68040 / 601 / 604
     val_map_put(cpu, "address_bits", val_int((int64_t)p->address_bits));
     val_map_put(cpu, "fpu", val_bool(profile_has_fpu(p)));
 
