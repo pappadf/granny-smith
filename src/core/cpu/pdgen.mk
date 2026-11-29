@@ -2,7 +2,7 @@
 #
 # Included by Makefile (wasm), Makefile.headless and tests/unit/common.mk:
 # the headers are derived from the two decode trees by
-# scripts/gen_pd_cases.py (docs/internals/core/cpu/predecode.md)
+# scripts/gen-pd-cases.py (docs/internals/core/cpu/predecode.md)
 # into one shared output tree under build/gen/, and every core file that
 # instantiates a predecoded executor includes them (-I$(PDGEN_OUT)).
 #
@@ -13,7 +13,7 @@ PDGEN_SAVED_GOAL := $(.DEFAULT_GOAL)
 
 GS_ROOT ?=
 PDGEN_OUT := $(GS_ROOT)build/gen
-PDGEN_SCRIPT := $(GS_ROOT)scripts/gen_pd_cases.py
+PDGEN_SCRIPT := $(GS_ROOT)scripts/gen-pd-cases.py
 PDGEN_CPU_TREE := $(GS_ROOT)src/core/cpu/cpu_decode.h
 PDGEN_PPC_TREE := $(GS_ROOT)src/core/cpu/ppc/ppc_decode.h
 PDGEN_CPU_HEADERS := $(PDGEN_OUT)/cpu_pd_t1_ids.h $(PDGEN_OUT)/cpu_pd_t1_classify.h $(PDGEN_OUT)/cpu_pd_t1_cases.h $(PDGEN_OUT)/cpu_pd_t1_names.h

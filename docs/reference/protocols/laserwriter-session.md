@@ -151,7 +151,7 @@ named after the SDK it was built with
 (`libplaten-<version>-wasm32-unknown-emscripten-<emsdk>.a`), the header
 (`platen-<version>.h`) and `SHA256SUMS`. `src/core/network/laserwriter.mk`
 pins the release in `PLATEN_VERSION` and, on the first `PLATEN=1` build,
-`scripts/fetch_platen.sh` downloads what that build needs into
+`scripts/fetch-platen.sh` downloads what that build needs into
 `local/platen/<version>/` and verifies it against the checksum file (a
 present file is re-verified, never re-downloaded):
 

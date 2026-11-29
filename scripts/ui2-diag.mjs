@@ -62,7 +62,7 @@ async function main() {
   // 1. Start the python dev server.
   const server = spawn(
     'python3',
-    ['scripts/dev_server.py', '--root', SERVE_ROOT, '--port', String(PORT)],
+    ['scripts/dev-server.py', '--root', SERVE_ROOT, '--port', String(PORT)],
     { cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   const serverOut = [];

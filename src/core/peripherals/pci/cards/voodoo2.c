@@ -137,7 +137,7 @@ LOG_USE_CATEGORY_NAME("voodoo2");
 
 // ============================================================
 // Register indices (dword offset/4) — V2 pp.22-26, cross-checked by
-// scripts/voodoo2/voodoo2_regs.py --check
+// scripts/voodoo2/voodoo2-regs.py --check
 // ============================================================
 
 #define R_STATUS        0x00
@@ -1402,7 +1402,7 @@ static void v2_setup_vertex(voodoo2_t *v) {
 
 // Alternate triangle mapping [V2 pp.27-29]: with fbiInit3[0]=1 and
 // address bit 21 set, each parameter's start/dX/dY become adjacent.
-// Generated from the same rule voodoo2_regs.py cross-validates: alt
+// Generated from the same rule voodoo2-regs.py cross-validates: alt
 // base+3i/+1/+2 -> std base+i / base+8+i / base+16+i, for the integer
 // block at dword 0x08 and the float block at 0x28.
 static int v2_alt_to_std(int idx) {
@@ -2175,7 +2175,7 @@ static void v2_reg_face_write(voodoo2_t *v, uint32_t off, uint32_t le_value) {
     uint32_t chip_mask = (off >> 10) & 0xFu;
     // The trace instrument: writes to the non-FIFO'd init/video/DAC
     // block at level 4, everything else at level 5 (read the offsets
-    // through scripts/voodoo2/voodoo2_regs.py for names).
+    // through scripts/voodoo2/voodoo2-regs.py for names).
     LOG(idx >= R_CMDFIFO_BASE && idx < V2_TMU_REG_FIRST ? 4 : 5, "wr $%03X = %08X (chip %X)", idx * 4, le_value,
         chip_mask);
     // With the CMDFIFO map enabled, direct writes outside the permitted

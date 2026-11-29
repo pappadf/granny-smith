@@ -27,7 +27,7 @@ case there is nothing to do.
   internals; `docs/user/` (end-user docs, no source checkout needed);
   `docs/reference/` (granny-smith-agnostic hardware/protocol/format
   reference: `hardware/`, `machines/<family>/`, `protocols/`, `formats/`,
-  planned `os/`), with one family/machine/device page set per machine
+  `os/`), with one family/machine/device page set per machine
   family — pages not yet written are placeholder stubs, marked
   `<!-- gs-doc-status: stub -->`; `docs/articles/` (curated long-form);
   `docs/notes/` (investigation logs, not reference). `docs/internals/`
@@ -80,7 +80,7 @@ Emulator modules (e.g., scsi, cpu) have `.c`/`.h` files in `src/core/*/` and doc
 68K fragments — `src/core/peripherals/nubus/vrom68k/`. Any m68k-targeted
 binutils works; override `M68K_AS`/`M68K_OBJCOPY` if yours differ. Shipped in
 the devcontainer image.)  
-**Local server:** `make run` (builds, then `scripts/dev_server.py` on :8080 — or the next free port if another checkout already holds it; each port is its own browser origin, so parallel instances do not share OPFS, localStorage or service workers). `RUN_PORT=n` to choose.  
+**Local server:** `make run` (builds, then `scripts/dev-server.py` on :8080 — or the next free port if another checkout already holds it; each port is its own browser origin, so parallel instances do not share OPFS, localStorage or service workers). `RUN_PORT=n` to choose.  
 **CI:** GitHub Actions workflows in `.github/workflows/`
 
 ## Building and Testing

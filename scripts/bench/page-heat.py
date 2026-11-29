@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) pappadf
-"""page_heat.py -- where the PowerPC rows spend their instructions, per page.
+"""page-heat.py -- where the PowerPC rows spend their instructions, per page.
 
 Boots each row, profiles a window on the predecoded tier, and reports what a
 page-granular translation tier would see: how few pages carry most of the
@@ -13,7 +13,7 @@ Needs a gs-headless built with the page-heat profiler:
 
   make -f Makefile.headless MODE=fast BUILD_DIR=build/headless-prof \\
        EXTRA_CFLAGS=-DPD_PROFILE
-  scripts/bench/page_heat.py --bin build/headless-prof/gs-headless
+  scripts/bench/page-heat.py --bin build/headless-prof/gs-headless
 
 The rows are tests/bench/<row>.lua plus pm6100-desktop (below), each
 with its own boot; the window starts where the row's boot ends.

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) pappadf
 #
-# mach64_regs.py
+# mach64-regs.py
 # The ATI mach64 register cross-reference, as DATA — I/O select and
 # memory-mapped DWORD offset per mnemonic, transcribed from the mach64
 # Register Reference Guide (RRG-S00700-05, 1994) Chapter 2, "Registers

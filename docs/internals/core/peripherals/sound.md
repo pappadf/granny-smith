@@ -344,7 +344,7 @@ Worklet path currently has minimal logging (can be expanded):
 
 The audio data path itself uses MessagePort (no SharedArrayBuffer), but the emulator runs with pthreads (`PROXY_TO_PTHREAD`), which requires cross-origin isolation (COOP/COEP) for the page as a whole. Use the integrated dev server which sets these headers:
 
-* `make run` → runs `scripts/dev_server.py` (serves on http://localhost:8080 with COOP/COEP)
+* `make run` → runs `scripts/dev-server.py` (serves on http://localhost:8080 with COOP/COEP)
 
 Autoplay policies: A user gesture is required to start audio in many browsers. Use the Run button or press a key/click inside the page; the UI resumes the `AudioContext` automatically on first gesture.
 

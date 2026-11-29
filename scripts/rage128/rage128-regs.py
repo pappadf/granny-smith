@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) pappadf
 #
-# rage128_regs.py
+# rage128-regs.py
 # The ATI Rage 128 GL register cross-reference, as DATA: every register's
 # name, the space it lives in and its offset there, with the manual page it
 # is defined on.  The name <-> offset table the Rage 128 card model, its
@@ -45,10 +45,10 @@
 #           VGA register banks -- never entered on a Macintosh
 #
 # Usage:
-#   rage128_regs.py NAME|OFFSET...      look up by name or by MMR offset
-#   rage128_regs.py --list [SPACE]      the whole table, or one space
-#   rage128_regs.py --c-defines [SPACE] `#define R128_<NAME> 0x...` lines
-#   rage128_regs.py --selftest
+#   rage128-regs.py NAME|OFFSET...      look up by name or by MMR offset
+#   rage128-regs.py --list [SPACE]      the whole table, or one space
+#   rage128-regs.py --c-defines [SPACE] `#define R128_<NAME> 0x...` lines
+#   rage128-regs.py --selftest
 
 import argparse
 import sys

@@ -12,7 +12,7 @@ Source: `src/core/cpu/predecode.[ch]` (the shared page pool),
 `cpu_pd_ids.h` / `cpu_pd_classify.h` / `cpu_pd_run.h` (68K, instantiated by
 `cpu_68000.c`, `cpu_68030.c`, `cpu_68040.c`), `ppc/ppc_pd_ids.h` /
 `ppc/ppc_pd_classify.h` / `ppc/ppc_pd_run.h` (PowerPC, instantiated by
-`ppc/ppc_run.c`), `scripts/gen_pd_cases.py` + `src/core/cpu/pdgen.mk` (the
+`ppc/ppc_run.c`), `scripts/gen-pd-cases.py` + `src/core/cpu/pdgen.mk` (the
 generated T1 headers under `build/gen/`), and the code-page half of
 `src/core/memory/memory.[ch]`.
 
@@ -323,7 +323,7 @@ it is the architectural record form, not an elision twin.
 | `cpu.c` | `cpu_pd_prop_init` (the property table) and `cpu_pd_id_name` (names for `predecode.hist`) |
 | `ppc/ppc_pd_ids.h`, `ppc/ppc_pd_classify.h`, `ppc/ppc_pd_run.h` | the same three roles for the PowerPC |
 | `ppc/ppc_internal.h` | `g_ppc_fetch.blk`: the block for the fetch window's page |
-| `scripts/gen_pd_cases.py`, `src/core/cpu/pdgen.mk` | generate `build/gen/{cpu,ppc}_pd_t1_{ids,classify,cases,names}.h` from the decode trees |
+| `scripts/gen-pd-cases.py`, `src/core/cpu/pdgen.mk` | generate `build/gen/{cpu,ppc}_pd_t1_{ids,classify,cases,names}.h` from the decode trees |
 | `memory.h` / `memory.c` | code regions, marks, `memory_write_fill`, `memory_host_written`, the refused-write record, `g_mem_slowpath_count` |
 
 `cpu_pd_run.h` is a **template**: each 68K core file includes it once,
@@ -550,7 +550,7 @@ A decode tree invokes one object-like `OP_` macro per leaf, nested inside
 those leaves.  Re-including the nested tree would not give one, because a C
 `case` binds to the innermost enclosing switch.
 
-`scripts/gen_pd_cases.py` (run by `pdgen.mk` whenever the tree or the
+`scripts/gen-pd-cases.py` (run by `pdgen.mk` whenever the tree or the
 script changes) scans the tree for every `OP_[A-Z0-9_]+` token, sorts the
 set so ids are stable across builds, and writes four headers that agree by
 construction:
@@ -1301,7 +1301,7 @@ The `predecode` node is a root sibling of `machine` (order 22, next to
 | `predecode.relookup_nomap` / `relookup_nopool` | RO | page transitions that found no fast-path read entry / that the pool declined (split into `lookup_noregion`, `lookup_held`) |
 | `predecode.hist([top])` | method | print the most-decoded ids per architecture with names and share (consumes the counts) |
 | `predecode.reset()` | method | drop every block and zero the counters |
-| `predecode.profile(path)` / `profile_reset()` | method | only in a `PD_PROFILE` build (`EXTRA_CFLAGS=-DPD_PROFILE`): write / restart the page-heat profile (per page: visits, instructions, runs per visit), read by `scripts/bench/page_heat.py` (`docs/guide/BENCHMARKS.md`) |
+| `predecode.profile(path)` / `profile_reset()` | method | only in a `PD_PROFILE` build (`EXTRA_CFLAGS=-DPD_PROFILE`): write / restart the page-heat profile (per page: visits, instructions, runs per visit), read by `scripts/bench/page-heat.py` (`docs/guide/BENCHMARKS.md`) |
 
 `predecode.enabled` switches at any time, mid-run, in every build; the
 two executors give the same guest timeline whichever ran which sprint.
