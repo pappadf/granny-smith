@@ -92,7 +92,7 @@ the devcontainer image.)
 
 **Run tests:**
 - Unit tests: `make -j$(nproc) -C tests/unit run` (~1.5 min at -j8; ~6 min serial) — uses the
-  `third-party/single-step-tests` (68000, MAME-derived), `third-party/m68k-test` (68000/68030/68040,
+  `third-party/single-step-tests` (68000, MAME-derived), `third-party/m68k-test` (68000/68020/68030/68040,
   sail model) and `third-party/powerpc-test` (601) corpora; all are submodules, so init them first.
   `CPU_TEST_PREDECODE=1`/`0` routes the CPU suites through the predecoded or the switch executor
 - Integration tests: `make integration-test` (all three tiers: the better part of an hour even with `-j$(nproc)`; `TIER=unit` takes about a minute, `TIER=matrix` about fifteen at -j — see docs/guide/TESTING.md) — builds headless emulator, runs tests in `tests/integration/`

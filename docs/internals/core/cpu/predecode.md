@@ -1,7 +1,7 @@
 # Predecoded interpreter cores
 
 The 68K and PowerPC cores each have two executors behind one entry point
-(`cpu_run_68000/68030/68040`, `ppc_run`): the original big-switch decoder
+(`cpu_run_68000/68020/68030/68040`, `ppc_run`): the original big-switch decoder
 (`cpu_run_*_switch`, the `while` loop in `ppc_run`) and the **predecoded
 executor** this document describes.  `predecode.enabled` selects between
 them at run time (default 1, with `predecode.elide` at 2); both are always
@@ -10,7 +10,7 @@ tests compare against.
 
 Source: `src/core/cpu/predecode.[ch]` (the shared page pool),
 `cpu_pd_ids.h` / `cpu_pd_classify.h` / `cpu_pd_run.h` (68K, instantiated by
-`cpu_68000.c`, `cpu_68030.c`, `cpu_68040.c`), `ppc/ppc_pd_ids.h` /
+`cpu_68000.c`, `cpu_68020.c`, `cpu_68030.c`, `cpu_68040.c`), `ppc/ppc_pd_ids.h` /
 `ppc/ppc_pd_classify.h` / `ppc/ppc_pd_run.h` (PowerPC, instantiated by
 `ppc/ppc_run.c`), `scripts/gen_pd_cases.py` + `src/core/cpu/pdgen.mk` (the
 generated T1 headers under `build/gen/`), and the code-page half of
