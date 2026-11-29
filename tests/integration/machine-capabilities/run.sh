@@ -453,6 +453,27 @@ for m in iix iifx; do
     assert_contains "$m" '{"id":"fd1","label":"Second internal floppy drive","types":[{"id":"none","label":"None"},{"id":"hd","label":"SuperDrive (1.4 MB)"}],"default":"none"}' "$m's second internal bay ships empty"
 done
 
+# The 68020 Macintosh II (glue/iix.c): the IIx's board with a 68020 and
+# 68881, the AMU in the PMMU socket (no MMU the CPU sees) or the optional
+# MC68851, six NuBus sockets opening with the Macintosh II Video Card; IWM
+# and 800K drives on the II, SWIM and SuperDrives on the II FDHD.
+for m in macii macii_pmmu maciifdhd; do
+    assert_contains "$m" '"cpu":{"model":68020,"address_bits":32,"fpu":true}' "$m has a 68020 and its FPU"
+    assert_contains "$m" '"nubus":true,"pci":false' "$m is a NuBus machine"
+    assert_contains "$m" '"freq":15667200' "$m runs at 15.6672 MHz"
+    assert_contains "$m" '{"id":"nubus_e","label":"NuBus slot 6"' "$m declares socket \$E"
+    assert_contains "$m" '"cards":[{"slot":"nubus_9","card":"mac_ii_video_card","options":{}}]' "$m opens with the Macintosh II Video Card"
+    assert_contains "$m" '{"id":"appletalk","label":"AppleTalk","kind":"choice","values":[{"id":"active","label":"Active"},{"id":"inactive","label":"Inactive"}],"default":"active"}' "$m has the AppleTalk option"
+done
+for m in macii maciifdhd; do
+    assert_contains "$m" '"mmu":{"present":false,"kind":"none"}' "$m's AMU is board logic, not an MMU"
+done
+assert_contains macii_pmmu '"mmu":{"present":true,"kind":"68851"}' "macii_pmmu has the MC68851"
+for m in macii macii_pmmu; do
+    assert_contains "$m" '"floppies":[{"id":"fd0","label":"Internal floppy drive","types":[{"id":"800k","label":"800K drive"}],"default":"800k"},{"id":"fd1","label":"Second internal floppy drive","types":[{"id":"none","label":"None"},{"id":"800k","label":"800K drive"}],"default":"none"}]' "$m has two internal 800K bays"
+done
+assert_contains maciifdhd '{"id":"fd1","label":"Second internal floppy drive","types":[{"id":"none","label":"None"},{"id":"hd","label":"SuperDrive (1.4 MB)"}],"default":"none"}' "maciifdhd's second internal bay ships empty"
+
 # The compact 68000 models beside the Plus (src/machines/compact): no MMU, no
 # FPU, no NuBus, AppleTalk on every one; SCSI from the SE on, none on the
 # 128K, 512K and 512K enhanced; the floppy positions of each.

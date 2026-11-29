@@ -1890,6 +1890,56 @@
       "addr32": false,
       "suite": "suite-memcjr",
       "media_gated": true
+    },
+    {
+      "machine": "macii",
+      "system": "6.0.8",
+      "card": "mac_ii_video_card",
+      "width": 640,
+      "height": 480,
+      "depth": 1,
+      "addr32": false,
+      "suite": "suite-macii"
+    },
+    {
+      "machine": "macii",
+      "system": "7.1",
+      "card": "mac_ii_video_card",
+      "width": 640,
+      "height": 480,
+      "depth": 1,
+      "addr32": false,
+      "suite": "suite-macii"
+    },
+    {
+      "machine": "macii_pmmu",
+      "system": "7.1",
+      "card": "mac_ii_video_card",
+      "width": 640,
+      "height": 480,
+      "depth": 1,
+      "addr32": false,
+      "suite": "suite-macii"
+    },
+    {
+      "machine": "maciifdhd",
+      "system": "6.0.8",
+      "card": "mac_ii_video_card",
+      "width": 640,
+      "height": 480,
+      "depth": 1,
+      "addr32": false,
+      "suite": "suite-macii"
+    },
+    {
+      "machine": "maciifdhd",
+      "system": "7.1",
+      "card": "mac_ii_video_card",
+      "width": 640,
+      "height": 480,
+      "depth": 1,
+      "addr32": false,
+      "suite": "suite-macii"
     }
   ]
 }
