@@ -19,7 +19,9 @@ byte access and answers a wide access with open bus; the SWIM's is
 `floppy_swim_stride_iface`, which hands every access, wide ones included, to
 the chip at the decoded register index. Every other SWIM machine decodes its
 own window over `floppy_get_memory_interface` (the SWIM's index-addressed
-register file).
+register file); so does the Macintosh II's GLUE with its IWM, whose
+`floppy_get_memory_interface` is the IWM's register file by index
+(`iwm_index_iface`).
 
 ## A select that reaches no drive
 
