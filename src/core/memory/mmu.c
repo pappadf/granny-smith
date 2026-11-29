@@ -368,6 +368,10 @@ static mmu_walk_result_t mmu_table_walk_from(mmu_state_t *mmu, uint64_t root_ptr
     // of putting it there.  mmu040.c already accumulates this way.
     bool acc_wp = false;
     bool acc_s = false;
+    // MC68851 shared-globally attribute (MC68851UM 5.1.6: conferred if set at
+    // any level, the root pointer's SG bit 41 included).  Collected for the
+    // 851's PTEST; the 68030 has no SG and ignores it.
+    bool acc_sg = ((root_upper >> 9) & 1) != 0;
 
     // Walk through up to 4 table levels (A, B, C, D)
     for (int level = 0; level < 4; level++) {
@@ -467,8 +471,10 @@ static mmu_walk_result_t mmu_table_walk_from(mmu_state_t *mmu, uint64_t root_ptr
         // is reassigned at the bottom of the loop: that reassignment describes
         // the NEXT level's format, not this one's.
         acc_wp |= ((desc_hi >> 2) & 1) != 0; // WP, both formats
-        if (long_desc)
+        if (long_desc) {
             acc_s |= ((desc_hi >> 8) & 1) != 0; // S, long format only
+            acc_sg |= ((desc_hi >> 9) & 1) != 0; // SG (MC68851), long format only
+        }
 
         // U (bit 3) is set on EVERY descriptor the search touches, pointer
         // tables included.  MC68030UM, descriptor field definitions: "This bit
@@ -522,6 +528,10 @@ static mmu_walk_result_t mmu_table_walk_from(mmu_state_t *mmu, uint64_t root_ptr
             result.write_protected = acc_wp;
             result.supervisor_only = acc_s;
             result.modified = (desc_hi >> 4) & 1;
+            // G (MC68851UM 5.1.5.3.7): bit 7 of a short page descriptor, bit 39
+            // -- bit 7 of the upper word -- of a long one.
+            result.gate = ((desc_hi >> 7) & 1) != 0;
+            result.shared = acc_sg;
 
             // M (bit 4) is set in the PAGE descriptor ahead of the write.
             // MC68030UM, descriptor field definitions: "The MC68030 sets the M
@@ -892,7 +902,7 @@ void mmu_invalidate_tlb(mmu_state_t *mmu) {
     // rebuild_soa_page. The eager repopulate that used to live here did a
     // linear scan of all g_page_count AoS slots (32 MB for SE/30) to find
     // ~1500 host-backed pages — that scan dominated SE/30 boot at 37% of
-    // CPU time. See docs/notes/mmu-tlb-invalidate-perf.md.
+    // CPU time. See docs/notes/2026-06-23-mmu-tlb-invalidate-perf.md.
 }
 
 // Shared tail of the fault path: after a fill attempt, if the SoA entry
@@ -996,8 +1006,11 @@ static bool mmu_handle_fault_internal(mmu_state_t *mmu, uint32_t logical_addr, b
     // `PTESTR #1,(A3),#7; PMOVE MMUSR,(A0)`; an interrupt between the two
     // replaced the PTEST's I with the interrupt's own successful walk, and
     // the kernel reported a "weird read access" and killed the process.
+    // The MC68851 is the exception: its PSR is "affected only by the PTEST,
+    // PMOVE to PSR, and PRESTORE instructions" (MC68851UM 6.1.8), and its
+    // fault handlers PTEST the fault address (6.3.1).
     bool walk_faults = !result.valid || (result.supervisor_only && !supervisor) || (result.write_protected && write);
-    if (mmu && walk_faults)
+    if (mmu && walk_faults && mmu->pmmu_model != MMU_PMMU_68851)
         mmu->mmusr = result.mmusr;
 
     if (!result.valid) {
@@ -1088,6 +1101,38 @@ bool mmu_pload(mmu_state_t *mmu, uint32_t logical_addr, bool write, bool supervi
     return mmu_handle_fault_internal(mmu, logical_addr, write, supervisor, false);
 }
 
+// The MC68851 PSR for a PTEST, from the shared walker's 68030-shaped result
+// (MC68851UM 6.1.8; M68000PRM PTEST (MC68851)).  The layouts agree on B, L,
+// S, W, I and N; they differ in M (bit 9 on the 851, where the walker reports
+// the 68030 model's bit 4), the 851's G and C, and its level-0 rules: an ATC
+// search reports a translation the table search would refuse as an entry with
+// its bus-error bit set (B and I), and never L, S or N.  At levels 1-7, B
+// means a bus error during the search, which the walker never meets, so a
+// limit violation is I and L alone.  S is a user-FC access meeting a
+// supervisor-only descriptor.  A (access levels) is not modelled: always 0.
+static uint16_t mmu_psr851(const mmu_walk_result_t *r, bool supervisor, unsigned level) {
+    uint16_t walk = r->mmusr;
+    uint16_t psr = walk & (MMUSR_W | MMUSR_I);
+    bool s_violation = (walk & MMUSR_S) && !supervisor;
+    if (level == 0) {
+        if ((walk & MMUSR_I) || s_violation)
+            psr |= MMUSR_B | MMUSR_I;
+    } else {
+        psr |= walk & (MMUSR_L | 7u);
+        if (s_violation)
+            psr |= MMUSR_S;
+    }
+    if (r->valid) {
+        if (r->modified)
+            psr |= PSR851_M;
+        if (r->gate)
+            psr |= PSR851_G;
+        if (r->shared)
+            psr |= PSR851_C;
+    }
+    return psr;
+}
+
 // PTEST: test address translation without faulting
 uint16_t mmu_test_address(mmu_state_t *mmu, uint32_t logical_addr, bool write, bool supervisor,
                           uint32_t *desc_addr_out) {
@@ -1129,10 +1174,11 @@ uint16_t mmu_ptest(mmu_state_t *mmu, uint32_t logical_addr, bool write, bool sup
         mmu_table_walk_from(mmu, use_srp ? mmu->srp : mmu->crp, use_srp ? "srp" : "crp", logical_addr, write,
                             supervisor, /*update_um=*/false, NULL, (int)(level & 7u));
 
-    mmu->mmusr = result.mmusr;
+    uint16_t status = mmu->pmmu_model == MMU_PMMU_68851 ? mmu_psr851(&result, supervisor, level) : result.mmusr;
+    mmu->mmusr = status;
     if (desc_addr_out)
         *desc_addr_out = result.descriptor_addr;
-    return result.mmusr;
+    return status;
 }
 
 // Public wrappers around the file-local phys_to_host / phys_is_writable.

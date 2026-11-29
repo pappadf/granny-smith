@@ -56,7 +56,7 @@ MD_NAME = re.compile(r"\b[A-Za-z0-9_.-]+\.md\b")
 ALLOWED_MD = {"AGENTS.local.md"}
 EXTERNAL_DOCS = {
     "docs/notes/2026-09-16-efterscript-platen-bridge.md",
-    "scripts/fetch_platen.sh",
+    "scripts/fetch-platen.sh",
 }
 
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,

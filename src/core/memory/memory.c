@@ -232,7 +232,10 @@ typedef struct memory {
     // globals alias them while the map is selected (memory_map_select).
     page_entry_t *page_table;
     int page_count;
-    uint32_t address_mask;
+    uint32_t address_mask; // the address space the page table spans (fixed)
+    // The CPU's address decode, aliased by g_address_mask while selected:
+    // address_mask unless the board narrowed it (memory_map_set_cpu_decode).
+    uint32_t cpu_address_mask;
     uintptr_t *supervisor_read, *supervisor_write, *user_read, *user_write;
     uint16_t *logpoint_page_count, *logpoint_phys_page_count;
     uint8_t *soa_chunk; // write-entry occupancy per 256-page chunk (g_mem_soa_chunk)
@@ -292,6 +295,13 @@ typedef struct memory {
     struct object *poke_object;
 
 } memory_map_t;
+
+// The address space the selected map's page table spans, for the paths that
+// register regions in it: the board may have narrowed the CPU's decode
+// (g_address_mask) since, but a region's pages are where its address is.
+static inline uint32_t map_space_mask(void) {
+    return g_installed_map ? g_installed_map->address_mask : g_address_mask;
+}
 
 // ============================================================================
 // Page Table Slow Paths
@@ -2284,8 +2294,8 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
 
     // Populate page table entries for the device's address range
     if (g_page_table) {
-        uint32_t start_page = (addr & g_address_mask) >> MEM_PAGE_SHIFT;
-        uint32_t end_page = ((addr + size - 1) & g_address_mask) >> MEM_PAGE_SHIFT;
+        uint32_t start_page = (addr & map_space_mask()) >> MEM_PAGE_SHIFT;
+        uint32_t end_page = ((addr + size - 1) & map_space_mask()) >> MEM_PAGE_SHIFT;
         assert(start_page < g_page_count && "device start address exceeds page table bounds");
         if (end_page < start_page)
             LOG(0, "memory_map_add('%s'): page range $%X..$%X is inverted; the region claims no pages",
@@ -2321,8 +2331,8 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
 static void clear_page_table_for_mapping(uint32_t addr, uint32_t size, const memory_interface_t *iface_ptr) {
     if (!g_page_table || size == 0)
         return;
-    uint32_t start_page = (addr & g_address_mask) >> MEM_PAGE_SHIFT;
-    uint32_t end_page = ((addr + size - 1) & g_address_mask) >> MEM_PAGE_SHIFT;
+    uint32_t start_page = (addr & map_space_mask()) >> MEM_PAGE_SHIFT;
+    uint32_t end_page = ((addr + size - 1) & map_space_mask()) >> MEM_PAGE_SHIFT;
     for (uint32_t p = start_page; p <= end_page && p < g_page_count; p++) {
         if (g_page_table[p].dev == iface_ptr) {
             memory_page_clear(p);
@@ -2505,12 +2515,25 @@ void memory_populate_ram_mirror(memory_map_t *mem, uint32_t mirror_start, uint32
 // Selection: the fast-path aliases
 // ============================================================================
 
+// Change the CPU's address decode on `mem` at run time (see memory.h).
+void memory_map_set_cpu_decode(memory_map_t *mem, uint32_t cpu_address_mask, memory_bus_err_window_t bus_err) {
+    if (!mem)
+        return;
+    mem->cpu_address_mask = cpu_address_mask & mem->address_mask; // never wider than the page table
+    mem->bus_err = bus_err;
+    if (g_installed_map != mem)
+        return; // memory_map_select aliases both when the map is selected
+    g_address_mask = mem->cpu_address_mask;
+    g_bus_err_lo = bus_err.lo;
+    g_bus_err_hi = bus_err.hi;
+}
+
 void memory_map_select(memory_map_t *mem) {
     memory_map_t *prev = g_installed_map;
     g_installed_map = mem;
     g_page_table = mem ? mem->page_table : NULL;
     g_page_count = mem ? (uint32_t)mem->page_count : 0;
-    g_address_mask = mem ? mem->address_mask : 0;
+    g_address_mask = mem ? mem->cpu_address_mask : 0;
     g_supervisor_read = mem ? mem->supervisor_read : NULL;
     g_supervisor_write = mem ? mem->supervisor_write : NULL;
     g_user_read = mem ? mem->user_read : NULL;
@@ -2688,6 +2711,7 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
         mem->address_mask = 0x00FFFFFFUL;
         mem->page_count = 1 << (24 - MEM_PAGE_SHIFT); // 4,096 pages
     }
+    mem->cpu_address_mask = mem->address_mask; // the CPU decodes the whole space
     size_t pages = (size_t)mem->page_count;
 
     // AoS cold-path page table (device dispatch)

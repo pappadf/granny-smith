@@ -90,6 +90,13 @@ void rbv_set_exp_callback(rbv_t *rbv, void (*cb)(void *ctx, uint8_t value), void
 // The expansion register's current value.
 uint8_t rbv_exp(rbv_t *rbv);
 
+// RvDataB (register 0, $50F26000) write callback: fires on every write with
+// the new value.  The Macintosh LC's V8 selects its address map with bit 3.
+void rbv_set_datab_callback(rbv_t *rbv, void (*cb)(void *ctx, uint8_t value), void *ctx);
+
+// RvDataB's current value.
+uint8_t rbv_datab(rbv_t *rbv);
+
 // === Interrupt sources ======================================================
 
 // Slot interrupt assert / clear.  slot 0 = built-in video (RvIRQ0), slots

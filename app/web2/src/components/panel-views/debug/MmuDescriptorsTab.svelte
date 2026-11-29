@@ -38,7 +38,7 @@
       ? w?.steps.find((s) => s.step === 'segment')
       : w?.steps.findLast((s) => s.fields.addr !== undefined);
     let fmt = formats[0] ?? '';
-    if (leaf && machine.mmuKind === '68030_pmmu')
+    if (leaf && (machine.mmuKind === '68030_pmmu' || machine.mmuKind === '68851'))
       fmt = leaf.fields.desc_lo !== undefined ? 'long' : 'short';
     if (leaf && machine.mmuKind === '68040' && formats.includes(String(leaf.fields.name)))
       fmt = String(leaf.fields.name);

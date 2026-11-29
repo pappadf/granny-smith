@@ -27,7 +27,7 @@ case there is nothing to do.
   internals; `docs/user/` (end-user docs, no source checkout needed);
   `docs/reference/` (granny-smith-agnostic hardware/protocol/format
   reference: `hardware/`, `machines/<family>/`, `protocols/`, `formats/`,
-  planned `os/`), with one family/machine/device page set per machine
+  `os/`), with one family/machine/device page set per machine
   family — pages not yet written are placeholder stubs, marked
   `<!-- gs-doc-status: stub -->`; `docs/articles/` (curated long-form);
   `docs/notes/` (investigation logs, not reference). `docs/internals/`
@@ -80,7 +80,7 @@ Emulator modules (e.g., scsi, cpu) have `.c`/`.h` files in `src/core/*/` and doc
 68K fragments — `src/core/peripherals/nubus/vrom68k/`. Any m68k-targeted
 binutils works; override `M68K_AS`/`M68K_OBJCOPY` if yours differ. Shipped in
 the devcontainer image.)  
-**Local server:** `make run` (builds, then `scripts/dev_server.py` on :8080 — or the next free port if another checkout already holds it; each port is its own browser origin, so parallel instances do not share OPFS, localStorage or service workers). `RUN_PORT=n` to choose.  
+**Local server:** `make run` (builds, then `scripts/dev-server.py` on :8080 — or the next free port if another checkout already holds it; each port is its own browser origin, so parallel instances do not share OPFS, localStorage or service workers). `RUN_PORT=n` to choose.  
 **CI:** GitHub Actions workflows in `.github/workflows/`
 
 ## Building and Testing
@@ -92,7 +92,7 @@ the devcontainer image.)
 
 **Run tests:**
 - Unit tests: `make -j$(nproc) -C tests/unit run` (~1.5 min at -j8; ~6 min serial) — uses the
-  `third-party/single-step-tests` (68000, MAME-derived), `third-party/m68k-test` (68000/68030/68040,
+  `third-party/single-step-tests` (68000, MAME-derived), `third-party/m68k-test` (68000/68020/68030/68040,
   sail model) and `third-party/powerpc-test` (601) corpora; all are submodules, so init them first.
   `CPU_TEST_PREDECODE=1`/`0` routes the CPU suites through the predecoded or the switch executor
 - Integration tests: `make integration-test` (all three tiers: the better part of an hour even with `-j$(nproc)`; `TIER=unit` takes about a minute, `TIER=matrix` about fifteen at -j — see docs/guide/TESTING.md) — builds headless emulator, runs tests in `tests/integration/`
@@ -199,6 +199,7 @@ to not break this rule in the first place.
 **Debug tools:**
 - `tools/disasm/disasm` — standalone 68K disassembler for ROM images and binaries (see `.agents/skills/disasm-tool/`)
 - `build/headless/gs-headless` — headless emulator with TCP shell for interactive debugging (see `.agents/skills/headless-debug/`)
+- `recorder` — records the screen and sound to a lossless video file, headless (`--record=<path>.mkv`) or in the browser (see `.agents/skills/screen-recording/`)
 
 - Core code prints through the output sink (`out_printf` / `out_puts` / `out_write`, `src/core/out.h`), never `printf`: the text reaches the client whose request it is (a terminal line's output records, a page leaf's answer). `LOG(...)` lines and text printed outside any request land in the **Terminal console** (browser terminal panel), not the JS console
 - In E2E tests, artifacts (traces, screenshots) land in `tests/e2e/test-results/<test-name>-<project>/`
@@ -264,7 +265,9 @@ simulated network are its siblings at the root:
   `mmu.peek(addr, [size], [space])` the same way —
   `docs/internals/core/debug/debug_mmu.md`),
   `machine.memory`, `machine.rom`, `machine.via1`/`via2`,
-  `machine.scc`, `machine.rtc`, `machine.adb.keyboard` / `machine.adb.mouse`,
+  `machine.scc`, `machine.rtc`, `machine.adb.keyboard` / `machine.adb.mouse`
+  (the input path on every machine; the node is *labelled* ADB only where
+  there is an ADB bus — "COPS" on a Lisa, "Keyboard & Mouse" on a Plus),
   `machine.floppy.drive[N].image`, `machine.scsi.device[N].image` (one
   `image` node under every drive and in `files.images[N]`:
   `docs/internals/core/storage/image_kind.md` §3),
@@ -280,7 +283,10 @@ simulated network are its siblings at the root:
   (Lisa adds `machine.hd` (ProFile, `machine.hd.image`) and `machine.power`;
   the G3 desktop adds `machine.ata.device[U].image`.)
 - **emulator services** (siblings of `machine`, in this fixed root order):
-  `scheduler`, `checkpoint`, `files` (host files, disk images and mounts:
+  `scheduler`, `checkpoint`, `recorder` (the screen and sound to a
+  lossless `.mkv` on the guest's clock: `recorder.start(path)` /
+  `recorder.stop()`; `docs/internals/core/record/record.md`), `files`
+  (host files, disk images and mounts:
   `files.ls`/`cp`/`create`/…, `files.images[N]`, `files.mounts[N]`,
   `files.archive`), `debug` (+ `.find`, `.mac`, `breakpoints`/`logpoints`/
   `watchpoints`), `log` (`log.set`, `log.levels`, `log.category["scsi"]`),

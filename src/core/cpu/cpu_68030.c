@@ -11,10 +11,10 @@
 #define CPU_DECODER_IS_68030 1
 
 #include "cpu_internal.h"
-#include "cpu_movec.h"
 #include "fpu.h"
 #include "gs_assert.h"
 #include "mmu.h"
+#include "mmu851.h"
 #include "pmmu_ext.h"
 
 #include "log.h"
@@ -26,6 +26,12 @@ LOG_USE_CATEGORY_NAME("cpu");
 #include "cpu_sprint.h"
 
 #include "cpu_ops.h"
+
+// MOVEC and the PMMU instruction steps the 68020 shares (cpu_pmmu.h).  The
+// 68030 CACR stores EI, FI, IBE, ED, FD, DBE and WA; CI/CEI/CD/CED are
+// write-only clears (MC68030UM 6.4.2).
+#define CPU_CACR_WRITABLE 0x3313u
+#include "cpu_pmmu.h"
 
 // ============================================================================
 // 68030 MMU instruction dispatcher (PMOVE/PFLUSH/PTEST/PLOAD)
@@ -39,21 +45,6 @@ LOG_USE_CATEGORY_NAME("cpu");
 //   010 = PMOVE (TC, SRP, CRP)
 //   011 = PMOVE (MMUSR)
 //   100 = PTEST
-
-// The function code a PLOAD or PTEST names in extension bits 4:0
-// (MC68030UM 7.4.27, 7.4.30): 1xxxx an immediate FC in bits 2:0, 01xxx the
-// low three bits of Dn, 00000 SFC, 00001 DFC.
-static uint32_t pmmu_fc(cpu_t *cpu, uint32_t fc_spec) {
-    if (fc_spec & 0x10u)
-        return fc_spec & 7u; // immediate FC
-    if (fc_spec & 0x08u)
-        return cpu->d[fc_spec & 7u] & 7u; // Dn low 3 bits
-    if (fc_spec == 0)
-        return cpu->sfc;
-    if (fc_spec == 1)
-        return cpu->dfc;
-    return cpu->supervisor != 0 ? 5u : 1u; // undefined encoding -- fall back
-}
 
 // PMOVE of a 32-bit transparent-translation register: to <ea> (rw = 1) or
 // from it, then flush the ATC.  TT ignores FD: over-flushing is
@@ -71,45 +62,6 @@ static void pmove_tt(cpu_t *cpu, mmu_state_t *mmu, uint32_t ea_mode, uint32_t ea
         *field = val;
         mmu_invalidate_tlb(mmu);
     }
-}
-
-// PMOVE of a 64-bit root pointer (SRP or CRP): to <ea> (rw = 1) or from it.
-// root is NULL with no MMU; fd (Force Descriptor) suppresses the ATC flush.
-static void pmove_root(cpu_t *cpu, mmu_state_t *mmu, uint32_t ea_mode, uint32_t ea_reg, uint32_t rw, uint32_t fd,
-                       uint64_t *root) {
-    uint32_t ea = calculate_ea(cpu, 8, ea_mode, ea_reg, true);
-    if (rw) {
-        uint64_t val = root ? *root : 0;
-        memory_write_uint32(ea, (uint32_t)(val >> 32));
-        memory_write_uint32(ea + 4, (uint32_t)val);
-        return;
-    }
-    // A faulting operand fetch must not commit a half-read root.
-    // Every comparable multi-access op guards; cpu_pmmu_general did
-    // not, so a bus error on either long left the register loaded
-    // from whatever the failed read returned.
-    uint32_t upper = memory_read_uint32(ea);
-    if (g_bus_error_pending)
-        return;
-    uint32_t lower = memory_read_uint32(ea + 4);
-    if (g_bus_error_pending)
-        return;
-    if (!root)
-        return;
-    *root = ((uint64_t)upper << 32) | lower;
-    // Validate DT field (bits 1:0 of upper word)
-    if ((upper & 3) == DESC_DT_INVALID) {
-        // MC68030UM 9.7.5.3: the register is loaded before the
-        // exception is taken (commit-then-except -- this is a
-        // post-instruction exception, so validate-before-commit
-        // would be wrong).  The flush was being skipped by the
-        // early break, leaving ATC entries from the old root.
-        mmu_invalidate_tlb(mmu);
-        exception(cpu, M68K_VEC_MMU_CONFIG, cpu->pc, cpu_get_sr(cpu));
-        return;
-    }
-    if (!fd)
-        mmu_invalidate_tlb(mmu);
 }
 
 static void cpu_pmmu_general(cpu_t *cpu, uint16_t opcode) {
@@ -144,19 +96,7 @@ static void cpu_pmmu_general(cpu_t *cpu, uint16_t opcode) {
         uint32_t flush_mode = x.sel;
         if (flush_mode == 0) {
             // PLOAD — force a table walk and load the ATC entry
-            uint32_t rw = x.rw; // 0=PLOADW (write test), 1=PLOADR (read test)
-            if (mmu) {
-                // FC specifier in extension word bits 4:0 (per MC68030UM § 7.4.27),
-                // same encoding as PTEST: 1xxxx → immediate FC = bits 2:0,
-                // 01xxx → FC from data register Dn, 00000 → SFC, 00001 → DFC.
-                // Walking the wrong root (always cpu->supervisor) would load the
-                // ATC with a translation from the supervisor-side root for a
-                // user-FC PLOAD.
-                uint32_t fc = pmmu_fc(cpu, x.fc5);
-                bool fc_supervisor = (fc & 4u) != 0;
-                uint32_t ea = calculate_ea(cpu, 4, ea_mode, ea_reg, true);
-                mmu_pload(mmu, ea, rw == 0, fc_supervisor);
-            }
+            pmmu_pload(cpu, mmu, &x, ea_mode, ea_reg);
         } else if (flush_mode == 1u || flush_mode == 4u || flush_mode == 6u) {
             // The only three PFLUSH modes the MC68030 implements (M68000PRM
             // PFLUSH, "Mode field"): 001 PFLUSHA, 100 PFLUSH FC,#mask,
@@ -168,8 +108,9 @@ static void cpu_pmmu_general(cpu_t *cpu, uint16_t opcode) {
             if (mmu)
                 mmu_invalidate_tlb(mmu);
         } else {
-            // Modes 010/011/101/111 are not MC68030 encodings; 010/011 are the
-            // 68851's PFLUSHS.  MC68030UM 10.3 lists PFLUSHS among the
+            // Modes 010/011/101/111 are not MC68030 encodings; 101/111 are the
+            // 68851's PFLUSHS and 010/011 its PVALID (M68000PRM).  MC68030UM
+            // 10.3 lists PFLUSHS among the
             // instructions that "must be avoided or emulated in the exception
             // routine for F-line unimplemented instructions".  Flushing the
             // whole ATC instead hid them completely.
@@ -186,58 +127,7 @@ static void cpu_pmmu_general(cpu_t *cpu, uint16_t opcode) {
 
         if (reg_select == 0) {
             // TC (Translation Control) — 32-bit
-            if (rw) {
-                // TC → EA
-                uint32_t ea = calculate_ea(cpu, 4, ea_mode, ea_reg, true);
-                memory_write_uint32(ea, mmu ? mmu->tc : 0);
-            } else {
-                // EA → TC
-                uint32_t ea = calculate_ea(cpu, 4, ea_mode, ea_reg, true);
-                uint32_t val = memory_read_uint32(ea);
-                if (g_bus_error_pending)
-                    break;
-                // FD (Force Descriptor) bit 8: when set, suppress ATC flush.
-                // Used by ROM "swap MMU state" sequences that need the OLD
-                // mapping to remain valid for the immediately following
-                // operand fetch (e.g. IIfx $40804C02 PMOVEFD CRP / $40804C06
-                // PMOVE TC — the TC operand at $8(A0) lives in the OLD
-                // mapping and a premature ATC flush in PMOVEFD CRP makes it
-                // unreachable, faulting the TC load and causing the boot's
-                // reset loop).
-                uint32_t fd = x.fd;
-                if (mmu) {
-                    // CACR bit 0 (EI): the instruction cache keeps serving the
-                    // code around the PC across the switch (mmu.h).
-                    if ((cpu->cacr & 1u) && !mmu->enabled && TC_ENABLE(val))
-                        mmu_icache_hold(mmu, cpu->pc, cpu->supervisor);
-                    mmu->tc = val;
-                    mmu->enabled = TC_ENABLE(val) != 0;
-                    // Validate TC configuration: IS+PS+TIA+TIB+TIC+TID must equal 32
-                    // PS field (bits 23:20) holds the page size exponent directly (valid: 8–15)
-                    if (mmu->enabled) {
-                        uint32_t sum = TC_IS(val) + TC_PS(val) + TC_TIA(val) + TC_TIB(val) + TC_TIC(val) + TC_TID(val);
-                        // MC68030UM 9.7.5.3: the consistency check fails if the
-                        // sum is not 32, AND separately if PS holds one of the
-                        // reserved values $0-$7.  Only the sum was checked.
-                        if (sum != 32 || TC_PS(val) < 8) {
-                            // MC68030UM 9.7.2: "If an MMU configuration
-                            // exception occurs, the TC register is updated with
-                            // the data, and the E bit is cleared."  Leaving
-                            // enabled set returned a guest probing for a
-                            // supported configuration from vector 56 with
-                            // translation still ON.  The flush must happen too:
-                            // the early break used to skip it, stranding ATC
-                            // entries built under the old TC.
-                            mmu->enabled = false;
-                            mmu_invalidate_tlb(mmu);
-                            exception(cpu, M68K_VEC_MMU_CONFIG, cpu->pc, cpu_get_sr(cpu));
-                            break;
-                        }
-                    }
-                    if (!fd)
-                        mmu_invalidate_tlb(mmu);
-                }
-            }
+            pmove_tc(cpu, mmu, ea_mode, ea_reg, rw, x.fd);
             break;
         }
 
@@ -272,57 +162,11 @@ static void cpu_pmmu_general(cpu_t *cpu, uint16_t opcode) {
         break;
     }
 
-    case PMMU_OP_PTEST: {
-        // PTEST
-        // Extension word bit 9 is the PTEST RW flag: per MC68030UM, 0 = PTESTW
-        // (simulate a write access), 1 = PTESTR (simulate a read access).  Our
-        // mmu_test_address takes `write` meaning "test as write", so map the
-        // bit directly (rw==0 → write=true).
-        uint32_t rw_bit = x.rw;
-        bool write = (rw_bit == 0);
-        uint32_t a_field = x.fd; // 1 = write descriptor addr to An
-        uint32_t a_reg = x.mask;
-        uint32_t level = x.sel;
-        // M68000PRM PTEST, "Level field": "When this field contains 0, the A
-        // field and the register field must also be 0.  The instruction takes
-        // an F-line exception when the level field is 0 and the A field is not
-        // 0."  A level-0 PTEST searches only the ATC, so there is no "last
-        // descriptor searched" to hand back, which is why the encoding is
-        // illegal rather than merely useless.
-        if (level == 0 && a_field != 0) {
-            f_trap(cpu, opcode);
+    case PMMU_OP_PTEST:
+        // PTEST (shared with the 68851: cpu_pmmu.h)
+        if (!pmmu_ptest(cpu, mmu, &x, opcode, ea_mode, ea_reg))
             return;
-        }
-        // FC specifier in extension word bits 4:0 (per MC68030UM § 7.4.30):
-        //   1xxxx → immediate FC = bits 2:0
-        //   01xxx → FC from data register Dn where n = bits 2:0
-        //   00000 → FC from SFC register
-        //   00001 → FC from DFC register
-        // The aux kernel's soft-walk helper issues `PTESTW D0,(A0),#7,A0`
-        // with D0 = user-data FC (1), and relies on PTEST walking the CRP
-        // (user root) not the SRP (supervisor root).  Walking the wrong
-        // root returns the supervisor 32-MB identity descriptor and makes
-        // the shlib loader write libc1_s bytes to supervisor-mapped
-        // phys (which is not where user pages actually live).
-        uint32_t fc = pmmu_fc(cpu, x.fc5);
-        bool fc_supervisor = (fc & 4u) != 0; // FC bit 2 = supervisor
-        uint32_t ea = calculate_ea(cpu, 4, ea_mode, ea_reg, true);
-        if (mmu) {
-            uint32_t desc_addr = 0;
-            uint16_t status = mmu_ptest(mmu, ea, write, fc_supervisor, level, &desc_addr);
-            mmu->mmusr = status;
-            // A-reg output: per MC68030UM, when the A-reg field is specified,
-            // the CPU writes the physical address of the last descriptor
-            // examined during the walk into the selected A-register.  The aux
-            // kernel's soft-walk helper uses `PTESTW ...,An` to read the PTE
-            // it just tested — without this, the helper sees a stale An and
-            // then reads nonsense memory, propagating an EFAULT up through
-            // uiomove/readi into the shlib loader as errno=ENOEXEC.
-            if (a_field)
-                cpu->a[a_reg] = desc_addr;
-        }
         break;
-    }
 
     default:
         // Reserved operation — ignore
@@ -331,49 +175,6 @@ static void cpu_pmmu_general(cpu_t *cpu, uint16_t opcode) {
 }
 
 // ============================================================================
-
-// MOVEC implementations — moved out of cpu_ops.h macros to reduce inline size.
-// Called from OP_MOVEC_RC_RN / OP_MOVEC_RN_RC after the privilege check in SUPER().
-// Returns 1 on success; calls illegal_instruction() and returns 0 on unknown control register.
-
-static int cpu_movec_rc_rn(cpu_t *cpu) {
-    movec_ext_t x = movec_ext(cpu);
-    uint32_t val = 0;
-    if (!movec_common_read(cpu, x.rc, &val)) {
-        switch (x.rc) {
-        case 0x002:
-            val = cpu->cacr;
-            break;
-        case 0x802:
-            val = cpu->caar;
-            break;
-        default:
-            illegal_instruction(cpu);
-            return 0;
-        }
-    }
-    *x.rn = val;
-    return 1;
-}
-
-static int cpu_movec_rn_rc(cpu_t *cpu) {
-    movec_ext_t x = movec_ext(cpu);
-    uint32_t val = *x.rn;
-    if (movec_common_write(cpu, x.rc, val))
-        return 1;
-    switch (x.rc) {
-    case 0x002:
-        cpu->cacr = val & 0x3313u;
-        break; /* 68030 CACR writable bits */
-    case 0x802:
-        cpu->caar = val;
-        break; /* cache address register: no-op */
-    default:
-        illegal_instruction(cpu);
-        return 0;
-    }
-    return 1;
-}
 
 // Hardware reset: emulates the RESET line being asserted by the GLU after a
 // double bus error halt.  The sequence matches real hardware:
@@ -433,7 +234,11 @@ void cpu_reset_to_vector_68030(cpu_t *restrict cpu) {
     // windows mapped that a cold machine does not have, jumped through a word
     // of RAM-test fill ($AAAAAAAA) and double-faulted into a reset loop.
     mmu_state_t *mmu = (mmu_state_t *)cpu->mmu;
-    if (mmu) {
+    if (mmu_is_68851(mmu)) {
+        // A 68020's MC68851 sits on the same reset as the CPU; its own rules
+        // (MC68851UM 4.1.1) clear TC.E, every BACx.E and AC.ALC.
+        mmu851_reset(mmu);
+    } else if (mmu) {
         mmu->enabled = false;
         mmu->tc = 0;
         mmu->tt0 &= ~0x8000u; // TTx.E, bit 15

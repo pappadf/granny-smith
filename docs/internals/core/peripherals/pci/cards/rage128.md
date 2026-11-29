@@ -81,7 +81,7 @@ it:
   and two packet streams being gathered (`main` for the ring and the PIO
   FIFO, `ind` for the indirect buffer, which a ring packet can call
   mid-stream).
-- `scripts/rage128/rage128_regs.py` — the register name ↔ offset table the
+- `scripts/rage128/rage128-regs.py` — the register name ↔ offset table the
   constants here are checked against.
 
 ## 3. Behaviour/algorithms

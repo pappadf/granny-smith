@@ -178,7 +178,8 @@ sprint's entry decides again.  Same semantics, no per-instruction test.
 
 ### The 68K decoder prologue
 
-The three 68K decoders (`cpu_68000.c`, `cpu_68030.c`, `cpu_68040.c`) share
+The four 68K decoders (`cpu_68000.c`, `cpu_68020.c`, `cpu_68030.c`,
+`cpu_68040.c`; the 68020 is [cpu_68020.md](cpu_68020.md)) share
 their operand, memory and exception macros (`cpu_decoder_macros.h`) and
 differ only in the `CPU_DECODER_PROLOGUE` / `CPU_DECODER_EPILOGUE` around the
 `cpu_decode.h` template. The once-per-sprint halves of those are

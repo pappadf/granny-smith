@@ -61,7 +61,7 @@ Output goes to the `build/` directory.
 make run               # Build and start HTTP server on :8080
 ```
 
-Or use `scripts/dev_server.py` directly. The dev server sets the required COOP/COEP headers for SharedArrayBuffer support.
+Or use `scripts/dev-server.py` directly. The dev server sets the required COOP/COEP headers for SharedArrayBuffer support.
 
 ## Testing
 
@@ -129,6 +129,9 @@ If the CI formatting check fails, the pre-commit hooks will catch it locally bef
 | Directory | Contents |
 |-----------|----------|
 | `src/core/` | Platform-agnostic emulator (CPU, memory, peripherals, etc.) |
+| `src/machines/` | Machine and family implementations (one directory per family) |
+| `src/codec/` | In-tree compression/checksum library (DEFLATE, LZMA, CRC, ...) |
+| `src/peeler/` | In-tree archive library (StuffIt, Zip, BinHex, ...) |
 | `src/platform/` | Platform-specific code (wasm/, headless/) |
 | `app/web2/` | Browser frontend (Svelte 5 + Vite + TS) |
 | `docs/` | Architecture and hardware documentation |
@@ -137,6 +140,12 @@ If the CI formatting check fails, the pre-commit hooks will catch it locally bef
 | `third-party/` | CPU test corpora (git submodules: single-step-tests, powerpc-test) |
 
 For a deeper overview, see [AGENTS.md](AGENTS.md).
+
+## Documentation
+
+- The documentation classes and their rules live in [`docs/README.md`](docs/README.md) (rules R1–R6).
+- A PR that adds a machine, family or device to `src/` also adds its `docs/reference/` page, at least as a stub, in the same PR.
+- The pre-commit hooks (see Code Style below) run the doc and link linters locally.
 
 ## Submission Process
 

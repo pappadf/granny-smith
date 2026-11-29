@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 // mmu.h
-// 68030 PMMU (Paged Memory Management Unit) interface.
+// 68030 PMMU / MC68851 (Paged Memory Management Unit) interface.
 // Implements lazy-fill TLB using SoA pointer arrays in memory.h.
 // Table walks resolve guest translation descriptors to physical addresses.
 
@@ -78,6 +78,37 @@ typedef struct mmu_host_region {
                 // e.g. the 8•24 GC's command-block window over its FB alias)
 } mmu_host_region_t;
 
+// Which paged MMU a mmu_state_t models (MC68030UM section 9; MC68851UM).
+// The register file, table walker, ATC model and SoA fill are one, shared:
+// the 68030's PMMU is, for translation, a subset of the MC68851.  The model
+// decides only the extras: the 851 adds DRP, PCSR, CAL/VAL/SCC/AC and the
+// breakpoint registers, reports PTEST results in its PSR layout and has no
+// transparent-translation registers.  MMU_PMMU_ABSENT is a bus map with no
+// translation unit behind it -- a 68020 whose PMMU socket is empty (or holds
+// board logic such as the Macintosh II's AMU): the CPU's coprocessor ID 0
+// then finds nothing, and nothing ever enables translation.
+typedef enum mmu_pmmu_model {
+    MMU_PMMU_68030 = 0, // the 68030's on-chip PMMU (the zero value: every existing board)
+    MMU_PMMU_68851, // an MC68851 on a 68020's coprocessor interface
+    MMU_PMMU_ABSENT, // no paged MMU: the state is only the physical bus map
+} mmu_pmmu_model_t;
+
+// MC68851 extras (MC68851UM 6.1): the PSR bits the 68030's MMUSR lacks, and
+// the PCSR, AC and BACx fields the model acts on.
+#define PSR851_A        (1u << 12) // access-level violation
+#define PSR851_M        (1u << 9) // modified
+#define PSR851_G        (1u << 8) // gate
+#define PSR851_C        (1u << 7) // globally shared
+#define PCSR851_F       (1u << 15) // the last CRP load flushed the task's ATC entries
+#define PCSR851_LW      (1u << 14) // lock warning
+#define AC851_MC        (1u << 7) // module control
+#define AC851_ALC_MASK  (3u << 4) // access-level control
+#define AC851_MDS_MASK  3u // module descriptor size
+#define AC851_WRITABLE  (AC851_MC | AC851_ALC_MASK | AC851_MDS_MASK)
+#define BAC851_BPE      (1u << 15) // breakpoint enable
+#define BAC851_WRITABLE (BAC851_BPE | 0xFFu) // BPE and the skip count
+#define RPT851_ENTRIES  8 // the root pointer table: one CRP per task alias
+
 // Result of a table walk
 typedef struct mmu_walk_result {
     uint32_t physical_addr; // resolved physical page address
@@ -88,6 +119,8 @@ typedef struct mmu_walk_result {
     bool supervisor_only; // S bit from descriptor
     bool write_protected; // W bit from descriptor
     bool modified; // M bit from descriptor
+    bool gate; // G bit of the page descriptor (MC68851 only: the 68030 ignores it)
+    bool shared; // SG in the root pointer or any long descriptor of the search (MC68851 only)
     uint16_t mmusr; // MMUSR bits for PTEST
 } mmu_walk_result_t;
 
@@ -203,7 +236,34 @@ typedef struct mmu_state {
     uint32_t icache_hold_log; // logical page of the held code
     uint32_t icache_hold_phys; // its physical page under the old translation
     uint8_t icache_hold; // 0 none, 1 armed, 2 armed past the PMOVE's own flush
+
+    // Which MMU this is (mmu_pmmu_model_t; 0, the 68030, for every board that
+    // does not say).  A construction fact the board sets once, before any
+    // guest code runs -- not guest state, so not checkpointed.
+    uint8_t pmmu_model;
+
+    // MC68851 registers (MC68851UM 6.1), zero and unused on the 68030.  The
+    // PSR is `mmusr` above: the two are the same register in two layouts.
+    uint64_t drp; // DMA root pointer (FC3 = 1 masters; the CPU never uses it)
+    uint16_t pcsr; // PMMU cache status: F, LW and the current task alias
+    uint16_t ac; // access control: MC, ALC, MDS
+    uint8_t cal; // current access level (bits 7:5)
+    uint8_t val; // validate access level (bits 7:5)
+    uint8_t scc; // stack change control
+    uint16_t bad[8]; // breakpoint acknowledge data
+    uint16_t bac[8]; // breakpoint acknowledge control: BPE and the skip count
+    // The root pointer table (MC68851UM 5.3): recently loaded CRP values, one
+    // per task alias, and the round-robin cursor that stands in for its
+    // pseudo-LRU replacement.  Only PCSR shows it to the guest.
+    uint64_t rpt[RPT851_ENTRIES];
+    uint8_t rpt_valid; // bit n: rpt[n] holds a CRP
+    uint8_t rpt_next; // replacement cursor
 } mmu_state_t;
+
+// True when this state models an MC68851 (the 68020's coprocessor PMMU).
+static inline bool mmu_is_68851(const mmu_state_t *mmu) {
+    return mmu && mmu->pmmu_model == MMU_PMMU_68851;
+}
 
 // === Lifecycle ===
 

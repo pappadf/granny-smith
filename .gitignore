@@ -67,5 +67,6 @@ __pycache__/
 # in .gitmodules the day a suite needs it.
 third-party/m68k-test/
 
-# Machine-local agent notes (never committed)
+# Machine-local agent notes and tool settings (never committed)
 *.local.md
+.claude/settings.local.json

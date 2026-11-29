@@ -20,13 +20,15 @@
 
 // CPU model identifiers (the sole definition; decoders reach it via cpu_internal.h)
 #define CPU_MODEL_68000 68000
+#define CPU_MODEL_68020 68020
 #define CPU_MODEL_68030 68030
 #define CPU_MODEL_68040 68040
 
 // True if the given CPU model carries (or is paired with) a floating-point
-// unit in the machines we emulate: the 68000 compacts have none; every
-// 68030 Mac we model ships an FPU (68882), and the 68040 integrates one
-// on-chip.  This is the single source of truth the machine capability
+// unit in the machines we emulate: the 68000 compacts have none; the 68020
+// and 68030 Macs pair with an external 68881/68882 on the coprocessor
+// interface (a board without one sets the profile's fpu_absent), and the
+// 68040 integrates one on-chip.  This is the single source of truth the machine capability
 // probe derives `fpu` from.  Implemented in cpu.c as an explicit 68K model
 // switch (not a `>=` compare) so a non-68K cpu_model — e.g. the PPC 601 —
 // can never satisfy it and allocate a 68881-format fpu_t by accident; the
@@ -82,6 +84,8 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu, checkpoint_t *checkpoint);
 // from the vectors at $0/$4.  The BUS half must already have run -- those
 // vectors are ROM only while the overlay is armed.  Level 2 (machine.reset(),
 // the reset button, Cuda CMD_RESET) is bus_reset plus one of these.
+// cpu_reset_to_vector_68030 also serves the 68000 and the 68020 (with its
+// MC68851, when one is fitted).
 void cpu_reset_to_vector_68030(cpu_t *restrict cpu);
 void cpu_reset_to_vector_68040(cpu_t *restrict cpu);
 

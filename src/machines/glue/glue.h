@@ -22,6 +22,7 @@
 
 struct adb;
 struct asc;
+struct glue_amu;
 struct floppy;
 struct mmu_state;
 struct nubus_card;
@@ -60,6 +61,10 @@ typedef struct glue_state {
     struct nubus_card *video_card;
 
     memory_interface_t io_interface; // registered at the $50000000 I/O region
+
+    // The Macintosh II's Address Management Unit in the PMMU socket (amu.h);
+    // NULL on every other board, the Macintosh II with an MC68851 included.
+    struct glue_amu *amu;
 } glue_state_t;
 
 // The GLUE family's machine state (cfg->machine_context).
@@ -113,6 +118,10 @@ typedef struct glue_board {
     void (*pre_devices)(config_t *cfg); // optional: before device construction (SE/30 VBL event type)
     void (*post_nubus)(config_t *cfg); // optional: after nubus_init (SE/30 VRAM/VROM wiring)
     void (*trigger_vbl)(config_t *cfg); // optional VBL override; NULL → the default GLUE NuBus VBL
+
+    // The floppy controller is an IWM (the Macintosh II's, 400K/800K GCR
+    // only) rather than the SWIM the 68030 boards and the II FDHD carry.
+    bool iwm;
 } glue_board_t;
 
 // The one GLUE-family substrate: SE/30, IIcx and IIx all bind

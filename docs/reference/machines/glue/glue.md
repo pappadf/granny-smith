@@ -37,7 +37,7 @@ the Macintosh SE with the GLUE IC in the Macintosh SE/30 and Macintosh II–fami
 The Guide's summary table of general-logic circuits lists GLUE for exactly this set: "Macintosh SE/30 —
 GLUE and video PALs; Macintosh II — GLUE; Macintosh IIx — GLUE; Macintosh IIcx — GLUE" [1] Table 3-7
 p. 111. The 68020 Macintosh II is the family's direct ancestor — it carries the same GLUE, the same
-address map and the same ROM — but it is a 68020 machine and its story belongs to its own page; every
+address map and the same ROM — but it is a 68020 machine and its story belongs to its own page, [macii.md](macii.md); every
 statement in this document is scoped to the three 68030 boards unless the II is named explicitly. The
 family's successors, the Macintosh IIci and later, replace the GLUE with the MDU/RBV pair; where the
 RBV inherited part of the GLUE's job, this page says so and cites

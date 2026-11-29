@@ -140,6 +140,16 @@ table. Each `member_t` is one of three kinds:
   `type()` could only reach a machine that had an `adb_t` to borrow a
   source from; it is per-machine now (`host_input.c`). A container with no
   state of its own — `machine.adb` — can stay a singleton.
+
+  `machine.adb` is also the one node whose **path and label part ways by
+  machine**. The path is the machine-independent spelling of "the keyboard
+  and the mouse" and is `adb` on every model; a Plus and a Lisa have no ADB
+  bus, and a device list is read as what the machine contains. So the swap
+  step labels the node for the active machine (`adb_bus_describe`): "ADB"
+  where there is an ADB transceiver (`cfg->adb`), the substrate's
+  `input_label` where it gives one (the Lisa's "COPS"), and "Keyboard &
+  Mouse" otherwise — a Plus, or no machine at all. Its doc follows the same
+  rule.
 - **`MK_METHOD`** — a callable taking declared `arg_decl_t` parameters
   and returning a `value_t`. Each parameter declares its kind,
   optional `width`, optional `enum_values`, optional `default_value`
@@ -220,6 +230,7 @@ weights named in `src/core/object/object_order.h`), fall in three domains:
 | 21 | `pacing` | emulator | the host's pacing setting (`mode`, `speed`, `min_speed`, `max_speed`), there with or without a machine; advanced |
 | 22 | `predecode` | emulator | the predecoded executors' switch (`enabled`), tuning (`elide`, `pool_cap`, the thrash rule), counters and `hist` ([predecode.md](../cpu/predecode.md)); advanced |
 | 23 | `jit` | emulator | the PowerPC translation tier's switch (`enabled`), tuning, counters and `trace` ([ppc_jit.md](../cpu/ppc/ppc_jit.md)); `available` is 0 in native builds; advanced |
+| 24 | `recorder` | emulator | the screen and sound to a lossless `.mkv` on the guest's clock: `start`, `stop`, `rate`, `audio`, … ([record.md](../record/record.md)) |
 | 30 | `files` | emulator | host files and disk images (`ls`, `cp`, `create`, …, `download`), `files.images[n]` (the machine's configured images), `files.mounts[n]` (the image-VFS auto-mount cache, indexed by a never-reused mount serial; `find(path)`, `[n].unmount()`), `files.archive` |
 | 40 | `debug` | emulator | breakpoints, logpoints, watchpoints, `debug.find` (memory search), `debug.mac` |
 | 50 | `log` | emulator | `log.set(cat, level=, …)`, `log.levels`, `log.category["<cat>"]` with `level` / `stdout` / `file` / `ts` / `pc` |
@@ -394,8 +405,8 @@ bool-typed argument slots only.
   time with per-fire bindings (`$value`/`$addr`/`$size` for logpoint
   messages).
 - **Tree layout:** emulated hardware lives under `machine.*`; tooling
-  and session surfaces (`scheduler`, `checkpoint`, `files`, `debug`,
-  `log`, `shell`, `catalog`) live at the root.
+  and session surfaces (`scheduler`, `checkpoint`, `recorder`, `files`,
+  `debug`, `log`, `shell`, `catalog`) live at the root.
 
 ## Typed dispatch validation
 

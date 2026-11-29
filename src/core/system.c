@@ -48,6 +48,7 @@
 #include "via.h"
 #include "vrom.h"
 #include "event/event.h"
+#include "record/record.h"
 
 #include <assert.h>
 #include <dirent.h>
@@ -612,7 +613,10 @@ static int sys_fd_pick(config_t *cfg, int preferred, const char *who) {
 }
 
 static int do_insert_fd(const char *path, int preferred, int writable_flag) {
-    bool writable = (writable_flag != 0); // default to writable unless explicitly 0
+    // Writable unless explicitly 0; by default a medium's own write
+    // protection (a MOOF capture's INFO flag) still holds.
+    bool writable = (writable_flag != 0);
+    bool honour_lock = writable_flag == FD_WRITABLE_DEFAULT;
 
     config_t *config = global_emulator;
     if (!config) {
@@ -624,8 +628,9 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
         return -1;
 
     char err[256];
-    image_t *disk =
-        image_open_kind(path, &(image_open_opts_t){.kind = IMAGE_KIND_FLOPPY, .writable = writable}, err, sizeof err);
+    image_t *disk = image_open_kind(
+        path, &(image_open_opts_t){.kind = IMAGE_KIND_FLOPPY, .writable = writable, .honour_media_lock = honour_lock},
+        err, sizeof err);
     if (!disk) {
         out_printf("fd insert: %s\n", err);
         return -1;
@@ -1227,6 +1232,14 @@ void system_swap_in(config_t *cfg, bool restored, const struct host_pacing *paci
     // SYSTEM tab shows "Macintosh IIcx" rather than the bare "machine"
     // segment.
     machine_set_active_label(cfg->machine->name);
+    // The keyboard-and-mouse node says what this machine has: ADB only where
+    // there is an ADB bus, else the substrate's own name for it (the Lisa's
+    // COPS) or the neutral default (a Plus).
+    const machine_substrate_t *substrate = cfg->machine->substrate;
+    if (cfg->adb)
+        adb_bus_describe("ADB", "Apple Desktop Bus: keyboard and mouse");
+    else
+        adb_bus_describe(substrate ? substrate->input_label : NULL, substrate ? substrate->input_doc : NULL);
 
     // The expansion buses' slot trees (machine.nubus.slot[N], machine.pci.
     // slot[N]) -- and with them machine.screen.source -- project this
@@ -1271,6 +1284,8 @@ void system_swap_in(config_t *cfg, bool restored, const struct host_pacing *paci
     event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_booted\",\"model\":\"%s\",\"restored\":%s}",
                 cfg->machine->id ? cfg->machine->id : "", restored ? "true" : "false");
     platform_machine_attached();
+    // A recording carries on over the new machine: a cut, or its next segment
+    recorder_machine_attached(restored);
 }
 
 // Shut the active machine down (system.h): the destroy step of build, swap,
@@ -1297,6 +1312,7 @@ bool system_shut_down(void) {
     memory_map_select(NULL);
     // The machine container shows the bare "machine" segment again.
     machine_set_active_label(NULL);
+    adb_bus_describe(NULL, NULL); // and the input node names no machine's wire
 
     LOG(1, "Machine shut down");
     event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_shut_down\"}");
@@ -1324,6 +1340,11 @@ void system_destroy(config_t *config) {
     // system_destroy(old) runs *after* system_create(new) has already
     // pinned a fresh emulator that still references the rom object.
     root_uninstall_if(config);
+
+    // The active machine going with nothing in its place (quit, shut down)
+    // ends a recording: the file is finalised while the machine still exists
+    if (global_emulator == config)
+        recorder_machine_gone();
 
     // The keyboard object goes with the root teardown: it is per machine, and
     // any typing still paced out on the scheduler is aimed at a machine that
@@ -1864,8 +1885,8 @@ bool system_checkpoint_probe(void) {
 
 // Insert a floppy image into a drive (or the first free drive when
 // drive < 0). Returns 0 on success, negative on error.
-int system_fd_insert(const char *path, int drive, bool writable) {
-    return do_insert_fd(path, drive, writable ? 1 : 0);
+int system_fd_insert(const char *path, int drive, int writable) {
+    return do_insert_fd(path, drive, writable);
 }
 
 // Attach a SCSI hard-disk image at `scsi_id`. Returns 0 / negative.

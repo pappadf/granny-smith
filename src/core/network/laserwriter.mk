@@ -15,7 +15,7 @@
 # The library comes prebuilt from EfterScript's releases, pinned by
 # PLATEN_VERSION: every tag attaches a host archive, an Emscripten archive
 # named after the SDK it was built with, the header, and SHA256SUMS.
-# scripts/fetch_platen.sh fetches and verifies them into PLATEN_CACHE, so
+# scripts/fetch-platen.sh fetches and verifies them into PLATEN_CACHE, so
 # PLATEN=1 needs no Rust toolchain.  Makefile.headless puts PLATEN_LIB_NATIVE
 # AFTER the objects on the link line — a static archive resolves only what
 # precedes it.  The Emscripten archive (PLATEN_LIB_WASM) links only with
@@ -76,17 +76,17 @@ PLATEN_LIB_NATIVE := $(PLATEN_CACHE)/$(PLATEN_ASSET_NATIVE)
 PLATEN_LIB_WASM   := $(PLATEN_CACHE)/$(PLATEN_ASSET_WASM)
 PLATEN_HEADER     := $(PLATEN_CACHE)/platen.h
 
-$(PLATEN_CACHE)/$(PLATEN_ASSET_HEADER): scripts/fetch_platen.sh
-	scripts/fetch_platen.sh $(PLATEN_VERSION) $(PLATEN_CACHE) $(PLATEN_ASSET_HEADER)
+$(PLATEN_CACHE)/$(PLATEN_ASSET_HEADER): scripts/fetch-platen.sh
+	scripts/fetch-platen.sh $(PLATEN_VERSION) $(PLATEN_CACHE) $(PLATEN_ASSET_HEADER)
 
 $(PLATEN_HEADER): $(PLATEN_CACHE)/$(PLATEN_ASSET_HEADER)
 	cp -f $< $@
 
-$(PLATEN_LIB_NATIVE): scripts/fetch_platen.sh
-	scripts/fetch_platen.sh $(PLATEN_VERSION) $(PLATEN_CACHE) $(PLATEN_ASSET_NATIVE)
+$(PLATEN_LIB_NATIVE): scripts/fetch-platen.sh
+	scripts/fetch-platen.sh $(PLATEN_VERSION) $(PLATEN_CACHE) $(PLATEN_ASSET_NATIVE)
 
-$(PLATEN_LIB_WASM): scripts/fetch_platen.sh
-	scripts/fetch_platen.sh $(PLATEN_VERSION) $(PLATEN_CACHE) $(PLATEN_ASSET_WASM)
+$(PLATEN_LIB_WASM): scripts/fetch-platen.sh
+	scripts/fetch-platen.sh $(PLATEN_VERSION) $(PLATEN_CACHE) $(PLATEN_ASSET_WASM)
 endif
 
 # What a Rust staticlib needs from the system on Linux, verbatim from

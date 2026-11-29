@@ -75,7 +75,7 @@ include $(WORKSPACE_ROOT)/src/sources.mk
 # it is built on.  A suite linking storage.c or image.c sets
 # USE_SOURCE_LAYER := 1 before including this file.
 SOURCE_LAYER_SRCS := $(addprefix $(CORE_DIR)/storage/,source.c source_cache.c chunk_cache.c format_registry.c \
-                       image_chunkmap.c image_ndif.c image_qcow2.c image_udif.c image_moof.c image_scratch.c \
+                       image_chunkmap.c image_ndif.c image_qcow2.c image_udif.c image_moof.c image_capture.c image_scratch.c \
                        udif_writer.c image_volume.c gcr.c resource_fork.c \
                        macroman.c storage_util.c) \
                      $(PEELER_SRC) $(CODEC_SRC)
@@ -88,7 +88,7 @@ INCLUDE_FLAGS ?= -I$(UNIT_ROOT)/support \
                  -include $(UNIT_ROOT)/support/platform.h \
                  -include $(UNIT_ROOT)/support/log.h
 
-# The predecoded cores include generated T1 headers (scripts/gen_pd_cases.py);
+# The predecoded cores include generated T1 headers (scripts/gen-pd-cases.py);
 # they are produced once into $(WORKSPACE_ROOT)/build/gen for every suite.
 GS_ROOT := $(WORKSPACE_ROOT)/
 include $(WORKSPACE_ROOT)/src/core/cpu/pdgen.mk
@@ -142,6 +142,7 @@ else ifeq ($(TEST_HARNESS),cpu)
                $(UNIT_ROOT)/support/stub_assert.c
   EMU_SRCS += $(EMU_ROOT)/core/cpu/cpu.c \
               $(EMU_ROOT)/core/cpu/cpu_68000.c \
+              $(EMU_ROOT)/core/cpu/cpu_68020.c \
               $(EMU_ROOT)/core/cpu/cpu_68030.c \
               $(EMU_ROOT)/core/cpu/cpu_68040.c \
               $(EMU_ROOT)/core/cpu/predecode.c \
@@ -154,6 +155,7 @@ else ifeq ($(TEST_HARNESS),cpu)
               $(EMU_ROOT)/core/memory/memory_class.c \
               $(EMU_ROOT)/core/memory/mmu.c \
               $(EMU_ROOT)/core/memory/mmu040.c \
+              $(EMU_ROOT)/core/memory/mmu851.c \
               $(EMU_ROOT)/core/debug/debug_mmu.c \
               $(EMU_ROOT)/core/object/alias.c \
               $(EMU_ROOT)/core/object/meta.c \

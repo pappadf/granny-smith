@@ -17,13 +17,15 @@
 #include "memory.h"
 #include "mmu.h"
 #include "mmu040.h"
+#include "mmu851.h"
 #include "rtc.h"
 #include "scc.h"
 #include "scheduler.h"
 
 LOG_USE_CATEGORY_NAME("system");
 
-// Create + attach the 68030 PMMU over a board's ROM window — see header.
+// Create + attach the 68030 PMMU (or a 68020's MC68851 / empty socket) over a
+// board's ROM window — see header.
 struct mmu_state *m68k_board_build_mmu(config_t *cfg, uint32_t rom_base, uint32_t rom_end) {
     uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
     uint32_t ram_size = cfg->ram_size;
@@ -34,6 +36,15 @@ struct mmu_state *m68k_board_build_mmu(config_t *cfg, uint32_t rom_base, uint32_
         LOG(0, "Error: out of memory constructing the PMMU");
         return NULL; // m68k_board_build_mmu returns the MMU, not a status
     }
+    // Which paged MMU the state models: a 68020 board has an MC68851 in its
+    // PMMU socket (mmu_kind MMU_68851) or nothing there -- an empty socket, or
+    // board logic such as the Macintosh II's AMU -- and then the state is only
+    // the bus map (mmu.h, mmu_pmmu_model_t).  Before cpu_attach_mmu, which
+    // picks the inspector by it.
+    if (cfg->machine->mmu_kind == MMU_68851)
+        mmu_set_pmmu_model(mmu, MMU_PMMU_68851);
+    else if (cfg->machine->cpu_model == CPU_MODEL_68020)
+        mmu_set_pmmu_model(mmu, MMU_PMMU_ABSENT);
     // Set both, always together: the fault hook runs on the map's PMMU and
     // the 68030 bus-error path reads cpu->mmu (asserted equal there).
     memory_map_set_pmmu(cfg->memory_map, mmu);
