@@ -252,3 +252,12 @@ Measured (native, 4 G scheduler slots of the 8500 boot; 8.2 G of the beige G3's 
 | `files` | 32 fetched + 12 waited | 134–180 fetched + 1–29 waited |
 
 The screens at the end were identical in every mode, and natively the boot took the same time within noise (1–2 %).
+
+In the browser (`perf-boot-governor`, the 8500 boot under the default pacing with the translation tier; seconds until the guest had retired 2 G and 4 G instructions, median of three runs from the raw image, two from a UDIF copy of it):
+
+| | before the base cache | cache only (`readahead = off`) | cache and read-ahead (`files`) |
+|---|---:|---:|---:|
+| raw image, 2 G / 4 G | 43.2 / 82.4 | 35.0 / 69.8 | 34.3 / 69.0 |
+| UDIF copy, 2 G / 4 G | 37.2 / 71.5 | 38.6 / 74.0 | 36.6 / 71.1 |
+
+The cache is what the raw image needed: every sector read had been a round trip to the OPFS thread, and a compressed image already went through a cache of its own. Read-ahead cuts the chunks the guest waits for from about 280 to 80–100 in the browser too, but on this boot that is within the noise: what is left of the governor's slow-downs is not the disk.
