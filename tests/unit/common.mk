@@ -77,6 +77,7 @@ include $(WORKSPACE_ROOT)/src/sources.mk
 SOURCE_LAYER_SRCS := $(addprefix $(CORE_DIR)/storage/,source.c source_cache.c chunk_cache.c format_registry.c \
                        image_chunkmap.c image_ndif.c image_qcow2.c image_udif.c image_moof.c image_capture.c image_scratch.c \
                        udif_writer.c image_volume.c gcr.c resource_fork.c \
+                       disk_io.c \
                        macroman.c storage_util.c) \
                      $(PEELER_SRC) $(CODEC_SRC)
 

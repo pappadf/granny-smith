@@ -14,6 +14,7 @@
 #include "core_init.h"
 #include "cpu.h"
 #include "debug.h"
+#include "disk_io.h"
 #include "floppy.h"
 #include "gs_assert.h"
 #include "gs_lua.h"
@@ -1214,6 +1215,10 @@ int main(int argc, char *argv[]) {
     recorder_settings()->threaded = !recorder_inline;
     if (!g_io_sync && !io_worker_start(256u << 10))
         fprintf(stderr, "headless: I/O worker could not be started; writes run inline\n");
+    // The disk thread: read-ahead and write-behind for disk images
+    // (storage/disk_io.h); --io=sync leaves disk I/O on this thread too
+    if (!g_io_sync && !disk_io_start())
+        fprintf(stderr, "headless: disk thread could not be started; disk I/O runs inline\n");
 
     // Apply --var definitions (after core_init): `vars.NAME` in a script.
     for (int i = 0; i < var_count; i++) {
