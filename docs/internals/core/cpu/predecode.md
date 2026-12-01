@@ -1,7 +1,7 @@
 # Predecoded interpreter cores
 
 The 68K and PowerPC cores each have two executors behind one entry point
-(`cpu_run_68000/68030/68040`, `ppc_run`): the original big-switch decoder
+(`cpu_run_68000/68020/68030/68040`, `ppc_run`): the original big-switch decoder
 (`cpu_run_*_switch`, the `while` loop in `ppc_run`) and the **predecoded
 executor** this document describes.  `predecode.enabled` selects between
 them at run time (default 1, with `predecode.elide` at 2); both are always
@@ -10,9 +10,9 @@ tests compare against.
 
 Source: `src/core/cpu/predecode.[ch]` (the shared page pool),
 `cpu_pd_ids.h` / `cpu_pd_classify.h` / `cpu_pd_run.h` (68K, instantiated by
-`cpu_68000.c`, `cpu_68030.c`, `cpu_68040.c`), `ppc/ppc_pd_ids.h` /
+`cpu_68000.c`, `cpu_68020.c`, `cpu_68030.c`, `cpu_68040.c`), `ppc/ppc_pd_ids.h` /
 `ppc/ppc_pd_classify.h` / `ppc/ppc_pd_run.h` (PowerPC, instantiated by
-`ppc/ppc_run.c`), `scripts/gen_pd_cases.py` + `src/core/cpu/pdgen.mk` (the
+`ppc/ppc_run.c`), `scripts/gen-pd-cases.py` + `src/core/cpu/pdgen.mk` (the
 generated T1 headers under `build/gen/`), and the code-page half of
 `src/core/memory/memory.[ch]`.
 
@@ -298,7 +298,7 @@ they are never overwriters and never elided.
 | Branches | `b`, `bl`, `bdnz`, `bc` true/false (each `_IN` / `_OUT`), `blr`, `bctr` |
 | SPR and CR moves | `mflr`, `mtlr`, `mfctr`, `mtctr`, `mfxer`, `mtxer`, `mfcr`, `mtcrf` |
 | CR logic | the eight CR logical ops, `mcrf` |
-| Sync and cache | a shared `NOP` (`sync`, `eieio`, `icbi`, `dcbt`, `dcbtst`, `dcbst`, `dcbf`), `isync` |
+| Sync and cache | a shared `NOP` (`sync`, `eieio`, `dcbt`, `dcbtst`), `isync`; `icbi`, `dcbst` and `dcbf` stay T1, since they translate their address and can take a DSI |
 | Loads and stores | the D-form integer accesses with rA ≠ 0: `lwz`/`lwzu`, `lbz`/`lbzu`, `lhz`/`lhzu`, `lha`/`lhau`, `stw`/`stwu`, `stb`/`stbu`, `sth`/`sthu` (§3.10) |
 
 The other loads and stores stay **T1**: the X-forms, the D-forms with
@@ -323,7 +323,7 @@ it is the architectural record form, not an elision twin.
 | `cpu.c` | `cpu_pd_prop_init` (the property table) and `cpu_pd_id_name` (names for `predecode.hist`) |
 | `ppc/ppc_pd_ids.h`, `ppc/ppc_pd_classify.h`, `ppc/ppc_pd_run.h` | the same three roles for the PowerPC |
 | `ppc/ppc_internal.h` | `g_ppc_fetch.blk`: the block for the fetch window's page |
-| `scripts/gen_pd_cases.py`, `src/core/cpu/pdgen.mk` | generate `build/gen/{cpu,ppc}_pd_t1_{ids,classify,cases,names}.h` from the decode trees |
+| `scripts/gen-pd-cases.py`, `src/core/cpu/pdgen.mk` | generate `build/gen/{cpu,ppc}_pd_t1_{ids,classify,cases,names}.h` from the decode trees |
 | `memory.h` / `memory.c` | code regions, marks, `memory_write_fill`, `memory_host_written`, the refused-write record, `g_mem_slowpath_count` |
 
 `cpu_pd_run.h` is a **template**: each 68K core file includes it once,
@@ -336,7 +336,6 @@ defines:
 #define PD_DECODE_NAME   cpu_pd_decode_68030   // lazy decode + elision pass
 #define PD_TREE_NAME     cpu_pd_tree_68030     // the classifier's tree instantiation
 #define PD_CLASSIFY_NAME cpu_pd_classify_68030 // the classifier entry point
-#define PD_HW_RESET(c)   ...                   // the double-bus-fault reset
 #include "cpu_pd_run.h"
 ```
 
@@ -551,7 +550,7 @@ A decode tree invokes one object-like `OP_` macro per leaf, nested inside
 those leaves.  Re-including the nested tree would not give one, because a C
 `case` binds to the innermost enclosing switch.
 
-`scripts/gen_pd_cases.py` (run by `pdgen.mk` whenever the tree or the
+`scripts/gen-pd-cases.py` (run by `pdgen.mk` whenever the tree or the
 script changes) scans the tree for every `OP_[A-Z0-9_]+` token, sorts the
 set so ids are stable across builds, and writes four headers that agree by
 construction:
@@ -600,8 +599,9 @@ predecoded code.
 | `ipc` | the guest address of the instruction being dispatched (`page_lo + 2 * (cur - blk->e)`, computed as `((uintptr_t)cur >> 2) + ipc_bias`: entries are 8 bytes and instruction words 2, and `ipc_bias` is set when a block is entered) |
 | `pd_held` | the current page was declined by the pool: stay generic without re-asking until the PC leaves it |
 
-**Prologue** (the switch core's, minus the loop):
-- if `cpu->halted` is set (a double bus fault), run `PD_HW_RESET`;
+**Prologue** (the switch core's, minus the loop: both call
+`m68k_sprint_enter`, and the exit `m68k_sprint_exit`, from `cpu_sprint.h`):
+- if `cpu->halted` is set (a double bus fault), run `m68k_hw_reset`;
 - on the 030/040, select the active SoA tables for the current mode;
 - `cpu_check_interrupt`;
 - publish `g_bus_error_instr_ptr`;
@@ -1309,17 +1309,18 @@ The `predecode` node is a root sibling of `machine` (order 22, next to
 | `predecode.relookup_nomap` / `relookup_nopool` | RO | page transitions that found no fast-path read entry / that the pool declined (split into `lookup_noregion`, `lookup_held`) |
 | `predecode.hist([top])` | method | print the most-decoded ids per architecture with names and share (consumes the counts) |
 | `predecode.reset()` | method | drop every block and zero the counters |
-| `predecode.profile(path)` / `profile_reset()` | method | only in a `PD_PROFILE` build (`EXTRA_CFLAGS=-DPD_PROFILE`): write / restart the page-heat profile (per page: visits, instructions, runs per visit), read by `scripts/bench/page_heat.py` (`docs/guide/BENCHMARKS.md`) |
+| `predecode.profile(path)` / `profile_reset()` | method | only in a `PD_PROFILE` build (`EXTRA_CFLAGS=-DPD_PROFILE`): write / restart the page-heat profile (per page: visits, instructions, runs per visit), read by `scripts/bench/page-heat.py` (`docs/guide/BENCHMARKS.md`) |
 
 `predecode.enabled` switches at any time, mid-run, in every build; the
 two executors give the same guest timeline whichever ran which sprint.
 
-Typical uses:
+Typical uses, at the terminal: A/B a row against the switch core; which
+shapes does this workload decode; how much falls back, and why:
 
 ```
-predecode.enabled = 0                    # A/B a row against the switch core
-predecode.hist 30                        # which shapes does this workload decode?
-echo ${predecode.generic_steps} ${predecode.demotions}   # how much falls back, and why
+predecode.enabled = 0
+predecode.hist 30
+print(predecode.generic_steps, predecode.demotions)
 ```
 
 ## 5. Checkpointing

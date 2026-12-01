@@ -182,6 +182,10 @@ struct asc {
     // Board speaker mix (re-set by the machine after every asc_init)
     asc_mix_t mix;
 
+    // A FIFO-only sound block (asc_set_fifo_only): no wavetable, no "off"
+    // state -- the FIFOs always drain at the sample rate.  A board fact.
+    bool fifo_only;
+
     // Producer push batch: mono int16 frames accumulated by the drain event
     // and flushed to audio_out in blocks (transient — not checkpointed; a
     // restore drops at most ASC_PUSH_BATCH-1 pending frames)
@@ -311,15 +315,6 @@ static uint32_t asc_rate_hz(const asc_t *asc) {
     return asc_rate_table[asc->clock_rate & 3];
 }
 
-// Saturates a 32-bit mix result to int16
-static int16_t sat16(int32_t v) {
-    if (v > INT16_MAX)
-        return INT16_MAX;
-    if (v < INT16_MIN)
-        return INT16_MIN;
-    return (int16_t)v;
-}
-
 // Flushes the pending push batch to the shared host audio stream
 static void asc_flush(asc_t *asc) {
     if (asc->out_count <= 0)
@@ -368,8 +363,8 @@ static void asc_produce_frame(asc_t *asc, int16_t *left, int16_t *right) {
         // Advance phase accumulator by the voice's frequency increment
         asc->wave_phase[v] = (asc->wave_phase[v] + asc->wave_incr[v]) & PHASE_MASK;
     }
-    *left = sat16(pair[0] << 7);
-    *right = sat16(pair[1] << 7);
+    *left = audio_sat16(pair[0] << 7);
+    *right = audio_sat16(pair[1] << 7);
 }
 
 // Scheduler callback: the ASC sample-rate producer. One frame per tick of
@@ -465,6 +460,21 @@ static uint8_t asc_reg_read(asc_t *asc, uint32_t addr, bool peek) {
     case REG_FIFO_IRQ: {
         // Read-clears: capture current flags then reset them
         uint8_t flags = asc->fifo_irq_status;
+        // A FIFO-only block reports its FIFO levels as levels: half-empty in
+        // bits 0/2 and EMPTY in bits 1/3 -- the boot-sound code of the V8
+        // ROMs waits for half-empty before its first byte (into a FIFO never
+        // filled past half, so never crossing the line) and for both bits
+        // when it lets the sound run out.
+        if (asc->fifo_only) {
+            if (asc->fifo_count[0] < FIFO_HALF_THRESHOLD)
+                flags |= FIFO_IRQ_A_HALF;
+            if (asc->fifo_count[0] == 0)
+                flags |= FIFO_IRQ_A_FULL;
+            if (asc->fifo_count[1] < FIFO_HALF_THRESHOLD)
+                flags |= FIFO_IRQ_B_HALF;
+            if (asc->fifo_count[1] == 0)
+                flags |= FIFO_IRQ_B_FULL;
+        }
         if (peek)
             return flags;
         asc->fifo_irq_status = 0;
@@ -551,6 +561,8 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
     case REG_MODE: {
         uint8_t old_mode = asc->mode;
         LOG(2, "mode = %d", data);
+        if (asc->fifo_only)
+            data = MODE_FIFO; // the block knows no other mode
         asc->mode = data;
         // Start or stop the sample-rate producer when the chip starts/stops
         // running (FIFO or wavetable mode; mode 0 = off)
@@ -735,11 +747,18 @@ void asc_power_on(asc_t *asc) {
     asc->version = version;
     asc->fifo_last[0] = 0x80; // DAC hold-last-byte: offset-binary silence
     asc->fifo_last[1] = 0x80;
+    if (asc->fifo_only) {
+        asc->mode = MODE_FIFO; // FIFO-only: running from power-on
+        asc_schedule_fifo_drain(asc);
+    }
     // The interrupt output follows the cleared status.  irq_active was cleared
     // with the rest, so drive the sink inactive explicitly.
     if (asc->irq_fn)
         asc->irq_fn(asc->irq_ctx, false);
 }
+
+// The checkpointed plain-data prefix, up to the first host pointer
+CHECKPOINT_PREFIX(asc_t, memory_interface);
 
 asc_t *asc_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *checkpoint) {
     asc_t *asc = (asc_t *)malloc(sizeof(asc_t));
@@ -775,8 +794,7 @@ asc_t *asc_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *checkpo
 
     // Restore plain-data state from checkpoint if provided
     if (checkpoint) {
-        size_t data_size = offsetof(asc_t, memory_interface);
-        system_read_checkpoint_data(checkpoint, asc, data_size, "asc");
+        checkpoint_load_prefix(checkpoint, asc, asc_t);
     }
 
     // Register the FIFO drain event type for checkpoint save/restore
@@ -854,8 +872,7 @@ void asc_delete(asc_t *asc) {
 void asc_checkpoint(asc_t *restrict asc, checkpoint_t *checkpoint) {
     if (!asc || !checkpoint)
         return;
-    size_t data_size = offsetof(asc_t, memory_interface);
-    system_write_checkpoint_data(checkpoint, asc, data_size, "asc");
+    checkpoint_save_prefix(checkpoint, asc, asc_t);
 }
 
 // ============================================================================
@@ -891,6 +908,18 @@ void asc_set_irq_handler(asc_t *asc, void (*fn)(void *ctx, bool active), void *c
 // Not checkpointed — machines call this unconditionally after asc_init.
 void asc_set_mix(asc_t *asc, asc_mix_t mix) {
     asc->mix = mix;
+}
+
+void asc_set_version(asc_t *asc, uint8_t version) {
+    asc->version = version;
+}
+
+void asc_set_fifo_only(asc_t *asc) {
+    asc->fifo_only = true;
+    if (asc->mode != MODE_FIFO) {
+        asc->mode = MODE_FIFO;
+        asc_schedule_fifo_drain(asc);
+    }
 }
 
 // ============================================================================

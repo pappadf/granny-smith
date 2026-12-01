@@ -6,7 +6,8 @@
 // A gzip file is one or more members, each a small header, a DEFLATE stream
 // and an 8-byte trailer (CRC-32, size mod 2^32).  Opening reads the header
 // for the name and the tail for a size hint; the payload decodes through
-// the resumable inflater as reads reach it, member after member.  Only the
+// the codec library's CODEC_GZIP (src/codec) as reads reach it, member
+// after member, each member's trailer checked there.  Only the
 // last member's trailer is at the tail (and it holds the size mod 2^32), so
 // that hint is exact for a single-member file under 4 GiB and wrong for any
 // other.  The entry lists it, as `gzip -l` does; the fork's source earns its
@@ -36,10 +37,6 @@
 
 #define GZ_BGZF_MAX_BLOCK 65536u
 
-static uint32_t le32(const uint8_t *p) {
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
 // ============================================================================
 // Header
 // ============================================================================
@@ -58,7 +55,7 @@ static int gz_parse_header(const uint8_t *p, size_t len, gz_header_t *h) {
     if (len < 10 || p[0] != GZ_ID1 || p[1] != GZ_ID2 || p[2] != GZ_CM_DEFLATE || (p[3] & GZ_FRESERVED))
         return -1;
     uint8_t flg = p[3];
-    h->mtime = le32(p + 4);
+    h->mtime = codec_le32(p + 4);
     size_t pos = 10;
     if (flg & GZ_FEXTRA) {
         if (len - pos < 2)
@@ -121,78 +118,32 @@ static bool gz_detect_probe(const peel_probe_t *p) {
 // Whole-buffer decode (peel_gz, and decode() for the buffer API)
 // ============================================================================
 
-// The rest of a buffer, pulled by the inflater.
-typedef struct {
-    const uint8_t *s;
-    size_t len, pos;
-} gz_mem_t;
-
-static int64_t gz_mem_pull(void *ctx, uint8_t *buf, size_t cap) {
-    gz_mem_t *m = ctx;
-    size_t n = m->len - m->pos < cap ? m->len - m->pos : cap;
-    memcpy(buf, m->s + m->pos, n);
-    m->pos += n;
-    return (int64_t)n;
-}
-
 peel_buf_t peel_gz(const uint8_t *src, size_t len, peel_err_t **err) {
     *err = NULL;
-    grow_buf_t out;
-    decode_ctx_t ctx;
-    dctx_init(&ctx);
-    if (setjmp(ctx.jmp) != 0) {
-        dctx_cleanup(&ctx);
-        *err = make_err("%s", ctx.errmsg);
+    codec_dec_opts_t o = {.in.src = src, .in.len = len, .out_len = PEEL_MAX_FORK};
+    codec_dec_t *d = codec_dec_new(CODEC_GZIP, &o, NULL);
+    if (!d) {
+        *err = make_err("gzip: out of memory");
         return (peel_buf_t){0};
     }
-    grow_init(&out, len * 2, &ctx);
-    size_t pos = 0;
-    while (pos < len) {
-        gz_header_t h;
-        if (gz_parse_header(src + pos, len - pos, &h) != 0) {
-            if (pos == 0)
-                decode_abort(&ctx, "gzip: bad header");
-            break; // trailing garbage after the last member is ignored, as gzip does
-        }
-        pos += h.header_len;
-        // Inflate this member into the output, tracking what it consumed.
-        gz_mem_t m = {src + pos, len - pos, 0};
-        peel_inflater_t *z = peel_inflater_new(gz_mem_pull, &m);
-        if (!z)
-            decode_abort(&ctx, "gzip: out of memory");
-        size_t start = out.len;
-        uint32_t crc = 0;
-        for (;;) {
-            uint8_t chunk[65536];
-            size_t n = 0;
-            int rc = peel_inflater_run(z, chunk, sizeof(chunk), &n);
-            if (rc < 0) {
-                peel_inflater_free(z);
-                decode_abort(&ctx, "gzip: corrupt deflate stream");
-            }
-            if (out.len + n > PEEL_MAX_FORK) {
-                peel_inflater_free(z);
-                decode_abort(&ctx, "gzip: decodes to over the %u MiB limit", (unsigned)(PEEL_MAX_FORK >> 20));
-            }
-            grow_append(&out, chunk, n, &ctx);
-            crc = peel_crc32(crc, chunk, n);
-            if (rc == 1)
-                break;
-        }
-        peel_inflater_align(z);
-        size_t used = (size_t)peel_inflater_consumed(z);
-        peel_inflater_free(z);
-        pos += used;
-        if (len - pos < 8)
-            decode_abort(&ctx, "gzip: truncated trailer");
-        if (le32(src + pos) != crc || le32(src + pos + 4) != (uint32_t)(out.len - start))
-            decode_abort(&ctx, "gzip: CRC or size mismatch");
-        pos += 8;
+    // Every member, into a buffer that grows, up to the fork limit.
+    size_t n = 0;
+    int rc = 0;
+    uint8_t *out = codec_dec_read_alloc(d, (size_t)PEEL_MAX_FORK, &n, &rc);
+    if (!out) {
+        if (rc == CODEC_ERR_OVERFLOW)
+            *err = make_err("gzip: decodes to over the %u MiB limit", (unsigned)(PEEL_MAX_FORK >> 20));
+        else
+            *err = make_err("%s", *codec_dec_message(d) ? codec_dec_message(d) : codec_strerror(rc));
+        codec_dec_free(d);
+        return (peel_buf_t){0};
     }
-    peel_buf_t b = grow_finish(&out);
-    dctx_release(&ctx, b.data);
-    dctx_cleanup(&ctx);
-    return b;
+    codec_dec_free(d);
+    if (n == 0) {
+        free(out);
+        return (peel_buf_t){0};
+    }
+    return (peel_buf_t){.data = out, .size = n, .owned = true};
 }
 
 // ============================================================================
@@ -208,7 +159,6 @@ typedef struct {
 } bgzf_block_t;
 
 typedef struct {
-    uint64_t first_member_data; // where the first deflate stream starts
     bgzf_block_t *blocks; // BGZF only
     size_t n_blocks;
 } gz_priv_t;
@@ -227,7 +177,7 @@ static int bgzf_index(peel_archive_t *a, gz_priv_t *g, uint64_t *total) {
         uint8_t isz[4];
         if (peel_source_read_exact(a->src, coff + h.bsize - 4, isz, 4) != 0)
             return -1;
-        uint32_t usize = le32(isz);
+        uint32_t usize = codec_le32(isz);
         if (usize > GZ_BGZF_MAX_BLOCK)
             return -1;
         if (g->n_blocks == cap) {
@@ -259,7 +209,6 @@ static int gz_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) {
         return -1;
     }
     a->priv = g;
-    g->first_member_data = h.header_len;
     // The name: the one the header stores, else the file's own less ".gz".
     size_t np = 0;
     if (h.name[0]) {
@@ -289,7 +238,7 @@ static int gz_open(peel_archive_t *a, const peel_probe_t *p, peel_err_t **err) {
         free(g->blocks);
         g->blocks = NULL;
         g->n_blocks = 0;
-        e->data_len = p->tail_len >= 4 ? le32(p->tail + p->tail_len - 4) : 0;
+        e->data_len = p->tail_len >= 4 ? codec_le32(p->tail + p->tail_len - 4) : 0;
         e->data_tier = PEEL_TIER_EARNED;
     }
     return 0;
@@ -307,107 +256,16 @@ static peel_buf_t gz_decode(peel_archive_t *a, int i, int fork, peel_err_t **err
     return out;
 }
 
-// ---- Streaming producer: member after member ----
+// ---- Streaming decoder: member after member ----
 
-typedef struct {
-    peel_producer_t base;
-    peel_source_t *src;
-    uint64_t size;
-    uint64_t member; // where the current member's deflate stream starts
-    uint64_t pos; // next compressed byte to pull
-    peel_inflater_t *z;
-    uint32_t crc, count;
-    bool done;
-} gz_producer_t;
-
-static int64_t gz_pull(void *ctx, uint8_t *buf, size_t cap) {
-    gz_producer_t *g = ctx;
-    uint64_t left = g->size - g->pos;
-    size_t n = left < cap ? (size_t)left : cap;
-    if (n == 0)
-        return 0;
-    int rc = peel_source_read_exact(g->src, g->pos, buf, n);
-    if (rc != 0)
-        return rc;
-    g->pos += n;
-    return (int64_t)n;
-}
-
-// Finish a member: check its trailer; start the next one if there is one.
-static int gz_next_member(gz_producer_t *g) {
-    peel_inflater_align(g->z);
-    uint64_t end = g->member + peel_inflater_consumed(g->z);
-    peel_inflater_free(g->z);
-    g->z = NULL;
-    uint8_t tr[8];
-    if (g->size - end < 8 || peel_source_read_exact(g->src, end, tr, 8) != 0)
-        return -1;
-    if (le32(tr) != g->crc || le32(tr + 4) != g->count)
-        return -1;
-    end += 8;
-    uint8_t hdr[1024];
-    size_t n = g->size - end < sizeof(hdr) ? (size_t)(g->size - end) : sizeof(hdr);
-    gz_header_t h;
-    if (n < 18 || peel_source_read_exact(g->src, end, hdr, n) != 0 || gz_parse_header(hdr, n, &h) != 0) {
-        g->done = true; // the last member (trailing garbage is ignored)
-        return 0;
-    }
-    g->member = g->pos = end + h.header_len;
-    g->crc = g->count = 0;
-    g->z = peel_inflater_new(gz_pull, g);
-    return g->z ? 0 : -1;
-}
-
-static int gz_run(peel_producer_t *p, uint8_t *out, size_t cap, size_t *n) {
-    gz_producer_t *g = (gz_producer_t *)p;
-    *n = 0;
-    while (!g->done && *n < cap) {
-        size_t k = 0;
-        int rc = peel_inflater_run(g->z, out + *n, cap - *n, &k);
-        if (rc < 0) {
-            snprintf(p->err, sizeof(p->err), "gzip: corrupt deflate stream");
-            return -5;
-        }
-        g->crc = peel_crc32(g->crc, out + *n, k);
-        g->count += (uint32_t)k;
-        *n += k;
-        if (rc == 1 && gz_next_member(g) != 0) {
-            snprintf(p->err, sizeof(p->err), "gzip: CRC or size mismatch");
-            return -5;
-        }
-    }
-    return g->done ? 1 : 0;
-}
-
-static void gz_producer_free(peel_producer_t *p) {
-    gz_producer_t *g = (gz_producer_t *)p;
-    peel_inflater_free(g->z);
-    peel_source_release(g->src);
-    free(g);
-}
-
-static peel_producer_t *gz_producer(peel_archive_t *a, int i, int fork, peel_err_t **err) {
+// The whole file through CODEC_GZIP, which checks every member's trailer.
+static codec_dec_t *gz_decoder(peel_archive_t *a, int i, int fork, peel_err_t **err) {
     (void)i;
     gz_priv_t *gp = a->priv;
     if (fork == PEEL_FORK_RSRC || gp->blocks)
         return NULL;
-    gz_producer_t *g = calloc(1, sizeof(*g));
-    if (!g) {
-        *err = make_err("gzip: out of memory");
-        return NULL;
-    }
-    g->base.run = gz_run;
-    g->base.free = gz_producer_free;
-    g->src = peel_source_retain(a->src);
-    g->size = peel_source_size(a->src);
-    g->member = g->pos = gp->first_member_data;
-    g->z = peel_inflater_new(gz_pull, g);
-    if (!g->z) {
-        gz_producer_free(&g->base);
-        *err = make_err("gzip: out of memory");
-        return NULL;
-    }
-    return &g->base;
+    codec_dec_opts_t o = {.out_len = CODEC_LEN_UNKNOWN};
+    return peel_fork_decoder(a->src, 0, peel_source_size(a->src), CODEC_GZIP, &o, "gzip", err);
 }
 
 // ---- BGZF: random access by block ----
@@ -423,19 +281,19 @@ typedef struct {
     uint8_t cbuf[GZ_BGZF_MAX_BLOCK];
 } bgzf_src_t;
 
-// Inflate block `b` into s->buf.  0 or -5.
+// Inflate block `b` into s->buf.  0 or -EIO.
 static int bgzf_load(bgzf_src_t *s, size_t b) {
     if (s->cur == b)
         return 0;
     const bgzf_block_t *blk = &s->blocks[b];
     if (blk->csize > sizeof(s->cbuf) || peel_source_read_exact(s->src, blk->coff, s->cbuf, blk->csize) != 0)
-        return -5;
+        return -EIO;
     gz_header_t h;
     if (gz_parse_header(s->cbuf, blk->csize, &h) != 0 || h.header_len + 8 > blk->csize)
-        return -5;
-    int64_t n = peel_inflate(s->cbuf + h.header_len, blk->csize - h.header_len - 8, s->buf, sizeof(s->buf));
-    if (n != (int64_t)blk->usize || peel_crc32(0, s->buf, blk->usize) != le32(s->cbuf + blk->csize - 8))
-        return -5;
+        return -EIO;
+    // One member: CODEC_GZIP checks its CRC-32 and size.
+    if (codec_decode(CODEC_GZIP, s->cbuf, blk->csize, s->buf, sizeof(s->buf)) != (int64_t)blk->usize)
+        return -EIO;
     s->cur = b;
     return 0;
 }
@@ -544,7 +402,7 @@ const peel_fmt_t peel_fmt_gz = {
     .desc = {"gz", true, gz_detect_probe},
     .open = gz_open,
     .decode = gz_decode,
-    .producer = gz_producer,
+    .decoder = gz_decoder,
     .open_fork = gz_open_fork,
     .len_exact = gz_len_exact,
     .close = gz_close,

@@ -110,6 +110,8 @@ struct scsi_53c96 {
     uint32_t counter_live; // live byte counter (0 write = 65536)
     uint32_t xfer_residual; // bytes held back in the FIFO at INT time (odd = 1)
     uint8_t xfer_int_done; // completion INT already posted for this transfer
+    uint8_t msg_skip; // ATN message bytes of a DMA select still to come through the aperture
+    bool bus_master; // a DMA engine, not the CPU, drains the aperture (no FIFO residual)
 
     struct scheduler *sched;
     struct scsi *bus; // bus/target model (NULL until attached)
@@ -340,8 +342,14 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
         // Message byte(s) first for the ATN variants (IDENTIFY etc.) —
         // informational to the target model; consumed from the FIFO.
         int msg_bytes = (code == 0x41) ? 0 : (code == 0x46) ? 3 : 1;
-        for (int i = 0; i < msg_bytes && byte_fifo_count(&c->fifo) > 0; i++)
+        int i = 0;
+        for (; i < msg_bytes && byte_fifo_count(&c->fifo) > 0; i++)
             (void)fifo_pop(c);
+        // A DMA select takes its message byte(s) through the DMA channel
+        // too, ahead of the CDB: Linux's esp_scsi loads IDENTIFY + CDB into
+        // its DMA buffer and issues Select with ATN | DMA with an empty
+        // FIFO.  The bytes still owed are message-out, not command.
+        c->msg_skip = (uint8_t)(msg_bytes - i);
         if (code == 0x43) {
             // Select-with-ATN-and-stop: halt after the message byte.
             c->seq_step = 1;
@@ -424,7 +432,9 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
                     // Duff's-device blind drain reads (count-1) words then waits
                     // for this interrupt before pulling the odd byte.
                     c->xfer_mode = XFER_DATA_IN;
-                    c->xfer_residual = c->counter_live & 1u;
+                    // A DMA engine moves every byte through DREQ/DACK; only a
+                    // CPU draining words leaves an odd byte for the FIFO.
+                    c->xfer_residual = c->bus_master ? 0 : (c->counter_live & 1u);
                     c->xfer_int_done = 0;
                     c->status |= ST_TC;
                 } else {
@@ -530,11 +540,10 @@ static uint8_t reg_read_body(scsi_53c96_t *c, uint32_t reg, bool peek) {
     case R_FIFO:
         // During an active pseudo-DMA read the chip's FIFO holds the transfer
         // data, so a FIFO-register read pulls the next payload byte (and
-        // advances the DMA counter).  The ROM uses this for the trailing odd
-        // byte of an odd-length transfer — it drains whole words through the
-        // pseudo-DMA aperture, then reads the final byte here.  Without this,
-        // the counter never reaches zero and the completion interrupt never
-        // fires.
+        // advances the DMA counter).  Once the counted part has drained, the
+        // trailing odd byte of an odd-length transfer is in the FIFO proper
+        // (pdma_in_byte moves it there with the completion interrupt), and
+        // the ROM's read of it here takes the FIFO path below.
         if (c->xfer_mode == XFER_DATA_IN)
             return peek ? pdma_in_peek(c, 0) : pdma_in_byte(c);
         // A pop with the flags zero reads the bottom register, the same
@@ -656,6 +665,9 @@ void scsi_53c96_write(scsi_53c96_t *c, uint32_t reg, uint8_t value) {
     }
 }
 
+// The checkpointed plain-data prefix, up to the first host pointer
+CHECKPOINT_PREFIX(scsi_53c96_t, sched);
+
 scsi_53c96_t *scsi_53c96_init(struct scheduler *sched, uint32_t clock_hz, checkpoint_t *cp) {
     scsi_53c96_t *c = (scsi_53c96_t *)calloc(1, sizeof(scsi_53c96_t));
     if (!c)
@@ -666,7 +678,7 @@ scsi_53c96_t *scsi_53c96_init(struct scheduler *sched, uint32_t clock_hz, checkp
         // Read straight into the chip: the block stops before `sched`, so the
         // pointers this calloc left NULL stay NULL and are re-bound by the
         // machine (scsi_53c96_attach_bus, scsi_53c96_set_irq_callback).
-        system_read_checkpoint_data(cp, c, offsetof(scsi_53c96_t, sched));
+        checkpoint_load_prefix(cp, c, scsi_53c96_t);
         c->xfer_mode = XFER_IDLE; // a mid-transfer restore is not modelled
     }
     // The machine's clock wins over whatever the checkpoint carried: it is a
@@ -710,7 +722,7 @@ void scsi_53c96_checkpoint(scsi_53c96_t *c, checkpoint_t *cp) {
     // produced different files and "save, save again, diff" could not be used
     // to verify anything.  The struct was already ordered for this; only the
     // bound was wrong.
-    system_write_checkpoint_data(cp, c, offsetof(scsi_53c96_t, sched));
+    checkpoint_save_prefix(cp, c, scsi_53c96_t);
 }
 
 void scsi_53c96_set_irq_callback(scsi_53c96_t *c, scsi_53c96_irq_cb cb, void *context) {
@@ -770,25 +782,29 @@ static uint8_t pdma_in_byte(scsi_53c96_t *c) {
         c->counter_live--;
     c->xfer_counter = (uint16_t)c->counter_live;
     if (!c->xfer_int_done && c->counter_live == c->xfer_residual) {
-        // The counted transfer has moved all but the reserved FIFO residual:
-        // post the completion interrupt the ROM's drain loop waits for.  With
-        // a zero residual (even count) the transfer is fully done here; with a
-        // residual of one (odd count) the final byte stays live for the FIFO-
-        // register read that the driver issues after seeing this interrupt.
+        // The counted transfer has moved all but the FIFO residual.  On the
+        // chip the residual byte(s) are already off the bus -- the target
+        // handed them over before the counter ran out -- and sit in the FIFO
+        // for the driver's FIFO-register read; the target has meanwhile
+        // moved on (to STATUS, when this was its last data).  So drain the
+        // residual into the FIFO and let the bus advance BEFORE posting the
+        // interrupt: a driver that records the phase at the interrupt (the
+        // System 7.5 SCSI Manager does) must see the new one, or it waits
+        // for a second interrupt that never comes.
         c->xfer_int_done = 1;
         LOG(3, "pdma-in count done (residual=%u)", c->xfer_residual);
-        post_interrupt(c, IR_BUS_SERVICE);
-        if (c->xfer_residual == 0) {
-            scsi_external_data_in_complete(c->bus);
-            refresh_phase(c);
-            c->xfer_mode = XFER_IDLE;
+        for (uint32_t r = c->xfer_residual; r > 0; r--) {
+            uint8_t rb = 0;
+            if (!scsi_pop_data_in_byte(c->bus, &rb))
+                break;
+            fifo_push(c, rb);
         }
-    } else if (c->counter_live == 0) {
-        // Residual odd byte consumed (via the FIFO register read): finish the
-        // transfer without a second interrupt.
+        c->counter_live = 0;
+        c->xfer_counter = 0;
         scsi_external_data_in_complete(c->bus);
         refresh_phase(c);
         c->xfer_mode = XFER_IDLE;
+        post_interrupt(c, IR_BUS_SERVICE);
     }
     return b;
 }
@@ -810,12 +826,8 @@ static uint8_t pdma_in_peek(const scsi_53c96_t *c, unsigned n) {
             return b;
         if (counter > 0)
             counter--;
-        if (!int_done && counter == c->xfer_residual) {
-            int_done = true;
-            if (c->xfer_residual == 0)
-                return 0;
-        } else if (counter == 0)
-            return 0;
+        if (!int_done && counter == c->xfer_residual)
+            return 0; // the transfer ends here; any residual moved to the FIFO
     }
 }
 
@@ -839,6 +851,10 @@ static void pdma_out_byte(scsi_53c96_t *c, uint8_t value) {
     if (!c->bus)
         return;
     if (c->xfer_mode == XFER_CMD_OUT) {
+        if (c->msg_skip) {
+            c->msg_skip--; // the select's message-out byte (IDENTIFY ...)
+            return;
+        }
         scsi_push_data_out_byte(c->bus, value);
         if (scsi_get_bus_phase(c->bus) != scsi_command) {
             // Full CDB dispatched: the select sequence completes.
@@ -893,6 +909,11 @@ void scsi_53c96_pdma_write8(scsi_53c96_t *c, uint8_t value) {
         pdma_out_byte(c, value);
 }
 
+void scsi_53c96_set_bus_master(scsi_53c96_t *c, bool bus_master) {
+    if (c)
+        c->bus_master = bus_master;
+}
+
 bool scsi_53c96_dreq(scsi_53c96_t *c) {
     if (!c)
         return false;
@@ -942,4 +963,40 @@ void scsi_53c96_dma_short_transfer(scsi_53c96_t *c) {
     refresh_phase(c);
     c->xfer_mode = XFER_IDLE;
     post_interrupt(c, IR_BUS_SERVICE);
+}
+
+// ============================================================
+// Memory interface (an I/O island's device row)
+// ============================================================
+
+// Register file at sub-offsets 0..15, pseudo-DMA port at SCSI_53C96_PDMA_SUB.
+static uint8_t iface_read8(void *dev, uint32_t sub) {
+    scsi_53c96_t *c = (scsi_53c96_t *)dev;
+    return sub == SCSI_53C96_PDMA_SUB ? scsi_53c96_pdma_read8(c) : scsi_53c96_read(c, sub & 0x0Fu);
+}
+
+// The same byte without the read's side effects.
+static uint8_t iface_peek8(void *dev, uint32_t sub) {
+    scsi_53c96_t *c = (scsi_53c96_t *)dev;
+    return sub == SCSI_53C96_PDMA_SUB ? scsi_53c96_pdma_peek8(c) : scsi_53c96_peek(c, sub & 0x0Fu);
+}
+
+// A byte write to a register or to the pseudo-DMA port.
+static void iface_write8(void *dev, uint32_t sub, uint8_t value) {
+    scsi_53c96_t *c = (scsi_53c96_t *)dev;
+    if (sub == SCSI_53C96_PDMA_SUB)
+        scsi_53c96_pdma_write8(c, value);
+    else
+        scsi_53c96_write(c, sub & 0x0Fu, value);
+}
+
+// Byte slots only: the islands that front this chip decompose wider accesses.
+static const memory_interface_t scsi_53c96_iface = {
+    .read_uint8 = iface_read8,
+    .write_uint8 = iface_write8,
+    .peek_uint8 = iface_peek8,
+};
+
+const memory_interface_t *scsi_53c96_get_memory_interface(void) {
+    return &scsi_53c96_iface;
 }

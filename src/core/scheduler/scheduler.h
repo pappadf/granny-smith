@@ -275,6 +275,14 @@ void scheduler_set_turbo_slice(double secs);
 // `pacing` is the host's setting the frame runs under (scheduler_apply_pacing).
 void scheduler_run_frame(struct scheduler *restrict s, config_t *config, const host_pacing_t *pacing);
 
+// Called at the end of scheduler_run_frame when it completed a frame-unit
+// (its whole cycle budget ran: a frame cut short calls nothing, the call
+// that finishes it does).  One hook for the process, so the scheduler does
+// not depend on its user: the screen recorder (record.h) counts frame-units
+// with it.  NULL removes it.
+typedef void (*scheduler_frame_hook_t)(void);
+void scheduler_set_frame_hook(scheduler_frame_hook_t hook);
+
 // Run under the host's `pacing` from now on: re-derives the effective CPI and
 // resets the governor and pacing estimators when it differs from what the
 // scheduler last ran under.  Every run step calls it; so do the scheduler.*
@@ -365,6 +373,12 @@ void scheduler_announce_speed(struct scheduler *s);
 
 // Set the CPU clock frequency in Hz (e.g. 7833600 for Plus, 15667200 for SE/30)
 void scheduler_set_frequency(struct scheduler *restrict s, uint32_t frequency_hz);
+
+// Set the E-clock period the E-synchronized I/O penalty aligns to, in CPU
+// cycles.  scheduler_set_frequency derives it from the Macintosh's 783.36 kHz
+// E; a machine whose E is a fixed divider of its CPU clock (the Lisa: the
+// 68000's own E, CPU/10) sets it here, after scheduler_set_frequency.
+void scheduler_set_esync_divider(struct scheduler *restrict s, uint32_t cpu_cycles_per_e);
 
 // Set the per-machine cycles-per-instruction constant. Guest-visible (it sets
 // how many instructions the guest retires per emulated frame) and identical

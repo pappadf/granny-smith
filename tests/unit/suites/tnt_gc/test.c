@@ -10,7 +10,9 @@
 //
 //  1. The MkLinux initialisation sequence (mask 0 / clear-all / mask 0)
 //     and its events-driven acknowledge — clear MODE 0, where the CPU
-//     line is combinational ((events | levels) & mask).
+//     line follows the edge-latched Events (events & mask) and drops on
+//     their W1C even while a level stays up (Rhapsody DR2's dispatcher
+//     depends on it).
 //  2. The NanoKernel's $80000000 ifMode1Clear acknowledge — clear MODE 1,
 //     where the line is an output latch: set by enabled source edges (or
 //     unmask-of-pending), cleared by the acknowledge, re-asserted only
@@ -63,22 +65,6 @@ void tnt_awacs_write32(config_t *cfg, uint32_t offset, uint32_t value) {
     (void)value;
 }
 
-// --- the RaDACal block belongs to the Control video model (control.c);
-// the island dispatch references it, so stub it the same way ---
-uint8_t tnt_control_rad_read(config_t *cfg, uint32_t offset) {
-    (void)cfg;
-    (void)offset;
-    return 0;
-}
-uint8_t tnt_control_rad_peek(config_t *cfg, uint32_t offset) {
-    return tnt_control_rad_read(cfg, offset); // the stubs have no side effects to avoid
-}
-void tnt_control_rad_write(config_t *cfg, uint32_t offset, uint8_t value) {
-    (void)cfg;
-    (void)offset;
-    (void)value;
-}
-
 // --- the SCSI apertures belong to mesh.c / the shared 53C96 model;
 // the island dispatch references them, so stub them the same way ---
 // --- The PCI core (core/peripherals/pci/), which this suite does not link:
@@ -108,7 +94,7 @@ void pci_cfg_reset(pci_device_t *dev) {
 uint8_t mesh_read(struct mesh *m, uint32_t offset) {
     (void)m;
     (void)offset;
-    return 0;
+    return 0x4D; // a mark: the board-guard test tells a decoded MESH from open bus
 }
 uint8_t mesh_peek(struct mesh *m, uint32_t offset) {
     return mesh_read(m, offset); // the stubs have no side effects to avoid
@@ -181,10 +167,25 @@ void tnt_swim3_write(config_t *cfg, uint32_t off, uint8_t value) {
     (void)value;
 }
 
+// --- MACE (machines/tnt/tnt_mace.c); the island dispatch references it ---
+uint8_t tnt_mace_read(config_t *cfg, uint32_t off) {
+    (void)cfg;
+    (void)off;
+    return 0;
+}
+uint8_t tnt_mace_peek(config_t *cfg, uint32_t off) {
+    return tnt_mace_read(cfg, off); // the stubs have no side effects to avoid
+}
+void tnt_mace_write(config_t *cfg, uint32_t off, uint8_t value) {
+    (void)cfg;
+    (void)off;
+    (void)value;
+}
+
 uint8_t tnt_lcd_read8(config_t *cfg, uint32_t offset) {
     (void)cfg;
     (void)offset;
-    return 0;
+    return 0x1C; // a mark: the board-guard test tells a decoded LCD from open bus
 }
 void tnt_lcd_write8(config_t *cfg, uint32_t offset, uint8_t value) {
     (void)cfg;
@@ -209,6 +210,17 @@ bool scsi_53c96_dreq(struct scsi_53c96 *c) {
     return false;
 }
 
+// --- The shared island engine (board_io.c) charges bus penalties (Grand
+// Central's rows charge none; a zero cpi_x256 makes memory_io_penalty a no-op
+// besides) and can signal a bus error (Grand Central declares no bus-error
+// span, so that is never called) ---
+sprint_io_t g_sprint_io;
+void memory_signal_bus_error(uint32_t addr, bool write) {
+    (void)addr;
+    (void)write;
+    ASSERT_TRUE(false);
+}
+
 // --- VIA/SCC apertures are not exercised here; the island dispatch
 // references the accessors, so give them inert interfaces ---
 static uint8_t stub_read8(void *d, uint32_t a) {
@@ -226,9 +238,27 @@ const memory_interface_t *via_get_memory_interface(via_t *via) {
     (void)via;
     return &s_stub_if;
 }
+
+// The SCC side records what reaches the cell, so the ESCC aperture's decode
+// (which offsets are channel registers) can be asserted.
+static int s_scc_writes; // stores that reached the cell
+static int s_scc_reads; // loads that reached the cell
+static uint8_t scc_rec_read8(void *d, uint32_t a) {
+    (void)d;
+    (void)a;
+    s_scc_reads++;
+    return 0x5A;
+}
+static void scc_rec_write8(void *d, uint32_t a, uint8_t v) {
+    (void)d;
+    (void)a;
+    (void)v;
+    s_scc_writes++;
+}
+static memory_interface_t s_scc_if = {.read_uint8 = scc_rec_read8, .write_uint8 = scc_rec_write8};
 const memory_interface_t *scc_get_memory_interface(scc_t *scc) {
     (void)scc;
-    return &s_stub_if;
+    return &s_scc_if;
 }
 
 // ============================================================================
@@ -278,6 +308,7 @@ static void fixture(void) {
     dbdma_set_irq_hook(s_st.dbdma, dbdma_irq, &s_cfg);
     memset(s_mem, 0, sizeof(s_mem));
     tnt_gc_init(&s_cfg);
+    tnt_gc_io_bind(&s_cfg); // the island byte decode (the machine does this once at construction)
     tnt_gc_recompute(&s_cfg);
     s_line = -1;
     s_line_edges = 0;
@@ -302,8 +333,11 @@ static void reg_write(uint32_t off, uint32_t le_value) {
 // ============================================================================
 
 // The MkLinux bring-up and handler, verbatim: clear mode 0 stays in
-// effect (no bit-31 write), the line is combinational, and the handler's
-// events-driven acknowledge works.
+// effect (no bit-31 write), the line follows Events, and the handler's
+// events-driven acknowledge drops it -- also with the source's level
+// still up (Rhapsody DR2 acknowledges the 53C94's select-timeout this
+// way and services the chip later from its driver thread; a line that
+// followed the level livelocked it).
 TEST(test_mklinux_init_and_ack) {
     fixture();
     // gc_ints->mask = 0; clear = 0xffffffff; mask = 0;
@@ -317,16 +351,20 @@ TEST(test_mklinux_init_and_ack) {
     ASSERT_EQ_INT((int)(reg_read(R_EVENTS) >> TNT_INT_SCSI0) & 1, 1);
     ASSERT_EQ_INT((int)(reg_read(R_LEVELS) >> TNT_INT_SCSI0) & 1, 1);
     ASSERT_EQ_INT(s_line, 0);
-    // Unmasking makes the combinational line follow.
+    // Unmasking the latched event asserts the line.
     reg_write(R_MASK, 1u << TNT_INT_SCSI0);
     ASSERT_EQ_INT(s_line, 1);
     // The MkLinux handler: read events, write them back to clear.
     uint32_t ev = reg_read(R_EVENTS);
     reg_write(R_CLEAR, ev);
     ASSERT_EQ_INT((int)reg_read(R_EVENTS), 0);
-    ASSERT_EQ_INT(s_line, 1); // level still asserted: line stays (mode 0)
+    ASSERT_EQ_INT((int)(reg_read(R_LEVELS) >> TNT_INT_SCSI0) & 1, 1); // the level stands...
+    ASSERT_EQ_INT(s_line, 0); // ...but the acknowledged line drops (mode 0)
     tnt_gc_set_source(&s_cfg, TNT_INT_SCSI0, false);
     ASSERT_EQ_INT(s_line, 0);
+    // The source's next assertion is a new edge: it fires again.
+    tnt_gc_set_source(&s_cfg, TNT_INT_SCSI0, true);
+    ASSERT_EQ_INT(s_line, 1);
 }
 
 // Mode 0 with a pulse source: the edge latch alone holds the line until
@@ -533,6 +571,46 @@ TEST(test_dbdma_island_routing) {
     ASSERT_EQ_INT((int)(reg_read(0x8800 + DBDMA_REG_STATUS) & DBDMA_RUN), 0);
 }
 
+// The ESCC aperture (+$13000) carries the four channel registers at
+// +$00..+$3F and nothing else reaches the cell: Open Transport's LocalTalk
+// driver stores $00, $01 to +$A0, which decoded as channel A control once
+// left the WR pointer at 1 (the Heathrow guard, now shared).
+#define OFF_ESCC_TEST 0x13000u
+TEST(test_escc_aperture_decodes_channel_regs_only) {
+    fixture();
+    s_scc_writes = 0;
+    s_scc_reads = 0;
+    tnt_gc_write8(&s_cfg, OFF_ESCC_TEST + 0xA0u, 0x00);
+    tnt_gc_write8(&s_cfg, OFF_ESCC_TEST + 0xA0u, 0x01);
+    ASSERT_EQ_INT(s_scc_writes, 0);
+    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, OFF_ESCC_TEST + 0xA0u), 0);
+    ASSERT_EQ_INT(s_scc_reads, 0);
+    // The channel registers themselves still reach the cell
+    tnt_gc_write8(&s_cfg, OFF_ESCC_TEST + 0x20u, 0x09); // A control
+    ASSERT_EQ_INT(s_scc_writes, 1);
+    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, OFF_ESCC_TEST + 0x30u), 0x5A); // A data
+    ASSERT_EQ_INT(s_scc_reads, 1);
+}
+
+// The board deltas are row guards on the island table: the MESH aperture
+// decodes only where the board has MESH, the GBUS LCD only on a Network
+// Server, and an absent block reads the island's open-bus 0.  Asked per
+// access, so flipping the board flags takes effect at once.
+TEST(test_board_guards) {
+    fixture();
+    s_board.has_mesh = true;
+    s_board.has_gbus = false;
+    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x18000u), 0x4D); // MESH decoded
+    ASSERT_EQ_INT(tnt_gc_peek8(&s_cfg, 0x18010u), 0x4D);
+    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x1C000u), 0); // no GBUS: the LCD block floats
+    s_board.has_mesh = false;
+    s_board.has_gbus = true;
+    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x18000u), 0); // no MESH on a Network Server
+    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x1C000u), 0x1C); // the LCD answers
+    s_board.has_mesh = false;
+    s_board.has_gbus = false;
+}
+
 int main(void) {
     RUN(test_mklinux_init_and_ack);
     RUN(test_mode0_pulse_w1c);
@@ -543,5 +621,7 @@ int main(void) {
     RUN(test_nvram_banking);
     RUN(test_boxid);
     RUN(test_dbdma_island_routing);
+    RUN(test_escc_aperture_decodes_channel_regs_only);
+    RUN(test_board_guards);
     return 0;
 }

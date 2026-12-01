@@ -5,7 +5,7 @@
 // PUBLIC machine descriptor + capability types.  This is the one machine-
 // subsystem header the platform-agnostic core is allowed to include
 // (system.c / system_internal.h store and read a `const hw_profile_t *`).  The
-// machine *implementation* headers (mac030/…, glue/…, mdu/…, oss/…, lisa/…,
+// machine *implementation* headers (glue/…, mdu/…, oss/…, lisa/…,
 // runtime/…, the per-machine _internal.h) are off-limits to core — a CI
 // layering check enforces that.
 //
@@ -17,6 +17,7 @@
 
 #include "checkpoint.h"
 #include "common.h"
+#include "cpu.h" // cpu_has_fpu (profile_has_fpu)
 #include "machine_build_opts.h"
 #include "machine_config_decl.h"
 #include <stdbool.h>
@@ -59,10 +60,11 @@ typedef enum mmu_kind {
     MMU_68040, // Motorola 68040 integrated MMU (URP/SRP, fixed 3-level walk)
     MMU_PPC_601, // MPC601 integrated MMU (BAT + segment + hashed page table)
     MMU_PPC_604, // MPC604 integrated MMU (architected split I/D BATs + hashed page table)
+    MMU_68851, // Motorola MC68851 PMMU on a 68020's coprocessor interface
 } mmu_kind_t;
 
 // Wire string for an mmu_kind_t ("none" / "68030_pmmu" / "lisa_segment" /
-// "68040" / "ppc_601" / "ppc_604").
+// "68040" / "ppc_601" / "ppc_604" / "68851").
 const char *mmu_kind_to_string(mmu_kind_t kind);
 
 // Main-CPU architecture of a machine.  The tagged
@@ -70,7 +72,7 @@ const char *mmu_kind_to_string(mmu_kind_t kind);
 // core pointers is non-NULL, selected by this tag.  Derived from
 // hw_profile_t.cpu_model — never stored in the profile separately.
 typedef enum cpu_arch {
-    CPU_ARCH_M68K = 0, // Motorola 68000/68030/68040 (src/core/cpu/)
+    CPU_ARCH_M68K = 0, // Motorola 68000/68020/68030/68040 (src/core/cpu/)
     CPU_ARCH_PPC, // PowerPC — MPC601 / MPC604 / MPC750 (src/core/cpu/ppc/)
 } cpu_arch_t;
 
@@ -97,9 +99,11 @@ static inline cpu_arch_t cpu_arch_for_model(int cpu_model) {
 // whatever per-monitor data it needs private: the PDM's table carries a
 // 3-bit sense strap the registry has no business seeing.
 //
-// On a machine whose built-in video is a BUILTIN NuBus pseudo-slot (SE/30,
-// IIci, IIsi) the card kind in that slot supplies the monitors; such a
-// profile sets only the label fields here and `slot_monitors` true.
+// On a machine whose built-in video is a BUILTIN slot's card kind -- a NuBus
+// pseudo-slot (SE/30, IIci, IIsi) or a PCI device (Control, the Rage Pro, the
+// Network Server's 54M30) -- that kind's monitor rows supply the monitors;
+// such a profile sets only the label fields (and default_monitor) here and
+// `slot_monitors` true.
 // One saved mode a built-in video port starts in (the startup video mode):
 // its depth, and the savedMode byte the port's slot PRAM record holds for it.
 typedef struct builtin_startup_mode {
@@ -141,8 +145,9 @@ typedef struct builtin_video_desc {
     // saved mode, and the modes by monitor.  0 / NULL: it offers none.
     int startup_slot;
     const builtin_startup_t *startup;
-    // The monitors come from the card kind in the machine's BUILTIN NuBus
-    // slot (its nubus_monitor_t list); monitor_at / monitor_sense are NULL.
+    // The monitors come from the card kind in the machine's BUILTIN NuBus or
+    // PCI slot (its nubus_monitor_t rows); monitor_at / monitor_sense are
+    // NULL, and the legacy monitor= argument names a row's id.
     bool slot_monitors;
 } builtin_video_desc_t;
 
@@ -396,6 +401,14 @@ typedef struct machine_substrate {
     // was one constant, sized for ADB, until keyboard.type could reach a
     // Lisa at all.
     int key_queue_bytes;
+
+    // What a device list calls this machine's keyboard-and-mouse node
+    // (`machine.adb`, a path that is the same on every machine) when the
+    // machine has no ADB bus, and its one-line doc: the Lisa's COPS.  NULL
+    // takes the neutral "Keyboard & Mouse".  Not read on a machine with an
+    // ADB transceiver, whose node says ADB.
+    const char *input_label;
+    const char *input_doc;
 } machine_substrate_t;
 
 // Machine descriptor: static metadata for each emulated machine model.  The
@@ -408,12 +421,17 @@ typedef struct hw_profile {
     const char *id; // Short token, e.g. "plus"
 
     // Processor
-    int cpu_model; // 68000, 68030
+    int cpu_model; // 68000, 68020, 68030, 68040, or a PowerPC id below
     uint32_t freq; // CPU clock in Hz
     // Typed MMU kind — the single source of truth behind the exported
     // `mmu.kind` capability.  FPU presence is derived from
-    // cpu_model via cpu_has_fpu(); neither is a separate descriptor field.
+    // cpu_model via cpu_has_fpu(), less `fpu_absent` below.
     mmu_kind_t mmu_kind;
+    // The CPU is built without its FPU although its model has one: the
+    // 68LC040 (Centris 610), or a 68030 board that fits no 68882 (the V8
+    // family).  FPU presence is cpu_has_fpu(cpu_model) &&
+    // !fpu_absent.
+    bool fpu_absent;
 
     // Address space
     int address_bits; // 24 or 32
@@ -538,10 +556,10 @@ typedef struct hw_profile {
     // the Network Servers, whose store starts blank.
     const char *(*of_nvram_check)(int n, const char *packed, const char **bad);
 
-    // "Bespoke substrate" is not "bespoke machine": every 68k family, the IIfx
-    // included, builds through mac030_build_core + mac030_build_lowspeed and
-    // tears down through
-    // machine_teardown_config_devices.  What a family keeps for itself is what
+    // "Bespoke substrate" is not "bespoke machine": every II-class 68k family,
+    // the IIfx included, builds through m68k_board_build_core +
+    // m68k_board_build_lowspeed (the Plus and the Lisa build their own core), and
+    // every family tears down through machine_teardown_config_devices.  What a family keeps for itself is what
     // its hardware actually does differently -- for the IIfx, the OSS
     // interrupt controller, the FMC ROM-invert POST window, the SCSI DMA
     // engine, and a ROM overlay that doubles as a trip-wire.
@@ -551,7 +569,7 @@ typedef struct hw_profile {
     // interprets.  Typed by convention: the family
     // substrate casts it to its concrete type.  NULL where a substrate serves
     // exactly one machine and can therefore reach its data directly (Plus,
-    // IIfx).  The IIfx does define a mac030_board_desc_t of its own -- it
+    // IIfx).  The IIfx does define a m68k_board_desc_t of its own -- it
     // simply has no second machine to vary against, so routing it through here
     // would add a cast without adding sharing.
     //
@@ -592,6 +610,12 @@ static inline bool hw_profile_ram_option_allowed(const hw_profile_t *p, uint32_t
     return false;
 }
 
+// True if the profile's CPU is built with its FPU: the model has one and the
+// board does not leave it out (fpu_absent).
+static inline bool profile_has_fpu(const hw_profile_t *p) {
+    return cpu_has_fpu(p->cpu_model) && !p->fpu_absent;
+}
+
 // Registry: enumerate the built-in profiles.  *out_count receives the count.
 const hw_profile_t *const *machine_list(size_t *out_count);
 
@@ -612,6 +636,9 @@ int machine_floppy_count(const struct config *cfg);
 // configuration's CD-ROM drives on it; a restore brings its drives back from
 // the bus's own block.
 struct scsi *machine_scsi_bus_init(struct config *cfg, checkpoint_t *cp, const char *bus_id);
+// The CD-ROM drive model storage entry `d` is built as: the model it names,
+// else the profile's (NULL when the machine takes no CD-ROM drive).
+const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const machine_storage_dev_t *d);
 // Build the SCSI bus of every card in a PCI socket that brings one (a
 // 53C825A): "pci_<slot>", a checkpoint part of its own, handed to its card.
 // Called by a PCI family after its slot walk, in the same place on a boot

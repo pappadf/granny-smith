@@ -12,6 +12,7 @@ The part's hardware reference page is
 | | |
 |---|---|
 | **Card kind** | `cirrus_54m30`, `PCI_ATTACH_PCI`: soldered on the Network Server, where its slot table names it, and a card for any PCI socket besides. With no FCode, Open Firmware builds its generic `pci1013,a0` node and the Mac OS leaves it alone; Windows NT's `cirrus.sys` drives it (`tnt-pci-scsi-card` seats one in an 8500) |
+| **Monitor** | In a socket, one choice: `vga` (640×480, sense code 6). The built-in video keeps the monitor by default; `"displays": {"pci_N": {"monitor": "vga"}}` moves it to the card, so the screen shows what an OS driving the card draws |
 | **PCI ID** | `1013:00A0`, class `$030000`, revision `$00` |
 | **BARs** | BAR0: 16 MB prefetchable memory, the display-memory aperture. BAR1: 512-byte I/O, the relocatable VGA range |
 | **Fixed decode** | the legacy VGA block `$3B0`-`$3DF` in I/O space, a strapped claim rather than a BAR |
@@ -34,7 +35,8 @@ reach one register file (`io_read8` / `io_write8`, lines 923-1074):
 - **Attribute** `$3C0` (write, index and data alternating) and `$3C1` (read).
   Reading Input Status 1 resets the index/data flip-flop.
 - **DAC** `$3C8` (write index), `$3C7` (read index), `$3C9` (data): R, G, B per
-  entry with auto-advance. Values are six bits; the palette handed to the
+  entry, latched and stored on B, with auto-advance (the shared RAMDAC
+  sequencer, `display_ramdac.h`, with separate write and read indices). Values are six bits; the palette handed to the
   renderer replicates the top two bits into the bottom, so `$3F` becomes `$FF`
   (line 906).
 - **Input Status 1** `$3BA`/`$3DA`: not store-and-readback. Bits 3 (vertical
@@ -80,8 +82,8 @@ them the mode: the display op returns NULL until the firmware programs one.
 A checkpoint stores the register files, the port latches (the index
 registers, the attribute flip-flop and the DAC's position within an entry),
 the palette and all of display memory; restore rebuilds the palette and the
-scanout from them (line 1321). The framebuffer node's base is the byte offset
-the scanout actually starts at, after the fall-back above.
+scanout from them (line 1321). The framebuffer node's base is BAR0's base plus the
+byte offset the scanout actually starts at, after the fall-back above.
 
 ## What it does not implement
 

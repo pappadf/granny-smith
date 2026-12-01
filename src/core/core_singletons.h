@@ -34,6 +34,7 @@ void root_install(struct config *cfg);
 void rom_init(void);
 void machine_init(void);
 void checkpoint_init(void);
+void recorder_init(void);
 void pacing_init(void);
 void files_init(void);
 void log_class_init(void);
@@ -42,7 +43,6 @@ void catalog_init(void);
 // Class registrations for singletons whose node is attached from elsewhere.
 void mouse_class_register(void);
 void screen_class_register(void);
-void scsi_class_register(void);
 
 #ifdef __cplusplus
 }

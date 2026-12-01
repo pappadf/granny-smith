@@ -20,10 +20,6 @@ static const uint32_t pm7100_ram_options_kb[] = {8192,  10240, 12288, 14336, 163
                                                  26624, 28672, 32768, 40960, 43008, 45056,  49152,  57344,
                                                  73728, 75776, 77824, 81920, 90112, 106496, 139264, 0};
 
-// One internal manual-inject SuperDrive behind SWIM3, and no external
-// port — the PDM family has no second bay (Apple, "Power Macintosh
-// Computers" Developer Note, Table 3-7).
-
 // One standard 5 MB/s bus (the Curio 53C94 cell), internal + external.
 
 // Curio's bus: the hard disk bay, a second hard disk bay, the CD-ROM bay.
@@ -45,6 +41,7 @@ static const pdm_board_desc_t pm7100_board = {
     .bank_layout = PDM_BANKS_FIXED,
     .bank_count = 4,
     .wait_state_penalty = 2, // pinned by the pdm-rom-ladder L7 bus-ratio row
+    .first_nubus_slot = 0xB, // $B decoded, never a connector; $C-$E behind BART
 };
 
 const hw_profile_t machine_pm7100 = {
@@ -65,7 +62,7 @@ const hw_profile_t machine_pm7100 = {
     .storage = pm7100_storage,
     .default_storage = mac_default_storage_hd0_cd3,
     .appletalk = true,
-    .cdrom_drive = &mac_cdrom_drive_applecd,
+    .cdrom_drive = &scsi_cd_drive_applecd_300i_plus,
 
     .builtin_video = &pdm_builtin_video,
     .nubus_slots = pdm_nubus_slots_cde,

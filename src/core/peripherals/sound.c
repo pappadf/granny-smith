@@ -36,6 +36,11 @@ LOG_USE_CATEGORY_NAME("sound");
 
 #define BUF_SIZE 370
 
+// The main buffer ends $300 below the top of RAM; the alternate one sits
+// $5C00 below that (Guide 2e, ch. 2)
+#define MAIN_BUF_FROM_TOP 0x300u
+#define ALT_BUF_BELOW     0x5c00u
+
 // PWM scan output rate: 370 samples per VBL at ~60.15 Hz (~22.255 kHz)
 #define SOUND_SRC_RATE_HZ 22255
 
@@ -91,16 +96,25 @@ void sound_use_buffer(sound_t *sound, bool main) {
     uint32_t top = memory_ram_size(sound->mem);
     if (main) {
         // [2] the address of the main sound buffer is top of ram - 0x300
-        sound->buffer = (uint16_t *)ram_native_pointer(sound->mem, top - 0x300);
+        sound->buffer = (uint16_t *)ram_native_pointer(sound->mem, top - MAIN_BUF_FROM_TOP);
     } else {
         // [1] the address of the alternate sound buffer is SoundBase-$5C00
-        sound->buffer = (uint16_t *)ram_native_pointer(sound->mem, top - 0x300 - 0x5c00);
+        sound->buffer = (uint16_t *)ram_native_pointer(sound->mem, top - MAIN_BUF_FROM_TOP - ALT_BUF_BELOW);
     }
+}
+
+// The main sound buffer's bytes, whichever buffer plays (sound.h)
+const uint8_t *sound_main_buffer(const sound_t *sound, unsigned *words) {
+    if (words)
+        *words = sound ? BUF_SIZE : 0;
+    if (!sound)
+        return NULL;
+    return ram_native_pointer(sound->mem, memory_ram_size(sound->mem) - MAIN_BUF_FROM_TOP);
 }
 
 // Sets the sound volume (0-7)
 void sound_volume(sound_t *sound, unsigned int volume) {
-    // Both callers bound it: plus.c passes (output & 7), and the object
+    // Both callers bound it: compact.c passes (output & 7), and the object
     // surface rejects >= 8 with an error before it reaches here.
     GS_ASSERT(volume < 8);
 
@@ -159,7 +173,7 @@ static void sound_scan_batch_event(void *source, uint64_t data);
 static void sound_scan_batch(sound_t *sound) {
     if (sound->enabled) {
         for (int i = 0; i < SCAN_BATCH_WORDS; i++) {
-            uint8_t b = BE16(sound->buffer[sound->scan_idx]) >> 8;
+            uint8_t b = LOAD_BE16(&sound->buffer[sound->scan_idx]) >> 8;
             sound->out_buf[sound->out_count++] = (int16_t)(((int)b - 128) << 8);
             if (sound->out_count >= SOUND_PUSH_BATCH)
                 sound_flush(sound);
@@ -258,6 +272,9 @@ static uint64_t plus_snd_overruns(void *ctx) {
     return 0; // the VBL scan cannot overrun: it pushes what is there
 }
 
+// The checkpointed plain-data prefix, up to the first host pointer
+CHECKPOINT_PREFIX(sound_t, buffer);
+
 // Initializes the sound subsystem
 sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *checkpoint) {
     sound_t *sound = (sound_t *)malloc(sizeof(sound_t));
@@ -289,8 +306,7 @@ sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *che
         // Do NOT restore buffer contents here; RAM is checkpointed separately and
         // already contains both main and alternate buffers. VIA outputs will also
         // re-drive buffer selection, volume and enable after device init.
-        size_t data_size = offsetof(sound_t, buffer);
-        system_read_checkpoint_data(checkpoint, sound, data_size);
+        checkpoint_load_prefix(checkpoint, sound, sound_t);
     }
 
     // Object-tree binding — instance_data is the sound itself.
@@ -331,8 +347,7 @@ void sound_checkpoint(sound_t *restrict sound, checkpoint_t *checkpoint) {
     if (!sound || !checkpoint)
         return;
     // Write contiguous plain-data portion of sound_t in one operation
-    size_t data_size = offsetof(sound_t, buffer);
-    system_write_checkpoint_data(checkpoint, sound, data_size);
+    checkpoint_save_prefix(checkpoint, sound, sound_t);
     // Do not write buffer contents; RAM is serialized by memory_map_checkpoint.
 }
 

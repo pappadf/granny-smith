@@ -33,6 +33,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+import repo  # the tracked-file listing
+
 # Lines allowed to match in the tracked tree.  Zero: any match fails.
 MAX_MATCHES = 0
 
@@ -53,7 +56,7 @@ MD_NAME = re.compile(r"\b[A-Za-z0-9_.-]+\.md\b")
 ALLOWED_MD = {"AGENTS.local.md"}
 EXTERNAL_DOCS = {
     "docs/notes/2026-09-16-efterscript-platen-bridge.md",
-    "scripts/fetch_platen.sh",
+    "scripts/fetch-platen.sh",
 }
 
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
@@ -73,9 +76,7 @@ def local_patterns():
 
 
 def tracked_files():
-    out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
-                         check=True).stdout
-    return [p for p in out.decode().split("\0") if p]
+    return repo.tracked(cwd=ROOT)
 
 
 def tracked_md_names():

@@ -507,6 +507,7 @@ CPU_DECODER_RETURN_TYPE CPU_DECODER_NAME(CPU_DECODER_ARGS) {
         // general); CpID=1,type=0 → 0x08 (FPU general); etc.
         switch (((opcode) >> 6) & 0x3F) {
         case 0x00: OP_PMMU_GENERAL; break;  // CpID=0, type=0: PMOVE/PFLUSH/PTEST/PLOAD
+        case 0x01: OP_PMMU_SCCDBCC; break;  // CpID=0, type=1: PScc/PDBcc/PTRAPcc (MC68851)
         case 0x02: if (((opcode) & 0x3F) < 0x10) { OP_PBCC_W; } else { OP_FTRAP; } break;  // CpID=0, type=2: PBcc.W
         case 0x03: if (((opcode) & 0x3F) < 0x10) { OP_PBCC_L; } else { OP_FTRAP; } break;  // CpID=0, type=3: PBcc.L
         case 0x04: OP_PSAVE_EA;     break;  // CpID=0, type=4: PSAVE

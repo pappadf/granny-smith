@@ -13,6 +13,7 @@
 
 #include "checkpoint.h"
 #include "display.h"
+#include "irq_line.h"
 #include "memory.h"
 
 #include <stdbool.h>
@@ -34,7 +35,7 @@ struct scheduler;
 typedef struct dafb dafb_t;
 
 // Video interrupt output (level; VIA2 PA6 + the /SLOTIRQ aggregate).
-typedef void (*dafb_irq_cb)(void *context, bool active);
+typedef irq_fn dafb_irq_cb;
 
 // Create the DAFB with `vram_size` bytes of installed VRAM (512 KiB / 1 MiB /
 // 2 MiB; the CPU aperture is fixed at 2 MiB regardless) and the monitor
@@ -80,6 +81,10 @@ uint8_t dafb_monitor(const dafb_t *dafb);
 // (DAFBDriver.a @SetupACDC, Apple source).
 void dafb_set_version(dafb_t *dafb, uint8_t version);
 void dafb_set_ac842a(dafb_t *dafb, bool ac842a);
+// The Antelope CLUT/DAC of the MEMC boards: an AC842a (set that too)
+// whose PCBR1 mfg/rev nibble reads non-zero -- the driver's test for a
+// linear 16 bpp CLUT.
+void dafb_set_antelope(dafb_t *dafb, bool antelope);
 
 // TurboSCSI DRQ observation: channel `chan` (0/1) control
 // register reads present the controller's live DRQ in bit 9.

@@ -51,9 +51,4 @@ const storage_device_decl_t mac_default_storage_hd0_cd3[] = {
     {0},
 };
 
-const struct scsi_cd_drive mac_cdrom_drive_applecd = {
-    .vendor = "SONY",
-    .product = "CD-ROM CDU-8002",
-    .revision = "1.8g",
-    .block_size = 2048,
-};
+const uint32_t mac_ram_options_4mb_72pin_kb[] = {4096, 5120, 6144, 8192, 12288, 20480, 36864, 0};

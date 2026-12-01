@@ -32,6 +32,18 @@ All memory accesses are masked by `g_address_mask` before page table lookup:
 - **Plus (24-bit):** `g_address_mask = 0x00FFFFFF` — upper 8 bits discarded
 - **IIcx (32-bit):** `g_address_mask = 0xFFFFFFFF` — full 32-bit addressing
 
+A board can narrow the mask at run time with `memory_map_set_cpu_decode`,
+which also replaces the bus-error window.  Two boards switch between a
+24-bit and a 32-bit decode with no PMMU in the way: the Macintosh II's AMU
+in 24-bit mode ignores the top eight address bits, so the board sets
+`0x00FFFFFF` and remaps the pages of the 24-bit window
+([amu.md](../../machines/glue/amu.md)); the Macintosh LC's V8 only narrows
+the mask, its 24-bit map being the low 16 MB of its 32-bit one
+([v8.md](../../machines/v8/v8.md) §3.1).  The mask the page table was built
+with stays the map's own (`address_mask`); region registration uses it, so
+a region registered while the decode is narrowed still lands at its full
+address.
+
 ## Access Paths
 
 ### Fast Path (Inline)
@@ -102,6 +114,8 @@ arbiter treat the fault as its own and skip the demand fill.
 The emulated Motorola 68000 is big-endian. The `LOAD_BE*` and `STORE_BE*`
 macros use `__builtin_bswap*` intrinsics to convert between the host byte order
 (little-endian on x86/ARM) and big-endian storage in the guest memory buffer.
+They are `common.h`'s `RD_BE*`/`WR_BE*` under a guest-memory name (a
+`__builtin_memcpy` load or store plus a byte swap, so any alignment is fine).
 
 ## Page Table Population
 
@@ -168,12 +182,12 @@ signalling a bus error (`memory_signal_bus_error`) all count.  The usual shape
 is one register-read function taking `bool peek`, with each side effect
 guarded by `if (!peek)`, so the two paths cannot drift apart (#159).
 
-An I/O island that fronts several chips (the mac030 island engine, PDM's
+An I/O island that fronts several chips (the board_io island engine, PDM's
 AMIC, TNT's Grand Central, Gossamer's Heathrow) has a peek of its own that
 routes an inspection to each chip's peek: `memory_iface_read8` for a chip
 behind a `memory_interface_t`, the chip's `_peek` sibling function
 (`scsi_53c96_peek`, `mesh_peek`, `swim3_peek`, ...) otherwise, and on the
-mac030 engine a handler row's `peek_fn`, set wherever its `read_fn` has a
+board_io engine a handler row's `peek_fn`, set wherever its `read_fn` has a
 side effect.
 
 `memory.poke` is a real write, with the write's effect on the device, but it
@@ -234,7 +248,7 @@ to physical addresses. The page table serves as the translation layer:
   the emulator **invalidates** the affected SoA entries. It does **not** rebuild
   them: an earlier design walked the guest's tables eagerly on every
   invalidation and that loop alone cost **37% of an SE/30 boot**
-  (`docs/notes/mmu-tlb-invalidate-perf.md`). Entries are refilled lazily, one
+  (`docs/notes/2026-06-23-mmu-tlb-invalidate-perf.md`). Entries are refilled lazily, one
   page per fault. The invalidation zeroes only the entries populated since the
   last one: the memory map, which owns the SoA arrays, keeps that list
   (`tlb_track_page`, `memory_soa_invalidate`), growing it on demand and
@@ -379,7 +393,7 @@ without a check on the fast path.
 | DBDMA channels | `tnt.c`, `gossamer.c` memcpy paths | `memory_host_written` |
 | 53C8xx SCRIPTS engine | `scripts53c8xx.c` | `memory_host_written` |
 | IIfx / IOP DMA | `iifx.c`, `iop_swim.c` | `memory_host_written` |
-| Mac II / 030 glue mirrors | `mac030_glue.c` | `memory_write_fill` for the aliases; stores notify |
+| Mac II / 030 glue mirrors | `glue.c`, `m68k_board.c` | `memory_write_fill` for the aliases; stores notify |
 
 - **PowerPC user mode.** The user SoA tables are filled *logically*
   (`user_soa_fill`), and a store whose write fill the marks refuse falls

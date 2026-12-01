@@ -14,7 +14,18 @@ Models: `pm7500` (7500/100, 100 MHz 601, one Bandit), `pm8500` (8500/120,
 all sharing the 1995-08 TNT ROM (stored checksums `96CD923D` v1 /
 `9630C68B` v2, covering the image's 3 MB 68k half).  The 8500/9500 are
 the first machines on the `CPU_MODEL_PPC604` core model
-(docs/internals/core/cpu/ppc.md, "The 604 model").
+(docs/internals/core/cpu/ppc.md, "The 604 model").  The same ROM also runs
+`pm7200` (7200/90, 90 MHz 601), the Catalyst board with Platinum in
+Hammerhead's place (see "The Catalyst board" below).
+
+One file per model holds its board descriptor and its profile; what the
+Macintosh models share is written once in `tnt.h` — `TNT_MAC_PROFILE_COMMON`
+(bus width, ROM size, LocalTalk, the SuperDrive, the substrate and its
+NVRAM check), `TNT_CPU_601` / `TNT_CPU_604`, `TNT_MAC_BOARD_COMMON` (the
+`$39` Hammerhead identifier, MESH, Chaos) and the strap macros
+(`TNT_BOXID_7500` / `_8500` / `_9500`, `TNT_HH_R20_7500` / `_9500`) with the
+reasoning behind each bit, which the 1997 boards take over from their
+predecessors instead of retyping.
 
 Sources: Apple, *Power Macintosh 7500 and 8500 Computers* Developer Note
 (1995); Apple, *Power Macintosh 9500 Computer* Developer Note (1995);
@@ -124,19 +135,38 @@ The board model is the chipset skeleton plus the DMA architecture:
   window — *not* its I/O window, which is at the bridge base).  The model populates the interrupt block (`+$20..$2C`), the
   VIA1/Cuda window (`+$16000`, 16 byte-wide registers on `$200` centres),
   both ESCC apertures (`+$12000` legacy / `+$13000` native, one shared
-  Z8530 core), BoxID (`+$1A000`), the banked NVRAM (`+$1D000` bank
+  Z8530 core; only `+$00`–`+$3F` of the native aperture reach the cell,
+  the decode and the ESCC's DBDMA ports being the ones Heathrow uses,
+  `runtime/escc_dbdma.c`), BoxID (`+$1A000`), the banked NVRAM (`+$1D000` bank
   port / `+$1F000` data window on `$10` centres, 8 KB), and the eleven
-  DBDMA channel windows (`+$8000+n*$100`).  It also carries AWACS
+  DBDMA channel windows (`+$8000+n*$100`).  The byte-wide cells decode
+  through a range table (`gc_io_ranges`) on the shared I/O engine
+  (`machines/runtime/board_io.c`); the board deltas — MESH on the
+  Macintosh boards only, MACE and the GBUS blocks on one side each — are
+  row guards (`present`), so a block and its guard are written once for
+  reads and writes.  The little-endian longword blocks keep their own
+  32-bit path (`gc_access32`).  It also carries AWACS
   (`+$14000`; output on DBDMA channel 8, input on channel 9, which records
   silence at the codec rate — MacTest Pro's play/record test runs both)
   and the RaDACal RAMDAC (`+$1B000`, control.c); the SWIM3 aperture
   (`+$15000`, swim3.c) is the shared floppy controller on DBDMA channel 1;
   the internal MESH SCSI (`+$18000`, `scsi_mesh.c` — DATA OUT, programmed
   or DMA, ends in a phase mismatch when the target takes fewer bytes than
-  the count; absent on the Network Servers) and the external 53C94 chain
-  (`+$10000`) are
-  modelled, and the MACE aperture (`+$11000`) logs and reads open bus
-  until it is.  (Reference:
+  the count; message-out, command, status and message-in also run over
+  DMA, DMA data-out is paced by REQ, a STATUS/MSGIN phase mismatch also
+  raises CMDDONE, and channel 10's s-bits carry s7 no-error, s6
+  no-exception and s5 sequence-running for DBDMA conditions — Rhapsody
+  DR2's driver uses all of these; absent on the Network Servers) and the
+  external 53C94 chain (`+$10000`) are modelled.  The MACE Ethernet
+  (`+$11000`; Mac boards only) is the shared Curio core
+  ([mace.md](../../core/peripherals/mace.md)), wired by `tnt_mace.c` to
+  DBDMA channels 2/3 and Grand Central source 14, with no wire behind it:
+  a frame on channel 2 (its OUTPUT_LAST the FIFO's EOF) completes as a
+  good transmission (XMTFS = XMTSV, XMTINT; s5 follows XMTSV) and goes
+  nowhere, and nothing is ever received —
+  enough for Rhapsody DR2, Open Firmware and MkLinux, whose drivers
+  transmit as soon as the interface comes up and hung on a stalled
+  channel.  (Reference:
   [grand-central.md](../../../reference/machines/tnt/grand-central.md)
   §2.1 for the window and its decode law, §2.2 for the interrupt block,
   §2.5 for the device apertures.)
@@ -158,7 +188,14 @@ The board model is the chipset skeleton plus the DMA architecture:
   refetched rather than cached (the operation-word commit rule; STOP
   parks *on* its descriptor so the overwrite-and-WAKE ring idiom works),
   and `resCount`/`xferStatus` write-back is guest-visible *before* the
-  channel interrupt.  Every completed command but STOP writes its result
+  channel interrupt.  The WAIT modifier is evaluated at command
+  *completion*, after the command has done its work and before its
+  branch, write-back and interrupt (CHRP I/O Device Reference
+  §15.4.5–§15.4.7): a held command is not re-run when the wait clears,
+  so a STORE_QUAD to MESH's sequence register issues the sequence once
+  (Rhapsody DR2 stores with a wait on "sequence running").  A device
+  kick raised from inside the channel's own command does not re-enter
+  the channel.  Every completed command but STOP writes its result
   word, interrupt or not — the active bit in `xferStatus` is the done
   flag drivers poll (MacTest Pro's codec control test runs a STORE_QUAD
   with no interrupt and waits for it).  STORE_QUAD/LOAD_QUAD are one bus
@@ -191,7 +228,7 @@ The board model is the chipset skeleton plus the DMA architecture:
   [dbdma.md](../../../reference/machines/tnt/dbdma.md) §2 for the channel
   register file, §3 for the command set and status transitions.)
 - **Cuda / VIA1** — the third instantiation of the shared behavioral Cuda
-  (machines/av/cuda.c, firmware 2.37) on one real 6522 behind the island
+  (core/peripherals/cuda.c, firmware 2.37) on one real 6522 behind the island
   decode.  TNT-driven additions to the shared model: the polled no-TIP
   response termination the ROM's early-boot driver uses, the sync-cycle
   abort of an unread response (the OF-to-68k handoff leaves its last ADB
@@ -250,6 +287,19 @@ The board model is the chipset skeleton plus the DMA architecture:
   mode-set).  Exercised end-to-end by the boot to the gray desktop: the ROM's own `mtej`
   control driver mode-sets the chip and QuickDraw paints the gray
   desktop into the BAR-assigned VRAM aperture (`ScrnBase $90800210`).
+- **The shared video half** (`tnt_fb.c`) — what Control and Platinum
+  have in common, because the RaDACal and the DACula are one RAMDAC
+  design: the address / cursor-palette / CLUT ports at GC `+$1B000`
+  (`tnt_dac_port_read`/`_write`; each chip decodes its own indexed
+  register port at `+$20`), the palette they serve (`tnt_dac_pal_t`, the
+  CLUT plus the eight-entry cursor palette, embedded byte-for-byte where
+  both chips' state always carried those fields, so neither chip's
+  `tnt.av` checkpoint layout moved), the depth code and the CLUT / DAC
+  table it selects, the hardware-cursor composite, the retrace-period
+  arithmetic and scan-line position, and the three host buffers plus the
+  `machine.video` node (`tnt_state_t.fb_node` / `video_node`).  Each chip
+  keeps its CRTC, its clock, its register file, its VRAM decode and its
+  VBL wiring.
 
 ### The interrupt fabric
 
@@ -261,8 +311,13 @@ Four little-endian registers at `+$20` Events (edge-latched) / `+$24`
 Mask / `+$28` Clear / `+$2C` Levels (live), with **two clear modes**
 selected by Clear-write bit 31 (`ifMode1Clear`):
 
-- **Mode 0** (power-on; the MkLinux scheme): the CPU line is
-  combinational `(events | levels) & mask`; Events clear by explicit W1C.
+- **Mode 0** (power-on; the MkLinux scheme): the CPU line follows the
+  edge-latched Events, `events & mask`; Events clear by explicit W1C,
+  which drops the line even while the source's level stays up.  Rhapsody
+  DR2 acknowledges the 53C94's interrupt this way and services the chip
+  later from its driver thread; a line that also followed Levels
+  stormed (livelocked) there.  The source's next assertion is a new
+  edge.
 - **Mode 1** (the NanoKernel's scheme): the line is an **output latch**,
   and the scheme is **interrupt-on-CHANGE** (the AMIC INTMODE=1 law) —
   set by any change of an enabled level source (assertion OR
@@ -300,9 +355,9 @@ firmware beep played (Open Firmware polls), the 68k startup chime and
 every later sound — alert beeps, the Sound control panel, Quake — were
 silence.  With levels, all of them play (`tests/unit/suites/tnt_gc`
 `test_mode1_dbdma_level_ack`; `suite-tnt`'s disk-boot rows assert the
-chime on all three models).  For mode 0 (MkLinux/Linux) nothing changes:
-their handlers acknowledge by writing the event bits, which deasserts the
-level too.
+chime on all three models).  For mode 0 (MkLinux/Linux, Rhapsody)
+nothing changes: their handlers acknowledge by writing the event bits,
+which deasserts the level too.
 
 ### PCI slot topology
 
@@ -314,9 +369,12 @@ lists in
 [pm8500.md](../../../reference/machines/tnt/pm8500.md) §4 and
 [pm9500.md](../../../reference/machines/tnt/pm9500.md) §4.)
 
-Each model declares a `pci_slot_decl_t` table (`pm7500.c` and friends)
-that the profile encoder and `pci_init` share, so `catalog.profile`'s
-`pci_slots` block and the runtime cannot drift.  Sockets are PCI devices
+Each model names a `pci_slot_decl_t` table that the profile encoder and
+`pci_init` share, so `catalog.profile`'s `pci_slots` block and the runtime
+cannot drift.  The tables more than one model uses live in `tnt.c`
+(`tnt_pci_slots_1bandit`, `tnt_pci_slots_9500`, `ans_pci_slots`); every
+Power Macintosh table opens with Bandit 1's three sockets
+(`TNT_BANDIT1_SOCKETS`, `tnt.h`), the 7200's being nothing else.  Sockets are PCI devices
 **13/14/15** on their bridge's bus — the ROM's own `slot-names` bitmask
 (`$0000E000`) on the bandit node, corroborated by Apple's Network Server
 developer note IDSEL table — and each socket's strapped INTA-D line
@@ -469,7 +527,128 @@ Known open items:
 
 ---
 
-# The Apple Network Servers — a fourth board on this family
+## The 1997 machines — 7300, 7600, 8600, 9600
+
+`pm7300.c`, `pm7600.c`, `pm8600.c` and `pm9600.c` are the 7500/8500/9500
+boards with the 1997 processor cards: a 200 MHz part on a 50 MHz bus and
+the L2 cache the developer note fits (256 KB DIMM; 512 KB on the 9600),
+reported through Hammerhead `+$E0` (`l2_kb`).  Apple's note keeps the
+7600/8600/9600 on their predecessors' machine IDs, and the 1997 ROMs carry
+the 1995 Open Firmware image and 68k identification routine byte for byte
+([tnt.md](../../../reference/machines/tnt/tnt.md) §6.5), so each board uses
+its predecessor's straps verbatim (the `tnt.h` strap macros): the 7300 and
+7600 the 7500's, the 8600 the 8500's, the 9600 the 9500's (and the 9500's six-slot PCI table,
+`tnt_pci_slots_9500`, kept in `tnt.c` beside the other shared tables).  BoxFlag reads `$3E` / `$3F` / `$3D`.
+
+ROMs: the 1997 v1 image (`$960E4BE9`) serves all four; the later
+`$960FC647` serves the 8600/9600; the 7600 also accepts the 1995 images,
+which the 7600/120 and /132 shipped with.  The 1997 ROMs reject System 7.6
+("This startup disk will not work on this Macintosh model"), so their
+coverage boots Mac OS 8.1.
+
+Deliberate simplifications:
+
+- **The CPU is the 604 core with its default PVR (`$0004`), not a 604e
+  (`$0009`).**  Under a 604e PVR, POST times the processor by reading HID1's
+  PLL configuration (`mfspr hid1`), which the core implements only on the
+  750; the read takes a program exception and POST hangs at its `$700`
+  trap.  Under the 604 PVR the 1997 POST takes the 1995 path and everything
+  above it boots.  Modelling the 604e means a 604e HID1 in the CPU core.
+  (`TNT_CPU_604` in `tnt.h` carries the note for the four profiles.)
+- **The 7300's machine ID is the System's.**  The note gives the 7300 "a
+  new machine ID value: 109", and nothing in the ROM produces it (four
+  product records, the 1995 ones).  The System does: System 7.6 and Mac OS
+  8.1 patch BoxFlag `$3E` to `$67` (Gestalt 109) when BoxID's little-endian
+  bit 15 reads clear on a TNT ROM with a `$39` Hammerhead
+  ([pm7300.md](../../../reference/machines/tnt/pm7300.md) §1).  `pm7300`
+  therefore straps BoxID bit 15 low — the one bit that differs from the
+  7600 — and `suite-tnt-1997`'s 7300 row reads BoxFlag `$67` under Mac OS
+  8.1.
+- **No dual-processor card.**  The 9600/200MP is not modeled: the core runs
+  one PowerPC and Hammerhead's ArbConfig reports TwoCPU clear.
+- **No AV hardware** (Plan B video-in, Sixty6), as on the 7500/8500.
+
+Verification: `suite-tnt-1997` (Mac OS 8.1 to the Finder and About This
+Computer on all four models: the 7300 and 7600 under the 1997 v1 ROM, the
+8600 under the later `$960FC647` ROM, the 9600 under both; System 7.6 from
+disk and floppy on the 7600 under the 1995 ROM).  Hardware reference:
+[pm7600.md](../../../reference/machines/tnt/pm7600.md),
+[pm8600.md](../../../reference/machines/tnt/pm8600.md),
+[pm9600.md](../../../reference/machines/tnt/pm9600.md) and the partial
+[pm7300.md](../../../reference/machines/tnt/pm7300.md).
+
+## The Catalyst board — the Power Macintosh 7200
+
+`pm7200.c` is the family's one non-Hammerhead board: the 7500's Bandit and
+Grand Central, but **Platinum** (`platinum.c`) at `$F8000000` as memory
+controller *and* video, the DACula RAMDAC in Grand Central's `+$1B000`
+cell, and the 53C94 as the only SCSI bus.  A board delta, not a family:
+the board names two chip-ops tables instead of setting a flag tnt.c tests
+— `tnt_board_desc_t.mc` (the memory controller at `$F8000000`:
+`tnt_platinum_mc`, where every other board takes the default
+`tnt_hammerhead_mc`) and `.video` (the on-board video with the RAMDAC at GC
+`+$1B000`: `tnt_platinum_video_ops` against `tnt_control_video`), resolved
+once into `tnt_state_t.mc` / `.video` — plus two plain board facts,
+`has_chaos` (clear) and `has_mesh` (clear: a Macintosh board without MESH
+has the 53C94 on `machine.scsi` and no `scsi2`), and `vram_kb`.  Everything
+else — the island decode, DBDMA, Cuda, the interrupt fabric, NVRAM — is
+shared unchanged.
+
+| Where | Hammerhead boards | Catalyst board |
+|---|---|---|
+| `$F8000000` window (`tnt.c` `hh_read8`/`hh_write8` → `mc->read`/`write`) | `hammerhead.c` | `platinum.c` |
+| DRAM decode (`mc->map`, `mc->board_restored`) | `tnt_hh_remap` (26 bank pairs, interleave) | `tnt_plat_remap` (8 bank bases, linear) |
+| `$F0000000` / `$F1000000` (`bandit.c`, `tnt.c`; `has_chaos`) | the Chaos bridge and its window | no Chaos; `$F1000000` is Platinum's VRAM aperture |
+| GC `+$1B000` (`grand_central.c` → `video->dac_*`) | RaDACal (`control.c`) | DACula (`platinum.c`) |
+| SCSI (`tnt.c`; `has_mesh`) | MESH on `machine.scsi`, 53C94 on `machine.scsi2` | 53C94 on `machine.scsi`; no `scsi2` |
+| Display (`video->display`) | Control, a PCI card on the Chaos bus | `substrate.display` → `tnt_plat_display` |
+
+Hammerhead's register file is powered on (`tnt_hh_init`) on every board,
+the Catalyst board included: it is part of the `tnt` checkpoint part
+whatever the controller.  The Hammerhead hot path is one indirect call
+through the resolved table, with no per-access board test.
+
+The model's facts, each from the ROM's own behaviour
+([platinum.md](../../../reference/machines/tnt/platinum.md)):
+
+- **The bank base registers hold addresses.**  POST probes bank k at
+  k × 128 MB and re-bases the found banks as running sums; a bank shows its
+  DRAM aliased up to the next base or 128 MB.  `plat_bank_inventory` carves
+  the RAM size into power-of-two banks of at most 128 MB, one per bank.
+- **The sense read is inverted** — the first boot came up in 640×870
+  portrait on a 13" strap until it was.
+- **The soldered 1 MB is a half bank.**  Under register 20's 64-bit
+  organisation the VRAM pages route through `plat_vhalf_if`, which drops
+  the odd longword of every doubleword; the ROM driver's probe then reads
+  "1 MB" and programs the linear 32-bit organisation, which maps the VRAM
+  straight onto the page table again (`plat_vram_map`, rerun on every
+  register 20 write and on restore).  Linearly mapped, the driver took it
+  for 2 MB and set an unscannable 32 bpp mode.
+- **Pixel 0 is 16 bytes past the scan start**, and the 16 bytes before each
+  line are the DACula's hardware-cursor plane: `plat_compose` runs the
+  shared cursor composite (`tnt_fb.c`) over Platinum's registers.
+- **The retrace is a level acknowledged by reading register 35.**  An edge
+  pulse booted 7.5.3 but left 7.6 and 8.1 on a flat grey screen: the ROM
+  driver applies its gamma load in the retrace service, the NanoKernel
+  dispatches from live levels, and the service never ran.  The rate comes
+  from the DACula's clock pair over the timing set (`plat_frame_ns`).
+- **Width needs a unit.**  The horizontal timing registers count one, two
+  or four dots by mode; `plat_hunit` takes the largest that fits the pitch.
+
+Platinum's state (`tnt_platinum_t`) rides the `tnt.av` checkpoint part only
+on a Platinum board (`tnt_video_ops_t.save`/`load`, after Control's block
+and the VRAM), so the Hammerhead boards' checkpoints are unchanged; the bank
+decode and the VRAM view are rebuilt from the restored registers
+(`video->restored`).
+
+Verification: `suite-pm7200` — System 7.5.3 (with a checkpoint round trip),
+System 7.6 and Mac OS 8.1 from the 53C94 disk to the Finder and About box,
+and the System 7.6 "Install 1" floppy to the Installer, asserting BoxFlag
+`$66`, the Platinum identifier and 640×480 at 16 bpp on 1 MB of VRAM.
+Hardware reference: [pm7200.md](../../../reference/machines/tnt/pm7200.md),
+[platinum.md](../../../reference/machines/tnt/platinum.md).
+
+## The Apple Network Servers — a fourth board on this family
 
 `src/machines/tnt/ans500.c` / `ans700.c` add two machines to `tnt` that are
 **not Macintoshes**: the Apple Network Server 500/132 and 700/150
@@ -502,7 +681,7 @@ Sources: Apple, *Network Server Hardware Developer Notes* (1996); Apple,
 this machine is an unusually good oracle, because Open Firmware 1.1.22 has
 **named Forth words** and `see <word>` decompiles them at the prompt.
 
-## What differs from a 9500
+### What differs from a 9500
 
 Apple enumerates it, so this table is scope rather than survey. Four items
 are boot-critical.
@@ -524,7 +703,7 @@ line a 9500 gives Bandit 1's third slot — so a model that derives the line
 from the bus is wrong for exactly one slot and right for the other five,
 which is the worst failure shape available. The map is data in the profile.
 
-## The GBUS island
+### The GBUS island
 
 Grand Central's Generic Bus provides *"six chip selects and write enable
 which the Network Server uses for devices such as NVRAM, Ethernet PROM,
@@ -547,7 +726,7 @@ Three properties, all of them silent when wrong:
   three-position one is what software reads, in Board Register 1 bits 13/14.
   Both default to LOCKED (`machine.board.keyswitch`, `.rear_key_locked`).
 
-## The front-panel LCD, and why it is built first
+### The front-panel LCD, and why it is built first
 
 `lcd.c` models a write-only HD44780-class panel behind two registers on
 GBUS device 3. It is built before anything else because the *Theory of
@@ -586,7 +765,7 @@ That is a readout of a deliberate modelling choice (see `tnt_init`), not a
 defect, and the ladder asserts what the ROM actually prints so that changing
 it would show up as a deliberate change.
 
-## The L2 cache — and the size encoding, decoded
+### The L2 cache — and the size encoding, decoded
 
 These are the first machines in the repository to report an L2 cache, so
 they are the first to run the ROM's L2 test at all: every Macintosh TNT
@@ -604,7 +783,7 @@ config/status and the ROM drops `$70` into it mid-test and reads it
 straight back, so plain store-and-readback would erase the cache the machine
 has and the report would come out `0000KB`.
 
-## SCSI — three buses, and a new device class
+### SCSI — three buses, and a new device class
 
 The machine has **three** SCSI buses: two fast/wide 53C825A channels and the
 narrow 53C94 external chain the Macintosh boards already had. The 53C8xx is
@@ -618,7 +797,11 @@ The two channels are separate namespaces in the object model:
 `machine.scsi` is channel 0 (bays 0-3, Open Firmware's `disk0`..`disk3`)
 and `machine.scsi2` is channel 1 (bays 4-6, plus the 700's two rear
 drives). This is the first machine here where a SCSI id does not identify a
-device on its own, and `scsi_init_named` exists for it.
+device on its own, and `scsi_init_named` exists for it.  The second bus is
+`cfg->scsi2` (as on the Quadra 900/950), so the shared media path
+(`system_media_*_std`, `MEDIA_BUS_SCSI2`) and the shared /RESET
+(`system_reset_common_devices`) reach it as they reach `cfg->scsi`: a
+restart clears a PREVENT lock on the 53C94's CD-ROM drive.
 
 The bays say where a drive physically sits, not which IDs a channel has:
 either channel takes a drive at any ID 0-6 (7 is the 53C825A's own). An ID
@@ -626,7 +809,7 @@ with no bay of its own on that channel is a free address, as ID 0 on
 channel 1 already was for the Windows NT boot disk, and OS/2 PPC's disk at
 ID 6 on channel 0 is another.
 
-## Where Open Firmware puts a built-in device's BARs
+### Where Open Firmware puts a built-in device's BARs
 
 Each Bandit forwards 16 MB of PCI memory one-to-one at its base + 16 MB —
 its own `ranges` property says so — and Grand Central decodes the 128 KB at
@@ -643,7 +826,7 @@ previously-quiet address space into recoverable transfer errors on a
 boot-critical bridge is not a change to make without a Macintosh ROM ladder
 run to prove it.
 
-## The console is the screen
+### The console is the screen
 
 Open Firmware's own `(install-console)` opens whatever `input-device` and
 `output-device` name and falls back to `ttya` only when one of them fails:
@@ -664,7 +847,7 @@ Apple documents the alternative and it is `setenv`. The integration rows do
 exactly that, once, on the machine's own keyboard, and cold-boot with
 `machine.restart`; the Grand Central NVRAM part is non-volatile and the
 setting sticks for the same reason it does on the real machine.
-`tests/integration/lib/ans.script` wraps it.
+`tests/integration/lib/ans.lua` wraps it.
 
 **What the store survives.** The store follows the machine, not the
 process: `machine.reset` and `machine.restart` (the power switch) never
@@ -738,7 +921,7 @@ Without the fixed decode the firmware's write to `$3C4` takes a recoverable
 transfer error and the machine check takes down the rest of device
 installation with it.
 
-## The framebuffer — a mode that is derived, not configured
+### The framebuffer — a mode that is derived, not configured
 
 Nothing tells the emulator what resolution to present. The part is a VGA, so
 the mode lives in the CRTC, the sequencer and the Cirrus extension registers;
@@ -767,18 +950,19 @@ order does not matter, so the existing `PIXEL_8BPP` path is *correct* rather
 than merely convenient. Deeper colour needs a little-endian framebuffer
 window in `display_t`, which this repository does not have.
 
-### The registers that are not memory
+#### The registers that are not memory
 
 Open Firmware and AIX both arrive knowing what the part is, so for a long
 time a flat byte array per register block was enough. A driver that has to
-*find* the chip needs four registers that do not behave like storage, and
-Windows NT's `cirrus.sys` reads all four before it will claim the adapter:
+*find* the chip needs three registers that do not behave like storage, and
+Windows NT's `cirrus.sys` reads them, and `SR15`, before it will claim the
+adapter:
 
 | | behaviour | why a driver cares |
 |---|---|---|
 | `SR06` | writing `$12` unlocks the extensions and reads back `$12`; anything else locks them and reads back `$0F` | the round trip *is* the presence test |
 | `CR27` | read-only `$A0`: bits 7:2 the device (CL-GD5430, agreeing with the `$00A0` PCI ID), 1:0 the revision | the chip ID, and which mode tables apply |
-| `SR15` | bits 3:0 report the fitted DRAM — `2` is 1 MB | the driver sizes its mode list from this instead of probing, and rejects every mode that will not fit |
+| `SR15` | plain storage, reset `0`: "Scratch Pad 3" (TRM §9.11), where a PC's video BIOS records the memory size in bits 3:0 (`2` = 1 MB) | the driver sizes its mode list from it and rejects every mode that will not fit, so with no PC BIOS it reads `0` and finds no modes — the OS has to write it (powermac-nt-hal's mode-set does). The model once answered `2` regardless, which hid that |
 | `$3CC` | reads back what `$3C2` (Miscellaneous Output) was given | bit 0 says whether the CRTC pair is at `$3D4/$3D5` or `$3B4/$3B5` |
 
 The monochrome CRTC pair `$3B4/$3B5` is folded onto the colour one whatever
@@ -797,7 +981,7 @@ The card's register decode, what it does with a mode it cannot present, and
 its unit tests are on the card's own page,
 [`cirrus54m30.md`](../../core/peripherals/pci/cards/cirrus54m30.md).
 
-## The floppy
+### The floppy
 
 The SWIM3 at Grand Central `+$15000` is the same chip the 6100/7100/8100
 carry, so it is the same model: `src/core/peripherals/swim3.c` /
@@ -809,8 +993,11 @@ IRQ pin on Grand Central interrupt 19, and the data path on **DBDMA
 channel 1**.  The engine and the DMA engine meet in the middle — the
 SWIM3 engine *pushes* decoded bytes as a sector passes under the head,
 a DBDMA INPUT command *pulls* up to N bytes from the device port — so a
-4 KB byte ring (`tnt_fdring_t`, checkpointed with the board) sits
+4 KB byte ring (`swim3_dbdma_ring_t`, checkpointed with the board) sits
 between them: reads fill the ring and kick the channel, writes drain it.
+The ring and the DBDMA device port over it are shared with Gossamer's
+Heathrow, which feeds its SWIM3 the same way:
+`src/machines/runtime/swim3_dbdma.c`.
 The ring is emptied when the driver stops the channel (the DBDMA port's
 `stop` hook): a write's OUTPUT command is larger than the sector, so the
 channel tops the ring up past the one stream the chip consumes, and that
@@ -840,7 +1027,7 @@ the `.Sony` driver owns drive numbers 1–2 and the SCSI startup volume
 lands at `$23` rather than `$03` — `suite-tnt`'s disk-boot rows assert
 the new number.
 
-## The diagnostic utility -- what it accepted, and what it found
+### The diagnostic utility -- what it accepted, and what it found
 
 Apple's *Network Server Diagnostic Utility 1.1* (the floppy
 `suite-ans`'s `ans500-diag-floppy` row boots) is a hardware test suite
@@ -873,7 +1060,7 @@ Open Firmware wipes the DIMM table when it initialises a virgin store,
 and the utility reads 0 MB until the next boot -- which is why the row
 boots twice.
 
-## Verification
+### Verification
 
 | Row | Tier | What it holds |
 |---|---|---|
@@ -886,16 +1073,16 @@ boots twice.
 | `suite-ans` `ans500-diag-floppy` | matrix, fixture-gated | the Diagnostic Utility booted from the internal floppy in Service position, driven from the ADB keyboard through its complete system test |
 | `ans-aix-boot` | extended, fixture-gated | the documented Service-keyswitch install path, up to `bootapple` launching off the AIX 4.1.5 Install CD |
 | `ans-aix-installed-boot` | extended, gs-test-data | an installed AIX 4.1.5 disk (gs-test-data `systems/aix_4_1_5_lp240s_234mb.img`) cold-booted through Open Firmware's default `disk2:aix` to the login prompt on the graphics console, then a root logon from the ADB keyboard |
-| `ans-nt-install` | extended, fixture-gated | Windows NT 4.0 PowerPC installed end to end on the 2.26NT ROM from the [powermac-nt-hal](https://github.com/pappadf/powermac-nt-hal) boot floppy — `setup.of`, `boot.of`, text-mode Setup, NT's restart through Cuda, `bootdisk.of`, GUI Setup — to the installed system's logon screen (rungs N1-N12; without a `product-id.txt` fixture it stops at GUI Setup's Registration page, N10). `NT_EXPORT=<path>` keeps the installed disk |
-| `ans-nt-installed-boot` | extended, gs-test-data | the disk `ans-nt-install` produces (gs-test-data `systems/winnt_4_0_ppc_ans_512mb.img`), cold-booted on the 2.26NT ROM through the boot floppy's `setup.of` and `bootdisk.of` to the logon screen, then Ctrl+Alt+Del and a logon as Administrator from the ADB keyboard to the desktop (rungs B1-B5). Needs gs-test-data 9b20396 or later and skips before it |
-| `ans-nt-stock-boot` | extended, gs-test-data | the same boot on the **production 1.1.22 ROM**, the one every Network Server shipped with: since powermac-nt-hal 1741579 (6 November 2026) the floppy's firmware is an XCOFF the ROM's own `xcoff-loader` starts, walks FAT and ISO 9660 itself and reads the disk raw, so the 2.26NT ROM is no longer required. Rungs B1-B5 as above (shared in `lib/nt.script`), 6.9 G instructions to the desktop against 8.3 G on 2.26NT. Needs gs-test-data 30b6b8e or later |
+| `ans-nt-install` | extended, fixture-gated | Windows NT 4.0 PowerPC installed end to end on the 2.26NT ROM from the [powermac-nt-hal](https://github.com/pappadf/powermac-nt-hal) boot floppy — `boot.of` (no NVRAM setting: the floppy switches the machine to little-endian itself), text-mode Setup, NT's restart through Cuda, `bootdisk.of`, GUI Setup — to the installed system's logon screen (rungs N1-N12; without a `product-id.txt` fixture it stops at GUI Setup's Registration page, N10). `NT_EXPORT=<path>` keeps the installed disk |
+| `ans-nt-installed-boot` | extended, gs-test-data | the disk `ans-nt-install` produces (gs-test-data `systems/winnt_4_0_ppc_ans_512mb.img`), cold-booted on the 2.26NT ROM through the boot floppy's `bootdisk.of` to the logon screen, then Ctrl+Alt+Del and a logon as Administrator from the ADB keyboard to the desktop (rungs B1-B5). Needs gs-test-data 9b20396 or later and skips before it |
+| `ans-nt-stock-boot` | extended, gs-test-data | the same boot on the **production 1.1.22 ROM**, the one every Network Server shipped with: since powermac-nt-hal 1741579 (6 November 2026) the floppy's firmware is an XCOFF the ROM's own `xcoff-loader` starts, walks FAT and ISO 9660 itself and reads the disk raw, so the 2.26NT ROM is no longer required. Rungs B1-B5 as above (shared in `lib/nt.lua`), 6.9 G instructions to the desktop against 8.3 G on 2.26NT. Needs gs-test-data 30b6b8e or later |
 | `tnt-pci-scsi-card` | matrix | a Power Macintosh 8500 with a Symbios 53C825A SCSI card in A1 (and its own SCSI bus, `pci_1`) and a Cirrus 54M30 in B1: System 7.6 boots from MESH to a desktop identical to the plain 8500's, the card bus takes drives and survives a checkpoint, a device on `pci_1` without the card is refused, and Open Firmware builds `/bandit/pci1000,3` and `/bandit/pci1013,a0` for the two |
 
 Note the probe words: this machine has `probe-scsi0`, `probe-scsi1` and
 `probe-scsi2`, one per controller. `probe-scsi` and `probe-scsi-all` do not
 exist on it, so a row that typed those would prove nothing.
 
-## Booting AIX — where this stands
+### Booting AIX — where this stands
 
 The Install CD boots, and the boot path is Apple's own rather than an
 invention. With a blank store, the front keyswitch in Service and the disc
@@ -925,7 +1112,7 @@ supplies, the root `compatible` the 53C825A probe set, and the boot path
 chosen off the disc. `bootapple` then reads about 2.7 MB off the disc —
 1 360 blocks, two at a time — and jumps into the AIX kernel.
 
-### The LCD is the narrator, and it counts
+#### The LCD is the narrator, and it counts
 
 From here the machine stops printing and starts *displaying*. The
 front-panel LCD — built early because POST needs it — is the only
@@ -1014,7 +1201,7 @@ convention). That is what the `ans-aix-installed-boot` row asserts: the
 login screen and the logged-in screen as pixel goldens, with `root` typed
 in between.
 
-### What getting here cost, and what it says
+#### What getting here cost, and what it says
 
 Twenty-six defects, and every single one was in shared machinery that no
 existing guest had pushed on.
@@ -1022,7 +1209,7 @@ In order:
 
 | Defect | Where |
 |---|---|
-| Cuda's RESET SYSTEM only reset Cuda | `av/cuda.c` |
+| Cuda's RESET SYSTEM only reset Cuda | `core/peripherals/cuda.c` |
 | `ppc_reset` threw away the CPU's time binding | `cpu/ppc/ppc.c` |
 | `Wait Reselect` jumped instead of parking | `scripts53c8xx.c` |
 | Memory Move clobbered TEMP, the Call/Return link | `scripts53c8xx.c` |
@@ -1043,11 +1230,11 @@ In order:
 | RESERVE/RELEASE answered ILLEGAL REQUEST, so AIX's disk open failed | `core/peripherals/scsi.c` |
 | A script that polls memory was declared a runaway and halted | `scripts53c8xx.c` |
 | Board Register 1 bit 8 read clear, so POST's second boot entered its serial diagnostic monitor | `tnt/ans500.c`, `ans700.c` |
-| Cuda negated TREQ inside the host's own ByteAck store at the end of a sync, so AIX's `cuda_sync` never saw it low | `av/cuda.c` |
-| A sync cycle cleared Cuda's autopoll setting, which AIX enables once and never again | `av/cuda.c` |
-| The first response byte after the attention byte was clocked inside the TIP store, overwriting the attention byte AIX had not yet read | `av/cuda.c` |
-| A 5 ms abandonment watchdog reaped replies AIX comes back for tens of milliseconds later | `av/cuda.c` |
-| RdDevList (`$1A`) was not answered, so `cfgcuda` found no keyboard or mouse and the LFT configured without one | `av/cuda.c` |
+| Cuda negated TREQ inside the host's own ByteAck store at the end of a sync, so AIX's `cuda_sync` never saw it low | `core/peripherals/cuda.c` |
+| A sync cycle cleared Cuda's autopoll setting, which AIX enables once and never again | `core/peripherals/cuda.c` |
+| The first response byte after the attention byte was clocked inside the TIP store, overwriting the attention byte AIX had not yet read | `core/peripherals/cuda.c` |
+| A 5 ms abandonment watchdog reaped replies AIX comes back for tens of milliseconds later | `core/peripherals/cuda.c` |
+| RdDevList (`$1A`) was not answered, so `cfgcuda` found no keyboard or mouse and the LFT configured without one | `core/peripherals/cuda.c` |
 
 Two patterns are worth carrying forward.
 

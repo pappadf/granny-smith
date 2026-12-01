@@ -8,8 +8,7 @@
   // block and a disassembly window around its PC.  Read-only — the core
   // exposes no register setters.
   import CollapsibleSection from '@/components/common/CollapsibleSection.svelte';
-  import { gsEval } from '@/bus/emulator';
-  import { loadDebugFrame, type DebugFrame } from '@/bus/debug';
+  import { loadDebugFrame, auxCoreState, type DebugFrame } from '@/bus/debug';
   import { machine, type AuxCpu } from '@/state/machine.svelte';
   import { debug } from '@/state/debug.svelte';
   import { registerGroups, fmtRegister } from '@/lib/registerLayout';
@@ -46,8 +45,7 @@
     loading = true;
     try {
       frame = await loadDebugFrame(undefined, ROWS, BEFORE, cpu.name);
-      const s = await gsEval(`machine.${cpu.name}.state`);
-      runState = typeof s === 'string' ? s : null;
+      runState = await auxCoreState(cpu.name);
     } finally {
       loading = false;
     }
@@ -60,9 +58,9 @@
 
 <CollapsibleSection {title} {open} onToggle={toggle}>
   {#if machine.status === 'running'}
-    <Hint class="aux-hint" inset="block"
-      >Pause the machine to inspect the {cpu.name.toUpperCase()}.</Hint
-    >
+    <Hint class="aux-hint" inset="block">
+      Pause the machine to inspect the {cpu.name.toUpperCase()}.
+    </Hint>
   {:else if !frame}
     <Hint class="aux-hint" inset="block">{loading ? 'Reading…' : 'Not available.'}</Hint>
   {:else}
@@ -79,9 +77,9 @@
           {#each group.names as name (name)}
             <span class="aux-reg">
               <span class="aux-reg-name">{name.toUpperCase()}</span>
-              <span class="aux-reg-value mono"
-                >{fmtRegister(frame.arch, name, frame.rawRegs[name])}</span
-              >
+              <span class="aux-reg-value mono">
+                {fmtRegister(frame.arch, name, frame.rawRegs[name])}
+              </span>
             </span>
           {/each}
         </div>

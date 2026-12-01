@@ -164,6 +164,10 @@
       "instr": 4224742625,
       "tolerance": 0.2
     },
+    "iici-aux201-boot/uname": {
+      "instr": 263404627,
+      "tolerance": 0.2
+    },
     "iici-aux3-8bpp/login": {
       "instr": 302331169,
       "tolerance": 0.2
@@ -174,6 +178,14 @@
     },
     "iici-cdrom-boot/cd-desktop": {
       "instr": 459723082,
+      "tolerance": 0.2
+    },
+    "iici-debian-sarge/x11": {
+      "instr": 1577270261,
+      "tolerance": 0.2
+    },
+    "iix-aux11-boot/uname": {
+      "instr": 97326261,
       "tolerance": 0.2
     },
     "iicx-gsvrom/gsvrom-24ac": {
@@ -228,6 +240,10 @@
       "instr": 9091033600,
       "tolerance": 0.2
     },
+    "q950-debian-bookworm/desktop": {
+      "instr": 20779565525,
+      "tolerance": 0.2
+    },
     "quadra-dual-card/dual": {
       "instr": 710986243,
       "tolerance": 0.2
@@ -269,7 +285,7 @@
       "tolerance": 0.2
     },
     "suite-ans/ans500-diag-floppy": {
-      "instr": 10215000000,
+      "instr": 7715000000,
       "tolerance": 0.2
     },
     "suite-ans/ans500-of-console": {
@@ -366,6 +382,146 @@
     },
     "suite-av/q840av-71-video-in": {
       "instr": 994156541,
+      "tolerance": 0.2
+    },
+    "suite-compact/classic-608-fd": {
+      "instr": 115500000,
+      "tolerance": 0.2
+    },
+    "suite-compact/classic-71-fd": {
+      "instr": 115000000,
+      "tolerance": 0.2
+    },
+    "suite-compact/classic-753-hd": {
+      "instr": 205000000,
+      "tolerance": 0.2
+    },
+    "suite-compact/classic-romdisk": {
+      "instr": 121000000,
+      "tolerance": 0.2
+    },
+    "suite-compact/m128k-20-fd": {
+      "instr": 113500000,
+      "tolerance": 0.2
+    },
+    "suite-compact/m128k-32-fd": {
+      "instr": 113500000,
+      "tolerance": 0.2
+    },
+    "suite-compact/m512k-20-fd": {
+      "instr": 113500000,
+      "tolerance": 0.2
+    },
+    "suite-compact/m512k-40-fd": {
+      "instr": 114000000,
+      "tolerance": 0.2
+    },
+    "suite-compact/m512ke-32-fd": {
+      "instr": 113500000,
+      "tolerance": 0.2
+    },
+    "suite-compact/m512ke-42-fd": {
+      "instr": 113500000,
+      "tolerance": 0.2
+    },
+    "suite-compact/se-608-fd": {
+      "instr": 115500000,
+      "tolerance": 0.2
+    },
+    "suite-compact/se-71-hd": {
+      "instr": 212000000,
+      "tolerance": 0.2
+    },
+    "suite-compact/se-753-hd": {
+      "instr": 205000000,
+      "tolerance": 0.2
+    },
+    "suite-compact/se-checkpoint": {
+      "instr": 120500000,
+      "tolerance": 0.2
+    },
+    "suite-compact/sefdhd-608-fd": {
+      "instr": 115500000,
+      "tolerance": 0.2
+    },
+    "suite-compact/sefdhd-71-fd": {
+      "instr": 115000000,
+      "tolerance": 0.2
+    },
+    "suite-compact/sefdhd-71-hd": {
+      "instr": 212000000,
+      "tolerance": 0.2
+    },
+    "suite-macii/macii-608-fd": {
+      "instr": 343777459,
+      "tolerance": 0.2
+    },
+    "suite-macii/macii-71-hd": {
+      "instr": 344951113,
+      "tolerance": 0.2
+    },
+    "suite-macii/macii-checkpoint": {
+      "instr": 348774753,
+      "tolerance": 0.2
+    },
+    "suite-macii/macii-v1-608-fd": {
+      "instr": 343790464,
+      "tolerance": 0.2
+    },
+    "suite-macii/maciifdhd-608-hd": {
+      "instr": 346768821,
+      "tolerance": 0.2
+    },
+    "suite-macii/maciifdhd-71-fd": {
+      "instr": 345519664,
+      "tolerance": 0.2
+    },
+    "suite-macii/maciipmmu-71-hd": {
+      "instr": 344940869,
+      "tolerance": 0.2
+    },
+    "suite-memc/c610-71-hd": {
+      "instr": 383964123,
+      "tolerance": 0.2
+    },
+    "suite-memc/c610-76-fd": {
+      "instr": 494174471,
+      "tolerance": 0.2
+    },
+    "suite-memc/c650-71-hd": {
+      "instr": 430516609,
+      "tolerance": 0.2
+    },
+    "suite-memc/q610-71-hd": {
+      "instr": 430326069,
+      "tolerance": 0.2
+    },
+    "suite-memc/q610-76-hd": {
+      "instr": 700824049,
+      "tolerance": 0.2
+    },
+    "suite-memc/q650-71-hd": {
+      "instr": 500093171,
+      "tolerance": 0.2
+    },
+    "suite-memc/q650-753-hd": {
+      "instr": 569738646,
+      "tolerance": 0.2
+    },
+    "suite-memc/q800-71-hd": {
+      "instr": 500118819,
+      "tolerance": 0.2
+    },
+    "suite-memc/q800-75-hd": {
+      "instr": 633519941,
+      "tolerance": 0.2
+    },
+    "suite-memc/q800-76-fd": {
+      "instr": 658660650,
+      "tolerance": 0.2
+    },
+    "suite-memc/q800-checkpoint": {
+      "instr": 652479010,
       "tolerance": 0.2
     },
     "suite-gossamer/g3dt-floppy": {
@@ -516,6 +672,10 @@
       "instr": 389140998,
       "tolerance": 0.2
     },
+    "suite-iisi/iisi-checkpoint": {
+      "instr": 295423279,
+      "tolerance": 0.2
+    },
     "suite-iisi/iisi-chime": {
       "instr": 10095757,
       "tolerance": 0.2
@@ -560,28 +720,48 @@
       "instr": 120171488,
       "tolerance": 0.2
     },
+    "suite-lc/lc-12in-checkpoint": {
+      "instr": 427580112,
+      "tolerance": 0.2
+    },
+    "suite-lc/lc-608-fd": {
+      "instr": 338297189,
+      "tolerance": 0.2
+    },
+    "suite-lc/lc-71-hd": {
+      "instr": 343358123,
+      "tolerance": 0.2
+    },
+    "suite-lc/lc-753-hd-addr32": {
+      "instr": 342661997,
+      "tolerance": 0.2
+    },
     "suite-lisa/lisa-checkpoint": {
-      "instr": 67000000,
+      "instr": 55108750,
+      "tolerance": 0.2
+    },
+    "suite-lisa/lisa-los31-idle": {
+      "instr": 47792619,
       "tolerance": 0.2
     },
     "suite-lisa/lisa-los31-lisaem": {
-      "instr": 107734163,
+      "instr": 109422441,
       "tolerance": 0.2
     },
     "suite-lisa/lisa-los31-profile": {
-      "instr": 40976910,
+      "instr": 37617396,
       "tolerance": 0.2
     },
     "suite-lisa/lisa-xenix-boot": {
-      "instr": 191400000,
+      "instr": 182653376,
       "tolerance": 0.2
     },
     "suite-lisa/lisa-xenix-hdinit": {
-      "instr": 367000000,
+      "instr": 321588077,
       "tolerance": 0.2
     },
     "suite-lisa/lisa-xenix-nofloppy": {
-      "instr": 116800000,
+      "instr": 99552053,
       "tolerance": 0.2
     },
     "suite-lisa/xl-macworks-boot": {
@@ -590,6 +770,38 @@
     },
     "suite-lisa/xl-no-media": {
       "instr": 120000000,
+      "tolerance": 0.2
+    },
+    "suite-memcjr/lc475-71-hd": {
+      "instr": 367100147,
+      "tolerance": 0.2
+    },
+    "suite-memcjr/lc475-75-hd": {
+      "instr": 491376497,
+      "tolerance": 0.2
+    },
+    "suite-memcjr/lc575-71-hd": {
+      "instr": 433451008,
+      "tolerance": 0.2
+    },
+    "suite-memcjr/lc575-76-fd": {
+      "instr": 596225798,
+      "tolerance": 0.2
+    },
+    "suite-memcjr/q605-71-hd": {
+      "instr": 386582643,
+      "tolerance": 0.2
+    },
+    "suite-memcjr/q605-753-hd": {
+      "instr": 406422548,
+      "tolerance": 0.2
+    },
+    "suite-memcjr/q605-76-fd": {
+      "instr": 495707790,
+      "tolerance": 0.2
+    },
+    "suite-memcjr/q605-checkpoint": {
+      "instr": 401571128,
       "tolerance": 0.2
     },
     "suite-pdm/pdm-floppy-800k": {
@@ -776,6 +988,50 @@
       "instr": 2540000000,
       "tolerance": 0.2
     },
+    "suite-tnt-1997/pm7300-81-hd": {
+      "instr": 3685500000,
+      "tolerance": 0.2
+    },
+    "suite-tnt-1997/pm7600-76-fd": {
+      "instr": 5500000000,
+      "tolerance": 0.2
+    },
+    "suite-tnt-1997/pm7600-76-hd": {
+      "instr": 4565000000,
+      "tolerance": 0.2
+    },
+    "suite-tnt-1997/pm7600-81-hd": {
+      "instr": 3684000000,
+      "tolerance": 0.2
+    },
+    "suite-tnt-1997/pm8600-81-hd": {
+      "instr": 3745500000,
+      "tolerance": 0.2
+    },
+    "suite-tnt-1997/pm9600-81-mach64": {
+      "instr": 3725000000,
+      "tolerance": 0.2
+    },
+    "suite-tnt-1997/pm9600-81-mach64-v2": {
+      "instr": 3724500000,
+      "tolerance": 0.2
+    },
+    "suite-wgs9150/wgs9150-120-76-hd": {
+      "instr": 2547975400,
+      "tolerance": 0.2
+    },
+    "suite-wgs9150/wgs9150-24ac-slot-a": {
+      "instr": 1589983600,
+      "tolerance": 0.2
+    },
+    "suite-wgs9150/wgs9150-753-hd": {
+      "instr": 1302483600,
+      "tolerance": 0.2
+    },
+    "suite-wgs9150/wgs9150-76-fd": {
+      "instr": 4249983600,
+      "tolerance": 0.2
+    },
     "tnt-pci-scsi-card/finder": {
       "instr": 2500000000,
       "tolerance": 0.2
@@ -790,6 +1046,98 @@
     },
     "tnt-voodoo2-glide/thread": {
       "instr": 8177800000,
+      "tolerance": 0.2
+    },
+    "suite-pm7200/pm7200-753-hd": {
+      "instr": 769000000,
+      "tolerance": 0.2
+    },
+    "suite-pm7200/pm7200-76-fd": {
+      "instr": 2750000000,
+      "tolerance": 0.2
+    },
+    "suite-pm7200/pm7200-76-hd": {
+      "instr": 1614500000,
+      "tolerance": 0.2
+    },
+    "suite-pm7200/pm7200-81-hd": {
+      "instr": 2089000000,
+      "tolerance": 0.2
+    },
+    "suite-sonora/cc2-753-hd": {
+      "instr": 360132582,
+      "tolerance": 0.2
+    },
+    "suite-sonora/cc2-76-fd": {
+      "instr": 357719178,
+      "tolerance": 0.2
+    },
+    "suite-sonora/lc520-753-hd": {
+      "instr": 353635264,
+      "tolerance": 0.2
+    },
+    "suite-sonora/lc550-76-hd": {
+      "instr": 352637091,
+      "tolerance": 0.2
+    },
+    "suite-sonora/lciii-12in-checkpoint": {
+      "instr": 442397035,
+      "tolerance": 0.2
+    },
+    "suite-sonora/lciii-71-refused": {
+      "instr": 170786750,
+      "tolerance": 0.2
+    },
+    "suite-sonora/lciii-753-hd": {
+      "instr": 348402186,
+      "tolerance": 0.2
+    },
+    "suite-sonora/lciii-76-fd": {
+      "instr": 346284285,
+      "tolerance": 0.2
+    },
+    "suite-sonora/lciii-early-76-hd": {
+      "instr": 337356029,
+      "tolerance": 0.2
+    },
+    "suite-sonora/lciiip-753-hd": {
+      "instr": 353419306,
+      "tolerance": 0.2
+    },
+    "suite-v8/ccl-701-fd": {
+      "instr": 177534270,
+      "tolerance": 0.2
+    },
+    "suite-v8/ccl-753-hd": {
+      "instr": 344545549,
+      "tolerance": 0.2
+    },
+    "suite-v8/ccl-76-hd": {
+      "instr": 340504268,
+      "tolerance": 0.2
+    },
+    "suite-v8/clii-701-fd": {
+      "instr": 342589744,
+      "tolerance": 0.2
+    },
+    "suite-v8/clii-71-hd": {
+      "instr": 343284080,
+      "tolerance": 0.2
+    },
+    "suite-v8/lcii-12in-checkpoint": {
+      "instr": 408228002,
+      "tolerance": 0.2
+    },
+    "suite-v8/lcii-701-fd": {
+      "instr": 342646794,
+      "tolerance": 0.2
+    },
+    "suite-v8/lcii-71-hd": {
+      "instr": 343347720,
+      "tolerance": 0.2
+    },
+    "suite-v8/lcii-753-hd": {
+      "instr": 342578360,
       "tolerance": 0.2
     }
   }

@@ -85,6 +85,7 @@
     X("singer", 0, "Singer audio codec on the AV machines")                                                            \
     /* Video */                                                                                                        \
     X("video", 0, "Display models, framebuffers and scanout")                                                          \
+    X("recorder", 0, "Screen recorder: capture, segments and the recorder thread")                                     \
     X("voodoo2", 0, "3dfx Voodoo2 accelerator")                                                                        \
     X("qd3d", 0, "QuickDraw 3D Accelerator Card")                                                                      \
     X("vdc", 0, "AV video display controller")                                                                         \
@@ -95,6 +96,7 @@
     X("bandit", 0, "Bandit PCI bridge")                                                                                \
     X("gc", 0, "Grand Central I/O controller")                                                                         \
     X("hammerhead", 0, "Hammerhead memory controller")                                                                 \
+    X("platinum", 0, "Platinum memory and video controller (Power Macintosh 7200)")                                    \
     X("grackle", 0, "Grackle (MPC106) PCI bridge and memory controller")                                               \
     X("heathrow", 0, "Heathrow I/O controller")                                                                        \
     X("i2c", 0, "Cuda I2C bus devices (SPD, PERCH)")                                                                   \

@@ -78,8 +78,17 @@ sprint_io_t g_sprint_io;
 config_t *system_config(void) {
     return NULL;
 }
+// An eject hands its image back to the running machine's table; this suite
+// has no machine, and its images are its own.
+config_t *system_running(void) {
+    return NULL;
+}
+void config_release_image(config_t *cfg, image_t *image) {
+    (void)cfg;
+    (void)image;
+}
 
-void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, memory_interface_t *iface,
+void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, const memory_interface_t *iface,
                     void *context) {
     (void)mem, (void)addr, (void)size, (void)name, (void)iface, (void)context;
 }
@@ -90,19 +99,17 @@ uint32_t cpu_get_pc(cpu_t *restrict cpu) {
 void via_input_c(via_t *via, int port, int c, bool value) {
     (void)via, (void)port, (void)c, (void)value;
 }
-// No image is re-opened here: these tests care about the register and device
-// state around the medium, not the medium itself.
-image_t *images_find(const image_list_t *images, const char *name) {
-    (void)images;
-    (void)name;
-    return NULL;
-}
-
 // A checkpoint error, counted (none is expected).
 static int g_cp_errors;
 void checkpoint_set_error(checkpoint_t *checkpoint) {
     (void)checkpoint;
     g_cp_errors++;
+}
+
+// Whether a restore has flagged the stream
+bool checkpoint_has_error(checkpoint_t *checkpoint) {
+    (void)checkpoint;
+    return g_cp_errors != 0;
 }
 int system_hd_attach(const char *path, int scsi_id) {
     (void)path, (void)scsi_id;
@@ -143,7 +150,7 @@ void scheduler_forget_source(struct scheduler *sch, void *source) {
     (void)source;
 }
 // The medium itself is out of scope here: these tests stage the state AROUND a
-// device, not its contents, and images_find() returns NULL so
+// device, not its contents, and no checkpoint names an image, so
 // no image is ever opened.
 size_t disk_read_data(image_t *img, uint64_t off, uint8_t *buf, size_t len) {
     (void)img, (void)off, (void)buf, (void)len;
@@ -178,6 +185,10 @@ void image_close(image_t *img) {
 }
 int image_export_to(image_t *img, const char *path) {
     (void)img, (void)path;
+    return -1;
+}
+int image_export_to_codec(image_t *img, const char *path, const char *codec) {
+    (void)img, (void)path, (void)codec;
     return -1;
 }
 int drive_catalog_count(void) {
@@ -515,9 +526,30 @@ TEST(test_a_restore_brings_the_cd_drives_back) {
     scsi_delete(c);
 }
 
+// A drive's model is a pointer and stays out of the saved block, so a restore
+// must find it again from the INQUIRY identity it did save: an AppleCD 600i
+// comes back answering as a SCSI-2 tray drive, not as the default SONY.
+TEST(test_a_restore_keeps_the_cd_drive_model) {
+    scsi_t *a = scsi_init_named(NULL, NULL, NULL, "scsi");
+    ASSERT_TRUE(a != NULL);
+    scsi_add_cd_drive(a, 3, &scsi_cd_drive_applecd_600i);
+    cp_reset();
+    scsi_checkpoint(a, (checkpoint_t *)1);
+    cp_rewind();
+    g_cp_errors = 0;
+    scsi_t *b = scsi_init_named(NULL, (checkpoint_t *)1, NULL, "scsi");
+    ASSERT_TRUE(b != NULL);
+    ASSERT_EQ_INT(g_cp_errors, 0);
+    ASSERT_TRUE(scsi_cd_drive_at(b, 3) == &scsi_cd_drive_applecd_600i);
+    ASSERT_TRUE(scsi_cd_drive_at(b, 0) == NULL); // not a CD-ROM drive
+    scsi_delete(b);
+    scsi_delete(a);
+}
+
 int main(void) {
     RUN(test_device_state_survives_a_round_trip);
     RUN(test_a_restore_brings_the_cd_drives_back);
+    RUN(test_a_restore_keeps_the_cd_drive_model);
     RUN(test_a_pending_data_out_settle_survives_a_round_trip);
     RUN(test_5380_state_survives_a_round_trip);
     RUN(test_restored_transfer_buffer_covers_its_max);

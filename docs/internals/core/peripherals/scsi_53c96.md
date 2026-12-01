@@ -40,6 +40,12 @@ immediately (`scsi_53c96_dreq` feeds DAFB's control-register bit 9
 readback). The transfer counter is lazy/counter-driven — there is no
 holding buffer.
 
+The 68K islands (MCU, AV) reach the chip as plain device rows
+(`BOARD_DEV_SCSI96` / `BOARD_DEV_SCSI96_EXT`) through
+`scsi_53c96_get_memory_interface()`: the register window decodes with
+`BOARD_IO_STRIDE_16` (A3-A0 on A7-A4) to sub-offsets 0-15, and the
+aperture is a `BOARD_IO_FIXED` row at sub-offset `SCSI_53C96_PDMA_SUB`.
+
 ## Behaviours the Mac software pins
 
 Four subtleties, each unit-pinned in `tests/unit/suites/scsi96/` and
@@ -50,7 +56,13 @@ found the hard way during the System 7.1 HD-boot bring-up:
    counter reaches `count & 1`, and the last byte is read from the FIFO
    register — not the aperture. (The ROM's Duff's-device drain reads 255
    words through the aperture, waits for INT, then `MOVE.B` from the
-   FIFO.)
+   FIFO.) The residual is moved into the FIFO, and the target allowed to
+   advance, *before* the interrupt posts: the System 7.5 SCSI Manager
+   records the bus phase at that interrupt and otherwise waits forever
+   for a phase change (seen on the MEMC Quadras, whose longword BIOS
+   drain leaves odd residuals). A board whose DMA engine drains the port
+   (`scsi_53c96_set_bus_master`: PDM's AMIC, TNT's DBDMA)
+   has no residual: every byte moves through DREQ/DACK.
 2. **Command-phase Transfer Information.** The SCSI Manager selects
    without ATN, then issues non-DMA Transfer Info in COMMAND phase to
    feed the CDB from the FIFO.

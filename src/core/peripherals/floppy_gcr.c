@@ -6,11 +6,15 @@
 // These functions are used by both IWM and SWIM code paths.
 
 #include "floppy_internal.h"
+
+#include "codec.h"
 #include "gs_assert.h"
+#include "image_capture.h"
 #include "log.h"
 #include "memory.h"
 
 #include <assert.h>
+#include <errno.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -19,13 +23,6 @@
 #include "image.h"
 
 LOG_USE_CATEGORY_NAME("floppy");
-
-// GCR codeword table as described in [7]
-const uint8_t gcr_codewords[] = {0x96, 0x97, 0x9A, 0x9B, 0x9D, 0x9E, 0x9F, 0xA6, 0xA7, 0xAB, 0xAC, 0xAD, 0xAE,
-                                 0xAF, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB9, 0xBA, 0xBB, 0xBC, 0xBD, 0xBE,
-                                 0xBF, 0xCB, 0xCD, 0xCE, 0xCF, 0xD3, 0xD6, 0xD7, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD,
-                                 0xDE, 0xDF, 0xE5, 0xE6, 0xE7, 0xE9, 0xEA, 0xEB, 0xEC, 0xED, 0xEE, 0xEF, 0xF2,
-                                 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0xFF};
 
 // ============================================================================
 // Shared Utility Functions (parameterized, used by both IWM and SWIM paths)
@@ -127,18 +124,18 @@ bool floppy_media_from_image(image_t *img, floppy_media_t *out) {
     if (!img)
         return false;
     out->img = img;
-    switch (image_get_type(img)) {
-    case image_fd_hd:
+    switch (image_layout(img)) {
+    case IMAGE_LAYOUT_MFM1440:
         out->hd = true; // the only HD class we model
         floppy_media_apply_format(out, FLOPPY_FMT_MFM_1440K);
         break;
-    case image_fd_dd_mfm:
+    case IMAGE_LAYOUT_MFM720:
         floppy_media_apply_format(out, FLOPPY_FMT_MFM_720K);
         break;
-    case image_fd_ds:
+    case IMAGE_LAYOUT_GCR800:
         floppy_media_apply_format(out, FLOPPY_FMT_GCR_800K);
         break;
-    case image_fd_ss:
+    case IMAGE_LAYOUT_GCR400:
         floppy_media_apply_format(out, FLOPPY_FMT_GCR_400K);
         break;
     default:
@@ -176,11 +173,22 @@ size_t floppy_media_sector_offset(const floppy_media_t *m, int track, int side, 
     return floppy_zone_image_offset(track, side, m->sides) + (size_t)sector * FLOPPY_SECTOR_BYTES;
 }
 
+bool floppy_media_block_unreadable(image_t *img, uint64_t block) {
+    // A guest write makes the sector readable on the real disk, whatever it
+    // wrote: the block is then in the delta.
+    return image_has_capture(img) && image_sector_status(img, block) != IMAGE_SECTOR_OK &&
+           !image_block_in_delta(img, block);
+}
+
 bool floppy_media_read_sector(const floppy_media_t *m, int track, int side, int sector, uint8_t *data) {
     if (!m || !m->valid || sector < 0 || sector >= floppy_media_spt(m, track) || side < 0 || side >= m->sides)
         return false;
     size_t off = floppy_media_sector_offset(m, track, side, sector);
     if (off + FLOPPY_SECTOR_BYTES > disk_size(m->img))
+        return false;
+    // A sector the capture could not read fails as it does on the real
+    // drive, rather than reading as the zeros the sector view holds.
+    if (!m->mfm && floppy_media_block_unreadable(m->img, off / FLOPPY_SECTOR_BYTES))
         return false;
     return disk_read_data(m->img, off, data, FLOPPY_SECTOR_BYTES) == FLOPPY_SECTOR_BYTES;
 }
@@ -214,11 +222,11 @@ int iwm_image_num_sides(image_t *img) {
     if (!img)
         return 2; // Default to double-sided if unknown
     // Only the 400K disk is single-sided; 720K, 800K and 1440K are not.
-    return (image_get_type(img) == image_fd_ss) ? 1 : 2;
+    return (image_layout(img) == IMAGE_LAYOUT_GCR400) ? 1 : 2;
 }
 
 // Calculates TACH signal state (60 pulses per revolution) based on current time and motor speed
-int iwm_tach_signal(struct scheduler *scheduler, floppy_drive_t *drive, const char **reason) {
+int iwm_tach_signal(struct scheduler *scheduler, floppy_drive_t *drive, double pwm_rpm, const char **reason) {
     // TACH produces 60 pulses per revolution; motor not spinning = no pulses
     // motoron is active-low: true = motor OFF, false = motor ON
     if (drive->motoron) {
@@ -228,10 +236,13 @@ int iwm_tach_signal(struct scheduler *scheduler, floppy_drive_t *drive, const ch
     }
 
     double now_ns = scheduler_time_ns(scheduler);
-    double ns_per_rev = (60.0 / (double)iwm_track_rpm(drive->track)) * 1e9;
+    // A PWM-driven spindle turns at the commanded speed, a self-regulating
+    // one at its track zone's
+    double rpm = pwm_rpm > 0 ? pwm_rpm : (double)iwm_track_rpm(drive->track);
+    double ns_per_rev = (60.0 / rpm) * 1e9;
 
     if (reason)
-        *reason = "calculated";
+        *reason = pwm_rpm > 0 ? "pwm" : "calculated";
     return floppy_index_signal(FLOPPY_INDEX_GCR_TACH, now_ns, ns_per_rev, 60);
 }
 
@@ -239,78 +250,17 @@ int iwm_tach_signal(struct scheduler *scheduler, floppy_drive_t *drive, const ch
 // GCR Encoding
 // ============================================================================
 
-// GCR encoding helper macros.
-// These rely on a caller-scope `uint8_t *dst` that gets advanced as bytes are
-// written. Only used inside `encode_sector` / `encode_track` below — do NOT
-// invoke from any function that doesn't have a `dst` in scope.
-#define RAW(x) (*dst++ = (x))
-#define GCR(x) (*dst++ = gcr_codewords[(x) & 0x3F])
-#define GCR3(a, b, c)                                                                                                  \
-    do {                                                                                                               \
-        GCR(((a) >> 2 & 0x30) | ((b) >> 4 & 0x0C) | ((c) >> 6 & 0x03));                                                \
-        GCR(a);                                                                                                        \
-        GCR(b);                                                                                                        \
-        GCR(c);                                                                                                        \
-    } while (0)
-#define GCR2(a, b)                                                                                                     \
-    do {                                                                                                               \
-        GCR(((a) >> 2 & 0x30) | ((b) >> 4 & 0x0C));                                                                    \
-        GCR(a);                                                                                                        \
-        GCR(b);                                                                                                        \
-    } while (0)
-
-// Encodes a triplet of bytes with checksum update and advances src pointer
-#define ENCODE_TRIPLET(src, ca, cb, cc, ba, bb, bc)                                                                    \
-    do {                                                                                                               \
-        (cc) = ((cc) << 1) | ((cc) >> 7 & 1);                                                                          \
-        (ca) &= 0xFF;                                                                                                  \
-        (ca) += *(src) + ((cc) & 1);                                                                                   \
-        (ba) = *(src)++ ^ (cc);                                                                                        \
-        (cb) &= 0xFF;                                                                                                  \
-        (cb) += *(src) + ((ca) >> 8 & 1);                                                                              \
-        (bb) = *(src)++ ^ (ca);                                                                                        \
-        (cc) &= 0xFF;                                                                                                  \
-        (cc) += *(src) + ((cb) >> 8 & 1);                                                                              \
-        (bc) = *(src)++ ^ (cb);                                                                                        \
-        GCR3(ba, bb, bc);                                                                                              \
-    } while (0)
-
-// The checksum chain in function form.  floppy_gcr.c's ENCODE_TRIPLET /
-// DECODE_TRIPLET macros are the whole-track variant of the same algorithm --
-// they advance a source pointer and capture into a destination in place, which
-// is what encode_sector/decode_sector want; these are the DMA-stream variant
-// SWIM3 wants.  tests/unit/suites/floppy pins that the two agree.
-void gcr_encode_triplet(const uint8_t *src, uint16_t *ca, uint16_t *cb, uint16_t *cc, uint8_t *dst) {
-    *cc = (uint16_t)((*cc << 1) | ((*cc >> 7) & 1));
-    *ca &= 0xFF;
-    *ca = (uint16_t)(*ca + src[0] + (*cc & 1));
-    uint8_t ba = (uint8_t)(src[0] ^ *cc);
-    *cb &= 0xFF;
-    *cb = (uint16_t)(*cb + src[1] + ((*ca >> 8) & 1));
-    uint8_t bb = (uint8_t)(src[1] ^ *ca);
-    *cc &= 0xFF;
-    *cc = (uint16_t)(*cc + src[2] + ((*cb >> 8) & 1));
-    uint8_t bc = (uint8_t)(src[2] ^ *cb);
-    dst[0] = (uint8_t)(((ba >> 2) & 0x30) | ((bb >> 4) & 0x0C) | ((bc >> 6) & 0x03));
-    dst[1] = (uint8_t)(ba & 0x3F);
-    dst[2] = (uint8_t)(bb & 0x3F);
-    dst[3] = (uint8_t)(bc & 0x3F);
+// Lay `n` six-bit values down as their codewords.
+static uint8_t *put_gcr(uint8_t *dst, const uint8_t *v6, int n) {
+    for (int i = 0; i < n; i++)
+        *dst++ = gcr_encode6[v6[i] & 0x3F];
+    return dst;
 }
 
-void gcr_decode_triplet(const uint8_t *src, uint16_t *ca, uint16_t *cb, uint16_t *cc, uint8_t *dst) {
-    uint8_t ba = (uint8_t)(((src[0] << 2) & 0xC0) | (src[1] & 0x3F));
-    uint8_t bb = (uint8_t)(((src[0] << 4) & 0xC0) | (src[2] & 0x3F));
-    uint8_t bc = (uint8_t)(((src[0] << 6) & 0xC0) | (src[3] & 0x3F));
-    *cc = (uint16_t)((*cc << 1) | ((*cc >> 7) & 1));
-    dst[0] = (uint8_t)(ba ^ *cc);
-    *ca &= 0xFF;
-    *ca = (uint16_t)(*ca + dst[0] + (*cc & 1));
-    dst[1] = (uint8_t)(bb ^ *ca);
-    *cb &= 0xFF;
-    *cb = (uint16_t)(*cb + dst[1] + ((*ca >> 8) & 1));
-    dst[2] = (uint8_t)(bc ^ *cb);
-    *cc &= 0xFF;
-    *cc = (uint16_t)(*cc + dst[2] + ((*cb >> 8) & 1));
+// Lay `n` raw (unencoded) bytes down.
+static uint8_t *put_raw(uint8_t *dst, const uint8_t *raw, int n) {
+    memcpy(dst, raw, (size_t)n);
+    return dst + n;
 }
 
 // Encodes a sector to GCR format with header and data fields.  `bad_data`
@@ -322,75 +272,42 @@ static uint8_t *encode_sector(uint8_t *dst, const uint8_t *tag, const uint8_t *d
                               int num_sides, bool bad_data) {
     GS_ASSERT(data != NULL);
 
-    uint16_t ca = 0, cb = 0, cc = 0; // checksum registers
-    uint8_t ba, bb, bc; // encoded bytes
+    static const uint8_t sync[5] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    static const uint8_t addr_mark[3] = {0xD5, 0xAA, 0x96}, data_mark[3] = {0xD5, 0xAA, 0xAD};
+    static const uint8_t slip[3] = {0xDE, 0xAA, 0xFF};
     // 0x02 = single-sided GCR, 0x22 = double-sided GCR
     uint8_t format = (num_sides > 1) ? 0x22 : 0x02;
 
-    // Header sync field (5 bytes)
-    for (int i = 0; i < 5; i++)
-        RAW(0xFF);
+    // Header: sync, address mark, track / sector / side / format / checksum,
+    // bit-slip marks.
+    uint8_t addr[GCR_ADDR_VALUES];
+    gcr_addr_encode(track, sector, side, format, addr);
+    dst = put_raw(dst, sync, 5);
+    dst = put_raw(dst, addr_mark, 3);
+    dst = put_gcr(dst, addr, GCR_ADDR_VALUES);
+    dst = put_raw(dst, slip, 3);
 
-    // Header field: address marks + metadata
-    RAW(0xD5);
-    RAW(0xAA);
-    RAW(0x96);
-    GCR(track);
-    GCR(sector);
-    uint8_t side_enc = (side << 5) | (track >> 6 & 0x1F);
-    GCR(side_enc);
-    GCR(format);
-    GCR(track ^ sector ^ side_enc ^ format);
-    RAW(0xDE);
-    RAW(0xAA);
-    RAW(0xFF);
-
-    // Data sync field (5 bytes)
-    for (int i = 0; i < 5; i++)
-        RAW(0xFF);
-
-    // Data field: marks + sector number + encoded data + checksum
-    RAW(0xD5);
-    RAW(0xAA);
-    RAW(0xAD);
-    GCR(sector);
-
-    // Encode 12-byte tag with checksum
-    for (int i = 0; i < 12; i += 3)
-        ENCODE_TRIPLET(tag, ca, cb, cc, ba, bb, bc);
-
-    // Encode 510 bytes of data (170 triplets)
-    for (int i = 0; i < 510; i += 3)
-        ENCODE_TRIPLET(data, ca, cb, cc, ba, bb, bc);
-
-    // Encode final 2 bytes
-    cc = (cc << 1) | (cc >> 7 & 1);
-    ca &= 0xFF;
-    ca += *data + (cc & 1);
-    ba = *data++ ^ cc;
-    cb &= 0xFF;
-    cb += *data + (ca >> 8 & 1);
-    bb = *data++ ^ ca;
-    GCR2(ba, bb);
-
-    // Encode 24-bit checksum
-    if (bad_data)
-        ca ^= 0xFF;
-    GCR3(ca, cb, cc);
-
-    // End markers
-    RAW(0xDE);
-    RAW(0xAA);
-    RAW(0xFF);
+    // Data field: sync, data mark, sector number, the 703 values of tag,
+    // data and checksum, bit-slip marks.
+    uint8_t sec6 = (uint8_t)sector;
+    uint8_t values[GCR_SECTOR_VALUES];
+    gcr_sector_nibblize(tag, data, bad_data, values);
+    dst = put_raw(dst, sync, 5);
+    dst = put_raw(dst, data_mark, 3);
+    dst = put_gcr(dst, &sec6, 1);
+    dst = put_gcr(dst, values, GCR_SECTOR_VALUES);
+    dst = put_raw(dst, slip, 3);
 
     return dst;
 }
 
-// Encodes an entire track with interleaved sectors to GCR format
-// `bad` has bit n set for each sector n the image could not read; those are
-// laid down with a bad data checksum (encode_sector).
-static void encode_track(uint8_t *dst, size_t trk_length, int track, int side, const uint8_t *data, int num_sides,
-                         image_t *img, size_t first_block, uint32_t bad) {
+// Encodes an entire track with interleaved sectors to GCR format.  `data`
+// and `tags` (NULL: zeros) are the track's sectors, 512 and 12 bytes each.
+// `bad` has bit n set for each sector n that reads unreadable -- one the
+// image could not read, or one the capture could not -- and those are laid
+// down with a bad data checksum (encode_sector).
+static void encode_track(uint8_t *dst, size_t trk_length, int track, int side, const uint8_t *data, const uint8_t *tags,
+                         int num_sides, uint32_t bad) {
     GS_ASSERT(data != NULL);
 
     int i;
@@ -428,8 +345,8 @@ static void encode_track(uint8_t *dst, size_t trk_length, int track, int side, c
         // a 7100, which does round-trip them.
         uint8_t tag[12];
         memset(tag, 0, sizeof tag);
-        if (img)
-            disk_read_tag(img, first_block + (size_t)sector, tag, sizeof tag);
+        if (tags)
+            memcpy(tag, tags + (size_t)sector * sizeof tag, sizeof tag);
 
         dst = encode_sector(dst, tag, data + sector * 512, track, sector, side, num_sides, (bad >> sector) & 1u);
     }
@@ -439,6 +356,287 @@ static void encode_track(uint8_t *dst, size_t trk_length, int track, int side, c
     // fill out the rest of the track
     while (dst < end_of_track)
         *dst++ = 0xFF; // sync bytes
+}
+
+// ============================================================================
+// Tracks: floppy_media_track and the IWM's cache over it
+// ============================================================================
+//
+// A drive's track buffer holds the disk bytes the head passes over, one
+// revolution, looping.  floppy_media_track() makes them, and owns the rule
+// for what they are:
+//
+//   1. An image with no capture (or a track the capture's disk does not
+//      have, side 1 of a 400K disk): the track is laid down from the image's
+//      sectors as a Mac formats it (encode_track).
+//   2. A captured track whose sectors the image still holds as the capture
+//      decodes them (image_capture_track_diff): the captured revolution
+//      itself, framed in steady state -- gaps, marks and fields that are no
+//      sectors included.
+//   3. Some sectors differ: the captured revolution with each of those
+//      sectors' data fields replaced by a fresh one (track_splice), as a
+//      drive rewrites a sector after finding its address field.
+//   4. That is impossible (a sector with no data field in the capture, a
+//      reformat, a track that would outgrow the capture by more than 2%):
+//      laid down from the sectors, as 1.
+//
+// The rule reads only the capture and the image's current contents, so the
+// same disk contents give the same track whichever way the image got there
+// -- a guest write, an eject's flush, either kind of checkpoint restore, a
+// reinsert.  The one exception: whether a sector the capture could not read
+// has been written at all, which the image's delta bitmap answers (a guest
+// writing zeros there leaves the content unchanged but the medium readable).
+//
+// Weak bits.  A track served by rule 2 whose bits hold weak runs
+// (image_capture_weak_runs: no flux transition for IMAGE_WEAK_MIN_RUN cells
+// or more) is what a real drive reads differently on every revolution.
+// The drive's cache entry is then `weak`: it holds one draw of the track
+// (image_capture_weak_track), and each time a guest read carries the head
+// past the index the drive's revolution counter advances and the entry is
+// redrawn (iwm_track_index).  The rule itself, the sector status and every
+// sector-level reader keep the noise-free framing, so a draw can never move
+// a track from rule 2 to rule 3.  Once the guest writes into a weak entry
+// it stops redrawing -- its last draw plus the guest's bytes, which the
+// write-through and the eject's flush read as they stand.
+
+// Disk bytes from an address field's D5 to the end of it: D5 AA 96, five
+// values, DE AA.
+#define ADDR_FIELD_NIBS 10
+// A data field: D5 AA AD, the sector number, 703 values, DE AA.
+#define DATA_FIELD_NIBS (3 + 1 + GCR_SECTOR_VALUES + 2)
+
+size_t floppy_track_len(const floppy_drive_t *drive, int side, int track) {
+    if (!drive || track < 0 || track >= NUM_TRACKS || side < 0 || side >= NUM_SIDES)
+        return iwm_track_length(0);
+    const floppy_track_t *t = &drive->tracks[side][track];
+    // `size` is checkpointed plain data: without a buffer it may be stale.
+    return (t->data && t->size) ? t->size : iwm_track_length(track);
+}
+
+// A track's sectors as the image holds them now, and what is known of each.
+typedef struct {
+    int nsec;
+    int num_sides;
+    uint64_t first_block; // the track's first sector, in image order
+    uint32_t unreadable; // bit k: the image could not read sector k
+    uint32_t capture_bad; // bit k: the capture could not read sector k
+    uint32_t in_delta; // bit k: sector k is in the image's delta
+    uint8_t data[12 * 512];
+    uint8_t tags[12 * GCR_TAG_BYTES];
+} track_sectors_t;
+
+// Read (track, side)'s sectors and tags from the image.
+static void track_sectors_read(image_t *img, const image_capture_t *cap, int num_sides, int track, int side,
+                               track_sectors_t *ts) {
+    memset(ts, 0, sizeof *ts);
+    ts->nsec = iwm_sectors_per_track(track);
+    ts->num_sides = num_sides;
+    size_t track_bytes = (size_t)ts->nsec * 512u;
+    size_t track_offset = iwm_disk_image_offset(track, side, num_sides);
+    size_t disk_sz = (size_t)disk_size(img); // a floppy: far under 4 GB
+    // Clamp to disk size for single-sided images
+    if (track_offset + track_bytes > disk_sz) {
+        LOG(3, "floppy: track=%d side=%d offset=%zu exceeds disk_size=%zu, using side 0", track, side, track_offset,
+            disk_sz);
+        track_offset = iwm_disk_image_offset(track, 0, num_sides);
+    }
+    LOG(6, "floppy: track_data track=%d side=%d offset=%zu bytes=%zu disk_size=%zu", track, side, track_offset,
+        track_bytes, disk_sz);
+    ts->first_block = track_offset / 512u;
+    // A track the image cannot read whole is read a sector at a time: the
+    // sectors that still fail are laid down unreadable (a bad data
+    // checksum), as a damaged disk presents them, and the rest read.
+    if (disk_read_data(img, track_offset, ts->data, track_bytes) != track_bytes) {
+        for (int s = 0; s < ts->nsec; s++) {
+            uint8_t *at = ts->data + (size_t)s * 512u;
+            if (disk_read_data(img, track_offset + (size_t)s * 512u, at, 512) != 512) {
+                memset(at, 0, 512);
+                ts->unreadable |= 1u << s;
+            }
+        }
+        LOG(1, "floppy: track=%d side=%d: unreadable sectors mask $%03X", track, side, ts->unreadable);
+    }
+    // The 12 GCR tag bytes carry the HFS/MFS scavenger metadata.  This path
+    // once synthesised zeros, so a DiskCopy 4.2 image with tags lost them on
+    // any read through the IWM/SWIM path.
+    for (int s = 0; s < ts->nsec; s++) {
+        disk_read_tag(img, ts->first_block + (uint64_t)s, ts->tags + (size_t)s * GCR_TAG_BYTES, GCR_TAG_BYTES);
+        if (!cap)
+            continue;
+        if (image_capture_sector_status(cap, ts->first_block + (uint64_t)s) != IMAGE_SECTOR_OK)
+            ts->capture_bad |= 1u << s;
+        if (image_block_in_delta(img, ts->first_block + (uint64_t)s))
+            ts->in_delta |= 1u << s;
+    }
+}
+
+// Lay the track down from its sectors (rules 1 and 4), at the zone's length.
+// A sector the capture could not read, and nothing has written since, is
+// laid down unreadable, as the original disk has it.
+static int track_synthesise(int track, int side, const track_sectors_t *ts, uint8_t **out, size_t *len) {
+    size_t n = iwm_track_length(track);
+    uint8_t *buf = malloc(n);
+    if (!buf)
+        return -ENOMEM;
+    uint32_t bad = ts->unreadable | (ts->capture_bad & ~ts->in_delta);
+    encode_track(buf, n, track, side, ts->data, ts->tags, ts->num_sides, bad);
+    *out = buf;
+    *len = n;
+    return 0;
+}
+
+// Rule 3: the captured revolution `nib` (n bytes) with the data field of
+// every sector in `diff` re-encoded from the image.  Each replaced region
+// runs from the end of the sector's address field through the DE AA that
+// closes its data field: the gap after the address field becomes sync of
+// the same length (what the drive writes ahead of the mark, so a signature
+// left there by the duplicator goes as on a real rewrite), then a standard
+// data field.  Everything else -- other sectors, gaps, the address field
+// itself -- stays as captured.  False when a sector has no data field to
+// replace, when a region would take an address field with it (its own
+// sector's data field is not where the scan put its end), when two regions
+// overlap, or when the result would outgrow the capture by more than 2%: a
+// track no drive could hold.
+static bool track_splice(const uint8_t *nib, size_t n, const moof_sector_t *sec, uint32_t diff, int track, int side,
+                         const track_sectors_t *ts, uint8_t **out, size_t *len) {
+    struct {
+        size_t start, end, gap;
+        int sector;
+    } r[12];
+    int nr = 0;
+    size_t out_len = n;
+    for (int k = 0; k < ts->nsec; k++) {
+        if (!((diff >> k) & 1))
+            continue;
+        const moof_sector_t *f = &sec[k];
+        if (!f->addr || f->data_at == MOOF_NO_FIELD || f->data_end == MOOF_NO_FIELD)
+            return false; // nothing a drive would find to rewrite
+        size_t start = (size_t)f->addr_at + ADDR_FIELD_NIBS, data_at = f->data_at, end = f->data_end;
+        if (data_at < start || end <= data_at || end - start > n)
+            return false;
+        if (start >= n) { // the address field itself straddles the index
+            start -= n;
+            data_at -= n;
+            end -= n;
+        }
+        for (size_t p = start; p + 3 <= end; p++)
+            if (nib[p % n] == 0xD5 && nib[(p + 1) % n] == 0xAA && nib[(p + 2) % n] == 0x96)
+                return false; // another sector's address field
+
+        // Keep the regions sorted by where they start.
+        int at = nr++;
+        while (at > 0 && r[at - 1].start > start) {
+            r[at] = r[at - 1];
+            at--;
+        }
+        r[at].start = start;
+        r[at].end = end;
+        r[at].gap = data_at - start;
+        r[at].sector = k;
+        out_len += r[at].gap + DATA_FIELD_NIBS; // the new field and its sync...
+        out_len -= end - start; // ...in place of the old
+    }
+    if (!nr || out_len * 50 > n * 51)
+        return false; // nothing to splice, or the track outgrows the capture by more than 2%
+    // Regions must not overlap, the last one included across the index.
+    for (int i = 0; i < nr; i++) {
+        size_t next = i + 1 < nr ? r[i + 1].start : r[0].start + n;
+        if (r[i].end > next)
+            return false;
+    }
+    // A region that runs across the index moves the seam to its end.
+    size_t origin = r[nr - 1].end > n ? r[nr - 1].end - n : 0;
+    uint8_t *buf = malloc(out_len);
+    if (!buf)
+        return false;
+    size_t o = 0, pos = origin;
+    uint8_t values[GCR_SECTOR_VALUES];
+    for (int i = 0; i < nr; i++) {
+        while (pos < r[i].start)
+            buf[o++] = nib[pos++ % n];
+        // Sync over the gap, then a data field laid down as encode_sector does.
+        memset(buf + o, 0xFF, r[i].gap);
+        o += r[i].gap;
+        int k = r[i].sector;
+        buf[o++] = 0xD5, buf[o++] = 0xAA, buf[o++] = 0xAD;
+        buf[o++] = gcr_encode6[k & 0x3F];
+        gcr_sector_nibblize(ts->tags + (size_t)k * GCR_TAG_BYTES, ts->data + (size_t)k * 512u,
+                            (ts->unreadable >> k) & 1, values);
+        for (int v = 0; v < GCR_SECTOR_VALUES; v++)
+            buf[o++] = gcr_encode6[values[v] & 0x3F];
+        buf[o++] = 0xDE, buf[o++] = 0xAA;
+        pos = r[i].end;
+    }
+    while (pos < origin + n)
+        buf[o++] = nib[pos++ % n];
+    GS_ASSERT(o == out_len);
+    LOG(3, "floppy: track=%d side=%d: %d changed sector(s) spliced into the capture (%zu -> %zu bytes)", track, side,
+        nr, n, out_len);
+    *out = buf;
+    *len = out_len;
+    return true;
+}
+
+// floppy_media_track, and in *captured (may be NULL) whether the track is
+// the capture's own revolution (rule 2, from captured bits).
+static int media_track_ruled(const floppy_media_t *m, int track, int side, uint8_t **out, size_t *len, bool *captured) {
+    *out = NULL;
+    *len = 0;
+    if (captured)
+        *captured = false;
+    if (!m || !m->valid || m->mfm || !m->img || track < 0 || track >= NUM_TRACKS || side < 0 || side >= NUM_SIDES)
+        return -EINVAL;
+    image_capture_t *cap = image_capture(m->img);
+    track_sectors_t ts;
+    track_sectors_read(m->img, cap, m->sides, track, side, &ts);
+    if (cap && side < image_capture_sides(cap)) {
+        moof_sector_t sec[MOOF_MAX_SECTORS];
+        uint8_t *nib = NULL;
+        size_t n = image_capture_track(cap, track, side, &nib, sec);
+        uint32_t diff = image_capture_track_diff(sec, ts.nsec, ts.data, ts.tags, ts.in_delta);
+        uint32_t all = (1u << ts.nsec) - 1;
+        if (diff == 0) {
+            // Rule 2.  A track the capture holds no bits for is a gap all
+            // round: sync, at the zone's length.
+            if (!n) {
+                n = iwm_track_length(track);
+                nib = malloc(n);
+                if (!nib)
+                    return -ENOMEM;
+                memset(nib, 0xFF, n);
+            } else if (captured)
+                *captured = true;
+            LOG(4, "floppy: track=%d side=%d: served from the capture (%zu bytes)", track, side, n);
+            *out = nib;
+            *len = n;
+            return 0;
+        }
+        // Rule 3, unless every sector changed (a reformat).
+        bool spliced = diff != all && n && track_splice(nib, n, sec, diff, track, side, &ts, out, len);
+        free(nib);
+        if (spliced)
+            return 0;
+        LOG(3, "floppy: track=%d side=%d: sectors $%03X differ from the capture; laid down from the image", track, side,
+            diff);
+    }
+    return track_synthesise(track, side, &ts, out, len);
+}
+
+int floppy_media_track(const floppy_media_t *m, int track, int side, uint8_t **out, size_t *len) {
+    return media_track_ruled(m, track, side, out, len, NULL);
+}
+
+// Replace a weak entry's buffer with draw trk->draw of (track, side).
+// False, the buffer kept, when there is no draw to make (no memory).
+static bool weak_redraw(floppy_track_t *trk, image_t *img, int track, int side) {
+    uint8_t *nib = NULL;
+    size_t n = image_capture_weak_track(image_capture(img), track, side, trk->draw, &nib);
+    if (!n)
+        return false;
+    free(trk->data);
+    trk->data = nib;
+    trk->size = n;
+    return true;
 }
 
 // Returns a pointer to the GCR data for the specified drive/image/side, encoding on demand.
@@ -454,83 +652,123 @@ uint8_t *iwm_track_data(floppy_drive_t *drive, image_t *img, int sel, struct sch
     // (SWIM) read path.  This used to test `== image_fd_hd`, so a 720K disk
     // (which once classified as a hard disk) was GCR-encoded from
     // MFM-laid-out bytes and handed to the IWM as if it were an 800K disk.
-    if (image_is_mfm_floppy(image_get_type(img)))
+    if (image_layout_is_mfm(image_layout(img)))
         return NULL;
     GS_ASSERT(drive->track < NUM_TRACKS);
 
     floppy_track_t *track = &drive->tracks[sel][drive->track];
 
     if (track->data == NULL) {
-        track->size = iwm_track_length(drive->track);
-        track->data = malloc(track->size);
-        if (!track->data) {
-            LOG(1, "Allocation failed track=%d side=%d", drive->track, sel);
+        floppy_media_t m;
+        uint8_t *buf = NULL;
+        size_t len = 0;
+        bool captured = false;
+        if (!floppy_media_from_image(img, &m) || media_track_ruled(&m, drive->track, sel, &buf, &len, &captured) != 0) {
+            LOG(1, "Track build failed track=%d side=%d", drive->track, sel);
             return NULL;
         }
-
-        GS_ASSERT(img != NULL);
-        int num_sides = iwm_image_num_sides(img);
-        size_t sector_count = (size_t)iwm_sectors_per_track(drive->track);
-        size_t track_bytes = sector_count * 512u;
-        size_t track_offset = iwm_disk_image_offset(drive->track, sel, num_sides);
-        size_t disk_sz = (size_t)disk_size(img); // a floppy: far under 4 GB
-
-        // Clamp to disk size for single-sided images
-        if (track_offset + track_bytes > disk_sz) {
-            LOG(3, "floppy: track=%d side=%d offset=%zu exceeds disk_size=%zu, using side 0", drive->track, sel,
-                track_offset, disk_sz);
-            track_offset = iwm_disk_image_offset(drive->track, 0, num_sides);
-        }
-        LOG(6, "floppy: track_data track=%d side=%d offset=%zu bytes=%zu disk_size=%zu", drive->track, sel,
-            track_offset, track_bytes, disk_sz);
-
-        uint8_t *sector_data = malloc(track_bytes);
-        if (!sector_data) {
-            LOG(1, "Failed to allocate sector buffer for track=%d", drive->track);
-            free(track->data);
-            track->data = NULL;
-            return NULL;
-        }
-        // A track the image cannot read whole is read a sector at a time:
-        // the sectors that still fail are laid down unreadable (a bad data
-        // checksum), as a damaged disk presents them, and the rest read.
-        uint32_t bad = 0;
-        size_t read = disk_read_data(img, track_offset, sector_data, track_bytes);
-        if (read != track_bytes) {
-            for (size_t s = 0; s < sector_count; s++) {
-                uint8_t *at = sector_data + s * 512u;
-                if (disk_read_data(img, track_offset + s * 512u, at, 512) != 512) {
-                    memset(at, 0, 512);
-                    bad |= 1u << s;
-                }
-            }
-            LOG(1, "floppy: track=%d side=%d: unreadable sectors mask $%03X", drive->track, sel, bad);
-        }
-        encode_track(track->data, track->size, drive->track, sel, sector_data, num_sides, img, track_offset / 512u,
-                     bad);
-        free(sector_data);
+        track->data = buf;
+        track->size = len;
+        track->modified = false;
+        // A captured track with weak runs is served as one draw.  An entry
+        // a checkpoint restore left `weak` keeps the draw it was saved
+        // with, so the buffer is the one the save had; a new one takes the
+        // drive's revolution.
+        const gcr_weak_run_t *runs = NULL;
+        size_t nruns = 0;
+        bool weak = captured && image_capture_weak_runs(image_capture(img), drive->track, sel, &runs, &nruns);
+        if (weak && !track->weak)
+            track->draw = drive->revolution;
+        track->weak = weak && weak_redraw(track, img, drive->track, sel);
+        if (track->weak)
+            LOG(4, "floppy: track=%d side=%d: weak, draw %u (%zu bytes)", drive->track, sel, track->draw, track->size);
     }
+
+    // The head's position is the drive's and the length the track's: tracks
+    // differ in length (a capture's are its own), so a position carried from
+    // another track or side, or restored from a checkpoint, is brought inside
+    // this one before anything indexes with it.
+    if (drive->offset < 0)
+        drive->offset = 0;
+    if ((size_t)drive->offset >= track->size)
+        drive->offset = (int)((size_t)drive->offset % track->size);
+    if (drive->write_hdr_start >= (int)track->size)
+        drive->write_hdr_start = -1;
 
     return track->data;
 }
 
+uint8_t *iwm_track_index(floppy_drive_t *drive, image_t *img, int sel) {
+    floppy_track_t *track = &drive->tracks[sel][drive->track];
+    if (track->data && track->weak && img) {
+        // The next revolution: a fresh draw of the noise, reproducible from
+        // the counter alone.
+        drive->revolution++;
+        track->draw = drive->revolution;
+        if (!weak_redraw(track, img, drive->track, sel))
+            LOG(1, "floppy: track=%d side=%d: no memory for draw %u; the last one stays", drive->track, sel,
+                track->draw);
+        LOG(6, "floppy: track=%d side=%d: draw %u (%zu bytes)", drive->track, sel, track->draw, track->size);
+    }
+    return track->data;
+}
+
 // The GCR track an inspection sees.  A guest read builds the track's encoding
-// on first touch and caches it; doing that for a peek would read the image
-// (counting toward its activity light) and store the cache, both side effects
-// a peek must not have.  So a peek sees the cached encoding where the guest
-// has already built one, and otherwise an all-sync ($FF) track: what the
-// head passes over in a gap, and a value no sector decode will mistake for
-// data.  NULL exactly where iwm_track_data returns NULL for the media (none,
-// or MFM).
-const uint8_t *iwm_track_data_peek(const floppy_drive_t *drive, image_t *img, int sel) {
+// on first touch and caches it; doing that for a peek would store the cache,
+// a side effect a peek must not have.  So a peek sees the cached encoding
+// where the guest has already built one.  Otherwise, on a disk with a
+// capture, it sees the track floppy_media_track() would build, made into a
+// scratch buffer of its own (the capture's tracks are not the sync a gap
+// reads as); this reads the image, which counts toward its activity light.
+// On any other disk it sees an all-sync ($FF) track: what the head passes
+// over in a gap, and a value no sector decode will mistake for data.  NULL
+// exactly where iwm_track_data returns NULL for the media (none, or MFM).
+const uint8_t *iwm_track_data_peek(const floppy_drive_t *drive, image_t *img, int sel, size_t *len) {
     static uint8_t sync_track[9320]; // iwm_track_length's longest zone
-    if (!img || image_is_mfm_floppy(image_get_type(img)) || drive->track < 0 || drive->track >= NUM_TRACKS)
+    // The last track a peek built, and what it was built from.
+    static struct {
+        const image_t *img;
+        uint32_t crc;
+        int track, side;
+        uint64_t writes;
+        uint8_t *buf;
+        size_t len;
+    } scratch;
+    if (!img || image_layout_is_mfm(image_layout(img)) || drive->track < 0 || drive->track >= NUM_TRACKS)
         return NULL;
     const floppy_track_t *track = &drive->tracks[sel][drive->track];
-    if (track->data)
+    if (track->data) {
+        *len = track->size;
         return track->data;
+    }
+    image_capture_t *cap = image_has_capture(img) ? image_capture(img) : NULL;
+    if (cap) {
+        uint32_t crc = image_capture_crc(cap);
+        uint64_t writes = image_get_writes(img);
+        if (scratch.buf && scratch.img == img && scratch.crc == crc && scratch.track == drive->track &&
+            scratch.side == sel && scratch.writes == writes) {
+            *len = scratch.len;
+            return scratch.buf;
+        }
+        floppy_media_t m;
+        uint8_t *buf = NULL;
+        size_t n = 0;
+        if (floppy_media_from_image(img, &m) && floppy_media_track(&m, drive->track, sel, &buf, &n) == 0) {
+            free(scratch.buf);
+            scratch.img = img;
+            scratch.crc = crc;
+            scratch.track = drive->track;
+            scratch.side = sel;
+            scratch.writes = writes;
+            scratch.buf = buf;
+            scratch.len = n;
+            *len = n;
+            return buf;
+        }
+    }
     if (sync_track[0] != 0xFF)
         memset(sync_track, 0xFF, sizeof sync_track);
+    *len = iwm_track_length(drive->track);
     return sync_track;
 }
 
@@ -538,86 +776,31 @@ const uint8_t *iwm_track_data_peek(const floppy_drive_t *drive, image_t *img, in
 // GCR Decoding
 // ============================================================================
 
-// GCR decoding helpers
-#define READ_GCR3(src, a, b, c)                                                                                        \
-    do {                                                                                                               \
-        uint8_t msb = decode_gcr(*(src)++);                                                                            \
-        (a) = decode_gcr(*(src)++) | ((msb << 2) & 0xC0);                                                              \
-        (b) = decode_gcr(*(src)++) | ((msb << 4) & 0xC0);                                                              \
-        (c) = decode_gcr(*(src)++) | ((msb << 6) & 0xC0);                                                              \
-    } while (0)
-
-#define READ_GCR2(src, a, b)                                                                                           \
-    do {                                                                                                               \
-        uint8_t msb = decode_gcr(*(src)++);                                                                            \
-        (a) = decode_gcr(*(src)++) | ((msb << 2) & 0xC0);                                                              \
-        (b) = decode_gcr(*(src)++) | ((msb << 4) & 0xC0);                                                              \
-    } while (0)
-
-// Decode triplet with checksum update (writes to dst pointer)
-#define DECODE_TRIPLET(src, dst, ca, cb, cc, ba, bb, bc)                                                               \
-    do {                                                                                                               \
-        (cc) = ((cc) << 1 & 0xFE) | ((cc) >> 7 & 1);                                                                   \
-        READ_GCR3(src, ba, bb, bc);                                                                                    \
-        (ca) &= 0xFF;                                                                                                  \
-        *(dst)++ = (ba) = (ba) ^ (cc);                                                                                 \
-        (ca) += (ba) + ((cc) & 1);                                                                                     \
-        (cb) &= 0xFF;                                                                                                  \
-        *(dst)++ = (bb) = (bb) ^ (ca);                                                                                 \
-        (cb) += (bb) + ((ca) >> 8 & 1);                                                                                \
-        (cc) &= 0xFF;                                                                                                  \
-        *(dst)++ = (bc) = (bc) ^ (cb);                                                                                 \
-        (cc) += (bc) + ((cb) >> 8 & 1);                                                                                \
-    } while (0)
-
-// Converts a GCR codeword to its 6-bit value, or GCR_BAD_CODEWORD.
-//
-// The table is 256 entries keyed on the WHOLE byte.  It used to be a lazily
-// malloc'd 128 keyed on `codeword & 0x7F` -- and since every legal codeword has
-// bit 7 set ($96..$FF), that aliased 64 illegal bytes onto legal values ($16 ->
-// $96, $1F -> $9F, ...), defeating the very check meant to catch corrupt
-// nibbles.  The old table was also never freed and made the function
-// non-reentrant.
-uint8_t decode_gcr(uint8_t gcr_codeword) {
-    static uint8_t decode_table[256];
-    static bool built = false;
-    if (!built) {
-        memset(decode_table, GCR_BAD_CODEWORD, sizeof decode_table);
-        for (int i = 0; i < (int)sizeof(gcr_codewords); i++)
-            decode_table[gcr_codewords[i]] = (uint8_t)i;
-        built = true;
-    }
-    return decode_table[gcr_codeword];
-}
-
 // Decodes a GCR sector back to tag and data buffers with checksum verification
 // Every byte this walks is whatever the guest wrote into the track buffer
 // through the IWM/SWIM data register, so NOTHING here may assert: GS_ASSERT
 // prints and pauses the scheduler and then CONTINUES, so a guest that writes a
 // plausible header with a bad checksum used to halt the emulator from inside a
 // flush; and under GS_FAST the asserts vanish entirely and corrupt nibbles were
-// written to the user's disk image as data.
+// written to the user's disk image as data.  A byte that is no codeword is
+// refused in the data field as in the header (gcr_sector_from_disk): it can
+// leave the checksum intact, so the checksum alone does not catch it.
 //
 // Returns NULL on any malformed field, having consumed nothing the caller
 // relies on; the caller skips the sector and rescans.  `end` bounds every
 // read: the old scan guard allowed 730 bytes from the mark while the worst
 // case here is 817 -- 10 header bytes, a data-mark search of up to 100, then
 // 4 + 16 + 680 + 3 + 4 -- so up to ~87 bytes past the end of the malloc'd
-// track buffer were read on every flush.
+// track buffer were read on every flush.  (The write-through is its one
+// caller now; the eject flush reads a track with moof_scan_track.)
+#define SECTOR_SPAN_MAX 820 // the most it reads from an address mark: 817
+
 static uint8_t *decode_sector(uint8_t *tag, uint8_t *data, uint8_t *src, const uint8_t *end, int *track_out,
                               int *side_out, int *sector_out) {
 #define NEED(n)                                                                                                        \
     do {                                                                                                               \
         if (src + (n) > end)                                                                                           \
             return NULL;                                                                                               \
-    } while (0)
-#define GCR_OR_FAIL(dst)                                                                                               \
-    do {                                                                                                               \
-        NEED(1);                                                                                                       \
-        uint8_t v_ = decode_gcr(*src++);                                                                               \
-        if (v_ == GCR_BAD_CODEWORD)                                                                                    \
-            return NULL;                                                                                               \
-        (dst) = v_;                                                                                                    \
     } while (0)
 
     // Read and verify header marks
@@ -626,26 +809,19 @@ static uint8_t *decode_sector(uint8_t *tag, uint8_t *data, uint8_t *src, const u
         return NULL;
     src += 3;
 
-    // Decode header fields
-    uint8_t track, sector, side, format, checksum;
-    GCR_OR_FAIL(track);
-    GCR_OR_FAIL(sector);
-    GCR_OR_FAIL(side);
-    GCR_OR_FAIL(format);
-    GCR_OR_FAIL(checksum);
-
-    if (checksum != (track ^ sector ^ side ^ format))
+    // Decode header fields: every byte a codeword, and the checksum right.
+    NEED(GCR_ADDR_VALUES);
+    int track, sector, side;
+    if (!gcr_addr_from_disk(src, &track, &sector, &side, NULL))
         return NULL;
-
-    track = (side << 6 & 0x40) | (track & 0x3F);
-    side = side >> 5 & 1;
+    src += GCR_ADDR_VALUES;
 
     if (track_out)
-        *track_out = (int)track;
+        *track_out = track;
     if (side_out)
-        *side_out = (int)side;
+        *side_out = side;
     if (sector_out)
-        *sector_out = (int)sector;
+        *sector_out = sector;
 
     NEED(2);
     if (src[0] != 0xDE || src[1] != 0xAA)
@@ -663,45 +839,20 @@ static uint8_t *decode_sector(uint8_t *tag, uint8_t *data, uint8_t *src, const u
         return NULL;
     src += 3;
 
-    uint8_t data_sector;
-    GCR_OR_FAIL(data_sector);
-    if (data_sector != sector)
+    // The data field repeats the sector number.
+    NEED(1);
+    if (gcr_decode6[*src++] != (uint8_t)sector)
         return NULL;
 
-    // Everything below reads a fixed 703 six-bit values plus the 3-byte
-    // checksum, so one bound covers the rest.
-    NEED(16 + 680 + 3 + 4);
-
-    // Decode data with checksum verification
-    uint16_t ca = 0, cb = 0, cc = 0;
-    uint8_t ba, bb, bc;
-
-    // Decode 12-byte tag
-    for (int i = 0; i < 12; i += 3)
-        DECODE_TRIPLET(src, tag, ca, cb, cc, ba, bb, bc);
-
-    // Decode 510 bytes of data
-    for (int i = 0; i < 510; i += 3)
-        DECODE_TRIPLET(src, data, ca, cb, cc, ba, bb, bc);
-
-    // Decode final 2 bytes
-    cc = (cc << 1 & 0xFE) | (cc >> 7 & 1);
-    READ_GCR2(src, ba, bb);
-    ca &= 0xFF;
-    *data++ = ba = ba ^ cc;
-    ca += ba + (cc & 1);
-    cb &= 0xFF;
-    *data++ = bb = bb ^ ca;
-    cb += bb + (ca >> 8 & 1);
-
-    // Verify checksum
-    READ_GCR3(src, ba, bb, bc);
-    if ((ca & 0xFF) != ba || (cb & 0xFF) != bb || (cc & 0xFF) != bc)
+    // Everything below reads a fixed 703 values (tag, data and checksum),
+    // so one bound covers the rest.
+    NEED(GCR_SECTOR_VALUES);
+    if (gcr_sector_from_disk(src, tag, data) != 1)
         return NULL;
+    src += GCR_SECTOR_VALUES;
 
     return src;
 #undef NEED
-#undef GCR_OR_FAIL
 }
 
 // === Index / tachometer (floppy_geometry.h) =================================
@@ -734,15 +885,6 @@ int floppy_index_signal(floppy_index_mode_t mode, double now_ns, double rev_ns, 
 
 // === MFM sector layout (floppy_geometry.h) ==================================
 
-#define MFM_CRC_INIT 0xFFFFu
-
-static uint16_t mfm_crc_byte(uint16_t crc, uint8_t byte) {
-    crc ^= (uint16_t)byte << 8;
-    for (int i = 0; i < 8; i++)
-        crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
-    return crc;
-}
-
 void floppy_mfm_emit_sector(floppy_mfm_emit_fn emit, void *ctx, int track, int side, int sector, const uint8_t *data,
                             int gap3_len, bool emit_crc) {
     if (!emit)
@@ -758,11 +900,10 @@ void floppy_mfm_emit_sector(floppy_mfm_emit_fn emit, void *ctx, int track, int s
     for (int i = 0; i < 4; i++)
         emit(ctx, hdr[i], false);
     if (emit_crc) {
-        uint16_t crc = MFM_CRC_INIT;
-        crc = mfm_crc_byte(crc, 0xA1);
-        crc = mfm_crc_byte(crc, 0xFE);
-        for (int i = 0; i < 4; i++)
-            crc = mfm_crc_byte(crc, hdr[i]);
+        // One $A1 after the seed: the ISM resets its CRC on each mark byte,
+        // so only the last of the three counts (floppy_swim.c)
+        const uint8_t id[6] = {0xA1, 0xFE, hdr[0], hdr[1], hdr[2], hdr[3]};
+        uint16_t crc = codec_crc16_xmodem(FLOPPY_MFM_CRC_INIT, id, sizeof id);
         emit(ctx, (uint8_t)(crc >> 8), false);
         emit(ctx, (uint8_t)(crc & 0xFF), false);
     }
@@ -778,11 +919,9 @@ void floppy_mfm_emit_sector(floppy_mfm_emit_fn emit, void *ctx, int track, int s
     for (int i = 0; i < 512; i++)
         emit(ctx, data[i], false);
     if (emit_crc) {
-        uint16_t crc = MFM_CRC_INIT;
-        crc = mfm_crc_byte(crc, 0xA1);
-        crc = mfm_crc_byte(crc, 0xFB);
-        for (int i = 0; i < 512; i++)
-            crc = mfm_crc_byte(crc, data[i]);
+        static const uint8_t mark[2] = {0xA1, 0xFB};
+        uint16_t crc = codec_crc16_xmodem(FLOPPY_MFM_CRC_INIT, mark, sizeof mark);
+        crc = codec_crc16_xmodem(crc, data, 512);
         emit(ctx, (uint8_t)(crc >> 8), false);
         emit(ctx, (uint8_t)(crc & 0xFF), false);
     }
@@ -829,44 +968,63 @@ void iwm_write_through(floppy_drive_t *drive, image_t *img, int drive_index, int
     if (!img || !image_is_writable(img))
         return;
     floppy_track_t *t = &drive->tracks[side][drive->track];
-    if (!t->data || t->size == 0)
+    if (!t->data || t->size < 3)
         return;
 
+    // The buffer is one revolution, looping: a sector may start before the
+    // index and end after it, so every position here is taken modulo its
+    // length.
+    size_t n = t->size;
     int pos = drive->offset; // one past the byte just written
-    if (pos < 3 || (size_t)pos > t->size)
+    if (pos < 1 || (size_t)pos > n)
         return;
-
     const uint8_t *d = t->data;
+    size_t p = (size_t)pos;
+    uint8_t b3 = d[(p + n - 3) % n], b2 = d[(p + n - 2) % n], b1 = d[p - 1];
 
     // An address mark just passed: remember where this sector starts.
-    if (d[pos - 3] == 0xD5 && d[pos - 2] == 0xAA && d[pos - 1] == 0x96) {
-        drive->write_hdr_start = pos - 3;
+    if (b3 == 0xD5 && b2 == 0xAA && b1 == 0x96) {
+        drive->write_hdr_start = (int)((p + n - 3) % n);
         return;
     }
 
     // A field just ended.  If it is the data field of the sector we are
     // tracking, it is now complete.
-    if (!(d[pos - 2] == 0xDE && d[pos - 1] == 0xAA))
+    if (!(b2 == 0xDE && b1 == 0xAA))
         return;
     int start = drive->write_hdr_start;
-    if (start < 0 || start >= pos)
+    if (start < 0 || (size_t)start >= n)
         return;
+    // From the address mark to here, laid out in a line: past the index
+    // when the head crossed it in between.
+    size_t span = (p + n - (size_t)start) % n;
+    if (span == 0 || span > SECTOR_SPAN_MAX)
+        return;
+    uint8_t line[SECTOR_SPAN_MAX];
+    for (size_t k = 0; k < span; k++)
+        line[k] = d[((size_t)start + k) % n];
 
     uint8_t tag[12];
     uint8_t buf[512];
     int hdr_track = 0, hdr_side = 0, hdr_sector = 0;
-    if (!decode_sector(tag, buf, t->data + start, t->data + pos, &hdr_track, &hdr_side, &hdr_sector))
+    if (!decode_sector(tag, buf, line, line + span, &hdr_track, &hdr_side, &hdr_sector))
         return; // header field only, or a partial/corrupt sector: nothing to do
 
     drive->write_hdr_start = -1;
 
-    // hdr_side is checked against the medium, not NUM_SIDES: a single-sided
-    // image has no side-1 block, and iwm_disk_image_offset ignores the side
-    // there, so a side-1 header would overwrite side 0 of the same track.
+    // A sector is written where it lies: on this track and side.  A header
+    // naming another (a duplicator's, a decoy) would otherwise put
+    // this track's bytes into that one's sector.  hdr_side is also checked
+    // against the medium: a single-sided image has no side-1 block, and
+    // iwm_disk_image_offset ignores the side there, so a side-1 header would
+    // overwrite side 0 of the same track.
     int num_sides = iwm_image_num_sides(img);
-    if (hdr_track < 0 || hdr_track >= NUM_TRACKS || hdr_side < 0 || hdr_side >= num_sides || hdr_sector < 0 ||
-        hdr_sector >= iwm_sectors_per_track(hdr_track))
+    if (hdr_track != drive->track || hdr_side != side || hdr_side >= num_sides || hdr_sector < 0 ||
+        hdr_sector >= iwm_sectors_per_track(hdr_track)) {
+        LOG(4, "Drive %d: sector written on track %d side %d names track %d side %d sector %d: not written through",
+            drive_index, drive->track, side, hdr_track, hdr_side, hdr_sector);
         return;
+    }
     size_t off = iwm_disk_image_offset(hdr_track, hdr_side, num_sides) + (size_t)hdr_sector * 512u;
     if (off + 512 > disk_size(img))
         return;
@@ -904,55 +1062,43 @@ void iwm_flush_modified_tracks(floppy_drive_t *drive, image_t *img, int drive_in
                 continue;
             }
 
-            uint8_t *p = t->data;
-            uint8_t *end = t->data + t->size;
+            // A side the medium does not have holds no sector to write back
+            // (a 400K disk's side 1: its blocks are side 0's).
             int num_sides = iwm_image_num_sides(img);
+            if (side >= num_sides) {
+                LOG(4, "Drive %d: Skip flush track %d side %d - the disk has no side %d", drive_index, tr, side, side);
+                t->modified = false;
+                continue;
+            }
 
-            // decode_sector bounds every read against `end` and returns
-            // NULL on anything malformed, so the scan only has to find a
-            // plausible mark.  The old guard was `p + 730 < end`, ~87 bytes
-            // short of the decoder's 817-byte worst case.
-            while (p + 3 <= end) {
-                if (p[0] == 0xD5 && p[1] == 0xAA && p[2] == 0x96) {
-                    uint8_t tag[12];
-                    uint8_t buf[512];
-                    int hdr_track = 0, hdr_side = 0, hdr_sector = 0;
-                    uint8_t *next = decode_sector(tag, buf, p, end, &hdr_track, &hdr_side, &hdr_sector);
-                    if (!next) {
-                        // Guest-written bytes that do not form a sector: skip
-                        // and rescan.  Level 4 because a formatter in progress
-                        // produces these legitimately.
-                        LOG(4, "Drive %d: Skip undecodable sector at +%zu", drive_index, (size_t)(p - t->data));
-                        p++;
-                        continue;
-                    }
-
-                    // hdr_sector comes from a 6-bit GCR nibble the guest wrote,
-                    // so it is 0..63 while a track holds at most 12 sectors.
-                    // Unchecked, a header claiming sector 40 wrote 20 KB past
-                    // the start of its own track, into neighbouring tracks'
-                    // data -- arbitrary corruption of a mounted writable image
-                    // from one track write.
-                    // hdr_side likewise: see iwm_write_through.
-                    if (hdr_track >= 0 && hdr_track < NUM_TRACKS && hdr_side >= 0 && hdr_side < num_sides &&
-                        hdr_sector >= 0 && hdr_sector < iwm_sectors_per_track(hdr_track)) {
-                        size_t off = iwm_disk_image_offset(hdr_track, hdr_side, num_sides) + (size_t)hdr_sector * 512u;
-                        if (off + 512 <= disk_size(img)) {
-                            disk_write_data(img, off, buf, 512);
-                            // The 12 GCR tag bytes carry HFS/MFS scavenger
-                            // metadata; SWIM3 round-trips them and this path
-                            // used to decode them into a local and throw them
-                            // away.
-                            disk_write_tag(img, off / 512u, tag, sizeof tag);
-                            LOG(5, "Drive %d: Write sector track=%d side=%d sector=%d", drive_index, hdr_track,
-                                hdr_side, hdr_sector);
-                        }
-                    }
-
-                    p = (next > p) ? next : p + 1;
-                } else {
-                    p++;
+            // The track's sectors as the one sector scan finds them
+            // (moof_scan_track): the buffer loops, so a sector running across
+            // the index -- every captured track may have one -- is found like
+            // any other; only an address field naming this track and side
+            // counts, and of two naming the same sector, the first that
+            // reads: the copy a capture of this track gives the image.  The
+            // scan bounds every read and refuses a field with a byte that is
+            // no codeword or a failing checksum (gcr_sector_from_disk), so
+            // guest-written bytes that do not form a sector -- a formatter in
+            // progress, a non-sector pattern -- are skipped.
+            moof_sector_t sec[MOOF_MAX_SECTORS];
+            moof_scan_track(t->data, t->size, tr, side, sec, NULL);
+            size_t first = iwm_disk_image_offset(tr, side, num_sides);
+            for (int k = 0; k < iwm_sectors_per_track(tr); k++) {
+                // The data field repeats the sector number.
+                if (sec[k].state != MOOF_SECTOR_OK || gcr_decode6[t->data[(sec[k].data_at + 3) % t->size]] != k) {
+                    LOG(4, "Drive %d: track %d side %d sector %d does not read; not written", drive_index, tr, side, k);
+                    continue;
                 }
+                size_t off = first + (size_t)k * 512u;
+                if (off + 512 > disk_size(img))
+                    continue;
+                disk_write_data(img, off, sec[k].data, 512);
+                // The 12 GCR tag bytes carry HFS/MFS scavenger metadata; SWIM3
+                // round-trips them and this path used to decode them into a
+                // local and throw them away.
+                disk_write_tag(img, off / 512u, sec[k].tag, sizeof sec[k].tag);
+                LOG(5, "Drive %d: Write sector track=%d side=%d sector=%d", drive_index, tr, side, k);
             }
 
             LOG(4, "Drive %d: Track %d side %d flush complete", drive_index, tr, side);

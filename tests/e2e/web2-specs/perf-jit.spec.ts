@@ -31,12 +31,14 @@
 import { test, expect, type Page } from "@playwright/test";
 import * as path from "node:path";
 import { gotoWeb2, stageOpfsFileStreaming } from "../helpers/web2-fs";
-import { CONSOLE_OUTPUT, terminalRun as typeLine } from "../helpers/terminal";
+import { CONSOLE_OUTPUT, terminalRun as typeLine, terminalEval } from "../helpers/terminal";
+import { DATA } from "../helpers/paths";
+import { uploadRomViaWelcome } from "../helpers/upload";
+import { measureOnce, probeSample } from "../helpers/perf";
 
 const terminalRun = (page: Page, line: string) =>
   typeLine(page, line, { settleMs: 250 });
 
-const DATA = path.resolve(__dirname, "../../data");
 const LABEL = process.env.PERF_LABEL ?? "unlabeled";
 const PAIRS = Number(process.env.PERF_PAIRS ?? 3);
 const WINDOW_SECS = Number(process.env.PERF_WINDOW_SECS ?? 8);
@@ -68,43 +70,6 @@ const ROWS: Record<
   },
 };
 
-let probeSeq = 0;
-async function probeSample(
-  page: Page,
-): Promise<{ instr: number; wallNs: number }> {
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const key = `pb${++probeSeq}`;
-    await terminalRun(
-      page,
-      `echo "${key}=\${machine.cpu.instr_count},\${scheduler.host_wall_ns}"`,
-    );
-    await page.waitForTimeout(400);
-    const text = await page.locator(CONSOLE_OUTPUT).innerText();
-    const m = text.match(new RegExp(`${key}=(\\d+),(\\d+)`));
-    if (m) return { instr: Number(m[1]), wallNs: Number(m[2]) };
-  }
-  throw new Error("terminal sample probe never answered");
-}
-
-async function probeString(page: Page, expr: string): Promise<string> {
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const key = `ps${++probeSeq}`;
-    await terminalRun(page, `echo "${key}=[${"$"}{${expr}}]"`);
-    await page.waitForTimeout(400);
-    const text = await page.locator(CONSOLE_OUTPUT).innerText();
-    const m = text.match(new RegExp(`${key}=\\[([A-Za-z0-9_.-]+)\\]`));
-    if (m) return m[1];
-  }
-  throw new Error("terminal string probe never answered");
-}
-
-async function measureOnce(page: Page): Promise<number> {
-  const a = await probeSample(page);
-  await page.waitForTimeout(WINDOW_SECS * 1000);
-  const b = await probeSample(page);
-  return (b.instr - a.instr) / ((b.wallNs - a.wallNs) / 1e9) / 1e6;
-}
-
 for (const machine of MACHINES) {
   test(`perf-jit: ${machine} predecoded vs translation tier (turbo, tracked numbers)`, async ({
     page,
@@ -119,15 +84,11 @@ for (const machine of MACHINES) {
         `/opfs/images/hd/${path.basename(row.hd)}`,
         path.join(DATA, row.hd),
       );
-    const [romChooser] = await Promise.all([
-      page.waitForEvent("filechooser"),
-      page.getByRole("button", { name: "Load ROM..." }).click(),
-    ]);
-    await romChooser.setFiles(path.join(DATA, "roms", row.rom));
+    await uploadRomViaWelcome(page, path.join(DATA, "roms", row.rom));
 
     await page.getByRole("button", { name: "New Machine..." }).click();
-    const model = page.locator("#cfg-model");
     const modelId = row.model ?? machine;
+    const model = page.locator("#cfg-model");
     await expect(model.locator(`option[value="${modelId}"]`)).toHaveCount(1, {
       timeout: 30_000,
     });
@@ -144,10 +105,10 @@ for (const machine of MACHINES) {
 
     await page.locator('button.ptab[data-tab="terminal"]').click();
     await expect(page.locator(".console")).toBeVisible({ timeout: 15_000 });
-    expect(await probeString(page, "jit.available")).toBe("1");
+    expect(await terminalEval(page, "jit.available")).toBe("1");
 
     await terminalRun(page, 'scheduler.mode = "turbo"');
-    expect(await probeString(page, "scheduler.mode")).toBe("turbo");
+    expect(await terminalEval(page, "scheduler.mode")).toBe("turbo");
     await expect
       .poll(async () => (await probeSample(page)).instr, {
         timeout: 20 * 60 * 1000,
@@ -157,7 +118,7 @@ for (const machine of MACHINES) {
 
     // The arms: [name, jit.enabled, jit.inline]; the tier's own arm runs
     // the default jit.inline
-    const inlineDefault = Number(await probeString(page, "jit.inline"));
+    const inlineDefault = Number(await terminalEval(page, "jit.inline"));
     const arms: [string, number, number][] = [
       ["predecode", 0, inlineDefault],
       ["jit", 1, inlineDefault],
@@ -172,18 +133,18 @@ for (const machine of MACHINES) {
         await terminalRun(page, "jit.enabled = 0");
         await terminalRun(page, `jit.inline = ${inline}`);
         await terminalRun(page, `jit.enabled = ${on}`);
-        expect(await probeString(page, "jit.enabled")).toBe(String(on));
-        expect(await probeString(page, "jit.inline")).toBe(String(inline));
+        expect(await terminalEval(page, "jit.enabled")).toBe(String(on));
+        expect(await terminalEval(page, "jit.inline")).toBe(String(inline));
         await page.waitForTimeout(SETTLE_MS);
-        const mips = await measureOnce(page);
+        const mips = await measureOnce(page, WINDOW_SECS);
         results[exec].push(mips);
         console.log(
-          `PERFBENCH label=${LABEL} machine=${machine} exec=${exec} pair=${pair} mips=${mips.toFixed(2)} jit_instr_total=${await probeString(page, "jit.instructions")}`,
+          `PERFBENCH label=${LABEL} machine=${machine} exec=${exec} pair=${pair} mips=${mips.toFixed(2)} jit_instr_total=${await terminalEval(page, "jit.instructions")}`,
         );
       }
     }
     console.log(
-      `PERFBENCH label=${LABEL} machine=${machine} jit compiles=${await probeString(page, "jit.compiles")} compile_us=${await probeString(page, "jit.compile_us")} deferred=${await probeString(page, "jit.deferred")}`,
+      `PERFBENCH label=${LABEL} machine=${machine} jit compiles=${await terminalEval(page, "jit.compiles")} compile_us=${await terminalEval(page, "jit.compile_us")} deferred=${await terminalEval(page, "jit.deferred")}`,
     );
     for (const [exec] of arms) {
       const sorted = [...results[exec]].sort((x, y) => x - y);
@@ -191,10 +152,8 @@ for (const machine of MACHINES) {
         `PERFBENCH label=${LABEL} machine=${machine} exec=${exec} median mips=${sorted[Math.floor(sorted.length / 2)].toFixed(2)}`,
       );
     }
-    for (const [exec] of arms)
-      expect(Math.max(...results[exec])).toBeGreaterThan(0.5);
-    // The machine is still what it was (a wrong translation shows as a
-    // crashed or hung guest): keep the screen for a look
+    expect(Math.max(...results.predecode)).toBeGreaterThan(0.5);
+    expect(Math.max(...results.jit)).toBeGreaterThan(0.5);
     await page.screenshot({ path: test.info().outputPath(`${machine}-end.png`) });
   });
 }

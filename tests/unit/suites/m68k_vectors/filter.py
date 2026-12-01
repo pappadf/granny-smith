@@ -21,13 +21,14 @@ import os
 import shutil
 import sys
 
-MEMBERS = ("68000", "68030", "68040")
+MEMBERS = ("68000", "68020", "68030", "68040")
 
 
 def load_exclusions(path):
     """Parse `<member> <kind> <value> -- <reason>` lines; kind is
     `exception` (drop vectors whose exception name matches), `normal`
-    (drop the mnemonic's vectors that raise no exception), `file` (drop
+    (drop the mnemonic's vectors that raise no exception), `vector` (drop
+    the one vector named `mnemonic/NNNN`), `file` (drop
     the mnemonic's whole file) or `prefix` (every file whose mnemonic
     starts with the value)."""
     rules = []
@@ -38,8 +39,8 @@ def load_exclusions(path):
                 continue
             head, _, reason = line.partition("--")
             parts = head.split()
-            if len(parts) != 3 or parts[1] not in ("exception", "normal", "file", "prefix"):
-                sys.exit(f"{path}:{lineno}: expected '<member> exception|normal|file|prefix <value> -- <reason>'")
+            if len(parts) != 3 or parts[1] not in ("exception", "normal", "vector", "file", "prefix"):
+                sys.exit(f"{path}:{lineno}: expected '<member> exception|normal|vector|file|prefix <value> -- <reason>'")
             rules.append({"member": parts[0], "kind": parts[1], "value": parts[2],
                           "reason": reason.strip(), "files": 0, "vectors": 0, "line": lineno})
     return rules
@@ -61,12 +62,15 @@ def vector_rule(rules, member, mnemonic, vector):
     """The first vector-level rule matching this vector's outcome, or None:
     an `exception` rule names the exception (`mnemonic/exception` scopes
     it to that file); a `normal` rule names the file whose exception-free
-    vectors are dropped."""
+    vectors are dropped; a `vector` rule names one vector, `mnemonic/NNNN`."""
     exc = vector.get("exception")
     for r in rules:
         if r["member"] != member:
             continue
-        if r["kind"] == "normal":
+        if r["kind"] == "vector":
+            if r["value"].replace("/", " ", 1) == vector.get("name"):
+                return r
+        elif r["kind"] == "normal":
             if not exc and r["value"] == mnemonic:
                 return r
         elif r["kind"] == "exception" and exc:

@@ -3,7 +3,7 @@
 [![CI](https://github.com/pappadf/granny-smith/actions/workflows/tests.yml/badge.svg)](https://github.com/pappadf/granny-smith/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Granny Smith** is a browser-first Macintosh and Apple Lisa emulator spanning 24 computer models, from the Lisa 2 to the beige Power Macintosh G3 and the Apple Network Server.
+**Granny Smith** is a browser-first Macintosh and Apple Lisa emulator spanning 56 computer models, from the Lisa 2 to the beige Power Macintosh G3 and the Apple Network Server.
 
 > **See it:** [Demos of PlainTalk speech recognition, A/UX, Marathon, and more](GALLERY.md)
 
@@ -17,14 +17,18 @@
 All models run their original ROMs unpatched, with devices emulated closely enough so that original drivers work.
 
 - **Apple Lisa 2 and Macintosh XL**
-- **Macintosh Plus**
-- **Macintosh SE/30, IIx, and IIcx** (the "GLUE" family)
+- **Macintosh 128K, 512K, 512Ke, Plus, SE, SE FDHD, and Classic** (the compact 68000 Macs)
+- **Macintosh II, II FDHD, SE/30, IIx, and IIcx** (the "GLUE" family; the Macintosh II with its AMU or an optional MC68851 PMMU)
 - **Macintosh IIfx**
 - **Macintosh IIci and IIsi** (the "MDU" family)
+- **Macintosh LC, LC II, Classic II, and Color Classic** (the "V8" family)
+- **Macintosh LC III, LC III+, LC 520, LC 550, and Color Classic II** (the "Sonora" family)
 - **Macintosh Quadra 700, 900, and 950** (the "MCU" family)
+- **Macintosh Centris 610 and 650, and Quadra 610, 650, and 800** (the "MEMC" family)
+- **Macintosh LC 475, LC 575, and Quadra 605** (the "MEMCjr" family)
 - **Macintosh Quadra 840AV and Centris 660AV** (the "AV" family)
-- **Power Macintosh 6100, 7100, and 8100** (the "PDM" family)
-- **Power Macintosh 7500, 8500, and 9500** (the "TNT" family)
+- **Power Macintosh 6100, 7100, and 8100, and Workgroup Server 9150** (the "PDM" family)
+- **Power Macintosh 7200, 7300, 7500, 7600, 8500, 8600, 9500, and 9600** (the "TNT" family)
 - **Power Macintosh G3 (beige)** (the "Gossamer" family)
 - **Apple Network Server 500 and 700** ("Shiner" based on the "TNT" family)
 
@@ -60,7 +64,7 @@ The emulated computer models have been tested with various combinations of the f
 
 - **Mac OS System 2 to 9.2.1**
 - **Mac OS X 10.0.3 and 10.1**
-- **A/UX 3.0.1**
+- **A/UX 1.x to 3.x**
 - **Lisa Office System 3.1**
 - **Lisa Xenix 3.0**
 - **Lisa MacWorks XL 3.0**
@@ -93,7 +97,7 @@ Keeping it simple means for users that the emulator runs in the browser with no 
 
 Disk images can be raw (`.dsk`, `.img`), UDIF (`.dmg`, read and written), QCOW2 (imported and staged, then converted on the fly), bare HFS volumes or driverless partitioned disks (such as many archive.org images), compressed (`.sit.hqx`), or packaged in `.zip` archives. They are decompressed transparently via the in-tree [peeler](src/peeler) library.
 
-Every subsystem is exposed through a self-describing object model, reachable from the built-in Terminal console (syntax highlighting, completion, signature hints, and a structural command browser) — breakpoints, watchpoints, logpoints, and MMU translation on every MMU kind.
+Every subsystem is exposed through a self-describing object model, reachable from the built-in Terminal console (syntax highlighting, completion, signature hints, and a structural command browser) and from Lua scripts — breakpoints, watchpoints, logpoints, and MMU translation on every MMU kind.
 
 For build, test, and contribution instructions, see [CONTRIBUTING.md](CONTRIBUTING.md). Architecture and design docs live in [docs/guide/ARCHITECTURE.md](docs/guide/ARCHITECTURE.md), and coding guidelines in [AGENTS.md](AGENTS.md).
 
@@ -101,7 +105,7 @@ For build, test, and contribution instructions, see [CONTRIBUTING.md](CONTRIBUTI
 
 - **Safari** - starts and runs (v0.9.0 fixed startup on static hosts and mouse grabbing), but known rendering and audio issues remain
 - **Firefox** - works partially; some compatibility problems remain
-- **Ethernet** - the Quadras' SONIC, the AV machines' MACE and the beige G3's BMAC controllers are modeled at the register level (BMAC down to its transmit/receive filters) but are not bridged to a network; networking is AppleTalk over LocalTalk (serial) only
+- **Ethernet** - the AV machines' built-in Ethernet (MACE) carries EtherTalk to the emulated AppleTalk network (choose "EtherTalk Built In" in the Network control panel); the Quadras' SONIC, the PCI Power Macs' MACE and the beige G3's BMAC are modeled at the register level but have no cable; nothing is bridged to a host network, and everywhere else networking is AppleTalk over LocalTalk (serial)
 - **Sound input** - modeled on the AV machines (Singer): the browser microphone reaches the guest's Sound control panel and PlainTalk speech recognition. The PDM and TNT machines' AWACS plays sound but its input is not modeled, and the Quadras' EASC runs as an ASC-compatible core
 
 ## A Note on AI
@@ -124,7 +128,6 @@ Sibling projects this one is built on:
 ## Acknowledgments
 
 - [raddad772](https://github.com/raddad772) for the 68K test suite ([single-step-tests](https://github.com/SingleStepTests/m68000))
-- [JSZip](https://stuk.github.io/jszip/) for ZIP file handling
 - [Emscripten](https://emscripten.org/) for the WebAssembly toolchain
 
 ## Trademarks

@@ -15,7 +15,6 @@
 //   PD_STEP_NAME       the one-instruction executor (defined here from cpu_decode.h)
 //   PD_TREE_NAME       the classifier's tree instantiation name
 //   PD_CLASSIFY_NAME   the classifier entry point (cpu_pd_classify.h, included last)
-//   PD_HW_RESET(cpu)   the double-bus-fault reset (the board /RESET, then the vector)
 // plus the model macros CPU_DECODER_IS_68030 / CPU_DECODER_IS_68040.
 
 #include "cpu_pd_ids.h"
@@ -843,12 +842,16 @@ static inline void pd_movem_to_regs(cpu_t *restrict cpu, uint16_t mask, uint32_t
     // then A0-A7, cpu_pd_classify.h asserts the layout): visit only the set
     // bits, staged so a fault partway leaves every register untouched.
     uint32_t staged[16];
+    uint32_t ea0 = ea;
     for (unsigned m = mask; m; m &= m - 1) {
         unsigned i = (unsigned)__builtin_ctz(m);
         uint32_t v = bits == 16 ? (uint32_t)(int32_t)(int16_t)READ16(ea) : READ32(ea);
         ea += (uint32_t)bits >> 3;
-        if (g_bus_error_pending)
+        if (g_bus_error_pending) {
+            if (postinc_off >= 0)
+                PD_R((uint8_t)postinc_off) = ea0; // undo the caller's early (An)+ step: the retry steps it
             return;
+        }
         staged[i] = v;
     }
     for (unsigned m = mask; m; m &= m - 1) {
@@ -867,7 +870,7 @@ static inline void pd_movem_from_regs_predec(cpu_t *restrict cpu, uint16_t mask,
         if (mask & (1 << i)) {
             addr -= (uint32_t)step;
             uint32_t val = cpu->a[7 - i];
-            if (cpu->cpu_model >= CPU_MODEL_68030 && (7 - i) == an)
+            if (CPU_IS_020PLUS(cpu) && (7 - i) == an)
                 val -= (uint32_t)step; // 030+: An-step when An is the base
             if (bits == 16)
                 WRITE16(addr, (uint16_t)val);
@@ -970,28 +973,8 @@ static inline void pd_movem_from_regs(cpu_t *restrict cpu, uint16_t mask, uint32
 // ============================================================================
 
 void PD_RUN_NAME(cpu_t *restrict cpu, uint32_t *instructions) {
-    // --- sprint entry: the switch core's prologue minus the loop ---
-    if (__builtin_expect(cpu->halted, 0)) {
-        cpu->halted = 0;
-        PD_HW_RESET(cpu);
-    }
-    // Active SoA pair from the current mode: a restored or swapped-in machine
-    // arrives with the supervisor pair selected whatever its SR says.
-    cpu_select_soa(cpu->supervisor);
-    g_bus_error_instr_ptr = instructions; // let memory slow paths force exit
-    cpu_check_interrupt(cpu);
-    // The same-PC retry latch is decided here and in write_sr, never per
-    // instruction (m68k_bus_error_latch_settle).
-    if (__builtin_expect(cpu->last_bus_error_pc != 0, 0))
-        m68k_bus_error_latch_settle(cpu, instructions);
-#ifdef CPU_DECODER_IS_68030
-    uint32_t _saved_trace = cpu->trace;
-    if (__builtin_expect(_saved_trace & 2, 0))
-        if (*instructions > 1) {
-            g_sprint_io.unrun_slots += *instructions - 1; // the rest of the plan is not run
-            *instructions = 1;
-        }
-#endif
+    // --- sprint entry: the switch core's prologue minus the loop (cpu_sprint.h) ---
+    uint32_t saved_trace = m68k_sprint_enter(cpu, instructions);
     pd_block_t *blk = NULL; // the block of the page being executed (NULL: generic tier)
     bool pd_held = false; // the current uncached page was declined by the pool (stay generic until it changes)
     pd_entry_t *cur = NULL; // the entry to dispatch next
@@ -1291,9 +1274,10 @@ top:
         case PDF_UNLK: {
             PD_ENTER(1);
             PD_MAT(1);
-            PD_SP = PD_R(e.a);
-            uint32_t _v = READ32(PD_SP);
-            PD_SP += 4;
+            // Read through An before SP moves, so the register copy a fault
+            // takes still holds the original SP (exception_bus_error_retry).
+            uint32_t _v = READ32(PD_R(e.a));
+            PD_SP = PD_R(e.a) + 4;
             PD_R(e.a) = _v;
             PD_NEXT(1);
         }
@@ -1571,34 +1555,8 @@ done:
     }
     cpu->instruction_pc = ipc;
     predecode_enter(NULL, *instructions);
-    // --- sprint exit: the switch core's epilogue ---
-#ifdef CPU_DECODER_IS_68030
-    if (__builtin_expect(g_bus_error_pending, 0)) {
-        g_bus_error_pending = false;
-#ifdef CPU_DECODER_IS_68040
-        if (g_bus_error_is_pmmu)
-#else
-        GS_ASSERT(cpu->mmu == (void *)g_mmu);
-        if (cpu->mmu && ((mmu_state_t *)cpu->mmu)->enabled && g_bus_error_is_pmmu)
-#endif
-            exception_bus_error_retry(cpu, g_bus_error_address, g_bus_error_rw);
-        else
-            exception_bus_error(cpu, g_bus_error_address, g_bus_error_rw, cpu->pc);
-        cpu_select_soa(cpu->supervisor);
-    } else if (__builtin_expect((_saved_trace & 2) && (cpu->trace & 2), 0)) {
-        exception(cpu, 0x024, cpu->pc, cpu_get_sr(cpu));
-    }
-#else
-    if (__builtin_expect(g_bus_error_pending, 0)) {
-        g_bus_error_pending = false;
-        // An address error keeps the PC the instruction reached; a bus
-        // error stacks the faulting instruction + 2 (cpu_68000.c).
-        exception_bus_error(cpu, g_bus_error_address, g_bus_error_rw,
-                            g_bus_error_is_address ? cpu->pc : cpu->instruction_pc + 2);
-        cpu_select_soa(cpu->supervisor);
-    }
-#endif
-    cpu_check_interrupt(cpu);
+    // --- sprint exit: the switch core's epilogue (cpu_sprint.h) ---
+    m68k_sprint_exit(cpu, saved_trace);
 }
 
 // ============================================================================

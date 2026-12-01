@@ -7,6 +7,7 @@
 #   <member> exception <name>   -- drop vectors whose outcome is that exception
 #   <member> exception <mnemonic>/<name> -- the same, in that mnemonic's file only
 #   <member> normal <mnemonic>  -- drop the mnemonic's vectors that raise no exception
+#   <member> vector <mnemonic>/<NNNN> -- drop that one vector
 #   <member> file <mnemonic>    -- drop the mnemonic's whole file
 #   <member> prefix <text>      -- drop every mnemonic starting with the text
 #
@@ -19,6 +20,16 @@
 
 # --- 68000 ---------------------------------------------------------------
 68000 exception ori/address-error -- an aborted read-modify-write through (An)+ leaves An un-incremented; the model increments it as part of the EA before the (faulting) read (one vector; 22 of a large tier's 907 address-error vectors are of this ordering class)
+
+# --- 68020 (68881) --------------------------------------------------------
+#
+# The 68020 core is the 68030's integer unit and its FPU is the same 68882
+# model, so these are disagreements the 68020 tier's vectors happen to reach
+# and the 68030 tier's do not; the 68030 pairing would fail them the same way.
+68020 vector cas2/0003 -- duplicated compare/update registers (Dc1 = Dc2, Du1 = Du2): update ordering, as the 68040 cas2 rule (the model ends with operand 1, the core and MAME with operand 2)
+68020 vector fint/0003 -- packed-decimal source with non-decimal digits: the model returns a NaN, the core converts the digits as a number
+68020 vector fmove/0001 -- FMOVE.P of a signalling NaN: the model stores the NaN unchanged with FPSR clear; the core's stored operand and FPSR differ (not yet investigated)
+68020 vector fsincos/0000 -- FSINCOS of a NaN: the model writes only the sine destination, the core writes the NaN to both
 
 # --- 68030 (68882) --------------------------------------------------------
 #

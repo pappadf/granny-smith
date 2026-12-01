@@ -405,6 +405,9 @@ bool ppc_dxlate_slow(ppc_t *p, uint32_t iw, uint32_t *addr, bool store);
 // dcbz's translated form: W/I alignment rule, T=1 no-op case.
 // Returns 0 = proceed (zero at *addr), 1 = exception raised, 2 = no-op.
 int ppc_dxlate_dcbz(ppc_t *p, uint32_t iw, uint32_t *addr);
+// dcbst, dcbf, icbi (as loads) and dcbi (as a store): translate and check
+// protection, raising the DSI a load or store would.  True = DSI raised.
+bool ppc_dxlate_cacheop(ppc_t *p, uint32_t ea, bool store);
 // The same decision for the translation tier, without side effects: the
 // block's host address when it is plain zeroing, else NULL (ppc_mmu.c).
 uint8_t *ppc_dcbz_host(ppc_t *p, uint32_t ea);
@@ -661,5 +664,10 @@ void ppc_do_frsqrte(ppc_t *p, uint32_t iw);
 // The interpreter proper is generated from ppc_decode.h as a static
 // function inside ppc_run.c (single call site, inlined into the sprint
 // loop) — there is deliberately no external ppc_execute entry point.
+// The one external instantiation runs the FP register-to-register leaves
+// only (ppc_ops_fp.h), for the translation tier's FP helper: 0 when the
+// word was one of them and ran, nonzero (nothing done) otherwise.  The
+// caller checks MSR[FP] and that FP exceptions are disabled first.
+int ppc_execute_fp(ppc_t *restrict p, uint32_t iw);
 
 #endif // GS_CPU_PPC_INTERNAL_H

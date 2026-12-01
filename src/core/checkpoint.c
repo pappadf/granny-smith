@@ -11,6 +11,7 @@
 //   v3 (GSCHKPT3) — one raw (uncompressed) payload, no per-block metadata; used for quick checkpoints
 
 #include "checkpoint.h"
+#include "codec.h"
 #include "out.h"
 
 #include "build_id.h"
@@ -110,156 +111,57 @@ static bool g_quick_in_flight = false;
 static uint32_t g_quick_skipped = 0;
 
 // === RLE Compression ===
-// Format: sequence of chunks, each either:
-//   LIT chunk: marker=0x00, uint32_t count, <count raw bytes>
-//   RUN chunk: marker=0x01, uint32_t count, uint8_t value
+// The codec library's CODEC_GSRLE (src/codec/lib/gsrle.c): chunks of
+//   LIT: marker=0x00, uint32_t count, <count raw bytes>
+//   RUN: marker=0x01, uint32_t count, uint8_t value
 
-// RLE-encode data into output buffer. Returns compressed size, 0 on overflow.
-// If out is NULL, performs a dry run and returns the exact compressed size needed.
-static size_t rle_encode(const uint8_t *in, size_t in_size, uint8_t *out, size_t out_cap) {
-    size_t op = 0;
-    size_t i = 0;
+// The compressed bytes of a v2 block, pulled from the file for the decoder:
+// at most `left` more.
+typedef struct {
+    FILE *f;
+    uint64_t left;
+} rle_pull_t;
 
-    while (i < in_size) {
-        // check for a run of 4+ identical bytes
-        size_t rs = i;
-        uint8_t val = in[i];
-        while (i < in_size && in[i] == val && (i - rs) < 0xFFFFFFFFu)
-            i++;
-        size_t run_len = i - rs;
-
-        if (run_len >= 4) {
-            // emit RUN chunk: marker(1) + count(4) + value(1) = 6 bytes
-            if (out) {
-                if (op + 6 > out_cap)
-                    return 0;
-                out[op] = 0x01;
-                uint32_t c = (uint32_t)run_len;
-                memcpy(out + op + 1, &c, 4);
-                out[op + 5] = val;
-            }
-            op += 6;
-        } else {
-            // collect literal bytes until the next run of 4+
-            i = rs;
-            size_t ls = i;
-            while (i < in_size) {
-                if (i + 3 < in_size && in[i] == in[i + 1] && in[i] == in[i + 2] && in[i] == in[i + 3])
-                    break;
-                i++;
-                if ((i - ls) >= 0xFFFFFFFFu)
-                    break;
-            }
-            size_t lit_len = i - ls;
-            // emit LIT chunk: marker(1) + count(4) + data(lit_len)
-            if (out) {
-                if (op + 5 + lit_len > out_cap)
-                    return 0;
-                out[op] = 0x00;
-                uint32_t c = (uint32_t)lit_len;
-                memcpy(out + op + 1, &c, 4);
-                memcpy(out + op + 5, in + ls, lit_len);
-            }
-            op += 5 + lit_len;
-        }
-    }
-    return op;
+static int64_t rle_pull(void *ctx, uint8_t *buf, size_t cap) {
+    rle_pull_t *p = ctx;
+    size_t n = p->left < cap ? (size_t)p->left : cap;
+    if (n == 0)
+        return 0;
+    size_t got = fread(buf, 1, n, p->f);
+    if (got == 0)
+        return CODEC_ERR_TRUNCATED;
+    p->left -= got;
+    return (int64_t)got;
 }
 
-// RLE-decode compressed data into output buffer. Returns true on success.
-static bool rle_decode(const uint8_t *in, size_t in_size, uint8_t *out, size_t out_size) {
-    size_t ip = 0, op = 0;
-
-    while (ip < in_size && op < out_size) {
-        uint8_t marker = in[ip++];
-        if (in_size - ip < 4)
-            return false;
-        uint32_t count;
-        memcpy(&count, in + ip, 4);
-        ip += 4;
-
-        // Every bound below is `count > remaining`, never `cursor + count >
-        // size`.  `count` is a uint32_t taken straight from the file and
-        // size_t is 32 bits on the shipping wasm build, so the sum form wraps:
-        // with op = 16 and count = 0xFFFFFFF8 it evaluates to 8, which passes
-        // a 64-byte bound and admits a four-gigabyte memcpy.  The subtraction
-        // form cannot wrap because op <= out_size and ip <= in_size are loop
-        // invariants.  (Not reproducible on a 64-bit host, where the sum is
-        // computed in 64 bits and is correct -- see tests/unit/suites/checkpoint.)
-        if (marker == 0x01) {
-            // RUN: fill count bytes with next byte value
-            if (ip >= in_size)
-                return false;
-            uint8_t val = in[ip++];
-            if (count > out_size - op)
-                return false;
-            memset(out + op, val, count);
-            op += count;
-        } else if (marker == 0x00) {
-            // LIT: copy count raw bytes
-            if (count > in_size - ip)
-                return false;
-            if (count > out_size - op)
-                return false;
-            memcpy(out + op, in + ip, count);
-            ip += count;
-            op += count;
-        } else {
-            return false;
-        }
-    }
-    return (op == out_size);
-}
-
-// RLE-decode `comp_size` bytes read from `f` straight into `out`: the same
-// stream rle_decode reads, without a compressed copy in memory.  Bytes left
-// over once `out` is full are skipped, as rle_decode ignores them, so the
-// stream stays aligned on the next block.  Returns true on success.
+// RLE-decode `comp_size` bytes read from `f` straight into `out`, without a
+// compressed copy in memory.  Bytes left over once `out` is full are
+// skipped, so the stream stays aligned on the next block.  Returns true on
+// success.
 static bool rle_decode_stream(FILE *f, uint64_t comp_size, uint8_t *out, size_t out_size) {
-    uint64_t left = comp_size; // compressed bytes not yet consumed
+    rle_pull_t p = {f, comp_size};
+    codec_dec_opts_t o = {.in.pull = rle_pull, .in.ctx = &p, .out_len = out_size};
+    codec_dec_t *d = codec_dec_new(CODEC_GSRLE, &o, NULL);
+    if (!d)
+        return false;
     size_t op = 0;
-    size_t beat = 0; // output position of the last heartbeat
-    while (left > 0 && op < out_size) {
-        // Chunk header: marker(1) + count(4); bounds in the subtraction
-        // form, as in rle_decode
-        uint8_t hdr[5];
-        if (left < sizeof hdr || fread(hdr, 1, sizeof hdr, f) != sizeof hdr)
-            return false;
-        left -= sizeof hdr;
-        uint32_t count;
-        memcpy(&count, hdr + 1, 4);
-        if (count > out_size - op)
-            return false;
-        if (hdr[0] == 0x01) {
-            // RUN: fill count bytes with the next byte value
-            int val = left > 0 ? fgetc(f) : EOF;
-            if (val == EOF)
-                return false;
-            left--;
-            memset(out + op, val, count);
-        } else if (hdr[0] == 0x00) {
-            // LIT: count raw bytes, read in place
-            if (count > left || fread(out + op, 1, count, f) != count)
-                return false;
-            left -= count;
-        } else {
-            return false;
-        }
-        op += count;
+    int rc = 0;
+    while (rc == 0) {
         // A large block takes seconds to read: keep proving we are alive
-        if (op - beat >= RLE_PIECE_BYTES) {
-            checkpoint_busy_heartbeat();
-            beat = op;
-        }
+        size_t step = out_size - op < RLE_PIECE_BYTES ? out_size - op : RLE_PIECE_BYTES, n = 0;
+        rc = codec_dec_run(d, out + op, step, &n);
+        op += n;
+        checkpoint_busy_heartbeat();
     }
-    if (op != out_size)
+    codec_dec_free(d);
+    if (rc != 1 || op != out_size)
         return false;
     // Skip trailing compressed bytes in bounded steps (fseek takes a long)
-    while (left > 0) {
-        long step = left > (uint64_t)RLE_PIECE_BYTES ? (long)RLE_PIECE_BYTES : (long)left;
+    while (p.left > 0) {
+        long step = p.left > (uint64_t)RLE_PIECE_BYTES ? (long)RLE_PIECE_BYTES : (long)p.left;
         if (fseek(f, step, SEEK_CUR) != 0)
             return false;
-        left -= (uint64_t)step;
+        p.left -= (uint64_t)step;
     }
     return true;
 }
@@ -390,11 +292,7 @@ static char *cp_read_block_fname(checkpoint_t *checkpoint) {
 // single machine uses, and a collision costs a missed diagnostic rather than
 // wrong behaviour -- the size check still stands behind it.
 static uint32_t cp_tag_hash(const char *name) {
-    uint32_t h = 2166136261u;
-    for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
-        h ^= (uint32_t)*p;
-        h *= 16777619u;
-    }
+    uint32_t h = fnv1a32_str(FNV1A32_INIT, name);
     return h ? h : 1u; // 0 is reserved for "unchecked"
 }
 
@@ -459,6 +357,87 @@ char *checkpoint_read_string(checkpoint_t *checkpoint, uint32_t max, const char 
     }
     buf[len] = '\0';
     return buf;
+}
+
+void checkpoint_write_blob(checkpoint_t *checkpoint, const void *data, uint32_t len, const char *tag) {
+    // No bytes to write means an empty blob, whatever the caller claimed
+    if (!data)
+        len = 0;
+    system_write_checkpoint_data(checkpoint, &len, sizeof(len), tag);
+    if (len)
+        system_write_checkpoint_data(checkpoint, data, len, tag);
+}
+
+uint8_t *checkpoint_read_blob(checkpoint_t *checkpoint, uint32_t max, uint32_t *len, const char *what) {
+    uint32_t n = 0;
+    *len = 0;
+    // The length carries the blob's tag too, so it is checked like the bytes
+    system_read_checkpoint_data(checkpoint, &n, sizeof(n), what);
+    if (checkpoint_has_error(checkpoint) || n == 0)
+        return NULL;
+    if (n > max) {
+        LOG(0, "Error: checkpoint claims a %u-byte %s (cap %u); refusing the restore", n, what ? what : "blob", max);
+        checkpoint_set_error(checkpoint);
+        return NULL;
+    }
+    uint8_t *buf = (uint8_t *)malloc(n);
+    if (!buf) {
+        // The bytes stay unread, so the stream is out of step: fail it here
+        LOG(0, "Error: out of memory reading a %u-byte %s from checkpoint", n, what ? what : "blob");
+        checkpoint_set_error(checkpoint);
+        return NULL;
+    }
+    system_read_checkpoint_data(checkpoint, buf, n, what);
+    if (checkpoint_has_error(checkpoint)) {
+        free(buf);
+        return NULL;
+    }
+    *len = n;
+    return buf;
+}
+
+// True when the `page` bytes at `pg` are all zero
+static bool cp_page_is_zero(const uint8_t *pg, uint32_t page) {
+    for (uint32_t b = 0; b < page; b++)
+        if (pg[b])
+            return false;
+    return true;
+}
+
+void checkpoint_write_sparse(checkpoint_t *checkpoint, const uint8_t *buf, size_t size, uint32_t page) {
+    uint32_t pages = (uint32_t)(size / page), live = 0;
+    // The count goes first, so the reader can bound it before the pages
+    for (uint32_t i = 0; i < pages; i++)
+        if (!cp_page_is_zero(buf + (size_t)i * page, page))
+            live++;
+    system_write_checkpoint_data(checkpoint, &live, sizeof(live));
+    for (uint32_t i = 0; i < pages; i++) {
+        const uint8_t *pg = buf + (size_t)i * page;
+        if (cp_page_is_zero(pg, page))
+            continue;
+        system_write_checkpoint_data(checkpoint, &i, sizeof(i));
+        system_write_checkpoint_data(checkpoint, pg, page);
+    }
+}
+
+void checkpoint_read_sparse(checkpoint_t *checkpoint, uint8_t *buf, size_t size, uint32_t page) {
+    memset(buf, 0, size); // pages absent from the stream are zero by definition
+    uint32_t pages = (uint32_t)(size / page), live = 0;
+    if (!checkpoint_read_count(checkpoint, &live, pages, "sparse pages"))
+        return;
+    for (uint32_t n = 0; n < live; n++) {
+        uint32_t i = 0;
+        system_read_checkpoint_data(checkpoint, &i, sizeof(i));
+        if (checkpoint_has_error(checkpoint))
+            return;
+        // An index past the buffer is a corrupt stream, not a page to skip
+        if (i >= pages) {
+            LOG(0, "Error: checkpoint names sparse page %u of %u; refusing the restore", i, pages);
+            checkpoint_set_error(checkpoint);
+            return;
+        }
+        system_read_checkpoint_data(checkpoint, buf + (size_t)i * page, page);
+    }
 }
 
 // === Block I/O ===
@@ -715,22 +694,31 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
         // RLE_PIECE_BYTES piece at a time.  No chunk crosses a piece
         // boundary, so the pieces concatenate into one valid stream.
         const uint8_t *in = (const uint8_t *)data;
-        // First pass: the exact compressed size (dry runs with NULL output),
-        // and the largest piece's, which sizes the one encode buffer
-        size_t comp_size = 0, piece_max = 0;
-        for (size_t off = 0; off < size; off += RLE_PIECE_BYTES) {
-            size_t n = size - off < RLE_PIECE_BYTES ? size - off : RLE_PIECE_BYTES;
-            size_t c = rle_encode(in + off, n, NULL, 0);
-            comp_size += c;
-            if (c > piece_max)
-                piece_max = c;
-            checkpoint_busy_heartbeat(); // a 768 MB RAM block takes seconds
-        }
-        uint8_t *comp_buf = (uint8_t *)malloc(piece_max);
+        int cerr = 0;
+        codec_enc_t *enc = codec_enc_new(CODEC_GSRLE, RLE_PIECE_BYTES, -1, &cerr);
+        size_t piece_max = codec_enc_bound(CODEC_GSRLE, size < RLE_PIECE_BYTES ? size : RLE_PIECE_BYTES);
+        uint8_t *comp_buf = enc ? (uint8_t *)malloc(piece_max) : NULL;
         if (!comp_buf) {
             LOG(0, "Error: Out of memory for RLE compression (%zu bytes)", piece_max);
+            codec_enc_free(enc);
             checkpoint->error = true;
             return;
+        }
+        // First pass: the exact compressed size, which the header states
+        // before the data
+        uint64_t comp_size = 0;
+        for (size_t off = 0; off < size; off += RLE_PIECE_BYTES) {
+            size_t n = size - off < RLE_PIECE_BYTES ? size - off : RLE_PIECE_BYTES;
+            int64_t c = codec_enc_run(enc, in + off, n, comp_buf, piece_max);
+            if (c < 0) {
+                LOG(0, "Error: RLE compression failed: %s", codec_strerror(c));
+                free(comp_buf);
+                codec_enc_free(enc);
+                checkpoint->error = true;
+                return;
+            }
+            comp_size += (uint64_t)c;
+            checkpoint_busy_heartbeat(); // a 768 MB RAM block takes seconds
         }
 
         // Write flag + compressed size, then each piece's compressed data
@@ -738,28 +726,31 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
         w = fwrite(&flag, 1, 1, checkpoint->file);
         if (w != 1) {
             free(comp_buf);
+            codec_enc_free(enc);
             checkpoint->error = true;
             return;
         }
-        uint64_t cs = (uint64_t)comp_size;
-        w = fwrite(&cs, 1, sizeof(cs), checkpoint->file);
-        if (w != sizeof(cs)) {
+        w = fwrite(&comp_size, 1, sizeof(comp_size), checkpoint->file);
+        if (w != sizeof(comp_size)) {
             free(comp_buf);
+            codec_enc_free(enc);
             checkpoint->error = true;
             return;
         }
         for (size_t off = 0; off < size; off += RLE_PIECE_BYTES) {
             size_t n = size - off < RLE_PIECE_BYTES ? size - off : RLE_PIECE_BYTES;
-            size_t c = rle_encode(in + off, n, comp_buf, piece_max);
+            size_t c = (size_t)codec_enc_run(enc, in + off, n, comp_buf, piece_max);
             w = fwrite(comp_buf, 1, c, checkpoint->file);
             if (w != c) {
                 LOG(0, "Error: Failed to write %zu RLE bytes to checkpoint (wrote %zu)", c, w);
                 free(comp_buf);
+                codec_enc_free(enc);
                 checkpoint->error = true;
                 return;
             }
             checkpoint_busy_heartbeat();
         }
+        codec_enc_free(enc);
         free(comp_buf);
     }
 }
@@ -767,6 +758,107 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
 // === Handle Management ===
 
 // Open a checkpoint file for reading (auto-detects v2 or v3 format)
+// Read a checkpoint's header -- the signature, then the build ID that
+// follows it in both formats -- and check the ID against this build.  *version
+// receives the format version (0 when the signature is not one).  `loud`
+// selects checkpoint_open_read's diagnostics (level 0, both IDs on a
+// mismatch) over checkpoint_check_build_id's quieter ones (level 1).
+static checkpoint_build_t read_header(FILE *f, const char *filename, bool loud, char *version) {
+    char magic[CHECKPOINT_MAGIC_LEN];
+    char file_build_id[BUILD_ID_LEN + 1];
+    *version = 0;
+    if (fread(magic, 1, CHECKPOINT_MAGIC_LEN, f) != CHECKPOINT_MAGIC_LEN) {
+        if (loud)
+            LOG(0, "Error: %s is not a valid checkpoint (too short)", filename);
+        else
+            LOG(1, "%s: too short to be a checkpoint", filename);
+        return CHECKPOINT_BUILD_UNREADABLE;
+    }
+    *version = checkpoint_signature_version(magic);
+    if (loud && *version != CHECKPOINT_VERSION_V3 && *version != CHECKPOINT_VERSION_V2) {
+        LOG(0, "Error: %s is not a valid Granny Smith checkpoint (bad signature)", filename);
+        return CHECKPOINT_BUILD_UNREADABLE;
+    }
+    if (fread(file_build_id, 1, BUILD_ID_LEN, f) != BUILD_ID_LEN) {
+        if (loud)
+            LOG(0, "Error: Failed to read build ID from %s", filename);
+        else
+            LOG(1, "%s: too short to be a checkpoint", filename);
+        return CHECKPOINT_BUILD_UNREADABLE;
+    }
+    file_build_id[BUILD_ID_LEN] = '\0';
+    if (!*version) {
+        LOG(1, "%s: not a checkpoint this build reads (bad signature)", filename);
+        return CHECKPOINT_BUILD_UNREADABLE;
+    }
+    // Validate the build ID against the running application
+    if (memcmp(file_build_id, build_id_get(), BUILD_ID_LEN) != 0) {
+        if (loud) {
+            LOG(0, "Error: Checkpoint build ID mismatch in %s", filename);
+            LOG(0, "  checkpoint: %s", file_build_id);
+            LOG(0, "  current:    %s", build_id_get());
+        } else {
+            LOG(1, "%s: saved by another build", filename);
+        }
+        return CHECKPOINT_BUILD_MISMATCH;
+    }
+    return CHECKPOINT_BUILD_MATCH;
+}
+
+// Read a v3 (quick) payload -- sizes, then the compressed bytes -- into cp->buf
+static bool read_quick_payload(checkpoint_t *cp, const char *filename) {
+    uint64_t uncompressed_size = 0, compressed_size = 0;
+    if (fread(&uncompressed_size, 1, sizeof(uncompressed_size), cp->file) != sizeof(uncompressed_size)) {
+        LOG(0, "Error: Failed to read v3 uncompressed size from %s", filename);
+        return false;
+    }
+    if (fread(&compressed_size, 1, sizeof(compressed_size), cp->file) != sizeof(compressed_size)) {
+        LOG(0, "Error: Failed to read v3 compressed size from %s", filename);
+        return false;
+    }
+    if (compressed_size > CHECKPOINT_MAX_ALLOC || uncompressed_size > CHECKPOINT_MAX_ALLOC) {
+        LOG(0, "Error: v3 size header (%llu / %llu) exceeds CHECKPOINT_MAX_ALLOC (%zu)",
+            (unsigned long long)uncompressed_size, (unsigned long long)compressed_size, (size_t)CHECKPOINT_MAX_ALLOC);
+        return false;
+    }
+    // Allocate and read compressed data
+    uint8_t *comp_buf = (uint8_t *)malloc((size_t)compressed_size);
+    if (!comp_buf) {
+        LOG(0, "Error: Out of memory for v3 decompression (%llu bytes)", (unsigned long long)compressed_size);
+        return false;
+    }
+    if (fread(comp_buf, 1, (size_t)compressed_size, cp->file) != (size_t)compressed_size) {
+        LOG(0, "Error: Failed to read v3 compressed data from %s", filename);
+        free(comp_buf);
+        return false;
+    }
+    // Allocate decompressed buffer and decode
+    cp->buf = (uint8_t *)malloc((size_t)uncompressed_size);
+    if (!cp->buf) {
+        LOG(0, "Error: Out of memory for v3 decompressed data (%llu bytes)", (unsigned long long)uncompressed_size);
+        free(comp_buf);
+        return false;
+    }
+    // If compressed_size == uncompressed_size, data is uncompressed (RLE disabled)
+    if (compressed_size == uncompressed_size) {
+        memcpy(cp->buf, comp_buf, (size_t)uncompressed_size);
+    } else if (codec_decode(CODEC_GSRLE, comp_buf, (size_t)compressed_size, cp->buf, (size_t)uncompressed_size) !=
+               (int64_t)uncompressed_size) {
+        // RLE-compressed data that does not decode to its claimed size
+        LOG(0, "Error: v3 RLE decompression failed for %s", filename);
+        free(comp_buf);
+        free(cp->buf);
+        cp->buf = NULL;
+        return false;
+    }
+    free(comp_buf);
+    cp->buf_cap = (size_t)uncompressed_size;
+    cp->buf_used = (size_t)uncompressed_size;
+    cp->buf_pos = 0;
+    cp->buf_owned = true;
+    return true;
+}
+
 checkpoint_t *checkpoint_open_read(const char *filename) {
     // A restore builds a machine beside the running one; on a large machine
     // the idle quick-save buffer (RAM-sized) is what would not fit beside
@@ -796,139 +888,31 @@ checkpoint_t *checkpoint_open_read(const char *filename) {
     cp->final_path = NULL;
     cp->tmp_path = NULL;
 
-    // Read magic signature to detect format version
-    char magic[CHECKPOINT_MAGIC_LEN];
-    size_t got = fread(magic, 1, CHECKPOINT_MAGIC_LEN, cp->file);
-    if (got != CHECKPOINT_MAGIC_LEN) {
-        LOG(0, "Error: %s is not a valid checkpoint (too short)", filename);
-        fclose(cp->file);
-        free(cp);
-        return NULL;
-    }
-
-    char version = checkpoint_signature_version(magic);
+    // The signature and the build ID, the same for both formats
+    char version = 0;
+    if (read_header(cp->file, filename, true, &version) != CHECKPOINT_BUILD_MATCH)
+        goto fail;
     if (version == CHECKPOINT_VERSION_V3) {
-        // v3 quick format: read build ID, then sizes, decompress entire payload into buffer
-        char file_build_id[BUILD_ID_LEN + 1];
-        got = fread(file_build_id, 1, BUILD_ID_LEN, cp->file);
-        if (got != BUILD_ID_LEN) {
-            LOG(0, "Error: Failed to read build ID from %s", filename);
-            fclose(cp->file);
-            free(cp);
-            return NULL;
-        }
-        file_build_id[BUILD_ID_LEN] = '\0';
-        // Validate build ID matches the running application
-        if (memcmp(file_build_id, build_id_get(), BUILD_ID_LEN) != 0) {
-            LOG(0, "Error: Checkpoint build ID mismatch in %s", filename);
-            LOG(0, "  checkpoint: %s", file_build_id);
-            LOG(0, "  current:    %s", build_id_get());
-            fclose(cp->file);
-            free(cp);
-            return NULL;
-        }
-        uint64_t uncompressed_size = 0, compressed_size = 0;
-        got = fread(&uncompressed_size, 1, sizeof(uncompressed_size), cp->file);
-        if (got != sizeof(uncompressed_size)) {
-            LOG(0, "Error: Failed to read v3 uncompressed size from %s", filename);
-            fclose(cp->file);
-            free(cp);
-            return NULL;
-        }
-        got = fread(&compressed_size, 1, sizeof(compressed_size), cp->file);
-        if (got != sizeof(compressed_size)) {
-            LOG(0, "Error: Failed to read v3 compressed size from %s", filename);
-            fclose(cp->file);
-            free(cp);
-            return NULL;
-        }
-        if (compressed_size > CHECKPOINT_MAX_ALLOC || uncompressed_size > CHECKPOINT_MAX_ALLOC) {
-            LOG(0, "Error: v3 size header (%llu / %llu) exceeds CHECKPOINT_MAX_ALLOC (%zu)",
-                (unsigned long long)uncompressed_size, (unsigned long long)compressed_size,
-                (size_t)CHECKPOINT_MAX_ALLOC);
-            fclose(cp->file);
-            free(cp);
-            return NULL;
-        }
-        // Allocate and read compressed data
-        uint8_t *comp_buf = (uint8_t *)malloc((size_t)compressed_size);
-        if (!comp_buf) {
-            LOG(0, "Error: Out of memory for v3 decompression (%llu bytes)", (unsigned long long)compressed_size);
-            fclose(cp->file);
-            free(cp);
-            return NULL;
-        }
-        got = fread(comp_buf, 1, (size_t)compressed_size, cp->file);
-        if (got != (size_t)compressed_size) {
-            LOG(0, "Error: Failed to read v3 compressed data from %s", filename);
-            free(comp_buf);
-            fclose(cp->file);
-            free(cp);
-            return NULL;
-        }
-        // Allocate decompressed buffer and decode
-        cp->buf = (uint8_t *)malloc((size_t)uncompressed_size);
-        if (!cp->buf) {
-            LOG(0, "Error: Out of memory for v3 decompressed data (%llu bytes)", (unsigned long long)uncompressed_size);
-            free(comp_buf);
-            fclose(cp->file);
-            free(cp);
-            return NULL;
-        }
-        // If compressed_size == uncompressed_size, data is uncompressed (RLE disabled)
-        if (compressed_size == uncompressed_size) {
-            memcpy(cp->buf, comp_buf, (size_t)uncompressed_size);
-        } else {
-            // RLE-compressed data: decode
-            if (!rle_decode(comp_buf, (size_t)compressed_size, cp->buf, (size_t)uncompressed_size)) {
-                LOG(0, "Error: v3 RLE decompression failed for %s", filename);
-                free(comp_buf);
-                free(cp->buf);
-                fclose(cp->file);
-                free(cp);
-                return NULL;
-            }
-        }
-        free(comp_buf);
-        cp->buf_cap = (size_t)uncompressed_size;
-        cp->buf_used = (size_t)uncompressed_size;
-        cp->buf_pos = 0;
-        cp->buf_owned = true;
+        // v3 quick format: the whole payload is decompressed into the buffer
+        if (!read_quick_payload(cp, filename))
+            goto fail;
         // Close the file early; all data is in the buffer
         fclose(cp->file);
         cp->file = NULL;
         cp->kind = CHECKPOINT_KIND_QUICK;
-    } else if (version == CHECKPOINT_VERSION_V2) {
-        // v2 consolidated format: read build ID, model ID, then per-block streaming from file
-        char file_build_id[BUILD_ID_LEN + 1];
-        got = fread(file_build_id, 1, BUILD_ID_LEN, cp->file);
-        if (got != BUILD_ID_LEN) {
-            LOG(0, "Error: Failed to read build ID from %s", filename);
-            fclose(cp->file);
-            free(cp);
-            return NULL;
-        }
-        file_build_id[BUILD_ID_LEN] = '\0';
-        // Validate build ID matches the running application
-        if (memcmp(file_build_id, build_id_get(), BUILD_ID_LEN) != 0) {
-            LOG(0, "Error: Checkpoint build ID mismatch in %s", filename);
-            LOG(0, "  checkpoint: %s", file_build_id);
-            LOG(0, "  current:    %s", build_id_get());
-            fclose(cp->file);
-            free(cp);
-            return NULL;
-        }
-        cp->kind = CHECKPOINT_KIND_CONSOLIDATED;
     } else {
-        LOG(0, "Error: %s is not a valid Granny Smith checkpoint (bad signature)", filename);
-        fclose(cp->file);
-        free(cp);
-        return NULL;
+        // v2 consolidated format: per-block streaming from the file
+        cp->kind = CHECKPOINT_KIND_CONSOLIDATED;
     }
 
     cp->is_writing = false;
     cp->error = false;
     return cp;
+
+fail:
+    fclose(cp->file);
+    free(cp);
+    return NULL;
 }
 
 // Open a checkpoint file for writing
@@ -1086,13 +1070,13 @@ bool checkpoint_close(checkpoint_t *checkpoint) {
             g_quick_in_flight = true;
         } else {
             char err[160];
-            double t0 = io_now_ms();
+            double t0 = host_time_ms();
             int rc = io_write_publish(checkpoint->buf, checkpoint->buf_used, g_publish_tmp, final, err, sizeof err);
             if (rc != 0) {
                 LOG(0, "Error: quick checkpoint write failed: %s", err);
                 checkpoint->error = true;
             }
-            quick_written(rc == 0, io_now_ms() - t0, rc == 0 ? NULL : err, NULL);
+            quick_written(rc == 0, host_time_ms() - t0, rc == 0 ? NULL : err, NULL);
         }
         g_publish_final[0] = '\0';
     }
@@ -1461,26 +1445,10 @@ checkpoint_build_t checkpoint_check_build_id(const char *filename) {
     FILE *f = fopen(filename, "rb");
     if (!f)
         return CHECKPOINT_BUILD_UNREADABLE;
-
-    // Signature, then the build ID (immediately follows it in both formats)
-    char magic[CHECKPOINT_MAGIC_LEN];
-    char file_build_id[BUILD_ID_LEN];
-    bool whole = fread(magic, 1, CHECKPOINT_MAGIC_LEN, f) == CHECKPOINT_MAGIC_LEN &&
-                 fread(file_build_id, 1, BUILD_ID_LEN, f) == BUILD_ID_LEN;
+    char version = 0;
+    checkpoint_build_t r = read_header(f, filename, false, &version);
     fclose(f);
-    if (!whole) {
-        LOG(1, "%s: too short to be a checkpoint", filename);
-        return CHECKPOINT_BUILD_UNREADABLE;
-    }
-    if (!checkpoint_signature_version(magic)) {
-        LOG(1, "%s: not a checkpoint this build reads (bad signature)", filename);
-        return CHECKPOINT_BUILD_UNREADABLE;
-    }
-    if (memcmp(file_build_id, build_id_get(), BUILD_ID_LEN) != 0) {
-        LOG(1, "%s: saved by another build", filename);
-        return CHECKPOINT_BUILD_MISMATCH;
-    }
-    return CHECKPOINT_BUILD_MATCH;
+    return r;
 }
 
 bool checkpoint_validate_build_id(const char *filename) {

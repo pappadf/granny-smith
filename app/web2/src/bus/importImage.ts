@@ -28,13 +28,15 @@
 // disk in memory, and the QCOW2 removed once the UDIF is stored.  Nothing
 // else keeps a QCOW2 -- the stored image is the UDIF.
 
-import { gsEval, gsEvalWithProgress, gsErrorText, gsOk } from './emulator';
+import { gsEval, gsEvalWithProgress, gsErrorText, gsOk, isGsObject } from './emulator';
 import { streamToOpfs } from './upload';
+import { rmPath, uniquePath } from './vfs';
 import { xferChunkBytes, xferUdifAppend, xferRead } from './xfer';
 import { showNotification } from '@/state/toasts.svelte';
 import { bumpImagesRevision } from '@/state/images.svelte';
 import { setActivityCancel, setActivityDetail } from '@/state/activity.svelte';
-import { sanitizeName } from '@/lib/archive';
+import { formatSize } from '@/lib/format';
+import { sanitizeName } from '@/lib/fileName';
 import { scratchPath } from '@/lib/opfsPaths';
 import { MEDIA_TYPES, LARGE_IMPORT_BYTES, validateUnstated, type MediaTypeId } from '@/lib/media';
 import { findMember } from '@/lib/mediaUrl';
@@ -140,25 +142,21 @@ export async function isGzipFile(blob: Blob): Promise<boolean> {
   return sniffContainer(new Uint8Array(await blob.slice(0, 2).arrayBuffer())) === 'gzip';
 }
 
-function sizeText(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
-class ImportCancelled extends Error {}
+export class ImportCancelled extends Error {}
 
 // --- Windows of a source ------------------------------------------------------
 
 // A source read as transfer-window-sized pieces (the last one shorter).
-interface WindowReader {
+export interface WindowReader {
   next(): Promise<Uint8Array | null>;
   cancel(): void;
   read: number; // bytes taken so far
   total: number | null;
 }
 
-function windowsOf(src: ImportSource, size: number): WindowReader {
+// A reader that was cancelled throws ImportCancelled from next(): a cancelled
+// stream reads as ended, and an end must never be taken for the whole disk.
+export function windowsOf(src: ImportSource, size: number): WindowReader {
   if (src.kind === 'blob') {
     const blob = src.blob;
     const w: WindowReader = {
@@ -178,10 +176,12 @@ function windowsOf(src: ImportSource, size: number): WindowReader {
   const reader = src.stream.getReader();
   let carry: Uint8Array | null = null;
   let ended = false;
+  let stopped = false;
   const w: WindowReader = {
     read: 0,
     total: src.total,
     async next() {
+      if (stopped) throw new ImportCancelled();
       if (ended && !carry) return null;
       const out = new Uint8Array(size);
       let fill = 0;
@@ -201,10 +201,12 @@ function windowsOf(src: ImportSource, size: number): WindowReader {
         fill += n;
         carry = n === carry.length ? null : carry.subarray(n);
       }
+      if (stopped) throw new ImportCancelled();
       w.read += fill;
       return fill ? out.subarray(0, fill) : null;
     },
     cancel() {
+      stopped = true;
       reader.cancel().catch(() => undefined);
     },
   };
@@ -287,10 +289,7 @@ async function preflight(
     // The stored image is at most about the decoded size, at least what the
     // source compresses to; the source's own size is the cheap bound.
     if (free !== null && sourceBytes !== null && free < Math.min(sourceBytes, 64 * 1024 * 1024)) {
-      showNotification(
-        `Not enough browser storage for ${name}: ${sizeText(Math.max(0, free))} free`,
-        'error',
-      );
+      showNotification(`Not enough browser storage for ${name}: ${formatSize(free)} free`, 'error');
       return { ok: false, free };
     }
     return { ok: true, free };
@@ -306,29 +305,10 @@ async function preflight(
 // so an estimate then shows space again.
 export function storageFullHint(free: number | null, stored: number): string {
   if (free === null || stored < 0.9 * free) return '';
-  return ` (the browser's storage is full: it had ${sizeText(Math.max(0, free))} free)`;
+  return ` (the browser's storage is full: it had ${formatSize(free)} free)`;
 }
 
 // --- The pipeline ----------------------------------------------------------------
-
-// A unique path for `name` in `dir` (name, name_2, name_3, ...).
-async function uniquePath(dir: string, name: string): Promise<string> {
-  const dot = name.lastIndexOf('.');
-  const stem = dot > 0 ? name.slice(0, dot) : name;
-  const ext = dot > 0 ? name.slice(dot) : '';
-  for (let i = 1; ; i++) {
-    const p = `${dir}/${i === 1 ? name : `${stem}_${i}${ext}`}`;
-    if ((await gsEval('files.path_exists', [p])) !== true) return p;
-  }
-}
-
-async function rmQuiet(path: string): Promise<void> {
-  try {
-    await gsEval('files.rm', [path]);
-  } catch {
-    /* already gone */
-  }
-}
 
 // Validate the UDIF at `part` as the first of `categories` it is (`unstated`:
 // see ImportOptions), and move it into that category's directory.  Removes
@@ -348,17 +328,25 @@ async function placeUdif(
       continue;
     }
     await gsEval('files.mkdir', [d.persistDir]);
-    const dest = await uniquePath(d.persistDir, storedDmgName(name));
+    // The same image imported again is the one stored already; a different
+    // one of that name is stored beside it ("name 2.dmg").
+    const { path: dest, same } = await uniquePath(d.persistDir, storedDmgName(name), {
+      sameAs: part,
+    });
+    if (same) {
+      await rmPath(part);
+      return { path: dest, category: cat };
+    }
     const moved = await gsEval('files.mv', [part, dest]);
     if (!gsOk(moved)) {
       showNotification(`Could not store ${name}: ${gsErrorText(moved)}`, 'error');
-      await rmQuiet(part);
+      await rmPath(part);
       return null;
     }
     bumpImagesRevision();
     return { path: dest, category: cat };
   }
-  await rmQuiet(part);
+  await rmPath(part);
   const what = categories.map((c) => MEDIA_TYPES[c].label).join(' or ');
   // The reason, when the core has one (a UDIF in a compression it cannot
   // decode), in place of the bare verdict.
@@ -404,7 +392,7 @@ async function writeUdif(
     } catch {
       /* finish already released it */
     }
-    await rmQuiet(part);
+    await rmPath(part);
     throw e;
   }
 }
@@ -441,9 +429,9 @@ async function settleUdif(part: string, name: string, origin?: string): Promise<
   const rechunked = `${part}.re`;
   if (!inPlace) showNotification(`Re-chunking ${name} so it can be read in place...`, 'info');
   const r = await gsEval('files.convert', [part, rechunked, 64, 1, 'udif', name, origin ?? '']);
-  await rmQuiet(part);
-  if (!r || typeof r !== 'object' || 'error' in (r as object)) {
-    await rmQuiet(rechunked);
+  await rmPath(part);
+  if (!isGsObject(r)) {
+    await rmPath(rechunked);
     throw new Error(`${name}: ${gsErrorText(r)}`);
   }
   return rechunked;
@@ -491,7 +479,7 @@ async function importDecoded(
         if (!(await streamToOpfs(staged, bytes))) throw new Error('could not stage the file');
         return { handled: true, path: await opts.onSmall(staged, name) };
       } finally {
-        await rmQuiet(staged);
+        await rmPath(staged);
       }
     }
   }
@@ -517,14 +505,13 @@ async function importDecoded(
           [staged, part, 64, 1, 'udif', name, opts.origin ?? ''],
           (done, total) =>
             setActivityDetail(
-              `converting the QCOW2 image: ${sizeText(done)}${total ? ` of ${sizeText(total)}` : ''}`,
+              `converting the QCOW2 image: ${formatSize(done)}${total ? ` of ${formatSize(total)}` : ''}`,
             ),
         );
         // The reason names the staged copy; the user knows the file by its name.
-        if (!r || typeof r !== 'object' || 'error' in (r as object))
-          throw new Error(gsErrorText(r).split(staged).join(name));
+        if (!isGsObject(r)) throw new Error(gsErrorText(r).split(staged).join(name));
       } finally {
-        await rmQuiet(staged);
+        await rmPath(staged);
       }
       const placed = await placeUdif(part, shown, opts.categories, opts.unstated);
       if (placed) showNotification(`${shown} stored`, 'info');
@@ -546,9 +533,8 @@ async function importDecoded(
           name,
           opts.origin ?? '',
         ]);
-        await rmQuiet(part);
-        if (!r || typeof r !== 'object' || 'error' in (r as object))
-          throw new Error(gsErrorText(r));
+        await rmPath(part);
+        if (!isGsObject(r)) throw new Error(gsErrorText(r));
         const placed = await placeUdif(dmg, shown, opts.categories, opts.unstated);
         if (placed) showNotification(`${shown} stored`, 'info');
         return { handled: true, path: placed?.path ?? null, category: placed?.category };
@@ -563,14 +549,14 @@ async function importDecoded(
     const placed = await placeUdif(part, shown, opts.categories, opts.unstated);
     if (placed)
       showNotification(
-        `${shown}: ${sizeText(st.bytes_in)} disk stored in ${sizeText(st.stored_bytes)}`,
+        `${shown}: ${formatSize(st.bytes_in)} disk stored in ${formatSize(st.stored_bytes)}`,
         'info',
       );
     return { handled: true, path: placed?.path ?? null, category: placed?.category };
   } finally {
     // Gone already when it was placed; left by a failure or a cancel otherwise.
-    await rmQuiet(part);
-    await rmQuiet(`${part}.re`);
+    await rmPath(part);
+    await rmPath(`${part}.re`);
   }
 }
 
@@ -623,7 +609,7 @@ async function importMacArchive(
         const placed = await placeUdif(part, shown, [cat], opts.unstated);
         if (placed && r.bytes_in && r.stored_bytes)
           showNotification(
-            `${shown}: ${sizeText(r.bytes_in)} disk stored in ${sizeText(r.stored_bytes)}`,
+            `${shown}: ${formatSize(r.bytes_in)} disk stored in ${formatSize(r.stored_bytes)}`,
             'info',
           );
         return { handled: true, path: placed?.path ?? null, category: placed?.category };
@@ -632,8 +618,8 @@ async function importMacArchive(
     // Not a disk (a floppy, a ROM, an application): the staged flow.
     return leave();
   } finally {
-    if (!handedOver) await rmQuiet(staged);
-    await rmQuiet(part);
+    if (!handedOver) await rmPath(staged);
+    await rmPath(part);
   }
 }
 
@@ -663,7 +649,7 @@ export async function importImage(
     onProgress(read, t, stored) {
       storedSoFar = Math.max(storedSoFar, stored);
       setActivityDetail(
-        `${sizeText(read)}${t ? ` of ${sizeText(t)}` : ''} read, ${sizeText(stored)} stored`,
+        `${formatSize(read)}${t ? ` of ${formatSize(t)}` : ''} read, ${formatSize(stored)} stored`,
       );
       report?.(read, t, stored);
     },

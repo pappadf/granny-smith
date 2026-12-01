@@ -19,9 +19,14 @@
     type ProgressFn,
   } from '@/bus/fsOps';
   import { isExpandable, isInImageSpace, listViaVfs } from '@/lib/diskImage';
-  import { MEDIA_TYPES } from '@/lib/media';
-  import { gsEval } from '@/bus/emulator';
-  import { mountImage, insertFloppy, imageInUseUnder } from '@/bus/media';
+  import {
+    mountImage,
+    insertFloppy,
+    imageInUseUnder,
+    machineCreated,
+    identifyFloppy,
+    validateMedium,
+  } from '@/bus/media';
   import {
     CD_DIR,
     CHECKPOINT_DIR,
@@ -36,6 +41,8 @@
     VROMS_DIR,
   } from '@/lib/opfsPaths';
   import { showNotification } from '@/state/toasts.svelte';
+  import { exportActionState, openExportDialog, probeExportSupport } from '@/recorder/mp4Export';
+  import { mp4Export } from '@/state/mp4Export.svelte';
   import { images, bumpImagesRevision, setMounted } from '@/state/images.svelte';
   import { startActivity, endActivity, setActivityDetail } from '@/state/activity.svelte';
   import {
@@ -46,9 +53,11 @@
     toggleSelected,
     setFsSelection,
     clearFsSelection,
+    opfsTreePath,
   } from '@/state/filesystem.svelte';
   import { iconForFsEntry } from '@/lib/iconForFsEntry';
-  import { formatMtime, formatSize } from '@/lib/fileInfo';
+  import { formatMtime } from '@/lib/fileInfo';
+  import { formatSize } from '@/lib/format';
   import type { OpfsEntry } from '@/bus/types';
   import { pathIsAncestorOrSelf, pathKey, pathKeyToArray } from '@/lib/treePath';
 
@@ -205,6 +214,20 @@
 
   onMount(() => {
     void loadChildren(['/opfs']);
+  });
+
+  // A file revealed from elsewhere (a finished recording's "Show in Files"):
+  // its folders may be cached from before it existed, so drop those listings
+  // and remount.  The store has already opened the folders and selected it.
+  $effect(() => {
+    const path = filesystem.reveal;
+    if (!path) return;
+    untrack(() => {
+      const tp = opfsTreePath(path);
+      for (let i = 1; i < tp.length; i++) delete childrenCache[pathKey(tp.slice(0, i))];
+      filesystem.reveal = null;
+      treeKey++;
+    });
   });
 
   // An upload elsewhere (the Welcome page, the New Machine dialog, the Images
@@ -491,13 +514,27 @@
       });
     if (!multi && isFile(path) && isExpandable(path[path.length - 1]))
       items.push({ label: 'Unpack', action: () => doUnpack(path) });
+    // Recordings (.mkv) convert to MP4 -- disabled, with the reason, where
+    // this browser cannot encode H.264
+    const recordings = targets.filter((t) => isFile(t) && /\.mkv$/i.test(t[t.length - 1]));
+    const { clientX, clientY } = ev;
+    if (recordings.length && recordings.length === targets.length) {
+      if (!mp4Export.support) await probeExportSupport();
+      const exp = exportActionState();
+      items.push({
+        label: multi ? `Export ${recordings.length} files as MP4…` : 'Export MP4…',
+        action: () => void openExportDialog(recordings.map((t) => t[t.length - 1])),
+        disabled: exp.disabled,
+        title: exp.title,
+      });
+    }
     items.push({ sep: true });
     items.push({
       label: multi ? `Delete ${targets.length} items` : 'Delete',
       action: () => doDelete(targets),
       danger: true,
     });
-    openContextMenu(items, ev.clientX, ev.clientY);
+    openContextMenu(items, clientX, clientY);
   }
 
   // Drive actions for a file inside an image or archive that the core
@@ -510,10 +547,9 @@
   // offered as a floppy only.  Anything else, as each of hard disk and CD
   // the core accepts.
   async function mediaItems(target: string): Promise<ContextMenuItem[]> {
-    if ((await gsEval('machine.created')) !== true) return [];
-    const density = await gsEval('machine.floppy.identify', [target]);
-    const valid = async (id: 'hd' | 'cdrom') =>
-      (await MEDIA_TYPES[id].validate(target, gsEval)).valid;
+    if (!(await machineCreated())) return [];
+    const density = await identifyFloppy(target);
+    const valid = (id: 'hd' | 'cdrom') => validateMedium(id, target);
     const items: ContextMenuItem[] = [];
     if (typeof density === 'string' && density) {
       items.push({ label: 'Insert into floppy drive', action: () => attachMedium(target, 'fd') });
@@ -528,7 +564,7 @@
 
   async function attachMedium(target: string, kind: 'fd' | 'hd' | 'cd') {
     const name = target.split('/').pop() ?? target;
-    const r = kind === 'fd' ? await insertFloppy(target, true) : await mountImage(kind, target);
+    const r = kind === 'fd' ? await insertFloppy(target, null) : await mountImage(kind, target);
     const verb = kind === 'hd' ? 'attach' : 'insert';
     if (!r.ok) {
       showNotification(`Couldn't ${verb} '${name}': ${r.reason}`, r.full ? 'warning' : 'error');

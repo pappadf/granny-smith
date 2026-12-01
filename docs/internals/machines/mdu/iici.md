@@ -73,7 +73,9 @@ declaration ROM: the boot ROM drives the video from the hard-coded
   1/2/4/8 bpp selected via `RvMonP`; the 15" Portrait (sense `1`) gives
   640×870, and any other code halts video — see [rbv.md](rbv.md),
   "Monitor sense". The CLUT is programmed through the VDAC and surfaces
-  via `display.clut`.
+  via `display.clut`.  The VDAC's palette ports are the shared RAMDAC
+  sequencer (`display_ramdac.h`): latched R, G, B stored on blue, and runs in
+  either direction advance the one index after blue.
 - The slot-0 video VBL interrupt (`RvIRQ0`) is asserted once per frame
   in the card's `on_vbl`; the boot ROM polls `RvSInt` bit 6 for it during
   video init.
@@ -83,8 +85,9 @@ declaration ROM: the boot ROM drives the video from the hard-coded
 
 ## Interrupt routing
 
-`iici_update_ipl` maps sources to 68030 IPL the same way as the IIcx,
-with the RBV at level 2 in place of VIA2:
+The board routes sources to 68030 IPL the same way as the IIcx, with the
+RBV at level 2 in place of VIA2 (`rbv_board.c` connects the RBV's combined
+interrupt through `m68k_board_via2_irq`):
 
 ```
 NMI  -> IPL 7
@@ -98,14 +101,24 @@ VIA1 -> IPL 1
 The IIci boots stock System 7.0.1 from floppy, and 7.1, 7.5 and 7.6 from
 hard disk, to a working Finder desktop. The rows `iici-701-fd`,
 `iici-71-hd`, `iici-75-hd` and `iici-76-hd` of
-[tests/integration/suite-iici](../../../../tests/integration/suite-iici/test.script)
+[tests/integration/suite-iici](../../../../tests/integration/suite-iici/test.lua)
 boot each and pixel-match the desktop.
 
-Deferred (not v1): the optional Parity Generator Card, the 32 KB L2
-cache card, and sound IRQ delivery (`RvSndIRQ` is unwired, matching the
-IIfx's ASC). The three NuBus sockets `$C/$D/$E` are declared and
+Deferred (not v1): the optional Parity Generator Card and the 32 KB L2
+cache card. The three NuBus sockets `$C/$D/$E` are declared and
 seat cards (the `iici-24ac-dual` row boots a dual-display desktop with a
 24AC in socket $C).
+
+## Construction
+
+`iici_build_devices` hands the device run after VIA1 -- ADB on the VIA1
+transceiver, the images, the 5380 (its IRQ/DRQ into the RBV flags), the ASC
+(its interrupt into `RvSndIRQ`), SWIM, then the RBV -- to `rbv_board.c`,
+which the IIsi (with Egret) and the V8 family (with Egret or Cuda) build
+through as well; `mdu_wire_rbv` adds the RBV's soft power-off and its depth
+and blank outputs to the built-in video card.  The I/O island is
+`mdu_io_ranges_tbl` (`mdu_io.c`), whose rows `mdu_io.h` exposes as macros
+for the V8 family's Sonora island.
 
 ## See also
 

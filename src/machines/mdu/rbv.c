@@ -40,7 +40,9 @@
 #include "log.h"
 #include "machine.h"
 #include "object.h"
+#include "object_order.h"
 #include "system.h"
+#include "via.h" // via_setclr
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -133,6 +135,10 @@ struct rbv {
     void (*blank_cb)(void *ctx, bool video_off);
     void *blank_ctx;
     void *mode_ctx;
+    void (*exp_cb)(void *ctx, uint8_t value); // RvExp writes (the V8's RAM decode)
+    void *exp_ctx;
+    void (*datab_cb)(void *ctx, uint8_t value); // RvDataB writes (the LC's map select)
+    void *datab_ctx;
     struct object *object; // machine.rbv; after the blob, never saved
 };
 
@@ -272,7 +278,9 @@ static void rbv_write_byte(void *device, uint32_t addr, uint8_t value) {
         // has driven it, so (like the IIcx VIA2 PB2 detector) we arm on the
         // first observed bit-high and only then fire on the falling edge.
         bool new_pwr_high = (value & RVDATAB_POWEROFF) != 0;
-        if (!rbv->power_armed && new_pwr_high) {
+        if (rbv->variant == RBV_VARIANT_V8) {
+            // The V8 lineage has no soft power-off bit here (Egret owns power).
+        } else if (!rbv->power_armed && new_pwr_high) {
             rbv->power_armed = true;
         } else if (rbv->power_armed && !new_pwr_high) {
             LOG(1, "RBV soft power-off (RvPowerOff = 0)");
@@ -280,12 +288,23 @@ static void rbv_write_byte(void *device, uint32_t addr, uint8_t value) {
                 rbv->power_cb(rbv->power_ctx);
         }
         rbv->reg_datab = value;
+        if (rbv->datab_cb)
+            rbv->datab_cb(rbv->datab_ctx, value);
         return;
     }
     case RV_EXP:
         rbv->reg_exp = value;
+        if (rbv->exp_cb)
+            rbv->exp_cb(rbv->exp_ctx, value);
         return;
     case RV_SINT:
+        // The V8 lineage clears its frame-interrupt latch (bit 6) on a write
+        // with bit 7 clear: its video drivers acknowledge the VBL that way.
+        if (rbv->variant == RBV_VARIANT_V8 && !(value & RVIFR_SETCLR) && (value & (1u << 6))) {
+            rbv->slot_pending &= (uint8_t) ~(1u << 6);
+            rbv_update_irq(rbv);
+            return;
+        }
         // Slot-interrupt status is driven by the cards, not the CPU; writes
         // are accepted (the OS pokes it during self-test) but do not latch.
         LOG(3, "write RvSInt = $%02X (accept-and-log)", value);
@@ -335,22 +354,14 @@ static void rbv_write_byte(void *device, uint32_t addr, uint8_t value) {
         return;
     case RV_SENB: {
         // RvSEnb uses the same set/clr-via-bit-7 convention as RvIER.
-        uint8_t bits = value & 0x7Fu;
-        if (value & 0x80u)
-            rbv->reg_senb |= bits;
-        else
-            rbv->reg_senb &= (uint8_t)~bits;
+        rbv->reg_senb = via_setclr(rbv->reg_senb, value, 0x7Fu);
         LOG(3, "write RvSEnb = $%02X -> $%02X", value, rbv->reg_senb);
         rbv_update_irq(rbv);
         return;
     }
     case RV_IER: {
         // Bit 7 selects set (1) vs clear (0) of the named enable bits.
-        uint8_t bits = value & 0x7Fu;
-        if (value & 0x80u)
-            rbv->reg_ier |= bits;
-        else
-            rbv->reg_ier &= (uint8_t)~bits;
+        rbv->reg_ier = via_setclr(rbv->reg_ier, value, 0x7Fu);
         LOG(3, "write RvIER = $%02X -> $%02X", value, rbv->reg_ier);
         rbv_update_irq(rbv);
         return;
@@ -404,7 +415,7 @@ static uint32_t rbv_obj_enabled(void *ctx) {
     return ((const rbv_t *)ctx)->reg_ier & 0x7Fu;
 }
 // One line to the CPU: the combined interrupt the IIci and IIsi route to
-// IPL 2, where the VIA2 it replaces sat (iici_rbv_irq / iisi_rbv_irq).
+// IPL 2, where the VIA2 it replaces sat (mdu_rbv_irq).
 static int rbv_obj_ipl(void *ctx) {
     const rbv_t *rbv = (const rbv_t *)ctx;
     return (rbv_compose_ifr(rbv) & rbv->reg_ier & 0x7Fu) ? 2 : 0;
@@ -430,8 +441,13 @@ RBV_BYTE_ATTR(reg_senb)
 RBV_BYTE_ATTR(reg_monp)
 RBV_BYTE_ATTR(reg_datab)
 
+// The variant's display name.
+static const char *rbv_variant_name(rbv_variant_t v) {
+    return v == RBV_VARIANT_V8 ? "V8" : v == RBV_VARIANT_V8_IISI ? "V8/IIsi" : "RBV/IIci";
+}
+
 static DEF_GETTER(rbv_attr_variant) {
-    return val_str(((const rbv_t *)object_data(self))->variant == RBV_VARIANT_V8_IISI ? "V8/IIsi" : "RBV/IIci");
+    return val_str(rbv_variant_name(((const rbv_t *)object_data(self))->variant));
 }
 
 static const member_t rbv_members[] = {
@@ -467,12 +483,15 @@ static const class_desc_t rbv_class = {
     .n_members = sizeof(rbv_members) / sizeof(rbv_members[0]),
 };
 
+// The checkpointed plain-data prefix, up to the first host pointer
+CHECKPOINT_PREFIX(rbv_t, memory_interface);
+
 rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3, checkpoint_t *cp) {
     rbv_t *rbv = (rbv_t *)calloc(1, sizeof(*rbv));
     if (!rbv)
         return NULL;
     rbv->variant = variant;
-    LOG(1, "RBV init (variant=%s)", variant == RBV_VARIANT_V8_IISI ? "V8/IIsi" : "RBV/IIci");
+    LOG(1, "RBV init (variant=%s)", rbv_variant_name(variant));
 
     // Reset defaults: cache enabled, power on, sound to internal speaker.
     // RvPowerOff (bit 2) idles high (= powered on); the detector arms on it.
@@ -491,15 +510,11 @@ rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3, checkpoint_t *cp) {
     };
 
     if (cp) {
-        size_t data_size = offsetof(rbv_t, memory_interface);
-        system_read_checkpoint_data(cp, rbv, data_size);
+        checkpoint_load_prefix(cp, rbv, rbv_t);
     }
 
-    rbv->object = object_new(&rbv_class, rbv, "rbv");
-    if (rbv->object) {
-        object_set_order(rbv->object, 45); // beside the other controllers
-        object_attach(machine_object(), rbv->object);
-    }
+    rbv->object = object_attach_new(machine_object(), &rbv_class, rbv, "rbv", NULL,
+                                    OBJ_ORDER_IO_CONTROLLER); // beside the other controllers
     return rbv;
 }
 
@@ -534,18 +549,15 @@ void rbv_reset(rbv_t *rbv) {
 }
 
 void rbv_delete(rbv_t *rbv) {
-    if (rbv && rbv->object) {
-        object_detach(rbv->object);
-        object_delete(rbv->object);
-    }
+    if (rbv)
+        object_destroy(&rbv->object);
     free(rbv);
 }
 
 void rbv_checkpoint(rbv_t *rbv, checkpoint_t *cp) {
     if (!rbv || !cp)
         return;
-    size_t data_size = offsetof(rbv_t, memory_interface);
-    system_write_checkpoint_data(cp, rbv, data_size);
+    checkpoint_save_prefix(cp, rbv, rbv_t);
 }
 
 // === Wiring =================================================================
@@ -572,6 +584,24 @@ void rbv_set_blank_callback(rbv_t *rbv, void (*cb)(void *ctx, bool video_off), v
 void rbv_set_mode_callback(rbv_t *rbv, void (*cb)(void *ctx, int depth_code), void *ctx) {
     rbv->mode_cb = cb;
     rbv->mode_ctx = ctx;
+}
+
+void rbv_set_exp_callback(rbv_t *rbv, void (*cb)(void *ctx, uint8_t value), void *ctx) {
+    rbv->exp_cb = cb;
+    rbv->exp_ctx = ctx;
+}
+
+uint8_t rbv_exp(rbv_t *rbv) {
+    return rbv->reg_exp;
+}
+
+void rbv_set_datab_callback(rbv_t *rbv, void (*cb)(void *ctx, uint8_t value), void *ctx) {
+    rbv->datab_cb = cb;
+    rbv->datab_ctx = ctx;
+}
+
+uint8_t rbv_datab(rbv_t *rbv) {
+    return rbv->reg_datab;
 }
 
 // === Interrupt sources ======================================================

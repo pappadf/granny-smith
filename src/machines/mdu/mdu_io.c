@@ -3,13 +3,13 @@
 
 // mdu_io.c
 // The MDU+RBV family's dispatch table — see mdu_io.h.  The decode itself runs
-// on the shared mac030 I/O engine (mac030_glue_io.c); this file just supplies
+// on the shared board_io engine (board_io.c); this file just supplies
 // the MDU window table, mirror mask, and device set.  The decode and per-window
 // penalties are the IIci dispatcher verbatim (the IIsi's was byte-identical).
 
 #include "mdu_io.h"
 
-#include "mac030_glue.h" // mac030_board_desc_t
+#include "m68k_board.h" // m68k_board_desc_t
 
 #include "asc.h"
 #include "builtin_rbv_video.h"
@@ -21,14 +21,6 @@
 
 // The MDU $50Fxxxxx island uses an 18-bit ($40000) mirror.
 #define MDU_IO_MIRROR 0x0003FFFFUL
-
-#define MDU_VIA_IO_PENALTY  16
-#define MDU_SCC_IO_PENALTY  2
-#define MDU_SCSI_IO_PENALTY 2
-#define MDU_ASC_IO_PENALTY  2
-#define MDU_SWIM_IO_PENALTY 2
-#define MDU_RBV_IO_PENALTY  2
-#define MDU_VDAC_IO_PENALTY 2
 
 // The Bt450 VDAC ($24000) is fronted by direct accessors on the built-in RBV
 // video card, not a memory_interface_t — wrap them so the generic engine can
@@ -51,34 +43,35 @@ static const memory_interface_t mdu_vdac_iface = {
 
 // The canonical MDU $50Fxxxxx decode, expressed as data.  Like GLUE but: no
 // VIA2 window (the RBV replaces it), and two extra windows — the VDAC ($24000)
-// and the RBV control registers ($26000).  Gaps decode to nothing.
-//
-//   base     end      device            penalty              xform               rd  wr     name
-const mac030_io_range_t mdu_io_ranges_tbl[] = {
-    {0x00000, 0x02000, MAC030_DEV_VIA1, MDU_VIA_IO_PENALTY, MAC030_IO_MASK_A0, 0, 0, NULL, NULL, "via1", .esync = 1},
-    {0x04000, 0x06000, MAC030_DEV_SCC, MDU_SCC_IO_PENALTY, MAC030_IO_NORMAL, 0, 0, NULL, NULL, "scc"},
-    {0x06000, 0x08000, MAC030_DEV_SCSI, MDU_SCSI_IO_PENALTY, MAC030_IO_FIXED, 0, 0x201, NULL, NULL, "scsi_drq"},
-    {0x10000, 0x12000, MAC030_DEV_SCSI, MDU_SCSI_IO_PENALTY, MAC030_IO_NORMAL, 0, 0, NULL, NULL, "scsi_reg"},
-    {0x12000, 0x14000, MAC030_DEV_SCSI, MDU_SCSI_IO_PENALTY, MAC030_IO_FIXED, 0, 0x201, NULL, NULL, "scsi_blind"},
-    {0x14000, 0x16000, MAC030_DEV_ASC, MDU_ASC_IO_PENALTY, MAC030_IO_NORMAL, 0, 0, NULL, NULL, "asc"},
-    {0x16000, 0x18000, MAC030_DEV_FLOPPY, MDU_SWIM_IO_PENALTY, MAC030_IO_STRIDE_512, 0, 0, NULL, NULL, "swim"},
-    {0x24000, 0x26000, MAC030_DEV_VDAC, MDU_VDAC_IO_PENALTY, MAC030_IO_NORMAL, 0, 0, NULL, NULL, "vdac"},
-    {0x26000, 0x28000, MAC030_DEV_RBV, MDU_RBV_IO_PENALTY, MAC030_IO_NORMAL, 0, 0, NULL, NULL, "rbv"},
+// and the RBV control registers ($26000).  Gaps decode to nothing.  The rows
+// are mdu_io.h's, which the V8 family's Sonora island extends.
+// clang-format off
+const board_io_range_t mdu_io_ranges_tbl[] = {
+    MDU_IO_ROW_VIA1,
+    MDU_IO_ROW_SCC,
+    MDU_IO_ROW_SCSI_DRQ,
+    MDU_IO_ROW_SCSI_REG,
+    MDU_IO_ROW_SCSI_BLIND,
+    MDU_IO_ROW_ASC,
+    MDU_IO_ROW_SWIM("swim"),
+    MDU_IO_ROW_VDAC("vdac"),
+    MDU_IO_ROW_RBV("rbv"),
     {0}, // sentinel: end == 0
 };
+// clang-format on
 
-const mac030_io_range_t *mdu_io_ranges(void) {
+const board_io_range_t *mdu_io_ranges(void) {
     return mdu_io_ranges_tbl;
 }
 
-void mdu_io_bind(mdu_io_t *io, config_t *cfg, const struct mac030_board_desc *desc, void *asc, void *floppy, void *rbv,
+void mdu_io_bind(mdu_io_t *io, config_t *cfg, const struct m68k_board_desc *desc, void *asc, void *floppy, void *rbv,
                  struct nubus_card *video_card) {
-    mac030_io_install(io, cfg, desc);
-    mac030_io_bind_dev(io, MAC030_DEV_VIA1, cfg->via1, via_get_memory_interface(cfg->via1));
-    mac030_io_bind_dev(io, MAC030_DEV_SCC, cfg->scc, scc_get_memory_interface(cfg->scc));
-    mac030_io_bind_dev(io, MAC030_DEV_SCSI, cfg->scsi, scsi_get_memory_interface(cfg->scsi));
-    mac030_io_bind_dev(io, MAC030_DEV_ASC, asc, asc_get_memory_interface((asc_t *)asc));
-    mac030_io_bind_dev(io, MAC030_DEV_FLOPPY, floppy, floppy_get_memory_interface((floppy_t *)floppy));
-    mac030_io_bind_dev(io, MAC030_DEV_RBV, rbv, rbv_get_memory_interface((rbv_t *)rbv));
-    mac030_io_bind_dev(io, MAC030_DEV_VDAC, video_card, &mdu_vdac_iface);
+    m68k_board_io_install(io, cfg, desc);
+    board_io_bind_dev(io, BOARD_DEV_VIA1, cfg->via1, via_get_memory_interface(cfg->via1));
+    board_io_bind_dev(io, BOARD_DEV_SCC, cfg->scc, scc_get_memory_interface(cfg->scc));
+    board_io_bind_dev(io, BOARD_DEV_SCSI, cfg->scsi, scsi_get_memory_interface(cfg->scsi));
+    board_io_bind_dev(io, BOARD_DEV_ASC, asc, asc_get_memory_interface((asc_t *)asc));
+    board_io_bind_dev(io, BOARD_DEV_FLOPPY, floppy, floppy_get_memory_interface((floppy_t *)floppy));
+    board_io_bind_dev(io, BOARD_DEV_RBV, rbv, rbv_get_memory_interface((rbv_t *)rbv));
+    board_io_bind_dev(io, BOARD_DEV_VDAC, video_card, &mdu_vdac_iface);
 }

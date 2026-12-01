@@ -51,7 +51,7 @@
 // Reference Guide* (RRG-G04100-C Rev 0.02, 1999), PCI_GART_PAGE, BUS_CNTL;
 // ATI, *RAGE 128 Register Reference Supplement: CCE and 3D Packets*.
 
-#include "crc32.h"
+#include "codec.h"
 #include "log.h"
 #include "rage128_priv.h"
 
@@ -199,7 +199,7 @@ static bool agp_to_host(rage128_t *r, uint32_t agp, uint32_t *host, gart_memo_t 
     uint32_t table = gart & 0xFFFFF000u;
     if (!pci_dma_read(r->dev, table + (agp / GART_PAGE) * 4u, e, 4))
         return false;
-    uint32_t page = (uint32_t)e[0] | ((uint32_t)e[1] << 8) | ((uint32_t)e[2] << 16) | ((uint32_t)e[3] << 24);
+    uint32_t page = RD_LE32(e);
     *host = (page & 0xFFFFF000u) | (agp & (GART_PAGE - 1u));
     if (memo)
         memo->page = key, memo->host = page & 0xFFFFF000u;
@@ -215,8 +215,7 @@ static bool card_read(rage128_t *r, uint32_t addr, uint32_t *out, uint32_t n, ga
             if (a + 4u > r->vram_size)
                 return false;
             r128_vram_access(r, a, 4, false);
-            out[0] = (uint32_t)r->vram[a] | ((uint32_t)r->vram[a + 1] << 8) | ((uint32_t)r->vram[a + 2] << 16) |
-                     ((uint32_t)r->vram[a + 3] << 24);
+            out[0] = RD_LE32(&r->vram[a]);
             out++, n--, addr += 4u;
             continue;
         }
@@ -876,7 +875,7 @@ static void ucode_check(rage128_t *r) {
             uint8_t *o = be + 8u * a + 4u * h;
             o[0] = (uint8_t)(v >> 24), o[1] = (uint8_t)(v >> 16), o[2] = (uint8_t)(v >> 8), o[3] = (uint8_t)v;
         }
-    uint32_t crc = gs_crc32(0, be, sizeof(be));
+    uint32_t crc = codec_crc32(0, be, sizeof(be));
     r->cce.ucode_state = crc == R128_UCODE_CRC ? R128_UCODE_KNOWN : R128_UCODE_UNKNOWN;
     if (r->cce.ucode_state == R128_UCODE_KNOWN)
         LOG(1, "Rage 128 CCE: microcode uploaded — ATI's published Rage 128 image (CRC $%08X)", crc);

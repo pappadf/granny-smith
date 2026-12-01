@@ -26,7 +26,6 @@
 #include "dafb.h"
 #include "floppy.h"
 #include "image.h"
-#include "log.h"
 #include "memory.h"
 #include "mmu.h"
 #include "mmu040.h"
@@ -46,155 +45,49 @@
 #include <stdint.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+// The VIA wiring is the direct IIci-like one quadra040 provides: VIA1 PA5
+// floppy head select, PB the classic RTC serial (bits 0-2) and the ADB ST
+// lines (bits 4-5); VIA2 PB4/PB3/PB0 drive the DFAC serial control (not
+// modelled).  EASC -> VIA2 CB1, 53C96 -> VIA2 CB2, SONIC -> VIA2 PA0
+// through the /SLOTIRQ aggregate (A/UX level-3 remap not modeled).
 
-// ============================================================
-// VIA callbacks (direct IIci-like wiring)
-// ============================================================
-
-static inline mcu_state_t *q700_state(config_t *cfg) {
-    return (mcu_state_t *)cfg->machine_context;
-}
-
-// VIA1 outputs: PA5 = floppy head select; PB = classic RTC serial
-// (bits 0-2) + ADB ST lines (bits 4-5) — the IIci pattern verbatim.
-static void q700_via1_output(void *context, uint8_t port, uint8_t output) {
-    config_t *cfg = (config_t *)context;
-    mcu_state_t *st = q700_state(cfg);
-
-    if (port == 0) {
-        if (st->floppy)
-            floppy_set_sel_signal(st->floppy, (output & 0x20) != 0);
-        // No overlay bit here: the MCU's overlay is access-triggered (mcu.c).
-    } else {
-        // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
-        // ST-transition filter and its port-B shadow live in adb.c now.
-        if (st->adb)
-            adb_port_b_output(st->adb, output);
-        rtc_via1_pb_output(cfg->rtc, output);
-    }
-}
-
-// VIA2 outputs: PB4/PB3/PB0 drive the DFAC serial control on the Q700 —
-// logged only.
-static void q700_via2_output(void *context, uint8_t port, uint8_t output) {
-    (void)context;
-    (void)port;
-    (void)output;
-}
-
-// EASC interrupt → VIA2 CB1.
-static void q700_asc_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    // CB1 is active-low on the board; the 6522 PCR polarity handles edges.
-    via_input_c(cfg->via2, 1, 0, active ? 0 : 1);
-}
-
-// 53C96 INT output → VIA2 CB2 (combined SCSI interrupt request).
-static void q700_scsi96_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    via_input_c(cfg->via2, 1, 1, active ? 0 : 1);
-}
-
-// SONIC INT → VIA2 PA0 (active-low) through the /SLOTIRQ aggregate
-// (A/UX level-3 remap not modeled).
-static void q700_sonic_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    mcu_slot_irq_source(cfg, 0, active);
-}
-
-// SONIC bus-master DMA: guest-physical accesses through the bus resolver
-// (no IOMMU on this family — CPU MMU is not in the path).
 // ============================================================
 // Device construction (mcu_board_t.build_devices)
 // ============================================================
 
 static int q700_build_devices(config_t *cfg, checkpoint_t *cp) {
-    mcu_state_t *st = q700_state(cfg);
     const mcu_board_t *board = (const mcu_board_t *)cfg->machine->board;
     const mcu_board_desc_t *desc = board->desc;
 
     // The Q700 bit-bangs the classic RTC on VIA1.
     rtc_set_via(cfg->rtc, cfg->via1);
 
-    // Model sense on VIA1 PA from the board descriptor ($C0: the ROM's identify
-    // table matches PA & $56 == $40 for the Q700), plus the PA0 diagnostic
-    // strap.  These were eight hardcoded via_input calls that ignored
-    // desc->via1_pa_model entirely, leaving the field dead on this board while
-    // q900/q950 read it.
-    mcu_apply_via1_model_sense(cfg, desc);
-    // CA1/CB1 idle high (tick + ADB clock reference edges).
-    via_input_c(cfg->via1, 0, 0, 1);
-    via_input_c(cfg->via1, 1, 0, 1);
-
-    // VIA2 PA: slot/video/Ethernet requests, all active-low → idle high
-    // (Q700 exposes D, E/PDS, video, Ethernet).
-    for (int bit = 0; bit < 8; bit++)
-        via_input(cfg->via2, 0, bit, 1);
-    via_input_c(cfg->via2, 0, 0, 1); // CA1 /SLOTIRQ idle
-    via_input_c(cfg->via2, 1, 0, 1); // CB1 sound idle
+    // Model sense on VIA1 PA from the board descriptor ($C0: the ROM's
+    // identify table matches PA & $56 == $40 for the Q700) plus the PA0
+    // diagnostic strap; the VIA1/VIA2 lines idle (Q700 VIA2 PA exposes D,
+    // E/PDS, video, Ethernet).
+    quadra040_idle_lines(cfg, desc->via1_pa_model | 1u);
 
     machine_part_begin(cfg, cp, "adb");
-    st->adb = adb_init(cfg->via1, cfg->scheduler, cp);
-    cfg->adb = st->adb;
-    machine_part(cfg, cp, "adb", part_save_adb, st->adb);
+    cfg->adb = adb_init(cfg->via1, cfg->scheduler, cp);
+    machine_part(cfg, cp, "adb", part_save_adb, cfg->adb);
 
     machine_part_images(cfg, cp);
 
-    // The bus/target model carries the disks and CD; the 53C96 chip model
-    // is the protocol front-end driving it through the external-initiator
-    // API (there is no NCR 5380 register file on this family).
-    machine_part_begin(cfg, cp, "scsi");
-    cfg->scsi = machine_scsi_bus_init(cfg, cp, "scsi");
-    machine_part(cfg, cp, "scsi", part_save_scsi, cfg->scsi);
-    machine_part_begin(cfg, cp, "scsi96");
-    st->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000, cp);
-    machine_part(cfg, cp, "scsi96", part_save_scsi96, st->scsi96);
-    scsi_53c96_set_irq_callback(st->scsi96, q700_scsi96_irq, cfg);
-    scsi_53c96_attach_bus(st->scsi96, cfg->scsi);
+    quadra040_build_scsi0(cfg, cp, quadra040_scsi96_irq);
 
-    // SONIC Ethernet (~20 MHz part on the Q700, no wire in v1).
-    machine_part_begin(cfg, cp, "sonic");
-    st->sonic = sonic_init(cp);
-    machine_part(cfg, cp, "sonic", part_save_sonic, st->sonic);
-    sonic_set_irq_callback(st->sonic, q700_sonic_irq, cfg);
-    // SONIC bus-master DMA: the shared guest-physical port.
-    sonic_set_memory_port(st->sonic, &dma_mem_port_physical);
-
-    machine_part_begin(cfg, cp, "asc");
-    st->asc = asc_init(NULL, cfg->scheduler, cp); // EASC: ASC-compatible core
-    machine_part(cfg, cp, "asc", part_save_asc, st->asc);
-    asc_set_mix(st->asc, ASC_MIX_CH_A);
-    asc_set_irq_handler(st->asc, q700_asc_irq, cfg);
-    machine_part_begin(cfg, cp, "floppy");
-    st->floppy = floppy_init(FLOPPY_TYPE_SWIM, NULL, cfg->scheduler, machine_floppy_count(cfg), cp, config_images(cfg));
-    cfg->floppy = st->floppy;
-    machine_part(cfg, cp, "floppy", part_save_floppy, st->floppy);
+    // SONIC Ethernet (~20 MHz part on the Q700), the EASC and the SWIM.
+    quadra040_build_sonic_asc_floppy(cfg, cp, quadra040_sonic_irq, quadra040_asc_irq);
 
     if (mcu_build_dafb(cfg, cp) != 0)
         return -1;
 
-    // Bus-side physical resolver for the 040 walker: RAM at 0, the 1 MiB ROM
-    // mirroring through the aperture.  ram_size_max is the full 1 GiB RAM
-    // aperture — RAM-sizing probes above installed memory read $FF rather
-    // than bus-erroring (flat functional model).
-    uint32_t ram_size = cfg->ram_size;
-    uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
-    uint8_t *rom_data = ram_native_pointer(cfg->memory_map, ram_size);
-    st->bus_mmu = mmu_init(ram_base, ram_size, 0x40000000u, rom_data, cfg->machine->rom_size, desc->common.rom_base,
-                           desc->common.rom_end);
-    if (!st->bus_mmu) {
-        LOG(0, "Error: out of memory constructing the 040 bus MMU");
+    // Bus-side physical resolver for the 040 walker.
+    if (quadra040_build_bus_mmu(cfg) != 0)
         return -1;
-    }
-    memory_map_set_pmmu(cfg->memory_map, st->bus_mmu);
-    // Attach the CPU-owned 040 register file: translation now dispatches to
-    // the mmu040 walker; `enabled` mirrors TC.E.  (The cpu.mmu debug object
-    // is bound by cpu_init itself — the 040-shaped mmu040_class in cpu.c.)
-    mmu_attach_mmu040(st->bus_mmu, (mmu040_state_t *)cfg->cpu->mmu);
 
     // Bind the I/O island + DAFB apertures + overlay, then arm the overlay.
-    mcu_io_bind(&st->io, cfg, desc, st->asc, st->floppy);
+    mcu_io_bind(cfg);
     mcu_memory_layout(cfg);
 
     mcu_private_part(cfg, cp);
@@ -221,17 +114,7 @@ static const nubus_slot_decl_t q700_nubus_slots[] = {
 };
 
 static const mcu_board_desc_t q700_board_desc = {
-    .common =
-        {
-                 .chipset = "MCU+DAFB",
-                 .rom_base = 0x40000000u,
-                 .rom_end = 0x50000000u,
-                 .io_ranges = mcu_q700_io_ranges,
-                 .io_mirror_mask = 0x0003FFFFu, // 256 KiB island
-            .io_unmapped_read = 0xFF, // undecoded island reads float high (see mac030_glue.h)
-            .bus_err_lo = 0xF1000000u, // slots $1-$E: this board decodes below $F9
-            .bus_err_hi = NUBUS_BERR_HI,
-                 },
+    .common = MCU_BOARD_COMMON(mcu_q700_io_ranges),
     .ram_onboard_size = 0x00400000u, // 4 MB soldered = bank A; SIMM bank B follows
     .ram_bank_count = 2, // 4 MB soldered + one four-SIMM bank
     .via1_pa_model = 0xC0, // Q700 model sense
@@ -242,14 +125,9 @@ static const mcu_board_desc_t q700_board_desc = {
 
 static const mcu_board_t q700_board = {
     .desc = &q700_board_desc,
-    .via1_output = q700_via1_output,
-    // No VIA1 shift-out routing: adb.c reads the VIA's shift register
-    // directly at each port-B ST transition, because in mode 7 the ADB
-    // transceiver clocks the shift, not the VIA's internal timer, and the
-    // ROM's SR writes during interrupt handling fire the callback
-    // spuriously (BUG-004).  via.c tolerates a NULL here.
-    .via1_shift_out = NULL,
-    .via2_output = q700_via2_output,
+    .via1_output = quadra040_via1_output,
+    .via1_shift_out = NULL, // ADB reads SR itself (BUG-004, glue.h)
+    .via2_output = quadra040_via2_output,
     .build_devices = q700_build_devices,
 };
 
@@ -272,7 +150,7 @@ const hw_profile_t machine_q700 = {
     .default_storage = mac_default_storage_hd0_cd3,
     .appletalk = true,
     .builtin_video = &mcu_builtin_video_q700,
-    .cdrom_drive = &mac_cdrom_drive_applecd,
+    .cdrom_drive = &scsi_cd_drive_applecd_sc_plus,
 
     .nubus_slots = q700_nubus_slots,
 

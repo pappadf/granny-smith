@@ -10,7 +10,6 @@
 #include "core_singletons.h"
 #include "log_context.h"
 #include "shell.h"
-#include "worker_thread.h"
 #include "job/job.h"
 
 #include <stdbool.h>
@@ -22,32 +21,29 @@ int core_init(void) {
 
     // Ordering invariants, top to bottom:
     //
-    // 1. worker_thread_latch first: it latches this pthread for the
-    //    thread-affinity guard (MODE=debug/sanitize: any object_eval or shell
-    //    entry from another thread then aborts).  Everything below runs on
-    //    this thread, so a registration that hands work to the emulator
-    //    thread already finds the latch set.
+    // 1. job_layer_init first: it latches this pthread as the emulator
+    //    thread, for the job layer and for the thread-affinity guard
+    //    (MODE=debug/sanitize: a node gateway or shell entry from another
+    //    thread then aborts).  Everything below runs on this thread, so a
+    //    registration that hands work to the emulator thread already finds
+    //    the latch set.
     // 2. log_context_install (the logger's PC/count decorations and trace
     //    capture) before anything that logs.
-    // 3. job_layer_init (records this as the emulator thread) before any
-    //    module that prints or runs work through the job layer.
-    // 4. shell_init (binding store, completion provider) before the root is
-    //    populated, so an object_eval landing during init sees a live provider
-    //    and the `shell` node never exists without its interpreter state.
-    // 5. root_install_class before the singletons, so the root has its real
+    // 3. shell_init (the script error reporter, the completion provider)
+    //    before the root is populated, so a completion landing during init
+    //    sees a live provider.
+    // 4. root_install_class before the singletons, so the root has its real
     //    class (the top-level methods) before anything is attached to it.
-    // 6. The singletons in any order among themselves (each attaches only
+    // 5. The singletons in any order among themselves (each attaches only
     //    its own node), but before root_install, whose cfg-scoped stubs and
     //    install hooks (files.images, ...) hang off nodes they create.
-    worker_thread_latch();
-    log_context_install();
     job_layer_init();
+    log_context_install();
     if (shell_init() != 0)
         return -1;
 
-    // Install the top-level object-root methods (assert, echo, cp,
-    // peeler, rom_probe, …) so JS callers (`gsEval`) and the typed
-    // path-form parser can reach them.
+    // Install the top-level object-root methods (help, echo, time, quit,
+    // …) so scripts, the terminal and JS callers (`gsEval`) can reach them.
     root_install_class();
 
     // Register process-singleton namespace objects that exist
@@ -63,6 +59,7 @@ int core_init(void) {
     rom_init();
     machine_init();
     checkpoint_init();
+    recorder_init();
     pacing_init();
     files_init();
     log_class_init();
@@ -72,7 +69,6 @@ int core_init(void) {
     // system_create (host_input.h).  It needs a scheduler source that lives
     // and dies with the machine, which a process-lifetime facade cannot have.
     screen_class_register();
-    scsi_class_register();
 
     // Install the cfg-scoped namespace stubs (shell, files, ...) with a NULL
     // cfg so their pre-boot surfaces resolve — particularly files.cp and

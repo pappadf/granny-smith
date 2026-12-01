@@ -3,7 +3,8 @@
 This tree holds the implementation documentation: how Granny Smith models
 and is built, as opposed to what the real hardware does ([`../reference/`](../reference/))
 or how the product is used ([`../user/`](../user/)). Its subdirectories mirror
-`src/` — `core/` for `src/core/`, `machines/` for `src/machines/`.
+`src/` — `core/` for `src/core/`, `machines/` for `src/machines/`, `codec/`
+for `src/codec/`.
 
 ## The mirror rule
 
@@ -33,9 +34,9 @@ treatment (`platform/`, `peeler/` here) — their docs currently live in
 | doc | owning source, and why the stem differs |
 |---|---|
 | `core/checkpointing.md` | `src/core/checkpoint.c` plus the per-subsystem `<subsystem>_checkpoint` contract it orchestrates |
-| `core/cpu/cores.md` | the core registry across `src/core/cpu/cpu.c` and its `cpu_68000/68030/68040`, `ppc/` and `dsp3210/` models |
+| `core/cpu/cores.md` | the core registry across `src/core/cpu/cpu.c` and its `cpu_68000/68020/68030/68040`, `ppc/` and `dsp3210/` models |
 | `core/network/ppc_appleevents.md` | the program-linking layers `src/core/network/appletalk_ppc.c` and `appletalk_aevt.c` |
-| `core/object/object-model.md` | the subsystem-wide model doc for `src/core/object/` (`object.c`, `value.c`, `expr.c`, `parse.c`, …) |
+| `core/object/object-model.md` | the subsystem-wide model doc for `src/core/object/` (`object.c`, `value.c`, `parse.c`, `alias.c`, …) |
 | `core/peripherals/mouse_control.md` | cross-cutting input automation: `src/core/peripherals/adb.c`, `mouse.c`, `mouse_class.c` and `src/core/host_input.c` |
 | `core/peripherals/nubus_generic_vrom.md` | the generic vROM generator `src/core/peripherals/nubus/gsvrom_data.c` (`gsvrom.h`) |
 | `core/peripherals/nubus/cards/display_card_8_24.md` | `src/core/peripherals/nubus/cards/jmfb.c` — the source keeps Apple's ASIC codename `jmfb` |

@@ -20,13 +20,15 @@
 
 // CPU model identifiers (the sole definition; decoders reach it via cpu_internal.h)
 #define CPU_MODEL_68000 68000
+#define CPU_MODEL_68020 68020
 #define CPU_MODEL_68030 68030
 #define CPU_MODEL_68040 68040
 
 // True if the given CPU model carries (or is paired with) a floating-point
-// unit in the machines we emulate: the 68000 compacts have none; every
-// 68030 Mac we model ships an FPU (68882), and the 68040 integrates one
-// on-chip.  This is the single source of truth the machine capability
+// unit in the machines we emulate: the 68000 compacts have none; the 68020
+// and 68030 Macs pair with an external 68881/68882 on the coprocessor
+// interface (a board without one sets the profile's fpu_absent), and the
+// 68040 integrates one on-chip.  This is the single source of truth the machine capability
 // probe derives `fpu` from.  Implemented in cpu.c as an explicit 68K model
 // switch (not a `>=` compare) so a non-68K cpu_model — e.g. the PPC 601 —
 // can never satisfy it and allocate a 68881-format fpu_t by accident; the
@@ -73,10 +75,17 @@ typedef struct cpu cpu_t;
 // when non-NULL) and bind its `machine.cpu` object node.
 cpu_t *cpu_init(int cpu_model, checkpoint_t *checkpoint);
 
+// cpu_init with the FPU's presence stated: `fpu` false builds the model
+// without its floating-point unit (the 68LC040), so every FPU instruction
+// takes the F-line trap and the OS falls back to software floating point.
+cpu_t *cpu_init_fpu(int cpu_model, bool fpu, checkpoint_t *checkpoint);
+
 // The CPU half of a reset: everything inside the package, PC and SSP reloaded
 // from the vectors at $0/$4.  The BUS half must already have run -- those
 // vectors are ROM only while the overlay is armed.  Level 2 (machine.reset(),
 // the reset button, Cuda CMD_RESET) is bus_reset plus one of these.
+// cpu_reset_to_vector_68030 also serves the 68000 and the 68020 (with its
+// MC68851, when one is fitted).
 void cpu_reset_to_vector_68030(cpu_t *restrict cpu);
 void cpu_reset_to_vector_68040(cpu_t *restrict cpu);
 
@@ -101,7 +110,15 @@ void cpu_attach_mmu_node(cpu_t *cpu, const struct class_desc *cls, void *data);
 // Run the model's decoder until the burn-down counter *instructions reaches 0.
 void cpu_run_sprint(cpu_t *restrict cpu, uint32_t *instructions);
 
-// Disassemble the instruction in instr[] into buf; returns its length in words.
+// The buffer cpu_disasm writes into: an exhaustive sweep puts the longest
+// line at 76 bytes (see debug.h's disasm seam)
+#define CPU_DISASM_BUF_SIZE 100
+
+// Disassemble the instruction in instr[] into buf, at most `cap` bytes
+// including the NUL (a longer line is truncated); returns its length in words.
+int cpu_disasm_n(uint16_t *instr, char *buf, size_t cap);
+
+// cpu_disasm_n into a buffer of CPU_DISASM_BUF_SIZE bytes.
 int cpu_disasm(uint16_t *instr, char *buf);
 
 uint32_t cpu_get_an(cpu_t *restrict cpu, int n);
@@ -143,6 +160,17 @@ void cpu_set_ipl(cpu_t *restrict cpu, uint32_t value);
 // interrupt that should wake a halted CPU (see cpu.c).
 bool cpu_is_stopped(cpu_t *restrict cpu);
 void cpu_poll_interrupt(cpu_t *restrict cpu);
+
+// Hold the CPU as a machine whose power has gone: stopped, with every
+// maskable interrupt masked, so it executes nothing more while the scheduler
+// keeps time.  Only a reset (a power cycle) brings it back.
+void cpu_power_off(cpu_t *restrict cpu);
+
+// Point the memory system's active view (the supervisor or user tables) at
+// the CPU's own privilege.  The CPU re-derives it when it runs; a debugger
+// read before that -- right after a checkpoint load, which selects the
+// supervisor view -- needs it now.
+void cpu_select_active_view(cpu_t *restrict cpu);
 
 // Get/set vector base register (68010+)
 uint32_t cpu_get_vbr(cpu_t *restrict cpu);

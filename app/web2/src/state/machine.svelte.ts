@@ -25,7 +25,8 @@ export type SchedulerMode = 'live' | 'accel' | 'turbo';
 // (no longer guessed from the model's display name). The debug panels gate
 // their PMMU register views on this so the Lisa's segment MMU never shows
 // the wrong (68030) panels.
-export type MmuKind = 'none' | '68030_pmmu' | '68040' | 'ppc_601' | 'ppc_604' | 'lisa_segment';
+export type MmuKind =
+  'none' | '68030_pmmu' | '68851' | '68040' | 'ppc_601' | 'ppc_604' | 'lisa_segment';
 
 // An auxiliary CPU core (capabilities.aux_cpus): `name` is its object-model
 // node, machine.<name>, which answers the same `frame` as machine.cpu.
@@ -37,6 +38,9 @@ export interface AuxCpu {
 
 interface MachineState {
   status: MachineStatus;
+  // The machine switched its own supply off (a Lisa after its OS's
+  // PowerDown): it executes nothing until switched on (a `power` event).
+  poweredOff: boolean;
   model: string | null;
   ram: string | null;
   // True iff the active machine has an MMU of any kind — logical and physical
@@ -118,6 +122,7 @@ export type CpuEngine = '' | 'interpreter' | 'predecoded' | 'jit';
 
 export const machine: MachineState = $state({
   status: 'no-machine',
+  poweredOff: false,
   model: null,
   ram: null,
   mmuEnabled: false,

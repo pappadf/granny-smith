@@ -18,8 +18,9 @@
     type Level,
     type SysRow,
   } from '@/lib/systemRows';
-  import type { ArgInfo, MemberInfo } from '@/bus/systemTree';
-  import { gsEval, isGsError, gsErrorText, whenModuleReady } from '@/bus/emulator';
+  import { writeMember, callMember, type ArgInfo, type MemberInfo } from '@/bus/systemTree';
+  import { isGsError, gsErrorText, whenModuleReady } from '@/bus/emulator';
+  import { imageFileName, exportImage } from '@/bus/media';
   import { invalidate, onMembersChanged } from '@/bus/memberStore';
   import { TreeState } from '@/lib/treeState.svelte';
   import { machine } from '@/state/machine.svelte';
@@ -40,7 +41,7 @@
   import FormGrid from '@/components/ui/FormGrid.svelte';
   import { showNotification } from '@/state/toasts.svelte';
   import { downloadFiles } from '@/bus/fsOps';
-  import { sanitizeName } from '@/lib/archive';
+  import { sanitizeName } from '@/lib/fileName';
   import { copyText } from '@/lib/clipboard';
   import Checkbox from '@/components/ui/Checkbox.svelte';
 
@@ -141,7 +142,7 @@
       endEdit();
       return null;
     }
-    const res = await gsEval(row.path, [c.value]);
+    const res = await writeMember(row.path, c.value);
     if (isGsError(res)) return gsErrorText(res);
     consoleEcho(assignStatement(row.path, c.value, row.type));
     endEdit();
@@ -208,7 +209,7 @@
 
   async function run(p: Pending, args: unknown[]): Promise<string | null> {
     const call = `${p.path}.${p.method.name}`;
-    const res = await gsEval(call, args);
+    const res = await callMember(call, args);
     if (isGsError(res)) {
       showNotification(`${p.method.verb ?? p.method.name}: ${gsErrorText(res)}`, 'error');
       return gsErrorText(res);
@@ -260,8 +261,7 @@
   // streams it from storage, so the bytes never enter the wasm heap or the JS
   // heap either.
   async function saveImage(target: string) {
-    const suggested = (await gsEval(`${target}.filename`)) as string;
-    const base = (typeof suggested === 'string' && suggested) || 'disk.img';
+    const base = (await imageFileName(target)) || 'disk.img';
     const name = await askText({
       title: 'Save image as',
       label: 'File name',
@@ -272,7 +272,7 @@
 
     const dest = `${EXPORT_DIR}/${sanitizeName(name)}`;
     showNotification(`Exporting to ${dest}…`, 'info');
-    const ok = await gsEval(`${target}.export`, [dest]);
+    const ok = await exportImage(target, dest);
     if (ok !== true) {
       // The core's reason (an existing file, a full disk), in the toast:
       // nothing reaches the console (S1018-77).
@@ -392,16 +392,16 @@
   {#if !tree.loaded}
     <Hint class="hint" inset="view">Loading system tree…</Hint>
   {:else if root.length === 0}
-    <Hint class="hint" inset="view"
-      >No machine is running yet. Start one from the Welcome view.</Hint
-    >
+    <Hint class="hint" inset="view">
+      No machine is running yet. Start one from the Welcome view.
+    </Hint>
   {:else}
     <ul class="sys-tree" role="tree" tabindex="0" bind:this={listEl} onkeydown={onKey}>
       {#each flat as { row, depth } (row.key)}
         {#if row.kind === 'divider'}
-          <SectionHeading as="li" level="h4" rule class="group-divider" role="presentation"
-            >{row.label}</SectionHeading
-          >
+          <SectionHeading as="li" level="h4" rule class="group-divider" role="presentation">
+            {row.label}
+          </SectionHeading>
         {:else}
           {@const open = !!systemView.expanded[row.path]}
           {@const selected = selectedKey === row.key}
@@ -477,11 +477,12 @@
                         width="10"
                         height="10"
                         aria-label="read-only"
-                        ><title>read-only</title><path
+                      >
+                        <title>read-only</title><path
                           fill="currentColor"
                           d="M4 7V5a4 4 0 0 1 8 0v2h1v8H3V7h1zm2 0h4V5a2 2 0 0 0-4 0v2z"
-                        /></svg
-                      >
+                        />
+                      </svg>
                     {/if}
                   </span>
                 {/if}
@@ -512,8 +513,10 @@
         const p = confirming;
         confirming = null;
         if (p) proceed(p);
-      }}>{confirming?.method.verb ?? confirming?.method.name}</Button
+      }}
     >
+      {confirming?.method.verb ?? confirming?.method.name}
+    </Button>
   {/snippet}
 </Modal>
 
@@ -534,10 +537,9 @@
         {#each argsOf(form.method) as a, i (a.name)}
           <Field stacked help={a.doc || undefined}>
             {#snippet labelContent()}
-              <span class="arg-name"
-                >{a.name}{a.optional ? '' : ' *'}<span class="arg-type">{a.type?.kind ?? ''}</span
-                ></span
-              >
+              <span class="arg-name">
+                {a.name}{a.optional ? '' : ' *'}<span class="arg-type">{a.type?.kind ?? ''}</span>
+              </span>
             {/snippet}
             {#if a.type?.presentation === 'path'}
               <PathField
@@ -562,9 +564,9 @@
   {/if}
   {#snippet actions()}
     <Button size="lg" onclick={() => (form = null)}>Cancel</Button>
-    <Button size="lg" variant="primary" class="primary" onclick={() => void submitForm()}
-      >{form?.method.verb ?? form?.method.name}</Button
-    >
+    <Button size="lg" variant="primary" class="primary" onclick={() => void submitForm()}>
+      {form?.method.verb ?? form?.method.name}
+    </Button>
   {/snippet}
 </Modal>
 

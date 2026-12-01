@@ -16,6 +16,7 @@
 #include "floppy.h" // FLOPPY_NUM_DRIVES, FLOPPY_TYPE_*
 #include "floppy_geometry.h" // zone helpers + floppy_media_t (public API)
 #include "image.h"
+#include "image_class.h"
 #include "memory.h"
 #include "scheduler.h"
 
@@ -24,25 +25,18 @@
 #include <stdint.h>
 
 // ============================================================================
-// Controller Type Constants
-// ============================================================================
-
-// IWM-only controller (Mac Plus)
-#define FLOPPY_TYPE_IWM 0
-// SWIM dual-mode controller (SE/30)
-#define FLOPPY_TYPE_SWIM 1
-// SWIM III, controller-driven (PDM 6100/7100/8100)
-#define FLOPPY_TYPE_SWIM3 2
-// New Age (µPD72070), controller-driven (Quadra 840AV / Centris 660AV)
-#define FLOPPY_TYPE_NEW_AGE 3
-
-// ============================================================================
 // Drive and Track Geometry
 // ============================================================================
 
 #define NUM_DRIVES FLOPPY_NUM_DRIVES // see floppy.h
 #define NUM_TRACKS FLOPPY_NUM_TRACKS // see floppy_geometry.h
 #define NUM_SIDES  FLOPPY_NUM_SIDES // see floppy_geometry.h
+
+// No track buffer is longer than this: a drive's are ~6,200-9,400 bytes,
+// and a capture's revolution frames to at most one byte per eight of its
+// cells (the MOOF reader converts no flux track past 8 Mi cells).  The bound
+// a restored head position is checked against before its track is built.
+#define FLOPPY_TRACK_BYTES_MAX (2 * 1024 * 1024)
 
 // Time in nanoseconds for motor spin-up (400 ms)
 #define MOTOR_SPINUP_TIME_NS (400ULL * 1000000ULL)
@@ -78,8 +72,18 @@
 #define IWM_Q6(f)     (((f)->iwm_lines & IWM_LINE_Q6) != 0)
 #define IWM_Q7(f)     (((f)->iwm_lines & IWM_LINE_Q7) != 0)
 
-// Current drive index (0 or 1)
-#define DRIVE_INDEX(f) (IWM_SELECT(f) ? 1 : 0)
+// The drive a drive-enable line reaches: `line` 0 is /ENBL1, 1 is /ENBL2.
+// Normally drive 0 and drive 1, but a board may steer a line elsewhere or to
+// no drive at all (floppy_set_enbl_route): FLOPPY_NO_DRIVE, which every
+// caller treats as a drive select the machine does not cable.
+#define FLOPPY_NO_DRIVE NUM_DRIVES
+static inline int floppy_enbl_drive(const struct floppy *f, int line);
+
+// Current drive index (0 or 1, or FLOPPY_NO_DRIVE)
+#define DRIVE_INDEX(f) floppy_enbl_drive((f), IWM_SELECT(f) ? 1 : 0)
+// The drive the ISM mode register's DRIVE1/DRIVE2 enables select (DRIVE2
+// selects drive 1; DRIVE1, or neither, drive 0)
+#define ISM_DRIVE_INDEX(f) floppy_enbl_drive((f), ((f)->ism_mode & ISM_MODE_DRIVE2) ? 1 : 0)
 
 // ============================================================================
 // IWM Mode Register Bits
@@ -162,9 +166,6 @@
 // ISM FIFO capacity
 #define ISM_FIFO_SIZE 2
 
-// CRC-CCITT initial value
-#define CRC_INIT 0xFFFF
-
 // IWM->ISM mode switch: expected bit-6 pattern in 4 consecutive mode writes
 extern const uint8_t ISM_SWITCH_PATTERN[4];
 
@@ -182,6 +183,10 @@ extern const uint8_t ISM_SWITCH_PATTERN[4];
 typedef struct floppy_track {
     size_t size; // encoded track size
     bool modified; // true if track has been written to
+    bool weak; // a captured track with weak runs, redrawn at every index
+               // (iwm_track_index); false once the guest writes into it.
+               // Plain data: a restore rebuilds draw `draw` from it.
+    uint32_t draw; // the weak track's draw: the drive's revolution when it was made
     uint8_t *data; // pointer to encoded GCR data.  NOT excluded from the
                    // checkpoint: this field sits inside FLOPPY_CHECKPOINT_SIZE,
                    // so 320 host pointers are written to every save file and
@@ -207,6 +212,8 @@ typedef struct floppy_drive {
     int write_hdr_start; // offset of the D5 AA 96 of the sector being written,
                          // or -1 when no header has passed under the head since
                          // the last completed sector (GCR write-through)
+    uint32_t revolution; // index passes under a guest read of a weak track:
+                         // the draw counter behind weak bits (iwm_track_index)
     floppy_track_t tracks[NUM_SIDES][NUM_TRACKS]; // GCR encoded track data
 } floppy_drive_t;
 
@@ -285,14 +292,15 @@ struct floppy {
     // === Pointers (not checkpointed) ===
     image_t *disk[NUM_DRIVES]; // disk image pointers
     struct scheduler *scheduler; // scheduler for timed events
-    memory_interface_t memory_interface; // memory interface
+    const memory_interface_t *memory_interface; // the controller's register window (IWM or SWIM)
 
     // Object-tree binding — lifetime tied to floppy_init / floppy_delete.
     struct object *object; // top-level floppy node
     struct object *controller_object; // floppy.controller node (the register file)
     struct object *drives_object; // floppy.drive collection child
     struct object *drive_objects[NUM_DRIVES]; // per-drive entry objects
-    struct object *disk_objects[NUM_DRIVES]; // per-drive medium (disk) nodes — drive[N].disk
+    struct object *image_objects[NUM_DRIVES]; // per-drive image nodes — drive[N].image
+    image_node_t image_nodes[NUM_DRIVES]; // their data: this floppy and the drive (image_class.h)
     // Per-drive back-link used as instance_data for each drive entry.
     floppy_drive_link_t drive_links[NUM_DRIVES];
     // How many of the controller's NUM_DRIVES the machine has cabled
@@ -301,7 +309,36 @@ struct floppy {
     // nor the object model may put a disk there.  Set from the profile at
     // every build, so not checkpointed.
     int n_drives;
+    // The spindle speed the board's disk-speed PWM commands, in rpm, for a
+    // drive with no speed control of its own (the 128K's and 512K's
+    // single-sided 400K drive); 0 = the drive regulates itself by track zone.
+    // Re-sent by the board every VBL, so not checkpointed.
+    double pwm_rpm;
+    // The drive each enable line reaches (floppy_enbl_drive): {0, 1} unless
+    // the board steers them.  Re-driven from the board's VIA on a restore,
+    // so not checkpointed.
+    int8_t enbl_route[2];
 };
+
+// See DRIVE_INDEX above.
+static inline int floppy_enbl_drive(const struct floppy *f, int line) {
+    int d = f->enbl_route[line & 1];
+    return (d < 0 || d >= NUM_DRIVES) ? FLOPPY_NO_DRIVE : d;
+}
+
+// The one "no drive" test for a drive select (DRIVE_INDEX, ISM_DRIVE_INDEX):
+// the drive `drv` names, or NULL when it reaches no drive -- FLOPPY_NO_DRIVE,
+// or a position past the drives the machine cables (n_drives).  Every path
+// that acts on the selected drive goes through this or floppy_cabled_disk,
+// so none can index drives[FLOPPY_NO_DRIVE].
+static inline floppy_drive_t *floppy_cabled_drive(struct floppy *f, int drv) {
+    return (drv >= 0 && drv < f->n_drives) ? &f->drives[drv] : NULL;
+}
+
+// The medium in the drive `drv` names: NULL with no disk, or no drive.
+static inline image_t *floppy_cabled_disk(const struct floppy *f, int drv) {
+    return (drv >= 0 && drv < f->n_drives) ? f->disk[drv] : NULL;
+}
 
 // Size of plain-data portion for checkpointing (excludes pointers at end)
 #define FLOPPY_CHECKPOINT_SIZE offsetof(floppy_t, disk)
@@ -326,13 +363,29 @@ size_t iwm_disk_image_offset(int track, int side, int num_sides);
 int iwm_image_num_sides(image_t *img);
 
 // Calculates TACH signal state (60 pulses per revolution)
-int iwm_tach_signal(struct scheduler *scheduler, floppy_drive_t *drive, const char **reason);
+int iwm_tach_signal(struct scheduler *scheduler, floppy_drive_t *drive, double pwm_rpm, const char **reason);
 
 // Returns a pointer to GCR data for the given drive/image/side, encoding on demand
 uint8_t *iwm_track_data(floppy_drive_t *drive, image_t *img, int sel, struct scheduler *scheduler);
-// The same track as an inspection sees it, encoding and caching nothing: the
-// cached encoding, or an all-sync ($FF) track where none is built yet.
-const uint8_t *iwm_track_data_peek(const floppy_drive_t *drive, image_t *img, int sel);
+// The head has just passed the index of the track iwm_track_data last
+// handed out for (drive, sel) during a guest read (the read position
+// wrapped to 0).  A weak track (a captured one with weak runs, unwritten)
+// takes its next draw: the drive's revolution counter advances and the
+// buffer is rebuilt with fresh noise in its weak runs, so each revolution
+// reads differently, reproducibly.  Returns the track's buffer, which may
+// be new and of another length (floppy_track_len); any other track's is
+// returned unchanged.
+uint8_t *iwm_track_index(floppy_drive_t *drive, image_t *img, int sel);
+// The same track as an inspection sees it, caching nothing: the cached
+// track, the track a captured disk would build (in a scratch buffer), or an
+// all-sync ($FF) track where none is built yet.  Its length in *len.
+const uint8_t *iwm_track_data_peek(const floppy_drive_t *drive, image_t *img, int sel, size_t *len);
+
+// The length of a drive's (side, track) buffer: the track's own once built
+// (a captured track is as long as the capture's revolution), else the
+// zone's.  Keyed on the buffer being there: `size` is checkpointed plain
+// data and may be stale without it.
+size_t floppy_track_len(const floppy_drive_t *drive, int side, int track);
 
 // Writes any modified GCR tracks back to the underlying disk image
 void iwm_flush_modified_tracks(floppy_drive_t *drive, image_t *img, int drive_index);
@@ -342,7 +395,7 @@ void iwm_flush_modified_tracks(floppy_drive_t *drive, image_t *img, int drive_in
 // See the comment at the definition (floppy_gcr.c) for why this exists.
 void iwm_write_through(floppy_drive_t *drive, image_t *img, int drive_index, int side);
 
-// gcr_codewords / decode_gcr / the triplet chain are public: floppy_geometry.h.
+// The GCR codec (codeword tables, sector nibblizer, address field) is gcr.h.
 
 // ============================================================================
 // Shared drive/IWM functions (defined in floppy.c), genuinely shared with
@@ -387,7 +440,9 @@ void floppy_iwm_write(floppy_t *floppy, uint32_t offset, uint8_t byte);
 // ============================================================================
 
 // Sets up SWIM memory interface callbacks and ISM initial state
-void floppy_swim_setup(floppy_t *floppy, memory_map_t *map);
+void floppy_swim_setup(floppy_t *floppy);
+// The SWIM behind the compact boards' $200-stride window (floppy_map_stride_window)
+extern const memory_interface_t floppy_swim_stride_iface;
 
 // Bus /RESET for the SWIM/ISM register file.
 void floppy_swim_bus_reset(floppy_t *floppy);

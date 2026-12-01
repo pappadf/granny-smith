@@ -14,11 +14,12 @@ lives under [`user/`](user/).
 | `guide/` | internals (C) | how to build, test and contribute |
 | `internals/core/` | internals (C) | Granny Smith design, mirrors `src/core/` |
 | `internals/machines/` | internals (C) | machine and chip models, mirrors `src/machines/` |
+| `internals/codec/` | internals (C) | the codec library (compression and checksums), mirrors `src/codec/` |
 | `user/` | end-user (D) | how to use the emulator; no source checkout needed |
 | `reference/hardware/` | reference (A) | cross-machine chips and buses |
 | `reference/machines/` | reference (A/B) | one subtree per machine family: family doc, machine docs, device docs |
 | `reference/protocols/` | reference (B) | wire protocols: AppleTalk, PAP, LaserWriter, AFP |
-| `reference/formats/` | reference (B) | file and image formats: DiskCopy 4.2, NDIF, UDIF, QCOW2, MOOF, Mac ROM, Mac PRAM |
+| `reference/formats/` | reference (B) | file and image formats: DiskCopy 4.2, NDIF, UDIF, QCOW2, MOOF, Mac ROM, Mac PRAM; the recorder's ZMBV, FLAC and Matroska |
 | `reference/os/` | reference (B) | guest operating systems: A/UX, BeOS, Copland, MkLinux, Windows NT, Xenix |
 | `articles/` | long-form | curated publication-quality write-ups |
 | `notes/` | logs | dated investigation logs, frozen once written |

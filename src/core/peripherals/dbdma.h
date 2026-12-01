@@ -105,7 +105,7 @@ typedef struct dbdma_port {
     //
     // Set it only together with something that will kick, or the channel
     // parks for good.  Last in the struct so positional initialisers stay
-    // valid, like mac030_io_range_t.esync.
+    // valid, like board_io_range_t.esync.
     int burst;
     // Packet boundaries, for a device that moves frames rather than a byte
     // stream (BMAC).  Both optional.
@@ -166,5 +166,9 @@ void dbdma_kick(dbdma_t *d, int chan);
 // True when the channel is enabled and mid-program (a device pump uses
 // this to know whether polling its side is worthwhile).
 bool dbdma_active(dbdma_t *d, int chan);
+
+// True when the channel's in-flight command is held by its WAIT modifier
+// (a device whose s-bits changed kicks it to re-evaluate the wait).
+bool dbdma_waiting(dbdma_t *d, int chan);
 
 #endif // GS_CORE_PERIPHERALS_DBDMA_H

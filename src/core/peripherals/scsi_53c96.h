@@ -17,17 +17,19 @@
 #define SCSI_53C96_H
 
 #include "checkpoint.h"
+#include "irq_line.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 
 struct scheduler;
 struct scsi;
+struct memory_interface;
 
 typedef struct scsi_53c96 scsi_53c96_t;
 
 // INT output callback (level; wired to VIA2 CB2 on the Quadras).
-typedef void (*scsi_53c96_irq_cb)(void *context, bool active);
+typedef irq_fn scsi_53c96_irq_cb;
 
 // Create a controller instance.  `clock_hz` scales the selection time-out
 // (register value × 8192 × clock-conversion / clock).
@@ -65,6 +67,12 @@ uint16_t scsi_53c96_pdma_peek16(scsi_53c96_t *c);
 uint8_t scsi_53c96_pdma_peek8(scsi_53c96_t *c);
 void scsi_53c96_pdma_write8(scsi_53c96_t *c, uint8_t value);
 
+// The aperture is drained by a DMA engine (AMIC, Grand Central's DBDMA)
+// rather than the CPU: every byte of a transfer moves through DREQ/DACK, so
+// an odd count leaves no residual byte in the FIFO.  Board wiring, set once
+// at construction.
+void scsi_53c96_set_bus_master(scsi_53c96_t *c, bool bus_master);
+
 // Live DRQ output (for the TurboSCSI DRQ-status bit).
 bool scsi_53c96_dreq(scsi_53c96_t *c);
 
@@ -90,5 +98,12 @@ void scsi_53c96_dma_short_transfer(scsi_53c96_t *c);
 // It is a no-op unless all three say the target quit mid-read with DREQ still
 // up, and the chip checks its own transfer mode on top of that.
 void scsi_53c96_dma_end_if_short(scsi_53c96_t *c, int moved, bool mem_to_scsi, bool phase_ok);
+
+// The chip as an I/O island's device row: sub-offsets 0..15 are the register
+// file (the island's own stride already divided out), SCSI_53C96_PDMA_SUB is
+// the pseudo-DMA port.  Byte slots only -- the island decomposes wider
+// accesses -- and a peek has none of the read's side effects.
+#define SCSI_53C96_PDMA_SUB 0x10u
+const struct memory_interface *scsi_53c96_get_memory_interface(void);
 
 #endif // SCSI_53C96_H

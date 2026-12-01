@@ -24,6 +24,8 @@
 #include "machine_profile.h"
 #include "mouse.h"
 #include "object.h"
+#include "object_order.h"
+#include "ring.h"
 #include "system.h"
 #include "value.h"
 
@@ -138,6 +140,13 @@ typedef struct {
     bool srq_enabled;
 } adb_device_t;
 
+// One mouse event queued behind an unreported button change: the button
+// level and the motion that came with it
+struct adb_mouse_ev {
+    bool button;
+    int dx, dy;
+};
+
 // Full ADB transceiver state; plain data placed first so the checkpoint
 // boundary at offsetof(adb_t, via) works correctly (same pattern as keyboard.c)
 struct adb {
@@ -186,11 +195,7 @@ struct adb {
     // the motion that came with it (more motion at the same level merges
     // into the tail).  Empty whenever the host polls faster than the input
     // changes, which keeps the single-state behaviour exactly.
-    struct {
-        bool button;
-        int dx, dy;
-    } mouse_queue[MOUSE_QUEUE_SIZE];
-    int mouse_queue_head, mouse_queue_count;
+    RING(struct adb_mouse_ev, MOUSE_QUEUE_SIZE) mouse_queue;
     // The host has read Register 1 while the mouse is in handler $04: its
     // driver knows the extended format, so reports may use the wide deltas.
     // MkLinux DR3 selects handler $04 for its middle and right buttons but
@@ -211,6 +216,15 @@ struct adb {
     // to repeat the last command while in idle state, matching the real ADB
     // transceiver's behaviour.
     uint8_t last_poll_addr;
+
+    // Whether the host's most recent command was a Talk R0.  Only then is
+    // there a command for the idle transceiver to repeat: after a Listen (an
+    // LED update, an address move), a Flush or a Talk R1-R3, a device with
+    // data shows as a Service Request and the host polls for it.  Linux 2.2's
+    // Mac II ADB driver files every idle-poll reply under the last command it
+    // sent; a keyboard report delivered after its Listen R2 came back tagged
+    // as register 2 and the key-down was dropped.
+    bool last_cmd_talk_r0;
 
     // Aborted-keyboard-Talk recovery.  prepare_kbd_reply destructively dequeues
     // up to 2 bytes whenever the ROM issues a Talk R0 to the keyboard — but the
@@ -660,7 +674,7 @@ static void adb_reset(adb_t *adb) {
     adb->mouse_button = false;
     adb->mouse_data_pending = false;
     adb->mouse_button_unreported = false;
-    adb->mouse_queue_head = adb->mouse_queue_count = 0;
+    ring_clear(&adb->mouse_queue);
     adb->mouse_ext_identified = false;
     adb->last_poll_addr = MOUSE_DEFAULT_ADDR;
 
@@ -698,10 +712,9 @@ static void flush_device(adb_t *adb, uint8_t addr) {
         // switch's state, not buffered input, so the next report (on motion)
         // still carries it.  For the same reason the queued events' motion
         // is dropped but the switch ends at the level the last one left.
-        if (adb->mouse_queue_count) {
-            int last = (adb->mouse_queue_head + adb->mouse_queue_count - 1) % MOUSE_QUEUE_SIZE;
-            adb->mouse_button = adb->mouse_queue[last].button;
-            adb->mouse_queue_head = adb->mouse_queue_count = 0;
+        if (!ring_empty(&adb->mouse_queue)) {
+            adb->mouse_button = ring_back(&adb->mouse_queue).button;
+            ring_clear(&adb->mouse_queue);
         }
         adb->mouse_button_unreported = false;
         adb->mouse_data_pending = false;
@@ -736,14 +749,13 @@ static void prepare_kbd_reply(adb_t *adb) {
 static void prepare_mouse_reply(adb_t *adb) {
     // The last report carried the button's level: the next queued event, if
     // any, is what this report says
-    if (!adb->mouse_button_unreported && adb->mouse_queue_count) {
-        int i = adb->mouse_queue_head;
-        adb->mouse_button_unreported = adb->mouse_queue[i].button != adb->mouse_button;
-        adb->mouse_button = adb->mouse_queue[i].button;
-        adb->mouse_dx += adb->mouse_queue[i].dx;
-        adb->mouse_dy += adb->mouse_queue[i].dy;
-        adb->mouse_queue_head = (i + 1) % MOUSE_QUEUE_SIZE;
-        adb->mouse_queue_count--;
+    if (!adb->mouse_button_unreported && !ring_empty(&adb->mouse_queue)) {
+        struct adb_mouse_ev ev = ring_at(&adb->mouse_queue, 0);
+        adb->mouse_button_unreported = ev.button != adb->mouse_button;
+        adb->mouse_button = ev.button;
+        adb->mouse_dx += ev.dx;
+        adb->mouse_dy += ev.dy;
+        ring_drop(&adb->mouse_queue);
     }
     adb->mouse_reply_unreported = adb->mouse_button_unreported;
     adb->mouse_button_unreported = false;
@@ -790,7 +802,7 @@ static void prepare_mouse_reply(adb_t *adb) {
 
     // Clear the pending flag if all deltas have been consumed and no queued
     // event waits for the next report
-    if (remain_dy == 0 && remain_dx == 0 && adb->mouse_queue_count == 0)
+    if (remain_dy == 0 && remain_dx == 0 && ring_empty(&adb->mouse_queue))
         adb->mouse_data_pending = false;
 }
 
@@ -1016,6 +1028,9 @@ static void adb_decode_command(adb_t *adb, uint8_t cmd) {
 
     LOG(2, "adb_decode_command: cmd=0x%02X (%s R%d) addr=%d", cmd, type_names[type], reg, addr);
 
+    // Only a Talk R0 is repeated by the idle transceiver (see last_cmd_talk_r0)
+    adb->last_cmd_talk_r0 = (type == CMD_TYPE_TALK && reg == 0);
+
     // Clear any previous reply and listen state before processing the new command
     adb->reply_len = 0;
     adb->reply_index = 0;
@@ -1183,7 +1198,7 @@ static void xcvr_idle_talk(adb_t *adb) {
     // Talk times out and the transceiver sees another device's SRQ.  The
     // Talk starts once a poll period is up since the last one (adb.h).
     uint8_t addr = adb->last_poll_addr;
-    int bytes = device_has_pending_data(adb, addr) ? report_bytes(adb, addr) : 0;
+    int bytes = adb->last_cmd_talk_r0 && device_has_pending_data(adb, addr) ? report_bytes(adb, addr) : 0;
     double now = scheduler_time_ns(adb->scheduler);
     uint64_t wait = adb_poll_wait_ns(now, adb->idle_talk_start_ns, ADB_POLL_PERIOD_NS);
     adb->idle_talk_start_ns = now + (double)wait;
@@ -1243,7 +1258,7 @@ static void adb_idle_talk_event(void *source, uint64_t data) {
 
     // Always repeat the last Talk R0 target, matching real transceiver behaviour.
     uint8_t poll_addr = adb->last_poll_addr;
-    bool polled_device_has_data = device_has_pending_data(adb, poll_addr);
+    bool polled_device_has_data = adb->last_cmd_talk_r0 && device_has_pending_data(adb, poll_addr);
 
     // There is something to do only if the polled device answers, or if some
     // other device is SERVICE-REQUESTING.  The second half is where Register
@@ -1252,7 +1267,10 @@ static void adb_idle_talk_event(void *source, uint64_t data) {
     // stays quiet until that device is polled again.  Before bit 13 was real
     // state the test here was has_pending_data(), which could not tell the
     // difference.
-    if (!polled_device_has_data && !other_device_service_requesting(adb, poll_addr)) {
+    // With no Talk R0 to repeat, the last-polled device's own data is an SRQ
+    // like anyone else's.
+    uint8_t srq_except = adb->last_cmd_talk_r0 ? poll_addr : 0xFF;
+    if (!polled_device_has_data && !other_device_service_requesting(adb, srq_except)) {
         // The real transceiver gets no response and stays quiet.  Don't fire
         // IFR_SR — the ROM remains waiting, and so does the model: new data
         // for the polled device schedules the next answer.
@@ -1289,6 +1307,9 @@ static void adb_idle_talk_event(void *source, uint64_t data) {
 // Lifecycle: Constructor
 // ============================================================================
 
+// The checkpointed plain-data prefix, up to the first host pointer
+CHECKPOINT_PREFIX(adb_t, via);
+
 // Allocates and initialises an ADB controller instance, optionally from a checkpoint
 adb_t *adb_init(via_t *via, struct scheduler *scheduler, checkpoint_t *checkpoint) {
     adb_t *adb = (adb_t *)malloc(sizeof(adb_t));
@@ -1316,13 +1337,11 @@ adb_t *adb_init(via_t *via, struct scheduler *scheduler, checkpoint_t *checkpoin
 
     if (checkpoint) {
         // Restore plain-data state; pointers are re-filled above
-        size_t data_size = offsetof(adb_t, via);
-        system_read_checkpoint_data(checkpoint, adb, data_size, "adb");
+        checkpoint_load_prefix(checkpoint, adb, adb_t);
         // The mouse queue's cursors index its ring and come from a file the
         // user supplies: out of range, the queued events are dropped
-        if (adb->mouse_queue_head < 0 || adb->mouse_queue_head >= MOUSE_QUEUE_SIZE || adb->mouse_queue_count < 0 ||
-            adb->mouse_queue_count > MOUSE_QUEUE_SIZE)
-            adb->mouse_queue_head = adb->mouse_queue_count = 0;
+        if (!ring_valid(&adb->mouse_queue))
+            ring_clear(&adb->mouse_queue);
         // vADBInt was restored as part of the VIA checkpoint; no extra call needed
     } else {
         // Cold boot: no pending data, so deassert SRQ (vADBInt high)
@@ -1387,8 +1406,7 @@ void adb_delete(adb_t *adb) {
 void adb_checkpoint(adb_t *restrict adb, checkpoint_t *checkpoint) {
     if (!adb || !checkpoint)
         return;
-    size_t data_size = offsetof(adb_t, via);
-    system_write_checkpoint_data(checkpoint, adb, data_size, "adb");
+    checkpoint_save_prefix(checkpoint, adb, adb_t);
 }
 
 // ============================================================================
@@ -1574,9 +1592,9 @@ void adb_keyboard_event(adb_t *adb, key_event_t event, int key) {
 // The button level the host last asked for: the newest queued event's, or the
 // current one when nothing is queued.
 static bool mouse_latest_button(const adb_t *adb) {
-    if (adb->mouse_queue_count == 0)
+    if (ring_empty(&adb->mouse_queue))
         return adb->mouse_button;
-    return adb->mouse_queue[(adb->mouse_queue_head + adb->mouse_queue_count - 1) % MOUSE_QUEUE_SIZE].button;
+    return ring_back(&adb->mouse_queue).button;
 }
 
 // Records a host mouse event: updates accumulated deltas and current button
@@ -1592,21 +1610,18 @@ void adb_mouse_event(adb_t *adb, bool button, int dx, int dy) {
     LOG(3, "adb_mouse_event: button=%d dx=%d dy=%d", button, dx, dy);
 
     bool button_changed = (button != mouse_latest_button(adb));
-    if (adb->mouse_queue_count || (button_changed && adb->mouse_button_unreported)) {
-        int tail;
-        if (adb->mouse_queue_count && (!button_changed || adb->mouse_queue_count == MOUSE_QUEUE_SIZE)) {
+    if (!ring_empty(&adb->mouse_queue) || (button_changed && adb->mouse_button_unreported)) {
+        if (!ring_empty(&adb->mouse_queue) && (!button_changed || ring_full(&adb->mouse_queue))) {
             // Same level (or no room): more motion for the newest event
-            tail = (adb->mouse_queue_head + adb->mouse_queue_count - 1) % MOUSE_QUEUE_SIZE;
-            adb->mouse_queue[tail].button = button;
-            adb->mouse_queue[tail].dx += dx;
-            adb->mouse_queue[tail].dy += dy;
+            struct adb_mouse_ev *tail = &ring_back(&adb->mouse_queue);
+            tail->button = button;
+            tail->dx += dx;
+            tail->dy += dy;
         } else {
-            tail = (adb->mouse_queue_head + adb->mouse_queue_count++) % MOUSE_QUEUE_SIZE;
-            adb->mouse_queue[tail].button = button;
-            adb->mouse_queue[tail].dx = dx;
-            adb->mouse_queue[tail].dy = dy;
+            (void)ring_push(&adb->mouse_queue, ((struct adb_mouse_ev){.button = button, .dx = dx, .dy = dy}));
         }
-        LOG(3, "adb_mouse_event: queued behind an unreported button change (%d waiting)", adb->mouse_queue_count);
+        LOG(3, "adb_mouse_event: queued behind an unreported button change (%u waiting)",
+            ring_count(&adb->mouse_queue));
         adb->mouse_data_pending = true;
         device_data_arrived(adb);
         return;
@@ -1649,9 +1664,9 @@ void adb_mouse_move(adb_t *adb, int dx, int dy) {
 void adb_mouse_pending(const adb_t *adb, int *dx, int *dy) {
     int sx = adb ? adb->mouse_dx : 0, sy = adb ? adb->mouse_dy : 0;
     // Motion still queued behind a button change counts too
-    for (int n = 0; adb && n < adb->mouse_queue_count; n++) {
-        sx += adb->mouse_queue[(adb->mouse_queue_head + n) % MOUSE_QUEUE_SIZE].dx;
-        sy += adb->mouse_queue[(adb->mouse_queue_head + n) % MOUSE_QUEUE_SIZE].dy;
+    for (unsigned n = 0; adb && n < ring_count(&adb->mouse_queue); n++) {
+        sx += ring_at(&adb->mouse_queue, n).dx;
+        sy += ring_at(&adb->mouse_queue, n).dy;
     }
     if (dx)
         *dx = sx;
@@ -1667,7 +1682,7 @@ bool adb_keyboard_input_pending(const adb_t *adb) {
 // True while host mouse input waits for the guest: motion or a button
 // change not yet carried by a Talk R0, or events queued behind one.
 bool adb_mouse_input_pending(const adb_t *adb) {
-    return adb && (adb->mouse_data_pending || adb->mouse_queue_count > 0);
+    return adb && (adb->mouse_data_pending || !ring_empty(&adb->mouse_queue));
 }
 
 // IOP-based ADB transaction (Macintosh IIfx).  See adb.h for the protocol
@@ -1741,20 +1756,30 @@ bool adb_iop_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_da
 // is a namespace-only process-singleton (like the keyboard/mouse facades it
 // parents), created lazily under machine_object().
 //
-// The name is ADB but the contents are not: `keyboard.press` and `mouse.move`
-// route through the machine substrate, so on a Mac Plus they reach the VIA
-// shift-register keyboard and the quadrature mouse, and on a Lisa they reach
-// the COPS.  Neither machine has an ADB bus.  That mismatch is known and the
-// name is deliberate — it is the logical bus the user expects, not the wire
-// that happens to carry it, and the path is load-bearing (AGENTS.md's
-// canonical node list, ~1,588 references across the tests, the web UI and the
+// The path is `adb` on every machine but the contents are not ADB on every
+// machine: `keyboard.press` and `mouse.move` route through the machine
+// substrate, so on a Mac Plus they reach the VIA shift-register keyboard and
+// the quadrature mouse, and on a Lisa they reach the COPS.  Neither machine
+// has an ADB bus.  The path is deliberate -- it is the one machine-independent
+// spelling of "the input devices", and it is load-bearing (AGENTS.md's
+// canonical node list, ~1,800 references across the tests, the web UI and the
 // docs).  Renaming it to `machine.input` with an alias was considered and
-// refused.  Read this node as "input devices", not "ADB".
+// refused.
+//
+// What the node SHOWS is another matter: its label and doc are what a device
+// list prints, and a device list is read as what the machine contains.  So
+// they follow the active machine (adb_bus_describe, from the swap step): "ADB"
+// only where there is an ADB transceiver, the substrate's own name for its
+// keyboard-and-mouse hardware where it gives one (the Lisa's COPS), and the
+// neutral default below everywhere else -- including with no machine at all.
+#define INPUT_NODE_LABEL "Keyboard & Mouse"
+#define INPUT_NODE_DOC   "Keyboard and mouse (the path is `adb` on every machine, whatever carries them)"
+
 static const class_desc_t adb_class = {
     .name = "adb",
     .members = NULL,
     .n_members = 0,
-    .doc = "Apple Desktop Bus: keyboard and mouse",
+    .doc = INPUT_NODE_DOC,
 };
 
 static struct object *s_adb_object = NULL;
@@ -1763,10 +1788,20 @@ struct object *adb_bus_object(void) {
     if (!s_adb_object) {
         s_adb_object = object_new(&adb_class, NULL, "adb");
         if (s_adb_object) {
-            object_set_label(s_adb_object, "ADB");
-            object_set_order(s_adb_object, 70);
+            object_set_label(s_adb_object, INPUT_NODE_LABEL);
+            object_set_order(s_adb_object, OBJ_ORDER_ADB);
             object_attach(machine_object(), s_adb_object);
         }
     }
     return s_adb_object;
+}
+
+// Label and describe the node for the active machine (see above).  NULL takes
+// the neutral default; the strings are borrowed and must be static.
+void adb_bus_describe(const char *label, const char *doc) {
+    struct object *node = adb_bus_object();
+    if (!node)
+        return;
+    object_set_label(node, label ? label : INPUT_NODE_LABEL);
+    object_set_doc(node, doc ? doc : INPUT_NODE_DOC);
 }

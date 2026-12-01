@@ -22,6 +22,44 @@
 #include <stdlib.h>
 #include <string.h>
 
+// 68K exception vector offsets from VBR (vector number x 4; MC68030UM Table
+// 8-1, MC68040UM Table 8-1).  The FPU's own vectors are FPVEC_* in fpu.c.
+#define M68K_VEC_BUS        0x008u // 2: bus error / access fault
+#define M68K_VEC_ADDR       0x00Cu // 3: address error
+#define M68K_VEC_ILLEGAL    0x010u // 4: illegal instruction (also BKPT)
+#define M68K_VEC_ZERODIV    0x014u // 5: integer divide by zero
+#define M68K_VEC_CHK        0x018u // 6: CHK, CHK2
+#define M68K_VEC_TRAPV      0x01Cu // 7: TRAPV, TRAPcc, cpTRAPcc
+#define M68K_VEC_PRIV       0x020u // 8: privilege violation
+#define M68K_VEC_TRACE      0x024u // 9: trace
+#define M68K_VEC_LINEA      0x028u // 10: line 1010 emulator
+#define M68K_VEC_LINEF      0x02Cu // 11: line 1111 emulator
+#define M68K_VEC_FORMAT     0x038u // 14: format error
+#define M68K_VEC_SPURIOUS   0x060u // 24: spurious interrupt; autovectors 1-7 follow
+#define M68K_VEC_TRAP0      0x080u // 32: TRAP #0; TRAP #n follow
+#define M68K_VEC_MMU_CONFIG 0x0E0u // 56: MMU configuration error
+#define M68K_VEC_MMU_ILLOP  0x0E4u // 57: MC68851 illegal operation (PTEST/PLOAD with TC.E clear)
+#define M68K_VEC_MMU_ACCESS 0x0E8u // 58: MC68851 access-level violation (PVALID)
+
+// 68K model predicates.  A decoder translation unit that only ever runs one
+// model folds them to constants: the 68000, 68020 and 040 cores.  The 030
+// unit (whose reset half also serves the 68000 and the 68020) and the shared
+// units (cpu.c, fpu.c) compare the model, relying on
+// 68000 < 68020 < 68030 < 68040.
+#if defined(CPU_DECODER_IS_68040)
+#define CPU_IS_020PLUS(cpu) 1
+#define CPU_IS_68040(cpu)   1
+#elif defined(CPU_DECODER_IS_68020)
+#define CPU_IS_020PLUS(cpu) 1
+#define CPU_IS_68040(cpu)   0
+#elif defined(CPU_DECODER_IS_68000)
+#define CPU_IS_020PLUS(cpu) 0
+#define CPU_IS_68040(cpu)   0
+#else
+#define CPU_IS_020PLUS(cpu) ((cpu)->cpu_model >= CPU_MODEL_68020)
+#define CPU_IS_68040(cpu)   ((cpu)->cpu_model >= CPU_MODEL_68040)
+#endif
+
 // CPU internal state
 struct cpu {
 
@@ -54,7 +92,7 @@ struct cpu {
     // exception is taken.
     uint32_t nmi_edge;
 
-    // CPU model (CPU_MODEL_68000 or CPU_MODEL_68030)
+    // CPU model (CPU_MODEL_68000 / 68020 / 68030 / 68040)
     int cpu_model;
 
     // CPU halted (double bus error on 68030, double bus fault on 68000).
@@ -170,7 +208,7 @@ static inline uint32_t ea_index_value(cpu_t *restrict cpu, uint16_t ext_word) {
     // shift is deliberately unsigned: scaling the two's-complement index
     // modulo 2^32 is exactly the hardware's address arithmetic, with no
     // signed-overflow question for a large negative index.
-    if (cpu->cpu_model >= CPU_MODEL_68030) {
+    if (CPU_IS_020PLUS(cpu)) {
         int scale = (ext_word >> 9) & 3;
         v <<= scale;
     }
@@ -282,7 +320,7 @@ static __attribute__((noinline)) uint32_t calculate_ea_slow(cpu_t *restrict cpu,
     case 6: // (d8,An,Xn) or 68020+ full extension word
     {
         uint16_t ext = fetch_16(cpu, increment);
-        if ((ext & 0x0100) && cpu->cpu_model >= CPU_MODEL_68030) {
+        if ((ext & 0x0100) && CPU_IS_020PLUS(cpu)) {
             // Full extension word (bit 8 = 1): 68020+ complex addressing
             return calculate_ea_full(cpu, ext, cpu->a[reg], increment);
         }
@@ -306,7 +344,7 @@ static __attribute__((noinline)) uint32_t calculate_ea_slow(cpu_t *restrict cpu,
         {
             uint32_t pc = cpu->pc;
             uint16_t ext = fetch_16(cpu, increment);
-            if ((ext & 0x0100) && cpu->cpu_model >= CPU_MODEL_68030) {
+            if ((ext & 0x0100) && CPU_IS_020PLUS(cpu)) {
                 // Full extension word (bit 8 = 1): 68020+ PC-relative complex addressing
                 return calculate_ea_full(cpu, ext, pc, increment);
             }
@@ -668,7 +706,7 @@ static inline void movem_from_register(cpu_t *restrict cpu, uint16_t opcode, int
             addr -= step;
             // 68030 stores An-step when An is the predecrement base register
             uint32_t val = cpu->a[r];
-            if (cpu->cpu_model >= CPU_MODEL_68030 && r == an)
+            if (CPU_IS_020PLUS(cpu) && r == an)
                 val -= step;
             if (bits == 16)
                 cpu_dwrite16(cpu, addr, val);
@@ -722,7 +760,7 @@ static inline uint8_t abcd(cpu_t *restrict cpu, uint8_t xx, uint8_t yy) {
     uint8_t corr = (bc | dc) & 0x88;
     uint8_t rr = ss + corr - (corr >> 2);
     // V is "undefined" per PRM; 68030+ clears it, 68000 computes from result (Spritesmind formula)
-    cpu->overflow = (cpu->cpu_model >= CPU_MODEL_68030) ? 0 : (~ss & rr & 0x80) >> 7;
+    cpu->overflow = CPU_IS_020PLUS(cpu) ? 0 : (~ss & rr & 0x80) >> 7;
     cpu->extend = cpu->carry = ((bc | (ss & ~rr)) & 0x80) >> 7;
     cpu->negative = rr >> 7;
     // Z is sticky across a multi-precision chain: cleared by any non-zero
@@ -737,7 +775,7 @@ static inline uint8_t sbcd(cpu_t *restrict cpu, uint8_t xx, uint8_t yy) {
     uint8_t bc = ((~xx & yy) | ((~xx | yy) & dd)) & 0x88;
     uint8_t rr = dd - bc + (bc >> 2);
     // V is "undefined" per PRM; 68030+ clears it, 68000 computes from result (Spritesmind formula)
-    cpu->overflow = (cpu->cpu_model >= CPU_MODEL_68030) ? 0 : (dd & ~rr & 0x80) >> 7;
+    cpu->overflow = CPU_IS_020PLUS(cpu) ? 0 : (dd & ~rr & 0x80) >> 7;
     cpu->extend = cpu->carry = ((bc | (~dd & rr)) & 0x80) >> 7;
     cpu->negative = rr >> 7;
     // Sticky Z, as in abcd
@@ -808,11 +846,11 @@ static inline void cpu_select_soa(bool supervisor) {
 static inline void enter_exception_supervisor(cpu_t *restrict cpu) {
     if (!cpu->supervisor) {
         cpu->usp = cpu->a[7];
-        cpu->a[7] = (cpu->m && cpu->cpu_model >= CPU_MODEL_68030) ? cpu->msp : cpu->ssp;
+        cpu->a[7] = (cpu->m && CPU_IS_020PLUS(cpu)) ? cpu->msp : cpu->ssp;
         cpu->supervisor = 1;
         cpu->m = 0; // exceptions always switch to ISP (M=0)
         cpu_select_soa(true);
-    } else if (cpu->m && cpu->cpu_model >= CPU_MODEL_68030) {
+    } else if (cpu->m && CPU_IS_020PLUS(cpu)) {
         // In supervisor+master mode: switch to ISP for the exception frame
         cpu->msp = cpu->a[7];
         cpu->a[7] = cpu->ssp;
@@ -821,9 +859,10 @@ static inline void enter_exception_supervisor(cpu_t *restrict cpu) {
 }
 
 // Raise a CPU exception by pushing state and loading exception vector.
-// On 68030, determines frame format from vector number: vectors 5 (divide by
-// zero), 6 (CHK/CHK2), 7 (TRAPV/TRAPcc), and 9 (trace) use Format $2 (adds
-// instruction address); all others use Format $0. Uses VBR on 68030.
+// On the 68020+ the frame is Format `format` ($0, or $2/$3, which add the
+// instruction address); exception() below picks it from the vector: 5
+// (divide by zero), 6 (CHK/CHK2), 7 (TRAPV/TRAPcc) and 9 (trace) take $2,
+// all others $0.  Uses VBR on the 68020+.
 //
 // Neither the frame push nor the vector fetch is checked for a fault here
 // (a VBR or SSP pointing at unmapped memory).  Such a fault leaves
@@ -833,7 +872,7 @@ static inline void enter_exception_supervisor(cpu_t *restrict cpu) {
 // during their own frame push or vector fetch as the double fault that halts
 // the CPU (M68000PRM / MC68030UM: a bus error while processing a bus error,
 // address error or reset).
-static inline void exception(cpu_t *restrict cpu, uint32_t vector, uint32_t pc, uint16_t sr) {
+static inline void exception_format(cpu_t *restrict cpu, uint32_t vector, uint32_t pc, uint16_t sr, int format) {
     // A 68000 address error is pending: the instruction stopped at the
     // faulting access, so whatever it would have raised after it (CHK, a
     // divide by zero from the suppressed operand, TRAPV) never happens.
@@ -842,25 +881,11 @@ static inline void exception(cpu_t *restrict cpu, uint32_t vector, uint32_t pc, 
     // Trace all exceptions (bus errors have their own dedicated path with richer info;
     // this records generic exceptions — illegal instruction, privilege violation,
     // trace, TRAPs, FPU, interrupts, etc. — that otherwise go untracked).
-    if (vector != 0x008)
+    if (vector != M68K_VEC_BUS)
         exc_trace_record(vector, cpu->instruction_pc, pc, 0, 0, cpu->vbr, sr, 0, 0);
     enter_exception_supervisor(cpu);
 
-    if (cpu->cpu_model >= CPU_MODEL_68030) {
-        // Determine frame format from exception vector number
-        uint32_t vec_num = vector / 4;
-        int format = 0;
-        // Vectors 5,6,7,9 and FPU exceptions (48-54) use Format $2 on 68020+.
-        // On the 68040, FP post-instruction exceptions use Format $3 instead —
-        // same 6-word size, but the extra long is the effective address.  Our
-        // synchronous FPU model has no pending mid-instruction EA, so the
-        // instruction address stands in for it (documented divergence).
-        if (vec_num == 5 || vec_num == 6 || vec_num == 7 || vec_num == 9 || (vec_num >= 48 && vec_num <= 54)) {
-            format = 2;
-            if (cpu->cpu_model >= CPU_MODEL_68040 && vec_num >= 48 && vec_num <= 54)
-                format = 3;
-        }
-
+    if (CPU_IS_020PLUS(cpu)) {
         if (format == 2 || format == 3) {
             // Format $2/$3: push instruction address (4 bytes) before format word
             cpu->a[7] -= 4;
@@ -886,6 +911,28 @@ static inline void exception(cpu_t *restrict cpu, uint32_t vector, uint32_t pc, 
         cpu->pc = memory_read_uint32(vector);
         cpu->trace = 0;
     }
+}
+
+// exception_format with the format the vector implies.  The coprocessor
+// interface's post-instruction exceptions (an MC68851's configuration error,
+// for one) choose Format $2 themselves through exception_format.
+static inline void exception(cpu_t *restrict cpu, uint32_t vector, uint32_t pc, uint16_t sr) {
+    int format = 0;
+    if (CPU_IS_020PLUS(cpu)) {
+        // Determine frame format from exception vector number
+        uint32_t vec_num = vector / 4;
+        // Vectors 5,6,7,9 and FPU exceptions (48-54) use Format $2 on 68020+.
+        // On the 68040, FP post-instruction exceptions use Format $3 instead —
+        // same 6-word size, but the extra long is the effective address.  Our
+        // synchronous FPU model has no pending mid-instruction EA, so the
+        // instruction address stands in for it (documented divergence).
+        if (vec_num == 5 || vec_num == 6 || vec_num == 7 || vec_num == 9 || (vec_num >= 48 && vec_num <= 54)) {
+            format = 2;
+            if (CPU_IS_68040(cpu) && vec_num >= 48 && vec_num <= 54)
+                format = 3;
+        }
+    }
+    exception_format(cpu, vector, pc, sr, format);
 }
 
 // Push the MC68040 format $7 access-error frame (30 words, MC68040UM §8.4.4).
@@ -973,7 +1020,7 @@ static inline void bus_error_double_fault(cpu_t *restrict cpu, uint32_t faulting
     cpu->halted = 1;
     g_bus_error_pending = false;
     memory_end_sprint(g_bus_error_instr_ptr);
-    exc_trace_record(0x008, faulting_pc, saved_pc, fault_addr, rw, cpu->vbr, saved_sr, format, kind);
+    exc_trace_record(M68K_VEC_BUS, faulting_pc, saved_pc, fault_addr, rw, cpu->vbr, saved_sr, format, kind);
 }
 
 // Bus error with retry semantics for MMU-enabled OS kernels (A/UX).
@@ -984,6 +1031,69 @@ static inline void bus_error_double_fault(cpu_t *restrict cpu, uint32_t faulting
 static __attribute__((noinline, cold)) void exception_bus_error_retry(cpu_t *restrict cpu, uint32_t fault_addr,
                                                                       uint32_t rw) {
     uint32_t faulting_pc = cpu->instruction_pc;
+    // The retry restarts the instruction, so it must find the registers as
+    // they were when the instruction began.  On hardware the 68030 suspends
+    // the instruction at the fault and continues the bus cycle after RTE
+    // (Linux's bus_error030 relies on that), and the 68040 restarts one whose
+    // results were never written.  Here the op body has run on with a garbage
+    // operand (all ones), so put back what it overwrote, from the copy taken
+    // when the fault latched (memory.c):
+    //   - every data register: an effective address never changes one, so
+    //     the copy holds the pre-instruction value (A/UX 1.1's stdio retried
+    //     MOVE.L $4019E4(,D0.L*4),D0 with D0 = $FFFFFFFF, the fill value);
+    //   - the destination of MOVEA/ADDA/SUBA, which ld.so and libc read in
+    //     their own effective address or sum (SUBA.L 32(A5),A0 left A0 one
+    //     off; MOVEA.L (0,A0,D2.L*4),A0 retried from A0 = $FFFFFFFF).
+    //   - an address register the instruction stepped or moved before the
+    //     faulting access, recognised by its value in the copy against the
+    //     faulting address and the access width:
+    //       the <ea> operand's (An)+ (An = addr + size) or -(An) (An = addr)
+    //       on a data read;
+    //       RTS/RTD's pop (SP = addr; the op went on to SP += 4 and jumped to
+    //       the fill value, which the decoders never execute: the fault ends
+    //       the sprint before the next instruction);
+    //       LINK's push (SP = addr + 4 after the push's own rollback; the op
+    //       then set An = SP and added the displacement);
+    //       UNLK's pop (An = addr, read before SP moves; the op then set
+    //       SP = An + 4 and loaded An with the fill value).
+    // All of it is done here, on the cold path, so the decoders run these
+    // instructions with no "did the access fault" test: one after every
+    // operand read cost them 1-3 % of their host instructions (the bench
+    // gate's metric A).  The write_ea_* helpers still roll back their own
+    // destination step.
+    if (g_bus_fault_regs_valid) {
+        g_bus_fault_regs_valid = false;
+        const uint32_t *snap = g_bus_fault_regs; // d[8] then a[8], at the fault
+        memcpy(cpu->d, snap, 8 * sizeof(uint32_t));
+        uint16_t op = memory_debug_read_uint16(faulting_pc);
+        unsigned an = (op >> 9) & 7u;
+        bool movea = (op & 0xE1C0u) == 0x2040u; // 0010/0011 rrr 001 <ea>: MOVEA.L / MOVEA.W
+        bool adda_suba = (op & 0xB0C0u) == 0x90C0u; // 1101/1001 rrr s11 <ea>
+        if (movea || adda_suba)
+            cpu->a[an] = snap[8 + an];
+        unsigned r = op & 7u;
+        if (op == 0x4E75u || op == 0x4E74u) { // RTS / RTD
+            if (snap[15] == fault_addr)
+                cpu->a[7] = fault_addr;
+        } else if ((op & 0xFFF8u) == 0x4E58u) { // UNLK An
+            if (r != 7 && snap[8 + r] == fault_addr) {
+                cpu->a[r] = fault_addr;
+                cpu->a[7] = snap[15];
+            }
+        } else if ((op & 0xFFF8u) == 0x4E50u || (op & 0xFFF8u) == 0x4808u) { // LINK.W / LINK.L An
+            if (snap[15] == fault_addr + 4) {
+                cpu->a[r] = snap[8 + r];
+                cpu->a[7] = fault_addr + 4;
+            }
+        } else if (rw && fault_addr - faulting_pc >= 22u) { // a data read through <ea>'s (An)+ / -(An)
+            unsigned mode = (op >> 3) & 7u;
+            uint32_t step = (g_bus_fault_size == 1 && r == 7) ? 2 : g_bus_fault_size;
+            if (mode == 3 && snap[8 + r] - fault_addr == step)
+                cpu->a[r] = fault_addr;
+            else if (mode == 4 && snap[8 + r] == fault_addr)
+                cpu->a[r] = fault_addr + step;
+        }
+    }
     uint16_t saved_sr = cpu_get_sr(cpu);
     uint32_t saved_pc = faulting_pc; // retry: RTE restarts the instruction
 
@@ -997,7 +1107,7 @@ static __attribute__((noinline, cold)) void exception_bus_error_retry(cpu_t *res
     if (cpu->cpu_model == CPU_MODEL_68000) {
         format = 0;
         push_group0_frame_68000(cpu, saved_pc, saved_sr, fault_addr, rw, fc, false);
-    } else if (cpu->cpu_model >= CPU_MODEL_68040) {
+    } else if (CPU_IS_68040(cpu)) {
         format = 0x7;
         push_access_error_frame_040(cpu, saved_pc, saved_sr, fault_addr, rw, fc, g_bus_error_is_pmmu);
     } else {
@@ -1008,7 +1118,7 @@ static __attribute__((noinline, cold)) void exception_bus_error_retry(cpu_t *res
         bus_error_double_fault(cpu, faulting_pc, saved_pc, fault_addr, rw, saved_sr, format, 1);
         return;
     }
-    cpu->pc = memory_read_uint32(cpu->vbr + 0x008);
+    cpu->pc = memory_read_uint32(cpu->vbr + M68K_VEC_BUS);
     if (g_bus_error_pending) {
         bus_error_double_fault(cpu, faulting_pc, saved_pc, fault_addr, rw, saved_sr, format, 2);
         return;
@@ -1016,7 +1126,7 @@ static __attribute__((noinline, cold)) void exception_bus_error_retry(cpu_t *res
     cpu->trace = 0;
     // (Retry: saved_pc == faulting_pc always, so the 68000 path's same-PC
     // tracking reset in exception_bus_error never applies here.)
-    exc_trace_record(0x008, faulting_pc, saved_pc, fault_addr, rw, cpu->vbr, saved_sr, format, 0);
+    exc_trace_record(M68K_VEC_BUS, faulting_pc, saved_pc, fault_addr, rw, cpu->vbr, saved_sr, format, 0);
 }
 
 // Raise a bus error with skip semantics (68030 Format $B frame, 68040 format
@@ -1041,6 +1151,7 @@ static __attribute__((noinline, cold)) void exception_bus_error(cpu_t *restrict 
     // its handler may legitimately retry the instruction.
     bool addr_err = g_bus_error_is_address;
     g_bus_error_is_address = false;
+    g_bus_fault_regs_valid = false; // skip semantics: nothing restarts, the copy is moot
     if (addr_err) {
         // Back to the state at the fault (see m68k_raise_address_error).
         memcpy(cpu->d, g_m68k_fault_regs, sizeof g_m68k_fault_regs);
@@ -1060,7 +1171,7 @@ static __attribute__((noinline, cold)) void exception_bus_error(cpu_t *restrict 
     uint16_t fc = (uint16_t)(g_bus_error_fc & 0x7);
 
     if (cpu->cpu_model == CPU_MODEL_68000) {
-        uint32_t vec = addr_err ? 0x00Cu : 0x008u;
+        uint32_t vec = addr_err ? M68K_VEC_ADDR : M68K_VEC_BUS;
         push_group0_frame_68000(cpu, saved_pc, saved_sr, fault_addr, rw, fc, addr_err);
         if (g_bus_error_pending) {
             bus_error_double_fault(cpu, faulting_pc, saved_pc, fault_addr, rw, saved_sr, 0, 1);
@@ -1082,7 +1193,7 @@ static __attribute__((noinline, cold)) void exception_bus_error(cpu_t *restrict 
     // next instruction; the deferred fault is delivered after the faulting
     // instruction completed, matching the $B path below).
     uint16_t format;
-    if (cpu->cpu_model >= CPU_MODEL_68040) {
+    if (CPU_IS_68040(cpu)) {
         format = 0x7;
         push_access_error_frame_040(cpu, saved_pc, saved_sr, fault_addr, rw, fc, g_bus_error_is_pmmu);
     } else {
@@ -1097,7 +1208,7 @@ static __attribute__((noinline, cold)) void exception_bus_error(cpu_t *restrict 
         return;
     }
 
-    cpu->pc = memory_read_uint32(cpu->vbr + 0x008);
+    cpu->pc = memory_read_uint32(cpu->vbr + M68K_VEC_BUS);
     if (g_bus_error_pending) {
         bus_error_double_fault(cpu, faulting_pc, saved_pc, fault_addr, rw, saved_sr, format, 2);
         return;
@@ -1112,7 +1223,7 @@ static __attribute__((noinline, cold)) void exception_bus_error(cpu_t *restrict 
     if (saved_pc != faulting_pc)
         cpu->last_bus_error_pc = 0;
 
-    exc_trace_record(0x008, faulting_pc, saved_pc, fault_addr, rw, cpu->vbr, saved_sr, format, 0);
+    exc_trace_record(M68K_VEC_BUS, faulting_pc, saved_pc, fault_addr, rw, cpu->vbr, saved_sr, format, 0);
 }
 
 // Check if a pending interrupt should be serviced.  Level 7 is non-maskable on
@@ -1131,7 +1242,7 @@ static inline void cpu_check_interrupt(cpu_t *restrict cpu) {
         if (cpu->ipl == 7)
             cpu->nmi_edge = 0;
         cpu->interrupt_mask = cpu->ipl;
-        exception(cpu, 0x60 + 4 * cpu->ipl, cpu->pc, sr); // vector includes VBR on 68030
+        exception(cpu, M68K_VEC_SPURIOUS + 4 * cpu->ipl, cpu->pc, sr); // vector includes VBR on 68030
     }
 }
 
@@ -1152,7 +1263,7 @@ static inline void cpu_check_interrupt(cpu_t *restrict cpu) {
 static inline void m68k_bus_error_latch_settle(cpu_t *restrict cpu, uint32_t *instructions) {
     if (cpu->supervisor || g_bus_error_pending)
         return;
-    uint32_t pc = cpu->cpu_model >= CPU_MODEL_68030 ? cpu->pc : (cpu->pc & 0x00FFFFFFu);
+    uint32_t pc = CPU_IS_020PLUS(cpu) ? cpu->pc : (cpu->pc & 0x00FFFFFFu);
     if (pc != cpu->last_bus_error_pc)
         cpu->last_bus_error_pc = 0;
     else if (instructions && *instructions > 1) {
@@ -1164,7 +1275,7 @@ static inline void m68k_bus_error_latch_settle(cpu_t *restrict cpu, uint32_t *in
 static inline void write_sr(cpu_t *restrict cpu, uint16_t sr) {
     bool new_s = (sr >> 13) & 1;
 
-    if (cpu->cpu_model >= CPU_MODEL_68030) {
+    if (CPU_IS_020PLUS(cpu)) {
         bool old_s = cpu->supervisor;
         bool new_m = (sr >> 12) & 1;
         if (cpu->supervisor) {
@@ -1243,7 +1354,7 @@ static inline void write_sr(cpu_t *restrict cpu, uint16_t sr) {
     cpu->supervisor = new_s;
     cpu->interrupt_mask = (sr >> 8) & 7;
     write_ccr(cpu, sr);
-    // Arm tracing at the right instruction.  The decoders sample _saved_trace
+    // Arm tracing at the right instruction.  The decoders sample saved_trace
     // once per SPRINT, so an instruction that SETS T1 mid-sprint would not
     // start tracing until the next sprint -- potentially thousands of
     // instructions later.  Ending the sprint here makes the next one sample T1
@@ -1267,24 +1378,24 @@ static inline void write_sr(cpu_t *restrict cpu, uint16_t sr) {
 
 // Exception helpers
 static inline void exception_divide_by_zero(cpu_t *restrict cpu) {
-    exception(cpu, 0x14, cpu->pc, cpu_get_sr(cpu));
+    exception(cpu, M68K_VEC_ZERODIV, cpu->pc, cpu_get_sr(cpu));
 }
 static inline void chk_exception(cpu_t *restrict cpu) {
-    exception(cpu, 0x18, cpu->pc, cpu_get_sr(cpu));
+    exception(cpu, M68K_VEC_CHK, cpu->pc, cpu_get_sr(cpu));
 }
 static inline void trapv(cpu_t *restrict cpu) {
-    exception(cpu, 0x1c, cpu->pc, cpu_get_sr(cpu));
+    exception(cpu, M68K_VEC_TRAPV, cpu->pc, cpu_get_sr(cpu));
 }
 static inline void privilege_violation(cpu_t *restrict cpu) {
     // MC68030UM 8.1.6: the saved PC is the first word of the violating instruction.
-    exception(cpu, 0x020, cpu->instruction_pc, cpu_get_sr(cpu));
+    exception(cpu, M68K_VEC_PRIV, cpu->instruction_pc, cpu_get_sr(cpu));
 }
 static inline void trap(cpu_t *restrict cpu, int trap_num) {
-    exception(cpu, 0x080 + trap_num * 4, cpu->pc, cpu_get_sr(cpu));
+    exception(cpu, M68K_VEC_TRAP0 + trap_num * 4, cpu->pc, cpu_get_sr(cpu));
 }
 static inline void a_trap(cpu_t *restrict cpu) {
     // MC68030UM 8.1.5: the saved PC is the address of the unimplemented instruction.
-    exception(cpu, 0x28, cpu->instruction_pc, cpu_get_sr(cpu));
+    exception(cpu, M68K_VEC_LINEA, cpu->instruction_pc, cpu_get_sr(cpu));
 }
 // MC68000 code-fetch bus error: the prefetch that faulted left the PC advanced
 // past the start of the control-transfer instruction that branched into the
@@ -1348,6 +1459,19 @@ static inline void f_trap(cpu_t *restrict cpu, uint16_t opcode) {
     // mis-detected as a double bus error → HALT → GLU reset → POST → SCC poll.
     // (Headless scheduler.run happened to have the page ready on retry, so it
     // booted — masking the bug.)  See memory project_iifx_aux_8bpp_scc_iop_hang.
+    // A PMMU fault on a LATER word of the instruction -- an extension word on
+    // the next, not-yet-mapped page -- also wins over the line-F trap: the
+    // decoder saw the faulted fetch's all-ones word and took it for an
+    // invalid encoding.  Taking the trap anyway entered supervisor state with
+    // the fault still pending, and the epilogue then delivered it as a
+    // supervisor fault at a user PC: Linux oopsed ("Bad PC value") in xfwm4
+    // on an FPU instruction straddling a page boundary on a 68040.
+    if (__builtin_expect(g_bus_error_pending, 0) && g_bus_error_is_pmmu && g_bus_error_address != cpu->instruction_pc &&
+        g_bus_error_address - cpu->instruction_pc < 22u) {
+        g_bus_error_pending = false;
+        exception_bus_error_retry(cpu, g_bus_error_address, 1);
+        return;
+    }
     if (__builtin_expect(g_bus_error_pending, 0) && g_bus_error_address == cpu->instruction_pc) {
         bool is_pmmu = g_bus_error_is_pmmu;
         g_bus_error_pending = false;
@@ -1390,7 +1514,7 @@ static inline void f_trap(cpu_t *restrict cpu, uint16_t opcode) {
         return;
     }
     // MC68030UM 8.1.5: the saved PC is the address of the F-line instruction.
-    exception(cpu, 0x2C, cpu->instruction_pc, cpu_get_sr(cpu));
+    exception(cpu, M68K_VEC_LINEF, cpu->instruction_pc, cpu_get_sr(cpu));
 }
 
 // Advance cpu->pc past EA extension words (68030 exception path only).
@@ -1445,7 +1569,7 @@ static inline void skip_ea_extension_words(cpu_t *restrict cpu, int mode, int re
 // Raise illegal instruction exception (vector 4).
 // Stacked PC points to the first word of the illegal instruction (per M68000 PRM).
 static inline void illegal_instruction(cpu_t *restrict cpu) {
-    exception(cpu, 0x010, cpu->instruction_pc, cpu_get_sr(cpu));
+    exception(cpu, M68K_VEC_ILLEGAL, cpu->instruction_pc, cpu_get_sr(cpu));
 }
 
 #endif // CPU_INTERNAL_H

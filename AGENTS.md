@@ -15,6 +15,7 @@ case there is nothing to do.
 
 - `src/core/`: Platform-agnostic emulator (cpu/, memory/, peripherals/, scheduler/, debug/, storage/, network/, shell/, object/, vfs/, plus the system and machine-configuration files at its root)
 - `src/peeler/`: In-tree archive library (StuffIt/Compact Pro/Zip archives; BinHex/MacBinary/gzip wrappers) over byte sources; its archives are VFS namespaces and it backs the `files.archive` object. See `docs/guide/peeler.md`.
+- `src/codec/`: In-tree codec library, the one place for compression, decompression and checksums (DEFLATE/zlib both ways; ADC, bzip2, LZFSE/LZVN, LZMA/xz decode; CRC-32/64, Adler-32), shared by peeler, the image layer (UDIF/NDIF/QCOW2) and the PNG/PDF/UDIF writers; depends on nothing. See `docs/internals/codec/codec.md`.
 - `src/platform/`: Platform-specific code (wasm/, headless/)
   - `wasm/`: WebAssembly platform for browser (em_main.c, em_audio.c, em_video.c) — compiled with Emscripten
   - `headless/`: Native command-line platform for testing (headless_main.c)
@@ -26,7 +27,7 @@ case there is nothing to do.
   internals; `docs/user/` (end-user docs, no source checkout needed);
   `docs/reference/` (granny-smith-agnostic hardware/protocol/format
   reference: `hardware/`, `machines/<family>/`, `protocols/`, `formats/`,
-  planned `os/`), with one family/machine/device page set per machine
+  `os/`), with one family/machine/device page set per machine
   family — pages not yet written are placeholder stubs, marked
   `<!-- gs-doc-status: stub -->`; `docs/articles/` (curated long-form);
   `docs/notes/` (investigation logs, not reference). `docs/internals/`
@@ -79,7 +80,7 @@ Emulator modules (e.g., scsi, cpu) have `.c`/`.h` files in `src/core/*/` and doc
 68K fragments — `src/core/peripherals/nubus/vrom68k/`. Any m68k-targeted
 binutils works; override `M68K_AS`/`M68K_OBJCOPY` if yours differ. Shipped in
 the devcontainer image.)  
-**Local server:** `make run` (builds, then `scripts/dev_server.py` on :8080 — or the next free port if another checkout already holds it; each port is its own browser origin, so parallel instances do not share OPFS, localStorage or service workers). `RUN_PORT=n` to choose.  
+**Local server:** `make run` (builds, then `scripts/dev-server.py` on :8080 — or the next free port if another checkout already holds it; each port is its own browser origin, so parallel instances do not share OPFS, localStorage or service workers). `RUN_PORT=n` to choose.  
 **CI:** GitHub Actions workflows in `.github/workflows/`
 
 ## Building and Testing
@@ -91,7 +92,7 @@ the devcontainer image.)
 
 **Run tests:**
 - Unit tests: `make -j$(nproc) -C tests/unit run` (~1.5 min at -j8; ~6 min serial) — uses the
-  `third-party/single-step-tests` (68000, MAME-derived), `third-party/m68k-test` (68000/68030/68040,
+  `third-party/single-step-tests` (68000, MAME-derived), `third-party/m68k-test` (68000/68020/68030/68040,
   sail model) and `third-party/powerpc-test` (601) corpora; all are submodules, so init them first.
   `CPU_TEST_PREDECODE=1`/`0` routes the CPU suites through the predecoded or the switch executor
 - Integration tests: `make integration-test` (all three tiers: the better part of an hour even with `-j$(nproc)`; `TIER=unit` takes about a minute, `TIER=matrix` about fifteen at -j — see docs/guide/TESTING.md) — builds headless emulator, runs tests in `tests/integration/`
@@ -107,7 +108,7 @@ the devcontainer image.)
 **What to test locally, and what to leave to CI.** Test what you work
 on: the row for the specific use case, and the rows of the specific
 machine family whose code you modified (a change to shared machinery —
-`av/cuda.c`, the SCSI model, the SCRIPTS engine — means the rows of every
+`core/peripherals/cuda.c`, the SCSI model, the SCRIPTS engine — means the rows of every
 family that uses it). Beyond that, broad testing — `make integration-test`
 over all rows — is in general left to CI: push the branch and open (or
 update) a PR, and CI runs the whole suite while the local machine stays
@@ -198,6 +199,7 @@ to not break this rule in the first place.
 **Debug tools:**
 - `tools/disasm/disasm` — standalone 68K disassembler for ROM images and binaries (see `.agents/skills/disasm-tool/`)
 - `build/headless/gs-headless` — headless emulator with TCP shell for interactive debugging (see `.agents/skills/headless-debug/`)
+- `recorder` — records the screen and sound to a lossless video file, headless (`--record=<path>.mkv`) or in the browser (see `.agents/skills/screen-recording/`)
 
 - Core code prints through the output sink (`out_printf` / `out_puts` / `out_write`, `src/core/out.h`), never `printf`: the text reaches the client whose request it is (a terminal line's output records, a page leaf's answer). `LOG(...)` lines and text printed outside any request land in the **Terminal console** (browser terminal panel), not the JS console
 - In E2E tests, artifacts (traces, screenshots) land in `tests/e2e/test-results/<test-name>-<project>/`
@@ -216,7 +218,8 @@ to not break this rule in the first place.
 - Memory logpoints fire on **read** or **write** accesses without halting:
   - `debug.logpoints.add addr=<addr> mode=write width=l message="…"` — log every write (`mode=read` / `mode=rw` likewise; `width` is `b`/`w`/`l`)
   - Default category is `memory` (enable with `log.set memory 1`)
-  - `message=` is a fire-time template (see `docs/internals/core/shell/shell.md`): `${machine.cpu.pc}` splices any expression; `$value`, `$addr`, `$size` are per-fire bindings
+  - `message=` is a fire-time template (see `docs/internals/core/lua/lua.md`, "Conditions and templates"): `${machine.cpu.pc}` splices any expression, `${value:08x}` formats; `$value`, `$addr`, `$size` are per-fire bindings
+  - A breakpoint condition (`debug.breakpoints.add addr condition='…'`) is a Lua expression; `$pc`, `&&`, `||`, `!=` are accepted too
   - Implemented without slowing the fast path: covered pages are zeroed in the
     SoA arrays so only logged pages take the slow-path penalty (see `docs/internals/core/memory/memory.md`)
 - Bus-error / exception trace ring is always on; dump with `debug.exceptions [filter]`,
@@ -262,16 +265,26 @@ simulated network are its siblings at the root:
   `mmu.peek(addr, [size], [space])` the same way —
   `docs/internals/core/debug/debug_mmu.md`),
   `machine.memory`, `machine.rom`, `machine.via1`/`via2`,
-  `machine.scc`, `machine.rtc`, `machine.adb.keyboard` / `machine.adb.mouse`,
-  `machine.floppy.drive[N].disk`, `machine.scsi.device[N].image`,
+  `machine.scc`, `machine.rtc`, `machine.adb.keyboard` / `machine.adb.mouse`
+  (the input path on every machine; the node is *labelled* ADB only where
+  there is an ADB bus — "COPS" on a Lisa, "Keyboard & Mouse" on a Plus),
+  `machine.floppy.drive[N].image`, `machine.scsi.device[N].image` (one
+  `image` node under every drive and in `files.images[N]`:
+  `docs/internals/core/storage/image_kind.md` §3),
   `machine.sound`, `machine.screen`, `machine.nubus` / `machine.pci` (only
-  on a machine with that bus; `slot[N]` collections); the AV machines add
+  on a machine with that bus; `slot[N]` collections with a node for every
+  declared slot, `empty` true and no `card` child when nothing is seated);
+  the AV machines add
   `machine.dsp` (the DSP3210 aux core), `machine.videoin` and
   `machine.audioin` (host camera/microphone source surfaces). (Lisa adds
-  `machine.hd` (ProFile) and `machine.power`.)
+  `machine.hd` (ProFile, `machine.hd.image`) and `machine.power`; the G3
+  desktop adds `machine.ata.device[U].image`.)
 - **emulator services** (siblings of `machine`, in this fixed root order):
-  `scheduler`, `checkpoint`, `files` (host files, disk images and mounts:
-  `files.ls`/`cp`/`hd_create`/…, `files.images[N]`, `files.mounts[N]`,
+  `scheduler`, `checkpoint`, `recorder` (the screen and sound to a
+  lossless `.mkv` on the guest's clock: `recorder.start(path)` /
+  `recorder.stop()`; `docs/internals/core/record/record.md`), `files`
+  (host files, disk images and mounts:
+  `files.ls`/`cp`/`create`/…, `files.images[N]`, `files.mounts[N]`,
   `files.archive`), `debug` (+ `.find`, `.mac`, `breakpoints`/`logpoints`/
   `watchpoints`), `log` (`log.set`, `log.levels`, `log.category["scsi"]`),
   `shell`, `catalog` (what the emulator can build or fit: `models`,
@@ -302,24 +315,26 @@ method that returns nothing, or to an `{error}` object on any failure — so
 check success with `gsOk(r)` (or `=== true` for a boolean method), never
 `r !== null`; write an attribute as `gsEval('machine.cpu.d0', [v])`, never as
 a `"path = value"` string (docs/internals/core/object/object-model.md, "The result
-contract"). Inside the shell (v2 script language —
-see `docs/internals/core/shell/shell.md`), the same tree is reachable via:
+contract"). Scripts are Lua (`docs/internals/core/lua/lua.md`): the tree's root
+children are globals, and
 
-  machine.cpu.pc                 # bare path → read (& print at the REPL)
-  machine.cpu.d0 = 0x1234        # path = expr → typed write
-  machine.cpu.step 1000          # path arg → method call (argument mode)
-  machine.cpu.step(1000)         # call form, usable in any expression
-  let t0 = scheduler.host_user_ns  # typed binding; read back as $t0
-  echo "pc=${machine.cpu.pc:08x}"  # ${…} interpolation inside strings
+  machine.cpu.pc                        -- attribute read
+  machine.cpu.d0 = 0x1234               -- typed write
+  machine.cpu.step(1000)                -- method call
+  machine.boot{model = "plus", rom = vars.ROM}   -- named arguments: a trailing table
+  local t0 = scheduler.host_user_ns
+  echo(F"pc=${machine.cpu.pc:08x}")     -- F"…" templates; gs.try, gs.ok, gs.bytes
 
-The v2 language also has `if`/`elif`/`else`, `while`, `for … in`,
-`break`/`continue`, `def` functions (`shell.functions`), `assert EXPR
-["msg"]`, `alias NAME = PATH` reference bindings, and `try(EXPR,
-FALLBACK)`/`none` for expected-failure probes. Scripts print nothing
-implicitly (use `echo`); the first error aborts the script.
+A tree error is a Lua error (`pcall`, `gs.try`); the first uncaught one
+aborts the script. Integration tests are `test.lua` with
+`tests/integration/lib/mac.lua`. A terminal or daemon line is either a
+command line -- a tree path, a command word or `$alias` with argument-mode
+words (`machine.cpu.step 1000`, `files.ls /tmp`, `machine.cpu.d0 = 0x10`) --
+or a Lua chunk (`docs/internals/core/lua/lua.md`, "The terminal").
 
-A terminal line is a script job (`REQ_SCRIPT` on the mailbox, run on the
-job thread; `gsEvalLine` in `bus/emulator.ts` is its only caller);
+A terminal line is a script job (`REQ_SCRIPT` on the mailbox, run as a
+coroutine task the drain steps -- `docs/internals/core/job/job.md`;
+`gsEvalLine` in `bus/emulator.ts` is its only caller);
 everything else on the page goes through `gsEval`. There is no other
 JS→C path: no `ccall`, no `Module.on*` callback carrying machine state
 (the core's events come back on the mailbox's event ring — see

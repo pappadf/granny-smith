@@ -20,16 +20,16 @@ EXTRA_SRCS   := ../../../../src/machines/lisa/lisa_fdc.c \
                 ../../../../src/core/storage/storage.c \
                 ../../../../src/peeler/lib/appledouble.c \
                 ../../../../src/core/storage/image_ndif.c \
-                ../../../../src/core/crc32.c \
+                $(wildcard ../../../../src/codec/lib/*.c) \
                 ../../../../src/core/storage/image_udif.c \
-                ../../../../src/core/storage/inflate.c \
-                ../../../../src/core/storage/adc.c \
                 ../../../../src/core/storage/resource_fork.c \
                 ../../../../src/core/storage/macroman.c \
-                ../../../../src/core/storage/rsrc_dcmp.c \
                 fdc_stubs.c
 # lisa_fdc.h lives under machines/lisa, which is not on common.mk's default path.
 EXTRA_CFLAGS  = -I$(EMU_ROOT)/machines/lisa
 
 USE_SOURCE_LAYER := 1
+# The drive-to-image checkpoint reference the media controllers write
+EXTRA_SRCS += ../../../../src/core/storage/image_ref.c
+EXTRA_SRCS += ../../../../src/core/storage/image_access.c
 include ../../common.mk

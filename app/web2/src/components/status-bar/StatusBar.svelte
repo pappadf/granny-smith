@@ -4,6 +4,7 @@
   import { printer, reopenPrintedDocument } from '@/state/printer.svelte';
   import { setCapsLock, setCpuEngine } from '@/bus/emulator';
   import { shortModel } from '@/lib/machine';
+  import { formatSize } from '@/lib/format';
   import Icon from '../common/Icon.svelte';
   import ToggleChip from '../ui/ToggleChip.svelte';
   import DriveLight from '../ui/DriveLight.svelte';
@@ -11,6 +12,7 @@
   import ActivityDot from '../ui/ActivityDot.svelte';
   import { openContextMenu } from '../common/ContextMenu.svelte';
   import { revealInSystem } from '@/state/system.svelte';
+  import { recorder, formatRecordedTime } from '@/state/recorder.svelte';
 
   // Hidden before first machine start. Also surfaces during
   // pre-boot uploads so the user can see large-file progress in the
@@ -25,8 +27,12 @@
     crashed: 'Crashed',
   };
 
+  // A machine that switched itself off (machine.poweredOff) says so.
+  const POWERED_OFF = 'Powered off';
+  const shownLabel = $derived(machine.poweredOff ? POWERED_OFF : stateLabel[machine.status]);
+
   // Every non-empty label, laid invisibly under the shown one to size the field.
-  const stateSizers = Object.values(stateLabel).filter((l) => l);
+  const stateSizers = [...Object.values(stateLabel).filter((l) => l), POWERED_OFF];
 
   const desc = $derived(
     machine.model && machine.ram ? `${shortModel(machine.model)} · ${machine.ram}` : '',
@@ -116,7 +122,7 @@
   );
   const engineTitle = $derived(
     machine.engine === 'jit'
-      ? `CPU engine: predecoded interpreter + PowerPC JIT (${machine.jitSupervisor ? 'kernel code included' : 'user code only'}). ${machine.jitPct.toFixed(0)}% of the last second's instructions ran as translated code (${machine.jitRegions} regions, ${(machine.jitKb / 1024).toFixed(1)} MB compiled). Click to change.`
+      ? `CPU engine: predecoded interpreter + PowerPC JIT (${machine.jitSupervisor ? 'kernel code included' : 'user code only'}). ${machine.jitPct.toFixed(0)}% of the last second's instructions ran as translated code (${machine.jitRegions} regions, ${formatSize(machine.jitKb * 1024)} compiled). Click to change.`
       : machine.engine === 'predecoded'
         ? `CPU engine: predecoded interpreter${machine.ppc ? ' (the PowerPC JIT is off)' : ''}. Click to change.`
         : 'CPU engine: the plain interpreter (predecoding off). Click to change.',
@@ -161,6 +167,21 @@
     );
   }
 
+  // The recording indicator: a red dot, the recorded time -- emulated, so it
+  // stands still while the machine is paused, and says so -- the file size,
+  // and the frames dropped because the recorder fell behind, when any.
+  const recPaused = $derived(recorder.active && machine.status !== 'running');
+  const recTitle = $derived(
+    `Recording to ${recorder.path}: ${recorder.frames} frames, ${formatRecordedTime(recorder.seconds)} of emulated time, ${formatSize(recorder.bytes)}` +
+      (recorder.dropped
+        ? `; ${recorder.dropped} frames repeated because the recorder fell behind`
+        : '') +
+      (recorder.external
+        ? '; this card is presented by the GPU, so it is recorded at half rate at most'
+        : '') +
+      (recPaused ? '. The machine is paused: nothing is recorded until it runs' : ''),
+  );
+
   // The bar's state: no machine reads as idle.
   const barState = $derived(machine.status === 'no-machine' ? 'idle' : machine.status);
 
@@ -177,18 +198,33 @@
       <!-- Fixed width (the widest label sizes it) so the indicators that
            follow never shift when the state changes. -->
       <div class="gs-statusbar__item sb-item sb-state" title="Machine state">
-        <span class="glyph"
-          >{#if barState === 'crashed'}<Icon name="error" size="sm" />{:else}<StatusDot
+        <span class="glyph">
+          {#if barState === 'crashed'}<Icon name="error" size="sm" />{:else}<StatusDot
               class="dot"
               state={barState}
-            />{/if}</span
-        ><span class="text"
-          ><span class="label">{stateLabel[machine.status]}</span>{#each stateSizers as s (s)}<span
+            />{/if}
+        </span><span class="text">
+          <span class="label">{shownLabel}</span>{#each stateSizers as s (s)}<span
               class="sizer"
-              aria-hidden="true">{s}</span
-            >{/each}</span
-        >
+              aria-hidden="true"
+            >
+              {s}
+            </span>{/each}
+        </span>
       </div>
+      {#if recorder.active}
+        <div class="gs-statusbar__item sb-item sb-rec" title={recTitle} data-testid="recording">
+          <span class="rec-dot" aria-hidden="true">
+            <Icon name="circle-filled" size="sm" />
+          </span><span class="label rec-time">{formatRecordedTime(recorder.seconds)}</span><span
+            class="rec-size"
+          >
+            {formatSize(recorder.bytes)}
+          </span>
+          {#if recPaused}<span class="rec-paused">paused</span>{/if}
+          {#if recorder.dropped > 0}<span class="rec-dropped">{recorder.dropped} dropped</span>{/if}
+        </div>
+      {/if}
       {#if machine.drives.hd}
         <DriveLight label="HD" title="Hard disk" activity={machine.driveActivity.hd} />
       {/if}
@@ -270,9 +306,9 @@
           onclick={reopenPrintedDocument}
           oncontextmenu={(ev) => printer.document && printerMenu(ev, printer.document.printer)}
         >
-          <Icon name="file" size="sm" /><span class="printer-label"
-            >{printer.document.title || printer.document.name}</span
-          >
+          <Icon name="file" size="sm" /><span class="printer-label">
+            {printer.document.title || printer.document.name}
+          </span>
         </button>
       {/if}
       {#if activity.current}
@@ -286,8 +322,10 @@
               class="gs-statusbar__button upload-cancel"
               title="Cancel"
               aria-label="Cancel {activity.verb.toLowerCase()}"
-              onclick={() => activity.cancel?.()}>&times;</button
+              onclick={() => activity.cancel?.()}
             >
+              &times;
+            </button>
           {/if}
         </div>
       {/if}
@@ -377,6 +415,20 @@
   }
   .sb-speed :global(.icon) {
     opacity: var(--gs-statusbar-icon-opacity);
+  }
+  .sb-rec {
+    font-variant-numeric: var(--gs-numeric);
+  }
+  .rec-dot {
+    display: inline-flex;
+    color: var(--gs-danger-solid);
+  }
+  .rec-size,
+  .rec-paused {
+    opacity: var(--gs-statusbar-meta-opacity);
+  }
+  .rec-dropped {
+    color: var(--gs-statusbar-printer-error);
   }
   .sb-mips {
     font-variant-numeric: var(--gs-numeric);

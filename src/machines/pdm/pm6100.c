@@ -18,10 +18,6 @@
 // each total into its {2,8,32} MB banks (at most two).
 static const uint32_t pm6100_ram_options_kb[] = {8192, 10240, 12288, 16384, 24576, 40960, 73728, 0};
 
-// One internal manual-inject SuperDrive behind SWIM3, and no external
-// port — the PDM family has no second bay (Apple, "Power Macintosh
-// Computers" Developer Note, Table 3-7).
-
 // One standard 5 MB/s bus (the Curio 53C94 cell), internal + external.
 
 static const pdm_board_desc_t pm6100_board = {
@@ -30,6 +26,7 @@ static const pdm_board_desc_t pm6100_board = {
     .bank_layout = PDM_BANKS_MOVABLE,
     .bank_count = 2,
     .wait_state_penalty = 2, // pinned by the pdm-rom-ladder L7 bus-ratio row
+    .first_nubus_slot = 0xB, // slot $B decoded (the PDS adapter's window), never a connector
 };
 
 const hw_profile_t machine_pm6100 = {
@@ -50,7 +47,7 @@ const hw_profile_t machine_pm6100 = {
     .storage = mac_storage_scsi_cd_bay,
     .default_storage = mac_default_storage_hd0_cd3,
     .appletalk = true,
-    .cdrom_drive = &mac_cdrom_drive_applecd,
+    .cdrom_drive = &scsi_cd_drive_applecd_300i_plus,
 
     // No NuBus without the optional PDS adapter card, which carries the
     // bridge itself — so this model declares no slots AND no BART: the

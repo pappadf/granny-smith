@@ -26,6 +26,7 @@
 import { test, expect } from '../helpers/test';
 import * as path from 'node:path';
 import { gotoWeb2, stageOpfsFile } from '../helpers/web2-fs';
+import { uploadRomViaWelcome } from '../helpers/upload';
 
 const IICX_ROM = path.resolve(__dirname, '../../data/roms/iix-iicx-se30-97221136.rom');
 const VROM_8_24 = path.resolve(__dirname, '../../data/roms/mdc-8-24-revb-d1629664.vrom');
@@ -44,11 +45,7 @@ test('New Machine dialog: pick the 24AC card by name and boot it', async ({ page
   // Upload the IIcx ROM via the Welcome "Load ROM..." button. The persist
   // bumps the image revision, which re-scans the config slide (ROM + the two
   // staged vROMs).
-  const [romChooser] = await Promise.all([
-    page.waitForEvent('filechooser'),
-    page.getByRole('button', { name: 'Load ROM...' }).click(),
-  ]);
-  await romChooser.setFiles(IICX_ROM);
+  await uploadRomViaWelcome(page, IICX_ROM);
 
   // Open the dialog and select the IIcx (the Universal ROM also lights up
   // se30 / iix, so the pick is explicit).
@@ -68,9 +65,12 @@ test('New Machine dialog: pick the 24AC card by name and boot it', async ({ page
   await page.getByTestId('cfg-add-card').click();
   // One entry per declaration ROM (#346): every card on its generic ROM,
   // and the 8•24 and 24AC, whose vROMs are stored, on their real ones too
-  // (the 8•24 GC's is not, so it has no real entry); none is a file.
+  // (the 8•24 GC's is not, so it has no real entry), plus the Macintosh II
+  // Video Card, which has no substitute ROM and so only a real entry; none
+  // is a file.
   const card = page.locator('#cfg-add-card');
-  await expect(card.locator('option')).toHaveCount(5);
+  await expect(card.locator('option')).toHaveCount(6);
+  await expect(card.locator('option', { hasText: 'Macintosh II Video Card' })).toHaveCount(1);
   await expect(card.locator('option', { hasText: '24AC' })).toHaveCount(2);
   await expect(card.locator('option', { hasText: '24AC (real video ROM)' })).toHaveCount(1);
   await expect(card.locator('option', { hasText: 'GC (real video ROM)' })).toHaveCount(0);

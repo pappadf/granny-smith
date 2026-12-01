@@ -10,7 +10,7 @@
 // final cluster cut by the virtual size, a file that ends inside a cluster,
 // extended L2 entries, and the features the reader refuses.
 
-#include "deflate.h"
+#include "codec.h"
 #include "format_registry.h"
 #include "image_chunkmap.h"
 #include "image_qcow2.h"
@@ -48,8 +48,8 @@ static void put_header(uint8_t *f, uint32_t cluster_bits, uint64_t size, uint64_
 // `len` bytes of `in` as a raw DEFLATE stream (a zlib stream less its
 // 2-byte header and 4-byte Adler-32).  Returns the stream's length.
 static size_t raw_deflate(const uint8_t *in, size_t len, uint8_t *out, size_t cap) {
-    uint8_t *z = malloc(deflate_bound(len));
-    long n = deflate_zlib(NULL, in, len, z, deflate_bound(len), 6);
+    uint8_t *z = malloc(codec_enc_bound(CODEC_ZLIB, len));
+    long n = codec_encode(CODEC_ZLIB, 6, in, len, z, codec_enc_bound(CODEC_ZLIB, len));
     ASSERT_TRUE(n > 6 && (size_t)n - 6 <= cap);
     memcpy(out, z + 2, (size_t)n - 6);
     free(z);
@@ -317,7 +317,7 @@ TEST(qcow2_decode_cluster_checks_length) {
     uint8_t in[512], stream[1024], out[CL];
     memset(in, 0x33, sizeof in);
     size_t n = raw_deflate(in, sizeof in, stream, sizeof stream);
-    ASSERT_EQ_INT(-EINVAL, qcow2_decode_cluster(stream, n, CB, out, CL));
+    ASSERT_EQ_INT(-EIO, qcow2_decode_cluster(stream, n, CB, out, CL));
     uint8_t full[CL];
     memset(full, 0x44, CL);
     n = raw_deflate(full, CL, stream, sizeof stream);

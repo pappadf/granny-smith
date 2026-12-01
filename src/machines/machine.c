@@ -5,6 +5,7 @@
 // Machine profile registry plus the machine.* object-model surface.
 
 #include "machine.h"
+#include "drive_catalog.h"
 #include "machine_config.h"
 
 #include "adb.h"
@@ -16,6 +17,7 @@
 #include "machine_parts.h"
 #include "nubus.h"
 #include "object.h"
+#include "object_order.h"
 #include "out.h"
 #include "platform.h"
 #include "prom.h"
@@ -39,7 +41,7 @@ LOG_USE_CATEGORY_NAME("system");
 #include <time.h>
 
 // The built-in machine profiles, each defined in its family's machine file
-// (compact/plus.c, glue/{se30,iicx,iix}.c, mdu/{iici,iisi}.c, oss/iifx.c,
+// (compact/compact.c, glue/{se30,iicx,iix}.c (iix.c: the Macintosh IIs too), mdu/{iici,iisi}.c, oss/iifx.c,
 // mcu/, av/, pdm/, tnt/, gossamer/, lisa/lisa.c).  Declared here, not in
 // machine.h: the registry below is their only reader, so no other file has
 // to see every machine.
@@ -67,16 +69,57 @@ extern const hw_profile_t machine_ans500;
 extern const hw_profile_t machine_ans700;
 extern const hw_profile_t machine_pmg3dt;
 extern const hw_profile_t machine_pmg3mt;
+extern const hw_profile_t machine_mac128k;
+extern const hw_profile_t machine_mac512k;
+extern const hw_profile_t machine_mac512ke;
+extern const hw_profile_t machine_se;
+extern const hw_profile_t machine_sefdhd;
+extern const hw_profile_t machine_classic;
+extern const hw_profile_t machine_lc;
+extern const hw_profile_t machine_lcii;
+extern const hw_profile_t machine_classicii;
+extern const hw_profile_t machine_colorclassic;
+extern const hw_profile_t machine_pm7200;
+extern const hw_profile_t machine_pm7300;
+extern const hw_profile_t machine_pm7600;
+extern const hw_profile_t machine_pm8600;
+extern const hw_profile_t machine_pm9600;
+extern const hw_profile_t machine_wgs9150;
+extern const hw_profile_t machine_wgs9150_120;
+extern const hw_profile_t machine_lciii;
+extern const hw_profile_t machine_lciiip; // LC III+
+extern const hw_profile_t machine_lc520;
+extern const hw_profile_t machine_lc550;
+extern const hw_profile_t machine_colorclassicii; // Color Classic II
+extern const hw_profile_t machine_c610;
+extern const hw_profile_t machine_c650;
+extern const hw_profile_t machine_q610;
+extern const hw_profile_t machine_q650;
+extern const hw_profile_t machine_q800;
+extern const hw_profile_t machine_lc475;
+extern const hw_profile_t machine_lc575;
+extern const hw_profile_t machine_q605;
+extern const hw_profile_t machine_macii;
+extern const hw_profile_t machine_macii_pmmu;
+extern const hw_profile_t machine_maciifdhd;
 
 // Registry of built-in machine profiles.  A static const array iterated
 // directly: adding a machine is its extern above plus one entry here (this
 // file only), no runtime machine_register(), no MAX_MACHINES cap.
+// clang-format off: a renamed entry must not reflow the whole grid
 static const hw_profile_t *const builtin_machines[] = {
-    &machine_plus,   &machine_se30,   &machine_iicx,   &machine_iix,    &machine_iifx,   &machine_iici,
-    &machine_iisi,   &machine_q700,   &machine_q900,   &machine_q950,   &machine_q840av, &machine_q660av,
-    &machine_pm6100, &machine_pm7100, &machine_pm8100, &machine_pm7500, &machine_pm8500, &machine_pm9500,
-    &machine_ans500, &machine_ans700, &machine_pmg3dt, &machine_pmg3mt, &machine_lisa,   &machine_macxl,
+    &machine_plus,    &machine_se30,           &machine_iicx,        &machine_iix,    &machine_iifx,   &machine_iici,
+    &machine_iisi,    &machine_q700,           &machine_q900,        &machine_q950,   &machine_q840av, &machine_q660av,
+    &machine_pm6100,  &machine_pm7100,         &machine_pm8100,      &machine_pm7500, &machine_pm8500, &machine_pm9500,
+    &machine_ans500,  &machine_ans700,         &machine_pmg3dt,      &machine_pmg3mt, &machine_lisa,   &machine_macxl,
+    &machine_mac128k, &machine_mac512k,        &machine_mac512ke,    &machine_se,     &machine_sefdhd, &machine_classic,
+    &machine_lcii,    &machine_classicii,      &machine_colorclassic, &machine_pm7300, &machine_pm7600, &machine_pm8600,
+    &machine_pm9600,  &machine_wgs9150,        &machine_wgs9150_120, &machine_lciii,  &machine_lciiip, &machine_lc520,
+    &machine_lc550,   &machine_colorclassicii, &machine_c610,        &machine_c650,   &machine_q610,   &machine_q650,
+    &machine_q800,    &machine_pm7200,         &machine_lc475,       &machine_lc575,  &machine_q605,
+    &machine_macii,   &machine_macii_pmmu,     &machine_maciifdhd,   &machine_lc,
 };
+// clang-format on
 static const size_t builtin_machine_count = sizeof(builtin_machines) / sizeof(builtin_machines[0]);
 
 // Convert a floppy_kind_t to its wire string ("400k" / "800k" / "hd").
@@ -93,7 +136,7 @@ const char *floppy_kind_to_string(floppy_kind_t kind) {
 }
 
 // Convert an mmu_kind_t to its wire string ("none" / "68030_pmmu" / "68040" /
-// "ppc_601" / "ppc_604" / "lisa_segment").  This is the value the capability probe exports as
+// "ppc_601" / "ppc_604" / "lisa_segment" / "68851").  This is the value the capability probe exports as
 // `mmu.kind` so the debug UI can pick the right register views.
 const char *mmu_kind_to_string(mmu_kind_t kind) {
     switch (kind) {
@@ -109,6 +152,8 @@ const char *mmu_kind_to_string(mmu_kind_t kind) {
         return "ppc_601";
     case MMU_PPC_604:
         return "ppc_604";
+    case MMU_68851:
+        return "68851";
     }
     return "none";
 }
@@ -191,26 +236,30 @@ struct scsi *machine_scsi_bus_init(struct config *cfg, checkpoint_t *cp, const c
     // Power-on: the configuration's CD-ROM drives on this bus, empty.  SCSI is
     // not hot-plug -- the guest's CD driver claims its targets at the boot-time
     // bus scan -- so a drive must exist from power-on, disc or no disc.
-    const struct scsi_cd_drive *drive = cfg->machine->cdrom_drive;
-    for (int i = 0; drive && i < cfg->build_opts.n_storage; i++) {
+    for (int i = 0; i < cfg->build_opts.n_storage; i++) {
         const machine_storage_dev_t *d = &cfg->build_opts.storage[i];
-        if (d->type == STORAGE_DEV_CD && strcmp(d->bus, bus_id) == 0)
+        const struct scsi_cd_drive *drive = machine_cd_drive_model(cfg->machine, d);
+        if (drive && d->type == STORAGE_DEV_CD && strcmp(d->bus, bus_id) == 0)
             scsi_add_cd_drive(bus, d->unit, drive);
     }
     return bus;
 }
 
-// A card bus's checkpoint part: the bus and its drives.
-static void card_scsi_part_save(void *obj, checkpoint_t *cp) {
-    scsi_checkpoint(obj, cp);
+const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const machine_storage_dev_t *d) {
+    if (d && d->model[0])
+        return scsi_cd_drive_find(d->model); // validated when the document was read
+    return p ? p->cdrom_drive : NULL;
 }
+
+// A card bus's checkpoint part: the bus and its drives.
+MACHINE_PART_SAVE(scsi_checkpoint, scsi_t)
 
 void machine_card_scsi_buses(struct config *cfg, checkpoint_t *cp) {
     for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
         // Only a socket: a soldered controller is wired to the board's own bus.
         if (d->kind != PCI_SLOT_SOCKET || d->slot >= CARD_SCSI_SLOTS)
             continue;
-        const pci_card_kind_t *kind = pci_slot_kind(cfg->pci, d->slot);
+        const pci_card_kind_t *kind = pci_seated_kind(cfg->pci, d->slot);
         pci_device_t *dev = pci_slot_device(cfg->pci, d->slot);
         if (!kind || !dev || !kind->attach_scsi_bus)
             continue;
@@ -221,7 +270,7 @@ void machine_card_scsi_buses(struct config *cfg, checkpoint_t *cp) {
         snprintf(name, sizeof names[0], "pci_%d", d->slot);
         machine_part_begin(cfg, cp, name);
         scsi_t *bus = machine_scsi_bus_init(cfg, cp, name);
-        machine_part(cfg, cp, name, card_scsi_part_save, bus);
+        machine_part(cfg, cp, name, scsi_checkpoint_part, bus);
         cfg->card_scsi[d->slot] = bus;
         kind->attach_scsi_bus(dev, bus);
         LOG(1, "%s: SCSI bus of the card in %s", name, d->label ? d->label : "the slot");
@@ -326,9 +375,9 @@ static DEF_GETTER(attr_catalog_models) {
 
 // The storage devices the running machine was built with, the positions an
 // image can be attached to: {bus, bus_label, unit, position, type, present,
-// media, filename}, type hd or cd as machine.attach_media takes them,
+// media, source}, type hd or cd as machine.attach_media takes them,
 // present when an image is in it, media the bay as machine.attach_media
-// answers it ({bus, id, label}: what machine.eject_media takes) and filename
+// answers it ({bus, id, label}: what machine.eject_media takes) and source
 // the source path of the image in it ("" when empty) -- so a page that did
 // not attach the media (a checkpoint restore) can tell what is where.
 static DEF_GETTER(attr_machine_storage) {
@@ -351,16 +400,25 @@ static DEF_GETTER(attr_machine_storage) {
         val_map_put(m, "unit", val_int(d->unit));
         val_map_put(m, "position", val_str(position));
         val_map_put(m, "type", val_str(d->type == STORAGE_DEV_CD ? "cd" : "hd"));
+        // A CD-ROM drive's model: the one the configuration named, else the
+        // profile's.  (An ATAPI drive is its own device, not one of these.)
+        const struct scsi_cd_drive *cd = d->type == STORAGE_DEV_CD && b && b->kind == STORAGE_KIND_SCSI
+                                             ? machine_cd_drive_model(cfg->machine, d)
+                                             : NULL;
+        if (cd) {
+            val_map_put(m, "model", val_str(cd->id));
+            val_map_put(m, "model_name", val_str(cd->name));
+        }
         media_bay_t bay;
         const machine_substrate_t *sub = cfg->machine->substrate;
         bool have_bay = machine_storage_media_bay(cfg->machine, d->bus, d->unit, &bay);
         bool present = have_bay && sub->media_present && sub->media_present(cfg, bay.bus, bay.unit);
         val_map_put(m, "present", val_bool(present));
         image_t *img = present ? system_media_image(cfg, bay.bus, bay.unit) : NULL;
-        const char *filename = img ? image_get_filename(img) : NULL;
+        const char *source = img ? image_get_filename(img) : NULL;
         if (have_bay)
             val_map_put(m, "media", media_bay_value(&bay));
-        val_map_put(m, "filename", val_str(filename ? filename : ""));
+        val_map_put(m, "source", val_str(source ? source : ""));
         items[i] = val_map_finish(m);
     }
     return val_list(items, n);
@@ -397,7 +455,7 @@ static DEF_GETTER(attr_machine_ram) {
 // IPL from it, and neither was readable from anywhere: an investigation
 // could see a controller's own view through machine.<chip> and the CPU's
 // behaviour, with the step between them invisible.  The bit meanings are
-// per family (MAC030_GLUE_IRQ_* and the family equivalents), which is why
+// per family (M68K_BOARD_IRQ_* and the family equivalents), which is why
 // this is a bitmap and not an enum.
 static DEF_GETTER(attr_machine_irq) {
     config_t *cfg = system_running();
@@ -428,9 +486,9 @@ static DEF_GETTER(attr_machine_created) {
 // from the model's display name.
 static value_t build_capabilities(const hw_profile_t *p) {
     value_map_builder_t *cpu = val_map_new();
-    val_map_put(cpu, "model", val_int((int64_t)p->cpu_model)); // 68000 / 68030 / 68040 / 601 / 604
+    val_map_put(cpu, "model", val_int((int64_t)p->cpu_model)); // 68000 / 68020 / 68030 / 68040 / 601 / 604
     val_map_put(cpu, "address_bits", val_int((int64_t)p->address_bits));
-    val_map_put(cpu, "fpu", val_bool(cpu_has_fpu(p->cpu_model)));
+    val_map_put(cpu, "fpu", val_bool(profile_has_fpu(p)));
 
     // Typed, not a bool: the debug panels must tell a 68030 PMMU (show
     // TC/CRP/SRP/TT0/TT1/MMUSR) from the Lisa segment MMU (don't) from none.
@@ -1033,7 +1091,7 @@ static const member_t machine_members[] = {
     {.kind = MK_ATTR,
      .name = "storage",
      .doc = "The storage devices the machine was built with: {bus, bus_label, unit, position, type, present, media, "
-            "filename}", .attr = {.type = VK_LIST, .get = attr_machine_storage, .set = NULL}},
+            "source}", .attr = {.type = VK_LIST, .get = attr_machine_storage, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "irq",
      .doc = "Raw interrupt-source bitmap the family aggregates (bit meanings are per family)",
@@ -1137,7 +1195,7 @@ struct object *machine_object(void) {
     if (!s_machine_object) {
         s_machine_object = object_new(&machine_class, NULL, "machine");
         if (s_machine_object) {
-            object_set_order(s_machine_object, 0); // machine sorts first under the root
+            object_set_order(s_machine_object, OBJ_ORDER_MACHINE); // machine sorts first under the root
             object_set_domain(s_machine_object, OBJ_DOMAIN_MACHINE);
             object_attach(object_root(), s_machine_object);
         }
@@ -1159,6 +1217,28 @@ static DEF_GETTER(attr_catalog_nubus_cards) {
 
 static DEF_GETTER(attr_catalog_pci_cards) {
     return pci_cards_list();
+}
+
+// `catalog.hd_models` — the SCSI hard disk models a disk image is presented
+// as (the closest one by size): {label, vendor, product, revision, size}.
+static DEF_GETTER(attr_catalog_hd_models) {
+    int count = drive_catalog_count();
+    if (count <= 0)
+        return val_list(NULL, 0);
+    value_t *items = (value_t *)calloc((size_t)count, sizeof(value_t));
+    if (!items)
+        return val_err("catalog.hd_models: out of memory");
+    for (int i = 0; i < count; i++) {
+        const struct drive_model *md = drive_catalog_get(i);
+        value_map_builder_t *b = val_map_new();
+        val_map_put(b, "label", val_str(md ? md->label : ""));
+        val_map_put(b, "vendor", val_str(md ? md->vendor : ""));
+        val_map_put(b, "product", val_str(md ? md->product : ""));
+        val_map_put(b, "revision", val_str(md ? md->revision : ""));
+        val_map_put(b, "size", val_int(md ? (int64_t)md->size : 0));
+        items[i] = val_map_finish(b);
+    }
+    return val_list(items, (size_t)count);
 }
 
 static const member_t catalog_members[] = {
@@ -1184,13 +1264,18 @@ static const member_t catalog_members[] = {
      .doc = "The ids of all registered PCI card drivers",
      .flags = M_CAT_ADVANCED,
      .attr = {.type = VK_LIST, .get = attr_catalog_pci_cards, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "hd_models",
+     .doc = "The SCSI hard disk models an attached image is presented as: [{label, vendor, product, revision, size}]",
+     .flags = M_CAT_ADVANCED,
+     .attr = {.type = VK_LIST, .get = attr_catalog_hd_models, .set = NULL}},
 };
 
 static const class_desc_t catalog_class = {
     .name = "catalog",
     .members = catalog_members,
     .n_members = sizeof(catalog_members) / sizeof(catalog_members[0]),
-    .doc = "What the emulator can build or fit: models, card drivers, option ROMs",
+    .doc = "What the emulator can build or fit: models, card drivers, option ROMs, hard disk models",
 };
 
 static struct object *s_catalog_object = NULL;
@@ -1198,12 +1283,9 @@ static struct object *s_catalog_object = NULL;
 void catalog_init(void) {
     if (s_catalog_object)
         return;
-    s_catalog_object = object_new(&catalog_class, NULL, "catalog");
+    s_catalog_object = object_attach_new(object_root(), &catalog_class, NULL, "catalog", "Catalog", OBJ_ORDER_CATALOG);
     if (!s_catalog_object)
         return;
-    object_set_label(s_catalog_object, "Catalog");
-    object_set_order(s_catalog_object, 70);
-    object_attach(object_root(), s_catalog_object);
     vrom_init(s_catalog_object); // catalog.vroms
     prom_init(s_catalog_object); // catalog.proms
 }

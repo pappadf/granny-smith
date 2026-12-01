@@ -9,7 +9,7 @@
 // at, the MIPS, ticks per second, the typical and worst tick, the engine
 // and the share that ran translated -- and every PERF_PROBE_MS it asks the
 // core for the guest's instruction count and cycles, so the readings line
-// up with the boot's phases (tests/bench/pm8500-boot-desktop.script).
+// up with the boot's phases (tests/bench/pm8500-boot-desktop.lua).
 //
 // Results are `PERFGOV t=<s> ...` (status bar) and `PERFGOVP t=<s> ...`
 // (core probe) lines on stdout -- a trace, not a gate.  Opt-in:
@@ -24,7 +24,8 @@ import type { CDPSession } from "@playwright/test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { gotoWeb2, stageOpfsFileStreaming } from "../helpers/web2-fs";
-import { CONSOLE_OUTPUT, terminalRun as typeLine } from "../helpers/terminal";
+import { CONSOLE_OUTPUT, terminalEcho, terminalRun as typeLine } from "../helpers/terminal";
+import { DATA } from "../helpers/paths";
 
 test.skip(!process.env.PERF_BOOT_GOVERNOR, "opt-in: PERF_BOOT_GOVERNOR=1");
 // web2's own default pacing unless PERF_SPEED names one
@@ -33,7 +34,6 @@ test.use({ gsSpeed: process.env.PERF_SPEED ?? null });
 const terminalRun = (page: Page, line: string) =>
   typeLine(page, line, { settleMs: 100 });
 
-const DATA = path.resolve(__dirname, "../../data");
 const ROM = path.join(DATA, "roms", "pm7500-pm8500-pm9500-96cd923d.rom");
 const HD = path.join(DATA, "systems", "system_7_6_170mb_24ac.img");
 const SECS = Number(process.env.PERF_SECS ?? 300);
@@ -99,15 +99,10 @@ class WorkerProfiler {
   }
 }
 
-let probeSeq = 0;
 async function probe(page: Page, exprs: string[]): Promise<string[] | null> {
-  const key = `pg${++probeSeq}`;
   const body = exprs.map((e) => `\${${e}}`).join(",");
-  await terminalRun(page, `echo "${key}=[${body}]"`);
-  for (let i = 0; i < 20; i++) {
-    await page.waitForTimeout(100);
-    const text = await page.locator(CONSOLE_OUTPUT).innerText();
-    const m = text.match(new RegExp(`${key}=\\[([^\\]$]*)\\]`));
+  for (let i = 0; i < 3; i++) {
+    const m = await terminalEcho(page, `[${body}]`, "\\[([^\\]$]*)\\]");
     if (m) return m[1].split(",");
   }
   return null;

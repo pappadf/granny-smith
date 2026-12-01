@@ -151,7 +151,7 @@ named after the SDK it was built with
 (`libplaten-<version>-wasm32-unknown-emscripten-<emsdk>.a`), the header
 (`platen-<version>.h`) and `SHA256SUMS`. `src/core/network/laserwriter.mk`
 pins the release in `PLATEN_VERSION` and, on the first `PLATEN=1` build,
-`scripts/fetch_platen.sh` downloads what that build needs into
+`scripts/fetch-platen.sh` downloads what that build needs into
 `local/platen/<version>/` and verifies it against the checksum file (a
 present file is re-verified, never re-downloaded):
 
@@ -259,7 +259,7 @@ version). The pieces:
   `app/web2/src/printer/platen.ts` starts the worker then — the module is
   fetched only now, and a first print waits for it like a printer warming
   up (the bridge's open timeout is 120 s of guest time) — and posts the
-  wasm memory and the control block's address. `laserwriter_ring_notify`
+  wasm memory and the control block's address. `platform_wake`
   wakes the worker with `emscripten_futex_wake` after every publish.
 * **The worker** — `app/web2/src/printer/platen.worker.ts` loads the module
   (`platenLib.ts` wraps the C ABI: the `platen_config` is built in the

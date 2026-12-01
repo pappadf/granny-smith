@@ -13,14 +13,19 @@
 #include "object.h"
 #include "out.h"
 #include "platform.h"
+#include "storage_util.h"
 #include "value.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 LOG_USE_CATEGORY_NAME("audio");
+
+// The 1.5 dB D/A attenuation ladder the codec engines share (audio_out.h).
+const uint32_t audio_atten_1p5db_x65536[16] = {
+    65536, 55142, 46396, 39037, 32846, 27636, 23253, 19565, 16462, 13851, 11654, 9806, 8250, 6942, 5841, 4915,
+};
 
 // Forward declaration — class descriptor is at the bottom of the file.
 static const class_desc_t audio_capture_class;
@@ -48,9 +53,16 @@ static struct {
     size_t max_samples; // allocated capacity
 } s;
 
+// The recorder's sink (audio_out_set_record_sink), NULL when none.
+static audio_out_sink_t s_record_sink = NULL;
+
 // ============================================================================
 // Stream API
 // ============================================================================
+
+void audio_out_set_record_sink(audio_out_sink_t sink) {
+    s_record_sink = sink;
+}
 
 // Opens (or re-parameterizes) the host audio stream
 void audio_out_open(uint32_t src_rate_hz, int channels) {
@@ -119,6 +131,10 @@ void audio_out_push(const int16_t *frames, int nframes, int vol_0_7) {
         s.nsamples += add;
     }
 
+    // The recorder places the push on its own timeline, volume and all
+    if (s_record_sink)
+        s_record_sink(frames, nframes, s.channels ? s.channels : 1, s.rate, vol_0_7);
+
     platform_audio_push(frames, nframes, vol_0_7);
 }
 
@@ -181,8 +197,8 @@ int audio_wav_write(const char *path, const int16_t *samples, size_t nsamples, u
 
 // Loads a PCM int16 WAV file: walks RIFF chunks for `fmt ` and `data`.
 // Returns 0 on success with malloc'd *samples; -1 on error (message in errbuf).
-static int wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32_t *rate, int *channels, char *errbuf,
-                    size_t errlen) {
+int audio_wav_read(const char *path, int16_t **samples, size_t *nsamples, uint32_t *rate, int *channels, char *errbuf,
+                   size_t errlen) {
     FILE *f = fopen(path, "rb");
     if (!f) {
         snprintf(errbuf, errlen, "cannot open '%s'", path);
@@ -340,7 +356,7 @@ value_t audio_out_match_value(const char *golden_wav) {
     uint32_t ref_rate = 0;
     int ref_channels = 0;
     char err[512];
-    if (wav_read(golden_wav, &ref, &ref_samples, &ref_rate, &ref_channels, err, sizeof(err)) < 0) {
+    if (audio_wav_read(golden_wav, &ref, &ref_samples, &ref_rate, &ref_channels, err, sizeof(err)) < 0) {
         out_printf("MATCH FAILED: Error loading reference WAV: %s\n", err);
         write_actual(golden_wav);
         return val_err("sound.match: cannot load reference '%s'", golden_wav);
@@ -395,8 +411,7 @@ static DEF_METHOD(capture_method_start) {
 static DEF_METHOD(capture_method_stop) {
     const char *path = (argc >= 1 && argv[0].s && *argv[0].s) ? argv[0].s : NULL;
     if (path) {
-        size_t n = strlen(path);
-        if (n < 4 || strcasecmp(path + n - 4, ".wav") != 0)
+        if (!path_has_ext(path, ".wav"))
             return val_err("sound.capture.stop: path must end in .wav (got '%s')", path);
     }
     if (!audio_out_capture_active())

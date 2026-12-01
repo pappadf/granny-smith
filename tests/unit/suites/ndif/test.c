@@ -7,7 +7,8 @@
 // so the tests are self-contained (no external image fixtures); the byte
 // layout matches real Disk Copy 6.3.3 images and Aaru's NDIF Structs.cs.
 
-#include "adc.h"
+#include "codec.h"
+#include "common.h"
 #include "image_chunkmap.h"
 #include "image_ndif.h"
 #include "resource_fork.h"
@@ -19,24 +20,26 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void w_u16(uint8_t *p, uint16_t v) {
-    p[0] = (uint8_t)(v >> 8);
-    p[1] = (uint8_t)v;
-}
-static void w_u32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)(v >> 24);
-    p[1] = (uint8_t)(v >> 16);
-    p[2] = (uint8_t)(v >> 8);
-    p[3] = (uint8_t)v;
-}
-
 // ---- ADC decompressor ------------------------------------------------------
+
+// ADC has no end of its own: decode `in` with room for `cap` bytes, as
+// image_ndif.c does -- the bytes the input yields (all of them, or up to
+// cap), or a CODEC_ERR_* code.
+static long adc(const uint8_t *in, size_t len, uint8_t *out, size_t cap) {
+    codec_dec_opts_t o = {.in.src = in, .in.len = len, .out_len = cap};
+    codec_dec_t *d = codec_dec_new(CODEC_ADC, &o, NULL);
+    ASSERT_TRUE(d != NULL);
+    size_t got = 0;
+    int rc = codec_dec_run(d, out, cap, &got);
+    codec_dec_free(d);
+    return rc == 1 || rc == CODEC_ERR_TRUNCATED ? (long)got : rc;
+}
 
 TEST(adc_literal_run) {
     // 0x82 = 0x80 | 2 -> literal run of length 3, then 3 literal bytes.
     uint8_t in[] = {0x82, 'A', 'B', 'C'};
     uint8_t out[8] = {0};
-    long n = adc_decompress(in, sizeof(in), out, sizeof(out));
+    long n = adc(in, sizeof(in), out, sizeof(out));
     ASSERT_EQ_INT(3, (int)n);
     ASSERT_EQ_INT(0, memcmp(out, "ABC", 3));
 }
@@ -46,7 +49,7 @@ TEST(adc_short_match_rle) {
     // (overlapping copy = RLE) producing "AAAA".
     uint8_t in[] = {0x80, 'A', 0x00, 0x00};
     uint8_t out[8] = {0};
-    long n = adc_decompress(in, sizeof(in), out, sizeof(out));
+    long n = adc(in, sizeof(in), out, sizeof(out));
     ASSERT_EQ_INT(4, (int)n);
     ASSERT_EQ_INT(0, memcmp(out, "AAAA", 4));
 }
@@ -56,7 +59,7 @@ TEST(adc_long_match) {
     // "ABCDABCD".
     uint8_t in[] = {0x83, 'A', 'B', 'C', 'D', 0x40, 0x00, 0x03};
     uint8_t out[16] = {0};
-    long n = adc_decompress(in, sizeof(in), out, sizeof(out));
+    long n = adc(in, sizeof(in), out, sizeof(out));
     ASSERT_EQ_INT(8, (int)n);
     ASSERT_EQ_INT(0, memcmp(out, "ABCDABCD", 8));
 }
@@ -66,7 +69,7 @@ TEST(adc_backref_before_start_is_error) {
     // start -> must fail rather than read out of bounds.
     uint8_t in[] = {0x00, 0x00};
     uint8_t out[8] = {0};
-    long n = adc_decompress(in, sizeof(in), out, sizeof(out));
+    long n = adc(in, sizeof(in), out, sizeof(out));
     ASSERT_EQ_INT(-1, (int)n);
 }
 
@@ -74,7 +77,7 @@ TEST(adc_respects_out_cap) {
     // A long RLE run clamped by a small output buffer stops at out_cap.
     uint8_t in[] = {0x80, 'Z', 0x7F, 0x00, 0x00}; // literal Z + long match len 67
     uint8_t out[5] = {0};
-    long n = adc_decompress(in, sizeof(in), out, sizeof(out));
+    long n = adc(in, sizeof(in), out, sizeof(out));
     ASSERT_EQ_INT(5, (int)n);
     ASSERT_EQ_INT(0, memcmp(out, "ZZZZZ", 5));
 }
@@ -117,23 +120,23 @@ static uint8_t *build_bcem(uint32_t sectors, uint32_t crc, const char *name, con
                            const uint32_t *offs, const uint32_t *lens, uint32_t n, size_t *out_len) {
     size_t len = 128 + (size_t)n * 12;
     uint8_t *b = calloc(1, len);
-    w_u16(b + 0x00, 11); // version
-    w_u16(b + 0x02, 0); // driver (HFS)
+    WR_BE16(b + 0x00, 11); // version
+    WR_BE16(b + 0x02, 0); // driver (HFS)
     size_t nl = strlen(name);
     if (nl > 63)
         nl = 63;
     b[0x04] = (uint8_t)nl;
     memcpy(b + 0x05, name, nl);
-    w_u32(b + 0x44, sectors);
-    w_u32(b + 0x48, 128); // maxSectorsPerChunk
-    w_u32(b + 0x4C, 0); // dataOffset
-    w_u32(b + 0x50, crc);
-    w_u32(b + 0x7C, n); // chunk count
+    WR_BE32(b + 0x44, sectors);
+    WR_BE32(b + 0x48, 128); // maxSectorsPerChunk
+    WR_BE32(b + 0x4C, 0); // dataOffset
+    WR_BE32(b + 0x50, crc);
+    WR_BE32(b + 0x7C, n); // chunk count
     for (uint32_t i = 0; i < n; i++) {
         uint8_t *e = b + 128 + (size_t)i * 12;
-        w_u32(e + 0, words[i]);
-        w_u32(e + 4, offs[i]);
-        w_u32(e + 8, lens[i]);
+        WR_BE32(e + 0, words[i]);
+        WR_BE32(e + 4, offs[i]);
+        WR_BE32(e + 8, lens[i]);
     }
     *out_len = len;
     return b;
@@ -147,30 +150,30 @@ static uint8_t *build_bcem_fork(const uint8_t *bcem, size_t bcem_len, size_t *ou
     uint8_t *buf = calloc(1, fork_len);
     uint32_t data_off = 16;
     uint32_t map_off = (uint32_t)(16 + data_area);
-    w_u32(buf + 0, data_off);
-    w_u32(buf + 4, map_off);
-    w_u32(buf + 8, (uint32_t)data_area);
-    w_u32(buf + 12, (uint32_t)map_area);
+    WR_BE32(buf + 0, data_off);
+    WR_BE32(buf + 4, map_off);
+    WR_BE32(buf + 8, (uint32_t)data_area);
+    WR_BE32(buf + 12, (uint32_t)map_area);
     // Data record: 4-byte length prefix + body.
-    w_u32(buf + data_off, (uint32_t)bcem_len);
+    WR_BE32(buf + data_off, (uint32_t)bcem_len);
     memcpy(buf + data_off + 4, bcem, bcem_len);
     // Map area.
     uint8_t *map = buf + map_off;
     uint16_t tlo = 28; // type-list offset
     uint16_t ref_start = (uint16_t)(tlo + 2 + 8);
     uint16_t nlo = (uint16_t)(ref_start + 12);
-    w_u16(map + 24, tlo);
-    w_u16(map + 26, nlo);
-    w_u16(map + tlo, 0); // num types - 1 = 0
+    WR_BE16(map + 24, tlo);
+    WR_BE16(map + 26, nlo);
+    WR_BE16(map + tlo, 0); // num types - 1 = 0
     uint8_t *te = map + tlo + 2;
     te[0] = 'b';
     te[1] = 'c';
     te[2] = 'e';
     te[3] = 'm';
-    w_u16(te + 4, 0); // count - 1 = 0
-    w_u16(te + 6, (uint16_t)(ref_start - tlo));
+    WR_BE16(te + 4, 0); // count - 1 = 0
+    WR_BE16(te + 6, (uint16_t)(ref_start - tlo));
     uint8_t *re = map + ref_start;
-    w_u16(re, 128); // resource id
+    WR_BE16(re, 128); // resource id
     re[2] = 0xFF; // name offset -1 high byte
     re[3] = 0xFF;
     re[4] = 0; // attrs

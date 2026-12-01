@@ -15,18 +15,19 @@
 //     (register semantics are not publicly documented: no silent zeros,
 //     every access is loggable)
 //   * the 256 KiB I/O island at $50000000 with the family decode,
-//     run on the shared mac030 I/O engine
+//     run on the shared board_io engine
 //   * interrupts: VIA1→1, VIA2→2, SCC→4, NMI→7 (same routing table
-//     as GLUE, so mac030_glue_update_ipl is reused verbatim)
+//     as GLUE, so m68k_board_update_ipl is reused verbatim)
 
 #ifndef GS_MACHINES_MCU_H
 #define GS_MACHINES_MCU_H
 
 #include "checkpoint.h"
-#include "mac030_glue.h" // shared core builder + IRQ resolver + fill_page
-#include "mac030_glue_io.h" // the shared I/O dispatch engine
-#include "mac030_rom_overlay.h"
+#include "m68k_board.h" // shared core builder + IRQ resolver + fill_page
+#include "m68k_board_io.h" // the shared I/O dispatch engine, board-descriptor face
+#include "m68k_board_overlay.h"
 #include "memory.h"
+#include "quadra040.h" // the device block and plumbing shared with the MEMC family
 #include "system_internal.h"
 
 #include <stdbool.h>
@@ -73,20 +74,22 @@ struct sonic;
 #define ORWELL_MAX_BANKS   4 // banks A..D
 #define ORWELL_BANK_WINDOW 0x04000000u // 64 MB decode window per bank
 
-// Same policy for the YANCC system-bus/NuBus bridge register file
-// ($50028000; the address is Apple-documented, the bit
-// layout is not, so writes latch and read back under a log).
-#define MCU_YANCC_REG_COUNT 64
-
 // The MCU-family board descriptor: per-machine hardware data consumed by the
-// shared substrate (parallel to mac030_board_desc_t).
+// shared substrate (parallel to m68k_board_desc_t).
 typedef struct mcu_board_desc {
-    // The eight fields the shared 68k code reads -- see mac030_board_desc_t.
+    // The eight fields the shared 68k code reads -- see m68k_board_desc_t.
     // Embedded, not repeated: one definition, one place to document it.
-    mac030_board_desc_t common;
+    m68k_board_desc_t common;
     uint32_t ram_onboard_size; // soldered RAM forming bank A (Q700: 4 MB; 0 = SIMM banks only)
     uint8_t ram_bank_count; // physical banks the board decodes (Q700: 2, towers: 4)
-    uint8_t via1_pa_model; // VIA1 PA model sense ($C0 Q700, $D0 Q900, $90 Q950)
+    // VIA1 PA model sense ($C0 Q700, $D0 Q900, $90 Q950): the MODEL SENSE
+    // BITS ONLY -- the ROM's identify table matches PA & $56, which does not
+    // include bit 0.  PA0 is the diagnostic-mode strap and is a separate
+    // fact: it idles HIGH for a normal boot, and driving it low sends the
+    // ROM into its serial test manager (an endless SCC poll at $40847BFx
+    // with no fault, observed during Q700 bring-up).  The boards raise it on
+    // top of this field (quadra040_idle_lines(cfg, via1_pa_model | 1)).
+    uint8_t via1_pa_model;
     uint8_t dafb_version; // DAFB_Test bits 11:9 (0 = Q700/Q900, 3 = Q950 "DAFB 3")
     bool has_ac842a; // AC842a RAMDAC (PCBR1 + x555 16-bit mode; Q950 only)
     // VRAM fitted, into the fixed 2 MiB CPU aperture every board decodes.
@@ -99,6 +102,10 @@ typedef struct mcu_board_desc {
     uint32_t dafb_vram_size;
 } mcu_board_desc_t;
 
+// The .common block every MCU board shares (quadra040.h); only the island's
+// decode table differs.
+#define MCU_BOARD_COMMON(io_ranges_) M68K040_BOARD_COMMON("MCU+DAFB", io_ranges_)
+
 // Per-machine hooks + data, named by hw_profile_t.board.
 typedef struct mcu_board {
     const mcu_board_desc_t *desc;
@@ -106,7 +113,7 @@ typedef struct mcu_board {
     void (*via1_shift_out)(void *context, uint8_t byte);
     void (*via2_output)(void *context, uint8_t port, uint8_t value);
     int (*build_devices)(config_t *cfg, checkpoint_t *cp); // machine-specific tail
-    // SCC chip IRQ callback override (NULL → mac030_glue_scc_irq).  The towers
+    // SCC chip IRQ callback override (NULL → m68k_board_scc_irq).  The towers
     // OR the SCC chip INT with the SCC IOP host INT onto the level-4 source,
     // so they intercept the chip line here.
     void (*scc_irq)(void *context, bool active);
@@ -114,27 +121,15 @@ typedef struct mcu_board {
 
 // Unified MCU-family machine state.
 typedef struct mcu_state {
-    struct adb *adb;
-    struct asc *asc; // EASC (ASC-compatible core)
-    struct floppy *floppy;
-    struct dafb *dafb; // DAFB video
-    struct scsi_53c96 *scsi96; // NCR 53C96
-    struct sonic *sonic; // DP83932 SONIC Ethernet (no wire in v1)
-    uint8_t sonic_byte2; // high byte latched from an in-flight register write
+    quadra040_t q; // the shared 040 Quadra device block -- first, for quadra040_st()
 
     // --- Tower (Q900/Q950) devices — NULL on the Q700 ---
     struct egret *caboose; // Egret-protocol system manager ("Caboose" firmware)
     struct iop *scc_iop; // SCC behind an Apple PIC/IOP at island $C000
     struct iop *swim_iop; // SWIM/ADB behind the second IOP at island $1E000
     struct scsi_53c96 *scsi96_ext; // second 53C96 — external bus (regs $F402, pdma $F502)
-    struct scsi *scsi_ext; // external SCSI bus (no default devices in v1)
     uint8_t scc_irq_or; // level-4 requesters: bit0 = SCC chip, bit1 = SCC IOP host INT
     uint8_t scsi_irq_or; // VIA2 CB2 requesters: bit0 = internal 53C96, bit1 = external
-
-    mac030_rom_overlay_t overlay; // ROM-at-zero until the aperture is touched
-    struct mmu_state *bus_mmu; // bus-side resolver; 040 walker regs live on the CPU
-
-    mac030_io_t io; // device handles for the shared I/O engine
 
     // Orwell memory controller ($5000E000).  `orwell_cfg` is the 34-bit
     // shift-in register; `bank_start` holds the values latched from it.
@@ -143,18 +138,13 @@ typedef struct mcu_state {
     uint32_t bank_size[ORWELL_MAX_BANKS]; // installed bytes in each bank (0 = empty socket)
     uint32_t bank_image_off[ORWELL_MAX_BANKS]; // where the bank lives in the flat RAM image
     int bank_count; // populated banks
-
-    // Accept-and-log YANCC bridge register file ($50028000).
-    uint32_t yancc_regs[MCU_YANCC_REG_COUNT];
-    uint64_t yancc_touched; // log-once bitmap, parallel to mcu_touched
-
-    // /SLOTIRQ aggregate: bit n set = the VIA2 PA n source is
-    // asserting (Ethernet 0, NuBus A-E 1-5, built-in video 6).  CA1 follows
-    // the OR of the mask.
-    uint8_t slot_pa_mask;
-
-    memory_interface_t io_interface; // registered at the $50000000 island
+    uint32_t ram_extent; // how far up the last bank mapping reached (the next remap clears below it)
 } mcu_state_t;
+
+// The MCU family's machine state (cfg->machine_context).
+static inline mcu_state_t *mcu_st(config_t *cfg) {
+    return (mcu_state_t *)cfg->machine_context;
+}
 
 // The one MCU-family substrate; q700/q900/q950 bind this.
 extern const machine_substrate_t mcu_substrate;
@@ -166,21 +156,15 @@ extern const builtin_video_desc_t mcu_builtin_video_q900;
 extern const builtin_video_desc_t mcu_builtin_video_q950;
 
 // Q700 I/O window table (exposed for the address-map unit test).
-extern const mac030_io_range_t mcu_q700_io_ranges[];
+extern const board_io_range_t mcu_q700_io_ranges[];
 
 // Q900/Q950 tower I/O window table: IOP apertures replace direct SCC/SWIM,
 // second 53C96 windows at $F400/$F500.
-extern const mac030_io_range_t mcu_q900_io_ranges[];
+extern const board_io_range_t mcu_q900_io_ranges[];
 
-// Bind the family device set + board tables into the shared I/O engine.
-// Bind the MCU's I/O dispatcher.  Deliberately NOT a call through to
-// mac030_glue_io_bind, even though desc->common is now the same type it
-// takes: the two bind different device sets.  The GLUE version also binds MAC030_DEV_SCSI, and
-// neither this family's window table nor the AV's ever routes to that device
-// index -- both decode a 53C96 through their own windows instead -- so
-// delegating would install a handle nothing consults.  Merging these is a
-// question about device sets, not about the descriptor type.
-void mcu_io_bind(mac030_io_t *io, config_t *cfg, const mcu_board_desc_t *desc, void *asc, void *floppy);
+// Bind the I/O island: the shared device set (quadra040_io_bind) plus the
+// towers' second 53C96.  The IOP apertures are the tower build's to bind.
+void mcu_io_bind(config_t *cfg);
 
 // Install the family memory layout: I/O island, DAFB apertures, ROM-aperture
 // trigger device, and the armed overlay.  Called from a machine's
@@ -190,38 +174,14 @@ void mcu_memory_layout(config_t *cfg);
 // Overlay control (checkpoint restore / tests); layout arms it by default.
 void mcu_set_overlay(config_t *cfg, bool on);
 
-// Read the substrate-private checkpoint tail and re-drive derived IRQ lines;
-// each board's build_devices calls this at the end of its restore path.
-// Drive VIA1 port A to the board's model sense, then raise PA0.
-//
-// via1_pa_model carries the MODEL SENSE BITS ONLY -- the ROM's identify table
-// matches PA & $56, which does not include bit 0, and all three boards declare
-// the field with bit 0 clear ($C0 / $D0 / $90).  PA0 is the diagnostic-mode
-// strap and is a separate fact: it idles HIGH for a normal boot, and driving it
-// low sends the ROM into its serial test manager (an endless SCC poll at
-// $40847BFx with no fault, observed during Q700 bring-up).  Keeping the strap
-// out of the field is what lets the three boards declare the same kind of value.
-void mcu_apply_via1_model_sense(config_t *cfg, const mcu_board_desc_t *desc);
-
 // The family's own checkpoint part (overlay, Orwell, YANCC, the IRQ
 // aggregates): read it on a restore and re-drive the lines it derives,
 // then register it.  The last thing each board's build_devices does.
 void mcu_private_part(config_t *cfg, checkpoint_t *cp);
 
-// Drive one /SLOTIRQ source (VIA2 PA bit 0-6, `active` in source polarity):
-// sets the active-low PA input and re-resolves the CA1 aggregate.
-// Build the DAFB and everything that hangs off it, for every MCU board.
-// The Q700 and the towers differ in exactly ONE thing here -- the towers
-// have a second 53C96 whose DRQ feeds TurboSCSI channel 1 -- so that is the
-// only conditional.  Everything else that looked per-machine was not: the
-// two boards' DAFB IRQ callbacks were byte-identical, and the version /
-// AC842a setters were applied only on the tower path even though the Q700
-// has the same registers (DAFB 343S0128-01 is "Q700 and Q900; version
-// values 0, 1, or 2"; only the Q950 is DAFB II, version 3).  Applying them
-// from the descriptor unconditionally is what makes the Q700 honour its own
-// board data instead of coinciding with dafb_init()'s zeroed defaults.
+// Build the DAFB and everything that hangs off it, for every MCU board
+// (quadra040_build_dafb with the descriptor's version, AC842a and VRAM, and
+// the TurboSCSI DRQ readback wired to the 53C96s).
 int mcu_build_dafb(config_t *cfg, checkpoint_t *cp);
-
-void mcu_slot_irq_source(config_t *cfg, int pa_bit, bool active);
 
 #endif // GS_MACHINES_MCU_H
