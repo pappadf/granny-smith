@@ -111,19 +111,4 @@ void hfs_closedir_iter(hfs_dir_iter_t *iter);
 // returns a negated errno on read failure.
 int hfs_read_fork(hfs_volume_t *vol, const hfs_fork_t *fork, uint64_t off, void *buf, size_t n, size_t *nread);
 
-// Every extent of every file on the volume, for an index from disk
-// blocks back to files (fs_layout.h): files in catalog order (parent
-// folder, then name: the order a folder's files are opened in at start-up),
-// each file's data fork then its resource fork, each fork's extents in
-// logical order (inline, then the extents-overflow file's), and last the
-// catalog and extents-overflow files themselves (fork HFS_EXTENT_META, cnid
-// 4 and 3, parent 0).  `disk_off` is a byte offset in the source the
-// volume was opened over; an extent is clipped to its fork's logical size.
-#define HFS_EXTENT_DATA 0
-#define HFS_EXTENT_RSRC 1
-#define HFS_EXTENT_META 2
-typedef void (*hfs_extent_fn)(void *ctx, uint32_t cnid, uint32_t parent, uint8_t fork, uint64_t logical_off,
-                              uint64_t disk_off, uint64_t len);
-int hfs_foreach_extent(hfs_volume_t *vol, hfs_extent_fn fn, void *ctx);
-
 #endif // IMAGE_HFS_H

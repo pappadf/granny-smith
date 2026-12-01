@@ -200,7 +200,6 @@ struct hfs_volume {
     hfs_xt_rec_t *xt_records;
     size_t n_xt_records;
     size_t malformed_records; // B-tree leaf records dropped as malformed, all trees
-    hfs_fork_t meta[2]; // the catalog file's and the extents-overflow file's own forks (hfs_foreach_extent)
 };
 
 struct hfs_dir_iter {
@@ -663,10 +662,6 @@ static hfs_volume_t *open_classic(source_t *src, uint64_t partition_byte_offset,
         vn_len = 27;
     macroman_to_utf8(mdb + MDB_OFF_VN + 1, vn_len, vol->volume_name, sizeof(vol->volume_name));
 
-    // The catalog's and the extents file's own forks, for hfs_foreach_extent.
-    parse_fork(mdb, MDB_OFF_CT_FL_SIZE, MDB_OFF_CT_EXT_REC, 4, 0x00, &vol->meta[0]);
-    parse_fork(mdb, MDB_OFF_XT_FL_SIZE, MDB_OFF_XT_EXT_REC, 3, 0x00, &vol->meta[1]);
-
     // Load catalog file.
     uint8_t *cat = NULL;
     size_t cat_size = 0;
@@ -974,7 +969,6 @@ static hfs_volume_t *open_plus(source_t *src, uint64_t partition_byte_offset, ui
     // are about to build) is safe and well-defined.
     hfs_fork_t ext_fork;
     parse_hfsplus_fork(vh + VH_OFF_EXT_FORK, HFSP_EXTENTS_FILE_ID, 0x00, &ext_fork);
-    vol->meta[1] = ext_fork;
     if (ext_fork.logical_size > 0) {
         uint8_t *xt = NULL;
         size_t xt_size = 0;
@@ -993,7 +987,6 @@ static hfs_volume_t *open_plus(source_t *src, uint64_t partition_byte_offset, ui
     // 2) Catalog file (now able to follow overflow extents).
     hfs_fork_t cat_fork;
     parse_hfsplus_fork(vh + VH_OFF_CAT_FORK, HFSP_CATALOG_FILE_ID, 0x00, &cat_fork);
-    vol->meta[0] = cat_fork;
     uint8_t *cat = NULL;
     size_t cat_size = 0;
     if (read_fork_to_buffer(vol, &cat_fork, 128u * 1024 * 1024, &cat, &cat_size) < 0) {
@@ -1265,67 +1258,5 @@ int hfs_read_fork(hfs_volume_t *vol, const hfs_fork_t *fork, uint64_t off, void 
         memset(dst + done, 0, n - done);
     if (nread)
         *nread = n;
-    return 0;
-}
-
-// ---- Extent enumeration (hfs_foreach_extent) ------------------------------
-
-// Report one extent of `fork` (`start`, `count` allocation blocks at logical
-// block `*lblock`), clipped to the fork's logical size.  False once the fork
-// is covered.
-static bool emit_extent(hfs_volume_t *vol, const hfs_fork_t *fork, uint32_t cnid, uint32_t parent, uint8_t kind,
-                        uint32_t start, uint32_t count, uint64_t *lblock, hfs_extent_fn fn, void *ctx) {
-    uint64_t logical = *lblock * vol->alloc_block_size;
-    if (logical >= fork->logical_size)
-        return false;
-    *lblock += count;
-    if (count == 0)
-        return true;
-    uint64_t len = (uint64_t)count * vol->alloc_block_size;
-    if (len > fork->logical_size - logical)
-        len = fork->logical_size - logical;
-    uint64_t at = vol->alloc_block0_byte_off + (uint64_t)start * vol->alloc_block_size;
-    if (image_range_fits(at, len, vol->partition_size))
-        fn(ctx, cnid, parent, kind, logical, vol->partition_off + at, len);
-    return true;
-}
-
-// Every extent of one fork, inline then the extents-overflow file's, in
-// logical order (the walk hfs_read_fork does).
-static void foreach_fork_extent(hfs_volume_t *vol, const hfs_fork_t *fork, uint32_t cnid, uint32_t parent, uint8_t kind,
-                                hfs_extent_fn fn, void *ctx) {
-    if (fork->logical_size == 0)
-        return;
-    uint64_t lblock = 0;
-    for (int i = 0; i < HFS_FORK_EXTENTS; i++)
-        if (fork->extents[i].num_ablocks && !emit_extent(vol, fork, cnid, parent, kind, fork->extents[i].start_ablock,
-                                                         fork->extents[i].num_ablocks, &lblock, fn, ctx))
-            return;
-    while (fork->file_id != 0 && lblock * vol->alloc_block_size < fork->logical_size) {
-        const hfs_xt_rec_t *xt = find_xt_record(vol, fork->fork_type, fork->file_id, (uint32_t)lblock);
-        if (!xt || xt->start_block != lblock)
-            return; // a gap or no record: the rest of the fork has no extent
-        uint64_t before = lblock;
-        for (int i = 0; i < HFS_FORK_EXTENTS; i++)
-            if (xt->extents[i].num_ablocks && !emit_extent(vol, fork, cnid, parent, kind, xt->extents[i].start_ablock,
-                                                           xt->extents[i].num_ablocks, &lblock, fn, ctx))
-                return;
-        if (lblock == before)
-            return; // an empty record: no progress
-    }
-}
-
-int hfs_foreach_extent(hfs_volume_t *vol, hfs_extent_fn fn, void *ctx) {
-    if (!vol || !fn)
-        return -EINVAL;
-    for (size_t i = 0; i < vol->n_records; i++) {
-        const cat_rec_t *r = &vol->records[i];
-        if (r->record_type != CAT_REC_FILE)
-            continue;
-        foreach_fork_extent(vol, &r->data_fork, r->cnid, r->parent_cnid, HFS_EXTENT_DATA, fn, ctx);
-        foreach_fork_extent(vol, &r->rsrc_fork, r->cnid, r->parent_cnid, HFS_EXTENT_RSRC, fn, ctx);
-    }
-    for (int m = 0; m < 2; m++)
-        foreach_fork_extent(vol, &vol->meta[m], vol->meta[m].file_id, 0, HFS_EXTENT_META, fn, ctx);
     return 0;
 }

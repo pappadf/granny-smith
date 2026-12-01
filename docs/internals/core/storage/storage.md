@@ -160,8 +160,6 @@ Unit tests live in `tests/unit/suites/storage/test.c` and exercise:
 - Delta v2: the last block of a 2 GiB disk costs the metadata and one slot; rollback truncates the slots allocated since the commit; a reopen without one lands at the commit; a v1 delta still opens, reads, and rolls back
 - The same tests again with the disk thread running (§12), and write-behind's own: reads of queued writes, a commit that reopens with every write, a rollback after writes written behind, more writes than the queue holds, and sequential read-ahead
 
-`tests/unit/suites/hfsplus` covers `hfs_foreach_extent` and the layout index (`fs_layout.h`).
-
 ## 11. Resource forks as VFS paths
 
 The image-VFS backend (`src/core/vfs/image_vfs.c`) exposes the two-fork
@@ -234,26 +232,26 @@ A guest disk read completes inside the guest instruction that issues it, in zero
 - **The disk thread** ([disk_io.h](../../../../src/core/storage/disk_io.h)), started at boot beside the I/O worker and not started with `--io=sync`; without it nothing below runs and the engine works as described in §6. A storage registers with it on its first read or write.
 
 - *Read-ahead.* Each guest read is noted to the thread through a queue the emulator thread never waits on (a note is dropped when it is full; predictions are advisory). The thread reads what the guest is likely to read next, through the same image cache: it is the speculative thread, so what it reads is held as *speculative* chunks — a quarter of the budget of their own, evicting only each other, so a prediction never pushes out a chunk a read has used — until a read uses one. A guest read that misses fetches for itself, or waits for the fetch of that unit already in flight (the cache coalesces). Up to four adjacent 64 KB pieces of a raw image are read in one host read; a compressed chunk is decoded on the thread.
-- *What it predicts* (`files.cache.readahead`): `files`, the default, uses an index of the disk's HFS / HFS+ volumes ([fs_layout.h](../../../../src/core/storage/fs_layout.h)), built on the thread from the disk as the guest sees it: the rest of the fork being read (up to 1 MB), and on the first read of a file the head of its other fork and of the next four files of its folder, in catalog order — the order the system opens a folder's extensions and control panels at start-up. Building the index reads the partition map, the catalog and the extents file, which is the metadata read-ahead. A write into the catalog or the extents file marks the index stale; it is rebuilt once they have been quiet for two seconds, at most every five (a stale index only mispredicts). A build reads the whole catalog, so it runs without the storage's lock: a rollback, a restore or a load makes it give up (and it tries again once things are quiet), deleting the disk cancels it, and it writes every disk's queued writes as it goes. Without an index — another file system, a raw partition, a disk with 532-byte blocks — the next 256 KB after two reads in a row (`sequential`). `off` reads nothing ahead.
+- *What it predicts:* sequential reading. A guest read that starts where the previous one ended is followed by a read of the next 256 KB (`files.cache.readahead`, on by default; `false` turns read-ahead off and leaves write-behind running). A file-aware predictor — an index of the disk's HFS volumes giving the rest of the file being read and the next files of its folder — was built and measured: on the boots below it cut the reads the guest waited for by a further two thirds and on the Finder copy by four fifths, and saved under a second either time, so it was not kept.
 - *Write-behind.* A guest write is copied into a per-disk queue in memory and the guest goes on; reads of the block see the queued copy. The thread is then the only writer of the delta and the journal: it takes the run at the head of the queue — blocks queued in a row whose places in the delta follow each other, up to 256 KB — journals the committed preimages among them, and writes the run in one host write. In the browser each write is a round trip to the file system's thread, so a block at a time was what made a large copy slow (below). A block written again before the thread gets to it is written once, with its newest data. The queue holds up to 8 MB per disk; past that a write waits for room.
 - *Barriers.* A commit (`storage_clear_rollback`, a checkpoint) waits until the thread has written everything queued, then flushes the bitmaps and cuts the journal as in §7: the bitmaps on disk never name a block that is not there, and the journal is not cut while a block it protects is still being written. A consolidated checkpoint, an export view and `storage_save_state` wait the same way. A rollback, a restore and `storage_load_state` also keep the thread off the storage while they rewrite the delta and its tables (`storage_dio_lock`), and drop anything still queued: those writes were uncommitted. The thread never holds its registry's lock while it waits for a storage's: deleting a storage waits for whatever the thread is doing on it, then forgets it. A write the thread could not make (a full disk) fails every later write and the next commit, and the queued copy keeps serving reads.
 
-Counters (`files.cache`): `disk_reads` (units of images read through the image cache), `disk_fetches` (of those, ones the reader fetched itself), `disk_waits` (ones it waited for, being read ahead), `readahead_chunks`, `readahead_used`, `readahead_wasted`, `readahead_notes`, `readahead_dropped`, `indexes`, `writes_queued`, `writes_written`, `writes_waited`, `writes_drained`.
+Counters (`files.cache`): `disk_reads` (units of images read through the image cache), `disk_fetches` (of those, ones the reader fetched itself), `disk_waits` (ones it waited for, being read ahead), `readahead_chunks`, `readahead_used`, `readahead_wasted`, `readahead_notes`, `readahead_dropped`, `writes_queued`, `writes_written`, `writes_waited`, `writes_drained`.
 
 Measured (native, 4 G scheduler slots of the 8500 boot; 8.2 G of the beige G3's Mac OS 9.2.1 boot, an HFS+ disk): chunk reads the guest had to wait for.
 
 | | 8500, System 7.6 | G3, Mac OS 9.2.1 |
 |---|---:|---:|
 | no cache (every sector a host read) | 3,577 reads | |
-| image cache only (`readahead = off`) | 280 | 1,054 |
-| `sequential` | 144 | 524 |
-| `files` | 24–32 fetched + 4–12 waited | 134–180 fetched + 1–29 waited |
+| image cache only (read-ahead off) | 280 | 1,054 |
+| sequential read-ahead | 144 | 524 |
+| file-aware read-ahead (measured, not kept) | 24–32 fetched + 4–12 waited | 134–180 fetched + 1–29 waited |
 
-The screens at the end were identical in every mode, and natively the boot took the same time within noise (1–2 %). From a UDIF copy of the 8500's disk the image cache holds the same 18.4 MB a raw image does with read-ahead off (a compressed chunk once, not decoded and again in pieces), and `files` read-ahead leaves 38 fetched + 7 waited.
+The screens at the end were identical in every mode, and natively the boot took the same time within noise (1–2 %). From a UDIF copy of the 8500's disk the image cache holds the same 18.4 MB a raw image does with read-ahead off (a compressed chunk once, not decoded and again in pieces), and file-aware read-ahead left 38 fetched + 7 waited.
 
 In the browser (`perf-boot-governor`, the 8500 boot under the default pacing with the translation tier; seconds until the guest had retired 2 G and 4 G instructions, median of three runs from the raw image, two from a UDIF copy of it):
 
-| | before the image cache | cache only (`readahead = off`) | cache and read-ahead (`files`) |
+| | before the image cache | cache only (read-ahead off) | cache and file-aware read-ahead |
 |---|---:|---:|---:|
 | raw image, 2 G / 4 G | 43.2 / 82.4 | 35.0 / 69.8 | 34.3 / 69.0 |
 | UDIF copy, 2 G / 4 G | 37.2 / 71.5 | 38.6 / 74.0 | 36.6 / 71.1 |
@@ -265,7 +263,7 @@ Where the disk is the work, the difference is large. In the browser (`perf-disk-
 | | runs | median |
 |---|---|---:|
 | before | 80.2, 84.9, 80.7 | 80.7 |
-| image cache and write-behind (`readahead = off`) | 11.6, 12.7, 15.0 | 12.7 |
-| and read-ahead (`files`) | 11.9, 11.9, 11.1 | 11.9 |
+| image cache and write-behind (read-ahead off) | 11.6, 12.7, 15.0 | 12.7 |
+| and file-aware read-ahead (not kept) | 11.9, 11.9, 11.1 | 11.9 |
 
 Almost all of it is the writes. Before, the delta was written a block at a time, each a round trip to the OPFS thread on the emulator thread: 76,000 of them. Write-behind takes them off the emulator thread and writes runs of up to 256 KB; with block-at-a-time write-behind the copy still took 43 s. Read-ahead cuts the chunks the guest waits for from 621 to about 115 but saves under a second here. Natively the same copy takes 17.7 s before and 16.0 s with everything (two runs each).

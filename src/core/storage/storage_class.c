@@ -2039,7 +2039,6 @@ static DEF_GETTER(cache_attr_disk_stat) {
                  : strcmp(n, "readahead_wasted") == 0  ? c.wasted
                  : strcmp(n, "readahead_notes") == 0   ? d.notes
                  : strcmp(n, "readahead_dropped") == 0 ? d.notes_dropped
-                 : strcmp(n, "indexes") == 0           ? d.indexes
                  : strcmp(n, "writes_queued") == 0     ? w.queued
                  : strcmp(n, "writes_written") == 0    ? w.written
                  : strcmp(n, "writes_waited") == 0     ? w.waits
@@ -2047,21 +2046,13 @@ static DEF_GETTER(cache_attr_disk_stat) {
     return val_uint(8, v);
 }
 
-static const char *const readahead_names[] = {"off", "sequential", "files"};
-
 static DEF_GETTER(cache_attr_readahead) {
-    return val_str(readahead_names[disk_io_readahead()]);
+    return val_bool(disk_io_readahead());
 }
 
 static DEF_SETTER(cache_attr_readahead_set) {
-    for (int i = 0; i < 3; i++)
-        if (in.s && strcmp(in.s, readahead_names[i]) == 0) {
-            value_free(&in);
-            disk_io_set_readahead(i);
-            return val_none();
-        }
-    value_free(&in);
-    return val_err("files.cache.readahead: off, sequential or files");
+    disk_io_set_readahead(in.b);
+    return val_none();
 }
 
 #define DISK_STAT(nm, what)                                                                                            \
@@ -2112,8 +2103,8 @@ static const member_t files_cache_members[] = {
     CACHE_STAT("image_evictions", "Decoded disk-image chunks dropped for room"),
     {.kind = MK_ATTR,
      .name = "readahead",
-     .doc = "What the disk thread reads ahead of the guest: files (the rest of a file and its folder's next files, "
-            "where it knows the disk's file system, else sequential), sequential, or off",                       .attr = {.type = VK_STRING, .get = cache_attr_readahead, .set = cache_attr_readahead_set}                      },
+     .doc = "Whether the disk thread reads ahead of the guest: after a read that follows the previous one, the next "
+            "256 KB of the disk",                                                                                .attr = {.type = VK_BOOL, .get = cache_attr_readahead, .set = cache_attr_readahead_set}                        },
     DISK_STAT("disk_reads", "Units of disk images read through the image cache (read-ahead not counted)"),
     DISK_STAT("disk_fetches", "...of them, ones the reader had to read or decode itself (it waited)"),
     DISK_STAT("disk_waits", "...of them, ones being read ahead when the guest needed them (it waited for that)"),
@@ -2123,7 +2114,6 @@ static const member_t files_cache_members[] = {
     DISK_STAT("readahead_wasted", "...of them, ones dropped unread"),
     DISK_STAT("readahead_notes", "Guest reads the disk thread was told of"),
     DISK_STAT("readahead_dropped", "...of them, ones it missed (its queue was full)"),
-    DISK_STAT("indexes", "File-system indexes the disk thread built"),
     DISK_STAT("writes_queued", "Guest block writes queued for the disk thread"),
     DISK_STAT("writes_written", "Blocks written to disk deltas"),
     DISK_STAT("writes_waited", "Guest writes that waited for room in the queue"),

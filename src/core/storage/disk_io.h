@@ -18,21 +18,15 @@
 // reads lands in the cache as speculative chunks (chunk_cache.h), so the
 // guest's read finds it there.  A read that misses
 // still fetches for itself on the emulator thread, or waits for the fetch
-// of that chunk already in flight.  Predictions, best first:
-//
-//   file-aware  with an index of the disk's HFS / HFS+ volumes (fs_layout.h):
-//               the rest of the fork being read, across its extents; on the
-//               first read of a file, the head of its other fork and of the
-//               next files in the same folder, in catalog order -- the order
-//               the system opens a folder's extensions and control panels.
-//               The catalog and extents files are read ahead when the index
-//               is built.
-//   sequential  without one (another file system, a raw partition): the
-//               next chunks after two reads in a row.
+// of that chunk already in flight.  The prediction is sequential: a read
+// that starts where the previous one ended is followed by the next 256 KB.
+// (An index of the disk's files to predict from was measured -- on a boot
+// and on a large Finder copy it saved under a second -- and not kept.)
 //
 // Write-behind.  A guest write is queued in memory (storage.c) and this
-// thread writes it to the delta, journaling the committed preimage first;
-// reads see the queued copy meanwhile.  A commit (a checkpoint) waits until
+// thread writes it to the delta -- runs of adjacent blocks in one host
+// write -- journaling committed preimages first; reads see the queued copy
+// meanwhile.  A commit (a checkpoint) waits until
 // the queue is empty, so a checkpoint never names a write that is not on
 // disk; a full queue makes the next write wait.
 //
@@ -54,12 +48,10 @@ bool disk_io_start(void);
 void disk_io_stop(void);
 bool disk_io_running(void);
 
-// What the thread predicts: DISK_IO_FILES (the default) both ways above,
-// DISK_IO_SEQUENTIAL the sequential predictor only, DISK_IO_OFF no
-// read-ahead at all (write-behind still runs).  For measuring.
-enum { DISK_IO_OFF = 0, DISK_IO_SEQUENTIAL = 1, DISK_IO_FILES = 2 };
-void disk_io_set_readahead(int mode);
-int disk_io_readahead(void);
+// Read-ahead on (the default) or off (write-behind still runs).  For
+// measuring.
+void disk_io_set_readahead(bool on);
+bool disk_io_readahead(void);
 
 // The storage engine's side.  A storage registers on its first read or
 // write while the thread runs (0: it could not, and works without it), and
@@ -77,8 +69,6 @@ typedef struct {
     uint64_t notes_dropped; // ...dropped because the queue was full
     uint64_t predicted; // ranges predicted
     uint64_t prefetched; // units of the image cache read ahead
-    uint64_t indexes; // layout indexes built (rebuilds included)
-    uint64_t index_extents; // extents in the newest index
 } disk_io_stats_t;
 void disk_io_stats(disk_io_stats_t *out);
 

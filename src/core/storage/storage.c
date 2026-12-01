@@ -170,7 +170,6 @@ struct storage_t {
     // The disk thread (disk_io.h)
     uint32_t dio_id; // registered with the disk thread; 0 while not
     pthread_mutex_t dio_mu; // held by the disk thread while it works on this storage
-    int dio_abort; // a rollback, restore or load in progress: the thread's reads give up (atomic)
     // Write-behind (disk_io.h): guest writes waiting for the disk thread,
     // which alone writes the delta and the journal while any are queued
     pthread_mutex_t wb_mu;
@@ -768,7 +767,7 @@ static status_t wb_queue(storage_t *s, uint32_t lba, off_t pos, const void *buf)
 // of a large copy.
 #define WB_RUN_MAX 512 // blocks: 256 KB at 512 bytes
 
-void storage_dio_write_back(storage_t *s, void (*written)(void *ctx, uint32_t lba), void *ctx) {
+void storage_dio_write_back(storage_t *s) {
     uint32_t bs = s->block_size;
     uint8_t *buf = malloc((size_t)WB_RUN_MAX * bs);
     wb_entry_t **run = malloc(WB_RUN_MAX * sizeof(*run));
@@ -839,9 +838,6 @@ void storage_dio_write_back(storage_t *s, void (*written)(void *ctx, uint32_t lb
         pthread_mutex_unlock(&s->wb_mu);
         if (rc != STATUS_OK)
             break;
-        if (written)
-            for (int k = 0; k < n; k++)
-                written(ctx, lbas[k]);
     }
     free(buf);
     free(run);
@@ -889,10 +885,7 @@ static void wb_discard(storage_t *s) {
 
 // Drain, then keep the disk thread off this storage (its read-ahead and
 // index reads) while the caller rewrites the delta or its tables.
-// The thread's index build reads without the lock (it is long), so it is
-// told to give up instead (storage_dio_read: -ECANCELED) and retries later.
 static status_t dio_exclusive_begin(storage_t *s) {
-    __atomic_add_fetch(&s->dio_abort, 1, __ATOMIC_RELAXED);
     status_t rc = wb_drain(s);
     pthread_mutex_lock(&s->dio_mu);
     return rc;
@@ -900,7 +893,6 @@ static status_t dio_exclusive_begin(storage_t *s) {
 
 static void dio_exclusive_end(storage_t *s) {
     pthread_mutex_unlock(&s->dio_mu);
-    __atomic_sub_fetch(&s->dio_abort, 1, __ATOMIC_RELAXED);
 }
 
 // True when this storage's writes go to the disk thread (registering it
@@ -921,10 +913,6 @@ uint32_t storage_dio_block_size(const storage_t *s) {
     return s->block_size;
 }
 
-uint64_t storage_dio_block_count(const storage_t *s) {
-    return s->block_count;
-}
-
 uint64_t storage_dio_base_size(storage_t *s) {
     return s->base ? source_size(s->base) : 0;
 }
@@ -939,55 +927,6 @@ void storage_dio_lock(storage_t *s) {
 
 void storage_dio_unlock(storage_t *s) {
     pthread_mutex_unlock(&s->dio_mu);
-}
-
-int storage_dio_read(storage_t *s, uint64_t off, void *buf, size_t len) {
-    uint32_t bs = s->block_size;
-    uint8_t *out = buf;
-    uint8_t blk[STORAGE_MAX_BLOCK_SIZE];
-    while (len) {
-        if (__atomic_load_n(&s->dio_abort, __ATOMIC_RELAXED))
-            return -ECANCELED; // a rollback or a restore is rewriting the disk
-        uint64_t lba = off / bs;
-        size_t in = (size_t)(off % bs);
-        size_t n = bs - in < len ? bs - in : len;
-        if (lba >= s->block_count)
-            return -EIO;
-        if (bitmap_test(s->bitmap, (uint32_t)lba)) {
-            // Written: the queue's copy, else the delta's
-            if (!wb_lookup(s, (uint32_t)lba, blk)) {
-                delta_layout_t l = layout_of(s);
-                off_t pos = delta_pos(&l, lba);
-                if (pos < 0 || !delta_pread(s, pos, blk))
-                    return -EIO;
-            }
-            memcpy(out, blk + in, n);
-        } else {
-            // Unwritten: the run of the base up to the next written block
-            size_t run = n;
-            while (run < len) {
-                uint64_t next = (off + run) / bs;
-                if (next >= s->block_count || bitmap_test(s->bitmap, (uint32_t)next))
-                    break;
-                run += bs < len - run ? bs : len - run;
-            }
-            uint64_t bsize = s->base ? source_size(s->base) : 0;
-            size_t avail = off < bsize ? (bsize - off < run ? (size_t)(bsize - off) : run) : 0;
-            if (avail) {
-                // (the disk thread's reads are speculative: they fill the
-                // image cache without counting as the guest's)
-                int rc = source_read_exact(s->base, off, out, avail);
-                if (rc != 0)
-                    return rc;
-            }
-            memset(out + avail, 0, run - avail); // past the base's end reads as zeros
-            n = run;
-        }
-        out += n;
-        off += n;
-        len -= n;
-    }
-    return 0;
 }
 
 void storage_wb_stats(storage_wb_stats_t *out) {
