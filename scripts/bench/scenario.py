@@ -24,6 +24,7 @@ checkpoint loads):
   switch               the switch core
   jit                  the translation tier, user code (wasm builds)
   jit-sup              the translation tier, supervisor code too
+  jit-noinline         the translation tier, every block ending at its first branch
 
 Usage:
   scenario.py --bin native=build/headless-fast/gs-headless \\
@@ -76,6 +77,8 @@ CONFIGS = {
     "predecode": ("predecode.enabled = 1\njit.enabled = 0\n", False),
     "jit": ("predecode.enabled = 1\njit.enabled = 1\njit.supervisor = 0\n", True),
     "jit-sup": ("predecode.enabled = 1\njit.enabled = 1\njit.supervisor = 1\n", True),
+    # The tier with every block ending at its first branch (ppc_jit.md, jit.inline)
+    "jit-noinline": ("predecode.enabled = 1\njit.inline = 0\njit.enabled = 1\njit.supervisor = 0\n", True),
 }
 
 

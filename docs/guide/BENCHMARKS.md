@@ -344,7 +344,8 @@ then runs every configuration `--runs` times in separate processes, the
 configurations interleaved, and prints the median milliseconds per
 interaction with cold and warm totals.  The configurations are
 `predecode`, `switch`, and on a wasm build `jit` (the translation tier on
-user code) and `jit-sup` (`jit.supervisor`: kernel code too).  Every run
+user code), `jit-sup` (`jit.supervisor`: kernel code too) and
+`jit-noinline` (`jit.inline = 0`: blocks that end at their first branch).  Every run
 must retire the same guest instructions in each interaction whatever the
 executor; a difference is reported as a correctness bug and fails the run.
 

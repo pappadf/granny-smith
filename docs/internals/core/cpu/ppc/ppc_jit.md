@@ -623,6 +623,20 @@ to its end with it and without, the same either way: 3,233 frames,
 time does not tell them apart (two runs each: 774 and 702 s with it, 690
 and 712 s without).
 
+Measured again once the script language had changed under the benchmarks
+(Node; the tier on; this tree against the one it branched from, both
+before and after that change, which itself moved none of these numbers):
+
+| | without | with |
+|---|---:|---:|
+| `pm6100-68kemu`, MIPS | 98-106 | 156-163 |
+| PM6100 at the System 7.6 desktop, MIPS | 60 | 104-112 |
+| `pm8500-finder`, MIPS | 108-109 | 107-117 |
+| `g3dt-boot`, MIPS | 123 | 123-127 |
+| `pm7500-of`, MIPS (rounds from 48 to 66 either way) | 56-60 | 55-61 |
+| `pm8500-boot-desktop`, whole boot, s | 47.6-48.8 | 46.3-48.5 |
+| Mac OS X scenario, cold / warm ms (nine runs, `jit-noinline` against `jit`) | 2689 / 1806 | 2660 / 1882 |
+
 What was measured and left out, because Mac OS X paid more for the
 compiles than it got back (cold / warm ms, against 1775 / 1190 and 1902 /
 1227 in their batches): running through a call as well (`bl`: the
