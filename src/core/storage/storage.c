@@ -1308,6 +1308,10 @@ static status_t commit_state(storage_t *storage) {
     return journal_clear(storage);
 }
 
+status_t storage_sync(storage_t *storage) {
+    return storage ? wb_drain(storage) : STATUS_E_INVAL;
+}
+
 status_t storage_clear_rollback(storage_t *storage) {
     if (!storage)
         return STATUS_E_INVAL;

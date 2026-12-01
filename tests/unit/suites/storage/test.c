@@ -900,6 +900,7 @@ TEST(storage_v2_rollback_truncates_new_slots) {
     }
     fill_block(10, 0x66, block);
     ASSERT_OK(storage_write_block(storage, 10 * STORAGE_BLOCK_SIZE, block));
+    ASSERT_OK(storage_sync(storage)); // (with the disk thread, the writes are on disk from here)
     long grown = file_size(DELTA_FILE);
     ASSERT_TRUE(grown > committed + 32 * 1024);
 

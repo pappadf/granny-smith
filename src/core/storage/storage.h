@@ -150,6 +150,12 @@ bool storage_block_in_delta(const storage_t *storage, uint64_t lba);
 // sets current bitmap = committed bitmap, truncates journal.
 status_t storage_apply_rollback(storage_t *storage);
 
+// Waits until every write is on disk -- the disk thread's queue empty (a
+// no-op without one) -- without committing anything: the delta and journal
+// then hold exactly what the guest wrote.  The write-back's error when one
+// failed.
+status_t storage_sync(storage_t *storage);
+
 // Marks current state as committed: copies current bitmap to committed,
 // flushes both bitmaps to delta header, truncates journal.
 status_t storage_clear_rollback(storage_t *storage);
