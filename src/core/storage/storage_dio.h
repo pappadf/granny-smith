@@ -29,7 +29,6 @@ uint64_t storage_dio_base_size(storage_t *s);
 // preimages first, in the order the guest wrote them.  `written` (may be
 // NULL) hears of each block once it is on disk.
 void storage_dio_write_back(storage_t *s, void (*written)(void *ctx, uint32_t lba), void *ctx);
-bool storage_dio_has_writes(storage_t *s);
 
 // Read bytes [off, off + len) of the base ahead of the guest into the image
 // cache (source_prefetch): units held already are skipped.  The units

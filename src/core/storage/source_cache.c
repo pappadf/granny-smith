@@ -213,14 +213,18 @@ static void live_key_drop(const char *key) {
     pthread_mutex_unlock(&g_live_mu);
 }
 
-// The unit holding `off`: the source's own, else SOURCE_CACHE_CHUNK-aligned.
-static int cached_unit(cached_src_t *c, uint64_t off, uint64_t *start, uint64_t *len) {
+// The unit holding `off`: the source's own (*own set; may be NULL), else a
+// SOURCE_CACHE_CHUNK-aligned piece of plain bytes.
+static int cached_unit(cached_src_t *c, uint64_t off, uint64_t *start, uint64_t *len, bool *own) {
     int kind = source_chunk(c->src, off, start, len);
-    if (!kind || *len == 0 || *len > CACHED_UNIT_MAX || off < *start || off >= *start + *len) {
+    bool natural = kind && *len && *len <= CACHED_UNIT_MAX && off >= *start && off < *start + *len;
+    if (!natural) {
         *start = off - off % SOURCE_CACHE_CHUNK;
         *len = SOURCE_CACHE_CHUNK;
         kind = GS_CHUNK_DATA;
     }
+    if (own)
+        *own = natural;
     if (*start + *len > c->size)
         *len = c->size - *start;
     return kind;
@@ -252,7 +256,7 @@ static int64_t cached_read(source_t *s, uint64_t off, void *buf, size_t len) {
     size_t done = 0;
     while (done < len) {
         uint64_t at = off + done, start = 0, ulen = 0;
-        int kind = cached_unit(c, at, &start, &ulen);
+        int kind = cached_unit(c, at, &start, &ulen, NULL);
         size_t n = start + ulen - at < len - done ? (size_t)(start + ulen - at) : len - done;
         if (kind == GS_CHUNK_ZERO) {
             memset(out + done, 0, n);
@@ -300,7 +304,7 @@ static source_tier_t cached_tier(source_t *s) {
 
 static int cached_chunk(source_t *s, uint64_t off, uint64_t *start, uint64_t *len) {
     cached_src_t *c = s->ctx;
-    return off < c->size ? cached_unit(c, off, start, len) : 0;
+    return off < c->size ? cached_unit(c, off, start, len, NULL) : 0;
 }
 
 static void cached_close(source_t *s) {
@@ -361,9 +365,10 @@ int source_prefetch(source_t *src, uint64_t off, uint64_t len) {
     int units = 0;
     uint64_t at = off, end = off + len;
     while (at < end) {
-        uint64_t start = 0, ulen = 0, natural_s = 0, natural_l = 0;
-        int kind = cached_unit(c, at, &start, &ulen);
-        bool plain = source_chunk(c->src, at, &natural_s, &natural_l) == 0; // fixed-size pieces of plain bytes
+        uint64_t start = 0, ulen = 0;
+        bool own = false;
+        int kind = cached_unit(c, at, &start, &ulen, &own);
+        bool plain = !own; // fixed-size pieces of plain bytes: adjacent ones read in one go
         if (kind == GS_CHUNK_ZERO || !chunk_cache_reserve(cc, c->key, start)) {
             at = start + ulen; // nothing to read, or held (or in flight) already
             continue;
@@ -376,7 +381,8 @@ int source_prefetch(source_t *src, uint64_t off, uint64_t len) {
         uint64_t next = start + ulen;
         while (plain && k < CACHED_BATCH && next < end && next < c->size) {
             uint64_t s2 = 0, l2 = 0;
-            if (cached_unit(c, next, &s2, &l2) != GS_CHUNK_DATA || s2 != next || !chunk_cache_reserve(cc, c->key, s2))
+            if (cached_unit(c, next, &s2, &l2, NULL) != GS_CHUNK_DATA || s2 != next ||
+                !chunk_cache_reserve(cc, c->key, s2))
                 break;
             starts[k] = s2;
             lens[k++] = l2;

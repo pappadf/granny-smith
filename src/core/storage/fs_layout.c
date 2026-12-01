@@ -82,11 +82,14 @@ static void add_volume(build_t *b, source_t *src, uint64_t off, uint64_t size) {
     b->l->volumes++;
 }
 
-static const fs_layout_t *g_sort_layout; // qsort has no context argument
+// An extent's place on the disk, for sorting the index by it.
+typedef struct {
+    uint64_t disk_off;
+    uint32_t ext;
+} by_disk_t;
 
 static int cmp_disk(const void *a, const void *b) {
-    const layout_extent_t *x = &g_sort_layout->ext[*(const uint32_t *)a];
-    const layout_extent_t *y = &g_sort_layout->ext[*(const uint32_t *)b];
+    const by_disk_t *x = a, *y = b;
     return x->disk_off < y->disk_off ? -1 : x->disk_off > y->disk_off;
 }
 
@@ -115,16 +118,19 @@ fs_layout_t *fs_layout_build(source_t *src) {
         fs_layout_free(l);
         return NULL;
     }
+    by_disk_t *sort = malloc(l->n_ext * sizeof(*sort));
     l->by_disk = malloc(l->n_ext * sizeof(*l->by_disk));
-    if (!l->by_disk) {
+    if (!sort || !l->by_disk) {
+        free(sort);
         fs_layout_free(l);
         return NULL;
     }
     for (size_t i = 0; i < l->n_ext; i++)
-        l->by_disk[i] = (uint32_t)i;
-    g_sort_layout = l; // (built on the disk thread only: one sort at a time)
-    qsort(l->by_disk, l->n_ext, sizeof(*l->by_disk), cmp_disk);
-    g_sort_layout = NULL;
+        sort[i] = (by_disk_t){l->ext[i].disk_off, (uint32_t)i};
+    qsort(sort, l->n_ext, sizeof(*sort), cmp_disk);
+    for (size_t i = 0; i < l->n_ext; i++)
+        l->by_disk[i] = sort[i].ext;
+    free(sort);
     return l;
 }
 

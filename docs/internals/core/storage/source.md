@@ -45,6 +45,8 @@ therefore a source the storage engine can mount with no adapter.
 | `source_view`, `source_memory` | `source.c` | offset window; bytes in memory |
 | `source_open_path` | `source.c` | open a path's data / resource fork / Finder info through the installed opener |
 | `source_decode_through` | `source_cache.c` | cache-backed wrapper for forward-only or expensive sources |
+| `source_cached`, `source_prefetch` | `source_cache.c` | the image cache: a disk image's bytes in its natural units, thread-safe, filled ahead by the disk thread |
+| `source_chunk` | `source.h` (the optional `chunk` op) | a source's natural unit: a compressed run, or all zeros |
 | `source_locked` | `source_cache.c` | serialise reads of a source that is not thread-safe |
 | `source_scratch_sink` | `source_cache.c` | where peeler's compressed forks decode to |
 | `chunk_cache_t` | `chunk_cache.c` | LRU of decoded chunks with coalescing and spill |
@@ -124,9 +126,11 @@ All three formats describe the decoded disk as runs of sectors: zero-fill, a raw
 copy of a data-fork range, or a compressed range (ADC; zlib for UDIF). The
 chunk-mapped source validates every run when it opens (inside the image,
 inside the data fork, a codec we implement, under 64 MiB), then serves a
-read run by run: zeros, a direct read, or a decode on first touch into the
-chunk cache. Nothing is written to a scratch file and the decoded disk never
-exists whole. The UDIF per-table CRC-32 is not checked (it covers a whole
+read run by run: zeros, a direct read, or a decode of the whole run. It
+holds nothing itself; it reports its runs as its units (the `chunk` op), and
+the image cache over it (§3.7) holds a compressed run whole and a zero run
+not at all, so a run is decoded once. Nothing is written to a scratch file
+and the decoded disk never exists whole. The UDIF per-table CRC-32 is not checked (it covers a whole
 table, and tables are decoded piecemeal); zlib chunks carry their own
 integrity through the deflate stream's structure. A QCOW2 map is built from
 its cluster tables: one run per allocated or compressed cluster, adjacent raw
@@ -146,7 +150,41 @@ spill file rather than dropped; the spill budget is `GS_CHUNK_SPILL_MB`
 budget evicts at once, and a spill area over its new budget is emptied --
 spilled chunks are only ever a faster way to fetch them again.
 
-### 3.7 Decode-through and sinks
+### 3.7 The image cache
+
+A disk image's decoded bytes are read through one cache, whoever reads them:
+`source_cached` wraps the end of the chain — the image opener over the
+storage engine's base (after any DiskCopy, padding or tag view), the VFS's
+disk namespace, the converter — and holds the bytes in the image chunk
+cache (`chunk_cache_images()`, memory only, `files.cache.image_mb`, 128 MiB
+by default). Its entries are the source's natural units, which views,
+padding and the locked wrapper pass up from below (`source_chunk`): a UDIF,
+NDIF or QCOW2 compressed run whole, decoded once; a raw run, or a source with
+no units of its own (a raw image), in 64 KiB pieces (`SOURCE_CACHE_CHUNK`);
+a zero run or a gap served as zeros and never held. So a sector read costs
+one host read or one decode per unit, and a compressed image is held once,
+not once decoded and again in pieces.
+
+- It is thread-safe whatever it wraps: hits take only the cache's lock, and
+  its own reads of the source are serialised.
+- A read of a megabyte or more (a copy, an export, a consolidated
+  checkpoint) goes straight to the source, so a bulk read does not push out
+  what is read often.
+- A unit that will not read whole (a bad sector in it, a file cut short) is
+  not held, and the piece asked for is read alone, so only what is
+  unreadable fails.
+- Wrapping a cached source returns it. A cache over a key no other one holds
+  starts cold: a host file's key (path, size, mtime to the second) cannot
+  tell a file rewritten in the same second at the same size from the old.
+- Read-ahead: a thread that declares itself speculative
+  (`source_cache_set_speculative`, the disk thread of
+  [storage.md](storage.md) §12) fills the cache without using it: what it
+  reads is held as speculative chunks — a quarter of the budget of their
+  own, evicting only each other, so a prediction never pushes out what a
+  reader used — until a reader uses one. `source_prefetch` reads a range
+  ahead that way, adjacent 64 KiB pieces up to four in one read.
+
+### 3.8 Decode-through and sinks
 
 `source_decode_through(src)` caches another source in 128 KiB chunks.
 Reading ahead of a forward-only source's cursor stores every chunk passed on
@@ -157,7 +195,7 @@ the sink the caller supplies. The core's sink keeps a fork of up to 8 MiB in
 memory and a larger one in an unlinked-on-close file under
 `image_scratch_dir()`.
 
-### 3.8 "Not yet"
+### 3.9 "Not yet"
 
 A source whose bytes are not all at hand -- a remote file still downloading
 -- answers a read with `GS_EAGAIN` and implements the optional `poll` op,
@@ -170,18 +208,25 @@ engine, the chunk cache, peeler's decoders -- works over such a source
 unchanged; a source that keeps refusing without progress is given up on
 rather than spun on.
 
-### 3.9 Threads
+### 3.10 Threads
 
-A host source may be read from any thread. Other sources are not
-thread-safe: the storage engine wraps its base in `source_locked`, as the
-registry does for every peeler payload, since an export streams the base on
-the I/O worker while the guest reads it.
+A host source may be read from any thread, and so may a cached one (§3.7).
+Other sources are not thread-safe: the storage engine wraps a base that is
+not cached in `source_locked`, as the registry does for every peeler
+payload, since an export streams the base on the I/O worker and the disk
+thread reads ahead while the guest reads it. A cached base gets no lock
+over it, which would make the guest's hits wait behind the read-ahead.
 
 ## 4. Object-model / shell surface
 
 - `files.cache` — the chunk cache: `memory_mb` and `spill_mb` (read-write;
   `spill_mb` 0 is unbounded), and the counters `memory_bytes`,
-  `spill_bytes`, `hits`, `misses`, `evictions`.
+  `spill_bytes`, `hits`, `misses`, `evictions`. The image cache:
+  `image_mb` (read-write), `image_budget_mb`, `image_memory_bytes`,
+  `image_hits`, `image_misses`, `image_evictions`, and `disk_reads`,
+  `disk_fetches`, `disk_waits`, `disk_direct` (units read through it; those
+  a reader fetched itself or waited for; reads past it). Read-ahead and
+  write-behind: [storage.md](storage.md) §12.
 - `files.images[n].encoding` reports each image's wrapper chain (`raw`,
   `dc42`, `bin+ndif`, …); the VFS listing's `expandable` flag comes from
   `format_is_namespace`.
@@ -202,7 +247,10 @@ its base is not compared.
 - Unit: `peeler` (the source type, archives, resumable decoders), `source`
   (views, decode-through, chunk-cache coalescing, spill and run-time
   budgets, the detection budget, `GS_EAGAIN` and poll, key comparison),
-  `udif`, `ndif`, `storage` (the base as a source).
+  `udif` (and the image cache over a UDIF of every chunk type: a run held
+  whole and decoded once, a zero run not held, read-ahead used), `ndif`,
+  `storage` (the base as a source; write-behind and read-ahead with the disk
+  thread).
 - Integration: `image-udif` (with `files.cache`), `image-export-raw`,
   `image-hfs-traverse`, `vfs-rsrc`, `archive-fork-unpack`,
   `checkpoint-base-identity` (a replaced base is refused), and three rows

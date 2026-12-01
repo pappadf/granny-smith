@@ -66,7 +66,7 @@ int disk_io_readahead(void);
 // unregisters when it is deleted, which waits for anything the thread is
 // doing on it.
 uint32_t disk_io_register(storage_t *s);
-void disk_io_unregister(storage_t *s, uint32_t id);
+void disk_io_unregister(uint32_t id);
 // The guest read blocks [first, first + count) of storage `id`.
 void disk_io_note_read(uint32_t id, uint64_t first, uint64_t count);
 // Work is waiting (a write was queued, a barrier waits for the queue).

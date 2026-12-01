@@ -128,7 +128,7 @@ typedef struct wb_entry {
 
 // The storage instance
 struct storage_t {
-    source_t *base; // Original image, read-only (a locked wrapper: any thread may read)
+    source_t *base; // Original image, read-only: cached or locked, so any thread may read it
     FILE *delta_fp; // Delta file, read-write, kept open
     FILE *journal_fp; // Preimage journal, append+read, kept open
 
@@ -792,13 +792,6 @@ void storage_dio_write_back(storage_t *s, void (*written)(void *ctx, uint32_t lb
     }
 }
 
-bool storage_dio_has_writes(storage_t *s) {
-    pthread_mutex_lock(&s->wb_mu);
-    bool any = s->wb_head != NULL && !s->wb_error;
-    pthread_mutex_unlock(&s->wb_mu);
-    return any;
-}
-
 // Wait until the disk thread has written every queued write of `s`: the
 // delta and journal are then the emulator thread's again.  Emulator thread.
 // The write-back's error, if one failed.
@@ -982,13 +975,13 @@ status_t storage_new(const storage_config_t *config, storage_t **out_storage) {
     if (!s->bitmap || !s->committed_bitmap || !s->journaled || !s->delta_path || !s->journal_path)
         goto fail;
 
-    // The base (optional — NULL for a blank image).  Reads go through a
-    // lock of its own: an export streams the base on the I/O worker while
-    // the guest reads it here, and most sources are not thread-safe.
+    // The base (optional — NULL for a blank image).  Any thread may read it:
+    // an export streams it on the I/O worker and the disk thread reads ahead
+    // while the guest reads it here.  A cached base (source_cached, what the
+    // image layer gives) is thread-safe already, and a lock over it would
+    // make the guest's cache hits wait behind the read-ahead; anything else
+    // gets a lock of its own, since most sources are not thread-safe.
     if (config->base) {
-        // A cached base (source_cached: what the image layer gives) is
-        // thread-safe already, and a lock over it would make the guest's
-        // cache hits wait behind the disk thread's read-ahead
         s->base = source_is_cached(config->base) ? source_retain(config->base) : source_locked(config->base);
         if (!s->base)
             goto fail;
@@ -1025,7 +1018,7 @@ status_t storage_delete(storage_t *storage) {
     if (wb_drain(storage) != STATUS_OK)
         LOG_ALERT("storage: %s closed with writes that could not be written back", storage->delta_path);
     if (storage->dio_id)
-        disk_io_unregister(storage, storage->dio_id);
+        disk_io_unregister(storage->dio_id);
     for (int b = 0; b < STORAGE_WB_BUCKETS; b++)
         for (wb_entry_t *e = storage->wb_hash[b], *n; e; e = n) {
             n = e->next_hash;

@@ -70,6 +70,7 @@ typedef struct {
     uint8_t *touched; // per file of the layout: read before (its siblings were predicted)
     bool index_dirty; // the guest wrote the catalog or extents file since the index was built
     double meta_write_ms, built_ms;
+    bool busy; // the thread is working on it (reg_mu)
 } slot_t;
 
 static struct {
@@ -82,8 +83,9 @@ static struct {
     unsigned head, tail; // tail - head notes, mod DIO_RING
     bool kicked;
     bool quit;
-    // The registry (reg_mu)
+    // The registry (reg_mu; reg_cv: a slot stopped being busy)
     pthread_mutex_t reg_mu;
+    pthread_cond_t reg_cv;
     slot_t *slots[DIO_SLOTS];
     uint32_t next_id;
     // Predictions (the thread's alone)
@@ -96,6 +98,7 @@ static struct {
     .mu = PTHREAD_MUTEX_INITIALIZER,
     .cv = PTHREAD_COND_INITIALIZER,
     .reg_mu = PTHREAD_MUTEX_INITIALIZER,
+    .reg_cv = PTHREAD_COND_INITIALIZER,
     .mode = DISK_IO_FILES,
 };
 
@@ -133,7 +136,7 @@ static void slot_free(slot_t *slot) {
     free(slot);
 }
 
-void disk_io_unregister(storage_t *s, uint32_t id) {
+void disk_io_unregister(uint32_t id) {
     slot_t *slot = NULL;
     pthread_mutex_lock(&g.reg_mu);
     for (int i = 0; i < DIO_SLOTS; i++)
@@ -141,15 +144,18 @@ void disk_io_unregister(storage_t *s, uint32_t id) {
             slot = g.slots[i];
             g.slots[i] = NULL;
         }
+    // Whatever the thread is doing on it ends before the storage does
+    while (slot && slot->busy)
+        pthread_cond_wait(&g.reg_cv, &g.reg_mu);
     pthread_mutex_unlock(&g.reg_mu);
-    // Whatever the thread was doing on it ends before the storage does
-    storage_dio_lock(s);
-    storage_dio_unlock(s);
     if (slot)
         slot_free(slot);
 }
 
-// Run `fn` on slot `id` with its storage locked, unless it is gone.
+// Run `fn` on slot `id` with its storage locked (storage_dio_lock: a
+// rollback or a restore is not running), unless it is gone.  The slot is
+// marked busy, so an unregister waits for `fn`; no registry lock is held
+// while the storage's lock is waited for.
 static void with_slot(uint32_t id, void (*fn)(slot_t *slot, void *arg), void *arg) {
     pthread_mutex_lock(&g.reg_mu);
     slot_t *slot = NULL;
@@ -157,12 +163,17 @@ static void with_slot(uint32_t id, void (*fn)(slot_t *slot, void *arg), void *ar
         if (g.slots[i] && g.slots[i]->id == id)
             slot = g.slots[i];
     if (slot)
-        storage_dio_lock(slot->s); // taken under reg_mu: an unregister after this waits for it
+        slot->busy = true;
     pthread_mutex_unlock(&g.reg_mu);
     if (!slot)
         return;
+    storage_dio_lock(slot->s);
     fn(slot, arg);
     storage_dio_unlock(slot->s);
+    pthread_mutex_lock(&g.reg_mu);
+    slot->busy = false;
+    pthread_cond_broadcast(&g.reg_cv);
+    pthread_mutex_unlock(&g.reg_mu);
 }
 
 // The ids registered now.
