@@ -1084,10 +1084,8 @@ TEST(storage_read_blocks_matches_per_block) {
     teardown_sandbox();
 }
 
-// An unmodified run is read a chunk at a time through the base cache (one
-// read of the base per STORAGE_BASE_CHUNK, none for a chunk held), and a run
-// of a megabyte or more in one read past it (a disk image converted or
-// exported reads its file in large pieces).
+// An unmodified run is one read of the base, however many blocks it spans
+// (a disk image converted or exported reads its file in large pieces).
 TEST(storage_read_blocks_one_base_read_per_run) {
     setup_sandbox();
     const uint64_t blocks = 2048;
@@ -1109,17 +1107,10 @@ TEST(storage_read_blocks_one_base_read_per_run) {
     // One modified block in the middle splits the run in two.
     fill_block(1000, 0x55, buf);
     ASSERT_OK(storage_write_block(storage, 1000 * STORAGE_BLOCK_SIZE, buf));
-    // The two runs (500 KB and 523.5 KB) go through the cache: the 16
-    // chunks they cover, the one they share read once
     g_base_reads = 0;
     ASSERT_OK(storage_read_blocks(storage, 0, buf, (size_t)blocks));
-    ASSERT_EQ_INT(16, g_base_reads);
+    ASSERT_EQ_INT(2, g_base_reads);
     expect_block(1000, 0x55, buf + 1000 * STORAGE_BLOCK_SIZE);
-    expect_block(1001, 0x21, buf + 1001 * STORAGE_BLOCK_SIZE);
-    // ...and read again, they are all held
-    g_base_reads = 0;
-    ASSERT_OK(storage_read_blocks(storage, 0, buf, (size_t)blocks));
-    ASSERT_EQ_INT(0, g_base_reads);
     expect_block(1001, 0x21, buf + 1001 * STORAGE_BLOCK_SIZE);
     free(buf);
     ASSERT_OK(storage_delete(storage));
@@ -1388,9 +1379,9 @@ TEST(storage_write_behind_backpressure) {
         expect_block(lba, 0x33, verify);
     }
     ASSERT_OK(storage_clear_rollback(storage));
-    storage_cache_stats_t st;
-    storage_cache_stats(&st);
-    ASSERT_TRUE(st.wb_queued >= blocks);
+    storage_wb_stats_t st;
+    storage_wb_stats(&st);
+    ASSERT_TRUE(st.queued >= blocks);
     ASSERT_OK(storage_delete(storage));
     teardown_sandbox();
 }
@@ -1403,8 +1394,13 @@ TEST(storage_read_ahead_sequential) {
     const uint64_t blocks = 8192; // 4 MB
     create_base_image(BASE_FILE, blocks, 0x44);
     storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, blocks);
+    // Through the image cache, as the image layer opens a disk
+    source_t *cached = source_cached(config.base);
+    ASSERT_TRUE(cached != NULL);
+    config.base = cached;
     storage_t *storage = NULL;
     ASSERT_OK(storage_new(&config, &storage));
+    source_release(cached);
     uint8_t buf[8 * STORAGE_BLOCK_SIZE];
     chunk_cache_stats_t before, after;
     chunk_cache_stats(chunk_cache_images(), &before);
@@ -1420,11 +1416,11 @@ TEST(storage_read_ahead_sequential) {
     }
     ASSERT_TRUE(after.prefetched > before.prefetched);
     // Reading the next chunk uses what was read ahead (or waits for it)
-    storage_cache_stats_t s0, s1;
-    storage_cache_stats(&s0);
-    ASSERT_OK(storage_read_blocks(storage, (uint64_t)STORAGE_BASE_CHUNK, buf, 8));
-    storage_cache_stats(&s1);
-    ASSERT_EQ_INT(0, (int)(s1.chunk_fetches - s0.chunk_fetches));
+    source_cache_stats_t s0, s1;
+    source_cache_stats(&s0);
+    ASSERT_OK(storage_read_blocks(storage, (uint64_t)SOURCE_CACHE_CHUNK, buf, 8));
+    source_cache_stats(&s1);
+    ASSERT_EQ_INT(0, (int)(s1.fetches - s0.fetches));
     expect_block(128, 0x44, buf);
     ASSERT_OK(storage_delete(storage));
     teardown_sandbox();

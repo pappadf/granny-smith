@@ -492,12 +492,13 @@ static int64_t copy_range(const uint8_t *data, size_t len, uint64_t in_off, void
 
 int64_t chunk_cache_get(chunk_cache_t *c, const char *key, uint64_t idx, size_t chunk_cap, uint64_t in_off, void *out,
                         size_t n, chunk_fetch_fn fetch, void *ctx) {
-    return chunk_cache_get_traced(c, key, idx, chunk_cap, in_off, out, n, fetch, ctx, NULL);
+    return chunk_cache_get_ex(c, key, idx, chunk_cap, in_off, out, n, fetch, ctx, 0, NULL);
 }
 
-int64_t chunk_cache_get_traced(chunk_cache_t *c, const char *key, uint64_t idx, size_t chunk_cap, uint64_t in_off,
-                               void *out, size_t n, chunk_fetch_fn fetch, void *ctx, int *how) {
+int64_t chunk_cache_get_ex(chunk_cache_t *c, const char *key, uint64_t idx, size_t chunk_cap, uint64_t in_off,
+                           void *out, size_t n, chunk_fetch_fn fetch, void *ctx, unsigned flags, int *how) {
     size_t cap = chunk_cap;
+    bool spec = (flags & CC_SPECULATIVE) != 0;
     if (how)
         *how = CC_HIT;
     uint64_t h = cc_hash(key, idx);
@@ -506,6 +507,12 @@ int64_t chunk_cache_get_traced(chunk_cache_t *c, const char *key, uint64_t idx, 
     for (;;) {
         cc_entry_t *e = find_entry(c, h, key, idx);
         if (e && e->state == CE_READY) {
+            if (spec) {
+                // A read-ahead's own read: neither a use nor a hit
+                int64_t k = copy_range(e->data, e->len, in_off, out, n);
+                pthread_mutex_unlock(&c->mu);
+                return k;
+            }
             if (!waited)
                 c->st.hits++;
             if (e->spec) {
@@ -568,14 +575,27 @@ int64_t chunk_cache_get_traced(chunk_cache_t *c, const char *key, uint64_t idx, 
         free(buf);
     } else {
         result = copy_range(buf, (size_t)got, in_off, out, n);
-        uint8_t *shrunk = realloc(buf, got ? (size_t)got : 1);
-        ph->data = shrunk ? shrunk : buf;
-        ph->len = (size_t)got;
-        ph->state = CE_READY;
-        lru_push_head(c, ph);
-        c->st.mem_bytes += ph->len;
-        note_len(c, ph->len);
-        evict(c, ph);
+        if (spec && !spec_room(c, (size_t)got)) {
+            // A read-ahead with no room left in the speculative share: the
+            // reader has its bytes, the cache keeps nothing
+            entry_remove(c, ph);
+            free(buf);
+        } else {
+            uint8_t *shrunk = realloc(buf, got ? (size_t)got : 1);
+            ph->data = shrunk ? shrunk : buf;
+            ph->len = (size_t)got;
+            ph->state = CE_READY;
+            lru_push_head(c, ph);
+            c->st.mem_bytes += ph->len;
+            note_len(c, ph->len);
+            if (spec) {
+                ph->spec = true;
+                c->st.spec_bytes += ph->len;
+                c->st.prefetched++;
+            } else {
+                evict(c, ph);
+            }
+        }
     }
     pthread_cond_broadcast(&c->cv);
     pthread_mutex_unlock(&c->mu);

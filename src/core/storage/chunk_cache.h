@@ -49,17 +49,15 @@ void chunk_cache_free(chunk_cache_t *c);
 // natively).
 chunk_cache_t *chunk_cache_default(void);
 
-// The cache chunk-mapped disk images (UDIF, NDIF) decode into: memory only,
-// never spilled.  The compressed image is the persistent form, and spilling
-// its decoded chunks would rebuild the expanded image on disk -- in the
+// The image cache's store (source_cached, source.h): every disk image's
+// bytes -- raw, or decoded from UDIF, NDIF or QCOW2 -- in memory only, never
+// spilled.  A compressed image is the persistent form, and spilling its
+// decoded chunks would rebuild the expanded image on disk -- in the
 // browser, in the origin's quota -- which is what storing it compressed
-// avoids.  Re-inflating a 64 KB chunk costs well under a millisecond.
-// The storage engine's base cache shares it (storage.h: base chunks of
-// STORAGE_BASE_CHUNK bytes, raw images included).  Budget GS_IMAGE_CACHE_MB
-// (default 128 MiB), sized for 64 KiB chunks: it is raised to hold as many
-// chunks of the largest size decoded (up to 256 MiB), since an image written
-// with 1 MiB chunks would otherwise fit only that many of them and thrash
-// (#377).
+// avoids.  Budget GS_IMAGE_CACHE_MB (default 128 MiB), sized for 64 KiB
+// chunks: it is raised to hold as many chunks of the largest size held (up
+// to 256 MiB), since an image written with 1 MiB chunks would otherwise fit
+// only that many of them and thrash (#377).
 chunk_cache_t *chunk_cache_images(void);
 
 // Set the image cache's budget and the chunk-count floor that goes with it.
@@ -89,12 +87,16 @@ void chunk_cache_budgets(chunk_cache_t *c, size_t *mem_budget, uint64_t *spill_b
 int64_t chunk_cache_get(chunk_cache_t *c, const char *key, uint64_t idx, size_t chunk_cap, uint64_t in_off, void *out,
                         size_t n, chunk_fetch_fn fetch, void *ctx);
 
-// chunk_cache_get, also saying how the chunk was had: CC_HIT (held),
+// chunk_cache_get with flags, saying how the chunk was had: CC_HIT (held),
 // CC_FETCHED (this call fetched it) or CC_WAITED (another thread was
 // fetching it -- a read-ahead in flight -- and this call waited for that).
+// CC_SPECULATIVE reads for a read-ahead: a held chunk is not marked used,
+// and a fetched one is kept as speculative (or not at all when the
+// speculative share is full).
 enum { CC_HIT = 0, CC_FETCHED = 1, CC_WAITED = 2 };
-int64_t chunk_cache_get_traced(chunk_cache_t *c, const char *key, uint64_t idx, size_t chunk_cap, uint64_t in_off,
-                               void *out, size_t n, chunk_fetch_fn fetch, void *ctx, int *how);
+#define CC_SPECULATIVE 1u
+int64_t chunk_cache_get_ex(chunk_cache_t *c, const char *key, uint64_t idx, size_t chunk_cap, uint64_t in_off,
+                           void *out, size_t n, chunk_fetch_fn fetch, void *ctx, unsigned flags, int *how);
 
 // Read-ahead, in three steps so one host read can fill several chunks:
 // reserve the chunks (each a placeholder a concurrent chunk_cache_get waits

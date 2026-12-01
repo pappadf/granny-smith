@@ -167,29 +167,21 @@ status_t storage_load_state(storage_t *storage, void *context, storage_read_call
 // No-op (consolidation is not needed with the delta model).
 status_t storage_tick(storage_t *storage);
 
-// === The base cache and the disk thread ===
+// === Write-behind (disk_io.h) ===
 //
-// Reads of the base go through the image chunk cache (chunk_cache.h) in
-// chunks of STORAGE_BASE_CHUNK bytes, raw images and compressed ones alike,
-// so the guest's sector-sized reads cost one host read per chunk.  With a
-// disk thread running (disk_io.h) the cache is also filled ahead of the
-// guest, and guest writes are written to the delta behind it.
-
-#define STORAGE_BASE_CHUNK (64u << 10)
+// With a disk thread running, guest writes are queued in memory and the
+// thread writes them to the delta behind the guest; a commit waits for the
+// queue.  The base's reads go through the image cache the image layer puts
+// over it (source_cached, source.h), which the thread fills ahead.
 
 // Counters, all disks since start (files.cache shows them).
 typedef struct {
-    uint64_t chunk_reads; // base chunks the guest read through the cache
-    uint64_t chunk_fetches; // ...that the guest had to read from the base itself
-    uint64_t chunk_waits; // ...that it waited for, being read ahead already
-    uint64_t direct_reads; // long base runs read past the cache
-    uint64_t prefetch_reads; // host reads the disk thread made ahead of the guest
-    uint64_t wb_queued; // guest block writes queued for the disk thread
-    uint64_t blocks_written; // blocks written to deltas (by either thread)
-    uint64_t wb_waits; // writes that waited for room in the queue
-    uint64_t wb_drains; // commits and other barriers that waited for the queue
-} storage_cache_stats_t;
-void storage_cache_stats(storage_cache_stats_t *out);
+    uint64_t queued; // guest block writes queued for the disk thread
+    uint64_t written; // blocks written to deltas (by either thread)
+    uint64_t waits; // writes that waited for room in the queue
+    uint64_t drains; // commits and other barriers that waited for the queue
+} storage_wb_stats_t;
+void storage_wb_stats(storage_wb_stats_t *out);
 
 // The `files` process singleton, created at shell init.  It registers the
 // per-machine `files.images` collection with root_install.

@@ -10,12 +10,13 @@
 // The disk thread moves that work off the emulator thread without moving
 // the timeline: the data a read returns never depends on it.
 //
-// Read-ahead.  The storage engine reads the base through a shared chunk
-// cache (storage.h, STORAGE_BASE_CHUNK).  Each guest read is noted to this
+// Read-ahead.  A disk's base is read through the image cache (source.h,
+// source_cached), whoever reads it.  Each guest read is noted to this
 // thread through a small queue (never waited on; when it is full a note is
-// dropped, since predictions are advisory), and the thread fetches the
-// chunks the guest is likely to read next into the cache as speculative
-// chunks (chunk_cache.h), so the read finds them there.  A read that misses
+// dropped, since predictions are advisory), and the thread reads what the
+// guest is likely to read next: being the speculative thread, what it
+// reads lands in the cache as speculative chunks (chunk_cache.h), so the
+// guest's read finds it there.  A read that misses
 // still fetches for itself on the emulator thread, or waits for the fetch
 // of that chunk already in flight.  Predictions, best first:
 //
@@ -74,8 +75,8 @@ void disk_io_kick(void);
 typedef struct {
     uint64_t notes; // guest reads noted
     uint64_t notes_dropped; // ...dropped because the queue was full
-    uint64_t predicted; // chunk runs predicted
-    uint64_t prefetched; // chunks read ahead
+    uint64_t predicted; // ranges predicted
+    uint64_t prefetched; // units of the image cache read ahead
     uint64_t indexes; // layout indexes built (rebuilds included)
     uint64_t index_extents; // extents in the newest index
 } disk_io_stats_t;

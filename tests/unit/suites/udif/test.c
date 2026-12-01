@@ -14,6 +14,7 @@
 // Toast-mastered UDZO CD image and Jonathan Levin's "Demystifying the DMG
 // File Format".
 
+#include "chunk_cache.h"
 #include "codec.h"
 #include "image_chunkmap.h"
 #include "image_udif.h"
@@ -786,6 +787,50 @@ TEST(udif_image_with_every_chunk_type_reads_back) {
         ASSERT_EQ_INT(0, memcmp(back, disk + off, n));
     }
     free(back);
+
+    // Through the image cache (source_cached): the same bytes; each
+    // compressed run is held whole and decoded once however it is read, the
+    // zero run is never held, and a read-ahead fills what a reader then uses.
+    chunk_cache_t *cc = chunk_cache_images();
+    size_t data_units = 0, data_bytes = 0;
+    for (size_t i = 0; i < np; i++)
+        if (parts[i].type != UDIF_CHUNK_ZERO) {
+            data_units++; // (each run here is under SOURCE_CACHE_CHUNK: one unit)
+            data_bytes += parts[i].len;
+        }
+    uint64_t ustart = 0, ulen = 0;
+    ASSERT_EQ_INT(GS_CHUNK_ZERO, source_chunk(s, 100, &ustart, &ulen));
+    ASSERT_TRUE(ustart == 0 && ulen == 2048);
+    ASSERT_EQ_INT(GS_CHUNK_DATA, source_chunk(s, chunks[4].sector * 512 + 9, &ustart, &ulen));
+    ASSERT_TRUE(ustart == chunks[4].sector * 512 && ulen == chunks[4].count * 512);
+    for (int pass = 0; pass < 2; pass++) {
+        source_t *c = source_cached(s);
+        ASSERT_TRUE(c != NULL);
+        chunk_cache_stats_t c0, c1;
+        chunk_cache_stats(cc, &c0);
+        if (pass == 1)
+            ASSERT_EQ_INT((int)data_units, source_prefetch(c, 0, disk_len)); // read ahead, then read
+        source_cache_stats_t r0, r1;
+        source_cache_stats(&r0);
+        back = malloc(disk_len);
+        for (int round = 0; round < 2; round++)
+            for (size_t off = 0; off < disk_len; off += 1531) {
+                size_t n = disk_len - off < 700 ? disk_len - off : 700;
+                ASSERT_EQ_INT(0, source_read_exact(c, off, back, n));
+                ASSERT_EQ_INT(0, memcmp(back, disk + off, n));
+            }
+        free(back);
+        chunk_cache_stats(cc, &c1);
+        source_cache_stats(&r1);
+        ASSERT_EQ_INT((int)data_units, (int)(c1.misses - c0.misses + c1.prefetched - c0.prefetched));
+        ASSERT_EQ_INT((int)data_bytes, (int)(c1.mem_bytes - c0.mem_bytes)); // (the zero run is not held)
+        ASSERT_EQ_INT(pass == 1 ? 0 : (int)data_units, (int)(r1.fetches - r0.fetches));
+        if (pass == 1)
+            ASSERT_EQ_INT((int)data_units, (int)(c1.promoted - c0.promoted));
+        ASSERT_TRUE(source_cached(c) == c); // (wrapping a cached source adds nothing)
+        source_release(c);
+        source_release(c);
+    }
     source_release(s);
     source_release(host);
 

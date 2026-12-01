@@ -73,6 +73,10 @@ peel_tier_t peel_source_tier(peel_source_t *s) {
     return (s && s->ops && s->ops->tier) ? s->ops->tier(s) : PEEL_TIER_RANDOM;
 }
 
+int peel_source_chunk(peel_source_t *s, uint64_t off, uint64_t *start, uint64_t *len) {
+    return s && s->ops && s->ops->chunk ? s->ops->chunk(s, off, start, len) : 0;
+}
+
 int peel_source_poll(peel_source_t *s, int timeout_ms) {
     for (peel_source_t *p = s; p; p = p->parent)
         if (p->ops && p->ops->poll)
@@ -155,7 +159,7 @@ static void mem_close(peel_source_t *s) {
     free(m);
 }
 
-static const peel_source_ops_t mem_ops = {mem_read, mem_size, mem_key, mem_tier, mem_close, NULL};
+static const peel_source_ops_t mem_ops = {mem_read, mem_size, mem_key, mem_tier, mem_close, NULL, NULL};
 
 peel_source_t *peel_source_memory_keyed(const void *buf, size_t len, bool own, const char *key) {
     mem_src_t *m = calloc(1, sizeof(*m));
@@ -218,7 +222,24 @@ static void view_close(peel_source_t *s) {
     free(v);
 }
 
-static const peel_source_ops_t view_ops = {view_read, view_size, view_key, view_tier, view_close, NULL};
+// The parent's unit, in the view's offsets and cut to the view.
+static int view_chunk(peel_source_t *s, uint64_t off, uint64_t *start, uint64_t *len) {
+    view_src_t *v = s->ctx;
+    uint64_t ps = 0, pl = 0;
+    if (off >= v->len)
+        return 0;
+    int kind = peel_source_chunk(s->parent, v->off + off, &ps, &pl);
+    if (!kind)
+        return 0;
+    uint64_t lo = ps > v->off ? ps - v->off : 0, hi = ps + pl - v->off;
+    if (hi > v->len)
+        hi = v->len;
+    *start = lo;
+    *len = hi - lo;
+    return kind;
+}
+
+static const peel_source_ops_t view_ops = {view_read, view_size, view_key, view_tier, view_close, NULL, view_chunk};
 
 peel_source_t *peel_source_view_keyed(peel_source_t *parent, uint64_t off, uint64_t len, const char *key) {
     if (!parent)
@@ -304,7 +325,7 @@ static void file_close(peel_source_t *s) {
     free(f);
 }
 
-static const peel_source_ops_t file_ops = {file_read, file_size, file_key, file_tier, file_close, NULL};
+static const peel_source_ops_t file_ops = {file_read, file_size, file_key, file_tier, file_close, NULL, NULL};
 
 peel_source_t *peel_source_file(const char *path, peel_err_t **err) {
     *err = NULL;
@@ -409,7 +430,7 @@ static void heap_close(peel_source_t *s) {
     free(h);
 }
 
-static const peel_source_ops_t heap_ops = {heap_read, heap_size, heap_key, mem_tier, heap_close, NULL};
+static const peel_source_ops_t heap_ops = {heap_read, heap_size, heap_key, mem_tier, heap_close, NULL, NULL};
 
 static peel_source_t *heap_create(void *ctx, const char *key, uint64_t expected_len) {
     (void)ctx;

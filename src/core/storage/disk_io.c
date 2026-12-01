@@ -36,13 +36,13 @@ void fs_layout_fork_ranges(const fs_layout_t *l, uint32_t file, uint8_t fork, ui
 
 #define DIO_SLOTS 64 // storages registered at once
 #define DIO_RING  1024 // guest reads noted, not yet seen by the thread
-#define DIO_PRED  512 // predicted chunk runs waiting
+#define DIO_PRED  512 // predicted ranges waiting
 
 #define DIO_FORK_WINDOW  (1u << 20) // file-aware: this much of a fork past what was read
 #define DIO_SIBLINGS     4 // file-aware: the next files of the folder whose heads are read
-#define DIO_HEAD         STORAGE_BASE_CHUNK // ...this much of each of their forks
-#define DIO_SEQ_AHEAD    4 // sequential: chunks after a read that follows the previous one
-#define DIO_BATCH        4 // chunks one host read fills at most (a guest miss waits for one read)
+#define DIO_HEAD         SOURCE_CACHE_CHUNK // ...this much of each of their forks
+#define DIO_SEQ_AHEAD    (4 * SOURCE_CACHE_CHUNK) // sequential: this much after a read that follows the last
+#define DIO_STEP         (4 * SOURCE_CACHE_CHUNK) // a prediction is read this much at a time, writes between
 #define DIO_INDEX_QUIET  2000.0 // ms: a rebuild waits for the catalog to stop changing this long
 #define DIO_INDEX_PERIOD 5000.0 // ms: and comes at most this often
 
@@ -57,8 +57,7 @@ typedef struct {
 
 typedef struct {
     uint32_t id;
-    uint64_t chunk;
-    uint32_t n;
+    uint64_t off, len; // bytes of the disk
 } pred_t;
 
 // One registered storage.  The predictor fields are the thread's alone.
@@ -208,22 +207,24 @@ void disk_io_kick(void) {
 // Predictions (the thread)
 // ============================================================================
 
-// Queue the chunks holding [off, off + len) of slot `id`'s base.
+// Queue [off, off + len) of slot `id`'s disk to be read ahead, in steps.
 static void predict_range(uint32_t id, uint64_t off, uint64_t len) {
     if (len == 0)
         return;
-    uint64_t first = off / STORAGE_BASE_CHUNK, last = (off + len - 1) / STORAGE_BASE_CHUNK;
     if (g.pt != g.ph) {
-        pred_t *p = &g.pred[(g.pt - 1) % DIO_PRED];
-        if (p->id == id && first >= p->chunk && last < p->chunk + p->n)
+        const pred_t *p = &g.pred[(g.pt - 1) % DIO_PRED];
+        if (p->id == id && off >= p->off && off + len <= p->off + p->len)
             return; // the previous prediction covers it
     }
-    if (g.pt - g.ph >= DIO_PRED)
-        g.ph++; // full: the oldest prediction is the least likely to help now
-    g.pred[g.pt++ % DIO_PRED] = (pred_t){id, first, (uint32_t)(last - first + 1)};
     pthread_mutex_lock(&g.mu);
     g.st.predicted++;
     pthread_mutex_unlock(&g.mu);
+    for (uint64_t at = off; at < off + len; at += DIO_STEP) {
+        if (g.pt - g.ph >= DIO_PRED)
+            g.ph++; // full: the oldest prediction is the least likely to help now
+        uint64_t n = off + len - at < DIO_STEP ? off + len - at : DIO_STEP;
+        g.pred[g.pt++ % DIO_PRED] = (pred_t){id, at, n};
+    }
 }
 
 typedef struct {
@@ -337,24 +338,19 @@ static void predict(slot_t *slot, void *arg) {
     if (g.mode == DISK_IO_FILES && slot->layout && predict_files(slot, off, end))
         return;
     if (follows) {
-        uint64_t next = (end + STORAGE_BASE_CHUNK - 1) / STORAGE_BASE_CHUNK * STORAGE_BASE_CHUNK;
-        predict_range(slot->id, next, (uint64_t)DIO_SEQ_AHEAD * STORAGE_BASE_CHUNK);
+        uint64_t next = (end + SOURCE_CACHE_CHUNK - 1) / SOURCE_CACHE_CHUNK * SOURCE_CACHE_CHUNK;
+        predict_range(slot->id, next, DIO_SEQ_AHEAD);
     }
 }
 
-// Read one predicted run ahead.
+// Read one step of a prediction ahead.
 static void prefetch(slot_t *slot, void *arg) {
     const pred_t *p = arg;
-    uint64_t c = p->chunk, end = p->chunk + p->n;
-    while (c < end) {
-        uint32_t n = end - c < DIO_BATCH ? (uint32_t)(end - c) : DIO_BATCH;
-        int got = storage_dio_prefetch(slot->s, c, n);
-        if (got > 0) {
-            pthread_mutex_lock(&g.mu);
-            g.st.prefetched += (uint64_t)got;
-            pthread_mutex_unlock(&g.mu);
-        }
-        c += got > 0 ? (uint64_t)got : 1; // (held already, or unreadable: on to the next)
+    int got = storage_dio_prefetch(slot->s, p->off, p->len);
+    if (got > 0) {
+        pthread_mutex_lock(&g.mu);
+        g.st.prefetched += (uint64_t)got;
+        pthread_mutex_unlock(&g.mu);
     }
 }
 
@@ -394,6 +390,9 @@ static void maybe_rebuild(slot_t *slot, void *arg) {
 
 static void *thread_main(void *arg) {
     (void)arg;
+    // Everything this thread reads is read ahead: it fills the image cache
+    // without counting as anyone's use of it (source.h)
+    source_cache_set_speculative(true);
     note_t notes[64];
     uint32_t ids[DIO_SLOTS];
     for (;;) {

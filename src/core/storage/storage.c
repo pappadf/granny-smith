@@ -31,7 +31,6 @@
 #include "storage_dio.h"
 
 #include "checkpoint.h"
-#include "chunk_cache.h"
 #include "common.h"
 #include "disk_io.h"
 #include "source.h"
@@ -77,11 +76,6 @@ LOG_USE_CATEGORY_NAME("storage");
 // One journal entry = LBA(4) + one block of data.  Block size is per-instance
 // (storage->block_size), so the stride is computed at runtime, not fixed.
 #define STORAGE_JOURNAL_ENTRY_SIZE(s) (4 + (size_t)(s)->block_size)
-
-// A base run this long is read straight from the base, not through the base
-// cache: a bulk read (a VM pager's, a copy) would only push out what the
-// guest reads often.
-#define STORAGE_BASE_DIRECT (1u << 20)
 
 // Write-behind: guest writes waiting for the disk thread may hold this many
 // bytes per disk; past it a write waits (as every write did before).
@@ -173,9 +167,7 @@ struct storage_t {
     int export_locks; // exports in flight: guest writes are refused
     struct storage_t *live_next; // the registry of live storages (export_view_end)
 
-    // The base cache (STORAGE_BASE_CHUNK-byte chunks of the base in
-    // chunk_cache_images(), keyed by this) and the disk thread (disk_io.h)
-    char *base_key; // source_key(base) + "#blk"; NULL without a base
+    // The disk thread (disk_io.h)
     uint32_t dio_id; // registered with the disk thread; 0 while not
     pthread_mutex_t dio_mu; // held by the disk thread while it works on this storage
     // Write-behind (disk_io.h): guest writes waiting for the disk thread,
@@ -189,8 +181,8 @@ struct storage_t {
     status_t wb_error; // a write-back that failed: every later write fails too
 };
 
-// What the base cache and write-behind have done, all disks (storage_cache_stats)
-static storage_cache_stats_t g_stats;
+// What write-behind has done, all disks (storage_wb_stats)
+static storage_wb_stats_t g_stats;
 #define STAT_ADD(field, n) __atomic_fetch_add(&g_stats.field, (n), __ATOMIC_RELAXED)
 
 // Every storage alive, so a view's end can tell whether the storage it
@@ -688,7 +680,7 @@ static status_t write_block_now(storage_t *s, uint32_t lba, off_t pos, const voi
         LOG_ALERT("disk write failed: block %u to the delta %s: %s", lba, s->delta_path, strerror(errno));
         return STATUS_E_IO;
     }
-    STAT_ADD(blocks_written, 1);
+    STAT_ADD(written, 1);
     return STATUS_OK;
 }
 
@@ -720,7 +712,7 @@ static bool wb_lookup(storage_t *s, uint32_t lba, void *buf) {
 static status_t wb_queue(storage_t *s, uint32_t lba, off_t pos, const void *buf) {
     pthread_mutex_lock(&s->wb_mu);
     if (s->wb_bytes >= STORAGE_WB_MAX && !s->wb_error) {
-        STAT_ADD(wb_waits, 1);
+        STAT_ADD(waits, 1);
         disk_io_kick();
         while (s->wb_bytes >= STORAGE_WB_MAX && !s->wb_error)
             pthread_cond_wait(&s->wb_cv, &s->wb_mu);
@@ -751,7 +743,7 @@ static status_t wb_queue(storage_t *s, uint32_t lba, off_t pos, const void *buf)
                 s->wb_head = e;
             s->wb_tail = e;
         }
-        STAT_ADD(wb_queued, 1);
+        STAT_ADD(queued, 1);
     }
     pthread_mutex_unlock(&s->wb_mu);
     if (!err)
@@ -815,7 +807,7 @@ static status_t wb_drain(storage_t *s) {
         return STATUS_OK;
     pthread_mutex_lock(&s->wb_mu);
     if ((s->wb_head || s->wb_inflight) && !s->wb_error) {
-        STAT_ADD(wb_drains, 1);
+        STAT_ADD(drains, 1);
         disk_io_kick();
         while ((s->wb_head || s->wb_inflight) && !s->wb_error)
             pthread_cond_wait(&s->wb_cv, &s->wb_mu);
@@ -868,52 +860,6 @@ static bool dio_on(storage_t *s) {
 }
 
 // ============================================================================
-// The base cache
-// ============================================================================
-
-// chunk_fetch_fn: chunk `idx` of the base.
-static int64_t base_fetch(void *ctx, uint64_t idx, uint8_t *buf, size_t cap) {
-    storage_t *s = ctx;
-    uint64_t size = source_size(s->base), off = idx * STORAGE_BASE_CHUNK;
-    if (off >= size)
-        return 0;
-    size_t n = size - off < cap ? (size_t)(size - off) : cap;
-    int rc = source_read_exact(s->base, off, buf, n);
-    return rc != 0 ? rc : (int64_t)n;
-}
-
-// Bytes [off, off + len) of the base, a chunk at a time through the base
-// cache (a long run straight from the base).  0 or a negative errno.
-static int base_read(storage_t *s, uint64_t off, void *buf, size_t len) {
-    if (!s->base_key || len >= STORAGE_BASE_DIRECT) {
-        STAT_ADD(direct_reads, 1);
-        return source_read_exact(s->base, off, buf, len);
-    }
-    uint8_t *out = buf;
-    while (len) {
-        uint64_t idx = off / STORAGE_BASE_CHUNK;
-        size_t in = (size_t)(off % STORAGE_BASE_CHUNK);
-        size_t n = STORAGE_BASE_CHUNK - in < len ? STORAGE_BASE_CHUNK - in : len;
-        int how = CC_HIT;
-        int64_t got = chunk_cache_get_traced(chunk_cache_images(), s->base_key, idx, STORAGE_BASE_CHUNK, in, out, n,
-                                             base_fetch, s, &how);
-        STAT_ADD(chunk_reads, 1);
-        if (how == CC_FETCHED)
-            STAT_ADD(chunk_fetches, 1);
-        else if (how == CC_WAITED)
-            STAT_ADD(chunk_waits, 1);
-        if (got < 0)
-            return (int)got;
-        if ((size_t)got != n)
-            return -EIO;
-        out += n;
-        off += n;
-        len -= n;
-    }
-    return 0;
-}
-
-// ============================================================================
 // The disk thread's side (storage_dio.h)
 // ============================================================================
 
@@ -929,76 +875,16 @@ uint64_t storage_dio_base_size(storage_t *s) {
     return s->base ? source_size(s->base) : 0;
 }
 
+int storage_dio_prefetch(storage_t *s, uint64_t off, uint64_t len) {
+    return s->base ? source_prefetch(s->base, off, len) : 0;
+}
+
 void storage_dio_lock(storage_t *s) {
     pthread_mutex_lock(&s->dio_mu);
 }
 
 void storage_dio_unlock(storage_t *s) {
     pthread_mutex_unlock(&s->dio_mu);
-}
-
-int storage_dio_prefetch(storage_t *s, uint64_t chunk, uint32_t n) {
-    if (!s->base_key || n == 0)
-        return 0;
-    chunk_cache_t *c = chunk_cache_images();
-    uint64_t size = source_size(s->base);
-    uint64_t chunks = (size + STORAGE_BASE_CHUNK - 1) / STORAGE_BASE_CHUNK;
-    if (chunk >= chunks)
-        return 0;
-    if (n > chunks - chunk)
-        n = (uint32_t)(chunks - chunk);
-    // Reserve the run of absent chunks from `chunk` (stopping at one held)
-    uint32_t k = 0;
-    while (k < n && chunk_cache_reserve(c, s->base_key, chunk + k))
-        k++;
-    if (k == 0)
-        return 0;
-    uint64_t off = chunk * STORAGE_BASE_CHUNK;
-    size_t len =
-        (size_t)(k * (uint64_t)STORAGE_BASE_CHUNK < size - off ? k * (uint64_t)STORAGE_BASE_CHUNK : size - off);
-    uint8_t *buf = malloc(len);
-    int rc = buf ? source_read_exact(s->base, off, buf, len) : -ENOMEM;
-    for (uint32_t i = 0; i < k; i++) {
-        size_t at = (size_t)i * STORAGE_BASE_CHUNK;
-        if (rc == 0)
-            chunk_cache_fill(c, s->base_key, chunk + i, buf + at,
-                             len - at < STORAGE_BASE_CHUNK ? len - at : STORAGE_BASE_CHUNK);
-        else
-            chunk_cache_cancel(c, s->base_key, chunk + i);
-    }
-    free(buf);
-    STAT_ADD(prefetch_reads, 1);
-    return rc == 0 ? (int)k : rc;
-}
-
-// Bytes [off, off + len) of the base for the disk thread: through the base
-// cache as read-ahead (never counted as the guest's), or straight from the
-// base when the cache would not take the chunk.
-static int base_read_dio(storage_t *s, uint64_t off, void *buf, size_t len) {
-    uint8_t *out = buf;
-    uint8_t *chunk = malloc(STORAGE_BASE_CHUNK);
-    if (!chunk || !s->base_key) {
-        free(chunk);
-        return source_read_exact(s->base, off, buf, len);
-    }
-    int rc = 0;
-    while (len && rc == 0) {
-        uint64_t idx = off / STORAGE_BASE_CHUNK;
-        size_t in = (size_t)(off % STORAGE_BASE_CHUNK);
-        size_t n = STORAGE_BASE_CHUNK - in < len ? STORAGE_BASE_CHUNK - in : len;
-        size_t have = 0;
-        storage_dio_prefetch(s, idx, 1);
-        if (chunk_cache_peek(chunk_cache_images(), s->base_key, idx, chunk, STORAGE_BASE_CHUNK, &have) &&
-            have >= in + n)
-            memcpy(out, chunk + in, n);
-        else
-            rc = source_read_exact(s->base, off, out, n);
-        out += n;
-        off += n;
-        len -= n;
-    }
-    free(chunk);
-    return rc;
 }
 
 int storage_dio_read(storage_t *s, uint64_t off, void *buf, size_t len) {
@@ -1032,7 +918,9 @@ int storage_dio_read(storage_t *s, uint64_t off, void *buf, size_t len) {
             uint64_t bsize = s->base ? source_size(s->base) : 0;
             size_t avail = off < bsize ? (bsize - off < run ? (size_t)(bsize - off) : run) : 0;
             if (avail) {
-                int rc = base_read_dio(s, off, out, avail);
+                // (the disk thread's reads are speculative: they fill the
+                // image cache without counting as the guest's)
+                int rc = source_read_exact(s->base, off, out, avail);
                 if (rc != 0)
                     return rc;
             }
@@ -1046,18 +934,11 @@ int storage_dio_read(storage_t *s, uint64_t off, void *buf, size_t len) {
     return 0;
 }
 
-void storage_cache_stats(storage_cache_stats_t *out) {
-    storage_cache_stats_t st;
-    __atomic_load(&g_stats.chunk_reads, &st.chunk_reads, __ATOMIC_RELAXED);
-    __atomic_load(&g_stats.chunk_fetches, &st.chunk_fetches, __ATOMIC_RELAXED);
-    __atomic_load(&g_stats.chunk_waits, &st.chunk_waits, __ATOMIC_RELAXED);
-    __atomic_load(&g_stats.direct_reads, &st.direct_reads, __ATOMIC_RELAXED);
-    __atomic_load(&g_stats.prefetch_reads, &st.prefetch_reads, __ATOMIC_RELAXED);
-    __atomic_load(&g_stats.wb_queued, &st.wb_queued, __ATOMIC_RELAXED);
-    __atomic_load(&g_stats.blocks_written, &st.blocks_written, __ATOMIC_RELAXED);
-    __atomic_load(&g_stats.wb_waits, &st.wb_waits, __ATOMIC_RELAXED);
-    __atomic_load(&g_stats.wb_drains, &st.wb_drains, __ATOMIC_RELAXED);
-    *out = st;
+void storage_wb_stats(storage_wb_stats_t *out) {
+    out->queued = __atomic_load_n(&g_stats.queued, __ATOMIC_RELAXED);
+    out->written = __atomic_load_n(&g_stats.written, __ATOMIC_RELAXED);
+    out->waits = __atomic_load_n(&g_stats.waits, __ATOMIC_RELAXED);
+    out->drains = __atomic_load_n(&g_stats.drains, __ATOMIC_RELAXED);
 }
 
 // ============================================================================
@@ -1105,17 +986,12 @@ status_t storage_new(const storage_config_t *config, storage_t **out_storage) {
     // lock of its own: an export streams the base on the I/O worker while
     // the guest reads it here, and most sources are not thread-safe.
     if (config->base) {
-        s->base = source_locked(config->base);
+        // A cached base (source_cached: what the image layer gives) is
+        // thread-safe already, and a lock over it would make the guest's
+        // cache hits wait behind the disk thread's read-ahead
+        s->base = source_is_cached(config->base) ? source_retain(config->base) : source_locked(config->base);
         if (!s->base)
             goto fail;
-        // The base never changes (writes go to the delta), so its chunks are
-        // cached by its key for as long as anything reads it
-        const char *key = source_key(s->base);
-        if (key && *key) {
-            s->base_key = str_printf("%s#blk", key);
-            if (!s->base_key)
-                goto fail;
-        }
     }
 
     if (config->lazy && access(config->delta_path, F_OK) != 0) {
@@ -1131,16 +1007,6 @@ status_t storage_new(const storage_config_t *config, storage_t **out_storage) {
     if (rc != STATUS_OK)
         goto fail;
 
-    // A base no other open disk reads starts with a cold cache: its key
-    // (a host file's path, size and mtime to the second) cannot tell a file
-    // rewritten in the same second, at the same size, from the old one.
-    if (s->base_key) {
-        bool shared = false;
-        for (storage_t *o = g_live_storages; o && !shared; o = o->live_next)
-            shared = o->base_key && strcmp(o->base_key, s->base_key) == 0;
-        if (!shared)
-            chunk_cache_drop_key(chunk_cache_images(), s->base_key);
-    }
     live_add(s);
     *out_storage = s;
     return STATUS_OK;
@@ -1168,7 +1034,6 @@ status_t storage_delete(storage_t *storage) {
     pthread_mutex_destroy(&storage->dio_mu);
     pthread_mutex_destroy(&storage->wb_mu);
     pthread_cond_destroy(&storage->wb_cv);
-    free(storage->base_key);
     live_remove(storage);
     free(storage->delta_path);
     free(storage->journal_path);
@@ -1229,9 +1094,7 @@ status_t storage_read_block(storage_t *storage, uint64_t offset, void *buffer) {
         uint64_t at = (uint64_t)block_pos(0, lba, storage->block_size);
         if (at + storage->block_size > source_size(storage->base)) {
             memset(buffer, 0, storage->block_size);
-        } else if (base_read(storage, at, buffer, storage->block_size) != 0 &&
-                   (rc = source_read_exact(storage->base, at, buffer, storage->block_size)) != 0) {
-            // (a chunk that failed whole: this block alone, straight from the base)
+        } else if ((rc = source_read_exact(storage->base, at, buffer, storage->block_size)) != 0) {
             LOG_ALERT("disk read failed: block %u of the image %s: %s", lba, source_key(storage->base),
                       strerror(rc < 0 ? -rc : EIO));
             memset(buffer, 0, storage->block_size);
@@ -1273,7 +1136,7 @@ status_t storage_read_blocks(storage_t *storage, uint64_t offset, void *buffer, 
         size_t run = 1;
         while (i + run < count && !bitmap_test(storage->bitmap, lba + (uint32_t)run))
             run++;
-        if (base_read(storage, (uint64_t)block_pos(0, lba, bs), out + i * bs, run * bs) != 0) {
+        if (source_read_exact(storage->base, block_pos(0, lba, bs), out + i * bs, run * bs) != 0) {
             for (size_t k = 0; k < run; k++)
                 if (storage_read_block(storage, (uint64_t)(lba + k) * bs, out + (i + k) * bs) != STATUS_OK)
                     return STATUS_E_IO;

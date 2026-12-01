@@ -31,15 +31,15 @@ uint64_t storage_dio_base_size(storage_t *s);
 void storage_dio_write_back(storage_t *s, void (*written)(void *ctx, uint32_t lba), void *ctx);
 bool storage_dio_has_writes(storage_t *s);
 
-// Read base chunks [chunk, chunk + n) ahead of the guest, in one read of
-// the base, into the base cache as speculative chunks; stops at the first
-// chunk already held or in flight.  The chunks read (0: the first was held)
-// or a negative errno.
-int storage_dio_prefetch(storage_t *s, uint64_t chunk, uint32_t n);
+// Read bytes [off, off + len) of the base ahead of the guest into the image
+// cache (source_prefetch): units held already are skipped.  The units
+// read, or a negative errno; 0 when the base is not cached.
+int storage_dio_prefetch(storage_t *s, uint64_t off, uint64_t len);
 
 // Bytes [off, off + len) of the disk as the guest sees it: queued writes,
-// the delta, the base.  For the disk thread; its base reads count as
-// read-ahead, not as the guest's.  0 or a negative errno.
+// the delta, the base.  For the disk thread (whose base reads are
+// speculative: they fill the image cache, never as the guest's).  0 or a
+// negative errno.
 int storage_dio_read(storage_t *s, uint64_t off, void *buf, size_t len);
 
 #endif // GS_STORAGE_DIO_H

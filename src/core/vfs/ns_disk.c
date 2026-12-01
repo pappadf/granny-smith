@@ -674,9 +674,23 @@ static void set_synthetic(disk_ns_t *d, uint64_t size, const char *name, const c
     d->n_parts = 1;
 }
 
+static ns_t *open_disk(source_t *src);
+
 ns_t *ns_open_disk(source_t *src) {
     if (!src)
         return NULL;
+    // The disk's bytes through the image cache (source.h): the volumes'
+    // readers read in small pieces, and a compressed image decodes a chunk
+    // once.  The storage engine's reads of the same image share it.
+    source_t *cached = source_cached(src);
+    if (!cached)
+        return NULL;
+    ns_t *ns = open_disk(cached);
+    source_release(cached);
+    return ns;
+}
+
+static ns_t *open_disk(source_t *src) {
     disk_ns_t *d = calloc(1, sizeof(*d));
     if (!d)
         return NULL;

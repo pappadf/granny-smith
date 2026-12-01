@@ -947,11 +947,17 @@ static source_t *open_decoded(const char *path, image_t **img, char *err, size_t
     uint8_t tail[UDIF_TRAILER_SIZE];
     if (size >= sizeof(tail) && source_read_exact(data, size - sizeof(tail), tail, sizeof(tail)) == 0 &&
         udif_source_detect(tail, sizeof(tail))) {
-        source_t *s = udif_source_open_bounded(data, NDIF_MAX_CHUNK_BYTES, &e);
+        source_t *m = udif_source_open_bounded(data, NDIF_MAX_CHUNK_BYTES, &e);
         source_release(data);
-        if (!s)
+        if (!m) {
             snprintf(err, cap, "'%s' is a UDIF image this emulator cannot decode (%s)", path,
                      e == -ENOTSUP ? "unsupported compression" : strerror(e ? -e : EINVAL));
+            return NULL;
+        }
+        // Through the image cache, so a chunk larger than the writer's read
+        // is decoded once, not once per read
+        source_t *s = source_cached(m);
+        source_release(m);
         return s;
     }
     source_release(data);
@@ -2012,29 +2018,32 @@ static DEF_GETTER(cache_attr_stat) {
     return val_uint(8, v);
 }
 
-// One counter of the base cache and the disk thread (storage.h, disk_io.h).
+// One counter of the image cache, the disk thread and write-behind
+// (source.h, disk_io.h, storage.h).
 static DEF_GETTER(cache_attr_disk_stat) {
-    storage_cache_stats_t st;
+    source_cache_stats_t r;
+    storage_wb_stats_t w;
     disk_io_stats_t d;
     chunk_cache_stats_t c;
-    storage_cache_stats(&st);
+    source_cache_stats(&r);
+    storage_wb_stats(&w);
     disk_io_stats(&d);
     chunk_cache_stats(chunk_cache_images(), &c);
     const char *n = m->name;
-    uint64_t v = strcmp(n, "disk_reads") == 0          ? st.chunk_reads
-                 : strcmp(n, "disk_fetches") == 0      ? st.chunk_fetches
-                 : strcmp(n, "disk_waits") == 0        ? st.chunk_waits
-                 : strcmp(n, "disk_direct") == 0       ? st.direct_reads
+    uint64_t v = strcmp(n, "disk_reads") == 0          ? r.reads
+                 : strcmp(n, "disk_fetches") == 0      ? r.fetches
+                 : strcmp(n, "disk_waits") == 0        ? r.waits
+                 : strcmp(n, "disk_direct") == 0       ? r.direct
                  : strcmp(n, "readahead_chunks") == 0  ? c.prefetched
                  : strcmp(n, "readahead_used") == 0    ? c.promoted
                  : strcmp(n, "readahead_wasted") == 0  ? c.wasted
                  : strcmp(n, "readahead_notes") == 0   ? d.notes
                  : strcmp(n, "readahead_dropped") == 0 ? d.notes_dropped
                  : strcmp(n, "indexes") == 0           ? d.indexes
-                 : strcmp(n, "writes_queued") == 0     ? st.wb_queued
-                 : strcmp(n, "writes_written") == 0    ? st.blocks_written
-                 : strcmp(n, "writes_waited") == 0     ? st.wb_waits
-                                                       : st.wb_drains;
+                 : strcmp(n, "writes_queued") == 0     ? w.queued
+                 : strcmp(n, "writes_written") == 0    ? w.written
+                 : strcmp(n, "writes_waited") == 0     ? w.waits
+                                                       : w.drains;
     return val_uint(8, v);
 }
 
@@ -2086,8 +2095,8 @@ static const member_t files_cache_members[] = {
      .attr = {.type = VK_UINT, .get = cache_attr_spill_mb, .set = cache_attr_spill_mb_set}                                                                                                                                      },
     {.kind = MK_ATTR,
      .name = "image_mb",
-     .doc = "Memory, in MiB, for disk images: chunks of every disk's base image (raw or compressed) and decoded "
-            "chunks of compressed ones; never spilled",                                                          .attr = {.type = VK_UINT, .get = cache_attr_image_mb, .set = cache_attr_image_mb_set}                          },
+     .doc = "Memory, in MiB, for the image cache: every disk image's bytes, raw or decoded from UDIF, NDIF or "
+            "QCOW2 (a compressed chunk held whole); never spilled",                                              .attr = {.type = VK_UINT, .get = cache_attr_image_mb, .set = cache_attr_image_mb_set}                          },
     {.kind = MK_ATTR,
      .name = "image_budget_mb",
      .doc = "The image budget in force, in MiB: image_mb is sized for 64 KiB chunks and is raised to hold as many "
@@ -2105,11 +2114,11 @@ static const member_t files_cache_members[] = {
      .name = "readahead",
      .doc = "What the disk thread reads ahead of the guest: files (the rest of a file and its folder's next files, "
             "where it knows the disk's file system, else sequential), sequential, or off",                       .attr = {.type = VK_STRING, .get = cache_attr_readahead, .set = cache_attr_readahead_set}                      },
-    DISK_STAT("disk_reads", "Chunks of base images the guest read through the cache"),
-    DISK_STAT("disk_fetches", "...of them, ones the guest had to read from the image itself (it waited)"),
+    DISK_STAT("disk_reads", "Units of disk images read through the image cache (read-ahead not counted)"),
+    DISK_STAT("disk_fetches", "...of them, ones the reader had to read or decode itself (it waited)"),
     DISK_STAT("disk_waits", "...of them, ones being read ahead when the guest needed them (it waited for that)"),
-    DISK_STAT("disk_direct", "Long reads of base images made past the cache"),
-    DISK_STAT("readahead_chunks", "Chunks the disk thread read ahead of the guest"),
+    DISK_STAT("disk_direct", "Reads of a megabyte or more, made past the cache"),
+    DISK_STAT("readahead_chunks", "Units the disk thread read ahead"),
     DISK_STAT("readahead_used", "...of them, ones the guest then read"),
     DISK_STAT("readahead_wasted", "...of them, ones dropped unread"),
     DISK_STAT("readahead_notes", "Guest reads the disk thread was told of"),
