@@ -5,7 +5,8 @@
 
 Times what a user waits for -- a menu opening, a window's genie into the
 Dock -- rather than a CPU-bound window.  A scenario is a script in
-tests/bench/ (osx-interactive.lua, g3-boot-desktop.lua) that boots to a state and saves a
+tests/bench/ (osx-interactive.lua, g3-boot-desktop.lua, pm8500-boot-desktop.lua)
+that boots to a state and saves a
 checkpoint (MODE=boot), then loads it and plays its interactions, each a
 fixed stretch of scheduler slots, printing one @@SCEN line per interaction
 with its host wall time and the guest instructions it retired (MODE=run).
@@ -23,6 +24,7 @@ checkpoint loads):
   switch               the switch core
   jit                  the translation tier, user code (wasm builds)
   jit-sup              the translation tier, supervisor code too
+  jit-noinline         the translation tier, every block ending at its first branch
 
 Usage:
   scenario.py --bin native=build/headless-fast/gs-headless \\
@@ -62,6 +64,12 @@ SCENARIOS = {
         "ram": 262144,
         "disk": "systems/mac_os_9_2_1_516mb_g3.img",
     },
+    "pm8500-boot-desktop": {
+        "rom": "roms/pm7500-pm8500-pm9500-96cd923d.rom",
+        "model": "pm8500",
+        "ram": 32768,
+        "disk": "systems/system_7_6_170mb_24ac.img",
+    },
 }
 
 CONFIGS = {
@@ -69,6 +77,8 @@ CONFIGS = {
     "predecode": ("predecode.enabled = 1\njit.enabled = 0\n", False),
     "jit": ("predecode.enabled = 1\njit.enabled = 1\njit.supervisor = 0\n", True),
     "jit-sup": ("predecode.enabled = 1\njit.enabled = 1\njit.supervisor = 1\n", True),
+    # The tier with every block ending at its first branch (ppc_jit.md, jit.inline)
+    "jit-noinline": ("predecode.enabled = 1\njit.inline = 0\njit.enabled = 1\njit.supervisor = 0\n", True),
 }
 
 

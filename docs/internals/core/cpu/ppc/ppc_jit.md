@@ -100,7 +100,14 @@ generated function each.  A reached word keeps its chunk (`owner[]`) from
 one translation to the next; code reached for the first time goes into
 new chunks, whole blocks in address order, at most `jit.chunk_cap`
 instructions each (when a region's 255 chunks, `JIT_MAX_CHUNKS`, run out, everything is
-assigned afresh).  Each chunk records a signature of what it was
+assigned afresh).  A chunk holds the words of **steady** pages or of
+**churny** ones, never both: a page is churny once its blocks were
+invalidated before two translations in a row (`JIT_CHURNY_ON`), and steady
+again after as many translations have found it untouched.  A function is
+regenerated when any word of its chunk changes, so a chunk shared with
+code that keeps changing would be regenerated with it; a chunk that has
+come to hold both kinds gives up the churny pages' words, which are
+assigned again as new (§3.2, the DR emulator).  Each chunk records a signature of what it was
 translated from (its words, leaders and mappings), and a translation
 regenerates only the chunks whose signature changed: new code costs a new
 small function, not the retranslation of what was there.  A chunk whose
@@ -367,6 +374,63 @@ did not help, and `--no-liftoff` showed V8's tier-up was not the cause.)
 DR blocks also end in `bl dispatcher`: about 2.3 M exits per 100 M
 instructions.
 
+**What that loss was.**  `jit.churn_ok = 1` translates the cache (no page
+turns volatile, no word unstable; for experiments), and with it the
+PM8500 desktop ran 34-51 MIPS in Node against 91-109 with the cache left
+to the predecoded tier, at a 97-99.5 % share and 470-1,330 instructions per
+entry, also in windows with no compile at all.  A profile of the same
+400 M instructions showed where: the emulator's *runtime* (`69010000`-
+`69018000`, never written), 0.41 s translated in the stock run, cost
+3.67 s, and every function had been generated 2.2 times in 9 s.  The
+runtime and the cache are one megabyte, so one region; new code of both
+was assigned to the same chunks in address order, the cache's changes
+changed those chunks' signatures, and the runtime's functions were
+regenerated with every translation of the region (100 times in 600 M
+instructions) and so never left the engine's baseline tier, which runs
+slower than the predecoded loop (PM6100 desktop: `--liftoff-only` 58-66
+MIPS, predecoded 87).  Not the cost of the stores (the helpers called
+from translated code were about 5 %).  With steady and churny pages in
+separate chunks (§2.1) the runtime's functions are not regenerated at
+all.
+
+The second cause was the cache's own translations: **blocks of one
+instruction** (55,564 instructions in 52,646 blocks, 119 bytes each).  A
+member page remembered every word that had ever been a run-time entry
+point (`extra[]`), through any number of rewrites of the page, so after a
+few generations of the cache every word of it led a block.  A store now
+clears the entry count of the words it writes (an entry point belongs to
+the code that was there), and a page that turns volatile clears them all:
+3.0 instructions per block, 83 bytes each, and five times fewer block
+invalidations.  With both, `jit.churn_ok = 1` runs the PM8500 desktop at
+the stock tier's speed: with the Energy Saver message in front, medians
+of 9 windows 106-116 MIPS over four runs against 103-110 stock; at the
+idle Finder 115 against 118 (105 with `jit.budget = 100`).  The translated
+share is 71-97 % instead of 47 %, and entries into translated code fall
+from 2.2 M to 0.6-1.2 M per 100 M instructions.
+
+What did not matter, measured on that configuration: the engine's
+baseline tier (`--wasm-tiering-budget=1000`, tier-up at once: medians 112
+and 104 against 106 and 108), `--no-liftoff` (slower: the optimizing
+compile takes about 0.2 ms per guest instruction, 200 ms for a
+1024-instruction function, and 71 s of it ran in the background over one
+run before the block fix), smaller chunks (`jit.chunk_cap = 128`: each
+module costs about 3 ms on the emulator thread whatever its size, 0.9 s
+per translation of the cache), and the translation budget (3 % against
+100 %).  Translated cache code is simply about as fast as the predecoded
+loop running it, as on the PM6100's interpretive emulator (99.8 %
+translated, no gain): its blocks are three instructions long, and the
+per-block cost (guard, register loads and stores, the way out) is what
+there is left to remove.  So
+the cache stays with the predecoded tier by default.  What the cache does,
+measured on that desktop: 15.6 stores per 1000 instructions land in it,
+99.4 % of them data (83 two-word inline caches of indirect 68K jumps,
+each right after a `bl` into the runtime); executed words change 9,750
+times per 100 M instructions on average, in a cycle of about 300 M (the
+flush): 20-29 K in the first 100 M, about 4.5 K in the next, 100-270 in
+the last; a generation's code is not at the last one's addresses.  The
+cache is also kept out by the unstable-word rule, not only the volatile
+one: every word is rewritten each generation, and unstable is for good.
+
 ### 3.3 Translation
 
 `translate()` classifies the chunk's words with the predecoded tier's
@@ -497,6 +561,92 @@ the chunk's maps (`jt_ref_t refs[]`); anything else goes to the chain stub.
 Blocks lay out in address order inside one loop; a block falls into the
 next when it starts right after it.
 
+**Blocks that run through a branch** (`jit.inline`, 8 by default).  A
+block ends at its first branch, and code shaped like an interpreter is
+mostly branches: on the PM6100 at the System 7.6 desktop, where 99.8 % of
+the instructions run translated, blocks average 2.5 instructions, half of
+them end in an unconditional `b` (the 68K emulator's dispatch table is
+two-instruction stubs, an operation and a `b` to the handler), a quarter
+because the next word leads another block, 16 % in a conditional branch
+and 10 % in `blr`/`bctr`.  At that length the block's fixed cost (the
+guard, the registers in and out, the way on) is most of it, and the tier
+ran no faster than the predecoded loop (86 against 87 MIPS).
+
+With `jit.inline = n` (0 or 1 ends every block at its first branch), a block that ends in an unconditional direct `b`
+goes on with a **copy** of the code at the branch's target, up to that
+code's next branch, and again from there: up to *n* stretches and 64
+instructions (`JIT_INL_LEN`).  The words copied are words some chunk of
+the region translates (reached, and not left to the predecoded loop); the
+block the target leads stays, for everything else that goes there.  The
+branch itself costs nothing in the generated code but, on another page in
+instruction-translation mode, the fetch-mapping check of §3.6.  The
+block's guard takes the slots and folds of all its stretches at once; a
+deopt tail gives back what was not used and finds the instruction's
+address from its position (one compare per stretch and per branch, in the
+tail only).
+
+What it gives, Node, medians of 9 windows of 100 M instructions:
+
+| | `inline` 0 | 4 | 8 | 16 |
+|---|---:|---:|---:|---:|
+| PM6100 desktop (interpretive emulator) | 86-95 | 136-141 | 148-160 | 149-153 |
+| PM8500 desktop (DR emulator; three alternated pairs at 8) | 103-111 | | 107-117 | |
+| Mac OS X scenario, cold / warm ms (3 runs) | 1902 / 1227 | | 1862 / 1201 | |
+
+The guest timeline is the same (the differential's `jit-inline` runs, §5;
+the scenario's instruction counts).
+
+The bench rows (`scripts/bench/run.py`, metric B by wall clock, the jit
+executor, alternated rounds; head a build with `-DJIT_INLINE_DEFAULT=8`,
+base the same sources without it) and the browser
+(`perf-jit.spec.ts` with `PERF_JIT_INLINE=8`, headless Chromium, turbo,
+four alternated rounds, where the modules compile asynchronously):
+
+| Row | Base MIPS | `inline` 8 | Ratio (95 % CI) |
+|---|---:|---:|---|
+| `pm6100-68kemu` | 100.6 | 157.9 | 1.570 (1.459-1.622) |
+| `pm8500-finder` | 109.8 | 110.7 | 1.008 (0.976-1.052) |
+| `g3dt-boot` (11 rounds) | 120.6 | 121.3 | 1.006 (0.969-1.034) |
+| `pm7500-of` (11 rounds) | 59.6 | 55.1 | 0.923 (0.889-1.025) |
+
+| Browser, median MIPS | predecoded | tier | tier, `inline` 8 |
+|---|---:|---:|---:|
+| PM6100 at the System 7.6 desktop | 61.4 | 84.0 | 133.1 |
+| PM6100, media-free | 88.8 | 112.7 | 164.7 |
+| PM8500 at the System 7.6 desktop | 73.4 | 81.0 | 81.6 |
+
+The one row that may lose is the 7500's Open Firmware, where the tier
+already loses to the predecoded loop (§6).  Quake III's demo `four`
+(`g3-rage128-quake3-demo`'s script, Node, the software rasteriser) plays
+to its end with it and without, the same either way: 3,233 frames,
+16,046,175 primitives, 96 % of the instructions translated.  Its host
+time does not tell them apart (two runs each: 774 and 702 s with it, 690
+and 712 s without).
+
+Measured again once the script language had changed under the benchmarks
+(Node; the tier on; this tree against the one it branched from, both
+before and after that change, which itself moved none of these numbers):
+
+| | without | with |
+|---|---:|---:|
+| `pm6100-68kemu`, MIPS | 98-106 | 156-163 |
+| PM6100 at the System 7.6 desktop, MIPS | 60 | 104-112 |
+| `pm8500-finder`, MIPS | 108-109 | 107-117 |
+| `g3dt-boot`, MIPS | 123 | 123-127 |
+| `pm7500-of`, MIPS (rounds from 48 to 66 either way) | 56-60 | 55-61 |
+| `pm8500-boot-desktop`, whole boot, s | 47.6-48.8 | 46.3-48.5 |
+| Mac OS X scenario, cold / warm ms (nine runs, `jit-noinline` against `jit`) | 2689 / 1806 | 2660 / 1882 |
+
+What was measured and left out, because Mac OS X paid more for the
+compiles than it got back (cold / warm ms, against 1775 / 1190 and 1902 /
+1227 in their batches): running through a call as well (`bl`: the
+callee's first block copied at every call site) and on into the block
+that follows one ending without a branch, 2170 / 1312 together, and
+1919 / 1450 for the second alone, although the PM6100 liked them (152
+against 144 MIPS); a conditional branch's fall-through staying in its
+block (up to four per block: the PM6100 unchanged at 88-91, blocks 17 %
+longer, Mac OS X 2331 / 1503 on top of the above).
+
 ### 3.4 Budget and folding
 
 The predecoded loop's rule: every instruction takes a budget slot, except
@@ -506,7 +656,12 @@ A block of n instructions ending in a branch costs n - 1 slots and one
 fold.  Its guard requires `budget > n` (and a fold left): at least two
 slots remain when the branch retires, so it always folds, and a block
 never takes the sprint's last slot.  An indirect branch that turns out to
-branch to itself trades the fold back for a slot at run time.  So the
+branch to itself trades the fold back for a slot at run time.  A block
+of several stretches (`jit.inline`) has a branch at the end of each: n
+instructions with k branches cost n - k slots and k folds, its guard
+requires `budget > n` and k folds, and whatever leaves it early (a deopt,
+the fetch check of a branch it runs through) gives back the slots and
+folds of what did not run.  So the
 slots a translated block consumes are exactly the predecoded loop's,
 events land on the same instructions, and the tail of every sprint (less
 than one block) runs predecoded.
@@ -596,7 +751,18 @@ chunk regenerated after a write is `guarded`: its blocks test their flag
 and a stale block leaves at its start, as every block did before.  The
 flag test was a byte load and a compare per block of 2.5-4 instructions;
 on Quake III's demo (9 invalidations in 80 s) emitting none measured
-about +3 % (291 / 293 against 278 / 284 MIPS while running).  A write that
+about +3 % (291 / 293 against 278 / 284 MIPS while running).
+
+A block of several stretches (`jit.inline`) holds copies of words that
+belong to other blocks, of its chunk or another.  Each member page
+records which of its words were copied and into which chunks (`copied[]`,
+`deps[]`); a store into such a word stops those chunks, as a dead chunk
+is stopped, and marks them for regeneration whatever their own words (the
+page's bits are cleared with them, so a stale bit costs a regeneration at
+most); a page that turns volatile, whose stores no longer reach the tier,
+does the same first.  No copies are made in a guarded chunk (its blocks
+are invalidated one by one, each by the stores into its own words) nor
+from or into a churny page.  A write that
 lands while the chunk's function is on the stack is the function's own
 `ppc_jit_code_store`, after which it leaves; a write during an
 asynchronous compile makes the function land dead.  A pool reset resets the tier
@@ -669,7 +835,9 @@ Safari 18.2, Node 20).
 ## 5. Testing
 
 The predecode differential (`tests/integration/predecode-diff`) runs each
-PowerPC row a third time with the tier on, eagerly (`jit.threshold = 1`,
+PowerPC row (the 6100 and 7500 ROM boots, and `dr`: the 8500 booting
+System 7.6 on the DR emulator, whose cache is written while it runs) a
+third time with the tier on and `jit.inline = 0`, and a fourth with `jit.inline = 8` (the default), eagerly (`jit.threshold = 1`,
 `jit.cooldown = 16`, `jit.budget = 100`), when the build has it (`jit.available`), and
 compares the checkpoints with the switch core's.  Build the Node wasm
 build (`make -f Makefile.headless TARGET=node`) and run the test with it;
@@ -728,6 +896,8 @@ Open Firmware (`pm7500-of`, 58 -> 50 MIPS): a few seconds at power-on.
 | `quiet` | entries after a code write before its region is retranslated (64) |
 | `supervisor` | 1 = also translate supervisor code running with data translation on, once the supervisor-translated SoA exists (the default: the Mac OS X boot is about 15 % faster with it than user-only, §3.3) |
 | `chunk_cap` | the most instructions one function translates (1024; 64..65536) |
+| `inline` | the most stretches of code a block runs through, past unconditional direct branches (§3.3); 0 or 1 ends every block at its first branch (8; 0..16; a build sets another default with `-DJIT_INLINE_DEFAULT=<n>`).  Setting it drops every translation |
+| `churn_ok` | experiments: 1 = code that keeps changing is translated like any other (no volatile pages, no unstable words, §3.2); setting it drops every translation (0) |
 | `async` | 1 = compile through `WebAssembly.compile` off the call path (§2.2; the default except under Node) |
 | `regs` | 0 = guest GPRs in locals per block, 1 = per function; setting it drops every translation |
 | `trace` | debugging: 1 every entry and exit; 2 a histogram of exit pcs, 3 prints it with the untranslated exits summed by opcode; 4 writes every module to the working directory; 5 the bytes per instruction, and per instruction by what they are for; 6 every region translation and what it regenerated, and every word promoted to a leader with the word before it and how the loop arrived; 7 where translation time goes; 8 every block invalidation; 9 every code-page write; 10 why `ppc_jit_code_store` declined; 11 collects per-word and per-writer statistics of the writes reaching translated pages (invalidating or not, value changed or not, CPU / translated code / DMA, and a timeline of invalidations), 12 prints them (and the hook's calls per code page); 13 appends a snapshot of every translated page to `jitsnap.bin`; 14 counts `ppc_jit_fp`'s calls by opcode, 15 prints them; 17 checks every inline FP arithmetic word translated from then on against the C kernel, printing mismatches, 18 prints the totals |

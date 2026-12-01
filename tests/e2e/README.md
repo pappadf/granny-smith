@@ -59,6 +59,7 @@ tests/e2e/
 │   ├── pci-prom-ingest.spec.ts          # A 9500 configured on an uploaded PCI display card; the .prom survives a reload
 │   ├── pdm-double-boot.spec.ts          # pm6100 + Mac OS 8.1 boots exactly once (PRAM seeding), also on a reused image
 │   ├── perf-bench.spec.ts               # Accelerated + turbo throughput (tracked numbers)
+│   ├── perf-boot-governor.spec.ts       # Speed governor, MIPS and core counters traced through an 8500 System 7.6 boot (opt-in: PERF_BOOT_GOVERNOR=1)
 │   ├── perf-headbase.spec.ts            # Head vs base WASM build, alternated (CPU benchmarks; needs PERF_BASE_DIST)
 │   ├── perf-jit.spec.ts                 # PowerPC translation tier vs predecoded, alternated in one session (tracked numbers)
 │   ├── perf-osx-interactive.spec.ts     # Mac OS X menu, minimize and restore per executor (opt-in: PERF_OSX_INTERACTIVE=1)

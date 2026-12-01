@@ -14,6 +14,14 @@
 //           (the Energy Saver dialog in front), mostly 68K code under the
 //           ROM's emulator
 //   pm6100  601, media-free: the ROM's 68K emulator in the Start Manager
+//   pm6100desk  601 at the same System 7.6 desktop as pm8500 (not in the
+//           default list): the ROM's interpretive 68K emulator at work
+//
+// PERF_JIT_INLINE=<n> adds a third arm, `jit-inline<n>`: the tier with
+// jit.inline = n instead of its default (blocks that run through
+// unconditional branches, ppc_jit.md §3.3; 0 ends every block at its first
+// branch).  Here the engine compiles the tier's modules
+// asynchronously, which the headless measurements cannot show.
 //
 // Results are `PERFBENCH label=<...> machine=<...> exec=<predecode|jit>
 // pair=<n> mips=<...>` lines on stdout — tracked numbers, not a gate.
@@ -35,10 +43,12 @@ const LABEL = process.env.PERF_LABEL ?? "unlabeled";
 const PAIRS = Number(process.env.PERF_PAIRS ?? 3);
 const WINDOW_SECS = Number(process.env.PERF_WINDOW_SECS ?? 8);
 const MACHINES = (process.env.PERF_MACHINES ?? "pm8500,pm6100").split(",");
+const INLINE = process.env.PERF_JIT_INLINE; // (unset: no third arm)
+const SETTLE_MS = Number(process.env.PERF_SETTLE_SECS ?? 2) * 1000;
 
 const ROWS: Record<
   string,
-  { rom: string; ram: string; hd?: string; settle: number }
+  { rom: string; ram: string; hd?: string; settle: number; model?: string }
 > = {
   pm8500: {
     rom: "pm7500-pm8500-pm9500-96cd923d.rom",
@@ -50,6 +60,13 @@ const ROWS: Record<
     rom: "pm6100-pm7100-pm8100-9feb69b3.rom",
     ram: "24 MB",
     settle: 200_000_000,
+  },
+  pm6100desk: {
+    model: "pm6100",
+    rom: "pm6100-pm7100-pm8100-9feb69b3.rom",
+    ram: "24 MB",
+    hd: "systems/system_7_6_170mb_24ac.img",
+    settle: 2_500_000_000,
   },
 };
 
@@ -70,11 +87,12 @@ for (const machine of MACHINES) {
     await uploadRomViaWelcome(page, path.join(DATA, "roms", row.rom));
 
     await page.getByRole("button", { name: "New Machine..." }).click();
+    const modelId = row.model ?? machine;
     const model = page.locator("#cfg-model");
-    await expect(model.locator(`option[value="${machine}"]`)).toHaveCount(1, {
+    await expect(model.locator(`option[value="${modelId}"]`)).toHaveCount(1, {
       timeout: 30_000,
     });
-    await model.selectOption(machine);
+    await model.selectOption(modelId);
     await page.locator("#cfg-opt-memory").selectOption({ label: row.ram });
     if (row.hd)
       await page
@@ -98,26 +116,37 @@ for (const machine of MACHINES) {
       })
       .toBeGreaterThan(row.settle);
 
-    const results: Record<string, number[]> = { predecode: [], jit: [] };
+    // The arms: [name, jit.enabled, jit.inline]; the tier's own arm runs
+    // the default jit.inline
+    const inlineDefault = Number(await terminalEval(page, "jit.inline"));
+    const arms: [string, number, number][] = [
+      ["predecode", 0, inlineDefault],
+      ["jit", 1, inlineDefault],
+    ];
+    if (INLINE !== undefined) arms.push([`jit-inline${Number(INLINE)}`, 1, Number(INLINE)]);
+    const results: Record<string, number[]> = {};
+    for (const [exec] of arms) results[exec] = [];
     for (let pair = 1; pair <= PAIRS; pair++) {
-      for (const [exec, on] of [
-        ["predecode", 0],
-        ["jit", 1],
-      ] as const) {
+      for (const [exec, on, inline] of arms) {
+        // (jit.inline drops every translation, as jit.enabled = 0 does: each
+        // arm starts cold)
+        await terminalRun(page, "jit.enabled = 0");
+        await terminalRun(page, `jit.inline = ${inline}`);
         await terminalRun(page, `jit.enabled = ${on}`);
         expect(await terminalEval(page, "jit.enabled")).toBe(String(on));
-        await page.waitForTimeout(2_000);
+        expect(await terminalEval(page, "jit.inline")).toBe(String(inline));
+        await page.waitForTimeout(SETTLE_MS);
         const mips = await measureOnce(page, WINDOW_SECS);
         results[exec].push(mips);
         console.log(
-          `PERFBENCH label=${LABEL} machine=${machine} exec=${exec} pair=${pair} mips=${mips.toFixed(2)}`,
+          `PERFBENCH label=${LABEL} machine=${machine} exec=${exec} pair=${pair} mips=${mips.toFixed(2)} jit_instr_total=${await terminalEval(page, "jit.instructions")}`,
         );
       }
     }
     console.log(
       `PERFBENCH label=${LABEL} machine=${machine} jit compiles=${await terminalEval(page, "jit.compiles")} compile_us=${await terminalEval(page, "jit.compile_us")} deferred=${await terminalEval(page, "jit.deferred")}`,
     );
-    for (const exec of ["predecode", "jit"] as const) {
+    for (const [exec] of arms) {
       const sorted = [...results[exec]].sort((x, y) => x - y);
       console.log(
         `PERFBENCH label=${LABEL} machine=${machine} exec=${exec} median mips=${sorted[Math.floor(sorted.length / 2)].toFixed(2)}`,
@@ -125,5 +154,6 @@ for (const machine of MACHINES) {
     }
     expect(Math.max(...results.predecode)).toBeGreaterThan(0.5);
     expect(Math.max(...results.jit)).toBeGreaterThan(0.5);
+    await page.screenshot({ path: test.info().outputPath(`${machine}-end.png`) });
   });
 }
