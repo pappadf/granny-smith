@@ -7,6 +7,7 @@ This document describes the **delta-file** storage engine that backs each emulat
 * Every disk image is backed by three files: a **base** (the original image, read-only), a **delta** (all modifications), and a **journal** (preimage crash recovery).
 * The delta file contains a fixed header, two bitmaps (current and committed), two cluster tables (current and committed), and a data area of slots. The first write to any block of a 32 KB cluster gives that cluster the next slot at the end of the file, so the delta grows with what the guest wrote, not with the highest block it wrote.
 * Reads check a bitmap: bit set → read from delta, bit clear → read from base.
+* Base reads go through a shared cache of 64 KB chunks, and a disk thread fills it ahead of the guest and writes the guest's writes to the delta behind it (§12).
 * There is no consolidation, no directory scanning, and no per-block files.
 
 ## 2. Filesystem Layout
@@ -104,14 +105,16 @@ int storage_load_state(storage_t*, void* ctx, storage_read_callback_t cb);
 
 ## 6. Reads & Writes
 
-**Read:** Validate alignment, compute the LBA. If the bitmap bit is set, seek into the delta's data area and read one block (`block_size` bytes). Otherwise, read it from the base. If no base exists, or the block lies past the end of a base shorter than the geometry, return zeros. A block that is there and cannot be read — from the delta or the base — is an error (`STATUS_E_IO`, buffer zeroed), never silent zeros.
+**Read:** Validate alignment, compute the LBA. If the bitmap bit is set, the block is a queued write the disk thread has not written yet (§12) or one block (`block_size` bytes) of the delta's data area, read with `pread`. Otherwise, read it from the base, through the base cache (§12). If no base exists, or the block lies past the end of a base shorter than the geometry, return zeros. A block that is there and cannot be read — from the delta or the base — is an error (`STATUS_E_IO`, buffer zeroed), never silent zeros.
 
 **Write:**
-1. If the block is committed (bit set in committed bitmap) and not yet journaled, read the old data from the delta and append it to the journal.
-2. Seek into the delta's data area and write one block (`block_size` bytes).
-3. Set the bitmap bit (in memory only — flushed at checkpoint time, after the block data, so the on-disk bitmap never names a block still in the delta's stdio buffer).
+1. If the block is committed (bit set in committed bitmap) and not yet journaled, read the old data from the delta and append it to the journal (flushed).
+2. Write one block (`block_size` bytes) into the delta's data area with `pwrite`.
+3. Set the bitmap bit (in memory only — flushed at the next commit, which waits until every block write is on disk, so the on-disk bitmap never names a block that is not).
 
-Common case (no preimage needed): one seek + one write.
+With the disk thread running, steps 1 and 2 are the thread's: the write is queued in memory and the guest goes on (§12). Without it they run here, on the emulator thread. Common case (no preimage needed): one write.
+
+The delta's stream is unbuffered: block reads and writes are `pread` / `pwrite` on its descriptor, which two threads can use at once, and the stream's own calls (the header, the bitmaps, a rollback) go straight to the file, so it never holds a stale copy of a block.
 
 ## 7. Checkpoint Integration
 
@@ -155,6 +158,10 @@ Unit tests live in `tests/unit/suites/storage/test.c` and exercise:
 - Delta persistence across close/reopen
 - Rollback (preimage journal replay); one preimage per block per commit
 - Delta v2: the last block of a 2 GiB disk costs the metadata and one slot; rollback truncates the slots allocated since the commit; a reopen without one lands at the commit; a v1 delta still opens, reads, and rolls back
+- Base reads go through the base cache a chunk at a time (a long run past it)
+- The same tests again with the disk thread running (§12), and write-behind's own: reads of queued writes, a commit that reopens with every write, a rollback after writes written behind, more writes than the queue holds, and sequential read-ahead
+
+`tests/unit/suites/hfsplus` covers `hfs_foreach_extent` and the layout index (`fs_layout.h`).
 
 ## 11. Resource forks as VFS paths
 
@@ -219,3 +226,29 @@ orchestrator under `src/core/re/`) call directly without routing
 through the VFS. Parsed maps are cached LRU-style under `image_vfs.c`
 keyed on `(mount, hfs_cnid)` with capacity 8; the cache is invalidated
 when the parent mount is destroyed.
+
+## 12. The base cache and the disk thread
+
+A guest disk read completes inside the guest instruction that issues it, in zero guest time, so whatever host work it needs is done on the emulator thread while the guest's timeline waits. In the browser every read of a base image is a round trip to WasmFS's one OPFS proxy thread (about 1.4 ms), and a Power Macintosh 8500 booting System 7.6 made 3,577 of them, almost all single sectors: the speed governor read the stalls as an overloaded host and slowed the guest to 0.38–0.63× during the boot. The cache and the thread below take that work off the emulator thread without moving the guest's timeline: what a read returns never depends on them.
+
+**The base cache.** Every base read goes through the image chunk cache (`chunk_cache_images()`, [chunk_cache.h](../../../../src/core/storage/chunk_cache.h)) in chunks of `STORAGE_BASE_CHUNK` (64 KB) keyed by the base's key plus `#blk`: raw images and compressed ones alike, so a sector read costs one host read per chunk. The base never changes (writes go to the delta), so a cached chunk is never stale. A run of a megabyte or more is read past the cache, so a bulk read does not push out what the guest reads often; a chunk that fails whole is retried a block at a time straight from the base. The cache's budget is `files.cache.image_mb`, 128 MiB by default (the 8500's boot touches 18.5 MB of chunks, a Mac OS 9 boot about 66 MB). A base no other open disk reads starts cold: a host file's key (path, size, mtime to the second) cannot tell a file rewritten in the same second at the same size from the old one.
+
+**The disk thread** ([disk_io.h](../../../../src/core/storage/disk_io.h)) is started at boot beside the I/O worker, and not started with `--io=sync`; without it nothing below runs and the engine works as described in §6. A storage registers with it on its first read or write.
+
+- *Read-ahead.* Each guest read is noted to the thread through a queue the emulator thread never waits on (a note is dropped when it is full; predictions are advisory). The thread reads the chunks the guest is likely to read next into the cache as *speculative* chunks: they have a quarter of the budget of their own and evict only each other, so a prediction never pushes out a chunk a read has used; a read that uses one makes it an ordinary chunk. A guest read that misses fetches for itself, or waits for the fetch of that chunk already in flight (the cache coalesces). The thread reads up to four adjacent chunks in one host read.
+- *What it predicts* (`files.cache.readahead`): `files`, the default, uses an index of the disk's HFS / HFS+ volumes ([fs_layout.h](../../../../src/core/storage/fs_layout.h)), built on the thread from the disk as the guest sees it: the rest of the fork being read (up to 1 MB), and on the first read of a file the head of its other fork and of the next four files of its folder, in catalog order — the order the system opens a folder's extensions and control panels at start-up. Building the index reads the partition map, the catalog and the extents file, which is the metadata read-ahead. A write into the catalog or the extents file marks the index stale; it is rebuilt once they have been quiet for two seconds, at most every five (a stale index only mispredicts). Without an index — another file system, a raw partition, a disk with 532-byte blocks — the next four chunks after two reads in a row (`sequential`). `off` reads nothing ahead.
+- *Write-behind.* A guest write is copied into a per-disk queue in memory and the guest goes on; reads of the block see the queued copy. The thread is then the only writer of the delta and the journal: for each queued block, in the order written, it journals the committed preimage if there is one and writes the block. A block written again before the thread gets to it is written once, with its newest data. The queue holds up to 8 MB per disk; past that a write waits for room.
+- *Barriers.* A commit (`storage_clear_rollback`, a checkpoint) waits until the thread has written everything queued, then flushes the bitmaps and cuts the journal as in §7: the bitmaps on disk never name a block that is not there, and the journal is not cut while a block it protects is still being written. A consolidated checkpoint, an export view and `storage_save_state` wait the same way. A rollback, a restore and `storage_load_state` also keep the thread off the storage while they rewrite the delta and its tables (`storage_dio_lock`), and drop anything still queued: those writes were uncommitted. A write the thread could not make (a full disk) fails every later write and the next commit, and the queued copy keeps serving reads.
+
+Counters (`files.cache`): `disk_reads` (base chunks the guest read), `disk_fetches` (of those, ones it read from the image itself), `disk_waits` (ones it waited for, being read ahead), `readahead_chunks`, `readahead_used`, `readahead_wasted`, `indexes`, `writes_queued`, `writes_written`, `writes_waited`, `writes_drained`.
+
+Measured (native, 4 G scheduler slots of the 8500 boot; 8.2 G of the beige G3's Mac OS 9.2.1 boot, an HFS+ disk): chunk reads the guest had to wait for.
+
+| | 8500, System 7.6 | G3, Mac OS 9.2.1 |
+|---|---:|---:|
+| no cache (every sector a host read) | 3,577 reads | |
+| cache only (`readahead = off`) | 280 | 1,054 |
+| `sequential` | 144 | 524 |
+| `files` | 32 fetched + 12 waited | 134–180 fetched + 1–29 waited |
+
+The screens at the end were identical in every mode, and natively the boot took the same time within noise (1–2 %).

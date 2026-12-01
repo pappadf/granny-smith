@@ -19,6 +19,7 @@
 //   block 2  catalog B-tree node 1 (leaf node)
 //   block 3  "Hello" data fork
 
+#include "fs_layout.h"
 #include "image_hfs.h"
 #include "image_part.h"
 #include "test_assert.h"
@@ -382,6 +383,89 @@ TEST(test_read_partition_refuses_a_wrapping_range) {
     ASSERT_EQ_INT(0, image_read_partition(DUMMY, 0, IMG_SIZE, IMG_SIZE - 100, out, sizeof(out)));
 }
 
+// ---- Extents and the layout index (disk_io.h's read-ahead) ---------------
+
+typedef struct {
+    uint32_t cnid[8], parent[8];
+    uint8_t fork[8];
+    uint64_t logical[8], disk[8], len[8];
+    int n;
+} extents_t;
+
+static void collect(void *ctx, uint32_t cnid, uint32_t parent, uint8_t fork, uint64_t logical_off, uint64_t disk_off,
+                    uint64_t len) {
+    extents_t *x = ctx;
+    if (x->n < 8) {
+        x->cnid[x->n] = cnid;
+        x->parent[x->n] = parent;
+        x->fork[x->n] = fork;
+        x->logical[x->n] = logical_off;
+        x->disk[x->n] = disk_off;
+        x->len[x->n] = len;
+    }
+    x->n++;
+}
+
+// Every file's extents in catalog order, then the catalog's own; an empty
+// fork has none, and an extent is clipped to its fork's length.
+TEST(test_foreach_extent) {
+    build_volume(0x482B);
+    hfs_volume_t *vol = open_fixture();
+    ASSERT_TRUE(vol != NULL);
+    extents_t x = {0};
+    ASSERT_EQ_INT(0, hfs_foreach_extent(vol, collect, &x));
+    ASSERT_EQ_INT(2, x.n); // Hello's data fork, the catalog (Bullet is empty, the extents file too)
+    ASSERT_EQ_INT(17, (int)x.cnid[0]);
+    ASSERT_EQ_INT(2, (int)x.parent[0]);
+    ASSERT_EQ_INT(HFS_EXTENT_DATA, x.fork[0]);
+    ASSERT_EQ_INT(0, (int)x.logical[0]);
+    ASSERT_EQ_INT(3 * BLK, (int)x.disk[0]);
+    ASSERT_EQ_INT(11, (int)x.len[0]);
+    ASSERT_EQ_INT(4, (int)x.cnid[1]);
+    ASSERT_EQ_INT(HFS_EXTENT_META, x.fork[1]);
+    ASSERT_EQ_INT(BLK, (int)x.disk[1]);
+    ASSERT_EQ_INT(2 * BLK, (int)x.len[1]);
+    hfs_close(vol);
+}
+
+static uint64_t g_range_off, g_range_len;
+static int g_ranges;
+
+static void range(void *ctx, uint64_t off, uint64_t len) {
+    (void)ctx;
+    g_range_off = off;
+    g_range_len = len;
+    g_ranges++;
+}
+
+// The index finds the file a disk byte belongs to, and what follows it.
+TEST(test_layout_index) {
+    build_volume(0x482B);
+    source_t *src = image_source(DUMMY);
+    fs_layout_t *l = fs_layout_build(src);
+    source_release(src);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_EQ_INT(1, (int)l->volumes);
+    ASSERT_EQ_INT(2, (int)l->n_files);
+    const layout_extent_t *e = fs_layout_find(l, 3 * BLK + 5);
+    ASSERT_TRUE(e != NULL);
+    ASSERT_EQ_INT(LAYOUT_DATA, e->fork);
+    ASSERT_EQ_INT(2, (int)l->files[e->file].dir);
+    ASSERT_TRUE(fs_layout_find(l, 3 * BLK + 11) == NULL); // past the fork's end
+    ASSERT_TRUE(fs_layout_find(l, 0) == NULL); // the boot blocks are in no file
+    e = fs_layout_find(l, BLK);
+    ASSERT_TRUE(e != NULL);
+    ASSERT_EQ_INT(LAYOUT_META, e->fork);
+    ASSERT_EQ_INT(0, (int)l->files[e->file].dir);
+    // The rest of the catalog after its first node
+    g_ranges = 0;
+    fs_layout_fork_ranges(l, e->file, LAYOUT_META, BLK, 1u << 20, range, NULL);
+    ASSERT_EQ_INT(1, g_ranges);
+    ASSERT_EQ_INT(2 * BLK, (int)g_range_off);
+    ASSERT_EQ_INT(BLK, (int)g_range_len);
+    fs_layout_free(l);
+}
+
 int main(void) {
     RUN(test_open_and_volume_name);
     RUN(test_readdir_root);
@@ -393,6 +477,8 @@ int main(void) {
     RUN(test_clean_volume_has_no_malformed_records);
     RUN(test_read_bytes_unaligned);
     RUN(test_read_partition_refuses_a_wrapping_range);
+    RUN(test_foreach_extent);
+    RUN(test_layout_index);
     fprintf(stderr, "All hfsplus tests passed.\n");
     return 0;
 }

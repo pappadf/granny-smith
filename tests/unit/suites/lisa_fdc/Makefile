@@ -18,6 +18,7 @@ EXTRA_SRCS   := ../../../../src/machines/lisa/lisa_fdc.c \
                 ../../../../src/core/storage/storage_util.c \
                 ../../../../src/core/storage/image_scratch.c \
                 ../../../../src/core/storage/storage.c \
+                ../../../../src/core/storage/disk_io.c \
                 ../../../../src/peeler/lib/appledouble.c \
                 ../../../../src/core/storage/image_ndif.c \
                 $(wildcard ../../../../src/codec/lib/*.c) \

@@ -17,6 +17,7 @@ EXTRA_SRCS   := ../../../../src/machines/runtime/checkpoint_images.c \
                 ../../../../src/core/storage/image_wrap_sniff.c \
                 ../../../../src/core/storage/image_apm.c \
                 ../../../../src/core/storage/storage.c \
+                ../../../../src/core/storage/disk_io.c \
                 ../../../../src/peeler/lib/appledouble.c \
                 ../../../../src/core/object/object.c \
                 ../../../../src/core/object/parse.c \
