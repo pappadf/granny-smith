@@ -7,7 +7,9 @@
 // of the guest, and read the disk as the guest would see it from another
 // thread (for the layout index).  The disk thread calls these with the
 // storage's lock held (storage_dio_lock), which keeps a rollback, a restore
-// or the storage's deletion from running under it.
+// or a load from running under it -- except storage_dio_read for the index
+// build, which is long: that reads without the lock and gives up when one
+// starts.
 
 #ifndef GS_STORAGE_DIO_H
 #define GS_STORAGE_DIO_H
@@ -38,7 +40,8 @@ int storage_dio_prefetch(storage_t *s, uint64_t off, uint64_t len);
 // Bytes [off, off + len) of the disk as the guest sees it: queued writes,
 // the delta, the base.  For the disk thread (whose base reads are
 // speculative: they fill the image cache, never as the guest's).  0 or a
-// negative errno.
+// negative errno; -ECANCELED while a rollback, a restore or a load is
+// rewriting the disk.
 int storage_dio_read(storage_t *s, uint64_t off, void *buf, size_t len);
 
 #endif // GS_STORAGE_DIO_H

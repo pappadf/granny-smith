@@ -217,7 +217,9 @@ static void live_key_drop(const char *key) {
 // SOURCE_CACHE_CHUNK-aligned piece of plain bytes.
 static int cached_unit(cached_src_t *c, uint64_t off, uint64_t *start, uint64_t *len, bool *own) {
     int kind = source_chunk(c->src, off, start, len);
-    bool natural = kind && *len && *len <= CACHED_UNIT_MAX && off >= *start && off < *start + *len;
+    // (a zero unit of any length costs nothing: only a data unit has a bound)
+    bool natural =
+        kind && *len && (kind == GS_CHUNK_ZERO || *len <= CACHED_UNIT_MAX) && off >= *start && off < *start + *len;
     if (!natural) {
         *start = off - off % SOURCE_CACHE_CHUNK;
         *len = SOURCE_CACHE_CHUNK;
@@ -319,8 +321,13 @@ static void cached_close(source_t *s) {
     free(c);
 }
 
+// A "not yet" from the source passes through a read; so does the wait.
+static int cached_poll(source_t *s, int timeout_ms) {
+    return source_poll(((cached_src_t *)s->ctx)->src, timeout_ms);
+}
+
 static const source_ops_t cached_ops = {cached_read,  cached_size, cached_key,  cached_tier,
-                                        cached_close, NULL,        cached_chunk};
+                                        cached_close, cached_poll, cached_chunk};
 
 bool source_is_cached(source_t *src) {
     return src && src->ops == &cached_ops;

@@ -70,7 +70,11 @@ typedef struct {
     uint8_t *touched; // per file of the layout: read before (its siblings were predicted)
     bool index_dirty; // the guest wrote the catalog or extents file since the index was built
     double meta_write_ms, built_ms;
-    bool busy; // the thread is working on it (reg_mu)
+    int busy; // the thread is working on it, nested calls counted (reg_mu)
+    bool cancel; // unregistering: an index build in progress gives up (atomic)
+    bool build_due; // an index (re)build is waiting
+    bool build_cancelled; // the last build gave up (a rollback, a restore): try again
+    uint64_t build_read; // bytes the build in progress has read, for servicing writes meanwhile
 } slot_t;
 
 static struct {
@@ -92,6 +96,7 @@ static struct {
     pred_t pred[DIO_PRED];
     unsigned ph, pt;
     bool any_dirty; // a slot's index awaits a rebuild
+    bool any_build; // a slot has build_due set
     int mode;
     disk_io_stats_t st; // (mu)
 } g = {
@@ -144,7 +149,10 @@ void disk_io_unregister(uint32_t id) {
             slot = g.slots[i];
             g.slots[i] = NULL;
         }
-    // Whatever the thread is doing on it ends before the storage does
+    // Whatever the thread is doing on it ends before the storage does (an
+    // index build gives up at its next read)
+    if (slot)
+        __atomic_store_n(&slot->cancel, true, __ATOMIC_RELAXED);
     while (slot && slot->busy)
         pthread_cond_wait(&g.reg_cv, &g.reg_mu);
     pthread_mutex_unlock(&g.reg_mu);
@@ -152,28 +160,34 @@ void disk_io_unregister(uint32_t id) {
         slot_free(slot);
 }
 
-// Run `fn` on slot `id` with its storage locked (storage_dio_lock: a
-// rollback or a restore is not running), unless it is gone.  The slot is
-// marked busy, so an unregister waits for `fn`; no registry lock is held
-// while the storage's lock is waited for.
-static void with_slot(uint32_t id, void (*fn)(slot_t *slot, void *arg), void *arg) {
+// Run `fn` on slot `id`, unless it is gone, with its storage locked when
+// `lock` (storage_dio_lock: no rollback, restore or load runs meanwhile).
+// The slot is marked busy, so an unregister waits for `fn`; no registry lock
+// is held while the storage's lock is waited for.
+static void with_slot_ex(uint32_t id, void (*fn)(slot_t *slot, void *arg), void *arg, bool lock) {
     pthread_mutex_lock(&g.reg_mu);
     slot_t *slot = NULL;
     for (int i = 0; i < DIO_SLOTS && !slot; i++)
         if (g.slots[i] && g.slots[i]->id == id)
             slot = g.slots[i];
     if (slot)
-        slot->busy = true;
+        slot->busy++;
     pthread_mutex_unlock(&g.reg_mu);
     if (!slot)
         return;
-    storage_dio_lock(slot->s);
+    if (lock)
+        storage_dio_lock(slot->s);
     fn(slot, arg);
-    storage_dio_unlock(slot->s);
+    if (lock)
+        storage_dio_unlock(slot->s);
     pthread_mutex_lock(&g.reg_mu);
-    slot->busy = false;
+    slot->busy--;
     pthread_cond_broadcast(&g.reg_cv);
     pthread_mutex_unlock(&g.reg_mu);
+}
+
+static void with_slot(uint32_t id, void (*fn)(slot_t *slot, void *arg), void *arg) {
+    with_slot_ex(id, fn, arg, true);
 }
 
 // The ids registered now.
@@ -246,20 +260,49 @@ static void range_cb(void *ctx, uint64_t disk_off, uint64_t len) {
     predict_range(((range_ctx_t *)ctx)->id, disk_off, len);
 }
 
-// A byte source over the storage as the guest sees it, for the index build.
+static void write_back(slot_t *slot, void *arg);
+
+// Write every disk's queued writes now (from inside a long index build, so
+// they do not wait for it).
+static void write_back_all(void) {
+    uint32_t ids[DIO_SLOTS];
+    int n = 0;
+    pthread_mutex_lock(&g.reg_mu);
+    for (int i = 0; i < DIO_SLOTS; i++)
+        if (g.slots[i])
+            ids[n++] = g.slots[i]->id;
+    pthread_mutex_unlock(&g.reg_mu);
+    for (int i = 0; i < n; i++)
+        with_slot(ids[i], write_back, NULL);
+}
+
+// A byte source over the slot's storage as the guest sees it, for the index
+// build.  It reads without the storage's lock, so it gives up when the slot
+// is unregistered or a rollback, restore or load starts, and it writes the
+// disks' queued writes every so often.
 static int64_t dio_src_read(source_t *src, uint64_t off, void *buf, size_t len) {
-    storage_t *s = src->ctx;
+    slot_t *slot = src->ctx;
+    storage_t *s = slot->s;
+    if (__atomic_load_n(&slot->cancel, __ATOMIC_RELAXED))
+        return -ECANCELED;
     uint64_t size = storage_dio_block_count(s) * storage_dio_block_size(s);
     if (off >= size)
         return 0;
     if (len > size - off)
         len = (size_t)(size - off);
+    slot->build_read += len;
+    if (slot->build_read >= DIO_STEP) {
+        slot->build_read = 0;
+        write_back_all();
+    }
     int rc = storage_dio_read(s, off, buf, len);
+    if (rc == -ECANCELED)
+        slot->build_cancelled = true;
     return rc != 0 ? rc : (int64_t)len;
 }
 
 static uint64_t dio_src_size(source_t *src) {
-    storage_t *s = src->ctx;
+    storage_t *s = ((slot_t *)src->ctx)->s;
     return storage_dio_block_count(s) * storage_dio_block_size(s);
 }
 
@@ -279,16 +322,28 @@ static void dio_src_close(source_t *src) {
 
 static const source_ops_t dio_src_ops = {dio_src_read, dio_src_size, dio_src_key, dio_src_tier, dio_src_close, NULL};
 
-// (Re)build slot's index.  Its own reads fill the base cache with the
-// partition map, the catalog and the extents file: the metadata read-ahead.
-static void build_index(slot_t *slot) {
+// (Re)build slot's index, without the storage's lock (with_slot_ex).  Its
+// own reads fill the image cache with the partition map, the catalog and
+// the extents file: the metadata read-ahead.
+static void build_index(slot_t *slot, void *arg) {
+    (void)arg;
+    slot->build_due = false;
     if (!fs_layout_build)
         return; // (not linked: sequential read-ahead only)
-    source_t *src = source_new(&dio_src_ops, slot->s, NULL);
+    slot->build_cancelled = false;
+    slot->build_read = 0;
+    // (cleared first: a write the build services meanwhile may stale it again)
+    slot->index_dirty = false;
+    source_t *src = source_new(&dio_src_ops, slot, NULL);
     fs_layout_t *l = src ? fs_layout_build(src) : NULL;
     source_release(src);
     slot->built_ms = host_time_ms();
-    slot->index_dirty = false;
+    if (!l && slot->build_cancelled) {
+        // Interrupted by a rollback or a restore: again once things are quiet
+        slot->index_dirty = true;
+        slot->meta_write_ms = slot->built_ms;
+        g.any_dirty = true;
+    }
     if (!l)
         return; // (a stale index stays: it only mispredicts)
     uint8_t *touched = calloc(l->n_files ? l->n_files : 1, 1);
@@ -340,8 +395,9 @@ static void predict(slot_t *slot, void *arg) {
     if (!storage_dio_base_size(s))
         return; // a blank disk: no base to read ahead
     if (!slot->layout_tried && g.mode == DISK_IO_FILES && bs == STORAGE_BLOCK_SIZE) {
-        slot->layout_tried = true;
-        build_index(slot);
+        slot->layout_tried = true; // (built next, outside the storage's lock)
+        slot->build_due = true;
+        g.any_build = true;
     }
     bool follows = n->first == slot->last_end;
     slot->last_end = n->first + n->count;
@@ -393,10 +449,17 @@ static void maybe_rebuild(slot_t *slot, void *arg) {
     if (!slot->index_dirty)
         return;
     double now = host_time_ms();
-    if (now - slot->meta_write_ms >= DIO_INDEX_QUIET && now - slot->built_ms >= DIO_INDEX_PERIOD)
-        build_index(slot);
-    else
+    if (now - slot->meta_write_ms >= DIO_INDEX_QUIET && now - slot->built_ms >= DIO_INDEX_PERIOD) {
+        slot->build_due = true;
+        g.any_build = true;
+    } else {
         *still = true;
+    }
+}
+
+static void build_if_due(slot_t *slot, void *arg) {
+    if (slot->build_due)
+        build_index(slot, arg);
 }
 
 static void *thread_main(void *arg) {
@@ -408,7 +471,7 @@ static void *thread_main(void *arg) {
     uint32_t ids[DIO_SLOTS];
     for (;;) {
         pthread_mutex_lock(&g.mu);
-        while (!g.quit && !g.kicked && g.head == g.tail && g.ph == g.pt) {
+        while (!g.quit && !g.kicked && g.head == g.tail && g.ph == g.pt && !g.any_build) {
             if (g.any_dirty) {
                 struct timespec ts;
                 clock_gettime(CLOCK_REALTIME, &ts);
@@ -445,7 +508,15 @@ static void *thread_main(void *arg) {
             g.any_dirty = still;
         }
 
-        // 4. One predicted run, then back for writes and reads
+        // 4. Index builds, each without its storage's lock (it is long: a
+        // rollback or a restore makes it give up instead of waiting for it)
+        if (g.any_build) {
+            g.any_build = false;
+            for (int i = 0; i < ni; i++)
+                with_slot_ex(ids[i], build_if_due, NULL, false);
+        }
+
+        // 5. One predicted run, then back for writes and reads
         if (g.ph != g.pt && g.mode != DISK_IO_OFF) {
             pred_t p = g.pred[g.ph++ % DIO_PRED];
             with_slot(p.id, prefetch, &p);

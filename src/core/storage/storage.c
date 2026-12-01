@@ -170,6 +170,7 @@ struct storage_t {
     // The disk thread (disk_io.h)
     uint32_t dio_id; // registered with the disk thread; 0 while not
     pthread_mutex_t dio_mu; // held by the disk thread while it works on this storage
+    int dio_abort; // a rollback, restore or load in progress: the thread's reads give up (atomic)
     // Write-behind (disk_io.h): guest writes waiting for the disk thread,
     // which alone writes the delta and the journal while any are queued
     pthread_mutex_t wb_mu;
@@ -832,7 +833,10 @@ static void wb_discard(storage_t *s) {
 
 // Drain, then keep the disk thread off this storage (its read-ahead and
 // index reads) while the caller rewrites the delta or its tables.
+// The thread's index build reads without the lock (it is long), so it is
+// told to give up instead (storage_dio_read: -ECANCELED) and retries later.
 static status_t dio_exclusive_begin(storage_t *s) {
+    __atomic_add_fetch(&s->dio_abort, 1, __ATOMIC_RELAXED);
     status_t rc = wb_drain(s);
     pthread_mutex_lock(&s->dio_mu);
     return rc;
@@ -840,6 +844,7 @@ static status_t dio_exclusive_begin(storage_t *s) {
 
 static void dio_exclusive_end(storage_t *s) {
     pthread_mutex_unlock(&s->dio_mu);
+    __atomic_sub_fetch(&s->dio_abort, 1, __ATOMIC_RELAXED);
 }
 
 // True when this storage's writes go to the disk thread (registering it
@@ -885,6 +890,8 @@ int storage_dio_read(storage_t *s, uint64_t off, void *buf, size_t len) {
     uint8_t *out = buf;
     uint8_t blk[STORAGE_MAX_BLOCK_SIZE];
     while (len) {
+        if (__atomic_load_n(&s->dio_abort, __ATOMIC_RELAXED))
+            return -ECANCELED; // a rollback or a restore is rewriting the disk
         uint64_t lba = off / bs;
         size_t in = (size_t)(off % bs);
         size_t n = bs - in < len ? bs - in : len;
@@ -1176,7 +1183,8 @@ status_t storage_write_block(storage_t *storage, uint64_t offset, const void *bu
     if (pos < 0) {
         if (storage->slots_used >= UINT32_MAX)
             return STATUS_E_RANGE;
-        storage->table[lba / storage->cluster_blocks] = (uint32_t)++storage->slots_used;
+        __atomic_store_n(&storage->table[lba / storage->cluster_blocks], (uint32_t)++storage->slots_used,
+                         __ATOMIC_RELAXED); // (the disk thread reads the table)
         storage->bitmap_dirty = true;
         pos = delta_pos(&l, lba);
     }
