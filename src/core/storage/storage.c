@@ -659,11 +659,9 @@ static bool delta_pwrite(storage_t *s, off_t pos, const void *buf) {
     return s->delta_fp && pwrite(fileno(s->delta_fp), buf, s->block_size, pos) == (ssize_t)s->block_size;
 }
 
-// Write a block to the delta at `pos`, journaling the committed data there
-// first when the block was committed and has no preimage yet.  The emulator
-// thread calls it for a write when no disk thread runs; the disk thread
-// for every queued write when one does -- never both for one storage.
-static status_t write_block_now(storage_t *s, uint32_t lba, off_t pos, const void *buf) {
+// Journal block `lba`'s committed data, at `pos` in the delta, when the
+// block was committed and has no preimage yet: before anything overwrites it.
+static status_t journal_preimage(storage_t *s, uint32_t lba, off_t pos) {
     if (bitmap_test(s->committed_bitmap, lba) && !journal_has_lba(s, lba)) {
         uint8_t old[STORAGE_MAX_BLOCK_SIZE];
         if (!delta_pread(s, pos, old)) {
@@ -677,6 +675,17 @@ static status_t write_block_now(storage_t *s, uint32_t lba, off_t pos, const voi
             return rc;
         }
     }
+    return STATUS_OK;
+}
+
+// Write a block to the delta at `pos`, journaling its preimage first.  The
+// emulator thread calls it for a write when no disk thread runs; the disk
+// thread writes runs of queued writes when one does -- never both for one
+// storage.
+static status_t write_block_now(storage_t *s, uint32_t lba, off_t pos, const void *buf) {
+    status_t rc = journal_preimage(s, lba, pos);
+    if (rc != STATUS_OK)
+        return rc;
     if (!delta_pwrite(s, pos, buf)) {
         LOG_ALERT("disk write failed: block %u to the delta %s: %s", lba, s->delta_path, strerror(errno));
         return STATUS_E_IO;
@@ -752,45 +761,92 @@ static status_t wb_queue(storage_t *s, uint32_t lba, off_t pos, const void *buf)
     return err;
 }
 
+// Queued writes written together: blocks that follow each other in the queue
+// and in the delta (a guest's multi-block write, a file copied cluster by
+// cluster) go out in one host write.  In the browser each write is a round
+// trip to the file system's thread, so this is what keeps write-behind ahead
+// of a large copy.
+#define WB_RUN_MAX 512 // blocks: 256 KB at 512 bytes
+
 void storage_dio_write_back(storage_t *s, void (*written)(void *ctx, uint32_t lba), void *ctx) {
-    uint8_t buf[STORAGE_MAX_BLOCK_SIZE];
+    uint32_t bs = s->block_size;
+    uint8_t *buf = malloc((size_t)WB_RUN_MAX * bs);
+    wb_entry_t **run = malloc(WB_RUN_MAX * sizeof(*run));
+    uint32_t *versions = malloc(WB_RUN_MAX * sizeof(*versions));
+    uint32_t *lbas = malloc(WB_RUN_MAX * sizeof(*lbas));
+    if (!buf || !run || !versions || !lbas) {
+        free(buf);
+        free(run);
+        free(versions);
+        free(lbas);
+        return; // (tried again at the next kick)
+    }
     for (;;) {
+        // Take the run at the head of the queue
         pthread_mutex_lock(&s->wb_mu);
-        wb_entry_t *e = s->wb_error ? NULL : s->wb_head;
-        if (!e) {
-            pthread_mutex_unlock(&s->wb_mu);
-            return;
+        int n = 0;
+        off_t pos = 0;
+        while (n < WB_RUN_MAX && !s->wb_error && s->wb_head &&
+               (n == 0 || s->wb_head->pos == pos + (off_t)n * (off_t)bs)) {
+            wb_entry_t *e = s->wb_head;
+            s->wb_head = e->next_queue;
+            if (!s->wb_head)
+                s->wb_tail = NULL;
+            e->queued = false;
+            if (n == 0)
+                pos = e->pos;
+            run[n] = e;
+            versions[n] = e->version;
+            lbas[n] = e->lba;
+            memcpy(buf + (size_t)n * bs, e->data, bs);
+            n++;
         }
-        s->wb_head = e->next_queue;
-        if (!s->wb_head)
-            s->wb_tail = NULL;
-        e->queued = false;
-        uint32_t version = e->version, lba = e->lba;
-        off_t pos = e->pos;
-        memcpy(buf, e->data, s->block_size);
-        s->wb_inflight++;
+        s->wb_inflight += n;
         pthread_mutex_unlock(&s->wb_mu);
+        if (n == 0)
+            break;
 
-        status_t rc = write_block_now(s, lba, pos, buf);
+        // The committed preimages first (a copy's new clusters have none),
+        // then the run in one write
+        status_t rc = STATUS_OK;
+        for (int k = 0; k < n && rc == STATUS_OK; k++)
+            rc = journal_preimage(s, lbas[k], pos + (off_t)k * (off_t)bs);
+        if (rc == STATUS_OK && pwrite(fileno(s->delta_fp), buf, (size_t)n * bs, pos) != (ssize_t)((size_t)n * bs)) {
+            LOG_ALERT("disk write failed: %d blocks from block %u to the delta %s: %s", n, lbas[0], s->delta_path,
+                      strerror(errno));
+            rc = STATUS_E_IO;
+        }
+        if (rc == STATUS_OK)
+            STAT_ADD(written, (uint64_t)n);
 
         pthread_mutex_lock(&s->wb_mu);
-        s->wb_inflight--;
-        if (rc != STATUS_OK) {
-            // The entry stays (reads keep seeing what the guest wrote); every
-            // later write and the next commit fail
-            s->wb_error = rc;
-        } else if (e->version == version && !e->queued) {
-            // Written as it stands: reads find it in the delta from now on
-            wb_entry_t **pp = wb_slot(s, lba);
-            *pp = e->next_hash;
-            s->wb_bytes -= sizeof(*e) + s->block_size;
-            free(e);
+        s->wb_inflight -= n;
+        for (int k = 0; k < n; k++) {
+            wb_entry_t *e = run[k];
+            if (rc != STATUS_OK) {
+                // The entries stay (reads keep seeing what the guest wrote);
+                // every later write and the next commit fail
+                s->wb_error = rc;
+            } else if (e->version == versions[k] && !e->queued) {
+                // Written as it stands: reads find it in the delta from now on
+                wb_entry_t **pp = wb_slot(s, e->lba);
+                *pp = e->next_hash;
+                s->wb_bytes -= sizeof(*e) + bs;
+                free(e);
+            }
         }
         pthread_cond_broadcast(&s->wb_cv);
         pthread_mutex_unlock(&s->wb_mu);
-        if (rc == STATUS_OK && written)
-            written(ctx, lba);
+        if (rc != STATUS_OK)
+            break;
+        if (written)
+            for (int k = 0; k < n; k++)
+                written(ctx, lbas[k]);
     }
+    free(buf);
+    free(run);
+    free(versions);
+    free(lbas);
 }
 
 // Wait until the disk thread has written every queued write of `s`: the
