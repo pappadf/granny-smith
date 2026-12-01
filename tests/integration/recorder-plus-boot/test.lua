@@ -28,7 +28,7 @@ assert(info.audio and info.audio_rate == 22255 and info.audio_channels == 1, "22
 local want_audio = (frames * 16625103 * 22255 + 500000000) // 1000000000
 assert(info.audio_frames == want_audio, F"${info.audio_frames} sample frames, want ${want_audio}")
 -- The golden: the whole file, byte for byte
-assert(info.crc32 == 0x2b1f4691, F"file CRC ${info.crc32:08x} is not the golden")
+assert(info.crc32 == 0x5c905a3a, F"file CRC ${info.crc32:08x} is not the golden")
 
 -- The last frame, decoded in tree, is the screen
 recorder.extract(paths[1], F"${vars.WORK_DIR}/last.png")

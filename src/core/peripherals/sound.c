@@ -27,12 +27,20 @@ LOG_USE_CATEGORY_NAME("sound");
 #include <stdlib.h>
 #include <string.h>
 
-// System 6 starts at an offset of 90 words into the sound buffer, selected
-// based on the machine type byte from ROM. With the progressive scan below
-// this is the scan-position anchor: the word the PWM scan reads next at the
-// moment the VBL interrupt fires (empirically validated against the System 6
-// Sound Driver's write phase).
-#define VBL_OFFSET 90
+// Scan-position anchor: the word the PWM scan reads next at the moment the
+// VBL interrupt fires. The hardware reads word k during the horizontal
+// blanking of line k, counting from the start of vertical blanking, so the
+// frame's scan starts at word 0. Software that refills the whole buffer
+// once per frame relies on this: Dark Castle writes the next frame's samples
+// into words 40..369 and then 0..39 starting a few lines after the VBL
+// interrupt, which plays back as one continuous stream only when the scan
+// crosses from old to new data at word 40, i.e. with the scan at word 0 at
+// VBL. A later anchor puts that crossing inside the burst and splices old and
+// new data twice per frame (a 60 Hz click). The ROM Sound Driver's write
+// offset (87 or 90 words, chosen from the machine type byte) is where it
+// starts writing, not the scan position; the boot beep and MusicWorks are
+// unchanged with this anchor.
+#define VBL_OFFSET 0
 
 #define BUF_SIZE 370
 
