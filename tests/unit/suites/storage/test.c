@@ -9,10 +9,12 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -1284,6 +1286,121 @@ TEST(storage_save_state_unreadable_base_fails) {
     teardown_sandbox();
 }
 
+// Guest writes reach the delta in runs (held while the next write may join
+// them): whatever is held reads back, a non-adjacent write and every barrier
+// write it out, and a commit, a rollback and a reopen see the same disk as
+// with every write made at once.
+TEST(storage_write_runs_read_back) {
+    setup_sandbox();
+    const uint64_t blocks = 64 * 1024;
+    create_base_image(BASE_FILE, blocks, 0x52);
+    storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, blocks);
+    storage_t *storage = NULL;
+    ASSERT_OK(storage_new(&config, &storage));
+    uint8_t block[STORAGE_BLOCK_SIZE], verify[STORAGE_BLOCK_SIZE];
+    // A long sequential run (more than one run's worth), read back as it goes
+    for (size_t lba = 100; lba < 1300; lba++) {
+        fill_block(lba, 0x11, block);
+        ASSERT_OK(storage_write_block(storage, lba * STORAGE_BLOCK_SIZE, block));
+        if (lba % 97 == 0) {
+            ASSERT_OK(storage_read_block(storage, (lba - 3) * STORAGE_BLOCK_SIZE, verify));
+            expect_block(lba - 3, 0x11, verify);
+        }
+    }
+    // Scattered writes, and one in the middle of the earlier run
+    fill_block(50000, 0x22, block);
+    ASSERT_OK(storage_write_block(storage, 50000 * STORAGE_BLOCK_SIZE, block));
+    fill_block(700, 0x33, block);
+    ASSERT_OK(storage_write_block(storage, 700 * STORAGE_BLOCK_SIZE, block));
+    ASSERT_OK(storage_read_blocks(storage, 690 * STORAGE_BLOCK_SIZE, verify, 1));
+    expect_block(690, 0x11, verify);
+    ASSERT_OK(storage_clear_rollback(storage)); // commit
+
+    // Uncommitted rewrites of committed blocks, then a rollback
+    for (size_t lba = 200; lba < 260; lba++) {
+        fill_block(lba, 0x44, block);
+        ASSERT_OK(storage_write_block(storage, lba * STORAGE_BLOCK_SIZE, block));
+    }
+    ASSERT_OK(storage_apply_rollback(storage));
+    ASSERT_OK(storage_read_block(storage, 230 * STORAGE_BLOCK_SIZE, verify));
+    expect_block(230, 0x11, verify);
+
+    // Held writes, then a save state: the stream has them
+    fill_block(9000, 0x55, block);
+    ASSERT_OK(storage_write_block(storage, 9000 * STORAGE_BLOCK_SIZE, block));
+    FILE *f = fopen(STATE_FILE, "wb");
+    ASSERT_TRUE(f != NULL);
+    ASSERT_OK(storage_save_state(storage, f, file_write_cb));
+    fclose(f);
+    ASSERT_OK(storage_clear_rollback(storage));
+    ASSERT_OK(storage_delete(storage));
+
+    // Reopened: every write is there
+    storage = NULL;
+    ASSERT_OK(storage_new(&config, &storage));
+    const size_t probe[] = {100, 230, 699, 700, 701, 1299, 9000, 50000, 1300};
+    const uint8_t salt[] = {0x11, 0x11, 0x11, 0x33, 0x11, 0x11, 0x55, 0x22, 0x52};
+    for (size_t i = 0; i < sizeof(probe) / sizeof(probe[0]); i++) {
+        ASSERT_OK(storage_read_block(storage, probe[i] * STORAGE_BLOCK_SIZE, verify));
+        if (salt[i] == 0x52) {
+            uint8_t want[STORAGE_BLOCK_SIZE];
+            FILE *b = fopen(BASE_FILE, "rb");
+            ASSERT_TRUE(b && fseek(b, (long)(probe[i] * STORAGE_BLOCK_SIZE), SEEK_SET) == 0);
+            ASSERT_TRUE(fread(want, sizeof(want), 1, b) == 1);
+            fclose(b);
+            ASSERT_TRUE(memcmp(want, verify, sizeof(want)) == 0);
+        } else {
+            expect_block(probe[i], salt[i], verify);
+        }
+    }
+    ASSERT_OK(storage_delete(storage));
+    teardown_sandbox();
+}
+
+#if defined(RLIMIT_FSIZE) && !defined(__EMSCRIPTEN__)
+// A held run the delta will not take (here: the file may not grow) is an
+// error where it is written out -- a read of it, a commit -- never silent
+// data loss: the run stays held, and once the file can grow it is written.
+TEST(storage_write_run_failure_is_reported_and_kept) {
+    setup_sandbox();
+    const uint64_t blocks = 64 * 1024;
+    create_base_image(BASE_FILE, blocks, 0x61);
+    storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, blocks);
+    storage_t *storage = NULL;
+    ASSERT_OK(storage_new(&config, &storage));
+    uint8_t block[STORAGE_BLOCK_SIZE], verify[STORAGE_BLOCK_SIZE];
+    fill_block(3, 0x10, block);
+    ASSERT_OK(storage_write_block(storage, 3 * STORAGE_BLOCK_SIZE, block));
+    ASSERT_OK(storage_clear_rollback(storage));
+
+    struct rlimit old;
+    ASSERT_TRUE(getrlimit(RLIMIT_FSIZE, &old) == 0);
+    void (*prev)(int) = signal(SIGXFSZ, SIG_IGN);
+    struct rlimit lim = old;
+    lim.rlim_cur = (rlim_t)file_size(DELTA_FILE);
+    ASSERT_TRUE(setrlimit(RLIMIT_FSIZE, &lim) == 0);
+    for (size_t lba = 40000; lba < 40008; lba++) { // a new slot, past the file's end
+        fill_block(lba, 0x77, block);
+        ASSERT_OK(storage_write_block(storage, lba * STORAGE_BLOCK_SIZE, block)); // (held)
+    }
+    ASSERT_ERR(storage_read_block(storage, 40002 * STORAGE_BLOCK_SIZE, verify), STATUS_E_IO);
+    ASSERT_TRUE(storage_clear_rollback(storage) != STATUS_OK);
+    ASSERT_TRUE(setrlimit(RLIMIT_FSIZE, &old) == 0);
+    signal(SIGXFSZ, prev);
+
+    ASSERT_OK(storage_read_block(storage, 40002 * STORAGE_BLOCK_SIZE, verify));
+    expect_block(40002, 0x77, verify);
+    ASSERT_OK(storage_clear_rollback(storage));
+    ASSERT_OK(storage_delete(storage));
+    storage = NULL;
+    ASSERT_OK(storage_new(&config, &storage));
+    ASSERT_OK(storage_read_block(storage, 40007 * STORAGE_BLOCK_SIZE, verify));
+    expect_block(40007, 0x77, verify);
+    ASSERT_OK(storage_delete(storage));
+    teardown_sandbox();
+}
+#endif
+
 int main(void) {
     RUN(storage_invalid_arguments);
     RUN(storage_basic_read_write);
@@ -1313,5 +1430,9 @@ int main(void) {
     RUN(storage_load_state_short_base);
     RUN(storage_unreadable_base_block_is_an_error);
     RUN(storage_save_state_unreadable_base_fails);
+    RUN(storage_write_runs_read_back);
+#if defined(RLIMIT_FSIZE) && !defined(__EMSCRIPTEN__)
+    RUN(storage_write_run_failure_is_reported_and_kept);
+#endif
     return 0;
 }

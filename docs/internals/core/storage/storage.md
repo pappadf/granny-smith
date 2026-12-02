@@ -108,10 +108,14 @@ int storage_load_state(storage_t*, void* ctx, storage_read_callback_t cb);
 
 **Write:**
 1. If the block is committed (bit set in committed bitmap) and not yet journaled, read the old data from the delta and append it to the journal.
-2. Seek into the delta's data area and write one block (`block_size` bytes).
-3. Set the bitmap bit (in memory only — flushed at checkpoint time, after the block data, so the on-disk bitmap never names a block still in the delta's stdio buffer).
+2. Hold the block for its place in the delta's data area (below).
+3. Set the bitmap bit (in memory only — flushed at checkpoint time, after the block data, so the on-disk bitmap never names a block still held or in the delta's stdio buffer).
 
-Common case (no preimage needed): one seek + one write.
+**Write runs.** The guest writes a block at a time, and in the browser every host file call is a round trip to the file system's thread (~1.4 ms): a Finder copy's 512-byte writes were each one. So the engine holds a run of writes in memory, one buffer of up to 256 KB of blocks adjacent in the delta. A write that lands right after the run joins it. A write anywhere else, or a full run, sends the run out in one host write and starts a new one. A file's blocks written in order land in adjacent slots, since a cluster gets the next slot on its first write.
+
+Nothing reads the file past the run: every other access to the delta seeks through `delta_seek`, which writes the run first. That covers a read of any block in the delta, a preimage read, a commit, rollback, an export, a save state, a load and closing the disk. What is held is always uncommitted, so a crash loses nothing a commit promised. A run that cannot be written stays held, and the operation that tried (a read, a commit) fails with `STATUS_E_IO`, so a write the guest was told succeeded is never silently lost. The next flush tries again.
+
+Measured in the browser (`perf-disk-copy`: an 8500, booted from an xz UDIF of its disk, duplicates its 37 MB System Folder in the Finder), the copy takes 11.5 s against 86 s writing a block at a time (medians of 3). A disk thread that queued the writes and wrote the same runs behind the guest was built and measured against this: 10.7 s. That 7 % was not worth a second thread touching the delta, so it was dropped.
 
 ## 7. Checkpoint Integration
 
@@ -155,6 +159,7 @@ Unit tests live in `tests/unit/suites/storage/test.c` and exercise:
 - Delta persistence across close/reopen
 - Rollback (preimage journal replay); one preimage per block per commit
 - Delta v2: the last block of a 2 GiB disk costs the metadata and one slot; rollback truncates the slots allocated since the commit; a reopen without one lands at the commit; a v1 delta still opens, reads, and rolls back
+- Write runs: held writes read back, a non-adjacent write and every barrier (commit, rollback, save state, close) write them out; a run the file will not take is an error where it is written, stays held and is written once it can be
 
 ## 11. Resource forks as VFS paths
 
