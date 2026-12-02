@@ -15,11 +15,6 @@
 // (the emulator reading a disk while the I/O worker exports it), one of
 // them fetches and the others wait for that fetch rather than repeating it.
 //
-// Speculation: a chunk fetched ahead of need (disk_io.h's read-ahead) is
-// held as speculative until a read uses it.  Speculative chunks have a
-// share of the memory budget of their own (a quarter) and only ever evict
-// each other, so a prediction can never push out a chunk a read has used.
-//
 // Spill: with a spill directory, a chunk evicted from memory is appended to
 // a per-key spill file instead of being dropped, so a forward-only decode
 // never has to restart to get it back.  The spill budget bounds the files;
@@ -87,32 +82,6 @@ void chunk_cache_budgets(chunk_cache_t *c, size_t *mem_budget, uint64_t *spill_b
 int64_t chunk_cache_get(chunk_cache_t *c, const char *key, uint64_t idx, size_t chunk_cap, uint64_t in_off, void *out,
                         size_t n, chunk_fetch_fn fetch, void *ctx);
 
-// chunk_cache_get with flags, saying how the chunk was had: CC_HIT (held),
-// CC_FETCHED (this call fetched it) or CC_WAITED (another thread was
-// fetching it -- a read-ahead in flight -- and this call waited for that).
-// CC_SPECULATIVE reads for a read-ahead: a held chunk is not marked used,
-// and a fetched one is kept as speculative (or not at all when the
-// speculative share is full).
-enum { CC_HIT = 0, CC_FETCHED = 1, CC_WAITED = 2 };
-#define CC_SPECULATIVE 1u
-int64_t chunk_cache_get_ex(chunk_cache_t *c, const char *key, uint64_t idx, size_t chunk_cap, uint64_t in_off,
-                           void *out, size_t n, chunk_fetch_fn fetch, void *ctx, unsigned flags, int *how);
-
-// Read-ahead, in three steps so one host read can fill several chunks:
-// reserve the chunks (each a placeholder a concurrent chunk_cache_get waits
-// on rather than fetching again), read, then fill each one -- or cancel it
-// when the read failed, which lets its waiters fetch for themselves.
-// chunk_cache_reserve is false when the chunk is held or being fetched
-// already (nothing to do).  A filled chunk is speculative (see above) until
-// a read uses it; one that does not fit in the speculative share is
-// dropped.  The buffer stays the caller's.
-bool chunk_cache_reserve(chunk_cache_t *c, const char *key, uint64_t idx);
-void chunk_cache_fill(chunk_cache_t *c, const char *key, uint64_t idx, const void *data, size_t len);
-void chunk_cache_cancel(chunk_cache_t *c, const char *key, uint64_t idx);
-
-// True when chunk (key, idx) is in memory or being fetched.
-bool chunk_cache_contains(chunk_cache_t *c, const char *key, uint64_t idx);
-
 // Store a chunk the caller produced anyway (a sequential decode passing
 // over chunks on its way to the one asked for).  0 or a negative errno.
 int chunk_cache_put(chunk_cache_t *c, const char *key, uint64_t idx, const void *data, size_t len);
@@ -132,10 +101,6 @@ typedef struct {
     uint64_t fetches; // fetches actually run (misses less coalesced waits)
     uint64_t coalesced; // requests that waited on another's fetch
     uint64_t evictions; // chunks pushed out of memory
-    uint64_t prefetched; // speculative chunks filled (chunk_cache_fill)
-    uint64_t promoted; // of those, used by a read
-    uint64_t wasted; // of those, evicted or dropped before any read used them
-    size_t spec_bytes; // bytes of speculative chunks held now
     uint64_t spilled; // of those, written to a spill file
     size_t mem_bytes; // bytes held in memory now
     uint64_t spill_bytes; // bytes in spill files now

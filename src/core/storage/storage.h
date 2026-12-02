@@ -150,12 +150,6 @@ bool storage_block_in_delta(const storage_t *storage, uint64_t lba);
 // sets current bitmap = committed bitmap, truncates journal.
 status_t storage_apply_rollback(storage_t *storage);
 
-// Waits until every write is on disk -- the disk thread's queue empty (a
-// no-op without one) -- without committing anything: the delta and journal
-// then hold exactly what the guest wrote.  The write-back's error when one
-// failed.
-status_t storage_sync(storage_t *storage);
-
 // Marks current state as committed: copies current bitmap to committed,
 // flushes both bitmaps to delta header, truncates journal.
 status_t storage_clear_rollback(storage_t *storage);
@@ -172,22 +166,6 @@ status_t storage_load_state(storage_t *storage, void *context, storage_read_call
 
 // No-op (consolidation is not needed with the delta model).
 status_t storage_tick(storage_t *storage);
-
-// === Write-behind (disk_io.h) ===
-//
-// With a disk thread running, guest writes are queued in memory and the
-// thread writes them to the delta behind the guest; a commit waits for the
-// queue.  The base's reads go through the image cache the image layer puts
-// over it (source_cached, source.h), which the thread fills ahead.
-
-// Counters, all disks since start (files.cache shows them).
-typedef struct {
-    uint64_t queued; // guest block writes queued for the disk thread
-    uint64_t written; // blocks written to deltas (by either thread)
-    uint64_t waits; // writes that waited for room in the queue
-    uint64_t drains; // commits and other barriers that waited for the queue
-} storage_wb_stats_t;
-void storage_wb_stats(storage_wb_stats_t *out);
 
 // The `files` process singleton, created at shell init.  It registers the
 // per-machine `files.images` collection with root_install.

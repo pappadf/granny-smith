@@ -143,14 +143,11 @@ source_t *source_decode_through(source_t *src, chunk_cache_t *cache) {
 // The image cache
 // ============================================================================
 
-// A read this long goes past the cache.
+// A read this long takes its plain bytes straight from the source.
 #define CACHED_DIRECT (1u << 20)
-// A unit longer than this is not held whole (a source's own units are
-// bounded well below it; this only guards the cache's memory).
-#define CACHED_UNIT_MAX (16u << 20)
-// Adjacent plain units one read-ahead read fills at most: a reader that
-// misses waits for one such read at most.
-#define CACHED_BATCH 4
+// A decoded unit longer than this is not held (the chunk maps bound theirs
+// well below it; this only guards the cache's memory).
+#define CACHED_UNIT_MAX (64u << 20)
 
 typedef struct {
     source_t *src; // retained: the bytes
@@ -159,9 +156,7 @@ typedef struct {
     pthread_mutex_t mu; // serialises reads of src
 } cached_src_t;
 
-static _Thread_local bool t_speculative;
-static source_cache_stats_t g_cstats;
-#define CSTAT(field) __atomic_fetch_add(&g_cstats.field, 1, __ATOMIC_RELAXED)
+static uint64_t g_direct_bytes; // source_cache_direct_bytes
 
 // Keys some cached source holds now, so a new one over a key nobody holds
 // starts cold: a host file's key (path, size, mtime to the second) cannot
@@ -213,31 +208,39 @@ static void live_key_drop(const char *key) {
     pthread_mutex_unlock(&g_live_mu);
 }
 
-// The unit holding `off`: the source's own (*own set; may be NULL), else a
-// SOURCE_CACHE_CHUNK-aligned piece of plain bytes.
-static int cached_unit(cached_src_t *c, uint64_t off, uint64_t *start, uint64_t *len, bool *own) {
+// The unit holding `off`: the source's own, else a SOURCE_CACHE_CHUNK-aligned
+// piece of plain bytes.  Its kind (GS_CHUNK_DATA / PLAIN / ZERO).
+static int cached_unit(cached_src_t *c, uint64_t off, uint64_t *start, uint64_t *len) {
     int kind = source_chunk(c->src, off, start, len);
-    // (a zero unit of any length costs nothing: only a data unit has a bound)
-    bool natural =
-        kind && *len && (kind == GS_CHUNK_ZERO || *len <= CACHED_UNIT_MAX) && off >= *start && off < *start + *len;
-    if (!natural) {
+    bool own =
+        kind && *len && off >= *start && off < *start + *len && (kind != GS_CHUNK_DATA || *len <= CACHED_UNIT_MAX);
+    if (!own) {
         *start = off - off % SOURCE_CACHE_CHUNK;
         *len = SOURCE_CACHE_CHUNK;
-        kind = GS_CHUNK_DATA;
+        kind = GS_CHUNK_PLAIN;
+    } else if (kind == GS_CHUNK_PLAIN && *len > SOURCE_CACHE_CHUNK) {
+        // (plain bytes are held in pieces, however long the source's stretch)
+        uint64_t end = *start + *len;
+        *start += (off - *start) / SOURCE_CACHE_CHUNK * SOURCE_CACHE_CHUNK;
+        *len = end - *start < SOURCE_CACHE_CHUNK ? end - *start : SOURCE_CACHE_CHUNK;
     }
-    if (own)
-        *own = natural;
     if (*start + *len > c->size)
         *len = c->size - *start;
     return kind;
 }
 
+// [off, off + n) straight from the source.  0 or a negative errno.
+static int cached_read_direct(cached_src_t *c, uint64_t off, void *buf, size_t n) {
+    pthread_mutex_lock(&c->mu);
+    int rc = source_read_exact(c->src, off, buf, n);
+    pthread_mutex_unlock(&c->mu);
+    return rc;
+}
+
 // chunk_fetch_fn: unit `start` (its length is the cap) of the source.
 static int64_t cached_fetch(void *ctx, uint64_t start, uint8_t *buf, size_t cap) {
     cached_src_t *c = ctx;
-    pthread_mutex_lock(&c->mu);
-    int rc = source_read_exact(c->src, start, buf, cap);
-    pthread_mutex_unlock(&c->mu);
+    int rc = cached_read_direct(c, start, buf, cap);
     return rc != 0 ? rc : (int64_t)cap;
 }
 
@@ -247,42 +250,38 @@ static int64_t cached_read(source_t *s, uint64_t off, void *buf, size_t len) {
         return 0;
     if (len > c->size - off)
         len = (size_t)(c->size - off);
-    if (len >= CACHED_DIRECT && !t_speculative) {
-        CSTAT(direct);
-        pthread_mutex_lock(&c->mu);
-        int64_t n = source_read(c->src, off, buf, len);
-        pthread_mutex_unlock(&c->mu);
-        return n;
-    }
+    bool bulk = len >= CACHED_DIRECT;
     uint8_t *out = buf;
     size_t done = 0;
     while (done < len) {
         uint64_t at = off + done, start = 0, ulen = 0;
-        int kind = cached_unit(c, at, &start, &ulen, NULL);
+        int kind = cached_unit(c, at, &start, &ulen);
         size_t n = start + ulen - at < len - done ? (size_t)(start + ulen - at) : len - done;
         if (kind == GS_CHUNK_ZERO) {
             memset(out + done, 0, n);
-        } else {
-            int how = CC_HIT;
-            int64_t got = chunk_cache_get_ex(chunk_cache_images(), c->key, start, (size_t)ulen, at - start, out + done,
-                                             n, cached_fetch, c, t_speculative ? CC_SPECULATIVE : 0, &how);
-            if (t_speculative) {
-                if (how == CC_FETCHED)
-                    CSTAT(prefetch_reads);
-            } else {
-                CSTAT(reads);
-                if (how == CC_FETCHED)
-                    CSTAT(fetches);
-                else if (how == CC_WAITED)
-                    CSTAT(waits);
+        } else if (kind == GS_CHUNK_PLAIN && bulk) {
+            // A bulk read takes plain bytes straight from the source: the run
+            // of plain units from here in one read
+            size_t run = n;
+            while (done + run < len) {
+                uint64_t s2 = 0, l2 = 0;
+                if (cached_unit(c, at + run, &s2, &l2) != GS_CHUNK_PLAIN)
+                    break;
+                run += s2 + l2 - (at + run) < len - done - run ? (size_t)(s2 + l2 - (at + run)) : len - done - run;
             }
+            int rc = cached_read_direct(c, at, out + done, run);
+            if (rc != 0)
+                return done ? (int64_t)done : rc;
+            __atomic_fetch_add(&g_direct_bytes, run, __ATOMIC_RELAXED);
+            n = run;
+        } else {
+            int64_t got = chunk_cache_get(chunk_cache_images(), c->key, start, (size_t)ulen, at - start, out + done, n,
+                                          cached_fetch, c);
             if (got < 0 || (size_t)got != n) {
                 // The unit would not read whole (a bad sector in it, a file
                 // cut short): this piece alone, straight from the source,
                 // so only what is unreadable fails
-                pthread_mutex_lock(&c->mu);
-                int rc = source_read_exact(c->src, at, out + done, n);
-                pthread_mutex_unlock(&c->mu);
+                int rc = cached_read_direct(c, at, out + done, n);
                 if (rc != 0)
                     return done ? (int64_t)done : rc;
             }
@@ -306,7 +305,12 @@ static source_tier_t cached_tier(source_t *s) {
 
 static int cached_chunk(source_t *s, uint64_t off, uint64_t *start, uint64_t *len) {
     cached_src_t *c = s->ctx;
-    return off < c->size ? cached_unit(c, off, start, len, NULL) : 0;
+    return off < c->size ? cached_unit(c, off, start, len) : 0;
+}
+
+// A "not yet" from the source passes through a read; so does the wait.
+static int cached_poll(source_t *s, int timeout_ms) {
+    return source_poll(((cached_src_t *)s->ctx)->src, timeout_ms);
 }
 
 static void cached_close(source_t *s) {
@@ -319,11 +323,6 @@ static void cached_close(source_t *s) {
     pthread_mutex_destroy(&c->mu);
     free(c->key);
     free(c);
-}
-
-// A "not yet" from the source passes through a read; so does the wait.
-static int cached_poll(source_t *s, int timeout_ms) {
-    return source_poll(((cached_src_t *)s->ctx)->src, timeout_ms);
 }
 
 static const source_ops_t cached_ops = {cached_read,  cached_size, cached_key,  cached_tier,
@@ -356,75 +355,8 @@ source_t *source_cached(source_t *src) {
     return source_new(&cached_ops, c, NULL);
 }
 
-void source_cache_set_speculative(bool on) {
-    t_speculative = on;
-}
-
-int source_prefetch(source_t *src, uint64_t off, uint64_t len) {
-    if (!source_is_cached(src) || len == 0)
-        return 0;
-    cached_src_t *c = src->ctx;
-    chunk_cache_t *cc = chunk_cache_images();
-    if (off >= c->size)
-        return 0;
-    if (len > c->size - off)
-        len = c->size - off;
-    int units = 0;
-    uint64_t at = off, end = off + len;
-    while (at < end) {
-        uint64_t start = 0, ulen = 0;
-        bool own = false;
-        int kind = cached_unit(c, at, &start, &ulen, &own);
-        bool plain = !own; // fixed-size pieces of plain bytes: adjacent ones read in one go
-        if (kind == GS_CHUNK_ZERO || !chunk_cache_reserve(cc, c->key, start)) {
-            at = start + ulen; // nothing to read, or held (or in flight) already
-            continue;
-        }
-        // A run of reserved units read in one go: plain pieces, up to the batch
-        uint64_t starts[CACHED_BATCH], lens[CACHED_BATCH];
-        int k = 0;
-        starts[k] = start;
-        lens[k++] = ulen;
-        uint64_t next = start + ulen;
-        while (plain && k < CACHED_BATCH && next < end && next < c->size) {
-            uint64_t s2 = 0, l2 = 0;
-            if (cached_unit(c, next, &s2, &l2, NULL) != GS_CHUNK_DATA || s2 != next ||
-                !chunk_cache_reserve(cc, c->key, s2))
-                break;
-            starts[k] = s2;
-            lens[k++] = l2;
-            next = s2 + l2;
-        }
-        size_t total = (size_t)(next - start);
-        uint8_t *buf = malloc(total);
-        int rc = -ENOMEM;
-        if (buf) {
-            pthread_mutex_lock(&c->mu);
-            rc = source_read_exact(c->src, start, buf, total);
-            pthread_mutex_unlock(&c->mu);
-            CSTAT(prefetch_reads);
-        }
-        for (int i = 0; i < k; i++) {
-            if (rc == 0)
-                chunk_cache_fill(cc, c->key, starts[i], buf + (starts[i] - start), (size_t)lens[i]);
-            else
-                chunk_cache_cancel(cc, c->key, starts[i]);
-        }
-        free(buf);
-        if (rc != 0)
-            return units ? units : rc;
-        units += k;
-        at = next;
-    }
-    return units;
-}
-
-void source_cache_stats(source_cache_stats_t *out) {
-    out->reads = __atomic_load_n(&g_cstats.reads, __ATOMIC_RELAXED);
-    out->fetches = __atomic_load_n(&g_cstats.fetches, __ATOMIC_RELAXED);
-    out->waits = __atomic_load_n(&g_cstats.waits, __ATOMIC_RELAXED);
-    out->direct = __atomic_load_n(&g_cstats.direct, __ATOMIC_RELAXED);
-    out->prefetch_reads = __atomic_load_n(&g_cstats.prefetch_reads, __ATOMIC_RELAXED);
+uint64_t source_cache_direct_bytes(void) {
+    return __atomic_load_n(&g_direct_bytes, __ATOMIC_RELAXED);
 }
 
 // ============================================================================

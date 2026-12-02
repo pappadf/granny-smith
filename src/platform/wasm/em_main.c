@@ -9,7 +9,6 @@
 // ============================================================================
 
 #include "breadcrumb.h"
-#include "disk_io.h"
 #include "em.h"
 #include "io/io_worker.h"
 #include "job/job.h"
@@ -1214,10 +1213,6 @@ int main(void) {
     // the tick (io/io_worker.h).  Same reason to create it now.
     if (!io_worker_start(256u << 10))
         fprintf(stderr, "I/O worker could not be started; writes run inline\n");
-    // The disk thread: read-ahead and write-behind for disk images, so a
-    // guest disk read rarely waits on the file system (storage/disk_io.h)
-    if (!disk_io_start())
-        fprintf(stderr, "disk thread could not be started; disk I/O runs inline\n");
 
     // Initialize subsystems (safe without a machine — video and audio handle NULL)
     em_video_init();

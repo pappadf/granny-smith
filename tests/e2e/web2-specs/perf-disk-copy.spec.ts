@@ -6,8 +6,7 @@
 // or the copy PERF_HD names -- a UDIF of it, say), and at the desktop the
 // Finder duplicates the System Folder (37 MB in 326 files): every file read
 // from the disk image and written back to the disk's delta, the disk-heavy
-// work the image cache, read-ahead and write-behind are for
-// (docs/internals/core/storage/storage.md §12).
+// work the image cache is for (docs/internals/core/storage/source.md §3.7).
 //
 // Turbo pacing, so the host's cost is what the wall clock shows.  The keys
 // are typed through the terminal: Return (the Energy Saver message), "m"
@@ -15,8 +14,7 @@
 // result is the wall time from Cmd-D to the guest's last write to the disk
 // (files.images[0].writes), the copy counted done once the guest has run
 // 100 M instructions without one.  `PERFCOPY ...` lines on stdout -- a
-// trace, not a gate -- with the disk cache's counters where the build has
-// them.
+// trace, not a gate -- with the image cache's counters.
 // Opt-in: PERF_DISK_COPY=1.  PERF_LABEL names the run.
 
 import { test, expect, type Page } from "../helpers/test";
@@ -67,13 +65,13 @@ async function sample(page: Page): Promise<{ instr: number; wallNs: number; writ
 }
 
 async function counters(page: Page): Promise<string> {
-  const names = ["disk_reads", "disk_fetches", "disk_waits", "readahead_chunks", "readahead_used", "writes_queued", "writes_written"];
+  const names = ["image_hits", "image_misses", "image_direct_bytes", "image_memory_bytes"];
   const out: string[] = [];
   for (const n of names) {
     try {
       out.push(`${n}=${await terminalEval(page, `files.cache.${n}`, { attempts: 3 })}`);
     } catch {
-      return ""; // (a build without them)
+      return ""; // (the shell did not answer)
     }
   }
   return out.join(" ");

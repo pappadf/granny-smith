@@ -34,8 +34,6 @@ typedef struct cc_entry {
     uint8_t *data;
     size_t len;
     ce_state_t state;
-    bool spec; // read ahead and not used yet (counted in st.spec_bytes)
-    bool spec_fill; // a placeholder reserved by chunk_cache_reserve
     struct cc_entry *next_hash;
     struct cc_entry *lru_prev, *lru_next; // READY entries only
 } cc_entry_t;
@@ -137,10 +135,6 @@ static void entry_remove(chunk_cache_t *c, cc_entry_t *e) {
     }
     if (e->state == CE_READY)
         c->st.mem_bytes -= e->len;
-    if (e->spec) {
-        c->st.spec_bytes -= e->len;
-        c->st.wasted++;
-    }
     free(e->data);
     free(e->key);
     free(e);
@@ -220,50 +214,20 @@ static void note_len(chunk_cache_t *c, size_t len) {
         c->max_len = len;
 }
 
-// The share of the budget speculative chunks may hold.
-static size_t spec_budget(const chunk_cache_t *c) {
-    return effective_budget(c) / 4;
-}
-
-// Push `e` out of memory (to the spill area when there is one).
-static void evict_one(chunk_cache_t *c, cc_entry_t *e) {
-    if (!e->spec)
-        spill(c, e); // (a chunk nobody read is not worth a spill file)
-    lru_unlink(c, e);
-    entry_remove(c, e);
-    c->st.evictions++;
-}
-
 // Evict from the LRU tail until the budget holds.  `keep` is never evicted.
-// Speculative chunks go first, oldest first: they have not earned a place.
 static void evict(chunk_cache_t *c, const cc_entry_t *keep) {
+    cc_entry_t *e = c->lru_tail;
     size_t budget = effective_budget(c);
-    for (cc_entry_t *e = c->lru_tail; e && c->st.mem_bytes > budget && c->st.spec_bytes;) {
+    while (c->st.mem_bytes > budget && e) {
         cc_entry_t *prev = e->lru_prev;
-        if (e != keep && e->spec)
-            evict_one(c, e);
+        if (e != keep) {
+            spill(c, e);
+            lru_unlink(c, e);
+            entry_remove(c, e);
+            c->st.evictions++;
+        }
         e = prev;
     }
-    for (cc_entry_t *e = c->lru_tail; e && c->st.mem_bytes > budget;) {
-        cc_entry_t *prev = e->lru_prev;
-        if (e != keep)
-            evict_one(c, e);
-        e = prev;
-    }
-}
-
-// Make room for `len` speculative bytes by evicting only speculative chunks:
-// false when the share (or the whole budget, held by chunks reads used)
-// cannot take them.
-static bool spec_room(chunk_cache_t *c, size_t len) {
-    size_t budget = effective_budget(c), share = spec_budget(c);
-    for (cc_entry_t *e = c->lru_tail; e && (c->st.spec_bytes + len > share || c->st.mem_bytes + len > budget);) {
-        cc_entry_t *prev = e->lru_prev;
-        if (e->spec)
-            evict_one(c, e);
-        e = prev;
-    }
-    return c->st.spec_bytes + len <= share && c->st.mem_bytes + len <= budget;
 }
 
 // ============================================================================
@@ -413,7 +377,7 @@ chunk_cache_t *chunk_cache_default(void) {
 }
 
 static chunk_cache_t *g_images;
-#define IMAGE_DEFAULT_MB 128 // the default budget: a boot's working set with room for read-ahead
+#define IMAGE_DEFAULT_MB 128 // the default budget: a boot's working set, raw images included
 #define IMAGE_REF_CHUNK  (64u << 10) // the chunk size the image budget is sized for
 #define IMAGE_FLOOR_CAP  (256ull << 20) // the most the chunk-count floor raises it to
 static pthread_once_t g_images_once = PTHREAD_ONCE_INIT;
@@ -492,34 +456,15 @@ static int64_t copy_range(const uint8_t *data, size_t len, uint64_t in_off, void
 
 int64_t chunk_cache_get(chunk_cache_t *c, const char *key, uint64_t idx, size_t chunk_cap, uint64_t in_off, void *out,
                         size_t n, chunk_fetch_fn fetch, void *ctx) {
-    return chunk_cache_get_ex(c, key, idx, chunk_cap, in_off, out, n, fetch, ctx, 0, NULL);
-}
-
-int64_t chunk_cache_get_ex(chunk_cache_t *c, const char *key, uint64_t idx, size_t chunk_cap, uint64_t in_off,
-                           void *out, size_t n, chunk_fetch_fn fetch, void *ctx, unsigned flags, int *how) {
     size_t cap = chunk_cap;
-    bool spec = (flags & CC_SPECULATIVE) != 0;
-    if (how)
-        *how = CC_HIT;
     uint64_t h = cc_hash(key, idx);
     pthread_mutex_lock(&c->mu);
     bool waited = false;
     for (;;) {
         cc_entry_t *e = find_entry(c, h, key, idx);
         if (e && e->state == CE_READY) {
-            if (spec) {
-                // A read-ahead's own read: neither a use nor a hit
-                int64_t k = copy_range(e->data, e->len, in_off, out, n);
-                pthread_mutex_unlock(&c->mu);
-                return k;
-            }
             if (!waited)
                 c->st.hits++;
-            if (e->spec) {
-                e->spec = false; // a read used it: it is the guest's now
-                c->st.spec_bytes -= e->len;
-                c->st.promoted++;
-            }
             lru_unlink(c, e);
             lru_push_head(c, e);
             int64_t k = copy_range(e->data, e->len, in_off, out, n);
@@ -531,8 +476,6 @@ int64_t chunk_cache_get_ex(chunk_cache_t *c, const char *key, uint64_t idx, size
             if (!waited)
                 c->st.coalesced++;
             waited = true;
-            if (how)
-                *how = CC_WAITED;
             pthread_cond_wait(&c->cv, &c->mu);
             continue;
         }
@@ -545,8 +488,6 @@ int64_t chunk_cache_get_ex(chunk_cache_t *c, const char *key, uint64_t idx, size
         break;
     }
     // Absent: fetch it, with a placeholder so others wait on us.
-    if (how)
-        *how = CC_FETCHED;
     c->st.misses++;
     c->st.fetches++;
     cc_entry_t *ph = calloc(1, sizeof(*ph));
@@ -575,115 +516,18 @@ int64_t chunk_cache_get_ex(chunk_cache_t *c, const char *key, uint64_t idx, size
         free(buf);
     } else {
         result = copy_range(buf, (size_t)got, in_off, out, n);
-        if (spec && !spec_room(c, (size_t)got)) {
-            // A read-ahead with no room left in the speculative share: the
-            // reader has its bytes, the cache keeps nothing
-            entry_remove(c, ph);
-            free(buf);
-        } else {
-            uint8_t *shrunk = realloc(buf, got ? (size_t)got : 1);
-            ph->data = shrunk ? shrunk : buf;
-            ph->len = (size_t)got;
-            ph->state = CE_READY;
-            lru_push_head(c, ph);
-            c->st.mem_bytes += ph->len;
-            note_len(c, ph->len);
-            if (spec) {
-                ph->spec = true;
-                c->st.spec_bytes += ph->len;
-                c->st.prefetched++;
-            } else {
-                evict(c, ph);
-            }
-        }
+        uint8_t *shrunk = realloc(buf, got ? (size_t)got : 1);
+        ph->data = shrunk ? shrunk : buf;
+        ph->len = (size_t)got;
+        ph->state = CE_READY;
+        lru_push_head(c, ph);
+        c->st.mem_bytes += ph->len;
+        note_len(c, ph->len);
+        evict(c, ph);
     }
     pthread_cond_broadcast(&c->cv);
     pthread_mutex_unlock(&c->mu);
     return result;
-}
-
-// Read-ahead placeholders (chunk_cache_reserve / fill / cancel).
-
-bool chunk_cache_reserve(chunk_cache_t *c, const char *key, uint64_t idx) {
-    uint64_t h = cc_hash(key, idx);
-    pthread_mutex_lock(&c->mu);
-    if (find_entry(c, h, key, idx) || find_spilled(c, h, key, idx)) {
-        pthread_mutex_unlock(&c->mu);
-        return false;
-    }
-    cc_entry_t *ph = calloc(1, sizeof(*ph));
-    char *k = gs_strdup(key);
-    if (!ph || !k) {
-        free(ph);
-        free(k);
-        pthread_mutex_unlock(&c->mu);
-        return false;
-    }
-    ph->hash = h;
-    ph->key = k;
-    ph->idx = idx;
-    ph->state = CE_FETCHING;
-    ph->spec_fill = true;
-    ph->next_hash = c->buckets[h % CC_BUCKETS];
-    c->buckets[h % CC_BUCKETS] = ph;
-    pthread_mutex_unlock(&c->mu);
-    return true;
-}
-
-// The reserved placeholder of (key, idx), or NULL.  Caller holds the lock.
-static cc_entry_t *find_reserved(chunk_cache_t *c, const char *key, uint64_t idx) {
-    cc_entry_t *e = find_entry(c, cc_hash(key, idx), key, idx);
-    return e && e->state == CE_FETCHING && e->spec_fill ? e : NULL;
-}
-
-void chunk_cache_fill(chunk_cache_t *c, const char *key, uint64_t idx, const void *data, size_t len) {
-    uint8_t *copy = malloc(len ? len : 1);
-    pthread_mutex_lock(&c->mu);
-    cc_entry_t *e = find_reserved(c, key, idx);
-    if (e) {
-        if (copy)
-            memcpy(copy, data, len);
-        if (!copy || !spec_room(c, len)) {
-            // No room in the speculative share: the read-ahead is dropped,
-            // and a waiter (there may be one) fetches for itself
-            free(copy);
-            copy = NULL;
-            entry_remove(c, e);
-            c->st.wasted++;
-        } else {
-            e->data = copy;
-            copy = NULL;
-            e->len = len;
-            e->state = CE_READY;
-            e->spec = true;
-            e->spec_fill = false;
-            lru_push_head(c, e);
-            c->st.mem_bytes += len;
-            c->st.spec_bytes += len;
-            c->st.prefetched++;
-            note_len(c, len);
-        }
-        pthread_cond_broadcast(&c->cv);
-    }
-    pthread_mutex_unlock(&c->mu);
-    free(copy);
-}
-
-void chunk_cache_cancel(chunk_cache_t *c, const char *key, uint64_t idx) {
-    pthread_mutex_lock(&c->mu);
-    cc_entry_t *e = find_reserved(c, key, idx);
-    if (e) {
-        entry_remove(c, e);
-        pthread_cond_broadcast(&c->cv);
-    }
-    pthread_mutex_unlock(&c->mu);
-}
-
-bool chunk_cache_contains(chunk_cache_t *c, const char *key, uint64_t idx) {
-    pthread_mutex_lock(&c->mu);
-    bool held = find_entry(c, cc_hash(key, idx), key, idx) != NULL;
-    pthread_mutex_unlock(&c->mu);
-    return held;
 }
 
 int chunk_cache_put(chunk_cache_t *c, const char *key, uint64_t idx, const void *data, size_t len) {

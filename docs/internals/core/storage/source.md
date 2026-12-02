@@ -45,7 +45,7 @@ therefore a source the storage engine can mount with no adapter.
 | `source_view`, `source_memory` | `source.c` | offset window; bytes in memory |
 | `source_open_path` | `source.c` | open a path's data / resource fork / Finder info through the installed opener |
 | `source_decode_through` | `source_cache.c` | cache-backed wrapper for forward-only or expensive sources |
-| `source_cached`, `source_prefetch` | `source_cache.c` | the image cache: a disk image's bytes in its natural units, thread-safe, filled ahead by the disk thread |
+| `source_cached` | `source_cache.c` | the image cache: a disk image's bytes in its natural units, thread-safe |
 | `source_chunk` | `source.h` (the optional `chunk` op) | a source's natural unit: a compressed run, or all zeros |
 | `source_locked` | `source_cache.c` | serialise reads of a source that is not thread-safe |
 | `source_scratch_sink` | `source_cache.c` | where peeler's compressed forks decode to |
@@ -168,21 +168,16 @@ not once decoded and again in pieces.
 - It is thread-safe whatever it wraps: hits take only the cache's lock, and
   its own reads of the source are serialised.
 - A read of a megabyte or more (a copy, an export, a consolidated
-  checkpoint) goes straight to the source, so a bulk read does not push out
-  what is read often.
+  checkpoint) takes its plain bytes straight from the source, adjacent plain
+  units in one read, so a bulk read does not push out what is read often.
+  Its compressed units still go through the cache: a 1 MiB UDIF chunk read
+  in 1 MiB steps that straddle it is decoded once, not once per step.
 - A unit that will not read whole (a bad sector in it, a file cut short) is
   not held, and the piece asked for is read alone, so only what is
   unreadable fails.
 - Wrapping a cached source returns it. A cache over a key no other one holds
   starts cold: a host file's key (path, size, mtime to the second) cannot
   tell a file rewritten in the same second at the same size from the old.
-- Read-ahead: a thread that declares itself speculative
-  (`source_cache_set_speculative`, the disk thread of
-  [storage.md](storage.md) §12) fills the cache without using it: what it
-  reads is held as speculative chunks — a quarter of the budget of their
-  own, evicting only each other, so a prediction never pushes out what a
-  reader used — until a reader uses one. `source_prefetch` reads a range
-  ahead that way, adjacent 64 KiB pieces up to four in one read.
 
 ### 3.8 Decode-through and sinks
 
@@ -213,9 +208,9 @@ rather than spun on.
 A host source may be read from any thread, and so may a cached one (§3.7).
 Other sources are not thread-safe: the storage engine wraps a base that is
 not cached in `source_locked`, as the registry does for every peeler
-payload, since an export streams the base on the I/O worker and the disk
-thread reads ahead while the guest reads it. A cached base gets no lock
-over it, which would make the guest's hits wait behind the read-ahead.
+payload, since an export streams the base on the I/O worker while the guest
+reads it. A cached base gets no lock over it, which would make the guest's
+hits wait behind the export's reads.
 
 ## 4. Object-model / shell surface
 
@@ -223,10 +218,9 @@ over it, which would make the guest's hits wait behind the read-ahead.
   `spill_mb` 0 is unbounded), and the counters `memory_bytes`,
   `spill_bytes`, `hits`, `misses`, `evictions`. The image cache:
   `image_mb` (read-write), `image_budget_mb`, `image_memory_bytes`,
-  `image_hits`, `image_misses`, `image_evictions`, and `disk_reads`,
-  `disk_fetches`, `disk_waits`, `disk_direct` (units read through it; those
-  a reader fetched itself or waited for; reads past it). Read-ahead and
-  write-behind: [storage.md](storage.md) §12.
+  `image_hits`, `image_misses`, `image_evictions` (units read from it; read
+  or decoded from the image; dropped for room), and `image_direct_bytes`
+  (bytes bulk reads took past it).
 - `files.images[n].encoding` reports each image's wrapper chain (`raw`,
   `dc42`, `bin+ndif`, …); the VFS listing's `expandable` flag comes from
   `format_is_namespace`.
@@ -248,9 +242,8 @@ its base is not compared.
   (views, decode-through, chunk-cache coalescing, spill and run-time
   budgets, the detection budget, `GS_EAGAIN` and poll, key comparison),
   `udif` (and the image cache over a UDIF of every chunk type: a run held
-  whole and decoded once, a zero run not held, read-ahead used), `ndif`,
-  `storage` (the base as a source; write-behind and read-ahead with the disk
-  thread).
+  whole and decoded once, a zero run not held, a chunk larger than a bulk
+  read decoded once), `ndif`, `storage` (the base as a source).
 - Integration: `image-udif` (with `files.cache`), `image-export-raw`,
   `image-hfs-traverse`, `vfs-rsrc`, `archive-fork-unpack`,
   `checkpoint-base-identity` (a replaced base is refused), and three rows

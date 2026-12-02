@@ -11,7 +11,6 @@
 
 #include "checkpoint.h"
 #include "chunk_cache.h"
-#include "disk_io.h"
 #include "drive_catalog.h"
 #include "format_registry.h"
 #include "image_class.h"
@@ -2018,52 +2017,9 @@ static DEF_GETTER(cache_attr_stat) {
     return val_uint(8, v);
 }
 
-// One counter of the image cache, the disk thread and write-behind
-// (source.h, disk_io.h, storage.h).
-static DEF_GETTER(cache_attr_disk_stat) {
-    source_cache_stats_t r;
-    storage_wb_stats_t w;
-    disk_io_stats_t d;
-    chunk_cache_stats_t c;
-    source_cache_stats(&r);
-    storage_wb_stats(&w);
-    disk_io_stats(&d);
-    chunk_cache_stats(chunk_cache_images(), &c);
-    const char *n = m->name;
-    uint64_t v = strcmp(n, "disk_reads") == 0          ? r.reads
-                 : strcmp(n, "disk_fetches") == 0      ? r.fetches
-                 : strcmp(n, "disk_waits") == 0        ? r.waits
-                 : strcmp(n, "disk_direct") == 0       ? r.direct
-                 : strcmp(n, "readahead_chunks") == 0  ? c.prefetched
-                 : strcmp(n, "readahead_used") == 0    ? c.promoted
-                 : strcmp(n, "readahead_wasted") == 0  ? c.wasted
-                 : strcmp(n, "readahead_notes") == 0   ? d.notes
-                 : strcmp(n, "readahead_dropped") == 0 ? d.notes_dropped
-                 : strcmp(n, "writes_queued") == 0     ? w.queued
-                 : strcmp(n, "writes_written") == 0    ? w.written
-                 : strcmp(n, "writes_waited") == 0     ? w.waits
-                                                       : w.drains;
-    return val_uint(8, v);
+static DEF_GETTER(cache_attr_direct_bytes) {
+    return val_uint(8, source_cache_direct_bytes());
 }
-
-static DEF_GETTER(cache_attr_readahead) {
-    return val_bool(disk_io_readahead());
-}
-
-static DEF_SETTER(cache_attr_readahead_set) {
-    disk_io_set_readahead(in.b);
-    return val_none();
-}
-
-#define DISK_STAT(nm, what)                                                                                            \
-    {                                                                                                                  \
-        .kind = MK_ATTR, .name = nm, .doc = what, .attr = {                                                            \
-            .type = VK_UINT,                                                                                           \
-            .get = cache_attr_disk_stat,                                                                               \
-            .set = NULL,                                                                                               \
-            .presentation_flags = VFLAG_VOLATILE                                                                       \
-        }                                                                                                              \
-    }
 
 #define CACHE_STAT(nm, what)                                                                                           \
     {                                                                                                                  \
@@ -2097,27 +2053,14 @@ static const member_t files_cache_members[] = {
     CACHE_STAT("hits", "Reads served without decoding again (memory or spill)"),
     CACHE_STAT("misses", "Reads that needed a chunk fetched"),
     CACHE_STAT("evictions", "Chunks pushed out of memory"),
-    CACHE_STAT("image_memory_bytes", "Bytes of decoded disk-image chunks held now"),
-    CACHE_STAT("image_hits", "Disk-image reads served without decoding again"),
-    CACHE_STAT("image_misses", "Disk-image reads that needed a chunk decoded"),
-    CACHE_STAT("image_evictions", "Decoded disk-image chunks dropped for room"),
+    CACHE_STAT("image_memory_bytes", "Bytes of disk-image units held now"),
+    CACHE_STAT("image_hits", "Disk-image units read from the cache"),
+    CACHE_STAT("image_misses", "Disk-image units read or decoded from the image"),
+    CACHE_STAT("image_evictions", "Disk-image units dropped for room"),
     {.kind = MK_ATTR,
-     .name = "readahead",
-     .doc = "Whether the disk thread reads ahead of the guest: after a read that follows the previous one, the next "
-            "256 KB of the disk",                                                                                .attr = {.type = VK_BOOL, .get = cache_attr_readahead, .set = cache_attr_readahead_set}                        },
-    DISK_STAT("disk_reads", "Units of disk images read through the image cache (read-ahead not counted)"),
-    DISK_STAT("disk_fetches", "...of them, ones the reader had to read or decode itself (it waited)"),
-    DISK_STAT("disk_waits", "...of them, ones being read ahead when the guest needed them (it waited for that)"),
-    DISK_STAT("disk_direct", "Reads of a megabyte or more, made past the cache"),
-    DISK_STAT("readahead_chunks", "Units the disk thread read ahead"),
-    DISK_STAT("readahead_used", "...of them, ones the guest then read"),
-    DISK_STAT("readahead_wasted", "...of them, ones dropped unread"),
-    DISK_STAT("readahead_notes", "Guest reads the disk thread was told of"),
-    DISK_STAT("readahead_dropped", "...of them, ones it missed (its queue was full)"),
-    DISK_STAT("writes_queued", "Guest block writes queued for the disk thread"),
-    DISK_STAT("writes_written", "Blocks written to disk deltas"),
-    DISK_STAT("writes_waited", "Guest writes that waited for room in the queue"),
-    DISK_STAT("writes_drained", "Commits that waited for the disk thread's queue"),
+     .name = "image_direct_bytes",
+     .doc = "Bytes of disk images read past the image cache: the plain bytes of reads of a megabyte or more",
+     .attr = {.type = VK_UINT, .get = cache_attr_direct_bytes, .set = NULL, .presentation_flags = VFLAG_VOLATILE}                                                                                                               },
 };
 
 static const class_desc_t files_cache_class = {

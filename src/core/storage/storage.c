@@ -28,14 +28,11 @@
 //   stride — no fixed entry size.
 
 #include "storage.h"
-#include "storage_dio.h"
 
 #include "checkpoint.h"
 #include "common.h"
-#include "disk_io.h"
 #include "source.h"
 #include "status.h"
-#include "storage_util.h"
 #include "io/io_worker.h"
 
 #include "log.h"
@@ -46,7 +43,6 @@ LOG_USE_CATEGORY_NAME("storage");
 #include <assert.h>
 #include <errno.h>
 #include <inttypes.h>
-#include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,11 +72,6 @@ LOG_USE_CATEGORY_NAME("storage");
 // One journal entry = LBA(4) + one block of data.  Block size is per-instance
 // (storage->block_size), so the stride is computed at runtime, not fixed.
 #define STORAGE_JOURNAL_ENTRY_SIZE(s) (4 + (size_t)(s)->block_size)
-
-// Write-behind: guest writes waiting for the disk thread may hold this many
-// bytes per disk; past it a write waits (as every write did before).
-#define STORAGE_WB_MAX     (8u << 20)
-#define STORAGE_WB_BUCKETS 1024
 
 #define STORAGE_SNAPSHOT_VERSION 3 // 3: a quick payload carries the cluster table
 
@@ -115,16 +106,6 @@ typedef struct {
 typedef struct {
     checkpoint_t *checkpoint;
 } checkpoint_stream_ctx_t;
-
-// A guest write the disk thread has not written yet (write-behind).
-typedef struct wb_entry {
-    uint32_t lba;
-    uint32_t version; // bumped by each write of the block
-    off_t pos; // where the block goes in the delta (its slot is fixed until the next commit)
-    bool queued; // in the write-back queue
-    struct wb_entry *next_hash, *next_queue;
-    uint8_t data[]; // block_size bytes: the newest data the guest wrote
-} wb_entry_t;
 
 // The storage instance
 struct storage_t {
@@ -166,24 +147,7 @@ struct storage_t {
     bool files_pending;
     int export_locks; // exports in flight: guest writes are refused
     struct storage_t *live_next; // the registry of live storages (export_view_end)
-
-    // The disk thread (disk_io.h)
-    uint32_t dio_id; // registered with the disk thread; 0 while not
-    pthread_mutex_t dio_mu; // held by the disk thread while it works on this storage
-    // Write-behind (disk_io.h): guest writes waiting for the disk thread,
-    // which alone writes the delta and the journal while any are queued
-    pthread_mutex_t wb_mu;
-    pthread_cond_t wb_cv;
-    wb_entry_t *wb_hash[STORAGE_WB_BUCKETS];
-    wb_entry_t *wb_head, *wb_tail; // the queue, oldest first
-    size_t wb_bytes; // held by entries
-    int wb_inflight; // entries the disk thread is writing now
-    status_t wb_error; // a write-back that failed: every later write fails too
 };
-
-// What write-behind has done, all disks (storage_wb_stats)
-static storage_wb_stats_t g_stats;
-#define STAT_ADD(field, n) __atomic_fetch_add(&g_stats.field, (n), __ATOMIC_RELAXED)
 
 // Every storage alive, so a view's end can tell whether the storage it
 // locked still exists.
@@ -214,19 +178,16 @@ static bool live_has(const storage_t *s) {
 // Bitmap helpers
 // ============================================================================
 
-// Bit operations are relaxed atomics: the disk thread reads the bitmap
-// while the emulator thread sets bits (a stale bit there costs one wrong
-// prediction, nothing else).
 static inline bool bitmap_test(const uint8_t *bm, uint32_t bit) {
-    return (__atomic_load_n(&bm[bit >> 3], __ATOMIC_RELAXED) & (1u << (bit & 7))) != 0;
+    return (bm[bit >> 3] & (1u << (bit & 7))) != 0;
 }
 
 static inline void bitmap_set(uint8_t *bm, uint32_t bit) {
-    __atomic_fetch_or(&bm[bit >> 3], (uint8_t)(1u << (bit & 7)), __ATOMIC_RELAXED);
+    bm[bit >> 3] |= (uint8_t)(1u << (bit & 7));
 }
 
 static inline void bitmap_clear(uint8_t *bm, uint32_t bit) {
-    __atomic_fetch_and(&bm[bit >> 3], (uint8_t) ~(1u << (bit & 7)), __ATOMIC_RELAXED);
+    bm[bit >> 3] &= (uint8_t) ~(1u << (bit & 7));
 }
 
 // ============================================================================
@@ -325,7 +286,7 @@ typedef struct {
 static off_t delta_pos(const delta_layout_t *l, uint64_t lba) {
     if (!l->cluster_blocks)
         return block_pos(l->data_offset, lba, l->block_size);
-    uint32_t slot = __atomic_load_n(&l->table[lba / l->cluster_blocks], __ATOMIC_RELAXED);
+    uint32_t slot = l->table[lba / l->cluster_blocks];
     if (!slot)
         return -1;
     uint64_t index = (uint64_t)(slot - 1) * l->cluster_blocks + lba % l->cluster_blocks;
@@ -582,12 +543,6 @@ static status_t storage_open_files(storage_t *s) {
     }
     if (!s->delta_fp)
         return STATUS_E_IO;
-    // Unbuffered: block reads and writes are pread / pwrite on the file
-    // descriptor (any thread; the disk thread writes the delta behind the
-    // guest), so the stream must never hold a stale copy of a block.  Its
-    // own calls -- the header, the bitmaps, a rollback -- go straight to the
-    // file as well.
-    setvbuf(s->delta_fp, NULL, _IONBF, 0);
 
     status_t rc;
     if (delta_exists) {
@@ -644,299 +599,6 @@ static int checkpoint_storage_read_cb(void *ctx, void *data, size_t size) {
 }
 
 // ============================================================================
-// Block I/O on the delta (any thread)
-// ============================================================================
-
-// One block of the delta at `pos`.  pread / pwrite, not the stream: they
-// carry their own offset, so the disk thread and the emulator thread can
-// both use the file.
-static bool delta_pread(storage_t *s, off_t pos, void *buf) {
-    return s->delta_fp && pread(fileno(s->delta_fp), buf, s->block_size, pos) == (ssize_t)s->block_size;
-}
-
-static bool delta_pwrite(storage_t *s, off_t pos, const void *buf) {
-    return s->delta_fp && pwrite(fileno(s->delta_fp), buf, s->block_size, pos) == (ssize_t)s->block_size;
-}
-
-// Journal block `lba`'s committed data, at `pos` in the delta, when the
-// block was committed and has no preimage yet: before anything overwrites it.
-static status_t journal_preimage(storage_t *s, uint32_t lba, off_t pos) {
-    if (bitmap_test(s->committed_bitmap, lba) && !journal_has_lba(s, lba)) {
-        uint8_t old[STORAGE_MAX_BLOCK_SIZE];
-        if (!delta_pread(s, pos, old)) {
-            LOG_ALERT("disk write failed: cannot read block %u's preimage from the delta %s: %s", lba, s->delta_path,
-                      strerror(errno));
-            return STATUS_E_IO;
-        }
-        status_t rc = journal_append(s, lba, old);
-        if (rc != STATUS_OK) {
-            LOG_ALERT("disk write failed: cannot journal block %u of %s (status %d)", lba, s->delta_path, rc);
-            return rc;
-        }
-    }
-    return STATUS_OK;
-}
-
-// Write a block to the delta at `pos`, journaling its preimage first.  The
-// emulator thread calls it for a write when no disk thread runs; the disk
-// thread writes runs of queued writes when one does -- never both for one
-// storage.
-static status_t write_block_now(storage_t *s, uint32_t lba, off_t pos, const void *buf) {
-    status_t rc = journal_preimage(s, lba, pos);
-    if (rc != STATUS_OK)
-        return rc;
-    if (!delta_pwrite(s, pos, buf)) {
-        LOG_ALERT("disk write failed: block %u to the delta %s: %s", lba, s->delta_path, strerror(errno));
-        return STATUS_E_IO;
-    }
-    STAT_ADD(written, 1);
-    return STATUS_OK;
-}
-
-// ============================================================================
-// Write-behind (disk_io.h)
-// ============================================================================
-
-static wb_entry_t **wb_slot(storage_t *s, uint32_t lba) {
-    wb_entry_t **pp = &s->wb_hash[lba % STORAGE_WB_BUCKETS];
-    while (*pp && (*pp)->lba != lba)
-        pp = &(*pp)->next_hash;
-    return pp;
-}
-
-// Copy a queued block's newest data into `buf`: true when there is one.
-// Any thread.
-static bool wb_lookup(storage_t *s, uint32_t lba, void *buf) {
-    if (!s->dio_id)
-        return false; // never queued a write
-    pthread_mutex_lock(&s->wb_mu);
-    wb_entry_t *e = *wb_slot(s, lba);
-    if (e)
-        memcpy(buf, e->data, s->block_size);
-    pthread_mutex_unlock(&s->wb_mu);
-    return e != NULL;
-}
-
-// Queue a guest write for the disk thread.  Emulator thread.
-static status_t wb_queue(storage_t *s, uint32_t lba, off_t pos, const void *buf) {
-    pthread_mutex_lock(&s->wb_mu);
-    if (s->wb_bytes >= STORAGE_WB_MAX && !s->wb_error) {
-        STAT_ADD(waits, 1);
-        disk_io_kick();
-        while (s->wb_bytes >= STORAGE_WB_MAX && !s->wb_error)
-            pthread_cond_wait(&s->wb_cv, &s->wb_mu);
-    }
-    status_t err = s->wb_error;
-    wb_entry_t **pp = wb_slot(s, lba);
-    wb_entry_t *e = *pp;
-    if (!err && !e) {
-        e = calloc(1, sizeof(*e) + s->block_size);
-        if (!e) {
-            err = STATUS_E_NOMEM;
-        } else {
-            e->lba = lba;
-            *pp = e;
-            s->wb_bytes += sizeof(*e) + s->block_size;
-        }
-    }
-    if (!err) {
-        e->pos = pos;
-        memcpy(e->data, buf, s->block_size);
-        e->version++;
-        if (!e->queued) {
-            e->queued = true;
-            e->next_queue = NULL;
-            if (s->wb_tail)
-                s->wb_tail->next_queue = e;
-            else
-                s->wb_head = e;
-            s->wb_tail = e;
-        }
-        STAT_ADD(queued, 1);
-    }
-    pthread_mutex_unlock(&s->wb_mu);
-    if (!err)
-        disk_io_kick();
-    return err;
-}
-
-// Queued writes written together: blocks that follow each other in the queue
-// and in the delta (a guest's multi-block write, a file copied cluster by
-// cluster) go out in one host write.  In the browser each write is a round
-// trip to the file system's thread, so this is what keeps write-behind ahead
-// of a large copy.
-#define WB_RUN_MAX 512 // blocks: 256 KB at 512 bytes
-
-void storage_dio_write_back(storage_t *s) {
-    uint32_t bs = s->block_size;
-    uint8_t *buf = malloc((size_t)WB_RUN_MAX * bs);
-    wb_entry_t **run = malloc(WB_RUN_MAX * sizeof(*run));
-    uint32_t *versions = malloc(WB_RUN_MAX * sizeof(*versions));
-    uint32_t *lbas = malloc(WB_RUN_MAX * sizeof(*lbas));
-    if (!buf || !run || !versions || !lbas) {
-        free(buf);
-        free(run);
-        free(versions);
-        free(lbas);
-        return; // (tried again at the next kick)
-    }
-    for (;;) {
-        // Take the run at the head of the queue
-        pthread_mutex_lock(&s->wb_mu);
-        int n = 0;
-        off_t pos = 0;
-        while (n < WB_RUN_MAX && !s->wb_error && s->wb_head &&
-               (n == 0 || s->wb_head->pos == pos + (off_t)n * (off_t)bs)) {
-            wb_entry_t *e = s->wb_head;
-            s->wb_head = e->next_queue;
-            if (!s->wb_head)
-                s->wb_tail = NULL;
-            e->queued = false;
-            if (n == 0)
-                pos = e->pos;
-            run[n] = e;
-            versions[n] = e->version;
-            lbas[n] = e->lba;
-            memcpy(buf + (size_t)n * bs, e->data, bs);
-            n++;
-        }
-        s->wb_inflight += n;
-        pthread_mutex_unlock(&s->wb_mu);
-        if (n == 0)
-            break;
-
-        // The committed preimages first (a copy's new clusters have none),
-        // then the run in one write
-        status_t rc = STATUS_OK;
-        for (int k = 0; k < n && rc == STATUS_OK; k++)
-            rc = journal_preimage(s, lbas[k], pos + (off_t)k * (off_t)bs);
-        if (rc == STATUS_OK && pwrite(fileno(s->delta_fp), buf, (size_t)n * bs, pos) != (ssize_t)((size_t)n * bs)) {
-            LOG_ALERT("disk write failed: %d blocks from block %u to the delta %s: %s", n, lbas[0], s->delta_path,
-                      strerror(errno));
-            rc = STATUS_E_IO;
-        }
-        if (rc == STATUS_OK)
-            STAT_ADD(written, (uint64_t)n);
-
-        pthread_mutex_lock(&s->wb_mu);
-        s->wb_inflight -= n;
-        for (int k = 0; k < n; k++) {
-            wb_entry_t *e = run[k];
-            if (rc != STATUS_OK) {
-                // The entries stay (reads keep seeing what the guest wrote);
-                // every later write and the next commit fail
-                s->wb_error = rc;
-            } else if (e->version == versions[k] && !e->queued) {
-                // Written as it stands: reads find it in the delta from now on
-                wb_entry_t **pp = wb_slot(s, e->lba);
-                *pp = e->next_hash;
-                s->wb_bytes -= sizeof(*e) + bs;
-                free(e);
-            }
-        }
-        pthread_cond_broadcast(&s->wb_cv);
-        pthread_mutex_unlock(&s->wb_mu);
-        if (rc != STATUS_OK)
-            break;
-    }
-    free(buf);
-    free(run);
-    free(versions);
-    free(lbas);
-}
-
-// Wait until the disk thread has written every queued write of `s`: the
-// delta and journal are then the emulator thread's again.  Emulator thread.
-// The write-back's error, if one failed.
-static status_t wb_drain(storage_t *s) {
-    if (!s->dio_id)
-        return STATUS_OK;
-    pthread_mutex_lock(&s->wb_mu);
-    if ((s->wb_head || s->wb_inflight) && !s->wb_error) {
-        STAT_ADD(drains, 1);
-        disk_io_kick();
-        while ((s->wb_head || s->wb_inflight) && !s->wb_error)
-            pthread_cond_wait(&s->wb_cv, &s->wb_mu);
-    }
-    status_t rc = s->wb_error;
-    pthread_mutex_unlock(&s->wb_mu);
-    return rc;
-}
-
-// Forget every queued write and a write-back error: what a rollback or a
-// restore does to uncommitted writes anyway.  After a drain.
-static void wb_discard(storage_t *s) {
-    if (!s->dio_id)
-        return;
-    pthread_mutex_lock(&s->wb_mu);
-    for (int b = 0; b < STORAGE_WB_BUCKETS; b++) {
-        for (wb_entry_t *e = s->wb_hash[b], *n; e; e = n) {
-            n = e->next_hash;
-            free(e);
-        }
-        s->wb_hash[b] = NULL;
-    }
-    s->wb_head = s->wb_tail = NULL;
-    s->wb_bytes = 0;
-    s->wb_error = STATUS_OK;
-    pthread_cond_broadcast(&s->wb_cv);
-    pthread_mutex_unlock(&s->wb_mu);
-}
-
-// Drain, then keep the disk thread off this storage (its read-ahead and
-// index reads) while the caller rewrites the delta or its tables.
-static status_t dio_exclusive_begin(storage_t *s) {
-    status_t rc = wb_drain(s);
-    pthread_mutex_lock(&s->dio_mu);
-    return rc;
-}
-
-static void dio_exclusive_end(storage_t *s) {
-    pthread_mutex_unlock(&s->dio_mu);
-}
-
-// True when this storage's writes go to the disk thread (registering it
-// with the thread the first time).
-static bool dio_on(storage_t *s) {
-    if (!disk_io_running())
-        return false;
-    if (!s->dio_id)
-        s->dio_id = disk_io_register(s);
-    return s->dio_id != 0;
-}
-
-// ============================================================================
-// The disk thread's side (storage_dio.h)
-// ============================================================================
-
-uint32_t storage_dio_block_size(const storage_t *s) {
-    return s->block_size;
-}
-
-uint64_t storage_dio_base_size(storage_t *s) {
-    return s->base ? source_size(s->base) : 0;
-}
-
-int storage_dio_prefetch(storage_t *s, uint64_t off, uint64_t len) {
-    return s->base ? source_prefetch(s->base, off, len) : 0;
-}
-
-void storage_dio_lock(storage_t *s) {
-    pthread_mutex_lock(&s->dio_mu);
-}
-
-void storage_dio_unlock(storage_t *s) {
-    pthread_mutex_unlock(&s->dio_mu);
-}
-
-void storage_wb_stats(storage_wb_stats_t *out) {
-    out->queued = __atomic_load_n(&g_stats.queued, __ATOMIC_RELAXED);
-    out->written = __atomic_load_n(&g_stats.written, __ATOMIC_RELAXED);
-    out->waits = __atomic_load_n(&g_stats.waits, __ATOMIC_RELAXED);
-    out->drains = __atomic_load_n(&g_stats.drains, __ATOMIC_RELAXED);
-}
-
-// ============================================================================
 // Public API: Lifecycle
 // ============================================================================
 
@@ -959,9 +621,6 @@ status_t storage_new(const storage_config_t *config, storage_t **out_storage) {
     storage_t *s = calloc(1, sizeof(storage_t));
     if (!s)
         return STATUS_E_NOMEM;
-    pthread_mutex_init(&s->dio_mu, NULL);
-    pthread_mutex_init(&s->wb_mu, NULL);
-    pthread_cond_init(&s->wb_cv, NULL);
 
     s->block_count = config->block_count;
     s->block_size = config->block_size;
@@ -978,11 +637,11 @@ status_t storage_new(const storage_config_t *config, storage_t **out_storage) {
         goto fail;
 
     // The base (optional — NULL for a blank image).  Any thread may read it:
-    // an export streams it on the I/O worker and the disk thread reads ahead
-    // while the guest reads it here.  A cached base (source_cached, what the
-    // image layer gives) is thread-safe already, and a lock over it would
-    // make the guest's cache hits wait behind the read-ahead; anything else
-    // gets a lock of its own, since most sources are not thread-safe.
+    // an export streams it on the I/O worker while the guest reads it here.
+    // A cached base (source_cached, what the image layer gives) is
+    // thread-safe already, and a lock over it would make the guest's cache
+    // hits wait behind the export's reads; anything else gets a lock of its
+    // own, since most sources are not thread-safe.
     if (config->base) {
         s->base = source_is_cached(config->base) ? source_retain(config->base) : source_locked(config->base);
         if (!s->base)
@@ -1015,20 +674,6 @@ fail:
 status_t storage_delete(storage_t *storage) {
     if (!storage)
         return STATUS_OK;
-    // The disk thread finishes the writes it holds, then lets go of the
-    // storage (disk_io_unregister waits for what it is doing on it)
-    if (wb_drain(storage) != STATUS_OK)
-        LOG_ALERT("storage: %s closed with writes that could not be written back", storage->delta_path);
-    if (storage->dio_id)
-        disk_io_unregister(storage->dio_id);
-    for (int b = 0; b < STORAGE_WB_BUCKETS; b++)
-        for (wb_entry_t *e = storage->wb_hash[b], *n; e; e = n) {
-            n = e->next_hash;
-            free(e);
-        }
-    pthread_mutex_destroy(&storage->dio_mu);
-    pthread_mutex_destroy(&storage->wb_mu);
-    pthread_cond_destroy(&storage->wb_cv);
     live_remove(storage);
     free(storage->delta_path);
     free(storage->journal_path);
@@ -1069,12 +714,11 @@ status_t storage_read_block(storage_t *storage, uint64_t offset, void *buffer) {
     int rc;
 
     if (bitmap_test(storage->bitmap, lba)) {
-        // Modified block -- one the disk thread has yet to write, else the delta
-        if (wb_lookup(storage, lba, buffer))
-            return STATUS_OK;
+        // Modified block — read from delta
         delta_layout_t l = layout_of(storage);
         off_t pos = delta_pos(&l, lba);
-        if (pos < 0 || !delta_pread(storage, pos, buffer)) {
+        if (pos < 0 || fseeko(storage->delta_fp, pos, SEEK_SET) != 0 ||
+            fread(buffer, storage->block_size, 1, storage->delta_fp) != 1) {
             int e = errno;
             LOG_ALERT("disk read failed: block %u of the delta %s: %s", lba, storage->delta_path,
                       pos < 0 ? "no slot" : strerror(e));
@@ -1138,9 +782,6 @@ status_t storage_read_blocks(storage_t *storage, uint64_t offset, void *buffer, 
         }
         i += run;
     }
-    // What the guest read, for the disk thread's read-ahead
-    if (count && dio_on(storage))
-        disk_io_note_read(storage->dio_id, first, count);
     return STATUS_OK;
 }
 
@@ -1178,22 +819,38 @@ status_t storage_write_block(storage_t *storage, uint64_t offset, const void *bu
     if (pos < 0) {
         if (storage->slots_used >= UINT32_MAX)
             return STATUS_E_RANGE;
-        __atomic_store_n(&storage->table[lba / storage->cluster_blocks], (uint32_t)++storage->slots_used,
-                         __ATOMIC_RELAXED); // (the disk thread reads the table)
+        storage->table[lba / storage->cluster_blocks] = (uint32_t)++storage->slots_used;
         storage->bitmap_dirty = true;
         pos = delta_pos(&l, lba);
     }
 
-    // The data: queued for the disk thread, which journals the committed
-    // preimage and writes the block behind the guest (reads see the queued
-    // copy meanwhile), or written here and now when no disk thread runs.
-    status_t rc = dio_on(storage) ? wb_queue(storage, lba, pos, buffer) : write_block_now(storage, lba, pos, buffer);
-    if (rc != STATUS_OK)
-        return rc;
+    // Capture preimage if this block was committed and not yet journaled
+    if (bitmap_test(storage->committed_bitmap, lba) && !journal_has_lba(storage, lba)) {
+        uint8_t old[STORAGE_MAX_BLOCK_SIZE];
+        if (fseeko(storage->delta_fp, pos, SEEK_SET) != 0 ||
+            fread(old, storage->block_size, 1, storage->delta_fp) != 1) {
+            LOG_ALERT("disk write failed: cannot read block %u's preimage from the delta %s: %s", lba,
+                      storage->delta_path, strerror(errno));
+            return STATUS_E_IO;
+        }
+        status_t rc = journal_append(storage, lba, old);
+        if (rc != STATUS_OK) {
+            LOG_ALERT("disk write failed: cannot journal block %u of %s (status %d)", lba, storage->delta_path, rc);
+            return rc;
+        }
+    }
+
+    // Write new data to delta
+    if (fseeko(storage->delta_fp, pos, SEEK_SET) != 0 ||
+        fwrite(buffer, storage->block_size, 1, storage->delta_fp) != 1) {
+        LOG_ALERT("disk write failed: block %u to the delta %s: %s", lba, storage->delta_path, strerror(errno));
+        return STATUS_E_IO;
+    }
 
     // Update the bitmap in memory only.  The delta's on-disk bitmap changes
-    // at the next commit, which waits for the disk thread's queue to empty,
-    // so the bitmap on disk never names a block that is not on disk.
+    // at the next commit, and delta_flush_bitmaps flushes the block data
+    // first, so the bitmap on disk never names a block whose write is still
+    // sitting in this FILE's buffer.
     bitmap_set(storage->bitmap, lba);
     storage->bitmap_dirty = true;
 
@@ -1226,20 +883,9 @@ static bool uncommitted(const storage_t *s) {
     return s->journal_count > 0 || s->bitmap_dirty || s->slots_used != s->slots_committed;
 }
 
-static status_t apply_rollback(storage_t *storage);
-
 status_t storage_apply_rollback(storage_t *storage) {
     if (!storage)
         return STATUS_E_INVAL;
-    // (a write-back error still rolls back: the rollback is what undoes it)
-    (void)dio_exclusive_begin(storage);
-    wb_discard(storage);
-    status_t rc = apply_rollback(storage);
-    dio_exclusive_end(storage);
-    return rc;
-}
-
-static status_t apply_rollback(storage_t *storage) {
     if (!uncommitted(storage))
         return STATUS_OK;
 
@@ -1303,19 +949,9 @@ static status_t commit_state(storage_t *storage) {
     return journal_clear(storage);
 }
 
-status_t storage_sync(storage_t *storage) {
-    return storage ? wb_drain(storage) : STATUS_E_INVAL;
-}
-
 status_t storage_clear_rollback(storage_t *storage) {
     if (!storage)
         return STATUS_E_INVAL;
-    // The commit is a barrier: every write the disk thread holds is on disk
-    // before the bitmaps that name them are, and before the journal that
-    // protects them is cut.
-    status_t rc = wb_drain(storage);
-    if (rc != STATUS_OK)
-        return rc;
     // Only do OPFS I/O if something changed since last commit.
     // This makes back-to-back checkpoints with no intervening writes free.
     if (!uncommitted(storage))
@@ -1334,10 +970,6 @@ status_t storage_checkpoint(storage_t *storage, checkpoint_t *checkpoint) {
     // A commit without a checkpoint stream is storage_clear_rollback.
     if (!checkpoint)
         return STATUS_E_INVAL;
-    // A consolidated payload streams the delta: everything queued first
-    status_t wrc = wb_drain(storage);
-    if (wrc != STATUS_OK)
-        return wrc;
 
     // Write snapshot header
     storage_snapshot_header_t header = {0};
@@ -1444,8 +1076,6 @@ static status_t storage_skip_snapshot(checkpoint_t *checkpoint, const storage_sn
     return STATUS_OK;
 }
 
-static status_t restore_quick(storage_t *storage, checkpoint_t *checkpoint, const storage_snapshot_header_t *hdr);
-
 status_t storage_restore_from_checkpoint(storage_t *storage, checkpoint_t *checkpoint) {
     if (!checkpoint)
         return STATUS_E_INVAL;
@@ -1478,17 +1108,6 @@ status_t storage_restore_from_checkpoint(storage_t *storage, checkpoint_t *check
         checkpoint_stream_ctx_t ctx = {checkpoint};
         return storage_load_state(storage, &ctx, checkpoint_storage_read_cb);
     }
-    (void)dio_exclusive_begin(storage); // the rollback below undoes a failed write-back too
-    wb_discard(storage);
-    status_t qrc = restore_quick(storage, checkpoint, &header);
-    dio_exclusive_end(storage);
-    return qrc;
-}
-
-// A quick checkpoint's restore (storage_restore_from_checkpoint), with the
-// disk thread kept off the storage.
-static status_t restore_quick(storage_t *storage, checkpoint_t *checkpoint, const storage_snapshot_header_t *hdr) {
-    storage_snapshot_header_t header = *hdr;
 
     // Quick checkpoint: the delta may have been modified AFTER the checkpoint
     // was saved (the emulator kept running).  The journal has preimages for
@@ -1496,7 +1115,7 @@ static status_t restore_quick(storage_t *storage, checkpoint_t *checkpoint, cons
     // past the committed high-water mark.  Roll back first to restore the
     // delta to its committed (= checkpoint-time) state before applying the
     // checkpoint's bitmap and table.
-    status_t rc = apply_rollback(storage);
+    status_t rc = storage_apply_rollback(storage);
     if (rc != STATUS_OK)
         return rc;
 
@@ -1667,9 +1286,6 @@ static int stream_blocks(const block_src_view_t *storage, void *context, storage
 status_t storage_save_state(storage_t *storage, void *context, storage_write_callback_t write_cb) {
     if (!storage || !context || !write_cb)
         return STATUS_E_INVAL;
-    status_t wrc = wb_drain(storage);
-    if (wrc != STATUS_OK)
-        return wrc;
     block_src_view_t v = {
         .base = storage->base,
         .delta_fp = storage->delta_fp,
@@ -1698,13 +1314,11 @@ bool storage_export_locked(const storage_t *storage) {
 storage_export_view_t *storage_export_view_begin(storage_t *storage) {
     if (!storage)
         return NULL;
-    // What the guest wrote so far is in the delta file once the disk thread
-    // has written it; the bitmap copy names those blocks.
-    if (wb_drain(storage) != STATUS_OK)
-        return NULL;
     storage_export_view_t *v = calloc(1, sizeof *v);
     if (!v)
         return NULL;
+    // What the guest wrote so far is in the delta file once flushed; the
+    // bitmap copy names those blocks.
     if (storage->delta_fp)
         fflush(storage->delta_fp);
     v->bitmap_copy = malloc(storage->bitmap_bytes);
@@ -1795,19 +1409,9 @@ static void read_base_run(storage_t *storage, uint64_t first, uint64_t n, uint8_
             memset(buf + (size_t)i * bs, 0, bs);
 }
 
-static status_t load_state(storage_t *storage, void *context, storage_read_callback_t read_cb);
-
 status_t storage_load_state(storage_t *storage, void *context, storage_read_callback_t read_cb) {
     if (!storage || !context || !read_cb)
         return STATUS_E_INVAL;
-    (void)dio_exclusive_begin(storage); // (the state loaded replaces whatever a failed write-back left)
-    wb_discard(storage);
-    status_t rc = load_state(storage, context, read_cb);
-    dio_exclusive_end(storage);
-    return rc;
-}
-
-static status_t load_state(storage_t *storage, void *context, storage_read_callback_t read_cb) {
     status_t frc = storage_files_ready(storage);
     if (frc != STATUS_OK)
         return frc;

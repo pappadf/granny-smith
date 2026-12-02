@@ -207,7 +207,7 @@ static int cm_chunk(source_t *s, uint64_t off, uint64_t *start, uint64_t *len) {
         *start = r->out_off + in - in % SOURCE_CACHE_CHUNK;
         uint64_t rest = r->out_off + r->out_len - *start;
         *len = rest < SOURCE_CACHE_CHUNK ? rest : SOURCE_CACHE_CHUNK;
-        return GS_CHUNK_DATA;
+        return GS_CHUNK_PLAIN;
     }
     *start = r->out_off;
     *len = r->out_len;

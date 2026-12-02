@@ -126,9 +126,11 @@ static inline source_tier_t source_tier(source_t *s) {
     return peel_source_tier(s);
 }
 // The natural unit of the byte at `off` (peel_source_ops_t.chunk):
-// GS_CHUNK_DATA, GS_CHUNK_ZERO, or 0 when the source has none.
-#define GS_CHUNK_DATA PEEL_CHUNK_DATA
-#define GS_CHUNK_ZERO PEEL_CHUNK_ZERO
+// GS_CHUNK_DATA (costs a decode), GS_CHUNK_PLAIN (stored bytes),
+// GS_CHUNK_ZERO, or 0 when the source has none.
+#define GS_CHUNK_DATA  PEEL_CHUNK_DATA
+#define GS_CHUNK_ZERO  PEEL_CHUNK_ZERO
+#define GS_CHUNK_PLAIN PEEL_CHUNK_PLAIN
 static inline int source_chunk(source_t *s, uint64_t off, uint64_t *start, uint64_t *len) {
     return peel_source_chunk(s, off, start, len);
 }
@@ -191,38 +193,25 @@ source_t *source_decode_through(source_t *src, struct chunk_cache *cache);
 // A disk image's decoded bytes -- a raw file, a DiskCopy payload, a UDIF,
 // NDIF or QCOW2 chunk map, an archive member -- read through one cache,
 // whoever reads them: the storage engine for a guest, the VFS for a
-// browser of the disk.  `source_cached` holds `src`'s bytes in the image
-// chunk cache (chunk_cache_images()) in src's natural units (source_chunk:
-// a compressed chunk whole, so it is decoded once) or else in pieces of
-// SOURCE_CACHE_CHUNK, and serves an all-zero unit without holding it.  The
-// result is thread-safe whatever `src` is: hits never wait for a reader,
-// and the reads of `src` it makes are serialised.  A read of a megabyte or
-// more goes straight to `src` (a bulk copy would only push out what is
-// read often).  Wrapping a cached source returns it.  Retains `src`; the
-// result has its key and tier.
-//
-// Read-ahead: a thread that declares itself speculative
-// (source_cache_set_speculative, the disk thread) fills the cache without
-// using it -- what it reads is held as speculative chunks (chunk_cache.h)
-// until a reader uses them, and a chunk it finds held is not marked used.
+// browser of the disk, a conversion.  `source_cached` holds `src`'s bytes
+// in the image chunk cache (chunk_cache_images()) in src's natural units
+// (source_chunk): a unit that costs a decode is held whole, so it is
+// decoded once however it is read; plain bytes (stored as they are, or a
+// source with no units) in pieces of SOURCE_CACHE_CHUNK; an all-zero unit
+// is served without being held.  A read of a megabyte or more takes its
+// plain bytes straight from `src` (a bulk copy would only push out what is
+// read often), but its decoded units still through the cache.  The result
+// is thread-safe whatever `src` is: hits never wait for a reader, and the
+// reads of `src` it makes are serialised.  Wrapping a cached source
+// returns it.  Retains `src`; the result has its key and tier.
 #define SOURCE_CACHE_CHUNK (64u << 10)
 source_t *source_cached(source_t *src);
 bool source_is_cached(source_t *src);
-void source_cache_set_speculative(bool on);
-// Read [off, off + len) of a cached source ahead (speculatively, whatever
-// the thread), adjacent units of plain bytes up to four at a time in one
-// read.  The units read, or a negative errno; 0 for an uncached source.
-int source_prefetch(source_t *src, uint64_t off, uint64_t len);
 
-// Counters over every cached source since start (files.cache).
-typedef struct {
-    uint64_t reads; // units read by readers (not read-ahead)
-    uint64_t fetches; // ...that the reader had to fetch itself
-    uint64_t waits; // ...that it waited for, being read ahead
-    uint64_t direct; // reads of a megabyte or more, past the cache
-    uint64_t prefetch_reads; // reads of the wrapped sources made ahead of readers
-} source_cache_stats_t;
-void source_cache_stats(source_cache_stats_t *out);
+// Bytes of plain data cached sources have read past the cache, in reads of a
+// megabyte or more, since start (files.cache.image_direct_bytes; the cache's
+// own counters are chunk_cache_stats of chunk_cache_images()).
+uint64_t source_cache_direct_bytes(void);
 
 // Serialise every read of `src` behind a lock of its own, so sources that are
 // not thread-safe (a peeler decode, a chunk map) can be read by the emulator

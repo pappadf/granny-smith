@@ -189,10 +189,10 @@ test("perf-boot-governor: pm8500 System 7.6 boot under the governor (trace)", as
         console.log(
           `PERFGOVP t=${((Date.now() - t0) / 1000).toFixed(1)} instr=${p[0]} cycles=${p[1]} wall_ns=${p[2]} pc=${p[3]} jit_instr=${p[4]} jit_compile_us=${p[5]} jit_deferred=${p[6]}`,
         );
-      const c = await probe(page, ["files.cache.disk_reads", "files.cache.disk_fetches", "files.cache.disk_waits", "files.cache.readahead_chunks", "files.cache.readahead_used", "files.cache.indexes", "files.cache.writes_queued"]);
+      const c = await probe(page, ["files.cache.image_hits", "files.cache.image_misses", "files.cache.image_direct_bytes", "files.cache.image_memory_bytes"]);
       if (c)
         console.log(
-          `PERFGOVC t=${((Date.now() - t0) / 1000).toFixed(1)} reads=${c[0]} fetches=${c[1]} waits=${c[2]} readahead=${c[3]} used=${c[4]} indexes=${c[5]} writes_queued=${c[6]}`,
+          `PERFGOVC t=${((Date.now() - t0) / 1000).toFixed(1)} image_hits=${c[0]} image_misses=${c[1]} image_direct_bytes=${c[2]} image_memory_bytes=${c[3]}`,
         );
     }
     if (Math.floor(t / 5) !== Math.floor((t + POLL_MS / 1000) / 5)) await collectPerfLines(page, t);

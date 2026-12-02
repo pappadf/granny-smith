@@ -2,8 +2,6 @@
 // Copyright (c) pappadf
 // Storage engine unit tests (delta-file model)
 
-#include "chunk_cache.h"
-#include "disk_io.h"
 #include "source.h"
 #include "status.h"
 #include "storage.h"
@@ -900,7 +898,6 @@ TEST(storage_v2_rollback_truncates_new_slots) {
     }
     fill_block(10, 0x66, block);
     ASSERT_OK(storage_write_block(storage, 10 * STORAGE_BLOCK_SIZE, block));
-    ASSERT_OK(storage_sync(storage)); // (with the disk thread, the writes are on disk from here)
     long grown = file_size(DELTA_FILE);
     ASSERT_TRUE(grown > committed + 32 * 1024);
 
@@ -1287,146 +1284,6 @@ TEST(storage_save_state_unreadable_base_fails) {
     teardown_sandbox();
 }
 
-// ============================================================================
-// The disk thread (disk_io.h): write-behind and read-ahead
-// ============================================================================
-
-// Reads see a write the disk thread has not written yet; a commit is on
-// disk when it returns, so the delta reopens with every write in it.
-TEST(storage_write_behind_reads_and_commits) {
-    ASSERT_TRUE(disk_io_running());
-    setup_sandbox();
-    const uint64_t blocks = 4096;
-    create_base_image(BASE_FILE, blocks, 0x5A);
-    storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, blocks);
-    storage_t *storage = NULL;
-    ASSERT_OK(storage_new(&config, &storage));
-    uint8_t block[STORAGE_BLOCK_SIZE], verify[STORAGE_BLOCK_SIZE];
-    for (uint64_t lba = 0; lba < blocks; lba += 3) {
-        fill_block(lba, 0x70, block);
-        ASSERT_OK(storage_write_block(storage, lba * STORAGE_BLOCK_SIZE, block));
-        ASSERT_OK(storage_read_block(storage, lba * STORAGE_BLOCK_SIZE, verify));
-        expect_block(lba, 0x70, verify);
-    }
-    // A block written twice in a row reads as the second write
-    fill_block(9, 0x71, block);
-    ASSERT_OK(storage_write_block(storage, 9 * STORAGE_BLOCK_SIZE, block));
-    ASSERT_OK(storage_read_block(storage, 9 * STORAGE_BLOCK_SIZE, verify));
-    expect_block(9, 0x71, verify);
-    ASSERT_OK(storage_clear_rollback(storage));
-    ASSERT_OK(storage_delete(storage));
-
-    // Reopened (the thread stopped: the plain path reads it back)
-    disk_io_stop();
-    ASSERT_OK(storage_new(&config, &storage));
-    for (uint64_t lba = 0; lba < blocks; lba++) {
-        ASSERT_OK(storage_read_block(storage, lba * STORAGE_BLOCK_SIZE, verify));
-        expect_block(lba, lba == 9 ? 0x71 : lba % 3 == 0 ? 0x70 : 0x5A, verify);
-    }
-    ASSERT_OK(storage_delete(storage));
-    ASSERT_TRUE(disk_io_start());
-    teardown_sandbox();
-}
-
-// A rollback after writes the thread wrote behind restores the committed
-// data: their preimages were journaled before they were overwritten.
-TEST(storage_write_behind_rollback) {
-    ASSERT_TRUE(disk_io_running());
-    setup_sandbox();
-    const uint64_t blocks = 2048;
-    create_base_image(BASE_FILE, blocks, 0x21);
-    storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, blocks);
-    storage_t *storage = NULL;
-    ASSERT_OK(storage_new(&config, &storage));
-    uint8_t block[STORAGE_BLOCK_SIZE], verify[STORAGE_BLOCK_SIZE];
-    for (uint64_t lba = 0; lba < blocks; lba += 2) {
-        fill_block(lba, 0x10, block);
-        ASSERT_OK(storage_write_block(storage, lba * STORAGE_BLOCK_SIZE, block));
-    }
-    ASSERT_OK(storage_clear_rollback(storage));
-    // Overwrite committed blocks and write new ones, twice over
-    for (int pass = 0; pass < 2; pass++)
-        for (uint64_t lba = 0; lba < blocks; lba++) {
-            fill_block(lba, (uint8_t)(0x40 + pass), block);
-            ASSERT_OK(storage_write_block(storage, lba * STORAGE_BLOCK_SIZE, block));
-        }
-    ASSERT_OK(storage_read_block(storage, 7 * STORAGE_BLOCK_SIZE, verify));
-    expect_block(7, 0x41, verify);
-    ASSERT_OK(storage_apply_rollback(storage));
-    for (uint64_t lba = 0; lba < blocks; lba++) {
-        ASSERT_OK(storage_read_block(storage, lba * STORAGE_BLOCK_SIZE, verify));
-        expect_block(lba, lba % 2 == 0 ? 0x10 : 0x21, verify);
-    }
-    ASSERT_OK(storage_delete(storage));
-    teardown_sandbox();
-}
-
-// More writes than the queue holds: the writer waits for room, and every
-// write lands.
-TEST(storage_write_behind_backpressure) {
-    ASSERT_TRUE(disk_io_running());
-    setup_sandbox();
-    const uint64_t blocks = 40000; // ~20 MB of writes: more than the queue's 8 MB
-    storage_config_t config = make_config(NULL, DELTA_FILE, JOURNAL_FILE, blocks);
-    storage_t *storage = NULL;
-    ASSERT_OK(storage_new(&config, &storage));
-    uint8_t block[STORAGE_BLOCK_SIZE], verify[STORAGE_BLOCK_SIZE];
-    for (uint64_t lba = 0; lba < blocks; lba++) {
-        fill_block(lba, 0x33, block);
-        ASSERT_OK(storage_write_block(storage, lba * STORAGE_BLOCK_SIZE, block));
-    }
-    for (uint64_t lba = 0; lba < blocks; lba += 997) {
-        ASSERT_OK(storage_read_block(storage, lba * STORAGE_BLOCK_SIZE, verify));
-        expect_block(lba, 0x33, verify);
-    }
-    ASSERT_OK(storage_clear_rollback(storage));
-    storage_wb_stats_t st;
-    storage_wb_stats(&st);
-    ASSERT_TRUE(st.queued >= blocks);
-    ASSERT_OK(storage_delete(storage));
-    teardown_sandbox();
-}
-
-// Reads in order make the thread read the next chunks ahead: a read of them
-// then finds them held.
-TEST(storage_read_ahead_sequential) {
-    ASSERT_TRUE(disk_io_running());
-    setup_sandbox();
-    const uint64_t blocks = 8192; // 4 MB
-    create_base_image(BASE_FILE, blocks, 0x44);
-    storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, blocks);
-    // Through the image cache, as the image layer opens a disk
-    source_t *cached = source_cached(config.base);
-    ASSERT_TRUE(cached != NULL);
-    config.base = cached;
-    storage_t *storage = NULL;
-    ASSERT_OK(storage_new(&config, &storage));
-    source_release(cached);
-    uint8_t buf[8 * STORAGE_BLOCK_SIZE];
-    chunk_cache_stats_t before, after;
-    chunk_cache_stats(chunk_cache_images(), &before);
-    // Two reads in a row at the start of the disk
-    ASSERT_OK(storage_read_blocks(storage, 0, buf, 8));
-    ASSERT_OK(storage_read_blocks(storage, 8 * STORAGE_BLOCK_SIZE, buf, 8));
-    // The thread reads chunks 1.. ahead; wait for one of them
-    for (int i = 0; i < 2000; i++) {
-        chunk_cache_stats(chunk_cache_images(), &after);
-        if (after.prefetched > before.prefetched)
-            break;
-        usleep(1000);
-    }
-    ASSERT_TRUE(after.prefetched > before.prefetched);
-    // Reading the next chunk uses what was read ahead (or waits for it)
-    source_cache_stats_t s0, s1;
-    source_cache_stats(&s0);
-    ASSERT_OK(storage_read_blocks(storage, (uint64_t)SOURCE_CACHE_CHUNK, buf, 8));
-    source_cache_stats(&s1);
-    ASSERT_EQ_INT(0, (int)(s1.fetches - s0.fetches));
-    expect_block(128, 0x44, buf);
-    ASSERT_OK(storage_delete(storage));
-    teardown_sandbox();
-}
-
 int main(void) {
     RUN(storage_invalid_arguments);
     RUN(storage_basic_read_write);
@@ -1456,28 +1313,5 @@ int main(void) {
     RUN(storage_load_state_short_base);
     RUN(storage_unreadable_base_block_is_an_error);
     RUN(storage_save_state_unreadable_base_fails);
-
-    // Again with the disk thread: the same results with writes written
-    // behind the guest and reads read ahead.  A build without threads (the
-    // wasm32 run, no -pthread) cannot start it and runs the plain path only,
-    // as the emulator does there.
-    if (!disk_io_start()) {
-        fprintf(stderr, "storage: no threads in this build; the disk thread's tests are skipped\n");
-        return 0;
-    }
-    RUN(storage_basic_read_write);
-    RUN(storage_state_roundtrip);
-    RUN(storage_delta_persistence);
-    RUN(storage_rollback);
-    RUN(storage_block_size_532);
-    RUN(storage_save_state_run_patterns);
-    RUN(storage_load_state_runs);
-    RUN(storage_v2_rollback_truncates_new_slots);
-    RUN(storage_read_blocks_matches_per_block);
-    RUN(storage_write_behind_reads_and_commits);
-    RUN(storage_write_behind_rollback);
-    RUN(storage_write_behind_backpressure);
-    RUN(storage_read_ahead_sequential);
-    disk_io_stop();
     return 0;
 }
