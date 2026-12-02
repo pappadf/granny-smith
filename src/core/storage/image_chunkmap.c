@@ -6,7 +6,6 @@
 
 #include "image_chunkmap.h"
 
-#include "chunk_cache.h"
 #include "common.h"
 #include "image_ndif.h"
 #include "image_qcow2.h"
@@ -84,11 +83,6 @@ static size_t cm_find(const cm_src_t *m, uint64_t off) {
     return lo;
 }
 
-typedef struct {
-    cm_src_t *m;
-    const cm_run_t *run;
-} cm_fetch_t;
-
 // Decode one compressed run's stored bytes `in` into `buf` (`cap` bytes, at
 // least the run's out_len): the one dispatch over the formats' decoders.
 // Each keeps its own policy -- an NDIF ADC chunk that runs short is
@@ -109,38 +103,38 @@ static int cm_decode_run(const cm_run_t *r, const uint8_t *in, uint8_t *buf, siz
         return r->out_len <= cap ? qcow2_decode_cluster(in, (size_t)r->in_len, r->type, buf, (size_t)r->out_len)
                                  : -EINVAL;
     default:
-        return -EINVAL; // zero and raw runs never reach the cache
+        return -EINVAL; // zero and raw runs are not decoded
     }
 }
 
-// Decode one compressed run for the chunk cache.
-static int64_t cm_fetch(void *ctx, uint64_t idx, uint8_t *buf, size_t cap) {
-    (void)idx;
-    cm_fetch_t *f = ctx;
-    const cm_run_t *r = f->run;
+// Decode compressed run `r` whole into `buf` (r->out_len bytes).  0 or a
+// negative errno; a failure is logged, and the guest sees a disk error for
+// every sector of the run.
+static int cm_decode(cm_src_t *m, const cm_run_t *r, uint8_t *buf) {
     uint8_t *in = malloc(r->in_len ? (size_t)r->in_len : 1);
     if (!in) {
-        LOG_ALERT("%s image: out of memory for a %llu-byte compressed chunk (%s)", f->m->what,
-                  (unsigned long long)r->in_len, f->m->key);
+        LOG_ALERT("%s image: out of memory for a %llu-byte compressed chunk (%s)", m->what,
+                  (unsigned long long)r->in_len, m->key);
         return -ENOMEM;
     }
-    int rc = r->in_len ? source_read_exact(f->m->data, r->in_off, in, (size_t)r->in_len) : 0;
+    int rc = r->in_len ? source_read_exact(m->data, r->in_off, in, (size_t)r->in_len) : 0;
     if (rc == 0) {
-        rc = cm_decode_run(r, in, buf, cap);
+        rc = cm_decode_run(r, in, buf, (size_t)r->out_len);
         if (rc != 0)
-            LOG(1, "%s chunk at %llu (type %#x) failed to decode: %d", f->m->what, (unsigned long long)r->out_off,
-                r->type, rc);
+            LOG(1, "%s chunk at %llu (type %#x) failed to decode: %d", m->what, (unsigned long long)r->out_off, r->type,
+                rc);
     }
-    // Either the compressed bytes could not be read or they did not decode:
-    // the guest sees a disk error for every sector of the run
     if (rc != 0)
-        LOG_ALERT("%s image: chunk at byte %llu unreadable (compressed at %llu, %llu bytes): error %d (%s)", f->m->what,
+        LOG_ALERT("%s image: chunk at byte %llu unreadable (compressed at %llu, %llu bytes): error %d (%s)", m->what,
                   (unsigned long long)r->out_off, (unsigned long long)r->in_off, (unsigned long long)r->in_len, rc,
-                  f->m->key);
+                  m->key);
     free(in);
-    return rc != 0 ? (rc < 0 ? rc : -EIO) : (int64_t)r->out_len;
+    return rc != 0 ? (rc < 0 ? rc : -EIO) : 0;
 }
 
+// Reads decode: a read of part of a compressed run decodes the whole run.
+// The chunk map holds nothing; its reader caches it in its runs
+// (source_cached, which asks cm_chunk), so each is decoded once.
 static int64_t cm_read(source_t *s, uint64_t off, void *buf, size_t len) {
     cm_src_t *m = s->ctx;
     if (off >= m->size)
@@ -169,19 +163,55 @@ static int64_t cm_read(source_t *s, uint64_t off, void *buf, size_t len) {
             int rc = source_read_exact(m->data, r->in_off + in, out + done, n);
             if (rc != 0)
                 return done ? (int64_t)done : rc;
+        } else if (in == 0 && n == r->out_len) {
+            int rc = cm_decode(m, r, out + done); // the whole run: straight into the reader's buffer
+            if (rc != 0)
+                return done ? (int64_t)done : rc;
         } else {
-            cm_fetch_t f = {m, r};
-            int64_t got =
-                chunk_cache_get(chunk_cache_images(), m->key, i, (size_t)r->out_len, in, out + done, n, cm_fetch, &f);
-            if (got < 0)
-                return done ? (int64_t)done : got;
-            if ((size_t)got != n)
-                return done ? (int64_t)done : -EIO;
+            uint8_t *tmp = malloc((size_t)r->out_len);
+            int rc = tmp ? cm_decode(m, r, tmp) : -ENOMEM;
+            if (rc == 0)
+                memcpy(out + done, tmp + in, n);
+            free(tmp);
+            if (rc != 0)
+                return done ? (int64_t)done : rc;
         }
         done += n;
         i++;
     }
     return (int64_t)done;
+}
+
+// A cache's unit (source_cached): a compressed run whole, a raw run in
+// SOURCE_CACHE_CHUNK pieces (aligned to the run), a zero run or a gap as
+// zeros.
+static int cm_chunk(source_t *s, uint64_t off, uint64_t *start, uint64_t *len) {
+    cm_src_t *m = s->ctx;
+    if (off >= m->size)
+        return 0;
+    size_t i = cm_find(m, off);
+    const cm_run_t *r = i < m->n_runs ? &m->runs[i] : NULL;
+    if (!r || off < r->out_off) {
+        uint64_t prev_end = i ? m->runs[i - 1].out_off + m->runs[i - 1].out_len : 0;
+        *start = prev_end;
+        *len = (r ? r->out_off : m->size) - prev_end;
+        return GS_CHUNK_ZERO;
+    }
+    if (r->kind == RUN_ZERO) {
+        *start = r->out_off;
+        *len = r->out_len;
+        return GS_CHUNK_ZERO;
+    }
+    if (r->kind == RUN_RAW) {
+        uint64_t in = off - r->out_off;
+        *start = r->out_off + in - in % SOURCE_CACHE_CHUNK;
+        uint64_t rest = r->out_off + r->out_len - *start;
+        *len = rest < SOURCE_CACHE_CHUNK ? rest : SOURCE_CACHE_CHUNK;
+        return GS_CHUNK_PLAIN;
+    }
+    *start = r->out_off;
+    *len = r->out_len;
+    return GS_CHUNK_DATA;
 }
 
 static uint64_t cm_size(source_t *s) {
@@ -210,7 +240,7 @@ static void cm_close(source_t *s) {
     cm_free(s->ctx);
 }
 
-static const source_ops_t cm_ops = {cm_read, cm_size, cm_key, cm_tier, cm_close};
+static const source_ops_t cm_ops = {cm_read, cm_size, cm_key, cm_tier, cm_close, NULL, cm_chunk};
 
 static cm_src_t *cm_new(source_t *data, const char *what, const char *what_upper) {
     cm_src_t *m = calloc(1, sizeof(*m));

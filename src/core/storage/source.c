@@ -182,7 +182,18 @@ static void pad_close(source_t *s) {
     free(p);
 }
 
-static const source_ops_t pad_ops = {pad_read, pad_size, pad_key, pad_tier, pad_close, NULL};
+// The parent's units over its own bytes; the zero tail has none.
+static int pad_chunk(source_t *s, uint64_t off, uint64_t *start, uint64_t *len) {
+    pad_src_t *p = s->ctx;
+    if (off >= p->psize)
+        return 0;
+    int kind = source_chunk(s->parent, off, start, len);
+    if (kind && *start + *len > p->psize)
+        *len = p->psize - *start;
+    return kind;
+}
+
+static const source_ops_t pad_ops = {pad_read, pad_size, pad_key, pad_tier, pad_close, NULL, pad_chunk};
 
 source_t *source_pad(source_t *parent, uint64_t size, uint64_t patch_off, const void *patch, size_t patch_len) {
     if (!parent)

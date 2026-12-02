@@ -946,11 +946,17 @@ static source_t *open_decoded(const char *path, image_t **img, char *err, size_t
     uint8_t tail[UDIF_TRAILER_SIZE];
     if (size >= sizeof(tail) && source_read_exact(data, size - sizeof(tail), tail, sizeof(tail)) == 0 &&
         udif_source_detect(tail, sizeof(tail))) {
-        source_t *s = udif_source_open_bounded(data, NDIF_MAX_CHUNK_BYTES, &e);
+        source_t *m = udif_source_open_bounded(data, NDIF_MAX_CHUNK_BYTES, &e);
         source_release(data);
-        if (!s)
+        if (!m) {
             snprintf(err, cap, "'%s' is a UDIF image this emulator cannot decode (%s)", path,
                      e == -ENOTSUP ? "unsupported compression" : strerror(e ? -e : EINVAL));
+            return NULL;
+        }
+        // Through the image cache, so a chunk larger than the writer's read
+        // is decoded once, not once per read
+        source_t *s = source_cached(m);
+        source_release(m);
         return s;
     }
     source_release(data);
@@ -2011,6 +2017,10 @@ static DEF_GETTER(cache_attr_stat) {
     return val_uint(8, v);
 }
 
+static DEF_GETTER(cache_attr_direct_bytes) {
+    return val_uint(8, source_cache_direct_bytes());
+}
+
 #define CACHE_STAT(nm, what)                                                                                           \
     {                                                                                                                  \
         .kind = MK_ATTR, .name = nm, .doc = what, .attr = {                                                            \
@@ -2032,8 +2042,8 @@ static const member_t files_cache_members[] = {
      .attr = {.type = VK_UINT, .get = cache_attr_spill_mb, .set = cache_attr_spill_mb_set}                                                                                                                                      },
     {.kind = MK_ATTR,
      .name = "image_mb",
-     .doc = "Memory, in MiB, for decoded chunks of compressed disk images (UDIF, NDIF); never spilled",
-     .attr = {.type = VK_UINT, .get = cache_attr_image_mb, .set = cache_attr_image_mb_set}                                                                                                                                      },
+     .doc = "Memory, in MiB, for the image cache: every disk image's bytes, raw or decoded from UDIF, NDIF or "
+            "QCOW2 (a compressed chunk held whole); never spilled",                                              .attr = {.type = VK_UINT, .get = cache_attr_image_mb, .set = cache_attr_image_mb_set}                          },
     {.kind = MK_ATTR,
      .name = "image_budget_mb",
      .doc = "The image budget in force, in MiB: image_mb is sized for 64 KiB chunks and is raised to hold as many "
@@ -2043,10 +2053,14 @@ static const member_t files_cache_members[] = {
     CACHE_STAT("hits", "Reads served without decoding again (memory or spill)"),
     CACHE_STAT("misses", "Reads that needed a chunk fetched"),
     CACHE_STAT("evictions", "Chunks pushed out of memory"),
-    CACHE_STAT("image_memory_bytes", "Bytes of decoded disk-image chunks held now"),
-    CACHE_STAT("image_hits", "Disk-image reads served without decoding again"),
-    CACHE_STAT("image_misses", "Disk-image reads that needed a chunk decoded"),
-    CACHE_STAT("image_evictions", "Decoded disk-image chunks dropped for room"),
+    CACHE_STAT("image_memory_bytes", "Bytes of disk-image units held now"),
+    CACHE_STAT("image_hits", "Disk-image units read from the cache"),
+    CACHE_STAT("image_misses", "Disk-image units read or decoded from the image"),
+    CACHE_STAT("image_evictions", "Disk-image units dropped for room"),
+    {.kind = MK_ATTR,
+     .name = "image_direct_bytes",
+     .doc = "Bytes of disk images read past the image cache: the plain bytes of reads of a megabyte or more",
+     .attr = {.type = VK_UINT, .get = cache_attr_direct_bytes, .set = NULL, .presentation_flags = VFLAG_VOLATILE}                                                                                                               },
 };
 
 static const class_desc_t files_cache_class = {

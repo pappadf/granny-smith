@@ -468,7 +468,8 @@ static void decode_close(peel_source_t *s) {
     free(d);
 }
 
-static const peel_source_ops_t decode_ops = {decode_read, decode_size, decode_key, decode_tier, decode_close, NULL};
+static const peel_source_ops_t decode_ops = {decode_read,  decode_size, decode_key, decode_tier,
+                                             decode_close, NULL,        NULL};
 
 // A decode-through source for fork `fork` of entry `i`: through `dec`
 // (owned), or decode() when it is NULL.  Retains `a`.

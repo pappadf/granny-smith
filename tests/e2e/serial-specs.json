@@ -3,6 +3,7 @@
   "scheduler-accelerated.spec.ts",
   "perf-bench.spec.ts",
   "perf-headbase.spec.ts",
+  "perf-disk-copy.spec.ts",
   "perf-jit.spec.ts",
   "perf-osx-interactive.spec.ts",
   "perf-boot-governor.spec.ts",

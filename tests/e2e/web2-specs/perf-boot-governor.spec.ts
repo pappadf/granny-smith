@@ -11,10 +11,13 @@
 // core for the guest's instruction count and cycles, so the readings line
 // up with the boot's phases (tests/bench/pm8500-boot-desktop.lua).
 //
-// Results are `PERFGOV t=<s> ...` (status bar) and `PERFGOVP t=<s> ...`
-// (core probe) lines on stdout -- a trace, not a gate.  Opt-in:
+// Results are `PERFGOV t=<s> ...` (status bar), `PERFGOVP t=<s> ...`
+// (core probe) and `PERFGOVC t=<s> ...` (the disk cache's counters,
+// files.cache: chunk reads the guest waited for, read-ahead, write-behind;
+// absent on a build without them) lines on stdout -- a trace, not a gate.  Opt-in:
 // PERF_BOOT_GOVERNOR=1.  PERF_SECS (default 300) bounds the run;
 // PERF_ENGINE=predecoded|jit|jit-kernel switches the engine first;
+// PERF_HD names another copy of the disk;
 // PERF_SPEED overrides the pacing (paced|accelerated|turbo); PERF_SETUP
 // runs shell lines (separated by ';') after the machine starts -- with
 // `log.perf_every = 1` the core's perf lines come out as `PERFLOG t=<s>`.
@@ -35,7 +38,8 @@ const terminalRun = (page: Page, line: string) =>
   typeLine(page, line, { settleMs: 100 });
 
 const ROM = path.join(DATA, "roms", "pm7500-pm8500-pm9500-96cd923d.rom");
-const HD = path.join(DATA, "systems", "system_7_6_170mb_24ac.img");
+// PERF_HD=<path>: another copy of the disk (a UDIF of it, say)
+const HD = process.env.PERF_HD ?? path.join(DATA, "systems", "system_7_6_170mb_24ac.img");
 const SECS = Number(process.env.PERF_SECS ?? 300);
 const POLL_MS = Number(process.env.PERF_POLL_MS ?? 500);
 const PROBE_MS = Number(process.env.PERF_PROBE_MS ?? 5000);
@@ -184,6 +188,11 @@ test("perf-boot-governor: pm8500 System 7.6 boot under the governor (trace)", as
       if (p)
         console.log(
           `PERFGOVP t=${((Date.now() - t0) / 1000).toFixed(1)} instr=${p[0]} cycles=${p[1]} wall_ns=${p[2]} pc=${p[3]} jit_instr=${p[4]} jit_compile_us=${p[5]} jit_deferred=${p[6]}`,
+        );
+      const c = await probe(page, ["files.cache.image_hits", "files.cache.image_misses", "files.cache.image_direct_bytes", "files.cache.image_memory_bytes"]);
+      if (c)
+        console.log(
+          `PERFGOVC t=${((Date.now() - t0) / 1000).toFixed(1)} image_hits=${c[0]} image_misses=${c[1]} image_direct_bytes=${c[2]} image_memory_bytes=${c[3]}`,
         );
     }
     if (Math.floor(t / 5) !== Math.floor((t + POLL_MS / 1000) / 5)) await collectPerfLines(page, t);

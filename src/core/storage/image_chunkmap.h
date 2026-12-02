@@ -8,8 +8,10 @@
 // Both formats describe the decoded disk as runs of sectors, each zero-fill,
 // a raw copy of a range of the data fork, or a compressed range (ADC, zlib).
 // The source maps a read to its runs: zero runs are zeros, raw runs are read
-// straight through, and a compressed run is decoded on first touch into the
-// chunk cache (chunk_cache.h) keyed by the source's identity, so it is
+// straight through, and a compressed run is decoded whole for any read of
+// it.  It holds nothing itself: it reports its runs as its units
+// (source_chunk), and the image cache over it (source_cached, source.h)
+// holds a compressed run whole and a zero run not at all, so a run is
 // decoded once however many blocks of it are read.  Nothing is written to
 // a scratch file; the decoded image never exists whole.
 //
@@ -42,8 +44,8 @@ source_t *udif_source_open(source_t *data, int *err);
 source_t *udif_source_open_bounded(source_t *data, size_t max_chunk, int *err);
 
 // The bound on a decoded chunk a foreign UDIF is opened in place with:
-// every cache miss decodes a whole chunk, so a 64 MB chunk would cost 64 MB
-// per miss.  Larger-chunked images are refused (-EFBIG); importing one
+// every read of a chunk the cache does not hold decodes it whole, so a 64 MB
+// chunk would cost 64 MB per miss.  Larger-chunked images are refused (-EFBIG); importing one
 // re-chunks it.  Default UDIF_INPLACE_MAX_CHUNK_DEFAULT; files.udif_max_chunk_kb.
 #define UDIF_INPLACE_MAX_CHUNK_DEFAULT (4u * 1024u * 1024u)
 size_t udif_inplace_max_chunk(void);
@@ -68,8 +70,8 @@ bool udif_xml_is_gs_profile(const char *xml, size_t len);
 bool udif_source_detect(const uint8_t *tail, size_t len);
 
 // The guest disk of a QEMU QCOW2 image (image_qcow2.h): its L1 and L2 tables
-// are read once, into runs -- raw host ranges, deflated clusters decoded
-// through the chunk cache, and zeros for what is unallocated.  NULL with
+// are read once, into runs -- raw host ranges, deflated clusters, and zeros
+// for what is unallocated.  NULL with
 // *err (-ENOTSUP for a backing file, encryption, an external data file or
 // zstd clusters; -EINVAL for a damaged map).
 source_t *qcow2_source_open(source_t *data, int *err);

@@ -610,14 +610,26 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
             return NULL;
         }
     }
+    // The disk's bytes, read through the image cache (source.h): one cache
+    // over the whole chain, its units the chunk map's own where there is one
+    source_t *cached = source_cached(view ? view : padded ? padded : u.data);
+    if (!cached) {
+        source_release(view);
+        source_release(padded);
+        format_unwrapped_free(&u);
+        image_close(image);
+        errno = ENOMEM;
+        return NULL;
+    }
     storage_config_t config = {0};
-    config.base = view ? view : padded ? padded : u.data;
+    config.base = cached;
     config.delta_path = image->delta_path;
     config.journal_path = image->journal_path;
     config.block_count = sectors;
     config.block_size = image->block_size;
     config.lazy = image->ghost_instance;
     status_t rc = storage_new(&config, &image->storage);
+    source_release(cached);
     source_release(view);
     source_release(padded);
     format_unwrapped_free(&u);

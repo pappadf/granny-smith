@@ -3,8 +3,9 @@
 
 // source_cache.c
 // Sources that add a cache or a lock around another: decode-through (one
-// primitive for everything expensive to re-read), the locked wrapper, and
-// the scratch sink peeler's compressed forks decode into.  See source.h.
+// primitive for everything expensive to re-read), the image cache, the
+// locked wrapper, and the scratch sink peeler's compressed forks decode
+// into.  See source.h.
 
 #include "source.h"
 
@@ -139,6 +140,226 @@ source_t *source_decode_through(source_t *src, chunk_cache_t *cache) {
 }
 
 // ============================================================================
+// The image cache
+// ============================================================================
+
+// A read this long takes its plain bytes straight from the source.
+#define CACHED_DIRECT (1u << 20)
+// A decoded unit longer than this is not held (the chunk maps bound theirs
+// well below it; this only guards the cache's memory).
+#define CACHED_UNIT_MAX (64u << 20)
+
+typedef struct {
+    source_t *src; // retained: the bytes
+    char *key; // the cache key: the source's key + "#c"
+    uint64_t size;
+    pthread_mutex_t mu; // serialises reads of src
+} cached_src_t;
+
+static uint64_t g_direct_bytes; // source_cache_direct_bytes
+
+// Keys some cached source holds now, so a new one over a key nobody holds
+// starts cold: a host file's key (path, size, mtime to the second) cannot
+// tell a file rewritten in the same second at the same size from the old.
+typedef struct live_key {
+    char *key;
+    int n;
+    struct live_key *next;
+} live_key_t;
+static live_key_t *g_live_keys;
+static pthread_mutex_t g_live_mu = PTHREAD_MUTEX_INITIALIZER;
+
+// Count a holder of `key`; true when it is the first.
+static bool live_key_add(const char *key) {
+    pthread_mutex_lock(&g_live_mu);
+    live_key_t *k = g_live_keys;
+    while (k && strcmp(k->key, key) != 0)
+        k = k->next;
+    bool first = !k;
+    if (!k && (k = calloc(1, sizeof(*k))) != NULL) {
+        k->key = gs_strdup(key);
+        if (k->key) {
+            k->next = g_live_keys;
+            g_live_keys = k;
+        } else {
+            free(k);
+            k = NULL; // (uncounted: the next one starts cold too, which is only slower)
+        }
+    }
+    if (k)
+        k->n++;
+    pthread_mutex_unlock(&g_live_mu);
+    return first;
+}
+
+static void live_key_drop(const char *key) {
+    pthread_mutex_lock(&g_live_mu);
+    for (live_key_t **pp = &g_live_keys; *pp; pp = &(*pp)->next) {
+        if (strcmp((*pp)->key, key) == 0) {
+            live_key_t *k = *pp;
+            if (--k->n == 0) {
+                *pp = k->next;
+                free(k->key);
+                free(k);
+            }
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_live_mu);
+}
+
+// The unit holding `off`: the source's own, else a SOURCE_CACHE_CHUNK-aligned
+// piece of plain bytes.  Its kind (GS_CHUNK_DATA / PLAIN / ZERO).
+static int cached_unit(cached_src_t *c, uint64_t off, uint64_t *start, uint64_t *len) {
+    int kind = source_chunk(c->src, off, start, len);
+    bool own =
+        kind && *len && off >= *start && off < *start + *len && (kind != GS_CHUNK_DATA || *len <= CACHED_UNIT_MAX);
+    if (!own) {
+        *start = off - off % SOURCE_CACHE_CHUNK;
+        *len = SOURCE_CACHE_CHUNK;
+        kind = GS_CHUNK_PLAIN;
+    } else if (kind == GS_CHUNK_PLAIN && *len > SOURCE_CACHE_CHUNK) {
+        // (plain bytes are held in pieces, however long the source's stretch)
+        uint64_t end = *start + *len;
+        *start += (off - *start) / SOURCE_CACHE_CHUNK * SOURCE_CACHE_CHUNK;
+        *len = end - *start < SOURCE_CACHE_CHUNK ? end - *start : SOURCE_CACHE_CHUNK;
+    }
+    if (*start + *len > c->size)
+        *len = c->size - *start;
+    return kind;
+}
+
+// [off, off + n) straight from the source.  0 or a negative errno.
+static int cached_read_direct(cached_src_t *c, uint64_t off, void *buf, size_t n) {
+    pthread_mutex_lock(&c->mu);
+    int rc = source_read_exact(c->src, off, buf, n);
+    pthread_mutex_unlock(&c->mu);
+    return rc;
+}
+
+// chunk_fetch_fn: unit `start` (its length is the cap) of the source.
+static int64_t cached_fetch(void *ctx, uint64_t start, uint8_t *buf, size_t cap) {
+    cached_src_t *c = ctx;
+    int rc = cached_read_direct(c, start, buf, cap);
+    return rc != 0 ? rc : (int64_t)cap;
+}
+
+static int64_t cached_read(source_t *s, uint64_t off, void *buf, size_t len) {
+    cached_src_t *c = s->ctx;
+    if (off >= c->size)
+        return 0;
+    if (len > c->size - off)
+        len = (size_t)(c->size - off);
+    bool bulk = len >= CACHED_DIRECT;
+    uint8_t *out = buf;
+    size_t done = 0;
+    while (done < len) {
+        uint64_t at = off + done, start = 0, ulen = 0;
+        int kind = cached_unit(c, at, &start, &ulen);
+        size_t n = start + ulen - at < len - done ? (size_t)(start + ulen - at) : len - done;
+        if (kind == GS_CHUNK_ZERO) {
+            memset(out + done, 0, n);
+        } else if (kind == GS_CHUNK_PLAIN && bulk) {
+            // A bulk read takes plain bytes straight from the source: the run
+            // of plain units from here in one read
+            size_t run = n;
+            while (done + run < len) {
+                uint64_t s2 = 0, l2 = 0;
+                if (cached_unit(c, at + run, &s2, &l2) != GS_CHUNK_PLAIN)
+                    break;
+                run += s2 + l2 - (at + run) < len - done - run ? (size_t)(s2 + l2 - (at + run)) : len - done - run;
+            }
+            int rc = cached_read_direct(c, at, out + done, run);
+            if (rc != 0)
+                return done ? (int64_t)done : rc;
+            __atomic_fetch_add(&g_direct_bytes, run, __ATOMIC_RELAXED);
+            n = run;
+        } else {
+            int64_t got = chunk_cache_get(chunk_cache_images(), c->key, start, (size_t)ulen, at - start, out + done, n,
+                                          cached_fetch, c);
+            if (got < 0 || (size_t)got != n) {
+                // The unit would not read whole (a bad sector in it, a file
+                // cut short): this piece alone, straight from the source,
+                // so only what is unreadable fails
+                int rc = cached_read_direct(c, at, out + done, n);
+                if (rc != 0)
+                    return done ? (int64_t)done : rc;
+            }
+        }
+        done += n;
+    }
+    return (int64_t)done;
+}
+
+static uint64_t cached_size(source_t *s) {
+    return ((cached_src_t *)s->ctx)->size;
+}
+
+static const char *cached_key(source_t *s) {
+    return source_key(((cached_src_t *)s->ctx)->src);
+}
+
+static source_tier_t cached_tier(source_t *s) {
+    return source_tier(((cached_src_t *)s->ctx)->src);
+}
+
+static int cached_chunk(source_t *s, uint64_t off, uint64_t *start, uint64_t *len) {
+    cached_src_t *c = s->ctx;
+    return off < c->size ? cached_unit(c, off, start, len) : 0;
+}
+
+// A "not yet" from the source passes through a read; so does the wait.
+static int cached_poll(source_t *s, int timeout_ms) {
+    return source_poll(((cached_src_t *)s->ctx)->src, timeout_ms);
+}
+
+static void cached_close(source_t *s) {
+    cached_src_t *c = s->ctx;
+    if (!c)
+        return;
+    if (c->key)
+        live_key_drop(c->key);
+    source_release(c->src);
+    pthread_mutex_destroy(&c->mu);
+    free(c->key);
+    free(c);
+}
+
+static const source_ops_t cached_ops = {cached_read,  cached_size, cached_key,  cached_tier,
+                                        cached_close, cached_poll, cached_chunk};
+
+bool source_is_cached(source_t *src) {
+    return src && src->ops == &cached_ops;
+}
+
+source_t *source_cached(source_t *src) {
+    if (!src)
+        return NULL;
+    if (source_is_cached(src))
+        return source_retain(src);
+    cached_src_t *c = calloc(1, sizeof(*c));
+    if (!c)
+        return NULL;
+    pthread_mutex_init(&c->mu, NULL);
+    c->src = source_retain(src);
+    c->size = source_size(src);
+    const char *k = source_key(src);
+    c->key = str_printf("%s#c", k ? k : "");
+    if (!c->key) {
+        source_t tmp = {.ctx = c};
+        cached_close(&tmp);
+        return NULL;
+    }
+    if (live_key_add(c->key))
+        chunk_cache_drop_key(chunk_cache_images(), c->key);
+    return source_new(&cached_ops, c, NULL);
+}
+
+uint64_t source_cache_direct_bytes(void) {
+    return __atomic_load_n(&g_direct_bytes, __ATOMIC_RELAXED);
+}
+
+// ============================================================================
 // Locked wrapper
 // ============================================================================
 
@@ -186,7 +407,12 @@ static void lock_close(source_t *s) {
     free(l);
 }
 
-static const source_ops_t lock_ops = {lock_read, lock_size, lock_key, lock_tier, lock_close, lock_poll};
+// (A unit is fixed by the source's layout: no lock needed to ask.)
+static int lock_chunk(source_t *s, uint64_t off, uint64_t *start, uint64_t *len) {
+    return source_chunk(((lock_src_t *)s->ctx)->src, off, start, len);
+}
+
+static const source_ops_t lock_ops = {lock_read, lock_size, lock_key, lock_tier, lock_close, lock_poll, lock_chunk};
 
 source_t *source_locked(source_t *src) {
     if (!src)

@@ -176,7 +176,18 @@ typedef struct {
     // when it may, PEEL_EAGAIN on timeout, or a negative error.  NULL for
     // every source that never says "not yet".
     int (*poll)(peel_source_t *s, int timeout_ms);
+    // Optional: the natural unit of the byte at `off` -- [*start, *start +
+    // *len): PEEL_CHUNK_DATA, a stretch that costs one decode however little
+    // of it is read (a compressed chunk); PEEL_CHUNK_PLAIN, bytes read as
+    // they are stored; PEEL_CHUNK_ZERO, all zeros (nothing to read or keep);
+    // or 0 when the source has no units of its own.  A cache sizes its
+    // entries by it (source_cached).
+    int (*chunk)(peel_source_t *s, uint64_t off, uint64_t *start, uint64_t *len);
 } peel_source_ops_t;
+
+#define PEEL_CHUNK_DATA  1
+#define PEEL_CHUNK_ZERO  2
+#define PEEL_CHUNK_PLAIN 3
 
 struct peel_source {
     const peel_source_ops_t *ops;
@@ -190,6 +201,10 @@ struct peel_source {
 peel_source_t *peel_source_new(const peel_source_ops_t *ops, void *ctx, peel_source_t *parent);
 peel_source_t *peel_source_retain(peel_source_t *s);
 void peel_source_release(peel_source_t *s);
+
+// The natural unit of the byte at `off` (the `chunk` op), or 0 when the
+// source has none.
+int peel_source_chunk(peel_source_t *s, uint64_t off, uint64_t *start, uint64_t *len);
 
 // Thin wrappers over the ops.
 int64_t peel_source_read(peel_source_t *s, uint64_t off, void *buf, size_t len);

@@ -125,6 +125,15 @@ static inline const char *source_key(source_t *s) {
 static inline source_tier_t source_tier(source_t *s) {
     return peel_source_tier(s);
 }
+// The natural unit of the byte at `off` (peel_source_ops_t.chunk):
+// GS_CHUNK_DATA (costs a decode), GS_CHUNK_PLAIN (stored bytes),
+// GS_CHUNK_ZERO, or 0 when the source has none.
+#define GS_CHUNK_DATA  PEEL_CHUNK_DATA
+#define GS_CHUNK_ZERO  PEEL_CHUNK_ZERO
+#define GS_CHUNK_PLAIN PEEL_CHUNK_PLAIN
+static inline int source_chunk(source_t *s, uint64_t off, uint64_t *start, uint64_t *len) {
+    return peel_source_chunk(s, off, start, len);
+}
 
 // Exactly `len` bytes at `off`, waiting out GS_EAGAIN with source_poll:
 // 0, or a negative errno (-EIO when short).
@@ -178,6 +187,31 @@ struct chunk_cache;
 // (and, with spill, never a restart).  Its tier is EARNED.  Retains `src`.
 // `cache` NULL means chunk_cache_default().
 source_t *source_decode_through(source_t *src, struct chunk_cache *cache);
+
+// === The image cache ========================================================
+//
+// A disk image's decoded bytes -- a raw file, a DiskCopy payload, a UDIF,
+// NDIF or QCOW2 chunk map, an archive member -- read through one cache,
+// whoever reads them: the storage engine for a guest, the VFS for a
+// browser of the disk, a conversion.  `source_cached` holds `src`'s bytes
+// in the image chunk cache (chunk_cache_images()) in src's natural units
+// (source_chunk): a unit that costs a decode is held whole, so it is
+// decoded once however it is read; plain bytes (stored as they are, or a
+// source with no units) in pieces of SOURCE_CACHE_CHUNK; an all-zero unit
+// is served without being held.  A read of a megabyte or more takes its
+// plain bytes straight from `src` (a bulk copy would only push out what is
+// read often), but its decoded units still through the cache.  The result
+// is thread-safe whatever `src` is: hits never wait for a reader, and the
+// reads of `src` it makes are serialised.  Wrapping a cached source
+// returns it.  Retains `src`; the result has its key and tier.
+#define SOURCE_CACHE_CHUNK (64u << 10)
+source_t *source_cached(source_t *src);
+bool source_is_cached(source_t *src);
+
+// Bytes of plain data cached sources have read past the cache, in reads of a
+// megabyte or more, since start (files.cache.image_direct_bytes; the cache's
+// own counters are chunk_cache_stats of chunk_cache_images()).
+uint64_t source_cache_direct_bytes(void);
 
 // Serialise every read of `src` behind a lock of its own, so sources that are
 // not thread-safe (a peeler decode, a chunk map) can be read by the emulator

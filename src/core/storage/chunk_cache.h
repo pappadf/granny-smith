@@ -44,15 +44,15 @@ void chunk_cache_free(chunk_cache_t *c);
 // natively).
 chunk_cache_t *chunk_cache_default(void);
 
-// The cache chunk-mapped disk images (UDIF, NDIF) decode into: memory only,
-// never spilled.  The compressed image is the persistent form, and spilling
-// its decoded chunks would rebuild the expanded image on disk -- in the
+// The image cache's store (source_cached, source.h): every disk image's
+// bytes -- raw, or decoded from UDIF, NDIF or QCOW2 -- in memory only, never
+// spilled.  A compressed image is the persistent form, and spilling its
+// decoded chunks would rebuild the expanded image on disk -- in the
 // browser, in the origin's quota -- which is what storing it compressed
-// avoids.  Re-inflating a 64 KB chunk costs well under a millisecond.
-// Budget GS_IMAGE_CACHE_MB (default 16 MiB), sized for 64 KiB chunks: it is
-// raised to hold as many chunks of the largest size decoded (up to 256 MiB),
-// since an image written with 1 MiB chunks would otherwise fit only 16 of
-// them and thrash (#377).
+// avoids.  Budget GS_IMAGE_CACHE_MB (default 128 MiB), sized for 64 KiB
+// chunks: it is raised to hold as many chunks of the largest size held (up
+// to 256 MiB), since an image written with 1 MiB chunks would otherwise fit
+// only that many of them and thrash (#377).
 chunk_cache_t *chunk_cache_images(void);
 
 // Set the image cache's budget and the chunk-count floor that goes with it.

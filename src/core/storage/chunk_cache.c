@@ -377,13 +377,14 @@ chunk_cache_t *chunk_cache_default(void) {
 }
 
 static chunk_cache_t *g_images;
-#define IMAGE_REF_CHUNK (64u << 10) // the chunk size the image budget is sized for
-#define IMAGE_FLOOR_CAP (256ull << 20) // the most the chunk-count floor raises it to
+#define IMAGE_DEFAULT_MB 128 // the default budget: a boot's working set, raw images included
+#define IMAGE_REF_CHUNK  (64u << 10) // the chunk size the image budget is sized for
+#define IMAGE_FLOOR_CAP  (256ull << 20) // the most the chunk-count floor raises it to
 static pthread_once_t g_images_once = PTHREAD_ONCE_INIT;
 
 static void images_init(void) {
     g_images = chunk_cache_new(0, NULL, 0);
-    chunk_cache_images_set_budget(g_images, (size_t)env_mib("GS_IMAGE_CACHE_MB", 16ull << 20));
+    chunk_cache_images_set_budget(g_images, (size_t)env_mib("GS_IMAGE_CACHE_MB", (uint64_t)IMAGE_DEFAULT_MB << 20));
 }
 
 void chunk_cache_images_set_budget(chunk_cache_t *c, size_t mem_budget) {

@@ -14,6 +14,7 @@
 // Toast-mastered UDZO CD image and Jonathan Levin's "Demystifying the DMG
 // File Format".
 
+#include "chunk_cache.h"
 #include "codec.h"
 #include "image_chunkmap.h"
 #include "image_udif.h"
@@ -786,6 +787,42 @@ TEST(udif_image_with_every_chunk_type_reads_back) {
         ASSERT_EQ_INT(0, memcmp(back, disk + off, n));
     }
     free(back);
+
+    // Through the image cache (source_cached): the same bytes; each
+    // compressed run is held whole and decoded once however it is read, and
+    // the zero run is never held.
+    chunk_cache_t *cc = chunk_cache_images();
+    size_t data_units = 0, data_bytes = 0;
+    for (size_t i = 0; i < np; i++)
+        if (parts[i].type != UDIF_CHUNK_ZERO) {
+            data_units++; // (each run here is under SOURCE_CACHE_CHUNK: one unit)
+            data_bytes += parts[i].len;
+        }
+    uint64_t ustart = 0, ulen = 0;
+    ASSERT_EQ_INT(GS_CHUNK_ZERO, source_chunk(s, 100, &ustart, &ulen));
+    ASSERT_TRUE(ustart == 0 && ulen == 2048);
+    ASSERT_EQ_INT(GS_CHUNK_PLAIN, source_chunk(s, 2048 + 9, &ustart, &ulen));
+    ASSERT_TRUE(ustart == 2048 && ulen == 1024);
+    ASSERT_EQ_INT(GS_CHUNK_DATA, source_chunk(s, chunks[4].sector * 512 + 9, &ustart, &ulen));
+    ASSERT_TRUE(ustart == chunks[4].sector * 512 && ulen == chunks[4].count * 512);
+    source_t *c = source_cached(s);
+    ASSERT_TRUE(c != NULL);
+    chunk_cache_stats_t c0, c1;
+    chunk_cache_stats(cc, &c0);
+    back = malloc(disk_len);
+    for (int round = 0; round < 2; round++)
+        for (size_t off = 0; off < disk_len; off += 1531) {
+            size_t n = disk_len - off < 700 ? disk_len - off : 700;
+            ASSERT_EQ_INT(0, source_read_exact(c, off, back, n));
+            ASSERT_EQ_INT(0, memcmp(back, disk + off, n));
+        }
+    free(back);
+    chunk_cache_stats(cc, &c1);
+    ASSERT_EQ_INT((int)data_units, (int)(c1.misses - c0.misses));
+    ASSERT_EQ_INT((int)data_bytes, (int)(c1.mem_bytes - c0.mem_bytes)); // (the zero run is not held)
+    ASSERT_TRUE(source_cached(c) == c); // (wrapping a cached source adds nothing)
+    source_release(c);
+    source_release(c);
     source_release(s);
     source_release(host);
 
@@ -793,6 +830,70 @@ TEST(udif_image_with_every_chunk_type_reads_back) {
         free(parts[i].data);
     free(raw);
     free(disk);
+    free(xml);
+    free(b64);
+    free(mish);
+}
+
+// A bulk read (a megabyte or more, as a conversion makes) through the image
+// cache: a compressed chunk larger than the read is decoded once, not once
+// per read that touches it, and the stored run after it is read straight
+// from the image.
+TEST(udif_image_cache_decodes_a_large_chunk_once) {
+    const size_t big = 5u << 19, rawn = 1u << 20; // 2.5 MiB of zlib, 1 MiB stored
+    size_t zlen = 0;
+    uint8_t *z = zlib_stored_run('q', big, &zlen);
+    size_t fork_len = zlen + rawn, disk_len = big + rawn;
+    uint8_t *disk = malloc(disk_len);
+    memset(disk, 'q', big);
+    for (size_t i = 0; i < rawn; i++)
+        disk[big + i] = (uint8_t)(i * 7 + 3);
+    test_chunk_t chunks[2] = {
+        {UDIF_CHUNK_ZLIB, 0,         big / 512,  0,    zlen},
+        {UDIF_CHUNK_RAW,  big / 512, rawn / 512, zlen, rawn}
+    };
+    size_t mish_len = 0;
+    uint8_t *mish = build_mish(0, disk_len / 512, codec_crc32(0, disk, disk_len), chunks, 2, &mish_len);
+    char *b64 = base64_encode(mish, mish_len);
+    char *xml = build_plist("whole disk (Apple_HFS : 0)", b64);
+    size_t xml_len = strlen(xml);
+    size_t img_len = fork_len + xml_len + UDIF_TRAILER_SIZE;
+    uint8_t *img = malloc(img_len);
+    memcpy(img, z, zlen);
+    memcpy(img + zlen, disk + big, rawn);
+    memcpy(img + fork_len, xml, xml_len);
+    uint8_t *t = img + fork_len + xml_len;
+    build_trailer(t);
+    w_u64(t + KOLY_DATA_LENGTH, fork_len);
+    w_u32(t + 0x58, codec_crc32(0, img, fork_len));
+    w_u64(t + KOLY_XML_OFFSET, fork_len);
+    w_u64(t + KOLY_XML_LENGTH, xml_len);
+    w_u64(t + KOLY_SECTORS, disk_len / 512);
+
+    source_t *host = source_memory(img, img_len, true, "large-chunk.dmg");
+    int err = 0;
+    source_t *s = udif_source_open(host, &err);
+    ASSERT_TRUE(s != NULL);
+    source_t *c = source_cached(s);
+    ASSERT_TRUE(c != NULL);
+    chunk_cache_stats_t c0, c1;
+    chunk_cache_stats(chunk_cache_images(), &c0);
+    uint64_t d0 = source_cache_direct_bytes();
+    // 1 MiB reads from half a megabyte in: two straddle the chunk, one the stored run
+    uint8_t *back = malloc(1u << 20);
+    for (size_t off = 1u << 19; off < disk_len; off += 1u << 20) {
+        ASSERT_EQ_INT(0, source_read_exact(c, off, back, 1u << 20));
+        ASSERT_EQ_INT(0, memcmp(back, disk + off, 1u << 20));
+    }
+    free(back);
+    chunk_cache_stats(chunk_cache_images(), &c1);
+    ASSERT_EQ_INT(1, (int)(c1.misses - c0.misses)); // the chunk, decoded once
+    ASSERT_TRUE(source_cache_direct_bytes() - d0 == rawn); // the stored run, past the cache
+    source_release(c);
+    source_release(s);
+    source_release(host);
+    free(disk);
+    free(z);
     free(xml);
     free(b64);
     free(mish);
@@ -820,6 +921,7 @@ int main(void) {
     RUN(udif_decode_adc_chunk);
     RUN(udif_decode_compressed_chunks);
     RUN(udif_image_with_every_chunk_type_reads_back);
+    RUN(udif_image_cache_decodes_a_large_chunk_once);
     fprintf(stderr, "All udif tests passed.\n");
     return 0;
 }
