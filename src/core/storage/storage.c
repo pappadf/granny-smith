@@ -111,6 +111,9 @@ typedef struct {
 struct storage_t {
     source_t *base; // Original image, read-only: cached or locked, so any thread may read it
     FILE *delta_fp; // Delta file, read-write, kept open
+    uint8_t *wbuf; // guest writes not yet in delta_fp: one run, adjacent in the delta (delta_flush)
+    off_t wbuf_pos; // where the run goes in the delta
+    size_t wbuf_len; // its bytes; 0 when empty
     FILE *journal_fp; // Preimage journal, append+read, kept open
 
     uint8_t *bitmap; // Current modification bitmap (in memory)
@@ -304,14 +307,67 @@ static uint64_t slot_bytes(const storage_t *s) {
     return (uint64_t)s->cluster_blocks * s->block_size;
 }
 
+// The guest's writes reach the delta in runs: a write that lands right after
+// the previous one in the delta joins it in memory, and the run goes out in
+// one host write when the next write does not follow it, it is full, or
+// anything else touches the file -- every other access seeks through
+// delta_seek, which writes it first, so the file always reads as written.
+// In the browser each host call is a round trip to the file system's thread
+// (~1.4 ms), and a copy's 512-byte writes were each one.  What is held is
+// only ever uncommitted: a commit, a checkpoint and an export flush first,
+// and the bitmap on disk never names a block still held.
+#define DELTA_RUN_MAX (256u << 10)
+
+// Write the held run to the delta.  On failure the run stays held (a later
+// flush tries again), and the caller reports the error.
+static status_t delta_flush(storage_t *s) {
+    if (!s->wbuf_len)
+        return STATUS_OK;
+    if (fseeko(s->delta_fp, s->wbuf_pos, SEEK_SET) != 0 || fwrite(s->wbuf, s->wbuf_len, 1, s->delta_fp) != 1) {
+        LOG_ALERT("disk write failed: %zu bytes at %lld of the delta %s: %s", s->wbuf_len, (long long)s->wbuf_pos,
+                  s->delta_path, strerror(errno));
+        clearerr(s->delta_fp);
+        return STATUS_E_IO;
+    }
+    s->wbuf_len = 0;
+    return STATUS_OK;
+}
+
+// fseeko on the delta, the held run written first.  0 or -1, as fseeko.
+static int delta_seek(storage_t *s, off_t pos, int whence) {
+    if (delta_flush(s) != STATUS_OK)
+        return -1;
+    return fseeko(s->delta_fp, pos, whence);
+}
+
+// Hold the block for `pos`: joined to the run when it follows it, else the
+// run is written and a new one started.
+static status_t delta_hold(storage_t *s, off_t pos, const void *block) {
+    size_t bs = s->block_size;
+    if (s->wbuf_len && (pos != s->wbuf_pos + (off_t)s->wbuf_len || s->wbuf_len + bs > DELTA_RUN_MAX)) {
+        status_t rc = delta_flush(s);
+        if (rc != STATUS_OK)
+            return rc;
+    }
+    if (!s->wbuf && !(s->wbuf = malloc(DELTA_RUN_MAX)))
+        return STATUS_E_NOMEM;
+    if (!s->wbuf_len)
+        s->wbuf_pos = pos;
+    memcpy(s->wbuf + s->wbuf_len, block, bs);
+    s->wbuf_len += bs;
+    return STATUS_OK;
+}
+
 // Cut the data area back to the slots in use, dropping any slot allocated
 // after them (v2).
 static status_t delta_truncate_slots(storage_t *s) {
     if (s->version != STORAGE_DELTA_VERSION || !s->delta_fp)
         return STATUS_OK; // (no delta file yet: nothing was ever written)
+    if (delta_flush(s) != STATUS_OK)
+        return STATUS_E_IO;
     fflush(s->delta_fp);
     off_t want = (off_t)(s->data_offset + s->slots_used * slot_bytes(s));
-    if (fseeko(s->delta_fp, 0, SEEK_END) != 0)
+    if (delta_seek(s, 0, SEEK_END) != 0)
         return STATUS_E_IO;
     off_t have = ftello(s->delta_fp);
     if (have > want && ftruncate(fileno(s->delta_fp), want) != 0) {
@@ -396,7 +452,7 @@ static status_t delta_write_header(storage_t *s) {
         WR_LE64(h + 32, s->slots_committed);
         len = STORAGE_DELTA_HEADER_SIZE;
     }
-    if (fseeko(s->delta_fp, 0, SEEK_SET) != 0 || fwrite(h, len, 1, s->delta_fp) != 1)
+    if (delta_seek(s, 0, SEEK_SET) != 0 || fwrite(h, len, 1, s->delta_fp) != 1)
         return STATUS_E_IO;
     return STATUS_OK;
 }
@@ -430,7 +486,7 @@ static status_t delta_layout_init(storage_t *s) {
 // Read and validate the delta file header; sets the version and layout.
 static status_t delta_read_header(storage_t *s) {
     uint8_t h[STORAGE_DELTA_HEADER_SIZE];
-    if (fseeko(s->delta_fp, 0, SEEK_SET) != 0 || fread(h, STORAGE_DELTA_HEADER_V1, 1, s->delta_fp) != 1)
+    if (delta_seek(s, 0, SEEK_SET) != 0 || fread(h, STORAGE_DELTA_HEADER_V1, 1, s->delta_fp) != 1)
         return STATUS_E_IO;
     if (memcmp(h, STORAGE_DELTA_MAGIC, STORAGE_DELTA_MAGIC_SIZE) != 0)
         return STATUS_E_INVAL;
@@ -460,8 +516,10 @@ static status_t delta_read_header(storage_t *s) {
 static status_t delta_flush_bitmaps(storage_t *s) {
     if (!s->delta_fp)
         return STATUS_OK; // a lazy instance nothing has written: no file to flush
+    if (delta_flush(s) != STATUS_OK)
+        return STATUS_E_IO;
     fflush(s->delta_fp);
-    if (fseeko(s->delta_fp, (off_t)s->bitmap_offset, SEEK_SET) != 0)
+    if (delta_seek(s, (off_t)s->bitmap_offset, SEEK_SET) != 0)
         return STATUS_E_IO;
     if (fwrite(s->bitmap, s->bitmap_bytes, 1, s->delta_fp) != 1)
         return STATUS_E_IO;
@@ -485,7 +543,7 @@ static status_t delta_flush_bitmaps(storage_t *s) {
 // would, and a current table naming one of them (a write-back torn by a
 // crash) falls back to the committed state.
 static status_t delta_read_bitmaps(storage_t *s) {
-    if (fseeko(s->delta_fp, (off_t)s->bitmap_offset, SEEK_SET) != 0)
+    if (delta_seek(s, (off_t)s->bitmap_offset, SEEK_SET) != 0)
         return STATUS_E_IO;
     if (fread(s->bitmap, s->bitmap_bytes, 1, s->delta_fp) != 1)
         return STATUS_E_IO;
@@ -678,8 +736,11 @@ status_t storage_delete(storage_t *storage) {
     free(storage->delta_path);
     free(storage->journal_path);
     source_release(storage->base);
-    if (storage->delta_fp)
+    if (storage->delta_fp) {
+        delta_flush(storage); // (uncommitted, but the next open may keep it: a lazy commit, a reboot)
         fclose(storage->delta_fp);
+    }
+    free(storage->wbuf);
     if (storage->journal_fp)
         fclose(storage->journal_fp);
     free(storage->bitmap);
@@ -717,7 +778,7 @@ status_t storage_read_block(storage_t *storage, uint64_t offset, void *buffer) {
         // Modified block — read from delta
         delta_layout_t l = layout_of(storage);
         off_t pos = delta_pos(&l, lba);
-        if (pos < 0 || fseeko(storage->delta_fp, pos, SEEK_SET) != 0 ||
+        if (pos < 0 || delta_seek(storage, pos, SEEK_SET) != 0 ||
             fread(buffer, storage->block_size, 1, storage->delta_fp) != 1) {
             int e = errno;
             LOG_ALERT("disk read failed: block %u of the delta %s: %s", lba, storage->delta_path,
@@ -827,8 +888,7 @@ status_t storage_write_block(storage_t *storage, uint64_t offset, const void *bu
     // Capture preimage if this block was committed and not yet journaled
     if (bitmap_test(storage->committed_bitmap, lba) && !journal_has_lba(storage, lba)) {
         uint8_t old[STORAGE_MAX_BLOCK_SIZE];
-        if (fseeko(storage->delta_fp, pos, SEEK_SET) != 0 ||
-            fread(old, storage->block_size, 1, storage->delta_fp) != 1) {
+        if (delta_seek(storage, pos, SEEK_SET) != 0 || fread(old, storage->block_size, 1, storage->delta_fp) != 1) {
             LOG_ALERT("disk write failed: cannot read block %u's preimage from the delta %s: %s", lba,
                       storage->delta_path, strerror(errno));
             return STATUS_E_IO;
@@ -840,17 +900,15 @@ status_t storage_write_block(storage_t *storage, uint64_t offset, const void *bu
         }
     }
 
-    // Write new data to delta
-    if (fseeko(storage->delta_fp, pos, SEEK_SET) != 0 ||
-        fwrite(buffer, storage->block_size, 1, storage->delta_fp) != 1) {
-        LOG_ALERT("disk write failed: block %u to the delta %s: %s", lba, storage->delta_path, strerror(errno));
-        return STATUS_E_IO;
-    }
+    // Write new data to delta (held while the next write may join it)
+    status_t hrc = delta_hold(storage, pos, buffer);
+    if (hrc != STATUS_OK)
+        return hrc;
 
     // Update the bitmap in memory only.  The delta's on-disk bitmap changes
     // at the next commit, and delta_flush_bitmaps flushes the block data
     // first, so the bitmap on disk never names a block whose write is still
-    // sitting in this FILE's buffer.
+    // held or sitting in this FILE's buffer.
     bitmap_set(storage->bitmap, lba);
     storage->bitmap_dirty = true;
 
@@ -910,7 +968,7 @@ status_t storage_apply_rollback(storage_t *storage) {
             return STATUS_E_INVAL;
         // Write preimage back to delta
         off_t pos = delta_pos(&l, lba);
-        if (pos < 0 || fseeko(storage->delta_fp, pos, SEEK_SET) != 0 ||
+        if (pos < 0 || delta_seek(storage, pos, SEEK_SET) != 0 ||
             fwrite(data, storage->block_size, 1, storage->delta_fp) != 1)
             return STATUS_E_IO;
     }
@@ -1286,6 +1344,8 @@ static int stream_blocks(const block_src_view_t *storage, void *context, storage
 status_t storage_save_state(storage_t *storage, void *context, storage_write_callback_t write_cb) {
     if (!storage || !context || !write_cb)
         return STATUS_E_INVAL;
+    if (storage->delta_fp && delta_flush(storage) != STATUS_OK)
+        return STATUS_E_IO;
     block_src_view_t v = {
         .base = storage->base,
         .delta_fp = storage->delta_fp,
@@ -1319,8 +1379,10 @@ storage_export_view_t *storage_export_view_begin(storage_t *storage) {
         return NULL;
     // What the guest wrote so far is in the delta file once flushed; the
     // bitmap copy names those blocks.
-    if (storage->delta_fp)
-        fflush(storage->delta_fp);
+    if (storage->delta_fp && (delta_flush(storage) != STATUS_OK || fflush(storage->delta_fp) != 0)) {
+        free(v);
+        return NULL;
+    }
     v->bitmap_copy = malloc(storage->bitmap_bytes);
     if (!v->bitmap_copy) {
         free(v);
@@ -1476,7 +1538,7 @@ status_t storage_load_state(storage_t *storage, void *context, storage_read_call
 
         // Write out the staged run when this block does not extend it
         if (run && (run == chunk_blocks || pos != run_pos + (off_t)(run * storage->block_size))) {
-            if (fseeko(storage->delta_fp, run_pos, SEEK_SET) != 0 ||
+            if (delta_seek(storage, run_pos, SEEK_SET) != 0 ||
                 fwrite(buffer, storage->block_size, run, storage->delta_fp) != run) {
                 rc = STATUS_E_IO;
                 break;
@@ -1491,7 +1553,7 @@ status_t storage_load_state(storage_t *storage, void *context, storage_read_call
         bitmap_set(storage->bitmap, (uint32_t)block);
     }
     if (rc == STATUS_OK && run &&
-        (fseeko(storage->delta_fp, run_pos, SEEK_SET) != 0 ||
+        (delta_seek(storage, run_pos, SEEK_SET) != 0 ||
          fwrite(buffer, storage->block_size, run, storage->delta_fp) != run))
         rc = STATUS_E_IO;
 
