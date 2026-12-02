@@ -115,7 +115,7 @@ int storage_load_state(storage_t*, void* ctx, storage_read_callback_t cb);
 
 Nothing reads the file past the run: every other access to the delta seeks through `delta_seek`, which writes the run first. That covers a read of any block in the delta, a preimage read, a commit, rollback, an export, a save state, a load and closing the disk. What is held is always uncommitted, so a crash loses nothing a commit promised. A run that cannot be written stays held, and the operation that tried (a read, a commit) fails with `STATUS_E_IO`, so a write the guest was told succeeded is never silently lost. The next flush tries again.
 
-Measured in the browser, an 8500 duplicating its 37 MB System Folder: _see the PR_. A disk thread doing the same writes behind the guest was built and measured against this, and dropped (`perf-disk-copy`).
+Measured in the browser (`perf-disk-copy`: an 8500, booted from an xz UDIF of its disk, duplicates its 37 MB System Folder in the Finder), the copy takes 11.5 s against 86 s writing a block at a time (medians of 3). A disk thread that queued the writes and wrote the same runs behind the guest was built and measured against this: 10.7 s. That 7 % was not worth a second thread touching the delta, so it was dropped.
 
 ## 7. Checkpoint Integration
 
