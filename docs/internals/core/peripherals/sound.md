@@ -58,8 +58,8 @@ Implications for emulation:
 Function: `sound_vbl(sound_t* sound)` in `src/core/peripherals/sound.c`.
 
 Per host VBL:
-1. Copy 370 sound bytes from the emulated RAM sound buffer into a local 370‑byte array (order adjusted for the System 6 offset `VBL_OFFSET = 90`).
-  - System 6 starts at an offset of 90 words into the sound buffer, determined by machine type byte from ROM (offset $08 from ROM base at $02AE). The offset is either 0x57 (87 decimal) or 0x5A (90 decimal) depending on machine type; the emulator uses 90.
+1. Copy 370 sound bytes from the emulated RAM sound buffer into a local 370‑byte array, in scan order starting at the scan anchor `VBL_OFFSET = 0`: the hardware reads word k during the horizontal blanking of line k, counting from the start of vertical blanking, so the scan is at word 0 when the VBL interrupt fires. Games that refill the whole buffer once per frame depend on this (Dark Castle writes words 40..369 then 0..39 just after the VBL interrupt; any later anchor splices old and new data twice per frame, heard as a 60 Hz click).
+  - The ROM Sound Driver starts *writing* at an offset of 87 or 90 words into the sound buffer, chosen from the machine type byte in ROM (offset $08 from ROM base at $02AE: 0x57 = 87 or 0x5A = 90). That is the driver's write phase, not the scan position.
   - The following code from the original ROM illustrates this logic:
 
     ```assembly
