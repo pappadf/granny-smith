@@ -626,9 +626,6 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
     machine_part_object(cfg, checkpoint, rtc_object(cfg->rtc));
 
     cfg->scc = scc_init(cfg->scheduler, compact_scc_irq, cfg);
-    // The serial controller is machine.serial (it was machine.scc)
-    object_set_name(scc_object(cfg->scc), "serial");
-    object_forward(machine_object(), "scc", scc_object(cfg->scc));
     st->scc_decode = (board_io_row_dev_t){.rows = compact_scc_rows,
                                           .mirror = ~0u,
                                           .port = &scc_reg_port,
@@ -677,7 +674,7 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
         // The ADB transceiver behind the VIA shift register and PB3-PB5, as
         // on the SE/30 (Guide 2e, ch. 8).  Keyboard and mouse are its devices.
         cfg->adb = adb_init(cfg->via1, cfg->scheduler);
-        machine_part_object(cfg, checkpoint, adb_attach_object(cfg->adb, machine_object(), "adb_transceiver"));
+        machine_part_adb(cfg, checkpoint, true);
     } else {
         cfg->mouse = mouse_init(cfg->scheduler, cfg->scc, cfg->via1);
         machine_part_object(cfg, checkpoint, mouse_attach_object(cfg->mouse, st->board_object, "mouse"));

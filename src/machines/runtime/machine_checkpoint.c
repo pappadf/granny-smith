@@ -232,7 +232,7 @@ static void pmmu_restored(void *ctx) {
 }
 
 void machine_part_pmmu(config_t *cfg, checkpoint_t *cp, mmu_state_t *mmu, via_t *pre, via_t *post) {
-    machine_part_obj(cfg, cp, "mmu", part_save_mmu, part_load_mmu, mmu);
+    machine_part_obj(cfg, cp, "machine.cpu.mmu", part_save_mmu, part_load_mmu, mmu);
     const pmmu_restored_t r = {cfg, mmu, pre, post};
     machine_part_restored_copy(cfg, cp, pmmu_restored, &r, sizeof r);
 }
@@ -246,4 +246,15 @@ static void part_load_images(void *obj, checkpoint_t *cp) {
 
 void machine_part_images(config_t *cfg, checkpoint_t *cp) {
     machine_part_obj(cfg, cp, "images", mac_checkpoint_save_images_part, part_load_images, cfg);
+}
+
+// Register cfg->adb (see the header).
+void machine_part_adb(config_t *cfg, checkpoint_t *cp, bool transceiver) {
+    if (transceiver) {
+        machine_part_object(cfg, cp, adb_attach_object(cfg->adb, machine_object(), "adb_transceiver"));
+        return;
+    }
+    // The companion's bus (Egret, Cuda, the SWIM IOP): its node comes with
+    // the companion's own
+    machine_part_device(cfg, cp, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
 }

@@ -36,7 +36,7 @@ LOG_USE_CATEGORY_NAME("ppc");
 // These must stay at file scope: a block-scope `static const class_desc_t x;`
 // is not a declaration of the file-scope object, it is a *new* zero-filled
 // one that shadows it, so object_new() would bind an empty member table.
-static const class_desc_t ppc_cpu_class;
+static const class_desc_t *ppc_class_for(int model);
 static const class_desc_t ppc_mmu_class;
 static const class_desc_t ppc_fpu_class;
 
@@ -894,7 +894,7 @@ ppc_t *ppc_init(int cpu_model) {
     ppc_reset(p);
 
     // Object-tree binding: the main CPU owns `machine.cpu`.
-    p->cpu_object = object_new(&ppc_cpu_class, p, "cpu");
+    p->cpu_object = object_new(ppc_class_for(p->cpu_model), p, "cpu");
     if (p->cpu_object) {
         object_set_label(p->cpu_object, "CPU");
         object_set_order(p->cpu_object, OBJ_ORDER_CPU);
@@ -1348,12 +1348,39 @@ static const member_t ppc_members[] = {
 };
 // clang-format on
 
-static const class_desc_t ppc_cpu_class = {
-    .name = "ppc",
-    .members = ppc_members,
-    .n_members = sizeof(ppc_members) / sizeof(ppc_members[0]),
-    .doc = "The main CPU (PowerPC): registers and execution state",
-};
+// The core's lifecycle: its block, saved and loaded over it as built.
+static void ppc_life_save(void *self, checkpoint_t *cp) {
+    ppc_checkpoint((ppc_t *)self, cp);
+}
+static void ppc_life_load(void *self, checkpoint_t *cp) {
+    ppc_load((ppc_t *)self, cp);
+}
+static const object_life_t ppc_life = {.save = ppc_life_save, .load = ppc_life_load};
+
+// One class per processor over the same members.
+#define PPC_CLASS(var, class_name, class_doc)                                                                          \
+    static const class_desc_t var = {                                                                                  \
+        .life = &ppc_life,                                                                                             \
+        .name = class_name,                                                                                            \
+        .members = ppc_members,                                                                                        \
+        .n_members = sizeof(ppc_members) / sizeof(ppc_members[0]),                                                     \
+        .doc = class_doc,                                                                                              \
+    }
+PPC_CLASS(ppc_cpu_class, "ppc601", "The main CPU, a PowerPC 601: registers and execution state");
+PPC_CLASS(ppc_cpu_class_604, "ppc604", "The main CPU, a PowerPC 604: registers and execution state");
+PPC_CLASS(ppc_cpu_class_750, "ppc750", "The main CPU, a PowerPC 750: registers and execution state");
+
+// The class of a core of `model`.
+static const class_desc_t *ppc_class_for(int model) {
+    return model == CPU_MODEL_PPC604   ? &ppc_cpu_class_604
+           : model == CPU_MODEL_PPC750 ? &ppc_cpu_class_750
+                                       : &ppc_cpu_class;
+}
+
+// The core's node in the machine's tree (see the header).
+struct object *ppc_object(ppc_t *p) {
+    return p ? p->cpu_object : NULL;
+}
 
 // === machine.cpu.mmu ========================================================
 // Debug window into the 601/604 translation: side-effect-free translate,

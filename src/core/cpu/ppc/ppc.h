@@ -58,6 +58,9 @@ typedef struct ppc ppc_t;
 ppc_t *ppc_init(int cpu_model);
 // Load a saved core over one as built (ppc_checkpoint's block).
 void ppc_load(ppc_t *p, checkpoint_t *checkpoint);
+// The core's node, machine.cpu (its checkpoint part is keyed by its path).
+struct object;
+struct object *ppc_object(ppc_t *p);
 
 // The hooks this CPU hangs on its machine's memory map
 // (memory_map_set_cpu_hooks): logical fills in the user SoA arrays, the

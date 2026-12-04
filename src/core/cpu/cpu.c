@@ -1495,7 +1495,7 @@ static const member_t mmu_members[] = {
 };
 
 static const class_desc_t mmu_class = {
-    .name = "mmu",
+    .name = "pmmu030",
     .doc = "The 68030 PMMU: translation registers; translate, walk, map, descriptor and peek",
     .members = mmu_members,
     .n_members = sizeof(mmu_members) / sizeof(mmu_members[0]),
@@ -1591,7 +1591,7 @@ static const member_t mmu851_members[] = {
 };
 
 static const class_desc_t mmu851_class = {
-    .name = "mmu851",
+    .name = "pmmu851",
     .doc = "The MC68851 PMMU: translation and access-control registers; translate, walk, map, descriptor and peek",
     .members = mmu851_members,
     .n_members = sizeof(mmu851_members) / sizeof(mmu851_members[0]),

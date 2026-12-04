@@ -45,7 +45,7 @@ static void glue_scsi_drq(void *rx, bool level) {
 // Construct the GLUE peripheral set in canonical order — see header.
 int glue_build_peripherals(config_t *cfg, checkpoint_t *cp, glue_state_t *st, const m68k_board_desc_t *desc) {
     cfg->adb = adb_init(cfg->via1, cfg->scheduler);
-    machine_part_device(cfg, cp, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
+    machine_part_adb(cfg, cp, true);
 
     // The image list before the devices that reference it.
     machine_part_images(cfg, cp);
@@ -53,20 +53,20 @@ int glue_build_peripherals(config_t *cfg, checkpoint_t *cp, glue_state_t *st, co
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
     // SE/30, IIcx and IIx: an NCR 5380 behind the glue's own decode.
     scsi_5380_attach(cfg->scsi);
-    machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
+    machine_part_object(cfg, cp, scsi_object(cfg->scsi));
     // The 5380's /IRQ and /DRQ are VIA2's CB2 and CA2, active low
     line_connect(ncr5380_irq_line(cfg->scsi), glue_scsi_irq, cfg, NULL);
     line_connect(ncr5380_drq_line(cfg->scsi), glue_scsi_drq, cfg, NULL);
 
     st->asc = asc_init(cfg->scheduler);
-    machine_part_obj(cfg, cp, "asc", part_save_asc, part_load_asc, st->asc);
+    machine_part_obj(cfg, cp, "machine.sound", part_save_asc, part_load_asc, st->asc);
     asc_set_via(st->asc, cfg->via2);
     asc_set_mix(st->asc, desc->asc_mix); // board speaker fold (not checkpointed)
 
     const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
     floppy_type_t chip = board->iwm ? FLOPPY_TYPE_IWM : FLOPPY_TYPE_SWIM; // the II's IWM; the others' SWIM
     cfg->floppy = floppy_init(chip, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
-    machine_part_obj(cfg, cp, "floppy", part_save_floppy, part_load_floppy, cfg->floppy);
+    machine_part_object(cfg, cp, floppy_object(cfg->floppy));
 
     glue_io_bind(&st->glue_io, cfg, desc, st->asc, cfg->floppy);
     return 0;
@@ -117,12 +117,65 @@ void glue_memory_layout(config_t *cfg, const m68k_board_desc_t *desc) {
     memory_map_add(cfg->memory_map, desc->rom_end, GLUE_IO_SIZE, "I/O", &st->io_interface, &st->glue_io);
 }
 
-// A restore: the /SLOTIRQ mask from the VIA2 port-A pins just loaded (the
-// family saves none).
-static void glue_slot_mask_restored(void *ctx) {
-    config_t *cfg = ctx;
-    glue_st(cfg)->slot_pa_mask = slot_irq_mask_from_via(cfg->via2);
+// === The board: machine.board ==================================================
+
+// The board's block: the overlay, the /SLOTIRQ aggregate it drives onto
+// VIA2 CA1 and the IIcx's soft-power latch.  The board holds them, so a
+// restore re-derives none of them from a VIA.
+#define GLUE_BOARD_CP_FIELDS(OP, cp, st)                                                                               \
+    CP_FIELD(OP, cp, (st)->overlay.armed);                                                                             \
+    CP_FIELD(OP, cp, (st)->slot_pa_mask);                                                                              \
+    CP_FIELD(OP, cp, (st)->soft_power_armed)
+
+// Save the board's block (glue_board_load reads the same fields).
+static void glue_board_save(void *self, checkpoint_t *cp) {
+    glue_state_t *st = self;
+    GLUE_BOARD_CP_FIELDS(system_write_checkpoint_data, cp, st);
 }
+
+// Load the board's block over the board as built, applying the overlay to
+// its own decode.
+static void glue_board_load(void *self, checkpoint_t *cp) {
+    glue_state_t *st = self;
+    bool armed = true;
+    CP_FIELD(system_read_checkpoint_data, cp, armed);
+    CP_FIELD(system_read_checkpoint_data, cp, st->slot_pa_mask);
+    CP_FIELD(system_read_checkpoint_data, cp, st->soft_power_armed);
+    if (armed)
+        m68k_board_overlay_arm(&st->overlay);
+    else
+        m68k_board_overlay_drop(&st->overlay);
+}
+
+static const object_life_t glue_board_life = {.save = glue_board_save, .load = glue_board_load};
+
+static const class_desc_t glue_board_class = {
+    .name = "glue_board",
+    .doc = "The GLUE: the address decoder, the ROM overlay, the /SLOTIRQ aggregate and the IIcx's soft power",
+    .life = &glue_board_life,
+};
+
+// The AMU's block: the level of vFC3 it last saw (its 24-bit map follows it).
+static void glue_amu_save(void *self, checkpoint_t *cp) {
+    glue_amu_t *amu = self;
+    CP_FIELD(system_write_checkpoint_data, cp, amu->line_high);
+}
+
+// Load the AMU's block over the AMU as built: the map follows the level.
+static void glue_amu_load(void *self, checkpoint_t *cp) {
+    glue_amu_t *amu = self;
+    bool high = true;
+    CP_FIELD(system_read_checkpoint_data, cp, high);
+    amu_set_line(amu, high);
+}
+
+static const object_life_t glue_amu_life = {.save = glue_amu_save, .load = glue_amu_load};
+
+static const class_desc_t glue_amu_class = {
+    .name = "glue_amu",
+    .doc = "The Macintosh II's Address Management Unit: the 24-bit map in the PMMU socket",
+    .life = &glue_amu_life,
+};
 
 // The shared GLUE init — board-driven (see header).  Order is the canonical
 // se30/iicx/iix init spine; per-machine deltas come from the board's data and
@@ -136,6 +189,8 @@ int glue_init(config_t *cfg, checkpoint_t *cp, const glue_board_t *board) {
         return -1;
     }
     cfg->machine_context = st;
+    st->cfg = cfg;
+    st->board_object = object_attach_new(machine_object(), &glue_board_class, st, "board", NULL, 0);
 
     m68k_board_build_core(cfg, board->desc, cp);
     if (board->pre_devices)
@@ -153,14 +208,10 @@ int glue_init(config_t *cfg, checkpoint_t *cp, const glue_board_t *board) {
     uint8_t via_ff = via_freq_factor_for_clock(cfg->machine->freq);
     cfg->via1 =
         via_init(cfg->scheduler, via_ff, "via1", board->via1_output, board->via1_shift_out, m68k_board_via1_irq, cfg);
-    machine_part_obj(cfg, cp, "via1", part_save_via, part_load_via, cfg->via1);
+    machine_part_object(cfg, cp, via_object(cfg->via1));
     cfg->via2 =
         via_init(cfg->scheduler, via_ff, "via2", board->via2_output, board->via2_shift_out, m68k_board_via2_irq, cfg);
-    machine_part_obj(cfg, cp, "via2", part_save_via, part_load_via, cfg->via2);
-    // The family saves no /SLOTIRQ mask: a restore derives it from the VIA2
-    // port-A pins it loads, or a source still requesting at save time would
-    // drop out of the OR on the next other source's deassert.
-    machine_part_restored(cfg, cp, glue_slot_mask_restored, cfg);
+    machine_part_object(cfg, cp, via_object(cfg->via2));
     rtc_set_via(cfg->rtc, cfg->via1);
 
     board->setup_id(cfg);
@@ -192,6 +243,16 @@ int glue_init(config_t *cfg, checkpoint_t *cp, const glue_board_t *board) {
     if (board->memory_layout_tail)
         board->memory_layout_tail(cfg);
     amu_arm(st->amu); // the 32-bit map is complete: the AMU may now remap it
+    if (st->amu && st->board_object) {
+        st->amu_object = object_new(&glue_amu_class, st->amu, "amu");
+        if (st->amu_object) {
+            object_attach(st->board_object, st->amu_object);
+            machine_part_object(cfg, cp, st->amu_object);
+        }
+    }
+    // The board's block: after the layout armed the overlay it applies
+    if (st->board_object)
+        machine_part_object(cfg, cp, st->board_object);
 
     // VIA2 drives GLUE outputs too: re-driven once the PMMU is bound
     machine_part_pmmu(cfg, cp, st->mmu, cfg->via1, cfg->via2);
@@ -285,8 +346,10 @@ static void glue_teardown(config_t *cfg) {
             asc_delete(st->asc);
             st->asc = NULL;
         }
+        object_destroy(&st->amu_object);
         amu_delete(st->amu);
         st->amu = NULL;
+        object_destroy(&st->board_object);
     }
     machine_teardown_config_devices(cfg); // floppy, adb, scsi, VIAs, ... (machine_teardown.h)
 }

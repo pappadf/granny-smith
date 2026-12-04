@@ -93,4 +93,9 @@ void machine_part_pmmu(struct config *cfg, checkpoint_t *cp, struct mmu_state *m
 // before the devices that reference it, and register it.
 void machine_part_images(struct config *cfg, checkpoint_t *cp);
 
+// Register the machine's ADB (cfg->adb): a discrete transceiver driven
+// through VIA1 is machine.adb_transceiver with its bus, a part keyed by that
+// path; a companion's bus (Egret, Cuda, the SWIM IOP) is the part "adb".
+void machine_part_adb(struct config *cfg, checkpoint_t *cp, bool transceiver);
+
 #endif // GS_MACHINES_RUNTIME_MACHINE_CHECKPOINT_H

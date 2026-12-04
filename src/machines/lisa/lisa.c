@@ -1085,7 +1085,7 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // 24-bit address space, configured RAM, 16 KB interleaved boot ROM.
     cfg->memory_map = memory_map_init(cfg->machine->address_bits, cfg->ram_size, cfg->machine->rom_size,
                                       MEMORY_BUS_ERR_NONE, &cfg->build_opts.rom); // no bus-error watchdog
-    machine_part_obj(cfg, checkpoint, "memory", part_save_memory, part_load_memory, cfg->memory_map);
+    machine_part_object(cfg, checkpoint, memory_map_object(cfg->memory_map));
 
     // The profile is the source of truth for the CPU model, as it is for the
     // clock below and as m68k_board_build_core states for the II families.  Both
@@ -1094,7 +1094,7 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // the profile unconditionally, so a profile that ever disagreed with a
     // hardcoded core here would tag the machine with an arch it is not running.
     cfg->cpu = cpu_init(cfg->machine->cpu_model);
-    machine_part_obj(cfg, checkpoint, "cpu", part_save_cpu, part_load_cpu, cfg->cpu);
+    machine_part_object(cfg, checkpoint, cpu_object(cfg->cpu));
     sched_cpu_if_t cpu_if = cpu_sched_if(cfg->cpu); // the 68K main-CPU seam adapter
     cfg->scheduler = scheduler_init(&cpu_if);
     machine_part_object(cfg, checkpoint, scheduler_object(cfg->scheduler));
@@ -1147,10 +1147,10 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // than the clock.
     cfg->via1 = via_init(cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via1", lisa_via1_output,
                          lisa_via_shift_out, lisa_via1_irq, cfg);
-    machine_part_obj(cfg, checkpoint, "via1", part_save_via, part_load_via, cfg->via1);
+    machine_part_object(cfg, checkpoint, via_object(cfg->via1));
     cfg->via2 = via_init(cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via2", lisa_via2_output,
                          lisa_via_shift_out, lisa_via2_irq, cfg);
-    machine_part_obj(cfg, checkpoint, "via2", part_save_via, part_load_via, cfg->via2);
+    machine_part_object(cfg, checkpoint, via_object(cfg->via2));
     // Port B's lines to the ProFile are open-collector and pulled up: an
     // undriven pin reads high (CMD/ is asserted only when driven low).
     via_set_port_pull(cfg->via2, 1, 0xFF);
@@ -1240,7 +1240,7 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // oscillator drives channel B's RTxC (the model has one RTxC for both
     // channels; nothing drives RTxCA).  Autovectored at IPL 6.
     cfg->scc = scc_init(cfg->scheduler, lisa_scc_irq, cfg);
-    machine_part_obj(cfg, checkpoint, "scc", part_save_scc, part_load_scc, cfg->scc);
+    machine_part_object(cfg, checkpoint, scc_object(cfg->scc));
     scc_set_clocks(cfg->scc, 4000000, 3686400);
     ls->scc_decode = (board_io_row_dev_t){.rows = lisa_scc_rows,
                                           .mirror = ~0u,

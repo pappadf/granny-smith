@@ -173,7 +173,7 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     // TNT already does it this way (tnt.c: "scsi2"), and scsi.h documents the
     // second-bus case; the Q900 predates the helper and was never converted.
     cfg->scsi2 = machine_scsi_bus_init(cfg, "scsi2");
-    machine_part_obj(cfg, cp, "scsi2", part_save_scsi, part_load_scsi, cfg->scsi2);
+    machine_part_object(cfg, cp, scsi_object(cfg->scsi2));
     st->scsi96_ext = scsi_53c96_init(cfg->scheduler, 25000000);
     machine_part_obj(cfg, cp, "scsi96_ext", part_save_scsi96, part_load_scsi96, st->scsi96_ext);
     line_connect(scsi_53c96_irq_line(st->scsi96_ext), q900_scsi96_ext_irq, cfg, NULL);

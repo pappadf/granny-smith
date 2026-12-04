@@ -1397,7 +1397,7 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     // one member of a family is wrong for any sibling with a different clock.
     cfg->via1 = via_init(cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", iifx_via1_output,
                          iifx_via1_shift_out, iifx_via1_irq, cfg);
-    machine_part_obj(cfg, checkpoint, "via1", part_save_via, part_load_via, cfg->via1);
+    machine_part_object(cfg, checkpoint, via_object(cfg->via1));
     // Exact-rational phi2: the integer divisor above rounds, and on this
     // substrate that rounding is not negligible -- 40 MHz lands 0.12% fast.  via_set_exact_clock
     // installs ticks = cycles x 783360/cpu_hz reduced, which is what the
@@ -1421,13 +1421,13 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
 
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
     scsi_5380_attach(cfg->scsi); // IIfx: NCR 5380 behind the OSS
-    machine_part_obj(cfg, checkpoint, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
+    machine_part_object(cfg, checkpoint, scsi_object(cfg->scsi));
 
     st->asc = asc_init(cfg->scheduler);
-    machine_part_obj(cfg, checkpoint, "asc", part_save_asc, part_load_asc, st->asc);
+    machine_part_obj(cfg, checkpoint, "machine.sound", part_save_asc, part_load_asc, st->asc);
     asc_set_mix(st->asc, ASC_MIX_CH_A); // internal speaker takes the left channel
     cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
-    machine_part_obj(cfg, checkpoint, "floppy", part_save_floppy, part_load_floppy, cfg->floppy);
+    machine_part_object(cfg, checkpoint, floppy_object(cfg->floppy));
 
     // ADB device state: the IIfx's ADB bus is bit-banged by the SWIM IOP
     // firmware ($F032 in iop-swim.bin), not by VIA1's shift register, so

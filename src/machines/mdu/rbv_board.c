@@ -58,13 +58,13 @@ int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spe
     // With no companion the ADB transceiver is VIA1's shift register; Egret
     // and Cuda drive ADB themselves (adb_iop_transact), so no VIA.
     cfg->adb = adb_init(spec->companion == RBV_BOARD_NO_COMPANION ? cfg->via1 : NULL, cfg->scheduler);
-    machine_part_device(cfg, cp, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
+    machine_part_adb(cfg, cp, spec->companion == RBV_BOARD_NO_COMPANION);
 
     machine_part_images(cfg, cp);
 
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
     scsi_5380_attach(cfg->scsi); // the NCR 5380 (the V8 boards': the Combo's 53C80)
-    machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
+    machine_part_object(cfg, cp, scsi_object(cfg->scsi));
     // Through the RBV, not a VIA2
     line_connect(ncr5380_irq_line(cfg->scsi), rbv_board_scsi_irq, slots->rbv, NULL);
     line_connect(ncr5380_drq_line(cfg->scsi), rbv_board_scsi_drq, slots->rbv, NULL);
@@ -72,7 +72,7 @@ int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spe
     struct asc *asc = *slots->asc = asc_init(cfg->scheduler);
     if (!asc)
         return -1;
-    machine_part_obj(cfg, cp, "asc", part_save_asc, part_load_asc, asc);
+    machine_part_obj(cfg, cp, "machine.sound", part_save_asc, part_load_asc, asc);
     if (spec->asc_version)
         asc_set_version(asc, spec->asc_version);
     if (spec->asc_fifo_only)
@@ -80,7 +80,7 @@ int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spe
     asc_set_mix(asc, ASC_MIX_CH_A); // the internal speaker takes the left channel
 
     cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
-    machine_part_obj(cfg, cp, "floppy", part_save_floppy, part_load_floppy, cfg->floppy);
+    machine_part_object(cfg, cp, floppy_object(cfg->floppy));
 
     // The companion owns ADB / RTC / PRAM / the 1-second tick / soft
     // power-off over VIA1's shift register; built after via1/rtc/adb exist.

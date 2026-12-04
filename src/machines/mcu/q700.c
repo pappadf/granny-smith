@@ -69,7 +69,7 @@ static int q700_build_devices(config_t *cfg, checkpoint_t *cp) {
     quadra040_idle_lines(cfg, desc->via1_pa_model | 1u);
 
     cfg->adb = adb_init(cfg->via1, cfg->scheduler);
-    machine_part_device(cfg, cp, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
+    machine_part_adb(cfg, cp, true);
 
     machine_part_images(cfg, cp);
 

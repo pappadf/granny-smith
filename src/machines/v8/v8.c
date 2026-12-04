@@ -401,7 +401,7 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
 
     cfg->via1 = via_init(cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", v8_via1_output,
                          v8_via1_shift_out, m68k_board_via1_irq, cfg);
-    machine_part_obj(cfg, cp, "via1", part_save_via, part_load_via, cfg->via1);
+    machine_part_object(cfg, cp, via_object(cfg->via1));
     via_set_exact_clock(cfg->via1, cfg->machine->freq);
 
     // Machine-ID strap on PA6/PA4/PA2/PA1; CA1/CB1 idle high.

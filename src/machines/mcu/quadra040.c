@@ -52,9 +52,9 @@ void quadra040_build_core(config_t *cfg, checkpoint_t *cp, const m68k_board_desc
     // The VIA clock factor derives from the CPU clock (25 or 33 MHz here).
     uint8_t via_ff = via_freq_factor_for_clock(cfg->machine->freq);
     cfg->via1 = via_init(cfg->scheduler, via_ff, "via1", via1_output, via1_shift_out, m68k_board_via1_irq, cfg);
-    machine_part_obj(cfg, cp, "via1", part_save_via, part_load_via, cfg->via1);
+    machine_part_object(cfg, cp, via_object(cfg->via1));
     cfg->via2 = via_init(cfg->scheduler, via_ff, "via2", via2_output, NULL, m68k_board_via2_irq, cfg);
-    machine_part_obj(cfg, cp, "via2", part_save_via, part_load_via, cfg->via2);
+    machine_part_object(cfg, cp, via_object(cfg->via2));
     // Exact-rational phi2: the integer divisor above rounds, and on these
     // clocks that rounding is not negligible (the Q950 lands 1.04% slow).
     // via_set_exact_clock installs ticks = cycles x 783360/cpu_hz reduced.
@@ -98,7 +98,7 @@ void quadra040_build_scsi0(config_t *cfg, checkpoint_t *cp, void (*irq)(void *ct
     // is the protocol front-end driving it through the external-initiator
     // API (there is no NCR 5380 register file on these boards).
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
-    machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
+    machine_part_object(cfg, cp, scsi_object(cfg->scsi));
     q->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000);
     machine_part_obj(cfg, cp, "scsi96", part_save_scsi96, part_load_scsi96, q->scsi96);
     line_connect(scsi_53c96_irq_line(q->scsi96), irq, cfg, NULL);
@@ -118,11 +118,11 @@ void quadra040_build_sonic_asc_floppy(config_t *cfg, checkpoint_t *cp, void (*so
     }
 
     q->asc = asc_init(cfg->scheduler); // EASC: ASC-compatible core
-    machine_part_obj(cfg, cp, "asc", part_save_asc, part_load_asc, q->asc);
+    machine_part_obj(cfg, cp, "machine.sound", part_save_asc, part_load_asc, q->asc);
     asc_set_mix(q->asc, ASC_MIX_CH_A);
     asc_set_irq_handler(q->asc, asc_irq, cfg);
     cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
-    machine_part_obj(cfg, cp, "floppy", part_save_floppy, part_load_floppy, cfg->floppy);
+    machine_part_object(cfg, cp, floppy_object(cfg->floppy));
 }
 
 // Built-in video interrupt -> VIA2 PA6 (active-low) through the /SLOTIRQ

@@ -1785,11 +1785,13 @@ scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context
     }
 
     // Object-tree binding — instance_data is the scc itself.
-    scc->object = object_new(&scc_class, scc, "scc");
+    scc->object = object_new(&scc_class, scc, "serial");
     if (scc->object) {
         object_set_label(scc->object, "SCC");
         object_set_order(scc->object, OBJ_ORDER_SCC);
         object_attach(machine_object(), scc->object);
+        // It was machine.scc (resolves until the path migration)
+        object_forward(machine_object(), "scc", scc->object);
         // instance_data is the CHANNEL, not the chip: that is what lets one
         // member table serve both children.  No free hazard from handing out
         // an interior pointer -- class_desc_t has no destructor, and the

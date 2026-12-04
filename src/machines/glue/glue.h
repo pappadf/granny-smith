@@ -49,8 +49,7 @@ typedef struct glue_state {
     // generate a signal called /SLOTIRQ.  This signal is connected to the CA1
     // input of VIA2."  It is a LEVEL, and it can include sources the bus
     // knows nothing about -- which is why the bus's `umbrella_edge` was the
-    // wrong abstraction.  Not saved: a restore derives it from the VIA2 pins
-    // (slot_irq.h).
+    // wrong abstraction.  Saved with the board (glue_board).
     uint8_t slot_pa_mask;
 
     bool soft_power_armed; // IIcx soft-power detect (unused on se30/iix)
@@ -65,6 +64,9 @@ typedef struct glue_state {
     // The Macintosh II's Address Management Unit in the PMMU socket (amu.h);
     // NULL on every other board, the Macintosh II with an MC68851 included.
     struct glue_amu *amu;
+
+    config_t *cfg; // the machine the board is (its lifecycle's way back)
+    struct object *board_object, *amu_object; // machine.board and machine.board.amu
 } glue_state_t;
 
 // The GLUE family's machine state (cfg->machine_context).

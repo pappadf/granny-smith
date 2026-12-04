@@ -82,9 +82,9 @@ struct mmu_state *m68k_board_build_bus_mmu040(config_t *cfg, uint32_t ram_apertu
 // that they stay with each family.
 void m68k_board_build_lowspeed(config_t *cfg, checkpoint_t *cp, void (*scc_irq)(void *, bool)) {
     cfg->rtc = rtc_init(cfg->scheduler, true, cfg->machine->pram);
-    machine_part_obj(cfg, cp, "rtc", part_save_rtc, part_load_rtc, cfg->rtc);
+    machine_part_object(cfg, cp, rtc_object(cfg->rtc));
     cfg->scc = scc_init(cfg->scheduler, scc_irq ? scc_irq : m68k_board_scc_irq, cfg);
-    machine_part_obj(cfg, cp, "scc", part_save_scc, part_load_scc, cfg->scc);
+    machine_part_object(cfg, cp, scc_object(cfg->scc));
     // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac.
     scc_set_clocks(cfg->scc, 7833600, 3686400);
     cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
@@ -109,9 +109,9 @@ void m68k_board_build_core(config_t *cfg, const struct m68k_board_desc *desc, ch
     const memory_bus_err_window_t bus_err = {.lo = desc->bus_err_lo, .hi = desc->bus_err_hi};
     cfg->memory_map = memory_map_init(cfg->machine->address_bits, cfg->ram_size, cfg->machine->rom_size, bus_err,
                                       &cfg->build_opts.rom);
-    machine_part_obj(cfg, cp, "memory", part_save_memory, part_load_memory, cfg->memory_map);
+    machine_part_object(cfg, cp, memory_map_object(cfg->memory_map));
     cfg->cpu = cpu_init_fpu(cfg->machine->cpu_model, profile_has_fpu(cfg->machine));
-    machine_part_obj(cfg, cp, "cpu", part_save_cpu, part_load_cpu, cfg->cpu);
+    machine_part_object(cfg, cp, cpu_object(cfg->cpu));
     sched_cpu_if_t cpu_if = cpu_sched_if(cfg->cpu); // the 68K main-CPU seam adapter
     cfg->scheduler = scheduler_init(&cpu_if);
     machine_part_object(cfg, cp, scheduler_object(cfg->scheduler));

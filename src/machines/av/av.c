@@ -734,7 +734,7 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
     // island decodes the controller (av_io_ranges), so the shared module
     // only carries the drive and its media.
     cfg->floppy = floppy_init(FLOPPY_TYPE_NEW_AGE, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
-    machine_part_obj(cfg, cp, "floppy", part_save_floppy, part_load_floppy, cfg->floppy);
+    machine_part_object(cfg, cp, floppy_object(cfg->floppy));
     st->fdc = av_new_age_init(cfg);
     if (!st->fdc) {
         LOG(0, "Error: out of memory constructing the New Age FDC");
@@ -746,7 +746,7 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
     // SCSI: the bus/target model carries the disks and CD; the 53C96 chip
     // model fronts it through the external-initiator API.
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
-    machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
+    machine_part_object(cfg, cp, scsi_object(cfg->scsi));
     st->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000);
     machine_part_obj(cfg, cp, "scsi96", part_save_scsi96, part_load_scsi96, st->scsi96);
     line_connect(scsi_53c96_irq_line(st->scsi96), av_scsi96_irq, cfg, NULL);
@@ -830,7 +830,7 @@ static int av_init(config_t *cfg, checkpoint_t *cp) {
 
     uint8_t via_ff = via_freq_factor_for_clock(cfg->machine->freq);
     cfg->via1 = via_init(cfg->scheduler, via_ff, "via1", board->via1_output, board->via1_shift_out, av_via1_irq, cfg);
-    machine_part_obj(cfg, cp, "via1", part_save_via, part_load_via, cfg->via1);
+    machine_part_object(cfg, cp, via_object(cfg->via1));
     // Exact-rational phi2: the integer divisor above rounds, and on this
     // substrate that rounding is not negligible -- the 840AV lands 0.12% fast, the 660AV 0.27% slow.
     // via_set_exact_clock installs ticks = cycles x 783360/cpu_hz reduced, which is what the PowerPC families already

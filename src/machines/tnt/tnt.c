@@ -770,7 +770,7 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     // image indices before the floppy writes its references).
     machine_part_images(cfg, cp);
     cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM3, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
-    machine_part_obj(cfg, cp, "floppy", part_save_floppy, part_load_floppy, cfg->floppy);
+    machine_part_object(cfg, cp, floppy_object(cfg->floppy));
     tnt_swim3_bind(cfg);
     tnt_swim3_init(cfg);
     tnt_scc_dma_init(cfg);
@@ -844,7 +844,7 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     // DB-25 chain.  On the Network Servers it has no bus attached -- every
     // select times out, the empty-chain presentation.
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
-    machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
+    machine_part_object(cfg, cp, scsi_object(cfg->scsi));
     // The Network Servers carry TWO fast/wide buses.  `cfg->scsi` is
     // channel 0 (Open Firmware's `scsi-int`, bays 0-3, the `disk0`..`disk3`
     // aliases), so `hd=` / `cd=` and every existing consumer of
@@ -860,7 +860,7 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     bool one_bus = tnt_board(cfg)->kind == TNT_BOARD_MAC && !tnt_board(cfg)->has_mesh;
     if (!one_bus) {
         cfg->scsi2 = machine_scsi_bus_init(cfg, "scsi2");
-        machine_part_obj(cfg, cp, "scsi2", part_save_scsi, part_load_scsi, cfg->scsi2);
+        machine_part_object(cfg, cp, scsi_object(cfg->scsi2));
     }
     st->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000); // 25 MHz (OF clock-frequency)
     machine_part_obj(cfg, cp, "scsi96", part_save_scsi96, part_load_scsi96, st->scsi96);

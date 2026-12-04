@@ -757,7 +757,7 @@ asc_t *asc_init(scheduler_t *scheduler) {
         .overruns = asc_snd_overruns,
         .ctx = asc,
     };
-    asc->object = sound_object_new(&surface);
+    asc->object = sound_object_new_as(&surface, "asc");
     if (asc->object) {
         struct object *detail = object_new(&asc_detail_class, asc, "asc");
         if (detail) {
@@ -938,7 +938,7 @@ static const member_t asc_detail_members[] = {
 };
 
 static const class_desc_t asc_detail_class = {
-    .name = "asc",
+    .name = "asc_registers",
     .members = asc_detail_members,
     .n_members = sizeof asc_detail_members / sizeof asc_detail_members[0],
 };
