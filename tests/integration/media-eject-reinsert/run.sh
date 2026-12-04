@@ -27,11 +27,16 @@ d.image.export("$W/\$V-e1.img")
 assert(files.path_compare("$W/\$V-e1.img", "$BASE") ~= -1, "the export equals the base")
 d.eject()
 scheduler.run(1000000)
+local ej = machine.ejected
+assert(#ej == 1 and ej[1].kind == "hd", "the ejected disk is not listed")
+assert(machine.export_ejected(ej[1].source, "$W/\$V-x.img"), "export_ejected failed")
+assert(files.path_compare("$W/\$V-e1.img", "$W/\$V-x.img") == -1, "the ejected disk's export differs")
 EOS
 }
 epilogue() {
     cat << EOS
 assert(machine.scsi.device[0].insert("$W/\$V.img"), "the insert failed")
+assert(#machine.ejected == 0, "the reinsertion left its entry listed")
 machine.scsi.device[0].image.export("$W/\$V-e2.img")
 local diff = files.path_compare("$W/\$V-e1.img", "$W/\$V-e2.img")
 echo("RESULT \$V " .. (diff == -1 and "kept" or "lost"))

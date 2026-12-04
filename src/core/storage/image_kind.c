@@ -10,11 +10,16 @@
 #include "checkpoint_machine.h"
 #include "image.h"
 #include "image_internal.h"
+#include "log.h"
 #include "platform_hooks.h"
+#include "source.h"
 #include "storage_util.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+LOG_USE_CATEGORY_NAME("image");
 
 // One row per kind: everything a kind decides about the media it opens.
 typedef struct image_kind_desc {
@@ -136,6 +141,31 @@ static void set_err(char *err, size_t cap, const char *fmt, const char *path) {
         snprintf(err, cap, fmt, path ? path : "");
 }
 
+static image_ejected_lookup_fn g_ejected_lookup;
+
+void image_kind_set_ejected_lookup(image_ejected_lookup_fn fn) {
+    g_ejected_lookup = fn;
+}
+
+// An ejected disk of the source `path` opens, held as `kind`, continued at
+// its current state; NULL when there is none (or it will not reopen).
+static image_t *open_ejected(const char *path, image_kind_t kind, image_geometry_t geom) {
+    if (!g_ejected_lookup)
+        return NULL;
+    source_t *s = source_open_path(path, GS_FORK_DATA, NULL);
+    if (!s)
+        return NULL;
+    char *instance = g_ejected_lookup(source_key(s), kind);
+    source_release(s);
+    if (!instance)
+        return NULL;
+    image_t *img = image_resume_with_geometry(path, instance, geom);
+    if (!img)
+        LOG(0, "'%s': the delta it was ejected with (%s) will not reopen; opening it afresh", path, instance);
+    free(instance);
+    return img;
+}
+
 image_t *image_open_kind(const char *path, const image_open_opts_t *o, char *err, size_t err_cap) {
     set_err(err, err_cap, "%s", "");
     if (!o || !path || !*path) {
@@ -150,7 +180,10 @@ image_t *image_open_kind(const char *path, const image_open_opts_t *o, char *err
     if (!writable)
         img = image_open_readonly_with_geometry(path, geom);
     else if (o->instance && *o->instance)
-        img = image_open_with_geometry(path, o->instance, geom);
+        img = o->resume ? image_resume_with_geometry(path, o->instance, geom)
+                        : image_open_with_geometry(path, o->instance, geom);
+    else if (!o->delta_dir && (img = open_ejected(path, o->kind, geom)) != NULL)
+        ; // the disk as it was ejected
     else
         img = image_create_with_geometry(path, o->delta_dir ? o->delta_dir : image_delta_dir(path), geom);
     if (!img) {

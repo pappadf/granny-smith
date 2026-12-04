@@ -10,8 +10,10 @@
 #include "checkpoint.h"
 #include "checkpoint_machine.h"
 #include "image.h"
+#include "image_capture.h"
 #include "image_kind.h"
 #include "image_wrap.h"
+#include "media_ejected.h"
 #include "source.h"
 #include "status.h"
 #include "storage.h"
@@ -36,6 +38,46 @@
 // "images.<i>".  The list is what a restore probes before it touches
 // anything (mac_checkpoint_probe_images).  A NULL slot is skipped -- and
 // left out of the count, so the count always says how many entries follow.
+// Save the ejected media (media_ejected.h), when there are any: the part
+// "ejected" holds their list in the image list's format, and each one's
+// storage is a part of its own, "ejected.<i>".  Each delta is reopened at
+// its current state, saved as an attached image's is (a quick save commits
+// it) and closed cleanly again.
+static void save_ejected(config_t *cfg, checkpoint_t *cp) {
+    int n = ejected_count(cfg);
+    if (n == 0)
+        return;
+    image_t **imgs = calloc((size_t)n, sizeof *imgs);
+    if (!imgs) {
+        checkpoint_set_error(cp);
+        return;
+    }
+    uint32_t count = (uint32_t)n;
+    for (int i = 0; i < n; ++i) {
+        imgs[i] = ejected_open(cfg, i);
+        if (!imgs[i]) {
+            out_printf("Error: the ejected disk %s (%s) will not reopen to be saved\n", ejected_at(cfg, i)->name,
+                       ejected_at(cfg, i)->instance);
+            checkpoint_set_error(cp);
+        }
+    }
+    if (!checkpoint_has_error(cp)) {
+        checkpoint_part_begin(cp, "ejected");
+        system_write_checkpoint_data(cp, &count, sizeof(count));
+        for (int i = 0; i < n; ++i)
+            image_checkpoint_header(imgs[i], cp);
+        for (int i = 0; i < n; ++i) {
+            char part[32];
+            snprintf(part, sizeof part, "ejected.%d", i);
+            checkpoint_part_begin(cp, part);
+            image_checkpoint_storage(imgs[i], cp);
+        }
+    }
+    for (int i = 0; i < n; ++i)
+        image_close_clean(imgs[i]);
+    free(imgs);
+}
+
 void mac_checkpoint_save_images(config_t *cfg, checkpoint_t *cp) {
     uint32_t count = 0;
     int n = config_get_n_images(cfg);
@@ -63,6 +105,7 @@ void mac_checkpoint_save_images(config_t *cfg, checkpoint_t *cp) {
         checkpoint_part_begin(cp, part);
         image_checkpoint_storage(img, cp);
     }
+    save_ejected(cfg, cp);
 }
 
 // Whether the base image at `path` is there to open: through the same path
@@ -88,6 +131,7 @@ typedef struct {
     uint64_t raw_size;
     char *instance_path;
     char *saved_key;
+    uint32_t capture_crc; // the bit-level capture's fingerprint, 0 for none
 } image_entry_t;
 
 // Free an entry's strings
@@ -116,6 +160,7 @@ static void entry_read(checkpoint_t *cp, image_entry_t *e) {
     system_read_checkpoint_data(cp, &e->raw_size, sizeof(e->raw_size));
     e->instance_path = checkpoint_read_string(cp, CHECKPOINT_MAX_PATH, "image instance path");
     e->saved_key = checkpoint_read_string(cp, CHECKPOINT_MAX_PATH, "image source key");
+    system_read_checkpoint_data(cp, &e->capture_crc, sizeof(e->capture_crc));
 }
 
 // Open the image an entry names, as the kind it was saved as, and restore
@@ -227,6 +272,48 @@ image_t *mac_checkpoint_restore_one_image(checkpoint_t *cp) {
     return img;
 }
 
+// The most ejected media a checkpoint may list: a bound on a count read
+// from the file.
+#define EJECTED_MAX 1024
+
+// Restore the ejected media a checkpoint lists (save_ejected).  Each entry
+// is opened as an attached image is -- a quick checkpoint's delta reopened
+// and rolled back to the checkpoint's commit, a consolidated one's built
+// afresh from the base and the saved blocks -- then closed cleanly and
+// listed on the machine, so an insert continues it.
+static void restore_ejected(config_t *cfg, checkpoint_t *cp) {
+    if (checkpoint_has_error(cp) || !checkpoint_part_peek(cp, "ejected"))
+        return;
+    checkpoint_part_open(cp, "ejected");
+    uint32_t count = 0;
+    if (!checkpoint_read_count(cp, &count, EJECTED_MAX, "ejected media"))
+        return;
+    image_entry_t *entries = count ? calloc(count, sizeof *entries) : NULL;
+    if (count && !entries) {
+        checkpoint_set_error(cp);
+        return;
+    }
+    for (uint32_t i = 0; i < count && !checkpoint_has_error(cp); ++i)
+        entry_read(cp, &entries[i]);
+    checkpoint_part_end(cp);
+    for (uint32_t i = 0; i < count && !checkpoint_has_error(cp); ++i) {
+        char part[32];
+        snprintf(part, sizeof part, "ejected.%u", i);
+        checkpoint_part_open(cp, part);
+        image_t *img = entry_open(cp, &entries[i]);
+        checkpoint_part_end(cp);
+        if (!img)
+            continue;
+        if (!checkpoint_has_error(cp) &&
+            !ejected_add(cfg, entries[i].name, image_get_source_key(img), image_get_kind(img), image_path(img)))
+            checkpoint_set_error(cp);
+        image_close_clean(img);
+    }
+    for (uint32_t i = 0; i < count; ++i)
+        entry_free(&entries[i]);
+    free(entries);
+}
+
 void mac_checkpoint_restore_images(config_t *cfg, checkpoint_t *cp) {
     // The count comes off disk and used to be the loop bound directly: a
     // corrupt 0xFFFFFFFF ran four billion iterations, each one re-entering the
@@ -260,6 +347,7 @@ void mac_checkpoint_restore_images(config_t *cfg, checkpoint_t *cp) {
     for (uint32_t i = 0; i < count; ++i)
         entry_free(&entries[i]);
     free(entries);
+    restore_ejected(cfg, cp);
 }
 
 // Whether a file exists at "<stem><suffix>"
@@ -272,12 +360,13 @@ static bool file_exists(const char *stem, const char *suffix) {
     return f != NULL;
 }
 
-bool mac_checkpoint_probe_images(checkpoint_t *cp) {
-    if (!checkpoint_part_peek(cp, "images"))
+// Probe one list of images: the part `name`, at most `max` entries.
+static bool probe_list(checkpoint_t *cp, const char *name, uint32_t max) {
+    if (!checkpoint_part_peek(cp, name))
         return !checkpoint_has_error(cp); // a machine without media
     bool quick = checkpoint_get_kind(cp) != CHECKPOINT_KIND_CONSOLIDATED;
     uint32_t count = 0;
-    if (!checkpoint_read_count(cp, &count, (uint32_t)config_max_images(), "images"))
+    if (!checkpoint_read_count(cp, &count, max, name))
         return false;
     for (uint32_t i = 0; i < count && !checkpoint_has_error(cp); ++i) {
         image_entry_t e;
@@ -297,6 +386,11 @@ bool mac_checkpoint_probe_images(checkpoint_t *cp) {
                 out_printf("Error: %s is not the image the checkpoint was saved with (it was %s, it is now %s)\n",
                            e.name, e.saved_key, image_get_source_key(img));
                 checkpoint_set_error(cp);
+            } else if (e.capture_crc != image_capture_crc(image_capture(img))) {
+                out_printf("Error: %s: the disk's bit-level capture is not the one the checkpoint was saved with "
+                           "(CRC %08X, now %08X)\n",
+                           e.name, e.capture_crc, image_capture_crc(image_capture(img)));
+                checkpoint_set_error(cp);
             }
             image_close(img);
         }
@@ -310,4 +404,9 @@ bool mac_checkpoint_probe_images(checkpoint_t *cp) {
     }
     checkpoint_part_end(cp);
     return !checkpoint_has_error(cp);
+}
+
+bool mac_checkpoint_probe_images(checkpoint_t *cp) {
+    // The attached media, then the ejected ones (save_ejected)
+    return probe_list(cp, "images", (uint32_t)config_max_images()) && probe_list(cp, "ejected", EJECTED_MAX);
 }

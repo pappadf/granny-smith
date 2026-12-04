@@ -29,6 +29,7 @@
 #include "log.h"
 #include "machine_parts.h"
 #include "machine_profile.h"
+#include "media_ejected.h"
 #include "memory.h"
 #include "mouse.h"
 #include "nubus.h"
@@ -148,10 +149,12 @@ void config_add_image(config_t *cfg, image_t *image) {
     t->items[t->view.n++] = image;
 }
 
-// Close a tracked image its drive gave up (an ejected floppy) and free its
+// Close a tracked image its drive gave up (an ejected disk) and free its
 // slot, so the file is released at once: it can then be copied, renamed,
-// deleted or replaced, and inserting it again opens it afresh.  An image the
-// table does not hold is left to whoever owns it.
+// deleted or replaced.  A writable disk with writes in its delta is closed
+// cleanly and listed as ejected, so inserting the same file again continues
+// where it left off (media_ejected.h).  An image the table does not hold is
+// left to whoever owns it.
 void config_release_image(config_t *cfg, image_t *image) {
     struct image_table *t = (cfg && image) ? cfg->image_table : NULL;
     if (!t)
@@ -159,7 +162,7 @@ void config_release_image(config_t *cfg, image_t *image) {
     for (int i = 0; i < t->view.n; ++i) {
         if (t->items[i] == image) {
             t->items[i] = NULL;
-            image_close(image);
+            ejected_release(cfg, image);
             return;
         }
     }
@@ -691,6 +694,10 @@ void system_init(void) {
     // was the tell that a manifest was missing.
     log_register_manifest();
 
+    // An insert of a disk the running machine ejected with writes continues
+    // its delta (media_ejected.h).
+    ejected_install_lookup();
+
     // The AppleTalk network: host state, one per process.  Machines plug into
     // it as they are built (atalk_conn_new) and never tear it down.
     appletalk_network_init();
@@ -1138,6 +1145,7 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
         LOG(0, "Error: failed to construct %s", profile->name);
         machine_teardown_bracket(cfg);
         image_table_free(cfg);
+        ejected_free(cfg);
         machine_parts_free(cfg);
         free(cfg);
         reselect_active_map(active_read, active_write);
@@ -1390,8 +1398,10 @@ void system_destroy(config_t *config) {
     // Delegate machine-specific teardown to the profile
     machine_teardown_bracket(config);
 
-    // Free all tracked images (managed at the system level)
+    // Free all tracked images (managed at the system level), and the list of
+    // ejected ones: their deltas stay in the machine directory
     image_table_free(config);
+    ejected_free(config);
 
     // The process-global pointer dies with the config it names.  This used to
     // be every caller's job: five sites remembered and one -- system_checkpoint_load's

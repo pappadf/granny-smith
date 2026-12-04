@@ -104,6 +104,15 @@ const char *image_path(const image_t *image);
 // Close a disk image and release resources
 void image_close(image_t *image);
 
+// Close a writable image so that a later open of its instance with
+// image_open_opts_t.resume continues from its current state (an ejected
+// disk keeps its writes): the delta's current tables are written and the
+// delta marked closed clean, nothing is committed and the journal is kept.
+void image_close_clean(image_t *image);
+
+// True when the image's delta holds at least one block.
+bool image_has_blocks(const image_t *image);
+
 // True while an image opened writable (image_create / image_open) from
 // `canonical_path` is still open.  The image VFS mounts files read-only, and
 // guest writes to a writable image land in its delta, so the VFS asks this

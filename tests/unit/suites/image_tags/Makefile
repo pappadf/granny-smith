@@ -9,6 +9,7 @@ TEST_SRCS    := test.c
 TEST_HARNESS := isolated
 OMIT_STUBS   := checkpoint
 EXTRA_SRCS   := ../../../../src/core/storage/checkpoint_images.c \
+                ../../../../src/core/storage/media_ejected.c \
                 ../../../../src/core/job/seam.c \
                 ../../../../src/core/storage/image.c \
                 ../../../../src/core/storage/image_kind.c \

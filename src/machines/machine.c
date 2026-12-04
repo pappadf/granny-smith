@@ -15,6 +15,7 @@
 #include "json_value.h"
 #include "log.h"
 #include "machine_parts.h"
+#include "media_ejected.h"
 #include "nubus.h"
 #include "object.h"
 #include "object_order.h"
@@ -419,6 +420,26 @@ static DEF_GETTER(attr_machine_storage) {
         if (have_bay)
             val_map_put(m, "media", media_bay_value(&bay));
         val_map_put(m, "source", val_str(source ? source : ""));
+        items[i] = val_map_finish(m);
+    }
+    return val_list(items, n);
+}
+
+// The ejected media (media_ejected.h): {source, kind} for each, oldest first.
+static DEF_GETTER(attr_machine_ejected) {
+    value_t err;
+    config_t *cfg = active_cfg_or_error("ejected", &err);
+    if (!cfg)
+        return err;
+    size_t n = (size_t)ejected_count(cfg);
+    value_t *items = n ? (value_t *)calloc(n, sizeof(value_t)) : NULL;
+    if (n && !items)
+        return val_err("machine.ejected: out of memory");
+    for (size_t i = 0; i < n; i++) {
+        const ejected_entry_t *e = ejected_at(cfg, (int)i);
+        value_map_builder_t *m = val_map_new();
+        val_map_put(m, "source", val_str(e->name));
+        val_map_put(m, "kind", val_str(image_kind_name(e->kind)));
         items[i] = val_map_finish(m);
     }
     return val_list(items, n);
@@ -836,6 +857,30 @@ static DEF_METHOD(machine_method_shutdown) {
 
 // machine.register(id, created) — record the active machine identity for
 // checkpointing. Routes to the platform's system_register_machine.
+// export_ejected(source, dest, [codec]): write the newest ejected medium of
+// `source` as it was ejected, the way image.export writes an inserted one.
+static DEF_METHOD(machine_method_export_ejected) {
+    value_t err;
+    config_t *cfg = active_cfg_or_error("export_ejected", &err);
+    if (!cfg)
+        return err;
+    const char *codec = (argc > 2 && argv[2].kind == VK_STRING) ? argv[2].s : NULL;
+    for (int i = ejected_count(cfg) - 1; i >= 0; i--) {
+        if (strcmp(ejected_at(cfg, i)->name, argv[0].s) != 0)
+            continue;
+        image_t *img = ejected_open(cfg, i);
+        if (!img)
+            return val_err("machine.export_ejected: '%s' will not reopen", argv[0].s);
+        int rc = image_export_to_codec(img, argv[1].s, codec);
+        image_close_clean(img);
+        if (rc != 0)
+            return val_err("machine.export_ejected: failed to write '%s' (refuses to overwrite an existing file)",
+                           argv[1].s);
+        return val_bool(true);
+    }
+    return val_err("machine.export_ejected: no ejected medium '%s' (machine.ejected lists them)", argv[0].s);
+}
+
 static DEF_METHOD(machine_method_register) {
     return val_bool(system_register_machine(argv[0].s, argv[1].s) == 0);
 }
@@ -926,6 +971,23 @@ static const arg_decl_t machine_boot_args[] = {
 static const arg_decl_t machine_register_args[] = {
     {.name = "id",      .kind = VK_STRING, .doc = "Machine identity (UUID-like)"},
     {.name = "created", .kind = VK_STRING, .doc = "Creation timestamp"          },
+};
+
+static const arg_decl_t machine_export_ejected_args[] = {
+    {.name = "source",
+     .kind = VK_STRING,
+     .presentation_flags = VFLAG_PATH,
+     .validation_flags = OBJ_ARG_NONEMPTY,
+     .doc = "The ejected medium, by its source as machine.ejected lists it"},
+    {.name = "dest",
+     .kind = VK_STRING,
+     .presentation_flags = VFLAG_PATH,
+     .validation_flags = OBJ_ARG_NONEMPTY,
+     .doc = "Destination file (never overwritten)"},
+    {.name = "codec",
+     .kind = VK_STRING,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "A .dmg's compression, as image.export takes it"},
 };
 
 static const arg_decl_t catalog_profile_args[] = {
@@ -1097,6 +1159,10 @@ static const member_t machine_members[] = {
      .doc = "The storage devices the machine was built with: {bus, bus_label, unit, position, type, present, media, "
             "source}", .attr = {.type = VK_LIST, .get = attr_machine_storage, .set = NULL}},
     {.kind = MK_ATTR,
+     .name = "ejected",
+     .doc = "Writable disks ejected with their writes, which an insert of the same file continues: {source, kind}",
+     .attr = {.type = VK_LIST, .get = attr_machine_ejected, .set = NULL}},
+    {.kind = MK_ATTR,
      .name = "irq",
      .doc = "Raw interrupt-source bitmap the family aggregates (bit meanings are per family)",
      .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = attr_machine_irq, .set = NULL}},
@@ -1169,6 +1235,12 @@ static const member_t machine_members[] = {
      .examples = EXAMPLES("machine.eject_media floppy", "machine.eject_media scsi 3"),
      .doc = "Take the medium out of a bay, named as attach_hd/attach_cdrom answer it (bus, id)",
      .method = {.args = machine_eject_media_args, .nargs = 2, .result = VK_NONE, .fn = machine_method_eject_media}},
+    {.kind = MK_METHOD,
+     .name = "export_ejected",
+     .examples = EXAMPLES("machine.export_ejected \"images/disk.img\" \"out/disk.img\""),
+     .doc = "Write an ejected disk (machine.ejected) to a file as it was ejected, as image.export does",
+     .method =
+         {.args = machine_export_ejected_args, .nargs = 3, .result = VK_BOOL, .fn = machine_method_export_ejected}},
 };
 
 static const class_desc_t machine_class = {

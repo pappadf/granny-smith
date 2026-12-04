@@ -67,7 +67,7 @@ def tag_hash(name):
 
 # The storage part (the image table, "images"): the attached devices'
 # host-side records, not guest state.
-STORAGE_PARTS = ("images",)
+STORAGE_PARTS = ("images", "ejected")
 
 # The GSDisk driver's build stamp (__DATE__ __TIME__), as it appears in RAM.
 BUILD_STAMP_RE = re.compile(rb"GSDisk build [A-Z][a-z]{2} [ \d]\d \d{4} \d\d:\d\d:\d\d")

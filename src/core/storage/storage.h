@@ -60,6 +60,12 @@ typedef struct {
     // they do not exist yet: a read-only image's scratch pair, which a probe
     // or a mount that never writes then never puts on disk.
     bool lazy;
+    // Reopen a delta that was closed cleanly (storage_close_clean) at its
+    // current state: its current tables, slots and journal, so a later
+    // rollback still returns to the last commit.  A delta without the mark
+    // (a crash) reopens at its last commit, as every delta does without
+    // this.
+    bool resume;
 } storage_config_t;
 
 // Callback signatures for streaming block data.
@@ -105,6 +111,17 @@ status_t storage_new(const storage_config_t *config, storage_t **out_storage);
 
 // Releases all resources (closes file handles, frees memory).
 status_t storage_delete(storage_t *storage);
+
+// Close cleanly: flush the held writes, write the current bitmap, cluster
+// table and slot count to the delta and mark it closed clean, without
+// committing and keeping the journal, then release everything as
+// storage_delete does.  A reopen with storage_config_t.resume continues
+// from exactly this state.
+status_t storage_close_clean(storage_t *storage);
+
+// True when the delta holds at least one block: written since the base,
+// now or at the last commit.
+bool storage_has_blocks(const storage_t *storage);
 
 // === Checkpointing ===
 

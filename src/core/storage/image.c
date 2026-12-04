@@ -128,6 +128,20 @@ bool image_key_is_open_writable(const char *key) {
     return false;
 }
 
+void image_close_clean(image_t *image) {
+    if (!image)
+        return;
+    if (image->storage) {
+        storage_close_clean(image->storage);
+        image->storage = NULL;
+    }
+    image_close(image);
+}
+
+bool image_has_blocks(const image_t *image) {
+    return image && storage_has_blocks(image->storage);
+}
+
 void image_close(image_t *image) {
     if (!image)
         return;
@@ -448,7 +462,7 @@ static bool source_read_cb(void *ctx, uint64_t offset, uint8_t *buf, size_t size
 }
 
 // How an image is opened.
-typedef enum { OPEN_READONLY, OPEN_CREATE, OPEN_REOPEN } open_mode_t;
+typedef enum { OPEN_READONLY, OPEN_CREATE, OPEN_REOPEN, OPEN_RESUME } open_mode_t;
 
 // Why this thread's last open of a container image failed (image_open_error).
 static _Thread_local char t_open_error[256];
@@ -567,7 +581,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
     image->writable = mode != OPEN_READONLY;
     image->from_diskcopy = u.dc42 != NULL;
 
-    if (mode == OPEN_REOPEN) {
+    if (mode == OPEN_REOPEN || mode == OPEN_RESUME) {
         image->instance_path = gs_strdup(dir);
     } else if (mode == OPEN_CREATE) {
         char id[17];
@@ -628,6 +642,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
     config.block_count = sectors;
     config.block_size = image->block_size;
     config.lazy = image->ghost_instance;
+    config.resume = mode == OPEN_RESUME;
     status_t rc = storage_new(&config, &image->storage);
     source_release(cached);
     source_release(view);
@@ -717,6 +732,12 @@ image_t *image_open_with_geometry(const char *base_path, const char *instance_pa
     if (!base_path || !*base_path || !instance_path || !*instance_path)
         return NULL;
     return image_open_path(base_path, geom, OPEN_REOPEN, instance_path);
+}
+
+image_t *image_resume_with_geometry(const char *base_path, const char *instance_path, image_geometry_t geom) {
+    if (!base_path || !*base_path || !instance_path || !*instance_path)
+        return NULL;
+    return image_open_path(base_path, geom, OPEN_RESUME, instance_path);
 }
 
 image_t *image_create_blank(uint64_t block_count, image_geometry_t geom, const char *delta_dir, const char *instance) {
@@ -1509,6 +1530,12 @@ void image_checkpoint_header(const image_t *image, checkpoint_t *checkpoint) {
     // reuses the base checks it is still the same bytes -- the same file,
     // size and time stamp, or the same member of the same archive.
     checkpoint_write_string(checkpoint, image->source_key);
+
+    // The fingerprint of the bit-level capture behind the sectors (a MOOF's),
+    // 0 for none: two captures can share a size and a time stamp, and a
+    // quick restore's probe refuses another one before anything is torn down.
+    uint32_t capture_crc = image_capture_crc(image_capture((image_t *)image));
+    system_write_checkpoint_data(checkpoint, &capture_crc, sizeof(capture_crc));
 }
 
 void image_checkpoint_storage(const image_t *image, checkpoint_t *checkpoint) {

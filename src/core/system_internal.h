@@ -115,6 +115,8 @@ struct config {
     // through config_get_image / config_get_n_images / config_images /
     // config_add_image (system.h)
     struct image_table *image_table;
+    // Writable disks ejected with writes in their deltas (media_ejected.h)
+    struct ejected_list *ejected;
 
     scheduler_t *scheduler;
 
