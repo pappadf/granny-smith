@@ -83,12 +83,6 @@ typedef irq_fn iop_irq_fn;
 //
 //   kind          - SccIopNum or SwimIopNum.  Selects the behavioural model
 //                   (iop_scc.c vs iop_swim.c).
-//   bypass_iface  - the SWIM IOP's front-side device, by register index, used
-//                   when the firmware (or host, in bypass mode) reaches
-//                   through the iopBypassBase..iopBypassEnd window.  NULL
-//                   for the SCC IOP, whose chip is a register port
-//                   (iop_set_bypass_port).
-//   bypass_device - first argument to bypass_iface->read_uint8/etc.
 //   irq_cb        - called whenever the IOP raises or drops its `hint` line.
 //                   Must NOT be called with the same state twice.
 //   context       - first argument to irq_cb.
@@ -97,11 +91,13 @@ typedef irq_fn iop_irq_fn;
 //                   IOP's periodic ADB-poll Int1 notifications).  May
 //                   be NULL for tests; periodic behaviour is then off.
 //   checkpoint    - optional; restore state from a checkpoint stream.
-iop_t *iop_init(iop_kind_t kind, const memory_interface_t *bypass_iface, void *bypass_device, iop_irq_fn irq_cb,
-                void *context, struct scheduler *scheduler, checkpoint_t *checkpoint);
+iop_t *iop_init(iop_kind_t kind, iop_irq_fn irq_cb, void *context, struct scheduler *scheduler,
+                checkpoint_t *checkpoint);
 
-// The SCC IOP's front-side chip, as a register port: the bypass window
-// decodes its few offsets onto the SCC's two select pins.
+// The front-side chip, as a register port, which the firmware (or the host,
+// in bypass mode) reaches through the iopBypassBase..iopBypassEnd window:
+// the SCC IOP decodes its few offsets onto the SCC's two select pins, the
+// SWIM IOP its 2-byte centres onto the SWIM's four.
 void iop_set_bypass_port(iop_t *iop, const reg_port8_t *port, void *chip);
 
 // Frees one IOP bridge.

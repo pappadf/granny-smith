@@ -176,7 +176,6 @@ typedef struct iifx_state {
     mmu_state_t *mmu;
 
     const memory_interface_t *asc_iface;
-    const memory_interface_t *floppy_iface;
     const memory_interface_t *oss_iface;
     const memory_interface_t *scc_iop_iface;
     const memory_interface_t *swim_iop_iface;
@@ -1448,7 +1447,6 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     machine_part(cfg, checkpoint, "adb", part_save_adb, cfg->adb);
 
     st->asc_iface = asc_get_memory_interface(st->asc);
-    st->floppy_iface = floppy_get_memory_interface(cfg->floppy);
 
     machine_part_begin(cfg, checkpoint, "oss");
     st->oss = oss_init(iifx_oss_irq_changed, iifx_oss_control, cfg, cfg->scheduler, checkpoint);
@@ -1457,12 +1455,12 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     asc_set_irq_handler(st->asc, iifx_asc_irq, cfg); // sound IRQ → OSS source 8
     scsi_set_irq_callback(cfg->scsi, iifx_scsi_irq, cfg);
     machine_part_begin(cfg, checkpoint, "scc_iop");
-    st->scc_iop = iop_init(SccIopNum, NULL, NULL, iifx_scc_iop_irq, cfg, cfg->scheduler, checkpoint);
+    st->scc_iop = iop_init(SccIopNum, iifx_scc_iop_irq, cfg, cfg->scheduler, checkpoint);
     iop_set_bypass_port(st->scc_iop, &scc_reg_port, cfg->scc);
     machine_part(cfg, checkpoint, "scc_iop", part_save_iop, st->scc_iop);
     machine_part_begin(cfg, checkpoint, "swim_iop");
-    st->swim_iop =
-        iop_init(SwimIopNum, st->floppy_iface, cfg->floppy, iifx_swim_iop_irq, cfg, cfg->scheduler, checkpoint);
+    st->swim_iop = iop_init(SwimIopNum, iifx_swim_iop_irq, cfg, cfg->scheduler, checkpoint);
+    iop_set_bypass_port(st->swim_iop, &floppy_reg_port, cfg->floppy);
     machine_part(cfg, checkpoint, "swim_iop", part_save_iop, st->swim_iop);
     iop_swim_attach_adb(st->swim_iop, cfg->adb); // ADB is driven through IOP slot 3
     st->scc_iop_iface = iop_get_memory_interface(st->scc_iop);

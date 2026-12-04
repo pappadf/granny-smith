@@ -1113,39 +1113,6 @@ void floppy_swim_write(floppy_t *floppy, unsigned reg, uint8_t byte) {
 }
 
 // ============================================================================
-// SWIM Memory Interface -- INDEX-ADDRESSED
-// ============================================================================
-//
-// `addr` here is a REGISTER INDEX (0-15), not a bus address.  Whoever owns the
-// window maps addresses onto it: the GLUE/MDU/MCU I/O tables via
-// BOARD_IO_STRIDE_512 (the chip's A0-A3 are wired to A9-A12), and the IIfx /
-// Q900 IOP via swim_bypass_addr() (2-byte centres from +$20).  This file used
-// to bake the SE/30's `(addr >> 9) & 0x0F` in, which is why every register
-// aliased to index 0 through the IOP bypass.
-
-// Memory interface handler for 8-bit reads
-static uint8_t swim_read_uint8(void *ctx, uint32_t addr) {
-    return floppy_swim_read((floppy_t *)ctx, addr);
-}
-
-// An inspection of the same register (memory_interface_t.peek_uint8)
-static uint8_t swim_peek_uint8(void *ctx, uint32_t addr) {
-    return floppy_swim_peek((floppy_t *)ctx, addr);
-}
-
-// The chip is on one byte of the data bus, so a wide access reaches nothing.
-// These used to GS_ASSERT(0) -- which prints and PAUSES THE SCHEDULER rather
-// than aborting, so any guest executing `move.w $D80000,d0`, buggy or hostile,
-// halted the emulator and surfaced in CI as an unexplained hang.  Log it and
-// return open bus, as grand_central.c does.
-MEMORY_IFACE_OPEN_BUS_WIDE(swim_wide, "SWIM")
-
-// Memory interface handler for 8-bit writes
-static void swim_write_uint8(void *ctx, uint32_t addr, uint8_t value) {
-    floppy_swim_write((floppy_t *)ctx, addr, value);
-}
-
-// ============================================================================
 // SWIM Setup and Motor Callback
 // ============================================================================
 
@@ -1163,55 +1130,8 @@ void floppy_swim_motor_spinup_callback(void *source, uint64_t data) {
     LOG(3, "Drive %d: Motor spin-up complete, now ready", drive_index);
 }
 
-// The SWIM's register window; every controller shares it
-static const memory_interface_t swim_iface = {
-    .read_uint8 = swim_read_uint8,
-    .peek_uint8 = swim_peek_uint8,
-    .write_uint8 = swim_write_uint8,
-    MEMORY_IFACE_OPEN_BUS_WIDE_FIELDS(swim_wide),
-};
-
-// The same register file behind the compact boards' window (BBU: Guide 2e,
-// ch. 9): CPU A9-A12 on the chip's register select, the $200 stride of the
-// IWM it replaced -- floppy_map_stride_window.  Every access, the wide ones
-// included, reaches the chip's interface above at the decoded index; the
-// wide peeks are left to the memory layer, which composes them from bytes.
-#define SWIM_STRIDE_REG(addr) (((addr) >> 9) & 0x0F)
-static uint8_t swim_stride_read8(void *dev, uint32_t addr) {
-    return swim_read_uint8(dev, SWIM_STRIDE_REG(addr));
-}
-static uint8_t swim_stride_peek8(void *dev, uint32_t addr) {
-    return swim_peek_uint8(dev, SWIM_STRIDE_REG(addr));
-}
-static void swim_stride_write8(void *dev, uint32_t addr, uint8_t value) {
-    swim_write_uint8(dev, SWIM_STRIDE_REG(addr), value);
-}
-static uint16_t swim_stride_read16(void *dev, uint32_t addr) {
-    return swim_wide_read16(dev, SWIM_STRIDE_REG(addr));
-}
-static uint32_t swim_stride_read32(void *dev, uint32_t addr) {
-    return swim_wide_read32(dev, SWIM_STRIDE_REG(addr));
-}
-static void swim_stride_write16(void *dev, uint32_t addr, uint16_t value) {
-    swim_wide_write16(dev, SWIM_STRIDE_REG(addr), value);
-}
-static void swim_stride_write32(void *dev, uint32_t addr, uint32_t value) {
-    swim_wide_write32(dev, SWIM_STRIDE_REG(addr), value);
-}
-
-const memory_interface_t floppy_swim_stride_iface = {
-    .read_uint8 = swim_stride_read8,
-    .peek_uint8 = swim_stride_peek8,
-    .write_uint8 = swim_stride_write8,
-    .read_uint16 = swim_stride_read16,
-    .read_uint32 = swim_stride_read32,
-    .write_uint16 = swim_stride_write16,
-    .write_uint32 = swim_stride_write32,
-};
-
-// Sets up SWIM memory interface callbacks and ISM initial state.
-// Every SWIM machine decodes its own window: the compact boards through
-// floppy_map_stride_window, the rest through floppy_get_memory_interface().
+// Sets up the SWIM's ISM initial state.  Every SWIM machine decodes its own
+// window and calls the controller's register port (floppy_reg_port).
 void floppy_swim_setup(floppy_t *floppy) {
     // ISM initial state (chip powers up in IWM mode)
     floppy->in_ism_mode = false;
@@ -1219,7 +1139,4 @@ void floppy_swim_setup(floppy_t *floppy) {
     floppy->ism_crc = FLOPPY_MFM_CRC_INIT;
     floppy->mfm_cur_sector = 1;
     floppy->mfm_cur_side = 0;
-
-    // Set up memory interface
-    floppy->memory_interface = &swim_iface;
 }

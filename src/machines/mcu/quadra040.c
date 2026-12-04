@@ -197,7 +197,7 @@ void quadra040_io_bind(config_t *cfg) {
     board_io_bind_port(io, BOARD_DEV_VIA2, cfg->via2, &via_reg_port);
     board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
     board_io_bind_dev(io, BOARD_DEV_ASC, q->asc, asc_get_memory_interface(q->asc));
-    board_io_bind_dev(io, BOARD_DEV_FLOPPY, cfg->floppy, floppy_get_memory_interface(cfg->floppy));
+    board_io_bind_port(io, BOARD_DEV_FLOPPY, cfg->floppy, &floppy_reg_port);
     board_io_bind_port(io, BOARD_DEV_SCSI96, q->scsi96, &scsi_53c96_reg_port);
 }
 

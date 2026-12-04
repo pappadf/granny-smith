@@ -174,11 +174,6 @@ static int scc_bypass_reg(uint32_t offset) {
 // iop_regs.h already encodes ($00/$01/$02/$04 -> 0x00/0x02/0x04/0x08).  So the
 // sixteen registers land at +$20, +$22 ... +$3E.
 //
-// Without this the SWIM's own memory_interface_t applied the SE/30's window
-// decode, (addr >> 9) & 0x0F, to an offset of 0..0x1F -- and (0x1F >> 9) == 0,
-// so every register aliased to index 0 for both reads and writes on the IIfx
-// and the Q900, which have no direct SWIM window at all.
-//
 // Odd offsets are the filler byte of each 2-byte slot and decode to nothing,
 // exactly as scc_bypass_reg treats the SCC's unused offsets.
 static int swim_bypass_addr(uint32_t offset) {
@@ -188,32 +183,16 @@ static int swim_bypass_addr(uint32_t offset) {
 }
 
 static uint8_t iop_bypass_read(iop_t *iop, uint32_t offset, bool peek) {
-    if (iop->behavior->kind == SccIopNum) {
-        int reg = scc_bypass_reg(offset);
-        if (reg >= 0 && iop->bypass_port && iop->bypass_device)
-            return iop->bypass_port->read(iop->bypass_device, (unsigned)reg, peek);
+    int reg = iop->behavior->kind == SccIopNum ? scc_bypass_reg(offset) : swim_bypass_addr(offset);
+    if (reg < 0 || !iop->bypass_port || !iop->bypass_device)
         return 0xff;
-    }
-    if (!iop->bypass_iface || !iop->bypass_device)
-        return 0xff;
-    int reg = swim_bypass_addr(offset);
-    if (reg < 0)
-        return 0xff;
-    return memory_iface_read8(iop->bypass_iface, iop->bypass_device, (uint32_t)reg, peek);
+    return iop->bypass_port->read(iop->bypass_device, (unsigned)reg, peek);
 }
 
 static void iop_bypass_write(iop_t *iop, uint32_t offset, uint8_t value) {
-    if (iop->behavior->kind == SccIopNum) {
-        int reg = scc_bypass_reg(offset);
-        if (reg >= 0 && iop->bypass_port && iop->bypass_device)
-            iop->bypass_port->write(iop->bypass_device, (unsigned)reg, value);
-        return;
-    }
-    if (!iop->bypass_iface || !iop->bypass_device)
-        return;
-    int reg = swim_bypass_addr(offset);
-    if (reg >= 0)
-        iop->bypass_iface->write_uint8(iop->bypass_device, (uint32_t)reg, value);
+    int reg = iop->behavior->kind == SccIopNum ? scc_bypass_reg(offset) : swim_bypass_addr(offset);
+    if (reg >= 0 && iop->bypass_port && iop->bypass_device)
+        iop->bypass_port->write(iop->bypass_device, (unsigned)reg, value);
 }
 
 // ============================================================================
@@ -425,14 +404,12 @@ void iop_set_bypass_port(iop_t *iop, const reg_port8_t *port, void *chip) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(iop_t, behavior);
 
-iop_t *iop_init(iop_kind_t kind, const memory_interface_t *bypass_iface, void *bypass_device, iop_irq_fn irq_cb,
-                void *context, struct scheduler *scheduler, checkpoint_t *checkpoint) {
+iop_t *iop_init(iop_kind_t kind, iop_irq_fn irq_cb, void *context, struct scheduler *scheduler,
+                checkpoint_t *checkpoint) {
     iop_t *iop = calloc(1, sizeof(*iop));
     if (!iop)
         return NULL;
 
-    iop->bypass_iface = bypass_iface;
-    iop->bypass_device = bypass_device;
     iop->irq_cb = irq_cb;
     iop->cb_context = context;
     iop->scheduler = scheduler;

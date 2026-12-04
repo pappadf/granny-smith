@@ -117,6 +117,8 @@ typedef struct compact_state {
     // The 5380's aperture ($580000, 512 KB): A6..A4 select the register, A9
     // is /DACK (the pseudo-DMA alias), wide cycles open bus.
     board_io_row_dev_t scsi_decode;
+    // The floppy controller's aperture ($D80000, 512 KB)
+    board_io_row_dev_t floppy_decode;
 } compact_state_t;
 
 // The VIA's aperture: the 6522's register select on A12..A9 (16 registers
@@ -225,6 +227,19 @@ static const board_io_range_t compact_scsi_rows[] = {
 // The IWM/SWIM window ($DFE1FF is the chip's base; A9-A12 select the register)
 #define COMPACT_FLOPPY_BASE 0xD80000UL
 #define COMPACT_FLOPPY_SIZE 0x080000UL
+// The IWM's (or the SWIM's) window: A12..A9 on the chip's four select pins,
+// a $200 stride.  The chip rides the low byte lane, but the model has always
+// let either lane reach it; a wide cycle reads open bus.
+static const board_io_range_t compact_floppy_rows[] = {
+    {.base = 0,
+     .end = COMPACT_FLOPPY_SIZE,
+     .device = BOARD_DEV_FLOPPY,
+     .xform = BOARD_IO_REG,
+     .debug_name = "floppy",
+     .reg_shift = 9,
+     .reg_mask = 15},
+    {0},
+};
 
 // The screen buffers, measured down from the top of RAM (ScrnBase is
 // MemTop - $5900 on every compact model; the alternate buffer sits $8000
@@ -667,8 +682,15 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
     cfg->floppy =
         floppy_init(board->floppy_chip, cfg->scheduler, machine_floppy_count(cfg), checkpoint, config_images(cfg));
     machine_part(cfg, checkpoint, "floppy", part_save_floppy, cfg->floppy);
-    // Either chip answers in the same window, through the same A9-A12 decode
-    floppy_map_stride_window(cfg->floppy, cfg->memory_map, COMPACT_FLOPPY_BASE, COMPACT_FLOPPY_SIZE);
+    // Either chip answers in the same window, through the same A12..A9 decode
+    st->floppy_decode = (board_io_row_dev_t){.rows = compact_floppy_rows,
+                                             .mirror = ~0u,
+                                             .port = &floppy_reg_port,
+                                             .chip = cfg->floppy,
+                                             .unmapped_read = 0xFF,
+                                             .wide_open_bus = true};
+    memory_map_add(cfg->memory_map, COMPACT_FLOPPY_BASE, COMPACT_FLOPPY_SIZE, "floppy", &board_io_row_iface,
+                   &st->floppy_decode);
 
     if (board->bbu)
         compact_bbu_part(cfg, checkpoint);

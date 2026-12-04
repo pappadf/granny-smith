@@ -71,8 +71,6 @@ const board_io_range_t *board_io_decode(const board_io_range_t *ranges, uint32_t
 // The device sub-register offset a window maps `offset` to, for read vs write.
 static inline uint32_t io_sub_offset(const board_io_range_t *r, uint32_t offset) {
     switch (r->xform) {
-    case BOARD_IO_STRIDE_512:
-        return ((offset - r->base) >> 9) & 0x0Fu;
     case BOARD_IO_STRIDE_16:
         return ((offset - r->base) >> 4) & 0x0Fu;
     case BOARD_IO_NORMAL:

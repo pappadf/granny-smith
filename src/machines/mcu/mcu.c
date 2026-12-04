@@ -269,7 +269,8 @@ const board_io_range_t mcu_q700_io_ranges[] = {
      .reg_mask = 15},
     {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_pdma"},
     {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "easc"},
-    {0x1E000, 0x20000, BOARD_DEV_FLOPPY, MCU_SWIM_IO_PENALTY, BOARD_IO_STRIDE_512, NULL, NULL, "swim"},
+    {0x1E000, 0x20000, BOARD_DEV_FLOPPY, MCU_SWIM_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "swim", .reg_shift = 9,
+     .reg_mask = 15},
     {0x28000, 0x2A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, quadra040_yancc_read, quadra040_yancc_write, "yancc",
      .peek_fn = quadra040_yancc_peek},
     {0}, // sentinel: end == 0

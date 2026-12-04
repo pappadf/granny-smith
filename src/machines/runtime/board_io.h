@@ -55,9 +55,6 @@ typedef enum {
                   // (board_io_bind_port); the register is the row's register
                   // field, on the row's lane (board_io_row_reg, _on_lane)
     BOARD_IO_DACK, // a DMA-acknowledge row: the port's dack_read / dack_write
-    BOARD_IO_STRIDE_512, // sub = ((offset - base) >> 9) & 0x0F — the SWIM/IWM
-                         // window: the chip's A0-A3 are wired to A9-A12.  A
-                         // wiring fact, declared as data.
     BOARD_IO_STRIDE_16, // sub = ((offset - base) >> 4) & 0x0F — the 53C96
                         // register window: A3-A0 wired to A7-A4.
 } board_io_xform_t;

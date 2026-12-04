@@ -796,11 +796,6 @@ bool floppy_is_inserted(floppy_t *floppy, int drive) {
     return floppy->disk[drive] != NULL;
 }
 
-// Get the memory-mapped I/O interface for machine-level address decode
-const memory_interface_t *floppy_get_memory_interface(floppy_t *floppy) {
-    return floppy->memory_interface;
-}
-
 // === Read-only views for the object model ===================================
 
 int floppy_get_type(const floppy_t *floppy) {
@@ -1025,97 +1020,37 @@ int floppy_drive_count(const floppy_t *floppy) {
 }
 
 // ============================================================================
-// The compact boards' floppy window (address decoding)
+// Register port
 // ============================================================================
-//
-// The board-level wiring of the 68000 compact Macs: odd-byte lane, A9-A12 to
-// the chip's register select.  The IWM's window is iwm_iface below; the SWIM's
-// (SE FDHD, Classic) is floppy_swim_stride_iface.  The other SWIM machines
-// and the controller-driven chips decode their own windows.
 
-// Memory interface handler for 8-bit reads from IWM address space
-static uint8_t iwm_read_uint8(void *floppy, uint32_t addr) {
-    floppy_t *s = (floppy_t *)floppy;
-
-    // [3]: the IWM sits on the lower byte of the data bus, so only odd-addressed
-    // byte accesses reach it.  That is a property of how THIS board wired /LDS,
-    // which is why it is checked here and not in the chip -- and it is logged
-    // rather than asserted, because a guest must not be able to pause the
-    // emulator by executing a wrong instruction.
-    if (!(addr & 1))
-        LOG(1, "IWM: even-address byte read at 0x%08X; the chip is on the low byte", addr);
-
-    // [5]: A1-A4 of the IWM are connected to A9-A12 of the CPU bus
-    return floppy_iwm_read(s, (addr >> 9) & 0x0F);
+// The controller's register file by its four select pins (CA0-CA2 and
+// LSTRB on the IWM; the same lines on the SWIM, which adds its ISM
+// registers in ISM mode).  The chip knows no address: its decoder wires the
+// pins (the compacts' and the II family's A12..A9, the IOP bypass's 2-byte
+// centres).
+uint8_t floppy_reg_read(floppy_t *floppy, unsigned reg, bool peek) {
+    reg &= 0x0F;
+    if (floppy->type == FLOPPY_TYPE_SWIM)
+        return peek ? floppy_swim_peek(floppy, reg) : floppy_swim_read(floppy, reg);
+    return peek ? floppy_iwm_peek(floppy, reg) : floppy_iwm_read(floppy, reg);
 }
 
-// An inspection of the same register: the state lines stay where they are.
-static uint8_t iwm_peek_uint8(void *floppy, uint32_t addr) {
-    return floppy_iwm_peek((floppy_t *)floppy, (addr >> 9) & 0x0F);
+void floppy_reg_write(floppy_t *floppy, unsigned reg, uint8_t value) {
+    reg &= 0x0F;
+    if (floppy->type == FLOPPY_TYPE_SWIM)
+        floppy_swim_write(floppy, reg, value);
+    else
+        floppy_iwm_write(floppy, reg, value);
 }
 
-// The chip is on one byte of the data bus, so a wide access reaches nothing.
-// These used to GS_ASSERT(0) -- which prints and PAUSES THE SCHEDULER rather
-// than aborting, so any guest executing `move.w $D80000,d0`, buggy or hostile,
-// halted the emulator and surfaced in CI as an unexplained hang.  Log it and
-// return open bus, as grand_central.c does.
-MEMORY_IFACE_OPEN_BUS_WIDE(iwm_wide, "IWM")
-
-// Memory interface handler for 8-bit writes to IWM address space
-static void iwm_write_uint8(void *floppy, uint32_t addr, uint8_t value) {
-    floppy_t *s = (floppy_t *)floppy;
-
-    if (!(addr & 1))
-        LOG(1, "IWM: even-address byte write at 0x%08X; the chip is on the low byte", addr);
-
-    // [5]: A1-A4 of the IWM are connected to A9-A12 of the CPU bus
-    floppy_iwm_write(s, (addr >> 9) & 0x0F, value);
+// The register port's entries (reg_port.h)
+static uint8_t floppy_port_read(void *chip, unsigned reg, bool peek) {
+    return floppy_reg_read((floppy_t *)chip, reg, peek);
 }
-
-// The IWM's register window; every controller shares it
-static const memory_interface_t iwm_iface = {
-    .read_uint8 = iwm_read_uint8,
-    .peek_uint8 = iwm_peek_uint8,
-    .write_uint8 = iwm_write_uint8,
-    MEMORY_IFACE_OPEN_BUS_WIDE_FIELDS(iwm_wide),
-};
-
-// The chip's own interface, addressed by register index (0-15), for a board
-// that decodes the window itself (the Macintosh II's GLUE, through board_io):
-// the same register file as iwm_iface behind the compact boards' wiring.
-static uint8_t iwm_index_read_uint8(void *floppy, uint32_t addr) {
-    return floppy_iwm_read((floppy_t *)floppy, addr & 0x0F);
+static void floppy_port_write(void *chip, unsigned reg, uint8_t value) {
+    floppy_reg_write((floppy_t *)chip, reg, value);
 }
-static uint8_t iwm_index_peek_uint8(void *floppy, uint32_t addr) {
-    return floppy_iwm_peek((floppy_t *)floppy, addr & 0x0F);
-}
-static void iwm_index_write_uint8(void *floppy, uint32_t addr, uint8_t value) {
-    floppy_iwm_write((floppy_t *)floppy, addr & 0x0F, value);
-}
-static const memory_interface_t iwm_index_iface = {
-    .read_uint8 = iwm_index_read_uint8,
-    .peek_uint8 = iwm_index_peek_uint8,
-    .write_uint8 = iwm_index_write_uint8,
-    MEMORY_IFACE_OPEN_BUS_WIDE_FIELDS(iwm_wide),
-};
-
-// Sets up the IWM memory interface callbacks on the floppy controller: the
-// index-addressed one floppy_get_memory_interface hands a decoding board
-// (the compact boards map iwm_iface through floppy_map_stride_window).
-static void floppy_iwm_setup(floppy_t *floppy) {
-    floppy->memory_interface = &iwm_index_iface;
-}
-
-// Map the compact boards' window (floppy.h).  The two chips keep their own
-// wide-access behaviour: the IWM's window answers a 16/32-bit access itself
-// with open bus (logging the bus address), the SWIM's hands it to the chip's
-// wide handlers at the decoded index (which log the index, and leave wide
-// peeks to the memory layer).
-void floppy_map_stride_window(floppy_t *floppy, memory_map_t *map, uint32_t base, uint32_t size) {
-    GS_ASSERT(floppy->type == FLOPPY_TYPE_IWM || floppy->type == FLOPPY_TYPE_SWIM);
-    const memory_interface_t *iface = floppy->type == FLOPPY_TYPE_SWIM ? &floppy_swim_stride_iface : &iwm_iface;
-    memory_map_add(map, base, size, "floppy", iface, floppy);
-}
+const reg_port8_t floppy_reg_port = {.read = floppy_port_read, .write = floppy_port_write};
 
 // Initializes a floppy controller of the given type (the board maps its window)
 floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives, checkpoint_t *checkpoint,
@@ -1153,7 +1088,6 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
         floppy_swim_setup(floppy);
     } else {
         scheduler_new_event_type(scheduler, "floppy", floppy, "motor_spinup", &floppy_motor_spinup_callback);
-        floppy_iwm_setup(floppy);
     }
     scheduler_new_event_type(scheduler, "floppy", floppy, "step_settle", &floppy_step_settle_callback);
     scheduler_new_event_type(scheduler, "floppy", floppy, "speed_settle", &floppy_speed_settle_callback);

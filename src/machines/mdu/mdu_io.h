@@ -72,7 +72,8 @@ const board_io_range_t *mdu_io_ranges(void);
 #define MDU_IO_ROW_ASC {0x14000, 0x16000, BOARD_DEV_ASC, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "asc"}
 // SWIM (SWIM2 on Sonora), the colour DAC (Bt450 / Ariel) and the RBV register file.
 #define MDU_IO_ROW_SWIM(name)                                                                                          \
-    {0x16000, 0x18000, BOARD_DEV_FLOPPY, MDU_DEV_IO_PENALTY, BOARD_IO_STRIDE_512, NULL, NULL, (name)}
+    {0x16000, 0x18000, BOARD_DEV_FLOPPY, MDU_DEV_IO_PENALTY, BOARD_IO_REG,                                             \
+     NULL,    NULL,    (name),           .reg_shift = 9,     .reg_mask = 15}
 #define MDU_IO_ROW_VDAC(name)                                                                                          \
     {0x24000, 0x26000, BOARD_DEV_VDAC, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, (name)}
 #define MDU_IO_ROW_RBV(name) {0x26000, 0x28000, BOARD_DEV_RBV, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, (name)}

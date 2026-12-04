@@ -178,8 +178,7 @@ struct iop {
 
     const iop_behavior_t *behavior;
 
-    const memory_interface_t *bypass_iface; // the SWIM's
-    const reg_port8_t *bypass_port; // the SCC's (iop_init_scc)
+    const reg_port8_t *bypass_port; // the front-side chip (iop_set_bypass_port)
     void *bypass_device;
     iop_irq_fn irq_cb;
     void *cb_context;
