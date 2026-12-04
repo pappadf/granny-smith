@@ -114,33 +114,50 @@ static uint8_t *v8_pcb_at(v8_state_t *st, uint32_t off) {
     return st->pcb_host + off;
 }
 
-// Map the 10 MB RAM space as the size bits in `exp` decode it (MMU-off view).
-static void v8_map_ram_decode(config_t *cfg, uint8_t exp) {
+// The 10 MB RAM space as the decoded size bits place it, for one page (the
+// claim's resolve): nothing until the first decode.
+static void v8_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    config_t *cfg = owner;
     v8_state_t *st = v8_st(cfg);
+    *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
+    if (!st->ram_decoded)
+        return;
     static const uint32_t bank_a_sizes[4] = {0, 2 * MB, 4 * MB, 8 * MB};
+    uint8_t exp = st->ram_decoded_exp;
     uint32_t bank_a = bank_a_sizes[(exp >> 6) & 3];
     uint32_t pcb_decode = (exp & 0x20) ? 2 * MB : 4 * MB;
-    for (uint32_t a = 0; a < V8_RAM_SPACE; a += MEM_PAGE_SIZE) {
-        uint32_t p = a >> MEM_PAGE_SHIFT;
-        uint8_t *host = NULL;
-        if (a >= V8_RAM_IMAGE) // the top-2 MB image of the soldered RAM
-            host = v8_pcb_at(st, st->pcb_size - (V8_RAM_SPACE - V8_RAM_IMAGE) + (a - V8_RAM_IMAGE));
-        else if (a < bank_a)
-            host = st->simm_size ? st->simm_host + (a % st->simm_size) : NULL;
-        else if (a - bank_a < pcb_decode)
-            host = v8_pcb_at(st, (a - bank_a) % st->pcb_size);
-        if (host)
-            page_fill_68k(p, host, true);
-        else
-            page_clear(p);
-    }
+    uint32_t a = page << MEM_PAGE_SHIFT;
+    uint8_t *host = NULL;
+    if (a >= V8_RAM_IMAGE) // the top-2 MB image of the soldered RAM
+        host = v8_pcb_at(st, st->pcb_size - (V8_RAM_SPACE - V8_RAM_IMAGE) + (a - V8_RAM_IMAGE));
+    else if (a < bank_a)
+        host = st->simm_size ? st->simm_host + (a % st->simm_size) : NULL;
+    else if (a - bank_a < pcb_decode)
+        host = v8_pcb_at(st, (a - bank_a) % st->pcb_size);
+    if (host)
+        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
+}
+
+// Decode the 10 MB RAM space as the size bits in `exp` place it (MMU-off view).
+static void v8_map_ram_decode(config_t *cfg, uint8_t exp) {
+    v8_state_t *st = v8_st(cfg);
     st->ram_exp = exp;
+    st->ram_decoded_exp = exp;
+    st->ram_decoded = true;
+    memory_decode_changed(cfg->memory_map, 0, V8_RAM_SPACE);
 }
 
 // Overlay drop: RAM at zero, as the size bits currently decode (the overlay
 // turns both ROM windows direct itself; its alias is the 32-bit ROM space).
 static void v8_map_ram(config_t *cfg) {
     v8_map_ram_decode(cfg, rbv_exp(v8_st(cfg)->rbv));
+}
+
+// The overlay's change hook: a drop decodes the RAM space (an arm leaves it
+// as it was: the overlay covers the bottom of it).
+static void v8_overlay_changed(config_t *cfg, bool armed) {
+    if (!armed)
+        v8_map_ram(cfg);
 }
 
 // The RAM-decode register written (the V8's expansion register, Sonora's RAM
@@ -211,11 +228,16 @@ static void v8_memory_layout_init(config_t *cfg) {
     board_io_fill_interface(&st->io_interface);
     memory_map_add(cfg->memory_map, V8_ISLAND_BASE, V8_ISLAND_SIZE, "I/O", &st->io_interface, &st->io);
 
+    // The RAM space, decoded by the size bits
+    memory_claim(
+        cfg->memory_map,
+        &(decode_claim_t){
+            .owner = cfg, .base = 0, .size = V8_RAM_SPACE, .level = 1, .resolve = v8_resolve_ram, .name = "RAM"});
+
     // VRAM pages direct over the island's window, repeating through the
     // 512 KB decode (the ROM sizes the VRAM by that wrap).
     if (b->fb_source == V8_FB_VRAM && st->video.vram) {
-        for (uint32_t off = 0; off < V8_VRAM_WINDOW; off += MEM_PAGE_SIZE)
-            page_fill_68k((V8_VRAM_BASE + off) >> MEM_PAGE_SHIFT, st->video.vram + (off % b->vram_size), true);
+        memory_claim_host(cfg->memory_map, V8_VRAM_BASE, V8_VRAM_WINDOW, st->video.vram, b->vram_size, true, 1, "VRAM");
         memory_map_host_region(cfg->memory_map, "v8_vram", st->video.vram, V8_VRAM_BASE, b->vram_size, true);
         if (b->vram_size < V8_VRAM_WINDOW)
             memory_map_host_region_alias(cfg->memory_map, V8_VRAM_BASE + b->vram_size, V8_VRAM_BASE);
@@ -232,9 +254,8 @@ static void v8_memory_layout_init(config_t *cfg) {
     // or 32-bit modes"): ROM at $A00000-$DFFFFF, the I/O space at $F00000.
     memory_map_add(cfg->memory_map, V8_LOW_IO_BASE, V8_ISLAND_SIZE, "I/O (24-bit)", &st->io_interface, &st->io);
     if (b->fb_source == V8_FB_VRAM && st->video.vram)
-        for (uint32_t off = 0; off < V8_VRAM_WINDOW; off += MEM_PAGE_SIZE)
-            page_fill_68k((V8_LOW_IO_BASE + (V8_VRAM_BASE & 0xFFFFFu) + off) >> MEM_PAGE_SHIFT,
-                          st->video.vram + (off % b->vram_size), true);
+        memory_claim_host(cfg->memory_map, V8_LOW_IO_BASE + (V8_VRAM_BASE & 0xFFFFFu), V8_VRAM_WINDOW, st->video.vram,
+                          b->vram_size, true, 1, "VRAM (24-bit)");
 
     // ...for the PMMU too: the ROM's own tables map ROMBase onto the 24-bit
     // physical window, and the VRAM is reached at $F40000 as well.
@@ -256,10 +277,8 @@ static void v8_memory_layout_init(config_t *cfg) {
     // (the ROM's restart path runs on there after its RESET) until the drop.
     m68k_board_overlay_init(&st->overlay, cfg, V8_LOW_ROM_START, V8_LOW_ROM_END, v8_map_ram, v8_ops(cfg)->desc.chipset);
     m68k_board_overlay_set_alias(&st->overlay, V8_ROM_START, V8_ROM_END);
-    memory_map_add(cfg->memory_map, V8_LOW_ROM_START, V8_LOW_ROM_END - V8_LOW_ROM_START, "ROM aperture (24-bit)",
-                   &st->overlay.iface, &st->overlay);
-    memory_map_add(cfg->memory_map, V8_ROM_START, V8_ROM_END - V8_ROM_START, "ROM aperture", &st->overlay.iface,
-                   &st->overlay);
+    st->overlay.on_change = v8_overlay_changed;
+    m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
 
