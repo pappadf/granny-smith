@@ -1302,7 +1302,7 @@ static void iifx_memory_layout_init(config_t *cfg) {
 
     // Project card host regions (VRAM/declaration ROMs) plus their Mode-24
     // slot aliases into the page table (shared helper; see iicx.c).
-    mmu_host_regions_fill_pages(st->mmu, page_fill_68k, /*mode24_alias*/ true);
+    mmu_host_regions_fill_pages(st->mmu, page_set_68k_lazy, /*mode24_alias*/ true);
 
     m68k_board_overlay_arm(&st->overlay);
 }

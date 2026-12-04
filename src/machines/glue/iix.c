@@ -140,7 +140,7 @@ static void macii_memory_layout_tail(config_t *cfg) {
         uint32_t start = r->phys_base >> MEM_PAGE_SHIFT;
         for (uint32_t p = 0; p < (r->size >> MEM_PAGE_SHIFT) && start + p < g_page_count; p++)
             if (!memory_phys_page(start + p)->dev)
-                page_fill_68k(start + p, r->host + (p << MEM_PAGE_SHIFT), r->writable);
+                page_set_68k_lazy(start + p, r->host + (p << MEM_PAGE_SHIFT), r->writable);
     }
 }
 

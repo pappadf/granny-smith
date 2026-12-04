@@ -76,7 +76,7 @@ void quadra040_build_finish(config_t *cfg, checkpoint_t *cp) {
     // the 040 walker when it's on.  No Mode-24 aliases -- these ROMs and
     // Systems are 32-bit clean, and a low alias would shadow RAM at
     // $00s00000 on large-memory configurations.
-    mmu_host_regions_fill_pages(q->bus_mmu, page_fill_68k, /*mode24_alias*/ false);
+    mmu_host_regions_fill_pages(q->bus_mmu, page_set_68k_lazy, /*mode24_alias*/ false);
     m68k_board_finish(cfg, cp, &q->io);
 }
 

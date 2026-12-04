@@ -149,19 +149,16 @@ void machine_part_irq(config_t *cfg, checkpoint_t *cp) {
 void machine_part_pmmu(config_t *cfg, checkpoint_t *cp, mmu_state_t *mmu, via_t *pre, via_t *post) {
     machine_part_begin(cfg, cp, "mmu");
     if (cp) {
-        // Re-drive the overlay VIA first, while the PMMU is the fresh, disabled
-        // one: its overlay output writes RAM identity entries for the low pages
-        // straight into the SoA arrays.  Those are right with the MMU off and
-        // wrong under the guest's tables; left in place past the invalidate
-        // below, they sent the restored guest's low-memory writes elsewhere
-        // (on the IIci and IIsi, into the screen at the bottom of Bank A).
-        via_redrive_outputs(pre);
+        // The PMMU first, then the VIAs' outputs, in either order and with no
+        // TLB invalidate: nothing a build does fills the fast-path arrays (the
+        // page table is resolved from the claims as the guest touches it), so
+        // there is no identity entry for the restored tables to contradict.
         mmu_checkpoint_restore(mmu, cp);
-        mmu_invalidate_tlb(mmu);
         // Set both, always together: the fault hook runs on the map's PMMU and
         // the 68030 bus-error path reads cpu->mmu (asserted equal there).
         memory_map_set_pmmu(cfg->memory_map, mmu);
         cpu_attach_mmu(cfg->cpu, mmu);
+        via_redrive_outputs(pre);
         if (post)
             via_redrive_outputs(post);
     }

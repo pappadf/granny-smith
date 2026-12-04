@@ -36,6 +36,11 @@
 // overlay).
 void page_fill_68k(uint32_t p, uint8_t *host, bool writable);
 
+// 68K: map page `p` to `host` in the page table and leave the fast-path
+// arrays empty: they fill from the entry when the guest touches the page,
+// translated or not.  Nothing a build fills then outlives a restored MMU.
+void page_set_68k_lazy(uint32_t p, uint8_t *host, bool writable);
+
 // 68K: the same with separate sides -- reads from `rd`, writes to `wr` (NULL:
 // writes dropped).  A split page (the ROM overlay steering reads only) reads
 // one host page and writes another.

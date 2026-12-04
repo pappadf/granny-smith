@@ -157,7 +157,7 @@ static void iici_memory_layout_init(config_t *cfg) {
     // Mode-24 slot aliases into the page table — same machinery as the IIcx
     // VRAM/Mode-24 handling.  The built-in video needs none: its frame buffer
     // is Bank A RAM, which the guest reaches through its own PMMU tables.
-    mmu_host_regions_fill_pages(st->mmu, page_fill_68k, /*mode24_alias*/ true);
+    mmu_host_regions_fill_pages(st->mmu, page_set_68k_lazy, /*mode24_alias*/ true);
 
     m68k_board_overlay_init_line(&st->overlay, cfg, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);

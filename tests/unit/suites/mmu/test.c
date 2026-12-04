@@ -59,6 +59,7 @@ TEST(test_limit_field_bounds_index) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL, NULL);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0, 0);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
 
     // One level: 8 bits of index at level A, 24-bit pages (IS=0, TIA=8, PS=24).
     uint32_t tc = (1u << 31) | (24u << 20) | (8u << 12);
@@ -116,6 +117,7 @@ TEST(test_early_termination_unaligned_frame) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL, NULL);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0, 0);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
 
     // The IIci ROM's 32-bit layout: IS=8, TIA=4, TIB=5, PS=15 (32 KB pages).
     uint32_t tc = (1u << 31) | (15u << 20) | (8u << 16) | (4u << 12) | (5u << 8);
@@ -170,6 +172,7 @@ TEST(test_um_history_bits) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL, NULL);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0, 0);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
 
     // Two-level walk with 4KB pages: 8 bits level-A, 12 bits level-B.
     uint32_t tc = (1u << 31) | (4u << 20) | (8u << 12) | (12u << 8);
@@ -440,6 +443,7 @@ TEST(test_write_physical_is_all_or_nothing) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL, NULL);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, ram + 0x400000, 0x040000, 0x40000000, 0x50000000);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
 
     // The last four bytes of RAM, with a known pattern
     store_be32(ram + 0x3FFFFC, 0xA1B2C3D4);
@@ -476,6 +480,7 @@ TEST(test_short_table_descriptor_with_wp_bit) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL, NULL);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0, 0);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
 
     // Two-level walk with 4KB pages: 8 bits level-A, 12 bits level-B.
     uint32_t tc = (1u << 31) | (4u << 20) | (8u << 12) | (12u << 8);
@@ -540,6 +545,7 @@ TEST(test_invalid_descriptor_bus_error) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL, NULL);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0, 0);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
 
     // TC: IS=0, PS=4, TIA=8, TIB=12
     uint32_t tc = (1u << 31) | (4u << 20) | (8u << 12) | (12u << 8);
@@ -576,6 +582,7 @@ TEST(test_transparent_translation) {
 
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0, 0);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
 
     // Enable MMU but don't set up translation tables
     mmu->tc = (1u << 31) | (4u << 20) | (8u << 12) | (12u << 8);
@@ -627,6 +634,7 @@ TEST(test_write_protection) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL, NULL);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0, 0);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
 
     // TC: IS=0, PS=4, TIA=8, TIB=12
     uint32_t tc = (1u << 31) | (4u << 20) | (8u << 12) | (12u << 8);
@@ -674,6 +682,7 @@ TEST(test_supervisor_only_pages) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL, NULL);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0, 0);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
 
     // TC: IS=0, PS=4, TIA=8, TIB=12
     uint32_t tc = (1u << 31) | (4u << 20) | (8u << 12) | (12u << 8);
@@ -769,6 +778,7 @@ TEST(test_debug_walk_trace) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL, NULL);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0, 0);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
 
     // Two levels, 4 KB pages: IS=0, TIA=8, TIB=12, PS=12.
     uint32_t tc = (1u << 31) | (12u << 20) | (8u << 12) | (12u << 8);
@@ -907,6 +917,7 @@ TEST(test_degenerate_tc_invalid) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL, NULL);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0, 0);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
 
     // IS=0, TIA=TIB=TIC=15, PS=8; every table level is a table pointer at $10000.
     mmu->tc = (1u << 31) | (8u << 20) | (15u << 12) | (15u << 8) | (15u << 4);
@@ -933,6 +944,7 @@ TEST(test_host_region_alias_flags_clone) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL, NULL);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0, 0);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
     g_mmu = mmu;
     static uint8_t vram[0x2000], other[0x2000];
 
@@ -956,6 +968,7 @@ TEST(test_physical_read_bounds) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL, NULL);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0, 0);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
 
     // A 16-bit read of a region's last byte must not take its low byte from
     // the host byte past the region (here a sentinel; unmapped reads as 0).
@@ -963,6 +976,7 @@ TEST(test_physical_read_bounds) {
     buf[0xFFF] = 0x12;
     buf[0x1000] = 0xAB;
     mmu_register_host_region(mmu, buf, 0x50000000, 0x1000, true);
+    memory_page_set_host(0x50000000u >> MEM_PAGE_SHIFT, buf, true); // as a board fills its regions
     ASSERT_EQ_INT(0x1200, mmu_read_physical_uint16(mmu, 0x50000FFF));
 
     // Two-bank layout with an empty Bank A: no divide-by-zero, reads as 0.
@@ -989,6 +1003,7 @@ TEST(test_68851_psr_layout) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL, NULL);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0, 0);
+    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
     mmu_set_pmmu_model(mmu, MMU_PMMU_68851);
     g_mmu = mmu;
 

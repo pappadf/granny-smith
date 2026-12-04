@@ -62,6 +62,15 @@ void page_fill_68k_split(uint32_t p, uint8_t *rd, uint8_t *wr) {
     memory_logpoint_guard_page(p);
 }
 
+// 68K: the page table only, the fast-path arrays left to fill from it
+void page_set_68k_lazy(uint32_t p, uint8_t *host, bool writable) {
+    if (p >= g_page_count)
+        return;
+    memory_page_set_host(p, host, writable);
+    page_soa_zero(p);
+    memory_write_refused_clear(p, MEM_WT_SUPER | MEM_WT_USER);
+}
+
 // PowerPC fill: supervisor identity entries, user arrays zeroed
 void page_fill_identity_sv(uint32_t p, uint8_t *host, bool writable) {
     if (p >= g_page_count)
