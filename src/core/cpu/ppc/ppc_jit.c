@@ -3955,6 +3955,7 @@ static jit_region_t *g_rdirect[4][1u << (32 - JIT_REGION_SHIFT)];
 #define JIT_HOST_HASH 1024
 static jit_slot_t *g_by_host[JIT_HOST_HASH];
 static uint32_t g_mapgen; // the memory map the translations belong to
+static uint32_t g_decodegen; // the physical decode they were made under (g_ppc_decode_gen)
 static uint32_t g_model = ~0u; // the CPU model they were made for
 static bool g_inited;
 // The region lookup's cache, and the page whose heat the next entry settles
@@ -4099,6 +4100,7 @@ void ppc_jit_reset(void) {
     g_ppc_jit_cold.key = 0;
     memset(g_ppc_jit_skip, 0, sizeof g_ppc_jit_skip);
     g_mapgen = g_mem_map_generation;
+    g_decodegen = g_ppc_decode_gen;
 }
 
 static jit_region_t *region_find(uint32_t key) {
@@ -4895,11 +4897,12 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
     if (!g_inited) {
         g_inited = true;
         g_mapgen = g_mem_map_generation;
+        g_decodegen = g_ppc_decode_gen;
         if (!g_async_set) // a script under Node never returns to the event loop
             g_async = !jit_host_is_node();
     }
-    if (g_mapgen != g_mem_map_generation || g_model != (uint32_t)p->cpu_model) {
-        ppc_jit_reset(); // real-mode translations follow the memory map; ids follow the model
+    if (g_mapgen != g_mem_map_generation || g_decodegen != g_ppc_decode_gen || g_model != (uint32_t)p->cpu_model) {
+        ppc_jit_reset(); // real-mode translations follow the memory map and its decode; ids follow the model
         g_model = (uint32_t)p->cpu_model;
     }
     uint32_t pc = p->pc;

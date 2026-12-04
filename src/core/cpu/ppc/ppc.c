@@ -7,6 +7,7 @@
 // ppc_run.c; model-specific behavior is discriminated on ppc_t.cpu_model.
 
 #include "ppc_internal.h"
+#include "ppc_jit.h" // g_ppc_decode_gen
 #include "ppc_softfp.h"
 #include "ppc_spr.h"
 
@@ -830,6 +831,16 @@ static void ppc_hook_selected(void *ctx) {
     ppc_update_active_maps((ppc_t *)ctx); // the active pair follows the MSR, not the sprint
 }
 
+// The physical decode changed under the MMU (memory_decode_changed): its
+// translation TLB, translated fills, fetch window and fetch TLB describe
+// host pages that may have moved, and so do the JIT's real-mode
+// translations.
+uint32_t g_ppc_decode_gen;
+static void ppc_hook_decode_changed(void *ctx) {
+    ppc_mmu_invalidate_all((ppc_t *)ctx);
+    g_ppc_decode_gen++;
+}
+
 memory_cpu_hooks_t ppc_memory_hooks(ppc_t *p) {
     // The fetch TLB keeps predecoded block pointers across sprints: drop
     // them with the blocks when the pool is freed.
@@ -841,6 +852,7 @@ memory_cpu_hooks_t ppc_memory_hooks(ppc_t *p) {
                                 .map_changed = ppc_fastpath_changed,
                                 .logical_xlate = ppc_hook_logical_xlate,
                                 .selected = ppc_hook_selected,
+                                .decode_changed = ppc_hook_decode_changed,
                                 .ctx = p,
                                 .dev_entries_phys = true};
 }

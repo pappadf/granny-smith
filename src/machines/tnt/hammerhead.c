@@ -53,7 +53,7 @@
 //         the banks it found contiguously from 0 -- so a bank must show
 //         its DIMM, ALIASED, through a 64 MB window at whatever base its
 //         registers name, and an empty bank must read nothing back
-//         (tnt_hh_remap).  The merging pass then pairs adjacent
+//         (hh_resolve).  The merging pass then pairs adjacent
 //         equal-sized banks (2k, 2k+1): the LOWER bank's A[26] is set and
 //         the UPPER bank's base is rewritten to the END of the pair, so
 //         the pair decodes as one region of twice the size from the lower
@@ -67,7 +67,6 @@
 #include "tnt.h"
 
 #include "log.h"
-#include "page_fill.h"
 #include "ppc.h" // r24 (the 68k PC) annotates the R1 access log
 
 #include <stdlib.h>
@@ -164,17 +163,17 @@ static uint32_t hh_bank_base(const tnt_hammerhead_t *hh, unsigned k) {
     return ((b >> 24) << 22) | ((a & 0x01000000u) ? 0x40000000u : 0u);
 }
 
-// Rebuild the DRAM decode from the bank registers: every bank with a DIMM
-// shows it, aliased, through a window from its base up to the next bank's
-// base or 64 MB, whichever comes first; everything else in the decode
-// space reads nothing (cleared pages read 0, which fails POST's pattern
-// compare -- the "empty banks must not echo" requirement the sizing loop
-// depends on).
-static void tnt_hh_remap(config_t *cfg) {
+// The DRAM decode the bank registers name, for one page (the claim's
+// resolve): every bank with a DIMM shows it, aliased, through a window from
+// its base up to the next bank's base or 64 MB, whichever comes first, and
+// a later bank wins where two windows meet; everything else in the decode
+// space reads nothing (0, which fails POST's pattern compare -- the "empty
+// banks must not echo" requirement the sizing loop depends on).
+static void hh_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    config_t *cfg = owner;
     tnt_hammerhead_t *hh = &tnt_st(cfg)->hh;
-    uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
-    for (uint32_t p = 0; p < (HH_DECODE_TOP >> MEM_PAGE_SHIFT); p++)
-        page_clear(p);
+    uint32_t a = page << MEM_PAGE_SHIFT;
+    uint8_t *host = NULL;
     for (unsigned k = 0; k < TNT_HH_BANKS; k++) {
         uint32_t size = hh->bank_size[k];
         // An interleaved pair is decoded by its lower bank, as one region
@@ -189,7 +188,7 @@ static void tnt_hh_remap(config_t *cfg) {
         if (!size || ilv_upper)
             continue;
         uint32_t base = hh_bank_base(hh, k);
-        if (base >= HH_DECODE_TOP)
+        if (base >= HH_DECODE_TOP || a < base)
             continue;
         uint32_t window = ilv_lower ? 2 * HH_BANK_WINDOW : HH_BANK_WINDOW;
         for (unsigned j = 0; j < TNT_HH_BANKS; j++) {
@@ -201,12 +200,19 @@ static void tnt_hh_remap(config_t *cfg) {
         }
         if (base + window > HH_DECODE_TOP)
             window = HH_DECODE_TOP - base;
-        uint8_t *host = ram + hh->bank_host_off[k];
-        uint32_t first = base >> MEM_PAGE_SHIFT;
-        for (uint32_t p = 0; p < (window >> MEM_PAGE_SHIFT); p++)
-            page_fill_identity_sv(first + p, host + ((p << MEM_PAGE_SHIFT) % size), true);
-        LOG(3, "bank %u: $%X bytes at $%08X (window $%X)", k, size, base, window);
+        if (a - base < window)
+            host = ram_native_pointer(cfg->memory_map, 0) + hh->bank_host_off[k] + ((a - base) % size);
     }
+    if (host)
+        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
+    else
+        *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
+}
+
+// A bank base moved (or the registers came back from a checkpoint): the
+// DRAM decode follows.
+static void tnt_hh_decode_changed(config_t *cfg) {
+    memory_decode_changed(cfg->memory_map, 0, HH_DECODE_TOP);
 }
 
 void tnt_hh_init(config_t *cfg) {
@@ -291,14 +297,19 @@ static void tnt_hh_write(config_t *cfg, uint32_t offset, uint8_t value) {
         hh->reg[HH_REG_ID >> 4] = (hh->reg[HH_REG_ID >> 4] & 0x0000FFFFu) | (tnt_board(cfg)->hh_id & 0xFFFF0000u);
     // A bank base moved: the DRAM decode follows it.
     if (offset >= HH_BANK_A(0) && offset < HH_BANK_REGS_END && lane == 0)
-        tnt_hh_remap(cfg);
+        tnt_hh_decode_changed(cfg);
 }
 
-// Claim the DRAM decode at construction: the bank registers' power-on
-// bases (a restore re-applies the file's through board_restored).
+// Claim the DRAM decode space at construction; what it decodes follows the
+// bank registers, the power-on ones or (board_restored) the file's.
 static int hh_map(config_t *cfg, checkpoint_t *cp) {
     (void)cp;
-    tnt_hh_remap(cfg);
+    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+                                                    .base = 0,
+                                                    .size = HH_DECODE_TOP,
+                                                    .level = 1,
+                                                    .resolve = hh_resolve,
+                                                    .name = "Hammerhead DRAM"});
     return 0;
 }
 
@@ -309,5 +320,5 @@ const tnt_mc_ops_t tnt_hammerhead_mc = {
     .read = tnt_hh_read,
     .write = tnt_hh_write,
     .map = hh_map,
-    .board_restored = tnt_hh_remap,
+    .board_restored = tnt_hh_decode_changed,
 };
