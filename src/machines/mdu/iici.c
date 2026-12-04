@@ -14,7 +14,7 @@
 //   * ROMBase is $40800000 (MDUtable; the reset PC is $4080002A), though
 //     the MDU repeats the ROM through all of $40000000-$4FFFFFFF.
 //   * Interrupts: RBV's combined IFR drives IPL 2 (replacing VIA2); SCSI
-//     IRQ/DRQ route through the RBV via scsi_set_irq_callback (no VIA2).
+//     IRQ/DRQ lines route to the RBV (no VIA2).
 //   * Soft power-off: RBV RvPowerOff (RvDataB bit 2) instead of VIA2 PB2.
 //   * Built-in video: a NuBus pseudo-card whose frame buffer is the bottom
 //     of Bank A (physical 0; the ROM maps $FBB08000 there); depth follows

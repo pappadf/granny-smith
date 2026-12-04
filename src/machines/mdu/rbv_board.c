@@ -27,13 +27,15 @@ MACHINE_PART_SAVE_EXTERN(rbv, rbv_checkpoint, rbv_t)
 
 // The 5380's IRQ/DRQ, routed through the RBV flags (RvSCSIRQ / RvSCSIDRQ)
 // rather than a VIA2.  Context: the slot the RBV is built into.
-static void rbv_board_scsi_irq(void *context, bool irq, bool drq) {
+static void rbv_board_scsi_irq(void *context, bool level) {
     rbv_t *rbv = *(rbv_t **)context;
-    // The 5380 is built before the RBV: nothing to flag until it exists
-    if (!rbv)
-        return;
-    rbv_set_scsi_irq(rbv, irq);
-    rbv_set_scsi_drq(rbv, drq);
+    if (rbv) // the 5380 is built before the RBV
+        rbv_set_scsi_irq(rbv, level);
+}
+static void rbv_board_scsi_drq(void *context, bool level) {
+    rbv_t *rbv = *(rbv_t **)context;
+    if (rbv)
+        rbv_set_scsi_drq(rbv, level);
 }
 
 // The sound block's interrupt -> the RBV sound flag (RvSndIRQ, RvIFR bit 4).
@@ -64,7 +66,9 @@ int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spe
     cfg->scsi = machine_scsi_bus_init(cfg, cp, "scsi");
     scsi_5380_attach(cfg->scsi, cp); // the NCR 5380 (the V8 boards': the Combo's 53C80)
     machine_part(cfg, cp, "scsi", part_save_scsi, cfg->scsi);
-    scsi_set_irq_callback(cfg->scsi, rbv_board_scsi_irq, slots->rbv); // through the RBV, not a VIA2
+    // Through the RBV, not a VIA2
+    line_connect(ncr5380_irq_line(cfg->scsi), rbv_board_scsi_irq, slots->rbv, NULL);
+    line_connect(ncr5380_drq_line(cfg->scsi), rbv_board_scsi_drq, slots->rbv, NULL);
 
     machine_part_begin(cfg, cp, "asc");
     struct asc *asc = *slots->asc = asc_init(cfg->scheduler, cp);

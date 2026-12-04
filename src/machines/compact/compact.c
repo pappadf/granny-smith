@@ -482,8 +482,7 @@ static void compact_scsi_irq_update(config_t *cfg) {
 // The 5380's IRQ output changed.  DRQ raises no interrupt on these boards:
 // "The DRQ interrupt signal ... does not generate an MC68000 interrupt in the
 // Macintosh SE" (Guide 2e, ch. 3).
-static void compact_scsi_irq(void *context, bool irq, bool drq) {
-    (void)drq;
+static void compact_scsi_irq(void *context, bool irq) {
     config_t *cfg = (config_t *)context;
     compact_state_t *st = compact_st(cfg);
     if (!st)
@@ -664,8 +663,8 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
         // The BBU boards route the 5380's IRQ to /IPL0 behind the PB6 mask;
         // the Plus leaves it unconnected (polled, interrupt-less).
         if (board->bbu) {
-            scsi_set_irq_callback(cfg->scsi, compact_scsi_irq, cfg);
-            st->scsi_irq = scsi_get_irq_active(cfg->scsi);
+            line_connect(ncr5380_irq_line(cfg->scsi), compact_scsi_irq, cfg, &st->scsi_irq);
+            st->scsi_irq = line_get(ncr5380_irq_line(cfg->scsi)); // the board's copy
         }
     }
 

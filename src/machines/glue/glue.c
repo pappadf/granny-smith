@@ -34,6 +34,14 @@
 
 LOG_USE_CATEGORY_NAME("system");
 
+// The 5380's IRQ and DRQ: VIA2's CB2 and CA2, active low.
+static void glue_scsi_irq(void *rx, bool level) {
+    via_input_c(((config_t *)rx)->via2, 1, 1, !level);
+}
+static void glue_scsi_drq(void *rx, bool level) {
+    via_input_c(((config_t *)rx)->via2, 0, 1, !level);
+}
+
 // Construct the GLUE peripheral set in canonical order — see header.
 int glue_build_peripherals(config_t *cfg, checkpoint_t *cp, glue_state_t *st, const m68k_board_desc_t *desc) {
     machine_part_begin(cfg, cp, "adb");
@@ -48,7 +56,9 @@ int glue_build_peripherals(config_t *cfg, checkpoint_t *cp, glue_state_t *st, co
     // SE/30, IIcx and IIx: an NCR 5380 behind the glue's own decode.
     scsi_5380_attach(cfg->scsi, cp);
     machine_part(cfg, cp, "scsi", part_save_scsi, cfg->scsi);
-    scsi_set_via(cfg->scsi, cfg->via2);
+    // The 5380's /IRQ and /DRQ are VIA2's CB2 and CA2, active low
+    line_connect(ncr5380_irq_line(cfg->scsi), glue_scsi_irq, cfg, NULL);
+    line_connect(ncr5380_drq_line(cfg->scsi), glue_scsi_drq, cfg, NULL);
 
     machine_part_begin(cfg, cp, "asc");
     st->asc = asc_init(cfg->scheduler, cp);

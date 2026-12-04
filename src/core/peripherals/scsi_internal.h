@@ -442,9 +442,8 @@ struct scsi_5380 {
     // (scsi_5380_attach), on the bus's scheduler.
     scsi_t *bus;
     memory_map_t *memory_map;
-    via_t *via;
-    scsi_irq_fn irq_cb;
-    void *irq_cb_ctx;
+    line_t irq_line; // the /IRQ output, active high (ncr5380_irq_line)
+    line_t drq_line; // the DRQ output, active high (ncr5380_drq_line)
 };
 
 // ============================================================================

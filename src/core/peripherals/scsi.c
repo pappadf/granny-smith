@@ -212,12 +212,11 @@ void scsi_update_irq(scsi_t *scsi) {
     if (irq)
         scsi->chip5380->reg.bsr |= BSR_INT;
 
-    // Drive VIA2 CB2: active-low (0 = asserted)
-    if (scsi->chip5380->via)
-        via_input_c(scsi->chip5380->via, 1, 1, !irq);
-    // Or deliver via the machine-specific callback (IIfx → OSS source 9)
-    if (scsi->chip5380->irq_cb)
-        scsi->chip5380->irq_cb(scsi->chip5380->irq_cb_ctx, irq, scsi->chip5380->drq_active);
+    // The IRQ output line (its receiver the board: a VIA input, the RBV, the
+    // IIfx's SCSI DMA wrapper)
+    line_t *l = &scsi->chip5380->irq_line;
+    if (l->on_change)
+        l->on_change(l->rx, irq);
 }
 
 // Drive VIA2 CA2 (SCSI /DRQ) based on DMA data readiness.
@@ -234,12 +233,10 @@ void scsi_update_drq(scsi_t *scsi) {
         return;
     scsi->chip5380->drq_active = drq;
 
-    // Drive VIA2 CA2: active-low (0 = asserted)
-    if (scsi->chip5380->via)
-        via_input_c(scsi->chip5380->via, 0, 1, !drq);
-    // Or deliver via the machine-specific callback (IIfx → OSS source 9)
-    if (scsi->chip5380->irq_cb)
-        scsi->chip5380->irq_cb(scsi->chip5380->irq_cb_ctx, scsi->chip5380->irq_active, drq);
+    // The DRQ output line
+    line_t *l = &scsi->chip5380->drq_line;
+    if (l->on_change)
+        l->on_change(l->rx, drq);
 }
 
 // DRQ "data ready" wake delay, in CPU cycles.  Per the Guide to the Macintosh
@@ -1260,6 +1257,16 @@ void ncr5380_reg_write(scsi_t *scsi, unsigned reg, uint8_t value) {
 // Attaching the NCR 5380 to a bus
 // ============================================================================
 
+// The 5380's IRQ and DRQ outputs (line.h), active high: computed from the
+// chip's saved state, so a load restores them with the chip and calls no
+// receiver.
+static bool irq_level(void *drv) {
+    return ((scsi_5380_t *)drv)->irq_active;
+}
+static bool drq_level(void *drv) {
+    return ((scsi_5380_t *)drv)->drq_active;
+}
+
 // The checkpointed plain-data prefixes, up to the first host pointer
 CHECKPOINT_PREFIX(scsi_5380_t, bus);
 CHECKPOINT_PREFIX(scsi_t, buf);
@@ -1280,6 +1287,8 @@ scsi_5380_t *scsi_5380_attach(scsi_t *bus, checkpoint_t *checkpoint) {
     GS_ASSERTF(chip != NULL, "scsi_5380_attach: out of memory");
     chip->bus = bus;
     bus->chip5380 = chip;
+    chip->irq_line = (line_t){.compute = irq_level, .drv = chip};
+    chip->drq_line = (line_t){.compute = drq_level, .drv = chip};
 
     // The DRQ service is this chip's event, so its type is registered as the
     // chip is attached -- before the event queue is restored, which may hold
@@ -1470,25 +1479,12 @@ const reg_port8_t ncr5380_reg_port = {.read = ncr5380_port_read,
                                       .dack_read = ncr5380_port_dack_read,
                                       .dack_write = ncr5380_port_dack_write};
 
-// Connect SCSI interrupt outputs to VIA2 (CB2 = /IRQ, CA2 = /DRQ)
-void scsi_set_via(scsi_t *scsi, via_t *via) {
-    if (!scsi || !scsi->chip5380)
-        return;
-    scsi->chip5380->via = via;
+line_t *ncr5380_irq_line(scsi_t *scsi) {
+    return scsi && scsi->chip5380 ? &scsi->chip5380->irq_line : NULL;
 }
 
-// Install a machine-specific IRQ/DRQ delivery callback (IIfx → OSS source 9).
-// Mutually exclusive with scsi_set_via; the chip emulator invokes whichever
-// is installed.
-void scsi_set_irq_callback(scsi_t *scsi, scsi_irq_fn cb, void *context) {
-    if (!scsi || !scsi->chip5380)
-        return;
-    scsi->chip5380->irq_cb = cb;
-    scsi->chip5380->irq_cb_ctx = context;
-    // Replay current state so the machine wiring observes the chip's
-    // present IRQ/DRQ before any further transitions.
-    if (cb)
-        cb(context, scsi->chip5380->irq_active, scsi->chip5380->drq_active);
+line_t *ncr5380_drq_line(scsi_t *scsi) {
+    return scsi && scsi->chip5380 ? &scsi->chip5380->drq_line : NULL;
 }
 
 // Push a single byte into scsi->buf for a data-out transfer, bypassing

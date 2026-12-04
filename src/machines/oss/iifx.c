@@ -1204,14 +1204,14 @@ static void iifx_via1_irq(void *context, bool active) {
 //          DRQ assertion, which drains as many bytes as it can in a
 //          single pass (the chip-side emulator delivers buffer
 //          contents in bulk, not one byte per REQ).
-static void iifx_scsi_irq(void *context, bool irq, bool drq) {
-    (void)irq;
+static void iifx_scsi_irq(void *context, bool level) {
+    (void)level;
     config_t *cfg = (config_t *)context;
     iifx_state_t *st = iifx_st(cfg);
     if (!st || !st->oss)
         return;
     iifx_scsidma_update_int(cfg);
-    if (drq)
+    if (line_get(ncr5380_drq_line(cfg->scsi)))
         iifx_scsidma_pump(cfg);
 }
 
@@ -1442,7 +1442,10 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     st->oss = oss_init(iifx_oss_irq_changed, iifx_oss_control, cfg, cfg->scheduler, checkpoint);
     machine_part(cfg, checkpoint, "oss", oss_checkpoint_part, st->oss);
     asc_set_irq_handler(st->asc, iifx_asc_irq, cfg); // sound IRQ → OSS source 8
-    scsi_set_irq_callback(cfg->scsi, iifx_scsi_irq, cfg);
+    // Both outputs reach the SCSI DMA wrapper, which gates them onto OSS
+    // source 9
+    line_connect(ncr5380_irq_line(cfg->scsi), iifx_scsi_irq, cfg, NULL);
+    line_connect(ncr5380_drq_line(cfg->scsi), iifx_scsi_irq, cfg, NULL);
     machine_part_begin(cfg, checkpoint, "scc_iop");
     st->scc_iop = iop_init(SccIopNum, iifx_scc_iop_irq, cfg, cfg->scheduler, checkpoint);
     iop_set_bypass_port(st->scc_iop, &scc_reg_port, cfg->scc);

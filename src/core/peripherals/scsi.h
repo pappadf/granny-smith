@@ -215,18 +215,12 @@ uint8_t ncr5380_dack_read(scsi_t *scsi, bool peek);
 void ncr5380_dack_write(scsi_t *scsi, uint8_t value);
 extern const reg_port8_t ncr5380_reg_port; // the same four, as a register port
 
-// Connect SCSI interrupt outputs (IRQ, DRQ) to VIA2 for SE/30-style machines.
-// On machines without VIA2 (e.g. Plus), this is not called and SCSI is polled.
-void scsi_set_via(scsi_t *scsi, via_t *via);
-
-// Machine-specific SCSI IRQ/DRQ delivery callback. Used by machines that
-// don't route SCSI through VIA2 (e.g. IIfx, whose SCSI interrupts feed
-// the OSS interrupt controller via source 9). Called whenever the SCSI
-// IRQ or DRQ output changes. Either set this OR scsi_set_via, not both —
-// the SE/30 path drives VIA2 CB2/CA2 directly, while machines using the
-// callback are expected to do the equivalent routing themselves.
-typedef void (*scsi_irq_fn)(void *context, bool irq, bool drq);
-void scsi_set_irq_callback(scsi_t *scsi, scsi_irq_fn cb, void *context);
+// The bus's 5380's IRQ and DRQ outputs, active high (line.h).  The board
+// connects their receivers: a VIA's control inputs (the GLUE, inverted for
+// the active-low pins), the RBV's flags, the IIfx's SCSI DMA wrapper, the
+// BBU compacts' interrupt logic.
+line_t *ncr5380_irq_line(scsi_t *scsi);
+line_t *ncr5380_drq_line(scsi_t *scsi);
 
 // Push a single byte into the SCSI buffer, bypassing the pseudo-DMA
 // primer-slot gate. Used by the IIfx wrapper when the hardware-
