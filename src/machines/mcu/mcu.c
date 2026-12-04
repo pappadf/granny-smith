@@ -150,7 +150,7 @@ static void mcu_map_ram(config_t *cfg) {
     for (int b = 0; b < ORWELL_MAX_BANKS; b++)
         banks[b] =
             (m68k_board_bank_t){st->bank_start[b], b < st->bank_count ? st->bank_size[b] : 0, st->bank_image_off[b]};
-    m68k_board_map_banks(cfg, banks, ORWELL_MAX_BANKS, ORWELL_BANK_WINDOW, 0, &st->ram_extent, st->q.bus_mmu);
+    m68k_board_map_banks(cfg, banks, ORWELL_MAX_BANKS, ORWELL_BANK_WINDOW, 0, &st->ram, st->q.bus_mmu);
 }
 
 // Recompute bank starts from the staged config register and re-map.  Called
@@ -350,8 +350,9 @@ static void mcu_memory_layout_init(config_t *cfg) {
 
     // Work out the physical bank arrangement before anything maps RAM.
     mcu_bank_layout(cfg);
-    // Nothing tracked yet: the first remap clears the banks' whole reach.
-    st->ram_extent = MCU_RAM_REACH;
+    // The banks' reach is the Orwell's claim; it decodes RAM from the first
+    // overlay drop on.
+    m68k_board_ram_claim(cfg, &st->ram, MCU_RAM_REACH, "Orwell RAM");
 
     // I/O island at $50000000, DAFB registers at $F9800000 and VRAM at
     // $F9000000, then the armed ROM-aperture trip-wire.
@@ -397,7 +398,6 @@ static void mcu_bus_reset(config_t *cfg) {
     // MMU goes off and the 53C96 chips reset (scsi96_ext is NULL on the
     // Q700).
     quadra040_bus_reset(cfg, /*reset_video*/ true);
-    st->ram_extent = MCU_RAM_REACH; // the ROM at zero: the next remap clears the whole reach
     scsi_53c96_reset(st->scsi96_ext);
     // The YANCC is on the NuBus /RESET: its register file clears, and an
     // error request pending at reset no longer holds level 7.  The Orwell

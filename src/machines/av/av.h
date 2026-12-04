@@ -161,7 +161,7 @@ typedef struct av_state {
     // its boundary and size registers put it (av_ymca_remap).
     uint32_t bank_size[AV_YMCA_BANK_COUNT]; // installed bytes (0 = empty)
     uint32_t bank_image_off[AV_YMCA_BANK_COUNT]; // offset in the flat RAM image
-    uint32_t decode_end; // end of the highest window the decode filled
+    m68k_board_ram_t ram; // the YMCA's RAM decode claim (m68k_board.h)
 
     // MUNI latches: IntCntrl write-only in practice, Control R/W.
     uint32_t muni_intcntrl;

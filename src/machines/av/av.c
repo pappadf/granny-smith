@@ -531,13 +531,8 @@ static void av_ymca_remap(config_t *cfg) {
     av_state_t *st = av_st(cfg);
     if (st->overlay.armed)
         return;
-    uint32_t end = AV_YMCA_BANK_COUNT * (16u << 20); // the split layout's reach
-    if (st->decode_end > end)
-        end = st->decode_end;
-    for (uint32_t p = 0; p < (end >> MEM_PAGE_SHIFT); p++)
-        page_clear(p);
-    st->decode_end = 0;
-    uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
+    m68k_board_ram_window_t w[AV_YMCA_BANK_COUNT];
+    int n = 0;
     for (int b = 0; b < AV_YMCA_BANK_COUNT; b++) {
         uint32_t boundary = 0, code = 0;
         for (int k = 0; k < AV_YMCA_BDRY_BITS; k++)
@@ -547,16 +542,19 @@ static void av_ymca_remap(config_t *cfg) {
         if (!code || !st->bank_size[b])
             continue;
         uint32_t window = 1u << (20 + (code > 5 ? 5 : code) - 1);
-        uint32_t base = boundary << 20;
-        m68k_board_map_mirrored(base >> MEM_PAGE_SHIFT, window >> MEM_PAGE_SHIFT, ram + st->bank_image_off[b],
-                                st->bank_size[b] >> MEM_PAGE_SHIFT, page_fill_68k, true);
-        if (base + window > st->decode_end)
-            st->decode_end = base + window;
+        w[n++] = (m68k_board_ram_window_t){boundary << 20, window, st->bank_image_off[b], st->bank_size[b]};
     }
+    m68k_board_ram_decode(&st->ram, w, n, NULL);
 }
 
 static void av_map_ram(config_t *cfg) {
     av_ymca_remap(cfg);
+}
+
+// The overlay's change hook: a drop decodes the RAM.
+static void av_overlay_changed(config_t *cfg, bool armed) {
+    if (!armed)
+        av_map_ram(cfg);
 }
 
 // ============================================================
@@ -585,11 +583,15 @@ static void av_memory_layout(config_t *cfg) {
     // CPU-ID register page at $5FFFF000 (the register itself is $5FFFFFFC).
     cpuid_page_install(&st->cpuid, cfg->memory_map, AV_CPUID_VALUE);
 
-    // The overlay-trigger device for the ROM aperture is registered once;
-    // arming/dropping only re-points page entries.
+    // The RAM the YMCA decodes: a bank boundary is 7 bits of 1 MB and a
+    // window at most 16 MB, so its reach ends 144 MB up.
+    m68k_board_ram_claim(cfg, &st->ram, (128u << 20) + (16u << 20), "YMCA RAM");
+
+    // The overlay over low memory and its ROM-aperture trip-wire, as claims;
+    // its drop decodes the RAM (av_map_ram, the change hook).
     m68k_board_overlay_init(&st->overlay, cfg, desc->common.rom_base, desc->common.rom_end, av_map_ram, "AV");
-    memory_map_add(cfg->memory_map, desc->common.rom_base, desc->common.rom_end - desc->common.rom_base, "ROM aperture",
-                   &st->overlay.iface, &st->overlay);
+    st->overlay.on_change = av_overlay_changed;
+    m68k_board_overlay_claim(&st->overlay);
 
     m68k_board_overlay_arm(&av_st(cfg)->overlay);
 }

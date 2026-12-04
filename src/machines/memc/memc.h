@@ -190,7 +190,7 @@ typedef struct memc_state {
     uint8_t jr_bank_hi[MEMCJR_MAX_BANKS]; // MEMCjr: the latch's high start bits each bank took
     uint32_t bank_size[MEMC_MAX_BANKS]; // installed bytes per bank (0 = empty)
     uint32_t bank_image_off[MEMC_MAX_BANKS]; // where the bank lives in the flat RAM image
-    uint32_t ram_extent; // how far up the last bank mapping reached (the next remap clears below it)
+    m68k_board_ram_t ram; // the RAM decode's claim (m68k_board.h)
 } memc_state_t;
 
 // The family's machine state.

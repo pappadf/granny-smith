@@ -12,6 +12,7 @@
 #include "cpu.h"
 #include "cpu_internal.h" // cpu->mmu, the CPU-owned 040 register file
 #include "debug.h"
+#include "gs_assert.h"
 #include "log.h"
 #include "machine_checkpoint.h"
 #include "memory.h"
@@ -141,17 +142,50 @@ void m68k_board_map_mirrored(uint32_t start_page, uint32_t window_pages, uint8_t
         fill(start_page + i, host + ((i % size_pages) << MEM_PAGE_SHIFT), writable);
 }
 
-void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
-                          uint32_t *extent, struct mmu_state *bus_mmu) {
-    uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
-    // Clear what the previous mapping (or the power-up map) left below its reach.
-    if (extent) {
-        uint32_t clear_pages = *extent >> MEM_PAGE_SHIFT;
-        for (uint32_t p = 0; p < clear_pages && p < g_page_count; p++)
-            page_clear(p);
-        *extent = 0;
+// The claim's resolve: the last window of the last decode that covers the
+// page, its page offset into the bank wrapped to the bank's whole pages
+static void board_ram_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    m68k_board_ram_t *r = owner;
+    *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
+    if (!r->decoded)
+        return;
+    uint8_t *ram = ram_native_pointer(r->cfg->memory_map, 0);
+    uint32_t a = page << MEM_PAGE_SHIFT;
+    uint8_t *host = NULL;
+    for (int i = 0; i < r->n; i++) {
+        const m68k_board_ram_window_t *w = &r->w[i];
+        uint32_t size_pages = w->size >> MEM_PAGE_SHIFT;
+        if (!size_pages || a < w->base || ((a - w->base) >> MEM_PAGE_SHIFT) >= (w->len >> MEM_PAGE_SHIFT))
+            continue;
+        host = ram + w->image_off + ((((a - w->base) >> MEM_PAGE_SHIFT) % size_pages) << MEM_PAGE_SHIFT);
     }
-    for (int b = 0; b < count; b++) {
+    if (host)
+        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
+}
+
+void m68k_board_ram_claim(config_t *cfg, m68k_board_ram_t *ram, uint32_t reach, const char *name) {
+    *ram = (m68k_board_ram_t){.cfg = cfg, .reach = reach};
+    memory_claim(cfg->memory_map,
+                 &(decode_claim_t){
+                     .owner = ram, .base = 0, .size = reach, .level = 1, .resolve = board_ram_resolve, .name = name});
+}
+
+void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t *w, int n, struct mmu_state *bus_mmu) {
+    GS_ASSERT(n <= M68K_BOARD_RAM_WINDOWS);
+    ram->n = n;
+    memcpy(ram->w, w, (size_t)n * sizeof *w);
+    ram->decoded = true;
+    memory_decode_changed(ram->cfg->memory_map, 0, ram->reach);
+    if (bus_mmu)
+        mmu_invalidate_tlb(bus_mmu);
+}
+
+void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
+                          m68k_board_ram_t *ram, struct mmu_state *bus_mmu) {
+    (void)cfg;
+    m68k_board_ram_window_t w[M68K_BOARD_RAM_WINDOWS];
+    int n = 0;
+    for (int b = 0; b < count && n < M68K_BOARD_RAM_WINDOWS; b++) {
         uint32_t size = banks[b].size;
         if (!size)
             continue;
@@ -166,14 +200,9 @@ void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int cou
             end = span; // the controller decodes nothing beyond its reach
         if (start >= end)
             continue;
-        m68k_board_map_mirrored(start >> MEM_PAGE_SHIFT, (end - start) >> MEM_PAGE_SHIFT, ram_base + banks[b].image_off,
-                                size >> MEM_PAGE_SHIFT, page_fill_68k, true);
-        // Track the reach for the next remap's clear.
-        if (extent && end > *extent)
-            *extent = end;
+        w[n++] = (m68k_board_ram_window_t){start, end - start, banks[b].image_off, size};
     }
-    if (bus_mmu)
-        mmu_invalidate_tlb(bus_mmu);
+    m68k_board_ram_decode(ram, w, n, bus_mmu);
 }
 
 // Hardware RESET: ROM overlay back on, shared devices reset.

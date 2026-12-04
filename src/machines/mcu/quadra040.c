@@ -225,22 +225,28 @@ void quadra040_map_video(config_t *cfg, const char *regs_name, const memory_inte
     // find the fitted amount.  (The MCU boards fit the whole 2 MB.)
     uint8_t *vram = dafb_vram(q->dafb);
     uint32_t vram_size = dafb_vram_size(q->dafb);
-    m68k_board_map_mirrored(DAFB_VRAM_BASE >> MEM_PAGE_SHIFT, DAFB_VRAM_APERTURE >> MEM_PAGE_SHIFT, vram,
-                            vram_size >> MEM_PAGE_SHIFT, page_fill_68k, true);
+    memory_claim_host(cfg->memory_map, DAFB_VRAM_BASE, DAFB_VRAM_APERTURE, vram, vram_size & ~(uint32_t)MEM_PAGE_MASK,
+                      true, 1, "VRAM");
     // ...and the same repeat for the bus resolver, so 040 table walks and
     // translated accesses reaching physical $F9xxxxxx resolve to the buffer.
     for (uint32_t off = 0; off < DAFB_VRAM_APERTURE; off += vram_size)
         memory_map_host_region(cfg->memory_map, "dafb_vram", vram, DAFB_VRAM_BASE + off, vram_size, true);
 }
 
+// The overlay's change hook: a drop decodes the RAM (the board's map_ram)
+static void quadra040_overlay_changed(config_t *cfg, bool armed) {
+    if (!armed)
+        quadra040_st(cfg)->overlay.map_ram(cfg);
+}
+
 void quadra040_map_overlay(config_t *cfg, void (*map_ram)(config_t *cfg), const char *name) {
     quadra040_t *q = quadra040_st(cfg);
     const m68k_board_desc_t *c = q->common;
-    // The trigger device for the ROM aperture is registered once; arming and
-    // dropping only re-point page entries.
+    // The overlay over low memory and its ROM-aperture trip-wire, as claims;
+    // its drop decodes the RAM through the change hook.
     m68k_board_overlay_init(&q->overlay, cfg, c->rom_base, c->rom_end, map_ram, name);
-    memory_map_add(cfg->memory_map, c->rom_base, c->rom_end - c->rom_base, "ROM aperture", &q->overlay.iface,
-                   &q->overlay);
+    q->overlay.on_change = quadra040_overlay_changed;
+    m68k_board_overlay_claim(&q->overlay);
     m68k_board_overlay_arm(&q->overlay);
 }
 

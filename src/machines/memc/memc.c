@@ -231,7 +231,7 @@ static void memc_map_ram(config_t *cfg) {
         uint32_t start = b < ops->max_banks ? ops->bank_start(st, b) : 0;
         banks[b] = (m68k_board_bank_t){start, st->bank_size[b], st->bank_image_off[b]};
     }
-    m68k_board_map_banks(cfg, banks, MEMC_MAX_BANKS, MEMC_BANK_WINDOW, MEMC_RAM_SPAN, &st->ram_extent, st->q.bus_mmu);
+    m68k_board_map_banks(cfg, banks, MEMC_MAX_BANKS, MEMC_BANK_WINDOW, MEMC_RAM_SPAN, &st->ram, st->q.bus_mmu);
 }
 
 // The register file's power-up state: zero, then the chip's bank placement,
@@ -495,8 +495,9 @@ static void memc_memory_layout(config_t *cfg) {
     const memc_board_desc_t *desc = memc_board(cfg);
 
     memc_bank_layout(cfg);
-    // Nothing tracked yet: the first remap clears the controller's whole reach.
-    st->ram_extent = MEMC_RAM_SPAN;
+    // The controller's reach is its claim; it decodes RAM from the first
+    // overlay drop on.
+    m68k_board_ram_claim(cfg, &st->ram, MEMC_RAM_SPAN, "MEMC RAM");
 
     // I/O island at $50000000.
     quadra040_map_island(cfg);
@@ -670,7 +671,6 @@ static void memc_bus_reset(config_t *cfg) {
     // on the 040's reset (Apple's PrimaryInit resets it by hand on this
     // board), so its registers survive; the ROM reprograms them.
     quadra040_bus_reset(cfg, /*reset_video*/ false);
-    st->ram_extent = MEMC_RAM_SPAN; // the ROM at zero: the next remap clears the whole reach
     // The Kiwi is on the NuBus /RESET: its register file clears, and an
     // error request pending at reset no longer holds level 7.  The memory
     // controller's bank registers are kept -- the RAM decode must survive a
