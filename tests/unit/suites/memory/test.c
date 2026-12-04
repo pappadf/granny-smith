@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 // ============================================================================
 // Helpers
@@ -136,6 +137,132 @@ TEST(test_bus_err_window_is_the_maps) {
 // Main
 // ============================================================================
 
+// ============================================================================
+// Claims (memory.h): the page table as a cache of the owners' decode
+// ============================================================================
+
+// A toy board: RAM claimed at level 1 over [0, 4 MB), an overlay at level 2
+// over [0, 128 KB) that steers reads to the ROM while armed, and a device at
+// level 1 over [4 MB, 4 MB + 64 KB).
+typedef struct {
+    memory_map_t *mem;
+    bool armed;
+    int resolves; // how often any claim was asked
+} toy_board_t;
+
+static uint8_t toy_dev_read8(void *dev, uint32_t off) {
+    (void)dev;
+    return (uint8_t)off;
+}
+static const memory_interface_t toy_dev = {.read_uint8 = toy_dev_read8};
+
+// RAM: the page at its own offset
+static void toy_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    toy_board_t *b = owner;
+    b->resolves++;
+    uint8_t *host = ram_native_pointer(b->mem, 0) + ((uint32_t)page << MEM_PAGE_SHIFT);
+    *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
+}
+
+// The overlay: the ROM for reads while armed, writes left to the RAM beneath
+static void toy_resolve_overlay(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    toy_board_t *b = owner;
+    b->resolves++;
+    (void)wr;
+    if (b->armed)
+        *rd = (decode_side_t){.kind = DECODE_HOST,
+                              .host = ram_native_pointer(b->mem, 0) + 0x400000 + (page << MEM_PAGE_SHIFT)};
+}
+
+// The device: one handler for both directions
+static void toy_resolve_dev(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    toy_board_t *b = owner;
+    b->resolves++;
+    (void)page;
+    *rd = *wr = (decode_side_t){.kind = DECODE_DEVICE, .dev = &toy_dev, .dev_context = b, .base_addr = 0x400000};
+}
+
+// Build the toy board's map and claims
+static void toy_build(toy_board_t *b) {
+    memset(b, 0, sizeof *b);
+    b->mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL, NULL);
+    ASSERT_TRUE(b->mem != NULL);
+    memory_claim(b->mem,
+                 &(decode_claim_t){
+                     .owner = b, .base = 0, .size = 0x400000, .level = 1, .resolve = toy_resolve_ram, .name = "RAM"});
+    memory_claim(
+        b->mem,
+        &(decode_claim_t){
+            .owner = b, .base = 0, .size = 0x20000, .level = 2, .resolve = toy_resolve_overlay, .name = "overlay"});
+    memory_claim(
+        b->mem,
+        &(decode_claim_t){
+            .owner = b, .base = 0x400000, .size = 0x10000, .level = 1, .resolve = toy_resolve_dev, .name = "device"});
+}
+
+// Nothing is resolved until a page is looked up, and a page is resolved once
+TEST(claims_resolve_lazily_and_once) {
+    toy_board_t b;
+    toy_build(&b);
+    ASSERT_EQ_INT(b.resolves, 0);
+    page_entry_t *pe = memory_phys_page(0x200);
+    ASSERT_TRUE(pe->host_rd == ram_native_pointer(b.mem, 0) + 0x200000 && pe->host_wr == pe->host_rd);
+    int after = b.resolves;
+    ASSERT_TRUE(after > 0);
+    memory_phys_page(0x200);
+    ASSERT_EQ_INT(b.resolves, after);
+    // A page no claim covers is empty
+    pe = memory_phys_page(0x900);
+    ASSERT_TRUE(!pe->host_rd && !pe->host_wr && !pe->dev);
+    cleanup(b.mem);
+}
+
+// The overlay's read side wins; its declined write side falls to the RAM:
+// a split page, which the debugger peeks and pokes by direction
+TEST(claims_levels_fold_into_a_split_page) {
+    toy_board_t b;
+    toy_build(&b);
+    b.armed = true;
+    memory_decode_changed(b.mem, 0, 0x20000);
+    page_entry_t *pe = memory_phys_page(0x10);
+    ASSERT_TRUE(pe->host_rd == ram_native_pointer(b.mem, 0) + 0x400000 + 0x10000);
+    ASSERT_TRUE(pe->host_wr == ram_native_pointer(b.mem, 0) + 0x10000);
+    memory_debug_write_uint8(0x10000, 0x5A); // the write side: RAM
+    ASSERT_EQ_INT(ram_native_pointer(b.mem, 0)[0x10000], 0x5A);
+    ASSERT_EQ_INT(ram_native_pointer(b.mem, 0)[0x400000 + 0x10000], 0);
+    // Dropped: the overlay declines both sides and the RAM answers
+    b.armed = false;
+    memory_decode_changed(b.mem, 0, 0x20000);
+    pe = memory_phys_page(0x10);
+    ASSERT_TRUE(pe->host_rd == ram_native_pointer(b.mem, 0) + 0x10000 && pe->host_wr == pe->host_rd);
+    ASSERT_EQ_INT(memory_debug_read_uint8(0x10000), 0x5A);
+    cleanup(b.mem);
+}
+
+// A device claim resolves to its handler, at its mapping base
+TEST(claims_resolve_devices) {
+    toy_board_t b;
+    toy_build(&b);
+    page_entry_t *pe = memory_phys_page(0x401);
+    ASSERT_TRUE(pe->dev == &toy_dev && pe->base_addr == 0x400000);
+    cleanup(b.mem);
+}
+
+// A change marks only its range: the rest stays resolved
+TEST(claims_change_marks_only_its_range) {
+    toy_board_t b;
+    toy_build(&b);
+    memory_phys_page(0x300);
+    memory_phys_page(0x10);
+    int before = b.resolves;
+    memory_decode_changed(b.mem, 0, 0x20000);
+    memory_phys_page(0x300); // outside the change: no new resolve
+    ASSERT_EQ_INT(b.resolves, before);
+    memory_phys_page(0x10); // inside it: resolved again
+    ASSERT_TRUE(b.resolves > before);
+    cleanup(b.mem);
+}
+
 int main(void) {
     RUN(test_24bit_init);
     RUN(test_32bit_init);
@@ -143,6 +270,10 @@ int main(void) {
     RUN(test_24bit_rom_pages);
     RUN(test_delete_clears_globals);
     RUN(test_bus_err_window_is_the_maps);
+    RUN(claims_resolve_lazily_and_once);
+    RUN(claims_levels_fold_into_a_split_page);
+    RUN(claims_resolve_devices);
+    RUN(claims_change_marks_only_its_range);
     printf("[PASS] All memory tests passed\n");
     return 0;
 }

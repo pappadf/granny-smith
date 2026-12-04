@@ -68,6 +68,10 @@ typedef struct m68k_board_overlay {
     m68k_board_overlay_policy_t policy;
     memory_interface_t iface; // the trigger device while armed (DROP_ON_ACCESS)
     bool armed; // checkpointed by the MCU substrate; GLUE/MDU re-derive it from VIA1
+    // The overlay decodes through claims (m68k_board_overlay_claim): arming
+    // and dropping change `armed` and report the decode change, and its
+    // claims answer what the pages are; nothing is pushed into the page table.
+    bool claimed;
 } m68k_board_overlay_t;
 
 // Fill in `ov` and its trigger interface.  Does not arm; call _arm after the
@@ -114,5 +118,15 @@ void m68k_board_overlay_set_line(m68k_board_overlay_t *ov, bool on);
 // Point the aperture (both, with a second one) at direct ROM pages,
 // mirroring the image across it.
 void m68k_board_overlay_fill_aperture(const m68k_board_overlay_t *ov);
+
+// Decode through claims (memory.h) instead of pushing pages: register the
+// overlay as level-2 claims over the pages it covers at zero (the ROM's size)
+// and over its aperture(s).  Armed, the low pages read the ROM and either
+// drop writes or, steering reads only, leave them to the RAM claim beneath;
+// a DROP_ON_ACCESS aperture is the trigger device.  Dropped, the low pages
+// decline (the RAM claim answers) and an aperture reads the ROM mirrored
+// across it.  The board's own claims beneath -- RAM at zero, the ROM's
+// window -- are its own.  Call once, at construction, before the first arm.
+void m68k_board_overlay_claim(m68k_board_overlay_t *ov);
 
 #endif // GS_MACHINES_RUNTIME_M68K_BOARD_OVERLAY_H

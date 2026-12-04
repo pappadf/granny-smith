@@ -175,6 +175,10 @@ typedef struct memory_cpu_hooks {
     // Plant device entries in the physical (real-mode) view as well as in the
     // CPU's logical fills (g_mem_dev_entries_phys).
     bool dev_entries_phys;
+    // The physical decode changed (memory_decode_changed): drop the CPU's own
+    // translation caches that may describe it.  NULL: the CPU keeps none the
+    // fast-path arrays do not cover.
+    void (*decode_changed)(void *ctx);
 } memory_cpu_hooks_t;
 void memory_map_set_cpu_hooks(memory_map_t *mem, const memory_cpu_hooks_t *hooks);
 
@@ -186,6 +190,62 @@ void memory_map_set_pmmu(memory_map_t *mem, struct mmu_state *mmu);
 void memory_map_set_lisa_mmu(memory_map_t *mem, struct lisa_mmu *mmu);
 
 void memory_map_checkpoint(memory_map_t *restrict mem, checkpoint_t *checkpoint);
+
+// === Address decode: claims ===
+//
+// A board, a card or a bus owner declares once, at construction, the range of
+// physical addresses it can ever decode -- a CLAIM -- with a pure function
+// that says what one page decodes to now, for each direction.  The page table
+// is a cache of those answers: registering a claim, and every change of an
+// owner's registers it reports (memory_decode_changed), marks the range
+// UNRESOLVED, and the next lookup of a page (memory_phys_page and the memory
+// core's own paths) asks the claims again.  Nothing is resolved during a
+// build, and nothing fills the fast-path arrays there: they fill from the
+// resolved entries as the guest touches its pages.
+//
+// Claims stack by level: 2 (an overlay), 1 (the board's memory and devices,
+// the cards), 0 (a bus's empty-slot window).  For a page each level's one
+// covering claim is asked, highest first; a side it DECLINES falls through
+// to the next level, and a side every level declines is empty.  Two claims
+// of one level may not overlap.
+//
+// Old-style writers (memory_page_set_host and friends, memory_map_add) push
+// entries directly, as every family did before its conversion; pushes and
+// claims never share a range.
+
+// What a claim answers for one direction of one page.  Zero-initialised means
+// DECLINED: the next lower level is asked.
+typedef enum { DECODE_DECLINED = 0, DECODE_EMPTY, DECODE_HOST, DECODE_DEVICE } decode_kind_t;
+typedef struct decode_side {
+    uint8_t kind;
+    uint8_t *host; // DECODE_HOST: the host page
+    const memory_interface_t *dev; // DECODE_DEVICE: handlers,
+    void *dev_context; //   context
+    uint32_t base_addr; //   and mapping base (subtracted before the handler)
+} decode_side_t;
+
+// One claim.  `resolve` fills the read and the write side of one page: a pure
+// function of the owner's registers and parameters.  The legal pairs are
+// host/host (the same page, or a split page), host/empty (ROM),
+// device/device (the same device) and empty/empty.
+typedef struct decode_claim {
+    void *owner;
+    uint32_t base, size; // the most the owner can ever decode (page-aligned)
+    uint8_t level; // 0 empty-slot window, 1 board and cards, 2 overlay
+    void (*resolve)(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr);
+    const char *name; // for the overlap assertion and diagnostics
+} decode_claim_t;
+
+#define DECODE_LEVELS 3
+
+// Register a claim on the map being built.  Marks its range unresolved.
+void memory_claim(memory_map_t *mem, const decode_claim_t *claim);
+
+// An owner's decode over [base, base + size) changed (a register write, an
+// overlay line): the range is unresolved again, and the device-page
+// descriptors, the fast-path arrays and the CPU's own translation caches
+// that may describe it are dropped.  Idempotent; order-independent.
+void memory_decode_changed(memory_map_t *mem, uint32_t base, uint32_t size);
 
 // === Operations ===
 
@@ -316,6 +376,7 @@ typedef struct page_entry {
     const memory_interface_t *dev; // non-NULL: device-mapped I/O
     void *dev_context; // opaque device context for dev callbacks
     uint32_t base_addr; // base address of device mapping (subtracted before calling dev)
+    uint8_t unresolved; // the claims have not been asked since the decode changed
 } page_entry_t;
 
 // The selected map's entry for physical page `page`, or NULL past its end:

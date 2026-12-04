@@ -228,14 +228,19 @@ static display_t *compact_display(config_t *cfg) {
 // window never reaches a 2.5 MB board's second row), wrapping on a smaller
 // board; it goes away with the overlay, leaving the range empty.
 static void compact_pal_overlay_changed(config_t *cfg, bool on) {
-    uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
-    for (uint32_t a = COMPACT_OVLY_RAM_START; a < COMPACT_OVLY_RAM_END; a += MEM_PAGE_SIZE) {
-        if (on)
-            page_fill_68k(a >> MEM_PAGE_SHIFT, ram + (a - COMPACT_OVLY_RAM_START) % cfg->ram_size, true);
-        else
-            page_clear(a >> MEM_PAGE_SHIFT);
-    }
+    memory_decode_changed(cfg->memory_map, COMPACT_OVLY_RAM_START, COMPACT_OVLY_RAM_END - COMPACT_OVLY_RAM_START);
     LOG(1, "ROM overlay %s", on ? "on: ROM at $000000" : "off: RAM at $000000");
+}
+
+// The PAL overlay map's RAM image at $600000: RAM from offset 0 while the
+// overlay is on, wrapping on a smaller board; nothing once it is off.
+static void compact_resolve_ovly_ram(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    config_t *cfg = owner;
+    if (!compact_st(cfg)->overlay.armed)
+        return;
+    uint32_t a = page << MEM_PAGE_SHIFT;
+    uint8_t *host = ram_native_pointer(cfg->memory_map, 0) + (a - COMPACT_OVLY_RAM_START) % cfg->ram_size;
+    *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
 }
 
 // BBU drive-select boards: steer /ENBL1 to the upper internal drive or, the
@@ -269,40 +274,75 @@ static uint32_t compact_phase_read_uint32(void *dev, uint32_t addr) {
 // Guide to the Macintosh Family Hardware, 2nd edition, page 122:
 // At system startup, the OS reads an address in $F00000–$F7FFFF ("Phase Read")
 // to verify that high-frequency timing signals are in phase (PAL boards).
+// RAM and its images below the ROM: installed RAM at zero, then repeated
+// through the unused space up to $400000.  The decoder does not gate the
+// range, so accesses there wrap physically into installed RAM ("All unused
+// RAM space is occupied by repeated RAM images", Guide 2e, Figure 3-3); the
+// Plus ROM's exception save area at $3FFC80 relies on it -- on a 1 MB Plus
+// that address is RAM at $0FFC80.  A 2.5 MB board has two unequal rows: the
+// 1 MB-SIMM row's 2 MB at $000000 and the 256 KB-SIMM row's 512 KB at
+// $200000, which repeats through the rest of its row's 2 MB window (A21
+// picks the row) -- not a wrap of the 2.5 MB total, which would alias
+// $280000 onto $000000.  The SE ROM's memory sizing depends on it (Guide 2e,
+// ch. 5, Figures 5-2 to 5-4).
+static void compact_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    config_t *cfg = owner;
+    uint32_t a = page << MEM_PAGE_SHIFT, off;
+    if (a < cfg->ram_size)
+        off = a;
+    else if (cfg->ram_size == COMPACT_RAM_2_5MB)
+        off = COMPACT_RAM_ROW_2MB + ((a - COMPACT_RAM_ROW_2MB) % (COMPACT_RAM_2_5MB - COMPACT_RAM_ROW_2MB));
+    else
+        off = a % cfg->ram_size;
+    *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = ram_native_pointer(cfg->memory_map, 0) + off};
+}
+
+// The ROM's window, $400000-$57FFFF: the image mirrored, read-only.  Address
+// line A17 relative to the ROM base tells the ROM from the I/O space: of
+// every 2 x ROM-size stride the first half is the ROM, the second nothing
+// (256 KB mirrors for the 128 KB Plus ROM).
+static void compact_resolve_rom(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    config_t *cfg = owner;
+    uint32_t rom_pages = cfg->machine->rom_size >> MEM_PAGE_SHIFT;
+    uint32_t in_cycle = (page - (COMPACT_ROM_START >> MEM_PAGE_SHIFT)) % (rom_pages * 2);
+    if (in_cycle >= rom_pages)
+        return; // the I/O half: nothing decodes here
+    *rd = (decode_side_t){.kind = DECODE_HOST,
+                          .host = ram_native_pointer(cfg->memory_map, cfg->ram_size) + (in_cycle << MEM_PAGE_SHIFT)};
+    *wr = (decode_side_t){.kind = DECODE_EMPTY};
+}
+
+// The family memory layout: the board's claims on the address space
+// (memory.h), and the Phase Read device.  Called from compact_init() after
+// memory_map_init() and cpu_init().  Guide to the Macintosh Family Hardware,
+// 2nd edition, page 122: at system startup, the OS reads an address in
+// $F00000-$F7FFFF ("Phase Read") to verify that high-frequency timing
+// signals are in phase (PAL boards).
 static void compact_memory_layout_init(config_t *cfg) {
     const compact_board_t *board = compact_board(cfg);
-
-    // Map RAM and ROM pages into the global page table
-    memory_populate_pages(cfg->memory_map, COMPACT_ROM_START, COMPACT_ROM_END);
-
-    // Mirror RAM into the unmapped gap [ram_size, COMPACT_ROM_START).  The
-    // address decoder doesn't gate accesses in this range, so they wrap
-    // physically into installed RAM ("All unused RAM space is occupied by
-    // repeated RAM images", Guide 2e, Figure 3-3).  The Plus ROM's exception
-    // save area at $3FFC80 (close to the 4 MB ceiling) relies on this -- on
-    // a 1 MB Plus that address physically refers to RAM at $0FFC80.  Without
-    // the mirror, the first interrupt/exception corrupts CPU state on any
-    // sub-4-MB configuration.
-    if (cfg->ram_size == COMPACT_RAM_2_5MB) {
-        // Two unequal rows: the 1 MB-SIMM row's 2 MB at $000000 and the
-        // 256 KB-SIMM row's 512 KB at $200000, which repeats through the
-        // rest of its row's 2 MB window (A21 picks the row) -- not a wrap of
-        // the 2.5 MB total, which would alias $280000 onto $000000.  The SE
-        // ROM's memory sizing depends on it (Guide 2e, ch. 5, Figures 5-2
-        // to 5-4: the larger row is the 2 MB one in every configuration).
-        uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
-        for (uint32_t a = COMPACT_RAM_2_5MB; a < COMPACT_ROM_START; a += MEM_PAGE_SIZE) {
-            uint32_t off =
-                COMPACT_RAM_ROW_2MB + ((a - COMPACT_RAM_ROW_2MB) % (COMPACT_RAM_2_5MB - COMPACT_RAM_ROW_2MB));
-            page_fill_68k(a >> MEM_PAGE_SHIFT, ram + off, true);
-        }
-    } else if (cfg->ram_size < COMPACT_ROM_START)
-        memory_populate_ram_mirror(cfg->memory_map, cfg->ram_size, COMPACT_ROM_START);
+    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+                                                    .base = 0,
+                                                    .size = COMPACT_ROM_START,
+                                                    .level = 1,
+                                                    .resolve = compact_resolve_ram,
+                                                    .name = "RAM"});
+    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+                                                    .base = COMPACT_ROM_START,
+                                                    .size = COMPACT_ROM_END - COMPACT_ROM_START,
+                                                    .level = 1,
+                                                    .resolve = compact_resolve_rom,
+                                                    .name = "ROM"});
 
     // Register the Phase Read device (PAL boards: the BBU has none)
     if (!board->bbu) {
-        // (The overlay map's RAM image at $600000 comes and goes with the
-        // overlay: compact_pal_overlay_changed.)
+        // The overlay map's RAM image at $600000 comes and goes with the
+        // overlay (compact_pal_overlay_changed)
+        memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+                                                        .base = COMPACT_OVLY_RAM_START,
+                                                        .size = COMPACT_OVLY_RAM_END - COMPACT_OVLY_RAM_START,
+                                                        .level = 2,
+                                                        .resolve = compact_resolve_ovly_ram,
+                                                        .name = "overlay RAM image"});
         memory_interface_t phase_read;
         memset(&phase_read, 0, sizeof(phase_read));
         phase_read.read_uint8 = &compact_phase_read_uint8;
@@ -318,8 +358,7 @@ static void compact_bbu_overlay_init(config_t *cfg) {
     compact_state_t *st = compact_st(cfg);
     m68k_board_overlay_init(&st->overlay, cfg, COMPACT_ROM_START, COMPACT_ROM_END, m68k_board_overlay_map_ram_identity,
                             cfg->machine->name);
-    memory_map_add(cfg->memory_map, COMPACT_ROM_START, COMPACT_ROM_END - COMPACT_ROM_START, "ROM aperture",
-                   &st->overlay.iface, &st->overlay);
+    m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
 
@@ -413,6 +452,7 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
         compact_bbu_overlay_init(cfg);
     else {
         m68k_board_overlay_init_line_reads(&st->overlay, cfg, cfg->machine->name, compact_pal_overlay_changed);
+        m68k_board_overlay_claim(&st->overlay);
         if (!checkpoint)
             m68k_board_overlay_arm(&st->overlay);
     }

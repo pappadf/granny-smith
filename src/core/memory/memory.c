@@ -68,6 +68,21 @@ bool memory_addr_faults_when_unmapped(uint32_t addr) {
 // the selected one (memory_map_select), so building or inspecting a second
 // machine means selecting its map, not sharing state.
 static page_entry_t *g_page_table = NULL; // read outside this file through memory_phys_page
+// The selected map's unresolved summary (memory_map_t.unres_chunk); NULL for
+// a map without claims.
+static uint8_t *g_unres_chunk = NULL;
+#define UNRES_CHUNK_SHIFT 8
+
+static void resolve_page(uint32_t page);
+
+// The entry for physical page `page` (in range), resolved from the claims
+// when its decode changed: the one way this file reads the page table.  The
+// common case is one byte load.
+static inline page_entry_t *pt(uint32_t page) {
+    if (__builtin_expect(g_unres_chunk != NULL && g_unres_chunk[page >> UNRES_CHUNK_SHIFT] != 0, 0))
+        resolve_page(page);
+    return &g_page_table[page];
+}
 uint32_t g_address_mask = 0; // set by memory_map_init; 0 here means "pre-init, do not use"
 uint32_t g_page_count = 0; // number of pages in current page table
 
@@ -289,6 +304,14 @@ typedef struct memory {
     mem_dev_install_t *dev_inst;
     uint32_t dev_inst_n, dev_inst_cap;
 
+    // The decode claims (memory_claim), and the unresolved summary: one byte
+    // per 256 pages, 0 when none of the chunk's entries is unresolved, 1 when
+    // some may be, 2 when the whole chunk is and its entries are not marked
+    // yet (so marking 2 GB is 2,048 byte writes).
+    decode_claim_t *claims;
+    int n_claims, cap_claims;
+    uint8_t *unres_chunk;
+
     // Object-tree binding — lifetime tied to memory_map_init / delete.
     struct object *memory_object;
     struct object *peek_object;
@@ -377,7 +400,7 @@ static bool logpoint_lookup_armed(uint32_t addr, bool write, uint8_t **host_out,
         // translation from above — dispatch on ITS page entry.
         // The side the access takes: a split page reads one host page and
         // writes another.
-        page_entry_t *pe = &g_page_table[phys_addr >> MEM_PAGE_SHIFT];
+        page_entry_t *pe = pt(phys_addr >> MEM_PAGE_SHIFT);
         uint8_t *side = write ? pe->host_wr : pe->host_rd;
         *host_out = side ? side + (phys_addr & MEM_PAGE_MASK) : NULL;
         *writable_out = pe->host_wr != NULL;
@@ -685,7 +708,7 @@ bool g_mem_dev_entries_phys;
 // The descriptor for `ppage` resolved afresh into `d`; false when the page
 // stays on the per-access path.
 static bool dev_desc_resolve(memory_map_t *m, uint32_t ppage, mem_dev_desc_t *d) {
-    const page_entry_t *pe = &g_page_table[ppage];
+    const page_entry_t *pe = pt(ppage);
     if (!pe->dev)
         return false;
     uint32_t off = (ppage << MEM_PAGE_SHIFT) - pe->base_addr;
@@ -704,7 +727,7 @@ static bool dev_desc_resolve(memory_map_t *m, uint32_t ppage, mem_dev_desc_t *d)
 
 const mem_dev_desc_t *memory_dev_desc_for_page(uint32_t ppage) {
     memory_map_t *m = g_installed_map;
-    if (!m || ppage >= g_page_count || !g_page_table || !g_page_table[ppage].dev)
+    if (!m || ppage >= g_page_count || !g_page_table || !pt(ppage)->dev)
         return NULL;
     if (!m->dev_desc) {
         m->dev_desc = calloc(m->page_count, sizeof *m->dev_desc);
@@ -838,8 +861,174 @@ static void dev_entries_free(memory_map_t *m) {
     m->dev_inst_n = m->dev_inst_cap = 0;
 }
 
+// === Address decode: claims ===
+
+// The claim of `level` covering `page`, or NULL
+static const decode_claim_t *claim_at(const memory_map_t *m, int level, uint32_t page) {
+    uint64_t a = (uint64_t)page << MEM_PAGE_SHIFT;
+    for (int i = 0; i < m->n_claims; i++) {
+        const decode_claim_t *c = &m->claims[i];
+        uint64_t end = c->size ? (uint64_t)c->base + c->size : ((uint64_t)m->page_count << MEM_PAGE_SHIFT);
+        if (c->level == level && a >= c->base && a < end)
+            return c;
+    }
+    return NULL;
+}
+
+// Fold the two sides a resolution found into page `page`'s entry
+static void decode_fold(page_entry_t *pe, const decode_side_t *rd, const decode_side_t *wr, uint32_t page) {
+    memset(pe, 0, sizeof *pe);
+    bool rdev = rd->kind == DECODE_DEVICE, wdev = wr->kind == DECODE_DEVICE;
+    if (rdev || wdev) {
+        // One device answers both directions: an entry has one handler set
+        GS_ASSERTF(rdev && wdev && rd->dev == wr->dev && rd->dev_context == wr->dev_context,
+                   "page $%05x decodes a device on one side only", page);
+        pe->dev = rd->dev;
+        pe->dev_context = rd->dev_context;
+        pe->base_addr = rd->base_addr;
+        return;
+    }
+    pe->host_rd = rd->kind == DECODE_HOST ? rd->host : NULL;
+    pe->host_wr = wr->kind == DECODE_HOST ? wr->host : NULL;
+    // A write side with no read side is not a page the entry describes
+    GS_ASSERTF(pe->host_rd || !pe->host_wr, "page $%05x decodes host memory for writes only", page);
+}
+
+// Resolve page `page` from the claims: each level's covering claim, highest
+// first; a declined side falls through, and one declined everywhere is empty.
+static void resolve_page(uint32_t page) {
+    memory_map_t *m = g_installed_map;
+    uint32_t c = page >> UNRES_CHUNK_SHIFT;
+    if (g_unres_chunk[c] == 2) {
+        // The chunk was marked whole: mark its entries now
+        uint32_t first = c << UNRES_CHUNK_SHIFT, end = first + (1u << UNRES_CHUNK_SHIFT);
+        if (end > g_page_count)
+            end = g_page_count;
+        for (uint32_t p = first; p < end; p++) {
+            memset(&g_page_table[p], 0, sizeof g_page_table[p]);
+            g_page_table[p].unresolved = 1;
+        }
+        g_unres_chunk[c] = 1;
+    }
+    page_entry_t *pe = &g_page_table[page];
+    if (!pe->unresolved)
+        return;
+    decode_side_t rd = {0}, wr = {0};
+    for (int level = DECODE_LEVELS - 1; level >= 0; level--) {
+        if (rd.kind != DECODE_DECLINED && wr.kind != DECODE_DECLINED)
+            break;
+        const decode_claim_t *cl = m ? claim_at(m, level, page) : NULL;
+        if (!cl)
+            continue;
+        decode_side_t r = {0}, w = {0};
+        cl->resolve(cl->owner, page, &r, &w);
+        if (rd.kind == DECODE_DECLINED)
+            rd = r;
+        if (wr.kind == DECODE_DECLINED)
+            wr = w;
+    }
+    decode_fold(pe, &rd, &wr, page);
+}
+
+// Mark pages [first, end) unresolved: whole chunks by their summary byte,
+// the edges entry by entry.  A marked entry is zeroed, so a reader that
+// skipped the accessor would see nothing there, never a stale mapping.
+static void mark_unresolved(memory_map_t *m, uint32_t first, uint32_t end) {
+    if (end > (uint32_t)m->page_count)
+        end = (uint32_t)m->page_count;
+    uint32_t chunk = 1u << UNRES_CHUNK_SHIFT;
+    for (uint32_t p = first; p < end;) {
+        uint32_t c = p >> UNRES_CHUNK_SHIFT;
+        uint32_t cfirst = c << UNRES_CHUNK_SHIFT, cend = cfirst + chunk;
+        if (p == cfirst && cend <= end) {
+            m->unres_chunk[c] = 2;
+            p = cend;
+            continue;
+        }
+        if (m->unres_chunk[c] != 2) {
+            memset(&m->page_table[p], 0, sizeof m->page_table[p]);
+            m->page_table[p].unresolved = 1;
+            m->unres_chunk[c] = 1;
+        }
+        p++;
+    }
+}
+
+// The end of a claim's range, in pages
+static uint32_t claim_end_page(const memory_map_t *m, uint32_t base, uint32_t size) {
+    uint64_t end = size ? ((uint64_t)base + size) >> MEM_PAGE_SHIFT : (uint64_t)m->page_count;
+    return end > (uint64_t)m->page_count ? (uint32_t)m->page_count : (uint32_t)end;
+}
+
+void memory_claim(memory_map_t *m, const decode_claim_t *claim) {
+    GS_ASSERT(m && claim && claim->resolve && claim->level < DECODE_LEVELS);
+    GS_ASSERTF((claim->base & MEM_PAGE_MASK) == 0 && (claim->size & MEM_PAGE_MASK) == 0,
+               "claim '%s' is not page-aligned", claim->name ? claim->name : "?");
+    uint32_t first = claim->base >> MEM_PAGE_SHIFT, end = claim_end_page(m, claim->base, claim->size);
+    for (int i = 0; i < m->n_claims; i++) {
+        const decode_claim_t *o = &m->claims[i];
+        uint32_t ofirst = o->base >> MEM_PAGE_SHIFT, oend = claim_end_page(m, o->base, o->size);
+        GS_ASSERTF(o->level != claim->level || oend <= first || end <= ofirst,
+                   "claims '%s' and '%s' overlap at level %u", o->name ? o->name : "?", claim->name ? claim->name : "?",
+                   (unsigned)claim->level);
+    }
+    if (m->n_claims == m->cap_claims) {
+        int cap = m->cap_claims ? m->cap_claims * 2 : 16;
+        decode_claim_t *n = realloc(m->claims, (size_t)cap * sizeof *n);
+        GS_ASSERTF(n != NULL, "out of memory registering claim '%s'", claim->name ? claim->name : "?");
+        m->claims = n;
+        m->cap_claims = cap;
+    }
+    m->claims[m->n_claims++] = *claim;
+    if (!m->unres_chunk) {
+        m->unres_chunk = calloc(((size_t)m->page_count + 255) >> UNRES_CHUNK_SHIFT, 1);
+        GS_ASSERTF(m->unres_chunk != NULL, "out of memory for the decode summary");
+        if (g_installed_map == m)
+            g_unres_chunk = m->unres_chunk;
+    }
+    mark_unresolved(m, first, end);
+}
+
+void memory_decode_changed(memory_map_t *m, uint32_t base, uint32_t size) {
+    if (!m || !m->unres_chunk)
+        return;
+    uint32_t first = base >> MEM_PAGE_SHIFT, end = claim_end_page(m, base & ~(uint32_t)MEM_PAGE_MASK, size);
+    mark_unresolved(m, first, end);
+    if (g_installed_map != m)
+        return; // a map that is not selected has no fast-path state in use
+    uint32_t n = end > first ? end - first : 0;
+    // The device-page descriptors resolved from the range
+    if (n <= 256) {
+        for (uint32_t p = first; p < end; p++)
+            memory_dev_page_changed(p);
+    } else {
+        memory_dev_entries_flush();
+    }
+    // The fast-path arrays: the four entries per page for a small range with
+    // the MMU off, the tracked sweep otherwise
+    if (n <= 256 && !(g_mmu && g_mmu->enabled)) {
+        for (uint32_t p = first; p < end; p++) {
+            if (g_supervisor_read)
+                g_supervisor_read[p] = 0;
+            if (g_supervisor_write)
+                g_supervisor_write[p] = 0;
+            if (g_user_read)
+                g_user_read[p] = 0;
+            if (g_user_write)
+                g_user_write[p] = 0;
+            memory_write_refused_clear(p, MEM_WT_SUPER | MEM_WT_USER);
+        }
+    } else {
+        memory_soa_invalidate();
+        memory_write_refused_reset();
+    }
+    // The CPU's own translation caches
+    if (m->cpu_hooks.decode_changed)
+        m->cpu_hooks.decode_changed(m->cpu_hooks.ctx);
+}
+
 page_entry_t *memory_phys_page(uint32_t page) {
-    return (g_page_table && page < g_page_count) ? &g_page_table[page] : NULL;
+    return (g_page_table && page < g_page_count) ? pt(page) : NULL;
 }
 
 void memory_page_set_host(uint32_t p, uint8_t *host, bool writable) {
@@ -854,6 +1043,7 @@ void memory_page_set_split(uint32_t p, uint8_t *rd, uint8_t *wr) {
     g_page_table[p].host_wr = wr;
     g_page_table[p].dev = NULL;
     g_page_table[p].dev_context = NULL;
+    g_page_table[p].unresolved = 0;
 }
 
 void memory_page_set_device(uint32_t p, const memory_interface_t *iface, void *ctx, uint32_t base_addr) {
@@ -865,6 +1055,7 @@ void memory_page_set_device(uint32_t p, const memory_interface_t *iface, void *c
     g_page_table[p].dev = iface;
     g_page_table[p].dev_context = ctx;
     g_page_table[p].base_addr = base_addr;
+    g_page_table[p].unresolved = 0;
 }
 
 void memory_page_clear(uint32_t p) {
@@ -875,6 +1066,7 @@ void memory_page_clear(uint32_t p) {
     g_page_table[p].host_wr = NULL;
     g_page_table[p].dev = NULL;
     g_page_table[p].dev_context = NULL;
+    g_page_table[p].unresolved = 0;
 }
 
 // The direct dispatch: device offset from the descriptor, lane reversal as
@@ -950,7 +1142,7 @@ static void line_write(mem_line_t *l) {
         sub = d->sub_base + (l->phys & MEM_PAGE_MASK);
         rev = d->lane_reverse != 0;
     } else {
-        pe = g_page_table[ppage];
+        pe = *pt(ppage);
         if (!pe.dev)
             return; // the page lost its device since the line was allocated
         sub = l->phys - pe.base_addr;
@@ -1105,7 +1297,7 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
     const uint32_t fill = size == 1 ? 0xFFu : size == 2 ? 0xFFFFu : 0xFFFFFFFFu;
 
     uint32_t page = addr >> MEM_PAGE_SHIFT;
-    page_entry_t *pe = &g_page_table[page];
+    page_entry_t *pe = pt(page);
 
     // Memory logpoint: page is forced to the slow path but backed by RAM/ROM.
     // Read through the MMU-translated host pointer, then notify the hook.
@@ -1156,7 +1348,7 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
             uint32_t phys = mmu_translate_debug(g_mmu, addr, supervisor);
             uint32_t phys_page = phys >> MEM_PAGE_SHIFT;
             if (phys_page < g_page_count) {
-                page_entry_t *phys_pe = &g_page_table[phys_page];
+                page_entry_t *phys_pe = pt(phys_page);
                 if (phys_pe->dev)
                     return dev_read_n(phys_pe, addr, phys - phys_pe->base_addr, size);
             }
@@ -1305,7 +1497,7 @@ static uint32_t debug_read_n(uint32_t addr, unsigned size) {
             return ones;
         uint32_t page = phys >> MEM_PAGE_SHIFT;
         if (page < g_page_count) {
-            page_entry_t *pe = &g_page_table[page];
+            page_entry_t *pe = pt(page);
             if (pe->host_rd) {
                 const uint8_t *hp = pe->host_rd + (phys & MEM_PAGE_MASK);
                 return size == 1 ? LOAD_BE8(hp) : size == 2 ? LOAD_BE16(hp) : LOAD_BE32(hp);
@@ -1349,7 +1541,7 @@ uint32_t memory_debug_read_phys(uint32_t phys, unsigned size, bool *ok) {
         uint32_t page = a >> MEM_PAGE_SHIFT;
         if (page >= g_page_count)
             return 0;
-        page_entry_t *pe = &g_page_table[page];
+        page_entry_t *pe = pt(page);
         uint8_t b;
         if (pe->host_rd)
             b = pe->host_rd[a & MEM_PAGE_MASK];
@@ -1387,7 +1579,7 @@ void memory_debug_read_block(uint32_t addr, uint8_t *dst, uint32_t len) {
             if (ok) {
                 uint32_t page = phys >> MEM_PAGE_SHIFT;
                 if (page < g_page_count) {
-                    page_entry_t *pe = &g_page_table[page];
+                    page_entry_t *pe = pt(page);
                     if (pe->host_rd && !pe->dev) {
                         memcpy(dst, pe->host_rd + (phys & MEM_PAGE_MASK), chunk);
                         dst += chunk;
@@ -1426,7 +1618,7 @@ static bool debug_write_n(uint32_t addr, unsigned size, uint32_t value) {
             return false;
         uint32_t page = phys >> MEM_PAGE_SHIFT;
         if (page < g_page_count) {
-            page_entry_t *pe = &g_page_table[page];
+            page_entry_t *pe = pt(page);
             if (pe->host_rd || pe->host_wr) {
                 if (!pe->host_wr)
                     return false; // ROM/VROM — drop silently
@@ -1528,7 +1720,7 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
     const bool in_page = (size == 1) || ((addr & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - size);
 
     uint32_t page = addr >> MEM_PAGE_SHIFT;
-    page_entry_t *pe = &g_page_table[page];
+    page_entry_t *pe = pt(page);
 
     // Memory logpoint: forced slow path for a RAM write on a logged page.
     uint8_t *lp_host;
@@ -1607,7 +1799,7 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
             uint32_t phys = mmu_translate_debug(g_mmu, addr, supervisor);
             uint32_t phys_page = phys >> MEM_PAGE_SHIFT;
             if (phys_page < g_page_count) {
-                page_entry_t *phys_pe = &g_page_table[phys_page];
+                page_entry_t *phys_pe = pt(phys_page);
                 if (phys_pe->dev) {
                     dev_write_n(phys_pe, addr, phys - phys_pe->base_addr, value, size);
                     return;
@@ -1768,7 +1960,7 @@ void memory_write(unsigned int size, uint32_t addr, uint32_t value) {
 static void rebuild_soa_page(uint32_t p) {
     if (p >= g_page_count)
         return;
-    page_entry_t *pe = &g_page_table[p];
+    page_entry_t *pe = pt(p);
     // MMU-mapped pages rebuild themselves via mmu_handle_fault on next access.
     if (g_mmu && g_mmu->enabled)
         return;
@@ -2308,7 +2500,7 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
             // Overlap: another device already owns this page.  Layering by
             // call order is intentional in places, so this is a log and not
             // a refusal -- but it must be visible.
-            if (g_page_table[p].dev && g_page_table[p].dev != &map->memory_interface)
+            if (pt(p)->dev && pt(p)->dev != &map->memory_interface)
                 LOG(2, "memory_map_add('%s'): page $%X was already claimed by a device at $%08X; replacing it",
                     name ? name : "?", p, g_page_table[p].base_addr);
             // AoS cold-path: register device handler
@@ -2338,7 +2530,7 @@ static void clear_page_table_for_mapping(uint32_t addr, uint32_t size, const mem
     uint32_t start_page = (addr & map_space_mask()) >> MEM_PAGE_SHIFT;
     uint32_t end_page = ((addr + size - 1) & map_space_mask()) >> MEM_PAGE_SHIFT;
     for (uint32_t p = start_page; p <= end_page && p < g_page_count; p++) {
-        if (g_page_table[p].dev == iface_ptr) {
+        if (pt(p)->dev == iface_ptr) {
             memory_page_clear(p);
             g_page_table[p].base_addr = 0;
         }
@@ -2536,6 +2728,7 @@ void memory_map_select(memory_map_t *mem) {
     memory_map_t *prev = g_installed_map;
     g_installed_map = mem;
     g_page_table = mem ? mem->page_table : NULL;
+    g_unres_chunk = mem ? mem->unres_chunk : NULL;
     g_page_count = mem ? (uint32_t)mem->page_count : 0;
     g_address_mask = mem ? mem->cpu_address_mask : 0;
     g_supervisor_read = mem ? mem->supervisor_read : NULL;
@@ -2772,6 +2965,10 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
 void memory_map_delete(memory_map_t *mem) {
     if (!mem)
         return;
+    free(mem->claims);
+    free(mem->unres_chunk);
+    mem->claims = NULL;
+    mem->unres_chunk = NULL;
     memory_object_delete(mem->memory_object, mem->peek_object, mem->poke_object);
     mem->memory_object = mem->peek_object = mem->poke_object = NULL;
     // Free mappings
