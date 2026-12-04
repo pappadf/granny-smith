@@ -49,13 +49,13 @@ local mach = member_of(meta.members(), "machine")
 assert(mach.domain == "machine", "machine domain")
 local at = member_of(meta.members(), "appletalk")
 assert(at.domain == "network", "appletalk domain")
-local sch = member_of(meta.members(), "scheduler")
-assert(sch.domain == "emulator", "scheduler domain")
+local pac = member_of(meta.members(), "pacing")
+assert(pac.domain == "emulator", "pacing domain")
 
 -- A lookup-backed child of a collection entry has the entry's path.  (Id 2:
 -- the IIcx's id 3 is its CD bay, which takes only the CD-ROM drive.)
 machine.scsi.attach_hd("../../data/systems/System_6_0_8.dsk", 2)
-assert(machine.scsi.device[2].image.meta.path == "machine.scsi.device[2].image", "lookup child path")
+assert(machine.scsi.device[2].image.meta.path == "machine.scsi.bus.device[2].image", "lookup child path")
 
 -- Tiers: statistics and plumbing.
 local _m6 = member_of(scheduler.meta.members(), "cycles")

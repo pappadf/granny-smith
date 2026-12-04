@@ -373,6 +373,11 @@ void object_attach(struct object *parent, struct object *child);
 // Rename an object (the name is borrowed, as object_new's).
 void object_set_name(struct object *o, const char *name);
 
+// Give an object being built the class that says which chip it is (a shared
+// model's node, once its board has said).  Only while the machine is being
+// built: nothing may hold the node yet.
+void object_set_class(struct object *o, const class_desc_t *cls);
+
 // Keep the old name `old` of `parent` resolving to `target`, which now sits
 // at its canonical path.  TEMPORARY: the one-machine model's path migration
 // moves every reference to the canonical paths and deletes this, with every

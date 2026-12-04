@@ -1,4 +1,4 @@
-scheduler.mode : enum
+machine.scheduler.mode : enum
  = turbo
 
 Pacing mode: paced (real-time), accelerated (faster, adaptive) or turbo

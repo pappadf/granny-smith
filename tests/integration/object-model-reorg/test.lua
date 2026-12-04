@@ -94,11 +94,11 @@ local hits2 = debug.find.long(0x4D1F8172, 0x400000, 0x400010)
 assert(debug.find.meta.path == "debug.find", "debug.find after a load")
 
 -- === Callback-backed children have paths ===================================
-assert(machine.scsi.device.meta.path == "machine.scsi.device", "collection container path")
+assert(machine.scsi.device.meta.path == "machine.scsi.bus.device", "collection container path")
 assert(machine.floppy.drive[0].meta.path == "machine.floppy.drive[0]", "drive entry path")
 machine.scsi.attach_hd("../../data/systems/System_6_0_8.dsk", 4)
-assert(machine.scsi.device[4].meta.path == "machine.scsi.device[4]", "device entry path")
-assert(machine.scsi.device[4].image.meta.path == "machine.scsi.device[4].image", "lookup-backed child path")
+assert(machine.scsi.device[4].meta.path == "machine.scsi.bus.device[4]", "device entry path")
+assert(machine.scsi.device[4].image.meta.path == "machine.scsi.bus.device[4].image", "lookup-backed child path")
 
 echo("object-model-reorg-ok")
 quit()

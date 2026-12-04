@@ -31,6 +31,7 @@
 // Forward declarations — class descriptors are at the bottom of the file but
 // scsi_init / scsi_delete reference them.
 static const class_desc_t scsi_class;
+static const class_desc_t ncr5380_class;
 static const class_desc_t scsi_bus_class;
 static const class_desc_t scsi_devices_collection_class;
 
@@ -1287,6 +1288,8 @@ scsi_5380_t *scsi_5380_attach(scsi_t *bus) {
     GS_ASSERTF(chip != NULL, "scsi_5380_attach: out of memory");
     chip->bus = bus;
     bus->chip5380 = chip;
+    // The node is the controller's now (machine.scsi on a 5380 board)
+    object_set_class(bus->object, &ncr5380_class);
     chip->irq_line = (line_t){.compute = irq_level, .drv = chip};
     chip->drq_line = (line_t){.compute = drq_level, .drv = chip};
 
@@ -1365,7 +1368,11 @@ scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, con
         scsi->devices_object = object_new(&scsi_devices_collection_class, scsi, "device");
         if (scsi->devices_object) {
             object_set_label(scsi->devices_object, "Devices");
-            object_attach(scsi->object, scsi->devices_object);
+            // The targets are the bus's: <controller>.bus.device[n].  The
+            // old spelling <controller>.device resolves until the path
+            // migration.
+            object_attach(scsi->bus_object ? scsi->bus_object : scsi->object, scsi->devices_object);
+            object_forward(scsi->object, "device", scsi->devices_object);
         }
         for (int i = 0; i < 8; i++) {
             scsi->device_links[i].scsi = scsi;
@@ -2004,28 +2011,28 @@ static DEF_GETTER(scsi_bus_attr_initiator) {
     return val_int(scsi_get_bus_initiator((scsi_t *)object_data(self)));
 }
 
-static const member_t scsi_bus_members[] = {
-    {.kind = MK_ATTR,
-     .name = "phase",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Current bus phase: bus_free, arbitration, selection, reselection, command, data_in, data_out, "
-            "status, message_in, or message_out",                                             .attr = {.type = VK_ENUM, .get = scsi_bus_attr_phase, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "target",
-     .flags = M_CAT_ADVANCED,
-     .doc = "SCSI ID the current transaction is addressing, or -1 when the bus is free",
-     .attr = {.type = VK_INT, .get = scsi_bus_attr_target, .set = NULL}                                                                                         },
-    {.kind = MK_ATTR,
-     .name = "initiator",
-     .flags = M_CAT_ADVANCED,
-     .doc = "SCSI ID that won arbitration, normally 7 (the Mac), or -1 when the bus is free",
-     .attr = {.type = VK_INT, .get = scsi_bus_attr_initiator, .set = NULL}                                                                                      },
-};
-static const class_desc_t scsi_bus_class = {
-    .name = "scsi_bus",
-    .members = scsi_bus_members,
-    .n_members = sizeof(scsi_bus_members) / sizeof(scsi_bus_members[0]),
-};
+#define SCSI_BUS_SIGNAL_MEMBERS                                                                                        \
+    {                                                                                                                  \
+        .kind = MK_ATTR,                                                                                               \
+        .name = "phase",                                                                                               \
+        .flags = M_CAT_ADVANCED,                                                                                       \
+        .doc = "Current bus phase: bus_free, arbitration, selection, reselection, command, data_in, data_out, "        \
+               "status, message_in, or message_out",                                                                   \
+        .attr = {.type = VK_ENUM, .get = scsi_bus_attr_phase, .set = NULL} \
+},                                           \
+        {.kind = MK_ATTR,                                                                                              \
+         .name = "target",                                                                                             \
+         .flags = M_CAT_ADVANCED,                                                                                      \
+         .doc = "SCSI ID the current transaction is addressing, or -1 when the bus is free",                           \
+         .attr = {.type = VK_INT, .get = scsi_bus_attr_target, .set = NULL}},                                          \
+    {                                                                                                                  \
+        .kind = MK_ATTR, .name = "initiator", .flags = M_CAT_ADVANCED,                                                 \
+        .doc = "SCSI ID that won arbitration, normally 7 (the Mac), or -1 when the bus is free", .attr = {             \
+            .type = VK_INT,                                                                                            \
+            .get = scsi_bus_attr_initiator,                                                                            \
+            .set = NULL                                                                                                \
+        }                                                                                                              \
+    }
 
 // --- devices collection: indexed children -----------------------------------
 //
@@ -2098,23 +2105,31 @@ static const arg_decl_t scsi_attach_args[] = {
     {.name = "id", .kind = VK_INT, .doc = "SCSI bus index 0..6"},
 };
 
-static const member_t scsi_members[] = {
-    {.kind = MK_ATTR,
-     .name = "loopback",
-     .doc = "Loopback test card / passive terminator",
-     .flags = 0,
-     .attr = {.type = VK_BOOL, .get = scsi_attr_loopback_get, .set = scsi_attr_loopback_set}            },
-    {.kind = MK_METHOD,
-     .name = "attach_hd",
-     .examples = EXAMPLES("machine.scsi.attach_hd \"/opfs/images/hd/data.img\" 1"),
-     .doc = "Attach a hard-disk image at the given SCSI id",
-     .method = {.args = scsi_attach_args, .nargs = 2, .result = VK_BOOL, .fn = scsi_method_attach_hd}   },
-    {.kind = MK_METHOD,
-     .name = "attach_cdrom",
-     .examples = EXAMPLES("machine.scsi.attach_cdrom \"/opfs/images/cd/install.iso\" 3"),
-     .doc = "Attach a CD-ROM image at the given SCSI id",
-     .method = {.args = scsi_attach_args, .nargs = 2, .result = VK_BOOL, .fn = scsi_method_attach_cdrom}},
-};
+#define SCSI_ATTACH_MEMBERS                                                                                            \
+    {                                                                                                                  \
+        .kind = MK_ATTR,                                                                                               \
+        .name = "loopback",                                                                                            \
+        .doc = "Loopback test card / passive terminator",                                                              \
+        .flags = 0,                                                                                                    \
+        .attr = {.type = VK_BOOL, .get = scsi_attr_loopback_get, .set = scsi_attr_loopback_set} \
+},                      \
+        {.kind = MK_METHOD,                                                                                            \
+         .name = "attach_hd",                                                                                          \
+         .examples = EXAMPLES("machine.scsi.attach_hd \"/opfs/images/hd/data.img\" 1"),                                \
+         .doc = "Attach a hard-disk image at the given SCSI id",                                                       \
+         .method = {.args = scsi_attach_args, .nargs = 2, .result = VK_BOOL, .fn = scsi_method_attach_hd}},            \
+    {                                                                                                                  \
+        .kind = MK_METHOD, .name = "attach_cdrom",                                                                     \
+        .examples = EXAMPLES("machine.scsi.attach_cdrom \"/opfs/images/cd/install.iso\" 3"),                           \
+        .doc = "Attach a CD-ROM image at the given SCSI id", .method = {                                               \
+            .args = scsi_attach_args,                                                                                  \
+            .nargs = 2,                                                                                                \
+            .result = VK_BOOL,                                                                                         \
+            .fn = scsi_method_attach_cdrom                                                                             \
+        }                                                                                                              \
+    }
+
+static const member_t scsi_members[] = {SCSI_ATTACH_MEMBERS};
 
 // The SCSI bus's lifecycle: its block, saved and loaded over it as built.
 static void scsi_class_life_save(void *self, checkpoint_t *cp) {
@@ -2131,6 +2146,27 @@ static const class_desc_t scsi_class = {
     .members = scsi_members,
     .n_members = sizeof(scsi_members) / sizeof(scsi_members[0]),
     .doc = "SCSI bus controller and its devices",
+};
+
+// The NCR 5380's node: the controller, with its bus under it.  Its members
+// are the old top-level node's, which stay until the path migration moves
+// their users to the bus.
+static const class_desc_t ncr5380_class = {
+    .life = &scsi_class_life,
+    .name = "ncr5380",
+    .members = scsi_members,
+    .n_members = sizeof(scsi_members) / sizeof(scsi_members[0]),
+    .doc = "The NCR 5380 SCSI controller and the bus it drives",
+};
+
+// The bus's members: its signals, the terminator, and the verbs that put a
+// disk or a CD-ROM on it.
+static const member_t scsi_bus_all_members[] = {SCSI_BUS_SIGNAL_MEMBERS, SCSI_ATTACH_MEMBERS};
+static const class_desc_t scsi_bus_class = {
+    .name = "scsi_bus",
+    .doc = "A SCSI bus: its signals and the targets on it, by ID",
+    .members = scsi_bus_all_members,
+    .n_members = sizeof(scsi_bus_all_members) / sizeof(scsi_bus_all_members[0]),
 };
 
 // The node in the machine's tree (see the header).

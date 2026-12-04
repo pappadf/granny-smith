@@ -224,6 +224,11 @@ static void forward_forget(struct object *o) {
             i++;
 }
 
+void object_set_class(struct object *o, const class_desc_t *cls) {
+    if (o && cls)
+        o->cls = cls;
+}
+
 void object_set_name(struct object *o, const char *name) {
     if (o && name)
         o->name = name;

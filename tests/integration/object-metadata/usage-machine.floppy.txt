@@ -1,5 +1,5 @@
 machine.floppy — Floppy
-Floppy controller and drives
+The SWIM floppy controller (IWM and ISM modes) and its drives
 
 attributes: type, sel
 children: controller, drive
