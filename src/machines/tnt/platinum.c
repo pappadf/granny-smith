@@ -144,24 +144,22 @@ static uint32_t plat_bank_base(const tnt_platinum_t *p, unsigned k) {
 
 static void plat_vram_map(config_t *cfg);
 
-// Rebuild the DRAM decode (and the VRAM view) from the bank registers.
-static void tnt_plat_remap(config_t *cfg) {
+// The DRAM decode for one page (the claim's resolve): a bank decodes its
+// DIMM, aliased, from its base up to the next bank's base or 128 MB (at
+// least its own size) -- POST's probe walks the window for the highest
+// address that holds a pattern, so the DRAM must echo through all of it and
+// stop at the next bank.  A later bank wins where two meet; a page no bank
+// decodes is empty.
+static void plat_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    config_t *cfg = owner;
     tnt_platinum_t *p = plat(cfg);
-    plat_vram_map(cfg);
-    uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
-    for (uint32_t pg = 0; pg < (PLAT_DECODE_TOP >> MEM_PAGE_SHIFT); pg++)
-        page_clear(pg);
+    uint32_t a = page << MEM_PAGE_SHIFT;
+    uint8_t *host = NULL;
     for (unsigned k = 0; k < TNT_PLAT_BANKS; k++) {
         uint32_t size = p->bank_size[k];
-        if (!size)
-            continue;
         uint32_t base = plat_bank_base(p, k);
-        if (base >= PLAT_DECODE_TOP)
+        if (!size || base >= PLAT_DECODE_TOP || a < base)
             continue;
-        // A bank decodes its DIMM, aliased, from its base up to the next
-        // bank's base or 128 MB — POST's probe walks the window for the
-        // highest address that holds a pattern, so the DRAM must echo
-        // through all of it and stop at the next bank.
         uint32_t window = PLAT_BANK_WINDOW;
         for (unsigned j = 0; j < TNT_PLAT_BANKS; j++) {
             uint32_t other = plat_bank_base(p, j);
@@ -172,11 +170,23 @@ static void tnt_plat_remap(config_t *cfg) {
             window = size;
         if (base + window > PLAT_DECODE_TOP)
             window = PLAT_DECODE_TOP - base;
-        uint8_t *host = ram + p->bank_host_off[k];
-        for (uint32_t pg = 0; pg < (window >> MEM_PAGE_SHIFT); pg++)
-            page_fill_identity_sv((base >> MEM_PAGE_SHIFT) + pg, host + ((pg << MEM_PAGE_SHIFT) % size), true);
-        LOG(3, "bank %u: $%X bytes at $%08X", k, size, base);
+        if (a - base < window)
+            host = ram_native_pointer(cfg->memory_map, 0) + p->bank_host_off[k] + ((a - base) % size);
     }
+    if (host)
+        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
+    else
+        *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
+}
+
+// The DRAM decode (and the VRAM view) follow the bank registers.
+static void tnt_plat_remap(config_t *cfg) {
+    tnt_platinum_t *p = plat(cfg);
+    plat_vram_map(cfg);
+    for (unsigned k = 0; k < TNT_PLAT_BANKS; k++)
+        if (p->bank_size[k])
+            LOG(3, "bank %u: $%X bytes at $%08X", k, p->bank_size[k], plat_bank_base(p, k));
+    memory_decode_changed(cfg->memory_map, 0, PLAT_DECODE_TOP);
 }
 
 // ============================================================
@@ -663,6 +673,12 @@ static void tnt_plat_teardown(config_t *cfg) {
 static int plat_map(config_t *cfg, checkpoint_t *cp) {
     if (tnt_plat_init(cfg) != 0)
         return -1;
+    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+                                                    .base = 0,
+                                                    .size = PLAT_DECODE_TOP,
+                                                    .level = 1,
+                                                    .resolve = plat_resolve,
+                                                    .name = "Platinum DRAM"});
     // The retrace clock starts on a fresh machine only: on a restore its
     // pending event comes back with the scheduler's queue
     // (scheduler_restore_events), and the reset arming it here too ran

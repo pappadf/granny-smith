@@ -50,7 +50,6 @@
 #include "machine.h"
 #include "object.h"
 #include "object_order.h"
-#include "page_fill.h"
 #include "pci.h"
 #include "ppc.h"
 #include "regfile.h"
@@ -124,45 +123,54 @@ static void bank_window(const gos_grackle_t *g, unsigned n, uint32_t *lo, uint32
     *hi = (((xend << 8) | end) << 20) | 0xFFFFFu;
 }
 
-void gos_grackle_remap(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    gos_grackle_t *g = &st->grackle;
-    uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
-    // The whole RAM decode space goes quiet first: an access outside every
-    // enabled bank reads all-ones and drops writes (§6), which an empty
-    // page gives by default.
-    for (uint32_t p = 0; p < (0x40000000u >> MEM_PAGE_SHIFT); p++)
-        page_clear(p);
-    bool memgo = (cfg32(g, G_MCCR1) & MCCR1_MEMGO) != 0;
-    uint8_t enables = g->cfg[G_BANK_EN];
-    if (!memgo) {
-        LOG(3, "remap: MEMGO clear, no RAM decoded (enables $%02X)", enables);
+// The RAM decode space, $00000000-$3FFFFFFF: everything the banks decode.
+#define GOS_DECODE_TOP 0x40000000u
+
+// The RAM decode for one page (the claim's resolve): with MEMGO set, the
+// last enabled bank whose window covers the page shows its DIMM side there,
+// wrapped to its size; an access outside every enabled bank reads all-ones
+// and drops writes (§6), which an empty page gives.
+static void grackle_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    config_t *cfg = owner;
+    gos_grackle_t *g = &gos_st(cfg)->grackle;
+    *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
+    if (!(cfg32(g, G_MCCR1) & MCCR1_MEMGO))
         return;
-    }
+    uint32_t a = page << MEM_PAGE_SHIFT;
+    uint8_t enables = g->cfg[G_BANK_EN];
     for (unsigned n = 0; n < GOS_MEM_BANKS; n++) {
-        if (!(enables & (1u << n)))
+        if (!(enables & (1u << n)) || !g->bank_size[n])
             continue;
         uint32_t lo, hi;
         bank_window(g, n, &lo, &hi);
-        if (hi < lo) {
-            LOG(1, "bank %u enabled with end $%08X below start $%08X: decodes nothing", n, hi, lo);
+        if (hi < lo || a < lo || a > hi)
             continue;
-        }
-        uint32_t size = g->bank_size[n];
-        if (!size) {
-            LOG(2, "bank %u enabled at $%08X-$%08X but no DIMM side sits there", n, lo, hi);
-            continue;
-        }
-        uint8_t *host = ram + g->bank_host_off[n];
-        uint32_t span = hi - lo + 1u;
-        for (uint32_t p = 0; p < (span >> MEM_PAGE_SHIFT); p++)
-            page_fill_identity_sv((lo >> MEM_PAGE_SHIFT) + p, host + (((uint64_t)p << MEM_PAGE_SHIFT) % size), true);
-        LOG(2, "bank %u: $%08X-$%08X -> %u MB of DIMM storage at host +$%X", n, lo, hi, size >> 20,
-            g->bank_host_off[n]);
+        uint8_t *host = ram_native_pointer(cfg->memory_map, 0) + g->bank_host_off[n] +
+                        (uint32_t)(((uint64_t)(a - lo)) % g->bank_size[n]);
+        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
     }
-    // The PPC core caches translations of the physical map.
-    if (cfg->ppc)
-        ppc_mmu_invalidate_all(cfg->ppc);
+}
+
+void gos_grackle_remap(config_t *cfg) {
+    gos_grackle_t *g = &gos_st(cfg)->grackle;
+    if (!(cfg32(g, G_MCCR1) & MCCR1_MEMGO)) {
+        LOG(3, "remap: MEMGO clear, no RAM decoded (enables $%02X)", g->cfg[G_BANK_EN]);
+    } else {
+        for (unsigned n = 0; n < GOS_MEM_BANKS; n++) {
+            if (!(g->cfg[G_BANK_EN] & (1u << n)))
+                continue;
+            uint32_t lo, hi;
+            bank_window(g, n, &lo, &hi);
+            if (hi < lo)
+                LOG(1, "bank %u enabled with end $%08X below start $%08X: decodes nothing", n, hi, lo);
+            else if (!g->bank_size[n])
+                LOG(2, "bank %u enabled at $%08X-$%08X but no DIMM side sits there", n, lo, hi);
+            else
+                LOG(2, "bank %u: $%08X-$%08X -> %u MB of DIMM storage at host +$%X", n, lo, hi, g->bank_size[n] >> 20,
+                    g->bank_host_off[n]);
+        }
+    }
+    memory_decode_changed(cfg->memory_map, 0, GOS_DECODE_TOP);
 }
 
 // Assign each populated DIMM side to a Grackle chip select, in slot order:
@@ -534,6 +542,15 @@ void gos_grackle_init(config_t *cfg, checkpoint_t *cp) {
     pci_bus_add_window(st->bus, PCI_SPACE_MEM, GOS_PCI_ISA_MEM, 0x01000000u, 0x0u, 0x00FFFFFFu,
                        "PCI ISA memory (Grackle)");
     pci_bus_add_window(st->bus, PCI_SPACE_IO, GOS_PCI_IO_BASE, GOS_PCI_IO_SIZE, 0x0u, 0x007FFFFFu, "PCI I/O (Grackle)");
+
+    // The RAM decode space is the controller's claim; what it decodes follows
+    // the bank registers (gos_grackle_remap).
+    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+                                                    .base = 0,
+                                                    .size = GOS_DECODE_TOP,
+                                                    .level = 1,
+                                                    .resolve = grackle_resolve,
+                                                    .name = "Grackle DRAM"});
 
     gos_grackle_reset(cfg);
 }
