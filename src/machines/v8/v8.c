@@ -378,10 +378,9 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
     machine_part_irq(cfg, cp);
     m68k_board_build_lowspeed(cfg, cp, NULL);
 
-    machine_part_begin(cfg, cp, "via1");
     cfg->via1 = via_init(cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", v8_via1_output,
-                         v8_via1_shift_out, m68k_board_via1_irq, cfg, cp);
-    machine_part(cfg, cp, "via1", part_save_via, cfg->via1);
+                         v8_via1_shift_out, m68k_board_via1_irq, cfg);
+    machine_part_obj(cfg, cp, "via1", part_save_via, part_load_via, cfg->via1);
     via_set_exact_clock(cfg->via1, cfg->machine->freq);
 
     // Machine-ID strap on PA6/PA4/PA2/PA1; CA1/CB1 idle high.

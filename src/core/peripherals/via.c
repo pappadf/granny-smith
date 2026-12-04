@@ -861,7 +861,7 @@ CHECKPOINT_PREFIX(via_t, scheduler);
 
 // Initialize a new VIA instance with callbacks and optional checkpoint restoration
 via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *name, via_output_fn output_cb,
-                via_shift_out_fn shift_cb, via_irq_fn irq_cb, void *cb_context, checkpoint_t *checkpoint) {
+                via_shift_out_fn shift_cb, via_irq_fn irq_cb, void *cb_context) {
     via_t *via = (via_t *)malloc(sizeof(via_t));
     if (via == NULL)
         return NULL;
@@ -917,29 +917,6 @@ via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *na
     scheduler_new_event_type(scheduler, event_name, via, "t2", &t2_callback);
     scheduler_new_event_type(scheduler, event_name, via, "sr", &sr_shift_complete_callback);
 
-    // Load from checkpoint if provided
-    if (checkpoint) {
-        checkpoint_load_prefix(checkpoint, via, via_t);
-        // The level each port last published: the driver's state, restored
-        // without calling the receiver (port8_restore).
-        for (int p = 0; p < 2; p++) {
-            uint8_t seen = 0, known = 0;
-            system_read_checkpoint_data(checkpoint, &seen, sizeof seen);
-            system_read_checkpoint_data(checkpoint, &known, sizeof known);
-            port8_restore(&via->out[p], seen, known != 0);
-        }
-
-        // After restoring raw register bits, recompute aggregated IFR bit 7 and
-        // re-drive the CPU IRQ line based on IER/IFR state.
-        update_ifr(via, via->ifr);
-
-        // Re-drive the external outputs so connected devices reflect restored
-        // state.  A fix-up the boards still need: their copies of what the
-        // ports drive are not saved yet.
-        redrive(via);
-        LOG(1, "via_init: restored from checkpoint IFR=0x%02x", (unsigned)via->ifr);
-    }
-
     // Object-tree binding — instance_data is the via_t itself; ports are
     // attached as named children. Both child member tables share the same
     // class descriptors (via_port_a_class / via_port_b_class) — the channel
@@ -958,6 +935,31 @@ via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *na
     }
 
     return via;
+}
+
+// Load the VIA's saved state over it as built: its registers, the level each
+// port last published, then the IRQ line and -- the boards' fix-up -- the
+// ports' levels re-driven.
+void via_load(via_t *via, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, via, via_t);
+    // The level each port last published: the driver's state, restored
+    // without calling the receiver (port8_restore).
+    for (int p = 0; p < 2; p++) {
+        uint8_t seen = 0, known = 0;
+        system_read_checkpoint_data(checkpoint, &seen, sizeof seen);
+        system_read_checkpoint_data(checkpoint, &known, sizeof known);
+        port8_restore(&via->out[p], seen, known != 0);
+    }
+
+    // After restoring raw register bits, recompute aggregated IFR bit 7 and
+    // re-drive the CPU IRQ line based on IER/IFR state.
+    update_ifr(via, via->ifr);
+
+    // Re-drive the external outputs so connected devices reflect restored
+    // state.  A fix-up the boards still need: their copies of what the
+    // ports drive are not saved yet.
+    redrive(via);
+    LOG(1, "via_load: restored from checkpoint IFR=0x%02x", (unsigned)via->ifr);
 }
 
 // ============================================================================

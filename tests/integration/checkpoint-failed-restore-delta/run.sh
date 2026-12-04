@@ -13,8 +13,8 @@ machine.floppy.drive[0].eject()
 -- The guest keeps writing to its hard disk after the snapshot.
 scheduler.run(60000000)
 machine.scsi.device[0].image.export("$R/before.img")
--- The floppy's base changes, so the restore fails after it has opened the
--- images.
+-- The floppy's base changes (to another disk of another size, so the
+-- change shows whatever second the copy lands in), so the restore fails.
 assert(files.cp("$R/b.dsk", "$R/a.dsk"))
 assert(not gs.truthy(function() return checkpoint.load("$R/a.checkpoint") end), "the load succeeded")
 assert(gs.truthy(function() return machine.scsi.device[0].image.export("$R/after.img") end),

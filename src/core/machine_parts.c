@@ -22,6 +22,7 @@ LOG_USE_CATEGORY_NAME("ckpt");
 struct machine_part_entry {
     char name[PART_NAME_MAX];
     machine_part_save_fn save;
+    machine_part_load_fn load; // NULL for a part its constructor reads itself
     void *obj;
 };
 
@@ -33,13 +34,9 @@ void machine_part_begin(struct config *cfg, checkpoint_t *cp, const char *name) 
         checkpoint_part_open(cp, name);
 }
 
-void machine_part(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save, void *obj) {
-    GS_ASSERT(cfg && name && save);
-    GS_ASSERTF(strcmp(cfg->part_open, name) == 0, "machine_part('%s') closes part '%s'", name, cfg->part_open);
-    cfg->part_open[0] = '\0';
-    // A restore has read the part: every byte its save wrote
-    if (cp)
-        checkpoint_part_end(cp);
+// Append an entry to the part list; false (the checkpoint flagged) when out of memory.
+static bool part_add(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save,
+                     machine_part_load_fn load, void *obj) {
     if (cfg->n_parts == cfg->cap_parts) {
         int cap = cfg->cap_parts ? cfg->cap_parts * 2 : 32;
         struct machine_part_entry *p = realloc(cfg->parts, (size_t)cap * sizeof(*p));
@@ -47,7 +44,7 @@ void machine_part(struct config *cfg, checkpoint_t *cp, const char *name, machin
             LOG(0, "Error: out of memory registering checkpoint part '%s'", name);
             if (cp)
                 checkpoint_set_error(cp);
-            return;
+            return false;
         }
         cfg->parts = p;
         cfg->cap_parts = cap;
@@ -56,7 +53,31 @@ void machine_part(struct config *cfg, checkpoint_t *cp, const char *name, machin
     memset(e->name, 0, sizeof e->name);
     snprintf(e->name, sizeof e->name, "%s", name);
     e->save = save;
+    e->load = load;
     e->obj = obj;
+    return true;
+}
+
+void machine_part(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save, void *obj) {
+    GS_ASSERT(cfg && name && save);
+    GS_ASSERTF(strcmp(cfg->part_open, name) == 0, "machine_part('%s') closes part '%s'", name, cfg->part_open);
+    cfg->part_open[0] = '\0';
+    // A restore has read the part: every byte its save wrote
+    if (cp)
+        checkpoint_part_end(cp);
+    part_add(cfg, cp, name, save, NULL, obj);
+}
+
+void machine_part_obj(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save,
+                      machine_part_load_fn load, void *obj) {
+    GS_ASSERT(cfg && name && strlen(name) < PART_NAME_MAX && save && load);
+    GS_ASSERTF(!cfg->part_open[0], "machine_part_obj('%s') while part '%s' is open", name, cfg->part_open);
+    if (cp && obj) {
+        checkpoint_part_open(cp, name);
+        load(obj, cp);
+        checkpoint_part_end(cp);
+    }
+    part_add(cfg, cp, name, save, load, obj);
 }
 
 void machine_part_cancel(struct config *cfg) {

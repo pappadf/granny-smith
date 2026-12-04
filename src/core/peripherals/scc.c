@@ -1759,7 +1759,7 @@ static void scc_port_write(void *chip, unsigned reg, uint8_t value) {
 }
 const reg_port8_t scc_reg_port = {.read = scc_port_read, .write = scc_port_write};
 
-scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context, checkpoint_t *checkpoint) {
+scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context) {
     scc_t *scc = (scc_t *)malloc(sizeof(scc_t));
 
     if (scc == NULL)
@@ -1784,38 +1784,6 @@ scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context
         scheduler_new_event_type(scheduler, "scc", scc, "tx_eom", &tx_eom_callback);
     }
 
-    // If a checkpoint is provided, restore channel plain-data (everything up to the
-    // embedded scc pointer inside scc_channel_t). The scc_channel_t.scc pointer will be re-linked below.
-    if (checkpoint) {
-        // One block per channel, mirroring the save (see scc_checkpoint for
-        // why this is not a single two-channel read).
-        for (int i = 0; i < 2; i++)
-            checkpoint_load_prefix(checkpoint, &scc->ch[i], scc_channel_t);
-
-        uint8_t loopback = 0;
-        system_read_checkpoint_data(checkpoint, &loopback, sizeof(loopback));
-        scc->external_loopback = loopback != 0;
-
-        // What the host side was still sending (see scc_checkpoint).  The
-        // cursors come from a file the user supplies and index the ring, so a
-        // value out of range empties the queue rather than read past it.
-        for (int i = 0; i < 2; i++) {
-            line_in_t *q = &scc->port[i].line_in;
-            system_read_checkpoint_data(checkpoint, q, sizeof(*q));
-            if (q->head >= LINE_IN_SIZE || q->len > LINE_IN_SIZE)
-                q->head = q->len = 0;
-        }
-
-        // Re-link channel back-pointers and ensure index is correct
-        for (int i = 0; i < 2; i++) {
-            scc->ch[i].scc = scc;
-            scc->ch[i].index = i;
-        }
-
-        // Update IRQ state after restoring registers
-        update_irqs(scc);
-    }
-
     // Object-tree binding — instance_data is the scc itself.
     scc->object = object_new(&scc_class, scc, "scc");
     if (scc->object) {
@@ -1835,6 +1803,37 @@ scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context
     }
 
     return scc;
+}
+
+// Load a saved scc over one as built (scc_init without its checkpoint).
+void scc_load(scc_t *scc, checkpoint_t *checkpoint) {
+    // One block per channel, mirroring the save (see scc_checkpoint for
+    // why this is not a single two-channel read).
+    for (int i = 0; i < 2; i++)
+        checkpoint_load_prefix(checkpoint, &scc->ch[i], scc_channel_t);
+
+    uint8_t loopback = 0;
+    system_read_checkpoint_data(checkpoint, &loopback, sizeof(loopback));
+    scc->external_loopback = loopback != 0;
+
+    // What the host side was still sending (see scc_checkpoint).  The
+    // cursors come from a file the user supplies and index the ring, so a
+    // value out of range empties the queue rather than read past it.
+    for (int i = 0; i < 2; i++) {
+        line_in_t *q = &scc->port[i].line_in;
+        system_read_checkpoint_data(checkpoint, q, sizeof(*q));
+        if (q->head >= LINE_IN_SIZE || q->len > LINE_IN_SIZE)
+            q->head = q->len = 0;
+    }
+
+    // Re-link channel back-pointers and ensure index is correct
+    for (int i = 0; i < 2; i++) {
+        scc->ch[i].scc = scc;
+        scc->ch[i].index = i;
+    }
+
+    // Update IRQ state after restoring registers
+    update_irqs(scc);
 }
 
 // Set BRG source clock frequencies

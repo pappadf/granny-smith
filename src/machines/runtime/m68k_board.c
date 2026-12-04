@@ -81,12 +81,10 @@ struct mmu_state *m68k_board_build_bus_mmu040(config_t *cfg, uint32_t ram_apertu
 // below it differ enough (one or two, different hooks, different IRQ sinks)
 // that they stay with each family.
 void m68k_board_build_lowspeed(config_t *cfg, checkpoint_t *cp, void (*scc_irq)(void *, bool)) {
-    machine_part_begin(cfg, cp, "rtc");
-    cfg->rtc = rtc_init(cfg->scheduler, cp, true, cfg->machine->pram);
-    machine_part(cfg, cp, "rtc", part_save_rtc, cfg->rtc);
-    machine_part_begin(cfg, cp, "scc");
-    cfg->scc = scc_init(cfg->scheduler, scc_irq ? scc_irq : m68k_board_scc_irq, cfg, cp);
-    machine_part(cfg, cp, "scc", part_save_scc, cfg->scc);
+    cfg->rtc = rtc_init(cfg->scheduler, true, cfg->machine->pram);
+    machine_part_obj(cfg, cp, "rtc", part_save_rtc, part_load_rtc, cfg->rtc);
+    cfg->scc = scc_init(cfg->scheduler, scc_irq ? scc_irq : m68k_board_scc_irq, cfg);
+    machine_part_obj(cfg, cp, "scc", part_save_scc, part_load_scc, cfg->scc);
     // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac.
     scc_set_clocks(cfg->scc, 7833600, 3686400);
     machine_part_begin(cfg, cp, "appletalk");

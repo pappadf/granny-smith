@@ -60,9 +60,8 @@ int glue_build_peripherals(config_t *cfg, checkpoint_t *cp, glue_state_t *st, co
     line_connect(ncr5380_irq_line(cfg->scsi), glue_scsi_irq, cfg, NULL);
     line_connect(ncr5380_drq_line(cfg->scsi), glue_scsi_drq, cfg, NULL);
 
-    machine_part_begin(cfg, cp, "asc");
-    st->asc = asc_init(cfg->scheduler, cp);
-    machine_part(cfg, cp, "asc", part_save_asc, st->asc);
+    st->asc = asc_init(cfg->scheduler);
+    machine_part_obj(cfg, cp, "asc", part_save_asc, part_load_asc, st->asc);
     asc_set_via(st->asc, cfg->via2);
     asc_set_mix(st->asc, desc->asc_mix); // board speaker fold (not checkpointed)
 
@@ -148,14 +147,12 @@ int glue_init(config_t *cfg, checkpoint_t *cp, const glue_board_t *board) {
     // too fast on a IIci"), and a GLUE sibling on another clock would inherit
     // it the same way.
     uint8_t via_ff = via_freq_factor_for_clock(cfg->machine->freq);
-    machine_part_begin(cfg, cp, "via1");
-    cfg->via1 = via_init(cfg->scheduler, via_ff, "via1", board->via1_output, board->via1_shift_out, m68k_board_via1_irq,
-                         cfg, cp);
-    machine_part(cfg, cp, "via1", part_save_via, cfg->via1);
-    machine_part_begin(cfg, cp, "via2");
-    cfg->via2 = via_init(cfg->scheduler, via_ff, "via2", board->via2_output, board->via2_shift_out, m68k_board_via2_irq,
-                         cfg, cp);
-    machine_part(cfg, cp, "via2", part_save_via, cfg->via2);
+    cfg->via1 =
+        via_init(cfg->scheduler, via_ff, "via1", board->via1_output, board->via1_shift_out, m68k_board_via1_irq, cfg);
+    machine_part_obj(cfg, cp, "via1", part_save_via, part_load_via, cfg->via1);
+    cfg->via2 =
+        via_init(cfg->scheduler, via_ff, "via2", board->via2_output, board->via2_shift_out, m68k_board_via2_irq, cfg);
+    machine_part_obj(cfg, cp, "via2", part_save_via, part_load_via, cfg->via2);
     // The family saves no /SLOTIRQ mask: a restore derives it from the VIA2
     // port-A pins it just read, or a source still requesting at save time
     // would drop out of the OR on the next other source's deassert.

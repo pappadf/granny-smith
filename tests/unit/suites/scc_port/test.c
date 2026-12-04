@@ -140,7 +140,7 @@ static void send_a(scc_t *scc, uint8_t byte) {
 // (WR4 $44: x16 clock, one stop bit), as the Lisa driver programs it.
 static scc_t *make_async(void) {
     g_irq = false;
-    scc_t *scc = scc_init(NULL, irq_sink, NULL, NULL);
+    scc_t *scc = scc_init(NULL, irq_sink, NULL);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_A_CTL, 9, 0x08); // MIE
     wr(scc, CH_A_CTL, 4, 0x44);
@@ -370,7 +370,7 @@ TEST(test_line_send_is_paced) {
     static int fake_scheduler;
     g_irq = false;
     memset(&g_ev, 0, sizeof g_ev);
-    scc_t *scc = scc_init((struct scheduler *)&fake_scheduler, irq_sink, NULL, NULL);
+    scc_t *scc = scc_init((struct scheduler *)&fake_scheduler, irq_sink, NULL);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_A_CTL, 9, 0x08); // MIE
     wr(scc, CH_A_CTL, 4, 0x44);
@@ -419,7 +419,7 @@ TEST(test_line_send_is_paced) {
 static scc_t *make_sdlc(struct scheduler *s) {
     g_irq = false;
     memset(&g_ev, 0, sizeof g_ev);
-    scc_t *scc = scc_init(s, irq_sink, NULL, NULL);
+    scc_t *scc = scc_init(s, irq_sink, NULL);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_B_CTL, 4, 0x20); // SDLC
     wr(scc, CH_B_CTL, 9, 0x0A);

@@ -39,7 +39,9 @@ typedef enum asc_mix {
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
 // Creates and initialises an ASC instance, registering it in the memory map
-asc_t *asc_init(scheduler_t *scheduler, checkpoint_t *checkpoint);
+asc_t *asc_init(scheduler_t *scheduler);
+// Load a saved asc over one as built.
+void asc_load(asc_t *asc, checkpoint_t *checkpoint);
 
 // Frees all resources associated with an ASC instance
 void asc_delete(asc_t *asc);

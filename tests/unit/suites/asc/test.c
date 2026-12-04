@@ -288,7 +288,7 @@ static void fresh(void) {
     s_open_rate = 0;
     s_open_channels = 0;
     s_set_rate = 0;
-    g_asc = asc_init((scheduler_t *)0x1, NULL);
+    g_asc = asc_init((scheduler_t *)0x1);
     ASSERT_TRUE(g_asc != NULL);
     asc_set_via(g_asc, (via_t *)0x1); // drives CB1 to its idle-HIGH state
 }
@@ -630,7 +630,8 @@ TEST(test_restore_running_chip_schedules_no_drain) {
 
     // Restore into a second instance: it is running, yet arms nothing.
     s_period_n = 0;
-    asc_t *restored = asc_init((scheduler_t *)0x1, (checkpoint_t *)0x1);
+    asc_t *restored = asc_init((scheduler_t *)0x1);
+    asc_load(restored, (checkpoint_t *)0x1);
     ASSERT_TRUE(restored != NULL);
     ASSERT_EQ_INT((int)s_cp_r, (int)s_cp_w); // the whole saved block was read
     ASSERT_EQ_INT((int)s_period_n, 0);

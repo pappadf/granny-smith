@@ -228,7 +228,7 @@ static via_t *make_via(unsigned ca2_mode) {
     // cycle 0 would read as stopped.  Latent in the emulator too.
     s_cycles = 1000;
     s_armed_cb = NULL;
-    via_t *via = via_init(NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL, NULL);
+    via_t *via = via_init(NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL);
     ASSERT_TRUE(via != NULL);
     wr(via, REG_PCR, (uint8_t)(ca2_mode << 1));
     return via;
@@ -287,7 +287,7 @@ TEST(test_ca2_output_modes_ignore_input_edges) {
 // chip drifted apart once (the dead positive-edge selector was in both), so pin
 // them together.
 TEST(test_cb2_mirrors_ca2_edge_selection) {
-    via_t *via = via_init(NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL, NULL);
+    via_t *via = via_init(NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL);
     ASSERT_TRUE(via != NULL);
 
     wr(via, REG_PCR, (uint8_t)(CA2_INPUT_POS << 5)); // CB2 = 010, positive edge
@@ -373,7 +373,7 @@ TEST(test_ora_no_handshake_clears_nothing) {
 
 // Port B's ORB access clears CB1/CB2 under the same rule.
 TEST(test_orb_access_respects_cb2_independent_mode) {
-    via_t *via = via_init(NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL, NULL);
+    via_t *via = via_init(NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL);
     ASSERT_TRUE(via != NULL);
 
     wr(via, REG_PCR, (uint8_t)(CA2_INPUT_NEG << 5)); // CB2 = 000, clears normally

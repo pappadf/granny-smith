@@ -899,6 +899,16 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
         return;
     }
 
+    // The saved queue is the whole of what is pending: an event the build
+    // armed (a timer a device starts at power-on) is not the checkpoint's,
+    // so the queue is emptied before the saved events go in.
+    for (event_t *e = s->cpu_events; e;) {
+        event_t *next = e->next;
+        event_free(e);
+        e = next;
+    }
+    s->cpu_events = NULL;
+
     // Everything below comes off disk, so it is checked, not asserted: a
     // release build compiles GS_ASSERT out.  A saved event whose type nothing
     // registered -- a checkpoint from a different build -- or whose time is

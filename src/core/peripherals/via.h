@@ -73,7 +73,10 @@ static inline uint8_t via_freq_factor_for_clock(uint32_t cpu_hz) {
 }
 
 via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *name, via_output_fn output_cb,
-                via_shift_out_fn shift_cb, via_irq_fn irq_cb, void *cb_context, checkpoint_t *checkpoint);
+                via_shift_out_fn shift_cb, via_irq_fn irq_cb, void *cb_context);
+
+// Load a saved VIA over one as built (via_checkpoint's block).
+void via_load(via_t *via, checkpoint_t *checkpoint);
 
 // Bus /RESET.  Clears the direction, output, control and interrupt registers;
 // keeps the timer counters, timer latches and SR per the R6522 datasheet, but

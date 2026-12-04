@@ -71,10 +71,9 @@ int mdu_init(config_t *cfg, checkpoint_t *cp, const mdu_board_t *board) {
     // them.  It used to be 20 — correct for the 16 MHz IIcx this code was
     // adapted from, and 1.6x too fast on a IIci, which is what made MacTest's
     // VIA timer test overshoot its interrupt-count window.
-    machine_part_begin(cfg, cp, "via1");
     cfg->via1 = via_init(cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", board->via1_output,
-                         board->via1_shift_out, m68k_board_via1_irq, cfg, cp);
-    machine_part(cfg, cp, "via1", part_save_via, cfg->via1);
+                         board->via1_shift_out, m68k_board_via1_irq, cfg);
+    machine_part_obj(cfg, cp, "via1", part_save_via, part_load_via, cfg->via1);
     // Exact-rational phi2: the integer divisor above rounds, and on this
     // substrate that rounding is not negligible -- the IIsi lands 1.80% slow, the IIci 0.27%.  via_set_exact_clock
     // installs ticks = cycles x 783360/cpu_hz reduced, which is what the

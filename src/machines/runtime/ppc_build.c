@@ -66,13 +66,11 @@ int ppc_build_core(config_t *cfg, checkpoint_t *cp, const ppc_core_opts_t *o) {
 }
 
 void ppc_build_lowspeed(config_t *cfg, checkpoint_t *cp, const ppc_lowspeed_opts_t *o) {
-    machine_part_begin(cfg, cp, "rtc");
-    cfg->rtc = rtc_init(cfg->scheduler, cp, true, cfg->machine->pram);
-    machine_part(cfg, cp, "rtc", part_save_rtc, cfg->rtc);
+    cfg->rtc = rtc_init(cfg->scheduler, true, cfg->machine->pram);
+    machine_part_obj(cfg, cp, "rtc", part_save_rtc, part_load_rtc, cfg->rtc);
 
-    machine_part_begin(cfg, cp, "scc");
-    cfg->scc = scc_init(cfg->scheduler, o->scc_irq, cfg, cp);
-    machine_part(cfg, cp, "scc", part_save_scc, cfg->scc);
+    cfg->scc = scc_init(cfg->scheduler, o->scc_irq, cfg);
+    machine_part_obj(cfg, cp, "scc", part_save_scc, part_load_scc, cfg->scc);
     scc_set_clocks(cfg->scc, PPC_SCC_PCLK_HZ, o->scc_rtxc_hz);
 
     // The AppleTalk connection rides the SCC's LocalTalk channel
@@ -85,9 +83,8 @@ void ppc_build_lowspeed(config_t *cfg, checkpoint_t *cp, const ppc_lowspeed_opts
     // integrally by that, so via_set_exact_clock installs the reduced
     // rational and guest-measured timer rates stay exact
     uint8_t via_ff = via_freq_factor_for_clock(cfg->machine->freq);
-    machine_part_begin(cfg, cp, "via1");
-    cfg->via1 = via_init(cfg->scheduler, via_ff, "via1", o->via1_output, o->via1_shift_out, o->via1_irq, cfg, cp);
-    machine_part(cfg, cp, "via1", part_save_via, cfg->via1);
+    cfg->via1 = via_init(cfg->scheduler, via_ff, "via1", o->via1_output, o->via1_shift_out, o->via1_irq, cfg);
+    machine_part_obj(cfg, cp, "via1", part_save_via, part_load_via, cfg->via1);
     via_set_exact_clock(cfg->via1, cfg->machine->freq);
 
     // VIA1 idle input levels: PB3 is Cuda TREQ (active-low, idle high);

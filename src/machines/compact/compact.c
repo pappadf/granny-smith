@@ -566,12 +566,10 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
 
     machine_part_irq(cfg, checkpoint);
 
-    machine_part_begin(cfg, checkpoint, "rtc");
-    cfg->rtc = rtc_init(cfg->scheduler, checkpoint, true, cfg->machine->pram);
-    machine_part(cfg, checkpoint, "rtc", part_save_rtc, cfg->rtc);
+    cfg->rtc = rtc_init(cfg->scheduler, true, cfg->machine->pram);
+    machine_part_obj(cfg, checkpoint, "rtc", part_save_rtc, part_load_rtc, cfg->rtc);
 
-    machine_part_begin(cfg, checkpoint, "scc");
-    cfg->scc = scc_init(cfg->scheduler, compact_scc_irq, cfg, checkpoint);
+    cfg->scc = scc_init(cfg->scheduler, compact_scc_irq, cfg);
     st->scc_decode = (board_io_row_dev_t){.rows = compact_scc_rows,
                                           .mirror = ~0u,
                                           .port = &scc_reg_port,
@@ -579,7 +577,7 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
                                           .unmapped_read = 0xFF,
                                           .wide_open_bus = true};
     memory_map_add(cfg->memory_map, COMPACT_SCC_BASE, COMPACT_SCC_SIZE, "SCC", &board_io_row_iface, &st->scc_decode);
-    machine_part(cfg, checkpoint, "scc", part_save_scc, cfg->scc);
+    machine_part_obj(cfg, checkpoint, "scc", part_save_scc, part_load_scc, cfg->scc);
 
     // SCC PCLK = C8M (7.8336 MHz = CPU clock), RTxC = 3.6864 MHz
     scc_set_clocks(cfg->scc, 7833600, 3686400);
@@ -593,10 +591,9 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
     // 7.8336 MHz / 783.36 kHz = exactly 10, so this is the literal it replaces.
     // The BBU boards take no shift-out callback: adb.c reads the shift
     // register itself at each port-B ST transition (glue.h, BUG-004).
-    machine_part_begin(cfg, checkpoint, "via1");
     cfg->via1 = via_init(cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", compact_via_output,
-                         board->bbu ? NULL : compact_via_shift_out, compact_via_irq, cfg, checkpoint);
-    machine_part(cfg, checkpoint, "via1", part_save_via, cfg->via1);
+                         board->bbu ? NULL : compact_via_shift_out, compact_via_irq, cfg);
+    machine_part_obj(cfg, checkpoint, "via1", part_save_via, part_load_via, cfg->via1);
     st->via_decode = (board_io_row_dev_t){
         .rows = compact_via_rows, .mirror = ~0u, .port = &via_reg_port, .chip = cfg->via1, .unmapped_read = 0};
     memory_map_add(cfg->memory_map, COMPACT_VIA_BASE, COMPACT_VIA_SIZE, "via", &board_io_row_iface, &st->via_decode);

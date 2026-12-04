@@ -16,7 +16,7 @@ TEST_ROM := roms/plus-v3-4d1f8172.rom
 
 TEST_RUNNER := run.sh
 
-TEST_SETUP := rm -rf "$(TEST_RESULTS_DIR)/cp" "$(TEST_RESULTS_DIR)/before.img" "$(TEST_RESULTS_DIR)/after.img" && mkdir -p "$(TEST_RESULTS_DIR)/cp" && cp "$(TEST_DATA)/systems/system_7_0_1_10mb_bare_plus.img" "$(TEST_RESULTS_DIR)/hd.img" && cp "$(TEST_DATA)/systems/System_6_0_8.dsk" "$(TEST_RESULTS_DIR)/a.dsk" && cp "$(TEST_DATA)/systems/System_7_1_0.dsk" "$(TEST_RESULTS_DIR)/b.dsk"
+TEST_SETUP := rm -rf "$(TEST_RESULTS_DIR)/cp" "$(TEST_RESULTS_DIR)/before.img" "$(TEST_RESULTS_DIR)/after.img" && mkdir -p "$(TEST_RESULTS_DIR)/cp" && cp "$(TEST_DATA)/systems/system_7_0_1_10mb_bare_plus.img" "$(TEST_RESULTS_DIR)/hd.img" && cp "$(TEST_DATA)/systems/System_6_0_8.dsk" "$(TEST_RESULTS_DIR)/a.dsk" && cp "$(TEST_DATA)/systems/System_3_3_0.dsk" "$(TEST_RESULTS_DIR)/b.dsk"
 
 
 # CI tier (docs/guide/TESTING.md, "Tiers"): unit | matrix | extended

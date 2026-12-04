@@ -716,7 +716,7 @@ void asc_power_on(asc_t *asc) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(asc_t, scheduler);
 
-asc_t *asc_init(scheduler_t *scheduler, checkpoint_t *checkpoint) {
+asc_t *asc_init(scheduler_t *scheduler) {
     asc_t *asc = (asc_t *)malloc(sizeof(asc_t));
     if (!asc)
         return NULL;
@@ -731,11 +731,6 @@ asc_t *asc_init(scheduler_t *scheduler, checkpoint_t *checkpoint) {
     // DAC hold-last-byte state starts at offset-binary silence
     asc->fifo_last[0] = 0x80;
     asc->fifo_last[1] = 0x80;
-
-    // Restore plain-data state from checkpoint if provided
-    if (checkpoint) {
-        checkpoint_load_prefix(checkpoint, asc, asc_t);
-    }
 
     // Register the FIFO drain event type for checkpoint save/restore
     if (scheduler)
@@ -772,6 +767,13 @@ asc_t *asc_init(scheduler_t *scheduler, checkpoint_t *checkpoint) {
     }
 
     return asc;
+}
+
+// Load a saved asc over one as built (asc_init without its checkpoint).
+void asc_load(asc_t *asc, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, asc, asc_t);
+    // The host audio stream follows the restored chip's rate
+    audio_out_open(asc_rate_hz(asc), 1);
 }
 
 // ============================================================================

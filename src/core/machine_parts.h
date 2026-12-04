@@ -32,6 +32,7 @@
 struct config;
 
 typedef void (*machine_part_save_fn)(void *obj, checkpoint_t *cp);
+typedef void (*machine_part_load_fn)(void *obj, checkpoint_t *cp);
 
 // Open the part `name`: what the machine builds next reads its block.  With
 // `cp` (a restore), find the part in the checkpoint and position it there.
@@ -41,6 +42,21 @@ void machine_part_begin(struct config *cfg, checkpoint_t *cp, const char *name);
 // the one machine_part_begin opened.  With `cp`, check the part was read to
 // its end.
 void machine_part(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save, void *obj);
+
+// Register an object built WITHOUT the checkpoint as part `name`, with the
+// two sides of its state: `save` writes its block, `load` reads it back over
+// the object as built.  On a restore (`cp`) the part is opened and loaded
+// now, right after the object's construction.  No part may be open.
+void machine_part_obj(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save,
+                      machine_part_load_fn load, void *obj);
+
+// A part-load function for an object whose load function takes its own type:
+// MACHINE_PART_LOAD_EXTERN(via, via_load, via_t) defines
+// part_load_via(void *, checkpoint_t *).
+#define MACHINE_PART_LOAD_EXTERN(name, fn, type)                                                                       \
+    void part_load_##name(void *obj, checkpoint_t *cp) {                                                               \
+        fn((type *)obj, cp);                                                                                           \
+    }
 
 // Abandon the open part: what it was building could not be built (a boot
 // leaves that slot empty; a restore has already flagged its checkpoint).

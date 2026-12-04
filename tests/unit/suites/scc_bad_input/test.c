@@ -125,7 +125,7 @@ static uint8_t rd(scc_t *scc, uint32_t off, uint8_t reg) {
 #define RR1_END_OF_FRAME 0x80
 
 static scc_t *make(void) {
-    scc_t *scc = scc_init(NULL, irq_sink, NULL, NULL);
+    scc_t *scc = scc_init(NULL, irq_sink, NULL);
     ASSERT_TRUE(scc != NULL);
     return scc;
 }

@@ -476,8 +476,7 @@ void rtc_pram_reset(rtc_t *rtc) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(rtc_t, via);
 
-rtc_t *rtc_init(struct scheduler *restrict scheduler, checkpoint_t *checkpoint, bool extended,
-                const pram_defaults_t *defaults) {
+rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_defaults_t *defaults) {
     rtc_t *rtc = (rtc_t *)malloc(sizeof(rtc_t));
     if (rtc == NULL)
         return NULL;
@@ -485,9 +484,9 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, checkpoint_t *checkpoint, 
     memset(rtc, 0, sizeof(rtc_t));
 
     rtc->scheduler = scheduler;
-    rtc->extended = extended; // fixed machine property; set after any checkpoint restore below
+    rtc->extended = extended; // fixed machine property (the saved block does not carry it)
     rtc->defaults = defaults;
-    pram_defaults_apply(rtc->pram, defaults); // a checkpoint below restores over it
+    pram_defaults_apply(rtc->pram, defaults); // a load restores over it
 
     rtc->seconds = wall_clock_seconds();
 
@@ -498,8 +497,7 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, checkpoint_t *checkpoint, 
     // that lowers CE and starts clocking without that prelude trips the
     // bit-count invariant on its very first edge.  Shipped ROMs happen to
     // clock while disabled first, which is the only reason this has never
-    // fired.  Placed before the checkpoint read below so a restore overwrites
-    // it with the saved mid-transaction state.
+    // fired.  A load overwrites it with the saved mid-transaction state.
     rtc->rx_bits = 8;
 
     LOG(1, "rtc_init: seconds=%u", rtc->seconds);
@@ -507,18 +505,10 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, checkpoint_t *checkpoint, 
     // Register event type for checkpointing
     scheduler_new_event_type(scheduler, "rtc", rtc, "one_second", &one_second_interrupt);
 
-    // Load from checkpoint if provided. Read a single contiguous block containing
-    // the plain-data members of rtc_t (everything before the first pointer).
-    if (checkpoint) {
-        checkpoint_load_prefix(checkpoint, rtc, rtc_t);
-        // Do NOT schedule the default one-second event here; it is restored
-        // from the scheduler's checkpointed event queue once the machine is built.
-        LOG(1, "rtc_init: restored from checkpoint");
-    } else {
-        // Fresh boot: arm the one-second interrupt ONCE, periodically.
-        scheduler_new_cpu_event(rtc->scheduler, &one_second_interrupt, rtc, 0, 0, 1000000000ULL, true);
-        LOG(1, "rtc_init: scheduled one-second interrupt");
-    }
+    // Arm the one-second interrupt ONCE, periodically.  A restore's event
+    // queue replaces it (scheduler_restore_events) with the saved one.
+    scheduler_new_cpu_event(rtc->scheduler, &one_second_interrupt, rtc, 0, 0, 1000000000ULL, true);
+    LOG(1, "rtc_init: scheduled one-second interrupt");
 
     // Object-tree binding — instance_data is the rtc itself, so getters
     // can recover it without consulting cfg.  rtc.pram is its own child
@@ -538,6 +528,13 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, checkpoint_t *checkpoint, 
     }
 
     return rtc;
+}
+
+// Load a saved RTC over one as built: a single contiguous block, the
+// plain-data members of rtc_t (everything before the first pointer).
+void rtc_load(rtc_t *rtc, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, rtc, rtc_t);
+    LOG(1, "rtc_load: restored from checkpoint");
 }
 
 void rtc_delete(rtc_t *rtc) {

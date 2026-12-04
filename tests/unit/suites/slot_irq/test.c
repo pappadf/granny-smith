@@ -145,7 +145,7 @@ static void wr(int rs, uint8_t value) {
 // (CA1 negative edge, as the ROMs program it).
 static via_t *make_via2(void) {
     s_cycles = 1000;
-    via_t *via = via_init(NULL, 1, "via2", output_sink, shift_sink, irq_sink, NULL, NULL);
+    via_t *via = via_init(NULL, 1, "via2", output_sink, shift_sink, irq_sink, NULL);
     ASSERT_TRUE(via != NULL);
     s_via = via;
     return via;

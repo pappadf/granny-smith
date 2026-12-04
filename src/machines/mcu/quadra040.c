@@ -51,12 +51,10 @@ void quadra040_build_core(config_t *cfg, checkpoint_t *cp, const m68k_board_desc
 
     // The VIA clock factor derives from the CPU clock (25 or 33 MHz here).
     uint8_t via_ff = via_freq_factor_for_clock(cfg->machine->freq);
-    machine_part_begin(cfg, cp, "via1");
-    cfg->via1 = via_init(cfg->scheduler, via_ff, "via1", via1_output, via1_shift_out, m68k_board_via1_irq, cfg, cp);
-    machine_part(cfg, cp, "via1", part_save_via, cfg->via1);
-    machine_part_begin(cfg, cp, "via2");
-    cfg->via2 = via_init(cfg->scheduler, via_ff, "via2", via2_output, NULL, m68k_board_via2_irq, cfg, cp);
-    machine_part(cfg, cp, "via2", part_save_via, cfg->via2);
+    cfg->via1 = via_init(cfg->scheduler, via_ff, "via1", via1_output, via1_shift_out, m68k_board_via1_irq, cfg);
+    machine_part_obj(cfg, cp, "via1", part_save_via, part_load_via, cfg->via1);
+    cfg->via2 = via_init(cfg->scheduler, via_ff, "via2", via2_output, NULL, m68k_board_via2_irq, cfg);
+    machine_part_obj(cfg, cp, "via2", part_save_via, part_load_via, cfg->via2);
     // Exact-rational phi2: the integer divisor above rounds, and on these
     // clocks that rounding is not negligible (the Q950 lands 1.04% slow).
     // via_set_exact_clock installs ticks = cycles x 783360/cpu_hz reduced.
@@ -122,9 +120,8 @@ void quadra040_build_sonic_asc_floppy(config_t *cfg, checkpoint_t *cp, void (*so
         sonic_set_memory_port(q->sonic, &dma_mem_port_physical);
     }
 
-    machine_part_begin(cfg, cp, "asc");
-    q->asc = asc_init(cfg->scheduler, cp); // EASC: ASC-compatible core
-    machine_part(cfg, cp, "asc", part_save_asc, q->asc);
+    q->asc = asc_init(cfg->scheduler); // EASC: ASC-compatible core
+    machine_part_obj(cfg, cp, "asc", part_save_asc, part_load_asc, q->asc);
     asc_set_mix(q->asc, ASC_MIX_CH_A);
     asc_set_irq_handler(q->asc, asc_irq, cfg);
     machine_part_begin(cfg, cp, "floppy");

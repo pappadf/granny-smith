@@ -70,15 +70,14 @@ int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spe
     line_connect(ncr5380_irq_line(cfg->scsi), rbv_board_scsi_irq, slots->rbv, NULL);
     line_connect(ncr5380_drq_line(cfg->scsi), rbv_board_scsi_drq, slots->rbv, NULL);
 
-    machine_part_begin(cfg, cp, "asc");
-    struct asc *asc = *slots->asc = asc_init(cfg->scheduler, cp);
+    struct asc *asc = *slots->asc = asc_init(cfg->scheduler);
     if (!asc)
         return -1;
+    machine_part_obj(cfg, cp, "asc", part_save_asc, part_load_asc, asc);
     if (spec->asc_version)
         asc_set_version(asc, spec->asc_version);
     if (spec->asc_fifo_only)
         asc_set_fifo_only(asc); // no wavetable, always draining
-    machine_part(cfg, cp, "asc", part_save_asc, asc);
     asc_set_mix(asc, ASC_MIX_CH_A); // the internal speaker takes the left channel
 
     machine_part_begin(cfg, cp, "floppy");

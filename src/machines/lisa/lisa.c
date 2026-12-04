@@ -1124,14 +1124,12 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // from the CPU by a board-specific divider, a different quantity, so this
     // is the one family where the value comes from the board table rather
     // than the clock.
-    machine_part_begin(cfg, checkpoint, "via1");
     cfg->via1 = via_init(cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via1", lisa_via1_output,
-                         lisa_via_shift_out, lisa_via1_irq, cfg, checkpoint);
-    machine_part(cfg, checkpoint, "via1", part_save_via, cfg->via1);
-    machine_part_begin(cfg, checkpoint, "via2");
+                         lisa_via_shift_out, lisa_via1_irq, cfg);
+    machine_part_obj(cfg, checkpoint, "via1", part_save_via, part_load_via, cfg->via1);
     cfg->via2 = via_init(cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via2", lisa_via2_output,
-                         lisa_via_shift_out, lisa_via2_irq, cfg, checkpoint);
-    machine_part(cfg, checkpoint, "via2", part_save_via, cfg->via2);
+                         lisa_via_shift_out, lisa_via2_irq, cfg);
+    machine_part_obj(cfg, checkpoint, "via2", part_save_via, part_load_via, cfg->via2);
     // Port B's lines to the ProFile are open-collector and pulled up: an
     // undriven pin reads high (CMD/ is asserted only when driven low).
     via_set_port_pull(cfg->via2, 1, 0xFF);
@@ -1223,9 +1221,8 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // (docs/reference/machines/lisa/lisa.md §15).  PCLK is 4 MHz; a 3.6864 MHz
     // oscillator drives channel B's RTxC (the model has one RTxC for both
     // channels; nothing drives RTxCA).  Autovectored at IPL 6.
-    machine_part_begin(cfg, checkpoint, "scc");
-    cfg->scc = scc_init(cfg->scheduler, lisa_scc_irq, cfg, checkpoint);
-    machine_part(cfg, checkpoint, "scc", part_save_scc, cfg->scc);
+    cfg->scc = scc_init(cfg->scheduler, lisa_scc_irq, cfg);
+    machine_part_obj(cfg, checkpoint, "scc", part_save_scc, part_load_scc, cfg->scc);
     scc_set_clocks(cfg->scc, 4000000, 3686400);
     ls->scc_decode = (board_io_row_dev_t){.rows = lisa_scc_rows,
                                           .mirror = ~0u,

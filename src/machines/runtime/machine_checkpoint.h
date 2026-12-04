@@ -26,12 +26,16 @@ void part_save_cpu(void *obj, checkpoint_t *cp); // cpu_t
 void part_save_ppc(void *obj, checkpoint_t *cp); // ppc_t
 void part_save_scheduler(void *obj, checkpoint_t *cp); // struct scheduler
 void part_save_rtc(void *obj, checkpoint_t *cp); // rtc_t
+void part_load_rtc(void *obj, checkpoint_t *cp); // rtc_t
 void part_save_scc(void *obj, checkpoint_t *cp); // scc_t
+void part_load_scc(void *obj, checkpoint_t *cp); // scc_t
 void part_save_atalk(void *obj, checkpoint_t *cp); // atalk_conn_t
 void part_save_via(void *obj, checkpoint_t *cp); // via_t
+void part_load_via(void *obj, checkpoint_t *cp); // via_t
 void part_save_adb(void *obj, checkpoint_t *cp); // adb_t
 void part_save_scsi(void *obj, checkpoint_t *cp); // scsi_t
 void part_save_asc(void *obj, checkpoint_t *cp); // asc_t
+void part_load_asc(void *obj, checkpoint_t *cp); // asc_t
 void part_save_floppy(void *obj, checkpoint_t *cp); // floppy_t
 void part_save_keyboard(void *obj, checkpoint_t *cp); // keyboard_t
 void part_save_mouse(void *obj, checkpoint_t *cp); // mouse_t

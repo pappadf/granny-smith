@@ -1388,10 +1388,9 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     // Divisor derived from the profile clock rather than the literal 51 this
     // used to carry -- via.h asks for exactly that, since a literal that suits
     // one member of a family is wrong for any sibling with a different clock.
-    machine_part_begin(cfg, checkpoint, "via1");
     cfg->via1 = via_init(cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", iifx_via1_output,
-                         iifx_via1_shift_out, iifx_via1_irq, cfg, checkpoint);
-    machine_part(cfg, checkpoint, "via1", part_save_via, cfg->via1);
+                         iifx_via1_shift_out, iifx_via1_irq, cfg);
+    machine_part_obj(cfg, checkpoint, "via1", part_save_via, part_load_via, cfg->via1);
     // Exact-rational phi2: the integer divisor above rounds, and on this
     // substrate that rounding is not negligible -- 40 MHz lands 0.12% fast.  via_set_exact_clock
     // installs ticks = cycles x 783360/cpu_hz reduced, which is what the
@@ -1418,9 +1417,8 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     scsi_5380_attach(cfg->scsi, checkpoint); // IIfx: NCR 5380 behind the OSS
     machine_part(cfg, checkpoint, "scsi", part_save_scsi, cfg->scsi);
 
-    machine_part_begin(cfg, checkpoint, "asc");
-    st->asc = asc_init(cfg->scheduler, checkpoint);
-    machine_part(cfg, checkpoint, "asc", part_save_asc, st->asc);
+    st->asc = asc_init(cfg->scheduler);
+    machine_part_obj(cfg, checkpoint, "asc", part_save_asc, part_load_asc, st->asc);
     machine_part_begin(cfg, checkpoint, "floppy");
     asc_set_mix(st->asc, ASC_MIX_CH_A); // internal speaker takes the left channel
     cfg->floppy =

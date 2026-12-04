@@ -112,7 +112,9 @@ void pram_defaults_apply(uint8_t pram[256], const pram_defaults_t *d);
 // `defaults` is the PRAM the machine powers up with (NULL: all zero -- the
 // Open Firmware machines, whose Mac OS keeps its PRAM in their NVRAM
 // instead, of_nvram.h); a checkpoint restores over it.
-rtc_t *rtc_init(struct scheduler *scheduler, checkpoint_t *checkpoint, bool extended, const pram_defaults_t *defaults);
+rtc_t *rtc_init(struct scheduler *scheduler, bool extended, const pram_defaults_t *defaults);
+// Load a saved RTC over one as built (rtc_checkpoint's block).
+void rtc_load(rtc_t *rtc, checkpoint_t *checkpoint);
 
 void rtc_delete(rtc_t *rtc);
 

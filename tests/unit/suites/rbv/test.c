@@ -253,7 +253,7 @@ TEST(test_asc_to_rbv_chain) {
     rwr(RV_IER, 0x90); // sound interrupts enabled
 
     s_cb = NULL;
-    asc_t *asc = asc_init((scheduler_t *)0x1, NULL);
+    asc_t *asc = asc_init((scheduler_t *)0x1);
     ASSERT_TRUE(asc != NULL);
     asc_set_irq_handler(asc, asc_to_rbv, g_rbv);
 

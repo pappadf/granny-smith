@@ -40,7 +40,9 @@ typedef enum {
 // Create an SCC instance with per-instance IRQ callback routing.
 // irq_cb: called when the SCC interrupt line changes state
 // cb_context: opaque pointer passed to the callback
-scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context, checkpoint_t *checkpoint);
+scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context);
+// Load a saved scc over one as built.
+void scc_load(scc_t *scc, checkpoint_t *checkpoint);
 
 void scc_delete(scc_t *scc);
 
