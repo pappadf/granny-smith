@@ -1275,16 +1275,16 @@ static void iifx_memory_layout_init(config_t *cfg) {
     // Unlike the two-bank MDU machines (iici.c, iisi.c) there is no second
     // decode window at $04000000: modelling one regressed the 32 MB case,
     // which the ROM sizes correctly as a single contiguous 32 MB region.
-    uint32_t ram_pages = ram_size >> MEM_PAGE_SHIFT;
-    uint32_t window_pages = IIFX_RAM_WINDOW >> MEM_PAGE_SHIFT;
     // RAM larger than the decode window still maps in full (the ROM's
     // descending probe walks above the window), so the span is the larger.
-    m68k_board_map_mirrored(0, (ram_pages > window_pages) ? ram_pages : window_pages, ram_base, ram_pages,
-                            page_fill_68k, true);
+    memory_claim_host(cfg->memory_map, 0, ram_size > IIFX_RAM_WINDOW ? ram_size : IIFX_RAM_WINDOW, ram_base, ram_size,
+                      true, 1, "RAM");
 
+    // The overlay and its trip-wire over the ROM window ("ROM switch"):
+    // while armed the window is the trigger device, once dropped the ROM
+    // image mirrored every rom_size (m68k_board_overlay_claim).
     m68k_board_overlay_init(&st->overlay, cfg, IIFX_ROM_START, IIFX_ROM_END, iifx_overlay_map_ram, "IIfx");
-    memory_map_add(cfg->memory_map, IIFX_ROM_START, IIFX_ROM_END - IIFX_ROM_START, "ROM switch", &st->overlay.iface,
-                   &st->overlay);
+    m68k_board_overlay_claim(&st->overlay);
 
     // Reads keep the machID pre-check (above the mirror) then delegate to the
     // shared engine; writes go straight to the engine.  ctx is the engine's
