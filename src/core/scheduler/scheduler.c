@@ -986,6 +986,13 @@ void scheduler_new_event_type(struct scheduler *s, const char *source_name, void
         }
     }
 
+    // Saved events are bound back by name: two types of one name would bind
+    // a restored event to whichever registered first (two SCSI buses once
+    // shared one select time-out name).
+    for (int i = 0; i < s->num_event_types; i++)
+        GS_ASSERTF(strcmp(s->event_types[i].source_name, source_name) != 0 ||
+                       strcmp(s->event_types[i].event_name, event_name) != 0,
+                   "two event types are named %s.%s", source_name, event_name);
     event_type_t *et = &s->event_types[s->num_event_types];
     strncpy(et->source_name, source_name, sizeof(et->source_name) - 1);
     et->source_name[sizeof(et->source_name) - 1] = '\0';

@@ -1648,7 +1648,7 @@ void scsi_bus_cancel_select_timeout(scsi_t *bus) {
 
 void scsi_bus_register_events(scsi_t *bus) {
     if (bus->sched)
-        scheduler_new_event_type(bus->sched, "scsi", bus, "select_timeout", &scsi_bus_seltmo_event);
+        scheduler_new_event_type(bus->sched, bus->path, bus, "select_timeout", &scsi_bus_seltmo_event);
 }
 
 // A SCSI bus reset, as every device on the wire sees it.

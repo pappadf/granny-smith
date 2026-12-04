@@ -1299,9 +1299,9 @@ scsi_5380_t *scsi_5380_attach(scsi_t *bus, checkpoint_t *checkpoint) {
     // chip is attached -- before the event queue is restored, which may hold
     // one.
     if (bus->sched)
-        scheduler_new_event_type(bus->sched, "scsi", bus, "drq_service", &scsi_drq_service);
+        scheduler_new_event_type(bus->sched, bus->path, bus, "drq_service", &scsi_drq_service);
     if (bus->sched)
-        scheduler_new_event_type(bus->sched, "scsi", bus, "status_irq", &scsi_status_irq);
+        scheduler_new_event_type(bus->sched, bus->path, bus, "status_irq", &scsi_status_irq);
 
     if (checkpoint) {
         // The chip's plain-data block, matching the single write in
@@ -1328,6 +1328,10 @@ void scsi_add_cd_drive(scsi_t *bus, int id, const scsi_cd_drive_t *drive) {
     bus->cd_drive[id] = drive; // the model itself, even one not in the catalogue
 }
 
+const char *scsi_bus_path(const scsi_t *bus) {
+    return bus ? bus->path : "";
+}
+
 scsi_t *scsi_init_named(struct scheduler *sched, checkpoint_t *checkpoint, const image_list_t *images,
                         const char *name) {
     scsi_t *scsi = (scsi_t *)malloc(sizeof(scsi_t));
@@ -1340,6 +1344,7 @@ scsi_t *scsi_init_named(struct scheduler *sched, checkpoint_t *checkpoint, const
     // registered as the bus is built: the event queue, restored after every
     // part, may hold one.
     scsi->sched = sched;
+    snprintf(scsi->path, sizeof scsi->path, "machine.%s", (name && *name) ? name : "scsi");
     scsi_bus_register_events(scsi);
 
     // A bus, and nothing else.  Machines that have an NCR 5380 attach one with

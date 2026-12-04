@@ -105,6 +105,10 @@ const scsi_cd_drive_t *scsi_cd_drive_at(const scsi_t *bus, unsigned which);
 struct scheduler;
 void scsi_add_cd_drive(scsi_t *bus, int id, const scsi_cd_drive_t *drive);
 
+// The bus's object path (machine.scsi, machine.scsi2, ...): the name its
+// events, and its controllers', are keyed by.
+const char *scsi_bus_path(const scsi_t *bus);
+
 // A SECOND (third, …) bus on the same machine, mounted under its own name.
 //
 // Every Macintosh this emulator models has exactly one SCSI bus a guest can

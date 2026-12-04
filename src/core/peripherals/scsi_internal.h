@@ -381,6 +381,9 @@ struct scsi {
     // Per-slot back-link used as instance_data on each device entry
     // object so accessors can recover (scsi, slot) cheaply.
     scsi_device_link_t device_links[8];
+    // The bus's object path (machine.scsi, machine.scsi2): its events are
+    // keyed by it, so two buses' events never share a name.
+    char path[48];
 };
 
 // ============================================================================

@@ -206,6 +206,12 @@ void scsi_bus_arm_select_timeout(struct scsi *bus, uint64_t ns, void (*fn)(void 
         fn(ctx);
 }
 
+// The bus's path names the chip's event type (scsi_53c96_attach_bus)
+const char *scsi_bus_path(const struct scsi *bus) {
+    (void)bus;
+    return "machine.scsi";
+}
+
 void scsi_bus_cancel_select_timeout(struct scsi *bus) {
     (void)bus;
 }

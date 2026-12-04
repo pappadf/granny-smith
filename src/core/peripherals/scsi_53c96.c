@@ -736,8 +736,16 @@ void scsi_53c96_set_irq_callback(scsi_53c96_t *c, scsi_53c96_irq_cb cb, void *co
 }
 
 void scsi_53c96_attach_bus(scsi_53c96_t *c, struct scsi *bus) {
-    if (c)
-        c->bus = bus;
+    if (!c)
+        return;
+    c->bus = bus;
+    // The chip's own event type is named for the bus it drives, so two
+    // chips' never share a name (scheduler events are keyed by name).
+    if (c->sched && bus) {
+        char path[64];
+        snprintf(path, sizeof path, "%s.controller", scsi_bus_path(bus));
+        scheduler_new_event_type(c->sched, path, c, "select_timeout", busless_select_timeout_event);
+    }
 }
 
 // ============================================================================
