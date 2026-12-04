@@ -42,14 +42,16 @@ typedef irq_fn dafb_irq_cb;
 // `monitor` strapped to its port, an indexed sense code (below): what the
 // monitor's sense pins read is hardware, so it is fixed when the chip is
 // built -- from the boot document, or on a restore from the board's block.
-dafb_t *dafb_init(uint32_t vram_size, uint8_t monitor, checkpoint_t *cp);
+dafb_t *dafb_init(uint32_t vram_size, uint8_t monitor);
+// Load a saved DAFB over one as built (dafb_checkpoint's block).
+void dafb_load(dafb_t *dafb, checkpoint_t *cp);
 void dafb_delete(dafb_t *dafb);
 void dafb_checkpoint(dafb_t *dafb, checkpoint_t *cp);
 
 // Attach the scheduler: Swatch VBL/cursor events run from the programmed
 // timing (a 60.15 Hz fallback covers the pre-mode-set window).  On a
 // restore (`cp` non-NULL) the frame event comes back with the event queue.
-void dafb_attach_scheduler(dafb_t *dafb, struct scheduler *sched, checkpoint_t *cp);
+void dafb_attach_scheduler(dafb_t *dafb, struct scheduler *sched);
 
 // Video interrupt output — level-sensitive.
 void dafb_set_irq_callback(dafb_t *dafb, dafb_irq_cb cb, void *context);

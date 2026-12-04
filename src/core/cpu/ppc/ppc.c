@@ -924,8 +924,11 @@ ppc_t *ppc_init(int cpu_model) {
 // it -- the object nodes, the time source -- stays this machine's), then the
 // state derived from it.
 void ppc_load(ppc_t *p, checkpoint_t *checkpoint) {
+    // The time base's ratio is the build's (ppc_bind_time), not the file's
+    uint32_t tick_mul = p->tick_mul, tick_div = p->tick_div;
     checkpoint_load_prefix(checkpoint, p, ppc_t);
-    p->tick_mul = p->tick_div = 0;
+    p->tick_mul = tick_mul;
+    p->tick_div = tick_div;
     g_mem_lines = p->dlines.count ? &p->dlines : NULL;
     // The MMU caches are derived state and refill lazily; the T-bit
     // mask is derived from the restored SRs.

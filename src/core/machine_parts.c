@@ -20,10 +20,13 @@ LOG_USE_CATEGORY_NAME("ckpt");
 #define PART_NAME_MAX 32
 
 struct machine_part_entry {
-    char name[PART_NAME_MAX];
-    machine_part_save_fn save;
+    char name[PART_NAME_MAX]; // "" for a step
+    machine_part_save_fn save; // NULL for a step
     machine_part_load_fn load; // NULL for a part its constructor reads itself
+    machine_part_step_fn step; // a step: what a restore runs, in order, among the loads
     void *obj;
+    void *owned; // a step's copy of its context, freed with the list
+    bool pending; // a restore has yet to load this part
 };
 
 void machine_part_begin(struct config *cfg, checkpoint_t *cp, const char *name) {
@@ -54,7 +57,10 @@ static bool part_add(struct config *cfg, checkpoint_t *cp, const char *name, mac
     snprintf(e->name, sizeof e->name, "%s", name);
     e->save = save;
     e->load = load;
+    e->step = NULL;
     e->obj = obj;
+    e->owned = NULL;
+    e->pending = false;
     return true;
 }
 
@@ -77,14 +83,71 @@ void machine_part_device(struct config *cfg, checkpoint_t *cp, const char *name,
                          machine_part_load_fn load, machine_part_power_on_fn power_on, void *obj) {
     GS_ASSERT(cfg && name && strlen(name) < PART_NAME_MAX && save && load);
     GS_ASSERTF(!cfg->part_open[0], "machine_part_device('%s') while part '%s' is open", name, cfg->part_open);
-    if (cp && obj) {
-        checkpoint_part_open(cp, name);
-        load(obj, cp);
-        checkpoint_part_end(cp);
-    } else if (!cp && obj && power_on) {
+    if (!cp && obj && power_on)
         power_on(obj); // a fresh machine: the volatile state's power-on values
+    // A restore loads the part once the whole machine is built
+    if (part_add(cfg, cp, name, save, load, obj) && cp && obj)
+        cfg->parts[cfg->n_parts - 1].pending = true;
+}
+
+// Queue a step for machine_parts_load; false (the checkpoint flagged) when out of memory.
+static struct machine_part_entry *step_add(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, void *ctx) {
+    if (!part_add(cfg, cp, "", NULL, NULL, ctx))
+        return NULL;
+    struct machine_part_entry *e = &cfg->parts[cfg->n_parts - 1];
+    e->step = fn;
+    e->pending = true;
+    return e;
+}
+
+void machine_part_step(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, void *ctx) {
+    GS_ASSERT(cfg && fn);
+    if (!cp)
+        fn(ctx);
+    else
+        step_add(cfg, cp, fn, ctx);
+}
+
+void machine_part_restored(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, void *ctx) {
+    GS_ASSERT(cfg && fn);
+    if (cp)
+        step_add(cfg, cp, fn, ctx);
+}
+
+void machine_part_restored_copy(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, const void *data,
+                                size_t size) {
+    GS_ASSERT(cfg && fn && data && size);
+    if (!cp)
+        return;
+    void *copy = malloc(size);
+    if (!copy) {
+        checkpoint_set_error(cp);
+        return;
     }
-    part_add(cfg, cp, name, save, load, obj);
+    memcpy(copy, data, size);
+    struct machine_part_entry *e = step_add(cfg, cp, fn, copy);
+    if (e)
+        e->owned = copy;
+    else
+        free(copy);
+}
+
+void machine_parts_load(struct config *cfg, checkpoint_t *cp) {
+    GS_ASSERTF(!cfg->part_open[0], "machine_parts_load while part '%s' is open", cfg->part_open);
+    for (int i = 0; i < cfg->n_parts && !checkpoint_has_error(cp); i++) {
+        struct machine_part_entry *e = &cfg->parts[i];
+        if (!e->pending)
+            continue;
+        e->pending = false;
+        if (e->step) {
+            e->step(e->obj);
+            continue;
+        }
+        if (!checkpoint_part_open(cp, e->name))
+            return; // the checkpoint has its error, naming the part
+        e->load(e->obj, cp);
+        checkpoint_part_end(cp);
+    }
 }
 
 void machine_part_cancel(struct config *cfg) {
@@ -94,12 +157,16 @@ void machine_part_cancel(struct config *cfg) {
 void machine_parts_save(struct config *cfg, checkpoint_t *cp) {
     for (int i = 0; i < cfg->n_parts && !checkpoint_has_error(cp); i++) {
         struct machine_part_entry *e = &cfg->parts[i];
+        if (!e->save)
+            continue; // a step
         checkpoint_part_begin(cp, e->name);
         e->save(e->obj, cp);
     }
 }
 
 void machine_parts_free(struct config *cfg) {
+    for (int i = 0; i < cfg->n_parts; i++)
+        free(cfg->parts[i].owned);
     free(cfg->parts);
     cfg->parts = NULL;
     cfg->n_parts = cfg->cap_parts = 0;

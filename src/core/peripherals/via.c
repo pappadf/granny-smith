@@ -955,10 +955,10 @@ void via_load(via_t *via, checkpoint_t *checkpoint) {
     // re-drive the CPU IRQ line based on IER/IFR state.
     update_ifr(via, via->ifr);
 
-    // Re-drive the external outputs so connected devices reflect restored
-    // state.  A fix-up the boards still need: their copies of what the
-    // ports drive are not saved yet.
-    redrive(via);
+    // The outputs are not re-driven here: the load runs once the machine is
+    // built, before the devices on the ports are loaded.  A board whose
+    // copies of what the ports drive are not saved yet re-drives them in a
+    // step once they are (via_redrive_outputs).
     LOG(1, "via_load: restored from checkpoint IFR=0x%02x", (unsigned)via->ifr);
 }
 

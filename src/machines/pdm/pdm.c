@@ -284,6 +284,13 @@ static void part_save_ariel_monitor(void *obj, checkpoint_t *cp) {
     system_write_checkpoint_data(cp, &st->video.sense, sizeof(st->video.sense), "ariel.monitor");
 }
 
+// A restore: Ariel's scanout from the loaded register file.
+static void pdm_video_restored(void *ctx) {
+    config_t *cfg = ctx;
+    pdm_video_update(cfg);
+    pdm_st(cfg)->video.display.response_dirty = true;
+}
+
 static int pdm_init(config_t *cfg, checkpoint_t *cp) {
     pdm_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
@@ -381,11 +388,12 @@ static int pdm_init(config_t *cfg, checkpoint_t *cp) {
     if (cp)
         system_read_checkpoint_data(cp, &monitor, sizeof monitor, "ariel.monitor");
 
-    // Presentation state, derived from the (possibly restored) register
-    // file: the scanout descriptor over physical DRAM 0 and the AWACS
-    // staging buffer + machine.sound node.
+    // Presentation state, derived from the register file (a restore derives
+    // it again once the file is loaded): the scanout descriptor over
+    // physical DRAM 0 and the AWACS staging buffer + machine.sound node.
     pdm_video_init(cfg, monitor);
     machine_part(cfg, cp, "ariel.monitor", part_save_ariel_monitor, st);
+    machine_part_restored(cfg, cp, pdm_video_restored, cfg);
     pdm_awacs_init(cfg);
 
     // Finish: the debugger (the m68k_board_finish shape).

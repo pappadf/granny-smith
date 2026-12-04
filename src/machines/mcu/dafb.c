@@ -314,16 +314,14 @@ static void dafb_frame_event(void *source, uint64_t data) {
                             dafb->timing_valid ? dafb->frame_ns : DAFB_FALLBACK_FRAME_NS);
 }
 
-void dafb_attach_scheduler(dafb_t *dafb, struct scheduler *sched, checkpoint_t *cp) {
+void dafb_attach_scheduler(dafb_t *dafb, struct scheduler *sched) {
     if (!dafb || !sched)
         return;
     dafb->sched = sched;
     scheduler_new_event_type(sched, "dafb", dafb, "swatch_frame", dafb_frame_event);
-    // The frame event re-arms itself, so a restore gets it back from the
-    // checkpointed queue -- which is read only after the whole machine is
-    // built, so a has_event() probe here cannot see it: arming on that probe
-    // ran two frame chains after every restore.
-    if (!cp && !has_event(sched, dafb_frame_event))
+    // The frame event re-arms itself; a restore replaces this one with the
+    // checkpointed queue's.
+    if (!has_event(sched, dafb_frame_event))
         scheduler_new_cpu_event(sched, dafb_frame_event, dafb, 0, 0, DAFB_FALLBACK_FRAME_NS);
 }
 
@@ -718,8 +716,8 @@ static void dafb_present_blanked(dafb_t *dafb) {
 
 static void dafb_set_monitor_sense(dafb_t *dafb, uint8_t code);
 
-// The chip's checkpointed state, one list for dafb_checkpoint and the
-// restore in dafb_init: registers, CLUT, DAC, the clock registers, VRAM
+// The chip's checkpointed state, one list for dafb_checkpoint and
+// dafb_load: registers, CLUT, DAC, the clock registers, VRAM
 // (vram_size is the construction's, so both sides agree) and the blank flag.
 #define DAFB_CP_FIELDS(OP, cp, d)                                                                                      \
     CP_ARRAY(OP, cp, (d)->regs);                                                                                       \
@@ -732,7 +730,7 @@ static void dafb_set_monitor_sense(dafb_t *dafb, uint8_t code);
     OP((cp), (d)->vram, (d)->vram_size);                                                                               \
     CP_FIELD(OP, cp, (d)->blanked)
 
-dafb_t *dafb_init(uint32_t vram_size, uint8_t monitor, checkpoint_t *cp) {
+dafb_t *dafb_init(uint32_t vram_size, uint8_t monitor) {
     dafb_t *dafb = (dafb_t *)calloc(1, sizeof(dafb_t));
     if (!dafb)
         return NULL;
@@ -754,25 +752,26 @@ dafb_t *dafb_init(uint32_t vram_size, uint8_t monitor, checkpoint_t *cp) {
     dafb->regs[DAFB_SENSE >> 2] = 0x7u;
 
     dafb_poweron_display(dafb, /*cold*/ true);
-
-    if (cp) {
-        DAFB_CP_FIELDS(system_read_checkpoint_data, cp, dafb);
-        // Still between a /RESET and the ROM's mode set: stay blanked rather
-        // than letting reconfigure() un-blank on registers half programmed.
-        if (dafb->blanked)
-            dafb_present_blanked(dafb);
-        else
-            reconfigure(dafb);
-        // ...and the INTERRUPT LEVEL, which is derived from the register file
-        // exactly as the descriptor is.  `irq.level` is not in the stream (it
-        // is an output, not state), so it starts false; a checkpoint taken
-        // with SWATCH_INTR_STATUS & _ENABLE non-zero has to re-assert it here,
-        // or the level is lost -- and irq_line_set's edge filter means a
-        // later status change may not re-raise it either.  The
-        // Quadra's whole VBL chain hangs off this level.
-        update_irq(dafb);
-    }
     return dafb;
+}
+
+// Load a saved DAFB over one as built, then what derives from it.
+void dafb_load(dafb_t *dafb, checkpoint_t *cp) {
+    DAFB_CP_FIELDS(system_read_checkpoint_data, cp, dafb);
+    // Still between a /RESET and the ROM's mode set: stay blanked rather
+    // than letting reconfigure() un-blank on registers half programmed.
+    if (dafb->blanked)
+        dafb_present_blanked(dafb);
+    else
+        reconfigure(dafb);
+    // ...and the INTERRUPT LEVEL, which is derived from the register file
+    // exactly as the descriptor is.  `irq.level` is not in the stream (it
+    // is an output, not state), so it starts false; a checkpoint taken
+    // with SWATCH_INTR_STATUS & _ENABLE non-zero has to re-assert it here,
+    // or the level is lost -- and irq_line_set's edge filter means a
+    // later status change may not re-raise it either.  The
+    // Quadra's whole VBL chain hangs off this level.
+    update_irq(dafb);
 }
 
 static display_t *dafb_fb_resolve(void *owner) {

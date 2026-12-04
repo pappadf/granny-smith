@@ -360,6 +360,11 @@ static void part_save_v8(void *obj, checkpoint_t *cp) {
     v8_video_checkpoint(cfg, cp);
 }
 
+// The map RvDataB selects, as a build step (machine_part_step).
+static void v8_map_select_step(void *ctx) {
+    v8_apply_map_select((config_t *)ctx);
+}
+
 // Load the board's block over the board as built.
 static void part_load_v8(void *obj, checkpoint_t *cp) {
     config_t *cfg = (config_t *)obj;
@@ -455,7 +460,7 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
     ops->memory_layout_init(cfg);
 
     machine_part_obj(cfg, cp, "v8", part_save_v8, part_load_v8, cfg);
-    v8_apply_map_select(cfg); // the map RvDataB selects (restored, or its reset value)
+    machine_part_step(cfg, cp, v8_map_select_step, cfg); // the map RvDataB selects (loaded, or its reset value)
 
     machine_part_pmmu(cfg, cp, st->mmu, cfg->via1, NULL);
     m68k_board_finish(cfg, cp, &st->io);

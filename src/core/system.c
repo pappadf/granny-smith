@@ -1194,6 +1194,10 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // The event queue is the checkpoint's last part, restored once every
     // event source has been constructed and registered its types.
     machine_part_obj(cfg, checkpoint, "events", scheduler_checkpoint_events_part, part_load_events, cfg->scheduler);
+    // A restore: the machine is built; load every part over it, the event
+    // queue last.
+    if (checkpoint)
+        machine_parts_load(cfg, checkpoint);
     s_constructing = false;
     event_hold(0);
 

@@ -1056,6 +1056,23 @@ static void part_power_on_cops(void *obj) {
     cops_power_on((cops_t *)obj);
 }
 
+// The ProFile's lines from its state: a fresh machine has no disk yet (OCD/
+// high, disconnected); a restore's loaded one may.
+static void lisa_profile_lines_step(void *ctx) {
+    lisa_profile_update_lines((config_t *)ctx);
+}
+
+// A restore: level 1's sub-sources are not checkpointed, so each is
+// recomputed from its device's loaded state and cfg->rt.irq agrees with the
+// hardware (#325).
+static void lisa_l1_restored(void *ctx) {
+    config_t *cfg = ctx;
+    lisa_state_t *ls = lisa_st(cfg);
+    ls->l1_via2 = (via_get_ifr(cfg->via2) & 0x80) != 0; // VIA2 aggregate IRQ
+    ls->l1_vbl = lisa_mmu_vbl_active(ls->mmu); // latched, unacknowledged VBL
+    lisa_fdc_update_int(ls->fdc); // FDIR -> PB4 and l1_floppy, then level 1
+}
+
 static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     lisa_state_t *ls = (lisa_state_t *)malloc(sizeof(lisa_state_t));
     if (!ls) {
@@ -1210,7 +1227,7 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     ls->profile = lisa_profile_init(cfg->scheduler, lisa_profile_bsy, cfg, config_images(cfg));
     machine_part_obj(cfg, checkpoint, "profile", lisa_profile_checkpoint_part, part_load_lisa_profile, ls->profile);
     via_set_porta_hooks(cfg->via2, lisa_profile_porta_read_cb, lisa_profile_porta_write_cb, cfg);
-    lisa_profile_update_lines(cfg); // no disk yet → OCD/ high (disconnected)
+    machine_part_step(cfg, checkpoint, lisa_profile_lines_step, cfg); // OCD/ follows the (loaded) disk
     lisa_register_profile_object(cfg);
     lisa_register_power_object(cfg); // soft power-off switch (COPS) → `power.off`
 
@@ -1258,13 +1275,7 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     cfg->debugger = debug_init();
 
     machine_irq_cold_reset(cfg, checkpoint);
-    if (checkpoint) {
-        // Level 1's sub-sources are not checkpointed: recompute each from its
-        // device's restored state so cfg->rt.irq agrees with the hardware (#325).
-        ls->l1_via2 = (via_get_ifr(cfg->via2) & 0x80) != 0; // VIA2 aggregate IRQ
-        ls->l1_vbl = lisa_mmu_vbl_active(ls->mmu); // latched, unacknowledged VBL
-        lisa_fdc_update_int(ls->fdc); // FDIR -> PB4 and l1_floppy, then level 1
-    }
+    machine_part_restored(cfg, checkpoint, lisa_l1_restored, cfg);
     return 0;
 }
 

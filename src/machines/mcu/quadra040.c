@@ -138,6 +138,7 @@ static void part_save_dafb_monitor(void *obj, checkpoint_t *cp) {
 }
 
 MACHINE_PART_SAVE(dafb_checkpoint, dafb_t)
+MACHINE_PART_LOAD_EXTERN(dafb, dafb_load, dafb_t)
 
 int quadra040_build_dafb(config_t *cfg, checkpoint_t *cp, const quadra040_video_t *video,
                          struct scsi_53c96 *scsi96_ext) {
@@ -151,14 +152,13 @@ int quadra040_build_dafb(config_t *cfg, checkpoint_t *cp, const quadra040_video_
         system_read_checkpoint_data(cp, &monitor, sizeof monitor, "dafb.monitor");
     machine_part(cfg, cp, "dafb.monitor", part_save_dafb_monitor, q);
 
-    machine_part_begin(cfg, cp, "dafb");
-    q->dafb = dafb_init(video->vram_size, monitor, cp);
+    q->dafb = dafb_init(video->vram_size, monitor);
     if (!q->dafb) {
         LOG(0, "Error: out of memory constructing the built-in video");
         return -1;
     }
-    machine_part(cfg, cp, "dafb", dafb_checkpoint_part, q->dafb);
-    dafb_attach_scheduler(q->dafb, cfg->scheduler, cp);
+    machine_part_obj(cfg, cp, "dafb", dafb_checkpoint_part, part_load_dafb, q->dafb);
+    dafb_attach_scheduler(q->dafb, cfg->scheduler);
     dafb_set_irq_callback(q->dafb, quadra040_dafb_irq, cfg);
     dafb_attach_objects(q->dafb); // machine.video{,.framebuffer}
 

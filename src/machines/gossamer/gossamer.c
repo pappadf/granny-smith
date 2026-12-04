@@ -253,6 +253,21 @@ MACHINE_PART_SAVE(gos_bmac_checkpoint_save, config_t)
 MACHINE_PART_LOAD_EXTERN(gos_bmac, gos_bmac_load, config_t)
 MACHINE_PART_LOAD_EXTERN(gos_ata, gos_ata_load, config_t)
 
+// A restore: every PCI device loaded its config header (its decode waits for
+// the bus windows, which the build made); VIA1's outputs and the interrupt
+// fabric from the loaded registers.
+static void gos_board_restored(void *ctx) {
+    config_t *cfg = ctx;
+    pci_replay_decode(cfg->pci);
+    via_redrive_outputs(cfg->via1);
+    gos_recompute_irq(cfg);
+}
+
+// A restore: the interrupt fabric once every cell feeding it is loaded.
+static void gos_irq_restored(void *ctx) {
+    gos_recompute_irq((config_t *)ctx);
+}
+
 static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     gossamer_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
@@ -362,12 +377,7 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     machine_part_obj(cfg, cp, "gossamer", part_save_gossamer_board, part_load_gossamer_board, cfg);
     // Every PCI device read its config header with its own part; its decode
     // waits for the bus windows, which exist now.
-    if (cp)
-        pci_replay_decode(cfg->pci);
-    if (cp) {
-        via_redrive_outputs(cfg->via1);
-        gos_recompute_irq(cfg);
-    }
+    machine_part_restored(cfg, cp, gos_board_restored, cfg);
 
     // SCSI: the one MESH bus (internal and external connectors share it).
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
@@ -398,8 +408,7 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     gos_bmac_init(cfg);
     machine_part_obj(cfg, cp, "bmac", gos_bmac_checkpoint_save_part, part_load_gos_bmac, cfg);
     gos_bmac_attach_objects(cfg);
-    if (cp)
-        gos_recompute_irq(cfg);
+    machine_part_restored(cfg, cp, gos_irq_restored, cfg);
 
     cfg->debugger = debug_init();
     return 0;

@@ -497,8 +497,14 @@ static void compact_scsi_irq(void *context, bool irq) {
 // Init / Teardown
 // ============================================================
 
-// Initialise all family subsystems.  With a checkpoint, each device restores
-// its state from it as it is built, and registers its part right after.
+// A restore: VIA1's outputs re-driven, so SEL and the other external
+// signals reach the floppy, and the video buffer select its display.
+static void compact_via_restored(void *ctx) {
+    via_redrive_outputs(((config_t *)ctx)->via1);
+}
+
+// Initialise all family subsystems.  With a checkpoint, each device's part is
+// loaded over it once the machine is built.
 static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
     const compact_board_t *board = compact_board(cfg);
 
@@ -689,9 +695,7 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
 
     // After floppy exists, if restoring from a checkpoint, re-drive VIA outputs
     // so SEL and other external signals propagate to the floppy.
-    if (checkpoint) {
-        via_redrive_outputs(cfg->via1);
-    }
+    machine_part_restored(cfg, checkpoint, compact_via_restored, cfg);
 
     // On cold boot, default to main video buffer.
     // When restoring from a checkpoint, VIA outputs will re-drive the selection.

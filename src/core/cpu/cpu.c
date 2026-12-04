@@ -483,8 +483,13 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu) {
 // (mmu_attach_mmu040 establishes it), then the FP register file.
 void cpu_load(cpu_t *cpu, checkpoint_t *checkpoint) {
     checkpoint_load_prefix(checkpoint, cpu, cpu_t);
-    if (cpu->cpu_model == CPU_MODEL_68040 && cpu->mmu)
-        checkpoint_load_prefix(checkpoint, cpu->mmu, mmu040_state_t);
+    if (cpu->cpu_model == CPU_MODEL_68040 && cpu->mmu) {
+        mmu040_state_t *m040 = (mmu040_state_t *)cpu->mmu;
+        checkpoint_load_prefix(checkpoint, m040, mmu040_state_t);
+        // The bus walker took the as-built enable when the board attached it
+        if (m040->bus)
+            mmu_attach_mmu040(m040->bus, m040);
+    }
     if (cpu->fpu)
         system_read_checkpoint_data(checkpoint, cpu->fpu, sizeof(fpu_state_t));
 }

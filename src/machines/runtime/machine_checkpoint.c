@@ -174,23 +174,37 @@ void machine_part_irq(config_t *cfg, checkpoint_t *cp) {
     machine_part_obj(cfg, cp, "irq", part_save_irq, part_load_irq, cfg);
 }
 
+// What a restored PMMU and its VIAs need once they are loaded.
+typedef struct {
+    config_t *cfg;
+    mmu_state_t *mmu;
+    via_t *pre, *post;
+} pmmu_restored_t;
+
+// The PMMU's registers, loaded over the PMMU as built.
+static void part_load_mmu(void *obj, checkpoint_t *cp) {
+    mmu_checkpoint_restore((mmu_state_t *)obj, cp);
+}
+
+// The loaded PMMU, then the VIAs' outputs, in either order and with no TLB
+// invalidate: nothing a build does fills the fast-path arrays (the page
+// table is resolved from the claims as the guest touches it), so there is
+// no identity entry for the restored tables to contradict.
+static void pmmu_restored(void *ctx) {
+    const pmmu_restored_t *r = ctx;
+    // Set both, always together: the fault hook runs on the map's PMMU and
+    // the 68030 bus-error path reads cpu->mmu (asserted equal there).
+    memory_map_set_pmmu(r->cfg->memory_map, r->mmu);
+    cpu_attach_mmu(r->cfg->cpu, r->mmu);
+    via_redrive_outputs(r->pre);
+    if (r->post)
+        via_redrive_outputs(r->post);
+}
+
 void machine_part_pmmu(config_t *cfg, checkpoint_t *cp, mmu_state_t *mmu, via_t *pre, via_t *post) {
-    machine_part_begin(cfg, cp, "mmu");
-    if (cp) {
-        // The PMMU first, then the VIAs' outputs, in either order and with no
-        // TLB invalidate: nothing a build does fills the fast-path arrays (the
-        // page table is resolved from the claims as the guest touches it), so
-        // there is no identity entry for the restored tables to contradict.
-        mmu_checkpoint_restore(mmu, cp);
-        // Set both, always together: the fault hook runs on the map's PMMU and
-        // the 68030 bus-error path reads cpu->mmu (asserted equal there).
-        memory_map_set_pmmu(cfg->memory_map, mmu);
-        cpu_attach_mmu(cfg->cpu, mmu);
-        via_redrive_outputs(pre);
-        if (post)
-            via_redrive_outputs(post);
-    }
-    machine_part(cfg, cp, "mmu", part_save_mmu, mmu);
+    machine_part_obj(cfg, cp, "mmu", part_save_mmu, part_load_mmu, mmu);
+    const pmmu_restored_t r = {cfg, mmu, pre, post};
+    machine_part_restored_copy(cfg, cp, pmmu_restored, &r, sizeof r);
 }
 
 MACHINE_PART_SAVE(mac_checkpoint_save_images, config_t)

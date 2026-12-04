@@ -16,7 +16,7 @@
 
 // A DAFB with `monitor` (an indexed sense code) strapped to its port.
 static dafb_t *make_dafb_monitor(uint8_t monitor) {
-    dafb_t *d = dafb_init(0x200000u, monitor, NULL);
+    dafb_t *d = dafb_init(0x200000u, monitor);
     ASSERT_TRUE(d != NULL);
     return d;
 }

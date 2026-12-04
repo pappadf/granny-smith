@@ -666,6 +666,21 @@ static void part_load_tnt_io(void *obj, checkpoint_t *cp) {
     tnt_gc_recompute(cfg); // mesh/53C94 lines fold into the fabric
 }
 
+// A restore: every PCI device loaded its config header; its decode waits for
+// the bus windows, which the build made.
+static void tnt_pci_restored(void *ctx) {
+    pci_replay_decode(((config_t *)ctx)->pci);
+}
+
+// A restore: VIA1's outputs, the fabric's lines and the board video's
+// derived views, from the loaded registers.
+static void tnt_av_restored(void *ctx) {
+    config_t *cfg = ctx;
+    via_redrive_outputs(cfg->via1);
+    tnt_gc_recompute(cfg);
+    tnt_st(cfg)->video->restored(cfg);
+}
+
 static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     tnt_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
@@ -817,14 +832,9 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     machine_part_obj(cfg, cp, "tnt", part_save_tnt_board, part_load_tnt_board, cfg);
     // Every PCI device read its config header with its own part; its decode
     // waits for the bus windows, which exist now.
-    if (cp)
-        pci_replay_decode(cfg->pci);
+    machine_part_restored(cfg, cp, tnt_pci_restored, cfg);
     machine_part_obj(cfg, cp, "tnt.av", part_save_tnt_av, part_load_tnt_av, cfg);
-    if (cp) {
-        via_redrive_outputs(cfg->via1);
-        tnt_gc_recompute(cfg);
-        st->video->restored(cfg); // rebuild the derived views from the restored regs
-    }
+    machine_part_restored(cfg, cp, tnt_av_restored, cfg);
 
     // SCSI.  The image list (restored above, before the floppy) resolves
     // the media; then the shared bus, then the chips.  hd= media land on

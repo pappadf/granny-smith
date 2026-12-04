@@ -117,6 +117,13 @@ void glue_memory_layout(config_t *cfg, const m68k_board_desc_t *desc) {
     memory_map_add(cfg->memory_map, desc->rom_end, GLUE_IO_SIZE, "I/O", &st->io_interface, &st->glue_io);
 }
 
+// A restore: the /SLOTIRQ mask from the VIA2 port-A pins just loaded (the
+// family saves none).
+static void glue_slot_mask_restored(void *ctx) {
+    config_t *cfg = ctx;
+    glue_st(cfg)->slot_pa_mask = slot_irq_mask_from_via(cfg->via2);
+}
+
 // The shared GLUE init — board-driven (see header).  Order is the canonical
 // se30/iicx/iix init spine; per-machine deltas come from the board's data and
 // hooks.  TT1 is uniform across the GLUE family ($F0..$FF supervisor identity);
@@ -151,10 +158,9 @@ int glue_init(config_t *cfg, checkpoint_t *cp, const glue_board_t *board) {
         via_init(cfg->scheduler, via_ff, "via2", board->via2_output, board->via2_shift_out, m68k_board_via2_irq, cfg);
     machine_part_obj(cfg, cp, "via2", part_save_via, part_load_via, cfg->via2);
     // The family saves no /SLOTIRQ mask: a restore derives it from the VIA2
-    // port-A pins it just read, or a source still requesting at save time
-    // would drop out of the OR on the next other source's deassert.
-    if (cp)
-        st->slot_pa_mask = slot_irq_mask_from_via(cfg->via2);
+    // port-A pins it loads, or a source still requesting at save time would
+    // drop out of the OR on the next other source's deassert.
+    machine_part_restored(cfg, cp, glue_slot_mask_restored, cfg);
     rtc_set_via(cfg->rtc, cfg->via1);
 
     board->setup_id(cfg);
