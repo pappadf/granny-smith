@@ -221,8 +221,8 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     // Bind the I/O island (tower decode: IOP apertures + dual SCSI), then
     // hook the IOP host interfaces the shared table routes to.
     mcu_io_bind(cfg);
-    board_io_bind_dev(&st->q.io, BOARD_DEV_SCC_IOP, st->scc_iop, iop_get_memory_interface(st->scc_iop));
-    board_io_bind_dev(&st->q.io, BOARD_DEV_SWIM_IOP, st->swim_iop, iop_get_memory_interface(st->swim_iop));
+    board_io_bind_port(&st->q.io, BOARD_DEV_SCC_IOP, st->scc_iop, &iop_host_port);
+    board_io_bind_port(&st->q.io, BOARD_DEV_SWIM_IOP, st->swim_iop, &iop_host_port);
     mcu_memory_layout(cfg);
 
     mcu_private_part(cfg, cp);

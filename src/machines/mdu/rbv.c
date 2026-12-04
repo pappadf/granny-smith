@@ -123,7 +123,6 @@ struct rbv {
     bool power_armed; // soft-power debounce (see RvDataB write handler)
 
     // --- pointers / callbacks (not checkpointed) ---
-    memory_interface_t memory_interface;
     void (*irq_cb)(void *ctx, bool active);
     void *irq_ctx;
     void (*power_cb)(void *ctx);
@@ -268,8 +267,7 @@ static uint8_t rbv_reg_read(rbv_t *rbv, uint32_t addr, bool peek) {
 
 // === Register write =========================================================
 
-static void rbv_write_byte(void *device, uint32_t addr, uint8_t value) {
-    rbv_t *rbv = (rbv_t *)device;
+static void rbv_reg_write(rbv_t *rbv, uint32_t addr, uint8_t value) {
     uint16_t reg = rbv_decode(addr);
     switch (reg) {
     case RV_DATAB: {
@@ -374,30 +372,15 @@ static void rbv_write_byte(void *device, uint32_t addr, uint8_t value) {
 
 // RBV is an 8-bit peripheral; compose wider accesses from byte ops so an
 // occasional word/long touch from the OS doesn't fault.
-static uint8_t rbv_read_byte(void *device, uint32_t addr) {
-    return rbv_reg_read(device, addr, false);
+// The register port's entries (reg_port.h): `reg` is the offset in the
+// chip's own space (its VIA-compatible registers and their aliases).
+static uint8_t rbv_port_read(void *chip, unsigned reg, bool peek) {
+    return rbv_reg_read((rbv_t *)chip, reg, peek);
 }
-static uint8_t rbv_peek_byte(void *device, uint32_t addr) {
-    return rbv_reg_read(device, addr, true);
+static void rbv_port_write(void *chip, unsigned reg, uint8_t value) {
+    rbv_reg_write((rbv_t *)chip, reg, value);
 }
-
-static uint16_t rbv_read_word(void *device, uint32_t addr) {
-    return (uint16_t)((rbv_read_byte(device, addr) << 8) | rbv_read_byte(device, addr + 1));
-}
-
-static uint32_t rbv_read_long(void *device, uint32_t addr) {
-    return ((uint32_t)rbv_read_word(device, addr) << 16) | rbv_read_word(device, addr + 2);
-}
-
-static void rbv_write_word(void *device, uint32_t addr, uint16_t value) {
-    rbv_write_byte(device, addr, (uint8_t)(value >> 8));
-    rbv_write_byte(device, addr + 1, (uint8_t)value);
-}
-
-static void rbv_write_long(void *device, uint32_t addr, uint32_t value) {
-    rbv_write_word(device, addr, (uint16_t)(value >> 16));
-    rbv_write_word(device, addr + 2, (uint16_t)value);
-}
+const reg_port8_t rbv_reg_port = {.read = rbv_port_read, .write = rbv_port_write};
 
 // === Lifecycle ==============================================================
 
@@ -484,7 +467,7 @@ static const class_desc_t rbv_class = {
 };
 
 // The checkpointed plain-data prefix, up to the first host pointer
-CHECKPOINT_PREFIX(rbv_t, memory_interface);
+CHECKPOINT_PREFIX(rbv_t, irq_cb);
 
 rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3, checkpoint_t *cp) {
     rbv_t *rbv = (rbv_t *)calloc(1, sizeof(*rbv));
@@ -498,16 +481,6 @@ rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3, checkpoint_t *cp) {
     rbv->reg_datab = RVDATAB_POWEROFF | RVDATAB_CFLUSH | RVDATAB_SNDEXT;
     // The monitor strap on the sense lines, depth 0.
     rbv->reg_monp = (uint8_t)(((uint32_t)sense3 << RVMONP_SENSE_SHIFT) & RVMONP_SENSE_MASK);
-
-    rbv->memory_interface = (memory_interface_t){
-        .read_uint8 = rbv_read_byte,
-        .read_uint16 = rbv_read_word,
-        .read_uint32 = rbv_read_long,
-        .write_uint8 = rbv_write_byte,
-        .write_uint16 = rbv_write_word,
-        .write_uint32 = rbv_write_long,
-        .peek_uint8 = rbv_peek_byte, // wider peeks compose
-    };
 
     if (cp) {
         checkpoint_load_prefix(cp, rbv, rbv_t);
@@ -561,10 +534,6 @@ void rbv_checkpoint(rbv_t *rbv, checkpoint_t *cp) {
 }
 
 // === Wiring =================================================================
-
-const memory_interface_t *rbv_get_memory_interface(rbv_t *rbv) {
-    return &rbv->memory_interface;
-}
 
 void rbv_set_irq_callback(rbv_t *rbv, void (*cb)(void *ctx, bool active), void *ctx) {
     rbv->irq_cb = cb;

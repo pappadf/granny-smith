@@ -132,8 +132,10 @@ The CPU has to know *when* the next byte is ready:
 The compact family (Plus, SE, SE FDHD, Classic) registers the SCSI memory
 interface at `0x00580000` spanning 512 KB (A19 is decoded, A18-A10 are not)
 — see `compact.c`, not the chip model.  Where a controller
-answers is the machine's decode, and every 5380 machine places
-`scsi_get_memory_interface()` itself; the Plus mapping used to be
+answers is the machine's decode: the chip is a register port
+(`ncr5380_reg_port`: its three select pins, and /DACK cycles in both
+directions -- a read takes the input-data latch, a write the pseudo-DMA
+handshake), and every 5380 machine decodes it itself; the Plus mapping used to be
 compiled into `scsi_5380_attach()` in `src/core`, which meant one
 machine's address lived inside the chip.  The 1 MB span covers both the
 `$500000` reserved block and the `$580000` SCSI window, because

@@ -77,7 +77,8 @@ const board_io_range_t *mdu_io_ranges(void);
      NULL,    NULL,    (name),           .reg_shift = 9,     .reg_mask = 15}
 #define MDU_IO_ROW_VDAC(name)                                                                                          \
     {0x24000, 0x26000, BOARD_DEV_VDAC, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, (name)}
-#define MDU_IO_ROW_RBV(name) {0x26000, 0x28000, BOARD_DEV_RBV, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, (name)}
+#define MDU_IO_ROW_RBV(name)                                                                                           \
+    {0x26000, 0x28000, BOARD_DEV_RBV, MDU_DEV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, (name), .reg_mask = 0x1FFF}
 
 // Unified MDU+RBV machine state — the single struct shared by the IIci and
 // IIsi (mirrors the GLUE-family unification).  Superset: the IIsi uses egret;

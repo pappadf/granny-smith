@@ -11,17 +11,14 @@ specification.
 
 ## Register windows
 
-The controller maps nothing itself (`floppy_init` takes no memory map). The
-68000 compact boards place either chip with `floppy_map_stride_window`: CPU
-A9-A12 select the register (a $200 stride) and the chip sits on the low
-byte lane. The IWM's window is `iwm_iface`, which also logs an even-address
-byte access and answers a wide access with open bus; the SWIM's is
-`floppy_swim_stride_iface`, which hands every access, wide ones included, to
-the chip at the decoded register index. Every other SWIM machine decodes its
-own window over `floppy_get_memory_interface` (the SWIM's index-addressed
-register file); so does the Macintosh II's GLUE with its IWM, whose
-`floppy_get_memory_interface` is the IWM's register file by index
-(`iwm_index_iface`).
+The controller maps nothing itself (`floppy_init` takes no memory map), and
+knows no address: it is a register port (`floppy_reg_port`,
+`floppy_reg_read(floppy, reg, peek)`), its four select pins for the IWM and
+the SWIM alike.  The boards decode the window: the 68000 compacts through
+one row (`board_io_row_iface`), CPU A12..A9 on the pins, a wide cycle open
+bus; the GLUE, MDU, V8, MCU and MEMC islands with a `BOARD_IO_REG` row on the
+same lines; the IIfx's and the Quadra 900's SWIM IOP through its bypass
+window (`iop_set_bypass_port`).
 
 ## A select that reaches no drive
 

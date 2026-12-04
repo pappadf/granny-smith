@@ -68,10 +68,7 @@ const reg_port8_t scc_reg_port = {.read = stub_port_read, .write = stub_port_wri
 const reg_port8_t ncr5380_reg_port = {.read = stub_port_read, .write = stub_port_write};
 const reg_port8_t floppy_reg_port = {.read = stub_port_read, .write = stub_port_write};
 const reg_port8_t asc_reg_port = {.read = stub_port_read, .write = stub_port_write};
-const memory_interface_t *rbv_get_memory_interface(rbv_t *r) {
-    (void)r;
-    return NULL;
-}
+const reg_port8_t rbv_reg_port = {.read = stub_port_read, .write = stub_port_write};
 uint8_t builtin_rbv_video_vdac_read(nubus_card_t *c, uint32_t off) {
     (void)c;
     (void)off;
@@ -169,11 +166,11 @@ TEST(test_mdu_addr_map) {
     expect_window(m, MDU_MIRROR, 0x16000, BOARD_DEV_FLOPPY, "swim", 2, BOARD_IO_REG);
     // The two MDU-only windows: VDAC ($24000) + RBV ($26000).
     expect_window(m, MDU_MIRROR, 0x24000, BOARD_DEV_VDAC, "vdac", 2, BOARD_IO_NORMAL);
-    expect_window(m, MDU_MIRROR, 0x26000, BOARD_DEV_RBV, "rbv", 2, BOARD_IO_NORMAL);
+    expect_window(m, MDU_MIRROR, 0x26000, BOARD_DEV_RBV, "rbv", 2, BOARD_IO_REG);
     // Gaps unmapped; the 18-bit ($40000) mirror aliases.
     ASSERT_TRUE(board_io_decode(m, MDU_MIRROR, 0x08000) == NULL);
     ASSERT_TRUE(board_io_decode(m, MDU_MIRROR, 0x28000) == NULL);
-    expect_window(m, MDU_MIRROR, 0x26000 + 0x40000, BOARD_DEV_RBV, "rbv", 2, BOARD_IO_NORMAL);
+    expect_window(m, MDU_MIRROR, 0x26000 + 0x40000, BOARD_DEV_RBV, "rbv", 2, BOARD_IO_REG);
 }
 
 // --- Handler rows + decode-miss bookkeeping -------------------------------

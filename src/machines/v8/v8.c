@@ -97,7 +97,7 @@ static void v8_io_bind(config_t *cfg) {
     board_io_bind_port(io, BOARD_DEV_SCSI, cfg->scsi, &ncr5380_reg_port);
     board_io_bind_port(io, BOARD_DEV_ASC, st->asc, &asc_reg_port);
     board_io_bind_port(io, BOARD_DEV_FLOPPY, cfg->floppy, &floppy_reg_port);
-    board_io_bind_dev(io, BOARD_DEV_RBV, st->rbv, rbv_get_memory_interface(st->rbv));
+    board_io_bind_port(io, BOARD_DEV_RBV, st->rbv, &rbv_reg_port);
     board_io_bind_dev(io, BOARD_DEV_VDAC, cfg, &v8_ariel_iface);
 }
 

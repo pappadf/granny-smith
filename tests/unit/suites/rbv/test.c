@@ -155,7 +155,6 @@ void memory_map_remove(memory_map_t *mem, uint32_t addr, void *device) {
 // ============================================================================
 
 static rbv_t *g_rbv;
-static const memory_interface_t *g_rbv_if;
 static int g_irq_rises, g_irq_falls;
 static bool g_irq_state;
 
@@ -170,10 +169,10 @@ static void machine_irq(void *ctx, bool active) {
 }
 
 static uint8_t rrd(uint32_t addr) {
-    return g_rbv_if->read_uint8(g_rbv, addr);
+    return rbv_reg_port.read(g_rbv, addr, false);
 }
 static void rwr(uint32_t addr, uint8_t v) {
-    g_rbv_if->write_uint8(g_rbv, addr, v);
+    rbv_reg_port.write(g_rbv, addr, v);
 }
 
 static void fresh_rbv(void) {
@@ -184,7 +183,6 @@ static void fresh_rbv(void) {
     g_irq_state = false;
     g_rbv = rbv_init(RBV_VARIANT_IICI, 6, NULL);
     ASSERT_TRUE(g_rbv != NULL);
-    g_rbv_if = rbv_get_memory_interface(g_rbv);
     rbv_set_irq_callback(g_rbv, machine_irq, NULL);
 }
 

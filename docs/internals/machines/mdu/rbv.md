@@ -111,7 +111,7 @@ accept-and-log in v1.
 
 ```c
 rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3, checkpoint_t *cp); // RBV_VARIANT_IICI; sense3: the monitor strap (6 = 13" RGB, 7 = none)
-const memory_interface_t *rbv_get_memory_interface(rbv_t *rbv);
+extern const reg_port8_t rbv_reg_port; // registers by their offsets; the island decodes the window
 void rbv_set_irq_callback(rbv_t *rbv, void (*cb)(void *, bool), void *ctx);   // -> IPL 2
 void rbv_set_power_off_callback(rbv_t *rbv, void (*cb)(void *), void *ctx);
 void rbv_set_blank_callback(rbv_t *rbv, void (*cb)(void *, bool video_off), void *ctx); // RvVIDOff, on change

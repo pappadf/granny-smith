@@ -52,7 +52,6 @@ struct oss {
     uint64_t counter_base;
     uint64_t counter_base_ns;
 
-    memory_interface_t memory_interface;
     oss_irq_fn irq_cb;
     oss_control_fn control_cb;
     void *cb_context;
@@ -109,8 +108,8 @@ static uint64_t oss_counter_value(const oss_t *oss) {
 }
 
 // Reads one OSS byte register; an inspection (`peek`) acknowledges nothing.
-static uint8_t oss_reg_read(oss_t *oss, uint32_t addr, bool peek) {
-    uint32_t offset = addr & 0x1fff;
+static uint8_t oss_reg_read(oss_t *oss, unsigned reg, bool peek) {
+    uint32_t offset = reg & 0x1fff;
 
     if (offset <= OSS_LEVEL_LAST)
         return oss->level[offset] & 7u;
@@ -137,33 +136,9 @@ static uint8_t oss_reg_read(oss_t *oss, uint32_t addr, bool peek) {
     return 0;
 }
 
-static uint8_t oss_read_uint8(void *device, uint32_t addr) {
-    return oss_reg_read(device, addr, false);
-}
-static uint8_t oss_peek_uint8(void *device, uint32_t addr) {
-    return oss_reg_read(device, addr, true);
-}
-
-// Reads one OSS word register.
-static uint16_t oss_read_uint16(void *device, uint32_t addr) {
-    uint16_t hi = oss_read_uint8(device, addr);
-    uint16_t lo = oss_read_uint8(device, addr + 1);
-    return (uint16_t)((hi << 8) | lo);
-}
-
-// Reads one OSS long register.
-static uint32_t oss_read_uint32(void *device, uint32_t addr) {
-    uint32_t b0 = oss_read_uint8(device, addr);
-    uint32_t b1 = oss_read_uint8(device, addr + 1);
-    uint32_t b2 = oss_read_uint8(device, addr + 2);
-    uint32_t b3 = oss_read_uint8(device, addr + 3);
-    return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
-}
-
 // Writes one OSS byte register.
-static void oss_write_uint8(void *device, uint32_t addr, uint8_t value) {
-    oss_t *oss = (oss_t *)device;
-    uint32_t offset = addr & 0x1fff;
+static void oss_reg_write(oss_t *oss, unsigned reg, uint8_t value) {
+    uint32_t offset = reg & 0x1fff;
 
     if (offset <= OSS_LEVEL_LAST) {
         oss->level[offset] = value & 7u;
@@ -227,18 +202,15 @@ static void oss_write_uint8(void *device, uint32_t addr, uint8_t value) {
 }
 
 // Writes one OSS word register.
-static void oss_write_uint16(void *device, uint32_t addr, uint16_t value) {
-    oss_write_uint8(device, addr, (uint8_t)(value >> 8));
-    oss_write_uint8(device, addr + 1, (uint8_t)value);
+// The register port's entries (reg_port.h): `reg` is the register's offset
+// in the chip's own space.
+static uint8_t oss_port_read(void *chip, unsigned reg, bool peek) {
+    return oss_reg_read((oss_t *)chip, reg, peek);
 }
-
-// Writes one OSS long register.
-static void oss_write_uint32(void *device, uint32_t addr, uint32_t value) {
-    oss_write_uint8(device, addr, (uint8_t)(value >> 24));
-    oss_write_uint8(device, addr + 1, (uint8_t)(value >> 16));
-    oss_write_uint8(device, addr + 2, (uint8_t)(value >> 8));
-    oss_write_uint8(device, addr + 3, (uint8_t)value);
+static void oss_port_write(void *chip, unsigned reg, uint8_t value) {
+    oss_reg_write((oss_t *)chip, reg, value);
 }
+const reg_port8_t oss_reg_port = {.read = oss_port_read, .write = oss_port_write};
 
 // Creates an OSS instance with ROM-like default source priorities.
 // === Object node: machine.oss ===============================================
@@ -399,7 +371,7 @@ static void oss_set_power_on_defaults(oss_t *oss) {
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
-CHECKPOINT_PREFIX(oss_t, memory_interface);
+CHECKPOINT_PREFIX(oss_t, irq_cb);
 
 oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, struct scheduler *scheduler,
                 checkpoint_t *checkpoint) {
@@ -413,16 +385,6 @@ oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, str
     oss->scheduler = scheduler;
     oss_set_power_on_defaults(oss);
 
-    oss->memory_interface = (memory_interface_t){
-        .read_uint8 = oss_read_uint8,
-        .read_uint16 = oss_read_uint16,
-        .read_uint32 = oss_read_uint32,
-        .write_uint8 = oss_write_uint8,
-        .write_uint16 = oss_write_uint16,
-        .write_uint32 = oss_write_uint32,
-        .peek_uint8 = oss_peek_uint8, // wider peeks compose
-    };
-
     if (checkpoint) {
         // Mirrors oss_checkpoint: one blob, so the two halves cannot drift.
         checkpoint_load_prefix(checkpoint, oss, oss_t);
@@ -433,11 +395,11 @@ oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, str
 }
 
 // Frees an OSS instance.
-// See oss.h.  The prefix up to memory_interface is the chip's own state.
+// See oss.h.  The prefix up to irq_cb is the chip's own state.
 void oss_power_on(oss_t *oss) {
     if (!oss)
         return;
-    memset(oss, 0, offsetof(oss_t, memory_interface));
+    memset(oss, 0, offsetof(oss_t, irq_cb));
     oss_set_power_on_defaults(oss);
     // The counter is running (counter_ctl 0) from zero NOW.  oss_init's
     // base_ns of 0 is right only because a new machine's clock is at 0; left
@@ -465,11 +427,6 @@ void oss_checkpoint(oss_t *oss, checkpoint_t *checkpoint) {
     if (!oss || !checkpoint)
         return;
     checkpoint_save_prefix(checkpoint, oss, oss_t);
-}
-
-// Returns the OSS memory interface.
-const memory_interface_t *oss_get_memory_interface(oss_t *oss) {
-    return oss ? &oss->memory_interface : NULL;
 }
 
 // Sets or clears one OSS source.

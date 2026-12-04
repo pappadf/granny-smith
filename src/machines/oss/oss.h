@@ -9,6 +9,7 @@
 
 #include "checkpoint.h"
 #include "memory.h"
+#include "reg_port.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -40,7 +41,9 @@ void oss_power_on(oss_t *oss);
 void oss_checkpoint(oss_t *oss, checkpoint_t *checkpoint);
 
 // Returns the memory-mapped I/O interface for machine-level address decode.
-const memory_interface_t *oss_get_memory_interface(oss_t *oss);
+// The chip's registers by their offsets in its own space, as a register port
+// (the IIfx's island decodes the window).
+extern const reg_port8_t oss_reg_port;
 
 // Sets or clears one interrupt source latch.
 void oss_set_source(oss_t *oss, int source, bool active);

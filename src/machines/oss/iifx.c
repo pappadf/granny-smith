@@ -175,10 +175,6 @@ typedef struct iifx_state {
     m68k_board_overlay_t overlay; // ROM at $00000000 until the first ROM-window access
     mmu_state_t *mmu;
 
-    const memory_interface_t *oss_iface;
-    const memory_interface_t *scc_iop_iface;
-    const memory_interface_t *swim_iop_iface;
-
     // OSS-extension R/W backing store covering $50F1C000-$50F1FFFF
     // (16 KB).  Populated/probed by the IIfx ROM during POST.
     uint8_t oss_ext[0x4000];
@@ -1040,7 +1036,8 @@ static void iifx_io_ossext_write(config_t *cfg, uint32_t win_off, uint32_t addr,
 static const board_io_range_t iifx_io_ranges_tbl[] = {
     {IO_VIA1, IO_VIA1_END, BOARD_DEV_VIA1, IIFX_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1,
      .reg_shift = 9, .reg_mask = 15},
-    {IO_SCC_IOP, IO_SCC_IOP_END, BOARD_DEV_SCC_IOP, IIFX_IOP_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "scc_iop"},
+    {IO_SCC_IOP, IO_SCC_IOP_END, BOARD_DEV_SCC_IOP, IIFX_IOP_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc_iop",
+     .reg_shift = 1, .reg_mask = 0x1F},
     {IO_SCSI_DMA, IO_SCSI_DMA_END, BOARD_DEV_VIA1, IIFX_SCSI_IO_PENALTY, BOARD_IO_NORMAL, iifx_io_scsidma_read,
      iifx_io_scsidma_write, "scsi_dma", .peek_fn = iifx_io_scsidma_peek},
     {IO_SCSI_REG, IO_SCSI_REG_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_reg",
@@ -1052,10 +1049,11 @@ static const board_io_range_t iifx_io_ranges_tbl[] = {
     {IO_SCSI_DRQ_W, IO_SCSI_DRQ_W_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_drq_w",
      .dir = BOARD_IO_DIR_WRITE},
     {IO_ASC, IO_ASC_END, BOARD_DEV_ASC, IIFX_ASC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "asc", .reg_mask = 0xFFF},
-    {IO_SWIM_IOP, IO_SWIM_IOP_END, BOARD_DEV_SWIM_IOP, IIFX_IOP_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "swim_iop"},
+    {IO_SWIM_IOP, IO_SWIM_IOP_END, BOARD_DEV_SWIM_IOP, IIFX_IOP_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "swim_iop",
+     .reg_shift = 1, .reg_mask = 0x1F},
     {IO_BIU, IO_BIU_END, BOARD_DEV_VIA1, IIFX_BIU_IO_PENALTY, BOARD_IO_NORMAL, iifx_io_biu_read, iifx_io_biu_write,
      "biu"},
-    {IO_OSS, IO_OSS_END, BOARD_DEV_OSS, IIFX_OSS_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "oss"},
+    {IO_OSS, IO_OSS_END, BOARD_DEV_OSS, IIFX_OSS_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "oss", .reg_mask = 0x1FFF},
     // FMC ($24000) + RPU-probe ($1e000): no chip present -- the engine
     // bus-errors like the real BIU30 does when the parity controller / RPU
     // is absent, reporting the address.  The two windows charge nothing on
@@ -1072,15 +1070,11 @@ static const board_io_range_t iifx_io_ranges_tbl[] = {
 static void iifx_io_bind(board_io_t *io, config_t *cfg, iifx_state_t *st, const m68k_board_desc_t *desc) {
     m68k_board_io_install(io, cfg, desc);
     board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
-    io->handle[BOARD_DEV_SCC_IOP] = st->scc_iop;
+    board_io_bind_port(io, BOARD_DEV_SCC_IOP, st->scc_iop, &iop_host_port);
     board_io_bind_port(io, BOARD_DEV_SCSI, cfg->scsi, &ncr5380_reg_port);
     board_io_bind_port(io, BOARD_DEV_ASC, st->asc, &asc_reg_port);
-    io->handle[BOARD_DEV_SWIM_IOP] = st->swim_iop;
-    io->handle[BOARD_DEV_OSS] = st->oss;
-
-    io->iface[BOARD_DEV_SCC_IOP] = st->scc_iop_iface;
-    io->iface[BOARD_DEV_SWIM_IOP] = st->swim_iop_iface;
-    io->iface[BOARD_DEV_OSS] = st->oss_iface;
+    board_io_bind_port(io, BOARD_DEV_SWIM_IOP, st->swim_iop, &iop_host_port);
+    board_io_bind_port(io, BOARD_DEV_OSS, st->oss, &oss_reg_port);
 }
 
 // Read entry-points: the machine-ID register sits above the I/O mirror, so it
@@ -1447,7 +1441,6 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     machine_part_begin(cfg, checkpoint, "oss");
     st->oss = oss_init(iifx_oss_irq_changed, iifx_oss_control, cfg, cfg->scheduler, checkpoint);
     machine_part(cfg, checkpoint, "oss", oss_checkpoint_part, st->oss);
-    st->oss_iface = oss_get_memory_interface(st->oss);
     asc_set_irq_handler(st->asc, iifx_asc_irq, cfg); // sound IRQ → OSS source 8
     scsi_set_irq_callback(cfg->scsi, iifx_scsi_irq, cfg);
     machine_part_begin(cfg, checkpoint, "scc_iop");
@@ -1459,8 +1452,6 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     iop_set_bypass_port(st->swim_iop, &floppy_reg_port, cfg->floppy);
     machine_part(cfg, checkpoint, "swim_iop", part_save_iop, st->swim_iop);
     iop_swim_attach_adb(st->swim_iop, cfg->adb); // ADB is driven through IOP slot 3
-    st->scc_iop_iface = iop_get_memory_interface(st->scc_iop);
-    st->swim_iop_iface = iop_get_memory_interface(st->swim_iop);
 
     // All device interfaces are cached — install the board's I/O window table
     // into the shared-engine context registered above.

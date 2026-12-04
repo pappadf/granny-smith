@@ -40,11 +40,11 @@ immediately (`scsi_53c96_dreq` feeds DAFB's control-register bit 9
 readback). The transfer counter is lazy/counter-driven — there is no
 holding buffer.
 
-The 68K islands (MCU, AV) reach the chip as plain device rows
-(`BOARD_DEV_SCSI96` / `BOARD_DEV_SCSI96_EXT`) through
-`scsi_53c96_get_memory_interface()`: the register window decodes with
-`BOARD_IO_STRIDE_16` (A3-A0 on A7-A4) to sub-offsets 0-15, and the
-aperture is a `BOARD_IO_FIXED` row at sub-offset `SCSI_53C96_PDMA_SUB`.
+The 68K islands (MCU, MEMC, AV) reach the chip through its register port
+(`scsi_53c96_reg_port`, slots `BOARD_DEV_SCSI96` / `BOARD_DEV_SCSI96_EXT`):
+the register window is a `BOARD_IO_REG` row (A3-A0 on A7-A4), and the
+pseudo-DMA aperture a `BOARD_IO_DACK` row, whose /DACK cycles are the port's
+`dack_read` / `dack_write`.
 
 ## Behaviours the Mac software pins
 

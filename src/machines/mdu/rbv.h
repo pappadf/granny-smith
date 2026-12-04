@@ -20,6 +20,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "memory.h"
+#include "reg_port.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -51,7 +52,7 @@ typedef enum rbv_variant {
 // (RvMonP bits 3-5: 6 = Macintosh II 13" RGB, 7 = nothing connected),
 // optionally restoring plain-data state -- the strap with it -- from a
 // checkpoint.  Does not register itself in the memory map — the machine's
-// I/O dispatcher forwards the $50F26000 window to rbv_get_memory_interface().
+// I/O island decodes the $50F26000 window and calls rbv_reg_port.
 rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3, checkpoint_t *cp);
 void rbv_delete(rbv_t *rbv);
 // /RESET: the registers back to their power-on values, keeping the wiring,
@@ -64,8 +65,9 @@ void part_save_rbv(void *obj, checkpoint_t *cp);
 
 // === Wiring =================================================================
 
-// Memory-mapped register interface (offsets relative to the RBV base).
-const memory_interface_t *rbv_get_memory_interface(rbv_t *rbv);
+// The chip's registers by their offsets in its own space, as a register port
+// (the MDU and V8 islands decode the window).
+extern const reg_port8_t rbv_reg_port;
 
 // Combined-interrupt callback — fires whenever RBV's aggregated interrupt
 // state changes.  The machine routes this to its IPL-2 source.

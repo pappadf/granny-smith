@@ -7,7 +7,7 @@
 //
 // This header exposes the names used by the System ROM's IOP Manager
 // for mailbox geometry and message states, plus the public API our
-// machine code uses (iop_init / iop_delete / iop_get_memory_interface /
+// machine code uses (iop_init / iop_delete / iop_host_port /
 // iop_checkpoint).
 //
 // The internal PIC register surface (host-side iopStatCtl bits, on-die
@@ -122,9 +122,9 @@ void iop_checkpoint(iop_t *iop, checkpoint_t *checkpoint);
 struct adb;
 void iop_swim_attach_adb(iop_t *iop, struct adb *adb);
 
-// Returns the host-side memory-mapped I/O interface for the PIC's $2000-byte
-// aperture (VIA1+5 .. VIA1+6 range on IIfx; see iifx.c for the address
-// decode that routes 0x50F12000-0x50F13FFF to the SWIM IOP).
-const memory_interface_t *iop_get_memory_interface(iop_t *iop);
+// The PIC's host side as a register port: `reg` is its five register-select
+// pins ($10-$1F the front-side device map).  The board decodes the aperture
+// (the IIfx and the Quadra 900 wire the pins to A1-A5).
+extern const reg_port8_t iop_host_port;
 
 #endif // IOP_H

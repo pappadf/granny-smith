@@ -73,11 +73,13 @@ re-armed, then the common devices), and both map RAM back at zero with
    mask (`compact_scsi_irq_update`, source `COMPACT_IRQ_SCSI`).
 
 On the SE FDHD and Classic the SWIM sits in the IWM's window with the same
-A9-A12 register decode: `compact_init` maps either chip with one call,
-`floppy_map_stride_window` (`floppy.c`). The two chips' windows still
-differ on a 16/32-bit access, which no compact ROM makes: the IWM's answers
-open bus and logs the bus address, the SWIM's hands the access to the
-chip's own open-bus handlers at the decoded register index (see §7).
+A12..A9 register decode.  The board decodes each of its chips' apertures
+itself, as rows through `board_io_row_iface`, and calls the chip's register
+port: the VIA (`$E80000`, upper lane), the SCC (`$800000`, A/B on A1, D/C on
+A2), the 5380 (`$580000`, A6..A4, with A9 at register 0's offsets the /DACK
+alias) and the floppy controller (`$D80000`, A12..A9).  A 16/32-bit cycle to
+the SCC, the 5380 or the floppy controller reads open bus, as their own
+handlers used to answer it.
 
 ## 2. Key types & files
 
