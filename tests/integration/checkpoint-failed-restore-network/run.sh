@@ -11,7 +11,7 @@ quit()
 EOS
 run "$TEST_TMPDIR/save.lua" > "$TEST_TMPDIR/save.log" 2>&1
 cp "$TEST_TMPDIR/a.gs" "$TEST_TMPDIR/cut.gs"
-truncate -s -8 "$TEST_TMPDIR/cut.gs"
+python3 "$(dirname "$0")/../lib/cut-checkpoint.py" "$TEST_TMPDIR/cut.gs"
 
 cat > "$TEST_TMPDIR/load.lua" << EOS
 scheduler.run(3000000)

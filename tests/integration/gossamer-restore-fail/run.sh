@@ -25,10 +25,10 @@ GS_STORAGE_CACHE="$STORAGE_CACHE" $HEADLESS_BIN \
     script="$TEST_TMPDIR/step1.lua" \
     --speed=turbo
 
-# The stream ends in the event queue, which is restored after the whole
+# The part written last is the event queue, restored after the whole
 # machine -- the ATA cells included -- has been built.
 cp "$CHECKPOINT_FILE" "$TRUNCATED_FILE"
-truncate -s -8 "$TRUNCATED_FILE"
+python3 "$(dirname "$0")/../lib/cut-checkpoint.py" "$TRUNCATED_FILE"
 
 echo ""
 echo "Step 2: boot 9.2.1 with an ATA disk, fail the restore, finish the boot"

@@ -25,7 +25,7 @@ quit()
 EOS
     run "$model" "$rom" "$TEST_TMPDIR/save.lua" > "$TEST_TMPDIR/save.log" 2>&1
     cp "$cp" "$cut"
-    truncate -s -8 "$cut"
+    python3 "$(dirname "$0")/../lib/cut-checkpoint.py" "$cut"
 
     cat > "$TEST_TMPDIR/control.lua" << EOS
 scheduler.run(2000000)
@@ -88,7 +88,7 @@ quit()
 EOS
     run "$model" "$rom" "$TEST_TMPDIR/tree-save.lua" > /dev/null 2>&1
     cp "$cp" "$cut"
-    truncate -s -8 "$cut"
+    python3 "$(dirname "$0")/../lib/cut-checkpoint.py" "$cut"
     # 30 M: past the IIcx ROM's interrupts-masked RAM pass (~9.9 M to ~27.9 M
     # instructions), where Ticks stands still.  The logpoint window below
     # must lie where the VBL is running, or "it stopped firing" is just the

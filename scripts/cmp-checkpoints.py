@@ -4,8 +4,8 @@
 #
 # cmp-checkpoints.py — the predecoded cores' differential oracle.
 #
-# Decodes two v2 (consolidated) checkpoints block by block and compares the
-# guest state they carry.  Two kinds of bytes are NOT guest state and are
+# Decodes two consolidated checkpoints block by block, part by part, and
+# compares the guest state they carry.  Two kinds of bytes are NOT guest state and are
 # masked: the storage bookkeeping (backing-file paths and delta ids, which
 # name each run's own storage cache) and 8-byte-aligned words that hold HOST
 # POINTERS in both files (cpu_t/ppc_t and several device structs are written verbatim,
@@ -20,7 +20,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
-from gscheckpoint import CheckpointFormatError, decode_blocks, diff_block, is_storage_block
+from gscheckpoint import CheckpointFormatError, block_name, decode_blocks, diff_block, is_storage_block
 
 
 def compare(a, b, verbose):
@@ -29,30 +29,30 @@ def compare(a, b, verbose):
         return False
     ok = True
     for ba, bb in zip(a, b):
-        fa, la, da, db = ba.file, ba.line, ba.data, bb.data
-        if (ba.file, ba.line, ba.tag, ba.kind) != (bb.file, bb.line, bb.tag, bb.kind):
-            print("block identity differs: %s:%d/%s vs %s:%d/%s" % (fa, la, ba.kind, bb.file, bb.line, bb.kind))
+        na, da, db = block_name(ba), ba.data, bb.data
+        if (ba.part, ba.ordinal, ba.tag, ba.kind) != (bb.part, bb.ordinal, bb.tag, bb.kind):
+            print("block identity differs: %s/%s vs %s/%s" % (na, ba.kind, block_name(bb), bb.kind))
             return False
         if is_storage_block(ba):
             if verbose:
-                print("skip  %s:%d (host storage bookkeeping)" % (fa, la))
+                print("skip  %s (host storage bookkeeping)" % na)
             continue
         if da == db:
             if verbose:
-                print("same  %s:%d %d bytes" % (fa, la, len(da)))
+                print("same  %s %d bytes" % (na, len(da)))
             continue
         if len(da) != len(db):
-            print("DIFF  %s:%d size %d vs %d" % (fa, la, len(da), len(db)))
+            print("DIFF  %s size %d vs %d" % (na, len(da), len(db)))
             ok = False
             continue
-        bad = diff_block(fa, da, db)
+        bad = diff_block(ba.part, da, db)
         if bad:
             ok = False
-            print("DIFF  %s:%d %d byte(s): %s" % (fa, la, len(bad), ", ".join("%#x" % x for x in bad[:16])))
+            print("DIFF  %s %d byte(s): %s" % (na, len(bad), ", ".join("%#x" % x for x in bad[:16])))
             for x in bad[:8]:
                 print("      +%#x: %02x vs %02x" % (x, da[x], db[x]))
         elif verbose:
-            print("same  %s:%d %d bytes (host pointers masked)" % (fa, la, len(da)))
+            print("same  %s %d bytes (host pointers masked)" % (na, len(da)))
     return ok
 
 

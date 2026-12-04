@@ -26,14 +26,12 @@
 //   guard disabled                          test that failed
 //   --------------------------------------  ----------------------------------
 //   build-ID comparison                     foreign_build_id_is_refused
-//   v3 block size check                     corrupt_quick_payload_is_refused
 //   checkpoint_read_count's cap             bounded_count_refuses_over_cap
 //   checkpoint_read_string's terminator     bounded_string_terminates_...
-//   v2 size-header short read               NONE -- see truncated_stream_...
-//   CP_MAX_FNAME cap                        NONE -- see block_header_filen...
+//   size-header short read                  NONE -- see truncated_stream_...
 //   rle_decode's subtraction form           NONE -- 64-bit host, see below
 //
-// The last three rows are the honest part.  Each of those guards is backed by
+// The last two rows are the honest part.  Each of those guards is backed by
 // another that reaches the same verdict on THIS host, so disabling one alone
 // leaves the suite green; the comment on each test says which guard actually
 // caught it and why the one under test still matters on the 32-bit shipping
@@ -143,6 +141,44 @@ static void poke(const char *path, long off, const void *data, size_t len) {
     fclose(f);
 }
 
+// The file's layout, as checkpoint.c writes it: a header of signature (8),
+// build id, kind and three reserved bytes, five u64 section fields
+// (description offset and size, files offset and size, index offset), the
+// index entry count (u32) and four reserved bytes; the index is the file's
+// tail, one entry per part: name (32), offset u64, size u64, flags u32 and
+// four reserved bytes.
+#define HDR_INDEX_OFF   (8 + BUILD_ID_LEN + 4 + 4 * 8)
+#define HDR_INDEX_COUNT (HDR_INDEX_OFF + 8)
+#define INDEX_ENTRY_LEN (32 + 8 + 8 + 4 + 4)
+
+// Read `len` bytes at `off`
+static void peek(const char *path, long off, void *data, size_t len) {
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return;
+    fseek(f, off, SEEK_SET);
+    size_t got = fread(data, 1, len, f);
+    (void)got;
+    fclose(f);
+}
+
+// The file offset of index entry `i`
+static long index_entry_at(const char *path, uint32_t i) {
+    uint64_t off = 0;
+    peek(path, HDR_INDEX_OFF, &off, sizeof off);
+    return (long)off + (long)i * INDEX_ENTRY_LEN;
+}
+
+// Shrink part `i`'s size in the index by `by` bytes: the file stays
+// consistent, but the part claims fewer bytes than its blocks hold.
+static void shrink_part(const char *path, uint32_t i, uint64_t by) {
+    long at = index_entry_at(path, i) + 32 + 8;
+    uint64_t size = 0;
+    peek(path, at, &size, sizeof size);
+    size -= by;
+    poke(path, at, &size, sizeof size);
+}
+
 // Write a small, valid checkpoint of the given kind: three blocks whose
 // contents are distinctive enough to detect cross-loading.
 static const uint32_t BLOCK_A = 0xA1A2A3A4u;
@@ -249,48 +285,44 @@ TEST(truncated_stream_sets_error_not_garbage) {
     write_valid(CHECKPOINT_KIND_CONSOLIDATED);
     long full = file_size(CP_PATH);
     ASSERT_TRUE(full > 0);
-    // Cut the last block in half.  The header and the first blocks survive, so
-    // the reader gets far enough to matter.
+    // A file cut short loses its index, which is its tail: the reader refuses
+    // it at open, before any part is read.
     truncate_to(CP_PATH, full - 6);
+    ASSERT_TRUE(checkpoint_open_read(CP_PATH) == NULL);
 
+    // A part whose blocks run past its end: the index is intact, but the part
+    // claims six bytes fewer than its last block holds.
+    write_valid(CHECKPOINT_KIND_CONSOLIDATED);
+    shrink_part(CP_PATH, 0, 6);
     checkpoint_t *cp = checkpoint_open_read(CP_PATH);
     ASSERT_TRUE(cp != NULL);
+    ASSERT_TRUE(checkpoint_part_open(cp, ""));
     uint32_t a = 0;
     uint64_t b = 0;
     uint16_t c = 0xFFFF;
     system_read_checkpoint_data(cp, &a, sizeof(a));
     system_read_checkpoint_data(cp, &b, sizeof(b));
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 0);
     system_read_checkpoint_data(cp, &c, sizeof(c));
-    // The contract that matters: a short file is an ERROR, not a silent
-    // half-restore.  Three subsystems once restored nothing and reported
-    // success; this is the same failure mode one level down.
-    //
-    // Scope of this test, measured rather than assumed.  The v2 read path has
-    // FOUR independent guards, any one of which catches a truncated stream:
-    // the size-header short read, the stored_size/size mismatch, the
-    // compression-flag short read, and the data short read.  Disabling any one
-    // of them -- or the first two together -- leaves this test passing.  So it
-    // pins the CONTRACT, not a particular guard, and it is deliberately not
-    // claimed as the injection test for any single line.  That is the right
-    // shape here: which guard fires is an implementation detail that can
-    // move, and a test coupled to one of them would have to be rewritten by
-    // the work it is meant to protect.
+    // The contract that matters: a short part is an ERROR, not a silent
+    // half-restore, and the failed read leaves zeros.  (Which guard fires --
+    // the header's short read or the data's -- is an implementation detail.)
     ASSERT_EQ_INT(checkpoint_has_error(cp), 1);
+    ASSERT_TRUE(c == 0);
     checkpoint_close(cp);
     cp_unlink();
 }
 
 // === Block-order divergence =================================================
 //
-// The stream is positional: no version, and order is checked only by size
-// and by the per-block tags.  Ordering integrity rests on two lists in two
-// functions staying in sync, and they have not always -- the IIfx saved
-// ASC/ADB/floppy and restored ASC/floppy/ADB, which broke checkpoint.load on
-// that machine outright.  In the consolidated format a size mismatch is at
-// least caught.  This test pins that much; the per-block tags (Block identity,
+// Within a part the stream is positional: order is checked by size and by
+// the per-block tags.  Ordering integrity rests on a part's save and restore
+// staying in sync, and they have not always -- the IIfx saved ASC/ADB/floppy
+// and restored ASC/floppy/ADB, which broke checkpoint.load on that machine
+// outright.  A size mismatch is caught; the per-block tags (Block identity,
 // below) catch the SAME-sized case too.
 
-TEST(block_size_divergence_is_caught_in_v2) {
+TEST(block_size_divergence_is_caught) {
     write_valid(CHECKPOINT_KIND_CONSOLIDATED);
     checkpoint_t *cp = checkpoint_open_read(CP_PATH);
     ASSERT_TRUE(cp != NULL);
@@ -382,18 +414,18 @@ TEST(rle_length_guard_wraps_on_32bit_targets) {
     ASSERT_EQ_INT(guard_fixed_32(64, 1, 64), 1); // no room left
 }
 
-// A corrupt compressed payload must be refused by the real decoder rather than
-// decoded into whatever it happens to reach.  This runs the actual quick-format
-// read path, so unlike the arithmetic test above it exercises rle_decode itself.
+// A corrupt quick checkpoint must be refused rather than read into whatever
+// its damaged blocks happen to hold.  This runs the actual read path of the
+// format the browser writes every 15 seconds.
 TEST(corrupt_quick_payload_is_refused) {
     write_valid(CHECKPOINT_KIND_QUICK);
     long sz = file_size(CP_PATH);
     ASSERT_TRUE(sz > 0);
-    // Scribble over the tail of the compressed payload.  Whatever the reader
-    // makes of it, it must not report success.
+    // Scribble over the tail of the blocks, just before the index.  Whatever
+    // the reader makes of it, it must not report success.
     uint8_t junk[16];
     memset(junk, 0xFF, sizeof(junk));
-    poke(CP_PATH, sz - (long)sizeof(junk), junk, sizeof(junk));
+    poke(CP_PATH, index_entry_at(CP_PATH, 0) - (long)sizeof(junk), junk, sizeof(junk));
 
     checkpoint_t *cp = checkpoint_open_read(CP_PATH);
     if (cp) {
@@ -414,7 +446,7 @@ TEST(corrupt_quick_payload_is_refused) {
     cp_unlink();
 }
 
-// A v2 block larger than one RLE piece (4 MB) is encoded piece by piece and
+// A block larger than one RLE piece (4 MB) is encoded piece by piece and
 // decoded straight from the file (S1018-05: a 768 MB machine's RAM block used
 // to cost a second RAM-sized buffer each way).  The content mixes literals
 // with a run that spans the piece boundary, and a block written after it
@@ -469,10 +501,12 @@ TEST(truncated_large_block_is_refused) {
     ASSERT_TRUE(cp != NULL);
     system_write_checkpoint_data(cp, big, n);
     ASSERT_TRUE(checkpoint_close(cp));
-    truncate_to(CP_PATH, file_size(CP_PATH) - 1000);
+    // The part claims 1000 bytes fewer than the compressed block holds
+    shrink_part(CP_PATH, 0, 1000);
 
     cp = checkpoint_open_read(CP_PATH);
     ASSERT_TRUE(cp != NULL);
+    ASSERT_TRUE(checkpoint_part_open(cp, ""));
     system_read_checkpoint_data(cp, big, n);
     ASSERT_EQ_INT(checkpoint_has_error(cp), 1);
     checkpoint_close(cp);
@@ -643,62 +677,170 @@ TEST(sparse_page_count_is_bounded) {
     cp_unlink();
 }
 
-// The filename length in its own right: it is in the v2 BLOCK HEADER, below the
-// system_read_checkpoint_data layer the helpers above sit on, so it has its own
-// bounded reader and needs its own test.  The block header stores the save
-// site's __FILE__, which is this file -- so the stream contains the literal
-// path, and the four bytes before it are the length to poison.
-TEST(block_header_filename_length_is_bounded) {
+// The index is read before any part, and every field of it is a value off
+// disk: the entry count drives an allocation and a loop, the offsets drive
+// seeks.  Each corruption below must be refused at open.
+TEST(corrupt_index_is_refused_at_open) {
+    // count: one more entry than the file holds
     write_valid(CHECKPOINT_KIND_CONSOLIDATED);
+    uint32_t count = 0;
+    peek(CP_PATH, HDR_INDEX_COUNT, &count, sizeof count);
+    ASSERT_EQ_INT((int)count, 1);
+    uint32_t more = count + 1, huge = 0xFFFFFFF0u;
+    poke(CP_PATH, HDR_INDEX_COUNT, &more, sizeof more);
+    ASSERT_TRUE(checkpoint_open_read(CP_PATH) == NULL);
+    poke(CP_PATH, HDR_INDEX_COUNT, &huge, sizeof huge);
+    ASSERT_TRUE(checkpoint_open_read(CP_PATH) == NULL);
 
-    long sz = file_size(CP_PATH);
-    ASSERT_TRUE(sz > 0);
-    uint8_t *buf = (uint8_t *)malloc((size_t)sz);
-    FILE *f = fopen(CP_PATH, "rb");
-    size_t got = fread(buf, 1, (size_t)sz, f);
-    fclose(f);
+    // a part whose size runs past the blocks section into the index
+    write_valid(CHECKPOINT_KIND_CONSOLIDATED);
+    shrink_part(CP_PATH, 0, (uint64_t)-8); // grows it by eight
+    ASSERT_TRUE(checkpoint_open_read(CP_PATH) == NULL);
 
-    // Locate this file's name inside the first block header.  It must be the
-    // WHOLE __FILE__ string, not a suffix of it: the layout is
-    // [uint64 size][uint32 fname_len][fname bytes][int32 line][uint8 flag],
-    // so the length sits four bytes before the START of the path.  Matching a
-    // suffix put `at - 4` inside the path text, and the first version of this
-    // test poisoned four characters of the filename instead of its length --
-    // which the reader tolerated, because the name is diagnostic only.
-    const char *needle = __FILE__;
-    size_t nlen = strlen(needle);
-    long at = -1;
-    for (size_t i = 0; i + nlen <= got; i++) {
-        if (memcmp(buf + i, needle, nlen) == 0) {
-            at = (long)i;
-            break;
-        }
+    // a part offset inside the header
+    write_valid(CHECKPOINT_KIND_QUICK);
+    uint64_t zero = 0;
+    poke(CP_PATH, index_entry_at(CP_PATH, 0) + 32, &zero, sizeof zero);
+    ASSERT_TRUE(checkpoint_open_read(CP_PATH) == NULL);
+
+    // a name with no terminator, and a flag this build does not know
+    write_valid(CHECKPOINT_KIND_CONSOLIDATED);
+    long e = index_entry_at(CP_PATH, 0);
+    poke(CP_PATH, e, "0123456789abcdef0123456789abcdef", 32);
+    ASSERT_TRUE(checkpoint_open_read(CP_PATH) == NULL);
+    write_valid(CHECKPOINT_KIND_CONSOLIDATED);
+    uint32_t flag = 1;
+    poke(CP_PATH, index_entry_at(CP_PATH, 0) + 32 + 16, &flag, sizeof flag);
+    ASSERT_TRUE(checkpoint_open_read(CP_PATH) == NULL);
+
+    // two parts of one name
+    cp_unlink();
+    checkpoint_t *cp = checkpoint_open_write(CP_PATH, CHECKPOINT_KIND_CONSOLIDATED);
+    ASSERT_TRUE(cp != NULL);
+    checkpoint_part_begin(cp, "a");
+    system_write_checkpoint_data(cp, &count, sizeof count);
+    checkpoint_part_begin(cp, "b");
+    system_write_checkpoint_data(cp, &count, sizeof count);
+    ASSERT_TRUE(checkpoint_close(cp));
+    poke(CP_PATH, index_entry_at(CP_PATH, 1), "a", 2);
+    ASSERT_TRUE(checkpoint_open_read(CP_PATH) == NULL);
+    cp_unlink();
+}
+
+// === Parts ==================================================================
+//
+// A part is found by its name, so a restore may open parts in any order --
+// the order a machine is built in need not be the order it was saved in.
+// What it may not do is read past a part, leave part of one unread, open one
+// the file does not have or one twice, or leave one of the file's parts
+// unopened.
+
+// Two parts, "a" (two blocks) and "b" (one)
+static void write_two_parts(checkpoint_kind_t kind) {
+    cp_unlink();
+    checkpoint_t *cp = checkpoint_open_write(CP_PATH, kind);
+    ASSERT_TRUE(cp != NULL);
+    uint32_t a = BLOCK_A;
+    uint64_t b = BLOCK_B;
+    uint16_t c = BLOCK_C;
+    checkpoint_part_begin(cp, "a");
+    system_write_checkpoint_data(cp, &a, sizeof a, "a");
+    system_write_checkpoint_data(cp, &b, sizeof b, "b");
+    checkpoint_part_begin(cp, "b");
+    system_write_checkpoint_data(cp, &c, sizeof c, "c");
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 0);
+    ASSERT_TRUE(checkpoint_close(cp));
+}
+
+TEST(parts_are_found_by_name_in_any_order) {
+    checkpoint_kind_t kinds[] = {CHECKPOINT_KIND_CONSOLIDATED, CHECKPOINT_KIND_QUICK};
+    for (int k = 0; k < 2; k++) {
+        write_two_parts(kinds[k]);
+        checkpoint_t *cp = checkpoint_open_read(CP_PATH);
+        ASSERT_TRUE(cp != NULL);
+        ASSERT_EQ_INT((int)checkpoint_get_kind(cp), (int)kinds[k]);
+        ASSERT_TRUE(checkpoint_has_part(cp, "a") && checkpoint_has_part(cp, "b"));
+        ASSERT_TRUE(!checkpoint_has_part(cp, "c"));
+        ASSERT_TRUE(checkpoint_unread_part(cp) != NULL);
+        uint32_t a = 0;
+        uint64_t b = 0;
+        uint16_t c = 0;
+        ASSERT_TRUE(checkpoint_part_open(cp, "b"));
+        system_read_checkpoint_data(cp, &c, sizeof c, "c");
+        ASSERT_TRUE(checkpoint_part_end(cp));
+        ASSERT_TRUE(checkpoint_part_open(cp, "a"));
+        system_read_checkpoint_data(cp, &a, sizeof a, "a");
+        system_read_checkpoint_data(cp, &b, sizeof b, "b");
+        ASSERT_TRUE(checkpoint_part_end(cp));
+        ASSERT_EQ_INT(checkpoint_has_error(cp), 0);
+        ASSERT_TRUE(a == BLOCK_A && b == BLOCK_B && c == BLOCK_C);
+        ASSERT_TRUE(checkpoint_unread_part(cp) == NULL);
+        checkpoint_close(cp);
     }
-    free(buf);
-    ASSERT_TRUE(at >= 4); // the length sits immediately before the name
+    cp_unlink();
+}
 
-    uint32_t huge = 0xFFFFFFFFu;
-    poke(CP_PATH, at - 4, &huge, sizeof(huge));
-
+TEST(a_part_bounds_its_reads) {
+    write_two_parts(CHECKPOINT_KIND_CONSOLIDATED);
     checkpoint_t *cp = checkpoint_open_read(CP_PATH);
     ASSERT_TRUE(cp != NULL);
+    ASSERT_TRUE(checkpoint_part_open(cp, "b"));
+    uint16_t c = 0;
+    uint32_t more = 0xFFFFFFFFu;
+    system_read_checkpoint_data(cp, &c, sizeof c, "c");
+    // One read past the part's last block: it is not "a"'s first block
+    system_read_checkpoint_data(cp, &more, sizeof more);
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 1);
+    ASSERT_TRUE(more == 0);
+    checkpoint_close(cp);
+    cp_unlink();
+}
+
+TEST(a_part_left_partly_unread_is_an_error) {
+    write_two_parts(CHECKPOINT_KIND_QUICK);
+    checkpoint_t *cp = checkpoint_open_read(CP_PATH);
+    ASSERT_TRUE(cp != NULL);
+    ASSERT_TRUE(checkpoint_part_open(cp, "a"));
     uint32_t a = 0;
-    system_read_checkpoint_data(cp, &a, sizeof(a));
+    system_read_checkpoint_data(cp, &a, sizeof a, "a");
+    ASSERT_TRUE(!checkpoint_part_end(cp));
     ASSERT_EQ_INT(checkpoint_has_error(cp), 1);
     checkpoint_close(cp);
     cp_unlink();
+}
 
-    // Scope, measured: removing the CP_MAX_FNAME cap leaves this test passing,
-    // because a four-billion-byte malloc fails on this host and the
-    // out-of-memory branch flags the checkpoint instead.  So this pins the
-    // contract -- an absurd length is refused -- and not the cap specifically.
-    //
-    // The cap is still the guard that matters, and the reason it cannot be
-    // isolated here is the same reason the rle_decode guard cannot be: word
-    // size.  On the 32-bit wasm heap a 4 GB request is the entire address
-    // space, and the point of the cap is that the allocation is never
-    // ATTEMPTED.  A 64-bit host with 100+ GB of address space reaches the same
-    // verdict by a route the shipping target does not have.
+TEST(a_missing_or_repeated_part_is_an_error) {
+    write_two_parts(CHECKPOINT_KIND_CONSOLIDATED);
+    checkpoint_t *cp = checkpoint_open_read(CP_PATH);
+    ASSERT_TRUE(cp != NULL);
+    ASSERT_TRUE(!checkpoint_part_open(cp, "scc"));
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 1);
+    checkpoint_close(cp);
+
+    cp = checkpoint_open_read(CP_PATH);
+    ASSERT_TRUE(cp != NULL);
+    uint16_t c = 0;
+    ASSERT_TRUE(checkpoint_part_open(cp, "b"));
+    system_read_checkpoint_data(cp, &c, sizeof c, "c");
+    ASSERT_TRUE(checkpoint_part_end(cp));
+    ASSERT_TRUE(!checkpoint_part_open(cp, "b"));
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 1);
+    checkpoint_close(cp);
+
+    // The writer refuses a second part of one name, and a name too long for
+    // the index
+    cp = checkpoint_open_write(CP_PATH, CHECKPOINT_KIND_CONSOLIDATED);
+    ASSERT_TRUE(cp != NULL);
+    checkpoint_part_begin(cp, "a");
+    checkpoint_part_begin(cp, "a");
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 1);
+    ASSERT_TRUE(!checkpoint_close(cp));
+    cp = checkpoint_open_write(CP_PATH, CHECKPOINT_KIND_QUICK);
+    ASSERT_TRUE(cp != NULL);
+    checkpoint_part_begin(cp, "a-part-name-of-thirty-two-bytes!");
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 1);
+    checkpoint_close(cp);
+    cp_unlink();
 }
 
 // The path inside a FILE block (a ROM or card-ROM reference) has its own
@@ -762,8 +904,8 @@ TEST(file_block_path_length_is_bounded) {
 
 // === Block identity =========================================================
 //
-// The stream is positional and BOTH formats compare only a size, so two
-// same-sized blocks in the wrong order cross-load in silence.  The IIfx did
+// Within a part the stream is positional, and a size alone cannot tell two
+// same-sized blocks in the wrong order apart: they cross-load in silence.  The IIfx did
 // exactly that: it saved ASC -> ADB -> floppy and restored ASC -> floppy ->
 // ADB.
 //
@@ -774,8 +916,8 @@ TEST(file_block_path_length_is_bounded) {
 // machine that saves ADB.
 //
 // A source location cannot serve as the tag: the writer and reader sit at
-// different lines, which is why the stored __FILE__/__LINE__ is a diagnostic
-// and not a check.
+// different lines.  The reader's __FILE__/__LINE__ names a failing read in
+// the diagnostic; nothing of the writer's is stored.
 
 TEST(matching_tags_round_trip) {
     cp_unlink();
@@ -871,7 +1013,7 @@ int main(void) {
     RUN(foreign_build_id_is_refused);
     RUN(load_method_says_a_foreign_build_saved_it);
     RUN(truncated_stream_sets_error_not_garbage);
-    RUN(block_size_divergence_is_caught_in_v2);
+    RUN(block_size_divergence_is_caught);
     RUN(failed_read_zeroes_its_destination_consolidated);
     RUN(failed_read_zeroes_its_destination_quick);
     RUN(rle_length_guard_wraps_on_32bit_targets);
@@ -885,7 +1027,11 @@ int main(void) {
     RUN(bounded_blob_round_trips_and_refuses_over_cap);
     RUN(sparse_pages_round_trip_and_refuse_a_bad_index);
     RUN(sparse_page_count_is_bounded);
-    RUN(block_header_filename_length_is_bounded);
+    RUN(corrupt_index_is_refused_at_open);
+    RUN(parts_are_found_by_name_in_any_order);
+    RUN(a_part_bounds_its_reads);
+    RUN(a_part_left_partly_unread_is_an_error);
+    RUN(a_missing_or_repeated_part_is_an_error);
     RUN(file_block_path_length_is_bounded);
     RUN(matching_tags_round_trip);
     RUN(swapped_same_sized_blocks_fail_by_name);

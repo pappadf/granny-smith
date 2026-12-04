@@ -52,6 +52,36 @@ void checkpoint_set_error(checkpoint_t *checkpoint);
 // Returns the kind of an open checkpoint
 checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint);
 
+// === Parts ===
+//
+// A checkpoint is a set of named parts, each one contiguous run of blocks,
+// found through the file's index by name (machine_parts.h names a machine's).
+
+// Writing: start the part `name`; what is written next belongs to it, until
+// the next part begins.  A name longer than 31 bytes, or one already written,
+// flags the checkpoint.  Blocks written before any part belong to an
+// unnamed one.
+void checkpoint_part_begin(checkpoint_t *checkpoint, const char *name);
+
+// Reading: position the stream at the part `name` and limit reads to it.
+// A part the file does not have, or one already read, flags the checkpoint
+// and returns false.  Before any part is opened, reads run front to back
+// through every part.
+bool checkpoint_part_open(checkpoint_t *checkpoint, const char *name);
+
+// Reading: the open part's restore is done.  A part with bytes left unread
+// was written by a save its restore disagrees with: flags the checkpoint
+// and returns false.
+bool checkpoint_part_end(checkpoint_t *checkpoint);
+
+// Reading: the name of a part the file holds that no one opened, or NULL.
+// A restore that built a machine without reading every part did not build
+// the machine that was saved.
+const char *checkpoint_unread_part(checkpoint_t *checkpoint);
+
+// Whether the file (reading) or the stream so far (writing) has part `name`.
+bool checkpoint_has_part(checkpoint_t *checkpoint, const char *name);
+
 // === Liveness during long checkpoint work ===
 
 // Called on every block read or written.  A checkpoint of a machine with a
@@ -61,7 +91,7 @@ checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint);
 // still working.  The default does nothing.
 void checkpoint_busy_heartbeat(void);
 
-// === Block I/O (with file:line metadata for diagnostics) ===
+// === Block I/O (the call site's file:line names it in a diagnostic) ===
 
 // Reads a data block from the checkpoint with size and tag validation
 void system_read_checkpoint_data_loc(checkpoint_t *checkpoint, void *data, size_t size, const char *tag,
@@ -73,14 +103,13 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
 
 // === Block tags ===
 //
-// A machine's checkpoint is the list of its parts in construction order, each
-// followed by its name (machine_parts.h), so a part that is not where the
-// machine being built expects it fails at that part.  Within a part, blocks
-// are read in the order they were written, and the tags catch a part whose
-// own save and restore disagree -- different sizes would surface as a
-// confusing mismatch a block later, and **equal sizes would not be detected
-// at all**: the IIfx once saved ASC -> ADB -> floppy and restored ASC ->
-// floppy -> ADB.
+// A machine's checkpoint is a set of named parts (machine_parts.h), found by
+// name, so a part read by the wrong machine fails at that part.  Within a
+// part, blocks are read in the order they were written, and the tags catch
+// a part whose own save and restore disagree -- different sizes would
+// surface as a confusing mismatch a block later, and **equal sizes would not
+// be detected at all**: the IIfx once saved ASC -> ADB -> floppy and
+// restored ASC -> floppy -> ADB.
 //
 // So every block carries a 32-bit tag beside its size.  Pass an optional
 // fourth argument naming the block, on BOTH paths:
@@ -99,9 +128,9 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
 // stream ever desynchronising -- the field is ALWAYS present, so the layout
 // never depends on whether a caller chose to name its block.
 //
-// A source location cannot serve as the tag, which is why the stored
-// __FILE__/__LINE__ is a diagnostic and not a check: the writer and the
-// reader sit at different lines by construction.
+// A source location cannot serve as the tag: the writer and the reader sit
+// at different lines by construction.  The reader's __FILE__/__LINE__ names
+// the failing read in a diagnostic; nothing of the writer's is stored.
 #define CP_SELECT_4(p1, p2, p3, p4, NAME, ...) NAME
 #define CP_READ_TAGGED(cp, data, size, tag)                                                                            \
     system_read_checkpoint_data_loc((cp), (data), (size), (tag), __FILE__, __LINE__)

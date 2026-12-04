@@ -1135,9 +1135,9 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // The RAM size is a build option: the caller validated and defaulted it.
     cfg->ram_size = cfg->build_opts.ram_kb * 1024u;
 
-    // The board is the checkpoint's first part: what the machine is.  On a
-    // restore, system_restore has read it -- name and block -- to choose the
-    // model and the RAM size it is built with, so nothing is read here.
+    // The board is the checkpoint's part that says what the machine is.  On
+    // a restore, system_restore has read it to choose the model and the RAM
+    // size it is built with, so nothing is read here.
     machine_part_begin(cfg, NULL, "machine");
     machine_part(cfg, checkpoint, "machine", board_part_save, cfg);
     storage_part(cfg, checkpoint);
@@ -1747,8 +1747,7 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
         return STATUS_E_IO;
     }
 
-    // Every part of the machine, in the order it was built: the board first,
-    // the event queue last (machine_parts.h).
+    // Every part of the machine, each under its name (machine_parts.h).
     machine_parts_save(global_emulator, checkpoint);
 
     if (checkpoint_has_error(checkpoint)) {
@@ -1779,13 +1778,14 @@ config_t *system_restore(const char *filename) {
         return NULL;
     }
 
-    // The board's block comes first: the model and the RAM size to build.
+    // The board's block is read first: the model and the RAM size to build.
     // Everything else -- the cards in the slots, their ROMs and options, the
     // monitor straps -- is read by the part it belongs to as the machine is
     // built.
     board_block_t board;
-    machine_part_expect(checkpoint, "machine", 0);
+    checkpoint_part_open(checkpoint, "machine");
     system_read_checkpoint_data(checkpoint, &board, sizeof board, "machine");
+    checkpoint_part_end(checkpoint);
     board.model[sizeof board.model - 1] = '\0';
     const hw_profile_t *profile = checkpoint_has_error(checkpoint) ? NULL : machine_find(board.model);
     if (!profile) {
@@ -1808,6 +1808,16 @@ config_t *system_restore(const char *filename) {
     build_opts.ram_kb = board.ram_kb;
 
     config_t *config = system_create(profile, &build_opts, checkpoint);
+
+    // A part no constructor read belongs to a machine other than the one
+    // built.
+    const char *unread = config ? checkpoint_unread_part(checkpoint) : NULL;
+    if (unread && !checkpoint_has_error(checkpoint)) {
+        LOG_WITH(log_register_category("ckpt"), 0,
+                 "Error: checkpoint does not match the machine: its part '%s' has no place in the %s built from it",
+                 unread, profile->name);
+        checkpoint_set_error(checkpoint);
+    }
 
     // The build is not yet the active machine, so a failure leaves the
     // running one exactly as it was.

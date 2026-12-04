@@ -7,7 +7,7 @@
 # running machine's NBP name: the guest can no longer find the printer.
 
 TEST_NAME := A failed restore keeps the AppleTalk ImageWriter published
-TEST_DESC := Plus: a truncated checkpoint fails to load; Virtual ImageWriter must still be in NBP
+TEST_DESC := Plus: a checkpoint cut short fails to load; Virtual ImageWriter must still be in NBP
 
 TEST_ROM := roms/plus-v3-4d1f8172.rom
 TEST_RUNNER := run.sh

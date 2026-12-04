@@ -25,34 +25,21 @@ struct machine_part_entry {
     void *obj;
 };
 
-bool machine_part_expect(checkpoint_t *cp, const char *name, int index) {
-    if (checkpoint_has_error(cp))
-        return false;
-    char got[PART_NAME_MAX];
-    system_read_checkpoint_data(cp, got, sizeof got, "part");
-    got[sizeof got - 1] = '\0';
-    if (checkpoint_has_error(cp) || strncmp(got, name, sizeof got) != 0) {
-        LOG(0, "Error: checkpoint does not match the machine: part %d is '%s' here, '%s' in the file", index, name,
-            checkpoint_has_error(cp) ? "(unreadable)" : got);
-        checkpoint_set_error(cp);
-        return false;
-    }
-    return true;
-}
-
 void machine_part_begin(struct config *cfg, checkpoint_t *cp, const char *name) {
     GS_ASSERT(cfg && name && strlen(name) < PART_NAME_MAX);
     GS_ASSERTF(!cfg->part_open[0], "machine_part_begin('%s') while part '%s' is open", name, cfg->part_open);
     snprintf(cfg->part_open, sizeof cfg->part_open, "%s", name);
     if (cp)
-        machine_part_expect(cp, name, cfg->n_parts);
+        checkpoint_part_open(cp, name);
 }
 
 void machine_part(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save, void *obj) {
-    (void)cp; // the name was checked when the part was opened
     GS_ASSERT(cfg && name && save);
     GS_ASSERTF(strcmp(cfg->part_open, name) == 0, "machine_part('%s') closes part '%s'", name, cfg->part_open);
     cfg->part_open[0] = '\0';
+    // A restore has read the part: every byte its save wrote
+    if (cp)
+        checkpoint_part_end(cp);
     if (cfg->n_parts == cfg->cap_parts) {
         int cap = cfg->cap_parts ? cfg->cap_parts * 2 : 32;
         struct machine_part_entry *p = realloc(cfg->parts, (size_t)cap * sizeof(*p));
@@ -79,7 +66,7 @@ void machine_part_cancel(struct config *cfg) {
 void machine_parts_save(struct config *cfg, checkpoint_t *cp) {
     for (int i = 0; i < cfg->n_parts && !checkpoint_has_error(cp); i++) {
         struct machine_part_entry *e = &cfg->parts[i];
-        system_write_checkpoint_data(cp, e->name, sizeof e->name, "part");
+        checkpoint_part_begin(cp, e->name);
         e->save(e->obj, cp);
     }
 }

@@ -7,7 +7,7 @@
 # disk, and reaches the desktop with no system error.
 
 TEST_NAME := Gossamer failed restore keeps the running G3
-TEST_DESC := Beige G3: a truncated checkpoint fails to load mid-boot; the running machine keeps booting and doing ATA and SCSI I/O
+TEST_DESC := Beige G3: a checkpoint cut short fails to load mid-boot; the running machine keeps booting and doing ATA and SCSI I/O
 
 TEST_ROM := roms/pmg3dt-pmg3mt-78f57389.rom
 
