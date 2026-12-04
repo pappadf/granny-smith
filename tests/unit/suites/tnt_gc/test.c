@@ -234,10 +234,18 @@ static void stub_write8(void *d, uint32_t a, uint8_t v) {
     (void)v;
 }
 static memory_interface_t s_stub_if = {.read_uint8 = stub_read8, .write_uint8 = stub_write8};
-const memory_interface_t *via_get_memory_interface(via_t *via) {
-    (void)via;
-    return &s_stub_if;
+static uint8_t stub_port_read(void *chip, unsigned reg, bool peek) {
+    (void)chip;
+    (void)reg;
+    (void)peek;
+    return 0;
 }
+static void stub_port_write(void *chip, unsigned reg, uint8_t value) {
+    (void)chip;
+    (void)reg;
+    (void)value;
+}
+const reg_port8_t via_reg_port = {.read = stub_port_read, .write = stub_port_write};
 
 // The SCC side records what reaches the cell, so the ESCC aperture's decode
 // (which offsets are channel registers) can be asserted.

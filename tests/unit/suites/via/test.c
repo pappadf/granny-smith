@@ -110,19 +110,6 @@ uint64_t scheduler_cpu_cycles(scheduler_t *sch) {
     (void)sch;
     return s_cycles;
 }
-// via_t is opaque to callers, so the test reaches its registers the way the
-// machine does: through the memory_interface_t via_init registers here.
-static const memory_interface_t *s_iface;
-static void *s_device;
-void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, const memory_interface_t *iface,
-                    void *device) {
-    (void)mem;
-    (void)addr;
-    (void)size;
-    (void)name;
-    s_iface = iface;
-    s_device = device;
-}
 struct object *object_new(const class_desc_t *cls, void *instance_data, const char *name) {
     (void)cls;
     (void)instance_data;
@@ -166,10 +153,6 @@ value_t val_uint(uint8_t width, uint64_t u) {
 // Harness
 // ============================================================================
 
-// A non-NULL map token: via_init only passes it straight to memory_map_add,
-// which the stub below intercepts to capture the register interface.
-static memory_map_t *const s_dummy_map_token = (memory_map_t *)(uintptr_t)1;
-
 // Records the IRQ line so a test can tell a flag set from a flag delivered.
 static bool s_irq_level;
 static void irq_sink(void *ctx, bool active) {
@@ -191,18 +174,13 @@ static void shift_sink(void *ctx, uint8_t value) {
     (void)value;
 }
 
-// The VIA sits on 512-byte register strides (address lines 9-12), even bytes.
-static uint32_t reg_addr(int rs) {
-    return (uint32_t)rs << 9;
-}
-
+// The chip is driven by register number (RS3..RS0); the bus decode is the
+// board's, and board_io's suite tests it.
 static uint8_t rd(via_t *via, int rs) {
-    (void)via;
-    return s_iface->read_uint8(s_device, reg_addr(rs));
+    return via_reg_read(via, (unsigned)rs, false);
 }
 static void wr(via_t *via, int rs, uint8_t value) {
-    (void)via;
-    s_iface->write_uint8(s_device, reg_addr(rs), value);
+    via_reg_write(via, (unsigned)rs, value);
 }
 
 // Drive all eight input pins of a port to `bits`.
@@ -236,7 +214,7 @@ static via_t *make_via(unsigned ca2_mode) {
     // cycle 0 would read as stopped.  Latent in the emulator too.
     s_cycles = 1000;
     s_armed_cb = NULL;
-    via_t *via = via_init(s_dummy_map_token, NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL, NULL);
+    via_t *via = via_init(NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL, NULL);
     ASSERT_TRUE(via != NULL);
     wr(via, REG_PCR, (uint8_t)(ca2_mode << 1));
     return via;
@@ -295,7 +273,7 @@ TEST(test_ca2_output_modes_ignore_input_edges) {
 // chip drifted apart once (the dead positive-edge selector was in both), so pin
 // them together.
 TEST(test_cb2_mirrors_ca2_edge_selection) {
-    via_t *via = via_init(s_dummy_map_token, NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL, NULL);
+    via_t *via = via_init(NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL, NULL);
     ASSERT_TRUE(via != NULL);
 
     wr(via, REG_PCR, (uint8_t)(CA2_INPUT_POS << 5)); // CB2 = 010, positive edge
@@ -381,7 +359,7 @@ TEST(test_ora_no_handshake_clears_nothing) {
 
 // Port B's ORB access clears CB1/CB2 under the same rule.
 TEST(test_orb_access_respects_cb2_independent_mode) {
-    via_t *via = via_init(s_dummy_map_token, NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL, NULL);
+    via_t *via = via_init(NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL, NULL);
     ASSERT_TRUE(via != NULL);
 
     wr(via, REG_PCR, (uint8_t)(CA2_INPUT_NEG << 5)); // CB2 = 000, clears normally
@@ -673,34 +651,28 @@ TEST(test_t1_free_run_rearms) {
 // A wider access degrades, it does not abort
 // ============================================================================
 
-// The VIA is 8-bit on the upper byte of the bus.  A word or long access is not
-// something it answers, but a guest, a `memory.peek width=w` or a memory
-// logpoint can issue one -- and on the Plus and the Lisa the VIA is in the
-// memory map where they reach it.  These used to be GS_ASSERT(0).
-TEST(test_wide_accesses_compose_from_byte_ops) {
+// An inspection reports the register without its read side effects: a peek
+// of port A (with handshake) leaves the CA1 flag set, a read clears it.
+TEST(test_peek_reports_without_clearing) {
     via_t *via = make_via(CA2_INPUT_NEG);
+    wr(via, REG_IER, 0x7F);
+    wr(via, REG_IFR, 0x7F);
+    via_input_c(via, 0, 0, false); // CA1 falling edge
+    ASSERT_TRUE((rd(via, REG_IFR) & IFR_CA1) != 0);
+    (void)via_reg_read(via, REG_ORA, true);
+    ASSERT_TRUE((rd(via, REG_IFR) & IFR_CA1) != 0);
+    (void)rd(via, REG_ORA);
+    ASSERT_TRUE((rd(via, REG_IFR) & IFR_CA1) == 0);
+    via_delete(via);
+}
 
-    // DDRA is a plain read/write register with no side effects.
+// The register select is four pins: RS 16 + n selects register n.
+TEST(test_register_select_is_four_bits) {
+    via_t *via = make_via(CA2_INPUT_NEG);
     wr(via, REG_DDRA, 0xAB);
-    ASSERT_EQ_INT(rd(via, REG_DDRA), 0xAB);
-
-    // Register select comes from address lines 9-12, so every byte of a wide
-    // access at a register's base address selects that SAME register: the even
-    // bytes read it, the odd bytes fall to via_read_uint8's odd-address path
-    // and read 0 (the VIA drives the upper byte only).  A word read is
-    // therefore <reg>,00 and a long read is <reg>,00,<reg>,00.
-    ASSERT_EQ_INT(s_iface->read_uint16(s_device, reg_addr(REG_DDRA)), 0xAB00);
-    ASSERT_TRUE(s_iface->read_uint32(s_device, reg_addr(REG_DDRA)) == 0xAB00AB00u);
-
-    // A word write puts its high byte in the register and drops the odd byte.
-    s_iface->write_uint16(s_device, reg_addr(REG_DDRA), 0xCD00);
-    ASSERT_EQ_INT(rd(via, REG_DDRA), 0xCD);
-
-    // A long write lands two even bytes in the same register, so the second
-    // one wins -- which is what the bus does, not something to paper over.
-    s_iface->write_uint32(s_device, reg_addr(REG_DDRA), 0xEF00A500u);
-    ASSERT_EQ_INT(rd(via, REG_DDRA), 0xA5);
-
+    ASSERT_EQ_INT(via_reg_read(via, 16 + REG_DDRA, false), 0xAB);
+    via_reg_write(via, 16 + REG_DDRA, 0x5A);
+    ASSERT_EQ_INT(rd(via, REG_DDRA), 0x5A);
     via_delete(via);
 }
 
@@ -741,7 +713,8 @@ int main(void) {
     RUN(test_t1_pb7_one_shot_publishes_changes_only);
     RUN(test_t1_pb7_free_run_toggles);
     RUN(test_t1_free_run_rearms);
-    RUN(test_wide_accesses_compose_from_byte_ops);
+    RUN(test_peek_reports_without_clearing);
+    RUN(test_register_select_is_four_bits);
     RUN(test_control_lines_idle_high_at_power_on);
     fprintf(stderr, "All VIA control-line tests passed\n");
     return 0;

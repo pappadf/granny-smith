@@ -230,7 +230,26 @@ routes an inspection to each chip's peek: `memory_iface_read8` for a chip
 behind a `memory_interface_t`, the chip's `_peek` sibling function
 (`scsi_53c96_peek`, `mesh_peek`, `swim3_peek`, ...) otherwise, and on the
 board_io engine a handler row's `peek_fn`, set wherever its `read_fn` has a
-side effect.
+side effect, and a register row's port with its `peek` flag.
+
+### Register ports
+
+A chip's register interface is in the chip's own terms (`reg_port.h`): a
+`reg_port8_t` reads and writes a register by the number its datasheet gives
+it (`via_reg_read(via, rs, peek)`, RS3..RS0), and has DMA-acknowledge
+entries for a /DACK cycle.  The chip knows no address, byte lane or board.
+The object that decodes it owns those: on a board_io island a `BOARD_IO_REG`
+row carries the register field (`reg_shift`/`reg_mask`, and a second field
+`reg_shift1`/`reg_mask1` for select pins wired out of order), the lane policy
+(`lane_mask`, `lane_sel`, and `lane_idle` for the other lane), a direction
+mask (`dir`) and the row's penalty or E-clock sync; a `BOARD_IO_DACK` row calls
+the port's `dack_read`/`dack_write`.  The island binds a chip and its port
+together (`board_io_bind_port`).  A board with no island maps a single row
+through `board_io_row_iface` (the compacts' VIA at `$E80000`), so its
+aperture is decoded by the same code.  The Lisa decodes its two VIAs with its
+own strides and calls `via_reg_read`/`via_reg_write`; `lisa_mmu`'s debugger
+read routes I/O to a device's `peek_uint8`, so the VIA can be inspected there
+too.
 
 `memory.poke` is a real write, with the write's effect on the device, but it
 is not a guest bus cycle: a transfer error the device answers it with is

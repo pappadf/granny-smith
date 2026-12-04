@@ -71,8 +71,6 @@ const board_io_range_t *board_io_decode(const board_io_range_t *ranges, uint32_t
 // The device sub-register offset a window maps `offset` to, for read vs write.
 static inline uint32_t io_sub_offset(const board_io_range_t *r, uint32_t offset, bool is_read) {
     switch (r->xform) {
-    case BOARD_IO_MASK_A0:
-        return (offset - r->base) & ~1u;
     case BOARD_IO_FIXED:
         return is_read ? r->read_off : r->write_off;
     case BOARD_IO_STRIDE_512:
@@ -172,6 +170,8 @@ static inline uint8_t io_read_byte(board_io_t *io, uint32_t addr, const board_io
         memory_io_penalty(r->penalty); // (a zero penalty charges nothing; skip its divide)
     if (r->read_fn)
         return r->read_fn(io->cfg, io_sub_offset(r, offset, true), addr);
+    if (board_io_row_is_port(r))
+        return board_io_port_read(r, io->port[r->device], io->handle[r->device], offset, false, io->unmapped_read);
     // A device-row whose chip this model does not build: the window is
     // decoded (we got here) but unpopulated, so the cycle is still
     // acknowledged and the bus floats — see memory_signal_bus_error.
@@ -189,6 +189,8 @@ static inline uint8_t io_peek_byte(board_io_t *io, uint32_t addr, const board_io
         return io->unmapped_read;
     if (r->read_fn)
         return (r->peek_fn ? r->peek_fn : r->read_fn)(io->cfg, io_sub_offset(r, offset, true), addr);
+    if (board_io_row_is_port(r))
+        return board_io_port_read(r, io->port[r->device], io->handle[r->device], offset, true, io->unmapped_read);
     if (!io->iface[r->device])
         return io->unmapped_read;
     return memory_iface_read8(io->iface[r->device], io->handle[r->device], io_sub_offset(r, offset, true), true);
@@ -217,6 +219,8 @@ static inline void io_write_byte(board_io_t *io, uint32_t addr, uint8_t value, c
         memory_io_penalty(r->penalty);
     if (r->write_fn)
         r->write_fn(io->cfg, io_sub_offset(r, offset, false), addr, value);
+    else if (board_io_row_is_port(r))
+        board_io_port_write(r, io->port[r->device], io->handle[r->device], offset, value);
     else if (io->iface[r->device]) // unpopulated device-row: acknowledged, dropped
         io->iface[r->device]->write_uint8(io->handle[r->device], io_sub_offset(r, offset, false), value);
 }
@@ -378,6 +382,7 @@ void board_io_install_table(board_io_t *io, config_t *cfg, const board_io_range_
     for (int i = 0; i < BOARD_DEV_COUNT; i++) {
         io->handle[i] = NULL;
         io->iface[i] = NULL;
+        io->port[i] = NULL;
     }
     io->ranges = ranges;
     io->mirror_mask = mirror_mask;
@@ -412,7 +417,8 @@ void board_io_mark_untimed(board_io_t *io) {
         const board_io_range_t *r = &io->ranges[first];
         if (r->base > (pg << 12) || r->end < ((pg + 1u) << 12))
             continue;
-        if (r->present || r->penalty || r->esync || r->berr || r->xform != BOARD_IO_NORMAL)
+        if (r->present || r->penalty || r->esync || r->berr || r->dir ||
+            (r->xform != BOARD_IO_NORMAL && r->xform != BOARD_IO_REG))
             continue;
         if (!r->read_fn != !r->write_fn) // a half handler row: leave it to the engine
             continue;
@@ -451,7 +457,13 @@ int board_io_validate(const board_io_t *io, const char *machine_id) {
         }
         if (r->read_fn || r->berr) // handler-row or bus-error window: no device slot to bind
             continue;
-        if (io->iface[r->device])
+        if (r->xform == BOARD_IO_REG && r->reg_mask == 0) {
+            LOG(0, "Error: %s I/O window '%s' ($%05X-$%05X) is a register row with no register field", machine_id,
+                r->debug_name ? r->debug_name : "(unnamed)", r->base, r->end);
+            unbound++;
+            continue;
+        }
+        if (board_io_row_is_port(r) ? io->port[r->device] != NULL : io->iface[r->device] != NULL)
             continue;
         const char *dev =
             (r->device < BOARD_DEV_COUNT && board_dev_names[r->device]) ? board_dev_names[r->device] : "?";
@@ -463,3 +475,79 @@ int board_io_validate(const board_io_t *io, const char *machine_id) {
     }
     return unbound;
 }
+
+// === One row as a memory interface (board_io_row_iface) ===================
+
+// The row-relative byte cycle: outside the row it reads the unmapped value.
+static uint8_t row_read8(board_io_row_dev_t *d, uint32_t addr, bool peek) {
+    const board_io_range_t *r = &d->row;
+    if (addr < r->base || addr >= r->end)
+        return d->unmapped_read;
+    if (!peek) {
+        if (r->esync)
+            memory_io_esync_penalty();
+        else if (r->penalty)
+            memory_io_penalty(r->penalty);
+        if (r->xform == BOARD_IO_REG && !board_io_row_on_lane(r, addr))
+            LOG_WITH(io_board_category(), 3, "off-lane read at +$%05X: '%s' answers on one byte lane only", addr,
+                     r->debug_name ? r->debug_name : "(unnamed)");
+    }
+    return board_io_port_read(r, d->port, d->chip, addr, peek, d->unmapped_read);
+}
+
+static void row_write8(board_io_row_dev_t *d, uint32_t addr, uint8_t value) {
+    const board_io_range_t *r = &d->row;
+    if (addr < r->base || addr >= r->end)
+        return;
+    if (r->esync)
+        memory_io_esync_penalty();
+    else if (r->penalty)
+        memory_io_penalty(r->penalty);
+    if (r->xform == BOARD_IO_REG && !board_io_row_on_lane(r, addr))
+        LOG_WITH(io_board_category(), 3, "off-lane write at +$%05X = $%02X: '%s' answers on one byte lane only", addr,
+                 value, r->debug_name ? r->debug_name : "(unnamed)");
+    board_io_port_write(r, d->port, d->chip, addr, value);
+}
+
+// Wide accesses split into byte cycles, big-endian, as the engine splits them.
+static uint8_t row_iface_read8(void *ctx, uint32_t addr) {
+    return row_read8(ctx, addr, false);
+}
+static uint16_t row_iface_read16(void *ctx, uint32_t addr) {
+    return (uint16_t)((row_read8(ctx, addr, false) << 8) | row_read8(ctx, addr + 1, false));
+}
+static uint32_t row_iface_read32(void *ctx, uint32_t addr) {
+    return ((uint32_t)row_iface_read16(ctx, addr) << 16) | row_iface_read16(ctx, addr + 2);
+}
+static uint8_t row_iface_peek8(void *ctx, uint32_t addr) {
+    return row_read8(ctx, addr, true);
+}
+static uint16_t row_iface_peek16(void *ctx, uint32_t addr) {
+    return (uint16_t)((row_read8(ctx, addr, true) << 8) | row_read8(ctx, addr + 1, true));
+}
+static uint32_t row_iface_peek32(void *ctx, uint32_t addr) {
+    return ((uint32_t)row_iface_peek16(ctx, addr) << 16) | row_iface_peek16(ctx, addr + 2);
+}
+static void row_iface_write8(void *ctx, uint32_t addr, uint8_t value) {
+    row_write8(ctx, addr, value);
+}
+static void row_iface_write16(void *ctx, uint32_t addr, uint16_t value) {
+    row_write8(ctx, addr, (uint8_t)(value >> 8));
+    row_write8(ctx, addr + 1, (uint8_t)value);
+}
+static void row_iface_write32(void *ctx, uint32_t addr, uint32_t value) {
+    row_iface_write16(ctx, addr, (uint16_t)(value >> 16));
+    row_iface_write16(ctx, addr + 2, (uint16_t)value);
+}
+
+const memory_interface_t board_io_row_iface = {
+    .read_uint8 = row_iface_read8,
+    .read_uint16 = row_iface_read16,
+    .read_uint32 = row_iface_read32,
+    .write_uint8 = row_iface_write8,
+    .write_uint16 = row_iface_write16,
+    .write_uint32 = row_iface_write32,
+    .peek_uint8 = row_iface_peek8,
+    .peek_uint16 = row_iface_peek16,
+    .peek_uint32 = row_iface_peek32,
+};

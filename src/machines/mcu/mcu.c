@@ -256,8 +256,10 @@ static const uint8_t mcu_mac_prom[8] = {0x10, 0x00, 0xE0, 0x90, 0xE0, 0x80, 0x00
 
 //   base     end      device            penalty          xform            rd wr  rd_fn/wr_fn      name
 const board_io_range_t mcu_q700_io_ranges[] = {
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via1", .esync = 1},
-    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via2", .esync = 1},
+    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via1", .esync = 1,
+     .reg_shift = 9, .reg_mask = 15},
+    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via2", .esync = 1,
+     .reg_shift = 9, .reg_mask = 15},
     {0x08000, 0x0A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_prom_read, quadra040_prom_write, "mac_prom"},
     {0x0A000, 0x0B100, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_sonic_read, quadra040_sonic_write, "sonic"},
     {0x0C000, 0x0E000, BOARD_DEV_SCC, MCU_SCC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc"},
@@ -285,8 +287,10 @@ const board_io_range_t mcu_q700_io_ranges[] = {
 
 //   base     end      device            penalty          xform            rd wr  rd_fn/wr_fn      name
 const board_io_range_t mcu_q900_io_ranges[] = {
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via1", .esync = 1},
-    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via2", .esync = 1},
+    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via1", .esync = 1,
+     .reg_shift = 9, .reg_mask = 15},
+    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via2", .esync = 1,
+     .reg_shift = 9, .reg_mask = 15},
     {0x08000, 0x0A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_prom_read, quadra040_prom_write, "mac_prom"},
     {0x0A000, 0x0B100, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_sonic_read, quadra040_sonic_write, "sonic"},
     {0x0C000, 0x0E000, BOARD_DEV_SCC_IOP, MCU_IOP_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc_iop"},

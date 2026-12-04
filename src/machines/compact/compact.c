@@ -20,6 +20,7 @@
 // This file owns the whole lifecycle: init, teardown, the VIA/SCC/SCSI
 // interrupt callbacks, the VBL trigger, and the hw_profile_t descriptors.
 
+#include "board_io.h"
 #include "config_seed.h"
 #include "m68k_board.h" // m68k_board_bus_reset
 #include "m68k_board_overlay.h"
@@ -107,7 +108,31 @@ typedef struct compact_state {
     m68k_board_overlay_t overlay;
     // BBU boards: the 5380's IRQ output, before the PB6 mask.
     bool scsi_irq;
+    // The VIA's aperture, decoded by the board (compact_via_row): $E80000,
+    // 512 KB, RS3..RS0 on A12..A9, the chip on the upper byte lane.
+    board_io_row_dev_t via_decode;
 } compact_state_t;
+
+// The VIA's aperture: the 6522's register select on A12..A9 (16 registers
+// $200 apart), on the upper byte of the 16-bit bus -- the odd halves float
+// and read zero -- mirrored through the 512 KB the address decoder gives it.
+#define COMPACT_VIA_BASE 0x00E80000u
+#define COMPACT_VIA_SIZE 0x00080000u
+static const board_io_range_t compact_via_row = {0,
+                                                 COMPACT_VIA_SIZE,
+                                                 BOARD_DEV_VIA1,
+                                                 0,
+                                                 BOARD_IO_REG,
+                                                 0,
+                                                 0,
+                                                 NULL,
+                                                 NULL,
+                                                 "via",
+                                                 .reg_shift = 9,
+                                                 .reg_mask = 15,
+                                                 .lane_mask = 1,
+                                                 .lane_sel = 0,
+                                                 .lane_idle = 0};
 
 // Helper: return the family state from a config handle
 static inline compact_state_t *compact_st(config_t *cfg) {
@@ -513,10 +538,12 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
     // The BBU boards take no shift-out callback: adb.c reads the shift
     // register itself at each port-B ST transition (glue.h, BUG-004).
     machine_part_begin(cfg, checkpoint, "via1");
-    cfg->via1 =
-        via_init(cfg->memory_map, cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1",
-                 compact_via_output, board->bbu ? NULL : compact_via_shift_out, compact_via_irq, cfg, checkpoint);
+    cfg->via1 = via_init(cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", compact_via_output,
+                         board->bbu ? NULL : compact_via_shift_out, compact_via_irq, cfg, checkpoint);
     machine_part(cfg, checkpoint, "via1", part_save_via, cfg->via1);
+    st->via_decode =
+        (board_io_row_dev_t){.row = compact_via_row, .port = &via_reg_port, .chip = cfg->via1, .unmapped_read = 0};
+    memory_map_add(cfg->memory_map, COMPACT_VIA_BASE, COMPACT_VIA_SIZE, "via", &board_io_row_iface, &st->via_decode);
     // The RTC's data line rides VIA PB0: wired right after the VIA is built,
     // the same position as the GLUE family (glue_init).
     rtc_set_via(cfg->rtc, cfg->via1);

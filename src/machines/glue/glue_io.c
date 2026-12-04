@@ -37,13 +37,16 @@
 // unmapped (read 0 / write ignored).  SCSI {DRQ,BLIND} are the pseudo-DMA
 // "blind" registers: every access hits one fixed NCR5380 register — reads pop
 // the FIFO at reg 0, writes push at reg $201 — regardless of the byte offset
-// within the window (BOARD_IO_FIXED).  The two VIA windows mask A0 because the
-// 6522 rides lane 0 and ignores it (BOARD_IO_MASK_A0).
+// within the window (BOARD_IO_FIXED).  The two VIA windows are register-port
+// rows: RS3..RS0 on A12..A9, and the chip answers both byte lanes (the
+// board ignores A0 for it).
 //
 //   base     end      device            penalty               xform               rd  wr     name
 const board_io_range_t glue_io_ranges_tbl[] = {
-    {0x00000, 0x02000, BOARD_DEV_VIA1, GLUE_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via1", .esync = 1},
-    {0x02000, 0x04000, BOARD_DEV_VIA2, GLUE_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via2", .esync = 1},
+    {0x00000, 0x02000, BOARD_DEV_VIA1, GLUE_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via1", .esync = 1,
+     .reg_shift = 9, .reg_mask = 15},
+    {0x02000, 0x04000, BOARD_DEV_VIA2, GLUE_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via2", .esync = 1,
+     .reg_shift = 9, .reg_mask = 15},
     {0x04000, 0x06000, BOARD_DEV_SCC, GLUE_SCC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc"},
     {0x06000, 0x08000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_FIXED, 0, 0x201, NULL, NULL, "scsi_drq"},
     {0x10000, 0x12000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scsi_reg"},
@@ -59,8 +62,8 @@ const board_io_range_t *glue_io_ranges(void) {
 
 void glue_io_bind(board_io_t *io, config_t *cfg, const struct m68k_board_desc *desc, void *asc, void *floppy) {
     m68k_board_io_install(io, cfg, desc);
-    board_io_bind_dev(io, BOARD_DEV_VIA1, cfg->via1, via_get_memory_interface(cfg->via1));
-    board_io_bind_dev(io, BOARD_DEV_VIA2, cfg->via2, via_get_memory_interface(cfg->via2));
+    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_VIA2, cfg->via2, &via_reg_port);
     board_io_bind_dev(io, BOARD_DEV_SCC, cfg->scc, scc_get_memory_interface(cfg->scc));
     board_io_bind_dev(io, BOARD_DEV_SCSI, cfg->scsi, scsi_get_memory_interface(cfg->scsi));
     board_io_bind_dev(io, BOARD_DEV_ASC, asc, asc_get_memory_interface((asc_t *)asc));

@@ -86,7 +86,7 @@ void ppc_build_lowspeed(config_t *cfg, checkpoint_t *cp, const ppc_lowspeed_opts
     // rational and guest-measured timer rates stay exact
     uint8_t via_ff = via_freq_factor_for_clock(cfg->machine->freq);
     machine_part_begin(cfg, cp, "via1");
-    cfg->via1 = via_init(NULL, cfg->scheduler, via_ff, "via1", o->via1_output, o->via1_shift_out, o->via1_irq, cfg, cp);
+    cfg->via1 = via_init(cfg->scheduler, via_ff, "via1", o->via1_output, o->via1_shift_out, o->via1_irq, cfg, cp);
     machine_part(cfg, cp, "via1", part_save_via, cfg->via1);
     via_set_exact_clock(cfg->via1, cfg->machine->freq);
 

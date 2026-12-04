@@ -92,7 +92,7 @@ static void v8_io_bind(config_t *cfg) {
     board_io_t *io = &st->io;
     m68k_board_io_install(io, cfg, &v8_ops(cfg)->desc);
     io->window_base = V8_ISLAND_BASE; // the island is mapped here, not at the ROM space's end
-    board_io_bind_dev(io, BOARD_DEV_VIA1, cfg->via1, via_get_memory_interface(cfg->via1));
+    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
     board_io_bind_dev(io, BOARD_DEV_SCC, cfg->scc, scc_get_memory_interface(cfg->scc));
     board_io_bind_dev(io, BOARD_DEV_SCSI, cfg->scsi, scsi_get_memory_interface(cfg->scsi));
     board_io_bind_dev(io, BOARD_DEV_ASC, st->asc, asc_get_memory_interface(st->asc));
@@ -379,7 +379,7 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
     m68k_board_build_lowspeed(cfg, cp, NULL);
 
     machine_part_begin(cfg, cp, "via1");
-    cfg->via1 = via_init(NULL, cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", v8_via1_output,
+    cfg->via1 = via_init(cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", v8_via1_output,
                          v8_via1_shift_out, m68k_board_via1_irq, cfg, cp);
     machine_part(cfg, cp, "via1", part_save_via, cfg->via1);
     via_set_exact_clock(cfg->via1, cfg->machine->freq);

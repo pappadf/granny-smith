@@ -139,12 +139,12 @@ int glue_init(config_t *cfg, checkpoint_t *cp, const glue_board_t *board) {
     // it the same way.
     uint8_t via_ff = via_freq_factor_for_clock(cfg->machine->freq);
     machine_part_begin(cfg, cp, "via1");
-    cfg->via1 = via_init(NULL, cfg->scheduler, via_ff, "via1", board->via1_output, board->via1_shift_out,
-                         m68k_board_via1_irq, cfg, cp);
+    cfg->via1 = via_init(cfg->scheduler, via_ff, "via1", board->via1_output, board->via1_shift_out, m68k_board_via1_irq,
+                         cfg, cp);
     machine_part(cfg, cp, "via1", part_save_via, cfg->via1);
     machine_part_begin(cfg, cp, "via2");
-    cfg->via2 = via_init(NULL, cfg->scheduler, via_ff, "via2", board->via2_output, board->via2_shift_out,
-                         m68k_board_via2_irq, cfg, cp);
+    cfg->via2 = via_init(cfg->scheduler, via_ff, "via2", board->via2_output, board->via2_shift_out, m68k_board_via2_irq,
+                         cfg, cp);
     machine_part(cfg, cp, "via2", part_save_via, cfg->via2);
     // The family saves no /SLOTIRQ mask: a restore derives it from the VIA2
     // port-A pins it just read, or a source still requesting at save time

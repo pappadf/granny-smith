@@ -175,7 +175,6 @@ typedef struct iifx_state {
     m68k_board_overlay_t overlay; // ROM at $00000000 until the first ROM-window access
     mmu_state_t *mmu;
 
-    const memory_interface_t *via1_iface;
     const memory_interface_t *scc_iface;
     const memory_interface_t *scsi_iface;
     const memory_interface_t *asc_iface;
@@ -1043,7 +1042,8 @@ static void iifx_io_ossext_write(config_t *cfg, uint32_t win_off, uint32_t addr,
 //   base           end                device              penalty              xform              rd  wr
 //   read_fn/write_fn                       name
 static const board_io_range_t iifx_io_ranges_tbl[] = {
-    {IO_VIA1, IO_VIA1_END, BOARD_DEV_VIA1, IIFX_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via1", .esync = 1},
+    {IO_VIA1, IO_VIA1_END, BOARD_DEV_VIA1, IIFX_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via1", .esync = 1,
+     .reg_shift = 9, .reg_mask = 15},
     {IO_SCC_IOP, IO_SCC_IOP_END, BOARD_DEV_SCC_IOP, IIFX_IOP_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc_iop"},
     {IO_SCSI_DMA, IO_SCSI_DMA_END, BOARD_DEV_VIA1, IIFX_SCSI_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, iifx_io_scsidma_read,
      iifx_io_scsidma_write, "scsi_dma", .peek_fn = iifx_io_scsidma_peek},
@@ -1073,14 +1073,13 @@ static const board_io_range_t iifx_io_ranges_tbl[] = {
 // devices + their cached interfaces (st->*_iface) are up.
 static void iifx_io_bind(board_io_t *io, config_t *cfg, iifx_state_t *st, const m68k_board_desc_t *desc) {
     m68k_board_io_install(io, cfg, desc);
-    io->handle[BOARD_DEV_VIA1] = cfg->via1;
+    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
     io->handle[BOARD_DEV_SCC_IOP] = st->scc_iop;
     io->handle[BOARD_DEV_SCSI] = cfg->scsi;
     io->handle[BOARD_DEV_ASC] = st->asc;
     io->handle[BOARD_DEV_SWIM_IOP] = st->swim_iop;
     io->handle[BOARD_DEV_OSS] = st->oss;
 
-    io->iface[BOARD_DEV_VIA1] = st->via1_iface;
     io->iface[BOARD_DEV_SCC_IOP] = st->scc_iop_iface;
     io->iface[BOARD_DEV_SCSI] = st->scsi_iface;
     io->iface[BOARD_DEV_ASC] = st->asc_iface;
@@ -1400,7 +1399,7 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     // used to carry -- via.h asks for exactly that, since a literal that suits
     // one member of a family is wrong for any sibling with a different clock.
     machine_part_begin(cfg, checkpoint, "via1");
-    cfg->via1 = via_init(NULL, cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", iifx_via1_output,
+    cfg->via1 = via_init(cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", iifx_via1_output,
                          iifx_via1_shift_out, iifx_via1_irq, cfg, checkpoint);
     machine_part(cfg, checkpoint, "via1", part_save_via, cfg->via1);
     // Exact-rational phi2: the integer divisor above rounds, and on this
@@ -1449,7 +1448,6 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     cfg->adb = adb_init(NULL, cfg->scheduler, checkpoint);
     machine_part(cfg, checkpoint, "adb", part_save_adb, cfg->adb);
 
-    st->via1_iface = via_get_memory_interface(cfg->via1);
     st->scc_iface = scc_get_memory_interface(cfg->scc);
     st->scsi_iface = scsi_get_memory_interface(cfg->scsi);
     st->asc_iface = asc_get_memory_interface(st->asc);

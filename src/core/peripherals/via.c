@@ -132,7 +132,6 @@ struct via {
 
     /* Pointers and interfaces last */
     struct scheduler *scheduler;
-    memory_map_t *memory_map;
 
     // Per-instance callback routing for output signals and interrupts
     via_output_fn output_cb;
@@ -449,23 +448,13 @@ static inline bool generic_reg_log(unsigned rs) {
     return rs != T1C_L && rs != T1C_H && rs != T2C_L && rs != T2C_H;
 }
 
-// A register read: the guest's, or an inspection's (`peek`), which reports the
-// same value but clears no IFR flag and pulses no handshake.
-static uint8_t via_reg_read(via_t *via, uint32_t addr, bool peek) {
+// A register read by RS3..RS0: the guest's, or an inspection's (`peek`),
+// which reports the same value but clears no IFR flag and pulses no
+// handshake.
+uint8_t via_reg_read(via_t *via, unsigned rs, bool peek) {
     uint8_t ret = 0;
-    uint8_t rs = (addr >> 9) & 15; // register select
+    rs &= 15; // four select pins
 
-    // VIA is on the upper byte of the 16-bit wide data bus, so the odd
-    // halves of its cells are not the chip.  A guest — or a debugger's
-    // memory scan — may read one anyway, and that is not the emulator's
-    // business to die over: the bus floats and reads back as the last
-    // thing on it, which this model has always presented as zero.
-    if (addr & 1) {
-        LOG(3, "odd-address read at $%08X: the VIA is on the upper byte only", addr);
-        return 0;
-    }
-
-    // VIA's 4 RS (register select) lines are connected to line 9-12 of the address bus
     switch (rs) {
     case ORB_IRB:
         ret = read_port(via, PORT_B, peek);
@@ -570,26 +559,10 @@ static uint8_t via_reg_read(via_t *via, uint32_t addr, bool peek) {
     return ret;
 }
 
-static uint8_t via_read_uint8(void *via, uint32_t addr) {
-    return via_reg_read(via, addr, false);
-}
-static uint8_t via_peek_uint8(void *via, uint32_t addr) {
-    return via_reg_read(via, addr, true);
-}
+// A register write by RS3..RS0.
+void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
+    rs &= 15; // four select pins
 
-// Memory-mapped write handler for VIA registers
-static void via_write_uint8(void *v, uint32_t addr, uint8_t value) {
-    via_t *via = (via_t *)v;
-    uint8_t rs = (addr >> 9) & 15; // register select
-
-    // The odd halves of the VIA's cells are not the chip (see the read
-    // side): the write goes nowhere rather than taking the emulator down.
-    if (addr & 1) {
-        LOG(3, "odd-address write at $%08X = $%02X: the VIA is on the upper byte only", addr, value);
-        return;
-    }
-
-    // VIA's 4 RS (register select)lines are connected to line 9-12 of the address bus
     switch (rs) {
     case ORB_IRB:
         via->ports[PORT_B].output = value;
@@ -756,42 +729,15 @@ static void via_write_uint8(void *v, uint32_t addr, uint8_t value) {
         LOG(2, "Write register %s=0x%02x", via_reg_names[rs], value);
 }
 
-// The VIA is an 8-bit peripheral on the upper byte of the bus, so a wider
-// access is not something it answers -- but it is also not something to die
-// over.  A guest, a debugger's memory scan, a `memory.peek width=w` or a memory
-// logpoint may issue one, and on the Plus and the Lisa the VIA sits directly in
-// the memory map where any of those reach it.  Compose from the byte handlers
-// the way the RBV does (rbv.c) and log at level 3: the odd byte of each pair
-// falls to via_read_uint8's own odd-address path, which is the floating upper
-// byte the hardware presents.  These used to be GS_ASSERT(0), which took the
-// emulator down on a debugger read -- and contradicted the odd-byte policy this
-// same file argues for eleven lines above it.
-
-// 16-bit read: two byte reads, big-endian, VIA on the even (upper) byte.
-static uint16_t via_read_uint16(void *via, uint32_t addr) {
-    LOG(3, "16-bit read at $%08X: the VIA is 8-bit; composing from byte reads", addr);
-    return (uint16_t)((via_read_uint8(via, addr) << 8) | via_read_uint8(via, addr + 1));
+// The register port's entries (reg_port.h): one-jump adapters, since the
+// typed functions take a via_t.
+static uint8_t via_port_read(void *chip, unsigned reg, bool peek) {
+    return via_reg_read((via_t *)chip, reg, peek);
 }
-
-// 32-bit read: two word reads.
-static uint32_t via_read_uint32(void *via, uint32_t addr) {
-    LOG(3, "32-bit read at $%08X: the VIA is 8-bit; composing from byte reads", addr);
-    return ((uint32_t)via_read_uint16(via, addr) << 16) | via_read_uint16(via, addr + 2);
+static void via_port_write(void *chip, unsigned reg, uint8_t value) {
+    via_reg_write((via_t *)chip, reg, value);
 }
-
-// 16-bit write: two byte writes, big-endian.
-static void via_write_uint16(void *via, uint32_t addr, uint16_t value) {
-    LOG(3, "16-bit write at $%08X = $%04X: the VIA is 8-bit; splitting into byte writes", addr, value);
-    via_write_uint8(via, addr, (uint8_t)(value >> 8));
-    via_write_uint8(via, addr + 1, (uint8_t)value);
-}
-
-// 32-bit write: two word writes.
-static void via_write_uint32(void *via, uint32_t addr, uint32_t value) {
-    LOG(3, "32-bit write at $%08X = $%08X: the VIA is 8-bit; splitting into byte writes", addr, value);
-    via_write_uint16(via, addr, (uint16_t)(value >> 16));
-    via_write_uint16(via, addr + 2, (uint16_t)value);
-}
+const reg_port8_t via_reg_port = {.read = via_port_read, .write = via_port_write};
 
 // ============================================================================
 // Lifecycle: Constructor
@@ -876,22 +822,9 @@ void via_reset(via_t *restrict via) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(via_t, scheduler);
 
-// The VIA's register window; every instance shares it (the chip rides
-// beside it at the mapping)
-static const memory_interface_t via_iface = {
-    .read_uint8 = via_read_uint8,
-    .read_uint16 = via_read_uint16,
-    .read_uint32 = via_read_uint32,
-    .peek_uint8 = via_peek_uint8, // wider peeks compose
-    .write_uint8 = via_write_uint8,
-    .write_uint16 = via_write_uint16,
-    .write_uint32 = via_write_uint32,
-};
-
 // Initialize a new VIA instance with callbacks and optional checkpoint restoration
-via_t *via_init(memory_map_t *restrict map, struct scheduler *scheduler, uint8_t freq_factor, const char *name,
-                via_output_fn output_cb, via_shift_out_fn shift_cb, via_irq_fn irq_cb, void *cb_context,
-                checkpoint_t *checkpoint) {
+via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *name, via_output_fn output_cb,
+                via_shift_out_fn shift_cb, via_irq_fn irq_cb, void *cb_context, checkpoint_t *checkpoint) {
     via_t *via = (via_t *)malloc(sizeof(via_t));
     if (via == NULL)
         return NULL;
@@ -944,10 +877,6 @@ via_t *via_init(memory_map_t *restrict map, struct scheduler *scheduler, uint8_t
     scheduler_new_event_type(scheduler, event_name, via, "t2", &t2_callback);
     scheduler_new_event_type(scheduler, event_name, via, "sr", &sr_shift_complete_callback);
 
-    // Register with memory map if provided (NULL = machine handles registration)
-    if (map)
-        memory_map_add(map, 0x00E80000, 0x00080000, "via", &via_iface, via);
-
     // Load from checkpoint if provided
     if (checkpoint) {
         checkpoint_load_prefix(checkpoint, via, via_t);
@@ -985,12 +914,6 @@ via_t *via_init(memory_map_t *restrict map, struct scheduler *scheduler, uint8_t
 // ============================================================================
 // Accessors
 // ============================================================================
-
-// Return the VIA's memory-mapped I/O interface for machine-level address decode
-const memory_interface_t *via_get_memory_interface(via_t *via) {
-    (void)via; // one table serves every instance
-    return &via_iface;
-}
 
 // === Read-only views for the object model ===================================
 

@@ -51,12 +51,11 @@
 
 LOG_USE_CATEGORY_NAME("board");
 
-// The two 6522 VIAs use Lisa register strides (VIA1 = 2, VIA2 = 8) rather than
-// the Mac's 0x200; via.c selects its register from address bits 9-12, so this
-// adapter remaps a Lisa byte offset into the (reg << 9) form via.c expects.
+// The two 6522 VIAs' decode: the Lisa wires RS3..RS0 to A4..A1 for VIA1
+// (stride 2) and A6..A3 for VIA2 (stride 8).  The board decodes the register
+// and calls the chip by register number.
 typedef struct lisa_via_port {
     via_t *via; // the VIA instance
-    const memory_interface_t *vif; // via.c's own memory interface
     uint32_t reg_shift; // offset >> reg_shift = register number (1 for VIA1, 3 for VIA2)
     bool esync; // each access waits for the next E boundary (lisa_board_desc_t.via_esync)
 } lisa_via_port_t;
@@ -293,17 +292,20 @@ static void lisa_parity_nmi(void *ctx, bool active) {
 
 static uint8_t lisa_via_read8(void *dev, uint32_t off) {
     lisa_via_port_t *p = (lisa_via_port_t *)dev;
-    uint32_t reg = (off >> p->reg_shift) & 15;
     if (p->esync)
         memory_io_esync_penalty(); // a VMA cycle: stall to the next E boundary
-    return p->vif->read_uint8(p->via, reg << 9);
+    return via_reg_read(p->via, (off >> p->reg_shift) & 15, false);
+}
+// An inspection (lisa_mmu's I/O peek path): no E-clock stall, no side effects.
+static uint8_t lisa_via_peek8(void *dev, uint32_t off) {
+    lisa_via_port_t *p = (lisa_via_port_t *)dev;
+    return via_reg_read(p->via, (off >> p->reg_shift) & 15, true);
 }
 static void lisa_via_write8(void *dev, uint32_t off, uint8_t v) {
     lisa_via_port_t *p = (lisa_via_port_t *)dev;
-    uint32_t reg = (off >> p->reg_shift) & 15;
     if (p->esync)
         memory_io_esync_penalty(); // a VMA cycle: stall to the next E boundary
-    p->vif->write_uint8(p->via, reg << 9, v);
+    via_reg_write(p->via, (off >> p->reg_shift) & 15, v);
 }
 // The Lisa addresses its VIAs with byte accesses on odd addresses; word/long
 // forms just defer to the byte register so an unexpected wide access is safe.
@@ -327,6 +329,7 @@ static const memory_interface_t lisa_via_iface = {
     .write_uint8 = lisa_via_write8,
     .write_uint16 = lisa_via_write16,
     .write_uint32 = lisa_via_write32,
+    .peek_uint8 = lisa_via_peek8,
 };
 
 // SCC aggregates to IPL 6 (autovectored).
@@ -1107,11 +1110,11 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // is the one family where the value comes from the board table rather
     // than the clock.
     machine_part_begin(cfg, checkpoint, "via1");
-    cfg->via1 = via_init(NULL, cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via1", lisa_via1_output,
+    cfg->via1 = via_init(cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via1", lisa_via1_output,
                          lisa_via_shift_out, lisa_via1_irq, cfg, checkpoint);
     machine_part(cfg, checkpoint, "via1", part_save_via, cfg->via1);
     machine_part_begin(cfg, checkpoint, "via2");
-    cfg->via2 = via_init(NULL, cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via2", lisa_via2_output,
+    cfg->via2 = via_init(cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via2", lisa_via2_output,
                          lisa_via_shift_out, lisa_via2_irq, cfg, checkpoint);
     machine_part(cfg, checkpoint, "via2", part_save_via, cfg->via2);
 
@@ -1128,10 +1131,8 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // identical, so widening the window leaves the existing $D9xx accesses
     // unchanged.
     bool esync = lisa_board_of(cfg)->via_esync;
-    ls->via1_map =
-        (lisa_via_port_t){.via = cfg->via1, .vif = via_get_memory_interface(cfg->via1), .reg_shift = 1, .esync = esync};
-    ls->via2_map =
-        (lisa_via_port_t){.via = cfg->via2, .vif = via_get_memory_interface(cfg->via2), .reg_shift = 3, .esync = esync};
+    ls->via1_map = (lisa_via_port_t){.via = cfg->via1, .reg_shift = 1, .esync = esync};
+    ls->via2_map = (lisa_via_port_t){.via = cfg->via2, .reg_shift = 3, .esync = esync};
     lisa_mmu_map_io(ls->mmu, 0xDD81, 16 * 2, &lisa_via_iface, &ls->via1_map);
     lisa_mmu_map_io(ls->mmu, lisa_board_of(cfg)->via2_base, lisa_board_of(cfg)->via2_len, &lisa_via_iface,
                     &ls->via2_map);

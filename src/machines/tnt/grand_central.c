@@ -930,7 +930,8 @@ static const board_io_range_t gc_io_ranges[] = {
     {OFF_SWIM3, OFF_SWIM3 + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_swim3_read, gc_swim3_write, "swim3",
      .peek_fn = gc_swim3_peek},
     // VIA1/Cuda: 16 regs at stride $200 span the 8 KB window
-    {OFF_VIA, OFF_VIA + 0x2000u, BOARD_DEV_VIA1, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "via1"},
+    {OFF_VIA, OFF_VIA + 0x2000u, BOARD_DEV_VIA1, 0, BOARD_IO_REG, 0, 0, NULL, NULL, "via1", .reg_shift = 9,
+     .reg_mask = 15, .lane_mask = 1, .lane_sel = 0, .lane_idle = 0},
     {OFF_MESH, OFF_MESH + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_mesh_read, gc_mesh_write, "mesh",
      .peek_fn = gc_mesh_peek, .present = gc_has_mesh},
     {OFF_EPROM, OFF_EPROM + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_gbus_read, gc_gbus_write, "eprom",
@@ -952,7 +953,7 @@ void tnt_gc_io_bind(config_t *cfg) {
     // Undecoded island space reads 0, as it always has here.
     board_io_install_table(io, cfg, gc_io_ranges, TNT_GC_ISLAND_SIZE - 1u, 0);
     board_io_mark_untimed(io);
-    board_io_bind_dev(io, BOARD_DEV_VIA1, cfg->via1, via_get_memory_interface(cfg->via1));
+    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
     board_io_bind_dev(io, BOARD_DEV_SCC, cfg->scc, scc_get_memory_interface(cfg->scc));
     board_io_validate(io, cfg->machine->id);
 }

@@ -21,6 +21,7 @@
 #define GS_MACHINES_RUNTIME_BOARD_IO_H
 
 #include "memory.h"
+#include "reg_port.h"
 #include "system_internal.h"
 
 #include <stdbool.h>
@@ -50,12 +51,14 @@ typedef enum {
 // How a window maps a masked bus offset to the device's sub-register offset.
 typedef enum {
     BOARD_IO_NORMAL = 0, // sub = offset - base
-    BOARD_IO_MASK_A0, // sub = (offset - base) & ~1  — the 6522 ignores A0
+    BOARD_IO_REG, // a register-port row: the slot holds a chip's reg_port8_t
+                  // (board_io_bind_port); the register is the row's register
+                  // field, on the row's lane (board_io_row_reg, _on_lane)
+    BOARD_IO_DACK, // a DMA-acknowledge row: the port's dack_read / dack_write
     BOARD_IO_FIXED, // sub = read ? read_off : write_off — SCSI pseudo-DMA
     BOARD_IO_STRIDE_512, // sub = ((offset - base) >> 9) & 0x0F — the SWIM/IWM
                          // window: the chip's A0-A3 are wired to A9-A12.  A
-                         // wiring fact, declared as data, exactly like
-                         // BOARD_IO_MASK_A0 above.
+                         // wiring fact, declared as data.
     BOARD_IO_STRIDE_16, // sub = ((offset - base) >> 4) & 0x0F — the 53C96
                         // register window: A3-A0 wired to A7-A4.
 } board_io_xform_t;
@@ -121,7 +124,73 @@ typedef struct board_io_range {
     // the unmapped value.  Asked at access time, so one table serves every
     // board of the family; NULL (every 68k row) means always present.
     bool (*present)(struct config *cfg);
+    // BOARD_IO_REG rows: the register field.  reg = f0 | (f1 << width(reg_mask)),
+    // each field ((offset - base) >> shift) & mask; reg_mask1 0 leaves f1
+    // empty (a plain field: the VIA, shift 9 mask 15).  The chip answers a
+    // byte cycle when ((offset - base) & lane_mask) == lane_sel: lane_mask 0
+    // = every byte address; 1/0 the upper byte of a 16-bit bus, 1/1 the
+    // lower.  Any other lane does not reach the chip: a read returns
+    // `lane_idle`, a write is dropped.
+    uint8_t reg_shift, reg_mask;
+    uint8_t reg_shift1, reg_mask1;
+    uint8_t lane_mask, lane_sel, lane_idle;
+    // BOARD_IO_REG and BOARD_IO_DACK rows: the directions the row serves
+    // (BOARD_IO_DIR_*; 0 = both).  The other reads the unmapped value and
+    // drops the write.
+    uint8_t dir;
 } board_io_range_t;
+
+// Directions a register-port row serves (board_io_range_t.dir).
+#define BOARD_IO_DIR_READ  1u
+#define BOARD_IO_DIR_WRITE 2u
+
+// The register a REG row's field selects at island offset `off`.
+static inline unsigned board_io_row_reg(const board_io_range_t *r, uint32_t off) {
+    uint32_t o = off - r->base;
+    unsigned reg = (o >> r->reg_shift) & r->reg_mask;
+    if (r->reg_mask1)
+        reg |= ((o >> r->reg_shift1) & r->reg_mask1) << (32 - __builtin_clz(r->reg_mask));
+    return reg;
+}
+
+// Whether island offset `off` is on a REG row's lane.
+static inline bool board_io_row_on_lane(const board_io_range_t *r, uint32_t off) {
+    return ((off - r->base) & r->lane_mask) == r->lane_sel;
+}
+
+// A byte read through a REG or DACK row's port: `unmapped` for an unbound
+// port, a direction the row does not serve or a DACK cycle the chip has no
+// entry for; the row's idle value off its lane.
+static inline uint8_t board_io_port_read(const board_io_range_t *r, const reg_port8_t *p, void *chip, uint32_t off,
+                                         bool peek, uint8_t unmapped) {
+    if (!p || (r->dir && !(r->dir & BOARD_IO_DIR_READ)))
+        return unmapped;
+    if (r->xform == BOARD_IO_DACK)
+        return p->dack_read ? p->dack_read(chip, peek) : unmapped;
+    if (!board_io_row_on_lane(r, off))
+        return r->lane_idle;
+    return p->read(chip, board_io_row_reg(r, off), peek);
+}
+
+// A byte write through a REG or DACK row's port (dropped where the read
+// would not reach the chip).
+static inline void board_io_port_write(const board_io_range_t *r, const reg_port8_t *p, void *chip, uint32_t off,
+                                       uint8_t value) {
+    if (!p || (r->dir && !(r->dir & BOARD_IO_DIR_WRITE)))
+        return;
+    if (r->xform == BOARD_IO_DACK) {
+        if (p->dack_write)
+            p->dack_write(chip, value);
+        return;
+    }
+    if (board_io_row_on_lane(r, off))
+        p->write(chip, board_io_row_reg(r, off), value);
+}
+
+// Whether a row dispatches through a register port.
+static inline bool board_io_row_is_port(const board_io_range_t *r) {
+    return r->xform == BOARD_IO_REG || r->xform == BOARD_IO_DACK;
+}
 
 // Handler-row adapters: stamp out a read_fn / write_fn named NAME around a
 // chip face that takes (cfg, window offset[, value]) and has no use for the
@@ -150,6 +219,7 @@ typedef struct board_io_range {
 typedef struct board_io {
     void *handle[BOARD_DEV_COUNT]; // device-object pointers
     const memory_interface_t *iface[BOARD_DEV_COUNT]; // their memory interfaces
+    const reg_port8_t *port[BOARD_DEV_COUNT]; // or their register ports (REG and DACK rows)
     const board_io_range_t *ranges; // ordered, sentinel-terminated
     uint32_t mirror_mask; // addr & mask before decode
     struct config *cfg; // for handler-row (read_fn/write_fn) dispatch
@@ -239,7 +309,12 @@ static inline uint8_t board_io_direct_read_uint8(board_io_t *io, uint32_t offset
     if (r) {
         if (r->read_fn)
             return r->read_fn(io->cfg, off - r->base, offset);
-        if (io->iface[r->device])
+        if (r->xform == BOARD_IO_REG) {
+            if (io->port[r->device])
+                return board_io_row_on_lane(r, off)
+                           ? io->port[r->device]->read(io->handle[r->device], board_io_row_reg(r, off), false)
+                           : r->lane_idle;
+        } else if (io->iface[r->device])
             return io->iface[r->device]->read_uint8(io->handle[r->device], off - r->base);
     }
     return board_io_read_uint8(io, offset);
@@ -251,7 +326,12 @@ static inline uint8_t board_io_direct_peek_uint8(board_io_t *io, uint32_t offset
     if (r) {
         if (r->read_fn)
             return (r->peek_fn ? r->peek_fn : r->read_fn)(io->cfg, off - r->base, offset);
-        if (io->iface[r->device])
+        if (r->xform == BOARD_IO_REG) {
+            if (io->port[r->device])
+                return board_io_row_on_lane(r, off)
+                           ? io->port[r->device]->read(io->handle[r->device], board_io_row_reg(r, off), true)
+                           : r->lane_idle;
+        } else if (io->iface[r->device])
             return memory_iface_read8(io->iface[r->device], io->handle[r->device], off - r->base, true);
     }
     return board_io_peek_uint8(io, offset);
@@ -265,7 +345,13 @@ static inline void board_io_direct_write_uint8(board_io_t *io, uint32_t offset, 
             r->write_fn(io->cfg, off - r->base, offset, value);
             return;
         }
-        if (io->iface[r->device]) {
+        if (r->xform == BOARD_IO_REG) {
+            if (io->port[r->device]) {
+                if (board_io_row_on_lane(r, off))
+                    io->port[r->device]->write(io->handle[r->device], board_io_row_reg(r, off), value);
+                return;
+            }
+        } else if (io->iface[r->device]) {
             io->iface[r->device]->write_uint8(io->handle[r->device], off - r->base, value);
             return;
         }
@@ -283,6 +369,27 @@ static inline void board_io_bind_dev(board_io_t *io, board_dev_t dev, void *hand
     io->handle[dev] = handle;
     io->iface[dev] = iface;
 }
+
+// Bind one device slot to a chip's register port (REG and DACK rows): the
+// chip and its ops table together, for the same reason.
+static inline void board_io_bind_port(board_io_t *io, board_dev_t dev, void *chip, const reg_port8_t *port) {
+    io->handle[dev] = chip;
+    io->port[dev] = port;
+}
+
+// One row as a memory interface, for an aperture no island decodes: a
+// board that maps a chip straight into its memory map (the compacts' VIA)
+// decodes it through the same row format and the same port.  The context
+// is a board_io_row_dev_t; addresses are offsets into the mapped region.
+// Penalty and E-sync are charged as the engine charges them; an access
+// outside the row, or on another lane, is what the row says.
+typedef struct board_io_row_dev {
+    board_io_range_t row; // a REG or DACK row
+    const reg_port8_t *port;
+    void *chip;
+    uint8_t unmapped_read; // outside the row, or a direction it does not serve
+} board_io_row_dev_t;
+extern const memory_interface_t board_io_row_iface;
 
 // Check that every device row in the installed table has a bound interface.
 // A row naming a chip nobody built is not a crash any more (the dispatcher

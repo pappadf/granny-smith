@@ -41,9 +41,9 @@ struct via;
 #define IOSB_REG_CONFIG 0 // bit 0: bus clock 20/25 MHz (1) or 33/40 MHz (0)
 #define IOSB_REG_REV    3 // bits 7-5: revision; bits 2-0: pseudo-DMA control
 
-// VIA2's interrupt-flag register within the VIA2 window (register 13 on the
-// $200 register spacing).
-#define IOSB_VIA2_IFR_OFF 0x1A00u
+// VIA2's interrupt-flag register: register 13 of the 6522 (the shadow reads
+// it by number; its window is register 13's $200 slot of the VIA2 window).
+#define IOSB_VIA2_IFR_REG 13u
 
 typedef bool (*iosb_dreq_fn)(void *context);
 

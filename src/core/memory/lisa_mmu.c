@@ -988,6 +988,25 @@ uint32_t lisa_mmu_debug_read_phys(uint32_t phys, unsigned size, bool *ok) {
     return v;
 }
 
+// An inspection of the I/O space: a registered device that can be inspected
+// (its interface has peek_uint8) answers byte by byte, with none of a read's
+// side effects; everything else -- the strobes, the latches, a device with no
+// peek -- reads all-ones, as a debugger read always has.
+static uint32_t lisa_io_peek(lisa_mmu_t *m, uint32_t phys, unsigned size) {
+    if (phys < 0xE000) {
+        for (int i = 0; i < m->io_count; i++) {
+            const lisa_io_dev_t *d = &m->io[i];
+            if (phys >= d->base && phys + size <= d->base + d->size && d->iface->peek_uint8) {
+                uint32_t v = 0;
+                for (unsigned b = 0; b < size; b++)
+                    v = (v << 8) | d->iface->peek_uint8(d->dev, phys - d->base + b);
+                return v;
+            }
+        }
+    }
+    return 0xFFFFFFFFu >> ((4 - size) * 8);
+}
+
 uint32_t lisa_mmu_debug_read(uint32_t addr, unsigned size, bool supervisor) {
     lisa_mmu_t *m = g_lisa_mmu;
     if (!m)
@@ -1002,8 +1021,8 @@ uint32_t lisa_mmu_debug_read(uint32_t addr, unsigned size, bool supervisor) {
         return lisa_rom_read(m, r.phys, size);
     case L_MMUREG:
         return lisa_mmureg_read(m, &r);
-    // Skip I/O device dispatch (side effects) and faults for debug reads.
     case L_IO:
+        return lisa_io_peek(m, r.phys, size); // an inspection: no side effects
     case L_FAULT:
     default:
         return 0xFFFFFFFFu >> ((4 - size) * 8);

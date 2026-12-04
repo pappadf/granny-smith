@@ -11,7 +11,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "irq_line.h"
-#include "memory.h"
+#include "reg_port.h"
 #include "scheduler.h"
 
 #include <stdbool.h>
@@ -71,9 +71,8 @@ static inline uint8_t via_freq_factor_for_clock(uint32_t cpu_hz) {
     return (uint8_t)f;
 }
 
-via_t *via_init(memory_map_t *map, struct scheduler *scheduler, uint8_t freq_factor, const char *name,
-                via_output_fn output_cb, via_shift_out_fn shift_cb, via_irq_fn irq_cb, void *cb_context,
-                checkpoint_t *checkpoint);
+via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *name, via_output_fn output_cb,
+                via_shift_out_fn shift_cb, via_irq_fn irq_cb, void *cb_context, checkpoint_t *checkpoint);
 
 // Bus /RESET.  Clears the direction, output, control and interrupt registers;
 // keeps the timer counters, timer latches and SR per the R6522 datasheet, but
@@ -129,8 +128,15 @@ uint8_t via_read_sr(via_t *via);
 // sr_shift_complete timer does not fire a spurious IFR_SR interrupt.
 void via_cancel_pending_shift(via_t *via);
 
-// Get the memory-mapped I/O interface for machine-level address decode
-const memory_interface_t *via_get_memory_interface(via_t *via);
+// The chip's registers in its own terms: `rs` is the register select RS3..RS0
+// (0..15).  The VIA knows no address, byte lane or board -- the object that
+// decodes it owns all of that (which address bits carry RS, the lane, wide
+// accesses, mirroring, bus penalties and E-clock synchronisation).  A read
+// with `peek` reports the value without clearing a flag or pulsing a
+// handshake.
+uint8_t via_reg_read(via_t *via, unsigned rs, bool peek);
+void via_reg_write(via_t *via, unsigned rs, uint8_t value);
+extern const reg_port8_t via_reg_port; // the same two, as a register port
 
 // === Object-model accessors =================================================
 //

@@ -296,8 +296,7 @@ static void memc_iosb_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint
 static uint8_t memc_via2_ifr_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)win_off;
     (void)addr;
-    const memory_interface_t *vi = via_get_memory_interface(cfg->via2);
-    uint8_t ifr = vi->read_uint8(cfg->via2, IOSB_VIA2_IFR_OFF);
+    uint8_t ifr = via_reg_read(cfg->via2, IOSB_VIA2_IFR_REG, false);
     return iosb_via2_ifr(&memc_st(cfg)->iosb, ifr);
 }
 
@@ -312,8 +311,7 @@ static uint8_t memc_via2_ifr_peek(config_t *cfg, uint32_t win_off, uint32_t addr
 static void memc_via2_ifr_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)win_off;
     (void)addr;
-    const memory_interface_t *vi = via_get_memory_interface(cfg->via2);
-    vi->write_uint8(cfg->via2, IOSB_VIA2_IFR_OFF, value);
+    via_reg_write(cfg->via2, IOSB_VIA2_IFR_REG, value);
 }
 
 // ============================================================
@@ -332,39 +330,41 @@ static void memc_via2_ifr_write(config_t *cfg, uint32_t win_off, uint32_t addr, 
 // (`iosb_name`).  VIA2's IFR slot comes before VIA2: the narrow row wins
 // (first match).
 //   base     end      device            penalty               xform              rd wr  rd_fn/wr_fn  name
-#define MEMC_ISLAND_ROWS(memc_name, iosb_name)                                                                           \
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MEMC_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via1", .esync = 1},     \
-        {0x03A00,                                                                                                        \
-         0x03C00,                                                                                                        \
-         0,                                                                                                              \
-         MEMC_VIA_IO_PENALTY,                                                                                            \
-         BOARD_IO_NORMAL,                                                                                                \
-         0,                                                                                                              \
-         0,                                                                                                              \
-         memc_via2_ifr_read,                                                                                             \
-         memc_via2_ifr_write,                                                                                            \
-         "via2_ifr",                                                                                                     \
-         .esync = 1,                                                                                                     \
-         .peek_fn = memc_via2_ifr_peek},                                                                                 \
-        {0x02000, 0x04000, BOARD_DEV_VIA2, MEMC_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via2", .esync = 1}, \
-        {0x0C000, 0x0E000, BOARD_DEV_SCC, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc"},                    \
-        {0x0E000, 0x10000, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, memc_reg_read, memc_reg_write, memc_name},         \
-        {0x10000, 0x10100, BOARD_DEV_SCSI96, MEMC_IO_PENALTY, BOARD_IO_STRIDE_16, 0, 0,                                  \
-         NULL,    NULL,    "scsi_53c96"}, /* The pseudo-DMA port: the SCSI Manager moves longwords through it. */        \
-        {                                                                                                                \
-            0x10100,                                                                                                     \
-            0x10200,                                                                                                     \
-            BOARD_DEV_SCSI96,                                                                                            \
-            MEMC_IO_PENALTY,                                                                                             \
-            BOARD_IO_FIXED,                                                                                              \
-            SCSI_53C96_PDMA_SUB,                                                                                         \
-            SCSI_53C96_PDMA_SUB,                                                                                         \
-            NULL,                                                                                                        \
-            NULL,                                                                                                        \
-            "scsi_pdma"},                                                                                                \
-        {0x14000, 0x16000, BOARD_DEV_ASC, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "sound"},                  \
-        {0x18000, 0x1A000, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, memc_iosb_read, memc_iosb_write, iosb_name}, {     \
-        0x1E000, 0x20000, BOARD_DEV_FLOPPY, MEMC_SWIM_IO_PENALTY, BOARD_IO_STRIDE_512, 0, 0, NULL, NULL, "swim2"         \
+#define MEMC_ISLAND_ROWS(memc_name, iosb_name)                                                                         \
+    {0x00000, 0x02000, BOARD_DEV_VIA1, MEMC_VIA_IO_PENALTY, BOARD_IO_REG,  0, 0, NULL,                                 \
+     NULL,    "via1",  .esync = 1,     .reg_shift = 9,      .reg_mask = 15},                                           \
+        {0x03A00,                                                                                                      \
+         0x03C00,                                                                                                      \
+         0,                                                                                                            \
+         MEMC_VIA_IO_PENALTY,                                                                                          \
+         BOARD_IO_NORMAL,                                                                                              \
+         0,                                                                                                            \
+         0,                                                                                                            \
+         memc_via2_ifr_read,                                                                                           \
+         memc_via2_ifr_write,                                                                                          \
+         "via2_ifr",                                                                                                   \
+         .esync = 1,                                                                                                   \
+         .peek_fn = memc_via2_ifr_peek},                                                                               \
+        {0x02000, 0x04000, BOARD_DEV_VIA2, MEMC_VIA_IO_PENALTY, BOARD_IO_REG,  0, 0, NULL,                             \
+         NULL,    "via2",  .esync = 1,     .reg_shift = 9,      .reg_mask = 15},                                       \
+        {0x0C000, 0x0E000, BOARD_DEV_SCC, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc"},                  \
+        {0x0E000, 0x10000, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, memc_reg_read, memc_reg_write, memc_name},       \
+        {0x10000, 0x10100, BOARD_DEV_SCSI96, MEMC_IO_PENALTY, BOARD_IO_STRIDE_16, 0, 0,                                \
+         NULL,    NULL,    "scsi_53c96"}, /* The pseudo-DMA port: the SCSI Manager moves longwords through it. */      \
+        {                                                                                                              \
+            0x10100,                                                                                                   \
+            0x10200,                                                                                                   \
+            BOARD_DEV_SCSI96,                                                                                          \
+            MEMC_IO_PENALTY,                                                                                           \
+            BOARD_IO_FIXED,                                                                                            \
+            SCSI_53C96_PDMA_SUB,                                                                                       \
+            SCSI_53C96_PDMA_SUB,                                                                                       \
+            NULL,                                                                                                      \
+            NULL,                                                                                                      \
+            "scsi_pdma"},                                                                                              \
+        {0x14000, 0x16000, BOARD_DEV_ASC, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "sound"},                \
+        {0x18000, 0x1A000, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, memc_iosb_read, memc_iosb_write, iosb_name}, {   \
+        0x1E000, 0x20000, BOARD_DEV_FLOPPY, MEMC_SWIM_IO_PENALTY, BOARD_IO_STRIDE_512, 0, 0, NULL, NULL, "swim2"       \
     }
 
 // The MEMC boards' island: the shared rows plus the SONIC, its MAC PROM

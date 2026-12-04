@@ -52,11 +52,10 @@ void quadra040_build_core(config_t *cfg, checkpoint_t *cp, const m68k_board_desc
     // The VIA clock factor derives from the CPU clock (25 or 33 MHz here).
     uint8_t via_ff = via_freq_factor_for_clock(cfg->machine->freq);
     machine_part_begin(cfg, cp, "via1");
-    cfg->via1 =
-        via_init(NULL, cfg->scheduler, via_ff, "via1", via1_output, via1_shift_out, m68k_board_via1_irq, cfg, cp);
+    cfg->via1 = via_init(cfg->scheduler, via_ff, "via1", via1_output, via1_shift_out, m68k_board_via1_irq, cfg, cp);
     machine_part(cfg, cp, "via1", part_save_via, cfg->via1);
     machine_part_begin(cfg, cp, "via2");
-    cfg->via2 = via_init(NULL, cfg->scheduler, via_ff, "via2", via2_output, NULL, m68k_board_via2_irq, cfg, cp);
+    cfg->via2 = via_init(cfg->scheduler, via_ff, "via2", via2_output, NULL, m68k_board_via2_irq, cfg, cp);
     machine_part(cfg, cp, "via2", part_save_via, cfg->via2);
     // Exact-rational phi2: the integer divisor above rounds, and on these
     // clocks that rounding is not negligible (the Q950 lands 1.04% slow).
@@ -194,8 +193,8 @@ void quadra040_io_bind(config_t *cfg) {
     quadra040_t *q = quadra040_st(cfg);
     board_io_t *io = &q->io;
     m68k_board_io_install(io, cfg, q->common);
-    board_io_bind_dev(io, BOARD_DEV_VIA1, cfg->via1, via_get_memory_interface(cfg->via1));
-    board_io_bind_dev(io, BOARD_DEV_VIA2, cfg->via2, via_get_memory_interface(cfg->via2));
+    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_VIA2, cfg->via2, &via_reg_port);
     board_io_bind_dev(io, BOARD_DEV_SCC, cfg->scc, scc_get_memory_interface(cfg->scc));
     board_io_bind_dev(io, BOARD_DEV_ASC, q->asc, asc_get_memory_interface(q->asc));
     board_io_bind_dev(io, BOARD_DEV_FLOPPY, cfg->floppy, floppy_get_memory_interface(cfg->floppy));
