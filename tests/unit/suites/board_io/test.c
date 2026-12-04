@@ -66,10 +66,7 @@ static void stub_port_write(void *chip, unsigned reg, uint8_t value) {
 }
 const reg_port8_t via_reg_port = {.read = stub_port_read, .write = stub_port_write};
 const reg_port8_t scc_reg_port = {.read = stub_port_read, .write = stub_port_write};
-const memory_interface_t *scsi_get_memory_interface(scsi_t *s) {
-    (void)s;
-    return NULL;
-}
+const reg_port8_t ncr5380_reg_port = {.read = stub_port_read, .write = stub_port_write};
 const memory_interface_t *asc_get_memory_interface(asc_t *a) {
     (void)a;
     return NULL;
@@ -140,21 +137,18 @@ TEST(test_glue_addr_map) {
     expect_window(g, GLUE_MIRROR, 0x03FFF, BOARD_DEV_VIA2, "via2", 16, BOARD_IO_REG);
     // SCC + SCSI register window + ASC + SWIM: normal offset, penalty 2.
     expect_window(g, GLUE_MIRROR, 0x04000, BOARD_DEV_SCC, "scc", 2, BOARD_IO_REG);
-    expect_window(g, GLUE_MIRROR, 0x10000, BOARD_DEV_SCSI, "scsi_reg", 2, BOARD_IO_NORMAL);
+    expect_window(g, GLUE_MIRROR, 0x10000, BOARD_DEV_SCSI, "scsi_reg", 2, BOARD_IO_REG);
     expect_window(g, GLUE_MIRROR, 0x14000, BOARD_DEV_ASC, "asc", 2, BOARD_IO_NORMAL);
     // The SWIM window carries its own stride: the chip's A0-A3 are wired to
     // A9-A12, so the table decodes the register index rather than handing the
     // chip a bus offset.
     expect_window(g, GLUE_MIRROR, 0x16000, BOARD_DEV_FLOPPY, "swim", 2, BOARD_IO_STRIDE_512);
     expect_window(g, GLUE_MIRROR, 0x17FFF, BOARD_DEV_FLOPPY, "swim", 2, BOARD_IO_STRIDE_512);
-    // SCSI pseudo-DMA "blind" windows: fixed register (read 0 / write $201).
-    expect_window(g, GLUE_MIRROR, 0x06000, BOARD_DEV_SCSI, "scsi_drq", 2, BOARD_IO_FIXED);
-    expect_window(g, GLUE_MIRROR, 0x12000, BOARD_DEV_SCSI, "scsi_blind", 2, BOARD_IO_FIXED);
-
-    // Blind windows pop FIFO at reg 0 on read, push at $201 on write.
+    // SCSI pseudo-DMA windows: /DACK cycles in both directions.
+    expect_window(g, GLUE_MIRROR, 0x06000, BOARD_DEV_SCSI, "scsi_drq", 2, BOARD_IO_DACK);
+    expect_window(g, GLUE_MIRROR, 0x12000, BOARD_DEV_SCSI, "scsi_blind", 2, BOARD_IO_DACK);
     const board_io_range_t *drq = board_io_decode(g, GLUE_MIRROR, 0x06000);
-    ASSERT_EQ_INT(drq->read_off, 0x000);
-    ASSERT_EQ_INT(drq->write_off, 0x201);
+    ASSERT_EQ_INT(drq->dir, 0);
 
     // Gaps: [$08000,$10000) and past $18000 are unmapped.
     ASSERT_TRUE(board_io_decode(g, GLUE_MIRROR, 0x08000) == NULL);
@@ -164,7 +158,7 @@ TEST(test_glue_addr_map) {
 
     // The island repeats every 128 KB; decode masks, so a mirror up aliases.
     expect_window(g, GLUE_MIRROR, 0x00000 + 0x20000, BOARD_DEV_VIA1, "via1", 16, BOARD_IO_REG);
-    expect_window(g, GLUE_MIRROR, 0x06000 + 0x20000, BOARD_DEV_SCSI, "scsi_drq", 2, BOARD_IO_FIXED);
+    expect_window(g, GLUE_MIRROR, 0x06000 + 0x20000, BOARD_DEV_SCSI, "scsi_drq", 2, BOARD_IO_DACK);
 }
 
 TEST(test_mdu_addr_map) {
@@ -175,9 +169,9 @@ TEST(test_mdu_addr_map) {
     ASSERT_TRUE(board_io_decode(m, MDU_MIRROR, 0x03FFF) == NULL);
     // SCC / SCSI {reg,drq,blind} / ASC / SWIM, same as GLUE.
     expect_window(m, MDU_MIRROR, 0x04000, BOARD_DEV_SCC, "scc", 2, BOARD_IO_REG);
-    expect_window(m, MDU_MIRROR, 0x06000, BOARD_DEV_SCSI, "scsi_drq", 2, BOARD_IO_FIXED);
-    expect_window(m, MDU_MIRROR, 0x10000, BOARD_DEV_SCSI, "scsi_reg", 2, BOARD_IO_NORMAL);
-    expect_window(m, MDU_MIRROR, 0x12000, BOARD_DEV_SCSI, "scsi_blind", 2, BOARD_IO_FIXED);
+    expect_window(m, MDU_MIRROR, 0x06000, BOARD_DEV_SCSI, "scsi_drq", 2, BOARD_IO_DACK);
+    expect_window(m, MDU_MIRROR, 0x10000, BOARD_DEV_SCSI, "scsi_reg", 2, BOARD_IO_REG);
+    expect_window(m, MDU_MIRROR, 0x12000, BOARD_DEV_SCSI, "scsi_blind", 2, BOARD_IO_DACK);
     expect_window(m, MDU_MIRROR, 0x14000, BOARD_DEV_ASC, "asc", 2, BOARD_IO_NORMAL);
     expect_window(m, MDU_MIRROR, 0x16000, BOARD_DEV_FLOPPY, "swim", 2, BOARD_IO_STRIDE_512);
     // The two MDU-only windows: VDAC ($24000) + RBV ($26000).
@@ -850,9 +844,10 @@ TEST(test_register_rows_decode_through_the_port) {
     ASSERT_EQ_INT(g_port_dack, 4);
 
     // The one-row adapter decodes the same row the same way
-    board_io_row_dev_t rd = {.row = k_reg_ranges[1], .port = &k_rec_port, .chip = &chip2, .unmapped_read = 0xEE};
-    rd.row.base = 0;
-    rd.row.end = 0x2000;
+    board_io_range_t one[2] = {k_reg_ranges[1], {0}};
+    one[0].base = 0;
+    one[0].end = 0x2000;
+    board_io_row_dev_t rd = {.rows = one, .mirror = ~0u, .port = &k_rec_port, .chip = &chip2, .unmapped_read = 0xEE};
     ASSERT_EQ_INT(board_io_row_iface.read_uint8(&rd, 0x1A00), 0xAD);
     ASSERT_EQ_INT(board_io_row_iface.read_uint8(&rd, 0x1A01), 0x00);
     ASSERT_EQ_INT(board_io_row_iface.read_uint16(&rd, 0x0200), 0xA100);

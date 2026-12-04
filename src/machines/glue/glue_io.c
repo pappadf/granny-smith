@@ -49,9 +49,10 @@ const board_io_range_t glue_io_ranges_tbl[] = {
      .reg_shift = 9, .reg_mask = 15},
     {0x04000, 0x06000, BOARD_DEV_SCC, GLUE_SCC_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "scc", .reg_shift = 1,
      .reg_mask = 3},
-    {0x06000, 0x08000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_FIXED, 0, 0x201, NULL, NULL, "scsi_drq"},
-    {0x10000, 0x12000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scsi_reg"},
-    {0x12000, 0x14000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_FIXED, 0, 0x201, NULL, NULL, "scsi_blind"},
+    {0x06000, 0x08000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_DACK, 0, 0, NULL, NULL, "scsi_drq"},
+    {0x10000, 0x12000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "scsi_reg", .reg_shift = 4,
+     .reg_mask = 7},
+    {0x12000, 0x14000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_DACK, 0, 0, NULL, NULL, "scsi_blind"},
     {0x14000, 0x16000, BOARD_DEV_ASC, GLUE_ASC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "asc"},
     {0x16000, 0x18000, BOARD_DEV_FLOPPY, GLUE_SWIM_IO_PENALTY, BOARD_IO_STRIDE_512, 0, 0, NULL, NULL, "swim"},
     {0}, // sentinel: end == 0
@@ -66,7 +67,7 @@ void glue_io_bind(board_io_t *io, config_t *cfg, const struct m68k_board_desc *d
     board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
     board_io_bind_port(io, BOARD_DEV_VIA2, cfg->via2, &via_reg_port);
     board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
-    board_io_bind_dev(io, BOARD_DEV_SCSI, cfg->scsi, scsi_get_memory_interface(cfg->scsi));
+    board_io_bind_port(io, BOARD_DEV_SCSI, cfg->scsi, &ncr5380_reg_port);
     board_io_bind_dev(io, BOARD_DEV_ASC, asc, asc_get_memory_interface((asc_t *)asc));
     board_io_bind_dev(io, BOARD_DEV_FLOPPY, floppy, floppy_get_memory_interface((floppy_t *)floppy));
 }

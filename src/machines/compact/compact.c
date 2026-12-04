@@ -114,6 +114,9 @@ typedef struct compact_state {
     // The SCC's aperture ($800000, 4 MB): A/B on A1, D/C on A2, every byte
     // lane, wide cycles open bus.
     board_io_row_dev_t scc_decode;
+    // The 5380's aperture ($580000, 512 KB): A6..A4 select the register, A9
+    // is /DACK (the pseudo-DMA alias), wide cycles open bus.
+    board_io_row_dev_t scsi_decode;
 } compact_state_t;
 
 // The VIA's aperture: the 6522's register select on A12..A9 (16 registers
@@ -121,29 +124,35 @@ typedef struct compact_state {
 // and read zero -- mirrored through the 512 KB the address decoder gives it.
 #define COMPACT_VIA_BASE 0x00E80000u
 #define COMPACT_VIA_SIZE 0x00080000u
-static const board_io_range_t compact_via_row = {.base = 0,
-                                                 .end = COMPACT_VIA_SIZE,
-                                                 .device = BOARD_DEV_VIA1,
-                                                 .xform = BOARD_IO_REG,
-                                                 .debug_name = "via",
-                                                 .reg_shift = 9,
-                                                 .reg_mask = 15,
-                                                 .lane_mask = 1,
-                                                 .lane_sel = 0,
-                                                 .lane_idle = 0};
+static const board_io_range_t compact_via_rows[] = {
+    {.base = 0,
+     .end = COMPACT_VIA_SIZE,
+     .device = BOARD_DEV_VIA1,
+     .xform = BOARD_IO_REG,
+     .debug_name = "via",
+     .reg_shift = 9,
+     .reg_mask = 15,
+     .lane_mask = 1,
+     .lane_sel = 0,
+     .lane_idle = 0},
+    {0}
+};
 
 // The SCC's aperture: A/B on A1, D/C on A2, every byte lane.  Reads and
 // writes share it (the Plus reads at $9xxxxx and writes at $Bxxxxx; the
 // model has always decoded both directions across the 4 MB).
 #define COMPACT_SCC_BASE 0x00800000u
 #define COMPACT_SCC_SIZE 0x00400000u
-static const board_io_range_t compact_scc_row = {.base = 0,
-                                                 .end = COMPACT_SCC_SIZE,
-                                                 .device = BOARD_DEV_SCC,
-                                                 .xform = BOARD_IO_REG,
-                                                 .debug_name = "SCC",
-                                                 .reg_shift = 1,
-                                                 .reg_mask = 3};
+static const board_io_range_t compact_scc_rows[] = {
+    {.base = 0,
+     .end = COMPACT_SCC_SIZE,
+     .device = BOARD_DEV_SCC,
+     .xform = BOARD_IO_REG,
+     .debug_name = "SCC",
+     .reg_shift = 1,
+     .reg_mask = 3},
+    {0}
+};
 
 // Helper: return the family state from a config handle
 static inline compact_state_t *compact_st(config_t *cfg) {
@@ -184,6 +193,21 @@ static const machine_irq_route_t compact_irq_routes[] = {
 
 #define COMPACT_SCSI_BASE 0x580000UL
 #define COMPACT_SCSI_SIZE 0x080000UL
+// The 5380's decode within every 1 KB of the aperture: A9 is /DACK at
+// register 0's offsets (a read takes the input-data latch, a write the
+// pseudo-DMA handshake), and otherwise A6..A4 select the register on every
+// byte lane (A0 is ignored).
+static const board_io_range_t compact_scsi_rows[] = {
+    {.base = 0x200, .end = 0x210, .device = BOARD_DEV_SCSI, .xform = BOARD_IO_DACK, .debug_name = "scsi"},
+    {.base = 0,
+     .end = 0x400,
+     .device = BOARD_DEV_SCSI,
+     .xform = BOARD_IO_REG,
+     .debug_name = "scsi",
+     .reg_shift = 4,
+     .reg_mask = 7},
+    {0},
+};
 
 // ROM start in the 24-bit address space (== the RAM ceiling of 4 MB)
 #define COMPACT_ROM_START 0x400000UL
@@ -534,8 +558,12 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
 
     machine_part_begin(cfg, checkpoint, "scc");
     cfg->scc = scc_init(cfg->scheduler, compact_scc_irq, cfg, checkpoint);
-    st->scc_decode = (board_io_row_dev_t){
-        .row = compact_scc_row, .port = &scc_reg_port, .chip = cfg->scc, .unmapped_read = 0xFF, .wide_open_bus = true};
+    st->scc_decode = (board_io_row_dev_t){.rows = compact_scc_rows,
+                                          .mirror = ~0u,
+                                          .port = &scc_reg_port,
+                                          .chip = cfg->scc,
+                                          .unmapped_read = 0xFF,
+                                          .wide_open_bus = true};
     memory_map_add(cfg->memory_map, COMPACT_SCC_BASE, COMPACT_SCC_SIZE, "SCC", &board_io_row_iface, &st->scc_decode);
     machine_part(cfg, checkpoint, "scc", part_save_scc, cfg->scc);
 
@@ -555,8 +583,8 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
     cfg->via1 = via_init(cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", compact_via_output,
                          board->bbu ? NULL : compact_via_shift_out, compact_via_irq, cfg, checkpoint);
     machine_part(cfg, checkpoint, "via1", part_save_via, cfg->via1);
-    st->via_decode =
-        (board_io_row_dev_t){.row = compact_via_row, .port = &via_reg_port, .chip = cfg->via1, .unmapped_read = 0};
+    st->via_decode = (board_io_row_dev_t){
+        .rows = compact_via_rows, .mirror = ~0u, .port = &via_reg_port, .chip = cfg->via1, .unmapped_read = 0};
     memory_map_add(cfg->memory_map, COMPACT_VIA_BASE, COMPACT_VIA_SIZE, "via", &board_io_row_iface, &st->via_decode);
     // The RTC's data line rides VIA PB0: wired right after the VIA is built,
     // the same position as the GLUE family (glue_init).
@@ -608,12 +636,16 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
         // DRQ handshake paces the pseudo-DMA aperture, which the chip model
         // already completes at once).
         //
-        // scsi_5380_attach() used to do this itself, from inside src/core, with
-        // this address compiled into the chip model.  Every other 5380 machine
-        // already took scsi_get_memory_interface() and placed it with its own
-        // decode (glue_io.c, mdu_io.c, iifx.c); the compact family does the same.
-        memory_map_add(cfg->memory_map, COMPACT_SCSI_BASE, COMPACT_SCSI_SIZE, "scsi",
-                       (memory_interface_t *)scsi_get_memory_interface(cfg->scsi), cfg->scsi);
+        // The board decodes the chip (compact_scsi_rows) and calls its
+        // register port, as every other 5380 board does through its island.
+        st->scsi_decode = (board_io_row_dev_t){.rows = compact_scsi_rows,
+                                               .mirror = 0x3FF,
+                                               .port = &ncr5380_reg_port,
+                                               .chip = cfg->scsi,
+                                               .unmapped_read = 0xFF,
+                                               .wide_open_bus = true};
+        memory_map_add(cfg->memory_map, COMPACT_SCSI_BASE, COMPACT_SCSI_SIZE, "scsi", &board_io_row_iface,
+                       &st->scsi_decode);
         // The BBU boards route the 5380's IRQ to /IPL0 behind the PB6 mask;
         // the Plus leaves it unconnected (polled, interrupt-less).
         if (board->bbu) {

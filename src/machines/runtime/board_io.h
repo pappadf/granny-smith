@@ -377,14 +377,16 @@ static inline void board_io_bind_port(board_io_t *io, board_dev_t dev, void *chi
     io->port[dev] = port;
 }
 
-// One row as a memory interface, for an aperture no island decodes: a
-// board that maps a chip straight into its memory map (the compacts' VIA)
-// decodes it through the same row format and the same port.  The context
-// is a board_io_row_dev_t; addresses are offsets into the mapped region.
-// Penalty and E-sync are charged as the engine charges them; an access
-// outside the row, or on another lane, is what the row says.
+// A chip's rows as a memory interface, for an aperture no island decodes: a
+// board that maps a chip straight into its memory map (the compacts' VIA,
+// SCC and 5380) decodes it through the same row format and the same port.
+// The context is a board_io_row_dev_t; addresses are offsets into the mapped
+// region, masked by `mirror`, then matched against the rows in order (first
+// match wins).  Penalty and E-sync are charged as the engine charges them;
+// an access outside every row, or on another lane, is what the row says.
 typedef struct board_io_row_dev {
-    board_io_range_t row; // a REG or DACK row
+    const board_io_range_t *rows; // REG and DACK rows, sentinel-terminated (end == 0)
+    uint32_t mirror; // offset & mirror before the match (~0u: none)
     const reg_port8_t *port;
     void *chip;
     uint8_t unmapped_read; // outside the row, or a direction it does not serve

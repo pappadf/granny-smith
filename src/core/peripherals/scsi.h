@@ -12,6 +12,7 @@
 #include "common.h"
 #include "image.h"
 #include "memory.h"
+#include "reg_port.h"
 #include "via.h"
 
 // === Type Definitions ===
@@ -203,8 +204,16 @@ enum scsi_device_type;
 void scsi_add_device(scsi_t *restrict scsi, int scsi_id, const char *vendor, const char *product, const char *revision,
                      image_t *image, enum scsi_device_type type, uint16_t block_size, bool read_only);
 
-// Get the memory-mapped I/O interface for machine-level address decode
-const memory_interface_t *scsi_get_memory_interface(scsi_t *scsi);
+// The bus's NCR 5380 in its own terms: a register by its three select pins
+// (0..7), and a /DACK cycle, which addresses no register.  The chip knows no
+// address: its decoder wires the select pins and /DACK (the Plus's A9, a
+// board's pseudo-DMA window).  A read with `peek` has none of its side
+// effects.
+uint8_t ncr5380_reg_read(scsi_t *scsi, unsigned reg, bool peek);
+void ncr5380_reg_write(scsi_t *scsi, unsigned reg, uint8_t value);
+uint8_t ncr5380_dack_read(scsi_t *scsi, bool peek);
+void ncr5380_dack_write(scsi_t *scsi, uint8_t value);
+extern const reg_port8_t ncr5380_reg_port; // the same four, as a register port
 
 // Connect SCSI interrupt outputs (IRQ, DRQ) to VIA2 for SE/30-style machines.
 // On machines without VIA2 (e.g. Plus), this is not called and SCSI is polled.
@@ -298,15 +307,6 @@ uint16_t scsi_get_cmd_blk_sz(const scsi_t *scsi);
 #define SCSI_OPCODE_READ_10  0x28 // 10-byte READ CDB (CMD_READ_10)
 #define SCSI_OPCODE_WRITE_6  0x0A // 6-byte WRITE CDB (CMD_WRITE)
 #define SCSI_OPCODE_WRITE_10 0x2A // 10-byte WRITE CDB (CMD_WRITE_10)
-
-// Pseudo-DMA ODR-alias register-address bit set by the machine GLUE/MDU decode
-// tables (the write_off handed to the chip's write_uint8): bit 0x200 selects
-// the auto-handshake ODR alias.  There used to be a 0x400 companion marking the
-// BLIND window so a primer heuristic could be applied to it alone; both windows
-// now go through the same REQ handshake, and 0x400 also aliased a real Plus
-// address bit (A10, which the Guide documents as having "no significance for
-// the SCSI"), so it is gone.
-#define SCSI_PDMA_SEL 0x200 // pseudo-DMA ODR auto-handshake alias
 
 // ============================================================================
 // External-initiator API (53C96-class front-ends)

@@ -334,6 +334,19 @@ static const memory_interface_t lisa_via_iface = {
     .peek_uint8 = lisa_via_peek8,
 };
 
+// The SCC's chip select, $D000-$D3FF: only A1 (A/B) and A2 (D/C) reach the
+// chip, on every byte lane; a wide cycle reads open bus.
+static const board_io_range_t lisa_scc_rows[] = {
+    {.base = 0,
+     .end = 0x400,
+     .device = BOARD_DEV_SCC,
+     .xform = BOARD_IO_REG,
+     .debug_name = "scc",
+     .reg_shift = 1,
+     .reg_mask = 3},
+    {0},
+};
+
 // SCC aggregates to IPL 6 (autovectored).
 static void lisa_scc_irq(void *ctx, bool active) {
     lisa_update_ipl((config_t *)ctx, 6, active);
@@ -1208,19 +1221,12 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     cfg->scc = scc_init(cfg->scheduler, lisa_scc_irq, cfg, checkpoint);
     machine_part(cfg, checkpoint, "scc", part_save_scc, cfg->scc);
     scc_set_clocks(cfg->scc, 4000000, 3686400);
-    ls->scc_decode = (board_io_row_dev_t){
-        .row = {.base = 0,
-                .end = 0x400,
-                .device = BOARD_DEV_SCC,
-                .xform = BOARD_IO_REG,
-                .debug_name = "scc",
-                .reg_shift = 1,
-                .reg_mask = 3},
-        .port = &scc_reg_port,
-        .chip = cfg->scc,
-        .unmapped_read = 0xFF,
-        .wide_open_bus = true
-    };
+    ls->scc_decode = (board_io_row_dev_t){.rows = lisa_scc_rows,
+                                          .mirror = ~0u,
+                                          .port = &scc_reg_port,
+                                          .chip = cfg->scc,
+                                          .unmapped_read = 0xFF,
+                                          .wide_open_bus = true};
     lisa_mmu_map_io(ls->mmu, 0xD000, 0x400, &board_io_row_iface, &ls->scc_decode);
 
     // Serial A's handshake: the OS's RS-232 driver holds port A output

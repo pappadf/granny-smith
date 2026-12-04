@@ -442,7 +442,6 @@ struct scsi_5380 {
     // (scsi_5380_attach), on the bus's scheduler.
     scsi_t *bus;
     memory_map_t *memory_map;
-    memory_interface_t memory_interface;
     via_t *via;
     scsi_irq_fn irq_cb;
     void *irq_cb_ctx;

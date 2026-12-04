@@ -69,7 +69,7 @@ void mdu_io_bind(mdu_io_t *io, config_t *cfg, const struct m68k_board_desc *desc
     m68k_board_io_install(io, cfg, desc);
     board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
     board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
-    board_io_bind_dev(io, BOARD_DEV_SCSI, cfg->scsi, scsi_get_memory_interface(cfg->scsi));
+    board_io_bind_port(io, BOARD_DEV_SCSI, cfg->scsi, &ncr5380_reg_port);
     board_io_bind_dev(io, BOARD_DEV_ASC, asc, asc_get_memory_interface((asc_t *)asc));
     board_io_bind_dev(io, BOARD_DEV_FLOPPY, floppy, floppy_get_memory_interface((floppy_t *)floppy));
     board_io_bind_dev(io, BOARD_DEV_RBV, rbv, rbv_get_memory_interface((rbv_t *)rbv));

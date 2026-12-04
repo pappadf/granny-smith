@@ -18,7 +18,6 @@
 #include "image.h"
 #include "io_leaf.h"
 #include "log.h"
-#include "memory_iface_sized.h"
 #include "object.h"
 #include "object_order.h"
 #include "platform.h"
@@ -853,14 +852,9 @@ static void write_mr(scsi_t *scsi, uint8_t val) {
 // the same value but consumes no data-in byte, drops no REQ, makes no phase
 // change (it reports the byte or CSR the drained-buffer STATUS transition
 // would present) and leaves the RESET register's BSR/EOP/IRQ clears undone.
-static uint8_t reg_read(scsi_t *scsi, uint32_t addr, bool peek) {
-
-    // [5]: on 68000, reads are to even addresses (UDS). On 68030 (SE/30,
-    // IIcx), the GLUE uses R/W directly and A0 is irrelevant for direction.
-    // Register select always uses A4-A6.
-
-    // [5] : a0-a2  are connected to a4-a6 of the cpu bus
-    switch (addr >> 4 & 7) {
+uint8_t ncr5380_reg_read(scsi_t *scsi, unsigned reg, bool peek) {
+    // A2..A0: the chip's three register-select pins
+    switch (reg & 7) {
     case CDR:
     case IDR: // unclear if we need to make a distinction between CDR/IDR
         // Loopback: the CDR exhibits a 2-write pipeline delay — it reads
@@ -1018,16 +1012,12 @@ static uint8_t reg_read(scsi_t *scsi, uint32_t addr, bool peek) {
     return 0;
 }
 
-static uint8_t read_uint8(void *s, uint32_t addr) {
-    return reg_read(s, addr, false);
+// A /DACK read cycle: the input-data latch.  The model does not tell the
+// current-data register from the input-data latch (register 0), so this is
+// register 0's read.
+uint8_t ncr5380_dack_read(scsi_t *scsi, bool peek) {
+    return ncr5380_reg_read(scsi, CDR, peek);
 }
-static uint8_t peek_uint8(void *s, uint32_t addr) {
-    return reg_read(s, addr, true);
-}
-
-// The NCR 5380 is byte-only; wide accesses come from buggy drivers or
-// debugger probes: open bus, logged, rather than aborting.
-MEMORY_IFACE_OPEN_BUS_WIDE(scsi_wide, "NCR 5380")
 
 // ============================================================================
 // scsi_odr_auto_handshake_byte() — shared body for "byte arrives at ODR
@@ -1035,9 +1025,10 @@ MEMORY_IFACE_OPEN_BUS_WIDE(scsi_wide, "NCR 5380")
 // ============================================================================
 //
 // Called from two places:
-//   1. The chip's own pseudo-DMA ODR alias write at offset $200 (write_uint8
-//      `case ODR` with `addr & 0x200`).  This is the "BLIND" port that
-//      Mac OS and SE/30 A/UX both use for fast PIO data transfer.
+//   1. A /DACK write cycle (ncr5380_dack_write), which the boards decode
+//      from their pseudo-DMA windows (the Plus's A9 alias, the GLUE's and
+//      MDU's DRQ and BLIND windows, the IIfx's DRQ write window).  This is
+//      the port Mac OS and SE/30 A/UX both use for fast PIO data transfer.
 //   2. The IIfx SCSI DMA wrapper's iHSKEN mode (src/machines/iifx.c
 //      `iifx_scsidma_write_uint8` offset < 0x10 with SCSIDMA_HSKEN set
 //      in sDCTRL).  This is the IIfx-specific glue that auto-handshakes
@@ -1163,10 +1154,9 @@ void scsi_odr_auto_handshake_byte(scsi_t *scsi, uint8_t value) {
     }
 }
 
-// Write a byte to SCSI controller register
-static void write_uint8(void *s, uint32_t addr, uint8_t value) {
-    scsi_t *scsi = (scsi_t *)s;
-
+// Every write cycle -- a register write or a /DACK write -- advances the
+// loopback CDR pipeline first.
+static void write_cycle(scsi_t *scsi) {
     if (scsi->loopback) {
         // Advance CDR pipeline: capture current bus state BEFORE this write
         // takes effect.  The NCR 5380 bus drivers update 2 write-cycles
@@ -1174,22 +1164,23 @@ static void write_uint8(void *s, uint32_t addr, uint8_t value) {
         scsi->chip5380->cdr_pipeline[scsi->chip5380->cdr_idx] = compute_loopback_cdr(scsi);
         scsi->chip5380->cdr_idx = (scsi->chip5380->cdr_idx + 1) % 3;
     }
+}
 
-    // [5]: on 68000, writes are to odd addresses (LDS). On 68030 (SE/30,
-    // IIcx), the GLUE uses R/W directly and A0 is irrelevant for direction.
-    // Register select always uses A4-A6.
+// A /DACK write cycle: the byte goes to the output-data register with the
+// REQ/ACK handshake (scsi_odr_auto_handshake_byte) -- taken only if the
+// target is asking for one.
+void ncr5380_dack_write(scsi_t *scsi, uint8_t value) {
+    write_cycle(scsi);
+    scsi_odr_auto_handshake_byte(scsi, value);
+}
 
-    // [5] : a0-a2  are connected to a4-a6 of the cpu bus
-    switch (addr >> 4 & 7) {
+// A register write by the chip's three select pins.
+void ncr5380_reg_write(scsi_t *scsi, unsigned reg, uint8_t value) {
+    write_cycle(scsi);
+
+    switch (reg & 7) {
     case ODR:
-        if (addr & SCSI_PDMA_SEL) {
-            // Pseudo-DMA ODR alias.  Both windows -- the /DTACK-paced DRQ one
-            // and the BLIND one -- go through the same handshake now: a byte
-            // is taken only if the target is asking for one.  There is nothing
-            // left for the decode to mark, so SCSI_BLIND_SEL is gone.
-            scsi_odr_auto_handshake_byte(scsi, value);
-        } else
-            scsi->chip5380->reg.odr = value;
+        scsi->chip5380->reg.odr = value;
         break;
 
     case ICR:
@@ -1276,8 +1267,8 @@ CHECKPOINT_PREFIX(scsi_t, buf);
 // Give this bus a 5380, and hand back the chip.
 //
 // Where the chip answers in the address space is the MACHINE's business, not
-// this file's: callers take scsi_get_memory_interface() and place it wherever
-// their decode puts it.  This function used to take a memory map and register
+// this file's: the boards decode it and call its register port
+// (ncr5380_reg_port).  This function used to take a memory map and register
 // $500000/$100000 in it -- a Macintosh Plus address hard-coded inside
 // src/core, which every other 5380 machine already bypassed by doing its own
 // decode (glue_io.c, mdu_io.c, iifx.c).
@@ -1289,11 +1280,6 @@ scsi_5380_t *scsi_5380_attach(scsi_t *bus, checkpoint_t *checkpoint) {
     GS_ASSERTF(chip != NULL, "scsi_5380_attach: out of memory");
     chip->bus = bus;
     bus->chip5380 = chip;
-
-    chip->memory_interface.read_uint8 = &read_uint8;
-    chip->memory_interface.peek_uint8 = &peek_uint8;
-    chip->memory_interface.write_uint8 = &write_uint8;
-    MEMORY_IFACE_SET_OPEN_BUS_WIDE(&chip->memory_interface, scsi_wide);
 
     // The DRQ service is this chip's event, so its type is registered as the
     // chip is attached -- before the event queue is restored, which may hold
@@ -1465,12 +1451,24 @@ scsi_t *scsi_init_named(struct scheduler *sched, checkpoint_t *checkpoint, const
 // Accessors
 // ============================================================================
 
-// Return the SCSI memory-mapped I/O interface for machine-level address decode
-const memory_interface_t *scsi_get_memory_interface(scsi_t *scsi) {
-    if (!scsi || !scsi->chip5380)
-        return NULL;
-    return &scsi->chip5380->memory_interface;
+// The register port's entries (reg_port.h); the chip is reached through its
+// bus, as every 5380 call is.
+static uint8_t ncr5380_port_read(void *chip, unsigned reg, bool peek) {
+    return ncr5380_reg_read((scsi_t *)chip, reg, peek);
 }
+static void ncr5380_port_write(void *chip, unsigned reg, uint8_t value) {
+    ncr5380_reg_write((scsi_t *)chip, reg, value);
+}
+static uint8_t ncr5380_port_dack_read(void *chip, bool peek) {
+    return ncr5380_dack_read((scsi_t *)chip, peek);
+}
+static void ncr5380_port_dack_write(void *chip, uint8_t value) {
+    ncr5380_dack_write((scsi_t *)chip, value);
+}
+const reg_port8_t ncr5380_reg_port = {.read = ncr5380_port_read,
+                                      .write = ncr5380_port_write,
+                                      .dack_read = ncr5380_port_dack_read,
+                                      .dack_write = ncr5380_port_dack_write};
 
 // Connect SCSI interrupt outputs to VIA2 (CB2 = /IRQ, CA2 = /DRQ)
 void scsi_set_via(scsi_t *scsi, via_t *via) {
