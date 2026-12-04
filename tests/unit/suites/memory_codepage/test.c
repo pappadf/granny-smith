@@ -210,9 +210,9 @@ TEST(test_alias_mirror) {
     reset_hook();
     uint32_t page = 0x30; // $030000
     uint32_t alias = 0x130; // $130000 → same host bytes
-    ASSERT_TRUE(g_page_table[alias].host_base == g_page_table[page].host_base);
+    ASSERT_TRUE(memory_phys_page(alias)->host_rd == memory_phys_page(page)->host_rd);
     ASSERT_TRUE(g_supervisor_write[alias] != 0);
-    memory_code_page_mark(g_page_table[page].host_base);
+    memory_code_page_mark(memory_phys_page(page)->host_rd);
     ASSERT_EQ_INT(0, (int)g_supervisor_write[page]);
     ASSERT_EQ_INT(0, (int)g_supervisor_write[alias]);
     ASSERT_EQ_INT(0, (int)g_user_write[alias]);
@@ -220,7 +220,7 @@ TEST(test_alias_mirror) {
     g_active_write = g_supervisor_write;
     memory_write_uint16(0x130020, 0x6000);
     ASSERT_EQ_INT(1, hook_calls);
-    ASSERT_TRUE(hook_host == g_page_table[page].host_base + 0x20);
+    ASSERT_TRUE(hook_host == memory_phys_page(page)->host_rd + 0x20);
     ASSERT_EQ_INT(0x6000, memory_read_uint16(0x030020)); // visible through the primary
     ASSERT_EQ_INT(0, (int)g_supervisor_write[alias]); // still suppressed
     memory_map_delete(mem);

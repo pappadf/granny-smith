@@ -36,6 +36,11 @@
 // overlay).
 void page_fill_68k(uint32_t p, uint8_t *host, bool writable);
 
+// 68K: the same with separate sides -- reads from `rd`, writes to `wr` (NULL:
+// writes dropped).  A split page (the ROM overlay steering reads only) reads
+// one host page and writes another.
+void page_fill_68k_split(uint32_t p, uint8_t *rd, uint8_t *wr);
+
 // PowerPC: map page `p` to `host` in the supervisor arrays; zero the user
 // arrays, which the PPC MMU front end refills.  Callers that change the
 // physical map (an HMC / Hammerhead / Grackle remap) also invalidate the MMU

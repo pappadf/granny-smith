@@ -87,10 +87,8 @@ static uint32_t awacs_window_base(pdm_amic_t *a) {
 // aligned inside 8 KB-aligned regions, so a 16-bit read never crosses a
 // page.
 static uint16_t awacs_phys_read16(uint32_t phys) {
-    uint32_t page = phys >> MEM_PAGE_SHIFT;
-    if (page >= (uint32_t)g_page_count)
-        return 0;
-    uint8_t *host = g_page_table[page].host_base;
+    const page_entry_t *pe = memory_phys_page(phys >> MEM_PAGE_SHIFT);
+    uint8_t *host = pe ? pe->host_rd : NULL;
     if (!host)
         return 0;
     host += phys & ((1u << MEM_PAGE_SHIFT) - 1u);

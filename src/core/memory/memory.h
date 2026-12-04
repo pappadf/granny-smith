@@ -303,22 +303,32 @@ void memory_populate_ram_mirror(memory_map_t *mem, uint32_t mirror_start, uint32
 #define MEM_PAGE_SIZE  (1 << MEM_PAGE_SHIFT) // 4096
 #define MEM_PAGE_MASK  (MEM_PAGE_SIZE - 1) // 0xFFF
 
-// Each page maps to either a direct host pointer or a device handler
+// Each page maps to direct host memory or to a device handler.  Host memory
+// has two sides: the page reads `host_rd` and writes `host_wr`.  They are the
+// same page for RAM; ROM has no write side (writes are dropped); a SPLIT page
+// reads one host page and writes another (the ROM overlay: ROM read, RAM
+// written).  Every path that turns an entry into a host pointer names the
+// direction it takes -- reading `host_rd` for a write is how a write to an
+// overlaid page once landed in the ROM image.
 typedef struct page_entry {
-    uint8_t *host_base; // non-NULL: direct access (RAM/ROM)
+    uint8_t *host_rd; // non-NULL: reads come from this host page
+    uint8_t *host_wr; // non-NULL: writes go to this host page (the page is writable)
     const memory_interface_t *dev; // non-NULL: device-mapped I/O
     void *dev_context; // opaque device context for dev callbacks
     uint32_t base_addr; // base address of device mapping (subtracted before calling dev)
-    bool writable; // true for RAM pages, false for ROM/I/O
 } page_entry_t;
 
-// Global page table and address mask (set by memory_map_init)
-extern page_entry_t *g_page_table;
+// The selected map's entry for physical page `page`, or NULL past its end:
+// the one way outside the memory core reads the page table.
+page_entry_t *memory_phys_page(uint32_t page);
+
+// Global address mask and page count (set by memory_map_init).  The page
+// table itself is private to memory.c: memory_phys_page reads it.
 extern uint32_t g_address_mask; // 0x00FFFFFF for 24-bit, 0xFFFFFFFF for 32-bit
 extern uint32_t g_page_count; // total number of pages in the current page table
 
 // SoA (Struct-of-Arrays) fast-path page tables.
-// Each entry stores an adjusted host address: (uintptr_t)host_base - page_guest_base
+// Each entry stores an adjusted host address: (uintptr_t)host - page_guest_base
 // so that (uint8_t *)(entry + masked_addr) yields the correct host pointer directly.
 // Zero entry = slow path (device I/O, unmapped, or MMU miss).
 extern uintptr_t *g_supervisor_read; // supervisor-mode read mapping
@@ -874,6 +884,11 @@ extern bool g_mem_dev_entries_phys;
 // Each drops the device entries resolved from the page; the caller keeps
 // the fast tables of its view in step as before.
 void memory_page_set_host(uint32_t p, uint8_t *host, bool writable);
+
+// Point page `p` at host memory with separate sides: reads from `rd`, writes
+// to `wr` (NULL: writes dropped).  memory_page_set_host(p, h, w) is
+// memory_page_set_split(p, h, w ? h : NULL).
+void memory_page_set_split(uint32_t p, uint8_t *rd, uint8_t *wr);
 void memory_page_set_device(uint32_t p, const memory_interface_t *iface, void *ctx, uint32_t base_addr);
 void memory_page_clear(uint32_t p);
 

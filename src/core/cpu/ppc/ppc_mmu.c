@@ -552,18 +552,18 @@ static bool bat604_xlate(const uint32_t *batu, const uint32_t *batl, uint32_t ea
 // tracks HMC bank moves); HTAB reads must not touch the mode-dependent
 // SoA maps.
 static inline uint8_t *phys_host(uint32_t pa) {
-    uint32_t pg = pa >> MEM_PAGE_SHIFT;
-    if (pg >= g_page_count)
-        return NULL;
-    uint8_t *host = g_page_table[pg].host_base;
+    const page_entry_t *pe = memory_phys_page(pa >> MEM_PAGE_SHIFT);
+    uint8_t *host = pe ? pe->host_rd : NULL;
     return host ? host + (pa & MEM_PAGE_MASK) : NULL;
 }
 
-// True when the physical page holding a PTE group is host-writable.  Mirrors
-// the check mmu_write_physical_uint8 makes on the 68K side.
-static inline bool ppc_pte_page_writable(uint32_t pa) {
-    uint32_t pg = pa >> MEM_PAGE_SHIFT;
-    return pg < g_page_count && g_page_table[pg].host_base && g_page_table[pg].writable;
+// The write side of the physical page at `pa` (NULL when it cannot be
+// written): where an update of a PTE lands.  Mirrors the check
+// mmu_write_physical_uint8 makes on the 68K side.
+static inline uint8_t *phys_host_wr(uint32_t pa) {
+    const page_entry_t *pe = memory_phys_page(pa >> MEM_PAGE_SHIFT);
+    uint8_t *host = pe ? pe->host_wr : NULL;
+    return host ? host + (pa & MEM_PAGE_MASK) : NULL;
 }
 
 // Hashed page table search (601UM §6.9): SDR1 = HTABORG[0:15] |
@@ -638,11 +638,13 @@ static xl_result_t htab_search(ppc_t *p, uint32_t ea, uint32_t sr, bool user, bo
             // actually writable; the translation itself still proceeds, since
             // R/C are a hint to the OS, not a precondition.  (The 68K side has
             // had the equivalent guard all along, in mmu_write_physical_uint8.)
-            if (!nosideffect && ppc_pte_page_writable(pteg)) {
+            // The write side of this slot's PTE (pteg + 8 per slot)
+            uint8_t *ptew = nosideffect ? NULL : phys_host_wr(pteg + (uint32_t)s * 8u);
+            if (ptew) {
                 uint32_t nlo = lo | 0x100u | ((store && allowed) ? 0x80u : 0u);
                 if (nlo != lo) {
-                    memory_host_written(pte + 4, 4); // a PTEG that is also cached code (absurd, but honest)
-                    STORE_BE32(pte + 4, nlo);
+                    memory_host_written(ptew + 4, 4); // a PTEG that is also cached code (absurd, but honest)
+                    STORE_BE32(ptew + 4, nlo);
                 }
                 lo = nlo;
             }
@@ -788,8 +790,8 @@ static void soa_fill(const soa_set_t *s, ppc_t *p, uint32_t ea, uint32_t pa, boo
     uint32_t ppage = pa >> MEM_PAGE_SHIFT;
     if (lpage >= g_page_count || ppage >= g_page_count)
         return;
-    page_entry_t *pe = &g_page_table[ppage];
-    if (!pe->dev && !pe->host_base)
+    const page_entry_t *pe = memory_phys_page(ppage);
+    if (!pe->dev && !pe->host_rd)
         return; // neither host memory nor a device
     if (g_mem_logpoint_page_count && g_mem_logpoint_page_count[lpage])
         return; // logical logpoint: stay slow
@@ -817,12 +819,14 @@ static void soa_fill(const soa_set_t *s, ppc_t *p, uint32_t ea, uint32_t pa, boo
         return;
     }
     track_add(s->t, lpage);
-    uintptr_t adjusted = MEM_RAM_ENTRY((uintptr_t)pe->host_base - (lpage << MEM_PAGE_SHIFT));
+    uintptr_t adjusted = MEM_RAM_ENTRY((uintptr_t)pe->host_rd - (lpage << MEM_PAGE_SHIFT));
     rd[lpage] = adjusted;
+    // The write side: the same page except on a split page
+    uintptr_t wadjusted = pe->host_wr ? MEM_RAM_ENTRY((uintptr_t)pe->host_wr - (lpage << MEM_PAGE_SHIFT)) : 0;
     if (s->user)
-        user_wok_set(lpage, (write_ok && pe->writable) ? adjusted : 0);
-    if (write_ok && pe->writable) // refused on a predecoded code page (memory.h)
-        wr[lpage] = memory_write_fill(lpage, pe->host_base, adjusted, s->wt);
+        user_wok_set(lpage, (write_ok && pe->host_wr) ? wadjusted : 0);
+    if (write_ok && pe->host_wr) // refused on a predecoded code page (memory.h)
+        wr[lpage] = memory_write_fill(lpage, pe->host_wr, wadjusted, s->wt);
 }
 
 // A physical fallback address (device page, logpointed page, or a page
@@ -929,7 +933,7 @@ bool ppc_dxlate_slow(ppc_t *p, uint32_t iw, uint32_t *addr, bool store) {
         // refused, so the fill would be redone, in vain, on every such store.
         uint32_t tppage = te->pa_page >> MEM_PAGE_SHIFT;
         if (dt && tppage < g_page_count &&
-            (g_page_table[tppage].dev || (TLB_HIT_FILLS_RAM() && (!store || g_page_table[tppage].writable)))) {
+            (memory_phys_page(tppage)->dev || (TLB_HIT_FILLS_RAM() && (!store || memory_phys_page(tppage)->host_wr)))) {
             if (user) {
                 soa_fill(&k_user, p, ea, te->pa_page, te->w_ok);
                 if ((store ? g_user_write : g_user_read)[ea >> MEM_PAGE_SHIFT])
@@ -992,7 +996,8 @@ bool ppc_dxlate_slow(ppc_t *p, uint32_t iw, uint32_t *addr, bool store) {
     // identity page table.
     if (lp_watched) {
         uint32_t ppg = out.pa >> MEM_PAGE_SHIFT;
-        if (ppg < g_page_count && g_page_table[ppg].host_base && !g_page_table[ppg].dev)
+        const page_entry_t *ppe = memory_phys_page(ppg);
+        if (ppe && ppe->host_rd && !ppe->dev)
             return false; // *addr stays the EA
     }
 
@@ -1041,13 +1046,13 @@ uint8_t *ppc_mmu_user_store_host(uint32_t ea) {
     uint32_t ppage = pa >> MEM_PAGE_SHIFT;
     if (ppage >= g_page_count)
         return NULL;
-    page_entry_t *pe = &g_page_table[ppage];
-    if (!pe->host_base || pe->dev || !pe->writable)
+    const page_entry_t *pe = memory_phys_page(ppage);
+    if (!pe->host_wr || pe->dev)
         return NULL;
     if (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[ppage])
         return NULL;
     soa_phys_fallback(&k_user, pa, true);
-    return pe->host_base + (pa & MEM_PAGE_MASK);
+    return pe->host_wr + (pa & MEM_PAGE_MASK);
 }
 
 // A block a device decodes: dcbz allocates it in the cache instead of
@@ -1055,7 +1060,8 @@ uint8_t *ppc_mmu_user_store_host(uint32_t ea) {
 // address.
 static bool dcbz_device(uint32_t pa) {
     uint32_t ppage = pa >> MEM_PAGE_SHIFT;
-    return ppage < g_page_count && g_page_table[ppage].dev;
+    const page_entry_t *pe = memory_phys_page(ppage);
+    return pe && pe->dev;
 }
 
 // dcbz's translated form (601UM Table 6-3; 604UM §4.5.6): a W=1 or I=1

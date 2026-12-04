@@ -67,7 +67,7 @@ bool memory_addr_faults_when_unmapped(uint32_t addr) {
 // maps live at once) nothing needs.  Each map owns its arrays; these alias
 // the selected one (memory_map_select), so building or inspecting a second
 // machine means selecting its map, not sharing state.
-page_entry_t *g_page_table = NULL;
+static page_entry_t *g_page_table = NULL; // read outside this file through memory_phys_page
 uint32_t g_address_mask = 0; // set by memory_map_init; 0 here means "pre-init, do not use"
 uint32_t g_page_count = 0; // number of pages in current page table
 
@@ -321,7 +321,7 @@ static void rebuild_soa_page(uint32_t p);
 static inline bool can_lazy_install(uint32_t page, const page_entry_t *pe) {
     if (g_mmu && g_mmu->enabled)
         return false;
-    if (!pe->host_base || pe->dev)
+    if (!pe->host_rd || pe->dev)
         return false;
     if (g_mem_logpoint_page_count && g_mem_logpoint_page_count[page])
         return false;
@@ -337,7 +337,7 @@ static inline bool can_lazy_install(uint32_t page, const page_entry_t *pe) {
 // call site: every I/O slow-path access asks this question, and with zero
 // logpoints armed even the call/return overhead was measurable (~3% of a
 // PDM boot under callgrind).
-static bool logpoint_lookup_armed(uint32_t addr, uint8_t **host_out, bool *writable_out) {
+static bool logpoint_lookup_armed(uint32_t addr, bool write, uint8_t **host_out, bool *writable_out) {
     uint32_t page = addr >> MEM_PAGE_SHIFT;
     bool logical_watched = g_mem_logpoint_page_count && g_mem_logpoint_page_count[page];
     bool phys_watched = false;
@@ -375,9 +375,12 @@ static bool logpoint_lookup_armed(uint32_t addr, uint8_t **host_out, bool *writa
     } else if ((phys_addr >> MEM_PAGE_SHIFT) < (uint32_t)g_page_count) {
         // No 68K MMU: phys_addr is the identity address or the PPC
         // translation from above — dispatch on ITS page entry.
+        // The side the access takes: a split page reads one host page and
+        // writes another.
         page_entry_t *pe = &g_page_table[phys_addr >> MEM_PAGE_SHIFT];
-        *host_out = pe->host_base ? pe->host_base + (phys_addr & MEM_PAGE_MASK) : NULL;
-        *writable_out = pe->writable;
+        uint8_t *side = write ? pe->host_wr : pe->host_rd;
+        *host_out = side ? side + (phys_addr & MEM_PAGE_MASK) : NULL;
+        *writable_out = pe->host_wr != NULL;
     } else {
         *host_out = NULL;
         *writable_out = false;
@@ -386,10 +389,10 @@ static bool logpoint_lookup_armed(uint32_t addr, uint8_t **host_out, bool *writa
 }
 
 // The nothing-armed fast half: inlined into every slow-path caller.
-static inline bool logpoint_lookup(uint32_t addr, uint8_t **host_out, bool *writable_out) {
+static inline bool logpoint_lookup(uint32_t addr, bool write, uint8_t **host_out, bool *writable_out) {
     if (__builtin_expect(g_mem_logpoints_active == 0, 1))
         return false;
-    return logpoint_lookup_armed(addr, host_out, writable_out);
+    return logpoint_lookup_armed(addr, write, host_out, writable_out);
 }
 
 // Notify the hook for an access that a DEVICE answered.  The RAM/ROM route
@@ -401,7 +404,7 @@ static inline bool logpoint_lookup(uint32_t addr, uint8_t **host_out, bool *writ
 static inline void logpoint_notify_device(uint32_t addr, unsigned size, uint32_t value, bool is_write) {
     uint8_t *host;
     bool writable;
-    if (g_mem_logpoint_hook && logpoint_lookup(addr, &host, &writable))
+    if (g_mem_logpoint_hook && logpoint_lookup(addr, is_write, &host, &writable))
         g_mem_logpoint_hook(addr, size, value, is_write);
 }
 
@@ -835,35 +838,43 @@ static void dev_entries_free(memory_map_t *m) {
     m->dev_inst_n = m->dev_inst_cap = 0;
 }
 
+page_entry_t *memory_phys_page(uint32_t page) {
+    return (g_page_table && page < g_page_count) ? &g_page_table[page] : NULL;
+}
+
 void memory_page_set_host(uint32_t p, uint8_t *host, bool writable) {
+    memory_page_set_split(p, host, writable ? host : NULL);
+}
+
+void memory_page_set_split(uint32_t p, uint8_t *rd, uint8_t *wr) {
     if (p >= g_page_count)
         return;
     memory_dev_page_changed(p);
-    g_page_table[p].host_base = host;
+    g_page_table[p].host_rd = rd;
+    g_page_table[p].host_wr = wr;
     g_page_table[p].dev = NULL;
     g_page_table[p].dev_context = NULL;
-    g_page_table[p].writable = writable;
 }
 
 void memory_page_set_device(uint32_t p, const memory_interface_t *iface, void *ctx, uint32_t base_addr) {
     if (p >= g_page_count)
         return;
     memory_dev_page_changed(p);
-    g_page_table[p].host_base = NULL;
+    g_page_table[p].host_rd = NULL;
+    g_page_table[p].host_wr = NULL;
     g_page_table[p].dev = iface;
     g_page_table[p].dev_context = ctx;
     g_page_table[p].base_addr = base_addr;
-    g_page_table[p].writable = false;
 }
 
 void memory_page_clear(uint32_t p) {
     if (p >= g_page_count)
         return;
     memory_dev_page_changed(p);
-    g_page_table[p].host_base = NULL;
+    g_page_table[p].host_rd = NULL;
+    g_page_table[p].host_wr = NULL;
     g_page_table[p].dev = NULL;
     g_page_table[p].dev_context = NULL;
-    g_page_table[p].writable = false;
 }
 
 // The direct dispatch: device offset from the descriptor, lane reversal as
@@ -1100,7 +1111,7 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
     // Read through the MMU-translated host pointer, then notify the hook.
     uint8_t *lp_host;
     bool lp_writable;
-    if (in_page && logpoint_lookup(addr, &lp_host, &lp_writable) && lp_host) {
+    if (in_page && logpoint_lookup(addr, false, &lp_host, &lp_writable) && lp_host) {
         uint32_t v = load_be_n(lp_host, size);
         if (g_mem_logpoint_hook)
             g_mem_logpoint_hook(addr, size, v, false);
@@ -1110,7 +1121,7 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
     // Lazy-install identity SoA for a host-backed page when the MMU is off.
     if (in_page && can_lazy_install(page, pe)) {
         rebuild_soa_page(page);
-        return load_be_n(pe->host_base + (addr & MEM_PAGE_MASK), size);
+        return load_be_n(pe->host_rd + (addr & MEM_PAGE_MASK), size);
     }
 
     // Gate logical-device dispatch via dispatch_device_at_logical(): identity /
@@ -1151,7 +1162,7 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
             }
             // Re-check the logpoint now that mmu_handle_fault has run:
             // physical-space logpoints suppress the fill and need translation.
-            if (logpoint_lookup(addr, &lp_host, &lp_writable) && lp_host) {
+            if (logpoint_lookup(addr, false, &lp_host, &lp_writable) && lp_host) {
                 uint32_t v = load_be_n(lp_host, size);
                 if (g_mem_logpoint_hook)
                     g_mem_logpoint_hook(addr, size, v, false);
@@ -1295,8 +1306,8 @@ static uint32_t debug_read_n(uint32_t addr, unsigned size) {
         uint32_t page = phys >> MEM_PAGE_SHIFT;
         if (page < g_page_count) {
             page_entry_t *pe = &g_page_table[page];
-            if (pe->host_base) {
-                const uint8_t *hp = pe->host_base + (phys & MEM_PAGE_MASK);
+            if (pe->host_rd) {
+                const uint8_t *hp = pe->host_rd + (phys & MEM_PAGE_MASK);
                 return size == 1 ? LOAD_BE8(hp) : size == 2 ? LOAD_BE16(hp) : LOAD_BE32(hp);
             }
             if (pe->dev)
@@ -1340,8 +1351,8 @@ uint32_t memory_debug_read_phys(uint32_t phys, unsigned size, bool *ok) {
             return 0;
         page_entry_t *pe = &g_page_table[page];
         uint8_t b;
-        if (pe->host_base)
-            b = pe->host_base[a & MEM_PAGE_MASK];
+        if (pe->host_rd)
+            b = pe->host_rd[a & MEM_PAGE_MASK];
         else if (pe->dev)
             b = (uint8_t)debug_dev_read(pe, a, 1);
         else
@@ -1377,8 +1388,8 @@ void memory_debug_read_block(uint32_t addr, uint8_t *dst, uint32_t len) {
                 uint32_t page = phys >> MEM_PAGE_SHIFT;
                 if (page < g_page_count) {
                     page_entry_t *pe = &g_page_table[page];
-                    if (pe->host_base && !pe->dev) {
-                        memcpy(dst, pe->host_base + (phys & MEM_PAGE_MASK), chunk);
+                    if (pe->host_rd && !pe->dev) {
+                        memcpy(dst, pe->host_rd + (phys & MEM_PAGE_MASK), chunk);
                         dst += chunk;
                         addr += chunk;
                         len -= chunk;
@@ -1416,10 +1427,12 @@ static bool debug_write_n(uint32_t addr, unsigned size, uint32_t value) {
         uint32_t page = phys >> MEM_PAGE_SHIFT;
         if (page < g_page_count) {
             page_entry_t *pe = &g_page_table[page];
-            if (pe->host_base) {
-                if (!pe->writable)
+            if (pe->host_rd || pe->host_wr) {
+                if (!pe->host_wr)
                     return false; // ROM/VROM — drop silently
-                uint8_t *hp = pe->host_base + (phys & MEM_PAGE_MASK);
+                // The write side: on a split page (the ROM overlay) the
+                // write lands where the guest's would, never in the ROM.
+                uint8_t *hp = pe->host_wr + (phys & MEM_PAGE_MASK);
                 memory_host_written(hp, size);
                 if (size == 1)
                     STORE_BE8(hp, (uint8_t)value);
@@ -1520,7 +1533,7 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
     // Memory logpoint: forced slow path for a RAM write on a logged page.
     uint8_t *lp_host;
     bool lp_writable;
-    if (in_page && logpoint_lookup(addr, &lp_host, &lp_writable) && lp_host && lp_writable) {
+    if (in_page && logpoint_lookup(addr, true, &lp_host, &lp_writable) && lp_host && lp_writable) {
         code_write_notify(lp_host, size);
         store_be_n(lp_host, value, size);
         if (g_mem_logpoint_hook)
@@ -1532,9 +1545,9 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
     // off.  Read-only pages (ROM) still drop the write via the fall-through.
     if (in_page && can_lazy_install(page, pe)) {
         rebuild_soa_page(page);
-        if (pe->writable) {
-            code_write_notify(pe->host_base + (addr & MEM_PAGE_MASK), size);
-            store_be_n(pe->host_base + (addr & MEM_PAGE_MASK), value, size);
+        if (pe->host_wr) {
+            code_write_notify(pe->host_wr + (addr & MEM_PAGE_MASK), size);
+            store_be_n(pe->host_wr + (addr & MEM_PAGE_MASK), value, size);
         }
         return;
     }
@@ -1602,7 +1615,7 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
             }
             // Re-check the logpoint now the fault has run: physical-space
             // logpoints are only detectable after mmu_translate_debug.
-            if (logpoint_lookup(addr, &lp_host, &lp_writable) && lp_host && lp_writable) {
+            if (logpoint_lookup(addr, true, &lp_host, &lp_writable) && lp_host && lp_writable) {
                 code_write_notify(lp_host, size);
                 store_be_n(lp_host, value, size);
                 if (g_mem_logpoint_hook)
@@ -1759,7 +1772,7 @@ static void rebuild_soa_page(uint32_t p) {
     // MMU-mapped pages rebuild themselves via mmu_handle_fault on next access.
     if (g_mmu && g_mmu->enabled)
         return;
-    if (!pe->host_base || pe->dev)
+    if (!pe->host_rd || pe->dev)
         return; // device/unmapped: leave SoA at 0 so the slow path takes over
     if (g_mem_logpoint_page_count && g_mem_logpoint_page_count[p])
         return; // logpoint: must keep SoA = 0 to fire the hook on every access
@@ -1768,13 +1781,14 @@ static void rebuild_soa_page(uint32_t p) {
     if (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[p])
         return;
     uint32_t guest_base = p << MEM_PAGE_SHIFT;
-    uintptr_t adjusted = MEM_RAM_ENTRY((uintptr_t)pe->host_base - guest_base);
+    uintptr_t adjusted = MEM_RAM_ENTRY((uintptr_t)pe->host_rd - guest_base);
     if (g_supervisor_read)
         g_supervisor_read[p] = adjusted;
     if (g_user_read && !g_user_soa_reserved)
         g_user_read[p] = adjusted;
-    if (pe->writable) {
-        uintptr_t wadj = memory_write_fill(p, pe->host_base, adjusted,
+    if (pe->host_wr) {
+        uintptr_t wadjusted = MEM_RAM_ENTRY((uintptr_t)pe->host_wr - guest_base);
+        uintptr_t wadj = memory_write_fill(p, pe->host_wr, wadjusted,
                                            MEM_WT_SUPER | (g_user_soa_reserved ? 0u : MEM_WT_USER)); // 0 on a code page
         if (g_supervisor_write)
             g_supervisor_write[p] = wadj;

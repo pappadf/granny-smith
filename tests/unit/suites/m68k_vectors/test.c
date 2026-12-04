@@ -169,10 +169,7 @@ static bool init_test_memory(void) {
     memory_code_region_register(g_mem, TEST_MEM_SIZE);
 
     for (int p = 0; p < (TEST_MEM_SIZE >> MEM_PAGE_SHIFT); p++) {
-        g_page_table[p].host_base = g_mem + (p << MEM_PAGE_SHIFT);
-        g_page_table[p].dev = NULL;
-        g_page_table[p].dev_context = NULL;
-        g_page_table[p].writable = true;
+        memory_page_set_host((uint32_t)p, g_mem + (p << MEM_PAGE_SHIFT), true);
         // Write entries through memory_write_fill: the code-page marks must
         // be able to find and suppress them.
         uintptr_t adjusted =

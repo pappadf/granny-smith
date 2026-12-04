@@ -30,10 +30,13 @@ static bool overlay_follows_line(const m68k_board_overlay_t *ov) {
 // alone, so with the overlay on a write to low memory still lands in RAM (the
 // decoder steers reads only, as on the II-family GLUE).
 static void overlay_map_read_page(uint32_t p, uint8_t *host) {
-    if (p >= g_page_count)
+    const page_entry_t *pe = memory_phys_page(p);
+    if (!pe)
         return;
     uintptr_t adjusted = MEM_RAM_ENTRY((uintptr_t)host - ((uintptr_t)p << MEM_PAGE_SHIFT));
-    memory_page_set_host(p, host, g_page_table[p].writable);
+    // A split page: reads from the ROM, writes to what the page wrote before
+    // (the RAM beneath) -- never into the ROM image.
+    memory_page_set_split(p, host, pe->host_wr);
     if (g_supervisor_read)
         g_supervisor_read[p] = adjusted;
     if (g_user_read)
