@@ -96,99 +96,90 @@ static void atc_record(mmu_state_t *mmu, uint32_t log_base, uint32_t log_mask, u
 // Helpers: physical memory access during table walks
 // ============================================================================
 
-// Read a 32-bit big-endian value from physical RAM at the given address.
-// Used during table walks to fetch descriptors from the guest's page tables.
-// ROM region addresses are wrapped modulo rom_size to handle mirroring.
+// The PMMU's view of physical memory is the page table (memory_phys_page):
+// the board's claims and pushes, resolved on demand -- RAM with its banks
+// and mirrors, card memory.  What the page table does not decode, the
+// resolver-only alias windows the boards register for their cards
+// (memory_map_host_region_alias) may: those are not page-filled.
 //
-// Forced inline: this is on the per-fault hot path (mmu_table_walk fetches
-// 2–3 descriptors per fault).  Out-of-line, it costs ~9% of SE/30 boot time
-// in function-call overhead alone (gprof).
-static inline __attribute__((always_inline)) uint32_t phys_read32(mmu_state_t *mmu, uint32_t phys_addr) {
-    // Two-bank RAM (e.g. IIsi): resolve through the bank windows.  Page tables
-    // the walker reads from live in Bank B (system RAM), so this must cover it.
-    if (mmu->ram_b_size) {
-        // Size guards: an empty (or sub-longword) bank must neither divide
-        // by zero nor wrap the `size - 4` bound.
-        if (phys_addr < mmu->ram_b_phys_base) {
-            if (mmu->ram_a_size >= 4) {
-                uint32_t off = phys_addr % mmu->ram_a_size;
-                if (off <= mmu->ram_a_size - 4)
-                    return LOAD_BE32(mmu->physical_ram + off);
-            }
-        } else if (mmu->ram_b_size >= 4 && phys_addr - mmu->ram_b_phys_base < mmu->ram_b_window) {
-            uint32_t off = (phys_addr - mmu->ram_b_phys_base) % mmu->ram_b_size;
-            if (off <= mmu->ram_b_size - 4)
-                return LOAD_BE32(mmu->physical_ram_b + off);
-        }
-        // fall through to ROM mirror handling below
-    }
-    // Subtract before adding so a phys_addr near UINT32_MAX can't wrap past
-    // the bound check.
-    else if (mmu->physical_ram_size >= 4 && phys_addr <= mmu->physical_ram_size - 4) {
-        return LOAD_BE32(mmu->physical_ram + phys_addr);
-    }
-    // Check if address falls in ROM mirror region and wrap to actual ROM data
-    if (mmu->physical_rom && phys_addr >= mmu->rom_phys_base && phys_addr < mmu->rom_region_end) {
-        uint32_t offset = (phys_addr - mmu->rom_phys_base) % mmu->physical_rom_size;
-        if (mmu->physical_rom_size >= 4 && offset <= mmu->physical_rom_size - 4)
-            return LOAD_BE32(mmu->physical_rom + offset);
-    }
-    // Host-backed regions (card VRAM, declaration ROMs, aliases).  This was the
-    // ONE resolver of the three that skipped them: phys_to_host and
-    // phys_is_writable both scan the list, so a descriptor placed in NuBus VRAM
-    // could be written by mmu_write_physical_uint8 and then read back here as
-    // 0 -- DT = 0 -- which the walker reports as an invalid descriptor and the
-    // CPU takes as a spurious bus error.  Bounded for the 4-byte read, which
-    // the page-granular phys_to_host does not need to do.
+// One exception: the board's ROM window reads the ROM image, mirrored,
+// whatever the page table holds there.  The IIfx's FMC test mode inverts
+// the ROM's second 32 KB mirror for untranslated reads (its POST phase
+// $90), and as modelled leaves the invert on after POST; A/UX, which maps
+// the ROM through that mirror, needs translated reads of it to see the
+// plain ROM, as they always have.
+
+// The ROM image byte offset of `phys_addr` in the board's ROM window, or -1
+static inline int64_t phys_rom_offset(const mmu_state_t *mmu, uint32_t phys_addr) {
+    if (!mmu->physical_rom || phys_addr < mmu->rom_phys_base || phys_addr >= mmu->rom_region_end)
+        return -1;
+    return (int64_t)((phys_addr - mmu->rom_phys_base) % mmu->physical_rom_size);
+}
+
+// An alias window covering `phys_addr` (`span` bytes from it in range), or
+// NULL
+static inline const mmu_host_region_t *phys_alias(const mmu_state_t *mmu, uint32_t phys_addr, uint32_t span) {
     for (int i = 0; i < mmu->host_region_count; i++) {
         const mmu_host_region_t *r = &mmu->host_regions[i];
         uint32_t off = phys_addr - r->phys_base;
-        if (phys_addr >= r->phys_base && r->size >= 4 && off <= r->size - 4)
-            return LOAD_BE32(r->host + off);
+        if (r->alias && phys_addr >= r->phys_base && r->size >= span && off <= r->size - span)
+            return r;
     }
-    return 0; // unmapped physical address
+    return NULL;
 }
 
-// Resolve a physical address to a host pointer (RAM, ROM, or VRAM), and
-// report through *writable (when non-NULL) whether the backing is writable
-// (RAM and writable host regions; never ROM).  Returns NULL -- and
-// *writable false -- if the physical address is not backed by host memory.
-// ROM addresses are wrapped modulo rom_size to handle mirroring.  One range
-// table for both questions, so the pointer and the writability can never
-// disagree about which region an address is in.
-//
-// Forced inline: hot-path called from mmu_fill_soa_page on every TLB miss.
-// Out-of-line, it was the top gprof entry at ~13% of SE/30 boot time.
+// Read a 32-bit big-endian value from physical memory: a descriptor of the
+// guest's page tables during a walk.  0 where nothing host-backed decodes.
+static inline __attribute__((always_inline)) uint32_t phys_read32(mmu_state_t *mmu, uint32_t phys_addr) {
+    int64_t rom = phys_rom_offset(mmu, phys_addr);
+    if (rom >= 0)
+        return mmu->physical_rom_size >= 4 && rom <= (int64_t)mmu->physical_rom_size - 4
+                   ? LOAD_BE32(mmu->physical_rom + rom)
+                   : 0;
+    const page_entry_t *pe = memory_phys_page(phys_addr >> MEM_PAGE_SHIFT);
+    if (pe && pe->host_rd) {
+        if ((phys_addr & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - 4)
+            return LOAD_BE32(pe->host_rd + (phys_addr & MEM_PAGE_MASK));
+        // Straddles a page (a descriptor is long-aligned, so never in a
+        // walk): byte by byte, each through the table
+        uint32_t v = 0;
+        for (uint32_t i = 0; i < 4; i++) {
+            const page_entry_t *pb = memory_phys_page((phys_addr + i) >> MEM_PAGE_SHIFT);
+            v = (v << 8) | (pb && pb->host_rd ? pb->host_rd[(phys_addr + i) & MEM_PAGE_MASK] : 0u);
+        }
+        return v;
+    }
+    if (pe && pe->dev)
+        return 0;
+    const mmu_host_region_t *r = phys_alias(mmu, phys_addr, 4);
+    return r ? LOAD_BE32(r->host + (phys_addr - r->phys_base)) : 0;
+}
+
+// Resolve a physical address to a host pointer for a translated fill, and
+// report through *writable (when non-NULL) whether the fill may take writes
+// to it.  NULL -- and *writable false -- where no host memory decodes (a
+// device page goes to the slow path, which dispatches it).  A split page
+// fills its read side read-only, so writes take the slow path to the write
+// side.
 static inline __attribute__((always_inline)) uint8_t *phys_resolve(mmu_state_t *mmu, uint32_t phys_addr,
                                                                    bool *writable) {
-    bool w = false;
+    int64_t rom = phys_rom_offset(mmu, phys_addr);
+    if (rom >= 0) {
+        if (writable)
+            *writable = false;
+        return mmu->physical_rom + rom;
+    }
+    const page_entry_t *pe = memory_phys_page(phys_addr >> MEM_PAGE_SHIFT);
     uint8_t *host = NULL;
-    if (mmu->ram_b_size && phys_addr < mmu->ram_b_phys_base) {
-        // Two physical RAM banks (Macintosh IIsi).  Bank A mirrors within
-        // [0, ram_b_phys_base); Bank B mirrors within its 64 MB window.
-        host = mmu->physical_ram + (phys_addr % mmu->ram_a_size);
-        w = true;
-    } else if (mmu->ram_b_size && phys_addr - mmu->ram_b_phys_base < mmu->ram_b_window) {
-        host = mmu->physical_ram_b + ((phys_addr - mmu->ram_b_phys_base) % mmu->ram_b_size);
-        w = true;
-    } else if (!mmu->ram_b_size && phys_addr < mmu->physical_ram_size) {
-        host = mmu->physical_ram + phys_addr;
-        w = true;
-    } else if (mmu->physical_rom && phys_addr >= mmu->rom_phys_base && phys_addr < mmu->rom_region_end) {
-        // ROM mirror region: read-only
-        host = mmu->physical_rom + (phys_addr - mmu->rom_phys_base) % mmu->physical_rom_size;
-    } else {
-        // Host-backed regions (card VRAM, declaration ROMs, aliases) in
-        // registration order, each carrying its own writability.  Range
-        // checks use (addr - base < size) so they don't wrap when base+size
-        // would exceed UINT32_MAX (VROM at $FExxxxxx is close enough to flag).
-        for (int i = 0; i < mmu->host_region_count; i++) {
-            const mmu_host_region_t *r = &mmu->host_regions[i];
-            if (phys_addr >= r->phys_base && (phys_addr - r->phys_base) < r->size) {
-                host = r->host + (phys_addr - r->phys_base);
-                w = r->writable;
-                break;
-            }
+    bool w = false;
+    if (pe && pe->host_rd) {
+        host = pe->host_rd + (phys_addr & MEM_PAGE_MASK);
+        w = pe->host_wr == pe->host_rd;
+    } else if (!pe || !pe->dev) {
+        const mmu_host_region_t *r = phys_alias(mmu, phys_addr, 1);
+        if (r) {
+            host = r->host + (phys_addr - r->phys_base);
+            w = r->writable;
         }
     }
     if (writable)
