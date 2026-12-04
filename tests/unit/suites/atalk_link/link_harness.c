@@ -114,6 +114,12 @@ void scheduler_new_event_type(struct scheduler *restrict s, const char *source_n
     g_nreg++;
 }
 
+// AppleTalk's timers are host-side: registered unsaved, recorded the same.
+void scheduler_new_unsaved_event_type(struct scheduler *s, const char *source_name, void *source,
+                                      const char *event_name, event_callback_t cb) {
+    scheduler_new_event_type(s, source_name, source, event_name, cb);
+}
+
 // The real scheduler asserts that a (callback, source) pair was registered
 // before it is armed; so does this one.
 event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *source, uint64_t data,

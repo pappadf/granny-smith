@@ -535,14 +535,6 @@ static void process_event_queue(event_t **queue, uint64_t current_time) {
     }
 }
 
-// Count events in the queue
-static int num_events_in_queue(struct scheduler *restrict s) {
-    int count = 0;
-    for (event_t *e = s->cpu_events; e != NULL; e = e->next)
-        count++;
-    return count;
-}
-
 // ============================================================================
 // Shell Commands
 // ============================================================================
@@ -702,7 +694,7 @@ struct scheduler *scheduler_init(const sched_cpu_if_t *cpu) {
     scheduler_update_cpi_eff(s);
 
     // Source = the scheduler itself; run_stop_event depends on it.
-    scheduler_new_event_type(s, "scheduler", s, "run_stop", run_stop_event);
+    scheduler_new_unsaved_event_type(s, "scheduler", s, "run_stop", run_stop_event);
     // VBL is no longer a scheduler event: every target injects it imperatively
     // via scheduler_run_frame() (see scheduler_main_loop / the headless pump),
     // so no 'vbl_tick' event type is registered and none is ever checkpointed.
@@ -806,8 +798,17 @@ void scheduler_checkpoint_events(struct scheduler *restrict s, checkpoint_t *che
     GS_ASSERT(s != NULL && checkpoint != NULL);
     validate_cpu_events(s);
 
-    // Convert event queue to checkpoint-friendly format (names instead of pointers)
-    unsigned int num_events = num_events_in_queue(s);
+    // Convert event queue to checkpoint-friendly format (names instead of
+    // pointers): the events of saved types only.  An unsaved type's events
+    // (a run's stop, the debugger's mouse trace, AppleTalk's host-side
+    // timers) stay queued in the running machine and are not the guest's.
+    unsigned int num_events = 0;
+    for (event_t *q = s->cpu_events; q; q = q->next) {
+        const event_type_t *t = scheduler_find_event_type(s, q->source, q->callback);
+        GS_ASSERTF(t != NULL, "event at timestamp %llu has no registered type", (unsigned long long)q->timestamp);
+        if (!t || t->saved)
+            num_events++;
+    }
     system_write_checkpoint_data(checkpoint, &num_events, sizeof(num_events));
     // calloc(0, …) is implementation-defined (some libc return NULL, some a 1-byte sentinel).
     // Skip the alloc entirely on an empty queue.
@@ -823,25 +824,25 @@ void scheduler_checkpoint_events(struct scheduler *restrict s, checkpoint_t *che
     }
 
     event_t *e = s->cpu_events;
-    for (unsigned int i = 0; i < num_events; i++) {
+    for (unsigned int i = 0; i < num_events; i++, e = e->next) {
+        // Look up names by source+callback pair.  A linear scan per event
+        // (O(events x types)); both are a few dozen at most and this is the
+        // cold save path, so no index is kept.
+        const event_type_t *t;
+        while (e && (t = scheduler_find_event_type(s, e->source, e->callback)) && !t->saved)
+            e = e->next;
         GS_ASSERT(e != NULL);
+        if (!e)
+            break;
         events_to_save[i].timestamp = e->timestamp;
         events_to_save[i].data = e->data;
         events_to_save[i].interval_cycles = e->interval_cycles;
         events_to_save[i].periodic = e->periodic ? 1u : 0u;
         memset(events_to_save[i].pad, 0, sizeof(events_to_save[i].pad));
-
-        // Look up names by source+callback pair.  A linear scan per event
-        // (O(events x types)); both are a few dozen at most and this is the
-        // cold save path, so no index is kept.
-        const event_type_t *t = scheduler_find_event_type(s, e->source, e->callback);
-        GS_ASSERTF(t != NULL, "event at timestamp %llu has no registered type", (unsigned long long)e->timestamp);
         if (t) {
             memcpy(events_to_save[i].source_name, t->source_name, sizeof(events_to_save[i].source_name));
             memcpy(events_to_save[i].event_name, t->event_name, sizeof(events_to_save[i].event_name));
         }
-
-        e = e->next;
     }
 
     if (num_events) {
@@ -940,6 +941,12 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
             checkpoint_set_error(checkpoint);
             break;
         }
+        if (!s->event_types[found].saved) {
+            LOG(0, "Error: checkpoint holds a pending '%s.%s' event, a type no checkpoint carries", saved.source_name,
+                saved.event_name);
+            checkpoint_set_error(checkpoint);
+            break;
+        }
         // The documented invariant: timestamp + one instruction >= cpu_cycles
         // (so an event that legitimately fired on the same cycle the
         // checkpoint was taken can still be restored).  The instruction is
@@ -971,8 +978,9 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
 }
 
 // Register a new event type for checkpoint save/restore
-void scheduler_new_event_type(struct scheduler *s, const char *source_name, void *source, const char *event_name,
-                              event_callback_t callback) {
+// Register a type, saved or not (scheduler_new_event_type / _unsaved_).
+static void new_event_type(struct scheduler *s, const char *source_name, void *source, const char *event_name,
+                           event_callback_t callback, bool saved) {
     GS_ASSERT(s != NULL);
     GS_ASSERT(source_name != NULL && source_name[0] != '\0');
     GS_ASSERT(event_name != NULL && event_name[0] != '\0');
@@ -990,6 +998,8 @@ void scheduler_new_event_type(struct scheduler *s, const char *source_name, void
             s->event_types[i].source_name[sizeof(s->event_types[i].source_name) - 1] = '\0';
             strncpy(s->event_types[i].event_name, event_name, sizeof(s->event_types[i].event_name) - 1);
             s->event_types[i].event_name[sizeof(s->event_types[i].event_name) - 1] = '\0';
+            GS_ASSERTF(s->event_types[i].saved == saved, "event type %s.%s registered both saved and unsaved",
+                       source_name, event_name);
             return;
         }
     }
@@ -1008,7 +1018,18 @@ void scheduler_new_event_type(struct scheduler *s, const char *source_name, void
     strncpy(et->event_name, event_name, sizeof(et->event_name) - 1);
     et->event_name[sizeof(et->event_name) - 1] = '\0';
     et->callback = callback;
+    et->saved = saved;
     s->num_event_types++;
+}
+
+void scheduler_new_event_type(struct scheduler *s, const char *source_name, void *source, const char *event_name,
+                              event_callback_t callback) {
+    new_event_type(s, source_name, source, event_name, callback, true);
+}
+
+void scheduler_new_unsaved_event_type(struct scheduler *s, const char *source_name, void *source,
+                                      const char *event_name, event_callback_t callback) {
+    new_event_type(s, source_name, source, event_name, callback, false);
 }
 
 // Schedule a new CPU event to fire after the specified number of cycles or nanoseconds

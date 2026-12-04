@@ -1085,12 +1085,20 @@ Two parts are written:
 Events with no registered type cause a save-time assertion failure. This is the
 mechanism that forces every device scheduling events to declare them by name.
 
+Each type carries a **saved** bit, fixed at registration.  A type registered
+with `scheduler_new_unsaved_event_type` is never in a checkpoint: its pending
+events are left out of a save (they stay queued in the running machine), and a
+checkpoint that holds one is refused.  The unsaved types are the ones that are
+not the guest's: the scheduler's own `run_stop`, the debugger's mouse trace,
+and AppleTalk's timers (the network is host-side; a restore is a server
+restart, with no transaction in flight).
+
 ### 11.2 Restore
 
 The scheduler's state and its event queue are separate blocks of a machine
 checkpoint, and the queue is the **last** block of the stream:
 
-**The scheduler (`scheduler_init` with a non-NULL checkpoint):**
+**The scheduler (`scheduler_load`, over the scheduler as built):**
 
 - Plain-data fields are read back into the struct, `total_instructions` and
   `frame_cycles_left` included.
@@ -1098,9 +1106,12 @@ checkpoint, and the queue is the **last** block of the stream:
   `host_secs_per_loop`) are re-initialized from the *current* host clock — they do not
   survive a restore.
 
-**The event queue (`scheduler_restore_events`, called by `system_create` once
-the whole machine is built):** every event source has been constructed and
-has registered its types by then, so each saved event binds as it is read:
+**The event queue (`scheduler_restore_events`, the last part
+`machine_parts_load` loads once the whole machine is built):** every event
+source has been constructed and has registered its types by then, so each
+saved event binds as it is read.  The queue the build armed (a device's first
+periodic event) is emptied first: the saved queue is the whole of what is
+pending.
 
 - It is matched by `(source_name, event_name)` against the live `event_types`
   registry.
@@ -1117,7 +1128,7 @@ first use.
 VBL is no longer a scheduler event on any target (§10) — it is injected imperatively
 per frame-unit — so no checkpoint's queue ever contains a `vbl_tick` entry, and there
 is no VBL-source mismatch to resolve. Both targets save and restore the same set of
-event types (VIA timers, SCC, the transient `run_stop`, …), so a checkpoint's event
+event types (VIA timers, SCC, …; never the unsaved `run_stop`), so a checkpoint's event
 queue is target-agnostic with respect to VBL.
 
 ---

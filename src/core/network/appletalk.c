@@ -333,7 +333,9 @@ void atalk_timer_init(atalk_conn_t *c, atalk_timer_t *t, const char *source_name
     if (!c || !t || !cb || !c->scheduler)
         return;
     t->cb = cb;
-    scheduler_new_event_type(c->scheduler, source_name, t, event_name, cb);
+    // Host-side: the network's timers are not the guest's (a restore is a
+    // server restart, with no transaction in flight)
+    scheduler_new_unsaved_event_type(c->scheduler, source_name, t, event_name, cb);
     for (int i = 0; i < c->num_timers; i++)
         if (c->timers[i] == t)
             return;

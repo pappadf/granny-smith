@@ -25,11 +25,11 @@ uint64_t atalk_now_ns(void);
 // Every one is registered with each machine's scheduler when that machine's
 // connection is built (appletalk.c, atalk_conn_new): each module registers
 // its timers from a hook that takes the connection.  Never lazily at first
-// arm, and never at plug-in: a checkpoint restore replays the saved event
-// queue at the end of construction, before the machine is plugged in, and a
-// saved event whose type nothing has registered fails the load.  Unplugging
-// the connection drops every pending event of its timers, and arming one
-// while nothing is plugged in does nothing.
+// arm, and never at plug-in.  The types are unsaved: the network is
+// host-side, so a checkpoint carries none of their events, and a restored
+// machine comes back with no transaction in flight.  Unplugging the
+// connection drops every pending event of its timers, and arming one while
+// nothing is plugged in does nothing.
 //
 // The scheduler source is the timer itself, so a timer's callback receives
 // its own address as `source`.

@@ -45,6 +45,7 @@ typedef struct {
     void *source;
     char event_name[64];
     event_callback_t callback;
+    bool saved; // a checkpoint carries its pending events (false: host-side, never saved)
 } event_type_t;
 
 // The checkpointed part of the scheduler: guest-visible plain data, saved and

@@ -235,6 +235,11 @@ void remove_event_by_data(struct scheduler *restrict s, event_callback_t callbac
 // Register a new event type for checkpoint save/restore
 void scheduler_new_event_type(struct scheduler *s, const char *source_name, void *source, const char *event_name,
                               event_callback_t callback);
+// Register an event type a checkpoint never carries: a run's stop, a
+// debugger aid, a host-side timer.  Its pending events are left out of a
+// save, and a checkpoint that holds one is refused.
+void scheduler_new_unsaved_event_type(struct scheduler *s, const char *source_name, void *source,
+                                      const char *event_name, event_callback_t callback);
 
 // Time and cycle queries
 

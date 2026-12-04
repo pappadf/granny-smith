@@ -7,10 +7,9 @@
 --
 -- Every AFP command rides an ATP exactly-once transaction, and the responder
 -- holds a release timer (atp.xo_release) for it until the client's TRel comes
--- back.  A restore replays the saved event queue into a fresh scheduler before
--- any transaction exists, so every event type the connection can schedule is
--- registered when it is plugged into the network (atalk_timer_t); a checkpoint
--- saved inside that window restores.  The run steps the machine in small
+-- back.  The network's timers are host-side, not the guest's: a checkpoint
+-- does not carry them (an unsaved event type), so one saved inside that
+-- window restores with no transaction and no timer.  The run steps the machine in small
 -- slices right after the Finder starts reading the volume, until
 -- scheduler.events shows an ATP event queued, and saves there.
 --
@@ -85,9 +84,9 @@ assert(appletalk.afp.volumes["My Volume"].path == F"${vars.WORK_DIR}/share", "th
 -- The restored connection has no sessions: to the guest, the server restarted.
 assert(gs.try(function() return appletalk.afp.sessions[0].session_ref end, 0) == 0, "a session survived the load")
 
--- The restored queue still holds the transaction's timer, resolved to a live
--- callback -- not dropped, and not a wild pointer.
-assert(gs.contains(F"${scheduler.events}", "\"atp\""), "the restored queue lost the ATP event")
+-- The transaction's timer is the network's, not the guest's: the checkpoint
+-- did not carry it, so the restored queue holds none.
+assert(not gs.contains(F"${scheduler.events}", "\"atp\""), "the restored queue holds a saved ATP event")
 
 -- The machine runs on past the instant that timer fires, and the guest's next
 -- request on its old session is refused: the volume leaves the desktop, and
