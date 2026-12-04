@@ -98,20 +98,13 @@ void glue_memory_layout(config_t *cfg, const m68k_board_desc_t *desc) {
     // expect NO aliasing, and non-BMI rows that expect the wrap.  BMI rows are
     // 1, 4 and 16 MB; every other total (2, 5, 8, 32, 64 …) expects the wrap,
     // so those get one extra mirror.
-    uint32_t ram_pages = ram_size >> MEM_PAGE_SHIFT;
     bool standard_bank = (ram_size == 1 * 1024 * 1024 || ram_size == 4 * 1024 * 1024 || ram_size == 16 * 1024 * 1024);
-    uint32_t map_end_page = standard_bank ? ram_pages : (ram_pages * 2);
-    for (uint32_t p = 0; p < map_end_page && p < g_page_count; p++)
-        page_fill_68k(p, ram_base + ((p % ram_pages) << MEM_PAGE_SHIFT), true);
+    memory_claim_host(cfg->memory_map, 0, standard_bank ? ram_size : 2 * ram_size, ram_base, ram_size, true, 1, "RAM");
 
     // --- ROM, mirrored across the board's window (read-only) ---
-    uint32_t rom_pages = rom_size >> MEM_PAGE_SHIFT;
-    uint32_t rom_start_page = desc->rom_base >> MEM_PAGE_SHIFT;
-    uint32_t rom_end_page = desc->rom_end >> MEM_PAGE_SHIFT;
-    if (rom_pages > 0) {
-        for (uint32_t p = rom_start_page; p < rom_end_page && p < g_page_count; p++)
-            page_fill_68k(p, rom_data + (((p - rom_start_page) % rom_pages) << MEM_PAGE_SHIFT), false);
-    }
+    if (rom_size > 0)
+        memory_claim_host(cfg->memory_map, desc->rom_base, desc->rom_end - desc->rom_base, rom_data, rom_size, false, 1,
+                          "ROM");
 
     // --- I/O dispatcher, the window directly above the ROM window ---
     board_io_fill_interface(&st->io_interface);

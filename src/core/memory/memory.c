@@ -311,6 +311,7 @@ typedef struct memory {
     decode_claim_t *claims;
     int n_claims, cap_claims;
     uint8_t *unres_chunk;
+    struct host_window *host_windows; // memory_claim_host's owners
 
     // Object-tree binding — lifetime tied to memory_map_init / delete.
     struct object *memory_object;
@@ -894,22 +895,25 @@ static void decode_fold(page_entry_t *pe, const decode_side_t *rd, const decode_
     GS_ASSERTF(pe->host_rd || !pe->host_wr, "page $%05x decodes host memory for writes only", page);
 }
 
+// A chunk marked whole (summary 2) gets its entries marked now
+static void chunk_expand(uint32_t c) {
+    if (!g_unres_chunk || g_unres_chunk[c] != 2)
+        return;
+    uint32_t first = c << UNRES_CHUNK_SHIFT, end = first + (1u << UNRES_CHUNK_SHIFT);
+    if (end > g_page_count)
+        end = g_page_count;
+    for (uint32_t p = first; p < end; p++) {
+        memset(&g_page_table[p], 0, sizeof g_page_table[p]);
+        g_page_table[p].unresolved = 1;
+    }
+    g_unres_chunk[c] = 1;
+}
+
 // Resolve page `page` from the claims: each level's covering claim, highest
 // first; a declined side falls through, and one declined everywhere is empty.
 static void resolve_page(uint32_t page) {
     memory_map_t *m = g_installed_map;
-    uint32_t c = page >> UNRES_CHUNK_SHIFT;
-    if (g_unres_chunk[c] == 2) {
-        // The chunk was marked whole: mark its entries now
-        uint32_t first = c << UNRES_CHUNK_SHIFT, end = first + (1u << UNRES_CHUNK_SHIFT);
-        if (end > g_page_count)
-            end = g_page_count;
-        for (uint32_t p = first; p < end; p++) {
-            memset(&g_page_table[p], 0, sizeof g_page_table[p]);
-            g_page_table[p].unresolved = 1;
-        }
-        g_unres_chunk[c] = 1;
-    }
+    chunk_expand(page >> UNRES_CHUNK_SHIFT);
     page_entry_t *pe = &g_page_table[page];
     if (!pe->unresolved)
         return;
@@ -958,6 +962,38 @@ static void mark_unresolved(memory_map_t *m, uint32_t first, uint32_t end) {
 static uint32_t claim_end_page(const memory_map_t *m, uint32_t base, uint32_t size) {
     uint64_t end = size ? ((uint64_t)base + size) >> MEM_PAGE_SHIFT : (uint64_t)m->page_count;
     return end > (uint64_t)m->page_count ? (uint32_t)m->page_count : (uint32_t)end;
+}
+
+// A claimed host window (memory_claim_host): `host_size` bytes from `host`,
+// mirrored across the window
+typedef struct host_window {
+    struct host_window *next;
+    uint32_t base;
+    uint8_t *host;
+    uint32_t host_size;
+    bool writable;
+} host_window_t;
+
+// The window's page: its offset into the mirrored host bytes
+static void host_window_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    host_window_t *w = owner;
+    uint32_t off = ((page << MEM_PAGE_SHIFT) - w->base) % w->host_size;
+    *rd = (decode_side_t){.kind = DECODE_HOST, .host = w->host + off};
+    *wr = w->writable ? *rd : (decode_side_t){.kind = DECODE_EMPTY};
+}
+
+void memory_claim_host(memory_map_t *m, uint32_t base, uint32_t size, uint8_t *host, uint32_t host_size, bool writable,
+                       uint8_t level, const char *name) {
+    GS_ASSERTF(host && host_size && (host_size & MEM_PAGE_MASK) == 0, "host claim '%s' needs whole host pages",
+               name ? name : "?");
+    host_window_t *w = calloc(1, sizeof *w);
+    GS_ASSERTF(w != NULL, "out of memory for host claim '%s'", name ? name : "?");
+    *w = (host_window_t){
+        .next = m->host_windows, .base = base, .host = host, .host_size = host_size, .writable = writable};
+    m->host_windows = w;
+    memory_claim(
+        m, &(decode_claim_t){
+               .owner = w, .base = base, .size = size, .level = level, .resolve = host_window_resolve, .name = name});
 }
 
 void memory_claim(memory_map_t *m, const decode_claim_t *claim) {
@@ -1038,6 +1074,9 @@ void memory_page_set_host(uint32_t p, uint8_t *host, bool writable) {
 void memory_page_set_split(uint32_t p, uint8_t *rd, uint8_t *wr) {
     if (p >= g_page_count)
         return;
+    // A push over a claimed page holds until the next decode change there;
+    // the chunk is marked entry by entry first, so its expansion keeps it
+    chunk_expand(p >> UNRES_CHUNK_SHIFT);
     memory_dev_page_changed(p);
     g_page_table[p].host_rd = rd;
     g_page_table[p].host_wr = wr;
@@ -1049,6 +1088,9 @@ void memory_page_set_split(uint32_t p, uint8_t *rd, uint8_t *wr) {
 void memory_page_set_device(uint32_t p, const memory_interface_t *iface, void *ctx, uint32_t base_addr) {
     if (p >= g_page_count)
         return;
+    // A push over a claimed page holds until the next decode change there;
+    // the chunk is marked entry by entry first, so its expansion keeps it
+    chunk_expand(p >> UNRES_CHUNK_SHIFT);
     memory_dev_page_changed(p);
     g_page_table[p].host_rd = NULL;
     g_page_table[p].host_wr = NULL;
@@ -1061,6 +1103,9 @@ void memory_page_set_device(uint32_t p, const memory_interface_t *iface, void *c
 void memory_page_clear(uint32_t p) {
     if (p >= g_page_count)
         return;
+    // A push over a claimed page holds until the next decode change there;
+    // the chunk is marked entry by entry first, so its expansion keeps it
+    chunk_expand(p >> UNRES_CHUNK_SHIFT);
     memory_dev_page_changed(p);
     g_page_table[p].host_rd = NULL;
     g_page_table[p].host_wr = NULL;
@@ -2967,6 +3012,11 @@ void memory_map_delete(memory_map_t *mem) {
         return;
     free(mem->claims);
     free(mem->unres_chunk);
+    while (mem->host_windows) {
+        struct host_window *next = mem->host_windows->next;
+        free(mem->host_windows);
+        mem->host_windows = next;
+    }
     mem->claims = NULL;
     mem->unres_chunk = NULL;
     memory_object_delete(mem->memory_object, mem->peek_object, mem->poke_object);

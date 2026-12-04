@@ -241,6 +241,12 @@ typedef struct decode_claim {
 // Register a claim on the map being built.  Marks its range unresolved.
 void memory_claim(memory_map_t *mem, const decode_claim_t *claim);
 
+// A claim of host memory that never changes: [base, base + size) shows
+// `host_size` bytes from `host`, mirrored across the window, read-only or
+// read-write.  The map owns the claim's state.
+void memory_claim_host(memory_map_t *mem, uint32_t base, uint32_t size, uint8_t *host, uint32_t host_size,
+                       bool writable, uint8_t level, const char *name);
+
 // An owner's decode over [base, base + size) changed (a register write, an
 // overlay line): the range is unresolved again, and the device-page
 // descriptors, the fast-path arrays and the CPU's own translation caches
