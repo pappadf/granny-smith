@@ -658,7 +658,17 @@ static const member_t rtc_members[] = {
      .attr = {.type = VK_BOOL, .get = rtc_attr_read_only, .set = NULL}},
 };
 
+// The RTC's lifecycle: its block, saved and loaded over it as built.
+static void rtc_class_life_save(void *self, checkpoint_t *cp) {
+    rtc_checkpoint((rtc_t *)self, cp);
+}
+static void rtc_class_life_load(void *self, checkpoint_t *cp) {
+    rtc_load((rtc_t *)self, cp);
+}
+static const object_life_t rtc_class_life = {.save = rtc_class_life_save, .load = rtc_class_life_load};
+
 static const class_desc_t rtc_class = {
+    .life = &rtc_class_life,
     .name = "rtc",
     .doc = "The real-time clock: its time and write-protect bit",
     .members = rtc_members,
@@ -811,3 +821,8 @@ static const class_desc_t rtc_pram_class = {
     .members = rtc_pram_members,
     .n_members = sizeof(rtc_pram_members) / sizeof(rtc_pram_members[0]),
 };
+
+// The node in the machine's tree (see the header).
+struct object *rtc_object(rtc_t *self) {
+    return self ? self->object : NULL;
+}

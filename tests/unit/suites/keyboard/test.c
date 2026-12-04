@@ -311,6 +311,22 @@ TEST(test_overflow_keeps_a_keypad_release_whole) {
     keyboard_delete(kbd);
 }
 
+// The keyboard's node: this suite builds no object tree.
+struct object *object_new(const class_desc_t *cls, void *instance_data, const char *name) {
+    (void)cls;
+    (void)instance_data;
+    (void)name;
+    return NULL;
+}
+void object_attach(struct object *parent, struct object *child) {
+    (void)parent;
+    (void)child;
+}
+void object_destroy(struct object **slot) {
+    if (slot)
+        *slot = NULL;
+}
+
 int main(void) {
     RUN(test_instant_after_inquiry_cancels_the_stale_timeout);
     RUN(test_a_waiting_inquiry_keeps_its_timeout);

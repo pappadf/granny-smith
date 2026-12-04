@@ -1366,9 +1366,24 @@ static const member_t via_members[] = {
      .attr = {.type = VK_UINT, .get = via_attr_freq_factor, .set = NULL}                         },
 };
 
+// The VIA's lifecycle: its block, saved and loaded over it as built.
+static void via_class_life_save(void *self, checkpoint_t *cp) {
+    via_checkpoint((via_t *)self, cp);
+}
+static void via_class_life_load(void *self, checkpoint_t *cp) {
+    via_load((via_t *)self, cp);
+}
+static const object_life_t via_class_life = {.save = via_class_life_save, .load = via_class_life_load};
+
 static const class_desc_t via_class = {
+    .life = &via_class_life,
     .name = "via",
     .doc = "A 6522 VIA: timers, shift register, interrupt flags, ports a and b",
     .members = via_members,
     .n_members = sizeof(via_members) / sizeof(via_members[0]),
 };
+
+// The node in the machine's tree (see the header).
+struct object *via_object(via_t *self) {
+    return self ? self->object : NULL;
+}

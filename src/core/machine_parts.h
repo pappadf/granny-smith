@@ -54,6 +54,12 @@ void machine_part(struct config *cfg, checkpoint_t *cp, const char *name, machin
 void machine_part_obj(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save,
                       machine_part_load_fn load, void *obj);
 
+// Register the object `o` as the part named by its path: its class's
+// lifecycle (object_life_t) saves and loads it, and powers it on when the
+// machine is new.  The object is attached in the machine's tree already.
+struct object;
+void machine_part_object(struct config *cfg, checkpoint_t *cp, struct object *o);
+
 // machine_part_obj, with what a fresh machine does instead of the load: the
 // object's power-on step (a line driven to its idle level, say), run only
 // when the machine is not being restored.

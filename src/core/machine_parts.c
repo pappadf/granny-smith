@@ -9,6 +9,7 @@
 #include "checkpoint.h"
 #include "gs_assert.h"
 #include "log.h"
+#include "object.h"
 #include "system_internal.h"
 
 #include <stdio.h>
@@ -17,7 +18,7 @@
 
 LOG_USE_CATEGORY_NAME("ckpt");
 
-#define PART_NAME_MAX 32
+#define PART_NAME_MAX 64
 
 struct machine_part_entry {
     char name[PART_NAME_MAX]; // "" for a step
@@ -98,6 +99,18 @@ static struct machine_part_entry *step_add(struct config *cfg, checkpoint_t *cp,
     e->step = fn;
     e->pending = true;
     return e;
+}
+
+void machine_part_object(struct config *cfg, checkpoint_t *cp, struct object *o) {
+    GS_ASSERT(cfg && o);
+    const class_desc_t *cls = object_class(o);
+    GS_ASSERTF(cls && cls->life && cls->life->save && cls->life->load, "machine_part_object: class '%s' saves nothing",
+               cls && cls->name ? cls->name : "?");
+    char path[PART_NAME_MAX];
+    object_compute_path(o, path, sizeof path);
+    GS_ASSERTF(path[0] && strlen(path) < PART_NAME_MAX - 1, "machine_part_object: no path for '%s'", object_name(o));
+    machine_part_device(cfg, cp, path, (machine_part_save_fn)cls->life->save, (machine_part_load_fn)cls->life->load,
+                        cls->life->power_on, object_data(o));
 }
 
 void machine_part_step(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, void *ctx) {

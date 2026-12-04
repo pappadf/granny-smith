@@ -200,4 +200,10 @@ uint16_t adb_device_mask(const adb_t *adb);
 // out_data must hold 8 bytes, the same contract as adb_iop_transact's.
 bool adb_autopoll_next(adb_t *adb, uint16_t enable_mask, uint8_t *cmd_out, uint8_t *out_data, int *len_out);
 
+// Put a discrete transceiver in the machine's tree as `name` under `parent`
+// (class adb_transceiver), with its bus `adb` (adb_bus) under it; its
+// checkpoint part is keyed by the node's path.
+struct object;
+struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *name);
+
 #endif // ADB_H

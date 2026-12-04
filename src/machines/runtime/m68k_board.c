@@ -88,7 +88,7 @@ void m68k_board_build_lowspeed(config_t *cfg, checkpoint_t *cp, void (*scc_irq)(
     // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac.
     scc_set_clocks(cfg->scc, 7833600, 3686400);
     cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
-    machine_part_obj(cfg, cp, "appletalk", part_save_atalk, part_load_atalk, cfg->atalk);
+    machine_part_object(cfg, cp, atalk_conn_attach_object(cfg->atalk, machine_object()));
     machine_part_imagewriter(cfg, cp, false);
 }
 
@@ -114,7 +114,7 @@ void m68k_board_build_core(config_t *cfg, const struct m68k_board_desc *desc, ch
     machine_part_obj(cfg, cp, "cpu", part_save_cpu, part_load_cpu, cfg->cpu);
     sched_cpu_if_t cpu_if = cpu_sched_if(cfg->cpu); // the 68K main-CPU seam adapter
     cfg->scheduler = scheduler_init(&cpu_if);
-    machine_part_obj(cfg, cp, "scheduler", part_save_scheduler, part_load_scheduler, cfg->scheduler);
+    machine_part_object(cfg, cp, scheduler_object(cfg->scheduler));
     scheduler_set_frequency(cfg->scheduler, cfg->machine->freq);
     // CPI by CPU, both from Apple's "Macintosh Family: MIPS Ratings" (Tech
     // Info Library, Oct 1996) read as MHz / MIPS, which folds in the memory

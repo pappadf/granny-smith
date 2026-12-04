@@ -161,4 +161,8 @@ bool rtc_pram_write(rtc_t *rtc, uint8_t addr, uint8_t value);
 // not gate it; the clock counter is not touched.
 void rtc_pram_reset(rtc_t *rtc);
 
+// The RTC's node in the machine's tree (its checkpoint part is keyed by
+// the node's path, machine_part_object).
+struct object *rtc_object(rtc_t *self);
+
 #endif // RTC_H

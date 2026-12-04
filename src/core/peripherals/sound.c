@@ -370,3 +370,8 @@ void sound_checkpoint(sound_t *restrict sound, checkpoint_t *checkpoint) {
 //
 // instance_data is the sound_t* itself; lifetime is tied to
 // sound_init / sound_delete.
+
+// The sound node in the machine's tree (see the header).
+struct object *sound_object(sound_t *sound) {
+    return sound ? sound->object : NULL;
+}

@@ -20,9 +20,9 @@ end
 -- and "ADB" is in the device list exactly when `has_adb`.  The path and the
 -- two devices under it are the same either way.
 local function expect_input_node(what, label, doc_word, has_adb)
-    assert(machine.adb.meta.path == "machine.adb", F"${what}: the path is machine.adb")
+    assert(machine.input.meta.path == "machine.input", F"${what}: the path is machine.input")
     assert(machine.adb.meta.label == label, F"${what}: label '${machine.adb.meta.label}', want '${label}'")
-    local row = member_of(machine.meta.members(), "adb")
+    local row = member_of(machine.meta.members(), "input")
     assert(row and row.kind == "child", F"${what}: machine lists the node")
     assert(row.label == label, F"${what}: the tree row reads '${row.label}', want '${label}'")
     assert(row.doc:find(doc_word, 1, true), F"${what}: the row's doc '${row.doc}' does not mention ${doc_word}")
@@ -72,7 +72,7 @@ expect_input_node("plus after a Lisa", "Keyboard & Mouse", "Keyboard and mouse",
 -- ...and with no machine the node names no machine's wire.
 boot("se30", "iix-iicx-se30-97221136.rom")
 assert(machine.shutdown(), "machine.shutdown")
-local idle = member_of(machine.meta.members(), "adb")
+local idle = member_of(machine.meta.members(), "input")
 assert(idle == nil or idle.label == "Keyboard & Mouse", F"no machine: the row reads '${idle and idle.label}'")
 
 -- (A machine again: a script that quits with none reports failure.)

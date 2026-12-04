@@ -478,4 +478,8 @@ const char *scsi_device_revision(const scsi_t *scsi, unsigned which);
 // is empty or the device has no medium loaded.
 struct image *scsi_device_image(const scsi_t *scsi, unsigned which);
 
+// The SCSI bus's node in the machine's tree (its checkpoint part is keyed by
+// the node's path, machine_part_object).
+struct object *scsi_object(scsi_t *self);
+
 #endif // SCSI_H

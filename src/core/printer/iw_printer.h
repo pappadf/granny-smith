@@ -98,4 +98,8 @@ bool iw_printer_busy(const iw_printer_t *p); // a job is in progress
 const char *iw_printer_status(const iw_printer_t *p);
 const char *iw_printer_name(const iw_printer_t *p);
 
+// The ImageWriter's node in the machine's tree (its checkpoint part is keyed by
+// the node's path, machine_part_object).
+struct object *iw_printer_object(iw_printer_t *self);
+
 #endif // IW_PRINTER_H

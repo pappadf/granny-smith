@@ -145,11 +145,12 @@ static void poke(const char *path, long off, const void *data, size_t len) {
 // build id, kind and three reserved bytes, five u64 section fields
 // (description offset and size, files offset and size, index offset), the
 // index entry count (u32) and four reserved bytes; the index is the file's
-// tail, one entry per part: name (32), offset u64, size u64, flags u32 and
+// tail, one entry per part: name (64), offset u64, size u64, flags u32 and
 // four reserved bytes.
 #define HDR_INDEX_OFF   (8 + BUILD_ID_LEN + 4 + 4 * 8)
 #define HDR_INDEX_COUNT (HDR_INDEX_OFF + 8)
-#define INDEX_ENTRY_LEN (32 + 8 + 8 + 4 + 4)
+#define INDEX_NAME_LEN  64
+#define INDEX_ENTRY_LEN (INDEX_NAME_LEN + 8 + 8 + 4 + 4)
 
 // Read `len` bytes at `off`
 static void peek(const char *path, long off, void *data, size_t len) {
@@ -172,7 +173,7 @@ static long index_entry_at(const char *path, uint32_t i) {
 // Shrink part `i`'s size in the index by `by` bytes: the file stays
 // consistent, but the part claims fewer bytes than its blocks hold.
 static void shrink_part(const char *path, uint32_t i, uint64_t by) {
-    long at = index_entry_at(path, i) + 32 + 8;
+    long at = index_entry_at(path, i) + INDEX_NAME_LEN + 8;
     uint64_t size = 0;
     peek(path, at, &size, sizeof size);
     size -= by;
@@ -700,17 +701,17 @@ TEST(corrupt_index_is_refused_at_open) {
     // a part offset inside the header
     write_valid(CHECKPOINT_KIND_QUICK);
     uint64_t zero = 0;
-    poke(CP_PATH, index_entry_at(CP_PATH, 0) + 32, &zero, sizeof zero);
+    poke(CP_PATH, index_entry_at(CP_PATH, 0) + INDEX_NAME_LEN, &zero, sizeof zero);
     ASSERT_TRUE(checkpoint_open_read(CP_PATH) == NULL);
 
     // a name with no terminator, and a flag this build does not know
     write_valid(CHECKPOINT_KIND_CONSOLIDATED);
     long e = index_entry_at(CP_PATH, 0);
-    poke(CP_PATH, e, "0123456789abcdef0123456789abcdef", 32);
+    poke(CP_PATH, e, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", INDEX_NAME_LEN);
     ASSERT_TRUE(checkpoint_open_read(CP_PATH) == NULL);
     write_valid(CHECKPOINT_KIND_CONSOLIDATED);
     uint32_t flag = 1;
-    poke(CP_PATH, index_entry_at(CP_PATH, 0) + 32 + 16, &flag, sizeof flag);
+    poke(CP_PATH, index_entry_at(CP_PATH, 0) + INDEX_NAME_LEN + 16, &flag, sizeof flag);
     ASSERT_TRUE(checkpoint_open_read(CP_PATH) == NULL);
 
     // two parts of one name
@@ -837,7 +838,7 @@ TEST(a_missing_or_repeated_part_is_an_error) {
     ASSERT_TRUE(!checkpoint_close(cp));
     cp = checkpoint_open_write(CP_PATH, CHECKPOINT_KIND_QUICK);
     ASSERT_TRUE(cp != NULL);
-    checkpoint_part_begin(cp, "a-part-name-of-thirty-two-bytes!");
+    checkpoint_part_begin(cp, "machine.a-part-name-of-sixty-four-bytes.0123456789abcdef0123456789!");
     ASSERT_EQ_INT(checkpoint_has_error(cp), 1);
     checkpoint_close(cp);
     cp_unlink();

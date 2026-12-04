@@ -299,7 +299,17 @@ static const member_t memory_members[] = {
                 .fn = method_mem_translate}},
 };
 
+// The memory map's lifecycle: RAM, saved and loaded over the map as built.
+static void memory_life_save(void *self, checkpoint_t *cp) {
+    memory_map_checkpoint((memory_map_t *)self, cp);
+}
+static void memory_life_load(void *self, checkpoint_t *cp) {
+    memory_map_load((memory_map_t *)self, cp);
+}
+static const object_life_t memory_life = {.save = memory_life_save, .load = memory_life_load};
+
 static const class_desc_t memory_class = {
+    .life = &memory_life,
     .name = "memory",
     .members = memory_members,
     .n_members = sizeof(memory_members) / sizeof(memory_members[0]),

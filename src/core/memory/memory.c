@@ -3086,3 +3086,8 @@ void memory_map_print(memory_map_t *restrict mem) {
         map = map->next;
     }
 }
+
+// The node in the machine's tree (see the header).
+struct object *memory_map_object(memory_map_t *mem) {
+    return mem ? mem->memory_object : NULL;
+}

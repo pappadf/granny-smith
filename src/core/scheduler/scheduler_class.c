@@ -11,6 +11,8 @@
 #include "scheduler.h"
 #include "scheduler_internal.h"
 
+#include "checkpoint.h"
+#include "machine_profile.h" // machine_object()
 #include "object.h"
 #include "object_order.h"
 #include "system.h"
@@ -283,8 +285,19 @@ static const member_t scheduler_members[] = {
      .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = sched_method_stop}},
 };
 
+// The scheduler's lifecycle: its block (the event queue is the part
+// "events", loaded last).
+static void scheduler_life_save(void *self, checkpoint_t *cp) {
+    scheduler_checkpoint((struct scheduler *)self, cp);
+}
+static void scheduler_life_load(void *self, checkpoint_t *cp) {
+    scheduler_load((struct scheduler *)self, cp);
+}
+static const object_life_t scheduler_life = {.save = scheduler_life_save, .load = scheduler_life_load};
+
 static const class_desc_t scheduler_class = {
     .name = "scheduler",
+    .life = &scheduler_life,
     .members = scheduler_members,
     .n_members = sizeof(scheduler_members) / sizeof(scheduler_members[0]),
     .doc = "Runs the machine: start, stop, pacing mode and speed",
@@ -293,8 +306,10 @@ static const class_desc_t scheduler_class = {
 struct object *scheduler_object_new(struct scheduler *s) {
     struct object *obj = object_new(&scheduler_class, s, "scheduler");
     if (obj) {
-        object_set_order(obj, OBJ_ORDER_SCHEDULER); // the root's order is object_order.h's table
-        object_attach(object_root(), obj);
+        object_set_order(obj, OBJ_ORDER_SCHEDULER);
+        object_attach(machine_object(), obj);
+        // It was the root's `scheduler` (resolves until the path migration)
+        object_forward(object_root(), "scheduler", obj);
     }
     return obj;
 }

@@ -1888,3 +1888,8 @@ void scheduler_main_loop(config_t *restrict config, double now_msecs, const host
                       platform_audio_ring_fill()))
         scheduler_update_cpi_eff(s); // the rung stepped: new effective CPI, between sprints
 }
+
+// The scheduler's node in the machine's tree (see the header).
+struct object *scheduler_object(struct scheduler *s) {
+    return s ? s->object : NULL;
+}

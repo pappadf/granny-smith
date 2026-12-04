@@ -55,7 +55,7 @@ int ppc_build_core(config_t *cfg, checkpoint_t *cp, const ppc_core_opts_t *o) {
         ppc_set_identity(cfg->ppc, o->pvr, o->hid1);
     sched_cpu_if_t cpu_if = ppc_sched_if(cfg->ppc);
     cfg->scheduler = scheduler_init(&cpu_if);
-    machine_part_obj(cfg, cp, "scheduler", part_save_scheduler, part_load_scheduler, cfg->scheduler);
+    machine_part_object(cfg, cp, scheduler_object(cfg->scheduler));
     scheduler_set_frequency(cfg->scheduler, cfg->machine->freq);
     scheduler_set_cpi(cfg->scheduler, o->cpi);
     ppc_bind_time(cfg->ppc, cfg->scheduler, cfg->machine->freq, o->tb_hz);
@@ -72,7 +72,7 @@ void ppc_build_lowspeed(config_t *cfg, checkpoint_t *cp, const ppc_lowspeed_opts
 
     // The AppleTalk connection rides the SCC's LocalTalk channel
     cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
-    machine_part_obj(cfg, cp, "appletalk", part_save_atalk, part_load_atalk, cfg->atalk);
+    machine_part_object(cfg, cp, atalk_conn_attach_object(cfg->atalk, machine_object()));
     machine_part_imagewriter(cfg, cp, false);
 
     // VIA1: timers at the classic 783.36 kHz; no PowerPC CPU clock divides

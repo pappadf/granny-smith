@@ -994,7 +994,17 @@ static const member_t cpu_members[] = {
 };
 // clang-format on
 
+// The CPU's lifecycle: its block, saved and loaded over it as built.
+static void cpu_class_life_save(void *self, checkpoint_t *cp) {
+    cpu_checkpoint((cpu_t *)self, cp);
+}
+static void cpu_class_life_load(void *self, checkpoint_t *cp) {
+    cpu_load((cpu_t *)self, cp);
+}
+static const object_life_t cpu_class_life = {.save = cpu_class_life_save, .load = cpu_class_life_load};
+
 static const class_desc_t cpu_class = {
+    .life = &cpu_class_life,
     .name = "cpu",
     .members = cpu_members,
     .n_members = sizeof(cpu_members) / sizeof(cpu_members[0]),
@@ -1649,3 +1659,8 @@ static const class_desc_t mmu040_class = {
     .members = mmu040_members,
     .n_members = sizeof(mmu040_members) / sizeof(mmu040_members[0]),
 };
+
+// The node in the machine's tree (see the header).
+struct object *cpu_object(cpu_t *self) {
+    return self ? self->cpu_object : NULL;
+}

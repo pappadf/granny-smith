@@ -276,12 +276,24 @@ typedef struct member {
 // === Class descriptor ========================================================
 
 // Static description shared by all instances of a class.
+// What a class's objects do over their life in a machine.  Each operation
+// takes the object's instance data; a NULL operation is one the class does
+// not have.  An object whose class has `save` and `load` is a checkpoint
+// part keyed by its path (machine_part_object).
+struct checkpoint;
+typedef struct object_life {
+    void (*save)(void *self, struct checkpoint *cp); // write this object's block
+    void (*load)(void *self, struct checkpoint *cp); // read it over the object as built
+    void (*power_on)(void *self); // a fresh machine's volatile state
+} object_life_t;
+
 typedef struct class_desc {
     const char *name;
     const member_t *members;
     size_t n_members;
     void *(*instance_data)(struct object *o); // optional, for casts
     const char *doc; // one sentence describing a node of this class; NULL = none
+    const object_life_t *life; // NULL: the class has no lifecycle (a view, a namespace)
 } class_desc_t;
 
 // === Root object =============================================================
@@ -357,6 +369,16 @@ void object_set_destructor(struct object *o, object_dtor_fn dtor);
 // attached list; collection entries are handed out by the collection
 // descriptor instead.
 void object_attach(struct object *parent, struct object *child);
+
+// Rename an object (the name is borrowed, as object_new's).
+void object_set_name(struct object *o, const char *name);
+
+// Keep the old name `old` of `parent` resolving to `target`, which now sits
+// at its canonical path.  TEMPORARY: the one-machine model's path migration
+// moves every reference to the canonical paths and deletes this, with every
+// call.  Not listed among `parent`'s children; dropped when either object
+// is deleted.
+void object_forward(struct object *parent, const char *old, struct object *target);
 void object_detach(struct object *child);
 
 // Borrowed accessors.

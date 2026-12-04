@@ -145,7 +145,7 @@ void machine_part_imagewriter(config_t *cfg, checkpoint_t *cp, bool lisa) {
         iw_model_t model = strcmp(choice, "imagewriter") == 0 ? IW_MODEL_IW1 : IW_MODEL_IW2;
         iw_printer_install(cfg->imagewriter, model, conn);
     }
-    machine_part_obj(cfg, cp, "imagewriter", iw_printer_checkpoint_part, part_load_iw_printer, cfg->imagewriter);
+    machine_part_object(cfg, cp, iw_printer_object(cfg->imagewriter)); // machine.printer
     // The AppleTalk ImageWriter: on the network beside the LaserWriter on
     // every machine with AppleTalk, whatever is on the serial ports (#345)
     if (!cfg->atalk)
@@ -173,8 +173,21 @@ static void part_load_irq(void *obj, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, &cfg->rt.irq, sizeof(cfg->rt.irq));
 }
 
+static const object_life_t irq_router_life = {.save = part_save_irq, .load = part_load_irq};
+
+static const class_desc_t irq_router_class = {
+    .name = "irq_router",
+    .doc = "The board's interrupt router: each source's level, folded into the CPU's priority level",
+    .life = &irq_router_life,
+};
+
 void machine_part_irq(config_t *cfg, checkpoint_t *cp) {
-    machine_part_obj(cfg, cp, "irq", part_save_irq, part_load_irq, cfg);
+    cfg->irq_router_object = object_attach_new(machine_object(), &irq_router_class, cfg, "interrupt_router", NULL, 0);
+    if (!cfg->irq_router_object) {
+        machine_part_obj(cfg, cp, "machine.interrupt_router", part_save_irq, part_load_irq, cfg);
+        return;
+    }
+    machine_part_object(cfg, cp, cfg->irq_router_object); // destroyed with the machine (system.c)
 }
 
 // What a restored PMMU and its VIAs need once they are loaded.

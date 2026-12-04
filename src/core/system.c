@@ -1147,6 +1147,7 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
         machine_teardown_bracket(cfg);
         image_table_free(cfg);
         ejected_free(cfg);
+        object_destroy(&cfg->irq_router_object);
         machine_parts_free(cfg);
         free(cfg);
         reselect_active_map(active_read, active_write);
@@ -1420,6 +1421,7 @@ void system_destroy(config_t *config) {
     if (global_emulator == config)
         global_emulator = NULL;
 
+    object_destroy(&config->irq_router_object);
     machine_parts_free(config);
     free(config);
 }

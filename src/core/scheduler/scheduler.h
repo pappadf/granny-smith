@@ -401,4 +401,9 @@ uint64_t scheduler_instr_count(struct scheduler *s);
 // NULL (a machine without its scheduler yet) is a no-op.
 void cpu_reschedule(struct scheduler *s);
 
+// The scheduler's node, machine.scheduler (its checkpoint part is keyed by
+// the node's path).
+struct object;
+struct object *scheduler_object(struct scheduler *s);
+
 #endif // SCHEDULE_H

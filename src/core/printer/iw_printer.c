@@ -816,10 +816,13 @@ static iw_printer_t *printer_build(struct scheduler *scheduler, scc_t *scc, cons
     port_attach(p, true);
     update_status(p);
 
-    p->object = object_new(&iw_printer_class, p, "imagewriter");
+    p->object = object_new(&iw_printer_class, p, network ? "imagewriter" : "printer");
     if (p->object) {
         object_set_label(p->object, network ? "AppleTalk ImageWriter" : "ImageWriter");
         object_attach(network ? atalk_object() : machine_object(), p->object);
+        // The serial printer was machine.imagewriter (resolves until the path migration)
+        if (!network)
+            object_forward(machine_object(), "imagewriter", p->object);
     }
     return p;
 }
@@ -1506,9 +1509,25 @@ static const member_t iw_printer_members[] = {
      .method = {.args = feed_file_args, .nargs = 1, .result = VK_UINT, .fn = method_feed_file, .ui_flags = MM_MUTATE}},
 };
 
+// The ImageWriter's lifecycle: its block, saved and loaded over it as built.
+static void iw_printer_class_life_save(void *self, checkpoint_t *cp) {
+    iw_printer_checkpoint((iw_printer_t *)self, cp);
+}
+static void iw_printer_class_life_load(void *self, checkpoint_t *cp) {
+    iw_printer_load((iw_printer_t *)self, cp);
+}
+static const object_life_t iw_printer_class_life = {.save = iw_printer_class_life_save,
+                                                    .load = iw_printer_class_life_load};
+
 static const class_desc_t iw_printer_class = {
+    .life = &iw_printer_class_life,
     .name = "imagewriter",
     .doc = "The virtual ImageWriter dot-matrix printer; each job becomes a PDF",
     .members = iw_printer_members,
     .n_members = sizeof(iw_printer_members) / sizeof(iw_printer_members[0]),
 };
+
+// The node in the machine's tree (see the header).
+struct object *iw_printer_object(iw_printer_t *self) {
+    return self ? self->object : NULL;
+}

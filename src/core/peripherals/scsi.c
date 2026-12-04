@@ -2116,9 +2116,24 @@ static const member_t scsi_members[] = {
      .method = {.args = scsi_attach_args, .nargs = 2, .result = VK_BOOL, .fn = scsi_method_attach_cdrom}},
 };
 
+// The SCSI bus's lifecycle: its block, saved and loaded over it as built.
+static void scsi_class_life_save(void *self, checkpoint_t *cp) {
+    scsi_checkpoint((scsi_t *)self, cp);
+}
+static void scsi_class_life_load(void *self, checkpoint_t *cp) {
+    scsi_load((scsi_t *)self, cp);
+}
+static const object_life_t scsi_class_life = {.save = scsi_class_life_save, .load = scsi_class_life_load};
+
 static const class_desc_t scsi_class = {
+    .life = &scsi_class_life,
     .name = "scsi",
     .members = scsi_members,
     .n_members = sizeof(scsi_members) / sizeof(scsi_members[0]),
     .doc = "SCSI bus controller and its devices",
 };
+
+// The node in the machine's tree (see the header).
+struct object *scsi_object(scsi_t *self) {
+    return self ? self->object : NULL;
+}

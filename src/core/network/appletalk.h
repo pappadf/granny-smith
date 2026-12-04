@@ -394,4 +394,8 @@ void atalk_conn_delete(atalk_conn_t *conn);
 typedef struct afp_server afp_server_t;
 afp_server_t *atalk_server_init(void);
 
+// Put the machine's link in its tree as `appletalk` under `parent` (class
+// atalk_link); its checkpoint part is keyed by the node's path.
+struct object *atalk_conn_attach_object(atalk_conn_t *c, struct object *parent);
+
 #endif // APPLETALK_H

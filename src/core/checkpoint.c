@@ -55,7 +55,7 @@ static const char CHECKPOINT_MAGIC[] = "GSCHKPT";
 
 // An index entry: the part's name (NUL-padded), its offset and size in the
 // file, flags (none defined yet; a reader refuses any it does not know).
-#define CP_PART_NAME_MAX   32
+#define CP_PART_NAME_MAX   64
 #define CP_INDEX_ENTRY_LEN (CP_PART_NAME_MAX + 8 + 8 + 4 + 4)
 
 // Most parts a checkpoint may index.  A machine has well under two hundred

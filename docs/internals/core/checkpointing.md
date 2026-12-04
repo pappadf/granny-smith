@@ -89,7 +89,7 @@ The headless target has no `localStorage` and no machine-id concept. Pass `--che
     description   the machine's description: what to build
     files         files the checkpoint carries, by content id (the ROM)
     blocks        the parts' blocks, each part one contiguous run
-    index         one entry per part: name (32 bytes), offset, size, flags
+    index         one entry per part: name (64 bytes), offset, size, flags
     ```
 
     The header is `GSCHKPT4` (8 bytes), the build id (20), the kind (1 byte: 0 quick, 1 consolidated) and three reserved bytes, five little-endian u64 (description offset and size, files offset and size, index offset), the index entry count (u32) and four reserved bytes.  The index is the file's tail, written last, so both writers stream; the header is laid down (quick) or rewritten over its placeholder (consolidated) at close.  A reader checks, before any part is read, that the sections are in order and inside the file, that the index exactly fills the file's tail, and that every part lies in the blocks section, has a terminated name, no unknown flag, and a name no other part has.

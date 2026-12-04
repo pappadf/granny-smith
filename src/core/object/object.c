@@ -179,9 +179,60 @@ struct object *object_new(const class_desc_t *cls, void *instance_data, const ch
     return o;
 }
 
+// Old names that still resolve while every reference moves to the canonical
+// tree: `parent.old` resolves to `target`.  Temporary: the one-machine
+// model's path migration (its commit 9) deletes the table and every entry.
+typedef struct {
+    struct object *parent, *target;
+    char old[32];
+} object_forward_t;
+#define OBJECT_FORWARD_MAX 64
+static object_forward_t g_forward[OBJECT_FORWARD_MAX];
+static int g_nforward;
+
+void object_forward(struct object *parent, const char *old, struct object *target) {
+    if (!parent || !old || !target || strlen(old) >= sizeof g_forward[0].old)
+        return;
+    for (int i = 0; i < g_nforward; i++)
+        if (g_forward[i].parent == parent && strcmp(g_forward[i].old, old) == 0) {
+            g_forward[i].target = target;
+            return;
+        }
+    GS_ASSERTF(g_nforward < OBJECT_FORWARD_MAX, "object_forward: table full");
+    if (g_nforward >= OBJECT_FORWARD_MAX)
+        return;
+    object_forward_t *f = &g_forward[g_nforward++];
+    f->parent = parent;
+    f->target = target;
+    snprintf(f->old, sizeof f->old, "%s", old);
+}
+
+// The object an old name of `parent`'s forwards to, or NULL.
+static struct object *forward_find(struct object *parent, const char *name) {
+    for (int i = 0; i < g_nforward; i++)
+        if (g_forward[i].parent == parent && strcmp(g_forward[i].old, name) == 0)
+            return g_forward[i].target;
+    return NULL;
+}
+
+// Drop every forward from or to `o` (it is being deleted).
+static void forward_forget(struct object *o) {
+    for (int i = 0; i < g_nforward;)
+        if (g_forward[i].parent == o || g_forward[i].target == o)
+            g_forward[i] = g_forward[--g_nforward];
+        else
+            i++;
+}
+
+void object_set_name(struct object *o, const char *name) {
+    if (o && name)
+        o->name = name;
+}
+
 void object_delete(struct object *o) {
     if (!o)
         return;
+    forward_forget(o);
     // Fire invalidators before tearing down — listeners must drop their
     // cached node_t while the object is still inspectable, but they
     // must not dereference it after this returns.
@@ -1462,6 +1513,10 @@ static node_t node_child_at(node_t n, const char *segment, long long ival) {
     // class did not predeclare as a member (the root uses this — its
     // children are added via object_attach at runtime).
     struct object *child = find_attached_child(here, segment);
+    if (child)
+        return (node_t){.obj = child, .member = NULL, .index = -1};
+    // An old name, until the path migration (object_forward)
+    child = forward_find(here, segment);
     if (child)
         return (node_t){.obj = child, .member = NULL, .index = -1};
 

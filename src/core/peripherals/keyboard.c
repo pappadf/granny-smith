@@ -8,6 +8,7 @@
 #include "checkpoint.h"
 #include "gs_assert.h"
 #include "log.h"
+#include "object.h"
 #include "scheduler.h"
 #include "system.h"
 #include "via.h"
@@ -64,6 +65,7 @@ struct keyboard {
     struct scheduler *scheduler; // Scheduler for timed events
     scc_t *scc; // SCC peripheral (unused here, kept for API symmetry)
     via_t *via; // VIA for shift register communication
+    struct object *object; // its node in the machine's tree, once attached
 };
 
 // The ring index after `i`
@@ -588,6 +590,7 @@ void keyboard_delete(keyboard_t *keyboard) {
     // Drop everything the scheduler still holds for this object before any
     // of it is torn down.
     scheduler_forget_source(keyboard->scheduler, keyboard);
+    object_destroy(&keyboard->object);
     free(keyboard);
 }
 
@@ -598,4 +601,31 @@ void keyboard_checkpoint(keyboard_t *restrict keyboard, checkpoint_t *checkpoint
 
     // Save keyboard state (plain data portion only)
     checkpoint_save_prefix(checkpoint, keyboard, keyboard_t);
+}
+
+// === Object ===================================================================
+
+// The keyboard's lifecycle: its block, saved and loaded over it as built.
+static void keyboard_life_save(void *self, checkpoint_t *cp) {
+    keyboard_checkpoint((keyboard_t *)self, cp);
+}
+static void keyboard_life_load(void *self, checkpoint_t *cp) {
+    keyboard_load((keyboard_t *)self, cp);
+}
+static const object_life_t keyboard_life = {.save = keyboard_life_save, .load = keyboard_life_load};
+
+static const class_desc_t keyboard_object_class = {
+    .name = "m0110_keyboard",
+    .doc = "The M0110 keyboard on the front-panel cable: its key matrix and the VIA handshake",
+    .life = &keyboard_life,
+};
+
+// Attach the node (see the header).
+struct object *keyboard_attach_object(keyboard_t *keyboard, struct object *parent, const char *name) {
+    if (!keyboard || !parent || keyboard->object)
+        return keyboard ? keyboard->object : NULL;
+    keyboard->object = object_new(&keyboard_object_class, keyboard, name);
+    if (keyboard->object)
+        object_attach(parent, keyboard->object);
+    return keyboard->object;
 }

@@ -99,6 +99,11 @@ void object_attach(struct object *parent, struct object *child) {
     (void)parent;
     (void)child;
 }
+void object_forward(struct object *parent, const char *old, struct object *target) {
+    (void)parent;
+    (void)old;
+    (void)target;
+}
 void object_detach(struct object *child) {
     (void)child;
 }

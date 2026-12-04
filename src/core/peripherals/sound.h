@@ -66,4 +66,8 @@ bool sound_get_enabled(const sound_t *sound);
 unsigned sound_get_volume(const sound_t *sound);
 unsigned sound_get_sample_rate(const sound_t *sound);
 
+// The sound's node in the machine's tree.
+struct object;
+struct object *sound_object(sound_t *sound);
+
 #endif // SOUND_H

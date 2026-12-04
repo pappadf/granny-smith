@@ -1436,7 +1436,17 @@ static const member_t floppy_members[] = {
      .attr = {.type = VK_BOOL, .get = floppy_attr_sel, .set = NULL} },
 };
 
+// The floppy controller's lifecycle: its block, saved and loaded over it as built.
+static void floppy_class_life_save(void *self, checkpoint_t *cp) {
+    floppy_checkpoint((floppy_t *)self, cp);
+}
+static void floppy_class_life_load(void *self, checkpoint_t *cp) {
+    floppy_load((floppy_t *)self, cp);
+}
+static const object_life_t floppy_class_life = {.save = floppy_class_life_save, .load = floppy_class_life_load};
+
 static const class_desc_t floppy_class = {
+    .life = &floppy_class_life,
     .name = "floppy",
     .members = floppy_members,
     .n_members = sizeof(floppy_members) / sizeof(floppy_members[0]),
@@ -1746,3 +1756,8 @@ static const class_desc_t floppy_drives_collection_class = {
     .members = floppy_drives_collection_members,
     .n_members = 1,
 };
+
+// The node in the machine's tree (see the header).
+struct object *floppy_object(floppy_t *self) {
+    return self ? self->object : NULL;
+}

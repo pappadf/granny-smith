@@ -41,8 +41,8 @@ BUILD_ID_LEN = 20
 # size, files offset and size, index offset), index count u32, 4 reserved.
 HEADER_FMT = "<B3xQQQQQI4x"
 HEADER_LEN = 8 + BUILD_ID_LEN + struct.calcsize(HEADER_FMT)
-# name (32, NUL-padded), offset u64, size u64, flags u32, 4 reserved.
-INDEX_FMT = "<32sQQI4x"
+# name (64, NUL-padded), offset u64, size u64, flags u32, 4 reserved.
+INDEX_FMT = "<64sQQI4x"
 INDEX_LEN = struct.calcsize(INDEX_FMT)
 
 ENC_RAW, ENC_RLE = 0, 1

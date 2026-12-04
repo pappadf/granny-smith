@@ -232,6 +232,7 @@ typedef struct {
 struct atalk_conn {
     scc_t *scc;
     scheduler_t *scheduler;
+    struct object *object; // machine.appletalk, once attached
     // Attached to the link.  The object model is the user's switch to take
     // the machine off the network; every frame in and out passes this guard.
     bool enabled;
@@ -1051,6 +1052,7 @@ void atalk_conn_delete(atalk_conn_t *c) {
     atalk_adsp_link_free(c->adsp);
     afp_link_free(c->afp);
     asp_link_free(c->asp);
+    object_destroy(&c->object);
     free(c);
 }
 
@@ -2823,4 +2825,32 @@ static void atp_in(atalk_conn_t *c, const ddp_header_t *ddp, const uint8_t *buf,
     }
 
     atp_dispatch_registered_request(c, ddp, &atp);
+}
+
+// === The link as an object ====================================================
+
+// The link's lifecycle: its block (the network's own state is the
+// process's, never a machine's).
+static void atalk_link_life_save(void *self, checkpoint_t *cp) {
+    atalk_conn_checkpoint((const atalk_conn_t *)self, cp);
+}
+static void atalk_link_life_load(void *self, checkpoint_t *cp) {
+    atalk_conn_load((atalk_conn_t *)self, cp);
+}
+static const object_life_t atalk_link_life = {.save = atalk_link_life_save, .load = atalk_link_life_load};
+
+static const class_desc_t atalk_link_class = {
+    .name = "atalk_link",
+    .doc = "This machine's AppleTalk link: its end of the network cable, on the serial controller or Ethernet",
+    .life = &atalk_link_life,
+};
+
+// Attach the link as `appletalk` under `parent` (see the header).
+struct object *atalk_conn_attach_object(atalk_conn_t *c, struct object *parent) {
+    if (!c || !parent || c->object)
+        return c ? c->object : NULL;
+    c->object = object_new(&atalk_link_class, c, "appletalk");
+    if (c->object)
+        object_attach(parent, c->object);
+    return c->object;
 }

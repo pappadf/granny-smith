@@ -1097,7 +1097,7 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     machine_part_obj(cfg, checkpoint, "cpu", part_save_cpu, part_load_cpu, cfg->cpu);
     sched_cpu_if_t cpu_if = cpu_sched_if(cfg->cpu); // the 68K main-CPU seam adapter
     cfg->scheduler = scheduler_init(&cpu_if);
-    machine_part_obj(cfg, checkpoint, "scheduler", part_save_scheduler, part_load_scheduler, cfg->scheduler);
+    machine_part_object(cfg, checkpoint, scheduler_object(cfg->scheduler));
     // Run at the Lisa's real 5.09375 MHz, not the scheduler's Mac-Plus default
     // (7.8336 MHz).  Set before the VIAs init: their timer clock is CPU/N, so the
     // wrong CPU frequency would skew every VIA-timer-derived rate — including the
@@ -1264,7 +1264,7 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // The Lisa has no parameter memory to seed AppleTalk's on/off state
     // into, so the profile has no AppleTalk option: the cable is always in.
     cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
-    machine_part_obj(cfg, checkpoint, "appletalk", part_save_atalk, part_load_atalk, cfg->atalk);
+    machine_part_object(cfg, checkpoint, atalk_conn_attach_object(cfg->atalk, machine_object()));
     // The ImageWriter the Office System prints to, on Serial A or B
     machine_part_imagewriter(cfg, checkpoint, true);
 

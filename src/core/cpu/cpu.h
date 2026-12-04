@@ -184,4 +184,8 @@ void cpu_set_vbr(cpu_t *restrict cpu, uint32_t value);
 // stores the result in config_t.cpu_dbg.
 cpu_debug_if_t cpu_debug_if(cpu_t *cpu);
 
+// The CPU's node in the machine's tree (its checkpoint part is keyed by
+// the node's path, machine_part_object).
+struct object *cpu_object(cpu_t *self);
+
 #endif // CPU_H

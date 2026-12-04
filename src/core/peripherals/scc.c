@@ -2319,9 +2319,24 @@ static const member_t scc_members[] = {
      .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = scc_method_reset}},
 };
 
+// The SCC's lifecycle: its block, saved and loaded over it as built.
+static void scc_class_life_save(void *self, checkpoint_t *cp) {
+    scc_checkpoint((scc_t *)self, cp);
+}
+static void scc_class_life_load(void *self, checkpoint_t *cp) {
+    scc_load((scc_t *)self, cp);
+}
+static const object_life_t scc_class_life = {.save = scc_class_life_save, .load = scc_class_life_load};
+
 static const class_desc_t scc_class = {
+    .life = &scc_class_life,
     .name = "scc",
     .doc = "The Z8530 SCC serial controller: channels a and b",
     .members = scc_members,
     .n_members = sizeof(scc_members) / sizeof(scc_members[0]),
 };
+
+// The node in the machine's tree (see the header).
+struct object *scc_object(scc_t *self) {
+    return self ? self->object : NULL;
+}

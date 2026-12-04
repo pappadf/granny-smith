@@ -67,8 +67,9 @@ struct config {
     // The checkpoint parts, in construction order (machine_parts.h).
     struct machine_part_entry *parts;
     int n_parts, cap_parts;
-    char part_open[32]; // the part being built (machine_part_begin), "" between parts
+    char part_open[64]; // the part being built (machine_part_begin), "" between parts
     void *machine_context; // machine-specific state (e.g., plus_state_t)
+    struct object *irq_router_object; // machine.interrupt_router, where the board has no router chip
 
     // Core CPU and memory subsystems.  The main CPU is a tagged handle:
     // cpu_arch discriminates, and exactly one of
