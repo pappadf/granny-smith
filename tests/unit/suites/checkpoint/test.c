@@ -843,63 +843,74 @@ TEST(a_missing_or_repeated_part_is_an_error) {
     cp_unlink();
 }
 
-// The path inside a FILE block (a ROM or card-ROM reference) has its own
-// on-disk length, read by checkpoint_read_file_loc, which was not bounded:
-// an absurd length drove an allocation of up to 4 GB.  Write a valid file
-// block, then poison the length that sits four bytes before the path.
-TEST(file_block_path_length_is_bounded) {
-    static const char *marker = "tmp-checkpoint-file-block-marker.bin";
-    FILE *mf = fopen(marker, "wb");
-    ASSERT_TRUE(mf != NULL);
-    fputs("payload", mf);
-    fclose(mf);
+// The description and the files come before the first part, are found by
+// the header and by content id, and are bounded like everything else off
+// disk.
+TEST(description_and_files_round_trip_and_are_bounded) {
+    static const char desc[] = "a machine";
+    static const uint8_t rom[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    checkpoint_kind_t kinds[] = {CHECKPOINT_KIND_CONSOLIDATED, CHECKPOINT_KIND_QUICK};
+    for (int k = 0; k < 2; k++) {
+        cp_unlink();
+        checkpoint_t *cp = checkpoint_open_write(CP_PATH, kinds[k]);
+        ASSERT_TRUE(cp != NULL);
+        checkpoint_write_description(cp, desc, sizeof desc);
+        checkpoint_write_embedded(cp, "rom-8-x", rom, sizeof rom);
+        checkpoint_part_begin(cp, "a");
+        uint32_t a = BLOCK_A;
+        system_write_checkpoint_data(cp, &a, sizeof a);
+        ASSERT_TRUE(checkpoint_close(cp));
 
-    cp_unlink();
-    checkpoint_t *cp = checkpoint_open_write(CP_PATH, CHECKPOINT_KIND_CONSOLIDATED);
-    ASSERT_TRUE(cp != NULL);
-    checkpoint_write_file(cp, marker);
-    ASSERT_EQ_INT(checkpoint_has_error(cp), 0);
-    checkpoint_close(cp);
-
-    // The round trip first, so the refusal below cannot pass vacuously.
-    cp = checkpoint_open_read(CP_PATH);
-    ASSERT_TRUE(cp != NULL);
-    uint8_t got_bytes[16] = {0};
-    char *path = NULL;
-    checkpoint_read_file(cp, got_bytes, sizeof got_bytes, &path);
-    ASSERT_EQ_INT(checkpoint_has_error(cp), 0);
-    ASSERT_TRUE(path != NULL && strcmp(path, marker) == 0);
-    free(path);
-    checkpoint_close(cp);
-
-    long sz = file_size(CP_PATH);
-    ASSERT_TRUE(sz > 0);
-    uint8_t *buf = (uint8_t *)malloc((size_t)sz);
-    FILE *f = fopen(CP_PATH, "rb");
-    size_t got = fread(buf, 1, (size_t)sz, f);
-    fclose(f);
-    size_t nlen = strlen(marker);
-    long at = -1;
-    for (size_t i = 0; i + nlen <= got; i++) {
-        if (memcmp(buf + i, marker, nlen) == 0) {
-            at = (long)i;
-            break;
-        }
+        cp = checkpoint_open_read(CP_PATH);
+        ASSERT_TRUE(cp != NULL);
+        size_t len = 0;
+        char *d = checkpoint_read_description(cp, &len);
+        ASSERT_TRUE(d != NULL && len == sizeof desc && memcmp(d, desc, len) == 0);
+        free(d);
+        uint8_t got[8] = {0};
+        ASSERT_TRUE(!checkpoint_read_embedded(cp, "rom-8-y", got, sizeof got)); // another id
+        ASSERT_TRUE(!checkpoint_read_embedded(cp, "rom-8-x", got, 4)); // another size
+        ASSERT_TRUE(checkpoint_read_embedded(cp, "rom-8-x", got, sizeof got));
+        ASSERT_TRUE(memcmp(got, rom, sizeof rom) == 0);
+        // The sections were read without moving the parts' reader
+        uint32_t ra = 0;
+        ASSERT_TRUE(checkpoint_part_open(cp, "a"));
+        system_read_checkpoint_data(cp, &ra, sizeof ra);
+        ASSERT_TRUE(ra == BLOCK_A && checkpoint_part_end(cp));
+        ASSERT_EQ_INT(checkpoint_has_error(cp), 0);
+        checkpoint_close(cp);
     }
-    free(buf);
-    ASSERT_TRUE(at >= 4);
-    uint32_t huge = 0xFFFFFFF0u;
-    poke(CP_PATH, at - 4, &huge, sizeof(huge));
 
-    cp = checkpoint_open_read(CP_PATH);
+    // A file entry's id length is bounded
+    long id_at = 0;
+    {
+        // The files section follows the description; its first entry's
+        // length is the u32 at its start
+        uint64_t files_off = 0;
+        peek(CP_PATH, 8 + BUILD_ID_LEN + 4 + 2 * 8, &files_off, sizeof files_off);
+        id_at = (long)files_off;
+    }
+    uint32_t huge = 0xFFFFFFF0u;
+    poke(CP_PATH, id_at, &huge, sizeof huge);
+    checkpoint_t *cp = checkpoint_open_read(CP_PATH);
     ASSERT_TRUE(cp != NULL);
-    path = NULL;
-    checkpoint_read_file(cp, got_bytes, sizeof got_bytes, &path);
+    uint8_t got[8];
+    ASSERT_TRUE(!checkpoint_read_embedded(cp, "rom-8-x", got, sizeof got));
     ASSERT_EQ_INT(checkpoint_has_error(cp), 1);
-    ASSERT_TRUE(path == NULL);
+    checkpoint_close(cp);
+
+    // Written in the wrong place: after a part, or the description twice
+    cp = checkpoint_open_write(CP_PATH, CHECKPOINT_KIND_CONSOLIDATED);
+    checkpoint_part_begin(cp, "a");
+    checkpoint_write_embedded(cp, "late", rom, sizeof rom);
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 1);
+    ASSERT_TRUE(!checkpoint_close(cp));
+    cp = checkpoint_open_write(CP_PATH, CHECKPOINT_KIND_QUICK);
+    checkpoint_write_description(cp, desc, sizeof desc);
+    checkpoint_write_description(cp, desc, sizeof desc);
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 1);
     checkpoint_close(cp);
     cp_unlink();
-    remove(marker);
 }
 
 // === Block identity =========================================================
@@ -1032,7 +1043,7 @@ int main(void) {
     RUN(a_part_bounds_its_reads);
     RUN(a_part_left_partly_unread_is_an_error);
     RUN(a_missing_or_repeated_part_is_an_error);
-    RUN(file_block_path_length_is_bounded);
+    RUN(description_and_files_round_trip_and_are_bounded);
     RUN(matching_tags_round_trip);
     RUN(swapped_same_sized_blocks_fail_by_name);
     RUN(swapped_blocks_fail_by_name_in_quick_format_too);

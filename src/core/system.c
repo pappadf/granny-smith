@@ -14,6 +14,7 @@
 #include "build_id.h"
 #include "checkpoint.h"
 #include "checkpoint_machine.h"
+#include "codec.h"
 #include "cpu.h"
 #include "display.h"
 #include "drive_catalog.h"
@@ -1019,48 +1020,10 @@ int system_find_media(const char *dir_path, const char *dest) {
     return 0;
 }
 
-// The board's block: the model and the RAM size, which the rest of the
-// machine is built for.  It is the checkpoint's first part, so a restore
-// reads it before it builds anything (system_restore).
-typedef struct {
-    char model[40];
-    uint32_t ram_kb;
-} board_block_t;
-
-static void board_part_save(void *obj, checkpoint_t *cp) {
-    const config_t *cfg = obj;
-    board_block_t b;
-    memset(&b, 0, sizeof b);
-    snprintf(b.model, sizeof b.model, "%s", cfg->machine->id);
-    b.ram_kb = cfg->ram_size / 1024u; // exact: system_create sets ram_size = ram_kb * 1024
-    system_write_checkpoint_data(cp, &b, sizeof b, "machine");
-}
-
-// The storage devices part: their count, then the devices.
-static void storage_part_save(void *obj, checkpoint_t *cp) {
-    const config_t *cfg = obj;
-    int32_t n = cfg->n_storage;
-    system_write_checkpoint_data(cp, &n, sizeof n, "storage");
-    system_write_checkpoint_data(cp, cfg->storage, (size_t)n * sizeof cfg->storage[0], "storage");
-}
-
-// The storage devices a machine is built with: a restore's from its
-// checkpoint, a boot's from the document, else the model's default
-// configuration.
-static void storage_part(config_t *cfg, checkpoint_t *cp) {
-    machine_part_begin(cfg, cp, "storage");
-    if (cp) {
-        int32_t n = 0;
-        system_read_checkpoint_data(cp, &n, sizeof n, "storage");
-        if (n < 0 || n > MACHINE_STORAGE_MAX) {
-            checkpoint_set_error(cp);
-            n = 0;
-        }
-        system_read_checkpoint_data(cp, cfg->storage, (size_t)n * sizeof cfg->storage[0], "storage");
-        cfg->n_storage = n;
-        for (int i = 0; i < n; i++)
-            cfg->storage[i].bus[sizeof cfg->storage[i].bus - 1] = '\0';
-    } else if (cfg->build_opts.storage_given) {
+// The storage devices a machine is built with: the document's (a restore's
+// description is one), else the model's default configuration.
+static void storage_configure(config_t *cfg) {
+    if (cfg->build_opts.storage_given) {
         cfg->n_storage = cfg->build_opts.n_storage;
         memcpy(cfg->storage, cfg->build_opts.storage, sizeof cfg->storage);
     } else {
@@ -1072,7 +1035,24 @@ static void storage_part(config_t *cfg, checkpoint_t *cp) {
             d->type = s->type;
         }
     }
-    machine_part(cfg, cp, "storage", storage_part_save, cfg);
+}
+
+// What the machine under construction is, from the build options as the
+// build resolved them: kept in cfg->description once build_opts is cleared.
+static void describe_construction(config_t *cfg) {
+    machine_description_t *d = &cfg->description;
+    const machine_build_opts_t *o = &cfg->build_opts;
+    memset(d, 0, sizeof *d); // the padding too: the description is written whole
+    snprintf(d->model, sizeof d->model, "%s", cfg->machine->id);
+    d->ram_kb = cfg->ram_size / 1024u; // exact: ram_size = ram_kb * 1024
+    d->n_floppies = machine_floppy_count(cfg);
+    snprintf(d->rom_path, sizeof d->rom_path, "%s", o->rom.path ? o->rom.path : "");
+    snprintf(d->rom_path2, sizeof d->rom_path2, "%s", o->rom.path2 ? o->rom.path2 : "");
+    d->n_options = o->n_options;
+    memcpy(d->options, o->options, sizeof d->options);
+    d->builtin_sense = o->builtin_sense;
+    d->builtin_connected = o->builtin_connected ? 1 : 0;
+    snprintf(d->builtin_monitor, sizeof d->builtin_monitor, "%s", o->builtin_monitor);
 }
 
 MACHINE_PART_SAVE(scheduler_checkpoint_events, struct scheduler)
@@ -1135,12 +1115,10 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // The RAM size is a build option: the caller validated and defaulted it.
     cfg->ram_size = cfg->build_opts.ram_kb * 1024u;
 
-    // The board is the checkpoint's part that says what the machine is.  On
-    // a restore, system_restore has read it to choose the model and the RAM
-    // size it is built with, so nothing is read here.
-    machine_part_begin(cfg, NULL, "machine");
-    machine_part(cfg, checkpoint, "machine", board_part_save, cfg);
-    storage_part(cfg, checkpoint);
+    // What the machine is -- the model, the RAM, the storage -- comes from
+    // the build options on a restore as on a boot: the restore read them
+    // from the checkpoint's description (system_restore).
+    storage_configure(cfg);
 
     // Delegate all machine-specific initialisation to the profile.  The substrate
     // builds every device and registers its own object nodes against cfg; the
@@ -1176,7 +1154,8 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // The build options are construction's arguments, and construction is
     // over: every device took what it needed (the memory map copied the ROM,
     // the buses their slot entries, the video its monitor strap).  Nothing
-    // reads them again, so the machine keeps none of them.
+    // reads them again; the machine keeps only its description of them.
+    describe_construction(cfg);
     cfg->build_opts = machine_build_opts_default();
 
     // A new machine powers on: the CPU starts from its reset vector, with the
@@ -1731,6 +1710,43 @@ int system_media_eject(config_t *cfg, media_bus_t bus, int unit) {
     return sub->media_eject(cfg, bus, unit);
 }
 
+// The content id a checkpoint names a ROM by: its size and a CRC-64 of its
+// bytes.
+static void rom_content_id(char *out, size_t n, uint64_t size, uint64_t crc) {
+    snprintf(out, n, "rom-%llu-%016llx", (unsigned long long)size, (unsigned long long)crc);
+}
+
+// Whether a file at `path` outlives the session (the browser's OPFS): a
+// quick checkpoint may then name it rather than carry it.
+static bool path_persists(const char *path) {
+    return path && strncmp(path, "/opfs/", 6) == 0;
+}
+
+// Write the running machine's description, and the ROM it ran -- its bytes
+// as they are in the machine's memory, never re-read from the file -- when
+// the checkpoint must carry it: always in a consolidated checkpoint, and in
+// a quick one unless the file it was booted from persists.
+static void write_description(config_t *cfg, checkpoint_t *cp) {
+    machine_description_t d;
+    memcpy(&d, &cfg->description, sizeof d); // padding included: the description is written whole
+    d.n_storage = cfg->n_storage;
+    memcpy(d.storage, cfg->storage, sizeof d.storage);
+    const uint8_t *rom = memory_rom_bytes(cfg->memory_map);
+    uint32_t rom_size = memory_rom_size(cfg->memory_map);
+    d.rom_size = rom_size;
+    d.rom_crc64 = rom ? codec_crc64(0, rom, rom_size) : 0;
+    rom_identity_t id;
+    rom_identify_data(rom, rom_size, &id);
+    snprintf(d.rom_id, sizeof d.rom_id, "%s", id.id);
+    checkpoint_write_description(cp, &d, sizeof d);
+    bool hint_persists = path_persists(d.rom_path) && (!d.rom_path2[0] || path_persists(d.rom_path2));
+    if (rom && (checkpoint_get_kind(cp) == CHECKPOINT_KIND_CONSOLIDATED || !hint_persists)) {
+        char cid[64];
+        rom_content_id(cid, sizeof cid, d.rom_size, d.rom_crc64);
+        checkpoint_write_embedded(cp, cid, rom, rom_size);
+    }
+}
+
 // Save current machine state to a checkpoint file.
 // STATUS_OK on success; STATUS_E_NOENT with no machine, STATUS_E_IO when the
 // file cannot be opened, written or finished.
@@ -1747,7 +1763,9 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
         return STATUS_E_IO;
     }
 
-    // Every part of the machine, each under its name (machine_parts.h).
+    // What the machine is, then every part of it, each under its name
+    // (machine_parts.h).
+    write_description(global_emulator, checkpoint);
     machine_parts_save(global_emulator, checkpoint);
 
     if (checkpoint_has_error(checkpoint)) {
@@ -1770,6 +1788,104 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
     return STATUS_OK;
 }
 
+// Read a checkpoint's description into build options: the model to build,
+// its RAM, its floppy drives, options, storage and built-in monitor, and
+// its ROM -- the bytes the checkpoint carries, else the file the machine was
+// booted from, if that still holds the same bytes.  Everything is checked as
+// a boot checks it.  Returns the profile, or NULL (having said why); *rom is
+// the caller's to free.
+static const hw_profile_t *read_description(checkpoint_t *cp, const char *filename, machine_build_opts_t *o,
+                                            uint8_t **rom) {
+    log_category_t *cat = log_register_category("ckpt");
+    *o = machine_build_opts_default();
+    *rom = NULL;
+    size_t len = 0;
+    machine_description_t *d = checkpoint_read_description(cp, &len);
+    if (!d || len != sizeof *d) {
+        LOG_WITH(cat, 0, "Error: checkpoint %s has no machine description this build reads", filename);
+        free(d);
+        return NULL;
+    }
+    // Every string terminated, every count in range: the description is a
+    // value off disk
+    d->model[sizeof d->model - 1] = '\0';
+    d->rom_id[sizeof d->rom_id - 1] = '\0';
+    d->rom_path[sizeof d->rom_path - 1] = '\0';
+    d->rom_path2[sizeof d->rom_path2 - 1] = '\0';
+    d->builtin_monitor[sizeof d->builtin_monitor - 1] = '\0';
+    const hw_profile_t *profile = machine_find(d->model);
+    const char *why = NULL;
+    if (!profile)
+        why = "it names no model this build has";
+    else if (!hw_profile_ram_option_allowed(profile, d->ram_kb))
+        why = "its RAM size is not one the model offers";
+    else if (d->n_floppies < 0 || d->n_floppies > profile_floppy_count(profile))
+        why = "its floppy drive count is not one the model has";
+    else if (d->n_options < 0 || d->n_options > MACHINE_OPTIONS_MAX || d->n_storage < 0 ||
+             d->n_storage > MACHINE_STORAGE_MAX || d->builtin_sense > MACHINE_SENSE_NONE)
+        why = "it is corrupt";
+    else if (d->rom_size != profile->rom_size)
+        why = "its ROM is not the model's ROM size";
+    if (why) {
+        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: %s ('%s')", filename, why, d->model);
+        free(d);
+        return NULL;
+    }
+    // The ROM: carried, or found where the machine was booted from it
+    char cid[64];
+    rom_content_id(cid, sizeof cid, d->rom_size, d->rom_crc64);
+    uint8_t *bytes = malloc((size_t)d->rom_size);
+    bool have = bytes && checkpoint_read_embedded(cp, cid, bytes, (size_t)d->rom_size);
+    if (bytes && !have && !checkpoint_has_error(cp) && d->rom_path[0]) {
+        size_t n = 0;
+        uint8_t *f =
+            d->rom_path2[0] ? rom_load_lisa_pair(d->rom_path, d->rom_path2, &n) : rom_read_file(d->rom_path, &n, true);
+        if (f && n == d->rom_size && codec_crc64(0, f, n) == d->rom_crc64) {
+            memcpy(bytes, f, n);
+            have = true;
+        }
+        free(f);
+    }
+    if (!have) {
+        LOG_WITH(cat, 0,
+                 "Error: checkpoint %s needs the ROM it was saved with (id %s, %llu bytes), which it does not carry "
+                 "and %s%s no longer holds",
+                 filename, d->rom_id[0] ? d->rom_id : "unknown", (unsigned long long)d->rom_size,
+                 d->rom_path[0] ? d->rom_path : "(no file)", d->rom_path2[0] ? " (with its pair)" : "");
+        free(bytes);
+        free(d);
+        return NULL;
+    }
+    // The build options, as the saved machine's build resolved them.  The
+    // paths are copied into the ROM image's own storage: the description is
+    // freed below, and system_create keeps the path as the ROM's file.
+    static char path[MACHINE_DESC_PATH_MAX], path2[MACHINE_DESC_PATH_MAX];
+    snprintf(path, sizeof path, "%s", d->rom_path);
+    snprintf(path2, sizeof path2, "%s", d->rom_path2);
+    o->ram_kb = d->ram_kb;
+    o->rom = (rom_image_t){.data = bytes, .size = (size_t)d->rom_size, .path = path, .path2 = path2[0] ? path2 : NULL};
+    o->n_floppies = d->n_floppies;
+    o->n_options = d->n_options;
+    memcpy(o->options, d->options, sizeof o->options);
+    for (int i = 0; i < o->n_options; i++) {
+        o->options[i].id[sizeof o->options[i].id - 1] = '\0';
+        o->options[i].value[sizeof o->options[i].value - 1] = '\0';
+    }
+    o->storage_given = true;
+    o->n_storage = d->n_storage;
+    memcpy(o->storage, d->storage, sizeof o->storage);
+    for (int i = 0; i < o->n_storage; i++) {
+        o->storage[i].bus[sizeof o->storage[i].bus - 1] = '\0';
+        o->storage[i].model[sizeof o->storage[i].model - 1] = '\0';
+    }
+    o->builtin_sense = d->builtin_sense;
+    o->builtin_connected = d->builtin_connected != 0;
+    snprintf(o->builtin_monitor, sizeof o->builtin_monitor, "%s", d->builtin_monitor);
+    *rom = bytes;
+    free(d);
+    return profile;
+}
+
 // Restore machine state from a checkpoint file.
 config_t *system_restore(const char *filename) {
     checkpoint_t *checkpoint = checkpoint_open_read(filename);
@@ -1778,36 +1894,18 @@ config_t *system_restore(const char *filename) {
         return NULL;
     }
 
-    // The board's block is read first: the model and the RAM size to build.
-    // Everything else -- the cards in the slots, their ROMs and options, the
-    // monitor straps -- is read by the part it belongs to as the machine is
-    // built.
-    board_block_t board;
-    checkpoint_part_open(checkpoint, "machine");
-    system_read_checkpoint_data(checkpoint, &board, sizeof board, "machine");
-    checkpoint_part_end(checkpoint);
-    board.model[sizeof board.model - 1] = '\0';
-    const hw_profile_t *profile = checkpoint_has_error(checkpoint) ? NULL : machine_find(board.model);
+    // The description says what to build; every part is state of that
+    // machine.
+    machine_build_opts_t build_opts;
+    uint8_t *rom = NULL;
+    const hw_profile_t *profile = read_description(checkpoint, filename, &build_opts, &rom);
     if (!profile) {
-        LOG_WITH(log_register_category("ckpt"), 0, "Error: checkpoint %s names no model this build has ('%s')",
-                 filename, board.model);
         checkpoint_close(checkpoint);
         return NULL;
     }
-
-    // The RAM size is validated like a boot's: a size the model does not
-    // offer rejects the restore rather than clamping.
-    if (!hw_profile_ram_option_allowed(profile, board.ram_kb)) {
-        LOG_WITH(log_register_category("ckpt"), 0, "Error: checkpoint RAM %u KB is not a size %s offers", board.ram_kb,
-                 profile->name);
-        checkpoint_close(checkpoint);
-        return NULL;
-    }
-
-    machine_build_opts_t build_opts = machine_build_opts_default();
-    build_opts.ram_kb = board.ram_kb;
 
     config_t *config = system_create(profile, &build_opts, checkpoint);
+    free(rom); // copied into the ROM region
 
     // A part no constructor read belongs to a machine other than the one
     // built.

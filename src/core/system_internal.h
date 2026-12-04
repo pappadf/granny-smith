@@ -58,6 +58,11 @@ struct config {
     // checkpoint.
     int n_storage;
     machine_storage_dev_t storage[MACHINE_STORAGE_MAX];
+    // What the machine is, as its checkpoints describe it: the build options
+    // as construction resolved them, kept when build_opts is cleared.  The
+    // storage and the ROM's content are filled in at each save
+    // (machine_build_opts.h).
+    machine_description_t description;
     uint32_t ram_size; // actual RAM size in bytes
     // The checkpoint parts, in construction order (machine_parts.h).
     struct machine_part_entry *parts;

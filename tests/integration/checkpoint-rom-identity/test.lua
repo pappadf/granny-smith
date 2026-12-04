@@ -16,7 +16,10 @@ local function case(name, rom, meddle, save)
   local loaded = gs.truthy(function() return checkpoint.load(f) end)
   local after = gs.truthy(function() return machine.rom.id end) and machine.rom.id or "none"
   echo(F"${name}: before=${before} load=${loaded} after=${after}")
-  if loaded and after ~= before then
+  -- A consolidated checkpoint carries the ROM, so the load must succeed
+  if not loaded then
+    failures[#failures + 1] = F"${name}: the checkpoint did not load"
+  elseif after ~= before then
     failures[#failures + 1] = F"${name}: restored ROM ${after}, booted ${before}"
   end
 end

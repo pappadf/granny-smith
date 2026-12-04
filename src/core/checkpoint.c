@@ -8,8 +8,8 @@
 //
 //   header        signature "GSCHKPT4", build id, kind, and the offset and
 //                 size of each section below
-//   description   the machine's description (empty until a writer fills it)
-//   files         embedded files (empty until a writer fills it)
+//   description   the machine's description: what to build (system.c)
+//   files         files the checkpoint carries, by content id (a ROM)
 //   blocks        the parts' blocks, each part one contiguous run
 //   index         one entry per part: name, offset, size, flags
 //
@@ -18,9 +18,9 @@
 // agree.  The index is written last, as a trailer the header points at, so
 // both writers stream: a quick checkpoint into one memory buffer the I/O
 // worker publishes, a consolidated one into a file.  Quick and consolidated
-// differ only in settings: a consolidated checkpoint embeds every file and
-// may RLE-encode a block (a per-block flag); a quick one references files
-// that persist and writes every block raw.
+// differ only in settings: a consolidated checkpoint may RLE-encode a block
+// (a per-block flag); a quick one writes every block raw.  Which files each
+// carries is the writer's choice (system.c).
 
 #include "checkpoint.h"
 #include "codec.h"
@@ -63,10 +63,9 @@ static const char CHECKPOINT_MAGIC[] = "GSCHKPT";
 // count from driving the index allocation.
 #define CP_MAX_PARTS 4096u
 
-// A block's encoding byte: raw bytes, RLE-encoded bytes, or a file block.
-#define CP_ENC_RAW  0x00
-#define CP_ENC_RLE  0x01
-#define CP_ENC_FILE 0x02
+// A block's encoding byte: raw bytes or RLE-encoded bytes.
+#define CP_ENC_RAW 0x00
+#define CP_ENC_RLE 0x01
 
 // Blocks >= this size use RLE compression (consolidated only).  A compressed
 // block costs an 8-byte size and 5-6 bytes per chunk, so below a few dozen
@@ -138,6 +137,14 @@ struct checkpoint {
     // the open part's end, or the end of the blocks section.
     uint64_t pos;
     uint64_t end;
+    // The description and files sections: where each starts and its size
+    // (both sides; the writer fills them in as it writes them)
+    uint64_t desc_off, desc_size;
+    uint64_t files_off, files_size;
+    // Write side: the description or files section is still open for writing
+    // (no part has begun), and the number of files written
+    bool sections_closed;
+    uint32_t n_files;
     // Where the blocks section starts and ends (read side)
     uint64_t blocks_off;
     uint64_t blocks_end;
@@ -268,12 +275,14 @@ void checkpoint_part_begin(checkpoint_t *cp, const char *name) {
         return;
     }
     cp_part_finish(cp);
+    cp->sections_closed = true;
     cp_parts_push(cp, name);
 }
 
 // A block written before any part was opened goes to an unnamed part (the
 // unit suites write bare streams).
 static void cp_ensure_write_part(checkpoint_t *cp) {
+    cp->sections_closed = true;
     if (cp->cur_part < 0)
         cp_parts_push(cp, "");
 }
@@ -384,6 +393,122 @@ bool checkpoint_has_part(checkpoint_t *cp, const char *name) {
     return cp && cp_find_part(cp, name) >= 0;
 }
 
+// === Description and files ===
+//
+// Written once each, in that order, before the first part: the description
+// is the machine's (what to build), the files the bytes a build may need
+// that the checkpoint carries (a ROM).  A file is [id length u32][id]
+// [size u64][bytes], found by its content id.
+
+// Longest content id a file entry may carry
+#define CP_MAX_FILE_ID 256u
+
+// Largest description a reader accepts (one machine's facts are a few KB)
+#define CP_MAX_DESCRIPTION ((uint64_t)1024 * 1024)
+
+void checkpoint_write_description(checkpoint_t *cp, const void *data, size_t len) {
+    if (!cp || cp->error || !cp->is_writing)
+        return;
+    if (cp->sections_closed || cp->desc_size || cp->n_files) {
+        LOG(0, "Error: a checkpoint's description is written once, before its files and parts");
+        cp->error = true;
+        return;
+    }
+    cp->desc_off = cp->pos;
+    if (cp_out(cp, data, len))
+        cp->desc_size = len;
+    cp->files_off = cp->pos;
+}
+
+void checkpoint_write_embedded(checkpoint_t *cp, const char *id, const void *data, size_t len) {
+    if (!cp || cp->error || !cp->is_writing)
+        return;
+    size_t id_len = id ? strlen(id) : 0;
+    if (cp->sections_closed || id_len == 0 || id_len > CP_MAX_FILE_ID) {
+        LOG(0, "Error: a checkpoint file (id '%s') is written before the first part, under a short id", id ? id : "");
+        cp->error = true;
+        return;
+    }
+    uint32_t il = (uint32_t)id_len;
+    uint64_t sz = (uint64_t)len;
+    if (cp_out(cp, &il, sizeof il) && cp_out(cp, id, id_len) && cp_out(cp, &sz, sizeof sz) && cp_out(cp, data, len)) {
+        cp->n_files++;
+        cp->files_size = cp->pos - cp->files_off;
+    }
+}
+
+// Position the reader in the description or files section, remembering
+// where it was (cp_section_return puts it back).
+static bool cp_section_seek(checkpoint_t *cp, uint64_t off, uint64_t size, uint64_t *saved_pos, uint64_t *saved_end) {
+    *saved_pos = cp->pos;
+    *saved_end = cp->end;
+    return cp_seek(cp, off, off + size);
+}
+
+// Put the read position back after a section read
+static void cp_section_return(checkpoint_t *cp, uint64_t pos, uint64_t end) {
+    bool had_error = cp->error;
+    cp_seek(cp, pos, end);
+    cp->error = had_error || cp->error;
+}
+
+void *checkpoint_read_description(checkpoint_t *cp, size_t *len) {
+    *len = 0;
+    if (!cp || cp->is_writing || cp->error || cp->desc_size == 0)
+        return NULL;
+    if (cp->desc_size > CP_MAX_DESCRIPTION) {
+        LOG(0, "Error: checkpoint description of %llu bytes is larger than any machine's",
+            (unsigned long long)cp->desc_size);
+        cp->error = true;
+        return NULL;
+    }
+    void *buf = malloc((size_t)cp->desc_size);
+    if (!buf) {
+        cp->error = true;
+        return NULL;
+    }
+    uint64_t pos, end;
+    bool ok = cp_section_seek(cp, cp->desc_off, cp->desc_size, &pos, &end) && cp_in(cp, buf, (size_t)cp->desc_size);
+    cp_section_return(cp, pos, end);
+    if (!ok) {
+        free(buf);
+        return NULL;
+    }
+    *len = (size_t)cp->desc_size;
+    return buf;
+}
+
+bool checkpoint_read_embedded(checkpoint_t *cp, const char *id, void *dest, size_t len) {
+    if (!cp || cp->is_writing || cp->error || !id)
+        return false;
+    uint64_t pos, end;
+    if (!cp_section_seek(cp, cp->files_off, cp->files_size, &pos, &end))
+        return false;
+    bool found = false;
+    char name[CP_MAX_FILE_ID + 1];
+    while (!cp->error && cp->pos < cp->end && !found) {
+        uint32_t il = 0;
+        uint64_t sz = 0;
+        if (!cp_in(cp, &il, sizeof il))
+            break;
+        if (il == 0 || il > CP_MAX_FILE_ID) {
+            LOG(0, "Error: checkpoint file entry claims a %u-byte id (cap %u)", il, CP_MAX_FILE_ID);
+            cp->error = true;
+            break;
+        }
+        if (!cp_in(cp, name, il) || !cp_in(cp, &sz, sizeof sz))
+            break;
+        name[il] = '\0';
+        if (strcmp(name, id) == 0 && sz == (uint64_t)len) {
+            found = cp_in(cp, dest, len);
+        } else if (!cp_skip(cp, sz)) {
+            break;
+        }
+    }
+    cp_section_return(cp, pos, end);
+    return found;
+}
+
 // === RLE Compression ===
 // The codec library's CODEC_GSRLE (src/codec/lib/gsrle.c): chunks of
 //   LIT: marker=0x00, uint32_t count, <count raw bytes>
@@ -470,10 +595,6 @@ static bool cp_tag_ok(checkpoint_t *checkpoint, uint32_t stored, const char *tag
 // the writer merely promised, and a loop bound taken from the file.  Read a
 // count through checkpoint_read_count(), a string
 // through checkpoint_read_string(), and both are correct by construction.
-
-// Longest path a file block may claim; the cap is what stops a crafted 4 GB
-// request on the 32-bit wasm heap.
-#define CP_MAX_FNAME 4096u
 
 bool checkpoint_read_count(checkpoint_t *checkpoint, uint32_t *out, uint32_t max, const char *what) {
     *out = 0;
@@ -605,9 +726,9 @@ void checkpoint_read_sparse(checkpoint_t *checkpoint, uint8_t *buf, size_t size,
 // === Block I/O ===
 //
 // Every record in a part is [size u64][tag u32][encoding u8] and a payload,
-// so a part can be walked without knowing what wrote it.  A data block's
-// payload is its `size` bytes raw, or (RLE) [compressed size u64] and the
-// compressed bytes.  A file block (below) is the third encoding.
+// so a part can be walked without knowing what wrote it.  The payload is the
+// block's `size` bytes raw, or (RLE) [compressed size u64] and the
+// compressed bytes.
 
 // Read a data block with size and tag validation and RLE decompression
 static void read_checkpoint_block(checkpoint_t *checkpoint, void *data, size_t size, const char *tag, const char *file,
@@ -903,6 +1024,10 @@ static bool read_index(checkpoint_t *cp, const char *filename) {
         return false;
     }
     cp->kind = hd.kind == 0 ? CHECKPOINT_KIND_QUICK : CHECKPOINT_KIND_CONSOLIDATED;
+    cp->desc_off = hd.desc_off;
+    cp->desc_size = hd.desc_size;
+    cp->files_off = hd.files_off;
+    cp->files_size = hd.files_size;
     cp->blocks_off = hd.files_off + hd.files_size;
     cp->blocks_end = hd.index_off;
     cp->parts = hd.index_count ? calloc(hd.index_count, sizeof *cp->parts) : NULL;
@@ -989,6 +1114,8 @@ checkpoint_t *checkpoint_open_write(const char *filename, checkpoint_kind_t kind
         return NULL;
     cp->is_writing = true;
     cp->kind = kind;
+    // Both sections start empty just after the header
+    cp->desc_off = cp->files_off = CP_HDR_LEN;
     if (kind != CHECKPOINT_KIND_QUICK) {
         size_t n = strlen(filename);
         cp->final_path = malloc(n + 1);
@@ -1089,8 +1216,10 @@ static void finish_write(checkpoint_t *cp) {
     cp_part_finish(cp);
     cp_header_t hd = {
         .kind = cp->kind == CHECKPOINT_KIND_QUICK ? 0 : 1,
-        .desc_off = CP_HDR_LEN,
-        .files_off = CP_HDR_LEN,
+        .desc_off = cp->desc_off,
+        .desc_size = cp->desc_size,
+        .files_off = cp->files_off,
+        .files_size = cp->files_size,
         .index_off = cp->pos,
         .index_count = cp->n_parts,
     };
@@ -1179,170 +1308,6 @@ bool checkpoint_has_error(checkpoint_t *checkpoint) {
 void checkpoint_set_error(checkpoint_t *checkpoint) {
     if (checkpoint)
         checkpoint->error = true;
-}
-
-// === File Serialization ===
-//
-// A file block is a record (size, tag "file", encoding CP_ENC_FILE) whose
-// payload is [path length u32][path][has content u8], then, with content,
-// [content size u64][content].  A quick checkpoint references a file
-// under /opfs/ (it persists) and embeds anything else; a consolidated one
-// always embeds, so it is self-contained.
-
-void checkpoint_write_file_loc(checkpoint_t *checkpoint, const char *path, const char *file, int line) {
-    (void)file;
-    (void)line;
-    if (!checkpoint || checkpoint->error || !checkpoint->is_writing) {
-        LOG(0, "Error: Invalid checkpoint handle for writing (file block)");
-        if (checkpoint)
-            checkpoint->error = true;
-        return;
-    }
-    cp_ensure_write_part(checkpoint);
-    uint32_t name_len = (path && path[0]) ? (uint32_t)strlen(path) : 0;
-    bool persistent = (path && strncmp(path, "/opfs/", 6) == 0);
-    uint8_t has_content = (name_len && (checkpoint->kind == CHECKPOINT_KIND_CONSOLIDATED || !persistent)) ? 1 : 0;
-    // The record's size covers the content, so probe the content first
-    uint64_t content_size = 0;
-    FILE *f = has_content ? fopen(path, "rb") : NULL;
-    if (f && fseeko(f, 0, SEEK_END) == 0) {
-        off_t sz = ftello(f);
-        if (sz > 0)
-            content_size = (uint64_t)sz;
-        fseeko(f, 0, SEEK_SET);
-    }
-    uint64_t rec_size = 4 + (uint64_t)name_len + 1 + (has_content ? 8 + content_size : 0);
-    uint32_t tag = cp_tag_hash("file");
-    uint8_t enc = CP_ENC_FILE;
-    bool ok = cp_out(checkpoint, &rec_size, sizeof rec_size) && cp_out(checkpoint, &tag, sizeof tag) &&
-              cp_out(checkpoint, &enc, 1) && cp_out(checkpoint, &name_len, sizeof name_len) &&
-              cp_out(checkpoint, path, name_len) && cp_out(checkpoint, &has_content, 1) &&
-              (!has_content || cp_out(checkpoint, &content_size, sizeof content_size));
-    checkpoint->block_no++;
-    uint64_t left = ok ? content_size : 0;
-    uint8_t buf[8192];
-    while (left > 0 && f) {
-        size_t r = fread(buf, 1, left < sizeof buf ? (size_t)left : sizeof buf, f);
-        if (r == 0)
-            break;
-        if (!cp_out(checkpoint, buf, r))
-            break;
-        left -= r;
-    }
-    if (f)
-        fclose(f);
-    if (left > 0 && !checkpoint->error) {
-        // The file shrank between the probe and the copy: there is no honest
-        // payload to emit, and padding the slot would corrupt the restore.
-        LOG(0, "Error: cannot read '%s' for checkpoint write", path);
-        checkpoint->error = true;
-    }
-}
-
-// Read a file block from the checkpoint into a buffer
-size_t checkpoint_read_file_loc(checkpoint_t *checkpoint, uint8_t *dest, size_t capacity, char **out_path,
-                                const char *file, int line) {
-    (void)file;
-    (void)line;
-    if (out_path)
-        *out_path = NULL;
-    if (checkpoint && checkpoint->error && !checkpoint->is_writing)
-        return 0; // the stream has already failed and said why
-    if (!checkpoint || checkpoint->is_writing) {
-        LOG(0, "Error: Invalid checkpoint handle for reading (file block)");
-        if (checkpoint)
-            checkpoint->error = true;
-        return 0;
-    }
-
-    uint64_t rec_size = 0;
-    uint32_t tag = 0;
-    uint8_t enc = 0;
-    uint32_t name_len = 0;
-    if (!cp_in(checkpoint, &rec_size, sizeof rec_size) || !cp_in(checkpoint, &tag, sizeof tag) ||
-        !cp_in(checkpoint, &enc, 1))
-        return 0;
-    if (enc != CP_ENC_FILE || !cp_tag_ok(checkpoint, tag, "file", file, line)) {
-        if (!checkpoint->error)
-            LOG(0, "Error: block %u of checkpoint part '%s' is not the file block read at %s:%d", checkpoint->block_no,
-                cp_part_name(checkpoint), file ? file : "(unknown)", line);
-        checkpoint->error = true;
-        return 0;
-    }
-    if (!cp_in(checkpoint, &name_len, sizeof name_len))
-        return 0;
-    // A path is bounded: an unbounded on-disk length would drive an
-    // allocation of up to 4 GB.
-    if (name_len > CP_MAX_FNAME) {
-        LOG(0, "Error: checkpoint file block claims a %u-byte path (cap %u); refusing", name_len, CP_MAX_FNAME);
-        checkpoint->error = true;
-        return 0;
-    }
-    char *name = NULL;
-    if (name_len) {
-        name = (char *)malloc(name_len + 1);
-        if (!name) {
-            checkpoint->error = true;
-            return 0;
-        }
-        if (!cp_in(checkpoint, name, name_len)) {
-            free(name);
-            return 0;
-        }
-        name[name_len] = '\0';
-    }
-    if (out_path)
-        *out_path = name;
-
-    uint8_t has_content = 0;
-    if (!cp_in(checkpoint, &has_content, 1)) {
-        if (!out_path)
-            free(name);
-        return 0;
-    }
-    checkpoint->block_no++;
-
-    size_t loaded = 0;
-    if (has_content) {
-        uint64_t content_size = 0;
-        if (cp_in(checkpoint, &content_size, sizeof content_size) &&
-            rec_size != 4 + (uint64_t)name_len + 1 + 8 + content_size) {
-            LOG(0, "Error: file block in checkpoint part '%s' disagrees with its own size", cp_part_name(checkpoint));
-            checkpoint->error = true;
-        } else if (!checkpoint->error) {
-            size_t to_copy = 0;
-            if (dest && capacity > 0)
-                to_copy = content_size > (uint64_t)capacity ? capacity : (size_t)content_size;
-            if (cp_in(checkpoint, dest, to_copy))
-                loaded = to_copy;
-            // Skip what does not fit (bounded by the part)
-            cp_skip(checkpoint, content_size - to_copy);
-        }
-    } else if (rec_size != 4 + (uint64_t)name_len + 1) {
-        LOG(0, "Error: file block in checkpoint part '%s' disagrees with its own size", cp_part_name(checkpoint));
-        checkpoint->error = true;
-    } else if (checkpoint->kind == CHECKPOINT_KIND_CONSOLIDATED) {
-        // A consolidated writer always embeds: a reference here is corrupt.
-        LOG(0, "Error: consolidated checkpoint file block for '%s' carries no content", name ? name : "(unnamed)");
-        checkpoint->error = true;
-    } else if (name && dest && capacity > 0) {
-        // Reference-only: read content from the file on disk
-        FILE *f = fopen(name, "rb");
-        if (f) {
-            loaded = fread(dest, 1, capacity, f);
-            fclose(f);
-        } else {
-            // The referenced file is gone (user wiped /opfs/images, or the
-            // source image was deleted post-checkpoint).  Surface this rather
-            // than silently returning loaded=0, which a caller can't
-            // distinguish from "zero-byte file".
-            LOG(0, "Warning: checkpoint references missing file '%s'", name);
-            checkpoint->error = true;
-        }
-    }
-    if (!out_path)
-        free(name);
-    return loaded;
 }
 
 checkpoint_build_t checkpoint_check_build_id(const char *filename) {

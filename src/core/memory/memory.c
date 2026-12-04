@@ -2736,19 +2736,11 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
             mem->rom_filename = strdup(rom->path);
     }
 
-    // Load from checkpoint if provided
-    if (checkpoint) {
-        // Restore RAM
-        system_read_checkpoint_data(checkpoint, mem->image, ram_size);
-        // Restore ROM (content or reference)
-        char *restored_path = NULL;
-        checkpoint_read_file(checkpoint, mem->image + ram_size, rom_size, &restored_path);
-        if (restored_path) {
-            if (mem->rom_filename)
-                free(mem->rom_filename);
-            mem->rom_filename = restored_path;
-        }
-    }
+    // Load from checkpoint if provided: RAM.  The ROM is a construction
+    // argument on a restore too -- the description names it and the restore
+    // resolved its bytes (system_restore) -- so it is not part of the state.
+    if (checkpoint)
+        system_read_checkpoint_data(checkpoint, mem->image, ram_size, "ram");
 
     // Object-tree binding — instance_data is the memory_map_t itself,
     // memory.peek's accessors call into the global memory_read_* helpers
@@ -2814,11 +2806,8 @@ void memory_map_checkpoint(memory_map_t *restrict mem, checkpoint_t *checkpoint)
     if (!mem || !checkpoint)
         return;
 
-    // Write RAM contents
-    system_write_checkpoint_data(checkpoint, mem->image, mem->ram_size);
-
-    // Write ROM: either inline contents (default) or by filename reference depending on save mode
-    checkpoint_write_file(checkpoint, mem->rom_filename ? mem->rom_filename : "");
+    // RAM only: the ROM's bytes travel with the description (system.c)
+    system_write_checkpoint_data(checkpoint, mem->image, mem->ram_size, "ram");
 }
 
 // ============================================================================

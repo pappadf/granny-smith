@@ -618,7 +618,8 @@ static value_t boot_rom_read(const boot_config_t *doc, const hw_profile_t *profi
     if (!id->intact)
         out_printf("Warning: ROM %s — the dump is probably damaged\n", id->reason);
     *bytes = data;
-    *rom = (rom_image_t){.data = data, .size = size, .path = doc->rom};
+    *rom = (rom_image_t){
+        .data = data, .size = size, .path = doc->rom, .path2 = (doc->rom2 && *doc->rom2) ? doc->rom2 : NULL};
     return val_none();
 }
 

@@ -12,6 +12,9 @@ The file is a header (signature, build id, kind, the offset and size of each
 section), the description and files sections, the blocks, and an index of
 parts: name, offset, size.  Every record in a part is size u64, tag u32,
 encoding u8 and a payload, so a part is walked without knowing its writer.
+The description (what the machine is) and the files (a ROM's bytes, by
+content id) are compared by the callers as the parts are: decode_bytes
+returns them as the pseudo-parts "(description)" and "(files)".
 
 Masked by diff_block, because they are not guest state:
   * 8-byte words that hold a host pointer in both files (cpu_t/ppc_t and
@@ -42,7 +45,7 @@ HEADER_LEN = 8 + BUILD_ID_LEN + struct.calcsize(HEADER_FMT)
 INDEX_FMT = "<32sQQI4x"
 INDEX_LEN = struct.calcsize(INDEX_FMT)
 
-ENC_RAW, ENC_RLE, ENC_FILE = 0, 1, 2
+ENC_RAW, ENC_RLE = 0, 1
 
 
 class CheckpointFormatError(ValueError):
@@ -50,8 +53,7 @@ class CheckpointFormatError(ValueError):
 
 
 # One block: the part it belongs to, its ordinal in that part, its tag,
-# "data" or "file", and the decoded payload (a file block's whole payload:
-# path length, path, content flag, and the content when embedded).
+# "data", and the decoded payload.
 Block = collections.namedtuple("Block", "part ordinal tag kind data")
 
 
@@ -63,9 +65,9 @@ def tag_hash(name):
     return h or 1
 
 
-# The storage parts (system.c's "storage", the image table "images"): the
-# attached devices' host-side records, not guest state.
-STORAGE_PARTS = ("storage", "images")
+# The storage part (the image table, "images"): the attached devices'
+# host-side records, not guest state.
+STORAGE_PARTS = ("images",)
 
 # The GSDisk driver's build stamp (__DATE__ __TIME__), as it appears in RAM.
 BUILD_STAMP_RE = re.compile(rb"GSDisk build [A-Z][a-z]{2} [ \d]\d \d{4} \d\d:\d\d:\d\d")
@@ -86,6 +88,27 @@ def rle_decode(comp):
             out += comp[ip : ip + c]
             ip += c
     return bytes(out)
+
+
+def read_sections(d, name="checkpoint"):
+    """(description bytes, {file id: bytes}) of the checkpoint in `d`."""
+    read_index(d, name)  # validates the header
+    kind, doff, dsz, foff, fsz, ioff, count = struct.unpack_from(HEADER_FMT, d, 8 + BUILD_ID_LEN)
+    files = {}
+    i = foff
+    try:
+        while i < foff + fsz:
+            il = struct.unpack_from("<I", d, i)[0]
+            fid = d[i + 4 : i + 4 + il].decode()
+            size = struct.unpack_from("<Q", d, i + 4 + il)[0]
+            j = i + 4 + il + 8
+            if j + size > foff + fsz:
+                raise CheckpointFormatError("%s: file %s runs past the files section" % (name, fid))
+            files[fid] = bytes(d[j : j + size])
+            i = j + size
+    except (struct.error, UnicodeDecodeError) as e:
+        raise CheckpointFormatError("%s: corrupt files section (%s)" % (name, e))
+    return bytes(d[doff : doff + dsz]), files
 
 
 def read_index(d, name="checkpoint"):
@@ -109,9 +132,12 @@ def read_index(d, name="checkpoint"):
 
 
 def decode_bytes(d, name="checkpoint"):
-    """[Block] for every block of the checkpoint held in `d`, part by part in
-    file order."""
-    out = []
+    """[Block] for every block of the checkpoint held in `d`: the description,
+    each file, then part by part in file order."""
+    desc, files = read_sections(d, name)
+    out = [Block("(description)", 0, 0, "data", desc)]
+    for n, fid in enumerate(sorted(files)):
+        out.append(Block("(files)", n, 0, "file:" + fid, files[fid]))
     for pname, off, size in read_index(d, name):
         i, end, n = off, off + size, 0
         try:
@@ -126,14 +152,11 @@ def decode_bytes(d, name="checkpoint"):
                     j += 8
                     data = rle_decode(d[j : j + cs])
                     j += cs
-                elif enc == ENC_FILE:
-                    data = bytes(d[j : j + bsize])
-                    j += bsize
                 else:
                     raise CheckpointFormatError("%s: part %s block %d has encoding %d" % (name, pname, n, enc))
-                if j > end or (enc != ENC_FILE and len(data) != bsize):
+                if j > end or len(data) != bsize:
                     raise CheckpointFormatError("%s: part %s block %d runs past the part" % (name, pname, n))
-                out.append(Block(pname, n, tag, "file" if enc == ENC_FILE else "data", data))
+                out.append(Block(pname, n, tag, "data", data))
                 i = j
                 n += 1
         except (struct.error, IndexError) as e:
@@ -220,22 +243,22 @@ def _data_block(tag, payload, rle=False):
     return head + bytes([ENC_RLE]) + struct.pack("<Q", len(runs)) + bytes(runs)
 
 
-def _file_block(path, content):
-    p = path.encode()
-    payload = struct.pack("<I", len(p)) + p + b"\1" + struct.pack("<Q", len(content)) + content
-    return struct.pack("<QI", len(payload), tag_hash("file")) + bytes([ENC_FILE]) + payload
-
-
-def _image(parts):
-    # parts: [(name, bytes)] -> a whole checkpoint, parts in that order.
+def _image(parts, desc=b"", files=()):
+    # parts: [(name, bytes)] -> a whole checkpoint, parts in that order,
+    # after the description and the files [(id, bytes)].
+    sect = bytearray()
+    for fid, data in files:
+        sect += struct.pack("<I", len(fid)) + fid.encode() + struct.pack("<Q", len(data)) + data
+    blocks_off = HEADER_LEN + len(desc) + len(sect)
     body = bytearray()
     index = bytearray()
     for pname, data in parts:
-        index += struct.pack(INDEX_FMT, pname.encode(), HEADER_LEN + len(body), len(data), 0)
+        index += struct.pack(INDEX_FMT, pname.encode(), blocks_off + len(body), len(data), 0)
         body += data
-    ioff = HEADER_LEN + len(body)
-    head = MAGIC + b"\0" * BUILD_ID_LEN + struct.pack(HEADER_FMT, 1, HEADER_LEN, 0, HEADER_LEN, 0, ioff, len(parts))
-    return bytes(head + body + index)
+    ioff = blocks_off + len(body)
+    head = MAGIC + b"\0" * BUILD_ID_LEN + struct.pack(
+        HEADER_FMT, 1, HEADER_LEN, len(desc), HEADER_LEN + len(desc), len(sect), ioff, len(parts))
+    return bytes(head + desc + sect + body + index)
 
 
 def selftest():
@@ -248,16 +271,17 @@ def selftest():
 
     def image(cpu, ptr, ram, guest):
         return _image([
-            ("memory", _file_block("/tmp/rom", b"ROM!") + _data_block(tag_hash("ram"), ram, rle=True)),
+            ("memory", _data_block(tag_hash("ram"), ram, rle=True)),
             ("cpu", _data_block(tag_hash("cpu"), b"\0" * 4) + _data_block(tag_hash("cpu"), cpu)),
             ("via1", _data_block(tag_hash("via"), ptr + guest)),
             ("images", _data_block(0, b"/tmp/a")),
-        ])
+        ], desc=b"plus", files=[("rom-4-0", b"ROM!")])
 
     a = decode_bytes(image(cpu_a, ptr_a, ram_a, b"\1\2"), "a")
     b = decode_bytes(image(cpu_b, ptr_b, ram_b, b"\1\3"), "b")
-    assert [x.kind for x in a] == ["file", "data", "data", "data", "data", "data"], a
-    assert a[0].part == "memory" and a[0].data.endswith(b"ROM!")
+    assert [x.kind for x in a] == ["data", "file:rom-4-0", "data", "data", "data", "data", "data"], a
+    assert a[0].part == "(description)" and a[0].data == b"plus" and a[1].data == b"ROM!"
+    a, b = a[1:], b[1:]
     assert a[1].data == ram_a, "RLE decode"
     assert block_name(a[3]) == "cpu#1"
     assert is_storage_block(a[5]) and not is_storage_block(a[1])

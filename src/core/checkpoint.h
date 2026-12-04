@@ -247,19 +247,30 @@ void checkpoint_write_sparse(checkpoint_t *checkpoint, const uint8_t *buf, size_
 // the checkpoint and stops.
 void checkpoint_read_sparse(checkpoint_t *checkpoint, uint8_t *buf, size_t size, uint32_t page);
 
-// === File Serialization (content or reference mode) ===
+// === Description and files ===
+//
+// Before its first part a checkpoint carries the machine's description (what
+// to build) and the files a build needs that the checkpoint holds itself,
+// each found by a content id.  Writing either after a part has begun, the
+// description twice, or a file with an empty or over-long id flags the
+// checkpoint.
 
-// Writes a file to the checkpoint (either embedded or as reference)
-void checkpoint_write_file_loc(checkpoint_t *checkpoint, const char *path, const char *file, int line);
+// Write the description: once, before any file or part.
+void checkpoint_write_description(checkpoint_t *checkpoint, const void *data, size_t len);
 
-// Reads a file from the checkpoint into a buffer
-size_t checkpoint_read_file_loc(checkpoint_t *checkpoint, uint8_t *dest, size_t capacity, char **out_path,
-                                const char *file, int line);
+// Write a file's bytes under `id` (at most 256 bytes): after the
+// description, before any part.
+void checkpoint_write_embedded(checkpoint_t *checkpoint, const char *id, const void *data, size_t len);
 
-// Convenience macros
-#define checkpoint_write_file(cp, path) checkpoint_write_file_loc((cp), (path), __FILE__, __LINE__)
-#define checkpoint_read_file(cp, dest, cap, out_path)                                                                  \
-    checkpoint_read_file_loc((cp), (dest), (cap), (out_path), __FILE__, __LINE__)
+// The description, as a malloc'd copy (caller frees) of *len bytes; NULL
+// with *len = 0 when the file has none or it could not be read (the latter
+// flags the checkpoint).
+void *checkpoint_read_description(checkpoint_t *checkpoint, size_t *len);
+
+// Read the file `id`, exactly `len` bytes, into `dest`.  False when the
+// checkpoint carries no file of that id and size (or the section is
+// corrupt, which flags the checkpoint).
+bool checkpoint_read_embedded(checkpoint_t *checkpoint, const char *id, void *dest, size_t len);
 
 // Whether a checkpoint file was written by this build: it reads the
 // signature and build ID only.  A file that cannot be opened or read, is
