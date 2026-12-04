@@ -492,25 +492,21 @@ BOARD_IO_ROW_WRITE(hr_nvram_write, nvram_write)
 //
 //   base         end            device           pen xform  rd wr  read_fn  write_fn  name
 static const board_io_range_t hr_io_ranges[] = {
-    {0x00000u, HR_CTRL, 0, 0, BOARD_IO_NORMAL, 0, 0, hr_ints_read8, hr_ints_write8, "ints"},
-    {HR_CTRL, 0x00040u, 0, 0, BOARD_IO_NORMAL, 0, 0, hr_ctrl_read8, hr_ctrl_write8, "ctrl"},
-    {HR_DBDMA, HR_DBDMA_END, 0, 0, BOARD_IO_NORMAL, 0, 0, hr_dbdma_read8, hr_open_write, "dbdma"},
-    {HR_MESH, HR_MESH + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, hr_mesh_read, hr_mesh_write, "mesh",
-     .peek_fn = hr_mesh_peek},
-    {HR_BMAC, HR_BMAC + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, hr_bmac_read, hr_bmac_write, "bmac",
-     .peek_fn = hr_bmac_peek},
-    {HR_SCCLEG, HR_SCCLEG + 0x1000u, BOARD_DEV_SCC, 0, BOARD_IO_REG, 0, 0, NULL, NULL, "scc_legacy", .reg_shift = 1,
+    {0x00000u, HR_CTRL, 0, 0, BOARD_IO_NORMAL, hr_ints_read8, hr_ints_write8, "ints"},
+    {HR_CTRL, 0x00040u, 0, 0, BOARD_IO_NORMAL, hr_ctrl_read8, hr_ctrl_write8, "ctrl"},
+    {HR_DBDMA, HR_DBDMA_END, 0, 0, BOARD_IO_NORMAL, hr_dbdma_read8, hr_open_write, "dbdma"},
+    {HR_MESH, HR_MESH + 0x1000u, 0, 0, BOARD_IO_NORMAL, hr_mesh_read, hr_mesh_write, "mesh", .peek_fn = hr_mesh_peek},
+    {HR_BMAC, HR_BMAC + 0x1000u, 0, 0, BOARD_IO_NORMAL, hr_bmac_read, hr_bmac_write, "bmac", .peek_fn = hr_bmac_peek},
+    {HR_SCCLEG, HR_SCCLEG + 0x1000u, BOARD_DEV_SCC, 0, BOARD_IO_REG, NULL, NULL, "scc_legacy", .reg_shift = 1,
      .reg_mask = 3},
-    {HR_ESCC, HR_ESCC + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, hr_escc_read, hr_escc_write, "escc",
-     .peek_fn = hr_escc_peek},
-    {HR_DAVBUS, HR_DAVBUS + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, hr_davbus_read8, hr_open_write, "davbus"},
-    {HR_SWIM3, HR_SWIM3 + 0x1000u, 0, 0, BOARD_IO_STRIDE_16, 0, 0, hr_swim3_read, hr_swim3_write, "swim3",
+    {HR_ESCC, HR_ESCC + 0x1000u, 0, 0, BOARD_IO_NORMAL, hr_escc_read, hr_escc_write, "escc", .peek_fn = hr_escc_peek},
+    {HR_DAVBUS, HR_DAVBUS + 0x1000u, 0, 0, BOARD_IO_NORMAL, hr_davbus_read8, hr_open_write, "davbus"},
+    {HR_SWIM3, HR_SWIM3 + 0x1000u, 0, 0, BOARD_IO_STRIDE_16, hr_swim3_read, hr_swim3_write, "swim3",
      .peek_fn = hr_swim3_peek},
-    {HR_VIA, HR_VIA + 0x2000u, BOARD_DEV_VIA1, 0, BOARD_IO_REG, 0, 0, NULL, NULL, "via1", .reg_shift = 9,
-     .reg_mask = 15, .lane_mask = 1, .lane_sel = 0, .lane_idle = 0},
-    {GOS_HR_ATA0, GOS_HR_ATA_END, 0, 0, BOARD_IO_NORMAL, 0, 0, hr_ata_read8, hr_ata_write8, "ata",
-     .peek_fn = hr_ata_peek8},
-    {HR_NVRAM, HR_NVRAM_END, 0, 0, BOARD_IO_NORMAL, 0, 0, hr_nvram_read, hr_nvram_write, "nvram"},
+    {HR_VIA, HR_VIA + 0x2000u, BOARD_DEV_VIA1, 0, BOARD_IO_REG, NULL, NULL, "via1", .reg_shift = 9, .reg_mask = 15,
+     .lane_mask = 1, .lane_sel = 0, .lane_idle = 0},
+    {GOS_HR_ATA0, GOS_HR_ATA_END, 0, 0, BOARD_IO_NORMAL, hr_ata_read8, hr_ata_write8, "ata", .peek_fn = hr_ata_peek8},
+    {HR_NVRAM, HR_NVRAM_END, 0, 0, BOARD_IO_NORMAL, hr_nvram_read, hr_nvram_write, "nvram"},
     {0}, // sentinel: end == 0
 };
 

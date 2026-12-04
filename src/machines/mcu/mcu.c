@@ -224,7 +224,7 @@ static const uint8_t mcu_mac_prom[8] = {0x10, 0x00, 0xE0, 0x90, 0xE0, 0x80, 0x00
 
 // --- NCR 53C96 ($5000F000; registers on a 16-byte spacing) and its
 // pseudo-DMA aperture ($5000F100, the TurboSCSI payload port) are device rows
-// (BOARD_DEV_SCSI96, BOARD_IO_STRIDE_16 / BOARD_IO_FIXED).  The engine
+// (BOARD_DEV_SCSI96, a register row and a /DACK row).  The engine
 // byte-decomposes 16-bit pDMA accesses, so the byte port carries both widths
 // in wire order (big-endian high byte first).
 //
@@ -256,21 +256,21 @@ static const uint8_t mcu_mac_prom[8] = {0x10, 0x00, 0xE0, 0x90, 0xE0, 0x80, 0x00
 
 //   base     end      device            penalty          xform            rd wr  rd_fn/wr_fn      name
 const board_io_range_t mcu_q700_io_ranges[] = {
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via1", .esync = 1,
-     .reg_shift = 9, .reg_mask = 15},
-    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via2", .esync = 1,
-     .reg_shift = 9, .reg_mask = 15},
-    {0x08000, 0x0A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_prom_read, quadra040_prom_write, "mac_prom"},
-    {0x0A000, 0x0B100, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_sonic_read, quadra040_sonic_write, "sonic"},
-    {0x0C000, 0x0E000, BOARD_DEV_SCC, MCU_SCC_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "scc", .reg_shift = 1,
+    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1, .reg_shift = 9,
+     .reg_mask = 15},
+    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2", .esync = 1, .reg_shift = 9,
+     .reg_mask = 15},
+    {0x08000, 0x0A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, quadra040_prom_read, quadra040_prom_write, "mac_prom"},
+    {0x0A000, 0x0B100, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, quadra040_sonic_read, quadra040_sonic_write, "sonic"},
+    {0x0C000, 0x0E000, BOARD_DEV_SCC, MCU_SCC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc", .reg_shift = 1,
      .reg_mask = 3},
-    {0x0E000, 0x0F000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, mcu_reg_read, mcu_reg_write, "mcu"},
-    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_STRIDE_16, 0, 0, NULL, NULL, "scsi_53c96"},
-    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_FIXED, SCSI_53C96_PDMA_SUB, SCSI_53C96_PDMA_SUB, NULL,
-     NULL, "scsi_pdma"},
-    {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "easc"},
-    {0x1E000, 0x20000, BOARD_DEV_FLOPPY, MCU_SWIM_IO_PENALTY, BOARD_IO_STRIDE_512, 0, 0, NULL, NULL, "swim"},
-    {0x28000, 0x2A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_yancc_read, quadra040_yancc_write, "yancc",
+    {0x0E000, 0x0F000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, mcu_reg_read, mcu_reg_write, "mcu"},
+    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_53c96", .reg_shift = 4,
+     .reg_mask = 15},
+    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_pdma"},
+    {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "easc"},
+    {0x1E000, 0x20000, BOARD_DEV_FLOPPY, MCU_SWIM_IO_PENALTY, BOARD_IO_STRIDE_512, NULL, NULL, "swim"},
+    {0x28000, 0x2A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, quadra040_yancc_read, quadra040_yancc_write, "yancc",
      .peek_fn = quadra040_yancc_peek},
     {0}, // sentinel: end == 0
 };
@@ -288,23 +288,23 @@ const board_io_range_t mcu_q700_io_ranges[] = {
 
 //   base     end      device            penalty          xform            rd wr  rd_fn/wr_fn      name
 const board_io_range_t mcu_q900_io_ranges[] = {
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via1", .esync = 1,
-     .reg_shift = 9, .reg_mask = 15},
-    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via2", .esync = 1,
-     .reg_shift = 9, .reg_mask = 15},
-    {0x08000, 0x0A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_prom_read, quadra040_prom_write, "mac_prom"},
-    {0x0A000, 0x0B100, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_sonic_read, quadra040_sonic_write, "sonic"},
-    {0x0C000, 0x0E000, BOARD_DEV_SCC_IOP, MCU_IOP_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc_iop"},
-    {0x0E000, 0x0F000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, mcu_reg_read, mcu_reg_write, "mcu"},
-    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_STRIDE_16, 0, 0, NULL, NULL, "scsi_53c96"},
-    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_FIXED, SCSI_53C96_PDMA_SUB, SCSI_53C96_PDMA_SUB, NULL,
-     NULL, "scsi_pdma"},
-    {0x0F400, 0x0F500, BOARD_DEV_SCSI96_EXT, MCU_IO_PENALTY, BOARD_IO_STRIDE_16, 0, 0, NULL, NULL, "scsi1_53c96"},
-    {0x0F500, 0x0F510, BOARD_DEV_SCSI96_EXT, MCU_IO_PENALTY, BOARD_IO_FIXED, SCSI_53C96_PDMA_SUB, SCSI_53C96_PDMA_SUB,
-     NULL, NULL, "scsi1_pdma"},
-    {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "easc"},
-    {0x1E000, 0x20000, BOARD_DEV_SWIM_IOP, MCU_IOP_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "swim_iop"},
-    {0x28000, 0x2A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_yancc_read, quadra040_yancc_write, "yancc",
+    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1, .reg_shift = 9,
+     .reg_mask = 15},
+    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2", .esync = 1, .reg_shift = 9,
+     .reg_mask = 15},
+    {0x08000, 0x0A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, quadra040_prom_read, quadra040_prom_write, "mac_prom"},
+    {0x0A000, 0x0B100, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, quadra040_sonic_read, quadra040_sonic_write, "sonic"},
+    {0x0C000, 0x0E000, BOARD_DEV_SCC_IOP, MCU_IOP_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "scc_iop"},
+    {0x0E000, 0x0F000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, mcu_reg_read, mcu_reg_write, "mcu"},
+    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_53c96", .reg_shift = 4,
+     .reg_mask = 15},
+    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_pdma"},
+    {0x0F400, 0x0F500, BOARD_DEV_SCSI96_EXT, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi1_53c96", .reg_shift = 4,
+     .reg_mask = 15},
+    {0x0F500, 0x0F510, BOARD_DEV_SCSI96_EXT, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi1_pdma"},
+    {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "easc"},
+    {0x1E000, 0x20000, BOARD_DEV_SWIM_IOP, MCU_IOP_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "swim_iop"},
+    {0x28000, 0x2A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, quadra040_yancc_read, quadra040_yancc_write, "yancc",
      .peek_fn = quadra040_yancc_peek},
     {0}, // sentinel: end == 0
 };
@@ -314,7 +314,7 @@ void mcu_io_bind(config_t *cfg) {
     mcu_state_t *st = mcu_st(cfg);
     quadra040_io_bind(cfg);
     if (st->scsi96_ext) // towers only
-        board_io_bind_dev(&st->q.io, BOARD_DEV_SCSI96_EXT, st->scsi96_ext, scsi_53c96_get_memory_interface());
+        board_io_bind_port(&st->q.io, BOARD_DEV_SCSI96_EXT, st->scsi96_ext, &scsi_53c96_reg_port);
 }
 
 // ============================================================

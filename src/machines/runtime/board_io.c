@@ -69,10 +69,8 @@ const board_io_range_t *board_io_decode(const board_io_range_t *ranges, uint32_t
 }
 
 // The device sub-register offset a window maps `offset` to, for read vs write.
-static inline uint32_t io_sub_offset(const board_io_range_t *r, uint32_t offset, bool is_read) {
+static inline uint32_t io_sub_offset(const board_io_range_t *r, uint32_t offset) {
     switch (r->xform) {
-    case BOARD_IO_FIXED:
-        return is_read ? r->read_off : r->write_off;
     case BOARD_IO_STRIDE_512:
         return ((offset - r->base) >> 9) & 0x0Fu;
     case BOARD_IO_STRIDE_16:
@@ -169,7 +167,7 @@ static inline uint8_t io_read_byte(board_io_t *io, uint32_t addr, const board_io
     else if (r->penalty)
         memory_io_penalty(r->penalty); // (a zero penalty charges nothing; skip its divide)
     if (r->read_fn)
-        return r->read_fn(io->cfg, io_sub_offset(r, offset, true), addr);
+        return r->read_fn(io->cfg, io_sub_offset(r, offset), addr);
     if (board_io_row_is_port(r))
         return board_io_port_read(r, io->port[r->device], io->handle[r->device], offset, false, io->unmapped_read);
     // A device-row whose chip this model does not build: the window is
@@ -177,7 +175,7 @@ static inline uint8_t io_read_byte(board_io_t *io, uint32_t addr, const board_io
     // acknowledged and the bus floats — see memory_signal_bus_error.
     if (!io->iface[r->device])
         return io->unmapped_read;
-    return io->iface[r->device]->read_uint8(io->handle[r->device], io_sub_offset(r, offset, true));
+    return io->iface[r->device]->read_uint8(io->handle[r->device], io_sub_offset(r, offset));
 }
 
 // An inspection of one byte: what io_read_byte would return, without its bus
@@ -188,12 +186,12 @@ static inline uint8_t io_peek_byte(board_io_t *io, uint32_t addr, const board_io
     if (!r || r->berr) // a bus-error window: what the faulting read returns, without the fault
         return io->unmapped_read;
     if (r->read_fn)
-        return (r->peek_fn ? r->peek_fn : r->read_fn)(io->cfg, io_sub_offset(r, offset, true), addr);
+        return (r->peek_fn ? r->peek_fn : r->read_fn)(io->cfg, io_sub_offset(r, offset), addr);
     if (board_io_row_is_port(r))
         return board_io_port_read(r, io->port[r->device], io->handle[r->device], offset, true, io->unmapped_read);
     if (!io->iface[r->device])
         return io->unmapped_read;
-    return memory_iface_read8(io->iface[r->device], io->handle[r->device], io_sub_offset(r, offset, true), true);
+    return memory_iface_read8(io->iface[r->device], io->handle[r->device], io_sub_offset(r, offset), true);
 }
 
 static inline void io_write_byte(board_io_t *io, uint32_t addr, uint8_t value, const board_io_range_t *hint) {
@@ -218,11 +216,11 @@ static inline void io_write_byte(board_io_t *io, uint32_t addr, uint8_t value, c
     else if (r->penalty)
         memory_io_penalty(r->penalty);
     if (r->write_fn)
-        r->write_fn(io->cfg, io_sub_offset(r, offset, false), addr, value);
+        r->write_fn(io->cfg, io_sub_offset(r, offset), addr, value);
     else if (board_io_row_is_port(r))
         board_io_port_write(r, io->port[r->device], io->handle[r->device], offset, value);
     else if (io->iface[r->device]) // unpopulated device-row: acknowledged, dropped
-        io->iface[r->device]->write_uint8(io->handle[r->device], io_sub_offset(r, offset, false), value);
+        io->iface[r->device]->write_uint8(io->handle[r->device], io_sub_offset(r, offset), value);
 }
 
 uint8_t board_io_read_uint8(void *ctx, uint32_t addr) {

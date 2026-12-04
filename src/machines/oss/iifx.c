@@ -1040,33 +1040,32 @@ static void iifx_io_ossext_write(config_t *cfg, uint32_t win_off, uint32_t addr,
 //   base           end                device              penalty              xform              rd  wr
 //   read_fn/write_fn                       name
 static const board_io_range_t iifx_io_ranges_tbl[] = {
-    {IO_VIA1, IO_VIA1_END, BOARD_DEV_VIA1, IIFX_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via1", .esync = 1,
+    {IO_VIA1, IO_VIA1_END, BOARD_DEV_VIA1, IIFX_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1,
      .reg_shift = 9, .reg_mask = 15},
-    {IO_SCC_IOP, IO_SCC_IOP_END, BOARD_DEV_SCC_IOP, IIFX_IOP_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc_iop"},
-    {IO_SCSI_DMA, IO_SCSI_DMA_END, BOARD_DEV_VIA1, IIFX_SCSI_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, iifx_io_scsidma_read,
+    {IO_SCC_IOP, IO_SCC_IOP_END, BOARD_DEV_SCC_IOP, IIFX_IOP_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "scc_iop"},
+    {IO_SCSI_DMA, IO_SCSI_DMA_END, BOARD_DEV_VIA1, IIFX_SCSI_IO_PENALTY, BOARD_IO_NORMAL, iifx_io_scsidma_read,
      iifx_io_scsidma_write, "scsi_dma", .peek_fn = iifx_io_scsidma_peek},
-    {IO_SCSI_REG, IO_SCSI_REG_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "scsi_reg",
+    {IO_SCSI_REG, IO_SCSI_REG_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_reg",
      .reg_shift = 4, .reg_mask = 7},
     // The two pseudo-DMA windows: a /DACK read cycle in one, a /DACK write
     // cycle in the other.
-    {IO_SCSI_DRQ_R, IO_SCSI_DRQ_R_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_DACK, 0, 0, NULL, NULL,
-     "scsi_drq_r", .dir = BOARD_IO_DIR_READ},
-    {IO_SCSI_DRQ_W, IO_SCSI_DRQ_W_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_DACK, 0, 0, NULL, NULL,
-     "scsi_drq_w", .dir = BOARD_IO_DIR_WRITE},
-    {IO_ASC, IO_ASC_END, BOARD_DEV_ASC, IIFX_ASC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "asc"},
-    {IO_SWIM_IOP, IO_SWIM_IOP_END, BOARD_DEV_SWIM_IOP, IIFX_IOP_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL,
-     "swim_iop"},
-    {IO_BIU, IO_BIU_END, BOARD_DEV_VIA1, IIFX_BIU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, iifx_io_biu_read,
-     iifx_io_biu_write, "biu"},
-    {IO_OSS, IO_OSS_END, BOARD_DEV_OSS, IIFX_OSS_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "oss"},
+    {IO_SCSI_DRQ_R, IO_SCSI_DRQ_R_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_drq_r",
+     .dir = BOARD_IO_DIR_READ},
+    {IO_SCSI_DRQ_W, IO_SCSI_DRQ_W_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_drq_w",
+     .dir = BOARD_IO_DIR_WRITE},
+    {IO_ASC, IO_ASC_END, BOARD_DEV_ASC, IIFX_ASC_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "asc"},
+    {IO_SWIM_IOP, IO_SWIM_IOP_END, BOARD_DEV_SWIM_IOP, IIFX_IOP_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "swim_iop"},
+    {IO_BIU, IO_BIU_END, BOARD_DEV_VIA1, IIFX_BIU_IO_PENALTY, BOARD_IO_NORMAL, iifx_io_biu_read, iifx_io_biu_write,
+     "biu"},
+    {IO_OSS, IO_OSS_END, BOARD_DEV_OSS, IIFX_OSS_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "oss"},
     // FMC ($24000) + RPU-probe ($1e000): no chip present -- the engine
     // bus-errors like the real BIU30 does when the parity controller / RPU
     // is absent, reporting the address.  The two windows charge nothing on
     // purpose: the cycle is aborted, so there is no turnaround to pay for.
-    {IO_RPU_PROBE, IO_RPU_PROBE_END, 0, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "rpu_probe", .berr = 1},
-    {IO_OSS_EXT_START, IO_OSS_EXT_END, BOARD_DEV_VIA1, IIFX_OSS_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, iifx_io_ossext_read,
+    {IO_RPU_PROBE, IO_RPU_PROBE_END, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "rpu_probe", .berr = 1},
+    {IO_OSS_EXT_START, IO_OSS_EXT_END, BOARD_DEV_VIA1, IIFX_OSS_IO_PENALTY, BOARD_IO_NORMAL, iifx_io_ossext_read,
      iifx_io_ossext_write, "oss_ext", .peek_fn = iifx_io_ossext_peek},
-    {IO_FMC_BERR, IO_FMC_BERR_END, 0, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "fmc_berr", .berr = 1},
+    {IO_FMC_BERR, IO_FMC_BERR_END, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "fmc_berr", .berr = 1},
     {0}, // sentinel
 };
 

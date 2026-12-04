@@ -188,27 +188,26 @@ static void av_muni_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_
 
 //   base     end      device            penalty          xform            rd wr  rd_fn/wr_fn      name
 const board_io_range_t av_io_ranges[] = {
-    {0x00000, 0x02000, BOARD_DEV_VIA1, AV_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via1", .esync = 1,
-     .reg_shift = 9, .reg_mask = 15},
-    {0x02000, 0x04000, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, av_psc_via2_read, av_psc_via2_write, "psc_via2"},
-    {0x04000, 0x08000, BOARD_DEV_SCC, AV_SCC_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "scc", .reg_shift = 1,
+    {0x00000, 0x02000, BOARD_DEV_VIA1, AV_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1, .reg_shift = 9,
+     .reg_mask = 15},
+    {0x02000, 0x04000, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_psc_via2_read, av_psc_via2_write, "psc_via2"},
+    {0x04000, 0x08000, BOARD_DEV_SCC, AV_SCC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc", .reg_shift = 1,
      .reg_mask = 3},
-    {0x08000, 0x08080, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, av_enet_prom_read, av_enet_prom_write, "mac_prom"},
-    {0x18000, 0x18100, BOARD_DEV_SCSI96, AV_IO_PENALTY, BOARD_IO_STRIDE_16, 0, 0, NULL, NULL, "scsi_53c96"},
-    {0x18100, 0x18200, BOARD_DEV_SCSI96, AV_IO_PENALTY, BOARD_IO_FIXED, SCSI_53C96_PDMA_SUB, SCSI_53C96_PDMA_SUB, NULL,
-     NULL, "scsi_rdma"},
-    {0x1C000, 0x1C200, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, av_enet_mace_read, av_enet_mace_write, "mace",
+    {0x08000, 0x08080, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_enet_prom_read, av_enet_prom_write, "mac_prom"},
+    {0x18000, 0x18100, BOARD_DEV_SCSI96, AV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_53c96", .reg_shift = 4,
+     .reg_mask = 15},
+    {0x18100, 0x18200, BOARD_DEV_SCSI96, AV_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_rdma"},
+    {0x1C000, 0x1C200, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_enet_mace_read, av_enet_mace_write, "mace",
      .peek_fn = av_enet_mace_peek},
-    {0x2A000, 0x2A200, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, av_new_age_read, av_new_age_write, "new_age",
+    {0x2A000, 0x2A200, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_new_age_read, av_new_age_write, "new_age",
      .peek_fn = av_new_age_peek},
-    {0x2E000, 0x2E100, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, av_civic_clk_read, av_civic_clk_write, "clock"},
-    {0x30000, 0x30400, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, av_muni_read, av_muni_write, "muni",
-     .peek_fn = av_muni_peek},
-    {0x30400, 0x30800, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, av_ymca_read, av_ymca_write, "ymca"},
-    {0x30800, 0x30C00, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, av_civic_seb_read, av_civic_seb_write, "sebastian",
+    {0x2E000, 0x2E100, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_civic_clk_read, av_civic_clk_write, "clock"},
+    {0x30000, 0x30400, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_muni_read, av_muni_write, "muni", .peek_fn = av_muni_peek},
+    {0x30400, 0x30800, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_ymca_read, av_ymca_write, "ymca"},
+    {0x30800, 0x30C00, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_civic_seb_read, av_civic_seb_write, "sebastian",
      .peek_fn = av_civic_seb_peek},
-    {0x31000, 0x33000, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, av_psc_reg_read, av_psc_reg_write, "psc"},
-    {0x36000, 0x38000, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, av_civic_read, av_civic_write, "civic"},
+    {0x31000, 0x33000, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_psc_reg_read, av_psc_reg_write, "psc"},
+    {0x36000, 0x38000, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_civic_read, av_civic_write, "civic"},
     {0}, // sentinel: end == 0
 };
 
@@ -219,7 +218,7 @@ static void av_io_bind(board_io_t *io, config_t *cfg, const av_board_desc_t *des
     if (cfg->scc) {
         board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
     }
-    board_io_bind_dev(io, BOARD_DEV_SCSI96, av_st(cfg)->scsi96, scsi_53c96_get_memory_interface());
+    board_io_bind_port(io, BOARD_DEV_SCSI96, av_st(cfg)->scsi96, &scsi_53c96_reg_port);
 }
 
 // ============================================================

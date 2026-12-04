@@ -974,37 +974,24 @@ void scsi_53c96_dma_short_transfer(scsi_53c96_t *c) {
 }
 
 // ============================================================
-// Memory interface (an I/O island's device row)
+// Register port (reg_port.h)
 // ============================================================
 
-// Register file at sub-offsets 0..15, pseudo-DMA port at SCSI_53C96_PDMA_SUB.
-static uint8_t iface_read8(void *dev, uint32_t sub) {
-    scsi_53c96_t *c = (scsi_53c96_t *)dev;
-    return sub == SCSI_53C96_PDMA_SUB ? scsi_53c96_pdma_read8(c) : scsi_53c96_read(c, sub & 0x0Fu);
+// The register file by its four select pins; a /DACK cycle is the
+// pseudo-DMA port.
+static uint8_t port_read(void *chip, unsigned reg, bool peek) {
+    scsi_53c96_t *c = (scsi_53c96_t *)chip;
+    return peek ? scsi_53c96_peek(c, reg & 0x0Fu) : scsi_53c96_read(c, reg & 0x0Fu);
 }
-
-// The same byte without the read's side effects.
-static uint8_t iface_peek8(void *dev, uint32_t sub) {
-    scsi_53c96_t *c = (scsi_53c96_t *)dev;
-    return sub == SCSI_53C96_PDMA_SUB ? scsi_53c96_pdma_peek8(c) : scsi_53c96_peek(c, sub & 0x0Fu);
+static void port_write(void *chip, unsigned reg, uint8_t value) {
+    scsi_53c96_write((scsi_53c96_t *)chip, reg & 0x0Fu, value);
 }
-
-// A byte write to a register or to the pseudo-DMA port.
-static void iface_write8(void *dev, uint32_t sub, uint8_t value) {
-    scsi_53c96_t *c = (scsi_53c96_t *)dev;
-    if (sub == SCSI_53C96_PDMA_SUB)
-        scsi_53c96_pdma_write8(c, value);
-    else
-        scsi_53c96_write(c, sub & 0x0Fu, value);
+static uint8_t port_dack_read(void *chip, bool peek) {
+    scsi_53c96_t *c = (scsi_53c96_t *)chip;
+    return peek ? scsi_53c96_pdma_peek8(c) : scsi_53c96_pdma_read8(c);
 }
-
-// Byte slots only: the islands that front this chip decompose wider accesses.
-static const memory_interface_t scsi_53c96_iface = {
-    .read_uint8 = iface_read8,
-    .write_uint8 = iface_write8,
-    .peek_uint8 = iface_peek8,
-};
-
-const memory_interface_t *scsi_53c96_get_memory_interface(void) {
-    return &scsi_53c96_iface;
+static void port_dack_write(void *chip, uint8_t value) {
+    scsi_53c96_pdma_write8((scsi_53c96_t *)chip, value);
 }
+const reg_port8_t scsi_53c96_reg_port = {
+    .read = port_read, .write = port_write, .dack_read = port_dack_read, .dack_write = port_dack_write};

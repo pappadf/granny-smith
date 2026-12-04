@@ -133,17 +133,15 @@ const board_io_range_t sonora_io_ranges_tbl[] = {
     MDU_IO_ROW_VIA1,
     MDU_IO_ROW_SCC,
     MDU_IO_ROW_SCSI_DRQ,
-    {0x0A000, 0x0C000, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "sonic", .berr = 1},
+    {0x0A000, 0x0C000, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sonic", .berr = 1},
     MDU_IO_ROW_SCSI_REG,
     MDU_IO_ROW_SCSI_BLIND,
     MDU_IO_ROW_ASC,
     MDU_IO_ROW_SWIM("swim2"),
     MDU_IO_ROW_VDAC("ariel"),
-    {0x26004, 0x26010, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, sonora_misc_read, sonora_misc_write,
-      "sonora_regs"},
+    {0x26004, 0x26010, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, sonora_misc_read, sonora_misc_write, "sonora_regs"},
     MDU_IO_ROW_RBV("sonora_via2"),
-    {0x28000, 0x28004, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, sonora_vctl_read, sonora_vctl_write,
-      "sonora_video"},
+    {0x28000, 0x28004, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, sonora_vctl_read, sonora_vctl_write, "sonora_video"},
     {0}, // sentinel
 };
 

@@ -35,26 +35,25 @@
 // The canonical GLUE $50Fxxxxx decode, expressed as data.  Windows are
 // half-open [base, end); the gap [$08000,$10000) and anything past $18000 are
 // unmapped (read 0 / write ignored).  SCSI {DRQ,BLIND} are the pseudo-DMA
-// "blind" registers: every access hits one fixed NCR5380 register — reads pop
-// the FIFO at reg 0, writes push at reg $201 — regardless of the byte offset
-// within the window (BOARD_IO_FIXED).  The two VIA windows are register-port
+// windows: every access is a /DACK cycle of the 5380, whatever the byte
+// offset within the window (BOARD_IO_DACK).  The two VIA windows are register-port
 // rows: RS3..RS0 on A12..A9, and the chip answers both byte lanes (the
 // board ignores A0 for it).
 //
 //   base     end      device            penalty               xform               rd  wr     name
 const board_io_range_t glue_io_ranges_tbl[] = {
-    {0x00000, 0x02000, BOARD_DEV_VIA1, GLUE_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via1", .esync = 1,
+    {0x00000, 0x02000, BOARD_DEV_VIA1, GLUE_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1,
      .reg_shift = 9, .reg_mask = 15},
-    {0x02000, 0x04000, BOARD_DEV_VIA2, GLUE_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via2", .esync = 1,
+    {0x02000, 0x04000, BOARD_DEV_VIA2, GLUE_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2", .esync = 1,
      .reg_shift = 9, .reg_mask = 15},
-    {0x04000, 0x06000, BOARD_DEV_SCC, GLUE_SCC_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "scc", .reg_shift = 1,
+    {0x04000, 0x06000, BOARD_DEV_SCC, GLUE_SCC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc", .reg_shift = 1,
      .reg_mask = 3},
-    {0x06000, 0x08000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_DACK, 0, 0, NULL, NULL, "scsi_drq"},
-    {0x10000, 0x12000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "scsi_reg", .reg_shift = 4,
+    {0x06000, 0x08000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_drq"},
+    {0x10000, 0x12000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_reg", .reg_shift = 4,
      .reg_mask = 7},
-    {0x12000, 0x14000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_DACK, 0, 0, NULL, NULL, "scsi_blind"},
-    {0x14000, 0x16000, BOARD_DEV_ASC, GLUE_ASC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "asc"},
-    {0x16000, 0x18000, BOARD_DEV_FLOPPY, GLUE_SWIM_IO_PENALTY, BOARD_IO_STRIDE_512, 0, 0, NULL, NULL, "swim"},
+    {0x12000, 0x14000, BOARD_DEV_SCSI, GLUE_SCSI_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_blind"},
+    {0x14000, 0x16000, BOARD_DEV_ASC, GLUE_ASC_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "asc"},
+    {0x16000, 0x18000, BOARD_DEV_FLOPPY, GLUE_SWIM_IO_PENALTY, BOARD_IO_STRIDE_512, NULL, NULL, "swim"},
     {0}, // sentinel: end == 0
 };
 

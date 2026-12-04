@@ -55,7 +55,6 @@ typedef enum {
                   // (board_io_bind_port); the register is the row's register
                   // field, on the row's lane (board_io_row_reg, _on_lane)
     BOARD_IO_DACK, // a DMA-acknowledge row: the port's dack_read / dack_write
-    BOARD_IO_FIXED, // sub = read ? read_off : write_off — SCSI pseudo-DMA
     BOARD_IO_STRIDE_512, // sub = ((offset - base) >> 9) & 0x0F — the SWIM/IWM
                          // window: the chip's A0-A3 are wired to A9-A12.  A
                          // wiring fact, declared as data.
@@ -73,7 +72,6 @@ typedef struct board_io_range {
     board_dev_t device; // which device handles this window (when read_fn/write_fn NULL)
     uint16_t penalty; // memory_io_penalty cycles per byte access (ignored when esync set)
     board_io_xform_t xform; // offset transform
-    uint16_t read_off, write_off; // sub-offsets for BOARD_IO_FIXED windows
     // Optional code hooks for windows a (device, offset) row can't express —
     // DMA engines, stateful shift registers, faults a row decides itself.  When set,
     // the engine calls them with the machine config, the window-relative

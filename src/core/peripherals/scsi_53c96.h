@@ -18,6 +18,7 @@
 
 #include "checkpoint.h"
 #include "irq_line.h"
+#include "reg_port.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -99,11 +100,10 @@ void scsi_53c96_dma_short_transfer(scsi_53c96_t *c);
 // up, and the chip checks its own transfer mode on top of that.
 void scsi_53c96_dma_end_if_short(scsi_53c96_t *c, int moved, bool mem_to_scsi, bool phase_ok);
 
-// The chip as an I/O island's device row: sub-offsets 0..15 are the register
-// file (the island's own stride already divided out), SCSI_53C96_PDMA_SUB is
-// the pseudo-DMA port.  Byte slots only -- the island decomposes wider
-// accesses -- and a peek has none of the read's side effects.
-#define SCSI_53C96_PDMA_SUB 0x10u
-const struct memory_interface *scsi_53c96_get_memory_interface(void);
+// The chip as a register port: `reg` is the register file's four select
+// pins, and a /DACK cycle is the pseudo-DMA port.  Byte cycles only -- its
+// decoder splits wider accesses -- and a peek has none of a read's side
+// effects.
+extern const reg_port8_t scsi_53c96_reg_port;
 
 #endif // SCSI_53C96_H
