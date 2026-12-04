@@ -50,11 +50,10 @@ int glue_build_peripherals(config_t *cfg, checkpoint_t *cp, glue_state_t *st, co
     // The image list before the devices that reference it.
     machine_part_images(cfg, cp);
 
-    machine_part_begin(cfg, cp, "scsi");
-    cfg->scsi = machine_scsi_bus_init(cfg, cp, "scsi");
+    cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
     // SE/30, IIcx and IIx: an NCR 5380 behind the glue's own decode.
-    scsi_5380_attach(cfg->scsi, cp);
-    machine_part(cfg, cp, "scsi", part_save_scsi, cfg->scsi);
+    scsi_5380_attach(cfg->scsi);
+    machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
     // The 5380's /IRQ and /DRQ are VIA2's CB2 and CA2, active low
     line_connect(ncr5380_irq_line(cfg->scsi), glue_scsi_irq, cfg, NULL);
     line_connect(ncr5380_drq_line(cfg->scsi), glue_scsi_drq, cfg, NULL);

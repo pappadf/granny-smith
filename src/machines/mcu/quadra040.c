@@ -97,9 +97,8 @@ void quadra040_build_scsi0(config_t *cfg, checkpoint_t *cp, void (*irq)(void *ct
     // The bus/target model carries the disks and CD; the 53C96 chip model
     // is the protocol front-end driving it through the external-initiator
     // API (there is no NCR 5380 register file on these boards).
-    machine_part_begin(cfg, cp, "scsi");
-    cfg->scsi = machine_scsi_bus_init(cfg, cp, "scsi");
-    machine_part(cfg, cp, "scsi", part_save_scsi, cfg->scsi);
+    cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
+    machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
     machine_part_begin(cfg, cp, "scsi96");
     q->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000, cp);
     machine_part(cfg, cp, "scsi96", part_save_scsi96, q->scsi96);

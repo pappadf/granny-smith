@@ -172,9 +172,8 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     // The boot disk on the internal bus was unreachable from the object tree.
     // TNT already does it this way (tnt.c: "scsi2"), and scsi.h documents the
     // second-bus case; the Q900 predates the helper and was never converted.
-    machine_part_begin(cfg, cp, "scsi2");
-    cfg->scsi2 = machine_scsi_bus_init(cfg, cp, "scsi2");
-    machine_part(cfg, cp, "scsi2", part_save_scsi, cfg->scsi2);
+    cfg->scsi2 = machine_scsi_bus_init(cfg, "scsi2");
+    machine_part_obj(cfg, cp, "scsi2", part_save_scsi, part_load_scsi, cfg->scsi2);
     machine_part_begin(cfg, cp, "scsi96_ext");
     st->scsi96_ext = scsi_53c96_init(cfg->scheduler, 25000000, cp);
     machine_part(cfg, cp, "scsi96_ext", part_save_scsi96, st->scsi96_ext);

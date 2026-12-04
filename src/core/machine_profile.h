@@ -633,9 +633,9 @@ int profile_floppy_count(const hw_profile_t *p);
 // count (positions left empty are not built), else the profile's.
 int machine_floppy_count(const struct config *cfg);
 // Build SCSI bus `bus_id` (the object name, "scsi" / "scsi2") with the
-// configuration's CD-ROM drives on it; a restore brings its drives back from
-// the bus's own block.
-struct scsi *machine_scsi_bus_init(struct config *cfg, checkpoint_t *cp, const char *bus_id);
+// configuration's CD-ROM drives on it; a load restores its device records
+// over them (scsi_load).
+struct scsi *machine_scsi_bus_init(struct config *cfg, const char *bus_id);
 // The CD-ROM drive model storage entry `d` is built as: the model it names,
 // else the profile's (NULL when the machine takes no CD-ROM drive).
 const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const machine_storage_dev_t *d);

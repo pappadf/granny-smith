@@ -322,9 +322,8 @@ static int pdm_init(config_t *cfg, checkpoint_t *cp) {
     // discrete 53CF96 on its fast internal bus (40 MHz), instantiated with
     // no bus attached: every select times out, the empty-bus presentation.
     // hd=/cd= media land on cfg->scsi, i.e. the Curio bus, on all models.
-    machine_part_begin(cfg, cp, "scsi");
-    cfg->scsi = machine_scsi_bus_init(cfg, cp, "scsi");
-    machine_part(cfg, cp, "scsi", part_save_scsi, cfg->scsi);
+    cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
+    machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
     machine_part_begin(cfg, cp, "scsi96");
     st->scsi96[0] = scsi_53c96_init(cfg->scheduler, 20000000, cp);
     machine_part(cfg, cp, "scsi96", part_save_scsi96, st->scsi96[0]);

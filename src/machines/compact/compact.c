@@ -628,10 +628,9 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
     machine_part_images(cfg, checkpoint);
 
     if (board->has_scsi) {
-        machine_part_begin(cfg, checkpoint, "scsi");
-        cfg->scsi = machine_scsi_bus_init(cfg, checkpoint, "scsi");
-        scsi_5380_attach(cfg->scsi, checkpoint);
-        machine_part(cfg, checkpoint, "scsi", part_save_scsi, cfg->scsi);
+        cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
+        scsi_5380_attach(cfg->scsi);
+        machine_part_obj(cfg, checkpoint, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
         // Where the 5380 answers is this machine's decode, not the chip model's.
         //
         // Guide to the Macintosh Family Hardware, 2nd ed., ch. 3: the SCSI

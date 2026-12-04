@@ -58,6 +58,7 @@ void part_power_on_adb(void *obj) {
     adb_power_on((adb_t *)obj);
 }
 MACHINE_PART_SAVE_EXTERN(scsi, scsi_checkpoint, scsi_t)
+MACHINE_PART_LOAD_EXTERN(scsi, scsi_load, scsi_t)
 MACHINE_PART_SAVE_EXTERN(asc, asc_checkpoint, asc_t)
 MACHINE_PART_LOAD_EXTERN(asc, asc_load, asc_t)
 MACHINE_PART_SAVE_EXTERN(floppy, floppy_checkpoint, floppy_t)

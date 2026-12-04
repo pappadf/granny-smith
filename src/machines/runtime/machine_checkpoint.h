@@ -36,6 +36,7 @@ void part_save_adb(void *obj, checkpoint_t *cp); // adb_t
 void part_load_adb(void *obj, checkpoint_t *cp); // adb_t
 void part_power_on_adb(void *obj); // adb_t
 void part_save_scsi(void *obj, checkpoint_t *cp); // scsi_t
+void part_load_scsi(void *obj, checkpoint_t *cp); // scsi_t
 void part_save_asc(void *obj, checkpoint_t *cp); // asc_t
 void part_load_asc(void *obj, checkpoint_t *cp); // asc_t
 void part_save_floppy(void *obj, checkpoint_t *cp); // floppy_t

@@ -230,13 +230,14 @@ int machine_floppy_count(const struct config *cfg) {
     return cfg->build_opts.n_floppies >= 0 ? cfg->build_opts.n_floppies : profile_floppy_count(cfg->machine);
 }
 
-struct scsi *machine_scsi_bus_init(struct config *cfg, checkpoint_t *cp, const char *bus_id) {
-    scsi_t *bus = scsi_init_named(cfg->scheduler, cp, config_images(cfg), bus_id);
-    if (!bus || cp)
-        return bus; // a restored bus brings its drives in its own block
-    // Power-on: the configuration's CD-ROM drives on this bus, empty.  SCSI is
-    // not hot-plug -- the guest's CD driver claims its targets at the boot-time
-    // bus scan -- so a drive must exist from power-on, disc or no disc.
+struct scsi *machine_scsi_bus_init(struct config *cfg, const char *bus_id) {
+    scsi_t *bus = scsi_init_named(cfg->scheduler, config_images(cfg), bus_id);
+    if (!bus)
+        return bus;
+    // The configuration's CD-ROM drives on this bus, empty (a load restores
+    // the device records over them).  SCSI is not hot-plug -- the guest's CD
+    // driver claims its targets at the boot-time bus scan -- so a drive must
+    // exist from power-on, disc or no disc.
     for (int i = 0; i < cfg->build_opts.n_storage; i++) {
         const machine_storage_dev_t *d = &cfg->build_opts.storage[i];
         const struct scsi_cd_drive *drive = machine_cd_drive_model(cfg->machine, d);
@@ -254,6 +255,9 @@ const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const 
 
 // A card bus's checkpoint part: the bus and its drives.
 MACHINE_PART_SAVE(scsi_checkpoint, scsi_t)
+static void scsi_load_part(void *obj, checkpoint_t *cp) {
+    scsi_load((scsi_t *)obj, cp);
+}
 
 void machine_card_scsi_buses(struct config *cfg, checkpoint_t *cp) {
     for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
@@ -269,9 +273,8 @@ void machine_card_scsi_buses(struct config *cfg, checkpoint_t *cp) {
         static char names[CARD_SCSI_SLOTS][8];
         char *name = names[d->slot];
         snprintf(name, sizeof names[0], "pci_%d", d->slot);
-        machine_part_begin(cfg, cp, name);
-        scsi_t *bus = machine_scsi_bus_init(cfg, cp, name);
-        machine_part(cfg, cp, name, scsi_checkpoint_part, bus);
+        scsi_t *bus = machine_scsi_bus_init(cfg, name);
+        machine_part_obj(cfg, cp, name, scsi_checkpoint_part, scsi_load_part, bus);
         cfg->card_scsi[d->slot] = bus;
         kind->attach_scsi_bus(dev, bus);
         LOG(1, "%s: SCSI bus of the card in %s", name, d->label ? d->label : "the slot");

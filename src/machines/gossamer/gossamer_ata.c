@@ -256,7 +256,9 @@ void gos_ata_write32(config_t *cfg, uint32_t off, uint32_t value) {
 
 void gos_ata_init(config_t *cfg, checkpoint_t *cp) {
     gossamer_state_t *st = gos_st(cfg);
-    st->atapi = scsi_init_named(cfg->scheduler, cp, config_images(cfg), "atapi");
+    st->atapi = scsi_init_named(cfg->scheduler, config_images(cfg), "atapi");
+    if (cp)
+        scsi_load(st->atapi, cp);
     for (int c = 0; c < 2; c++) {
         ata_channel_t *ch = &st->ata[c];
         ata_channel_init(ch, c);

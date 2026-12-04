@@ -1412,10 +1412,9 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
 
     machine_part_images(cfg, checkpoint);
 
-    machine_part_begin(cfg, checkpoint, "scsi");
-    cfg->scsi = machine_scsi_bus_init(cfg, checkpoint, "scsi");
-    scsi_5380_attach(cfg->scsi, checkpoint); // IIfx: NCR 5380 behind the OSS
-    machine_part(cfg, checkpoint, "scsi", part_save_scsi, cfg->scsi);
+    cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
+    scsi_5380_attach(cfg->scsi); // IIfx: NCR 5380 behind the OSS
+    machine_part_obj(cfg, checkpoint, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
 
     st->asc = asc_init(cfg->scheduler);
     machine_part_obj(cfg, checkpoint, "asc", part_save_asc, part_load_asc, st->asc);

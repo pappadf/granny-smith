@@ -819,9 +819,8 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     // bus, `machine.scsi2`: the internal CD-ROM drive and the external
     // DB-25 chain.  On the Network Servers it has no bus attached -- every
     // select times out, the empty-chain presentation.
-    machine_part_begin(cfg, cp, "scsi");
-    cfg->scsi = machine_scsi_bus_init(cfg, cp, "scsi");
-    machine_part(cfg, cp, "scsi", part_save_scsi, cfg->scsi);
+    cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
+    machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
     // The Network Servers carry TWO fast/wide buses.  `cfg->scsi` is
     // channel 0 (Open Firmware's `scsi-int`, bays 0-3, the `disk0`..`disk3`
     // aliases), so `hd=` / `cd=` and every existing consumer of
@@ -836,9 +835,8 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     // external SCSI devices", Power Macintosh 7200 Developer Note, Table 1-1).
     bool one_bus = tnt_board(cfg)->kind == TNT_BOARD_MAC && !tnt_board(cfg)->has_mesh;
     if (!one_bus) {
-        machine_part_begin(cfg, cp, "scsi2");
-        cfg->scsi2 = machine_scsi_bus_init(cfg, cp, "scsi2");
-        machine_part(cfg, cp, "scsi2", part_save_scsi, cfg->scsi2);
+        cfg->scsi2 = machine_scsi_bus_init(cfg, "scsi2");
+        machine_part_obj(cfg, cp, "scsi2", part_save_scsi, part_load_scsi, cfg->scsi2);
     }
     machine_part_begin(cfg, cp, "scsi96");
     st->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000, cp); // 25 MHz (OF clock-frequency)

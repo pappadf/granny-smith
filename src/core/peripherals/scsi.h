@@ -126,8 +126,11 @@ const char *scsi_bus_path(const scsi_t *bus);
 // this, and inventing a `machine.scsi.bus[N]` collection would have to
 // rename the existing `machine.scsi.bus` node (the live phase/target view)
 // out from under every consumer of it.
-scsi_t *scsi_init_named(struct scheduler *sched, checkpoint_t *checkpoint, const image_list_t *images,
-                        const char *name);
+scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, const char *name);
+// Load a saved bus over one as built: its block (signals, command block,
+// device records, the media by name, the transfer buffer) and its 5380's,
+// if it has one.
+void scsi_load(scsi_t *scsi, checkpoint_t *checkpoint);
 
 void scsi_delete(scsi_t *scsi);
 
@@ -138,7 +141,7 @@ void scsi_delete(scsi_t *scsi);
 // IIsi) and the IIfx.  Everything else -- Quadras, AVs, PowerMacs, Network
 // Servers -- drives the bus with a 53C96, a 53C825 or MESH and needs no 5380.
 typedef struct scsi_5380 scsi_5380_t;
-scsi_5380_t *scsi_5380_attach(scsi_t *bus, checkpoint_t *checkpoint);
+scsi_5380_t *scsi_5380_attach(scsi_t *bus); // its state loads with the bus (scsi_load)
 
 void scsi_reset_pin(scsi_t *scsi);
 

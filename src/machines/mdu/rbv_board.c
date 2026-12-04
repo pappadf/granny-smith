@@ -61,10 +61,9 @@ int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spe
 
     machine_part_images(cfg, cp);
 
-    machine_part_begin(cfg, cp, "scsi");
-    cfg->scsi = machine_scsi_bus_init(cfg, cp, "scsi");
-    scsi_5380_attach(cfg->scsi, cp); // the NCR 5380 (the V8 boards': the Combo's 53C80)
-    machine_part(cfg, cp, "scsi", part_save_scsi, cfg->scsi);
+    cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
+    scsi_5380_attach(cfg->scsi); // the NCR 5380 (the V8 boards': the Combo's 53C80)
+    machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
     // Through the RBV, not a VIA2
     line_connect(ncr5380_irq_line(cfg->scsi), rbv_board_scsi_irq, slots->rbv, NULL);
     line_connect(ncr5380_drq_line(cfg->scsi), rbv_board_scsi_drq, slots->rbv, NULL);

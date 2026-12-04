@@ -356,9 +356,8 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     }
 
     // SCSI: the one MESH bus (internal and external connectors share it).
-    machine_part_begin(cfg, cp, "scsi");
-    cfg->scsi = machine_scsi_bus_init(cfg, cp, "scsi");
-    machine_part(cfg, cp, "scsi", part_save_scsi, cfg->scsi);
+    cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
+    machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
     machine_part_begin(cfg, cp, "mesh");
     st->mesh = mesh_init(cfg->scheduler, cp);
     machine_part(cfg, cp, "mesh", part_save_mesh, st->mesh);

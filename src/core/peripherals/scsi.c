@@ -1279,7 +1279,7 @@ CHECKPOINT_PREFIX(scsi_t, buf);
 // $500000/$100000 in it -- a Macintosh Plus address hard-coded inside
 // src/core, which every other 5380 machine already bypassed by doing its own
 // decode (glue_io.c, mdu_io.c, iifx.c).
-scsi_5380_t *scsi_5380_attach(scsi_t *bus, checkpoint_t *checkpoint) {
+scsi_5380_t *scsi_5380_attach(scsi_t *bus) {
     if (!bus)
         return NULL;
     scsi_5380_t *chip = (scsi_5380_t *)calloc(1, sizeof(scsi_5380_t));
@@ -1298,15 +1298,6 @@ scsi_5380_t *scsi_5380_attach(scsi_t *bus, checkpoint_t *checkpoint) {
     if (bus->sched)
         scheduler_new_event_type(bus->sched, bus->path, bus, "status_irq", &scsi_status_irq);
 
-    if (checkpoint) {
-        // The chip's plain-data block, matching the single write in
-        // scsi_checkpoint.  Stops at the runtime pointers -- see
-        // scsi_internal.h.
-        checkpoint_load_prefix(checkpoint, chip, scsi_5380_t);
-        // Re-drive the restored pin levels into the machine's wiring.
-        scsi_update_irq(bus);
-        scsi_update_drq(bus);
-    }
     return chip;
 }
 
@@ -1327,8 +1318,7 @@ const char *scsi_bus_path(const scsi_t *bus) {
     return bus ? bus->path : "";
 }
 
-scsi_t *scsi_init_named(struct scheduler *sched, checkpoint_t *checkpoint, const image_list_t *images,
-                        const char *name) {
+scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, const char *name) {
     scsi_t *scsi = (scsi_t *)malloc(sizeof(scsi_t));
     if (scsi == NULL)
         return NULL;
@@ -1339,6 +1329,7 @@ scsi_t *scsi_init_named(struct scheduler *sched, checkpoint_t *checkpoint, const
     // registered as the bus is built: the event queue, restored after every
     // part, may hold one.
     scsi->sched = sched;
+    scsi->images = images; // where a load finds the media its devices name
     snprintf(scsi->path, sizeof scsi->path, "machine.%s", (name && *name) ? name : "scsi");
     scsi_bus_register_events(scsi);
 
@@ -1356,68 +1347,6 @@ scsi_t *scsi_init_named(struct scheduler *sched, checkpoint_t *checkpoint, const
     scsi->bus.initiator = INT_MAX;
 
     // If checkpoint provided, restore plain-data portion first
-    if (checkpoint) {
-        // One read, mirroring the single write in scsi_checkpoint: bus
-        // signals, the command block, all eight device records (sense,
-        // prevent_removal, default_block_size and all) and loopback.
-        //
-        // buf.data was allocated above and everything from buf onward is a
-        // pointer, so the block stops there.
-        checkpoint_load_prefix(checkpoint, scsi, scsi_t);
-
-        for (int i = 0; i < 8; i++) {
-            // Backward compat: default HD values for old checkpoints missing
-            // these fields.
-            if (scsi->devices[i].block_size == 0)
-                scsi->devices[i].block_size = 512;
-            if (scsi->devices[i].default_block_size == 0)
-                scsi->devices[i].default_block_size = scsi->devices[i].block_size;
-            if (scsi->devices[i].type == scsi_dev_none && scsi->devices[i].vendor_id[0] != 0)
-                scsi->devices[i].type = scsi_dev_hd;
-            // A CD-ROM drive's model is a pointer, so it is not in the block:
-            // re-derive it from the INQUIRY identity, which is.
-            scsi->cd_drive[i] = scsi->devices[i].type == scsi_dev_cdrom
-                                    ? scsi_cd_drive_by_identity((const char *)scsi->devices[i].vendor_id,
-                                                                (const char *)scsi->devices[i].product_id,
-                                                                (const char *)scsi->devices[i].revision)
-                                    : NULL;
-
-            // The medium: re-opened by name.  medium_present is deliberately
-            // recomputed rather than restored -- it means "is there an image in
-            // this slot", and after a restore that is only knowable by whether
-            // the lookup succeeded.  Eject clears the image too (see
-            // scsi_eject_device), so the two cannot disagree.
-            char what[24];
-            snprintf(what, sizeof what, "SCSI id %d", i);
-            scsi->device_images[i] = checkpoint_read_image_ref(checkpoint, images, what, NULL);
-            scsi->devices[i].medium_present = scsi->device_images[i] != NULL;
-        }
-
-        // Restore buffer contents (if any). The buf.data has been allocated above. Restore its max/size/pos first.
-        system_read_checkpoint_data(checkpoint, &scsi->buf.max, sizeof(scsi->buf.max));
-        system_read_checkpoint_data(checkpoint, &scsi->buf.size, sizeof(scsi->buf.size));
-        system_read_checkpoint_data(checkpoint, &scsi->buf.pos, sizeof(scsi->buf.pos));
-        // The meaningful staged region is [0 .. pos + size): data-out fills
-        // [0..size); data-in keeps undelivered bytes at [pos..pos+size).  Grow
-        // the buffer first so transfers larger than BUF_LIMIT round-trip.
-        //
-        // max/size/pos are file content, and the staging writes index
-        // data[size++] while size < max: the buffer must cover both the
-        // staged region and max, or a crafted checkpoint is an OOB heap
-        // write.  A phase never asks for more than INT_MAX (phase_data_in/out
-        // take an int), so anything beyond that is corrupt, not big.
-        size_t used = scsi->buf.pos + scsi->buf.size;
-        size_t need = used > scsi->buf.max ? used : scsi->buf.max;
-        if (used < scsi->buf.pos || scsi->buf.size > scsi->buf.max || need > INT_MAX || !scsi_buf_ensure(scsi, need)) {
-            LOG(0, "SCSI restore: transfer buffer max=%zu size=%zu pos=%zu is not valid", scsi->buf.max, scsi->buf.size,
-                scsi->buf.pos);
-            checkpoint_set_error(checkpoint);
-            scsi->buf.max = MAX_CMD_SIZE;
-            scsi->buf.size = scsi->buf.pos = 0;
-        } else if (used && scsi->buf.data) {
-            system_read_checkpoint_data(checkpoint, scsi->buf.data, used);
-        }
-    }
 
     // Object-tree binding — instance_data is the scsi itself, with bus
     // and devices children plus the per-slot device entries that the
@@ -1454,6 +1383,80 @@ scsi_t *scsi_init_named(struct scheduler *sched, checkpoint_t *checkpoint, const
     }
 
     return scsi;
+}
+
+// Load a saved scsi over one as built (scsi_init_named without its checkpoint).
+void scsi_load(scsi_t *scsi, checkpoint_t *checkpoint) {
+    // One read, mirroring the single write in scsi_checkpoint: bus
+    // signals, the command block, all eight device records (sense,
+    // prevent_removal, default_block_size and all) and loopback.
+    //
+    // buf.data was allocated above and everything from buf onward is a
+    // pointer, so the block stops there.
+    checkpoint_load_prefix(checkpoint, scsi, scsi_t);
+
+    for (int i = 0; i < 8; i++) {
+        // Backward compat: default HD values for old checkpoints missing
+        // these fields.
+        if (scsi->devices[i].block_size == 0)
+            scsi->devices[i].block_size = 512;
+        if (scsi->devices[i].default_block_size == 0)
+            scsi->devices[i].default_block_size = scsi->devices[i].block_size;
+        if (scsi->devices[i].type == scsi_dev_none && scsi->devices[i].vendor_id[0] != 0)
+            scsi->devices[i].type = scsi_dev_hd;
+        // A CD-ROM drive's model is a pointer, so it is not in the block:
+        // re-derive it from the INQUIRY identity, which is.
+        scsi->cd_drive[i] = scsi->devices[i].type == scsi_dev_cdrom
+                                ? scsi_cd_drive_by_identity((const char *)scsi->devices[i].vendor_id,
+                                                            (const char *)scsi->devices[i].product_id,
+                                                            (const char *)scsi->devices[i].revision)
+                                : NULL;
+
+        // The medium: re-opened by name.  medium_present is deliberately
+        // recomputed rather than restored -- it means "is there an image in
+        // this slot", and after a restore that is only knowable by whether
+        // the lookup succeeded.  Eject clears the image too (see
+        // scsi_eject_device), so the two cannot disagree.
+        char what[24];
+        snprintf(what, sizeof what, "SCSI id %d", i);
+        scsi->device_images[i] = checkpoint_read_image_ref(checkpoint, scsi->images, what, NULL);
+        scsi->devices[i].medium_present = scsi->device_images[i] != NULL;
+    }
+
+    // Restore buffer contents (if any). The buf.data has been allocated above. Restore its max/size/pos first.
+    system_read_checkpoint_data(checkpoint, &scsi->buf.max, sizeof(scsi->buf.max));
+    system_read_checkpoint_data(checkpoint, &scsi->buf.size, sizeof(scsi->buf.size));
+    system_read_checkpoint_data(checkpoint, &scsi->buf.pos, sizeof(scsi->buf.pos));
+    // The meaningful staged region is [0 .. pos + size): data-out fills
+    // [0..size); data-in keeps undelivered bytes at [pos..pos+size).  Grow
+    // the buffer first so transfers larger than BUF_LIMIT round-trip.
+    //
+    // max/size/pos are file content, and the staging writes index
+    // data[size++] while size < max: the buffer must cover both the
+    // staged region and max, or a crafted checkpoint is an OOB heap
+    // write.  A phase never asks for more than INT_MAX (phase_data_in/out
+    // take an int), so anything beyond that is corrupt, not big.
+    size_t used = scsi->buf.pos + scsi->buf.size;
+    size_t need = used > scsi->buf.max ? used : scsi->buf.max;
+    if (used < scsi->buf.pos || scsi->buf.size > scsi->buf.max || need > INT_MAX || !scsi_buf_ensure(scsi, need)) {
+        LOG(0, "SCSI restore: transfer buffer max=%zu size=%zu pos=%zu is not valid", scsi->buf.max, scsi->buf.size,
+            scsi->buf.pos);
+        checkpoint_set_error(checkpoint);
+        scsi->buf.max = MAX_CMD_SIZE;
+        scsi->buf.size = scsi->buf.pos = 0;
+    } else if (used && scsi->buf.data) {
+        system_read_checkpoint_data(checkpoint, scsi->buf.data, used);
+    }
+
+    // The attached 5380, if there is one: its own plain-data block, which
+    // scsi_checkpoint writes after the bus's.  It stops at the runtime
+    // pointers (scsi_internal.h).  Then the restored pin levels are
+    // re-derived (their lines change only if the block disagrees).
+    if (scsi->chip5380) {
+        checkpoint_load_prefix(checkpoint, scsi->chip5380, scsi_5380_t);
+        scsi_update_irq(scsi);
+        scsi_update_drq(scsi);
+    }
 }
 
 // ============================================================================
@@ -1739,8 +1742,7 @@ void scsi_checkpoint(scsi_t *restrict scsi, checkpoint_t *checkpoint) {
         system_write_checkpoint_data(checkpoint, scsi->buf.data, used);
 
     // The attached 5380, if there is one: its own plain-data block, same shape.
-    // Streamed last to match the order the restore reads it (scsi_init_named
-    // for the bus, then scsi_5380_attach for the chip).  A machine either has a
+    // Streamed last, as scsi_load reads it.  A machine either has a
     // 5380 or does not, deterministically per model, so the two always agree.
     if (scsi->chip5380)
         checkpoint_save_prefix(checkpoint, scsi->chip5380, scsi_5380_t);

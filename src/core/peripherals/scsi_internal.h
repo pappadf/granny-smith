@@ -331,6 +331,9 @@ struct scsi {
         size_t pos; // data-in read cursor: index of the next byte to deliver
     } buf;
 
+    // The machine's images, which a load's media references name (scsi_load)
+    const image_list_t *images;
+
     // The NCR 5380 driving this bus, or NULL on the machines that have none.
     // The Quadras, the AVs, the PowerMacs and the Network Servers all used to
     // carry a full 5380 register file inside this struct and never touch it,
