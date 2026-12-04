@@ -28,7 +28,9 @@ typedef struct keyboard keyboard_t;
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
 // Creates and initializes a keyboard instance
-keyboard_t *keyboard_init(struct scheduler *scheduler, scc_t *scc, via_t *via, checkpoint_t *checkpoint);
+keyboard_t *keyboard_init(struct scheduler *scheduler, scc_t *scc, via_t *via);
+// Load a saved keyboard over one as built.
+void keyboard_load(keyboard_t *keyboard, checkpoint_t *checkpoint);
 
 // Frees resources associated with a keyboard instance
 void keyboard_delete(keyboard_t *keyboard);

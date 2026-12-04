@@ -672,9 +672,8 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
 
     // ADB device state, serviced through Cuda packets (adb_iop_transact),
     // not the VIA shifter — pass NULL for the VIA (the IIsi/Egret pattern).
-    machine_part_begin(cfg, cp, "adb");
-    cfg->adb = adb_init(NULL, cfg->scheduler, cp);
-    machine_part(cfg, cp, "adb", part_save_adb, cfg->adb);
+    cfg->adb = adb_init(NULL, cfg->scheduler);
+    machine_part_device(cfg, cp, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
 
     // The behavioral Cuda on VIA1's shift register + PB3/PB4/PB5.  The
     // one-second tick carries the RTC (Mode3Clock): it is how the AV's
@@ -723,9 +722,8 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
     // from) and the New Age FDC that drives it.  No memory map: the PSC
     // island decodes the controller (av_io_ranges), so the shared module
     // only carries the drive and its media.
-    machine_part_begin(cfg, cp, "floppy");
-    cfg->floppy = floppy_init(FLOPPY_TYPE_NEW_AGE, cfg->scheduler, machine_floppy_count(cfg), cp, config_images(cfg));
-    machine_part(cfg, cp, "floppy", part_save_floppy, cfg->floppy);
+    cfg->floppy = floppy_init(FLOPPY_TYPE_NEW_AGE, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
+    machine_part_obj(cfg, cp, "floppy", part_save_floppy, part_load_floppy, cfg->floppy);
     machine_part_begin(cfg, cp, "new_age");
     st->fdc = av_new_age_init(cfg, cp);
     if (!st->fdc) {

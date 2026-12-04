@@ -284,7 +284,7 @@ static uint64_t plus_snd_overruns(void *ctx) {
 CHECKPOINT_PREFIX(sound_t, buffer);
 
 // Initializes the sound subsystem
-sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *checkpoint) {
+sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler) {
     sound_t *sound = (sound_t *)malloc(sizeof(sound_t));
 
     if (sound == NULL)
@@ -309,13 +309,6 @@ sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *che
     audio_out_open(SOUND_SRC_RATE_HZ, 1);
 
     // Load from checkpoint if provided
-    if (checkpoint) {
-        // Read contiguous plain-data portion of sound_t (everything before pointer(s)).
-        // Do NOT restore buffer contents here; RAM is checkpointed separately and
-        // already contains both main and alternate buffers. VIA outputs will also
-        // re-drive buffer selection, volume and enable after device init.
-        checkpoint_load_prefix(checkpoint, sound, sound_t);
-    }
 
     // Object-tree binding — instance_data is the sound itself.
     const sound_surface_t surface = {
@@ -334,6 +327,15 @@ sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *che
     sound->object = sound_object_new(&surface);
 
     return sound;
+}
+
+// Load a saved sound over one as built (sound_init without its checkpoint).
+void sound_load(sound_t *sound, checkpoint_t *checkpoint) {
+    // Read contiguous plain-data portion of sound_t (everything before pointer(s)).
+    // Do NOT restore buffer contents here; RAM is checkpointed separately and
+    // already contains both main and alternate buffers. VIA outputs will also
+    // re-drive buffer selection, volume and enable after device init.
+    checkpoint_load_prefix(checkpoint, sound, sound_t);
 }
 
 // Frees resources associated with the sound subsystem

@@ -555,7 +555,7 @@ void keyboard_input(keyboard_t *keyboard, uint8_t byte) {
 CHECKPOINT_PREFIX(keyboard_t, scheduler);
 
 // Creates and initializes a keyboard instance
-keyboard_t *keyboard_init(struct scheduler *scheduler, scc_t *scc, via_t *via, checkpoint_t *checkpoint) {
+keyboard_t *keyboard_init(struct scheduler *scheduler, scc_t *scc, via_t *via) {
     keyboard_t *keyboard = (keyboard_t *)malloc(sizeof(keyboard_t));
     if (!keyboard)
         return NULL;
@@ -572,11 +572,13 @@ keyboard_t *keyboard_init(struct scheduler *scheduler, scc_t *scc, via_t *via, c
     scheduler_new_event_type(scheduler, "keyboard", keyboard, "tx", &keyboard_tx_callback);
 
     // Load from checkpoint if provided
-    if (checkpoint) {
-        checkpoint_load_prefix(checkpoint, keyboard, keyboard_t);
-    }
 
     return keyboard;
+}
+
+// Load a saved keyboard over one as built (keyboard_init without its checkpoint).
+void keyboard_load(keyboard_t *keyboard, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, keyboard, keyboard_t);
 }
 
 // Frees resources associated with a keyboard instance

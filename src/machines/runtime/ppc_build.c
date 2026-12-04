@@ -97,9 +97,8 @@ void ppc_build_lowspeed(config_t *cfg, checkpoint_t *cp, const ppc_lowspeed_opts
 
 struct cuda *ppc_build_cuda(config_t *cfg, checkpoint_t *cp) {
     // ADB device state, serviced through Cuda packets
-    machine_part_begin(cfg, cp, "adb");
-    cfg->adb = adb_init(NULL, cfg->scheduler, cp);
-    machine_part(cfg, cp, "adb", part_save_adb, cfg->adb);
+    cfg->adb = adb_init(NULL, cfg->scheduler);
+    machine_part_device(cfg, cp, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
 
     // The Mode3Clock tick is on: the guest clock lives behind Cuda RdTime/PRAM
     machine_part_begin(cfg, cp, "cuda");

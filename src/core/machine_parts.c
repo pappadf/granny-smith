@@ -70,12 +70,19 @@ void machine_part(struct config *cfg, checkpoint_t *cp, const char *name, machin
 
 void machine_part_obj(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save,
                       machine_part_load_fn load, void *obj) {
+    machine_part_device(cfg, cp, name, save, load, NULL, obj);
+}
+
+void machine_part_device(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save,
+                         machine_part_load_fn load, machine_part_power_on_fn power_on, void *obj) {
     GS_ASSERT(cfg && name && strlen(name) < PART_NAME_MAX && save && load);
-    GS_ASSERTF(!cfg->part_open[0], "machine_part_obj('%s') while part '%s' is open", name, cfg->part_open);
+    GS_ASSERTF(!cfg->part_open[0], "machine_part_device('%s') while part '%s' is open", name, cfg->part_open);
     if (cp && obj) {
         checkpoint_part_open(cp, name);
         load(obj, cp);
         checkpoint_part_end(cp);
+    } else if (!cp && obj && power_on) {
+        power_on(obj); // a fresh machine: the volatile state's power-on values
     }
     part_add(cfg, cp, name, save, load, obj);
 }

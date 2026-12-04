@@ -1311,7 +1311,7 @@ static void adb_idle_talk_event(void *source, uint64_t data) {
 CHECKPOINT_PREFIX(adb_t, via);
 
 // Allocates and initialises an ADB controller instance, optionally from a checkpoint
-adb_t *adb_init(via_t *via, struct scheduler *scheduler, checkpoint_t *checkpoint) {
+adb_t *adb_init(via_t *via, struct scheduler *scheduler) {
     adb_t *adb = (adb_t *)malloc(sizeof(adb_t));
     if (!adb)
         return NULL;
@@ -1332,23 +1332,19 @@ adb_t *adb_init(via_t *via, struct scheduler *scheduler, checkpoint_t *checkpoin
     // Set device register 3 defaults and clear all queues/deltas
     adb_reset(adb);
     adb->state = ADB_STATE_IDLE;
-    adb->last_port_b = 0x30; // ADB ST1:ST0 idle = 11; before the read below,
-                             // so a restore overwrites it with the saved value
-
-    if (checkpoint) {
-        // Restore plain-data state; pointers are re-filled above
-        checkpoint_load_prefix(checkpoint, adb, adb_t);
-        // The mouse queue's cursors index its ring and come from a file the
-        // user supplies: out of range, the queued events are dropped
-        if (!ring_valid(&adb->mouse_queue))
-            ring_clear(&adb->mouse_queue);
-        // vADBInt was restored as part of the VIA checkpoint; no extra call needed
-    } else {
-        // Cold boot: no pending data, so deassert SRQ (vADBInt high)
-        set_adb_int(adb, true);
-    }
+    adb->last_port_b = 0x30; // ADB ST1:ST0 idle = 11 (a load overwrites it with the saved value)
 
     return adb;
+}
+
+// Load a saved ADB over one as built: its plain-data state (the pointers
+// stay as built).  vADBInt was restored as part of the VIA's block.
+void adb_load(adb_t *adb, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, adb, adb_t);
+    // The mouse queue's cursors index its ring and come from a file the
+    // user supplies: out of range, the queued events are dropped
+    if (!ring_valid(&adb->mouse_queue))
+        ring_clear(&adb->mouse_queue);
 }
 
 // ============================================================================

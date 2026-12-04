@@ -146,7 +146,7 @@ static keyboard_t *setup(void) {
     s_sr_len = 0;
     s_timeout_cb = s_tx_cb = NULL;
 
-    keyboard_t *kbd = keyboard_init(NULL, NULL, NULL, NULL);
+    keyboard_t *kbd = keyboard_init(NULL, NULL, NULL);
     ASSERT_TRUE(kbd != NULL);
 
     // Send an INQUIRY and learn the two callbacks from what it scheduled:

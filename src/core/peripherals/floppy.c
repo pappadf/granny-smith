@@ -1053,8 +1053,7 @@ static void floppy_port_write(void *chip, unsigned reg, uint8_t value) {
 const reg_port8_t floppy_reg_port = {.read = floppy_port_read, .write = floppy_port_write};
 
 // Initializes a floppy controller of the given type (the board maps its window)
-floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives, checkpoint_t *checkpoint,
-                      const image_list_t *images) {
+floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives, const image_list_t *images) {
     floppy_t *floppy = malloc(sizeof(floppy_t));
     if (!floppy) {
         LOG(1, "Floppy: Allocation failed");
@@ -1072,6 +1071,7 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
     LOG(2, "Floppy: Controller created (type=%s)", type_name[type >= 0 && type <= 3 ? type : 0]);
 
     floppy->scheduler = scheduler;
+    floppy->images = images; // where a load finds the disks its drives name
 
     if (type == FLOPPY_TYPE_SWIM3 || type == FLOPPY_TYPE_NEW_AGE) {
         // SWIM3 has no memory-mapped register file of its own: the board
@@ -1091,122 +1091,6 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
     }
     scheduler_new_event_type(scheduler, "floppy", floppy, "step_settle", &floppy_step_settle_callback);
     scheduler_new_event_type(scheduler, "floppy", floppy, "speed_settle", &floppy_speed_settle_callback);
-
-    if (checkpoint) {
-        LOG(3, "Floppy: Restoring from checkpoint");
-
-        // Read plain-data portion.  NOTE: tracks[][].data is inside this
-        // prefix, so the memcpy restores 320 host pointers out of the file.
-        // Every one of them is replaced below -- save writes has_data from
-        // `data != NULL`, so a NULL at save restores as NULL -- but nothing
-        // here may dereference one before that loop runs.
-        system_read_checkpoint_data(checkpoint, floppy, FLOPPY_CHECKPOINT_SIZE, "floppy");
-        floppy_validate_restored_state(floppy);
-
-        // Restore disk images by filename
-        for (int i = 0; i < NUM_DRIVES; i++) {
-            char what[24];
-            snprintf(what, sizeof what, "floppy drive %d", i);
-            bool named = false;
-            floppy->disk[i] = checkpoint_read_image_ref(checkpoint, images, what, &named);
-            // A drive that held a disk tells the frontend whether it is back
-            if (named)
-                floppy_notify_present(i, floppy->disk[i] != NULL);
-        }
-
-        // A quick checkpoint's disk is its base plus the saved delta, so a
-        // capture behind it must be the one it was taken with: the captured
-        // tracks are what the drive served, and the sector view under the
-        // delta is that capture's.  A consolidated checkpoint carries every
-        // block and its restore recreates a missing base, so the disk comes
-        // back whatever happened to the file: with the capture gone (the
-        // recreated base has none) its tracks are laid down from the restored
-        // sectors, and onto another capture they are that capture's, by the
-        // same rule (floppy_media_track) -- either way not the tracks the
-        // drive served, which is logged.  The residues stay: each is a whole
-        // track buffer as the drive held it, not a change to the capture,
-        // and holds guest writes the image does not have yet (a sector the
-        // driver rewrote reaches the image at the eject's flush).
-        bool consolidated = checkpoint_get_kind(checkpoint) == CHECKPOINT_KIND_CONSOLIDATED;
-        bool capture_changed[NUM_DRIVES] = {false};
-        for (int i = 0; i < NUM_DRIVES; i++) {
-            uint32_t saved = 0;
-            system_read_checkpoint_data(checkpoint, &saved, sizeof saved, "floppy_capture");
-            uint32_t now = floppy_capture_fingerprint(floppy->disk[i]);
-            if (saved == now)
-                continue;
-            capture_changed[i] = true;
-            if (consolidated) {
-                LOG(0,
-                    "Drive %d: the disk's bit-level capture is not the one the checkpoint was saved with "
-                    "(CRC %08X, now %08X); its tracks come from the restored sectors",
-                    i, saved, now);
-                continue;
-            }
-            LOG(0,
-                "Drive %d: the disk's bit-level capture is not the one the checkpoint was saved with "
-                "(CRC %08X, now %08X); refusing the restore",
-                i, saved, now);
-            checkpoint_set_error(checkpoint);
-        }
-
-        // Restore GCR track buffers: the residues, each saved with its own
-        // length.  A length is bounded before anything is allocated -- by
-        // the longest track this disk can have (floppy_residue_max) -- and
-        // every access is then bounded by it (floppy_track_len).  Once the
-        // stream is known bad there is nothing to stay aligned with, so stop
-        // reading.
-        bool tracks_ok = true;
-        for (int d = 0; d < NUM_DRIVES; d++) {
-            for (int s = 0; s < NUM_SIDES; s++) {
-                for (int t = 0; t < NUM_TRACKS; t++) {
-                    floppy_track_t *trk = &floppy->drives[d].tracks[s][t];
-                    trk->data = NULL; // scrubbed at save; never trust a file pointer
-                    if (!tracks_ok) {
-                        trk->size = 0;
-                        trk->modified = false;
-                        trk->weak = false;
-                        continue;
-                    }
-                    uint8_t has_data = 0;
-                    system_read_checkpoint_data(checkpoint, &has_data, 1);
-                    trk->size = 0; // the prefix's value is stale; a residue carries its own
-                    if (!has_data) {
-                        // A weak entry is not saved: the first touch redraws
-                        // the saved draw (`weak`, `draw`), the same bytes.
-                        trk->modified = false;
-                        continue;
-                    }
-                    trk->weak = false; // a residue holds guest writes: frozen
-                    uint32_t size = 0;
-                    system_read_checkpoint_data(checkpoint, &size, sizeof size, "floppy_residue");
-                    size_t max = floppy_residue_max(floppy->disk[d], t, capture_changed[d]);
-                    if (size == 0 || size > max) {
-                        LOG(1, "Drive %d: restored track %d side %d size %u, at most %zu", d, t, s, size, max);
-                        checkpoint_set_error(checkpoint);
-                        tracks_ok = false;
-                        trk->modified = false;
-                        continue;
-                    }
-                    trk->size = size;
-                    if (has_data && trk->size > 0) {
-                        trk->data = malloc(trk->size);
-                        if (trk->data)
-                            system_read_checkpoint_data(checkpoint, trk->data, trk->size);
-                        else {
-                            // Consume bytes to keep stream aligned
-                            for (size_t k = 0; k < trk->size; k++) {
-                                uint8_t tmp;
-                                system_read_checkpoint_data(checkpoint, &tmp, 1);
-                            }
-                            trk->size = 0;
-                            trk->modified = false;
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     // Object-tree binding — instance_data is the floppy itself; the
     // drives collection child and per-drive entries follow.
@@ -1241,6 +1125,123 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
     }
 
     return floppy;
+}
+
+// Load a saved floppy over one as built (floppy_init without its checkpoint).
+void floppy_load(floppy_t *floppy, checkpoint_t *checkpoint) {
+    LOG(3, "Floppy: Restoring from checkpoint");
+
+    // Read plain-data portion.  NOTE: tracks[][].data is inside this
+    // prefix, so the memcpy restores 320 host pointers out of the file.
+    // Every one of them is replaced below -- save writes has_data from
+    // `data != NULL`, so a NULL at save restores as NULL -- but nothing
+    // here may dereference one before that loop runs.
+    system_read_checkpoint_data(checkpoint, floppy, FLOPPY_CHECKPOINT_SIZE, "floppy");
+    floppy_validate_restored_state(floppy);
+
+    // Restore disk images by filename
+    for (int i = 0; i < NUM_DRIVES; i++) {
+        char what[24];
+        snprintf(what, sizeof what, "floppy drive %d", i);
+        bool named = false;
+        floppy->disk[i] = checkpoint_read_image_ref(checkpoint, floppy->images, what, &named);
+        // A drive that held a disk tells the frontend whether it is back
+        if (named)
+            floppy_notify_present(i, floppy->disk[i] != NULL);
+    }
+
+    // A quick checkpoint's disk is its base plus the saved delta, so a
+    // capture behind it must be the one it was taken with: the captured
+    // tracks are what the drive served, and the sector view under the
+    // delta is that capture's.  A consolidated checkpoint carries every
+    // block and its restore recreates a missing base, so the disk comes
+    // back whatever happened to the file: with the capture gone (the
+    // recreated base has none) its tracks are laid down from the restored
+    // sectors, and onto another capture they are that capture's, by the
+    // same rule (floppy_media_track) -- either way not the tracks the
+    // drive served, which is logged.  The residues stay: each is a whole
+    // track buffer as the drive held it, not a change to the capture,
+    // and holds guest writes the image does not have yet (a sector the
+    // driver rewrote reaches the image at the eject's flush).
+    bool consolidated = checkpoint_get_kind(checkpoint) == CHECKPOINT_KIND_CONSOLIDATED;
+    bool capture_changed[NUM_DRIVES] = {false};
+    for (int i = 0; i < NUM_DRIVES; i++) {
+        uint32_t saved = 0;
+        system_read_checkpoint_data(checkpoint, &saved, sizeof saved, "floppy_capture");
+        uint32_t now = floppy_capture_fingerprint(floppy->disk[i]);
+        if (saved == now)
+            continue;
+        capture_changed[i] = true;
+        if (consolidated) {
+            LOG(0,
+                "Drive %d: the disk's bit-level capture is not the one the checkpoint was saved with "
+                "(CRC %08X, now %08X); its tracks come from the restored sectors",
+                i, saved, now);
+            continue;
+        }
+        LOG(0,
+            "Drive %d: the disk's bit-level capture is not the one the checkpoint was saved with "
+            "(CRC %08X, now %08X); refusing the restore",
+            i, saved, now);
+        checkpoint_set_error(checkpoint);
+    }
+
+    // Restore GCR track buffers: the residues, each saved with its own
+    // length.  A length is bounded before anything is allocated -- by
+    // the longest track this disk can have (floppy_residue_max) -- and
+    // every access is then bounded by it (floppy_track_len).  Once the
+    // stream is known bad there is nothing to stay aligned with, so stop
+    // reading.
+    bool tracks_ok = true;
+    for (int d = 0; d < NUM_DRIVES; d++) {
+        for (int s = 0; s < NUM_SIDES; s++) {
+            for (int t = 0; t < NUM_TRACKS; t++) {
+                floppy_track_t *trk = &floppy->drives[d].tracks[s][t];
+                trk->data = NULL; // scrubbed at save; never trust a file pointer
+                if (!tracks_ok) {
+                    trk->size = 0;
+                    trk->modified = false;
+                    trk->weak = false;
+                    continue;
+                }
+                uint8_t has_data = 0;
+                system_read_checkpoint_data(checkpoint, &has_data, 1);
+                trk->size = 0; // the prefix's value is stale; a residue carries its own
+                if (!has_data) {
+                    // A weak entry is not saved: the first touch redraws
+                    // the saved draw (`weak`, `draw`), the same bytes.
+                    trk->modified = false;
+                    continue;
+                }
+                trk->weak = false; // a residue holds guest writes: frozen
+                uint32_t size = 0;
+                system_read_checkpoint_data(checkpoint, &size, sizeof size, "floppy_residue");
+                size_t max = floppy_residue_max(floppy->disk[d], t, capture_changed[d]);
+                if (size == 0 || size > max) {
+                    LOG(1, "Drive %d: restored track %d side %d size %u, at most %zu", d, t, s, size, max);
+                    checkpoint_set_error(checkpoint);
+                    tracks_ok = false;
+                    trk->modified = false;
+                    continue;
+                }
+                trk->size = size;
+                if (has_data && trk->size > 0) {
+                    trk->data = malloc(trk->size);
+                    if (trk->data)
+                        system_read_checkpoint_data(checkpoint, trk->data, trk->size);
+                    else {
+                        // Consume bytes to keep stream aligned
+                        for (size_t k = 0; k < trk->size; k++) {
+                            uint8_t tmp;
+                            system_read_checkpoint_data(checkpoint, &tmp, 1);
+                        }
+                        trk->size = 0;
+                        trk->modified = false;
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Frees all resources associated with the floppy controller

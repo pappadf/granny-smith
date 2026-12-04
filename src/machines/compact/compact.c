@@ -601,9 +601,8 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
     // the same position as the GLUE family (glue_init).
     rtc_set_via(cfg->rtc, cfg->via1);
 
-    machine_part_begin(cfg, checkpoint, "sound");
-    st->sound = sound_init(cfg->memory_map, cfg->scheduler, checkpoint);
-    machine_part(cfg, checkpoint, "sound", part_save_sound, st->sound);
+    st->sound = sound_init(cfg->memory_map, cfg->scheduler);
+    machine_part_obj(cfg, checkpoint, "sound", part_save_sound, part_load_sound, st->sound);
     cfg->sound = st->sound; // mirror onto cfg so the object-model `sound`
                             // class can find it via cfg->sound
 
@@ -618,13 +617,11 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
     if (board->bbu) {
         // The ADB transceiver behind the VIA shift register and PB3-PB5, as
         // on the SE/30 (Guide 2e, ch. 8).  Keyboard and mouse are its devices.
-        machine_part_begin(cfg, checkpoint, "adb");
-        cfg->adb = adb_init(cfg->via1, cfg->scheduler, checkpoint);
-        machine_part(cfg, checkpoint, "adb", part_save_adb, cfg->adb);
+        cfg->adb = adb_init(cfg->via1, cfg->scheduler);
+        machine_part_device(cfg, checkpoint, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
     } else {
-        machine_part_begin(cfg, checkpoint, "mouse");
-        cfg->mouse = mouse_init(cfg->scheduler, cfg->scc, cfg->via1, checkpoint);
-        machine_part(cfg, checkpoint, "mouse", part_save_mouse, cfg->mouse);
+        cfg->mouse = mouse_init(cfg->scheduler, cfg->scc, cfg->via1);
+        machine_part_obj(cfg, checkpoint, "mouse", part_save_mouse, part_load_mouse, cfg->mouse);
     }
 
     // The image list, before any device that may reference an image.
@@ -666,18 +663,15 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
     }
 
     if (!board->bbu) {
-        machine_part_begin(cfg, checkpoint, "keyboard");
-        cfg->keyboard = keyboard_init(cfg->scheduler, cfg->scc, cfg->via1, checkpoint);
-        machine_part(cfg, checkpoint, "keyboard", part_save_keyboard, cfg->keyboard);
+        cfg->keyboard = keyboard_init(cfg->scheduler, cfg->scc, cfg->via1);
+        machine_part_obj(cfg, checkpoint, "keyboard", part_save_keyboard, part_load_keyboard, cfg->keyboard);
     }
 
-    machine_part_begin(cfg, checkpoint, "floppy");
     // board->floppy_chip is the board's controller chip; the slot table's
     // kinds are the drive in each position.  They are different facts: the
     // IWM drives 400K/800K GCR drives, the SWIM the 1.4 MB SuperDrive too.
-    cfg->floppy =
-        floppy_init(board->floppy_chip, cfg->scheduler, machine_floppy_count(cfg), checkpoint, config_images(cfg));
-    machine_part(cfg, checkpoint, "floppy", part_save_floppy, cfg->floppy);
+    cfg->floppy = floppy_init(board->floppy_chip, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
+    machine_part_obj(cfg, checkpoint, "floppy", part_save_floppy, part_load_floppy, cfg->floppy);
     // Either chip answers in the same window, through the same A12..A9 decode
     st->floppy_decode = (board_io_row_dev_t){.rows = compact_floppy_rows,
                                              .mirror = ~0u,

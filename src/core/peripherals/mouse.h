@@ -25,7 +25,9 @@ typedef struct mouse mouse_t;
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
-mouse_t *mouse_init(struct scheduler *scheduler, scc_t *scc, via_t *restrict via, checkpoint_t *checkpoint);
+mouse_t *mouse_init(struct scheduler *scheduler, scc_t *scc, via_t *restrict via);
+// Load a saved mouse over one as built.
+void mouse_load(mouse_t *mouse, checkpoint_t *checkpoint);
 
 void mouse_delete(mouse_t *mouse);
 

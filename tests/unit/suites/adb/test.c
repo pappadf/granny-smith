@@ -125,7 +125,7 @@ void via_input_sr(via_t *via, uint8_t byte) {
 static adb_t *setup(void) {
     s_sr_reads = 0;
     s_sr_value = 0x2C; // Talk R0 to address 2 (the keyboard)
-    adb_t *adb = adb_init((via_t *)1, (struct scheduler *)1, NULL);
+    adb_t *adb = adb_init((via_t *)1, (struct scheduler *)1);
     ASSERT_TRUE(adb != NULL);
     return adb;
 }

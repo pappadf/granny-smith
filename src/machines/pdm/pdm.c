@@ -341,9 +341,8 @@ static int pdm_init(config_t *cfg, checkpoint_t *cp) {
     // The internal SuperDrive behind SWIM3.  No memory map: PDM decodes
     // the controller through the AMIC island, not through a floppy region
     // of its own, so the shared module only carries the drive and media.
-    machine_part_begin(cfg, cp, "floppy");
-    cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM3, cfg->scheduler, machine_floppy_count(cfg), cp, config_images(cfg));
-    machine_part(cfg, cp, "floppy", part_save_floppy, cfg->floppy);
+    cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM3, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
+    machine_part_obj(cfg, cp, "floppy", part_save_floppy, part_load_floppy, cfg->floppy);
 
     // Board state + memory map.
     pdm_hmc_init(cfg);

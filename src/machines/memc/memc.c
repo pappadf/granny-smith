@@ -569,9 +569,8 @@ static int memc_build_devices(config_t *cfg, checkpoint_t *cp) {
 
     // ADB: the VIA shifter and transceiver, or the Cuda servicing it in
     // packets (the VIA is not the ADB's then).
-    machine_part_begin(cfg, cp, "adb");
-    cfg->adb = adb_init(cuda ? NULL : cfg->via1, cfg->scheduler, cp);
-    machine_part(cfg, cp, "adb", part_save_adb, cfg->adb);
+    cfg->adb = adb_init(cuda ? NULL : cfg->via1, cfg->scheduler);
+    machine_part_device(cfg, cp, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
     if (cuda) {
         machine_part_begin(cfg, cp, "cuda");
         st->cuda = cuda_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler, cp, /*mode3_clock=*/false);

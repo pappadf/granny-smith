@@ -112,7 +112,7 @@ static mouse_t *make_mouse(void) {
     g_now_ns = 1e9; // long after power-on: the first level is not inside a hold
     g_pb3 = true;
     memset(&g_ev, 0, sizeof g_ev);
-    mouse_t *m = mouse_init((struct scheduler *)&fake_scheduler, NULL, NULL, NULL);
+    mouse_t *m = mouse_init((struct scheduler *)&fake_scheduler, NULL, NULL);
     ASSERT_TRUE(m != NULL);
     return m;
 }

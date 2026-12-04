@@ -33,13 +33,19 @@ void part_save_atalk(void *obj, checkpoint_t *cp); // atalk_conn_t
 void part_save_via(void *obj, checkpoint_t *cp); // via_t
 void part_load_via(void *obj, checkpoint_t *cp); // via_t
 void part_save_adb(void *obj, checkpoint_t *cp); // adb_t
+void part_load_adb(void *obj, checkpoint_t *cp); // adb_t
+void part_power_on_adb(void *obj); // adb_t
 void part_save_scsi(void *obj, checkpoint_t *cp); // scsi_t
 void part_save_asc(void *obj, checkpoint_t *cp); // asc_t
 void part_load_asc(void *obj, checkpoint_t *cp); // asc_t
 void part_save_floppy(void *obj, checkpoint_t *cp); // floppy_t
+void part_load_floppy(void *obj, checkpoint_t *cp); // floppy_t
 void part_save_keyboard(void *obj, checkpoint_t *cp); // keyboard_t
+void part_load_keyboard(void *obj, checkpoint_t *cp); // keyboard_t
 void part_save_mouse(void *obj, checkpoint_t *cp); // mouse_t
+void part_load_mouse(void *obj, checkpoint_t *cp); // mouse_t
 void part_save_sound(void *obj, checkpoint_t *cp); // sound_t
+void part_load_sound(void *obj, checkpoint_t *cp); // sound_t
 void part_save_mmu(void *obj, checkpoint_t *cp); // mmu_state_t (the 68030 PMMU)
 void part_save_scsi96(void *obj, checkpoint_t *cp); // scsi_53c96_t
 void part_save_sonic(void *obj, checkpoint_t *cp); // sonic_t

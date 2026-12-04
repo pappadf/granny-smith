@@ -56,9 +56,8 @@ int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spe
                             const rbv_board_slots_t *slots) {
     // With no companion the ADB transceiver is VIA1's shift register; Egret
     // and Cuda drive ADB themselves (adb_iop_transact), so no VIA.
-    machine_part_begin(cfg, cp, "adb");
-    cfg->adb = adb_init(spec->companion == RBV_BOARD_NO_COMPANION ? cfg->via1 : NULL, cfg->scheduler, cp);
-    machine_part(cfg, cp, "adb", part_save_adb, cfg->adb);
+    cfg->adb = adb_init(spec->companion == RBV_BOARD_NO_COMPANION ? cfg->via1 : NULL, cfg->scheduler);
+    machine_part_device(cfg, cp, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
 
     machine_part_images(cfg, cp);
 
@@ -80,9 +79,8 @@ int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spe
         asc_set_fifo_only(asc); // no wavetable, always draining
     asc_set_mix(asc, ASC_MIX_CH_A); // the internal speaker takes the left channel
 
-    machine_part_begin(cfg, cp, "floppy");
-    cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM, cfg->scheduler, machine_floppy_count(cfg), cp, config_images(cfg));
-    machine_part(cfg, cp, "floppy", part_save_floppy, cfg->floppy);
+    cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
+    machine_part_obj(cfg, cp, "floppy", part_save_floppy, part_load_floppy, cfg->floppy);
 
     // The companion owns ADB / RTC / PRAM / the 1-second tick / soft
     // power-off over VIA1's shift register; built after via1/rtc/adb exist.

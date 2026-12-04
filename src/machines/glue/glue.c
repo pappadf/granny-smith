@@ -44,9 +44,8 @@ static void glue_scsi_drq(void *rx, bool level) {
 
 // Construct the GLUE peripheral set in canonical order — see header.
 int glue_build_peripherals(config_t *cfg, checkpoint_t *cp, glue_state_t *st, const m68k_board_desc_t *desc) {
-    machine_part_begin(cfg, cp, "adb");
-    cfg->adb = adb_init(cfg->via1, cfg->scheduler, cp);
-    machine_part(cfg, cp, "adb", part_save_adb, cfg->adb);
+    cfg->adb = adb_init(cfg->via1, cfg->scheduler);
+    machine_part_device(cfg, cp, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
 
     // The image list before the devices that reference it.
     machine_part_images(cfg, cp);
@@ -65,11 +64,10 @@ int glue_build_peripherals(config_t *cfg, checkpoint_t *cp, glue_state_t *st, co
     asc_set_via(st->asc, cfg->via2);
     asc_set_mix(st->asc, desc->asc_mix); // board speaker fold (not checkpointed)
 
-    machine_part_begin(cfg, cp, "floppy");
     const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
     floppy_type_t chip = board->iwm ? FLOPPY_TYPE_IWM : FLOPPY_TYPE_SWIM; // the II's IWM; the others' SWIM
-    cfg->floppy = floppy_init(chip, cfg->scheduler, machine_floppy_count(cfg), cp, config_images(cfg));
-    machine_part(cfg, cp, "floppy", part_save_floppy, cfg->floppy);
+    cfg->floppy = floppy_init(chip, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
+    machine_part_obj(cfg, cp, "floppy", part_save_floppy, part_load_floppy, cfg->floppy);
 
     glue_io_bind(&st->glue_io, cfg, desc, st->asc, cfg->floppy);
     return 0;

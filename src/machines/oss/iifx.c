@@ -1419,11 +1419,9 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
 
     st->asc = asc_init(cfg->scheduler);
     machine_part_obj(cfg, checkpoint, "asc", part_save_asc, part_load_asc, st->asc);
-    machine_part_begin(cfg, checkpoint, "floppy");
     asc_set_mix(st->asc, ASC_MIX_CH_A); // internal speaker takes the left channel
-    cfg->floppy =
-        floppy_init(FLOPPY_TYPE_SWIM, cfg->scheduler, machine_floppy_count(cfg), checkpoint, config_images(cfg));
-    machine_part(cfg, checkpoint, "floppy", part_save_floppy, cfg->floppy);
+    cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
+    machine_part_obj(cfg, checkpoint, "floppy", part_save_floppy, part_load_floppy, cfg->floppy);
 
     // ADB device state: the IIfx's ADB bus is bit-banged by the SWIM IOP
     // firmware ($F032 in iop-swim.bin), not by VIA1's shift register, so
@@ -1432,9 +1430,8 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     // via_input_sr() / via_input(pb3).  cfg->adb exposes this instance
     // to system_mouse_update / adb_keyboard_event so host-side mouse +
     // keyboard input routes here transparently.
-    machine_part_begin(cfg, checkpoint, "adb");
-    cfg->adb = adb_init(NULL, cfg->scheduler, checkpoint);
-    machine_part(cfg, checkpoint, "adb", part_save_adb, cfg->adb);
+    cfg->adb = adb_init(NULL, cfg->scheduler);
+    machine_part_device(cfg, checkpoint, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
 
     machine_part_begin(cfg, checkpoint, "oss");
     st->oss = oss_init(iifx_oss_irq_changed, iifx_oss_control, cfg, cfg->scheduler, checkpoint);

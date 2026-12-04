@@ -235,7 +235,7 @@ void mouse_move(mouse_t *restrict m, int dx, int dy) {
 CHECKPOINT_PREFIX(mouse_t, scheduler);
 
 // Allocates and initializes a mouse instance with default timing state
-mouse_t *mouse_init(struct scheduler *scheduler, scc_t *scc, via_t *restrict via, checkpoint_t *checkpoint) {
+mouse_t *mouse_init(struct scheduler *scheduler, scc_t *scc, via_t *restrict via) {
     mouse_t *mouse = (mouse_t *)malloc(sizeof(mouse_t));
     if (!mouse)
         return NULL;
@@ -249,15 +249,17 @@ mouse_t *mouse_init(struct scheduler *scheduler, scc_t *scc, via_t *restrict via
     scheduler_new_event_type(scheduler, "mouse", mouse, "button", &mouse_button_event);
 
     // Load from checkpoint if provided
-    if (checkpoint) {
-        checkpoint_load_prefix(checkpoint, mouse, mouse_t);
-        // The button queue's cursors come from a file the user supplies and
-        // index the ring: out of range, the queued levels are dropped
-        if (!ring_valid(&mouse->button_queue))
-            ring_clear(&mouse->button_queue);
-    }
 
     return mouse;
+}
+
+// Load a saved mouse over one as built (mouse_init without its checkpoint).
+void mouse_load(mouse_t *mouse, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, mouse, mouse_t);
+    // The button queue's cursors come from a file the user supplies and
+    // index the ring: out of range, the queued levels are dropped
+    if (!ring_valid(&mouse->button_queue))
+        ring_clear(&mouse->button_queue);
 }
 
 // True while motion counts are still being played out to the guest, or a

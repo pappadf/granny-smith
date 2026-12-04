@@ -41,7 +41,9 @@ typedef struct adb adb_t;
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
 // Creates and initialises an ADB controller instance, wiring it to VIA1
-adb_t *adb_init(via_t *via, struct scheduler *scheduler, checkpoint_t *checkpoint);
+adb_t *adb_init(via_t *via, struct scheduler *scheduler);
+// Load a saved ADB over one as built (adb_checkpoint's block).
+void adb_load(adb_t *adb, checkpoint_t *checkpoint);
 
 // Frees all resources associated with an ADB controller instance
 void adb_delete(adb_t *adb);

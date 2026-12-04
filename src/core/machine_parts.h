@@ -33,6 +33,7 @@ struct config;
 
 typedef void (*machine_part_save_fn)(void *obj, checkpoint_t *cp);
 typedef void (*machine_part_load_fn)(void *obj, checkpoint_t *cp);
+typedef void (*machine_part_power_on_fn)(void *obj);
 
 // Open the part `name`: what the machine builds next reads its block.  With
 // `cp` (a restore), find the part in the checkpoint and position it there.
@@ -49,6 +50,12 @@ void machine_part(struct config *cfg, checkpoint_t *cp, const char *name, machin
 // now, right after the object's construction.  No part may be open.
 void machine_part_obj(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save,
                       machine_part_load_fn load, void *obj);
+
+// machine_part_obj, with what a fresh machine does instead of the load: the
+// object's power-on step (a line driven to its idle level, say), run only
+// when the machine is not being restored.
+void machine_part_device(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save,
+                         machine_part_load_fn load, machine_part_power_on_fn power_on, void *obj);
 
 // A part-load function for an object whose load function takes its own type:
 // MACHINE_PART_LOAD_EXTERN(via, via_load, via_t) defines
