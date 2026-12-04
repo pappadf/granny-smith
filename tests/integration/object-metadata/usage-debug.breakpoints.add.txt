@@ -1,4 +1,4 @@
-debug.breakpoints.add <addr> [condition] [space: logical | physical]
+machine.debug.breakpoints.add <addr> [condition] [space: logical | physical]
   addr       uint, hex  Address to stop at
   condition  string     Expression; the breakpoint fires only when it is true
   space      enum       Address space (default logical)

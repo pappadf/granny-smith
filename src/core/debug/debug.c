@@ -1839,8 +1839,12 @@ debug_t *debug_init(void) {
 void debug_activate(debug_t *debug) {
     if (!debug)
         return;
-    if (debug->object)
-        object_attach(object_root(), debug->object);
+    if (debug->object) {
+        // machine.debug: the debugger is the machine's (never saved)
+        object_attach(machine_object(), debug->object);
+        // It was the root's `debug` (resolves until the path migration)
+        object_forward(object_root(), "debug", debug->object);
+    }
     // The hook is process-global; this instance owns it until another is
     // activated (see debug_delete).
     g_mem_logpoint_hook = debug_memory_logpoint_hook;

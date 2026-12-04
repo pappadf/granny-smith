@@ -158,8 +158,22 @@ void machine_part_imagewriter(config_t *cfg, checkpoint_t *cp, bool lisa) {
     }
     if (!lisa)
         iw_printer_set_title_source(cfg->atalk_imagewriter, mac_print_title);
-    machine_part_obj(cfg, cp, "atalk_imagewriter", iw_printer_checkpoint_part, part_load_iw_printer,
-                     cfg->atalk_imagewriter);
+    // machine.appletalk.printer: the printer on this machine's link (it was
+    // appletalk.imagewriter, which resolves until the path migration)
+    struct object *link = atalk_conn_attach_object(cfg->atalk, machine_object());
+    struct object *node = iw_printer_object(cfg->atalk_imagewriter);
+    if (link && node) {
+        struct object *old_parent = object_parent(node);
+        object_detach(node);
+        object_set_name(node, "printer");
+        object_attach(link, node);
+        if (old_parent)
+            object_forward(old_parent, "imagewriter", node);
+        machine_part_object(cfg, cp, node);
+    } else {
+        machine_part_obj(cfg, cp, "atalk_imagewriter", iw_printer_checkpoint_part, part_load_iw_printer,
+                         cfg->atalk_imagewriter);
+    }
 }
 
 static void part_save_irq(void *obj, checkpoint_t *cp) {

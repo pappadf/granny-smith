@@ -150,7 +150,7 @@ static const member_t mouse_members[] = {
 };
 
 static const class_desc_t mouse_class = {
-    .name = "mouse",
+    .name = "host_mouse",
     .doc = "The host mouse as the guest sees it: move, click, trace",
     .members = mouse_members,
     .n_members = sizeof(mouse_members) / sizeof(mouse_members[0]),

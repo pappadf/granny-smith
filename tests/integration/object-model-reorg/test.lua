@@ -9,7 +9,7 @@ for _, m in ipairs(meta.members()) do
 end
 echo(F"root children:${kids}")
 echo(F"root methods:${verbs}")
-assert(kids == " machine checkpoint pacing predecode jit recorder files debug log shell catalog appletalk", "root children in the fixed order")
+assert(kids == " machine checkpoint pacing predecode jit recorder files log shell catalog appletalk", "root children in the fixed order")
 assert(verbs == " objects attributes methods help time quit echo", "root methods (no download)")
 
 -- === files: one node for host files, images, mounts, archives ==============
@@ -84,14 +84,14 @@ assert(scheduler.mode == "turbo", "a rejected write leaves the mode")
 scheduler.run(2000000)
 local hits = debug.find.long(0x4D1F8172, 0x400000, 0x400010)
 assert(#hits == 0 or #hits > 0, "debug.find answers before a load")
-assert(debug.find.meta.path == "debug.find", "debug.find path")
+assert(debug.find.meta.path == "machine.debug.find", "debug.find path")
 debug.breakpoints.add(0x400100)
-assert(debug.breakpoints[0].meta.path == "debug.breakpoints[0]", "breakpoint entry path")
+assert(debug.breakpoints[0].meta.path == "machine.debug.breakpoints[0]", "breakpoint entry path")
 debug.breakpoints.clear()
 checkpoint.save(F"${vars.WORK_DIR}/reorg.gscp")
 checkpoint.load(F"${vars.WORK_DIR}/reorg.gscp")
 local hits2 = debug.find.long(0x4D1F8172, 0x400000, 0x400010)
-assert(debug.find.meta.path == "debug.find", "debug.find after a load")
+assert(debug.find.meta.path == "machine.debug.find", "debug.find after a load")
 
 -- === Callback-backed children have paths ===================================
 assert(machine.scsi.device.meta.path == "machine.scsi.bus.device", "collection container path")

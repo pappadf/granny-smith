@@ -295,7 +295,7 @@ static const member_t keyboard_members[] = {
 };
 
 static const class_desc_t keyboard_class = {
-    .name = "keyboard",
+    .name = "host_keyboard",
     .doc = "The host keyboard as the guest sees it: press, hold, release and type keys",
     .members = keyboard_members,
     .n_members = sizeof(keyboard_members) / sizeof(keyboard_members[0]),

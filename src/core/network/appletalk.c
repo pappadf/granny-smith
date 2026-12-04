@@ -233,6 +233,7 @@ struct atalk_conn {
     scc_t *scc;
     scheduler_t *scheduler;
     struct object *object; // machine.appletalk, once attached
+    struct object *peer_object; // machine.appletalk.peer: the network's end of the cable
     // Attached to the link.  The object model is the user's switch to take
     // the machine off the network; every frame in and out passes this guard.
     bool enabled;
@@ -1052,6 +1053,7 @@ void atalk_conn_delete(atalk_conn_t *c) {
     atalk_adsp_link_free(c->adsp);
     afp_link_free(c->afp);
     asp_link_free(c->asp);
+    object_destroy(&c->peer_object);
     object_destroy(&c->object);
     free(c);
 }
@@ -2845,12 +2847,21 @@ static const class_desc_t atalk_link_class = {
     .life = &atalk_link_life,
 };
 
+static const class_desc_t atalk_peer_class = {
+    .name = "atalk_peer",
+    .doc = "The network's end of this machine's cable: external, never saved (a restore is a server restart)",
+};
+
 // Attach the link as `appletalk` under `parent` (see the header).
 struct object *atalk_conn_attach_object(atalk_conn_t *c, struct object *parent) {
     if (!c || !parent || c->object)
         return c ? c->object : NULL;
     c->object = object_new(&atalk_link_class, c, "appletalk");
-    if (c->object)
+    if (c->object) {
         object_attach(parent, c->object);
+        c->peer_object = object_new(&atalk_peer_class, c, "peer");
+        if (c->peer_object)
+            object_attach(c->object, c->peer_object);
+    }
     return c->object;
 }

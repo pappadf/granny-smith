@@ -109,9 +109,9 @@ assert(h3[(#h3 - 1) + 1].class == "enum", "an enum attribute's value")
 
 -- === shell.usage: signature spans, and the golden texts =====================
 local u = shell.usage("debug.breakpoints.add")
-assert(u.signature == "debug.breakpoints.add <addr> [condition] [space: logical | physical]", "signature")
-assert(u.arg_spans[1][1] == 22, "first span start")
-assert(u.arg_spans[1][2] == 28, "first span end")
+assert(u.signature == "machine.debug.breakpoints.add <addr> [condition] [space: logical | physical]", "signature")
+assert(u.arg_spans[1][1] == 30, "first span start")
+assert(u.arg_spans[1][2] == 36, "first span end")
 for _, path in ipairs({"debug.breakpoints.add", "machine.floppy.drive[0].insert", "scheduler.mode", "machine.cpu.d0", "machine.floppy"}) do
     echo(F"=== USAGE ${path}")
     echo(F"${shell.usage(path).text}")
