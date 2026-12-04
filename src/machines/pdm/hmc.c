@@ -31,7 +31,7 @@
 #include "pdm.h"
 
 #include "log.h"
-#include "page_fill.h"
+
 #include "ppc.h"
 
 #include <string.h>
@@ -86,77 +86,93 @@ void pdm_hmc_init(config_t *cfg) {
 // RAM decode
 // ============================================================
 
-// Map `size` bytes of RAM (host offset `host_off`) into the window at
-// [base, base+window), wrapping so undersized banks alias — the sizing
-// probe depends on finding the aliases.
-static void map_bank_window(config_t *cfg, uint32_t base, uint32_t window, uint32_t host_off, uint32_t size) {
-    if (!size)
-        return;
-    uint8_t *host = ram_native_pointer(cfg->memory_map, 0) + host_off;
-    uint32_t pages = window >> MEM_PAGE_SHIFT;
-    uint32_t first = base >> MEM_PAGE_SHIFT;
-    for (uint32_t p = 0; p < pages; p++)
-        page_fill_identity_sv(first + p, host + ((p << MEM_PAGE_SHIFT) % size), true);
-}
+// The DRAM decode space, $00000000-$3FFFFFFF: everything the HMC decodes.
+#define HMC_DECODE_TOP 0x40000000u
 
-// Rebuild the whole DRAM decode ($00000000-$3FFFFFFF) from the current
-// config.  Called at init (power-on state) and whenever a config write
-// changes the placement-relevant fields.
-void pdm_hmc_remap(config_t *cfg) {
+// One bank window: [base, base + window) shows `size` bytes of host RAM from
+// `host_off`, wrapping so undersized banks alias -- the sizing probe depends
+// on finding the aliases.
+typedef struct {
+    uint32_t base, window, host_off, size;
+} hmc_window_t;
+
+// Most windows a configuration places: the motherboard bank and one per bank
+#define HMC_WINDOWS_MAX (1 + PDM_MAX_BANKS)
+
+// The windows the configuration places, in decode priority (a later window
+// wins where two meet), at most HMC_WINDOWS_MAX.  Returns how many.
+static int hmc_windows(config_t *cfg, hmc_window_t *w) {
     pdm_hmc_t *h = &pdm_st(cfg)->hmc;
     const pdm_board_desc_t *bd = pdm_board(cfg);
-
-    // Clear the DRAM region: unmapped pages read 0 (outside the bus-error
-    // range), so empty windows fail the probe's signature compare — the
-    // "empty banks must not echo" requirement.
-    for (uint32_t p = 0; p < (0x40000000u >> MEM_PAGE_SHIFT); p++)
-        page_clear(p);
-
+    int n = 0;
     // Motherboard bank at 0: 8 MB window, 4 MB parts alias twice.
     uint32_t mb_decode = (h->cfg_lo & HMC_MB_4MB) ? 0x400000u : 0x800000u;
-    uint32_t mb = h->mb_size < mb_decode ? h->mb_size : mb_decode;
-    map_bank_window(cfg, 0, 0x800000u, 0, mb);
-
+    w[n++] = (hmc_window_t){0, 0x800000u, 0, h->mb_size < mb_decode ? h->mb_size : mb_decode};
     if (bd->bank_layout == PDM_BANKS_FIXED) {
         // 7100/8100: bank n in its fixed 32 MB window at $01000000 +
         // n*$04000000, independent of the config.
-        for (int b = 0; b < bd->bank_count; b++)
-            map_bank_window(cfg, 0x01000000u + (uint32_t)b * 0x04000000u, 0x02000000u, h->bank_host_off[b],
-                            h->bank_size[b]);
+        for (int b = 0; b < bd->bank_count && b < PDM_MAX_BANKS; b++)
+            w[n++] = (hmc_window_t){0x01000000u + (uint32_t)b * 0x04000000u, 0x02000000u, h->bank_host_off[b],
+                                    h->bank_size[b]};
+        return n;
+    }
+    // 6100: placement is a pure function of the SIMM_BANK_SIZE code.
+    uint32_t code = (h->cfg_lo & HMC_SIMM_SIZE) >> 29;
+    if (code == 0) {
+        // Reset map ("128 MB banks"): bank 1 decodes from the motherboard
+        // top up to bank 2's window at $08000000, and again in its 128 MB
+        // probe window at $10000000; bank 2 at $08000000.  Code 0 is also
+        // the configured state when bank 2 is empty: the ROM then records
+        // bank 1 at the motherboard top (any size up to 120 MB = $08000000
+        // - 8 MB), so that is where it must be.
+        w[n++] = (hmc_window_t){0x800000u, 0x08000000u - 0x800000u, h->bank_host_off[0], h->bank_size[0]};
+        w[n++] = (hmc_window_t){0x10000000u, 0x08000000u, h->bank_host_off[0], h->bank_size[0]};
+        w[n++] = (hmc_window_t){0x08000000u, 0x08000000u, h->bank_host_off[1], h->bank_size[1]};
     } else {
-        // 6100: placement is a pure function of the SIMM_BANK_SIZE code.
-        uint32_t code = (h->cfg_lo & HMC_SIMM_SIZE) >> 29;
-        h->active_code = code;
-        if (code == 0) {
-            // Reset map ("128 MB banks"): bank 1 decodes from the
-            // motherboard top up to bank 2's window at $08000000, and again
-            // in its 128 MB probe window at $10000000; bank 2 at $08000000.
-            // Code 0 is also the configured state when bank 2 is empty:
-            // the ROM then records bank 1 at the motherboard top (any size
-            // up to 120 MB = $08000000 - 8 MB), so that is where it must be.
-            map_bank_window(cfg, 0x800000u, 0x08000000u - 0x800000u, h->bank_host_off[0], h->bank_size[0]);
-            map_bank_window(cfg, 0x10000000u, 0x08000000u, h->bank_host_off[0], h->bank_size[0]);
-            map_bank_window(cfg, 0x08000000u, 0x08000000u, h->bank_host_off[1], h->bank_size[1]);
-        } else {
-            // Sized: banks contiguous after motherboard RAM, each with a
-            // bank-size decode window.
-            uint32_t bank_decode = 0x200000u << (2 * (code - 1)); // 2/8/32 MB
-            uint32_t base = 0x800000u; // motherboard top (8 MB model)
-            for (int b = 0; b < 2; b++) {
-                map_bank_window(cfg, base, bank_decode, h->bank_host_off[b], h->bank_size[b]);
-                base += bank_decode;
-            }
+        // Sized: banks contiguous after motherboard RAM, each with a
+        // bank-size decode window.
+        uint32_t bank_decode = 0x200000u << (2 * (code - 1)); // 2/8/32 MB
+        uint32_t base = 0x800000u; // motherboard top (8 MB model)
+        for (int b = 0; b < 2; b++) {
+            w[n++] = (hmc_window_t){base, bank_decode, h->bank_host_off[b], h->bank_size[b]};
+            base += bank_decode;
         }
     }
+    return n;
+}
 
-    // The remap filled page 0 direct; reapply the slow path if active.
-    if (h->wait_state)
-        pdm_hmc_wait_state(cfg, true);
+// The DRAM decode for one page (the claim's resolve): physical page 0 is
+// the wait-state device while the timing field is zero; otherwise the bank
+// window that covers the page, or nothing -- unmapped pages read 0 (outside
+// the bus-error range), so empty windows fail the probe's signature compare
+// (the "empty banks must not echo" requirement).
+static void hmc_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    config_t *cfg = owner;
+    pdm_state_t *st = pdm_st(cfg);
+    if (page == 0 && st->hmc.wait_state) {
+        *rd = *wr = (decode_side_t){.kind = DECODE_DEVICE, .dev = &st->wait_interface, .dev_context = cfg};
+        return;
+    }
+    hmc_window_t w[HMC_WINDOWS_MAX];
+    int n = hmc_windows(cfg, w);
+    uint32_t a = page << MEM_PAGE_SHIFT;
+    uint8_t *host = NULL;
+    for (int i = 0; i < n; i++)
+        if (w[i].size && a >= w[i].base && a - w[i].base < w[i].window)
+            host = ram_native_pointer(cfg->memory_map, 0) + w[i].host_off + ((a - w[i].base) % w[i].size);
+    if (host)
+        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
+    else
+        *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
+}
 
-    // The physical map moved under the MMU's caches (identity SoA is
-    // rebuilt above; translated fills/TLBs re-resolve lazily).
-    if (cfg->ppc)
-        ppc_mmu_invalidate_all(cfg->ppc);
+// The DRAM decode follows the configuration: at power-on, after a config
+// write changes the placement-relevant fields, and after a restore.
+void pdm_hmc_remap(config_t *cfg) {
+    pdm_hmc_t *h = &pdm_st(cfg)->hmc;
+    if (pdm_board(cfg)->bank_layout != PDM_BANKS_FIXED)
+        h->active_code = (h->cfg_lo & HMC_SIMM_SIZE) >> 29;
+    memory_decode_changed(cfg->memory_map, 0, HMC_DECODE_TOP);
 }
 
 // ============================================================
@@ -219,29 +235,29 @@ static void wait_write32(void *ctx, uint32_t offset, uint32_t v) {
     STORE_BE32(pdm_wait_ram(ctx) + offset, v);
 }
 
-// Apply the wait-state mapping of physical page 0.
+// Physical page 0 changes between RAM and the wait-state device.
 static void pdm_hmc_wait_state(config_t *cfg, bool on) {
+    (void)on; // the claim reads hmc.wait_state
+    memory_decode_changed(cfg->memory_map, 0, MEM_PAGE_SIZE);
+}
+
+// Claim the DRAM decode space at construction (pdm_memory_layout); the
+// wait-state device is fixed, and the claim answers whether page 0 is it.
+void pdm_hmc_claim(config_t *cfg) {
     pdm_state_t *st = pdm_st(cfg);
-    if (on) {
-        st->wait_interface.read_uint8 = wait_read8;
-        st->wait_interface.read_uint16 = wait_read16;
-        st->wait_interface.read_uint32 = wait_read32;
-        st->wait_interface.write_uint8 = wait_write8;
-        st->wait_interface.write_uint16 = wait_write16;
-        st->wait_interface.write_uint32 = wait_write32;
-        st->wait_interface.peek_uint8 = wait_peek8;
-        st->wait_interface.peek_uint16 = wait_peek16;
-        st->wait_interface.peek_uint32 = wait_peek32;
-        page_clear(0);
-        memory_page_set_device(0, &st->wait_interface, cfg, 0);
-    } else {
-        page_fill_identity_sv(0, ram_native_pointer(cfg->memory_map, 0), true);
-    }
-    // The physical map moved under the MMU's caches (as for the remap above):
-    // the supervisor-translated tables and the translation TLB may hold page
-    // 0's previous meaning.
-    if (cfg->ppc)
-        ppc_mmu_invalidate_all(cfg->ppc);
+    st->wait_interface.read_uint8 = wait_read8;
+    st->wait_interface.read_uint16 = wait_read16;
+    st->wait_interface.read_uint32 = wait_read32;
+    st->wait_interface.write_uint8 = wait_write8;
+    st->wait_interface.write_uint16 = wait_write16;
+    st->wait_interface.write_uint32 = wait_write32;
+    st->wait_interface.peek_uint8 = wait_peek8;
+    st->wait_interface.peek_uint16 = wait_peek16;
+    st->wait_interface.peek_uint32 = wait_peek32;
+    memory_claim(
+        cfg->memory_map,
+        &(decode_claim_t){
+            .owner = cfg, .base = 0, .size = HMC_DECODE_TOP, .level = 1, .resolve = hmc_resolve, .name = "HMC DRAM"});
 }
 
 // ============================================================

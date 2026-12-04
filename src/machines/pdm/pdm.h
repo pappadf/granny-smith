@@ -333,6 +333,10 @@ void pdm_hmc_write(config_t *cfg, uint32_t offset, uint8_t value);
 // power-on mapping when called with the reset config.
 void pdm_hmc_remap(config_t *cfg);
 
+// Register the HMC's claim on the DRAM decode space (hmc.c): once, at
+// construction, before the first pdm_hmc_remap.
+void pdm_hmc_claim(config_t *cfg);
+
 // === amic.c =================================================================
 
 // AMIC answers the first 256 KB of the $50F00000 island; HMC the rest.

@@ -199,6 +199,7 @@ static void pdm_memory_layout(config_t *cfg) {
     pdm_bart_init(cfg);
 
     // DRAM bank windows per the HMC's power-on state.
+    pdm_hmc_claim(cfg);
     pdm_hmc_remap(cfg);
 }
 
