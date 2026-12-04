@@ -115,8 +115,7 @@ struct scsi_53c96 {
 
     struct scheduler *sched;
     struct scsi *bus; // bus/target model (NULL until attached)
-    scsi_53c96_irq_cb irq_cb;
-    void *irq_ctx;
+    line_t irq; // the INT output (a computed line: int_line), its receiver the board
 };
 
 // Pseudo-DMA transfer modes
@@ -157,8 +156,8 @@ static void set_int(scsi_53c96_t *c, bool active) {
         c->status &= (uint8_t)~ST_INT;
     if (c->int_line != active) {
         c->int_line = active;
-        if (c->irq_cb)
-            c->irq_cb(c->irq_ctx, active);
+        if (c->irq.on_change)
+            c->irq.on_change(c->irq.rx, active);
     }
 }
 
@@ -677,7 +676,7 @@ scsi_53c96_t *scsi_53c96_init(struct scheduler *sched, uint32_t clock_hz, checkp
     if (cp) {
         // Read straight into the chip: the block stops before `sched`, so the
         // pointers this calloc left NULL stay NULL and are re-bound by the
-        // machine (scsi_53c96_attach_bus, scsi_53c96_set_irq_callback).
+        // machine (scsi_53c96_attach_bus, the INT line's connection).
         checkpoint_load_prefix(cp, c, scsi_53c96_t);
         c->xfer_mode = XFER_IDLE; // a mid-transfer restore is not modelled
     }
@@ -715,8 +714,8 @@ void scsi_53c96_checkpoint(scsi_53c96_t *c, checkpoint_t *cp) {
     // The plain-data block only, bounded by the first pointer -- the same shape
     // via_t, scc_t, rtc_t and struct scsi use.
     //
-    // This used to be sizeof(*c), which put `sched`, `bus`, `irq_cb` and
-    // `irq_ctx` into the file: 32 of 88 bytes were host addresses, measured.
+    // This used to be sizeof(*c), which put `sched`, `bus` and the interrupt
+    // callback into the file: 32 of 88 bytes were host addresses, measured.
     // The restore overwrote them on the way back in, so it was never unsafe --
     // but it made checkpoints depend on ASLR, so the same machine saved twice
     // produced different files and "save, save again, diff" could not be used
@@ -725,14 +724,17 @@ void scsi_53c96_checkpoint(scsi_53c96_t *c, checkpoint_t *cp) {
     checkpoint_save_prefix(cp, c, scsi_53c96_t);
 }
 
-void scsi_53c96_set_irq_callback(scsi_53c96_t *c, scsi_53c96_irq_cb cb, void *context) {
+// The INT output's level: the chip's saved int_line.
+static bool int_level(void *drv) {
+    return ((scsi_53c96_t *)drv)->int_line;
+}
+
+line_t *scsi_53c96_irq_line(scsi_53c96_t *c) {
     if (!c)
-        return;
-    c->irq_cb = cb;
-    c->irq_ctx = context;
-    // Re-drive the current level so a restore re-establishes the VIA input.
-    if (cb)
-        cb(context, c->int_line);
+        return NULL;
+    c->irq.compute = int_level;
+    c->irq.drv = c;
+    return &c->irq;
 }
 
 void scsi_53c96_attach_bus(scsi_53c96_t *c, struct scsi *bus) {

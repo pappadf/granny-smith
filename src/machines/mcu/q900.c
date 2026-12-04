@@ -179,7 +179,7 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     machine_part_begin(cfg, cp, "scsi96_ext");
     st->scsi96_ext = scsi_53c96_init(cfg->scheduler, 25000000, cp);
     machine_part(cfg, cp, "scsi96_ext", part_save_scsi96, st->scsi96_ext);
-    scsi_53c96_set_irq_callback(st->scsi96_ext, q900_scsi96_ext_irq, cfg);
+    line_connect(scsi_53c96_irq_line(st->scsi96_ext), q900_scsi96_ext_irq, cfg, NULL);
     scsi_53c96_attach_bus(st->scsi96_ext, cfg->scsi2);
 
     // SONIC Ethernet (20 MHz-class part on the Q900), the EASC and the SWIM.

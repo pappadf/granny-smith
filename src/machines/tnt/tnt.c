@@ -844,7 +844,7 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     machine_part_begin(cfg, cp, "scsi96");
     st->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000, cp); // 25 MHz (OF clock-frequency)
     machine_part(cfg, cp, "scsi96", part_save_scsi96, st->scsi96);
-    scsi_53c96_set_irq_callback(st->scsi96, tnt_scsi96_irq, cfg);
+    line_connect(scsi_53c96_irq_line(st->scsi96), tnt_scsi96_irq, cfg, NULL);
     scsi_53c96_set_bus_master(st->scsi96, true); // Grand Central DBDMA channel 0
     // The Macintosh boards' slow bus: the CD-ROM bay and the external
     // connector ("a SCSI bus for external SCSI devices and for the internal
@@ -860,7 +860,7 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
         st->mesh = mesh_init(cfg->scheduler, cp);
         machine_part(cfg, cp, "mesh", part_save_mesh, st->mesh);
         mesh_attach_bus(st->mesh, cfg->scsi);
-        mesh_set_irq_callback(st->mesh, tnt_mesh_irq, cfg);
+        line_connect(mesh_irq_line(st->mesh), tnt_mesh_irq, cfg, NULL);
         mesh_set_dbdma_kick(st->mesh, tnt_mesh_dbdma_kick, cfg);
         mesh_set_dbdma_status_kick(st->mesh, tnt_mesh_dbdma_status);
         dbdma_port_t mesh_port = {

@@ -105,7 +105,7 @@ void quadra040_build_scsi0(config_t *cfg, checkpoint_t *cp, void (*irq)(void *ct
     machine_part_begin(cfg, cp, "scsi96");
     q->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000, cp);
     machine_part(cfg, cp, "scsi96", part_save_scsi96, q->scsi96);
-    scsi_53c96_set_irq_callback(q->scsi96, irq, cfg);
+    line_connect(scsi_53c96_irq_line(q->scsi96), irq, cfg, NULL);
     scsi_53c96_attach_bus(q->scsi96, cfg->scsi);
 }
 

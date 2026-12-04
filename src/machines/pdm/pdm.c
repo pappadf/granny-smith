@@ -328,14 +328,14 @@ static int pdm_init(config_t *cfg, checkpoint_t *cp) {
     machine_part_begin(cfg, cp, "scsi96");
     st->scsi96[0] = scsi_53c96_init(cfg->scheduler, 20000000, cp);
     machine_part(cfg, cp, "scsi96", part_save_scsi96, st->scsi96[0]);
-    scsi_53c96_set_irq_callback(st->scsi96[0], pdm_scsi96a_irq, cfg);
+    line_connect(scsi_53c96_irq_line(st->scsi96[0]), pdm_scsi96a_irq, cfg, NULL);
     scsi_53c96_attach_bus(st->scsi96[0], cfg->scsi);
     scsi_53c96_set_bus_master(st->scsi96[0], true); // the AMIC pump
     if (pdm_board(cfg)->has_fast_scsi) {
         machine_part_begin(cfg, cp, "scsi96_fast");
         st->scsi96[1] = scsi_53c96_init(cfg->scheduler, 40000000, cp);
         machine_part(cfg, cp, "scsi96_fast", part_save_scsi96, st->scsi96[1]);
-        scsi_53c96_set_irq_callback(st->scsi96[1], pdm_scsi96b_irq, cfg);
+        line_connect(scsi_53c96_irq_line(st->scsi96[1]), pdm_scsi96b_irq, cfg, NULL);
     }
 
     // The internal SuperDrive behind SWIM3.  No memory map: PDM decodes

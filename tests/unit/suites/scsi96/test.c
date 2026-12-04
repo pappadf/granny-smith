@@ -251,7 +251,8 @@ static void setup(void) {
     mock_reset();
     chip = scsi_53c96_init(NULL, 25000000, NULL);
     ASSERT_TRUE(chip != NULL);
-    scsi_53c96_set_irq_callback(chip, irq_cb, NULL);
+    line_connect(scsi_53c96_irq_line(chip), irq_cb, NULL, NULL);
+    irq_level = line_get(scsi_53c96_irq_line(chip)); // the receiver's copy, taken at connect
     scsi_53c96_attach_bus(chip, (struct scsi *)&mb);
 }
 static void teardown(void) {

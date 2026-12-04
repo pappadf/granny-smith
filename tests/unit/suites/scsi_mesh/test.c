@@ -246,7 +246,7 @@ static void setup(void) {
     s_m = mesh_init(NULL, NULL);
     ASSERT_TRUE(s_m != NULL);
     mesh_attach_bus(s_m, s_bus);
-    mesh_set_irq_callback(s_m, on_irq, NULL);
+    line_connect(mesh_irq_line(s_m), on_irq, NULL, NULL);
     mesh_set_dbdma_kick(s_m, on_kick, NULL);
     mesh_reset(s_m);
 }
@@ -437,7 +437,7 @@ TEST(reset_clears_state_but_keeps_the_wiring) {
 
     // Still wired: the bus, the interrupt line and the DMA channel.
     ASSERT_TRUE(s_m->bus == s_bus);
-    ASSERT_TRUE(s_m->irq_cb == on_irq);
+    ASSERT_TRUE(s_m->irq.on_change == on_irq);
     ASSERT_TRUE(s_m->dbdma_kick == on_kick);
 
     // ...and it still works afterwards.

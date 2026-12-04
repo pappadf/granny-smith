@@ -18,6 +18,7 @@
 
 #include "checkpoint.h"
 #include "irq_line.h"
+#include "line.h"
 #include "reg_port.h"
 
 #include <stdbool.h>
@@ -38,7 +39,9 @@ scsi_53c96_t *scsi_53c96_init(struct scheduler *sched, uint32_t clock_hz, checkp
 void scsi_53c96_delete(scsi_53c96_t *c);
 void scsi_53c96_checkpoint(scsi_53c96_t *c, checkpoint_t *cp);
 
-void scsi_53c96_set_irq_callback(scsi_53c96_t *c, scsi_53c96_irq_cb cb, void *context);
+// The INT output (line.h), active high: the board connects its receiver
+// (line_connect); a load restores it with the chip and calls nobody.
+line_t *scsi_53c96_irq_line(scsi_53c96_t *c);
 
 // Register file access (reg = A3..A0, i.e. the byte offset already divided
 // by the board's 16-byte spacing).

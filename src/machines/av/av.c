@@ -742,7 +742,7 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
     machine_part_begin(cfg, cp, "scsi96");
     st->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000, cp);
     machine_part(cfg, cp, "scsi96", part_save_scsi96, st->scsi96);
-    scsi_53c96_set_irq_callback(st->scsi96, av_scsi96_irq, cfg);
+    line_connect(scsi_53c96_irq_line(st->scsi96), av_scsi96_irq, cfg, NULL);
     scsi_53c96_attach_bus(st->scsi96, cfg->scsi);
     // The HAL polls PSC-VIA2 IFR bit 0 for the chip's DREQ (see psc.c).
     av_psc_set_dreq_query(st->psc, (av_psc_dreq_fn)scsi_53c96_dreq, st->scsi96);

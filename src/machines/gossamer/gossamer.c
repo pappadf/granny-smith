@@ -364,7 +364,7 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     st->mesh = mesh_init(cfg->scheduler, cp);
     machine_part(cfg, cp, "mesh", part_save_mesh, st->mesh);
     mesh_attach_bus(st->mesh, cfg->scsi);
-    mesh_set_irq_callback(st->mesh, gos_mesh_irq, cfg);
+    line_connect(mesh_irq_line(st->mesh), gos_mesh_irq, cfg, NULL);
     mesh_set_dbdma_kick(st->mesh, gos_mesh_dbdma_kick, cfg);
     // The SCSI bus of every card in a PCI socket that brings one; the slot
     // walk above seated the cards.
