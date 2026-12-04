@@ -12,6 +12,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "memory.h"
+#include "reg_port.h"
 #include "scheduler.h"
 #include "via.h"
 
@@ -38,7 +39,7 @@ typedef enum asc_mix {
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
 // Creates and initialises an ASC instance, registering it in the memory map
-asc_t *asc_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *checkpoint);
+asc_t *asc_init(scheduler_t *scheduler, checkpoint_t *checkpoint);
 
 // Frees all resources associated with an ASC instance
 void asc_delete(asc_t *asc);
@@ -82,7 +83,9 @@ void asc_set_fifo_only(asc_t *asc);
 
 // === Operations ===
 
-// Get the memory-mapped I/O interface for machine-level address decode
-const memory_interface_t *asc_get_memory_interface(asc_t *asc);
+// The chip's registers in its own terms: `reg` is the offset in its 4 KB
+// space (the sample RAM below $800, the register file above).  The board
+// decodes the window and calls the port.
+extern const reg_port8_t asc_reg_port;
 
 #endif // ASC_H

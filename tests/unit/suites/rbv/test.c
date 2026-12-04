@@ -255,15 +255,14 @@ TEST(test_asc_to_rbv_chain) {
     rwr(RV_IER, 0x90); // sound interrupts enabled
 
     s_cb = NULL;
-    asc_t *asc = asc_init(NULL, (scheduler_t *)0x1, NULL);
+    asc_t *asc = asc_init((scheduler_t *)0x1, NULL);
     ASSERT_TRUE(asc != NULL);
     asc_set_irq_handler(asc, asc_to_rbv, g_rbv);
-    const memory_interface_t *aif = asc_get_memory_interface(asc);
 
     // FIFO mode; fill channel A to the half threshold
-    aif->write_uint8(asc, R_MODE, 1);
+    asc_reg_port.write(asc, R_MODE, 1);
     for (int i = 0; i < 512; i++)
-        aif->write_uint8(asc, 0x000, 0x80);
+        asc_reg_port.write(asc, 0x000, 0x80);
     ASSERT_EQ_INT(g_irq_rises, 0);
 
     // One drain tick crosses below 512: half-empty latches and propagates
@@ -274,7 +273,7 @@ TEST(test_asc_to_rbv_chain) {
     ASSERT_EQ_INT(rrd(RV_IFR), 0x90); // any-pending | RvSndIRQ
 
     // Servicing the ASC (read ascFifoInt, read-clears) releases the chain
-    ASSERT_EQ_INT(aif->read_uint8(asc, R_FIFOINT), 0x01);
+    ASSERT_EQ_INT(asc_reg_port.read(asc, R_FIFOINT, false), 0x01);
     ASSERT_EQ_INT(g_irq_falls, 1);
     ASSERT_EQ_INT(rrd(RV_IFR), 0x00);
 

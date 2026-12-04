@@ -69,7 +69,8 @@ const board_io_range_t *mdu_io_ranges(void);
      NULL,    NULL,    "scsi_reg",     .reg_shift = 4,     .reg_mask = 7}
 #define MDU_IO_ROW_SCSI_BLIND                                                                                          \
     {0x12000, 0x14000, BOARD_DEV_SCSI, MDU_DEV_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_blind"}
-#define MDU_IO_ROW_ASC {0x14000, 0x16000, BOARD_DEV_ASC, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "asc"}
+#define MDU_IO_ROW_ASC                                                                                                 \
+    {0x14000, 0x16000, BOARD_DEV_ASC, MDU_DEV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "asc", .reg_mask = 0xFFF}
 // SWIM (SWIM2 on Sonora), the colour DAC (Bt450 / Ariel) and the RBV register file.
 #define MDU_IO_ROW_SWIM(name)                                                                                          \
     {0x16000, 0x18000, BOARD_DEV_FLOPPY, MDU_DEV_IO_PENALTY, BOARD_IO_REG,                                             \

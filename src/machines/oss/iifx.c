@@ -175,7 +175,6 @@ typedef struct iifx_state {
     m68k_board_overlay_t overlay; // ROM at $00000000 until the first ROM-window access
     mmu_state_t *mmu;
 
-    const memory_interface_t *asc_iface;
     const memory_interface_t *oss_iface;
     const memory_interface_t *scc_iop_iface;
     const memory_interface_t *swim_iop_iface;
@@ -1052,7 +1051,7 @@ static const board_io_range_t iifx_io_ranges_tbl[] = {
      .dir = BOARD_IO_DIR_READ},
     {IO_SCSI_DRQ_W, IO_SCSI_DRQ_W_END, BOARD_DEV_SCSI, IIFX_SCSI_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_drq_w",
      .dir = BOARD_IO_DIR_WRITE},
-    {IO_ASC, IO_ASC_END, BOARD_DEV_ASC, IIFX_ASC_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "asc"},
+    {IO_ASC, IO_ASC_END, BOARD_DEV_ASC, IIFX_ASC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "asc", .reg_mask = 0xFFF},
     {IO_SWIM_IOP, IO_SWIM_IOP_END, BOARD_DEV_SWIM_IOP, IIFX_IOP_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "swim_iop"},
     {IO_BIU, IO_BIU_END, BOARD_DEV_VIA1, IIFX_BIU_IO_PENALTY, BOARD_IO_NORMAL, iifx_io_biu_read, iifx_io_biu_write,
      "biu"},
@@ -1075,12 +1074,11 @@ static void iifx_io_bind(board_io_t *io, config_t *cfg, iifx_state_t *st, const 
     board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
     io->handle[BOARD_DEV_SCC_IOP] = st->scc_iop;
     board_io_bind_port(io, BOARD_DEV_SCSI, cfg->scsi, &ncr5380_reg_port);
-    io->handle[BOARD_DEV_ASC] = st->asc;
+    board_io_bind_port(io, BOARD_DEV_ASC, st->asc, &asc_reg_port);
     io->handle[BOARD_DEV_SWIM_IOP] = st->swim_iop;
     io->handle[BOARD_DEV_OSS] = st->oss;
 
     io->iface[BOARD_DEV_SCC_IOP] = st->scc_iop_iface;
-    io->iface[BOARD_DEV_ASC] = st->asc_iface;
     io->iface[BOARD_DEV_SWIM_IOP] = st->swim_iop_iface;
     io->iface[BOARD_DEV_OSS] = st->oss_iface;
 }
@@ -1427,7 +1425,7 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     machine_part(cfg, checkpoint, "scsi", part_save_scsi, cfg->scsi);
 
     machine_part_begin(cfg, checkpoint, "asc");
-    st->asc = asc_init(NULL, cfg->scheduler, checkpoint);
+    st->asc = asc_init(cfg->scheduler, checkpoint);
     machine_part(cfg, checkpoint, "asc", part_save_asc, st->asc);
     machine_part_begin(cfg, checkpoint, "floppy");
     asc_set_mix(st->asc, ASC_MIX_CH_A); // internal speaker takes the left channel
@@ -1445,8 +1443,6 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     machine_part_begin(cfg, checkpoint, "adb");
     cfg->adb = adb_init(NULL, cfg->scheduler, checkpoint);
     machine_part(cfg, checkpoint, "adb", part_save_adb, cfg->adb);
-
-    st->asc_iface = asc_get_memory_interface(st->asc);
 
     machine_part_begin(cfg, checkpoint, "oss");
     st->oss = oss_init(iifx_oss_irq_changed, iifx_oss_control, cfg, cfg->scheduler, checkpoint);

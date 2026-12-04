@@ -67,10 +67,7 @@ const reg_port8_t via_reg_port = {.read = stub_port_read, .write = stub_port_wri
 const reg_port8_t scc_reg_port = {.read = stub_port_read, .write = stub_port_write};
 const reg_port8_t ncr5380_reg_port = {.read = stub_port_read, .write = stub_port_write};
 const reg_port8_t floppy_reg_port = {.read = stub_port_read, .write = stub_port_write};
-const memory_interface_t *asc_get_memory_interface(asc_t *a) {
-    (void)a;
-    return NULL;
-}
+const reg_port8_t asc_reg_port = {.read = stub_port_read, .write = stub_port_write};
 const memory_interface_t *rbv_get_memory_interface(rbv_t *r) {
     (void)r;
     return NULL;
@@ -134,7 +131,7 @@ TEST(test_glue_addr_map) {
     // SCC + SCSI register window + ASC + SWIM: normal offset, penalty 2.
     expect_window(g, GLUE_MIRROR, 0x04000, BOARD_DEV_SCC, "scc", 2, BOARD_IO_REG);
     expect_window(g, GLUE_MIRROR, 0x10000, BOARD_DEV_SCSI, "scsi_reg", 2, BOARD_IO_REG);
-    expect_window(g, GLUE_MIRROR, 0x14000, BOARD_DEV_ASC, "asc", 2, BOARD_IO_NORMAL);
+    expect_window(g, GLUE_MIRROR, 0x14000, BOARD_DEV_ASC, "asc", 2, BOARD_IO_REG);
     // The SWIM window carries its own stride: the chip's A0-A3 are wired to
     // A9-A12, so the table decodes the register index rather than handing the
     // chip a bus offset.
@@ -168,7 +165,7 @@ TEST(test_mdu_addr_map) {
     expect_window(m, MDU_MIRROR, 0x06000, BOARD_DEV_SCSI, "scsi_drq", 2, BOARD_IO_DACK);
     expect_window(m, MDU_MIRROR, 0x10000, BOARD_DEV_SCSI, "scsi_reg", 2, BOARD_IO_REG);
     expect_window(m, MDU_MIRROR, 0x12000, BOARD_DEV_SCSI, "scsi_blind", 2, BOARD_IO_DACK);
-    expect_window(m, MDU_MIRROR, 0x14000, BOARD_DEV_ASC, "asc", 2, BOARD_IO_NORMAL);
+    expect_window(m, MDU_MIRROR, 0x14000, BOARD_DEV_ASC, "asc", 2, BOARD_IO_REG);
     expect_window(m, MDU_MIRROR, 0x16000, BOARD_DEV_FLOPPY, "swim", 2, BOARD_IO_REG);
     // The two MDU-only windows: VDAC ($24000) + RBV ($26000).
     expect_window(m, MDU_MIRROR, 0x24000, BOARD_DEV_VDAC, "vdac", 2, BOARD_IO_NORMAL);

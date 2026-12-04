@@ -262,13 +262,12 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, 
 // ============================================================================
 
 static asc_t *g_asc;
-static const memory_interface_t *g_if;
-
+// The chip by its own offsets, through its register port
 static uint8_t rd(uint32_t addr) {
-    return g_if->read_uint8(g_asc, addr);
+    return asc_reg_port.read(g_asc, addr, false);
 }
 static void wr(uint32_t addr, uint8_t v) {
-    g_if->write_uint8(g_asc, addr, v);
+    asc_reg_port.write(g_asc, addr, v);
 }
 
 // Fresh chip wired to the stub scheduler + VIA, all recorders reset
@@ -289,11 +288,9 @@ static void fresh(void) {
     s_open_rate = 0;
     s_open_channels = 0;
     s_set_rate = 0;
-    g_asc = asc_init(NULL, (scheduler_t *)0x1, NULL);
+    g_asc = asc_init((scheduler_t *)0x1, NULL);
     ASSERT_TRUE(g_asc != NULL);
     asc_set_via(g_asc, (via_t *)0x1); // drives CB1 to its idle-HIGH state
-    g_if = asc_get_memory_interface(g_asc);
-    ASSERT_TRUE(g_if != NULL);
 }
 
 // ============================================================================
@@ -633,12 +630,11 @@ TEST(test_restore_running_chip_schedules_no_drain) {
 
     // Restore into a second instance: it is running, yet arms nothing.
     s_period_n = 0;
-    asc_t *restored = asc_init(NULL, (scheduler_t *)0x1, (checkpoint_t *)0x1);
+    asc_t *restored = asc_init((scheduler_t *)0x1, (checkpoint_t *)0x1);
     ASSERT_TRUE(restored != NULL);
     ASSERT_EQ_INT((int)s_cp_r, (int)s_cp_w); // the whole saved block was read
     ASSERT_EQ_INT((int)s_period_n, 0);
-    const memory_interface_t *rif = asc_get_memory_interface(restored);
-    ASSERT_EQ_INT(rif->read_uint8(restored, R_MODE), 1); // and it is running
+    ASSERT_EQ_INT(asc_reg_port.read(restored, R_MODE, false), 1); // and it is running
 
     // The re-inserted event firing keeps a single chain: it re-arms exactly
     // one event, on the restored chip.

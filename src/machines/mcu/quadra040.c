@@ -123,7 +123,7 @@ void quadra040_build_sonic_asc_floppy(config_t *cfg, checkpoint_t *cp, void (*so
     }
 
     machine_part_begin(cfg, cp, "asc");
-    q->asc = asc_init(NULL, cfg->scheduler, cp); // EASC: ASC-compatible core
+    q->asc = asc_init(cfg->scheduler, cp); // EASC: ASC-compatible core
     machine_part(cfg, cp, "asc", part_save_asc, q->asc);
     asc_set_mix(q->asc, ASC_MIX_CH_A);
     asc_set_irq_handler(q->asc, asc_irq, cfg);
@@ -196,7 +196,7 @@ void quadra040_io_bind(config_t *cfg) {
     board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
     board_io_bind_port(io, BOARD_DEV_VIA2, cfg->via2, &via_reg_port);
     board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
-    board_io_bind_dev(io, BOARD_DEV_ASC, q->asc, asc_get_memory_interface(q->asc));
+    board_io_bind_port(io, BOARD_DEV_ASC, q->asc, &asc_reg_port);
     board_io_bind_port(io, BOARD_DEV_FLOPPY, cfg->floppy, &floppy_reg_port);
     board_io_bind_port(io, BOARD_DEV_SCSI96, q->scsi96, &scsi_53c96_reg_port);
 }

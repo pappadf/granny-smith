@@ -67,7 +67,7 @@ int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spe
     scsi_set_irq_callback(cfg->scsi, rbv_board_scsi_irq, slots->rbv); // through the RBV, not a VIA2
 
     machine_part_begin(cfg, cp, "asc");
-    struct asc *asc = *slots->asc = asc_init(NULL, cfg->scheduler, cp);
+    struct asc *asc = *slots->asc = asc_init(cfg->scheduler, cp);
     if (!asc)
         return -1;
     if (spec->asc_version)

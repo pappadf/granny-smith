@@ -126,8 +126,10 @@ typedef struct board_io_range {
     // = every byte address; 1/0 the upper byte of a 16-bit bus, 1/1 the
     // lower.  Any other lane does not reach the chip: a read returns
     // `lane_idle`, a write is dropped.
-    uint8_t reg_shift, reg_mask;
-    uint8_t reg_shift1, reg_mask1;
+    uint8_t reg_shift;
+    uint16_t reg_mask;
+    uint8_t reg_shift1;
+    uint16_t reg_mask1;
     uint8_t lane_mask, lane_sel, lane_idle;
     // BOARD_IO_REG and BOARD_IO_DACK rows: the directions the row serves
     // (BOARD_IO_DIR_*; 0 = both).  The other reads the unmapped value and

@@ -345,7 +345,7 @@ static void memc_via2_ifr_write(config_t *cfg, uint32_t win_off, uint32_t addr, 
      .reg_mask = 15},                                                                                                  \
     /* The pseudo-DMA port: the SCSI Manager moves longwords through it. */                                            \
     {0x10100, 0x10200, BOARD_DEV_SCSI96, MEMC_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_pdma"},                     \
-    {0x14000, 0x16000, BOARD_DEV_ASC, MEMC_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sound"},                          \
+    {0x14000, 0x16000, BOARD_DEV_ASC, MEMC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "sound", .reg_mask = 0xFFF},                          \
     {0x18000, 0x1A000, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, memc_iosb_read, memc_iosb_write, iosb_name},               \
     {0x1E000, 0x20000, BOARD_DEV_FLOPPY, MEMC_SWIM_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "swim2", .reg_shift = 9, .reg_mask = 15}
 // clang-format on

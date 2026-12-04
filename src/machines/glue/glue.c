@@ -51,7 +51,7 @@ int glue_build_peripherals(config_t *cfg, checkpoint_t *cp, glue_state_t *st, co
     scsi_set_via(cfg->scsi, cfg->via2);
 
     machine_part_begin(cfg, cp, "asc");
-    st->asc = asc_init(NULL, cfg->scheduler, cp);
+    st->asc = asc_init(cfg->scheduler, cp);
     machine_part(cfg, cp, "asc", part_save_asc, st->asc);
     asc_set_via(st->asc, cfg->via2);
     asc_set_mix(st->asc, desc->asc_mix); // board speaker fold (not checkpointed)
