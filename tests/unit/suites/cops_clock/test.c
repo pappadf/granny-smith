@@ -188,10 +188,11 @@ static cops_t *setup(void) {
     return c;
 }
 
-// The host jams one command byte onto port A.
+// The host jams one command byte onto port A: a write that drives the whole
+// port (the written pulse, via_set_port_written).
 static void command(cops_t *c, uint8_t cmd) {
     s_porta_out = cmd;
-    cops_via_output(c, 0, cmd);
+    cops_via_written(c, cmd, 0xFF);
 }
 
 // Read the clock and return the six bytes after the $80 lead-in.

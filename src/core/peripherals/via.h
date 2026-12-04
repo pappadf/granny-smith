@@ -11,6 +11,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "irq_line.h"
+#include "line.h"
 #include "reg_port.h"
 #include "scheduler.h"
 
@@ -115,6 +116,14 @@ static inline uint8_t via_setclr(uint8_t reg, uint8_t value, uint8_t mask) {
 
 // Re-drive outputs after initialization of dependent devices (e.g., floppy)
 void via_redrive_outputs(via_t *via);
+
+// The board's pulls on a port's pins: an undriven pin reads its pull, and the
+// level the board hears is (output & direction) | (pull & ~direction).  A
+// port's level reaches the board when it changes (its first write always).
+void via_set_port_pull(via_t *via, unsigned port, uint8_t pull);
+// A pulse on every write of the port's output or direction register, for a
+// receiver that acts on the write itself rather than on a level change.
+void via_set_port_written(via_t *via, unsigned port, void (*fn)(void *ctx, uint8_t out, uint8_t ddr), void *ctx);
 
 // Install optional port-A data hooks (see via_porta_read_fn / via_porta_write_fn).
 // Pass NULL hooks to detach.  `ctx` is passed to both.

@@ -38,10 +38,12 @@ void cops_checkpoint(cops_t *cops, checkpoint_t *cp);
 
 // === VIA1 hookup ============================================================
 
-// Called from VIA1's output callback on every port change.  port 0 = A
-// (command jam, gated on DDRA), port 1 = B (PB0 reset line).  value is the
-// driven output (ORx & DDRx).
+// Called from VIA1's output callback on a port change: port 1 = B (PB0 reset
+// line); value is the port's level.  Port A's command jam is a write, not a
+// level change (cops_via_written).
 void cops_via_output(cops_t *cops, uint8_t port, uint8_t value);
+// VIA1 port A's written pulse (via_set_port_written): the command jam.
+void cops_via_written(void *cops, uint8_t out, uint8_t ddr);
 
 // === Host input injection ===================================================
 

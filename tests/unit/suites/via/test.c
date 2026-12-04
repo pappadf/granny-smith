@@ -162,12 +162,26 @@ static void irq_sink(void *ctx, bool active) {
 // Counts port-B publications and keeps the last one, for the PB7 tests.
 static int s_pb_calls;
 static uint8_t s_pb_last;
+static int s_pa_calls;
+static uint8_t s_pa_last;
 static void output_sink(void *ctx, uint8_t port, uint8_t value) {
     (void)ctx;
     if (port == 1) {
         s_pb_calls++;
         s_pb_last = value;
+    } else {
+        s_pa_calls++;
+        s_pa_last = value;
     }
+}
+// The written pulse: every write of ORA or DDRA.
+static int s_written;
+static uint8_t s_written_out, s_written_ddr;
+static void written_sink(void *ctx, uint8_t out, uint8_t ddr) {
+    (void)ctx;
+    s_written++;
+    s_written_out = out;
+    s_written_ddr = ddr;
 }
 static void shift_sink(void *ctx, uint8_t value) {
     (void)ctx;
@@ -666,6 +680,54 @@ TEST(test_peek_reports_without_clearing) {
     via_delete(via);
 }
 
+// A port's level reaches the board when it changes, and its first write
+// always: rewriting the same bits publishes nothing; with the board's pulls,
+// an undriven pin reads its pull and a direction change that leaves every
+// pin's level alone is no change.
+TEST(test_port_publishes_level_changes) {
+    via_t *via = make_via(CA2_INPUT_NEG);
+    s_pa_calls = 0;
+    wr(via, REG_ORA, 0x00); // first write: published, whatever the level
+    ASSERT_EQ_INT(s_pa_calls, 1);
+    ASSERT_EQ_INT(s_pa_last, 0x00);
+    wr(via, REG_ORA, 0x00);
+    wr(via, REG_DDRA, 0x00);
+    ASSERT_EQ_INT(s_pa_calls, 1); // nothing changed
+    wr(via, REG_ORA, 0x5A); // inputs: no pin moves
+    ASSERT_EQ_INT(s_pa_calls, 1);
+    wr(via, REG_DDRA, 0x0F);
+    ASSERT_EQ_INT(s_pa_calls, 2);
+    ASSERT_EQ_INT(s_pa_last, 0x0A);
+
+    // Pulled up: an undriven pin reads 1; turning a pin driven high into an
+    // input leaves the level alone
+    via_set_port_pull(via, 0, 0xF0);
+    wr(via, REG_DDRA, 0x0F); // the pulls now show: F0 | 0A
+    ASSERT_EQ_INT(s_pa_calls, 3);
+    ASSERT_EQ_INT(s_pa_last, 0xFA);
+    wr(via, REG_ORA, 0xFA);
+    wr(via, REG_DDRA, 0xFF); // drives what the pulls showed
+    ASSERT_EQ_INT(s_pa_calls, 3);
+    via_delete(via);
+}
+
+// The written pulse fires on every write of the output or direction
+// register, the same byte twice included.
+TEST(test_port_written_pulse) {
+    via_t *via = make_via(CA2_INPUT_NEG);
+    s_written = 0;
+    via_set_port_written(via, 0, written_sink, NULL);
+    wr(via, REG_ORA, 0x00);
+    wr(via, REG_DDRA, 0xFF);
+    wr(via, REG_DDRA, 0xFF);
+    ASSERT_EQ_INT(s_written, 3);
+    ASSERT_EQ_INT(s_written_out, 0x00);
+    ASSERT_EQ_INT(s_written_ddr, 0xFF);
+    wr(via, REG_ORB, 0x12); // the other port's writes are not this port's
+    ASSERT_EQ_INT(s_written, 3);
+    via_delete(via);
+}
+
 // The register select is four pins: RS 16 + n selects register n.
 TEST(test_register_select_is_four_bits) {
     via_t *via = make_via(CA2_INPUT_NEG);
@@ -715,6 +777,8 @@ int main(void) {
     RUN(test_t1_free_run_rearms);
     RUN(test_peek_reports_without_clearing);
     RUN(test_register_select_is_four_bits);
+    RUN(test_port_publishes_level_changes);
+    RUN(test_port_written_pulse);
     RUN(test_control_lines_idle_high_at_power_on);
     fprintf(stderr, "All VIA control-line tests passed\n");
     return 0;

@@ -1132,6 +1132,9 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     cfg->via2 = via_init(cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via2", lisa_via2_output,
                          lisa_via_shift_out, lisa_via2_irq, cfg, checkpoint);
     machine_part(cfg, checkpoint, "via2", part_save_via, cfg->via2);
+    // Port B's lines to the ProFile are open-collector and pulled up: an
+    // undriven pin reads high (CMD/ is asserted only when driven low).
+    via_set_port_pull(cfg->via2, 1, 0xFF);
 
     // Register each VIA at its Lisa physical I/O base through the stride
     // adapter.  16 registers: VIA1 spans 16*2=32 bytes from $DD81, VIA2 uses an
@@ -1155,6 +1158,9 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // COPS keyboard/mouse/clock/power microcontroller on VIA1 port A.
     machine_part_begin(cfg, checkpoint, "cops");
     ls->cops = cops_init(cfg->via1, cfg->scheduler, checkpoint);
+    // The COPS latches a command on every write that drives port A whole,
+    // the same byte twice included: a written pulse, not a level.
+    via_set_port_written(cfg->via1, 0, cops_via_written, ls->cops);
     cops_set_power_off_handler(ls->cops, lisa_power_down, cfg); // the OS switching the supply off
     machine_part(cfg, checkpoint, "cops", cops_checkpoint_part, ls->cops);
 
