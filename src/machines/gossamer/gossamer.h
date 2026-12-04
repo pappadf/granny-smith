@@ -350,7 +350,9 @@ void gos_tda7433_gains(void *ctx, uint32_t *gl_x65536, uint32_t *gr_x65536, bool
 #define GOS_HR_ATA_END 0x22000u
 
 // gossamer_bmac.c — the Ethernet cell
-void gos_bmac_init(config_t *cfg, checkpoint_t *cp); // the cell, its IRQ and DBDMA ports 2/3
+void gos_bmac_init(config_t *cfg);
+// Load the cell over one as built (gos_bmac_checkpoint_save's block).
+void gos_bmac_load(config_t *cfg, checkpoint_t *cp); // the cell, its IRQ and DBDMA ports 2/3
 void gos_bmac_reset(config_t *cfg);
 void gos_bmac_teardown(config_t *cfg);
 void gos_bmac_checkpoint_save(config_t *cfg, checkpoint_t *cp);
@@ -368,7 +370,9 @@ uint16_t gos_bmac_peek16(config_t *cfg, uint32_t off);
 uint32_t gos_bmac_peek32(config_t *cfg, uint32_t off);
 void gos_bmac_write32(config_t *cfg, uint32_t off, uint32_t value);
 
-void gos_ata_init(config_t *cfg, checkpoint_t *cp); // channels, ATAPI bus, DBDMA ports
+void gos_ata_init(config_t *cfg);
+// Load the cells over the ones built (gos_ata_checkpoint_save's block).
+void gos_ata_load(config_t *cfg, checkpoint_t *cp); // channels, ATAPI bus, DBDMA ports
 void gos_ata_reset(config_t *cfg);
 void gos_ata_teardown(config_t *cfg);
 void gos_ata_checkpoint_save(config_t *cfg, checkpoint_t *cp);

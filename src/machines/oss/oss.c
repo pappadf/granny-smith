@@ -373,8 +373,7 @@ static void oss_set_power_on_defaults(oss_t *oss) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(oss_t, irq_cb);
 
-oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, struct scheduler *scheduler,
-                checkpoint_t *checkpoint) {
+oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, struct scheduler *scheduler) {
     oss_t *oss = calloc(1, sizeof(*oss));
     if (!oss)
         return NULL;
@@ -385,13 +384,14 @@ oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, str
     oss->scheduler = scheduler;
     oss_set_power_on_defaults(oss);
 
-    if (checkpoint) {
-        // Mirrors oss_checkpoint: one blob, so the two halves cannot drift.
-        checkpoint_load_prefix(checkpoint, oss, oss_t);
-    }
-
     oss_attach_object(oss);
     return oss;
+}
+
+// Load a saved OSS over one as built: one blob mirroring oss_checkpoint, so
+// the two halves cannot drift.
+void oss_load(oss_t *oss, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, oss, oss_t);
 }
 
 // Frees an OSS instance.

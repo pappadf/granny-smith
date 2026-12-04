@@ -222,7 +222,7 @@ static bool custom_configure(backend *b, const char *cpu_name, const char *fpu_n
         return true;
     if (CTX->cpu)
         cpu_delete(CTX->cpu);
-    CTX->cpu = cpu_init(model, NULL);
+    CTX->cpu = cpu_init(model);
     if (!CTX->cpu) {
         snprintf(err, errlen, "cpu_init(%s) failed", cpu_name);
         return false;

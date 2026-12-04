@@ -82,7 +82,7 @@ static int custom_open(ppc_backend *self, char *err, size_t errlen) {
         snprintf(err, errlen, "out of memory");
         return -1;
     }
-    CTX->memory = memory_map_init(32, TEST_RAM_SIZE, TEST_ROM_SIZE, MEMORY_BUS_ERR_NONE, NULL, NULL);
+    CTX->memory = memory_map_init(32, TEST_RAM_SIZE, TEST_ROM_SIZE, MEMORY_BUS_ERR_NONE, NULL);
     if (!CTX->memory) {
         snprintf(err, errlen, "memory_map_init failed");
         return -1;
@@ -101,7 +101,7 @@ static int custom_open(ppc_backend *self, char *err, size_t errlen) {
     // predecoded handlers would go untested.  The rule is a performance
     // heuristic, so the conformance replay switches it off.
     predecode_set_thrash_ratio(0);
-    P = ppc_init(NULL, g_backend_model);
+    P = ppc_init(g_backend_model);
     if (!P) {
         snprintf(err, errlen, "ppc_init failed");
         return -1;

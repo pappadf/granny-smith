@@ -444,22 +444,24 @@ static void compact_bbu_overlay_init(config_t *cfg) {
 // The BBU overlay is no VIA output, so a restore cannot re-derive it: it rides
 // in its own part.  (The PAL boards' overlay is VIA PA4, re-driven on restore.)
 static void part_save_compact_bbu(void *obj, checkpoint_t *cp) {
-    compact_state_t *st = obj;
+    compact_state_t *st = compact_st((config_t *)obj);
     CP_FIELD(system_write_checkpoint_data, cp, st->overlay.armed);
+}
+
+// Load the part over the board as built.
+static void part_load_compact_bbu(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
+    compact_state_t *st = compact_st(cfg);
+    bool armed = true;
+    CP_FIELD(system_read_checkpoint_data, cp, armed);
+    if (!armed)
+        m68k_board_overlay_drop(&st->overlay);
 }
 
 // Register (and on a restore, read) the BBU part; the layout armed the overlay,
 // so a post-overlay snapshot drops it again.
 static void compact_bbu_part(config_t *cfg, checkpoint_t *cp) {
-    compact_state_t *st = compact_st(cfg);
-    machine_part_begin(cfg, cp, "compact");
-    if (cp) {
-        bool armed = true;
-        CP_FIELD(system_read_checkpoint_data, cp, armed);
-        if (!armed)
-            m68k_board_overlay_drop(&st->overlay);
-    }
-    machine_part(cfg, cp, "compact", part_save_compact_bbu, st);
+    machine_part_obj(cfg, cp, "compact", part_save_compact_bbu, part_load_compact_bbu, cfg);
 }
 
 // ============================================================
@@ -510,10 +512,9 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
     cfg->machine_context = st;
 
     // Initialise parameterised memory: 24-bit address space, configured RAM, the model's ROM
-    machine_part_begin(cfg, checkpoint, "memory");
     cfg->memory_map = memory_map_init(cfg->machine->address_bits, cfg->ram_size, cfg->machine->rom_size,
-                                      MEMORY_BUS_ERR_NONE, &cfg->build_opts.rom, checkpoint); // no bus-error watchdog
-    machine_part(cfg, checkpoint, "memory", part_save_memory, cfg->memory_map);
+                                      MEMORY_BUS_ERR_NONE, &cfg->build_opts.rom); // no bus-error watchdog
+    machine_part_obj(cfg, checkpoint, "memory", part_save_memory, part_load_memory, cfg->memory_map);
 
     // Populate the family memory layout (RAM/ROM page table + Phase Read)
     compact_memory_layout_init(cfg);
@@ -521,7 +522,6 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
     // A restore re-derives it from the VIA instead (via_redrive_outputs).
     // The BBU arms its own access-dropped overlay here, and a restore drops
     // it again from the board's part (compact_bbu_part).
-    machine_part_begin(cfg, checkpoint, "cpu");
     if (board->bbu)
         compact_bbu_overlay_init(cfg);
     else {
@@ -537,13 +537,12 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
     // derives cfg->cpu_arch from the profile unconditionally, so a profile
     // that ever disagreed with a hardcoded core here would tag the machine
     // with an arch it is not running.
-    cfg->cpu = cpu_init(cfg->machine->cpu_model, checkpoint);
-    machine_part(cfg, checkpoint, "cpu", part_save_cpu, cfg->cpu);
+    cfg->cpu = cpu_init(cfg->machine->cpu_model);
+    machine_part_obj(cfg, checkpoint, "cpu", part_save_cpu, part_load_cpu, cfg->cpu);
 
-    machine_part_begin(cfg, checkpoint, "scheduler");
     sched_cpu_if_t cpu_if = cpu_sched_if(cfg->cpu); // the 68K main-CPU seam adapter
-    cfg->scheduler = scheduler_init(&cpu_if, checkpoint);
-    machine_part(cfg, checkpoint, "scheduler", part_save_scheduler, cfg->scheduler);
+    cfg->scheduler = scheduler_init(&cpu_if);
+    machine_part_obj(cfg, checkpoint, "scheduler", part_save_scheduler, part_load_scheduler, cfg->scheduler);
     // Average CPI for the 7.8336 MHz 68000: the Plus retires ~783k
     // instructions per emulated second (~0.78 MIPS, slightly above the
     // ~0.7 MIPS of real hardware). Calibrated against MusicWorks 0.42: its
@@ -583,9 +582,8 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
     scc_set_clocks(cfg->scc, 7833600, 3686400);
 
     // The machine's connection to the AppleTalk network, through the SCC.
-    machine_part_begin(cfg, checkpoint, "appletalk");
-    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc, checkpoint);
-    machine_part(cfg, checkpoint, "appletalk", part_save_atalk, cfg->atalk);
+    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
+    machine_part_obj(cfg, checkpoint, "appletalk", part_save_atalk, part_load_atalk, cfg->atalk);
     machine_part_imagewriter(cfg, checkpoint, false);
 
     // 7.8336 MHz / 783.36 kHz = exactly 10, so this is the literal it replaces.

@@ -1064,6 +1064,7 @@ static void describe_construction(config_t *cfg) {
 }
 
 MACHINE_PART_SAVE(scheduler_checkpoint_events, struct scheduler)
+MACHINE_PART_LOAD_EXTERN(events, scheduler_restore_events, struct scheduler)
 
 // Put the running machine's memory map back after a build selected its own:
 // the aliases memory_map_select derives, plus the access pair the CPU had
@@ -1192,10 +1193,7 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
 
     // The event queue is the checkpoint's last part, restored once every
     // event source has been constructed and registered its types.
-    machine_part_begin(cfg, checkpoint, "events");
-    if (checkpoint)
-        scheduler_restore_events(cfg->scheduler, checkpoint);
-    machine_part(cfg, checkpoint, "events", scheduler_checkpoint_events_part, cfg->scheduler);
+    machine_part_obj(cfg, checkpoint, "events", scheduler_checkpoint_events_part, part_load_events, cfg->scheduler);
     s_constructing = false;
     event_hold(0);
 

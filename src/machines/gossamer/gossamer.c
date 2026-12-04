@@ -219,19 +219,39 @@ void gos_nvram_clear(config_t *cfg) {
 
 // Saves the board's own part.
 static void part_save_gossamer_board(void *obj, checkpoint_t *cp) {
-    gossamer_state_t *st = obj;
+    gossamer_state_t *st = gos_st((config_t *)obj);
     GOSSAMER_BOARD_CP_FIELDS(system_write_checkpoint_data, cp, st);
+}
+
+// Load the part over the board as built.
+static void part_load_gossamer_board(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
+    gossamer_state_t *st = gos_st(cfg);
+    GOSSAMER_BOARD_CP_FIELDS(system_read_checkpoint_data, cp, st);
+    gos_grackle_remap(cfg); // reads only the Grackle fields
 }
 
 // The floppy controller (its plain-data prefix) and its DBDMA byte ring.
 static void part_save_gossamer_swim3(void *obj, checkpoint_t *cp) {
-    gossamer_state_t *st = obj;
+    gossamer_state_t *st = gos_st((config_t *)obj);
     swim3_checkpoint(&st->swim3, cp);
     CP_FIELD(system_write_checkpoint_data, cp, st->fdport.ring);
 }
 
+// Load the part over the board as built.
+static void part_load_gossamer_swim3(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
+    gossamer_state_t *st = gos_st(cfg);
+    swim3_restore(&st->swim3, cp);
+    CP_FIELD(system_read_checkpoint_data, cp, st->fdport.ring);
+    gos_swim3_bind(cfg);
+    gos_recompute_irq(cfg);
+}
+
 MACHINE_PART_SAVE(gos_ata_checkpoint_save, config_t)
 MACHINE_PART_SAVE(gos_bmac_checkpoint_save, config_t)
+MACHINE_PART_LOAD_EXTERN(gos_bmac, gos_bmac_load, config_t)
+MACHINE_PART_LOAD_EXTERN(gos_ata, gos_ata_load, config_t)
 
 static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     gossamer_state_t *st = calloc(1, sizeof(*st));
@@ -285,11 +305,10 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     cuda_attach_i2c_bus(st->cuda, gos_i2c_read, gos_i2c_write, cfg);
 
     // DBDMA: Heathrow's thirteen channel blocks.
-    machine_part_begin(cfg, cp, "dbdma");
-    st->dbdma = dbdma_init(cp, DBDMA_CHANNELS_HEATHROW);
+    st->dbdma = dbdma_init(DBDMA_CHANNELS_HEATHROW);
     if (!st->dbdma)
         return -1;
-    machine_part(cfg, cp, "dbdma", part_save_dbdma, st->dbdma);
+    machine_part_obj(cfg, cp, "dbdma", part_save_dbdma, part_load_dbdma, st->dbdma);
     // The image list restores before the floppy, which resolves its
     // media out of it (and is saved after it, so a save assigns the
     // image indices before the floppy writes its references).
@@ -340,12 +359,7 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     pci_seat_slots(cfg->pci, cp);
 
     // The board's own state.
-    machine_part_begin(cfg, cp, "gossamer");
-    if (cp) {
-        GOSSAMER_BOARD_CP_FIELDS(system_read_checkpoint_data, cp, st);
-        gos_grackle_remap(cfg); // reads only the Grackle fields
-    }
-    machine_part(cfg, cp, "gossamer", part_save_gossamer_board, st);
+    machine_part_obj(cfg, cp, "gossamer", part_save_gossamer_board, part_load_gossamer_board, cfg);
     // Every PCI device read its config header with its own part; its decode
     // waits for the bus windows, which exist now.
     if (cp)
@@ -358,9 +372,8 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     // SCSI: the one MESH bus (internal and external connectors share it).
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
     machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
-    machine_part_begin(cfg, cp, "mesh");
-    st->mesh = mesh_init(cfg->scheduler, cp);
-    machine_part(cfg, cp, "mesh", part_save_mesh, st->mesh);
+    st->mesh = mesh_init(cfg->scheduler);
+    machine_part_obj(cfg, cp, "mesh", part_save_mesh, part_load_mesh, st->mesh);
     mesh_attach_bus(st->mesh, cfg->scsi);
     line_connect(mesh_irq_line(st->mesh), gos_mesh_irq, cfg, NULL);
     mesh_set_dbdma_kick(st->mesh, gos_mesh_dbdma_kick, cfg);
@@ -376,23 +389,14 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     };
     dbdma_set_port(st->dbdma, GOS_DMA_MESH, &mesh_port);
 
-    machine_part_begin(cfg, cp, "swim3");
-    if (cp) {
-        swim3_restore(&st->swim3, cp);
-        CP_FIELD(system_read_checkpoint_data, cp, st->fdport.ring);
-        gos_swim3_bind(cfg);
-        gos_recompute_irq(cfg);
-    }
-    machine_part(cfg, cp, "swim3", part_save_gossamer_swim3, st);
+    machine_part_obj(cfg, cp, "swim3", part_save_gossamer_swim3, part_load_gossamer_swim3, cfg);
 
     // The two ATA cells and their ATAPI back end.
-    machine_part_begin(cfg, cp, "ata");
-    gos_ata_init(cfg, cp);
-    machine_part(cfg, cp, "ata", gos_ata_checkpoint_save_part, cfg);
+    gos_ata_init(cfg);
+    machine_part_obj(cfg, cp, "ata", gos_ata_checkpoint_save_part, part_load_gos_ata, cfg);
     gos_ata_attach_objects(cfg);
-    machine_part_begin(cfg, cp, "bmac");
-    gos_bmac_init(cfg, cp);
-    machine_part(cfg, cp, "bmac", gos_bmac_checkpoint_save_part, cfg);
+    gos_bmac_init(cfg);
+    machine_part_obj(cfg, cp, "bmac", gos_bmac_checkpoint_save_part, part_load_gos_bmac, cfg);
     gos_bmac_attach_objects(cfg);
     if (cp)
         gos_recompute_irq(cfg);

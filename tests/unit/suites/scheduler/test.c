@@ -444,7 +444,7 @@ static void test_set_min_speed(scheduler_t *s, double multiplier) {
 static scheduler_t *fresh_scheduler(bool with_ping) {
     *platform_pacing() = HOST_PACING_DEFAULT; // each test starts from the host default
     g_host = HOST_MODEL_DEFAULT;
-    scheduler_t *s = scheduler_init(TEST_CPU, NULL);
+    scheduler_t *s = scheduler_init(TEST_CPU);
     ASSERT_TRUE(s != NULL);
     g_sched = s;
     if (with_ping) {
@@ -1450,7 +1450,7 @@ TEST(test_checkpoint_carries_no_host_timing) {
 
     g_host.now = 1000.0;
     g_cp_slot = 0;
-    scheduler_t *a = scheduler_init(TEST_CPU, NULL);
+    scheduler_t *a = scheduler_init(TEST_CPU);
     ASSERT_TRUE(a != NULL);
     scheduler_set_frequency(a, 16000000);
     scheduler_set_cpi(a, 4);
@@ -1461,7 +1461,8 @@ TEST(test_checkpoint_carries_no_host_timing) {
     g_host.now = 987654.0;
     g_cp_r = 0;
     g_cp_slot = 1;
-    scheduler_t *b = scheduler_init(TEST_CPU, (checkpoint_t *)1);
+    scheduler_t *b = scheduler_init(TEST_CPU);
+    scheduler_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     scheduler_checkpoint(b, (checkpoint_t *)1);
 
@@ -1533,7 +1534,7 @@ static void cp_save_valid(uint32_t cpi) {
     g_cp_w[0] = g_cp_w[1] = g_cp_r = 0;
     g_cp_slot = 0;
     g_host.now = 1000.0;
-    scheduler_t *a = scheduler_init(TEST_CPU, NULL);
+    scheduler_t *a = scheduler_init(TEST_CPU);
     ASSERT_TRUE(a != NULL);
     scheduler_set_frequency(a, 16000000);
     scheduler_set_cpi(a, cpi);
@@ -1553,7 +1554,8 @@ TEST(test_restore_refuses_zero_cpi) {
     g_cp_errors = 0;
     // Without the fix this does not return: cpu_cycles / 0 raises SIGFPE here
     // and traps on wasm.
-    scheduler_t *b = scheduler_init(TEST_CPU, (checkpoint_t *)1);
+    scheduler_t *b = scheduler_init(TEST_CPU);
+    scheduler_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     ASSERT_EQ_INT(g_cp_errors, 1);
     scheduler_delete(b);
@@ -1573,7 +1575,8 @@ TEST(test_restore_runs_under_the_host_pacing) {
 
     *platform_pacing() = HOST_PACING_DEFAULT; // the host now paces
     g_cp_r = 0;
-    scheduler_t *b = scheduler_init(TEST_CPU, (checkpoint_t *)1);
+    scheduler_t *b = scheduler_init(TEST_CPU);
+    scheduler_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     ASSERT_EQ_INT((int)scheduler_effective_speed_x256(b), 256);
     scheduler_delete(b);
@@ -1604,7 +1607,8 @@ TEST(test_restore_refuses_absurd_event_count) {
     cp_poke_u32(g_cp_w[0] - 4, 50000u);
 
     g_cp_errors = 0;
-    scheduler_t *b = scheduler_init(TEST_CPU, (checkpoint_t *)1);
+    scheduler_t *b = scheduler_init(TEST_CPU);
+    scheduler_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     scheduler_restore_events(b, (checkpoint_t *)1);
     ASSERT_EQ_INT(g_cp_errors, 1);
@@ -1624,7 +1628,7 @@ static void cp_save_with_one_event(void) {
     g_cp_w[0] = g_cp_w[1] = g_cp_r = 0;
     g_cp_slot = 0;
     g_host.now = 1000.0;
-    scheduler_t *a = scheduler_init(TEST_CPU, NULL);
+    scheduler_t *a = scheduler_init(TEST_CPU);
     ASSERT_TRUE(a != NULL);
     scheduler_set_frequency(a, 16000000);
     scheduler_new_event_type(a, "net", &g_restore_owner, "poll", ping_event);
@@ -1638,7 +1642,8 @@ static void cp_save_with_one_event(void) {
 TEST(test_restore_resolves_a_registered_event) {
     cp_save_with_one_event();
     g_cp_errors = 0;
-    scheduler_t *b = scheduler_init(TEST_CPU, (checkpoint_t *)1);
+    scheduler_t *b = scheduler_init(TEST_CPU);
+    scheduler_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     scheduler_new_event_type(b, "net", &g_restore_owner, "poll", ping_event);
     scheduler_restore_events(b, (checkpoint_t *)1);
@@ -1650,7 +1655,8 @@ TEST(test_restore_resolves_a_registered_event) {
 TEST(test_restore_refuses_an_event_whose_type_is_not_registered) {
     cp_save_with_one_event();
     g_cp_errors = 0;
-    scheduler_t *b = scheduler_init(TEST_CPU, (checkpoint_t *)1);
+    scheduler_t *b = scheduler_init(TEST_CPU);
+    scheduler_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     // Nothing registers "net.poll" this time.
     scheduler_restore_events(b, (checkpoint_t *)1);
@@ -1667,7 +1673,7 @@ TEST(test_restore_refuses_an_event_whose_type_is_not_registered) {
 // reported only a count.
 TEST(test_pending_event_counts_track_the_queue) {
     g_host.now = 1000.0;
-    scheduler_t *s = scheduler_init(TEST_CPU, NULL);
+    scheduler_t *s = scheduler_init(TEST_CPU);
     ASSERT_TRUE(s != NULL);
     ASSERT_EQ_INT(scheduler_pending_device_events(s), 0);
 
@@ -1714,7 +1720,7 @@ static void periodic_event(void *source, uint64_t data) {
 TEST(test_periodic_repeats_without_self_rearm) {
     int owner = 0;
     g_host.now = 1000.0;
-    scheduler_t *s = scheduler_init(TEST_CPU, NULL);
+    scheduler_t *s = scheduler_init(TEST_CPU);
     g_periodic_sched = s;
     g_periodic_fires = 0;
     g_cancel_self = false;
@@ -1738,7 +1744,7 @@ TEST(test_periodic_repeats_without_self_rearm) {
 TEST(test_periodic_does_not_drift) {
     int owner = 0;
     g_host.now = 1000.0;
-    scheduler_t *s = scheduler_init(TEST_CPU, NULL);
+    scheduler_t *s = scheduler_init(TEST_CPU);
     g_periodic_sched = s;
     g_periodic_fires = 0;
     g_cancel_self = false;
@@ -1761,7 +1767,7 @@ TEST(test_periodic_does_not_drift) {
 TEST(test_periodic_can_be_cancelled_from_its_own_handler) {
     int owner = 0;
     g_host.now = 1000.0;
-    scheduler_t *s = scheduler_init(TEST_CPU, NULL);
+    scheduler_t *s = scheduler_init(TEST_CPU);
     g_periodic_sched = s;
     g_periodic_fires = 0;
     g_cancel_self = true;
@@ -1780,7 +1786,7 @@ TEST(test_periodic_can_be_cancelled_from_its_own_handler) {
 TEST(test_periodic_is_cancelled_by_forget_source) {
     int owner = 0;
     g_host.now = 1000.0;
-    scheduler_t *s = scheduler_init(TEST_CPU, NULL);
+    scheduler_t *s = scheduler_init(TEST_CPU);
     g_periodic_sched = s;
     g_periodic_fires = 0;
     g_cancel_self = false;
@@ -1802,7 +1808,7 @@ TEST(test_periodic_is_cancelled_by_forget_source) {
 TEST(test_one_shot_still_fires_once) {
     int owner = 0;
     g_host.now = 1000.0;
-    scheduler_t *s = scheduler_init(TEST_CPU, NULL);
+    scheduler_t *s = scheduler_init(TEST_CPU);
     g_periodic_sched = s;
     g_periodic_fires = 0;
     g_cancel_self = false;

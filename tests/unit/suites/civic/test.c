@@ -417,7 +417,8 @@ int main(void) {
     // stub above records the calls, so any non-NULL handle will do.
     s_st.psc = (av_psc_t *)&s_st;
     s_cfg.build_opts.builtin_sense = 6; // the Hi-Res 13" the machine ships with
-    s_st.civic = av_civic_init(&s_cfg, NULL);
+    s_st.civic = av_civic_init(&s_cfg);
+    av_civic_cold(s_st.civic);
     ASSERT_TRUE(s_st.civic != NULL);
 
     RUN(test_serial_codec);

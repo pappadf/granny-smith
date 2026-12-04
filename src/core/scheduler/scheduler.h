@@ -137,7 +137,9 @@ sched_cpu_if_t cpu_sched_if(struct cpu *cpu);
 
 // Create and initialize a scheduler, optionally restoring from checkpoint.
 // The interface struct is copied; every entry must be non-NULL.
-struct scheduler *scheduler_init(const sched_cpu_if_t *cpu, checkpoint_t *checkpoint);
+struct scheduler *scheduler_init(const sched_cpu_if_t *cpu);
+// Load a saved scheduler over one as built (scheduler_checkpoint's block).
+void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint);
 
 // Free all resources associated with a scheduler instance
 void scheduler_delete(struct scheduler *s);

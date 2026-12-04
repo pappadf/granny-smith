@@ -528,7 +528,7 @@ static const class_desc_t videoin_class = {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(av_vdc_t, cfg);
 
-av_vdc_t *av_vdc_init(config_t *cfg, checkpoint_t *cp) {
+av_vdc_t *av_vdc_init(config_t *cfg) {
     av_vdc_t *vdc = calloc(1, sizeof(*vdc));
     if (!vdc)
         return NULL;
@@ -539,22 +539,10 @@ av_vdc_t *av_vdc_init(config_t *cfg, checkpoint_t *cp) {
         return NULL;
     }
 
-    if (cp) {
-        checkpoint_load_prefix(cp, vdc, av_vdc_t);
-        if (vdc->src_mode == VDC_SRC_FILE) {
-            vdc->file_frame = malloc((size_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4);
-            if (vdc->file_frame)
-                system_read_checkpoint_data(cp, vdc->file_frame, (size_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4);
-            else
-                checkpoint_set_error(cp); // the unread block would misalign every later read
-        }
-    }
-
     scheduler_new_event_type(cfg->scheduler, "vdc", vdc, "field", &vdc_field_event);
-    // The field event re-arms itself, so a restore gets it back from the
-    // checkpointed queue; arming it here too ran the field clock at 2x.
-    if (!cp)
-        scheduler_new_cpu_event(cfg->scheduler, &vdc_field_event, vdc, 0, 0, (uint64_t)AV_VDC_FIELD_NS);
+    // The field event re-arms itself, so a restore replaces this one with
+    // the checkpointed queue's.
+    scheduler_new_cpu_event(cfg->scheduler, &vdc_field_event, vdc, 0, 0, (uint64_t)AV_VDC_FIELD_NS);
 
     vdc->object = object_new(&videoin_class, vdc, "videoin");
     if (vdc->object) {
@@ -563,13 +551,27 @@ av_vdc_t *av_vdc_init(config_t *cfg, checkpoint_t *cp) {
         object_attach(machine_object(), vdc->object);
     }
 
-    // Say where the capture clock stands: a restore brings it back running
-    // without a gate transition, and a page reloaded since (or one that ran
-    // another machine) would otherwise keep the wrong camera state.
     platform_video_in_state(vdc->clock_on);
 
     LOG(1, "VDC init (SAA7191B + SAA7186, source %s)", vdc_src_name(vdc->src_mode));
     return vdc;
+}
+
+// Load a saved digitizer over one as built.
+void av_vdc_load(av_vdc_t *vdc, checkpoint_t *cp) {
+    checkpoint_load_prefix(cp, vdc, av_vdc_t);
+    if (vdc->src_mode == VDC_SRC_FILE) {
+        if (!vdc->file_frame)
+            vdc->file_frame = malloc((size_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4);
+        if (vdc->file_frame)
+            system_read_checkpoint_data(cp, vdc->file_frame, (size_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4);
+        else
+            checkpoint_set_error(cp); // the unread block would misalign every later read
+    }
+    // Say where the capture clock stands: a restore brings it back running
+    // without a gate transition, and a page reloaded since (or one that ran
+    // another machine) would otherwise keep the wrong camera state.
+    platform_video_in_state(vdc->clock_on);
 }
 
 void av_vdc_delete(av_vdc_t *vdc) {

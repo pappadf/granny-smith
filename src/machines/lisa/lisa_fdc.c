@@ -102,6 +102,7 @@ struct lisa_fdc {
     bool fdir; // current FDIR (VIA1 PB4) state
 
     image_t *image; // attached floppy (NULL if none)
+    const image_list_t *images; // the machine's image list, a load resolves the diskette in
     int num_sides; // 1 (400 KB) or 2 (800 KB)
 
     // Faithful disk reinsert: a physical micro-diskette retains the writes made
@@ -655,7 +656,7 @@ bool lisa_fdc_pram_load(lisa_fdc_t *fdc, const char *path) {
 
 // === Lifecycle =============================================================
 
-lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx, checkpoint_t *cp,
+lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx,
                           const image_list_t *images) {
     lisa_fdc_t *fdc = (lisa_fdc_t *)calloc(1, sizeof(*fdc));
     if (!fdc)
@@ -666,6 +667,7 @@ lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb,
     fdc->fdir_cb = fdir_cb;
     fdc->fdir_ctx = fdir_ctx;
     fdc->num_sides = 1;
+    fdc->images = images;
     // Power-up parameter-memory default.  The COPS clock/PM region is battery-backed
     // on real hardware; with no persisted PRAM the boot ROM still needs a boot-device
     // selection.  A factory-fresh parameter memory with BootVol = 1 (built-in
@@ -677,33 +679,33 @@ lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb,
     // Both drives' interrupts enabled until software says otherwise (the boot
     // ROM and the OS driver enable before use; the OS disables with $87).
     fdc->ram[FDC_IMSK] = IMSK_BOTH;
-    // Checkpoint restore (init-reads convention, mirroring lisa_profile_init):
-    // read back exactly what lisa_fdc_checkpoint wrote, in the same order.  The
-    // diskette that was in the drive is resolved in the restored image list
-    // (the FDC does not own images -- the tracked list does) and reattached once
-    // the rest of the state is read.
+    return fdc;
+}
+
+// Load a saved FDC over one as built: exactly what lisa_fdc_checkpoint
+// wrote, in the same order.  The diskette that was in the drive is resolved
+// in the restored image list (the FDC does not own images -- the tracked
+// list does) and reattached once the rest of the state is read.
+void lisa_fdc_load(lisa_fdc_t *fdc, checkpoint_t *cp) {
     image_t *disk = NULL;
-    if (cp) {
-        uint8_t attached = 0;
-        system_read_checkpoint_data(cp, &attached, sizeof(attached));
-        if (attached)
-            disk = checkpoint_read_image_ref(cp, images, "diskette", NULL);
-        int32_t sides = 1;
-        system_read_checkpoint_data(cp, &sides, sizeof(sides));
-        fdc->num_sides = (int)sides;
-        system_read_checkpoint_data(cp, fdc->ram, FDC_RAM_BYTES);
-        // A checkpoint from before the mask was modelled holds 0 there, which
-        // would silence the floppy for good: those ran with both enabled.
-        if (fdc->ram[FDC_IMSK] == 0)
-            fdc->ram[FDC_IMSK] = IMSK_BOTH;
-    }
+    uint8_t attached = 0;
+    system_read_checkpoint_data(cp, &attached, sizeof(attached));
+    if (attached)
+        disk = checkpoint_read_image_ref(cp, fdc->images, "diskette", NULL);
+    int32_t sides = 1;
+    system_read_checkpoint_data(cp, &sides, sizeof(sides));
+    fdc->num_sides = (int)sides;
+    system_read_checkpoint_data(cp, fdc->ram, FDC_RAM_BYTES);
+    // A checkpoint from before the mask was modelled holds 0 there, which
+    // would silence the floppy for good: those ran with both enabled.
+    if (fdc->ram[FDC_IMSK] == 0)
+        fdc->ram[FDC_IMSK] = IMSK_BOTH;
     // Reattach, not insert: the disk was already in the drive, and the restored
     // RAM holds the true event/mask state, so latching a disk-in event here
     // would be a phantom insertion nothing acknowledges (#325).  FDIR follows
     // from that RAM once the machine is built (lisa_fdc_update_int).
     if (disk)
         fdc_attach(fdc, disk);
-    return fdc;
 }
 
 // Set the disk-controller ROM id byte at $FCC031 (= ram[24]).  The boot ROM's

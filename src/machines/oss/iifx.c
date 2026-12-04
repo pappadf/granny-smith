@@ -1354,6 +1354,7 @@ static const m68k_board_desc_t iifx_board_desc = {
 
 // Checkpoint parts of the IIfx's own (machine_parts.h).
 MACHINE_PART_SAVE(oss_checkpoint, oss_t)
+MACHINE_PART_LOAD_EXTERN(oss, oss_load, oss_t)
 
 // The SCSI DMA engine's registers, which live in the machine state: one
 // list for the save and the restore (checkpoint.h, "Field lists").
@@ -1368,6 +1369,12 @@ MACHINE_PART_SAVE(oss_checkpoint, oss_t)
 static void part_save_scsi_dma(void *obj, checkpoint_t *cp) {
     iifx_state_t *st = obj;
     IIFX_SCSI_DMA_CP_FIELDS(system_write_checkpoint_data, cp, st);
+}
+
+// Load the SCSI DMA engine's registers.
+static void part_load_scsi_dma(void *obj, checkpoint_t *cp) {
+    iifx_state_t *st = obj;
+    IIFX_SCSI_DMA_CP_FIELDS(system_read_checkpoint_data, cp, st);
 }
 
 // Initializes a Macintosh IIfx machine.
@@ -1432,22 +1439,19 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     cfg->adb = adb_init(NULL, cfg->scheduler);
     machine_part_device(cfg, checkpoint, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
 
-    machine_part_begin(cfg, checkpoint, "oss");
-    st->oss = oss_init(iifx_oss_irq_changed, iifx_oss_control, cfg, cfg->scheduler, checkpoint);
-    machine_part(cfg, checkpoint, "oss", oss_checkpoint_part, st->oss);
+    st->oss = oss_init(iifx_oss_irq_changed, iifx_oss_control, cfg, cfg->scheduler);
+    machine_part_obj(cfg, checkpoint, "oss", oss_checkpoint_part, part_load_oss, st->oss);
     asc_set_irq_handler(st->asc, iifx_asc_irq, cfg); // sound IRQ → OSS source 8
     // Both outputs reach the SCSI DMA wrapper, which gates them onto OSS
     // source 9
     line_connect(ncr5380_irq_line(cfg->scsi), iifx_scsi_irq, cfg, NULL);
     line_connect(ncr5380_drq_line(cfg->scsi), iifx_scsi_irq, cfg, NULL);
-    machine_part_begin(cfg, checkpoint, "scc_iop");
-    st->scc_iop = iop_init(SccIopNum, iifx_scc_iop_irq, cfg, cfg->scheduler, checkpoint);
+    st->scc_iop = iop_init(SccIopNum, iifx_scc_iop_irq, cfg, cfg->scheduler);
     iop_set_bypass_port(st->scc_iop, &scc_reg_port, cfg->scc);
-    machine_part(cfg, checkpoint, "scc_iop", part_save_iop, st->scc_iop);
-    machine_part_begin(cfg, checkpoint, "swim_iop");
-    st->swim_iop = iop_init(SwimIopNum, iifx_swim_iop_irq, cfg, cfg->scheduler, checkpoint);
+    machine_part_obj(cfg, checkpoint, "scc_iop", part_save_iop, part_load_iop, st->scc_iop);
+    st->swim_iop = iop_init(SwimIopNum, iifx_swim_iop_irq, cfg, cfg->scheduler);
     iop_set_bypass_port(st->swim_iop, &floppy_reg_port, cfg->floppy);
-    machine_part(cfg, checkpoint, "swim_iop", part_save_iop, st->swim_iop);
+    machine_part_obj(cfg, checkpoint, "swim_iop", part_save_iop, part_load_iop, st->swim_iop);
     iop_swim_attach_adb(st->swim_iop, cfg->adb); // ADB is driven through IOP slot 3
 
     // All device interfaces are cached — install the board's I/O window table
@@ -1463,11 +1467,7 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
 
     iifx_memory_layout_init(cfg);
 
-    machine_part_begin(cfg, checkpoint, "scsi_dma");
-    if (checkpoint) {
-        IIFX_SCSI_DMA_CP_FIELDS(system_read_checkpoint_data, checkpoint, st);
-    }
-    machine_part(cfg, checkpoint, "scsi_dma", part_save_scsi_dma, st);
+    machine_part_obj(cfg, checkpoint, "scsi_dma", part_save_scsi_dma, part_load_scsi_dma, st);
     machine_part_pmmu(cfg, checkpoint, st->mmu, cfg->via1, NULL);
 
     m68k_board_finish(cfg, checkpoint, &st->iifx_io);

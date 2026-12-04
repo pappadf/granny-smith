@@ -92,7 +92,9 @@ typedef struct mesh {
     mesh_dbdma_kick_cb dbdma_status_kick;
 } mesh_t;
 
-mesh_t *mesh_init(struct scheduler *sched, checkpoint_t *cp);
+mesh_t *mesh_init(struct scheduler *sched);
+// Load a saved MESH over one as built (mesh_checkpoint's block).
+void mesh_load(mesh_t *m, checkpoint_t *cp);
 void mesh_delete(mesh_t *m);
 void mesh_checkpoint(mesh_t *m, checkpoint_t *cp);
 

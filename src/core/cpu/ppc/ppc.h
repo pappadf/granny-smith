@@ -53,11 +53,11 @@ typedef struct ppc ppc_t;
 // PVR = $00010001, HID0 = $80010080); 604 per 604UM §8.8.4 (MSR = $00000040
 // — HRESET sets only IP — PVR = $00040103, HID0 = 0); 750 per 750UM Table
 // 2-19 (MSR = $00000040, PVR = $00080202, HID0 = L2CR = 0).
-// If `checkpoint` is non-NULL, state (including the model) is restored from
-// the stream instead and `cpu_model` is ignored.
 // Registers the `machine.cpu` object node and `$` register aliases (the
 // main-CPU privilege per docs/internals/core/cpu/cores.md).
-ppc_t *ppc_init(checkpoint_t *checkpoint, int cpu_model);
+ppc_t *ppc_init(int cpu_model);
+// Load a saved core over one as built (ppc_checkpoint's block).
+void ppc_load(ppc_t *p, checkpoint_t *checkpoint);
 
 // The hooks this CPU hangs on its machine's memory map
 // (memory_map_set_cpu_hooks): logical fills in the user SoA arrays, the

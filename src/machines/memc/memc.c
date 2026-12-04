@@ -526,7 +526,7 @@ static void memc_memory_layout(config_t *cfg) {
 // Saves the substrate-private part: the overlay flag, the register files,
 // the IRQ mask and SONIC latch, the IOSB.
 static void part_save_memc_private(void *obj, checkpoint_t *cp) {
-    memc_state_t *st = obj;
+    memc_state_t *st = memc_st((config_t *)obj);
     CP_FIELD(system_write_checkpoint_data, cp, st->q.overlay.armed);
     MEMC_PRIVATE_CP_FIELDS(system_write_checkpoint_data, cp, st);
     iosb_checkpoint(&st->iosb, cp);
@@ -534,7 +534,8 @@ static void part_save_memc_private(void *obj, checkpoint_t *cp) {
 
 // Reads the substrate-private part on a restore, then re-applies the bank map
 // (through the overlay) and re-drives the lines it derives.
-static void memc_restore_private(config_t *cfg, checkpoint_t *cp) {
+static void part_load_memc_private(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
     memc_state_t *st = memc_st(cfg);
     bool overlay = false;
     CP_FIELD(system_read_checkpoint_data, cp, overlay);
@@ -572,13 +573,12 @@ static int memc_build_devices(config_t *cfg, checkpoint_t *cp) {
     cfg->adb = adb_init(cuda ? NULL : cfg->via1, cfg->scheduler);
     machine_part_device(cfg, cp, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
     if (cuda) {
-        machine_part_begin(cfg, cp, "cuda");
-        st->cuda = cuda_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler, cp, /*mode3_clock=*/false);
+        st->cuda = cuda_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler, /*mode3_clock=*/false);
         if (!st->cuda) {
             LOG(0, "Error: out of memory constructing the Cuda");
             return -1;
         }
-        machine_part(cfg, cp, "cuda", part_save_cuda, st->cuda);
+        machine_part_obj(cfg, cp, "cuda", part_save_cuda, part_load_cuda, st->cuda);
     }
 
     machine_part_images(cfg, cp);
@@ -605,10 +605,7 @@ static int memc_build_devices(config_t *cfg, checkpoint_t *cp) {
     quadra040_io_bind(cfg);
     memc_memory_layout(cfg);
 
-    machine_part_begin(cfg, cp, "memc");
-    if (cp)
-        memc_restore_private(cfg, cp);
-    machine_part(cfg, cp, "memc", part_save_memc_private, st);
+    machine_part_obj(cfg, cp, "memc", part_save_memc_private, part_load_memc_private, cfg);
     return 0;
 }
 

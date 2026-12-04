@@ -35,7 +35,9 @@ typedef struct av_singer av_singer_t;
 
 // === Lifecycle ==============================================================
 
-av_singer_t *av_singer_init(config_t *cfg, checkpoint_t *cp);
+av_singer_t *av_singer_init(config_t *cfg);
+// Load a saved Singer over one as built (av_singer_checkpoint's block).
+void av_singer_load(av_singer_t *s, checkpoint_t *cp);
 void av_singer_delete(av_singer_t *s);
 void av_singer_checkpoint(av_singer_t *s, checkpoint_t *cp);
 

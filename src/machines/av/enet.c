@@ -243,7 +243,7 @@ void av_enet_prom_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t 
 // Lifecycle
 // ============================================================
 
-av_enet_t *av_enet_init(config_t *cfg, checkpoint_t *cp) {
+av_enet_t *av_enet_init(config_t *cfg) {
     av_enet_t *e = calloc(1, sizeof(*e));
     if (!e)
         return NULL;
@@ -253,8 +253,6 @@ av_enet_t *av_enet_init(config_t *cfg, checkpoint_t *cp) {
         free(e);
         return NULL;
     }
-    if (cp)
-        mace_restore(e->mace, cp);
     mace_set_irq(e->mace, enet_irq, e);
     static const mace_ops_t ops = {.wire_tx = enet_wire_tx, .rx_ready = enet_rx_ready, .tx_ready = enet_tx_ready};
     mace_set_ops(e->mace, &ops, e);
@@ -265,6 +263,11 @@ av_enet_t *av_enet_init(config_t *cfg, checkpoint_t *cp) {
     if (cfg->atalk)
         atalk_conn_attach_ether(cfg->atalk, enet_wire_rx, e);
     return e;
+}
+
+// Load a saved MACE over one as built; its INT is re-driven to the PSC.
+void av_enet_load(av_enet_t *e, checkpoint_t *cp) {
+    mace_restore(e->mace, cp);
 }
 
 void av_enet_delete(av_enet_t *e) {

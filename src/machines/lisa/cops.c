@@ -676,34 +676,33 @@ void cops_via_output(cops_t *c, uint8_t port, uint8_t value) {
 // Mirror of cops_checkpoint; defined below, used while constructing.
 static void cops_restore(cops_t *c, checkpoint_t *cp);
 
-cops_t *cops_init(via_t *via1, struct scheduler *scheduler, checkpoint_t *cp) {
+cops_t *cops_init(via_t *via1, struct scheduler *scheduler) {
     cops_t *c = (cops_t *)calloc(1, sizeof(*c));
     if (!c)
         return NULL;
     c->via1 = via1;
     c->sched = scheduler;
-    cops_clock_reset(c); // before the checkpoint read below, so a restore wins
+    cops_clock_reset(c); // a load overwrites it
     scheduler_new_event_type(scheduler, "cops", c, "pump", &cops_pump);
     scheduler_new_event_type(scheduler, "cops", c, "mouse", &cops_mouse_tick);
     scheduler_new_event_type(scheduler, "cops", c, "crdy", &cops_crdy_tick);
-    if (cp) {
-        // Restore the plain-data block.  Do NOT arm any events here: the
-        // scheduler's own checkpointed queue brings back this source's crdy,
-        // pump and mouse events once the machine is built, matching the
-        // pump_scheduled / mouse_scheduled flags we just read.
-        //
-        // Arming unconditionally (as this did before) meant a restored Lisa
-        // ran TWO free-running CRDY togglers: the one armed here and the one
-        // the saved queue brought back.  rtc_init has the correct shape and
-        // is the pattern followed here.
-        cops_restore(c, cp);
-        via_input(c->via1, 1, 6, c->crdy); // re-drive the restored level
-    } else {
-        // Cold boot: start the free-running CRDY (PB6) toggle from ready (low).
-        cops_set_crdy(c, false);
-        scheduler_new_cpu_event(scheduler, &cops_crdy_tick, c, 0, COPS_CRDY_HALF_CYCLES, 0);
-    }
     return c;
+}
+
+// A fresh machine: start the free-running CRDY (PB6) toggle from ready
+// (low).  A restore does not run this: the scheduler's checkpointed queue
+// brings back this source's crdy, pump and mouse events, matching the
+// pump_scheduled / mouse_scheduled flags the load reads -- arming here too
+// ran TWO free-running CRDY togglers.
+void cops_power_on(cops_t *c) {
+    cops_set_crdy(c, false);
+    scheduler_new_cpu_event(c->sched, &cops_crdy_tick, c, 0, COPS_CRDY_HALF_CYCLES, 0);
+}
+
+// Load a saved COPS over one as built, and re-drive CRDY's restored level.
+void cops_load(cops_t *c, checkpoint_t *cp) {
+    cops_restore(c, cp);
+    via_input(c->via1, 1, 6, c->crdy);
 }
 
 void cops_delete(cops_t *c) {

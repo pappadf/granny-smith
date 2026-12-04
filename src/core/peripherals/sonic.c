@@ -535,22 +535,20 @@ void sonic_hard_reset(sonic_t *s) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(sonic_t, irq);
 
-sonic_t *sonic_init(checkpoint_t *cp) {
+sonic_t *sonic_init(void) {
     sonic_t *s = calloc(1, sizeof(*s));
     if (!s)
         return NULL;
     sonic_hard_reset(s);
-    if (cp) {
-        // The plain-data prefix, in one block, the way every other device in
-        // the tree does it.  This read used to take sizeof(sonic_t) into a
-        // scratch copy and then pick fields out of it by hand -- which worked,
-        // but only because the WRITE below was equally wide, and that write
-        // put three host pointers (irq_cb, irq_ctx and the dma_mem_port_t's
-        // internals) into every save file.
-        checkpoint_load_prefix(cp, s, sonic_t);
-        CP_FIELD(system_read_checkpoint_data, cp, s->irq.level); // the INT level last driven
-    }
     return s;
+}
+
+// Load a saved SONIC over one as built: the plain-data prefix in one block
+// (it stops at the host pointers -- the IRQ callback, the DMA port), then
+// the INT level last driven.
+void sonic_load(sonic_t *s, checkpoint_t *cp) {
+    checkpoint_load_prefix(cp, s, sonic_t);
+    CP_FIELD(system_read_checkpoint_data, cp, s->irq.level);
 }
 
 void sonic_delete(sonic_t *s) {

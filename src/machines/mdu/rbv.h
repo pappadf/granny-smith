@@ -53,7 +53,9 @@ typedef enum rbv_variant {
 // optionally restoring plain-data state -- the strap with it -- from a
 // checkpoint.  Does not register itself in the memory map — the machine's
 // I/O island decodes the $50F26000 window and calls rbv_reg_port.
-rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3, checkpoint_t *cp);
+rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3);
+// Load a saved RBV over one as built (rbv_checkpoint's block).
+void rbv_load(rbv_t *rbv, checkpoint_t *cp);
 void rbv_delete(rbv_t *rbv);
 // /RESET: the registers back to their power-on values, keeping the wiring,
 // the monitor-sense strap and the live interrupt sources driven by other chips.
@@ -62,6 +64,8 @@ void rbv_checkpoint(rbv_t *rbv, checkpoint_t *cp);
 // The RBV's checkpoint part-save function (machine_parts.h), defined in
 // rbv_board.c and shared by the V8 family.
 void part_save_rbv(void *obj, checkpoint_t *cp);
+// Its part-load function, beside it.
+void part_load_rbv(void *obj, checkpoint_t *cp);
 
 // === Wiring =================================================================
 

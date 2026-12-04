@@ -35,7 +35,9 @@ typedef irq_fn scsi_53c96_irq_cb;
 
 // Create a controller instance.  `clock_hz` scales the selection time-out
 // (register value × 8192 × clock-conversion / clock).
-scsi_53c96_t *scsi_53c96_init(struct scheduler *sched, uint32_t clock_hz, checkpoint_t *cp);
+scsi_53c96_t *scsi_53c96_init(struct scheduler *sched, uint32_t clock_hz);
+// Load a saved chip over one as built (scsi_53c96_checkpoint's block).
+void scsi_53c96_load(scsi_53c96_t *c, checkpoint_t *cp);
 void scsi_53c96_delete(scsi_53c96_t *c);
 void scsi_53c96_checkpoint(scsi_53c96_t *c, checkpoint_t *cp);
 

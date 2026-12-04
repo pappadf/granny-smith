@@ -629,11 +629,12 @@ int main(void) {
     memset(&s_st, 0, sizeof(s_st));
     s_cfg.machine_context = &s_st;
     s_st.psc = (av_psc_t *)&s_st; // any non-NULL handle will do
-    s_st.civic = av_civic_init(&s_cfg, NULL);
+    s_st.civic = av_civic_init(&s_cfg);
+    av_civic_cold(s_st.civic);
     ASSERT_TRUE(s_st.civic != NULL);
-    s_st.vdc = av_vdc_init(&s_cfg, NULL);
+    s_st.vdc = av_vdc_init(&s_cfg);
     ASSERT_TRUE(s_st.vdc != NULL);
-    s_st.cuda = cuda_init((struct via *)&s_st, NULL, NULL, NULL, NULL, /*mode3_clock=*/false);
+    s_st.cuda = cuda_init((struct via *)&s_st, NULL, NULL, NULL, /*mode3_clock=*/false);
     ASSERT_TRUE(s_st.cuda != NULL);
     av_vdc_attach_cuda(s_st.vdc, s_st.cuda);
 

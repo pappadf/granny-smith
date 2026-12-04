@@ -42,7 +42,9 @@ typedef void (*lisa_profile_bsy_fn)(void *ctx, bool busy);
 // A restore (`cp`) reattaches the image it saved, resolved in `images` (the
 // machine's restored image list).
 lisa_profile_t *lisa_profile_init(struct scheduler *scheduler, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx,
-                                  checkpoint_t *cp, const image_list_t *images);
+                                  const struct image_list *images);
+// Load a saved ProFile over one as built (lisa_profile_checkpoint's block).
+void lisa_profile_load(lisa_profile_t *pf, checkpoint_t *cp);
 void lisa_profile_delete(lisa_profile_t *pf);
 void lisa_profile_checkpoint(lisa_profile_t *pf, checkpoint_t *cp);
 

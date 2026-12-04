@@ -51,7 +51,9 @@ typedef struct egret egret_t;
 // pseudo-commands; `adb` backs ADB packet transactions; `sched` drives the
 // autonomous 1-second tick and ADB autopoll timers.  Restores plain-data
 // state from `cp` when non-NULL.
-egret_t *egret_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched, checkpoint_t *cp);
+egret_t *egret_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched);
+// Load a saved Egret over one as built (egret_checkpoint's block).
+void egret_load(egret_t *eg, checkpoint_t *cp);
 void egret_delete(egret_t *eg);
 void egret_checkpoint(egret_t *eg, checkpoint_t *cp);
 

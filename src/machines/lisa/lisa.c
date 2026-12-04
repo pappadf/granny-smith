@@ -1046,6 +1046,15 @@ MACHINE_PART_SAVE(lisa_mmu_checkpoint, lisa_mmu_t)
 MACHINE_PART_SAVE(cops_checkpoint, cops_t)
 MACHINE_PART_SAVE(lisa_fdc_checkpoint, lisa_fdc_t)
 MACHINE_PART_SAVE(lisa_profile_checkpoint, lisa_profile_t)
+MACHINE_PART_LOAD_EXTERN(lisa_mmu, lisa_mmu_checkpoint_restore, lisa_mmu_t)
+MACHINE_PART_LOAD_EXTERN(cops, cops_load, cops_t)
+MACHINE_PART_LOAD_EXTERN(lisa_fdc, lisa_fdc_load, lisa_fdc_t)
+MACHINE_PART_LOAD_EXTERN(lisa_profile, lisa_profile_load, lisa_profile_t)
+
+// A fresh machine's COPS: CRDY ready and toggling.
+static void part_power_on_cops(void *obj) {
+    cops_power_on((cops_t *)obj);
+}
 
 static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     lisa_state_t *ls = (lisa_state_t *)malloc(sizeof(lisa_state_t));
@@ -1057,10 +1066,9 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     cfg->machine_context = ls;
 
     // 24-bit address space, configured RAM, 16 KB interleaved boot ROM.
-    machine_part_begin(cfg, checkpoint, "memory");
     cfg->memory_map = memory_map_init(cfg->machine->address_bits, cfg->ram_size, cfg->machine->rom_size,
-                                      MEMORY_BUS_ERR_NONE, &cfg->build_opts.rom, checkpoint); // no bus-error watchdog
-    machine_part(cfg, checkpoint, "memory", part_save_memory, cfg->memory_map);
+                                      MEMORY_BUS_ERR_NONE, &cfg->build_opts.rom); // no bus-error watchdog
+    machine_part_obj(cfg, checkpoint, "memory", part_save_memory, part_load_memory, cfg->memory_map);
 
     // The profile is the source of truth for the CPU model, as it is for the
     // clock below and as m68k_board_build_core states for the II families.  Both
@@ -1068,13 +1076,11 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // what the constant said -- but system_create derives cfg->cpu_arch from
     // the profile unconditionally, so a profile that ever disagreed with a
     // hardcoded core here would tag the machine with an arch it is not running.
-    machine_part_begin(cfg, checkpoint, "cpu");
-    cfg->cpu = cpu_init(cfg->machine->cpu_model, checkpoint);
-    machine_part(cfg, checkpoint, "cpu", part_save_cpu, cfg->cpu);
-    machine_part_begin(cfg, checkpoint, "scheduler");
+    cfg->cpu = cpu_init(cfg->machine->cpu_model);
+    machine_part_obj(cfg, checkpoint, "cpu", part_save_cpu, part_load_cpu, cfg->cpu);
     sched_cpu_if_t cpu_if = cpu_sched_if(cfg->cpu); // the 68K main-CPU seam adapter
-    cfg->scheduler = scheduler_init(&cpu_if, checkpoint);
-    machine_part(cfg, checkpoint, "scheduler", part_save_scheduler, cfg->scheduler);
+    cfg->scheduler = scheduler_init(&cpu_if);
+    machine_part_obj(cfg, checkpoint, "scheduler", part_save_scheduler, part_load_scheduler, cfg->scheduler);
     // Run at the Lisa's real 5.09375 MHz, not the scheduler's Mac-Plus default
     // (7.8336 MHz).  Set before the VIAs init: their timer clock is CPU/N, so the
     // wrong CPU frequency would skew every VIA-timer-derived rate — including the
@@ -1103,11 +1109,9 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // The segment MMU owns all translation; it reads/writes directly into the
     // flat RAM+ROM image the memory map allocated, ROM already in place.
     bool ram_high = lisa_board_of(cfg)->ram_high;
-    machine_part_begin(cfg, checkpoint, "lisa_mmu");
     ls->mmu = lisa_mmu_init(ram_native_pointer(cfg->memory_map, 0), cfg->ram_size,
-                            (uint8_t *)memory_rom_bytes(cfg->memory_map), memory_rom_size(cfg->memory_map), ram_high,
-                            checkpoint);
-    machine_part(cfg, checkpoint, "lisa_mmu", lisa_mmu_checkpoint_part, ls->mmu);
+                            (uint8_t *)memory_rom_bytes(cfg->memory_map), memory_rom_size(cfg->memory_map), ram_high);
+    machine_part_obj(cfg, checkpoint, "lisa_mmu", lisa_mmu_checkpoint_part, part_load_lisa_mmu, ls->mmu);
     memory_map_set_lisa_mmu(cfg->memory_map, ls->mmu); // the slow path's g_lisa_mmu
     lisa_mmu_attach_object(ls->mmu, cfg->cpu); // machine.cpu.mmu, like every MMU kind
     lisa_mmu_set_nmi(ls->mmu, lisa_parity_nmi, cfg); // level-7 parity NMI (PARTST)
@@ -1154,13 +1158,12 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
                     &ls->via2_map);
 
     // COPS keyboard/mouse/clock/power microcontroller on VIA1 port A.
-    machine_part_begin(cfg, checkpoint, "cops");
-    ls->cops = cops_init(cfg->via1, cfg->scheduler, checkpoint);
+    ls->cops = cops_init(cfg->via1, cfg->scheduler);
+    machine_part_device(cfg, checkpoint, "cops", cops_checkpoint_part, part_load_cops, part_power_on_cops, ls->cops);
     // The COPS latches a command on every write that drives port A whole,
     // the same byte twice included: a written pulse, not a level.
     via_set_port_written(cfg->via1, 0, cops_via_written, ls->cops);
     cops_set_power_off_handler(ls->cops, lisa_power_down, cfg); // the OS switching the supply off
-    machine_part(cfg, checkpoint, "cops", cops_checkpoint_part, ls->cops);
 
     // Intelligent floppy controller: 6504 + 1 KB shared RAM on the ODD bus
     // bytes of physical $00C000-$00C7FF (docs/reference/machines/lisa/lisa.md §13).  Mapped from the
@@ -1171,9 +1174,8 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // reference it.
     machine_part_images(cfg, checkpoint);
 
-    machine_part_begin(cfg, checkpoint, "lisa_fdc");
-    ls->fdc = lisa_fdc_init(cfg->scheduler, lisa_fdc_fdir, cfg, checkpoint, config_images(cfg));
-    machine_part(cfg, checkpoint, "lisa_fdc", lisa_fdc_checkpoint_part, ls->fdc);
+    ls->fdc = lisa_fdc_init(cfg->scheduler, lisa_fdc_fdir, cfg, config_images(cfg));
+    machine_part_obj(cfg, checkpoint, "lisa_fdc", lisa_fdc_checkpoint_part, part_load_lisa_fdc, ls->fdc);
     lisa_mmu_map_io(ls->mmu, 0xC000, 0x800, &lisa_fdc_iface, ls->fdc);
     // PB4 carries the FDC's FDIR (drive interrupt request) line.  The 6504A drives
     // it — it is not a floating/pulled-up input — and at reset there is no pending
@@ -1205,9 +1207,8 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
 
     // ProFile parallel hard disk on VIA2: control lines via the port-B output
     // callback (lisa_via2_output), data via the port-A hooks, BSY back to PB1/CA1.
-    machine_part_begin(cfg, checkpoint, "profile");
-    ls->profile = lisa_profile_init(cfg->scheduler, lisa_profile_bsy, cfg, checkpoint, config_images(cfg));
-    machine_part(cfg, checkpoint, "profile", lisa_profile_checkpoint_part, ls->profile);
+    ls->profile = lisa_profile_init(cfg->scheduler, lisa_profile_bsy, cfg, config_images(cfg));
+    machine_part_obj(cfg, checkpoint, "profile", lisa_profile_checkpoint_part, part_load_lisa_profile, ls->profile);
     via_set_porta_hooks(cfg->via2, lisa_profile_porta_read_cb, lisa_profile_porta_write_cb, cfg);
     lisa_profile_update_lines(cfg); // no disk yet → OCD/ high (disconnected)
     lisa_register_profile_object(cfg);
@@ -1245,9 +1246,8 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // 230.4 kbit/s.  The SCC hands channel B's SDLC frames to the network.
     // The Lisa has no parameter memory to seed AppleTalk's on/off state
     // into, so the profile has no AppleTalk option: the cable is always in.
-    machine_part_begin(cfg, checkpoint, "appletalk");
-    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc, checkpoint);
-    machine_part(cfg, checkpoint, "appletalk", part_save_atalk, cfg->atalk);
+    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
+    machine_part_obj(cfg, checkpoint, "appletalk", part_save_atalk, part_load_atalk, cfg->atalk);
     // The ImageWriter the Office System prints to, on Serial A or B
     machine_part_imagewriter(cfg, checkpoint, true);
 

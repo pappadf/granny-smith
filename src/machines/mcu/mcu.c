@@ -467,7 +467,7 @@ static void mcu_teardown(config_t *cfg) {
 
 // Saves the substrate-private part.
 static void part_save_mcu_private(void *obj, checkpoint_t *cp) {
-    mcu_state_t *st = obj;
+    mcu_state_t *st = mcu_st((config_t *)obj);
     CP_FIELD(system_write_checkpoint_data, cp, st->q.overlay.armed);
     MCU_PRIVATE_CP_FIELDS(system_write_checkpoint_data, cp, st);
 }
@@ -476,18 +476,15 @@ static void part_save_mcu_private(void *obj, checkpoint_t *cp) {
 // interrupt lines re-driven.  At the end of each board's build_devices,
 // after the memory layout armed the overlay and parked the VIA input lines
 // at idle.
-static void mcu_restore_private(config_t *cfg, checkpoint_t *cp);
+static void part_load_mcu_private(void *obj, checkpoint_t *cp);
 
 void mcu_private_part(config_t *cfg, checkpoint_t *cp) {
-    mcu_state_t *st = mcu_st(cfg);
-    machine_part_begin(cfg, cp, "mcu");
-    if (cp)
-        mcu_restore_private(cfg, cp);
-    machine_part(cfg, cp, "mcu", part_save_mcu_private, st);
+    machine_part_obj(cfg, cp, "mcu", part_save_mcu_private, part_load_mcu_private, cfg);
 }
 
 // Reads the private part on a restore and re-drives the lines it derives.
-static void mcu_restore_private(config_t *cfg, checkpoint_t *cp) {
+static void part_load_mcu_private(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
     mcu_state_t *st = mcu_st(cfg);
     bool overlay = false;
     CP_FIELD(system_read_checkpoint_data, cp, overlay);

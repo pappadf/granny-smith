@@ -114,7 +114,7 @@ struct dbdma {
 // Lifecycle
 // ============================================================
 
-dbdma_t *dbdma_init(checkpoint_t *cp, int nchan) {
+dbdma_t *dbdma_init(int nchan) {
     assert(nchan >= 1 && nchan <= DBDMA_MAX_CHANNELS);
     dbdma_t *d = calloc(1, sizeof(*d));
     if (!d) {
@@ -122,10 +122,13 @@ dbdma_t *dbdma_init(checkpoint_t *cp, int nchan) {
         return NULL;
     }
     d->nchan = nchan;
-    if (cp)
-        for (int n = 0; n < nchan; n++)
-            system_read_checkpoint_data(cp, &d->chan[n], sizeof(d->chan[n]));
     return d;
+}
+
+// Load a saved engine over one as built: each channel's block.
+void dbdma_load(dbdma_t *d, checkpoint_t *cp) {
+    for (int n = 0; n < d->nchan; n++)
+        system_read_checkpoint_data(cp, &d->chan[n], sizeof(d->chan[n]));
 }
 
 void dbdma_delete(dbdma_t *d) {

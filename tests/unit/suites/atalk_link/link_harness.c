@@ -249,7 +249,7 @@ static void fresh_wire_and_clock(void) {
 
 void link_boot(void) {
     fresh_wire_and_clock();
-    g_conns[0] = atalk_conn_new(appletalk_network_init(), &g_sched, FAKE_SCC, NULL);
+    g_conns[0] = atalk_conn_new(appletalk_network_init(), &g_sched, FAKE_SCC);
     ASSERT_TRUE(g_conns[0] != NULL);
     atalk_conn_plug(g_conns[0]); // the machine becomes the active one
 }
@@ -265,8 +265,9 @@ void link_boot_from_checkpoint(bool read_fails) {
     g_cp_fail = read_fails;
     g_cp_error = false;
     g_cp_pos = 0;
-    g_conns[0] = atalk_conn_new(appletalk_network_init(), &g_sched, FAKE_SCC, FAKE_CP);
+    g_conns[0] = atalk_conn_new(appletalk_network_init(), &g_sched, FAKE_SCC);
     ASSERT_TRUE(g_conns[0] != NULL);
+    atalk_conn_load(g_conns[0], FAKE_CP);
     atalk_conn_plug(g_conns[0]);
 }
 
@@ -282,8 +283,9 @@ void link_load(bool fails) {
     g_cp_fail = false; // the connection's own block reads fine...
     g_cp_error = false;
     g_cp_pos = 0;
-    g_conns[next] = atalk_conn_new(appletalk_network(), &g_sched, FAKE_SCC_N(next), FAKE_CP);
+    g_conns[next] = atalk_conn_new(appletalk_network(), &g_sched, FAKE_SCC_N(next));
     ASSERT_TRUE(g_conns[next] != NULL);
+    atalk_conn_load(g_conns[next], FAKE_CP);
     // Built, not plugged in: the running machine still has the cable.
     ASSERT_TRUE(link_sink_on(prev) && !link_sink_on(next));
     if (fails) {

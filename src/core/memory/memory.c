@@ -2915,7 +2915,7 @@ void memory_map_host_region_alias(memory_map_t *m, uint32_t alias_phys_base, uin
 // Machine-specific memory layout (page table population) is done by the machine's
 // memory_layout_init callback, not here.
 memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_size, memory_bus_err_window_t bus_err,
-                              const rom_image_t *rom, checkpoint_t *checkpoint) {
+                              const rom_image_t *rom) {
     // Validate address_bits before deciding the page-table shape so a 28 or 0
     // doesn't silently default to the 24-bit layout.
     GS_ASSERTF(address_bits == 24 || address_bits == 32, "memory_map_init: address_bits must be 24 or 32 (got %d)",
@@ -2988,18 +2988,19 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
             mem->rom_filename = strdup(rom->path);
     }
 
-    // Load from checkpoint if provided: RAM.  The ROM is a construction
-    // argument on a restore too -- the description names it and the restore
-    // resolved its bytes (system_checkpoint_load) -- so it is not part of the state.
-    if (checkpoint)
-        system_read_checkpoint_data(checkpoint, mem->image, ram_size, "ram");
-
     // Object-tree binding — instance_data is the memory_map_t itself,
     // memory.peek's accessors call into the global memory_read_* helpers
     // directly so its instance_data is unused.
     mem->memory_object = memory_object_new(mem, &mem->peek_object, &mem->poke_object);
 
     return mem;
+}
+
+// Load a saved map over one as built: RAM.  The ROM is a construction
+// argument on a restore too -- the description names it and the restore
+// resolved its bytes (system_checkpoint_load) -- so it is not part of the state.
+void memory_map_load(memory_map_t *mem, checkpoint_t *checkpoint) {
+    system_read_checkpoint_data(checkpoint, mem->image, mem->ram_size, "ram");
 }
 
 // ============================================================================

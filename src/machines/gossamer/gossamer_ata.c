@@ -254,11 +254,19 @@ void gos_ata_write32(config_t *cfg, uint32_t off, uint32_t value) {
 
 // ---- construction --------------------------------------------------------------
 
-void gos_ata_init(config_t *cfg, checkpoint_t *cp) {
+// The cells follow the current feature-control word.
+static void gos_ata_follow_fcr(gossamer_state_t *st) {
+    uint32_t fcr = st->hr.fcr;
+    for (int c = 0; c < 2; c++) {
+        bool en = c == 0 ? (fcr & FCR_IDE0_ENABLE) && (fcr & FCR_IDE0_RESET_N)
+                         : (fcr & FCR_IDE1_ENABLE) && (fcr & FCR_IDE1_RESET_N);
+        ata_set_enabled(&st->ata[c], en);
+    }
+}
+
+void gos_ata_init(config_t *cfg) {
     gossamer_state_t *st = gos_st(cfg);
     st->atapi = scsi_init_named(cfg->scheduler, config_images(cfg), "atapi");
-    if (cp)
-        scsi_load(st->atapi, cp);
     for (int c = 0; c < 2; c++) {
         ata_channel_t *ch = &st->ata[c];
         ata_channel_init(ch, c);
@@ -268,20 +276,21 @@ void gos_ata_init(config_t *cfg, checkpoint_t *cp) {
         ata_set_dma_kick(ch, ata_kick, ctx);
         scheduler_new_event_type(cfg->scheduler, c ? "ata1" : "ata0", ctx, "dma_pump", ata_pump_fn[c]);
         ata_set_atapi_bus(ch, st->atapi);
-        if (cp)
-            ata_checkpoint_restore(ch, cp, config_images(cfg));
         dbdma_port_t port = {.out = ata_dma_out, .in = ata_dma_in, .s_bits = NULL, .ctx = ch, .burst = ATA_DMA_BURST};
         dbdma_set_port(st->dbdma, ata_dma_chan[c], &port);
     }
     st->ata_ready = true;
-    // The cells follow the current feature-control word (a restore leaves
-    // the latched enables as they were).
-    uint32_t fcr = st->hr.fcr;
-    for (int c = 0; c < 2; c++) {
-        bool en = c == 0 ? (fcr & FCR_IDE0_ENABLE) && (fcr & FCR_IDE0_RESET_N)
-                         : (fcr & FCR_IDE1_ENABLE) && (fcr & FCR_IDE1_RESET_N);
-        ata_set_enabled(&st->ata[c], en);
-    }
+    gos_ata_follow_fcr(st);
+}
+
+// Load the ATAPI back end and both cells over the ones built, then follow
+// the (restored) feature-control word again.
+void gos_ata_load(config_t *cfg, checkpoint_t *cp) {
+    gossamer_state_t *st = gos_st(cfg);
+    scsi_load(st->atapi, cp);
+    for (int c = 0; c < 2; c++)
+        ata_checkpoint_restore(&st->ata[c], cp, config_images(cfg));
+    gos_ata_follow_fcr(st);
 }
 
 void gos_ata_reset(config_t *cfg) {

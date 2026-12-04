@@ -315,7 +315,7 @@ static void fixture(void) {
     s_cfg.machine_context = &s_st;
     if (s_st.dbdma)
         dbdma_delete(s_st.dbdma);
-    s_st.dbdma = dbdma_init(NULL, DBDMA_CHANNELS_GRAND_CENTRAL);
+    s_st.dbdma = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
     static const dma_mem_port_t port = {.read_block = mem_read, .write_block = mem_write};
     dbdma_set_memory_port(s_st.dbdma, &port);
     dbdma_set_irq_hook(s_st.dbdma, dbdma_irq, &s_cfg);

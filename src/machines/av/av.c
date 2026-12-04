@@ -623,6 +623,23 @@ MACHINE_PART_SAVE(av_new_age_checkpoint, av_new_age_t)
 MACHINE_PART_SAVE(av_enet_checkpoint, av_enet_t)
 MACHINE_PART_SAVE(av_civic_checkpoint, av_civic_t)
 MACHINE_PART_SAVE(av_vdc_checkpoint, av_vdc_t)
+MACHINE_PART_LOAD_EXTERN(av_psc, av_psc_load, av_psc_t)
+MACHINE_PART_LOAD_EXTERN(av_dsp, av_dsp_load, av_dsp_t)
+MACHINE_PART_LOAD_EXTERN(av_singer, av_singer_load, av_singer_t)
+MACHINE_PART_LOAD_EXTERN(av_new_age, av_new_age_load, av_new_age_t)
+MACHINE_PART_LOAD_EXTERN(av_enet, av_enet_load, av_enet_t)
+MACHINE_PART_LOAD_EXTERN(av_civic, av_civic_load, av_civic_t)
+MACHINE_PART_LOAD_EXTERN(av_vdc, av_vdc_load, av_vdc_t)
+
+// A fresh machine's first picture: black (a restore loads real pixels).
+static void part_power_on_av_civic(void *obj) {
+    av_civic_cold((av_civic_t *)obj);
+}
+
+// A fresh FDC: its power-on state, INT driven low.
+static void part_power_on_av_new_age(void *obj) {
+    av_new_age_reset((av_new_age_t *)obj);
+}
 
 int av_build_devices(config_t *cfg, checkpoint_t *cp) {
     av_state_t *st = av_st(cfg);
@@ -643,32 +660,29 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
 
     // The PSC interrupt controller + DMA engine (VIA2 window, L3-L6,
     // sndPhase, the 7 channels).
-    machine_part_begin(cfg, cp, "psc");
-    st->psc = av_psc_init(cfg, cp);
+    st->psc = av_psc_init(cfg);
     if (!st->psc) {
         LOG(0, "Error: out of memory constructing the PSC");
         return -1;
     }
-    machine_part(cfg, cp, "psc", av_psc_checkpoint_part, st->psc);
+    machine_part_obj(cfg, cp, "psc", av_psc_checkpoint_part, part_load_av_psc, st->psc);
     av_psc_set_memory_port(st->psc, &dma_mem_port_physical); // the shared physical-memory pair
 
     // The DSP3210 aux core on the PSC's dspOverRun reset latch, and the
     // Singer sound frame engine that feeds it EXT1 ticks.
-    machine_part_begin(cfg, cp, "dsp");
-    st->dsp = av_dsp_init(cfg, cp);
+    st->dsp = av_dsp_init(cfg);
     if (!st->dsp) {
         LOG(0, "Error: out of memory constructing the DSP3210");
         return -1;
     }
-    machine_part(cfg, cp, "dsp", av_dsp_checkpoint_part, st->dsp);
+    machine_part_obj(cfg, cp, "dsp", av_dsp_checkpoint_part, part_load_av_dsp, st->dsp);
     av_psc_set_dsp_hook(st->psc, av_dsp_overrun_hook, st->dsp);
-    machine_part_begin(cfg, cp, "singer");
-    st->singer = av_singer_init(cfg, cp);
+    st->singer = av_singer_init(cfg);
     if (!st->singer) {
         LOG(0, "Error: out of memory constructing the Singer codec");
         return -1;
     }
-    machine_part(cfg, cp, "singer", av_singer_checkpoint_part, st->singer);
+    machine_part_obj(cfg, cp, "singer", av_singer_checkpoint_part, part_load_av_singer, st->singer);
 
     // ADB device state, serviced through Cuda packets (adb_iop_transact),
     // not the VIA shifter — pass NULL for the VIA (the IIsi/Egret pattern).
@@ -678,42 +692,39 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
     // The behavioral Cuda on VIA1's shift register + PB3/PB4/PB5.  The
     // one-second tick carries the RTC (Mode3Clock): it is how the AV's
     // System seeds its clock.
-    machine_part_begin(cfg, cp, "cuda");
-    st->cuda = cuda_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler, cp, /*mode3_clock=*/true);
+    st->cuda = cuda_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler, /*mode3_clock=*/true);
     if (!st->cuda) {
         LOG(0, "Error: out of memory constructing the Cuda");
         return -1;
     }
-    machine_part(cfg, cp, "cuda", part_save_cuda, st->cuda);
+    machine_part_obj(cfg, cp, "cuda", part_save_cuda, part_load_cuda, st->cuda);
 
     // The built-in Ethernet: the MACE on PSC channels 1/2 and level 3, the
     // address PROM, and the AAUI port cabled to the AppleTalk network.
-    machine_part_begin(cfg, cp, "mace");
-    st->enet = av_enet_init(cfg, cp);
+    st->enet = av_enet_init(cfg);
     if (!st->enet) {
         LOG(0, "Error: out of memory constructing the MACE Ethernet");
         return -1;
     }
-    machine_part(cfg, cp, "mace", av_enet_checkpoint_part, st->enet);
+    machine_part_obj(cfg, cp, "mace", av_enet_checkpoint_part, part_load_av_enet, st->enet);
 
     // CIVIC + Sebastian video (Hi-Res 640x480 monitor, 2 MB VRAM).
-    machine_part_begin(cfg, cp, "civic");
-    st->civic = av_civic_init(cfg, cp);
+    st->civic = av_civic_init(cfg);
     if (!st->civic) {
         LOG(0, "Error: out of memory constructing the CIVIC");
         return -1;
     }
-    machine_part(cfg, cp, "civic", av_civic_checkpoint_part, st->civic);
+    machine_part_device(cfg, cp, "civic", av_civic_checkpoint_part, part_load_av_civic, part_power_on_av_civic,
+                        st->civic);
 
     // The video digitizer (DMSD + VDC + frame engine), reached through
     // Cuda pseudo-command $22 and CIVIC's video-in gates.
-    machine_part_begin(cfg, cp, "vdc");
-    st->vdc = av_vdc_init(cfg, cp);
+    st->vdc = av_vdc_init(cfg);
     if (!st->vdc) {
         LOG(0, "Error: out of memory constructing the VDC");
         return -1;
     }
-    machine_part(cfg, cp, "vdc", av_vdc_checkpoint_part, st->vdc);
+    machine_part_obj(cfg, cp, "vdc", av_vdc_checkpoint_part, part_load_av_vdc, st->vdc);
     av_vdc_attach_cuda(st->vdc, st->cuda);
 
     machine_part_images(cfg, cp);
@@ -724,21 +735,20 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
     // only carries the drive and its media.
     cfg->floppy = floppy_init(FLOPPY_TYPE_NEW_AGE, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
     machine_part_obj(cfg, cp, "floppy", part_save_floppy, part_load_floppy, cfg->floppy);
-    machine_part_begin(cfg, cp, "new_age");
-    st->fdc = av_new_age_init(cfg, cp);
+    st->fdc = av_new_age_init(cfg);
     if (!st->fdc) {
         LOG(0, "Error: out of memory constructing the New Age FDC");
         return -1;
     }
-    machine_part(cfg, cp, "new_age", av_new_age_checkpoint_part, st->fdc);
+    machine_part_device(cfg, cp, "new_age", av_new_age_checkpoint_part, part_load_av_new_age, part_power_on_av_new_age,
+                        st->fdc);
 
     // SCSI: the bus/target model carries the disks and CD; the 53C96 chip
     // model fronts it through the external-initiator API.
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
     machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
-    machine_part_begin(cfg, cp, "scsi96");
-    st->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000, cp);
-    machine_part(cfg, cp, "scsi96", part_save_scsi96, st->scsi96);
+    st->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000);
+    machine_part_obj(cfg, cp, "scsi96", part_save_scsi96, part_load_scsi96, st->scsi96);
     line_connect(scsi_53c96_irq_line(st->scsi96), av_scsi96_irq, cfg, NULL);
     scsi_53c96_attach_bus(st->scsi96, cfg->scsi);
     // The HAL polls PSC-VIA2 IFR bit 0 for the chip's DREQ (see psc.c).
@@ -781,9 +791,24 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
 
 // The substrate-private part: the overlay flag, YMCA and MUNI.
 static void part_save_av_private(void *obj, checkpoint_t *cp) {
-    av_state_t *st = obj;
+    av_state_t *st = av_st((config_t *)obj);
     CP_FIELD(system_write_checkpoint_data, cp, st->overlay.armed);
     AV_PRIVATE_CP_FIELDS(system_write_checkpoint_data, cp, st);
+}
+
+// Load the private part over the board as built, then what it derives: the
+// overlay (the layout armed it; a post-overlay snapshot drops it), the bus
+// TLB, VIA1's outputs.
+static void part_load_av_private(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
+    av_state_t *st = av_st(cfg);
+    bool overlay = true;
+    CP_FIELD(system_read_checkpoint_data, cp, overlay);
+    AV_PRIVATE_CP_FIELDS(system_read_checkpoint_data, cp, st);
+    if (!overlay)
+        av_set_overlay(cfg, false);
+    mmu_invalidate_tlb(st->bus_mmu);
+    via_redrive_outputs(cfg->via1);
 }
 
 static int av_init(config_t *cfg, checkpoint_t *cp) {
@@ -827,19 +852,7 @@ static int av_init(config_t *cfg, checkpoint_t *cp) {
     cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, cp);
 
     // The substrate's own part.
-    bool overlay = true;
-    machine_part_begin(cfg, cp, "av");
-    if (cp) {
-        CP_FIELD(system_read_checkpoint_data, cp, overlay);
-        AV_PRIVATE_CP_FIELDS(system_read_checkpoint_data, cp, st);
-    }
-    machine_part(cfg, cp, "av", part_save_av_private, st);
-    if (cp) {
-        if (!overlay)
-            av_set_overlay(cfg, false);
-        mmu_invalidate_tlb(st->bus_mmu);
-        via_redrive_outputs(cfg->via1);
-    }
+    machine_part_obj(cfg, cp, "av", part_save_av_private, part_load_av_private, cfg);
 
     m68k_board_finish(cfg, cp, &st->io);
     return 0;

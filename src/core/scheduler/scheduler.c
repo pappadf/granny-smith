@@ -666,7 +666,7 @@ static bool scheduler_restore_saved_ok(const struct scheduler *s, checkpoint_t *
     return false;
 }
 
-struct scheduler *scheduler_init(const sched_cpu_if_t *cpu, checkpoint_t *checkpoint) {
+struct scheduler *scheduler_init(const sched_cpu_if_t *cpu) {
     GS_ASSERT(cpu != NULL);
     GS_ASSERT(cpu->run_sprint != NULL && cpu->is_stopped != NULL && cpu->poll_interrupt != NULL);
 
@@ -693,56 +693,11 @@ struct scheduler *scheduler_init(const sched_cpu_if_t *cpu, checkpoint_t *checkp
     s->saved.total_instructions = 0;
     s->sprint_total = 0;
     s->sprint_burndown = 0;
+    s->saved.cpu_cycles = 0;
 
-    if (checkpoint != NULL) {
-        // Restore the saved block from the checkpoint
-        system_read_checkpoint_data(checkpoint, &s->saved, sizeof(s->saved));
-
-        // The four wall-clock fields used to be restored here and then
-        // immediately overwritten.  They are outside the saved block now, so the
-        // values set above still stand and there is nothing to undo.
-
-        if (!scheduler_restore_saved_ok(s, checkpoint)) {
-            // Put the whole block back to the fresh-boot values set above, so
-            // every later derivation runs on known-good numbers.  The checkpoint is already flagged;
-            // system_checkpoint_load unwinds when it looks.
-            s->saved.cpu_cycles = 0;
-            s->saved.cpi = CYCLES_PER_INSTR_DEFAULT;
-            s->saved.io_penalty_remainder = 0;
-            s->saved.io_stall_slots = 0;
-            s->saved.frame_cycles_left = 0;
-            s->saved.total_instructions = 0;
-        } else {
-            s->restored_cpi = s->saved.cpi;
-        }
-
-        // A machine saved while running comes back running, yet the mode is
-        // not checkpointed: open one (unbounded, owned by nobody) so the
-        // stop that ends this run reports mode_ended like any other.  No
-        // mode_started goes out -- the restore may still be refused, and the
-        // page reads the run state after every restore.
-        if (s->saved.running) {
-            s->run_owner = 0;
-            s->stop_reason = SCHED_STOP_NONE;
-            s->mode_seq++;
-            s->mode_open = true;
-            s->mode_bounded = false;
-        }
-
-        s->sprint_total = 0;
-        s->sprint_burndown = 0;
-
-    } else {
-        // Fresh boot
-        s->saved.cpu_cycles = 0;
-        s->saved.total_instructions = 0;
-        s->sprint_total = 0;
-        s->sprint_burndown = 0;
-    }
-
-    // Derive the transient governor + effective-CPI state (fresh boot and
-    // restore alike — neither is checkpointed) before anything can size a
-    // sprint or read cycles.
+    // Derive the transient governor + effective-CPI state (scheduler_load
+    // derives it again -- neither is checkpointed) before anything can size
+    // a sprint or read cycles.
     governor_reset(&s->governor);
     scheduler_update_cpi_eff(s);
 
@@ -756,6 +711,49 @@ struct scheduler *scheduler_init(const sched_cpu_if_t *cpu, checkpoint_t *checkp
     s->object = scheduler_object_new(s);
 
     return s;
+}
+
+// Load a saved scheduler over one as built: the saved block, then the
+// transient state derived from it (the governor, the effective CPI).  The
+// event queue is a part of its own ("events"), loaded once the machine is
+// built.
+void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint) {
+    // Restore the saved block from the checkpoint
+    system_read_checkpoint_data(checkpoint, &s->saved, sizeof(s->saved));
+
+    // The four wall-clock fields are outside the saved block: the values
+    // scheduler_init set still stand.
+
+    if (!scheduler_restore_saved_ok(s, checkpoint)) {
+        // Put the whole block back to the fresh-boot values, so
+        // every later derivation runs on known-good numbers.  The checkpoint is already flagged;
+        // system_checkpoint_load unwinds when it looks.
+        s->saved.cpu_cycles = 0;
+        s->saved.cpi = CYCLES_PER_INSTR_DEFAULT;
+        s->saved.io_penalty_remainder = 0;
+        s->saved.io_stall_slots = 0;
+        s->saved.frame_cycles_left = 0;
+        s->saved.total_instructions = 0;
+    } else {
+        s->restored_cpi = s->saved.cpi;
+    }
+
+    // A machine saved while running comes back running, yet the mode is
+    // not checkpointed: open one (unbounded, owned by nobody) so the
+    // stop that ends this run reports mode_ended like any other.  No
+    // mode_started goes out -- the restore may still be refused, and the
+    // page reads the run state after every restore.
+    if (s->saved.running) {
+        s->run_owner = 0;
+        s->stop_reason = SCHED_STOP_NONE;
+        s->mode_seq++;
+        s->mode_open = true;
+        s->mode_bounded = false;
+    }
+    s->sprint_total = 0;
+    s->sprint_burndown = 0;
+    governor_reset(&s->governor);
+    scheduler_update_cpi_eff(s);
 }
 
 // ============================================================================

@@ -33,13 +33,20 @@ static void gos_bmac_irq(void *ctx, bool level) {
     gos_set_source((config_t *)ctx, GOS_INT_BMAC, level);
 }
 
-void gos_bmac_init(config_t *cfg, checkpoint_t *cp) {
+void gos_bmac_init(config_t *cfg) {
     gossamer_state_t *st = gos_st(cfg);
-    st->bmac = bmac_init(cp, gos_bmac_mac);
+    st->bmac = bmac_init(gos_bmac_mac);
     if (!st->bmac)
         return;
     bmac_set_irq(st->bmac, gos_bmac_irq, cfg);
     bmac_attach_dbdma(st->bmac, st->dbdma, GOS_DMA_BMAC_TX, GOS_DMA_BMAC_RX);
+}
+
+// Load the cell over one as built.
+void gos_bmac_load(config_t *cfg, checkpoint_t *cp) {
+    gossamer_state_t *st = gos_st(cfg);
+    if (st->bmac)
+        bmac_load(st->bmac, cp);
 }
 
 void gos_bmac_reset(config_t *cfg) {

@@ -91,8 +91,9 @@ typedef irq_fn iop_irq_fn;
 //                   IOP's periodic ADB-poll Int1 notifications).  May
 //                   be NULL for tests; periodic behaviour is then off.
 //   checkpoint    - optional; restore state from a checkpoint stream.
-iop_t *iop_init(iop_kind_t kind, iop_irq_fn irq_cb, void *context, struct scheduler *scheduler,
-                checkpoint_t *checkpoint);
+iop_t *iop_init(iop_kind_t kind, iop_irq_fn irq_cb, void *context, struct scheduler *scheduler);
+// Load a saved IOP over one as built (iop_checkpoint's block).
+void iop_load(iop_t *iop, checkpoint_t *checkpoint);
 
 // The front-side chip, as a register port, which the firmware (or the host,
 // in bypass mode) reaches through the iopBypassBase..iopBypassEnd window:

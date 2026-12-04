@@ -46,7 +46,9 @@ typedef struct av_vdc av_vdc_t;
 
 // === Lifecycle ==============================================================
 
-av_vdc_t *av_vdc_init(config_t *cfg, checkpoint_t *cp);
+av_vdc_t *av_vdc_init(config_t *cfg);
+// Load a saved digitizer over one as built (av_vdc_checkpoint's block).
+void av_vdc_load(av_vdc_t *vdc, checkpoint_t *cp);
 void av_vdc_delete(av_vdc_t *vdc);
 void av_vdc_checkpoint(av_vdc_t *vdc, checkpoint_t *cp);
 

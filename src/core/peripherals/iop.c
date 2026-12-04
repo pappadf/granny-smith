@@ -353,8 +353,7 @@ void iop_set_bypass_port(iop_t *iop, const reg_port8_t *port, void *chip) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(iop_t, behavior);
 
-iop_t *iop_init(iop_kind_t kind, iop_irq_fn irq_cb, void *context, struct scheduler *scheduler,
-                checkpoint_t *checkpoint) {
+iop_t *iop_init(iop_kind_t kind, iop_irq_fn irq_cb, void *context, struct scheduler *scheduler) {
     iop_t *iop = calloc(1, sizeof(*iop));
     if (!iop)
         return NULL;
@@ -366,13 +365,6 @@ iop_t *iop_init(iop_kind_t kind, iop_irq_fn irq_cb, void *context, struct schedu
     iop->stat_ctl = 0; // 65C02 held in reset (iopRun = 0)
     iop_init_mailbox(iop);
 
-    if (checkpoint) {
-        // Mirrors iop_checkpoint: one blob, host_irq included.
-        checkpoint_load_prefix(checkpoint, iop, iop_t);
-        if (iop->behavior->on_restore)
-            iop->behavior->on_restore(iop);
-    }
-
     // Register periodic-event types with the scheduler so checkpoint
     // save / restore can name and resolve them. Done unconditionally, at
     // construction: the saved queue is resolved once the machine is built.
@@ -380,6 +372,15 @@ iop_t *iop_init(iop_kind_t kind, iop_irq_fn irq_cb, void *context, struct schedu
         iop->behavior->register_events(iop);
 
     return iop;
+}
+
+// Load a saved IOP over one as built (and bound to its front-side chip):
+// one blob mirroring iop_checkpoint, host_irq included, then the behaviour's
+// own fix-ups (the SCC IOP's LocalTalk divert on the chip).
+void iop_load(iop_t *iop, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, iop, iop_t);
+    if (iop->behavior->on_restore)
+        iop->behavior->on_restore(iop);
 }
 
 // See iop.h.

@@ -99,9 +99,8 @@ void quadra040_build_scsi0(config_t *cfg, checkpoint_t *cp, void (*irq)(void *ct
     // API (there is no NCR 5380 register file on these boards).
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
     machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
-    machine_part_begin(cfg, cp, "scsi96");
-    q->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000, cp);
-    machine_part(cfg, cp, "scsi96", part_save_scsi96, q->scsi96);
+    q->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000);
+    machine_part_obj(cfg, cp, "scsi96", part_save_scsi96, part_load_scsi96, q->scsi96);
     line_connect(scsi_53c96_irq_line(q->scsi96), irq, cfg, NULL);
     scsi_53c96_attach_bus(q->scsi96, cfg->scsi);
 }
@@ -111,9 +110,8 @@ void quadra040_build_sonic_asc_floppy(config_t *cfg, checkpoint_t *cp, void (*so
     quadra040_t *q = quadra040_st(cfg);
     // SONIC Ethernet (a 20 MHz-class part; no wire).
     if (sonic_irq) {
-        machine_part_begin(cfg, cp, "sonic");
-        q->sonic = sonic_init(cp);
-        machine_part(cfg, cp, "sonic", part_save_sonic, q->sonic);
+        q->sonic = sonic_init();
+        machine_part_obj(cfg, cp, "sonic", part_save_sonic, part_load_sonic, q->sonic);
         sonic_set_irq_callback(q->sonic, sonic_irq, cfg);
         // SONIC bus-master DMA: the shared guest-physical port.
         sonic_set_memory_port(q->sonic, &dma_mem_port_physical);

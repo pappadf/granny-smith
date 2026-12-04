@@ -1026,23 +1026,22 @@ void mesh_reset(mesh_t *m) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(mesh_t, bus);
 
-mesh_t *mesh_init(struct scheduler *sched, checkpoint_t *cp) {
+mesh_t *mesh_init(struct scheduler *sched) {
     mesh_t *m = (mesh_t *)calloc(1, sizeof(mesh_t));
     if (!m)
         return NULL;
     m->sched = sched;
     if (sched)
         scheduler_new_event_type(sched, "mesh", m, "dma_pump", &mesh_pump_event);
-    if (cp) {
-        // The plain-data block only.  The pointers below it stay NULL and are
-        // re-bound by the machine (mesh_attach_bus, the interrupt line's
-        // connection, mesh_set_dbdma_kick).
-        checkpoint_load_prefix(cp, m, mesh_t);
-        // The interrupt output's level, restored with the chip (no receiver call)
-        line_restore(&m->irq, (m->interrupt & m->intr_mask) != 0);
-        m->sched = sched;
-    }
     return m;
+}
+
+void mesh_load(mesh_t *m, checkpoint_t *cp) {
+    // The plain-data block only; the pointers below it stay as built (the
+    // bus, the interrupt line's connection, the DMA kick).
+    checkpoint_load_prefix(cp, m, mesh_t);
+    // The interrupt output's level, restored with the chip (no receiver call)
+    line_restore(&m->irq, (m->interrupt & m->intr_mask) != 0);
 }
 
 void mesh_delete(mesh_t *m) {

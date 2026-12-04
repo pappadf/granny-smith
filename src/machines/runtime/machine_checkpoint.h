@@ -22,14 +22,19 @@ struct via;
 
 // Part-save functions: `obj` is the device the part names.
 void part_save_memory(void *obj, checkpoint_t *cp); // memory_map_t
+void part_load_memory(void *obj, checkpoint_t *cp); // memory_map_t
 void part_save_cpu(void *obj, checkpoint_t *cp); // cpu_t
+void part_load_cpu(void *obj, checkpoint_t *cp); // cpu_t
 void part_save_ppc(void *obj, checkpoint_t *cp); // ppc_t
+void part_load_ppc(void *obj, checkpoint_t *cp); // ppc_t
 void part_save_scheduler(void *obj, checkpoint_t *cp); // struct scheduler
+void part_load_scheduler(void *obj, checkpoint_t *cp); // struct scheduler
 void part_save_rtc(void *obj, checkpoint_t *cp); // rtc_t
 void part_load_rtc(void *obj, checkpoint_t *cp); // rtc_t
 void part_save_scc(void *obj, checkpoint_t *cp); // scc_t
 void part_load_scc(void *obj, checkpoint_t *cp); // scc_t
 void part_save_atalk(void *obj, checkpoint_t *cp); // atalk_conn_t
+void part_load_atalk(void *obj, checkpoint_t *cp); // atalk_conn_t
 void part_save_via(void *obj, checkpoint_t *cp); // via_t
 void part_load_via(void *obj, checkpoint_t *cp); // via_t
 void part_save_adb(void *obj, checkpoint_t *cp); // adb_t
@@ -49,12 +54,19 @@ void part_save_sound(void *obj, checkpoint_t *cp); // sound_t
 void part_load_sound(void *obj, checkpoint_t *cp); // sound_t
 void part_save_mmu(void *obj, checkpoint_t *cp); // mmu_state_t (the 68030 PMMU)
 void part_save_scsi96(void *obj, checkpoint_t *cp); // scsi_53c96_t
+void part_load_scsi96(void *obj, checkpoint_t *cp); // scsi_53c96_t
 void part_save_sonic(void *obj, checkpoint_t *cp); // sonic_t
+void part_load_sonic(void *obj, checkpoint_t *cp); // sonic_t
 void part_save_egret(void *obj, checkpoint_t *cp); // egret_t (the IIsi's Egret, the towers' Caboose)
+void part_load_egret(void *obj, checkpoint_t *cp); // egret_t
 void part_save_iop(void *obj, checkpoint_t *cp); // iop_t
+void part_load_iop(void *obj, checkpoint_t *cp); // iop_t
 void part_save_cuda(void *obj, checkpoint_t *cp); // cuda_t
+void part_load_cuda(void *obj, checkpoint_t *cp); // cuda_t
 void part_save_dbdma(void *obj, checkpoint_t *cp); // dbdma_t (the TNT and Gossamer DBDMA)
+void part_load_dbdma(void *obj, checkpoint_t *cp); // dbdma_t
 void part_save_mesh(void *obj, checkpoint_t *cp); // mesh_t
+void part_load_mesh(void *obj, checkpoint_t *cp); // mesh_t
 
 // The machine's ImageWriter (iw_printer.h): build it, reading its block on a
 // restore, and register it.  After the SCC and the AppleTalk connection.

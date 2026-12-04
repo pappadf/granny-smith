@@ -513,7 +513,8 @@ TEST(test_checkpoint_roundtrip) {
     s_cp_w = s_cp_r = 0;
     av_psc_checkpoint(s_st.psc, (checkpoint_t *)1);
     av_psc_t *live = s_st.psc;
-    s_st.psc = av_psc_init(&s_cfg, (checkpoint_t *)1);
+    s_st.psc = av_psc_init(&s_cfg);
+    av_psc_load(s_st.psc, (checkpoint_t *)1);
     ASSERT_EQ_INT((int)s_cp_r, (int)s_cp_w);
     ASSERT_EQ_HEX(r8(0x134), 0x81);
     ASSERT_EQ_HEX(r8(0x130), 0x81); // MACE pending on L3
@@ -530,7 +531,7 @@ TEST(test_checkpoint_roundtrip) {
 
 int main(void) {
     s_cfg.machine_context = &s_st;
-    s_st.psc = av_psc_init(&s_cfg, NULL);
+    s_st.psc = av_psc_init(&s_cfg);
     ASSERT_TRUE(s_st.psc != NULL);
     static const dma_mem_port_t port = {.read = mem_read, .write = mem_write};
     av_psc_set_memory_port(s_st.psc, &port);

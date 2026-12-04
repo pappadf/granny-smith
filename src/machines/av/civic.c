@@ -694,7 +694,7 @@ static uint64_t civic_fb_base(void *owner) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(av_civic_t, cfg);
 
-av_civic_t *av_civic_init(config_t *cfg, checkpoint_t *cp) {
+av_civic_t *av_civic_init(config_t *cfg) {
     av_civic_t *cv = calloc(1, sizeof(*cv));
     if (!cv)
         return NULL;
@@ -718,45 +718,46 @@ av_civic_t *av_civic_init(config_t *cfg, checkpoint_t *cp) {
     cv->slot[SLOT_VDCCLK] = 1;
     cv->sense = cfg->build_opts.builtin_sense;
 
-    if (cp) {
-        checkpoint_load_prefix(cp, cv, av_civic_t);
-        system_read_checkpoint_data(cp, cv->vram, AV_CIVIC_VRAM_SIZE);
-    }
-
     civic_update_display(cv);
-    // Cold boot scans out black, not the white an all-zero 1 bpp buffer gives.
-    // Only on a cold build — a checkpoint restore has just loaded real pixels.
-    if (!cp)
-        display_blank_raster(&cv->display);
-    if (cp) {
-        // Two OUTPUTS derived from the state just loaded, neither of which is
-        // in the stream because neither is state.
-        //
-        // The shared slot line: vbl_flag / vdc_flag came back set, but nothing
-        // drove av_psc_slot_source, so a restored pending latch never reaches
-        // the PSC.  The note at the top of this file is explicit that the
-        // assertion "is not optional: without it the level-2 handler never
-        // runs, so no VBL tasks fire and the cursor never blinks" -- which is
-        // exactly the state a restore landed in.
-        civic_update_slot_line(cv);
-        // The overlay composite: with the overlay active, civic_update_display
-        // points display.bits at cv->compose, which av_civic_init has just
-        // calloc'd to zero -- a black frame until the next frame event.
-        civic_compose(cv);
-    }
 
     scheduler_new_event_type(cfg->scheduler, "civic", cv, "frame", &civic_frame_event);
     // The frame event re-arms itself, so it is always in a checkpoint's
-    // queue: a restore gets it back from there, and arming it here too ran
-    // two VBL chains.
-    if (!cp)
-        scheduler_new_cpu_event(cfg->scheduler, &civic_frame_event, cv, 0, 0, AV_CIVIC_FRAME_NS);
+    // queue: a restore replaces this one with it.
+    scheduler_new_cpu_event(cfg->scheduler, &civic_frame_event, cv, 0, 0, AV_CIVIC_FRAME_NS);
 
     cv->fb_node = (display_fb_node_t){.owner = cv, .resolve = civic_fb_resolve, .base = civic_fb_base};
     cv->video_node = display_attach_video_node(&cv->fb_node, "Video (CIVIC)");
 
     LOG(1, "CIVIC init (Hi-Res 640x480 monitor, 2 MB VRAM)");
     return cv;
+}
+
+// Cold boot scans out black, not the white an all-zero 1 bpp buffer gives
+// (a fresh machine only: a restore loads real pixels instead).
+void av_civic_cold(av_civic_t *cv) {
+    display_blank_raster(&cv->display);
+}
+
+// Load a saved CIVIC over one as built: registers and VRAM, then the
+// outputs derived from them.
+void av_civic_load(av_civic_t *cv, checkpoint_t *cp) {
+    checkpoint_load_prefix(cp, cv, av_civic_t);
+    system_read_checkpoint_data(cp, cv->vram, AV_CIVIC_VRAM_SIZE);
+    civic_update_display(cv);
+    // Two OUTPUTS derived from the state just loaded, neither of which is
+    // in the stream because neither is state.
+    //
+    // The shared slot line: vbl_flag / vdc_flag came back set, but nothing
+    // drove av_psc_slot_source, so a restored pending latch never reaches
+    // the PSC.  The note at the top of this file is explicit that the
+    // assertion "is not optional: without it the level-2 handler never
+    // runs, so no VBL tasks fire and the cursor never blinks" -- which is
+    // exactly the state a restore landed in.
+    civic_update_slot_line(cv);
+    // The overlay composite: with the overlay active, civic_update_display
+    // points display.bits at cv->compose, which is still zero from the
+    // build -- a black frame until the next frame event.
+    civic_compose(cv);
 }
 
 // Power cycle (av_power_on, before the /RESET): VRAM is lost, so the

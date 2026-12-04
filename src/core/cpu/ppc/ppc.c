@@ -881,7 +881,7 @@ static const char *ppc_pd_id_name(uint16_t id) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(ppc_t, cpu_object);
 
-ppc_t *ppc_init(checkpoint_t *checkpoint, int cpu_model) {
+ppc_t *ppc_init(int cpu_model) {
     ppc_t *p = (ppc_t *)malloc(sizeof(ppc_t));
     if (!p)
         return NULL;
@@ -889,26 +889,9 @@ ppc_t *ppc_init(checkpoint_t *checkpoint, int cpu_model) {
     g_pd_t0_first[PD_ARCH_PPC] = PPD_FIRST;
     assert(cpu_model == CPU_MODEL_PPC601 || cpu_model == CPU_MODEL_PPC604 || cpu_model == CPU_MODEL_PPC750);
 
-    if (checkpoint) {
-        // The stream carries the prefix only; the pointer section is not in
-        // it, so zero the whole struct first and let the read fill the front.
-        // The bindings below are then rebuilt for THIS machine (the cpu.c
-        // same-process-restore double-free precedent).
-        memset(p, 0, sizeof(ppc_t));
-        checkpoint_load_prefix(checkpoint, p, ppc_t);
-        p->tick_mul = p->tick_div = 0;
-        g_mem_lines = p->dlines.count ? &p->dlines : NULL;
-        // The MMU caches are derived state and refill lazily; the T-bit
-        // mask is derived from the restored SRs.
-        ppc_recompute_sr_t_mask(p);
-        ppc_mmu_invalidate_all(p);
-        ppc_update_active_maps(p);
-        ppc_context_sync(p); // restoring a checkpoint is context-synchronizing
-    } else {
-        memset(p, 0, sizeof(ppc_t));
-        p->cpu_model = cpu_model; // ppc_reset keeps the model
-        ppc_reset(p);
-    }
+    memset(p, 0, sizeof(ppc_t));
+    p->cpu_model = cpu_model; // ppc_reset keeps the model
+    ppc_reset(p);
 
     // Object-tree binding: the main CPU owns `machine.cpu`.
     p->cpu_object = object_new(&ppc_cpu_class, p, "cpu");
@@ -935,6 +918,21 @@ ppc_t *ppc_init(checkpoint_t *checkpoint, int cpu_model) {
     register_ppc_aliases();
 
     return p;
+}
+
+// Load a saved core over one as built: the prefix (the pointer section after
+// it -- the object nodes, the time source -- stays this machine's), then the
+// state derived from it.
+void ppc_load(ppc_t *p, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, p, ppc_t);
+    p->tick_mul = p->tick_div = 0;
+    g_mem_lines = p->dlines.count ? &p->dlines : NULL;
+    // The MMU caches are derived state and refill lazily; the T-bit
+    // mask is derived from the restored SRs.
+    ppc_recompute_sr_t_mask(p);
+    ppc_mmu_invalidate_all(p);
+    ppc_update_active_maps(p);
+    ppc_context_sync(p); // restoring a checkpoint is context-synchronizing
 }
 
 void ppc_delete(ppc_t *p) {

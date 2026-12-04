@@ -163,7 +163,7 @@ TEST(test_fp_and_models) {
 // ppc_execute_fp: the decode tree with only the FP register-to-register
 // leaves live -- the translation tier's FP helper
 TEST(test_execute_fp) {
-    ppc_t *p = ppc_init(NULL, CPU_MODEL_PPC604);
+    ppc_t *p = ppc_init(CPU_MODEL_PPC604);
     CHECK(p != NULL);
     if (!p)
         return;
@@ -191,7 +191,7 @@ TEST(test_execute_fp) {
 
 int main(void) {
     test_context_t *ctx = calloc(1, sizeof(test_context_t));
-    ctx->memory = memory_map_init(32, 0x800000, 0x20000, MEMORY_BUS_ERR_NONE, NULL, NULL);
+    ctx->memory = memory_map_init(32, 0x800000, 0x20000, MEMORY_BUS_ERR_NONE, NULL);
     if (!ctx->memory) {
         printf("FAIL: memory_map_init\n");
         return 1;

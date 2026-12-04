@@ -263,8 +263,19 @@ static void pdm_scc_irq(void *context, bool active) {
 
 // Saves the substrate-private part.
 static void part_save_pdm_private(void *obj, checkpoint_t *cp) {
-    pdm_state_t *st = obj;
+    pdm_state_t *st = pdm_st((config_t *)obj);
     PDM_PRIVATE_CP_FIELDS(system_write_checkpoint_data, cp, st);
+}
+
+// Load the part over the board as built.
+static void part_load_pdm_private(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
+    pdm_state_t *st = pdm_st(cfg);
+    PDM_PRIVATE_CP_FIELDS(system_read_checkpoint_data, cp, st);
+    pdm_swim3_bind(cfg);
+    pdm_hmc_remap(cfg);
+    via_redrive_outputs(cfg->via1);
+    pdm_amic_recompute(cfg);
 }
 
 // Ariel's identity part: the monitor strapped to the built-in port.
@@ -324,16 +335,14 @@ static int pdm_init(config_t *cfg, checkpoint_t *cp) {
     // hd=/cd= media land on cfg->scsi, i.e. the Curio bus, on all models.
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
     machine_part_obj(cfg, cp, "scsi", part_save_scsi, part_load_scsi, cfg->scsi);
-    machine_part_begin(cfg, cp, "scsi96");
-    st->scsi96[0] = scsi_53c96_init(cfg->scheduler, 20000000, cp);
-    machine_part(cfg, cp, "scsi96", part_save_scsi96, st->scsi96[0]);
+    st->scsi96[0] = scsi_53c96_init(cfg->scheduler, 20000000);
+    machine_part_obj(cfg, cp, "scsi96", part_save_scsi96, part_load_scsi96, st->scsi96[0]);
     line_connect(scsi_53c96_irq_line(st->scsi96[0]), pdm_scsi96a_irq, cfg, NULL);
     scsi_53c96_attach_bus(st->scsi96[0], cfg->scsi);
     scsi_53c96_set_bus_master(st->scsi96[0], true); // the AMIC pump
     if (pdm_board(cfg)->has_fast_scsi) {
-        machine_part_begin(cfg, cp, "scsi96_fast");
-        st->scsi96[1] = scsi_53c96_init(cfg->scheduler, 40000000, cp);
-        machine_part(cfg, cp, "scsi96_fast", part_save_scsi96, st->scsi96[1]);
+        st->scsi96[1] = scsi_53c96_init(cfg->scheduler, 40000000);
+        machine_part_obj(cfg, cp, "scsi96_fast", part_save_scsi96, part_load_scsi96, st->scsi96[1]);
         line_connect(scsi_53c96_irq_line(st->scsi96[1]), pdm_scsi96b_irq, cfg, NULL);
     }
 
@@ -357,15 +366,7 @@ static int pdm_init(config_t *cfg, checkpoint_t *cp) {
 
     // The substrate's own part: the HMC config and AMIC register file are
     // plain data; derived mappings are rebuilt below.
-    machine_part_begin(cfg, cp, "pdm");
-    if (cp) {
-        PDM_PRIVATE_CP_FIELDS(system_read_checkpoint_data, cp, st);
-        pdm_swim3_bind(cfg);
-        pdm_hmc_remap(cfg);
-        via_redrive_outputs(cfg->via1);
-        pdm_amic_recompute(cfg);
-    }
-    machine_part(cfg, cp, "pdm", part_save_pdm_private, st);
+    machine_part_obj(cfg, cp, "pdm", part_save_pdm_private, part_load_pdm_private, cfg);
 
     // NuBus: the bus controller seats whatever cards the slots carry, and
     // each card registers its own regions over the empty windows BART

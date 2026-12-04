@@ -1083,8 +1083,7 @@ static void cuda_adb_data(void *ctx) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(cuda_t, via1);
 
-cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched, checkpoint_t *cp,
-                  bool mode3_clock) {
+cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched, bool mode3_clock) {
     cuda_t *cuda = (cuda_t *)calloc(1, sizeof(*cuda));
     if (!cuda)
         return NULL;
@@ -1103,10 +1102,6 @@ cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct sch
     cuda->onesec_enabled = false;
     cuda->onesec_mode = 0;
 
-    if (cp) {
-        checkpoint_load_prefix(cp, cuda, cuda_t);
-    }
-
     if (cuda->via1)
         via_input(cuda->via1, 1, 3, cuda->treq_high);
 
@@ -1118,11 +1113,9 @@ cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct sch
         scheduler_new_event_type(cuda->sched, "cuda", cuda, "resend", &cuda_resend_event);
         scheduler_new_event_type(cuda->sched, "cuda", cuda, "reset", &cuda_reset_event);
         scheduler_new_event_type(cuda->sched, "cuda", cuda, "treqrel", &cuda_treq_release_event);
-        // The self-re-arming tick starts on a fresh machine only: on a
-        // restore it is in the scheduler's checkpointed queue, re-inserted
-        // by scheduler_restore_events, and arming it here too ran two chains.
-        if (!cp)
-            scheduler_new_cpu_event(cuda->sched, &cuda_tick_event, cuda, 0, 0, (uint64_t)CUDA_TICK_NS);
+        // The self-re-arming tick.  A restore's event queue replaces it with
+        // the saved one (scheduler_restore_events).
+        scheduler_new_cpu_event(cuda->sched, &cuda_tick_event, cuda, 0, 0, (uint64_t)CUDA_TICK_NS);
         adb_set_data_hook(cuda->adb, cuda_adb_data, cuda); // auto-poll runs on data
         // An auto-poll, push, abandonment watchdog or TREQ release pending at
         // checkpoint time is restored with the queue as well; re-arming it
@@ -1131,6 +1124,14 @@ cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct sch
 
     LOG(1, "Cuda init (firmware Cuda 2.37)");
     return cuda;
+}
+
+// Load a saved Cuda over one as built, and drive its restored TREQ level
+// onto the VIA's PB3.
+void cuda_load(cuda_t *cuda, checkpoint_t *cp) {
+    checkpoint_load_prefix(cp, cuda, cuda_t);
+    if (cuda->via1)
+        via_input(cuda->via1, 1, 3, cuda->treq_high);
 }
 
 // See cuda.h.  The periodic tick and autopoll events stay armed: they test

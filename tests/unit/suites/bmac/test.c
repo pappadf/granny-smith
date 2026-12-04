@@ -139,11 +139,11 @@ static void fixture(void) {
     memset(s_mem, 0, sizeof s_mem);
     s_irq_level = s_irq_edges = 0;
     memset(s_dma_irqs, 0, sizeof s_dma_irqs);
-    s_d = dbdma_init(NULL, DBDMA_CHANNELS_HEATHROW);
+    s_d = dbdma_init(DBDMA_CHANNELS_HEATHROW);
     static const dma_mem_port_t mem_port = {.read_block = mem_read, .write_block = mem_write};
     dbdma_set_memory_port(s_d, &mem_port);
     dbdma_set_irq_hook(s_d, dma_irq, NULL);
-    s_b = bmac_init(NULL, k_mac);
+    s_b = bmac_init(k_mac);
     bmac_set_irq(s_b, cell_irq, NULL);
     bmac_attach_dbdma(s_b, s_d, TX, RX);
 }
@@ -581,7 +581,8 @@ TEST(test_checkpoint_roundtrip) {
     ASSERT_TRUE(bmac_receive(s_b, f, n)); // one frame waiting
     s_cp_w = s_cp_r = 0;
     bmac_checkpoint(s_b, NULL);
-    bmac_t *r = bmac_init((checkpoint_t *)1, k_mac);
+    bmac_t *r = bmac_init(k_mac);
+    bmac_load(r, (checkpoint_t *)1);
     ASSERT_EQ_INT(s_cp_r, s_cp_w);
     ASSERT_EQ_INT(bmac_read(r, BMAC_RXCFG), 0x0B01);
     bmac_attach_dbdma(r, s_d, TX, RX);

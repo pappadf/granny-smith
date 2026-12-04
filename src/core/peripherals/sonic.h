@@ -38,7 +38,9 @@ typedef irq_fn sonic_irq_cb;
 // (The pair of typedefs that used to live here is now the shared
 // dma_mem_port_t -- one port type for every bus-master engine.)
 
-sonic_t *sonic_init(checkpoint_t *cp);
+sonic_t *sonic_init(void);
+// Load a saved SONIC over one as built (sonic_checkpoint's block).
+void sonic_load(sonic_t *s, checkpoint_t *cp);
 void sonic_delete(sonic_t *s);
 void sonic_checkpoint(sonic_t *s, checkpoint_t *cp);
 

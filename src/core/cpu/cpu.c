@@ -409,11 +409,11 @@ static void register_fpu_aliases(void) {
 // === Lifecycle ===
 
 // Create and initialize a CPU instance for the specified model.
-cpu_t *cpu_init(int cpu_model, checkpoint_t *checkpoint) {
-    return cpu_init_fpu(cpu_model, cpu_has_fpu(cpu_model), checkpoint);
+cpu_t *cpu_init(int cpu_model) {
+    return cpu_init_fpu(cpu_model, cpu_has_fpu(cpu_model));
 }
 
-cpu_t *cpu_init_fpu(int cpu_model, bool fpu, checkpoint_t *checkpoint) {
+cpu_t *cpu_init_fpu(int cpu_model, bool fpu) {
 
     cpu_t *cpu = (cpu_t *)malloc(sizeof(cpu_t));
     if (!cpu)
@@ -421,22 +421,13 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu, checkpoint_t *checkpoint) {
 
     memset(cpu, 0, sizeof(cpu_t));
 
-    // Load from checkpoint if provided
-    if (checkpoint) {
-        // The stream carries the plain-data prefix only, so the pointer
-        // fields stay NULL from the memset above and the bindings below
-        // (and cpu_attach_mmu, whose idempotence guard tests mmu_object)
-        // are built for THIS machine.
-        checkpoint_load_prefix(checkpoint, cpu, cpu_t);
-    } else {
-        cpu->cpu_model = cpu_model;
-        // Initial PC and SSP will be loaded from reset vectors after ROM is loaded
-        cpu->pc = 0;
-        cpu->a[7] = 0;
-        cpu->supervisor = 1;
-        cpu->interrupt_mask = 7;
-        // 68030-specific registers default to zero (VBR=0, CACR=0, etc.)
-    }
+    cpu->cpu_model = cpu_model;
+    // Initial PC and SSP will be loaded from reset vectors after ROM is loaded
+    cpu->pc = 0;
+    cpu->a[7] = 0;
+    cpu->supervisor = 1;
+    cpu->interrupt_mask = 7;
+    // 68030-specific registers default to zero (VBR=0, CACR=0, etc.)
 
     // The predecoded executors' id property table (once per process).
     cpu_pd_prop_init();
@@ -452,19 +443,8 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu, checkpoint_t *checkpoint) {
     // attaches via cpu_attach_mmu.  MOVEC in cpu_68040.c reaches it through
     // cpu->mmu.  On checkpoint restore the register file follows the cpu_t
     // blob in the stream (see cpu_checkpoint).
-    if (cpu->cpu_model == CPU_MODEL_68040) {
+    if (cpu->cpu_model == CPU_MODEL_68040)
         cpu->mmu = mmu040_init();
-        if (checkpoint && cpu->mmu) {
-            // The register file without the bus backlink, which machine
-            // init establishes via mmu_attach_mmu040 after restore.
-            checkpoint_load_prefix(checkpoint, cpu->mmu, mmu040_state_t);
-        }
-    }
-
-    // FP register file, in the same order cpu_checkpoint wrote it (after the
-    // 040 MMU blob).  cpu->fpu was allocated above, so this lands in place.
-    if (checkpoint && cpu->fpu)
-        system_read_checkpoint_data(checkpoint, cpu->fpu, sizeof(fpu_state_t));
 
     // Object-tree binding — instance_data on the cpu node is the cpu_t
     // itself, on the fpu node it's the fpu_state_t* directly.
@@ -495,6 +475,18 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu, checkpoint_t *checkpoint) {
         register_fpu_aliases();
 
     return cpu;
+}
+
+// Load a saved CPU over one as built, in cpu_checkpoint's order: the
+// plain-data prefix (the pointer fields and the bindings built for THIS
+// machine stay), the 040's MMU register file without the bus backlink
+// (mmu_attach_mmu040 establishes it), then the FP register file.
+void cpu_load(cpu_t *cpu, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, cpu, cpu_t);
+    if (cpu->cpu_model == CPU_MODEL_68040 && cpu->mmu)
+        checkpoint_load_prefix(checkpoint, cpu->mmu, mmu040_state_t);
+    if (cpu->fpu)
+        system_read_checkpoint_data(checkpoint, cpu->fpu, sizeof(fpu_state_t));
 }
 
 // Attach an MMU instance to the CPU and bind a `cpu.mmu` child object.

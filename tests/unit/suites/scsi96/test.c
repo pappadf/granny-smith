@@ -249,7 +249,7 @@ static uint8_t take_int(void) {
 
 static void setup(void) {
     mock_reset();
-    chip = scsi_53c96_init(NULL, 25000000, NULL);
+    chip = scsi_53c96_init(NULL, 25000000);
     ASSERT_TRUE(chip != NULL);
     line_connect(scsi_53c96_irq_line(chip), irq_cb, NULL, NULL);
     irq_level = line_get(scsi_53c96_irq_line(chip)); // the receiver's copy, taken at connect

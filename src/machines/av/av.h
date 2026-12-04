@@ -205,7 +205,9 @@ void av_set_overlay(config_t *cfg, bool on);
 // its INT a level into PSC-VIA2 bit 5.  Construct after cfg->floppy and the
 // PSC exist; a restore rebinds as it reads.
 typedef struct av_new_age av_new_age_t;
-av_new_age_t *av_new_age_init(config_t *cfg, checkpoint_t *cp);
+av_new_age_t *av_new_age_init(config_t *cfg);
+// Load a saved FDC over one as built (av_new_age_checkpoint's block).
+void av_new_age_load(av_new_age_t *fdc, checkpoint_t *cp);
 void av_new_age_delete(av_new_age_t *fdc);
 void av_new_age_checkpoint(av_new_age_t *fdc, checkpoint_t *cp);
 void av_new_age_reset(av_new_age_t *fdc); // the board's /RESET net

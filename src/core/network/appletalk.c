@@ -968,7 +968,7 @@ static void atalk_conn_unplug(atalk_conn_t *c) {
     g_net.plugged = NULL;
 }
 
-atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, scc_t *scc, checkpoint_t *checkpoint) {
+atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, scc_t *scc) {
     (void)network; // unused when asserts compile out
     GS_ASSERT(network == &g_net && network->up);
     atalk_conn_t *c = calloc(1, sizeof(*c));
@@ -990,27 +990,27 @@ atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, s
         return NULL;
     }
 
-    // The connection's block.  The reader zero-fills on failure, and a
-    // checkpoint in error is not applied.
-    if (checkpoint) {
-        atalk_persist_t saved;
-        system_read_checkpoint_data(checkpoint, &saved, sizeof(saved), "appletalk");
-        if (!checkpoint_has_error(checkpoint) && saved.magic == ATALK_PERSIST_MAGIC) {
-            // A bool read off disk may hold any byte; take it as a byte.
-            uint8_t enabled_byte;
-            memcpy(&enabled_byte, &saved.enabled, 1);
-            c->enabled = enabled_byte != 0;
-            c->stats = saved.stats;
-            c->next_tid = saved.next_tid & 0xFFFFu;
-            asp_link_set_numbering(c->asp, saved.next_sess_ref, saved.next_sess_id);
-            LOG(1, "atalk: connection restored from checkpoint (%s)", c->enabled ? "enabled" : "disabled");
-        }
-    }
-
     // Built, not plugged in: the machine takes the cable when it becomes the
     // active one (atalk_conn_plug), so a build that fails touches nothing.
     atalk_conn_register_timers(c);
     return c;
+}
+
+// Load a saved connection's block over one as built.  The reader zero-fills
+// on failure, and a checkpoint in error is not applied.
+void atalk_conn_load(atalk_conn_t *c, checkpoint_t *checkpoint) {
+    atalk_persist_t saved;
+    system_read_checkpoint_data(checkpoint, &saved, sizeof(saved), "appletalk");
+    if (!checkpoint_has_error(checkpoint) && saved.magic == ATALK_PERSIST_MAGIC) {
+        // A bool read off disk may hold any byte; take it as a byte.
+        uint8_t enabled_byte;
+        memcpy(&enabled_byte, &saved.enabled, 1);
+        c->enabled = enabled_byte != 0;
+        c->stats = saved.stats;
+        c->next_tid = saved.next_tid & 0xFFFFu;
+        asp_link_set_numbering(c->asp, saved.next_sess_ref, saved.next_sess_id);
+        LOG(1, "atalk: connection restored from checkpoint (%s)", c->enabled ? "enabled" : "disabled");
+    }
 }
 
 void atalk_conn_plug(atalk_conn_t *c) {

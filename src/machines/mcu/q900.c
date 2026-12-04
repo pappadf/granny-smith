@@ -174,9 +174,8 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     // second-bus case; the Q900 predates the helper and was never converted.
     cfg->scsi2 = machine_scsi_bus_init(cfg, "scsi2");
     machine_part_obj(cfg, cp, "scsi2", part_save_scsi, part_load_scsi, cfg->scsi2);
-    machine_part_begin(cfg, cp, "scsi96_ext");
-    st->scsi96_ext = scsi_53c96_init(cfg->scheduler, 25000000, cp);
-    machine_part(cfg, cp, "scsi96_ext", part_save_scsi96, st->scsi96_ext);
+    st->scsi96_ext = scsi_53c96_init(cfg->scheduler, 25000000);
+    machine_part_obj(cfg, cp, "scsi96_ext", part_save_scsi96, part_load_scsi96, st->scsi96_ext);
     line_connect(scsi_53c96_irq_line(st->scsi96_ext), q900_scsi96_ext_irq, cfg, NULL);
     scsi_53c96_attach_bus(st->scsi96_ext, cfg->scsi2);
 
@@ -187,26 +186,23 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     // the ROM drives it through the same EgretMgr dispatch it uses for
     // Egret8 — ChkFirmware branches on the box flag, not the chip).  ADB
     // stays NULL here: tower ADB belongs to the SWIM IOP.
-    machine_part_begin(cfg, cp, "caboose");
-    st->caboose = egret_init(cfg->via1, cfg->rtc, NULL, cfg->scheduler, cp);
+    st->caboose = egret_init(cfg->via1, cfg->rtc, NULL, cfg->scheduler);
     if (!st->caboose) {
         LOG(0, "Error: out of memory constructing the Caboose");
         return -1;
     }
-    machine_part(cfg, cp, "caboose", part_save_egret, st->caboose);
+    machine_part_obj(cfg, cp, "caboose", part_save_egret, part_load_egret, st->caboose);
 
     // The two Apple PIC/IOPs.  The host aperture layout matches the IIfx
     // PIC exactly (shared HardwarePrivateEqu.a equates), so the IIfx bridge
     // + firmware-behaviour models are reused as-is; only the base addresses
     // and IRQ routing differ.  Front-side devices ride the bypass windows.
-    machine_part_begin(cfg, cp, "scc_iop");
-    st->scc_iop = iop_init(SccIopNum, q900_scc_iop_irq, cfg, cfg->scheduler, cp);
+    st->scc_iop = iop_init(SccIopNum, q900_scc_iop_irq, cfg, cfg->scheduler);
     iop_set_bypass_port(st->scc_iop, &scc_reg_port, cfg->scc);
-    machine_part(cfg, cp, "scc_iop", part_save_iop, st->scc_iop);
-    machine_part_begin(cfg, cp, "swim_iop");
-    st->swim_iop = iop_init(SwimIopNum, q900_swim_iop_irq, cfg, cfg->scheduler, cp);
+    machine_part_obj(cfg, cp, "scc_iop", part_save_iop, part_load_iop, st->scc_iop);
+    st->swim_iop = iop_init(SwimIopNum, q900_swim_iop_irq, cfg, cfg->scheduler);
     iop_set_bypass_port(st->swim_iop, &floppy_reg_port, cfg->floppy);
-    machine_part(cfg, cp, "swim_iop", part_save_iop, st->swim_iop);
+    machine_part_obj(cfg, cp, "swim_iop", part_save_iop, part_load_iop, st->swim_iop);
     iop_swim_attach_adb(st->swim_iop, cfg->adb); // ADB is driven through IOP slot 3
 
     if (mcu_build_dafb(cfg, cp) != 0)

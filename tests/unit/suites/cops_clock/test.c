@@ -183,8 +183,9 @@ static cops_t *setup(void) {
     s_now_ns = 0;
     s_delivered_len = 0;
     s_pending_byte = 0;
-    cops_t *c = cops_init((via_t *)1, (struct scheduler *)1, NULL);
+    cops_t *c = cops_init((via_t *)1, (struct scheduler *)1);
     ASSERT_TRUE(c != NULL);
+    cops_power_on(c);
     return c;
 }
 

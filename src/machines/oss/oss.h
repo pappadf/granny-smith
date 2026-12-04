@@ -28,8 +28,9 @@ typedef void (*oss_control_fn)(void *context, uint8_t value);
 // Creates an OSS instance with optional checkpoint restoration.
 // `scheduler` drives the free-running counter ($208-$20F), which is derived
 // from emulated time rather than counted per access.
-oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, struct scheduler *scheduler,
-                checkpoint_t *checkpoint);
+oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, struct scheduler *scheduler);
+// Load a saved OSS over one as built (oss_checkpoint's block).
+void oss_load(oss_t *oss, checkpoint_t *checkpoint);
 
 // Frees all resources associated with an OSS instance.
 void oss_delete(oss_t *oss);

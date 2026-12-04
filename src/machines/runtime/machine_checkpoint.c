@@ -41,15 +41,20 @@
 
 // The shared part-save adapters (machine_checkpoint.h): one typed call each.
 MACHINE_PART_SAVE_EXTERN(memory, memory_map_checkpoint, memory_map_t)
+MACHINE_PART_LOAD_EXTERN(memory, memory_map_load, memory_map_t)
 // The CPU: on the 040 families its block carries the MMU register file too
 MACHINE_PART_SAVE_EXTERN(cpu, cpu_checkpoint, cpu_t)
+MACHINE_PART_LOAD_EXTERN(cpu, cpu_load, cpu_t)
 MACHINE_PART_SAVE_EXTERN(ppc, ppc_checkpoint, ppc_t)
+MACHINE_PART_LOAD_EXTERN(ppc, ppc_load, ppc_t)
 MACHINE_PART_SAVE_EXTERN(scheduler, scheduler_checkpoint, struct scheduler)
+MACHINE_PART_LOAD_EXTERN(scheduler, scheduler_load, struct scheduler)
 MACHINE_PART_SAVE_EXTERN(rtc, rtc_checkpoint, rtc_t)
 MACHINE_PART_LOAD_EXTERN(rtc, rtc_load, rtc_t)
 MACHINE_PART_SAVE_EXTERN(scc, scc_checkpoint, scc_t)
 MACHINE_PART_LOAD_EXTERN(scc, scc_load, scc_t)
 MACHINE_PART_SAVE_EXTERN(atalk, atalk_conn_checkpoint, atalk_conn_t)
+MACHINE_PART_LOAD_EXTERN(atalk, atalk_conn_load, atalk_conn_t)
 MACHINE_PART_SAVE_EXTERN(via, via_checkpoint, via_t)
 MACHINE_PART_LOAD_EXTERN(via, via_load, via_t)
 MACHINE_PART_SAVE_EXTERN(adb, adb_checkpoint, adb_t)
@@ -71,12 +76,19 @@ MACHINE_PART_SAVE_EXTERN(sound, sound_checkpoint, sound_t)
 MACHINE_PART_LOAD_EXTERN(sound, sound_load, sound_t)
 MACHINE_PART_SAVE_EXTERN(mmu, mmu_checkpoint_save, mmu_state_t)
 MACHINE_PART_SAVE_EXTERN(scsi96, scsi_53c96_checkpoint, scsi_53c96_t)
+MACHINE_PART_LOAD_EXTERN(scsi96, scsi_53c96_load, scsi_53c96_t)
 MACHINE_PART_SAVE_EXTERN(sonic, sonic_checkpoint, sonic_t)
+MACHINE_PART_LOAD_EXTERN(sonic, sonic_load, sonic_t)
 MACHINE_PART_SAVE_EXTERN(egret, egret_checkpoint, egret_t)
+MACHINE_PART_LOAD_EXTERN(egret, egret_load, egret_t)
 MACHINE_PART_SAVE_EXTERN(iop, iop_checkpoint, iop_t)
+MACHINE_PART_LOAD_EXTERN(iop, iop_load, iop_t)
 MACHINE_PART_SAVE_EXTERN(cuda, cuda_checkpoint, cuda_t)
+MACHINE_PART_LOAD_EXTERN(cuda, cuda_load, cuda_t)
 MACHINE_PART_SAVE_EXTERN(dbdma, dbdma_checkpoint, dbdma_t)
+MACHINE_PART_LOAD_EXTERN(dbdma, dbdma_load, dbdma_t)
 MACHINE_PART_SAVE_EXTERN(mesh, mesh_checkpoint, mesh_t)
+MACHINE_PART_LOAD_EXTERN(mesh, mesh_load, mesh_t)
 
 MACHINE_PART_SAVE(iw_printer_checkpoint, iw_printer_t)
 
@@ -152,11 +164,14 @@ static void part_save_irq(void *obj, checkpoint_t *cp) {
     system_write_checkpoint_data(cp, &cfg->rt.irq, sizeof(cfg->rt.irq));
 }
 
+// The machine's interrupt state, loaded over the state as built.
+static void part_load_irq(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
+    system_read_checkpoint_data(cp, &cfg->rt.irq, sizeof(cfg->rt.irq));
+}
+
 void machine_part_irq(config_t *cfg, checkpoint_t *cp) {
-    machine_part_begin(cfg, cp, "irq");
-    if (cp)
-        system_read_checkpoint_data(cp, &cfg->rt.irq, sizeof(cfg->rt.irq));
-    machine_part(cfg, cp, "irq", part_save_irq, cfg);
+    machine_part_obj(cfg, cp, "irq", part_save_irq, part_load_irq, cfg);
 }
 
 void machine_part_pmmu(config_t *cfg, checkpoint_t *cp, mmu_state_t *mmu, via_t *pre, via_t *post) {
@@ -180,9 +195,11 @@ void machine_part_pmmu(config_t *cfg, checkpoint_t *cp, mmu_state_t *mmu, via_t 
 
 MACHINE_PART_SAVE(mac_checkpoint_save_images, config_t)
 
+// The image list, loaded over the (empty) one a build has.
+static void part_load_images(void *obj, checkpoint_t *cp) {
+    mac_checkpoint_restore_images((config_t *)obj, cp);
+}
+
 void machine_part_images(config_t *cfg, checkpoint_t *cp) {
-    machine_part_begin(cfg, cp, "images");
-    if (cp)
-        mac_checkpoint_restore_images(cfg, cp);
-    machine_part(cfg, cp, "images", mac_checkpoint_save_images_part, cfg);
+    machine_part_obj(cfg, cp, "images", mac_checkpoint_save_images_part, part_load_images, cfg);
 }

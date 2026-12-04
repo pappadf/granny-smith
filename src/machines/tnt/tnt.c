@@ -586,8 +586,25 @@ void tnt_nvram_clear(config_t *cfg) {
 
 // Saves the board's own part.
 static void part_save_tnt_board(void *obj, checkpoint_t *cp) {
-    tnt_state_t *st = obj;
+    tnt_state_t *st = tnt_st((config_t *)obj);
     TNT_BOARD_CP_FIELDS(system_write_checkpoint_data, cp, st);
+}
+
+// Load the part over the board as built.
+static void part_load_tnt_board(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
+    tnt_state_t *st = tnt_st(cfg);
+    // The DIMM inventory (bank sizes and host-RAM offsets) is
+    // construction data, carved from the profile's RAM size by
+    // tnt_hh_init: the file's copy is read past, never trusted, since
+    // the remap points page entries at ram + bank_host_off.
+    tnt_hammerhead_t hh_built = st->hh;
+    TNT_BOARD_CP_FIELDS(system_read_checkpoint_data, cp, st);
+    memcpy(st->hh.bank_size, hh_built.bank_size, sizeof st->hh.bank_size);
+    memcpy(st->hh.bank_host_off, hh_built.bank_host_off, sizeof st->hh.bank_host_off);
+    if (st->mc->board_restored)
+        st->mc->board_restored(cfg); // the restored bank bases
+    tnt_bandit_modes_restored(cfg); // the buses are rebuilt, not restored
 }
 
 // AWACS and Control, with the on-board VRAM where the board has any.  A
@@ -602,10 +619,26 @@ static void part_save_tnt_board(void *obj, checkpoint_t *cp) {
 
 // Saves AWACS, Control, the VRAM and the board video's own state.
 static void part_save_tnt_av(void *obj, checkpoint_t *cp) {
-    tnt_state_t *st = obj;
+    tnt_state_t *st = tnt_st((config_t *)obj);
     TNT_AV_CP_FIELDS(system_write_checkpoint_data, cp, st);
     if (st->video->save)
         st->video->save(st, cp);
+}
+
+// Load the part over the board as built.
+static void part_load_tnt_av(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
+    tnt_state_t *st = tnt_st(cfg);
+    // Control's registers.  The monitor strap is not chip state: it was
+    // set at construction from the slot entry (tnt_control_init), and
+    // the saved copy does not replace it.
+    uint8_t mon_grounded = st->control.mon_grounded;
+    TNT_AV_CP_FIELDS(system_read_checkpoint_data, cp, st);
+    st->control.mon_grounded = mon_grounded;
+    // The board video's own state, which keeps its construction data
+    // the same way (Platinum's DIMM inventory and strap).
+    if (st->video->load)
+        st->video->load(st, cp);
 }
 
 // The GBUS island (Network Servers only; zeroed and unread elsewhere), and
@@ -620,8 +653,17 @@ static void part_save_tnt_av(void *obj, checkpoint_t *cp) {
 
 // Saves the GBUS island, the floppy controller and the MACE.
 static void part_save_tnt_io(void *obj, checkpoint_t *cp) {
-    tnt_state_t *st = obj;
+    tnt_state_t *st = tnt_st((config_t *)obj);
     TNT_IO_CP_FIELDS(system_write_checkpoint_data, cp, st);
+}
+
+// Load the part over the board as built.
+static void part_load_tnt_io(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
+    tnt_state_t *st = tnt_st(cfg);
+    TNT_IO_CP_FIELDS(system_read_checkpoint_data, cp, st);
+    tnt_swim3_bind(cfg); // wires the SWIM3's pointer tail
+    tnt_gc_recompute(cfg); // mesh/53C94 lines fold into the fabric
 }
 
 static int tnt_init(config_t *cfg, checkpoint_t *cp) {
@@ -700,11 +742,10 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     // device ports are attached yet — each datapath phase (AWACS ch 8,
     // SCSI ch 0/10, ...) registers its port as it lands; until then a
     // channel's data commands stall honestly.
-    machine_part_begin(cfg, cp, "dbdma");
-    st->dbdma = dbdma_init(cp, DBDMA_CHANNELS_GRAND_CENTRAL);
+    st->dbdma = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
     if (!st->dbdma)
         return -1;
-    machine_part(cfg, cp, "dbdma", part_save_dbdma, st->dbdma);
+    machine_part_obj(cfg, cp, "dbdma", part_save_dbdma, part_load_dbdma, st->dbdma);
     // The internal SuperDrive behind SWIM3: the shared floppy module owns
     // the drive and media, the shared SWIM3 model (core/peripherals) the
     // chip, and swim3.c here binds the two to Grand Central and DBDMA
@@ -773,39 +814,12 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
 
     // The board's own state: register files + NVRAM are plain data; the CPU
     // line is recomputed below.
-    machine_part_begin(cfg, cp, "tnt");
-    if (cp) {
-        // The DIMM inventory (bank sizes and host-RAM offsets) is
-        // construction data, carved from the profile's RAM size by
-        // tnt_hh_init: the file's copy is read past, never trusted, since
-        // the remap points page entries at ram + bank_host_off.
-        tnt_hammerhead_t hh_built = st->hh;
-        TNT_BOARD_CP_FIELDS(system_read_checkpoint_data, cp, st);
-        memcpy(st->hh.bank_size, hh_built.bank_size, sizeof st->hh.bank_size);
-        memcpy(st->hh.bank_host_off, hh_built.bank_host_off, sizeof st->hh.bank_host_off);
-        if (st->mc->board_restored)
-            st->mc->board_restored(cfg); // the restored bank bases
-        tnt_bandit_modes_restored(cfg); // the buses are rebuilt, not restored
-    }
-    machine_part(cfg, cp, "tnt", part_save_tnt_board, st);
+    machine_part_obj(cfg, cp, "tnt", part_save_tnt_board, part_load_tnt_board, cfg);
     // Every PCI device read its config header with its own part; its decode
     // waits for the bus windows, which exist now.
     if (cp)
         pci_replay_decode(cfg->pci);
-    machine_part_begin(cfg, cp, "tnt.av");
-    if (cp) {
-        // Control's registers.  The monitor strap is not chip state: it was
-        // set at construction from the slot entry (tnt_control_init), and
-        // the saved copy does not replace it.
-        uint8_t mon_grounded = st->control.mon_grounded;
-        TNT_AV_CP_FIELDS(system_read_checkpoint_data, cp, st);
-        st->control.mon_grounded = mon_grounded;
-        // The board video's own state, which keeps its construction data
-        // the same way (Platinum's DIMM inventory and strap).
-        if (st->video->load)
-            st->video->load(st, cp);
-    }
-    machine_part(cfg, cp, "tnt.av", part_save_tnt_av, st);
+    machine_part_obj(cfg, cp, "tnt.av", part_save_tnt_av, part_load_tnt_av, cfg);
     if (cp) {
         via_redrive_outputs(cfg->via1);
         tnt_gc_recompute(cfg);
@@ -838,9 +852,8 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
         cfg->scsi2 = machine_scsi_bus_init(cfg, "scsi2");
         machine_part_obj(cfg, cp, "scsi2", part_save_scsi, part_load_scsi, cfg->scsi2);
     }
-    machine_part_begin(cfg, cp, "scsi96");
-    st->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000, cp); // 25 MHz (OF clock-frequency)
-    machine_part(cfg, cp, "scsi96", part_save_scsi96, st->scsi96);
+    st->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000); // 25 MHz (OF clock-frequency)
+    machine_part_obj(cfg, cp, "scsi96", part_save_scsi96, part_load_scsi96, st->scsi96);
     line_connect(scsi_53c96_irq_line(st->scsi96), tnt_scsi96_irq, cfg, NULL);
     scsi_53c96_set_bus_master(st->scsi96, true); // Grand Central DBDMA channel 0
     // The Macintosh boards' slow bus: the CD-ROM bay and the external
@@ -853,9 +866,8 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
         // where its interrupt goes and which bus it drives, and registers its
         // DBDMA channel-10 port.  It used to reach all three back through
         // config_t from inside its own model.
-        machine_part_begin(cfg, cp, "mesh");
-        st->mesh = mesh_init(cfg->scheduler, cp);
-        machine_part(cfg, cp, "mesh", part_save_mesh, st->mesh);
+        st->mesh = mesh_init(cfg->scheduler);
+        machine_part_obj(cfg, cp, "mesh", part_save_mesh, part_load_mesh, st->mesh);
         mesh_attach_bus(st->mesh, cfg->scsi);
         line_connect(mesh_irq_line(st->mesh), tnt_mesh_irq, cfg, NULL);
         mesh_set_dbdma_kick(st->mesh, tnt_mesh_dbdma_kick, cfg);
@@ -874,13 +886,7 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
         dbdma_set_port(st->dbdma, 10, &mesh_port);
     }
 
-    machine_part_begin(cfg, cp, "tnt.io");
-    if (cp) {
-        TNT_IO_CP_FIELDS(system_read_checkpoint_data, cp, st);
-        tnt_swim3_bind(cfg); // wires the SWIM3's pointer tail
-        tnt_gc_recompute(cfg); // mesh/53C94 lines fold into the fabric
-    }
-    machine_part(cfg, cp, "tnt.io", part_save_tnt_io, st);
+    machine_part_obj(cfg, cp, "tnt.io", part_save_tnt_io, part_load_tnt_io, cfg);
     // MESH is a Macintosh-only cell.  The Network Servers deleted it — two
     // 53C825A PCI controllers carry the internal fast/wide buses instead —
     // so the board flag gates construction, the island decode

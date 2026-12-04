@@ -422,7 +422,7 @@ static void dummy_irq(void *ctx, bool level) {
 
 TEST(test_53c96_writes_no_host_pointers) {
     scsi_t *bus = scsi_init_named(NULL, NULL, "scsi");
-    scsi_53c96_t *c = scsi_53c96_init(NULL, 25000000, NULL);
+    scsi_53c96_t *c = scsi_53c96_init(NULL, 25000000);
     ASSERT_TRUE(c != NULL);
     scsi_53c96_attach_bus(c, bus);
     line_connect(scsi_53c96_irq_line(c), dummy_irq, bus, NULL);
@@ -444,7 +444,7 @@ TEST(test_53c96_writes_no_host_pointers) {
 // scsi_53c96 is private to its translation unit -- which is the right way to
 // test it anyway: these are the bytes a driver can actually observe.
 TEST(test_53c96_state_survives_a_round_trip) {
-    scsi_53c96_t *a = scsi_53c96_init(NULL, 25000000, NULL);
+    scsi_53c96_t *a = scsi_53c96_init(NULL, 25000000);
     ASSERT_TRUE(a != NULL);
     scsi_53c96_write(a, 0x8, 0x47); // Config 1: bus ID + parity enables
     scsi_53c96_write(a, 0xB, 0x08); // Config 2: SCSI-2 features
@@ -456,7 +456,8 @@ TEST(test_53c96_state_survives_a_round_trip) {
     scsi_53c96_checkpoint(a, (checkpoint_t *)1);
     cp_rewind();
 
-    scsi_53c96_t *b = scsi_53c96_init(NULL, 25000000, (checkpoint_t *)1);
+    scsi_53c96_t *b = scsi_53c96_init(NULL, 25000000);
+    scsi_53c96_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     ASSERT_EQ_INT(scsi_53c96_read(b, 0x8), 0x47);
     ASSERT_EQ_INT(scsi_53c96_read(b, 0xB), 0x08);

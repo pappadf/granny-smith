@@ -125,8 +125,7 @@ lisa_mmu_t *g_lisa_mmu = NULL;
 
 // === Lifecycle =============================================================
 
-lisa_mmu_t *lisa_mmu_init(uint8_t *ram, uint32_t ram_size, uint8_t *rom, uint32_t rom_size, bool ram_high,
-                          checkpoint_t *cp) {
+lisa_mmu_t *lisa_mmu_init(uint8_t *ram, uint32_t ram_size, uint8_t *rom, uint32_t rom_size, bool ram_high) {
     lisa_mmu_t *m = (lisa_mmu_t *)calloc(1, sizeof(*m));
     if (!m)
         return NULL;
@@ -156,8 +155,6 @@ lisa_mmu_t *lisa_mmu_init(uint8_t *ram, uint32_t ram_size, uint8_t *rom, uint32_
     m->start = true;
     m->vidlatch = 0;
     m->bad_par_gran = 0xFFFFFFFFu; // no bad-parity location
-    if (cp)
-        lisa_mmu_checkpoint_restore(m, cp); // same field order as the save
     return m;
 }
 

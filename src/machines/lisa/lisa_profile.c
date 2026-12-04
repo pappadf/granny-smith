@@ -86,6 +86,7 @@ struct lisa_profile {
     // Scheduler for the deferred read-completion event (NULL in the unit tests,
     // which drive the device API directly and want synchronous completion).
     struct scheduler *sched;
+    const image_list_t *images; // the machine's image list, a load resolves the disk in
 
     // Backing store: the shared base+delta image subsystem, opened with a
     // 532-byte block so each on-disk ProFile block (512 data + 20 inline tag)
@@ -400,30 +401,32 @@ bool lisa_profile_attach_image(lisa_profile_t *pf, image_t *img) {
 // === Lifecycle =============================================================
 
 lisa_profile_t *lisa_profile_init(struct scheduler *scheduler, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx,
-                                  checkpoint_t *cp, const image_list_t *images) {
+                                  const image_list_t *images) {
     lisa_profile_t *pf = (lisa_profile_t *)calloc(1, sizeof(*pf));
     if (!pf)
         return NULL;
     pf->bsy_cb = bsy_cb;
     pf->bsy_ctx = bsy_ctx;
     pf->sched = scheduler;
+    pf->images = images;
     pf->phase = PH_IDLE;
     // Register the deferred read-completion event so the scheduler saves/restores
     // a pending completion across checkpoints (mirrors lisa_fdc's "complete").
     if (scheduler)
         scheduler_new_event_type(scheduler, "lisa_profile", pf, "complete", &pro_complete);
-    // Checkpoint restore (init-reads convention): lisa_profile_checkpoint wrote
-    // which of the machine's restored images was attached (the images part
-    // carries its content, at its 532-byte block: the kind it was saved as).
-    if (cp) {
-        image_t *img = checkpoint_read_image_ref(cp, images, "ProFile", NULL);
-        if (img) {
-            pf->image = img;
-            pf->nblocks = (uint32_t)(disk_size(img) / PRO_DATA);
-            lisa_profile_reset(pf);
-        }
-    }
     return pf;
+}
+
+// Load a saved ProFile over one as built: lisa_profile_checkpoint wrote which
+// of the machine's restored images was attached (the images part carries its
+// content, at its 532-byte block: the kind it was saved as).
+void lisa_profile_load(lisa_profile_t *pf, checkpoint_t *cp) {
+    image_t *img = checkpoint_read_image_ref(cp, pf->images, "ProFile", NULL);
+    if (img) {
+        pf->image = img;
+        pf->nblocks = (uint32_t)(disk_size(img) / PRO_DATA);
+        lisa_profile_reset(pf);
+    }
 }
 
 void lisa_profile_delete(lisa_profile_t *pf) {
@@ -439,6 +442,6 @@ void lisa_profile_checkpoint(lisa_profile_t *pf, checkpoint_t *cp) {
     // Save path (lisa_checkpoint_save).  The handshake state is transient (it
     // re-derives on the next transaction); the disk CONTENT is the images
     // part's, so this only says which image is attached.  The matching restore
-    // read lives in lisa_profile_init.
+    // read is lisa_profile_load.
     checkpoint_write_image_ref(cp, pf ? pf->image : NULL);
 }

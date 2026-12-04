@@ -547,7 +547,7 @@ static void egret_adb_data(void *ctx) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(egret_t, via1);
 
-egret_t *egret_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched, checkpoint_t *cp) {
+egret_t *egret_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched) {
     egret_t *eg = (egret_t *)calloc(1, sizeof(*eg));
     if (!eg)
         return NULL;
@@ -565,10 +565,6 @@ egret_t *egret_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct s
     // table — would derail the CPU through a corrupted Level-1 vector.
     eg->autopoll_enabled = false;
 
-    if (cp) {
-        checkpoint_load_prefix(cp, eg, egret_t);
-    }
-
     // Drive the idle xcvrSes level onto PB3 and prime the port-B shadow.
     if (eg->via1)
         via_input(eg->via1, 1, 3, eg->xcvr_high);
@@ -579,11 +575,9 @@ egret_t *egret_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct s
         scheduler_new_event_type(eg->sched, "egret", eg, "adb_talk", &egret_adb_talk_event);
         scheduler_new_event_type(eg->sched, "egret", eg, "sendto", &egret_send_timeout_event);
         scheduler_new_event_type(eg->sched, "egret", eg, "resend", &egret_resend_event);
-        // The self-re-arming tick starts on a fresh machine only: on a
-        // restore it is in the scheduler's checkpointed queue, re-inserted
-        // by scheduler_restore_events, and arming it here too ran two chains.
-        if (!cp)
-            scheduler_new_cpu_event(eg->sched, &egret_tick_event, eg, 0, 0, (uint64_t)EGRET_TICK_NS);
+        // The self-re-arming tick.  A restore's event queue replaces it with
+        // the saved one (scheduler_restore_events).
+        scheduler_new_cpu_event(eg->sched, &egret_tick_event, eg, 0, 0, (uint64_t)EGRET_TICK_NS);
         adb_set_data_hook(eg->adb, egret_adb_data, eg); // auto-poll runs on data
         // An auto-poll, abandonment watchdog or resend pending at checkpoint
         // time is restored with the queue as well; re-arming it here would
@@ -592,6 +586,14 @@ egret_t *egret_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct s
 
     LOG(1, "Egret init (firmware Egret8)");
     return eg;
+}
+
+// Load a saved Egret over one as built, and drive its restored xcvrSes
+// level onto the VIA's PB3.
+void egret_load(egret_t *eg, checkpoint_t *cp) {
+    checkpoint_load_prefix(cp, eg, egret_t);
+    if (eg->via1)
+        via_input(eg->via1, 1, 3, eg->xcvr_high);
 }
 
 void egret_delete(egret_t *eg) {

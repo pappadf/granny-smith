@@ -87,9 +87,8 @@ void m68k_board_build_lowspeed(config_t *cfg, checkpoint_t *cp, void (*scc_irq)(
     machine_part_obj(cfg, cp, "scc", part_save_scc, part_load_scc, cfg->scc);
     // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac.
     scc_set_clocks(cfg->scc, 7833600, 3686400);
-    machine_part_begin(cfg, cp, "appletalk");
-    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc, cp);
-    machine_part(cfg, cp, "appletalk", part_save_atalk, cfg->atalk);
+    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
+    machine_part_obj(cfg, cp, "appletalk", part_save_atalk, part_load_atalk, cfg->atalk);
     machine_part_imagewriter(cfg, cp, false);
 }
 
@@ -108,17 +107,14 @@ void m68k_board_finish(config_t *cfg, checkpoint_t *cp, const board_io_t *io) {
 void m68k_board_build_core(config_t *cfg, const struct m68k_board_desc *desc, checkpoint_t *cp) {
     // The board's NuBus bus-error window is part of the bus it builds.
     const memory_bus_err_window_t bus_err = {.lo = desc->bus_err_lo, .hi = desc->bus_err_hi};
-    machine_part_begin(cfg, cp, "memory");
     cfg->memory_map = memory_map_init(cfg->machine->address_bits, cfg->ram_size, cfg->machine->rom_size, bus_err,
-                                      &cfg->build_opts.rom, cp);
-    machine_part(cfg, cp, "memory", part_save_memory, cfg->memory_map);
-    machine_part_begin(cfg, cp, "cpu");
-    cfg->cpu = cpu_init_fpu(cfg->machine->cpu_model, profile_has_fpu(cfg->machine), cp);
-    machine_part(cfg, cp, "cpu", part_save_cpu, cfg->cpu);
-    machine_part_begin(cfg, cp, "scheduler");
+                                      &cfg->build_opts.rom);
+    machine_part_obj(cfg, cp, "memory", part_save_memory, part_load_memory, cfg->memory_map);
+    cfg->cpu = cpu_init_fpu(cfg->machine->cpu_model, profile_has_fpu(cfg->machine));
+    machine_part_obj(cfg, cp, "cpu", part_save_cpu, part_load_cpu, cfg->cpu);
     sched_cpu_if_t cpu_if = cpu_sched_if(cfg->cpu); // the 68K main-CPU seam adapter
-    cfg->scheduler = scheduler_init(&cpu_if, cp);
-    machine_part(cfg, cp, "scheduler", part_save_scheduler, cfg->scheduler);
+    cfg->scheduler = scheduler_init(&cpu_if);
+    machine_part_obj(cfg, cp, "scheduler", part_save_scheduler, part_load_scheduler, cfg->scheduler);
     scheduler_set_frequency(cfg->scheduler, cfg->machine->freq);
     // CPI by CPU, both from Apple's "Macintosh Family: MIPS Ratings" (Tech
     // Info Library, Oct 1996) read as MHz / MIPS, which folds in the memory

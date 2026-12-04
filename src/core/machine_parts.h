@@ -4,20 +4,18 @@
 // machine_parts.h
 // A machine's checkpoint is the set of its parts, each found by its name.
 //
-// Every object whose state a checkpoint carries is a part, opened just before
-// it is built and registered, with the function that writes its block, just
-// after:
+// Every object whose state a checkpoint carries is a part, built without the
+// checkpoint and registered with the functions that write and read its block:
 //
-//     machine_part_begin(cfg, cp, "scc");
-//     cfg->scc = scc_init(..., cp);
-//     machine_part(cfg, cp, "scc", part_save_scc, cfg->scc);
+//     cfg->scc = scc_init(...);
+//     machine_part_obj(cfg, cp, "scc", part_save_scc, part_load_scc, cfg->scc);
 //
-// Saving walks the list, each part under its name in the file's index;
-// restoring is construction: each constructor reads its own block as it
-// builds.  Opening a part on a restore finds it by name and limits the
-// constructor's reads to it, so the order a machine is built in need not be
-// the order it was saved in, and no constructor is handed another part's
-// bytes.  A part the file does not have fails the restore, naming it; so
+// Saving walks the list, each part under its name in the file's index; on a
+// restore each part is loaded over its object as built.  (A few parts still
+// read their block in line, between machine_part_begin and machine_part.)
+// Opening a part on a restore finds it by name and limits the reads to it,
+// so the order a machine is built in need not be the order it was saved in,
+// and no load is handed another part's bytes.  A part the file does not have fails the restore, naming it; so
 // does a part whose restore reads less or more than its save wrote, and a
 // part in the file the build never opened.  Once the checkpoint has an
 // error, every later read returns zeros (system_read_checkpoint_data) and

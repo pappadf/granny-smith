@@ -469,7 +469,7 @@ static const class_desc_t rbv_class = {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(rbv_t, irq_cb);
 
-rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3, checkpoint_t *cp) {
+rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3) {
     rbv_t *rbv = (rbv_t *)calloc(1, sizeof(*rbv));
     if (!rbv)
         return NULL;
@@ -482,13 +482,14 @@ rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3, checkpoint_t *cp) {
     // The monitor strap on the sense lines, depth 0.
     rbv->reg_monp = (uint8_t)(((uint32_t)sense3 << RVMONP_SENSE_SHIFT) & RVMONP_SENSE_MASK);
 
-    if (cp) {
-        checkpoint_load_prefix(cp, rbv, rbv_t);
-    }
-
     rbv->object = object_attach_new(machine_object(), &rbv_class, rbv, "rbv", NULL,
                                     OBJ_ORDER_IO_CONTROLLER); // beside the other controllers
     return rbv;
+}
+
+// Load a saved RBV over one as built: its register prefix.
+void rbv_load(rbv_t *rbv, checkpoint_t *cp) {
+    checkpoint_load_prefix(cp, rbv, rbv_t);
 }
 
 // The RBV stands where VIA2 stands, and VIA2 is on the board's /RESET net

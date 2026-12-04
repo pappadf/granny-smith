@@ -360,6 +360,22 @@ static void part_save_v8(void *obj, checkpoint_t *cp) {
     v8_video_checkpoint(cfg, cp);
 }
 
+// Load the board's block over the board as built.
+static void part_load_v8(void *obj, checkpoint_t *cp) {
+    config_t *cfg = (config_t *)obj;
+    v8_state_t *st = v8_st(cfg);
+    uint8_t armed = 1;
+    system_read_checkpoint_data(cp, &armed, 1);
+    system_read_checkpoint_data(cp, &st->ram_exp, 1);
+    if (st->pcb_hidden)
+        system_read_checkpoint_data(cp, st->pcb_hidden, st->pcb_size - (V8_RAM_SPACE - 8 * MB));
+    if (v8_ops(cfg)->restore)
+        v8_ops(cfg)->restore(cfg, cp);
+    v8_video_restore(cfg, cp);
+    if (!armed)
+        m68k_board_overlay_drop(&st->overlay);
+}
+
 // ============================================================
 // Init / teardown
 // ============================================================
@@ -438,20 +454,7 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
     v8_io_bind(cfg);
     ops->memory_layout_init(cfg);
 
-    machine_part_begin(cfg, cp, "v8");
-    if (cp) {
-        uint8_t armed = 1;
-        system_read_checkpoint_data(cp, &armed, 1);
-        system_read_checkpoint_data(cp, &st->ram_exp, 1);
-        if (st->pcb_hidden)
-            system_read_checkpoint_data(cp, st->pcb_hidden, st->pcb_size - (V8_RAM_SPACE - 8 * MB));
-        if (ops->restore)
-            ops->restore(cfg, cp);
-        v8_video_restore(cfg, cp);
-        if (!armed)
-            m68k_board_overlay_drop(&st->overlay);
-    }
-    machine_part(cfg, cp, "v8", part_save_v8, cfg);
+    machine_part_obj(cfg, cp, "v8", part_save_v8, part_load_v8, cfg);
     v8_apply_map_select(cfg); // the map RvDataB selects (restored, or its reset value)
 
     machine_part_pmmu(cfg, cp, st->mmu, cfg->via1, NULL);

@@ -54,8 +54,9 @@ typedef struct cuda cuda_t;
 // Quadras never sends RdTime at boot -- it asks for one-second mode 3 and
 // seeds lowmem Time from those ticks, so with the bare tick the guest clock
 // counted up from 1 January 1904.
-cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched, checkpoint_t *cp,
-                  bool mode3_clock);
+cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched, bool mode3_clock);
+// Load a saved Cuda over one as built (cuda_checkpoint's block).
+void cuda_load(cuda_t *cuda, checkpoint_t *cp);
 void cuda_delete(cuda_t *cuda);
 
 // The machine was power-cycled.  Cuda itself stays powered (it is what turns

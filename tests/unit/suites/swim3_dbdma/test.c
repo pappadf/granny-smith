@@ -126,7 +126,7 @@ static void irq_sink(void *ctx, bool level) {
 static void fixture(void) {
     if (s_d)
         dbdma_delete(s_d);
-    s_d = dbdma_init(NULL, DBDMA_CHANNELS_GRAND_CENTRAL);
+    s_d = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
     static const dma_mem_port_t mem_port = {.read_block = mem_read, .write_block = mem_write};
     dbdma_set_memory_port(s_d, &mem_port);
     memset(s_mem, 0, sizeof(s_mem));

@@ -353,10 +353,11 @@ atalk_network_t *appletalk_network(void);
 
 // Construct a machine's connection on `scc` and `scheduler`, not plugged in;
 // its timers are registered with `scheduler`.
-// With `checkpoint`, its block is read back first: the link's enabled flag
-// and counters, the next session reference and the ATP TID cursor.  It
-// comes back with no sessions -- to the guest, the server has restarted.
-atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, scc_t *scc, checkpoint_t *checkpoint);
+atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, scc_t *scc);
+// Load a saved connection over one as built: the link's enabled flag and
+// counters, the next session reference and the ATP TID cursor.  It comes
+// back with no sessions -- to the guest, the server has restarted.
+void atalk_conn_load(atalk_conn_t *c, checkpoint_t *checkpoint);
 
 // Write the connection's block (its checkpoint part, machine_parts.h).
 void atalk_conn_checkpoint(const atalk_conn_t *conn, checkpoint_t *checkpoint);

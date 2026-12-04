@@ -24,6 +24,7 @@
 LOG_USE_CATEGORY_NAME("board");
 
 MACHINE_PART_SAVE_EXTERN(rbv, rbv_checkpoint, rbv_t)
+MACHINE_PART_LOAD_EXTERN(rbv, rbv_load, rbv_t)
 
 // The 5380's IRQ/DRQ, routed through the RBV flags (RvSCSIRQ / RvSCSIDRQ)
 // rather than a VIA2.  Context: the slot the RBV is built into.
@@ -84,21 +85,19 @@ int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spe
     // The companion owns ADB / RTC / PRAM / the 1-second tick / soft
     // power-off over VIA1's shift register; built after via1/rtc/adb exist.
     if (spec->companion == RBV_BOARD_CUDA) {
-        machine_part_begin(cfg, cp, "cuda");
-        *slots->cuda = cuda_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler, cp, /*mode3_clock=*/false);
+        *slots->cuda = cuda_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler, /*mode3_clock=*/false);
         if (!*slots->cuda) {
             LOG(0, "Error: out of memory constructing the Cuda");
             return -1;
         }
-        machine_part(cfg, cp, "cuda", part_save_cuda, *slots->cuda);
+        machine_part_obj(cfg, cp, "cuda", part_save_cuda, part_load_cuda, *slots->cuda);
     } else if (spec->companion == RBV_BOARD_EGRET) {
-        machine_part_begin(cfg, cp, "egret");
-        *slots->egret = egret_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler, cp);
+        *slots->egret = egret_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler);
         if (!*slots->egret) {
             LOG(0, "Error: out of memory constructing the Egret");
             return -1;
         }
-        machine_part(cfg, cp, "egret", part_save_egret, *slots->egret);
+        machine_part_obj(cfg, cp, "egret", part_save_egret, part_load_egret, *slots->egret);
         egret_set_power_off_callback(*slots->egret, rbv_board_power_off, cfg);
     }
     return 0;
@@ -106,13 +105,12 @@ int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spe
 
 int rbv_board_build_rbv(config_t *cfg, checkpoint_t *cp, rbv_variant_t variant, uint8_t sense,
                         const rbv_board_slots_t *slots) {
-    machine_part_begin(cfg, cp, "rbv");
-    rbv_t *rbv = *slots->rbv = rbv_init(variant, sense, cp);
+    rbv_t *rbv = *slots->rbv = rbv_init(variant, sense);
     if (!rbv) {
         LOG(0, "Error: out of memory constructing the RBV");
         return -1;
     }
-    machine_part(cfg, cp, "rbv", part_save_rbv, rbv);
+    machine_part_obj(cfg, cp, "rbv", part_save_rbv, part_load_rbv, rbv);
     rbv_set_irq_callback(rbv, m68k_board_via2_irq, cfg); // the combined interrupt -> IPL 2, VIA2's level
     asc_set_irq_handler(*slots->asc, rbv_board_asc_irq, rbv); // sound IRQ -> RvIFR bit 4
     return 0;

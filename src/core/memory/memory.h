@@ -141,7 +141,9 @@ typedef struct memory_bus_err_window {
 //      zero); a restore passes the ROM its description resolved
 // checkpoint: if non-NULL, restore RAM from checkpoint
 memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_size, memory_bus_err_window_t bus_err,
-                              const rom_image_t *rom, checkpoint_t *checkpoint);
+                              const rom_image_t *rom);
+// Load a saved map over one as built: RAM (memory_map_checkpoint's block).
+void memory_map_load(memory_map_t *mem, checkpoint_t *checkpoint);
 
 void memory_map_delete(memory_map_t *mem);
 
