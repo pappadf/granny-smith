@@ -205,5 +205,7 @@ bool adb_autopoll_next(adb_t *adb, uint16_t enable_mask, uint8_t *cmd_out, uint8
 // checkpoint part is keyed by the node's path.
 struct object;
 struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *name);
+// Its node, or NULL when the transceiver has none (yet).
+struct object *adb_object(adb_t *adb);
 
 #endif // ADB_H

@@ -2436,3 +2436,21 @@ value_t node_bind_args(node_t n, int pos_argc, const value_t *pos_argv, int name
     *out_argc = out_n;
     return val_none();
 }
+
+// === The lifecycle over a tree =================================================
+
+// Power one object on, then its attached children in attach order.
+static void power_on_visit(struct object *parent, struct object *child, void *ud) {
+    (void)parent;
+    object_power_on_tree(child);
+    (void)ud;
+}
+
+void object_power_on_tree(struct object *root) {
+    if (!root)
+        return;
+    const class_desc_t *cls = root->cls;
+    if (cls && cls->life && cls->life->power_on)
+        cls->life->power_on(root->instance_data);
+    object_each_attached_ordered(root, power_on_visit, NULL);
+}

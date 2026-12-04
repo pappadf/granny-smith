@@ -1841,3 +1841,8 @@ struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *
         object_attach(adb->object, adb->bus_object);
     return adb->object;
 }
+
+// The transceiver's node, or NULL (see the header).
+struct object *adb_object(adb_t *adb) {
+    return adb ? adb->object : NULL;
+}

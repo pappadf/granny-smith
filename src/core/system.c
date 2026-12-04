@@ -320,13 +320,13 @@ void system_machine_power_cycle(void) {
     config_t *cfg = global_emulator;
     if (!cfg || !cfg->memory_map)
         return;
-    uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
-    if (ram && cfg->ram_size) {
-        memory_host_written(ram, cfg->ram_size); // cached code goes with it
-        memset(ram, 0, cfg->ram_size); // DRAM loses its contents
-    }
-    // The ADB bus is powered by the machine: its devices lose power too.
-    adb_power_on(cfg->adb);
+    // power_on over the machine's tree: each class's own (DRAM loses its
+    // contents, the ADB devices lose power, ...)
+    object_power_on_tree(machine_object());
+    // What the tree does not reach yet: an ADB transceiver with no node of
+    // its own (the families that have not taken theirs)
+    if (!adb_object(cfg->adb))
+        adb_power_on(cfg->adb); // the ADB bus is powered by the machine
     // State a power-up initialises and /RESET does not (machine_profile.h).
     if (cfg->machine && cfg->machine->substrate->power_on)
         cfg->machine->substrate->power_on(cfg);

@@ -640,6 +640,11 @@ typedef struct object_visitor {
 
 void object_walk(struct object *start, const object_visitor_t *v, void *ud);
 
+// Run every class's power_on (object_life_t) over the subtree at `root`, the
+// root first, then its attached children depth first.  A power_on writes only
+// its own object's state and drives no line, so the order is not load-bearing.
+void object_power_on_tree(struct object *root);
+
 // === Node and resolution =====================================================
 
 // Resolution returns a node = (object, member, index). The node is the

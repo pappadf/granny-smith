@@ -306,7 +306,20 @@ static void memory_life_save(void *self, checkpoint_t *cp) {
 static void memory_life_load(void *self, checkpoint_t *cp) {
     memory_map_load((memory_map_t *)self, cp);
 }
-static const object_life_t memory_life = {.save = memory_life_save, .load = memory_life_load};
+// DRAM loses its contents at power-off: a power-on reads zeros (a fresh map
+// is calloc'd, so a new machine's power-on changes nothing).
+static void memory_life_power_on(void *self) {
+    memory_map_t *mem = self;
+    uint8_t *ram = ram_native_pointer(mem, 0);
+    uint32_t size = memory_ram_size(mem);
+    if (ram && size) {
+        memory_host_written(ram, size); // cached code goes with it
+        memset(ram, 0, size);
+    }
+}
+
+static const object_life_t memory_life = {
+    .save = memory_life_save, .load = memory_life_load, .power_on = memory_life_power_on};
 
 static const class_desc_t memory_class = {
     .life = &memory_life,
