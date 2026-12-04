@@ -1,0 +1,2 @@
+-- A failed quick restore keeps the running disk (see config.mk).
+-- This test uses a custom runner (run.sh) - this file exists for auto-discovery

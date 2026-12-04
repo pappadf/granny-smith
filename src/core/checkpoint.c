@@ -1284,6 +1284,13 @@ size_t checkpoint_read_file_loc(checkpoint_t *checkpoint, uint8_t *dest, size_t 
         uint32_t name_len = 0;
         if (!buf_read(checkpoint, &name_len, sizeof(name_len)))
             return 0;
+        // A path is bounded like a block's file name: an unbounded on-disk
+        // length would drive an allocation of up to 4 GB.
+        if (name_len > CP_MAX_FNAME) {
+            LOG(0, "Error: checkpoint file block claims a %u-byte path (cap %u); refusing", name_len, CP_MAX_FNAME);
+            checkpoint->error = true;
+            return 0;
+        }
         char *name = NULL;
         if (name_len) {
             name = (char *)malloc(name_len + 1);
@@ -1320,10 +1327,19 @@ size_t checkpoint_read_file_loc(checkpoint_t *checkpoint, uint8_t *dest, size_t 
                 loaded = to_copy;
                 // Skip any excess content beyond dest capacity
                 size_t excess = (size_t)content_size - to_copy;
-                if (excess > 0)
-                    checkpoint->buf_pos += excess;
+                if (excess > checkpoint->buf_used - checkpoint->buf_pos) {
+                    LOG(0, "Error: checkpoint file block overruns the buffer");
+                    checkpoint->error = true;
+                    return loaded;
+                }
+                checkpoint->buf_pos += excess;
             } else if (content_size > 0) {
                 // Skip content we can't store (no dest buffer)
+                if (content_size > checkpoint->buf_used - checkpoint->buf_pos) {
+                    LOG(0, "Error: checkpoint file block overruns the buffer");
+                    checkpoint->error = true;
+                    return 0;
+                }
                 checkpoint->buf_pos += (size_t)content_size;
             }
         } else {
@@ -1374,6 +1390,12 @@ size_t checkpoint_read_file_loc(checkpoint_t *checkpoint, uint8_t *dest, size_t 
     uint32_t name_len2 = 0;
     got = fread(&name_len2, 1, sizeof(name_len2), checkpoint->file);
     if (got != sizeof(name_len2)) {
+        checkpoint->error = true;
+        return 0;
+    }
+    // Bounded as above: the path length is an on-disk value.
+    if (name_len2 > CP_MAX_FNAME) {
+        LOG(0, "Error: checkpoint file block claims a %u-byte path (cap %u); refusing", name_len2, CP_MAX_FNAME);
         checkpoint->error = true;
         return 0;
     }

@@ -290,6 +290,10 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     if (!st->dbdma)
         return -1;
     machine_part(cfg, cp, "dbdma", part_save_dbdma, st->dbdma);
+    // The image list restores before the floppy, which resolves its
+    // media out of it (and is saved after it, so a save assigns the
+    // image indices before the floppy writes its references).
+    machine_part_images(cfg, cp);
     machine_part_begin(cfg, cp, "floppy");
     cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM3, cfg->scheduler, machine_floppy_count(cfg), cp, config_images(cfg));
     machine_part(cfg, cp, "floppy", part_save_floppy, cfg->floppy);
@@ -353,7 +357,6 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     }
 
     // SCSI: the one MESH bus (internal and external connectors share it).
-    machine_part_images(cfg, cp);
     machine_part_begin(cfg, cp, "scsi");
     cfg->scsi = machine_scsi_bus_init(cfg, cp, "scsi");
     machine_part(cfg, cp, "scsi", part_save_scsi, cfg->scsi);

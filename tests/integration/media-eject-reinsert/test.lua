@@ -1,0 +1,2 @@
+-- An ejected writable disk keeps its writes (see config.mk).
+-- This test uses a custom runner (run.sh) - this file exists for auto-discovery

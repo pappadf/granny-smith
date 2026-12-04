@@ -701,6 +701,65 @@ TEST(block_header_filename_length_is_bounded) {
     // verdict by a route the shipping target does not have.
 }
 
+// The path inside a FILE block (a ROM or card-ROM reference) has its own
+// on-disk length, read by checkpoint_read_file_loc, which was not bounded:
+// an absurd length drove an allocation of up to 4 GB.  Write a valid file
+// block, then poison the length that sits four bytes before the path.
+TEST(file_block_path_length_is_bounded) {
+    static const char *marker = "tmp-checkpoint-file-block-marker.bin";
+    FILE *mf = fopen(marker, "wb");
+    ASSERT_TRUE(mf != NULL);
+    fputs("payload", mf);
+    fclose(mf);
+
+    cp_unlink();
+    checkpoint_t *cp = checkpoint_open_write(CP_PATH, CHECKPOINT_KIND_CONSOLIDATED);
+    ASSERT_TRUE(cp != NULL);
+    checkpoint_write_file(cp, marker);
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 0);
+    checkpoint_close(cp);
+
+    // The round trip first, so the refusal below cannot pass vacuously.
+    cp = checkpoint_open_read(CP_PATH);
+    ASSERT_TRUE(cp != NULL);
+    uint8_t got_bytes[16] = {0};
+    char *path = NULL;
+    checkpoint_read_file(cp, got_bytes, sizeof got_bytes, &path);
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 0);
+    ASSERT_TRUE(path != NULL && strcmp(path, marker) == 0);
+    free(path);
+    checkpoint_close(cp);
+
+    long sz = file_size(CP_PATH);
+    ASSERT_TRUE(sz > 0);
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+    FILE *f = fopen(CP_PATH, "rb");
+    size_t got = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    size_t nlen = strlen(marker);
+    long at = -1;
+    for (size_t i = 0; i + nlen <= got; i++) {
+        if (memcmp(buf + i, marker, nlen) == 0) {
+            at = (long)i;
+            break;
+        }
+    }
+    free(buf);
+    ASSERT_TRUE(at >= 4);
+    uint32_t huge = 0xFFFFFFF0u;
+    poke(CP_PATH, at - 4, &huge, sizeof(huge));
+
+    cp = checkpoint_open_read(CP_PATH);
+    ASSERT_TRUE(cp != NULL);
+    path = NULL;
+    checkpoint_read_file(cp, got_bytes, sizeof got_bytes, &path);
+    ASSERT_EQ_INT(checkpoint_has_error(cp), 1);
+    ASSERT_TRUE(path == NULL);
+    checkpoint_close(cp);
+    cp_unlink();
+    remove(marker);
+}
+
 // === Block identity =========================================================
 //
 // The stream is positional and BOTH formats compare only a size, so two
@@ -827,6 +886,7 @@ int main(void) {
     RUN(sparse_pages_round_trip_and_refuse_a_bad_index);
     RUN(sparse_page_count_is_bounded);
     RUN(block_header_filename_length_is_bounded);
+    RUN(file_block_path_length_is_bounded);
     RUN(matching_tags_round_trip);
     RUN(swapped_same_sized_blocks_fail_by_name);
     RUN(swapped_blocks_fail_by_name_in_quick_format_too);

@@ -55,6 +55,14 @@ record_duration() {
 }
 
 fail() {
+    # An expected failure: a test for a known defect, written before the fix
+    # (config.mk TEST_EXPECT_FAIL, the reason and the commit that flips it).
+    if [ -n "${TEST_EXPECT_FAIL:-}" ]; then
+        echo "=== XFAIL${LABEL}: $TEST (${SECONDS}s; expected: $TEST_EXPECT_FAIL) ==="
+        echo "PASS" > "$TEST_RESULTS_DIR/status" 2>/dev/null
+        record_duration XFAIL
+        exit 0
+    fi
     echo "=== FAIL${LABEL}: $TEST (${SECONDS}s) ==="
     echo "FAIL" > "$TEST_RESULTS_DIR/status" 2>/dev/null
     record_duration FAIL
@@ -75,6 +83,10 @@ TEST_ARGS=$(cfg TEST_ARGS)
 TEST_SETUP=$(cfg TEST_SETUP)
 TEST_RUNNER=$(cfg TEST_RUNNER)
 TEST_NAME=$(cfg TEST_NAME)
+# Non-empty: the test reproduces a defect not yet fixed, so it must fail.  A
+# failure is reported as XFAIL (and does not fail the run); a pass fails the
+# run, so the commit that fixes the defect must also remove the marker.
+TEST_EXPECT_FAIL=$(cfg TEST_EXPECT_FAIL)
 
 # A hang outside any in-script wait (a daemon that never starts, an unbounded
 # run) must end the test, not the CI job.  900 s is about twice the slowest
@@ -217,6 +229,12 @@ if [ -n "$skip" ]; then
     exit 0
 fi
 
+if [ -n "$TEST_EXPECT_FAIL" ]; then
+    echo "=== FAIL${LABEL}: $TEST (${SECONDS}s; passed, but expected to fail: $TEST_EXPECT_FAIL -- remove TEST_EXPECT_FAIL) ==="
+    echo "FAIL" > "$TEST_RESULTS_DIR/status"
+    record_duration XPASS
+    exit 1
+fi
 echo "=== PASS${LABEL}: $TEST (${SECONDS}s) ==="
 echo "PASS" > "$TEST_RESULTS_DIR/status"
 record_duration PASS

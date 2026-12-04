@@ -228,6 +228,11 @@ void glue_slot_irq_source(config_t *cfg, int pa_bit, bool active) {
     glue_state_t *st = glue_st(cfg);
     if (!st)
         return;
+    // VIA1's restore re-drives its port B before VIA2 is built (the SE/30
+    // withdraws the slot-$E request on PB6).  There is no VIA2 to drive yet,
+    // and the mask is derived from VIA2's restored pins once it exists.
+    if (!cfg->via2)
+        return;
     slot_irq_source(cfg->via2, &st->slot_pa_mask, pa_bit, active);
 }
 

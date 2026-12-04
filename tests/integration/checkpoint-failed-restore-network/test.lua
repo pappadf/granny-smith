@@ -1,0 +1,2 @@
+-- A failed restore keeps the AppleTalk ImageWriter published (see config.mk).
+-- This test uses a custom runner (run.sh) - this file exists for auto-discovery

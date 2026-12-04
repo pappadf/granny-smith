@@ -709,6 +709,10 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     // the drive and media, the shared SWIM3 model (core/peripherals) the
     // chip, and swim3.c here binds the two to Grand Central and DBDMA
     // channel 1.  No memory map of its own: the island decodes it.
+    // The image list restores before the floppy, which resolves its
+    // media out of it (and is saved after it, so a save assigns the
+    // image indices before the floppy writes its references).
+    machine_part_images(cfg, cp);
     machine_part_begin(cfg, cp, "floppy");
     cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM3, cfg->scheduler, machine_floppy_count(cfg), cp, config_images(cfg));
     machine_part(cfg, cp, "floppy", part_save_floppy, cfg->floppy);
@@ -809,14 +813,13 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
         st->video->restored(cfg); // rebuild the derived views from the restored regs
     }
 
-    // SCSI.  The image list restores before the devices that resolve media
-    // out of it, then the shared bus, then the chips.  hd= media land on
+    // SCSI.  The image list (restored above, before the floppy) resolves
+    // the media; then the shared bus, then the chips.  hd= media land on
     // cfg->scsi = the MESH internal bus (boot disks are internal on the
     // real machines).  On the Macintosh boards the 53C94 drives the second
     // bus, `machine.scsi2`: the internal CD-ROM drive and the external
     // DB-25 chain.  On the Network Servers it has no bus attached -- every
     // select times out, the empty-chain presentation.
-    machine_part_images(cfg, cp);
     machine_part_begin(cfg, cp, "scsi");
     cfg->scsi = machine_scsi_bus_init(cfg, cp, "scsi");
     machine_part(cfg, cp, "scsi", part_save_scsi, cfg->scsi);

@@ -410,7 +410,11 @@ not flake — absorb legitimate ones with a reviewed
 
 1. Create `tests/integration/foo/` with `config.mk` and `test.lua`.
 2. `config.mk` sets `TEST_ROM`, `TEST_ARGS`, `TEST_TIER`, and optionally
-   `TEST_SETUP`/`TEST_RUNNER`.
+   `TEST_SETUP`/`TEST_RUNNER`.  A test written for a known defect before
+   its fix sets `TEST_EXPECT_FAIL := <defect; the change that fixes it>`:
+   the runner then reports its failure as `XFAIL` (the run stays green) and
+   a pass as a failure, so the change that fixes the defect also deletes
+   the line.
 3. `test.lua` is the Lua script the headless emulator runs
    (`docs/internals/core/lua/lua.md`).
    A boot assertion belongs as a row in its machine's suite, not a new
