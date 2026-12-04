@@ -202,8 +202,8 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     // + firmware-behaviour models are reused as-is; only the base addresses
     // and IRQ routing differ.  Front-side devices ride the bypass windows.
     machine_part_begin(cfg, cp, "scc_iop");
-    st->scc_iop =
-        iop_init(SccIopNum, scc_get_memory_interface(cfg->scc), cfg->scc, q900_scc_iop_irq, cfg, cfg->scheduler, cp);
+    st->scc_iop = iop_init(SccIopNum, NULL, NULL, q900_scc_iop_irq, cfg, cfg->scheduler, cp);
+    iop_set_bypass_port(st->scc_iop, &scc_reg_port, cfg->scc);
     machine_part(cfg, cp, "scc_iop", part_save_iop, st->scc_iop);
     machine_part_begin(cfg, cp, "swim_iop");
     st->swim_iop = iop_init(SwimIopNum, floppy_get_memory_interface(cfg->floppy), cfg->floppy, q900_swim_iop_irq, cfg,

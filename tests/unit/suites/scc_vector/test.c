@@ -52,13 +52,6 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, 
     (void)tag;
     (void)cp, (void)data, (void)size, (void)file, (void)line;
 }
-void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, const memory_interface_t *iface,
-                    void *device) {
-    (void)mem, (void)addr, (void)size, (void)name, (void)iface, (void)device;
-}
-void memory_map_remove(memory_map_t *mem, uint32_t addr, void *device) {
-    (void)mem, (void)addr, (void)device;
-}
 void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
     (void)s, (void)sn, (void)src, (void)en, (void)cb;
 }
@@ -101,16 +94,23 @@ static void irq_sink(void *ctx, bool active) {
 #define CH_B_CTL 0 // Mac decode: +0 bCtl, +2 aCtl, +4 bData, +6 aData
 #define CH_A_CTL 2
 
+// The chip by its select pins, in the classic wiring the tests name them in
+// (A/B on bit 1, D/C on bit 2 of `off`).
+static uint8_t scc_rd(scc_t *s, uint32_t off) {
+    return scc_reg_read(s, ((off >> 1) & 1) ? 0 : 1, (off >> 2) & 1, false);
+}
+static void scc_wr(scc_t *s, uint32_t off, uint8_t value) {
+    scc_reg_write(s, ((off >> 1) & 1) ? 0 : 1, (off >> 2) & 1, value);
+}
+
 static void wr(scc_t *scc, uint32_t off, uint8_t reg, uint8_t value) {
-    const memory_interface_t *mi = scc_get_memory_interface(scc);
-    mi->write_uint8(scc, off, reg); // point at the register
-    mi->write_uint8(scc, off, value); // then write it
+    scc_wr(scc, off, reg); // point at the register
+    scc_wr(scc, off, value); // then write it
 }
 
 static uint8_t rd(scc_t *scc, uint32_t off, uint8_t reg) {
-    const memory_interface_t *mi = scc_get_memory_interface(scc);
-    mi->write_uint8(scc, off, reg); // point at the register
-    return (uint8_t)mi->read_uint8(scc, off);
+    scc_wr(scc, off, reg); // point at the register
+    return scc_rd(scc, off);
 }
 
 // A vector with something in every field the chip must NOT touch:
@@ -126,7 +126,7 @@ static void raise_tx_pending(scc_t *scc, uint32_t ctl) {
 }
 
 static scc_t *make(void) {
-    scc_t *scc = scc_init(NULL, NULL, irq_sink, NULL, NULL);
+    scc_t *scc = scc_init(NULL, irq_sink, NULL, NULL);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_A_CTL, 2, VEC); // WR2 is shared; channel A is where drivers write it
     return scc;
@@ -174,7 +174,7 @@ TEST(test_channel_a_tx_status_differs) {
 // A vector with bits set in D7/D6 used to abort the emulator on the first
 // RR2B read.  Nothing about those bits is special.
 TEST(test_high_vector_is_not_fatal) {
-    scc_t *scc = scc_init(NULL, NULL, irq_sink, NULL, NULL);
+    scc_t *scc = scc_init(NULL, irq_sink, NULL, NULL);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_A_CTL, 2, 0xC0);
     ASSERT_EQ_INT(0xC0 | 0x06, rd(scc, CH_B_CTL, 2));

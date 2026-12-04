@@ -71,7 +71,7 @@ void ppc_build_lowspeed(config_t *cfg, checkpoint_t *cp, const ppc_lowspeed_opts
     machine_part(cfg, cp, "rtc", part_save_rtc, cfg->rtc);
 
     machine_part_begin(cfg, cp, "scc");
-    cfg->scc = scc_init(NULL, cfg->scheduler, o->scc_irq, cfg, cp);
+    cfg->scc = scc_init(cfg->scheduler, o->scc_irq, cfg, cp);
     machine_part(cfg, cp, "scc", part_save_scc, cfg->scc);
     scc_set_clocks(cfg->scc, PPC_SCC_PCLK_HZ, o->scc_rtxc_hz);
 

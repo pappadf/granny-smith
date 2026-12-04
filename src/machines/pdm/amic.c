@@ -663,13 +663,11 @@ static void pdm_scc_tx_complete(config_t *cfg, int idx) {
     pdm_dma_ch_t *ch = &a->scc[idx];
     if (!(ch->ctrl & DMA_RUN) || (ch->ctrl & DMA_IF))
         return; // stopped (or already complete) since the event was armed
-    const memory_interface_t *mi = scc_get_memory_interface(cfg->scc);
-    uint32_t data_off = (idx == 0) ? 6u : 4u; // ESCC aData / bData
     uint32_t ring = dma_window_base(a) + pdm_scc_ring[idx];
     uint16_t n = ch->count;
     for (uint16_t i = 0; i < n; i++) {
         uint8_t *host = dma_host_ptr(ring + ((ch->addr + ch->xfer_off + i) & 0x1FFFu), false);
-        mi->write_uint8(cfg->scc, data_off, host ? *host : 0xFFu);
+        scc_reg_write(cfg->scc, idx == 0 ? 0u : 1u, true, host ? *host : 0xFFu); // aData / bData
     }
     scc_dma_tx_complete(cfg->scc, idx == 0 ? 0u : 1u);
     ch->xfer_off = (uint16_t)((ch->xfer_off + n) & 0x1FFFu); // live ring pointer advances
@@ -1149,7 +1147,7 @@ static void amic_empty_write(config_t *cfg, uint32_t win_off, uint32_t addr, uin
 static const board_io_range_t amic_io_ranges[] = {
     {OFF_VIA1, OFF_VIA1 + 0x2000, BOARD_DEV_VIA1, 0, BOARD_IO_REG, 0, 0, NULL, NULL, "via1", .reg_shift = 9,
      .reg_mask = 15, .lane_mask = 1, .lane_sel = 0, .lane_idle = 0},
-    {OFF_SCC, OFF_SCC + 0x1000, BOARD_DEV_SCC, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc"},
+    {OFF_SCC, OFF_SCC + 0x1000, BOARD_DEV_SCC, 0, BOARD_IO_REG, 0, 0, NULL, NULL, "scc", .reg_shift = 1, .reg_mask = 3},
     {OFF_EPROM, OFF_EPROM + 0x1000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_empty_read, amic_empty_write, "eprom"},
     {OFF_MACE, OFF_MACE + 0x1000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_empty_read, amic_empty_write, "mace"},
     {OFF_SCSIA, OFF_SCSIA + 0x1000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_scsia_read, amic_scsia_write, "scsi_a",
@@ -1176,7 +1174,7 @@ void pdm_amic_io_bind(config_t *cfg) {
     board_io_install_table(io, cfg, amic_io_ranges, PDM_AMIC_ISLAND_SIZE - 1u, 0);
     board_io_mark_untimed(io);
     board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
-    board_io_bind_dev(io, BOARD_DEV_SCC, cfg->scc, scc_get_memory_interface(cfg->scc));
+    board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
     board_io_validate(io, cfg->machine->id);
 }
 

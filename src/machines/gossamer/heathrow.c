@@ -499,7 +499,8 @@ static const board_io_range_t hr_io_ranges[] = {
      .peek_fn = hr_mesh_peek},
     {HR_BMAC, HR_BMAC + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, hr_bmac_read, hr_bmac_write, "bmac",
      .peek_fn = hr_bmac_peek},
-    {HR_SCCLEG, HR_SCCLEG + 0x1000u, BOARD_DEV_SCC, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc_legacy"},
+    {HR_SCCLEG, HR_SCCLEG + 0x1000u, BOARD_DEV_SCC, 0, BOARD_IO_REG, 0, 0, NULL, NULL, "scc_legacy", .reg_shift = 1,
+     .reg_mask = 3},
     {HR_ESCC, HR_ESCC + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, hr_escc_read, hr_escc_write, "escc",
      .peek_fn = hr_escc_peek},
     {HR_DAVBUS, HR_DAVBUS + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, hr_davbus_read8, hr_open_write, "davbus"},
@@ -520,7 +521,7 @@ static void hr_io_bind(config_t *cfg) {
     board_io_install_table(io, cfg, hr_io_ranges, GOS_HEATHROW_SIZE - 1u, 0);
     board_io_mark_untimed(io);
     board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
-    board_io_bind_dev(io, BOARD_DEV_SCC, cfg->scc, scc_get_memory_interface(cfg->scc));
+    board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
     board_io_validate(io, cfg->machine->id);
 }
 

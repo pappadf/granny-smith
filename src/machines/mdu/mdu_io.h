@@ -59,7 +59,9 @@ const board_io_range_t *mdu_io_ranges(void);
 #define MDU_IO_ROW_VIA1                                                                                                \
     {0x00000, 0x02000, BOARD_DEV_VIA1, MDU_VIA_IO_PENALTY, BOARD_IO_REG,  0, 0, NULL,                                  \
      NULL,    "via1",  .esync = 1,     .reg_shift = 9,     .reg_mask = 15}
-#define MDU_IO_ROW_SCC {0x04000, 0x06000, BOARD_DEV_SCC, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc"}
+#define MDU_IO_ROW_SCC                                                                                                 \
+    {0x04000, 0x06000, BOARD_DEV_SCC, MDU_DEV_IO_PENALTY, BOARD_IO_REG, 0, 0,                                          \
+     NULL,    NULL,    "scc",         .reg_shift = 1,     .reg_mask = 3}
 #define MDU_IO_ROW_SCSI_DRQ                                                                                            \
     {0x06000, 0x08000, BOARD_DEV_SCSI, MDU_DEV_IO_PENALTY, BOARD_IO_FIXED, 0, 0x201, NULL, NULL, "scsi_drq"}
 #define MDU_IO_ROW_SCSI_REG                                                                                            \

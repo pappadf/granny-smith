@@ -251,23 +251,28 @@ const reg_port8_t via_reg_port = {.read = stub_port_read, .write = stub_port_wri
 // (which offsets are channel registers) can be asserted.
 static int s_scc_writes; // stores that reached the cell
 static int s_scc_reads; // loads that reached the cell
-static uint8_t scc_rec_read8(void *d, uint32_t a) {
-    (void)d;
-    (void)a;
+uint8_t scc_reg_read(scc_t *scc, unsigned channel, bool data, bool peek) {
+    (void)scc;
+    (void)channel;
+    (void)data;
+    (void)peek;
     s_scc_reads++;
     return 0x5A;
 }
-static void scc_rec_write8(void *d, uint32_t a, uint8_t v) {
-    (void)d;
-    (void)a;
-    (void)v;
+void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
+    (void)scc;
+    (void)channel;
+    (void)data;
+    (void)value;
     s_scc_writes++;
 }
-static memory_interface_t s_scc_if = {.read_uint8 = scc_rec_read8, .write_uint8 = scc_rec_write8};
-const memory_interface_t *scc_get_memory_interface(scc_t *scc) {
-    (void)scc;
-    return &s_scc_if;
+static uint8_t scc_rec_port_read(void *chip, unsigned reg, bool peek) {
+    return scc_reg_read(chip, (reg & 1) ? 0 : 1, (reg & 2) != 0, peek);
 }
+static void scc_rec_port_write(void *chip, unsigned reg, uint8_t value) {
+    scc_reg_write(chip, (reg & 1) ? 0 : 1, (reg & 2) != 0, value);
+}
+const reg_port8_t scc_reg_port = {.read = scc_rec_port_read, .write = scc_rec_port_write};
 
 // ============================================================================
 // Fixture: a config with the family state and a board descriptor

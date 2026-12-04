@@ -191,7 +191,8 @@ const board_io_range_t av_io_ranges[] = {
     {0x00000, 0x02000, BOARD_DEV_VIA1, AV_VIA_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "via1", .esync = 1,
      .reg_shift = 9, .reg_mask = 15},
     {0x02000, 0x04000, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, av_psc_via2_read, av_psc_via2_write, "psc_via2"},
-    {0x04000, 0x08000, BOARD_DEV_SCC, AV_SCC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc"},
+    {0x04000, 0x08000, BOARD_DEV_SCC, AV_SCC_IO_PENALTY, BOARD_IO_REG, 0, 0, NULL, NULL, "scc", .reg_shift = 1,
+     .reg_mask = 3},
     {0x08000, 0x08080, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, av_enet_prom_read, av_enet_prom_write, "mac_prom"},
     {0x18000, 0x18100, BOARD_DEV_SCSI96, AV_IO_PENALTY, BOARD_IO_STRIDE_16, 0, 0, NULL, NULL, "scsi_53c96"},
     {0x18100, 0x18200, BOARD_DEV_SCSI96, AV_IO_PENALTY, BOARD_IO_FIXED, SCSI_53C96_PDMA_SUB, SCSI_53C96_PDMA_SUB, NULL,
@@ -216,7 +217,7 @@ static void av_io_bind(board_io_t *io, config_t *cfg, const av_board_desc_t *des
     m68k_board_io_install(io, cfg, &desc->common);
     board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
     if (cfg->scc) {
-        board_io_bind_dev(io, BOARD_DEV_SCC, cfg->scc, scc_get_memory_interface(cfg->scc));
+        board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
     }
     board_io_bind_dev(io, BOARD_DEV_SCSI96, av_st(cfg)->scsi96, scsi_53c96_get_memory_interface());
 }
@@ -407,11 +408,10 @@ void av_scsi_pump_arm(void *ctx) {
 // frame.  (No wire time is modelled, as for CPU-written frames.)
 #define AV_SCC_TX_MAX 4096 // bytes moved per call (a frame is at most 603)
 
-// Move channel `chan`'s armed memory -> device set into SCC data port
-// `data_off` (bData 4, aData 6).
-static void av_scc_tx_deliver(config_t *cfg, int chan, uint32_t data_off) {
+// Move channel `chan`'s armed memory -> device set into SCC channel
+// `scc_ch`'s data register (0 = A).
+static void av_scc_tx_deliver(config_t *cfg, int chan, unsigned scc_ch) {
     av_state_t *st = av_st(cfg);
-    const memory_interface_t *mi = scc_get_memory_interface(cfg->scc);
     // Both sets may be armed back to back; each terminal count flips to the other.
     while (av_psc_dma_dir(st->psc, chan) == 0) {
         uint8_t buf[AV_SCC_TX_MAX];
@@ -420,7 +420,7 @@ static void av_scc_tx_deliver(config_t *cfg, int chan, uint32_t data_off) {
         if (n <= 0)
             break;
         for (int i = 0; i < n; i++)
-            mi->write_uint8(cfg->scc, data_off, buf[i]);
+            scc_reg_write(cfg->scc, scc_ch, true, buf[i]);
         LOG(3, "scc tx dma ch%d: %d bytes to the SCC", chan, n);
     }
 }
@@ -432,8 +432,8 @@ void av_scc_dma_arm(void *ctx) {
     av_state_t *st = av_st(cfg);
     if (!cfg || !st || !st->psc || !cfg->scc)
         return;
-    av_scc_tx_deliver(cfg, AV_PSC_DMA_SCCB, 4);
-    av_scc_tx_deliver(cfg, AV_PSC_DMA_SCCA_TX, 6);
+    av_scc_tx_deliver(cfg, AV_PSC_DMA_SCCB, 1);
+    av_scc_tx_deliver(cfg, AV_PSC_DMA_SCCA_TX, 0);
 }
 
 // PSC bus-master DMA: guest-physical accesses through the bus resolver

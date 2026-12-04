@@ -85,7 +85,7 @@ void m68k_board_build_lowspeed(config_t *cfg, checkpoint_t *cp, void (*scc_irq)(
     cfg->rtc = rtc_init(cfg->scheduler, cp, true, cfg->machine->pram);
     machine_part(cfg, cp, "rtc", part_save_rtc, cfg->rtc);
     machine_part_begin(cfg, cp, "scc");
-    cfg->scc = scc_init(NULL, cfg->scheduler, scc_irq ? scc_irq : m68k_board_scc_irq, cfg, cp);
+    cfg->scc = scc_init(cfg->scheduler, scc_irq ? scc_irq : m68k_board_scc_irq, cfg, cp);
     machine_part(cfg, cp, "scc", part_save_scc, cfg->scc);
     // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac.
     scc_set_clocks(cfg->scc, 7833600, 3686400);

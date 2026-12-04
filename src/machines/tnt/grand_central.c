@@ -924,7 +924,8 @@ static const board_io_range_t gc_io_ranges[] = {
      .peek_fn = gc_scsi_peek},
     {OFF_MACE, OFF_MACE + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_mace_read, gc_mace_write, "mace",
      .peek_fn = gc_mace_peek, .present = gc_no_gbus},
-    {OFF_SCCLEG, OFF_SCCLEG + 0x1000u, BOARD_DEV_SCC, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc_legacy"},
+    {OFF_SCCLEG, OFF_SCCLEG + 0x1000u, BOARD_DEV_SCC, 0, BOARD_IO_REG, 0, 0, NULL, NULL, "scc_legacy", .reg_shift = 1,
+     .reg_mask = 3},
     {OFF_ESCC, OFF_ESCC + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_escc_read, gc_escc_write, "escc",
      .peek_fn = gc_escc_peek},
     {OFF_SWIM3, OFF_SWIM3 + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_swim3_read, gc_swim3_write, "swim3",
@@ -954,7 +955,7 @@ void tnt_gc_io_bind(config_t *cfg) {
     board_io_install_table(io, cfg, gc_io_ranges, TNT_GC_ISLAND_SIZE - 1u, 0);
     board_io_mark_untimed(io);
     board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
-    board_io_bind_dev(io, BOARD_DEV_SCC, cfg->scc, scc_get_memory_interface(cfg->scc));
+    board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
     board_io_validate(io, cfg->machine->id);
 }
 

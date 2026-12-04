@@ -151,20 +151,17 @@ static void iop_verify_firmware(iop_t *iop) {
 // device), we forward reads/writes to the device's memory_interface_t.
 // ============================================================================
 
-// Converts SCC IOP bypass offsets to the SCC chip's 4-register address
-// space.  The SCC's A/B × D/C universal bus is decoded from bits 0,1 of
-// the offset; the IIfx wires the SCC at /CS such that only offsets
-// $20,$22,$24,$26 are meaningful (rest are aliases).
-static int scc_bypass_addr(uint32_t offset) {
+// The SCC's register select in bypass mode: the IIfx wires the SCC's /CS so
+// that only offsets $20, $22, $24 and $26 reach it, A/B on bit 1 and D/C on
+// bit 2 (the port's reg: bit 0 A/B, bit 1 D/C); every other offset reads
+// $FF.  -1 when the offset reaches nothing.
+static int scc_bypass_reg(uint32_t offset) {
     switch (offset & 0x3e) {
     case 0x20:
-        return 0;
     case 0x22:
-        return 2;
     case 0x24:
-        return 4;
     case 0x26:
-        return 6;
+        return (int)((offset >> 1) & 3u);
     default:
         return -1;
     }
@@ -183,7 +180,7 @@ static int scc_bypass_addr(uint32_t offset) {
 // and the Q900, which have no direct SWIM window at all.
 //
 // Odd offsets are the filler byte of each 2-byte slot and decode to nothing,
-// exactly as scc_bypass_addr treats the SCC's unused offsets.
+// exactly as scc_bypass_reg treats the SCC's unused offsets.
 static int swim_bypass_addr(uint32_t offset) {
     if (offset < iopBypassBase || offset > iopBypassEnd || (offset & 1u))
         return -1;
@@ -191,14 +188,14 @@ static int swim_bypass_addr(uint32_t offset) {
 }
 
 static uint8_t iop_bypass_read(iop_t *iop, uint32_t offset, bool peek) {
-    if (!iop->bypass_iface || !iop->bypass_device)
-        return 0xff;
     if (iop->behavior->kind == SccIopNum) {
-        int addr = scc_bypass_addr(offset);
-        if (addr >= 0)
-            return memory_iface_read8(iop->bypass_iface, iop->bypass_device, (uint32_t)addr, peek);
+        int reg = scc_bypass_reg(offset);
+        if (reg >= 0 && iop->bypass_port && iop->bypass_device)
+            return iop->bypass_port->read(iop->bypass_device, (unsigned)reg, peek);
         return 0xff;
     }
+    if (!iop->bypass_iface || !iop->bypass_device)
+        return 0xff;
     int reg = swim_bypass_addr(offset);
     if (reg < 0)
         return 0xff;
@@ -206,14 +203,14 @@ static uint8_t iop_bypass_read(iop_t *iop, uint32_t offset, bool peek) {
 }
 
 static void iop_bypass_write(iop_t *iop, uint32_t offset, uint8_t value) {
-    if (!iop->bypass_iface || !iop->bypass_device)
-        return;
     if (iop->behavior->kind == SccIopNum) {
-        int addr = scc_bypass_addr(offset);
-        if (addr >= 0)
-            iop->bypass_iface->write_uint8(iop->bypass_device, (uint32_t)addr, value);
+        int reg = scc_bypass_reg(offset);
+        if (reg >= 0 && iop->bypass_port && iop->bypass_device)
+            iop->bypass_port->write(iop->bypass_device, (unsigned)reg, value);
         return;
     }
+    if (!iop->bypass_iface || !iop->bypass_device)
+        return;
     int reg = swim_bypass_addr(offset);
     if (reg >= 0)
         iop->bypass_iface->write_uint8(iop->bypass_device, (uint32_t)reg, value);
@@ -417,6 +414,13 @@ static void iop_write_uint32(void *device, uint32_t addr, uint32_t value) {
 // ============================================================================
 //  Lifecycle
 // ============================================================================
+
+void iop_set_bypass_port(iop_t *iop, const reg_port8_t *port, void *chip) {
+    if (!iop)
+        return;
+    iop->bypass_port = port;
+    iop->bypass_device = chip;
+}
 
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(iop_t, behavior);

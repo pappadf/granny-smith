@@ -73,13 +73,6 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, 
 // Link stubs
 // ============================================================
 
-void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, const memory_interface_t *iface,
-                    void *device) {
-    (void)mem, (void)addr, (void)size, (void)name, (void)iface, (void)device;
-}
-void memory_map_remove(memory_map_t *mem, uint32_t addr, void *device) {
-    (void)mem, (void)addr, (void)device;
-}
 void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
     (void)s, (void)sn, (void)src, (void)en, (void)cb;
 }
@@ -127,10 +120,18 @@ static void irq_sink(void *ctx, bool active) {
 #define CH_B_CTL 0 // Mac decode: +0 bCtl, +2 aCtl, +4 bData, +6 aData
 #define CH_A_CTL 2
 
+// The chip by its select pins, in the classic wiring the tests name them in
+// (A/B on bit 1, D/C on bit 2 of `off`).
+static uint8_t scc_rd(scc_t *s, uint32_t off) {
+    return scc_reg_read(s, ((off >> 1) & 1) ? 0 : 1, (off >> 2) & 1, false);
+}
+static void scc_wr(scc_t *s, uint32_t off, uint8_t value) {
+    scc_reg_write(s, ((off >> 1) & 1) ? 0 : 1, (off >> 2) & 1, value);
+}
+
 static void wr(scc_t *scc, uint32_t off, uint8_t reg, uint8_t value) {
-    const memory_interface_t *mi = scc_get_memory_interface(scc);
-    mi->write_uint8(scc, off, reg); // point at the register
-    mi->write_uint8(scc, off, value); // then write it
+    scc_wr(scc, off, reg); // point at the register
+    scc_wr(scc, off, value); // then write it
 }
 
 // Give a channel a distinctive, fully-populated BRG: a time constant in both
@@ -153,7 +154,7 @@ TEST(test_save_restore_save_is_byte_identical) {
     s_w[0] = s_w[1] = s_r = 0;
 
     s_slot = 0;
-    scc_t *a = scc_init(NULL, NULL, irq_sink, NULL, NULL);
+    scc_t *a = scc_init(NULL, irq_sink, NULL, NULL);
     ASSERT_TRUE(a != NULL);
     scc_set_clocks(a, 7833600, 3686400);
     stage_brg(a, CH_B_CTL, 0x1234); // channel B, the LocalTalk one
@@ -163,7 +164,7 @@ TEST(test_save_restore_save_is_byte_identical) {
     // Restore into a second instance, then save that one.
     s_r = 0;
     s_slot = 1;
-    scc_t *b = scc_init(NULL, NULL, irq_sink, NULL, (checkpoint_t *)1);
+    scc_t *b = scc_init(NULL, irq_sink, NULL, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     scc_checkpoint(b, (checkpoint_t *)1);
 
@@ -188,7 +189,7 @@ TEST(test_both_channels_registers_survive) {
     s_w[0] = s_w[1] = s_r = 0;
 
     s_slot = 0;
-    scc_t *a = scc_init(NULL, NULL, irq_sink, NULL, NULL);
+    scc_t *a = scc_init(NULL, irq_sink, NULL, NULL);
     ASSERT_TRUE(a != NULL);
     stage_brg(a, CH_B_CTL, 0x1234);
     stage_brg(a, CH_A_CTL, 0x5678);
@@ -196,17 +197,16 @@ TEST(test_both_channels_registers_survive) {
 
     s_r = 0;
     s_slot = 1;
-    scc_t *b = scc_init(NULL, NULL, irq_sink, NULL, (checkpoint_t *)1);
+    scc_t *b = scc_init(NULL, irq_sink, NULL, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
 
-    const memory_interface_t *mi = scc_get_memory_interface(b);
     for (int ch = 0; ch < 2; ch++) {
         uint32_t ctl = ch == 0 ? CH_B_CTL : CH_A_CTL;
         uint16_t want = ch == 0 ? 0x1234 : 0x5678;
-        mi->write_uint8(b, ctl, 12);
-        uint8_t lo = mi->read_uint8(b, ctl);
-        mi->write_uint8(b, ctl, 13);
-        uint8_t hi = mi->read_uint8(b, ctl);
+        scc_wr(b, ctl, 12);
+        uint8_t lo = scc_rd(b, ctl);
+        scc_wr(b, ctl, 13);
+        uint8_t hi = scc_rd(b, ctl);
         ASSERT_EQ_INT((int)((hi << 8) | lo), (int)want);
     }
 
@@ -221,7 +221,7 @@ TEST(test_the_loopback_cable_survives) {
     s_w[0] = s_w[1] = s_r = 0;
 
     s_slot = 0;
-    scc_t *a = scc_init(NULL, NULL, irq_sink, NULL, NULL);
+    scc_t *a = scc_init(NULL, irq_sink, NULL, NULL);
     ASSERT_TRUE(a != NULL);
     scc_set_external_loopback(a, true);
     ASSERT_TRUE(scc_get_external_loopback(a));
@@ -229,7 +229,7 @@ TEST(test_the_loopback_cable_survives) {
 
     s_r = 0;
     s_slot = 1;
-    scc_t *b = scc_init(NULL, NULL, irq_sink, NULL, (checkpoint_t *)1);
+    scc_t *b = scc_init(NULL, irq_sink, NULL, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     ASSERT_TRUE(scc_get_external_loopback(b));
 

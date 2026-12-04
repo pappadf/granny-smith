@@ -347,7 +347,8 @@ static void memc_via2_ifr_write(config_t *cfg, uint32_t win_off, uint32_t addr, 
          .peek_fn = memc_via2_ifr_peek},                                                                               \
         {0x02000, 0x04000, BOARD_DEV_VIA2, MEMC_VIA_IO_PENALTY, BOARD_IO_REG,  0, 0, NULL,                             \
          NULL,    "via2",  .esync = 1,     .reg_shift = 9,      .reg_mask = 15},                                       \
-        {0x0C000, 0x0E000, BOARD_DEV_SCC, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc"},                  \
+        {0x0C000, 0x0E000, BOARD_DEV_SCC, MEMC_IO_PENALTY, BOARD_IO_REG,   0,                                          \
+         0,       NULL,    NULL,          "scc",           .reg_shift = 1, .reg_mask = 3},                             \
         {0x0E000, 0x10000, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, memc_reg_read, memc_reg_write, memc_name},       \
         {0x10000, 0x10100, BOARD_DEV_SCSI96, MEMC_IO_PENALTY, BOARD_IO_STRIDE_16, 0, 0,                                \
          NULL,    NULL,    "scsi_53c96"}, /* The pseudo-DMA port: the SCSI Manager moves longwords through it. */      \

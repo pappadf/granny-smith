@@ -514,28 +514,58 @@ static uint8_t row_iface_read8(void *ctx, uint32_t addr) {
     return row_read8(ctx, addr, false);
 }
 static uint16_t row_iface_read16(void *ctx, uint32_t addr) {
-    return (uint16_t)((row_read8(ctx, addr, false) << 8) | row_read8(ctx, addr + 1, false));
+    board_io_row_dev_t *d = ctx;
+    if (d->wide_open_bus) {
+        LOG_WITH(io_board_category(), 1, "%s: 16-bit read at +$%05X is not decoded; reading open bus",
+                 d->row.debug_name ? d->row.debug_name : "(unnamed)", addr);
+        return 0xFFFF;
+    }
+    return (uint16_t)((row_read8(d, addr, false) << 8) | row_read8(d, addr + 1, false));
 }
 static uint32_t row_iface_read32(void *ctx, uint32_t addr) {
+    board_io_row_dev_t *d = ctx;
+    if (d->wide_open_bus) {
+        LOG_WITH(io_board_category(), 1, "%s: 32-bit read at +$%05X is not decoded; reading open bus",
+                 d->row.debug_name ? d->row.debug_name : "(unnamed)", addr);
+        return 0xFFFFFFFFu;
+    }
     return ((uint32_t)row_iface_read16(ctx, addr) << 16) | row_iface_read16(ctx, addr + 2);
 }
 static uint8_t row_iface_peek8(void *ctx, uint32_t addr) {
     return row_read8(ctx, addr, true);
 }
 static uint16_t row_iface_peek16(void *ctx, uint32_t addr) {
-    return (uint16_t)((row_read8(ctx, addr, true) << 8) | row_read8(ctx, addr + 1, true));
+    board_io_row_dev_t *d = ctx;
+    if (d->wide_open_bus)
+        return 0xFFFF;
+    return (uint16_t)((row_read8(d, addr, true) << 8) | row_read8(d, addr + 1, true));
 }
 static uint32_t row_iface_peek32(void *ctx, uint32_t addr) {
+    board_io_row_dev_t *d = ctx;
+    if (d->wide_open_bus)
+        return 0xFFFFFFFFu;
     return ((uint32_t)row_iface_peek16(ctx, addr) << 16) | row_iface_peek16(ctx, addr + 2);
 }
 static void row_iface_write8(void *ctx, uint32_t addr, uint8_t value) {
     row_write8(ctx, addr, value);
 }
 static void row_iface_write16(void *ctx, uint32_t addr, uint16_t value) {
-    row_write8(ctx, addr, (uint8_t)(value >> 8));
-    row_write8(ctx, addr + 1, (uint8_t)value);
+    board_io_row_dev_t *d = ctx;
+    if (d->wide_open_bus) {
+        LOG_WITH(io_board_category(), 1, "%s: 16-bit write at +$%05X = $%04X is not decoded; dropped",
+                 d->row.debug_name ? d->row.debug_name : "(unnamed)", addr, value);
+        return;
+    }
+    row_write8(d, addr, (uint8_t)(value >> 8));
+    row_write8(d, addr + 1, (uint8_t)value);
 }
 static void row_iface_write32(void *ctx, uint32_t addr, uint32_t value) {
+    board_io_row_dev_t *d = ctx;
+    if (d->wide_open_bus) {
+        LOG_WITH(io_board_category(), 1, "%s: 32-bit write at +$%05X = $%08X is not decoded; dropped",
+                 d->row.debug_name ? d->row.debug_name : "(unnamed)", addr, value);
+        return;
+    }
     row_iface_write16(ctx, addr, (uint16_t)(value >> 16));
     row_iface_write16(ctx, addr + 2, (uint16_t)value);
 }

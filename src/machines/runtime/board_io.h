@@ -388,6 +388,11 @@ typedef struct board_io_row_dev {
     const reg_port8_t *port;
     void *chip;
     uint8_t unmapped_read; // outside the row, or a direction it does not serve
+    // A 16- or 32-bit cycle is not decoded: it reads open bus (all ones) and
+    // a write is dropped, rather than splitting into byte cycles (the
+    // compacts' and the Lisa's SCC: the chip is byte-wide and nothing on
+    // those boards splits a wider cycle for it).
+    bool wide_open_bus;
 } board_io_row_dev_t;
 extern const memory_interface_t board_io_row_iface;
 

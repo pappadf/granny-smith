@@ -9,6 +9,7 @@
 // 6504A floppy controller, and a parallel-port hard disk — none of which are
 // Mac architecture.  See docs/reference/machines/lisa/lisa.md for the hardware reference.
 
+#include "board_io.h"
 #include "image_class.h"
 #include "machine.h"
 #include "machine_checkpoint.h"
@@ -75,6 +76,7 @@ typedef struct lisa_state {
     bool l1_floppy; // floppy FDIR (RWTS-complete / disk-insert / eject) asserted
     lisa_via_port_t via1_map; // VIA1 (keyboard / COPS), base $00DD81, stride 2
     lisa_via_port_t via2_map; // VIA2 (parallel disk / contrast), $D800-$D9FF window, stride 8
+    board_io_row_dev_t scc_decode; // the SCC's chip select: A/B on A1, D/C on A2, wide cycles open bus
     display_t display; // 720x364 1bpp framebuffer (direct, in main RAM)
     struct object *fd_obj, *fd_drives_obj, *fd_drive_obj; // `floppy` object tree
     struct object *hd_obj; // `profile` object (parallel hard disk)
@@ -1203,10 +1205,23 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // oscillator drives channel B's RTxC (the model has one RTxC for both
     // channels; nothing drives RTxCA).  Autovectored at IPL 6.
     machine_part_begin(cfg, checkpoint, "scc");
-    cfg->scc = scc_init(NULL, cfg->scheduler, lisa_scc_irq, cfg, checkpoint);
+    cfg->scc = scc_init(cfg->scheduler, lisa_scc_irq, cfg, checkpoint);
     machine_part(cfg, checkpoint, "scc", part_save_scc, cfg->scc);
     scc_set_clocks(cfg->scc, 4000000, 3686400);
-    lisa_mmu_map_io(ls->mmu, 0xD000, 0x400, (memory_interface_t *)scc_get_memory_interface(cfg->scc), cfg->scc);
+    ls->scc_decode = (board_io_row_dev_t){
+        .row = {.base = 0,
+                .end = 0x400,
+                .device = BOARD_DEV_SCC,
+                .xform = BOARD_IO_REG,
+                .debug_name = "scc",
+                .reg_shift = 1,
+                .reg_mask = 3},
+        .port = &scc_reg_port,
+        .chip = cfg->scc,
+        .unmapped_read = 0xFF,
+        .wide_open_bus = true
+    };
+    lisa_mmu_map_io(ls->mmu, 0xD000, 0x400, &board_io_row_iface, &ls->scc_decode);
 
     // Serial A's handshake: the OS's RS-232 driver holds port A output
     // until DSR, which the Lisa wires to the SCC's /SYNC input and reads as

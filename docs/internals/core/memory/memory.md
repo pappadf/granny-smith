@@ -251,6 +251,17 @@ own strides and calls `via_reg_read`/`via_reg_write`; `lisa_mmu`'s debugger
 read routes I/O to a device's `peek_uint8`, so the VIA can be inspected there
 too.
 
+The SCC's port takes its two select pins as `reg`: bit 0 is A/B̄ (1 = channel
+A), bit 1 is D/C̄ (1 = data); `scc_reg_read(scc, channel, data, peek)` is the
+typed form.  The 68K boards and the PowerPC legacy windows wire A/B̄ to A1 and
+D/C̄ to A2 (one field, shift 1, mask 3); the MacRISC ESCC aperture has A/B̄ on
+bit 5 and D/C̄ on bit 4 (`escc_aperture_read`); the IIfx and Quadra 900 SCC
+IOP's bypass reaches the chip at `$20`–`$26` only (`iop_set_bypass_port`); and
+the DMA engines (DBDMA, the AMIC, the AV's PSC) write the data register by
+channel.  The compacts and the Lisa decode the SCC through one row with wide
+cycles reading open bus (`board_io_row_dev_t.wide_open_bus`), as the chip's
+own wide handlers did.
+
 `memory.poke` is a real write, with the write's effect on the device, but it
 is not a guest bus cycle: a transfer error the device answers it with is
 discarded rather than delivered to the guest.

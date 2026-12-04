@@ -55,13 +55,6 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, 
     (void)tag;
     (void)cp, (void)data, (void)size, (void)file, (void)line;
 }
-void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, const memory_interface_t *iface,
-                    void *device) {
-    (void)mem, (void)addr, (void)size, (void)name, (void)iface, (void)device;
-}
-void memory_map_remove(memory_map_t *mem, uint32_t addr, void *device) {
-    (void)mem, (void)addr, (void)device;
-}
 void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
     (void)s, (void)sn, (void)src, (void)en, (void)cb;
 }
@@ -105,16 +98,23 @@ static void irq_sink(void *ctx, bool active) {
 #define CH_A_CTL              2
 #define SDLC_MAX_FRAME_PINNED 1024
 
+// The chip by its select pins, in the classic wiring the tests name them in
+// (A/B on bit 1, D/C on bit 2 of `off`).
+static uint8_t scc_rd(scc_t *s, uint32_t off) {
+    return scc_reg_read(s, ((off >> 1) & 1) ? 0 : 1, (off >> 2) & 1, false);
+}
+static void scc_wr(scc_t *s, uint32_t off, uint8_t value) {
+    scc_reg_write(s, ((off >> 1) & 1) ? 0 : 1, (off >> 2) & 1, value);
+}
+
 static void wr(scc_t *scc, uint32_t off, uint8_t reg, uint8_t value) {
-    const memory_interface_t *mi = scc_get_memory_interface(scc);
-    mi->write_uint8(scc, off, reg);
-    mi->write_uint8(scc, off, value);
+    scc_wr(scc, off, reg);
+    scc_wr(scc, off, value);
 }
 
 static uint8_t rd(scc_t *scc, uint32_t off, uint8_t reg) {
-    const memory_interface_t *mi = scc_get_memory_interface(scc);
-    mi->write_uint8(scc, off, reg);
-    return (uint8_t)mi->read_uint8(scc, off);
+    scc_wr(scc, off, reg);
+    return scc_rd(scc, off);
 }
 
 // WR4 bits 5:4 = 10 selects SDLC.
@@ -125,7 +125,7 @@ static uint8_t rd(scc_t *scc, uint32_t off, uint8_t reg) {
 #define RR1_END_OF_FRAME 0x80
 
 static scc_t *make(void) {
-    scc_t *scc = scc_init(NULL, NULL, irq_sink, NULL, NULL);
+    scc_t *scc = scc_init(NULL, irq_sink, NULL, NULL);
     ASSERT_TRUE(scc != NULL);
     return scc;
 }

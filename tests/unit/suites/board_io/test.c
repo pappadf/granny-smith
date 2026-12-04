@@ -65,10 +65,7 @@ static void stub_port_write(void *chip, unsigned reg, uint8_t value) {
     g_port_value = value;
 }
 const reg_port8_t via_reg_port = {.read = stub_port_read, .write = stub_port_write};
-const memory_interface_t *scc_get_memory_interface(scc_t *s) {
-    (void)s;
-    return NULL;
-}
+const reg_port8_t scc_reg_port = {.read = stub_port_read, .write = stub_port_write};
 const memory_interface_t *scsi_get_memory_interface(scsi_t *s) {
     (void)s;
     return NULL;
@@ -142,7 +139,7 @@ TEST(test_glue_addr_map) {
     expect_window(g, GLUE_MIRROR, 0x02000, BOARD_DEV_VIA2, "via2", 16, BOARD_IO_REG);
     expect_window(g, GLUE_MIRROR, 0x03FFF, BOARD_DEV_VIA2, "via2", 16, BOARD_IO_REG);
     // SCC + SCSI register window + ASC + SWIM: normal offset, penalty 2.
-    expect_window(g, GLUE_MIRROR, 0x04000, BOARD_DEV_SCC, "scc", 2, BOARD_IO_NORMAL);
+    expect_window(g, GLUE_MIRROR, 0x04000, BOARD_DEV_SCC, "scc", 2, BOARD_IO_REG);
     expect_window(g, GLUE_MIRROR, 0x10000, BOARD_DEV_SCSI, "scsi_reg", 2, BOARD_IO_NORMAL);
     expect_window(g, GLUE_MIRROR, 0x14000, BOARD_DEV_ASC, "asc", 2, BOARD_IO_NORMAL);
     // The SWIM window carries its own stride: the chip's A0-A3 are wired to
@@ -177,7 +174,7 @@ TEST(test_mdu_addr_map) {
     ASSERT_TRUE(board_io_decode(m, MDU_MIRROR, 0x02000) == NULL); // VIA2 hole
     ASSERT_TRUE(board_io_decode(m, MDU_MIRROR, 0x03FFF) == NULL);
     // SCC / SCSI {reg,drq,blind} / ASC / SWIM, same as GLUE.
-    expect_window(m, MDU_MIRROR, 0x04000, BOARD_DEV_SCC, "scc", 2, BOARD_IO_NORMAL);
+    expect_window(m, MDU_MIRROR, 0x04000, BOARD_DEV_SCC, "scc", 2, BOARD_IO_REG);
     expect_window(m, MDU_MIRROR, 0x06000, BOARD_DEV_SCSI, "scsi_drq", 2, BOARD_IO_FIXED);
     expect_window(m, MDU_MIRROR, 0x10000, BOARD_DEV_SCSI, "scsi_reg", 2, BOARD_IO_NORMAL);
     expect_window(m, MDU_MIRROR, 0x12000, BOARD_DEV_SCSI, "scsi_blind", 2, BOARD_IO_FIXED);
@@ -866,6 +863,16 @@ TEST(test_register_rows_decode_through_the_port) {
     board_io_row_iface.write_uint16(&rd, 0x0600, 0x5500);
     ASSERT_EQ_INT(g_port_reg, 3);
     ASSERT_EQ_INT(g_port_value, 0x55);
+
+    // A row whose wide cycles are not decoded: open bus, writes dropped
+    rd.wide_open_bus = true;
+    g_port_calls = 0;
+    ASSERT_EQ_INT(board_io_row_iface.read_uint16(&rd, 0x0200), 0xFFFF);
+    ASSERT_TRUE(board_io_row_iface.read_uint32(&rd, 0x0200) == 0xFFFFFFFFu);
+    ASSERT_EQ_INT(board_io_row_iface.peek_uint16(&rd, 0x0200), 0xFFFF);
+    board_io_row_iface.write_uint32(&rd, 0x0200, 0x12345678u);
+    ASSERT_EQ_INT(g_port_calls, 0);
+    ASSERT_EQ_INT(board_io_row_iface.read_uint8(&rd, 0x0200), 0xA1); // a byte cycle still reaches it
 }
 
 // A register row with no register field is a table error.

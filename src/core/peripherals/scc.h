@@ -11,7 +11,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "irq_line.h"
-#include "memory.h"
+#include "reg_port.h"
 
 // === Forward Declarations ===
 struct scheduler;
@@ -40,8 +40,7 @@ typedef enum {
 // Create an SCC instance with per-instance IRQ callback routing.
 // irq_cb: called when the SCC interrupt line changes state
 // cb_context: opaque pointer passed to the callback
-scc_t *scc_init(memory_map_t *map, struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context,
-                checkpoint_t *checkpoint);
+scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context, checkpoint_t *checkpoint);
 
 void scc_delete(scc_t *scc);
 
@@ -174,8 +173,15 @@ unsigned scc_irq_channels(const scc_t *scc);
 // reads.  Returns the count transferred.
 size_t scc_dma_rx(scc_t *restrict scc, unsigned int ch, uint8_t *dst, size_t n);
 
-// Get the memory-mapped I/O interface for machine-level address decode
-const memory_interface_t *scc_get_memory_interface(scc_t *scc);
+// The chip's registers in its own terms: channel 0 (A) or 1 (B), and D/C --
+// the data register, or the register WR0's pointer selects.  The SCC knows
+// no address: its decoder wires A/B and D/C to whatever address bits the
+// board uses.  A read with `peek` leaves the pointer and the FIFO alone.
+uint8_t scc_reg_read(scc_t *scc, unsigned channel, bool data, bool peek);
+void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value);
+// The same, as a register port: `reg` bit 0 is A/B (1 = channel A), bit 1
+// is D/C (1 = data).
+extern const reg_port8_t scc_reg_port;
 
 // Enable/disable external loopback (port A TX → port B RX, port B TX → port A RX)
 void scc_set_external_loopback(scc_t *scc, bool enabled);

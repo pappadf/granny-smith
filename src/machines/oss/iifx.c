@@ -175,7 +175,6 @@ typedef struct iifx_state {
     m68k_board_overlay_t overlay; // ROM at $00000000 until the first ROM-window access
     mmu_state_t *mmu;
 
-    const memory_interface_t *scc_iface;
     const memory_interface_t *scsi_iface;
     const memory_interface_t *asc_iface;
     const memory_interface_t *floppy_iface;
@@ -1448,7 +1447,6 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     cfg->adb = adb_init(NULL, cfg->scheduler, checkpoint);
     machine_part(cfg, checkpoint, "adb", part_save_adb, cfg->adb);
 
-    st->scc_iface = scc_get_memory_interface(cfg->scc);
     st->scsi_iface = scsi_get_memory_interface(cfg->scsi);
     st->asc_iface = asc_get_memory_interface(st->asc);
     st->floppy_iface = floppy_get_memory_interface(cfg->floppy);
@@ -1460,7 +1458,8 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     asc_set_irq_handler(st->asc, iifx_asc_irq, cfg); // sound IRQ → OSS source 8
     scsi_set_irq_callback(cfg->scsi, iifx_scsi_irq, cfg);
     machine_part_begin(cfg, checkpoint, "scc_iop");
-    st->scc_iop = iop_init(SccIopNum, st->scc_iface, cfg->scc, iifx_scc_iop_irq, cfg, cfg->scheduler, checkpoint);
+    st->scc_iop = iop_init(SccIopNum, NULL, NULL, iifx_scc_iop_irq, cfg, cfg->scheduler, checkpoint);
+    iop_set_bypass_port(st->scc_iop, &scc_reg_port, cfg->scc);
     machine_part(cfg, checkpoint, "scc_iop", part_save_iop, st->scc_iop);
     machine_part_begin(cfg, checkpoint, "swim_iop");
     st->swim_iop =
