@@ -121,6 +121,11 @@ typedef struct compact_state {
     board_io_row_dev_t floppy_decode;
     // The board's node (machine.board) and its built-in video's
     struct object *board_object, *display_object;
+    config_t *cfg; // the machine the board is (its lifecycle's way back)
+    // Levels the board acts on, latched from VIA1's port A as the board saw
+    // them (saved: a restore does not re-derive them from the VIA)
+    bool video_main; // PA6 vPage2: the main screen buffer, else the alternate
+    bool upper_drive; // BBU PA4 vDriveSel: /ENBL1 steered to the upper drive
 } compact_state_t;
 
 // The VIA's aperture: the 6522's register select on A12..A9 (16 registers
@@ -259,6 +264,7 @@ static const board_io_range_t compact_floppy_rows[] = {
 // renderer re-uploads on the next frame.
 static void compact_use_video_buffer(config_t *cfg, bool main) {
     compact_state_t *st = compact_st(cfg);
+    st->video_main = main;
     uint32_t top = cfg->ram_size;
     uint32_t addr = main ? (top - COMPACT_SCREEN_FROM_TOP) : (top - COMPACT_SCREEN_FROM_TOP - COMPACT_ALT_SCREEN_BELOW);
     st->display.bits = ram_native_pointer(cfg->memory_map, addr);
@@ -323,6 +329,7 @@ static void compact_resolve_ovly_ram(void *owner, uint32_t page, decode_side_t *
 // BBU drive-select boards: steer /ENBL1 to the upper internal drive or, the
 // default, the lower one (/ENBL2, the external port, reaches no drive here).
 static void compact_route_enbl(config_t *cfg, bool upper) {
+    compact_st(cfg)->upper_drive = upper;
     floppy_set_enbl_route(cfg->floppy, upper ? 1 : 0, -1);
 }
 
@@ -443,23 +450,37 @@ static void compact_bbu_overlay_init(config_t *cfg) {
 // The board: machine.board and its own children
 // ============================================================
 
-// The board's block: whether the ROM overlay is armed.  The board holds the
-// state its decode acts on, so a restore does not re-derive it from a VIA
-// line (the BBU's overlay is no line at all: it drops on an access).
+// The board's block: whether the ROM overlay is armed, and the port levels
+// it latched.  The board holds the state its decode and its functions act
+// on, so a restore re-derives nothing from a VIA line (the BBU's overlay is
+// no line at all: it drops on an access).
+#define COMPACT_BOARD_CP_FIELDS(OP, cp, st)                                                                            \
+    CP_FIELD(OP, cp, (st)->overlay.armed);                                                                             \
+    CP_FIELD(OP, cp, (st)->video_main);                                                                                \
+    CP_FIELD(OP, cp, (st)->upper_drive)
+
+// Save the board's block (board_life_load reads the same fields).
 static void board_life_save(void *self, checkpoint_t *cp) {
     compact_state_t *st = self;
-    CP_FIELD(system_write_checkpoint_data, cp, st->overlay.armed);
+    COMPACT_BOARD_CP_FIELDS(system_write_checkpoint_data, cp, st);
 }
 
-// Load the board's block over the board as built (the overlay armed).
+// Load the board's block over the board as built (the overlay armed), and
+// apply what it latched to its own regions: the overlay, the screen buffer
+// it scans and, on the BBU boards with two internal drives, the steering.
 static void board_life_load(void *self, checkpoint_t *cp) {
     compact_state_t *st = self;
-    bool armed = true;
+    bool armed = true, video_main = true, upper_drive = false;
     CP_FIELD(system_read_checkpoint_data, cp, armed);
+    CP_FIELD(system_read_checkpoint_data, cp, video_main);
+    CP_FIELD(system_read_checkpoint_data, cp, upper_drive);
     if (armed)
         m68k_board_overlay_arm(&st->overlay);
     else
         m68k_board_overlay_drop(&st->overlay);
+    compact_use_video_buffer(st->cfg, video_main);
+    if (compact_board(st->cfg)->drive_select)
+        compact_route_enbl(st->cfg, upper_drive);
 }
 
 static const object_life_t compact_board_life = {.save = board_life_save, .load = board_life_load};
@@ -533,12 +554,6 @@ static void compact_scsi_irq(void *context, bool irq) {
 // Init / Teardown
 // ============================================================
 
-// A restore: VIA1's outputs re-driven, so SEL and the other external
-// signals reach the floppy, and the video buffer select its display.
-static void compact_via_restored(void *ctx) {
-    via_redrive_outputs(((config_t *)ctx)->via1);
-}
-
 // Initialise all family subsystems.  With a checkpoint, each device's part is
 // loaded over it once the machine is built.
 static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
@@ -551,6 +566,7 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
         return -1;
     }
     memset(st, 0, sizeof(compact_state_t));
+    st->cfg = cfg;
     cfg->machine_context = st;
     compact_board_objects(cfg);
 
@@ -726,22 +742,14 @@ static int compact_init(config_t *cfg, checkpoint_t *checkpoint) {
 
     machine_part_object(cfg, checkpoint, st->board_object);
 
-    // Initialise the display descriptor before anything that might call
-    // compact_use_video_buffer().  Both the cold-boot default and the
-    // checkpoint-driven via_redrive_outputs path mutate st->display.
+    // The display descriptor, scanning the main buffer; PA4 undriven selects
+    // the lower internal drive.  A restore's board block replaces both.
     compact_display_init(cfg);
+    compact_use_video_buffer(cfg, true);
+    if (board->bbu && board->drive_select)
+        compact_route_enbl(cfg, false);
 
-    // After floppy exists, if restoring from a checkpoint, re-drive VIA outputs
-    // so SEL and other external signals propagate to the floppy.
-    machine_part_restored(cfg, checkpoint, compact_via_restored, cfg);
-
-    // On cold boot, default to main video buffer.
-    // When restoring from a checkpoint, VIA outputs will re-drive the selection.
     if (!checkpoint) {
-        compact_use_video_buffer(cfg, true);
-        // Power-on: PA4 is undriven, which selects the lower internal drive
-        if (board->bbu && board->drive_select)
-            compact_route_enbl(cfg, false);
         // Blank both screen buffers so a cold boot scans out black rather than
         // the white that zeroed DRAM gives at 1 bpp.  The framebuffer IS main
         // RAM, so this only touches the two visible windows, and only before

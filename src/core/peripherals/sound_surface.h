@@ -74,6 +74,9 @@ static inline uint32_t sound_volume_from_atten(unsigned atten_0_15) {
 // Create `machine.sound` over `s`.  The surface is copied, so the caller may
 // pass a stack literal.  Attaches the shared `capture` child too.
 struct object *sound_object_new(const sound_surface_t *s);
+// sound_object_new, the node of class `class_name` ("pwm_sound"; NULL or an
+// unknown name: "sound").
+struct object *sound_object_new_as(const sound_surface_t *s, const char *class_name);
 
 // Tear it down (detach + delete, including the capture child).
 void sound_object_delete(struct object *obj);

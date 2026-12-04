@@ -27,6 +27,7 @@ static void floppy_notify_present(int drive, bool present);
 // Forward declarations — class descriptors are at the bottom of the file but
 // floppy_init / floppy_delete reference them.
 static const class_desc_t floppy_class;
+static const class_desc_t *floppy_class_for(int type);
 static const class_desc_t floppy_drive_class;
 static const class_desc_t floppy_drives_collection_class;
 static const class_desc_t floppy_controller_class;
@@ -1094,7 +1095,7 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
 
     // Object-tree binding — instance_data is the floppy itself; the
     // drives collection child and per-drive entries follow.
-    floppy->object = object_new(&floppy_class, floppy, "floppy");
+    floppy->object = object_new(floppy_class_for(floppy->type), floppy, "floppy");
     if (floppy->object) {
         object_set_label(floppy->object, "Floppy");
         object_set_order(floppy->object, OBJ_ORDER_FLOPPY);
@@ -1445,13 +1446,25 @@ static void floppy_class_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t floppy_class_life = {.save = floppy_class_life_save, .load = floppy_class_life_load};
 
-static const class_desc_t floppy_class = {
-    .life = &floppy_class_life,
-    .name = "floppy",
-    .members = floppy_members,
-    .n_members = sizeof(floppy_members) / sizeof(floppy_members[0]),
-    .doc = "Floppy controller and drives",
-};
+// One class per controller chip, over the same members: the IWM, the SWIM,
+// and (until their families carry their own controller cells) the drives
+// the SWIM III and New Age boards hang off their I/O chips.
+#define FLOPPY_CLASS(var, class_name, class_doc)                                                                       \
+    static const class_desc_t var = {                                                                                  \
+        .life = &floppy_class_life,                                                                                    \
+        .name = class_name,                                                                                            \
+        .members = floppy_members,                                                                                     \
+        .n_members = sizeof(floppy_members) / sizeof(floppy_members[0]),                                               \
+        .doc = class_doc,                                                                                              \
+    }
+FLOPPY_CLASS(floppy_iwm_class, "iwm", "The IWM floppy controller and its drives");
+FLOPPY_CLASS(floppy_swim_class, "swim", "The SWIM floppy controller (IWM and ISM modes) and its drives");
+FLOPPY_CLASS(floppy_class, "floppy", "The floppy drives a SWIM III or New Age controller cell drives");
+
+// The class of a controller of `type`.
+static const class_desc_t *floppy_class_for(int type) {
+    return type == FLOPPY_TYPE_IWM ? &floppy_iwm_class : type == FLOPPY_TYPE_SWIM ? &floppy_swim_class : &floppy_class;
+}
 
 // --- Controller node: the live register file, per variant -------------------
 //

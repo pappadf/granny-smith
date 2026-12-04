@@ -1377,7 +1377,7 @@ static const object_life_t via_class_life = {.save = via_class_life_save, .load 
 
 static const class_desc_t via_class = {
     .life = &via_class_life,
-    .name = "via",
+    .name = "via6522",
     .doc = "A 6522 VIA: timers, shift register, interrupt flags, ports a and b",
     .members = via_members,
     .n_members = sizeof(via_members) / sizeof(via_members[0]),

@@ -29,7 +29,7 @@
 
 // Forward declarations — class descriptors are at the bottom of the file but
 // cpu_init / cpu_delete reference them.
-static const class_desc_t cpu_class;
+static const class_desc_t *cpu_class_for(int model);
 static const class_desc_t fpu_class;
 static const class_desc_t mmu_class;
 static const class_desc_t mmu851_class;
@@ -448,7 +448,7 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu) {
 
     // Object-tree binding — instance_data on the cpu node is the cpu_t
     // itself, on the fpu node it's the fpu_state_t* directly.
-    cpu->cpu_object = object_new(&cpu_class, cpu, "cpu");
+    cpu->cpu_object = object_new(cpu_class_for(cpu->cpu_model), cpu, "cpu");
     if (cpu->cpu_object) {
         object_set_label(cpu->cpu_object, "CPU");
         object_set_order(cpu->cpu_object, OBJ_ORDER_CPU);
@@ -1003,13 +1003,33 @@ static void cpu_class_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t cpu_class_life = {.save = cpu_class_life_save, .load = cpu_class_life_load};
 
-static const class_desc_t cpu_class = {
-    .life = &cpu_class_life,
-    .name = "cpu",
-    .members = cpu_members,
-    .n_members = sizeof(cpu_members) / sizeof(cpu_members[0]),
-    .doc = "The main CPU: registers and execution state",
-};
+// One class per processor over the same members.
+#define CPU_CLASS(var, class_name, class_doc)                                                                          \
+    static const class_desc_t var = {                                                                                  \
+        .life = &cpu_class_life,                                                                                       \
+        .name = class_name,                                                                                            \
+        .members = cpu_members,                                                                                        \
+        .n_members = sizeof(cpu_members) / sizeof(cpu_members[0]),                                                     \
+        .doc = class_doc,                                                                                              \
+    }
+CPU_CLASS(cpu_class, "m68000", "The main CPU, a 68000: registers and execution state");
+CPU_CLASS(cpu_class_68020, "m68020", "The main CPU, a 68020: registers and execution state");
+CPU_CLASS(cpu_class_68030, "m68030", "The main CPU, a 68030: registers and execution state");
+CPU_CLASS(cpu_class_68040, "m68040", "The main CPU, a 68040: registers and execution state");
+
+// The class of a CPU of `model`.
+static const class_desc_t *cpu_class_for(int model) {
+    switch (model) {
+    case CPU_MODEL_68020:
+        return &cpu_class_68020;
+    case CPU_MODEL_68030:
+        return &cpu_class_68030;
+    case CPU_MODEL_68040:
+        return &cpu_class_68040;
+    default:
+        return &cpu_class;
+    }
+}
 
 // === CPU.fpu child class ====================================================
 //

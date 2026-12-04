@@ -13,6 +13,7 @@
 #include "value.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 // The surface is copied into the object's instance data so a caller may hand
 // us a stack literal at construction.
@@ -150,14 +151,26 @@ static const member_t sound_members[] = {
      .method = {.args = snd_match_args, .nargs = 1, .result = VK_BOOL, .fn = snd_method_match}},
 };
 
-static const class_desc_t sound_surface_class = {
-    .name = "sound",
-    .members = sound_members,
-    .n_members = sizeof sound_members / sizeof sound_members[0],
-    .doc = "Sound output and capture",
-};
+// One class per sound chip or cell over the same members (a class names the
+// chip; `sound` serves the chips whose families have not taken theirs yet).
+#define SOUND_CLASS(var, class_name, class_doc)                                                                        \
+    static const class_desc_t var = {                                                                                  \
+        .name = class_name,                                                                                            \
+        .members = sound_members,                                                                                      \
+        .n_members = sizeof sound_members / sizeof sound_members[0],                                                   \
+        .doc = class_doc,                                                                                              \
+    }
+SOUND_CLASS(sound_surface_class, "sound", "Sound output and capture");
+SOUND_CLASS(pwm_sound_class, "pwm_sound",
+            "The compact Macintosh's PWM sound: a buffer in RAM read out at the line rate");
 
 struct object *sound_object_new(const sound_surface_t *s) {
+    return sound_object_new_as(s, NULL);
+}
+
+struct object *sound_object_new_as(const sound_surface_t *s, const char *class_name) {
+    const class_desc_t *cls =
+        class_name && strcmp(class_name, pwm_sound_class.name) == 0 ? &pwm_sound_class : &sound_surface_class;
     if (!s)
         return NULL;
     sound_surface_t *copy = (sound_surface_t *)malloc(sizeof(*copy));
@@ -165,7 +178,7 @@ struct object *sound_object_new(const sound_surface_t *s) {
         return NULL;
     *copy = *s;
 
-    struct object *obj = object_new(&sound_surface_class, copy, "sound");
+    struct object *obj = object_new(cls, copy, "sound");
     if (!obj) {
         free(copy);
         return NULL;
