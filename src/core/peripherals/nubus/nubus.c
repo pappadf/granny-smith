@@ -364,8 +364,18 @@ static void nubus_card_part_save(void *obj, checkpoint_t *cp) {
     checkpoint_write_string(cp, file_backed ? card->rom_path : NULL);
     checkpoint_write_blob(cp, file_backed ? card->rom_chip : NULL, file_backed ? (uint32_t)card->rom_chip_size : 0,
                           "card.rom");
-    if (card->ops->checkpoint_save)
-        card->ops->checkpoint_save(card, cp);
+}
+
+// A card's state, its own part after its ROM's.
+static void nubus_card_state_save(void *obj, checkpoint_t *cp) {
+    nubus_card_t *card = obj;
+    card->ops->checkpoint_save(card, cp);
+}
+
+// A card's state, loaded over the card as built.
+static void nubus_card_state_load(void *obj, checkpoint_t *cp) {
+    nubus_card_t *card = obj;
+    card->ops->checkpoint_restore(card, cp);
 }
 
 // Read the ROM a card's block carries: none (*size 0, a generated ROM) or a
@@ -505,8 +515,8 @@ nubus_bus_t *nubus_init(config_t *cfg, const nubus_slot_decl_t *slots, checkpoin
                                                                                          : " (Apple's ROM not loaded)");
 
         // Each card is a part of its own, after the slot table: on a restore
-        // its block gives the declaration ROM it runs, which init takes, and
-        // then its state.
+        // its block gives the declaration ROM it runs, which init takes; the
+        // card's state is a further part, loaded once the machine is built.
         char part[32];
         snprintf(part, sizeof part, "nubus.slot.%X", n);
         machine_part_begin(cfg, cp, part);
@@ -543,9 +553,12 @@ nubus_bus_t *nubus_init(config_t *cfg, const nubus_slot_decl_t *slots, checkpoin
             continue;
         }
         bus->cards[n] = card;
-        if (cp && card->ops->checkpoint_restore)
-            card->ops->checkpoint_restore(card, cp);
         machine_part(cfg, cp, part, nubus_card_part_save, card);
+        // The card's state: loaded over it once the machine is built
+        if (card->ops->checkpoint_save && card->ops->checkpoint_restore) {
+            snprintf(part, sizeof part, "nubus.slot.%X.state", n);
+            machine_part_obj(cfg, cp, part, nubus_card_state_save, nubus_card_state_load, card);
+        }
     }
     // The object model's machine.nubus tree is built when the machine becomes
     // the active one (system_install), not here: a build that fails must leave

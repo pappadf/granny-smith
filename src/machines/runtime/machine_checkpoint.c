@@ -111,6 +111,8 @@ static bool mac_print_title(char *out, size_t cap) {
     return true;
 }
 
+MACHINE_PART_LOAD_EXTERN(iw_printer, iw_printer_load, iw_printer_t)
+
 void machine_part_imagewriter(config_t *cfg, checkpoint_t *cp, bool lisa) {
     // HSKi reaches the SCC's /CTS uninverted (Guide to the Macintosh Family
     // Hardware, 2nd ed., Table 10-1): a ready printer holds its DTR high, so
@@ -124,10 +126,10 @@ void machine_part_imagewriter(config_t *cfg, checkpoint_t *cp, bool lisa) {
         {false, SCC_PIN_SYNC, true },
         {false, SCC_PIN_CTS,  false}
     };
-    machine_part_begin(cfg, cp, "imagewriter");
-    cfg->imagewriter = iw_printer_new(cfg->scheduler, cfg->scc, lisa ? lisa_wiring : mac, cp);
+    cfg->imagewriter = iw_printer_new(cfg->scheduler, cfg->scc, lisa ? lisa_wiring : mac);
     if (!cfg->imagewriter) {
-        machine_part_cancel(cfg);
+        if (cp)
+            checkpoint_set_error(cp); // the checkpoint's printer cannot be built
         return;
     }
     if (!lisa)
@@ -143,20 +145,21 @@ void machine_part_imagewriter(config_t *cfg, checkpoint_t *cp, bool lisa) {
         iw_model_t model = strcmp(choice, "imagewriter") == 0 ? IW_MODEL_IW1 : IW_MODEL_IW2;
         iw_printer_install(cfg->imagewriter, model, conn);
     }
-    machine_part(cfg, cp, "imagewriter", iw_printer_checkpoint_part, cfg->imagewriter);
+    machine_part_obj(cfg, cp, "imagewriter", iw_printer_checkpoint_part, part_load_iw_printer, cfg->imagewriter);
     // The AppleTalk ImageWriter: on the network beside the LaserWriter on
     // every machine with AppleTalk, whatever is on the serial ports (#345)
     if (!cfg->atalk)
         return;
-    machine_part_begin(cfg, cp, "atalk_imagewriter");
-    cfg->atalk_imagewriter = iw_printer_new_network(cfg->scheduler, cp);
+    cfg->atalk_imagewriter = iw_printer_new_network(cfg->scheduler);
     if (!cfg->atalk_imagewriter) {
-        machine_part_cancel(cfg);
+        if (cp)
+            checkpoint_set_error(cp);
         return;
     }
     if (!lisa)
         iw_printer_set_title_source(cfg->atalk_imagewriter, mac_print_title);
-    machine_part(cfg, cp, "atalk_imagewriter", iw_printer_checkpoint_part, cfg->atalk_imagewriter);
+    machine_part_obj(cfg, cp, "atalk_imagewriter", iw_printer_checkpoint_part, part_load_iw_printer,
+                     cfg->atalk_imagewriter);
 }
 
 static void part_save_irq(void *obj, checkpoint_t *cp) {

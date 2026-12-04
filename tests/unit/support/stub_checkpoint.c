@@ -104,3 +104,13 @@ void machine_part(struct config *cfg, checkpoint_t *cp, const char *name, machin
     (void)save;
     (void)obj;
 }
+
+void machine_part_obj(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save,
+                      machine_part_load_fn load, void *obj) {
+    (void)cfg;
+    (void)cp;
+    (void)name;
+    (void)save;
+    (void)load;
+    (void)obj;
+}

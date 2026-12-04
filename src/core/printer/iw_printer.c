@@ -777,8 +777,22 @@ static void restore(iw_printer_t *p, checkpoint_t *cp) {
 
 // Build a printer: the machine's serial one, or (`network`) the AppleTalk
 // ImageWriter, an ImageWriter II with the LocalTalk Option card.
+// The connection a printer can have: the AppleTalk ImageWriter is an
+// ImageWriter II on LocalTalk, whatever its settings say; the serial printer
+// is never on LocalTalk.
+static void settle_connection(iw_printer_t *p) {
+    if (p->network) {
+        p->set.icfg.model = IW_MODEL_IW2;
+        p->set.connection = IW_CONN_LOCALTALK;
+        p->set.icfg.dip2 |= IW_DIP2_OPTION;
+    } else if (p->set.connection == IW_CONN_LOCALTALK) {
+        p->set.connection = IW_CONN_NONE;
+        p->set.icfg.dip2 &= (uint8_t)~IW_DIP2_OPTION;
+    }
+}
+
 static iw_printer_t *printer_build(struct scheduler *scheduler, scc_t *scc, const iw_port_wiring_t wiring[2],
-                                   checkpoint_t *checkpoint, bool network) {
+                                   bool network) {
     iw_printer_t *p = calloc(1, sizeof(*p));
     if (!p)
         return NULL;
@@ -794,25 +808,11 @@ static iw_printer_t *printer_build(struct scheduler *scheduler, scc_t *scc, cons
         scheduler_new_event_type(scheduler, ev, p, "idle", &idle_event);
         scheduler_new_event_type(scheduler, ev, p, "reply", &reply_event);
     }
-    if (checkpoint) {
-        restore(p, checkpoint);
-    } else {
-        default_settings(&p->set, IW_MODEL_IW2);
-        apply_paper(p);
-        interp_setup(p);
-        snprintf(p->job.last_outcome, sizeof(p->job.last_outcome), "%s", "");
-    }
-    // The AppleTalk ImageWriter is an ImageWriter II on LocalTalk, whatever a
-    // checkpoint says; the serial printer is never on LocalTalk
-    if (network) {
-        p->set.icfg.model = IW_MODEL_IW2;
-        p->set.connection = IW_CONN_LOCALTALK;
-        p->set.icfg.dip2 |= IW_DIP2_OPTION;
-    } else if (p->set.connection == IW_CONN_LOCALTALK) {
-        p->set.connection = IW_CONN_NONE;
-        p->set.icfg.dip2 &= (uint8_t)~IW_DIP2_OPTION;
-    }
-    // The cable is configuration: plug back in
+    default_settings(&p->set, IW_MODEL_IW2);
+    apply_paper(p);
+    interp_setup(p);
+    snprintf(p->job.last_outcome, sizeof(p->job.last_outcome), "%s", "");
+    settle_connection(p);
     port_attach(p, true);
     update_status(p);
 
@@ -824,13 +824,24 @@ static iw_printer_t *printer_build(struct scheduler *scheduler, scc_t *scc, cons
     return p;
 }
 
-iw_printer_t *iw_printer_new(struct scheduler *scheduler, scc_t *scc, const iw_port_wiring_t wiring[2],
-                             checkpoint_t *checkpoint) {
-    return printer_build(scheduler, scc, wiring, checkpoint, false);
+iw_printer_t *iw_printer_new(struct scheduler *scheduler, scc_t *scc, const iw_port_wiring_t wiring[2]) {
+    return printer_build(scheduler, scc, wiring, false);
 }
 
-iw_printer_t *iw_printer_new_network(struct scheduler *scheduler, checkpoint_t *checkpoint) {
-    return printer_build(scheduler, NULL, NULL, checkpoint, true);
+iw_printer_t *iw_printer_new_network(struct scheduler *scheduler) {
+    return printer_build(scheduler, NULL, NULL, true);
+}
+
+void iw_printer_load(iw_printer_t *p, checkpoint_t *cp) {
+    // Off the build's cable, and the build's sheet freed: the checkpoint's
+    // settings, sheet and cable replace them
+    port_attach(p, false);
+    iw_interp_free(&p->interp);
+    restore(p, cp);
+    settle_connection(p);
+    // The cable is configuration: plug back in
+    port_attach(p, true);
+    update_status(p);
 }
 
 bool iw_printer_install(iw_printer_t *p, iw_model_t model, iw_connection_t conn) {
