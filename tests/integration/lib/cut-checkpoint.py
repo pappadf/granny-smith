@@ -3,12 +3,12 @@
 # Copyright (c) pappadf
 """cut-checkpoint.py FILE [BYTES] -- cut a checkpoint's last part short.
 
-A restore that fails late, after the machine is built: the part written
-last (the event queue, restored once every device exists) is made BYTES
-(default 8) shorter in the file's index, so its last block runs past the
-part's end.  The file stays well-formed -- a file merely truncated loses its
-index, its tail, and is refused at open before anything is built -- so the
-restore gets as far as that last part and fails there."""
+The part written last (the event queue) is made BYTES (default 8) shorter in
+the file's index, so its last block runs past the part's end.  The header
+and the index stay well-formed -- a file merely truncated loses its index,
+its tail, and is refused at open -- so the damage is found by the restore's
+framing check, which walks every record of every part before anything is
+touched."""
 
 import os
 import struct

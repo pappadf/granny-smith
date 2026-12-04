@@ -364,6 +364,56 @@ bool checkpoint_part_open(checkpoint_t *cp, const char *name) {
     return cp_seek(cp, cp->parts[i].off, cp->parts[i].off + cp->parts[i].size);
 }
 
+bool checkpoint_part_peek(checkpoint_t *cp, const char *name) {
+    if (!cp || cp->is_writing || cp->error)
+        return false;
+    int i = cp_find_part(cp, name);
+    if (i < 0)
+        return false;
+    cp->cur_part = i;
+    cp->block_no = 0;
+    return cp_seek(cp, cp->parts[i].off, cp->parts[i].off + cp->parts[i].size);
+}
+
+bool checkpoint_validate_records(checkpoint_t *cp) {
+    if (!cp || cp->is_writing || cp->error)
+        return false;
+    for (uint32_t i = 0; i < cp->n_parts && !cp->error; i++) {
+        cp->cur_part = (int)i;
+        cp->block_no = 0;
+        if (!cp_seek(cp, cp->parts[i].off, cp->parts[i].off + cp->parts[i].size))
+            break;
+        while (cp->pos < cp->end && !cp->error) {
+            uint64_t size = 0, comp = 0;
+            uint32_t tag = 0;
+            uint8_t enc = 0;
+            if (!cp_in(cp, &size, sizeof size) || !cp_in(cp, &tag, sizeof tag) || !cp_in(cp, &enc, 1))
+                break;
+            if (enc == CP_ENC_RAW) {
+                cp_skip(cp, size);
+            } else if (enc == CP_ENC_RLE && cp_in(cp, &comp, sizeof comp)) {
+                if (comp > size * 3 + 16 || size > (uint64_t)SIZE_MAX) {
+                    LOG(0, "Error: block %u of checkpoint part '%s' claims an impossible RLE size", cp->block_no,
+                        cp_part_name(cp));
+                    cp->error = true;
+                    break;
+                }
+                cp_skip(cp, comp);
+            } else if (!cp->error) {
+                LOG(0, "Error: block %u of checkpoint part '%s' has unknown encoding 0x%02x", cp->block_no,
+                    cp_part_name(cp), enc);
+                cp->error = true;
+            }
+            cp->block_no++;
+        }
+    }
+    cp->cur_part = -1;
+    bool ok = !cp->error;
+    if (ok)
+        cp_seek(cp, cp->blocks_off, cp->blocks_end);
+    return ok && !cp->error;
+}
+
 bool checkpoint_part_end(checkpoint_t *cp) {
     if (!cp || cp->is_writing || cp->error)
         return !checkpoint_has_error(cp);
@@ -1076,9 +1126,9 @@ static checkpoint_t *cp_alloc(size_t stdio_bytes) {
 }
 
 checkpoint_t *checkpoint_open_read(const char *filename) {
-    // A restore builds a machine beside the running one; on a large machine
-    // the idle quick-save buffer (RAM-sized) is what would not fit beside
-    // both on the 2 GB wasm heap.  Give it back; the next save regrows it.
+    // The idle quick-save buffer is RAM-sized on a large machine, and the
+    // restore is about to build one more machine's worth of memory on the
+    // 2 GB wasm heap.  Give it back; the next save regrows it.
     if (!g_quick_in_flight && g_quick_write_cap > QUICK_BUF_CAPACITY) {
         free(g_quick_write_buf);
         g_quick_write_buf = NULL;

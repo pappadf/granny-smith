@@ -148,7 +148,7 @@ starts `wrap_base` bytes into the image's storage (0 for a bare volume, the
 (`IMAGE_CKPT_WRITABLE`, formerly the bare `writable` flag) gains
 `IMAGE_CKPT_WRAPPED`; the saved `raw_size` is the storage's
 (`wrap_storage_size`). The restore (`mac_checkpoint_restore_images` in
-`src/machines/runtime/checkpoint_images.c`)
+`src/core/storage/checkpoint_images.c`)
 re-wraps an image carrying the bit (re-running the same sniff, which finds the
 same partition) after its storage is restored, so the SCSI device that re-binds to it (by its position in the image list)
 sees the same disk. The order matters for a consolidated checkpoint opened where

@@ -23,18 +23,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Save the image list into a checkpoint stream.  Layout:
+// Save the image list.  The "images" part holds the list:
 //   uint32_t count
-//   for each image i:
+//   for each image i (image_checkpoint_header):
 //     uint32_t name_len, name_bytes...
 //     uint8_t  flags (IMAGE_CKPT_WRITABLE | IMAGE_CKPT_WRAPPED)
 //     uint8_t  kind (image_kind_t: what the drive presents it as)
 //     uint64_t raw_size (the storage's, without any wrapper prefix)
 //     uint32_t instance_len, instance_bytes...
 //     uint32_t key_len, key_bytes... (the base's source key, source.h)
-//     <storage-specific blob via image_checkpoint: its blocks, tags in-band>
-// A NULL slot is skipped -- and left out of the count, so the count always
-// says how many entries follow (image_checkpoint writes nothing for NULL).
+// and each image's storage (its blocks, tags in-band) is a part of its own,
+// "images.<i>".  The list is what a restore probes before it touches
+// anything (mac_checkpoint_probe_images).  A NULL slot is skipped -- and
+// left out of the count, so the count always says how many entries follow.
 void mac_checkpoint_save_images(config_t *cfg, checkpoint_t *cp) {
     uint32_t count = 0;
     int n = config_get_n_images(cfg);
@@ -49,8 +50,18 @@ void mac_checkpoint_save_images(config_t *cfg, checkpoint_t *cp) {
         image_t *img = config_get_image(cfg, i);
         if (img) {
             image_set_checkpoint_index(img, index++);
-            image_checkpoint(img, cp);
+            image_checkpoint_header(img, cp);
         }
+    }
+    index = 0;
+    for (int i = 0; i < n; ++i) {
+        image_t *img = config_get_image(cfg, i);
+        if (!img)
+            continue;
+        char part[32];
+        snprintf(part, sizeof part, "images.%u", index++);
+        checkpoint_part_begin(cp, part);
+        image_checkpoint_storage(img, cp);
     }
 }
 
@@ -69,31 +80,55 @@ static bool base_present(const char *path) {
     return true;
 }
 
-// Restore the image list from a checkpoint stream and attach each image
-// back onto the machine's tracked images.  Mirrors save layout; fails loudly via
-// checkpoint_set_error on partial reads / failed image opens so the
-// caller's restore loop sees a marked-error checkpoint.
-image_t *mac_checkpoint_restore_one_image(checkpoint_t *cp) {
-    // Bounded and terminated by the reader rather than by the writer's
-    // promise: `name` goes on to base_present(), image_open_kind() and
-    // out_printf("%s"), so a file that omits the NUL used to read off the end of
-    // the allocation, and an unbounded length drove the malloc.
-    char *name = checkpoint_read_string(cp, CHECKPOINT_MAX_PATH, "image path");
-    uint8_t flags = 0;
-    system_read_checkpoint_data(cp, &flags, sizeof(flags));
-    bool writable = (flags & IMAGE_CKPT_WRITABLE) != 0;
-    uint8_t kind = 0;
-    system_read_checkpoint_data(cp, &kind, sizeof(kind));
-    if (kind >= IMAGE_KIND_COUNT) {
-        out_printf("Error: image kind %u in the checkpoint is not one this build knows\n", (unsigned)kind);
-        checkpoint_set_error(cp);
-        kind = IMAGE_KIND_NONE;
-    }
-    uint64_t raw_size = 0;
-    system_read_checkpoint_data(cp, &raw_size, sizeof(raw_size));
-    char *instance_path = checkpoint_read_string(cp, CHECKPOINT_MAX_PATH, "image instance path");
-    char *saved_key = checkpoint_read_string(cp, CHECKPOINT_MAX_PATH, "image source key");
+// One image's metadata, as image_checkpoint_header wrote it.
+typedef struct {
+    char *name;
+    uint8_t flags;
+    uint8_t kind;
+    uint64_t raw_size;
+    char *instance_path;
+    char *saved_key;
+} image_entry_t;
 
+// Free an entry's strings
+static void entry_free(image_entry_t *e) {
+    free(e->name);
+    free(e->instance_path);
+    free(e->saved_key);
+    memset(e, 0, sizeof *e);
+}
+
+// Read one entry's metadata.  Bounded and terminated by the reader rather
+// than by the writer's promise: `name` goes on to base_present(),
+// image_open_kind() and out_printf("%s"), so a file that omits the NUL used
+// to read off the end of the allocation, and an unbounded length drove the
+// malloc.
+static void entry_read(checkpoint_t *cp, image_entry_t *e) {
+    memset(e, 0, sizeof *e);
+    e->name = checkpoint_read_string(cp, CHECKPOINT_MAX_PATH, "image path");
+    system_read_checkpoint_data(cp, &e->flags, sizeof(e->flags));
+    system_read_checkpoint_data(cp, &e->kind, sizeof(e->kind));
+    if (e->kind >= IMAGE_KIND_COUNT) {
+        out_printf("Error: image kind %u in the checkpoint is not one this build knows\n", (unsigned)e->kind);
+        checkpoint_set_error(cp);
+        e->kind = IMAGE_KIND_NONE;
+    }
+    system_read_checkpoint_data(cp, &e->raw_size, sizeof(e->raw_size));
+    e->instance_path = checkpoint_read_string(cp, CHECKPOINT_MAX_PATH, "image instance path");
+    e->saved_key = checkpoint_read_string(cp, CHECKPOINT_MAX_PATH, "image source key");
+}
+
+// Open the image an entry names, as the kind it was saved as, and restore
+// its storage from what `cp` reads next.  NULL (the checkpoint flagged) when
+// it cannot be.  Consumes the storage blob even on failure.
+static image_t *entry_open(checkpoint_t *cp, const image_entry_t *e) {
+    const char *name = e->name;
+    uint8_t flags = e->flags;
+    bool writable = (flags & IMAGE_CKPT_WRITABLE) != 0;
+    uint8_t kind = e->kind;
+    uint64_t raw_size = e->raw_size;
+    const char *instance_path = e->instance_path;
+    const char *saved_key = e->saved_key;
     image_t *img = NULL;
     if (name) {
         // Consolidated checkpoints carry the raw image bytes inline; quick
@@ -180,9 +215,15 @@ image_t *mac_checkpoint_restore_one_image(checkpoint_t *cp) {
         out_printf("Error: cannot re-wrap volume %s while restoring checkpoint\n", name);
         checkpoint_set_error(cp);
     }
-    free(name);
-    free(instance_path);
-    free(saved_key);
+    return img;
+}
+
+// Restore ONE image from a single stream: its metadata, then its storage.
+image_t *mac_checkpoint_restore_one_image(checkpoint_t *cp) {
+    image_entry_t e;
+    entry_read(cp, &e);
+    image_t *img = entry_open(cp, &e);
+    entry_free(&e);
     return img;
 }
 
@@ -194,13 +235,79 @@ void mac_checkpoint_restore_images(config_t *cfg, checkpoint_t *cp) {
     uint32_t count = 0;
     if (!checkpoint_read_count(cp, &count, (uint32_t)config_max_images(), "images"))
         return;
+    image_entry_t *entries = count ? calloc(count, sizeof *entries) : NULL;
+    if (count && !entries) {
+        checkpoint_set_error(cp);
+        return;
+    }
+    for (uint32_t i = 0; i < count && !checkpoint_has_error(cp); ++i)
+        entry_read(cp, &entries[i]);
+    // The list is read; each image's storage is a part of its own
+    checkpoint_part_end(cp);
     for (uint32_t i = 0; i < count; ++i) {
         // Stop at the first damaged entry rather than grinding through the
         // remainder against an already-failed stream.
         if (checkpoint_has_error(cp))
-            return;
-        image_t *img = mac_checkpoint_restore_one_image(cp);
+            break;
+        char part[32];
+        snprintf(part, sizeof part, "images.%u", i);
+        checkpoint_part_open(cp, part);
+        image_t *img = entry_open(cp, &entries[i]);
+        checkpoint_part_end(cp);
         if (img)
             config_add_image(cfg, img);
     }
+    for (uint32_t i = 0; i < count; ++i)
+        entry_free(&entries[i]);
+    free(entries);
+}
+
+// Whether a file exists at "<stem><suffix>"
+static bool file_exists(const char *stem, const char *suffix) {
+    char path[CHECKPOINT_MAX_PATH + 16];
+    snprintf(path, sizeof path, "%s%s", stem, suffix);
+    FILE *f = fopen(path, "rb");
+    if (f)
+        fclose(f);
+    return f != NULL;
+}
+
+bool mac_checkpoint_probe_images(checkpoint_t *cp) {
+    if (!checkpoint_part_peek(cp, "images"))
+        return !checkpoint_has_error(cp); // a machine without media
+    bool quick = checkpoint_get_kind(cp) != CHECKPOINT_KIND_CONSOLIDATED;
+    uint32_t count = 0;
+    if (!checkpoint_read_count(cp, &count, (uint32_t)config_max_images(), "images"))
+        return false;
+    for (uint32_t i = 0; i < count && !checkpoint_has_error(cp); ++i) {
+        image_entry_t e;
+        entry_read(cp, &e);
+        bool writable = (e.flags & IMAGE_CKPT_WRITABLE) != 0;
+        bool reuses_delta = quick && writable && e.instance_path && e.instance_path[0];
+        if (!checkpoint_has_error(cp) && e.name && quick) {
+            // A quick checkpoint's disk is the base plus the saved delta: the
+            // base must be there and be the same bytes.  Opened read-only,
+            // which touches no delta.
+            image_t *img = image_open_kind(e.name, &(image_open_opts_t){.kind = (image_kind_t)e.kind}, NULL, 0);
+            if (!img) {
+                out_printf("Error: the checkpoint's image %s is gone\n", e.name);
+                checkpoint_set_error(cp);
+            } else if (e.saved_key && e.saved_key[0] && image_get_source_key(img) &&
+                       !source_key_same_source(e.saved_key, image_get_source_key(img))) {
+                out_printf("Error: %s is not the image the checkpoint was saved with (it was %s, it is now %s)\n",
+                           e.name, e.saved_key, image_get_source_key(img));
+                checkpoint_set_error(cp);
+            }
+            image_close(img);
+        }
+        if (!checkpoint_has_error(cp) && reuses_delta &&
+            (!file_exists(e.instance_path, ".delta") || !file_exists(e.instance_path, ".journal"))) {
+            out_printf("Error: the changes the checkpoint made to %s (%s.delta) are gone\n",
+                       e.name ? e.name : "a blank disk", e.instance_path);
+            checkpoint_set_error(cp);
+        }
+        entry_free(&e);
+    }
+    checkpoint_part_end(cp);
+    return !checkpoint_has_error(cp);
 }

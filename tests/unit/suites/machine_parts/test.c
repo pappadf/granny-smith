@@ -106,7 +106,7 @@ static void save_machine(const char *const *names, const uint32_t *values, int n
 }
 
 // Restore into a machine of parts `names`; returns whether the checkpoint
-// opened and ended without error with every part read (system_restore's
+// opened and ended without error with every part read (system_checkpoint_load's
 // test), and what each device read.
 static bool restore_machine(const char *const *names, uint32_t *out, int n) {
     checkpoint_t *cp = checkpoint_open_read(CP_PATH);

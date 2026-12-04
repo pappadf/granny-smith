@@ -548,7 +548,7 @@ nubus_bus_t *nubus_init(config_t *cfg, const nubus_slot_decl_t *slots, checkpoin
         machine_part(cfg, cp, part, nubus_card_part_save, card);
     }
     // The object model's machine.nubus tree is built when the machine becomes
-    // the active one (system_swap_in), not here: a build that fails must leave
+    // the active one (system_install), not here: a build that fails must leave
     // the running machine's tree alone.
     return bus;
 }

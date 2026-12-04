@@ -124,6 +124,13 @@ bool image_key_is_open_writable(const char *key);
 // Write image metadata to checkpoint, then its storage (blocks, tags in-band)
 void image_checkpoint(const image_t *image, checkpoint_t *checkpoint);
 
+// The two halves of image_checkpoint, for a writer that keeps them apart (the
+// image list puts every image's metadata in one part, probed before a
+// restore, and each image's storage in a part of its own): the metadata --
+// path, flags, kind, raw size, instance, source key -- and the storage.
+void image_checkpoint_header(const image_t *image, checkpoint_t *checkpoint);
+void image_checkpoint_storage(const image_t *image, checkpoint_t *checkpoint);
+
 // === Operations ===
 
 // The data plane: whole 512-byte sectors' data at `offset` (whole blocks of

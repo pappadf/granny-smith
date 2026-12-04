@@ -1469,6 +1469,11 @@ const char *image_get_filename(const image_t *image) {
 // ============================================================================
 
 void image_checkpoint(const image_t *image, checkpoint_t *checkpoint) {
+    image_checkpoint_header(image, checkpoint);
+    image_checkpoint_storage(image, checkpoint);
+}
+
+void image_checkpoint_header(const image_t *image, checkpoint_t *checkpoint) {
     if (!image || !checkpoint)
         return;
     checkpoint_write_string(checkpoint, image->filename);
@@ -1504,7 +1509,11 @@ void image_checkpoint(const image_t *image, checkpoint_t *checkpoint) {
     // reuses the base checks it is still the same bytes -- the same file,
     // size and time stamp, or the same member of the same archive.
     checkpoint_write_string(checkpoint, image->source_key);
+}
 
+void image_checkpoint_storage(const image_t *image, checkpoint_t *checkpoint) {
+    if (!image || !checkpoint)
+        return;
     if (image->storage) {
         status_t rc = storage_checkpoint(image->storage, checkpoint);
         if (rc != STATUS_OK) {

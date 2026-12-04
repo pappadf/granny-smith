@@ -671,10 +671,11 @@ static value_t boot_read_config(boot_config_t *doc, value_t *out) {
     return val_none();
 }
 
-// Apply one boot document: validate, build the new machine beside the
-// running one, swap it in, destroy the old one (system_swap_in).  Shared by
-// machine.boot and headless startup.  Returns VK_NONE on success, VK_ERROR (with
-// the old machine still running) on rejection.
+// Apply one boot document: validate, destroy the running machine, build the
+// new one, install it (system_replace_begin, system_install).  Shared by
+// machine.boot and headless startup.  Returns VK_NONE on success, VK_ERROR on
+// rejection: with the old machine still running when the document failed
+// validation, with no machine when the build itself failed.
 value_t machine_boot_apply(const boot_config_t *doc_in) {
     boot_config_t doc = *doc_in;
     value_t config;
@@ -733,19 +734,21 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
         goto out;
     build_opts.rom = build_rom;
 
-    // 3. Build, then swap, then destroy.  The new machine is built from the
-    // document alone while the running one is untouched; only a complete
-    // build replaces it.
+    // 2. Destroy the running machine, 3. build the new one from the document
+    // alone.  Everything that can be checked without a machine was checked
+    // above, so what fails from here (the host out of memory) leaves no
+    // machine.
+    system_replace_begin();
     config_t *cfg = system_create(profile, &build_opts, NULL);
     free(rom_bytes); // copied into the ROM region
     if (!cfg) {
-        result = val_err("machine.boot: failed to create %s", profile->id);
+        system_replace_failed();
+        result = val_err("machine.boot: failed to create %s; there is no machine", profile->id);
         goto out;
     }
 
-    // 4. The swap: the new machine becomes the active one, and the one it
-    // replaces is destroyed.
-    system_swap_in(cfg, false, platform_pacing());
+    // 4. The new machine becomes the active one.
+    system_install(cfg, false, platform_pacing());
     // ram_size is ram_kb * 1024 (system_create), so the division is exact.
     LOG(1, "Machine booted: %s (%s), RAM: %u KB", profile->name, profile->id, cfg->ram_size / 1024u);
 out:
@@ -1294,7 +1297,7 @@ void catalog_init(void) {
 // Update the machine node's display label to the active model name
 // ("Macintosh IIcx"), or clear it back to the bare "machine" segment when no
 // machine is booted. The profile name is static for the process lifetime, so
-// the borrowed pointer stays valid. Called from the swap step (system_swap_in).
+// the borrowed pointer stays valid. Called from the install step (system_install).
 void machine_set_active_label(const char *name) {
     object_set_label(machine_object(), name);
 }

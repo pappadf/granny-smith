@@ -367,7 +367,7 @@ typedef struct {
 void scheduler_perf_take(struct scheduler *s, scheduler_perf_t *out);
 
 // Emit the speed event for the current effective speed, whether or not it
-// changed.  The swap step calls it: the speed a machine settled on while it
+// changed.  The install step calls it: the speed a machine settled on while it
 // was built was not announced (event_hold).
 void scheduler_announce_speed(struct scheduler *s);
 

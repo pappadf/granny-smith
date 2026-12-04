@@ -2738,7 +2738,7 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
 
     // Load from checkpoint if provided: RAM.  The ROM is a construction
     // argument on a restore too -- the description names it and the restore
-    // resolved its bytes (system_restore) -- so it is not part of the state.
+    // resolved its bytes (system_checkpoint_load) -- so it is not part of the state.
     if (checkpoint)
         system_read_checkpoint_data(checkpoint, mem->image, ram_size, "ram");
 

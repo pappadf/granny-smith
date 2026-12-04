@@ -287,7 +287,7 @@ struct atalk_network {
     bool up; // appletalk_network_init has run
     // The cable: the one connection the network is serving, or NULL.  The
     // active machine's connection is plugged in (atalk_conn_plug, from
-    // system_swap_in); deleting it leaves the cable empty.
+    // system_install); deleting it leaves the cable empty.
     atalk_conn_t *plugged;
     atalk_nbp_entry_t nbp_entries[NBP_MAX_ENTRIES]; // names this host registers
     // Enumerator cursor.  One for every socket: an enumerator only has to

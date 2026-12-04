@@ -203,8 +203,10 @@ segment). Indexed depth changes therefore stay in one file; a larger mode,
 or direct colour in an indexed recording, finalises the file and continues
 in the next, `name-2.mkv`, `name-3.mkv`, with a `segment` event.
 
-`system_swap_in` tells the recorder when a new machine becomes active
-(`recorder_machine_attached`, beside `machine_booted`):
+`system_install` tells the recorder when a new machine becomes active
+(`recorder_machine_attached`, beside `machine_booted`); the destroy of the
+machine it replaces (`system_replace_begin`) keeps the recording open, and a
+replace whose build fails ends it (`system_replace_failed`):
 
 - **`checkpoint.load`** (restored) that fits — the screen fits the canvas
   and class, the audio stream has the same rate and channels — is a cut in

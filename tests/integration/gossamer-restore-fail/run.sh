@@ -1,9 +1,9 @@
 #!/bin/bash
 # Gossamer failed-restore test (see config.mk).  Step 1 saves a checkpoint of
-# a bare G3; it is cut short by a few bytes, so a restore fails in the last
-# block, after the new machine's ATA cells exist.  Step 2 boots Mac OS 9.2.1
-# with a second disk on ATA, fails that restore mid-boot, and must finish the
-# boot on the machine that kept running.
+# a bare G3; its last part is cut short by a few bytes, so a restore is
+# refused.  Step 2 boots Mac OS 9.2.1 with a second disk on ATA, fails that
+# restore mid-boot, and must finish the boot on the machine that kept
+# running.
 
 set -e
 
@@ -25,8 +25,8 @@ GS_STORAGE_CACHE="$STORAGE_CACHE" $HEADLESS_BIN \
     script="$TEST_TMPDIR/step1.lua" \
     --speed=turbo
 
-# The part written last is the event queue, restored after the whole
-# machine -- the ATA cells included -- has been built.
+# The part written last is the event queue; its last block now runs past
+# the part's end.
 cp "$CHECKPOINT_FILE" "$TRUNCATED_FILE"
 python3 "$(dirname "$0")/../lib/cut-checkpoint.py" "$TRUNCATED_FILE"
 

@@ -335,7 +335,7 @@ void atalk_nbp_lookup_cancel(void);
 // transaction numbering go into a checkpoint; the sessions never do.
 //
 // The network has one cable.  A connection is built off it and plugged in
-// when its machine becomes the active one (system_swap_in), which unplugs
+// when its machine becomes the active one (system_install), which unplugs
 // whichever was.  To the restored or new Mac every node has restarted: the
 // servers have no sessions with it, and the LaserWriter has restarted, so no
 // print job runs on from one machine into the next (the nodes keep their

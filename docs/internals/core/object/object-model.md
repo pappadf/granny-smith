@@ -658,12 +658,12 @@ attaches its own nodes with `root_attach_stub` — `files.images`,
 `machine.nubus`, `machine.pci` — so the object layer includes no
 subsystem header. It is idempotent for the
 same `cfg` and atomic across cfg changes.  `machine.boot` and
-`checkpoint.load` both build, then swap, then destroy: `system_create(new)`
-builds a machine that is not yet the active one, `system_swap_in(new)` runs
-`root_install(new)` and destroys the old machine, and the destroy path no-ops
-when the installed cfg is no longer "its" cfg. This invariant lives in
-`root.c`.  A build that fails was never installed, so the running machine's
-tree, label and state are untouched.
+`checkpoint.load` both validate, then destroy, then build: once everything
+that can be checked without a machine has been, `system_replace_begin`
+destroys the running machine (its tree goes with it), `system_create(new)`
+builds the new one, and `system_install(new)` runs `root_install(new)`.  A
+request that fails validation leaves the running machine's tree, label and
+state untouched; a build that fails after the destroy leaves no machine.
 
 The result is that paths like `machine.cpu.pc` resolve as soon as a machine is
 booted and disappear cleanly when the machine is torn down, without
@@ -686,8 +686,8 @@ takes its place, so the core is as it was before the first boot.
 |---|---|---|---|
 | 2 | `machine.reset` | **Warm reset** (the reset button): the board's /RESET net, then the CPU back to its reset vector. RAM is kept. | `machine_method_reset` → `system_machine_reset` (`src/core/system.c`) |
 | 3 | `machine.restart` | **Power cycle**: the same reset with the RAM cleared to the state a new machine's has, and the board's power-on-only state (`substrate->power_on`, and each NuBus card's `power_on`) back to its constructed values -- video VRAM included, so the old picture does not outlive the power. Nothing is torn down or rebuilt. | `machine_method_restart` → `system_machine_power_cycle` |
-| -- | `machine.boot(...)` | **New machine from a document** ([Boot arguments](#boot-arguments)): validates the whole document, builds the new machine with its ROM, swaps it in and destroys the old one. | `machine_method_boot` → `machine_boot_apply` (`src/machines/machine.c`) |
-| -- | `checkpoint.load(path)` | Builds a new machine from a checkpoint: it creates the new machine first and destroys the old one afterwards. | `system_checkpoint_load` → `system_restore` |
+| -- | `machine.boot(...)` | **New machine from a document** ([Boot arguments](#boot-arguments)): validates the whole document and its ROM, destroys the old machine, builds the new one and installs it. | `machine_method_boot` → `machine_boot_apply` (`src/machines/machine.c`) |
+| -- | `checkpoint.load(path)` | Builds a new machine from a checkpoint: validates the file, its description, its ROM, the framing of every part and every image it names, then destroys the old machine and builds the saved one. | `system_checkpoint_load` (`src/core/system.c`) |
 | -- | `machine.shutdown` | **Shut down**: stops the machine and destroys it with nothing swapped in; no machine is left (`machine.created` false) until the next boot or load. Emits `machine_shut_down`. | `machine_method_shutdown` → `system_shut_down` (`src/core/system.c`; `tests/integration/machine-shutdown`) |
 
 Level 1 is the 68k `RESET` instruction: the /RESET net alone, with the CPU
@@ -695,8 +695,8 @@ untouched (`system_reset_devices`). It has no verb -- it is an instruction
 and a wire, not something a user does.
 
 `machine.boot` and headless startup both go through
-`machine_boot_apply`, so they share one sequence: validate, build, swap,
-destroy. Every check runs before the running machine is touched, so a
+`machine_boot_apply`, so they share one sequence: validate, destroy, build,
+install. Every check runs before the running machine is touched, so a
 rejected boot leaves it untouched
 (`tests/integration/boot-config`). `tests/integration/reset-levels` runs
 the level contract over every model in the registry.

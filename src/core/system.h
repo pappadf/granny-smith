@@ -107,19 +107,30 @@ void system_set_default_share(const char *path);
 // Create an emulator instance for the given machine profile.
 // If checkpoint is non-NULL, device state is restored from that checkpoint.
 // Returns the new config handle, NOT yet the active machine: construction
-// touches nothing outside it (the active-machine pointer, the object root, the machine
-// label), so a failed build has changed nothing.  system_swap_in makes it
-// the active machine.  `opts` carries the construction arguments (see
+// touches nothing outside it (the active-machine pointer, the object root,
+// the machine label).  system_install makes it the active machine.  A boot or
+// a load destroys the running machine first (system_replace_begin): there is
+// one machine at a time.  `opts` carries the construction arguments (see
 // machine_build_opts.h); machine_boot_apply and the checkpoint restore both
 // fill it.
 config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t *opts, checkpoint_t *checkpoint);
 
-// Make a constructed machine the active one -- the active-machine pointer, the object
-// root, the machine label, the machine_booted event -- and destroy the one it
-// replaces.  `restored`: the machine came from a checkpoint.  `pacing`: the
-// host's pacing setting, which the machine runs under from its first frame.
+// Replacing the machine: announce machine_replacing, stop the running
+// machine and destroy it (no-op with none).  Called once everything that can
+// be checked without a machine has been; a recording carries over.
+void system_replace_begin(void);
+
+// The replacement could not be built: there is no machine.  Ends a recording
+// and emits machine_shut_down.
+void system_replace_failed(void);
+
+// Make a constructed machine the active one -- the active-machine pointer,
+// the object root, the machine label, the machine_booted event.  There must
+// be no active machine (system_replace_begin).  `restored`: the machine came
+// from a checkpoint.  `pacing`: the host's pacing setting, which the machine
+// runs under from its first frame.
 struct host_pacing;
-void system_swap_in(config_t *cfg, bool restored, const struct host_pacing *pacing);
+void system_install(config_t *cfg, bool restored, const struct host_pacing *pacing);
 
 // Destroy an emulator instance: call machine teardown and free all resources.
 void system_destroy(config_t *config);
@@ -138,10 +149,6 @@ void trigger_vbl(config_t *restrict config);
 // STATUS_OK on success; STATUS_E_NOENT with no machine, STATUS_E_IO when the
 // file cannot be opened, written or finished.
 status_t system_checkpoint(const char *filename, checkpoint_kind_t kind);
-
-// Restore machine state from a checkpoint file.
-// Returns a new config on success, NULL on failure.
-config_t *system_restore(const char *filename);
 
 // Command handlers for checkpoint operations
 // Checkpoint load / probe.  These replace the retired
@@ -190,7 +197,7 @@ void system_reset_common_devices(struct config *cfg);
 
 // Accessors for the ACTIVE machine's subsystems.  Naming convention: an
 // accessor is the bare noun (system_scheduler, system_cpu, system_display),
-// an action is a verb phrase (system_machine_reset, system_swap_in) -- no
+// an action is a verb phrase (system_machine_reset, system_install) -- no
 // get_ prefix.  Each answers NULL when no machine is active and asserts when
 // called while a machine is being constructed (a constructor uses its cfg).
 

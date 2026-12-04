@@ -8,7 +8,7 @@
 // the root `pacing` object itself.  The setting is what the toolbar, ?speed=
 // and --speed= choose; it is there with or without a machine (a page sets it
 // before it boots anything, and every machine it builds or restores runs
-// under it: system_swap_in), outlives every machine and is never in a
+// under it: system_install), outlives every machine and is never in a
 // checkpoint.  The platform's run loop owns the one instance
 // (platform_pacing); a weak default serves a build with no run loop.
 

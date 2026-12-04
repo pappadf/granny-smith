@@ -1,10 +1,9 @@
-# Integration test: a beige G3 restore that fails mid-construction leaves the
-# running G3 intact.  Restore builds the new machine beside the running one;
-# the new machine's ATA cells are wired before the stream runs out, and the
-# failed build is destroyed.  The running machine's ATA interrupts, DMA kicks
-# and dma_pump events must still name the running machine -- the cells'
-# callback context is per machine -- so its boot continues, reads the ATA
-# disk, and reaches the desktop with no system error.
+# Integration test: a beige G3 restore that fails leaves the running G3
+# intact.  The checkpoint is damaged in its last part, so the restore is
+# refused at validation, before the running machine is touched.  Its ATA
+# interrupts, DMA kicks and dma_pump events must still run, so its boot
+# continues, reads the ATA disk, and reaches the desktop with no system
+# error.
 
 TEST_NAME := Gossamer failed restore keeps the running G3
 TEST_DESC := Beige G3: a checkpoint cut short fails to load mid-boot; the running machine keeps booting and doing ATA and SCSI I/O

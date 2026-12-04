@@ -1113,7 +1113,7 @@ void pci_seat_slots(pci_root_t *root, checkpoint_t *cp) {
             device_part_close(root->cfg, cp, dev, part);
         }
     }
-    // machine.pci's tree is built by the swap step (system_swap_in), like
+    // machine.pci's tree is built by the install step (system_install), like
     // machine.nubus's.
 }
 

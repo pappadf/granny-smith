@@ -647,7 +647,7 @@ bool scheduler_run_with_budget(scheduler_t *s, uint64_t instructions) {
 //
 // Returns false with the checkpoint flagged; scheduler_init then falls back to
 // fresh-boot values so nothing runs on half-validated state in the window
-// before system_restore observes the error.
+// before system_checkpoint_load observes the error.
 static bool scheduler_restore_saved_ok(const struct scheduler *s, checkpoint_t *checkpoint) {
     // What does not depend on the machine.  The remainders are checked
     // against the machine's own clock once its build has set it
@@ -683,7 +683,7 @@ struct scheduler *scheduler_init(const sched_cpu_if_t *cpu, checkpoint_t *checkp
     s->frequency = (uint32_t)MAC_CPU_FREQUENCY;
     s->saved.cpi = CYCLES_PER_INSTR_DEFAULT;
     // The host's pacing reaches the machine when it becomes the active one
-    // (system_swap_in) and with every frame after; until then it is built at
+    // (system_install) and with every frame after; until then it is built at
     // the default.
     s->pacing = HOST_PACING_DEFAULT;
     s->num_event_types = 0;
@@ -704,8 +704,8 @@ struct scheduler *scheduler_init(const sched_cpu_if_t *cpu, checkpoint_t *checkp
 
         if (!scheduler_restore_saved_ok(s, checkpoint)) {
             // Put the whole block back to the fresh-boot values set above, so
-            // every later derivation runs on known-good numbers.  The checkpoint is already flagged; system_restore
-            // unwinds when it looks.
+            // every later derivation runs on known-good numbers.  The checkpoint is already flagged;
+            // system_checkpoint_load unwinds when it looks.
             s->saved.cpu_cycles = 0;
             s->saved.cpi = CYCLES_PER_INSTR_DEFAULT;
             s->saved.io_penalty_remainder = 0;

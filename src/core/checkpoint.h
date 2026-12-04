@@ -69,6 +69,17 @@ void checkpoint_part_begin(checkpoint_t *checkpoint, const char *name);
 // through every part.
 bool checkpoint_part_open(checkpoint_t *checkpoint, const char *name);
 
+// Reading: position the stream at the part `name` without opening it: a
+// probe reads it ahead of the restore, which then opens it as usual.  False
+// (nothing flagged) when the file has no such part.
+bool checkpoint_part_peek(checkpoint_t *checkpoint, const char *name);
+
+// Reading: walk every record of every part -- size, tag, encoding, payload
+// -- and check that each lies inside its part and the last ends exactly at
+// the part's end.  A file whose framing is damaged anywhere is refused here,
+// before anything is built.  Flags the checkpoint and returns false.
+bool checkpoint_validate_records(checkpoint_t *checkpoint);
+
 // Reading: the open part's restore is done.  A part with bytes left unread
 // was written by a save its restore disagrees with: flags the checkpoint
 // and returns false.

@@ -1768,7 +1768,7 @@ bool adb_iop_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_da
 //
 // What the node SHOWS is another matter: its label and doc are what a device
 // list prints, and a device list is read as what the machine contains.  So
-// they follow the active machine (adb_bus_describe, from the swap step): "ADB"
+// they follow the active machine (adb_bus_describe, from the install step): "ADB"
 // only where there is an ADB transceiver, the substrate's own name for its
 // keyboard-and-mouse hardware where it gives one (the Lisa's COPS), and the
 // neutral default below everywhere else -- including with no machine at all.

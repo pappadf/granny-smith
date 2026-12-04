@@ -233,8 +233,8 @@ machine with AppleTalk builds.
 `appletalk.imagewriter` has the same members; its `connection` is always
 `localtalk` and its `model` always `imagewriter2`. It is a part of the
 machine (rebuilt on each boot, saved in the checkpoint) attached under the
-process-lifetime `appletalk` node; the newest machine's takes the card over
-while the old machine is torn down (build, swap, destroy).
+process-lifetime `appletalk` node; the old machine's goes with it when a
+boot or load destroys it, and the new machine's takes the card over.
 
 `machine.imagewriter` (every machine with an SCC): `model`
 (`imagewriter` / `imagewriter2`), `connection`, `localtalk_name`, `status`,

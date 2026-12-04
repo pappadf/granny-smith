@@ -110,8 +110,8 @@ value_t audio_out_match_value(const char *golden_wav);
 
 // Attaches a `capture` child node (start/stop methods, active/frames attrs)
 // under the given machine sound node; it is deleted with that node's tree.
-// Each machine's sound node has its own, so a machine built beside the
-// running one gets its own capture node.
+// Each machine's sound node has its own: a machine's capture node goes with
+// it.
 struct object *audio_out_capture_attach(struct object *parent);
 
 #endif // AUDIO_OUT_H

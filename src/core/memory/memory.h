@@ -157,7 +157,7 @@ void memory_map_set_cpu_decode(memory_map_t *mem, uint32_t cpu_address_mask, mem
 // g_address_mask, the CPU hooks, g_mmu / g_lisa_mmu, the bus-error window)
 // are ALIASES of one memory map's own state: the map selected here.
 // memory_map_init selects the map it creates, so the machine under
-// construction builds into its own map; the swap step selects the active
+// construction builds into its own map; the install step selects the active
 // machine's (NULL clears every alias).  A map that is not selected keeps its
 // state, and deleting it touches no alias.
 void memory_map_select(memory_map_t *mem);

@@ -62,7 +62,7 @@ Delivered in steps; this document grows as each one lands.
   identity-scanout simplification); each swapbufferCMD flips the
   front/back mapping at issue.  Checkpoint
   restore of a socketed card fixed in the GENERIC layer
-  (`system_restore` builds the slots from the restored record's slot
+  (`system_checkpoint_load` builds the slots from the restored record's slot
   entries, NuBus and PCI alike).  web2's
   Expansion Slots section gains the one non-display socket picker.
   Gate: `suite-tnt`'s `tnt-voodoo2-display` row — take/release against a

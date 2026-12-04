@@ -36,9 +36,9 @@ void event_emit(event_kind_t kind, const char *json);
 void event_emitf(event_kind_t kind, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 
 // While held, STATE and NOTIFY events are dropped (log lines still go out).
-// They describe the active machine, and a machine being built is not it: it
-// may be built while another one runs, and it may never become active.
-// system_create holds them for the build; the swap step then announces the
+// They describe the active machine, and a machine being built is not it
+// yet: it may never become active.
+// system_create holds them for the build; the install step then announces the
 // new machine (machine_booted), and the page re-reads everything on that.
 void event_hold(int held);
 

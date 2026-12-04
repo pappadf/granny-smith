@@ -13,6 +13,7 @@
 #include "appletalk.h"
 #include "build_id.h"
 #include "checkpoint.h"
+#include "checkpoint_images.h"
 #include "checkpoint_machine.h"
 #include "codec.h"
 #include "cpu.h"
@@ -66,7 +67,7 @@ LOG_USE_CATEGORY_NAME("system");
 
 // The active machine (NULL before the first boot), private to this file:
 // everyone else reads it through system_config() / system_running().
-// Ownership contract: system.c is the only writer -- system_swap_in publishes
+// Ownership contract: system.c is the only writer -- system_install publishes
 // a fully built config and system_destroy clears the pointer when it destroys
 // the config it names -- and every reader is expected to run on the emulator
 // thread, so no barrier is needed today (nothing enforces this; a reader on
@@ -1117,12 +1118,12 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
 
     // What the machine is -- the model, the RAM, the storage -- comes from
     // the build options on a restore as on a boot: the restore read them
-    // from the checkpoint's description (system_restore).
+    // from the checkpoint's description (system_checkpoint_load).
     storage_configure(cfg);
 
     // Delegate all machine-specific initialisation to the profile.  The substrate
     // builds every device and registers its own object nodes against cfg; the
-    // object-model root that wraps them is installed later, by system_swap_in
+    // object-model root that wraps them is installed later, by system_install
     // (root_install), so init never touches the root.  A
     // non-zero return means the machine could not be built (the only cause
     // today is an allocation failure); tear down whatever it managed and
@@ -1190,20 +1191,55 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     s_constructing = false;
     event_hold(0);
 
-    // The fast-path aliases go back to the active machine's until the swap
-    // step.
+    // The fast-path aliases go back to the active machine's (none: a boot or
+    // a load destroyed it first) until the install step.
     reselect_active_map(active_read, active_write);
 
     return cfg;
 }
 
-// Make a constructed machine the active one, then destroy the machine it
-// replaces: the swap step of build, swap, destroy.  Everything that names "the
-// active machine" changes here and nowhere else, so a build that fails --
-// system_create returning NULL, or a restore whose checkpoint flagged an
-// error -- has changed nothing and leaves nothing to put back.
-void system_swap_in(config_t *cfg, bool restored, const struct host_pacing *pacing) {
+// Set while a replace destroys the running machine (system_replace_begin):
+// what outlives a replace -- a recording -- is kept through the destroy.
+static bool s_replacing;
+
+// One machine at a time: a boot or a load that has validated everything it
+// can without a machine announces the replace, then destroys the running
+// machine before it builds the new one.  Nothing is built beside a running
+// machine, so nothing it holds -- its disks' deltas, its AppleTalk names --
+// can be touched by a build that then fails.
+void system_replace_begin(void) {
     config_t *old = global_emulator;
+    if (!old)
+        return;
+    event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_replacing\"}");
+    // A run in progress ends first, so its mode_ended event goes out while
+    // the machine still exists; a background checkpoint's write in flight
+    // lands before the machine goes.
+    if (old->scheduler)
+        scheduler_stop(old->scheduler);
+    checkpoint_quick_wait();
+    s_replacing = true;
+    system_destroy(old);
+    s_replacing = false;
+    GS_ASSERT(global_emulator == NULL);
+    memory_map_select(NULL);
+    machine_set_active_label(NULL);
+    adb_bus_describe(NULL, NULL);
+}
+
+// A replace whose build failed after the running machine was destroyed:
+// there is no machine, as after a shut-down, and the services that kept
+// their state across the replace release it.
+void system_replace_failed(void) {
+    recorder_machine_gone();
+    LOG(0, "No machine: the replacement could not be built");
+    event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_shut_down\"}");
+}
+
+// Make a constructed machine the active one.  Everything that names "the
+// active machine" changes here and nowhere else.
+void system_install(config_t *cfg, bool restored, const struct host_pacing *pacing) {
+    GS_ASSERT(global_emulator == NULL);
     global_emulator = cfg;
     memory_map_select(cfg->memory_map);
 
@@ -1238,9 +1274,9 @@ void system_swap_in(config_t *cfg, bool restored, const struct host_pacing *paci
     // The debugger's node and the memory-logpoint hook it owns.
     debug_activate(cfg->debugger);
 
-    // The new machine takes the AppleTalk cable.  The one it replaces comes
-    // off it now, its sessions closing as a server sees a Mac vanish; the
-    // network itself is untouched.
+    // The new machine takes the AppleTalk cable.  The one it replaced came
+    // off it when it was destroyed, its sessions closing as a server sees a
+    // Mac vanish; the network itself is untouched.
     atalk_conn_plug(cfg->atalk);
 
     // Cold boot: stamp out a manifest documenting what was set up.  Skipped
@@ -1248,11 +1284,6 @@ void system_swap_in(config_t *cfg, bool restored, const struct host_pacing *paci
     // time and is purely informational.  Failure is non-fatal.
     if (!restored && checkpoint_machine_dir())
         checkpoint_machine_write_manifest(cfg);
-
-    // The machine it replaces goes last; its teardown leaves the new
-    // machine's object tree alone (root_uninstall_if).
-    if (old)
-        system_destroy(old);
 
     // A new machine is active: machine.boot and checkpoint.load both end here
     // (machine.restart builds nothing).  The page reloads its object trees on this.
@@ -1267,8 +1298,8 @@ void system_swap_in(config_t *cfg, bool restored, const struct host_pacing *paci
     recorder_machine_attached(restored);
 }
 
-// Shut the active machine down (system.h): the destroy step of build, swap,
-// destroy with nothing swapped in.  Everything system_swap_in pointed at the
+// Shut the active machine down (system.h): the destroy step of a replace
+// with nothing built after it.  Everything system_install pointed at the
 // machine is pointed at nothing, so the core is as it was before the first
 // boot.
 bool system_shut_down(void) {
@@ -1321,8 +1352,9 @@ void system_destroy(config_t *config) {
     root_uninstall_if(config);
 
     // The active machine going with nothing in its place (quit, shut down)
-    // ends a recording: the file is finalised while the machine still exists
-    if (global_emulator == config)
+    // ends a recording: the file is finalised while the machine still exists.
+    // A replace keeps it: the recording carries on over the next machine.
+    if (global_emulator == config && !s_replacing)
         recorder_machine_gone();
 
     // The keyboard object goes with the root teardown: it is per machine, and
@@ -1362,7 +1394,7 @@ void system_destroy(config_t *config) {
     image_table_free(config);
 
     // The process-global pointer dies with the config it names.  This used to
-    // be every caller's job: five sites remembered and one -- system_restore's
+    // be every caller's job: five sites remembered and one -- system_checkpoint_load's
     // failure path, which deliberately restores a DIFFERENT config -- did not,
     // which is what made the pattern look load-bearing rather than fragile.
     // `global_emulator` is read from roughly sixty places (system_scheduler,
@@ -1371,10 +1403,8 @@ void system_destroy(config_t *config) {
     // all of them pointing at freed memory -- and system_is_initialized()
     // answering true for it.
     //
-    // The guard is what keeps the swap step working: it installs the new
-    // config first and destroys the old one after, so by the time this runs
-    // the global already names someone else and must not be cleared; a build
-    // that failed was never installed at all.
+    // The guard matters for a build that failed: it was never installed, so
+    // the global does not name it and must not be cleared.
     if (global_emulator == config)
         global_emulator = NULL;
 
@@ -1886,52 +1916,6 @@ static const hw_profile_t *read_description(checkpoint_t *cp, const char *filena
     return profile;
 }
 
-// Restore machine state from a checkpoint file.
-config_t *system_restore(const char *filename) {
-    checkpoint_t *checkpoint = checkpoint_open_read(filename);
-    if (!checkpoint) {
-        LOG_WITH(log_register_category("ckpt"), 0, "Error: failed to open checkpoint file for reading: %s", filename);
-        return NULL;
-    }
-
-    // The description says what to build; every part is state of that
-    // machine.
-    machine_build_opts_t build_opts;
-    uint8_t *rom = NULL;
-    const hw_profile_t *profile = read_description(checkpoint, filename, &build_opts, &rom);
-    if (!profile) {
-        checkpoint_close(checkpoint);
-        return NULL;
-    }
-
-    config_t *config = system_create(profile, &build_opts, checkpoint);
-    free(rom); // copied into the ROM region
-
-    // A part no constructor read belongs to a machine other than the one
-    // built.
-    const char *unread = config ? checkpoint_unread_part(checkpoint) : NULL;
-    if (unread && !checkpoint_has_error(checkpoint)) {
-        LOG_WITH(log_register_category("ckpt"), 0,
-                 "Error: checkpoint does not match the machine: its part '%s' has no place in the %s built from it",
-                 unread, profile->name);
-        checkpoint_set_error(checkpoint);
-    }
-
-    // The build is not yet the active machine, so a failure leaves the
-    // running one exactly as it was.
-    if (!config || checkpoint_has_error(checkpoint)) {
-        LOG(0, "Error: Failed to read checkpoint");
-        checkpoint_close(checkpoint);
-        system_destroy(config);
-        return NULL;
-    }
-
-    checkpoint_close(checkpoint);
-
-    LOG_WITH(log_register_category("ckpt"), 1, "Checkpoint restored from %s", filename);
-    return config;
-}
-
 // Load a saved checkpoint.  `filename` NULL or empty auto-loads the latest
 // valid background checkpoint.
 //
@@ -1952,17 +1936,57 @@ int system_checkpoint_load(const char *filename) {
         filename = auto_buf;
     }
 
-    config_t *new_config = system_restore(filename);
-    if (!new_config)
+    // 1. Validate, with the running machine untouched: the file's header,
+    // build and index (checkpoint_open_read), the description and the ROM it
+    // names (read_description), the framing of every part, and every image
+    // the checkpoint names (opened read-only).  A failure here is the common
+    // one -- a file damaged, an image gone or changed -- and changes nothing.
+    log_category_t *cat = log_register_category("ckpt");
+    checkpoint_t *checkpoint = checkpoint_open_read(filename);
+    if (!checkpoint) {
+        LOG_WITH(cat, 0, "Error: failed to open checkpoint file for reading: %s", filename);
         return -1;
+    }
+    machine_build_opts_t build_opts;
+    uint8_t *rom = NULL;
+    const hw_profile_t *profile = read_description(checkpoint, filename, &build_opts, &rom);
+    if (!profile || !checkpoint_validate_records(checkpoint) || !mac_checkpoint_probe_images(checkpoint)) {
+        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored; the running machine is untouched", filename);
+        free(rom);
+        checkpoint_close(checkpoint);
+        return -1;
+    }
 
-    // Swap the restored machine in; the old one is destroyed.  The caller is
-    // a typed method on the emulator thread: object nodes and commands are
-    // process-wide, not per-config, and nothing between here and the job's
-    // entry point keeps a config pointer across this call.  (Nothing checks
-    // that; a caller that cached system_config() before this returns holds a
-    // freed pointer.)
-    system_swap_in(new_config, true, platform_pacing());
+    // 2. Destroy the running machine, 3. build the saved one.  A failure from
+    // here on (the host out of memory, a file gone between the probe and the
+    // open) leaves no machine.
+    system_replace_begin();
+    config_t *new_config = system_create(profile, &build_opts, checkpoint);
+    free(rom); // copied into the ROM region
+    // A part no constructor read belongs to a machine other than the one
+    // built.
+    const char *unread = new_config ? checkpoint_unread_part(checkpoint) : NULL;
+    if (unread && !checkpoint_has_error(checkpoint)) {
+        LOG_WITH(cat, 0,
+                 "Error: checkpoint does not match the machine: its part '%s' has no place in the %s built from it",
+                 unread, profile->name);
+        checkpoint_set_error(checkpoint);
+    }
+    if (!new_config || checkpoint_has_error(checkpoint)) {
+        LOG(0, "Error: Failed to read checkpoint");
+        checkpoint_close(checkpoint);
+        system_destroy(new_config);
+        system_replace_failed();
+        return -1;
+    }
+    checkpoint_close(checkpoint);
+    LOG_WITH(cat, 1, "Checkpoint restored from %s", filename);
+
+    // The new machine becomes the active one.  The caller is a typed method
+    // on the emulator thread: object nodes and commands are process-wide,
+    // not per-config, and nothing between here and the job's entry point
+    // keeps a config pointer across this call.
+    system_install(new_config, true, platform_pacing());
 
     // The swap selected the memory map's supervisor view; a CPU saved in
     // user mode re-picks its own only when it next runs, so until then every

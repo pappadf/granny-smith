@@ -1185,7 +1185,7 @@ The pacing setting itself is the host's, not the machine's: `pacing.mode`,
 or without a machine -- the page sets `?speed=` through them before it boots anything, and
 `--speed=` sets them in headless.  It outlives every machine and is never in a
 checkpoint: a machine is built at the default pacing and runs under the host's
-from the moment it becomes the active one (`system_swap_in`), a restored one
+from the moment it becomes the active one (`system_install`), a restored one
 included.
 
 The `events` command is the quickest way to diagnose a timing issue — it shows each

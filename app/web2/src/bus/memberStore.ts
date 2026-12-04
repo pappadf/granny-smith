@@ -116,6 +116,7 @@ export interface MembersChange {
 // drops (null: values only).  A machine booting or shutting down drops
 // everything.
 const EVENT_DROPS: Record<string, string | null> = {
+  'state:machine_replacing': '',
   'state:machine_booted': '',
   'state:machine_shut_down': '',
   'notify:floppy': 'machine.floppy',

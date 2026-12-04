@@ -9,7 +9,7 @@ The kind table and the one kind-aware open live in
 layer is `image.c`, `image.h`, `image_internal.h`, `storage.c`,
 `format_registry.c`, `storage_class.c`, `archive.c`. Callers are
 `src/core/system.c` (`media_open`, the image table),
-`src/machines/runtime/checkpoint_images.c`, the device models
+`src/core/storage/checkpoint_images.c`, the device models
 `src/core/peripherals/{floppy,floppy_gcr,floppy_swim,swim3_xfer,iop_swim,new_age,scsi,scsi_bus,ata}.c`,
 `src/machines/lisa/{lisa,lisa_fdc,lisa_profile}.c` and
 `src/machines/gossamer/gossamer_ata.c`.

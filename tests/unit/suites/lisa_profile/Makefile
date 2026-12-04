@@ -26,8 +26,9 @@ EXTRA_SRCS   := ../../../../src/machines/lisa/lisa_profile.c \
                 ../../../../src/core/storage/resource_fork.c \
                 ../../../../src/core/storage/macroman.c \
                 checkpoint_stubs.c
-# lisa_profile.h lives under machines/lisa; checkpoint_images.h under
-# machines/runtime — neither is on common.mk's default include path.
+# lisa_profile.h lives under machines/lisa, and machines/runtime holds the
+# rest of the family runtime it includes; neither is on common.mk's default
+# include path.
 EXTRA_CFLAGS  = -I$(EMU_ROOT)/machines/lisa -I$(EMU_ROOT)/machines/runtime
 
 USE_SOURCE_LAYER := 1

@@ -63,9 +63,11 @@ typedef struct boot_config {
     int floppies_wanted;
 } boot_config_t;
 
-// Apply one boot document: validate, build, swap the new machine in
-// (machine.c; shared by machine.boot and headless startup).  Returns VK_NONE
-// on success; VK_ERROR — with the old machine still running — on rejection.
+// Apply one boot document: validate, destroy the running machine, build and
+// install the new one (machine.c; shared by machine.boot and headless
+// startup).  Returns VK_NONE on success; VK_ERROR on rejection -- with the old
+// machine still running when the document failed validation, with no machine
+// when the build failed.
 value_t machine_boot_apply(const boot_config_t *doc);
 
 // Resolve the boot document's expansion-slot configuration -- slots= and the
