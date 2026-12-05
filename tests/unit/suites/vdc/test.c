@@ -194,6 +194,11 @@ bool adb_iop_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_da
     (void)out_len;
     return false;
 }
+// cuda.c drops its ADB node at delete; the suite has no object tree.
+void adb_detach_bus(adb_t *adb) {
+    (void)adb;
+}
+
 uint8_t adb_keyboard_address(adb_t *adb) {
     (void)adb;
     return 2;
