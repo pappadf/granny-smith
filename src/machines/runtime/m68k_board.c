@@ -109,11 +109,13 @@ void m68k_board_core_children(struct object_emit *e, const machine_build_params_
     machine_serial_children(e, false);
 }
 
-void m68k_board_core_construct(config_t *cfg, struct object *machine) {
+void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_t *core) {
     cfg->rtc = machine_built_child(cfg, machine, "rtc");
     cfg->scc = machine_built_child(cfg, machine, "serial");
     cfg->via1 = machine_built_child(cfg, machine, "via1");
     cfg->via2 = machine_built_child(cfg, machine, "via2");
+    if (core)
+        *core = (m68k_core_t){.via1 = cfg->via1, .via2 = cfg->via2, .scc = cfg->scc, .rtc = cfg->rtc};
     // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac.
     scc_set_clocks(cfg->scc, 7833600, 3686400);
     g_uncached_read_cycles = 0; // a board that prices uncached reads sets it after this

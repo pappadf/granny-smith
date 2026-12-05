@@ -46,7 +46,7 @@ void quadra040_core_children(struct object_emit *e, const machine_build_params_t
 void quadra040_core_construct(config_t *cfg, struct object *machine, const m68k_board_desc_t *common) {
     quadra040_t *q = quadra040_st(cfg);
     q->common = common;
-    m68k_board_core_construct(cfg, machine);
+    m68k_board_core_construct(cfg, machine, NULL);
     // Exact-rational phi2: the integer divisor rounds, and on these clocks
     // that rounding is not negligible (the Q950 lands 1.04% slow).
     // via_set_exact_clock installs ticks = cycles x 783360/cpu_hz reduced.

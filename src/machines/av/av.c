@@ -865,7 +865,7 @@ static void *av_construct(struct object *self, const void *params, config_t *cfg
     }
     cfg->machine_context = st;
     machine_board_node(cfg, &av_board_class);
-    m68k_board_core_construct(cfg, self);
+    m68k_board_core_construct(cfg, self, NULL);
     g_uncached_read_cycles = board->desc->uncached_read_cycles;
     // Exact-rational phi2: the integer divisor rounds, and on this substrate
     // that rounding is not negligible -- the 840AV lands 0.12% fast, the

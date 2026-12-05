@@ -115,17 +115,17 @@ void iicx_via1_output(void *context, uint8_t port, uint8_t output) {
 
     if (port == 0) {
         // Bit 5: floppy head select → SWIM
-        if (cfg->floppy)
-            floppy_set_sel_signal(cfg->floppy, (output & 0x20) != 0);
+        if (glue(cfg)->floppy)
+            floppy_set_sel_signal(glue(cfg)->floppy, (output & 0x20) != 0);
         // Bit 4: ROM overlay control (1 = ROM at $00000000, 0 = RAM) -- the
         // same vOverlay pin as the SE/30's
         iicx_set_rom_overlay(cfg, (output & 0x10) != 0);
     } else {
         // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
         // ST-transition filter and its port-B shadow live in adb.c now.
-        if (cfg->adb)
-            adb_port_b_output(cfg->adb, output);
-        rtc_via1_pb_output(cfg->rtc, output);
+        if (glue(cfg)->adb)
+            adb_port_b_output(glue(cfg)->adb, output);
+        rtc_via1_pb_output(glue(cfg)->core.rtc, output);
     }
 }
 
@@ -187,7 +187,7 @@ static const nubus_slot_decl_t iicx_slots[] = {
 // pin really is tied low in hardware.  Removing it is golden-neutral: the
 // iicx-chime capture still matches sample-exactly at 15,359 frames.
 static void iicx_setup_id(config_t *cfg) {
-    via_input(cfg->via2, 1, 3, 1); // PB3
+    via_input(glue(cfg)->core.via2, 1, 3, 1); // PB3
 }
 
 // The IIcx and IIx board data (byte-identical): GLUE, the full NuBus bus-error

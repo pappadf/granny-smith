@@ -88,8 +88,8 @@ static const nubus_slot_decl_t macii_slots[] = GLUE_SIX_SLOTS("mac_ii_video_card
 // slot-IRQ PA lines and the CA1/CA2/CB2 control lines this used to park are
 // that state already.
 static void iix_setup_id(config_t *cfg) {
-    via_input(cfg->via1, 0, 6, 0); // VIA1 PA6
-    via_input(cfg->via2, 1, 3, 0); // PB3
+    via_input(glue(cfg)->core.via1, 0, 6, 0); // VIA1 PA6
+    via_input(glue(cfg)->core.via2, 1, 3, 0); // PB3
 }
 
 // IIx board: GLUE family, six NuBus slots, no soft-power / sound-jack.
@@ -115,9 +115,9 @@ static const glue_board_t iix_board = {
 static void macii_via2_output(void *context, uint8_t port, uint8_t output) {
     config_t *cfg = (config_t *)context;
     glue_state_t *st = glue_st(cfg);
-    if (port != 1 || !st || !st->amu || !cfg->via2)
+    if (port != 1 || !st || !st->amu || !glue(cfg)->core.via2)
         return; // no AMU (an 851 fitted), or not built yet
-    bool driven = (via_port_direction(cfg->via2, 1) & 0x08) != 0;
+    bool driven = (via_port_direction(glue(cfg)->core.via2, 1) & 0x08) != 0;
     amu_set_line(st->amu, !driven || (output & 0x08) != 0);
 }
 
@@ -148,7 +148,7 @@ static void macii_memory_layout_tail(config_t *cfg) {
 // II and the Macintosh IIx", Guide Table 4-5).  PB3 is not a strap here: it
 // reads the vFC3 line's pull-up, high, which is the idle level.
 static void macii_setup_id(config_t *cfg) {
-    via_input(cfg->via1, 0, 6, 0); // VIA1 PA6
+    via_input(glue(cfg)->core.via1, 0, 6, 0); // VIA1 PA6
 }
 
 // The Macintosh II board: the IIx's (it is the board the IIx was made from),

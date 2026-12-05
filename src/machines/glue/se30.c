@@ -96,7 +96,7 @@ typedef glue_state_t se30_state_t;
 
 // Helper: return the SE/30-specific state from a config handle
 static inline se30_state_t *se30_st(config_t *cfg) {
-    return (se30_state_t *)cfg->machine_context;
+    return glue_st(cfg);
 }
 
 // ============================================================
@@ -191,8 +191,8 @@ static void se30_via1_output(void *context, uint8_t port, uint8_t output) {
         bool main_buf = (output & 0x40) != 0;
         builtin_se30_video_select_buffer(se30->video_card, main_buf);
         // Bit 5: floppy head select → SWIM
-        if (cfg->floppy)
-            floppy_set_sel_signal(cfg->floppy, (output & 0x20) != 0);
+        if (glue(cfg)->floppy)
+            floppy_set_sel_signal(glue(cfg)->floppy, (output & 0x20) != 0);
         // Bit 4: ROM overlay control (1 = ROM at $00000000, 0 = RAM)
         se30_set_rom_overlay(cfg, (output & 0x10) != 0);
         // Bit 3: alternate sound buffer (legacy, ignored for ASC)
@@ -201,11 +201,11 @@ static void se30_via1_output(void *context, uint8_t port, uint8_t output) {
         // Port B outputs:
         // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
         // ST-transition filter and its port-B shadow live in adb.c now.
-        if (cfg->adb)
-            adb_port_b_output(cfg->adb, output);
+        if (glue(cfg)->adb)
+            adb_port_b_output(glue(cfg)->adb, output);
         // Bit 3: vADBInt (input — read-only, driven by ADB module)
         // Bits 0-2: RTC chip select/clock/data
-        rtc_via1_pb_output(cfg->rtc, output);
+        rtc_via1_pb_output(glue(cfg)->core.rtc, output);
         // Bit 6: vSyncEnA (active low).  Raising it withdraws the slot-$E
         // vSync request: the video driver's interrupt handler acks each
         // VBL by pulsing it high, and a driver that closes leaves it high.
@@ -217,7 +217,7 @@ static void se30_via1_output(void *context, uint8_t port, uint8_t output) {
 // True when VIA1 PB6 (vSyncEnA) drives low: the slot-$E vSync request is
 // enabled.  An undriven pin (DDR bit clear) counts as disabled.
 static bool se30_vsync_irq_enabled(config_t *cfg) {
-    return (via_port_direction(cfg->via1, 1) & 0x40) && !(via_port_output(cfg->via1, 1) & 0x40);
+    return (via_port_direction(glue(cfg)->core.via1, 1) & 0x40) && !(via_port_output(glue(cfg)->core.via1, 1) & 0x40);
 }
 
 // VIA1 IRQ callback: VIA1 drives IPL level 1
@@ -269,7 +269,7 @@ static void se30_trigger_vbl(config_t *cfg) {
     // dispatcher with no handler in SlotQDT -- SysError 51, a Sad Mac.
     if (se30_vsync_irq_enabled(cfg))
         glue_slot_irq_source(cfg, /*PA5 = slot $E*/ 5, true);
-    mac_vbl_pulse(cfg->via1);
+    mac_vbl_pulse(glue(cfg)->core.via1);
 
     // Deassert slot $E after the vertical blanking interval ends.
     // SE30_VBL_SLOT_IRQ_CYCLES ≈ 1 ms at 15.6672 MHz — matches the SE/30
@@ -314,13 +314,13 @@ static void se30_pre_devices(config_t *cfg) {
 // VIA2 PA0-PA5 and the CA1/CA2/CB2 control lines -- is now the VIA's own
 // idle-high power-on state.
 static void se30_setup_id(config_t *cfg) {
-    via_input(cfg->via2, 1, 3, 0); // PB3
+    via_input(glue(cfg)->core.via2, 1, 3, 0); // PB3
     // PB6 = v2SNDEXT, and on the SE/30 it is TIED LOW in hardware "so that the
     // Sound Manager always operates in stereo mode ... the SE/30 sound circuit
     // includes a mixer to convert the stereo signal to mono for the internal
     // speaker" (Guide to the Macintosh Family Hardware 2e, VIA2 port B).  This
     // models a solder strap, which is why the IIcx and IIx do NOT write it.
-    via_input(cfg->via2, 1, 6, 0);
+    via_input(glue(cfg)->core.via2, 1, 6, 0);
 }
 
 // SE/30 slot table: slot $E is the built-in video card; $9..$B are empty PDS

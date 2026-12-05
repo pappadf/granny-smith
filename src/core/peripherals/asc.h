@@ -70,6 +70,16 @@ void asc_set_irq_handler(asc_t *asc, void (*fn)(void *ctx, bool active), void *c
 // machines call this unconditionally right after asc_init.
 void asc_set_mix(asc_t *asc, asc_mix_t mix);
 
+// The sound block as the build engine makes it (machine_build.h): `sound`,
+// a node of the shared `asc` sound class, with these parameters -- the
+// board's speaker fold, and the variant a board carries (0: the ASC's own
+// version byte; fifo_only: no wavetable, always draining, the V8's).
+typedef struct asc_params {
+    asc_mix_t mix;
+    uint8_t version;
+    bool fifo_only;
+} asc_params_t;
+
 // Sets the chip's read-only VERSION byte ($800): $00 for the discrete ASC,
 // another value for an ASC block integrated into a decoder (the V8 family's
 // sound is "a subset of the Apple Sound Chip" and identifies as one).  Call

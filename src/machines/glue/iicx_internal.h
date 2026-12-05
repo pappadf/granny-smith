@@ -30,7 +30,7 @@ struct floppy;
 typedef glue_state_t iicx_state_t;
 
 static inline iicx_state_t *iicx_st(config_t *cfg) {
-    return (iicx_state_t *)cfg->machine_context;
+    return glue_st(cfg);
 }
 
 // Family-shared helpers — defined in iicx.c, called from iix.c.

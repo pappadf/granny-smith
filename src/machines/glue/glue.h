@@ -33,8 +33,10 @@ struct via;
 // a superset: the SE/30 uses vram/vrom/video_card and
 // leaves the IIcx soft-power fields unused; the IIcx/IIx use the soft-power
 // fields and leave the video pointers NULL.
+// The board (machine.board): the GLUE's own state -- the overlay, its I/O
+// decode, the /SLOTIRQ aggregate, the IIcx's soft-power latch -- and its own
+// children (the Macintosh II's AMU).
 typedef struct glue_state {
-    struct asc *asc; // (the adb and floppy are cfg->adb / cfg->floppy)
 
     m68k_board_overlay_t overlay; // ROM at $00000000, following VIA1 PA4
     struct mmu_state *mmu; // 68030 PMMU
@@ -70,8 +72,22 @@ typedef struct glue_state {
 } glue_state_t;
 
 // The GLUE family's machine state (cfg->machine_context).
+// The family's part of the machine node: typed pointers to the machine's own
+// children (machine_build.h), which its construct and connect join.
+typedef struct glue {
+    glue_state_t *board;
+    m68k_core_t core; // VIA1, VIA2, the SCC and the RTC
+    struct adb *adb;
+    struct scsi *scsi;
+    struct floppy *floppy;
+    struct asc *asc;
+} glue_t;
+
+static inline glue_t *glue(config_t *cfg) {
+    return (glue_t *)cfg->machine_context;
+}
 static inline glue_state_t *glue_st(config_t *cfg) {
-    return (glue_state_t *)cfg->machine_context;
+    return glue(cfg) ? glue(cfg)->board : NULL;
 }
 
 // The I/O window sits directly above the ROM window and is 256 MB on every

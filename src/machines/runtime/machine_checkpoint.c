@@ -231,6 +231,27 @@ static void adb_build_destroy(void *state, struct config *cfg) {
 }
 const object_build_ops_t machine_adb_build_ops = {.construct = adb_build_construct, .destroy = adb_build_destroy};
 
+// Built by the engine (machine_build.h): the sound block, its block keyed by
+// its node (machine.sound).  The board connects its VIA and its interrupt.
+static void *asc_build_construct(struct object *self, const void *params, struct config *cfg) {
+    const asc_params_t *p = params;
+    asc_t *asc = asc_init(cfg->scheduler);
+    if (!asc)
+        return NULL;
+    if (p->version)
+        asc_set_version(asc, p->version);
+    if (p->fifo_only)
+        asc_set_fifo_only(asc); // no wavetable, always draining
+    asc_set_mix(asc, p->mix); // the board's speaker fold (not checkpointed)
+    machine_part_node(cfg, machine_build_checkpoint(), self, part_save_asc, part_load_asc, asc);
+    return asc;
+}
+static void asc_build_destroy(void *state, struct config *cfg) {
+    (void)cfg;
+    asc_delete(state);
+}
+const object_build_ops_t machine_asc_build_ops = {.construct = asc_build_construct, .destroy = asc_build_destroy};
+
 // Register a companion's node, and the machine's ADB bus under it (see the header).
 void machine_part_companion(config_t *cfg, checkpoint_t *cp, struct object *node) {
     machine_part_object(cfg, cp, node);

@@ -1489,7 +1489,7 @@ static void *iifx_construct(struct object *self, const void *params, config_t *c
     checkpoint_t *checkpoint = machine_build_checkpoint();
     if (!st)
         return NULL;
-    m68k_board_core_construct(cfg, self);
+    m68k_board_core_construct(cfg, self, NULL);
     cfg->scsi = machine_built_child(cfg, self, "scsi");
     cfg->floppy = machine_built_child(cfg, self, "floppy");
     // Exact-rational phi2: the integer divisor rounds, and on this substrate

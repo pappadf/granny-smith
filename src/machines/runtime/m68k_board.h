@@ -18,6 +18,8 @@
 #include "machine_irq.h" // machine_irq_route_t
 #include "memory.h" // memory_interface_t
 #include "page_fill.h" // page_fill_68k / page_clear, the family's page fills
+#include "rtc.h"
+#include "scc.h"
 #include "system_internal.h"
 #include "via.h" // via_output_fn
 
@@ -46,13 +48,20 @@ struct machine_build_params;
 void m68k_board_core_children(struct object_emit *e, const struct machine_build_params *p,
                               const struct m68k_board_desc *desc, unsigned flags);
 
-// The family construct's first step: the machine's view of those objects
-// (cfg->rtc, scc, via1, via2), the SCC's clocks, no uncached-read price
-// until the board sets one, and the machine's AppleTalk connection and
-// ImageWriter on the SCC -- before the board's devices, which may bind to
-// the connection (an Ethernet controller's EtherTalk).  `machine` is the
-// machine node.
-void m68k_board_core_construct(config_t *cfg, struct object *machine);
+// Typed pointers to those objects, kept by the family's part of the machine
+// node (machine_build.h: a parent keeps typed pointers to its own children).
+typedef struct m68k_core {
+    via_t *via1;
+    via_t *via2; // NULL on a board without one
+    scc_t *scc;
+    rtc_t *rtc;
+} m68k_core_t;
+
+// The family construct's first step: `core` filled from the machine node's
+// children, the SCC's clocks, and no uncached-read price until the board
+// sets one.  `machine` is the machine node.  (A family not yet keeping its
+// own pointers passes NULL and reads config_t's.)
+void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_t *core);
 
 // How a board wires the core: each VIA's handlers, and the SCC's and each
 // VIA's interrupt (NULL: the family default, m68k_board_*_irq).

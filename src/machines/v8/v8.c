@@ -420,7 +420,7 @@ static void *v8_construct(struct object *self, const void *params, config_t *cfg
         return NULL;
     }
     cfg->machine_context = st;
-    m68k_board_core_construct(cfg, self);
+    m68k_board_core_construct(cfg, self, NULL);
     via_set_exact_clock(cfg->via1, cfg->machine->freq);
 
     // Machine-ID strap on PA6/PA4/PA2/PA1; CA1/CB1 idle high.

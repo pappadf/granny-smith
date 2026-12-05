@@ -131,4 +131,9 @@ extern const struct class_desc irq_router_class;
 struct object_build_ops;
 extern const struct object_build_ops machine_adb_build_ops;
 
+// The sound block as the build engine makes it: emitted with these
+// operations as `sound`, a node of sound_class_named("asc"), with
+// asc_params_t (asc.h).
+extern const struct object_build_ops machine_asc_build_ops;
+
 #endif // GS_MACHINES_RUNTIME_MACHINE_CHECKPOINT_H
