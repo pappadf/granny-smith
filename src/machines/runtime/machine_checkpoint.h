@@ -148,4 +148,13 @@ typedef struct machine_companion_params {
 extern const struct object_build_ops machine_cuda_build_ops;
 extern const struct object_build_ops machine_egret_build_ops;
 
+// The IOPs as the build engine makes them: `scc_iop` (iop_scc_class) and
+// `swim_iop` (iop_swim_class), with these parameters; the SWIM IOP's ADB bus
+// is its child `adb`.
+typedef struct machine_iop_params {
+    int kind; // iop_kind_t: SccIopNum or SwimIopNum
+    bool adb; // it services the ADB (the SWIM IOP)
+} machine_iop_params_t;
+extern const struct object_build_ops machine_iop_build_ops;
+
 #endif // GS_MACHINES_RUNTIME_MACHINE_CHECKPOINT_H

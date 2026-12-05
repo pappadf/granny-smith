@@ -457,25 +457,34 @@ static void iop_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t iop_life = {.save = iop_life_save, .load = iop_life_load};
 
-static const class_desc_t iop_scc_class = {
+const class_desc_t iop_scc_class = {
     .name = "iop_scc",
     .doc = "The SCC IOP: a 6502 with its own RAM in front of the serial controller",
     .life = &iop_life,
 };
 
-static const class_desc_t iop_swim_class = {
+const class_desc_t iop_swim_class = {
     .name = "iop_swim",
     .doc = "The SWIM IOP: a 6502 with its own RAM in front of the floppy controller, and the ADB master",
     .life = &iop_life,
 };
 
 // Attach the node (see the header).
+void iop_set_irq(iop_t *iop, iop_irq_fn irq_cb, void *context) {
+    if (!iop)
+        return;
+    iop->irq_cb = irq_cb;
+    iop->cb_context = context;
+}
+
+struct adb *iop_adb(iop_t *iop) {
+    return iop ? iop->adb : NULL;
+}
+
 struct object *iop_attach_object(iop_t *iop, struct object *parent) {
     if (!iop || !parent || iop->object)
         return iop ? iop->object : NULL;
     bool scc = iop->behavior == &iop_scc_behavior;
-    iop->object = object_new(scc ? &iop_scc_class : &iop_swim_class, iop, scc ? "scc_iop" : "swim_iop");
-    if (iop->object)
-        object_attach(parent, iop->object);
+    iop->object = object_claim(scc ? &iop_scc_class : &iop_swim_class, iop, scc ? "scc_iop" : "swim_iop", parent);
     return iop->object;
 }

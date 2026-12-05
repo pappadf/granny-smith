@@ -131,6 +131,19 @@ extern const reg_port8_t iop_host_port;
 // Put the IOP in the machine's tree under `parent`: scc_iop (class iop_scc)
 // or swim_iop (iop_swim); its checkpoint part is keyed by the node's path.
 struct object;
+// The IOP's interrupt to the host (an engine-built IOP is constructed with
+// none; its board connects it).
+void iop_set_irq(iop_t *iop, iop_irq_fn irq_cb, void *context);
+
+// The ADB bus the SWIM IOP services (NULL: none).
+struct adb *iop_adb(iop_t *iop);
+
+// The IOPs as the build engine makes them (machine_build.h): `scc_iop` and
+// `swim_iop`, built by machine_iop_build_ops (machine_checkpoint.h).
+struct class_desc;
+extern const struct class_desc iop_scc_class;
+extern const struct class_desc iop_swim_class;
+
 struct object *iop_attach_object(iop_t *iop, struct object *parent);
 
 #endif // IOP_H

@@ -292,6 +292,35 @@ const object_build_ops_t machine_cuda_build_ops = {.construct = companion_build_
 const object_build_ops_t machine_egret_build_ops = {.construct = companion_build_construct,
                                                     .destroy = egret_build_destroy};
 
+// Built by the engine (machine_build.h): an IOP, the SWIM IOP with the ADB
+// bus it services as its child.  Its board connects its interrupt
+// (iop_set_irq) and the chip behind its bypass window.
+static void *iop_build_construct(struct object *self, const void *params, struct config *cfg) {
+    const machine_iop_params_t *p = params;
+    iop_t *iop = iop_init(p->kind, NULL, NULL, cfg->scheduler);
+    if (!iop)
+        return NULL;
+    iop_attach_object(iop, object_parent(self));
+    if (p->adb) {
+        adb_t *adb = adb_init(NULL, cfg->scheduler);
+        if (!adb) {
+            iop_delete(iop);
+            return NULL;
+        }
+        iop_swim_attach_adb(iop, adb); // ADB is driven through IOP slot 3
+        machine_part_object(cfg, machine_build_checkpoint(), adb_attach_bus(adb, self));
+    }
+    return iop;
+}
+// The IOP goes before the ADB bus it services
+static void iop_build_destroy(void *state, struct config *cfg) {
+    (void)cfg;
+    adb_t *adb = iop_adb(state);
+    iop_delete(state);
+    adb_delete(adb);
+}
+const object_build_ops_t machine_iop_build_ops = {.construct = iop_build_construct, .destroy = iop_build_destroy};
+
 // Register a companion's node, and the machine's ADB bus under it (see the header).
 void machine_part_companion(config_t *cfg, checkpoint_t *cp, struct object *node) {
     machine_part_object(cfg, cp, node);

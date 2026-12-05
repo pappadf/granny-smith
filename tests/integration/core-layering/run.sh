@@ -82,12 +82,15 @@ display_fb_class
 egret_object_class
 find_class
 image_class
+iop_scc_class
+iop_swim_class
 irq_router_class
 iw_printer_class
 keyboard_object_class
 memory_class
 rbv_class
 mouse_object_class
+oss_class
 rtc_class
 scc_class
 scheduler_class

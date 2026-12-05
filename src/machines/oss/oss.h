@@ -29,6 +29,12 @@ typedef void (*oss_control_fn)(void *context, uint8_t value);
 // `scheduler` drives the free-running counter ($208-$20F), which is derived
 // from emulated time rather than counted per access.
 oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, struct scheduler *scheduler);
+
+// The OSS as the build engine makes it (machine_build.h): `oss`, a node of
+// oss_class; its board connects its interrupt and control outputs.
+struct class_desc;
+extern const struct class_desc oss_class;
+void oss_connect(oss_t *oss, oss_irq_fn irq_cb, oss_control_fn control_cb, void *context);
 // Load a saved OSS over one as built (oss_checkpoint's block).
 void oss_load(oss_t *oss, checkpoint_t *checkpoint);
 // The OSS's node in the machine's tree.

@@ -334,7 +334,21 @@ static void oss_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t oss_life = {.save = oss_life_save, .load = oss_life_load};
 
-static const class_desc_t oss_class = {
+// Built by the engine (machine_build.h): the chip, its interrupt and control
+// outputs connected by its board (oss_connect).
+static void *oss_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    (void)params;
+    return oss_init(NULL, NULL, NULL, cfg->scheduler);
+}
+static void oss_build_destroy(void *state, struct config *cfg) {
+    (void)cfg;
+    oss_delete(state);
+}
+static const object_build_ops_t oss_build = {.construct = oss_build_construct, .destroy = oss_build_destroy};
+
+const class_desc_t oss_class = {
+    .build = &oss_build,
     .life = &oss_life,
     .name = "oss",
     .role = "interrupt_router",
@@ -391,6 +405,14 @@ static void oss_set_power_on_defaults(oss_t *oss) {
 
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(oss_t, irq_cb);
+
+void oss_connect(oss_t *oss, oss_irq_fn irq_cb, oss_control_fn control_cb, void *context) {
+    if (!oss)
+        return;
+    oss->irq_cb = irq_cb;
+    oss->control_cb = control_cb;
+    oss->cb_context = context;
+}
 
 oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, struct scheduler *scheduler) {
     oss_t *oss = calloc(1, sizeof(*oss));
