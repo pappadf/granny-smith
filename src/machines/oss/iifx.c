@@ -1450,7 +1450,7 @@ static void *iifx_board_construct(struct object *self, const void *params, confi
 
 static void iifx_board_destroy(void *state, config_t *cfg) {
     iifx_state_t *st = state;
-    object_destroy(&st->board_object);
+    st->board_object = NULL; // the engine deletes the node
     if (cfg->machine_context == st)
         cfg->machine_context = NULL;
     free(st);

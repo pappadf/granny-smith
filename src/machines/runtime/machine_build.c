@@ -28,6 +28,7 @@ struct machine_built {
     const class_desc_t *cls; // as emitted (a device may change its node's: a 5380 seated on a SCSI bus)
     const object_build_ops_t *ops;
     void *state;
+    bool claimed; // a device's constructor claimed the node (object_claim): its delete frees it
 };
 
 // What children() emits into: a build under a node, or a dry run under a path.
@@ -138,6 +139,7 @@ static void build_object(config_t *cfg, struct object *parent, const char *name,
     cfg->built[at].state = state;
     // The device claimed its node (object_claim) and gave it its own data;
     // otherwise the node's data is what the construct made
+    cfg->built[at].claimed = object_data(o) != NULL;
     if (!object_data(o))
         object_set_data(o, state);
     // An object whose class saves a block is a part of the checkpoint, keyed
@@ -296,13 +298,14 @@ void machine_build_destroy(config_t *cfg, const object_build_ops_t *family) {
     // The objects in the reverse of the order they were made: an object is
     // made before its children, so their destroy runs before its own, and
     // the infrastructure (memory, CPU, scheduler) built first goes last.
-    // A class's destroy frees the object's node with its state (a device's
-    // delete frees the node it claimed); the engine deletes the rest.
+    // A class's destroy frees what its construct made; a device's delete
+    // frees the node it claimed too, and the engine deletes the rest.
     for (int i = cfg->n_built - 1; i >= 0; i--) {
         struct machine_built *b = &cfg->built[i];
         if (b->ops && b->ops->destroy && b->state) {
             b->ops->destroy(b->state, cfg);
-            b->node = NULL;
+            if (b->claimed)
+                b->node = NULL; // the device's delete freed the node it claimed
         }
     }
     for (int i = cfg->n_built - 1; i >= 0; i--)

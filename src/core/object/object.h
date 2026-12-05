@@ -313,9 +313,9 @@ typedef struct object_build_ops {
     // Joins the lines and ports among the object's descendants whose lowest
     // common ancestor it is.  The only place connections are made.
     void (*connect)(struct object *self, struct config *cfg);
-    // Frees what construct made (`state`), the object's node with it (a
-    // device's delete frees the node it claimed); cancels the object's own
-    // events.  NULL: the engine deletes the node.
+    // Frees what construct made (`state`) and cancels the object's own
+    // events.  A device's delete also frees the node it claimed
+    // (object_claim); the engine deletes any other node.
     void (*destroy)(void *state, struct config *cfg);
 } object_build_ops_t;
 

@@ -146,7 +146,7 @@ static void *irq_router_build_construct(struct object *self, const void *params,
 }
 static void irq_router_build_destroy(void *state, struct config *cfg) {
     (void)state;
-    object_destroy(&cfg->irq_router_object);
+    cfg->irq_router_object = NULL; // the engine deletes the node
 }
 static const object_build_ops_t irq_router_build = {.construct = irq_router_build_construct,
                                                     .destroy = irq_router_build_destroy};
@@ -263,7 +263,7 @@ static void *board_build_construct(struct object *self, const void *params, stru
 }
 static void board_build_destroy(void *state, struct config *cfg) {
     (void)state;
-    (void)cfg; // the node goes with the machine's other board nodes (system_destroy)
+    cfg->board_object = NULL; // the engine deletes the node
 }
 const object_build_ops_t machine_board_build_ops = {.construct = board_build_construct, .destroy = board_build_destroy};
 

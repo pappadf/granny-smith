@@ -86,9 +86,8 @@ struct object *machine_board_node(struct config *cfg, const struct class_desc *c
 
 // machine.board built by the engine (machine_build.h): emitted with these
 // operations under the family's board class, it is the node
-// machine_board_node returns, with the config as its instance.  It is
-// destroyed with the machine's other board nodes, as one made on the first
-// call is.
+// machine_board_node returns, with the config as its instance.  The engine
+// deletes it, as it deletes every node it made.
 struct object_build_ops;
 extern const struct object_build_ops machine_board_build_ops;
 

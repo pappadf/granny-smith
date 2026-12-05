@@ -164,7 +164,7 @@ static void glue_board_destroy(void *state, config_t *cfg) {
     asc_delete(st->asc);
     object_destroy(&st->amu_object);
     amu_delete(st->amu);
-    object_destroy(&st->board_object);
+    st->board_object = NULL; // the engine deletes the node
     if (cfg->machine_context == st)
         cfg->machine_context = NULL;
     free(st);

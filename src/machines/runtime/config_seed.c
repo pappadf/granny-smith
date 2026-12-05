@@ -107,7 +107,7 @@ void mac_seed_of_config_vars(uint8_t *nv, const struct config *cfg) {
 #define PRAM_OS_MACINTOSH 0x01u
 
 void mac_seed_rtc_pram(struct config *cfg) {
-    rtc_t *rtc = cfg->rtc;
+    rtc_t *rtc = machine_find_role("rtc", 0); // the machine's clock chip, wherever its board puts it
     if (!rtc)
         return;
     const pram_defaults_t *pd = cfg->machine->pram;
