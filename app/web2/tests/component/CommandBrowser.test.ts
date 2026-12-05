@@ -156,7 +156,13 @@ vi.mock('@/bus/emulator', () => {
       if (path === 'shell.command.list')
         return [
           { name: 'ls', target: 'machine.debug.step', doc: 'Step', builtin: true, available: true },
-          { name: 'run', target: 'machine.scheduler.run', doc: '', builtin: true, available: false },
+          {
+            name: 'run',
+            target: 'machine.scheduler.run',
+            doc: '',
+            builtin: true,
+            available: false,
+          },
         ];
       return null;
     },
