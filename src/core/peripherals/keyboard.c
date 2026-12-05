@@ -635,6 +635,7 @@ static const object_build_ops_t keyboard_build = {.construct = keyboard_build_co
 const class_desc_t keyboard_object_class = {
     .build = &keyboard_build,
     .name = "m0110_keyboard",
+    .role = "keyboard",
     .doc = "The M0110 keyboard on the front-panel cable: its key matrix and the VIA handshake",
     .life = &keyboard_life,
 };

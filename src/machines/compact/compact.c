@@ -899,18 +899,12 @@ static void compact_via_output(void *context, uint8_t port, uint8_t output) {
 
 // The board's /RESET net: "MC68000, VIA, SWIM, SCC, SCSI, BBU" (Guide 2e,
 // Table 14-2; the PAL boards have the IWM where that list says SWIM): each
-// is reset by its class (machine_reset_net).  The overlay is re-armed -- on
+// is reset by its class (object_life_t.reset).  The overlay is re-armed -- on
 // a PAL board the VIA comes back with every pin an input, so PA4 floats high
 // and the overlay is on again; the BBU re-arms its own -- which is what lets
 // machine.reset fetch the reset vectors from $0/$4.
 static void compact_bus_reset(config_t *cfg) {
-    static const char *const net[] = {"scsi", "via1", "serial", "floppy", NULL};
-    m68k_board_overlay_arm(&compact_st(cfg)->overlay); // unconditionally: the pages may have changed since
-    machine_reset_net(cfg, machine_object(), net);
-    // With VIA1 no longer driving PB2, the RTC's /CE floats high: the clock
-    // chip (battery-backed, not on the net itself) abandons any transfer the
-    // guest left half-done and lets go of its data line.
-    rtc_deselect(cfg->rtc);
+    m68k_board_bus_reset(cfg, &compact_st(cfg)->overlay);
     // PA4 (vDriveSel) floats too, which selects the lower drive: the VIA's
     // reset drives no output callback, so put the /ENBL1 steering back here
     // rather than wait for the ROM to rewrite the pin.

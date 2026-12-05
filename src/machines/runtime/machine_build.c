@@ -351,17 +351,39 @@ bool machine_validate(checkpoint_t *cp, const object_build_ops_t *family, const 
     return v.ok && !checkpoint_has_error(cp);
 }
 
-// --- The /RESET net ---------------------------------------------------------
+// --- Finding an object by role ---------------------------------------------
 
-void machine_reset_net(config_t *cfg, struct object *board, const char *const *net) {
-    for (int n = 0; board && net && net[n]; n++)
-        for (int i = 0; i < cfg->n_built; i++) {
-            struct object *o = cfg->built[i].node;
-            if (!o || object_parent(o) != board || strcmp(object_name(o), net[n]) != 0)
-                continue;
-            const class_desc_t *cls = object_class(o);
-            if (cls->life && cls->life->reset && object_data(o))
-                cls->life->reset(object_data(o));
-            break;
-        }
+struct find_role {
+    const char *role;
+    int skip;
+    struct object *hit;
+};
+
+// One node of the walk (object_walk, as `find` walks): stop at the hit.
+static bool find_role_visit(struct object *o, const member_t *via, const char *path, bool basic, bool first, void *ud) {
+    (void)via, (void)path, (void)basic, (void)first;
+    struct find_role *f = ud;
+    if (f->hit)
+        return false;
+    if ((object_category(o) & M_CAT_MASK) == M_CAT_INTERNAL)
+        return false;
+    const class_desc_t *cls = object_class(o);
+    if (cls && cls->role && strcmp(cls->role, f->role) == 0 && f->skip-- == 0) {
+        f->hit = o;
+        return false;
+    }
+    return true;
+}
+
+struct object *machine_find_role_node(const char *role, int nth) {
+    struct find_role f = {.role = role, .skip = nth};
+    const object_visitor_t v = {.object = find_role_visit};
+    if (role && nth >= 0)
+        object_walk(machine_object(), &v, &f);
+    return f.hit;
+}
+
+void *machine_find_role(const char *role, int nth) {
+    struct object *o = machine_find_role_node(role, nth);
+    return o ? object_data(o) : NULL;
 }

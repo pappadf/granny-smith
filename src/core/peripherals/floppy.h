@@ -164,5 +164,10 @@ typedef struct floppy_params {
 } floppy_params_t;
 struct class_desc;
 const struct class_desc *floppy_class_for(int type);
+// The floppy module an object is the node of (one of floppy_class_for's
+// classes), or NULL: how code that works on any model finds the machine's
+// drives (machine_find_role_node("floppy_controller", n)).
+struct object;
+floppy_t *floppy_from_object(struct object *o);
 
 #endif // FLOPPY_H

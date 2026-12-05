@@ -1486,6 +1486,13 @@ FLOPPY_CLASS(floppy_swim3_class, "swim3", "The SWIM III floppy controller cell a
 FLOPPY_CLASS(floppy_new_age_class, "new_age", "The New Age floppy controller and its drive");
 
 // The class of a controller of `type`.
+floppy_t *floppy_from_object(struct object *o) {
+    const class_desc_t *c = o ? object_class(o) : NULL;
+    bool ours =
+        c == &floppy_iwm_class || c == &floppy_swim_class || c == &floppy_swim3_class || c == &floppy_new_age_class;
+    return ours ? (floppy_t *)object_data(o) : NULL;
+}
+
 const class_desc_t *floppy_class_for(int type) {
     switch (type) {
     case FLOPPY_TYPE_IWM:

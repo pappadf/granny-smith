@@ -4,7 +4,7 @@
 // mac_host_io.c
 // Default Macintosh host-IO substrate methods — see mac_host_io.h.  These are
 // the verbatim logic that formerly lived inline in the keyboard.press /
-// mouse.move|click shell commands and the cfg->floppy branch of sys_fd_*, now
+// mouse.move|click shell commands and the floppy-module branch of sys_fd_*, now
 // reached uniformly through the substrate vtable.
 
 #include "mac_host_io.h"
@@ -29,7 +29,8 @@ int mac_fd_insert(config_t *cfg, int drive, image_t *disk) {
     // A drive the machine does not have takes no disk
     if (!fd_drive_exists(cfg, drive))
         return -1;
-    return cfg->floppy ? floppy_insert(cfg->floppy, drive, disk) : -1;
+    floppy_t *floppy = system_floppy();
+    return floppy ? floppy_insert(floppy, drive, disk) : -1;
 }
 
 bool mac_fd_present(config_t *cfg, int drive) {
@@ -40,7 +41,8 @@ bool mac_fd_present(config_t *cfg, int drive) {
     if (!fd_drive_exists(cfg, drive))
         return false;
     // No controller → treat the drive as occupied (matches the former default).
-    return cfg->floppy ? floppy_is_inserted(cfg->floppy, drive) : true;
+    floppy_t *floppy = system_floppy();
+    return floppy ? floppy_is_inserted(floppy, drive) : true;
 }
 
 // Every Mac family already spoke ADB keycodes at this boundary: the same int

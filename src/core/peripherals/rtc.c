@@ -664,7 +664,14 @@ static void rtc_class_life_save(void *self, checkpoint_t *cp) {
 static void rtc_class_life_load(void *self, checkpoint_t *cp) {
     rtc_load((rtc_t *)self, cp);
 }
-static const object_life_t rtc_class_life = {.save = rtc_class_life_save, .load = rtc_class_life_load};
+// The clock chip is battery-backed and not on /RESET itself, but the reset
+// takes VIA1 off PB2, and with /CE floating high the chip abandons any
+// transfer the guest left half-done and lets go of its data line.
+static void rtc_class_life_reset(void *self) {
+    rtc_deselect((rtc_t *)self);
+}
+static const object_life_t rtc_class_life = {
+    .save = rtc_class_life_save, .load = rtc_class_life_load, .reset = rtc_class_life_reset};
 
 // Built by the engine (machine_build.h)
 static void *rtc_build_construct(struct object *self, const void *params, struct config *cfg) {

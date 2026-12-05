@@ -82,8 +82,19 @@ void config_add_image(config_t *cfg, image_t *image);
 // Close a tracked image a drive no longer holds (an ejected floppy) and free
 // its slot; an image the table does not hold is left alone.
 void config_release_image(config_t *cfg, image_t *image);
-// Standard substrate implementation of media attach (cfg->floppy +
-// cfg->scsi); Mac substrates bind it into their vtables, the Lisa provides
+// The running machine's SCSI bus built under the storage id `id` (scsi,
+// scsi2, pci_<slot>), found by role (the bus's `scsi_bus` node); NULL when
+// it has none.
+struct scsi;
+struct scsi *system_scsi_bus(const char *id);
+
+// The running machine's floppy module (its IWM, SWIM, SWIM III or New Age),
+// found by role; NULL on a machine with none or with its own (the Lisa's FDC).
+struct floppy;
+struct floppy *system_floppy(void);
+
+// Standard substrate implementation of media attach (the machine's floppy
+// module and SCSI buses, found by role); Mac substrates bind it into their vtables, the Lisa provides
 // its own.  See machine_profile.h media_slot_t.
 struct media_slot;
 int system_media_attach_std(config_t *cfg, const struct media_slot *slot);

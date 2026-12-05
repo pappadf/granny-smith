@@ -431,6 +431,15 @@ int machine_build(struct config *cfg, checkpoint_t *cp, const struct object_buil
 // them.
 bool machine_validate(checkpoint_t *cp, const struct object_build_ops *family, const void *params);
 
+// The `nth` object (0: the first) under the machine node whose class carries
+// the role tag `role` (class_desc_t.role), in the tree's depth-first order:
+// its node, or its instance data.  NULL when the machine has none.  How code
+// that works on any model reaches a device -- the host's input to the
+// machine's ADB bus or keyboard, the media path to a floppy controller --
+// rather than through a pointer the machine publishes.
+struct object *machine_find_role_node(const char *role, int nth);
+void *machine_find_role(const char *role, int nth);
+
 // Destroy every object the engine built, in the reverse of the order they were
 // constructed: the family's destroy on the machine node first, then each
 // object's class's destroy, then the nodes.

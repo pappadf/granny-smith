@@ -705,6 +705,11 @@ void object_walk(struct object *start, const object_visitor_t *v, void *ud);
 // its own object's state and drives no line, so the order is not load-bearing.
 void object_power_on_tree(struct object *root);
 
+// Run every class's reset (object_life_t) over the subtree at `root`: the
+// machine's /RESET line reaching each object on it.  A reset drives no
+// output, so the order is not load-bearing.
+void object_reset_tree(struct object *root);
+
 // === Node and resolution =====================================================
 
 // Resolution returns a node = (object, member, index). The node is the

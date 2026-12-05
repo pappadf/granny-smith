@@ -2094,7 +2094,7 @@ static DEF_METHOD(scsi_method_attach_cdrom) {
     if (!cfg)
         return val_err("scsi.attach_cdrom: emulator not initialised");
     scsi_t *bus = (scsi_t *)object_data(self);
-    return val_bool(system_attach_scsi_cdrom(cfg, bus ? bus : cfg->scsi, argv[0].s, (int)id));
+    return val_bool(system_attach_scsi_cdrom(cfg, bus ? bus : system_scsi_bus("scsi"), argv[0].s, (int)id));
 }
 
 static const arg_decl_t scsi_attach_args[] = {
@@ -2182,6 +2182,10 @@ void scsi_set_controller_class(scsi_t *bus, const char *chip) {
 }
 
 // The bus's own node (see the header).
+const char *scsi_bus_id(const scsi_t *bus) {
+    return bus ? bus->path + strlen("machine.") : NULL;
+}
+
 struct object *scsi_bus_object(scsi_t *bus) {
     return bus ? bus->bus_object : NULL;
 }

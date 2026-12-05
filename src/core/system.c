@@ -198,26 +198,37 @@ static void construction_misuse(const char *accessor) {
     GS_ASSERTF(false, "%s() names the active machine; a constructor uses its own cfg", accessor);
 }
 
+// The running machine's input devices, found by role: its ADB bus, else the
+// quadrature mouse and the M0110 keyboard of a compact PAL board.  None on a
+// Lisa (its COPS takes host input through the substrate).
+static adb_t *input_adb(void) {
+    return global_emulator ? machine_find_role("adb", 0) : NULL;
+}
+static mouse_t *input_mouse(void) {
+    return global_emulator ? machine_find_role("mouse", 0) : NULL;
+}
+static keyboard_t *input_keyboard(void) {
+    return global_emulator ? machine_find_role("keyboard", 0) : NULL;
+}
+
 // System-level mouse input wrapper: routes input to appropriate mouse device model
 void system_mouse_update(bool button, int dx, int dy) {
-    if (!global_emulator)
-        return;
-    if (global_emulator->adb)
-        adb_mouse_event(global_emulator->adb, button, dx, dy);
-    else if (global_emulator->mouse)
-        mouse_update(global_emulator->mouse, button, dx, dy);
+    adb_t *adb = input_adb();
+    mouse_t *mouse = adb ? NULL : input_mouse();
+    if (adb)
+        adb_mouse_event(adb, button, dx, dy);
+    else if (mouse)
+        mouse_update(mouse, button, dx, dy);
 }
 
 // True while key transitions still wait in the machine's keyboard queue (ADB
 // keyboard or the Plus's M0110A); the Lisa's COPS FIFO is not covered.
 bool system_keyboard_input_pending(void) {
-    if (!global_emulator)
-        return false;
-    if (global_emulator->adb)
-        return adb_keyboard_input_pending(global_emulator->adb);
-    if (global_emulator->keyboard)
-        return keyboard_input_pending(global_emulator->keyboard);
-    return false;
+    adb_t *adb = input_adb();
+    if (adb)
+        return adb_keyboard_input_pending(adb);
+    keyboard_t *keyboard = input_keyboard();
+    return keyboard && keyboard_input_pending(keyboard);
 }
 
 // True while host mouse input still waits for the guest to take it (ADB:
@@ -225,27 +236,25 @@ bool system_keyboard_input_pending(void) {
 // quadrature: motion counts still to play out).  Lisa and machines without
 // either path answer false.
 bool system_mouse_input_pending(void) {
-    if (!global_emulator)
-        return false;
-    if (global_emulator->adb)
-        return adb_mouse_input_pending(global_emulator->adb);
-    if (global_emulator->mouse)
-        return mouse_input_pending(global_emulator->mouse);
-    return false;
+    adb_t *adb = input_adb();
+    if (adb)
+        return adb_mouse_input_pending(adb);
+    mouse_t *mouse = input_mouse();
+    return mouse && mouse_input_pending(mouse);
 }
 
 // Injects mouse movement deltas without changing button state.
 // Routes to the appropriate hardware path (ADB or quadrature).
 // Returns true if deltas were injected, false if no mouse device is available.
 bool system_mouse_move(int dx, int dy) {
-    if (!global_emulator)
-        return false;
-    if (global_emulator->adb) {
-        adb_mouse_move(global_emulator->adb, dx, dy);
+    adb_t *adb = input_adb();
+    if (adb) {
+        adb_mouse_move(adb, dx, dy);
         return true;
     }
-    if (global_emulator->mouse) {
-        mouse_move(global_emulator->mouse, dx, dy);
+    mouse_t *mouse = input_mouse();
+    if (mouse) {
+        mouse_move(mouse, dx, dy);
         return true;
     }
     return false;
@@ -258,20 +267,21 @@ bool system_mouse_pending_adb(int *dx, int *dy) {
         *dx = 0;
     if (dy)
         *dy = 0;
-    if (!global_emulator || !global_emulator->adb)
+    adb_t *adb = input_adb();
+    if (!adb)
         return false;
-    adb_mouse_pending(global_emulator->adb, dx, dy);
+    adb_mouse_pending(adb, dx, dy);
     return true;
 }
 
 // System-level keyboard input wrapper: routes input to appropriate keyboard device model
 void system_keyboard_update(key_event_t event, int key) {
-    if (!global_emulator)
-        return;
-    if (global_emulator->adb)
-        adb_keyboard_event(global_emulator->adb, event, key);
-    else if (global_emulator->keyboard)
-        keyboard_update(global_emulator->keyboard, event, key);
+    adb_t *adb = input_adb();
+    keyboard_t *keyboard = adb ? NULL : input_keyboard();
+    if (adb)
+        adb_keyboard_event(adb, event, key);
+    else if (keyboard)
+        keyboard_update(keyboard, event, key);
 }
 
 // Hardware RESET line: calls the machine's reset handler to reinitialize
@@ -333,10 +343,6 @@ void system_machine_power_cycle(void) {
     // power_on over the machine's tree: each class's own (DRAM loses its
     // contents, the ADB devices lose power, ...)
     object_power_on_tree(machine_object());
-    // What the tree does not reach yet: an ADB transceiver with no node of
-    // its own (the families that have not taken theirs)
-    if (!adb_object(cfg->adb))
-        adb_power_on(cfg->adb); // the ADB bus is powered by the machine
     // State a power-up initialises and /RESET does not (machine_profile.h).
     if (cfg->machine && cfg->machine->substrate->power_on)
         cfg->machine->substrate->power_on(cfg);
@@ -366,31 +372,13 @@ void system_machine_power_cycle(void) {
 void system_reset_common_devices(config_t *cfg) {
     if (!cfg)
         return;
-    if (cfg->scsi)
-        // A reset condition on the wire: the bus goes free and every target
-        // returns to its power-on state (scsi_bus_reset, called from
-        // scsi_reset); on a 5380 machine the chip's registers clear too.
-        scsi_reset_pin(cfg->scsi);
-    // The second bus is on the same net: a CD the OS locked with PREVENT
-    // ALLOW MEDIUM REMOVAL on the 7500/8500/9500's 53C94 bus is released by
-    // a restart, as on the first.
-    if (cfg->scsi2)
-        scsi_reset_pin(cfg->scsi2);
-    // Both VIAs: on the net per the Guide's destination list, and the reason
-    // the ROM overlay comes back (VIA1's Overlay output goes high when the
-    // chip resets).  via2 is NULL on the single-VIA machines.
-    if (cfg->via1)
-        via_reset(cfg->via1);
-    // ...and with VIA1 no longer driving PB2, the RTC's /CE floats high: the
-    // clock chip (battery-backed, not on the net itself) abandons any transfer
-    // the guest left half-done and lets go of its data line.
-    rtc_deselect(cfg->rtc);
-    if (cfg->via2)
-        via_reset(cfg->via2);
-    if (cfg->scc)
-        scc_reset(cfg->scc); // "MC68000, VIA, SWIM, SCC, SCSI, BBU"
-    if (cfg->floppy)
-        floppy_reset(cfg->floppy); // the SWIM of that list; media survive
+    // Each object on the net, by its class's reset: the SCSI buses (a reset
+    // condition on the wire frees the bus and returns every target to its
+    // power-on state; a 5380's registers clear too), both VIAs (VIA1's
+    // Overlay output goes high, which is why the ROM overlay comes back), the
+    // RTC (its /CE floats once VIA1 lets go of PB2), the SCC and the floppy
+    // chip ("MC68000, VIA, SWIM, SCC, SCSI, BBU")
+    object_reset_tree(machine_object());
     if (cfg->nubus)
         nubus_reset(cfg->nubus); // each populated card → power-on state
     if (cfg->pci)
@@ -594,8 +582,29 @@ bool system_fd_present(int drive) {
 // position the configuration left empty has none), never more than the
 // controller's two.  Drive selection is bounded by this, not by
 // FLOPPY_NUM_DRIVES -- a one-drive Mac has no drive 1 to pick.
+// The running machine's floppy module (see the header).
+floppy_t *system_floppy(void) {
+    struct object *o;
+    for (int n = 0; (o = machine_find_role_node("floppy_controller", n)) != NULL; n++) {
+        floppy_t *f = floppy_from_object(o);
+        if (f)
+            return f;
+    }
+    return NULL;
+}
+
+// The running machine's SCSI bus by storage id (see the header).
+scsi_t *system_scsi_bus(const char *id) {
+    scsi_t *bus;
+    for (int n = 0; id && (bus = machine_find_role("scsi_bus", n)) != NULL; n++)
+        if (strcmp(scsi_bus_id(bus), id) == 0)
+            return bus;
+    return NULL;
+}
+
 static int sys_fd_count(config_t *cfg) {
-    int n = cfg->floppy ? floppy_drive_count(cfg->floppy) : profile_floppy_count(cfg->machine);
+    floppy_t *floppy = system_floppy();
+    int n = floppy ? floppy_drive_count(floppy) : profile_floppy_count(cfg->machine);
     return n > FLOPPY_NUM_DRIVES ? FLOPPY_NUM_DRIVES : n;
 }
 
@@ -682,7 +691,7 @@ static int do_attach_hd_on(struct scsi *bus, const char *path, int scsi_id) {
     // `attach_hd` on an unopenable file printed "Failed to open image" and then
     // answered true -- and once insert() started reporting its attach result,
     // a test could assert on a lie.
-    return system_attach_scsi_hd(config, bus ? bus : config->scsi, path, scsi_id) ? 0 : -1;
+    return system_attach_scsi_hd(config, bus ? bus : system_scsi_bus("scsi"), path, scsi_id) ? 0 : -1;
 }
 
 static int do_attach_hd(const char *path, int scsi_id) {
@@ -1290,7 +1299,7 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     // there is an ADB bus, else the substrate's own name for it (the Lisa's
     // COPS) or the neutral default (a Plus).
     const machine_substrate_t *substrate = cfg->machine->substrate;
-    if (cfg->adb)
+    if (machine_find_role_node("adb", 0))
         adb_bus_describe("ADB", "Apple Desktop Bus: keyboard and mouse");
     else
         adb_bus_describe(substrate ? substrate->input_label : NULL, substrate ? substrate->input_doc : NULL);
@@ -1316,7 +1325,7 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     // The new machine takes the AppleTalk cable.  The one it replaced came
     // off it when it was destroyed, its sessions closing as a server sees a
     // Mac vanish; the network itself is untouched.
-    atalk_conn_plug(cfg->atalk);
+    atalk_conn_plug(machine_find_role("appletalk", 0));
 
     // Cold boot: stamp out a manifest documenting what was set up.  Skipped
     // on checkpoint restore — the manifest is fixed at original creation
@@ -1611,7 +1620,8 @@ bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, 
 
 // === Media attach ===========================================================
 //
-// The standard substrate implementation over cfg->floppy + cfg->scsi/scsi2, bound
+// The standard substrate implementation over the machine's floppy module and
+// its SCSI buses (found by role), bound
 // into every Mac substrate's vtable (the Lisa implements its own: parallel
 // FDC + ProFile).  It hands an opened image to the same device paths a fresh
 // mount uses, minus the open-by-path step.
@@ -1622,11 +1632,12 @@ bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, 
 // The machine-level SCSI bus a media bus names (machine.scsi, machine.scsi2),
 // or NULL for any other bus kind or a machine without it.
 static scsi_t *media_scsi_bus(config_t *cfg, media_bus_t bus) {
+    (void)cfg;
     switch (bus) {
     case MEDIA_BUS_SCSI:
-        return cfg->scsi;
+        return system_scsi_bus("scsi");
     case MEDIA_BUS_SCSI2:
-        return cfg->scsi2;
+        return system_scsi_bus("scsi2");
     default:
         return NULL;
     }
@@ -1655,7 +1666,11 @@ int system_media_attach_std(config_t *cfg, const media_slot_t *slot) {
 // The SCSI bus of the PCI slot card a MEDIA_BUS_CARD unit names, or NULL.
 struct scsi *system_card_scsi_bus(config_t *cfg, int unit) {
     int slot = unit / CARD_SCSI_IDS;
-    return (cfg && unit >= 0 && slot < CARD_SCSI_SLOTS) ? cfg->card_scsi[slot] : NULL;
+    if (!cfg || unit < 0 || slot >= CARD_SCSI_SLOTS)
+        return NULL;
+    char id[16];
+    snprintf(id, sizeof id, "pci_%d", slot); // machine_card_scsi_buses' storage id
+    return system_scsi_bus(id);
 }
 
 // Attach one opened medium to a named SCSI bus: a machine may have more than
@@ -1727,7 +1742,7 @@ bool system_media_present_std(config_t *cfg, media_bus_t bus, int unit) {
 int system_media_eject_std(config_t *cfg, media_bus_t bus, int unit) {
     switch (bus) {
     case MEDIA_BUS_FLOPPY:
-        return (cfg->floppy && unit >= 0 && floppy_drive_eject(cfg->floppy, (unsigned)unit)) ? 0 : -1;
+        return (system_floppy() && unit >= 0 && floppy_drive_eject(system_floppy(), (unsigned)unit)) ? 0 : -1;
     case MEDIA_BUS_SCSI:
     case MEDIA_BUS_SCSI2:
         return system_media_eject_scsi_bus(media_scsi_bus(cfg, bus), unit);

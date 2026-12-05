@@ -82,14 +82,6 @@ bool machine_build_owns(const config_t *cfg, const void *state);
 // stops after the current object.
 void machine_build_fail(const char *why);
 
-// --- The /RESET net ----------------------------------------------------------
-
-// Reset each child of `board` named in `net` (NULL-terminated) that the
-// machine has: its class's reset (object_life_t.reset), the state the chip's
-// /RESET pin gives it.  A family's bus reset names its net; a name the
-// machine was built without is skipped.
-void machine_reset_net(config_t *cfg, struct object *board, const char *const *net);
-
 // --- The dry run ------------------------------------------------------------
 
 // Every object a build of `family` with `params` would make, without making

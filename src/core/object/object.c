@@ -2481,3 +2481,19 @@ void object_power_on_tree(struct object *root) {
         cls->life->power_on(root->instance_data);
     object_each_attached_ordered(root, power_on_visit, NULL);
 }
+
+// Reset one object, then its attached children in attach order.
+static void reset_visit(struct object *parent, struct object *child, void *ud) {
+    (void)parent;
+    (void)ud;
+    object_reset_tree(child);
+}
+
+void object_reset_tree(struct object *root) {
+    if (!root)
+        return;
+    const class_desc_t *cls = root->cls;
+    if (cls && cls->life && cls->life->reset)
+        cls->life->reset(root->instance_data);
+    object_each_attached_ordered(root, reset_visit, NULL);
+}

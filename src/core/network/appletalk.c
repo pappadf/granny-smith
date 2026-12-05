@@ -2843,6 +2843,7 @@ static const object_life_t atalk_link_life = {.save = atalk_link_life_save, .loa
 
 static const class_desc_t atalk_link_class = {
     .name = "atalk_link",
+    .role = "appletalk",
     .doc = "This machine's AppleTalk link: its end of the network cable, on the serial controller or Ethernet",
     .life = &atalk_link_life,
 };

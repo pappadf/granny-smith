@@ -324,6 +324,7 @@ static const object_build_ops_t mouse_build = {.construct = mouse_build_construc
 const class_desc_t mouse_object_class = {
     .build = &mouse_build,
     .name = "quadrature_mouse",
+    .role = "mouse",
     .doc = "The quadrature mouse: motion counts and the button, on the SCC and the VIA",
     .life = &mouse_life,
 };

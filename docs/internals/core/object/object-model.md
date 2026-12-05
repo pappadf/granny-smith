@@ -760,8 +760,10 @@ paths, classes and parameters.  Two things use that list:
   declared, fails at once.
 
 The /RESET net is a lifecycle operation too: `object_life_t.reset` is
-what a chip's /RESET pin does to it, and a family's bus reset names its
-net (`machine_reset_net`).
+what the machine's /RESET line does to an object (a class not on the net
+has none), and the shared part of every board's bus reset is a walk of
+the machine's tree (`object_reset_tree`, from
+`system_reset_common_devices`).
 
 ## Machine lifecycle
 
