@@ -385,6 +385,14 @@ static void part_load_v8(void *obj, checkpoint_t *cp) {
 // Init / teardown
 // ============================================================
 
+static const object_life_t v8_board_life = {.save = part_save_v8, .load = part_load_v8};
+
+static const class_desc_t v8_board_class = {
+    .name = "v8_board",
+    .doc = "The V8 / Sonora decoder: the RAM decode and map select, the ROM overlay, the I/O island and the video",
+    .life = &v8_board_life,
+};
+
 static int v8_init(config_t *cfg, checkpoint_t *cp) {
     const v8_board_t *b = v8_board(cfg);
     const v8_chip_ops_t *ops = v8_ops(cfg);
@@ -394,6 +402,7 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
         return -1;
     }
     cfg->machine_context = st;
+    machine_board_node(cfg, &v8_board_class);
 
     m68k_board_build_core(cfg, &ops->desc, cp);
     machine_part_irq(cfg, cp);
@@ -459,7 +468,7 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
     v8_io_bind(cfg);
     ops->memory_layout_init(cfg);
 
-    machine_part_obj(cfg, cp, "v8", part_save_v8, part_load_v8, cfg);
+    machine_part_object(cfg, cp, cfg->board_object);
     machine_part_step(cfg, cp, v8_map_select_step, cfg); // the map RvDataB selects (loaded, or its reset value)
 
     machine_part_pmmu(cfg, cp, st->mmu, cfg->via1, NULL);
