@@ -264,7 +264,7 @@ int machine_build(config_t *cfg, checkpoint_t *cp, const object_build_ops_t *fam
 
 checkpoint_t *machine_build_checkpoint(void) {
     GS_ASSERTF(s_running, "machine_build_checkpoint outside a build");
-    return s_cp;
+    return s_running ? s_cp : NULL;
 }
 
 void *machine_built_state(config_t *cfg, struct object *node) {
