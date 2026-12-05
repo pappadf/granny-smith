@@ -27,7 +27,7 @@ end
 -- three physical spaces a bare address cannot name).
 -- The MMU: the Lisa's is board logic (machine.board.mmu), the others' the CPU's.
 local function mmu()
-    return machine.id == "lisa" and machine.board.mmu or machine.board.mmu
+    return machine.id == "lisa" and machine.board.mmu or machine.cpu.mmu
 end
 
 local function check_mmu(physical_ok)
