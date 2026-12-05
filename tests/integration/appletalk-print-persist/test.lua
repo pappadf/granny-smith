@@ -11,10 +11,10 @@
 local mac = dofile("../lib/mac.lua")
 
 local function click(x, y, settle)
-    machine.adb.mouse.move(x, y)
+    machine.input.mouse.move(x, y)
     machine.scheduler.run(2000000)
-    machine.adb.mouse.click(true)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
     mac.wait_mouse_taken(100000000)
     machine.scheduler.run(settle)
 end
@@ -22,13 +22,13 @@ end
 -- Apple menu -> Chooser -> LaserWriter -> "requires AppleTalk" OK -> the
 -- printer -> close.
 local function choose_printer()
-    machine.adb.mouse.move(25, 10)
+    machine.input.mouse.move(25, 10)
     machine.scheduler.run(2000000)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     machine.scheduler.run(4000000)
-    machine.adb.mouse.move(25, 123)
+    machine.input.mouse.move(25, 123)
     machine.scheduler.run(4000000)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     machine.scheduler.run(60000000)
     click(165, 135, 20000000)
     click(187, 206, 60000000)
@@ -38,14 +38,14 @@ end
 
 -- Double-click the Macintosh HD icon to open its window.
 local function open_disk()
-    machine.adb.mouse.move(470, 52)
+    machine.input.mouse.move(470, 52)
     machine.scheduler.run(2000000)
-    machine.adb.mouse.click(true)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
     mac.wait_mouse_taken(100000000)
     machine.scheduler.run(80000)
-    machine.adb.mouse.click(true)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
     mac.wait_mouse_taken(100000000)
     machine.scheduler.run(40000000)
 end
@@ -54,13 +54,13 @@ end
 -- and the connection has closed.
 local function print_directory()
     local want = appletalk.printer.documents + 1
-    machine.adb.mouse.move(53, 10)
+    machine.input.mouse.move(53, 10)
     machine.scheduler.run(2000000)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     machine.scheduler.run(4000000)
-    machine.adb.mouse.move(100, 203)
+    machine.input.mouse.move(100, 203)
     machine.scheduler.run(4000000)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     machine.scheduler.run(60000000)
     click(452, 45, 2000000)
     local n = 0

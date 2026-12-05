@@ -58,30 +58,30 @@ local target = F"${vars.WORK_DIR}/mklinux-single.img"
 -- so the path has to be walked in steps with guest ticks between them; a warp
 -- from press point to release point reads as a click and drops the drag.
 local function drag(x1, y1, x2, y2)
-    machine.adb.mouse.move(x1, y1, "global")
+    machine.input.mouse.move(x1, y1, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(10)
-    machine.adb.mouse.move((x1 + (x2 - x1) // 4), (y1 + (y2 - y1) // 4), "global")
+    machine.input.mouse.move((x1 + (x2 - x1) // 4), (y1 + (y2 - y1) // 4), "global")
     mac.run_ticks(8)
-    machine.adb.mouse.move((x1 + (x2 - x1) // 2), (y1 + (y2 - y1) // 2), "global")
+    machine.input.mouse.move((x1 + (x2 - x1) // 2), (y1 + (y2 - y1) // 2), "global")
     mac.run_ticks(8)
-    machine.adb.mouse.move((x1 + 3 * (x2 - x1) // 4), (y1 + 3 * (y2 - y1) // 4), "global")
+    machine.input.mouse.move((x1 + 3 * (x2 - x1) // 4), (y1 + 3 * (y2 - y1) // 4), "global")
     mac.run_ticks(8)
-    machine.adb.mouse.move(x2, y2, "global")
+    machine.input.mouse.move(x2, y2, "global")
     mac.run_ticks(12)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(10)
 end
 
 -- Option-double-click: open the folder AND close the window it lives in, so the
 -- screen never accumulates windows the later coordinates are measured against.
 local function option_double_click(x, y)
-    machine.adb.keyboard.down("option")
+    machine.input.keyboard.down("option")
     mac.run_ticks(6)
     mac.double_click(x, y)
     mac.run_ticks(10)
-    machine.adb.keyboard.up("option")
+    machine.input.keyboard.up("option")
     mac.run_ticks(10)
 end
 
@@ -89,24 +89,24 @@ end
 -- release.  A plain click() cannot do this — the Menu Manager tracks the
 -- selection while the button is held.
 local function menu_pick(title_x, title_y, item_x, item_y)
-    machine.adb.mouse.move(100, 300, "global")
+    machine.input.mouse.move(100, 300, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.move(title_x, title_y, "global")
+    machine.input.mouse.move(title_x, title_y, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(40)
-    machine.adb.mouse.move(item_x, item_y, "global")
+    machine.input.mouse.move(item_x, item_y, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(60)
 end
 
 local function cmd_key(code)
-    machine.adb.keyboard.down("command")
+    machine.input.keyboard.down("command")
     mac.run_ticks(6)
-    machine.adb.keyboard.press(code)
+    machine.input.keyboard.press(code)
     mac.run_ticks(6)
-    machine.adb.keyboard.up("command")
+    machine.input.keyboard.up("command")
     mac.run_ticks(20)
 end
 
@@ -129,7 +129,7 @@ end
 -- failed every command after it.
 local function pdisk_line(text, steady)
     machine.scheduler.run(steady)
-    machine.adb.keyboard.type(text)
+    machine.input.keyboard.type(text)
     machine.scheduler.run(300000000)
 end
 
@@ -147,18 +147,18 @@ local function phase1_boot()
     -- — so a file this phase creates and a later phase modifies keeps
     -- crDat < mdDat.
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
-    machine.rtc.time = 0xE1000000
-    machine.scsi.bus.attach_hd(host_hd, 0)
-    machine.scsi.bus.attach_hd(target, 1)
-    machine.scsi.bus.attach_cdrom(dr3_iso, 3)
+    machine.board.amic.rtc.time = 0xE1000000
+    machine.board.amic.scsi[0].bus.attach_hd(host_hd, 0)
+    machine.board.amic.scsi[0].bus.attach_hd(target, 1)
+    machine.board.amic.scsi[0].bus.attach_cdrom(dr3_iso, 3)
 
-    assert(machine.scsi.bus.device[1].type == "hd", "SCSI 1 is not a hard disk")
-    assert(not machine.scsi.bus.device[1].read_only, "SCSI 1 target drive is read-only")
+    assert(machine.board.amic.scsi[0].bus.device[1].type == "hd", "SCSI 1 is not a hard disk")
+    assert(not machine.board.amic.scsi[0].bus.device[1].read_only, "SCSI 1 target drive is read-only")
     -- The DR3 image is a bare hybrid ISO — zeros at block 0, HFS at 1024,
     -- ISO9660 at 32768 — so it attaches at the 2048-byte CD default rather than
     -- at a block size read from a Driver Descriptor Map.  It still mounts:
     -- system.c reads a DDM only when the 'ER' signature is there.
-    assert(machine.scsi.bus.device[3].block_size == 2048, F"SCSI 3 block_size ${machine.scsi.bus.device[3].block_size}, want 2048 (the DDM-less CD default)")
+    assert(machine.board.amic.scsi[0].bus.device[3].block_size == 2048, F"SCSI 3 block_size ${machine.board.amic.scsi[0].bus.device[3].block_size}, want 2048 (the DDM-less CD default)")
     -- The target is RAW.  Phase 2 starts from a blank disk.
     assert(not gs.ok(function() return files.partmap(target) end), "the target drive already carries a partition map")
 
@@ -200,13 +200,13 @@ local function phase2_drive_setup()
 
     -- Partitioning Scheme -> `1 Partition`: one Mac OS volume spanning the
     -- drive, which the next step shrinks.
-    machine.adb.mouse.move(250, 97, "global")
+    machine.input.mouse.move(250, 97, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(50)
-    machine.adb.mouse.move(220, 128, "global")
+    machine.input.mouse.move(220, 128, "global")
     mac.run_ticks(40)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(60)
     mac.wait_stable(900000000)
 
@@ -215,9 +215,9 @@ local function phase2_drive_setup()
     -- 40 MB AND `Extra`, Type **Unallocated**, 129 MB — Drive Setup declining
     -- to spread the volume over the whole drive is what leaves pdisk somewhere
     -- to put root and swap.
-    machine.adb.keyboard.type("40")
+    machine.input.keyboard.type("40")
     machine.scheduler.run(60000000)
-    machine.adb.keyboard.press("Tab")
+    machine.input.keyboard.press("Tab")
     machine.scheduler.run(200000000)
     mac.wait_stable(900000000)
     mac.check_ex("unallocated.png", 0, 440, 20, 640)
@@ -356,15 +356,15 @@ local function phase5_bless()
     -- Close EVERY window first — Cmd-Option-W, the Finder's close-all — so the
     -- two that matter open at the positions these coordinates were measured at
     -- instead of on top of whatever phase 4 left behind.
-    machine.adb.keyboard.down("command")
+    machine.input.keyboard.down("command")
     mac.run_ticks(6)
-    machine.adb.keyboard.down("option")
+    machine.input.keyboard.down("option")
     mac.run_ticks(6)
-    machine.adb.keyboard.press(0x0D)
+    machine.input.keyboard.press(0x0D)
     mac.run_ticks(6)
-    machine.adb.keyboard.up("option")
+    machine.input.keyboard.up("option")
     mac.run_ticks(6)
-    machine.adb.keyboard.up("command")
+    machine.input.keyboard.up("command")
     mac.wait_stable(900000000)
     mac.check_ex("bare-desktop.png", 0, 440, 20, 640)
 
@@ -392,7 +392,7 @@ local function phase6_publish()
     -- guest's disk cache long after the progress dialog is gone: an export
     -- taken straight after the drags shows only the first file (measured).
     shut_down()
-    machine.scsi.bus.device[1].image.export(F"${vars.WORK_DIR}/mklinux-single-macos.img")
+    machine.board.amic.scsi[0].bus.device[1].image.export(F"${vars.WORK_DIR}/mklinux-single-macos.img")
 
     -- The map both tools built between them.
     files.partmap(F"${vars.WORK_DIR}/mklinux-single-macos.img")

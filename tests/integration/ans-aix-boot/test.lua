@@ -98,10 +98,10 @@ local function aix_boot()
     local saw_console = 0
     for i = 0, 749 do
         machine.scheduler.run(20000000)
-        if gs.contains(machine.lcd.text, "890") then
+        if gs.contains(machine.board.pci_bridge[0].gc.lcd.text, "890") then
             saw_scsi2 = 1
         end
-        if gs.contains(machine.lcd.text, "868") then
+        if gs.contains(machine.board.pci_bridge[0].gc.lcd.text, "868") then
             saw_integrated = 1
         end
     end
@@ -109,7 +109,7 @@ local function aix_boot()
     -- --- The machine identified itself ---------------------------------
     -- The firmware's diagnostic port carries the POST and probe narration
     -- whatever the console is; without `?esb` there is no AIX path at all.
-    local narration = machine.scc.a.sent()
+    local narration = machine.board.pci_bridge[0].gc.serial.a.sent()
     assert(gs.contains(narration, "ShinerESB"), "the machine did not identify as a Network Server")
     -- The GBUS island answered: POST reads the Ethernet address PROM, and
     -- every access to that chip select is also the MP doorbell.
@@ -144,16 +144,16 @@ local function aix_boot()
     -- sampled straight past it.
     for i = 0, 9799 do
         machine.scheduler.run(5000000)
-        if gs.contains(machine.lcd.text, "868") then
+        if gs.contains(machine.board.pci_bridge[0].gc.lcd.text, "868") then
             saw_integrated = 1
         end
-        if gs.contains(machine.lcd.text, "723") then
+        if gs.contains(machine.board.pci_bridge[0].gc.lcd.text, "723") then
             saw_cdrom = 1
         end
-        if gs.contains(machine.lcd.text, "512") then
+        if gs.contains(machine.board.pci_bridge[0].gc.lcd.text, "512") then
             saw_base = 1
         end
-        if gs.contains(machine.lcd.text, "C31") then
+        if gs.contains(machine.board.pci_bridge[0].gc.lcd.text, "C31") then
             saw_console = 1
             break
         end

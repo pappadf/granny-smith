@@ -68,24 +68,24 @@ local function phase1_host_desktop()
     -- ValidCatalogEntry requires (a violation hangs any app launch).
     -- Reproducible and correct.
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
-    machine.rtc.time = 0xE0000000
-    machine.scsi.bus.attach_hd(host_hd, 0)
-    machine.scsi.bus.attach_hd(target, 1)
-    machine.scsi.bus.attach_cdrom(ddk_cd, 3)
+    machine.board.amic.rtc.time = 0xE0000000
+    machine.board.amic.scsi[0].bus.attach_hd(host_hd, 0)
+    machine.board.amic.scsi[0].bus.attach_hd(target, 1)
+    machine.board.amic.scsi[0].bus.attach_cdrom(ddk_cd, 3)
 
     -- The bus, before anything boots: what Drive Setup and the installer will
     -- each be handed.  The blank drive is the Apple-branded mechanism...
-    assert(machine.scsi.bus.device[1].type == "hd", "SCSI 1 is not a hard disk")
-    assert(machine.scsi.bus.device[1].vendor == "QUANTUM ", "SCSI 1 unexpected vendor")
-    assert(machine.scsi.bus.device[1].product == "LP240S GM240S01X", "SCSI 1 unexpected product")
-    assert(not machine.scsi.bus.device[1].read_only, "SCSI 1 target drive is read-only")
+    assert(machine.board.amic.scsi[0].bus.device[1].type == "hd", "SCSI 1 is not a hard disk")
+    assert(machine.board.amic.scsi[0].bus.device[1].vendor == "QUANTUM ", "SCSI 1 unexpected vendor")
+    assert(machine.board.amic.scsi[0].bus.device[1].product == "LP240S GM240S01X", "SCSI 1 unexpected product")
+    assert(not machine.board.amic.scsi[0].bus.device[1].read_only, "SCSI 1 target drive is read-only")
     -- ...and the disc is a CD, read-only, with the block size a CD-ROM drive
     -- powers on with: 2048, the Mode 1 sector, whatever unit the disc's own
     -- Driver Descriptor Map addresses its partition map in.
-    assert(machine.scsi.bus.device[3].type == "cdrom", "SCSI 3 is not a CD-ROM")
-    assert(machine.scsi.bus.device[3].read_only, "SCSI 3 CD-ROM is not read-only")
-    assert(machine.scsi.bus.device[3].present, "SCSI 3 has no medium")
-    assert(machine.scsi.bus.device[3].block_size == 2048, F"SCSI 3 block_size ${machine.scsi.bus.device[3].block_size}, want 2048 (a CD-ROM's Mode 1 sector)")
+    assert(machine.board.amic.scsi[0].bus.device[3].type == "cdrom", "SCSI 3 is not a CD-ROM")
+    assert(machine.board.amic.scsi[0].bus.device[3].read_only, "SCSI 3 CD-ROM is not read-only")
+    assert(machine.board.amic.scsi[0].bus.device[3].present, "SCSI 3 has no medium")
+    assert(machine.board.amic.scsi[0].bus.device[3].block_size == 2048, F"SCSI 3 block_size ${machine.board.amic.scsi[0].bus.device[3].block_size}, want 2048 (a CD-ROM's Mode 1 sector)")
 
     -- Chip init, bus scan, driver load, DQE post; parks in WaitForPollDrive.
     machine.scheduler.run(360000000)
@@ -116,7 +116,7 @@ local function phase1_host_desktop()
     -- mounted — it did when the bay attached at the DDM's 512 and the driver
     -- re-blocked it — but the auto-opened CD window in the golden below does,
     -- and phase 2 needs that anyway since Drive Setup 2.0d5c2 is read off it.
-    assert(machine.scsi.bus.device[3].block_size == 2048, F"SCSI 3 block_size ${machine.scsi.bus.device[3].block_size}, want 2048 (the CD driver re-blocked it)")
+    assert(machine.board.amic.scsi[0].bus.device[3].block_size == 2048, F"SCSI 3 block_size ${machine.board.amic.scsi[0].bus.device[3].block_size}, want 2048 (the CD driver re-blocked it)")
 
     -- The desktop: `Macintosh HD`, the auto-opened `Mac OS 8 DDK 0.4` CD window
     -- with its 9 items, and NO icon for the unformatted target drive.  The
@@ -131,13 +131,13 @@ end
 -- selection while the button is held, and a press-and-release in place just
 -- re-picks the current item.
 local function popup_pick(px, py, ix, iy)
-    machine.adb.mouse.move(px, py, "global")
+    machine.input.mouse.move(px, py, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(40)
-    machine.adb.mouse.move(ix, iy, "global")
+    machine.input.mouse.move(ix, iy, "global")
     mac.run_ticks(40)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
 end
 
 -- Phase 2 — initialize the target with Drive Setup 2.0d5c2 off the DDK CD.
@@ -256,7 +256,7 @@ end
 -- prints the table into the test log, so a change of layout is readable as a
 -- diff rather than only as a count going wrong.
 local function phase2_export_formatted()
-    machine.scsi.bus.device[1].image.export(F"${vars.WORK_DIR}/formatted.img")
+    machine.board.amic.scsi[0].bus.device[1].image.export(F"${vars.WORK_DIR}/formatted.img")
     files.partmap(F"${vars.WORK_DIR}/formatted.img")
     assert(#files.list(F"${vars.WORK_DIR}/formatted.img") == 7, F"formatted drive has ${#files.list(F\"${vars.WORK_DIR}/formatted.img\")} partitions, want 7 (a Drive Setup 2.0d5c2 map)")
     -- The HFS volume is real and readable: a freshly initialized one, so its

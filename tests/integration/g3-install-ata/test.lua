@@ -26,13 +26,13 @@ if mac.have_media(cd) then
     -- --- A1 ---------------------------------------------------------------------
     assert(files.create(hd, "hd", "HD500SC"), "A1: create the blank disk")
     machine.boot{model = "pmg3dt", ram = 65536, rom = vars.ROM}
-    machine.rtc.time = "2026-10-01T12:00:00"
-    assert(machine.ata.attach_hd(hd, 0), "A1: attach the disk as ATA unit 0")
-    assert(machine.ata.attach_cdrom(cd, 1), "A1: attach the CD as ATAPI unit 1")
-    assert(machine.ata.device[0].type == "hd", "A1: cell 0 does not hold the disk and the CD")
-    assert(machine.ata.device[1].type == "atapi", "A1: cell 0 does not hold the disk and the CD")
-    assert(machine.ata.device[2].type == "none", "A1: cell 0 does not hold the disk and the CD")
-    assert(machine.ata.device[3].type == "none", "A1: cell 0 does not hold the disk and the CD")
+    machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
+    assert(machine.board.grackle.heathrow.ata.attach_hd(hd, 0), "A1: attach the disk as ATA unit 0")
+    assert(machine.board.grackle.heathrow.ata.attach_cdrom(cd, 1), "A1: attach the CD as ATAPI unit 1")
+    assert(machine.board.grackle.heathrow.ata.channel[0].device[0].type == "hd", "A1: cell 0 does not hold the disk and the CD")
+    assert(machine.board.grackle.heathrow.ata.channel[0].device[1].type == "atapi", "A1: cell 0 does not hold the disk and the CD")
+    assert(machine.board.grackle.heathrow.ata.channel[1].device[0].type == "none", "A1: cell 0 does not hold the disk and the CD")
+    assert(machine.board.grackle.heathrow.ata.channel[1].device[1].type == "none", "A1: cell 0 does not hold the disk and the CD")
     machine.scheduler.run(26000000000)
     mac.check_ex("finder-cd.png", 0, 440, 20, 640)
 
@@ -40,7 +40,7 @@ if mac.have_media(cd) then
     gos_install_921("install-finished.png")
     mac.click(453, 288) -- Quit
     mac.run_ticks(900)
-    assert(machine.ata.device[0].image.export(installed), "A2: export the installed disk")
+    assert(machine.board.grackle.heathrow.ata.channel[0].device[0].image.export(installed), "A2: export the installed disk")
 
     -- --- A3 ---------------------------------------------------------------------
     assert(files.path_exists(F"${installed}/partition6/System Folder/System"), "A3: no System on the installed disk")
@@ -48,8 +48,8 @@ if mac.have_media(cd) then
 
     -- --- A4 ---------------------------------------------------------------------
     machine.boot{model = "pmg3dt", ram = 65536, rom = vars.ROM}
-    machine.rtc.time = "2026-10-01T12:00:00"
-    assert(machine.ata.attach_hd(installed, 0), "A4: attach the installed disk as ATA unit 0")
+    machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
+    assert(machine.board.grackle.heathrow.ata.attach_hd(installed, 0), "A4: attach the installed disk as ATA unit 0")
     machine.scheduler.run(24000000000)
     assert(machine.debug.mac.globals.read("DSErrCode") == 0, "A4: a system error during the ATA boot")
     gs.try(function() return machine.screen.save(F"${mac.RESULTS_DIR}/ata-desktop.png") end, nil)

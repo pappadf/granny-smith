@@ -34,18 +34,18 @@ end
 if mac.have_media(cd) then
     -- --- C1: SCSI CD-ROM on MESH ------------------------------------------------
     machine.boot{model = "pmg3dt", ram = 65536, rom = vars.ROM}
-    machine.rtc.time = "2026-10-01T12:00:00"
-    assert(machine.scsi.bus.attach_cdrom(cd, 3), "C1: attach the CD at SCSI id 3")
+    machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
+    assert(machine.board.grackle.heathrow.scsi.bus.attach_cdrom(cd, 3), "C1: attach the CD at SCSI id 3")
     finder("c1-scsi", "finder-cd.png")
 
     -- --- C2: ATAPI CD-ROM on ATA cell 0, device 1 -------------------------------
     machine.boot{model = "pmg3dt", ram = 65536, rom = vars.ROM}
-    machine.rtc.time = "2026-10-01T12:00:00"
-    assert(machine.ata.attach_cdrom(cd, 1), "C2: attach the CD as ATAPI unit 1")
-    assert(machine.ata.device[0].type == "none", "C2: the ATAPI drive is not on cell 0 device 1")
-    assert(machine.ata.device[1].type == "atapi", "C2: the ATAPI drive is not on cell 0 device 1")
-    assert(machine.ata.device[2].type == "none", "C2: the ATAPI drive is not on cell 0 device 1")
-    assert(machine.ata.device[3].type == "none", "C2: the ATAPI drive is not on cell 0 device 1")
+    machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
+    assert(machine.board.grackle.heathrow.ata.attach_cdrom(cd, 1), "C2: attach the CD as ATAPI unit 1")
+    assert(machine.board.grackle.heathrow.ata.channel[0].device[0].type == "none", "C2: the ATAPI drive is not on cell 0 device 1")
+    assert(machine.board.grackle.heathrow.ata.channel[0].device[1].type == "atapi", "C2: the ATAPI drive is not on cell 0 device 1")
+    assert(machine.board.grackle.heathrow.ata.channel[1].device[0].type == "none", "C2: the ATAPI drive is not on cell 0 device 1")
+    assert(machine.board.grackle.heathrow.ata.channel[1].device[1].type == "none", "C2: the ATAPI drive is not on cell 0 device 1")
     finder("c2-atapi", "finder-cd.png")
 else
     mac.skip_test("g3-cd-boot (the Mac OS 9.2.1 CD is not under GS_EXTRA_MEDIA_DIR/macos-9.2.1/ -- see this row's header)")

@@ -59,7 +59,7 @@ local function screen(golden, ceiling)
 end
 
 local function press(code)
-    machine.adb.keyboard.press(code)
+    machine.input.keyboard.press(code)
     machine.scheduler.run(30000000)
 end
 
@@ -93,24 +93,24 @@ local function click_until_handoff(x, y)
 end
 
 local function menu_pick(title_x, title_y, item_x, item_y)
-    machine.adb.mouse.move(100, 300, "global")
+    machine.input.mouse.move(100, 300, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.move(title_x, title_y, "global")
+    machine.input.mouse.move(title_x, title_y, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(40)
-    machine.adb.mouse.move(item_x, item_y, "global")
+    machine.input.mouse.move(item_x, item_y, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(60)
 end
 
 local function cmd_key(code)
-    machine.adb.keyboard.down("command")
+    machine.input.keyboard.down("command")
     mac.run_ticks(6)
-    machine.adb.keyboard.press(code)
+    machine.input.keyboard.press(code)
     mac.run_ticks(6)
-    machine.adb.keyboard.up("command")
+    machine.input.keyboard.up("command")
     mac.run_ticks(20)
 end
 
@@ -127,9 +127,9 @@ local function phase1_hand_off()
     files.cp(tostring(dr3_iso) .. "/partition1/Mac Files/lilo.conf", F"${vars.WORK_DIR}/lilo-pristine.conf")
 
     machine.boot{model = "pm7100", ram = 40960, rom = vars.ROM}
-    machine.rtc.time = 0xE1100000
-    machine.scsi.bus.attach_hd(drive, 0)
-    machine.scsi.bus.attach_cdrom(dr3_iso, 3)
+    machine.board.amic.rtc.time = 0xE1100000
+    machine.board.amic.scsi[0].bus.attach_hd(drive, 0)
+    machine.board.amic.scsi[0].bus.attach_cdrom(dr3_iso, 3)
     machine.scheduler.run(360000000)
 
     -- CLICK UNTIL IT TAKES.  The splash is only up for its ten-second
@@ -156,7 +156,7 @@ local function phase1_hand_off()
     -- way through and writes volume metadata, so a comparison against the
     -- published image is satisfied by Mac OS alone (measured: first difference
     -- at 361479, inside partition 5).  From this instant on, only MkLinux runs.
-    machine.scsi.bus.device[0].image.export(F"${vars.WORK_DIR}/before-install.img")
+    machine.board.amic.scsi[0].bus.device[0].image.export(F"${vars.WORK_DIR}/before-install.img")
     mac.report_perf("pdm-mklinux-install/phase1", machine.scheduler.instr_count)
 end
 
@@ -260,10 +260,10 @@ local function phase2_installer()
     -- FOCUS STARTS ON Ok, NOT ON THE FIELD.  One Tab reaches Password; typing
     -- without it goes nowhere and the form comes back "Password Mismatch".
     press("Tab")
-    machine.adb.keyboard.type("mklinux")
+    machine.input.keyboard.type("mklinux")
     machine.scheduler.run(80000000)
     press("Tab")
-    machine.adb.keyboard.type("mklinux")
+    machine.input.keyboard.type("mklinux")
     machine.scheduler.run(80000000)
     press("Tab")
     press("Return")
@@ -294,7 +294,7 @@ local function phase2_installer()
     -- partition starts at block 82624, byte 42303488 — the first difference
     -- from the drive we booted must be at or past it, because everything before
     -- it is Mac OS's and the installer has no business there.
-    machine.scsi.bus.device[0].image.export(F"${vars.WORK_DIR}/after-install.img")
+    machine.board.amic.scsi[0].bus.device[0].image.export(F"${vars.WORK_DIR}/after-install.img")
     local wrote = files.path_compare(F"${vars.WORK_DIR}/before-install.img", F"${vars.WORK_DIR}/after-install.img")
     echo(F"the drive first differs from its pre-install state at ${wrote}")
     assert(wrote >= 42303488, F"the install first changed byte ${wrote}, which is before the root partition at 42303488 — it did not install where it said it would")
@@ -303,7 +303,7 @@ end
 -- Move `n` rows in the component list.
 function nav(code, n)
     for i = 0, n - 1 do
-        machine.adb.keyboard.press(code)
+        machine.input.keyboard.press(code)
         machine.scheduler.run(15000000)
     end
 end
@@ -311,7 +311,7 @@ end
 -- Move down `steps` rows and untick that component.
 function untick(steps)
     nav(0x3D, steps)
-    machine.adb.keyboard.press("space")
+    machine.input.keyboard.press("space")
     machine.scheduler.run(40000000)
 end
 
@@ -333,17 +333,17 @@ local function phase3_lilo()
     -- Deliberately NOT through a Finder window: what those look like is a
     -- property of the volume's history, and the Apple menu's submenu is
     -- alphabetical and independent of every window on screen.
-    machine.adb.mouse.move(100, 300, "global")
+    machine.input.mouse.move(100, 300, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.move(20, 9, "global")
+    machine.input.mouse.move(20, 9, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(50)
-    machine.adb.mouse.move(100, 132, "global") -- Control Panels (submenu opens)
+    machine.input.mouse.move(100, 132, "global") -- Control Panels (submenu opens)
     mac.run_ticks(60)
-    machine.adb.mouse.move(250, 443, "global") -- MkLinux
+    machine.input.mouse.move(250, 443, "global") -- MkLinux
     mac.run_ticks(40)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     machine.scheduler.run(900000000)
     mac.wait_stable(2000000000)
     mac.check_ex("control-panel.png", 0, 440, 20, 640)
@@ -365,7 +365,7 @@ local function phase3_lilo()
     press("delete")
     press("delete")
     press("delete")
-    machine.adb.keyboard.type("sda6")
+    machine.input.keyboard.type("sda6")
     mac.run_ticks(20)
     mac.check_ex("lilo-conf-edited.png", 0, 440, 20, 640)
 
@@ -389,7 +389,7 @@ local function phase4_publish()
     -- flushed.
     menu_pick(233, 9, 250, 140)
     machine.scheduler.run(600000000)
-    machine.scsi.bus.device[0].image.export(F"${vars.WORK_DIR}/mklinux-single.img")
+    machine.board.amic.scsi[0].bus.device[0].image.export(F"${vars.WORK_DIR}/mklinux-single.img")
 
     -- The map is untouched — the installer formatted INSIDE the partitions.
     files.partmap(F"${vars.WORK_DIR}/mklinux-single.img")

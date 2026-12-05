@@ -28,10 +28,10 @@ local function boot_host()
     -- phases stamped, so files those phases created and this one modifies keep
     -- crDat < mdDat (the condition Copland's ValidCatalogEntry enforces).
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
-    machine.rtc.time = 0xE0100000
-    machine.scsi.bus.attach_hd(host_hd, 0)
-    machine.scsi.bus.attach_hd(target, 1)
-    machine.scsi.bus.attach_cdrom(ddk_cd, 3)
+    machine.board.amic.rtc.time = 0xE0100000
+    machine.board.amic.scsi[0].bus.attach_hd(host_hd, 0)
+    machine.board.amic.scsi[0].bus.attach_hd(target, 1)
+    machine.board.amic.scsi[0].bus.attach_cdrom(ddk_cd, 3)
 
     -- suite-pdm's boot_pdm_75() recipe: chip init and bus scan (no spin-up
     -- wait: the machine's PRAM disables it), then boot blocks to the Finder.
@@ -72,7 +72,7 @@ local function open_installer()
     -- The intervening move is required, not cosmetic: a same-spot warp emits no
     -- ADB motion, so a second click at the same pixel has no fresh position
     -- event to bind to and is dropped (../lib/mac.lua, click()).
-    machine.adb.mouse.move(420, 290, "global")
+    machine.input.mouse.move(420, 290, "global")
     mac.run_ticks(10)
     mac.click(307, 355)
     mac.wait_stable(1000000000)
@@ -114,7 +114,7 @@ end
 
 -- Phase 5 — prove Copland landed, and publish the volume for the boot test.
 local function export_volume()
-    machine.scsi.bus.device[1].image.export(F"${vars.WORK_DIR}/copland-installed.img")
+    machine.board.amic.scsi[0].bus.device[1].image.export(F"${vars.WORK_DIR}/copland-installed.img")
     local root = files.list(F"${vars.WORK_DIR}/copland-installed.img/partition6")
     echo(F"target root: ${root}")
     local mos = files.list(F"${vars.WORK_DIR}/copland-installed.img/partition6/Mac OS Folder")
