@@ -219,6 +219,22 @@ static uint8_t s_sr[64];
 static int s_sr_len;
 static bool s_xcvr_high;
 
+// egret.c builds its object nodes; the suite runs without an object tree.
+struct object *object_new(const class_desc_t *cls, void *instance_data, const char *name) {
+    (void)cls, (void)instance_data, (void)name;
+    return NULL;
+}
+void object_attach(struct object *parent, struct object *child) {
+    (void)parent, (void)child;
+}
+void object_destroy(struct object **slot) {
+    if (slot)
+        *slot = NULL;
+}
+void adb_detach_bus(adb_t *adb) {
+    (void)adb;
+}
+
 void via_input_sr(via_t *via, uint8_t byte) {
     (void)via;
     if (s_sr_len < (int)sizeof s_sr)

@@ -1824,6 +1824,7 @@ static const class_desc_t adb_transceiver_class = {
 // The bus carries the block: its devices' state and the transaction in flight.
 static const class_desc_t adb_bus_class = {
     .name = "adb_bus",
+    .role = "adb",
     .doc = "The Apple Desktop Bus and the devices on it",
     .life = &adb_bus_life,
 };

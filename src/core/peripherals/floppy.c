@@ -1453,6 +1453,7 @@ static const object_life_t floppy_class_life = {.save = floppy_class_life_save, 
     static const class_desc_t var = {                                                                                  \
         .life = &floppy_class_life,                                                                                    \
         .name = class_name,                                                                                            \
+        .role = "floppy_controller",                                                                                   \
         .members = floppy_members,                                                                                     \
         .n_members = sizeof(floppy_members) / sizeof(floppy_members[0]),                                               \
         .doc = class_doc,                                                                                              \
@@ -1743,6 +1744,7 @@ static const member_t floppy_drive_members[] = {
 
 static const class_desc_t floppy_drive_class = {
     .name = "floppy_drive",
+    .role = "floppy_drive",
     .members = floppy_drive_members,
     .n_members = sizeof(floppy_drive_members) / sizeof(floppy_drive_members[0]),
 };

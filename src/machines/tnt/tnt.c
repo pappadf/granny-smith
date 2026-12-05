@@ -781,6 +781,7 @@ static const class_desc_t tnt_chaos_class = {
 
 static const class_desc_t tnt_control_class = {
     .name = "control",
+    .role = "display",
     .doc = "Control, the on-board video, with its VRAM and the clock synthesiser on Cuda's I2C bus",
 };
 
@@ -791,11 +792,13 @@ static const class_desc_t tnt_dbdma_class = {
 
 static const class_desc_t tnt_mace_class = {
     .name = "mace",
+    .role = "ethernet",
     .doc = "MACE, the on-board Ethernet",
 };
 
 static const class_desc_t tnt_scsi_curio_class = {
     .name = "ncr53c96",
+    .role = "scsi_controller",
     .doc = "The 53C94 in Curio (no bus attached on the Network Servers: every select times out)",
 };
 
@@ -808,7 +811,9 @@ static tnt_bandit_t *tnt_bandit(config_t *cfg, int k) {
 static struct object *tnt_make_bridges(config_t *cfg) {
     struct object *board = machine_board_node(cfg, &tnt_board_class);
     for (int k = 0; k < tnt_board(cfg)->bandit_count; k++)
-        machine_indexed_chip(cfg, board, "pci_bridge", k, &tnt_bandit_class, tnt_bandit(cfg, k));
+        machine_set_slot_holder(
+            cfg, MACHINE_SLOTS_PCI, k == 0 ? TNT_PCI_BUS_1 : TNT_PCI_BUS_2,
+            machine_indexed_chip(cfg, board, "pci_bridge", k, &tnt_bandit_class, tnt_bandit(cfg, k)));
     return machine_indexed_entry(cfg, board, "pci_bridge", 0);
 }
 
@@ -999,6 +1004,7 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     struct object *display_bridge = NULL;
     if (tnt_board(cfg)->has_chaos) {
         display_bridge = machine_chip_node(cfg, board, &tnt_chaos_class, &st->bridge[0], "display_bridge");
+        machine_set_slot_holder(cfg, MACHINE_SLOTS_PCI, TNT_PCI_BUS_VCI, display_bridge);
         machine_part_node(cfg, cp, display_bridge, part_save_tnt_bridge, part_load_tnt_bridge, &st->bridge[0]);
     }
     for (int k = 0; k < tnt_board(cfg)->bandit_count; k++)

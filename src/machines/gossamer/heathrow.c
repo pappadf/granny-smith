@@ -798,6 +798,7 @@ static const member_t hr_members[] = {
 
 static const class_desc_t hr_class = {
     .name = "heathrow",
+    .role = "interrupt_router",
     .members = hr_members,
     .n_members = sizeof(hr_members) / sizeof(hr_members[0]),
 };

@@ -1772,6 +1772,7 @@ const pci_card_kind_t rage128_kind = {
 
 const pci_card_kind_t rage128_webgpu_kind = {
     .id = "rage128_webgpu",
+    .class_name = "rage128",
     .display_name = "ATI Rage 128 GL (WebGPU)",
     .attach = PCI_ATTACH_PCI,
     .requires_prom = true,

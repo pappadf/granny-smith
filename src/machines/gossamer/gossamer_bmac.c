@@ -251,6 +251,7 @@ static const member_t bmac_members[] = {
 
 static const class_desc_t bmac_class = {
     .name = "bmac",
+    .role = "ethernet",
     .members = bmac_members,
     .n_members = sizeof(bmac_members) / sizeof(bmac_members[0]),
 };

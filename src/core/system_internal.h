@@ -76,6 +76,7 @@ struct config {
         struct object *entry[4];
     } indexed[4]; // the entries of indexed nodes, scsi[n] say (machine_indexed_node)
     int n_indexed;
+    struct object *slot_holder[2][4]; // what decodes each expansion bus's slots (machine_set_slot_holder)
 
     // Core CPU and memory subsystems.  The main CPU is a tagged handle:
     // cpu_arch discriminates, and exactly one of

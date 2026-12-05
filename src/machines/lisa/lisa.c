@@ -720,6 +720,7 @@ static const member_t lisa_fd_drive_members[] = {
      .child = {.cls = &image_class, .lookup = lisa_fd_image_lookup}},
 };
 static const class_desc_t lisa_fd_drive_class = {.name = "lisa_sony_drive",
+                                                 .role = "floppy_drive",
                                                  .members = lisa_fd_drive_members,
                                                  .n_members =
                                                      sizeof(lisa_fd_drive_members) / sizeof(lisa_fd_drive_members[0])};
@@ -739,8 +740,11 @@ static const class_desc_t lisa_fd_drives_class = {
     .name = "floppy_drives", .doc = "Floppy drives, by index", .members = lisa_fd_drives_members, .n_members = 1};
 
 static const member_t lisa_fd_members[] = {0}; // container only; the drives collection is the child
-static const class_desc_t lisa_fd_class = {
-    .name = "lisa_fdc", .members = NULL, .n_members = 0, .doc = "The Lisa's floppy controller (a 6504) and its drive"};
+static const class_desc_t lisa_fd_class = {.name = "lisa_fdc",
+                                           .role = "floppy_controller",
+                                           .members = NULL,
+                                           .n_members = 0,
+                                           .doc = "The Lisa's floppy controller (a 6504) and its drive"};
 
 // Attach the `floppy` → `drives` → `drives[0]` object tree for this machine.
 static void lisa_register_floppy_object(config_t *cfg) {
@@ -942,6 +946,7 @@ static const member_t lisa_hd_members[] = {
      .method = {.args = lisa_hd_pram_args, .nargs = 1, .result = VK_BOOL, .fn = lisa_hd_pram_load}},
 };
 static const class_desc_t lisa_hd_class = {.name = "lisa_profile",
+                                           .role = "disk",
                                            .doc = "The ProFile hard disk on the parallel port, and its PRAM",
                                            .members = lisa_hd_members,
                                            .n_members = sizeof(lisa_hd_members) / sizeof(lisa_hd_members[0])};

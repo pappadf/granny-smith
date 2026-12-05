@@ -670,6 +670,7 @@ static const object_life_t rtc_class_life = {.save = rtc_class_life_save, .load 
 static const class_desc_t rtc_class = {
     .life = &rtc_class_life,
     .name = "rtc",
+    .role = "rtc",
     .doc = "The real-time clock: its time and write-protect bit",
     .members = rtc_members,
     .n_members = sizeof(rtc_members) / sizeof(rtc_members[0]),

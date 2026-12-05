@@ -294,6 +294,9 @@ typedef struct class_desc {
     void *(*instance_data)(struct object *o); // optional, for casts
     const char *doc; // one sentence describing a node of this class; NULL = none
     const object_life_t *life; // NULL: the class has no lifecycle (a view, a namespace)
+    // What an object of the class is for, on any model (floppy_drive,
+    // scsi_device, display, ...): the tag `find role=` matches.  NULL: none.
+    const char *role;
 } class_desc_t;
 
 // === Root object =============================================================

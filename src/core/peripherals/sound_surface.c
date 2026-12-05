@@ -156,6 +156,7 @@ static const member_t sound_members[] = {
 #define SOUND_CLASS(var, class_name, class_doc)                                                                        \
     static const class_desc_t var = {                                                                                  \
         .name = class_name,                                                                                            \
+        .role = "sound",                                                                                               \
         .members = sound_members,                                                                                      \
         .n_members = sizeof sound_members / sizeof sound_members[0],                                                   \
         .doc = class_doc,                                                                                              \

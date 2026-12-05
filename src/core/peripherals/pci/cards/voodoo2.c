@@ -3700,6 +3700,7 @@ const pci_card_kind_t voodoo2_kind = {
 
 const pci_card_kind_t voodoo2_webgpu_kind = {
     .id = "voodoo2_webgpu",
+    .class_name = "voodoo2",
     .display_name = "3dfx Voodoo2 (WebGPU)",
     .attach = PCI_ATTACH_PCI,
     .requires_prom = false,

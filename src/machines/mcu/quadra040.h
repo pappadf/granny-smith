@@ -101,6 +101,11 @@ void quadra040_build_core(config_t *cfg, checkpoint_t *cp, const m68k_board_desc
 // regions projected into the page table, and m68k_board_finish.
 void quadra040_build_finish(config_t *cfg, checkpoint_t *cp);
 
+// The NuBus bridge (YANCC, Kiwi) as machine.board.nubus_bridge, the parent of
+// the slots, with its register file as its block; on a board without NuBus
+// slots the board carries the block.  Right after yancc_init.
+void quadra040_yancc_part(config_t *cfg, checkpoint_t *cp, const char *chip);
+
 // Idle levels of the lines every board parks the same way: VIA1 port A to
 // `via1_pa` (the identity straps), VIA1 CA1/CB1 high, VIA2 port A (the
 // active-low slot requests) and its CA1 (/SLOTIRQ) and CB1 (sound) high.

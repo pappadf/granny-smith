@@ -164,6 +164,11 @@ struct object *sound_object_new(const sound_surface_t *s) {
     (void)s;
     return NULL;
 }
+struct object *sound_object_new_as(const sound_surface_t *s, const char *cls) {
+    (void)s;
+    (void)cls;
+    return NULL;
+}
 void sound_object_delete(struct object *o) {
     (void)o;
 }

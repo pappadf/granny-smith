@@ -2333,6 +2333,7 @@ static const object_life_t scc_class_life = {.save = scc_class_life_save, .load 
 static const class_desc_t scc_class = {
     .life = &scc_class_life,
     .name = "z8530",
+    .role = "serial",
     .doc = "The Z8530 SCC serial controller: channels a and b",
     .members = scc_members,
     .n_members = sizeof(scc_members) / sizeof(scc_members[0]),

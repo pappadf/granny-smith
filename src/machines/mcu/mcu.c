@@ -386,6 +386,7 @@ static int mcu_init(config_t *cfg, checkpoint_t *cp) {
     machine_board_node(cfg, &mcu_board_class);
     st->q.mac_prom = mcu_mac_prom;
     yancc_init(&st->q.yancc, "YANCC", quadra040_yancc_irq, cfg);
+    quadra040_yancc_part(cfg, cp, "YANCC");
 
     // Shared core + RTC + SCC + the two VIAs.  Towers intercept the SCC chip
     // INT (OR with the SCC IOP host INT); the Q700 routes it straight to the
@@ -461,8 +462,6 @@ static void mcu_teardown(config_t *cfg) {
 #define MCU_PRIVATE_CP_FIELDS(OP, cp, st)                                                                              \
     CP_FIELD(OP, cp, (st)->orwell_cfg);                                                                                \
     CP_ARRAY(OP, cp, (st)->bank_start);                                                                                \
-    CP_ARRAY(OP, cp, (st)->q.yancc.regs);                                                                              \
-    CP_FIELD(OP, cp, (st)->q.yancc.touched);                                                                           \
     CP_FIELD(OP, cp, (st)->q.slot_pa_mask);                                                                            \
     CP_FIELD(OP, cp, (st)->q.sonic_byte2);                                                                             \
     CP_FIELD(OP, cp, (st)->scc_irq_or);                                                                                \

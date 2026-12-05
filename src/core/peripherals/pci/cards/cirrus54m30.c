@@ -1481,6 +1481,7 @@ static const struct nubus_monitor c54m30_monitors[] = {
 // NT's cirrus.sys -- drives it through BAR0 and the legacy VGA window.
 const pci_card_kind_t cirrus_54m30_kind = {
     .id = "cirrus_54m30",
+    .class_name = "cirrus54m30",
     .display_name = "Cirrus Logic 54M30 VGA card",
     .attach = PCI_ATTACH_PCI,
     .card_class = "display",

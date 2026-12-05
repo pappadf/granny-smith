@@ -643,6 +643,7 @@ static const nubus_monitor_t control_monitors[] = {
 
 const pci_card_kind_t tnt_control_kind = {
     .id = "tnt_control",
+    .class_name = "control",
     .display_name = "Built-in video",
     .attach = PCI_ATTACH_BUILTIN,
     .card_class = "display",

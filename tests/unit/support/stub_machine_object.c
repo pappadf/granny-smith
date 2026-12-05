@@ -14,3 +14,9 @@ struct object;
 struct object *machine_object(void) {
     return NULL;
 }
+
+// object_set_owned_elsewhere() inert where the suite links no object model (weak:
+// a suite that links object.c gets the real one).
+__attribute__((weak)) void object_set_owned_elsewhere(struct object *o) {
+    (void)o;
+}

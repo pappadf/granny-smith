@@ -205,6 +205,7 @@ static const member_t image_members[] = {
 
 const class_desc_t image_class = {
     .name = "image",
+    .role = "image",
     .members = image_members,
     .n_members = sizeof(image_members) / sizeof(image_members[0]),
     .doc = "A disk image in a drive: the same node under every drive and in files.images",

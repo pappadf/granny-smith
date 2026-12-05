@@ -674,6 +674,17 @@ struct image *system_media_image_scsi_bus(struct scsi *bus, int unit);
 // root.  Lazily created; a process-singleton that outlives every cfg.
 struct object *machine_object(void);
 
+// The expansion buses whose slots sit under the node that decodes them.
+enum { MACHINE_SLOTS_NUBUS, MACHINE_SLOTS_PCI, MACHINE_SLOTS_KINDS };
+#define MACHINE_SLOT_BUSES 4
+
+// The node that decodes the slots of `kind`'s bus `bus` (the board's NuBus
+// bridge, a PCI host bridge), their parent; NULL where the board named none.
+struct object *machine_slot_holder(struct config *cfg, int kind, int bus);
+
+// Name `node` as what decodes the slots of `kind`'s bus `bus` (bus -1: every bus).
+void machine_set_slot_holder(struct config *cfg, int kind, int bus, struct object *node);
+
 // Set the machine node's display label to the active model name
 // ("Macintosh IIcx"), or NULL to clear it back to the bare "machine" segment.
 // Called from system_create / system_destroy.

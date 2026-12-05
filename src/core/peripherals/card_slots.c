@@ -10,14 +10,25 @@
 #include "value.h"
 
 #include <stddef.h>
+#include <string.h>
 
 // ============================================================================
 // Operations
 // ============================================================================
 
+// The `slot` container over `view` under `parent`.
+static struct object *slots_container(card_slot_bus_t *b, card_slot_view_t *view, struct object *parent) {
+    struct object *slots = root_attach_stub(parent, object_collection_new(b->slots_desc, view, "slot"));
+    if (slots)
+        object_set_label(slots, "Slots");
+    return slots;
+}
+
 void card_slots_install(card_slot_bus_t *b, struct config *cfg, bool present) {
     if (!cfg || !present)
         return;
+    memset(b->views, 0, sizeof b->views);
+    b->views[0] = (card_slot_view_t){.b = b, .bus = -1};
     // The bus node: emulated hardware, so under `machine`, not a meta object
     struct object *bus = root_attach_stub(machine_object(), object_new(b->bus_class, cfg, b->name));
     if (!bus)
@@ -25,19 +36,51 @@ void card_slots_install(card_slot_bus_t *b, struct config *cfg, bool present) {
     object_set_label(bus, b->label);
     object_set_order(bus, b->order);
     // Its `slot` container; the shared getter reaches the nodes through `b`
-    struct object *slots = root_attach_stub(bus, object_collection_new(b->slots_desc, b, "slot"));
-    if (slots) {
-        object_set_label(slots, "Slots");
-        object_cache_set_parent(&b->nodes, slots);
+    struct object *slots = slots_container(b, &b->views[0], bus);
+    if (!slots)
+        return;
+    object_cache_set_parent(&b->nodes, slots);
+    if (!b->holder)
+        return;
+    // Each slot under the node that decodes its bus, in a container per bus
+    int n_views = 1;
+    struct object *containers[CARD_SLOT_MAX_VIEWS] = {slots};
+    int max = b->slots_desc->by_index.slots;
+    for (int i = 0; i < max; i++) {
+        struct object *node = object_cache_find(&b->nodes, i);
+        const card_slot_t *rec = node ? object_data(node) : NULL;
+        struct object *holder = rec ? b->holder(cfg, rec->bus) : NULL;
+        if (!holder)
+            continue;
+        int v = 1;
+        while (v < n_views && b->views[v].bus != rec->bus)
+            v++;
+        if (v == n_views) {
+            if (n_views == CARD_SLOT_MAX_VIEWS)
+                continue;
+            b->views[v] = (card_slot_view_t){.b = b, .bus = rec->bus};
+            containers[v] = slots_container(b, &b->views[v], holder);
+            n_views++;
+        }
+        if (containers[v])
+            object_set_logical_parent(node, containers[v], NULL, rec->number, NULL);
     }
+    // The old spelling stays, out of sight, until the path migration
+    if (n_views > 1)
+        object_set_category(bus, M_CAT_INTERNAL);
 }
 
 struct object *card_slots_entry(struct object *self, int index) {
-    const card_slot_bus_t *b = (const card_slot_bus_t *)object_data(self);
+    const card_slot_view_t *view = (const card_slot_view_t *)object_data(self);
+    const card_slot_bus_t *b = view ? view->b : NULL;
     if (!b || !b->owner || index < 0)
         return NULL;
     // A node exists for every declared slot: enumeration keys off it
-    return object_cache_find(&b->nodes, index);
+    struct object *node = object_cache_find(&b->nodes, index);
+    const card_slot_t *rec = node ? object_data(node) : NULL;
+    if (rec && view->bus >= 0 && rec->bus != view->bus)
+        return NULL; // another bus's slot
+    return node;
 }
 
 void card_slots_begin(card_slot_bus_t *b, const void *owner) {
@@ -65,6 +108,26 @@ struct object *card_slot_seat(struct object *slot, card_slot_t *rec, const class
     object_attach(slot, node);
     rec->seated = true;
     return node;
+}
+
+// The card classes named so far (see the header).
+#define CARD_CLASSES_MAX 32
+static class_desc_t g_card_classes[CARD_CLASSES_MAX];
+static int g_n_card_classes;
+
+const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *name, const char *role) {
+    if (!name)
+        return base;
+    for (int i = 0; i < g_n_card_classes; i++)
+        if (g_card_classes[i].members == base->members && strcmp(g_card_classes[i].name, name) == 0)
+            return &g_card_classes[i];
+    if (g_n_card_classes == CARD_CLASSES_MAX)
+        return base;
+    class_desc_t *c = &g_card_classes[g_n_card_classes++];
+    *c = *base;
+    c->name = name;
+    c->role = role;
+    return c;
 }
 
 void card_slots_clear(card_slot_bus_t *b) {

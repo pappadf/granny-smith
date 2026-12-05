@@ -1992,6 +1992,7 @@ static const member_t scsi_device_members[] = {
 
 static const class_desc_t scsi_device_class = {
     .name = "scsi_device",
+    .role = "scsi_device",
     .members = scsi_device_members,
     .n_members = sizeof(scsi_device_members) / sizeof(scsi_device_members[0]),
 };
@@ -2154,6 +2155,7 @@ static const class_desc_t scsi_class = {
 static const class_desc_t ncr5380_class = {
     .life = &scsi_class_life,
     .name = "ncr5380",
+    .role = "scsi_controller",
     .members = scsi_members,
     .n_members = sizeof(scsi_members) / sizeof(scsi_members[0]),
     .doc = "The NCR 5380 SCSI controller and the bus it drives",
@@ -2164,12 +2166,14 @@ static const class_desc_t ncr5380_class = {
 // members are the old top-level node's, as the 5380's.
 static const class_desc_t ncr53c96_class = {
     .name = "ncr53c96",
+    .role = "scsi_controller",
     .members = scsi_members,
     .n_members = sizeof(scsi_members) / sizeof(scsi_members[0]),
     .doc = "The NCR 53C9x SCSI controller and the bus it drives",
 };
 static const class_desc_t mesh_class = {
     .name = "mesh",
+    .role = "scsi_controller",
     .members = scsi_members,
     .n_members = sizeof(scsi_members) / sizeof(scsi_members[0]),
     .doc = "The MESH SCSI controller cell and the bus it drives",
@@ -2194,6 +2198,7 @@ struct object *scsi_bus_object(scsi_t *bus) {
 static const member_t scsi_bus_all_members[] = {SCSI_BUS_SIGNAL_MEMBERS, SCSI_ATTACH_MEMBERS};
 static const class_desc_t scsi_bus_class = {
     .name = "scsi_bus",
+    .role = "scsi_bus",
     .doc = "A SCSI bus: its signals and the targets on it, by ID",
     .members = scsi_bus_all_members,
     .n_members = sizeof(scsi_bus_all_members) / sizeof(scsi_bus_all_members[0]),

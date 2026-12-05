@@ -1198,8 +1198,9 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // The event queue is the checkpoint's last part, restored once every
     // event source has been constructed and registered its types.
     machine_part_obj(cfg, checkpoint, "events", scheduler_checkpoint_events_part, part_load_events, cfg->scheduler);
-    // A restore: the machine is built; load every part over it, the event
-    // queue last.
+    // EVKEY
+    //  A restore: the machine is built; load every part over it, the event
+    //  queue last.
     if (checkpoint)
         machine_parts_load(cfg, checkpoint);
     s_constructing = false;
@@ -2059,3 +2060,19 @@ int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id) {
 
 // Create a blank SCSI hard-disk image sized per `size_str` (a drive
 // model, human size, or byte count). Returns 0 / negative.
+
+// The node that decodes a bus's slots (see machine_profile.h).
+struct object *machine_slot_holder(config_t *cfg, int kind, int bus) {
+    if (!cfg || kind < 0 || kind >= MACHINE_SLOTS_KINDS || bus < 0 || bus >= MACHINE_SLOT_BUSES)
+        return NULL;
+    return cfg->slot_holder[kind][bus];
+}
+
+// Name the node that decodes a bus's slots (see machine_profile.h).
+void machine_set_slot_holder(config_t *cfg, int kind, int bus, struct object *node) {
+    if (!cfg || kind < 0 || kind >= MACHINE_SLOTS_KINDS || bus >= MACHINE_SLOT_BUSES)
+        return;
+    for (int b = 0; b < MACHINE_SLOT_BUSES; b++)
+        if (bus < 0 || b == bus)
+            cfg->slot_holder[kind][b] = node;
+}

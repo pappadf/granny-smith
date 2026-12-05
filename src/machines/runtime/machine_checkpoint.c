@@ -186,6 +186,7 @@ static const object_life_t irq_router_life = {.save = part_save_irq, .load = par
 
 static const class_desc_t irq_router_class = {
     .name = "irq_router",
+    .role = "interrupt_router",
     .doc = "The board's interrupt router: each source's level, folded into the CPU's priority level",
     .life = &irq_router_life,
 };

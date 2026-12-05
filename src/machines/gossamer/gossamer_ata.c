@@ -501,6 +501,7 @@ static const member_t ata_device_members[] = {
 
 static const class_desc_t ata_device_class = {
     .name = "ata_device",
+    .role = "ata_device",
     .members = ata_device_members,
     .n_members = sizeof(ata_device_members) / sizeof(ata_device_members[0]),
 };
@@ -596,6 +597,7 @@ static const member_t ata_members[] = {
 
 static const class_desc_t ata_class = {
     .name = "ata",
+    .role = "ata_controller",
     .members = ata_members,
     .n_members = sizeof(ata_members) / sizeof(ata_members[0]),
 };

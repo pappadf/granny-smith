@@ -62,6 +62,37 @@ void quadra040_build_core(config_t *cfg, checkpoint_t *cp, const m68k_board_desc
     via_set_exact_clock(cfg->via2, cfg->machine->freq);
 }
 
+// Saves the YANCC / Kiwi register file and the log-once bitmap that guards it.
+static void part_save_yancc(void *obj, checkpoint_t *cp) {
+    yancc_t *y = obj;
+    CP_ARRAY(system_write_checkpoint_data, cp, y->regs);
+    CP_FIELD(system_write_checkpoint_data, cp, y->touched);
+}
+
+// Loads the register file (the board re-derives the error request).
+static void part_load_yancc(void *obj, checkpoint_t *cp) {
+    yancc_t *y = obj;
+    CP_ARRAY(system_read_checkpoint_data, cp, y->regs);
+    CP_FIELD(system_read_checkpoint_data, cp, y->touched);
+}
+
+static const class_desc_t yancc_class = {
+    .name = "yancc",
+    .doc = "The NuBus bridge (YANCC, or Kiwi): its register file; decodes slot space",
+};
+
+// The NuBus bridge node and its block (see the header).
+void quadra040_yancc_part(config_t *cfg, checkpoint_t *cp, const char *chip) {
+    (void)chip;
+    quadra040_t *q = quadra040_st(cfg);
+    struct object *node = cfg->board_object;
+    if (cfg->machine->nubus_slots) {
+        node = machine_chip_node(cfg, cfg->board_object, &yancc_class, &q->yancc, "nubus_bridge");
+        machine_set_slot_holder(cfg, MACHINE_SLOTS_NUBUS, -1, node);
+    }
+    machine_part_node(cfg, cp, node, part_save_yancc, part_load_yancc, &q->yancc);
+}
+
 void quadra040_build_finish(config_t *cfg, checkpoint_t *cp) {
     quadra040_t *q = quadra040_st(cfg);
     // NuBus: seat the declared slot cards; their windows layer over the
@@ -107,11 +138,13 @@ void quadra040_build_scsi0(config_t *cfg, checkpoint_t *cp, void (*irq)(void *ct
 
 static const class_desc_t sonic_node_class = {
     .name = "sonic",
+    .role = "ethernet",
     .doc = "The SONIC (DP83932) Ethernet controller",
 };
 
 static const class_desc_t dafb_node_class = {
     .name = "dafb",
+    .role = "display",
     .doc = "The DAFB built-in video: its registers, CLUT, clock and VRAM",
 };
 

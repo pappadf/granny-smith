@@ -13,6 +13,7 @@
 #include "out.h"
 
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #include "alias.h"
@@ -83,6 +84,74 @@ static DEF_METHOD(method_root_help) {
         return val_err("help: path did not resolve");
     }
     return v;
+}
+
+// `find{class=, role=, root=}` — every object under `root` (the whole tree
+// when omitted) whose class is `class` or carries the role tag `role`, in
+// the tree's depth-first order, as object references.  Internal nodes (the
+// old spellings kept until the path migration) are not searched.
+typedef struct {
+    const char *cls, *role;
+    value_t *items;
+    size_t n, cap;
+    bool oom;
+} find_acc_t;
+
+static bool find_visit(struct object *o, const member_t *via, const char *path, bool basic, bool first, void *ud) {
+    (void)via, (void)path, (void)basic, (void)first;
+    find_acc_t *a = ud;
+    if (o != object_root() && (object_category(o) & M_CAT_MASK) == M_CAT_INTERNAL)
+        return false;
+    const class_desc_t *c = object_class(o);
+    bool hit = c && ((a->cls && c->name && strcmp(c->name, a->cls) == 0) ||
+                     (a->role && c->role && strcmp(c->role, a->role) == 0));
+    if (hit && !a->oom) {
+        if (a->n == a->cap) {
+            size_t cap = a->cap ? a->cap * 2 : 16;
+            value_t *t = realloc(a->items, cap * sizeof *t);
+            if (!t) {
+                a->oom = true;
+                return false;
+            }
+            a->items = t;
+            a->cap = cap;
+        }
+        a->items[a->n++] = val_obj(o);
+    }
+    return true;
+}
+
+static DEF_METHOD(method_root_find) {
+    find_acc_t a = {0};
+    const char *root_path = NULL;
+    for (int i = 0; i < argc && i < 3; i++) {
+        const char *s = argv[i].kind == VK_STRING && argv[i].s && argv[i].s[0] ? argv[i].s : NULL;
+        if (i == 0)
+            a.cls = s;
+        else if (i == 1)
+            a.role = s;
+        else
+            root_path = s;
+    }
+    if (!a.cls == !a.role)
+        return val_err("find: give one of class= or role=");
+    struct object *start = object_root();
+    if (root_path) {
+        value_t p = val_str(root_path);
+        start = resolve_target(&p);
+        value_free(&p);
+        if (!start)
+            return val_err("find: root did not resolve");
+    }
+    const object_visitor_t v = {.object = find_visit};
+    object_walk(start, &v, &a);
+    if (a.oom) {
+        for (size_t i = 0; i < a.n; i++)
+            value_free(&a.items[i]);
+        free(a.items);
+        return val_err("find: out of memory");
+    }
+    return val_list(a.items, a.n);
 }
 
 // `time()` — wall-clock seconds since the Unix epoch. Useful for
@@ -162,7 +231,22 @@ static const arg_decl_t root_help_args[] = {
      .validation_flags = OBJ_ARG_OPTIONAL,
      .doc = "Path to a member or object; empty resolves to the root"},
 };
+static const arg_decl_t root_find_args[] = {
+    {.name = "class", .kind = VK_STRING, .validation_flags = OBJ_ARG_OPTIONAL, .doc = "Class name to match"},
+    {.name = "role",
+     .kind = VK_STRING,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "Role tag to match (floppy_drive, scsi_device, display, ...)"                                  },
+    {.name = "root",
+     .kind = VK_STRING,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "Subtree to search; the whole tree when omitted"                                               },
+};
 static const member_t emu_root_members[] = {
+    {.kind = MK_METHOD,
+     .name = "find",
+     .doc = "The objects of a class, or whose class carries a role, in tree order",
+     .method = {.args = root_find_args, .nargs = 3, .result = VK_LIST, .fn = method_root_find}      },
     {.kind = MK_METHOD,
      .name = "objects",
      .doc = "List child object names at the given path (or root)",

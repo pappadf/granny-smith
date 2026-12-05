@@ -1522,6 +1522,7 @@ static const object_life_t iw_printer_class_life = {.save = iw_printer_class_lif
 static const class_desc_t iw_printer_class = {
     .life = &iw_printer_class_life,
     .name = "imagewriter",
+    .role = "printer",
     .doc = "The virtual ImageWriter dot-matrix printer; each job becomes a PDF",
     .members = iw_printer_members,
     .n_members = sizeof(iw_printer_members) / sizeof(iw_printer_members[0]),

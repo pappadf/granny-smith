@@ -494,6 +494,7 @@ static const class_desc_t compact_board_class = {
 
 static const class_desc_t compact_video_class = {
     .name = "compact_video",
+    .role = "display",
     .doc = "The compact Macintosh's built-in video: the main or alternate screen buffer out of main RAM",
 };
 

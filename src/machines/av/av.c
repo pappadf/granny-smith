@@ -643,11 +643,13 @@ static void part_power_on_av_new_age(void *obj) {
 
 static const class_desc_t av_mace_class = {
     .name = "mace",
+    .role = "ethernet",
     .doc = "The MACE Ethernet controller, on PSC DMA channels 1 and 2",
 };
 
 static const class_desc_t av_civic_class = {
     .name = "civic",
+    .role = "display",
     .doc = "CIVIC and Sebastian: the AV Quadras' built-in video",
 };
 

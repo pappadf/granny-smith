@@ -395,6 +395,7 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     gos_grackle_attach_objects(cfg);
     gos_heathrow_attach_objects(cfg);
     machine_node_move(st->grackle_object, board_node, NULL);
+    machine_set_slot_holder(cfg, MACHINE_SLOTS_PCI, GOS_PCI_BUS, st->grackle_object);
     machine_node_move(st->hr_object, st->grackle_object, NULL);
     machine_node_move(st->nvram_object, st->hr_object, NULL);
 

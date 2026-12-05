@@ -306,12 +306,14 @@ static const class_desc_t pdm_bart_class = {
 // machine.board.amic.display: Ariel's scanout.
 static const class_desc_t pdm_video_class = {
     .name = "pdm_video",
+    .role = "display",
     .doc = "The built-in video: Ariel's palette and the AMIC's scanout",
 };
 
 // machine.board.amic.scsi[1]: the 8100's discrete 53CF96, with no bus.
 static const class_desc_t pdm_scsi_fast_class = {
     .name = "ncr53c96",
+    .role = "scsi_controller",
     .doc = "The 53CF96 on the fast internal SCSI bus (no bus attached: every select times out)",
 };
 
@@ -437,6 +439,8 @@ static int pdm_init(config_t *cfg, checkpoint_t *cp) {
     struct object *bart =
         cfg->machine->nubus_slots ? machine_chip_node(cfg, board, &pdm_bart_class, cfg, "nubus_bridge") : board;
     machine_part_node(cfg, cp, bart, part_save_pdm_bart, part_load_pdm_bart, cfg);
+    if (bart != board)
+        machine_set_slot_holder(cfg, MACHINE_SLOTS_NUBUS, -1, bart);
     machine_part_restored(cfg, cp, pdm_board_restored, cfg);
 
     // NuBus: the bus controller seats whatever cards the slots carry, and

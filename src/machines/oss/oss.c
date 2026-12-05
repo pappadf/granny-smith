@@ -337,6 +337,7 @@ static const object_life_t oss_life = {.save = oss_life_save, .load = oss_life_l
 static const class_desc_t oss_class = {
     .life = &oss_life,
     .name = "oss",
+    .role = "interrupt_router",
     .doc = "OSS, the Mac IIfx interrupt controller: sources and levels",
     .members = oss_members,
     .n_members = sizeof(oss_members) / sizeof(oss_members[0]),

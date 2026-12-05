@@ -517,8 +517,6 @@ static void memc_memory_layout(config_t *cfg) {
 
 #define MEMC_PRIVATE_CP_FIELDS(OP, cp, st)                                                                             \
     CP_ARRAY(OP, cp, (st)->memc_regs);                                                                                 \
-    CP_ARRAY(OP, cp, (st)->q.yancc.regs);                                                                              \
-    CP_FIELD(OP, cp, (st)->q.yancc.touched);                                                                           \
     CP_FIELD(OP, cp, (st)->q.slot_pa_mask);                                                                            \
     CP_FIELD(OP, cp, (st)->q.sonic_byte2);                                                                             \
     CP_ARRAY(OP, cp, (st)->jr_bank_hi)
@@ -639,6 +637,7 @@ static int memc_init(config_t *cfg, checkpoint_t *cp) {
     memc_reset_regs(desc, st);
     st->q.mac_prom = memc_mac_prom;
     yancc_init(&st->q.yancc, "Kiwi", quadra040_yancc_irq, cfg);
+    quadra040_yancc_part(cfg, cp, "Kiwi");
 
     bool cuda = desc->adb == MEMC_ADB_CUDA;
     quadra040_build_core(cfg, cp, &desc->common, NULL, cuda ? memc_cuda_via1_output : quadra040_via1_output,
