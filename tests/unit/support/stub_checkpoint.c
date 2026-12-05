@@ -60,6 +60,15 @@ void checkpoint_set_error(checkpoint_t *checkpoint) {
     (void)checkpoint;
 }
 
+// A class's restore check (object_life_t.check) peeks a record's size: no
+// file here, so no record.
+bool checkpoint_peek_record_size(checkpoint_t *checkpoint, uint64_t *size) {
+    (void)checkpoint;
+    if (size)
+        *size = 0;
+    return false;
+}
+
 checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint) {
     (void)checkpoint;
     return CHECKPOINT_KIND_QUICK;
