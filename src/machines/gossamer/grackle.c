@@ -645,7 +645,7 @@ static const member_t grk_members[] = {
 };
 
 static const class_desc_t grk_class = {
-    .name = "grackle",
+    .name = "mpc106",
     .members = grk_members,
     .n_members = sizeof(grk_members) / sizeof(grk_members[0]),
 };

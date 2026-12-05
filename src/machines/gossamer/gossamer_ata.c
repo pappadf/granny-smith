@@ -527,6 +527,57 @@ static const class_desc_t ata_devices_class = {
     .n_members = 1,
 };
 
+// Device d of one channel: unit U = cell * 2 + d.
+static struct object *ata_channel_devices_get(struct object *self, int index) {
+    const gos_ata_ctx_t *c = object_data(self);
+    gossamer_state_t *st = c ? gos_st(c->cfg) : NULL;
+    if (!st || index < 0 || index > 1)
+        return NULL;
+    return st->ata_device_objects[c->cell * 2 + index];
+}
+
+static const collection_desc_t ata_channel_devices_entries = {
+    .entry = &ata_device_class, .by_index = {.get = ata_channel_devices_get, .slots = 2}
+};
+
+static const member_t ata_channel_devices_members[] = {
+    OBJ_ENTRIES(&ata_channel_devices_entries, NULL),
+};
+
+static const class_desc_t ata_channel_devices_class = {
+    .name = "ata_channel_devices",
+    .doc = "A channel's two units: device 0 (master) and device 1 (slave)",
+    .members = ata_channel_devices_members,
+    .n_members = 1,
+};
+
+static const class_desc_t ata_channel_class = {
+    .name = "ata_channel",
+    .doc = "One ATA cell: a channel with two units",
+};
+
+static struct object *ata_channels_get(struct object *self, int index) {
+    gossamer_state_t *st = gos_st((config_t *)object_data(self));
+    if (!st || index < 0 || index > 1)
+        return NULL;
+    return st->ata_channel_objects[index];
+}
+
+static const collection_desc_t ata_channels_entries = {
+    .entry = &ata_channel_class, .by_index = {.get = ata_channels_get, .slots = 2}
+};
+
+static const member_t ata_channels_members[] = {
+    OBJ_ENTRIES(&ata_channels_entries, NULL),
+};
+
+static const class_desc_t ata_channels_class = {
+    .name = "ata_channels",
+    .doc = "The ATA cells, by channel",
+    .members = ata_channels_members,
+    .n_members = 1,
+};
+
 static const arg_decl_t ata_attach_args[] = {
     {.name = "path", .kind = VK_STRING, .doc = "image path"              },
     {.name = "unit", .kind = VK_INT,    .doc = "cell * 2 + device (0..3)"},
@@ -556,16 +607,33 @@ void gos_ata_attach_objects(config_t *cfg) {
     st->ata_object = object_attach_new(machine_object(), &ata_class, cfg, "ata", "ATA", OBJ_ORDER_ATA);
     if (!st->ata_object)
         return;
+    // machine.ata.channel[c].device[d]: unit U = c * 2 + d.
+    st->ata_channels_object = object_new(&ata_channels_class, cfg, "channel");
+    if (!st->ata_channels_object)
+        return;
+    object_set_label(st->ata_channels_object, "Channels");
+    object_attach(st->ata_object, st->ata_channels_object);
+    for (int c = 0; c < 2; c++) {
+        st->ata_channel_objects[c] = object_new(&ata_channel_class, &st->ata_ctx[c], NULL);
+        object_set_logical_parent(st->ata_channel_objects[c], st->ata_channels_object, NULL, c, NULL);
+        st->ata_channel_devices_objects[c] = object_new(&ata_channel_devices_class, &st->ata_ctx[c], "device");
+        if (st->ata_channel_objects[c] && st->ata_channel_devices_objects[c]) {
+            object_set_label(st->ata_channel_devices_objects[c], "Devices");
+            object_attach(st->ata_channel_objects[c], st->ata_channel_devices_objects[c]);
+        }
+    }
+    // machine.ata.device[U], every unit by its number: what the paths
+    // spelled before the channels, kept until the path migration.
     st->ata_devices_object = object_new(&ata_devices_class, cfg, "device");
     if (!st->ata_devices_object)
         return;
-    object_set_label(st->ata_devices_object, "Devices");
+    object_set_category(st->ata_devices_object, M_CAT_INTERNAL);
     object_attach(st->ata_object, st->ata_devices_object);
     for (int u = 0; u < 4; u++) {
         st->ata_nodes[u] = (image_node_t){.ops = &ata_image_ops, .dev = cfg, .slot = (unsigned)u};
         st->ata_device_objects[u] = object_new(&ata_device_class, &st->ata_nodes[u], NULL);
         st->ata_image_objects[u] = object_new(&image_class, &st->ata_nodes[u], "image");
-        object_set_logical_parent(st->ata_device_objects[u], st->ata_devices_object, NULL, u, NULL);
+        object_set_logical_parent(st->ata_device_objects[u], st->ata_channel_devices_objects[u / 2], NULL, u % 2, NULL);
         object_set_logical_parent(st->ata_image_objects[u], st->ata_device_objects[u], "image", -1, NULL);
     }
 }
@@ -584,6 +652,11 @@ void gos_ata_detach_objects(config_t *cfg) {
             }
         }
         object_destroy(&st->ata_devices_object);
+        for (int c = 0; c < 2; c++) {
+            object_destroy(&st->ata_channel_devices_objects[c]);
+            object_destroy(&st->ata_channel_objects[c]);
+        }
+        object_destroy(&st->ata_channels_object);
         object_destroy(&st->ata_object);
     }
 }

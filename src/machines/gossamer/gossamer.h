@@ -259,7 +259,10 @@ typedef struct gossamer_state {
     struct scsi *atapi;
     bool ata_ready;
     struct object *ata_object; // machine.ata
-    struct object *ata_devices_object; // machine.ata.device
+    struct object *ata_devices_object; // machine.ata.device: every unit by U, until the path migration
+    struct object *ata_channels_object; // machine.ata.channel
+    struct object *ata_channel_objects[2]; // machine.ata.channel[c]
+    struct object *ata_channel_devices_objects[2]; // machine.ata.channel[c].device
     struct object *ata_device_objects[4]; // machine.ata.device[U], U = cell * 2 + device
     struct object *ata_image_objects[4]; // machine.ata.device[U].image
     image_node_t ata_nodes[4]; // both nodes' data: the config and U (image_class.h)

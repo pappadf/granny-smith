@@ -71,7 +71,11 @@ struct config {
     void *machine_context; // machine-specific state (e.g., plus_state_t)
     struct object *irq_router_object; // machine.interrupt_router, where the board has no router chip
     struct object *board_object; // machine.board, for a family whose board block takes the config (machine_board_node)
-    struct object *node_owned[8]; // chip nodes a family made beside the shared code's (machine_chip_node)
+    struct object *node_owned[16]; // chip nodes a family made beside the shared code's (machine_chip_node)
+    struct machine_indexed {
+        struct object *entry[4];
+    } indexed[4]; // the entries of indexed nodes, scsi[n] say (machine_indexed_node)
+    int n_indexed;
 
     // Core CPU and memory subsystems.  The main CPU is a tagged handle:
     // cpu_arch discriminates, and exactly one of

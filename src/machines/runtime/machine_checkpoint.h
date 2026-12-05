@@ -119,6 +119,21 @@ struct object *machine_chip_node(struct config *cfg, struct object *parent, cons
 // keeps its name); its old path keeps resolving until the path migration.
 void machine_node_move(struct object *node, struct object *parent, const char *name);
 
+// The indexed node `name` under `parent`, made on first use: its entries
+// are name[0], name[1], ... (machine_indexed_put).
+struct object *machine_indexed_node(struct config *cfg, struct object *parent, const char *name);
+
+// Move `node` to entry `index` of the indexed node `name` under `parent`;
+// its old path keeps resolving until the path migration.
+void machine_indexed_put(struct config *cfg, struct object *parent, const char *name, int index, struct object *node);
+
+// Entry `index` of the indexed node `name` under `parent` (NULL when none).
+struct object *machine_indexed_entry(struct config *cfg, struct object *parent, const char *name, int index);
+
+// machine_chip_node made as entry `index` of the indexed node `name` under `parent`.
+struct object *machine_indexed_chip(struct config *cfg, struct object *parent, const char *name, int index,
+                                    const struct class_desc *cls, void *chip);
+
 // Register a SCSI controller chip (`chip`: "ncr53c96", "mesh") on the bus it
 // drives: the controller node <bus's node> takes the chip's class and block,
 // the bus's block moves to <controller>.bus.  The bus registered already.

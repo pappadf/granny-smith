@@ -797,7 +797,7 @@ static const member_t hr_members[] = {
 };
 
 static const class_desc_t hr_class = {
-    .name = "irq_controller",
+    .name = "heathrow",
     .members = hr_members,
     .n_members = sizeof(hr_members) / sizeof(hr_members[0]),
 };
@@ -947,7 +947,7 @@ static const member_t nvram_members[] = {
 };
 
 static const class_desc_t nvram_class = {
-    .name = "nvram",
+    .name = "nvram8k",
     .members = nvram_members,
     .n_members = sizeof(nvram_members) / sizeof(nvram_members[0]),
 };

@@ -252,30 +252,81 @@ static void pdm_scc_irq(void *context, bool active) {
 // Substrate lifecycle
 // ============================================================
 
-// The substrate-private part: the HMC config, the AMIC register file, the
-// SWIM3's plain-data prefix, the ICR sources and BART.
-#define PDM_PRIVATE_CP_FIELDS(OP, cp, st)                                                                              \
-    CP_FIELD(OP, cp, (st)->hmc);                                                                                       \
+// The board's chips, each a node with its own block: machine.board.memory_controller
+// (the HMC config), machine.board.amic (the AMIC register file and the ICR
+// sources), the SWIM3's plain-data prefix on the floppy controller, and BART
+// (machine.board.nubus_bridge, or the board itself on the pm6100).
+#define PDM_HMC_CP_FIELDS(OP, cp, st) CP_FIELD(OP, cp, (st)->hmc)
+#define PDM_AMIC_CP_FIELDS(OP, cp, st)                                                                                 \
     CP_FIELD(OP, cp, (st)->amic);                                                                                      \
-    SWIM3_CP(OP, cp, &(st)->swim3); /* the plain-data prefix; the bind wires the tail */                               \
-    CP_FIELD(OP, cp, (st)->icr_sources);                                                                               \
-    CP_FIELD(OP, cp, (st)->bart)
+    CP_FIELD(OP, cp, (st)->icr_sources)
+#define PDM_SWIM3_CP_FIELDS(OP, cp, st) SWIM3_CP(OP, cp, &(st)->swim3) /* the prefix; the bind wires the tail */
+#define PDM_BART_CP_FIELDS(OP, cp, st)  CP_FIELD(OP, cp, (st)->bart)
 
-// Saves the substrate-private part.
-static void part_save_pdm_private(void *obj, checkpoint_t *cp) {
-    pdm_state_t *st = pdm_st((config_t *)obj);
-    PDM_PRIVATE_CP_FIELDS(system_write_checkpoint_data, cp, st);
-}
+// Saves and loads one of the board's chip blocks (the four above).
+#define PDM_CHIP_PART(NAME, FIELDS)                                                                                    \
+    static void part_save_pdm_##NAME(void *obj, checkpoint_t *cp) {                                                    \
+        FIELDS(system_write_checkpoint_data, cp, pdm_st((config_t *)obj));                                             \
+    }                                                                                                                  \
+    static void part_load_pdm_##NAME(void *obj, checkpoint_t *cp) {                                                    \
+        FIELDS(system_read_checkpoint_data, cp, pdm_st((config_t *)obj));                                              \
+    }
+PDM_CHIP_PART(hmc, PDM_HMC_CP_FIELDS)
+PDM_CHIP_PART(amic, PDM_AMIC_CP_FIELDS)
+PDM_CHIP_PART(swim3, PDM_SWIM3_CP_FIELDS)
+PDM_CHIP_PART(bart, PDM_BART_CP_FIELDS)
 
-// Load the part over the board as built.
-static void part_load_pdm_private(void *obj, checkpoint_t *cp) {
-    config_t *cfg = obj;
-    pdm_state_t *st = pdm_st(cfg);
-    PDM_PRIVATE_CP_FIELDS(system_read_checkpoint_data, cp, st);
+// A restore: what the board derives from its chips' loaded registers.
+static void pdm_board_restored(void *ctx) {
+    config_t *cfg = ctx;
     pdm_swim3_bind(cfg);
     pdm_hmc_remap(cfg);
     via_redrive_outputs(cfg->via1);
     pdm_amic_recompute(cfg);
+}
+
+// machine.board: the I/O island dispatch, the ROM windows and the CPU-ID page.
+static const class_desc_t pdm_board_class = {
+    .name = "pdm_board",
+    .doc = "The PDM board: the I/O island dispatch, the ROM windows and the CPU-ID page",
+};
+
+// machine.board.memory_controller: the HMC.
+static const class_desc_t pdm_hmc_class = {
+    .name = "hmc",
+    .doc = "HMC, the memory controller: the bank configuration shift register and the wait state",
+};
+
+// machine.board.nubus_bridge: BART.
+static const class_desc_t pdm_bart_class = {
+    .name = "bart",
+    .doc = "BART, the NuBus bridge: decodes slot space",
+};
+
+// machine.board.amic.display: Ariel's scanout.
+static const class_desc_t pdm_video_class = {
+    .name = "pdm_video",
+    .doc = "The built-in video: Ariel's palette and the AMIC's scanout",
+};
+
+// machine.board.amic.scsi[1]: the 8100's discrete 53CF96, with no bus.
+static const class_desc_t pdm_scsi_fast_class = {
+    .name = "ncr53c96",
+    .doc = "The 53CF96 on the fast internal SCSI bus (no bus attached: every select times out)",
+};
+
+// Place the chips the shared code made under the AMIC, in the tree's order.
+static void pdm_place_nodes(config_t *cfg) {
+    pdm_state_t *st = pdm_st(cfg);
+    struct object *amic = st->amic_object;
+    machine_node_move(via_object(cfg->via1), amic, NULL);
+    machine_node_move(scc_object(cfg->scc), amic, NULL);
+    machine_node_move(cuda_object(st->cuda), amic, NULL);
+    machine_node_move(rtc_object(cfg->rtc), amic, NULL);
+    machine_chip_node(cfg, amic, &pdm_video_class, cfg, "display");
+    machine_node_move(st->snd_object, amic, NULL);
+    machine_node_move(floppy_object(cfg->floppy), amic, NULL);
+    machine_indexed_put(cfg, amic, "scsi", 0, scsi_object(cfg->scsi));
 }
 
 // Ariel's identity part: the monitor strapped to the built-in port.
@@ -349,7 +400,6 @@ static int pdm_init(config_t *cfg, checkpoint_t *cp) {
     scsi_53c96_set_bus_master(st->scsi96[0], true); // the AMIC pump
     if (pdm_board(cfg)->has_fast_scsi) {
         st->scsi96[1] = scsi_53c96_init(cfg->scheduler, 40000000);
-        machine_part_obj(cfg, cp, "scsi96_fast", part_save_scsi96, part_load_scsi96, st->scsi96[1]);
         line_connect(scsi_53c96_irq_line(st->scsi96[1]), pdm_scsi96b_irq, cfg, NULL);
     }
 
@@ -371,9 +421,23 @@ static int pdm_init(config_t *cfg, checkpoint_t *cp) {
     pdm_swim3_xfer_register_events(cfg);
     pdm_memory_layout(cfg);
 
-    // The substrate's own part: the HMC config and AMIC register file are
-    // plain data; derived mappings are rebuilt below.
-    machine_part_obj(cfg, cp, "pdm", part_save_pdm_private, part_load_pdm_private, cfg);
+    // The board and its chips: the HMC config, the AMIC register file, the
+    // SWIM3 and BART are plain data; derived mappings are rebuilt below.
+    struct object *board = machine_board_node(cfg, &pdm_board_class);
+    machine_part_node(cfg, cp, machine_chip_node(cfg, board, &pdm_hmc_class, cfg, "memory_controller"),
+                      part_save_pdm_hmc, part_load_pdm_hmc, cfg);
+    machine_node_move(st->amic_object, board, NULL);
+    machine_part_node(cfg, cp, st->amic_object, part_save_pdm_amic, part_load_pdm_amic, cfg);
+    if (st->scsi96[1]) {
+        struct object *fast =
+            machine_indexed_chip(cfg, st->amic_object, "scsi", 1, &pdm_scsi_fast_class, st->scsi96[1]);
+        machine_part_node(cfg, cp, fast, part_save_scsi96, part_load_scsi96, st->scsi96[1]);
+    }
+    machine_part_node(cfg, cp, floppy_controller_object(cfg->floppy), part_save_pdm_swim3, part_load_pdm_swim3, cfg);
+    struct object *bart =
+        cfg->machine->nubus_slots ? machine_chip_node(cfg, board, &pdm_bart_class, cfg, "nubus_bridge") : board;
+    machine_part_node(cfg, cp, bart, part_save_pdm_bart, part_load_pdm_bart, cfg);
+    machine_part_restored(cfg, cp, pdm_board_restored, cfg);
 
     // NuBus: the bus controller seats whatever cards the slots carry, and
     // each card registers its own regions over the empty windows BART
@@ -395,6 +459,7 @@ static int pdm_init(config_t *cfg, checkpoint_t *cp) {
     machine_part(cfg, cp, "ariel.monitor", part_save_ariel_monitor, st);
     machine_part_restored(cfg, cp, pdm_video_restored, cfg);
     pdm_awacs_init(cfg);
+    pdm_place_nodes(cfg);
 
     // Finish: the debugger (the m68k_board_finish shape).
     cfg->debugger = debug_init();

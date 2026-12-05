@@ -177,7 +177,7 @@ local function row_ans500_diag_floppy()
     -- the real one would), and the second boot is the one whose hardware
     -- configuration means something.
     machine.boot{model = "ans500", ram = 65536, rom = vars.ROM}
-    machine.board.keyswitch = "service"
+    machine.board.pci_bridge[0].gc.gbus.keyswitch = "service"
     scheduler.run(2000000000)
     -- The SECOND boot is the same machine coming up again, not a new one, so
     -- it is a power-cycle: machine.restart keeps the soldered NVRAM part (and
@@ -187,8 +187,8 @@ local function row_ans500_diag_floppy()
 
     -- Service: Open Firmware boots `diag-device` (`cd disk6 fd:diags`)
     -- instead of `boot-device`, no typed command.
-    machine.board.keyswitch = "service"
-    assert(machine.board.keyswitch == "service", "the front keyswitch did not take the Service position")
+    machine.board.pci_bridge[0].gc.gbus.keyswitch = "service"
+    assert(machine.board.pci_bridge[0].gc.gbus.keyswitch == "service", "the front keyswitch did not take the Service position")
 
     -- The diagnostic floppy in the internal drive, write-locked: the golden
     -- image is never written.

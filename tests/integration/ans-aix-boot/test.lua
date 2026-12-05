@@ -70,8 +70,8 @@ local function aix_boot()
     -- exactly that.
     machine.boot{model = "ans500", ram = 524288, rom = vars.ROM}
     local t0 = scheduler.host_user_ns
-    machine.board.keyswitch = "service"
-    assert(machine.board.keyswitch == "service", "the front keyswitch did not take the Service position")
+    machine.board.pci_bridge[0].gc.gbus.keyswitch = "service"
+    assert(machine.board.pci_bridge[0].gc.gbus.keyswitch == "service", "the front keyswitch did not take the Service position")
 
     -- Bay 0 is the CD-ROM bay Apple expects — "It is expected (but not
     -- required) that slot 0 will be a CD ROM" — on fast/wide channel 0,
@@ -113,7 +113,7 @@ local function aix_boot()
     assert(gs.contains(narration, "ShinerESB"), "the machine did not identify as a Network Server")
     -- The GBUS island answered: POST reads the Ethernet address PROM, and
     -- every access to that chip select is also the MP doorbell.
-    assert(machine.board.doorbell > 0, "the GBUS island was never read")
+    assert(machine.board.pci_bridge[0].gc.gbus.doorbell > 0, "the GBUS island was never read")
 
     -- --- bootapple -------------------------------------------------------
     -- Apple's own bootstrap, launched by Open Firmware off the Install CD.

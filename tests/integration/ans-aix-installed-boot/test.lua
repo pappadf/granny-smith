@@ -36,8 +36,8 @@ local aix_disk = "../../data/systems/aix_4_1_5_lp240s_234mb.img"
 
 local function installed_boot()
     machine.boot{model = "ans500", ram = 65536, rom = vars.ROM}
-    machine.board.keyswitch = "normal"
-    assert(machine.board.keyswitch == "normal", "the front keyswitch did not take the Normal position")
+    machine.board.pci_bridge[0].gc.gbus.keyswitch = "normal"
+    assert(machine.board.pci_bridge[0].gc.gbus.keyswitch == "normal", "the front keyswitch did not take the Normal position")
 
     -- Bay 2 — Open Firmware's `disk2` alias, its default boot device.  The
     -- golden image is never written: changes go to a scratch delta.

@@ -293,6 +293,88 @@ struct object *machine_chip_node(config_t *cfg, struct object *parent, const cla
     return NULL;
 }
 
+// Entry `index` of an indexed node.
+static struct object *machine_indexed_get(struct object *self, int index) {
+    struct machine_indexed *x = object_data(self);
+    if (!x || index < 0 || index >= (int)(sizeof x->entry / sizeof x->entry[0]))
+        return NULL;
+    return x->entry[index];
+}
+
+// What an indexed node's entries are: any chip's node.
+static const class_desc_t machine_indexed_entry_class = {
+    .name = "node",
+    .doc = "A chip's node",
+};
+
+static const collection_desc_t machine_indexed_entries = {
+    .entry = &machine_indexed_entry_class,
+    .by_index = {.get = machine_indexed_get, .slots = 4},
+};
+
+static const member_t machine_indexed_members[] = {
+    OBJ_ENTRIES(&machine_indexed_entries, NULL),
+};
+
+static const class_desc_t machine_indexed_class = {
+    .name = "indexed",
+    .doc = "Nodes of one role, by index",
+    .members = machine_indexed_members,
+    .n_members = 1,
+};
+
+// The indexed node `name` under `parent` (see the header).
+struct object *machine_indexed_node(config_t *cfg, struct object *parent, const char *name) {
+    if (!parent)
+        return NULL;
+    for (int i = 0; i < (int)(sizeof cfg->node_owned / sizeof cfg->node_owned[0]); i++) {
+        struct object *o = cfg->node_owned[i];
+        if (o && object_class(o) == &machine_indexed_class && object_parent(o) == parent &&
+            strcmp(object_name(o), name) == 0)
+            return o;
+    }
+    GS_ASSERTF(cfg->n_indexed < (int)(sizeof cfg->indexed / sizeof cfg->indexed[0]), "too many indexed nodes");
+    return machine_chip_node(cfg, parent, &machine_indexed_class, &cfg->indexed[cfg->n_indexed++], name);
+}
+
+// Move a node to an entry of an indexed node (see the header).
+void machine_indexed_put(config_t *cfg, struct object *parent, const char *name, int index, struct object *node) {
+    struct object *coll = machine_indexed_node(cfg, parent, name);
+    struct machine_indexed *x = coll ? object_data(coll) : NULL;
+    if (!x || !node || index < 0 || index >= (int)(sizeof x->entry / sizeof x->entry[0]))
+        return;
+    struct object *old_parent = object_parent(node);
+    const char *old_name = object_name(node);
+    if (old_parent && old_name)
+        object_forward(old_parent, old_name, node);
+    if (old_parent)
+        object_detach(node);
+    object_set_owned_elsewhere(node); // its maker still deletes it
+    x->entry[index] = node;
+    object_set_logical_parent(node, coll, NULL, index, NULL);
+}
+
+// An indexed node's entry (see the header).
+struct object *machine_indexed_entry(config_t *cfg, struct object *parent, const char *name, int index) {
+    struct object *coll = machine_indexed_node(cfg, parent, name);
+    return coll ? machine_indexed_get(coll, index) : NULL;
+}
+
+// A chip node made as an indexed entry (see the header).
+struct object *machine_indexed_chip(config_t *cfg, struct object *parent, const char *name, int index,
+                                    const class_desc_t *cls, void *chip) {
+    if (!parent)
+        return NULL;
+    for (int i = 0; i < (int)(sizeof cfg->node_owned / sizeof cfg->node_owned[0]); i++)
+        if (!cfg->node_owned[i]) {
+            cfg->node_owned[i] = object_new(cls, chip, name);
+            machine_indexed_put(cfg, parent, name, index, cfg->node_owned[i]);
+            return cfg->node_owned[i];
+        }
+    GS_ASSERTF(false, "machine_indexed_chip: too many nodes");
+    return NULL;
+}
+
 // Move a node the shared code made to its canonical place (see the header).
 void machine_node_move(struct object *node, struct object *parent, const char *name) {
     if (!node || !parent)
