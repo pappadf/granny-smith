@@ -2,14 +2,14 @@
 
 local function warm(model, rom, budget, redraw)
     machine.boot{model = model, ram = 8192, rom = F"../../data/roms/${rom}"}
-    scheduler.run(budget)
+    machine.scheduler.run(budget)
     local before = machine.screen.checksum()
     machine.reset()
     -- The first frame after /RESET is the blanked raster, not the old picture.
     local blank = machine.screen.checksum()
     assert(blank ~= before, F"${model}: machine.reset still shows the pre-reset frame")
     -- ...and the ROM's own video set-up brings the picture back.
-    scheduler.run(redraw)
+    machine.scheduler.run(redraw)
     local later = machine.screen.checksum()
     assert(later ~= blank, F"${model}: the display stayed blanked after the ROM reprogrammed it")
     echo(F"reset-video-blank ${model}: ok")

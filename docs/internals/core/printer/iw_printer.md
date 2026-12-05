@@ -1,6 +1,6 @@
 # The virtual ImageWriter
 
-`machine.imagewriter` is a dot-matrix printer per machine: an ImageWriter or
+`machine.printer` is a dot-matrix printer per machine: an ImageWriter or
 ImageWriter II that the guest's own printer driver prints to over a serial
 port. Independent of it, every machine with AppleTalk has a second one, the
 AppleTalk ImageWriter `appletalk.imagewriter`: an ImageWriter II with the
@@ -236,7 +236,7 @@ machine (rebuilt on each boot, saved in the checkpoint) attached under the
 process-lifetime `appletalk` node; the old machine's goes with it when a
 boot or load destroys it, and the new machine's takes the card over.
 
-`machine.imagewriter` (every machine with an SCC): `model`
+`machine.printer` (every machine with an SCC): `model`
 (`imagewriter` / `imagewriter2`), `connection`, `localtalk_name`, `status`,
 `busy`, `dip1`/`dip2`, `color_ribbon`, `sheet_feeder`, `paper`
 (`fanfold-letter`, `letter`, `a4`, `legal`, `fanfold-15in`), `paper_mode`,
@@ -245,8 +245,8 @@ boot or load destroys it, and the new machine's takes the card over.
 `buffered`, `buffer_peak`, `buffer_waits`, `dropped`, `last_job_pages`,
 `last_outcome`, `last_pdf_crc`, `last_pdf_bytes`; read-outs `pitch`,
 `line_spacing`, `soft_switches`; methods `eject()`, `reset()`, `feed(data)`,
-`feed_file(path)`. `machine.scc.<ch>.device` names a device plugged into a
-channel. `help machine.imagewriter` has the full text.
+`feed_file(path)`. `machine.serial.<ch>.device` names a device plugged into a
+channel. `help machine.printer` has the full text.
 
 ## 9. Checkpoints
 
@@ -284,5 +284,5 @@ The goldens are CRCs (`last_pdf_crc`): every output is deterministic.
 ## 11. Not done yet
 
 A dedicated printer section in the machine settings (today the SYSTEM tab
-edits `machine.imagewriter`, and the status bar's printer item opens it
+edits `machine.printer`, and the status bar's printer item opens it
 there); a title for Lisa jobs.

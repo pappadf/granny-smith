@@ -45,25 +45,25 @@ local PAT_END = "07 67 07 73 07 64 07 65 07 6d 07 6f 07 65 07 6e 07 64"
 local PAT_MISSING = "03 63 03 6f 03 75 03 6c 03 64 03 20 03 6e 03 6f 03 74 03 20 03 66 03 69 03 6e 03 64"
 
 local function q3_cmdkey(k)
-    machine.adb.keyboard.down("Command")
-    scheduler.run(60000000)
-    machine.adb.keyboard.down(k)
-    scheduler.run(60000000)
-    machine.adb.keyboard.up(k)
-    machine.adb.keyboard.up("Command")
-    scheduler.run(2000000000)
+    machine.input.keyboard.down("Command")
+    machine.scheduler.run(60000000)
+    machine.input.keyboard.down(k)
+    machine.scheduler.run(60000000)
+    machine.input.keyboard.up(k)
+    machine.input.keyboard.up("Command")
+    machine.scheduler.run(2000000000)
 end
 -- Select a Finder item by typing its name, then File > Open
 local function q3_open(name, run)
-    machine.adb.keyboard.type(name)
-    scheduler.run(1500000000)
+    machine.input.keyboard.type(name)
+    machine.scheduler.run(1500000000)
     q3_cmdkey("o")
-    scheduler.run(run)
+    machine.scheduler.run(run)
 end
 -- Has the console printed `gsdemoend` itself, not just echoed the typed
 -- `set nextdemo "echo gsdemoend"` (where a quote follows the word)?
 local function q3_ended(lo, hi)
-    for _, a in ipairs(debug.find.bytes(PAT_END, lo, hi)) do
+    for _, a in ipairs(machine.debug.find.bytes(PAT_END, lo, hi)) do
         if (machine.memory.peek.w(a + 18) & 0xff) ~= 0x22 then
             return true
         end
@@ -88,13 +88,13 @@ local function q3_run()
         assert(jit.enabled == 1, "this build has no translation tier (ENGINE=jit needs the wasm build)")
     end
     echo(tostring(ROW) .. ": engine " .. tostring(ENGINE) .. ", predecode " .. tostring(predecode.enabled) .. ", jit " .. tostring(jit.enabled))
-    machine.rtc.time = "2026-10-01T12:00:00"
-    machine.scsi.attach_hd(hd, 0)
-    machine.scsi.attach_cdrom(cd, 3)
-    scheduler.run(30000000000)
+    machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
+    machine.board.grackle.heathrow.scsi.bus.attach_hd(hd, 0)
+    machine.board.grackle.heathrow.scsi.bus.attach_cdrom(cd, 3)
+    machine.scheduler.run(30000000000)
     -- A system error is a positive DSErrCode; start-up leaves negative
     -- status values there in passing (as the machine watch reads it)
-    local ds = debug.mac.globals.read("DSErrCode")
+    local ds = machine.debug.mac.globals.read("DSErrCode")
     assert(ds == 0 or ds >= 0x8000, F"system error ${ds:04x} during startup")
 
     -- The CD (the desktop's "Q3A"), its Quake3 folder, the Quake3 application
@@ -103,44 +103,44 @@ local function q3_run()
     q3_open("Quake3", 32000000000)
     gs.try(function() return machine.screen.save(F"${mac.RESULTS_DIR}/cdkey.png") end, nil)
     -- The CD key screen: no key needed, ACCEPT by keyboard
-    machine.adb.keyboard.press("tab")
-    scheduler.run(600000000)
-    machine.adb.keyboard.down("return")
-    scheduler.run(200000000)
-    machine.adb.keyboard.up("return")
-    scheduler.run(4000000000)
+    machine.input.keyboard.press("tab")
+    machine.scheduler.run(600000000)
+    machine.input.keyboard.down("return")
+    machine.scheduler.run(200000000)
+    machine.input.keyboard.up("return")
+    machine.scheduler.run(4000000000)
     -- The held Return goes on into Single Player: back to the main menu
-    machine.adb.keyboard.press("escape")
-    scheduler.run(2000000000)
+    machine.input.keyboard.press("escape")
+    machine.scheduler.run(2000000000)
     gs.try(function() return machine.screen.save(F"${mac.RESULTS_DIR}/menu.png") end, nil)
 
     -- The console; the end marker; the command
-    machine.adb.keyboard.down(0x32)
-    scheduler.run(60000000)
-    machine.adb.keyboard.up(0x32)
-    scheduler.run(1500000000)
-    machine.adb.keyboard.type("set nextdemo \"echo gsdemoend\"")
-    scheduler.run(1000000000)
-    machine.adb.keyboard.press("return")
-    scheduler.run(1000000000)
-    machine.adb.keyboard.type("demo four")
-    scheduler.run(500000000)
+    machine.input.keyboard.down(0x32)
+    machine.scheduler.run(60000000)
+    machine.input.keyboard.up(0x32)
+    machine.scheduler.run(1500000000)
+    machine.input.keyboard.type("set nextdemo \"echo gsdemoend\"")
+    machine.scheduler.run(1000000000)
+    machine.input.keyboard.press("return")
+    machine.scheduler.run(1000000000)
+    machine.input.keyboard.type("demo four")
+    machine.scheduler.run(500000000)
 
-    local hz = scheduler.frequency
-    local i0 = scheduler.instr_count
-    local c0 = scheduler.cycles
-    local w0 = scheduler.host_wall_ns
-    local u0 = scheduler.host_user_ns
-    local f0 = machine.pci.slot[1].card.regs.flips
-    local p0 = machine.pci.slot[1].card.regs.prims3d
+    local hz = machine.scheduler.frequency
+    local i0 = machine.scheduler.instr_count
+    local c0 = machine.scheduler.cycles
+    local w0 = machine.scheduler.host_wall_ns
+    local u0 = machine.scheduler.host_user_ns
+    local f0 = machine.board.grackle.slot[1].card.regs.flips
+    local p0 = machine.board.grackle.slot[1].card.regs.prims3d
     local j0 = jit.instructions
     -- The status lines over exactly the demo: the card's says where its
     -- host time went (3D, 2D, scanout)
     log.status_every = 0
     local _ = log.status
-    machine.adb.keyboard.press("return")
-    scheduler.run(20000000)
-    local echo_ = debug.find.bytes(PAT_ECHO, 0, 0x10000000)
+    machine.input.keyboard.press("return")
+    machine.scheduler.run(20000000)
+    local echo_ = machine.debug.find.bytes(PAT_ECHO, 0, 0x10000000)
     assert(#echo_ == 1, F"the console's echo of the command (found ${#echo_} times)")
     local lo = echo_[1] - 0x10000
     local hi = echo_[1] + 0x10000
@@ -149,36 +149,36 @@ local function q3_run()
     -- Until the demo's last event (coarse), then until `gsdemoend` (fine)
     local ceiling = 60000000000
     local spent = 20000000
-    while spent < ceiling and #debug.find.bytes(PAT_FRAGLIMIT, lo, hi) == 0 do
-        scheduler.run(100000000)
+    while spent < ceiling and #machine.debug.find.bytes(PAT_FRAGLIMIT, lo, hi) == 0 do
+        machine.scheduler.run(100000000)
         spent = spent + 100000000
     end
     assert(spent < ceiling, "the demo never reached its fraglimit")
     while spent < ceiling and q3_ended(lo, hi) == false do
-        scheduler.run(2000000)
+        machine.scheduler.run(2000000)
         spent = spent + 2000000
     end
     assert(spent < ceiling, "Quake never ran nextdemo (gsdemoend) after the demo")
 
-    local di = scheduler.instr_count - i0
-    local gms = (scheduler.cycles - c0) * 1000 // hz
-    local wms = (scheduler.host_wall_ns - w0) // 1000000
-    local ums = (scheduler.host_user_ns - u0) // 1000000
-    local frames = machine.pci.slot[1].card.regs.flips - f0
-    local prims = machine.pci.slot[1].card.regs.prims3d - p0
+    local di = machine.scheduler.instr_count - i0
+    local gms = (machine.scheduler.cycles - c0) * 1000 // hz
+    local wms = (machine.scheduler.host_wall_ns - w0) // 1000000
+    local ums = (machine.scheduler.host_user_ns - u0) // 1000000
+    local frames = machine.board.grackle.slot[1].card.regs.flips - f0
+    local prims = machine.board.grackle.slot[1].card.regs.prims3d - p0
     local dj = jit.instructions - j0
     local _ = log.status
     gs.try(function() return machine.screen.save(F"${mac.RESULTS_DIR}/end.png") end, nil)
     echo(tostring(ROW) .. ": demo four, from Return to its end (within 2 M instructions):")
     echo(tostring(ROW) .. ":   host wall-clock " .. tostring(milli(wms)) .. " s, host CPU " .. tostring(milli(ums)) .. " s")
-    echo(tostring(ROW) .. ":   guest " .. tostring(milli(gms)) .. " s (" .. tostring(scheduler.cycles - c0) .. " cycles at " .. tostring(hz) .. " Hz)")
+    echo(tostring(ROW) .. ":   guest " .. tostring(milli(gms)) .. " s (" .. tostring(machine.scheduler.cycles - c0) .. " cycles at " .. tostring(hz) .. " Hz)")
     echo(tostring(ROW) .. ":   " .. tostring(di) .. " instructions: " .. tostring(di // 1000 // gms) .. " MIPS guest, " .. tostring(di // 1000 // wms) .. " MIPS host")
     echo(tostring(ROW) .. ":   speed " .. tostring(milli(gms * 1000 // wms)) .. "x real time")
     echo(tostring(ROW) .. ":   " .. tostring(frames) .. " frames (page flips): " .. tostring(milli(frames * 1000000 // gms)) .. " fps guest, " .. tostring(milli(frames * 1000000 // wms)) .. " fps host")
-    echo(tostring(ROW) .. ":   " .. tostring(prims) .. " 3D primitives, raster " .. tostring(machine.pci.slot[1].card.regs.raster))
+    echo(tostring(ROW) .. ":   " .. tostring(prims) .. " 3D primitives, raster " .. tostring(machine.board.grackle.slot[1].card.regs.raster))
     echo(tostring(ROW) .. ":   engine " .. tostring(ENGINE) .. ": " .. tostring(dj * 100 // di) .. "% of the instructions ran translated")
 
-    local missing = #debug.find.bytes(PAT_MISSING, lo, hi)
+    local missing = #machine.debug.find.bytes(PAT_MISSING, lo, hi)
     assert(missing == 0, F"${missing} files the demo loads are not on the CD (could not find)")
     assert(frames > 500, F"Quake drew ${frames} frames")
     assert(prims > 100000, F"the 3D engine drew ${prims} primitives")

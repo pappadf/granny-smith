@@ -27,9 +27,9 @@ if mac.have_media(img) then
     glide_to_launch("thread")
     assert(checkpoint.save(F"${vars.WORK_DIR}/glide-launch.gsc"), "checkpoint at the Quake launch")
     assert(checkpoint.load(F"${vars.WORK_DIR}/glide-launch.gsc"), "restore the Quake-launch checkpoint")
-    assert(machine.pci.slot[1].card.regs.raster == "thread", "the launch was saved on the thread backend")
-    machine.pci.slot[1].card.regs.raster = RASTER
-    assert(machine.pci.slot[1].card.regs.raster == RASTER, F"the ${RASTER} backend is installed after the restore")
+    assert(machine.board.pci_bridge[0].slot[1].card.regs.raster == "thread", "the launch was saved on the thread backend")
+    machine.board.pci_bridge[0].slot[1].card.regs.raster = RASTER
+    assert(machine.board.pci_bridge[0].slot[1].card.regs.raster == RASTER, F"the ${RASTER} backend is installed after the restore")
     glide_play("quake-ingame-restored.png", RASTER, F"tnt-voodoo2-glide-sw/${RASTER}")
 else
     mac.skip_test("tnt-voodoo2-glide-sw (tests/data/apps/quake_8_1_voodoo2.img not fetched — gs-test-data extended media)")

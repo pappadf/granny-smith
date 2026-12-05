@@ -316,7 +316,7 @@ reshaped into a command layer:
   shared raster queue's knob, `raster_queue.{c,h}`, which holds the ring and
   worker for this card and the QuickDraw 3D card; no
   pthread code compiled; `raster=thread` then falls back with a log
-  line); any boot picks one with `pci_option`.  `machine.pci.slot[N].card.regs.raster`
+  line); any boot picks one with `pci_option`.  `<slot>.card.regs.raster`
   reports which.
 
 **Observation fences.**  Invariant 2 of the seam — the shadow is
@@ -627,8 +627,8 @@ as before.
 
 Two further tools trace a single wrong pixel to its texels:
 
-- **`machine.pci.slot[N].card.watch`** — logpoints on screen pixels, in
-  the `debug.logpoints` shape: `watch.add x=320 y=240` returns the entry
+- **`<slot>.card.watch`** — logpoints on screen pixels, in
+  the `machine.debug.logpoints` shape: `watch.add x=320 y=240` returns the entry
   (adding a watched pixel returns its entry; at most 8 at once),
   `watch.entries` lists them by id (`x`, `y`, `hit_count`, `id`,
   `remove()`), `watch.clear` removes them all.  The instrument runs

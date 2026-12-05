@@ -105,7 +105,7 @@ it for PRs.
 ## Metric B: paired wall-clock ratio
 
 For each row and executor, head and base each load their checkpoint, run a
-warm-up and time a window with `scheduler.host_user_ns` (process CPU time),
+warm-up and time a window with `machine.scheduler.host_user_ns` (process CPU time),
 five rounds. By default the two run **at the same time**, pinned to cores 0
 and 1 (`taskset`), which core each gets swapping from row to row: both see the
 same instant of the machine, its frequency and its neighbours, so the ratio

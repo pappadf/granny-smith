@@ -126,7 +126,7 @@ vi.mock('@/bus/emulator', () => {
       if (path === 'shell.alias.list')
         return [
           'pc=machine.cpu.pc (built-in)',
-          'Ticks=debug.mac.globals.Ticks (built-in)',
+          'Ticks=machine.debug.mac.globals.Ticks (built-in)',
           'mine=machine.cpu',
         ];
       if (path === 'shell.keywords') return [{ word: 'while', syntax: 'while <expr> { … }' }];

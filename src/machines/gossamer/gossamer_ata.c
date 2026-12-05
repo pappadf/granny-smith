@@ -506,28 +506,6 @@ static const class_desc_t ata_device_class = {
     .n_members = sizeof(ata_device_members) / sizeof(ata_device_members[0]),
 };
 
-static struct object *ata_devices_get(struct object *self, int index) {
-    gossamer_state_t *st = gos_st((config_t *)object_data(self));
-    if (!st || index < 0 || index > 3)
-        return NULL;
-    return st->ata_device_objects[index];
-}
-
-static const collection_desc_t ata_devices_entries = {
-    .entry = &ata_device_class, .by_index = {.get = ata_devices_get, .slots = 4}
-};
-
-static const member_t ata_devices_members[] = {
-    OBJ_ENTRIES(&ata_devices_entries, NULL),
-};
-
-static const class_desc_t ata_devices_class = {
-    .name = "ata_devices",
-    .doc = "ATA units, by U = cell * 2 + device",
-    .members = ata_devices_members,
-    .n_members = 1,
-};
-
 // Device d of one channel: unit U = cell * 2 + d.
 static struct object *ata_channel_devices_get(struct object *self, int index) {
     const gos_ata_ctx_t *c = object_data(self);
@@ -624,13 +602,6 @@ void gos_ata_attach_objects(config_t *cfg) {
             object_attach(st->ata_channel_objects[c], st->ata_channel_devices_objects[c]);
         }
     }
-    // machine.ata.device[U], every unit by its number: what the paths
-    // spelled before the channels, kept until the path migration.
-    st->ata_devices_object = object_new(&ata_devices_class, cfg, "device");
-    if (!st->ata_devices_object)
-        return;
-    object_set_category(st->ata_devices_object, M_CAT_INTERNAL);
-    object_attach(st->ata_object, st->ata_devices_object);
     for (int u = 0; u < 4; u++) {
         st->ata_nodes[u] = (image_node_t){.ops = &ata_image_ops, .dev = cfg, .slot = (unsigned)u};
         st->ata_device_objects[u] = object_new(&ata_device_class, &st->ata_nodes[u], NULL);
@@ -653,7 +624,6 @@ void gos_ata_detach_objects(config_t *cfg) {
                 st->ata_device_objects[u] = NULL;
             }
         }
-        object_destroy(&st->ata_devices_object);
         for (int c = 0; c < 2; c++) {
             object_destroy(&st->ata_channel_devices_objects[c]);
             object_destroy(&st->ata_channel_objects[c]);

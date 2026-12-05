@@ -40,16 +40,16 @@ log.set("aevt", 0)
 
 -- --- 1. Boot ---------------------------------------------------------------
 
-scheduler.run(150000000)
+machine.scheduler.run(150000000)
 
 -- "One of the File System Access modules could not be installed" — this image
 -- carries Apple Photo Access, which wants a machine this one is not.
-machine.adb.mouse.move(357, 245)
-scheduler.run(3000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(357, 245)
+machine.scheduler.run(3000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(110000000)
+machine.scheduler.run(110000000)
 
 -- The host port is advertised before the guest has said anything: one NBP
 -- entity per machine, named by aevt.port_name, typed PPCToolBox (§3).
@@ -62,117 +62,117 @@ assert(appletalk.adsp.stats.opens == 0, "an ADSP connection existed before the b
 -- --- 2. Sharing Setup: identity and Program Linking ------------------------
 
 -- Apple menu -> Control Panels.
-machine.adb.mouse.move(15, 8)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-scheduler.run(6000000)
-machine.adb.mouse.move(60, 131)
-scheduler.run(3000000)
-machine.adb.mouse.click(false)
-scheduler.run(60000000)
+machine.input.mouse.move(15, 8)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(6000000)
+machine.input.mouse.move(60, 131)
+machine.scheduler.run(3000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(60000000)
 
 -- Double-click Sharing Setup.  The two clicks must fall inside the guest's
 -- double-click time, hence the short runs between them.
-machine.adb.mouse.move(316, 140)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(316, 140)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(150000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(150000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(90000000)
+machine.scheduler.run(90000000)
 
 -- Owner Name: "gs".  Program linking refuses to start without one.
-machine.adb.mouse.move(315, 85)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(315, 85)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(4000000)
-machine.adb.keyboard.press(0x05)
-scheduler.run(1500000)
-machine.adb.keyboard.press(0x01)
-scheduler.run(4000000)
+machine.scheduler.run(4000000)
+machine.input.keyboard.press(0x05)
+machine.scheduler.run(1500000)
+machine.input.keyboard.press(0x01)
+machine.scheduler.run(4000000)
 
 -- Macintosh Name: "gs7".  This becomes the guest's NBP object name, so the
 -- browse below finds its ports under it.
-machine.adb.mouse.move(315, 127)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(315, 127)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(4000000)
-machine.adb.keyboard.press(0x05)
-scheduler.run(1500000)
-machine.adb.keyboard.press(0x01)
-scheduler.run(1500000)
-machine.adb.keyboard.press(0x1A)
-scheduler.run(6000000)
+machine.scheduler.run(4000000)
+machine.input.keyboard.press(0x05)
+machine.scheduler.run(1500000)
+machine.input.keyboard.press(0x01)
+machine.scheduler.run(1500000)
+machine.input.keyboard.press(0x1A)
+machine.scheduler.run(6000000)
 
 -- Program Linking -> Start.
-machine.adb.mouse.move(149, 277)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(149, 277)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(80000000)
+machine.scheduler.run(80000000)
 
 -- Close Sharing Setup.
-machine.adb.mouse.move(85, 32)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(85, 32)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 
 -- --- 3. Users & Groups: let guests link ------------------------------------
 
-machine.adb.mouse.move(173, 195)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(173, 195)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(150000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(150000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(80000000)
+machine.scheduler.run(80000000)
 
 -- Open the <Guest> user.
-machine.adb.mouse.move(105, 105)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(105, 105)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(150000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(150000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 
 -- "Allow guests to link to programs on this Macintosh".
-machine.adb.mouse.move(193, 160)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(193, 160)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 
 -- Close the window, then Save the change.
-machine.adb.mouse.move(145, 32)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(145, 32)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(40000000)
-machine.adb.mouse.move(404, 147)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(40000000)
+machine.input.mouse.move(404, 147)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(40000000)
+machine.scheduler.run(40000000)
 
 -- --- 4. Discover the guest's program-linking ports -------------------------
 
@@ -180,7 +180,7 @@ scheduler.run(40000000)
 -- list-ports dialog over ADSP with every machine that answers.  Both need the
 -- guest to run, so the script owns the scheduler throughout.
 appletalk.ppc.browse()
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 
 assert(appletalk.ppc.ports.count >= 1, "the guest did not answer the port browse")
 assert(appletalk.ppc.ports["Finder"].machine == "gs7", "the Finder port is not on the guest we named")
@@ -199,7 +199,7 @@ assert(appletalk.ppc.stats.browses == 1, "browse counter did not move")
 -- Browsing again must work: the first exchange must not leave either end
 -- wedged (this caught a real SCC receive-queue deadlock).
 appletalk.ppc.browse()
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 assert(appletalk.ppc.ports.count >= 1, "a second browse found nothing")
 assert(appletalk.adsp.stats.opens >= 2, "the second browse opened no connection")
 
@@ -208,7 +208,7 @@ assert(appletalk.adsp.stats.opens >= 2, "the second browse opened no connection"
 -- send() is non-blocking (§8): it returns the event object straight away and
 -- the script runs the scheduler until the state settles.
 local e = appletalk.aevt.send("Finder", "aevt/oapp", {tag = "openapp"})
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 
 assert(appletalk.aevt.events.count == 1, "the event was not recorded")
 assert(appletalk.aevt.events["openapp"].class == "aevt", "the event tag does not resolve")
@@ -232,7 +232,7 @@ assert(e.state == "sent" or e.state == "timeout", F"unexpected event state ${e.s
 -- differs is not established (ppc_appleevents.md §7.3), so this test asserts
 -- delivery only, and tests/integration/aevt-finder owns the round trip.
 local bogus = appletalk.aevt.send("Finder", "zzzz/zzzz", {tag = "bogus"})
-scheduler.run(40000000)
+machine.scheduler.run(40000000)
 assert(bogus.state ~= "error", F"the second session failed: ${bogus.error}")
 assert(appletalk.ppc.stats.sessions_opened >= 2, "the second event got no session of its own")
 assert(appletalk.ppc.stats.sessions_rejected == 0, "the guest rejected a session")

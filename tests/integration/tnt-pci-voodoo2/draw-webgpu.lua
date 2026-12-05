@@ -29,7 +29,7 @@ function px(x, y)
     return swap16(machine.memory.peek.w(LFB + (y << 11) + (x << 1)))
 end
 function stat(off)
-    return machine.pci.slot[1].card.regs.read(off)
+    return machine.board.pci_bridge[0].slot[1].card.regs.read(off)
 end
 function tri1_vertices()
     vreg_wr(0x008, 0x00000320)
@@ -43,8 +43,8 @@ end
 -- --- Engagement: the card drives the monitor, so GPU mode is on. ------------
 -- (A counter read is a fence: it retires the queued ENGAGE first.)
 PO_START = stat(0x15C)
-assert(machine.pci.slot[1].card.regs.raster == "webgpu", "the takeover backend is installed")
-assert(machine.pci.slot[1].card.regs.gpu_engaged, "GPU mode engaged when the card took the monitor")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.raster == "webgpu", "the takeover backend is installed")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.gpu_engaged, "GPU mode engaged when the card took the monitor")
 
 -- The same 640x480 stage as draw.lua.
 vreg_wr(0x21C, vreg_rd(0x21C) & 0xFFFFFFBF)
@@ -357,18 +357,18 @@ vreg_wr(0x110, 0x00000600)
 vreg_wr(0x140, 0x00000000)
 
 -- --- Invariant 1 of the raster seam: drawing consumes NO guest time. --------
-C0 = scheduler.cycles
+C0 = machine.scheduler.cycles
 vreg_wr(0x080, 0x80000000)
 idle3()
-assert(scheduler.cycles == C0, "a triangle draw must not consume scheduled time")
+assert(machine.scheduler.cycles == C0, "a triangle draw must not consume scheduled time")
 
 -- --- A checkpoint reads everything back, and must NOT cost the engagement. --
 -- web2 saves one every 15 s in the background: its full readback is not
 -- the guest reading the framebuffer, so the storm detector ignores it.
 assert(checkpoint.save("/tmp/v2-takeover.checkpoint"), "checkpoint save under the takeover")
-assert(machine.pci.slot[1].card.regs.gpu_engaged, "a checkpoint's readback does not disengage the GPU")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.gpu_engaged, "a checkpoint's readback does not disengage the GPU")
 
 -- --- Still engaged: no readback storm, no device loss along the way. --------
-assert(machine.pci.slot[1].card.regs.gpu_engaged, "GPU mode stayed engaged through the section")
-echo(F"gpu: ${machine.pci.slot[1].card.regs.gpu_stats}")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.gpu_engaged, "GPU mode stayed engaged through the section")
+echo(F"gpu: ${machine.board.pci_bridge[0].slot[1].card.regs.gpu_stats}")
 echo("draw-webgpu: takeover drawing section complete")

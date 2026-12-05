@@ -3,7 +3,7 @@
 #
 # A bare HFS volume image — no Driver Descriptor Map, no partition map, no
 # driver; the shape Mini vMac and the archive.org Mac library use — is
-# invisible to the ROM's SCSI boot code.  scsi.attach_hd wraps such a volume
+# invisible to the ROM's SCSI boot code.  scsi.bus.attach_hd wraps such a volume
 # with a synthesised Apple Partition Map and the in-tree GSDisk 68k driver
 # (src/core/storage/image_wrap.c, src/core/storage/gsdisk/), so it boots and
 # mounts like any other SCSI disk.  These rows boot the two archive.org items

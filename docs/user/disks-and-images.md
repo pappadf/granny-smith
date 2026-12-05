@@ -156,7 +156,7 @@ alongside its saved state. This means:
   ([Sharing files](sharing-files.md)), or save the whole machine with
   **Save State**.
 - To start another machine from a disk *with* the changes, write the disk
-  out as a new image first. On a Lisa, `machine.hd.image.export "<new
+  out as a new image first. On a Lisa, `machine.disk.image.export "<new
   name>"` in the Terminal writes the ProFile as it is now (its contents and
   the changes, one self-contained file) and
   `machine.floppy.drive[0].image.export "<new name>"` the diskette (one the

@@ -14,7 +14,7 @@
 -- THE DISC IS AN ORDINARY HD IMAGE.  Because "bootable CD" is just that layout,
 -- the main rows need no CD-specific media at all: they attach
 -- system_7_1_20mb_24ac_cd_32bit.img — 20 MB, already in gs-test-data, already
--- booted as a hard disk by suite-iici — through scsi.attach_cdrom instead of
+-- booted as a hard disk by suite-iici — through scsi.bus.attach_cdrom instead of
 -- attach_hd.  That makes it a read-only, CD-typed device answering INQUIRY as a
 -- SONY CD-ROM, and it boots.  Its volume is still called "Macintosh HD", which
 -- is honest: the disc's name is not what makes it a CD.
@@ -55,19 +55,19 @@ local disc = "../../data/systems/system_7_1_20mb_24ac_cd_32bit.img"
 -- rather than assumed.
 local function row_cd_device()
     machine.boot{model = "iici", ram = 8192, rom = vars.ROM}
-    machine.scsi.attach_cdrom(disc, 3)
-    assert(machine.scsi.device[3].type == "cdrom", "cd-device: SCSI 3 is not a CD-ROM")
-    assert(machine.scsi.device[3].read_only, "cd-device: CD-ROM is not read-only")
-    assert(machine.scsi.device[3].present, "cd-device: no medium present")
-    assert(machine.scsi.device[3].vendor == "SONY    ", "cd-device: unexpected vendor")
+    machine.scsi.bus.attach_cdrom(disc, 3)
+    assert(machine.scsi.bus.device[3].type == "cdrom", "cd-device: SCSI 3 is not a CD-ROM")
+    assert(machine.scsi.bus.device[3].read_only, "cd-device: CD-ROM is not read-only")
+    assert(machine.scsi.bus.device[3].present, "cd-device: no medium present")
+    assert(machine.scsi.bus.device[3].vendor == "SONY    ", "cd-device: unexpected vendor")
     -- A CD-ROM drive presents 2048-byte blocks — the Mode 1 sector — whatever
     -- the disc's DDM says its partition map is addressed in.  A guest that
     -- wants 512-byte addressing asks for it with MODE SELECT (A/UX does).
-    assert(machine.scsi.device[3].block_size == 2048, F"cd-device: block_size ${machine.scsi.device[3].block_size}, want 2048 (a CD-ROM's Mode 1 sector)")
+    assert(machine.scsi.bus.device[3].block_size == 2048, F"cd-device: block_size ${machine.scsi.bus.device[3].block_size}, want 2048 (a CD-ROM's Mode 1 sector)")
     -- No other storage: the boot below can only come from the disc.  An empty
     -- SCSI slot does not resolve as an object at all, so probe it with try()
     -- rather than reading a type (errors are not truth values).
-    assert(not gs.ok(function() return machine.scsi.device[0].type end), "cd-device: something is attached at SCSI 0")
+    assert(not gs.ok(function() return machine.scsi.bus.device[0].type end), "cd-device: something is attached at SCSI 0")
     assert(not machine.floppy.drive[0].present, "cd-device: a floppy is inserted")
 end
 
@@ -80,25 +80,25 @@ end
 local function row_cd_boot()
     machine.boot{model = "iici", ram = 8192, rom = vars.ROM}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_cdrom(disc, 3)
-    scheduler.run(400000000)
-    scheduler.run(1000000000)
+    machine.scsi.bus.attach_cdrom(disc, 3)
+    machine.scheduler.run(400000000)
+    machine.scheduler.run(1000000000)
 
     assert(machine.id == "iici", "cd-boot: machine.id != iici")
     -- BootDrive is the drive the Start Manager booted from; zero means it
     -- never found a bootable device.
-    assert(debug.mac.globals.read("BootDrive") ~= 0, "cd-boot: BootDrive is 0 — nothing booted")
-    assert(debug.mac.globals.read("SysZone") ~= 0, "cd-boot: SysZone unset — no System heap")
-    assert(debug.mac.globals.read("BufPtr") ~= 0, "cd-boot: BufPtr unset — Memory Manager not up")
-    assert(debug.mac.globals.read("Ticks") > 10000, F"cd-boot: only ${debug.mac.globals.read(\"Ticks\")} ticks — System not running")
+    assert(machine.debug.mac.globals.read("BootDrive") ~= 0, "cd-boot: BootDrive is 0 — nothing booted")
+    assert(machine.debug.mac.globals.read("SysZone") ~= 0, "cd-boot: SysZone unset — no System heap")
+    assert(machine.debug.mac.globals.read("BufPtr") ~= 0, "cd-boot: BufPtr unset — Memory Manager not up")
+    assert(machine.debug.mac.globals.read("Ticks") > 10000, F"cd-boot: only ${machine.debug.mac.globals.read(\"Ticks\")} ticks — System not running")
     -- SysMap is the System file's resource-map reference — nonzero only once a
     -- System FILE has been opened, which is what proves the read came off the
     -- disc rather than out of the ROM.
-    assert(debug.mac.globals.read("SysMap") ~= 0, "cd-boot: SysMap unset — no System file opened")
+    assert(machine.debug.mac.globals.read("SysMap") ~= 0, "cd-boot: SysMap unset — no System file opened")
     -- Still read-only after a full boot: nothing quietly promoted it.
-    assert(machine.scsi.device[3].read_only, "cd-boot: device stopped being read-only")
+    assert(machine.scsi.bus.device[3].read_only, "cd-boot: device stopped being read-only")
 
-    mac.report_perf("iici-cdrom-boot/cd-boot", scheduler.instr_count)
+    mac.report_perf("iici-cdrom-boot/cd-boot", machine.scheduler.instr_count)
 end
 
 -- ---- cd-desktop -------------------------------------------------------------
@@ -106,14 +106,14 @@ end
 local function row_cd_desktop()
     machine.boot{model = "iici", ram = 8192, rom = vars.ROM}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_cdrom(disc, 3)
-    scheduler.run(400000000)
+    machine.scsi.bus.attach_cdrom(disc, 3)
+    machine.scheduler.run(400000000)
     mac.wait_stable(1600000000)
     -- The application zone exists only once the Process Manager has launched
     -- the Finder; a boot that dies during System startup leaves it at SysZone.
-    assert(debug.mac.globals.read("ApplZone") ~= debug.mac.globals.read("SysZone"), "cd-desktop: ApplZone == SysZone — the Finder never launched")
+    assert(machine.debug.mac.globals.read("ApplZone") ~= machine.debug.mac.globals.read("SysZone"), "cd-desktop: ApplZone == SysZone — the Finder never launched")
     mac.check("goldens/iici-7.1-640x480x1-cd-finder.png")
-    mac.report_perf("iici-cdrom-boot/cd-desktop", scheduler.instr_count)
+    mac.report_perf("iici-cdrom-boot/cd-desktop", machine.scheduler.instr_count)
 end
 
 -- ---- row dispatch -----------------------------------------------------------

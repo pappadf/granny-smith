@@ -110,8 +110,7 @@ int rbv_board_build_rbv(config_t *cfg, checkpoint_t *cp, rbv_variant_t variant, 
         LOG(0, "Error: out of memory constructing the RBV");
         return -1;
     }
-    // A board chip: machine.board.rbv where the board has its node (it was
-    // machine.rbv, which resolves until the path migration)
+    // A board chip: machine.board.rbv where the board has its node
     struct object *node = rbv_object(rbv);
     node_t board = object_resolve(machine_object(), "board");
     if (node && board.obj && !board.member)

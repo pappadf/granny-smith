@@ -61,13 +61,13 @@ def main():
             cp = os.path.join(tmp, model + ".gs")
             boot = os.path.join(tmp, "boot.lua")
             with open(boot, "w") as f:
-                f.write("scheduler.run(1)\nquit()\n")
+                f.write("machine.scheduler.run(1)\nquit()\n")
             runs = os.path.join(tmp, "run.lua")
             with open(runs, "w") as f:
-                f.write("scheduler.run(%d)\nquit()\n" % a.n)
+                f.write("machine.scheduler.run(%d)\nquit()\n" % a.n)
             save = os.path.join(tmp, "save.lua")
             with open(save, "w") as f:
-                f.write("scheduler.run(%d)\nassert(checkpoint.save(%r))\nquit()\n" % (a.n, cp))
+                f.write("machine.scheduler.run(%d)\nassert(checkpoint.save(%r))\nquit()\n" % (a.n, cp))
             load = os.path.join(tmp, "load.lua")
             with open(load, "w") as f:
                 f.write("assert(checkpoint.load(%r))\nquit()\n" % cp)

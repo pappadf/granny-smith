@@ -5,7 +5,7 @@ local mac = dofile("../lib/mac.lua")
 local function until_screen(w, h)
     local spent = 0
     while spent < 720000000 do
-        scheduler.run(40000000)
+        machine.scheduler.run(40000000)
         spent = spent + 40000000
         if machine.screen.width == w and machine.screen.height == h then return spent end
     end
@@ -31,7 +31,7 @@ assert(machine.screen.height == 870, F"twopage: 870 lines (got ${machine.screen.
 -- budget: the screen is already 1152 x 870 before the restart, so a poll
 -- would prove nothing.)
 machine.restart()
-scheduler.run(720000000)
+machine.scheduler.run(720000000)
 assert(machine.screen.width == 1152, "after restart: still 1152 across")
 assert(machine.screen.height == 870, "after restart: still 870 lines")
 

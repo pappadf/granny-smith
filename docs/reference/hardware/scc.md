@@ -794,7 +794,7 @@ machine says how a ready device's **handshake line** is wired into the chip.
 |---|---|
 | `scc_set_output(scc, ch, path)` | Opens (creates or truncates) `path` and streams into it every byte the guest writes to WR8 while the channel is in asynchronous mode (WR4 stop bits non-zero), flushed as it is written. `NULL` closes it. An open output counts as a ready device on the cable. SDLC frames are not written; they go to the frame sink. |
 | `scc_set_port_ready_line(scc, ch, pin, ready_level)` | Machine glue: which input a ready device drives, and at which level. The pin is driven "not ready" at once, "ready" while an output is open, and "not ready" again when it closes. A port not wired this way has no handshake an output touches. |
-| `scc_attach_port_device(scc, ch, dev, ctx)` | Plugs a device into the channel (`NULL` unplugs). Its `tx_byte` hears every byte the guest writes to WR8 in asynchronous mode, beside an output file if both are attached; `machine.scc.<ch>.device` names it. Towards a device a character takes its time on the line (below). |
+| `scc_attach_port_device(scc, ch, dev, ctx)` | Plugs a device into the channel (`NULL` unplugs). Its `tx_byte` hears every byte the guest writes to WR8 in asynchronous mode, beside an output file if both are attached; `machine.serial.<ch>.device` names it. Towards a device a character takes its time on the line (below). |
 | `scc_port_device_ready(scc, ch, ready)` | The device is (not) ready: the wired ready line follows, as it follows an open output. A device starts not ready. |
 | `scc_port_rx_byte(scc, ch, byte)` | Device to guest: the byte lands in the receive FIFO with Rx Character Available and the receive interrupt, as `receive()` delivers it (a full FIFO latches Rx Overrun). |
 | `scc_unwire_port_ready_line(scc, ch)` | Undoes `scc_set_port_ready_line`: the input is no longer driven and reads as not asserted. |
@@ -825,7 +825,7 @@ checkpoint load, both of which build a new SCC: set it again afterwards.
 
 The Lisa wires port A's ready line to `/SYNC`, asserted
 ([lisa.md](../machines/lisa/lisa.md) §15), so the Office System prints
-through Serial A only while `machine.scc.a.output` is set or a ready device
+through Serial A only while `machine.serial.a.output` is set or a ready device
 is plugged in; with neither, its driver reports the printer not ready. On a
 Macintosh nothing is wired until a printer is plugged in: the virtual
 ImageWriter then wires HSKi to `/CTS`, not asserted when ready
@@ -833,7 +833,7 @@ ImageWriter then wires HSKi to `/CTS`, not asserted when ready
 output while CTS is asserted. Bytes written with only an output file
 attached go out whatever the line says.
 
-## Host-side test surfaces (`machine.scc.a` / `machine.scc.b`)
+## Host-side test surfaces (`machine.serial.a` / `machine.serial.b`)
 
 The object model exposes two taps that have no counterpart in the chip. They
 exist so a driving script can *be* the terminal on the other end of the cable
@@ -846,7 +846,7 @@ loader, MkLinux's `console=ttya`) are driven and asserted.
 | `sent()` | method | Drain and return everything the channel has transmitted since the last call. |
 | `sent_pending` | attribute | Bytes waiting in that capture. |
 | `sent_dropped` | attribute | Bytes the capture had to discard because it filled before anyone drained it. |
-| `output` | attribute | The host file the channel's transmitted bytes stream into, or `none`. `machine.scc.a.output = "/path/file"` opens (creating or truncating) the file; `machine.scc.a.output = none` closes it. Unlike the capture it has no size limit and holds the raw bytes. Setting it also stands for a ready device on the cable (see "The far end of a port" above). |
+| `output` | attribute | The host file the channel's transmitted bytes stream into, or `none`. `machine.serial.a.output = "/path/file"` opens (creating or truncating) the file; `machine.serial.a.output = none` closes it. Unlike the capture it has no size limit and holds the raw bytes. Setting it also stands for a ready device on the cable (see "The far end of a port" above). |
 
 ### What the capture is, and is not
 

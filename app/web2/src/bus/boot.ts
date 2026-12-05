@@ -224,7 +224,7 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
   // Every restore entry point (background resume, Open Checkpoint, a drop,
   // the Checkpoints tab) brings the page's run state into line here.
   if (origin === 'restore' && model) {
-    const running = (await gsEval('scheduler.running')) === true;
+    const running = (await gsEval('machine.scheduler.running')) === true;
     setRunStateMirror(running);
     machine.status = running ? 'running' : 'paused';
   }
@@ -238,7 +238,7 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
 // machine.status to 'running' once the worker pushes the transition.
 export async function prepareFreshMachine(): Promise<void> {
   if (machine.capsLock) await gsEval('machine.input.keyboard.down', ['capslock']);
-  const run = await gsEval('scheduler.run');
+  const run = await gsEval('machine.scheduler.run');
   if (!gsOk(run)) showNotification(`Could not run the machine: ${gsErrorText(run)}`, 'error');
 }
 
@@ -301,7 +301,7 @@ export async function restartEmulator(): Promise<void> {
     showNotification(`Restart failed: ${gsErrorText(ok)}`, 'error');
     return;
   }
-  const run = await gsEval('scheduler.run');
+  const run = await gsEval('machine.scheduler.run');
   if (!gsOk(run)) {
     showNotification(`Restarted, but could not run: ${gsErrorText(run)}`, 'error');
     return;

@@ -2,7 +2,7 @@
 -- Plus boots with one SCSI HD (hd1.img) and one floppy (System 6.0.8).
 -- files.images should enumerate at least these two entries.
 
-scheduler.run(50000)
+machine.scheduler.run(50000)
 
 -- Tree shape.
 local _ = files

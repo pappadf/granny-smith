@@ -10,7 +10,7 @@ end
 echo(F"root children:${kids}")
 echo(F"root methods:${verbs}")
 assert(kids == " machine checkpoint pacing predecode jit recorder files log shell catalog appletalk", "root children in the fixed order")
-assert(verbs == " objects attributes methods help time quit echo", "root methods (no download)")
+assert(verbs == " find objects attributes methods help time quit echo", "root methods (no download)")
 
 -- === files: one node for host files, images, mounts, archives ==============
 assert(files.path_exists("../../data/systems/System_6_0_8.dsk"), "files.path_exists")
@@ -72,33 +72,33 @@ assert(gs.try(function() return machine.pci.meta.path end, "absent") == "absent"
 -- === shell aliases: one interface ==========================================
 assert(gs.try(function() return shell.aliases end, "gone") == "gone", "shell.aliases removed")
 
--- === scheduler.mode: strict enum ===========================================
-scheduler.mode = "paced"
-assert(scheduler.mode == "paced", "paced")
-scheduler.mode = "turbo"
-assert(scheduler.mode == "turbo", "turbo")
-assert(gs.try(function() return shell.eval("scheduler.mode = \"max\"") end, "rejected") == "rejected", "the legacy alias max is rejected")
-assert(scheduler.mode == "turbo", "a rejected write leaves the mode")
+-- === machine.scheduler.mode: strict enum ===========================================
+machine.scheduler.mode = "paced"
+assert(machine.scheduler.mode == "paced", "paced")
+machine.scheduler.mode = "turbo"
+assert(machine.scheduler.mode == "turbo", "turbo")
+assert(gs.try(function() return shell.eval("machine.scheduler.mode = \"max\"") end, "rejected") == "rejected", "the legacy alias max is rejected")
+assert(machine.scheduler.mode == "turbo", "a rejected write leaves the mode")
 
--- === debug.find: per debug object, across a checkpoint load ================
-scheduler.run(2000000)
-local hits = debug.find.long(0x4D1F8172, 0x400000, 0x400010)
-assert(#hits == 0 or #hits > 0, "debug.find answers before a load")
-assert(debug.find.meta.path == "machine.debug.find", "debug.find path")
-debug.breakpoints.add(0x400100)
-assert(debug.breakpoints[0].meta.path == "machine.debug.breakpoints[0]", "breakpoint entry path")
-debug.breakpoints.clear()
+-- === machine.debug.find: per debug object, across a checkpoint load ================
+machine.scheduler.run(2000000)
+local hits = machine.debug.find.long(0x4D1F8172, 0x400000, 0x400010)
+assert(#hits == 0 or #hits > 0, "machine.debug.find answers before a load")
+assert(machine.debug.find.meta.path == "machine.debug.find", "machine.debug.find path")
+machine.debug.breakpoints.add(0x400100)
+assert(machine.debug.breakpoints[0].meta.path == "machine.debug.breakpoints[0]", "breakpoint entry path")
+machine.debug.breakpoints.clear()
 checkpoint.save(F"${vars.WORK_DIR}/reorg.gscp")
 checkpoint.load(F"${vars.WORK_DIR}/reorg.gscp")
-local hits2 = debug.find.long(0x4D1F8172, 0x400000, 0x400010)
-assert(debug.find.meta.path == "machine.debug.find", "debug.find after a load")
+local hits2 = machine.debug.find.long(0x4D1F8172, 0x400000, 0x400010)
+assert(machine.debug.find.meta.path == "machine.debug.find", "machine.debug.find after a load")
 
 -- === Callback-backed children have paths ===================================
-assert(machine.scsi.device.meta.path == "machine.scsi.bus.device", "collection container path")
+assert(machine.scsi.bus.device.meta.path == "machine.scsi.bus.device", "collection container path")
 assert(machine.floppy.drive[0].meta.path == "machine.floppy.drive[0]", "drive entry path")
-machine.scsi.attach_hd("../../data/systems/System_6_0_8.dsk", 4)
-assert(machine.scsi.device[4].meta.path == "machine.scsi.bus.device[4]", "device entry path")
-assert(machine.scsi.device[4].image.meta.path == "machine.scsi.bus.device[4].image", "lookup-backed child path")
+machine.scsi.bus.attach_hd("../../data/systems/System_6_0_8.dsk", 4)
+assert(machine.scsi.bus.device[4].meta.path == "machine.scsi.bus.device[4]", "device entry path")
+assert(machine.scsi.bus.device[4].image.meta.path == "machine.scsi.bus.device[4].image", "lookup-backed child path")
 
 echo("object-model-reorg-ok")
 quit()

@@ -3,7 +3,7 @@
 -- The booted machine, run for `budget`, must show a different frame after
 -- machine.restart than before it.
 local function check(label, budget)
-    scheduler.run(budget)
+    machine.scheduler.run(budget)
     local before = machine.screen.checksum()
     machine.restart()
     local after = gs.try(function() return machine.screen.checksum() end, nil)

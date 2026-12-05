@@ -11,7 +11,7 @@
 -- does not carry them (an unsaved event type), so one saved inside that
 -- window restores with no transaction and no timer.  The run steps the machine in small
 -- slices right after the Finder starts reading the volume, until
--- scheduler.events shows an ATP event queued, and saves there.
+-- machine.scheduler.events shows an ATP event queued, and saves there.
 --
 -- The AFP server is a node on the network, not part of the Mac: the share is
 -- still published after the load, under its name, but the restored machine's
@@ -26,7 +26,7 @@ dofile("../lib/afp.lua")
 machine.rtc.time = "2026-04-26T21:30:36"
 
 -- Boot to the Finder desktop (same budget as the scsi test).
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 
 -- Publish the host share BEFORE AppleTalk activates, as the legacy UI did.
 -- add() returns the volume it created, so one call both registers and
@@ -53,21 +53,21 @@ mac.check("desktop-mounted.png")
 
 -- Open the volume's window. The gap between the two clicks has to fit inside
 -- DoubleTime, so it is a fraction of the budgets used for single clicks.
-machine.adb.mouse.move(468, 108)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(468, 108)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(80000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(80000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 local n = 0
 local hit = 0
 while n < 20000 do
-scheduler.run(3000)
+machine.scheduler.run(3000)
 n = n + 1
-if gs.contains(F"${scheduler.events}", "\"atp\"") then
+if gs.contains(F"${machine.scheduler.events}", "\"atp\"") then
 hit = 1
 break
 end
@@ -86,7 +86,7 @@ assert(gs.try(function() return appletalk.afp.sessions[0].session_ref end, 0) ==
 
 -- The transaction's timer is the network's, not the guest's: the checkpoint
 -- did not carry it, so the restored queue holds none.
-assert(not gs.contains(F"${scheduler.events}", "\"atp\""), "the restored queue holds a saved ATP event")
+assert(not gs.contains(F"${machine.scheduler.events}", "\"atp\""), "the restored queue holds a saved ATP event")
 
 -- The machine runs on past the instant that timer fires, and the guest's next
 -- request on its old session is refused: the volume leaves the desktop, and
@@ -97,36 +97,36 @@ mac.check("volume-dropped.png")
 
 -- ...and the volume mounts again, the way a user would: Chooser → AppleShare
 -- (AppleTalk is already active) → Shared Folders → Guest → My Volume.
-machine.adb.mouse.move(25, 10)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-scheduler.run(4000000)
-machine.adb.mouse.move(25, 123)
-scheduler.run(4000000)
-machine.adb.mouse.click(false)
-scheduler.run(60000000)
-machine.adb.mouse.move(95, 90)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(25, 10)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(4000000)
+machine.input.mouse.move(25, 123)
+machine.scheduler.run(4000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(60000000)
+machine.input.mouse.move(95, 90)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(60000000)
-machine.adb.mouse.move(280, 88)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(60000000)
+machine.input.mouse.move(280, 88)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(6000000)
-machine.adb.mouse.move(333, 178)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(6000000)
+machine.input.mouse.move(333, 178)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(40000000)
-machine.adb.mouse.move(392, 259)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(40000000)
+machine.input.mouse.move(392, 259)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 mac.run_until_match("volume-list-again.png", 40000000, 5000000)
 mac.check("volume-list-again.png")
@@ -136,22 +136,22 @@ local new_ref = appletalk.afp.sessions[0].session_ref
 assert(new_ref ~= 0, "no session after reconnecting")
 assert(new_ref ~= old_ref, "the restored server reissued the old session's reference")
 
-machine.adb.mouse.move(150, 113)
-scheduler.run(4000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(150, 113)
+machine.scheduler.run(4000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(8000000)
-machine.adb.mouse.move(333, 259)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(8000000)
+machine.input.mouse.move(333, 259)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(60000000)
-machine.adb.mouse.move(72, 47)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(60000000)
+machine.input.mouse.move(72, 47)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 mac.run_until_match("desktop-mounted.png", 40000000, 5000000)
 mac.check("desktop-mounted.png")

@@ -27,7 +27,7 @@ its window (`(frame+1) & 1`):
   matters: CycloneBeep re-points `sndOutBase` just after the phase
   wraps, and a start-of-window snapshot replays a stale half.
 - **Input** (`pSndInEn`): fill `sndInBase + half·sndSize·4` from the
-  `machine.audioin` source (never into ROM/NuBus space), scaled by
+  `machine.board.psc.sound.audioin` source (never into ROM/NuBus space), scaled by
   `singerCtl`'s A/D gain fields (`pLeftGain`/`pRightGain`, the same
   1.5 dB ladder upwards, 0 to +22.5 dB — the shipped `singerCtlInit`
   selects +7.5 dB and the speech front end's AGC drives the field
@@ -59,22 +59,22 @@ attenuation/mute fields live.
 golden-WAV machinery as the ASC machines (`check_sound()` in
 tests/integration/lib/mac.lua).
 
-## `machine.audioin` — the emulator's first microphone
+## `machine.board.psc.sound.audioin` — the emulator's first microphone
 
-Host source surface, mirroring `machine.videoin`:
+Host source surface, mirroring `machine.cuda.i2c.digitizer`:
 
 | source | behavior |
 |---|---|
 | `none` | default — mic absent, input records the converter's noise floor only |
 | `tone` | deterministic 600 Hz sawtooth (integer math, pure function of the checkpointed sample counter) |
-| `wav`  | a PCM16 WAV loaded via `machine.audioin.load <path>` (prepared offline at the codec rate; playback position checkpointed; `rewind()` restarts) |
+| `wav`  | a PCM16 WAV loaded via `machine.board.psc.sound.audioin.load <path>` (prepared offline at the codec rate; playback position checkpointed; `rewind()` restarts) |
 | `host` | the platform microphone through the `platform_audio_in_*` seam |
 
 `gain` (percent, default 100) lets bring-up sweep input levels without
 re-mastering assets; it is a test-harness knob, applied *before* the
 codec's own A/D gain ladder and noise floor.
 
-**Injecting a WAV is one command.** `machine.audioin.load <path>` loads
+**Injecting a WAV is one command.** `machine.board.psc.sound.audioin.load <path>` loads
 the file, selects the `wav` source and resets the position, so whatever
 is listening hears the utterance from the top at that moment — there is
 no separate play step, because the *guest's* input DMA is the transport
@@ -82,15 +82,15 @@ no separate play step, because the *guest's* input DMA is the transport
 it without re-reading the file. In the browser, drop the WAV into OPFS
 via the Filesystem tab and load it by its `/opfs/...` path.
 
-**For demos, `machine.audioin.inject <path>`** does everything `load`
+**For demos, `machine.board.psc.sound.audioin.inject <path>`** does everything `load`
 does and additionally asks the platform to MONITOR the file through the
 host speakers (`platform_audio_in_injected`; the browser plays the same OPFS
 file via WebAudio), so an audience hears what the guest was just fed —
-e.g. `machine.audioin.inject "/opfs/upload/sr-open-the-trash.wav"`
+e.g. `machine.board.psc.sound.audioin.inject "/opfs/upload/sr-open-the-trash.wav"`
 against a listening recognizer both plays the phrase aloud and opens the
 Trash. The monitor path never touches the emulated input (headless: the
 hook is a silent no-op; tests keep using `load`). Switch back to the
-microphone with `machine.audioin.source = "host"`.
+microphone with `machine.board.psc.sound.audioin.source = "host"`.
 
 ### The `host` source in the browser
 
@@ -121,7 +121,7 @@ pure files (`em_mic_ring.c`, `state/micRing.ts`), each tested at the wrap.
 
 > **The lifecycle notification fires on the GUEST's gate.**  `pSndInEn`
 > changing drives `platform_audio_in_state`, exactly as the VDC clock drives
-> `platform_video_in_state` — never the `machine.audioin` source setter, which
+> `platform_video_in_state` — never the `machine.board.psc.sound.audioin` source setter, which
 > merely echoes back the selection the caller just made and re-enters the
 > frontend's own stream reconciliation.  That inversion raced the toggle
 > against itself and left the control switching itself back off.
@@ -242,20 +242,20 @@ contributes its own, and a live microphone brings a room with it.
 Two surfaces exist for the case that is otherwise unanswerable from outside
 — someone speaks, the level meter waves, and the recognizer never matches.
 
-`machine.audioin.capture` is the mirror of `machine.sound.capture`: it
+`machine.board.psc.sound.audioin.capture` is the mirror of `machine.sound.capture`: it
 records what the SOURCE delivered, ahead of the codec's A/D gain, and writes
-a WAV that goes straight back in through `machine.audioin.load`.  That turns
+a WAV that goes straight back in through `machine.board.psc.sound.audioin.load`.  That turns
 an unreproducible live session into a file, and the round trip is exact
 (capture → load → capture differs only by the ±1 LSB dither).  In a browser,
 `files.download /tmp/mic.wav` hands it to the user.
 
 ```
-machine.audioin.capture.start
+machine.board.psc.sound.audioin.capture.start
 … speak …
-machine.audioin.capture.stop "/tmp/mic.wav"
+machine.board.psc.sound.audioin.capture.stop "/tmp/mic.wav"
 ```
 
-`machine.audioin.advise` judges the incoming audio once a second against
+`machine.board.psc.sound.audioin.advise` judges the incoming audio once a second against
 what PlainTalk needs (`log.set singer level=1` to see it):
 
 ```

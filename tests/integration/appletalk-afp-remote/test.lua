@@ -29,7 +29,7 @@ dofile("../lib/afp.lua")
 machine.rtc.time = "2026-04-26T21:30:36"
 
 -- Boot to the Finder desktop.
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 
 -- The second server: its own Chooser entry on its own ASP socket.
 assert(appletalk.remote.add_server("Remote Test"), "server not added")
@@ -44,14 +44,14 @@ assert(appletalk.remote.issued == 0, "a request went out before the guest asked 
 
 -- Apple menu → Chooser → AppleShare → "AppleShare requires AppleTalk" → OK:
 -- both servers are listed.
-machine.adb.mouse.move(25, 10)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-scheduler.run(4000000)
-machine.adb.mouse.move(25, 123)
-scheduler.run(4000000)
-machine.adb.mouse.click(false)
-scheduler.run(60000000)
+machine.input.mouse.move(25, 10)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(4000000)
+machine.input.mouse.move(25, 123)
+machine.scheduler.run(4000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(60000000)
 afp_click(95, 90, 20000000)
 afp_click(190, 206, 60000000)
 mac.check("chooser-two-servers.png")
@@ -69,16 +69,16 @@ assert(appletalk.afp.sessions[0].server_socket == appletalk.nbp["Remote Test"].s
 
 -- Double-click the volume: its root is listed now, on demand.
 local function afp_open(x, y)
-    machine.adb.mouse.move(x, y)
-    scheduler.run(2000000)
-    machine.adb.mouse.click(true)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.move(x, y)
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
     mac.wait_mouse_taken(100000000)
-    scheduler.run(80000)
-    machine.adb.mouse.click(true)
-    machine.adb.mouse.click(false)
+    machine.scheduler.run(80000)
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
     mac.wait_mouse_taken(100000000)
-    scheduler.run(60000000)
+    machine.scheduler.run(60000000)
 end
 afp_open(468, 108)
 mac.check_ex("remote-window.png", 64, 140, 78, 420)
@@ -87,19 +87,19 @@ assert(files.path_size(F"${vars.WORK_DIR}/cache/Read Me") == 0, "a file was fetc
 
 -- Drag "Read Me" onto the startup disk: the copy reads its data fork, which
 -- the server fetches first.
-machine.adb.mouse.move(110, 105)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-scheduler.run(4000000)
-machine.adb.mouse.move(200, 90)
-scheduler.run(2000000)
-machine.adb.mouse.move(400, 60)
-scheduler.run(2000000)
-machine.adb.mouse.move(470, 55)
-scheduler.run(4000000)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(110, 105)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(4000000)
+machine.input.mouse.move(200, 90)
+machine.scheduler.run(2000000)
+machine.input.mouse.move(400, 60)
+machine.scheduler.run(2000000)
+machine.input.mouse.move(470, 55)
+machine.scheduler.run(4000000)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(80000000)
+machine.scheduler.run(80000000)
 assert(appletalk.remote.issued == 2, "opening the file did not fetch it")
 assert(files.path_size(F"${vars.WORK_DIR}/cache/Read Me") == 18, "the fetched file is not in the cache")
 

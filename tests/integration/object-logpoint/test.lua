@@ -15,23 +15,23 @@
 log.set("memory", 5)
 log.set("logpoint", 5)
 
-debug.logpoints.add{addr = 0x16A, width = "l", mode = "write", level = 5, message = "Ticks bumped pc=${machine.cpu.pc} addr=${$addr:08x} val=${$value:08x} size=${$size}"}
+machine.debug.logpoints.add{addr = 0x16A, width = "l", mode = "write", level = 5, message = "Ticks bumped pc=${machine.cpu.pc} addr=${$addr:08x} val=${$value:08x} size=${$size}"}
 
 -- Bad input is an error, never an entry: a category outside the manifest
 -- (it used to trip the manifest assert and halt) and an inverted range.
-assert(not gs.ok(function() return debug.logpoints.add{addr = 0x400, category = "nosuchcat"} end), "an unknown category was accepted")
-assert(not gs.ok(function() return debug.logpoints.add{addr = 0x400, ["end"] = 0x3FF} end), "end below addr was accepted")
+assert(not gs.ok(function() return machine.debug.logpoints.add{addr = 0x400, category = "nosuchcat"} end), "an unknown category was accepted")
+assert(not gs.ok(function() return machine.debug.logpoints.add{addr = 0x400, ["end"] = 0x3FF} end), "end below addr was accepted")
 
 -- Call form keeps a whole "..." message as its template, as argument mode
 -- does: it is filled in at each fire, not once now (it used to be
 -- interpolated here, so every hit printed the same stale values).
-local lpc = debug.logpoints.add{addr = 0x16A, width = "l", mode = "write", level = 5, message = "call form val=${$value:08x}"}
+local lpc = machine.debug.logpoints.add{addr = 0x16A, width = "l", mode = "write", level = 5, message = "call form val=${$value:08x}"}
 assert(lpc.message == 'call form val=${$value:08x}', "the call-form message was interpolated at add time")
 -- A message built by an expression is an expression: evaluated now.
-local lpe = debug.logpoints.add{addr = 0x16A, width = "l", mode = "write", level = 5, message = "built " .. F"${1 + 1}"}
+local lpe = machine.debug.logpoints.add{addr = 0x16A, width = "l", mode = "write", level = 5, message = "built " .. F"${1 + 1}"}
 assert(lpe.message == "built 2", "an expression message was not evaluated")
 
-scheduler.run(5000000)
+machine.scheduler.run(5000000)
 
-echo(F"${#debug.logpoints.entries} logpoints")
+echo(F"${#machine.debug.logpoints.entries} logpoints")
 quit()

@@ -26,7 +26,7 @@ code) and translates them internally to Mac Plus raw transition bytes.
 
 ### The shell surface
 
-`machine.adb.keyboard` is a **per-machine object** (`src/core/host_input.c`),
+`machine.input.keyboard` is a **per-machine object** (`src/core/host_input.c`),
 built by `system_create` and torn down with the machine. It has to be: `type`
 paces its key transitions as scheduler events, and a scheduler source must be
 constructed with the machine, registered as an event type at construction

@@ -17,7 +17,7 @@ hardware page is [bmac.md](../../../reference/machines/g3/bmac.md).
   - `TXRST` reads back 0.
   - `MIFCSR` bit 3 reads 0: no PHY drives MDIO.
   - `XCVRIF` bit 8 is the link, 0 = up. It reads 1, no cable, unless
-    `machine.bmac.link` is set: with no host network, a link that reads
+    `machine.board.grackle.heathrow.ethernet.link` is set: with no host network, a link that reads
     up only makes Mac OS X wait for a DHCP answer at "Initializing
     network". Apple's driver finds no PHY and takes the link from this
     bit.
@@ -44,9 +44,9 @@ hardware page is [bmac.md](../../../reference/machines/g3/bmac.md).
   promiscuous mode, and `RxRejectOwnPackets`.
 - **Loopback.** `XIFC` bit 1 or 2 sends a transmitted frame back through
   the filter.
-- **No wire.** Any other transmitted frame goes nowhere; `machine.bmac`
+- **No wire.** Any other transmitted frame goes nowhere; `machine.board.grackle.heathrow.ethernet`
   records it as `last_tx`. Nothing arrives except what
-  `machine.bmac.receive(hex)` offers. Bridging to a host network is
+  `machine.board.grackle.heathrow.ethernet.receive(hex)` offers. Bridging to a host network is
   separate, future work, as it is for SONIC ([sonic.md](sonic.md)).
 
 ## The DBDMA frame hooks
@@ -84,7 +84,7 @@ enable) are logged, not gated.
 **Station address.** `00:05:02:47:53:01`: Apple's OUI with a fixed tail,
 the same on every run.
 
-**`machine.bmac`.**
+**`machine.board.grackle.heathrow.ethernet`.**
 
 - Attributes: `mac`, `link` (read/write), `tx_frames`, `rx_frames`,
   `last_tx`.

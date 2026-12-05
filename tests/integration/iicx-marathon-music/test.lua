@@ -21,8 +21,8 @@ local mac = dofile("../lib/mac.lua")
 machine.boot{model = "iicx", ram = 8192, video_card = "824gc", video_mode = "gc_640x480_8bpp", rom = vars.ROM}
 machine.rtc.time = 3000000000
 
-machine.scsi.attach_hd("../../data/apps/marathon_8_24gc.img", 0)
-scheduler.run(200000000)
+machine.scsi.bus.attach_hd("../../data/apps/marathon_8_24gc.img", 0)
+machine.scheduler.run(200000000)
 
 -- The card that booted into the IIcx video slot ($9) is the 8•24 GC at
 -- 640×480 8 bpp.
@@ -35,14 +35,14 @@ assert(machine.nubus.slot[9].card.framebuffer.depth == 8, "framebuffer not 8 bpp
 mac.check("finder-marathon-8bpp-640x480.png")
 
 -- --- Launch Marathon by double-clicking its icon in the folder window --------
-machine.adb.mouse.move(237, 157, "global")
+machine.input.mouse.move(237, 157, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(1000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(1000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 
 -- Run to the main menu.  TIMING IS A WINDOW, not just a minimum: the menu is
@@ -50,7 +50,7 @@ mac.wait_mouse_taken(100000000)
 -- its self-running demo (fade to in-game "Arrival" gameplay) between +100M and
 -- +125M — so match at +85M, mid-window.  If this run budget is ever changed,
 -- it must stay inside [75M, 100M].
-scheduler.run(85000000)
+machine.scheduler.run(85000000)
 
 -- The Marathon main menu (Begin New Game / network / film panels, © 1994
 -- Bungie footer) — pixel-exact.
@@ -59,23 +59,23 @@ mac.check("marathon-menu-8bpp-640x480.png")
 -- --- Open PREFERENCES (left panel, bottom) -----------------------------------
 -- Opening the dialog also stops the idle countdown to the self-running demo,
 -- so timing is no longer a window from here on.
-machine.adb.mouse.move(170, 291, "global")
+machine.input.mouse.move(170, 291, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 -- The Preferences dialog as it opens: Detail "Low Resolution", Window Size
 -- "100%", Number of Colors "256", Brightness "Dark" — pixel-exact.
 mac.check("marathon-prefs-8bpp-640x480.png")
 
 -- --- Background Music ON (checkbox, left of "Background Music") ---------------
-machine.adb.mouse.move(95, 313, "global")
+machine.input.mouse.move(95, 313, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(5000000)
+machine.scheduler.run(5000000)
 
 -- --- Set the Graphics popups -------------------------------------------------
 -- Popup menus: press-and-hold on the control (the menu opens with the checked
@@ -83,42 +83,42 @@ scheduler.run(5000000)
 -- read off open-menu screenshots and are only valid in THIS order (a popup
 -- positions itself by the currently-checked item).
 -- Detail: Low Resolution -> High Resolution
-machine.adb.mouse.move(278, 132, "global")
+machine.input.mouse.move(278, 132, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-scheduler.run(5000000)
-machine.adb.mouse.move(270, 116, "global")
-scheduler.run(3000000)
-machine.adb.mouse.click(false)
-scheduler.run(5000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(5000000)
+machine.input.mouse.move(270, 116, "global")
+machine.scheduler.run(3000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(5000000)
 -- Number of Colors: keep 256 (the checked item is already under the cursor when
 -- the popup opens; releasing on it exercises the popup without changing depth).
-machine.adb.mouse.move(261, 179, "global")
+machine.input.mouse.move(261, 179, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-scheduler.run(5000000)
-machine.adb.mouse.move(257, 179, "global")
-scheduler.run(3000000)
-machine.adb.mouse.click(false)
-scheduler.run(5000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(5000000)
+machine.input.mouse.move(257, 179, "global")
+machine.scheduler.run(3000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(5000000)
 -- Brightness: Dark -> Normal
-machine.adb.mouse.move(268, 202, "global")
+machine.input.mouse.move(268, 202, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-scheduler.run(5000000)
-machine.adb.mouse.move(247, 217, "global")
-scheduler.run(3000000)
-machine.adb.mouse.click(false)
-scheduler.run(5000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(5000000)
+machine.input.mouse.move(247, 217, "global")
+machine.scheduler.run(3000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(5000000)
 -- Window Size: re-affirm 100% (already the value; exercises the popup)
-machine.adb.mouse.move(263, 155, "global")
+machine.input.mouse.move(263, 155, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-scheduler.run(5000000)
-machine.adb.mouse.move(240, 155, "global")
-scheduler.run(3000000)
-machine.adb.mouse.click(false)
-scheduler.run(5000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(5000000)
+machine.input.mouse.move(240, 155, "global")
+machine.scheduler.run(3000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(5000000)
 -- All set: High Resolution / 100% / 256 colors / Normal — pixel-exact.
 
 -- All settings applied: High Resolution / 100% / 256 colors / Normal, and
@@ -129,12 +129,12 @@ scheduler.run(5000000)
 mac.check("marathon-prefs-set-8bpp-640x480.png")
 
 -- --- OK: accept the dialog and return to the main menu -----------------------
-machine.adb.mouse.move(533, 410, "global")
+machine.input.mouse.move(533, 410, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 -- At 256 colors the mode does not change (stays 8 bpp) and no error is raised;
 -- we are back at the main menu.
 assert(machine.nubus.slot[9].card.framebuffer.depth == 8, "depth changed away from 8 bpp at 256 colors")
@@ -144,10 +144,10 @@ mac.check("marathon-menu-after-prefs-8bpp-640x480.png")
 -- --- BEGIN NEW GAME ----------------------------------------------------------
 -- The top button of the centre panel.  Starts the "Arrival" intro cut scene,
 -- which then hands off to live gameplay.
-machine.adb.mouse.move(315, 161, "global")
+machine.input.mouse.move(315, 161, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 
 -- +50M: Arrival cut scene.  (The test image's boot blocks set a 1 MB system
@@ -162,7 +162,7 @@ mac.check("marathon-arrival-8bpp-640x480.png")
 -- Music begins ~+110M after the Begin click; capture +50M..+140M.  We send no
 -- input, so any ASC signal here is the background music, not effects.
 machine.sound.capture.start()
-scheduler.run(90000000)
+machine.scheduler.run(90000000)
 machine.sound.capture.stop()
 -- The ASC's chip registers moved to machine.sound.asc when the five sound
 -- engines were put behind one machine.sound contract: mode and the FIFO

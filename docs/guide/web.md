@@ -151,7 +151,7 @@ transports, installed at module construction:
   attaches or stops the `MediaStreamTrack` on it, so the camera light
   is on only while the guest is capturing.
 - **`Module.onAudioInState(active)`** / **`Module.onAudioInInjected(path)`**
-  — the Singer's capture gate, and the file `machine.audioin.inject` just
+  — the Singer's capture gate, and the file `machine.board.psc.sound.audioin.inject` just
   fed the guest (the page plays it aloud too); see
   [../machines/av/singer.md](../internals/machines/av/singer.md).
 - **`Module.onGpuOverlay(visible)`** — whether the GPU takeovers'
@@ -203,7 +203,7 @@ transports, installed at module construction:
   (`navigator.pdfViewerEnabled` false, e.g. Chrome on Android) downloads
   it at once instead.  The status bar shows the printer's activity from
   the `printer_status` event and reopens the last document; right-clicking
-  an ImageWriter's item opens `machine.imagewriter` in the SYSTEM tab.  The protocol is
+  an ImageWriter's item opens `machine.printer` in the SYSTEM tab.  The protocol is
   [`laserwriter_ring_protocol.h`](../../src/core/network/laserwriter_ring_protocol.h)
   / `printer/platenProtocol.ts`; the whole path is
   [`docs/reference/protocols/laserwriter-session.md`](../reference/protocols/laserwriter-session.md) §5.5.
@@ -305,7 +305,7 @@ EVT_STATE {"event":"mode_ended","mode":N,"owner":C,"reason":R,"pc":P,"instr_coun
 
 `mode_ended` goes out from `scheduler_run_frame` at the point where the
 run stops, whichever path stopped it — the instruction budget, a
-breakpoint, `scheduler.stop`, an assertion — so a `debug.step` emits it
+breakpoint, `machine.scheduler.stop`, an assertion — so a `machine.debug.step` emits it
 before its own result. The page's run/paused state follows these events.
 
 The rest of what the tick used to diff and push through `Module.on*`
@@ -353,10 +353,10 @@ printing of a result) are plain C calls on that thread; the task suspends
 after a call that started a mode the client waits for, while an I/O
 leaf's answer is outstanding, and when its 4 ms time slice is spent, so a
 computing script leaves the machine running. A leaf that starts a
-*bounded* mode (`scheduler.run N`, `debug.step N`) holds the job until
-that mode ends, so `scheduler.run N` inside a script means "run N"; a bare
-`scheduler.run` from the terminal returns at once (the machine runs on;
-Ctrl-C stops it), while a headless script's bare `scheduler.run` waits for
+*bounded* mode (`machine.scheduler.run N`, `machine.debug.step N`) holds the job until
+that mode ends, so `machine.scheduler.run N` inside a script means "run N"; a bare
+`machine.scheduler.run` from the terminal returns at once (the machine runs on;
+Ctrl-C stops it), while a headless script's bare `machine.scheduler.run` waits for
 the machine to stop (`job_glue_mode_waits`). The job's answer is an
 `EVT_RESULT` carrying the shell's new prompt, or `{"error"}` when the
 script failed or was cancelled.
@@ -900,7 +900,7 @@ typed-dispatch and introspection surface.
   slot, a Bay selector when there is more than one hard-disk bay, a CD row
   only with a CD bay), the Debug view's panels and the status bar's
   drive lights.  `bus/profile.ts` reads it once per model.
-- **`machine.videoin.source`** (`none`/`pattern`/`file`/`host`) plus the
+- **`machine.cuda.i2c.digitizer.source`** (`none`/`pattern`/`file`/`host`) plus the
   read-only `connected` / `fields` — the AV video digitizer's host source.
   The camera toolbar button sets `host`; the button itself is gated on
   `capabilities.video_in` from `catalog.profile`. See
@@ -918,21 +918,21 @@ typed-dispatch and introspection surface.
   mounted media, the Caps Lock latch and the LaserWriter survive; the
   Restart button re-asserts nothing afterwards. A changed configuration
   is a new `machine.boot` document.
-- **`debug.frame([addr], [count], [before])`** — bundled snapshot for
+- **`machine.debug.frame([addr], [count], [before])`** — bundled snapshot for
   the Debug tab, the same call as **`machine.cpu.frame`**: `{arch, pc,
   regs, rows, fpu?}` — the core's own register names, disasm rows with
   per-row MMU translation (`phys`/`valid`), optional `fpu` block.  One
   round-trip per pause.  Every CPU-like object answers the same contract:
   an auxiliary core listed in `capabilities.aux_cpus` has
   `machine.<name>.frame` (the AV DSP3210's `machine.dsp.frame`).
-- **`debug.disasm([addr], [count])`** — pretty-prints to stdout,
-  returns `VK_BOOL` (truthy for a script's `assert(debug.disasm(…))`). The web2
-  Disasm pane uses `debug.frame` instead.
-- **`debug.breakpoints.add(addr [, condition])`** — set (a second add at
+- **`machine.debug.disasm([addr], [count])`** — pretty-prints to stdout,
+  returns `VK_BOOL` (truthy for a script's `assert(machine.debug.disasm(…))`). The web2
+  Disasm pane uses `machine.debug.frame` instead.
+- **`machine.debug.breakpoints.add(addr [, condition])`** — set (a second add at
   the same address returns the existing entry);
-  **`debug.breakpoints.meta.indices("entries")`** — the live ids (ids are
+  **`machine.debug.breakpoints.meta.indices("entries")`** — the live ids (ids are
   never reused, so never walk by `count`);
-  **`debug.breakpoints.entries[id].{addr,enabled,condition,hit_count}`** and
+  **`machine.debug.breakpoints.entries[id].{addr,enabled,condition,hit_count}`** and
   **`.remove()`** — read, toggle, and clear one entry.
 - **`machine.memory.peek.{b,w,l}(addr)`** — single-byte / word / long read.
 - **`machine.memory.peek.bytes(addr, count)`** — bulk read, `VK_BYTES`,
@@ -953,8 +953,8 @@ typed-dispatch and introspection surface.
   the CD goes to `profile.cdrom`.  Each attach answers the bay it used,
   `{bus, id, label}`, which is what `eject_media` takes; an occupied bay,
   a bay the model does not have, and a CD on a model with no CD bay are
-  refused.  The per-bus `machine.scsi.attach_hd(path, id)` /
-  `attach_cdrom(path, id)` and `machine.scsi.device[id].eject()` remain
+  refused.  The per-bus `machine.scsi.bus.attach_hd(path, id)` /
+  `attach_cdrom(path, id)` and `machine.scsi.bus.device[id].eject()` remain
   for scripts that mean one SCSI id on one bus.
 - **`checkpoint.save(path)` / `checkpoint.load(path)`**
 
@@ -1047,7 +1047,7 @@ view; errors still toast.
   there.  `hd0` is also named the startup device, as
   the New Machine dialog and Restart do (`bus/boot.ts::setStartupDisk`): on
   SCSI, PRAM's default device; on a Lisa's ProFile, `BootVol = 2` with the
-  parameter-memory checksum left invalid (`machine.hd.pram_init(2, false)`),
+  parameter-memory checksum left invalid (`machine.disk.pram_init(2, false)`),
   so the boot ROM goes to the ProFile instead of its startup-device screen and
   the OS restores its device table from the disk's own snapshot.  A bare HFS volume
   (no partition map — the shape of most of the archive.org Macintosh
@@ -1317,7 +1317,7 @@ The same sequence as Module Bootstrapping above, end to end:
    floppy, hard-disk bay and CD rows.
 9. `Start Machine` → one `machine.boot` document (the ROM included),
    the media into their bays (`bus/media.ts`), the post-boot
-   reconciliation, `scheduler.run`. The Welcome layer fades out; the
+   reconciliation, `machine.scheduler.run`. The Welcome layer fades out; the
    canvas takes over.
 
 **Recent machines.** Every boot through `initEmulator` (the New Machine

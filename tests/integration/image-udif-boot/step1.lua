@@ -17,9 +17,9 @@ machine.boot{model = "iici", ram = 8192, rom = vars.ROM}
 -- The identity step 2 registers too: quick checkpoints are filed under it.
 machine.register("0123456789abcdef", "20261003T000000Z")
 machine.rtc.time = 3000000000
-machine.scsi.attach_hd(dmg, 0)
-assert(machine.scsi.device[0].image.source ~= "", "the UDIF did not attach")
-scheduler.run(60000000)
+machine.scsi.bus.attach_hd(dmg, 0)
+assert(machine.scsi.bus.device[0].image.source ~= "", "the UDIF did not attach")
+machine.scheduler.run(60000000)
 mac.wait_stable(900000000)
 mac.check(F"${vars.TEST_DIR}/desktop.png")
 
@@ -36,8 +36,8 @@ assert(checkpoint.save(F"${vars.WORK_DIR}/content.checkpoint"), "consolidated ch
 -- to the same bytes, and the UDIF verifies.
 local exported = F"${vars.WORK_DIR}/exported.dmg"
 local flat = F"${vars.WORK_DIR}/flat.img"
-assert(machine.scsi.device[0].image.export(exported), "export as .dmg failed")
-assert(machine.scsi.device[0].image.export(flat), "export as raw failed")
+assert(machine.scsi.bus.device[0].image.export(exported), "export as .dmg failed")
+assert(machine.scsi.bus.device[0].image.export(flat), "export as raw failed")
 assert(files.verify(exported), "the exported .dmg does not verify")
 assert(files.udif_info(exported).gs_profile, "the export is not a GS-profile UDIF")
 local decoded = F"${vars.WORK_DIR}/exported-decoded.img"
@@ -49,12 +49,12 @@ assert(files.path_compare(flat, raw) ~= -1, "the export did not carry the boot's
 -- The same disk exported with the xz codec (LZMA chunks, hdiutil's ULMO):
 -- it verifies, decodes to the same bytes, and is smaller.
 local exported_xz = F"${vars.WORK_DIR}/exported-xz.dmg"
-assert(machine.scsi.device[0].image.export(exported_xz, {codec = "xz"}), "export as xz .dmg failed")
+assert(machine.scsi.bus.device[0].image.export(exported_xz, {codec = "xz"}), "export as xz .dmg failed")
 assert(files.verify(exported_xz), "the xz .dmg does not verify")
 local decoded_xz = F"${vars.WORK_DIR}/exported-xz-decoded.img"
 assert(files.convert(exported_xz, decoded_xz, {format = "raw"}), "decoding the xz export failed")
 assert(files.path_compare(decoded_xz, flat) == -1, "the xz .dmg is not base + delta")
 assert(files.path_size(exported_xz) < files.path_size(exported), "the xz .dmg is not smaller")
 -- A codec for a destination that is not a .dmg is refused.
-assert(gs.try(function() return machine.scsi.device[0].image.export(F"${vars.WORK_DIR}/flat-xz.img", {codec = "xz"}) end, false) == false, "xz for a raw export was not refused")
+assert(gs.try(function() return machine.scsi.bus.device[0].image.export(F"${vars.WORK_DIR}/flat-xz.img", {codec = "xz"}) end, false) == false, "xz for a raw export was not refused")
 quit()

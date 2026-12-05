@@ -8,7 +8,7 @@ local failures = {}
 -- still be the one booted.
 local function case(name, rom, meddle, save)
   machine.boot{model = "plus", rom = rom}
-  scheduler.run(5000000)
+  machine.scheduler.run(5000000)
   local before = machine.rom.id
   if meddle then meddle() end
   local f = w .. "/" .. name .. ".gs"

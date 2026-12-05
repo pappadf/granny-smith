@@ -34,7 +34,7 @@ dofile("../lib/afp.lua")
 machine.rtc.time = "2026-04-26T21:30:36"
 
 -- Boot to the Finder desktop (same budget as the scsi test).
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 
 -- Publish the host share BEFORE AppleTalk activates, as the legacy UI did.
 -- add() returns the volume it created, so one call both registers and
@@ -61,16 +61,16 @@ mac.check("desktop-mounted.png")
 
 -- Open the volume's window. The gap between the two clicks has to fit inside
 -- DoubleTime, so it is a fraction of the budgets used for single clicks.
-machine.adb.mouse.move(468, 108)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(468, 108)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(80000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(80000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 -- The window's info bar carries the volume's free space, which the server
 -- now reports honestly from the host filesystem — so it is excluded from the
 -- match while the listing itself stays pinned.
@@ -103,19 +103,19 @@ assert(machine.memory.peek.l(afp_vcb + 28) == 16384, "the AFP volume's allocatio
 -- Select README, File > Get Info (Cmd-I): "17 bytes used, 16K on disk".  The
 -- dates are the host file's, and the free space behind is the host disk's, so
 -- both are left out.
-machine.adb.mouse.move(110, 100)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(110, 100)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(10000000)
-machine.adb.keyboard.down(0x37)
-scheduler.run(2000000)
-machine.adb.keyboard.press(0x22)
-scheduler.run(2000000)
-machine.adb.keyboard.up(0x37)
+machine.scheduler.run(10000000)
+machine.input.keyboard.down(0x37)
+machine.scheduler.run(2000000)
+machine.input.keyboard.press(0x22)
+machine.scheduler.run(2000000)
+machine.input.keyboard.up(0x37)
 mac.wait_keys_taken(100000000)
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 mac.check_ex2("readme-info.png", 165, 70, 190, 245, 60, 250, 80, 440)
 
 quit()

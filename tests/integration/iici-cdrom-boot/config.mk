@@ -23,7 +23,7 @@
 # MEDIA: none new.  The main rows attach
 # tests/data/systems/system_7_1_20mb_24ac_cd_32bit.img — 20 MB, already in
 # gs-test-data, already booted as a hard disk by suite-iici — through
-# scsi.attach_cdrom.  A bootable CD is just an APM + driver partition + blessed
+# scsi.bus.attach_cdrom.  A bootable CD is just an APM + driver partition + blessed
 # HFS volume, which that image already is, so no CD-specific media is required
 # to prove CD boot works.
 #

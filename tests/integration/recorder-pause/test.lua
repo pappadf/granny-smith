@@ -2,8 +2,8 @@
 
 -- Busy-wait `ms` of host time with the machine stopped: nothing may record
 local function host_wait(ms)
-    local t0 = scheduler.host_wall_ns
-    while scheduler.host_wall_ns - t0 < ms * 1000000 do
+    local t0 = machine.scheduler.host_wall_ns
+    while machine.scheduler.host_wall_ns - t0 < ms * 1000000 do
     end
 end
 
@@ -13,24 +13,24 @@ for _, r in ipairs(rates) do
     -- A fresh machine stands at a frame-unit boundary at cycle 0
     machine.boot{model = "plus", ram = 1024, rom = vars.ROM}
     machine.rtc.time = 3000000000
-    assert(scheduler.cycles == 0, "a fresh machine has run no cycles")
+    assert(machine.scheduler.cycles == 0, "a fresh machine has run no cycles")
     -- One frame-unit's cycles, as scheduler_run_frame sizes it
-    local frame_instr = math.floor((1.0 / 60.15) * scheduler.frequency / scheduler.cpi)
-    local frame_cycles = frame_instr * scheduler.cpi
+    local frame_instr = math.floor((1.0 / 60.15) * machine.scheduler.frequency / machine.scheduler.cpi)
+    local frame_cycles = frame_instr * machine.scheduler.cpi
     recorder.rate = name
     local path = F"${vars.WORK_DIR}/pause-${name}.mkv"
     recorder.start(path)
     -- Runs that end mid-frame, with the machine stopped and the host waiting
     local budgets = {123457, 2000003, 77, 1000000, 333333, 4999999, 1, 650001}
     for i, b in ipairs(budgets) do
-        scheduler.run(b)
+        machine.scheduler.run(b)
         local before = recorder.frames
         host_wait(30)
         assert(recorder.frames == before, F"${name}: frames advanced while stopped")
         local units = recorder.units
         assert(recorder.frames == units // div, F"${name}: ${recorder.frames} frames for ${units} frame-units")
         -- The frame-units are the completed ones on the guest's clock
-        local whole = scheduler.cycles // frame_cycles
+        local whole = machine.scheduler.cycles // frame_cycles
         assert(math.abs(units - whole) <= 1, F"${name}: ${units} frame-units, the cycles say ${whole}")
     end
     local frames = recorder.frames

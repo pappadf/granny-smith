@@ -68,7 +68,7 @@ describe('memberStore', () => {
 
   it('a prefix covers its members and entries, not its namesakes', () => {
     expect(covers('machine.scsi', 'machine.scsi')).toBe(true);
-    expect(covers('machine.scsi', 'machine.scsi.device[0]')).toBe(true);
+    expect(covers('machine.scsi', 'machine.scsi.bus.device[0]')).toBe(true);
     expect(covers('machine.scsi', 'machine.scsi[1]')).toBe(true);
     expect(covers('machine.scsi', 'machine.scsi2')).toBe(false);
     expect(covers('', 'anything')).toBe(true);

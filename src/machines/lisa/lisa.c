@@ -958,9 +958,6 @@ static void lisa_register_profile_object(config_t *cfg) {
     // (the resolver finds members before attached children). The ProFile is
     // the Lisa's hard disk, so machine.hd reads correctly.
     ls->hd_obj = object_attach_new(machine_object(), &lisa_hd_class, cfg, "disk", "ProFile", OBJ_ORDER_PROFILE);
-    // It was machine.hd (resolves until the path migration)
-    if (ls->hd_obj)
-        object_forward(machine_object(), "hd", ls->hd_obj);
     ls->hd_image_node = (image_node_t){.ops = &lisa_image_ops, .dev = cfg, .slot = MEDIA_BUS_PROFILE};
     ls->hd_image_obj = object_new(&image_class, &ls->hd_image_node, "image");
     if (ls->hd_image_obj && ls->hd_obj)
@@ -1149,8 +1146,8 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
 
     memory_map_set_lisa_mmu(cfg->memory_map, ls->mmu); // the slow path's g_lisa_mmu
     lisa_mmu_attach_object(ls->mmu, cfg->cpu);
-    // The MMU is board logic, the decode authority: machine.board.mmu, its
-    // only path (machine.cpu.mmu resolves until the path migration)
+    // The MMU is board logic, the decode authority: machine.board.mmu (the
+    // CPU attached it as machine.cpu.mmu)
     node_t mmu_node = object_resolve(machine_object(), "cpu.mmu");
     if (mmu_node.obj && !mmu_node.member) {
         machine_node_move(mmu_node.obj, machine_board_node(cfg, &lisa_board_class), NULL);

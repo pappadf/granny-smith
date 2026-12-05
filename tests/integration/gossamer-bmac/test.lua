@@ -37,7 +37,7 @@ gos_send("dev enet")
 p = gos_go()
 gos_send(".properties")
 p = gos_go()
-assert(machine.bmac.mac == "00:05:02:47:53:01", "B1: the EEPROM's station address")
+assert(machine.board.grackle.heathrow.ethernet.mac == "00:05:02:47:53:01", "B1: the EEPROM's station address")
 assert(gs.contains(p, "local-mac-address       00050247 5301"), "B1: local-mac-address is the EEPROM's address")
 assert(gs.contains(p, "cell-id                 000000B1"), "B1: cell-id $B1")
 
@@ -51,12 +51,12 @@ p = gos_go()
 gos_send("poll? .")
 p = gos_go()
 assert(gs.contains(p, " 0  ok"), "B2: nothing received before a frame arrives")
-assert(not gs.truthy(function() return machine.bmac.receive("000502000001 001122334455 0800 4500 0102030405060708090a0b0c0d0e0f") end), "B2: a frame for another station is filtered")
-assert(machine.bmac.receive("ffffffffffff 001122334455 0800 4500 0102030405060708090a0b0c0d0e0f"), "B2: a broadcast frame is accepted")
+assert(not gs.truthy(function() return machine.board.grackle.heathrow.ethernet.receive("000502000001 001122334455 0800 4500 0102030405060708090a0b0c0d0e0f") end), "B2: a frame for another station is filtered")
+assert(machine.board.grackle.heathrow.ethernet.receive("ffffffffffff 001122334455 0800 4500 0102030405060708090a0b0c0d0e0f"), "B2: a broadcast frame is accepted")
 gos_send("poll? .")
 p = gos_go()
 assert(gs.contains(p, " 3C  ok"), "B2: poll? answers the received frame's length")
-assert(machine.bmac.rx_frames == 1, "B2: one frame handed to DMA")
+assert(machine.board.grackle.heathrow.ethernet.rx_frames == 1, "B2: one frame handed to DMA")
 gos_send("rxfcs .")
 p = gos_go()
 -- The FCS, stored least significant byte first, read big-endian by the package.
@@ -70,8 +70,8 @@ assert(gs.contains(p, "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 00"), "B2: i
 gos_send("fb 3c xmt1")
 p = gos_go()
 assert(not gs.truthy(function() return gs.contains(p, "timeout") end), "B3: xmt1 saw FrameSent")
-assert(machine.bmac.tx_frames == 1, "B3: one frame sent")
-assert(machine.bmac.last_tx == "ffffffffffff001122334455080045000102030405060708090a0b0c0d0e0f0000000000000000000000000000000000000000000000000000000000", "B3: the wire saw the received frame")
+assert(machine.board.grackle.heathrow.ethernet.tx_frames == 1, "B3: one frame sent")
+assert(machine.board.grackle.heathrow.ethernet.last_tx == "ffffffffffff001122334455080045000102030405060708090a0b0c0d0e0f0000000000000000000000000000000000000000000000000000000000", "B3: the wire saw the received frame")
 
 -- --- B4: loopback ---------------------------------------------------------------
 gos_send("fb 600 setrxdma enable-enet-rx")
@@ -88,21 +88,21 @@ assert(not gs.truthy(function() return gs.contains(p, "timeout") end), "B4: xmt1
 gos_send("poll? .")
 p = gos_go()
 assert(gs.contains(p, " 3C  ok"), "B4: the looped-back frame was received")
-assert(machine.bmac.tx_frames == 2 and machine.bmac.rx_frames == 2, "B4: one more frame each way")
+assert(machine.board.grackle.heathrow.ethernet.tx_frames == 2 and machine.board.grackle.heathrow.ethernet.rx_frames == 2, "B4: one more frame each way")
 gos_send("fb 20 dump")
 p = gos_go()
 assert(gs.contains(p, "FF FF FF FF FF FF 00 11 22 33 44 55 08 00 45 00"), "B4: the looped-back frame in the erased buffer")
 
 -- --- B5: boot enet ---------------------------------------------------------------
 gos_send("boot enet")
-machine.scc.a.receive("\r")
+machine.board.grackle.heathrow.serial.a.receive("\r")
 local n = 0
-while machine.bmac.tx_frames < 3 and n < 40 do
-    scheduler.run(50000000)
+while machine.board.grackle.heathrow.ethernet.tx_frames < 3 and n < 40 do
+    machine.scheduler.run(50000000)
     n = n + 1
 end
-assert(machine.bmac.tx_frames > 2, "B5: boot enet sent nothing")
-local bootp = machine.bmac.last_tx
+assert(machine.board.grackle.heathrow.ethernet.tx_frames > 2, "B5: boot enet sent nothing")
+local bootp = machine.board.grackle.heathrow.ethernet.last_tx
 assert(gs.contains(bootp, "ffffffffffff000502475301"), "B5: a broadcast from the EEPROM's address")
 -- UDP from the firmware's port 1234 ($04D2) to the BOOTP server port 67;
 -- a BOOTREQUEST (op 1, Ethernet, 6-byte address) carrying our address.

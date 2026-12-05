@@ -88,8 +88,8 @@ static DEF_METHOD(method_root_help) {
 
 // `find{class=, role=, root=}` — every object under `root` (the whole tree
 // when omitted) whose class is `class` or carries the role tag `role`, in
-// the tree's depth-first order, as object references.  Internal nodes (the
-// old spellings kept until the path migration) are not searched.
+// the tree's depth-first order, as object references.  Internal nodes are
+// not searched.
 typedef struct {
     const char *cls, *role;
     value_t *items;

@@ -224,7 +224,7 @@ waits for that token (a chunk retranslated or dropped meanwhile drops
 it).  At most `JIT_PENDING` (512) compiles are in flight; a slot
 reused before its compile lands drops that compile.  A pending chunk's
 code runs predecoded, and its entries are not counted.  Under Node a
-script's `scheduler.run` never returns to the event loop, so the headless
+script's `machine.scheduler.run` never returns to the event loop, so the headless
 builds and the differential compile synchronously (unless `jit.async` is
 set explicitly).
 
@@ -844,7 +844,7 @@ build (`make -f Makefile.headless TARGET=node`) and run the test with it;
 the build is single-threaded, so it needs `--io=sync`.
 
 Two runs compare only when they split the run into the same
-`scheduler.run` calls: a branch folds or not by where the sprint ends.
+`machine.scheduler.run` calls: a branch folds or not by where the sprint ends.
 With `jit.supervisor` on by default, the differential's tier runs
 translate supervisor code too.
 

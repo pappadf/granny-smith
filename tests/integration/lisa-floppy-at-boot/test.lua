@@ -11,12 +11,12 @@
 local mac = dofile("../lib/mac.lua")
 
 files.cp("../../data/Lisa/LisaOfficeSystem-3.1/LOS-3.1-ProFile.image", F"${vars.WORK_DIR}/profile.image")
-machine.hd.insert(F"${vars.WORK_DIR}/profile.image")
-assert(machine.hd.pram_init(2, false), "pram_init failed")
+machine.disk.insert(F"${vars.WORK_DIR}/profile.image")
+assert(machine.disk.pram_init(2, false), "pram_init failed")
 machine.floppy.drive[0].insert("../../data/Lisa/LisaOfficeSystem-3.1/LOS-3.1-2.image")
 assert(machine.floppy.drive[0].present, "diskette not inserted")
 
-scheduler.run(120000000)
+machine.scheduler.run(120000000)
 mac.check("desktop.png")
 
 -- Checkpoint round trip with the diskette still in the drive (#325).  The
@@ -34,12 +34,12 @@ assert(machine.floppy.drive[0].present, "the diskette did not come back with the
 -- title pulls the menu down, with Eject Micro Diskette enabled.  (The restored
 -- CPU resumes in user mode; it must translate through its process context,
 -- not the supervisor one, or its first fetch bus-errors into a system error.)
-scheduler.run(5000000)
+machine.scheduler.run(5000000)
 mac.check("desktop.png")
-machine.adb.mouse.move(250, 6, "global")
-scheduler.run(3000000)
-machine.adb.mouse.click(true)
-scheduler.run(3000000)
+machine.input.mouse.move(250, 6, "global")
+machine.scheduler.run(3000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(3000000)
 mac.check("menu-restored.png")
-machine.adb.mouse.click(false)
+machine.input.mouse.click(false)
 quit()

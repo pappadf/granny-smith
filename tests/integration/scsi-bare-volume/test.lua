@@ -1,7 +1,7 @@
 local scsi_identify_ok
 -- SCSI bare-volume wrapper
 --
--- A bare HFS volume attached with scsi.attach_hd is presented behind a
+-- A bare HFS volume attached with scsi.bus.attach_hd is presented behind a
 -- synthesised Driver Descriptor Map, a three-entry Apple Partition Map and
 -- the GSDisk driver (docs/core/storage/bare-volume-wrapper.md).  Nothing is
 -- written into the file: the prefix lives in memory, guest writes land in the
@@ -104,7 +104,7 @@ end
 -- GSDisk's private storage for the copy driving SCSI `id`: unit table entry
 -- 32 + id -> DCE handle -> DCE -> dCtlStorage (DCE + 20).
 local function gsdisk_storage(id)
-    local ut = debug.mac.globals.read("UTableBase")
+    local ut = machine.debug.mac.globals.read("UTableBase")
     local dce = mac_rd32(mac_rd32(ut + (32 + id) * 4))
     return mac_rd32(dce + 20)
 end
@@ -120,9 +120,19 @@ end
 -- The facts every boot row asserts once the Finder is up: the Start
 -- Manager booted a drive, a System file is open, and the Finder launched.
 local function assert_desktop(label)
-    assert(debug.mac.globals.read("BootDrive") ~= 0, F"${label}: BootDrive is 0 — nothing booted")
-    assert(debug.mac.globals.read("SysMap") ~= 0, F"${label}: SysMap unset — no System file opened")
-    assert(debug.mac.globals.read("ApplZone") ~= debug.mac.globals.read("SysZone"), F"${label}: the Finder never launched")
+    assert(machine.debug.mac.globals.read("BootDrive") ~= 0, F"${label}: BootDrive is 0 — nothing booted")
+    assert(machine.debug.mac.globals.read("SysMap") ~= 0, F"${label}: SysMap unset — no System file opened")
+    assert(machine.debug.mac.globals.read("ApplZone") ~= machine.debug.mac.globals.read("SysZone"), F"${label}: the Finder never launched")
+end
+
+-- The startup disk's SCSI bus, where each family puts it: the MCU boards'
+-- internal machine.scsi[0], the PDM Curio's, TNT's MESH, else machine.scsi.
+local function scsi_bus()
+    local id = machine.id
+    if id == "q700" or id == "q900" or id == "q950" then return machine.scsi[0].bus end
+    if id:match("^pm[678]100$") then return machine.board.amic.scsi[0].bus end
+    if id:match("^pm[789][56]00$") then return machine.board.pci_bridge[0].gc.scsi[1].bus end
+    return machine.scsi.bus
 end
 
 -- ---- wrap-layout -------------------------------------------------------------
@@ -133,13 +143,13 @@ local function row_wrap_layout()
     machine.boot{model = "iici", ram = 8192, rom = vars.ROM}
     local file_size = files.path_size(vol753)
     assert(scsi_identify_ok(), "wrap-layout: files.identify did not fit hd for the bare volume")
-    assert(machine.scsi.attach_hd(vol753, 0), "wrap-layout: attach_hd failed")
-    assert(machine.scsi.device[0].type == "hd", "wrap-layout: SCSI 0 is not a hard disk")
+    assert(scsi_bus().attach_hd(vol753, 0), "wrap-layout: attach_hd failed")
+    assert(scsi_bus().device[0].type == "hd", "wrap-layout: SCSI 0 is not a hard disk")
     local i = image_index(vol753)
     assert(files.images[i].size == file_size + PREFIX_BYTES, "wrap-layout: disk is " .. tostring(files.images[i].size) .. " bytes, want " .. tostring(file_size) .. " + " .. tostring(PREFIX_BYTES))
     assert(files.path_size(vol753) == file_size, "wrap-layout: the volume file changed size")
-    assert(machine.scsi.attach_cdrom(vol753, 3), "wrap-layout: attach_cdrom failed")
-    assert(machine.scsi.device[3].type == "cdrom", "wrap-layout: SCSI 3 is not a CD-ROM")
+    assert(scsi_bus().attach_cdrom(vol753, 3), "wrap-layout: attach_cdrom failed")
+    assert(scsi_bus().device[3].type == "cdrom", "wrap-layout: SCSI 3 is not a CD-ROM")
 end
 
 function scsi_identify_ok()
@@ -164,10 +174,10 @@ local function boot_desktop(label, model, rom, ram, vol, golden, warm)
     -- A fixed clock: the RTC otherwise starts at the host's wall time, and a
     -- menu-bar clock turning over during the settle wait costs a random
     -- extra 60M instructions (perf gate) on some runs and not others.
-    machine.rtc.time = "2026-04-26T21:30:00"
-    assert(machine.scsi.attach_hd(vol, 0), F"${label}: attach_hd failed")
-    machine.rtc.pram.boot_device = 0
-    scheduler.run(warm)
+    find{role = 'rtc'}[1].time = "2026-04-26T21:30:00"
+    assert(scsi_bus().attach_hd(vol, 0), F"${label}: attach_hd failed")
+    find{role = 'rtc'}[1].pram.boot_device = 0
+    machine.scheduler.run(warm)
     mac.wait_stable(1600000000)
     assert_desktop(label)
     local i = image_index(vol)
@@ -177,7 +187,7 @@ local function boot_desktop(label, model, rom, ram, vol, golden, warm)
     assert(files.images[i].writes > 0, F"${label}: nothing written to the disk")
     assert_gsdisk_api(label, model)
     check_desktop(golden)
-    mac.report_perf(F"scsi-bare-volume/${label}", scheduler.instr_count)
+    mac.report_perf(F"scsi-bare-volume/${label}", machine.scheduler.instr_count)
 end
 
 local function row_iici_753()
@@ -219,17 +229,17 @@ end
 -- SCSIAction path never touches the lock.
 local function row_pm6100_xpt_lock()
     machine.boot{model = "pm6100", ram = 24576, rom = ROM_PDM}
-    machine.rtc.time = "2026-04-26T21:30:00"
-    assert(machine.scsi.attach_hd(vol753, 0), "pm6100-xpt-lock: attach_hd failed")
-    machine.rtc.pram.boot_device = 0
-    scheduler.run(300000000)
-    assert(mac_rd32(debug.mac.globals.read("UTableBase") + 32 * 4) ~= 0, "pm6100-xpt-lock: GSDisk not installed yet")
-    local flags = mac_rd32(debug.mac.globals.read("SCSIGlobals") + 0x1B4) + 0x48
+    find{role = 'rtc'}[1].time = "2026-04-26T21:30:00"
+    assert(scsi_bus().attach_hd(vol753, 0), "pm6100-xpt-lock: attach_hd failed")
+    find{role = 'rtc'}[1].pram.boot_device = 0
+    machine.scheduler.run(300000000)
+    assert(mac_rd32(machine.debug.mac.globals.read("UTableBase") + 32 * 4) ~= 0, "pm6100-xpt-lock: GSDisk not installed yet")
+    local flags = mac_rd32(machine.debug.mac.globals.read("SCSIGlobals") + 0x1B4) + 0x48
     machine.memory.poke.b(mac_addr(flags), mac_rd8(flags) | 2)
-    scheduler.run(1200000000)
+    machine.scheduler.run(1200000000)
     mac.wait_stable(1600000000)
     assert_desktop("pm6100-xpt-lock")
-    assert(debug.mac.globals.read("DSErrCode") == 0, F"pm6100-xpt-lock: a system error (DSErrCode ${debug.mac.globals.read(\"DSErrCode\")})")
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"pm6100-xpt-lock: a system error (DSErrCode ${machine.debug.mac.globals.read(\"DSErrCode\")})")
     assert_gsdisk_api("pm6100-xpt-lock", "pm6100")
     check_desktop("goldens/pm6100-7.5.3-640x480x8-bare-finder.png")
 end
@@ -257,9 +267,9 @@ end
 -- shows both volume icons.
 local function row_two_volumes()
     machine.boot{model = "iici", ram = 8192, rom = vars.ROM}
-    assert(machine.scsi.attach_hd(vol753, 0), "two-volumes: attach_hd 0 failed")
-    assert(machine.scsi.attach_hd(vol701, 1), "two-volumes: attach_hd 1 failed")
-    scheduler.run(150000000)
+    assert(scsi_bus().attach_hd(vol753, 0), "two-volumes: attach_hd 0 failed")
+    assert(scsi_bus().attach_hd(vol701, 1), "two-volumes: attach_hd 1 failed")
+    machine.scheduler.run(150000000)
     mac.wait_stable(1600000000)
     assert_desktop("two-volumes")
     assert(files.images[image_index(vol701)].reads > 0, "two-volumes: the second volume was never read")
@@ -275,10 +285,10 @@ end
 -- system error occurred. ID = 02" on every such boot.
 local function row_plus_608_fd()
     machine.boot{model = "plus", ram = 4096, rom = ROM_PLUS}
-    machine.rtc.time = "2026-04-26T21:30:00" -- a fixed clock, as boot_desktop
+    find{role = 'rtc'}[1].time = "2026-04-26T21:30:00" -- a fixed clock, as boot_desktop
     machine.floppy.drive[0].insert(F"${vars.WORK_DIR}/fd608.dsk")
-    assert(machine.scsi.attach_hd(vol701, 0), "plus-608-fd: attach_hd failed")
-    scheduler.run(150000000)
+    assert(scsi_bus().attach_hd(vol701, 0), "plus-608-fd: attach_hd failed")
+    machine.scheduler.run(150000000)
     mac.wait_stable(1600000000)
     assert_desktop("plus-608-fd")
     assert(files.images[image_index(vol701)].reads > 0, "plus-608-fd: the volume was never read")
@@ -291,15 +301,15 @@ end
 -- volume at the wrong offset and crash.
 local function row_checkpoint()
     machine.boot{model = "iici", ram = 8192, rom = vars.ROM}
-    assert(machine.scsi.attach_hd(vol753, 0), "checkpoint: attach_hd failed")
-    scheduler.run(150000000)
+    assert(scsi_bus().attach_hd(vol753, 0), "checkpoint: attach_hd failed")
+    machine.scheduler.run(150000000)
     mac.wait_stable(1600000000)
     assert(checkpoint.save(F"${vars.WORK_DIR}/bare-volume.checkpoint"), "checkpoint: save failed")
     assert(checkpoint.load(F"${vars.WORK_DIR}/bare-volume.checkpoint"), "checkpoint: load failed")
     local i = image_index(vol753)
     assert(files.images[i].size == files.path_size(vol753) + PREFIX_BYTES, "checkpoint: restored disk is not wrapped")
     -- Keep running off the restored disk: the Finder must still be there.
-    scheduler.run(200000000)
+    machine.scheduler.run(200000000)
     assert_desktop("checkpoint")
     check_desktop("goldens/iici-7.5.3-640x480x1-bare-finder.png")
 end
@@ -311,22 +321,22 @@ end
 -- read the map where the volume should be.
 local function row_driverless()
     machine.boot{model = "iici", ram = 8192, rom = vars.ROM}
-    machine.rtc.time = "2026-04-26T21:30:00" -- a fixed clock, as boot_desktop
+    find{role = 'rtc'}[1].time = "2026-04-26T21:30:00" -- a fixed clock, as boot_desktop
     local file_size = files.path_size(voldl753)
-    assert(machine.scsi.attach_hd(voldl753, 0), "driverless: attach_hd failed")
+    assert(scsi_bus().attach_hd(voldl753, 0), "driverless: attach_hd failed")
     local i = image_index(voldl753)
     assert(files.images[i].size == files.path_size(vol753) + PREFIX_BYTES, "driverless: disk is " .. tostring(files.images[i].size) .. " bytes, want the HFS partition + " .. tostring(PREFIX_BYTES))
-    scheduler.run(150000000)
+    machine.scheduler.run(150000000)
     mac.wait_stable(1600000000)
     assert_desktop("driverless")
     assert(files.images[i].writes > 0, "driverless: nothing written to the disk")
     check_desktop("goldens/iici-7.5.3-640x480x1-bare-finder.png")
-    mac.report_perf("scsi-bare-volume/driverless", scheduler.instr_count)
+    mac.report_perf("scsi-bare-volume/driverless", machine.scheduler.instr_count)
     assert(checkpoint.save(F"${vars.WORK_DIR}/driverless.checkpoint"), "driverless: checkpoint save failed")
     assert(checkpoint.load(F"${vars.WORK_DIR}/driverless.checkpoint"), "driverless: checkpoint load failed")
     local j = image_index(voldl753)
     assert(files.images[j].size == files.path_size(vol753) + PREFIX_BYTES, "driverless: restored disk is not wrapped")
-    scheduler.run(200000000)
+    machine.scheduler.run(200000000)
     assert_desktop("driverless (restored)")
     check_desktop("goldens/iici-7.5.3-640x480x1-bare-finder.png")
     assert(files.path_size(voldl753) == file_size, "driverless: the disk file changed size")
@@ -337,13 +347,13 @@ end
 -- as zeros with the alternate MDB in its place, and the file is untouched.
 local function row_trimmed()
     machine.boot{model = "iici", ram = 8192, rom = vars.ROM}
-    machine.rtc.time = "2026-04-26T21:30:00" -- a fixed clock, as boot_desktop
+    find{role = 'rtc'}[1].time = "2026-04-26T21:30:00" -- a fixed clock, as boot_desktop
     local file_size = files.path_size(voltrim753)
     assert(file_size < files.path_size(vol753), "trimmed: the volume was not trimmed")
-    assert(machine.scsi.attach_hd(voltrim753, 0), "trimmed: attach_hd failed")
+    assert(scsi_bus().attach_hd(voltrim753, 0), "trimmed: attach_hd failed")
     local i = image_index(voltrim753)
     assert(files.images[i].size == files.path_size(vol753) + PREFIX_BYTES, "trimmed: disk is " .. tostring(files.images[i].size) .. " bytes, want the whole volume + " .. tostring(PREFIX_BYTES))
-    scheduler.run(150000000)
+    machine.scheduler.run(150000000)
     mac.wait_stable(1600000000)
     assert_desktop("trimmed")
     assert(files.images[i].writes > 0, "trimmed: nothing written to the disk")

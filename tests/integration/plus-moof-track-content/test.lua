@@ -80,21 +80,21 @@ local function run_stub(mode, block)
   machine.memory.poke.l(base + OFF.posoff, block * 512)
   -- GetNextEvent ($A970): the toolbox trap table at $0C00.
   local gne = machine.memory.peek.l(0x0C00 + 0x170 * 4)
-  debug.breakpoints.clear()
-  debug.breakpoints.add(gne)
-  scheduler.run(100000000)
+  machine.debug.breakpoints.clear()
+  machine.debug.breakpoints.add(gne)
+  machine.scheduler.run(100000000)
   assert(machine.cpu.pc == gne, F"never reached GetNextEvent (0x${gne:08x}; pc 0x${machine.cpu.pc:08x})")
-  debug.breakpoints.clear()
+  machine.debug.breakpoints.clear()
   local saved = {}
   for _, r in ipairs({"d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "a0", "a1", "a2", "a3", "a4", "a5", "a6",
     "a7", "sr", "pc"}) do
     saved[r] = machine.cpu[r]
   end
   machine.cpu.pc = base
-  debug.breakpoints.add(base + OFF.done)
-  scheduler.run(200000000)
+  machine.debug.breakpoints.add(base + OFF.done)
+  machine.scheduler.run(200000000)
   assert(machine.cpu.pc == base + OFF.done, F"the stub did not finish (pc 0x${machine.cpu.pc:08x})")
-  debug.breakpoints.clear()
+  machine.debug.breakpoints.clear()
   local r = {}
   for k, o in pairs(OFF) do
     if k ~= "done" and k ~= "posoff" then r[k] = machine.memory.peek.w(base + o) end
@@ -123,8 +123,8 @@ assert(r.count == 32, F"exactly 32 sync bytes (${r.count})")
 assert(r.next == 0xD5, "then D5")
 
 -- The machine carries on.
-scheduler.run(20000000)
-assert(debug.mac.globals.read("Ticks") > 0, "the Mac is still running")
+machine.scheduler.run(20000000)
+assert(machine.debug.mac.globals.read("Ticks") > 0, "the Mac is still running")
 
 -- === The tracks stay the capture's ========================================
 --
@@ -142,7 +142,7 @@ assert(checkpoint.save(F"${vars.WORK_DIR}/full.checkpoint"), "consolidated check
 assert(checkpoint.load(F"${vars.WORK_DIR}/full.checkpoint"), "consolidated checkpoint loaded")
 drive = machine.floppy.drive[0]
 same_tracks("after a consolidated restore")
-scheduler.run(5000000)
+machine.scheduler.run(5000000)
 machine.register("00000000000a0c0f", "20261125T000000Z") -- a machine directory for the quick checkpoint
 assert(checkpoint.snapshot("moof"), "quick checkpoint saved")
 assert(checkpoint.load(""), "quick checkpoint loaded")
@@ -194,7 +194,7 @@ assert(ext.image.writes == 0, "nor did its image")
 ext.eject()
 
 -- The guest may still read its disk.
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 
 -- === A consolidated checkpoint outlives its file ===========================
 --
@@ -218,7 +218,7 @@ r = run_stub(1, block_of(SIG_TRACK, 0, SIG_SECTOR))
 echo(F"after the restore: ran=${r.ran} found=${r.found} read=${r.rdres}")
 assert(r.ran == 1 and r.rdres == 0, "the guest reads the restored disk")
 assert(r.found == 0, "and no signature: the capture is gone")
-scheduler.run(20000000)
-assert(debug.mac.globals.read("Ticks") > 0, "the Mac is still running")
+machine.scheduler.run(20000000)
+assert(machine.debug.mac.globals.read("Ticks") > 0, "the Mac is still running")
 echo("track-content-ok")
 quit()

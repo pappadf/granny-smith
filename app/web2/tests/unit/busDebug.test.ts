@@ -17,7 +17,7 @@ const { debug } = await import('@/state/debug.svelte');
 
 // Teach the double two sparse breakpoints, ids 2 and 5 (0, 1, 3, 4 removed).
 function twoBreakpoints(): void {
-  bridge.reply('debug.breakpoints.meta.indices', (args: unknown[] | undefined) =>
+  bridge.reply('machine.debug.breakpoints.meta.indices', (args: unknown[] | undefined) =>
     args?.[0] === 'entries' ? [2, 5] : { error: 'x' },
   );
   const entries: Record<
@@ -29,7 +29,7 @@ function twoBreakpoints(): void {
   };
   for (const [id, e] of Object.entries(entries)) {
     for (const [k, v] of Object.entries(e))
-      bridge.reply(`debug.breakpoints.entries[${id}].${k}`, v);
+      bridge.reply(`machine.debug.breakpoints.entries[${id}].${k}`, v);
   }
 }
 
@@ -51,26 +51,26 @@ describe('bus/debug against the real object-model paths', () => {
   });
 
   it('removes by id through the entry, and reports a core error as failure', async () => {
-    bridge.reply('debug.breakpoints.entries[5].remove', null); // VK_NONE success
+    bridge.reply('machine.debug.breakpoints.entries[5].remove', null); // VK_NONE success
     expect(await removeBreakpoint(5)).toBe(true);
     expect(bridge.calls.at(-1)).toEqual({
-      path: 'debug.breakpoints.entries[5].remove',
+      path: 'machine.debug.breakpoints.entries[5].remove',
       args: undefined,
     });
     // No route: the double answers { error } as the core does.
     expect(await removeBreakpoint(9)).toBe(false);
     // Nothing ever calls add to remove.
-    expect(bridge.paths()).not.toContain('debug.breakpoints.add');
+    expect(bridge.paths()).not.toContain('machine.debug.breakpoints.add');
   });
 
   it('lists each watchpoint with the mode the core holds (S1018-38)', async () => {
-    bridge.reply('debug.watchpoints.meta.indices', (args: unknown[] | undefined) =>
+    bridge.reply('machine.debug.watchpoints.meta.indices', (args: unknown[] | undefined) =>
       args?.[0] === 'entries' ? [1, 2, 3] : { error: 'x' },
     );
     // `mode` is an enum attribute: the core answers it tagged.
     const modes = { 1: ['write', 1], 2: ['read', 2], 3: ['rw', 3] } as const;
     for (const [id, [label, index]] of Object.entries(modes)) {
-      const base = `debug.watchpoints.entries[${id}]`;
+      const base = `machine.debug.watchpoints.entries[${id}]`;
       bridge.reply(`${base}.addr`, 0x400);
       bridge.reply(`${base}.end_addr`, 0x401);
       bridge.reply(`${base}.mode`, { enum: label, index });
@@ -83,23 +83,23 @@ describe('bus/debug against the real object-model paths', () => {
 
   it('removes by address by finding the id first', async () => {
     twoBreakpoints();
-    bridge.reply('debug.breakpoints.entries[5].remove', null);
+    bridge.reply('machine.debug.breakpoints.entries[5].remove', null);
     expect(await removeBreakpointAt(0x400200)).toBe(true);
-    expect(bridge.paths()).toContain('debug.breakpoints.entries[5].remove');
+    expect(bridge.paths()).toContain('machine.debug.breakpoints.entries[5].remove');
     expect(await removeBreakpointAt(0x999999)).toBe(false);
   });
 
   it('reports a failed add, with the reason', async () => {
-    bridge.reply('debug.breakpoints.add', {
+    bridge.reply('machine.debug.breakpoints.add', {
       error: "invalid breakpoint condition '((( x': expected ')'",
     });
     expect(await addBreakpoint(0x400100, '((( x')).toBe(
       "invalid breakpoint condition '((( x': expected ')'",
     );
-    bridge.reply('debug.breakpoints.add', { kind: 'object' });
+    bridge.reply('machine.debug.breakpoints.add', { kind: 'object' });
     expect(await addBreakpoint(0x400100, ' d0 == 1 ')).toBe(true);
     expect(bridge.calls.at(-1)).toEqual({
-      path: 'debug.breakpoints.add',
+      path: 'machine.debug.breakpoints.add',
       args: [0x400100, 'd0 == 1'],
     });
   });
@@ -121,10 +121,10 @@ describe('bus/debug against the real object-model paths', () => {
   });
 
   it('steps, and makes the panes re-fetch', async () => {
-    bridge.reply('debug.step', null);
+    bridge.reply('machine.debug.step', null);
     const gen = debug.refreshGen;
     await stepInto(1);
-    expect(bridge.calls).toEqual([{ path: 'debug.step', args: [1] }]);
+    expect(bridge.calls).toEqual([{ path: 'machine.debug.step', args: [1] }]);
     expect(debug.refreshGen).toBe(gen + 1);
   });
 

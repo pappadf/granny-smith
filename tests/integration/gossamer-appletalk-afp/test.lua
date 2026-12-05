@@ -7,29 +7,29 @@ local hd = "../../data/systems/mac_os_9_2_1_516mb_g3.img"
 
 if mac.have_media(hd) then
     machine.boot{model = "pmg3dt", ram = 65536, rom = vars.ROM}
-    machine.rtc.time = "2026-10-01T12:00:00"
-    machine.scsi.attach_hd(hd, 0)
+    machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
+    machine.board.grackle.heathrow.scsi.bus.attach_hd(hd, 0)
     assert(appletalk.afp.volumes.add("Shared", F"${vars.WORK_DIR}/share").path == F"${vars.WORK_DIR}/share", "share not registered")
     -- The desktop with the Setup Assistant open (suite-gossamer's g3dt-hd).
-    scheduler.run(24000000000)
+    machine.scheduler.run(24000000000)
 
     -- Apple menu -> Chooser
-    machine.adb.mouse.move(300, 300, "global")
+    machine.input.mouse.move(300, 300, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.move(20, 8, "global")
+    machine.input.mouse.move(20, 8, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
-    scheduler.run(60000000)
-    machine.adb.mouse.move(75, 86, "global")
-    scheduler.run(20000000)
-    machine.adb.mouse.click(false)
-    scheduler.run(1200000000)
+    machine.input.mouse.click(true)
+    machine.scheduler.run(60000000)
+    machine.input.mouse.move(75, 86, "global")
+    machine.scheduler.run(20000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(1200000000)
 
     -- AppleShare: the NBP lookup goes out by DBDMA, the reply comes back in
-    machine.adb.mouse.move(148, 110, "global")
+    machine.input.mouse.move(148, 110, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
     mac.run_until_match("server-listed.png", 6000000000, 100000000)
     gs.try(function() return machine.screen.save(F"${mac.RESULTS_DIR}/server-listed.png") end, nil)
     mac.check("server-listed.png")
@@ -38,20 +38,20 @@ if mac.have_media(hd) then
 
     -- Shared Folders -> OK -> Guest -> Connect: ASP over the same path, and
     -- the volume list
-    machine.adb.mouse.move(383, 111, "global")
+    machine.input.mouse.move(383, 111, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
-    machine.adb.mouse.click(false)
-    scheduler.run(40000000)
-    machine.adb.mouse.move(510, 301, "global")
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(40000000)
+    machine.input.mouse.move(510, 301, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
-    machine.adb.mouse.click(false)
-    scheduler.run(3000000000)
-    machine.adb.mouse.move(461, 310, "global")
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(3000000000)
+    machine.input.mouse.move(461, 310, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
     mac.run_until_match("volume-list.png", 6000000000, 100000000)
     gs.try(function() return machine.screen.save(F"${mac.RESULTS_DIR}/volume-list.png") end, nil)
     mac.check("volume-list.png")

@@ -78,7 +78,7 @@ time, so there is no borrowed-string path to confuse callers.
 `VK_MAP` is the keyed sibling of `VK_LIST`: an insertion-ordered sequence
 of unique `{key → value}` entries with heap-owned keys and recursively
 owned values. Map-shaped method results (`catalog.profile`,
-`machine.rom.identify`, `debug.frame`, `meta.method_info`, …) return it
+`machine.rom.identify`, `machine.debug.frame`, `meta.method_info`, …) return it
 directly; the gsEval bridge serialises it as a JSON object exactly once
 (the browser receives a native object, never a JSON string to re-parse).
 Methods build maps with the `val_map_new` / `val_map_put` /
@@ -136,7 +136,7 @@ table. Each `member_t` is one of three kinds:
   long-lived container whose children come and go, so both shapes appear
   under it, and the distinction is not cosmetic: a process-lifetime node
   cannot own a scheduler source, because the scheduler does not outlive the
-  machine. `machine.adb.keyboard` was a facade for that reason and its
+  machine. `machine.input.keyboard` was a facade for that reason and its
   `type()` could only reach a machine that had an `adb_t` to borrow a
   source from; it is per-machine now (`host_input.c`). A container with no
   state of its own — `machine.adb` — can stay a singleton.
@@ -162,7 +162,7 @@ table. Each `member_t` is one of three kinds:
 - **`MK_CHILD`** — a child object. Children are either *named* (a fixed
   name with its own class, attached or handed out by `lookup`) or a
   *collection's entries* (`child.collection`, see below). Collections are
-  how `debug.breakpoints[7]` and `machine.floppy.drive[0]` work without
+  how `machine.debug.breakpoints[7]` and `machine.floppy.drive[0]` work without
   the framework needing to know a collection's storage shape.
 
 Callback bodies are written with `DEF_GETTER(name)`, `DEF_SETTER(name)`
@@ -176,7 +176,7 @@ maintained at runtime.
 ### Collections and entries
 
 Every collection has one shape: a **container node** (`machine.floppy.drive`,
-`debug.breakpoints`, `files.mounts`, `log.category`) whose class has one
+`machine.debug.breakpoints`, `files.mounts`, `log.category`) whose class has one
 member naming a **collection descriptor**, `collection_desc_t`
 (`OBJ_ENTRIES(&desc, doc)`, the member called `entries`). The descriptor
 says how entries are handed out: its `entry` class, and `by_index`
@@ -232,7 +232,7 @@ weights named in `src/core/object/object_order.h`), fall in three domains:
 | 23 | `jit` | emulator | the PowerPC translation tier's switch (`enabled`), tuning, counters and `trace` ([ppc_jit.md](../cpu/ppc/ppc_jit.md)); `available` is 0 in native builds; advanced |
 | 24 | `recorder` | emulator | the screen and sound to a lossless `.mkv` on the guest's clock: `start`, `stop`, `rate`, `audio`, … ([record.md](../record/record.md)) |
 | 30 | `files` | emulator | host files and disk images (`ls`, `cp`, `create`, …, `download`), `files.images[n]` (the machine's configured images), `files.mounts[n]` (the image-VFS auto-mount cache, indexed by a never-reused mount serial; `find(path)`, `[n].unmount()`), `files.archive` |
-| 40 | `debug` | emulator | breakpoints, logpoints, watchpoints, `debug.find` (memory search), `debug.mac` |
+| 40 | `debug` | emulator | breakpoints, logpoints, watchpoints, `machine.debug.find` (memory search), `machine.debug.mac` |
 | 50 | `log` | emulator | `log.set(cat, level=, …)`, `log.levels`, `log.category["<cat>"]` with `level` / `stdout` / `file` / `ts` / `pc` |
 | 60 | `shell` | emulator | `run`, `eval`, `expand`, `script_run`, `vars`, `keywords`, `shell.alias` |
 | 70 | `catalog` | emulator | what the emulator can build or fit: `models`, `profile(model)`, `nubus_cards`, `pci_cards`, `vroms`, `proms` |
@@ -277,14 +277,18 @@ other than none or the empty string), `member_is_readonly`,
 `member_is_basic` and `member_is_listed` are the one reading of those
 questions for meta, usage and lint.
 
-`machine` is the instance; `catalog` is the catalogue. `machine.nubus` and
-`machine.pci` are attached only on a machine with that bus. Both build their
-`slot` collection the same way (`peripherals/card_slots.c`): one
-`slot[N]` node for **every slot the machine declares** (a socket or a
-built-in slot), populated or not, carrying `number` and `empty`. An empty
-slot is its node with `empty` true and no `card` child; a populated one has
-`empty` false and its card under `card` (`machine.nubus.slot[N].card`,
-`machine.pci.slot[N].card`). PCI's slot nodes add the declaration (`label`,
+`machine` is the instance; `catalog` is the catalogue. Expansion slots sit
+under the node that decodes them: a board names it per bus
+(`machine_set_slot_holder`) -- YANCC or Kiwi as
+`machine.board.nubus_bridge` on the MCU and MEMC boards, BART on PDM, each
+Bandit (`machine.board.pci_bridge[b]`) and Chaos on TNT, Grackle on Gossamer
+-- and where the glue decodes slot space they are `machine.nubus`'s. NuBus
+and PCI build their `slot` collection the same way
+(`peripherals/card_slots.c`): one `slot[N]` node for **every slot the
+machine declares** (a socket or a built-in slot), populated or not, carrying
+`number` and `empty`. An empty slot is its node with `empty` true and no
+`card` child; a populated one has `empty` false and its card under `card`,
+whose class is its kind's (`mdc_8_24`, `mach64_gx`, ...). PCI's slot nodes add the declaration (`label`,
 `firmware_name`, `bus`, `device`, `irq`). The root's own
 methods are `objects`, `attributes`, `methods`, `help`, `time`, `quit` and
 `echo`.
@@ -308,6 +312,33 @@ breakpoint is deleted), the framework fires per-object invalidator
 hooks so listeners that hold cached `node_t` references can drop them.
 This keeps held-state consumers (logpoint conditions, watch paths)
 from dereferencing freed objects.
+
+### Where a device is: the machine's tree, and `find`
+
+A machine's devices sit where the hardware puts them: a chip under the chip
+or board that hosts it (`machine.board.amic.via1` on a Power Macintosh 7100,
+`machine.via1` on a IIci), a SCSI controller with its `bus` and the bus's
+`device[n]` bays, NuBus and PCI slots under the bridge that decodes them
+(`machine.board.nubus_bridge.slot[n]`, `machine.board.pci_bridge[b].slot[k]`)
+or under `machine.nubus` where the glue decodes slot space.  A path therefore
+depends on the model.  Code that serves every model does not spell one; it
+asks what the object is for:
+
+```
+find role=floppy_drive                    every floppy drive, in tree order
+find class=av_digitizer                   every object of that class
+find role=scsi_device root=machine.board  only under that subtree
+```
+
+`find` (a root method; `find{role = "scsi_bus"}` in Lua) answers object
+references in depth-first tree order.  A class may carry one **role** tag
+(`class_desc_t.role`; read as `<node>.meta.roles`): `floppy_controller`,
+`floppy_drive`, `scsi_controller`, `scsi_bus`, `scsi_device`,
+`ata_controller`, `ata_device`, `disk`, `image`, `display`, `sound`,
+`ethernet`, `serial`, `via`, `rtc`, `interrupt_router`, `adb`, `nubus_slot`,
+`pci_slot`, `printer`.  The web page finds its floppy drives this way, and
+the test library's `M.role(r)` (`tests/integration/lib/mac.lua`) is the first
+object with a role.
 
 ## Path forms
 
@@ -386,9 +417,9 @@ bool-typed argument slots only.
 ### Library conventions
 
 - **Methods return data; surfaces do the printing.** Search results
-  come back as lists (`debug.find.str(...)` → list of addresses; empty =
+  come back as lists (`machine.debug.find.str(...)` → list of addresses; empty =
   not found; `[0]` is the first hit). `*.list` printers are retired:
-  an indexed collection read without an index (`debug.breakpoints.entries`)
+  an indexed collection read without an index (`machine.debug.breakpoints.entries`)
   returns the entry objects as a list, and the REPL renders a list of
   same-class objects as a table.
 - **Success/failure flows as value-or-`VK_ERROR`**, never a printed
@@ -397,7 +428,7 @@ bool-typed argument slots only.
 - **Absence is never `none`.** "Not found" is an empty collection;
   failure is `VK_ERROR`; `none` is the no-value (`nil` in Lua,
   `gs.none` inside a list).
-- **Named arguments replace spec strings.** `debug.logpoints.add
+- **Named arguments replace spec strings.** `machine.debug.logpoints.add
   addr=0x16A width=l mode=write level=5 message="…"` — no flag
   grammars inside strings.
 - **Deferred evaluation is a parameter type.** `OBJ_ARG_TEMPLATE`
@@ -442,7 +473,7 @@ arrived from.
   `none`, which the setter reads as "clear it", and its getter may answer
   `none` while unset; every other kind still has to match. It is for an
   attribute that is either a value or nothing, such as
-  `machine.scc.a.output` (a file path, or `none` when no output is
+  `machine.serial.a.output` (a file path, or `none` when no output is
   attached).
 - **Enum membership.** `VK_ENUM` slots validate the index is in
   `enum_values`; `VK_STRING` input is looked up against the same
@@ -487,7 +518,7 @@ A slot declared with `kind = VK_ANY` is the explicit "accept any
 kind" sentinel — the framework skips kind / width / enum checks
 and the body discriminates the input. Used for legitimately
 multi-kind attributes and parameters: `machine.rtc.time` accepts either an
-ISO-8601 string or a Mac-epoch integer; `machine.adb.keyboard.press` accepts
+ISO-8601 string or a Mac-epoch integer; `machine.input.keyboard.press` accepts
 either a key name or an ADB keycode (and an integer means the same key on
 every machine — the Lisa's own wire bytes live on `keyboard.raw`); `machine.memory.dump.addr` accepts
 either an address integer or an alias / expression string. Most
@@ -556,7 +587,7 @@ locally.
 
 A method whose result kind genuinely depends on its arguments
 declares `result = VK_ANY` and is not checked. The one such surface
-today is `debug.mac.globals.read`, which hands back a `VK_UINT` for a
+today is `machine.debug.mac.globals.read`, which hands back a `VK_UINT` for a
 1/2/4-byte low-memory global and `VK_BYTES` for a wider one
 (`KeyMap`, `EventQueue`, `FileVars`, …). Declaring that method
 `VK_UINT` aborted the process on every wide global (issue #106);
@@ -581,7 +612,7 @@ configure, and what the JS frontend operates on:
   are globals). `echo` is a root method on `emu`; `assert` is Lua's own
   and `F"…"` templates come from the `gs` library.
   Scripted machine setup (`machine.boot{model = ..., rom = ...}`,
-  `machine.floppy.drive[0].insert(...)`, `machine.scsi.attach_hd(...)`) is the same
+  `machine.floppy.drive[0].insert(...)`, `machine.scsi.bus.attach_hd(...)`) is the same
   call sequence whether it runs from a script, from the user's
   terminal, or from the URL-media auto-boot path on the web.
 - **JS / WASM bridge.** `object_eval(path, args_json, out_buf, size)`
@@ -655,7 +686,7 @@ then runs every subsystem's **install hook**: a subsystem registers
 `root_register_install(install, uninstall)` once (storage from
 `files_init`, NuBus and PCI from their object build) and its install
 attaches its own nodes with `root_attach_stub` — `files.images`,
-`machine.nubus`, `machine.pci` — so the object layer includes no
+the expansion slots (under their bridge, or `machine.nubus`) — so the object layer includes no
 subsystem header. It is idempotent for the
 same `cfg` and atomic across cfg changes.  `machine.boot` and
 `checkpoint.load` both validate, then destroy, then build: once everything
@@ -802,7 +833,7 @@ old machine keeps running.
 | `config` | string (JSON) | the model's default configuration | The configuration document ([below](#the-configuration-document)): options, floppy drives, storage devices, the startup device, expansion cards and the connected display. |
 | `ram` | uint (KB) | the model's default memory | Sugar for `options.memory`. Must be one of the model's memory sizes (`catalog.profile(id).options`, the `memory` entry); a restored checkpoint's size passes the same check. |
 | `rom2` | string | none | The second chip of a two-chip Lisa/XL ROM. It only has to be readable: the chips identify after interleaving, so per-file identification and the compatibility check are skipped (`machine.c:878-884`). |
-| `slots` | string | the slots' own cards | Per-slot configuration, `SLOT=CARD[,key=value]*;...` (`machine_slots.c`). `SLOT` is the slot number as `machine.nubus.slot[N]` / `machine.pci.slot[N]` index it (decimal, or `$A` / `0xA`); `CARD` is a card id, `none` for an empty socket, or empty for the slot's own card. `mode=`, `custom=` and `rom=` set the slot's video mode, custom geometry and ROM file (`rom=substitute`: the card's substitute declaration ROM); any other key is a card option. Every entry is checked against its slot before teardown: the slot exists and takes a card, the card fits it, the mode belongs to the card (with the ROM it will run), the geometry fits it, the card accepts each option, and the ROM identifies as the card's. |
+| `slots` | string | the slots' own cards | Per-slot configuration, `SLOT=CARD[,key=value]*;...` (`machine_slots.c`). `SLOT` is the slot number as the `slot[N]` nodes index it (decimal, or `$A` / `0xA`); `CARD` is a card id, `none` for an empty socket, or empty for the slot's own card. `mode=`, `custom=` and `rom=` set the slot's video mode, custom geometry and ROM file (`rom=substitute`: the card's substitute declaration ROM); any other key is a card option. Every entry is checked against its slot before teardown: the slot exists and takes a card, the card fits it, the mode belongs to the card (with the ROM it will run), the geometry fits it, the card accepts each option, and the ROM identifies as the card's. |
 | `vrom` | string | resolved from the offers | A NuBus declaration-ROM file: the ROM of every slot whose card its content provides (sugar for those slots' `rom=`). The file must identify as a known declaration ROM (`vrom_identify_card`). |
 | `video_card` | string | the slot default | Card id for the machine's **first** NuBus socket (on a machine with none, its built-in slot): sugar for that slot's `slots=` entry, which it may not contradict. Rejected on a model with no NuBus slots, and for an unknown id (with a "did you mean" hint). |
 | `video_sense` | uint | the connected monitor's | A debug override of the **connected** display device's sense code; its monitor (and so its geometry) stays. 0–7 is the passive code; 8–14 is Apple's indexed numbering for monitors that answer the extended probe, which only a Quadra's DAFB built-in port takes. Rejected when the connected device is a PCI card (it takes its `monitor=` option). |
@@ -916,9 +947,9 @@ a restore, a reset or a power cycle, after which the store is the guest's.
 
 A running machine keeps no record of the document it was built from: each
 fact is read from the object that holds it -- `machine.id`, `machine.ram`,
-`machine.rom.path` / `.id`, `machine.nubus.slot[N].card.id` and its
-`declrom.path` / `.crc` (the declaration ROM the card resolved),
-`machine.pci.slot[N].card.id`.  A checkpoint carries each fact in the part
+`machine.rom.path` / `.id`, each NuBus card's `id` and its
+`declrom.path` / `.crc` (the declaration ROM the card resolved), each PCI
+card's `id` (`find role=nubus_slot` / `role=pci_slot` lists the slots).  A checkpoint carries each fact in the part
 of the object it belongs to, and `checkpoint.load` builds from those parts
 (`src/core/machine_parts.h`; [checkpointing.md](../checkpointing.md)).
 

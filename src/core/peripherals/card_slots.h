@@ -70,8 +70,7 @@ typedef struct card_slot_bus {
 // and its `slot` container under the machine node when `present` (the
 // machine has the bus).  Where the board says which node decodes a bus's
 // slots (`holder`), that node gets a `slot` container of its own and the
-// bus's slots are its; `machine.<bus>` then stays only as the old spelling,
-// an internal node over every slot, until the path migration.
+// bus's slots are its, and there is no `machine.<bus>`.
 void card_slots_install(card_slot_bus_t *b, struct config *cfg, bool present);
 
 // The `slot` container's by_index getter, shared: the slot node for `index`,

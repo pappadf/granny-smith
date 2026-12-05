@@ -28,31 +28,18 @@ void card_slots_install(card_slot_bus_t *b, struct config *cfg, bool present) {
     if (!cfg || !present)
         return;
     memset(b->views, 0, sizeof b->views);
-    b->views[0] = (card_slot_view_t){.b = b, .bus = -1};
-    // The bus node: emulated hardware, so under `machine`, not a meta object
-    struct object *bus = root_attach_stub(machine_object(), object_new(b->bus_class, cfg, b->name));
-    if (!bus)
-        return;
-    object_set_label(bus, b->label);
-    object_set_order(bus, b->order);
-    // Its `slot` container; the shared getter reaches the nodes through `b`
-    struct object *slots = slots_container(b, &b->views[0], bus);
-    if (!slots)
-        return;
-    object_cache_set_parent(&b->nodes, slots);
-    if (!b->holder)
-        return;
-    // Each slot under the node that decodes its bus, in a container per bus
-    int n_views = 1;
-    struct object *containers[CARD_SLOT_MAX_VIEWS] = {slots};
     int max = b->slots_desc->by_index.slots;
-    for (int i = 0; i < max; i++) {
+    // Where the board says which node decodes a bus's slots, they are that
+    // node's, in a container per bus
+    int n_views = 0;
+    struct object *containers[CARD_SLOT_MAX_VIEWS] = {0};
+    for (int i = 0; b->holder && i < max; i++) {
         struct object *node = object_cache_find(&b->nodes, i);
         const card_slot_t *rec = node ? object_data(node) : NULL;
         struct object *holder = rec ? b->holder(cfg, rec->bus) : NULL;
         if (!holder)
             continue;
-        int v = 1;
+        int v = 0;
         while (v < n_views && b->views[v].bus != rec->bus)
             v++;
         if (v == n_views) {
@@ -62,12 +49,30 @@ void card_slots_install(card_slot_bus_t *b, struct config *cfg, bool present) {
             containers[v] = slots_container(b, &b->views[v], holder);
             n_views++;
         }
-        if (containers[v])
-            object_set_logical_parent(node, containers[v], NULL, rec->number, NULL);
     }
-    // The old spelling stays, out of sight, until the path migration
-    if (n_views > 1)
-        object_set_category(bus, M_CAT_INTERNAL);
+    if (n_views) {
+        object_cache_set_parent(&b->nodes, containers[0]);
+        for (int i = 0; i < max; i++) {
+            struct object *node = object_cache_find(&b->nodes, i);
+            const card_slot_t *rec = node ? object_data(node) : NULL;
+            for (int v = 0; rec && v < n_views; v++)
+                if (b->views[v].bus == rec->bus && containers[v])
+                    object_set_logical_parent(node, containers[v], NULL, rec->number, NULL);
+        }
+        return;
+    }
+    // Else the glue decodes slot space: the bus node, `machine.<name>`.  It is
+    // emulated hardware, so under `machine`, not a meta object
+    b->views[0] = (card_slot_view_t){.b = b, .bus = -1};
+    struct object *bus = root_attach_stub(machine_object(), object_new(b->bus_class, cfg, b->name));
+    if (!bus)
+        return;
+    object_set_label(bus, b->label);
+    object_set_order(bus, b->order);
+    // Its `slot` container; the shared getter reaches the nodes through `b`
+    struct object *slots = slots_container(b, &b->views[0], bus);
+    if (slots)
+        object_cache_set_parent(&b->nodes, slots);
 }
 
 struct object *card_slots_entry(struct object *self, int index) {

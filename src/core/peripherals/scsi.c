@@ -1368,11 +1368,8 @@ scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, con
         scsi->devices_object = object_new(&scsi_devices_collection_class, scsi, "device");
         if (scsi->devices_object) {
             object_set_label(scsi->devices_object, "Devices");
-            // The targets are the bus's: <controller>.bus.device[n].  The
-            // old spelling <controller>.device resolves until the path
-            // migration.
+            // The targets are the bus's: <controller>.bus.device[n].
             object_attach(scsi->bus_object ? scsi->bus_object : scsi->object, scsi->devices_object);
-            object_forward(scsi->object, "device", scsi->devices_object);
         }
         for (int i = 0; i < 8; i++) {
             scsi->device_links[i].scsi = scsi;
@@ -2116,12 +2113,12 @@ static const arg_decl_t scsi_attach_args[] = {
 },                      \
         {.kind = MK_METHOD,                                                                                            \
          .name = "attach_hd",                                                                                          \
-         .examples = EXAMPLES("machine.scsi.attach_hd \"/opfs/images/hd/data.img\" 1"),                                \
+         .examples = EXAMPLES("machine.scsi.bus.attach_hd \"/opfs/images/hd/data.img\" 1"),                            \
          .doc = "Attach a hard-disk image at the given SCSI id",                                                       \
          .method = {.args = scsi_attach_args, .nargs = 2, .result = VK_BOOL, .fn = scsi_method_attach_hd}},            \
     {                                                                                                                  \
         .kind = MK_METHOD, .name = "attach_cdrom",                                                                     \
-        .examples = EXAMPLES("machine.scsi.attach_cdrom \"/opfs/images/cd/install.iso\" 3"),                           \
+        .examples = EXAMPLES("machine.scsi.bus.attach_cdrom \"/opfs/images/cd/install.iso\" 3"),                       \
         .doc = "Attach a CD-ROM image at the given SCSI id", .method = {                                               \
             .args = scsi_attach_args,                                                                                  \
             .nargs = 2,                                                                                                \
@@ -2149,33 +2146,25 @@ static const class_desc_t scsi_class = {
     .doc = "SCSI bus controller and its devices",
 };
 
-// The NCR 5380's node: the controller, with its bus under it.  Its members
-// are the old top-level node's, which stay until the path migration moves
-// their users to the bus.
+// The NCR 5380's node: the controller, with its bus under it (the disks
+// and the verbs that attach them are the bus's).
 static const class_desc_t ncr5380_class = {
     .life = &scsi_class_life,
     .name = "ncr5380",
     .role = "scsi_controller",
-    .members = scsi_members,
-    .n_members = sizeof(scsi_members) / sizeof(scsi_members[0]),
     .doc = "The NCR 5380 SCSI controller and the bus it drives",
 };
 
 // The other controllers' nodes: the chip's own block is a part of its
-// board's (machine_part_scsi_chip), the bus's is the bus node's.  Their
-// members are the old top-level node's, as the 5380's.
+// board's (machine_part_scsi_chip), the bus's is the bus node's.
 static const class_desc_t ncr53c96_class = {
     .name = "ncr53c96",
     .role = "scsi_controller",
-    .members = scsi_members,
-    .n_members = sizeof(scsi_members) / sizeof(scsi_members[0]),
     .doc = "The NCR 53C9x SCSI controller and the bus it drives",
 };
 static const class_desc_t mesh_class = {
     .name = "mesh",
     .role = "scsi_controller",
-    .members = scsi_members,
-    .n_members = sizeof(scsi_members) / sizeof(scsi_members[0]),
     .doc = "The MESH SCSI controller cell and the bus it drives",
 };
 

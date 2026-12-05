@@ -19,7 +19,7 @@ local mac = dofile("../lib/mac.lua")
 machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM}
 
 -- Record the whole boot's audio: rung T10 matches it against a golden.
-machine.sound.capture.start()
+machine.board.pci_bridge[0].gc.sound.capture.start()
 
 -- T1: the CPU comes out of reset at the documented vector (ROM base +
 -- $300100 — the NanoKernel reset entry in the exception-table component).
@@ -29,7 +29,7 @@ assert(machine.cpu.pc == 0xFFF00100, "T1: reset vector != $FFF00100")
 -- Open Firmware bring-up (chipset probe, memory sizing, NVRAM
 -- environment), POST, the 68k emulator dispatch storm, 68k low-memory
 -- init, timer calibration, and the live 60.15 Hz tick chain.
-scheduler.run(600000000)
+machine.scheduler.run(600000000)
 
 -- --- T2: the kernel rebuilt its MMU for the REAL memory size -----------------
 -- After Open Firmware sizes the 32 MB, the NanoKernel re-derives its
@@ -37,13 +37,13 @@ scheduler.run(600000000)
 -- init ran twice with OF's measurement in between.
 assert(machine.cpu.sdr1 == 0x01FE0001, "T2: SDR1/HTAB not at the 32 MB layout")
 
--- machine.gc — Grand Central is the whole interrupt controller here, and
+-- machine.board.pci_bridge[0].gc — Grand Central is the whole interrupt controller here, and
 -- the chip whose two clear modes make a storm hard to read: in mode 0 the
 -- line follows ((events|levels) & mask), in mode 1 (latch & mask) alone,
 -- and which one you are in is invisible from the register values.  So
 -- `active` answers for the mode actually selected.
-assert(machine.gc.chip == "Grand Central", "machine.gc missing")
-assert(machine.gc.clear_mode == 0 or machine.gc.clear_mode == 1, "gc.clear_mode out of range")
+assert(machine.board.pci_bridge[0].gc.chip == "Grand Central", "machine.board.pci_bridge[0].gc missing")
+assert(machine.board.pci_bridge[0].gc.clear_mode == 0 or machine.board.pci_bridge[0].gc.clear_mode == 1, "gc.clear_mode out of range")
 
 -- --- T4: machine identity — SOLVED -------------------------------------------
 -- The shipping ROM's identification routine ($FFC14844, decoded during
@@ -70,9 +70,9 @@ assert(machine.memory.peek.b(0xCB3) == 0x3E, "T4: BoxFlag != $3E (not identified
 -- and the ROM's video driver can never load (the old video wall).
 -- The compatible string and the control node's model property are read
 -- back from OF's live workspace in low RAM.
-assert(#debug.find.str("AAPL,7500", 0x8000, 0x20000) > 0, "T6: OF compatible != AAPL,7500 (model decode fell back)")
-assert(#debug.find.str("AAPL,343S1154", 0x8000, 0x20000) > 0, "T6: control display node missing from the OF tree")
-assert(#debug.find.str("AAPL,343S1155", 0x8000, 0x20000) > 0, "T6: chaos bridge node missing from the OF tree")
+assert(#machine.debug.find.str("AAPL,7500", 0x8000, 0x20000) > 0, "T6: OF compatible != AAPL,7500 (model decode fell back)")
+assert(#machine.debug.find.str("AAPL,343S1154", 0x8000, 0x20000) > 0, "T6: control display node missing from the OF tree")
+assert(#machine.debug.find.str("AAPL,343S1155", 0x8000, 0x20000) > 0, "T6: chaos bridge node missing from the OF tree")
 
 -- --- T3: Open Firmware initialised its NVRAM environment ---------------------
 -- The banked store's top bank carries the packed OF config-variable
@@ -92,8 +92,8 @@ machine.memory.poke.b(0xF301D000, 0)
 -- NVRAM was valid at power-on -- every boot of a real one, and here the
 -- first, since a new board carries a formatted store.  The first boot after
 -- Open Firmware formats a blank store ends $40000 higher ($1FD6000).
-assert(debug.mac.globals.read("ROMBase") == 0xFFC00000, "T7: 68k low memory not initialized (ROMBase)")
-assert(debug.mac.globals.read("MemTop") == 0x1F96000, "T7: MemTop not at the 32 MB layout")
+assert(machine.debug.mac.globals.read("ROMBase") == 0xFFC00000, "T7: 68k low memory not initialized (ROMBase)")
+assert(machine.debug.mac.globals.read("MemTop") == 0x1F96000, "T7: MemTop not at the 32 MB layout")
 assert(machine.memory.peek.w(0xD00) ~= 0, "T7: TimeDBRA calibration missing")
 
 -- --- T8: the 60.15 Hz tick chain runs at rate --------------------------------
@@ -101,12 +101,12 @@ assert(machine.memory.peek.w(0xD00) ~= 0, "T7: TimeDBRA calibration missing")
 -- NanoKernel ExtIntHandlerTNT (mode-1 acknowledge) -> emulated 68k IPL-1
 -- handler incrementing Ticks.  The band allows service jitter, not clock
 -- error (the PDM L17 precedent).
-assert(debug.mac.globals.read("Ticks") ~= 0, "T8: 68k tick handler not running (Ticks)")
-local k0 = debug.mac.globals.read("Ticks")
-local c0 = scheduler.cycles
-scheduler.run(120000000)
-local dticks = debug.mac.globals.read("Ticks") - k0
-local dcyc = scheduler.cycles - c0
+assert(machine.debug.mac.globals.read("Ticks") ~= 0, "T8: 68k tick handler not running (Ticks)")
+local k0 = machine.debug.mac.globals.read("Ticks")
+local c0 = machine.scheduler.cycles
+machine.scheduler.run(120000000)
+local dticks = machine.debug.mac.globals.read("Ticks") - k0
+local dcyc = machine.scheduler.cycles - c0
 -- 60.15 Hz against the 100 MHz cycle clock: expected = dcyc * 60.15 / 100e6
 local expect = dcyc * 6015 // 100 // 100000000
 assert(dticks >= expect - 10, F"T8: tick rate low (${dticks} vs ~${expect})")
@@ -162,9 +162,9 @@ machine.memory.poke.l(0xF300830C, 0)
 -- question; the row pins the whole capture so the chime's first appearance
 -- will show up as a length change here).
 mac.check_sound("of-beep.wav", 51928)
-assert(machine.sound.peak >= 2000, F"T10: beep rendered silent (peak ${machine.sound.peak})")
-assert(machine.sound.sample_rate == 22050, "T10: sound rate != the beep's 22050")
-assert(machine.sound.out_enabled == false, "T10: channel 8 still draining at the wall")
+assert(machine.board.pci_bridge[0].gc.sound.peak >= 2000, F"T10: beep rendered silent (peak ${machine.board.pci_bridge[0].gc.sound.peak})")
+assert(machine.board.pci_bridge[0].gc.sound.sample_rate == 22050, "T10: sound rate != the beep's 22050")
+assert(machine.board.pci_bridge[0].gc.sound.out_enabled == false, "T10: channel 8 still draining at the wall")
 
 -- --- T11: the ROM's native video driver drives Control to the gray desktop ---
 -- The whole chain in one rung: the mode-1 interrupt-on-CHANGE law lets
@@ -183,7 +183,7 @@ assert(machine.sound.out_enabled == false, "T10: channel 8 still draining at the
 -- boot arrow cursor and the Start Manager's blinking disk icon: with no
 -- disk attached, the media hunt has found nothing to boot.  (A blank store
 -- reached that point later -- Open Firmware's format pass came first.)
-assert(debug.mac.globals.read("ScrnBase") == 0x90800210, "T11: ScrnBase not in the Control VRAM aperture")
+assert(machine.debug.mac.globals.read("ScrnBase") == 0x90800210, "T11: ScrnBase not in the Control VRAM aperture")
 mac.check("gray-desktop.png")
 
 -- The T5 marker (the OF memory-sizing sequence against Hammerhead) stays
@@ -191,5 +191,5 @@ mac.check("gray-desktop.png")
 -- downstream of OF's sizing — and gets its own direct row when a
 -- Hammerhead access log is fitted.  T12-T13 (SCSI, Finder) are suite-tnt's.
 
-echo(F"tnt-rom-ladder: high-water rung T11 reached (pc=${machine.cpu.pc:08x} sdr1=${machine.cpu.sdr1:08x} ticks=${debug.mac.globals.read(\"Ticks\")} sound=${machine.sound.frames}f/${machine.sound.peak}pk scrn=${debug.mac.globals.read(\"ScrnBase\"):08x})")
+echo(F"tnt-rom-ladder: high-water rung T11 reached (pc=${machine.cpu.pc:08x} sdr1=${machine.cpu.sdr1:08x} ticks=${machine.debug.mac.globals.read(\"Ticks\")} sound=${machine.board.pci_bridge[0].gc.sound.frames}f/${machine.board.pci_bridge[0].gc.sound.peak}pk scrn=${machine.debug.mac.globals.read(\"ScrnBase\"):08x})")
 quit()

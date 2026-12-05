@@ -31,10 +31,10 @@ local mac = dofile("mac.lua") -- NOTE: no direct mac.lua include (this file is i
 -- Keyboard's on the wire — the arrows in particular are 0x3B-0x3E, not the
 -- 0x7B-0x7E virtual codes the Mac OS uses, which NT does not map.
 function nt_key(code)
-    machine.adb.keyboard.down(code)
-    scheduler.run(3000000)
-    machine.adb.keyboard.up(code)
-    scheduler.run(3000000)
+    machine.input.keyboard.down(code)
+    machine.scheduler.run(3000000)
+    machine.input.keyboard.up(code)
+    machine.scheduler.run(3000000)
 end
 
 -- `n` presses of one key, with the guest given time to act on each.
@@ -42,7 +42,7 @@ function nt_keys(code, n)
     local k = 0
     while k < n do
         nt_key(code)
-        scheduler.run(60000000)
+        machine.scheduler.run(60000000)
         k = k + 1
     end
 end
@@ -70,26 +70,26 @@ end
 -- seven characters at a time).  Returns what the eval printed within `run`
 -- instructions; the caller waits for whatever the script starts.
 function nt_load_eval(chunk1, chunk2, run)
-    local junk = machine.scc.a.sent()
+    local junk = machine.board.pci_bridge[0].gc.serial.a.sent()
     ans_send(F"load fd:,\\${chunk1}${chunk2}")
-    machine.scc.a.receive("\r")
+    machine.board.pci_bridge[0].gc.serial.a.receive("\r")
     local loaded = nt_prompt(600000000)
     assert(gs.contains(loaded, " ok"), F"load fd:,\\${chunk1}${chunk2} failed: ${loaded}")
     ans_send("load-base loadsize eval")
-    machine.scc.a.receive("\r")
+    machine.board.pci_bridge[0].gc.serial.a.receive("\r")
     local out = ""
     local spent = 0
     while spent < run do
-        scheduler.run(20000000)
+        machine.scheduler.run(20000000)
         spent = spent + 20000000
-        out = F"${out}${machine.scc.a.sent()}"
+        out = F"${out}${machine.board.pci_bridge[0].gc.serial.a.sent()}"
     end
     return out
 end
 
 -- --- SETUPLDR, which draws on ttya ------------------------------------------
 --
--- machine.scc.a.sent() returns the bytes ESCAPED (ESC as \x1B, a backslash
+-- machine.board.pci_bridge[0].gc.serial.a.sent() returns the bytes ESCAPED (ESC as \x1B, a backslash
 -- doubled), so the markers below avoid backslashes rather than guess at
 -- how many to write.
 
@@ -97,20 +97,20 @@ end
 -- `want`.  A little more time after the text appears lets the screen finish
 -- drawing and SETUPLDR get back to its keyboard poll.
 function nt_ldr(key, want, ceiling, rung)
-    local junk = machine.scc.a.sent()
+    local junk = machine.board.pci_bridge[0].gc.serial.a.sent()
     if key ~= "" then
-        machine.scc.a.receive(key)
+        machine.board.pci_bridge[0].gc.serial.a.receive(key)
     end
     local out = ""
     local spent = 0
     while not gs.truthy(function() return gs.contains(out, want) end) do
         assert(spent < ceiling, F"${rung}: SETUPLDR never showed '${want}'")
-        scheduler.run(20000000)
+        machine.scheduler.run(20000000)
         spent = spent + 20000000
-        out = F"${out}${machine.scc.a.sent()}"
+        out = F"${out}${machine.board.pci_bridge[0].gc.serial.a.sent()}"
     end
-    scheduler.run(100000000)
-    return (F"${out}${machine.scc.a.sent()}")
+    machine.scheduler.run(100000000)
+    return (F"${out}${machine.board.pci_bridge[0].gc.serial.a.sent()}")
 end
 
 -- --- NT, which draws only on the 54M30 ----------------------------------------
@@ -134,7 +134,7 @@ function nt_screen(golden, ceiling)
         local spent = 0
         while still < 15 do
             assert(spent < ceiling, F"nt_screen(REGEN): ${golden}: the screen never settled")
-            scheduler.run(20000000)
+            machine.scheduler.run(20000000)
             spent = spent + 20000000
             local now = machine.screen.checksum(0, 0, machine.screen.height, machine.screen.width)
             if now == seen or now == seen2 then
@@ -150,7 +150,7 @@ function nt_screen(golden, ceiling)
     end
     local spent = 0
     while spent < ceiling do
-        scheduler.run(20000000)
+        machine.scheduler.run(20000000)
         spent = spent + 20000000
         if machine.screen.matches(golden) then return spent end
     end
@@ -178,14 +178,14 @@ function nt_power_on(rom)
     local fw = ""
     local spins = 0
     while not gs.truthy(function() return gs.contains(fw, "0 > ") end) and not gs.truthy(function() return gs.contains(fw, "install-console>") end) and spins < 24 do
-        scheduler.run(250000000)
-        fw = F"${fw}${machine.scc.a.sent()}"
+        machine.scheduler.run(250000000)
+        fw = F"${fw}${machine.board.pci_bridge[0].gc.serial.a.sent()}"
         spins = spins + 1
     end
     local settle = 0
     while not gs.truthy(function() return gs.contains(fw, "0 > ") end) and settle < 5 do
-        scheduler.run(250000000)
-        fw = F"${fw}${machine.scc.a.sent()}"
+        machine.scheduler.run(250000000)
+        fw = F"${fw}${machine.board.pci_bridge[0].gc.serial.a.sent()}"
         settle = settle + 1
     end
     -- The console on ttya.  From a virgin store 2.26NT, like the production
@@ -194,7 +194,7 @@ function nt_power_on(rom)
     if not gs.truthy(function() return gs.contains(fw, "0 > ") end) then
         mac.type_settle("setenv output-device ttya\n", 5000000, 400000000)
         mac.type_settle("setenv input-device ttya\n", 5000000, 400000000)
-        local ignored = machine.scc.a.sent()
+        local ignored = machine.board.pci_bridge[0].gc.serial.a.sent()
         machine.restart()
         fw = F"${fw}${nt_prompt(3000000000)}"
     end
@@ -207,7 +207,7 @@ function nt_power_on(rom)
     -- with it, so the host's clock would make both depend on when the row
     -- ran.  After the date the gs-test-data disk was installed on, so
     -- nothing on it is from the future.
-    machine.rtc.time = "2026-09-28T09:00:00"
+    machine.board.pci_bridge[0].gc.rtc.time = "2026-09-28T09:00:00"
     return fw
 end
 
@@ -244,10 +244,10 @@ function nt_installed_boot_rungs(nt_rom, nt_disk, nt_floppy, row, g_logon, g_inf
     -- points /chosen bootpath (/bandit/53c825@12/sd@0,0).  The golden image
     -- is never written: NT's writes (the page file, the profile, the event
     -- logs) go to the row's scratch delta.
-    machine.scsi2.attach_hd(nt_disk, 0)
-    machine.floppy.drive[0].insert(nt_floppy)
-    assert(machine.scsi2.device[0].type == "hd", "the installed NT disk is not at id 0 on the second controller")
-    assert(machine.floppy.drive[0].present, "the boot floppy is not in the drive")
+    machine.scsi2.bus.attach_hd(nt_disk, 0)
+    machine.board.pci_bridge[0].gc.floppy.drive[0].insert(nt_floppy)
+    assert(machine.scsi2.bus.device[0].type == "hd", "the installed NT disk is not at id 0 on the second controller")
+    assert(machine.board.pci_bridge[0].gc.floppy.drive[0].present, "the boot floppy is not in the drive")
 
     -- B2
     nt_factory_endian()
@@ -269,23 +269,23 @@ function nt_installed_boot_rungs(nt_rom, nt_disk, nt_floppy, row, g_logon, g_inf
 
     -- B5 — the secure attention sequence, held the way a person holds it,
     -- every transition in an auto-poll of its own.
-    machine.adb.keyboard.down(K_CONTROL)
-    scheduler.run(3000000)
-    machine.adb.keyboard.down(K_OPTION)
-    scheduler.run(3000000)
-    machine.adb.keyboard.down(K_FWD_DELETE)
-    scheduler.run(3000000)
-    machine.adb.keyboard.up(K_FWD_DELETE)
-    scheduler.run(3000000)
-    machine.adb.keyboard.up(K_OPTION)
-    scheduler.run(3000000)
-    machine.adb.keyboard.up(K_CONTROL)
-    scheduler.run(3000000)
+    machine.input.keyboard.down(K_CONTROL)
+    machine.scheduler.run(3000000)
+    machine.input.keyboard.down(K_OPTION)
+    machine.scheduler.run(3000000)
+    machine.input.keyboard.down(K_FWD_DELETE)
+    machine.scheduler.run(3000000)
+    machine.input.keyboard.up(K_FWD_DELETE)
+    machine.scheduler.run(3000000)
+    machine.input.keyboard.up(K_OPTION)
+    machine.scheduler.run(3000000)
+    machine.input.keyboard.up(K_CONTROL)
+    machine.scheduler.run(3000000)
     nt_screen(g_info, 40000000000)
     nt_key(K_RETURN)
     nt_screen(g_desktop, 400000000000)
     echo("B5: Ctrl+Alt+Del from the ADB keyboard; Administrator is logged on to the desktop")
-    mac.report_perf(F"${row}/desktop", scheduler.instr_count)
+    mac.report_perf(F"${row}/desktop", machine.scheduler.instr_count)
 
     echo(F"${row}: an installed Windows NT 4.0 cold-boots through the powermac-nt-hal floppy's bootdisk.of to its logon screen, and Administrator logs on from the ADB keyboard (rung B5)")
 end

@@ -26,7 +26,7 @@ local cd = F"${vars.EXTRA_MEDIA}/macos-9.2.1/macos921.iso"
 local function finder(label, golden)
     -- ~26 G instructions: Open Firmware, the 68k Start Manager's media hunt,
     -- the CD's System and extensions, the Finder opening the disc's window.
-    scheduler.run(26000000000)
+    machine.scheduler.run(26000000000)
     gs.try(function() return machine.screen.save(F"${mac.RESULTS_DIR}/${label}.png") end, nil)
     mac.check_ex(golden, 0, 440, 20, 640)
 end
@@ -35,7 +35,7 @@ if mac.have_media(cd) then
     -- --- C1: SCSI CD-ROM on MESH ------------------------------------------------
     machine.boot{model = "pmg3dt", ram = 65536, rom = vars.ROM}
     machine.rtc.time = "2026-10-01T12:00:00"
-    assert(machine.scsi.attach_cdrom(cd, 3), "C1: attach the CD at SCSI id 3")
+    assert(machine.scsi.bus.attach_cdrom(cd, 3), "C1: attach the CD at SCSI id 3")
     finder("c1-scsi", "finder-cd.png")
 
     -- --- C2: ATAPI CD-ROM on ATA cell 0, device 1 -------------------------------

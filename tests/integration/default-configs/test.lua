@@ -14,7 +14,7 @@ local function default_boots(model, rom, n)
     local step = n // 10
     local spent = 0
     while spent < n do
-        scheduler.run(step)
+        machine.scheduler.run(step)
         spent = spent + step
         -- (try(): a machine early in its bring-up may not have a screen yet.)
         local w = gs.try(function() return machine.screen.width end, 0)
@@ -46,7 +46,7 @@ default_boots("macxl", "macxl-3a-094c82f0.rom", 20000000)
 -- $100000 for 512 KB to 1.5 MB, two 1 MB boards from 0 for 2 MB.
 local function lisa_minmem(kb, want)
     machine.boot{model = "lisa", ram = kb, rom = "../../data/roms/lisa2-revh-098917b2.rom"}
-    scheduler.run(30000000)
+    machine.scheduler.run(30000000)
     assert(machine.memory.peek.l(0x2A4) == want, F"lisa ${kb} KB: MINMEM ${machine.memory.peek.l(0x2A4):08x}")
 end
 lisa_minmem(512, 0x80000)

@@ -1079,7 +1079,7 @@ volume (alone or beside a partition map), so a bare HFS or partitioned image
 dropped is a hard disk.  The Images panel's CD-ROM section validates with
 `fits`.
 
-### 10.2 `machine.scsi.attach_cdrom(path, id)`
+### 10.2 `machine.scsi.bus.attach_cdrom(path, id)`
 
 Attach a CD-ROM image to the SCSI bus (default SCSI ID 3; the top-level
 `machine.attach_cdrom(path)` form attaches to the machine's CD bay on
@@ -1087,7 +1087,7 @@ models that have one). The image is opened read-only. A disc goes into the
 drive already at that ID and keeps its model (§1.1); a new drive there is the
 machine's default model.
 
-### 10.3 `machine.scsi.device[id].eject()`
+### 10.3 `machine.scsi.bus.device[id].eject()`
 
 Eject the medium at the given SCSI ID. Fails if medium removal is
 prevented. Raises no UNIT ATTENTION — see §3.9. The method takes any SCSI
@@ -1095,7 +1095,7 @@ ID, not only a CD-ROM's, so it doubles as "detach this disk"; the emptied
 device then answers NOT READY in its own vocabulary (its family's code for a
 CD-ROM, §1.1; `0x3A` for anything else).
 
-### 10.4 `machine.scsi.device[id].info`
+### 10.4 `machine.scsi.bus.device[id].info`
 
 Display information about the attached device: image path, filesystem
 type, image size, current block size, and SCSI ID.
@@ -1104,12 +1104,12 @@ type, image size, current block size, and SCSI ID.
 
 | Aspect | HD | CD-ROM |
 |--------|----|--------|
-| Attach | `machine.scsi.attach_hd(path, id)` | `machine.scsi.attach_cdrom(path, id)` |
+| Attach | `machine.scsi.bus.attach_hd(path, id)` | `machine.scsi.bus.attach_cdrom(path, id)` |
 | Default ID | 0 | 3 |
 | Validate | `"hd"` in `files.identify(path).fits` | `"cd"` in `files.identify(path).fits` |
 | Read-only | No | Yes |
-| Eject | `machine.scsi.device[id].eject()` | `machine.scsi.device[id].eject()` |
-| Info | `machine.scsi.device[id].info` | `machine.scsi.device[id].info` |
+| Eject | `machine.scsi.bus.device[id].eject()` | `machine.scsi.bus.device[id].eject()` |
+| Info | `machine.scsi.bus.device[id].info` | `machine.scsi.bus.device[id].info` |
 
 ---
 
@@ -1122,5 +1122,5 @@ type, image size, current block size, and SCSI ID.
 | `src/core/peripherals/scsi.c` | NCR 5380 controller |
 | `src/core/peripherals/scsi_bus.c` | The shared bus: phase machine, target/device models, command dispatch, HD handling |
 | `src/core/peripherals/scsi_cdrom.c` | CD-ROM device: INQUIRY, MODE pages, READ TOC, sense, Apple quirks |
-| `src/core/system.c` | Typed attach helper (`system_attach_scsi_cdrom`) behind `machine.attach_cdrom` / `machine.scsi.attach_cdrom` |
+| `src/core/system.c` | Typed attach helper (`system_attach_scsi_cdrom`) behind `machine.attach_cdrom` / `machine.scsi.bus.attach_cdrom` |
 | `src/core/storage/image.h` | Image types including `image_cdrom` |

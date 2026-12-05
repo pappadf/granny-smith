@@ -69,7 +69,7 @@ local function aix_boot()
     -- attempt to mount the root file systems.  The checks below record
     -- exactly that.
     machine.boot{model = "ans500", ram = 524288, rom = vars.ROM}
-    local t0 = scheduler.host_user_ns
+    local t0 = machine.scheduler.host_user_ns
     machine.board.pci_bridge[0].gc.gbus.keyswitch = "service"
     assert(machine.board.pci_bridge[0].gc.gbus.keyswitch == "service", "the front keyswitch did not take the Service position")
 
@@ -78,13 +78,13 @@ local function aix_boot()
     -- which is Open Firmware's `disk0`.  Attached BEFORE any instruction
     -- runs, so the firmware's own probe sees it exactly as it would a disc
     -- left in the drive.
-    machine.scsi.attach_cdrom(aix_cd, 0)
-    assert(machine.scsi.device[0].type == "cdrom", "the Install CD is not mounted in bay 0")
+    machine.scsi.bus.attach_cdrom(aix_cd, 0)
+    assert(machine.scsi.bus.device[0].type == "cdrom", "the Install CD is not mounted in bay 0")
 
     -- POST, Open Firmware, the Service-key disc hunt, the configuration
     -- write, the Cuda reset, POST again, the hand-off to `bootapple`, and
     -- the AIX kernel's own device configuration.  In chunks: the budget is
-    -- well past what a single `scheduler.run` argument holds.
+    -- well past what a single `machine.scheduler.run` argument holds.
     --
     -- The LCD is sampled as it goes, because it is a SEQUENCE and not a
     -- state: each configuration method shows its code for as long as it
@@ -97,7 +97,7 @@ local function aix_boot()
     local saw_base = 0
     local saw_console = 0
     for i = 0, 749 do
-        scheduler.run(20000000)
+        machine.scheduler.run(20000000)
         if gs.contains(machine.lcd.text, "890") then
             saw_scsi2 = 1
         end
@@ -143,7 +143,7 @@ local function aix_boot()
     -- now that the CD-ROM method no longer stalls, and the coarser rate
     -- sampled straight past it.
     for i = 0, 9799 do
-        scheduler.run(5000000)
+        machine.scheduler.run(5000000)
         if gs.contains(machine.lcd.text, "868") then
             saw_integrated = 1
         end
@@ -185,9 +185,9 @@ local function aix_boot()
     assert(saw_console == 1, "the LCD never showed c31 (the BOS install asking for the system console)")
 
     -- And the adapter answered: the driver's own commands went out over the
-    -- SCRIPTS engine and came back.  `machine.scsi.device[0]` is still the
+    -- SCRIPTS engine and came back.  `machine.scsi.bus.device[0]` is still the
     -- disc it read them from.
-    assert(machine.scsi.device[0].type == "cdrom", "the Install CD went away under AIX")
+    assert(machine.scsi.bus.device[0].type == "cdrom", "the Install CD went away under AIX")
 
     -- Phase 0 throughput floor of the predecoded-cores proposal (604
     -- interpreter through Open Firmware and the AIX kernel).  A guess, not a

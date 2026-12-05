@@ -40,19 +40,19 @@ while read -r model rom; do
     for n in 5000000 40000000; do
         p="$W/$model-$n"
         cat > "$p-u.lua" << EOS
-pcall(function() machine.rtc.time = 0x80000000 end)
-scheduler.run($n)
+for _, r in ipairs(find{role = "rtc"}) do r.time = 0x80000000 end
+machine.scheduler.run($n)
 assert(checkpoint.save("$p-u1.gs"))
-scheduler.run($M)
+machine.scheduler.run($M)
 assert(checkpoint.save("$p-u2.gs"))
 quit()
 EOS
         cat > "$p-r.lua" << EOS
-pcall(function() machine.rtc.time = 0x80000000 end)
-scheduler.run($n)
+for _, r in ipairs(find{role = "rtc"}) do r.time = 0x80000000 end
+machine.scheduler.run($n)
 assert(checkpoint.save("$p-r1.gs"))
 assert(checkpoint.load("$p-r1.gs"))
-scheduler.run($M)
+machine.scheduler.run($M)
 assert(checkpoint.save("$p-r2.gs"))
 assert(checkpoint.load("$p-r2.gs"))
 assert(checkpoint.save("$p-r3.gs"))

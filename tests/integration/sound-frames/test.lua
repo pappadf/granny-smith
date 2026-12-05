@@ -1,16 +1,16 @@
--- machine.sound.frames is in sample frames on every engine (see config.mk).
+-- find{role = 'sound'}[1].frames is in sample frames on every engine (see config.mk).
 -- Each check boots a model, records from power-on, runs past the startup
 -- sound and compares the engine's own count with the capture sink's.
 
 local function check_frames(tag, model, rom, budget)
     machine.boot{model = model, rom = rom}
-    assert(machine.sound.frames == 0, F"${tag}: frames ${machine.sound.frames} before the machine ran")
-    machine.sound.capture.start()
-    scheduler.run(budget)
-    machine.sound.capture.stop()
-    echo(F"${tag}: sound frames=${machine.sound.frames} captured=${machine.sound.capture.frames}")
-    assert(machine.sound.capture.frames > 0, F"${tag}: the startup sound pushed nothing")
-    assert(machine.sound.frames == machine.sound.capture.frames, F"${tag}: machine.sound.frames ${machine.sound.frames} is not the ${machine.sound.capture.frames} frames rendered")
+    assert(find{role = 'sound'}[1].frames == 0, F"${tag}: frames ${find{role = 'sound'}[1].frames} before the machine ran")
+    find{role = 'sound'}[1].capture.start()
+    machine.scheduler.run(budget)
+    find{role = 'sound'}[1].capture.stop()
+    echo(F"${tag}: sound frames=${find{role = 'sound'}[1].frames} captured=${find{role = 'sound'}[1].capture.frames}")
+    assert(find{role = 'sound'}[1].capture.frames > 0, F"${tag}: the startup sound pushed nothing")
+    assert(find{role = 'sound'}[1].frames == find{role = 'sound'}[1].capture.frames, F"${tag}: find{role = 'sound'}[1].frames ${find{role = 'sound'}[1].frames} is not the ${find{role = 'sound'}[1].capture.frames} frames rendered")
 end
 
 check_frames("plus", "plus", "../../data/roms/plus-v3-4d1f8172.rom", 20000000)

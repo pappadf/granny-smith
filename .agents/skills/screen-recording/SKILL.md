@@ -63,7 +63,7 @@ the options are fixed once a recording runs:
 recorder.rate = "half"            -- before start
 recorder.audio = true
 local path = recorder.start(F"${vars.WORK_DIR}/demo.mkv")
-scheduler.run(5000000)
+machine.scheduler.run(5000000)
 echo(F"frames ${recorder.frames}, ${recorder.seconds} s, ${recorder.bytes} bytes, dropped ${recorder.dropped}")
 local paths = recorder.stop()     -- returns when every file is closed
 quit()
@@ -241,9 +241,9 @@ every frame that is not dropped still decodes exactly.
 - **Headless needs a path.** `recorder.start()` with no argument fails
   with "a path is required".
 - **`.mkv` only.** Any other extension is refused.
-- **Headless does not pace.** `scheduler.mode = "paced"` does not slow a
+- **Headless does not pace.** `machine.scheduler.mode = "paced"` does not slow a
   headless run to real time; the recording is the same either way.
-- **`scheduler.run(n)` is a cycle budget**, not an exact instruction
+- **`machine.scheduler.run(n)` is a cycle budget**, not an exact instruction
   count; split runs by budget when comparing recordings.
 - **Quarter and half rate drop the tail.** The file ends at the last whole
   output frame, so up to three guest frames at the end are not in it.

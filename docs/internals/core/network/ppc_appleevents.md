@@ -593,7 +593,7 @@ script owns the scheduler. The idiom is
 
 ```lua
 local e = appletalk.aevt.send("Finder", "core/getd{'----':obj{…}}", {tag = "version"})
-while e.state == "sent" do scheduler.run(2000000) end
+while e.state == "sent" do machine.scheduler.run(2000000) end
 assert(e.errn == 0)
 ```
 

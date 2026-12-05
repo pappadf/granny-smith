@@ -20,11 +20,11 @@ local mac = dofile("../lib/mac.lua")
 machine.boot{model = "iicx", ram = 4096, video_mode = "13in_rgb_8bpp", rom = vars.ROM, config = "{\"floppies\":{\"fd1\":\"hd\"}}"}
 machine.floppy.drive[0].insert("../../data/apps/MacTest-IIcx-IIci.image", true)
 
-machine.scc.loopback = true
-machine.scsi.loopback = true
+machine.serial.loopback = true
+machine.scsi.bus.loopback = true
 
 -- Boot past Happy Mac through splash screens to MacTest main UI.
-scheduler.run(200000000)
+machine.scheduler.run(200000000)
 
 assert(machine.id == "iicx", "machine.id != iicx")
 assert(machine.screen.width == 640, "screen.width != 640 (JMFB not seated?)")
@@ -40,46 +40,46 @@ machine.screen.match("main.png")
 -- move to highlight item + 8M, mouseup + 100M to fire the action.  Menu
 -- bar x-coords (verified empirically in iicx-mactest-options): Options
 -- title sits at x~115.  "Test Selections..." is the first item at y~28.
-machine.adb.mouse.move(115, 10, "global")
+machine.input.mouse.move(115, 10, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-scheduler.run(20000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(20000000)
 
-machine.adb.mouse.move(115, 28, "global")
-scheduler.run(8000000)
+machine.input.mouse.move(115, 28, "global")
+machine.scheduler.run(8000000)
 
-machine.adb.mouse.click(false)
-scheduler.run(100000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(100000000)
 -- Extra settle so the dialog finishes painting.  Sized for the corrected
 -- VBL cadence (scheduler 023b253): at 60 M the first checkbox click was
 -- still swallowed.
-scheduler.run(160000000)
+machine.scheduler.run(160000000)
 
 -- Prime click: the first mouse click after this dialog opens is swallowed
 -- under E-clock-synced ADB (the dialog consumes it on focus); a throwaway
 -- click on empty dialog area absorbs it so the real checkbox clicks land.
-machine.adb.mouse.move(400, 90, "global")
+machine.input.mouse.move(400, 90, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(10000000)
+machine.scheduler.run(10000000)
 
 -- Uncheck "Keyboard" — ADB Communication checkbox column, y=305.
-machine.adb.mouse.move(130, 305, "global")
+machine.input.mouse.move(130, 305, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(10000000)
+machine.scheduler.run(10000000)
 
 -- Uncheck "Mouse" — directly below Keyboard at y=325.
-machine.adb.mouse.move(130, 325, "global")
+machine.input.mouse.move(130, 325, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(10000000)
+machine.scheduler.run(10000000)
 
 -- Verify both ADB items are now unchecked.  This baseline was captured
 -- by `tests/integration/iicx-mactest-options/test.lua` after the
@@ -107,21 +107,21 @@ machine.screen.match("test-selections-adb-unchecked.png")
 -- 0 → the modal loop re-enters.  Use the rect-derived coords below,
 -- not the rendered-glyph centre, when targeting Mac OS dialog
 -- buttons in tests.
-machine.adb.mouse.move(560, 385, "global")
+machine.input.mouse.move(560, 385, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 
 -- --- Continue with the normal MacTest flow ---------------------------------
 -- Click Start (button center ~(188, 153)) — same coords as iicx-mactest.
-machine.adb.mouse.move(188, 153, "global")
+machine.input.mouse.move(188, 153, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(35000000)
+machine.scheduler.run(35000000)
 
 -- VIA -> ASC -> clock/PRAM -> SCSI tests run, then MacTest asks for the
 -- first blank 800K diskette (a modal wait, so overshooting is harmless).
@@ -130,20 +130,20 @@ machine.screen.match("insert-800k-internal.png")
 
 files.create(F"${vars.WORK_DIR}/blank800-int.dsk", "floppy", "800K")
 machine.floppy.drive[0].insert(F"${vars.WORK_DIR}/blank800-int.dsk")
-scheduler.run(10000000)
+machine.scheduler.run(10000000)
 
 -- OK on the "insert disk" dialog (~454, 245).
-machine.adb.mouse.move(454, 245, "global")
+machine.input.mouse.move(454, 245, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(35000000)
+machine.scheduler.run(35000000)
 
 mac.run_until_match("insert-1.4mb-internal.png", 265000000, 6000000)
 machine.screen.match("insert-1.4mb-internal.png")
 
-machine.adb.mouse.click(false, "global")
+machine.input.mouse.click(false, "global")
 files.create(F"${vars.WORK_DIR}/blankHD-int.dsk", "floppy", "1440K")
 -- The first free drive, as machine.floppy.create picked.
 if not machine.floppy.drive[0].present then
@@ -155,31 +155,31 @@ end
 -- the previous step's click, so a same-spot move emits no ADB motion and
 -- the click has no fresh position event to bind to under E-clock-synced
 -- ADB. A real move makes the OK-click register.
-machine.adb.mouse.move(200, 150, "global")
+machine.input.mouse.move(200, 150, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.move(454, 245, "global")
+machine.input.mouse.move(454, 245, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 
-scheduler.run(35000000)
-scheduler.run(265000000)
+machine.scheduler.run(35000000)
+machine.scheduler.run(265000000)
 -- Second OK-click for the 1.44 MB INTERNAL disk.  Under the unified frame-VBL
 -- cadence the HD disk's read/verify keeps MacTest out of its modal click-poll
 -- longer than the 800K case, so the first OK-click (above) lands during the
 -- read window and is dropped; a follow-up click after the window registers and
 -- starts the test.  (800K steps fit the poll window and need only one click.)
-machine.adb.mouse.move(454, 245, "global")
+machine.input.mouse.move(454, 245, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(35000000)
+machine.scheduler.run(35000000)
 mac.run_until_match("insert-800k-external.png", 140000000, 5000000)
 machine.screen.match("insert-800k-external.png")
 
-machine.adb.mouse.click(false, "global")
+machine.input.mouse.click(false, "global")
 files.create(F"${vars.WORK_DIR}/blank800-ext.dsk", "floppy", "800K")
 machine.floppy.drive[1].insert(F"${vars.WORK_DIR}/blank800-ext.dsk")
 -- Settle wait BEFORE clicking OK.  On real hardware a user inserts the external
@@ -192,31 +192,31 @@ machine.floppy.drive[1].insert(F"${vars.WORK_DIR}/blank800-ext.dsk")
 -- inside the seek loop.  Letting it complete here (as a real user's pause would)
 -- keeps it clear of the seek.  See
 -- the IIcx MacTest external-floppy / VIA E-clock investigation notes
-scheduler.run(400000000)
+machine.scheduler.run(400000000)
 -- Move away then back so the OK-click emits fresh ADB motion (the settle wait
 -- above shifts the click phase, and a same-spot click can otherwise land in a
 -- read window with its mouse-up dropped — leaving the next dialog's OK button
 -- stuck hilited).  Same move-away-then-back pattern as the internal 1.4 MB step.
-machine.adb.mouse.move(200, 150, "global")
+machine.input.mouse.move(200, 150, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.move(454, 245, "global")
+machine.input.mouse.move(454, 245, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 
-scheduler.run(35000000)
-scheduler.run(265000000)
+machine.scheduler.run(35000000)
+machine.scheduler.run(265000000)
 -- Redundant mouse-up: guarantees the button is released before the match even
 -- if the click-false above landed in a read window and was dropped.
-machine.adb.mouse.click(false, "global")
+machine.input.mouse.click(false, "global")
 -- The external 800K test needs ~1.1 G instructions under the honest VBL
 -- cadence (it is paced by the .Sony driver's VBL polling); the next prompt
 -- is a modal wait, so a generous budget is harmless.
 mac.run_until_match("insert-1.4mb-external.png", 1200000000, 30000000)
 machine.screen.match("insert-1.4mb-external.png")
 
-machine.adb.mouse.click(false, "global")
+machine.input.mouse.click(false, "global")
 files.create(F"${vars.WORK_DIR}/blankHD-ext.dsk", "floppy", "1440K")
 -- The first free drive, as machine.floppy.create picked.
 if not machine.floppy.drive[0].present then
@@ -227,23 +227,23 @@ end
 machine.floppy.drive[0].eject()
 machine.floppy.drive[1].insert(F"${vars.WORK_DIR}/blankHD-ext.dsk", true)
 
-machine.adb.mouse.move(454, 245, "global")
+machine.input.mouse.move(454, 245, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 
-scheduler.run(35000000)
-scheduler.run(265000000)
+machine.scheduler.run(35000000)
+machine.scheduler.run(265000000)
 -- Second OK-click for the 1.44 MB EXTERNAL disk — same HD read-window timing as
 -- the internal 1.44 MB step above; the first click lands too early under the
 -- frame-VBL cadence, the follow-up click registers.
-machine.adb.mouse.move(454, 245, "global")
+machine.input.mouse.move(454, 245, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(35000000)
+machine.scheduler.run(35000000)
 mac.run_until_match("floppy-test-success.png", 115000000, 5000000)
 machine.screen.match("floppy-test-success.png")
 
@@ -257,21 +257,21 @@ machine.screen.match("floppy-test-success.png")
 -- disabled Keyboard and Mouse in the Options dialog earlier, so RAM is
 -- all that's left.  fd0 was ejected during the External-HD swap so
 -- inserting back there matches what a real user would do.
-machine.adb.mouse.click(false, "global")
+machine.input.mouse.click(false, "global")
 machine.floppy.drive[0].insert("../../data/apps/MacTest-IIcx-IIci.image", true)
 
 -- Click OK on the "Please insert the disk" dialog (same OK button
 -- position as the earlier insert-disk dialogs at this dialog kind).
-machine.adb.mouse.move(454, 245, "global")
+machine.input.mouse.move(454, 245, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 
 -- Run for a while to let MacTest read the app disk, skip the
 -- disabled Keyboard/Mouse phases, and reach the RAM-test "Testing
 -- RAM1..." status display.
-scheduler.run(600000000)
+machine.scheduler.run(600000000)
 machine.screen.save(F"${vars.WORK_DIR}/post-floppy-state.png")
 
 -- Let the RAM test run.  On real IIcx hardware MacTest's RAM test
@@ -282,7 +282,7 @@ machine.screen.save(F"${vars.WORK_DIR}/post-floppy-state.png")
 -- flag it set before the destructive phase).  The sibling
 -- `tests/integration/se30-mactest` test successfully drives the
 -- SE/30 version of this floppy through the full sequence with
--- scheduler.run 7B.
+-- machine.scheduler.run 7B.
 --
 -- IIcx note (resolved 2026-05-14): an earlier session believed the
 -- auto-reboot path "did not fire on IIcx" — the CPU sat in the ROM's
@@ -299,7 +299,7 @@ machine.screen.save(F"${vars.WORK_DIR}/post-floppy-state.png")
 -- With both fixes the destructive phase completes, GLU resets the
 -- machine, and MacTest re-boots to the "All selected tests have
 -- passed" success screen.
-scheduler.run(4000000000)
+machine.scheduler.run(4000000000)
 machine.screen.save(F"${vars.WORK_DIR}/ram-running.png")
 
 quit()

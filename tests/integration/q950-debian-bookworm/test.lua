@@ -24,15 +24,15 @@ end
 local function row_q950_bookworm()
     machine.boot{model = "q950", ram = 262144, rom = vars.ROM, config = "{\"options\":{\"addressing\":\"32\"},\"displays\":{\"builtin\":{\"monitor\":\"13in_rgb\",\"mode\":\"640x480x16\"}}}"}
     machine.rtc.time = "2026-04-26T21:30:36"
-    machine.scsi.attach_hd(tostring(D) .. "/system_7_1_20mb_24ac_cd_32bit_penguin_bookworm.dmg", 0)
-    machine.scsi.attach_hd(tostring(D) .. "/debian_12_2gb_q950_xfce.dmg", 1)
+    machine.scsi[0].bus.attach_hd(tostring(D) .. "/system_7_1_20mb_24ac_cd_32bit_penguin_bookworm.dmg", 0)
+    machine.scsi[0].bus.attach_hd(tostring(D) .. "/debian_12_2gb_q950_xfce.dmg", 1)
     assert(machine.id == "q950", "machine.id != q950")
 
     -- Root's shell on ttyS0: measured at 7.3 G instructions.
     local out = mac.run_until_sent("a", "root@quadra:~#", 20000000, 30000000000)
     assert(gs.contains(out, "root@quadra:~#"), "q950-debian-bookworm: no root shell on the serial console")
     assert(gs.contains(out, "Linux version 6.1"), "q950-debian-bookworm: the 6.1 kernel's banner is missing")
-    echo(F"q950-debian-bookworm: serial root shell after ${scheduler.instr_count} instructions")
+    echo(F"q950-debian-bookworm: serial root shell after ${machine.scheduler.instr_count} instructions")
 
     -- systemd reached its target with nothing failed.
     local sys = ask("echo SYS-$(systemctl is-system-running --wait)", 20000000000)
@@ -57,7 +57,7 @@ local function row_q950_bookworm()
     mac.check_ex("xfce-desktop.png", 0, 500, 28, 600)
     assert(machine.screen.depth == 16, F"q950-debian-bookworm: ${machine.screen.depth} bpp, want 16")
     mac.report_row_foreign("Debian 12", "dafb", "linux-6.1 systemd xfce")
-    mac.report_perf("q950-debian-bookworm/desktop", scheduler.instr_count)
+    mac.report_perf("q950-debian-bookworm/desktop", machine.scheduler.instr_count)
 end
 
 mac.row("q950-debian-bookworm", row_q950_bookworm)

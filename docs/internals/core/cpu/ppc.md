@@ -175,7 +175,7 @@ in memory.c to keep their hands off the user arrays.
   side-effect-free (no R/C), with the same signatures and shapes as the 68K
   and Lisa `machine.cpu.mmu` nodes
   ([debug_mmu.md](../debug/debug_mmu.md)).  `machine.memory.peek` on these machines is
-  PHYSICAL.  The debug-if `translate` hook feeds `debug.mac`, so
+  PHYSICAL.  The debug-if `translate` hook feeds `machine.debug.mac`, so
   the 68k world's logical memory reads normally on PDM.  Limitation:
   logical-address memory logpoints on translated pages degrade (the slow
   path sees the physical address) — use physical logpoints on PDM.

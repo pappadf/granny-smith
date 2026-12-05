@@ -15,12 +15,12 @@ local mac = dofile("mac.lua") -- NOTE: no direct mac.lua include (this file is i
 -- the Chooser is an NBP lookup or an AFP exchange paced by guest timers
 -- behind a screen that does not move.
 function afp_click(x, y, settle)
-    machine.adb.mouse.move(x, y)
-    scheduler.run(2000000)
-    machine.adb.mouse.click(true)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.move(x, y)
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
     mac.wait_mouse_taken(100000000)
-    scheduler.run(settle)
+    machine.scheduler.run(settle)
 end
 
 -- From the Finder desktop to the AppleShare volume list, logged in as Guest
@@ -31,14 +31,14 @@ end
 function afp_chooser_to_volumes(listed, volumes)
     -- Apple menu → Chooser (press at the menu title, drag down to the item,
     -- release): the Chooser sits at y=123.
-    machine.adb.mouse.move(25, 10)
-    scheduler.run(2000000)
-    machine.adb.mouse.click(true)
-    scheduler.run(4000000)
-    machine.adb.mouse.move(25, 123)
-    scheduler.run(4000000)
-    machine.adb.mouse.click(false)
-    scheduler.run(60000000)
+    machine.input.mouse.move(25, 10)
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(true)
+    machine.scheduler.run(4000000)
+    machine.input.mouse.move(25, 123)
+    machine.scheduler.run(4000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(60000000)
 
     -- The AppleShare icon in the Chooser's device list.
     afp_click(95, 90, 20000000)
@@ -61,12 +61,12 @@ end
 -- Select the first volume in the list, OK (the mount itself), and close the
 -- Chooser: the AFP volume's icon is then on the desktop.
 function afp_mount_and_close()
-    machine.adb.mouse.move(150, 113)
-    scheduler.run(4000000)
-    machine.adb.mouse.click(true)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.move(150, 113)
+    machine.scheduler.run(4000000)
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
     mac.wait_mouse_taken(100000000)
-    scheduler.run(8000000)
+    machine.scheduler.run(8000000)
     afp_click(333, 259, 60000000)
     afp_click(72, 47, 40000000)
 end

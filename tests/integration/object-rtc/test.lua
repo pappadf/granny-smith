@@ -4,7 +4,7 @@
 -- is the strongest test of view-vs-state separation. PRAM access goes
 -- through the `rtc.pram` child object (peek / poke / snapshot / ...).
 
-scheduler.run(50000)
+machine.scheduler.run(50000)
 
 -- Read-only views.
 local _ = machine.rtc

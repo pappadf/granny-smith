@@ -275,12 +275,12 @@ static const member_t scheduler_members[] = {
      .attr = {.type = VK_LIST, .presentation_flags = VFLAG_VOLATILE, .get = sched_attr_events}},
     {.kind = MK_METHOD,
      .name = "run",
-     .examples = EXAMPLES("scheduler.run", "scheduler.run 20000000"),
+     .examples = EXAMPLES("machine.scheduler.run", "machine.scheduler.run 20000000"),
      .doc = "Start execution; with an instruction budget, stop after that many",
      .method = {.args = sched_run_args, .nargs = 1, .result = VK_NONE, .fn = sched_method_run}},
     {.kind = MK_METHOD,
      .name = "stop",
-     .examples = EXAMPLES("scheduler.stop"),
+     .examples = EXAMPLES("machine.scheduler.stop"),
      .doc = "Interrupt execution",
      .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = sched_method_stop}},
 };
@@ -308,8 +308,6 @@ struct object *scheduler_object_new(struct scheduler *s) {
     if (obj) {
         object_set_order(obj, OBJ_ORDER_SCHEDULER);
         object_attach(machine_object(), obj);
-        // It was the root's `scheduler` (resolves until the path migration)
-        object_forward(object_root(), "scheduler", obj);
     }
     return obj;
 }

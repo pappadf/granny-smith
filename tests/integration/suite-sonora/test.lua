@@ -71,7 +71,7 @@ mac.row("lciii-71-refused", function()
     mac.boot_finder(fill{label = "lciii-71-refused", model = "lciii", rom = ROMS.lciii, hd = hd_71, rtc = false, box = 21,
         settle = {"stable", head = 100000000, ceiling = 800000000}})
     mac.check("goldens/lciii-71-refused-640x480.png")
-    mac.report_perf("suite-sonora/lciii-71-refused", scheduler.instr_count)
+    mac.report_perf("suite-sonora/lciii-71-refused", machine.scheduler.instr_count)
 end)
 
 -- The LC III on its other monitor, the 12" RGB (sense 010, 512x384), at
@@ -87,11 +87,11 @@ mac.row("lciii-12in-checkpoint", function()
     assert(checkpoint.save(F"${vars.WORK_DIR}/suite-sonora.gsc"), "lciii-12in-checkpoint: save failed")
     machine.boot{model = "lc550", ram = 8192, rom = ROMS.lc550.path}
     assert(checkpoint.load(F"${vars.WORK_DIR}/suite-sonora.gsc"), "lciii-12in-checkpoint: load failed")
-    scheduler.run(5000000)
+    machine.scheduler.run(5000000)
     mac.wait_stable(400000000)
     assert(machine.id == "lciii" and machine.ram == 20480, "lciii-12in-checkpoint: restored machine wrong")
     mac.check_ex("goldens/lciii-12in-753-512x384x8-finder.png", 0, 362, 20, 452)
-    mac.report_perf("suite-sonora/lciii-12in-checkpoint", scheduler.instr_count)
+    mac.report_perf("suite-sonora/lciii-12in-checkpoint", machine.scheduler.instr_count)
 end)
 
 mac.suite_done()

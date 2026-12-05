@@ -270,11 +270,6 @@ struct object *object_root(void) {
 struct object *machine_object(void) {
     return NULL;
 }
-void object_forward(struct object *parent, const char *old, struct object *target) {
-    (void)parent;
-    (void)old;
-    (void)target;
-}
 struct object *object_new(const class_desc_t *cls, void *instance_data, const char *name) {
     (void)cls;
     (void)instance_data;

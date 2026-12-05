@@ -41,26 +41,26 @@ local function topology(model)
     -- The firmware names are the ROM's own `slot-names` strings.  Note the bus
     -- number in them is zero-based while Apple's prose and its device
     -- aliases are one-based.
-    assert(machine.pci.slot[1].label == "PCI slot 1", F"${model} slot 1 label")
-    assert(machine.pci.slot[1].firmware_name == "SLOT1_PCI0", F"${model} slot 1 firmware name")
-    assert(machine.pci.slot[1].bus == 0, F"${model} slot 1 is on Bandit 1")
-    assert(machine.pci.slot[1].device == 13, F"${model} slot 1 IDSEL")
-    assert(machine.pci.slot[2].label == "PCI slot 2", F"${model} slot 2 label")
-    assert(machine.pci.slot[2].firmware_name == "SLOT2_PCI0", F"${model} slot 2 firmware name")
-    assert(machine.pci.slot[2].bus == 0, F"${model} slot 2 is on Bandit 1")
-    assert(machine.pci.slot[2].device == 14, F"${model} slot 2 IDSEL")
-    assert(machine.pci.slot[3].label == "PCI slot 3", F"${model} slot 3 label")
-    assert(machine.pci.slot[3].firmware_name == "SLOT3_PCI1", F"${model} slot 3 firmware name")
-    assert(machine.pci.slot[3].bus == 1, F"${model} slot 3 moved to Bandit 2")
-    assert(machine.pci.slot[3].device == 13, F"${model} slot 3 IDSEL")
-    assert(machine.pci.slot[4].bus == 1, F"${model} slot 4 is on Bandit 2")
-    assert(machine.pci.slot[4].device == 14, F"${model} slot 4 IDSEL")
-    assert(machine.pci.slot[5].bus == 1, F"${model} slot 5 is on Bandit 2")
-    assert(machine.pci.slot[5].device == 15, F"${model} slot 5 IDSEL")
-    assert(machine.pci.slot[6].label == "PCI slot 6", F"${model} slot 6 label")
-    assert(machine.pci.slot[6].firmware_name == "SLOT6_PCI1", F"${model} slot 6 firmware name")
-    assert(machine.pci.slot[6].bus == 1, F"${model} slot 6 is on Bandit 2")
-    assert(machine.pci.slot[6].device == 16, F"${model} slot 6 IDSEL")
+    assert(machine.board.pci_bridge[0].slot[1].label == "PCI slot 1", F"${model} slot 1 label")
+    assert(machine.board.pci_bridge[0].slot[1].firmware_name == "SLOT1_PCI0", F"${model} slot 1 firmware name")
+    assert(machine.board.pci_bridge[0].slot[1].bus == 0, F"${model} slot 1 is on Bandit 1")
+    assert(machine.board.pci_bridge[0].slot[1].device == 13, F"${model} slot 1 IDSEL")
+    assert(machine.board.pci_bridge[0].slot[2].label == "PCI slot 2", F"${model} slot 2 label")
+    assert(machine.board.pci_bridge[0].slot[2].firmware_name == "SLOT2_PCI0", F"${model} slot 2 firmware name")
+    assert(machine.board.pci_bridge[0].slot[2].bus == 0, F"${model} slot 2 is on Bandit 1")
+    assert(machine.board.pci_bridge[0].slot[2].device == 14, F"${model} slot 2 IDSEL")
+    assert(machine.board.pci_bridge[1].slot[3].label == "PCI slot 3", F"${model} slot 3 label")
+    assert(machine.board.pci_bridge[1].slot[3].firmware_name == "SLOT3_PCI1", F"${model} slot 3 firmware name")
+    assert(machine.board.pci_bridge[1].slot[3].bus == 1, F"${model} slot 3 moved to Bandit 2")
+    assert(machine.board.pci_bridge[1].slot[3].device == 13, F"${model} slot 3 IDSEL")
+    assert(machine.board.pci_bridge[1].slot[4].bus == 1, F"${model} slot 4 is on Bandit 2")
+    assert(machine.board.pci_bridge[1].slot[4].device == 14, F"${model} slot 4 IDSEL")
+    assert(machine.board.pci_bridge[1].slot[5].bus == 1, F"${model} slot 5 is on Bandit 2")
+    assert(machine.board.pci_bridge[1].slot[5].device == 15, F"${model} slot 5 IDSEL")
+    assert(machine.board.pci_bridge[1].slot[6].label == "PCI slot 6", F"${model} slot 6 label")
+    assert(machine.board.pci_bridge[1].slot[6].firmware_name == "SLOT6_PCI1", F"${model} slot 6 firmware name")
+    assert(machine.board.pci_bridge[1].slot[6].bus == 1, F"${model} slot 6 is on Bandit 2")
+    assert(machine.board.pci_bridge[1].slot[6].device == 16, F"${model} slot 6 IDSEL")
 
     -- --- The interrupt rewiring, which is the boot-critical delta ------------
     -- Apple's table (Hardware Developer Notes §4.2, p. 16) against the 9500's:
@@ -72,32 +72,32 @@ local function topology(model)
     -- the line a 9500 gives Bandit 1's THIRD slot.  A model that derives a
     -- slot's line from its bridge is wrong for exactly this one slot and
     -- right for the other five, which is the worst failure shape available.
-    assert(machine.pci.slot[1].irq == 23, F"${model} slot 1 on EXT3")
-    assert(machine.pci.slot[2].irq == 24, F"${model} slot 2 on EXT4")
-    assert(machine.pci.slot[3].irq == 25, F"${model} slot 3 keeps EXT5 despite moving bridge")
-    assert(machine.pci.slot[4].irq == 27, F"${model} slot 4 on EXT7")
-    assert(machine.pci.slot[5].irq == 28, F"${model} slot 5 on EXT8")
-    assert(machine.pci.slot[6].irq == 29, F"${model} slot 6 on EXT9")
+    assert(machine.board.pci_bridge[0].slot[1].irq == 23, F"${model} slot 1 on EXT3")
+    assert(machine.board.pci_bridge[0].slot[2].irq == 24, F"${model} slot 2 on EXT4")
+    assert(machine.board.pci_bridge[1].slot[3].irq == 25, F"${model} slot 3 keeps EXT5 despite moving bridge")
+    assert(machine.board.pci_bridge[1].slot[4].irq == 27, F"${model} slot 4 on EXT7")
+    assert(machine.board.pci_bridge[1].slot[5].irq == 28, F"${model} slot 5 on EXT8")
+    assert(machine.board.pci_bridge[1].slot[6].irq == 29, F"${model} slot 6 on EXT9")
 
     -- --- The three soldered-down devices on Bandit 1 -------------------------
     -- Six devices on one bridge with no PCI-to-PCI bridge: two sockets, the
     -- 54M30 at IDSEL 15, Grand Central at 16 (attached by grand_central.c,
     -- so it has no slot entry), and the two 53C825As at 17 and 18.
-    assert(machine.pci.slot[7].firmware_name == "VIDEO", F"${model} builtin video slot")
-    assert(machine.pci.slot[7].bus == 0, F"${model} the 54M30 is on Bandit 1")
-    assert(machine.pci.slot[7].device == 15, F"${model} 54M30 IDSEL")
+    assert(machine.board.pci_bridge[0].slot[7].firmware_name == "VIDEO", F"${model} builtin video slot")
+    assert(machine.board.pci_bridge[0].slot[7].bus == 0, F"${model} the 54M30 is on Bandit 1")
+    assert(machine.board.pci_bridge[0].slot[7].device == 15, F"${model} 54M30 IDSEL")
     -- "The 54M30 does not have an interrupt" — allocating it a Grand Central
     -- external would corrupt the map, so it declares none.
-    assert(machine.pci.slot[7].irq == 0, F"${model} the 54M30 must claim no interrupt line")
-    assert(machine.pci.slot[7].card.name == "Cirrus 54M30", F"${model} 54M30 not seated")
-    assert(machine.pci.slot[8].bus == 0, F"${model} 53C825A #0 is on Bandit 1")
-    assert(machine.pci.slot[8].device == 17, F"${model} 53C825A #0 IDSEL")
-    assert(machine.pci.slot[8].irq == 22, F"${model} 53C825A #0 on EXT2 (FW0_Int)")
-    assert(machine.pci.slot[8].card.name == "53C825A #0", F"${model} 53C825A #0 not seated")
-    assert(machine.pci.slot[9].bus == 0, F"${model} 53C825A #1 is on Bandit 1")
-    assert(machine.pci.slot[9].device == 18, F"${model} 53C825A #1 IDSEL")
-    assert(machine.pci.slot[9].irq == 26, F"${model} 53C825A #1 on EXT6 (FW1_Int)")
-    assert(machine.pci.slot[9].card.name == "53C825A #1", F"${model} 53C825A #1 not seated")
+    assert(machine.board.pci_bridge[0].slot[7].irq == 0, F"${model} the 54M30 must claim no interrupt line")
+    assert(machine.board.pci_bridge[0].slot[7].card.name == "Cirrus 54M30", F"${model} 54M30 not seated")
+    assert(machine.board.pci_bridge[0].slot[8].bus == 0, F"${model} 53C825A #0 is on Bandit 1")
+    assert(machine.board.pci_bridge[0].slot[8].device == 17, F"${model} 53C825A #0 IDSEL")
+    assert(machine.board.pci_bridge[0].slot[8].irq == 22, F"${model} 53C825A #0 on EXT2 (FW0_Int)")
+    assert(machine.board.pci_bridge[0].slot[8].card.name == "53C825A #0", F"${model} 53C825A #0 not seated")
+    assert(machine.board.pci_bridge[0].slot[9].bus == 0, F"${model} 53C825A #1 is on Bandit 1")
+    assert(machine.board.pci_bridge[0].slot[9].device == 18, F"${model} 53C825A #1 IDSEL")
+    assert(machine.board.pci_bridge[0].slot[9].irq == 26, F"${model} 53C825A #1 on EXT6 (FW1_Int)")
+    assert(machine.board.pci_bridge[0].slot[9].card.name == "53C825A #1", F"${model} 53C825A #1 not seated")
 
     -- --- Raw config cycles, before a single instruction runs -----------------
     -- The 54M30: Cirrus Logic $1013 / $00A0, class $030000 (VGA display).
@@ -153,8 +153,8 @@ local function topology(model)
     -- board in the family where the buffer is absent.
     assert(checkpoint.save(F"${vars.WORK_DIR}/${model}-slots.checkpoint"), F"${model} checkpoint save")
     assert(checkpoint.load(F"${vars.WORK_DIR}/${model}-slots.checkpoint"), F"${model} checkpoint load")
-    assert(machine.pci.slot[8].card.name == "53C825A #0", F"${model} the restored machine kept its fast/wide channels")
-    assert(machine.pci.slot[7].card.name == "Cirrus 54M30", F"${model} the restored machine kept its video")
+    assert(machine.board.pci_bridge[0].slot[8].card.name == "53C825A #0", F"${model} the restored machine kept its fast/wide channels")
+    assert(machine.board.pci_bridge[0].slot[7].card.name == "Cirrus 54M30", F"${model} the restored machine kept its video")
 
     echo(F"ans-pci-slots ${model}: six sockets + three builtins, interrupt map and identities verified")
 end

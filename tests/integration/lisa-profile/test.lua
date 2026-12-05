@@ -21,8 +21,8 @@
 -- deterministically stops again at the $FE2DC6 breakpoint once PROREAD completes.
 
 -- Settle at the boot-menu input wait (stable state) before injecting the call.
-debug.breakpoints.add(0x00FE2DC6)
-scheduler.run(40000000)
+machine.debug.breakpoints.add(0x00FE2DC6)
+machine.scheduler.run(40000000)
 assert(machine.id == "lisa", "machine.id != lisa")
 assert(machine.rom.id == "3f7b", "rom.id != 3f7b (rev-H)")
 -- The Lisa 2/5's old I/O board clocks its VIAs at CPU/10: its ROM id ($A0)
@@ -33,8 +33,8 @@ assert(machine.via2.freq_factor == 10, "via2 not at the 2/5's CPU/10")
 assert(machine.cpu.pc == 0x00FE2DC6, "did not reach the boot-menu input wait")
 
 -- Attach a blank in-memory ProFile (drives OCD/ low; the ROM now sees it connected).
-machine.hd.insert()
-assert(machine.hd.present == true, "ProFile should be attached")
+machine.disk.insert()
+assert(machine.disk.present == true, "ProFile should be attached")
 
 -- Set up the PROREAD call: D1 = block $FFFFFF (device-info), D2 = timeout,
 -- D3 = retry, D4 = sparing threshold; A1 = 20-byte header buffer, A2 = data buffer.
@@ -45,7 +45,7 @@ machine.cpu.d4 = 0x00
 machine.cpu.a1 = 0x00000400
 machine.cpu.a2 = 0x00000420
 machine.cpu.pc = 0x00FE1F70
-scheduler.run(8000000)
+machine.scheduler.run(8000000)
 
 -- PROREAD returned cleanly to the menu loop.  (D0 is not checked here: by the
 -- time the menu reaches the poll at $FE2DC6 its own code has reused D0 -- it

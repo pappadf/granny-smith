@@ -371,7 +371,7 @@ function (`mmu_debug_translate`, `mmu040_debug_translate`,
 
 ## Memory Logpoints (Fast-Path-Preserving Watchpoints)
 
-The shell command `debug.logpoints.add addr=<addr> mode=read|write` installs a memory logpoint
+The shell command `machine.debug.logpoints.add addr=<addr> mode=read|write` installs a memory logpoint
 that streams a log line on every access without halting execution. The
 implementation must not slow down unrelated accesses, so the design is:
 

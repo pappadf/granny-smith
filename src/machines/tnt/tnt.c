@@ -779,8 +779,17 @@ static const class_desc_t tnt_chaos_class = {
     .doc = "Chaos, the display-bus bridge Control sits behind",
 };
 
+static const member_t tnt_control_members[] = {
+    {.kind = MK_ATTR,
+     .name = "depth",
+     .doc = "The depth Control's driver saved in the NVRAM, in bpp (8/16/32; 0 = not saved yet), read at boot",
+     .attr = {.type = VK_UINT, .get = tnt_control_attr_depth, .set = tnt_control_attr_depth_set}},
+};
+
 static const class_desc_t tnt_control_class = {
     .name = "control",
+    .members = tnt_control_members,
+    .n_members = sizeof tnt_control_members / sizeof tnt_control_members[0],
     .role = "display",
     .doc = "Control, the on-board video, with its VRAM and the clock synthesiser on Cuda's I2C bus",
 };

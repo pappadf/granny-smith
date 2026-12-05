@@ -511,7 +511,7 @@ static void compact_board_objects(config_t *cfg) {
 }
 
 // Move a node the shared code made under machine to its canonical place
-// under the board, keeping its old name resolving until the path migration.
+// under the board.
 static void move_under_board(config_t *cfg, struct object *o) {
     compact_state_t *st = compact_st(cfg);
     if (!o || !st->board_object)

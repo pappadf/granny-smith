@@ -169,7 +169,7 @@ written to VRAM; with it on, even 8 bpp is presented through `compose`.
 The card's ndrv keeps the System's arrow in this cursor. It moves only on
 real pointing-device motion: Mac OS feeds `DrawHardwareCursor` from the
 Cursor Device Manager, so the harness's low-memory mouse placement
-(`machine.adb.mouse.move … "global"`, which writes `MTemp`/`RawMouse`/
+(`machine.input.mouse.move … "global"`, which writes `MTemp`/`RawMouse`/
 `Mouse`) moves hit-testing but not the arrow on screen. `"hw"` mode is real
 ADB motion and moves both.
 
@@ -431,7 +431,7 @@ bit 0 is the live blank, bit 1 the since-last-cleared latch.
 
 ## 4. Object-model / shell surface
 
-`machine.pci.slot[N].card` carries `framebuffer` (the shared display node
+`<slot>.card` carries `framebuffer` (the shared display node
 the generic layer attaches; its `base` is linear aperture 0 — BAR0 — plus
 the live CRTC scan offset, 0 while blanked), `monitor` (`id`, `ddc`,
 `apple_sense`) and, under the advanced category, `regs` (`vram_size`,

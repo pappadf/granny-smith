@@ -13,7 +13,7 @@ machine.rtc.time = "2026-04-26T21:30:36"
 
 -- The Universal ROM's boot-drive-discovery wait needs no bypass: the
 -- machine's PRAM already disables it (it used to take a KeyMap poke here).
-scheduler.run(42000000)
+machine.scheduler.run(42000000)
 
 -- Boot to the A/UX login window (~692M instructions).  A/UX is interrupt-
 -- driven: the kernel sleeps for each disk read and is woken by the SCSI DRQ
@@ -30,38 +30,38 @@ scheduler.run(42000000)
 -- golden unchanged.  If a future timing change trips shell.png again, nudge
 -- this chunk ±a few M instructions — or, if the interaction still completes,
 -- regenerate the goldens (see below).
-scheduler.run(248000000)
-scheduler.run(200000000)
-scheduler.run(200000000)
+machine.scheduler.run(248000000)
+machine.scheduler.run(200000000)
+machine.scheduler.run(200000000)
 
 -- enter user "root"
-machine.adb.keyboard.press(0x0F)
-machine.adb.keyboard.press(0x1F)
-machine.adb.keyboard.press(0x1F)
-machine.adb.keyboard.press(0x11)
-machine.adb.keyboard.press("return")
+machine.input.keyboard.press(0x0F)
+machine.input.keyboard.press(0x1F)
+machine.input.keyboard.press(0x1F)
+machine.input.keyboard.press(0x11)
+machine.input.keyboard.press("return")
 
 -- enter empty password
-machine.adb.keyboard.press("return")
+machine.input.keyboard.press("return")
 
 -- 110M, not 100M: since the VIA stopped completing ADB shift-outs on its own
 -- timer (issue #122 — the transceiver clocks them, as on the hardware), the
 -- login's ADB traffic takes its real time and the Finder is still showing
 -- the watch cursor at 100M.  shell.png's clock moved 21:33:47 -> 21:33:49
 -- for the same reason; the listing is unchanged.
-scheduler.run(110000000)
+machine.scheduler.run(110000000)
 
 mac.check("desktop.png")
 
 -- open the Apple menu and select the CommandShell desk accessory
-machine.adb.mouse.move(20, 10, "aux")
-scheduler.run(15000000)
-machine.adb.mouse.click(true)
-scheduler.run(15000000)
-machine.adb.mouse.move(20, 110, "aux")
-scheduler.run(15000000)
-machine.adb.mouse.click(false)
-scheduler.run(20000000)
+machine.input.mouse.move(20, 10, "aux")
+machine.scheduler.run(15000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(15000000)
+machine.input.mouse.move(20, 110, "aux")
+machine.scheduler.run(15000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(20000000)
 
 -- The command shell should now be open.  Goldens regenerated 2026-07-17: the
 -- fractional-CPI scheduler change fixed a frame-budget wrap on STOP'd-CPU
@@ -74,11 +74,11 @@ scheduler.run(20000000)
 mac.check("shell.png")
 
 -- enter command "ls"
-machine.adb.keyboard.press(0x25)
-machine.adb.keyboard.press(0x01)
-machine.adb.keyboard.press("return")
+machine.input.keyboard.press(0x25)
+machine.input.keyboard.press(0x01)
+machine.input.keyboard.press("return")
 
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 
 -- The shell should have run `ls` and printed a directory listing
 mac.check("ls.png")

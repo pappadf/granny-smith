@@ -5,7 +5,7 @@
 -- collection (constructive add, name lookup, per-entry observability), the
 -- NBP registry view, and the printer's attribute pair.
 
-scheduler.run(50000)
+machine.scheduler.run(50000)
 
 -- Tree shape.
 local _ = appletalk
@@ -16,7 +16,7 @@ local _ = appletalk.afp.volumes
 local _ = appletalk.afp.sessions
 local _ = appletalk.afp.stats
 local _ = appletalk.printer
-local _ = machine.adb.mouse
+local _ = machine.input.mouse
 
 -- The stack is attached to the link out of the box, so it has a node ID.
 assert(appletalk.enabled == true, "stack should start enabled")
@@ -109,17 +109,17 @@ assert(appletalk.node_id == 33, "node ID returns on re-attach")
 
 -- Mouse methods. Plus is a non-ADB machine with no MAE, so move()
 -- falls through to the global write path via set_mouse_default.
-echo(F"${machine.adb.mouse.move(100, 200)}")
-echo(F"${machine.adb.mouse.click(true)}")
-echo(F"${machine.adb.mouse.click(false)}")
-echo(F"${machine.adb.mouse.trace(true)}")
-echo(F"${machine.adb.mouse.trace(false)}")
+echo(F"${machine.input.mouse.move(100, 200)}")
+echo(F"${machine.input.mouse.click(true)}")
+echo(F"${machine.input.mouse.click(false)}")
+echo(F"${machine.input.mouse.trace(true)}")
+echo(F"${machine.input.mouse.trace(false)}")
 
 -- Input the guest has not taken yet.  Nothing is pending on a fresh machine;
 -- typed keys are pending from the moment keyboard.type schedules them (this
 -- early in the boot the ROM is not reading the keyboard, so they stay so).
-assert(not machine.adb.keyboard.pending, "keyboard input pending before any was typed")
-machine.adb.keyboard.type("a")
-assert(machine.adb.keyboard.pending, "typed keys are not pending")
+assert(not machine.input.keyboard.pending, "keyboard input pending before any was typed")
+machine.input.keyboard.type("a")
+assert(machine.input.keyboard.pending, "typed keys are not pending")
 
 quit()

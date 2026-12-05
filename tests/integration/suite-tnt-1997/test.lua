@@ -78,7 +78,7 @@ row_81{label = "pm8600-81-hd", model = "pm8600", rom = rom_97v2, rom_id = id_97v
 row_81{label = "pm9600-81-mach64", model = "pm9600", rom = rom_97, rom_id = id_97, card = "mach64_gx", box = 0x3D,
     finder = "goldens/pm9600-8.1-finder.png", about = "goldens/pm9600-8.1-about.png",
     check = function()
-        assert(gs.try(function() return machine.pci.slot[7].card.name end, "(empty)") == "(empty)",
+        assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)",
             "no onboard video when a display card is seated")
     end}
 row_81{label = "pm9600-81-mach64-v2", model = "pm9600", rom = rom_97v2, rom_id = id_97v2, card = "mach64_gx", box = 0x3D,
@@ -92,7 +92,7 @@ local pm7600_76_hd = mac.with(ROW, {label = "pm7600-76-hd", model = "pm7600", ra
     system = "7.6", card = "control", feature = "hd-boot mesh about 1995-rom",
     finder = "goldens/pm7600-7.6-finder.png", about = "goldens/pm7600-7.6-about.png",
     before_finder = function()
-        machine.adb.keyboard.press("Return")
+        machine.input.keyboard.press("Return")
         mac.run_ticks(60)
     end})
 mac.media_row("pm7600-76-hd", function() mac.about_row(pm7600_76_hd) end, hd_76)
@@ -105,7 +105,7 @@ mac.media_row("pm7600-76-fd", function()
     mac.boot_install1("pm7600", 32768, rom_95v2, "2026-04-26T21:30:36", fd_76, "goldens/pm7600-7.6-floppy-boot.png")
     assert(mac.boxflag() == 0x3E, F"pm7600: BoxFlag ${mac.boxflag()}, want $3E")
     mac.report_row("7.6", "control", "fd-boot swim3")
-    mac.report_perf("suite-tnt-1997/pm7600-76-fd", scheduler.instr_count)
+    mac.report_perf("suite-tnt-1997/pm7600-76-fd", machine.scheduler.instr_count)
 end, fd_76)
 
 mac.suite_done()

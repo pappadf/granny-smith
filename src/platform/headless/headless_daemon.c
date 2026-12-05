@@ -276,7 +276,7 @@ static void daemon_serve_control_connection(void) {
         cmd++;
 
     const char *reply;
-    if (strcmp(cmd, "stop") == 0 || strcmp(cmd, "scheduler.stop") == 0 || strcmp(cmd, "shell.interrupt") == 0 ||
+    if (strcmp(cmd, "stop") == 0 || strcmp(cmd, "machine.scheduler.stop") == 0 || strcmp(cmd, "shell.interrupt") == 0 ||
         strcmp(cmd, "shell.interrupt()") == 0) {
         // The two halves of the terminal's Ctrl-C, for the daemon's client:
         // cancel its statement in flight (which ends the run that statement

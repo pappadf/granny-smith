@@ -41,9 +41,9 @@ local id_120 = "9b037f6f-d20052bd25d88bd6"
 -- out of the matches.
 local ROW = {suite = "suite-wgs9150", ram = 32768, rtc = 0xE0000000, dserr = true, card = "ariel",
     feature = "hd-boot 53c96 about", finder_ex = {0, 440, 20, 640}, clock = true,
-    setup = function() machine.rtc.pram.boot_device = 0 end,
+    setup = function() machine.board.amic.rtc.pram.boot_device = 0 end,
     settle = {"desktop", head = 450000000, ceiling = 3000000000, at_head = function()
-        assert(debug.mac.globals.read("BootDrive") ~= 0, "no startup device by 450 M")
+        assert(machine.debug.mac.globals.read("BootDrive") ~= 0, "no startup device by 450 M")
     end}}
 
 local function row(t)
@@ -72,13 +72,13 @@ mac.media_row("wgs9150-76-fd", function()
     mac.boot_install1("wgs9150", 32768, vars.ROM, 0xE0000000, fd_76, "goldens/wgs9150-7.6-floppy-boot.png")
     assert(mac.boxflag() == 0x21, F"BoxFlag ${mac.boxflag()}, want $21")
     mac.report_row("7.6", "swim3", "fd-boot")
-    mac.report_perf("suite-wgs9150/wgs9150-76-fd", scheduler.instr_count)
+    mac.report_perf("suite-wgs9150/wgs9150-76-fd", machine.scheduler.instr_count)
 end, fd_76)
 
 mac.media_row("wgs9150-24ac-slot-a", function()
     mac.boot_finder(mac.with(ROW, {label = "wgs9150-24ac-slot-a", model = "wgs9150", rom = vars.ROM, rom_id = id_80,
         hd = hd_76, boot = {slots = "10=display_card_24ac,rom=substitute"}}))
-    local c = machine.nubus.slot[10].card
+    local c = machine.board.nubus_bridge.slot[10].card
     assert(c.name == "Macintosh Display Card 24AC (substitute ROM)", "slot $A card != 24AC")
     assert(c.declrom.present, "slot $A declaration ROM not present")
     -- The OS ran the card's own driver (it powers on at 8 bpp) and painted
@@ -89,7 +89,7 @@ mac.media_row("wgs9150-24ac-slot-a", function()
     assert(machine.memory.peek.l(0xFA004000) == 0xAAAAAAAA, "slot $A fb: no gray dither at row 128")
     assert(machine.screen.width == 640, "built-in screen width != 640")
     mac.report_row("7.6", "24ac", "nubus slot A hd-boot")
-    mac.report_perf("suite-wgs9150/wgs9150-24ac-slot-a", scheduler.instr_count)
+    mac.report_perf("suite-wgs9150/wgs9150-24ac-slot-a", machine.scheduler.instr_count)
 end, hd_76)
 
 mac.suite_done()

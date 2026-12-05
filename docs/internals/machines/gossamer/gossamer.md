@@ -22,10 +22,10 @@ the inherited cells — and are cited from there, not restated.
 |---|---|
 | `gossamer.c` | The substrate: construction order, bus reset, teardown, the checkpoint stream, the VIA/Cuda, SCC, MESH and SWIM3 glue, the PCI slot table (three slots plus the on-board ATI as slot "F1"), the media hooks. |
 | `grackle.c` | The MPC106: its configuration registers behind the little-endian `CONFIG_ADDR`/`CONFIG_DATA` ports, the memory bank registers the RAM decode is rebuilt from, the PCI windows, the board-register page at `$FF000000`, and `machine.grackle`. |
-| `heathrow.c` | The I/O controller: its PCI header (`$106B:0010`, BAR0 512 KB), the two-bank interrupt controller, the feature-control and control-block registers, the NVRAM window, the cell decode (a byte range table, `hr_io_ranges`, on the shared I/O engine `machines/runtime/board_io.c`; the little-endian 16/32-bit faces keep their own paths), `machine.heathrow` and `machine.nvram`. |
+| `heathrow.c` | The I/O controller: its PCI header (`$106B:0010`, BAR0 512 KB), the two-bank interrupt controller, the feature-control and control-block registers, the NVRAM window, the cell decode (a byte range table, `hr_io_ranges`, on the shared I/O engine `machines/runtime/board_io.c`; the little-endian 16/32-bit faces keep their own paths), `machine.heathrow` and `machine.board.grackle.heathrow.nvram`. |
 | `gossamer_i2c.c` | The Cuda's I2C bus: the DIMMs' SPD EEPROMs (built from the RAM size), the personality card's ID EEPROM, and the TDA7433 audio processor the sound path's volume goes through (below). |
 | `gossamer_ata.c` | Heathrow's two ATA cells on the core channel model ([ata.md](../../core/peripherals/ata.md)), the ATAPI back end, `machine.ata`. |
-| `gossamer_bmac.c` | The Ethernet cell on the core BMAC model ([bmac.md](../../core/peripherals/bmac.md)): the 16-bit bus edge, the FCR enable and reset, `machine.bmac`. |
+| `gossamer_bmac.c` | The Ethernet cell on the core BMAC model ([bmac.md](../../core/peripherals/bmac.md)): the 16-bit bus edge, the FCR enable and reset, `machine.board.grackle.heathrow.ethernet`. |
 | `pmg3dt.c`, `pmg3mt.c` | The profiles: CPU clock, PVR and HID1 straps, the board-register value, RAM options, the ATI identity, the personality card. |
 
 The shared core models carry the rest: `core/cpu/ppc` with the 750 deltas
@@ -136,11 +136,11 @@ BMAC's on bank-2 sources 32/33 (`gos_dbdma_source`).
 ## 2. Object-model surface
 
 `machine.grackle` (the bridge's registers), `machine.heathrow` (the
-interrupt controller, FCR, MBCR), `machine.nvram` (peek/poke/dump/
+interrupt controller, FCR, MBCR), `machine.board.grackle.heathrow.nvram` (peek/poke/dump/
 snapshot/restore/clear on the 8 KB store), `machine.board`,
-`machine.scsi` (MESH), `machine.ata` and `machine.atapi`
-([ata.md](../../core/peripherals/ata.md) §4), `machine.bmac`
-([bmac.md](../../core/peripherals/bmac.md)), plus the shared `machine.pci`,
+`machine.board.grackle.heathrow.scsi` (MESH), `machine.board.grackle.heathrow.ata` and `machine.atapi`
+([ata.md](../../core/peripherals/ata.md) §4), `machine.board.grackle.heathrow.ethernet`
+([bmac.md](../../core/peripherals/bmac.md)), plus the PCI slots under `machine.board.grackle`,
 `machine.cpu`, `machine.adb`, `machine.screen`.
 
 ## 3. Checkpointing
@@ -157,8 +157,8 @@ part. The new part holds what the board's own firmware formats
 `docs/internals/machines/tnt/tnt.md`): OF 2.4's variables (Rev C; the Rev A
 ROM's OF 2.0f1 accepts the same store, its own format differing only in
 `diag-device`) and the ROM's parameter RAM defaults (startup device `$6666`,
-"no default"). `machine.nvram.clear` is the battery pull back to that
-store. `machine.nvram` also has `getenv` / `setenv` and `startup_disk`
+"no default"). `machine.board.grackle.heathrow.nvram.clear` is the battery pull back to that
+store. `machine.board.grackle.heathrow.nvram` also has `getenv` / `setenv` and `startup_disk`
 (the Mac OS 9 form, partition byte 1); the depth field is not offered here,
 because Mac OS 9 re-applies the depth from its Display Preferences file
 shortly after boot.
@@ -216,7 +216,7 @@ patch: its offsets are the Rev C firmware's.
 ## 5. Known debts
 
 - **BMAC has no wire**: frames go nowhere unless looped back, and only
-  `machine.bmac.receive` delivers one.  Mac OS 9 networking over it is
+  `machine.board.grackle.heathrow.ethernet.receive` delivers one.  Mac OS 9 networking over it is
   unexercised.
 - **LocalTalk on the SCC through DBDMA** is exercised as far as an
   AppleShare login and volume list; what the ESCC register at `+$A0` does

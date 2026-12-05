@@ -4,7 +4,7 @@ local f = vars.WORK_DIR .. "/q900.gs"
 -- The sources of the pending select_timeout events.
 local function timeouts()
   local out = {}
-  for _, e in ipairs(scheduler.events) do
+  for _, e in ipairs(machine.scheduler.events) do
     if e.event == "select_timeout" then out[#out + 1] = e.source end
   end
   return out
@@ -14,12 +14,12 @@ end
 -- both buses at boot).
 local found = {}
 for _ = 1, 4000 do
-  scheduler.run(50000)
+  machine.scheduler.run(50000)
   found = timeouts()
   if #found > 0 then break end
 end
 assert(#found > 0, "no select_timeout event became pending")
-echo(F"pending at ${scheduler.instr_count}: ${table.concat(found, ', ')}")
+echo(F"pending at ${machine.scheduler.instr_count}: ${table.concat(found, ', ')}")
 
 -- Each source must be the path of a SCSI bus that resolves.
 local function check(sources, when)

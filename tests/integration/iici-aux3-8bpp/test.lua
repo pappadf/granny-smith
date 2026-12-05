@@ -24,9 +24,9 @@ local function row_iici_aux3_8bpp()
     -- rewrites the record during boot.
     machine.rtc.pram.validate()
     machine.rtc.pram.poke(0x56, gs.bytes(0x001f838600000000, 8))
-    machine.scsi.attach_hd("../../data/aux/aux_3.0.1/hd160-with-aux-301.img", 0)
+    machine.scsi.bus.attach_hd("../../data/aux/aux_3.0.1/hd160-with-aux-301.img", 0)
     machine.rtc.time = "2026-04-26T21:30:36"
-    scheduler.run(764754600)
+    machine.scheduler.run(764754600)
     assert(machine.id == "iici", "machine.id != iici")
     assert(machine.rom.id == "368cadfe", "rom.id != 368cadfe")
     assert(machine.screen.width == 640, "screen.width != 640")
@@ -35,7 +35,7 @@ local function row_iici_aux3_8bpp()
     assert(machine.screen.depth == 8, F"iici-aux3-8bpp: display at ${machine.screen.depth} bpp under A/UX, want 8")
     mac.check("aux-login-8bpp.png")
     mac.report_row("A/UX 3.0.1", "rbv", "hd-boot login 8bpp")
-    mac.report_perf("iici-aux3-8bpp/login", scheduler.instr_count)
+    mac.report_perf("iici-aux3-8bpp/login", machine.scheduler.instr_count)
 end
 
 mac.row("iici-aux3-8bpp", row_iici_aux3_8bpp)

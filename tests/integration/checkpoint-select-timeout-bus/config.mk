@@ -5,7 +5,7 @@
 # a restore binds a saved event to the registered type whose two names
 # match: on a Quadra 900 (two 53C96 buses) a time-out armed by the second
 # bus was restored onto the first.  Each bus's events are now keyed by its
-# object path (machine.scsi, machine.scsi2), and the scheduler refuses two
+# object path (machine.scsi[0], machine.scsi[1]), and the scheduler refuses two
 # event types of one name.  The event's source must name the bus, and the
 # bus must resolve.
 

@@ -22,7 +22,7 @@ set -euo pipefail
 
 SCRIPT="$WORK_DIR/boot.lua"
 mkdir -p "$WORK_DIR"
-printf 'scheduler.run(200000)\nquit()\n' > "$SCRIPT"
+printf 'machine.scheduler.run(200000)\nquit()\n' > "$SCRIPT"
 
 # model:rom-under-tests/data/roms
 MODELS="

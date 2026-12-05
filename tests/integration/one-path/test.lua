@@ -1,0 +1,2 @@
+-- Every object has exactly one path (see config.mk).
+-- This test uses a custom runner (run.sh) - this file exists for auto-discovery

@@ -505,7 +505,8 @@ static uint8_t *gprf_data(uint8_t *nv) {
     return of_nvram_nr_find(nv, "gprf");
 }
 
-static DEF_GETTER(nvram_attr_depth) {
+// Control's saved depth in the store (machine.board.display_bridge.display.depth).
+DEF_GETTER(tnt_control_attr_depth) {
     uint8_t *nv = nvram_store(self);
     uint8_t *d = nv ? gprf_data(nv) : NULL;
     return val_uint(1, (d && d[2] <= 2) ? (8u << d[2]) : 0);
@@ -538,7 +539,7 @@ static void gprf_mode_for_sense(uint8_t sense, uint8_t *mode, uint8_t *code) {
     }
 }
 
-static DEF_SETTER(nvram_attr_depth_set) {
+DEF_SETTER(tnt_control_attr_depth_set) {
     config_t *cfg = (config_t *)object_data(self);
     tnt_state_t *st = tnt_st(cfg);
     bool ok = true;
@@ -547,10 +548,10 @@ static DEF_SETTER(nvram_attr_depth_set) {
     if (!st)
         return val_err("nvram not available");
     if (tnt_board(cfg)->kind != TNT_BOARD_MAC)
-        return val_err("nvram.depth: this board has no built-in Control video");
+        return val_err("depth: this board has no built-in Control video");
     uint8_t idx = bpp == 8 ? 0 : bpp == 16 ? 1 : bpp == 32 ? 2 : 0xFF;
     if (!ok || idx == 0xFF)
-        return val_err("nvram.depth: 8, 16 or 32");
+        return val_err("depth: 8, 16 or 32");
     uint8_t *d = gprf_data(st->gc.nvram);
     if (d) {
         d[2] = idx;
@@ -628,10 +629,6 @@ static const member_t nvram_members[] = {
      .name = "startup_disk",
      .doc = "Mac OS's default startup device as a SCSI ID (XPRAM $78-$7B); -1 = none",
      .attr = {.type = VK_INT, .get = nvram_attr_startup_disk, .set = nvram_attr_startup_disk_set}     },
-    {.kind = MK_ATTR,
-     .name = "depth",
-     .doc = "Built-in video's saved depth in bpp (8/16/32; 0 = not saved yet), read at boot",
-     .attr = {.type = VK_UINT, .get = nvram_attr_depth, .set = nvram_attr_depth_set}                  },
 };
 
 static const class_desc_t nvram_class = {

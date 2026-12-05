@@ -20,7 +20,7 @@
 --                    in the Grand Central NVRAM, power-cycled: the second
 --                    boot reaches the Finder at 640x480 8 bpp (#115).
 --   pm7500-76-cd     pm7500 with a disc in the default configuration's
---                    CD-ROM drive (ID 3 on the 53C94 bus, machine.scsi2):
+--                    CD-ROM drive (ID 3 on the 53C94 bus, machine.board.pci_bridge[0].gc.scsi[0]):
 --                    System 7.6 mounts it beside the startup volume.
 --
 -- ---- the boot chain (tnt_hd_boot) -------------------------------------------
@@ -57,25 +57,25 @@ local hd_76 = "../../data/systems/system_7_6_170mb_24ac.img"
 -- chime.
 local function tnt_hd_boot(model, card, budget)
     machine.boot{model = model, ram = 32768, rom = vars.ROM, pci_card = card}
-    machine.rtc.time = "2026-04-26T21:30:36"
-    machine.scsi.attach_hd(hd_76, 0)
+    machine.board.pci_bridge[0].gc.rtc.time = "2026-04-26T21:30:36"
+    machine.board.pci_bridge[0].gc.scsi[1].bus.attach_hd(hd_76, 0)
 
     -- Through OF, POST, the 68k boot, the gray desktop, the SCSI scan
     -- (complete MESH transactions against the disk), driver-partition load,
     -- the boot-volume mount, the Mac OS splash, and the full System 7.6
     -- startup to the Finder desktop.
-    scheduler.run(budget)
+    machine.scheduler.run(budget)
 
     -- The boot-driver selection matched and the volume mounted: BootDrive
     -- carries the boot drive number instead of the scan's $FFFF.  ($23, not
     -- $03: the .Sony driver owns the floppy drive and its drive numbers now
     -- that the SWIM3 is wired, and the SCSI volume lands after it.)
-    assert(debug.mac.globals.read("BootDrive") == 0x8023, F"${model}: BootDrive ${debug.mac.globals.read(\"BootDrive\"):04x}, not set (driver match / mount failed)")
+    assert(machine.debug.mac.globals.read("BootDrive") == 0x8023, F"${model}: BootDrive ${machine.debug.mac.globals.read(\"BootDrive\"):04x}, not set (driver match / mount failed)")
 
     -- Startup completed without a system error: DSErrCode was explicitly
     -- cleared by the running system (the scan-era sentinel is $FFFF; the
     -- old data-phase wall bombed here with $66 dsOldSystem).
-    assert(debug.mac.globals.read("DSErrCode") == 0, F"${model}: system error ${debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"${model}: system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
 
     -- The 68k startup chime played: the Sound Manager's DBDMA ring on
     -- channel 8 ran past the firmware beep's 51 928 frames and louder than
@@ -84,14 +84,14 @@ local function tnt_hd_boot(model, card, budget)
     -- only thing the NanoKernel's handler classifies from; modelled as a
     -- pulse, the ring parked after its first two buffers and the machine
     -- was silent after the beep (the chime, alert beeps, every game).
-    echo(F"${model}: sound frames=${machine.sound.frames} peak=${machine.sound.peak}")
-    assert(machine.sound.frames > 55000, F"${model}: the startup chime never played (frames ${machine.sound.frames})")
-    assert(machine.sound.peak > 4000, F"${model}: the startup chime was silent (peak ${machine.sound.peak})")
+    echo(F"${model}: sound frames=${machine.board.pci_bridge[0].gc.sound.frames} peak=${machine.board.pci_bridge[0].gc.sound.peak}")
+    assert(machine.board.pci_bridge[0].gc.sound.frames > 55000, F"${model}: the startup chime never played (frames ${machine.board.pci_bridge[0].gc.sound.frames})")
+    assert(machine.board.pci_bridge[0].gc.sound.peak > 4000, F"${model}: the startup chime was silent (peak ${machine.board.pci_bridge[0].gc.sound.peak})")
 end
 
 -- ---- pm7500-76-hd -----------------------------------------------------------
 local function row_pm7500_76_hd()
-    local t0 = scheduler.host_user_ns
+    local t0 = machine.scheduler.host_user_ns
     tnt_hd_boot("pm7500", "", 2500000000)
     -- The Finder desktop: menu bar, mounted "Macintosh HD" volume, Trash,
     -- and the Energy Saver first-boot dialog.  The menu-bar clock area is
@@ -103,7 +103,7 @@ local function row_pm7500_76_hd()
     -- measured 76 MIPS on the assert-enabled build, floor well below).
     mac.mips_floor("pm7500-76-hd", t0, 20)
     mac.report_row("7.6", "control", "hd-boot mesh chime")
-    mac.report_perf("suite-tnt/pm7500-76-hd", scheduler.instr_count)
+    mac.report_perf("suite-tnt/pm7500-76-hd", machine.scheduler.instr_count)
 end
 
 -- ---- pm8500-76-hd -----------------------------------------------------------
@@ -117,7 +117,7 @@ local function row_pm8500_76_hd()
     tnt_hd_boot("pm8500", "", 2500000000)
     mac.check_ex("goldens/pm8500-7.6-640x480x32-finder.png", 0, 500, 20, 640)
     mac.report_row("7.6", "control", "hd-boot mesh chime 604")
-    mac.report_perf("suite-tnt/pm8500-76-hd", scheduler.instr_count)
+    mac.report_perf("suite-tnt/pm8500-76-hd", machine.scheduler.instr_count)
 end
 
 -- ---- pm9500-76-mach64 -------------------------------------------------------
@@ -159,21 +159,21 @@ local function row_pm9500_76_mach64()
     -- The Control/Chaos entry is a BUILTIN_FALLBACK: with a display card in a
     -- socket it stands down, and the machine is the single-display machine
     -- the hardware is.
-    assert(gs.try(function() return machine.pci.slot[7].card.name end, "(empty)") == "(empty)", "no onboard video when a display card is seated")
+    assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)", "no onboard video when a display card is seated")
 
     -- The screen is the CARD's, derived from the CRTC registers the card's
     -- own driver programmed — not a machine framebuffer.
     assert(machine.screen.width == 640, "640 pixels across")
     assert(machine.screen.height == 480, "480 lines")
     assert(machine.screen.depth == 8, "8 bpp")
-    assert(machine.pci.slot[1].card.framebuffer.depth == 8, "machine.screen.source resolves to the card's framebuffer")
+    assert(machine.board.pci_bridge[0].slot[1].card.framebuffer.depth == 8, "machine.screen.source resolves to the card's framebuffer")
 
     -- Menu bar, "Macintosh HD", Trash, the control strip and the Energy Saver
     -- first-boot dialog — every pixel of it drawn through the Mach64's draw
     -- engine.
     mac.check_ex("goldens/pm9500-7.6-640x480x8-finder.png", 0, 500, 20, 640)
     mac.report_row("7.6", "mach64_gx", "hd-boot mesh chime pci-display")
-    mac.report_perf("suite-tnt/pm9500-76-mach64", scheduler.instr_count)
+    mac.report_perf("suite-tnt/pm9500-76-mach64", machine.scheduler.instr_count)
 end
 
 -- ---- pm9500-76-rage128 ------------------------------------------------------
@@ -203,45 +203,45 @@ local function pick_depth(y)
     -- Press on the Control Strip's monitor-depth module, move to the item
     -- with the button held, and release: the strip's popups close on a
     -- click, so a plain click() never reaches an item.
-    machine.adb.mouse.move(300, 300, "global")
+    machine.input.mouse.move(300, 300, "global")
     mac.run_ticks(10)
-    machine.adb.mouse.move(104, 467, "global")
+    machine.input.mouse.move(104, 467, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(30)
-    machine.adb.mouse.move(140, y, "global")
+    machine.input.mouse.move(140, y, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(120)
 end
 
 local function row_pm9500_76_rage128()
     tnt_hd_boot("pm9500", "rage128", 4000000000)
-    assert(gs.try(function() return machine.pci.slot[7].card.name end, "(empty)") == "(empty)", "no onboard video when a display card is seated")
+    assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)", "no onboard video when a display card is seated")
     assert(machine.screen.width == 640, "640 pixels across")
     assert(machine.screen.height == 480, "480 lines")
     assert(machine.screen.depth == 16, "the ndrv's own choice: thousands of colours")
-    assert(machine.pci.slot[1].card.framebuffer.depth == 16, "machine.screen.source resolves to the card's framebuffer")
-    assert((machine.pci.slot[1].card.regs.crtc_gen_cntl & 0x00010000) ~= 0, "the arrow is the card's hardware cursor")
+    assert(machine.board.pci_bridge[0].slot[1].card.framebuffer.depth == 16, "machine.screen.source resolves to the card's framebuffer")
+    assert((machine.board.pci_bridge[0].slot[1].card.regs.crtc_gen_cntl & 0x00010000) ~= 0, "the arrow is the card's hardware cursor")
     -- The ndrv sets linear aperture 1's byte-order swapper to match the
     -- depth — the bi-endian aperture doing what it was built for.
-    assert((machine.pci.slot[1].card.regs.config_cntl & 0xF) == 0x4, "aperture 1: 16 bpp swapping at thousands")
+    assert((machine.board.pci_bridge[0].slot[1].card.regs.config_cntl & 0xF) == 0x4, "aperture 1: 16 bpp swapping at thousands")
     mac.check_ex("goldens/pm9500-rage128-7.6-640x480x16-finder.png", 0, 500, 20, 640)
 
     -- Dismiss the Energy Saver dialog, then 256 colours and millions.
-    machine.adb.keyboard.press("Return")
+    machine.input.keyboard.press("Return")
     mac.run_ticks(60)
     pick_depth(424)
     assert(machine.screen.depth == 8, "Control Strip: 256 colours")
     assert(machine.screen.format == "8bpp_clut", "indexed through the card's palette")
-    assert((machine.pci.slot[1].card.regs.config_cntl & 0xF) == 0x0, "aperture 1: no swapping at 8 bpp")
+    assert((machine.board.pci_bridge[0].slot[1].card.regs.config_cntl & 0xF) == 0x0, "aperture 1: no swapping at 8 bpp")
     mac.check_ex("goldens/pm9500-rage128-7.6-640x480x8-desktop.png", 0, 500, 20, 640)
     pick_depth(451)
     assert(machine.screen.depth == 32, "Control Strip: millions of colours")
-    assert((machine.pci.slot[1].card.regs.config_cntl & 0xF) == 0x8, "aperture 1: 32 bpp swapping at millions")
+    assert((machine.board.pci_bridge[0].slot[1].card.regs.config_cntl & 0xF) == 0x8, "aperture 1: 32 bpp swapping at millions")
     mac.check_ex("goldens/pm9500-rage128-7.6-640x480x32-desktop.png", 0, 500, 20, 640)
     mac.report_row("7.6", "rage128", "hd-boot mesh chime pci-display depths hw-cursor")
-    mac.report_perf("suite-tnt/pm9500-76-rage128", scheduler.instr_count)
+    mac.report_perf("suite-tnt/pm9500-76-rage128", machine.scheduler.instr_count)
 end
 
 -- ---- pm9500-mach64-depths ---------------------------------------------------
@@ -261,27 +261,27 @@ end
 -- The resolution and depth are chosen the way a user does it, from the
 -- Control Strip's two monitor modules, so the driver's own mode switch runs.
 local function mach64_strip(x, y, item_x, item_y)
-    machine.adb.mouse.move(x, y, "global")
+    machine.input.mouse.move(x, y, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(30)
-    machine.adb.mouse.move(item_x, item_y, "global")
+    machine.input.mouse.move(item_x, item_y, "global")
     mac.run_ticks(10)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(300)
 end
 
 local function row_pm9500_mach64_depths()
     machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, config = "{\"cards\":[{\"slot\":\"pci_1\",\"card\":\"mach64_gx\",\"options\":{\"vram\":\"4m\"}}],\"displays\":{\"pci_1\":{\"monitor\":\"multiscan_17\"}}}"}
-    machine.rtc.time = "2026-04-26T21:30:36"
-    machine.scsi.attach_hd(hd_76, 0)
-    scheduler.run(4000000000)
-    assert(debug.mac.globals.read("DSErrCode") == 0, F"system error ${debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
+    machine.board.pci_bridge[0].gc.rtc.time = "2026-04-26T21:30:36"
+    machine.board.pci_bridge[0].gc.scsi[1].bus.attach_hd(hd_76, 0)
+    machine.scheduler.run(4000000000)
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
     assert(machine.screen.width == 832, "the 17-inch Multiple Scan starts at 832 x 624")
 
     -- Close the Energy Saver message; then the resolution module (third
     -- item, "1024 x 768, 75Hz").
-    machine.adb.keyboard.press("Return")
+    machine.input.keyboard.press("Return")
     mac.run_ticks(30)
     mach64_strip(130, 611, 180, 594)
     assert(machine.screen.width == 1024 and machine.screen.height == 768, "1024 x 768 was not taken")
@@ -350,7 +350,7 @@ local function row_tnt_voodoo2_display()
     tnt_hd_boot("pm8500", "voodoo2", 2500000000)
 
     -- --- The idle card yields: Control draws the desktop. -----------------
-    assert(not machine.pci.slot[1].card.video.drives_monitor, "the card powers up passing through")
+    assert(not machine.board.pci_bridge[0].slot[1].card.video.drives_monitor, "the card powers up passing through")
     assert(machine.screen.depth == 32, "the desktop is Control's millions-of-colours mode")
     assert(machine.screen.width == 640, "Control's 640x480")
     mac.check_ex("goldens/pm8500-7.6-640x480x32-finder.png", 0, 500, 20, 640)
@@ -363,7 +363,7 @@ local function row_tnt_voodoo2_display()
     -- takeover is asynchronous to it, like the real cable switch.)
     cfg_wr(0x04, cfg_rd(0x04) | 0x0002)
     cfg_wr(0x40, 0x00000003)
-    V2_BAR = machine.pci.slot[1].card.config.bar[0].base
+    V2_BAR = machine.board.pci_bridge[0].slot[1].card.config.bar[0].base
     -- 640x480 timing, front-buffer layout, LFB reads on.
     vreg_wr(0x220, (704 << 16) | 96)
     vreg_wr(0x224, (523 << 16) | 2)
@@ -402,13 +402,13 @@ local function row_tnt_voodoo2_display()
     -- pass-through taken — the pass-through predicate turns true in one place.
     vreg_wr(0x214, (vreg_rd(0x214) & 0xFFFFEEFF) | 0x1E000)
     vreg_wr(0x210, vreg_rd(0x210) | 0x1)
-    assert(machine.pci.slot[1].card.video.drives_monitor, "the predicate reads true once everything is driven")
+    assert(machine.board.pci_bridge[0].slot[1].card.video.drives_monitor, "the predicate reads true once everything is driven")
     -- Let a frame pass so every consumer re-resolves the display chain.
-    scheduler.run(20000000)
+    machine.scheduler.run(20000000)
     assert(machine.screen.depth == 32, "the screen is the Voodoo2's DAC output: 5-6-5 expanded to 8-8-8 through the gamma CLUT")
     assert(machine.screen.width == 640, "..at the card's programmed videoDimensions")
     assert(machine.screen.height == 480, "..both axes")
-    assert(machine.pci.slot[1].card.video.displayed_buffer == 0, "the card scans colour buffer 0")
+    assert(machine.board.pci_bridge[0].slot[1].card.video.displayed_buffer == 0, "the card scans colour buffer 0")
     -- screen.source resolves to the CARD's framebuffer node: its geometry,
     -- and base 0 -- the gamma-converted XRGB the monitor shows is in no
     -- guest-addressable memory.
@@ -431,13 +431,13 @@ local function row_tnt_voodoo2_display()
     machine.memory.poke.l(0xF2C00000, swap32(0x00000002))
     machine.memory.poke.l(0xF2800000, 0)
     vreg_wr(0x210, vreg_rd(0x210) & 0xFFFFFFFE)
-    assert(not machine.pci.slot[1].card.video.drives_monitor, "released")
-    scheduler.run(20000000)
+    assert(not machine.board.pci_bridge[0].slot[1].card.video.drives_monitor, "released")
+    machine.scheduler.run(20000000)
     assert(machine.screen.depth == 32, "Control is the screen again")
     -- THE strongest statement in the row: the same golden as before the
     -- takeover, byte for byte — the takeover was non-destructive.
     mac.check_ex("goldens/pm8500-7.6-640x480x32-finder.png", 0, 500, 20, 640)
-    mac.report_perf("suite-tnt/tnt-voodoo2-display", scheduler.instr_count)
+    mac.report_perf("suite-tnt/tnt-voodoo2-display", machine.scheduler.instr_count)
 end
 
 -- ---- pm7500-76-8bpp-restart -------------------------------------------------
@@ -451,11 +451,11 @@ end
 -- regression hold for that law AND the depth lever the issue asked for:
 -- the Monitors depth lives neither on the disk nor in the Cuda PRAM but in
 -- Grand Central's NVRAM, in the Control driver's persistent `gprf` Name
--- Registry record (the offsets below were found by diffing `machine.nvram`
+-- Registry record (the offsets below were found by diffing `machine.board.pci_bridge[0].gc.nvram`
 -- before and after one click on 256 Colours).  The row boots once so Open
 -- Firmware formats the store and Mac OS writes the record, pins the depth
--- byte through `machine.nvram` — the lever the 68k rows have in
--- `machine.rtc.pram.poke` — and power-cycles.  The store follows the power
+-- byte through `machine.board.pci_bridge[0].gc.nvram` — the lever the 68k rows have in
+-- `machine.board.pci_bridge[0].gc.rtc.pram.poke` — and power-cycles.  The store follows the power
 -- switch (machine.restart never tears the machine down, so the part is simply
 -- untouched; machine.boot would hand a new machine a blank one), so the second boot is exactly the one a real owner
 -- gets after choosing 256 Colours and restarting: POST takes the warm-log
@@ -469,18 +469,18 @@ local function row_pm7500_76_8bpp_restart()
 
     -- The record the ndrv saved on this first boot, where this ROM's Name
     -- Registry put it — a layout shift fails here, not as a silent no-op.
-    assert(machine.nvram.peek(GPRF_TAG) == 0x67 and machine.nvram.peek(GPRF_TAG + 1) == 0x70 and machine.nvram.peek(GPRF_TAG + 2) == 0x72 and machine.nvram.peek(GPRF_TAG + 3) == 0x66, "no 'gprf' record at NVRAM $1409 — the Name Registry's NVRAM layout moved")
-    assert(machine.nvram.peek(GPRF_DEPTH) == 2, "the saved depth index is not the default millions (2)")
+    assert(machine.board.pci_bridge[0].gc.nvram.peek(GPRF_TAG) == 0x67 and machine.board.pci_bridge[0].gc.nvram.peek(GPRF_TAG + 1) == 0x70 and machine.board.pci_bridge[0].gc.nvram.peek(GPRF_TAG + 2) == 0x72 and machine.board.pci_bridge[0].gc.nvram.peek(GPRF_TAG + 3) == 0x66, "no 'gprf' record at NVRAM $1409 — the Name Registry's NVRAM layout moved")
+    assert(machine.board.pci_bridge[0].gc.nvram.peek(GPRF_DEPTH) == 2, "the saved depth index is not the default millions (2)")
 
     -- Choose 256 Colours the way the control panel's click lands in the
     -- store, and press the power switch.
-    machine.nvram.poke(GPRF_DEPTH, gs.bytes(0x00, 1))
+    machine.board.pci_bridge[0].gc.nvram.poke(GPRF_DEPTH, gs.bytes(0x00, 1))
     machine.restart()
-    assert(machine.nvram.peek(GPRF_DEPTH) == 0, "the store did not survive the power-cycle")
-    scheduler.run(2500000000)
+    assert(machine.board.pci_bridge[0].gc.nvram.peek(GPRF_DEPTH) == 0, "the store did not survive the power-cycle")
+    machine.scheduler.run(2500000000)
 
-    assert(debug.mac.globals.read("BootDrive") == 0x8023, F"second boot: BootDrive ${debug.mac.globals.read(\"BootDrive\"):04x}, not set")
-    assert(debug.mac.globals.read("DSErrCode") == 0, F"second boot: system error ${debug.mac.globals.read(\"DSErrCode\"):04x}")
+    assert(machine.debug.mac.globals.read("BootDrive") == 0x8023, F"second boot: BootDrive ${machine.debug.mac.globals.read(\"BootDrive\"):04x}, not set")
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"second boot: system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x}")
     -- Control came up: the BARs were assigned (the raster is not the blank
     -- buffer) and the ndrv's 8 bpp mode is what the screen shows.
     assert(machine.screen.width == 640, "640 pixels across")
@@ -493,12 +493,12 @@ local function row_pm7500_76_8bpp_restart()
     -- a complete one.  Menu-bar clock excluded as in the other rows.
     mac.check_ex("goldens/pm7500-7.6-640x480x8-finder.png", 0, 500, 20, 640)
     mac.report_row("7.6", "control", "hd-boot nvram-depth restart 8bpp")
-    mac.report_perf("suite-tnt/pm7500-76-8bpp-restart", scheduler.instr_count)
+    mac.report_perf("suite-tnt/pm7500-76-8bpp-restart", machine.scheduler.instr_count)
 end
 
 -- ---- pm7500-76-cd -----------------------------------------------------------
 -- The factory CD-ROM drive, on the bus the real machine has it on: the
--- 53C94's (machine.scsi2), not MESH.  The default configuration carries it,
+-- 53C94's (machine.board.pci_bridge[0].gc.scsi[0]), not MESH.  The default configuration carries it,
 -- so `cd=` and a CD drop have a drive to go into.  The disc is a bare HFS
 -- volume (no partition map), which the Apple CD-ROM driver mounts as is.
 -- Getting there takes the SCSI Manager's old-API path: a DMA select ($C1)
@@ -507,14 +507,14 @@ end
 local cd_disc = "../../data/systems/SSW-7.6-1.4M/Disk Tools 1.img"
 local function row_pm7500_76_cd()
     machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM}
-    machine.rtc.time = "2026-04-26T21:30:36"
-    assert(machine.scsi2.device[3].type == "cdrom", "the default configuration has no CD-ROM drive at machine.scsi2 ID 3")
-    machine.scsi.attach_hd(hd_76, 0)
+    machine.board.pci_bridge[0].gc.rtc.time = "2026-04-26T21:30:36"
+    assert(machine.board.pci_bridge[0].gc.scsi[0].bus.device[3].type == "cdrom", "the default configuration has no CD-ROM drive at machine.board.pci_bridge[0].gc.scsi[0] ID 3")
+    machine.board.pci_bridge[0].gc.scsi[1].bus.attach_hd(hd_76, 0)
     machine.attach_cdrom(cd_disc)
-    scheduler.run(2500000000)
+    machine.scheduler.run(2500000000)
 
-    assert(debug.mac.globals.read("BootDrive") == 0x8023, F"pm7500-cd: BootDrive ${debug.mac.globals.read(\"BootDrive\"):04x}, not set")
-    assert(debug.mac.globals.read("DSErrCode") == 0, F"pm7500-cd: system error ${debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
+    assert(machine.debug.mac.globals.read("BootDrive") == 0x8023, F"pm7500-cd: BootDrive ${machine.debug.mac.globals.read(\"BootDrive\"):04x}, not set")
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"pm7500-cd: system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
 
     -- Two volumes on the VCB queue (VCBQHdr.qHead at $358), the second the
     -- disc: its vcbVN (a Pascal string at +$2C) is "Disk Tools 1" (read_cstring
@@ -526,7 +526,7 @@ local function row_pm7500_76_cd()
     assert(machine.memory.peek.l(disc) == 0, "more than two volumes mounted")
     assert(machine.memory.peek.b(disc + 0x2C) == 12 and machine.memory.read_cstring(disc + 0x2D, 12) == "\"Disk Tools 1\"", "the second volume is not the disc")
     mac.report_row("7.6", "control", "hd-boot cd-mount 53c94")
-    mac.report_perf("suite-tnt/pm7500-76-cd", scheduler.instr_count)
+    mac.report_perf("suite-tnt/pm7500-76-cd", machine.scheduler.instr_count)
 end
 
 -- ---- row dispatch -----------------------------------------------------------

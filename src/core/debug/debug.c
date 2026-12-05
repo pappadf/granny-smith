@@ -1842,8 +1842,6 @@ void debug_activate(debug_t *debug) {
     if (debug->object) {
         // machine.debug: the debugger is the machine's (never saved)
         object_attach(machine_object(), debug->object);
-        // It was the root's `debug` (resolves until the path migration)
-        object_forward(object_root(), "debug", debug->object);
     }
     // The hook is process-global; this instance owns it until another is
     // activated (see debug_delete).
@@ -2725,7 +2723,8 @@ static const collection_desc_t bp_collection_entries = {
 static const member_t bp_collection_members[] = {
     {.kind = MK_METHOD,
      .name = "add",
-     .examples = EXAMPLES("debug.breakpoints.add 0x408986", "debug.breakpoints.add 0x408986 \"d0 == 0\" physical"),
+     .examples = EXAMPLES("machine.debug.breakpoints.add 0x408986",
+     "machine.debug.breakpoints.add 0x408986 \"d0 == 0\" physical"),
      .doc = "Add a breakpoint; adding an address that already has one returns that entry. space=physical stops on a "
             "physical address (through the 68030 PMMU)", .method = {.result_doc = "the breakpoint entry",
                 .args = bp_add_args,
@@ -2734,7 +2733,7 @@ static const member_t bp_collection_members[] = {
                 .fn = bp_method_add}},
     {.kind = MK_METHOD,
      .name = "clear",
-     .examples = EXAMPLES("debug.breakpoints.clear"),
+     .examples = EXAMPLES("machine.debug.breakpoints.clear"),
      .doc = "Remove every breakpoint",
      .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = bp_method_clear}},
     // `list` retired: read `entries` — the REPL renders
@@ -2756,8 +2755,8 @@ static const collection_desc_t lp_collection_entries = {
 static const member_t lp_collection_members[] = {
     {.kind = MK_METHOD,
      .name = "add",
-     .examples = EXAMPLES("debug.logpoints.add 0x40800000 message=\"reached\"",
-     "debug.logpoints.add 0x16a mode=write width=l message=\"Ticks=${$value:08x}\""),
+     .examples = EXAMPLES("machine.debug.logpoints.add 0x40800000 message=\"reached\"",
+     "machine.debug.logpoints.add 0x16a mode=write width=l message=\"Ticks=${$value:08x}\""),
      .doc = "Install a logpoint: log a message when the PC reaches addr, or when memory in [addr, end] is accessed; "
             "message is a template filled in at each fire", .method = {.result_doc = "the logpoint entry",
                 .args = lp_add_args,
@@ -2766,7 +2765,7 @@ static const member_t lp_collection_members[] = {
                 .fn = lp_method_add}},
     {.kind = MK_METHOD,
      .name = "clear",
-     .examples = EXAMPLES("debug.logpoints.clear"),
+     .examples = EXAMPLES("machine.debug.logpoints.clear"),
      .doc = "Remove every logpoint",
      .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = lp_method_clear}},
     // `list` retired: read `entries`.
@@ -2894,7 +2893,8 @@ static const collection_desc_t wp_collection_entries = {
 static const member_t wp_collection_members[] = {
     {.kind = MK_METHOD,
      .name = "add",
-     .examples = EXAMPLES("debug.watchpoints.add 0x16a", "debug.watchpoints.add 0x400 mode=rw end=0x4ff"),
+     .examples =
+         EXAMPLES("machine.debug.watchpoints.add 0x16a", "machine.debug.watchpoints.add 0x400 mode=rw end=0x4ff"),
      .doc = "Install a watchpoint: stop the machine after an instruction that accesses the address or range",
      .method = {.result_doc = "the watchpoint entry",
                 .args = wp_add_args,
@@ -2903,7 +2903,7 @@ static const member_t wp_collection_members[] = {
                 .fn = wp_method_add}},
     {.kind = MK_METHOD,
      .name = "clear",
-     .examples = EXAMPLES("debug.watchpoints.clear"),
+     .examples = EXAMPLES("machine.debug.watchpoints.clear"),
      .doc = "Remove every watchpoint",
      .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = wp_method_clear}},
     OBJ_ENTRIES(&wp_collection_entries, NULL),
@@ -3276,13 +3276,13 @@ static const arg_decl_t debug_step_args[] = {
 static const member_t debug_members[] = {
     {.kind = MK_METHOD,
      .name = "disasm",
-     .examples =
-         EXAMPLES("debug.disasm", "debug.disasm 8", "debug.disasm 0x40800000 20", "debug.disasm 0x20000 8 context=1"),
+     .examples = EXAMPLES("machine.debug.disasm", "machine.debug.disasm 8", "machine.debug.disasm 0x40800000 20",
+     "machine.debug.disasm 0x20000 8 context=1"),
      .doc = "Disassemble forward from the PC, or from an address",
      .method = {.args = debug_disasm_args, .nargs = 3, .result = VK_NONE, .fn = debug_method_disasm}},
     {.kind = MK_METHOD,
      .name = "frame",
-     .examples = EXAMPLES("debug.frame", "debug.frame count=8 before=3"),
+     .examples = EXAMPLES("machine.debug.frame", "machine.debug.frame count=8 before=3"),
      .doc = "The CPU's debug frame: registers, disassembly, per-row translation (= machine.cpu.frame)",
      .method =
          {.result_doc =
@@ -3293,12 +3293,12 @@ static const member_t debug_members[] = {
           .fn = debug_method_frame}},
     {.kind = MK_METHOD,
      .name = "step",
-     .examples = EXAMPLES("debug.step", "debug.step 100"),
+     .examples = EXAMPLES("machine.debug.step", "machine.debug.step 100"),
      .doc = "Run count instructions and stop, through the frame loop exactly as scheduler.run does (VBL and timers "
             "keep running)", .method = {.args = debug_step_args, .nargs = 1, .result = VK_NONE, .fn = debug_method_step}},
     {.kind = MK_METHOD,
      .name = "exceptions",
-     .examples = EXAMPLES("debug.exceptions", "debug.exceptions 1"),
+     .examples = EXAMPLES("machine.debug.exceptions", "machine.debug.exceptions 1"),
      .doc = "Dump the always-on 256-entry exception trace ring",
      .method = {.args = debug_exceptions_args, .nargs = 1, .result = VK_NONE, .fn = debug_method_exceptions}},
 };
@@ -3541,7 +3541,7 @@ static const arg_decl_t mac_globals_write_args[] = {
 static const member_t debug_mac_globals_members[] = {
     {.kind = MK_METHOD,
      .name = "read",
-     .examples = EXAMPLES("debug.mac.globals.read \"Ticks\"", "debug.mac.globals.read \"KeyMap\""),
+     .examples = EXAMPLES("machine.debug.mac.globals.read \"Ticks\"", "machine.debug.mac.globals.read \"KeyMap\""),
      .doc = "Read a Mac low-memory global by name",
      // VK_ANY, not VK_UINT: the result kind follows the entry's width — 49
      // of the 471 globals are wider than 4 bytes and read as VK_BYTES.
@@ -3552,17 +3552,17 @@ static const member_t debug_mac_globals_members[] = {
                 .fn = method_mac_globals_read}},
     {.kind = MK_METHOD,
      .name = "write",
-     .examples = EXAMPLES("debug.mac.globals.write \"CrsrNew\" 1"),
+     .examples = EXAMPLES("machine.debug.mac.globals.write \"CrsrNew\" 1"),
      .doc = "Write a 1/2/4-byte Mac low-memory global by name",
      .method = {.args = mac_globals_write_args, .nargs = 2, .result = VK_NONE, .fn = method_mac_globals_write}},
     {.kind = MK_METHOD,
      .name = "address",
-     .examples = EXAMPLES("debug.mac.globals.address \"Ticks\""),
+     .examples = EXAMPLES("machine.debug.mac.globals.address \"Ticks\""),
      .doc = "Return the address of a named Mac low-memory global",
      .method = {.args = mac_globals_name_arg, .nargs = 1, .result = VK_UINT, .fn = method_mac_globals_address}},
     {.kind = MK_METHOD,
      .name = "list",
-     .examples = EXAMPLES("debug.mac.globals.list"),
+     .examples = EXAMPLES("machine.debug.mac.globals.list"),
      .doc = "List all known Mac low-memory global names",
      .method = {.result_doc = "the global names, as strings",
                 .args = NULL,
@@ -3611,7 +3611,7 @@ static const member_t debug_mac_members[] = {
             "apply only then", .attr = {.type = VK_BOOL, .get = mac_attr_os_get, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "atrap",
-     .examples = EXAMPLES("debug.mac.atrap 0xa9a0"),
+     .examples = EXAMPLES("machine.debug.mac.atrap 0xa9a0"),
      .doc = "Resolve an A-trap opcode to its symbolic name",
      .method = {.result_doc = "the trap name, e.g. \"_GetResource\"",
                 .args = mac_atrap_args,

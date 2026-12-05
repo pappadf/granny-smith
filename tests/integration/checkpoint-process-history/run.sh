@@ -20,7 +20,7 @@ CHECKPOINT_FILE="$TEST_TMPDIR/history.gs"
 Q700_ROM="$TEST_DATA/roms/q700-q900-420dbff3.rom"
 
 # The state a run is compared by: CPU registers and the scheduler's clock.
-STATE='echo(F"STATE pc=${machine.cpu.pc} d0=${machine.cpu.d0} d1=${machine.cpu.d1} a0=${machine.cpu.a0} a7=${machine.cpu.a7} sr=${machine.cpu.sr} cycles=${scheduler.cycles} instr=${scheduler.instr_count}")'
+STATE='echo(F"STATE pc=${machine.cpu.pc} d0=${machine.cpu.d0} d1=${machine.cpu.d1} a0=${machine.cpu.a0} a7=${machine.cpu.a7} sr=${machine.cpu.sr} cycles=${machine.scheduler.cycles} instr=${machine.scheduler.instr_count}")'
 
 run() {
     # shellcheck disable=SC2086 — TEST_VAR_ARGS is intentionally word-split
@@ -32,25 +32,25 @@ run() {
 }
 
 cat > "$TEST_TMPDIR/step1.lua" << EOF
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 assert(checkpoint.save("$CHECKPOINT_FILE"), "save failed")
-scheduler.run(5000000)
+machine.scheduler.run(5000000)
 $STATE
 quit()
 EOF
 
 cat > "$TEST_TMPDIR/step2.lua" << EOF
 assert(checkpoint.load("$CHECKPOINT_FILE"), "load failed")
-scheduler.run(5000000)
+machine.scheduler.run(5000000)
 $STATE
 quit()
 EOF
 
 cat > "$TEST_TMPDIR/step3.lua" << EOF
 machine.boot{model = "q700", rom = "$Q700_ROM"}
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 assert(checkpoint.load("$CHECKPOINT_FILE"), "load failed")
-scheduler.run(5000000)
+machine.scheduler.run(5000000)
 $STATE
 quit()
 EOF

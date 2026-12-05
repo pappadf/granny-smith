@@ -1359,7 +1359,7 @@ one row).
 When the two executors diverge on a full boot, bisect by instruction count:
 1. checkpoint both runs at a series of counts; the first count whose
    checkpoints differ brackets the divergence;
-2. narrow it with `scheduler.run N` + `machine.cpu.*` reads, or with a trace
+2. narrow it with `machine.scheduler.run N` + `machine.cpu.*` reads, or with a trace
    build;
 3. with the switch core's state as the oracle, the first differing
    instruction is the bug.
@@ -1367,7 +1367,7 @@ When the two executors diverge on a full boot, bisect by instruction count:
 What hides or fakes a divergence:
 - single steps (or steps of a few thousand instructions) hide elision
   bugs, since the last slot never elides; bisect with large
-  `scheduler.run` steps, and where the sprints end decides whether it
+  `machine.scheduler.run` steps, and where the sprints end decides whether it
   shows at all;
 - rerun at `predecode.elide` 0, 1 and 2 to tell an E1 bug from an E2 one;
 - trigger a trace on a sprint's start cycle, not its index: sprint

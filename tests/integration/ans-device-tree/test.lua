@@ -149,10 +149,10 @@ local function tree(model, ram_kb, bus_clock, l2_label)
     assert(gs.contains(aliases, "disk6               /bandit/53c825@12/sd@6,0"), F"S7: ${model} disk6 alias")
 
     -- --- The LCD settled on its banner --------------------------------------
-    assert(machine.lcd.line(2) == bus_clock_lcd, F"S4: ${model} CPU banner: got [${machine.lcd.line(2)}] want [${bus_clock_lcd}]")
-    assert(machine.lcd.line(3) == l2_label, F"S4: ${model} L2 banner: got [${machine.lcd.line(3)}] want [${l2_label}]")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(2) == bus_clock_lcd, F"S4: ${model} CPU banner: got [${machine.board.pci_bridge[0].gc.lcd.line(2)}] want [${bus_clock_lcd}]")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(3) == l2_label, F"S4: ${model} L2 banner: got [${machine.board.pci_bridge[0].gc.lcd.line(3)}] want [${l2_label}]")
 
-    mac.report_perf(F"ans-device-tree/${model}", scheduler.instr_count)
+    mac.report_perf(F"ans-device-tree/${model}", machine.scheduler.instr_count)
     echo(F"ans-device-tree ${model}: Listing 6-1 matched; ?esb set; AAPL,interrupts confirms the 20+EXT rule")
 end
 

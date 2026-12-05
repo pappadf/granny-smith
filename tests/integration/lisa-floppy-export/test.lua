@@ -8,7 +8,7 @@
 -- byte.  The runner cd's into this directory, so WORK_DIR is absolute.
 
 local src = "../../data/Lisa/Xenix-3.0/Xenix-3.0-1.dc42"
-scheduler.run(10000000)
+machine.scheduler.run(10000000)
 machine.floppy.drive[0].insert(src)
 assert(machine.floppy.drive[0].present, "diskette not inserted")
 assert(machine.floppy.drive[0].image.source == src, "source is the source path")

@@ -90,8 +90,8 @@ EOF
 ${CACHE_MB:+files.cache.image_mb = $CACHE_MB}
 machine.boot{model = "$model", ram = $ram, rom = "$romp"}
 machine.rtc.time = 3000000000
-machine.scsi.attach_hd("$img", 0)
-scheduler.run($instr)
+machine.scsi.bus.attach_hd("$img", 0)
+machine.scheduler.run($instr)
 machine.screen.save("$OUT/$name-$kind.png")
 print(F"image_misses=\${files.cache.image_misses} image_hits=\${files.cache.image_hits}")
 quit()

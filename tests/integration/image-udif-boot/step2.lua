@@ -9,11 +9,11 @@ local dmg = F"${vars.WORK_DIR}/hd.dmg"
 -- base and its delta again, not by a copy.
 machine.register("0123456789abcdef", "20261003T000000Z")
 assert(checkpoint.load(), "quick checkpoint load failed")
-assert(machine.scsi.device[0].image.source == dmg, "the quick checkpoint did not reopen the UDIF base")
-assert(files.path_exists(F"${machine.scsi.device[0].image.delta}.delta"), "the drive is not served through its delta")
+assert(machine.scsi.bus.device[0].image.source == dmg, "the quick checkpoint did not reopen the UDIF base")
+assert(files.path_exists(F"${machine.scsi.bus.device[0].image.delta}.delta"), "the drive is not served through its delta")
 assert(files.verify(dmg), "the base changed under the restore")
 mac.check(F"${vars.TEST_DIR}/desktop.png")
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 mac.wait_stable(400000000)
 mac.check(F"${vars.TEST_DIR}/desktop.png")
 
@@ -24,7 +24,7 @@ assert(not gs.truthy(function() return files.path_exists(dmg) end), "the base is
 assert(checkpoint.load(F"${vars.WORK_DIR}/content.checkpoint"), "consolidated checkpoint load failed")
 assert(files.path_exists(dmg), "the consolidated restore did not re-create the base")
 mac.check(F"${vars.TEST_DIR}/desktop.png")
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 mac.wait_stable(400000000)
 mac.check(F"${vars.TEST_DIR}/desktop.png")
 
@@ -33,8 +33,8 @@ mac.check(F"${vars.TEST_DIR}/desktop.png")
 -- it was not shut down properly (desktop-exported.png).
 machine.boot{model = "iici", ram = 8192, rom = vars.ROM}
 machine.rtc.time = 3000000000
-machine.scsi.attach_hd(F"${vars.WORK_DIR}/exported.dmg", 0)
-scheduler.run(60000000)
+machine.scsi.bus.attach_hd(F"${vars.WORK_DIR}/exported.dmg", 0)
+machine.scheduler.run(60000000)
 mac.wait_stable(900000000)
 mac.check(F"${vars.TEST_DIR}/desktop-exported.png")
 quit()

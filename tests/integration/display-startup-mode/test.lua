@@ -6,7 +6,7 @@ local function startup(model, rom, monitor, mode, n, at, saved, depth)
     machine.boot{model = model, rom = F"../../data/roms/${rom}", config = F"{\"displays\":{\"builtin\":{\"monitor\":\"${monitor}\",\"mode\":\"${mode}\"}}}"}
     assert(machine.rtc.pram.peek(at + 2) == saved, F"${model}: seeded savedMode ${machine.rtc.pram.peek(at + 2):02x}, want ${saved:02x}")
     machine.rtc.time = 3000000000
-    scheduler.run(n)
+    machine.scheduler.run(n)
     assert(machine.rtc.pram.peek(at + 2) == saved, F"${model}: the ROM rewrote the record (savedMode ${machine.rtc.pram.peek(at + 2):02x})")
     assert(machine.screen.depth == depth, F"${model}: screen at ${machine.screen.depth} bpp, want ${depth}")
 end

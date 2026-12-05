@@ -13,8 +13,8 @@ CHECKPOINT_FILE="$TEST_TMPDIR/q900.gs"
 echo "Step 1: boot the tower HD image 500M instructions, save checkpoint"
 cat > "$TEST_TMPDIR/step1.lua" << EOF
 -- Mid-boot: extensions loading; IOPs/Caboose/53C96 carry live state.
-scheduler.run(500000000)
-assert(debug.mac.globals.read("MMUFluff") == 14, "not identified as Quadra 900")
+machine.scheduler.run(500000000)
+assert(machine.debug.mac.globals.read("MMUFluff") == 14, "not identified as Quadra 900")
 assert(checkpoint.save("$CHECKPOINT_FILE"), "step1 checkpoint save failed")
 quit()
 EOF
@@ -38,8 +38,8 @@ cat > "$TEST_TMPDIR/step2.lua" << EOF
 assert(checkpoint.load("$CHECKPOINT_FILE"), "step2 checkpoint load failed")
 -- Finish the boot: the desktop is stable from ~800M in the straight run;
 -- the extra margin absorbs restore-time scheduler drift.
-scheduler.run(500000000)
-assert(debug.mac.globals.read("MMUFluff") == 14, "restored machine is not a Quadra 900")
+machine.scheduler.run(500000000)
+assert(machine.debug.mac.globals.read("MMUFluff") == 14, "restored machine is not a Quadra 900")
 assert(machine.screen.width == 640, "not in 640x480 mode")
 assert(machine.screen.height == 480, "not in 640x480 mode")
 machine.screen.match("hd-desktop.png")

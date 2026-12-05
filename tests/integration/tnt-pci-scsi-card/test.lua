@@ -51,24 +51,24 @@ end
 
 -- 1
 machine.boot{model = "pm8500", ram = 32768, rom = vars.ROM, slots = "1=sym53c825;2=cirrus_54m30"}
-machine.rtc.time = "2026-04-26T21:30:36"
-assert(machine.pci.slot[1].card.name == "53C825A (slot 1)", "the SCSI card is not in A1")
-assert(machine.pci.slot[2].card.name == "Cirrus 54M30", "the 54M30 is not in B1")
-machine.scsi.attach_hd(hd_76, 0)
+machine.board.pci_bridge[0].gc.rtc.time = "2026-04-26T21:30:36"
+assert(machine.board.pci_bridge[0].slot[1].card.name == "53C825A (slot 1)", "the SCSI card is not in A1")
+assert(machine.board.pci_bridge[0].slot[2].card.name == "Cirrus 54M30", "the 54M30 is not in B1")
+machine.board.pci_bridge[0].gc.scsi[1].bus.attach_hd(hd_76, 0)
 -- The card's bus takes drives like any other: by its own object, and by
 -- storage position through the machine.  Mac OS has no driver for the card,
 -- so neither is ever seen by the guest here; NT's symc810.sys would.
 assert(machine.pci_1.attach_hd(hd_76, 0), "the card bus did not take a hard disk")
 local bay = machine.attach_media("pci_1", 3, "cd", hd_76)
 assert(bay.bus == "pci_1" and bay.id == 3, F"attach_media answered ${bay}")
-assert(machine.pci_1.device[0].type == "hd", "no hard disk at ID 0 on the card bus")
-assert(machine.pci_1.device[3].type == "cdrom", "no CD-ROM at ID 3 on the card bus")
+assert(machine.pci_1.bus.device[0].type == "hd", "no hard disk at ID 0 on the card bus")
+assert(machine.pci_1.bus.device[3].type == "cdrom", "no CD-ROM at ID 3 on the card bus")
 echo("1: both cards seated; pci_1 carries a hard disk at ID 0 and a CD-ROM at ID 3")
 
 -- 2 (suite-tnt's tnt_hd_boot budget and assertions)
-scheduler.run(2500000000)
-assert(debug.mac.globals.read("BootDrive") == 0x8023, F"BootDrive ${debug.mac.globals.read(\"BootDrive\"):04x}, not set (driver match / mount failed)")
-assert(debug.mac.globals.read("DSErrCode") == 0, F"system error ${debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
+machine.scheduler.run(2500000000)
+assert(machine.debug.mac.globals.read("BootDrive") == 0x8023, F"BootDrive ${machine.debug.mac.globals.read(\"BootDrive\"):04x}, not set (driver match / mount failed)")
+assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
 machine.screen.match(finder, 0, 500, 20, 640)
 echo("2: System 7.6 at the Finder from MESH, the desktop identical to the plain 8500's")
 
@@ -80,12 +80,12 @@ echo("3: A1's configuration space answers 1000:0003")
 local ck = F"${vars.WORK_DIR}/tnt-pci-scsi-card.gscp"
 checkpoint.save(ck)
 checkpoint.load(ck)
-assert(machine.pci.slot[1].card.name == "53C825A (slot 1)", "the restored machine lost the SCSI card")
-assert(machine.pci.slot[2].card.name == "Cirrus 54M30", "the restored machine lost the 54M30")
-assert(machine.pci_1.device[0].type == "hd" and machine.pci_1.device[3].type == "cdrom", "the restored card bus lost its drives")
+assert(machine.board.pci_bridge[0].slot[1].card.name == "53C825A (slot 1)", "the restored machine lost the SCSI card")
+assert(machine.board.pci_bridge[0].slot[2].card.name == "Cirrus 54M30", "the restored machine lost the 54M30")
+assert(machine.pci_1.bus.device[0].type == "hd" and machine.pci_1.bus.device[3].type == "cdrom", "the restored card bus lost its drives")
 machine.screen.match(finder, 0, 500, 20, 640)
 echo("4: a checkpoint restores both cards, the card bus with its drives, and the desktop")
-mac.report_perf("tnt-pci-scsi-card/finder", scheduler.instr_count)
+mac.report_perf("tnt-pci-scsi-card/finder", machine.scheduler.instr_count)
 
 -- 5
 assert(not gs.truthy(function() return machine.boot{model = "pm8500", rom = vars.ROM, config = "{\"model\":\"pm8500\",\"storage\":[{\"bus\":\"pci_1\",\"unit\":0,\"type\":\"hd\"}]}"} end), "a device on pci_1 with no card there must be refused")
@@ -96,17 +96,17 @@ assert(machine.boot{model = "pm8500", rom = vars.ROM, config = "{\"model\":\"pm8
 local of = ""
 local spins = 0
 while not gs.truthy(function() return gs.contains(of, "0 > ") end) and spins < 200 do
-    scheduler.run(25000000)
-    of = F"${of}${machine.scc.a.sent()}"
+    machine.scheduler.run(25000000)
+    of = F"${of}${machine.board.pci_bridge[0].gc.serial.a.sent()}"
     spins = spins + 1
 end
 assert(gs.contains(of, "0 > "), "Open Firmware never reached its prompt on ttya")
-machine.scc.a.receive("dev / ls\r")
+machine.board.pci_bridge[0].gc.serial.a.receive("dev / ls\r")
 local tree = ""
 spins = 0
 while spins < 80 do
-    scheduler.run(25000000)
-    tree = F"${tree}${machine.scc.a.sent()}"
+    machine.scheduler.run(25000000)
+    tree = F"${tree}${machine.board.pci_bridge[0].gc.serial.a.sent()}"
     spins = spins + 1
 end
 assert(gs.contains(tree, "/pci1000,3"), F"no Open Firmware node for the 53C825A card: ${tree}")

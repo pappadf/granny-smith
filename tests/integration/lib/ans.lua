@@ -53,7 +53,7 @@ end
 -- few M to a few hundred M -- and a reply that never ends in a prompt is
 -- returned as it stands for the caller's asserts to judge.
 function ans_go()
-    machine.scc.a.receive("\r")
+    machine.board.pci_bridge[0].gc.serial.a.receive("\r")
     return mac.run_until_sent("a", "0 > ", 250000, 2000000000)
 end
 
@@ -67,8 +67,8 @@ function ans_wait_prompt()
     local out = ""
     local spins = 0
     while not gs.truthy(function() return gs.contains(out, "0 > ") end) and spins < 240 do
-        scheduler.run(25000000)
-        out = F"${out}${machine.scc.a.sent()}"
+        machine.scheduler.run(25000000)
+        out = F"${out}${machine.board.pci_bridge[0].gc.serial.a.sent()}"
         spins = spins + 1
     end
     assert(gs.contains(out, "0 > "), "Open Firmware never reached its prompt on ttya")
@@ -106,10 +106,10 @@ function ans_boot_serial(model, ram_kb)
     -- a ROM does not accept the store it re-initialises it, comes up on the
     -- screen, and this helper simply takes the typed path below again.
     if model == "ans500" and ANS_NV_500 ~= nil then
-        machine.nvram.restore(ANS_NV_500)
+        machine.board.pci_bridge[0].gc.nvram.restore(ANS_NV_500)
     end
     if model == "ans700" and ANS_NV_700 ~= nil then
-        machine.nvram.restore(ANS_NV_700)
+        machine.board.pci_bridge[0].gc.nvram.restore(ANS_NV_700)
     end
 
     -- The firmware's own progress narration (`msg-write`) goes to ttya
@@ -122,16 +122,16 @@ function ans_boot_serial(model, ram_kb)
     local out = ""
     local spins = 0
     while not gs.truthy(function() return gs.contains(out, "0 > ") end) and not gs.truthy(function() return gs.contains(out, "install-console>") end) and spins < 240 do
-        scheduler.run(25000000)
-        out = F"${out}${machine.scc.a.sent()}"
+        machine.scheduler.run(25000000)
+        out = F"${out}${machine.board.pci_bridge[0].gc.serial.a.sent()}"
         spins = spins + 1
     end
     -- Give a console that IS ttya a moment to print its prompt before
     -- concluding that it is not.
     local settle = 0
     while not gs.truthy(function() return gs.contains(out, "0 > ") end) and settle < 50 do
-        scheduler.run(25000000)
-        out = F"${out}${machine.scc.a.sent()}"
+        machine.scheduler.run(25000000)
+        out = F"${out}${machine.board.pci_bridge[0].gc.serial.a.sent()}"
         settle = settle + 1
     end
     if gs.contains(out, "0 > ") then
@@ -144,7 +144,7 @@ function ans_boot_serial(model, ram_kb)
     assert(gs.contains(out, "install-console>"), "Open Firmware never installed its console")
     mac.type_settle("setenv output-device ttya\n", 5000000, 400000000)
     mac.type_settle("setenv input-device ttya\n", 5000000, 400000000)
-    local ignored = machine.scc.a.sent()
+    local ignored = machine.board.pci_bridge[0].gc.serial.a.sent()
     -- Cold-boot the SAME machine so the new console setting takes effect:
     -- machine.restart is the power switch, and the soldered NVRAM part (with
     -- the setenv just written into it) survives it.  A machine.boot would
@@ -152,7 +152,7 @@ function ans_boot_serial(model, ram_kb)
     -- back on the screen console again.
     machine.restart()
     local prompt = ans_wait_prompt()
-    if model == "ans500" then ANS_NV_500 = machine.nvram.snapshot() end
-    if model == "ans700" then ANS_NV_700 = machine.nvram.snapshot() end
+    if model == "ans500" then ANS_NV_500 = machine.board.pci_bridge[0].gc.nvram.snapshot() end
+    if model == "ans700" then ANS_NV_700 = machine.board.pci_bridge[0].gc.nvram.snapshot() end
     return prompt
 end

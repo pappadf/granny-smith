@@ -7,7 +7,7 @@
 # Boots Plus with a SCSI HD attached so devices.N is non-empty.
 
 TEST_NAME := Object-model SCSI class
-TEST_DESC := scsi.bus.phase + scsi.devices indexed children + scsi.loopback
+TEST_DESC := scsi.bus.phase + scsi.devices indexed children + scsi.bus.loopback
 
 TEST_ROM := roms/plus-v3-4d1f8172.rom
 TEST_SETUP := cp "$(TEST_DATA)/systems/system_6_0_8_20mb_8_24gc.img" "$(TEST_TMPDIR)/hd.img"

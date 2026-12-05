@@ -13,7 +13,7 @@ assert(#files.list(F"${fd}/partition1") > 0, "the floppy is not readable before 
 -- A hard disk attached writable: the mount made above now refuses.  The
 -- image the SCSI disk opened is the decoded scratch copy of the .dmg, so a
 -- key taken from the opened image would have protected the wrong file.
-machine.scsi.attach_hd(dmg, 2)
+machine.scsi.bus.attach_hd(dmg, 2)
 assert(not gs.truthy(function() return files.list(F"${dmg}/partition1") end), "a writable hard disk is still served by the VFS")
 
 -- A floppy inserted writable refuses the same way.  The floppy path never
@@ -56,7 +56,7 @@ machine.floppy.drive[0].insert(fd, true)
 -- Attached before the VFS ever mounted it.  The notification this replaced
 -- was sent at attach time and found no mount to mark, so the first mount made
 -- afterwards served the file as if nothing held it.
-machine.scsi.attach_hd(raw, 4)
+machine.scsi.bus.attach_hd(raw, 4)
 assert(not gs.truthy(function() return files.list(F"${raw}/partition1") end), "a disk attached before its first mount is served by the VFS")
 
 -- machine.restart tears nothing down, so the disk never stops being held.

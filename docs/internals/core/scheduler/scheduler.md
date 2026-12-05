@@ -110,7 +110,7 @@ These are myths that repeatedly show up in discussions of the scheduler. Every o
   tests (§10.4). The other exception is a browser host that cannot emulate one
   frame-unit per VBL period: there the speed governor *raises* the effective CPI, in
   paced and accelerated alike, so the frame-units stay on real time with fewer
-  instructions each (§2.3). `scheduler.min_speed = 1` turns that off.
+  instructions each (§2.3). `machine.scheduler.min_speed = 1` turns that off.
 
 ---
 
@@ -143,7 +143,7 @@ independent of the pacing mode:
 | Lisa / Mac XL  | 4   | Historical effective value (every Lisa budget derives from it) |
 
 The default (no `scheduler_set_cpi` call) is 12
-([scheduler.c](../../../../src/core/scheduler/scheduler.c)). The `scheduler.cpi` attribute is
+([scheduler.c](../../../../src/core/scheduler/scheduler.c)). The `machine.scheduler.cpi` attribute is
 writable as a **debug override** (1..255); changing it mid-run alters the guest
 timeline from that point on, so it is a tuning tool only.
 
@@ -166,7 +166,7 @@ The `accelerated` mode re-introduces a *faster-than-authentic* CPU as an
 The mechanism is a **fractional effective CPI** (`cpi_eff_x256`, x256 fixed point),
 derived as `authentic_cpi / speed` and used by all sprint sizing and cycle
 accounting. The authentic CPI is the anchor: accelerated mode tunes *below* it
-(faster), and the governor tunes *above* it (slower, down to `scheduler.min_speed`)
+(faster), and the governor tunes *above* it (slower, down to `machine.scheduler.min_speed`)
 when the host falls behind — the same mechanism in the other direction (§2.3). Why
 tune CPI instead of `frequency`: every cycle-derived peripheral clock (VIA φ2 =
 `cpu_cycles / freq_factor`, the Plus's 352-cycle sound scan, the SCC cycle fallback)
@@ -182,9 +182,9 @@ formula. With the authentic integer CPI (paced/turbo) the remainder is identical
 zero and every code path is bit-identical to the pre-fractional arithmetic — pinned
 budgets do not move.
 
-`scheduler.speed` picks the multiplier: **0 = auto** (the adaptive governor, the
+`machine.scheduler.speed` picks the multiplier: **0 = auto** (the adaptive governor, the
 default) or 1.0 .. 8.0 to pin a fixed multiplier. The mode, the *setting*, the
-`scheduler.min_speed` floor and the `scheduler.max_speed` cap are **host** state
+`machine.scheduler.min_speed` floor and the `machine.scheduler.max_speed` cap are **host** state
 (`host_pacing_t`, owned by the platform's run loop — `em_main.c`, the headless
 daemon — through `platform_pacing()`): they outlive every machine and are never
 checkpointed. They reach a machine only as the argument of its run step
@@ -195,7 +195,7 @@ CPI changes.
 
 ### 2.3 The adaptive governor (speed = auto)
 
-With `scheduler.speed = 0`, a closed-loop governor picks the highest speed the
+With `machine.scheduler.speed = 0`, a closed-loop governor picks the highest speed the
 host can sustain *without missing the real-time deadline* — overrunning it stalls
 the paced accumulator, which surfaces as audio underruns and stutter. It runs in
 `paced` and `accelerated` alike (turbo aligns nothing to the host clock, so it is
@@ -228,9 +228,9 @@ executed frame-units, it:
    under the 0.90 ceiling, and only as far as the utilization *projected at the
    rung climbed to* stays under the 0.85 target: below 1× that is one step to the
    highest fitting rung up to the authentic speed, above 1× one rung.
-3. **Bounds**: floor = `scheduler.min_speed` (default 0.25×; 1× keeps the guest at
+3. **Bounds**: floor = `machine.scheduler.min_speed` (default 0.25×; 1× keeps the guest at
    the authentic speed whatever the host does); ceiling = 1× in `paced` (the
-   original's speed, never faster) and `scheduler.max_speed` (default 8×) in
+   original's speed, never faster) and `machine.scheduler.max_speed` (default 8×) in
    `accelerated`.
 4. **Start**: the ladder rests at 1× from every reset (boot, restore, any pacing
    change), which is what the headless pump — no main loop, so no governor ticks —
@@ -297,7 +297,7 @@ the guest off only after 0.75 s.
 
 **Headless**: the governor's input is the paced main loop's host-timing signal,
 which the budget-driven headless path never produces — so headless always runs the
-authentic CPI (paced) or the pinned `scheduler.speed` (accelerated), which is also
+authentic CPI (paced) or the pinned `machine.scheduler.speed` (accelerated), which is also
 the calibration-safe configuration (a constant speed is self-consistent with the
 guest's boot-time calibration).
 
@@ -796,7 +796,7 @@ patterns are:
 Between `paced` and `unthrottled`, `scheduler_apply_pacing` touches **only pacing state**
 (it resets the wall-clock estimators, §10.3); CPI never changes with the mode. As long
 as the machine never enters `accelerated`, the governor never slows it (`min_speed =
-1`, or a host that keeps up) and the `scheduler.cpi` debug override is untouched, the
+1`, or a host that keeps up) and the `machine.scheduler.cpi` debug override is untouched, the
 linear relationship
 
 ```
@@ -811,7 +811,7 @@ Any change of mode, speed, floor or cap re-derives the effective CPI and clears 
 fractional remainder symmetrically, so no governed or accelerated speed leaks across
 the change; but time spent at a speed other than 1× advances `cpu_cycles` at a
 different number of cycles per instruction, making the relationship above piecewise
-from then on (like a `scheduler.cpi` override would).
+from then on (like a `machine.scheduler.cpi` override would).
 
 The authoritative quantity is still `cpu_cycles`. If you need elapsed emulated time,
 use cycles (or `scheduler_time_ns`); instruction counts are a derived, display-level
@@ -865,12 +865,12 @@ Headless does not arm any VBL event. Its run loops
   is a job the drain steps on the emulator thread, and the loop pumps while it waits for the job's result,
   emitting the ~1 Hz heartbeat and polling the daemon socket for disconnect / `stop`;
 - so the REPL stays responsive to Ctrl-C and the `--max-cycles` cap, and a
-  `scheduler.run` with no budget holds the statement until the machine stops.
+  `machine.scheduler.run` with no budget holds the statement until the machine stops.
 
-An instruction-budget `scheduler.run N` schedules a `run_stop_event`; the inner
+An instruction-budget `machine.scheduler.run N` schedules a `run_stop_event`; the inner
 `scheduler_run_instructions` inside a frame-unit clamps to it (§6.1), so the budget stops mid-frame
 at exactly `N` instructions; the job that issued it is held until that mode ends
-(§10.5). `scheduler.run` with no argument runs until a breakpoint, `scheduler.stop`,
+(§10.5). `machine.scheduler.run` with no argument runs until a breakpoint, `machine.scheduler.stop`,
 a client's stop or its disconnect; a headless script waits for that (its next
 statement sees the stopped machine), the browser's terminal does not.
 
@@ -936,7 +936,7 @@ instruction budget is a pure function of the budget, on **both** targets. Pacing
 changes *how many* frame-units a single host tick batches and *when* you observe the
 result; it never changes the guest sequence or the stop point.
 
-Headless makes this directly usable: a fixed `scheduler.run N` lands on the same guest
+Headless makes this directly usable: a fixed `machine.scheduler.run N` lands on the same guest
 state every run, regardless of host load or where read-only commands (`screenshot`,
 `screen.checksum`) sit in the script. The web2 e2e login test relies on the same
 property — a fixed budget reproduces, bit-for-bit, the framebuffer the headless
@@ -950,7 +950,7 @@ governor, on host load. So is a browser `paced` run on a host that falls behind,
 since the governor then slows the guest (§2.3). Never pin an instruction budget or a
 checkpoint-replay expectation against accelerated mode — determinism-sensitive
 consumers (fixed-budget tests, reproduction) use `paced` with the authentic CPI, and
-in the browser set `scheduler.min_speed = 1` so host load cannot move it. Headless
+in the browser set `machine.scheduler.min_speed = 1` so host load cannot move it. Headless
 is never governed.
 
 > **History.** Earlier, headless used a *cycle-driven* recurring `scheduler_vbl_tick`
@@ -962,7 +962,7 @@ is never governed.
 
 ### 10.5 Modes: every run has an owner and a reason
 
-A run started by `scheduler_run_with_budget` (`scheduler.run [N]`, `debug.step N`)
+A run started by `scheduler_run_with_budget` (`machine.scheduler.run [N]`, `machine.debug.step N`)
 is a **mode**: the scheduler records whose it is — `platform_current_client()`, the client
 whose request the emulator thread was serving, 0 for the tick or a signal — and,
 once it stops, why (`sched_stop_reason_t`: `budget`, `breakpoint`, `stop_request`,
@@ -981,7 +981,7 @@ mode_ended   {mode, owner, reason, pc, instr_count}
 
 `mode_ended` is emitted exactly once per mode, at the point where `running` drops: at
 the end of `scheduler_run_frame` for a stop from inside the frame (budget, breakpoint),
-or from `scheduler_stop_reason` itself for one from outside (a `scheduler.stop` leaf
+or from `scheduler_stop_reason` itself for one from outside (a `machine.scheduler.stop` leaf
 served between ticks). A machine that is already stopped reports nothing. The mode
 fields live outside the checkpointed block: a restored machine starts with no mode open.
 
@@ -1000,7 +1000,7 @@ different questions and must not be read as one.
 
 **Speed (×): how fast the emulated machine runs against the original.**
 `scheduler_effective_speed_x256` (scheduler.c), announced on change as the `speed`
-event and read back as `scheduler.speed`. It is the CPU multiplier times the rate
+event and read back as `machine.scheduler.speed`. It is the CPU multiplier times the rate
 the guest's clock runs at against real time:
 
 | Mode | Clock vs real time | CPU multiplier | Speed figure |
@@ -1022,7 +1022,7 @@ The multiplier is the governor's state, so it changes a few times a second at mo
 is pushed on change. The turbo ratio is a measurement; the EWMA and the quantization
 keep its announcements to the same cadence. The headless pump never calls
 `scheduler_main_loop`, so its unthrottled speed reads `1×` — there is no display to
-read it on, and `scheduler.run N` is budget-driven, not time-driven.
+read it on, and `machine.scheduler.run N` is budget-driven, not time-driven.
 
 **MIPS: how fast this host emulates, in instructions per host second, while the
 guest CPU is awake.** Measured in the browser's run loop (`em_main.c`, the perf
@@ -1165,7 +1165,7 @@ Enforced by `scheduler_check_invariants` at every API entry/exit:
 - Auxiliary-core bursts are ordinary events on the one queue; burst budgets
   are integer functions of cycle deltas (`ratio_x256` + carry), so aux state
   at any checkpoint is a pure function of the frame-unit count and
-  `scheduler.run N` stays byte-deterministic with aux cores live.  Aux cores
+  `machine.scheduler.run N` stays byte-deterministic with aux cores live.  Aux cores
   never call `scheduler_set_*` and never own an event timestamp's meaning.
 
 All violations abort via `GS_ASSERT` / `GS_ASSERTF` (from `gs_assert.h`) with file, line,
@@ -1179,16 +1179,16 @@ The scheduler is an object-model citizen (`scheduler.*` paths in the typed shell
 
 | Path                        | Description                                                |
 |-----------------------------|------------------------------------------------------------|
-| `scheduler.run [N]`         | Start execution; optionally stop after N instructions.     |
-| `scheduler.stop`            | Stop execution immediately.                                |
-| `scheduler.mode`            | Pacing mode: `"paced"` \| `"accelerated"` \| `"turbo"` (writable; strict: the legacy aliases are rejected). The host's setting, the same one as `pacing.mode`, reached through the running machine. |
-| `scheduler.cpi`             | Per-machine CPI constant; writable as a debug override (1..255). A checkpoint carries it, override included. |
-| `scheduler.speed`           | How fast the machine runs against the original (live, §10.6): the CPU multiplier in `paced` and `accelerated` (below 1 when the host cannot keep up, above 1 in `accelerated`), the measured emulated-to-host time ratio in `turbo`. Write `0` for auto (adaptive governor) or 1.0 .. 8.0 to pin the accelerated multiplier; the host's setting (`pacing.speed`). |
-| `scheduler.speed_auto`      | RO: true while the adaptive governor is choosing the speed (`speed = 0`). |
-| `scheduler.min_speed`       | Floor on the governor (0.25 .. 1.0, default 0.25): how far the CPU may slow on an overloaded host; 1.0 never slows it. The host's setting (`pacing.min_speed`). |
-| `scheduler.max_speed`       | Cap on the accelerated multiplier (1.0 .. 8.0, default 8): the governor's ceiling, and pinned speeds clamp to it. The host's setting (`pacing.max_speed`). |
-| `scheduler.running`         | True while executing (useful for scripts).                 |
-| `scheduler.cycles` / `.instr_count` | Cycle / instruction counters.                      |
+| `machine.scheduler.run [N]`         | Start execution; optionally stop after N instructions.     |
+| `machine.scheduler.stop`            | Stop execution immediately.                                |
+| `machine.scheduler.mode`            | Pacing mode: `"paced"` \| `"accelerated"` \| `"turbo"` (writable; strict: the legacy aliases are rejected). The host's setting, the same one as `pacing.mode`, reached through the running machine. |
+| `machine.scheduler.cpi`             | Per-machine CPI constant; writable as a debug override (1..255). A checkpoint carries it, override included. |
+| `machine.scheduler.speed`           | How fast the machine runs against the original (live, §10.6): the CPU multiplier in `paced` and `accelerated` (below 1 when the host cannot keep up, above 1 in `accelerated`), the measured emulated-to-host time ratio in `turbo`. Write `0` for auto (adaptive governor) or 1.0 .. 8.0 to pin the accelerated multiplier; the host's setting (`pacing.speed`). |
+| `machine.scheduler.speed_auto`      | RO: true while the adaptive governor is choosing the speed (`speed = 0`). |
+| `machine.scheduler.min_speed`       | Floor on the governor (0.25 .. 1.0, default 0.25): how far the CPU may slow on an overloaded host; 1.0 never slows it. The host's setting (`pacing.min_speed`). |
+| `machine.scheduler.max_speed`       | Cap on the accelerated multiplier (1.0 .. 8.0, default 8): the governor's ceiling, and pinned speeds clamp to it. The host's setting (`pacing.max_speed`). |
+| `machine.scheduler.running`         | True while executing (useful for scripts).                 |
+| `machine.scheduler.cycles` / `.instr_count` | Cycle / instruction counters.                      |
 | `events`                    | Dump the pending event queue with Δcycles and Δµs.         |
 
 The pacing setting itself is the host's, not the machine's: `pacing.mode`,

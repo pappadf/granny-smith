@@ -583,7 +583,7 @@ function routeErrLine(line: string): void {
 // The prompt, from the last line's result (seeded by seedPrompt).
 let cachedPrompt: string | null = null;
 
-// The terminal is its own client: a run it starts (`scheduler.run`) is
+// The terminal is its own client: a run it starts (`machine.scheduler.run`) is
 // its mode, and its Ctrl-C stops that and nothing else.
 export const CLIENT_TERMINAL = 2;
 
@@ -592,7 +592,7 @@ export const CLIENT_TERMINAL = 2;
 let foregroundJob: number | null = null;
 
 // Runs a terminal line as a script job (REQ_SCRIPT): the answer is the
-// shell's new prompt when the job ends -- after every `scheduler.run` in
+// shell's new prompt when the job ends -- after every `machine.scheduler.run` in
 // it has run to its stop -- or an error, which the interpreter has already
 // printed into the job's output.  Resolves when the job is over, to the
 // reason the line failed when the console has not already shown it (a
@@ -1104,13 +1104,13 @@ export async function setCpuEngine(choice: CpuEngineChoice): Promise<void> {
 }
 
 export async function pauseEmulator(): Promise<void> {
-  const res = await gsEval('scheduler.stop');
+  const res = await gsEval('machine.scheduler.stop');
   // On success the mode_ended event reflects the new state.
   if (!gsOk(res)) showNotification(`Pause failed: ${gsErrorText(res)}`, 'error');
 }
 
 export async function resumeEmulator(): Promise<void> {
-  const res = await gsEval('scheduler.run');
+  const res = await gsEval('machine.scheduler.run');
   if (!gsOk(res)) showNotification(`Resume failed: ${gsErrorText(res)}`, 'error');
 }
 

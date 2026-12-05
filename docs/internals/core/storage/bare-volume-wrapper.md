@@ -13,7 +13,7 @@ driver it names, and that driver is what puts the disk's volumes in the drive
 queue. The ROM's SCSI Manager mounts nothing by itself. Without a map and a
 driver, the disk is visible to SCSI probes and to nothing else.
 
-So `scsi.attach_hd` (every SCSI hard-disk attach: `machine.attach_hd`, the
+So `scsi.bus.attach_hd` (every SCSI hard-disk attach: `machine.attach_hd`, the
 `hd=` command-line argument, the web UI's `?hd0=`) **wraps** a bare volume:
 the guest sees a disk with a synthesised map and an in-tree driver in front of
 the untouched volume.

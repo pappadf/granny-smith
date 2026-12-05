@@ -49,13 +49,13 @@ local function row_iix_nomedia()
     -- Power-on blank is no longer all-zero (display sources cold-boot black),
     -- so compare against this machine's own blank rather than against 0.
     local blank = machine.screen.checksum()
-    scheduler.run(100000000)
+    machine.scheduler.run(100000000)
     assert(machine.id == "iix", "iix-nomedia: machine.id != iix")
     assert(machine.ram == 1024, "iix-nomedia: machine.ram != 1024")
     assert(machine.screen.width == 640, "iix-nomedia: screen.width != 640")
     assert(machine.screen.height == 480, "iix-nomedia: screen.height != 480")
     assert(machine.screen.checksum() ~= blank, "iix-nomedia: JMFB never painted")
-    mac.report_perf("suite-iix/iix-nomedia", scheduler.instr_count)
+    mac.report_perf("suite-iix/iix-nomedia", machine.scheduler.instr_count)
 end
 
 -- ---- iix-824gc-seat ---------------------------------------------------------
@@ -66,14 +66,14 @@ local function row_iix_824gc_seat()
     -- Power-on blank is no longer all-zero (display sources cold-boot black),
     -- so compare against this machine's own blank rather than against 0.
     local blank = machine.screen.checksum()
-    scheduler.run(100000000)
+    machine.scheduler.run(100000000)
     assert(machine.id == "iix", "iix-824gc-seat: machine.id != iix")
     assert(machine.nubus.slot[9].card.name == "Macintosh Display Card 8•24 GC", "iix-824gc-seat: slot $9 card != 8•24 GC")
     assert(machine.nubus.slot[9].card.declrom.present, "iix-824gc-seat: declaration ROM not present")
     assert(machine.nubus.slot[9].card.gc.state == "reset", "iix-824gc-seat: gc.state != reset in ROM-only boot")
     assert(machine.screen.width == 640, "iix-824gc-seat: screen.width != 640")
     assert(machine.screen.checksum() ~= blank, "iix-824gc-seat: 8•24 GC never painted")
-    mac.report_perf("suite-iix/iix-824gc-seat", scheduler.instr_count)
+    mac.report_perf("suite-iix/iix-824gc-seat", machine.scheduler.instr_count)
 end
 
 -- ---- iix-701-fd -------------------------------------------------------------
@@ -86,7 +86,7 @@ local function row_iix_701_fd()
     machine.floppy.drive[0].insert(sys_701)
     machine.rtc.pram.validate()
     machine.rtc.pram.poke(0x46, gs.bytes(0x002780a6a6000000, 8))
-    scheduler.run(40000000)
+    machine.scheduler.run(40000000)
     local spent = mac.wait_match("goldens/iix-7.0.1-640x480x1-finder.png", 900000000, 20000000)
     assert(machine.id == "iix", "iix-701-fd: machine.id != iix")
     assert(machine.ram == 8192, "iix-701-fd: machine.ram != 8192")
@@ -118,7 +118,7 @@ local function row_iix_portrait_603()
     machine.rtc.pram.poke(0x46, gs.bytes(0x002780a1a1000000, 8))
     -- Straight into the Welcome window (37..52M, measured): the machine's PRAM
     -- already skips the startup-drive wait.
-    scheduler.run(45000000)
+    machine.scheduler.run(45000000)
     assert(machine.id == "iix", "iix-portrait-603: machine.id != iix")
     assert(machine.ram == 4096, "iix-portrait-603: machine.ram != 4096")
     assert(machine.screen.width == 640, "iix-portrait-603: screen.width != 640")
@@ -133,7 +133,7 @@ local function row_iix_portrait_603()
     assert(machine.screen.height == 870, "iix-portrait-603: desktop lost the portrait raster")
     mac.check("goldens/iix-6.0.3-640x870x1-finder.png")
     mac.report_row("6.0.3", "jmfb", "fd-boot 640x870x1 portrait-desktop")
-    mac.report_perf("suite-iix/iix-portrait-603", scheduler.instr_count)
+    mac.report_perf("suite-iix/iix-portrait-603", machine.scheduler.instr_count)
 end
 
 -- ---- iix-71-extfd -----------------------------------------------------------
@@ -147,7 +147,7 @@ local function row_iix_71_extfd()
     machine.floppy.drive[0].insert(disk_tools_71)
     machine.rtc.pram.validate()
     machine.rtc.pram.poke(0x46, gs.bytes(0x002781a6a6000000, 8))
-    scheduler.run(75000000)
+    machine.scheduler.run(75000000)
     mac.wait_stable(600000000)
     assert(machine.id == "iix", "iix-71-extfd: machine.id != iix")
     assert(machine.ram == 16384, "iix-71-extfd: machine.ram != 16384")
@@ -160,7 +160,7 @@ local function row_iix_71_extfd()
     assert(machine.memory.peek.w(0xaf0) == 0, "iix-71-extfd: system error raised on FD1 insert (Finder bomb?)")
     mac.check("goldens/iix-7.1-640x480x2-fd1-mounted.png")
     mac.report_row("7.1", "jmfb", "fd-boot external-fd1")
-    mac.report_perf("suite-iix/iix-71-extfd", scheduler.instr_count)
+    mac.report_perf("suite-iix/iix-71-extfd", machine.scheduler.instr_count)
 end
 
 
@@ -190,8 +190,8 @@ end
 
 local function row_iix_gc_accel1()
     gc_boot_1bpp("accel")
-    machine.scsi.attach_hd(hd_608_gc, 0)
-    scheduler.run(200000000)
+    machine.scsi.bus.attach_hd(hd_608_gc, 0)
+    machine.scheduler.run(200000000)
     mac.wait_stable(600000000)
     assert(machine.nubus.slot[9].card.name == "Macintosh Display Card 8•24 GC", "iix-gc-accel1: slot $9 card != 8•24 GC")
     assert(machine.nubus.slot[9].card.gc.on == true, "iix-gc-accel1: accelerator did not turn on")
@@ -202,14 +202,14 @@ local function row_iix_gc_accel1()
     assert(machine.screen.height == 480, "iix-gc-accel1: screen height != 480")
     mac.check("goldens/iix-6.0.8-640x480x1-gc-finder.png")
     mac.report_row("6.0.8", "824gc", "hd-boot gc-accel-on rpc-counted")
-    mac.report_perf("suite-iix/iix-gc-accel1", scheduler.instr_count)
+    mac.report_perf("suite-iix/iix-gc-accel1", machine.scheduler.instr_count)
 end
 
 local function row_iix_gc_decline1()
     gc_boot_1bpp("decline")
     machine.nubus.slot[9].card.gc.force_decline = true
-    machine.scsi.attach_hd(hd_608_gc, 0)
-    scheduler.run(200000000)
+    machine.scsi.bus.attach_hd(hd_608_gc, 0)
+    machine.scheduler.run(200000000)
     mac.wait_stable(600000000)
     assert(machine.nubus.slot[9].card.gc.force_decline == true, "iix-gc-decline1: force_decline lost")
     assert(machine.nubus.slot[9].card.gc.on == true, "iix-gc-decline1: accelerator did not turn on")
@@ -219,7 +219,7 @@ local function row_iix_gc_decline1()
     assert(machine.screen.width == 640, "iix-gc-decline1: screen width != 640")
     -- The oracle: the SAME golden as the accel row above.
     mac.check("goldens/iix-6.0.8-640x480x1-gc-finder.png")
-    mac.report_perf("suite-iix/iix-gc-decline1", scheduler.instr_count)
+    mac.report_perf("suite-iix/iix-gc-decline1", machine.scheduler.instr_count)
 end
 
 -- ---- iix-jmfb-sweep ---------------------------------------------------------
@@ -251,7 +251,7 @@ local function sweep_cell(sense, sister, spid, w, h, settle, golden)
     -- window today (1 M-step sweep); under the old wait bypass three cells came ~5x
     -- later than their siblings. Runs are bit-reproducible, so a fixed instant
     -- is exact; re-measure every cell whenever boot timing changes.
-    scheduler.run(settle)
+    machine.scheduler.run(settle)
     assert(machine.screen.width == w, F"jmfb-sweep ${golden}: width != ${w}")
     assert(machine.screen.height == h, F"jmfb-sweep ${golden}: height != ${h}")
     assert(machine.rtc.pram.peek(0x48) == spid, F"jmfb-sweep ${golden}: savedMode rewritten by ROM")
@@ -262,8 +262,8 @@ local function sweep_cell(sense, sister, spid, w, h, settle, golden)
     -- 32-bit.  Step past such a bracket before the record reads the mode (a
     -- boot that really is 32-bit stays at 1 and still reports it).
     local k = 0
-    while debug.mac.globals.read("MMU32bit") == 1 and k < 100 do
-        scheduler.run(20000)
+    while machine.debug.mac.globals.read("MMU32bit") == 1 and k < 100 do
+        machine.scheduler.run(20000)
         k = k + 1
     end
     -- Claim the cell so the contract protects it: these are (card x geometry x
@@ -292,7 +292,7 @@ local function row_iix_jmfb_sweep()
     sweep_cell(0, gs.bytes(0x002781a7a7000000, 8), 0x81, 1152, 870, 50000000, "goldens/iix-jmfb-21in_rgb-1152x870-2bpp.png")
     sweep_cell(0, gs.bytes(0x002782a7a7000000, 8), 0x82, 1152, 870, 50000000, "goldens/iix-jmfb-21in_rgb-1152x870-4bpp.png")
     sweep_cell(0, gs.bytes(0x002783a7a7000000, 8), 0x83, 1152, 870, 50000000, "goldens/iix-jmfb-21in_rgb-1152x870-8bpp.png")
-    mac.report_perf("suite-iix/iix-jmfb-sweep", scheduler.instr_count)
+    mac.report_perf("suite-iix/iix-jmfb-sweep", machine.scheduler.instr_count)
 end
 
 -- ---- iix-75-hd --------------------------------------------------------------
@@ -320,8 +320,8 @@ local function row_iix_75_hd()
     -- wide) staged, and this row is a 640x480 cell.
     machine.boot{model = "iix", ram = 8192, video_card = "mdc_8_24", video_sense = 6, rom = vars.ROM}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(hd_75, 0)
-    scheduler.run(400000000)
+    machine.scsi.bus.attach_hd(hd_75, 0)
+    machine.scheduler.run(400000000)
     mac.wait_stable(1500000000)
     assert(machine.id == "iix", "iix-75-hd: machine.id != iix")
     assert(machine.ram == 8192, "iix-75-hd: machine.ram != 8192")
@@ -329,7 +329,7 @@ local function row_iix_75_hd()
     mac.assert_addr(false)
     mac.check_ex("goldens/iix-7.5-640x480x1-finder.png", 0, 440, 20, 640)
     mac.report_row("7.5", "jmfb", "hd-boot 5380")
-    mac.report_perf("suite-iix/iix-75-hd", scheduler.instr_count)
+    mac.report_perf("suite-iix/iix-75-hd", machine.scheduler.instr_count)
 end
 
 -- ---- iix-jmfb-refuse --------------------------------------------------------
@@ -351,7 +351,7 @@ end
 -- picture.
 local function row_iix_jmfb_refuse()
     machine.boot{model = "iix", ram = 8192, rom = vars.ROM}
-    scheduler.run(80000000)
+    machine.scheduler.run(80000000)
     assert(machine.screen.width == 640, "iix-jmfb-refuse: screen.width != 640")
     assert(machine.screen.height == 480, "iix-jmfb-refuse: screen.height != 480")
     local good = machine.screen.checksum()
@@ -380,7 +380,7 @@ local function row_iix_jmfb_refuse()
     machine.memory.poke.w(reg_rw, 0x0014)
     assert(machine.screen.height == 480, "iix-jmfb-refuse: descriptor did not recover after RowWords")
     assert(machine.screen.checksum() == good, "iix-jmfb-refuse: recovered picture differs after RowWords")
-    mac.report_perf("suite-iix/iix-jmfb-refuse", scheduler.instr_count)
+    mac.report_perf("suite-iix/iix-jmfb-refuse", machine.scheduler.instr_count)
 end
 
 -- ---- row dispatch -----------------------------------------------------------

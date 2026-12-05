@@ -64,7 +64,7 @@ export function makeRecording(
   const pngs = new Map<number, string>();
   const lines = [
     'machine.rtc.time = 3000000000',
-    `scheduler.run(${instructions})`,
+    `machine.scheduler.run(${instructions})`,
     'local paths = recorder.stop()',
     'local info = recorder.inspect(paths[1])',
     'echo(F"FRAMES ${info.frames}")',

@@ -26,7 +26,6 @@ static void floppy_notify_present(floppy_t *floppy, int drive, bool present);
 
 // Forward declarations — class descriptors are at the bottom of the file but
 // floppy_init / floppy_delete reference them.
-static const class_desc_t floppy_class;
 static const class_desc_t *floppy_class_for(int type);
 static const class_desc_t floppy_drive_class;
 static const class_desc_t floppy_drives_collection_class;
@@ -1463,11 +1462,21 @@ static const object_life_t floppy_class_life = {.save = floppy_class_life_save, 
     }
 FLOPPY_CLASS(floppy_iwm_class, "iwm", "The IWM floppy controller and its drives");
 FLOPPY_CLASS(floppy_swim_class, "swim", "The SWIM floppy controller (IWM and ISM modes) and its drives");
-FLOPPY_CLASS(floppy_class, "floppy", "The floppy drives a SWIM III or New Age controller cell drives");
+FLOPPY_CLASS(floppy_swim3_class, "swim3", "The SWIM III floppy controller cell and its drive");
+FLOPPY_CLASS(floppy_new_age_class, "new_age", "The New Age floppy controller and its drive");
 
 // The class of a controller of `type`.
 static const class_desc_t *floppy_class_for(int type) {
-    return type == FLOPPY_TYPE_IWM ? &floppy_iwm_class : type == FLOPPY_TYPE_SWIM ? &floppy_swim_class : &floppy_class;
+    switch (type) {
+    case FLOPPY_TYPE_IWM:
+        return &floppy_iwm_class;
+    case FLOPPY_TYPE_SWIM:
+        return &floppy_swim_class;
+    case FLOPPY_TYPE_SWIM3:
+        return &floppy_swim3_class;
+    default:
+        return &floppy_new_age_class;
+    }
 }
 
 // --- Controller node: the live register file, per variant -------------------

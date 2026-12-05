@@ -6,7 +6,7 @@
 --   - break set with a computed address
 --   - predicate assert (truthy and falsy with message)
 
-scheduler.run(50000)
+machine.scheduler.run(50000)
 
 -- Pure arithmetic substitution.
 echo(F"${1 + 2}")
@@ -17,8 +17,8 @@ echo(F"${machine.memory.rom_size + 1}")
 echo(F"${machine.cpu.pc + 4}")
 
 -- Computed breakpoint address.
-debug.breakpoints.add((machine.cpu.pc + 0x10))
-echo(F"${#debug.breakpoints.entries} breakpoints")
+machine.debug.breakpoints.add((machine.cpu.pc + 0x10))
+echo(F"${#machine.debug.breakpoints.entries} breakpoints")
 
 -- Predicate assert — truthy.
 assert(1 == 1)
@@ -44,6 +44,6 @@ assert(machine.ram == 1024, "named-arg shell-form ram")
 -- Call form: name=expr inside call parentheses; value is a full expression.
 local t0 = machine.boot{ram = 1024 * 2, model = "plus", rom = vars.ROM}
 assert(machine.ram == 2048, "named-arg call-form ram")
-scheduler.run(1000)
+machine.scheduler.run(1000)
 
 quit()

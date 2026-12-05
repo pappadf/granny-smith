@@ -31,6 +31,12 @@
 -- counters must be one set.
 if _G.__gs_mac then return _G.__gs_mac end
 local M = {}
+
+-- The first object whose class carries role `r` (floppy_drive, scsi_bus,
+-- serial, sound, rtc, ...), wherever the model puts it; nil when none.
+function M.role(r)
+  return find{role = r}[1]
+end
 _G.__gs_mac = M
 
 -- --- run-mode bindings (suites read but don't write these) ------------------
@@ -142,7 +148,7 @@ function M.check_ex2(ref, top, left, bottom, right, top2, left2, bottom2, right2
 end
 
 -- Sound goldens: stop the running capture and either match `ref` or, in
--- REGEN mode, write the capture to it. `machine.sound.capture.stop` takes
+-- REGEN mode, write the capture to it. `M.role('sound').capture.stop` takes
 -- an optional WAV path precisely for this, so sound goldens can be
 -- regenerated the same way screen goldens are — which matters because a
 -- capture window is host-specific: the same Sound Manager beep spans 5,423
@@ -156,13 +162,13 @@ end
 -- this as they are touched.
 function M.check_sound(ref, want_frames)
   if M.REGEN_MODE == "1" then
-    machine.sound.capture.stop(ref)
-    echo(F"REGEN sound ${ref}: captured ${machine.sound.capture.frames} frames (update the check_sound call to match)")
+    M.role('sound').capture.stop(ref)
+    echo(F"REGEN sound ${ref}: captured ${M.role('sound').capture.frames} frames (update the check_sound call to match)")
   else
-    machine.sound.capture.stop()
-    assert(machine.sound.capture.frames == want_frames,
-      F"sound ${ref}: capture length ${machine.sound.capture.frames}, want ${want_frames}")
-    machine.sound.match(ref)
+    M.role('sound').capture.stop()
+    assert(M.role('sound').capture.frames == want_frames,
+      F"sound ${ref}: capture length ${M.role('sound').capture.frames}, want ${want_frames}")
+    M.role('sound').match(ref)
   end
 end
 
@@ -201,7 +207,7 @@ function M.wait_until(cond, step, ceiling, what)
   local spent = 0
   while not cond() do
     assert(spent < ceiling, F"${what}: not reached within ${ceiling}")
-    scheduler.run(step)
+    machine.scheduler.run(step)
     spent = spent + step
   end
   return spent
@@ -217,7 +223,7 @@ local function wait_still(step, ceiling, what)
   local previous, stable, spent = 0, 0, 0
   while stable < 3 do
     assert(spent < ceiling, F"${what} within ${ceiling}")
-    scheduler.run(step)
+    machine.scheduler.run(step)
     spent = spent + step
     local now = machine.screen.checksum()
     if now == previous then stable = stable + 1 else stable = 0 end
@@ -246,7 +252,7 @@ function M.wait_match(golden, ceiling, step)
   end
   local spent = 0
   while spent < ceiling do
-    scheduler.run(step)
+    machine.scheduler.run(step)
     spent = spent + step
     if machine.screen.matches(golden) then return spent end
   end
@@ -266,12 +272,12 @@ end
 -- check()s afterwards.  Returns the instructions spent.
 function M.run_until_match(golden, ceiling, step)
   if M.REGEN_MODE == "1" and not M.have_media(golden) then
-    scheduler.run(ceiling)
+    machine.scheduler.run(ceiling)
     return ceiling
   end
   local spent = 0
   while spent < ceiling do
-    scheduler.run(step)
+    machine.scheduler.run(step)
     spent = spent + step
     if machine.screen.matches(golden) then return spent end
   end
@@ -286,7 +292,7 @@ end
 -- Returns the instructions spent.
 function M.reach(golden, head, ceiling, step)
   if M.REGEN_MODE == "1" and not M.have_media(golden) then
-    scheduler.run(head)
+    machine.scheduler.run(head)
     return head + M.wait_stable(ceiling)
   end
   return M.run_until_match(golden, head + ceiling, step)
@@ -295,12 +301,12 @@ end
 -- run_until_match, comparing outside the rectangle check_ex() excludes.
 function M.run_until_match_ex(golden, top, left, bottom, right, ceiling, step)
   if M.REGEN_MODE == "1" and not M.have_media(golden) then
-    scheduler.run(ceiling)
+    machine.scheduler.run(ceiling)
     return ceiling
   end
   local spent = 0
   while spent < ceiling do
-    scheduler.run(step)
+    machine.scheduler.run(step)
     spent = spent + step
     if machine.screen.matches(golden, top, left, bottom, right) then return spent end
   end
@@ -336,7 +342,7 @@ end
 
 -- Run until lowmem global `name` reads `want`, up to `ceiling`.
 function M.wait_global(name, want, ceiling)
-  return M.wait_until(function() return debug.mac.globals.read(name) == want end,
+  return M.wait_until(function() return machine.debug.mac.globals.read(name) == want end,
     5000000, ceiling, F"wait_global: ${name} != ${want}")
 end
 
@@ -356,7 +362,7 @@ end
 -- button changes, queued ones included), up to `ceiling`.  Returns the
 -- instructions spent.
 function M.wait_mouse_taken(ceiling)
-  return M.wait_until(function() return not machine.adb.mouse.pending end,
+  return M.wait_until(function() return not machine.input.mouse.pending end,
     250000, ceiling, "wait_mouse_taken: the guest did not take the mouse input")
 end
 
@@ -364,7 +370,7 @@ end
 -- transitions and the keyboard's own queue), up to `ceiling`.  Returns the
 -- instructions spent.
 function M.wait_keys_taken(ceiling)
-  return M.wait_until(function() return not machine.adb.keyboard.pending end,
+  return M.wait_until(function() return not machine.input.keyboard.pending end,
     250000, ceiling, "wait_keys_taken: the guest did not take the typed keys")
 end
 
@@ -379,12 +385,12 @@ end
 function M.settle(ceiling)
   local spent, still = 0, 0
   local previous = machine.screen.checksum()
-  local t = debug.mac.globals.read("Ticks")
+  local t = machine.debug.mac.globals.read("Ticks")
   while still < 4 and spent < ceiling do
-    scheduler.run(200000)
+    machine.scheduler.run(200000)
     spent = spent + 200000
-    if debug.mac.globals.read("Ticks") >= t + 5 then
-      t = debug.mac.globals.read("Ticks")
+    if machine.debug.mac.globals.read("Ticks") >= t + 5 then
+      t = machine.debug.mac.globals.read("Ticks")
       local now = machine.screen.checksum()
       if now == previous then still = still + 1 else still = 0 end
       previous = now
@@ -401,7 +407,7 @@ function M.settle_steps(step, ceiling)
   local spent, still = 0, 0
   local previous = machine.screen.checksum()
   while still < 4 and spent < ceiling do
-    scheduler.run(step)
+    machine.scheduler.run(step)
     spent = spent + step
     local now = machine.screen.checksum()
     if now == previous then still = still + 1 else still = 0 end
@@ -415,22 +421,22 @@ end
 -- command typed on a console that is the screen.  Returns the instructions
 -- spent.
 function M.type_settle(text, step, ceiling)
-  machine.adb.keyboard.type(text)
+  machine.input.keyboard.type(text)
   local spent = M.wait_keys_taken(ceiling)
   return spent + M.settle_steps(step, ceiling)
 end
 
 -- Drain and return what serial channel `ch` ("a" or "b") has transmitted.
 function M.serial_sent(ch)
-  if ch == "a" then return machine.scc.a.sent() end
-  return machine.scc.b.sent()
+  if ch == "a" then return M.role('serial').a.sent() end
+  return M.role('serial').b.sent()
 end
 
 -- Characters `receive` sent on serial channel `ch` that the guest has not
 -- read yet (still on the line, or in the receive FIFO).
 function M.serial_rx_pending(ch)
-  if ch == "a" then return machine.scc.a.rx_pending end
-  return machine.scc.b.rx_pending
+  if ch == "a" then return M.role('serial').a.rx_pending end
+  return M.role('serial').b.rx_pending
 end
 
 -- Type `text` on serial channel `ch` as a terminal on the cable would (one
@@ -441,9 +447,9 @@ end
 function M.serial_type(ch, text, ceiling)
   local queued
   if ch == "a" then
-    queued = machine.scc.a.receive(text)
+    queued = M.role('serial').a.receive(text)
   else
-    queued = machine.scc.b.receive(text)
+    queued = M.role('serial').b.receive(text)
   end
   assert(queued == #text, F"serial_type: the line took ${queued} of ${#text} characters")
   return M.wait_until(function() return M.serial_rx_pending(ch) <= 0 end,
@@ -457,7 +463,7 @@ end
 function M.run_until_sent(ch, needle, step, ceiling)
   local out, spent, slice = "", 0, step
   while not gs.contains(out, needle) and spent < ceiling do
-    scheduler.run(slice)
+    machine.scheduler.run(slice)
     spent = spent + slice
     out = out .. M.serial_sent(ch)
     if slice < step * 64 then slice = slice * 2 end
@@ -485,9 +491,9 @@ end
 M.RUN_TICKS_BUDGET = 16000000
 
 function M.run_ticks(n)
-  local t0 = debug.mac.globals.read("Ticks")
+  local t0 = machine.debug.mac.globals.read("Ticks")
   local ceiling = (n + 30) * M.RUN_TICKS_BUDGET
-  M.wait_until(function() return debug.mac.globals.read("Ticks") >= t0 + n end,
+  M.wait_until(function() return machine.debug.mac.globals.read("Ticks") >= t0 + n end,
     500000, ceiling,
     F"run_ticks: Ticks did not advance ${n} from ${t0} - has the guest left Mac OS?")
 end
@@ -498,12 +504,12 @@ end
 -- at `ticks` guest ticks, after which it simply goes on: a guest whose
 -- cursor task does not use CrsrNew loses nothing against the old fixed wait.
 function M.wait_cursor(ticks)
-  local t0 = debug.mac.globals.read("Ticks")
+  local t0 = machine.debug.mac.globals.read("Ticks")
   local spent = 0
-  while debug.mac.globals.read("CrsrNew") ~= 0 and debug.mac.globals.read("Ticks") < t0 + ticks do
+  while machine.debug.mac.globals.read("CrsrNew") ~= 0 and machine.debug.mac.globals.read("Ticks") < t0 + ticks do
     assert(spent < (ticks + 30) * M.RUN_TICKS_BUDGET,
       "wait_cursor: Ticks did not advance - has the guest left Mac OS?")
-    scheduler.run(50000)
+    machine.scheduler.run(50000)
     spent = spent + 50000
   end
   return spent
@@ -521,10 +527,10 @@ end
 -- runs on as soon as the guest has taken it rather than after a fixed
 -- 30 ticks.
 function M.click(x, y)
-  machine.adb.mouse.move(x, y, "global")
+  machine.input.mouse.move(x, y, "global")
   M.wait_cursor(20)
-  machine.adb.mouse.click(true)
-  machine.adb.mouse.click(false)
+  machine.input.mouse.click(true)
+  machine.input.mouse.click(false)
   M.wait_mouse_taken(100000000)
   M.run_ticks(2)
 end
@@ -534,14 +540,14 @@ end
 -- second press in the same tick as the first release, the Finder (7.5 on the
 -- IIci, measured) takes them as two single clicks.
 function M.double_click(x, y)
-  machine.adb.mouse.move(x, y, "global")
+  machine.input.mouse.move(x, y, "global")
   M.wait_cursor(20)
-  machine.adb.mouse.click(true)
-  machine.adb.mouse.click(false)
+  machine.input.mouse.click(true)
+  machine.input.mouse.click(false)
   M.wait_mouse_taken(100000000)
   M.run_ticks(2)
-  machine.adb.mouse.click(true)
-  machine.adb.mouse.click(false)
+  machine.input.mouse.click(true)
+  machine.input.mouse.click(false)
   M.wait_mouse_taken(100000000)
 end
 
@@ -550,24 +556,24 @@ end
 -- pinned to the boot's exact timeline -- the speech-recognition rows, where
 -- which take the recognizer lands moves with any change to it.
 function M.click_fixed(x, y)
-  machine.adb.mouse.move(x, y, "global")
+  machine.input.mouse.move(x, y, "global")
   M.run_ticks(20)
-  machine.adb.mouse.click(true)
+  machine.input.mouse.click(true)
   M.run_ticks(4)
-  machine.adb.mouse.click(false)
+  machine.input.mouse.click(false)
   M.run_ticks(6)
 end
 
 function M.double_click_fixed(x, y)
-  machine.adb.mouse.move(x, y, "global")
+  machine.input.mouse.move(x, y, "global")
   M.run_ticks(20)
-  machine.adb.mouse.click(true)
+  machine.input.mouse.click(true)
   M.run_ticks(4)
-  machine.adb.mouse.click(false)
+  machine.input.mouse.click(false)
   M.run_ticks(6)
-  machine.adb.mouse.click(true)
+  machine.input.mouse.click(true)
   M.run_ticks(4)
-  machine.adb.mouse.click(false)
+  machine.input.mouse.click(false)
 end
 
 -- Apple menu → first item ("About ...") via a fixed guest-tick render
@@ -584,15 +590,15 @@ function M.about_box()
   -- need tens of ticks to track a warp, and the threshold varies per
   -- machine — measured on the IIci, 8 ticks (~0.8 M instructions there)
   -- opens nothing while 30 works everywhere tried.
-  machine.adb.mouse.move(50, 50, "global")
+  machine.input.mouse.move(50, 50, "global")
   M.run_ticks(30)
-  machine.adb.mouse.move(25, 10, "global")
+  machine.input.mouse.move(25, 10, "global")
   M.run_ticks(20)
-  machine.adb.mouse.click(true)
+  machine.input.mouse.click(true)
   M.run_ticks(40)
-  machine.adb.mouse.move(25, 30, "global")
+  machine.input.mouse.move(25, 30, "global")
   M.run_ticks(40)
-  machine.adb.mouse.click(false)
+  machine.input.mouse.click(false)
   M.run_ticks(150)
 end
 
@@ -602,13 +608,13 @@ end
 -- never commits the selection, so the About window never opens; plain
 -- positional moves work. Rows on ADB machines use about_box() above.
 function M.about_box_quad()
-  machine.adb.mouse.move(14, 8)
+  machine.input.mouse.move(14, 8)
   M.run_ticks(20)
-  machine.adb.mouse.click(true)
+  machine.input.mouse.click(true)
   M.run_ticks(30)
-  machine.adb.mouse.move(25, 30)
+  machine.input.mouse.move(25, 30)
   M.run_ticks(30)
-  machine.adb.mouse.click(false)
+  machine.input.mouse.click(false)
   M.run_ticks(150)
 end
 
@@ -635,7 +641,7 @@ end
 -- holds unrelated lowmem (measured: it reads $70 on a Plus under 6.0.8),
 -- so those rows must not call this.
 function M.assert_addr(want32)
-  local m = debug.mac.globals.read("MMU32bit")
+  local m = machine.debug.mac.globals.read("MMU32bit")
   -- A value outside {0,1} means the guest never wrote the global — in
   -- practice the machine did not finish booting, and the byte is
   -- uninitialised memory. (Measured 2026-07-28: a IIci at 5 MB reads
@@ -682,7 +688,7 @@ end
 -- socket: the LC) logical is physical, and it reads the bus directly.
 function M.boxflag()
   if gs.try(function() return machine.cpu.msr end, nil) ~= nil then
-    while (machine.cpu.msr & 0x4000) == 0 do scheduler.run(1000) end
+    while (machine.cpu.msr & 0x4000) == 0 do machine.scheduler.run(1000) end
   end
   if gs.try(function() return machine.cpu.mmu end, nil) == nil then
     return machine.memory.peek.b(0xCB3)
@@ -785,7 +791,7 @@ local function settle_rest(s)
     M.wait_until(function()
       return machine.memory.peek.l(0x910) == 0x0646696E and machine.memory.peek.w(0x914) == 0x6465
     end, 20000000, s.ceiling, "the Finder never became the current application")
-    scheduler.run(s.tail)
+    machine.scheduler.run(s.tail)
   elseif kind ~= "run" then
     error("boot_finder: unknown settle strategy " .. tostring(kind))
   end
@@ -795,7 +801,7 @@ end
 --   label            the row (assertion messages)
 --   model, rom, ram  machine.boot's; `boot` adds further named arguments
 --                    (pci_card, slots, config)
---   rtc              machine.rtc.time, set before the media go in
+--   rtc              the RTC's time, set before the media go in
 --   fd / hd          the boot floppy (drive 0) / SCSI disk (ID 0)
 --   setup            fn() run after the media, before the first instruction
 --   keys, keys_for   ADB raw key codes held from power-on for keys_for
@@ -812,35 +818,35 @@ end
 --                    the machine to 68k user mode, see boxflag)
 --   w, h, d          the screen geometry and depth, asserted when given
 --                    (REGEN echoes the depth instead of asserting it)
--- machine.id, machine.ram and debug.mac.os are always asserted.
+-- machine.id, machine.ram and machine.debug.mac.os are always asserted.
 function M.boot_finder(t)
   local label = t.label
   local doc = {model = t.model, ram = t.ram, rom = t.rom}
   for k, v in pairs(t.boot or {}) do doc[k] = v end
   machine.boot(doc)
-  if t.rtc then machine.rtc.time = t.rtc end
-  if t.fd then machine.floppy.drive[0].insert(t.fd) end
-  if t.hd then machine.scsi.attach_hd(t.hd, 0) end
+  if t.rtc then M.role('rtc').time = t.rtc end
+  if t.fd then M.role('floppy_drive').insert(t.fd) end
+  if t.hd then machine.attach_hd(t.hd, 0) end
   if t.setup then t.setup() end
   if t.keys then
-    for _, k in ipairs(t.keys) do machine.adb.keyboard.down(k) end
-    scheduler.run(t.keys_for)
-    for _, k in ipairs(t.keys) do machine.adb.keyboard.up(k) end
+    for _, k in ipairs(t.keys) do machine.input.keyboard.down(k) end
+    machine.scheduler.run(t.keys_for)
+    for _, k in ipairs(t.keys) do machine.input.keyboard.up(k) end
   end
   local s = t.settle
-  if s.head then scheduler.run(s.head) end
+  if s.head then machine.scheduler.run(s.head) end
   if s.at_head then s.at_head() end
   settle_rest(s)
   if t.dismiss then
     M.check_rect(t.dismiss[1], t.finder_ex)
     -- The alert comes up while the extensions load, before the cursor
     -- task and Ticks are reliably running: fixed budgets, not tick waits
-    machine.adb.mouse.move(t.dismiss[2], t.dismiss[3], "global")
-    scheduler.run(5000000)
-    machine.adb.mouse.click(true)
-    scheduler.run(2000000)
-    machine.adb.mouse.click(false)
-    scheduler.run(10000000)
+    machine.input.mouse.move(t.dismiss[2], t.dismiss[3], "global")
+    machine.scheduler.run(5000000)
+    machine.input.mouse.click(true)
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(10000000)
     settle_rest(s)
   end
   assert(machine.id == t.model, F"${label}: machine.id ${machine.id}, want ${t.model}")
@@ -849,14 +855,14 @@ function M.boot_finder(t)
     assert(machine.rom.id == t.rom_id, F"${label}: rom.id ${machine.rom.id}, want ${t.rom_id}")
   end
   if t.boot_drive then
-    local bd = debug.mac.globals.read("BootDrive")
+    local bd = machine.debug.mac.globals.read("BootDrive")
     assert(bd == t.boot_drive, F"${label}: BootDrive ${bd:04x}, want ${t.boot_drive:04x}")
   end
   if t.dserr then
-    local e = debug.mac.globals.read("DSErrCode")
+    local e = machine.debug.mac.globals.read("DSErrCode")
     assert(e == 0, F"${label}: system error ${e:04x} during startup")
   end
-  assert(debug.mac.os, F"${label}: the Finder is up but debug.mac.os is false")
+  assert(machine.debug.mac.os, F"${label}: the Finder is up but machine.debug.mac.os is false")
   if t.box then
     local b = M.boxflag()
     assert(b == t.box, F"${label}: BoxFlag ${b}, want ${t.box}")
@@ -888,7 +894,7 @@ end
 --                    "builtin", feature to "fd-boot about" / "hd-boot about")
 --   suite            the @@PERF row is suite .. "/" .. label
 function M.about_row(t)
-  local t0 = scheduler.host_user_ns
+  local t0 = machine.scheduler.host_user_ns
   M.boot_finder(t)
   if t.check then t.check() end
   if t.before_finder then t.before_finder() end
@@ -898,7 +904,7 @@ function M.about_row(t)
   M.check_about_at(t.about, {clock = t.clock, layout = t.about_layout})
   if t.mips then M.mips_floor(t.label, t0, t.mips) end
   M.report_row(t.system, t.card or "builtin", t.feature or ((t.fd and "fd" or "hd") .. "-boot about"))
-  M.report_perf(t.suite .. "/" .. t.label, scheduler.instr_count)
+  M.report_perf(t.suite .. "/" .. t.label, machine.scheduler.instr_count)
 end
 
 -- The System 7.6 "Install 1" floppy through a PowerPC's SWIM3: build `model`
@@ -907,9 +913,9 @@ end
 -- against `golden` (the menu bar excluded).  The caller asserts identity.
 function M.boot_install1(model, ram, rom, rtc, fd, golden)
   machine.boot{model = model, ram = ram, rom = rom}
-  machine.rtc.time = rtc
-  machine.floppy.drive[0].insert(fd)
-  assert(machine.floppy.drive[0].present, "boot floppy not in FD0")
+  M.role('rtc').time = rtc
+  M.role('floppy_drive').insert(fd)
+  assert(M.role('floppy_drive').present, "boot floppy not in FD0")
   M.run_until_match_ex(golden, 0, 440, 20, 640, 7600000000, 250000000)
   M.check_ex(golden, 0, 440, 20, 640)
 end
@@ -968,13 +974,13 @@ function M.report_perf(row, instr)
 end
 
 -- Host-throughput floor (coarse, 3-5x below healthy): t0 is a
--- scheduler.host_user_ns snapshot from before the row's runs. Disabled
+-- machine.scheduler.host_user_ns snapshot from before the row's runs. Disabled
 -- by --var PERF_FLOORS=off (the Valgrind runner).
 function M.mips_floor(label, t0, floor_mips)
-  local mips = scheduler.instr_count * 1000 // (scheduler.host_user_ns - t0)
+  local mips = machine.scheduler.instr_count * 1000 // (machine.scheduler.host_user_ns - t0)
   echo(F"${label}: ${mips} MIPS")
   if (vars.PERF_FLOORS or "on") ~= "off" then
-    assert(scheduler.instr_count * 1000000000 // (scheduler.host_user_ns - t0) > floor_mips * 1000000,
+    assert(machine.scheduler.instr_count * 1000000000 // (machine.scheduler.host_user_ns - t0) > floor_mips * 1000000,
       F"${label}: emulator throughput below ${floor_mips} MIPS")
   end
 end
@@ -1005,7 +1011,7 @@ local function cov_record(system, card, feature, addr32)
 end
 
 function M.report_row(system, card, feature)
-  cov_record(system, card, feature, tostring(debug.mac.globals.read("MMU32bit") == 1))
+  cov_record(system, card, feature, tostring(machine.debug.mac.globals.read("MMU32bit") == 1))
 end
 
 -- The same record for a row running an OS other than Mac OS (MkLinux, AIX,

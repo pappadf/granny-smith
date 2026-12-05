@@ -213,28 +213,28 @@ to not break this rule in the first place.
 
 **Logpoints (`src/core/debug/debug.c`):**
 - PC logpoints emit a log message when the CPU executes a specific address or range, without stopping
-- Set via shell (named arguments): `debug.logpoints.add addr=<addr> [message="…"] [category=<name>] [level=<n>]`
+- Set via shell (named arguments): `machine.debug.logpoints.add addr=<addr> [message="…"] [category=<name>] [level=<n>]`
 - The default category is `logpoint` for PC logpoints; enable it with `log.set logpoint 10`
 - Memory logpoints fire on **read** or **write** accesses without halting:
-  - `debug.logpoints.add addr=<addr> mode=write width=l message="…"` — log every write (`mode=read` / `mode=rw` likewise; `width` is `b`/`w`/`l`)
+  - `machine.debug.logpoints.add addr=<addr> mode=write width=l message="…"` — log every write (`mode=read` / `mode=rw` likewise; `width` is `b`/`w`/`l`)
   - Default category is `memory` (enable with `log.set memory 1`)
   - `message=` is a fire-time template (see `docs/internals/core/lua/lua.md`, "Conditions and templates"): `${machine.cpu.pc}` splices any expression, `${value:08x}` formats; `$value`, `$addr`, `$size` are per-fire bindings
-  - A breakpoint condition (`debug.breakpoints.add addr condition='…'`) is a Lua expression; `$pc`, `&&`, `||`, `!=` are accepted too
+  - A breakpoint condition (`machine.debug.breakpoints.add addr condition='…'`) is a Lua expression; `$pc`, `&&`, `||`, `!=` are accepted too
   - Implemented without slowing the fast path: covered pages are zeroed in the
     SoA arrays so only logged pages take the slow-path penalty (see `docs/internals/core/memory/memory.md`)
-- Bus-error / exception trace ring is always on; dump with `debug.exceptions [filter]`,
+- Bus-error / exception trace ring is always on; dump with `machine.debug.exceptions [filter]`,
   stream live with `log.set exceptions 1`
 
-**Watchpoints (`debug.watchpoints`):** a memory logpoint that **stops** the machine
+**Watchpoints (`machine.debug.watchpoints`):** a memory logpoint that **stops** the machine
 after the instruction that makes the access, instead of logging:
-- `debug.watchpoints.add addr=<addr> [mode=write|read|rw] [width=b|w|l] [end=<addr>] [space=logical|physical]`
+- `machine.debug.watchpoints.add addr=<addr> [mode=write|read|rw] [width=b|w|l] [end=<addr>] [space=logical|physical]`
   (mode defaults to `write`); the hit is printed with the address, value, access kind and PC
 - Entries carry `addr`, `end_addr`, `mode`, `space`, `enabled` (writable), `hit_count`, `id` and
-  `remove()`; the count is `debug.watchpoints.count`; `debug.watchpoints.clear` removes them all
+  `remove()`; the count is `machine.debug.watchpoints.count`; `machine.debug.watchpoints.clear` removes them all
 - Same page machinery as memory logpoints, and the same semantics on 68K and PowerPC; a
-  watchpoint is never listed under `debug.logpoints`
+  watchpoint is never listed under `machine.debug.logpoints`
 
-**In Playwright E2E tests:** Use `await runCommand(page, 'log.set <category> <level>')` or `await runCommand(page, 'debug.logpoints.add ...')` to enable logging or set logpoints programmatically.
+**In Playwright E2E tests:** Use `await runCommand(page, 'log.set <category> <level>')` or `await runCommand(page, 'machine.debug.logpoints.add ...')` to enable logging or set logpoints programmatically.
 
 ## Coding Guidelines
 
@@ -265,20 +265,20 @@ simulated network are its siblings at the root:
   `mmu.peek(addr, [size], [space])` the same way —
   `docs/internals/core/debug/debug_mmu.md`),
   `machine.memory`, `machine.rom`, `machine.via1`/`via2`,
-  `machine.scc`, `machine.rtc`, `machine.adb.keyboard` / `machine.adb.mouse`
+  `machine.serial`, `machine.rtc`, `machine.input.keyboard` / `machine.input.mouse`
   (the input path on every machine; the node is *labelled* ADB only where
   there is an ADB bus — "COPS" on a Lisa, "Keyboard & Mouse" on a Plus),
-  `machine.floppy.drive[N].image`, `machine.scsi.device[N].image` (one
+  `machine.floppy.drive[N].image`, `machine.scsi.bus.device[N].image` (one
   `image` node under every drive and in `files.images[N]`:
   `docs/internals/core/storage/image_kind.md` §3),
   `machine.sound`, `machine.screen`, `machine.nubus` / `machine.pci` (only
   on a machine with that bus; `slot[N]` collections with a node for every
   declared slot, `empty` true and no `card` child when nothing is seated);
   the AV machines add
-  `machine.dsp` (the DSP3210 aux core), `machine.videoin` and
-  `machine.audioin` (host camera/microphone source surfaces). (Lisa adds
-  `machine.hd` (ProFile, `machine.hd.image`) and `machine.power`; the G3
-  desktop adds `machine.ata.device[U].image`.)
+  `machine.dsp` (the DSP3210 aux core), `machine.cuda.i2c.digitizer` and
+  `machine.board.psc.sound.audioin` (host camera/microphone source surfaces). (Lisa adds
+  `machine.hd` (ProFile, `machine.disk.image`) and `machine.power`; the G3
+  desktop adds `machine.board.grackle.heathrow.ata.channel[c].device[d].image`.)
 - **emulator services** (siblings of `machine`, in this fixed root order):
   `scheduler`, `checkpoint`, `recorder` (the screen and sound to a
   lossless `.mkv` on the guest's clock: `recorder.start(path)` /
@@ -295,7 +295,7 @@ simulated network are its siblings at the root:
 - **root verbs**: `objects`, `attributes`, `methods`, `help`, `echo`,
   `quit`, `time` (`assert` is a statement keyword).
 
-Hardware paths are model-independent: `machine.scsi.device[0]` means the
+Hardware paths are model-independent: `machine.scsi.bus.device[0]` means the
 same on a Plus, a IIcx, and a Lisa. The `$reg` aliases (`$pc`, `$d0`, …)
 still resolve (now to `machine.cpu.*`). On the PowerPC machines (pm6100/
 pm7100/pm8100, the TNT pm7500/pm8500/pm9500 and the beige G3 pmg3dt/
@@ -322,7 +322,7 @@ children are globals, and
   machine.cpu.d0 = 0x1234               -- typed write
   machine.cpu.step(1000)                -- method call
   machine.boot{model = "plus", rom = vars.ROM}   -- named arguments: a trailing table
-  local t0 = scheduler.host_user_ns
+  local t0 = machine.scheduler.host_user_ns
   echo(F"pc=${machine.cpu.pc:08x}")     -- F"…" templates; gs.try, gs.ok, gs.bytes
 
 A tree error is a Lua error (`pcall`, `gs.try`); the first uncaught one

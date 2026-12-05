@@ -6,7 +6,7 @@ local failures = {}
 -- (a) The drive count: a IIci booted with its default configuration has one
 -- floppy drive.
 machine.boot{model = "iici", rom = roms .. "iici-368cadfe.rom", config = "{}"}
-scheduler.run(40000000)
+machine.scheduler.run(40000000)
 local before = machine.floppy.drive.count
 assert(checkpoint.save(w .. "/iici.gs"), "iici: save failed")
 assert(checkpoint.load(w .. "/iici.gs"), "iici: load failed")
@@ -18,12 +18,12 @@ if after ~= before then failures[#failures + 1] = F"iici: ${before} floppy drive
 -- sense lines must come up with the same screen as one never saved.
 local function pm7200(save_load)
   machine.boot{model = "pm7200", rom = roms .. "pm7500-pm8500-pm9500-96cd923d.rom", ram = 16384}
-  scheduler.run(1000)
+  machine.scheduler.run(1000)
   if save_load then
     assert(checkpoint.save(w .. "/pm7200.gs"), "pm7200: save failed")
     assert(checkpoint.load(w .. "/pm7200.gs"), "pm7200: load failed")
   end
-  scheduler.run(600000000)
+  machine.scheduler.run(600000000)
   return F"${machine.screen.width}x${machine.screen.height} checksum ${machine.screen.checksum()}"
 end
 local control = pm7200(false)

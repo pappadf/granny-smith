@@ -39,11 +39,11 @@ local hd_71 = "../../data/systems/system_7_1_20mb_24ac_cd_32bit.img"
 local function plus_fd_row(label, ram, media, golden, ceiling)
     machine.boot{model = "plus", ram = ram, rom = vars.ROM}
     -- At reset the ROM is not Mac OS yet: the machine watch's Mac OS
-    -- detectors wait for ROMBase to point at the ROM (debug.mac.os)
-    assert(not debug.mac.os, F"${label}: debug.mac.os at reset")
+    -- detectors wait for ROMBase to point at the ROM (machine.debug.mac.os)
+    assert(not machine.debug.mac.os, F"${label}: machine.debug.mac.os at reset")
     machine.floppy.drive[0].insert(media)
     local spent = mac.wait_match(golden, ceiling, 5000000)
-    assert(debug.mac.os, F"${label}: the Finder is up but debug.mac.os is false")
+    assert(machine.debug.mac.os, F"${label}: the Finder is up but machine.debug.mac.os is false")
     assert(machine.id == "plus", F"${label}: machine.id != plus")
     assert(machine.ram == ram, F"${label}: machine.ram != ${ram}")
     assert(machine.screen.width == 512, F"${label}: screen.width != 512")
@@ -58,18 +58,18 @@ end
 -- seed), so the ROM skips its own PRAMInit and the window holds 15112 frames.
 local function row_plus_beep()
     machine.boot{model = "plus", ram = 1024, rom = vars.ROM}
-    machine.sound.capture.start()
-    scheduler.run(1000000)
-    machine.sound.capture.stop()
-    assert(machine.sound.capture.frames == 15112, F"plus-beep: capture length ${machine.sound.capture.frames}, want 15112")
-    machine.sound.match("goldens/plus-beep.wav")
-    mac.report_perf("suite-plus/plus-beep", scheduler.instr_count)
+    machine.board.sound.capture.start()
+    machine.scheduler.run(1000000)
+    machine.board.sound.capture.stop()
+    assert(machine.board.sound.capture.frames == 15112, F"plus-beep: capture length ${machine.board.sound.capture.frames}, want 15112")
+    machine.board.sound.match("goldens/plus-beep.wav")
+    mac.report_perf("suite-plus/plus-beep", machine.scheduler.instr_count)
 end
 
 -- ---- the floppy rows --------------------------------------------------------
 
 local function row_plus_20_fd()
-    local t0 = scheduler.host_user_ns
+    local t0 = machine.scheduler.host_user_ns
     local spent = plus_fd_row("plus-20-fd", 1024, ssw_20, "goldens/plus-2.0-512x342-finder.png", 80000000)
     mac.mips_floor("plus-20-fd", t0, 20)
     mac.report_row("2.0", "builtin", "fd-boot iwm 400k-gcr")
@@ -77,7 +77,7 @@ local function row_plus_20_fd()
 end
 
 local function row_plus_32_fd()
-    local t0 = scheduler.host_user_ns
+    local t0 = machine.scheduler.host_user_ns
     local spent = plus_fd_row("plus-32-fd", 2048, ssw_32, "goldens/plus-3.2-512x342-finder.png", 90000000)
     mac.mips_floor("plus-32-fd", t0, 20)
     mac.report_row("3.2", "builtin", "fd-boot iwm 400k-gcr")
@@ -87,7 +87,7 @@ end
 -- NEW ROW: System 4.1 — one of the single-disk system images that sat unused in
 -- tests/data, on the asymmetric two-bank RAM config.
 local function row_plus_4x_fd()
-    local t0 = scheduler.host_user_ns
+    local t0 = machine.scheduler.host_user_ns
     local spent = plus_fd_row("plus-4x-fd", 2560, sys_41, "goldens/plus-4.1-512x342-finder.png", 90000000)
     mac.mips_floor("plus-4x-fd", t0, 20)
     mac.report_row("4.1", "builtin", "fd-boot iwm 400k-gcr")
@@ -95,7 +95,7 @@ local function row_plus_4x_fd()
 end
 
 local function row_plus_42_fd()
-    local t0 = scheduler.host_user_ns
+    local t0 = machine.scheduler.host_user_ns
     local spent = plus_fd_row("plus-42-fd", 4096, ssw_42, "goldens/plus-4.2-512x342-finder.png", 100000000)
     mac.mips_floor("plus-42-fd", t0, 20)
     mac.report_row("4.2", "builtin", "fd-boot iwm 800k-gcr")
@@ -110,7 +110,7 @@ end
 local function row_plus_608_fd()
     machine.boot{model = "plus", ram = 2048, rom = vars.ROM}
     machine.floppy.drive[0].insert(ssw_608)
-    scheduler.run(30000000)
+    machine.scheduler.run(30000000)
     mac.wait_stable(300000000)
     assert(machine.ram == 2048, "plus-608-fd: machine.ram != 2048")
     mac.check("goldens/plus-6.0.8-512x342-finder.png")
@@ -126,15 +126,15 @@ local function row_plus_608_fd()
     mac.check("goldens/plus-6.0.8-512x342-init-dialog.png")
 
     -- Eject. Quadrature-mouse machine: plain positional moves, no warp.
-    machine.adb.mouse.move(157, 155)
+    machine.input.mouse.move(157, 155)
     mac.run_ticks(6)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(6)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.wait_stable(300000000)
     assert(machine.floppy.drive[1].present == false, "plus-608-fd: blank floppy still present after Eject")
     mac.check("goldens/plus-6.0.8-512x342-after-eject.png")
-    mac.report_perf("suite-plus/plus-608-fd", scheduler.instr_count)
+    mac.report_perf("suite-plus/plus-608-fd", machine.scheduler.instr_count)
 end
 
 -- ---- plus-71-hd -------------------------------------------------------------
@@ -152,23 +152,23 @@ end
 local function row_plus_71_hd()
     machine.boot{model = "plus", ram = 4096, rom = vars.ROM}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(hd_71, 0)
-    scheduler.run(60000000)
+    machine.scsi.bus.attach_hd(hd_71, 0)
+    machine.scheduler.run(60000000)
     mac.wait_stable(1200000000)
     assert(machine.id == "plus", "plus-71-hd: machine.id != plus")
     assert(machine.screen.width == 512, "plus-71-hd: screen.width != 512")
     mac.check("goldens/plus-7.1-512x342-fsaccess-dialog.png")
 
     -- Continue (quadrature mouse: plain positional moves, no warp).
-    machine.adb.mouse.move(357, 245)
+    machine.input.mouse.move(357, 245)
     mac.run_ticks(8)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(8)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.wait_stable(900000000)
     mac.check("goldens/plus-7.1-512x342-finder.png")
     mac.report_row("7.1", "builtin", "hd-boot scsi fs-access-dialog")
-    mac.report_perf("suite-plus/plus-71-hd", scheduler.instr_count)
+    mac.report_perf("suite-plus/plus-71-hd", machine.scheduler.instr_count)
 end
 
 -- ---- plus-keyboard ----------------------------------------------------------
@@ -191,49 +191,49 @@ end
 
 local function row_plus_keyboard()
     machine.boot{model = "plus", ram = 4096, rom = vars.ROM}
-    machine.scsi.attach_hd(hd_71, 0)
-    scheduler.run(60000000)
+    machine.scsi.bus.attach_hd(hd_71, 0)
+    machine.scheduler.run(60000000)
     mac.wait_stable(1200000000)
 
     -- KbdType is non-zero once the Model Number handshake has completed
     -- (Guide 2e p.281: the first command the computer sends is Model Number,
     -- and normal Inquiry operation only begins after a successful reply).
-    assert(debug.mac.globals.read("KbdType") ~= 0, "plus-keyboard: keyboard handshake did not complete")
+    assert(machine.debug.mac.globals.read("KbdType") ~= 0, "plus-keyboard: keyboard handshake did not complete")
 
     -- Positive control.  Space is $31 -- deliberately NOT X ($07), because X
     -- is the very bit keypad Clear used to collide with, and a control that
     -- shared the bit under test would mask the defect it is there to catch.
-    machine.adb.keyboard.down(0x31)
+    machine.input.keyboard.down(0x31)
     mac.run_ticks(10)
     assert(keymap_bit(0x31) == 1, "plus-keyboard: control key (space) did not reach KeyMap -- oracle not live")
-    machine.adb.keyboard.up(0x31)
+    machine.input.keyboard.up(0x31)
     mac.run_ticks(10)
     assert(keymap_bit(0x31) == 0, "plus-keyboard: control key (space) stuck down")
 
     -- Keypad Clear must be $47, not X ($07).
-    machine.adb.keyboard.down(0x47)
+    machine.input.keyboard.down(0x47)
     mac.run_ticks(10)
     assert(keymap_bit(0x47) == 1, "plus-keyboard: keypad Clear did not set $47")
     assert(keymap_bit(0x07) == 0, "plus-keyboard: keypad Clear also typed X ($07)")
-    machine.adb.keyboard.up(0x47)
+    machine.input.keyboard.up(0x47)
     mac.run_ticks(10)
 
     -- The four Shift-prefixed operators.  On a Plus the keypad symbol and its
     -- arrow SHARE the key code, so the assertion is not "not the arrow bit" --
     -- it is that Shift is down alongside it.  Shift is $38.
-    machine.adb.keyboard.down(0x45)
+    machine.input.keyboard.down(0x45)
     mac.run_ticks(10)
     assert(keymap_bit(0x38) == 1, "plus-keyboard: keypad + did not assert Shift")
-    machine.adb.keyboard.up(0x45)
+    machine.input.keyboard.up(0x45)
     mac.run_ticks(10)
     -- ... and the Shift latch must clear on release, or every later keystroke
     -- arrives shifted.  This is the guard on the inferred $F1 release byte.
     assert(keymap_bit(0x38) == 0, "plus-keyboard: Shift latch stuck down after keypad + release")
 
-    machine.adb.keyboard.down(0x4B)
+    machine.input.keyboard.down(0x4B)
     mac.run_ticks(10)
     assert(keymap_bit(0x38) == 1, "plus-keyboard: keypad / did not assert Shift")
-    machine.adb.keyboard.up(0x4B)
+    machine.input.keyboard.up(0x4B)
     mac.run_ticks(10)
     assert(keymap_bit(0x38) == 0, "plus-keyboard: Shift latch stuck down after keypad / release")
 
@@ -242,17 +242,17 @@ local function row_plus_keyboard()
     -- nothing else, while adb.c's own argument doc promised
     -- `Key name ("return"/"esc"/"a"/...)`.  Letters and digits now resolve
     -- through the layout table that was already there.
-    machine.adb.keyboard.down("a")
+    machine.input.keyboard.down("a")
     mac.run_ticks(10)
     assert(keymap_bit(0x00) == 1, "plus-keyboard: keyboard.press(\"a\") did not resolve")
-    machine.adb.keyboard.up("a")
+    machine.input.keyboard.up("a")
     mac.run_ticks(10)
     assert(keymap_bit(0x00) == 0, "plus-keyboard: 'a' stuck down")
 
-    machine.adb.keyboard.down("7")
+    machine.input.keyboard.down("7")
     mac.run_ticks(10)
     assert(keymap_bit(0x1A) == 1, "plus-keyboard: keyboard.press(\"7\") did not resolve")
-    machine.adb.keyboard.up("7")
+    machine.input.keyboard.up("7")
     mac.run_ticks(10)
 
     mac.report_row("7.1", "builtin", "hd-boot keypad-prefix keymap key-names")
@@ -274,10 +274,10 @@ local function row_plus_checkpoint()
     assert(checkpoint.save(F"${vars.WORK_DIR}/suite-plus.gsc"), "plus-checkpoint: save failed")
     machine.boot{model = "plus", ram = 1024, rom = vars.ROM}
     assert(checkpoint.load(F"${vars.WORK_DIR}/suite-plus.gsc"), "plus-checkpoint: load failed")
-    scheduler.run(5000000)
+    machine.scheduler.run(5000000)
     assert(machine.ram == 2048, "plus-checkpoint: restored RAM size wrong")
     mac.check("goldens/plus-6.0.8-512x342-finder.png")
-    mac.report_perf("suite-plus/plus-checkpoint", scheduler.instr_count)
+    mac.report_perf("suite-plus/plus-checkpoint", machine.scheduler.instr_count)
 end
 
 -- ---- row dispatch -----------------------------------------------------------

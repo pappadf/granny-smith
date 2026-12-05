@@ -36,14 +36,14 @@ machine.boot{model = "iici", ram = 8192, video_card = "builtin_rbv_video", rom =
 -- Attach the blank HD at SCSI ID 0 (unformatted -> won't boot / won't mount),
 -- and insert the SSW 6.0.8 boot floppy (Disk2of4 is the "Utilities" disk that
 -- carries Apple HD SC Setup).
-machine.scsi.attach_hd(F"${vars.WORK_DIR}/blank.dmg", 0)
+machine.scsi.bus.attach_hd(F"${vars.WORK_DIR}/blank.dmg", 0)
 machine.floppy.drive[0].insert("../../data/systems/SSW-6.08-800K/SSW 6.0.8-800k Disk2of4")
 
 -- Boot to the Finder desktop. No Cmd-Shift-Power synthesis here, unlike the IIcx
 -- original: this ROM does not sit in the boot-drive-discovery wait, and the
 -- desktop is up by ~100 M. The fixed lead-in only skips the early boot frames so
 -- the settle below cannot latch onto a static pre-Finder screen.
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 mac.wait_stable(900000000)
 assert(machine.id == "iici", "machine.id != iici")
 assert(machine.screen.width == 640, "screen.width != 640")
@@ -53,27 +53,27 @@ mac.check("desktop.png")
 
 -- Double-click the "Utilities" floppy icon (top-right) to open its window.
 mac.double_click(590, 45)
-scheduler.run(600000000)
+machine.scheduler.run(600000000)
 
 -- Double-click the "Apple HD SC Setup" label to launch it. (The clickable hit
 -- region is the text label, not the gap above it.)
 mac.double_click(196, 113)
-scheduler.run(900000000)
+machine.scheduler.run(900000000)
 -- HD SC Setup recognises the uninitialised drive at SCSI Device 0.
 mac.check("ready.png")
 
 -- Click "Initialize" -> the "erase all data" confirmation alert.
 mac.click(247, 121)
-scheduler.run(400000000)
+machine.scheduler.run(400000000)
 
 -- Click "Init" to confirm.
 mac.click(432, 194)
-scheduler.run(900000000)
+machine.scheduler.run(900000000)
 
 -- Click "OK" to accept the default volume name ("Untitled"). This writes the
 -- full HFS volume (MDB + bitmap + catalog/extents B-trees + alternate MDB).
 mac.click(263, 181)
-scheduler.run(900000000)
+machine.scheduler.run(900000000)
 -- The guest OS reports the format completed and mounted the volume.
 mac.check("done.png")
 
@@ -91,6 +91,6 @@ assert(spent < 2097152, F"the delta of a freshly formatted 20 MB disk is ${spent
 assert(files.path_size(F"${vars.WORK_DIR}/blank.dmg") < 8192, "the format wrote into the .dmg")
 
 -- Export the formatted HD (base + delta flattened) for inspection.
-machine.scsi.device[0].image.export(F"${vars.WORK_DIR}/formatted.img")
+machine.scsi.bus.device[0].image.export(F"${vars.WORK_DIR}/formatted.img")
 
 quit()

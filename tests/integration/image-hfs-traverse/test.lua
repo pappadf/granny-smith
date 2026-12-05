@@ -38,7 +38,7 @@ echo(F"cached mounts: ${files.mounts.count}")
 
 -- Attached writable to SCSI, the file is refused by the VFS (EBUSY); the
 -- image-attach-busy test covers the cases.
-machine.scsi.attach_hd("../../data/systems/System_6_0_8.dsk", 2)
+machine.scsi.bus.attach_hd("../../data/systems/System_6_0_8.dsk", 2)
 assert(not gs.truthy(function() return files.list("../../data/systems/System_6_0_8.dsk/partition1") end), "attached disk still served")
 
 -- Force-unmount releases the cache entry.

@@ -12,10 +12,10 @@ local function case(logpoint)
   machine.memory.poke.l(0x600004, 0x56780100)
   machine.memory.poke.w(0x600008, 0x60FE)
   if logpoint then
-    debug.logpoints.add{addr = 0x100, width = "l", mode = "write", message = "store"}
+    machine.debug.logpoints.add{addr = 0x100, width = "l", mode = "write", message = "store"}
   end
   machine.cpu.pc = 0x600000
-  debug.step(2)
+  machine.debug.step(2)
   local rom_after = machine.memory.peek.l(0x400100)
   local ram_after = machine.memory.peek.l(0x600100)
   local tag = logpoint and "with logpoint" or "plain"

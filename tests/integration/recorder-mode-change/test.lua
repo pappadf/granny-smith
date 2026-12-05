@@ -7,7 +7,7 @@ machine.rtc.pram.validate()
 machine.rtc.pram.poke(0x46, gs.bytes(0x002783a6a6000000, 8))
 assert(machine.screen.depth == 1, "the JMFB powers on at 1 bpp")
 recorder.start(F"${vars.WORK_DIR}/depth.mkv")
-scheduler.run(49000000)
+machine.scheduler.run(49000000)
 assert(machine.screen.depth == 8, F"the driver did not reach 8 bpp (${machine.screen.depth})")
 assert(recorder.segments == 1, F"a depth change made ${recorder.segments} files")
 local frames = recorder.frames
@@ -26,7 +26,7 @@ machine.boot{model = "q700", ram = 8192, rom = "../../data/roms/q700-q900-420dbf
 assert(machine.screen.width == 640, "the DAFB powers on at 640x480")
 local base = F"${vars.WORK_DIR}/size.mkv"
 recorder.start(base)
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 assert(machine.screen.width == 1152 and machine.screen.height == 870, "the driver set the two-page mode")
 assert(recorder.segments == 2, F"${recorder.segments} files, want 2")
 frames = recorder.frames

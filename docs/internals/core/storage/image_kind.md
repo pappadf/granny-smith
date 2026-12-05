@@ -45,12 +45,12 @@ way.
 | Device | Open (path → image) | Owner | Write path | Eject | Export | Checkpoint | Object node |
 |---|---|---|---|---|---|---|---|
 | Mac floppy (IWM/SWIM/SWIM3/New Age/IOP; one `floppy_t`) | `do_insert_fd` `system.c:625`: `image_create` or `image_open_readonly`. Bypasses `media_open` | image table (`config_add_image`) | `floppy_media_*_sector` `floppy_gcr.c:174`; `disk_write_data` + `disk_write_tag` in `floppy_gcr.c`, `floppy_swim.c:462`, `iop_swim.c:883/991`, `swim3_xfer.c:146` | `floppy_drive_eject` `floppy.c:834`: flushes tracks, **releases** the image (`config_release_image`) | `machine.floppy.drive[N].disk.export(path,[codec])`, I/O job | generic image list + `checkpoint_write_image_ref` (by filename) | `machine.floppy.drive[N].disk`: present, writable, density, path, filename, eject, export |
-| SCSI HD (all SCSI buses: `scsi`, `scsi2`, `pci_<slot>`) | `media_open` `system.c:1528`: `image_create` + `image_wrap_volume` + drive catalog | image table | `scsi_bus.c` → `disk_*_data` | `scsi_eject_device` `scsi_bus.c:1957`: detaches, **does not release** (image stays open in the table) | `device[N].image.export(path,[codec])`, I/O job | generic list + ref | `machine.scsi.device[N].image`: present, path, filename, raw_size, writable, export, eject (returns bool) |
+| SCSI HD (all SCSI buses: `scsi`, `scsi2`, `pci_<slot>`) | `media_open` `system.c:1528`: `image_create` + `image_wrap_volume` + drive catalog | image table | `scsi_bus.c` → `disk_*_data` | `scsi_eject_device` `scsi_bus.c:1957`: detaches, **does not release** (image stays open in the table) | `device[N].image.export(path,[codec])`, I/O job | generic list + ref | `machine.scsi.bus.device[N].image`: present, path, filename, raw_size, writable, export, eject (returns bool) |
 | SCSI CD-ROM | `media_open`: `image_open_readonly` + `image_set_type(cdrom)` | image table | none (device read-only) | drive stays, medium cleared; not released | as HD | as HD | as HD |
 | ATA HD (Gossamer) | `media_open` HD branch (so it also gets a SCSI drive-catalog identity it never uses) | image table | `ata.c:317` `hd_io` | **refused** (`gos_media_eject` `gossamer_ata.c:363`: "not removable") | `machine.ata.export(unit,path)`: synchronous `image_export_to`, no codec, unit-first argument order | ref in `ata_checkpoint_save` | **none**; `machine.ata.devices` is a string |
 | ATAPI CD (Gossamer) | `media_open` CD branch → hidden SCSI bus `atapi` | image table | none | as SCSI CD | `machine.atapi.device[N].image.export` | as SCSI | `machine.atapi.device[N].image` |
 | Lisa Sony floppy | `do_insert_fd` (shared with Mac) | image table | `lisa_fdc.c:223-232`: `disk_*_data` + `disk_*_tag`; **no write-protect check** | `lisa_fdc_eject` `lisa_fdc.c:469`: **not released** | `machine.floppy.drive[0].export(path)`, I/O job, no codec | ref (`lisa_fdc_checkpoint` `:730`) | flat `machine.floppy.drive[0]` (present, filename, insert, eject, export); **no medium child**; `machine.floppy` has no `identify` |
-| Lisa ProFile | `lisa_profile_attach` `lisa_profile.c:407`: own `image_create_with_geometry(532)`, own `pro_delta_dir` (matches the literal `"/tmp/"`, not `platform_path_is_volatile`); `media_open` PROFILE branch | **the ProFile itself**, not the table | `disk_*_data` on whole 532-byte blocks, tags in-band | `lisa_profile_detach`: `image_close` | `machine.hd.save(path)`, I/O job, no codec | **inline** `image_checkpoint` in the Lisa part; restore with `mac_checkpoint_restore_one_image(geom 532)` | `machine.hd`: present, attach, detach, save (+ pram_*) |
+| Lisa ProFile | `lisa_profile_attach` `lisa_profile.c:407`: own `image_create_with_geometry(532)`, own `pro_delta_dir` (matches the literal `"/tmp/"`, not `platform_path_is_volatile`); `media_open` PROFILE branch | **the ProFile itself**, not the table | `disk_*_data` on whole 532-byte blocks, tags in-band | `lisa_profile_detach`: `image_close` | `machine.disk.save(path)`, I/O job, no codec | **inline** `image_checkpoint` in the Lisa part; restore with `mac_checkpoint_restore_one_image(geom 532)` | `machine.hd`: present, attach, detach, save (+ pram_*) |
 | Unattached (VFS mounts, `files.*` tools) | `image_open_readonly[_source]` in `vfs.c:503`, `storage_class.c` (partmap, partitions, probe, convert, verify, xfer_read_disk), `system_find_media` | caller | none | `image_close` | n/a | n/a | `files.mounts[N]` |
 
 ### 1.3 What is already shared
@@ -97,8 +97,8 @@ on this commit.
    so `files.images` and the drive light never see it.
 5. **A blank ProFile is lost on checkpoint.** `image_create_blank` has no
    filename and a scratch delta. `image_checkpoint` writes an empty name,
-   and the restore drops the disk (verified: `machine.hd.attach;
-   checkpoint.save; checkpoint.load` gives `machine.hd.present == false`).
+   and the restore drops the disk (verified: `machine.disk.attach;
+   checkpoint.save; checkpoint.load` gives `machine.disk.present == false`).
 6. **Read-only means a ghost delta.** `image_open_readonly` still creates a
    scratch delta and journal (`ghost_paths`), so every identify or probe
    creates and deletes two files, and writes to a "read-only" medium succeed
@@ -107,7 +107,7 @@ on this commit.
    New Age do.
 7. **Insert defaults differ.** `machine.floppy.drive[N].insert` and the
    Lisa's default to read-only. `fd insert`, headless `fd=`,
-   `machine.hd.attach` and every SCSI or ATA HD are writable.
+   `machine.disk.attach` and every SCSI or ATA HD are writable.
 8. **Three node shapes and four exports.** The node is `disk` on floppies,
    `image` on SCSI, none on ATA or the Lisa. `path` (the delta stem) and
    `filename` (the source) mean the same on both nodes. `files.images[N]`
@@ -385,11 +385,11 @@ medium records its own write protection -- plus its own state:
 |---|---|
 | `machine.floppy.drive[N]` (Mac and Lisa alike) | `index`, `track`, `side`, `motor_on`, `format` (`gcr400`/`gcr800`/`mfm720`/`mfm1440`, current); the Mac's also `track_data(track, [side])`: a GCR track's disk bytes as the head sees them (the drive's buffer, or what it would build now) |
 | `machine.<scsi bus>.device[N]` | `id`, `type`, `vendor`, `product`, `revision`, `block_size`, `read_only`, `info()`; `medium_present` → `present` |
-| `machine.ata.device[U]` (new, U = cell·2 + device) | `type` (`hd`/`atapi`/`none`) |
+| `machine.board.grackle.heathrow.ata.channel[c].device[d]` (new, U = cell·2 + device) | `type` (`hd`/`atapi`/`none`) |
 | `machine.hd` (Lisa ProFile) | `pram_init/pram_save/pram_load`; `attach` → `insert`, `detach` → `eject`; `save` → `image.export` |
 
 Bus-addressed attach verbs stay, because a bus with empty ids has no device
-node to insert into: `machine.scsi.attach_hd/attach_cdrom`,
+node to insert into: `machine.scsi.bus.attach_hd/attach_cdrom`,
 `machine.ata.attach_hd/attach_cdrom`, and
 `machine.attach_media/eject_media/attach_hd/attach_cdrom`. All of them reach
 the image layer through one call, `image_open_kind`.
@@ -398,9 +398,10 @@ the image layer through one call, `image_open_kind`.
 
 | Machine | Floppy | Hard disk | CD |
 |---|---|---|---|
-| Plus … Quadra, PDM, TNT (IWM/SWIM/SWIM3/New Age/IOP) | `machine.floppy.drive[N].image` | `machine.scsi.device[N].image` (`scsi2`, `pci_<s>` likewise) | `machine.scsi.device[3].image` |
-| Gossamer (pmg3dt/pmg3mt) | `machine.floppy.drive[0].image` | `machine.ata.device[U].image` or `machine.scsi.device[N].image` | `machine.ata.device[U].image` (the ATAPI back end's image, also reachable at `machine.atapi.device[U].image`) |
-| Lisa / XL | `machine.floppy.drive[0].image` | `machine.hd.image` | — |
+| Plus … Quadra (IWM/SWIM/New Age/IOP) | `machine.floppy.drive[N].image` | `machine.scsi.bus.device[N].image` (`machine.scsi[n]` on the MCU boards) | `machine.scsi.bus.device[3].image` |
+| PDM, TNT (SWIM3) | `machine.board.amic.floppy.drive[0].image`, `machine.board.pci_bridge[0].gc.floppy.drive[0].image` | `<…>.scsi[n].bus.device[N].image` under the AMIC or Grand Central | likewise |
+| Gossamer (pmg3dt/pmg3mt) | `machine.board.grackle.heathrow.floppy.drive[0].image` | `machine.board.grackle.heathrow.ata.channel[c].device[d].image` or `machine.board.grackle.heathrow.scsi.bus.device[N].image` | `machine.board.grackle.heathrow.ata.channel[c].device[d].image` (the ATAPI back end's image, also reachable at `machine.atapi.bus.device[U].image`) |
+| Lisa / XL | `machine.floppy.drive[0].image` | `machine.disk.image` | — |
 | every machine | `files.images[i]`: the same node class over the image table | | |
 
 ### 3.4 Renamed and removed surface (no aliases)
@@ -412,8 +413,8 @@ the image layer through one call, `image_open_kind`.
 | `.disk.density` | `drive[N].format` |
 | `.disk.present`, `.image.present`, scsi `medium_present` | device `present` |
 | Lisa `drive[0].export`, `drive[0].filename` | `drive[0].image.export`, `.image.source` |
-| `machine.hd.attach/detach/save` | `machine.hd.insert/eject`, `machine.hd.image.export` |
-| `machine.ata.export(unit,path)`, `machine.ata.devices` | `machine.ata.device[U].image.export(path)`, `device[U].type` |
+| `machine.disk.attach/detach/save` | `machine.disk.insert/eject`, `machine.disk.image.export` |
+| `machine.ata.export(unit,path)`, `machine.ata.devices` | `machine.board.grackle.heathrow.ata.channel[c].device[d].image.export(path)`, `device[d].type` |
 | `machine.floppy.create(path,[hd])`, `files.fd_create/hd_create/profile_create` | `files.create(path, kind, size)` + `drive[N].insert` (C7) |
 
 ## 4. Identify
@@ -489,7 +490,7 @@ commit (no aliases, no shims).
 | C2 | **One owner, one eject, one checkpoint path.** The ProFile in the image table; every eject releases its image to the table (`config_release_image`; the Lisa diskette excepted, §2.6); refs by position; blank images with a persistent delta; read-only images write-protected, with a lazy scratch pair; write-protect checks in the Lisa FDC and the SWIM ISM; `insert` writable by default everywhere; host eject of an ATA hard disk. Fixes items 4–7, 9 | yes |
 | C3 | **Tags in-band.** Blocks `[T][512]`; the tagged base view (a DiskCopy tag section, or zeros); `disk_read_tag/disk_write_tag` on blocks, `disk_read_units/disk_write_units` for the ProFile; DiskCopy and MOOF export split the tags off the streamed blocks; the checkpoint tag tail, `image->tags` and `image_set_tags` go. Fixes item 3 | yes |
 | C4 | **`files.identify`.** The identify method (`storage_class.c`) and the kinds' accept rules (`image_kind_fits`); the nine entry points of §4.2 and the SCSI facade go; `catalog.hd_models`; the shell's `contains()` takes a list haystack (membership), for `contains(files.identify(p).fits, "hd")` | yes |
-| C5 | **One image node.** `image_class.c` on every device and on `files.images`; the ATA `device[U]` collection; the renames of §3.4; every export an I/O job with a codec; gs-test-data scripts updated in that repository (none needed one: they use `machine.scsi.device[N].image.export`, unchanged). `medium_export.h` goes; `machine.storage` entries name their image's `source`. Fixes item 8 | yes |
+| C5 | **One image node.** `image_class.c` on every device and on `files.images`; the ATA `device[U]` collection; the renames of §3.4; every export an I/O job with a codec; gs-test-data scripts updated in that repository (none needed one: they use `machine.scsi.bus.device[N].image.export`, unchanged). `medium_export.h` goes; `machine.storage` entries name their image's `source`. Fixes item 8 | yes |
 | C6 | *Dropped* (§6): the type keeps its name, `image_t`, with `image.h` and the `disk_*` I/O calls | — |
 | C7 | **`files.create(path, kind, size)`** replaces `files.fd_create/hd_create/profile_create` and `machine.floppy.create` (with `system_create_floppy`, `system_hd_create`, `image_create_blank_floppy/profile`): `image_create_file_kind` holds the kinds' rules, and a blank 400K or 720K floppy can now be made; profile blank-disk entries name `{kind, size}`; gs-test-data's Marathon README updated in that repository | yes |
 

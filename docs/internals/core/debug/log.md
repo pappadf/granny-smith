@@ -171,7 +171,7 @@ alerts on a Mac OS system error (DSErrCode changes to a positive ID), `Ticks` fr
 while the CPU runs (armed only once Ticks has been seen moving), and a
 running machine whose CPU retires nothing for 15 s. The two Mac OS detectors
 and the line's Mac OS part apply only while the guest runs Mac OS
-(`debug_mac_os_running`, `debug.mac.os`: ROMBase points at the machine's ROM,
+(`debug_mac_os_running`, `machine.debug.mac.os`: ROMBase points at the machine's ROM,
 whose first longword is its checksum, and on a 68K the line-A vector leads to
 Mac OS's trap dispatcher, in the ROM or the system heap; on a Lisa, MacWorks).
 A/UX keeps the boot's page 0, ROMBase included, but not the vector. A Macintosh model
@@ -364,16 +364,16 @@ Notes:
 Three pre-defined categories pair with debug shell commands and feed into the
 standard log pipeline:
 
-- **`logpoint`** — emitted by PC logpoints (`debug.logpoints.add addr=<addr> [message="…"]`).
+- **`logpoint`** — emitted by PC logpoints (`machine.debug.logpoints.add addr=<addr> [message="…"]`).
   Default level 0 (silent). Enable with `log.set logpoint level=1` to see each hit.
 - **`memory`** — emitted by memory read/write logpoints
-  (`debug.logpoints.add addr=<addr> mode=read|write|rw [width=b|w|l] [message="…"]`). Each event reports `addr`, `size`,
+  (`machine.debug.logpoints.add addr=<addr> mode=read|write|rw [width=b|w|l] [message="…"]`). Each event reports `addr`, `size`,
   `value`, `pc`, and optionally a substituted user message: `${expr}` splices
   any Lua expression (`${machine.cpu.pc}`, `${machine.cpu.d0:08x}`), while `$value`, `$addr` and `$size`
   are per-fire bindings that exist only at the hit.
   See `docs/internals/core/memory/memory.md` for the fast-path-preserving mechanism that backs these.
 - **`exceptions`** — emitted by the CPU exception trace ring
-  (`debug.exceptions [filter]` dumps the ring; `log.set exceptions level=1` streams every event).
+  (`machine.debug.exceptions [filter]` dumps the ring; `log.set exceptions level=1` streams every event).
   Each line includes vector, frame format, faulting/stacked PC, fault address,
   R/W direction, SR, VBR, and a marker for double-fault detection. Replaces
   ad-hoc `fprintf` instrumentation in `cpu_internal.h` for MMU/bus-error

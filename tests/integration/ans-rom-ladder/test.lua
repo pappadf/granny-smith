@@ -55,20 +55,20 @@ local function ladder(model, ram_kb, ram_banner, cpu_banner, l2_banner, two_psu,
     -- LCD character (the hardware asks software for 1 microsecond; the ROM
     -- leaves a 1000x margin), so the budget is dominated by that, not by
     -- anything we model.
-    scheduler.run(900000000)
+    machine.scheduler.run(900000000)
 
     -- --- S2: POST reached the LCD -------------------------------------------
     -- The whole GBUS decode in one marker.  If GBUS device 3 does not
     -- answer, the machine is blind and every rung below is unreadable.
-    assert(machine.lcd.commands > 0, F"S2: ${model} POST never reached the LCD command register")
-    assert(machine.lcd.writes > 0, F"S2: ${model} POST never wrote a character to the LCD")
-    assert(machine.lcd.on, F"S2: ${model} POST never enabled the display")
+    assert(machine.board.pci_bridge[0].gc.lcd.commands > 0, F"S2: ${model} POST never reached the LCD command register")
+    assert(machine.board.pci_bridge[0].gc.lcd.writes > 0, F"S2: ${model} POST never wrote a character to the LCD")
+    assert(machine.board.pci_bridge[0].gc.lcd.on, F"S2: ${model} POST never enabled the display")
 
     -- --- S3: DRAM sized, and sized to what the profile says ------------------
     -- Line 1 carries the memory report.  Apple's own string, and the count
     -- is the profile's RAM: proof the Hammerhead memory path, the eight-DIMM
     -- configuration and the parity property all reached POST intact.
-    assert(machine.lcd.line(1) == ram_banner, F"S3: ${model} memory banner is '${machine.lcd.line(1)}'")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(1) == ram_banner, F"S3: ${model} memory banner is '${machine.board.pci_bridge[0].gc.lcd.line(1)}'")
 
     -- --- S4: the CPU card and L2 reports -------------------------------------
     -- Line 2 is the CPU/bus banner POST settles on.  The BUS figure is the
@@ -82,7 +82,7 @@ local function ladder(model, ram_kb, ram_banner, cpu_banner, l2_banner, two_psu,
     -- not yet strap: reading zero decodes as a 1.5:1 multiplier.  Asserting
     -- what the ROM ACTUALLY prints keeps the row honest and makes the fix
     -- show up here as a deliberate change rather than a silent one.
-    assert(machine.lcd.line(2) == cpu_banner, F"S4: ${model} CPU banner is '${machine.lcd.line(2)}'")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(2) == cpu_banner, F"S4: ${model} CPU banner is '${machine.board.pci_bridge[0].gc.lcd.line(2)}'")
 
     -- --- S4: the L2 cache DIMM, present for the first time -------------------
     -- Line 3 is POST's cache report, and it is the ROM DECODING Hammerhead
@@ -92,24 +92,24 @@ local function ladder(model, ram_kb, ram_banner, cpu_banner, l2_banner, two_psu,
     -- The size codes were read off this very line by sweeping the register
     -- ($80 -> 512 KB, $81 -> 256 KB, $82 -> 1 MB, $83 -> 4 MB), so the
     -- assertion and the encoding come from the same source.
-    assert(machine.lcd.line(3) == l2_banner, F"S4: ${model} L2 banner is '${machine.lcd.line(3)}'")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(3) == l2_banner, F"S4: ${model} L2 banner is '${machine.board.pci_bridge[0].gc.lcd.line(3)}'")
     assert(machine.board.pci_bridge[0].gc.gbus.l2_kb > 0, F"S4: ${model} the profile must declare a cache DIMM")
 
     -- --- Negative assertions: the published failure strings -------------------
     -- POST names our exact work when it fails, so absence is a real test.
     -- Line 0 carries problem messages; a healthy machine never shows these.
-    assert(machine.lcd.line(0) ~= "CudaNotResponding!!!", F"S4: ${model} Cuda did not answer POST")
-    assert(machine.lcd.line(0) ~= "ParityAddrAtAddrFail", F"S3: ${model} parity address failure")
-    assert(machine.lcd.line(0) ~= "ROM SIMM Failed", F"S3: ${model} ROM SIMM test failed")
-    assert(machine.lcd.line(0) ~= "MainLBU NVRAM Failed", F"S4: ${model} NVRAM test failed")
-    assert(machine.lcd.line(0) ~= "L2 Cache SIMM Failed", F"S4: ${model} the L2 cache test failed")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "CudaNotResponding!!!", F"S4: ${model} Cuda did not answer POST")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "ParityAddrAtAddrFail", F"S3: ${model} parity address failure")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "ROM SIMM Failed", F"S3: ${model} ROM SIMM test failed")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "MainLBU NVRAM Failed", F"S4: ${model} NVRAM test failed")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "L2 Cache SIMM Failed", F"S4: ${model} the L2 cache test failed")
     -- The three POST failures the built-in PCI devices would report if their
     -- config space were wrong.  Absence is a real assertion here: each names
     -- a device we model, and each appeared for real before its config space
     -- was modelled.
-    assert(machine.lcd.line(0) ~= "MainLBU 825#1 Failed", F"S5: ${model} 53C825A #0 rejected by POST")
-    assert(machine.lcd.line(0) ~= "MainLBU 825#2 Failed", F"S5: ${model} 53C825A #1 rejected by POST")
-    assert(machine.lcd.line(0) ~= "MainLBU Video Failed", F"S5: ${model} the 54M30 was rejected by POST")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "MainLBU 825#1 Failed", F"S5: ${model} 53C825A #0 rejected by POST")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "MainLBU 825#2 Failed", F"S5: ${model} 53C825A #1 rejected by POST")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "MainLBU Video Failed", F"S5: ${model} the 54M30 was rejected by POST")
 
     -- --- The GBUS island answered ---------------------------------------------
     -- POST reads the Ethernet address PROM during `MainLBU Enet Setup`, and
@@ -117,7 +117,7 @@ local function ladder(model, ram_kb, ram_banner, cpu_banner, l2_banner, two_psu,
     -- and deliberately NOT raised on a single-processor machine.
     assert(machine.board.pci_bridge[0].gc.gbus.doorbell > 0, F"S2: ${model} POST never read the Ethernet address PROM")
 
-    echo(F"ans-rom-ladder ${model}: lcd=[${machine.lcd.text}] pc=${machine.cpu.pc:08x} reg1=${machine.board.pci_bridge[0].gc.gbus.register1:08x}")
+    echo(F"ans-rom-ladder ${model}: lcd=[${machine.board.pci_bridge[0].gc.lcd.text}] pc=${machine.cpu.pc:08x} reg1=${machine.board.pci_bridge[0].gc.gbus.register1:08x}")
 end
 
 -- --- The 512 MB ceiling, which is a ROM limit rather than a chipset one ------

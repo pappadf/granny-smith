@@ -90,17 +90,17 @@ mac.media_row("q605-checkpoint", function()
     assert(checkpoint.save(F"${vars.WORK_DIR}/suite-memcjr.gsc"), "q605-checkpoint: save failed")
     machine.boot{model = "q605", ram = 8192, rom = rom}
     assert(checkpoint.load(F"${vars.WORK_DIR}/suite-memcjr.gsc"), "q605-checkpoint: load failed")
-    scheduler.run(2000000)
+    machine.scheduler.run(2000000)
     assert(mac.boxflag() == 88, "q605-checkpoint: BoxFlag lost across the restore")
     mac.check("goldens/q605-7.1-hd-finder.png")
     -- Still running: the clock ticks and the Finder answers the Apple menu
     -- (the mouse goes through the restored Cuda).
-    local t0 = debug.mac.globals.read("Ticks")
+    local t0 = machine.debug.mac.globals.read("Ticks")
     mac.run_ticks(30)
-    assert(debug.mac.globals.read("Ticks") > t0, "q605-checkpoint: Ticks stalled after the restore")
+    assert(machine.debug.mac.globals.read("Ticks") > t0, "q605-checkpoint: Ticks stalled after the restore")
     mac.about_box()
     mac.check_about("goldens/q605-7.1-hd-about.png")
-    mac.report_perf("suite-memcjr/q605-checkpoint", scheduler.instr_count)
+    mac.report_perf("suite-memcjr/q605-checkpoint", machine.scheduler.instr_count)
 end, hd_71)
 
 mac.suite_done()

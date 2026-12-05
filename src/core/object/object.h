@@ -386,12 +386,6 @@ void object_set_name(struct object *o, const char *name);
 // built: nothing may hold the node yet.
 void object_set_class(struct object *o, const class_desc_t *cls);
 
-// Keep the old name `old` of `parent` resolving to `target`, which now sits
-// at its canonical path.  TEMPORARY: the one-machine model's path migration
-// moves every reference to the canonical paths and deletes this, with every
-// call.  Not listed among `parent`'s children; dropped when either object
-// is deleted.
-void object_forward(struct object *parent, const char *old, struct object *target);
 void object_detach(struct object *child);
 
 // Borrowed accessors.

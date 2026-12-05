@@ -28,7 +28,7 @@
 # only happens once the OS is running FROM the ProFile.  The image is saved after
 # the screen goes blank (powered off).
 #
-# The boot PRAM is seeded in the MODEL (machine.hd.pram_init), not by a
+# The boot PRAM is seeded in the MODEL (machine.disk.pram_init), not by a
 # host-side script: BootVol=2 with a fresh-battery checksum, so the OS rebuilds
 # the device table from the volume the install just wrote.
 

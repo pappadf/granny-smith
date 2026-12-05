@@ -31,7 +31,7 @@ decoders, built into a module of their own
 - **Time is the guest's.** The scheduler calls the recorder through a hook
   (`scheduler_set_frame_hook`) at the end of `scheduler_run_frame`, when
   `saved.frame_cycles_left` has just reached zero: a frame-unit's whole
-  budget ran. A frame cut short (a breakpoint, a small `scheduler.run`)
+  budget ran. A frame cut short (a breakpoint, a small `machine.scheduler.run`)
   calls nothing; the call that finishes it does. The recorder counts these
   calls (`units`) and takes a frame on every first, second or fourth
   (`rate` full, half, quarter). A paused machine completes no frame-units

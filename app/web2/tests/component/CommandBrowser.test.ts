@@ -155,8 +155,8 @@ vi.mock('@/bus/emulator', () => {
       if (path === 'shell.keywords') return [];
       if (path === 'shell.command.list')
         return [
-          { name: 'ls', target: 'debug.step', doc: 'Step', builtin: true, available: true },
-          { name: 'run', target: 'scheduler.run', doc: '', builtin: true, available: false },
+          { name: 'ls', target: 'machine.debug.step', doc: 'Step', builtin: true, available: true },
+          { name: 'run', target: 'machine.scheduler.run', doc: '', builtin: true, available: false },
         ];
       return null;
     },
@@ -239,7 +239,7 @@ describe('CommandBrowser (structural, model-generated)', () => {
     const input = fakeInput();
     const { container } = render(CommandBrowser);
     const ls = await row(container, 'ls');
-    expect(ls.querySelector('.doc')?.textContent).toContain('debug.step');
+    expect(ls.querySelector('.doc')?.textContent).toContain('machine.debug.step');
     expect(
       Array.from(container.querySelectorAll('.name')).some((n) => n.textContent === 'run'),
     ).toBe(false);

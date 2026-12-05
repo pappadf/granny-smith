@@ -674,7 +674,7 @@ CSTIN.
 
 > **Retired with the object-model rewrite.** `mac-state` was a legacy shell
 > command, removed in the same sweep; read the globals instead with
-> `debug.mac.globals.read` (e.g. `debug.mac.globals.read("Mouse")`).
+> `machine.debug.mac.globals.read` (e.g. `machine.debug.mac.globals.read("Mouse")`).
 
 ```
 mac-state
@@ -1028,7 +1028,7 @@ machine.cpu.step 20000000  # app responds
 ### Verify cursor position
 
 ```
-debug.mac.globals.read("Mouse")
+machine.debug.mac.globals.read("Mouse")
 ```
 
 The globals read back one at a time: `Mouse`, `MTemp`, `MBState`, `CrsrNew`,

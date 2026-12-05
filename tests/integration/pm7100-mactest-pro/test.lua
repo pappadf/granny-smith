@@ -49,8 +49,8 @@ local cd = "../../data/apps/mactest_pro_ppc_dec_1998.iso"
 
 if mac.have_media(cd) then
     machine.boot{model = "pm7100", ram = 32768, slots = "12=mdc_8_24;13=display_card_24ac;14=824gc", rom = vars.ROM}
-    machine.rtc.time = "2026-10-01T12:00:00"
-    assert(machine.scsi.attach_cdrom(cd, 3), "attach the CD at SCSI id 3")
+    machine.board.amic.rtc.time = "2026-10-01T12:00:00"
+    assert(machine.board.amic.scsi[0].bus.attach_cdrom(cd, 3), "attach the CD at SCSI id 3")
 
     -- The disc's Finder: ~0.8 G instructions.
     mac.wait_desktop(3000000000)
@@ -79,10 +79,10 @@ if mac.have_media(cd) then
     -- some later moments -- went to MacTest's own event loop, which offered
     -- to initialize it ("This disk is unreadable") and the test never saw
     -- it.  3 G instructions after the prompt is a moment that works.
-    scheduler.run(3000000000)
+    machine.scheduler.run(3000000000)
     local blank = F"${vars.WORK_DIR}/blank-hd.dsk"
     assert(files.create(blank, "floppy", "1440K"), "could not create a blank 1.44 MB image")
-    machine.floppy.drive[0].insert(blank, true)
+    machine.board.amic.floppy.drive[0].insert(blank, true)
 
     -- ~20 G instructions for the ten tests.
     mac.run_until_match("passed.png", 40000000000, 500000000)

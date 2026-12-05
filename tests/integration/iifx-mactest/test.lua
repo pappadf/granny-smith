@@ -29,7 +29,7 @@ machine.floppy.drive[0].insert("../../data/apps/MacTest-IIfx.image", true)
 -- the main window.  At 8 bpp the window is painted and stable by ~340M
 -- instructions; 360M gives a comfortable margin.  This must match the cycle
 -- count main.png was captured at for the screen.match below to be deterministic.
-scheduler.run(360000000)
+machine.scheduler.run(360000000)
 
 assert(machine.id == "iifx", "machine.id != iifx")
 assert(machine.rom.id == "4147dd77", "rom.id != 4147dd77")

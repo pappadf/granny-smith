@@ -158,8 +158,7 @@ void machine_part_imagewriter(config_t *cfg, checkpoint_t *cp, bool lisa) {
     }
     if (!lisa)
         iw_printer_set_title_source(cfg->atalk_imagewriter, mac_print_title);
-    // machine.appletalk.printer: the printer on this machine's link (it was
-    // appletalk.imagewriter, which resolves until the path migration)
+    // machine.appletalk.printer: the printer on this machine's link
     struct object *link = atalk_conn_attach_object(cfg->atalk, machine_object());
     struct object *node = iw_printer_object(cfg->atalk_imagewriter);
     if (link && node) {
@@ -344,11 +343,7 @@ void machine_indexed_put(config_t *cfg, struct object *parent, const char *name,
     struct machine_indexed *x = coll ? object_data(coll) : NULL;
     if (!x || !node || index < 0 || index >= (int)(sizeof x->entry / sizeof x->entry[0]))
         return;
-    struct object *old_parent = object_parent(node);
-    const char *old_name = object_name(node);
-    if (old_parent && old_name)
-        object_forward(old_parent, old_name, node);
-    if (old_parent)
+    if (object_parent(node))
         object_detach(node);
     object_set_owned_elsewhere(node); // its maker still deletes it
     x->entry[index] = node;
@@ -380,13 +375,9 @@ struct object *machine_indexed_chip(config_t *cfg, struct object *parent, const 
 void machine_node_move(struct object *node, struct object *parent, const char *name) {
     if (!node || !parent)
         return;
-    struct object *old_parent = object_parent(node);
-    const char *old_name = object_name(node);
     object_detach(node);
     if (name)
         object_set_name(node, name);
     object_set_owned_elsewhere(node); // its maker still deletes it
     object_attach(parent, node);
-    if (old_parent && old_name && (old_parent != parent || (name && strcmp(name, old_name) != 0)))
-        object_forward(old_parent, old_name, node);
 }

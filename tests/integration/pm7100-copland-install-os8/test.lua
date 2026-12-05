@@ -29,14 +29,14 @@ local function boot_host()
     -- crDat < mdDat (the condition Copland's ValidCatalogEntry enforces).
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
     machine.rtc.time = 0xE0100000
-    machine.scsi.attach_hd(host_hd, 0)
-    machine.scsi.attach_hd(target, 1)
-    machine.scsi.attach_cdrom(ddk_cd, 3)
+    machine.scsi.bus.attach_hd(host_hd, 0)
+    machine.scsi.bus.attach_hd(target, 1)
+    machine.scsi.bus.attach_cdrom(ddk_cd, 3)
 
     -- suite-pdm's boot_pdm_75() recipe: chip init and bus scan (no spin-up
     -- wait: the machine's PRAM disables it), then boot blocks to the Finder.
-    scheduler.run(360000000)
-    scheduler.run(1200000000)
+    machine.scheduler.run(360000000)
+    machine.scheduler.run(1200000000)
     mac.wait_stable(900000000)
     assert(machine.cpu.mmu.peek(0xAF0, 2) == 0, F"system error ${machine.cpu.mmu.peek(0xAF0, 2)} during boot")
     mac.check_ex("host-desktop.png", 0, 440, 20, 640)
@@ -56,7 +56,7 @@ local function open_installer()
     -- double-clicking it launches the `Installer` sitting beside it in the same
     -- folder, with this script's rules loaded.
     mac.double_click(87, 137)
-    scheduler.run(800000000)
+    machine.scheduler.run(800000000)
     mac.wait_stable(3000000000)
     -- It comes up on the volume it booted from, `Macintosh HD` — 77 MB — and
     -- rule 205's text fires verbatim: "must choose a disk with a capacity of at
@@ -95,7 +95,7 @@ local function install_os8()
     -- fixed budget past the end and then a settle, rather than a bare stability
     -- wait: the "Reading from:" progress panel holds still for long stretches
     -- while it copies, and a stability wait returns on one of those frames.
-    scheduler.run(6000000000)
+    machine.scheduler.run(6000000000)
     mac.wait_stable(4000000000)
     -- Always leave the frame behind, so a golden mismatch is diagnosable from
     -- the run's artifacts rather than needing a re-run.
@@ -109,12 +109,12 @@ local function install_os8()
     mac.click(452, 303)
     mac.wait_stable(2000000000)
     mac.check_ex("installer-quit.png", 0, 440, 20, 640)
-    mac.report_perf("pm7100-copland-install-os8/install", scheduler.instr_count)
+    mac.report_perf("pm7100-copland-install-os8/install", machine.scheduler.instr_count)
 end
 
 -- Phase 5 — prove Copland landed, and publish the volume for the boot test.
 local function export_volume()
-    machine.scsi.device[1].image.export(F"${vars.WORK_DIR}/copland-installed.img")
+    machine.scsi.bus.device[1].image.export(F"${vars.WORK_DIR}/copland-installed.img")
     local root = files.list(F"${vars.WORK_DIR}/copland-installed.img/partition6")
     echo(F"target root: ${root}")
     local mos = files.list(F"${vars.WORK_DIR}/copland-installed.img/partition6/Mac OS Folder")

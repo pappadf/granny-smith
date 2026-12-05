@@ -11,7 +11,7 @@ local mac = dofile("../lib/mac.lua")
 machine.boot{model = "iix", ram = 8192, video_card = "mdc_8_24", rom = vars.ROM}
 machine.rtc.time = 3000000000
 machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
-scheduler.run(40000000)
+machine.scheduler.run(40000000)
 local spent = mac.wait_match("goldens/iix-7.0.1-finder.png", 900000000, 20000000)
 assert(machine.screen.width == 640, F"width ${machine.screen.width}")
 echo(F"pc=${machine.cpu.pc:08x} spent=${spent}")
@@ -52,7 +52,7 @@ a global that names a root object is an error, so a script cannot shadow
 `luadebug`, since `debug` is the tree's debugger.
 
 **Node proxies.** `machine`, `machine.cpu`, `machine.floppy.drive[0]` and
-`debug.breakpoints.entries` are proxies: userdata holding path text, not a
+`machine.debug.breakpoints.entries` are proxies: userdata holding path text, not a
 node.  Indexing one appends a segment and resolves the path:
 
 | The path names | You get |
@@ -75,7 +75,7 @@ and the attribute's own validation (widths, enums, read-only).
 with positional arguments.  When the last argument is a table whose keys are
 strings, its entries are the **named arguments**, bound by `node_bind_args`
 against the declared slots: `machine.boot{model = "plus", rom = vars.ROM}`,
-`debug.logpoints.add{addr = pc, message = "hit"}`, `probe.add(2, 3, {scale = 10})`.
+`machine.debug.logpoints.add{addr = pc, message = "hit"}`, `probe.add(2, 3, {scale = 10})`.
 A map that must travel positionally is a value, not named arguments, when
 it came from the tree or is tagged with `gs.map(t)`.  Validation, defaults
 and enum coercion happen in `node_call` exactly as for every other caller.
@@ -147,9 +147,9 @@ which Lua does not tail-call (the converter emits that form).
 A job's task is a coroutine (`job_glue_task_new`) that the drain resumes
 one step at a time (`docs/internals/core/job/job.md`).  The bridge suspends
 it after a tree call that started a mode the client waits for
-(`scheduler.run(N)`), while a deferred I/O answer is outstanding, and when
+(`machine.scheduler.run(N)`), while a deferred I/O answer is outstanding, and when
 its 4 ms time slice is spent (the count hook, every 1000 instructions);
-the drain resumes it when the wait is over.  So `scheduler.run(n)` returns
+the drain resumes it when the wait is over.  So `machine.scheduler.run(n)` returns
 when the run has ended, a deferred leaf's call returns the work's own
 answer, and a computing script leaves the machine running.  Only the
 task's own coroutine suspends for the drain, and only where Lua can yield:
@@ -170,7 +170,7 @@ once (`gs.classify`, nothing evaluated):
    `:` -- argument-mode words.  A bare head reads (a method is called) and
    prints the value as the tree formats it (hex for an address, a table for
    an object); `path = value` assigns, the value an expression or a bare
-   word naming nothing (an enum label: `scheduler.mode = turbo`).
+   word naming nothing (an enum label: `machine.scheduler.mode = turbo`).
    Arguments are positional words and `name=value` (no spaces at `=`):
    `"..."` with `${expr}` filled from the globals (a template slot, like a
    logpoint's `message`, keeps its text raw), `'raw'`, `(lua expr)`,
@@ -199,7 +199,7 @@ A breakpoint condition and a logpoint message are text a person typed, in
 the spelling the terminal shares with the old shell: `$name` reads an alias
 (or a global), `&&` `||` `!=` `!` are the C operators.  `gs.condition`
 translates a condition once into `return (...)` and compiles it (an error
-at `debug.breakpoints.add` is "invalid breakpoint condition '...': why");
+at `machine.debug.breakpoints.add` is "invalid breakpoint condition '...': why");
 each hit calls it non-yieldably, and false, nil, 0 and none are false, an
 error true (so a typo does not swallow hits).  `gs.shell_template` compiles
 a template once: `${expr}` and `${expr:08x}` as in `F`, `$name` and a bare
@@ -237,7 +237,7 @@ Lua for anyone who still has one; what it cannot map confidently it marks
 `-- PORT:`.  What a port has to watch for: a list read from the tree is
 1-based (`walk.steps[0]` → `[1]`) while path indices stay what the tree
 calls them (`drive[0]`); a bare path the old language ran as a
-zero-argument command (`machine.videoin.pattern`) is a call; the old
+zero-argument command (`machine.cuda.i2c.digitizer.pattern`) is a call; the old
 `!call(...)` is `gs.truthy`; Lua's `assert` reports its message without the
 old `ASSERT FAILED:` prefix; a `let` inside a loop or `if` body that names a
 binding of the enclosing function rebinds it, so it is an assignment in

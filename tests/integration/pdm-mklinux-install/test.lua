@@ -55,12 +55,12 @@ local drive = F"${mkl_root}/media/mklinux_single_macos_169mb.img"
 -- it was waiting for, instead of shifting every screen after it.
 local function screen(golden, ceiling)
     mac.wait_match(golden, ceiling, 20000000)
-    scheduler.run(100000000)
+    machine.scheduler.run(100000000)
 end
 
 local function press(code)
     machine.adb.keyboard.press(code)
-    scheduler.run(30000000)
+    machine.scheduler.run(30000000)
 end
 
 -- Click `x,y` until the machine leaves the 68k address space.
@@ -80,12 +80,12 @@ end
 -- instead ran for ten minutes without finishing the boot.)
 local function click_until_handoff(x, y)
     -- Nothing can happen before the extensions parade is done.
-    scheduler.run(800000000)
+    machine.scheduler.run(800000000)
     local n = 0
     while n < 12 do
         if not gs.ok(function() return machine.cpu.mmu.peek(0x17B, 1) end) then return n end
         mac.click(x, y)
-        scheduler.run(120000000)
+        machine.scheduler.run(120000000)
         n = n + 1
     end
     assert(false, "twelve clicks at the splash and the machine is still in the 68k address space — the Booter never handed off")
@@ -128,9 +128,9 @@ local function phase1_hand_off()
 
     machine.boot{model = "pm7100", ram = 40960, rom = vars.ROM}
     machine.rtc.time = 0xE1100000
-    machine.scsi.attach_hd(drive, 0)
-    machine.scsi.attach_cdrom(dr3_iso, 3)
-    scheduler.run(360000000)
+    machine.scsi.bus.attach_hd(drive, 0)
+    machine.scsi.bus.attach_cdrom(dr3_iso, 3)
+    machine.scheduler.run(360000000)
 
     -- CLICK UNTIL IT TAKES.  The splash is only up for its ten-second
     -- countdown, and when it appears depends on how long the extensions parade
@@ -156,8 +156,8 @@ local function phase1_hand_off()
     -- way through and writes volume metadata, so a comparison against the
     -- published image is satisfied by Mac OS alone (measured: first difference
     -- at 361479, inside partition 5).  From this instant on, only MkLinux runs.
-    machine.scsi.device[0].image.export(F"${vars.WORK_DIR}/before-install.img")
-    mac.report_perf("pdm-mklinux-install/phase1", scheduler.instr_count)
+    machine.scsi.bus.device[0].image.export(F"${vars.WORK_DIR}/before-install.img")
+    mac.report_perf("pdm-mklinux-install/phase1", machine.scheduler.instr_count)
 end
 
 -- --- phase 2: the installer --------------------------------------------------
@@ -227,7 +227,7 @@ local function phase2_installer()
     -- the README's instruction and the installer's own default agreeing.
     press("Return")
     screen("configure-mouse.png", 12000000000)
-    mac.report_perf("pdm-mklinux-install/packages", scheduler.instr_count)
+    mac.report_perf("pdm-mklinux-install/packages", machine.scheduler.instr_count)
 
     press("Tab") -- -> "Emulate 3 Buttons?"
     press("Tab") -- -> Ok
@@ -237,7 +237,7 @@ local function phase2_installer()
     -- forever after.  Driven blind — Tab moves Yes -> No — and the timezone
     -- screen below is the sync point.  If the count is ever wrong the wait
     -- there fails loudly, which is the only outcome that matters.
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
     press("Tab")
     press("Return")
     -- "Hardware clock set to GMT" is what makes MkLinux read the Mac OS clock
@@ -249,10 +249,10 @@ local function phase2_installer()
     press("Return")
     -- Services (defaults are fine) and Configure Printer (No) — both blind for
     -- the same reason as Network Configuration; root-password is the sync point.
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
     press("Tab")
     press("Return")
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
     press("Tab")
     press("Return")
     screen("root-password.png", 4000000000)
@@ -261,10 +261,10 @@ local function phase2_installer()
     -- without it goes nowhere and the form comes back "Password Mismatch".
     press("Tab")
     machine.adb.keyboard.type("mklinux")
-    scheduler.run(80000000)
+    machine.scheduler.run(80000000)
     press("Tab")
     machine.adb.keyboard.type("mklinux")
-    scheduler.run(80000000)
+    machine.scheduler.run(80000000)
     press("Tab")
     press("Return")
     -- THE GOLDEN THAT RECORDS THE ANSWER: "Set rootdev equal to /dev/sda6".
@@ -294,7 +294,7 @@ local function phase2_installer()
     -- partition starts at block 82624, byte 42303488 — the first difference
     -- from the drive we booted must be at or past it, because everything before
     -- it is Mac OS's and the installer has no business there.
-    machine.scsi.device[0].image.export(F"${vars.WORK_DIR}/after-install.img")
+    machine.scsi.bus.device[0].image.export(F"${vars.WORK_DIR}/after-install.img")
     local wrote = files.path_compare(F"${vars.WORK_DIR}/before-install.img", F"${vars.WORK_DIR}/after-install.img")
     echo(F"the drive first differs from its pre-install state at ${wrote}")
     assert(wrote >= 42303488, F"the install first changed byte ${wrote}, which is before the root partition at 42303488 — it did not install where it said it would")
@@ -304,7 +304,7 @@ end
 function nav(code, n)
     for i = 0, n - 1 do
         machine.adb.keyboard.press(code)
-        scheduler.run(15000000)
+        machine.scheduler.run(15000000)
     end
 end
 
@@ -312,7 +312,7 @@ end
 function untick(steps)
     nav(0x3D, steps)
     machine.adb.keyboard.press("space")
-    scheduler.run(40000000)
+    machine.scheduler.run(40000000)
 end
 
 -- --- phase 3: point lilo.conf at the installed root --------------------------
@@ -322,10 +322,10 @@ local function phase3_lilo()
     -- nothing down, so the media stay attached as the same open handles and
     -- every write above survives it by construction.
     machine.restart()
-    scheduler.run(360000000)
-    scheduler.run(900000000)
+    machine.scheduler.run(360000000)
+    machine.scheduler.run(900000000)
     mac.click(503, 177) -- Boot MacOS
-    scheduler.run(1500000000)
+    machine.scheduler.run(1500000000)
     mac.wait_stable(2000000000)
     mac.check_ex("macos-after-install.png", 0, 440, 20, 640)
 
@@ -344,7 +344,7 @@ local function phase3_lilo()
     machine.adb.mouse.move(250, 443, "global") -- MkLinux
     mac.run_ticks(40)
     machine.adb.mouse.click(false)
-    scheduler.run(900000000)
+    machine.scheduler.run(900000000)
     mac.wait_stable(2000000000)
     mac.check_ex("control-panel.png", 0, 440, 20, 640)
 
@@ -353,7 +353,7 @@ local function phase3_lilo()
     -- once with a settle and it worked, measured again after a full install in
     -- front of it and the settle burned its whole ceiling.
     mac.click(274, 181)
-    scheduler.run(2000000000)
+    machine.scheduler.run(2000000000)
     mac.check_ex("lilo-conf-open.png", 0, 440, 20, 640)
 
     -- The last line reads `rootdev=/dev/scd0`.  Clicking past its end puts the
@@ -370,15 +370,15 @@ local function phase3_lilo()
     mac.check_ex("lilo-conf-edited.png", 0, 440, 20, 640)
 
     cmd_key(0x01) -- save
-    scheduler.run(300000000)
+    machine.scheduler.run(300000000)
     cmd_key(0x0C) -- quit SimpleText
-    scheduler.run(1200000000)
+    machine.scheduler.run(1200000000)
 
     mac.click(54, 170) -- Startup Selection: MkLinux, so the boot test runs hands-free
     mac.run_ticks(30)
     mac.check_ex("startup-mklinux.png", 0, 440, 20, 640)
     cmd_key(0x0D) -- close the control panel
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
 end
 
 -- --- phase 4: flush, verify, publish -----------------------------------------
@@ -388,8 +388,8 @@ local function phase4_publish()
     -- lilo.conf and MkLinux.prefs are in the guest's cache until the volume is
     -- flushed.
     menu_pick(233, 9, 250, 140)
-    scheduler.run(600000000)
-    machine.scsi.device[0].image.export(F"${vars.WORK_DIR}/mklinux-single.img")
+    machine.scheduler.run(600000000)
+    machine.scsi.bus.device[0].image.export(F"${vars.WORK_DIR}/mklinux-single.img")
 
     -- The map is untouched — the installer formatted INSIDE the partitions.
     files.partmap(F"${vars.WORK_DIR}/mklinux-single.img")

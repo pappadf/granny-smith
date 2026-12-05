@@ -10,9 +10,9 @@
 // Usage:
 //   import { bridge } from '../helpers/bridgeMock';
 //   vi.mock('@/bus/emulator', async () => (await import('../helpers/bridgeMock')).emulatorModule());
-//   bridge.reply('debug.breakpoints.count', 2);
+//   bridge.reply('machine.debug.breakpoints.count', 2);
 //   ... call the bus function ...
-//   expect(bridge.paths()).toContain('debug.breakpoints.count');
+//   expect(bridge.paths()).toContain('machine.debug.breakpoints.count');
 
 import { vi } from 'vitest';
 

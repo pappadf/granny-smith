@@ -400,6 +400,10 @@ static int mcu_init(config_t *cfg, checkpoint_t *cp) {
         return -1;
 
     quadra040_build_finish(cfg, cp);
+    // machine.scsi[0], the internal bus; scsi[1], the Q900 and Q950's external one
+    machine_indexed_put(cfg, machine_object(), "scsi", 0, scsi_object(cfg->scsi));
+    if (cfg->scsi2)
+        machine_indexed_put(cfg, machine_object(), "scsi", 1, scsi_object(cfg->scsi2));
     return 0;
 }
 

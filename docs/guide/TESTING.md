@@ -192,9 +192,9 @@ answered it (`serial_type`: a line typed on a serial port, which the
 emulated line delivers one character time apart, run until the guest has
 read it; `run_until_sent`: run until a serial port has transmitted a
 marker such as a prompt, in slices that start small and double;
-`wait_mouse_taken`: run until `machine.adb.mouse.pending` clears, which
+`wait_mouse_taken`: run until `machine.input.mouse.pending` clears, which
 on ADB includes a press and release queued behind each other;
-`wait_keys_taken`: the same for `machine.adb.keyboard.pending`;
+`wait_keys_taken`: the same for `machine.input.keyboard.pending`;
 `wait_cursor`: run until the guest's cursor task has taken a `"global"`
 move), budgets that end once the guest has reacted (`settle`: a fixed
 budget that ends early once the screen has held still for a third of a

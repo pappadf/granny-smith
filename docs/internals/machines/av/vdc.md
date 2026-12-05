@@ -103,15 +103,15 @@ the line when *either* latch is pending, and the two acks are independent:
 `platform_video_in_state`, which the browser turns into attaching or stopping the
 `MediaStreamTrack`, so the camera light is on only while the guest captures.
 
-## Host video sources — `machine.videoin`
+## Host video sources — `machine.cuda.i2c.digitizer`
 
 | Path | Meaning |
 |---|---|
-| `machine.videoin.source` | `none` (default — nothing plugged in) · `pattern` · `file` · `host` (the platform webcam) |
-| `machine.videoin.connected` | read-only; true when the selected source reports a signal — this is what the DMSD `HLCK` bit answers |
-| `machine.videoin.fields` | read-only; fields the engine has written since power-on |
-| `machine.videoin.pattern` | select the built-in deterministic test pattern |
-| `machine.videoin.load <path>` | load a 640×480 PNG and select it |
+| `machine.cuda.i2c.digitizer.source` | `none` (default — nothing plugged in) · `pattern` · `file` · `host` (the platform webcam) |
+| `machine.cuda.i2c.digitizer.connected` | read-only; true when the selected source reports a signal — this is what the DMSD `HLCK` bit answers |
+| `machine.cuda.i2c.digitizer.fields` | read-only; fields the engine has written since power-on |
+| `machine.cuda.i2c.digitizer.pattern` | select the built-in deterministic test pattern |
+| `machine.cuda.i2c.digitizer.load <path>` | load a 640×480 PNG and select it |
 
 The **pattern** is a pure function of the checkpointed frame counter — colour
 bars, a gradient band that scrolls with the frame clock, and a binary

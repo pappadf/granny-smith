@@ -820,9 +820,6 @@ static iw_printer_t *printer_build(struct scheduler *scheduler, scc_t *scc, cons
     if (p->object) {
         object_set_label(p->object, network ? "AppleTalk ImageWriter" : "ImageWriter");
         object_attach(network ? atalk_object() : machine_object(), p->object);
-        // The serial printer was machine.imagewriter (resolves until the path migration)
-        if (!network)
-            object_forward(machine_object(), "imagewriter", p->object);
     }
     return p;
 }

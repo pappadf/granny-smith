@@ -47,12 +47,12 @@ function gos_wait_prompt(chunks)
     local spent = 0
     local slice = 250000
     while not gs.truthy(function() return gs.contains(out, "0 > ") end) and spent < chunks * 20000000 do
-        scheduler.run(slice)
+        machine.scheduler.run(slice)
         spent = spent + slice
-        local ch = machine.scc.a.sent()
+        local ch = machine.board.grackle.heathrow.serial.a.sent()
         out = F"${out}${ch}"
         if gs.contains(ch, "More [") then
-            machine.scc.a.receive(" ")
+            machine.board.grackle.heathrow.serial.a.receive(" ")
             slice = 250000
         elseif slice < 16000000 then
             slice = slice * 2
@@ -63,7 +63,7 @@ end
 
 -- Complete the line and return the firmware's reply up to its next prompt.
 function gos_go()
-    machine.scc.a.receive("\r")
+    machine.board.grackle.heathrow.serial.a.receive("\r")
     local out = gos_wait_prompt(100)
     assert(gs.contains(out, "0 > "), "Open Firmware did not return to its prompt")
     return out
@@ -86,15 +86,15 @@ end
 -- — on the keyboard, and checks the prompt over serial.
 function gos_boot_prompt(model, ram_kb)
     machine.boot{model = model, ram = ram_kb, rom = vars.ROM}
-    machine.adb.keyboard.down("Command")
-    machine.adb.keyboard.down("Option")
-    machine.adb.keyboard.down("o")
-    machine.adb.keyboard.down("f")
-    scheduler.run(800000000)
+    machine.input.keyboard.down("Command")
+    machine.input.keyboard.down("Option")
+    machine.input.keyboard.down("o")
+    machine.input.keyboard.down("f")
+    machine.scheduler.run(800000000)
     local settled = 0
     local n = 0
     while settled < 2 and n < 20 do
-        scheduler.run(200000000)
+        machine.scheduler.run(200000000)
         if gos_in_of() then
             settled = settled + 1
         else
@@ -102,21 +102,21 @@ function gos_boot_prompt(model, ram_kb)
         end
         n = n + 1
     end
-    machine.adb.keyboard.up("f")
-    machine.adb.keyboard.up("o")
-    machine.adb.keyboard.up("Option")
-    machine.adb.keyboard.up("Command")
+    machine.input.keyboard.up("f")
+    machine.input.keyboard.up("o")
+    machine.input.keyboard.up("Option")
+    machine.input.keyboard.up("Command")
     assert(gos_in_of(), F"${model}: Command-Option-O-F did not stop the boot in Open Firmware (pc ${machine.cpu.pc:08x})")
     -- A Return first: a key that arrives while the firmware is still
     -- drawing its prompt can be lost (the `t` of `ttya`, when the Rage Pro's
     -- VRAM probe moved the prompt a little later), and a lost Return costs
     -- nothing.  The command follows once the prompt is up.
-    scheduler.run(40000000)
-    machine.adb.keyboard.type("\n")
-    scheduler.run(200000000)
-    machine.adb.keyboard.type("ttya io\n")
-    scheduler.run(400000000)
-    local drained = machine.scc.a.sent()
+    machine.scheduler.run(40000000)
+    machine.input.keyboard.type("\n")
+    machine.scheduler.run(200000000)
+    machine.input.keyboard.type("ttya io\n")
+    machine.scheduler.run(400000000)
+    local drained = machine.board.grackle.heathrow.serial.a.sent()
     return gos_go()
 end
 
@@ -140,11 +140,11 @@ function gos_install_921(golden)
     mac.run_ticks(600)
     mac.click(427, 278) -- Initialize (confirm)
     mac.run_ticks(3000)
-    machine.adb.keyboard.down("command")
+    machine.input.keyboard.down("command")
     mac.run_ticks(6)
-    machine.adb.keyboard.press("q") -- quit Drive Setup
+    machine.input.keyboard.press("q") -- quit Drive Setup
     mac.run_ticks(6)
-    machine.adb.keyboard.up("command")
+    machine.input.keyboard.up("command")
     mac.run_ticks(240)
     mac.click(23, 58) -- close Utilities
     mac.run_ticks(120)
@@ -163,6 +163,6 @@ function gos_install_921(golden)
     mac.click(449, 306)
     mac.run_ticks(900)
     mac.click(514, 383) -- Start
-    scheduler.run(80000000000)
+    machine.scheduler.run(80000000000)
     mac.check_ex(golden, 0, 440, 20, 640)
 end

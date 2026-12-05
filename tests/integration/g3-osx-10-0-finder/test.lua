@@ -27,18 +27,18 @@ local mac = dofile("../lib/mac.lua")
 local hd = "../../data/systems/mac_os_x_10_0_3_2gb_g3_minimal.dmg"
 
 if mac.have_media(hd) then
-    machine.rtc.time = "2026-10-01T12:00:00"
+    machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
     machine.attach_media("ata0", 0, "hd", hd)
-    assert(machine.ata.device[0].type == "hd", "the disk is not ATA bus 0's master")
-    assert(machine.ata.device[1].type == "none", "the disk is not ATA bus 0's master")
-    assert(machine.ata.device[2].type == "none", "the disk is not ATA bus 0's master")
-    assert(machine.ata.device[3].type == "none", "the disk is not ATA bus 0's master")
-    assert(machine.pci.slot[4].card.monitor.id == "multiscan_17", "the configuration's 17\" monitor is not strapped")
+    assert(machine.board.grackle.heathrow.ata.channel[0].device[0].type == "hd", "the disk is not ATA bus 0's master")
+    assert(machine.board.grackle.heathrow.ata.channel[0].device[1].type == "none", "the disk is not ATA bus 0's master")
+    assert(machine.board.grackle.heathrow.ata.channel[1].device[0].type == "none", "the disk is not ATA bus 0's master")
+    assert(machine.board.grackle.heathrow.ata.channel[1].device[1].type == "none", "the disk is not ATA bus 0's master")
+    assert(machine.board.grackle.slot[4].card.monitor.id == "multiscan_17", "the configuration's 17\" monitor is not strapped")
     -- No nvram block in the configuration: the seeding wrote the patch and
     -- the startup partition's boot-device.
-    local boot_device = machine.nvram.getenv("boot-device")
+    local boot_device = machine.board.grackle.heathrow.nvram.getenv("boot-device")
     assert(boot_device == "/pci@80000000/mac-io@10/ide@20000/@0:3", "boot-device is " .. gs.str(boot_device))
-    assert(machine.nvram.getenv("boot-command") == "0 bootr", "the Mac OS X patch's boot-command is not seeded")
+    assert(machine.board.grackle.heathrow.nvram.getenv("boot-command") == "0 bootr", "the Mac OS X patch's boot-command is not seeded")
 
     -- Open Firmware, BootX, the kernel and its kexts, SystemStarter,
     -- loginwindow and the Finder: one 20 G run, then polls every 500 M up to
@@ -49,7 +49,7 @@ if mac.have_media(hd) then
     -- Open Firmware's 640 x 480 until the ndrv sets the 17"'s 1024 x 768, and
     -- matching a golden of another size is an error, not a mismatch, so the
     -- match waits for the mode.
-    scheduler.run(20000000000)
+    machine.scheduler.run(20000000000)
     if mac.REGEN_MODE == "1" then
         mac.wait_stable(20000000000)
     else
@@ -57,7 +57,7 @@ if mac.have_media(hd) then
         local up = false
         if machine.screen.width == 1024 then up = machine.screen.matches("finder.png") end
         while spent < 60000000000 and not up do
-            scheduler.run(500000000)
+            machine.scheduler.run(500000000)
             spent = spent + 500000000
             if machine.screen.width == 1024 then up = machine.screen.matches("finder.png") end
         end
@@ -72,9 +72,9 @@ if mac.have_media(hd) then
     gs.try(function() return machine.screen.save(F"${mac.RESULTS_DIR}/finder.png") end, nil)
 
     -- The ndrv drives the Rage Pro at 1024 x 768 and the Finder is up.
-    assert(machine.pci.slot[4].card.monitor.sensed_extended == 0x0B, F"the ndrv sensed extended code ${machine.pci.slot[4].card.monitor.sensed_extended:02x}, not the 17\"'s $0B")
+    assert(machine.board.grackle.slot[4].card.monitor.sensed_extended == 0x0B, F"the ndrv sensed extended code ${machine.board.grackle.slot[4].card.monitor.sensed_extended:02x}, not the 17\"'s $0B")
     mac.check("finder.png")
-    mac.report_perf("g3-osx-10-0-finder/finder", scheduler.instr_count)
+    mac.report_perf("g3-osx-10-0-finder/finder", machine.scheduler.instr_count)
     echo("g3-osx-10-0-finder: Mac OS X 10.0.3 at the Finder")
 else
     -- The perf gate reads this row's own skip line; skip_test marks the test.

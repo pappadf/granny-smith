@@ -345,7 +345,7 @@ Both targets run the **same** model — a sequence of *VBL frame-units*
 in **pacing**:
 
 - **Headless** issues frame-units back-to-back, as fast as the host allows, with
-  no host-time input. Result: a fixed `scheduler.run N` is byte-deterministic —
+  no host-time input. Result: a fixed `machine.scheduler.run N` is byte-deterministic —
   same budget always produces the same output.
 - **WASM** drives frame-units from `scheduler_main_loop` on the browser's render
   rhythm. Result: paced to the user's display refresh. The guest sequence is the

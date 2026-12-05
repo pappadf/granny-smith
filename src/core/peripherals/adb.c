@@ -1757,8 +1757,7 @@ bool adb_iop_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_da
 // on a Mac Plus they reach the VIA shift-register keyboard and the
 // quadrature mouse, and on a Lisa the COPS.  The emulated devices are
 // elsewhere: an ADB bus under its transceiver or companion, the Plus's under
-// machine.board.  Its old path, `machine.adb`, still resolves until every
-// reference moves (object_forward).
+// machine.board.
 //
 // What the node SHOWS is another matter: its label and doc are what a device
 // list prints, and a device list is read as what the machine contains.  So
@@ -1785,8 +1784,6 @@ struct object *adb_bus_object(void) {
             object_set_label(s_adb_object, INPUT_NODE_LABEL);
             object_set_order(s_adb_object, OBJ_ORDER_ADB);
             object_attach(machine_object(), s_adb_object);
-            // It was machine.adb (resolves until the path migration)
-            object_forward(machine_object(), "adb", s_adb_object);
         }
     }
     return s_adb_object;

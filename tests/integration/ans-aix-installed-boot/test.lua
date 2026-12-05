@@ -41,19 +41,19 @@ local function installed_boot()
 
     -- Bay 2 — Open Firmware's `disk2` alias, its default boot device.  The
     -- golden image is never written: changes go to a scratch delta.
-    machine.scsi.attach_hd(aix_disk, 2)
-    assert(machine.scsi.device[2].type == "hd", "the installed AIX disk is not in bay 2")
-    assert(gs.contains(machine.scsi.device[2].product, "LP240S"), "the installed disk is not the LP240S the image was made on")
+    machine.scsi.bus.attach_hd(aix_disk, 2)
+    assert(machine.scsi.bus.device[2].type == "hd", "the installed AIX disk is not in bay 2")
+    assert(gs.contains(machine.scsi.bus.device[2].product, "LP240S"), "the installed disk is not the LP240S the image was made on")
 
     local saw_scsi2 = 0
     local saw_integrated = 0
     local saw_login = 0
     for i = 0, 1999 do
-        scheduler.run(100000000)
-        if gs.contains(machine.lcd.text, "890") then
+        machine.scheduler.run(100000000)
+        if gs.contains(machine.board.pci_bridge[0].gc.lcd.text, "890") then
             saw_scsi2 = 1
         end
-        if gs.contains(machine.lcd.text, "868") then
+        if gs.contains(machine.board.pci_bridge[0].gc.lcd.text, "868") then
             saw_integrated = 1
         end
         -- The 54M30 has no framebuffer until Open Firmware opens it (a few
@@ -81,12 +81,12 @@ local function installed_boot()
     mac.check_ex("console-login.png", 0, 0, 64, 640)
 
     -- --- The ADB keyboard: log in as root (the install set no password) ----
-    machine.adb.keyboard.type("root\n")
+    machine.input.keyboard.type("root\n")
     mac.wait_match("root-shell.png", 3000000000, 100000000)
 
     -- And the disk is still the one it booted from.
-    assert(machine.scsi.device[2].type == "hd", "S13: the boot disk went away under AIX")
-    mac.report_perf("ans-aix-installed-boot/root-shell", scheduler.instr_count)
+    assert(machine.scsi.bus.device[2].type == "hd", "S13: the boot disk went away under AIX")
+    mac.report_perf("ans-aix-installed-boot/root-shell", machine.scheduler.instr_count)
 
     echo("ans-aix-installed-boot: an installed AIX 4.1.5 cold-boots through Open Firmware's disk2:aix to 'Console login:' on the graphics console, and root logs in from the ADB keyboard (rung S13)")
 end

@@ -42,15 +42,15 @@ local function boot_image(image, latch)
     -- that rtc.time survives machine.boot on the PDM it is the deterministic
     -- simulated-time seed for the whole run.
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
-    machine.rtc.time = 0xE0800000
-    machine.scsi.attach_hd(image, 0)
+    machine.board.amic.rtc.time = 0xE0800000
+    machine.board.amic.scsi[0].bus.attach_hd(image, 0)
     if latch then
-        machine.adb.keyboard.down("capslock")
+        machine.input.keyboard.down("capslock")
     end
     -- suite-pdm's boot_pdm_75() recipe: chip init and bus scan (no spin-up
     -- wait: the machine's PRAM disables it), then boot blocks onward.
-    scheduler.run(360000000)
-    scheduler.run(1200000000)
+    machine.scheduler.run(360000000)
+    machine.scheduler.run(1200000000)
 end
 
 -- THE CONTROL, and it is not optional: without it "Copland did not boot" and
@@ -70,10 +70,10 @@ end
 -- so 280 M is between the two.
 local function row_keymap_latch()
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
-    machine.rtc.time = 0xE0800000 -- post-install seed, as in boot_image
-    machine.scsi.attach_hd(img, 0)
-    machine.adb.keyboard.down("capslock")
-    scheduler.run(280000000)
+    machine.board.amic.rtc.time = 0xE0800000 -- post-install seed, as in boot_image
+    machine.board.amic.scsi[0].bus.attach_hd(img, 0)
+    machine.input.keyboard.down("capslock")
+    machine.scheduler.run(280000000)
     local km = machine.cpu.mmu.peek(0x17B, 1)
     echo(F"KeyMap[$017B] = ${km:02x}")
     assert((km & 0x02) ~= 0, "the latched Caps Lock never reached KeyMap — the ADB init discarded it")
@@ -123,7 +123,7 @@ local function row_copland_logo()
     -- moves the milliseconds (the TNT work shifted it 1.885 -> 1.884),
     -- so exclude the number field (the menu-clock precedent).
     mac.check_ex("copland-logo.png", 48, 310, 64, 372)
-    mac.report_perf("pm7100-copland-boot/copland-logo", scheduler.instr_count)
+    mac.report_perf("pm7100-copland-boot/copland-logo", machine.scheduler.instr_count)
 end
 
 -- MILESTONE 5, the finish line: the Copland Finder desktop — menu bar, volume
@@ -135,7 +135,7 @@ local function row_copland_desktop()
     boot_image(img, true)
     mac.reach("copland-desktop.png", 7000000000, 900000000, 100000000)
     mac.check("copland-desktop.png")
-    mac.report_perf("pm7100-copland-boot/copland-desktop", scheduler.instr_count)
+    mac.report_perf("pm7100-copland-boot/copland-desktop", machine.scheduler.instr_count)
 end
 
 if mac.have_media(img) then

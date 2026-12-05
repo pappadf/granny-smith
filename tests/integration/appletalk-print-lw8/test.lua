@@ -12,12 +12,12 @@
 local mac = dofile("../lib/mac.lua")
 
 machine.boot{model = "iici", ram = 16384, video_card = "builtin_rbv_video", rom = vars.ROM}
-machine.scsi.attach_hd("../../data/systems/system_7_5_0_77mb_mode32_24ac.img", 0)
+machine.scsi.bus.attach_hd("../../data/systems/system_7_5_0_77mb_mode32_24ac.img", 0)
 machine.rtc.time = "2026-09-30T00:00:00"
-scheduler.run(400000000)
+machine.scheduler.run(400000000)
 
 appletalk.printer.enabled = true
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 
 if appletalk.printer.interpreter == false then
     echo("SKIP: this headless binary has no PostScript interpreter (build with PLATEN=1)")
@@ -32,11 +32,11 @@ assert(appletalk.printer.documents == 0, "a document exists before any print")
 machine.adb.mouse.move(22, 9, "global")
 mac.wait_cursor(20)
 machine.adb.mouse.click(true)
-scheduler.run(6000000)
+machine.scheduler.run(6000000)
 machine.adb.mouse.move(70, 114, "global")
-scheduler.run(4000000)
+machine.scheduler.run(4000000)
 machine.adb.mouse.click(false)
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 
 -- The LaserWriter 8 driver icon in the left-hand list
 machine.adb.mouse.move(245, 220, "global")
@@ -44,7 +44,7 @@ mac.wait_cursor(20)
 machine.adb.mouse.click(true)
 machine.adb.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(80000000)
+machine.scheduler.run(80000000)
 
 -- The printer itself in the right-hand list
 machine.adb.mouse.move(420, 111, "global")
@@ -52,7 +52,7 @@ mac.wait_cursor(20)
 machine.adb.mouse.click(true)
 machine.adb.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(150000000)
+machine.scheduler.run(150000000)
 
 -- Close the Chooser; System 7 then advises "choose Page Setup..." -- OK it.
 machine.adb.mouse.move(101, 67, "global")
@@ -60,13 +60,13 @@ mac.wait_cursor(20)
 machine.adb.mouse.click(true)
 machine.adb.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(40000000)
+machine.scheduler.run(40000000)
 machine.adb.mouse.move(437, 261, "global")
 mac.wait_cursor(20)
 machine.adb.mouse.click(true)
 machine.adb.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 
 -- --- Open the volume window and print it ------------------------------------
 -- Double-click the "Macintosh HD" icon
@@ -75,21 +75,21 @@ mac.wait_cursor(20)
 machine.adb.mouse.click(true)
 machine.adb.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(300000)
+machine.scheduler.run(300000)
 machine.adb.mouse.click(true)
 machine.adb.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(80000000)
+machine.scheduler.run(80000000)
 
 -- File -> Print Window...
 machine.adb.mouse.move(52, 9, "global")
 mac.wait_cursor(20)
 machine.adb.mouse.click(true)
-scheduler.run(6000000)
+machine.scheduler.run(6000000)
 machine.adb.mouse.move(95, 268, "global")
-scheduler.run(3000000)
+machine.scheduler.run(3000000)
 machine.adb.mouse.click(false)
-scheduler.run(120000000)
+machine.scheduler.run(120000000)
 
 -- The Print button of the LaserWriter 8.1.1 dialog; the clock starts on its
 -- release.
@@ -98,19 +98,19 @@ mac.wait_cursor(20)
 machine.adb.mouse.click(true)
 machine.adb.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-local c0 = scheduler.cycles
-local hz = scheduler.frequency
+local c0 = machine.scheduler.cycles
+local hz = machine.scheduler.frequency
 
 -- Run until the PDF exists, for at most 90 s of guest time -- long enough for
 -- the slow path to finish too, so a regression reports its time, not a hang.
 local n = 0
-while appletalk.printer.documents == 0 and (scheduler.cycles - c0) < 90 * hz do
-    scheduler.run(2000000)
+while appletalk.printer.documents == 0 and (machine.scheduler.cycles - c0) < 90 * hz do
+    machine.scheduler.run(2000000)
     n = n + 1
 end
-local print_ms = (scheduler.cycles - c0) * 1000 // hz
+local print_ms = (machine.scheduler.cycles - c0) * 1000 // hz
 -- Let the connection close and the printer go idle.
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 
 echo(F"printer: documents=${appletalk.printer.documents} pages=${appletalk.printer.last_pages} outcome='${appletalk.printer.last_outcome}' status='${appletalk.printer.status}'")
 echo(F"printer: print_ms=${print_ms:d} jobs=${appletalk.printer.stats.jobs} bytes=${appletalk.printer.stats.bytes}")

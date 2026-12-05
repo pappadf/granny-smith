@@ -18,11 +18,11 @@ describe('the busy notice', () => {
   it('appears after five visible seconds, and goes when the request ends', () => {
     vi.useFakeTimers();
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
-    const stop = watchRequest('debug.step');
+    const stop = watchRequest('machine.debug.step');
     vi.advanceTimersByTime(4_000);
     expect(bridgeBusy.path).toBeNull();
     vi.advanceTimersByTime(1_000);
-    expect(bridgeBusy.path).toBe('debug.step');
+    expect(bridgeBusy.path).toBe('machine.debug.step');
     expect(bridgeBusy.seconds).toBe(5);
     stop();
     expect(bridgeBusy.path).toBeNull();

@@ -7,7 +7,7 @@
 # display (`chcons /dev/lft0`), keyboard and mouse configured, the
 # Installation Assistant completed, shut down with `shutdown -F` typed on
 # that console and exported flattened with
-# `machine.scsi.device[2].image.export`.  It is
+# `machine.scsi.bus.device[2].image.export`.  It is
 # copyrighted AIX and cannot live in this repository; it
 # is in the private gs-test-data (systems/aix_4_1_5_lp240s_234mb.img.7z,
 # 14.5 MB) and the row skips cleanly when it has not been fetched.

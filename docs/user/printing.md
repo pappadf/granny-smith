@@ -35,9 +35,9 @@ or in the terminal (right-click the printer in the status bar for a
 shortcut):
 
 ```
-machine.imagewriter.model = "imagewriter"        the original ImageWriter (or "imagewriter2")
-machine.imagewriter.paper = "a4"                 letter, a4, legal, fanfold-letter, fanfold-15in
-machine.imagewriter.connection = "serial-b"      "serial-a" (modem port), "serial-b" (printer port) or "none"
+machine.printer.model = "imagewriter"        the original ImageWriter (or "imagewriter2")
+machine.printer.paper = "a4"                 letter, a4, legal, fanfold-letter, fanfold-15in
+machine.printer.connection = "serial-b"      "serial-a" (modem port), "serial-b" (printer port) or "none"
 ```
 
 ### 1.4 The AppleTalk ImageWriter

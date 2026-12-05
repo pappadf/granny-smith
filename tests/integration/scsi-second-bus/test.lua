@@ -45,15 +45,22 @@ local function chip_reset(model, chip)
     assert(machine.memory.peek.b(chip + R_CONFIG2) == 0x00, F"${model}: /RESET left CONFIG2 at ${chip:08x} set")
 end
 
--- A CD on machine.scsi2 at `id`, locked through the chip at `chip`, is
+-- The second SCSI bus: the Quadra 900's external one (machine.scsi[1]), the
+-- 53C94's on the Power Macintosh 8500.
+local function bus2()
+    if machine.id == "q900" then return machine.scsi[1].bus end
+    return machine.board.pci_bridge[0].gc.scsi[0].bus
+end
+
+-- A CD on the second bus at `id`, locked through the chip at `chip`, is
 -- released by /RESET.
 local function second_bus_reset(model, chip, id)
-    assert(machine.scsi2.device[id].type == "cdrom", F"${model}: no CD-ROM drive at machine.scsi2 ID ${id}")
-    machine.scsi2.device[id].insert(F"${vars.WORK_DIR}/cd.iso")
+    assert(bus2().device[id].type == "cdrom", F"${model}: no CD-ROM drive on the second bus at ID ${id}")
+    bus2().device[id].insert(F"${vars.WORK_DIR}/cd.iso")
     prevent(model, chip, id)
     machine.reset()
     machine.eject_media("scsi2", id)
-    assert(machine.scsi2.device[id].present == false, F"${model}: /RESET did not release the lock on machine.scsi2")
+    assert(bus2().device[id].present == false, F"${model}: /RESET did not release the lock on the second bus")
 end
 
 -- --- Quadra 700: the one 53C96 at $50F0F000.
@@ -64,24 +71,24 @@ chip_reset("q700", 0x50F0F000)
 machine.boot{model = "q900", ram = 8192, rom = F"${vars.TEST_DATA}/roms/q700-q900-420dbff3.rom"}
 local b = machine.attach_media("scsi2", 4, "hd", F"${vars.WORK_DIR}/hd.img")
 assert(b.bus == "scsi2" and b.id == 4, "q900: attach_media answers scsi2 ID 4")
-assert(machine.scsi2.device[4].type == "hd", "q900: the disk is on machine.scsi2")
+assert(bus2().device[4].type == "hd", "q900: the disk is on the second bus")
 machine.eject_media("scsi2", 4)
 assert(gs.try(function() return machine.eject_media("scsi2", 4) end, "empty") == "empty", "q900: eject_media took the disk back")
 chip_reset("q900", 0x50F0F000)
 chip_reset("q900 external", 0x50F0F400)
 machine.attach_media("scsi2", 3, "cd", F"${vars.WORK_DIR}/cd.iso")
-assert(machine.scsi2.device[3].type == "cdrom", "q900: a CD-ROM drive at machine.scsi2 ID 3")
+assert(bus2().device[3].type == "cdrom", "q900: a CD-ROM drive on the second bus at ID 3")
 prevent("q900", 0x50F0F400, 3)
 machine.reset()
 machine.eject_media("scsi2", 3)
-assert(machine.scsi2.device[3].present == false, "q900: /RESET did not release the lock on machine.scsi2")
+assert(bus2().device[3].present == false, "q900: /RESET did not release the lock on the second bus")
 
 -- --- Quadra 840AV: the one 53C96 at $50F18000.
 machine.boot{model = "q840av", ram = 8192, rom = F"${vars.TEST_DATA}/roms/q840av-q660av-5bf10fd1.rom"}
 chip_reset("q840av", 0x50F18000)
 
 -- --- Power Macintosh 8500: the 53C94 at Grand Central +$10000 drives
--- machine.scsi2, the CD-ROM drive at ID 3.
+-- the second bus, the CD-ROM drive at ID 3.
 machine.boot{model = "pm8500", ram = 32768, rom = F"${vars.TEST_DATA}/roms/pm7500-pm8500-pm9500-96cd923d.rom"}
 chip_reset("pm8500", 0xF3010000)
 second_bus_reset("pm8500", 0xF3010000, 3)

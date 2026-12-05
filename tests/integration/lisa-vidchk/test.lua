@@ -15,15 +15,15 @@
 -- The ROM, the address of VIDCHK's error exit and of its pass exit.
 local function vidchk(model, rom, ram, mode, fail_pc, pass_pc)
     machine.boot{model = model, ram = ram, rom = rom}
-    scheduler.mode = mode
-    debug.breakpoints.add(fail_pc)
-    debug.breakpoints.add(pass_pc)
-    scheduler.run(20000000)
+    machine.scheduler.mode = mode
+    machine.debug.breakpoints.add(fail_pc)
+    machine.debug.breakpoints.add(pass_pc)
+    machine.scheduler.run(20000000)
     local pc = machine.cpu.pc
     echo(F"${model} ${ram} KB ${mode}: VIDCHK left at ${pc:08x}")
     assert(pc ~= fail_pc, F"${model} ${ram} KB ${mode}: VIDCHK timed out (CPU error 42)")
     assert(pc == pass_pc, F"${model} ${ram} KB ${mode}: VIDCHK did not finish (pc ${pc:08x})")
-    debug.breakpoints.clear()
+    machine.debug.breakpoints.clear()
 end
 
 for _, ram in ipairs({512, 1024, 2048}) do

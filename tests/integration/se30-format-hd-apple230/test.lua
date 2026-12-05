@@ -23,12 +23,12 @@ local mac = dofile("../lib/mac.lua")
 assert(files.create(F"${vars.WORK_DIR}/apple230.img", "hd", "HD230SC"), "files.create HD230SC failed")
 assert(files.path_size(F"${vars.WORK_DIR}/apple230.img") == 245427200, "HD230SC wrong image size")
 
-machine.scsi.attach_hd(F"${vars.WORK_DIR}/apple230.img", 0)
+machine.scsi.bus.attach_hd(F"${vars.WORK_DIR}/apple230.img", 0)
 
 -- The INQUIRY identity the catalog entry is supposed to present.
-assert(machine.scsi.device[0].vendor == "QUANTUM ", "unexpected SCSI vendor")
-assert(machine.scsi.device[0].product == "LP240S GM240S01X", "unexpected SCSI product")
-assert(machine.scsi.device[0].revision == "6.3 ", "unexpected SCSI revision")
+assert(machine.scsi.bus.device[0].vendor == "QUANTUM ", "unexpected SCSI vendor")
+assert(machine.scsi.bus.device[0].product == "LP240S GM240S01X", "unexpected SCSI product")
+assert(machine.scsi.bus.device[0].revision == "6.3 ", "unexpected SCSI revision")
 
 -- Boot to the Finder desktop (SE/30, 8 MB RAM).  The drive is unformatted, so
 -- it must NOT mount here — only HD SC Setup should be able to touch it.
@@ -36,29 +36,29 @@ mac.run_until_match("desktop.png", 80000000, 5000000)
 machine.screen.match("desktop.png")
 
 -- Double-click "Disk Tools" to open the floppy
-machine.adb.mouse.move(480, 55, "global")
+machine.input.mouse.move(480, 55, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(1000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(1000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 mac.run_until_match("floppy.png", 50000000, 5000000)
 machine.screen.match("floppy.png")
 
 -- Double-click Apple HD SC Setup
-machine.adb.mouse.move(167, 83, "global")
+machine.input.mouse.move(167, 83, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(1000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(1000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(50000000)
+machine.scheduler.run(50000000)
 
 -- THE ACCEPTANCE CHECK.  A drive the formatter rejects reports "This program
 -- cannot be used on the selected device" with Initialize disabled; an accepted
@@ -66,31 +66,31 @@ scheduler.run(50000000)
 machine.screen.match("ready.png")
 
 -- Initialize
-machine.adb.mouse.move(167, 115, "global")
+machine.input.mouse.move(167, 115, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(5000000)
+machine.scheduler.run(5000000)
 machine.screen.match("confirm.png")
 
 -- Confirm "Init" in the erase-warning dialog
-machine.adb.mouse.move(360, 190, "global")
+machine.input.mouse.move(360, 190, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 
 -- Writing the driver, partition map and volume across 479,350 blocks
-scheduler.run(800000000)
+machine.scheduler.run(800000000)
 
 -- "Please name this volume." — accept the default
-machine.adb.mouse.move(200, 180, "global")
+machine.input.mouse.move(200, 180, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(80000000)
+machine.scheduler.run(80000000)
 
 -- "Disk initialization successfully completed." plus the now-mounted volume,
 -- and Update/Partition/Test enabled — all three only appear for a drive the

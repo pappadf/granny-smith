@@ -116,15 +116,14 @@ struct object *machine_chip_node(struct config *cfg, struct object *parent, cons
                                  const char *name);
 
 // Move `node` (made by the shared code) under `parent`, renamed `name` (NULL
-// keeps its name); its old path keeps resolving until the path migration.
+// keeps its name).
 void machine_node_move(struct object *node, struct object *parent, const char *name);
 
 // The indexed node `name` under `parent`, made on first use: its entries
 // are name[0], name[1], ... (machine_indexed_put).
 struct object *machine_indexed_node(struct config *cfg, struct object *parent, const char *name);
 
-// Move `node` to entry `index` of the indexed node `name` under `parent`;
-// its old path keeps resolving until the path migration.
+// Move `node` to entry `index` of the indexed node `name` under `parent`.
 void machine_indexed_put(struct config *cfg, struct object *parent, const char *name, int index, struct object *node);
 
 // Entry `index` of the indexed node `name` under `parent` (NULL when none).

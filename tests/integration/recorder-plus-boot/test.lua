@@ -8,7 +8,7 @@ assert(recorder.block, "headless records with block = true")
 assert(recorder.threaded, "the default codes on the recorder thread")
 
 -- ~25 s of emulated time: the ROM, the floppy question mark
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 local frames, units = recorder.frames, recorder.units
 assert(frames == units, F"full rate: ${frames} frames for ${units} frame-units")
 machine.screen.save(F"${vars.WORK_DIR}/end.png")
@@ -39,7 +39,7 @@ machine.boot{model = "plus", ram = 1024, rom = vars.ROM}
 machine.rtc.time = 3000000000
 recorder.threaded = false
 recorder.start(F"${vars.WORK_DIR}/boot-inline.mkv")
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 recorder.stop()
 recorder.threaded = true
 local diff = files.path_compare(paths[1], F"${vars.WORK_DIR}/boot-inline.mkv")
@@ -51,16 +51,16 @@ assert(diff == -1, F"inline and threaded recordings differ at byte ${diff}")
 machine.boot{model = "plus", ram = 1024, rom = vars.ROM}
 local beep = F"${vars.WORK_DIR}/beep.mkv"
 recorder.start(beep)
-machine.sound.capture.start()
-while machine.sound.capture.frames == 0 do
-    scheduler.run(1000)
+machine.board.sound.capture.start()
+while machine.board.sound.capture.frames == 0 do
+    machine.scheduler.run(1000)
 end
 local silent_units = recorder.units -- completed before the frame-unit of the first push
-scheduler.run(1000000 - scheduler.instr_count)
+machine.scheduler.run(1000000 - machine.scheduler.instr_count)
 local wav = F"${vars.WORK_DIR}/beep.wav"
-machine.sound.capture.stop(wav)
-assert(machine.sound.capture.frames == 15112, F"the beep window is ${machine.sound.capture.frames} frames")
-local volume = machine.sound.volume
+machine.board.sound.capture.stop(wav)
+assert(machine.board.sound.capture.frames == 15112, F"the beep window is ${machine.board.sound.capture.frames} frames")
+local volume = machine.board.sound.volume
 recorder.stop()
 local at = recorder.find(beep, wav, volume)
 local want = (silent_units * 16625103 * 22255 + 500000000) // 1000000000
