@@ -210,7 +210,7 @@ describe('StatusBar', () => {
     ) as HTMLElement;
     expect(item).toBeTruthy();
     item.click();
-    expect(systemView.reveal).toBe('machine.imagewriter');
+    expect(systemView.reveal).toBe('machine.printer');
     expect(layout.activeTab).toBe('machine');
   });
 });
