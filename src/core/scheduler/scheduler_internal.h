@@ -98,6 +98,9 @@ struct scheduler {
     // host-relative or re-derivable stays out of it, the same reason
     // cpi_eff_x256 is not in it.
     struct scheduler_saved saved;
+    // What saved events name their sources by (scheduler_set_source_key).
+    scheduler_source_key_fn source_key;
+    void *source_key_ctx;
 
     // These four are the pacing governor's wall-clock smoothing.  They used
     // to be inside the checkpointed block, so every checkpoint carried one

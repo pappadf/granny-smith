@@ -102,6 +102,10 @@ void machine_part_restored(struct config *cfg, checkpoint_t *cp, machine_part_st
 void machine_part_restored_copy(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, const void *data,
                                 size_t size);
 
+// The path of the one node part whose object is `obj` (false: none, or more
+// than one): what a saved event names its source by (scheduler_set_source_key).
+bool machine_part_source_key(void *cfg, void *obj, char *buf, size_t size);
+
 // Load every registered part over the machine as built and run the steps
 // between them, in registration order (a restore, once the build is done).
 void machine_parts_load(struct config *cfg, checkpoint_t *cp);

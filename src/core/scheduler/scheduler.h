@@ -138,6 +138,13 @@ sched_cpu_if_t cpu_sched_if(struct cpu *cpu);
 // Create and initialize a scheduler, optionally restoring from checkpoint.
 // The interface struct is copied; every entry must be non-NULL.
 struct scheduler *scheduler_init(const sched_cpu_if_t *cpu);
+
+// What a saved event names its source by: the path of the object whose state
+// `source` is, written into `buf` (false: none; the type's name is used).
+typedef bool (*scheduler_source_key_fn)(void *ctx, void *source, char *buf, size_t size);
+
+// Key saved events by their source's object (the machine's part list).
+void scheduler_set_source_key(struct scheduler *s, scheduler_source_key_fn fn, void *ctx);
 // Load a saved scheduler over one as built (scheduler_checkpoint's block).
 void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint);
 

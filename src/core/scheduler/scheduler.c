@@ -114,7 +114,7 @@ static void host_timing_reset(struct scheduler *s);
 // Checkpoint-friendly representation of an event (names instead of pointers)
 typedef struct {
     uint64_t timestamp;
-    char source_name[64];
+    char source_name[96]; // the source's object path, else its type's source name
     char event_name[64];
     uint64_t data;
     // Without these a restored periodic fires once and stops -- the machine
@@ -794,6 +794,19 @@ void scheduler_checkpoint(struct scheduler *restrict s, checkpoint_t *checkpoint
 
 // Save the event queue: the last block of a machine checkpoint, so its
 // restore runs once every event source exists (scheduler_restore_events).
+// Key saved events by their source's object (see the header).
+void scheduler_set_source_key(struct scheduler *s, scheduler_source_key_fn fn, void *ctx) {
+    s->source_key = fn;
+    s->source_key_ctx = ctx;
+}
+
+// What a saved event of type `t` names its source by: the path of the object
+// whose state the source is, else the type's source name.
+static void event_source_key(const struct scheduler *s, const event_type_t *t, char *buf, size_t size) {
+    if (!s->source_key || !s->source_key(s->source_key_ctx, t->source, buf, size))
+        snprintf(buf, size, "%s", t->source_name);
+}
+
 void scheduler_checkpoint_events(struct scheduler *restrict s, checkpoint_t *checkpoint) {
     GS_ASSERT(s != NULL && checkpoint != NULL);
     validate_cpu_events(s);
@@ -840,7 +853,7 @@ void scheduler_checkpoint_events(struct scheduler *restrict s, checkpoint_t *che
         events_to_save[i].periodic = e->periodic ? 1u : 0u;
         memset(events_to_save[i].pad, 0, sizeof(events_to_save[i].pad));
         if (t) {
-            memcpy(events_to_save[i].source_name, t->source_name, sizeof(events_to_save[i].source_name));
+            event_source_key(s, t, events_to_save[i].source_name, sizeof(events_to_save[i].source_name));
             memcpy(events_to_save[i].event_name, t->event_name, sizeof(events_to_save[i].event_name));
         }
     }
@@ -928,12 +941,13 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
         saved.event_name[sizeof(saved.event_name) - 1] = '\0';
 
         int found = -1;
-        for (int j = 0; j < s->num_event_types; j++) {
-            if (strcmp(s->event_types[j].source_name, saved.source_name) == 0 &&
-                strcmp(s->event_types[j].event_name, saved.event_name) == 0) {
+        for (int j = 0; j < s->num_event_types && found < 0; j++) {
+            if (strcmp(s->event_types[j].event_name, saved.event_name) != 0)
+                continue;
+            char key[sizeof saved.source_name];
+            event_source_key(s, &s->event_types[j], key, sizeof key);
+            if (strcmp(key, saved.source_name) == 0)
                 found = j;
-                break;
-            }
         }
         if (found < 0) {
             LOG(0, "Error: checkpoint holds a pending '%s.%s' event, and no such event type is registered",

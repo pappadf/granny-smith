@@ -221,3 +221,21 @@ void machine_parts_free(struct config *cfg) {
     cfg->n_parts = cfg->cap_parts = 0;
     cfg->part_open[0] = '\0';
 }
+
+// The path of the one node part whose object is `obj` (see the header).
+bool machine_part_source_key(void *ctx, void *obj, char *buf, size_t size) {
+    struct config *cfg = ctx;
+    struct object *found = NULL;
+    for (int i = 0; cfg && obj && i < cfg->n_parts; i++) {
+        const struct machine_part_entry *e = &cfg->parts[i];
+        if (!e->node || e->obj != obj || e->node == found)
+            continue;
+        if (found)
+            return false; // two nodes share it: the type's name says which
+        found = e->node;
+    }
+    if (!found)
+        return false;
+    object_compute_path(found, buf, size);
+    return buf[0] != '\0';
+}
