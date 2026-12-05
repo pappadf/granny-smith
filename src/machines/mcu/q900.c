@@ -152,8 +152,7 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     // ADB device state: the tower's ADB bus is serviced by the SWIM/ADB IOP
     // (ADBIop in InfoQuadra900), not VIA1's shift register — pass NULL for
     // the VIA so slot-3 IOP traffic reaches adb_iop_transact() directly.
-    cfg->adb = adb_init(NULL, cfg->scheduler);
-    machine_part_device(cfg, cp, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
+    cfg->adb = adb_init(NULL, cfg->scheduler); // registered with the SWIM IOP, below
 
     machine_part_images(cfg, cp);
 
@@ -175,7 +174,7 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     cfg->scsi2 = machine_scsi_bus_init(cfg, "scsi2");
     machine_part_object(cfg, cp, scsi_object(cfg->scsi2));
     st->scsi96_ext = scsi_53c96_init(cfg->scheduler, 25000000);
-    machine_part_obj(cfg, cp, "scsi96_ext", part_save_scsi96, part_load_scsi96, st->scsi96_ext);
+    machine_part_scsi_chip(cfg, cp, cfg->scsi2, "ncr53c96", part_save_scsi96, part_load_scsi96, st->scsi96_ext);
     line_connect(scsi_53c96_irq_line(st->scsi96_ext), q900_scsi96_ext_irq, cfg, NULL);
     scsi_53c96_attach_bus(st->scsi96_ext, cfg->scsi2);
 
@@ -199,10 +198,10 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     // and IRQ routing differ.  Front-side devices ride the bypass windows.
     st->scc_iop = iop_init(SccIopNum, q900_scc_iop_irq, cfg, cfg->scheduler);
     iop_set_bypass_port(st->scc_iop, &scc_reg_port, cfg->scc);
-    machine_part_obj(cfg, cp, "scc_iop", part_save_iop, part_load_iop, st->scc_iop);
+    machine_part_object(cfg, cp, iop_attach_object(st->scc_iop, machine_object()));
     st->swim_iop = iop_init(SwimIopNum, q900_swim_iop_irq, cfg, cfg->scheduler);
     iop_set_bypass_port(st->swim_iop, &floppy_reg_port, cfg->floppy);
-    machine_part_obj(cfg, cp, "swim_iop", part_save_iop, part_load_iop, st->swim_iop);
+    machine_part_companion(cfg, cp, iop_attach_object(st->swim_iop, machine_object())); // and its ADB bus
     iop_swim_attach_adb(st->swim_iop, cfg->adb); // ADB is driven through IOP slot 3
 
     if (mcu_build_dafb(cfg, cp) != 0)

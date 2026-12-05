@@ -369,7 +369,7 @@ void pdm_awacs_init(config_t *cfg) {
         .overruns = pdm_snd_overruns,
         .ctx = cfg,
     };
-    st->snd_object = sound_object_new(&surface);
+    st->snd_object = sound_object_new_as(&surface, "amic_sound");
 }
 
 void pdm_awacs_teardown(config_t *cfg) {

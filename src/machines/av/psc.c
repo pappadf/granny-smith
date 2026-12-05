@@ -833,7 +833,7 @@ static const member_t psc_members[] = {
 };
 
 static const class_desc_t psc_class = {
-    .name = "irq_controller",
+    .name = "psc",
     .doc = "PSC, the Quadra AV DMA and interrupt controller: interrupt state",
     .members = psc_members,
     .n_members = sizeof(psc_members) / sizeof(psc_members[0]),
@@ -894,4 +894,9 @@ void av_psc_checkpoint(av_psc_t *psc, checkpoint_t *cp) {
     if (!psc || !cp)
         return;
     AV_PSC_CP_FIELDS(system_write_checkpoint_data, cp, psc);
+}
+
+// The node (see the header).
+struct object *av_psc_object(av_psc_t *self) {
+    return self ? self->object : NULL;
 }

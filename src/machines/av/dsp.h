@@ -59,4 +59,8 @@ bool av_dsp_ext1_pending(av_dsp_t *dsp);
 // True once the RTM has started the DSP and it has not been re-held.
 bool av_dsp_running(av_dsp_t *dsp);
 
+// Its node in the machine's tree.
+struct object;
+struct object *av_dsp_object(av_dsp_t *self);
+
 #endif // GS_MACHINES_AV_DSP_H

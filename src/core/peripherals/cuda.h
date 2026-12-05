@@ -141,5 +141,7 @@ void cuda_set_firmware_240(cuda_t *cuda);
 // checkpoint part is keyed by the node's path.
 struct object;
 struct object *cuda_attach_object(cuda_t *self, struct object *parent);
+// Its node, or NULL before it is attached.
+struct object *cuda_object(cuda_t *self);
 
 #endif // GS_CORE_PERIPHERALS_CUDA_H

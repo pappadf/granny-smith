@@ -552,7 +552,7 @@ static const member_t av_dsp_members[] = {
 };
 
 static const class_desc_t av_dsp_class = {
-    .name = "dsp",
+    .name = "dsp3210",
     .doc = "The AT&T DSP3210 on the AV Macs: registers, step, disassembly",
     .members = av_dsp_members,
     .n_members = sizeof(av_dsp_members) / sizeof(av_dsp_members[0]),
@@ -629,4 +629,9 @@ void av_dsp_checkpoint(av_dsp_t *d, checkpoint_t *cp) {
         return;
     checkpoint_save_prefix(cp, d, av_dsp_t);
     system_write_checkpoint_data(cp, d->core, DSP3210_CHECKPOINT_SIZE);
+}
+
+// The node (see the header).
+struct object *av_dsp_object(av_dsp_t *self) {
+    return self ? self->object : NULL;
 }

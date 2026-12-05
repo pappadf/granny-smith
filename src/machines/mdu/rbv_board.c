@@ -114,11 +114,8 @@ int rbv_board_build_rbv(config_t *cfg, checkpoint_t *cp, rbv_variant_t variant, 
     // machine.rbv, which resolves until the path migration)
     struct object *node = rbv_object(rbv);
     node_t board = object_resolve(machine_object(), "board");
-    if (node && board.obj && !board.member) {
-        object_detach(node);
-        object_attach(board.obj, node);
-        object_forward(machine_object(), "rbv", node);
-    }
+    if (node && board.obj && !board.member)
+        machine_node_move(node, board.obj, NULL);
     machine_part_object(cfg, cp, node);
     rbv_set_irq_callback(rbv, m68k_board_via2_irq, cfg); // the combined interrupt -> IPL 2, VIA2's level
     asc_set_irq_handler(*slots->asc, rbv_board_asc_irq, rbv); // sound IRQ -> RvIFR bit 4

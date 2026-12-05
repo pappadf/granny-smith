@@ -56,9 +56,22 @@ void machine_part_obj(struct config *cfg, checkpoint_t *cp, const char *name, ma
 
 // Register the object `o` as the part named by its path: its class's
 // lifecycle (object_life_t) saves and loads it, and powers it on when the
-// machine is new.  The object is attached in the machine's tree already.
+// machine is new.  The key is the node's path when the part is saved or
+// loaded, so a node may move to its canonical place after it registers.
 struct object;
 void machine_part_object(struct config *cfg, checkpoint_t *cp, struct object *o);
+
+// machine_part_obj keyed by `node`'s path (as machine_part_object), for a
+// device whose node's class does not carry its block.
+void machine_part_node(struct config *cfg, checkpoint_t *cp, struct object *node, machine_part_save_fn save,
+                       machine_part_load_fn load, void *obj);
+// machine_part_node with a power-on step, as machine_part_device.
+void machine_part_node_device(struct config *cfg, checkpoint_t *cp, struct object *node, machine_part_save_fn save,
+                              machine_part_load_fn load, machine_part_power_on_fn power_on, void *obj);
+
+// Key the part registered under node `from` by `to` from now on (a block a
+// node held until its board said which node it belongs to).
+void machine_part_rekey(struct config *cfg, struct object *from, struct object *to);
 
 // machine_part_obj, with what a fresh machine does instead of the load: the
 // object's power-on step (a line driven to its idle level, say), run only

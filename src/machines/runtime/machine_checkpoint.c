@@ -163,12 +163,7 @@ void machine_part_imagewriter(config_t *cfg, checkpoint_t *cp, bool lisa) {
     struct object *link = atalk_conn_attach_object(cfg->atalk, machine_object());
     struct object *node = iw_printer_object(cfg->atalk_imagewriter);
     if (link && node) {
-        struct object *old_parent = object_parent(node);
-        object_detach(node);
-        object_set_name(node, "printer");
-        object_attach(link, node);
-        if (old_parent)
-            object_forward(old_parent, "imagewriter", node);
+        machine_node_move(node, link, "printer");
         machine_part_object(cfg, cp, node);
     } else {
         machine_part_obj(cfg, cp, "atalk_imagewriter", iw_printer_checkpoint_part, part_load_iw_printer,
@@ -261,4 +256,54 @@ void machine_part_companion(config_t *cfg, checkpoint_t *cp, struct object *node
     machine_part_object(cfg, cp, node);
     if (cfg->adb)
         machine_part_object(cfg, cp, adb_attach_bus(cfg->adb, node));
+}
+
+// Register a SCSI controller chip on its bus (see the header).
+void machine_part_scsi_chip(config_t *cfg, checkpoint_t *cp, scsi_t *bus, const char *chip, machine_part_save_fn save,
+                            machine_part_load_fn load, void *obj) {
+    struct object *ctl = scsi_object(bus);
+    scsi_set_controller_class(bus, chip);
+    // The bus's block is the bus node's, the chip's the controller node's
+    machine_part_rekey(cfg, ctl, scsi_bus_object(bus));
+    machine_part_node(cfg, cp, ctl, save, load, obj);
+}
+
+// machine.board for a family whose board block takes the config (see the header).
+struct object *machine_board_node(config_t *cfg, const class_desc_t *cls) {
+    if (!cfg->board_object)
+        cfg->board_object = object_attach_new(machine_object(), cls, cfg, "board", NULL, 0);
+    return cfg->board_object;
+}
+
+// A chip node the shared code does not make (see the header).
+struct object *machine_chip_node(config_t *cfg, struct object *parent, const class_desc_t *cls, void *chip,
+                                 const char *name) {
+    if (!parent)
+        return NULL;
+    for (int i = 0; i < (int)(sizeof cfg->node_owned / sizeof cfg->node_owned[0]); i++)
+        if (!cfg->node_owned[i]) {
+            cfg->node_owned[i] = object_new(cls, chip, name);
+            if (cfg->node_owned[i]) {
+                object_set_owned_elsewhere(cfg->node_owned[i]); // the machine deletes it
+                object_attach(parent, cfg->node_owned[i]);
+            }
+            return cfg->node_owned[i];
+        }
+    GS_ASSERTF(false, "machine_chip_node: too many nodes");
+    return NULL;
+}
+
+// Move a node the shared code made to its canonical place (see the header).
+void machine_node_move(struct object *node, struct object *parent, const char *name) {
+    if (!node || !parent)
+        return;
+    struct object *old_parent = object_parent(node);
+    const char *old_name = object_name(node);
+    object_detach(node);
+    if (name)
+        object_set_name(node, name);
+    object_set_owned_elsewhere(node); // its maker still deletes it
+    object_attach(parent, node);
+    if (old_parent && old_name && (old_parent != parent || (name && strcmp(name, old_name) != 0)))
+        object_forward(old_parent, old_name, node);
 }

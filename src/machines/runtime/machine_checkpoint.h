@@ -104,4 +104,26 @@ void machine_part_adb(struct config *cfg, checkpoint_t *cp, bool transceiver);
 struct object;
 void machine_part_companion(struct config *cfg, checkpoint_t *cp, struct object *node);
 
+// machine.board of class `cls` with the config as its instance (the family's
+// board block takes the config); made on the first call, destroyed with the
+// machine.  Its part registers where the family registers it.
+struct class_desc;
+struct object *machine_board_node(struct config *cfg, const struct class_desc *cls);
+
+// A node `name` of class `cls` for `chip` under `parent`, for a chip whose
+// shared code makes no node of its own; destroyed with the machine.
+struct object *machine_chip_node(struct config *cfg, struct object *parent, const struct class_desc *cls, void *chip,
+                                 const char *name);
+
+// Move `node` (made by the shared code) under `parent`, renamed `name` (NULL
+// keeps its name); its old path keeps resolving until the path migration.
+void machine_node_move(struct object *node, struct object *parent, const char *name);
+
+// Register a SCSI controller chip (`chip`: "ncr53c96", "mesh") on the bus it
+// drives: the controller node <bus's node> takes the chip's class and block,
+// the bus's block moves to <controller>.bus.  The bus registered already.
+struct scsi;
+void machine_part_scsi_chip(struct config *cfg, checkpoint_t *cp, struct scsi *bus, const char *chip,
+                            machine_part_save_fn save, machine_part_load_fn load, void *obj);
+
 #endif // GS_MACHINES_RUNTIME_MACHINE_CHECKPOINT_H

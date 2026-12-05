@@ -1845,8 +1845,10 @@ struct object *adb_attach_bus(adb_t *adb, struct object *parent) {
     if (!adb || !parent || adb->bus_object)
         return adb ? adb->bus_object : NULL;
     adb->bus_object = object_new(&adb_bus_class, adb, "adb");
-    if (adb->bus_object)
+    if (adb->bus_object) {
+        object_set_owned_elsewhere(adb->bus_object); // adb_delete deletes it, whoever parents it
         object_attach(parent, adb->bus_object);
+    }
     return adb->bus_object;
 }
 

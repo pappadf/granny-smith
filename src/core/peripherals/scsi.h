@@ -142,6 +142,11 @@ void scsi_delete(scsi_t *scsi);
 // Servers -- drives the bus with a 53C96, a 53C825 or MESH and needs no 5380.
 typedef struct scsi_5380 scsi_5380_t;
 scsi_5380_t *scsi_5380_attach(scsi_t *bus); // its state loads with the bus (scsi_load)
+// The controller node's class, for a bus a 53C96 ("ncr53c96") or MESH
+// ("mesh") drives (the 5380's says so itself, scsi_5380_attach).
+void scsi_set_controller_class(scsi_t *bus, const char *chip);
+// The bus's own node, <controller>.bus.
+struct object *scsi_bus_object(scsi_t *bus);
 
 void scsi_reset_pin(scsi_t *scsi);
 

@@ -863,7 +863,13 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
         machine_part_object(cfg, cp, scsi_object(cfg->scsi2));
     }
     st->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000); // 25 MHz (OF clock-frequency)
-    machine_part_obj(cfg, cp, "scsi96", part_save_scsi96, part_load_scsi96, st->scsi96);
+    // On the Macintosh boards the 53C94 drives the slow bus; the Network
+    // Servers' has none (its part keeps its name until they take their tree)
+    if (tnt_board(cfg)->kind == TNT_BOARD_MAC)
+        machine_part_scsi_chip(cfg, cp, one_bus ? cfg->scsi : cfg->scsi2, "ncr53c96", part_save_scsi96,
+                               part_load_scsi96, st->scsi96);
+    else
+        machine_part_obj(cfg, cp, "scsi96", part_save_scsi96, part_load_scsi96, st->scsi96);
     line_connect(scsi_53c96_irq_line(st->scsi96), tnt_scsi96_irq, cfg, NULL);
     scsi_53c96_set_bus_master(st->scsi96, true); // Grand Central DBDMA channel 0
     // The Macintosh boards' slow bus: the CD-ROM bay and the external
@@ -877,7 +883,7 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
         // DBDMA channel-10 port.  It used to reach all three back through
         // config_t from inside its own model.
         st->mesh = mesh_init(cfg->scheduler);
-        machine_part_obj(cfg, cp, "mesh", part_save_mesh, part_load_mesh, st->mesh);
+        machine_part_scsi_chip(cfg, cp, cfg->scsi, "mesh", part_save_mesh, part_load_mesh, st->mesh);
         mesh_attach_bus(st->mesh, cfg->scsi);
         line_connect(mesh_irq_line(st->mesh), tnt_mesh_irq, cfg, NULL);
         mesh_set_dbdma_kick(st->mesh, tnt_mesh_dbdma_kick, cfg);

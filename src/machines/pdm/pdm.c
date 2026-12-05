@@ -343,7 +343,7 @@ static int pdm_init(config_t *cfg, checkpoint_t *cp) {
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
     machine_part_object(cfg, cp, scsi_object(cfg->scsi));
     st->scsi96[0] = scsi_53c96_init(cfg->scheduler, 20000000);
-    machine_part_obj(cfg, cp, "scsi96", part_save_scsi96, part_load_scsi96, st->scsi96[0]);
+    machine_part_scsi_chip(cfg, cp, cfg->scsi, "ncr53c96", part_save_scsi96, part_load_scsi96, st->scsi96[0]);
     line_connect(scsi_53c96_irq_line(st->scsi96[0]), pdm_scsi96a_irq, cfg, NULL);
     scsi_53c96_attach_bus(st->scsi96[0], cfg->scsi);
     scsi_53c96_set_bus_master(st->scsi96[0], true); // the AMIC pump

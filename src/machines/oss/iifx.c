@@ -1504,11 +1504,7 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
 
     st->oss = oss_init(iifx_oss_irq_changed, iifx_oss_control, cfg, cfg->scheduler);
     // A board chip: machine.board.oss (it was machine.oss)
-    if (st->board_object && oss_object(st->oss)) {
-        object_detach(oss_object(st->oss));
-        object_attach(st->board_object, oss_object(st->oss));
-        object_forward(machine_object(), "oss", oss_object(st->oss));
-    }
+    machine_node_move(oss_object(st->oss), st->board_object, NULL);
     machine_part_object(cfg, checkpoint, oss_object(st->oss));
     asc_set_irq_handler(st->asc, iifx_asc_irq, cfg); // sound IRQ → OSS source 8
     // Both outputs reach the SCSI DMA wrapper, which gates them onto OSS

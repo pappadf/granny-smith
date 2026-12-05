@@ -370,6 +370,11 @@ void object_set_destructor(struct object *o, object_dtor_fn dtor);
 // descriptor instead.
 void object_attach(struct object *parent, struct object *child);
 
+// Say that `o`'s parent does not own it: something else deletes it, and a
+// delete of the parent's subtree only detaches it (a node moved under
+// another device's, a companion's bus under the companion).
+void object_set_owned_elsewhere(struct object *o);
+
 // Rename an object (the name is borrowed, as object_new's).
 void object_set_name(struct object *o, const char *name);
 

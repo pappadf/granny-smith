@@ -61,6 +61,7 @@ struct object {
     int lindex; // entry index, or -1
     bool lkeyed; // true: lname is a collection key, not a member name
     int entry_index; // index its object_cache made it at, or -1
+    bool owned_elsewhere; // its parent does not own it: a subtree delete detaches it (object_set_owned_elsewhere)
 };
 
 // Monotonic counter handed out at each object_attach, giving attached
@@ -229,6 +230,11 @@ void object_set_class(struct object *o, const class_desc_t *cls) {
         o->cls = cls;
 }
 
+void object_set_owned_elsewhere(struct object *o) {
+    if (o)
+        o->owned_elsewhere = true;
+}
+
 void object_set_name(struct object *o, const char *name) {
     if (o && name)
         o->name = name;
@@ -254,6 +260,11 @@ void object_delete(struct object *o) {
         o->dtor(o);
     if (o->parent)
         object_detach(o);
+    // Children it still holds are orphaned, not freed: a node can parent
+    // another device's node (a companion's bus, a cell under its I/O chip)
+    // whose owner deletes it later, and must not find a freed parent then.
+    while (o->first_child)
+        object_detach(o->first_child);
     // Drop the weak back-link so the parent's invalidator list does not keep
     // a callback into freed memory.
     object_set_logical_parent(o, NULL, NULL, -1, NULL);
@@ -267,8 +278,12 @@ void object_delete_tree(struct object *o) {
     // Each recursive call detaches the child from `o`, so the loop drains
     // first_child until none remain. Reference edges and indexed-collection
     // items are callback-backed (never attached) and so are never visited.
-    while (o->first_child)
-        object_delete_tree(o->first_child);
+    while (o->first_child) {
+        if (o->first_child->owned_elsewhere)
+            object_detach(o->first_child); // its owner deletes it
+        else
+            object_delete_tree(o->first_child);
+    }
     // Now `o` has no owned children; tear `o` itself down via the shared path
     // (fires invalidators, releases meta, runs the destructor, frees).
     object_delete(o);

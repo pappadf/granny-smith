@@ -1236,3 +1236,8 @@ struct object *cuda_attach_object(cuda_t *self, struct object *parent) {
         object_attach(parent, self->object);
     return self->object;
 }
+
+// The node, or NULL (see the header).
+struct object *cuda_object(cuda_t *self) {
+    return self ? self->object : NULL;
+}

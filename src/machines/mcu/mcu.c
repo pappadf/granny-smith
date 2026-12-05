@@ -373,6 +373,8 @@ static void mcu_memory_layout_init(config_t *cfg) {
 // Substrate lifecycle
 // ============================================================
 
+static const class_desc_t mcu_board_class;
+
 static int mcu_init(config_t *cfg, checkpoint_t *cp) {
     const mcu_board_t *board = mcu_board(cfg);
     mcu_state_t *st = calloc(1, sizeof(*st));
@@ -381,6 +383,7 @@ static int mcu_init(config_t *cfg, checkpoint_t *cp) {
         return -1;
     }
     cfg->machine_context = st;
+    machine_board_node(cfg, &mcu_board_class);
     st->q.mac_prom = mcu_mac_prom;
     yancc_init(&st->q.yancc, "YANCC", quadra040_yancc_irq, cfg);
 
@@ -478,8 +481,16 @@ static void part_save_mcu_private(void *obj, checkpoint_t *cp) {
 // at idle.
 static void part_load_mcu_private(void *obj, checkpoint_t *cp);
 
+static const object_life_t mcu_board_life = {.save = part_save_mcu_private, .load = part_load_mcu_private};
+
+static const class_desc_t mcu_board_class = {
+    .name = "mcu_board",
+    .doc = "The MCU (Orwell) decoder: its registers, the ROM overlay, the /SLOTIRQ aggregate and the wired-OR latches",
+    .life = &mcu_board_life,
+};
+
 void mcu_private_part(config_t *cfg, checkpoint_t *cp) {
-    machine_part_obj(cfg, cp, "mcu", part_save_mcu_private, part_load_mcu_private, cfg);
+    machine_part_object(cfg, cp, machine_board_node(cfg, &mcu_board_class));
 }
 
 // Reads the private part on a restore and re-drives the lines it derives.

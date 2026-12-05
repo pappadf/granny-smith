@@ -180,4 +180,8 @@ bool av_psc_dma_chain_in(av_psc_t *psc, int chan, const uint8_t *head, int head_
 // this before touching its FIFO so probing has no side effects.
 int av_psc_dma_dir(av_psc_t *psc, int chan);
 
+// Its node in the machine's tree.
+struct object;
+struct object *av_psc_object(av_psc_t *self);
+
 #endif // GS_MACHINES_AV_PSC_H

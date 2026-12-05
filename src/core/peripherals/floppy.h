@@ -153,5 +153,7 @@ void floppy_swim3_set_side(floppy_t *floppy, unsigned drive, int side);
 // The floppy controller's node in the machine's tree (its checkpoint part is keyed by
 // the node's path, machine_part_object).
 struct object *floppy_object(floppy_t *self);
+// The controller's register view, <floppy>.controller.
+struct object *floppy_controller_object(floppy_t *floppy);
 
 #endif // FLOPPY_H

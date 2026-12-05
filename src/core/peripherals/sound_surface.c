@@ -164,9 +164,13 @@ SOUND_CLASS(sound_surface_class, "sound", "Sound output and capture");
 SOUND_CLASS(pwm_sound_class, "pwm_sound",
             "The compact Macintosh's PWM sound: a buffer in RAM read out at the line rate");
 SOUND_CLASS(asc_sound_class, "asc", "The Apple Sound Chip (or EASC): FIFO and wavetable sound");
+SOUND_CLASS(psc_sound_class, "psc_sound", "The PSC's sound engine, with the Singer codec");
+SOUND_CLASS(amic_sound_class, "amic_sound", "The AMIC's sound engine, with the AWACS codec");
+SOUND_CLASS(davbus_sound_class, "davbus", "The DAVbus sound cell, with its AWACS or Screamer codec");
 
 // The sound classes, by name.
-static const class_desc_t *const sound_classes[] = {&sound_surface_class, &pwm_sound_class, &asc_sound_class};
+static const class_desc_t *const sound_classes[] = {&sound_surface_class, &pwm_sound_class,  &asc_sound_class,
+                                                    &psc_sound_class,     &amic_sound_class, &davbus_sound_class};
 
 struct object *sound_object_new(const sound_surface_t *s) {
     return sound_object_new_as(s, NULL);

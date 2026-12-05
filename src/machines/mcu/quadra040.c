@@ -100,10 +100,20 @@ void quadra040_build_scsi0(config_t *cfg, checkpoint_t *cp, void (*irq)(void *ct
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
     machine_part_object(cfg, cp, scsi_object(cfg->scsi));
     q->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000);
-    machine_part_obj(cfg, cp, "scsi96", part_save_scsi96, part_load_scsi96, q->scsi96);
+    machine_part_scsi_chip(cfg, cp, cfg->scsi, "ncr53c96", part_save_scsi96, part_load_scsi96, q->scsi96);
     line_connect(scsi_53c96_irq_line(q->scsi96), irq, cfg, NULL);
     scsi_53c96_attach_bus(q->scsi96, cfg->scsi);
 }
+
+static const class_desc_t sonic_node_class = {
+    .name = "sonic",
+    .doc = "The SONIC (DP83932) Ethernet controller",
+};
+
+static const class_desc_t dafb_node_class = {
+    .name = "dafb",
+    .doc = "The DAFB built-in video: its registers, CLUT, clock and VRAM",
+};
 
 void quadra040_build_sonic_asc_floppy(config_t *cfg, checkpoint_t *cp, void (*sonic_irq)(void *ctx, bool active),
                                       void (*asc_irq)(void *ctx, bool active)) {
@@ -111,7 +121,8 @@ void quadra040_build_sonic_asc_floppy(config_t *cfg, checkpoint_t *cp, void (*so
     // SONIC Ethernet (a 20 MHz-class part; no wire).
     if (sonic_irq) {
         q->sonic = sonic_init();
-        machine_part_obj(cfg, cp, "sonic", part_save_sonic, part_load_sonic, q->sonic);
+        machine_part_node(cfg, cp, machine_chip_node(cfg, machine_object(), &sonic_node_class, q->sonic, "ethernet"),
+                          part_save_sonic, part_load_sonic, q->sonic);
         sonic_set_irq_callback(q->sonic, sonic_irq, cfg);
         // SONIC bus-master DMA: the shared guest-physical port.
         sonic_set_memory_port(q->sonic, &dma_mem_port_physical);
@@ -157,7 +168,8 @@ int quadra040_build_dafb(config_t *cfg, checkpoint_t *cp, const quadra040_video_
         LOG(0, "Error: out of memory constructing the built-in video");
         return -1;
     }
-    machine_part_obj(cfg, cp, "dafb", dafb_checkpoint_part, part_load_dafb, q->dafb);
+    machine_part_node(cfg, cp, machine_chip_node(cfg, cfg->board_object, &dafb_node_class, q->dafb, "display"),
+                      dafb_checkpoint_part, part_load_dafb, q->dafb);
     dafb_attach_scheduler(q->dafb, cfg->scheduler);
     dafb_set_irq_callback(q->dafb, quadra040_dafb_irq, cfg);
     dafb_attach_objects(q->dafb); // machine.video{,.framebuffer}

@@ -641,6 +641,21 @@ static void part_power_on_av_new_age(void *obj) {
     av_new_age_reset((av_new_age_t *)obj);
 }
 
+static const class_desc_t av_mace_class = {
+    .name = "mace",
+    .doc = "The MACE Ethernet controller, on PSC DMA channels 1 and 2",
+};
+
+static const class_desc_t av_civic_class = {
+    .name = "civic",
+    .doc = "CIVIC and Sebastian: the AV Quadras' built-in video",
+};
+
+static const class_desc_t av_i2c_class = {
+    .name = "i2c_bus",
+    .doc = "Cuda's I2C bus",
+};
+
 int av_build_devices(config_t *cfg, checkpoint_t *cp) {
     av_state_t *st = av_st(cfg);
     const av_board_desc_t *desc = av_board(cfg)->desc;
@@ -665,7 +680,8 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
         LOG(0, "Error: out of memory constructing the PSC");
         return -1;
     }
-    machine_part_obj(cfg, cp, "psc", av_psc_checkpoint_part, part_load_av_psc, st->psc);
+    machine_node_move(av_psc_object(st->psc), cfg->board_object, NULL); // machine.board.psc
+    machine_part_node(cfg, cp, av_psc_object(st->psc), av_psc_checkpoint_part, part_load_av_psc, st->psc);
     av_psc_set_memory_port(st->psc, &dma_mem_port_physical); // the shared physical-memory pair
 
     // The DSP3210 aux core on the PSC's dspOverRun reset latch, and the
@@ -675,14 +691,19 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
         LOG(0, "Error: out of memory constructing the DSP3210");
         return -1;
     }
-    machine_part_obj(cfg, cp, "dsp", av_dsp_checkpoint_part, part_load_av_dsp, st->dsp);
+    machine_part_node(cfg, cp, av_dsp_object(st->dsp), av_dsp_checkpoint_part, part_load_av_dsp, st->dsp);
     av_psc_set_dsp_hook(st->psc, av_dsp_overrun_hook, st->dsp);
     st->singer = av_singer_init(cfg);
     if (!st->singer) {
         LOG(0, "Error: out of memory constructing the Singer codec");
         return -1;
     }
-    machine_part_obj(cfg, cp, "singer", av_singer_checkpoint_part, part_load_av_singer, st->singer);
+    // The PSC's sound engine (codec Singer): machine.board.psc.sound, with
+    // the audio input under it
+    machine_node_move(av_singer_object(st->singer), av_psc_object(st->psc), NULL);
+    machine_node_move(av_singer_audioin_object(st->singer), av_singer_object(st->singer), NULL);
+    machine_part_node(cfg, cp, av_singer_object(st->singer), av_singer_checkpoint_part, part_load_av_singer,
+                      st->singer);
 
     // ADB device state, serviced through Cuda packets (adb_iop_transact),
     // not the VIA shifter — pass NULL for the VIA (the IIsi/Egret pattern).
@@ -705,7 +726,8 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
         LOG(0, "Error: out of memory constructing the MACE Ethernet");
         return -1;
     }
-    machine_part_obj(cfg, cp, "mace", av_enet_checkpoint_part, part_load_av_enet, st->enet);
+    machine_part_node(cfg, cp, machine_chip_node(cfg, machine_object(), &av_mace_class, st->enet, "ethernet"),
+                      av_enet_checkpoint_part, part_load_av_enet, st->enet);
 
     // CIVIC + Sebastian video (Hi-Res 640x480 monitor, 2 MB VRAM).
     st->civic = av_civic_init(cfg);
@@ -713,8 +735,8 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
         LOG(0, "Error: out of memory constructing the CIVIC");
         return -1;
     }
-    machine_part_device(cfg, cp, "civic", av_civic_checkpoint_part, part_load_av_civic, part_power_on_av_civic,
-                        st->civic);
+    machine_part_node_device(cfg, cp, machine_chip_node(cfg, cfg->board_object, &av_civic_class, st->civic, "display"),
+                             av_civic_checkpoint_part, part_load_av_civic, part_power_on_av_civic, st->civic);
 
     // The video digitizer (DMSD + VDC + frame engine), reached through
     // Cuda pseudo-command $22 and CIVIC's video-in gates.
@@ -723,7 +745,10 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
         LOG(0, "Error: out of memory constructing the VDC");
         return -1;
     }
-    machine_part_obj(cfg, cp, "vdc", av_vdc_checkpoint_part, part_load_av_vdc, st->vdc);
+    // The digitizer is an I2C target of Cuda: machine.cuda.i2c.digitizer
+    machine_node_move(av_vdc_object(st->vdc),
+                      machine_chip_node(cfg, cuda_object(st->cuda), &av_i2c_class, st->cuda, "i2c"), "digitizer");
+    machine_part_node(cfg, cp, av_vdc_object(st->vdc), av_vdc_checkpoint_part, part_load_av_vdc, st->vdc);
     av_vdc_attach_cuda(st->vdc, st->cuda);
 
     machine_part_images(cfg, cp);
@@ -739,15 +764,15 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
         LOG(0, "Error: out of memory constructing the New Age FDC");
         return -1;
     }
-    machine_part_device(cfg, cp, "new_age", av_new_age_checkpoint_part, part_load_av_new_age, part_power_on_av_new_age,
-                        st->fdc);
+    machine_part_node_device(cfg, cp, floppy_controller_object(cfg->floppy), av_new_age_checkpoint_part,
+                             part_load_av_new_age, part_power_on_av_new_age, st->fdc);
 
     // SCSI: the bus/target model carries the disks and CD; the 53C96 chip
     // model fronts it through the external-initiator API.
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
     machine_part_object(cfg, cp, scsi_object(cfg->scsi));
     st->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000);
-    machine_part_obj(cfg, cp, "scsi96", part_save_scsi96, part_load_scsi96, st->scsi96);
+    machine_part_scsi_chip(cfg, cp, cfg->scsi, "ncr53c96", part_save_scsi96, part_load_scsi96, st->scsi96);
     line_connect(scsi_53c96_irq_line(st->scsi96), av_scsi96_irq, cfg, NULL);
     scsi_53c96_attach_bus(st->scsi96, cfg->scsi);
     // The HAL polls PSC-VIA2 IFR bit 0 for the chip's DREQ (see psc.c).
@@ -810,6 +835,14 @@ static void part_load_av_private(void *obj, checkpoint_t *cp) {
     via_redrive_outputs(cfg->via1);
 }
 
+static const object_life_t av_board_life = {.save = part_save_av_private, .load = part_load_av_private};
+
+static const class_desc_t av_board_class = {
+    .name = "av_board",
+    .doc = "The AV Quadras' decoder (YMCA, MUNI): the RAM decode, the ROM overlay and the CPU-ID page",
+    .life = &av_board_life,
+};
+
 static int av_init(config_t *cfg, checkpoint_t *cp) {
     const av_board_t *board = av_board(cfg);
     av_state_t *st = calloc(1, sizeof(*st));
@@ -818,6 +851,7 @@ static int av_init(config_t *cfg, checkpoint_t *cp) {
         return -1;
     }
     cfg->machine_context = st;
+    machine_board_node(cfg, &av_board_class);
 
     // Shared core (memory_map, 68040 CPU from the profile, scheduler) + RTC +
     // SCC + the single VIA (there is no VIA2 chip on this platform).
@@ -851,7 +885,7 @@ static int av_init(config_t *cfg, checkpoint_t *cp) {
     cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, cp);
 
     // The substrate's own part.
-    machine_part_obj(cfg, cp, "av", part_save_av_private, part_load_av_private, cfg);
+    machine_part_object(cfg, cp, cfg->board_object);
 
     m68k_board_finish(cfg, cp, &st->io);
     return 0;

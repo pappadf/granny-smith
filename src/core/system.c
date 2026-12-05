@@ -66,6 +66,8 @@
 
 LOG_USE_CATEGORY_NAME("system");
 
+static void machine_nodes_destroy(config_t *cfg);
+
 // The active machine (NULL before the first boot), private to this file:
 // everyone else reads it through system_config() / system_running().
 // Ownership contract: system.c is the only writer -- system_install publishes
@@ -1148,6 +1150,7 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
         image_table_free(cfg);
         ejected_free(cfg);
         object_destroy(&cfg->irq_router_object);
+        machine_nodes_destroy(cfg);
         machine_parts_free(cfg);
         free(cfg);
         reselect_active_map(active_read, active_write);
@@ -1211,6 +1214,14 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
 
 // Set while a replace destroys the running machine (system_replace_begin):
 // what outlives a replace -- a recording -- is kept through the destroy.
+// The nodes a family made through machine_board_node and machine_chip_node,
+// children before the board.
+static void machine_nodes_destroy(config_t *cfg) {
+    for (int i = (int)(sizeof cfg->node_owned / sizeof cfg->node_owned[0]) - 1; i >= 0; i--)
+        object_destroy(&cfg->node_owned[i]);
+    object_destroy(&cfg->board_object);
+}
+
 static bool s_replacing;
 
 // One machine at a time: a boot or a load that has validated everything it
@@ -1422,6 +1433,7 @@ void system_destroy(config_t *config) {
         global_emulator = NULL;
 
     object_destroy(&config->irq_router_object);
+    machine_nodes_destroy(config);
     machine_parts_free(config);
     free(config);
 }

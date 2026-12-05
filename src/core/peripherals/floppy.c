@@ -1774,3 +1774,8 @@ static const class_desc_t floppy_drives_collection_class = {
 struct object *floppy_object(floppy_t *self) {
     return self ? self->object : NULL;
 }
+
+// The controller's register view (see the header).
+struct object *floppy_controller_object(floppy_t *floppy) {
+    return floppy ? floppy->controller_object : NULL;
+}

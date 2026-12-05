@@ -515,10 +515,7 @@ static void move_under_board(config_t *cfg, struct object *o) {
     compact_state_t *st = compact_st(cfg);
     if (!o || !st->board_object)
         return;
-    const char *old = object_name(o);
-    object_detach(o);
-    object_attach(st->board_object, o);
-    object_forward(machine_object(), old, o);
+    machine_node_move(o, st->board_object, NULL);
 }
 
 // ============================================================

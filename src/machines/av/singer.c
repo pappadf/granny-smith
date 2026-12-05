@@ -971,7 +971,7 @@ static const member_t av_audioin_members[] = {
 };
 
 static const class_desc_t av_audioin_class = {
-    .name = "audioin",
+    .name = "av_audio_in",
     .doc = "The audio input: a WAV source, gain, level and injection into the guest",
     .members = av_audioin_members,
     .n_members = sizeof(av_audioin_members) / sizeof(av_audioin_members[0]),
@@ -1057,7 +1057,7 @@ static const member_t ain_capture_members[] = {
 };
 
 static const class_desc_t av_audioin_capture_class = {
-    .name = "capture",
+    .name = "av_audio_in_capture",
     .doc = "Record what the audio-input source delivered to the guest",
     .members = ain_capture_members,
     .n_members = sizeof(ain_capture_members) / sizeof(ain_capture_members[0]),
@@ -1155,7 +1155,7 @@ av_singer_t *av_singer_init(config_t *cfg) {
         .overruns = av_snd_overruns,
         .ctx = s,
     };
-    s->object = sound_object_new(&surface);
+    s->object = sound_object_new_as(&surface, "psc_sound");
 
     if (!s->ain_gain)
         s->ain_gain = 100; // unity on a fresh machine
@@ -1226,4 +1226,14 @@ void av_singer_checkpoint(av_singer_t *s, checkpoint_t *cp) {
     // The loaded WAV is state (a restore must keep producing the same
     // samples); the host microphone is checkpoint-ephemeral.
     checkpoint_write_blob(cp, s->wav, s->wav ? s->wav_frames * SINGER_WAV_FRAME_BYTES : 0, "singer.wav");
+}
+
+// The node (see the header).
+struct object *av_singer_object(av_singer_t *self) {
+    return self ? self->object : NULL;
+}
+
+// The node (see the header).
+struct object *av_singer_audioin_object(av_singer_t *self) {
+    return self ? self->ain_object : NULL;
 }

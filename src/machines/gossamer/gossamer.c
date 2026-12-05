@@ -383,7 +383,7 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
     machine_part_object(cfg, cp, scsi_object(cfg->scsi));
     st->mesh = mesh_init(cfg->scheduler);
-    machine_part_obj(cfg, cp, "mesh", part_save_mesh, part_load_mesh, st->mesh);
+    machine_part_scsi_chip(cfg, cp, cfg->scsi, "mesh", part_save_mesh, part_load_mesh, st->mesh);
     mesh_attach_bus(st->mesh, cfg->scsi);
     line_connect(mesh_irq_line(st->mesh), gos_mesh_irq, cfg, NULL);
     mesh_set_dbdma_kick(st->mesh, gos_mesh_dbdma_kick, cfg);

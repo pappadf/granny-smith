@@ -515,7 +515,7 @@ static const member_t videoin_members[] = {
 };
 
 static const class_desc_t videoin_class = {
-    .name = "videoin",
+    .name = "av_digitizer",
     .doc = "The video input: a source image or pattern, and captured fields",
     .members = videoin_members,
     .n_members = sizeof(videoin_members) / sizeof(videoin_members[0]),
@@ -593,4 +593,9 @@ void av_vdc_checkpoint(av_vdc_t *vdc, checkpoint_t *cp) {
     // same pixels); the webcam is host-ephemeral and outside scope.
     if (vdc->src_mode == VDC_SRC_FILE && vdc->file_frame)
         system_write_checkpoint_data(cp, vdc->file_frame, (size_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4);
+}
+
+// The node (see the header).
+struct object *av_vdc_object(av_vdc_t *self) {
+    return self ? self->object : NULL;
 }

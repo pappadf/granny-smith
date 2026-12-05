@@ -552,6 +552,14 @@ static void part_load_memc_private(void *obj, checkpoint_t *cp) {
 // Device construction
 // ============================================================
 
+static const object_life_t memc_board_life = {.save = part_save_memc_private, .load = part_load_memc_private};
+
+static const class_desc_t memc_board_class = {
+    .name = "memc_board",
+    .doc = "The MEMC / MEMCjr decoder: its registers, the ROM overlay, the video latch and the /SLOTIRQ aggregate",
+    .life = &memc_board_life,
+};
+
 static int memc_build_devices(config_t *cfg, checkpoint_t *cp) {
     memc_state_t *st = memc_st(cfg);
     const memc_board_desc_t *desc = memc_board(cfg);
@@ -605,7 +613,7 @@ static int memc_build_devices(config_t *cfg, checkpoint_t *cp) {
     quadra040_io_bind(cfg);
     memc_memory_layout(cfg);
 
-    machine_part_obj(cfg, cp, "memc", part_save_memc_private, part_load_memc_private, cfg);
+    machine_part_object(cfg, cp, machine_board_node(cfg, &memc_board_class));
     return 0;
 }
 
@@ -627,6 +635,7 @@ static int memc_init(config_t *cfg, checkpoint_t *cp) {
         return -1;
     }
     cfg->machine_context = st;
+    machine_board_node(cfg, &memc_board_class);
     memc_reset_regs(desc, st);
     st->q.mac_prom = memc_mac_prom;
     yancc_init(&st->q.yancc, "Kiwi", quadra040_yancc_irq, cfg);

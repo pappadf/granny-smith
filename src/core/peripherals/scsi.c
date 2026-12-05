@@ -2159,6 +2159,36 @@ static const class_desc_t ncr5380_class = {
     .doc = "The NCR 5380 SCSI controller and the bus it drives",
 };
 
+// The other controllers' nodes: the chip's own block is a part of its
+// board's (machine_part_scsi_chip), the bus's is the bus node's.  Their
+// members are the old top-level node's, as the 5380's.
+static const class_desc_t ncr53c96_class = {
+    .name = "ncr53c96",
+    .members = scsi_members,
+    .n_members = sizeof(scsi_members) / sizeof(scsi_members[0]),
+    .doc = "The NCR 53C9x SCSI controller and the bus it drives",
+};
+static const class_desc_t mesh_class = {
+    .name = "mesh",
+    .members = scsi_members,
+    .n_members = sizeof(scsi_members) / sizeof(scsi_members[0]),
+    .doc = "The MESH SCSI controller cell and the bus it drives",
+};
+
+void scsi_set_controller_class(scsi_t *bus, const char *chip) {
+    if (!bus || !bus->object || !chip)
+        return;
+    if (strcmp(chip, "ncr53c96") == 0)
+        object_set_class(bus->object, &ncr53c96_class);
+    else if (strcmp(chip, "mesh") == 0)
+        object_set_class(bus->object, &mesh_class);
+}
+
+// The bus's own node (see the header).
+struct object *scsi_bus_object(scsi_t *bus) {
+    return bus ? bus->bus_object : NULL;
+}
+
 // The bus's members: its signals, the terminator, and the verbs that put a
 // disk or a CD-ROM on it.
 static const member_t scsi_bus_all_members[] = {SCSI_BUS_SIGNAL_MEMBERS, SCSI_ATTACH_MEMBERS};

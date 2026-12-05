@@ -437,7 +437,7 @@ void davbus_init(davbus_host_t *h) {
         .overruns = davbus_snd_overruns,
         .ctx = h,
     };
-    h->snd_object = sound_object_new(&surface);
+    h->snd_object = sound_object_new_as(&surface, "davbus");
 }
 
 void davbus_teardown(davbus_host_t *h) {
