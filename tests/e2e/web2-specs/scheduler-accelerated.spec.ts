@@ -8,7 +8,7 @@
 //
 // The two rates that pin the mode's contract, both read through the shipped
 // Terminal panel (web2 has no window.gsEval):
-//   - scheduler.cycles per wall second: cycles ARE the guest timebase (VBL,
+//   - machine.scheduler.cycles per wall second: cycles ARE the guest timebase (VBL,
 //     VIA φ2 and sound all divide them down), so this must sit at the
 //     machine's clock rate in Real-Time AND in Accelerated — and it is what
 //     separates Accelerated from Fast-Forward, where time itself runs fast.
@@ -51,7 +51,7 @@ async function probeCounters(
     const key = `rate${++probeSeq}`;
     await terminalRun(
       page,
-      `print("${key}=" .. scheduler.cycles .. "," .. machine.cpu.instr_count)`,
+      `print("${key}=" .. machine.scheduler.cycles .. "," .. machine.cpu.instr_count)`,
     );
     await page.waitForTimeout(400);
     const text = await page.locator('.console-output').innerText();
@@ -112,7 +112,7 @@ test('Accelerated toolbar mode: faster CPU, real-time timebase', async ({
   // --- Real-Time baseline ---------------------------------------------------
   // The page starts in live/paced (speed=paced); the cycle rate must sit at the SE/30's clock
   // and instructions at cycles/CPI (authentic 4).
-  expect(await terminalEval(page, 'scheduler.mode')).toBe('paced');
+  expect(await terminalEval(page, 'machine.scheduler.mode')).toBe('paced');
   const live = await measureRates(page, 6);
   expect(live.cyclesPerSec).toBeGreaterThan(SE30_HZ * 0.5);
   expect(live.cyclesPerSec).toBeLessThan(SE30_HZ * 1.5);
@@ -122,9 +122,9 @@ test('Accelerated toolbar mode: faster CPU, real-time timebase', async ({
   // --- Switch to Accelerated -------------------------------------------------
   await page.getByRole('button', { name: 'Faster', exact: true }).click();
   await expect
-    .poll(async () => terminalEval(page, 'scheduler.mode'), { timeout: 30_000 })
+    .poll(async () => terminalEval(page, 'machine.scheduler.mode'), { timeout: 30_000 })
     .toBe('accelerated');
-  expect(await terminalEval(page, 'scheduler.speed_auto')).toBe('true');
+  expect(await terminalEval(page, 'machine.scheduler.speed_auto')).toBe('true');
 
   // The adaptive governor climbs one quantized rung per ~2 s dwell as long as
   // the host shows headroom; wait until throughput clears 1.4x the Real-Time
@@ -155,7 +155,7 @@ test('Accelerated toolbar mode: faster CPU, real-time timebase', async ({
   // --- Back to Real-Time ------------------------------------------------------
   await page.getByRole('button', { name: 'Real', exact: true }).click();
   await expect
-    .poll(async () => terminalEval(page, 'scheduler.mode'), { timeout: 30_000 })
+    .poll(async () => terminalEval(page, 'machine.scheduler.mode'), { timeout: 30_000 })
     .toBe('paced');
   // Back in Real the readout stays, and settles at the original's speed once
   // the governor has climbed back from its reset.

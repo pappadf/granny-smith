@@ -12,7 +12,7 @@ local function session(tag, threaded)
     recorder.threaded = threaded
     local base = F"${vars.WORK_DIR}/${tag}.mkv"
     recorder.start(base)
-    scheduler.run(4000000)
+    machine.scheduler.run(4000000)
     local frames1 = recorder.frames
     assert(frames1 > 0, F"${tag}: frames before the suspend")
 
@@ -29,20 +29,20 @@ local function session(tag, threaded)
 
     -- Suspended: the machine runs on, nothing is recorded
     local units = recorder.units
-    scheduler.run(2000000)
+    machine.scheduler.run(2000000)
     assert(recorder.frames == frames1 and recorder.units == units, F"${tag}: nothing recorded while suspended")
     assert(recorder.segments == 1, F"${tag}: no new file while suspended")
     -- A boot while suspended opens nothing either
     machine.boot{model = "plus", ram = 1024, rom = vars.ROM}
     machine.rtc.time = 3000000000
     assert(recorder.active and recorder.suspended and recorder.segments == 1, F"${tag}: a boot keeps it suspended")
-    scheduler.run(1000000)
+    machine.scheduler.run(1000000)
 
     local p2 = recorder.resume()
     assert(p2 == F"${vars.WORK_DIR}/${tag}-2.mkv", F"${tag}: resumed into ${p2}")
     assert(not recorder.suspended and recorder.segments == 2, F"${tag}: resumed into the second segment")
     assert(recorder.resume() == p2, F"${tag}: resume when not suspended changes nothing")
-    scheduler.run(3000000)
+    machine.scheduler.run(3000000)
     local frames = recorder.frames
     local paths = recorder.stop()
     assert(#paths == 2 and paths[1] == base and paths[2] == p2, F"${tag}: the two files")
@@ -63,7 +63,7 @@ recorder.threaded = true
 machine.boot{model = "plus", ram = 1024, rom = vars.ROM}
 local only = F"${vars.WORK_DIR}/stop-suspended.mkv"
 recorder.start(only)
-scheduler.run(1000000)
+machine.scheduler.run(1000000)
 recorder.suspend()
 local paths = recorder.stop()
 assert(not recorder.active and #paths == 1 and paths[1] == only, "stop while suspended: the one file")

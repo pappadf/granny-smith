@@ -225,7 +225,7 @@ def boot_row(binary, row, test_data):
         f.write(driver_prologue(row))
         f.write("bench_boot()\n")
         f.write("assert(checkpoint.save(%s))\n" % lua_str(ck))
-        f.write("print(string.format('@@BOOTED {\"guest_instr\":%d}', scheduler.instr_count))\n")
+        f.write("print(string.format('@@BOOTED {\"guest_instr\":%d}', machine.scheduler.instr_count))\n")
         f.write("quit()\n")
     p, secs = run_emu(emu_cmd(binary, row, script, test_data), d, 1800)
     booted = parse_tagged(p.stdout, "@@BOOTED")
@@ -248,7 +248,7 @@ def window_script(d, binary, row, executor, warm, n):
         f.write("assert(checkpoint.load(%s))\n" % lua_str(checkpoint_path(binary, row)))
         f.write(exec_setup(binary, executor))
         if warm:
-            f.write("scheduler.run(%d)\n" % warm)
+            f.write("machine.scheduler.run(%d)\n" % warm)
         f.write("bench_window(%d)\n" % n)
         f.write("bench_check()\n")
         f.write("quit()\n")

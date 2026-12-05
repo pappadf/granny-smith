@@ -7,7 +7,7 @@
 //
 // This header exposes the names used by the System ROM's IOP Manager
 // for mailbox geometry and message states, plus the public API our
-// machine code uses (iop_init / iop_delete / iop_get_memory_interface /
+// machine code uses (iop_init / iop_delete / iop_host_port /
 // iop_checkpoint).
 //
 // The internal PIC register surface (host-side iopStatCtl bits, on-die
@@ -20,6 +20,7 @@
 #include "checkpoint.h"
 #include "irq_line.h"
 #include "memory.h"
+#include "reg_port.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -82,10 +83,6 @@ typedef irq_fn iop_irq_fn;
 //
 //   kind          - SccIopNum or SwimIopNum.  Selects the behavioural model
 //                   (iop_scc.c vs iop_swim.c).
-//   bypass_iface  - memory_interface_t for the front-side device, used
-//                   when the firmware (or host, in bypass mode) reaches
-//                   through the iopBypassBase..iopBypassEnd window.
-//   bypass_device - first argument to bypass_iface->read_uint8/etc.
 //   irq_cb        - called whenever the IOP raises or drops its `hint` line.
 //                   Must NOT be called with the same state twice.
 //   context       - first argument to irq_cb.
@@ -94,8 +91,15 @@ typedef irq_fn iop_irq_fn;
 //                   IOP's periodic ADB-poll Int1 notifications).  May
 //                   be NULL for tests; periodic behaviour is then off.
 //   checkpoint    - optional; restore state from a checkpoint stream.
-iop_t *iop_init(iop_kind_t kind, const memory_interface_t *bypass_iface, void *bypass_device, iop_irq_fn irq_cb,
-                void *context, struct scheduler *scheduler, checkpoint_t *checkpoint);
+iop_t *iop_init(iop_kind_t kind, iop_irq_fn irq_cb, void *context, struct scheduler *scheduler);
+// Load a saved IOP over one as built (iop_checkpoint's block).
+void iop_load(iop_t *iop, checkpoint_t *checkpoint);
+
+// The front-side chip, as a register port, which the firmware (or the host,
+// in bypass mode) reaches through the iopBypassBase..iopBypassEnd window:
+// the SCC IOP decodes its few offsets onto the SCC's two select pins, the
+// SWIM IOP its 2-byte centres onto the SWIM's four.
+void iop_set_bypass_port(iop_t *iop, const reg_port8_t *port, void *chip);
 
 // Frees one IOP bridge.
 void iop_delete(iop_t *iop);
@@ -119,9 +123,14 @@ void iop_checkpoint(iop_t *iop, checkpoint_t *checkpoint);
 struct adb;
 void iop_swim_attach_adb(iop_t *iop, struct adb *adb);
 
-// Returns the host-side memory-mapped I/O interface for the PIC's $2000-byte
-// aperture (VIA1+5 .. VIA1+6 range on IIfx; see iifx.c for the address
-// decode that routes 0x50F12000-0x50F13FFF to the SWIM IOP).
-const memory_interface_t *iop_get_memory_interface(iop_t *iop);
+// The PIC's host side as a register port: `reg` is its five register-select
+// pins ($10-$1F the front-side device map).  The board decodes the aperture
+// (the IIfx and the Quadra 900 wire the pins to A1-A5).
+extern const reg_port8_t iop_host_port;
+
+// Put the IOP in the machine's tree under `parent`: scc_iop (class iop_scc)
+// or swim_iop (iop_swim); its checkpoint part is keyed by the node's path.
+struct object;
+struct object *iop_attach_object(iop_t *iop, struct object *parent);
 
 #endif // IOP_H

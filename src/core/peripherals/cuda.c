@@ -36,6 +36,7 @@
 #include "adb_mcu_link.h"
 #include "checkpoint.h"
 #include "log.h"
+#include "object.h"
 #include "rtc.h"
 #include "scheduler.h"
 #include "system.h"
@@ -229,6 +230,7 @@ struct cuda {
     // machine: the AV Quadras' System 7.1 sends no RdTime at boot, only
     // Wr1SecMode mode 3, and seeds lowmem Time from the ticks.
     bool mode3_clock;
+    struct object *object; // machine.cuda, once attached
 };
 
 static void cuda_tick_event(void *source, uint64_t data);
@@ -1083,8 +1085,7 @@ static void cuda_adb_data(void *ctx) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(cuda_t, via1);
 
-cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched, checkpoint_t *cp,
-                  bool mode3_clock) {
+cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched, bool mode3_clock) {
     cuda_t *cuda = (cuda_t *)calloc(1, sizeof(*cuda));
     if (!cuda)
         return NULL;
@@ -1103,10 +1104,6 @@ cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct sch
     cuda->onesec_enabled = false;
     cuda->onesec_mode = 0;
 
-    if (cp) {
-        checkpoint_load_prefix(cp, cuda, cuda_t);
-    }
-
     if (cuda->via1)
         via_input(cuda->via1, 1, 3, cuda->treq_high);
 
@@ -1118,11 +1115,9 @@ cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct sch
         scheduler_new_event_type(cuda->sched, "cuda", cuda, "resend", &cuda_resend_event);
         scheduler_new_event_type(cuda->sched, "cuda", cuda, "reset", &cuda_reset_event);
         scheduler_new_event_type(cuda->sched, "cuda", cuda, "treqrel", &cuda_treq_release_event);
-        // The self-re-arming tick starts on a fresh machine only: on a
-        // restore it is in the scheduler's checkpointed queue, re-inserted
-        // by scheduler_restore_events, and arming it here too ran two chains.
-        if (!cp)
-            scheduler_new_cpu_event(cuda->sched, &cuda_tick_event, cuda, 0, 0, (uint64_t)CUDA_TICK_NS);
+        // The self-re-arming tick.  A restore's event queue replaces it with
+        // the saved one (scheduler_restore_events).
+        scheduler_new_cpu_event(cuda->sched, &cuda_tick_event, cuda, 0, 0, (uint64_t)CUDA_TICK_NS);
         adb_set_data_hook(cuda->adb, cuda_adb_data, cuda); // auto-poll runs on data
         // An auto-poll, push, abandonment watchdog or TREQ release pending at
         // checkpoint time is restored with the queue as well; re-arming it
@@ -1131,6 +1126,14 @@ cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct sch
 
     LOG(1, "Cuda init (firmware Cuda 2.37)");
     return cuda;
+}
+
+// Load a saved Cuda over one as built, and drive its restored TREQ level
+// onto the VIA's PB3.
+void cuda_load(cuda_t *cuda, checkpoint_t *cp) {
+    checkpoint_load_prefix(cp, cuda, cuda_t);
+    if (cuda->via1)
+        via_input(cuda->via1, 1, 3, cuda->treq_high);
 }
 
 // See cuda.h.  The periodic tick and autopoll events stay armed: they test
@@ -1169,6 +1172,8 @@ void cuda_delete(cuda_t *cuda) {
     // covers whatever is actually queued.
     scheduler_forget_source(cuda->sched, cuda);
     adb_set_data_hook(cuda->adb, NULL, NULL); // teardown frees Cuda before the ADB it was handed
+    adb_detach_bus(cuda->adb); // its node is a child of this one's
+    object_destroy(&cuda->object);
     free(cuda);
 }
 
@@ -1203,4 +1208,36 @@ void cuda_attach_i2c_bus(cuda_t *cuda, cuda_i2c_read_fn rd, cuda_i2c_write_fn wr
 void cuda_set_firmware_240(cuda_t *cuda) {
     if (cuda)
         cuda->fw240 = true;
+}
+
+// === The companion as an object ================================================
+
+// The cuda's lifecycle: its block, saved and loaded over it as built.
+static void cuda_life_save(void *self, checkpoint_t *cp) {
+    cuda_checkpoint((cuda_t *)self, cp);
+}
+static void cuda_life_load(void *self, checkpoint_t *cp) {
+    cuda_load((cuda_t *)self, cp);
+}
+static const object_life_t cuda_life = {.save = cuda_life_save, .load = cuda_life_load};
+
+static const class_desc_t cuda_object_class = {
+    .name = "cuda",
+    .doc = "Cuda: ADB, the clock, PRAM, soft power and on some boards an I2C bus, over VIA1's shift register",
+    .life = &cuda_life,
+};
+
+// Attach the node (see the header).
+struct object *cuda_attach_object(cuda_t *self, struct object *parent) {
+    if (!self || !parent || self->object)
+        return self ? self->object : NULL;
+    self->object = object_new(&cuda_object_class, self, "cuda");
+    if (self->object)
+        object_attach(parent, self->object);
+    return self->object;
+}
+
+// The node, or NULL (see the header).
+struct object *cuda_object(cuda_t *self) {
+    return self ? self->object : NULL;
 }

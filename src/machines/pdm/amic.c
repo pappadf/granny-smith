@@ -531,11 +531,11 @@ static void dma_write(config_t *cfg, uint32_t off, uint8_t value) {
 // Physical RAM byte access through the identity page table (the DMA buffer
 // sits wherever the HMC mapped it; the 7100/8100 fixed bank windows are
 // not host-identity).  Shared by the SCSI pump and the floppy movers.
-static uint8_t *dma_host_ptr(uint32_t phys) {
-    uint32_t page = phys >> MEM_PAGE_SHIFT;
-    if (page >= (uint32_t)g_page_count)
-        return NULL;
-    uint8_t *host = g_page_table[page].host_base;
+// `write`: the side the transfer takes -- NULL for a page that cannot be
+// written (ROM), which the DMA then drops.
+static uint8_t *dma_host_ptr(uint32_t phys, bool write) {
+    const page_entry_t *pe = memory_phys_page(phys >> MEM_PAGE_SHIFT);
+    uint8_t *host = pe ? (write ? pe->host_wr : pe->host_rd) : NULL;
     return host ? host + (phys & ((1u << MEM_PAGE_SHIFT) - 1u)) : NULL;
 }
 
@@ -595,14 +595,12 @@ static void pdm_scsi_pump_event(void *source, uint64_t data) {
         bool mem_to_scsi = (ch->ctrl & 0x40u) != 0; // DIR
         int moved = 0;
         while (moved < PDM_SCSI_PUMP_MAX && pdm_scsi_data_phase(cfg) && scsi_53c96_dreq(c96)) {
-            uint8_t *host = dma_host_ptr(ch->addr);
+            uint8_t *host = dma_host_ptr(ch->addr, !mem_to_scsi);
             if (!host)
-                break; // window points outside RAM: drop the request
+                break; // window points outside RAM (or at ROM): drop the request
             if (mem_to_scsi) {
                 scsi_53c96_pdma_write8(c96, *host);
             } else {
-                if (!g_page_table[ch->addr >> MEM_PAGE_SHIFT].writable)
-                    break;
                 memory_host_written(host, 1); // DMA byte over cached code
                 *host = scsi_53c96_pdma_read8(c96);
             }
@@ -665,13 +663,11 @@ static void pdm_scc_tx_complete(config_t *cfg, int idx) {
     pdm_dma_ch_t *ch = &a->scc[idx];
     if (!(ch->ctrl & DMA_RUN) || (ch->ctrl & DMA_IF))
         return; // stopped (or already complete) since the event was armed
-    const memory_interface_t *mi = scc_get_memory_interface(cfg->scc);
-    uint32_t data_off = (idx == 0) ? 6u : 4u; // ESCC aData / bData
     uint32_t ring = dma_window_base(a) + pdm_scc_ring[idx];
     uint16_t n = ch->count;
     for (uint16_t i = 0; i < n; i++) {
-        uint8_t *host = dma_host_ptr(ring + ((ch->addr + ch->xfer_off + i) & 0x1FFFu));
-        mi->write_uint8(cfg->scc, data_off, host ? *host : 0xFFu);
+        uint8_t *host = dma_host_ptr(ring + ((ch->addr + ch->xfer_off + i) & 0x1FFFu), false);
+        scc_reg_write(cfg->scc, idx == 0 ? 0u : 1u, true, host ? *host : 0xFFu); // aData / bData
     }
     scc_dma_tx_complete(cfg->scc, idx == 0 ? 0u : 1u);
     ch->xfer_off = (uint16_t)((ch->xfer_off + n) & 0x1FFFu); // live ring pointer advances
@@ -729,8 +725,8 @@ static void pdm_scc_rx_complete(config_t *cfg, int idx) {
         if (scc_dma_rx(cfg->scc, scc_ch, &byte, 1) == 0)
             break; // FIFO empty: the rest has not arrived yet
         uint32_t phys = ring + ((ch->addr + ch->xfer_off) & 0x1FFFu);
-        uint8_t *host = dma_host_ptr(phys);
-        if (host && g_page_table[phys >> MEM_PAGE_SHIFT].writable) {
+        uint8_t *host = dma_host_ptr(phys, true);
+        if (host) {
             memory_host_written(host, 1); // DMA byte over cached code
             *host = byte;
         }
@@ -824,7 +820,7 @@ bool pdm_amic_fd_dma_get(config_t *cfg, uint8_t *out) {
     pdm_dma_ch_t *ch = &pdm_st(cfg)->amic.floppy;
     if (!(ch->ctrl & DMA_RUN))
         return false;
-    uint8_t *host = dma_host_ptr(ch->addr);
+    uint8_t *host = dma_host_ptr(ch->addr, false);
     if (!host)
         return false;
     *out = *host;
@@ -837,8 +833,8 @@ bool pdm_amic_fd_dma_put(config_t *cfg, uint8_t value) {
     pdm_dma_ch_t *ch = &pdm_st(cfg)->amic.floppy;
     if (!(ch->ctrl & DMA_RUN))
         return false;
-    uint8_t *host = dma_host_ptr(ch->addr);
-    if (!host || !g_page_table[ch->addr >> MEM_PAGE_SHIFT].writable)
+    uint8_t *host = dma_host_ptr(ch->addr, true);
+    if (!host)
         return false;
     memory_host_written(host, 1); // DMA byte over cached code
     *host = value;
@@ -1018,7 +1014,8 @@ static const member_t amic_members[] = {
 };
 
 static const class_desc_t amic_class = {
-    .name = "irq_controller",
+    .name = "amic",
+    .role = "interrupt_router",
     .doc = "AMIC, the Power Mac 6100/7100/8100 I/O controller: interrupt state",
     .members = amic_members,
     .n_members = sizeof(amic_members) / sizeof(amic_members[0]),
@@ -1149,25 +1146,26 @@ static void amic_empty_write(config_t *cfg, uint32_t win_off, uint32_t addr, uin
 //
 //   base       end                 device           pen xform        rd wr  read_fn  write_fn  name
 static const board_io_range_t amic_io_ranges[] = {
-    {OFF_VIA1, OFF_VIA1 + 0x2000, BOARD_DEV_VIA1, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "via1"},
-    {OFF_SCC, OFF_SCC + 0x1000, BOARD_DEV_SCC, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc"},
-    {OFF_EPROM, OFF_EPROM + 0x1000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_empty_read, amic_empty_write, "eprom"},
-    {OFF_MACE, OFF_MACE + 0x1000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_empty_read, amic_empty_write, "mace"},
-    {OFF_SCSIA, OFF_SCSIA + 0x1000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_scsia_read, amic_scsia_write, "scsi_a",
+    {OFF_VIA1, OFF_VIA1 + 0x2000, BOARD_DEV_VIA1, 0, BOARD_IO_REG, NULL, NULL, "via1", .reg_shift = 9, .reg_mask = 15,
+     .lane_mask = 1, .lane_sel = 0, .lane_idle = 0},
+    {OFF_SCC, OFF_SCC + 0x1000, BOARD_DEV_SCC, 0, BOARD_IO_REG, NULL, NULL, "scc", .reg_shift = 1, .reg_mask = 3},
+    {OFF_EPROM, OFF_EPROM + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_empty_read, amic_empty_write, "eprom"},
+    {OFF_MACE, OFF_MACE + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_empty_read, amic_empty_write, "mace"},
+    {OFF_SCSIA, OFF_SCSIA + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_scsia_read, amic_scsia_write, "scsi_a",
      .peek_fn = amic_scsia_peek},
-    {OFF_SCSIB, OFF_SCSIB + 0x1000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_scsib_read, amic_scsib_write, "scsi_b",
+    {OFF_SCSIB, OFF_SCSIB + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_scsib_read, amic_scsib_write, "scsi_b",
      .peek_fn = amic_scsib_peek},
-    {OFF_SOUND, OFF_SOUND + 0x1000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_awacs_read, amic_awacs_write, "sound"},
-    {OFF_SWIM3, OFF_SWIM3 + 0x2000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_swim3_read, amic_swim3_write, "swim3",
+    {OFF_SOUND, OFF_SOUND + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_awacs_read, amic_awacs_write, "sound"},
+    {OFF_SWIM3, OFF_SWIM3 + 0x2000, 0, 0, BOARD_IO_NORMAL, amic_swim3_read, amic_swim3_write, "swim3",
      .peek_fn = amic_swim3_peek},
-    {OFF_ARIEL, OFF_ARIEL + 0x1000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_ariel_read, amic_ariel_write, "ariel",
+    {OFF_ARIEL, OFF_ARIEL + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_ariel_read, amic_ariel_write, "ariel",
      .peek_fn = amic_ariel_peek},
-    {OFF_VIA2, OFF_VIA2 + 0x2000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_via2_read, amic_via2_write, "via2",
+    {OFF_VIA2, OFF_VIA2 + 0x2000, 0, 0, BOARD_IO_NORMAL, amic_via2_read, amic_via2_write, "via2",
      .peek_fn = amic_via2_peek},
-    {OFF_VIDEO, OFF_VIDEO + 0x1000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_video_read, amic_video_write, "video"},
-    {OFF_ICR, OFF_ICR + 0x1000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_icr_read, amic_icr_write, "icr"},
-    {OFF_DIAG, OFF_DIAG + 0x1000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_diag_read, amic_diag_write, "diag"},
-    {OFF_DMA, OFF_DMA + 0x2000, 0, 0, BOARD_IO_NORMAL, 0, 0, amic_dma_read, amic_dma_write, "dma"},
+    {OFF_VIDEO, OFF_VIDEO + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_video_read, amic_video_write, "video"},
+    {OFF_ICR, OFF_ICR + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_icr_read, amic_icr_write, "icr"},
+    {OFF_DIAG, OFF_DIAG + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_diag_read, amic_diag_write, "diag"},
+    {OFF_DMA, OFF_DMA + 0x2000, 0, 0, BOARD_IO_NORMAL, amic_dma_read, amic_dma_write, "dma"},
     {0}, // sentinel: end == 0
 };
 
@@ -1176,8 +1174,8 @@ void pdm_amic_io_bind(config_t *cfg) {
     // Undecoded island space reads 0, as it always has here (see the EPROM note).
     board_io_install_table(io, cfg, amic_io_ranges, PDM_AMIC_ISLAND_SIZE - 1u, 0);
     board_io_mark_untimed(io);
-    board_io_bind_dev(io, BOARD_DEV_VIA1, cfg->via1, via_get_memory_interface(cfg->via1));
-    board_io_bind_dev(io, BOARD_DEV_SCC, cfg->scc, scc_get_memory_interface(cfg->scc));
+    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
     board_io_validate(io, cfg->machine->id);
 }
 

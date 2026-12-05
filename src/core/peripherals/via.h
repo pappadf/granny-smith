@@ -11,7 +11,8 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "irq_line.h"
-#include "memory.h"
+#include "line.h"
+#include "reg_port.h"
 #include "scheduler.h"
 
 #include <stdbool.h>
@@ -71,9 +72,11 @@ static inline uint8_t via_freq_factor_for_clock(uint32_t cpu_hz) {
     return (uint8_t)f;
 }
 
-via_t *via_init(memory_map_t *map, struct scheduler *scheduler, uint8_t freq_factor, const char *name,
-                via_output_fn output_cb, via_shift_out_fn shift_cb, via_irq_fn irq_cb, void *cb_context,
-                checkpoint_t *checkpoint);
+via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *name, via_output_fn output_cb,
+                via_shift_out_fn shift_cb, via_irq_fn irq_cb, void *cb_context);
+
+// Load a saved VIA over one as built (via_checkpoint's block).
+void via_load(via_t *via, checkpoint_t *checkpoint);
 
 // Bus /RESET.  Clears the direction, output, control and interrupt registers;
 // keeps the timer counters, timer latches and SR per the R6522 datasheet, but
@@ -117,6 +120,14 @@ static inline uint8_t via_setclr(uint8_t reg, uint8_t value, uint8_t mask) {
 // Re-drive outputs after initialization of dependent devices (e.g., floppy)
 void via_redrive_outputs(via_t *via);
 
+// The board's pulls on a port's pins: an undriven pin reads its pull, and the
+// level the board hears is (output & direction) | (pull & ~direction).  A
+// port's level reaches the board when it changes (its first write always).
+void via_set_port_pull(via_t *via, unsigned port, uint8_t pull);
+// A pulse on every write of the port's output or direction register, for a
+// receiver that acts on the write itself rather than on a level change.
+void via_set_port_written(via_t *via, unsigned port, void (*fn)(void *ctx, uint8_t out, uint8_t ddr), void *ctx);
+
 // Install optional port-A data hooks (see via_porta_read_fn / via_porta_write_fn).
 // Pass NULL hooks to detach.  `ctx` is passed to both.
 void via_set_porta_hooks(via_t *via, via_porta_read_fn read_fn, via_porta_write_fn write_fn, void *ctx);
@@ -129,8 +140,15 @@ uint8_t via_read_sr(via_t *via);
 // sr_shift_complete timer does not fire a spurious IFR_SR interrupt.
 void via_cancel_pending_shift(via_t *via);
 
-// Get the memory-mapped I/O interface for machine-level address decode
-const memory_interface_t *via_get_memory_interface(via_t *via);
+// The chip's registers in its own terms: `rs` is the register select RS3..RS0
+// (0..15).  The VIA knows no address, byte lane or board -- the object that
+// decodes it owns all of that (which address bits carry RS, the lane, wide
+// accesses, mirroring, bus penalties and E-clock synchronisation).  A read
+// with `peek` reports the value without clearing a flag or pulsing a
+// handshake.
+uint8_t via_reg_read(via_t *via, unsigned rs, bool peek);
+void via_reg_write(via_t *via, unsigned rs, uint8_t value);
+extern const reg_port8_t via_reg_port; // the same two, as a register port
 
 // === Object-model accessors =================================================
 //
@@ -161,5 +179,9 @@ uint8_t via_get_freq_factor(const via_t *via);
 // measurably fast or slow (PDM at 60 MHz: 0.54% slow).  Call after
 // via_init; the integer-divisor machines keep the historical arithmetic.
 void via_set_exact_clock(via_t *via, uint32_t cpu_hz);
+
+// The VIA's node in the machine's tree (its checkpoint part is keyed by
+// the node's path, machine_part_object).
+struct object *via_object(via_t *self);
 
 #endif // VIA_H

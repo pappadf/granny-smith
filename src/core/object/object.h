@@ -276,12 +276,27 @@ typedef struct member {
 // === Class descriptor ========================================================
 
 // Static description shared by all instances of a class.
+// What a class's objects do over their life in a machine.  Each operation
+// takes the object's instance data; a NULL operation is one the class does
+// not have.  An object whose class has `save` and `load` is a checkpoint
+// part keyed by its path (machine_part_object).
+struct checkpoint;
+typedef struct object_life {
+    void (*save)(void *self, struct checkpoint *cp); // write this object's block
+    void (*load)(void *self, struct checkpoint *cp); // read it over the object as built
+    void (*power_on)(void *self); // a fresh machine's volatile state
+} object_life_t;
+
 typedef struct class_desc {
     const char *name;
     const member_t *members;
     size_t n_members;
     void *(*instance_data)(struct object *o); // optional, for casts
     const char *doc; // one sentence describing a node of this class; NULL = none
+    const object_life_t *life; // NULL: the class has no lifecycle (a view, a namespace)
+    // What an object of the class is for, on any model (floppy_drive,
+    // scsi_device, display, ...): the tag `find role=` matches.  NULL: none.
+    const char *role;
 } class_desc_t;
 
 // === Root object =============================================================
@@ -357,6 +372,20 @@ void object_set_destructor(struct object *o, object_dtor_fn dtor);
 // attached list; collection entries are handed out by the collection
 // descriptor instead.
 void object_attach(struct object *parent, struct object *child);
+
+// Say that `o`'s parent does not own it: something else deletes it, and a
+// delete of the parent's subtree only detaches it (a node moved under
+// another device's, a companion's bus under the companion).
+void object_set_owned_elsewhere(struct object *o);
+
+// Rename an object (the name is borrowed, as object_new's).
+void object_set_name(struct object *o, const char *name);
+
+// Give an object being built the class that says which chip it is (a shared
+// model's node, once its board has said).  Only while the machine is being
+// built: nothing may hold the node yet.
+void object_set_class(struct object *o, const class_desc_t *cls);
+
 void object_detach(struct object *child);
 
 // Borrowed accessors.
@@ -617,6 +646,11 @@ typedef struct object_visitor {
 } object_visitor_t;
 
 void object_walk(struct object *start, const object_visitor_t *v, void *ud);
+
+// Run every class's power_on (object_life_t) over the subtree at `root`, the
+// root first, then its attached children depth first.  A power_on writes only
+// its own object's state and drives no line, so the order is not load-bearing.
+void object_power_on_tree(struct object *root);
 
 // === Node and resolution =====================================================
 

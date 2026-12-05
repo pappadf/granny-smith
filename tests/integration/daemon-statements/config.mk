@@ -5,7 +5,7 @@
 # defect was that guess: a 2 KB cap, a fragment dispatched half-read, a
 # second send lost, a block silently dropped.  A half-closing client (nc -N,
 # Python's shutdown(SHUT_WR)) read as a disconnect and cancelled its own
-# scheduler.run.  These are the socket probes that found them, as a test.
+# machine.scheduler.run.  These are the socket probes that found them, as a test.
 
 TEST_NAME := Daemon statement streaming
 TEST_DESC := pipelined, chunked and half-closing daemon clients; incomplete blocks reported; a long stdin line is one statement

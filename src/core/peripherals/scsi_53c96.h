@@ -18,6 +18,8 @@
 
 #include "checkpoint.h"
 #include "irq_line.h"
+#include "line.h"
+#include "reg_port.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -33,11 +35,15 @@ typedef irq_fn scsi_53c96_irq_cb;
 
 // Create a controller instance.  `clock_hz` scales the selection time-out
 // (register value × 8192 × clock-conversion / clock).
-scsi_53c96_t *scsi_53c96_init(struct scheduler *sched, uint32_t clock_hz, checkpoint_t *cp);
+scsi_53c96_t *scsi_53c96_init(struct scheduler *sched, uint32_t clock_hz);
+// Load a saved chip over one as built (scsi_53c96_checkpoint's block).
+void scsi_53c96_load(scsi_53c96_t *c, checkpoint_t *cp);
 void scsi_53c96_delete(scsi_53c96_t *c);
 void scsi_53c96_checkpoint(scsi_53c96_t *c, checkpoint_t *cp);
 
-void scsi_53c96_set_irq_callback(scsi_53c96_t *c, scsi_53c96_irq_cb cb, void *context);
+// The INT output (line.h), active high: the board connects its receiver
+// (line_connect); a load restores it with the chip and calls nobody.
+line_t *scsi_53c96_irq_line(scsi_53c96_t *c);
 
 // Register file access (reg = A3..A0, i.e. the byte offset already divided
 // by the board's 16-byte spacing).
@@ -99,11 +105,10 @@ void scsi_53c96_dma_short_transfer(scsi_53c96_t *c);
 // up, and the chip checks its own transfer mode on top of that.
 void scsi_53c96_dma_end_if_short(scsi_53c96_t *c, int moved, bool mem_to_scsi, bool phase_ok);
 
-// The chip as an I/O island's device row: sub-offsets 0..15 are the register
-// file (the island's own stride already divided out), SCSI_53C96_PDMA_SUB is
-// the pseudo-DMA port.  Byte slots only -- the island decomposes wider
-// accesses -- and a peek has none of the read's side effects.
-#define SCSI_53C96_PDMA_SUB 0x10u
-const struct memory_interface *scsi_53c96_get_memory_interface(void);
+// The chip as a register port: `reg` is the register file's four select
+// pins, and a /DACK cycle is the pseudo-DMA port.  Byte cycles only -- its
+// decoder splits wider accesses -- and a peek has none of a read's side
+// effects.
+extern const reg_port8_t scsi_53c96_reg_port;
 
 #endif // SCSI_53C96_H

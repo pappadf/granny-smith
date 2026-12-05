@@ -13,29 +13,29 @@ CP="$TEST_TMPDIR/mouse.gs"
 # instructions is past the ROM overlay, so low memory is RAM.  One emulated
 # second is ~8 M instructions, so 20 M covers at least two trace ticks.
 cat > "$TEST_TMPDIR/test.lua" << EOF
-scheduler.run(30000000)
-machine.adb.mouse.trace(true)
-machine.adb.mouse.move(100, 80, "global")
-scheduler.run(20000000)
+machine.scheduler.run(30000000)
+machine.input.mouse.trace(true)
+machine.input.mouse.move(100, 80, "global")
+machine.scheduler.run(20000000)
 echo("MARK first-machine")
 
 -- A new machine starts without the trace, and it can be turned on again.
 machine.boot{model = "plus", rom = "$ROM"}
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 echo("MARK fresh-machine")
-machine.adb.mouse.trace(true)
-machine.adb.mouse.move(120, 90, "global")
-scheduler.run(20000000)
+machine.input.mouse.trace(true)
+machine.input.mouse.move(120, 90, "global")
+machine.scheduler.run(20000000)
 echo("MARK second-machine")
 
 -- Saved with the trace running; restored into a third machine without it.
 assert(checkpoint.save("$CP"), "checkpoint save")
 machine.boot{model = "plus", rom = "$ROM"}
-scheduler.run(1000000)
+machine.scheduler.run(1000000)
 assert(checkpoint.load("$CP"), "checkpoint load")
 echo("MARK restored")
-machine.adb.mouse.move(10, 10, "global")
-scheduler.run(20000000)
+machine.input.mouse.move(10, 10, "global")
+machine.scheduler.run(20000000)
 echo("MARK end")
 quit()
 EOF
@@ -57,7 +57,7 @@ fail() {
 grep -q '^\[trace-mouse\] h=100 v=80$' "$TEST_TMPDIR/out.log" || fail "no trace on the first machine"
 [ -z "$(traces first-machine fresh-machine)" ] || fail "the trace survived machine.boot"
 traces fresh-machine second-machine | grep -q '^\[trace-mouse\] h=120 v=90$' || fail "mouse.trace true after machine.boot printed nothing"
-traces restored end | grep -q '^\[trace-mouse\] h=10 v=10$' || fail "the trace did not restore from the checkpoint"
+[ -z "$(traces restored end)" ] || fail "a restore brought the trace back: it is the debugger's, not the guest's"
 grep -q '^MARK end$' "$TEST_TMPDIR/out.log" || fail "the script did not finish"
-echo "mouse-trace: trace re-enabled after a boot and restored from a checkpoint"
+echo "mouse-trace: trace re-enabled after a boot; a checkpoint does not carry it"
 rm -f "$CP"

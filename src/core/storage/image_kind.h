@@ -86,6 +86,9 @@ typedef struct image_open_opts {
     // Reopen this existing delta+journal stem (a quick checkpoint's restore)
     // instead of minting a fresh instance.  NULL for a fresh one.
     const char *instance;
+    // With `instance`: continue a cleanly closed delta at its current state
+    // (an ejected disk inserted again) rather than at its last commit.
+    bool resume;
     // A fresh writable instance's directory; NULL = image_delta_dir(path).
     const char *delta_dir;
 } image_open_opts_t;
@@ -95,6 +98,13 @@ typedef struct image_open_opts {
 // is not a medium of that kind (a floppy drive takes only floppy sizes);
 // the reason is in `err` (may be NULL).
 struct image *image_open_kind(const char *path, const image_open_opts_t *o, char *err, size_t err_cap);
+
+// The ejected media an insert consults (media_ejected.h): given the key of
+// the source a path opens and the kind, the instance of an ejected disk of
+// that source to continue (malloc'd, taken off the list), or NULL.  A
+// writable open with neither an instance nor a delta directory asks it.
+typedef char *(*image_ejected_lookup_fn)(const char *source_key, image_kind_t kind);
+void image_kind_set_ejected_lookup(image_ejected_lookup_fn fn);
 
 // What files.identify learned about a file, for the kinds' accept rules.
 typedef struct image_facts {

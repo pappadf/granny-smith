@@ -22,17 +22,13 @@
 // Static Helpers
 // ============================================================================
 
-// Map an aperture offset onto the cell's classic address pins
-static uint32_t escc_pins(uint32_t off) {
-    uint32_t ab = (off >> 5) & 1u; // A channel at +$20
-    uint32_t dc = (off >> 4) & 1u; // data register at +$10
-    return (ab << 1) | (dc << 2);
+// The ESCC aperture's register select: channel A at +$20, the data
+// register at +$10.
+static unsigned escc_channel(uint32_t off) {
+    return (off >> 5) & 1u ? 0u : 1u; // 0 = A
 }
-
-// A channel's data register on the cell's pins: channel 0 (A) data is 6,
-// channel 1 (B) data is 4
-static uint32_t scc_data_pins(unsigned ch) {
-    return (ch == 0 ? 2u : 0u) | 4u;
+static bool escc_data(uint32_t off) {
+    return (off >> 4) & 1u;
 }
 
 // Re-run whichever receive program is waiting for bytes
@@ -48,9 +44,8 @@ static void scc_dma_kick_rx(escc_dbdma_t *e) {
 static int scc_port_out(void *ctx, const uint8_t *buf, int len) {
     escc_dbdma_port_t *c = (escc_dbdma_port_t *)ctx;
     struct scc *scc = c->owner->cfg->scc;
-    const memory_interface_t *mi = scc_get_memory_interface(scc);
     for (int n = 0; n < len; n++)
-        mi->write_uint8(scc, scc_data_pins(c->ch), buf[n]);
+        scc_reg_write(scc, c->ch, true, buf[n]);
     scc_dma_kick_rx(c->owner);
     return len;
 }
@@ -59,10 +54,9 @@ static int scc_port_out(void *ctx, const uint8_t *buf, int len) {
 static int scc_port_in(void *ctx, uint8_t *buf, int len) {
     escc_dbdma_port_t *c = (escc_dbdma_port_t *)ctx;
     struct scc *scc = c->owner->cfg->scc;
-    const memory_interface_t *mi = scc_get_memory_interface(scc);
     int n = 0;
     while (n < len && scc_channel_rx_pending(scc, c->ch) > 0)
-        buf[n++] = mi->read_uint8(scc, scc_data_pins(c->ch));
+        buf[n++] = scc_reg_read(scc, c->ch, true, false);
     return n;
 }
 
@@ -98,14 +92,14 @@ uint8_t escc_aperture_read(struct scc *scc, uint32_t off, bool peek) {
     // Past the four channel registers nothing reaches the cell
     if (!escc_is_channel_reg(off))
         return 0;
-    return memory_iface_read8(scc_get_memory_interface(scc), scc, escc_pins(off), peek);
+    return scc_reg_read(scc, escc_channel(off), escc_data(off), peek);
 }
 
 bool escc_aperture_write(escc_dbdma_t *e, struct scc *scc, uint32_t off, uint8_t value) {
     // Past the four channel registers nothing reaches the cell (the OT LocalTalk +$A0 stores)
     if (!escc_is_channel_reg(off))
         return false;
-    scc_get_memory_interface(scc)->write_uint8(scc, escc_pins(off), value);
+    scc_reg_write(scc, escc_channel(off), escc_data(off), value);
     scc_dma_kick_rx(e);
     return true;
 }

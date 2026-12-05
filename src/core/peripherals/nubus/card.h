@@ -196,6 +196,7 @@ typedef enum card_attach {
 // via nubus_card_find() to resolve a card id to a factory.
 typedef struct nubus_card_kind {
     const char *id; // "mdc_8_24"
+    const char *class_name; // its card node's class (NULL: the id)
     const char *display_name; // "Apple Macintosh Display Card 8•6 / 8•24"
     card_attach_t attach; // physical attachment; drives socket matching
     bool requires_vrom; // needs its real declaration ROM (a .vrom file)

@@ -200,7 +200,7 @@ TEST(release_survives_overflow) {
     // Enqueueing everything and draining at the end does not reproduce it --
     // both the old policy and the new one keep the newest bytes, so the press
     // and the release go together. The press has to be delivered first.
-    adb_t *adb = adb_init(NULL, NULL, NULL);
+    adb_t *adb = adb_init(NULL, NULL);
     ASSERT_TRUE(adb != NULL);
 
     uint8_t bytes[2048];
@@ -240,7 +240,7 @@ TEST(release_survives_overflow) {
 TEST(a_quiet_queue_keeps_everything) {
     // The policy must not disturb the ordinary case: well inside the queue's
     // capacity, every transition arrives, in order.
-    adb_t *adb = adb_init(NULL, NULL, NULL);
+    adb_t *adb = adb_init(NULL, NULL);
     ASSERT_TRUE(adb != NULL);
     adb_keyboard_event(adb, key_down, (int)KEY_SHIFT);
     adb_keyboard_event(adb, key_down, (int)KEY_A);
@@ -264,7 +264,7 @@ TEST(held_keys_are_re_reported_after_a_reset_and_a_flush) {
     // The switches are still closed, so the keyboard re-reports them — in
     // the order they went down, F last (Open Firmware tests the combination
     // on F's key-down).
-    adb_t *adb = adb_init(NULL, NULL, NULL);
+    adb_t *adb = adb_init(NULL, NULL);
     ASSERT_TRUE(adb != NULL);
     const uint8_t held[4] = {0x37u, 0x3Au, 0x1Fu, 0x03u}; // Command, Option, O, F
     for (int i = 0; i < 4; i++)

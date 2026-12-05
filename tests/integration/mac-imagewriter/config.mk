@@ -1,7 +1,7 @@
 # Integration test: a Macintosh Plus prints to the virtual ImageWriter
 #
 # Boots System 6.0.8 on a Plus with the virtual ImageWriter II plugged into
-# the printer port (`machine.imagewriter.connection = "serial-b"`), chooses
+# the printer port (`machine.printer.connection = "serial-b"`), chooses
 # the ImageWriter driver in the Chooser, and prints the Finder's Print
 # Directory three times: in Faster quality (72 dpi bitmap bands), in Best (a
 # 160 dpi bitmap printed in two passes 1/144 in apart) and in Draft (text in
@@ -20,7 +20,7 @@
 # Mac driver's streams, and pausing a job.
 
 TEST_NAME := Mac Plus prints to the virtual ImageWriter
-TEST_DESC := System 6.0.8 Finder Print Directory to machine.imagewriter on the printer port, Faster, Best and Draft; byte-exact PDFs.
+TEST_DESC := System 6.0.8 Finder Print Directory to machine.printer on the printer port, Faster, Best and Draft; byte-exact PDFs.
 
 TEST_ROM := roms/plus-v3-4d1f8172.rom
 

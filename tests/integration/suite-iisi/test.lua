@@ -37,16 +37,16 @@ local hd_75 = "../../data/systems/system_7_5_0_77mb_mode32_24ac.img"
 local function row_iisi_chime()
     machine.boot{model = "iisi", ram = 66560, rom = vars.ROM}
     machine.sound.capture.start()
-    scheduler.run(12000000)
+    machine.scheduler.run(12000000)
     machine.sound.capture.stop()
     assert(machine.ram == 66560, "iisi-chime: machine.ram != 66560")
     assert(machine.sound.capture.frames == 13640, F"iisi-chime: capture length ${machine.sound.capture.frames}, want 13640")
-    -- machine.rbv on the V8 superset — same node, same four attributes, and
+    -- machine.board.rbv on the V8 superset — same node, same four attributes, and
     -- the variant is the part the node has to distinguish.
-    assert(machine.rbv.chip == "RBV", "iisi-chime: machine.rbv missing")
-    assert(machine.rbv.variant == "V8/IIsi", "iisi-chime: wrong RBV variant")
+    assert(machine.board.rbv.chip == "RBV", "iisi-chime: machine.board.rbv missing")
+    assert(machine.board.rbv.variant == "V8/IIsi", "iisi-chime: wrong RBV variant")
     machine.sound.match("goldens/iisi-chime.wav")
-    mac.report_perf("suite-iisi/iisi-chime", scheduler.instr_count)
+    mac.report_perf("suite-iisi/iisi-chime", machine.scheduler.instr_count)
 end
 
 -- ---- iisi-701-fd ------------------------------------------------------------
@@ -58,7 +58,7 @@ local function row_iisi_701_fd()
     -- grey frame is static, so REGEN and verify agreed on a screen with nothing
     -- on it — this row's golden was such a frame until 2026-07-28. Same defect
     -- fixed in suite-iifx's two floppy rows. The real Finder is up by ~200 M.
-    scheduler.run(200000000)
+    machine.scheduler.run(200000000)
     local spent = mac.wait_match("goldens/iisi-7.0.1-640x480x1-finder.png", 800000000, 20000000)
     assert(machine.id == "iisi", "iisi-701-fd: machine.id != iisi")
     assert(machine.rom.id == "36b7fb6c", "iisi-701-fd: rom.id != 36b7fb6c")
@@ -69,7 +69,7 @@ local function row_iisi_701_fd()
     mac.report_row("7.0.1", "v8", "fd-boot")
     -- Total row spend, not $spent: with the 200 M pre-run above the wait matches
     -- on its first poll, so $spent would be a constant 20 M and signal nothing.
-    mac.report_perf("suite-iisi/iisi-701-fd", scheduler.instr_count)
+    mac.report_perf("suite-iisi/iisi-701-fd", machine.scheduler.instr_count)
 end
 
 -- ---- iisi-608-hd -----------------------------------------------------------
@@ -77,7 +77,7 @@ end
 local function row_iisi_608_hd()
     machine.boot{model = "iisi", ram = 5120, rom = vars.ROM}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(hd_608, 0)
+    machine.scsi.bus.attach_hd(hd_608, 0)
     local spent = mac.wait_match("goldens/iisi-6.0.8-640x480x1-finder.png", 900000000, 20000000)
     assert(machine.ram == 5120, "iisi-608-hd: machine.ram != 5120")
     assert(machine.screen.width == 640, "iisi-608-hd: screen.width != 640")
@@ -96,7 +96,7 @@ local function row_iisi_71_kbd()
     machine.boot{model = "iisi", ram = 9216, rom = vars.ROM}
     machine.rtc.time = 3000000000
     machine.floppy.drive[0].insert(disk_tools_71)
-    scheduler.run(60000000)
+    machine.scheduler.run(60000000)
     mac.wait_stable(900000000)
     assert(machine.ram == 9216, "iisi-71-kbd: machine.ram != 9216")
     assert(machine.screen.width == 640, "iisi-71-kbd: screen.width != 640")
@@ -109,15 +109,15 @@ local function row_iisi_71_kbd()
     mac.check("goldens/iisi-7.1-640x480x1-desktop.png")
 
     -- File → Find… (drag the File menu open and release on the item).
-    machine.adb.mouse.move(50, 50, "global")
+    machine.input.mouse.move(50, 50, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.move(38, 7, "global")
+    machine.input.mouse.move(38, 7, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(40)
-    machine.adb.mouse.move(38, 200, "global")
+    machine.input.mouse.move(38, 200, "global")
     mac.run_ticks(40)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     -- Fixed guest-time window, not a settle: the Find dialog blinks a
     -- text caret, so the screen never holds still and the golden is
     -- caret-phase-sensitive.
@@ -125,19 +125,19 @@ local function row_iisi_71_kbd()
     mac.check("goldens/iisi-7.1-640x480x1-find-dialog.png")
 
     -- Type "macintosh" one key at a time — every keystroke must land.
-    machine.adb.keyboard.press(0x2E)
-    machine.adb.keyboard.press(0x00)
-    machine.adb.keyboard.press(0x08)
-    machine.adb.keyboard.press(0x22)
-    machine.adb.keyboard.press(0x2D)
-    machine.adb.keyboard.press(0x11)
-    machine.adb.keyboard.press(0x1F)
-    machine.adb.keyboard.press(0x01)
-    machine.adb.keyboard.press(0x04)
+    machine.input.keyboard.press(0x2E)
+    machine.input.keyboard.press(0x00)
+    machine.input.keyboard.press(0x08)
+    machine.input.keyboard.press(0x22)
+    machine.input.keyboard.press(0x2D)
+    machine.input.keyboard.press(0x11)
+    machine.input.keyboard.press(0x1F)
+    machine.input.keyboard.press(0x01)
+    machine.input.keyboard.press(0x04)
     mac.run_ticks(90)
     mac.check("goldens/iisi-7.1-640x480x1-typed.png")
     mac.report_row("7.1", "v8", "fd-boot adb-egret keyboard")
-    mac.report_perf("suite-iisi/iisi-71-kbd", scheduler.instr_count)
+    mac.report_perf("suite-iisi/iisi-71-kbd", machine.scheduler.instr_count)
 end
 
 -- ---- iisi-75-hd ------------------------------------------------------------
@@ -146,15 +146,15 @@ end
 local function row_iisi_75_hd()
     machine.boot{model = "iisi", ram = 17408, rom = vars.ROM}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(hd_75, 0)
-    scheduler.run(300000000)
+    machine.scsi.bus.attach_hd(hd_75, 0)
+    machine.scheduler.run(300000000)
     mac.wait_stable(1500000000)
     assert(machine.id == "iisi", "iisi-75-hd: machine.id != iisi")
     assert(machine.screen.width == 640, "iisi-75-hd: screen.width != 640")
     mac.assert_addr(false)
     mac.check_ex("goldens/iisi-7.5-640x480x1-finder.png", 0, 440, 20, 640)
     mac.report_row("7.5", "v8", "hd-boot scsi")
-    mac.report_perf("suite-iisi/iisi-75-hd", scheduler.instr_count)
+    mac.report_perf("suite-iisi/iisi-75-hd", machine.scheduler.instr_count)
 end
 
 -- ---- row dispatch -----------------------------------------------------------
@@ -176,7 +176,7 @@ local function boot_iisi_701_at_depth(spid)
     if spid == 0x81 then machine.rtc.pram.poke(0x6E, gs.bytes(0x0028818600000000, 8)) end
     if spid == 0x82 then machine.rtc.pram.poke(0x6E, gs.bytes(0x0028828600000000, 8)) end
     if spid == 0x83 then machine.rtc.pram.poke(0x6E, gs.bytes(0x0028838600000000, 8)) end
-    scheduler.run(300000000)
+    machine.scheduler.run(300000000)
     mac.wait_stable(900000000)
     assert(machine.rtc.pram.peek(0x70) == spid, F"iisi-701-depths: savedMode rewritten by the ROM (wanted ${spid:02x})")
     assert(machine.screen.width == 640, "iisi-701-depths: width != 640")
@@ -197,7 +197,7 @@ local function row_iisi_701_depths()
     assert(machine.screen.depth == 8, F"iisi-701-depths: savedMode $83 gave depth ${machine.screen.depth}, want 8")
     mac.check("goldens/iisi-7.0.1-640x480x8-finder.png")
     mac.report_row("7.0.1", "v8", "fd-boot 8bpp")
-    mac.report_perf("suite-iisi/iisi-701-depths", scheduler.instr_count)
+    mac.report_perf("suite-iisi/iisi-701-depths", machine.scheduler.instr_count)
 end
 
 -- ---- iisi-12in-rgb ----------------------------------------------------------
@@ -208,21 +208,21 @@ local function row_iisi_12in_rgb()
     machine.boot{model = "iisi", ram = 17408, rom = vars.ROM, config = "{\"displays\":{\"builtin\":{\"monitor\":\"12in_rgb\"}}}"}
     assert(machine.nubus.slot[14].card.monitor == "12in_rgb", "iisi-12in-rgb: the built-in port's monitor")
     assert(machine.nubus.slot[14].card.sense == 2, "iisi-12in-rgb: the built-in port's sense code")
-    assert(((machine.rbv.monp >> 3) & 7) == 2, "iisi-12in-rgb: RvMonP does not latch sense 2")
+    assert(((machine.board.rbv.monp >> 3) & 7) == 2, "iisi-12in-rgb: RvMonP does not latch sense 2")
     assert(machine.screen.width == 512, "iisi-12in-rgb: screen.width != 512")
     assert(machine.screen.height == 384, "iisi-12in-rgb: screen.height != 384")
-    scheduler.run(150000000)
+    machine.scheduler.run(150000000)
     -- The "?" disk blinks, so the screen never settles for wait_match's REGEN
     -- path: capture a fixed frame, and match by polling.
     if mac.REGEN_MODE == "1" then
-        scheduler.run(50000000)
+        machine.scheduler.run(50000000)
         machine.screen.save("goldens/iisi-512x384x1-no-disk.png")
     else
         mac.wait_match("goldens/iisi-512x384x1-no-disk.png", 400000000, 10000000)
     end
     assert(machine.screen.height == 384, "iisi-12in-rgb: screen.height != 384 after boot")
     assert(machine.cpu.mmu.peek(0x106, 2) == 64, "iisi-12in-rgb: ScreenRow != 64")
-    mac.report_perf("suite-iisi/iisi-12in-rgb", scheduler.instr_count)
+    mac.report_perf("suite-iisi/iisi-12in-rgb", machine.scheduler.instr_count)
 end
 
 -- ---- iisi-checkpoint --------------------------------------------------------
@@ -239,18 +239,18 @@ end
 local function row_iisi_checkpoint()
     machine.boot{model = "iisi", ram = 17408, rom = vars.ROM}
     machine.floppy.drive[0].insert(sys_701)
-    scheduler.run(200000000)
+    machine.scheduler.run(200000000)
     mac.wait_match("goldens/iisi-7.0.1-640x480x1-finder.png", 800000000, 20000000)
     assert(checkpoint.save(F"${vars.WORK_DIR}/suite-iisi.gsc"), "iisi-checkpoint: save failed")
     machine.boot{model = "iisi", ram = 5120, rom = vars.ROM}
     assert(checkpoint.load(F"${vars.WORK_DIR}/suite-iisi.gsc"), "iisi-checkpoint: load failed")
-    scheduler.run(5000000)
+    machine.scheduler.run(5000000)
     mac.wait_stable(400000000)
     assert(machine.ram == 17408, "iisi-checkpoint: restored RAM size wrong")
     -- A settled frame only: the restored guest runs a few million
     -- instructions before it is quiescent again.
     mac.check("goldens/iisi-7.0.1-640x480x1-finder.png")
-    mac.report_perf("suite-iisi/iisi-checkpoint", scheduler.instr_count)
+    mac.report_perf("suite-iisi/iisi-checkpoint", machine.scheduler.instr_count)
 end
 
 mac.row("iisi-chime", row_iisi_chime)

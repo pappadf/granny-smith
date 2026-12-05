@@ -511,7 +511,7 @@ symptom was #115 — "256 colours leaves Control uninitialised" — which was
 really "the second `machine.restart` on any store never boots"; the colour
 depth was the innocent bystander that made the reporter restart.
 `suite-tnt`'s `pm7500-76-8bpp-restart` holds it: a formatted store, the
-depth pinned through `machine.nvram`, a power-cycle, the Finder at 8 bpp.
+depth pinned through `machine.board.display_bridge.display.depth` (Control's record in the NVRAM), a power-cycle, the Finder at 8 bpp.
 
 Known open items:
 
@@ -590,7 +590,7 @@ the board names two chip-ops tables instead of setting a flag tnt.c tests
 `+$1B000`: `tnt_platinum_video_ops` against `tnt_control_video`), resolved
 once into `tnt_state_t.mc` / `.video` — plus two plain board facts,
 `has_chaos` (clear) and `has_mesh` (clear: a Macintosh board without MESH
-has the 53C94 on `machine.scsi` and no `scsi2`), and `vram_kb`.  Everything
+has the 53C94 on `machine.board.pci_bridge[0].gc.scsi[0]` and no `scsi[1]`), and `vram_kb`.  Everything
 else — the island decode, DBDMA, Cuda, the interrupt fabric, NVRAM — is
 shared unchanged.
 
@@ -600,7 +600,7 @@ shared unchanged.
 | DRAM decode (`mc->map`, `mc->board_restored`) | `tnt_hh_remap` (26 bank pairs, interleave) | `tnt_plat_remap` (8 bank bases, linear) |
 | `$F0000000` / `$F1000000` (`bandit.c`, `tnt.c`; `has_chaos`) | the Chaos bridge and its window | no Chaos; `$F1000000` is Platinum's VRAM aperture |
 | GC `+$1B000` (`grand_central.c` → `video->dac_*`) | RaDACal (`control.c`) | DACula (`platinum.c`) |
-| SCSI (`tnt.c`; `has_mesh`) | MESH on `machine.scsi`, 53C94 on `machine.scsi2` | 53C94 on `machine.scsi`; no `scsi2` |
+| SCSI (`tnt.c`; `has_mesh`) | 53C94 on `gc.scsi[0]`, MESH on `gc.scsi[1]` | 53C94 on `gc.scsi[0]`; no `scsi[1]` |
 | Display (`video->display`) | Control, a PCI card on the Chaos bus | `substrate.display` → `tnt_plat_display` |
 
 Hammerhead's register file is powered on (`tnt_hh_init`) on every board,
@@ -718,13 +718,13 @@ Three properties, all of them silent when wrong:
 * **Board Register 2 is POLLED and never interrupts** — Apple is explicit —
   so a static healthy value satisfies both the ROM and AIX with no event
   plumbing at all. Its eight environmental bits are exposed as *writable*
-  object attributes (`machine.board.temp_warn`, …) because injection is the
+  object attributes (`machine.board.pci_bridge[0].gc.gbus.temp_warn`, …) because injection is the
   only way to exercise the path, and POST prints a published string for
   each one.
 * **There are two keyswitches.** The rear one gates power and the sliding
   logic-board drawer and is a power-on precondition; the front
   three-position one is what software reads, in Board Register 1 bits 13/14.
-  Both default to LOCKED (`machine.board.keyswitch`, `.rear_key_locked`).
+  Both default to LOCKED (`machine.board.pci_bridge[0].gc.gbus.keyswitch`, `.rear_key_locked`).
 
 ### The front-panel LCD, and why it is built first
 
@@ -734,7 +734,7 @@ Operations* puts it before memory — *"It is the job of POST to initialize
 the hardware into a working state and establish a software path to the
 LCD"* — so it is the machine's only output device during exactly the phase
 most likely to break. Apple published the strings POST writes, so
-`machine.lcd.text` turns POST into a self-describing test harness, asserted
+`machine.board.pci_bridge[0].gc.lcd.text` turns POST into a self-describing test harness, asserted
 both positively (the expected progress message appeared) and negatively (no
 `MainLBU 825#1 Failed`, no `MainLBU Video Failed`).
 
@@ -876,7 +876,7 @@ relative to the old first boot: `MemTop` is `$40000` lower (the same as
 a blank machine's second boot), and a disk-less boot reaches the Start
 Manager's blinking disk icon sooner. The Network Server still starts
 blank: its firmware versions and defaults are not characterised. A run stopped part-way through Open
-Firmware's format of a virgin store — a bounded `scheduler.run`, a client
+Firmware's format of a virgin store — a bounded `machine.scheduler.run`, a client
 that walked away mid-run — leaves the store torn, and a machine built on a
 torn store never reaches a boot: it sits in the ROM's serial-console read
 loop behind a black screen. Carrying such a store into the next
@@ -884,14 +884,14 @@ loop behind a black screen. Carrying such a store into the next
 `tests/integration/tnt-nvram-lifetime` holds the rule. A row that wants
 the same chip across two cold boots says so with `machine.restart` (the
 DIMM table in `suite-ans`'s `ans500-diag-floppy`, `ans_boot_serial`'s
-console setting); `machine.nvram.clear()` is the battery pull, back to
-the store a new board carries (`machine.board.clear_nvram()` on the
+console setting); `machine.board.pci_bridge[0].gc.nvram.clear()` is the battery pull, back to
+the store a new board carries (`machine.board.pci_bridge[0].gc.gbus.clear_nvram()` on the
 Network Servers is a deprecated alias). The Network Server's fail-safe red button is
-`machine.board.reset_button()`: the Power Monitor's parameter RAM back to
+`machine.board.pci_bridge[0].gc.gbus.reset_button()`: the Power Monitor's parameter RAM back to
 its defaults and a machine reset, NVRAM kept (Network Server Hardware
 Developer Notes §2.7).
 
-**The store is a test lever: `machine.nvram`.** Every TNT board exposes
+**The store is a test lever: `machine.board.pci_bridge[0].gc.nvram`.** Every TNT board exposes
 the 8 KB store flat — `peek(addr)`, `poke(addr, bytes)`, `dump(addr, n)`,
 `snapshot()`, `restore(bytes)`, `clear()` — the shape `machine.rtc.pram`
 has on the 68k machines, so a row can pin what lives there instead of

@@ -24,7 +24,9 @@ typedef struct av_enet av_enet_t;
 
 // Builds the core and its wiring (after the PSC); with `cp` the core's state
 // is read back.
-av_enet_t *av_enet_init(config_t *cfg, checkpoint_t *cp);
+av_enet_t *av_enet_init(config_t *cfg);
+// Load a saved MACE over one as built (av_enet_checkpoint's block).
+void av_enet_load(av_enet_t *e, checkpoint_t *cp);
 void av_enet_delete(av_enet_t *enet);
 void av_enet_checkpoint(av_enet_t *enet, checkpoint_t *cp);
 // The MACE's RESET pin (the board reset).

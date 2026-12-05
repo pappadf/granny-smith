@@ -29,24 +29,24 @@ local function ladder(model, ram_kb, ram_banner, cpu_banner, l2_banner, two_psu,
     -- (the default is Unlocked); the rear key is always locked, which the
     -- Theory of Operations requires: "the rear keyswitch is in the locked
     -- position" is a power-on precondition.
-    assert(machine.board.keyswitch == "locked", F"S1: ${model} front keyswitch must follow the configuration")
-    assert(machine.board.rear_key_locked, F"S1: ${model} rear keyswitch must default to locked")
+    assert(machine.board.pci_bridge[0].gc.gbus.keyswitch == "locked", F"S1: ${model} front keyswitch must follow the configuration")
+    assert(machine.board.pci_bridge[0].gc.gbus.rear_key_locked, F"S1: ${model} rear keyswitch must default to locked")
     -- Board Register 2 is the "Safe Server" environmental halfword, ACTIVE
     -- LOW throughout — so a healthy machine reads all-ones, not zero.  This
     -- is the single easiest bit-polarity mistake on the whole machine.
-    assert(machine.board.register2 == 0xFFFF, F"S1: ${model} a healthy Board Register 2 must read all-ones")
+    assert(machine.board.pci_bridge[0].gc.gbus.register2 == 0xFFFF, F"S1: ${model} a healthy Board Register 2 must read all-ones")
     -- Board Register 1's ANS top byte: BoxId0 = 1 / BoxId1 = 0 hardwired,
     -- ServiceL high (the key is not in Service), LockedL low (it is Locked),
     -- and TwoSuppliesH — the one ACTIVE HIGH bit — reporting the PSU count.
     -- $0800 = BoxId0, $2000 = ServiceL, $8000 = TwoSuppliesH.
-    assert((machine.board.register1 & 0x0800) == 0x0800, F"S1: ${model} BoxId0 strap")
-    assert((machine.board.register1 & 0x1000) == 0, F"S1: ${model} BoxId1 strap must be clear")
-    assert((machine.board.register1 & 0x6000) == 0x2000, F"S1: ${model} keyswitch bits must read Locked")
-    assert(machine.board.two_supplies == two_psu, F"S1: ${model} TwoSuppliesH")
+    assert((machine.board.pci_bridge[0].gc.gbus.register1 & 0x0800) == 0x0800, F"S1: ${model} BoxId0 strap")
+    assert((machine.board.pci_bridge[0].gc.gbus.register1 & 0x1000) == 0, F"S1: ${model} BoxId1 strap must be clear")
+    assert((machine.board.pci_bridge[0].gc.gbus.register1 & 0x6000) == 0x2000, F"S1: ${model} keyswitch bits must read Locked")
+    assert(machine.board.pci_bridge[0].gc.gbus.two_supplies == two_psu, F"S1: ${model} TwoSuppliesH")
     if two_psu then
-        assert((machine.board.register1 & 0x8000) == 0x8000, F"S1: ${model} TwoSuppliesH must read high")
+        assert((machine.board.pci_bridge[0].gc.gbus.register1 & 0x8000) == 0x8000, F"S1: ${model} TwoSuppliesH must read high")
     else
-        assert((machine.board.register1 & 0x8000) == 0, F"S1: ${model} TwoSuppliesH must read low")
+        assert((machine.board.pci_bridge[0].gc.gbus.register1 & 0x8000) == 0, F"S1: ${model} TwoSuppliesH must read low")
     end
 
     -- 900M instructions: POST's LCD bring-up, the ROM and DRAM tests, the
@@ -55,20 +55,20 @@ local function ladder(model, ram_kb, ram_banner, cpu_banner, l2_banner, two_psu,
     -- LCD character (the hardware asks software for 1 microsecond; the ROM
     -- leaves a 1000x margin), so the budget is dominated by that, not by
     -- anything we model.
-    scheduler.run(900000000)
+    machine.scheduler.run(900000000)
 
     -- --- S2: POST reached the LCD -------------------------------------------
     -- The whole GBUS decode in one marker.  If GBUS device 3 does not
     -- answer, the machine is blind and every rung below is unreadable.
-    assert(machine.lcd.commands > 0, F"S2: ${model} POST never reached the LCD command register")
-    assert(machine.lcd.writes > 0, F"S2: ${model} POST never wrote a character to the LCD")
-    assert(machine.lcd.on, F"S2: ${model} POST never enabled the display")
+    assert(machine.board.pci_bridge[0].gc.lcd.commands > 0, F"S2: ${model} POST never reached the LCD command register")
+    assert(machine.board.pci_bridge[0].gc.lcd.writes > 0, F"S2: ${model} POST never wrote a character to the LCD")
+    assert(machine.board.pci_bridge[0].gc.lcd.on, F"S2: ${model} POST never enabled the display")
 
     -- --- S3: DRAM sized, and sized to what the profile says ------------------
     -- Line 1 carries the memory report.  Apple's own string, and the count
     -- is the profile's RAM: proof the Hammerhead memory path, the eight-DIMM
     -- configuration and the parity property all reached POST intact.
-    assert(machine.lcd.line(1) == ram_banner, F"S3: ${model} memory banner is '${machine.lcd.line(1)}'")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(1) == ram_banner, F"S3: ${model} memory banner is '${machine.board.pci_bridge[0].gc.lcd.line(1)}'")
 
     -- --- S4: the CPU card and L2 reports -------------------------------------
     -- Line 2 is the CPU/bus banner POST settles on.  The BUS figure is the
@@ -82,7 +82,7 @@ local function ladder(model, ram_kb, ram_banner, cpu_banner, l2_banner, two_psu,
     -- not yet strap: reading zero decodes as a 1.5:1 multiplier.  Asserting
     -- what the ROM ACTUALLY prints keeps the row honest and makes the fix
     -- show up here as a deliberate change rather than a silent one.
-    assert(machine.lcd.line(2) == cpu_banner, F"S4: ${model} CPU banner is '${machine.lcd.line(2)}'")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(2) == cpu_banner, F"S4: ${model} CPU banner is '${machine.board.pci_bridge[0].gc.lcd.line(2)}'")
 
     -- --- S4: the L2 cache DIMM, present for the first time -------------------
     -- Line 3 is POST's cache report, and it is the ROM DECODING Hammerhead
@@ -92,32 +92,32 @@ local function ladder(model, ram_kb, ram_banner, cpu_banner, l2_banner, two_psu,
     -- The size codes were read off this very line by sweeping the register
     -- ($80 -> 512 KB, $81 -> 256 KB, $82 -> 1 MB, $83 -> 4 MB), so the
     -- assertion and the encoding come from the same source.
-    assert(machine.lcd.line(3) == l2_banner, F"S4: ${model} L2 banner is '${machine.lcd.line(3)}'")
-    assert(machine.board.l2_kb > 0, F"S4: ${model} the profile must declare a cache DIMM")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(3) == l2_banner, F"S4: ${model} L2 banner is '${machine.board.pci_bridge[0].gc.lcd.line(3)}'")
+    assert(machine.board.pci_bridge[0].gc.gbus.l2_kb > 0, F"S4: ${model} the profile must declare a cache DIMM")
 
     -- --- Negative assertions: the published failure strings -------------------
     -- POST names our exact work when it fails, so absence is a real test.
     -- Line 0 carries problem messages; a healthy machine never shows these.
-    assert(machine.lcd.line(0) ~= "CudaNotResponding!!!", F"S4: ${model} Cuda did not answer POST")
-    assert(machine.lcd.line(0) ~= "ParityAddrAtAddrFail", F"S3: ${model} parity address failure")
-    assert(machine.lcd.line(0) ~= "ROM SIMM Failed", F"S3: ${model} ROM SIMM test failed")
-    assert(machine.lcd.line(0) ~= "MainLBU NVRAM Failed", F"S4: ${model} NVRAM test failed")
-    assert(machine.lcd.line(0) ~= "L2 Cache SIMM Failed", F"S4: ${model} the L2 cache test failed")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "CudaNotResponding!!!", F"S4: ${model} Cuda did not answer POST")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "ParityAddrAtAddrFail", F"S3: ${model} parity address failure")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "ROM SIMM Failed", F"S3: ${model} ROM SIMM test failed")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "MainLBU NVRAM Failed", F"S4: ${model} NVRAM test failed")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "L2 Cache SIMM Failed", F"S4: ${model} the L2 cache test failed")
     -- The three POST failures the built-in PCI devices would report if their
     -- config space were wrong.  Absence is a real assertion here: each names
     -- a device we model, and each appeared for real before its config space
     -- was modelled.
-    assert(machine.lcd.line(0) ~= "MainLBU 825#1 Failed", F"S5: ${model} 53C825A #0 rejected by POST")
-    assert(machine.lcd.line(0) ~= "MainLBU 825#2 Failed", F"S5: ${model} 53C825A #1 rejected by POST")
-    assert(machine.lcd.line(0) ~= "MainLBU Video Failed", F"S5: ${model} the 54M30 was rejected by POST")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "MainLBU 825#1 Failed", F"S5: ${model} 53C825A #0 rejected by POST")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "MainLBU 825#2 Failed", F"S5: ${model} 53C825A #1 rejected by POST")
+    assert(machine.board.pci_bridge[0].gc.lcd.line(0) ~= "MainLBU Video Failed", F"S5: ${model} the 54M30 was rejected by POST")
 
     -- --- The GBUS island answered ---------------------------------------------
     -- POST reads the Ethernet address PROM during `MainLBU Enet Setup`, and
     -- every access to that chip select is also the MP doorbell — counted,
     -- and deliberately NOT raised on a single-processor machine.
-    assert(machine.board.doorbell > 0, F"S2: ${model} POST never read the Ethernet address PROM")
+    assert(machine.board.pci_bridge[0].gc.gbus.doorbell > 0, F"S2: ${model} POST never read the Ethernet address PROM")
 
-    echo(F"ans-rom-ladder ${model}: lcd=[${machine.lcd.text}] pc=${machine.cpu.pc:08x} reg1=${machine.board.register1:08x}")
+    echo(F"ans-rom-ladder ${model}: lcd=[${machine.board.pci_bridge[0].gc.lcd.text}] pc=${machine.cpu.pc:08x} reg1=${machine.board.pci_bridge[0].gc.gbus.register1:08x}")
 end
 
 -- --- The 512 MB ceiling, which is a ROM limit rather than a chipset one ------
@@ -140,9 +140,9 @@ ladder("ans700", 49152, "0048 MB Parity RAM", "075MHz 604, 50MHzBus", "1024KB Le
 -- The defaults: the front key Unlocked (Apple's normal running position,
 -- ServiceL and LockedL both high) and one supply, as the 700 shipped.
 machine.boot{model = "ans700", rom = vars.ROM}
-assert(machine.board.keyswitch == "normal", "the front keyswitch defaults to Unlocked")
-assert((machine.board.register1 & 0x6000) == 0x6000, "Unlocked reads ServiceL and LockedL high")
-assert(not machine.board.two_supplies, "the 700 defaults to one supply")
+assert(machine.board.pci_bridge[0].gc.gbus.keyswitch == "normal", "the front keyswitch defaults to Unlocked")
+assert((machine.board.pci_bridge[0].gc.gbus.register1 & 0x6000) == 0x6000, "Unlocked reads ServiceL and LockedL high")
+assert(not machine.board.pci_bridge[0].gc.gbus.two_supplies, "the 700 defaults to one supply")
 
 echo("ans-rom-ladder: high-water rung S4 reached on both profiles")
 quit()

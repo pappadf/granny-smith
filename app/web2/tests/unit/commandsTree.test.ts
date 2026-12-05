@@ -126,7 +126,7 @@ vi.mock('@/bus/emulator', () => {
       if (path === 'shell.alias.list')
         return [
           'pc=machine.cpu.pc (built-in)',
-          'Ticks=debug.mac.globals.Ticks (built-in)',
+          'Ticks=machine.debug.mac.globals.Ticks (built-in)',
           'mine=machine.cpu',
         ];
       if (path === 'shell.keywords') return [{ word: 'while', syntax: 'while <expr> { … }' }];
@@ -249,8 +249,15 @@ describe('command browser rows (model projection)', () => {
   it('events map to the levels they change', () => {
     expect(changeFor('state:machine_booted')).toEqual({ reload: true, dropped: [] });
     expect(changeFor('state:machine_shut_down')).toEqual({ reload: true, dropped: [] });
-    expect(changeFor('notify:media')).toEqual({ reload: false, dropped: ['machine.scsi'] });
-    expect(changeFor('notify:floppy')).toEqual({ reload: false, dropped: ['machine.floppy'] });
+    // A medium's event names the drive's controller or the bus it changed.
+    expect(changeFor('notify:media', { path: 'machine.scsi.bus' })).toEqual({
+      reload: false,
+      dropped: ['machine.scsi.bus'],
+    });
+    expect(changeFor('notify:floppy', { path: 'machine.board.amic.floppy' })).toEqual({
+      reload: false,
+      dropped: ['machine.board.amic.floppy'],
+    });
     expect(changeFor('state:speed')).toEqual({ reload: false, dropped: [] });
     expect(changeFor('notify:screen')).toBeNull();
   });

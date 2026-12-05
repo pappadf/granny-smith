@@ -29,7 +29,7 @@ the RAM/ROM fast path.
 Each machine configures **one** CPI constant at initialization via
 `scheduler_set_cpi(s, cpi)`; `avg_cycles_per_instr(s)` returns it unchanged in
 every pacing mode. Because CPI never varies at runtime (short of the
-`scheduler.cpi` debug override), the relationship
+`machine.scheduler.cpi` debug override), the relationship
 `total_instructions * CPI == cpu_cycles` holds globally and the guest's
 execution timeline is a pure function of the frame-unit count — identical in
 the paced and unthrottled pacing modes and on both targets.
@@ -53,11 +53,11 @@ The sprint arithmetic actually runs on an **effective CPI** in x256 fixed point
 (`cpi_eff_x256`). At 1x — unthrottled always, paced and accelerated whenever the
 speed in force is 1x — it is exactly `cpi << 8` and every computation below is
 bit-identical to the plain integer form. The `accelerated` mode lowers it by the
-`scheduler.speed` multiplier (a pinned 1x..8x, or by default the adaptive
-governor's pick on a quantized ladder up to `scheduler.max_speed`), so a
+`machine.scheduler.speed` multiplier (a pinned 1x..8x, or by default the adaptive
+governor's pick on a quantized ladder up to `machine.scheduler.max_speed`), so a
 frame-unit's fixed cycle budget converts to proportionally more instructions;
 and in paced and accelerated alike the governor *raises* it (down to
-`scheduler.min_speed`, 0.25x by default) when the host cannot emulate one
+`machine.scheduler.min_speed`, 0.25x by default) when the host cannot emulate one
 frame-unit per VBL period, so the budget converts to fewer instructions and the
 frame-units stay on real time — see docs/internals/core/scheduler/scheduler.md
 §2.3. Either way the cycle timebase (and thus every cycle-derived peripheral
@@ -358,13 +358,13 @@ emulation.
 Headless arms no VBL event. Its run loops call `scheduler_run_frame()`
 back-to-back as fast as the host allows, yielding between frame-units only for
 the heartbeat / daemon-poll (pump) or Ctrl-C / `--max-cycles` (REPL). An
-instruction-budget `scheduler.run N` schedules a `run_stop_event` that the inner
+instruction-budget `machine.scheduler.run N` schedules a `run_stop_event` that the inner
 `scheduler_run_instructions` clamps to, stopping mid-frame at exactly `N`; no argument runs
-until `scheduler.stop`. No `host_time_ms()` feeds guest execution.
+until `machine.scheduler.stop`. No `host_time_ms()` feeds guest execution.
 
 Property: a frame-unit is a constant number of instructions with the VBL at its
 boundary, so guest state at a given budget is a pure function of the budget on
-both targets. Headless makes this directly usable — a fixed `scheduler.run N`
+both targets. Headless makes this directly usable — a fixed `machine.scheduler.run N`
 yields identical guest state (and screenshots) every run, regardless of script
 shape or where read-only commands like `screenshot` sit. Pacing changes only how
 many frame-units a host tick batches and when you observe, never the sequence.

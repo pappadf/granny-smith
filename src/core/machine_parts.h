@@ -2,27 +2,27 @@
 // Copyright (c) pappadf
 
 // machine_parts.h
-// A machine's checkpoint is the list of its parts, in construction order.
+// A machine's checkpoint is the set of its parts, each found by its name.
 //
-// Every object whose state a checkpoint carries is a part, opened just before
-// it is built and registered, with the function that writes its block, just
-// after:
+// Every object whose state a checkpoint carries is a part, built without the
+// checkpoint and registered with the functions that write and read its block:
 //
-//     machine_part_begin(cfg, cp, "scc");
-//     cfg->scc = scc_init(..., cp);
-//     machine_part(cfg, cp, "scc", part_save_scc, cfg->scc);
+//     cfg->scc = scc_init(...);
+//     machine_part_obj(cfg, cp, "scc", part_save_scc, part_load_scc, cfg->scc);
 //
-// Saving walks the list; restoring is construction: each constructor reads
-// its own block as it builds.  So the order a checkpoint is written in is, by
-// construction, the order a restore reads it in -- there is no per-machine
-// save list to keep in step with the build.
-//
-// Each part's name comes before its block.  Opening a part on a restore reads
-// that name and checks it BEFORE the constructor reads anything, so a
-// checkpoint that does not match the machine being built fails at the first
-// part that differs, naming it, and no constructor is handed another part's
-// bytes.  Once the checkpoint has an error, every later read returns zeros
-// (system_read_checkpoint_data) and the restore fails at the end of the build.
+// Saving walks the list, each part under its name in the file's index.  A
+// restore builds the whole machine first, then loads every part over it in
+// the order they were registered (machine_parts_load); what a restored
+// machine derives from loaded state runs as a step queued among the loads
+// (machine_part_step).  A few parts whose block holds construction data
+// still read it in line, between machine_part_begin and machine_part.
+// Opening a part on a restore finds it by name and limits the reads to it,
+// so the order a machine is built in need not be the order it was saved in,
+// and no load is handed another part's bytes.  A part the file does not have fails the restore, naming it; so
+// does a part whose restore reads less or more than its save wrote, and a
+// part in the file the build never opened.  Once the checkpoint has an
+// error, every later read returns zeros (system_read_checkpoint_data) and
+// the restore fails at the end of the build.
 
 #ifndef MACHINE_PARTS_H
 #define MACHINE_PARTS_H
@@ -33,26 +33,88 @@
 struct config;
 
 typedef void (*machine_part_save_fn)(void *obj, checkpoint_t *cp);
+typedef void (*machine_part_load_fn)(void *obj, checkpoint_t *cp);
+typedef void (*machine_part_power_on_fn)(void *obj);
+typedef void (*machine_part_step_fn)(void *ctx);
 
 // Open the part `name`: what the machine builds next reads its block.  With
-// `cp` (a restore), read the part's name from the checkpoint and check it.
+// `cp` (a restore), find the part in the checkpoint and position it there.
 void machine_part_begin(struct config *cfg, checkpoint_t *cp, const char *name);
 
 // Register `obj` as the open part `name`, saved by `save`.  The name must be
-// the one machine_part_begin opened.
+// the one machine_part_begin opened.  With `cp`, check the part was read to
+// its end.
 void machine_part(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save, void *obj);
+
+// Register an object built WITHOUT the checkpoint as part `name`, with the
+// two sides of its state: `save` writes its block, `load` reads it back over
+// the object as built.  On a restore (`cp`) the part is loaded once the
+// whole machine is built (machine_parts_load), in the order the parts were
+// registered.  No part may be open.
+void machine_part_obj(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save,
+                      machine_part_load_fn load, void *obj);
+
+// Register the object `o` as the part named by its path: its class's
+// lifecycle (object_life_t) saves and loads it, and powers it on when the
+// machine is new.  The key is the node's path when the part is saved or
+// loaded, so a node may move to its canonical place after it registers.
+struct object;
+void machine_part_object(struct config *cfg, checkpoint_t *cp, struct object *o);
+
+// machine_part_obj keyed by `node`'s path (as machine_part_object), for a
+// device whose node's class does not carry its block.
+void machine_part_node(struct config *cfg, checkpoint_t *cp, struct object *node, machine_part_save_fn save,
+                       machine_part_load_fn load, void *obj);
+// machine_part_node with a power-on step, as machine_part_device.
+void machine_part_node_device(struct config *cfg, checkpoint_t *cp, struct object *node, machine_part_save_fn save,
+                              machine_part_load_fn load, machine_part_power_on_fn power_on, void *obj);
+
+// Key the part registered under node `from` by `to` from now on (a block a
+// node held until its board said which node it belongs to).
+void machine_part_rekey(struct config *cfg, struct object *from, struct object *to);
+
+// machine_part_obj, with what a fresh machine does instead of the load: the
+// object's power-on step (a line driven to its idle level, say), run only
+// when the machine is not being restored.
+void machine_part_device(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save,
+                         machine_part_load_fn load, machine_part_power_on_fn power_on, void *obj);
+
+// A part-load function for an object whose load function takes its own type:
+// MACHINE_PART_LOAD_EXTERN(via, via_load, via_t) defines
+// part_load_via(void *, checkpoint_t *).
+#define MACHINE_PART_LOAD_EXTERN(name, fn, type)                                                                       \
+    void part_load_##name(void *obj, checkpoint_t *cp) {                                                               \
+        fn((type *)obj, cp);                                                                                           \
+    }
+
+// A step of the build that works on state a restore loads (a re-drive, a
+// remap, a line recomputed from registers): a fresh machine runs it now; a
+// restore runs it in machine_parts_load, after the parts registered before
+// it are loaded and before the ones registered after it.
+void machine_part_step(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, void *ctx);
+
+// machine_part_step for a restore only: what a restored machine must derive
+// from its loaded state (a fresh one was built in it).
+void machine_part_restored(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, void *ctx);
+
+// machine_part_restored with a copy of `size` bytes at `data` as its context,
+// kept until the machine's parts are freed.
+void machine_part_restored_copy(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, const void *data,
+                                size_t size);
+
+// The path of the one node part whose object is `obj` (false: none, or more
+// than one): what a saved event names its source by (scheduler_set_source_key).
+bool machine_part_source_key(void *cfg, void *obj, char *buf, size_t size);
+
+// Load every registered part over the machine as built and run the steps
+// between them, in registration order (a restore, once the build is done).
+void machine_parts_load(struct config *cfg, checkpoint_t *cp);
 
 // Abandon the open part: what it was building could not be built (a boot
 // leaves that slot empty; a restore has already flagged its checkpoint).
 void machine_part_cancel(struct config *cfg);
 
-// Read the next part's name from `cp` and check that it is `name`, the part
-// numbered `index`; flags the checkpoint and returns false when it is not.
-// machine_part_begin's check, for the one reader that runs before there is a
-// machine: system_restore reads the board's part to choose the model.
-bool machine_part_expect(checkpoint_t *cp, const char *name, int index);
-
-// Write every part, in the order they were registered.
+// Write every part, each under its name, in the order they were registered.
 void machine_parts_save(struct config *cfg, checkpoint_t *cp);
 
 // Forget the parts (machine teardown).

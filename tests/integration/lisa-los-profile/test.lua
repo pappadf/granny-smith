@@ -29,12 +29,12 @@
 
 local mac = dofile("../lib/mac.lua")
 
-machine.hd.insert()
-scheduler.run(50000000)
+machine.disk.insert()
+machine.scheduler.run(50000000)
 
 assert(machine.id == "lisa", "machine.id != lisa")
 assert(machine.rom.id == "3f7b", "rom.id != 3f7b (rev-H)")
-assert(machine.hd.present == true, "ProFile should be attached")
+assert(machine.disk.present == true, "ProFile should be attached")
 
 -- (0) The install floppy's own first screen. Folded in from lisa-los-boot,
 -- which existed only to boot this same media and match this same screen —
@@ -46,96 +46,96 @@ assert(machine.screen.height == 364, "screen.height != 364")
 mac.check("boot-menu.png")
 
 -- (1) Install.
-machine.adb.mouse.move(648, 211, "global")
-scheduler.run(3000000)
-machine.adb.mouse.click(true)
-scheduler.run(600000)
-machine.adb.mouse.click(false)
-scheduler.run(14000000)
+machine.input.mouse.move(648, 211, "global")
+machine.scheduler.run(3000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(600000)
+machine.input.mouse.click(false)
+machine.scheduler.run(14000000)
 -- (2) ProFile detected -> "use the disk attached to the parallel connector?"
 -- This is also the screen lisa-los-install existed to reach: same media,
 -- same click on Install, same dialog. Folded in here.
 mac.check("expected.png")
 
 -- (3) OK (use this disk).
-machine.adb.mouse.move(607, 120, "global")
-scheduler.run(3000000)
-machine.adb.mouse.click(true)
-scheduler.run(600000)
-machine.adb.mouse.click(false)
-scheduler.run(16000000)
+machine.input.mouse.move(607, 120, "global")
+machine.scheduler.run(3000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(600000)
+machine.input.mouse.click(false)
+machine.scheduler.run(16000000)
 
 -- (4) Continue (erase / initialise the blank ProFile).
-machine.adb.mouse.move(611, 172, "global")
-scheduler.run(3000000)
-machine.adb.mouse.click(true)
-scheduler.run(600000)
-machine.adb.mouse.click(false)
-scheduler.run(30000000)
+machine.input.mouse.move(611, 172, "global")
+machine.scheduler.run(3000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(600000)
+machine.input.mouse.click(false)
+machine.scheduler.run(30000000)
 
 -- (5) Don't Share (whole disk to the Lisa Office System).
-machine.adb.mouse.move(603, 70, "global")
-scheduler.run(3000000)
-machine.adb.mouse.click(true)
-scheduler.run(600000)
-machine.adb.mouse.click(false)
-scheduler.run(40000000)
+machine.input.mouse.move(603, 70, "global")
+machine.scheduler.run(3000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(600000)
+machine.input.mouse.click(false)
+machine.scheduler.run(40000000)
 -- (6) Installer initialised the ProFile and asks for Office System 2.
 mac.check("expected_insert2.png")
 
 -- --- copy Office System 2 -> "insert Office System 3" ---
 machine.floppy.drive[0].insert("../../data/Lisa/LisaOfficeSystem-3.1/LOS-3.1-2.image")
-scheduler.run(4000000)
-machine.adb.mouse.move(604, 118, "global")
-scheduler.run(3000000)
-machine.adb.mouse.click(true)
-scheduler.run(600000)
-machine.adb.mouse.click(false)
-scheduler.run(15000000)
+machine.scheduler.run(4000000)
+machine.input.mouse.move(604, 118, "global")
+machine.scheduler.run(3000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(600000)
+machine.input.mouse.click(false)
+machine.scheduler.run(15000000)
 mac.check("expected_insert3.png")
 
 -- --- copy Office System 3 -> "insert Office System 4" ---
 machine.floppy.drive[0].insert("../../data/Lisa/LisaOfficeSystem-3.1/LOS-3.1-3.image")
-scheduler.run(4000000)
-machine.adb.mouse.move(604, 118, "global")
-scheduler.run(3000000)
-machine.adb.mouse.click(true)
-scheduler.run(600000)
-machine.adb.mouse.click(false)
-scheduler.run(15000000)
+machine.scheduler.run(4000000)
+machine.input.mouse.move(604, 118, "global")
+machine.scheduler.run(3000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(600000)
+machine.input.mouse.click(false)
+machine.scheduler.run(15000000)
 mac.check("expected_insert4.png")
 
 -- --- copy Office System 4 -> "insert Office System 5" ---
 machine.floppy.drive[0].insert("../../data/Lisa/LisaOfficeSystem-3.1/LOS-3.1-4.image")
-scheduler.run(4000000)
-machine.adb.mouse.move(604, 118, "global")
-scheduler.run(3000000)
-machine.adb.mouse.click(true)
-scheduler.run(600000)
-machine.adb.mouse.click(false)
+machine.scheduler.run(4000000)
+machine.input.mouse.move(604, 118, "global")
+machine.scheduler.run(3000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(600000)
+machine.input.mouse.click(false)
 mac.run_until_match("expected_insert5.png", 25000000, 5000000)
 mac.check("expected_insert5.png")
 
 -- --- copy Office System 5 -> "reinsert Office System 1" ---
 machine.floppy.drive[0].insert("../../data/Lisa/LisaOfficeSystem-3.1/LOS-3.1-5.image")
-scheduler.run(4000000)
-machine.adb.mouse.move(604, 118, "global")
-scheduler.run(3000000)
-machine.adb.mouse.click(true)
-scheduler.run(600000)
-machine.adb.mouse.click(false)
-scheduler.run(15000000)
+machine.scheduler.run(4000000)
+machine.input.mouse.move(604, 118, "global")
+machine.scheduler.run(3000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(600000)
+machine.input.mouse.click(false)
+machine.scheduler.run(15000000)
 mac.check("expected_reinsert1.png")
 
 -- --- reinsert Office System 1 -> boot_remount writes the boot tracks, finishing ---
 machine.floppy.drive[0].insert("../../data/Lisa/LisaOfficeSystem-3.1/LOS-3.1-1.image")
-scheduler.run(4000000)
-machine.adb.mouse.move(604, 118, "global")
-scheduler.run(3000000)
-machine.adb.mouse.click(true)
-scheduler.run(600000)
-machine.adb.mouse.click(false)
-scheduler.run(20000000)
+machine.scheduler.run(4000000)
+machine.input.mouse.move(604, 118, "global")
+machine.scheduler.run(3000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(600000)
+machine.input.mouse.click(false)
+machine.scheduler.run(20000000)
 -- Install complete: back at the Install/Repair menu with the ProFile as the startup
 -- disk ("the disk attached to the parallel connector").
 mac.check("expected_installed.png")
@@ -164,7 +164,7 @@ mac.check("expected_installed.png")
 -- there and the OS rebuilds from the snapshot.
 machine.floppy.drive[0].eject()
 machine.restart()
-assert(machine.hd.pram_init(2, true, true), "pram_init failed")
+assert(machine.disk.pram_init(2, true, true), "pram_init failed")
 
 -- Boot to the clean Office System desktop (menu bar + Preferences / Wastebasket /
 -- Clipboard / Disk icons).  This used to arrive at a "clock not set" note that the
@@ -177,11 +177,11 @@ mac.check("expected_desktop.png")
 -- FS_Shutdown (boot volume MDDF mountinfo := unmounted), and the screen blanks as
 -- the machine powers off.  After this the saved image cold-boots clean (no
 -- "startup disk was in use" scavenge).
-machine.power.off()
+machine.cops.power.off()
 mac.run_until_match("expected_poweroff.png", 40000000, 5000000)
 mac.check("expected_poweroff.png")
 
 -- Save the cleanly-unmounted, self-contained single-file image (flat 532-byte
 -- blocks) as the bootable LOS-on-HD artifact (suite-lisa's lisa-los31-profile row consumes it).
-assert(machine.hd.image.export(F"${vars.WORK_DIR}/lisa-los-installed.image"), "profile.save failed")
+assert(machine.disk.image.export(F"${vars.WORK_DIR}/lisa-los-installed.image"), "profile.save failed")
 quit()

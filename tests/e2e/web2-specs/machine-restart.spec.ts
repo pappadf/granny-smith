@@ -35,10 +35,10 @@ test('Restart keeps the attached hard disk — same medium, same open instance',
   await gsCallInPage(page, 'machine.boot', { model: 'iicx', ram: 8192, rom: '/opfs/images/rom/97221136' });
   await expect.poll(() => gsEvalInPage(page, 'machine.id'), { timeout: 30_000 }).toBe('iicx');
   await gsCallInPage(page, 'files.create', ['/tmp/restart-scratch.img', 'hd', '20mb']);
-  await gsCallInPage(page, 'machine.scsi.attach_hd', ['/tmp/restart-scratch.img', 0]);
-  expect(await gsEvalInPage(page, 'machine.scsi.device[0].present')).toBe(true);
-  const stem0 = await gsEvalInPage(page, 'machine.scsi.device[0].image.delta');
-  const file0 = await gsEvalInPage(page, 'machine.scsi.device[0].image.source');
+  await gsCallInPage(page, 'machine.scsi.bus.attach_hd', ['/tmp/restart-scratch.img', 0]);
+  expect(await gsEvalInPage(page, 'machine.scsi.bus.device[0].present')).toBe(true);
+  const stem0 = await gsEvalInPage(page, 'machine.scsi.bus.device[0].image.delta');
+  const file0 = await gsEvalInPage(page, 'machine.scsi.bus.device[0].image.source');
   expect(stem0).toBeTruthy();
   expect(file0).toBeTruthy();
 
@@ -47,7 +47,7 @@ test('Restart keeps the attached hard disk — same medium, same open instance',
   // toolbar's Continue/Stop/Restart are disabled with no machine (S1018-76).
   // Run it, as every page boot path does (bus/boot.ts prepareFreshMachine):
   // the run-state push puts the page's status at running.
-  await gsCallInPage(page, 'scheduler.run');
+  await gsCallInPage(page, 'machine.scheduler.run');
 
   // Power-cycle via the Debug toolbar's Restart button — the UI path that
   // routes through bus/debug.ts restart() → machine.restart.
@@ -64,7 +64,7 @@ test('Restart keeps the attached hard disk — same medium, same open instance',
 
   // The HD survived the power-cycle as the SAME open instance.
   expect(await gsEvalInPage(page, 'machine.created')).toBe(true);
-  expect(await gsEvalInPage(page, 'machine.scsi.device[0].present')).toBe(true);
-  expect(await gsEvalInPage(page, 'machine.scsi.device[0].image.source')).toBe(file0);
-  expect(await gsEvalInPage(page, 'machine.scsi.device[0].image.delta')).toBe(stem0);
+  expect(await gsEvalInPage(page, 'machine.scsi.bus.device[0].present')).toBe(true);
+  expect(await gsEvalInPage(page, 'machine.scsi.bus.device[0].image.source')).toBe(file0);
+  expect(await gsEvalInPage(page, 'machine.scsi.bus.device[0].image.delta')).toBe(stem0);
 });

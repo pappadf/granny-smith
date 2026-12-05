@@ -17,8 +17,8 @@ local D = "../../data/systems"
 local function row_iici_sarge()
     machine.boot{model = "iici", ram = 32768, rom = vars.ROM, config = "{\"options\":{\"addressing\":\"32\"},\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"mdc_8_24\"}],\"displays\":{\"builtin\":{\"monitor\":\"none\"},\"nubus_c\":{\"monitor\":\"13in_rgb\",\"mode\":\"640x480x8\"}}}"}
     machine.rtc.time = "2026-04-26T21:30:36"
-    machine.scsi.attach_hd(tostring(D) .. "/system_7_1_20mb_24ac_cd_32bit_penguin_sarge.dmg", 0)
-    machine.scsi.attach_hd(tostring(D) .. "/debian_3_1_512mb_iici.dmg", 1)
+    machine.scsi.bus.attach_hd(tostring(D) .. "/system_7_1_20mb_24ac_cd_32bit_penguin_sarge.dmg", 0)
+    machine.scsi.bus.attach_hd(tostring(D) .. "/debian_3_1_512mb_iici.dmg", 1)
     assert(machine.id == "iici", "machine.id != iici")
 
     -- The login prompt: measured at 0.85 G instructions.  The ceiling is
@@ -33,12 +33,12 @@ local function row_iici_sarge()
     -- taken and the console holds still.
     mac.type_settle("root\n", 10000000, 300000000)
     mac.type_settle("debian\n", 10000000, 1500000000)
-    machine.adb.keyboard.type("startx\n")
+    machine.input.keyboard.type("startx\n")
     mac.wait_keys_taken(300000000)
     mac.run_until_match("sarge-x11.png", 4000000000, 50000000)
     mac.check("sarge-x11.png")
     mac.report_row_foreign("Debian 3.1", "mdc_8_24", "xfree86 fbdev twm")
-    mac.report_perf("iici-debian-sarge/x11", scheduler.instr_count)
+    mac.report_perf("iici-debian-sarge/x11", machine.scheduler.instr_count)
 end
 
 mac.row("iici-debian-sarge", row_iici_sarge)

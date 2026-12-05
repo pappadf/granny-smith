@@ -20,6 +20,16 @@
 -- the value software sees.  The one-hot IDSEL is the physical AD line wired
 -- to that slot's IDSEL pin: device N is bit N.
 
+-- The PCI slot numbered `n` (under whichever bridge decodes it), and the
+-- serial chip, wherever the model puts them.
+local function pci_slot(n)
+    for _, s in ipairs(find{role = "pci_slot"}) do
+        if s.number == n then return s end
+    end
+    error(F"no PCI slot ${n}")
+end
+local function serial() return find{role = "serial"}[1] end
+
 -- --- Profile: the slot table, as the configuration layer sees it. -------------
 assert(catalog.profile("pm7500").capabilities.pci, "pm7500 must advertise PCI")
 assert(not catalog.profile("plus").capabilities.pci, "a non-PCI model must not")
@@ -28,20 +38,20 @@ assert(not catalog.profile("plus").capabilities.pci, "a non-PCI model must not")
 -- Three sockets on Bandit 1 at IDSEL 13/14/15 (the ROM's own slot-names
 -- bitmask $0000E000), their strapped INTA-D lines on Grand Central
 -- externals 23/24/25 (Apple's 9500 external-interrupt table).
-assert(machine.pci.slot[1].firmware_name == "A1", "slot 1 label")
-assert(machine.pci.slot[1].bus == 0, "slot 1 is on Bandit 1")
-assert(machine.pci.slot[1].device == 13, "slot 1 IDSEL")
-assert(machine.pci.slot[1].irq == 23, "slot 1 interrupt line")
-assert(machine.pci.slot[2].device == 14, "slot 2 IDSEL")
-assert(machine.pci.slot[2].irq == 24, "slot 2 interrupt line")
-assert(machine.pci.slot[3].device == 15, "slot 3 IDSEL")
-assert(machine.pci.slot[3].irq == 25, "slot 3 interrupt line")
+assert(machine.board.pci_bridge[0].slot[1].firmware_name == "A1", "slot 1 label")
+assert(machine.board.pci_bridge[0].slot[1].bus == 0, "slot 1 is on Bandit 1")
+assert(machine.board.pci_bridge[0].slot[1].device == 13, "slot 1 IDSEL")
+assert(machine.board.pci_bridge[0].slot[1].irq == 23, "slot 1 interrupt line")
+assert(machine.board.pci_bridge[0].slot[2].device == 14, "slot 2 IDSEL")
+assert(machine.board.pci_bridge[0].slot[2].irq == 24, "slot 2 interrupt line")
+assert(machine.board.pci_bridge[0].slot[3].device == 15, "slot 3 IDSEL")
+assert(machine.board.pci_bridge[0].slot[3].irq == 25, "slot 3 interrupt line")
 -- Control is the soldered-down video device the machine names, on the
 -- Chaos display bus.
-assert(machine.pci.slot[4].firmware_name == "VCI", "builtin slot label")
-assert(machine.pci.slot[4].bus == 2, "Control is on the Chaos bus")
-assert(machine.pci.slot[4].device == 11, "Control IDSEL")
-assert(machine.pci.slot[4].card.name == "Control", "Control not seated from the slot table")
+assert(pci_slot(4).firmware_name == "VCI", "builtin slot label")
+assert(pci_slot(4).bus == 2, "Control is on the Chaos bus")
+assert(pci_slot(4).device == 11, "Control IDSEL")
+assert(machine.board.display_bridge.slot[4].card.name == "Control", "Control not seated from the slot table")
 -- The registry is an explicit list; adding a card driver is one extern plus
 -- one entry, and every compatible socket is offered it with no machine edit.
 assert(gs.str(catalog.pci_cards) == "[tnt_control, mach64_gx, cirrus_54m30, sym53c825_0, sym53c825_1, voodoo2, voodoo2_webgpu, ati_rage_pro, rage128, rage128_webgpu, qd3d, sym53c825]", "card registry")
@@ -158,15 +168,15 @@ assert(machine.memory.peek.l(0xF2C00000) == 0x40000001, "and the data port is st
 -- --- Open Firmware's own probe-slots assigns Control's BARs. -----------------
 -- 200M instructions: NanoKernel init, then OF's probe-pci walk (Bandit 1 ->
 -- Chaos -> Bandit 2), make-properties and assign-addresses.
-scheduler.run(200000000)
-assert(machine.pci.slot[4].card.config.bar[2].base == 0x90000000, "OF must assign the VRAM BAR at $90000000")
-assert(machine.pci.slot[4].card.config.bar[2].size == 0x4000000, "VRAM BAR size")
-assert(machine.pci.slot[4].card.config.bar[2].mapped, "the VRAM BAR must decode once assigned")
-assert(machine.pci.slot[4].card.config.bar[1].base == 0x94000000, "OF must assign the register BAR at $94000000")
-assert(machine.pci.slot[4].card.config.bar[1].size == 0x1000, "register BAR size")
+machine.scheduler.run(200000000)
+assert(machine.board.display_bridge.slot[4].card.config.bar[2].base == 0x90000000, "OF must assign the VRAM BAR at $90000000")
+assert(machine.board.display_bridge.slot[4].card.config.bar[2].size == 0x4000000, "VRAM BAR size")
+assert(machine.board.display_bridge.slot[4].card.config.bar[2].mapped, "the VRAM BAR must decode once assigned")
+assert(machine.board.display_bridge.slot[4].card.config.bar[1].base == 0x94000000, "OF must assign the register BAR at $94000000")
+assert(machine.board.display_bridge.slot[4].card.config.bar[1].size == 0x1000, "register BAR size")
 -- The gray desktop the ladder pins lives in the BAR-assigned aperture, so
 -- the decode really is coming from the assigned base.
-assert(machine.pci.slot[4].card.config.command == 0x0002, "Control decodes memory space unconditionally")
+assert(machine.board.display_bridge.slot[4].card.config.command == 0x0002, "Control decodes memory space unconditionally")
 
 -- --- The 9500 declares six sockets across two Bandits. -----------------------
 -- Same three IDSELs on each bus; Apple's own external-interrupt table puts
@@ -176,15 +186,15 @@ machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, slots = "1=none"}
 -- Slot labels come from each bridge's own `slot-names` property, dumped
 -- live in TN1062: Bandit 1 publishes "A1" "B1" "C1", Bandit 2 publishes
 -- "D2" "E2" "F2" (an earlier guess of D1/E1/F1 was wrong).
-assert(machine.pci.slot[4].firmware_name == "D2", "9500 slot 4 label")
-assert(machine.pci.slot[5].firmware_name == "E2", "9500 slot 5 label")
-assert(machine.pci.slot[6].firmware_name == "F2", "9500 slot 6 label")
-assert(machine.pci.slot[4].bus == 1, "9500 slot 4 is on Bandit 2")
-assert(machine.pci.slot[4].device == 13, "9500 slot 4 IDSEL")
-assert(machine.pci.slot[4].irq == 27, "9500 slot 4 interrupt line")
-assert(machine.pci.slot[6].irq == 29, "9500 slot 6 interrupt line")
-assert(machine.pci.slot[7].firmware_name == "VCI", "9500 builtin slot label")
-assert(machine.pci.slot[7].card.name == "Control", "9500 Control (the documented no-onboard-video deviation)")
+assert(pci_slot(4).firmware_name == "D2", "9500 slot 4 label")
+assert(machine.board.pci_bridge[1].slot[5].firmware_name == "E2", "9500 slot 5 label")
+assert(machine.board.pci_bridge[1].slot[6].firmware_name == "F2", "9500 slot 6 label")
+assert(pci_slot(4).bus == 1, "9500 slot 4 is on Bandit 2")
+assert(pci_slot(4).device == 13, "9500 slot 4 IDSEL")
+assert(pci_slot(4).irq == 27, "9500 slot 4 interrupt line")
+assert(machine.board.pci_bridge[1].slot[6].irq == 29, "9500 slot 6 interrupt line")
+assert(machine.board.display_bridge.slot[7].firmware_name == "VCI", "9500 builtin slot label")
+assert(machine.board.display_bridge.slot[7].card.name == "Control", "9500 Control (the documented no-onboard-video deviation)")
 -- Bandit 2's config ports answer, and its sockets probe as empty.
 machine.memory.poke.l(0xF4800000, 0x00080000)
 assert(machine.memory.peek.l(0xF4C00000) == 0x6B100100, "Bandit 2 self-header IDs")
@@ -214,7 +224,7 @@ machine.memory.poke.l(0xF4800000, 0x00000000)
 -- naming it is "this machine with its Control", and the socket (emptied of
 -- its factory Mach64 here) stays empty.
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "tnt_control", slots = "1=none"}
-assert(not gs.ok(function() return machine.pci.slot[1].card.name end), "a builtin kind must not be seated in a socket")
+assert(not gs.ok(function() return machine.board.pci_bridge[0].slot[1].card.name end), "a builtin kind must not be seated in a socket")
 -- An unknown id is rejected before the running machine is touched.
 assert(not gs.truthy(function() return machine.boot{model = "pm9500", rom = vars.ROM, pci_card = "nonesuch"} end), "unknown pci_card id must be rejected")
 -- So is a real card that fits no socket of this model: the Network Server's
@@ -225,7 +235,7 @@ assert(machine.id == "pm9500", "machine survives the rejected boot")
 
 -- --- Each seated card names its kind. -----------------------------------------
 -- Control is the slot table's own builtin.
-assert(machine.pci.slot[7].card.id == "tnt_control", "slot 7 seats Control")
+assert(machine.board.display_bridge.slot[7].card.id == "tnt_control", "slot 7 seats Control")
 
 -- --- A "3d" card does NOT retire the 9500's builtin-fallback video. ----------
 -- The Voodoo2 is a pass-through 3D accelerator: its PCI class code says
@@ -234,8 +244,8 @@ assert(machine.pci.slot[7].card.id == "tnt_control", "slot 7 seats Control")
 -- With one seated, the Control stand-in must remain, or a 9500 with only
 -- a Voodoo2 would boot with no screen at all (docs/internals/core/peripherals/pci.md).
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "voodoo2"}
-assert(machine.pci.slot[1].card.name == "3dfx Voodoo2", "the ROM-less card seats with no PROM")
-assert(machine.pci.slot[7].card.name == "Control", "a 3d-class card must NOT retire the display fallback")
+assert(machine.board.pci_bridge[0].slot[1].card.name == "3dfx Voodoo2", "the ROM-less card seats with no PROM")
+assert(machine.board.display_bridge.slot[7].card.name == "Control", "a 3d-class card must NOT retire the display fallback")
 
 -- --- The SWIM3 is on the board's /RESET net. --------------------------------
 -- It is TNT's floppy CONTROLLER (Grand Central +$15000, 16 registers on $10
@@ -251,7 +261,7 @@ assert(machine.pci.slot[7].card.name == "Control", "a 3d-class card must NOT ret
 machine.memory.poke.b(0xF3015050, 0x24)
 assert(machine.memory.peek.b(0xF3015050) == 0x24, "tnt: SWIM3 Setup did not take the poke")
 machine.reset()
-scheduler.run(200000)
+machine.scheduler.run(200000)
 assert(machine.memory.peek.b(0xF3015050) == 0, "tnt: SWIM3 Setup survived a machine reset")
 
 quit()

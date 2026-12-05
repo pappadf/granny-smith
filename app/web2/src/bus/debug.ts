@@ -258,14 +258,14 @@ export async function listBreakpoints(): Promise<Breakpoint[]> {
   if (!isModuleReady()) return [];
   // Enumerate by id, not by count: ids are stable and never reused, so after
   // one removal `count` no longer indexes the live entries.  meta.indices
-  // returns exactly the live ids.  (`debug.breakpoints.entries.count` never
+  // returns exactly the live ids.  (`machine.debug.breakpoints.entries.count` never
   // resolved at all: the synthetic count hangs off the collection's owner.)
-  const ids = await gsEval('debug.breakpoints.meta.indices', ['entries']);
+  const ids = await gsEval('machine.debug.breakpoints.meta.indices', ['entries']);
   if (!Array.isArray(ids)) return [];
   const out: Breakpoint[] = [];
   for (const raw of ids) {
     const id = coerceNum(raw);
-    const base = `debug.breakpoints.entries[${id}]`;
+    const base = `machine.debug.breakpoints.entries[${id}]`;
     const addr = await gsEval(`${base}.addr`);
     if (isGsError(addr)) continue; // removed between the listing and this read
     const enabled = await gsEval(`${base}.enabled`);
@@ -291,14 +291,14 @@ export async function addBreakpoint(addr: number, condition?: string): Promise<t
   if (!isModuleReady()) return 'the emulator is not ready';
   const args: unknown[] = [addr >>> 0];
   if (condition && condition.trim().length) args.push(condition.trim());
-  const r = await gsEval('debug.breakpoints.add', args);
+  const r = await gsEval('machine.debug.breakpoints.add', args);
   return gsOk(r) ? true : gsErrorText(r);
 }
 
 // Remove the breakpoint with stable id `id`.
 export async function removeBreakpoint(id: number): Promise<boolean> {
   if (!isModuleReady()) return false;
-  const r = await gsEval(`debug.breakpoints.entries[${id}].remove`);
+  const r = await gsEval(`machine.debug.breakpoints.entries[${id}].remove`);
   return gsOk(r);
 }
 
@@ -312,12 +312,12 @@ export async function removeBreakpointAt(addr: number): Promise<boolean> {
 // The watchpoints, enumerated by stable id like the breakpoints.
 export async function listWatchpoints(): Promise<Watchpoint[]> {
   if (!isModuleReady()) return [];
-  const ids = await gsEval('debug.watchpoints.meta.indices', ['entries']);
+  const ids = await gsEval('machine.debug.watchpoints.meta.indices', ['entries']);
   if (!Array.isArray(ids)) return [];
   const out: Watchpoint[] = [];
   for (const raw of ids) {
     const id = coerceNum(raw);
-    const base = `debug.watchpoints.entries[${id}]`;
+    const base = `machine.debug.watchpoints.entries[${id}]`;
     const addr = await gsEval(`${base}.addr`);
     if (isGsError(addr)) continue; // removed between the listing and this read
     const end = await gsEval(`${base}.end_addr`);
@@ -346,14 +346,14 @@ export async function addWatchpoint(
   width: 'b' | 'w' | 'l' | '' = '',
 ): Promise<boolean> {
   if (!isModuleReady()) return false;
-  const r = await gsEval('debug.watchpoints.add', [addr >>> 0, mode, width]);
+  const r = await gsEval('machine.debug.watchpoints.add', [addr >>> 0, mode, width]);
   return gsOk(r);
 }
 
 // Remove the watchpoint with stable id `id`.
 export async function removeWatchpoint(id: number): Promise<boolean> {
   if (!isModuleReady()) return false;
-  const r = await gsEval(`debug.watchpoints.entries[${id}].remove`);
+  const r = await gsEval(`machine.debug.watchpoints.entries[${id}].remove`);
   return gsOk(r);
 }
 
@@ -371,7 +371,7 @@ export async function stepInto(n = 1): Promise<void> {
   if (!isModuleReady()) return;
   // debug.step runs N instructions through the frame loop (VBL and timers
   // keep running) and stops before it returns.
-  if (!gsOk(await gsEval('debug.step', [n]))) return;
+  if (!gsOk(await gsEval('machine.debug.step', [n]))) return;
   // The step opens and closes a run mode, so mode_started / mode_ended also
   // re-fetch the frame; bumping refreshGen covers a step whose events have
   // not arrived yet.  The register diff tolerates the repeated frame.

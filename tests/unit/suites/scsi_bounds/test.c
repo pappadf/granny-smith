@@ -104,7 +104,7 @@ static void make_disk(void) {
 }
 
 static scsi_t *attach_disk(void) {
-    scsi_t *scsi = scsi_init_named(NULL, NULL, NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
     ASSERT_TRUE(scsi != NULL);
     image_t *img = image_create(g_path, NULL);
     ASSERT_TRUE(img != NULL);
@@ -422,7 +422,7 @@ TEST(test_valid_read_still_transfers) {
 // this attaches one directly at 1024 to exercise what the literals hid.
 TEST(mode_sense_and_read_capacity_agree_about_block_size) {
     const uint16_t odd_blk = 1024;
-    scsi_t *scsi = scsi_init_named(NULL, NULL, NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
     ASSERT_TRUE(scsi != NULL);
     image_t *img = image_create(g_path, NULL);
     ASSERT_TRUE(img != NULL);
@@ -929,7 +929,7 @@ TEST(test_unit_ready_says_no_when_there_is_no_medium) {
 // CDU-8002, whose NOT READY table has no 3Ah in it at all -- an empty bay is
 // the vendor code B0h, which is what Apple's CD-ROM driver expects.
 TEST(an_empty_cd_bay_still_speaks_sony) {
-    scsi_t *scsi = scsi_init_named(NULL, NULL, NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
     ASSERT_TRUE(scsi != NULL);
     scsi_add_device(scsi, TARGET, "SONY", "CD-ROM CDU-8002", "1.8g", NULL, scsi_dev_cdrom, 2048, true);
 
@@ -955,7 +955,7 @@ TEST(a_medium_smaller_than_a_block_does_not_underflow) {
     ASSERT_TRUE(write(fd, pad, sizeof pad) == (ssize_t)sizeof pad);
     close(fd);
 
-    scsi_t *scsi = scsi_init_named(NULL, NULL, NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
     ASSERT_TRUE(scsi != NULL);
     image_t *img = image_create(tiny, NULL);
     ASSERT_TRUE(img != NULL);
@@ -996,7 +996,7 @@ TEST(a_disk_past_4gb_is_addressed_in_full) {
     ASSERT_TRUE(pwrite(fd, stamp, BLK, (off_t)lba * BLK) == (ssize_t)BLK);
     close(fd);
 
-    scsi_t *scsi = scsi_init_named(NULL, NULL, NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
     ASSERT_TRUE(scsi != NULL);
     image_t *img = image_create(big, NULL);
     ASSERT_TRUE(img != NULL);

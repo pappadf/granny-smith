@@ -84,12 +84,15 @@ static nubus_slot_nodes_t g_slot_nodes[NUBUS_OBJ_SLOTS];
 // The slot collection (machine.nubus and its slot nodes), the shared shape.
 static const class_desc_t nubus_class, nubus_slot_class;
 static const collection_desc_t nubus_slots;
+static struct object *nubus_slot_holder(struct config *cfg, int bus);
+
 static card_slot_bus_t g_slots = {
     .name = "nubus",
     .label = "NuBus",
     .order = OBJ_ORDER_NUBUS,
     .bus_class = &nubus_class,
     .slots_desc = &nubus_slots,
+    .holder = nubus_slot_holder,
     .nodes = CARD_SLOT_NODES(&nubus_slot_class),
 };
 
@@ -150,8 +153,9 @@ static const member_t declrom_members[] = {
      .doc = "True if a declaration ROM is loaded",
      .attr = {.type = VK_BOOL, .get = declrom_attr_present}                             },
 };
-static const class_desc_t nubus_declrom_class = {
-    .name = "declrom", .members = declrom_members, .n_members = sizeof(declrom_members) / sizeof(declrom_members[0])};
+static const class_desc_t nubus_declrom_class = {.name = "nubus_declrom",
+                                                 .members = declrom_members,
+                                                 .n_members = sizeof(declrom_members) / sizeof(declrom_members[0])};
 
 // --- clut node --------------------------------------------------------------
 static DEF_GETTER(clut_attr_len) {
@@ -284,8 +288,10 @@ static const member_t slot_members[] = {
      .doc = "True when no card is seated in the slot (it then has no `card` child)",
      .attr = {.type = VK_BOOL, .get = card_slot_attr_empty}                                 },
 };
-static const class_desc_t nubus_slot_class = {
-    .name = "slot", .members = slot_members, .n_members = sizeof(slot_members) / sizeof(slot_members[0])};
+static const class_desc_t nubus_slot_class = {.name = "nubus_slot",
+                                              .role = "nubus_slot",
+                                              .members = slot_members,
+                                              .n_members = sizeof(slot_members) / sizeof(slot_members[0])};
 
 // `machine.nubus.slot` -- the slot collection: a container (attached under
 // `machine.nubus` by the install hook below) whose entries are the declared
@@ -309,6 +315,11 @@ static const class_desc_t nubus_class = {
 };
 
 // `machine.nubus` and its slot collection, on a machine with that bus.
+// The node that decodes slot space, as the board said (machine_profile.h).
+static struct object *nubus_slot_holder(struct config *cfg, int bus) {
+    return machine_slot_holder(cfg, MACHINE_SLOTS_NUBUS, bus);
+}
+
 static void nubus_root_install(struct config *cfg) {
     card_slots_install(&g_slots, cfg, cfg && cfg->nubus);
 }
@@ -334,7 +345,10 @@ void nubus_objects_build(nubus_bus_t *bus) {
 
         // The label is the node's own: object_set_label borrows the string
         card_label(card, n->card_label, sizeof n->card_label);
-        n->card = card_slot_seat(n->slot, &n->rec, &nubus_card_class, card, n->card_label);
+        const nubus_card_kind_t *seated = nubus_seated_kind(bus, i);
+        const char *cls = seated ? (seated->class_name ? seated->class_name : seated->id) : NULL;
+        n->card = card_slot_seat(n->slot, &n->rec, card_slot_class_named(&nubus_card_class, cls, "display"), card,
+                                 n->card_label);
         if (n->card) {
             n->fb_node = (display_fb_node_t){.owner = card, .resolve = nubus_fb_resolve, .base = nubus_fb_base};
             n->fb = object_attach_new(n->card, &display_fb_class, &n->fb_node, "framebuffer", "Framebuffer", 10);

@@ -229,7 +229,7 @@ interactions are handled cleanly.
     it through `system_config()` (asserts it is not called while a machine
     is being built) or `system_running()` (for observers, such as log
     decoration, that may run during a build).  `system.c` is its only writer
-    (`system_swap_in` publishes a built machine, `system_destroy` clears it);
+    (`system_install` publishes a built machine, `system_destroy` clears it);
     readers are expected to run on the emulator thread.  This is a
     convention, not an enforced lock.
   - All other modules avoid global variables, instead receiving context through
@@ -246,9 +246,13 @@ interactions are handled cleanly.
     checkpoint, whose event queue is read last.  The new machine is not the
     active one: constructors use the `cfg` they are given, never the
     `system_*()` accessors (which assert it).
-  - `system_swap_in(config_t *, bool restored)`: makes a built machine the
+  - `system_replace_begin()`: one machine at a time.  Once a boot or a load
+    has validated everything it can without a machine, it announces
+    `machine_replacing` and destroys the running machine; if the build then
+    fails, `system_replace_failed()` leaves no machine (`machine_shut_down`).
+  - `system_install(config_t *, bool restored)`: makes a built machine the
     active one (global, object root, memory-map selection, label,
-    `machine_booted`) and destroys the machine it replaces.
+    `machine_booted`).
   - `system_destroy(config_t *)`: Deletes the NuBus cards, then stops the
     scheduler, calls `profile->substrate->teardown(cfg)` (the family's own
     devices, then the shared `machine_teardown_config_devices` chain) and
@@ -341,7 +345,7 @@ Both targets run the **same** model — a sequence of *VBL frame-units*
 in **pacing**:
 
 - **Headless** issues frame-units back-to-back, as fast as the host allows, with
-  no host-time input. Result: a fixed `scheduler.run N` is byte-deterministic —
+  no host-time input. Result: a fixed `machine.scheduler.run N` is byte-deterministic —
   same budget always produces the same output.
 - **WASM** drives frame-units from `scheduler_main_loop` on the browser's render
   rhythm. Result: paced to the user's display refresh. The guest sequence is the

@@ -51,18 +51,53 @@ void quadra040_build_core(config_t *cfg, checkpoint_t *cp, const m68k_board_desc
 
     // The VIA clock factor derives from the CPU clock (25 or 33 MHz here).
     uint8_t via_ff = via_freq_factor_for_clock(cfg->machine->freq);
-    machine_part_begin(cfg, cp, "via1");
-    cfg->via1 =
-        via_init(NULL, cfg->scheduler, via_ff, "via1", via1_output, via1_shift_out, m68k_board_via1_irq, cfg, cp);
-    machine_part(cfg, cp, "via1", part_save_via, cfg->via1);
-    machine_part_begin(cfg, cp, "via2");
-    cfg->via2 = via_init(NULL, cfg->scheduler, via_ff, "via2", via2_output, NULL, m68k_board_via2_irq, cfg, cp);
-    machine_part(cfg, cp, "via2", part_save_via, cfg->via2);
+    cfg->via1 = via_init(cfg->scheduler, via_ff, "via1", via1_output, via1_shift_out, m68k_board_via1_irq, cfg);
+    machine_part_object(cfg, cp, via_object(cfg->via1));
+    cfg->via2 = via_init(cfg->scheduler, via_ff, "via2", via2_output, NULL, m68k_board_via2_irq, cfg);
+    machine_part_object(cfg, cp, via_object(cfg->via2));
     // Exact-rational phi2: the integer divisor above rounds, and on these
     // clocks that rounding is not negligible (the Q950 lands 1.04% slow).
     // via_set_exact_clock installs ticks = cycles x 783360/cpu_hz reduced.
     via_set_exact_clock(cfg->via1, cfg->machine->freq);
     via_set_exact_clock(cfg->via2, cfg->machine->freq);
+}
+
+// Saves the YANCC / Kiwi register file and the log-once bitmap that guards it.
+void quadra040_yancc_save(yancc_t *y, checkpoint_t *cp) {
+    CP_ARRAY(system_write_checkpoint_data, cp, y->regs);
+    CP_FIELD(system_write_checkpoint_data, cp, y->touched);
+}
+
+// Loads the register file (the board re-derives the error request).
+void quadra040_yancc_load(yancc_t *y, checkpoint_t *cp) {
+    CP_ARRAY(system_read_checkpoint_data, cp, y->regs);
+    CP_FIELD(system_read_checkpoint_data, cp, y->touched);
+}
+
+// The NuBus bridge's block: its register file.
+static void part_save_yancc(void *obj, checkpoint_t *cp) {
+    quadra040_yancc_save(obj, cp);
+}
+
+// Loads the bridge's block.
+static void part_load_yancc(void *obj, checkpoint_t *cp) {
+    quadra040_yancc_load(obj, cp);
+}
+
+static const class_desc_t yancc_class = {
+    .name = "yancc",
+    .doc = "The NuBus bridge (YANCC, or Kiwi): its register file; decodes slot space",
+};
+
+// The NuBus bridge node and its block (see the header).
+void quadra040_yancc_part(config_t *cfg, checkpoint_t *cp, const char *chip) {
+    (void)chip;
+    quadra040_t *q = quadra040_st(cfg);
+    if (!cfg->machine->nubus_slots)
+        return; // no bridge node: the board's block carries the file (memc.c)
+    struct object *node = machine_chip_node(cfg, cfg->board_object, &yancc_class, &q->yancc, "nubus_bridge");
+    machine_set_slot_holder(cfg, MACHINE_SLOTS_NUBUS, -1, node);
+    machine_part_node(cfg, cp, node, part_save_yancc, part_load_yancc, &q->yancc);
 }
 
 void quadra040_build_finish(config_t *cfg, checkpoint_t *cp) {
@@ -76,7 +111,7 @@ void quadra040_build_finish(config_t *cfg, checkpoint_t *cp) {
     // the 040 walker when it's on.  No Mode-24 aliases -- these ROMs and
     // Systems are 32-bit clean, and a low alias would shadow RAM at
     // $00s00000 on large-memory configurations.
-    mmu_host_regions_fill_pages(q->bus_mmu, page_fill_68k, /*mode24_alias*/ false);
+    mmu_host_regions_fill_pages(q->bus_mmu, page_set_68k_lazy, /*mode24_alias*/ false);
     m68k_board_finish(cfg, cp, &q->io);
 }
 
@@ -100,37 +135,45 @@ void quadra040_build_scsi0(config_t *cfg, checkpoint_t *cp, void (*irq)(void *ct
     // The bus/target model carries the disks and CD; the 53C96 chip model
     // is the protocol front-end driving it through the external-initiator
     // API (there is no NCR 5380 register file on these boards).
-    machine_part_begin(cfg, cp, "scsi");
-    cfg->scsi = machine_scsi_bus_init(cfg, cp, "scsi");
-    machine_part(cfg, cp, "scsi", part_save_scsi, cfg->scsi);
-    machine_part_begin(cfg, cp, "scsi96");
-    q->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000, cp);
-    machine_part(cfg, cp, "scsi96", part_save_scsi96, q->scsi96);
-    scsi_53c96_set_irq_callback(q->scsi96, irq, cfg);
+    cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
+    machine_part_object(cfg, cp, scsi_object(cfg->scsi));
+    q->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000);
+    machine_part_scsi_chip(cfg, cp, cfg->scsi, "ncr53c96", part_save_scsi96, part_load_scsi96, q->scsi96);
+    line_connect(scsi_53c96_irq_line(q->scsi96), irq, cfg, NULL);
     scsi_53c96_attach_bus(q->scsi96, cfg->scsi);
 }
+
+static const class_desc_t sonic_node_class = {
+    .name = "sonic",
+    .role = "ethernet",
+    .doc = "The SONIC (DP83932) Ethernet controller",
+};
+
+static const class_desc_t dafb_node_class = {
+    .name = "dafb",
+    .role = "display",
+    .doc = "The DAFB built-in video: its registers, CLUT, clock and VRAM",
+};
 
 void quadra040_build_sonic_asc_floppy(config_t *cfg, checkpoint_t *cp, void (*sonic_irq)(void *ctx, bool active),
                                       void (*asc_irq)(void *ctx, bool active)) {
     quadra040_t *q = quadra040_st(cfg);
     // SONIC Ethernet (a 20 MHz-class part; no wire).
     if (sonic_irq) {
-        machine_part_begin(cfg, cp, "sonic");
-        q->sonic = sonic_init(cp);
-        machine_part(cfg, cp, "sonic", part_save_sonic, q->sonic);
+        q->sonic = sonic_init();
+        machine_part_node(cfg, cp, machine_chip_node(cfg, machine_object(), &sonic_node_class, q->sonic, "ethernet"),
+                          part_save_sonic, part_load_sonic, q->sonic);
         sonic_set_irq_callback(q->sonic, sonic_irq, cfg);
         // SONIC bus-master DMA: the shared guest-physical port.
         sonic_set_memory_port(q->sonic, &dma_mem_port_physical);
     }
 
-    machine_part_begin(cfg, cp, "asc");
-    q->asc = asc_init(NULL, cfg->scheduler, cp); // EASC: ASC-compatible core
-    machine_part(cfg, cp, "asc", part_save_asc, q->asc);
+    q->asc = asc_init(cfg->scheduler); // EASC: ASC-compatible core
+    machine_part_obj(cfg, cp, "machine.sound", part_save_asc, part_load_asc, q->asc);
     asc_set_mix(q->asc, ASC_MIX_CH_A);
     asc_set_irq_handler(q->asc, asc_irq, cfg);
-    machine_part_begin(cfg, cp, "floppy");
-    cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM, cfg->scheduler, machine_floppy_count(cfg), cp, config_images(cfg));
-    machine_part(cfg, cp, "floppy", part_save_floppy, cfg->floppy);
+    cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
+    machine_part_object(cfg, cp, floppy_object(cfg->floppy));
 }
 
 // Built-in video interrupt -> VIA2 PA6 (active-low) through the /SLOTIRQ
@@ -146,6 +189,7 @@ static void part_save_dafb_monitor(void *obj, checkpoint_t *cp) {
 }
 
 MACHINE_PART_SAVE(dafb_checkpoint, dafb_t)
+MACHINE_PART_LOAD_EXTERN(dafb, dafb_load, dafb_t)
 
 int quadra040_build_dafb(config_t *cfg, checkpoint_t *cp, const quadra040_video_t *video,
                          struct scsi_53c96 *scsi96_ext) {
@@ -159,14 +203,14 @@ int quadra040_build_dafb(config_t *cfg, checkpoint_t *cp, const quadra040_video_
         system_read_checkpoint_data(cp, &monitor, sizeof monitor, "dafb.monitor");
     machine_part(cfg, cp, "dafb.monitor", part_save_dafb_monitor, q);
 
-    machine_part_begin(cfg, cp, "dafb");
-    q->dafb = dafb_init(video->vram_size, monitor, cp);
+    q->dafb = dafb_init(video->vram_size, monitor);
     if (!q->dafb) {
         LOG(0, "Error: out of memory constructing the built-in video");
         return -1;
     }
-    machine_part(cfg, cp, "dafb", dafb_checkpoint_part, q->dafb);
-    dafb_attach_scheduler(q->dafb, cfg->scheduler, cp);
+    machine_part_node(cfg, cp, machine_chip_node(cfg, cfg->board_object, &dafb_node_class, q->dafb, "display"),
+                      dafb_checkpoint_part, part_load_dafb, q->dafb);
+    dafb_attach_scheduler(q->dafb, cfg->scheduler);
     dafb_set_irq_callback(q->dafb, quadra040_dafb_irq, cfg);
     dafb_attach_objects(q->dafb); // machine.video{,.framebuffer}
 
@@ -194,12 +238,12 @@ void quadra040_io_bind(config_t *cfg) {
     quadra040_t *q = quadra040_st(cfg);
     board_io_t *io = &q->io;
     m68k_board_io_install(io, cfg, q->common);
-    board_io_bind_dev(io, BOARD_DEV_VIA1, cfg->via1, via_get_memory_interface(cfg->via1));
-    board_io_bind_dev(io, BOARD_DEV_VIA2, cfg->via2, via_get_memory_interface(cfg->via2));
-    board_io_bind_dev(io, BOARD_DEV_SCC, cfg->scc, scc_get_memory_interface(cfg->scc));
-    board_io_bind_dev(io, BOARD_DEV_ASC, q->asc, asc_get_memory_interface(q->asc));
-    board_io_bind_dev(io, BOARD_DEV_FLOPPY, cfg->floppy, floppy_get_memory_interface(cfg->floppy));
-    board_io_bind_dev(io, BOARD_DEV_SCSI96, q->scsi96, scsi_53c96_get_memory_interface());
+    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_VIA2, cfg->via2, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
+    board_io_bind_port(io, BOARD_DEV_ASC, q->asc, &asc_reg_port);
+    board_io_bind_port(io, BOARD_DEV_FLOPPY, cfg->floppy, &floppy_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCSI96, q->scsi96, &scsi_53c96_reg_port);
 }
 
 void quadra040_map_island(config_t *cfg) {
@@ -225,22 +269,28 @@ void quadra040_map_video(config_t *cfg, const char *regs_name, const memory_inte
     // find the fitted amount.  (The MCU boards fit the whole 2 MB.)
     uint8_t *vram = dafb_vram(q->dafb);
     uint32_t vram_size = dafb_vram_size(q->dafb);
-    m68k_board_map_mirrored(DAFB_VRAM_BASE >> MEM_PAGE_SHIFT, DAFB_VRAM_APERTURE >> MEM_PAGE_SHIFT, vram,
-                            vram_size >> MEM_PAGE_SHIFT, page_fill_68k, true);
+    memory_claim_host(cfg->memory_map, DAFB_VRAM_BASE, DAFB_VRAM_APERTURE, vram, vram_size & ~(uint32_t)MEM_PAGE_MASK,
+                      true, 1, "VRAM");
     // ...and the same repeat for the bus resolver, so 040 table walks and
     // translated accesses reaching physical $F9xxxxxx resolve to the buffer.
     for (uint32_t off = 0; off < DAFB_VRAM_APERTURE; off += vram_size)
         memory_map_host_region(cfg->memory_map, "dafb_vram", vram, DAFB_VRAM_BASE + off, vram_size, true);
 }
 
+// The overlay's change hook: a drop decodes the RAM (the board's map_ram)
+static void quadra040_overlay_changed(config_t *cfg, bool armed) {
+    if (!armed)
+        quadra040_st(cfg)->overlay.map_ram(cfg);
+}
+
 void quadra040_map_overlay(config_t *cfg, void (*map_ram)(config_t *cfg), const char *name) {
     quadra040_t *q = quadra040_st(cfg);
     const m68k_board_desc_t *c = q->common;
-    // The trigger device for the ROM aperture is registered once; arming and
-    // dropping only re-point page entries.
+    // The overlay over low memory and its ROM-aperture trip-wire, as claims;
+    // its drop decodes the RAM through the change hook.
     m68k_board_overlay_init(&q->overlay, cfg, c->rom_base, c->rom_end, map_ram, name);
-    memory_map_add(cfg->memory_map, c->rom_base, c->rom_end - c->rom_base, "ROM aperture", &q->overlay.iface,
-                   &q->overlay);
+    q->overlay.on_change = quadra040_overlay_changed;
+    m68k_board_overlay_claim(&q->overlay);
     m68k_board_overlay_arm(&q->overlay);
 }
 

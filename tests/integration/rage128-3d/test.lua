@@ -26,7 +26,7 @@ local REGS = 0x88000000
 cfg_wr(0x10, APER)
 cfg_wr(0x18, REGS)
 cfg_wr(0x04, 0x0006)
-assert(machine.pci.slot[1].card.config.bar[2].mapped, "the register aperture decodes")
+assert(machine.board.pci_bridge[0].slot[1].card.config.bar[2].mapped, "the register aperture decodes")
 
 local function wr(off, v)
     machine.memory.poke.l(REGS + off, swap32(v))
@@ -148,9 +148,9 @@ end
 -- --- 1. A flat triangle and the fill rule ----------------------------------------
 setup3d()
 clear32(0)
-local P0 = machine.pci.slot[1].card.regs.prims3d
+local P0 = machine.board.pci_bridge[0].slot[1].card.regs.prims3d
 tri(F10, F10, 0xFF00FF00, F30, F10, 0xFF00FF00, F10, F30, 0xFF00FF00, F0)
-assert(machine.pci.slot[1].card.regs.prims3d == P0 + 1, "one triangle rasterised")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.prims3d == P0 + 1, "one triangle rasterised")
 assert(px(10, 10) == 0xFF00FF00, "the corner pixel (its centre is inside)")
 assert(px(28, 10) == 0xFF00FF00, "the top edge row is in (a top edge)")
 assert(px(10, 28) == 0xFF00FF00, "the left edge column is in (a left edge)")
@@ -461,11 +461,11 @@ wr(0x0224, 0) -- CRTC_OFFSET 0: the CRTC is now running...
 wr(0x0224, SURF) -- ...so the back buffer waits for the blank
 assert((rd(0x0224) & 0x40000000) ~= 0, "CRTC_GUI_TRIG_OFFSET: the new offset is not displayed yet")
 assert((rd(0x0228) & 0x40000000) ~= 0, "CRTC_OFFSET_CNTL mirrors CRTC_GUI_TRIG_OFFSET")
-assert(machine.pci.slot[1].card.framebuffer.base == APER, "the display still scans the front buffer (base is aperture 0 + the scan offset)")
+assert(machine.board.pci_bridge[0].slot[1].card.framebuffer.base == APER, "the display still scans the front buffer (base is aperture 0 + the scan offset)")
 wr(0x0228, 0x00010000) -- CRTC_OFFSET_FLIP_CNTL: take it on the next line
 wr(0x0224, SURF)
 assert((rd(0x0224) & 0x40000000) == 0, "FLIP_CNTL: the offset applies at once")
-assert(machine.pci.slot[1].card.framebuffer.base == APER + SURF, "the display scans the back buffer")
+assert(machine.board.pci_bridge[0].slot[1].card.framebuffer.base == APER + SURF, "the display scans the back buffer")
 
 -- --- 13. The palette is the DAC table in the direct-colour depths ---------------
 -- At 32 bpp every channel still goes through the palette on its way to the
@@ -527,12 +527,12 @@ for _, c in ipairs(gs.list(catalog.profile("pm9500").cards)) do
 end
 assert(found, "the Rage 128 is offered on the 9500")
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "rage128_webgpu"}
-assert(machine.pci.slot[1].card.name == "ATI Rage 128 GL", "the WebGPU variant is the same card")
-assert(machine.pci.slot[1].card.regs.raster == "sw", "rage128_webgpu without a GPU transport keeps the software rasteriser")
-assert(not machine.pci.slot[1].card.regs.gpu_engaged, "...and the takeover never engages")
-assert(machine.pci.slot[1].card.regs.gpu_stats == "", "...with nothing to report")
+assert(machine.board.pci_bridge[0].slot[1].card.name == "ATI Rage 128 GL", "the WebGPU variant is the same card")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.raster == "sw", "rage128_webgpu without a GPU transport keeps the software rasteriser")
+assert(not machine.board.pci_bridge[0].slot[1].card.regs.gpu_engaged, "...and the takeover never engages")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.gpu_stats == "", "...with nothing to report")
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "rage128", pci_option = "raster=webgpu,gpu=always"}
-assert(machine.pci.slot[1].card.regs.raster == "sw", "raster=webgpu falls back the same way")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.raster == "sw", "raster=webgpu falls back the same way")
 assert(not gs.truthy(function() return machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "rage128", pci_option = "raster=gl"} end), "an unknown rasteriser rejects the boot")
 assert(not gs.truthy(function() return machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "rage128", pci_option = "gpu=never"} end), "an unknown engagement policy rejects the boot")
 

@@ -37,7 +37,10 @@ The browser charges a file's logical length against the origin's quota, holes in
   [20..23] cluster_blocks: uint32_t (blocks per cluster; 64 = 32 KB at 512 B)
   [24..31] cluster_count: uint64_t (= ceil(block_count / cluster_blocks))
   [32..39] slots_committed: uint64_t (slots in use at the last commit)
-  [40..63] reserved
+  [40..43] clean: uint32_t ("CLEN" after storage_close_clean, else 0)
+  [44..47] reserved
+  [48..55] slots_used: uint64_t (slots in use when the header was last written)
+  [56..63] reserved
 
 [64 .. +bm]                  Current bitmap (1 bit per block)
 [.. +bm]                     Committed bitmap
@@ -98,6 +101,7 @@ int storage_load_state(storage_t*, void* ctx, storage_read_callback_t cb);
 | `journal_path` | Path to preimage journal (created if missing). |
 | `block_count` | Number of logical blocks. |
 | `block_size` | Bytes per block: a multiple of 4 in `[512, STORAGE_MAX_BLOCK_SIZE]` (512 default, 532 for a ProFile). |
+| `resume` | Reopen a delta closed cleanly (`storage_close_clean`) at its current state rather than at its last commit (§9). |
 | `lazy` | Create the delta and journal on the first write instead of at `storage_new`, when they do not exist yet. A read-only image's scratch pair is lazy, so a probe or a mount never puts a file on disk. |
 
 `storage_checkpoint` needs a checkpoint stream (NULL is an error); a commit without one is `storage_clear_rollback`.
@@ -149,6 +153,8 @@ This restores the delta to its last committed state. The operation is idempotent
 ## 9. Recovery
 
 On startup, `storage_new()` opens the existing delta file (if present), reads the header, bitmaps and tables, and scans the journal to build the in-memory index. A v2 delta reopens at its last commit: anything past `slots_committed` is truncated away, as a rollback would, and a current table that names an uncommitted slot falls back to the committed one. No directory scanning or file enumeration is needed. If the delta doesn't exist, it is created with empty bitmaps.
+
+**Clean close.** `storage_close_clean()` flushes the held write run, writes the *current* bitmaps, tables and slot count, and sets the header's clean mark, without committing and keeping the journal. A reopen with `storage_config_t.resume` of a delta carrying the mark keeps the current tables, slots and journal index, so a later rollback still returns to the last commit; it clears the mark, so a crash from then on is not taken for a clean close. A delta without the mark, or one opened without `resume`, reopens at its last commit as above. This is what lets an ejected disk keep its writes (`media_ejected.h`): the eject closes it cleanly and an insert of the same file resumes it.
 
 ## 10. Unit Tests
 

@@ -12,7 +12,7 @@
 -- side is reproducible.
 --
 -- Console waits: A/UX idles in STOP at each prompt, so a step of
--- scheduler.run retires few instructions there; type_settle() waits for the
+-- machine.scheduler.run retires few instructions there; type_settle() waits for the
 -- typed keys to be taken and the console to hold still.
 
 local mac = dofile("../lib/mac.lua")
@@ -22,7 +22,7 @@ local D = "../../data/systems"
 local function row_iix_aux11()
     machine.boot{model = "iix", ram = 8192, rom = vars.ROM, slots = "9=mac_ii_video_card"}
     machine.rtc.time = "1989-03-01T10:00:00"
-    machine.scsi.attach_hd(tostring(D) .. "/aux_1_1_80mb_iix.dmg", 0)
+    machine.scsi.bus.attach_hd(tostring(D) .. "/aux_1_1_80mb_iix.dmg", 0)
     assert(machine.id == "iix", "machine.id != iix")
     assert(machine.nubus.slot[9].card.declrom.crc == 0x729755F8, "slot 9 is not running Apple's 342-0008 ROM")
 
@@ -32,7 +32,7 @@ local function row_iix_aux11()
 
     -- The kernel banner and the root file system question: about 0.1 G
     -- instructions of disk reads, then A/UX waits at the prompt.
-    machine.adb.keyboard.type("launch\n")
+    machine.input.keyboard.type("launch\n")
     mac.wait_keys_taken(300000000)
     mac.run_until_match("kernel.png", 3000000000, 50000000)
     mac.check("kernel.png")
@@ -52,7 +52,7 @@ local function row_iix_aux11()
     mac.type_settle("uname -a\n", 50000000, 3000000000)
     mac.check("uname.png")
     mac.report_row_foreign("A/UX 1.1", "mac_ii_video_card", "multi-user root login uname")
-    mac.report_perf("iix-aux11-boot/uname", scheduler.instr_count)
+    mac.report_perf("iix-aux11-boot/uname", machine.scheduler.instr_count)
 end
 
 mac.row("iix-aux11-boot", row_iix_aux11)

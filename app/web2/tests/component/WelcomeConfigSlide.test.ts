@@ -45,6 +45,9 @@ vi.mock('@/bus/emulator', async (importOriginal) => {
       }
       if (path === 'machine.boot') return true;
       if (path === 'machine.attach_media') return { bus: a[0], id: a[1], label: '' };
+      // find role=floppy_drive: one drive, as an object reference
+      if (path === 'find')
+        return [{ object: 'floppy_drive', name: '', path: 'machine.floppy.drive[0]' }];
       if (path.startsWith('machine.floppy.drive[')) return true;
       return null;
     },

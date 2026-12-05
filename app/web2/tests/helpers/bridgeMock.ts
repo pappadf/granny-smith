@@ -10,9 +10,9 @@
 // Usage:
 //   import { bridge } from '../helpers/bridgeMock';
 //   vi.mock('@/bus/emulator', async () => (await import('../helpers/bridgeMock')).emulatorModule());
-//   bridge.reply('debug.breakpoints.count', 2);
+//   bridge.reply('machine.debug.breakpoints.count', 2);
 //   ... call the bus function ...
-//   expect(bridge.paths()).toContain('debug.breakpoints.count');
+//   expect(bridge.paths()).toContain('machine.debug.breakpoints.count');
 
 import { vi } from 'vitest';
 
@@ -63,6 +63,15 @@ class BridgeMock {
 
 // The single instance shared by a test file and its vi.mock factory.
 export const bridge = new BridgeMock();
+
+// The root's `find` over a machine whose role-tagged objects are `byRole`
+// (role -> canonical paths), as the core answers it: object references.
+export function findReply(byRole: Record<string, string[]>): Reply {
+  return (args: unknown) => {
+    const role = (args as { role?: string } | undefined)?.role ?? '';
+    return (byRole[role] ?? []).map((path) => ({ object: role, name: '', path }));
+  };
+}
 
 // The module that replaces '@/bus/emulator': the real exports, with the bridge
 // swapped for the double and the module reported ready.

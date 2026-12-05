@@ -21,7 +21,7 @@ ALLOW="$HERE/allow.txt"
 SCRIPT="$WORK_DIR/lint.lua"
 mkdir -p "$WORK_DIR"
 cat > "$SCRIPT" <<'SCRIPT_EOF'
-scheduler.run(200000)
+machine.scheduler.run(200000)
 for _, l in ipairs(shell.lint_members()) do
     echo(F"LINT ${l}")
 end

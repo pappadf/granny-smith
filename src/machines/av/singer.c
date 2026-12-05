@@ -971,7 +971,7 @@ static const member_t av_audioin_members[] = {
 };
 
 static const class_desc_t av_audioin_class = {
-    .name = "audioin",
+    .name = "av_audio_in",
     .doc = "The audio input: a WAV source, gain, level and injection into the guest",
     .members = av_audioin_members,
     .n_members = sizeof(av_audioin_members) / sizeof(av_audioin_members[0]),
@@ -1057,7 +1057,7 @@ static const member_t ain_capture_members[] = {
 };
 
 static const class_desc_t av_audioin_capture_class = {
-    .name = "capture",
+    .name = "av_audio_in_capture",
     .doc = "Record what the audio-input source delivered to the guest",
     .members = ain_capture_members,
     .n_members = sizeof(ain_capture_members) / sizeof(ain_capture_members[0]),
@@ -1122,7 +1122,7 @@ static uint64_t av_snd_overruns(void *ctx) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(av_singer_t, cfg);
 
-av_singer_t *av_singer_init(config_t *cfg, checkpoint_t *cp) {
+av_singer_t *av_singer_init(config_t *cfg) {
     av_singer_t *s = calloc(1, sizeof(*s));
     if (!s)
         return NULL;
@@ -1133,31 +1133,11 @@ av_singer_t *av_singer_init(config_t *cfg, checkpoint_t *cp) {
         return NULL;
     }
 
-    if (cp) {
-        checkpoint_load_prefix(cp, s, av_singer_t);
-        // The WAV's length is the blob's, bounded, not the prefix's word
-        uint32_t bytes = 0;
-        s->wav =
-            (int16_t *)checkpoint_read_blob(cp, SINGER_WAV_MAX_FRAMES * SINGER_WAV_FRAME_BYTES, &bytes, "singer.wav");
-        s->wav_frames = bytes / SINGER_WAV_FRAME_BYTES;
-        if (bytes % SINGER_WAV_FRAME_BYTES || s->wav_pos > s->wav_frames) {
-            // A torn frame or a cursor past the end is not what the save wrote
-            free(s->wav);
-            s->wav = NULL;
-            s->wav_frames = 0;
-            checkpoint_set_error(cp);
-        }
-    }
-
     scheduler_new_event_type(cfg->scheduler, "singer", s, "frame", &singer_frame_event);
-    if (!cp) {
-        // First boundary of the absolute formula; restore re-arms via the
-        // checkpointed event instead.
-        scheduler_new_cpu_event(cfg->scheduler, &singer_frame_event, s, 0, 0, (uint64_t)(240.0 * 1e9 / 24000.0));
-    }
+    // First boundary of the absolute formula; a restore replaces the queue
+    // with the checkpointed one.
+    scheduler_new_cpu_event(cfg->scheduler, &singer_frame_event, s, 0, 0, (uint64_t)(240.0 * 1e9 / 24000.0));
 
-    // Likewise the guest's record gate (see av_vdc_init): a restore brings
-    // it back open with no sndComCtl edge to announce it.
     platform_audio_in_state((s->last_com & SND_IN_EN) != 0);
 
     // The shared host stream + capture sink (stereo at the codec rate).
@@ -1175,7 +1155,7 @@ av_singer_t *av_singer_init(config_t *cfg, checkpoint_t *cp) {
         .overruns = av_snd_overruns,
         .ctx = s,
     };
-    s->object = sound_object_new(&surface);
+    s->object = sound_object_new_as(&surface, "psc_sound");
 
     if (!s->ain_gain)
         s->ain_gain = 100; // unity on a fresh machine
@@ -1193,6 +1173,30 @@ av_singer_t *av_singer_init(config_t *cfg, checkpoint_t *cp) {
 
     LOG(1, "Singer init (%u Hz, audioin %s)", s->open_rate, ain_src_name(s->ain_src));
     return s;
+}
+
+// Load a saved Singer over one as built, then say again what the host
+// side derives from it: the record gate (see av_vdc_load) and the rate the
+// output stream runs at.
+void av_singer_load(av_singer_t *s, checkpoint_t *cp) {
+    free(s->wav);
+    checkpoint_load_prefix(cp, s, av_singer_t);
+    // The WAV's length is the blob's, bounded, not the prefix's word
+    uint32_t bytes = 0;
+    s->wav = (int16_t *)checkpoint_read_blob(cp, SINGER_WAV_MAX_FRAMES * SINGER_WAV_FRAME_BYTES, &bytes, "singer.wav");
+    s->wav_frames = bytes / SINGER_WAV_FRAME_BYTES;
+    if (bytes % SINGER_WAV_FRAME_BYTES || s->wav_pos > s->wav_frames) {
+        // A torn frame or a cursor past the end is not what the save wrote
+        free(s->wav);
+        s->wav = NULL;
+        s->wav_frames = 0;
+        checkpoint_set_error(cp);
+    }
+    if (!s->ain_gain)
+        s->ain_gain = 100;
+    platform_audio_in_state((s->last_com & SND_IN_EN) != 0);
+    s->open_rate = singer_rate(s);
+    audio_out_open(s->open_rate, 2);
 }
 
 void av_singer_delete(av_singer_t *s) {
@@ -1222,4 +1226,14 @@ void av_singer_checkpoint(av_singer_t *s, checkpoint_t *cp) {
     // The loaded WAV is state (a restore must keep producing the same
     // samples); the host microphone is checkpoint-ephemeral.
     checkpoint_write_blob(cp, s->wav, s->wav ? s->wav_frames * SINGER_WAV_FRAME_BYTES : 0, "singer.wav");
+}
+
+// The node (see the header).
+struct object *av_singer_object(av_singer_t *self) {
+    return self ? self->object : NULL;
+}
+
+// The node (see the header).
+struct object *av_singer_audioin_object(av_singer_t *self) {
+    return self ? self->ain_object : NULL;
 }

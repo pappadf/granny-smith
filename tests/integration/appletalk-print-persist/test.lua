@@ -11,25 +11,25 @@
 local mac = dofile("../lib/mac.lua")
 
 local function click(x, y, settle)
-    machine.adb.mouse.move(x, y)
-    scheduler.run(2000000)
-    machine.adb.mouse.click(true)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.move(x, y)
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
     mac.wait_mouse_taken(100000000)
-    scheduler.run(settle)
+    machine.scheduler.run(settle)
 end
 
 -- Apple menu -> Chooser -> LaserWriter -> "requires AppleTalk" OK -> the
 -- printer -> close.
 local function choose_printer()
-    machine.adb.mouse.move(25, 10)
-    scheduler.run(2000000)
-    machine.adb.mouse.click(true)
-    scheduler.run(4000000)
-    machine.adb.mouse.move(25, 123)
-    scheduler.run(4000000)
-    machine.adb.mouse.click(false)
-    scheduler.run(60000000)
+    machine.input.mouse.move(25, 10)
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(true)
+    machine.scheduler.run(4000000)
+    machine.input.mouse.move(25, 123)
+    machine.scheduler.run(4000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(60000000)
     click(165, 135, 20000000)
     click(187, 206, 60000000)
     click(300, 88, 20000000)
@@ -38,37 +38,37 @@ end
 
 -- Double-click the Macintosh HD icon to open its window.
 local function open_disk()
-    machine.adb.mouse.move(470, 52)
-    scheduler.run(2000000)
-    machine.adb.mouse.click(true)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.move(470, 52)
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
     mac.wait_mouse_taken(100000000)
-    scheduler.run(80000)
-    machine.adb.mouse.click(true)
-    machine.adb.mouse.click(false)
+    machine.scheduler.run(80000)
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
     mac.wait_mouse_taken(100000000)
-    scheduler.run(40000000)
+    machine.scheduler.run(40000000)
 end
 
 -- File -> Print Directory... -> Print, then run until the document lands
 -- and the connection has closed.
 local function print_directory()
     local want = appletalk.printer.documents + 1
-    machine.adb.mouse.move(53, 10)
-    scheduler.run(2000000)
-    machine.adb.mouse.click(true)
-    scheduler.run(4000000)
-    machine.adb.mouse.move(100, 203)
-    scheduler.run(4000000)
-    machine.adb.mouse.click(false)
-    scheduler.run(60000000)
+    machine.input.mouse.move(53, 10)
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(true)
+    machine.scheduler.run(4000000)
+    machine.input.mouse.move(100, 203)
+    machine.scheduler.run(4000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(60000000)
     click(452, 45, 2000000)
     local n = 0
     while appletalk.printer.documents < want and n < 300 do
-        scheduler.run(2000000)
+        machine.scheduler.run(2000000)
         n = n + 1
     end
-    scheduler.run(30000000)
+    machine.scheduler.run(30000000)
     echo(F"printer: documents=${appletalk.printer.documents} interpreter_jobs=${appletalk.printer.interpreter_jobs} permanent=${appletalk.printer.interpreter_permanent_jobs} outcome='${appletalk.printer.last_outcome}'")
     assert(appletalk.printer.documents == want, "the print produced no document")
     assert(appletalk.printer.last_outcome == "ok", "the job did not finish cleanly")
@@ -78,7 +78,7 @@ end
 -- --- 1. The first print uploads PatchPrep ---------------------------------------
 
 machine.rtc.time = "2026-04-26T21:30:36"
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 appletalk.printer.enabled = true
 
 if appletalk.printer.interpreter == false then
@@ -106,9 +106,9 @@ assert(second < first, "the second print did not skip the upload")
 local before = appletalk.printer.interpreter_jobs
 machine.restart()
 machine.rtc.time = "2026-04-26T22:00:00"
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 appletalk.printer.enabled = true
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 assert(appletalk.printer.interpreter_jobs == before, "machine.restart replaced the printer")
 open_disk()
 print_directory()
@@ -142,11 +142,11 @@ assert(appletalk.printer.enabled, "the load disabled the printer")
 
 -- AppleTalk inactive, as at startup (config.mk): the Chooser asks again.
 machine.boot{model = "plus", rom = vars.ROM, config = "{\"options\":{\"appletalk\":\"inactive\"}}"}
-machine.scsi.attach_hd(vars.HD, 0)
+machine.scsi.bus.attach_hd(vars.HD, 0)
 machine.rtc.time = "2026-04-26T23:00:00"
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 appletalk.printer.enabled = true
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 assert(appletalk.printer.interpreter_jobs == 0, "machine.boot kept the printer")
 choose_printer()
 open_disk()

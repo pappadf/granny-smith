@@ -82,13 +82,13 @@ capturing anything — handy for keys the browser keeps for itself, or for
 repeatable steps:
 
 ```
-machine.adb.keyboard.type "Hello"          type a short line (newline = Return)
-machine.adb.keyboard.press "esc"           tap one key (by name or key code)
-machine.adb.keyboard.down "command"        hold a key …
-machine.adb.keyboard.press "q"             … press another …
-machine.adb.keyboard.up "command"          … and let go: Command-Q
-machine.adb.mouse.move 100 40 "global"     move the pointer to screen position 100, 40
-machine.adb.mouse.click true               press the button (false releases it)
+machine.input.keyboard.type "Hello"          type a short line (newline = Return)
+machine.input.keyboard.press "esc"           tap one key (by name or key code)
+machine.input.keyboard.down "command"        hold a key …
+machine.input.keyboard.press "q"             … press another …
+machine.input.keyboard.up "command"          … and let go: Command-Q
+machine.input.mouse.move 100 40 "global"     move the pointer to screen position 100, 40
+machine.input.mouse.click true               press the button (false releases it)
 ```
 
 These work on every model, the Plus and the Lisa included: `machine.adb` is

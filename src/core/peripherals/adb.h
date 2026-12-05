@@ -41,7 +41,9 @@ typedef struct adb adb_t;
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
 // Creates and initialises an ADB controller instance, wiring it to VIA1
-adb_t *adb_init(via_t *via, struct scheduler *scheduler, checkpoint_t *checkpoint);
+adb_t *adb_init(via_t *via, struct scheduler *scheduler);
+// Load a saved ADB over one as built (adb_checkpoint's block).
+void adb_load(adb_t *adb, checkpoint_t *checkpoint);
 
 // Frees all resources associated with an ADB controller instance
 void adb_delete(adb_t *adb);
@@ -197,5 +199,17 @@ uint16_t adb_device_mask(const adb_t *adb);
 // transport can tell the host which device answered), out_data and *len_out.
 // out_data must hold 8 bytes, the same contract as adb_iop_transact's.
 bool adb_autopoll_next(adb_t *adb, uint16_t enable_mask, uint8_t *cmd_out, uint8_t *out_data, int *len_out);
+
+// Put a discrete transceiver in the machine's tree as `name` under `parent`
+// (class adb_transceiver), with its bus `adb` (adb_bus) under it.  Returns
+// the bus: it carries the block, a part keyed by its path.
+struct object;
+struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *name);
+// The bus alone, `adb` under `parent` (a companion: Egret, Cuda).
+struct object *adb_attach_bus(adb_t *adb, struct object *parent);
+// Take the bus off its parent before the parent's node goes.
+void adb_detach_bus(adb_t *adb);
+// The bus's node, or NULL when it has none (yet).
+struct object *adb_object(adb_t *adb);
 
 #endif // ADB_H

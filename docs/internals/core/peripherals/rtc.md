@@ -33,7 +33,7 @@ emulated time (the `one_second` scheduler event), never by host time.
 ```lua
 machine.boot{model = "se30", ram = 8192, rom = vars.ROM}
 machine.rtc.time = 3000000000        -- the device, directly
-scheduler.run(...)
+machine.scheduler.run(...)
 ```
 
 There is **no staged seed**. An earlier design held a pre-boot
@@ -90,7 +90,7 @@ NVRAM, not in Cuda, so the same defaults are applied to the NVRAM's PRAM
 partition instead (`of_nvram.c`) and the RTC's own PRAM starts zero. `rtc_pram_reset` returns
 the store to exactly that state, ignoring write-protect, for a hardware
 reset of the store: the Network Server's fail-safe red button
-(`machine.board.reset_button()`), which resets parameter RAM but not
+(`machine.board.pci_bridge[0].gc.gbus.reset_button()` on the Network Server), which resets parameter RAM but not
 NVRAM.
 
 The object surface is `machine.rtc` (`time`, `read_only`) and

@@ -830,6 +830,13 @@ void tnt_gc_set_source(config_t *cfg, int n, bool level);
 // Attached once at machine construction, not from tnt_gc_init (which also
 // runs on a reset).
 void tnt_gc_attach_object(config_t *cfg);
+
+// Control's display node's `depth`: the depth its driver saved in the NVRAM
+// (8/16/32; 0 before the first save), read at boot (grand_central.c).
+struct object;
+struct member;
+value_t tnt_control_attr_depth(struct object *self, const struct member *m);
+value_t tnt_control_attr_depth_set(struct object *self, const struct member *m, value_t in);
 void tnt_gc_detach_object(config_t *cfg);
 // Momentary event on line n (edge-latch only; Levels untouched).
 void tnt_gc_pulse_event(config_t *cfg, int n);

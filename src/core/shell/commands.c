@@ -20,19 +20,19 @@
 static const struct {
     const char *name, *target;
 } k_builtin[] = {
-    {"ls",     "files.ls"      },
-    {"cat",    "files.cat"     },
-    {"cp",     "files.cp"      },
-    {"mv",     "files.mv"      },
-    {"rm",     "files.rm"      },
-    {"mkdir",  "files.mkdir"   },
-    {"cd",     "files.cd"      },
-    {"pwd",    "files.pwd"     },
-    {"run",    "scheduler.run" },
-    {"stop",   "scheduler.stop"},
-    {"reset",  "machine.reset" },
-    {"step",   "debug.step"    },
-    {"disasm", "debug.disasm"  },
+    {"ls",     "files.ls"              },
+    {"cat",    "files.cat"             },
+    {"cp",     "files.cp"              },
+    {"mv",     "files.mv"              },
+    {"rm",     "files.rm"              },
+    {"mkdir",  "files.mkdir"           },
+    {"cd",     "files.cd"              },
+    {"pwd",    "files.pwd"             },
+    {"run",    "machine.scheduler.run" },
+    {"stop",   "machine.scheduler.stop"},
+    {"reset",  "machine.reset"         },
+    {"step",   "machine.debug.step"    },
+    {"disasm", "machine.debug.disasm"  },
 };
 #define N_BUILTIN (sizeof(k_builtin) / sizeof(k_builtin[0]))
 

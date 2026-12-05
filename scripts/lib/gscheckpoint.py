@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) pappadf
-"""gscheckpoint.py -- read a v2 (consolidated) checkpoint and compare guest state.
+"""gscheckpoint.py -- read a checkpoint through its index and compare guest state.
 
 The one Python reader of the checkpoint format (the authoritative reader is
-src/core/storage/checkpoint.c).  Two tools use it: scripts/cmp-checkpoints.py,
-the predecoded cores' differential oracle (two runs of one build), and
+src/core/checkpoint.c).  Two tools use it: scripts/cmp-checkpoints.py, the
+predecoded cores' differential oracle (two runs of one build), and
 scripts/bench/ckptdiff.py (two builds).
+
+The file is a header (signature, build id, kind, the offset and size of each
+section), the description and files sections, the blocks, and an index of
+parts: name, offset, size.  Every record in a part is size u64, tag u32,
+encoding u8 and a payload, so a part is walked without knowing its writer.
+The description (what the machine is) and the files (a ROM's bytes, by
+content id) are compared by the callers as the parts are: decode_bytes
+returns them as the pseudo-parts "(description)" and "(files)".
 
 Masked by diff_block, because they are not guest state:
   * 8-byte words that hold a host pointer in both files (cpu_t/ppc_t and
@@ -16,7 +24,7 @@ Masked by diff_block, because they are not guest state:
   * the 68040's MMUSR, which mirrors the last table walk (fast-path state);
   * optionally, the GSDisk driver's build stamp, which differs between two
     builds only.
-The storage layer's blocks (backing-file paths and delta ids) are skipped
+The storage layer's parts (backing-file paths and delta ids) are skipped
 whole by the callers: is_storage_block().
 
 Self-test: python3 scripts/lib/gscheckpoint.py selftest
@@ -27,18 +35,26 @@ import re
 import struct
 import sys
 
-# The header: magic (8) + build id (BUILD_ID_LEN = 20); blocks follow.
-MAGIC = b"GSCHKPT2"
-HEADER_LEN = 8 + 20
+MAGIC = b"GSCHKPT4"
+BUILD_ID_LEN = 20
+# magic, build id, kind u8 + 3 reserved, five u64 (description offset and
+# size, files offset and size, index offset), index count u32, 4 reserved.
+HEADER_FMT = "<B3xQQQQQI4x"
+HEADER_LEN = 8 + BUILD_ID_LEN + struct.calcsize(HEADER_FMT)
+# name (64, NUL-padded), offset u64, size u64, flags u32, 4 reserved.
+INDEX_FMT = "<64sQQI4x"
+INDEX_LEN = struct.calcsize(INDEX_FMT)
+
+ENC_RAW, ENC_RLE = 0, 1
 
 
 class CheckpointFormatError(ValueError):
-    """The file is not a v2 checkpoint this reader can walk."""
+    """The file is not a checkpoint this reader can walk."""
 
 
-# One block: its writer's source file and line, its tag (0 for a file
-# block), "data" or "file", and the decoded payload.
-Block = collections.namedtuple("Block", "file line tag kind data")
+# One block: the part it belongs to, its ordinal in that part, its tag,
+# "data", and the decoded payload.
+Block = collections.namedtuple("Block", "part ordinal tag kind data")
 
 
 def tag_hash(name):
@@ -49,9 +65,9 @@ def tag_hash(name):
     return h or 1
 
 
-# The machine's storage part (system.c): the attached devices' host-side
-# records, skipped with the storage layer's own blocks.
-STORAGE_TAG = tag_hash("storage")
+# The storage part (the image table, "images"): the attached devices'
+# host-side records, not guest state.
+STORAGE_PARTS = ("images", "ejected")
 
 # The GSDisk driver's build stamp (__DATE__ __TIME__), as it appears in RAM.
 BUILD_STAMP_RE = re.compile(rb"GSDisk build [A-Z][a-z]{2} [ \d]\d \d{4} \d\d:\d\d:\d\d")
@@ -74,69 +90,96 @@ def rle_decode(comp):
     return bytes(out)
 
 
-def decode_bytes(d, name="checkpoint"):
-    """[Block] for every block of a v2 checkpoint held in `d`.
-
-    A data block is size u64, tag u32, filename (u32 length + bytes), line
-    i32, then a flag byte: 0 raw, 1 RLE (u64 compressed size + runs).  A file
-    block (checkpoint_write_file: a ROM by content or reference) has no tag
-    and no flag: size u64, filename, line, then `size` payload bytes."""
-    if d[:8] != MAGIC:
-        raise CheckpointFormatError("%s: not a v2 checkpoint (%r)" % (name, d[:8]))
-    out = []
-    i = HEADER_LEN
+def read_sections(d, name="checkpoint"):
+    """(description bytes, {file id: bytes}) of the checkpoint in `d`."""
+    read_index(d, name)  # validates the header
+    kind, doff, dsz, foff, fsz, ioff, count = struct.unpack_from(HEADER_FMT, d, 8 + BUILD_ID_LEN)
+    files = {}
+    i = foff
     try:
-        while i < len(d):
-            size = struct.unpack_from("<Q", d, i)[0]
-            if d[i + 12 : i + 16] == b"src/":
-                fl = struct.unpack_from("<I", d, i + 8)[0]
-                fname = d[i + 12 : i + 12 + fl].decode()
-                j = i + 12 + fl
-                line = struct.unpack_from("<i", d, j)[0]
-                j += 4
-                if j + size > len(d):
-                    raise CheckpointFormatError("%s: file block at %#x runs past the end" % (name, i))
-                out.append(Block(fname, line, 0, "file", bytes(d[j : j + size])))
-                i = j + size
-                continue
-            if d[i + 16 : i + 20] != b"src/":
-                raise CheckpointFormatError("%s: unparseable block header at %#x" % (name, i))
-            tag = struct.unpack_from("<I", d, i + 8)[0]
-            fl = struct.unpack_from("<I", d, i + 12)[0]
-            fname = d[i + 16 : i + 16 + fl].decode()
-            j = i + 16 + fl
-            line = struct.unpack_from("<i", d, j)[0]
-            j += 4
-            flag = d[j]
-            j += 1
-            if flag == 0:
-                data = bytes(d[j : j + size])
-                j += size
-            else:
-                cs = struct.unpack_from("<Q", d, j)[0]
-                j += 8
-                data = rle_decode(d[j : j + cs])
-                j += cs
-            if j > len(d) or len(data) != size:
-                raise CheckpointFormatError("%s: data block at %#x is truncated" % (name, i))
-            out.append(Block(fname, line, tag, "data", data))
-            i = j
-    except (struct.error, IndexError, UnicodeDecodeError) as e:
-        raise CheckpointFormatError("%s: truncated or corrupt at %#x (%s)" % (name, i, e))
+        while i < foff + fsz:
+            il = struct.unpack_from("<I", d, i)[0]
+            fid = d[i + 4 : i + 4 + il].decode()
+            size = struct.unpack_from("<Q", d, i + 4 + il)[0]
+            j = i + 4 + il + 8
+            if j + size > foff + fsz:
+                raise CheckpointFormatError("%s: file %s runs past the files section" % (name, fid))
+            files[fid] = bytes(d[j : j + size])
+            i = j + size
+    except (struct.error, UnicodeDecodeError) as e:
+        raise CheckpointFormatError("%s: corrupt files section (%s)" % (name, e))
+    return bytes(d[doff : doff + dsz]), files
+
+
+def read_index(d, name="checkpoint"):
+    """[(part name, offset, size)] from the index of the checkpoint in `d`,
+    in file order."""
+    if d[:8] != MAGIC:
+        raise CheckpointFormatError("%s: not a checkpoint this reader walks (%r)" % (name, d[:8]))
+    if len(d) < HEADER_LEN:
+        raise CheckpointFormatError("%s: too short for a header" % name)
+    kind, doff, dsz, foff, fsz, ioff, count = struct.unpack_from(HEADER_FMT, d, 8 + BUILD_ID_LEN)
+    if ioff + count * INDEX_LEN != len(d) or foff + fsz > ioff or doff + dsz > foff or doff < HEADER_LEN:
+        raise CheckpointFormatError("%s: sections out of order or outside the file" % name)
+    parts = []
+    for i in range(count):
+        pname, off, size, flags = struct.unpack_from(INDEX_FMT, d, ioff + i * INDEX_LEN)
+        pname = pname.rstrip(b"\0").decode()
+        if flags or off < foff + fsz or off + size > ioff:
+            raise CheckpointFormatError("%s: corrupt index entry %d (%s)" % (name, i, pname))
+        parts.append((pname, off, size))
+    return sorted(parts, key=lambda p: p[1])
+
+
+def decode_bytes(d, name="checkpoint"):
+    """[Block] for every block of the checkpoint held in `d`: the description,
+    each file, then part by part in file order."""
+    desc, files = read_sections(d, name)
+    out = [Block("(description)", 0, 0, "data", desc)]
+    for n, fid in enumerate(sorted(files)):
+        out.append(Block("(files)", n, 0, "file:" + fid, files[fid]))
+    for pname, off, size in read_index(d, name):
+        i, end, n = off, off + size, 0
+        try:
+            while i < end:
+                bsize, tag, enc = struct.unpack_from("<QIB", d, i)
+                j = i + 13
+                if enc == ENC_RAW:
+                    data = bytes(d[j : j + bsize])
+                    j += bsize
+                elif enc == ENC_RLE:
+                    cs = struct.unpack_from("<Q", d, j)[0]
+                    j += 8
+                    data = rle_decode(d[j : j + cs])
+                    j += cs
+                else:
+                    raise CheckpointFormatError("%s: part %s block %d has encoding %d" % (name, pname, n, enc))
+                if j > end or len(data) != bsize:
+                    raise CheckpointFormatError("%s: part %s block %d runs past the part" % (name, pname, n))
+                out.append(Block(pname, n, tag, "data", data))
+                i = j
+                n += 1
+        except (struct.error, IndexError) as e:
+            raise CheckpointFormatError("%s: part %s truncated or corrupt at %#x (%s)" % (name, pname, i, e))
     return out
 
 
 def decode_blocks(path):
-    """[Block] for every block of the v2 checkpoint at `path`."""
+    """[Block] for every block of the checkpoint at `path`."""
     with open(path, "rb") as f:
         return decode_bytes(f.read(), path)
+
+
+def block_name(b):
+    # How a block is named in a report: its part and its ordinal there.
+    return "%s#%d" % (b.part or "(unnamed)", b.ordinal)
 
 
 def is_storage_block(b):
     # Host-side backing-file bookkeeping (instance paths, delta ids): not
     # guest state.  The guest-visible disk content is driven by the very
     # RAM/register timeline the callers compare.
-    return "/storage/" in b.file or b.tag == STORAGE_TAG
+    return b.part in STORAGE_PARTS
 
 
 def looks_like_host_pointer(v):
@@ -145,15 +188,16 @@ def looks_like_host_pointer(v):
     return (1 << 40) <= v < (1 << 48)
 
 
-def diff_block(fname, da, db, mask_build_stamp=False):
+def diff_block(part, da, db, mask_build_stamp=False):
     """Offsets where two same-identity, same-size blocks differ, masked."""
-    # The 68040 MMU register file (cpu.c's second block, its prefix up to
-    # the bus backlink: 40 bytes, 36 on wasm32): MMUSR at +0x1c mirrors the LAST table walk (mmu040.c publishes it on every
-    # walk, not only on PTEST), and which accesses walk depends on the
-    # fast-path fill state, which the code-page marks change.  The guest
-    # only reads it from a bus-error handler, where both executors walked
-    # the same faulting address, so the word is not part of the timeline.
-    mmusr = range(0x1C, 0x20) if (fname.endswith("cpu.c") and len(da) in (36, 40)) else range(0)
+    # The 68040 MMU register file (the cpu part's second block, its prefix
+    # up to the bus backlink: 40 bytes, 36 on wasm32): MMUSR at +0x1c
+    # mirrors the LAST table walk (mmu040.c publishes it on every walk, not
+    # only on PTEST), and which accesses walk depends on the fast-path fill
+    # state, which the code-page marks change.  The guest only reads it from
+    # a bus-error handler, where both executors walked the same faulting
+    # address, so the word is not part of the timeline.
+    mmusr = range(0x1C, 0x20) if (part == "cpu" and len(da) in (36, 40)) else range(0)
     stamps = [m.span() for m in BUILD_STAMP_RE.finditer(da)] if mask_build_stamp else []
     bad = []
     n = len(da)
@@ -182,12 +226,11 @@ def diff_block(fname, da, db, mask_build_stamp=False):
 # --- self-test ---------------------------------------------------------------
 
 
-def _data_block(fname, line, tag, payload, rle=False):
+def _data_block(tag, payload, rle=False):
     # Encode one data block the way checkpoint.c writes it.
-    fb = fname.encode()
-    head = struct.pack("<QII", len(payload), tag, len(fb)) + fb + struct.pack("<i", line)
+    head = struct.pack("<QI", len(payload), tag)
     if not rle:
-        return head + b"\0" + payload
+        return head + bytes([ENC_RAW]) + payload
     # One repeat run per byte value change: enough to exercise the decoder.
     runs = bytearray()
     k = 0
@@ -197,50 +240,62 @@ def _data_block(fname, line, tag, payload, rle=False):
             e += 1
         runs += struct.pack("<BI", 1, e - k) + payload[k : k + 1]
         k = e
-    return head + b"\1" + struct.pack("<Q", len(runs)) + bytes(runs)
+    return head + bytes([ENC_RLE]) + struct.pack("<Q", len(runs)) + bytes(runs)
 
 
-def _file_block(fname, line, payload):
-    fb = fname.encode()
-    return struct.pack("<QI", len(payload), len(fb)) + fb + struct.pack("<i", line) + payload
+def _image(parts, desc=b"", files=()):
+    # parts: [(name, bytes)] -> a whole checkpoint, parts in that order,
+    # after the description and the files [(id, bytes)].
+    sect = bytearray()
+    for fid, data in files:
+        sect += struct.pack("<I", len(fid)) + fid.encode() + struct.pack("<Q", len(data)) + data
+    blocks_off = HEADER_LEN + len(desc) + len(sect)
+    body = bytearray()
+    index = bytearray()
+    for pname, data in parts:
+        index += struct.pack(INDEX_FMT, pname.encode(), blocks_off + len(body), len(data), 0)
+        body += data
+    ioff = blocks_off + len(body)
+    head = MAGIC + b"\0" * BUILD_ID_LEN + struct.pack(
+        HEADER_FMT, 1, HEADER_LEN, len(desc), HEADER_LEN + len(desc), len(sect), ioff, len(parts))
+    return bytes(head + desc + sect + body + index)
 
 
 def selftest():
     ptr_a = struct.pack("<Q", 0x5555_1234_5678)
     ptr_b = struct.pack("<Q", 0x7FFF_8765_4321)
-    cpu_a = b"\x11" * 0x1C + b"\xAA" * 4 + b"\x22" * 16
-    cpu_b = b"\x11" * 0x1C + b"\xBB" * 4 + b"\x22" * 16
+    cpu_a = b"\x11" * 0x1C + b"\xAA" * 4 + b"\x22" * 8
+    cpu_b = b"\x11" * 0x1C + b"\xBB" * 4 + b"\x22" * 8
     ram_a = b"\0" * 64 + b"GSDisk build Nov 19 2026 10:00:00" + b"\0" * 7
     ram_b = b"\0" * 64 + b"GSDisk build Nov 20 2026 11:22:33" + b"\0" * 7
 
     def image(cpu, ptr, ram, guest):
-        return (MAGIC + b"\0" * 20
-                + _file_block("src/core/memory/rom.c", 10, b"ROM!")
-                + _data_block("src/core/cpu/cpu.c", 40, tag_hash("cpu"), cpu)
-                + _data_block("src/core/peripherals/via.c", 77, tag_hash("via"), ptr + guest)
-                + _data_block("src/core/memory/memory.c", 90, tag_hash("ram"), ram, rle=True)
-                + _data_block("src/core/storage/image.c", 5, tag_hash("image"), b"/tmp/a"))
+        return _image([
+            ("memory", _data_block(tag_hash("ram"), ram, rle=True)),
+            ("cpu", _data_block(tag_hash("cpu"), b"\0" * 4) + _data_block(tag_hash("cpu"), cpu)),
+            ("via1", _data_block(tag_hash("via"), ptr + guest)),
+            ("images", _data_block(0, b"/tmp/a")),
+        ], desc=b"plus", files=[("rom-4-0", b"ROM!")])
 
     a = decode_bytes(image(cpu_a, ptr_a, ram_a, b"\1\2"), "a")
     b = decode_bytes(image(cpu_b, ptr_b, ram_b, b"\1\3"), "b")
-    assert [x.kind for x in a] == ["file", "data", "data", "data", "data"], a
-    assert a[0] == Block("src/core/memory/rom.c", 10, 0, "file", b"ROM!")
-    assert a[3].data == ram_a, "RLE decode"
-    assert is_storage_block(a[4]) and not is_storage_block(a[3])
-    assert diff_block(a[1].file, a[1].data, b[1].data) == [], "MMUSR masked"
-    assert diff_block(a[2].file, a[2].data, b[2].data) == [9], "host pointer masked, guest byte kept"
-    assert diff_block(a[3].file, a[3].data, b[3].data) != [], "stamp kept by default"
-    assert diff_block(a[3].file, a[3].data, b[3].data, mask_build_stamp=True) == []
-    try:
-        decode_bytes(b"GSCHKPT1" + b"\0" * 20, "old")
-        raise AssertionError("v1 accepted")
-    except CheckpointFormatError:
-        pass
-    try:
-        decode_bytes(image(cpu_a, ptr_a, ram_a, b"\1\2")[:-3], "cut")
-        raise AssertionError("truncated file accepted")
-    except CheckpointFormatError:
-        pass
+    assert [x.kind for x in a] == ["data", "file:rom-4-0", "data", "data", "data", "data", "data"], a
+    assert a[0].part == "(description)" and a[0].data == b"plus" and a[1].data == b"ROM!"
+    a, b = a[1:], b[1:]
+    assert a[1].data == ram_a, "RLE decode"
+    assert block_name(a[3]) == "cpu#1"
+    assert is_storage_block(a[5]) and not is_storage_block(a[1])
+    assert diff_block(a[3].part, a[3].data, b[3].data) == [], "MMUSR masked"
+    assert diff_block(a[4].part, a[4].data, b[4].data) == [9], "host pointer masked, guest byte kept"
+    assert diff_block(a[1].part, a[1].data, b[1].data) != [], "stamp kept by default"
+    assert diff_block(a[1].part, a[1].data, b[1].data, mask_build_stamp=True) == []
+    for bad, why in ((b"GSCHKPT2" + b"\0" * 100, "old format"),
+                     (image(cpu_a, ptr_a, ram_a, b"\1\2")[:-3], "truncated index")):
+        try:
+            decode_bytes(bad, why)
+            raise AssertionError(why + " accepted")
+        except CheckpointFormatError:
+            pass
     print("gscheckpoint selftest: ok")
 
 

@@ -138,7 +138,7 @@ typedef struct mcu_state {
     uint32_t bank_size[ORWELL_MAX_BANKS]; // installed bytes in each bank (0 = empty socket)
     uint32_t bank_image_off[ORWELL_MAX_BANKS]; // where the bank lives in the flat RAM image
     int bank_count; // populated banks
-    uint32_t ram_extent; // how far up the last bank mapping reached (the next remap clears below it)
+    m68k_board_ram_t ram; // the RAM decode's claim (m68k_board.h)
 } mcu_state_t;
 
 // The MCU family's machine state (cfg->machine_context).

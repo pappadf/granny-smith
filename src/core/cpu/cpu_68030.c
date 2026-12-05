@@ -215,10 +215,6 @@ void cpu_reset_to_vector_68030(cpu_t *restrict cpu) {
     cpu->nmi_edge = 0;
     cpu->last_bus_error_pc = 0;
     g_bus_error_pending = false;
-    cpu->ssp = memory_read_uint32(0x00000000); // SSP from vector 0 (ROM via overlay)
-    cpu->a[7] = cpu->ssp;
-    cpu->pc = memory_read_uint32(0x00000004); // PC from vector 1 (ROM via overlay)
-
     // The PMMU is INSIDE the 68030, so its reset belongs here and not on the
     // board's /RESET net.  The family bus_reset handlers used to clear it --
     // the 68k board reset took an `mmu` argument for exactly this -- which put
@@ -247,6 +243,14 @@ void cpu_reset_to_vector_68030(cpu_t *restrict cpu) {
         mmu->tt1 = mmu->tt1_board ? mmu->tt1_board : (mmu->tt1 & ~0x8000u);
         mmu_invalidate_tlb(mmu);
     }
+
+    // The vectors are fetched once translation is off: the reset disables it
+    // before the first bus cycle, so logical 0 is physical 0 (ROM via the
+    // overlay).  Fetched with the PMMU still on, a guest's tables would
+    // answer for the vectors (machine.reset on a IIci running 32-bit).
+    cpu->ssp = memory_read_uint32(0x00000000); // SSP from vector 0 (ROM via overlay)
+    cpu->a[7] = cpu->ssp;
+    cpu->pc = memory_read_uint32(0x00000004); // PC from vector 1 (ROM via overlay)
 }
 
 // Generate the cpu_run_68030 decoder function using the shared template

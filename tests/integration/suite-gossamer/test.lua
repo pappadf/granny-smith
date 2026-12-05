@@ -26,48 +26,48 @@ local hd = "../../data/systems/mac_os_9_2_1_516mb_g3.img"
 
 local function g3_hd_boot(row, model)
     machine.boot{model = model, ram = 65536, rom = vars.ROM}
-    machine.rtc.time = "2026-10-01T12:00:00"
-    machine.scsi.attach_hd(hd, 0)
+    machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
+    machine.board.grackle.heathrow.scsi.bus.attach_hd(hd, 0)
     -- 12 G in, mid-boot, the g3dt row saves the fixture gossamer-checkpoint
     -- restores in a fresh process (the state it would reach itself).
-    scheduler.run(12000000000)
+    machine.scheduler.run(12000000000)
     if row == "g3dt-hd" then mac.fixture_save("g3dt-921-midboot") end
     -- Up to 12 G more: the row's frame (the desktop with the Setup Assistant
     -- open, outside the menu clock) and the startup sound, sampled every
     -- 250 M.  REGEN runs all 24 G, where the goldens were captured.
     if mac.REGEN_MODE == "1" then
-        scheduler.run(12000000000)
+        machine.scheduler.run(12000000000)
     else
         local spent = 12000000000
         while spent < 24000000000 do
-            scheduler.run(250000000)
+            machine.scheduler.run(250000000)
             spent = spent + 250000000
-            if machine.sound.frames > 110000 and machine.screen.matches(F"goldens/${row}.png", 0, 440, 20, 640) then break end
+            if machine.board.grackle.heathrow.sound.frames > 110000 and machine.screen.matches(F"goldens/${row}.png", 0, 440, 20, 640) then break end
         end
     end
 
     -- The disk is the startup volume, and startup finished without a
     -- system error.
-    assert(debug.mac.globals.read("BootDrive") == 0x8023, F"${row}: BootDrive ${debug.mac.globals.read(\"BootDrive\"):04x}, not the SCSI volume")
-    assert(debug.mac.globals.read("DSErrCode") == 0, F"${row}: system error ${debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
+    assert(machine.debug.mac.globals.read("BootDrive") == 0x8023, F"${row}: BootDrive ${machine.debug.mac.globals.read(\"BootDrive\"):04x}, not the SCSI volume")
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"${row}: system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
 
     -- The startup sound played past the ROM's boot beep (101,080 frames).
-    echo(F"${row}: sound frames=${machine.sound.frames} peak=${machine.sound.peak}")
-    assert(machine.sound.frames > 110000, F"${row}: no startup sound after the boot beep (frames ${machine.sound.frames})")
+    echo(F"${row}: sound frames=${machine.board.grackle.heathrow.sound.frames} peak=${machine.board.grackle.heathrow.sound.peak}")
+    assert(machine.board.grackle.heathrow.sound.frames > 110000, F"${row}: no startup sound after the boot beep (frames ${machine.board.grackle.heathrow.sound.frames})")
 
     gs.try(function() return machine.screen.save(F"${mac.RESULTS_DIR}/${row}.png") end, nil)
     mac.check_ex(F"goldens/${row}.png", 0, 440, 20, 640)
-    mac.report_perf(F"suite-gossamer/${row}", scheduler.instr_count)
+    mac.report_perf(F"suite-gossamer/${row}", machine.scheduler.instr_count)
 end
 
 g3_hd_boot("g3dt-hd", "pmg3dt")
 
 -- --- g3dt-floppy -------------------------------------------------------------
-assert(machine.floppy.drive[0].insert("../../data/systems/ans_nt_boot_floppy_daea7d6.img", false), "g3dt-floppy: insert the 1.44 MB disk")
+assert(machine.board.grackle.heathrow.floppy.drive[0].insert("../../data/systems/ans_nt_boot_floppy_daea7d6.img", false), "g3dt-floppy: insert the 1.44 MB disk")
 mac.run_until_match_ex("goldens/g3dt-floppy.png", 0, 440, 20, 640, 6000000000, 250000000)
 gs.try(function() return machine.screen.save(F"${mac.RESULTS_DIR}/g3dt-floppy.png") end, nil)
 mac.check_ex("goldens/g3dt-floppy.png", 0, 440, 20, 640)
-mac.report_perf("suite-gossamer/g3dt-floppy", scheduler.instr_count)
+mac.report_perf("suite-gossamer/g3dt-floppy", machine.scheduler.instr_count)
 
 g3_hd_boot("g3mt-hd", "pmg3mt")
 echo("suite-gossamer: both models boot Mac OS 9.2.1 to the desktop")

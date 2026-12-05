@@ -1113,7 +1113,7 @@ void pci_seat_slots(pci_root_t *root, checkpoint_t *cp) {
             device_part_close(root->cfg, cp, dev, part);
         }
     }
-    // machine.pci's tree is built by the swap step (system_swap_in), like
+    // machine.pci's tree is built by the install step (system_install), like
     // machine.nubus's.
 }
 
@@ -1170,9 +1170,22 @@ static int pci_collect(pci_root_t *root, pci_device_t **out, int max) {
 static void pci_device_part_save(void *obj, checkpoint_t *cp) {
     pci_device_t *dev = obj;
     checkpoint_write_blob(cp, dev->rom, dev->rom ? (uint32_t)dev->rom_size : 0, "pci.rom");
+}
+
+// A device's config header and state, its own part after its ROM's.
+static void pci_device_state_save(void *obj, checkpoint_t *cp) {
+    pci_device_t *dev = obj;
     system_write_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
     if (dev->ops && dev->ops->checkpoint_save)
         dev->ops->checkpoint_save(dev, cp);
+}
+
+// A device's config header and state, loaded over the device as built.
+static void pci_device_state_load(void *obj, checkpoint_t *cp) {
+    pci_device_t *dev = obj;
+    system_read_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
+    if (dev->ops && dev->ops->checkpoint_restore)
+        dev->ops->checkpoint_restore(dev, cp);
 }
 
 // Open the part `name` and, on a restore, read the expansion ROM its block
@@ -1187,15 +1200,13 @@ static void device_part_open(config_t *cfg, checkpoint_t *cp, const char *name, 
     *rom = (rom_image_t){.data = data, .size = size};
 }
 
-// Read the rest of a built device's block -- its config header and state --
-// and register it as the open part.
+// Register a built device as the open part (its ROM), and its config header
+// and state as the part "<name>.state", loaded once the machine is built.
 static void device_part_close(config_t *cfg, checkpoint_t *cp, pci_device_t *dev, const char *name) {
-    if (cp) {
-        system_read_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
-        if (dev->ops && dev->ops->checkpoint_restore)
-            dev->ops->checkpoint_restore(dev, cp);
-    }
     machine_part(cfg, cp, name, pci_device_part_save, dev);
+    char state[40];
+    snprintf(state, sizeof state, "%s.state", name);
+    machine_part_obj(cfg, cp, state, pci_device_state_save, pci_device_state_load, dev);
 }
 
 void pci_device_part(config_t *cfg, checkpoint_t *cp, pci_device_t *dev, const char *name) {

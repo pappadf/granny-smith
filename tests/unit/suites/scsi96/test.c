@@ -206,6 +206,12 @@ void scsi_bus_arm_select_timeout(struct scsi *bus, uint64_t ns, void (*fn)(void 
         fn(ctx);
 }
 
+// The bus's path names the chip's event type (scsi_53c96_attach_bus)
+const char *scsi_bus_path(const struct scsi *bus) {
+    (void)bus;
+    return "machine.scsi";
+}
+
 void scsi_bus_cancel_select_timeout(struct scsi *bus) {
     (void)bus;
 }
@@ -243,9 +249,10 @@ static uint8_t take_int(void) {
 
 static void setup(void) {
     mock_reset();
-    chip = scsi_53c96_init(NULL, 25000000, NULL);
+    chip = scsi_53c96_init(NULL, 25000000);
     ASSERT_TRUE(chip != NULL);
-    scsi_53c96_set_irq_callback(chip, irq_cb, NULL);
+    line_connect(scsi_53c96_irq_line(chip), irq_cb, NULL, NULL);
+    irq_level = line_get(scsi_53c96_irq_line(chip)); // the receiver's copy, taken at connect
     scsi_53c96_attach_bus(chip, (struct scsi *)&mb);
 }
 static void teardown(void) {

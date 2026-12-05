@@ -16,7 +16,7 @@
 // initEmulator routes the attach to profile.attach rather than scsi.attach_hd.
 // A successful start (the "Machine started" toast + the Welcome screen giving
 // way to the running display) confirms the whole path: machine.boot lisa
-// (the ROM a construction argument) → profile.attach → scheduler.run.
+// (the ROM a construction argument) → profile.attach → machine.scheduler.run.
 //
 // The ROM and the Xenix ProFile image are the same artifacts the
 // lisa-xenix-install / lisa-xenix-boot integration tests use, staged under
@@ -69,7 +69,7 @@ test('configure a Lisa 2 with the Xenix ProFile and boot', async ({ page }) => {
   await start.click();
 
   // initEmulator ran the full boot sequence (machine.boot lisa →
-  // profile.attach → scheduler.run) and the Welcome screen is gone.
+  // profile.attach → machine.scheduler.run) and the Welcome screen is gone.
   await expect(page.locator('.toast .msg').filter({ hasText: 'Machine started' })).toBeVisible({
     timeout: 30_000,
   });

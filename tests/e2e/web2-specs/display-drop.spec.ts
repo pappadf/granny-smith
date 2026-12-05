@@ -179,7 +179,7 @@ async function captureCheckpoint(page: Page): Promise<{ bytes: Uint8Array; saved
 
   await page.locator('button.ptab[data-tab="terminal"]').click();
   await expect(page.locator('.console')).toBeVisible({ timeout: 15_000 });
-  await terminalRun(page, 'scheduler.stop');
+  await terminalRun(page, 'machine.scheduler.stop');
   await page.waitForTimeout(500);
   const savedInstr = await readInstr(page);
   expect(savedInstr).not.toBeNull();
@@ -238,7 +238,7 @@ test('checkpoint drop restores the saved machine state', async ({ page }) => {
   });
   await page.waitForTimeout(2_000);
   await page.locator('button.ptab[data-tab="terminal"]').click();
-  await terminalRun(page, 'scheduler.stop');
+  await terminalRun(page, 'machine.scheduler.stop');
   await page.waitForTimeout(500);
   const advancedInstr = await readInstr(page);
   expect(advancedInstr, 'machine should have advanced past the saved state').toBeGreaterThan(

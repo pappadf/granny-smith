@@ -62,7 +62,7 @@ mac.row("ccl-701-fd", function()
     mac.boot_finder(fill{label = "ccl-701-fd", model = "colorclassic", fd = sys_701, rtc = false,
         settle = {"stable", head = 100000000, ceiling = 600000000}})
     mac.check("goldens/ccl-701-fd-512x384-refused.png")
-    mac.report_perf("suite-v8/ccl-701-fd", scheduler.instr_count)
+    mac.report_perf("suite-v8/ccl-701-fd", machine.scheduler.instr_count)
 end)
 
 -- The LC II on its other monitor, the 12" RGB (sense 010, 512x384), at 6 MB
@@ -72,17 +72,17 @@ end)
 mac.row("lcii-12in-checkpoint", function()
     mac.boot_finder(fill{label = "lcii-12in-checkpoint", model = "lcii", ram = 6144, fd = sys_701, w = 512, h = 384,
         boot = {config = "{\"displays\":{\"builtin\":{\"monitor\":\"12in_rgb\"}}}"}})
-    assert(((machine.rbv.monp >> 3) & 7) == 2, "lcii-12in-checkpoint: MonP does not latch sense 2")
+    assert(((machine.board.rbv.monp >> 3) & 7) == 2, "lcii-12in-checkpoint: MonP does not latch sense 2")
     mac.check("goldens/lcii-12in-701-512x384x1-finder.png")
     mac.report_row("7.0.1", "builtin", "fd-boot 12in-rgb")
     assert(checkpoint.save(F"${vars.WORK_DIR}/suite-v8.gsc"), "lcii-12in-checkpoint: save failed")
     machine.boot{model = "classicii", ram = 2048, rom = ROMS.classicii.path}
     assert(checkpoint.load(F"${vars.WORK_DIR}/suite-v8.gsc"), "lcii-12in-checkpoint: load failed")
-    scheduler.run(5000000)
+    machine.scheduler.run(5000000)
     mac.wait_stable(400000000)
     assert(machine.id == "lcii" and machine.ram == 6144, "lcii-12in-checkpoint: restored machine wrong")
     mac.check("goldens/lcii-12in-701-512x384x1-finder.png")
-    mac.report_perf("suite-v8/lcii-12in-checkpoint", scheduler.instr_count)
+    mac.report_perf("suite-v8/lcii-12in-checkpoint", machine.scheduler.instr_count)
 end)
 
 mac.suite_done()

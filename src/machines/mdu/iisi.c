@@ -89,25 +89,14 @@ static void iisi_memory_layout_init(config_t *cfg) {
     // memory."  Each bank mirrors its installed size throughout its 64 MB window
     // (the boot ROM sizes a bank by that wrap).  This static (MMU-off) page table
     // models the physical map the ROM probes before it builds its PMMU tree.
-    uint32_t bank_a_pages = IISI_BANK_A_SIZE >> MEM_PAGE_SHIFT; // 1 MB / 4 KB = 256
-    m68k_board_map_mirrored(0, IISI_BANK_B_PHYS >> MEM_PAGE_SHIFT, ram_base, bank_a_pages, page_fill_68k, true);
-
-    uint8_t *bank_b = ram_base + IISI_BANK_A_SIZE;
+    memory_claim_host(cfg->memory_map, 0, IISI_BANK_B_PHYS, ram_base, IISI_BANK_A_SIZE, true, 1, "RAM bank A");
     uint32_t bank_b_size = (ram_size > IISI_BANK_A_SIZE) ? (ram_size - IISI_BANK_A_SIZE) : 0;
-    uint32_t bank_b_pages = bank_b_size >> MEM_PAGE_SHIFT;
-    uint32_t bank_b_start_page = IISI_BANK_B_PHYS >> MEM_PAGE_SHIFT;
-    uint32_t bank_b_window_pages = IISI_BANK_WINDOW >> MEM_PAGE_SHIFT;
-    m68k_board_map_mirrored(bank_b_start_page, bank_b_window_pages, bank_b, bank_b_pages, page_fill_68k, true);
-
-    uint32_t rom_pages = rom_size >> MEM_PAGE_SHIFT;
-    uint32_t rom_start_page = IISI_ROM_START >> MEM_PAGE_SHIFT;
-    uint32_t rom_end_page = IISI_ROM_END >> MEM_PAGE_SHIFT;
-    if (rom_pages > 0) {
-        for (uint32_t p = rom_start_page; p < rom_end_page && p < g_page_count; p++) {
-            uint32_t offset_in_rom = (p - rom_start_page) % rom_pages;
-            page_fill_68k(p, rom_data + (offset_in_rom << MEM_PAGE_SHIFT), false);
-        }
-    }
+    if (bank_b_size >= MEM_PAGE_SIZE)
+        memory_claim_host(cfg->memory_map, IISI_BANK_B_PHYS, IISI_BANK_WINDOW, ram_base + IISI_BANK_A_SIZE,
+                          bank_b_size & ~(uint32_t)MEM_PAGE_MASK, true, 1, "RAM bank B");
+    if (rom_size >= MEM_PAGE_SIZE)
+        memory_claim_host(cfg->memory_map, IISI_ROM_START, IISI_ROM_END - IISI_ROM_START, rom_data, rom_size, false, 1,
+                          "ROM");
 
     board_io_fill_interface(&st->io_interface);
     memory_map_add(cfg->memory_map, IISI_IO_BASE, IISI_IO_SIZE, "I/O", &st->io_interface, &st->mdu_io);
@@ -118,6 +107,7 @@ static void iisi_memory_layout_init(config_t *cfg) {
     // renders straight out of Bank A — both resolve via the normal RAM path.
 
     m68k_board_overlay_init_line(&st->overlay, cfg, cfg->machine->name);
+    m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
 

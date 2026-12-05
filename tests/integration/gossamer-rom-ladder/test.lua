@@ -27,13 +27,13 @@ local function ladder(label, compat, fcr)
     -- 700M instructions: the boot program, the boot beep, Open Firmware's
     -- probe and device tree, the NanoKernel's init, and the 68k Start
     -- Manager through its media hunt.
-    scheduler.run(1400000000)
+    machine.scheduler.run(1400000000)
 
     -- The boot program ORs $00040E0C into PICR1 (the PICR1/PICR2 writes at
     -- the top of the boot program) and fills L2CR from its by-PID table:
     -- PID 1 (the desktop) is $A9100000, written only after the L2
     -- invalidate's L2IP handshake completes.
-    assert((machine.grackle.picr1 & 0x00040E0C) == 0x00040E0C, F"G1 ${label}: PICR1 bits the boot program sets are missing")
+    assert((machine.board.grackle.picr1 & 0x00040E0C) == 0x00040E0C, F"G1 ${label}: PICR1 bits the boot program sets are missing")
     assert(machine.cpu.l2cr == 0xA9100000, F"G1 ${label}: L2CR != the PID-1 table value $A9100000 (handshake never completed)")
 
     -- --- G2: Heathrow found and configured ----------------------------------
@@ -41,8 +41,8 @@ local function ladder(label, compat, fcr)
     -- memory decode through Grackle's configuration space.
     -- (Bit 0, `in_use_led` in Open Firmware's FCR bit-names list, is Mac
     -- OS's to set later in the boot, so it is left out.)
-    assert((machine.heathrow.fcr & 0xFFFFFFFE) == fcr, F"G2 ${label}: Heathrow FCR != the boot program's value")
-    assert(machine.heathrow.clear_mode == 1, F"G2 ${label}: Heathrow never switched to the NanoKernel acknowledge mode")
+    assert((machine.board.grackle.heathrow.fcr & 0xFFFFFFFE) == fcr, F"G2 ${label}: Heathrow FCR != the boot program's value")
+    assert(machine.board.grackle.heathrow.clear_mode == 1, F"G2 ${label}: Heathrow never switched to the NanoKernel acknowledge mode")
 
     -- --- G3: the board register ---------------------------------------------
     -- Desktop, PID 1, bus code 6 (66.82 MHz), SWIM3 floppy, burst ROM.
@@ -51,18 +51,18 @@ local function ladder(label, compat, fcr)
     -- --- G4: RAM sized from SPD over Cuda I2C ---------------------------------
     -- One 64 MB DIMM in slot 0: its SPD says 12 rows, 9 columns, 4 banks, one
     -- side, and the boot program turns that into bank 0 = 64 MB with MEMGO.
-    assert(machine.grackle.bank_enable == 0x01, F"G4 ${label}: Grackle bank enables != bank 0 only")
-    assert((machine.grackle.mccr1 & 0x00080000) ~= 0, F"G4 ${label}: MCCR1 MEMGO never set")
-    assert(machine.grackle.ram_decoded == 0x04000000, F"G4 ${label}: Grackle decodes ${machine.grackle.ram_decoded:x} bytes, not 64 MB")
+    assert(machine.board.grackle.bank_enable == 0x01, F"G4 ${label}: Grackle bank enables != bank 0 only")
+    assert((machine.board.grackle.mccr1 & 0x00080000) ~= 0, F"G4 ${label}: MCCR1 MEMGO never set")
+    assert(machine.board.grackle.ram_decoded == 0x04000000, F"G4 ${label}: Grackle decodes ${machine.board.grackle.ram_decoded:x} bytes, not 64 MB")
 
     -- --- G5: Open Firmware ran and wrote its NVRAM configuration --------------
-    assert(machine.nvram.peek(0x1800) == 0x12, F"G5 ${label}: Open Firmware's configuration header missing at NVRAM $1800")
+    assert(machine.board.grackle.heathrow.nvram.peek(0x1800) == 0x12, F"G5 ${label}: Open Firmware's configuration header missing at NVRAM $1800")
 
     -- --- G6: the device tree identifies the machine ---------------------------
     -- Read back from Open Firmware's live workspace in low RAM; the whole
     -- tree is compared against a real machine's dump in gossamer-device-tree.
-    assert(#debug.find.str(compat, 0x0, 0x400000) > 0, F"G6 ${label}: root compatible ${compat} missing from the OF tree")
-    assert(#debug.find.str("timebase-frequency", 0x0, 0x400000) > 0, F"G6 ${label}: cpu node has no timebase-frequency")
+    assert(#machine.debug.find.str(compat, 0x0, 0x400000) > 0, F"G6 ${label}: root compatible ${compat} missing from the OF tree")
+    assert(#machine.debug.find.str("timebase-frequency", 0x0, 0x400000) > 0, F"G6 ${label}: cpu node has no timebase-frequency")
 
     -- --- G7: the NanoKernel and the 68k emulator on a 750 ---------------------
     -- The kernel's MMU layout for 64 MB (HTAB at $03FC0000, HTABMASK 3), and
@@ -72,8 +72,8 @@ local function ladder(label, compat, fcr)
     -- valid at power-on (a new board carries a formatted one); the first boot
     -- after Open Firmware formats a blank store ends $80000 higher.
     assert(machine.cpu.sdr1 == 0x03FC0003, F"G7 ${label}: SDR1 not at the 64 MB layout")
-    assert(debug.mac.globals.read("ROMBase") == 0xFFC00000, F"G7 ${label}: 68k low memory not initialized (ROMBase)")
-    assert(debug.mac.globals.read("MemTop") == 0x03F2E000, F"G7 ${label}: MemTop not at the 64 MB layout")
+    assert(machine.debug.mac.globals.read("ROMBase") == 0xFFC00000, F"G7 ${label}: 68k low memory not initialized (ROMBase)")
+    assert(machine.debug.mac.globals.read("MemTop") == 0x03F2E000, F"G7 ${label}: MemTop not at the 64 MB layout")
     assert(machine.memory.peek.b(0xCB3) == 0x7F, F"G7 ${label}: BoxFlag != $7F")
     assert(machine.memory.peek.l(0x1D4) == 0xF3016000, F"G7 ${label}: VIA1 base in low memory != Heathrow +$16000")
     assert(machine.memory.peek.w(0xD00) ~= 0, F"G7 ${label}: TimeDBRA calibration missing")
@@ -84,7 +84,7 @@ end
 -- ============================================================================
 machine.boot{model = "pmg3dt", ram = 65536, rom = vars.ROM}
 -- Record the whole boot's audio: G10 matches the boot beep against a golden.
-machine.sound.capture.start()
+machine.board.grackle.heathrow.sound.capture.start()
 ladder("Rev C", "AAPL,PowerMac G3", 0x01BEFFFA)
 
 -- --- G10: the boot beep through Screamer + DBDMA channel 8 --------------------
@@ -96,9 +96,9 @@ ladder("Rev C", "AAPL,PowerMac G3", 0x01BEFFFA)
 -- $2B60, 404,320 bytes) through channel 8, polling it to its STOP.  The
 -- capture matches a golden WAV sample-exactly (REGEN=1 regenerates).
 mac.check_sound("boot-beep.wav", 101080)
-assert(machine.sound.peak >= 2000, F"G10: beep rendered silent (peak ${machine.sound.peak})")
-assert(machine.sound.sample_rate == 44100, "G10: sound rate != the beep's 44100")
-assert(machine.sound.out_enabled == false, "G10: channel 8 still draining after the beep")
+assert(machine.board.grackle.heathrow.sound.peak >= 2000, F"G10: beep rendered silent (peak ${machine.board.grackle.heathrow.sound.peak})")
+assert(machine.board.grackle.heathrow.sound.sample_rate == 44100, "G10: sound rate != the beep's 44100")
+assert(machine.board.grackle.heathrow.sound.out_enabled == false, "G10: channel 8 still draining after the beep")
 -- The channel parks ON the STOP descriptor (the 14th, RAM $E0) with RUN set
 -- and ACTIVE clear.  (Raw bus peeks of the little-endian registers.)
 assert(machine.memory.peek.l(0xF3008804) == 0x00800000, "G10: ch8 not parked RUN|!ACTIVE after the beep")
@@ -109,14 +109,14 @@ assert(machine.memory.peek.l(0xF300880C) == 0xE0000000, "G10: ch8 cmdptr not on 
 -- acknowledge -> the emulated 68k's level-1 handler incrementing Ticks.  The
 -- band allows service jitter, not clock error: expected ticks = cycles x
 -- 60.15 / 267.28 MHz.  Time is Cuda's one-second RTC packet arriving.
-assert(debug.mac.globals.read("Ticks") ~= 0, "G8: 68k tick handler not running (Ticks)")
-local k0 = debug.mac.globals.read("Ticks")
-local t0 = debug.mac.globals.read("Time")
-local c0 = scheduler.cycles
-scheduler.run(800000000)
-local dticks = debug.mac.globals.read("Ticks") - k0
-local dtime = debug.mac.globals.read("Time") - t0
-local dcyc = scheduler.cycles - c0
+assert(machine.debug.mac.globals.read("Ticks") ~= 0, "G8: 68k tick handler not running (Ticks)")
+local k0 = machine.debug.mac.globals.read("Ticks")
+local t0 = machine.debug.mac.globals.read("Time")
+local c0 = machine.scheduler.cycles
+machine.scheduler.run(800000000)
+local dticks = machine.debug.mac.globals.read("Ticks") - k0
+local dtime = machine.debug.mac.globals.read("Time") - t0
+local dcyc = machine.scheduler.cycles - c0
 local expect = dcyc * 6015 // 100 // 267280000
 assert(dticks >= expect - 10, F"G8: tick rate low (${dticks} vs ~${expect})")
 assert(dticks <= expect + 10, F"G8: tick rate high (${dticks} vs ~${expect})")
@@ -131,7 +131,7 @@ local revc_pc = machine.cpu.pc
 -- and the hardware cursor, and QuickDraw paints the desktop through the
 -- chip's big-endian aperture (BAR0 + 8 MB, assigned at $81000000 here) at
 -- its $480 start offset.
-assert(debug.mac.globals.read("ScrnBase") == 0x81800480, "G11: ScrnBase not in the Rage Pro's big-endian aperture")
+assert(machine.debug.mac.globals.read("ScrnBase") == 0x81800480, "G11: ScrnBase not in the Rage Pro's big-endian aperture")
 mac.check("gray-desktop.png")
 
 -- --- G12: the multiple-scan displays sense as Apple's codes -----------------
@@ -141,9 +141,9 @@ mac.check("gray-desktop.png")
 -- ATI driver offering 640 x 480 alone.
 local function multiscan(monitor, ext)
     machine.boot{model = "pmg3dt", ram = 65536, rom = vars.ROM, config = F"{\"displays\":{\"builtin\":{\"monitor\":\"${monitor}\"}}}"}
-    scheduler.run(1400000000)
-    assert(machine.pci.slot[4].card.monitor.sensed_primary == 6, F"G12 ${monitor}: primary sense != 6")
-    assert(machine.pci.slot[4].card.monitor.sensed_extended == ext, F"G12 ${monitor}: extended sense != ${ext:02x}")
+    machine.scheduler.run(1400000000)
+    assert(machine.board.grackle.slot[4].card.monitor.sensed_primary == 6, F"G12 ${monitor}: primary sense != 6")
+    assert(machine.board.grackle.slot[4].card.monitor.sensed_extended == ext, F"G12 ${monitor}: extended sense != ${ext:02x}")
 end
 multiscan("multiscan_15", 0x03)
 multiscan("multiscan_17", 0x0B)
@@ -156,7 +156,7 @@ multiscan("multiscan_20", 0x23)
 -- 14" every other code falls back to; else Mac OS keeps the built-in video as
 -- its main screen, menu bar and all, on a monitor nobody sees.
 machine.boot{model = "pmg3dt", ram = 65536, rom = vars.ROM, config = "{\"displays\":{\"builtin\":{\"monitor\":\"none\"}}}"}
-assert(machine.pci.slot[4].card.monitor.id == "none", F"G13: the unplugged built-in port straps ${machine.pci.slot[4].card.monitor.id}")
+assert(machine.board.grackle.slot[4].card.monitor.id == "none", F"G13: the unplugged built-in port straps ${machine.board.grackle.slot[4].card.monitor.id}")
 
 -- ============================================================================
 -- Rev A — Open Firmware 2.0f1, the same board program: G1-G7

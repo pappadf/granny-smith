@@ -68,9 +68,8 @@ static int q700_build_devices(config_t *cfg, checkpoint_t *cp) {
     // E/PDS, video, Ethernet).
     quadra040_idle_lines(cfg, desc->via1_pa_model | 1u);
 
-    machine_part_begin(cfg, cp, "adb");
-    cfg->adb = adb_init(cfg->via1, cfg->scheduler, cp);
-    machine_part(cfg, cp, "adb", part_save_adb, cfg->adb);
+    cfg->adb = adb_init(cfg->via1, cfg->scheduler);
+    machine_part_adb(cfg, cp, true);
 
     machine_part_images(cfg, cp);
 

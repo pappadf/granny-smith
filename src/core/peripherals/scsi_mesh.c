@@ -141,8 +141,7 @@ LOG_USE_CATEGORY_NAME("mesh");
 // The GC line follows the masked interrupt summary (level semantics —
 // grand_central.c's change law turns edges AND clears into latches).
 static void mesh_update_irq(mesh_t *m) {
-    if (m->irq_cb)
-        m->irq_cb(m->irq_ctx, (m->interrupt & m->intr_mask) != 0);
+    line_set(&m->irq, (m->interrupt & m->intr_mask) != 0);
     // The interrupt bits are also the channel-10 DBDMA s-bits
     // (mesh_dbdma_s_bits): a channel held by a WAIT on them re-evaluates.
     if (m->dbdma_status_kick)
@@ -1014,8 +1013,7 @@ void mesh_reset(mesh_t *m) {
     // line and no DBDMA kick, and the Power Macintosh never finds a boot drive.
     memset(m, 0, offsetof(mesh_t, bus));
     m->sync_params = 2; // ASYNC_PARAMS power-on default
-    if (m->irq_cb)
-        m->irq_cb(m->irq_ctx, false);
+    line_set(&m->irq, false);
 }
 
 // ============================================================================
@@ -1028,21 +1026,22 @@ void mesh_reset(mesh_t *m) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(mesh_t, bus);
 
-mesh_t *mesh_init(struct scheduler *sched, checkpoint_t *cp) {
+mesh_t *mesh_init(struct scheduler *sched) {
     mesh_t *m = (mesh_t *)calloc(1, sizeof(mesh_t));
     if (!m)
         return NULL;
     m->sched = sched;
     if (sched)
         scheduler_new_event_type(sched, "mesh", m, "dma_pump", &mesh_pump_event);
-    if (cp) {
-        // The plain-data block only.  The pointers below it stay NULL and are
-        // re-bound by the machine (mesh_attach_bus, mesh_set_irq_callback,
-        // mesh_set_dbdma_kick).
-        checkpoint_load_prefix(cp, m, mesh_t);
-        m->sched = sched;
-    }
     return m;
+}
+
+void mesh_load(mesh_t *m, checkpoint_t *cp) {
+    // The plain-data block only; the pointers below it stay as built (the
+    // bus, the interrupt line's connection, the DMA kick).
+    checkpoint_load_prefix(cp, m, mesh_t);
+    // The interrupt output's level, restored with the chip (no receiver call)
+    line_restore(&m->irq, (m->interrupt & m->intr_mask) != 0);
 }
 
 void mesh_delete(mesh_t *m) {
@@ -1070,15 +1069,8 @@ void mesh_attach_bus(mesh_t *m, struct scsi *bus) {
         m->bus = bus;
 }
 
-void mesh_set_irq_callback(mesh_t *m, mesh_irq_cb cb, void *ctx) {
-    if (!m)
-        return;
-    m->irq_cb = cb;
-    m->irq_ctx = ctx;
-    // Re-drive the current level so a restore re-establishes the machine's
-    // input, the same thing scsi_53c96_set_irq_callback does.
-    if (cb)
-        cb(ctx, (m->interrupt & m->intr_mask) != 0);
+line_t *mesh_irq_line(mesh_t *m) {
+    return m ? &m->irq : NULL;
 }
 
 void mesh_set_dbdma_kick(mesh_t *m, mesh_dbdma_kick_cb cb, void *ctx) {

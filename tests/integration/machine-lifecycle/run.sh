@@ -27,7 +27,7 @@ echo "Step 1: Cold boot → run 5M cycles → save checkpoint"
 
 cat > "$TEST_TMPDIR/step1.lua" << 'INNER'
 -- Boot from ROM, run 5M cycles, save state, quit
-scheduler.run(5000000)
+machine.scheduler.run(5000000)
 assert(checkpoint.save("CHECKPOINT_PLACEHOLDER"), "step1 checkpoint save failed")
 quit()
 INNER
@@ -55,7 +55,7 @@ cat > "$TEST_TMPDIR/step2.lua" << 'INNER'
 -- Load saved checkpoint (exercises system_destroy + system_create restore path)
 assert(checkpoint.load("CHECKPOINT_PLACEHOLDER"), "step2 checkpoint load failed")
 -- Run 1M more cycles from restored state
-scheduler.run(1000000)
+machine.scheduler.run(1000000)
 quit()
 INNER
 sed -i "s|CHECKPOINT_PLACEHOLDER|$CHECKPOINT_FILE|g" "$TEST_TMPDIR/step2.lua"

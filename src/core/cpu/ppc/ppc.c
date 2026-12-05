@@ -7,6 +7,7 @@
 // ppc_run.c; model-specific behavior is discriminated on ppc_t.cpu_model.
 
 #include "ppc_internal.h"
+#include "ppc_jit.h" // g_ppc_decode_gen
 #include "ppc_softfp.h"
 #include "ppc_spr.h"
 
@@ -35,7 +36,7 @@ LOG_USE_CATEGORY_NAME("ppc");
 // These must stay at file scope: a block-scope `static const class_desc_t x;`
 // is not a declaration of the file-scope object, it is a *new* zero-filled
 // one that shadows it, so object_new() would bind an empty member table.
-static const class_desc_t ppc_cpu_class;
+static const class_desc_t *ppc_class_for(int model);
 static const class_desc_t ppc_mmu_class;
 static const class_desc_t ppc_fpu_class;
 
@@ -830,6 +831,16 @@ static void ppc_hook_selected(void *ctx) {
     ppc_update_active_maps((ppc_t *)ctx); // the active pair follows the MSR, not the sprint
 }
 
+// The physical decode changed under the MMU (memory_decode_changed): its
+// translation TLB, translated fills, fetch window and fetch TLB describe
+// host pages that may have moved, and so do the JIT's real-mode
+// translations.
+uint32_t g_ppc_decode_gen;
+static void ppc_hook_decode_changed(void *ctx) {
+    ppc_mmu_invalidate_all((ppc_t *)ctx);
+    g_ppc_decode_gen++;
+}
+
 memory_cpu_hooks_t ppc_memory_hooks(ppc_t *p) {
     // The fetch TLB keeps predecoded block pointers across sprints: drop
     // them with the blocks when the pool is freed.
@@ -841,6 +852,7 @@ memory_cpu_hooks_t ppc_memory_hooks(ppc_t *p) {
                                 .map_changed = ppc_fastpath_changed,
                                 .logical_xlate = ppc_hook_logical_xlate,
                                 .selected = ppc_hook_selected,
+                                .decode_changed = ppc_hook_decode_changed,
                                 .ctx = p,
                                 .dev_entries_phys = true};
 }
@@ -869,7 +881,7 @@ static const char *ppc_pd_id_name(uint16_t id) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(ppc_t, cpu_object);
 
-ppc_t *ppc_init(checkpoint_t *checkpoint, int cpu_model) {
+ppc_t *ppc_init(int cpu_model) {
     ppc_t *p = (ppc_t *)malloc(sizeof(ppc_t));
     if (!p)
         return NULL;
@@ -877,29 +889,12 @@ ppc_t *ppc_init(checkpoint_t *checkpoint, int cpu_model) {
     g_pd_t0_first[PD_ARCH_PPC] = PPD_FIRST;
     assert(cpu_model == CPU_MODEL_PPC601 || cpu_model == CPU_MODEL_PPC604 || cpu_model == CPU_MODEL_PPC750);
 
-    if (checkpoint) {
-        // The stream carries the prefix only; the pointer section is not in
-        // it, so zero the whole struct first and let the read fill the front.
-        // The bindings below are then rebuilt for THIS machine (the cpu.c
-        // same-process-restore double-free precedent).
-        memset(p, 0, sizeof(ppc_t));
-        checkpoint_load_prefix(checkpoint, p, ppc_t);
-        p->tick_mul = p->tick_div = 0;
-        g_mem_lines = p->dlines.count ? &p->dlines : NULL;
-        // The MMU caches are derived state and refill lazily; the T-bit
-        // mask is derived from the restored SRs.
-        ppc_recompute_sr_t_mask(p);
-        ppc_mmu_invalidate_all(p);
-        ppc_update_active_maps(p);
-        ppc_context_sync(p); // restoring a checkpoint is context-synchronizing
-    } else {
-        memset(p, 0, sizeof(ppc_t));
-        p->cpu_model = cpu_model; // ppc_reset keeps the model
-        ppc_reset(p);
-    }
+    memset(p, 0, sizeof(ppc_t));
+    p->cpu_model = cpu_model; // ppc_reset keeps the model
+    ppc_reset(p);
 
     // Object-tree binding: the main CPU owns `machine.cpu`.
-    p->cpu_object = object_new(&ppc_cpu_class, p, "cpu");
+    p->cpu_object = object_new(ppc_class_for(p->cpu_model), p, "cpu");
     if (p->cpu_object) {
         object_set_label(p->cpu_object, "CPU");
         object_set_order(p->cpu_object, OBJ_ORDER_CPU);
@@ -923,6 +918,24 @@ ppc_t *ppc_init(checkpoint_t *checkpoint, int cpu_model) {
     register_ppc_aliases();
 
     return p;
+}
+
+// Load a saved core over one as built: the prefix (the pointer section after
+// it -- the object nodes, the time source -- stays this machine's), then the
+// state derived from it.
+void ppc_load(ppc_t *p, checkpoint_t *checkpoint) {
+    // The time base's ratio is the build's (ppc_bind_time), not the file's
+    uint32_t tick_mul = p->tick_mul, tick_div = p->tick_div;
+    checkpoint_load_prefix(checkpoint, p, ppc_t);
+    p->tick_mul = tick_mul;
+    p->tick_div = tick_div;
+    g_mem_lines = p->dlines.count ? &p->dlines : NULL;
+    // The MMU caches are derived state and refill lazily; the T-bit
+    // mask is derived from the restored SRs.
+    ppc_recompute_sr_t_mask(p);
+    ppc_mmu_invalidate_all(p);
+    ppc_update_active_maps(p);
+    ppc_context_sync(p); // restoring a checkpoint is context-synchronizing
 }
 
 void ppc_delete(ppc_t *p) {
@@ -1335,12 +1348,39 @@ static const member_t ppc_members[] = {
 };
 // clang-format on
 
-static const class_desc_t ppc_cpu_class = {
-    .name = "ppc",
-    .members = ppc_members,
-    .n_members = sizeof(ppc_members) / sizeof(ppc_members[0]),
-    .doc = "The main CPU (PowerPC): registers and execution state",
-};
+// The core's lifecycle: its block, saved and loaded over it as built.
+static void ppc_life_save(void *self, checkpoint_t *cp) {
+    ppc_checkpoint((ppc_t *)self, cp);
+}
+static void ppc_life_load(void *self, checkpoint_t *cp) {
+    ppc_load((ppc_t *)self, cp);
+}
+static const object_life_t ppc_life = {.save = ppc_life_save, .load = ppc_life_load};
+
+// One class per processor over the same members.
+#define PPC_CLASS(var, class_name, class_doc)                                                                          \
+    static const class_desc_t var = {                                                                                  \
+        .life = &ppc_life,                                                                                             \
+        .name = class_name,                                                                                            \
+        .members = ppc_members,                                                                                        \
+        .n_members = sizeof(ppc_members) / sizeof(ppc_members[0]),                                                     \
+        .doc = class_doc,                                                                                              \
+    }
+PPC_CLASS(ppc_cpu_class, "ppc601", "The main CPU, a PowerPC 601: registers and execution state");
+PPC_CLASS(ppc_cpu_class_604, "ppc604", "The main CPU, a PowerPC 604: registers and execution state");
+PPC_CLASS(ppc_cpu_class_750, "ppc750", "The main CPU, a PowerPC 750: registers and execution state");
+
+// The class of a core of `model`.
+static const class_desc_t *ppc_class_for(int model) {
+    return model == CPU_MODEL_PPC604   ? &ppc_cpu_class_604
+           : model == CPU_MODEL_PPC750 ? &ppc_cpu_class_750
+                                       : &ppc_cpu_class;
+}
+
+// The core's node in the machine's tree (see the header).
+struct object *ppc_object(ppc_t *p) {
+    return p ? p->cpu_object : NULL;
+}
 
 // === machine.cpu.mmu ========================================================
 // Debug window into the 601/604 translation: side-effect-free translate,

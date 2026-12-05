@@ -69,8 +69,8 @@ UPPER_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 BUILTIN_COMMANDS = {
     "ls": "files.ls", "pwd": "files.pwd", "cat": "files.cat", "cp": "files.cp",
     "mv": "files.mv", "rm": "files.rm", "mkdir": "files.mkdir", "cd": "files.cd",
-    "run": "scheduler.run", "stop": "scheduler.stop", "reset": "machine.reset",
-    "step": "debug.step", "disasm": "debug.disasm",
+    "run": "machine.scheduler.run", "stop": "machine.scheduler.stop", "reset": "machine.reset",
+    "step": "machine.debug.step", "disasm": "machine.debug.disasm",
 }
 
 # Built-in register aliases ($pc, $d0, ...) -> machine.cpu.<name>.

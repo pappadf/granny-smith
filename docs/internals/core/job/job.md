@@ -18,13 +18,13 @@ A step (`job_layer_service`, called from every `mailbox_drain`) resumes the
 active task until it ends or **suspends**:
 
 - after a tree call that started a mode the job's client waits for
-  (`scheduler.run(N)`, `debug.step`): the task waits until the mode ends;
+  (`machine.scheduler.run(N)`, `machine.debug.step`): the task waits until the mode ends;
 - while a leaf's deferred answer is outstanding (an I/O leaf whose work runs
   on the I/O worker): the task waits until the answer lands;
 - when its time slice is spent (4 ms, checked from the engine's instruction
   hook): the task waits for nothing and resumes at the next drain.
 
-So `scheduler.run(N)` inside a script means "run N" on every platform, a
+So `machine.scheduler.run(N)` inside a script means "run N" on every platform, a
 script that computes forever leaves the machine running (it gets a slice
 per drain, the machine a frame between), and a tree call is a plain C call:
 there is no second thread, nothing to marshal and no lock.
@@ -126,7 +126,7 @@ browser terminal's mode wait, a runaway script and Ctrl-C.
 ## 7. Known debts
 
 - A coroutine a script creates itself does not suspend for the drain: a
-  `scheduler.run` inside one runs as a call that cannot suspend.
+  `machine.scheduler.run` inside one runs as a call that cannot suspend.
 - A call that cannot suspend does not wait for its mode in the browser
   (there is no frame runner there).
 

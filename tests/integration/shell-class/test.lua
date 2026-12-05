@@ -4,7 +4,7 @@
 
 -- === Attributes ===========================================================
 
--- `running` is false before scheduler.run; flips true while a long
+-- `running` is false before machine.scheduler.run; flips true while a long
 -- command is in flight, but we don't exercise that here.
 assert(shell.running == false, "shell.running should be false at boot")
 
@@ -49,12 +49,12 @@ assert(gs.str(shell.complete("machine.cpu.s", 13).candidates) == "[machine.cpu.s
 -- Method-arg position dispatches by arg_decl kind: VK_BOOL offers every
 -- spelling the bool parser accepts, followed by the `name=` named-argument
 -- forms.  The span is the arg word alone.
-assert(gs.str(shell.complete("machine.sound.mute ", 19).candidates) == "[on, off, true, false, yes, no, 1, 0, muted=]", "VK_BOOL arg candidates")
+assert(gs.str(shell.complete("machine.board.sound.mute ", 25).candidates) == "[on, off, true, false, yes, no, 1, 0, muted=]", "VK_BOOL arg candidates")
 -- A typed name prefix narrows to the named-argument form; `name=` prefix
 -- completes the value with the name kept.
-assert(gs.str(shell.complete("machine.sound.mute mut", 22).candidates) == "[muted=]", "name= prefix narrows")
-assert(shell.complete("machine.sound.mute mut", 22).span.start == 19, "arg span start")
-assert(gs.str(shell.complete("machine.sound.mute muted=t", 26).candidates) == "[muted=true]", "named value completes")
+assert(gs.str(shell.complete("machine.board.sound.mute mut", 28).candidates) == "[muted=]", "name= prefix narrows")
+assert(shell.complete("machine.board.sound.mute mut", 28).span.start == 25, "arg span start")
+assert(gs.str(shell.complete("machine.board.sound.mute muted=t", 32).candidates) == "[muted=true]", "named value completes")
 -- Filesystem-path candidates are bare entry names: the span narrows to
 -- the basename after the word's last '/'. Directories complete to
 -- "name/" so the next Tab descends.

@@ -292,7 +292,7 @@ struct floppy {
     // === Pointers (not checkpointed) ===
     image_t *disk[NUM_DRIVES]; // disk image pointers
     struct scheduler *scheduler; // scheduler for timed events
-    const memory_interface_t *memory_interface; // the controller's register window (IWM or SWIM)
+    const image_list_t *images; // the machine's images, which a load's references name
 
     // Object-tree binding — lifetime tied to floppy_init / floppy_delete.
     struct object *object; // top-level floppy node
@@ -439,10 +439,8 @@ void floppy_iwm_write(floppy_t *floppy, uint32_t offset, uint8_t byte);
 // SWIM-Specific Functions (defined in floppy_swim.c)
 // ============================================================================
 
-// Sets up SWIM memory interface callbacks and ISM initial state
+// Sets up the SWIM's ISM initial state
 void floppy_swim_setup(floppy_t *floppy);
-// The SWIM behind the compact boards' $200-stride window (floppy_map_stride_window)
-extern const memory_interface_t floppy_swim_stride_iface;
 
 // Bus /RESET for the SWIM/ISM register file.
 void floppy_swim_bus_reset(floppy_t *floppy);

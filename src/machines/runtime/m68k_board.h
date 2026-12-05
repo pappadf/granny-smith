@@ -67,22 +67,43 @@ typedef struct m68k_board_bank {
     uint32_t image_off; // where its bytes live in the flat RAM image
 } m68k_board_bank_t;
 
-// Apply a memory controller's bank placement to the page table.  A populated
-// bank decodes from its start up to whichever populated bank starts next
-// above it, or `window` bytes if none does, and mirrors its size through
-// that span -- the boot ROMs size a bank by parking it on a window boundary
-// and finding where its image repeats.  `span` (0: none) caps every bank's
-// decode at the controller's reach.
-//
-// `extent` (NULL: keep whatever is mapped) is the caller's tracked reach of
-// the previous mapping: the pages below it are cleared first, so a bank that
-// moves (the ROMs park the banks, size them, then stitch them contiguous)
-// leaves no stale image, and it is updated to this mapping's reach.  Seed it
-// with the controller's whole reach whenever anything else may have filled
-// low pages (construction, the overlay arming).  `bus_mmu` (NULL: none) has
-// its TLB flushed afterwards.
+// One window of a memory controller's RAM decode: [base, base + len) shows
+// `size` bytes of the flat RAM image from `image_off`, repeating.
+typedef struct m68k_board_ram_window {
+    uint32_t base, len, image_off, size;
+} m68k_board_ram_window_t;
+
+#define M68K_BOARD_RAM_WINDOWS 16
+
+// A memory controller's RAM decode as a claim (memory.h) over its reach:
+// nothing until the controller first decodes, then the windows of its last
+// decode -- a snapshot, so a register written while the decode is held
+// (the ROM overlay over low memory) takes effect at the next decode, not at
+// the next page lookup.  Where two windows meet, the later one wins.  Not
+// saved: a restore decodes again from the restored registers.
+typedef struct m68k_board_ram {
+    config_t *cfg;
+    uint32_t reach;
+    bool decoded;
+    int n;
+    m68k_board_ram_window_t w[M68K_BOARD_RAM_WINDOWS];
+} m68k_board_ram_t;
+
+// Register the claim over [0, reach), once, at construction.
+void m68k_board_ram_claim(config_t *cfg, m68k_board_ram_t *ram, uint32_t reach, const char *name);
+
+// Decode: the RAM shows these windows from now on.  `bus_mmu` (NULL: none)
+// has its TLB flushed.
+void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t *w, int n, struct mmu_state *bus_mmu);
+
+// Decode a memory controller's bank placement.  A populated bank decodes
+// from its start up to whichever populated bank starts next above it, or
+// `window` bytes if none does, and mirrors its size through that span --
+// the boot ROMs size a bank by parking it on a window boundary and finding
+// where its image repeats.  `span` (0: none) caps every bank's decode at the
+// controller's reach.
 void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
-                          uint32_t *extent, struct mmu_state *bus_mmu);
+                          m68k_board_ram_t *ram, struct mmu_state *bus_mmu);
 
 // Hardware RESET (the board's /RESET net): re-enable the ROM overlay and reset
 // the devices every board shares.  The 68030 PMMU is inside the CPU, not on the

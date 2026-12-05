@@ -9,6 +9,7 @@
 // 6504A floppy controller, and a parallel-port hard disk — none of which are
 // Mac architecture.  See docs/reference/machines/lisa/lisa.md for the hardware reference.
 
+#include "board_io.h"
 #include "image_class.h"
 #include "machine.h"
 #include "machine_checkpoint.h"
@@ -51,12 +52,11 @@
 
 LOG_USE_CATEGORY_NAME("board");
 
-// The two 6522 VIAs use Lisa register strides (VIA1 = 2, VIA2 = 8) rather than
-// the Mac's 0x200; via.c selects its register from address bits 9-12, so this
-// adapter remaps a Lisa byte offset into the (reg << 9) form via.c expects.
+// The two 6522 VIAs' decode: the Lisa wires RS3..RS0 to A4..A1 for VIA1
+// (stride 2) and A6..A3 for VIA2 (stride 8).  The board decodes the register
+// and calls the chip by register number.
 typedef struct lisa_via_port {
     via_t *via; // the VIA instance
-    const memory_interface_t *vif; // via.c's own memory interface
     uint32_t reg_shift; // offset >> reg_shift = register number (1 for VIA1, 3 for VIA2)
     bool esync; // each access waits for the next E boundary (lisa_board_desc_t.via_esync)
 } lisa_via_port_t;
@@ -76,6 +76,7 @@ typedef struct lisa_state {
     bool l1_floppy; // floppy FDIR (RWTS-complete / disk-insert / eject) asserted
     lisa_via_port_t via1_map; // VIA1 (keyboard / COPS), base $00DD81, stride 2
     lisa_via_port_t via2_map; // VIA2 (parallel disk / contrast), $D800-$D9FF window, stride 8
+    board_io_row_dev_t scc_decode; // the SCC's chip select: A/B on A1, D/C on A2, wide cycles open bus
     display_t display; // 720x364 1bpp framebuffer (direct, in main RAM)
     struct object *fd_obj, *fd_drives_obj, *fd_drive_obj; // `floppy` object tree
     struct object *hd_obj; // `profile` object (parallel hard disk)
@@ -293,17 +294,20 @@ static void lisa_parity_nmi(void *ctx, bool active) {
 
 static uint8_t lisa_via_read8(void *dev, uint32_t off) {
     lisa_via_port_t *p = (lisa_via_port_t *)dev;
-    uint32_t reg = (off >> p->reg_shift) & 15;
     if (p->esync)
         memory_io_esync_penalty(); // a VMA cycle: stall to the next E boundary
-    return p->vif->read_uint8(p->via, reg << 9);
+    return via_reg_read(p->via, (off >> p->reg_shift) & 15, false);
+}
+// An inspection (lisa_mmu's I/O peek path): no E-clock stall, no side effects.
+static uint8_t lisa_via_peek8(void *dev, uint32_t off) {
+    lisa_via_port_t *p = (lisa_via_port_t *)dev;
+    return via_reg_read(p->via, (off >> p->reg_shift) & 15, true);
 }
 static void lisa_via_write8(void *dev, uint32_t off, uint8_t v) {
     lisa_via_port_t *p = (lisa_via_port_t *)dev;
-    uint32_t reg = (off >> p->reg_shift) & 15;
     if (p->esync)
         memory_io_esync_penalty(); // a VMA cycle: stall to the next E boundary
-    p->vif->write_uint8(p->via, reg << 9, v);
+    via_reg_write(p->via, (off >> p->reg_shift) & 15, v);
 }
 // The Lisa addresses its VIAs with byte accesses on odd addresses; word/long
 // forms just defer to the byte register so an unexpected wide access is safe.
@@ -327,6 +331,20 @@ static const memory_interface_t lisa_via_iface = {
     .write_uint8 = lisa_via_write8,
     .write_uint16 = lisa_via_write16,
     .write_uint32 = lisa_via_write32,
+    .peek_uint8 = lisa_via_peek8,
+};
+
+// The SCC's chip select, $D000-$D3FF: only A1 (A/B) and A2 (D/C) reach the
+// chip, on every byte lane; a wide cycle reads open bus.
+static const board_io_range_t lisa_scc_rows[] = {
+    {.base = 0,
+     .end = 0x400,
+     .device = BOARD_DEV_SCC,
+     .xform = BOARD_IO_REG,
+     .debug_name = "scc",
+     .reg_shift = 1,
+     .reg_mask = 3},
+    {0},
 };
 
 // SCC aggregates to IPL 6 (autovectored).
@@ -701,7 +719,8 @@ static const member_t lisa_fd_drive_members[] = {
      .label = "Image",
      .child = {.cls = &image_class, .lookup = lisa_fd_image_lookup}},
 };
-static const class_desc_t lisa_fd_drive_class = {.name = "floppy_drive",
+static const class_desc_t lisa_fd_drive_class = {.name = "lisa_sony_drive",
+                                                 .role = "floppy_drive",
                                                  .members = lisa_fd_drive_members,
                                                  .n_members =
                                                      sizeof(lisa_fd_drive_members) / sizeof(lisa_fd_drive_members[0])};
@@ -721,8 +740,11 @@ static const class_desc_t lisa_fd_drives_class = {
     .name = "floppy_drives", .doc = "Floppy drives, by index", .members = lisa_fd_drives_members, .n_members = 1};
 
 static const member_t lisa_fd_members[] = {0}; // container only; the drives collection is the child
-static const class_desc_t lisa_fd_class = {
-    .name = "floppy", .members = NULL, .n_members = 0, .doc = "Floppy controller and drive"};
+static const class_desc_t lisa_fd_class = {.name = "lisa_fdc",
+                                           .role = "floppy_controller",
+                                           .members = NULL,
+                                           .n_members = 0,
+                                           .doc = "The Lisa's floppy controller (a 6504) and its drive"};
 
 // Attach the `floppy` → `drives` → `drives[0]` object tree for this machine.
 static void lisa_register_floppy_object(config_t *cfg) {
@@ -923,7 +945,8 @@ static const member_t lisa_hd_members[] = {
      .doc = "Load the machine parameter memory from a file (call before booting)",
      .method = {.args = lisa_hd_pram_args, .nargs = 1, .result = VK_BOOL, .fn = lisa_hd_pram_load}},
 };
-static const class_desc_t lisa_hd_class = {.name = "profile",
+static const class_desc_t lisa_hd_class = {.name = "lisa_profile",
+                                           .role = "disk",
                                            .doc = "The ProFile hard disk on the parallel port, and its PRAM",
                                            .members = lisa_hd_members,
                                            .n_members = sizeof(lisa_hd_members) / sizeof(lisa_hd_members[0])};
@@ -934,7 +957,7 @@ static void lisa_register_profile_object(config_t *cfg) {
     // "profile" would be shadowed by the machine class's `profile` *method*
     // (the resolver finds members before attached children). The ProFile is
     // the Lisa's hard disk, so machine.hd reads correctly.
-    ls->hd_obj = object_attach_new(machine_object(), &lisa_hd_class, cfg, "hd", "ProFile", OBJ_ORDER_PROFILE);
+    ls->hd_obj = object_attach_new(machine_object(), &lisa_hd_class, cfg, "disk", "ProFile", OBJ_ORDER_PROFILE);
     ls->hd_image_node = (image_node_t){.ops = &lisa_image_ops, .dev = cfg, .slot = MEDIA_BUS_PROFILE};
     ls->hd_image_obj = object_new(&image_class, &ls->hd_image_node, "image");
     if (ls->hd_image_obj && ls->hd_obj)
@@ -1010,7 +1033,7 @@ static const member_t lisa_power_members[] = {
      .method = {.result = VK_NONE, .fn = lisa_power_on_method}},
 };
 static const class_desc_t lisa_power_class = {
-    .name = "power", .doc = "The Lisa's power switch", .members = lisa_power_members, .n_members = 3};
+    .name = "lisa_power", .doc = "The Lisa's power switch", .members = lisa_power_members, .n_members = 3};
 
 static void lisa_register_power_object(config_t *cfg) {
     lisa_state_t *ls = lisa_st(cfg);
@@ -1028,6 +1051,42 @@ MACHINE_PART_SAVE(lisa_mmu_checkpoint, lisa_mmu_t)
 MACHINE_PART_SAVE(cops_checkpoint, cops_t)
 MACHINE_PART_SAVE(lisa_fdc_checkpoint, lisa_fdc_t)
 MACHINE_PART_SAVE(lisa_profile_checkpoint, lisa_profile_t)
+MACHINE_PART_LOAD_EXTERN(lisa_mmu, lisa_mmu_checkpoint_restore, lisa_mmu_t)
+MACHINE_PART_LOAD_EXTERN(cops, cops_load, cops_t)
+MACHINE_PART_LOAD_EXTERN(lisa_fdc, lisa_fdc_load, lisa_fdc_t)
+MACHINE_PART_LOAD_EXTERN(lisa_profile, lisa_profile_load, lisa_profile_t)
+
+// A fresh machine's COPS: CRDY ready and toggling.
+static void part_power_on_cops(void *obj) {
+    cops_power_on((cops_t *)obj);
+}
+
+static const class_desc_t lisa_board_class = {
+    .name = "lisa_board",
+    .doc = "The Lisa's board logic: the MMU that decodes every access, and the video",
+};
+
+static const class_desc_t lisa_cops_class = {
+    .name = "cops",
+    .doc = "The COPS microcontroller: keyboard, mouse, clock and the power switch",
+};
+
+// The ProFile's lines from its state: a fresh machine has no disk yet (OCD/
+// high, disconnected); a restore's loaded one may.
+static void lisa_profile_lines_step(void *ctx) {
+    lisa_profile_update_lines((config_t *)ctx);
+}
+
+// A restore: level 1's sub-sources are not checkpointed, so each is
+// recomputed from its device's loaded state and cfg->rt.irq agrees with the
+// hardware (#325).
+static void lisa_l1_restored(void *ctx) {
+    config_t *cfg = ctx;
+    lisa_state_t *ls = lisa_st(cfg);
+    ls->l1_via2 = (via_get_ifr(cfg->via2) & 0x80) != 0; // VIA2 aggregate IRQ
+    ls->l1_vbl = lisa_mmu_vbl_active(ls->mmu); // latched, unacknowledged VBL
+    lisa_fdc_update_int(ls->fdc); // FDIR -> PB4 and l1_floppy, then level 1
+}
 
 static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     lisa_state_t *ls = (lisa_state_t *)malloc(sizeof(lisa_state_t));
@@ -1039,10 +1098,9 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     cfg->machine_context = ls;
 
     // 24-bit address space, configured RAM, 16 KB interleaved boot ROM.
-    machine_part_begin(cfg, checkpoint, "memory");
     cfg->memory_map = memory_map_init(cfg->machine->address_bits, cfg->ram_size, cfg->machine->rom_size,
-                                      MEMORY_BUS_ERR_NONE, &cfg->build_opts.rom, checkpoint); // no bus-error watchdog
-    machine_part(cfg, checkpoint, "memory", part_save_memory, cfg->memory_map);
+                                      MEMORY_BUS_ERR_NONE, &cfg->build_opts.rom); // no bus-error watchdog
+    machine_part_object(cfg, checkpoint, memory_map_object(cfg->memory_map));
 
     // The profile is the source of truth for the CPU model, as it is for the
     // clock below and as m68k_board_build_core states for the II families.  Both
@@ -1050,13 +1108,11 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // what the constant said -- but system_create derives cfg->cpu_arch from
     // the profile unconditionally, so a profile that ever disagreed with a
     // hardcoded core here would tag the machine with an arch it is not running.
-    machine_part_begin(cfg, checkpoint, "cpu");
-    cfg->cpu = cpu_init(cfg->machine->cpu_model, checkpoint);
-    machine_part(cfg, checkpoint, "cpu", part_save_cpu, cfg->cpu);
-    machine_part_begin(cfg, checkpoint, "scheduler");
+    cfg->cpu = cpu_init(cfg->machine->cpu_model);
+    machine_part_object(cfg, checkpoint, cpu_object(cfg->cpu));
     sched_cpu_if_t cpu_if = cpu_sched_if(cfg->cpu); // the 68K main-CPU seam adapter
-    cfg->scheduler = scheduler_init(&cpu_if, checkpoint);
-    machine_part(cfg, checkpoint, "scheduler", part_save_scheduler, cfg->scheduler);
+    cfg->scheduler = scheduler_init(&cpu_if);
+    machine_part_object(cfg, checkpoint, scheduler_object(cfg->scheduler));
     // Run at the Lisa's real 5.09375 MHz, not the scheduler's Mac-Plus default
     // (7.8336 MHz).  Set before the VIAs init: their timer clock is CPU/N, so the
     // wrong CPU frequency would skew every VIA-timer-derived rate — including the
@@ -1085,13 +1141,20 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // The segment MMU owns all translation; it reads/writes directly into the
     // flat RAM+ROM image the memory map allocated, ROM already in place.
     bool ram_high = lisa_board_of(cfg)->ram_high;
-    machine_part_begin(cfg, checkpoint, "lisa_mmu");
     ls->mmu = lisa_mmu_init(ram_native_pointer(cfg->memory_map, 0), cfg->ram_size,
-                            (uint8_t *)memory_rom_bytes(cfg->memory_map), memory_rom_size(cfg->memory_map), ram_high,
-                            checkpoint);
-    machine_part(cfg, checkpoint, "lisa_mmu", lisa_mmu_checkpoint_part, ls->mmu);
+                            (uint8_t *)memory_rom_bytes(cfg->memory_map), memory_rom_size(cfg->memory_map), ram_high);
+
     memory_map_set_lisa_mmu(cfg->memory_map, ls->mmu); // the slow path's g_lisa_mmu
-    lisa_mmu_attach_object(ls->mmu, cfg->cpu); // machine.cpu.mmu, like every MMU kind
+    lisa_mmu_attach_object(ls->mmu, cfg->cpu);
+    // The MMU is board logic, the decode authority: machine.board.mmu (the
+    // CPU attached it as machine.cpu.mmu)
+    node_t mmu_node = object_resolve(machine_object(), "cpu.mmu");
+    if (mmu_node.obj && !mmu_node.member) {
+        machine_node_move(mmu_node.obj, machine_board_node(cfg, &lisa_board_class), NULL);
+        machine_part_node(cfg, checkpoint, mmu_node.obj, lisa_mmu_checkpoint_part, part_load_lisa_mmu, ls->mmu);
+    } else {
+        machine_part_obj(cfg, checkpoint, "machine.board.mmu", lisa_mmu_checkpoint_part, part_load_lisa_mmu, ls->mmu);
+    }
     lisa_mmu_set_nmi(ls->mmu, lisa_parity_nmi, cfg); // level-7 parity NMI (PARTST)
     lisa_mmu_set_clock(ls->mmu, cfg->scheduler); // cycle source for the retrace status bit
     lisa_mmu_set_vbl_ack(ls->mmu, lisa_vbl_ack, cfg); // Status-Register read acks the latched VBL
@@ -1106,14 +1169,15 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // from the CPU by a board-specific divider, a different quantity, so this
     // is the one family where the value comes from the board table rather
     // than the clock.
-    machine_part_begin(cfg, checkpoint, "via1");
-    cfg->via1 = via_init(NULL, cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via1", lisa_via1_output,
-                         lisa_via_shift_out, lisa_via1_irq, cfg, checkpoint);
-    machine_part(cfg, checkpoint, "via1", part_save_via, cfg->via1);
-    machine_part_begin(cfg, checkpoint, "via2");
-    cfg->via2 = via_init(NULL, cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via2", lisa_via2_output,
-                         lisa_via_shift_out, lisa_via2_irq, cfg, checkpoint);
-    machine_part(cfg, checkpoint, "via2", part_save_via, cfg->via2);
+    cfg->via1 = via_init(cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via1", lisa_via1_output,
+                         lisa_via_shift_out, lisa_via1_irq, cfg);
+    machine_part_object(cfg, checkpoint, via_object(cfg->via1));
+    cfg->via2 = via_init(cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via2", lisa_via2_output,
+                         lisa_via_shift_out, lisa_via2_irq, cfg);
+    machine_part_object(cfg, checkpoint, via_object(cfg->via2));
+    // Port B's lines to the ProFile are open-collector and pulled up: an
+    // undriven pin reads high (CMD/ is asserted only when driven low).
+    via_set_port_pull(cfg->via2, 1, 0xFF);
 
     // Register each VIA at its Lisa physical I/O base through the stride
     // adapter.  16 registers: VIA1 spans 16*2=32 bytes from $DD81, VIA2 uses an
@@ -1128,19 +1192,21 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // identical, so widening the window leaves the existing $D9xx accesses
     // unchanged.
     bool esync = lisa_board_of(cfg)->via_esync;
-    ls->via1_map =
-        (lisa_via_port_t){.via = cfg->via1, .vif = via_get_memory_interface(cfg->via1), .reg_shift = 1, .esync = esync};
-    ls->via2_map =
-        (lisa_via_port_t){.via = cfg->via2, .vif = via_get_memory_interface(cfg->via2), .reg_shift = 3, .esync = esync};
+    ls->via1_map = (lisa_via_port_t){.via = cfg->via1, .reg_shift = 1, .esync = esync};
+    ls->via2_map = (lisa_via_port_t){.via = cfg->via2, .reg_shift = 3, .esync = esync};
     lisa_mmu_map_io(ls->mmu, 0xDD81, 16 * 2, &lisa_via_iface, &ls->via1_map);
     lisa_mmu_map_io(ls->mmu, lisa_board_of(cfg)->via2_base, lisa_board_of(cfg)->via2_len, &lisa_via_iface,
                     &ls->via2_map);
 
     // COPS keyboard/mouse/clock/power microcontroller on VIA1 port A.
-    machine_part_begin(cfg, checkpoint, "cops");
-    ls->cops = cops_init(cfg->via1, cfg->scheduler, checkpoint);
+    ls->cops = cops_init(cfg->via1, cfg->scheduler);
+    machine_part_node_device(cfg, checkpoint,
+                             machine_chip_node(cfg, machine_object(), &lisa_cops_class, ls->cops, "cops"),
+                             cops_checkpoint_part, part_load_cops, part_power_on_cops, ls->cops);
+    // The COPS latches a command on every write that drives port A whole,
+    // the same byte twice included: a written pulse, not a level.
+    via_set_port_written(cfg->via1, 0, cops_via_written, ls->cops);
     cops_set_power_off_handler(ls->cops, lisa_power_down, cfg); // the OS switching the supply off
-    machine_part(cfg, checkpoint, "cops", cops_checkpoint_part, ls->cops);
 
     // Intelligent floppy controller: 6504 + 1 KB shared RAM on the ODD bus
     // bytes of physical $00C000-$00C7FF (docs/reference/machines/lisa/lisa.md §13).  Mapped from the
@@ -1151,9 +1217,7 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // reference it.
     machine_part_images(cfg, checkpoint);
 
-    machine_part_begin(cfg, checkpoint, "lisa_fdc");
-    ls->fdc = lisa_fdc_init(cfg->scheduler, lisa_fdc_fdir, cfg, checkpoint, config_images(cfg));
-    machine_part(cfg, checkpoint, "lisa_fdc", lisa_fdc_checkpoint_part, ls->fdc);
+    ls->fdc = lisa_fdc_init(cfg->scheduler, lisa_fdc_fdir, cfg, config_images(cfg));
     lisa_mmu_map_io(ls->mmu, 0xC000, 0x800, &lisa_fdc_iface, ls->fdc);
     // PB4 carries the FDC's FDIR (drive interrupt request) line.  The 6504A drives
     // it — it is not a floating/pulled-up input — and at reset there is no pending
@@ -1182,16 +1246,20 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // (floppy.drives[0].insert / .eject), e.g. swapping the MacWorks loader disk
     // for its system disk.
     lisa_register_floppy_object(cfg);
+    machine_part_node(cfg, checkpoint, ls->fd_obj, lisa_fdc_checkpoint_part, part_load_lisa_fdc, ls->fdc);
 
     // ProFile parallel hard disk on VIA2: control lines via the port-B output
     // callback (lisa_via2_output), data via the port-A hooks, BSY back to PB1/CA1.
-    machine_part_begin(cfg, checkpoint, "profile");
-    ls->profile = lisa_profile_init(cfg->scheduler, lisa_profile_bsy, cfg, checkpoint, config_images(cfg));
-    machine_part(cfg, checkpoint, "profile", lisa_profile_checkpoint_part, ls->profile);
+    ls->profile = lisa_profile_init(cfg->scheduler, lisa_profile_bsy, cfg, config_images(cfg));
     via_set_porta_hooks(cfg->via2, lisa_profile_porta_read_cb, lisa_profile_porta_write_cb, cfg);
-    lisa_profile_update_lines(cfg); // no disk yet → OCD/ high (disconnected)
     lisa_register_profile_object(cfg);
+    machine_part_node(cfg, checkpoint, ls->hd_obj, lisa_profile_checkpoint_part, part_load_lisa_profile, ls->profile);
+    machine_part_step(cfg, checkpoint, lisa_profile_lines_step, cfg); // OCD/ follows the (loaded) disk
     lisa_register_power_object(cfg); // soft power-off switch (COPS) → `power.off`
+    // The power switch is the COPS's: machine.cops.power (it was machine.power)
+    node_t cops = object_resolve(machine_object(), "cops");
+    if (cops.obj && !cops.member)
+        machine_node_move(ls->power_obj, cops.obj, NULL);
 
     // Z8530 SCC (reused as-is).  Its chip select is the whole Serial Ports
     // Control block, physical $00D000-$00D3FF (Lisa Hardware Manual 1983,
@@ -1201,11 +1269,16 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // (docs/reference/machines/lisa/lisa.md §15).  PCLK is 4 MHz; a 3.6864 MHz
     // oscillator drives channel B's RTxC (the model has one RTxC for both
     // channels; nothing drives RTxCA).  Autovectored at IPL 6.
-    machine_part_begin(cfg, checkpoint, "scc");
-    cfg->scc = scc_init(NULL, cfg->scheduler, lisa_scc_irq, cfg, checkpoint);
-    machine_part(cfg, checkpoint, "scc", part_save_scc, cfg->scc);
+    cfg->scc = scc_init(cfg->scheduler, lisa_scc_irq, cfg);
+    machine_part_object(cfg, checkpoint, scc_object(cfg->scc));
     scc_set_clocks(cfg->scc, 4000000, 3686400);
-    lisa_mmu_map_io(ls->mmu, 0xD000, 0x400, (memory_interface_t *)scc_get_memory_interface(cfg->scc), cfg->scc);
+    ls->scc_decode = (board_io_row_dev_t){.rows = lisa_scc_rows,
+                                          .mirror = ~0u,
+                                          .port = &scc_reg_port,
+                                          .chip = cfg->scc,
+                                          .unmapped_read = 0xFF,
+                                          .wide_open_bus = true};
+    lisa_mmu_map_io(ls->mmu, 0xD000, 0x400, &board_io_row_iface, &ls->scc_decode);
 
     // Serial A's handshake: the OS's RS-232 driver holds port A output
     // until DSR, which the Lisa wires to the SCC's /SYNC input and reads as
@@ -1220,9 +1293,8 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // 230.4 kbit/s.  The SCC hands channel B's SDLC frames to the network.
     // The Lisa has no parameter memory to seed AppleTalk's on/off state
     // into, so the profile has no AppleTalk option: the cable is always in.
-    machine_part_begin(cfg, checkpoint, "appletalk");
-    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc, checkpoint);
-    machine_part(cfg, checkpoint, "appletalk", part_save_atalk, cfg->atalk);
+    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
+    machine_part_object(cfg, checkpoint, atalk_conn_attach_object(cfg->atalk, machine_object()));
     // The ImageWriter the Office System prints to, on Serial A or B
     machine_part_imagewriter(cfg, checkpoint, true);
 
@@ -1233,13 +1305,7 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     cfg->debugger = debug_init();
 
     machine_irq_cold_reset(cfg, checkpoint);
-    if (checkpoint) {
-        // Level 1's sub-sources are not checkpointed: recompute each from its
-        // device's restored state so cfg->rt.irq agrees with the hardware (#325).
-        ls->l1_via2 = (via_get_ifr(cfg->via2) & 0x80) != 0; // VIA2 aggregate IRQ
-        ls->l1_vbl = lisa_mmu_vbl_active(ls->mmu); // latched, unacknowledged VBL
-        lisa_fdc_update_int(ls->fdc); // FDIR -> PB4 and l1_floppy, then level 1
-    }
+    machine_part_restored(cfg, checkpoint, lisa_l1_restored, cfg);
     return 0;
 }
 

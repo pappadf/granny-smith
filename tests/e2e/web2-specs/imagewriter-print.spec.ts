@@ -49,9 +49,9 @@ test("an ImageWriter job opens in the print viewer", async ({ page }) => {
 
   await terminalRun(
     page,
-    'machine.imagewriter.feed_file "/opfs/upload/job.iw"',
+    'machine.printer.feed_file "/opfs/upload/job.iw"',
   );
-  await terminalRun(page, "machine.imagewriter.eject");
+  await terminalRun(page, "machine.printer.eject");
 
   const viewer = page.locator('.modal-card.wide[role="dialog"]');
   await expect(viewer).toBeVisible({ timeout: 60_000 });

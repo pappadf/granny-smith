@@ -1,7 +1,7 @@
 #!/bin/bash
 # Integration test: Debug tooling — `find` family. Runs the headless
 # emulator with test.lua, captures stdout, and greps for expected
-# markers. Each `debug.find.<sub>` method returns a typed list of hits
+# markers. Each `machine.debug.find.<sub>` method returns a typed list of hits
 # (src/core/debug/cmd_find.c); the script echoes markers derived from it.
 
 # Note: no `set -e` — the test.lua deliberately exercises error paths
@@ -40,7 +40,7 @@ expect_not() {
     fi
 }
 
-# Introspection: methods("debug.find") prints a JSON list of the four
+# Introspection: methods("machine.debug.find") prints a JSON list of the four
 # sub-command method names.
 expect "str" "methods(\"find\") should list 'str'"
 expect "bytes" "methods(\"find\") should list 'bytes'"
@@ -50,10 +50,10 @@ expect "long" "methods(\"find\") should list 'long'"
 # Typed find results: the script echoes stable markers derived from
 # the returned VK_LIST values ($0040A714 is where "Apple" lives in the
 # Plus ROM mirror).
-expect 'str-first=0040a714' "debug.find.str first hit should be the known ROM offset"
-expect 'word-first=0040a714' "debug.find.word should hit at the 'Apple' offset"
-expect 'long-first=0040a714' "debug.find.long should hit at the 'Apple' offset"
-expect 'nop-count=' "debug.find.bytes should report its hit count"
+expect 'str-first=0040a714' "machine.debug.find.str first hit should be the known ROM offset"
+expect 'word-first=0040a714' "machine.debug.find.word should hit at the 'Apple' offset"
+expect 'long-first=0040a714' "machine.debug.find.long should hit at the 'Apple' offset"
+expect 'nop-count=' "machine.debug.find.bytes should report its hit count"
 
 # Error paths are exercised in-script with gs.ok(...) asserts; a failed
 # assertion aborts the script with a Lua traceback.
@@ -63,7 +63,7 @@ expect_not "stack traceback" "all in-script assertions must pass"
 # section ends with a marker, so an assert that aborts it cannot pass.
 expect "bp-contract-ok" "breakpoint entry contract section must run to its end"
 expect "irq-entry-probe-ok" "probes on an interrupt handler's first instruction fire on every entry"
-expect "step-matches-run-ok" "debug.step N must match scheduler.run N across VBLs"
+expect "step-matches-run-ok" "machine.debug.step N must match machine.scheduler.run N across VBLs"
 expect "log-file-probe-done" "the log-file probe must not end the script"
 expect "cannot set log file '/nonexistent-gs-dir/cpu.log': No such file or directory" \
     "log.set file= must report fopen's errno"
@@ -76,9 +76,9 @@ expect "171" "format spec :d should print 0xab decimal"
 expect "[   42]" "format spec :5d should space-pad"
 expect "fmt-marker[000000ab]" "format spec must apply inside string interpolation"
 
-# debug.disasm with an explicit address (two-arg form). The address
+# machine.debug.disasm with an explicit address (two-arg form). The address
 # tag printed at the start of each line is the stable marker.
-expect '$00400090' "debug.disasm <addr> <count> should disassemble at the given address"
+expect '$00400090' "machine.debug.disasm <addr> <count> should disassemble at the given address"
 
 if [ $rc -eq 0 ]; then
     echo "debug tooling integration checks passed"

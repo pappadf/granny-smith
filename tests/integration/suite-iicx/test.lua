@@ -28,12 +28,12 @@ local hd_608_gc = "../../data/systems/system_6_0_8_20mb_8_24gc.img"
 local function row_iicx_chime()
     machine.boot{model = "iicx", ram = 8192, rom = vars.ROM}
     machine.sound.capture.start()
-    scheduler.run(12000000)
+    machine.scheduler.run(12000000)
     machine.sound.capture.stop()
     assert(machine.id == "iicx", "iicx-chime: machine.id != iicx")
     assert(machine.sound.capture.frames == 15367, F"iicx-chime: capture length ${machine.sound.capture.frames}, want 15367")
     machine.sound.match("goldens/iicx-chime.wav")
-    mac.report_perf("suite-iicx/iicx-chime", scheduler.instr_count)
+    mac.report_perf("suite-iicx/iicx-chime", machine.scheduler.instr_count)
 end
 
 
@@ -55,12 +55,12 @@ end
 local function gc_boot_8bpp()
     machine.boot{model = "iicx", ram = 8192, video_card = "824gc", video_mode = "gc_640x480_8bpp", rom = vars.ROM}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(hd_608_gc, 0)
+    machine.scsi.bus.attach_hd(hd_608_gc, 0)
 end
 
 local function row_iicx_gc_accel8()
     gc_boot_8bpp()
-    scheduler.run(200000000)
+    machine.scheduler.run(200000000)
     mac.wait_stable(600000000)
     assert(machine.nubus.slot[9].card.gc.on == true, "iicx-gc-accel8: accelerator did not turn on")
     assert(machine.nubus.slot[9].card.gc.state == "gc-on", "iicx-gc-accel8: accelerator state != gc-on")
@@ -77,23 +77,23 @@ local function row_iicx_gc_accel8()
     -- ADB path. Mouse starts at (15,15) and the deltas must land in all
     -- three lowmem cursor globals.
     assert(machine.memory.peek.l(0x830) == 0x000F000F, "iicx-gc-accel8: Mouse != (15,15) after boot")
-    machine.adb.mouse.move(40, 40, "hw")
-    scheduler.run(20000000)
+    machine.input.mouse.move(40, 40, "hw")
+    machine.scheduler.run(20000000)
     assert(machine.memory.peek.l(0x828) == 0x00370037, "iicx-gc-accel8: MTemp: ADB delta not consumed (aborted-Talk delta loss)")
     assert(machine.memory.peek.l(0x82C) == 0x00370037, "iicx-gc-accel8: RawMouse: cursor task did not run (slot VBL not firing)")
     assert(machine.memory.peek.l(0x830) == 0x00370037, "iicx-gc-accel8: Mouse != (55,55) after +40,+40")
-    machine.adb.mouse.move(-20, 10, "hw")
-    scheduler.run(20000000)
+    machine.input.mouse.move(-20, 10, "hw")
+    machine.scheduler.run(20000000)
     assert(machine.memory.peek.l(0x830) == 0x00410023, "iicx-gc-accel8: Mouse != (35,65) after -20,+10")
-    mac.report_perf("suite-iicx/iicx-gc-accel8", scheduler.instr_count)
+    mac.report_perf("suite-iicx/iicx-gc-accel8", machine.scheduler.instr_count)
 end
 
 local function row_iicx_gc_decline8()
     machine.boot{model = "iicx", ram = 8192, video_card = "824gc", video_mode = "gc_640x480_8bpp", rom = vars.ROM}
     machine.rtc.time = 3000000000
     machine.nubus.slot[9].card.gc.force_decline = true
-    machine.scsi.attach_hd(hd_608_gc, 0)
-    scheduler.run(200000000)
+    machine.scsi.bus.attach_hd(hd_608_gc, 0)
+    machine.scheduler.run(200000000)
     mac.wait_stable(600000000)
     assert(machine.nubus.slot[9].card.gc.force_decline == true, "iicx-gc-decline8: force_decline lost")
     assert(machine.nubus.slot[9].card.gc.on == true, "iicx-gc-decline8: accelerator did not turn on")
@@ -103,7 +103,7 @@ local function row_iicx_gc_decline8()
     assert(machine.screen.depth == 8, "iicx-gc-decline8: screen depth != 8")
     -- The oracle: the SAME golden as the accel row above.
     mac.check("goldens/iicx-6.0.8-640x480x8-gc-finder.png")
-    mac.report_perf("suite-iicx/iicx-gc-decline8", scheduler.instr_count)
+    mac.report_perf("suite-iicx/iicx-gc-decline8", machine.scheduler.instr_count)
 end
 
 
@@ -138,8 +138,8 @@ local function row_iicx_gc_beep()
     -- is visible in the golden, so an unpinned RTC changes pixels run-to-run.
     machine.rtc.time = 3000000000
 
-    machine.scsi.attach_hd("../../data/systems/system_6_0_8_20mb_8_24gc.img", 0)
-    scheduler.run(200000000)
+    machine.scsi.bus.attach_hd("../../data/systems/system_6_0_8_20mb_8_24gc.img", 0)
+    machine.scheduler.run(200000000)
 
     -- --- The Finder desktop, drawn by the card (accelerator ON). ---
     assert(machine.nubus.slot[9].card.gc.on == true, "accelerator did not turn on")
@@ -148,15 +148,15 @@ local function row_iicx_gc_beep()
     -- --- Open the Control Panel from the Apple menu. ---
     -- Held mouse-down at the Apple menu (25,10) drops the menu; "Control Panel"
     -- sits at y=139; releasing over it launches the DA (General cdev selected).
-    machine.adb.mouse.move(50, 50, "global")
+    machine.input.mouse.move(50, 50, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.move(25, 10, "global")
+    machine.input.mouse.move(25, 10, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
-    scheduler.run(8000000)
-    machine.adb.mouse.move(68, 139, "global")
-    scheduler.run(3000000)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(true)
+    machine.scheduler.run(8000000)
+    machine.input.mouse.move(68, 139, "global")
+    machine.scheduler.run(3000000)
+    machine.input.mouse.click(false)
     mac.run_until_match("goldens/iicx-6.0.8-640x480x1-gc-control-panel.png", 60000000, 5000000)
     mac.check("goldens/iicx-6.0.8-640x480x1-gc-control-panel.png")
 
@@ -168,20 +168,20 @@ local function row_iicx_gc_beep()
     -- mode 2 wavetable, one clean mode 2->0 window, with the decay envelope
     -- re-rendering the 512-byte voice table in place ~14 times mid-play.
     machine.sound.capture.start()
-    machine.adb.mouse.move(458, 248, "global")
+    machine.input.mouse.move(458, 248, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
-    scheduler.run(3000000)
-    machine.adb.mouse.move(458, 242, "global")
-    scheduler.run(2000000)
-    machine.adb.mouse.move(458, 236, "global")
-    scheduler.run(2000000)
-    machine.adb.mouse.move(458, 230, "global")
-    scheduler.run(2000000)
-    machine.adb.mouse.move(458, 225, "global")
-    scheduler.run(2000000)
-    machine.adb.mouse.click(false)
-    scheduler.run(40000000)
+    machine.input.mouse.click(true)
+    machine.scheduler.run(3000000)
+    machine.input.mouse.move(458, 242, "global")
+    machine.scheduler.run(2000000)
+    machine.input.mouse.move(458, 236, "global")
+    machine.scheduler.run(2000000)
+    machine.input.mouse.move(458, 230, "global")
+    machine.scheduler.run(2000000)
+    machine.input.mouse.move(458, 225, "global")
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(40000000)
 
     -- The beep window is Sound-Manager-controlled: mode 2 at 22,257 Hz,
     -- captured pre-resampling/pre-volume.
@@ -224,18 +224,18 @@ local function row_iicx_gc_beep()
     -- first beep — table fill, phase accumulators, FIFO pointers — must not leak
     -- into the next one).
     machine.sound.capture.start()
-    machine.adb.mouse.move(458, 225, "global")
+    machine.input.mouse.move(458, 225, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
-    scheduler.run(3000000)
-    machine.adb.mouse.move(458, 221, "global")
-    scheduler.run(2000000)
-    machine.adb.mouse.move(458, 217, "global")
-    scheduler.run(2000000)
-    machine.adb.mouse.move(458, 214, "global")
-    scheduler.run(2000000)
-    machine.adb.mouse.click(false)
-    scheduler.run(40000000)
+    machine.input.mouse.click(true)
+    machine.scheduler.run(3000000)
+    machine.input.mouse.move(458, 221, "global")
+    machine.scheduler.run(2000000)
+    machine.input.mouse.move(458, 217, "global")
+    machine.scheduler.run(2000000)
+    machine.input.mouse.move(458, 214, "global")
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(40000000)
 
     mac.check_sound("goldens/iicx-gc-beep2.wav", 5427)
     -- The pre-volume waveform is the first beep's (up to the timing-phase
@@ -256,7 +256,7 @@ local function row_iicx_gc_beep()
     -- (the same perturbations then give 1 to 8); both captures stay pinned by
     -- their goldens.
     assert(machine.sound.volume == 6, "ASC volume register != slider level 6")
-    mac.report_perf("suite-iicx/iicx-gc-beep", scheduler.instr_count)
+    mac.report_perf("suite-iicx/iicx-gc-beep", machine.scheduler.instr_count)
 end
 
 
@@ -295,8 +295,8 @@ local function row_iicx_24ac()
     -- The complete valid PRAM lets the ROM boot straight from SCSI (no cold-init
     -- scan).  The image reaches a stable Finder by ~150M instr; 200M gives margin
     -- and the frame is steady well beyond it.
-    machine.scsi.attach_hd("../../data/systems/system_7_1_20mb_24ac_cd_32bit_gc.img", 0)
-    scheduler.run(200000000)
+    machine.scsi.bus.attach_hd("../../data/systems/system_7_1_20mb_24ac_cd_32bit_gc.img", 0)
+    machine.scheduler.run(200000000)
 
     -- The card that booted into the IIcx video slot ($9) is the 24AC, not the
     -- slot-default 8•24 — i.e. machine.nubus.video_card took effect.
@@ -322,12 +322,12 @@ local function row_iicx_24ac()
     -- full-width fills self-corrected, but the Apple menu's narrow bottom-up fills
     -- smeared the desktop into solid white/black bands.  The baseline below is the
     -- corrected render: the menu over an intact gray desktop.
-    machine.adb.mouse.move(50, 50, "global")
+    machine.input.mouse.move(50, 50, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.move(25, 10, "global")
+    machine.input.mouse.move(25, 10, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
-    scheduler.run(8000000)
+    machine.input.mouse.click(true)
+    machine.scheduler.run(8000000)
     mac.check("goldens/iicx-7.1-640x480x8-24ac-applemenu-640x480-8bpp.png")
 
     -- --- Part 3: vertical scroll through the engine's block-copy ($7F) path. ---
@@ -341,32 +341,32 @@ local function row_iicx_24ac()
     -- "store the written longword as source pixels".  The old model stored the
     -- command words as pixels, tearing the scrolled list into garbled rows; the
     -- baseline is the correctly-scrolled list.
-    machine.adb.mouse.move(320, 350, "global")
-    scheduler.run(2000000)
-    machine.adb.mouse.click(false)
-    scheduler.run(6000000)
-    machine.adb.mouse.move(25, 10, "global")
+    machine.input.mouse.move(320, 350, "global")
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(6000000)
+    machine.input.mouse.move(25, 10, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
-    scheduler.run(6000000)
-    machine.adb.mouse.move(25, 132, "global")
-    scheduler.run(5000000)
-    machine.adb.mouse.click(false)
-    scheduler.run(80000000)
-    machine.adb.mouse.move(125, 10, "global")
+    machine.input.mouse.click(true)
+    machine.scheduler.run(6000000)
+    machine.input.mouse.move(25, 132, "global")
+    machine.scheduler.run(5000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(80000000)
+    machine.input.mouse.move(125, 10, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
-    scheduler.run(5000000)
-    machine.adb.mouse.move(140, 62, "global")
-    scheduler.run(4000000)
-    machine.adb.mouse.click(false)
-    scheduler.run(40000000)
-    machine.adb.mouse.move(411, 214, "global")
+    machine.input.mouse.click(true)
+    machine.scheduler.run(5000000)
+    machine.input.mouse.move(140, 62, "global")
+    machine.scheduler.run(4000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(40000000)
+    machine.input.mouse.move(411, 214, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
-    scheduler.run(35000000)
-    machine.adb.mouse.click(false)
-    scheduler.run(8000000)
+    machine.input.mouse.click(true)
+    machine.scheduler.run(35000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(8000000)
     mac.check("goldens/iicx-7.1-640x480x8-24ac-cp-scroll-640x480-8bpp.png")
     -- The missing proof: no OS-level test asserted the 24AC's engine
     -- counters, so engine use was only ever INFERRED from goldens that a
@@ -374,7 +374,7 @@ local function row_iicx_24ac()
     assert(machine.nubus.slot[9].card.engine.fill_ops > 0, "iicx-24ac: engine did no fills — accelerator never engaged")
     assert(machine.nubus.slot[9].card.engine.fill_bytes > 0, "iicx-24ac: engine filled no bytes")
     mac.report_row("7.1", "display_card_24ac", "hd-boot 8bpp engine-counted menus scroll")
-    mac.report_perf("suite-iicx/iicx-24ac", scheduler.instr_count)
+    mac.report_perf("suite-iicx/iicx-24ac", machine.scheduler.instr_count)
 end
 
 local function row_iicx_24ac_restart()
@@ -398,8 +398,8 @@ local function row_iicx_24ac_restart()
 
     -- === Boot the 24AC 32-bit SCSI cdev image to the 8-bpp Finder desktop. ======
     machine.boot{model = "iicx", ram = 8192, video_card = "display_card_24ac", video_mode = "rgb_640x480_8bpp", rom = vars.ROM}
-    machine.scsi.attach_hd("../../data/systems/system_7_1_20mb_24ac_cd_32bit_gc.img", 0)
-    scheduler.run(200000000)
+    machine.scsi.bus.attach_hd("../../data/systems/system_7_1_20mb_24ac_cd_32bit_gc.img", 0)
+    machine.scheduler.run(200000000)
 
     -- Sanity: the 24AC booted into the IIcx video slot ($9) at 8-bpp 640x480 and we
     -- are sitting on the colour Finder desktop (pixel-exact, shared iicx-24ac baseline).
@@ -414,14 +414,14 @@ local function row_iicx_24ac_restart()
     -- in the open menu (see the geometry in the reproduction notes).  Press and
     -- hold on the title to pull the menu down, drag to Restart, release to choose
     -- it — exactly the user's interaction.
-    machine.adb.mouse.move(235, 10, "global")
+    machine.input.mouse.move(235, 10, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
-    scheduler.run(4000000)
-    machine.adb.mouse.move(245, 124, "global")
-    scheduler.run(2000000)
-    machine.adb.mouse.click(false)
-    scheduler.run(3000000)
+    machine.input.mouse.click(true)
+    machine.scheduler.run(4000000)
+    machine.input.mouse.move(245, 124, "global")
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(3000000)
 
     -- === A healthy restart reboots all the way back to the 8-bpp Finder. ========
     -- The Finder tears down and the machine re-enters the boot ROM; the armed PRAM
@@ -435,7 +435,7 @@ local function row_iicx_24ac_restart()
     -- card is left in the ROM's 1-bpp power-on depth — it never gets back to the
     -- 8-bpp desktop.  The two assertions below therefore FAIL on the current code
     -- and PASS once the restart is fixed.
-    scheduler.run(250000000)
+    machine.scheduler.run(250000000)
 
     -- Robust signal: after a clean reboot the OS/cdev has re-selected 8-bpp colour.
     -- The bug left the card in the ROM boot's 1-bpp mode (and then aborted in SCSI).
@@ -448,13 +448,13 @@ local function row_iicx_24ac_restart()
     -- from the cold-boot baseline is where the cursor sprite sits.  Move it into the
     -- top-left corner and exclude that small box (rows 12-34, cols 10-30) from the
     -- compare, so the match turns on the desktop content, not the cursor hotspot.
-    machine.adb.mouse.move(14, 15, "global")
+    machine.input.mouse.move(14, 15, "global")
     mac.wait_cursor(20)
     machine.screen.save(F"${vars.WORK_DIR}/after-restart.png")
     -- Definitive end state: the machine is back on the 8-bpp colour Finder desktop,
     -- pixel-exact against the same baseline the cold boot produces (iicx-24ac).
     mac.check_ex("goldens/iicx-7.1-640x480x8-24ac-finder-640x480-8bpp.png", 12, 10, 34, 30)
-    mac.report_perf("suite-iicx/iicx-24ac-restart", scheduler.instr_count)
+    mac.report_perf("suite-iicx/iicx-24ac-restart", machine.scheduler.instr_count)
 end
 
 mac.row("iicx-chime", row_iicx_chime)

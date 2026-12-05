@@ -52,7 +52,7 @@ assert(files.path_exists(F"${vars.WORK_DIR}/share/._TestApp"), "TestApp resource
 
 -- --- Stage 2: publish the share and mount it from the guest -----------------
 
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 
 assert(appletalk.afp.volumes.add("My Volume", F"${vars.WORK_DIR}/share").name == "My Volume", "share not registered")
 assert(appletalk.afp.volumes["My Volume"].cnid_count == 1, "a fresh catalog holds only the root")
@@ -70,16 +70,16 @@ assert(appletalk.afp.volumes["My Volume"].sessions_using == 1, "the mount is not
 
 -- --- Stage 3: Finder Info fidelity ------------------------------------------
 
-machine.adb.mouse.move(468, 108)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(468, 108)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(80000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(80000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 -- The info bar carries the host filesystem's free space, which is not ours to
 -- pin; the listing is.
 mac.check_ex("e2e-volume-window.png", 58, 140, 80, 420)
@@ -91,19 +91,19 @@ assert(appletalk.afp.volumes["My Volume"].cnid_count == 3, "the staged files wer
 --
 -- Select TestApp, then File -> Duplicate. The server does the copy, forks and
 -- metadata included.
-machine.adb.mouse.move(105, 105)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(105, 105)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(10000000)
-machine.adb.mouse.move(47, 10)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-scheduler.run(8000000)
-machine.adb.mouse.move(60, 139)
-scheduler.run(6000000)
-machine.adb.mouse.click(false)
+machine.scheduler.run(10000000)
+machine.input.mouse.move(47, 10)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(8000000)
+machine.input.mouse.move(60, 139)
+machine.scheduler.run(6000000)
+machine.input.mouse.click(false)
 mac.run_until_match_ex("e2e-duplicated.png", 58, 140, 80, 420, 80000000, 5000000)
 mac.check_ex("e2e-duplicated.png", 58, 140, 80, 420)
 
@@ -125,14 +125,14 @@ assert(appletalk.afp.stats.commands_served > 30, "the duplicate served no AFP co
 -- only find a usable jump table and CODE segment if every byte survived the
 -- server's copy path, the AppleDouble codec and the fork store. The app paints
 -- its pattern and parks, so this is the last stage.
-machine.adb.mouse.move(147, 118)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(147, 118)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(80000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(80000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 mac.run_until_match("e2e-app-running.png", 80000000, 5000000)
 mac.check("e2e-app-running.png")

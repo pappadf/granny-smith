@@ -4,7 +4,7 @@
 -- else is Lua.  Output goes to this script's output, which the checks below
 -- do not read: each check asserts on the tree instead.
 
-scheduler.run(50000)
+machine.scheduler.run(50000)
 
 -- === Command lines ==============================================================
 
@@ -14,8 +14,8 @@ shell.run("machine.cpu.d0 = 0x1000 + 0x234")
 assert(machine.cpu.d0 == 0x1234, "assignment evaluates its expression")
 shell.run("machine.cpu.d1 = (2 * 8)")
 assert(machine.cpu.d1 == 16, "a parenthesised right-hand side")
-shell.run("scheduler.mode = turbo")
-assert(scheduler.mode == "turbo", "a bare word is an enum label")
+shell.run("machine.scheduler.mode = turbo")
+assert(machine.scheduler.mode == "turbo", "a bare word is an enum label")
 shell.run("machine.cpu.d0")
 shell.run("machine.cpu.d4 = 0x44  # a trailing comment")
 assert(machine.cpu.d4 == 0x44, "a command line's # comment is dropped")
@@ -25,13 +25,13 @@ assert(files.path_exists(vars.WORK_DIR .. "/has # hash"), "a # inside quotes is 
 -- $alias heads and arguments, (expr), "${...}" templates, named arguments.
 shell.run("$d2 = 7")
 assert(machine.cpu.d2 == 7, "an alias is a place")
-shell.run("debug.breakpoints.add ($pc + 0x10)")
-assert(#debug.breakpoints.entries == 1, "a (expr) argument")
-assert(debug.breakpoints.entries[0].addr == machine.cpu.pc + 0x10, "the computed address")
-shell.run("debug.breakpoints.add $pc space=physical")
-assert(debug.breakpoints.entries[1].addr == machine.cpu.pc, "a $alias argument")
-assert(debug.breakpoints.entries[1].space == "physical", "a named enum argument")
-debug.breakpoints.clear()
+shell.run("machine.debug.breakpoints.add ($pc + 0x10)")
+assert(#machine.debug.breakpoints.entries == 1, "a (expr) argument")
+assert(machine.debug.breakpoints.entries[0].addr == machine.cpu.pc + 0x10, "the computed address")
+shell.run("machine.debug.breakpoints.add $pc space=physical")
+assert(machine.debug.breakpoints.entries[1].addr == machine.cpu.pc, "a $alias argument")
+assert(machine.debug.breakpoints.entries[1].space == "physical", "a named enum argument")
+machine.debug.breakpoints.clear()
 x = 21
 shell.run('files.mkdir "' .. vars.WORK_DIR .. '/n${x * 2}"')
 assert(files.path_exists(vars.WORK_DIR .. "/n42"), "a \"...\" argument fills ${...} from the globals")
@@ -41,9 +41,9 @@ shell.run("files.mkdir " .. vars.WORK_DIR .. "/bare_word")
 assert(files.path_exists(vars.WORK_DIR .. "/bare_word"), "a bare word is a string")
 
 -- A template slot keeps its "..." text raw: the logpoint expands it later.
-shell.run('debug.logpoints.add addr=0x16A message="t=${value:x} $pc"')
-assert(debug.logpoints.entries[0].message == "t=${value:x} $pc", "a template argument is not expanded")
-debug.logpoints.clear()
+shell.run('machine.debug.logpoints.add addr=0x16A message="t=${value:x} $pc"')
+assert(machine.debug.logpoints.entries[0].message == "t=${value:x} $pc", "a template argument is not expanded")
+machine.debug.logpoints.clear()
 
 -- Command words run their method.
 shell.run("run 1000")
@@ -53,7 +53,7 @@ shell.run("stop")
 assert(not gs.ok(function() shell.run("nosuch.member.anywhere") end), "an unknown path fails")
 assert(not gs.ok(function() shell.run("ghostword") end), "an unknown word fails")
 assert(not gs.ok(function() shell.run("machine.cpu.pc 5") end), "an attribute takes no arguments")
-assert(not gs.ok(function() shell.run("debug.breakpoints.add space=physical 0x10") end),
+assert(not gs.ok(function() shell.run("machine.debug.breakpoints.add space=physical 0x10") end),
     "a positional argument after a named one fails")
 
 -- === Lua lines ==================================================================

@@ -72,13 +72,13 @@ try:
     check("split-statement" in out, "a statement split across sends runs whole")
 
     # Pipelined: the run, then a read, in one send -- the second after the first.
-    out = session(port, ['scheduler.run 5000000\nc = machine.cpu.instr_count\nprint(F"after-run=${c}")\n'])
+    out = session(port, ['machine.scheduler.run 5000000\nc = machine.cpu.instr_count\nprint(F"after-run=${c}")\n'])
     got = [l for l in out.splitlines() if l.startswith("after-run=")]
     check(bool(got) and int(got[0].split("=")[1]) >= 5000000, "a pipelined read runs after the run finishes")
 
     # A half-closing client's run completes (EOF used to cancel it).
-    out = session(port, ['scheduler.run 20000000\nc = machine.cpu.instr_count\nprint(F"half-closed=${c}")\n'])
-    check("half-closed=" in out, "a half-closing client's scheduler.run completes")
+    out = session(port, ['machine.scheduler.run 20000000\nc = machine.cpu.instr_count\nprint(F"half-closed=${c}")\n'])
+    check("half-closed=" in out, "a half-closing client's machine.scheduler.run completes")
 
     # An unfinished Lua chunk at end of input is reported, not dropped.
     out = session(port, ['if true then\nprint("never")\n'])
@@ -86,13 +86,13 @@ try:
 
     # A client that disconnects mid-run cancels it.
     s = socket.create_connection(("127.0.0.1", port))
-    s.sendall(b"scheduler.run 4000000000\n")
+    s.sendall(b"machine.scheduler.run 4000000000\n")
     time.sleep(0.5)
     s.close()
     deadline = time.time() + 10
     stopped = False
     while time.time() < deadline:
-        out = session(port, ['print(F"running=${scheduler.running}")\n'], timeout=5.0)
+        out = session(port, ['print(F"running=${machine.scheduler.running}")\n'], timeout=5.0)
         if "running=false" in out:
             stopped = True
             break
@@ -102,7 +102,7 @@ try:
     # The cancellation must not leak: the run above was a top-level
     # statement, so nothing consumed the interrupt it raised, and the first
     # loop on the next connection aborted at once with "interrupted" (#171).
-    out = session(port, ['n = 0\nwhile n < 3 do\nscheduler.run(100000)\nn = n + 1\nend\nprint(F"n=${n}")\n'])
+    out = session(port, ['n = 0\nwhile n < 3 do\nmachine.scheduler.run(100000)\nn = n + 1\nend\nprint(F"n=${n}")\n'])
     check("n=3" in out and "interrupted" not in out, "a cancelled run does not interrupt the next connection's loop")
 finally:
     proc.kill()

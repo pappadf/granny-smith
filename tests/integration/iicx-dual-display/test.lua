@@ -25,7 +25,7 @@ machine.boot{model = "iicx", ram = 8192, rom = vars.ROM, slots = "10=824gc"}
 
 -- Same budget as the single-card ROM-only boots: the blinking-? screen is
 -- painted and stable well within 100M instructions.
-scheduler.run(100000000)
+machine.scheduler.run(100000000)
 
 assert(machine.id == "iicx", "machine.id != iicx")
 

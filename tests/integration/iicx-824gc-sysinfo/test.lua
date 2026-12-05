@@ -23,7 +23,7 @@ local mac = dofile("../lib/mac.lua")
 machine.boot{model = "iicx", ram = 8192, video_card = "824gc", video_mode = "gc_640x480_8bpp", rom = vars.ROM}
 machine.rtc.time = 3000000000
 
-machine.scsi.attach_hd("../../data/systems/system_7_1_20mb_24ac_cd_32bit_gc.img", 0)
+machine.scsi.bus.attach_hd("../../data/systems/system_7_1_20mb_24ac_cd_32bit_gc.img", 0)
 
 -- --- Seed a configured low-PRAM: 128 KB disk cache + AppleTalk inactive -------
 -- Same seed as iicx-24ac-sysinfo (see that script for the SysParam layout):
@@ -35,7 +35,7 @@ machine.rtc.pram.poke(0x18, gs.bytes(0x0000000000026301, 8))
 
 -- Run to the desktop.  System 7.1 + the GC driver bring-up reaches a stable
 -- Finder by ~250M instr; 280M gives margin.
-scheduler.run(280000000)
+machine.scheduler.run(280000000)
 
 -- The card that booted into the IIcx video slot ($9) is the 8•24 GC at 8-bpp
 -- 640x480, and the REAL .GraphAccel driver brought the accelerator up.
@@ -53,7 +53,7 @@ machine.screen.match("finder-sys71-640x480-8bpp.png")
 -- --- Insert the "Utilities Disk 2" floppy into the internal drive (FD0) ------
 machine.floppy.drive[0].insert("../../data/apps/Norton-Utils-Disk-2.image")
 assert(machine.floppy.drive[0].present, "Utilities Disk 2 not present in FD0")
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 -- No system error must have been raised (DSErrCode/$AF0 == 0) mounting/opening.
 assert(machine.memory.peek.w(0xaf0) == 0, "system error raised inserting Utilities Disk 2")
 -- The mounted disk with its window open — window frame, text and icons are all
@@ -61,40 +61,40 @@ assert(machine.memory.peek.w(0xaf0) == 0, "system error raised inserting Utiliti
 machine.screen.match("utilities-disk-sys71-640x480-8bpp.png")
 
 -- --- Launch "System Info" by double-clicking its icon -----------------------
-machine.adb.mouse.move(264, 100, "global")
+machine.input.mouse.move(264, 100, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(1000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(1000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(50000000)
+machine.scheduler.run(50000000)
 -- System Info is up and identified the display as "Macintosh Display Card
 -- 8•24 GC" in its Selected Suites list — an end-to-end read-out of the card by
 -- third-party guest software.
 machine.screen.match("system-info-sys71-640x480-8bpp.png")
 
 -- --- De-select every suite except "Test Display" -----------------------------
-machine.adb.mouse.move(187, 224, "global")
+machine.input.mouse.move(187, 224, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(1500000)
-machine.adb.mouse.move(187, 264, "global")
+machine.scheduler.run(1500000)
+machine.input.mouse.move(187, 264, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(1500000)
-machine.adb.mouse.move(187, 284, "global")
+machine.scheduler.run(1500000)
+machine.input.mouse.move(187, 284, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(3000000)
+machine.scheduler.run(3000000)
 -- Pixel-proof that ONLY Test Display is now checked (CPU/Volume/FPU cleared).
 machine.screen.match("system-info-display-only-sys71-640x480-8bpp.png")
 
@@ -105,12 +105,12 @@ machine.screen.match("system-info-display-only-sys71-640x480-8bpp.png")
 -- scrolling test's overlapping screen->screen blits.  It settles on the
 -- "System Ratings" (Video) window; the queue must have drained megabytes of
 -- opcode records — proof the card (not the ROM fallback) did the drawing.
-machine.adb.mouse.move(456, 255, "global")
+machine.input.mouse.move(456, 255, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(420000000)
+machine.scheduler.run(420000000)
 assert(machine.nubus.slot[9].card.gc.error == 0, "accelerator posted an error during the benchmark")
 assert(machine.nubus.slot[9].card.gc.queue_bytes > 1000000, "geometry queue drained < 1 MB (benchmark not card-drawn)")
 -- The Display benchmark completed: "System Ratings" (Video) with the Current

@@ -255,9 +255,9 @@ async function sh(page: Page, line: string): Promise<void> {
 async function ofType(page: Page, text: string): Promise<void> {
   for (let i = 0; i < text.length; i += 4) {
     const piece = text.slice(i, i + 4).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    await sh(page, `machine.adb.keyboard.type("${piece}")`);
+    await sh(page, `machine.input.keyboard.type("${piece}")`);
   }
-  await sh(page, 'machine.adb.keyboard.type("\\n")');
+  await sh(page, 'machine.input.keyboard.type("\\n")');
 }
 
 // The two lines every powermac-nt-hal boot script is run with.
@@ -385,7 +385,7 @@ test('ANS 500: GUI-mode Setup draws in the browser', async ({ page }) => {
     'machine.screen.height',
     'machine.screen.depth',
     'machine.cpu.pc',
-    'machine.pci.slot[7].card.config.bar[0].base',
+    'machine.board.pci_bridge[0].slot[7].card.config.bar[0].base',
   ]) {
     await sh(page, probe);
     await page.waitForTimeout(500);

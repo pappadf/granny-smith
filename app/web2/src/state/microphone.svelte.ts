@@ -53,6 +53,13 @@ import { opfs } from '@/bus/opfs';
 import { machine } from './machine.svelte';
 import { showNotification } from './toasts.svelte';
 import { exposeDebug } from '@/lib/debugGlobal';
+import { findClass } from '@/lib/objectFind';
+
+// The machine's sound input node (an AV model's; where the model puts it), for its
+// \`source\`.
+async function audioInPath(): Promise<string> {
+  return (await findClass(gsEval, 'av_audio_in')) ?? 'machine.board.psc.sound.audioin';
+}
 
 export interface AudioInputDevice {
   id: string;
@@ -503,7 +510,7 @@ async function syncStreamInner(): Promise<void> {
 // --- The master toggle ------------------------------------------------------
 
 // User intent: connect/disconnect the microphone from the guest's sound
-// input. Connecting selects the `host` source on machine.audioin (the Singer
+// input. Connecting selects the `host` source on the audioin node (the Singer
 // then reports a microphone present); the device itself attaches once the
 // guest starts recording (syncStream).
 export async function setMicrophoneEnabled(on: boolean): Promise<void> {
@@ -516,18 +523,18 @@ export async function setMicrophoneEnabled(on: boolean): Promise<void> {
     // and the seam reports "no source", so the guest records the codec's own
     // noise floor rather than stale audio.
     setConnected(true);
-    await gsEval('machine.audioin.source', ['host']);
+    await gsEval(`${await audioInPath()}.source`, ['host']);
     // Under the click's user gesture: attaches the device if the guest is
     // recording, and otherwise asks for permission and releases it again.
     await syncStream();
   } else {
     setConnected(false);
     stopStream();
-    await gsEval('machine.audioin.source', ['none']);
+    await gsEval(`${await audioInPath()}.source`, ['none']);
   }
 }
 
-// machine.audioin.inject monitor: the worker names the injected OPFS file
+// the audioin node.inject monitor: the worker names the injected OPFS file
 // and we play the same file through the host speakers, so a demo audience
 // hears what the guest was just fed. Fully decoupled from the emulator's
 // own audio path — this is an ordinary WebAudio one-shot from OPFS.
@@ -549,7 +556,7 @@ export async function onAudioInInjected(path: string): Promise<void> {
   }
 }
 
-// Re-apply the user's microphone intent after a (re)boot: machine.audioin
+// Re-apply the user's microphone intent after a (re)boot: the audioin node
 // resets to `none` with the machine, while `microphone.enabled` is UI intent
 // that survives it. Called from initEmulator once capabilities are known.
 export async function reapplyMicrophoneSource(): Promise<void> {
@@ -561,6 +568,6 @@ export async function reapplyMicrophoneSource(): Promise<void> {
   }
   if (microphone.enabled) {
     setConnected(true);
-    await gsEval('machine.audioin.source', ['host']);
+    await gsEval(`${await audioInPath()}.source`, ['host']);
   }
 }

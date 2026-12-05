@@ -268,7 +268,7 @@ test('config= nvram sets Open Firmware variables before a G3 first runs', async 
   });
   await expect(page.locator('.toast .msg').filter({ hasText: 'Booted pmg3dt from URL parameters' }))
     .toBeVisible({ timeout: 60_000 });
-  const env = async (name: string) => gsEvalInPage(page, 'machine.nvram.getenv', [name]);
+  const env = async (name: string) => gsEvalInPage(page, 'machine.board.grackle.heathrow.nvram.getenv', [name]);
   expect(await env('auto-boot?')).toBe('false');
   expect(await env('use-nvramrc?')).toBe('true');
   expect(await env('boot-command')).toBe('0 bootr -v');

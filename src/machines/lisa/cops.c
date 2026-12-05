@@ -640,20 +640,22 @@ static void cops_command(cops_t *c, uint8_t cmd) {
     LOG(2, "cops command 0x%02x", cmd);
 }
 
+void cops_via_written(void *ctx, uint8_t out, uint8_t ddr) {
+    cops_t *c = (cops_t *)ctx;
+    // Port A: the host jams a command only while driving the whole byte
+    // (DDRA = $FF).  CRDY toggles independently (cops_crdy_tick); we just
+    // latch the command on the jam.  A write, not a level change: the same
+    // command may be sent twice, so every write of ORA or DDRA is seen
+    // here, and the command byte (already in ORA) is read at the moment it
+    // is driven.
+    if (c && ddr == 0xFF)
+        cops_command(c, out);
+}
+
 void cops_via_output(cops_t *c, uint8_t port, uint8_t value) {
     if (!c)
         return;
-    if (port == 0) {
-        // Port A: the host jams a command only while driving the whole byte
-        // (DDRA = $FF).  CRDY toggles independently (cops_crdy_tick); we just
-        // latch the command on the jam.  Writing DDRA fires this callback, so
-        // the command byte (already in ORA) is read at the moment it is driven.
-        uint8_t ddra = via_port_direction(c->via1, 0);
-        if (ddra == 0xFF) {
-            uint8_t cmd = via_port_output(c->via1, 0); // ORA = the command byte
-            cops_command(c, cmd);
-        }
-    } else {
+    if (port != 0) {
         // Port B: track PB0 reset line.  The low→high edge (CLRRST) makes the
         // keyboard COPS emit its reset/id codes.
         bool reset_now = (value & (1u << COPS_RESET_PIN)) == 0; // active low
@@ -674,34 +676,33 @@ void cops_via_output(cops_t *c, uint8_t port, uint8_t value) {
 // Mirror of cops_checkpoint; defined below, used while constructing.
 static void cops_restore(cops_t *c, checkpoint_t *cp);
 
-cops_t *cops_init(via_t *via1, struct scheduler *scheduler, checkpoint_t *cp) {
+cops_t *cops_init(via_t *via1, struct scheduler *scheduler) {
     cops_t *c = (cops_t *)calloc(1, sizeof(*c));
     if (!c)
         return NULL;
     c->via1 = via1;
     c->sched = scheduler;
-    cops_clock_reset(c); // before the checkpoint read below, so a restore wins
+    cops_clock_reset(c); // a load overwrites it
     scheduler_new_event_type(scheduler, "cops", c, "pump", &cops_pump);
     scheduler_new_event_type(scheduler, "cops", c, "mouse", &cops_mouse_tick);
     scheduler_new_event_type(scheduler, "cops", c, "crdy", &cops_crdy_tick);
-    if (cp) {
-        // Restore the plain-data block.  Do NOT arm any events here: the
-        // scheduler's own checkpointed queue brings back this source's crdy,
-        // pump and mouse events once the machine is built, matching the
-        // pump_scheduled / mouse_scheduled flags we just read.
-        //
-        // Arming unconditionally (as this did before) meant a restored Lisa
-        // ran TWO free-running CRDY togglers: the one armed here and the one
-        // the saved queue brought back.  rtc_init has the correct shape and
-        // is the pattern followed here.
-        cops_restore(c, cp);
-        via_input(c->via1, 1, 6, c->crdy); // re-drive the restored level
-    } else {
-        // Cold boot: start the free-running CRDY (PB6) toggle from ready (low).
-        cops_set_crdy(c, false);
-        scheduler_new_cpu_event(scheduler, &cops_crdy_tick, c, 0, COPS_CRDY_HALF_CYCLES, 0);
-    }
     return c;
+}
+
+// A fresh machine: start the free-running CRDY (PB6) toggle from ready
+// (low).  A restore does not run this: the scheduler's checkpointed queue
+// brings back this source's crdy, pump and mouse events, matching the
+// pump_scheduled / mouse_scheduled flags the load reads -- arming here too
+// ran TWO free-running CRDY togglers.
+void cops_power_on(cops_t *c) {
+    cops_set_crdy(c, false);
+    scheduler_new_cpu_event(c->sched, &cops_crdy_tick, c, 0, COPS_CRDY_HALF_CYCLES, 0);
+}
+
+// Load a saved COPS over one as built, and re-drive CRDY's restored level.
+void cops_load(cops_t *c, checkpoint_t *cp) {
+    cops_restore(c, cp);
+    via_input(c->via1, 1, 6, c->crdy);
 }
 
 void cops_delete(cops_t *c) {

@@ -112,6 +112,9 @@ typedef struct image_geometry {
 image_t *image_open_readonly_with_geometry(const char *base_path, image_geometry_t geom);
 image_t *image_create_with_geometry(const char *base_path, const char *delta_dir, image_geometry_t geom);
 image_t *image_open_with_geometry(const char *base_path, const char *instance_path, image_geometry_t geom);
+// image_open_with_geometry, continuing a cleanly closed delta at its current
+// state (image_close_clean) rather than at its last commit.
+image_t *image_resume_with_geometry(const char *base_path, const char *instance_path, image_geometry_t geom);
 
 // A brand-new, writable, all-zero image with NO backing base file:
 // `block_count` sectors of the geometry's blocks, every block reading back as

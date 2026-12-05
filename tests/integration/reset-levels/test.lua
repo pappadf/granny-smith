@@ -6,9 +6,9 @@
 -- stores only (Open Firmware ROMs, a 601 whose start-up is far longer).
 
 -- A store's snapshot, or none on a machine that does not have that store.
-local function pram() return gs.try(function() return machine.rtc.pram.snapshot() end, nil) end
-local function nvram() return gs.try(function() return machine.nvram.snapshot() end, nil) end
-local function ticks() return debug.mac.globals.read("Ticks") end
+local function pram() return gs.try(function() return find{role = 'rtc'}[1].pram.snapshot() end, nil) end
+local function nvram() return gs.try(function() return find{class = 'nvram8k'}[1].snapshot() end, nil) end
+local function ticks() return machine.debug.mac.globals.read("Ticks") end
 
 -- Run `budget` instructions in tenths and report whether the machine really
 -- rebooted: Ticks must fall below `before` at some point (the ROM re-ran and
@@ -20,7 +20,7 @@ local function rebooted(budget, before)
     local lowest = 0xFFFFFFFF
     local i = 0
     while i < 10 do
-        scheduler.run(budget // 10)
+        machine.scheduler.run(budget // 10)
         local t = ticks()
         if t < lowest then lowest = t end
         i = i + 1
@@ -34,7 +34,7 @@ local function levels(model, ram_kb, rom, budget, check_ticks)
     local pc0 = machine.cpu.pc
     local pram_fresh = pram()
     local nv_fresh = nvram()
-    scheduler.run(budget)
+    machine.scheduler.run(budget)
     local t_fresh = 0
     if check_ticks then
         t_fresh = ticks()
@@ -54,7 +54,7 @@ local function levels(model, ram_kb, rom, budget, check_ticks)
         if check_ticks then
             assert(rebooted(budget, t_before), F"${model}: machine.reset did not reboot the machine")
         else
-            scheduler.run(budget)
+            machine.scheduler.run(budget)
         end
     end
 
@@ -71,7 +71,7 @@ local function levels(model, ram_kb, rom, budget, check_ticks)
     if check_ticks then
         assert(rebooted(budget, t_before2), F"${model}: machine.restart did not reboot the machine")
     else
-        scheduler.run(budget)
+        machine.scheduler.run(budget)
     end
 
     -- --- A new machine, from the same document, inherits no store (R1).

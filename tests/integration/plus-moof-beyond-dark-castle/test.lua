@@ -22,25 +22,25 @@ assert(machine.floppy.drive[0].format == "gcr800", "disk 1 is not an 800K disk")
 assert(machine.floppy.drive[1].format == "gcr800", "disk 2 is not an 800K disk")
 
 -- Boot: the Launcher starts the game, which shows its title.
-scheduler.run(112000000)
+machine.scheduler.run(112000000)
 machine.screen.match("title.png")
 
 -- A click leaves the title for the Scores of Merit menu.
-machine.adb.mouse.move(256, 200)
-scheduler.run(1000000)
-machine.adb.mouse.click(true)
-scheduler.run(200000)
-machine.adb.mouse.click(false)
-scheduler.run(30000000)
+machine.input.mouse.move(256, 200)
+machine.scheduler.run(1000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(200000)
+machine.input.mouse.click(false)
+machine.scheduler.run(30000000)
 machine.screen.match("menu.png")
 
 -- Play: into the Ante Room, the status panel drawn.
-machine.adb.mouse.move(68, 310)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-scheduler.run(200000)
-machine.adb.mouse.click(false)
-scheduler.run(60000000)
+machine.input.mouse.move(68, 310)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(200000)
+machine.input.mouse.click(false)
+machine.scheduler.run(60000000)
 machine.screen.match("ante-room.png")
 
 quit()

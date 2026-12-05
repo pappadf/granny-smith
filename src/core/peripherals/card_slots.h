@@ -31,8 +31,19 @@ struct config;
 // sits under it.  Each bus keeps one per slot.
 typedef struct card_slot {
     int number; // the slot number, as `slot[N]` indexes it
+    int bus; // the bus it is on, by the family's index (0 where there is one)
     bool seated; // a `card` child is attached
 } card_slot_t;
+
+struct card_slot_bus;
+
+// One `slot` container's view: the slots of one bus (or every slot, `bus` -1).
+typedef struct card_slot_view {
+    struct card_slot_bus *b;
+    int bus;
+} card_slot_view_t;
+
+#define CARD_SLOT_MAX_VIEWS 4
 
 // One bus's slot collection.  The bus fills the descriptor half statically;
 // the live half is this module's.
@@ -42,8 +53,12 @@ typedef struct card_slot_bus {
     int order; // its object_order under `machine` (OBJ_ORDER_*)
     const class_desc_t *bus_class; // the bus node's class
     const collection_desc_t *slots_desc; // the `slot` container; its by_index.get is card_slots_entry
+    // The node that decodes the slots on bus `bus` (the board's bridge),
+    // their parent; NULL for none (the slots go under machine.<name>).
+    struct object *(*holder)(struct config *cfg, int bus);
     object_cache_t nodes; // live: the slot nodes, by slot number
     const void *owner; // live: the bus the nodes describe (NULL: none built)
+    card_slot_view_t views[CARD_SLOT_MAX_VIEWS]; // live: the containers' views
 } card_slot_bus_t;
 
 // The slot cache's initialiser, for the descriptor's `nodes` member.
@@ -53,7 +68,9 @@ typedef struct card_slot_bus {
 
 // The root-install body (a bus's root_install_fn): attaches `machine.<bus>`
 // and its `slot` container under the machine node when `present` (the
-// machine has the bus).
+// machine has the bus).  Where the board says which node decodes a bus's
+// slots (`holder`), that node gets a `slot` container of its own and the
+// bus's slots are its, and there is no `machine.<bus>`.
 void card_slots_install(card_slot_bus_t *b, struct config *cfg, bool present);
 
 // The `slot` container's by_index getter, shared: the slot node for `index`,
@@ -73,6 +90,10 @@ struct object *card_slot_open(card_slot_bus_t *b, card_slot_t *rec, const char *
 // populated from here on.  Returns the card node, or NULL.
 struct object *card_slot_seat(struct object *slot, card_slot_t *rec, const class_desc_t *cls, void *card,
                               const char *label);
+
+// The class of a card node: `base` (the bus's card members) named `name`
+// with role `role`, one per name for the life of the process.
+const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *name, const char *role);
 
 // Free every slot node and its subtree.
 void card_slots_clear(card_slot_bus_t *b);

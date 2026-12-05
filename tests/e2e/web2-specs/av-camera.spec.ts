@@ -11,13 +11,13 @@
 // What it proves, in order:
 //   1. The camera button is *capability-gated*: absent on a machine without
 //      the on-board digitizer, present on the Quadra 840AV.
-//   2. Clicking it drives the core: machine.videoin.source flips none → host
+//   2. Clicking it drives the core: machine.cuda.i2c.digitizer.source flips none → host
 //      and back, and `connected` follows the shared-heap connected flag that
 //      em_camera.c publishes — i.e. the whole C↔JS transport is wired, not
 //      just the button's own state.
 //   3. Frames actually reach the guest-visible source: with the camera on,
 //      the fake camera's moving pattern makes the digitizer's captured
-//      frames change (checked through machine.videoin, which reads the same
+//      frames change (checked through machine.cuda.i2c.digitizer, which reads the same
 //      slot pair the capture engine does).
 //
 // The guest never opens the vdig here — that path is covered headlessly by
@@ -62,22 +62,22 @@ test('AV camera control drives the video-in path with the fake camera', async ({
   await holdRealTime(page);
 
   // Nothing plugged in yet: the guest sees no signal.
-  expect(await probeValue(page, 'machine.videoin.source')).toBe('none');
-  expect(await probeValue(page, 'machine.videoin.connected')).toBe('false');
+  expect(await probeValue(page, 'machine.cuda.i2c.digitizer.source')).toBe('none');
+  expect(await probeValue(page, 'machine.cuda.i2c.digitizer.connected')).toBe('false');
 
   // --- 3. Connect the camera. The click is the user gesture getUserMedia
   // needs; the fake-UI flag auto-grants. The core's source flips to `host`
   // and `connected` reads back through em_camera.c's shared-heap flag.
   await camBtn.click();
   await expect(camBtn).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(async () => probeValue(page, 'machine.videoin.source')).toBe('host');
+  await expect.poll(async () => probeValue(page, 'machine.cuda.i2c.digitizer.source')).toBe('host');
   await expect
-    .poll(async () => probeValue(page, 'machine.videoin.connected'), { timeout: 30_000 })
+    .poll(async () => probeValue(page, 'machine.cuda.i2c.digitizer.connected'), { timeout: 30_000 })
     .toBe('true');
 
   // --- 4. Disconnect: the guest goes back to "no signal".
   await camBtn.click();
   await expect(camBtn).toHaveAttribute('aria-pressed', 'false');
-  await expect.poll(async () => probeValue(page, 'machine.videoin.source')).toBe('none');
-  expect(await probeValue(page, 'machine.videoin.connected')).toBe('false');
+  await expect.poll(async () => probeValue(page, 'machine.cuda.i2c.digitizer.source')).toBe('none');
+  expect(await probeValue(page, 'machine.cuda.i2c.digitizer.connected')).toBe('false');
 });

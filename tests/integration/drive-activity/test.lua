@@ -5,13 +5,13 @@ assert(files.images[0].reads == 0, "no I/O before the machine runs")
 assert(files.images[0].writes == 0)
 
 -- The Plus boots from the floppy: its reads are counted.
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 assert(files.images[0].reads > 0, "the boot read the floppy")
 
 -- Ejected, the image is closed at once: it leaves the tracked images, so its
 -- counters no longer feed the light.
 echo(F"${machine.floppy.drive[0].eject()}")
 assert(gs.try(function() return files.images[0].reads end, "gone") == "gone", "an ejected disk is still tracked")
-scheduler.run(5000000)
+machine.scheduler.run(5000000)
 
 quit()

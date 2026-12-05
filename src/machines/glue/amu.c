@@ -66,11 +66,12 @@ void amu_delete(glue_amu_t *amu) {
 // there as its slot space does in 32-bit mode.
 static void enter_mode24(glue_amu_t *amu) {
     uint32_t first = AMU_WINDOW_BASE >> MEM_PAGE_SHIFT;
-    memcpy(amu->saved, &g_page_table[first], sizeof amu->saved);
+    for (uint32_t i = 0; i < AMU_WINDOW_PAGES; i++)
+        amu->saved[i] = *memory_phys_page(first + i);
     for (uint32_t i = 0; i < AMU_WINDOW_PAGES; i++) {
         uint32_t page = first + i;
         uint32_t phys_page = amu_translate24(page << MEM_PAGE_SHIFT) >> MEM_PAGE_SHIFT;
-        page_entry_t e = g_page_table[phys_page]; // a copy: the target is never in the window
+        page_entry_t e = *memory_phys_page(phys_page); // a copy: the target is never in the window
         page_copy_68k(page, &e, phys_page);
     }
     memory_bus_err_window_t slots = {.lo = 0x00900000u, .hi = 0x00EFFFFFu};

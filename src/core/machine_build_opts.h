@@ -13,12 +13,14 @@
 #include <string.h>
 
 // A ROM image to build a machine with: its bytes, their size and the file
-// they came from.  The bytes are borrowed: the caller owns them for the
-// length of system_create, which copies them into the ROM region.
+// they came from (`path2`: the second chip of a Lisa pair).  The bytes are
+// borrowed: the caller owns them for the length of system_create, which
+// copies them into the ROM region.
 typedef struct rom_image {
     const uint8_t *data;
     size_t size;
     const char *path;
+    const char *path2;
 } rom_image_t;
 
 // Some choices cannot be made by writing a device after the machine is built,
@@ -262,5 +264,35 @@ static inline const char *slot_opts_option(const slot_opts_t *e, const char *key
     }
     return NULL;
 }
+
+// === The machine's description ===
+//
+// What a machine IS, as a checkpoint carries it in its description section,
+// ahead of any state: everything a restore builds the machine from, so a
+// restore never falls back to a default the boot did not use.  It is the
+// build options as the build resolved them (the floppy count a number, the
+// built-in port's monitor explicit), the storage configuration as it is at
+// the save, and the ROM by content: its size and CRC-64 over the bytes the
+// machine ran, with the file it was booted from as a hint.  The slot table
+// travels in the expansion bus's own part, with each card's ROM bytes.
+#define MACHINE_DESC_MODEL_MAX 40
+#define MACHINE_DESC_PATH_MAX  1024
+typedef struct machine_description {
+    char model[MACHINE_DESC_MODEL_MAX];
+    uint32_t ram_kb;
+    int32_t n_floppies;
+    uint64_t rom_size;
+    uint64_t rom_crc64;
+    char rom_id[32]; // the ROM's own checksum id (rom.h), for messages
+    char rom_path[MACHINE_DESC_PATH_MAX];
+    char rom_path2[MACHINE_DESC_PATH_MAX];
+    int32_t n_options;
+    machine_option_value_t options[MACHINE_OPTIONS_MAX];
+    int32_t n_storage;
+    machine_storage_dev_t storage[MACHINE_STORAGE_MAX];
+    uint8_t builtin_sense;
+    uint8_t builtin_connected;
+    char builtin_monitor[NUBUS_MONITOR_ID_MAX];
+} machine_description_t;
 
 #endif // MACHINE_BUILD_OPTS_H

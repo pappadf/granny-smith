@@ -13,17 +13,59 @@ page should be handled:
 
 ```c
 typedef struct page_entry {
-    uint8_t *host_base;          // non-NULL: direct host pointer for RAM/ROM
+    uint8_t *host_rd;            // non-NULL: reads come from this host page
+    uint8_t *host_wr;            // non-NULL: writes go to this host page (writable)
     const memory_interface_t *dev; // non-NULL: device-mapped I/O handler
     void *dev_context;           // opaque context passed to device callbacks
     uint32_t base_addr;          // subtracted from addr before calling device
-    bool writable;               // true for RAM, false for ROM and devices
+    uint8_t unresolved;          // the claims have not been asked since the decode changed
 } page_entry_t;
 ```
 
 The page table is indexed by `addr >> MEM_PAGE_SHIFT` (where `MEM_PAGE_SHIFT = 12`,
 giving 4 KB pages). For a 24-bit address space (Plus), this yields 4,096
 entries; for a 32-bit address space (IIcx), up to 1,048,576 entries.
+
+Host memory has two sides.  RAM reads and writes the same page; ROM has no
+write side (writes are dropped); a **split page** reads one host page and
+writes another -- the PAL compact boards' overlay, ROM read and RAM written.
+Every path that turns an entry into a host pointer names its direction:
+reading the read side for a write is how a write to an overlaid page once
+landed in the ROM image.
+
+The page table is private to `memory.c`.  Everything else reads it through
+`memory_phys_page(page)`, which also resolves the entry (below).
+
+### Claims: the page table as a cache
+
+A board, card or bus owner declares at construction the range it can ever
+decode -- a **claim** (`memory_claim`) -- with a pure `resolve` function that
+says what one page decodes to now, for each direction: `DECODE_HOST` (a host
+page), `DECODE_DEVICE` (a handler), `DECODE_EMPTY`, or `DECODE_DECLINED` (ask
+the level beneath).  Claims stack by level -- 2 an overlay, 1 the board and
+the cards, 0 a bus's empty-slot window -- and two claims of one level may
+not overlap.  For a page, each level's covering claim is asked highest
+first; a declined side falls through, and a side every level declines is
+empty.
+
+Registering a claim, and every decode change its owner reports
+(`memory_decode_changed`: a register write, an overlay line), marks the
+range **unresolved**: entry by entry at the edges, and whole 1 MB chunks by
+a summary byte (so marking 2 GB is 2,048 byte writes).  The next lookup of a
+page asks the claims again; the accessor's common case is one byte load.  A
+marked entry is zeroed, so nothing reads a stale mapping.  A decode change
+also drops the device-page descriptors and the fast-path entries of the
+range (the four per page for a small range with the MMU off, the tracked
+sweep otherwise) and calls the CPU's `decode_changed` hook.  Nothing
+resolves during a build and nothing fills the fast-path arrays there: they
+fill lazily as the guest touches its pages.
+
+The compact family (Plus, SE, Classic, and the 128K/512K) decodes through
+claims: RAM and its images below $400000, the ROM window with its A17
+mirrors, the overlay (`m68k_board_overlay_claim`) at level 2, and the PAL
+boards' overlay RAM image at $600000.  The other families still push
+entries (`memory_page_set_host` and friends, `memory_map_add`); a push marks
+its entry resolved, and pushes and claims never share a range.
 
 ### Address Masking
 
@@ -81,7 +123,7 @@ N`); a failing check falls through to the slow path. Instruction prefetch uses
 opcode word when the 32-bit read would cross into the next page — real hardware
 aligns its prefetch DOWN and never reads past the page (MC68030UM §7.2).
 
-There is no `pe->writable` test on this path: write protection is expressed by
+There is no write-side test on this path: write protection is expressed by
 leaving the page's `g_active_write` entry zero.
 
 ### Slow Path
@@ -124,15 +166,15 @@ They are `common.h`'s `RD_BE*`/`WR_BE*` under a guest-memory name (a
 During initialization, `memory_map_init()` allocates the flat RAM buffer and
 page table, then `populate_ram_rom_pages()` fills entries for:
 
-- **RAM pages:** `host_base` points into the RAM buffer, `writable = true`
-- **ROM pages:** `host_base` points into the ROM area (mirrored), `writable = false`
+- **RAM pages:** both host sides point into the RAM buffer
+- **ROM pages:** the read side points into the ROM area (mirrored), no write side
 
 ### Device Regions
 
 When a device registers itself via `memory_map_add()`, the corresponding page
 table entries are populated with:
 
-- `host_base = NULL` (not direct-mapped)
+- no host sides (not direct-mapped)
 - `dev` = pointer to the device's `memory_interface_t` (read/write callbacks)
 - `dev_context` = opaque device pointer
 - `base_addr` = the device's base address (subtracted from absolute addresses
@@ -188,7 +230,37 @@ routes an inspection to each chip's peek: `memory_iface_read8` for a chip
 behind a `memory_interface_t`, the chip's `_peek` sibling function
 (`scsi_53c96_peek`, `mesh_peek`, `swim3_peek`, ...) otherwise, and on the
 board_io engine a handler row's `peek_fn`, set wherever its `read_fn` has a
-side effect.
+side effect, and a register row's port with its `peek` flag.
+
+### Register ports
+
+A chip's register interface is in the chip's own terms (`reg_port.h`): a
+`reg_port8_t` reads and writes a register by the number its datasheet gives
+it (`via_reg_read(via, rs, peek)`, RS3..RS0), and has DMA-acknowledge
+entries for a /DACK cycle.  The chip knows no address, byte lane or board.
+The object that decodes it owns those: on a board_io island a `BOARD_IO_REG`
+row carries the register field (`reg_shift`/`reg_mask`, and a second field
+`reg_shift1`/`reg_mask1` for select pins wired out of order), the lane policy
+(`lane_mask`, `lane_sel`, and `lane_idle` for the other lane), a direction
+mask (`dir`) and the row's penalty or E-clock sync; a `BOARD_IO_DACK` row calls
+the port's `dack_read`/`dack_write`.  The island binds a chip and its port
+together (`board_io_bind_port`).  A board with no island maps a single row
+through `board_io_row_iface` (the compacts' VIA at `$E80000`), so its
+aperture is decoded by the same code.  The Lisa decodes its two VIAs with its
+own strides and calls `via_reg_read`/`via_reg_write`; `lisa_mmu`'s debugger
+read routes I/O to a device's `peek_uint8`, so the VIA can be inspected there
+too.
+
+The SCC's port takes its two select pins as `reg`: bit 0 is A/B̄ (1 = channel
+A), bit 1 is D/C̄ (1 = data); `scc_reg_read(scc, channel, data, peek)` is the
+typed form.  The 68K boards and the PowerPC legacy windows wire A/B̄ to A1 and
+D/C̄ to A2 (one field, shift 1, mask 3); the MacRISC ESCC aperture has A/B̄ on
+bit 5 and D/C̄ on bit 4 (`escc_aperture_read`); the IIfx and Quadra 900 SCC
+IOP's bypass reaches the chip at `$20`–`$26` only (`iop_set_bypass_port`); and
+the DMA engines (DBDMA, the AMIC, the AV's PSC) write the data register by
+channel.  The compacts and the Lisa decode the SCC through one row with wide
+cycles reading open bus (`board_io_row_dev_t.wide_open_bus`), as the chip's
+own wide handlers did.
 
 `memory.poke` is a real write, with the write's effect on the device, but it
 is not a guest bus cycle: a transfer error the device answers it with is
@@ -299,7 +371,7 @@ function (`mmu_debug_translate`, `mmu040_debug_translate`,
 
 ## Memory Logpoints (Fast-Path-Preserving Watchpoints)
 
-The shell command `debug.logpoints.add addr=<addr> mode=read|write` installs a memory logpoint
+The shell command `machine.debug.logpoints.add addr=<addr> mode=read|write` installs a memory logpoint
 that streams a log line on every access without halting execution. The
 implementation must not slow down unrelated accesses, so the design is:
 
@@ -312,8 +384,8 @@ implementation must not slow down unrelated accesses, so the design is:
   accesses to those pages take the slow path.
 - `mmu_fill_soa_entry()` (called from MMU TLB misses) checks the same refcount
   and skips the fill, so the page stays slow-path even after the MMU re-walks.
-- The slow-path functions detect this case (`pe->host_base != NULL` and the
-  refcount is non-zero), perform the access directly via `pe->host_base`, then
+- The slow-path functions detect this case (the page has host memory and the
+  refcount is non-zero), perform the access directly through the side the access takes, then
   invoke the registered logpoint hook. The hook lives in `debug.c` and walks
   the logpoint list to emit matching events through the standard `LOG_WITH`
   pipeline.
@@ -321,7 +393,7 @@ implementation must not slow down unrelated accesses, so the design is:
   refcount; if it reaches zero, the SoA entry is rebuilt from the cold-path
   page entry (or left zero so the next access re-fills via MMU).
 - **Device pages are covered too.** A page that dispatches to a device has no
-  host backing, so the route above — which reads through `pe->host_base` —
+  host backing, so the route above — which goes through a host side —
   cannot see it. The device dispatch sites therefore go through the
   `dev_read8/16/32` / `dev_write8/16/32` wrappers, which notify the hook with
   the value the device answered (or was given). Device pages never sit in the

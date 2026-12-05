@@ -21,6 +21,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "irq_line.h"
+#include "line.h"
 #include "scsi_msgsession.h"
 
 #include <stdbool.h>
@@ -82,8 +83,7 @@ typedef struct mesh {
     // ---- runtime pointers: re-bound by the machine after a restore --------
     struct scsi *bus;
     struct scheduler *sched;
-    mesh_irq_cb irq_cb;
-    void *irq_ctx;
+    line_t irq; // the interrupt output, its level the masked summary (mesh_irq_line)
     mesh_dbdma_kick_cb dbdma_kick;
     void *dbdma_ctx;
     // Called (with dbdma_ctx) on every interrupt-register change: the
@@ -92,12 +92,16 @@ typedef struct mesh {
     mesh_dbdma_kick_cb dbdma_status_kick;
 } mesh_t;
 
-mesh_t *mesh_init(struct scheduler *sched, checkpoint_t *cp);
+mesh_t *mesh_init(struct scheduler *sched);
+// Load a saved MESH over one as built (mesh_checkpoint's block).
+void mesh_load(mesh_t *m, checkpoint_t *cp);
 void mesh_delete(mesh_t *m);
 void mesh_checkpoint(mesh_t *m, checkpoint_t *cp);
 
 void mesh_attach_bus(mesh_t *m, struct scsi *bus);
-void mesh_set_irq_callback(mesh_t *m, mesh_irq_cb cb, void *ctx);
+// The interrupt output (line.h): the board connects its receiver.  Its level
+// is the masked interrupt summary; it reaches the receiver when it changes.
+line_t *mesh_irq_line(mesh_t *m);
 void mesh_set_dbdma_kick(mesh_t *m, mesh_dbdma_kick_cb cb, void *ctx);
 
 uint8_t mesh_read(mesh_t *m, uint32_t offset);

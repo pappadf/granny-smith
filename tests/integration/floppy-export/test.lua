@@ -5,7 +5,7 @@
 -- the same sectors.  The runner cd's into this
 -- directory, so WORK_DIR is absolute.
 
-scheduler.run(50000)
+machine.scheduler.run(50000)
 assert(machine.floppy.drive[0].present, "disk not inserted")
 
 assert(machine.floppy.drive[0].image.export(F"${vars.WORK_DIR}/disk.img"), "raw export returned false")

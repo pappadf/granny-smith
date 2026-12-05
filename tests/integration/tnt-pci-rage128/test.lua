@@ -14,16 +14,26 @@
 -- every literal below is the byte-swapped form of the value software sees.
 -- Socket A1 is device 13: IDSEL bit 13 -> LE $00002000 -> $00200000.
 
+-- The PCI slot numbered `n` (under whichever bridge decodes it), and the
+-- serial chip, wherever the model puts them.
+local function pci_slot(n)
+    for _, s in ipairs(find{role = "pci_slot"}) do
+        if s.number == n then return s end
+    end
+    error(F"no PCI slot ${n}")
+end
+local function serial() return find{role = "serial"}[1] end
+
 -- --- The card kind and the ROM catalogue ------------------------------------
 assert(gs.contains(F"${catalog.pci_cards}", "rage128"), "the card must be registered")
 assert(catalog.proms.identify(F"${vars.TEST_DATA}/roms/rage128-xclaimvr128-108-d0c84d42.prom").card_id == "rage128", "the Xclaim ROM provides it")
 
 -- --- The config header, before a single instruction runs --------------------
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "rage128"}
-assert(machine.pci.slot[1].card.name == "ATI Rage 128 GL", "the card is seated in A1")
-assert(machine.pci.slot[1].irq == 23, "A1's INTA reaches Grand Central 23")
-assert(machine.pci.slot[1].card.regs.vram_size == 0x1000000, "16 MB, the Rage Orion / Xclaim VR 128")
-assert(machine.pci.slot[1].card.monitor.id == "vga", "the default monitor: VGA with DDC")
+assert(pci_slot(1).card.name == "ATI Rage 128 GL", "the card is seated in A1")
+assert(pci_slot(1).irq == 23, "A1's INTA reaches Grand Central 23")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.vram_size == 0x1000000, "16 MB, the Rage Orion / Xclaim VR 128")
+assert(machine.board.pci_bridge[0].slot[1].card.monitor.id == "vga", "the default monitor: VGA with DDC")
 
 machine.memory.poke.l(0xF2800000, 0x00200000)
 assert(machine.memory.peek.l(0xF2C00000) == 0x02104552, "vendor $1002 / device $5245 ('RE')")
@@ -61,19 +71,19 @@ machine.memory.poke.l(0xF2800000, 0x00000000)
 -- whose console is the serial port.  Commands go in a few characters at a
 -- time (Open Firmware's console drops a long burst).
 local function of_send(s)
-    machine.scc.a.receive(s)
-    scheduler.run(20000000)
+    serial().a.receive(s)
+    machine.scheduler.run(20000000)
 end
 local function of_go()
-    machine.scc.a.receive("\r")
+    serial().a.receive("\r")
     local out = ""
     local n = 0
     while not gs.truthy(function() return gs.contains(out, "0 > ") end) and n < 60 do
-        scheduler.run(40000000)
-        local ch = machine.scc.a.sent()
+        machine.scheduler.run(40000000)
+        local ch = serial().a.sent()
         out = F"${out}${ch}"
         if gs.contains(ch, "More [") then
-            machine.scc.a.receive(" ")
+            serial().a.receive(" ")
         end
         n = n + 1
     end
@@ -83,17 +93,17 @@ end
 -- Stop the machine just booted at the Open Firmware prompt and return the
 -- card's properties.
 local function of_card_properties()
-    machine.adb.keyboard.down("Command")
-    machine.adb.keyboard.down("Option")
-    machine.adb.keyboard.down("o")
-    machine.adb.keyboard.down("f")
-    scheduler.run(800000000)
-    machine.adb.keyboard.up("f")
-    machine.adb.keyboard.up("o")
-    machine.adb.keyboard.up("Option")
-    machine.adb.keyboard.up("Command")
-    scheduler.run(200000000)
-    local banner = machine.scc.a.sent()
+    machine.input.keyboard.down("Command")
+    machine.input.keyboard.down("Option")
+    machine.input.keyboard.down("o")
+    machine.input.keyboard.down("f")
+    machine.scheduler.run(800000000)
+    machine.input.keyboard.up("f")
+    machine.input.keyboard.up("o")
+    machine.input.keyboard.up("Option")
+    machine.input.keyboard.up("Command")
+    machine.scheduler.run(200000000)
+    local banner = serial().a.sent()
     assert(gs.contains(banner, "Open Firmware, 1.0.5"), "Command-Option-O-F must stop the boot in Open Firmware")
     of_send("dev /ban")
     of_send("dit/@D")
@@ -114,7 +124,7 @@ end
 -- configuration's displays.pci_1.monitor, the one way a monitor is chosen).
 local function monitor_properties(monitor)
     machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, config = F"{\"cards\":[{\"slot\":\"pci_1\",\"card\":\"rage128\"}],\"displays\":{\"pci_1\":{\"monitor\":\"${monitor}\"}}}"}
-    assert(machine.pci.slot[1].card.monitor.id == monitor, "the configured monitor is plugged in")
+    assert(machine.board.pci_bridge[0].slot[1].card.monitor.id == monitor, "the configured monitor is plugged in")
     return of_card_properties()
 end
 
@@ -136,8 +146,8 @@ assert(gs.contains(p, "42006810 00000000 00000000  00000000 04000000"), "reg: BA
 assert(gs.contains(p, "02006818 00000000 00000000  00000000 00004000"), "reg: BAR2, 16 KB")
 -- Open Firmware placed BAR0 64 MB-aligned inside Bandit 1's window.
 assert(gs.contains(p, "C2006810 00000000 84000000  00000000 04000000"), "assigned-addresses: BAR0 at $84000000")
-assert(machine.pci.slot[1].card.config.bar[0].base == 0x84000000, "...and the card decodes it there")
-assert(machine.pci.slot[1].card.config.bar[1].base ~= 0, "the I/O BAR the FCode probes through was assigned")
+assert(machine.board.pci_bridge[0].slot[1].card.config.bar[0].base == 0x84000000, "...and the card decodes it there")
+assert(machine.board.pci_bridge[0].slot[1].card.config.bar[1].base ~= 0, "the I/O BAR the FCode probes through was assigned")
 -- Sense: no VSYNC loopback on a VGA cable, so the FCode takes the VGA path —
 -- code $717 in ATY,Flags 31:16 — and the DDC monitor's EDID is read and
 -- verified (flag bits 0, 1, 3), the DAC load sensed (bit 4).
@@ -172,7 +182,7 @@ assert(gs.contains(p, "height                  00000366"), "870 lines")
 local p = card_properties(F"1=rage128,memory=32m,rom=${vars.TEST_DATA}/roms/rage128-nexus128-103-35b433aa.prom")
 assert(gs.contains(p, "name                    ATY,Rage128n"), "the Nexus FCode names its node ATY,Rage128n")
 assert(gs.contains(p, "312E3638 2000"), "ATY,Fcode 1.68")
-assert(machine.pci.slot[1].card.regs.vram_size == 0x2000000, "32 MB")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.vram_size == 0x2000000, "32 MB")
 
 -- --- The same card in a beige Power Macintosh G3 ---------------------------
 -- Open Firmware 2.4 behind Grackle runs the same FCode and must build the
@@ -184,28 +194,28 @@ assert(machine.pci.slot[1].card.regs.vram_size == 0x2000000, "32 MB")
 -- FCode turns I/O and memory decode on for its probe and off again after.
 local ROM_G3 = F"${vars.TEST_DATA}/roms/pmg3dt-pmg3mt-78f57389.rom"
 machine.boot{model = "pmg3dt", ram = 65536, rom = ROM_G3, pci_card = "rage128"}
-machine.adb.keyboard.down("Command")
-machine.adb.keyboard.down("Option")
-machine.adb.keyboard.down("o")
-machine.adb.keyboard.down("f")
+machine.input.keyboard.down("Command")
+machine.input.keyboard.down("Option")
+machine.input.keyboard.down("o")
+machine.input.keyboard.down("f")
 local probed = false
 local n = 0
-while n < 30 and not (probed and (machine.pci.slot[1].card.config.command & 3) == 0) do
-    scheduler.run(100000000)
-    if (machine.pci.slot[1].card.config.command & 1) ~= 0 then
+while n < 30 and not (probed and (pci_slot(1).card.config.command & 3) == 0) do
+    machine.scheduler.run(100000000)
+    if (pci_slot(1).card.config.command & 1) ~= 0 then
         probed = true
     end
     n = n + 1
 end
 assert(probed, "OF 2.4 must run the card's probe (it enables the I/O BAR for it)")
-scheduler.run(300000000)
-machine.adb.keyboard.up("f")
-machine.adb.keyboard.up("o")
-machine.adb.keyboard.up("Option")
-machine.adb.keyboard.up("Command")
-machine.adb.keyboard.type("ttya io\n")
-scheduler.run(300000000)
-local drained = machine.scc.a.sent()
+machine.scheduler.run(300000000)
+machine.input.keyboard.up("f")
+machine.input.keyboard.up("o")
+machine.input.keyboard.up("Option")
+machine.input.keyboard.up("Command")
+machine.input.keyboard.type("ttya io\n")
+machine.scheduler.run(300000000)
+local drained = serial().a.sent()
 of_send("dev /pci")
 of_send("/@d")
 local cd = of_go()
@@ -223,15 +233,15 @@ assert(gs.contains(p, "AAPL,slot-name          A1"), "socket A1")
 -- console over from the FCode, and waits on the grey desktop for a startup
 -- disk.  Every pixel on screen is the card's.
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "rage128"}
-scheduler.run(600000000)
-assert(gs.try(function() return machine.pci.slot[7].card.name end, "(empty)") == "(empty)", "the fake Control stands down for a display card")
+machine.scheduler.run(600000000)
+assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)", "the fake Control stands down for a display card")
 assert(machine.screen.width == 640, "640 pixels across")
 assert(machine.screen.height == 480, "480 lines")
 assert(machine.screen.depth == 16, "the ndrv runs the desktop in thousands of colours")
-assert(machine.pci.slot[1].card.framebuffer.depth == 16, "machine.screen.source resolves to the card's framebuffer")
-assert((machine.pci.slot[1].card.regs.crtc_gen_cntl & 0x03000000) == 0x03000000, "CRTC_EN and CRTC_EXT_DISP_EN")
+assert(machine.board.pci_bridge[0].slot[1].card.framebuffer.depth == 16, "machine.screen.source resolves to the card's framebuffer")
+assert((machine.board.pci_bridge[0].slot[1].card.regs.crtc_gen_cntl & 0x03000000) == 0x03000000, "CRTC_EN and CRTC_EXT_DISP_EN")
 -- The ndrv sets linear aperture 1 to 16 bpp swapping for QuickDraw.
-assert((machine.pci.slot[1].card.regs.config_cntl & 0xC) == 0x4, "aperture 1: big-endian, 16 bpp swapping")
+assert((machine.board.pci_bridge[0].slot[1].card.regs.config_cntl & 0xC) == 0x4, "aperture 1: big-endian, 16 bpp swapping")
 -- The grey desktop is a one-pixel dither: horizontally adjacent pixels
 -- differ, which a blank or black screen cannot fake.
 assert(machine.screen.checksum(200, 200, 201, 201) ~= machine.screen.checksum(200, 201, 201, 202), "the desktop dither is drawn")
@@ -241,25 +251,25 @@ assert(machine.screen.checksum(200, 200, 201, 201) ~= machine.screen.checksum(20
 -- BAR2 + 8 KB and CONFIG_REG_1_BASE says so (its field's low bit is
 -- hardwired to one).  machine.memory.peek is a big-endian bus view, so a
 -- little-endian register reads byte-reversed through aperture 0.
-local REGS = machine.pci.slot[1].card.config.bar[2].base
-local APER = machine.pci.slot[1].card.config.bar[0].base
-assert(machine.pci.slot[1].card.regs.read(0x10C) == REGS + 0x2000, "CONFIG_REG_1_BASE = BAR2 + 8 KB")
-assert(machine.pci.slot[1].card.regs.read(0x104) == APER + 0x2000000, "CONFIG_APER_1_BASE = BAR0 + 32 MB")
-assert(machine.pci.slot[1].card.regs.read(0x108) == 0x2000000, "CONFIG_APER_SIZE: 32 MB per linear aperture")
-assert(machine.pci.slot[1].card.regs.read(0x110) == 0x2000, "CONFIG_REG_APER_SIZE: 8 KB per register aperture")
-assert(machine.pci.slot[1].card.regs.read(0xF8) == 0x1000000, "CONFIG_MEMSIZE: 16 MB")
-assert(machine.pci.slot[1].card.regs.read(0xF00) == 0x52451002, "the config-space mirror at $F00")
+local REGS = machine.board.pci_bridge[0].slot[1].card.config.bar[2].base
+local APER = machine.board.pci_bridge[0].slot[1].card.config.bar[0].base
+assert(machine.board.pci_bridge[0].slot[1].card.regs.read(0x10C) == REGS + 0x2000, "CONFIG_REG_1_BASE = BAR2 + 8 KB")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.read(0x104) == APER + 0x2000000, "CONFIG_APER_1_BASE = BAR0 + 32 MB")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.read(0x108) == 0x2000000, "CONFIG_APER_SIZE: 32 MB per linear aperture")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.read(0x110) == 0x2000, "CONFIG_REG_APER_SIZE: 8 KB per register aperture")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.read(0xF8) == 0x1000000, "CONFIG_MEMSIZE: 16 MB")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.read(0xF00) == 0x52451002, "the config-space mirror at $F00")
 -- BIOS_0_SCRATCH ($10) through register aperture 0: little-endian.
 machine.memory.poke.l(REGS + 0x10, 0x78563412)
-assert(machine.pci.slot[1].card.regs.read(0x10) == 0x12345678, "aperture 0 is little-endian")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.read(0x10) == 0x12345678, "aperture 0 is little-endian")
 assert(machine.memory.peek.l(REGS + 0x2000 + 0x10) == 0x78563412, "aperture 1 is too, until APER_REG_ENDIAN")
-local CC = machine.pci.slot[1].card.regs.config_cntl
+local CC = machine.board.pci_bridge[0].slot[1].card.regs.config_cntl
 machine.memory.poke.l(REGS + 0xE0, 0x10000000 | (CC << 24)) -- CONFIG_CNTL |= APER_REG_ENDIAN (LE)
 assert(machine.memory.peek.l(REGS + 0x2000 + 0x10) == 0x12345678, "APER_REG_ENDIAN: aperture 1 reads in host order")
 assert(machine.memory.peek.l(REGS + 0x10) == 0x78563412, "...and aperture 0 is untouched")
 -- A byte write is "add 1, 2 or 3 to the address" and touches one lane.
 machine.memory.poke.b(REGS + 0x11, 0xAB)
-assert(machine.pci.slot[1].card.regs.read(0x10) == 0x1234AB78, "a byte write lands in its lane")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.read(0x10) == 0x1234AB78, "a byte write lands in its lane")
 -- Indirect access: MM_INDEX/MM_DATA through the I/O face reach the same file.
 machine.memory.poke.l(REGS + 0x0, 0x10000000) -- MM_INDEX := $10 (LE)
 assert(machine.memory.peek.l(REGS + 0x4) == 0x78AB3412, "MM_DATA reads BIOS_0_SCRATCH")

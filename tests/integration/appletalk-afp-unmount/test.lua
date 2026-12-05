@@ -17,7 +17,7 @@ dofile("../lib/afp.lua")
 machine.rtc.time = "2026-04-26T21:30:36"
 
 -- Boot to the Finder desktop (same budget as the scsi test).
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 
 -- Publish the host share BEFORE AppleTalk activates, as the legacy UI did.
 -- add() returns the volume it created, so one call both registers and
@@ -45,19 +45,19 @@ mac.check("desktop-mounted.png")
 assert(appletalk.afp.sessions[0].session_ref > 0, "no ASP session after the mount")
 
 -- Drag "My Volume" to the Trash.
-machine.adb.mouse.move(472, 102)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-scheduler.run(2000000)
+machine.input.mouse.move(472, 102)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(2000000)
 local y = 102
 while y < 300 do
 y = y + 22
-machine.adb.mouse.move(472, y)
-scheduler.run(400000)
+machine.input.mouse.move(472, y)
+machine.scheduler.run(400000)
 end
-machine.adb.mouse.move(472, 300)
-scheduler.run(2000000)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(472, 300)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(false)
 mac.run_until_match("desktop-unmounted.png", 40000000, 5000000)
 mac.check("desktop-unmounted.png")
 

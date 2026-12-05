@@ -18,7 +18,7 @@ function px(x, y)
     return swap16(machine.memory.peek.w(LFB + (y << 11) + (x << 1)))
 end
 function stat(off)
-    return machine.pci.slot[1].card.regs.read(off)
+    return machine.board.pci_bridge[0].slot[1].card.regs.read(off)
 end
 -- The right triangle used throughout: A=(50,50) B=(50,66) C=(66,50) in
 -- 12.4 — legs of 16 pixels, area negative (clockwise per the spec's
@@ -227,16 +227,16 @@ vreg_wr(0x114, 0x00000000)
 -- base: 2^14 units of 8 bytes.
 vreg_wr(0x304 | 0x800, 0x00000000)
 vreg_wr(0x300 | 0x800, 0x00000A00)
-assert(machine.pci.slot[1].card.regs.tex_offset(0, 1) == 0x20000, "example 1: size of level 0 = 2^14 8-byte units")
-assert(machine.pci.slot[1].card.regs.tex_offset(0, 3) == 0x2A000, "example 1 extended: levels 0-2 sum 2^14+2^12+2^10")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.tex_offset(0, 1) == 0x20000, "example 1: size of level 0 = 2^14 8-byte units")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.tex_offset(0, 3) == 0x2A000, "example 1 extended: levels 0-2 sum 2^14+2^12+2^10")
 -- Example 2: 8-bit, 8:1 aspect — levels 0-3 sum (2^11+2^9+2^7+2^5)/2.
 vreg_wr(0x300 | 0x800, 0x00000200)
 vreg_wr(0x304 | 0x800, 0x00600000)
-assert(machine.pci.slot[1].card.regs.tex_offset(0, 4) == 0x2A80, "example 2: 8-bit 8:1 levels 0-3 = $550 units")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.tex_offset(0, 4) == 0x2A80, "example 2: 8-bit 8:1 levels 0-3 = $550 units")
 -- Example 3: as example 2 but split, even levels only — levels 0,2 sum
 -- (2^11+2^7)/2.
 vreg_wr(0x304 | 0x800, 0x00680000)
-assert(machine.pci.slot[1].card.regs.tex_offset(0, 4) == 0x2200, "example 3: split even levels 0,2 = $440 units")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.tex_offset(0, 4) == 0x2200, "example 3: split even levels 0,2 = $440 units")
 
 -- --- Sub-pixel correction mutates the START LATCHES. ------------------------
 -- With correction enabled the hardware corrects the start registers as
@@ -298,10 +298,10 @@ vreg_wr(0x140, 0x00000000)
 -- Timing is analytic (voodoo2_raster.h): a triangle completes at issue
 -- and the scheduler does not advance, so the guest's instruction stream
 -- is backend-independent by construction.
-C0 = scheduler.cycles
+C0 = machine.scheduler.cycles
 vreg_wr(0x080, 0x80000000)
 idle3()
-assert(scheduler.cycles == C0, "a triangle draw must not consume scheduled time")
+assert(machine.scheduler.cycles == C0, "a triangle draw must not consume scheduled time")
 
 -- --- The video gamma CLUT (divergence 10): 33 entries, interpolated ---------
 -- A non-identity table so a dropped write cannot pass as identity: the
@@ -321,11 +321,11 @@ for k = 18, 31 do
 end
 vreg_wr(0x228, (31 << 24) | 0xFAFAFA)
 vreg_wr(0x228, (32 << 24) | 0x000000)
-assert(machine.pci.slot[1].card.regs.gamma(0, 128) == 150, "gamma: entry 16 anchors input 128 (the table was taken — the video unit runs)")
-assert(machine.pci.slot[1].card.regs.gamma(1, 132) == 153, "gamma: four steps into a segment interpolate, (6*4+4)>>3 = 3")
-assert(machine.pci.slot[1].card.regs.gamma(2, 64) == 64, "gamma: the linear part is identity")
-assert(machine.pci.slot[1].card.regs.gamma(0, 248) == 250, "gamma: entry 31 anchors input 248")
-assert(machine.pci.slot[1].card.regs.gamma(0, 252) == 250, "gamma: a descending top segment is held flat...")
-assert(machine.pci.slot[1].card.regs.gamma(1, 255) == 250, "gamma: ...through 255 — white stays white, not 31 (blue explosions)")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.gamma(0, 128) == 150, "gamma: entry 16 anchors input 128 (the table was taken — the video unit runs)")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.gamma(1, 132) == 153, "gamma: four steps into a segment interpolate, (6*4+4)>>3 = 3")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.gamma(2, 64) == 64, "gamma: the linear part is identity")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.gamma(0, 248) == 250, "gamma: entry 31 anchors input 248")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.gamma(0, 252) == 250, "gamma: a descending top segment is held flat...")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.gamma(1, 255) == 250, "gamma: ...through 255 — white stays white, not 31 (blue explosions)")
 
 echo("draw: 3c drawing section complete")

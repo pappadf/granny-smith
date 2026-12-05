@@ -146,7 +146,7 @@ static keyboard_t *setup(void) {
     s_sr_len = 0;
     s_timeout_cb = s_tx_cb = NULL;
 
-    keyboard_t *kbd = keyboard_init(NULL, NULL, NULL, NULL);
+    keyboard_t *kbd = keyboard_init(NULL, NULL, NULL);
     ASSERT_TRUE(kbd != NULL);
 
     // Send an INQUIRY and learn the two callbacks from what it scheduled:
@@ -309,6 +309,22 @@ TEST(test_overflow_keeps_a_keypad_release_whole) {
             ASSERT_TRUE(i + 1 < s_sr_len && (s_sr[i + 1] & 0x7F) == 0x0D);
 
     keyboard_delete(kbd);
+}
+
+// The keyboard's node: this suite builds no object tree.
+struct object *object_new(const class_desc_t *cls, void *instance_data, const char *name) {
+    (void)cls;
+    (void)instance_data;
+    (void)name;
+    return NULL;
+}
+void object_attach(struct object *parent, struct object *child) {
+    (void)parent;
+    (void)child;
+}
+void object_destroy(struct object **slot) {
+    if (slot)
+        *slot = NULL;
 }
 
 int main(void) {

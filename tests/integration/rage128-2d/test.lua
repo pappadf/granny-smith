@@ -24,7 +24,7 @@ local REGS = 0x88000000
 cfg_wr(0x10, APER)
 cfg_wr(0x18, REGS)
 cfg_wr(0x04, 0x0006) -- memory space + bus master
-assert(machine.pci.slot[1].card.config.bar[2].mapped, "the register aperture decodes")
+assert(machine.board.pci_bridge[0].slot[1].card.config.bar[2].mapped, "the register aperture decodes")
 
 local function wr(off, v)
     machine.memory.poke.l(REGS + off, swap32(v))
@@ -280,7 +280,7 @@ assert(machine.memory.peek.b(APER + SURF + 512 + 5) ~= 0x5A, "8 bpp fill: two pi
 -- On a 16 MB board, CONFIG_MEMSIZE set to 32 MB (as some drivers and card
 -- ROMs do) makes addresses above 16 MB wrap onto the memory fitted: the
 -- engine's and the CPU's alike.
-assert(machine.pci.slot[1].card.regs.vram_size == 16777216, "the card has 16 MB")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.vram_size == 16777216, "the card has 16 MB")
 wr(0x00F8, 0x02000000) -- CONFIG_MEMSIZE: 32 MB
 assert(rd(0x00F8) == 0x02000000, "CONFIG_MEMSIZE reads back as written")
 wr(0x16E4, 64)

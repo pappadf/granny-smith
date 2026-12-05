@@ -833,7 +833,7 @@ static const member_t psc_members[] = {
 };
 
 static const class_desc_t psc_class = {
-    .name = "irq_controller",
+    .name = "psc",
     .doc = "PSC, the Quadra AV DMA and interrupt controller: interrupt state",
     .members = psc_members,
     .n_members = sizeof(psc_members) / sizeof(psc_members[0]),
@@ -870,16 +870,18 @@ static const class_desc_t psc_class = {
         AV_PSC_CHAN_CP_FIELDS(OP, cp, &(psc)->chan[n_]);                                                               \
     }
 
-av_psc_t *av_psc_init(config_t *cfg, checkpoint_t *cp) {
+av_psc_t *av_psc_init(config_t *cfg) {
     av_psc_t *psc = calloc(1, sizeof(*psc));
     if (!psc)
         return NULL;
     psc->cfg = cfg;
-    if (cp) {
-        AV_PSC_CP_FIELDS(system_read_checkpoint_data, cp, psc);
-    }
     psc->object = object_attach_new(machine_object(), &psc_class, psc, "psc", NULL, OBJ_ORDER_IO_CONTROLLER);
     return psc;
+}
+
+// Load a saved PSC over one as built.
+void av_psc_load(av_psc_t *psc, checkpoint_t *cp) {
+    AV_PSC_CP_FIELDS(system_read_checkpoint_data, cp, psc);
 }
 
 void av_psc_delete(av_psc_t *psc) {
@@ -892,4 +894,9 @@ void av_psc_checkpoint(av_psc_t *psc, checkpoint_t *cp) {
     if (!psc || !cp)
         return;
     AV_PSC_CP_FIELDS(system_write_checkpoint_data, cp, psc);
+}
+
+// The node (see the header).
+struct object *av_psc_object(av_psc_t *self) {
+    return self ? self->object : NULL;
 }

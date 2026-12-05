@@ -114,6 +114,12 @@ void scheduler_new_event_type(struct scheduler *restrict s, const char *source_n
     g_nreg++;
 }
 
+// AppleTalk's timers are host-side: registered unsaved, recorded the same.
+void scheduler_new_unsaved_event_type(struct scheduler *s, const char *source_name, void *source,
+                                      const char *event_name, event_callback_t cb) {
+    scheduler_new_event_type(s, source_name, source, event_name, cb);
+}
+
 // The real scheduler asserts that a (callback, source) pair was registered
 // before it is armed; so does this one.
 event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *source, uint64_t data,
@@ -249,7 +255,7 @@ static void fresh_wire_and_clock(void) {
 
 void link_boot(void) {
     fresh_wire_and_clock();
-    g_conns[0] = atalk_conn_new(appletalk_network_init(), &g_sched, FAKE_SCC, NULL);
+    g_conns[0] = atalk_conn_new(appletalk_network_init(), &g_sched, FAKE_SCC);
     ASSERT_TRUE(g_conns[0] != NULL);
     atalk_conn_plug(g_conns[0]); // the machine becomes the active one
 }
@@ -265,8 +271,9 @@ void link_boot_from_checkpoint(bool read_fails) {
     g_cp_fail = read_fails;
     g_cp_error = false;
     g_cp_pos = 0;
-    g_conns[0] = atalk_conn_new(appletalk_network_init(), &g_sched, FAKE_SCC, FAKE_CP);
+    g_conns[0] = atalk_conn_new(appletalk_network_init(), &g_sched, FAKE_SCC);
     ASSERT_TRUE(g_conns[0] != NULL);
+    atalk_conn_load(g_conns[0], FAKE_CP);
     atalk_conn_plug(g_conns[0]);
 }
 
@@ -282,8 +289,9 @@ void link_load(bool fails) {
     g_cp_fail = false; // the connection's own block reads fine...
     g_cp_error = false;
     g_cp_pos = 0;
-    g_conns[next] = atalk_conn_new(appletalk_network(), &g_sched, FAKE_SCC_N(next), FAKE_CP);
+    g_conns[next] = atalk_conn_new(appletalk_network(), &g_sched, FAKE_SCC_N(next));
     ASSERT_TRUE(g_conns[next] != NULL);
+    atalk_conn_load(g_conns[next], FAKE_CP);
     // Built, not plugged in: the running machine still has the cable.
     ASSERT_TRUE(link_sink_on(prev) && !link_sink_on(next));
     if (fails) {

@@ -161,7 +161,7 @@ typedef struct av_state {
     // its boundary and size registers put it (av_ymca_remap).
     uint32_t bank_size[AV_YMCA_BANK_COUNT]; // installed bytes (0 = empty)
     uint32_t bank_image_off[AV_YMCA_BANK_COUNT]; // offset in the flat RAM image
-    uint32_t decode_end; // end of the highest window the decode filled
+    m68k_board_ram_t ram; // the YMCA's RAM decode claim (m68k_board.h)
 
     // MUNI latches: IntCntrl write-only in practice, Control R/W.
     uint32_t muni_intcntrl;
@@ -205,7 +205,9 @@ void av_set_overlay(config_t *cfg, bool on);
 // its INT a level into PSC-VIA2 bit 5.  Construct after cfg->floppy and the
 // PSC exist; a restore rebinds as it reads.
 typedef struct av_new_age av_new_age_t;
-av_new_age_t *av_new_age_init(config_t *cfg, checkpoint_t *cp);
+av_new_age_t *av_new_age_init(config_t *cfg);
+// Load a saved FDC over one as built (av_new_age_checkpoint's block).
+void av_new_age_load(av_new_age_t *fdc, checkpoint_t *cp);
 void av_new_age_delete(av_new_age_t *fdc);
 void av_new_age_checkpoint(av_new_age_t *fdc, checkpoint_t *cp);
 void av_new_age_reset(av_new_age_t *fdc); // the board's /RESET net

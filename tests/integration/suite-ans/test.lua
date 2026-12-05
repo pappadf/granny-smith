@@ -71,13 +71,13 @@ local function row_ans500_of_console()
     local chatter = ""
     local spins = 0
     while not gs.truthy(function() return gs.contains(chatter, "install-console>") end) and spins < 24 do
-        scheduler.run(250000000)
-        chatter = F"${chatter}${machine.scc.a.sent()}"
+        machine.scheduler.run(250000000)
+        chatter = F"${chatter}${machine.board.pci_bridge[0].gc.serial.a.sent()}"
         spins = spins + 1
     end
     assert(gs.contains(chatter, "install-console>"), "Open Firmware never installed its console")
     -- Let it draw its banner and settle at the prompt.
-    scheduler.run(1000000000)
+    machine.scheduler.run(1000000000)
 
     -- --- The mode, derived from the CRTC and the sequencer ----------------
     -- CR01 = $4F -> (79 + 1) * 8 = 640; CR12 = $DF with CR07 bit 1 as VDE
@@ -92,7 +92,7 @@ local function row_ans500_of_console()
     -- ROM's own VGA console driver into the framebuffer this model derives.
     mac.check("goldens/ans500-of-640x480x8-console.png")
     mac.report_row_foreign("OF 1.1.22", "cirrus_54m30", "of-console derived-mode")
-    mac.report_perf("suite-ans/ans500-of-console", scheduler.instr_count)
+    mac.report_perf("suite-ans/ans500-of-console", machine.scheduler.instr_count)
 end
 
 -- ---- ans500-proto20-macos ---------------------------------------------------
@@ -126,7 +126,7 @@ local function row_ans500_proto20_macos()
     -- The Mac OS bring-up: no front-panel POST at all — this ROM never
     -- touches the LCD — then the Start Manager, the video driver, and
     -- QuickDraw.
-    scheduler.run(1500000000)
+    machine.scheduler.run(1500000000)
 
     -- The same 640x480 8 bpp mode the AIX firmware programs, reached by a
     -- completely different driver: this ROM's own native video code rather
@@ -144,9 +144,9 @@ local function row_ans500_proto20_macos()
     -- assumed: the LCD is the production firmware's instrument, and a Mac OS
     -- ROM having quietly written to it would mean the panel's decode was
     -- answering something it should not.
-    assert(machine.lcd.writes == 0, "the Mac OS ROM must not write the front-panel LCD")
+    assert(machine.board.pci_bridge[0].gc.lcd.writes == 0, "the Mac OS ROM must not write the front-panel LCD")
     mac.report_row("rom", "cirrus_54m30", "rom-stage proto20-rom macos-desktop")
-    mac.report_perf("suite-ans/ans500-proto20-macos", scheduler.instr_count)
+    mac.report_perf("suite-ans/ans500-proto20-macos", machine.scheduler.instr_count)
 end
 
 -- ---- ans500-diag-floppy -----------------------------------------------------
@@ -177,8 +177,8 @@ local function row_ans500_diag_floppy()
     -- the real one would), and the second boot is the one whose hardware
     -- configuration means something.
     machine.boot{model = "ans500", ram = 65536, rom = vars.ROM}
-    machine.board.keyswitch = "service"
-    scheduler.run(2000000000)
+    machine.board.pci_bridge[0].gc.gbus.keyswitch = "service"
+    machine.scheduler.run(2000000000)
     -- The SECOND boot is the same machine coming up again, not a new one, so
     -- it is a power-cycle: machine.restart keeps the soldered NVRAM part (and
     -- with it POST's DIMM table) because nothing is torn down, where
@@ -187,12 +187,12 @@ local function row_ans500_diag_floppy()
 
     -- Service: Open Firmware boots `diag-device` (`cd disk6 fd:diags`)
     -- instead of `boot-device`, no typed command.
-    machine.board.keyswitch = "service"
-    assert(machine.board.keyswitch == "service", "the front keyswitch did not take the Service position")
+    machine.board.pci_bridge[0].gc.gbus.keyswitch = "service"
+    assert(machine.board.pci_bridge[0].gc.gbus.keyswitch == "service", "the front keyswitch did not take the Service position")
 
     -- The diagnostic floppy in the internal drive, write-locked: the golden
     -- image is never written.
-    machine.floppy.drive[0].insert(diag_fd, true)
+    machine.board.pci_bridge[0].gc.floppy.drive[0].insert(diag_fd, true)
 
     -- POST, Open Firmware's bring-up, the firmware's swim3 package reading
     -- `diags` off the floppy a track at a time, the XCOFF load, and the
@@ -205,12 +205,12 @@ local function row_ans500_diag_floppy()
     local seen = false
     if mac.REGEN_MODE == "1" then
         -- No golden to wait for yet: give the utility its time and settle.
-        scheduler.run(4000000000)
+        machine.scheduler.run(4000000000)
         spent = 4000000000
         seen = true
     end
     while not seen and spent < 40000000000 do
-        scheduler.run(500000000)
+        machine.scheduler.run(500000000)
         spent = spent + 500000000
         seen = gs.try(function() return machine.screen.matches("goldens/ans500-diags1.1-640x480x8-level-one-menu.png") end, false)
     end
@@ -219,7 +219,7 @@ local function row_ans500_diag_floppy()
 
     -- The utility takes its commands from the ADB keyboard: "2" is "Show the
     -- Power-On Self Test results".
-    machine.adb.keyboard.type("2\n")
+    machine.input.keyboard.type("2\n")
     mac.run_until_match("goldens/ans500-diags1.1-640x480x8-post-results.png", 800000000, 20000000)
     mac.check("goldens/ans500-diags1.1-640x480x8-post-results.png")
 
@@ -234,19 +234,19 @@ local function row_ans500_diag_floppy()
     -- The test takes ~6 G instructions and ends on its own result screen: a
     -- golden of that screen (captured after the full budget and a settle) is
     -- what the row waits for.
-    machine.adb.keyboard.type("3\n")
+    machine.input.keyboard.type("3\n")
     mac.run_until_match("goldens/ans500-diags1.1-640x480x8-system-test-done.png", 6000000000, 100000000)
     if mac.REGEN_MODE == "1" then
         local settled2 = mac.wait_stable(2000000000)
     end
     mac.check("goldens/ans500-diags1.1-640x480x8-system-test-done.png")
-    machine.adb.keyboard.type("4\n")
+    machine.input.keyboard.type("4\n")
     mac.run_until_match("goldens/ans500-diags1.1-640x480x8-error-summary.png", 600000000, 15000000)
     mac.check("goldens/ans500-diags1.1-640x480x8-error-summary.png")
 
     echo(F"ans500-diag-floppy: the Diagnostic Utility 1.1 boots from the internal floppy in Service position (${spent} instructions to the Level One menu), answers the ADB keyboard, and its complete system test passes everything but the SDLC DMA loopback")
     mac.report_row_foreign("diags 1.1", "cirrus_54m30", "fd-boot swim3 service-keyswitch adb-keyboard")
-    mac.report_perf("suite-ans/ans500-diag-floppy", scheduler.instr_count)
+    mac.report_perf("suite-ans/ans500-diag-floppy", machine.scheduler.instr_count)
 end
 
 -- ---- row dispatch -----------------------------------------------------------

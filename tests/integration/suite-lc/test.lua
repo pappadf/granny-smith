@@ -51,21 +51,21 @@ row{label = "lc-753-hd-addr32", hd = hd_753, system = "7.5.3", addr32 = true, w 
 mac.row("lc-12in-checkpoint", function()
     mac.boot_finder(mac.with(ROW, {label = "lc-12in-checkpoint", ram = 6144, fd = sys_701, w = 512, h = 384,
         boot = {config = "{\"displays\":{\"builtin\":{\"monitor\":\"12in_rgb\"}}}"}}))
-    assert(((machine.rbv.monp >> 3) & 7) == 2, "lc-12in-checkpoint: MonP does not latch sense 2")
+    assert(((machine.board.rbv.monp >> 3) & 7) == 2, "lc-12in-checkpoint: MonP does not latch sense 2")
     mac.assert_addr(false)
     mac.check("goldens/lc-12in-701-512x384x1-finder.png")
     mac.report_row("7.0.1", "builtin", "fd-boot 12in-rgb")
     assert(checkpoint.save(F"${vars.WORK_DIR}/suite-lc.gsc"), "lc-12in-checkpoint: save failed")
     machine.boot{model = "lcii", ram = 4096, rom = DATA .. "roms/lcii-35c28f5f.rom"}
     assert(checkpoint.load(F"${vars.WORK_DIR}/suite-lc.gsc"), "lc-12in-checkpoint: load failed")
-    scheduler.run(5000000)
+    machine.scheduler.run(5000000)
     mac.wait_stable(400000000)
     assert(machine.id == "lc" and machine.ram == 6144, "lc-12in-checkpoint: restored machine wrong")
     mac.check("goldens/lc-12in-701-512x384x1-finder.png")
     -- The restored machine still runs 24-bit code through the V8's own map.
     mac.about_box()
     mac.check_about_at("goldens/lc-12in-701-512x384x1-about.png")
-    mac.report_perf("suite-lc/lc-12in-checkpoint", scheduler.instr_count)
+    mac.report_perf("suite-lc/lc-12in-checkpoint", machine.scheduler.instr_count)
 end)
 
 mac.suite_done()

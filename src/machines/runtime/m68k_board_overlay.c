@@ -30,10 +30,13 @@ static bool overlay_follows_line(const m68k_board_overlay_t *ov) {
 // alone, so with the overlay on a write to low memory still lands in RAM (the
 // decoder steers reads only, as on the II-family GLUE).
 static void overlay_map_read_page(uint32_t p, uint8_t *host) {
-    if (p >= g_page_count)
+    const page_entry_t *pe = memory_phys_page(p);
+    if (!pe)
         return;
     uintptr_t adjusted = MEM_RAM_ENTRY((uintptr_t)host - ((uintptr_t)p << MEM_PAGE_SHIFT));
-    memory_page_set_host(p, host, g_page_table[p].writable);
+    // A split page: reads from the ROM, writes to what the page wrote before
+    // (the RAM beneath) -- never into the ROM image.
+    memory_page_set_split(p, host, pe->host_wr);
     if (g_supervisor_read)
         g_supervisor_read[p] = adjusted;
     if (g_user_read)
@@ -67,11 +70,28 @@ void m68k_board_overlay_fill_aperture(const m68k_board_overlay_t *ov) {
         overlay_fill_window(ov, ov->rom_base2, ov->rom_end2);
 }
 
+// A claimed overlay's pages changed with `armed`: report it for every range
+// it claims.
+static void overlay_decode_changed(m68k_board_overlay_t *ov) {
+    memory_decode_changed(ov->cfg->memory_map, 0, ov->cfg->machine->rom_size);
+    if (ov->rom_end > ov->rom_base)
+        memory_decode_changed(ov->cfg->memory_map, ov->rom_base, ov->rom_end - ov->rom_base);
+    if (ov->rom_end2 > ov->rom_base2)
+        memory_decode_changed(ov->cfg->memory_map, ov->rom_base2, ov->rom_end2 - ov->rom_base2);
+}
+
 // RAM at zero, aperture direct.  Idempotent.
 void m68k_board_overlay_drop(m68k_board_overlay_t *ov) {
     if (!ov->armed)
         return;
     ov->armed = false;
+    if (ov->claimed) {
+        LOG(2, "%s overlay off: RAM at $00000000 (pc=%08X)", ov->name, cpu_get_pc(ov->cfg->cpu));
+        overlay_decode_changed(ov);
+        if (ov->on_change)
+            ov->on_change(ov->cfg, false);
+        return;
+    }
     if (overlay_follows_line(ov)) {
         LOG(2, "%s overlay off: RAM at $00000000 (pc=%08X)", ov->name, cpu_get_pc(ov->cfg->cpu));
         ov->map_ram(ov->cfg);
@@ -100,6 +120,12 @@ void m68k_board_overlay_arm(m68k_board_overlay_t *ov) {
     uint8_t *rom_data = overlay_rom_data(ov);
 
     ov->armed = true;
+    if (ov->claimed) {
+        overlay_decode_changed(ov);
+        if (ov->on_change)
+            ov->on_change(ov->cfg, true);
+        return;
+    }
 
     // ROM mapped read-only at zero -- or, steering reads only, ROM read and
     // RAM written.
@@ -188,6 +214,7 @@ void m68k_board_overlay_init(m68k_board_overlay_t *ov, struct config *cfg, uint3
     ov->name = name;
     ov->policy = M68K_BOARD_OVERLAY_DROP_ON_ACCESS;
     ov->armed = false;
+    ov->claimed = false;
     ov->iface.read_uint8 = overlay_read8;
     ov->iface.read_uint16 = overlay_read16;
     ov->iface.read_uint32 = overlay_read32;
@@ -234,4 +261,66 @@ void m68k_board_overlay_init_line_reads(m68k_board_overlay_t *ov, struct config 
 void m68k_board_overlay_set_alias(m68k_board_overlay_t *ov, uint32_t base2, uint32_t end2) {
     ov->rom_base2 = base2;
     ov->rom_end2 = end2;
+}
+
+// The overlay's pages at zero: the ROM while armed (writes dropped, or left
+// to the RAM claim beneath when only reads are steered); declined once
+// dropped.
+static void overlay_resolve_low(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    m68k_board_overlay_t *ov = owner;
+    if (!ov->armed)
+        return;
+    uint32_t rom_pages = ov->cfg->machine->rom_size >> MEM_PAGE_SHIFT;
+    *rd = (decode_side_t){.kind = DECODE_HOST, .host = overlay_rom_data(ov) + ((page % rom_pages) << MEM_PAGE_SHIFT)};
+    if (ov->policy != M68K_BOARD_OVERLAY_FOLLOW_READS)
+        *wr = (decode_side_t){.kind = DECODE_EMPTY};
+}
+
+// One aperture's page: the trigger device while armed; the ROM mirrored
+// across the aperture from `base` once dropped.
+static void overlay_resolve_window(m68k_board_overlay_t *ov, uint32_t base, uint32_t page, decode_side_t *rd,
+                                   decode_side_t *wr) {
+    if (ov->armed) {
+        *rd = *wr = (decode_side_t){.kind = DECODE_DEVICE, .dev = &ov->iface, .dev_context = ov, .base_addr = base};
+        return;
+    }
+    uint32_t rom_pages = ov->cfg->machine->rom_size >> MEM_PAGE_SHIFT;
+    uint32_t off = (page - (base >> MEM_PAGE_SHIFT)) % rom_pages;
+    *rd = (decode_side_t){.kind = DECODE_HOST, .host = overlay_rom_data(ov) + (off << MEM_PAGE_SHIFT)};
+    *wr = (decode_side_t){.kind = DECODE_EMPTY};
+}
+
+// The aperture and its alias
+static void overlay_resolve_aperture(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    m68k_board_overlay_t *ov = owner;
+    overlay_resolve_window(ov, ov->rom_base, page, rd, wr);
+}
+static void overlay_resolve_alias(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    m68k_board_overlay_t *ov = owner;
+    overlay_resolve_window(ov, ov->rom_base2, page, rd, wr);
+}
+
+void m68k_board_overlay_claim(m68k_board_overlay_t *ov) {
+    memory_map_t *map = ov->cfg->memory_map;
+    ov->claimed = true;
+    memory_claim(map, &(decode_claim_t){.owner = ov,
+                                        .base = 0,
+                                        .size = ov->cfg->machine->rom_size,
+                                        .level = 2,
+                                        .resolve = overlay_resolve_low,
+                                        .name = "ROM overlay"});
+    if (ov->policy == M68K_BOARD_OVERLAY_DROP_ON_ACCESS && ov->rom_end > ov->rom_base)
+        memory_claim(map, &(decode_claim_t){.owner = ov,
+                                            .base = ov->rom_base,
+                                            .size = ov->rom_end - ov->rom_base,
+                                            .level = 2,
+                                            .resolve = overlay_resolve_aperture,
+                                            .name = "ROM overlay aperture"});
+    if (ov->policy == M68K_BOARD_OVERLAY_DROP_ON_ACCESS && ov->rom_end2 > ov->rom_base2)
+        memory_claim(map, &(decode_claim_t){.owner = ov,
+                                            .base = ov->rom_base2,
+                                            .size = ov->rom_end2 - ov->rom_base2,
+                                            .level = 2,
+                                            .resolve = overlay_resolve_alias,
+                                            .name = "ROM overlay alias"});
 }

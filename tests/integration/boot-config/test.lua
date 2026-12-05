@@ -153,7 +153,7 @@ assert(machine.nubus.slot[9].card.mode.depth == 8, "the slot's video mode did no
 machine.boot{model = "iicx", ram = 16384, rom = vars.ROM, slots = "9=824gc,mode=gc_640x480_8bpp,rom=../../data/roms/824gc-v1.0-reva-9e9857e8.vrom;10=display_card_24ac", config = "{\"storage\":[{\"bus\":\"scsi\",\"unit\":2,\"type\":\"hd\"}]}"}
 assert(gs.contains(F"${machine.storage}", "\"unit\":2"), "machine.storage lists the document's hard disk")
 assert(not gs.truthy(function() return gs.contains(F"${machine.storage}", "\"type\":\"cd\"") end), "machine.storage lists a CD drive the document left out")
-scheduler.run(100000)
+machine.scheduler.run(100000)
 assert(checkpoint.save(F"${vars.WORK_DIR}/bootcfg.checkpoint"), "checkpoint save")
 machine.boot{model = "iicx", rom = vars.ROM, video_card = "display_card_24ac"}
 assert(machine.nubus.slot[9].card.id == "display_card_24ac", "pre-restore machine differs")

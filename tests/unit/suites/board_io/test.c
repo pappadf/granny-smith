@@ -23,7 +23,6 @@
 #include "rbv.h"
 #include "scc.h"
 #include "scsi.h"
-#include "scsi_53c96.h" // SCSI_53C96_PDMA_SUB
 #include "via.h"
 
 #include <stdint.h>
@@ -45,30 +44,31 @@ void memory_signal_bus_error(uint32_t addr, bool write) {
     (void)write;
 }
 
-const memory_interface_t *via_get_memory_interface(via_t *v) {
-    (void)v;
-    return NULL;
+// The VIA's register port: recorded, for the register-row tests below.
+static int g_port_calls;
+static unsigned g_port_reg;
+static bool g_port_peek;
+static uint8_t g_port_value;
+static int g_port_dack;
+static uint8_t stub_port_read(void *chip, unsigned reg, bool peek) {
+    (void)chip;
+    g_port_calls++;
+    g_port_reg = reg;
+    g_port_peek = peek;
+    return (uint8_t)(0xA0 | reg);
 }
-const memory_interface_t *scc_get_memory_interface(scc_t *s) {
-    (void)s;
-    return NULL;
+static void stub_port_write(void *chip, unsigned reg, uint8_t value) {
+    (void)chip;
+    g_port_calls++;
+    g_port_reg = reg;
+    g_port_value = value;
 }
-const memory_interface_t *scsi_get_memory_interface(scsi_t *s) {
-    (void)s;
-    return NULL;
-}
-const memory_interface_t *asc_get_memory_interface(asc_t *a) {
-    (void)a;
-    return NULL;
-}
-const memory_interface_t *floppy_get_memory_interface(floppy_t *f) {
-    (void)f;
-    return NULL;
-}
-const memory_interface_t *rbv_get_memory_interface(rbv_t *r) {
-    (void)r;
-    return NULL;
-}
+const reg_port8_t via_reg_port = {.read = stub_port_read, .write = stub_port_write};
+const reg_port8_t scc_reg_port = {.read = stub_port_read, .write = stub_port_write};
+const reg_port8_t ncr5380_reg_port = {.read = stub_port_read, .write = stub_port_write};
+const reg_port8_t floppy_reg_port = {.read = stub_port_read, .write = stub_port_write};
+const reg_port8_t asc_reg_port = {.read = stub_port_read, .write = stub_port_write};
+const reg_port8_t rbv_reg_port = {.read = stub_port_read, .write = stub_port_write};
 uint8_t builtin_rbv_video_vdac_read(nubus_card_t *c, uint32_t off) {
     (void)c;
     (void)off;
@@ -121,27 +121,24 @@ TEST(test_swim_window_decodes_register_index) {
 TEST(test_glue_addr_map) {
     const board_io_range_t *g = glue_io_ranges();
     // VIA windows: A0-masked, E-clock penalty 16.
-    expect_window(g, GLUE_MIRROR, 0x00000, BOARD_DEV_VIA1, "via1", 16, BOARD_IO_MASK_A0);
-    expect_window(g, GLUE_MIRROR, 0x01FFF, BOARD_DEV_VIA1, "via1", 16, BOARD_IO_MASK_A0);
-    expect_window(g, GLUE_MIRROR, 0x02000, BOARD_DEV_VIA2, "via2", 16, BOARD_IO_MASK_A0);
-    expect_window(g, GLUE_MIRROR, 0x03FFF, BOARD_DEV_VIA2, "via2", 16, BOARD_IO_MASK_A0);
+    expect_window(g, GLUE_MIRROR, 0x00000, BOARD_DEV_VIA1, "via1", 16, BOARD_IO_REG);
+    expect_window(g, GLUE_MIRROR, 0x01FFF, BOARD_DEV_VIA1, "via1", 16, BOARD_IO_REG);
+    expect_window(g, GLUE_MIRROR, 0x02000, BOARD_DEV_VIA2, "via2", 16, BOARD_IO_REG);
+    expect_window(g, GLUE_MIRROR, 0x03FFF, BOARD_DEV_VIA2, "via2", 16, BOARD_IO_REG);
     // SCC + SCSI register window + ASC + SWIM: normal offset, penalty 2.
-    expect_window(g, GLUE_MIRROR, 0x04000, BOARD_DEV_SCC, "scc", 2, BOARD_IO_NORMAL);
-    expect_window(g, GLUE_MIRROR, 0x10000, BOARD_DEV_SCSI, "scsi_reg", 2, BOARD_IO_NORMAL);
-    expect_window(g, GLUE_MIRROR, 0x14000, BOARD_DEV_ASC, "asc", 2, BOARD_IO_NORMAL);
+    expect_window(g, GLUE_MIRROR, 0x04000, BOARD_DEV_SCC, "scc", 2, BOARD_IO_REG);
+    expect_window(g, GLUE_MIRROR, 0x10000, BOARD_DEV_SCSI, "scsi_reg", 2, BOARD_IO_REG);
+    expect_window(g, GLUE_MIRROR, 0x14000, BOARD_DEV_ASC, "asc", 2, BOARD_IO_REG);
     // The SWIM window carries its own stride: the chip's A0-A3 are wired to
     // A9-A12, so the table decodes the register index rather than handing the
     // chip a bus offset.
-    expect_window(g, GLUE_MIRROR, 0x16000, BOARD_DEV_FLOPPY, "swim", 2, BOARD_IO_STRIDE_512);
-    expect_window(g, GLUE_MIRROR, 0x17FFF, BOARD_DEV_FLOPPY, "swim", 2, BOARD_IO_STRIDE_512);
-    // SCSI pseudo-DMA "blind" windows: fixed register (read 0 / write $201).
-    expect_window(g, GLUE_MIRROR, 0x06000, BOARD_DEV_SCSI, "scsi_drq", 2, BOARD_IO_FIXED);
-    expect_window(g, GLUE_MIRROR, 0x12000, BOARD_DEV_SCSI, "scsi_blind", 2, BOARD_IO_FIXED);
-
-    // Blind windows pop FIFO at reg 0 on read, push at $201 on write.
+    expect_window(g, GLUE_MIRROR, 0x16000, BOARD_DEV_FLOPPY, "swim", 2, BOARD_IO_REG);
+    expect_window(g, GLUE_MIRROR, 0x17FFF, BOARD_DEV_FLOPPY, "swim", 2, BOARD_IO_REG);
+    // SCSI pseudo-DMA windows: /DACK cycles in both directions.
+    expect_window(g, GLUE_MIRROR, 0x06000, BOARD_DEV_SCSI, "scsi_drq", 2, BOARD_IO_DACK);
+    expect_window(g, GLUE_MIRROR, 0x12000, BOARD_DEV_SCSI, "scsi_blind", 2, BOARD_IO_DACK);
     const board_io_range_t *drq = board_io_decode(g, GLUE_MIRROR, 0x06000);
-    ASSERT_EQ_INT(drq->read_off, 0x000);
-    ASSERT_EQ_INT(drq->write_off, 0x201);
+    ASSERT_EQ_INT(drq->dir, 0);
 
     // Gaps: [$08000,$10000) and past $18000 are unmapped.
     ASSERT_TRUE(board_io_decode(g, GLUE_MIRROR, 0x08000) == NULL);
@@ -150,30 +147,30 @@ TEST(test_glue_addr_map) {
     ASSERT_TRUE(board_io_decode(g, GLUE_MIRROR, 0x1FFFF) == NULL);
 
     // The island repeats every 128 KB; decode masks, so a mirror up aliases.
-    expect_window(g, GLUE_MIRROR, 0x00000 + 0x20000, BOARD_DEV_VIA1, "via1", 16, BOARD_IO_MASK_A0);
-    expect_window(g, GLUE_MIRROR, 0x06000 + 0x20000, BOARD_DEV_SCSI, "scsi_drq", 2, BOARD_IO_FIXED);
+    expect_window(g, GLUE_MIRROR, 0x00000 + 0x20000, BOARD_DEV_VIA1, "via1", 16, BOARD_IO_REG);
+    expect_window(g, GLUE_MIRROR, 0x06000 + 0x20000, BOARD_DEV_SCSI, "scsi_drq", 2, BOARD_IO_DACK);
 }
 
 TEST(test_mdu_addr_map) {
     const board_io_range_t *m = mdu_io_ranges();
     // VIA1 (A0-masked, pen 16); NO VIA2 window (the RBV replaces it).
-    expect_window(m, MDU_MIRROR, 0x00000, BOARD_DEV_VIA1, "via1", 16, BOARD_IO_MASK_A0);
+    expect_window(m, MDU_MIRROR, 0x00000, BOARD_DEV_VIA1, "via1", 16, BOARD_IO_REG);
     ASSERT_TRUE(board_io_decode(m, MDU_MIRROR, 0x02000) == NULL); // VIA2 hole
     ASSERT_TRUE(board_io_decode(m, MDU_MIRROR, 0x03FFF) == NULL);
     // SCC / SCSI {reg,drq,blind} / ASC / SWIM, same as GLUE.
-    expect_window(m, MDU_MIRROR, 0x04000, BOARD_DEV_SCC, "scc", 2, BOARD_IO_NORMAL);
-    expect_window(m, MDU_MIRROR, 0x06000, BOARD_DEV_SCSI, "scsi_drq", 2, BOARD_IO_FIXED);
-    expect_window(m, MDU_MIRROR, 0x10000, BOARD_DEV_SCSI, "scsi_reg", 2, BOARD_IO_NORMAL);
-    expect_window(m, MDU_MIRROR, 0x12000, BOARD_DEV_SCSI, "scsi_blind", 2, BOARD_IO_FIXED);
-    expect_window(m, MDU_MIRROR, 0x14000, BOARD_DEV_ASC, "asc", 2, BOARD_IO_NORMAL);
-    expect_window(m, MDU_MIRROR, 0x16000, BOARD_DEV_FLOPPY, "swim", 2, BOARD_IO_STRIDE_512);
+    expect_window(m, MDU_MIRROR, 0x04000, BOARD_DEV_SCC, "scc", 2, BOARD_IO_REG);
+    expect_window(m, MDU_MIRROR, 0x06000, BOARD_DEV_SCSI, "scsi_drq", 2, BOARD_IO_DACK);
+    expect_window(m, MDU_MIRROR, 0x10000, BOARD_DEV_SCSI, "scsi_reg", 2, BOARD_IO_REG);
+    expect_window(m, MDU_MIRROR, 0x12000, BOARD_DEV_SCSI, "scsi_blind", 2, BOARD_IO_DACK);
+    expect_window(m, MDU_MIRROR, 0x14000, BOARD_DEV_ASC, "asc", 2, BOARD_IO_REG);
+    expect_window(m, MDU_MIRROR, 0x16000, BOARD_DEV_FLOPPY, "swim", 2, BOARD_IO_REG);
     // The two MDU-only windows: VDAC ($24000) + RBV ($26000).
     expect_window(m, MDU_MIRROR, 0x24000, BOARD_DEV_VDAC, "vdac", 2, BOARD_IO_NORMAL);
-    expect_window(m, MDU_MIRROR, 0x26000, BOARD_DEV_RBV, "rbv", 2, BOARD_IO_NORMAL);
+    expect_window(m, MDU_MIRROR, 0x26000, BOARD_DEV_RBV, "rbv", 2, BOARD_IO_REG);
     // Gaps unmapped; the 18-bit ($40000) mirror aliases.
     ASSERT_TRUE(board_io_decode(m, MDU_MIRROR, 0x08000) == NULL);
     ASSERT_TRUE(board_io_decode(m, MDU_MIRROR, 0x28000) == NULL);
-    expect_window(m, MDU_MIRROR, 0x26000 + 0x40000, BOARD_DEV_RBV, "rbv", 2, BOARD_IO_NORMAL);
+    expect_window(m, MDU_MIRROR, 0x26000 + 0x40000, BOARD_DEV_RBV, "rbv", 2, BOARD_IO_REG);
 }
 
 // --- Handler rows + decode-miss bookkeeping -------------------------------
@@ -237,28 +234,40 @@ static void probe_io_init(board_io_t *io, const board_io_range_t *ranges, uint32
     m68k_board_io_install(io, NULL, &desc);
 }
 
-// A stub 53C96 device row: records the sub-offset each byte access reaches.
-static uint32_t g_s96_sub;
+// A stub 53C96 port: records the register each byte access reaches, and
+// /DACK cycles as register 0x10.
+static unsigned g_s96_reg;
 static int g_s96_writes;
-static uint8_t s96_read(void *dev, uint32_t sub) {
-    (void)dev;
-    g_s96_sub = sub;
-    return (uint8_t)sub;
+static uint8_t s96_read(void *chip, unsigned reg, bool peek) {
+    (void)chip, (void)peek;
+    g_s96_reg = reg;
+    return (uint8_t)reg;
 }
-static void s96_write(void *dev, uint32_t sub, uint8_t v) {
-    (void)dev, (void)v;
-    g_s96_sub = sub;
+static void s96_write(void *chip, unsigned reg, uint8_t v) {
+    (void)chip, (void)v;
+    g_s96_reg = reg;
     g_s96_writes++;
 }
-static const memory_interface_t k_s96_iface = {.read_uint8 = s96_read, .write_uint8 = s96_write};
+static uint8_t s96_dack_read(void *chip, bool peek) {
+    (void)chip, (void)peek;
+    g_s96_reg = 0x10;
+    return 0x10;
+}
+static void s96_dack_write(void *chip, uint8_t v) {
+    (void)chip, (void)v;
+    g_s96_reg = 0x10;
+    g_s96_writes++;
+}
+static const reg_port8_t k_s96_port = {
+    .read = s96_read, .write = s96_write, .dack_read = s96_dack_read, .dack_write = s96_dack_write};
 
 // The MCU/AV 53C96 rows: registers on a 16-byte stride (and the +2 byte lane
-// of the Q900's second chip), the pseudo-DMA port a fixed sub-offset.
+// of the Q900's second chip), the pseudo-DMA port a /DACK row.
 static const board_io_range_t k_s96_ranges[] = {
-    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, 2, BOARD_IO_STRIDE_16, 0, 0, NULL, NULL, "scsi_53c96"},
-    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, 2, BOARD_IO_FIXED, SCSI_53C96_PDMA_SUB, SCSI_53C96_PDMA_SUB, NULL, NULL,
-     "scsi_pdma"},
-    {0x0F400, 0x0F500, BOARD_DEV_SCSI96_EXT, 2, BOARD_IO_STRIDE_16, 0, 0, NULL, NULL, "scsi1_53c96"},
+    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, 2, BOARD_IO_REG, NULL, NULL, "scsi_53c96", .reg_shift = 4, .reg_mask = 15},
+    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, 2, BOARD_IO_DACK, NULL, NULL, "scsi_pdma"},
+    {0x0F400, 0x0F500, BOARD_DEV_SCSI96_EXT, 2, BOARD_IO_REG, NULL, NULL, "scsi1_53c96", .reg_shift = 4,
+     .reg_mask = 15},
     {0},
 };
 
@@ -266,17 +275,17 @@ TEST(test_scsi96_rows_decode_register_stride_and_pdma_port) {
     board_io_t io;
     probe_io_init(&io, k_s96_ranges, 0x0003FFFFu);
     static int chip0, chip1; // distinct handles
-    board_io_bind_dev(&io, BOARD_DEV_SCSI96, &chip0, &k_s96_iface);
-    board_io_bind_dev(&io, BOARD_DEV_SCSI96_EXT, &chip1, &k_s96_iface);
+    board_io_bind_port(&io, BOARD_DEV_SCSI96, &chip0, &k_s96_port);
+    board_io_bind_port(&io, BOARD_DEV_SCSI96_EXT, &chip1, &k_s96_port);
     for (unsigned reg = 0; reg < 16; reg++) {
         ASSERT_EQ_INT(board_io_read_uint8(&io, 0x50F0F000u + (reg << 4)), (int)reg);
         ASSERT_EQ_INT(board_io_read_uint8(&io, 0x50F0F402u + (reg << 4)), (int)reg); // +2 lane
     }
     board_io_write_uint8(&io, 0x50F0F030u, 0x11);
-    ASSERT_EQ_INT(g_s96_sub, 3u);
-    ASSERT_EQ_INT(board_io_read_uint8(&io, 0x50F0F101u), (int)SCSI_53C96_PDMA_SUB);
+    ASSERT_EQ_INT(g_s96_reg, 3u);
+    ASSERT_EQ_INT(board_io_read_uint8(&io, 0x50F0F101u), 0x10);
     board_io_write_uint8(&io, 0x50F0F100u, 0x22);
-    ASSERT_EQ_INT(g_s96_sub, SCSI_53C96_PDMA_SUB);
+    ASSERT_EQ_INT(g_s96_reg, 0x10u);
     ASSERT_EQ_INT(g_s96_writes, 2);
 }
 
@@ -502,7 +511,10 @@ enum {
     DREC_H2_WRITE,
     DREC_DEV_READ,
     DREC_DEV_PEEK,
-    DREC_DEV_WRITE
+    DREC_DEV_WRITE,
+    DREC_PORT_READ,
+    DREC_PORT_PEEK,
+    DREC_PORT_WRITE
 };
 
 #define DREC_MAX 8
@@ -557,6 +569,16 @@ static void dev_write(void *dev, uint32_t sub, uint8_t v) {
 static const memory_interface_t k_dev_peeking = {
     .read_uint8 = dev_read, .write_uint8 = dev_write, .peek_uint8 = dev_peek};
 static const memory_interface_t k_dev_plain = {.read_uint8 = dev_read, .write_uint8 = dev_write};
+// A register port: the register number arrives in `off`.
+static uint8_t port_read(void *chip, unsigned reg, bool peek) {
+    int fn = peek ? DREC_PORT_PEEK : DREC_PORT_READ;
+    drec(fn, chip, reg, 0, 0);
+    return drec_value(fn, chip, reg, 0);
+}
+static void port_write(void *chip, unsigned reg, uint8_t v) {
+    drec(DREC_PORT_WRITE, chip, reg, 0, v);
+}
+static const reg_port8_t k_port = {.read = port_read, .write = port_write};
 
 // The board guard on the guarded rows.
 static bool drec_present(struct config *cfg) {
@@ -573,24 +595,24 @@ static bool drec_present(struct config *cfg) {
 // page).
 #define DIRECT_MIRROR 0x0000FFFFu
 static const board_io_range_t k_direct_ranges[] = {
-    {0x0000, 0x1000, 0, 0, BOARD_IO_NORMAL, 0, 0, h1_read, h1_write, "plain_peek", .peek_fn = h1_peek},
-    {0x1000, 0x2000, 0, 0, BOARD_IO_NORMAL, 0, 0, h2_read, h2_write, "plain_nopeek"},
-    {0x2000, 0x4000, BOARD_DEV_VIA1, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "dev_two_pages"},
-    {0x4000, 0x5000, BOARD_DEV_SCC, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "dev_nopeek"},
-    {0x5000, 0x6000, BOARD_DEV_SCSI, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "dev_unbound"},
-    {0x6000, 0x7000, 0, 0, BOARD_IO_NORMAL, 0, 0, h1_read, h1_write, "guarded", .peek_fn = h1_peek,
+    {0x0000, 0x1000, 0, 0, BOARD_IO_NORMAL, h1_read, h1_write, "plain_peek", .peek_fn = h1_peek},
+    {0x1000, 0x2000, 0, 0, BOARD_IO_NORMAL, h2_read, h2_write, "plain_nopeek"},
+    {0x2000, 0x4000, BOARD_DEV_VIA1, 0, BOARD_IO_NORMAL, NULL, NULL, "dev_two_pages"},
+    {0x4000, 0x5000, BOARD_DEV_SCC, 0, BOARD_IO_NORMAL, NULL, NULL, "dev_nopeek"},
+    {0x5000, 0x6000, BOARD_DEV_SCSI, 0, BOARD_IO_NORMAL, NULL, NULL, "dev_unbound"},
+    {0x6000, 0x7000, 0, 0, BOARD_IO_NORMAL, h1_read, h1_write, "guarded", .peek_fn = h1_peek, .present = drec_present},
+    {0x7000, 0x8000, 0, 0, BOARD_IO_NORMAL, h1_read, h1_write, "guarded_over", .peek_fn = h1_peek,
      .present = drec_present},
-    {0x7000, 0x8000, 0, 0, BOARD_IO_NORMAL, 0, 0, h1_read, h1_write, "guarded_over", .peek_fn = h1_peek,
-     .present = drec_present},
-    {0x7000, 0x8000, 0, 0, BOARD_IO_NORMAL, 0, 0, h2_read, h2_write, "fallback"},
-    {0x8000, 0x8800, 0, 0, BOARD_IO_NORMAL, 0, 0, h2_read, h2_write, "shared_lo"},
-    {0x8800, 0x9000, BOARD_DEV_VIA1, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "shared_hi"},
-    {0x9000, 0x9400, 0, 0, BOARD_IO_NORMAL, 0, 0, h1_read, h1_write, "part_page", .peek_fn = h1_peek},
-    {0xA000, 0xB000, 0, 0, BOARD_IO_STRIDE_16, 0, 0, h1_read, h1_write, "stride", .peek_fn = h1_peek},
-    {0xB000, 0xC000, BOARD_DEV_VIA2, 0, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "dev_mask_a0"},
-    {0xC000, 0xD000, 0, 3, BOARD_IO_NORMAL, 0, 0, h2_read, h2_write, "penalty"},
+    {0x7000, 0x8000, 0, 0, BOARD_IO_NORMAL, h2_read, h2_write, "fallback"},
+    {0x8000, 0x8800, 0, 0, BOARD_IO_NORMAL, h2_read, h2_write, "shared_lo"},
+    {0x8800, 0x9000, BOARD_DEV_VIA1, 0, BOARD_IO_NORMAL, NULL, NULL, "shared_hi"},
+    {0x9000, 0x9400, 0, 0, BOARD_IO_NORMAL, h1_read, h1_write, "part_page", .peek_fn = h1_peek},
+    {0xA000, 0xB000, 0, 0, BOARD_IO_STRIDE_16, h1_read, h1_write, "stride", .peek_fn = h1_peek},
+    {0xB000, 0xC000, BOARD_DEV_VIA2, 0, BOARD_IO_REG, NULL, NULL, "reg_lane", .reg_shift = 9, .reg_mask = 15,
+     .lane_mask = 1, .lane_sel = 0, .lane_idle = 0x33},
+    {0xC000, 0xD000, 0, 3, BOARD_IO_NORMAL, h2_read, h2_write, "penalty"},
     // $D000-$EFFF unmapped
-    {0xF000, 0x10000, BOARD_DEV_VIA1, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "dev_last"},
+    {0xF000, 0x10000, BOARD_DEV_VIA1, 0, BOARD_IO_NORMAL, NULL, NULL, "dev_last"},
     {0},
 };
 
@@ -655,13 +677,13 @@ TEST(test_direct_page_map_matches_the_engine) {
     board_io_mark_untimed(&io);
     board_io_bind_dev(&io, BOARD_DEV_VIA1, &via1, &k_dev_peeking);
     board_io_bind_dev(&io, BOARD_DEV_SCC, &scc, &k_dev_plain);
-    board_io_bind_dev(&io, BOARD_DEV_VIA2, &via2, &k_dev_peeking);
+    board_io_bind_port(&io, BOARD_DEV_VIA2, &via2, &k_port);
     // BOARD_DEV_SCSI left unbound
 
     // The map holds exactly the plain whole-page rows, so the sweep below
     // exercises both halves of each fast path.
     ASSERT_TRUE(io.direct);
-    const int want_direct[16] = {0, 1, 2, 2, 3, 4, -1, -1, -1, -1, -1, -1, -1, -1, -1, 14};
+    const int want_direct[16] = {0, 1, 2, 2, 3, 4, -1, -1, -1, -1, -1, 12, -1, -1, -1, 14};
     for (unsigned pg = 0; pg < 16; pg++) {
         const board_io_range_t *want = want_direct[pg] < 0 ? NULL : &k_direct_ranges[want_direct[pg]];
         if (io.page_row[pg] != want) {
@@ -724,6 +746,144 @@ TEST(test_direct_page_map_matches_the_engine) {
     ASSERT_EQ_INT(g_drec_n, 0);
 }
 
+// --- Register-port rows ----------------------------------------------------
+
+// The register field, both lane policies, peek, wide accesses, a two-field
+// gather, a direction mask and DACK rows, against a recording port.
+static uint8_t dack_read_rec(void *chip, bool peek) {
+    (void)chip;
+    g_port_dack++;
+    g_port_peek = peek;
+    return 0xDA;
+}
+static void dack_write_rec(void *chip, uint8_t value) {
+    (void)chip;
+    g_port_dack++;
+    g_port_value = value;
+}
+static const reg_port8_t k_rec_port = {
+    .read = stub_port_read, .write = stub_port_write, .dack_read = dack_read_rec, .dack_write = dack_write_rec};
+static const reg_port8_t k_rec_port_nodack = {.read = stub_port_read, .write = stub_port_write};
+static const board_io_range_t k_reg_ranges[] = {
+    // every lane, RS on A12..A9 (the 68K VIA rows)
+    {0x0000, 0x2000, BOARD_DEV_VIA1, 1, BOARD_IO_REG, NULL, NULL, "both_lanes", .reg_shift = 9, .reg_mask = 15},
+    // the upper lane only, idle $00 (the PowerPC VIA rows)
+    {0x2000, 0x4000, BOARD_DEV_VIA2, 1, BOARD_IO_REG, NULL, NULL, "upper_lane", .reg_shift = 9, .reg_mask = 15,
+     .lane_mask = 1, .lane_sel = 0, .lane_idle = 0x00},
+    // two one-bit fields, swapped: bit 5 then bit 4 (the MacRISC ESCC)
+    {0x4000, 0x4040, BOARD_DEV_SCC, 1, BOARD_IO_REG, NULL, NULL, "gather", .reg_shift = 5, .reg_mask = 1,
+     .reg_shift1 = 4, .reg_mask1 = 1},
+    // read-only and write-only DACK windows, and one serving both
+    {0x5000, 0x5100, BOARD_DEV_SCSI, 1, BOARD_IO_DACK, NULL, NULL, "dack_r", .dir = BOARD_IO_DIR_READ},
+    {0x5100, 0x5200, BOARD_DEV_SCSI, 1, BOARD_IO_DACK, NULL, NULL, "dack_w", .dir = BOARD_IO_DIR_WRITE},
+    {0x5200, 0x5300, BOARD_DEV_SCSI, 1, BOARD_IO_DACK, NULL, NULL, "dack_rw"},
+    // a DACK row on a chip with no DACK entries
+    {0x6000, 0x6100, BOARD_DEV_ASC, 1, BOARD_IO_DACK, NULL, NULL, "dack_none"},
+    {0},
+};
+
+TEST(test_register_rows_decode_through_the_port) {
+    static int cfg_token, chip1, chip2, chip3, chip4, chip5;
+    board_io_t io;
+    board_io_install_table(&io, (struct config *)&cfg_token, k_reg_ranges, 0xFFFFu, 0x5Cu);
+    board_io_bind_port(&io, BOARD_DEV_VIA1, &chip1, &k_rec_port);
+    board_io_bind_port(&io, BOARD_DEV_VIA2, &chip2, &k_rec_port);
+    board_io_bind_port(&io, BOARD_DEV_SCC, &chip3, &k_rec_port);
+    board_io_bind_port(&io, BOARD_DEV_SCSI, &chip4, &k_rec_port);
+    board_io_bind_port(&io, BOARD_DEV_ASC, &chip5, &k_rec_port_nodack);
+    ASSERT_EQ_INT(board_io_validate(&io, "test"), 0);
+
+    // The register field, on both lanes: register 13 at $1A00 and $1A01
+    g_port_calls = 0;
+    ASSERT_EQ_INT(board_io_read_uint8(&io, 0x1A00), 0xAD);
+    ASSERT_EQ_INT(board_io_read_uint8(&io, 0x1A01), 0xAD);
+    ASSERT_EQ_INT(g_port_calls, 2);
+    ASSERT_TRUE(!g_port_peek);
+    board_io_write_uint8(&io, 0x0601, 0x42);
+    ASSERT_EQ_INT(g_port_reg, 3);
+    ASSERT_EQ_INT(g_port_value, 0x42);
+
+    // The upper lane only: the odd byte reads the idle value, a write there
+    // is dropped, and a word read is <reg>,idle
+    g_port_calls = 0;
+    ASSERT_EQ_INT(board_io_read_uint8(&io, 0x2201), 0x00);
+    board_io_write_uint8(&io, 0x2201, 0x99);
+    ASSERT_EQ_INT(g_port_calls, 0);
+    ASSERT_EQ_INT(board_io_read_uint16(&io, 0x2400), 0xA200);
+    ASSERT_EQ_INT(g_port_calls, 1);
+    // A long write lands both even bytes in the same register: the second wins
+    board_io_write_uint32(&io, 0x2600, 0x11002200u);
+    ASSERT_EQ_INT(g_port_calls, 3);
+    ASSERT_EQ_INT(g_port_reg, 3);
+    ASSERT_EQ_INT(g_port_value, 0x22);
+
+    // Peek passes the flag through
+    ASSERT_EQ_INT(board_io_peek_uint8(&io, 0x2A00), 0xA5);
+    ASSERT_TRUE(g_port_peek);
+
+    // The two-field gather: bit 5 is register bit 0, bit 4 register bit 1
+    ASSERT_EQ_INT(board_io_read_uint8(&io, 0x4020), 0xA1);
+    ASSERT_EQ_INT(board_io_read_uint8(&io, 0x4010), 0xA2);
+    ASSERT_EQ_INT(board_io_read_uint8(&io, 0x4030), 0xA3);
+
+    // DACK rows and their direction masks
+    g_port_dack = 0;
+    ASSERT_EQ_INT(board_io_read_uint8(&io, 0x5004), 0xDA);
+    board_io_write_uint8(&io, 0x5004, 0x77); // a read-only window drops the write
+    ASSERT_EQ_INT(g_port_dack, 1);
+    ASSERT_EQ_INT(board_io_read_uint8(&io, 0x5104), 0x5C); // a write-only window reads unmapped
+    board_io_write_uint8(&io, 0x5104, 0x78);
+    ASSERT_EQ_INT(g_port_dack, 2);
+    ASSERT_EQ_INT(g_port_value, 0x78);
+    ASSERT_EQ_INT(board_io_peek_uint8(&io, 0x5204), 0xDA);
+    ASSERT_TRUE(g_port_peek);
+    board_io_write_uint8(&io, 0x5204, 0x79);
+    ASSERT_EQ_INT(g_port_dack, 4);
+    // A chip with no DACK entries: unmapped, the write dropped
+    ASSERT_EQ_INT(board_io_read_uint8(&io, 0x6000), 0x5C);
+    board_io_write_uint8(&io, 0x6000, 0x7A);
+    ASSERT_EQ_INT(g_port_dack, 4);
+
+    // The one-row adapter decodes the same row the same way
+    board_io_range_t one[2] = {k_reg_ranges[1], {0}};
+    one[0].base = 0;
+    one[0].end = 0x2000;
+    board_io_row_dev_t rd = {.rows = one, .mirror = ~0u, .port = &k_rec_port, .chip = &chip2, .unmapped_read = 0xEE};
+    ASSERT_EQ_INT(board_io_row_iface.read_uint8(&rd, 0x1A00), 0xAD);
+    ASSERT_EQ_INT(board_io_row_iface.read_uint8(&rd, 0x1A01), 0x00);
+    ASSERT_EQ_INT(board_io_row_iface.read_uint16(&rd, 0x0200), 0xA100);
+    ASSERT_EQ_INT(board_io_row_iface.read_uint8(&rd, 0x2000), 0xEE); // outside the row
+    g_port_peek = false;
+    ASSERT_EQ_INT(board_io_row_iface.peek_uint8(&rd, 0x0400), 0xA2);
+    ASSERT_TRUE(g_port_peek);
+    board_io_row_iface.write_uint16(&rd, 0x0600, 0x5500);
+    ASSERT_EQ_INT(g_port_reg, 3);
+    ASSERT_EQ_INT(g_port_value, 0x55);
+
+    // A row whose wide cycles are not decoded: open bus, writes dropped
+    rd.wide_open_bus = true;
+    g_port_calls = 0;
+    ASSERT_EQ_INT(board_io_row_iface.read_uint16(&rd, 0x0200), 0xFFFF);
+    ASSERT_TRUE(board_io_row_iface.read_uint32(&rd, 0x0200) == 0xFFFFFFFFu);
+    ASSERT_EQ_INT(board_io_row_iface.peek_uint16(&rd, 0x0200), 0xFFFF);
+    board_io_row_iface.write_uint32(&rd, 0x0200, 0x12345678u);
+    ASSERT_EQ_INT(g_port_calls, 0);
+    ASSERT_EQ_INT(board_io_row_iface.read_uint8(&rd, 0x0200), 0xA1); // a byte cycle still reaches it
+}
+
+// A register row with no register field is a table error.
+TEST(test_validate_flags_a_register_row_with_no_field) {
+    static int cfg_token, chip;
+    static const board_io_range_t bad[] = {
+        {0x0000, 0x2000, BOARD_DEV_VIA1, 1, BOARD_IO_REG, NULL, NULL, "no_field"},
+        {0},
+    };
+    board_io_t io;
+    board_io_install_table(&io, (struct config *)&cfg_token, bad, 0xFFFFu, 0);
+    board_io_bind_port(&io, BOARD_DEV_VIA1, &chip, &k_rec_port);
+    ASSERT_EQ_INT(board_io_validate(&io, "test"), 1);
+}
+
 // --- IRQ routing ----------------------------------------------------------
 
 TEST(test_irq_single_sources) {
@@ -761,6 +921,8 @@ int main(void) {
     RUN(test_every_shipped_window_declares_a_bus_penalty);
     RUN(test_validate_flags_a_window_with_no_declared_penalty);
     RUN(test_direct_page_map_matches_the_engine);
+    RUN(test_register_rows_decode_through_the_port);
+    RUN(test_validate_flags_a_register_row_with_no_field);
     RUN(test_irq_single_sources);
     RUN(test_irq_priority);
     printf("[PASS] All board_io dispatch-table tests passed\n");

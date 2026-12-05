@@ -39,7 +39,7 @@ for the device-info block), with
   user's image (the boot-time `mountinfo`/MDDF write goes to the delta) — every
   cold boot starts from the pristine base, fixing the spurious "startup disk was
   in use" scavenge prompt. A blank attach (no path) is an all-zero ephemeral
-  image (`image_create_blank`); `machine.hd.image.export` consolidates base+delta into a new
+  image (`image_create_blank`); `machine.disk.image.export` consolidates base+delta into a new
   single-file image via `image_export_to`. See `docs/internals/core/storage/image.md`.
 - **`via.c` port-A hooks** — `via_set_porta_hooks()` adds a read/write callback on
   the ORA/IRA (handshaked, CA2/PSTRB-strobed) and ORA-no-handshake registers, the
@@ -190,7 +190,7 @@ for the device-info block), with
 
 ## Image files
 
-`machine.hd.insert` takes a ProFile image in either shape, and the image
+`machine.disk.insert` takes a ProFile image in either shape, and the image
 layer decides which by content, never by name:
 
 - **Raw** — 532-byte blocks, 20-byte tag first, in drive order. This is the

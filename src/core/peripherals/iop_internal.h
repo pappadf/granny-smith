@@ -178,7 +178,7 @@ struct iop {
 
     const iop_behavior_t *behavior;
 
-    const memory_interface_t *bypass_iface;
+    const reg_port8_t *bypass_port; // the front-side chip (iop_set_bypass_port)
     void *bypass_device;
     iop_irq_fn irq_cb;
     void *cb_context;
@@ -191,7 +191,7 @@ struct iop {
     // SWIM IOP only: the ADB bus it drives (iop_swim_attach_adb).
     struct adb *adb;
 
-    memory_interface_t memory_interface;
+    struct object *object; // machine.scc_iop / machine.swim_iop, once attached
 };
 
 // ============================================================================

@@ -62,9 +62,9 @@ assert(gs.str(catalog.pci_cards) == "[tnt_control, mach64_gx, cirrus_54m30, sym5
 
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_gx"}
 
-assert(machine.pci.slot[1].firmware_name == "A1", "the card sits in socket A1")
-assert(machine.pci.slot[1].irq == 23, "A1's strapped INTA-D reaches Grand Central 23 (TN1062: AAPL,interrupts $17)")
-assert(machine.pci.slot[1].card.name == "ATI Mach64 GX", "the card is seated")
+assert(machine.board.pci_bridge[0].slot[1].firmware_name == "A1", "the card sits in socket A1")
+assert(machine.board.pci_bridge[0].slot[1].irq == 23, "A1's strapped INTA-D reaches Grand Central 23 (TN1062: AAPL,interrupts $17)")
+assert(machine.board.pci_bridge[0].slot[1].card.name == "ATI Mach64 GX", "the card is seated")
 
 -- --- The type-0 header, before a single instruction runs. -------------------
 -- Device 13 on Bandit 1: vendor $1002 device $4758 -> LE dword $47581002.
@@ -75,10 +75,10 @@ machine.memory.poke.l(0xF2800000, 0x08200000)
 assert(machine.memory.peek.l(0xF2C00000) == 0x02000003, "class $030000, revision 2 (GX-2)")
 -- Status halfword: medium DEVSEL (bits 10:9 = 01) is what OF publishes as
 -- `devsel-speed 00000001`.  The generic header would otherwise say "fast".
-assert(machine.pci.slot[1].card.config.status == 0x0200, "medium DEVSEL")
+assert(machine.board.pci_bridge[0].slot[1].card.config.status == 0x0200, "medium DEVSEL")
 -- Interrupt pin 1 = INTA; the LINE is seeded from the slot table so the
 -- header and the topology cannot disagree.
-assert(machine.pci.slot[1].card.config.interrupt_line == 23, "the interrupt line follows the slot table")
+assert(machine.board.pci_bridge[0].slot[1].card.config.interrupt_line == 23, "the interrupt line follows the slot table")
 
 -- The universal $FFFFFFFF sizing probe.  BAR0 is 16 MB of non-prefetchable
 -- memory — the size the card's own `reg` property declares and the size
@@ -108,34 +108,34 @@ machine.memory.poke.l(0xF2C00000, 0x00000000)
 machine.memory.poke.l(0xF2800000, 0x00000000)
 
 -- --- The chip's own identity, before the guest touches it. ------------------
-assert(machine.pci.slot[1].card.regs.chip_id == 0x020000D7, "CONFIG_CHIP_ID: 'GX', class 0, revision 2 (GX-2)")
-assert(machine.pci.slot[1].card.regs.vram_size == 0x200000, "2 MB of VRAM, as Apple soldered down")
-assert(machine.pci.slot[1].card.config.rom_size == 0x8000, "a 32 KB expansion ROM is loaded")
-assert(machine.pci.slot[1].card.monitor.id == "13in_rgb", "the default strapped monitor")
-assert(not machine.pci.slot[1].card.monitor.probed, "nothing has sensed the monitor yet")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.chip_id == 0x020000D7, "CONFIG_CHIP_ID: 'GX', class 0, revision 2 (GX-2)")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.vram_size == 0x200000, "2 MB of VRAM, as Apple soldered down")
+assert(machine.board.pci_bridge[0].slot[1].card.config.rom_size == 0x8000, "a 32 KB expansion ROM is loaded")
+assert(machine.board.pci_bridge[0].slot[1].card.monitor.id == "13in_rgb", "the default strapped monitor")
+assert(not machine.board.pci_bridge[0].slot[1].card.monitor.probed, "nothing has sensed the monitor yet")
 
 -- --- Now let the guest's own firmware run the card. -------------------------
 -- Open Firmware probes Bandit 1, sizes and assigns the BARs, maps the
 -- expansion ROM and byte-loads the card's FCode, which then brings the chip
 -- up on its own.  Nothing below is emulator behaviour: it is the card's ROM
 -- executing.
-scheduler.run(400000000)
+machine.scheduler.run(400000000)
 
 -- Open Firmware assigned BAR0 inside Bandit 1's 256 MB window — at exactly
 -- the address Apple's own machine assigned it.
-assert(machine.pci.slot[1].card.config.bar[0].base == 0x81000000, "OF must assign BAR0 at $81000000 (TN1062)")
-assert(machine.pci.slot[1].card.config.bar[0].mapped, "and the card must decode it")
+assert(machine.board.pci_bridge[0].slot[1].card.config.bar[0].base == 0x81000000, "OF must assign BAR0 at $81000000 (TN1062)")
+assert(machine.board.pci_bridge[0].slot[1].card.config.bar[0].mapped, "and the card must decode it")
 -- The command register carries memory space; the card's FCode sets the I/O
 -- bit while it programs CONFIG_CNTL and CLEARS it again on the way out, so
 -- a settled card decodes memory only.
-assert((machine.pci.slot[1].card.config.command & 0x0002) ~= 0, "memory space enabled")
+assert((machine.board.pci_bridge[0].slot[1].card.config.command & 0x0002) ~= 0, "memory space enabled")
 
 -- The card enabled its own aperture.  CONFIG_CNTL is the one mach64
 -- register with NO memory-mapped alias, so this could only have been
 -- written through PCI I/O space — which is the whole reason the Bandit I/O
 -- window had to be claimed.
-assert(machine.pci.slot[1].card.regs.aperture_size == 0x800000, "an 8 MB aperture is enabled")
-assert((machine.pci.slot[1].card.regs.config_cntl & 0x00080000) ~= 0, "CFG_VGA_DIS: the FCode disabled VGA")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.aperture_size == 0x800000, "an 8 MB aperture is enabled")
+assert((machine.board.pci_bridge[0].slot[1].card.regs.config_cntl & 0x00080000) ~= 0, "CFG_VGA_DIS: the FCode disabled VGA")
 
 -- The monitor-sense engine ran, and did NOT bail.  The card's FCode prints
 -- "No monitor" and aborts only when the primary code is 7 AND the extended
@@ -146,19 +146,19 @@ assert((machine.pci.slot[1].card.regs.config_cntl & 0x00080000) ~= 0, "CFG_VGA_D
 -- already records for this monitor on Control's completely unrelated sense
 -- circuit (control.c).  Two independent circuits agreeing on one monitor is
 -- what makes this engine trustworthy.
-assert(machine.pci.slot[1].card.monitor.probed, "the guest must have driven the monitor-ID pins")
-assert(machine.pci.slot[1].card.monitor.sensed_primary == 6, "primary sense code 6")
-assert(machine.pci.slot[1].card.monitor.sensed_extended == 0x2B, "extended sense walk $2B")
+assert(machine.board.pci_bridge[0].slot[1].card.monitor.probed, "the guest must have driven the monitor-ID pins")
+assert(machine.board.pci_bridge[0].slot[1].card.monitor.sensed_primary == 6, "primary sense code 6")
+assert(machine.board.pci_bridge[0].slot[1].card.monitor.sensed_extended == 0x2B, "extended sense walk $2B")
 
 -- The CRTC was programmed for 8 bpp extended (non-VGA) display, which is
 -- what the card's own register-init table selects and what TN1062's node
 -- reports as `depth 00000008`.
-assert(((machine.pci.slot[1].card.regs.crtc_gen_cntl >> 8) & 7) == 2, "CRTC_PIX_WIDTH = 2 = 8 bpp")
-assert((machine.pci.slot[1].card.regs.crtc_gen_cntl & 0x01000000) ~= 0, "CRTC_EXT_DISP_EN: not in VGA mode")
+assert(((machine.board.pci_bridge[0].slot[1].card.regs.crtc_gen_cntl >> 8) & 7) == 2, "CRTC_PIX_WIDTH = 2 = 8 bpp")
+assert((machine.board.pci_bridge[0].slot[1].card.regs.crtc_gen_cntl & 0x01000000) ~= 0, "CRTC_EXT_DISP_EN: not in VGA mode")
 
 -- MEM_SIZE must agree with the buffer we allocated, or a driver offers
 -- depths the framebuffer cannot hold.
-assert((machine.pci.slot[1].card.regs.mem_cntl & 7) == 2, "MEM_CNTL MEM_SIZE = 2 = 2 MB")
+assert((machine.board.pci_bridge[0].slot[1].card.regs.mem_cntl & 7) == 2, "MEM_CNTL MEM_SIZE = 2 = 2 MB")
 
 -- --- The card DRAWS: the CRTC becomes a display descriptor. -----------------
 -- Apple's dump reports width $280, height $1E0, depth 8 and linebytes $280
@@ -174,14 +174,14 @@ assert(machine.screen.source.stride == 640, "linebytes $280 — CRTC_PITCH x 8 x
 -- machine.screen.source is a reference edge to the framebuffer node of
 -- whatever is currently driving the display.  A seated PCI display card
 -- wins over the machine's built-in video.
-assert(machine.pci.slot[1].card.framebuffer.depth == 8, "screen.source resolves to the card's framebuffer")
+assert(machine.board.pci_bridge[0].slot[1].card.framebuffer.depth == 8, "screen.source resolves to the card's framebuffer")
 
 -- framebuffer.base is the guest physical address of the first displayed
 -- byte -- the aperture's BAR0 base plus CRTC_OFFSET x 8 ($200), not the bare
 -- VRAM offset it used to be -- and the byte there IS the top-left pixel:
 -- replacing it changes that pixel and neither its neighbour nor row 1.
-local FB = machine.pci.slot[1].card.framebuffer.base
-assert(FB == machine.pci.slot[1].card.config.bar[0].base + 0x200, F"framebuffer.base ${FB:08x} is not BAR0 + the CRTC offset")
+local FB = machine.board.pci_bridge[0].slot[1].card.framebuffer.base
+assert(FB == machine.board.pci_bridge[0].slot[1].card.config.bar[0].base + 0x200, F"framebuffer.base ${FB:08x} is not BAR0 + the CRTC offset")
 assert(machine.screen.source.base == FB, "screen.source is the same node")
 local FB_PITCH = machine.memory.peek.l(0x817FFC14)
 local FB_P0 = machine.screen.checksum(0, 0, 1, 1)
@@ -193,7 +193,7 @@ machine.memory.poke.l(0x817FFC14, FB_PITCH)
 assert(machine.screen.checksum(0, 0, 1, 1) == 0xFF - FB_V, "the byte at framebuffer.base is the first displayed pixel")
 assert(machine.screen.checksum(0, 1, 1, 2) == FB_P1, "...and only that pixel")
 assert(machine.screen.checksum(1, 0, 2, 1) == FB_R1, "...on row 0 only")
-assert(machine.screen.checksum(1, 0, 2, 1) == machine.memory.peek.b(FB + machine.pci.slot[1].card.framebuffer.stride), "row 1 starts a stride on")
+assert(machine.screen.checksum(1, 0, 2, 1) == machine.memory.peek.b(FB + machine.board.pci_bridge[0].slot[1].card.framebuffer.stride), "row 1 starts a stride on")
 machine.memory.poke.b(FB, FB_V)
 machine.memory.poke.l(0x817FFC14, FB_PITCH)
 assert(machine.screen.checksum(0, 0, 1, 1) == FB_P0, "restoring the byte restores the pixel")
@@ -345,7 +345,7 @@ machine.memory.poke.l(0x817FFC18, 0x06000000)
 assert((machine.memory.peek.l(0xF300002C) & 0x00008000) == 0, "the line must be low once acknowledged")
 
 -- One frame later the card has raised it again, and nothing can clear it.
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 assert((machine.memory.peek.l(0xF300002C) & 0x00008000) ~= 0, "a vertical blank must raise Grand Central 23")
 
 -- The deassert edge: acknowledging at the card drops the slot line, which
@@ -377,7 +377,7 @@ end
 machine.memory.poke.l(AL + 0x00, swap32(0x00070009))
 machine.memory.poke.l(AL + 0x08, swap32(0x001F002C))
 machine.memory.poke.l(AL + 0x14, swap32(0x02000000))
-local GEN = machine.pci.slot[1].card.regs.crtc_gen_cntl
+local GEN = machine.board.pci_bridge[0].slot[1].card.regs.crtc_gen_cntl
 machine.memory.poke.l(AL + 0x1C, swap32((GEN & 0xFFFFF8FF) | 0x400))
 assert(machine.screen.width == 64, "the reprogrammed CRTC must shape a 64-pixel raster")
 assert(machine.screen.height == 32, "...32 lines high")
@@ -411,16 +411,16 @@ assert(not gs.truthy(function() return machine.screen.matches(F"${vars.WORK_DIR}
 -- so the Control/Chaos entry is a BUILTIN_FALLBACK that stands in only
 -- while no socket supplies a display card.  With the Mach64 seated it
 -- retires, and the 9500 is the single-display machine the hardware is.
-assert(gs.try(function() return machine.pci.slot[7].card.name end, "(empty)") == "(empty)", "Control must stand down for a real display card")
+assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)", "Control must stand down for a real display card")
 
 -- ...and with no display card seated it stands in again, so a cardless boot
 -- still has somewhere to draw.
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, slots = "1=none"}
-assert(machine.pci.slot[7].card.name == "Control", "Control stands in when no display card is seated")
+assert(machine.board.display_bridge.slot[7].card.name == "Control", "Control stands in when no display card is seated")
 -- With nothing named, the 9500 has its factory card (its ROM is offered here).
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM}
-assert(machine.pci.slot[1].card.id == "mach64_gx", "the 9500's default card is the Accelerated PCI Graphics Card")
-assert(gs.try(function() return machine.pci.slot[7].card.name end, "(empty)") == "(empty)", "Control stands down for the default card")
+assert(machine.board.pci_bridge[0].slot[1].card.id == "mach64_gx", "the 9500's default card is the Accelerated PCI Graphics Card")
+assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)", "Control stands down for the default card")
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_gx"}
 
 -- --- Card options reach the card through the boot document. -----------------
@@ -431,22 +431,22 @@ machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_g
 -- card telling the driver how much VRAM it has, so it is the honest place
 -- to read the answer back.
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_gx"}
-assert((machine.pci.slot[1].card.regs.mem_cntl & 7) == 2, "2 MB is the soldered default")
+assert((machine.board.pci_bridge[0].slot[1].card.regs.mem_cntl & 7) == 2, "2 MB is the soldered default")
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_gx", pci_option = "vram=4m"}
-assert((machine.pci.slot[1].card.regs.mem_cntl & 7) == 3, "the 109-31600-00 expansion module makes it 4 MB")
+assert((machine.board.pci_bridge[0].slot[1].card.regs.mem_cntl & 7) == 3, "the 109-31600-00 expansion module makes it 4 MB")
 -- The monitor is not an option: it is the slot's display (a configuration's
 -- displays.<slot>.monitor), checked against the card's monitor rows.
 assert(not gs.truthy(function() return machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_gx", pci_option = "monitor=multiscan_15"} end), "monitor= is not a card option")
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, config = "{\"cards\":[{\"slot\":\"pci_1\",\"card\":\"mach64_gx\",\"options\":{\"vram\":\"2m\"}}],\"displays\":{\"pci_1\":{\"monitor\":\"multiscan_15\"}}}"}
-assert((machine.pci.slot[1].card.regs.mem_cntl & 7) == 2, "the configuration's option applies")
-assert(machine.pci.slot[1].card.monitor.id == "multiscan_15", "...and its monitor is strapped")
+assert((machine.board.pci_bridge[0].slot[1].card.regs.mem_cntl & 7) == 2, "the configuration's option applies")
+assert(machine.board.pci_bridge[0].slot[1].card.monitor.id == "multiscan_15", "...and its monitor is strapped")
 -- A malformed pair, a key the card does not take and a value it does not
 -- offer each reject the boot, before the running machine is touched: the
 -- card answers for its own options, so a typo is never silently a default.
 assert(not gs.truthy(function() return machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_gx", pci_option = "bogus"} end), "a malformed option must reject the boot")
 assert(not gs.truthy(function() return machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_gx", pci_option = "memory=8m"} end), "a key the card does not take must reject the boot")
 assert(not gs.truthy(function() return machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_gx", pci_option = "vram=3m"} end), "a value the card does not offer must reject the boot")
-assert((machine.pci.slot[1].card.regs.mem_cntl & 7) == 2, "the running card is untouched")
+assert((machine.board.pci_bridge[0].slot[1].card.regs.mem_cntl & 7) == 2, "the running card is untouched")
 
 -- The card DECLARES what it will accept, so a frontend can offer a control
 -- without knowing which card it is.
@@ -472,31 +472,31 @@ machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_g
 -- the nightly valgrind tier it is also where a reintroduced mismatch would show
 -- up as an invalid write.
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_gx", pci_option = "vram=4m"}
-scheduler.run(40000000)
-assert((machine.pci.slot[1].card.regs.mem_cntl & 7) == 3, "checkpoint source: the card is the 4 MB build")
+machine.scheduler.run(40000000)
+assert((machine.board.pci_bridge[0].slot[1].card.regs.mem_cntl & 7) == 3, "checkpoint source: the card is the 4 MB build")
 checkpoint.save(F"${vars.WORK_DIR}/mach64-4m.ckpt")
 
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_gx", pci_option = "vram=2m"}
-scheduler.run(40000000)
-assert((machine.pci.slot[1].card.regs.mem_cntl & 7) == 2, "the running machine: built at the 2 MB default")
+machine.scheduler.run(40000000)
+assert((machine.board.pci_bridge[0].slot[1].card.regs.mem_cntl & 7) == 2, "the running machine: built at the 2 MB default")
 checkpoint.load(F"${vars.WORK_DIR}/mach64-4m.ckpt")
-assert((machine.pci.slot[1].card.regs.mem_cntl & 7) == 3, "the 4 MB checkpoint must restore a 4 MB card")
-assert(machine.pci.slot[1].card.regs.vram_size == 0x400000, "...and the card must report 4 MB afterwards")
+assert((machine.board.pci_bridge[0].slot[1].card.regs.mem_cntl & 7) == 3, "the 4 MB checkpoint must restore a 4 MB card")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.vram_size == 0x400000, "...and the card must report 4 MB afterwards")
 -- Every buffer moved, so a scanout still pointing into a freed one would read
 -- garbage or fault.  Keep running: the restore already called mach64_update()
 -- once, and this drives more of them plus the VBL presents.  (There is no
 -- geometry to assert at this point -- the Open Firmware ROM does not program
 -- this card's CRTC at ROM stage, so the descriptor is legitimately 0x0 here.)
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 assert(machine.id == "pm9500", "the machine survives scanning on the resized buffers")
 
 -- ...and the round trip: the restored machine's own checkpoint restores over
 -- another 4 MB machine.
 checkpoint.save(F"${vars.WORK_DIR}/mach64-2m.ckpt")
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_gx", pci_option = "vram=4m"}
-scheduler.run(40000000)
+machine.scheduler.run(40000000)
 checkpoint.load(F"${vars.WORK_DIR}/mach64-2m.ckpt")
-assert((machine.pci.slot[1].card.regs.mem_cntl & 7) == 3, "the 4 MB stream restores into the 4 MB card")
+assert((machine.board.pci_bridge[0].slot[1].card.regs.mem_cntl & 7) == 3, "the 4 MB stream restores into the 4 MB card")
 
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "mach64_gx"}
 

@@ -12,7 +12,7 @@ assert(files.path_size(ndif) > 0, "the NDIF's data fork")
 assert(files.path_size(F"${ndif}/rsrc/_raw") > 0, "the chunk map's resource fork")
 
 -- Attached as a CD, the drive sees the decoded disk, read-only.
-machine.scsi.attach_cdrom(ndif, 3)
+machine.scsi.bus.attach_cdrom(ndif, 3)
 assert(files.images[0].kind == "cd", "attached as a CD-ROM")
 assert(files.images[0].encoding == "ndif", "the NDIF wrapper is decoded")
 assert(files.images[0].size == 819200, "the decoded disk is the floppy's size")

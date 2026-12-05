@@ -65,15 +65,15 @@ end
 -- Back to the open QD3D Lab window (the qd3d-boot row's checkpoint).
 local function to_lab()
     assert(files.path_exists(lab), "no QD3D Lab checkpoint: run the qd3d-boot row first")
-    machine.scsi.attach_hd(hd, 0)
+    machine.board.pci_bridge[0].gc.scsi[1].bus.attach_hd(hd, 0)
     checkpoint.load(lab)
 end
 
 -- The card must keep completing frames: no stuck interrupt, no watchdog.
 local function frames_flow(what)
-    local f0 = machine.pci.slot[1].card.renderer.frames
-    scheduler.run(100000000)
-    assert(machine.pci.slot[1].card.renderer.frames > f0, F"${what}: the card stopped completing frames (${machine.pci.slot[1].card.renderer.frames})")
+    local f0 = machine.board.pci_bridge[0].slot[1].card.renderer.frames
+    machine.scheduler.run(100000000)
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.frames > f0, F"${what}: the card stopped completing frames (${machine.board.pci_bridge[0].slot[1].card.renderer.frames})")
 end
 
 -- ---- qd3d-device -----------------------------------------------------------
@@ -200,17 +200,17 @@ local function run_frame(bar, csg, w0, w1, w2)
     port_reg(bar, 0x00, 0x1000)
     put(bar + 0x4C, 0x200000)
     put(bar + 0x40, 0xC000)
-    local f0 = machine.pci.slot[1].card.renderer.frames
+    local f0 = machine.board.pci_bridge[0].slot[1].card.renderer.frames
     port_reg(bar, 0x20, prog)
-    assert(machine.pci.slot[1].card.renderer.frames == f0 + 1, "the frame did not run")
-    assert(machine.pci.slot[1].card.renderer.lines == 5, F"the program has 5 scanlines (4 + the drain line), not ${machine.pci.slot[1].card.renderer.lines}")
-    assert(machine.pci.slot[1].card.renderer.objects == 8, F"8 triangles, not ${machine.pci.slot[1].card.renderer.objects}")
-    assert(not machine.pci.slot[1].card.renderer.irq, "the interrupt is not raised synchronously with the go write")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.frames == f0 + 1, "the frame did not run")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.lines == 5, F"the program has 5 scanlines (4 + the drain line), not ${machine.board.pci_bridge[0].slot[1].card.renderer.lines}")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.objects == 8, F"8 triangles, not ${machine.board.pci_bridge[0].slot[1].card.renderer.objects}")
+    assert(not machine.board.pci_bridge[0].slot[1].card.renderer.irq, "the interrupt is not raised synchronously with the go write")
     assert(machine.memory.peek.l(out) == 0xEEEEEEEE, "the pixels reach memory when the frame completes, not at the go write")
-    scheduler.run(200000)
-    assert(machine.pci.slot[1].card.renderer.irq, "the frame completed without raising its interrupt")
+    machine.scheduler.run(200000)
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.irq, "the frame completed without raising its interrupt")
     put(bar + 0x40, 0xE000)
-    assert(not machine.pci.slot[1].card.renderer.irq, "writing the acknowledge bit drops the interrupt")
+    assert(not machine.board.pci_bridge[0].slot[1].card.renderer.irq, "writing the acknowledge bit drops the interrupt")
     local y = 0
     while y < 4 do
         local x = 0
@@ -234,8 +234,8 @@ local function row_qd3d_device()
     machine.boot{model = "pm8500", ram = 65536, rom = vars.ROM, pci_card = "qd3d"}
     -- Let the ROM bring up the memory controller first: before it has, the
     -- bus master's view of RAM is not the CPU's.
-    scheduler.run(50000000)
-    assert(machine.pci.slot[1].card.name == "QuickDraw 3D Accelerator", "the card is seated in A1")
+    machine.scheduler.run(50000000)
+    assert(machine.board.pci_bridge[0].slot[1].card.name == "QuickDraw 3D Accelerator", "the card is seated in A1")
     -- The header Apple's driver matches: pci106b,9, revision 2, one 4 KB
     -- memory BAR, INTA, no expansion ROM.
     assert(cfg_rd(0x00) == 0x0009106B, "vendor $106B / device $0009 -- the node name pci106b,9")
@@ -251,14 +251,14 @@ local function row_qd3d_device()
     cfg_wr(0x10, 0x81000000)
     cfg_wr(0x04, 0x0016)
     assert((cfg_rd(0x04) & 0x16) == 0x16, "memory space, bus master, memory write and invalidate latch")
-    local bar = machine.pci.slot[1].card.config.bar[0].base
+    local bar = machine.board.pci_bridge[0].slot[1].card.config.bar[0].base
     -- Both frames on every raster backend, swapped in place: the worker
     -- thread (the default), the inline walker (normative) and null, which
     -- draws no objects -- every pixel the background.
-    assert(machine.pci.slot[1].card.renderer.raster == "thread", "the renderer runs on its worker thread by default")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.raster == "thread", "the renderer runs on its worker thread by default")
     for _, backend in ipairs({"thread", "sw", "null"}) do
-        machine.pci.slot[1].card.renderer.raster = backend
-        assert(machine.pci.slot[1].card.renderer.raster == backend, F"the ${backend} backend is in use")
+        machine.board.pci_bridge[0].slot[1].card.renderer.raster = backend
+        assert(machine.board.pci_bridge[0].slot[1].card.renderer.raster == backend, F"the ${backend} backend is in use")
         local bg = 0x00404040
         local drawn = backend ~= "null"
         -- Plain: the nearest surface wins -- A's red front, then B's green
@@ -280,7 +280,7 @@ local function row_qd3d_device()
             run_frame(bar, 0x22222222, bg, bg, bg)
         end
     end
-    machine.pci.slot[1].card.renderer.raster = "thread"
+    machine.board.pci_bridge[0].slot[1].card.renderer.raster = "thread"
 end
 
 -- ---- qd3d-boot --------------------------------------------------------------
@@ -288,21 +288,21 @@ end
 -- open Macintosh HD (Cmd-O on the selected volume) and QD3D Lab.
 local function row_qd3d_boot()
     machine.boot{model = "pm8500", ram = 65536, rom = vars.ROM, pci_card = "qd3d"}
-    machine.rtc.time = "2026-04-26T21:30:36"
-    machine.scsi.attach_hd(hd, 0)
+    machine.board.pci_bridge[0].gc.rtc.time = "2026-04-26T21:30:36"
+    machine.board.pci_bridge[0].gc.scsi[1].bus.attach_hd(hd, 0)
     mac.wait_desktop(4000000000)
-    assert(debug.mac.globals.read("BootDrive") == 0x8023, F"BootDrive ${debug.mac.globals.read(\"BootDrive\"):04x}, not set (mount failed)")
-    assert(debug.mac.globals.read("DSErrCode") == 0, F"system error ${debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
+    assert(machine.debug.mac.globals.read("BootDrive") == 0x8023, F"BootDrive ${machine.debug.mac.globals.read(\"BootDrive\"):04x}, not set (mount failed)")
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
     -- The driver found the card: one card, index 0 ($F0 | 0 << 2 | 0), and
     -- the object cache's free list starts at $2000.
-    assert(machine.pci.slot[1].card.renderer.position == 0xF0, F"the driver never set the card's position register (${machine.pci.slot[1].card.renderer.position:x})")
-    assert(machine.pci.slot[1].card.renderer.read(0x34) == 0x2000, "the driver never built the object-cache free list")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.position == 0xF0, F"the driver never set the card's position register (${machine.board.pci_bridge[0].slot[1].card.renderer.position:x})")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.read(0x34) == 0x2000, "the driver never built the object-cache free list")
     machine.screen.save(F"${mac.RESULTS_DIR}/qd3d-boot.png")
-    machine.adb.keyboard.press("Return")
-    scheduler.run(60000000)
-    machine.adb.keyboard.down("Command")
-    machine.adb.keyboard.press("o")
-    machine.adb.keyboard.up("Command")
+    machine.input.keyboard.press("Return")
+    machine.scheduler.run(60000000)
+    machine.input.keyboard.down("Command")
+    machine.input.keyboard.press("o")
+    machine.input.keyboard.up("Command")
     mac.wait_stable(400000000)
     mac.double_click(358, 95)
     mac.wait_stable(400000000)
@@ -318,17 +318,17 @@ local function row_qd3d_rave_info()
     mac.double_click(231, 95)
     mac.wait_stable(400000000)
     mac.double_click(167, 95)
-    scheduler.run(300000000)
+    machine.scheduler.run(300000000)
     assert(current_app_is("RaveEngineInfo"), "RaveEngineInfo is not the current application")
-    machine.adb.mouse.move(564, 310, "global")
+    machine.input.mouse.move(564, 310, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(10)
-    machine.adb.mouse.move(564, 92, "global")
+    machine.input.mouse.move(564, 92, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(30)
-    assert(debug.mac.globals.read("DSErrCode") == 0, F"system error ${debug.mac.globals.read(\"DSErrCode\"):04x} in RaveEngineInfo")
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} in RaveEngineInfo")
     mac.check_ex("goldens/qd3d-rave-info.png", 0, 500, 20, 640)
 end
 
@@ -343,11 +343,11 @@ local function row_qd3d_gerbils()
     mac.double_click(295, 95)
     mac.wait_stable(400000000)
     mac.double_click(39, 92)
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
     assert(current_app_is("Gerbils!"), "Gerbils! is not the current application")
-    assert(debug.mac.globals.read("DSErrCode") == 0, F"system error ${debug.mac.globals.read(\"DSErrCode\"):04x} in Gerbils!")
-    assert(machine.pci.slot[1].card.renderer.frames > 100, F"Gerbils! did not render through the card (${machine.pci.slot[1].card.renderer.frames} frames)")
-    assert(machine.pci.slot[1].card.renderer.objects > 100, F"the card's last frame held ${machine.pci.slot[1].card.renderer.objects} objects, not the title scene")
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} in Gerbils!")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.frames > 100, F"Gerbils! did not render through the card (${machine.board.pci_bridge[0].slot[1].card.renderer.frames} frames)")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.objects > 100, F"the card's last frame held ${machine.board.pci_bridge[0].slot[1].card.renderer.objects} objects, not the title scene")
     mac.check_ex("goldens/qd3d-gerbils.png", 0, 500, 20, 640)
     frames_flow("Gerbils!")
 end
@@ -364,14 +364,14 @@ local function row_qd3d_texture()
     mac.double_click(167, 147)
     mac.wait_stable(400000000)
     mac.double_click(39, 92)
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
     assert(current_app_is("TextureEyes"), "TextureEyes is not the current application")
-    machine.adb.keyboard.down("Command")
-    machine.adb.keyboard.press("p")
-    machine.adb.keyboard.up("Command")
-    scheduler.run(600000000)
-    assert(debug.mac.globals.read("DSErrCode") == 0, F"system error ${debug.mac.globals.read(\"DSErrCode\"):04x} in TextureEyes")
-    assert(machine.pci.slot[1].card.renderer.read(0x80) ~= 0, "no texture map was loaded into the card")
+    machine.input.keyboard.down("Command")
+    machine.input.keyboard.press("p")
+    machine.input.keyboard.up("Command")
+    machine.scheduler.run(600000000)
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} in TextureEyes")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.read(0x80) ~= 0, "no texture map was loaded into the card")
     mac.check_ex("goldens/qd3d-texture.png", 0, 500, 20, 640)
 end
 
@@ -385,10 +385,10 @@ local function row_qd3d_viewer()
     mac.double_click(39, 95)
     mac.wait_stable(400000000)
     mac.double_click(39, 147)
-    scheduler.run(900000000)
+    machine.scheduler.run(900000000)
     assert(current_app_is("SimpleText"), "SimpleText is not the current application")
-    assert(debug.mac.globals.read("DSErrCode") == 0, F"system error ${debug.mac.globals.read(\"DSErrCode\"):04x} in the Viewer")
-    assert(machine.pci.slot[1].card.renderer.objects > 4000, F"the card's last frame held ${machine.pci.slot[1].card.renderer.objects} objects, not the teapot")
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} in the Viewer")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.objects > 4000, F"the card's last frame held ${machine.board.pci_bridge[0].slot[1].card.renderer.objects} objects, not the teapot")
     mac.check_ex("goldens/qd3d-viewer.png", 0, 500, 20, 640)
 end
 
@@ -398,32 +398,32 @@ end
 -- 16-bpp bits and the card streams x1555 pixels.
 local function row_qd3d_thousands()
     to_lab()
-    machine.adb.mouse.move(100, 467, "global")
+    machine.input.mouse.move(100, 467, "global")
     mac.wait_cursor(20)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(30)
-    machine.adb.mouse.move(150, 359, "global")
+    machine.input.mouse.move(150, 359, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.click(false)
-    scheduler.run(400000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(400000000)
     assert(machine.screen.depth == 16, F"thousands of colours is 16 bpp (${machine.screen.depth})")
     mac.double_click(39, 147)
     mac.wait_stable(400000000)
     mac.double_click(295, 95)
     mac.wait_stable(400000000)
     mac.double_click(39, 92)
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
     assert(current_app_is("Gerbils!"), "Gerbils! is not the current application")
     -- Gerbils! switches the card to 16-bpp output once its first frame is
     -- under way, and how soon depends on everything the boot did before it
     -- (a different CD-ROM drive moves it by a couple of hundred million
     -- instructions), so wait for the switch; the ceiling is a hang detector.
     local n16 = 0
-    while n16 < 30 and (machine.pci.slot[1].card.renderer.dma_control & 0x0C00) ~= 0x0C00 do
-        scheduler.run(100000000)
+    while n16 < 30 and (machine.board.pci_bridge[0].slot[1].card.renderer.dma_control & 0x0C00) ~= 0x0C00 do
+        machine.scheduler.run(100000000)
         n16 = n16 + 1
     end
-    assert((machine.pci.slot[1].card.renderer.dma_control & 0x0C00) == 0x0C00, F"the card is not producing 16-bpp output (DMACONTROL ${machine.pci.slot[1].card.renderer.dma_control:04x})")
+    assert((machine.board.pci_bridge[0].slot[1].card.renderer.dma_control & 0x0C00) == 0x0C00, F"the card is not producing 16-bpp output (DMACONTROL ${machine.board.pci_bridge[0].slot[1].card.renderer.dma_control:04x})")
     mac.check_ex("goldens/qd3d-thousands.png", 0, 500, 20, 640)
     frames_flow("Gerbils! at thousands")
 end
@@ -445,23 +445,23 @@ end
 -- leaves out the instrument panel below the view, whose clock runs.
 local function row_qd3d_virtual_wings()
     machine.boot{model = "pm8500", ram = 65536, monitor = "twopage", rom = vars.ROM, pci_card = "qd3d"}
-    machine.rtc.time = "2026-11-03T13:00:00"
-    machine.scsi.attach_hd(vw, 0)
+    machine.board.pci_bridge[0].gc.rtc.time = "2026-11-03T13:00:00"
+    machine.board.pci_bridge[0].gc.scsi[1].bus.attach_hd(vw, 0)
     mac.wait_desktop(4000000000)
-    assert(debug.mac.globals.read("DSErrCode") == 0, F"system error ${debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
-    machine.adb.keyboard.press("Return")
-    scheduler.run(60000000)
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
+    machine.input.keyboard.press("Return")
+    machine.scheduler.run(60000000)
     mac.double_click(82, 135)
-    scheduler.run(1500000000)
+    machine.scheduler.run(1500000000)
     assert(current_app_is("Virtual Wings"), "Virtual Wings is not the current application")
-    assert(machine.pci.slot[1].card.renderer.frames == 0, F"the card drew ${machine.pci.slot[1].card.renderer.frames} frames before the cockpit opened")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.frames == 0, F"the card drew ${machine.board.pci_bridge[0].slot[1].card.renderer.frames} frames before the cockpit opened")
     mac.click(942, 185)
-    scheduler.run(1500000000)
-    assert(debug.mac.globals.read("DSErrCode") == 0, F"system error ${debug.mac.globals.read(\"DSErrCode\"):04x} in Virtual Wings")
-    assert(machine.pci.slot[1].card.renderer.frames > 100, F"the cockpit view is not drawn by the card (${machine.pci.slot[1].card.renderer.frames} frames)")
-    assert(machine.pci.slot[1].card.renderer.lines > 200, F"the card's last frame had ${machine.pci.slot[1].card.renderer.lines} scanlines, not the 3D view")
-    assert(machine.pci.slot[1].card.renderer.objects > 100, F"the card's last frame held ${machine.pci.slot[1].card.renderer.objects} objects, not the scenery")
-    assert(machine.pci.slot[1].card.renderer.read(0x80) ~= 0, "no texture map was loaded into the card")
+    machine.scheduler.run(1500000000)
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} in Virtual Wings")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.frames > 100, F"the cockpit view is not drawn by the card (${machine.board.pci_bridge[0].slot[1].card.renderer.frames} frames)")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.lines > 200, F"the card's last frame had ${machine.board.pci_bridge[0].slot[1].card.renderer.lines} scanlines, not the 3D view")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.objects > 100, F"the card's last frame held ${machine.board.pci_bridge[0].slot[1].card.renderer.objects} objects, not the scenery")
+    assert(machine.board.pci_bridge[0].slot[1].card.renderer.read(0x80) ~= 0, "no texture map was loaded into the card")
     frames_flow("Virtual Wings")
     mac.check_ex("goldens/qd3d-virtual-wings.png", 340, 0, 870, 1152)
 end

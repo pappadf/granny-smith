@@ -34,7 +34,7 @@ function row_gsvrom_sweep()
     -- --- 13" RGB at 1/2/4/8 bpp --------------------------------------------------
     machine.boot{model = "iicx", ram = 8192, slots = "9=mdc_8_24,rom=substitute,mode=13in_rgb_1bpp", rom = vars.ROM}
     machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
-    scheduler.run(48000000)
+    machine.scheduler.run(48000000)
     assert(machine.id == "iicx", "machine.id != iicx")
     assert(machine.screen.width == 640, "13in_rgb 1bpp width != 640")
     assert(machine.screen.height == 480, "13in_rgb 1bpp height != 480")
@@ -47,7 +47,7 @@ function row_gsvrom_sweep()
 
     machine.boot{model = "iicx", ram = 8192, slots = "9=mdc_8_24,rom=substitute,mode=13in_rgb_2bpp", rom = vars.ROM}
     machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
-    scheduler.run(48000000)
+    machine.scheduler.run(48000000)
     assert(machine.rtc.pram.peek(0x48) == 0x81, "13in_rgb 2bpp savedMode != 0x81")
     assert(machine.memory.peek.l(0xf9200208) == 0x88, "13in_rgb 2bpp CLUTPBCR != 0x88")
     assert(machine.memory.peek.l(0xf920000c) == 0x28, "13in_rgb 2bpp RowWords != 0x28")
@@ -59,7 +59,7 @@ function row_gsvrom_sweep()
 
     machine.boot{model = "iicx", ram = 8192, slots = "9=mdc_8_24,rom=substitute,mode=13in_rgb_4bpp", rom = vars.ROM}
     machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
-    scheduler.run(48000000)
+    machine.scheduler.run(48000000)
     assert(machine.rtc.pram.peek(0x48) == 0x82, "13in_rgb 4bpp savedMode != 0x82")
     assert(machine.memory.peek.l(0xf9200208) == 0x90, "13in_rgb 4bpp CLUTPBCR != 0x90")
     assert(machine.memory.peek.l(0xf920000c) == 0x50, "13in_rgb 4bpp RowWords != 0x50")
@@ -68,7 +68,7 @@ function row_gsvrom_sweep()
 
     machine.boot{model = "iicx", ram = 8192, slots = "9=mdc_8_24,rom=substitute,mode=13in_rgb_8bpp", rom = vars.ROM}
     machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
-    scheduler.run(48000000)
+    machine.scheduler.run(48000000)
     assert(machine.rtc.pram.peek(0x48) == 0x83, "13in_rgb 8bpp savedMode != 0x83")
     assert(machine.memory.peek.l(0xf9200208) == 0x98, "13in_rgb 8bpp CLUTPBCR != 0x98")
     assert(machine.memory.peek.l(0xf920000c) == 0xa0, "13in_rgb 8bpp RowWords != 0xa0")
@@ -78,7 +78,7 @@ function row_gsvrom_sweep()
     -- --- 12" RGB at 1/8 bpp ------------------------------------------------------
     machine.boot{model = "iicx", ram = 8192, slots = "9=mdc_8_24,rom=substitute,mode=12in_rgb_1bpp", rom = vars.ROM}
     machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
-    scheduler.run(48000000)
+    machine.scheduler.run(48000000)
     assert(machine.screen.width == 512, "12in_rgb 1bpp width != 512")
     assert(machine.screen.height == 384, "12in_rgb 1bpp height != 384")
     assert(machine.rtc.pram.peek(0x48) == 0x80, "12in_rgb 1bpp savedMode != 0x80")
@@ -88,7 +88,7 @@ function row_gsvrom_sweep()
 
     machine.boot{model = "iicx", ram = 8192, slots = "9=mdc_8_24,rom=substitute,mode=12in_rgb_8bpp", rom = vars.ROM}
     machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
-    scheduler.run(48000000)
+    machine.scheduler.run(48000000)
     assert(machine.rtc.pram.peek(0x48) == 0x83, "12in_rgb 8bpp savedMode != 0x83")
     mac.check("goldens/welcome-12in_rgb-512x384-8bpp.png")
     mac.report_row("7.0.1", "gsvrom", "rom-stage 512x384x8 12in_rgb")
@@ -96,7 +96,7 @@ function row_gsvrom_sweep()
     -- --- 15" Portrait B&W at 1/8 bpp ---------------------------------------------
     machine.boot{model = "iicx", ram = 8192, slots = "9=mdc_8_24,rom=substitute,mode=15in_bw_1bpp", rom = vars.ROM}
     machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
-    scheduler.run(48000000)
+    machine.scheduler.run(48000000)
     assert(machine.screen.width == 640, "15in_bw 1bpp width != 640")
     assert(machine.screen.height == 870, "15in_bw 1bpp height != 870")
     assert(machine.rtc.pram.peek(0x48) == 0x80, "15in_bw 1bpp savedMode != 0x80")
@@ -106,7 +106,7 @@ function row_gsvrom_sweep()
 
     machine.boot{model = "iicx", ram = 8192, slots = "9=mdc_8_24,rom=substitute,mode=15in_bw_8bpp", rom = vars.ROM}
     machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
-    scheduler.run(49000000)
+    machine.scheduler.run(49000000)
     assert(machine.rtc.pram.peek(0x48) == 0x83, "15in_bw 8bpp savedMode != 0x83")
     mac.check("goldens/welcome-15in_bw-640x870-8bpp.png")
     mac.report_row("7.0.1", "gsvrom", "rom-stage 640x870x8 15in_bw")
@@ -114,7 +114,7 @@ function row_gsvrom_sweep()
     -- --- 21" RGB at 1/8 bpp (neutral grays — identity gamma, see header) ---------
     machine.boot{model = "iicx", ram = 8192, slots = "9=mdc_8_24,rom=substitute,mode=21in_rgb_1bpp", rom = vars.ROM}
     machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
-    scheduler.run(48000000)
+    machine.scheduler.run(48000000)
     assert(machine.screen.width == 1152, "21in_rgb 1bpp width != 1152")
     assert(machine.screen.height == 870, "21in_rgb 1bpp height != 870")
     assert(machine.rtc.pram.peek(0x48) == 0x80, "21in_rgb 1bpp savedMode != 0x80")
@@ -124,7 +124,7 @@ function row_gsvrom_sweep()
 
     machine.boot{model = "iicx", ram = 8192, slots = "9=mdc_8_24,rom=substitute,mode=21in_rgb_8bpp", rom = vars.ROM}
     machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
-    scheduler.run(50000000)
+    machine.scheduler.run(50000000)
     assert(machine.rtc.pram.peek(0x48) == 0x83, "21in_rgb 8bpp savedMode != 0x83")
     mac.check("goldens/welcome-21in_rgb-1152x870-8bpp.png")
     mac.report_row("7.0.1", "gsvrom", "rom-stage 1152x870x8 21in_rgb")
@@ -134,7 +134,7 @@ function row_gsvrom_sweep()
     assert(machine.nubus.slot[9].card.substitute, "slot $9's 8•24 does not run its substitute ROM")
     assert(machine.nubus.slot[9].card.declrom.path == "builtin:mdc_8_24", "declaration ROM is not the generated one")
     assert(machine.nubus.slot[9].card.declrom.crc ~= 0, "the generated declaration ROM has no CRC")
-    mac.report_perf("iicx-gsvrom/gsvrom-sweep", scheduler.instr_count)
+    mac.report_perf("iicx-gsvrom/gsvrom-sweep", machine.scheduler.instr_count)
 end
 
 function row_gsvrom_24ac()
@@ -143,7 +143,7 @@ function row_gsvrom_24ac()
     -- monitor.
     machine.boot{model = "iicx", ram = 8192, slots = "9=display_card_24ac,rom=substitute,mode=rgb_640x480_8bpp", rom = vars.ROM}
     machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
-    scheduler.run(48000000)
+    machine.scheduler.run(48000000)
     assert(machine.screen.width == 640, "24ac 640x480 width != 640")
     assert(machine.screen.height == 480, "24ac 640x480 height != 480")
     assert(machine.rtc.pram.peek(0x48) == 0x82, "24ac savedMode != 0x82 (8bpp)")
@@ -157,14 +157,14 @@ function row_gsvrom_24ac()
 
     machine.boot{model = "iicx", ram = 8192, slots = "9=display_card_24ac,rom=substitute,mode=rgb_832x624_8bpp", rom = vars.ROM}
     machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
-    scheduler.run(58000000)
+    machine.scheduler.run(58000000)
     assert(machine.screen.width == 832, "24ac 832x624 width != 832")
     assert(machine.screen.height == 624, "24ac 832x624 height != 624")
     assert(machine.rtc.pram.peek(0x48) == 0x82, "24ac savedMode != 0x82 (8bpp)")
     assert(machine.rtc.pram.peek(0x49) == 0x6c, "24ac sister != 0x6c")
     mac.check("goldens/welcome-24ac-832x624-8bpp.png")
     mac.report_row("7.0.1", "gsvrom", "rom-stage 832x624x8 24ac")
-    mac.report_perf("iicx-gsvrom/gsvrom-24ac", scheduler.instr_count)
+    mac.report_perf("iicx-gsvrom/gsvrom-24ac", machine.scheduler.instr_count)
 end
 
 function row_gsvrom_824gc()
@@ -173,13 +173,13 @@ function row_gsvrom_824gc()
     -- card.
     machine.boot{model = "iicx", ram = 8192, slots = "9=824gc,rom=substitute", rom = vars.ROM}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd("../../data/systems/system_6_0_8_20mb_8_24gc.img", 0)
-    scheduler.run(200000000)
+    machine.scsi.bus.attach_hd("../../data/systems/system_6_0_8_20mb_8_24gc.img", 0)
+    machine.scheduler.run(200000000)
     assert(machine.nubus.slot[9].card.gc.on == true, "accelerator did not turn on")
     assert(machine.nubus.slot[9].card.gc.state == "gc-on", "accelerator state != gc-on")
     assert(machine.nubus.slot[9].card.gc.error == 0, "accelerator posted an error")
     assert(machine.nubus.slot[9].card.gc.rpc_count > 0, "no RPCs serviced (bring-up never engaged)")
-    mac.report_perf("iicx-gsvrom/gsvrom-824gc", scheduler.instr_count)
+    mac.report_perf("iicx-gsvrom/gsvrom-824gc", machine.scheduler.instr_count)
 end
 
 function row_gsvrom_custom_mode()
@@ -190,7 +190,7 @@ function row_gsvrom_custom_mode()
     -- at 800x600, and the row runs on to the Finder.
     machine.boot{model = "iicx", ram = 8192, slots = "9=mdc_8_24,custom=800x600x8", rom = vars.ROM}
     machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
-    scheduler.run(130000000)
+    machine.scheduler.run(130000000)
     assert(machine.screen.width == 800, "custom width != 800")
     assert(machine.screen.height == 600, "custom height != 600")
     assert(machine.rtc.pram.peek(0x48) == 0x83, "savedMode != 0x83 (8bpp)")
@@ -199,5 +199,5 @@ function row_gsvrom_custom_mode()
     -- A desktop cell, not a ROM-stage one: this row boots all the way to the
     -- Finder at a custom geometry the mode tables do not carry.
     mac.report_row("7.0.1", "gsvrom", "fd-boot custom-mode 800x600x8")
-    mac.report_perf("iicx-gsvrom/gsvrom-custom-mode", scheduler.instr_count)
+    mac.report_perf("iicx-gsvrom/gsvrom-custom-mode", machine.scheduler.instr_count)
 end

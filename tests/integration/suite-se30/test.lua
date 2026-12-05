@@ -41,13 +41,13 @@ local hd_71 = "../../data/systems/system_7_1_20mb_24ac_cd_32bit.img"
 -- is the budget the row has always had; it now lands in the icon's "?" phase.
 local function row_se30_nomedia()
     machine.boot{model = "se30", ram = 1024, rom = vars.ROM}
-    scheduler.run(335000000)
+    machine.scheduler.run(335000000)
     assert(machine.id == "se30", "se30-nomedia: machine.id != se30")
     assert(machine.ram == 1024, "se30-nomedia: machine.ram != 1024")
     assert(machine.screen.width == 512, "se30-nomedia: width != 512")
     assert(machine.screen.height == 342, "se30-nomedia: height != 342")
     mac.check("goldens/se30-nomedia-512x342.png")
-    mac.report_perf("suite-se30/se30-nomedia", scheduler.instr_count)
+    mac.report_perf("suite-se30/se30-nomedia", machine.scheduler.instr_count)
 end
 
 -- ---- se30-chime -------------------------------------------------------------
@@ -57,11 +57,11 @@ end
 local function row_se30_chime()
     machine.boot{model = "se30", ram = 8192, rom = vars.ROM}
     machine.sound.capture.start()
-    scheduler.run(12000000)
+    machine.scheduler.run(12000000)
     machine.sound.capture.stop()
     assert(machine.sound.capture.frames == 15367, F"se30-chime: capture length ${machine.sound.capture.frames}, want 15367")
     machine.sound.match("goldens/se30-chime.wav")
-    mac.report_perf("suite-se30/se30-chime", scheduler.instr_count)
+    mac.report_perf("suite-se30/se30-chime", machine.scheduler.instr_count)
 end
 
 -- ---- se30-608-fd ------------------------------------------------------------
@@ -72,15 +72,15 @@ end
 local function row_se30_608_fd()
     machine.boot{model = "se30", ram = 2048, rom = vars.ROM}
     machine.floppy.drive[0].insert(ssw_608)
-    local t0 = scheduler.host_user_ns
-    scheduler.run(40000000)
+    local t0 = machine.scheduler.host_user_ns
+    machine.scheduler.run(40000000)
     local spent = mac.wait_match("goldens/se30-6.0.8-512x342-finder.png", 400000000, 10000000)
     assert(machine.ram == 2048, "se30-608-fd: machine.ram != 2048")
     assert(machine.screen.width == 512, "se30-608-fd: width != 512")
     mac.assert_addr(false)
     mac.mips_floor("se30-608-fd", t0, 4)
     mac.report_row("6.0.8", "builtin", "fd-boot swim-direct 800k-gcr")
-    mac.report_perf("suite-se30/se30-608-fd", scheduler.instr_count)
+    mac.report_perf("suite-se30/se30-608-fd", machine.scheduler.instr_count)
 end
 
 -- ---- se30-71-fd -------------------------------------------------------------
@@ -92,8 +92,8 @@ local function row_se30_71_fd()
     machine.boot{model = "se30", ram = 4096, rom = vars.ROM}
     machine.rtc.time = 3000000000
     machine.floppy.drive[0].insert(disk_tools_71)
-    scheduler.run(40000000)
-    scheduler.run(600000000)
+    machine.scheduler.run(40000000)
+    machine.scheduler.run(600000000)
     -- wait_stable (not wait_match) because this row interacts afterwards:
     -- the settle point is identical in capture and verify runs, so the
     -- About choreography lands the same way in both.
@@ -104,7 +104,7 @@ local function row_se30_71_fd()
     mac.about_box()
     mac.check("goldens/se30-7.1-512x342-about.png")
     mac.report_row("7.1", "builtin", "fd-boot swim-direct 1.44m-mfm about")
-    mac.report_perf("suite-se30/se30-71-fd", scheduler.instr_count)
+    mac.report_perf("suite-se30/se30-71-fd", machine.scheduler.instr_count)
 end
 
 -- ---- se30-701-gsvrom --------------------------------------------------------
@@ -115,7 +115,7 @@ local function row_se30_701_gsvrom()
     machine.boot{model = "se30", ram = 8192, rom = vars.ROM, slots = "14=builtin_se30_video,rom=substitute"}
     machine.rtc.time = 3000000000
     machine.floppy.drive[0].insert(sys_701)
-    scheduler.run(50000000)
+    machine.scheduler.run(50000000)
     -- golden-collision-ok: se30-7.0.1-512x342-gsvrom-finder.png se30-7.1-512x342-finder.png
     -- - System_7_0_1.image and the 7.1 Disk Tools disk are both volumes named
     -- "Disk Tools", and at 512x342 mono the 7.0.1 and 7.1 Finders draw an
@@ -128,7 +128,7 @@ local function row_se30_701_gsvrom()
     assert(machine.nubus.slot[14].card.declrom.path == "builtin:builtin_se30_video", "se30-701-gsvrom: not the generated vROM")
     mac.assert_addr(false)
     mac.report_row("7.0.1", "gsvrom", "fd-boot substitute-vrom")
-    mac.report_perf("suite-se30/se30-701-gsvrom", scheduler.instr_count)
+    mac.report_perf("suite-se30/se30-701-gsvrom", machine.scheduler.instr_count)
 end
 
 -- ---- se30-75-hd -------------------------------------------------------------
@@ -140,9 +140,9 @@ end
 local function row_se30_75_hd()
     machine.boot{model = "se30", ram = 16384, rom = vars.ROM}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(hd_75, 0)
-    scheduler.run(300000000)
-    scheduler.run(700000000)
+    machine.scsi.bus.attach_hd(hd_75, 0)
+    machine.scheduler.run(300000000)
+    machine.scheduler.run(700000000)
     -- 7.5 puts a clock in the menu bar, so the golden excludes that
     -- corner (the RTC is pinned above, but the displayed minute still
     -- depends on where in guest time the frame lands).
@@ -152,7 +152,7 @@ local function row_se30_75_hd()
     mac.assert_addr(false)
     mac.check_ex("goldens/se30-7.5-512x342-finder.png", 0, 380, 20, 512)
     mac.report_row("7.5", "builtin", "hd-boot scsi")
-    mac.report_perf("suite-se30/se30-75-hd", scheduler.instr_count)
+    mac.report_perf("suite-se30/se30-75-hd", machine.scheduler.instr_count)
 end
 
 -- ---- se30-75-hd-addr32 ------------------------------------------------------
@@ -165,15 +165,15 @@ end
 local function row_se30_75_hd_addr32()
     machine.boot{model = "se30", ram = 16384, rom = vars.ROM, config = "{\"options\":{\"addressing\":\"32\"}}"}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(hd_75, 0)
-    scheduler.run(1000000000)
+    machine.scsi.bus.attach_hd(hd_75, 0)
+    machine.scheduler.run(1000000000)
     mac.wait_stable(2500000000)
     assert(machine.ram == 16384, "se30-75-hd-addr32: machine.ram != 16384")
-    assert(debug.mac.globals.read("ScrnBase") == 0xFE008040, "se30-75-hd-addr32: ScrnBase is not the 32-bit slot-$E base")
+    assert(machine.debug.mac.globals.read("ScrnBase") == 0xFE008040, "se30-75-hd-addr32: ScrnBase is not the 32-bit slot-$E base")
     mac.assert_addr(true)
     mac.check_ex("goldens/se30-7.5-512x342-finder.png", 0, 380, 20, 512)
     mac.report_row("7.5", "builtin", "hd-boot scsi addr32")
-    mac.report_perf("suite-se30/se30-75-hd-addr32", scheduler.instr_count)
+    mac.report_perf("suite-se30/se30-75-hd-addr32", machine.scheduler.instr_count)
 end
 
 -- ---- se30-71-hd-addr32 -----------------------------------------------------
@@ -187,14 +187,14 @@ end
 local function row_se30_71_hd_addr32()
     machine.boot{model = "se30", ram = 8192, rom = vars.ROM, config = "{\"options\":{\"addressing\":\"32\"}}"}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(hd_71, 0)
-    scheduler.run(600000000)
+    machine.scsi.bus.attach_hd(hd_71, 0)
+    machine.scheduler.run(600000000)
     mac.wait_stable(2500000000)
     assert(machine.ram == 8192, "se30-71-hd-addr32: machine.ram != 8192")
     mac.assert_addr(true)
     mac.check("goldens/se30-7.1-512x342-hd-addr32-finder.png")
     mac.report_row("7.1", "builtin", "hd-boot scsi addr32 enabler")
-    mac.report_perf("suite-se30/se30-71-hd-addr32", scheduler.instr_count)
+    mac.report_perf("suite-se30/se30-71-hd-addr32", machine.scheduler.instr_count)
 end
 
 -- ---- se30-checkpoint --------------------------------------------------------
@@ -203,15 +203,15 @@ end
 local function row_se30_checkpoint()
     machine.boot{model = "se30", ram = 2048, rom = vars.ROM}
     machine.floppy.drive[0].insert(ssw_608)
-    scheduler.run(40000000)
+    machine.scheduler.run(40000000)
     mac.wait_match("goldens/se30-6.0.8-512x342-finder.png", 400000000, 10000000)
     assert(checkpoint.save(F"${vars.WORK_DIR}/suite-se30.gsc"), "se30-checkpoint: save failed")
     machine.boot{model = "se30", ram = 1024, rom = vars.ROM}
     assert(checkpoint.load(F"${vars.WORK_DIR}/suite-se30.gsc"), "se30-checkpoint: load failed")
-    scheduler.run(5000000)
+    machine.scheduler.run(5000000)
     assert(machine.ram == 2048, "se30-checkpoint: restored RAM size wrong")
     mac.check("goldens/se30-6.0.8-512x342-finder.png")
-    mac.report_perf("suite-se30/se30-checkpoint", scheduler.instr_count)
+    mac.report_perf("suite-se30/se30-checkpoint", machine.scheduler.instr_count)
 end
 
 -- ---- row dispatch -----------------------------------------------------------

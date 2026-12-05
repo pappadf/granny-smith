@@ -340,7 +340,7 @@ static void test_spr_table(void) {
 int main(void) {
     // 32-bit map with RAM at 0 (the vectors land at $00000xxx).
     test_context_t *ctx = calloc(1, sizeof(test_context_t));
-    ctx->memory = memory_map_init(32, 0x800000, 0x20000, MEMORY_BUS_ERR_NONE, NULL, NULL);
+    ctx->memory = memory_map_init(32, 0x800000, 0x20000, MEMORY_BUS_ERR_NONE, NULL);
     if (!ctx->memory) {
         printf("FAIL: memory_map_init\n");
         return 1;
@@ -348,7 +348,7 @@ int main(void) {
     memory_populate_pages(ctx->memory, 0x40800000u, 0x40820000u);
     test_set_active_context(ctx);
 
-    P = ppc_init(NULL, CPU_MODEL_PPC750);
+    P = ppc_init(CPU_MODEL_PPC750);
     if (!P) {
         printf("FAIL: ppc_init\n");
         return 1;

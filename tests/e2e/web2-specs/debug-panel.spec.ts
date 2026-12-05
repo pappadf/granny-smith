@@ -33,7 +33,7 @@ async function bootPaused(page: Page, rom: string, model: string): Promise<void>
   await expect(page.locator('.gs-statusbar .sb-state .label')).toHaveText('Running', { timeout: 60_000 });
   const cont = page.getByRole('button', { name: 'Continue' });
   if (await cont.isVisible().catch(() => false)) await cont.click();
-  await gsEvalInPage(page, 'scheduler.stop');
+  await gsEvalInPage(page, 'machine.scheduler.stop');
   await expect(page.locator('.gs-statusbar .sb-state .label')).toHaveText('Paused', { timeout: 15_000 });
   await page.locator('button.ptab[data-tab="debug"]').click();
 }
@@ -86,14 +86,14 @@ test('breakpoints are listed, and Remove removes', async ({ page }) => {
   const rows = page.locator('.bp-row');
   await expect(rows).toHaveCount(1, { timeout: 10_000 });
   await expect(rows.first()).toContainText('00400100');
-  expect(await gsEvalInPage(page, 'debug.breakpoints.count')).toBe(1);
+  expect(await gsEvalInPage(page, 'machine.debug.breakpoints.count')).toBe(1);
 
   // Adding the same address again must not stack a second entry.
   await page.locator('.add-btn[title="Add breakpoint"]').click();
   await addr.fill('0x400100');
   await addr.press('Enter');
   await expect
-    .poll(() => gsEvalInPage(page, 'debug.breakpoints.count'), {
+    .poll(() => gsEvalInPage(page, 'machine.debug.breakpoints.count'), {
       timeout: 10_000,
     })
     .toBe(1);
@@ -103,7 +103,7 @@ test('breakpoints are listed, and Remove removes', async ({ page }) => {
   await rows.first().click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Remove' }).click();
   await expect(rows).toHaveCount(0, { timeout: 10_000 });
-  expect(await gsEvalInPage(page, 'debug.breakpoints.count')).toBe(0);
+  expect(await gsEvalInPage(page, 'machine.debug.breakpoints.count')).toBe(0);
 });
 
 test('watchpoints are listed, and Remove removes', async ({ page }) => {
@@ -121,13 +121,13 @@ test('watchpoints are listed, and Remove removes', async ({ page }) => {
   await expect(rows).toHaveCount(1, { timeout: 10_000 });
   await expect(rows.first()).toContainText('0000016A-$0000016D');
   await expect(rows.first()).toContainText('write');
-  expect(await gsEvalInPage(page, 'debug.watchpoints.count')).toBe(1);
+  expect(await gsEvalInPage(page, 'machine.debug.watchpoints.count')).toBe(1);
 
   // Remove through the row's context menu: gone from the list and the core.
   await rows.first().click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Remove' }).click();
   await expect(rows).toHaveCount(0, { timeout: 10_000 });
-  expect(await gsEvalInPage(page, 'debug.watchpoints.count')).toBe(0);
+  expect(await gsEvalInPage(page, 'machine.debug.watchpoints.count')).toBe(0);
 });
 
 // A paused machine repaints after a request that changes the screen.
@@ -158,7 +158,7 @@ test('a paused machine repaints after a framebuffer poke', async ({ page }) => {
   await expect(page.locator('.gs-statusbar .sb-state .label')).toHaveText('Paused');
 });
 
-// The Debug view on a PowerPC machine (D2/D4).  Before, debug.frame failed on
+// The Debug view on a PowerPC machine (D2/D4).  Before, machine.debug.frame failed on
 // every PPC model and the Registers pane said "No machine running" while it
 // was paused.
 test('a PowerPC machine shows its own register file', async ({ page }) => {

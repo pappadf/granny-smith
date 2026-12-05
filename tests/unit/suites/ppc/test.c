@@ -1763,7 +1763,7 @@ int main(void) {
     // canonical OS base) — the harness's own init is Plus-shaped (24-bit),
     // so the context is built by hand here.
     test_context_t *ctx = calloc(1, sizeof(test_context_t));
-    ctx->memory = memory_map_init(32, 0x800000, 0x20000, MEMORY_BUS_ERR_NONE, NULL, NULL);
+    ctx->memory = memory_map_init(32, 0x800000, 0x20000, MEMORY_BUS_ERR_NONE, NULL);
     if (!ctx->memory) {
         printf("FAIL: memory_map_init\n");
         return 1;
@@ -1776,7 +1776,7 @@ int main(void) {
         const char *pd_env = getenv("CPU_TEST_PREDECODE");
         predecode_set_enabled(pd_env && pd_env[0] == '1');
     }
-    P = ppc_init(NULL, CPU_MODEL_PPC601);
+    P = ppc_init(CPU_MODEL_PPC601);
     if (!P) {
         printf("FAIL: ppc_init\n");
         return 1;

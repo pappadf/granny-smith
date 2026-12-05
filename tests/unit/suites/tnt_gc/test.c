@@ -223,43 +223,45 @@ void memory_signal_bus_error(uint32_t addr, bool write) {
 
 // --- VIA/SCC apertures are not exercised here; the island dispatch
 // references the accessors, so give them inert interfaces ---
-static uint8_t stub_read8(void *d, uint32_t a) {
-    (void)d;
-    (void)a;
+static uint8_t stub_port_read(void *chip, unsigned reg, bool peek) {
+    (void)chip;
+    (void)reg;
+    (void)peek;
     return 0;
 }
-static void stub_write8(void *d, uint32_t a, uint8_t v) {
-    (void)d;
-    (void)a;
-    (void)v;
+static void stub_port_write(void *chip, unsigned reg, uint8_t value) {
+    (void)chip;
+    (void)reg;
+    (void)value;
 }
-static memory_interface_t s_stub_if = {.read_uint8 = stub_read8, .write_uint8 = stub_write8};
-const memory_interface_t *via_get_memory_interface(via_t *via) {
-    (void)via;
-    return &s_stub_if;
-}
+const reg_port8_t via_reg_port = {.read = stub_port_read, .write = stub_port_write};
 
 // The SCC side records what reaches the cell, so the ESCC aperture's decode
 // (which offsets are channel registers) can be asserted.
 static int s_scc_writes; // stores that reached the cell
 static int s_scc_reads; // loads that reached the cell
-static uint8_t scc_rec_read8(void *d, uint32_t a) {
-    (void)d;
-    (void)a;
+uint8_t scc_reg_read(scc_t *scc, unsigned channel, bool data, bool peek) {
+    (void)scc;
+    (void)channel;
+    (void)data;
+    (void)peek;
     s_scc_reads++;
     return 0x5A;
 }
-static void scc_rec_write8(void *d, uint32_t a, uint8_t v) {
-    (void)d;
-    (void)a;
-    (void)v;
+void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
+    (void)scc;
+    (void)channel;
+    (void)data;
+    (void)value;
     s_scc_writes++;
 }
-static memory_interface_t s_scc_if = {.read_uint8 = scc_rec_read8, .write_uint8 = scc_rec_write8};
-const memory_interface_t *scc_get_memory_interface(scc_t *scc) {
-    (void)scc;
-    return &s_scc_if;
+static uint8_t scc_rec_port_read(void *chip, unsigned reg, bool peek) {
+    return scc_reg_read(chip, (reg & 1) ? 0 : 1, (reg & 2) != 0, peek);
 }
+static void scc_rec_port_write(void *chip, unsigned reg, uint8_t value) {
+    scc_reg_write(chip, (reg & 1) ? 0 : 1, (reg & 2) != 0, value);
+}
+const reg_port8_t scc_reg_port = {.read = scc_rec_port_read, .write = scc_rec_port_write};
 
 // ============================================================================
 // Fixture: a config with the family state and a board descriptor
@@ -302,7 +304,7 @@ static void fixture(void) {
     s_cfg.machine_context = &s_st;
     if (s_st.dbdma)
         dbdma_delete(s_st.dbdma);
-    s_st.dbdma = dbdma_init(NULL, DBDMA_CHANNELS_GRAND_CENTRAL);
+    s_st.dbdma = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
     static const dma_mem_port_t port = {.read_block = mem_read, .write_block = mem_write};
     dbdma_set_memory_port(s_st.dbdma, &port);
     dbdma_set_irq_hook(s_st.dbdma, dbdma_irq, &s_cfg);

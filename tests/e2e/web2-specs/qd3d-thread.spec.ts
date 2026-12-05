@@ -61,15 +61,15 @@ test('the QuickDraw 3D card renders on a Web Worker, and a frame lands when it c
   // CPU's), then halt.
   await terminalRun(page, `machine.boot model="pm7500" ram=32768 rom="${STORED_ROM}" pci_card="qd3d"`);
   await page.waitForTimeout(1500);
-  await terminalRun(page, 'scheduler.stop');
-  await terminalRun(page, 'scheduler.run 50000000');
+  await terminalRun(page, 'machine.scheduler.stop');
+  await terminalRun(page, 'machine.scheduler.run 50000000');
   await page.waitForTimeout(1000);
-  expect(await terminalEval(page, 'scheduler.running')).toBe('false');
-  expect(await terminalEval(page, 'machine.pci.slot[1].card.renderer.frames')).toBe('0');
+  expect(await terminalEval(page, 'machine.scheduler.running')).toBe('false');
+  expect(await terminalEval(page, 'machine.board.pci_bridge[0].slot[1].card.renderer.frames')).toBe('0');
 
   // "thread" means pthread_create succeeded on Emscripten's Workers; a
   // fallback to "sw" is exactly the failure this spec exists to catch.
-  expect(await terminalEval(page, 'machine.pci.slot[1].card.renderer.raster')).toBe('thread');
+  expect(await terminalEval(page, 'machine.board.pci_bridge[0].slot[1].card.renderer.raster')).toBe('thread');
 
   // The BAR at $81000000, memory space and bus mastering on.
   await cfgWrite(page, 0x10, BAR);
@@ -102,14 +102,14 @@ test('the QuickDraw 3D card renders on a Web Worker, and a frame lands when it c
   await put(page, BAR, PROG);
 
   // Walked at the go write; the pixels wait for the frame's completion.
-  expect(await terminalEval(page, 'machine.pci.slot[1].card.renderer.frames')).toBe('1');
-  expect(await terminalEval(page, 'machine.pci.slot[1].card.renderer.objects')).toBe('1');
-  expect(await terminalEval(page, 'machine.pci.slot[1].card.renderer.irq')).toBe('false');
+  expect(await terminalEval(page, 'machine.board.pci_bridge[0].slot[1].card.renderer.frames')).toBe('1');
+  expect(await terminalEval(page, 'machine.board.pci_bridge[0].slot[1].card.renderer.objects')).toBe('1');
+  expect(await terminalEval(page, 'machine.board.pci_bridge[0].slot[1].card.renderer.irq')).toBe('false');
   expect(Number(await terminalEval(page, `machine.memory.peek.l(${hex(OUT)})`))).toBe(0xeeeeeeee);
 
-  await terminalRun(page, 'scheduler.run 200000');
+  await terminalRun(page, 'machine.scheduler.run 200000');
   await page.waitForTimeout(1000);
-  expect(await terminalEval(page, 'machine.pci.slot[1].card.renderer.irq')).toBe('true');
+  expect(await terminalEval(page, 'machine.board.pci_bridge[0].slot[1].card.renderer.irq')).toBe('true');
   // Pixel 0 under the triangle, red; pixel 15 past it, the background.
   expect(Number(await terminalEval(page, `machine.memory.peek.l(${hex(OUT)})`))).toBe(0x00ff0000);
   expect(Number(await terminalEval(page, `machine.memory.peek.l(${hex(OUT + 60)})`))).toBe(0x00404040);

@@ -25,7 +25,9 @@ typedef struct mouse mouse_t;
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
-mouse_t *mouse_init(struct scheduler *scheduler, scc_t *scc, via_t *restrict via, checkpoint_t *checkpoint);
+mouse_t *mouse_init(struct scheduler *scheduler, scc_t *scc, via_t *restrict via);
+// Load a saved mouse over one as built.
+void mouse_load(mouse_t *mouse, checkpoint_t *checkpoint);
 
 void mouse_delete(mouse_t *mouse);
 
@@ -92,5 +94,10 @@ static inline int input_clamp_delta(int delta, int lo, int hi, int *remaining) {
         *remaining = delta - clamped;
     return clamped;
 }
+
+// Put the mouse in the machine's tree as `name` under `parent` (class
+// quadrature_mouse); its checkpoint part is keyed by the node's path.
+struct object;
+struct object *mouse_attach_object(mouse_t *mouse, struct object *parent, const char *name);
 
 #endif // MOUSE_H

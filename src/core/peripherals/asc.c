@@ -129,7 +129,7 @@ static const uint32_t asc_rate_table[4] = {22257, 22257, 22050, 44100};
 
 // Apple Sound Chip state; plain data first for checkpointing
 struct asc {
-    // === Plain data (checkpointed via memcpy up to the 'memory_interface' field) ===
+    // === Plain data (checkpointed via memcpy up to the 'scheduler' field) ===
 
     // Internal SRAM (2 KB): holds FIFO data or wavetable waveforms
     uint8_t ram[ASC_RAM_SIZE];
@@ -169,8 +169,6 @@ struct asc {
     uint8_t fifo_last[2];
 
     // === Pointers / transient state last (not checkpointed) ===
-    memory_interface_t memory_interface;
-    memory_map_t *map;
     scheduler_t *scheduler;
 
     // Chipset IRQ sink: the chip model stays chipset-agnostic. GLUE machines
@@ -201,12 +199,7 @@ struct asc {
 // Forward Declarations
 // ============================================================================
 
-static uint8_t asc_read_byte(void *device, uint32_t addr);
 static void asc_write_byte(void *device, uint32_t addr, uint8_t data);
-static uint16_t asc_read_word(void *device, uint32_t addr);
-static void asc_write_word(void *device, uint32_t addr, uint16_t data);
-static uint32_t asc_read_long(void *device, uint32_t addr);
-static void asc_write_long(void *device, uint32_t addr, uint32_t data);
 static void asc_fifo_drain_callback(void *source, uint64_t data);
 static void asc_schedule_fifo_drain(asc_t *asc);
 static void asc_cancel_fifo_drain(asc_t *asc);
@@ -524,13 +517,6 @@ static uint8_t asc_reg_read(asc_t *asc, uint32_t addr, bool peek) {
     return 0;
 }
 
-static uint8_t asc_read_byte(void *device, uint32_t addr) {
-    return asc_reg_read(device, addr, false);
-}
-static uint8_t asc_peek_byte(void *device, uint32_t addr) {
-    return asc_reg_read(device, addr, true);
-}
-
 // Handles byte writes to the ASC address space (SRAM + registers)
 static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
     asc_t *asc = (asc_t *)device;
@@ -662,36 +648,6 @@ static void asc_write_byte(void *device, uint32_t addr, uint8_t data) {
     }
 }
 
-// Handles 16-bit reads by combining two byte reads (ASC has 8-bit data bus)
-static uint16_t asc_read_word(void *device, uint32_t addr) {
-    uint16_t hi = asc_read_byte(device, addr);
-    uint16_t lo = asc_read_byte(device, addr + 1);
-    return (hi << 8) | lo;
-}
-
-// Handles 16-bit writes by splitting into two byte writes
-static void asc_write_word(void *device, uint32_t addr, uint16_t data) {
-    asc_write_byte(device, addr, (uint8_t)(data >> 8));
-    asc_write_byte(device, addr + 1, (uint8_t)(data & 0xFF));
-}
-
-// Handles 32-bit reads by combining four byte reads
-static uint32_t asc_read_long(void *device, uint32_t addr) {
-    uint32_t b0 = asc_read_byte(device, addr);
-    uint32_t b1 = asc_read_byte(device, addr + 1);
-    uint32_t b2 = asc_read_byte(device, addr + 2);
-    uint32_t b3 = asc_read_byte(device, addr + 3);
-    return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
-}
-
-// Handles 32-bit writes by splitting into four byte writes
-static void asc_write_long(void *device, uint32_t addr, uint32_t data) {
-    asc_write_byte(device, addr, (uint8_t)(data >> 24));
-    asc_write_byte(device, addr + 1, (uint8_t)(data >> 16));
-    asc_write_byte(device, addr + 2, (uint8_t)(data >> 8));
-    asc_write_byte(device, addr + 3, (uint8_t)(data & 0xFF));
-}
-
 // ============================================================================
 // Lifecycle: Constructor
 // ============================================================================
@@ -736,14 +692,14 @@ static uint64_t asc_snd_overruns(void *ctx) {
     return 0; // no over/underrun detection on the ASC FIFO path yet
 }
 
-// POC*, "Power On Clear" -- see asc.h.  Everything before memory_interface
-// is the chip's own state; it goes back to what asc_init gives it.
+// POC*, "Power On Clear" -- see asc.h.  Everything before the scheduler
+// pointer is the chip's own state; it goes back to what asc_init gives it.
 void asc_power_on(asc_t *asc) {
     if (!asc)
         return;
     asc_cancel_fifo_drain(asc); // the producer stops with the chip
     uint8_t version = asc->version; // a silicon property, not state
-    memset(asc, 0, offsetof(asc_t, memory_interface));
+    memset(asc, 0, offsetof(asc_t, scheduler));
     asc->version = version;
     asc->fifo_last[0] = 0x80; // DAC hold-last-byte: offset-binary silence
     asc->fifo_last[1] = 0x80;
@@ -758,15 +714,14 @@ void asc_power_on(asc_t *asc) {
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
-CHECKPOINT_PREFIX(asc_t, memory_interface);
+CHECKPOINT_PREFIX(asc_t, scheduler);
 
-asc_t *asc_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *checkpoint) {
+asc_t *asc_init(scheduler_t *scheduler) {
     asc_t *asc = (asc_t *)malloc(sizeof(asc_t));
     if (!asc)
         return NULL;
     memset(asc, 0, sizeof(asc_t));
 
-    asc->map = map;
     asc->scheduler = scheduler;
     asc->mix = ASC_MIX_CH_A; // machines override via asc_set_mix
 
@@ -776,26 +731,6 @@ asc_t *asc_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *checkpo
     // DAC hold-last-byte state starts at offset-binary silence
     asc->fifo_last[0] = 0x80;
     asc->fifo_last[1] = 0x80;
-
-    // Set up the memory-mapped I/O interface
-    asc->memory_interface = (memory_interface_t){
-        .read_uint8 = asc_read_byte,
-        .read_uint16 = asc_read_word,
-        .read_uint32 = asc_read_long,
-        .peek_uint8 = asc_peek_byte, // wider peeks compose
-        .write_uint8 = asc_write_byte,
-        .write_uint16 = asc_write_word,
-        .write_uint32 = asc_write_long,
-    };
-
-    // Register with memory map if provided (NULL = machine handles registration)
-    if (map)
-        memory_map_add(map, 0, ASC_MAPPED_SIZE, "ASC", &asc->memory_interface, asc);
-
-    // Restore plain-data state from checkpoint if provided
-    if (checkpoint) {
-        checkpoint_load_prefix(checkpoint, asc, asc_t);
-    }
 
     // Register the FIFO drain event type for checkpoint save/restore
     if (scheduler)
@@ -822,7 +757,7 @@ asc_t *asc_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *checkpo
         .overruns = asc_snd_overruns,
         .ctx = asc,
     };
-    asc->object = sound_object_new(&surface);
+    asc->object = sound_object_new_as(&surface, "asc");
     if (asc->object) {
         struct object *detail = object_new(&asc_detail_class, asc, "asc");
         if (detail) {
@@ -834,14 +769,26 @@ asc_t *asc_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *checkpo
     return asc;
 }
 
+// Load a saved asc over one as built (asc_init without its checkpoint).
+void asc_load(asc_t *asc, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, asc, asc_t);
+    // The host audio stream follows the restored chip's rate
+    audio_out_open(asc_rate_hz(asc), 1);
+}
+
 // ============================================================================
 // Lifecycle: Destructor
 // ============================================================================
 
-// Return the ASC memory-mapped I/O interface for machine-level address decode
-const memory_interface_t *asc_get_memory_interface(asc_t *asc) {
-    return &asc->memory_interface;
+// The register port's entries (reg_port.h): `reg` is the offset in the
+// chip's own 4 KB space -- the sample RAM, then the register file.
+static uint8_t asc_port_read(void *chip, unsigned reg, bool peek) {
+    return asc_reg_read(chip, reg, peek);
 }
+static void asc_port_write(void *chip, unsigned reg, uint8_t value) {
+    asc_write_byte(chip, reg, value);
+}
+const reg_port8_t asc_reg_port = {.read = asc_port_read, .write = asc_port_write};
 
 // Frees all resources associated with an ASC instance
 void asc_delete(asc_t *asc) {
@@ -859,8 +806,6 @@ void asc_delete(asc_t *asc) {
         sound_object_delete(asc->object);
         asc->object = NULL;
     }
-    if (asc->map)
-        memory_map_remove(asc->map, 0, asc);
     free(asc);
 }
 
@@ -993,7 +938,7 @@ static const member_t asc_detail_members[] = {
 };
 
 static const class_desc_t asc_detail_class = {
-    .name = "asc",
+    .name = "asc_registers",
     .members = asc_detail_members,
     .n_members = sizeof asc_detail_members / sizeof asc_detail_members[0],
 };

@@ -59,13 +59,22 @@ local tnt_rom = "../../data/roms/pm7500-pm8500-pm9500-96cd923d.rom"
 -- splash is up.  The RTC is seeded AFTER machine.boot (which reseeds it from
 -- the host clock) and later than the install's base, so the installed files are
 -- in the past.
+-- The installed disk's bay: the SCSI device holding it, on whichever bus the
+-- model gives its startup disk (the Curio's on PDM, MESH's on TNT).
+local function disk_bay()
+    for _, d in ipairs(find{role = "scsi_device"}) do
+        if d.present and d.image.source == disk then return d end
+    end
+    error("the MkLinux disk is in no SCSI bay")
+end
+
 local function power_on(model, ram_kb)
     machine.boot{model = model, ram = ram_kb, rom = vars.ROM}
-    machine.rtc.time = 0xE1200000
-    machine.scsi.attach_hd(disk, 0)
+    find{role = "rtc"}[1].time = 0xE1200000
+    machine.attach_hd(disk, 0)
     -- suite-pdm's boot_pdm_75() head: chip init and bus scan (no drive-spin-up
     -- wait: the machine's PRAM disables it).
-    scheduler.run(360000000)
+    machine.scheduler.run(360000000)
 end
 
 -- Same, for the PCI machine: its own ROM, and no PDM PRAM -- the TNT's NVRAM
@@ -73,8 +82,8 @@ end
 -- scan's wait in the first place.
 local function power_on_tnt(model, ram_kb)
     machine.boot{model = model, ram = ram_kb, rom = tnt_rom}
-    machine.rtc.time = 0xE1200000
-    machine.scsi.attach_hd(disk, 0)
+    find{role = "rtc"}[1].time = 0xE1200000
+    machine.attach_hd(disk, 0)
 end
 
 -- Wait for a golden WITHOUT ever writing it.  mac.lua's wait_match captures
@@ -86,7 +95,7 @@ end
 local function wait_for(golden, ceiling)
     local spent = 0
     while spent < ceiling do
-        scheduler.run(20000000)
+        machine.scheduler.run(20000000)
         spent = spent + 20000000
         if machine.screen.matches(golden) then return spent end
     end
@@ -109,14 +118,14 @@ end
 -- Between the login prompt and this `sync` nothing but MkLinux is running, so
 -- any difference at all is MkLinux writing to /dev/sda6.
 local function prove_root_is_mounted(model)
-    machine.scsi.device[0].image.export(F"${vars.WORK_DIR}/${model}-at-login.img")
+    disk_bay().image.export(F"${vars.WORK_DIR}/${model}-at-login.img")
     -- Each line runs until the keys are taken and the console holds still
     -- (the old fixed budgets are the ceilings): the password prompt, the
     -- shell's prompt after the login, and the prompt back after sync.
     mac.type_settle("root\n", 10000000, 250000000)
     mac.type_settle("mklinux\n", 10000000, 800000000)
     mac.type_settle("sync\n", 10000000, 700000000)
-    machine.scsi.device[0].image.export(F"${vars.WORK_DIR}/${model}-after-sync.img")
+    disk_bay().image.export(F"${vars.WORK_DIR}/${model}-after-sync.img")
     local moved = files.path_compare(F"${vars.WORK_DIR}/${model}-at-login.img", F"${vars.WORK_DIR}/${model}-after-sync.img")
     echo(F"${model}: the disk moved at offset ${moved} between the login prompt and sync")
     assert(moved ~= -1, F"${model}: logging in and syncing wrote nothing — no root filesystem is mounted")
@@ -136,7 +145,7 @@ local function ride_to_login(model, ram_kb)
     assert(not gs.ok(function() return machine.cpu.mmu.peek(0x17B, 1) end), F"${model}: still in the 68k address space — the Booter never handed off")
     assert(machine.screen.depth == 8, F"${model}: ${machine.screen.depth} bpp, want 8 — MkLinux's console needs the 256-colour mode")
     mac.report_row_foreign("DR3", "ariel", "mklinux-boot single-disk login")
-    mac.report_perf(F"mklinux-boot/${model}", scheduler.instr_count)
+    mac.report_perf(F"mklinux-boot/${model}", machine.scheduler.instr_count)
 end
 
 -- The 7100 row carries the extras, so the suite pays for three boots and not
@@ -170,7 +179,7 @@ local function row_pm7100()
     assert(machine.screen.depth == 8, F"pm7100: ${machine.screen.depth} bpp, want 8")
     prove_root_is_mounted("pm7100")
     mac.report_row_foreign("DR3", "ariel", "mklinux-boot single-disk login")
-    mac.report_perf("mklinux-boot/pm7100", scheduler.instr_count)
+    mac.report_perf("mklinux-boot/pm7100", machine.scheduler.instr_count)
 end
 
 local function row_pm6100() ride_to_login("pm6100", 24576) end
@@ -205,13 +214,13 @@ local function row_pm8100() ride_to_login("pm8100", 40960) end
 -- assertion AFTER the run it says exactly what it should.
 local function row_pm7500()
     power_on_tnt("pm7500", 32768)
-    scheduler.run(2000000000)
+    machine.scheduler.run(2000000000)
     mac.wait_stable(1000000000)
     assert(not gs.ok(function() return machine.cpu.mmu.peek(0x17B, 1) end), "pm7500: still in the 68k address space — the Booter never handed off")
     assert(machine.screen.depth == 32, F"pm7500: ${machine.screen.depth} bpp, want 32")
     prove_root_is_mounted("pm7500")
     mac.report_row_foreign("DR3", "control", "mklinux-boot single-disk login")
-    mac.report_perf("mklinux-boot/pm7500", scheduler.instr_count)
+    mac.report_perf("mklinux-boot/pm7500", machine.scheduler.instr_count)
 end
 
 -- pm7100 first: it owns the login golden the other NuBus rows wait on.

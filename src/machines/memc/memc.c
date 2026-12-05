@@ -231,7 +231,7 @@ static void memc_map_ram(config_t *cfg) {
         uint32_t start = b < ops->max_banks ? ops->bank_start(st, b) : 0;
         banks[b] = (m68k_board_bank_t){start, st->bank_size[b], st->bank_image_off[b]};
     }
-    m68k_board_map_banks(cfg, banks, MEMC_MAX_BANKS, MEMC_BANK_WINDOW, MEMC_RAM_SPAN, &st->ram_extent, st->q.bus_mmu);
+    m68k_board_map_banks(cfg, banks, MEMC_MAX_BANKS, MEMC_BANK_WINDOW, MEMC_RAM_SPAN, &st->ram, st->q.bus_mmu);
 }
 
 // The register file's power-up state: zero, then the chip's bank placement,
@@ -296,8 +296,7 @@ static void memc_iosb_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint
 static uint8_t memc_via2_ifr_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)win_off;
     (void)addr;
-    const memory_interface_t *vi = via_get_memory_interface(cfg->via2);
-    uint8_t ifr = vi->read_uint8(cfg->via2, IOSB_VIA2_IFR_OFF);
+    uint8_t ifr = via_reg_read(cfg->via2, IOSB_VIA2_IFR_REG, false);
     return iosb_via2_ifr(&memc_st(cfg)->iosb, ifr);
 }
 
@@ -312,8 +311,7 @@ static uint8_t memc_via2_ifr_peek(config_t *cfg, uint32_t win_off, uint32_t addr
 static void memc_via2_ifr_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)win_off;
     (void)addr;
-    const memory_interface_t *vi = via_get_memory_interface(cfg->via2);
-    vi->write_uint8(cfg->via2, IOSB_VIA2_IFR_OFF, value);
+    via_reg_write(cfg->via2, IOSB_VIA2_IFR_REG, value);
 }
 
 // ============================================================
@@ -332,49 +330,33 @@ static void memc_via2_ifr_write(config_t *cfg, uint32_t win_off, uint32_t addr, 
 // (`iosb_name`).  VIA2's IFR slot comes before VIA2: the narrow row wins
 // (first match).
 //   base     end      device            penalty               xform              rd wr  rd_fn/wr_fn  name
-#define MEMC_ISLAND_ROWS(memc_name, iosb_name)                                                                           \
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MEMC_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via1", .esync = 1},     \
-        {0x03A00,                                                                                                        \
-         0x03C00,                                                                                                        \
-         0,                                                                                                              \
-         MEMC_VIA_IO_PENALTY,                                                                                            \
-         BOARD_IO_NORMAL,                                                                                                \
-         0,                                                                                                              \
-         0,                                                                                                              \
-         memc_via2_ifr_read,                                                                                             \
-         memc_via2_ifr_write,                                                                                            \
-         "via2_ifr",                                                                                                     \
-         .esync = 1,                                                                                                     \
-         .peek_fn = memc_via2_ifr_peek},                                                                                 \
-        {0x02000, 0x04000, BOARD_DEV_VIA2, MEMC_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via2", .esync = 1}, \
-        {0x0C000, 0x0E000, BOARD_DEV_SCC, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc"},                    \
-        {0x0E000, 0x10000, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, memc_reg_read, memc_reg_write, memc_name},         \
-        {0x10000, 0x10100, BOARD_DEV_SCSI96, MEMC_IO_PENALTY, BOARD_IO_STRIDE_16, 0, 0,                                  \
-         NULL,    NULL,    "scsi_53c96"}, /* The pseudo-DMA port: the SCSI Manager moves longwords through it. */        \
-        {                                                                                                                \
-            0x10100,                                                                                                     \
-            0x10200,                                                                                                     \
-            BOARD_DEV_SCSI96,                                                                                            \
-            MEMC_IO_PENALTY,                                                                                             \
-            BOARD_IO_FIXED,                                                                                              \
-            SCSI_53C96_PDMA_SUB,                                                                                         \
-            SCSI_53C96_PDMA_SUB,                                                                                         \
-            NULL,                                                                                                        \
-            NULL,                                                                                                        \
-            "scsi_pdma"},                                                                                                \
-        {0x14000, 0x16000, BOARD_DEV_ASC, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "sound"},                  \
-        {0x18000, 0x1A000, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, memc_iosb_read, memc_iosb_write, iosb_name}, {     \
-        0x1E000, 0x20000, BOARD_DEV_FLOPPY, MEMC_SWIM_IO_PENALTY, BOARD_IO_STRIDE_512, 0, 0, NULL, NULL, "swim2"         \
-    }
+// clang-format off
+#define MEMC_ISLAND_ROWS(memc_name, iosb_name)                                                                         \
+    {0x00000, 0x02000, BOARD_DEV_VIA1, MEMC_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1,              \
+     .reg_shift = 9, .reg_mask = 15},                                                                                  \
+    {0x03A00, 0x03C00, 0, MEMC_VIA_IO_PENALTY, BOARD_IO_NORMAL, memc_via2_ifr_read, memc_via2_ifr_write, "via2_ifr",   \
+     .esync = 1, .peek_fn = memc_via2_ifr_peek},                                                                       \
+    {0x02000, 0x04000, BOARD_DEV_VIA2, MEMC_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2", .esync = 1,              \
+     .reg_shift = 9, .reg_mask = 15},                                                                                  \
+    {0x0C000, 0x0E000, BOARD_DEV_SCC, MEMC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc", .reg_shift = 1,                \
+     .reg_mask = 3},                                                                                                   \
+    {0x0E000, 0x10000, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, memc_reg_read, memc_reg_write, memc_name},                 \
+    {0x10000, 0x10100, BOARD_DEV_SCSI96, MEMC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_53c96", .reg_shift = 4,      \
+     .reg_mask = 15},                                                                                                  \
+    /* The pseudo-DMA port: the SCSI Manager moves longwords through it. */                                            \
+    {0x10100, 0x10200, BOARD_DEV_SCSI96, MEMC_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_pdma"},                     \
+    {0x14000, 0x16000, BOARD_DEV_ASC, MEMC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "sound", .reg_mask = 0xFFF},                          \
+    {0x18000, 0x1A000, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, memc_iosb_read, memc_iosb_write, iosb_name},               \
+    {0x1E000, 0x20000, BOARD_DEV_FLOPPY, MEMC_SWIM_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "swim2", .reg_shift = 9, .reg_mask = 15}
+// clang-format on
 
 // The MEMC boards' island: the shared rows plus the SONIC, its MAC PROM
 // and the Kiwi (quadra040's handler rows).
 const board_io_range_t memc_io_ranges[] = {
     MEMC_ISLAND_ROWS("memc", "iosb"),
-    {0x08000, 0x0A000, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_prom_read, quadra040_prom_write,
-                      "enet_prom"},
-    {0x0A000, 0x0B100, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_sonic_read, quadra040_sonic_write, "sonic"},
-    {0x28000, 0x2A000, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_yancc_read, quadra040_yancc_write, "kiwi",
+    {0x08000, 0x0A000, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, quadra040_prom_read, quadra040_prom_write, "enet_prom"},
+    {0x0A000, 0x0B100, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, quadra040_sonic_read, quadra040_sonic_write, "sonic"},
+    {0x28000, 0x2A000, 0, MEMC_IO_PENALTY, BOARD_IO_NORMAL, quadra040_yancc_read, quadra040_yancc_write, "kiwi",
                       .peek_fn = quadra040_yancc_peek},
     {0}, // sentinel
 };
@@ -388,7 +370,7 @@ const board_io_range_t memcjr_io_ranges[] = {
     // Ethernet card puts its SONIC at): with no card fitted nothing answers
     // and the cycle bus-errors, which is how the ROM's probe finds the slot
     // empty.  No turnaround to charge.
-    {0x0A000, 0x0C000, 0, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "comm_slot", .berr = 1},
+    {0x0A000, 0x0C000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "comm_slot", .berr = 1},
     {0}, // sentinel
 };
 
@@ -495,8 +477,9 @@ static void memc_memory_layout(config_t *cfg) {
     const memc_board_desc_t *desc = memc_board(cfg);
 
     memc_bank_layout(cfg);
-    // Nothing tracked yet: the first remap clears the controller's whole reach.
-    st->ram_extent = MEMC_RAM_SPAN;
+    // The controller's reach is its claim; it decodes RAM from the first
+    // overlay drop on.
+    m68k_board_ram_claim(cfg, &st->ram, MEMC_RAM_SPAN, "MEMC RAM");
 
     // I/O island at $50000000.
     quadra040_map_island(cfg);
@@ -534,8 +517,6 @@ static void memc_memory_layout(config_t *cfg) {
 
 #define MEMC_PRIVATE_CP_FIELDS(OP, cp, st)                                                                             \
     CP_ARRAY(OP, cp, (st)->memc_regs);                                                                                 \
-    CP_ARRAY(OP, cp, (st)->q.yancc.regs);                                                                              \
-    CP_FIELD(OP, cp, (st)->q.yancc.touched);                                                                           \
     CP_FIELD(OP, cp, (st)->q.slot_pa_mask);                                                                            \
     CP_FIELD(OP, cp, (st)->q.sonic_byte2);                                                                             \
     CP_ARRAY(OP, cp, (st)->jr_bank_hi)
@@ -543,19 +524,24 @@ static void memc_memory_layout(config_t *cfg) {
 // Saves the substrate-private part: the overlay flag, the register files,
 // the IRQ mask and SONIC latch, the IOSB.
 static void part_save_memc_private(void *obj, checkpoint_t *cp) {
-    memc_state_t *st = obj;
+    memc_state_t *st = memc_st((config_t *)obj);
     CP_FIELD(system_write_checkpoint_data, cp, st->q.overlay.armed);
     MEMC_PRIVATE_CP_FIELDS(system_write_checkpoint_data, cp, st);
+    if (!((config_t *)obj)->machine->nubus_slots) // no NuBus bridge node: the board carries the Kiwi's file
+        quadra040_yancc_save(&st->q.yancc, cp);
     iosb_checkpoint(&st->iosb, cp);
 }
 
 // Reads the substrate-private part on a restore, then re-applies the bank map
 // (through the overlay) and re-drives the lines it derives.
-static void memc_restore_private(config_t *cfg, checkpoint_t *cp) {
+static void part_load_memc_private(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
     memc_state_t *st = memc_st(cfg);
     bool overlay = false;
     CP_FIELD(system_read_checkpoint_data, cp, overlay);
     MEMC_PRIVATE_CP_FIELDS(system_read_checkpoint_data, cp, st);
+    if (!cfg->machine->nubus_slots)
+        quadra040_yancc_load(&st->q.yancc, cp);
     iosb_restore(&st->iosb, cp);
     if (overlay)
         m68k_board_overlay_arm(&st->q.overlay);
@@ -567,6 +553,14 @@ static void memc_restore_private(config_t *cfg, checkpoint_t *cp) {
 // ============================================================
 // Device construction
 // ============================================================
+
+static const object_life_t memc_board_life = {.save = part_save_memc_private, .load = part_load_memc_private};
+
+static const class_desc_t memc_board_class = {
+    .name = "memc_board",
+    .doc = "The MEMC / MEMCjr decoder: its registers, the ROM overlay, the video latch and the /SLOTIRQ aggregate",
+    .life = &memc_board_life,
+};
 
 static int memc_build_devices(config_t *cfg, checkpoint_t *cp) {
     memc_state_t *st = memc_st(cfg);
@@ -586,17 +580,15 @@ static int memc_build_devices(config_t *cfg, checkpoint_t *cp) {
 
     // ADB: the VIA shifter and transceiver, or the Cuda servicing it in
     // packets (the VIA is not the ADB's then).
-    machine_part_begin(cfg, cp, "adb");
-    cfg->adb = adb_init(cuda ? NULL : cfg->via1, cfg->scheduler, cp);
-    machine_part(cfg, cp, "adb", part_save_adb, cfg->adb);
+    cfg->adb = adb_init(cuda ? NULL : cfg->via1, cfg->scheduler);
+    machine_part_adb(cfg, cp, !cuda);
     if (cuda) {
-        machine_part_begin(cfg, cp, "cuda");
-        st->cuda = cuda_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler, cp, /*mode3_clock=*/false);
+        st->cuda = cuda_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler, /*mode3_clock=*/false);
         if (!st->cuda) {
             LOG(0, "Error: out of memory constructing the Cuda");
             return -1;
         }
-        machine_part(cfg, cp, "cuda", part_save_cuda, st->cuda);
+        machine_part_companion(cfg, cp, cuda_attach_object(st->cuda, machine_object()));
     }
 
     machine_part_images(cfg, cp);
@@ -623,10 +615,7 @@ static int memc_build_devices(config_t *cfg, checkpoint_t *cp) {
     quadra040_io_bind(cfg);
     memc_memory_layout(cfg);
 
-    machine_part_begin(cfg, cp, "memc");
-    if (cp)
-        memc_restore_private(cfg, cp);
-    machine_part(cfg, cp, "memc", part_save_memc_private, st);
+    machine_part_object(cfg, cp, machine_board_node(cfg, &memc_board_class));
     return 0;
 }
 
@@ -648,9 +637,11 @@ static int memc_init(config_t *cfg, checkpoint_t *cp) {
         return -1;
     }
     cfg->machine_context = st;
+    machine_board_node(cfg, &memc_board_class);
     memc_reset_regs(desc, st);
     st->q.mac_prom = memc_mac_prom;
     yancc_init(&st->q.yancc, "Kiwi", quadra040_yancc_irq, cfg);
+    quadra040_yancc_part(cfg, cp, "Kiwi");
 
     bool cuda = desc->adb == MEMC_ADB_CUDA;
     quadra040_build_core(cfg, cp, &desc->common, NULL, cuda ? memc_cuda_via1_output : quadra040_via1_output,
@@ -670,7 +661,6 @@ static void memc_bus_reset(config_t *cfg) {
     // on the 040's reset (Apple's PrimaryInit resets it by hand on this
     // board), so its registers survive; the ROM reprograms them.
     quadra040_bus_reset(cfg, /*reset_video*/ false);
-    st->ram_extent = MEMC_RAM_SPAN; // the ROM at zero: the next remap clears the whole reach
     // The Kiwi is on the NuBus /RESET: its register file clears, and an
     // error request pending at reset no longer holds level 7.  The memory
     // controller's bank registers are kept -- the RAM decode must survive a

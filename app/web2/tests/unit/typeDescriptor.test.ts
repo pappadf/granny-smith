@@ -100,7 +100,9 @@ describe('statements', () => {
     expect(assignStatement('x.on', false, t('bool'))).toBe('x.on = false');
   });
   it('calls in argument mode', () => {
-    expect(callStatement('machine.scsi.device[3].eject', [])).toBe('machine.scsi.device[3].eject');
+    expect(callStatement('machine.scsi.bus.device[3].eject', [])).toBe(
+      'machine.scsi.bus.device[3].eject',
+    );
     expect(
       callStatement('debug.breakpoints.add', [0x408000, 'x y'], [t('uint', 'hex'), t('string')]),
     ).toBe('debug.breakpoints.add 0x408000 "x y"');

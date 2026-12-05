@@ -27,42 +27,42 @@ local cd = "../../data/apps/OpenGL_SDK_1.2.img_.bin"
 local function gl_goto(x, y)
     local k = 0
     while k < 8 do
-        machine.adb.mouse.move(x, y)
-        scheduler.run(120000000)
+        machine.input.mouse.move(x, y)
+        machine.scheduler.run(120000000)
         k = k + 1
     end
 end
 local function gl_click(x, y)
     gl_goto(x, y)
-    machine.adb.mouse.click(true)
-    scheduler.run(100000000)
-    machine.adb.mouse.click(false)
-    scheduler.run(600000000)
+    machine.input.mouse.click(true)
+    machine.scheduler.run(100000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(600000000)
 end
 local function gl_cmdkey(k)
-    machine.adb.keyboard.down("Command")
-    scheduler.run(60000000)
-    machine.adb.keyboard.down(k)
-    scheduler.run(60000000)
-    machine.adb.keyboard.up(k)
-    machine.adb.keyboard.up("Command")
-    scheduler.run(2000000000)
+    machine.input.keyboard.down("Command")
+    machine.scheduler.run(60000000)
+    machine.input.keyboard.down(k)
+    machine.scheduler.run(60000000)
+    machine.input.keyboard.up(k)
+    machine.input.keyboard.up("Command")
+    machine.scheduler.run(2000000000)
 end
 -- Select a Finder item by typing its name, then File > Open.
 local function gl_open(name, run)
-    machine.adb.keyboard.type(name)
-    scheduler.run(1000000000)
+    machine.input.keyboard.type(name)
+    machine.scheduler.run(1000000000)
     gl_cmdkey("o")
-    scheduler.run(run)
+    machine.scheduler.run(run)
 end
 
 -- Each sample is quit before the next opens from the book window.
 local function gl_sample(name)
     gl_cmdkey("q")
-    scheduler.run(4000000000)
-    local a = machine.pci.slot[1].card.regs.prims3d
+    machine.scheduler.run(4000000000)
+    local a = machine.board.grackle.slot[1].card.regs.prims3d
     gl_open(name, 16000000000)
-    local b = machine.pci.slot[1].card.regs.prims3d
+    local b = machine.board.grackle.slot[1].card.regs.prims3d
     echo(F"g3-rage128-opengl: ${name} drew ${b - a} primitives")
     assert(b > a, F"${name} draws through the 3D engine")
     gs.try(function() return machine.screen.save(F"${mac.RESULTS_DIR}/${name}.png") end, nil)
@@ -72,32 +72,32 @@ end
 -- The row itself: the boot, the Finder walk and the three samples.
 local function gl_run()
     machine.boot{model = "pmg3dt", ram = 65536, rom = vars.ROM, pci_card = "rage128", monitor = "none"}
-    machine.rtc.time = "2026-10-01T12:00:00"
-    machine.scsi.attach_hd(hd, 0)
-    scheduler.run(24000000000)
-    assert(debug.mac.globals.read("DSErrCode") == 0, F"system error ${debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
+    machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
+    machine.board.grackle.heathrow.scsi.bus.attach_hd(hd, 0)
+    machine.scheduler.run(24000000000)
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
 
-    machine.scsi.attach_cdrom(cd, 3)
-    scheduler.run(8000000000)
+    machine.board.grackle.heathrow.scsi.bus.attach_cdrom(cd, 3)
+    machine.scheduler.run(8000000000)
     -- Quit the Setup Assistant (first boot) and confirm.
     gl_cmdkey("q")
-    scheduler.run(2000000000)
+    machine.scheduler.run(2000000000)
     gl_click(461, 173)
-    scheduler.run(4000000000)
+    machine.scheduler.run(4000000000)
     -- The CD's icon on the desktop, then Sample Apps (the window's first
     -- folder), GLUT, book.
     gl_click(592, 105)
     gl_cmdkey("o")
-    scheduler.run(8000000000)
+    machine.scheduler.run(8000000000)
     gl_click(85, 97)
     gl_cmdkey("o")
-    scheduler.run(6000000000)
+    machine.scheduler.run(6000000000)
     gl_open("GLUT", 6000000000)
     gl_open("book", 8000000000)
 
-    local p0 = machine.pci.slot[1].card.regs.prims3d
+    local p0 = machine.board.grackle.slot[1].card.regs.prims3d
     gl_open("checker", 16000000000)
-    local p1 = machine.pci.slot[1].card.regs.prims3d
+    local p1 = machine.board.grackle.slot[1].card.regs.prims3d
     echo(F"g3-rage128-opengl: checker drew ${p1 - p0} primitives")
     assert(p1 > p0, "checker draws through the 3D engine")
     gs.try(function() return machine.screen.save(F"${mac.RESULTS_DIR}/checker.png") end, nil)

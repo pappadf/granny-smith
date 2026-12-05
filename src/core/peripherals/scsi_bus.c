@@ -1648,7 +1648,7 @@ void scsi_bus_cancel_select_timeout(scsi_t *bus) {
 
 void scsi_bus_register_events(scsi_t *bus) {
     if (bus->sched)
-        scheduler_new_event_type(bus->sched, "scsi", bus, "select_timeout", &scsi_bus_seltmo_event);
+        scheduler_new_event_type(bus->sched, bus->path, bus, "select_timeout", &scsi_bus_seltmo_event);
 }
 
 // A SCSI bus reset, as every device on the wire sees it.
@@ -1742,11 +1742,13 @@ int scsi_build_apple_page_30(uint8_t *buf, int page_control, const char *id, int
     return 2 + page_len;
 }
 
-// A device's medium came or went: the page refreshes the SCSI subtree on
-// this, as it does on notify:floppy for the floppy drives.
-static void scsi_notify_media(int id, bool present) {
-    event_emitf(GS_EVENT_NOTIFY, "{\"event\":\"media\",\"bus\":\"scsi\",\"id\":%d,\"present\":%s}", id,
-                present ? "true" : "false");
+// A device's medium came or went: the page refreshes the bus's subtree at
+// `path` on this, as it does on notify:floppy for the floppy drives.
+static void scsi_notify_media(scsi_t *scsi, int id, bool present) {
+    char path[OBJ_PATH_MAX];
+    object_compute_path(scsi ? scsi->bus_object : NULL, path, sizeof path);
+    event_emitf(GS_EVENT_NOTIFY, "{\"event\":\"media\",\"bus\":\"scsi\",\"id\":%d,\"present\":%s,\"path\":\"%s\"}", id,
+                present ? "true" : "false", path);
 }
 
 void scsi_add_device(scsi_t *restrict scsi, int scsi_id, const char *vendor, const char *product, const char *revision,
@@ -1787,7 +1789,7 @@ void scsi_add_device(scsi_t *restrict scsi, int scsi_id, const char *vendor, con
         scsi->devices[scsi_id].unit_attention = true;
         scsi_set_sense(scsi, scsi_id, SENSE_UNIT_ATTENTION, ASC_NOT_READY_TO_READY, 0x00);
     }
-    scsi_notify_media(scsi_id, image != NULL);
+    scsi_notify_media(scsi, scsi_id, image != NULL);
 }
 
 bool scsi_pop_data_in_byte(scsi_t *scsi, uint8_t *out) {
@@ -1998,7 +2000,7 @@ int scsi_eject_device(scsi_t *scsi, int id) {
     // is the point: a UNIT ATTENTION is a one-shot cleared by the first CHECK
     // CONDITION, so a guest that ejected, took one error and retried used to
     // find the second command succeeding against an empty drive.
-    scsi_notify_media(id, false);
+    scsi_notify_media(scsi, id, false);
     return 1;
 }
 

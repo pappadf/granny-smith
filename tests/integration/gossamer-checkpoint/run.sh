@@ -20,9 +20,9 @@ else
 
 echo "Step 1: boot the 9.2.1 disk 12 G instructions, save checkpoint"
 cat > "$TEST_TMPDIR/step1.lua" << EOF
-machine.rtc.time = "2026-10-01T12:00:00"
-machine.scsi.attach_hd("$TEST_TMPDIR/hd.img", 0)
-scheduler.run(12000000000)
+machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
+machine.board.grackle.heathrow.scsi.bus.attach_hd("$TEST_TMPDIR/hd.img", 0)
+machine.scheduler.run(12000000000)
 assert(checkpoint.save("$CHECKPOINT_FILE"), "step1 checkpoint save failed")
 quit()
 EOF
@@ -48,11 +48,11 @@ assert(checkpoint.load("$CHECKPOINT_FILE"), "step2 checkpoint load failed")
 -- desktop golden (outside the menu clock).
 local spent = 0
 while spent < 12000000000 and not gs.try(function() return machine.screen.matches("hd-desktop.png", 0, 440, 20, 640) end, false) do
-    scheduler.run(250000000)
+    machine.scheduler.run(250000000)
     spent = spent + 250000000
 end
-assert(debug.mac.globals.read("BootDrive") == 0x8023, "restored boot: BootDrive is not the SCSI volume")
-assert(debug.mac.globals.read("DSErrCode") == 0, "restored boot: a system error during startup")
+assert(machine.debug.mac.globals.read("BootDrive") == 0x8023, "restored boot: BootDrive is not the SCSI volume")
+assert(machine.debug.mac.globals.read("DSErrCode") == 0, "restored boot: a system error during startup")
 machine.screen.match("hd-desktop.png", 0, 440, 20, 640)
 echo(F"@@PERF {\\"row\\":\\"gossamer-checkpoint/restored-desktop\\",\\"instr\\":\${spent}}")
 quit()

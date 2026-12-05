@@ -91,6 +91,27 @@ checkpoint_kind_t checkpoint_get_kind(checkpoint_t *cp) {
     return cp->kind;
 }
 
+// The image list's parts: this suite restores one image from one stream
+// (mac_checkpoint_restore_one_image), so the parts are never reached.
+void checkpoint_part_begin(checkpoint_t *cp, const char *name) {
+    (void)cp;
+    (void)name;
+}
+bool checkpoint_part_open(checkpoint_t *cp, const char *name) {
+    (void)cp;
+    (void)name;
+    return false;
+}
+bool checkpoint_part_peek(checkpoint_t *cp, const char *name) {
+    (void)cp;
+    (void)name;
+    return false;
+}
+bool checkpoint_part_end(checkpoint_t *cp) {
+    (void)cp;
+    return true;
+}
+
 static char g_dir[64]; // the media and the deltas
 
 const char *checkpoint_machine_dir(void) {

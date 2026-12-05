@@ -72,19 +72,6 @@ uint64_t scheduler_cpu_cycles(scheduler_t *sch) {
     (void)sch;
     return s_cycles;
 }
-// via_t is opaque to callers, so the test reaches its registers the way the
-// machine does: through the memory_interface_t via_init registers here.
-static const memory_interface_t *s_iface;
-static void *s_device;
-void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, const memory_interface_t *iface,
-                    void *device) {
-    (void)mem;
-    (void)addr;
-    (void)size;
-    (void)name;
-    s_iface = iface;
-    s_device = device;
-}
 struct object *object_new(const class_desc_t *cls, void *instance_data, const char *name) {
     (void)cls;
     (void)instance_data;
@@ -128,9 +115,8 @@ value_t val_uint(uint8_t width, uint64_t u) {
 // Harness
 // ============================================================================
 
-// A non-NULL map token: via_init only passes it straight to memory_map_add,
-// which the stub above intercepts to capture the register interface.
-static memory_map_t *const s_dummy_map_token = (memory_map_t *)(uintptr_t)1;
+// The VIA under test, driven by register number.
+static via_t *s_via;
 
 // The VIA's IRQ, output and shift callbacks: nothing to record here.
 static void irq_sink(void *ctx, bool active) {
@@ -147,20 +133,21 @@ static void shift_sink(void *ctx, uint8_t value) {
     (void)value;
 }
 
-// The VIA sits on 512-byte register strides (address lines 9-12), even bytes.
+// A register by its number (RS3..RS0).
 static uint8_t rd(int rs) {
-    return s_iface->read_uint8(s_device, (uint32_t)rs << 9);
+    return via_reg_read(s_via, (unsigned)rs, false);
 }
 static void wr(int rs, uint8_t value) {
-    s_iface->write_uint8(s_device, (uint32_t)rs << 9, value);
+    via_reg_write(s_via, (unsigned)rs, value);
 }
 
 // A fresh VIA2 at power-on: every port-A line and CA1 idle high, PCR 0
 // (CA1 negative edge, as the ROMs program it).
 static via_t *make_via2(void) {
     s_cycles = 1000;
-    via_t *via = via_init(s_dummy_map_token, NULL, 1, "via2", output_sink, shift_sink, irq_sink, NULL, NULL);
+    via_t *via = via_init(NULL, 1, "via2", output_sink, shift_sink, irq_sink, NULL);
     ASSERT_TRUE(via != NULL);
+    s_via = via;
     return via;
 }
 

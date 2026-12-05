@@ -8,6 +8,7 @@
 #include "checkpoint.h"
 #include "cpu.h"
 #include "log.h"
+#include "object.h"
 #include "ring.h"
 #include "system.h"
 #include "system_internal.h"
@@ -56,6 +57,7 @@ struct mouse {
     struct scheduler *scheduler; // Event scheduler (CPU-cycle aligned)
     scc_t *scc; // SCC for DCD (X1/Y1) updates
     via_t *via; // VIA for quadrature + button inputs
+    struct object *object; // its node in the machine's tree, once attached
 };
 
 // The closest two edges on one axis may come.  Each is an interrupt, and an
@@ -235,7 +237,7 @@ void mouse_move(mouse_t *restrict m, int dx, int dy) {
 CHECKPOINT_PREFIX(mouse_t, scheduler);
 
 // Allocates and initializes a mouse instance with default timing state
-mouse_t *mouse_init(struct scheduler *scheduler, scc_t *scc, via_t *restrict via, checkpoint_t *checkpoint) {
+mouse_t *mouse_init(struct scheduler *scheduler, scc_t *scc, via_t *restrict via) {
     mouse_t *mouse = (mouse_t *)malloc(sizeof(mouse_t));
     if (!mouse)
         return NULL;
@@ -249,15 +251,17 @@ mouse_t *mouse_init(struct scheduler *scheduler, scc_t *scc, via_t *restrict via
     scheduler_new_event_type(scheduler, "mouse", mouse, "button", &mouse_button_event);
 
     // Load from checkpoint if provided
-    if (checkpoint) {
-        checkpoint_load_prefix(checkpoint, mouse, mouse_t);
-        // The button queue's cursors come from a file the user supplies and
-        // index the ring: out of range, the queued levels are dropped
-        if (!ring_valid(&mouse->button_queue))
-            ring_clear(&mouse->button_queue);
-    }
 
     return mouse;
+}
+
+// Load a saved mouse over one as built (mouse_init without its checkpoint).
+void mouse_load(mouse_t *mouse, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, mouse, mouse_t);
+    // The button queue's cursors come from a file the user supplies and
+    // index the ring: out of range, the queued levels are dropped
+    if (!ring_valid(&mouse->button_queue))
+        ring_clear(&mouse->button_queue);
 }
 
 // True while motion counts are still being played out to the guest, or a
@@ -277,6 +281,7 @@ void mouse_delete(mouse_t *mouse) {
     // Drop everything the scheduler still holds for this object before any
     // of it is torn down.
     scheduler_forget_source(mouse->scheduler, mouse);
+    object_destroy(&mouse->object);
     free(mouse);
 }
 
@@ -287,4 +292,31 @@ void mouse_checkpoint(mouse_t *restrict mouse, checkpoint_t *checkpoint) {
     if (!mouse || !checkpoint)
         return;
     checkpoint_save_prefix(checkpoint, mouse, mouse_t);
+}
+
+// === Object ===================================================================
+
+// The mouse's lifecycle: its block, saved and loaded over it as built.
+static void mouse_life_save(void *self, checkpoint_t *cp) {
+    mouse_checkpoint((mouse_t *)self, cp);
+}
+static void mouse_life_load(void *self, checkpoint_t *cp) {
+    mouse_load((mouse_t *)self, cp);
+}
+static const object_life_t mouse_life = {.save = mouse_life_save, .load = mouse_life_load};
+
+static const class_desc_t mouse_object_class = {
+    .name = "quadrature_mouse",
+    .doc = "The quadrature mouse: motion counts and the button, on the SCC and the VIA",
+    .life = &mouse_life,
+};
+
+// Attach the node (see the header).
+struct object *mouse_attach_object(mouse_t *mouse, struct object *parent, const char *name) {
+    if (!mouse || !parent || mouse->object)
+        return mouse ? mouse->object : NULL;
+    mouse->object = object_new(&mouse_object_class, mouse, name);
+    if (mouse->object)
+        object_attach(parent, mouse->object);
+    return mouse->object;
 }

@@ -115,8 +115,7 @@ struct scsi_53c96 {
 
     struct scheduler *sched;
     struct scsi *bus; // bus/target model (NULL until attached)
-    scsi_53c96_irq_cb irq_cb;
-    void *irq_ctx;
+    line_t irq; // the INT output (a computed line: int_line), its receiver the board
 };
 
 // Pseudo-DMA transfer modes
@@ -157,8 +156,8 @@ static void set_int(scsi_53c96_t *c, bool active) {
         c->status &= (uint8_t)~ST_INT;
     if (c->int_line != active) {
         c->int_line = active;
-        if (c->irq_cb)
-            c->irq_cb(c->irq_ctx, active);
+        if (c->irq.on_change)
+            c->irq.on_change(c->irq.rx, active);
     }
 }
 
@@ -668,22 +667,12 @@ void scsi_53c96_write(scsi_53c96_t *c, uint32_t reg, uint8_t value) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(scsi_53c96_t, sched);
 
-scsi_53c96_t *scsi_53c96_init(struct scheduler *sched, uint32_t clock_hz, checkpoint_t *cp) {
+scsi_53c96_t *scsi_53c96_init(struct scheduler *sched, uint32_t clock_hz) {
     scsi_53c96_t *c = (scsi_53c96_t *)calloc(1, sizeof(scsi_53c96_t));
     if (!c)
         return NULL;
     c->sched = sched;
     chip_reset(c);
-    if (cp) {
-        // Read straight into the chip: the block stops before `sched`, so the
-        // pointers this calloc left NULL stay NULL and are re-bound by the
-        // machine (scsi_53c96_attach_bus, scsi_53c96_set_irq_callback).
-        checkpoint_load_prefix(cp, c, scsi_53c96_t);
-        c->xfer_mode = XFER_IDLE; // a mid-transfer restore is not modelled
-    }
-    // The machine's clock wins over whatever the checkpoint carried: it is a
-    // property of the board this chip is being built into, not of the saved
-    // session.
     c->clock_hz = clock_hz;
     // The selection time-out's scheduler event belongs to the bus now
     // (scsi_bus_arm_select_timeout).  The one exception is a chip with no bus
@@ -692,6 +681,17 @@ scsi_53c96_t *scsi_53c96_init(struct scheduler *sched, uint32_t clock_hz, checkp
     if (sched)
         scheduler_new_event_type(sched, "53c96", c, "select_timeout", busless_select_timeout_event);
     return c;
+}
+
+void scsi_53c96_load(scsi_53c96_t *c, checkpoint_t *cp) {
+    // Read straight into the chip: the block stops before `sched`, so the
+    // pointers stay as built.  The machine's clock wins over whatever the
+    // checkpoint carried: it is a property of the board this chip is built
+    // into, not of the saved session.
+    uint32_t clock_hz = c->clock_hz;
+    checkpoint_load_prefix(cp, c, scsi_53c96_t);
+    c->clock_hz = clock_hz;
+    c->xfer_mode = XFER_IDLE; // a mid-transfer restore is not modelled
 }
 
 void scsi_53c96_delete(scsi_53c96_t *c) {
@@ -715,8 +715,8 @@ void scsi_53c96_checkpoint(scsi_53c96_t *c, checkpoint_t *cp) {
     // The plain-data block only, bounded by the first pointer -- the same shape
     // via_t, scc_t, rtc_t and struct scsi use.
     //
-    // This used to be sizeof(*c), which put `sched`, `bus`, `irq_cb` and
-    // `irq_ctx` into the file: 32 of 88 bytes were host addresses, measured.
+    // This used to be sizeof(*c), which put `sched`, `bus` and the interrupt
+    // callback into the file: 32 of 88 bytes were host addresses, measured.
     // The restore overwrote them on the way back in, so it was never unsafe --
     // but it made checkpoints depend on ASLR, so the same machine saved twice
     // produced different files and "save, save again, diff" could not be used
@@ -725,19 +725,30 @@ void scsi_53c96_checkpoint(scsi_53c96_t *c, checkpoint_t *cp) {
     checkpoint_save_prefix(cp, c, scsi_53c96_t);
 }
 
-void scsi_53c96_set_irq_callback(scsi_53c96_t *c, scsi_53c96_irq_cb cb, void *context) {
+// The INT output's level: the chip's saved int_line.
+static bool int_level(void *drv) {
+    return ((scsi_53c96_t *)drv)->int_line;
+}
+
+line_t *scsi_53c96_irq_line(scsi_53c96_t *c) {
     if (!c)
-        return;
-    c->irq_cb = cb;
-    c->irq_ctx = context;
-    // Re-drive the current level so a restore re-establishes the VIA input.
-    if (cb)
-        cb(context, c->int_line);
+        return NULL;
+    c->irq.compute = int_level;
+    c->irq.drv = c;
+    return &c->irq;
 }
 
 void scsi_53c96_attach_bus(scsi_53c96_t *c, struct scsi *bus) {
-    if (c)
-        c->bus = bus;
+    if (!c)
+        return;
+    c->bus = bus;
+    // The chip's own event type is named for the bus it drives, so two
+    // chips' never share a name (scheduler events are keyed by name).
+    if (c->sched && bus) {
+        char path[64];
+        snprintf(path, sizeof path, "%s.controller", scsi_bus_path(bus));
+        scheduler_new_event_type(c->sched, path, c, "select_timeout", busless_select_timeout_event);
+    }
 }
 
 // ============================================================================
@@ -966,37 +977,24 @@ void scsi_53c96_dma_short_transfer(scsi_53c96_t *c) {
 }
 
 // ============================================================
-// Memory interface (an I/O island's device row)
+// Register port (reg_port.h)
 // ============================================================
 
-// Register file at sub-offsets 0..15, pseudo-DMA port at SCSI_53C96_PDMA_SUB.
-static uint8_t iface_read8(void *dev, uint32_t sub) {
-    scsi_53c96_t *c = (scsi_53c96_t *)dev;
-    return sub == SCSI_53C96_PDMA_SUB ? scsi_53c96_pdma_read8(c) : scsi_53c96_read(c, sub & 0x0Fu);
+// The register file by its four select pins; a /DACK cycle is the
+// pseudo-DMA port.
+static uint8_t port_read(void *chip, unsigned reg, bool peek) {
+    scsi_53c96_t *c = (scsi_53c96_t *)chip;
+    return peek ? scsi_53c96_peek(c, reg & 0x0Fu) : scsi_53c96_read(c, reg & 0x0Fu);
 }
-
-// The same byte without the read's side effects.
-static uint8_t iface_peek8(void *dev, uint32_t sub) {
-    scsi_53c96_t *c = (scsi_53c96_t *)dev;
-    return sub == SCSI_53C96_PDMA_SUB ? scsi_53c96_pdma_peek8(c) : scsi_53c96_peek(c, sub & 0x0Fu);
+static void port_write(void *chip, unsigned reg, uint8_t value) {
+    scsi_53c96_write((scsi_53c96_t *)chip, reg & 0x0Fu, value);
 }
-
-// A byte write to a register or to the pseudo-DMA port.
-static void iface_write8(void *dev, uint32_t sub, uint8_t value) {
-    scsi_53c96_t *c = (scsi_53c96_t *)dev;
-    if (sub == SCSI_53C96_PDMA_SUB)
-        scsi_53c96_pdma_write8(c, value);
-    else
-        scsi_53c96_write(c, sub & 0x0Fu, value);
+static uint8_t port_dack_read(void *chip, bool peek) {
+    scsi_53c96_t *c = (scsi_53c96_t *)chip;
+    return peek ? scsi_53c96_pdma_peek8(c) : scsi_53c96_pdma_read8(c);
 }
-
-// Byte slots only: the islands that front this chip decompose wider accesses.
-static const memory_interface_t scsi_53c96_iface = {
-    .read_uint8 = iface_read8,
-    .write_uint8 = iface_write8,
-    .peek_uint8 = iface_peek8,
-};
-
-const memory_interface_t *scsi_53c96_get_memory_interface(void) {
-    return &scsi_53c96_iface;
+static void port_dack_write(void *chip, uint8_t value) {
+    scsi_53c96_pdma_write8((scsi_53c96_t *)chip, value);
 }
+const reg_port8_t scsi_53c96_reg_port = {
+    .read = port_read, .write = port_write, .dack_read = port_dack_read, .dack_write = port_dack_write};

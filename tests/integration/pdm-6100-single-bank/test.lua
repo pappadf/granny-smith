@@ -13,12 +13,12 @@ local mac = dofile("../lib/mac.lua")
 
 local function boot_single_bank(ram_kb, bank1_size)
     machine.boot{model = "pm6100", ram = ram_kb, rom = vars.ROM}
-    scheduler.run(200000000)
+    machine.scheduler.run(200000000)
     -- Park in the 68k world so the MMU peeks resolve against its mappings —
     -- bounded: the broken boot never leaves supervisor mode.
     local spins = 0
     while (machine.cpu.msr & 0x4000) == 0 and spins < 2000 do
-        scheduler.run(1000)
+        machine.scheduler.run(1000)
         spins = spins + 1
     end
     assert((machine.cpu.msr & 0x4000) ~= 0, F"${ram_kb} KB: never reached the 68k world (pc=${machine.cpu.pc:08x}, sdr1=${machine.cpu.sdr1:08x})")

@@ -150,5 +150,5 @@ test('an uploaded .prom is still offered after a reload', async ({ page }) => {
   });
   await expect.poll(() => gsEvalInPage(page, 'machine.id'), { timeout: 30_000 }).toBe('pm9500');
   // The card really is seated in socket A1, not merely a boot that survived.
-  expect(await gsEvalInPage(page, 'machine.pci.slot[1].card.name')).toContain('Mach64 GX');
+  expect(await gsEvalInPage(page, 'machine.board.pci_bridge[0].slot[1].card.name')).toContain('Mach64 GX');
 });

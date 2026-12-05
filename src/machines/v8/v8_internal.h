@@ -74,6 +74,11 @@ typedef struct v8_state {
     uint8_t *pcb_host; // host base of the soldered RAM's addressable part
     uint8_t *pcb_hidden; // the soldered RAM's bottom 2 MB when unaddressable
     uint8_t ram_exp; // the size bits last decoded (V8 Exp register)
+    // The decode the RAM space shows (its claim's state): none until the
+    // first overlay drop, then the size bits as of the last decode.  Derived,
+    // not saved: a restore re-decodes when it drops the overlay.
+    bool ram_decoded;
+    uint8_t ram_decoded_exp;
 
     v8_video_t video;
 

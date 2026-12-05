@@ -331,6 +331,9 @@ struct scsi {
         size_t pos; // data-in read cursor: index of the next byte to deliver
     } buf;
 
+    // The machine's images, which a load's media references name (scsi_load)
+    const image_list_t *images;
+
     // The NCR 5380 driving this bus, or NULL on the machines that have none.
     // The Quadras, the AVs, the PowerMacs and the Network Servers all used to
     // carry a full 5380 register file inside this struct and never touch it,
@@ -381,6 +384,9 @@ struct scsi {
     // Per-slot back-link used as instance_data on each device entry
     // object so accessors can recover (scsi, slot) cheaply.
     scsi_device_link_t device_links[8];
+    // The bus's object path (machine.scsi, machine.scsi2): its events are
+    // keyed by it, so two buses' events never share a name.
+    char path[48];
 };
 
 // ============================================================================
@@ -439,10 +445,8 @@ struct scsi_5380 {
     // (scsi_5380_attach), on the bus's scheduler.
     scsi_t *bus;
     memory_map_t *memory_map;
-    memory_interface_t memory_interface;
-    via_t *via;
-    scsi_irq_fn irq_cb;
-    void *irq_cb_ctx;
+    line_t irq_line; // the /IRQ output, active high (ncr5380_irq_line)
+    line_t drq_line; // the DRQ output, active high (ncr5380_drq_line)
 };
 
 // ============================================================================

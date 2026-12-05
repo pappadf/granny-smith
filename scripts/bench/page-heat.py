@@ -34,8 +34,8 @@ PM6100_DESKTOP = """
 function bench_boot()
     machine.boot{model = "pm6100", ram = 24576, rom = vars.TEST_DATA .. "/roms/pm6100-pm7100-pm8100-9feb69b3.rom"}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(vars.TEST_DATA .. "/systems/system_7_6_170mb_24ac.img", 0)
-    scheduler.run(4000000000)
+    machine.scsi.bus.attach_hd(vars.TEST_DATA .. "/systems/system_7_6_170mb_24ac.img", 0)
+    machine.scheduler.run(4000000000)
     bench_guard()
 end
 
@@ -77,9 +77,9 @@ def profile_row(binary, row, window, test_data, work):
             f.write(bench.driver_prologue(row))
         f.write("bench_boot()\n")
         f.write("predecode.profile_reset()\n")
-        f.write("local i0 = scheduler.instr_count\n")
-        f.write("scheduler.run(%d)\n" % window)
-        f.write("print(string.format('@@HEAT {\"guest_instr\":%d}', scheduler.instr_count - i0))\n")
+        f.write("local i0 = machine.scheduler.instr_count\n")
+        f.write("machine.scheduler.run(%d)\n" % window)
+        f.write("print(string.format('@@HEAT {\"guest_instr\":%d}', machine.scheduler.instr_count - i0))\n")
         f.write("predecode.profile(%s)\n" % bench.lua_str(out))
         f.write("bench_check()\n")
         f.write("quit()\n")

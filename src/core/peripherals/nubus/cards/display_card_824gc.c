@@ -1354,6 +1354,7 @@ static bool startup_record(const slot_opts_t *e, uint8_t rec[8]);
 
 const nubus_card_kind_t display_card_824gc_kind = {
     .id = "824gc",
+    .class_name = "display_card_824gc",
     .display_name = "Macintosh Display Card 8\xe2\x80\xa2"
                     "24 GC",
     .attach = CARD_ATTACH_NUBUS,

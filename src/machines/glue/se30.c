@@ -154,29 +154,18 @@ static void se30_memory_layout_tail(config_t *cfg) {
     // --- VRAM: $FEE00000 - $FEE0FFFF (64 KB writable) ---
     // Mirror the 64 KB across the 1 MB decode window $FEE00000-$FEEFFFFF
     if (se30->vram) {
-        uint32_t vram_pages = SE30_VRAM_SIZE >> MEM_PAGE_SHIFT; // 16 pages
-        uint32_t vram_start_page = SE30_VRAM_BASE >> MEM_PAGE_SHIFT;
-        uint32_t vram_mirror_end = (SE30_VRAM_BASE + 0x100000) >> MEM_PAGE_SHIFT; // 1 MB window
-        for (uint32_t p = vram_start_page; p < vram_mirror_end && p < g_page_count; p++) {
-            uint32_t offset_in_vram = ((p - vram_start_page) % vram_pages) << MEM_PAGE_SHIFT;
-            page_fill_68k(p, se30->vram + offset_in_vram, true);
-        }
+        memory_claim_host(cfg->memory_map, SE30_VRAM_BASE, 0x100000u, se30->vram, SE30_VRAM_SIZE, true, 1, "VRAM");
         // The 32-bit-mode window at the base of slot E: $FE000000-$FE00FFFF
-        uint32_t slot_start_page = SE30_VRAM_BASE_SLOT >> MEM_PAGE_SHIFT;
-        for (uint32_t p = 0; p < vram_pages && slot_start_page + p < g_page_count; p++)
-            page_fill_68k(slot_start_page + p, se30->vram + (p << MEM_PAGE_SHIFT), true);
+        memory_claim_host(cfg->memory_map, SE30_VRAM_BASE_SLOT, SE30_VRAM_SIZE, se30->vram, SE30_VRAM_SIZE, true, 1,
+                          "VRAM (slot E)");
     }
 
     // --- VROM: $FEFF8000 - $FEFFFFFF (32 KB read-only) ---
-    {
-        uint32_t vrom_pages = SE30_VROM_SIZE >> MEM_PAGE_SHIFT; // 8 pages
-        uint32_t vrom_start_page = SE30_VROM_BASE >> MEM_PAGE_SHIFT;
-        for (uint32_t p = 0; p < vrom_pages && vrom_start_page + p < g_page_count; p++)
-            page_fill_68k(vrom_start_page + p, se30->vrom + (p << MEM_PAGE_SHIFT), false);
-    }
+    memory_claim_host(cfg->memory_map, SE30_VROM_BASE, SE30_VROM_SIZE, se30->vrom, SE30_VROM_SIZE, false, 1, "VROM");
 
     // --- ROM overlay: map ROM at $00000000 on reset ---
     m68k_board_overlay_init_line(&se30->overlay, cfg, cfg->machine->name);
+    m68k_board_overlay_claim(&se30->overlay);
     m68k_board_overlay_arm(&se30->overlay);
 }
 

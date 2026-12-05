@@ -204,7 +204,7 @@ static void fixture(void) {
     static dbdma_port_t port;
     if (s_d)
         dbdma_delete(s_d);
-    s_d = dbdma_init(NULL, DBDMA_CHANNELS_GRAND_CENTRAL);
+    s_d = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
     static const dma_mem_port_t mem_port = {.read_block = mem_read, .write_block = mem_write};
     dbdma_set_memory_port(s_d, &mem_port);
     dbdma_set_irq_hook(s_d, irq_hook, NULL);
@@ -697,7 +697,8 @@ TEST(test_checkpoint_roundtrip) {
     s_cp_w = s_cp_r = 0;
     dbdma_checkpoint(s_d, (checkpoint_t *)1);
     dbdma_delete(s_d);
-    s_d = dbdma_init((checkpoint_t *)1, DBDMA_CHANNELS_GRAND_CENTRAL);
+    s_d = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
+    dbdma_load(s_d, (checkpoint_t *)1);
     static const dma_mem_port_t mem_port = {.read_block = mem_read, .write_block = mem_write};
     dbdma_set_memory_port(s_d, &mem_port);
     dbdma_set_irq_hook(s_d, irq_hook, NULL);

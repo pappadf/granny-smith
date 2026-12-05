@@ -63,7 +63,13 @@ LOG_USE_CATEGORY_NAME("storage");
 #define STORAGE_DELTA_VERSION    2 // cluster-indexed
 #define STORAGE_DELTA_HEADER_V1  24 // magic(4) + version(4) + block_count(8) + block_size(4) + reserved(4)
 #define STORAGE_DELTA_HEADER_SIZE                                                                                      \
-    64 // v1's fields + cluster_blocks(4) + cluster_count(8) + slots_committed(8) + reserved
+    64 // v1's fields + cluster_blocks(4) + cluster_count(8) + slots_committed(8) + clean(4) + reserved(4) +
+       // slots_used(8) + reserved
+
+// The clean-close mark (header offset 40): the current tables and the slot
+// count at offset 48 were written by storage_close_clean, so a resuming
+// reopen may keep them.  Zero in every other header, old ones included.
+#define STORAGE_DELTA_CLEAN 0x4E454C43u // "CLEN"
 
 // Blocks per cluster in a new delta: 64 x 512 B = 32 KB.  The header records
 // it, so the choice is not frozen.
@@ -140,6 +146,10 @@ struct storage_t {
     size_t journal_count; // entries in the journal
 
     bool bitmap_dirty; // True if bitmap or table changed since last flush
+
+    bool resume; // storage_config_t.resume: keep a cleanly closed delta's current state
+    uint32_t clean; // the header's clean-close mark: STORAGE_DELTA_CLEAN or 0
+    uint64_t slots_saved; // the header's slot count, as a clean close wrote it
 
     // The delta file, for an export view's own handle.
     char *delta_path;
@@ -450,6 +460,8 @@ static status_t delta_write_header(storage_t *s) {
         WR_LE32(h + 20, s->cluster_blocks);
         WR_LE64(h + 24, s->cluster_count);
         WR_LE64(h + 32, s->slots_committed);
+        WR_LE32(h + 40, s->clean);
+        WR_LE64(h + 48, s->slots_used);
         len = STORAGE_DELTA_HEADER_SIZE;
     }
     if (delta_seek(s, 0, SEEK_SET) != 0 || fwrite(h, len, 1, s->delta_fp) != 1)
@@ -506,6 +518,8 @@ static status_t delta_read_header(storage_t *s) {
         if (RD_LE64(h + 24) != (s->block_count + s->cluster_blocks - 1) / s->cluster_blocks)
             return STATUS_E_INVAL;
         s->slots_committed = RD_LE64(h + 32);
+        s->clean = RD_LE32(h + 40) == STORAGE_DELTA_CLEAN ? STORAGE_DELTA_CLEAN : 0;
+        s->slots_saved = RD_LE64(h + 48);
     }
     return delta_layout_init(s);
 }
@@ -538,10 +552,25 @@ static status_t delta_flush_bitmaps(storage_t *s) {
     return STATUS_OK;
 }
 
+// Whether a cleanly closed delta's current state is whole: every slot its
+// tables name is below the saved slot count.  (A slot's tail may lie past
+// the end of the file: its blocks were never written, and are not read.)
+static bool clean_state_whole(const storage_t *s) {
+    if (s->slots_saved < s->slots_committed)
+        return false;
+    for (uint64_t c = 0; c < s->cluster_count; c++)
+        if (s->table[c] > s->slots_saved || s->committed_table[c] > s->slots_committed)
+            return false;
+    return true;
+}
+
 // Read the bitmaps (and v2's tables) from the delta.  A v2 delta reopens at
 // its last commit: slots past slots_committed are cut away, as a rollback
 // would, and a current table naming one of them (a write-back torn by a
-// crash) falls back to the committed state.
+// crash) falls back to the committed state.  Asked to resume, a delta closed
+// cleanly keeps its current state instead (storage_close_clean).  The mark
+// is cleared either way, so a crash from here on is not taken for a clean
+// close.
 static status_t delta_read_bitmaps(storage_t *s) {
     if (delta_seek(s, (off_t)s->bitmap_offset, SEEK_SET) != 0)
         return STATUS_E_IO;
@@ -555,6 +584,15 @@ static status_t delta_read_bitmaps(storage_t *s) {
         return STATUS_E_IO;
     if (fread(s->committed_table, s->table_bytes, 1, s->delta_fp) != 1)
         return STATUS_E_IO;
+    bool was_clean = s->clean == STORAGE_DELTA_CLEAN;
+    s->clean = 0;
+    if (was_clean && s->resume && clean_state_whole(s)) {
+        s->slots_used = s->slots_saved;
+        status_t rc = delta_truncate_slots(s);
+        return rc == STATUS_OK ? delta_write_header(s) : rc;
+    }
+    if (was_clean && s->resume)
+        LOG(0, "storage: a cleanly closed delta's current state is not whole; reopening at the last commit");
     bool torn = false;
     for (uint64_t c = 0; c < s->cluster_count; c++) {
         if (s->committed_table[c] > s->slots_committed)
@@ -568,7 +606,8 @@ static status_t delta_read_bitmaps(storage_t *s) {
         memcpy(s->bitmap, s->committed_bitmap, s->bitmap_bytes);
     }
     s->slots_used = s->slots_committed;
-    return delta_truncate_slots(s);
+    status_t rc = delta_truncate_slots(s);
+    return rc == STATUS_OK && was_clean ? delta_write_header(s) : rc;
 }
 
 // Write a fresh delta's metadata: header, zero bitmaps and tables.
@@ -682,6 +721,7 @@ status_t storage_new(const storage_config_t *config, storage_t **out_storage) {
 
     s->block_count = config->block_count;
     s->block_size = config->block_size;
+    s->resume = config->resume;
     s->delta_path = strdup(config->delta_path);
     s->journal_path = strdup(config->journal_path);
     s->bitmap_bytes = (size_t)((config->block_count + 7) / 8);
@@ -750,6 +790,31 @@ status_t storage_delete(storage_t *storage) {
     free(storage->journaled);
     free(storage);
     return STATUS_OK;
+}
+
+status_t storage_close_clean(storage_t *storage) {
+    if (!storage)
+        return STATUS_OK;
+    status_t rc = STATUS_OK;
+    if (storage->delta_fp) {
+        storage->clean = storage->version == STORAGE_DELTA_VERSION ? STORAGE_DELTA_CLEAN : 0;
+        // The data, then both bitmaps and tables and (v2) the header with
+        // the mark.  A v1 delta reopens at its current bitmap anyway.
+        rc = delta_flush_bitmaps(storage);
+        if (storage->journal_fp)
+            fflush(storage->journal_fp);
+    }
+    storage_delete(storage);
+    return rc;
+}
+
+bool storage_has_blocks(const storage_t *storage) {
+    if (!storage)
+        return false;
+    for (size_t i = 0; i < storage->bitmap_bytes; i++)
+        if (storage->bitmap[i] || storage->committed_bitmap[i])
+            return true;
+    return false;
 }
 
 // ============================================================================

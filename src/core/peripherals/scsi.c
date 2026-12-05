@@ -18,7 +18,6 @@
 #include "image.h"
 #include "io_leaf.h"
 #include "log.h"
-#include "memory_iface_sized.h"
 #include "object.h"
 #include "object_order.h"
 #include "platform.h"
@@ -32,6 +31,7 @@
 // Forward declarations — class descriptors are at the bottom of the file but
 // scsi_init / scsi_delete reference them.
 static const class_desc_t scsi_class;
+static const class_desc_t ncr5380_class;
 static const class_desc_t scsi_bus_class;
 static const class_desc_t scsi_devices_collection_class;
 
@@ -213,12 +213,11 @@ void scsi_update_irq(scsi_t *scsi) {
     if (irq)
         scsi->chip5380->reg.bsr |= BSR_INT;
 
-    // Drive VIA2 CB2: active-low (0 = asserted)
-    if (scsi->chip5380->via)
-        via_input_c(scsi->chip5380->via, 1, 1, !irq);
-    // Or deliver via the machine-specific callback (IIfx → OSS source 9)
-    if (scsi->chip5380->irq_cb)
-        scsi->chip5380->irq_cb(scsi->chip5380->irq_cb_ctx, irq, scsi->chip5380->drq_active);
+    // The IRQ output line (its receiver the board: a VIA input, the RBV, the
+    // IIfx's SCSI DMA wrapper)
+    line_t *l = &scsi->chip5380->irq_line;
+    if (l->on_change)
+        l->on_change(l->rx, irq);
 }
 
 // Drive VIA2 CA2 (SCSI /DRQ) based on DMA data readiness.
@@ -235,12 +234,10 @@ void scsi_update_drq(scsi_t *scsi) {
         return;
     scsi->chip5380->drq_active = drq;
 
-    // Drive VIA2 CA2: active-low (0 = asserted)
-    if (scsi->chip5380->via)
-        via_input_c(scsi->chip5380->via, 0, 1, !drq);
-    // Or deliver via the machine-specific callback (IIfx → OSS source 9)
-    if (scsi->chip5380->irq_cb)
-        scsi->chip5380->irq_cb(scsi->chip5380->irq_cb_ctx, scsi->chip5380->irq_active, drq);
+    // The DRQ output line
+    line_t *l = &scsi->chip5380->drq_line;
+    if (l->on_change)
+        l->on_change(l->rx, drq);
 }
 
 // DRQ "data ready" wake delay, in CPU cycles.  Per the Guide to the Macintosh
@@ -853,14 +850,9 @@ static void write_mr(scsi_t *scsi, uint8_t val) {
 // the same value but consumes no data-in byte, drops no REQ, makes no phase
 // change (it reports the byte or CSR the drained-buffer STATUS transition
 // would present) and leaves the RESET register's BSR/EOP/IRQ clears undone.
-static uint8_t reg_read(scsi_t *scsi, uint32_t addr, bool peek) {
-
-    // [5]: on 68000, reads are to even addresses (UDS). On 68030 (SE/30,
-    // IIcx), the GLUE uses R/W directly and A0 is irrelevant for direction.
-    // Register select always uses A4-A6.
-
-    // [5] : a0-a2  are connected to a4-a6 of the cpu bus
-    switch (addr >> 4 & 7) {
+uint8_t ncr5380_reg_read(scsi_t *scsi, unsigned reg, bool peek) {
+    // A2..A0: the chip's three register-select pins
+    switch (reg & 7) {
     case CDR:
     case IDR: // unclear if we need to make a distinction between CDR/IDR
         // Loopback: the CDR exhibits a 2-write pipeline delay — it reads
@@ -1018,16 +1010,12 @@ static uint8_t reg_read(scsi_t *scsi, uint32_t addr, bool peek) {
     return 0;
 }
 
-static uint8_t read_uint8(void *s, uint32_t addr) {
-    return reg_read(s, addr, false);
+// A /DACK read cycle: the input-data latch.  The model does not tell the
+// current-data register from the input-data latch (register 0), so this is
+// register 0's read.
+uint8_t ncr5380_dack_read(scsi_t *scsi, bool peek) {
+    return ncr5380_reg_read(scsi, CDR, peek);
 }
-static uint8_t peek_uint8(void *s, uint32_t addr) {
-    return reg_read(s, addr, true);
-}
-
-// The NCR 5380 is byte-only; wide accesses come from buggy drivers or
-// debugger probes: open bus, logged, rather than aborting.
-MEMORY_IFACE_OPEN_BUS_WIDE(scsi_wide, "NCR 5380")
 
 // ============================================================================
 // scsi_odr_auto_handshake_byte() — shared body for "byte arrives at ODR
@@ -1035,9 +1023,10 @@ MEMORY_IFACE_OPEN_BUS_WIDE(scsi_wide, "NCR 5380")
 // ============================================================================
 //
 // Called from two places:
-//   1. The chip's own pseudo-DMA ODR alias write at offset $200 (write_uint8
-//      `case ODR` with `addr & 0x200`).  This is the "BLIND" port that
-//      Mac OS and SE/30 A/UX both use for fast PIO data transfer.
+//   1. A /DACK write cycle (ncr5380_dack_write), which the boards decode
+//      from their pseudo-DMA windows (the Plus's A9 alias, the GLUE's and
+//      MDU's DRQ and BLIND windows, the IIfx's DRQ write window).  This is
+//      the port Mac OS and SE/30 A/UX both use for fast PIO data transfer.
 //   2. The IIfx SCSI DMA wrapper's iHSKEN mode (src/machines/iifx.c
 //      `iifx_scsidma_write_uint8` offset < 0x10 with SCSIDMA_HSKEN set
 //      in sDCTRL).  This is the IIfx-specific glue that auto-handshakes
@@ -1163,10 +1152,9 @@ void scsi_odr_auto_handshake_byte(scsi_t *scsi, uint8_t value) {
     }
 }
 
-// Write a byte to SCSI controller register
-static void write_uint8(void *s, uint32_t addr, uint8_t value) {
-    scsi_t *scsi = (scsi_t *)s;
-
+// Every write cycle -- a register write or a /DACK write -- advances the
+// loopback CDR pipeline first.
+static void write_cycle(scsi_t *scsi) {
     if (scsi->loopback) {
         // Advance CDR pipeline: capture current bus state BEFORE this write
         // takes effect.  The NCR 5380 bus drivers update 2 write-cycles
@@ -1174,22 +1162,23 @@ static void write_uint8(void *s, uint32_t addr, uint8_t value) {
         scsi->chip5380->cdr_pipeline[scsi->chip5380->cdr_idx] = compute_loopback_cdr(scsi);
         scsi->chip5380->cdr_idx = (scsi->chip5380->cdr_idx + 1) % 3;
     }
+}
 
-    // [5]: on 68000, writes are to odd addresses (LDS). On 68030 (SE/30,
-    // IIcx), the GLUE uses R/W directly and A0 is irrelevant for direction.
-    // Register select always uses A4-A6.
+// A /DACK write cycle: the byte goes to the output-data register with the
+// REQ/ACK handshake (scsi_odr_auto_handshake_byte) -- taken only if the
+// target is asking for one.
+void ncr5380_dack_write(scsi_t *scsi, uint8_t value) {
+    write_cycle(scsi);
+    scsi_odr_auto_handshake_byte(scsi, value);
+}
 
-    // [5] : a0-a2  are connected to a4-a6 of the cpu bus
-    switch (addr >> 4 & 7) {
+// A register write by the chip's three select pins.
+void ncr5380_reg_write(scsi_t *scsi, unsigned reg, uint8_t value) {
+    write_cycle(scsi);
+
+    switch (reg & 7) {
     case ODR:
-        if (addr & SCSI_PDMA_SEL) {
-            // Pseudo-DMA ODR alias.  Both windows -- the /DTACK-paced DRQ one
-            // and the BLIND one -- go through the same handshake now: a byte
-            // is taken only if the target is asking for one.  There is nothing
-            // left for the decode to mark, so SCSI_BLIND_SEL is gone.
-            scsi_odr_auto_handshake_byte(scsi, value);
-        } else
-            scsi->chip5380->reg.odr = value;
+        scsi->chip5380->reg.odr = value;
         break;
 
     case ICR:
@@ -1269,6 +1258,16 @@ static void write_uint8(void *s, uint32_t addr, uint8_t value) {
 // Attaching the NCR 5380 to a bus
 // ============================================================================
 
+// The 5380's IRQ and DRQ outputs (line.h), active high: computed from the
+// chip's saved state, so a load restores them with the chip and calls no
+// receiver.
+static bool irq_level(void *drv) {
+    return ((scsi_5380_t *)drv)->irq_active;
+}
+static bool drq_level(void *drv) {
+    return ((scsi_5380_t *)drv)->drq_active;
+}
+
 // The checkpointed plain-data prefixes, up to the first host pointer
 CHECKPOINT_PREFIX(scsi_5380_t, bus);
 CHECKPOINT_PREFIX(scsi_t, buf);
@@ -1276,12 +1275,12 @@ CHECKPOINT_PREFIX(scsi_t, buf);
 // Give this bus a 5380, and hand back the chip.
 //
 // Where the chip answers in the address space is the MACHINE's business, not
-// this file's: callers take scsi_get_memory_interface() and place it wherever
-// their decode puts it.  This function used to take a memory map and register
+// this file's: the boards decode it and call its register port
+// (ncr5380_reg_port).  This function used to take a memory map and register
 // $500000/$100000 in it -- a Macintosh Plus address hard-coded inside
 // src/core, which every other 5380 machine already bypassed by doing its own
 // decode (glue_io.c, mdu_io.c, iifx.c).
-scsi_5380_t *scsi_5380_attach(scsi_t *bus, checkpoint_t *checkpoint) {
+scsi_5380_t *scsi_5380_attach(scsi_t *bus) {
     if (!bus)
         return NULL;
     scsi_5380_t *chip = (scsi_5380_t *)calloc(1, sizeof(scsi_5380_t));
@@ -1289,29 +1288,19 @@ scsi_5380_t *scsi_5380_attach(scsi_t *bus, checkpoint_t *checkpoint) {
     GS_ASSERTF(chip != NULL, "scsi_5380_attach: out of memory");
     chip->bus = bus;
     bus->chip5380 = chip;
-
-    chip->memory_interface.read_uint8 = &read_uint8;
-    chip->memory_interface.peek_uint8 = &peek_uint8;
-    chip->memory_interface.write_uint8 = &write_uint8;
-    MEMORY_IFACE_SET_OPEN_BUS_WIDE(&chip->memory_interface, scsi_wide);
+    // The node is the controller's now (machine.scsi on a 5380 board)
+    object_set_class(bus->object, &ncr5380_class);
+    chip->irq_line = (line_t){.compute = irq_level, .drv = chip};
+    chip->drq_line = (line_t){.compute = drq_level, .drv = chip};
 
     // The DRQ service is this chip's event, so its type is registered as the
     // chip is attached -- before the event queue is restored, which may hold
     // one.
     if (bus->sched)
-        scheduler_new_event_type(bus->sched, "scsi", bus, "drq_service", &scsi_drq_service);
+        scheduler_new_event_type(bus->sched, bus->path, bus, "drq_service", &scsi_drq_service);
     if (bus->sched)
-        scheduler_new_event_type(bus->sched, "scsi", bus, "status_irq", &scsi_status_irq);
+        scheduler_new_event_type(bus->sched, bus->path, bus, "status_irq", &scsi_status_irq);
 
-    if (checkpoint) {
-        // The chip's plain-data block, matching the single write in
-        // scsi_checkpoint.  Stops at the runtime pointers -- see
-        // scsi_internal.h.
-        checkpoint_load_prefix(checkpoint, chip, scsi_5380_t);
-        // Re-drive the restored pin levels into the machine's wiring.
-        scsi_update_irq(bus);
-        scsi_update_drq(bus);
-    }
     return chip;
 }
 
@@ -1328,8 +1317,11 @@ void scsi_add_cd_drive(scsi_t *bus, int id, const scsi_cd_drive_t *drive) {
     bus->cd_drive[id] = drive; // the model itself, even one not in the catalogue
 }
 
-scsi_t *scsi_init_named(struct scheduler *sched, checkpoint_t *checkpoint, const image_list_t *images,
-                        const char *name) {
+const char *scsi_bus_path(const scsi_t *bus) {
+    return bus ? bus->path : "";
+}
+
+scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, const char *name) {
     scsi_t *scsi = (scsi_t *)malloc(sizeof(scsi_t));
     if (scsi == NULL)
         return NULL;
@@ -1340,6 +1332,8 @@ scsi_t *scsi_init_named(struct scheduler *sched, checkpoint_t *checkpoint, const
     // registered as the bus is built: the event queue, restored after every
     // part, may hold one.
     scsi->sched = sched;
+    scsi->images = images; // where a load finds the media its devices name
+    snprintf(scsi->path, sizeof scsi->path, "machine.%s", (name && *name) ? name : "scsi");
     scsi_bus_register_events(scsi);
 
     // A bus, and nothing else.  Machines that have an NCR 5380 attach one with
@@ -1356,68 +1350,6 @@ scsi_t *scsi_init_named(struct scheduler *sched, checkpoint_t *checkpoint, const
     scsi->bus.initiator = INT_MAX;
 
     // If checkpoint provided, restore plain-data portion first
-    if (checkpoint) {
-        // One read, mirroring the single write in scsi_checkpoint: bus
-        // signals, the command block, all eight device records (sense,
-        // prevent_removal, default_block_size and all) and loopback.
-        //
-        // buf.data was allocated above and everything from buf onward is a
-        // pointer, so the block stops there.
-        checkpoint_load_prefix(checkpoint, scsi, scsi_t);
-
-        for (int i = 0; i < 8; i++) {
-            // Backward compat: default HD values for old checkpoints missing
-            // these fields.
-            if (scsi->devices[i].block_size == 0)
-                scsi->devices[i].block_size = 512;
-            if (scsi->devices[i].default_block_size == 0)
-                scsi->devices[i].default_block_size = scsi->devices[i].block_size;
-            if (scsi->devices[i].type == scsi_dev_none && scsi->devices[i].vendor_id[0] != 0)
-                scsi->devices[i].type = scsi_dev_hd;
-            // A CD-ROM drive's model is a pointer, so it is not in the block:
-            // re-derive it from the INQUIRY identity, which is.
-            scsi->cd_drive[i] = scsi->devices[i].type == scsi_dev_cdrom
-                                    ? scsi_cd_drive_by_identity((const char *)scsi->devices[i].vendor_id,
-                                                                (const char *)scsi->devices[i].product_id,
-                                                                (const char *)scsi->devices[i].revision)
-                                    : NULL;
-
-            // The medium: re-opened by name.  medium_present is deliberately
-            // recomputed rather than restored -- it means "is there an image in
-            // this slot", and after a restore that is only knowable by whether
-            // the lookup succeeded.  Eject clears the image too (see
-            // scsi_eject_device), so the two cannot disagree.
-            char what[24];
-            snprintf(what, sizeof what, "SCSI id %d", i);
-            scsi->device_images[i] = checkpoint_read_image_ref(checkpoint, images, what, NULL);
-            scsi->devices[i].medium_present = scsi->device_images[i] != NULL;
-        }
-
-        // Restore buffer contents (if any). The buf.data has been allocated above. Restore its max/size/pos first.
-        system_read_checkpoint_data(checkpoint, &scsi->buf.max, sizeof(scsi->buf.max));
-        system_read_checkpoint_data(checkpoint, &scsi->buf.size, sizeof(scsi->buf.size));
-        system_read_checkpoint_data(checkpoint, &scsi->buf.pos, sizeof(scsi->buf.pos));
-        // The meaningful staged region is [0 .. pos + size): data-out fills
-        // [0..size); data-in keeps undelivered bytes at [pos..pos+size).  Grow
-        // the buffer first so transfers larger than BUF_LIMIT round-trip.
-        //
-        // max/size/pos are file content, and the staging writes index
-        // data[size++] while size < max: the buffer must cover both the
-        // staged region and max, or a crafted checkpoint is an OOB heap
-        // write.  A phase never asks for more than INT_MAX (phase_data_in/out
-        // take an int), so anything beyond that is corrupt, not big.
-        size_t used = scsi->buf.pos + scsi->buf.size;
-        size_t need = used > scsi->buf.max ? used : scsi->buf.max;
-        if (used < scsi->buf.pos || scsi->buf.size > scsi->buf.max || need > INT_MAX || !scsi_buf_ensure(scsi, need)) {
-            LOG(0, "SCSI restore: transfer buffer max=%zu size=%zu pos=%zu is not valid", scsi->buf.max, scsi->buf.size,
-                scsi->buf.pos);
-            checkpoint_set_error(checkpoint);
-            scsi->buf.max = MAX_CMD_SIZE;
-            scsi->buf.size = scsi->buf.pos = 0;
-        } else if (used && scsi->buf.data) {
-            system_read_checkpoint_data(checkpoint, scsi->buf.data, used);
-        }
-    }
 
     // Object-tree binding — instance_data is the scsi itself, with bus
     // and devices children plus the per-slot device entries that the
@@ -1436,7 +1368,8 @@ scsi_t *scsi_init_named(struct scheduler *sched, checkpoint_t *checkpoint, const
         scsi->devices_object = object_new(&scsi_devices_collection_class, scsi, "device");
         if (scsi->devices_object) {
             object_set_label(scsi->devices_object, "Devices");
-            object_attach(scsi->object, scsi->devices_object);
+            // The targets are the bus's: <controller>.bus.device[n].
+            object_attach(scsi->bus_object ? scsi->bus_object : scsi->object, scsi->devices_object);
         }
         for (int i = 0; i < 8; i++) {
             scsi->device_links[i].scsi = scsi;
@@ -1456,36 +1389,109 @@ scsi_t *scsi_init_named(struct scheduler *sched, checkpoint_t *checkpoint, const
     return scsi;
 }
 
+// Load a saved scsi over one as built (scsi_init_named without its checkpoint).
+void scsi_load(scsi_t *scsi, checkpoint_t *checkpoint) {
+    // One read, mirroring the single write in scsi_checkpoint: bus
+    // signals, the command block, all eight device records (sense,
+    // prevent_removal, default_block_size and all) and loopback.
+    //
+    // buf.data was allocated above and everything from buf onward is a
+    // pointer, so the block stops there.
+    checkpoint_load_prefix(checkpoint, scsi, scsi_t);
+
+    for (int i = 0; i < 8; i++) {
+        // Backward compat: default HD values for old checkpoints missing
+        // these fields.
+        if (scsi->devices[i].block_size == 0)
+            scsi->devices[i].block_size = 512;
+        if (scsi->devices[i].default_block_size == 0)
+            scsi->devices[i].default_block_size = scsi->devices[i].block_size;
+        if (scsi->devices[i].type == scsi_dev_none && scsi->devices[i].vendor_id[0] != 0)
+            scsi->devices[i].type = scsi_dev_hd;
+        // A CD-ROM drive's model is a pointer, so it is not in the block:
+        // re-derive it from the INQUIRY identity, which is.
+        scsi->cd_drive[i] = scsi->devices[i].type == scsi_dev_cdrom
+                                ? scsi_cd_drive_by_identity((const char *)scsi->devices[i].vendor_id,
+                                                            (const char *)scsi->devices[i].product_id,
+                                                            (const char *)scsi->devices[i].revision)
+                                : NULL;
+
+        // The medium: re-opened by name.  medium_present is deliberately
+        // recomputed rather than restored -- it means "is there an image in
+        // this slot", and after a restore that is only knowable by whether
+        // the lookup succeeded.  Eject clears the image too (see
+        // scsi_eject_device), so the two cannot disagree.
+        char what[24];
+        snprintf(what, sizeof what, "SCSI id %d", i);
+        scsi->device_images[i] = checkpoint_read_image_ref(checkpoint, scsi->images, what, NULL);
+        scsi->devices[i].medium_present = scsi->device_images[i] != NULL;
+    }
+
+    // Restore buffer contents (if any). The buf.data has been allocated above. Restore its max/size/pos first.
+    system_read_checkpoint_data(checkpoint, &scsi->buf.max, sizeof(scsi->buf.max));
+    system_read_checkpoint_data(checkpoint, &scsi->buf.size, sizeof(scsi->buf.size));
+    system_read_checkpoint_data(checkpoint, &scsi->buf.pos, sizeof(scsi->buf.pos));
+    // The meaningful staged region is [0 .. pos + size): data-out fills
+    // [0..size); data-in keeps undelivered bytes at [pos..pos+size).  Grow
+    // the buffer first so transfers larger than BUF_LIMIT round-trip.
+    //
+    // max/size/pos are file content, and the staging writes index
+    // data[size++] while size < max: the buffer must cover both the
+    // staged region and max, or a crafted checkpoint is an OOB heap
+    // write.  A phase never asks for more than INT_MAX (phase_data_in/out
+    // take an int), so anything beyond that is corrupt, not big.
+    size_t used = scsi->buf.pos + scsi->buf.size;
+    size_t need = used > scsi->buf.max ? used : scsi->buf.max;
+    if (used < scsi->buf.pos || scsi->buf.size > scsi->buf.max || need > INT_MAX || !scsi_buf_ensure(scsi, need)) {
+        LOG(0, "SCSI restore: transfer buffer max=%zu size=%zu pos=%zu is not valid", scsi->buf.max, scsi->buf.size,
+            scsi->buf.pos);
+        checkpoint_set_error(checkpoint);
+        scsi->buf.max = MAX_CMD_SIZE;
+        scsi->buf.size = scsi->buf.pos = 0;
+    } else if (used && scsi->buf.data) {
+        system_read_checkpoint_data(checkpoint, scsi->buf.data, used);
+    }
+
+    // The attached 5380, if there is one: its own plain-data block, which
+    // scsi_checkpoint writes after the bus's.  It stops at the runtime
+    // pointers (scsi_internal.h).  Then the restored pin levels are
+    // re-derived (their lines change only if the block disagrees).
+    if (scsi->chip5380) {
+        checkpoint_load_prefix(checkpoint, scsi->chip5380, scsi_5380_t);
+        scsi_update_irq(scsi);
+        scsi_update_drq(scsi);
+    }
+}
+
 // ============================================================================
 // Accessors
 // ============================================================================
 
-// Return the SCSI memory-mapped I/O interface for machine-level address decode
-const memory_interface_t *scsi_get_memory_interface(scsi_t *scsi) {
-    if (!scsi || !scsi->chip5380)
-        return NULL;
-    return &scsi->chip5380->memory_interface;
+// The register port's entries (reg_port.h); the chip is reached through its
+// bus, as every 5380 call is.
+static uint8_t ncr5380_port_read(void *chip, unsigned reg, bool peek) {
+    return ncr5380_reg_read((scsi_t *)chip, reg, peek);
+}
+static void ncr5380_port_write(void *chip, unsigned reg, uint8_t value) {
+    ncr5380_reg_write((scsi_t *)chip, reg, value);
+}
+static uint8_t ncr5380_port_dack_read(void *chip, bool peek) {
+    return ncr5380_dack_read((scsi_t *)chip, peek);
+}
+static void ncr5380_port_dack_write(void *chip, uint8_t value) {
+    ncr5380_dack_write((scsi_t *)chip, value);
+}
+const reg_port8_t ncr5380_reg_port = {.read = ncr5380_port_read,
+                                      .write = ncr5380_port_write,
+                                      .dack_read = ncr5380_port_dack_read,
+                                      .dack_write = ncr5380_port_dack_write};
+
+line_t *ncr5380_irq_line(scsi_t *scsi) {
+    return scsi && scsi->chip5380 ? &scsi->chip5380->irq_line : NULL;
 }
 
-// Connect SCSI interrupt outputs to VIA2 (CB2 = /IRQ, CA2 = /DRQ)
-void scsi_set_via(scsi_t *scsi, via_t *via) {
-    if (!scsi || !scsi->chip5380)
-        return;
-    scsi->chip5380->via = via;
-}
-
-// Install a machine-specific IRQ/DRQ delivery callback (IIfx → OSS source 9).
-// Mutually exclusive with scsi_set_via; the chip emulator invokes whichever
-// is installed.
-void scsi_set_irq_callback(scsi_t *scsi, scsi_irq_fn cb, void *context) {
-    if (!scsi || !scsi->chip5380)
-        return;
-    scsi->chip5380->irq_cb = cb;
-    scsi->chip5380->irq_cb_ctx = context;
-    // Replay current state so the machine wiring observes the chip's
-    // present IRQ/DRQ before any further transitions.
-    if (cb)
-        cb(context, scsi->chip5380->irq_active, scsi->chip5380->drq_active);
+line_t *ncr5380_drq_line(scsi_t *scsi) {
+    return scsi && scsi->chip5380 ? &scsi->chip5380->drq_line : NULL;
 }
 
 // Push a single byte into scsi->buf for a data-out transfer, bypassing
@@ -1740,8 +1746,7 @@ void scsi_checkpoint(scsi_t *restrict scsi, checkpoint_t *checkpoint) {
         system_write_checkpoint_data(checkpoint, scsi->buf.data, used);
 
     // The attached 5380, if there is one: its own plain-data block, same shape.
-    // Streamed last to match the order the restore reads it (scsi_init_named
-    // for the bus, then scsi_5380_attach for the chip).  A machine either has a
+    // Streamed last, as scsi_load reads it.  A machine either has a
     // 5380 or does not, deterministically per model, so the two always agree.
     if (scsi->chip5380)
         checkpoint_save_prefix(checkpoint, scsi->chip5380, scsi_5380_t);
@@ -1984,6 +1989,7 @@ static const member_t scsi_device_members[] = {
 
 static const class_desc_t scsi_device_class = {
     .name = "scsi_device",
+    .role = "scsi_device",
     .members = scsi_device_members,
     .n_members = sizeof(scsi_device_members) / sizeof(scsi_device_members[0]),
 };
@@ -2003,28 +2009,28 @@ static DEF_GETTER(scsi_bus_attr_initiator) {
     return val_int(scsi_get_bus_initiator((scsi_t *)object_data(self)));
 }
 
-static const member_t scsi_bus_members[] = {
-    {.kind = MK_ATTR,
-     .name = "phase",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Current bus phase: bus_free, arbitration, selection, reselection, command, data_in, data_out, "
-            "status, message_in, or message_out",                                             .attr = {.type = VK_ENUM, .get = scsi_bus_attr_phase, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "target",
-     .flags = M_CAT_ADVANCED,
-     .doc = "SCSI ID the current transaction is addressing, or -1 when the bus is free",
-     .attr = {.type = VK_INT, .get = scsi_bus_attr_target, .set = NULL}                                                                                         },
-    {.kind = MK_ATTR,
-     .name = "initiator",
-     .flags = M_CAT_ADVANCED,
-     .doc = "SCSI ID that won arbitration, normally 7 (the Mac), or -1 when the bus is free",
-     .attr = {.type = VK_INT, .get = scsi_bus_attr_initiator, .set = NULL}                                                                                      },
-};
-static const class_desc_t scsi_bus_class = {
-    .name = "scsi_bus",
-    .members = scsi_bus_members,
-    .n_members = sizeof(scsi_bus_members) / sizeof(scsi_bus_members[0]),
-};
+#define SCSI_BUS_SIGNAL_MEMBERS                                                                                        \
+    {                                                                                                                  \
+        .kind = MK_ATTR,                                                                                               \
+        .name = "phase",                                                                                               \
+        .flags = M_CAT_ADVANCED,                                                                                       \
+        .doc = "Current bus phase: bus_free, arbitration, selection, reselection, command, data_in, data_out, "        \
+               "status, message_in, or message_out",                                                                   \
+        .attr = {.type = VK_ENUM, .get = scsi_bus_attr_phase, .set = NULL} \
+},                                           \
+        {.kind = MK_ATTR,                                                                                              \
+         .name = "target",                                                                                             \
+         .flags = M_CAT_ADVANCED,                                                                                      \
+         .doc = "SCSI ID the current transaction is addressing, or -1 when the bus is free",                           \
+         .attr = {.type = VK_INT, .get = scsi_bus_attr_target, .set = NULL}},                                          \
+    {                                                                                                                  \
+        .kind = MK_ATTR, .name = "initiator", .flags = M_CAT_ADVANCED,                                                 \
+        .doc = "SCSI ID that won arbitration, normally 7 (the Mac), or -1 when the bus is free", .attr = {             \
+            .type = VK_INT,                                                                                            \
+            .get = scsi_bus_attr_initiator,                                                                            \
+            .set = NULL                                                                                                \
+        }                                                                                                              \
+    }
 
 // --- devices collection: indexed children -----------------------------------
 //
@@ -2097,27 +2103,97 @@ static const arg_decl_t scsi_attach_args[] = {
     {.name = "id", .kind = VK_INT, .doc = "SCSI bus index 0..6"},
 };
 
-static const member_t scsi_members[] = {
-    {.kind = MK_ATTR,
-     .name = "loopback",
-     .doc = "Loopback test card / passive terminator",
-     .flags = 0,
-     .attr = {.type = VK_BOOL, .get = scsi_attr_loopback_get, .set = scsi_attr_loopback_set}            },
-    {.kind = MK_METHOD,
-     .name = "attach_hd",
-     .examples = EXAMPLES("machine.scsi.attach_hd \"/opfs/images/hd/data.img\" 1"),
-     .doc = "Attach a hard-disk image at the given SCSI id",
-     .method = {.args = scsi_attach_args, .nargs = 2, .result = VK_BOOL, .fn = scsi_method_attach_hd}   },
-    {.kind = MK_METHOD,
-     .name = "attach_cdrom",
-     .examples = EXAMPLES("machine.scsi.attach_cdrom \"/opfs/images/cd/install.iso\" 3"),
-     .doc = "Attach a CD-ROM image at the given SCSI id",
-     .method = {.args = scsi_attach_args, .nargs = 2, .result = VK_BOOL, .fn = scsi_method_attach_cdrom}},
-};
+#define SCSI_ATTACH_MEMBERS                                                                                            \
+    {                                                                                                                  \
+        .kind = MK_ATTR,                                                                                               \
+        .name = "loopback",                                                                                            \
+        .doc = "Loopback test card / passive terminator",                                                              \
+        .flags = 0,                                                                                                    \
+        .attr = {.type = VK_BOOL, .get = scsi_attr_loopback_get, .set = scsi_attr_loopback_set} \
+},                      \
+        {.kind = MK_METHOD,                                                                                            \
+         .name = "attach_hd",                                                                                          \
+         .examples = EXAMPLES("machine.scsi.bus.attach_hd \"/opfs/images/hd/data.img\" 1"),                            \
+         .doc = "Attach a hard-disk image at the given SCSI id",                                                       \
+         .method = {.args = scsi_attach_args, .nargs = 2, .result = VK_BOOL, .fn = scsi_method_attach_hd}},            \
+    {                                                                                                                  \
+        .kind = MK_METHOD, .name = "attach_cdrom",                                                                     \
+        .examples = EXAMPLES("machine.scsi.bus.attach_cdrom \"/opfs/images/cd/install.iso\" 3"),                       \
+        .doc = "Attach a CD-ROM image at the given SCSI id", .method = {                                               \
+            .args = scsi_attach_args,                                                                                  \
+            .nargs = 2,                                                                                                \
+            .result = VK_BOOL,                                                                                         \
+            .fn = scsi_method_attach_cdrom                                                                             \
+        }                                                                                                              \
+    }
+
+static const member_t scsi_members[] = {SCSI_ATTACH_MEMBERS};
+
+// The SCSI bus's lifecycle: its block, saved and loaded over it as built.
+static void scsi_class_life_save(void *self, checkpoint_t *cp) {
+    scsi_checkpoint((scsi_t *)self, cp);
+}
+static void scsi_class_life_load(void *self, checkpoint_t *cp) {
+    scsi_load((scsi_t *)self, cp);
+}
+static const object_life_t scsi_class_life = {.save = scsi_class_life_save, .load = scsi_class_life_load};
 
 static const class_desc_t scsi_class = {
+    .life = &scsi_class_life,
     .name = "scsi",
     .members = scsi_members,
     .n_members = sizeof(scsi_members) / sizeof(scsi_members[0]),
     .doc = "SCSI bus controller and its devices",
 };
+
+// The NCR 5380's node: the controller, with its bus under it (the disks
+// and the verbs that attach them are the bus's).
+static const class_desc_t ncr5380_class = {
+    .life = &scsi_class_life,
+    .name = "ncr5380",
+    .role = "scsi_controller",
+    .doc = "The NCR 5380 SCSI controller and the bus it drives",
+};
+
+// The other controllers' nodes: the chip's own block is a part of its
+// board's (machine_part_scsi_chip), the bus's is the bus node's.
+static const class_desc_t ncr53c96_class = {
+    .name = "ncr53c96",
+    .role = "scsi_controller",
+    .doc = "The NCR 53C9x SCSI controller and the bus it drives",
+};
+static const class_desc_t mesh_class = {
+    .name = "mesh",
+    .role = "scsi_controller",
+    .doc = "The MESH SCSI controller cell and the bus it drives",
+};
+
+void scsi_set_controller_class(scsi_t *bus, const char *chip) {
+    if (!bus || !bus->object || !chip)
+        return;
+    if (strcmp(chip, "ncr53c96") == 0)
+        object_set_class(bus->object, &ncr53c96_class);
+    else if (strcmp(chip, "mesh") == 0)
+        object_set_class(bus->object, &mesh_class);
+}
+
+// The bus's own node (see the header).
+struct object *scsi_bus_object(scsi_t *bus) {
+    return bus ? bus->bus_object : NULL;
+}
+
+// The bus's members: its signals, the terminator, and the verbs that put a
+// disk or a CD-ROM on it.
+static const member_t scsi_bus_all_members[] = {SCSI_BUS_SIGNAL_MEMBERS, SCSI_ATTACH_MEMBERS};
+static const class_desc_t scsi_bus_class = {
+    .name = "scsi_bus",
+    .role = "scsi_bus",
+    .doc = "A SCSI bus: its signals and the targets on it, by ID",
+    .members = scsi_bus_all_members,
+    .n_members = sizeof(scsi_bus_all_members) / sizeof(scsi_bus_all_members[0]),
+};
+
+// The node in the machine's tree (see the header).
+struct object *scsi_object(scsi_t *self) {
+    return self ? self->object : NULL;
+}

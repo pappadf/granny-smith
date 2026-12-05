@@ -23,7 +23,9 @@ typedef struct av_dsp av_dsp_t;
 
 // === Lifecycle ==============================================================
 
-av_dsp_t *av_dsp_init(config_t *cfg, checkpoint_t *cp);
+av_dsp_t *av_dsp_init(config_t *cfg);
+// Load a saved DSP over one as built (av_dsp_checkpoint's block).
+void av_dsp_load(av_dsp_t *d, checkpoint_t *cp);
 void av_dsp_delete(av_dsp_t *dsp);
 void av_dsp_checkpoint(av_dsp_t *dsp, checkpoint_t *cp);
 
@@ -56,5 +58,9 @@ bool av_dsp_ext1_pending(av_dsp_t *dsp);
 
 // True once the RTM has started the DSP and it has not been re-held.
 bool av_dsp_running(av_dsp_t *dsp);
+
+// Its node in the machine's tree.
+struct object;
+struct object *av_dsp_object(av_dsp_t *self);
 
 #endif // GS_MACHINES_AV_DSP_H

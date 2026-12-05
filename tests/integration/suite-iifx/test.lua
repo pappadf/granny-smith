@@ -40,21 +40,21 @@ local hd_aux = "../../data/aux/aux_3.0.1/hd160-with-aux-301.img"
 local function row_iifx_chime()
     machine.boot{model = "iifx", ram = 8192, video_card = "mdc_8_24", rom = vars.ROM}
     machine.sound.capture.start()
-    scheduler.run(12000000)
+    machine.scheduler.run(12000000)
     machine.sound.capture.stop()
     assert(machine.id == "iifx", "iifx-chime: machine.id != iifx")
     assert(machine.sound.capture.frames == 12777, F"iifx-chime: capture length ${machine.sound.capture.frames}, want 12777")
-    -- machine.oss — the IIfx has no VIA2 and no RBV, so the OSS *is* its
+    -- machine.board.oss — the IIfx has no VIA2 and no RBV, so the OSS *is* its
     -- interrupt controller.  The OSS has no mask register: a source is enabled
     -- exactly when its level register is non-zero, which is what `enabled` has
     -- to mean here.
-    assert(machine.oss.chip == "OSS", "iifx-chime: machine.oss missing")
-    assert(machine.oss.active == machine.oss.pending & machine.oss.enabled, "iifx-chime: OSS active != pending & enabled")
-    assert(#machine.oss.levels == 7, "iifx-chime: OSS level map is not IPL 1..7")
-    assert(machine.oss.levels[1].ipl == 1, "iifx-chime: OSS level map does not start at IPL 1")
-    assert(#machine.oss.source_levels == 15, "iifx-chime: OSS has 15 sources")
+    assert(machine.board.oss.chip == "OSS", "iifx-chime: machine.board.oss missing")
+    assert(machine.board.oss.active == machine.board.oss.pending & machine.board.oss.enabled, "iifx-chime: OSS active != pending & enabled")
+    assert(#machine.board.oss.levels == 7, "iifx-chime: OSS level map is not IPL 1..7")
+    assert(machine.board.oss.levels[1].ipl == 1, "iifx-chime: OSS level map does not start at IPL 1")
+    assert(#machine.board.oss.source_levels == 15, "iifx-chime: OSS has 15 sources")
     machine.sound.match("goldens/iifx-chime.wav")
-    mac.report_perf("suite-iifx/iifx-chime", scheduler.instr_count)
+    mac.report_perf("suite-iifx/iifx-chime", machine.scheduler.instr_count)
 end
 
 -- ---- iifx-608-fd ------------------------------------------------------------
@@ -74,7 +74,7 @@ local function row_iifx_608_fd()
     -- the row claimed its coverage cell against a screen with nothing on it.
     -- Found by scripts/check-goldens.py once it learned to see wait_match
     -- goldens. The real Finder is up by ~400 M here.
-    scheduler.run(300000000)
+    machine.scheduler.run(300000000)
     local spent = mac.wait_match("goldens/iifx-6.0.8-640x480x1-finder.png", 900000000, 20000000)
     assert(machine.id == "iifx", "iifx-608-fd: machine.id != iifx")
     assert(machine.ram == 32768, "iifx-608-fd: machine.ram != 32768")
@@ -85,7 +85,7 @@ local function row_iifx_608_fd()
     -- Total row spend, not $spent: with the 300 M pre-run above, the wait
     -- matches on its first poll, so $spent would be a constant 20 M and
     -- signal nothing. instr_count still moves if the boot changes.
-    mac.report_perf("suite-iifx/iifx-608-fd", scheduler.instr_count)
+    mac.report_perf("suite-iifx/iifx-608-fd", machine.scheduler.instr_count)
 end
 
 -- ---- iifx-701-fd ------------------------------------------------------------
@@ -96,7 +96,7 @@ end
 local function row_iifx_701_fd()
     machine.boot{model = "iifx", ram = 16384, video_card = "mdc_8_24", rom = vars.ROM}
     machine.floppy.drive[0].insert(sys_701)
-    scheduler.run(200000000)
+    machine.scheduler.run(200000000)
     mac.wait_stable(900000000)
     assert(machine.id == "iifx", "iifx-701-fd: machine.id != iifx")
     assert(machine.rom.id == "4147dd77", "iifx-701-fd: rom.id != 4147dd77")
@@ -117,7 +117,7 @@ local function row_iifx_701_fd()
     mac.about_box()
     mac.check_about("goldens/iifx-7.0.1-640x480x1-about.png")
     mac.report_row("7.0.1", "jmfb", "fd-boot lowmem about")
-    mac.report_perf("suite-iifx/iifx-701-fd", scheduler.instr_count)
+    mac.report_perf("suite-iifx/iifx-701-fd", machine.scheduler.instr_count)
 end
 
 -- ---- iifx-71-824gc ----------------------------------------------------------
@@ -136,7 +136,7 @@ local function row_iifx_71_824gc()
     -- the row claimed its coverage cell against a screen with nothing on it.
     -- Found by scripts/check-goldens.py once it learned to see wait_match
     -- goldens. The real Finder is up by ~400 M here.
-    scheduler.run(300000000)
+    machine.scheduler.run(300000000)
     local spent = mac.wait_match("goldens/iifx-7.1-640x480x1-824gc-finder.png", 900000000, 20000000)
     assert(machine.id == "iifx", "iifx-71-824gc: machine.id != iifx")
     assert(machine.nubus.slot[9].card.name == "Macintosh Display Card 8•24 GC", "iifx-71-824gc: slot $9 card != 8•24 GC")
@@ -148,7 +148,7 @@ local function row_iifx_71_824gc()
     -- Total row spend, not $spent: with the 300 M pre-run above, the wait
     -- matches on its first poll, so $spent would be a constant 20 M and
     -- signal nothing. instr_count still moves if the boot changes.
-    mac.report_perf("suite-iifx/iifx-71-824gc", scheduler.instr_count)
+    mac.report_perf("suite-iifx/iifx-71-824gc", machine.scheduler.instr_count)
 end
 
 -- ---- iifx-24ac-seat ---------------------------------------------------------
@@ -159,14 +159,14 @@ local function row_iifx_24ac_seat()
     -- Power-on blank is no longer all-zero (display sources cold-boot black),
     -- so compare against this machine's own blank rather than against 0.
     local blank = machine.screen.checksum()
-    scheduler.run(100000000)
+    machine.scheduler.run(100000000)
     assert(machine.id == "iifx", "iifx-24ac-seat: machine.id != iifx")
     assert(machine.nubus.slot[9].card.name == "Macintosh Display Card 24AC", "iifx-24ac-seat: slot $9 card != 24AC")
     assert(machine.nubus.slot[9].card.declrom.present, "iifx-24ac-seat: declaration ROM not present")
     assert(machine.screen.width == 640, "iifx-24ac-seat: screen.width != 640")
     assert(machine.screen.height == 480, "iifx-24ac-seat: screen.height != 480")
     assert(machine.screen.checksum() ~= blank, "iifx-24ac-seat: boot screen not visible")
-    mac.report_perf("suite-iifx/iifx-24ac-seat", scheduler.instr_count)
+    mac.report_perf("suite-iifx/iifx-24ac-seat", machine.scheduler.instr_count)
 end
 
 -- ---- iifx-75-24ac-832 -------------------------------------------------------
@@ -183,8 +183,8 @@ end
 local function row_iifx_75_24ac_832()
     machine.boot{model = "iifx", ram = 32768, video_card = "display_card_24ac", video_mode = "rgb_832x624_8bpp", rom = vars.ROM}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(hd_75, 0)
-    scheduler.run(400000000)
+    machine.scsi.bus.attach_hd(hd_75, 0)
+    machine.scheduler.run(400000000)
     mac.wait_stable(1800000000)
     assert(machine.id == "iifx", "iifx-75-24ac-832: machine.id != iifx")
     assert(machine.nubus.slot[9].card.name == "Macintosh Display Card 24AC", "iifx-75-24ac-832: slot $9 card != 24AC")
@@ -198,7 +198,7 @@ local function row_iifx_75_24ac_832()
     -- tracks the wall clock (measured 2026-07-30).
     mac.check_ex("goldens/iifx-7.5-832x624x8-24ac-finder.png", 0, 632, 20, 832)
     mac.report_row("7.5", "24ac", "hd-boot 832x624x8")
-    mac.report_perf("suite-iifx/iifx-75-24ac-832", scheduler.instr_count)
+    mac.report_perf("suite-iifx/iifx-75-24ac-832", machine.scheduler.instr_count)
 end
 
 -- ---- iifx-aux3-login --------------------------------------------------------
@@ -209,15 +209,15 @@ end
 local function row_iifx_aux3_login()
     machine.boot{model = "iifx", ram = 16384, video_card = "mdc_8_24", rom = vars.ROM}
     machine.rtc.time = "2026-04-26T21:30:36"
-    machine.scsi.attach_hd(hd_aux, 0)
-    scheduler.run(1500000000)
+    machine.scsi.bus.attach_hd(hd_aux, 0)
+    machine.scheduler.run(1500000000)
     assert(machine.id == "iifx", "iifx-aux3-login: machine.id != iifx")
     assert(machine.rom.id == "4147dd77", "iifx-aux3-login: rom.id != 4147dd77")
     assert(machine.screen.width == 640, "iifx-aux3-login: screen.width != 640")
     assert(machine.screen.height == 480, "iifx-aux3-login: screen.height != 480")
     mac.check_ex("goldens/iifx-aux3-640x480x1-login.png", 240, 318, 258, 323)
     mac.report_row("A/UX 3.0.1", "jmfb", "hd-boot login-prompt")
-    mac.report_perf("suite-iifx/iifx-aux3-login", scheduler.instr_count)
+    mac.report_perf("suite-iifx/iifx-aux3-login", machine.scheduler.instr_count)
 end
 
 -- ---- iifx-8m ----------------------------------------------------------------
@@ -237,17 +237,17 @@ end
 -- the sized memory is actually usable, not merely counted.
 local function row_iifx_8m()
     machine.boot{model = "iifx", ram = 8192, video_card = "mdc_8_24", rom = vars.ROM}
-    machine.scsi.attach_hd(hd_608, 0)
-    scheduler.run(400000000)
+    machine.scsi.bus.attach_hd(hd_608, 0)
+    machine.scheduler.run(400000000)
     assert(machine.ram == 8192, "iifx-8m: machine.ram != 8192")
-    assert(debug.mac.globals.read("MemTop") == 0x800000, F"iifx-8m: RAM sizing incomplete (MemTop=${debug.mac.globals.read(\"MemTop\"):08x}, PC=${machine.cpu.pc:08x})")
+    assert(machine.debug.mac.globals.read("MemTop") == 0x800000, F"iifx-8m: RAM sizing incomplete (MemTop=${machine.debug.mac.globals.read(\"MemTop\"):08x}, PC=${machine.cpu.pc:08x})")
     mac.wait_stable(900000000)
     assert(machine.screen.width == 640, "iifx-8m: screen.width != 640")
     assert(machine.screen.height == 480, "iifx-8m: screen.height != 480")
     assert(machine.screen.depth == 1, "iifx-8m: screen.depth != 1")
     mac.check("goldens/iifx-6.0.8-640x480x1-8m-finder.png")
     mac.report_row("6.0.8", "mdc_8_24", "hd-boot 8m-post")
-    mac.report_perf("suite-iifx/iifx-8m", scheduler.instr_count)
+    mac.report_perf("suite-iifx/iifx-8m", machine.scheduler.instr_count)
 end
 
 -- ---- iifx-checkpoint ---------------------------------------------------------
@@ -274,10 +274,10 @@ local function row_iifx_checkpoint()
     assert(checkpoint.load(F"${vars.WORK_DIR}/suite-iifx.gsc"), "iifx-checkpoint: load failed")
     assert(machine.ram == 16384, "iifx-checkpoint: restored RAM size wrong")
     assert(machine.id == "iifx", "iifx-checkpoint: restored machine.id wrong")
-    scheduler.run(5000000)
+    machine.scheduler.run(5000000)
     mac.wait_stable(400000000)
     mac.check("goldens/iifx-7.0.1-640x480x1-finder.png")
-    mac.report_perf("suite-iifx/iifx-checkpoint", scheduler.instr_count)
+    mac.report_perf("suite-iifx/iifx-checkpoint", machine.scheduler.instr_count)
 end
 
 -- ---- row dispatch -----------------------------------------------------------

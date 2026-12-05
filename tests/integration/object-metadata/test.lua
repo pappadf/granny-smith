@@ -19,7 +19,7 @@ assert(d0.type.enum == nil, "d0 has no enum table")
 assert(#d0.doc > 0, "d0 has a doc")
 
 -- Method: args with their own type descriptors, and the result.
-local add = member_of(debug.breakpoints.meta.members(), "add")
+local add = member_of(machine.debug.breakpoints.meta.members(), "add")
 assert(add.kind == "method", "add is a method")
 assert(#add.args == 3, "add has three arguments")
 assert(add.args[1].name == "addr", "first argument")
@@ -49,17 +49,17 @@ local mach = member_of(meta.members(), "machine")
 assert(mach.domain == "machine", "machine domain")
 local at = member_of(meta.members(), "appletalk")
 assert(at.domain == "network", "appletalk domain")
-local sch = member_of(meta.members(), "scheduler")
-assert(sch.domain == "emulator", "scheduler domain")
+local pac = member_of(meta.members(), "pacing")
+assert(pac.domain == "emulator", "pacing domain")
 
 -- A lookup-backed child of a collection entry has the entry's path.  (Id 2:
 -- the IIcx's id 3 is its CD bay, which takes only the CD-ROM drive.)
-machine.scsi.attach_hd("../../data/systems/System_6_0_8.dsk", 2)
-assert(machine.scsi.device[2].image.meta.path == "machine.scsi.device[2].image", "lookup child path")
+machine.scsi.bus.attach_hd("../../data/systems/System_6_0_8.dsk", 2)
+assert(machine.scsi.bus.device[2].image.meta.path == "machine.scsi.bus.device[2].image", "lookup child path")
 
 -- Tiers: statistics and plumbing.
-local _m6 = member_of(scheduler.meta.members(), "cycles")
-assert(_m6.category == "advanced", "scheduler.cycles is advanced")
+local _m6 = member_of(machine.scheduler.meta.members(), "cycles")
+assert(_m6.category == "advanced", "machine.scheduler.cycles is advanced")
 local _m7 = member_of(machine.cpu.meta.members(), "vbr")
 assert(_m7.category == "advanced", "cpu.vbr is advanced")
 local _m8 = member_of(shell.meta.members(), "complete")
@@ -86,12 +86,12 @@ local p = shell.complete("machine.floppy.drive[0].insert foo", 34, true)
 assert(p.context.method == "machine.floppy.drive[0].insert", "context method")
 assert(p.context.arg_index == 0, "positional slot")
 assert(p.context.arg_name == "path", "positional name")
-local n = shell.complete("debug.breakpoints.add 0x10 space=p", 34, true)
+local n = shell.complete("machine.debug.breakpoints.add 0x10 space=p", 42, true)
 assert(n.context.arg_index == 2, "a name= argument names its declared slot")
 assert(n.context.arg_name == "space", "name= slot name")
-local q = shell.complete("debug.breakpoints.add 0x10 space=physical 1", 43, true)
+local q = shell.complete("machine.debug.breakpoints.add 0x10 space=physical 1", 51, true)
 assert(q.context.arg_index == 1, "name= words do not count as positionals")
-assert(gs.str(shell.complete("fi", 2).candidates) == "[files.]", "without detail the result is unchanged")
+assert(gs.str(shell.complete("fil", 3).candidates) == "[files.]", "without detail the result is unchanged")
 
 -- === shell.highlight on the live tree ======================================
 -- `flopy` does not resolve: it and everything after it are unknown.
@@ -104,20 +104,20 @@ assert(h[3].class == "unknown", "drive after it is unknown too")
 local h2 = shell.highlight("machine.floppy.drive[0].insert /tmp/x.img writable=true")
 assert(h2[7].class == "method", "insert resolves to a method")
 assert(h2[8].class == "attribute", "a name= argument")
-local h3 = shell.highlight("scheduler.mode = turbo")
+local h3 = shell.highlight("machine.scheduler.mode = turbo")
 assert(h3[(#h3 - 1) + 1].class == "enum", "an enum attribute's value")
 
 -- === shell.usage: signature spans, and the golden texts =====================
-local u = shell.usage("debug.breakpoints.add")
-assert(u.signature == "debug.breakpoints.add <addr> [condition] [space: logical | physical]", "signature")
-assert(u.arg_spans[1][1] == 22, "first span start")
-assert(u.arg_spans[1][2] == 28, "first span end")
-for _, path in ipairs({"debug.breakpoints.add", "machine.floppy.drive[0].insert", "scheduler.mode", "machine.cpu.d0", "machine.floppy"}) do
+local u = shell.usage("machine.debug.breakpoints.add")
+assert(u.signature == "machine.debug.breakpoints.add <addr> [condition] [space: logical | physical]", "signature")
+assert(u.arg_spans[1][1] == 30, "first span start")
+assert(u.arg_spans[1][2] == 36, "first span end")
+for _, path in ipairs({"machine.debug.breakpoints.add", "machine.floppy.drive[0].insert", "machine.scheduler.mode", "machine.cpu.d0", "machine.floppy"}) do
     echo(F"=== USAGE ${path}")
     echo(F"${shell.usage(path).text}")
 end
 echo("=== END")
-assert(help("debug.breakpoints.add") == shell.usage("debug.breakpoints.add").text, "help prints the usage text")
+assert(help("machine.debug.breakpoints.add") == shell.usage("machine.debug.breakpoints.add").text, "help prints the usage text")
 
 echo("object-metadata-ok")
 quit()

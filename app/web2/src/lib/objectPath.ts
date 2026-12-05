@@ -1,9 +1,9 @@
-// Object-model paths as the shell writes them (`machine.scsi.device[3]`,
+// Object-model paths as the shell writes them (`machine.scsi.bus.device[3]`,
 // `log.category["scsi"]`).
 
 // The path prefixes a node's path passes through, outermost first:
-// `machine.scsi.device[3].image` → machine, machine.scsi,
-// machine.scsi.device, machine.scsi.device[3], machine.scsi.device[3].image.
+// `machine.scsi.bus.device[3].image` → machine, machine.scsi, machine.scsi.bus,
+// machine.scsi.bus.device, machine.scsi.bus.device[3], machine.scsi.bus.device[3].image.
 export function pathPrefixes(path: string): string[] {
   const out: string[] = [];
   let i = 0;

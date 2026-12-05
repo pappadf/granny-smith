@@ -633,9 +633,9 @@ int profile_floppy_count(const hw_profile_t *p);
 // count (positions left empty are not built), else the profile's.
 int machine_floppy_count(const struct config *cfg);
 // Build SCSI bus `bus_id` (the object name, "scsi" / "scsi2") with the
-// configuration's CD-ROM drives on it; a restore brings its drives back from
-// the bus's own block.
-struct scsi *machine_scsi_bus_init(struct config *cfg, checkpoint_t *cp, const char *bus_id);
+// configuration's CD-ROM drives on it; a load restores its device records
+// over them (scsi_load).
+struct scsi *machine_scsi_bus_init(struct config *cfg, const char *bus_id);
 // The CD-ROM drive model storage entry `d` is built as: the model it names,
 // else the profile's (NULL when the machine takes no CD-ROM drive).
 const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const machine_storage_dev_t *d);
@@ -673,6 +673,17 @@ struct image *system_media_image_scsi_bus(struct scsi *bus, int unit);
 // include) so subsystem *_init code can attach hardware to it instead of the
 // root.  Lazily created; a process-singleton that outlives every cfg.
 struct object *machine_object(void);
+
+// The expansion buses whose slots sit under the node that decodes them.
+enum { MACHINE_SLOTS_NUBUS, MACHINE_SLOTS_PCI, MACHINE_SLOTS_KINDS };
+#define MACHINE_SLOT_BUSES 4
+
+// The node that decodes the slots of `kind`'s bus `bus` (the board's NuBus
+// bridge, a PCI host bridge), their parent; NULL where the board named none.
+struct object *machine_slot_holder(struct config *cfg, int kind, int bus);
+
+// Name `node` as what decodes the slots of `kind`'s bus `bus` (bus -1: every bus).
+void machine_set_slot_holder(struct config *cfg, int kind, int bus, struct object *node);
 
 // Set the machine node's display label to the active model name
 // ("Macintosh IIcx"), or NULL to clear it back to the bare "machine" segment.

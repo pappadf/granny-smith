@@ -1,24 +1,24 @@
 -- A recording across a new machine (see config.mk).
 
 machine.rtc.time = 3000000000
-scheduler.run(3000000)
+machine.scheduler.run(3000000)
 local cp = F"${vars.WORK_DIR}/swap.gscp"
 checkpoint.save(cp)
 
 local base = F"${vars.WORK_DIR}/swap.mkv"
 recorder.start(base)
-scheduler.run(3000000)
+machine.scheduler.run(3000000)
 local units = recorder.units
 -- A checkpoint load: the same machine shape, a cut in the same file
 assert(checkpoint.load(cp), "checkpoint.load")
 assert(recorder.active and recorder.segments == 1, "a fitting checkpoint load stays in the file")
 assert(recorder.units == units, "the load itself completes no frame-units")
-scheduler.run(3000000)
+machine.scheduler.run(3000000)
 assert(recorder.units > units, "the clock carries on after the load")
 -- A boot: always the next segment
 machine.boot{model = "plus", ram = 1024, rom = vars.ROM}
 assert(recorder.active and recorder.segments == 2, F"machine.boot made ${recorder.segments} segments, want 2")
-scheduler.run(3000000)
+machine.scheduler.run(3000000)
 local frames = recorder.frames
 assert(recorder.units == frames, "full rate: a frame per frame-unit throughout")
 local paths = recorder.stop()
@@ -38,7 +38,7 @@ end
 -- Shutting the machine down mid-recording finalises the file
 local last = F"${vars.WORK_DIR}/shutdown.mkv"
 recorder.start(last)
-scheduler.run(1000000)
+machine.scheduler.run(1000000)
 machine.shutdown()
 assert(not recorder.active, "the recording ended with the machine")
 assert(recorder.path == last, F"recorder.path names the last file (${recorder.path})")

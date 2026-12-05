@@ -76,6 +76,7 @@ struct sound {
     uint16_t scan_idx; // next buffer word the PWM scan reads (0..369)
     uint16_t scan_left; // scan batch events remaining in the current frame
     uint64_t scan_anchor; // scheduler cycle count at the frame's VBL
+    bool main_buffer; // PA3 vSndPg2 as the chip last saw it: the main buffer, else the alternate
     // Pointers / transient state last (excluded from checkpoint)
     uint16_t *buffer;
     memory_map_t *mem; // Memory map for buffer access
@@ -102,6 +103,7 @@ static void sound_flush(sound_t *sound);
 // mirror the way CPU accesses do).
 void sound_use_buffer(sound_t *sound, bool main) {
     uint32_t top = memory_ram_size(sound->mem);
+    sound->main_buffer = main;
     if (main) {
         // [2] the address of the main sound buffer is top of ram - 0x300
         sound->buffer = (uint16_t *)ram_native_pointer(sound->mem, top - MAIN_BUF_FROM_TOP);
@@ -284,7 +286,7 @@ static uint64_t plus_snd_overruns(void *ctx) {
 CHECKPOINT_PREFIX(sound_t, buffer);
 
 // Initializes the sound subsystem
-sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *checkpoint) {
+sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler) {
     sound_t *sound = (sound_t *)malloc(sizeof(sound_t));
 
     if (sound == NULL)
@@ -309,13 +311,6 @@ sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *che
     audio_out_open(SOUND_SRC_RATE_HZ, 1);
 
     // Load from checkpoint if provided
-    if (checkpoint) {
-        // Read contiguous plain-data portion of sound_t (everything before pointer(s)).
-        // Do NOT restore buffer contents here; RAM is checkpointed separately and
-        // already contains both main and alternate buffers. VIA outputs will also
-        // re-drive buffer selection, volume and enable after device init.
-        checkpoint_load_prefix(checkpoint, sound, sound_t);
-    }
 
     // Object-tree binding — instance_data is the sound itself.
     const sound_surface_t surface = {
@@ -331,9 +326,19 @@ sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler, checkpoint_t *che
         .set_volume = plus_snd_set_volume,
         .ctx = sound,
     };
-    sound->object = sound_object_new(&surface);
+    sound->object = sound_object_new_as(&surface, "pwm_sound");
 
     return sound;
+}
+
+// Load a saved sound over one as built (sound_init without its checkpoint).
+void sound_load(sound_t *sound, checkpoint_t *checkpoint) {
+    // Read contiguous plain-data portion of sound_t (everything before pointer(s)).
+    // Do NOT restore buffer contents here; RAM is checkpointed separately and
+    // already contains both main and alternate buffers.  The buffer the chip
+    // plays is its own state (main_buffer); the pointer follows it.
+    checkpoint_load_prefix(checkpoint, sound, sound_t);
+    sound_use_buffer(sound, sound->main_buffer);
 }
 
 // Frees resources associated with the sound subsystem
@@ -368,3 +373,8 @@ void sound_checkpoint(sound_t *restrict sound, checkpoint_t *checkpoint) {
 //
 // instance_data is the sound_t* itself; lifetime is tied to
 // sound_init / sound_delete.
+
+// The sound node in the machine's tree (see the header).
+struct object *sound_object(sound_t *sound) {
+    return sound ? sound->object : NULL;
+}

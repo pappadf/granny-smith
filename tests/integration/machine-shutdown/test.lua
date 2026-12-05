@@ -11,7 +11,7 @@ assert(machine.created, "the harness booted a Plus")
 assert(files.create(F"${vars.WORK_DIR}/scratch.fd", "floppy", "800K"), "blank floppy created")
 machine.floppy.drive[0].insert(F"${vars.WORK_DIR}/scratch.fd", true)
 assert(machine.floppy.drive[0].present, "floppy inserted")
-scheduler.run(2000000)
+machine.scheduler.run(2000000)
 assert(appletalk.node_id ~= 0, "the running machine is on the AppleTalk cable")
 
 -- --- Shut down: no machine is left. -----------------------------------------
@@ -28,7 +28,7 @@ assert(machine.boot("plus", 4096, vars.ROM), "machine.boot after shutdown")
 assert(machine.created, "a machine again")
 assert(machine.id == "plus", "machine.id after the new boot")
 assert(gs.try(function() return machine.floppy.drive[0].present end, false) == false, "the new machine's drive is empty")
-scheduler.run(2000000)
+machine.scheduler.run(2000000)
 assert(machine.cpu.pc ~= 0, "the new machine runs")
 
 quit()

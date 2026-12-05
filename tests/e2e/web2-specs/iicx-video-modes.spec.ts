@@ -77,14 +77,14 @@ const MODES: VideoMode[] = (process.env.IICX_VIDEO_MODES?.split(',').map((s) => 
   .map((id) => ALL_MODES.find((m) => m.id === id))
   .filter((m): m is VideoMode => !!m);
 
-// Read machine.cpu.instr_count / scheduler.running through the terminal.
+// Read machine.cpu.instr_count / machine.scheduler.running through the terminal.
 // Each probe uses a fresh key so stale echoes can't satisfy the match. The
 // disassembly prompt redraws the input line while running, so the echoed
 // `key=…` value line is what we match, not the prompt.
 async function probeState(page: Page): Promise<{ instr: number; running: boolean } | null> {
   const m = await terminalEcho(
     page,
-    '${machine.cpu.instr_count},${scheduler.running}',
+    '${machine.cpu.instr_count},${machine.scheduler.running}',
     '(\\d+),(true|false)',
   );
   if (!m) return null;
@@ -99,13 +99,13 @@ async function currentState(page: Page): Promise<{ instr: number; running: boole
   throw new Error('terminal state probe never answered');
 }
 
-// Issue `scheduler.run <budget>` and wait until the run-stop event fired
+// Issue `machine.scheduler.run <budget>` and wait until the run-stop event fired
 // (instr_count advanced past floor and the scheduler halted). Re-issues the
 // run if the submission was dropped (instr not advancing while stopped).
 async function runBudget(page: Page, budget: number): Promise<void> {
   const before = await currentState(page);
   const floor = before.instr + budget;
-  await terminalRun(page, `scheduler.run ${budget}`);
+  await terminalRun(page, `machine.scheduler.run ${budget}`);
   let lastInstr = before.instr;
   let stalls = 0;
   await expect
@@ -117,7 +117,7 @@ async function runBudget(page: Page, budget: number): Promise<void> {
         if (!s.running && s.instr === lastInstr) {
           if (++stalls >= 3) {
             stalls = 0;
-            await terminalRun(page, `scheduler.run ${floor - s.instr}`);
+            await terminalRun(page, `machine.scheduler.run ${floor - s.instr}`);
           }
         } else {
           stalls = 0;
@@ -187,7 +187,7 @@ for (const mode of MODES) {
     // past the splash. Then turbo (a mode change only; it does not resume).
     await page.locator('button.ptab[data-tab="terminal"]').click();
     await expect(page.locator('.console')).toBeVisible({ timeout: 15_000 });
-    await terminalRun(page, 'scheduler.stop');
+    await terminalRun(page, 'machine.scheduler.stop');
     await expect
       .poll(async () => (await currentState(page)).running, { timeout: 15_000, intervals: [500] })
       .toBe(false);

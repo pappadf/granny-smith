@@ -73,7 +73,9 @@ typedef irq_fn bmac_irq_fn;
 
 // `mac` is the station address the EEPROM holds (and Open Firmware copies
 // into the device tree's `local-mac-address`).
-bmac_t *bmac_init(checkpoint_t *cp, const uint8_t mac[6]);
+bmac_t *bmac_init(const uint8_t mac[6]);
+// Load a saved BMAC over one as built (bmac_checkpoint's block).
+void bmac_load(bmac_t *b, checkpoint_t *cp);
 void bmac_delete(bmac_t *b);
 void bmac_checkpoint(bmac_t *b, checkpoint_t *cp);
 

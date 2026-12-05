@@ -137,7 +137,16 @@ sched_cpu_if_t cpu_sched_if(struct cpu *cpu);
 
 // Create and initialize a scheduler, optionally restoring from checkpoint.
 // The interface struct is copied; every entry must be non-NULL.
-struct scheduler *scheduler_init(const sched_cpu_if_t *cpu, checkpoint_t *checkpoint);
+struct scheduler *scheduler_init(const sched_cpu_if_t *cpu);
+
+// What a saved event names its source by: the path of the object whose state
+// `source` is, written into `buf` (false: none; the type's name is used).
+typedef bool (*scheduler_source_key_fn)(void *ctx, void *source, char *buf, size_t size);
+
+// Key saved events by their source's object (the machine's part list).
+void scheduler_set_source_key(struct scheduler *s, scheduler_source_key_fn fn, void *ctx);
+// Load a saved scheduler over one as built (scheduler_checkpoint's block).
+void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint);
 
 // Free all resources associated with a scheduler instance
 void scheduler_delete(struct scheduler *s);
@@ -233,6 +242,11 @@ void remove_event_by_data(struct scheduler *restrict s, event_callback_t callbac
 // Register a new event type for checkpoint save/restore
 void scheduler_new_event_type(struct scheduler *s, const char *source_name, void *source, const char *event_name,
                               event_callback_t callback);
+// Register an event type a checkpoint never carries: a run's stop, a
+// debugger aid, a host-side timer.  Its pending events are left out of a
+// save, and a checkpoint that holds one is refused.
+void scheduler_new_unsaved_event_type(struct scheduler *s, const char *source_name, void *source,
+                                      const char *event_name, event_callback_t callback);
 
 // Time and cycle queries
 
@@ -367,7 +381,7 @@ typedef struct {
 void scheduler_perf_take(struct scheduler *s, scheduler_perf_t *out);
 
 // Emit the speed event for the current effective speed, whether or not it
-// changed.  The swap step calls it: the speed a machine settled on while it
+// changed.  The install step calls it: the speed a machine settled on while it
 // was built was not announced (event_hold).
 void scheduler_announce_speed(struct scheduler *s);
 
@@ -393,5 +407,10 @@ uint64_t scheduler_instr_count(struct scheduler *s);
 // Reconcile sprint counters (called from IRQ handlers to stabilize accounting).
 // NULL (a machine without its scheduler yet) is a no-op.
 void cpu_reschedule(struct scheduler *s);
+
+// The scheduler's node, machine.scheduler (its checkpoint part is keyed by
+// the node's path).
+struct object;
+struct object *scheduler_object(struct scheduler *s);
 
 #endif // SCHEDULE_H

@@ -14,7 +14,7 @@
 //   * ROMBase is $40800000 (MDUtable; the reset PC is $4080002A), though
 //     the MDU repeats the ROM through all of $40000000-$4FFFFFFF.
 //   * Interrupts: RBV's combined IFR drives IPL 2 (replacing VIA2); SCSI
-//     IRQ/DRQ route through the RBV via scsi_set_irq_callback (no VIA2).
+//     IRQ/DRQ lines route to the RBV (no VIA2).
 //   * Soft power-off: RBV RvPowerOff (RvDataB bit 2) instead of VIA2 PB2.
 //   * Built-in video: a NuBus pseudo-card whose frame buffer is the bottom
 //     of Bank A (physical 0; the ROM maps $FBB08000 there); depth follows
@@ -134,25 +134,21 @@ static void iici_memory_layout_init(config_t *cfg) {
     iici_split_ram_banks(ram_size, &bank_a_size, &bank_b_size);
 
     uint8_t *bank_b = ram_base + bank_a_size;
-    m68k_board_map_mirrored(0, IICI_BANK_B_PHYS >> MEM_PAGE_SHIFT, ram_base, bank_a_size >> MEM_PAGE_SHIFT,
-                            page_fill_68k, true);
-    m68k_board_map_mirrored(IICI_BANK_B_PHYS >> MEM_PAGE_SHIFT, IICI_BANK_WINDOW >> MEM_PAGE_SHIFT, bank_b,
-                            bank_b_size >> MEM_PAGE_SHIFT, page_fill_68k, true);
+    if (bank_a_size >= MEM_PAGE_SIZE)
+        memory_claim_host(cfg->memory_map, 0, IICI_BANK_B_PHYS, ram_base, bank_a_size & ~(uint32_t)MEM_PAGE_MASK, true,
+                          1, "RAM bank A");
+    if (bank_b_size >= MEM_PAGE_SIZE)
+        memory_claim_host(cfg->memory_map, IICI_BANK_B_PHYS, IICI_BANK_WINDOW, bank_b,
+                          bank_b_size & ~(uint32_t)MEM_PAGE_MASK, true, 1, "RAM bank B");
 
     // Teach the PMMU-side physical resolver the same two-bank layout so
     // table walks and TLB fills resolve Bank B (no-op when bank_b_size == 0
     // — but ram_a_size must still be set so window mirroring resolves).
     mmu_set_ram_bank_b(st->mmu, bank_a_size, bank_b, IICI_BANK_B_PHYS, bank_b_size, IICI_BANK_WINDOW);
 
-    uint32_t rom_pages = rom_size >> MEM_PAGE_SHIFT;
-    uint32_t rom_start_page = IICI_ROM_START >> MEM_PAGE_SHIFT;
-    uint32_t rom_end_page = IICI_ROM_END >> MEM_PAGE_SHIFT;
-    if (rom_pages > 0) {
-        for (uint32_t p = rom_start_page; p < rom_end_page && p < g_page_count; p++) {
-            uint32_t offset_in_rom = (p - rom_start_page) % rom_pages;
-            page_fill_68k(p, rom_data + (offset_in_rom << MEM_PAGE_SHIFT), false);
-        }
-    }
+    if (rom_size >= MEM_PAGE_SIZE)
+        memory_claim_host(cfg->memory_map, IICI_ROM_START, IICI_ROM_END - IICI_ROM_START, rom_data, rom_size, false, 1,
+                          "ROM");
 
     board_io_fill_interface(&st->io_interface);
     memory_map_add(cfg->memory_map, IICI_IO_BASE, IICI_IO_SIZE, "I/O", &st->io_interface, &st->mdu_io);
@@ -161,9 +157,10 @@ static void iici_memory_layout_init(config_t *cfg) {
     // Mode-24 slot aliases into the page table — same machinery as the IIcx
     // VRAM/Mode-24 handling.  The built-in video needs none: its frame buffer
     // is Bank A RAM, which the guest reaches through its own PMMU tables.
-    mmu_host_regions_fill_pages(st->mmu, page_fill_68k, /*mode24_alias*/ true);
+    mmu_host_regions_fill_pages(st->mmu, page_set_68k_lazy, /*mode24_alias*/ true);
 
     m68k_board_overlay_init_line(&st->overlay, cfg, cfg->machine->name);
+    m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
 

@@ -58,30 +58,30 @@ local target = F"${vars.WORK_DIR}/mklinux-single.img"
 -- so the path has to be walked in steps with guest ticks between them; a warp
 -- from press point to release point reads as a click and drops the drag.
 local function drag(x1, y1, x2, y2)
-    machine.adb.mouse.move(x1, y1, "global")
+    machine.input.mouse.move(x1, y1, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(10)
-    machine.adb.mouse.move((x1 + (x2 - x1) // 4), (y1 + (y2 - y1) // 4), "global")
+    machine.input.mouse.move((x1 + (x2 - x1) // 4), (y1 + (y2 - y1) // 4), "global")
     mac.run_ticks(8)
-    machine.adb.mouse.move((x1 + (x2 - x1) // 2), (y1 + (y2 - y1) // 2), "global")
+    machine.input.mouse.move((x1 + (x2 - x1) // 2), (y1 + (y2 - y1) // 2), "global")
     mac.run_ticks(8)
-    machine.adb.mouse.move((x1 + 3 * (x2 - x1) // 4), (y1 + 3 * (y2 - y1) // 4), "global")
+    machine.input.mouse.move((x1 + 3 * (x2 - x1) // 4), (y1 + 3 * (y2 - y1) // 4), "global")
     mac.run_ticks(8)
-    machine.adb.mouse.move(x2, y2, "global")
+    machine.input.mouse.move(x2, y2, "global")
     mac.run_ticks(12)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(10)
 end
 
 -- Option-double-click: open the folder AND close the window it lives in, so the
 -- screen never accumulates windows the later coordinates are measured against.
 local function option_double_click(x, y)
-    machine.adb.keyboard.down("option")
+    machine.input.keyboard.down("option")
     mac.run_ticks(6)
     mac.double_click(x, y)
     mac.run_ticks(10)
-    machine.adb.keyboard.up("option")
+    machine.input.keyboard.up("option")
     mac.run_ticks(10)
 end
 
@@ -89,30 +89,30 @@ end
 -- release.  A plain click() cannot do this — the Menu Manager tracks the
 -- selection while the button is held.
 local function menu_pick(title_x, title_y, item_x, item_y)
-    machine.adb.mouse.move(100, 300, "global")
+    machine.input.mouse.move(100, 300, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.move(title_x, title_y, "global")
+    machine.input.mouse.move(title_x, title_y, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(40)
-    machine.adb.mouse.move(item_x, item_y, "global")
+    machine.input.mouse.move(item_x, item_y, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(60)
 end
 
 local function cmd_key(code)
-    machine.adb.keyboard.down("command")
+    machine.input.keyboard.down("command")
     mac.run_ticks(6)
-    machine.adb.keyboard.press(code)
+    machine.input.keyboard.press(code)
     mac.run_ticks(6)
-    machine.adb.keyboard.up("command")
+    machine.input.keyboard.up("command")
     mac.run_ticks(20)
 end
 
 local function shut_down()
     menu_pick(233, 9, 250, 140)
-    scheduler.run(500000000)
+    machine.scheduler.run(500000000)
 end
 
 -- One pdisk command line.
@@ -128,9 +128,9 @@ end
 -- ` /dev/scsi0.1`, which pdisk answered with "No such command (/)" and then
 -- failed every command after it.
 local function pdisk_line(text, steady)
-    scheduler.run(steady)
-    machine.adb.keyboard.type(text)
-    scheduler.run(300000000)
+    machine.scheduler.run(steady)
+    machine.input.keyboard.type(text)
+    machine.scheduler.run(300000000)
 end
 
 -- --- phase 1: the bus --------------------------------------------------------
@@ -147,28 +147,28 @@ local function phase1_boot()
     -- — so a file this phase creates and a later phase modifies keeps
     -- crDat < mdDat.
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
-    machine.rtc.time = 0xE1000000
-    machine.scsi.attach_hd(host_hd, 0)
-    machine.scsi.attach_hd(target, 1)
-    machine.scsi.attach_cdrom(dr3_iso, 3)
+    machine.board.amic.rtc.time = 0xE1000000
+    machine.board.amic.scsi[0].bus.attach_hd(host_hd, 0)
+    machine.board.amic.scsi[0].bus.attach_hd(target, 1)
+    machine.board.amic.scsi[0].bus.attach_cdrom(dr3_iso, 3)
 
-    assert(machine.scsi.device[1].type == "hd", "SCSI 1 is not a hard disk")
-    assert(not machine.scsi.device[1].read_only, "SCSI 1 target drive is read-only")
+    assert(machine.board.amic.scsi[0].bus.device[1].type == "hd", "SCSI 1 is not a hard disk")
+    assert(not machine.board.amic.scsi[0].bus.device[1].read_only, "SCSI 1 target drive is read-only")
     -- The DR3 image is a bare hybrid ISO — zeros at block 0, HFS at 1024,
     -- ISO9660 at 32768 — so it attaches at the 2048-byte CD default rather than
     -- at a block size read from a Driver Descriptor Map.  It still mounts:
     -- system.c reads a DDM only when the 'ER' signature is there.
-    assert(machine.scsi.device[3].block_size == 2048, F"SCSI 3 block_size ${machine.scsi.device[3].block_size}, want 2048 (the DDM-less CD default)")
+    assert(machine.board.amic.scsi[0].bus.device[3].block_size == 2048, F"SCSI 3 block_size ${machine.board.amic.scsi[0].bus.device[3].block_size}, want 2048 (the DDM-less CD default)")
     -- The target is RAW.  Phase 2 starts from a blank disk.
     assert(not gs.ok(function() return files.partmap(target) end), "the target drive already carries a partition map")
 
     -- suite-pdm's boot_pdm_75() recipe: chip init and bus scan (no spin-up
     -- wait: the machine's PRAM disables it), then boot blocks, CFM init, the
     -- extensions parade and the Finder.
-    scheduler.run(360000000)
-    scheduler.run(1200000000)
+    machine.scheduler.run(360000000)
+    machine.scheduler.run(1200000000)
     mac.wait_stable(900000000)
-    assert(debug.mac.globals.read("BootDrive") ~= 0, "BootDrive == 0 (no startup device)")
+    assert(machine.debug.mac.globals.read("BootDrive") ~= 0, "BootDrive == 0 (no startup device)")
     assert(machine.cpu.mmu.peek(0xAF0, 2) == 0, F"system error ${machine.cpu.mmu.peek(0xAF0, 2)} during boot")
     mac.check_ex("host-desktop.png", 0, 440, 20, 640)
 end
@@ -183,7 +183,7 @@ local function phase2_drive_setup()
     mac.check_ex("cd-utilities.png", 0, 440, 20, 640)
 
     mac.double_click(50, 155) -- Drive Setup 1.5
-    scheduler.run(800000000)
+    machine.scheduler.run(800000000)
     mac.wait_stable(2500000000)
     -- `Macintosh HD` at ID 0, `<not initialized>` at ID 1, `<CD-ROM drive>` at
     -- ID 3 — Apple's own formatter enumerating our emulated HD160SC as a drive
@@ -200,13 +200,13 @@ local function phase2_drive_setup()
 
     -- Partitioning Scheme -> `1 Partition`: one Mac OS volume spanning the
     -- drive, which the next step shrinks.
-    machine.adb.mouse.move(250, 97, "global")
+    machine.input.mouse.move(250, 97, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(50)
-    machine.adb.mouse.move(220, 128, "global")
+    machine.input.mouse.move(220, 128, "global")
     mac.run_ticks(40)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(60)
     mac.wait_stable(900000000)
 
@@ -215,23 +215,23 @@ local function phase2_drive_setup()
     -- 40 MB AND `Extra`, Type **Unallocated**, 129 MB — Drive Setup declining
     -- to spread the volume over the whole drive is what leaves pdisk somewhere
     -- to put root and swap.
-    machine.adb.keyboard.type("40")
-    scheduler.run(60000000)
-    machine.adb.keyboard.press("Tab")
-    scheduler.run(200000000)
+    machine.input.keyboard.type("40")
+    machine.scheduler.run(60000000)
+    machine.input.keyboard.press("Tab")
+    machine.scheduler.run(200000000)
     mac.wait_stable(900000000)
     mac.check_ex("unallocated.png", 0, 440, 20, 640)
 
     mac.click(454, 355) -- OK
     mac.wait_stable(900000000)
     mac.click(280, 249) -- Initialize
-    scheduler.run(1200000000)
+    machine.scheduler.run(1200000000)
     mac.wait_stable(3000000000)
     -- "Initialization was successful.", and the volume mounts.
     mac.check_ex("initialized.png", 0, 440, 20, 640)
     cmd_key(0x0C) -- quit Drive Setup
     mac.wait_stable(1500000000)
-    mac.report_perf("pdm-mklinux-disk/phase2", scheduler.instr_count)
+    mac.report_perf("pdm-mklinux-disk/phase2", machine.scheduler.instr_count)
 end
 
 -- --- phase 3: pdisk fills the free space -------------------------------------
@@ -245,7 +245,7 @@ end
 -- why the second one has to be called exactly `swap`.
 local function phase3_pdisk()
     mac.double_click(110, 278) -- pdisk
-    scheduler.run(500000000)
+    machine.scheduler.run(500000000)
     mac.check_ex("pdisk-launched.png", 0, 440, 20, 640)
 
     pdisk_line("e /dev/scsi0.1\n", 300000000)
@@ -263,11 +263,11 @@ local function phase3_pdisk()
     pdisk_line("y\n", 200000000)
     pdisk_line("q\n", 200000000)
     pdisk_line("q\n", 200000000)
-    scheduler.run(400000000)
+    machine.scheduler.run(400000000)
     mac.wait_stable(1500000000)
     cmd_key(0x0D) -- close the utilities window before phase 4 measures anything
     mac.wait_stable(900000000)
-    mac.report_perf("pdm-mklinux-disk/phase3", scheduler.instr_count)
+    mac.report_perf("pdm-mklinux-disk/phase3", machine.scheduler.instr_count)
 end
 
 -- --- phase 4: the five Mac Files ---------------------------------------------
@@ -340,7 +340,7 @@ local function phase4_mac_files()
     drag(180, 243, 70, 389) -- MkLinux.prefs -> Preferences
     mac.wait_stable(1500000000)
     mac.check_ex("copies-done.png", 0, 440, 20, 640)
-    mac.report_perf("pdm-mklinux-disk/phase4", scheduler.instr_count)
+    mac.report_perf("pdm-mklinux-disk/phase4", machine.scheduler.instr_count)
 end
 
 -- --- phase 5: bless the new volume -------------------------------------------
@@ -356,15 +356,15 @@ local function phase5_bless()
     -- Close EVERY window first — Cmd-Option-W, the Finder's close-all — so the
     -- two that matter open at the positions these coordinates were measured at
     -- instead of on top of whatever phase 4 left behind.
-    machine.adb.keyboard.down("command")
+    machine.input.keyboard.down("command")
     mac.run_ticks(6)
-    machine.adb.keyboard.down("option")
+    machine.input.keyboard.down("option")
     mac.run_ticks(6)
-    machine.adb.keyboard.press(0x0D)
+    machine.input.keyboard.press(0x0D)
     mac.run_ticks(6)
-    machine.adb.keyboard.up("option")
+    machine.input.keyboard.up("option")
     mac.run_ticks(6)
-    machine.adb.keyboard.up("command")
+    machine.input.keyboard.up("command")
     mac.wait_stable(900000000)
     mac.check_ex("bare-desktop.png", 0, 440, 20, 640)
 
@@ -379,10 +379,10 @@ local function phase5_bless()
     mac.check_ex("two-volumes.png", 0, 440, 20, 640)
 
     drag(196, 228, 200, 110) -- System Folder -> the untitled window
-    scheduler.run(1500000000)
+    machine.scheduler.run(1500000000)
     mac.wait_stable(8000000000)
     mac.check_ex("blessed.png", 0, 440, 20, 640)
-    mac.report_perf("pdm-mklinux-disk/phase5", scheduler.instr_count)
+    mac.report_perf("pdm-mklinux-disk/phase5", machine.scheduler.instr_count)
 end
 
 -- --- phase 6: flush, verify, publish -----------------------------------------
@@ -392,7 +392,7 @@ local function phase6_publish()
     -- guest's disk cache long after the progress dialog is gone: an export
     -- taken straight after the drags shows only the first file (measured).
     shut_down()
-    machine.scsi.device[1].image.export(F"${vars.WORK_DIR}/mklinux-single-macos.img")
+    machine.board.amic.scsi[0].bus.device[1].image.export(F"${vars.WORK_DIR}/mklinux-single-macos.img")
 
     -- The map both tools built between them.
     files.partmap(F"${vars.WORK_DIR}/mklinux-single-macos.img")

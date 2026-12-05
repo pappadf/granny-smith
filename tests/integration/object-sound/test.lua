@@ -3,23 +3,23 @@
 -- sound around the chime, so `enabled` flips during the run; we
 -- pin the path resolves cleanly and that mute()/volume= round-trip.
 
-scheduler.run(50000)
+machine.scheduler.run(50000)
 
 -- Top-level object + read-only attrs.
-local _ = machine.sound
-local _ = machine.sound.sample_rate
+local _ = machine.board.sound
+local _ = machine.board.sound.sample_rate
 
 -- enabled / volume — values depend on boot timing, just verify the
 -- paths resolve to a usable JSON shape.
-local _ = machine.sound.enabled
-local _ = machine.sound.volume
+local _ = machine.board.sound.enabled
+local _ = machine.board.sound.volume
 
 -- Mute via the method, assert `enabled` flipped to false.
-echo(F"${machine.sound.mute(true)}")
-assert(machine.sound.enabled == false)
+echo(F"${machine.board.sound.mute(true)}")
+assert(machine.board.sound.enabled == false)
 
 -- Unmute and assert `enabled` flips back to true.
-echo(F"${machine.sound.mute(false)}")
-assert(machine.sound.enabled == true)
+echo(F"${machine.board.sound.mute(false)}")
+assert(machine.board.sound.enabled == true)
 
 quit()

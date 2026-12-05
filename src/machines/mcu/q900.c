@@ -152,9 +152,7 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     // ADB device state: the tower's ADB bus is serviced by the SWIM/ADB IOP
     // (ADBIop in InfoQuadra900), not VIA1's shift register — pass NULL for
     // the VIA so slot-3 IOP traffic reaches adb_iop_transact() directly.
-    machine_part_begin(cfg, cp, "adb");
-    cfg->adb = adb_init(NULL, cfg->scheduler, cp);
-    machine_part(cfg, cp, "adb", part_save_adb, cfg->adb);
+    cfg->adb = adb_init(NULL, cfg->scheduler); // registered with the SWIM IOP, below
 
     machine_part_images(cfg, cp);
 
@@ -173,13 +171,11 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     // The boot disk on the internal bus was unreachable from the object tree.
     // TNT already does it this way (tnt.c: "scsi2"), and scsi.h documents the
     // second-bus case; the Q900 predates the helper and was never converted.
-    machine_part_begin(cfg, cp, "scsi2");
-    cfg->scsi2 = machine_scsi_bus_init(cfg, cp, "scsi2");
-    machine_part(cfg, cp, "scsi2", part_save_scsi, cfg->scsi2);
-    machine_part_begin(cfg, cp, "scsi96_ext");
-    st->scsi96_ext = scsi_53c96_init(cfg->scheduler, 25000000, cp);
-    machine_part(cfg, cp, "scsi96_ext", part_save_scsi96, st->scsi96_ext);
-    scsi_53c96_set_irq_callback(st->scsi96_ext, q900_scsi96_ext_irq, cfg);
+    cfg->scsi2 = machine_scsi_bus_init(cfg, "scsi2");
+    machine_part_object(cfg, cp, scsi_object(cfg->scsi2));
+    st->scsi96_ext = scsi_53c96_init(cfg->scheduler, 25000000);
+    machine_part_scsi_chip(cfg, cp, cfg->scsi2, "ncr53c96", part_save_scsi96, part_load_scsi96, st->scsi96_ext);
+    line_connect(scsi_53c96_irq_line(st->scsi96_ext), q900_scsi96_ext_irq, cfg, NULL);
     scsi_53c96_attach_bus(st->scsi96_ext, cfg->scsi2);
 
     // SONIC Ethernet (20 MHz-class part on the Q900), the EASC and the SWIM.
@@ -189,26 +185,23 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     // the ROM drives it through the same EgretMgr dispatch it uses for
     // Egret8 — ChkFirmware branches on the box flag, not the chip).  ADB
     // stays NULL here: tower ADB belongs to the SWIM IOP.
-    machine_part_begin(cfg, cp, "caboose");
-    st->caboose = egret_init(cfg->via1, cfg->rtc, NULL, cfg->scheduler, cp);
+    st->caboose = egret_init(cfg->via1, cfg->rtc, NULL, cfg->scheduler);
     if (!st->caboose) {
         LOG(0, "Error: out of memory constructing the Caboose");
         return -1;
     }
-    machine_part(cfg, cp, "caboose", part_save_egret, st->caboose);
+    machine_part_object(cfg, cp, egret_attach_object(st->caboose, machine_object())); // Caboose: no ADB
 
     // The two Apple PIC/IOPs.  The host aperture layout matches the IIfx
     // PIC exactly (shared HardwarePrivateEqu.a equates), so the IIfx bridge
     // + firmware-behaviour models are reused as-is; only the base addresses
     // and IRQ routing differ.  Front-side devices ride the bypass windows.
-    machine_part_begin(cfg, cp, "scc_iop");
-    st->scc_iop =
-        iop_init(SccIopNum, scc_get_memory_interface(cfg->scc), cfg->scc, q900_scc_iop_irq, cfg, cfg->scheduler, cp);
-    machine_part(cfg, cp, "scc_iop", part_save_iop, st->scc_iop);
-    machine_part_begin(cfg, cp, "swim_iop");
-    st->swim_iop = iop_init(SwimIopNum, floppy_get_memory_interface(cfg->floppy), cfg->floppy, q900_swim_iop_irq, cfg,
-                            cfg->scheduler, cp);
-    machine_part(cfg, cp, "swim_iop", part_save_iop, st->swim_iop);
+    st->scc_iop = iop_init(SccIopNum, q900_scc_iop_irq, cfg, cfg->scheduler);
+    iop_set_bypass_port(st->scc_iop, &scc_reg_port, cfg->scc);
+    machine_part_object(cfg, cp, iop_attach_object(st->scc_iop, machine_object()));
+    st->swim_iop = iop_init(SwimIopNum, q900_swim_iop_irq, cfg, cfg->scheduler);
+    iop_set_bypass_port(st->swim_iop, &floppy_reg_port, cfg->floppy);
+    machine_part_companion(cfg, cp, iop_attach_object(st->swim_iop, machine_object())); // and its ADB bus
     iop_swim_attach_adb(st->swim_iop, cfg->adb); // ADB is driven through IOP slot 3
 
     if (mcu_build_dafb(cfg, cp) != 0)
@@ -221,8 +214,8 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     // Bind the I/O island (tower decode: IOP apertures + dual SCSI), then
     // hook the IOP host interfaces the shared table routes to.
     mcu_io_bind(cfg);
-    board_io_bind_dev(&st->q.io, BOARD_DEV_SCC_IOP, st->scc_iop, iop_get_memory_interface(st->scc_iop));
-    board_io_bind_dev(&st->q.io, BOARD_DEV_SWIM_IOP, st->swim_iop, iop_get_memory_interface(st->swim_iop));
+    board_io_bind_port(&st->q.io, BOARD_DEV_SCC_IOP, st->scc_iop, &iop_host_port);
+    board_io_bind_port(&st->q.io, BOARD_DEV_SWIM_IOP, st->swim_iop, &iop_host_port);
     mcu_memory_layout(cfg);
 
     mcu_private_part(cfg, cp);

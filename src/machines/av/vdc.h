@@ -46,7 +46,9 @@ typedef struct av_vdc av_vdc_t;
 
 // === Lifecycle ==============================================================
 
-av_vdc_t *av_vdc_init(config_t *cfg, checkpoint_t *cp);
+av_vdc_t *av_vdc_init(config_t *cfg);
+// Load a saved digitizer over one as built (av_vdc_checkpoint's block).
+void av_vdc_load(av_vdc_t *vdc, checkpoint_t *cp);
 void av_vdc_delete(av_vdc_t *vdc);
 void av_vdc_checkpoint(av_vdc_t *vdc, checkpoint_t *cp);
 
@@ -85,5 +87,9 @@ bool av_vdc_connected(av_vdc_t *vdc);
 // CIVIC's VDCClk slot changed (1 = clock off).  Tracks the capture-engine
 // gate and pushes host camera-lifecycle notifications (platform_video_in_state).
 void av_vdc_clock_gate(av_vdc_t *vdc, bool clock_off);
+
+// Its node in the machine's tree.
+struct object;
+struct object *av_vdc_object(av_vdc_t *self);
 
 #endif // GS_MACHINES_AV_VDC_H

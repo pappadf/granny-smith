@@ -257,7 +257,7 @@ test.describe('checkpoint save → reload → resume', () => {
     ).toBeVisible({ timeout: 60_000 });
     await expect(statusLabel(page)).toHaveText('Running', { timeout: 15_000 });
 
-    // The restored machine must identify as an SE/30 — system_restore()
+    // The restored machine must identify as an SE/30 — system_checkpoint_load()
     // falling back to the default (Plus) profile is the historical failure
     // this pins (legacy state test 10).
     expect(await gsEvalInPage(page, 'machine.id')).toBe('se30');

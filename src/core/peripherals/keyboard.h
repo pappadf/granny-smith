@@ -28,7 +28,9 @@ typedef struct keyboard keyboard_t;
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
 // Creates and initializes a keyboard instance
-keyboard_t *keyboard_init(struct scheduler *scheduler, scc_t *scc, via_t *via, checkpoint_t *checkpoint);
+keyboard_t *keyboard_init(struct scheduler *scheduler, scc_t *scc, via_t *via);
+// Load a saved keyboard over one as built.
+void keyboard_load(keyboard_t *keyboard, checkpoint_t *checkpoint);
 
 // Frees resources associated with a keyboard instance
 void keyboard_delete(keyboard_t *keyboard);
@@ -46,5 +48,10 @@ void keyboard_update(keyboard_t *keyboard, key_event_t event, int key);
 
 // True while key transitions wait in the queue for the Mac to fetch
 bool keyboard_input_pending(keyboard_t *keyboard);
+
+// Put the keyboard in the machine's tree as `name` under `parent` (class
+// m0110_keyboard); its checkpoint part is keyed by the node's path.
+struct object;
+struct object *keyboard_attach_object(keyboard_t *keyboard, struct object *parent, const char *name);
 
 #endif // KEYBOARD_H

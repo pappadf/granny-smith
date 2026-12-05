@@ -265,6 +265,7 @@ struct adb {
     // Told when a device gets new data (adb_set_data_hook)
     void (*data_hook)(void *ctx);
     void *data_hook_ctx;
+    struct object *object, *bus_object; // the transceiver's node and its bus's, once attached
 };
 
 // ============================================================================
@@ -1311,7 +1312,7 @@ static void adb_idle_talk_event(void *source, uint64_t data) {
 CHECKPOINT_PREFIX(adb_t, via);
 
 // Allocates and initialises an ADB controller instance, optionally from a checkpoint
-adb_t *adb_init(via_t *via, struct scheduler *scheduler, checkpoint_t *checkpoint) {
+adb_t *adb_init(via_t *via, struct scheduler *scheduler) {
     adb_t *adb = (adb_t *)malloc(sizeof(adb_t));
     if (!adb)
         return NULL;
@@ -1332,23 +1333,19 @@ adb_t *adb_init(via_t *via, struct scheduler *scheduler, checkpoint_t *checkpoin
     // Set device register 3 defaults and clear all queues/deltas
     adb_reset(adb);
     adb->state = ADB_STATE_IDLE;
-    adb->last_port_b = 0x30; // ADB ST1:ST0 idle = 11; before the read below,
-                             // so a restore overwrites it with the saved value
-
-    if (checkpoint) {
-        // Restore plain-data state; pointers are re-filled above
-        checkpoint_load_prefix(checkpoint, adb, adb_t);
-        // The mouse queue's cursors index its ring and come from a file the
-        // user supplies: out of range, the queued events are dropped
-        if (!ring_valid(&adb->mouse_queue))
-            ring_clear(&adb->mouse_queue);
-        // vADBInt was restored as part of the VIA checkpoint; no extra call needed
-    } else {
-        // Cold boot: no pending data, so deassert SRQ (vADBInt high)
-        set_adb_int(adb, true);
-    }
+    adb->last_port_b = 0x30; // ADB ST1:ST0 idle = 11 (a load overwrites it with the saved value)
 
     return adb;
+}
+
+// Load a saved ADB over one as built: its plain-data state (the pointers
+// stay as built).  vADBInt was restored as part of the VIA's block.
+void adb_load(adb_t *adb, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, adb, adb_t);
+    // The mouse queue's cursors index its ring and come from a file the
+    // user supplies: out of range, the queued events are dropped
+    if (!ring_valid(&adb->mouse_queue))
+        ring_clear(&adb->mouse_queue);
 }
 
 // ============================================================================
@@ -1395,6 +1392,8 @@ void adb_delete(adb_t *adb) {
     // Four callbacks are scheduled with `adb` as their source; drop them all
     // before the controller is freed.
     scheduler_forget_source(adb->scheduler, adb);
+    object_destroy(&adb->bus_object);
+    object_destroy(&adb->object);
     free(adb);
 }
 
@@ -1750,33 +1749,27 @@ bool adb_iop_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_da
 
 // === ADB bus container ======================================================
 //
-// `machine.adb` is the logical input-device node. The physical transport is
-// an implementation detail; this node just groups the two well-known devices
-// — keyboard and mouse — as named children, the shape the user expects. It
-// is a namespace-only process-singleton (like the keyboard/mouse facades it
-// parents), created lazily under machine_object().
-//
-// The path is `adb` on every machine but the contents are not ADB on every
-// machine: `keyboard.press` and `mouse.move` route through the machine
-// substrate, so on a Mac Plus they reach the VIA shift-register keyboard and
-// the quadrature mouse, and on a Lisa they reach the COPS.  Neither machine
-// has an ADB bus.  The path is deliberate -- it is the one machine-independent
-// spelling of "the input devices", and it is load-bearing (AGENTS.md's
-// canonical node list, ~1,800 references across the tests, the web UI and the
-// docs).  Renaming it to `machine.input` with an alias was considered and
-// refused.
+// `machine.input` is the host-input node: it injects the host's keys and
+// mouse movement into whatever carries them on this machine, and groups the
+// two as named children.  It is a namespace-only process-singleton (like the
+// keyboard/mouse facades it parents), created lazily under machine_object().
+// `keyboard.press` and `mouse.move` route through the machine substrate, so
+// on a Mac Plus they reach the VIA shift-register keyboard and the
+// quadrature mouse, and on a Lisa the COPS.  The emulated devices are
+// elsewhere: an ADB bus under its transceiver or companion, the Plus's under
+// machine.board.
 //
 // What the node SHOWS is another matter: its label and doc are what a device
 // list prints, and a device list is read as what the machine contains.  So
-// they follow the active machine (adb_bus_describe, from the swap step): "ADB"
+// they follow the active machine (adb_bus_describe, from the install step): "ADB"
 // only where there is an ADB transceiver, the substrate's own name for its
 // keyboard-and-mouse hardware where it gives one (the Lisa's COPS), and the
 // neutral default below everywhere else -- including with no machine at all.
 #define INPUT_NODE_LABEL "Keyboard & Mouse"
-#define INPUT_NODE_DOC   "Keyboard and mouse (the path is `adb` on every machine, whatever carries them)"
+#define INPUT_NODE_DOC   "Keyboard and mouse: the host's input, injected into whatever carries them on this machine"
 
 static const class_desc_t adb_class = {
-    .name = "adb",
+    .name = "host_input",
     .members = NULL,
     .n_members = 0,
     .doc = INPUT_NODE_DOC,
@@ -1786,7 +1779,7 @@ static struct object *s_adb_object = NULL;
 
 struct object *adb_bus_object(void) {
     if (!s_adb_object) {
-        s_adb_object = object_new(&adb_class, NULL, "adb");
+        s_adb_object = object_new(&adb_class, NULL, "input");
         if (s_adb_object) {
             object_set_label(s_adb_object, INPUT_NODE_LABEL);
             object_set_order(s_adb_object, OBJ_ORDER_ADB);
@@ -1804,4 +1797,66 @@ void adb_bus_describe(const char *label, const char *doc) {
         return;
     object_set_label(node, label ? label : INPUT_NODE_LABEL);
     object_set_doc(node, doc ? doc : INPUT_NODE_DOC);
+}
+
+// === The transceiver as an object ============================================
+
+// The transceiver's lifecycle: its block, and a fresh machine's devices.
+static void adb_life_save(void *self, checkpoint_t *cp) {
+    adb_checkpoint((adb_t *)self, cp);
+}
+static void adb_life_load(void *self, checkpoint_t *cp) {
+    adb_load((adb_t *)self, cp);
+}
+static void adb_life_power_on(void *self) {
+    adb_power_on((adb_t *)self);
+}
+static const object_life_t adb_bus_life = {.save = adb_life_save, .load = adb_life_load, .power_on = adb_life_power_on};
+
+static const class_desc_t adb_transceiver_class = {
+    .name = "adb_transceiver",
+    .doc = "The discrete ADB transceiver, driven through VIA1's shift register and port B",
+};
+
+// The bus carries the block: its devices' state and the transaction in flight.
+static const class_desc_t adb_bus_class = {
+    .name = "adb_bus",
+    .role = "adb",
+    .doc = "The Apple Desktop Bus and the devices on it",
+    .life = &adb_bus_life,
+};
+
+// Attach the transceiver and its bus (see the header).
+struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *name) {
+    if (!adb || !parent || adb->object)
+        return adb ? adb->object : NULL;
+    adb->object = object_new(&adb_transceiver_class, adb, name);
+    if (!adb->object)
+        return NULL;
+    object_attach(parent, adb->object);
+    adb_attach_bus(adb, adb->object);
+    return adb->bus_object;
+}
+
+// Attach the bus alone (see the header).
+struct object *adb_attach_bus(adb_t *adb, struct object *parent) {
+    if (!adb || !parent || adb->bus_object)
+        return adb ? adb->bus_object : NULL;
+    adb->bus_object = object_new(&adb_bus_class, adb, "adb");
+    if (adb->bus_object) {
+        object_set_owned_elsewhere(adb->bus_object); // adb_delete deletes it, whoever parents it
+        object_attach(parent, adb->bus_object);
+    }
+    return adb->bus_object;
+}
+
+// Take the bus off its parent, which is about to go (see the header).
+void adb_detach_bus(adb_t *adb) {
+    if (adb && adb->bus_object)
+        object_detach(adb->bus_object);
+}
+
+// The bus's node, or NULL (see the header).
+struct object *adb_object(adb_t *adb) {
+    return adb ? adb->bus_object : NULL;
 }

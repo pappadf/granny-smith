@@ -88,7 +88,7 @@ static void done(lisa_profile_t *pf) {
 // ============================================================================
 
 TEST(test_attach_detection) {
-    lisa_profile_t *pf = lisa_profile_init(NULL, bsy_cb, NULL, NULL, NULL);
+    lisa_profile_t *pf = lisa_profile_init(NULL, bsy_cb, NULL, NULL);
     ASSERT_TRUE(pf != NULL);
     ASSERT_TRUE(!lisa_profile_connected(pf)); // nothing attached yet
     ASSERT_TRUE(attach_blank(pf)); // blank in-memory image
@@ -100,7 +100,7 @@ TEST(test_attach_detection) {
 }
 
 TEST(test_device_info_block) {
-    lisa_profile_t *pf = lisa_profile_init(NULL, bsy_cb, NULL, NULL, NULL);
+    lisa_profile_t *pf = lisa_profile_init(NULL, bsy_cb, NULL, NULL);
     ASSERT_TRUE(attach_blank(pf));
 
     uint8_t buf[PRO_RDLEN];
@@ -120,7 +120,7 @@ TEST(test_device_info_block) {
 }
 
 TEST(test_write_read_roundtrip) {
-    lisa_profile_t *pf = lisa_profile_init(NULL, bsy_cb, NULL, NULL, NULL);
+    lisa_profile_t *pf = lisa_profile_init(NULL, bsy_cb, NULL, NULL);
     ASSERT_TRUE(attach_blank(pf));
 
     // A distinctive 532-byte block (20-byte tag + 512 data).
@@ -158,7 +158,7 @@ TEST(test_unreadable_block_reports_crc_error) {
         ASSERT_TRUE(write(fd, blk, sizeof blk) == (ssize_t)sizeof blk);
     }
     close(fd);
-    lisa_profile_t *pf = lisa_profile_init(NULL, bsy_cb, NULL, NULL, NULL);
+    lisa_profile_t *pf = lisa_profile_init(NULL, bsy_cb, NULL, NULL);
     image_t *img = image_open_kind(path, &(image_open_opts_t){.kind = IMAGE_KIND_PROFILE}, NULL, 0);
     ASSERT_TRUE(img && lisa_profile_attach_image(pf, img));
     ASSERT_TRUE(truncate(path, 50 * PRO_BLOCK) == 0);
@@ -179,7 +179,7 @@ TEST(test_unreadable_block_reports_crc_error) {
 TEST(test_decline_aborts) {
     // A handshake reply other than $55 (e.g. the boot ROM's $00 "probe") must
     // abort the transaction, leaving the controller idle for the next command.
-    lisa_profile_t *pf = lisa_profile_init(NULL, bsy_cb, NULL, NULL, NULL);
+    lisa_profile_t *pf = lisa_profile_init(NULL, bsy_cb, NULL, NULL);
     ASSERT_TRUE(attach_blank(pf));
     ASSERT_EQ_INT(handshake(pf, 0x00), 0x01); // probe: present $01, decline
     // A following real read still works from a clean state.
@@ -201,7 +201,7 @@ static uint8_t handshake_strobed(lisa_profile_t *pf, uint8_t reply) {
 }
 
 TEST(test_handshake_through_strobed_register) {
-    lisa_profile_t *pf = lisa_profile_init(NULL, bsy_cb, NULL, NULL, NULL);
+    lisa_profile_t *pf = lisa_profile_init(NULL, bsy_cb, NULL, NULL);
     ASSERT_TRUE(attach_blank(pf));
     ASSERT_EQ_INT(handshake_strobed(pf, 0x55), 0x01);
     send_command(pf, 0x00 /*read*/, 0xFFFFFF);

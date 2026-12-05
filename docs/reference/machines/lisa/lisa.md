@@ -791,9 +791,9 @@ serial driver made.)
   `/SYNC` input and reads as RR0 bit 4 (`source-rs232`: `xmtrr0 := $10` for
   channel 0). The machine declares that wiring
   (`scc_set_port_ready_line`), and a host file attached to the port stands
-  for a ready device on the cable: `machine.scc.a.output = "/path/file"`
+  for a ready device on the cable: `machine.serial.a.output = "/path/file"`
   raises DSR and streams everything the guest transmits into the file;
-  `machine.scc.a.output = none` lowers it again. With the Office System's
+  `machine.serial.a.output = none` lowers it again. With the Office System's
   device configuration set to "Imagewriter / II DMP" on Serial A (the
   LOS 3.1 install default), File/Print then writes the document's
   ImageWriter command stream into the file; with no output set, the driver

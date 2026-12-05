@@ -18,8 +18,10 @@
 
 #include "iop_internal.h"
 
+#include "adb.h"
 #include "checkpoint.h"
 #include "log.h"
+#include "object.h"
 #include "system.h"
 
 #include <stddef.h>
@@ -151,86 +153,38 @@ static void iop_verify_firmware(iop_t *iop) {
 // device), we forward reads/writes to the device's memory_interface_t.
 // ============================================================================
 
-// Converts SCC IOP bypass offsets to the SCC chip's 4-register address
-// space.  The SCC's A/B × D/C universal bus is decoded from bits 0,1 of
-// the offset; the IIfx wires the SCC at /CS such that only offsets
-// $20,$22,$24,$26 are meaningful (rest are aliases).
-static int scc_bypass_addr(uint32_t offset) {
-    switch (offset & 0x3e) {
-    case 0x20:
-        return 0;
-    case 0x22:
-        return 2;
-    case 0x24:
-        return 4;
-    case 0x26:
-        return 6;
-    default:
-        return -1;
-    }
+// The front-side chip's register in bypass mode, from the PIC's register
+// select (its device map, $10-$1F): the SWIM takes all sixteen, the SCC
+// only the first four -- A/B and D/C -- and reads $FF on the rest.  -1 when
+// the select reaches nothing.
+static int bypass_reg(const iop_t *iop, unsigned reg) {
+    unsigned dev = reg & 0x0Fu;
+    if (iop->behavior->kind == SccIopNum)
+        return dev < 4 ? (int)dev : -1;
+    return (int)dev;
 }
 
-// Converts SWIM IOP bypass offsets to the chip's sixteen-register index.  The
-// PIC exposes device registers at chip offsets $10-$1F (IIfx PIC spec §7.1,
-// "the same low-nibble device map used by the IOP at $40-$4F"), and the board
-// places PIC registers on 2-byte centres on the 68k bus -- which is what
-// iop_regs.h already encodes ($00/$01/$02/$04 -> 0x00/0x02/0x04/0x08).  So the
-// sixteen registers land at +$20, +$22 ... +$3E.
-//
-// Without this the SWIM's own memory_interface_t applied the SE/30's window
-// decode, (addr >> 9) & 0x0F, to an offset of 0..0x1F -- and (0x1F >> 9) == 0,
-// so every register aliased to index 0 for both reads and writes on the IIfx
-// and the Q900, which have no direct SWIM window at all.
-//
-// Odd offsets are the filler byte of each 2-byte slot and decode to nothing,
-// exactly as scc_bypass_addr treats the SCC's unused offsets.
-static int swim_bypass_addr(uint32_t offset) {
-    if (offset < iopBypassBase || offset > iopBypassEnd || (offset & 1u))
-        return -1;
-    return (int)(((offset - iopBypassBase) >> 1) & 0x0Fu);
+static uint8_t iop_bypass_read(iop_t *iop, unsigned sel, bool peek) {
+    int reg = bypass_reg(iop, sel);
+    if (reg < 0 || !iop->bypass_port || !iop->bypass_device)
+        return 0xff;
+    return iop->bypass_port->read(iop->bypass_device, (unsigned)reg, peek);
 }
 
-static uint8_t iop_bypass_read(iop_t *iop, uint32_t offset, bool peek) {
-    if (!iop->bypass_iface || !iop->bypass_device)
-        return 0xff;
-    if (iop->behavior->kind == SccIopNum) {
-        int addr = scc_bypass_addr(offset);
-        if (addr >= 0)
-            return memory_iface_read8(iop->bypass_iface, iop->bypass_device, (uint32_t)addr, peek);
-        return 0xff;
-    }
-    int reg = swim_bypass_addr(offset);
-    if (reg < 0)
-        return 0xff;
-    return memory_iface_read8(iop->bypass_iface, iop->bypass_device, (uint32_t)reg, peek);
-}
-
-static void iop_bypass_write(iop_t *iop, uint32_t offset, uint8_t value) {
-    if (!iop->bypass_iface || !iop->bypass_device)
-        return;
-    if (iop->behavior->kind == SccIopNum) {
-        int addr = scc_bypass_addr(offset);
-        if (addr >= 0)
-            iop->bypass_iface->write_uint8(iop->bypass_device, (uint32_t)addr, value);
-        return;
-    }
-    int reg = swim_bypass_addr(offset);
-    if (reg >= 0)
-        iop->bypass_iface->write_uint8(iop->bypass_device, (uint32_t)reg, value);
+static void iop_bypass_write(iop_t *iop, unsigned sel, uint8_t value) {
+    int reg = bypass_reg(iop, sel);
+    if (reg >= 0 && iop->bypass_port && iop->bypass_device)
+        iop->bypass_port->write(iop->bypass_device, (unsigned)reg, value);
 }
 
 // ============================================================================
-//  Host-side register decode
+//  Host-side register select
 //
-// The IIfx wires the PIC's 8-bit register bank onto every other byte of
-// the 32-bit bus, with each register also aliased to its "+1" partner.
-// The decoder below maps the $1FFF-masked offset to the register class
-// reached by that byte, matching the canonical host-side layout:
-//   $00 → iopRamAddrH      (aliased at $01 as the high half of word view)
-//   $02 → iopRamAddrL      (low byte / low half of word view)
-//   $04 → iopStatCtl
-//   $08 → iopRamData       (auto-incrementing if iopIncEnable set)
-//   $20+ → iopBypassBase   (passthrough to front-side device)
+// The PIC's five register-select pins: $00 iopRamAddrH, bit 0 iopRamAddrL,
+// bit 1 iopStatCtl, bit 2 iopRamData (auto-incrementing if iopIncEnable is
+// set), bit 4 the front-side device map ($10-$1F, the bypass).  The IIfx and
+// the Quadra 900 wire them to A1-A5, the PIC on every other byte (their
+// islands' rows).
 // ============================================================================
 
 typedef enum iop_reg_class {
@@ -239,11 +193,9 @@ typedef enum iop_reg_class {
     IOP_REG_STATUS,
     IOP_REG_RAM_DATA,
     IOP_REG_BYPASS,
-    IOP_REG_NONE,
 } iop_reg_class_t;
 
-static iop_reg_class_t iop_decode_offset(uint32_t offset) {
-    uint32_t r = (offset & 0x1fffu) >> 1;
+static iop_reg_class_t iop_select(unsigned r) {
     if (r & 0x10u)
         return IOP_REG_BYPASS;
     if (r & 0x04u)
@@ -261,9 +213,9 @@ static iop_reg_class_t iop_decode_offset(uint32_t offset) {
 
 // A host-side register read; an inspection (`peek`) leaves the RAM address
 // where it is and inspects the bypassed chip rather than reading it.
-static uint8_t iop_reg_read(iop_t *iop, uint32_t addr, bool peek) {
-    uint32_t offset = addr & 0x1fff;
-    switch (iop_decode_offset(offset)) {
+static uint8_t iop_reg_read(iop_t *iop, unsigned reg, bool peek) {
+    reg &= 0x1Fu;
+    switch (iop_select(reg)) {
     case IOP_REG_ADDR_HI:
         return (uint8_t)(iop->ram_addr >> 8);
     case IOP_REG_ADDR_LO:
@@ -283,30 +235,9 @@ static uint8_t iop_reg_read(iop_t *iop, uint32_t addr, bool peek) {
         return value;
     }
     case IOP_REG_BYPASS:
-        return iop_bypass_read(iop, offset, peek);
-    case IOP_REG_NONE:
     default:
-        return 0xff;
+        return iop_bypass_read(iop, reg, peek);
     }
-}
-
-static uint8_t iop_read_uint8(void *device, uint32_t addr) {
-    return iop_reg_read(device, addr, false);
-}
-static uint8_t iop_peek_uint8(void *device, uint32_t addr) {
-    return iop_reg_read(device, addr, true);
-}
-
-static uint16_t iop_read_uint16(void *device, uint32_t addr) {
-    uint16_t hi = iop_read_uint8(device, addr);
-    uint16_t lo = iop_read_uint8(device, addr + 1);
-    return (uint16_t)((hi << 8) | lo);
-}
-
-static uint32_t iop_read_uint32(void *device, uint32_t addr) {
-    uint32_t hi = iop_read_uint16(device, addr);
-    uint32_t lo = iop_read_uint16(device, addr + 2);
-    return (hi << 16) | lo;
 }
 
 // ============================================================================
@@ -364,10 +295,9 @@ static void iop_write_stat_ctl(iop_t *iop, uint8_t value) {
 //  Host-side writes
 // ============================================================================
 
-static void iop_write_uint8(void *device, uint32_t addr, uint8_t value) {
-    iop_t *iop = (iop_t *)device;
-    uint32_t offset = addr & 0x1fff;
-    switch (iop_decode_offset(offset)) {
+static void iop_reg_write(iop_t *iop, unsigned reg, uint8_t value) {
+    reg &= 0x1Fu;
+    switch (iop_select(reg)) {
     case IOP_REG_ADDR_HI:
         iop->ram_addr = (uint16_t)((iop->ram_addr & 0x00ffu) | ((uint16_t)value << 8));
         return;
@@ -396,62 +326,46 @@ static void iop_write_uint8(void *device, uint32_t addr, uint8_t value) {
             iop->ram_addr++;
         return;
     case IOP_REG_BYPASS:
-        iop_bypass_write(iop, offset, value);
-        return;
-    case IOP_REG_NONE:
     default:
+        iop_bypass_write(iop, reg, value);
         return;
     }
 }
 
-static void iop_write_uint16(void *device, uint32_t addr, uint16_t value) {
-    iop_write_uint8(device, addr, (uint8_t)(value >> 8));
-    iop_write_uint8(device, addr + 1, (uint8_t)value);
+// The host port's entries (reg_port.h): `reg` is the PIC's register select.
+static uint8_t iop_port_read(void *chip, unsigned reg, bool peek) {
+    return iop_reg_read((iop_t *)chip, reg, peek);
 }
-
-static void iop_write_uint32(void *device, uint32_t addr, uint32_t value) {
-    iop_write_uint16(device, addr, (uint16_t)(value >> 16));
-    iop_write_uint16(device, addr + 2, (uint16_t)value);
+static void iop_port_write(void *chip, unsigned reg, uint8_t value) {
+    iop_reg_write((iop_t *)chip, reg, value);
 }
+const reg_port8_t iop_host_port = {.read = iop_port_read, .write = iop_port_write};
 
 // ============================================================================
 //  Lifecycle
 // ============================================================================
 
+void iop_set_bypass_port(iop_t *iop, const reg_port8_t *port, void *chip) {
+    if (!iop)
+        return;
+    iop->bypass_port = port;
+    iop->bypass_device = chip;
+}
+
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(iop_t, behavior);
 
-iop_t *iop_init(iop_kind_t kind, const memory_interface_t *bypass_iface, void *bypass_device, iop_irq_fn irq_cb,
-                void *context, struct scheduler *scheduler, checkpoint_t *checkpoint) {
+iop_t *iop_init(iop_kind_t kind, iop_irq_fn irq_cb, void *context, struct scheduler *scheduler) {
     iop_t *iop = calloc(1, sizeof(*iop));
     if (!iop)
         return NULL;
 
-    iop->bypass_iface = bypass_iface;
-    iop->bypass_device = bypass_device;
     iop->irq_cb = irq_cb;
     iop->cb_context = context;
     iop->scheduler = scheduler;
     iop->behavior = (kind == SccIopNum) ? &iop_scc_behavior : &iop_swim_behavior;
     iop->stat_ctl = 0; // 65C02 held in reset (iopRun = 0)
     iop_init_mailbox(iop);
-
-    iop->memory_interface = (memory_interface_t){
-        .read_uint8 = iop_read_uint8,
-        .read_uint16 = iop_read_uint16,
-        .read_uint32 = iop_read_uint32,
-        .write_uint8 = iop_write_uint8,
-        .write_uint16 = iop_write_uint16,
-        .write_uint32 = iop_write_uint32,
-        .peek_uint8 = iop_peek_uint8, // wider peeks compose
-    };
-
-    if (checkpoint) {
-        // Mirrors iop_checkpoint: one blob, host_irq included.
-        checkpoint_load_prefix(checkpoint, iop, iop_t);
-        if (iop->behavior->on_restore)
-            iop->behavior->on_restore(iop);
-    }
 
     // Register periodic-event types with the scheduler so checkpoint
     // save / restore can name and resolve them. Done unconditionally, at
@@ -460,6 +374,15 @@ iop_t *iop_init(iop_kind_t kind, const memory_interface_t *bypass_iface, void *b
         iop->behavior->register_events(iop);
 
     return iop;
+}
+
+// Load a saved IOP over one as built (and bound to its front-side chip):
+// one blob mirroring iop_checkpoint, host_irq included, then the behaviour's
+// own fix-ups (the SCC IOP's LocalTalk divert on the chip).
+void iop_load(iop_t *iop, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, iop, iop_t);
+    if (iop->behavior->on_restore)
+        iop->behavior->on_restore(iop);
 }
 
 // See iop.h.
@@ -498,6 +421,8 @@ void iop_delete(iop_t *iop) {
     // iop_swim.c schedules eight events with `iop` as their source; this
     // destructor was one line and dropped none of them.
     scheduler_forget_source(iop->scheduler, iop);
+    adb_detach_bus(iop->adb); // the SWIM IOP's bus node is a child of its own
+    object_destroy(&iop->object);
     free(iop);
 }
 
@@ -521,6 +446,36 @@ void iop_checkpoint(iop_t *iop, checkpoint_t *checkpoint) {
     checkpoint_save_prefix(checkpoint, iop, iop_t);
 }
 
-const memory_interface_t *iop_get_memory_interface(iop_t *iop) {
-    return iop ? &iop->memory_interface : NULL;
+// === The IOP as an object ======================================================
+
+// The IOP's lifecycle: its block, saved and loaded over it as built.
+static void iop_life_save(void *self, checkpoint_t *cp) {
+    iop_checkpoint((iop_t *)self, cp);
+}
+static void iop_life_load(void *self, checkpoint_t *cp) {
+    iop_load((iop_t *)self, cp);
+}
+static const object_life_t iop_life = {.save = iop_life_save, .load = iop_life_load};
+
+static const class_desc_t iop_scc_class = {
+    .name = "iop_scc",
+    .doc = "The SCC IOP: a 6502 with its own RAM in front of the serial controller",
+    .life = &iop_life,
+};
+
+static const class_desc_t iop_swim_class = {
+    .name = "iop_swim",
+    .doc = "The SWIM IOP: a 6502 with its own RAM in front of the floppy controller, and the ADB master",
+    .life = &iop_life,
+};
+
+// Attach the node (see the header).
+struct object *iop_attach_object(iop_t *iop, struct object *parent) {
+    if (!iop || !parent || iop->object)
+        return iop ? iop->object : NULL;
+    bool scc = iop->behavior == &iop_scc_behavior;
+    iop->object = object_new(scc ? &iop_scc_class : &iop_swim_class, iop, scc ? "scc_iop" : "swim_iop");
+    if (iop->object)
+        object_attach(parent, iop->object);
+    return iop->object;
 }

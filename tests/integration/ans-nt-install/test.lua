@@ -112,12 +112,12 @@ local function nt_install()
     -- fast/wide controller (boot.of's /bandit/53c825@11/sd@0,0), the disk at
     -- id 0 on the second (bootdisk.of's /bandit/53c825@12/sd@0,0), the
     -- floppy write-locked in the internal drive.
-    machine.scsi.attach_cdrom(nt_cd, 0)
-    machine.scsi2.attach_hd(nt_disk, 0)
-    machine.floppy.drive[0].insert(nt_floppy)
-    assert(machine.scsi.device[0].type == "cdrom", "the NT CD is not at id 0 on the first controller")
-    assert(machine.scsi2.device[0].type == "hd", "the install disk is not at id 0 on the second controller")
-    assert(machine.floppy.drive[0].present, "the boot floppy is not in the drive")
+    machine.scsi.bus.attach_cdrom(nt_cd, 0)
+    machine.scsi2.bus.attach_hd(nt_disk, 0)
+    machine.board.pci_bridge[0].gc.floppy.drive[0].insert(nt_floppy)
+    assert(machine.scsi.bus.device[0].type == "cdrom", "the NT CD is not at id 0 on the first controller")
+    assert(machine.scsi2.bus.device[0].type == "hd", "the install disk is not at id 0 on the second controller")
+    assert(machine.board.pci_bridge[0].gc.floppy.drive[0].present, "the boot floppy is not in the drive")
 
     -- N2 — the firmware as the factory left it: nothing to configure.
     nt_factory_endian()
@@ -194,7 +194,7 @@ local function nt_install()
 
     -- N8 — the copy, including the OEM files off the RAM floppy, and the end.
     nt_screen("nt-11-text-mode-complete.png", 400000000000)
-    local junk = machine.scc.a.sent()
+    local junk = machine.board.pci_bridge[0].gc.serial.a.sent()
     nt_key(K_RETURN)
     local rst = nt_prompt(60000000000)
     assert(gs.contains(rst, "HalReturnToFirmware"), "N8: NT did not restart through the HAL")
@@ -240,7 +240,7 @@ local function nt_install()
     nt_key(K_RETURN)
     nt_screen("nt-18-repair-disk.png", 40000000000)
     nt_key(K_DOWN)
-    scheduler.run(100000000)
+    machine.scheduler.run(100000000)
     nt_key(K_RETURN)
     nt_screen("nt-19-components.png", 40000000000)
     nt_key(K_RETURN)
@@ -248,7 +248,7 @@ local function nt_install()
     nt_key(K_RETURN)
     nt_screen("nt-21-participate.png", 40000000000)
     nt_key(K_UP)
-    scheduler.run(100000000)
+    machine.scheduler.run(100000000)
     nt_key(K_RETURN)
     nt_screen("nt-22-finish.png", 40000000000)
     nt_key(K_RETURN)
@@ -264,7 +264,7 @@ local function nt_install()
     echo("N11: Windows NT 4.00 has been installed successfully")
 
     -- N12 — NT's restart, and the finished system from cold.
-    junk = machine.scc.a.sent()
+    junk = machine.board.pci_bridge[0].gc.serial.a.sent()
     nt_key(K_RETURN)
     rst = nt_prompt(200000000000)
     assert(gs.contains(rst, "HalReturnToFirmware"), "N12: NT did not restart through the HAL")
@@ -276,7 +276,7 @@ local function nt_install()
     -- NT_EXPORT=<path> keeps the installed disk: base image plus this row's
     -- delta, flattened to a new file (export refuses to overwrite one).
     if nt_export ~= "" then
-        machine.scsi2.device[0].image.export(nt_export)
+        machine.scsi2.bus.device[0].image.export(nt_export)
         echo("the installed disk is at " .. tostring(nt_export))
     end
     return 1

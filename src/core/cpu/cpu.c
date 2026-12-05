@@ -29,7 +29,7 @@
 
 // Forward declarations — class descriptors are at the bottom of the file but
 // cpu_init / cpu_delete reference them.
-static const class_desc_t cpu_class;
+static const class_desc_t *cpu_class_for(int model);
 static const class_desc_t fpu_class;
 static const class_desc_t mmu_class;
 static const class_desc_t mmu851_class;
@@ -409,11 +409,11 @@ static void register_fpu_aliases(void) {
 // === Lifecycle ===
 
 // Create and initialize a CPU instance for the specified model.
-cpu_t *cpu_init(int cpu_model, checkpoint_t *checkpoint) {
-    return cpu_init_fpu(cpu_model, cpu_has_fpu(cpu_model), checkpoint);
+cpu_t *cpu_init(int cpu_model) {
+    return cpu_init_fpu(cpu_model, cpu_has_fpu(cpu_model));
 }
 
-cpu_t *cpu_init_fpu(int cpu_model, bool fpu, checkpoint_t *checkpoint) {
+cpu_t *cpu_init_fpu(int cpu_model, bool fpu) {
 
     cpu_t *cpu = (cpu_t *)malloc(sizeof(cpu_t));
     if (!cpu)
@@ -421,22 +421,13 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu, checkpoint_t *checkpoint) {
 
     memset(cpu, 0, sizeof(cpu_t));
 
-    // Load from checkpoint if provided
-    if (checkpoint) {
-        // The stream carries the plain-data prefix only, so the pointer
-        // fields stay NULL from the memset above and the bindings below
-        // (and cpu_attach_mmu, whose idempotence guard tests mmu_object)
-        // are built for THIS machine.
-        checkpoint_load_prefix(checkpoint, cpu, cpu_t);
-    } else {
-        cpu->cpu_model = cpu_model;
-        // Initial PC and SSP will be loaded from reset vectors after ROM is loaded
-        cpu->pc = 0;
-        cpu->a[7] = 0;
-        cpu->supervisor = 1;
-        cpu->interrupt_mask = 7;
-        // 68030-specific registers default to zero (VBR=0, CACR=0, etc.)
-    }
+    cpu->cpu_model = cpu_model;
+    // Initial PC and SSP will be loaded from reset vectors after ROM is loaded
+    cpu->pc = 0;
+    cpu->a[7] = 0;
+    cpu->supervisor = 1;
+    cpu->interrupt_mask = 7;
+    // 68030-specific registers default to zero (VBR=0, CACR=0, etc.)
 
     // The predecoded executors' id property table (once per process).
     cpu_pd_prop_init();
@@ -452,23 +443,12 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu, checkpoint_t *checkpoint) {
     // attaches via cpu_attach_mmu.  MOVEC in cpu_68040.c reaches it through
     // cpu->mmu.  On checkpoint restore the register file follows the cpu_t
     // blob in the stream (see cpu_checkpoint).
-    if (cpu->cpu_model == CPU_MODEL_68040) {
+    if (cpu->cpu_model == CPU_MODEL_68040)
         cpu->mmu = mmu040_init();
-        if (checkpoint && cpu->mmu) {
-            // The register file without the bus backlink, which machine
-            // init establishes via mmu_attach_mmu040 after restore.
-            checkpoint_load_prefix(checkpoint, cpu->mmu, mmu040_state_t);
-        }
-    }
-
-    // FP register file, in the same order cpu_checkpoint wrote it (after the
-    // 040 MMU blob).  cpu->fpu was allocated above, so this lands in place.
-    if (checkpoint && cpu->fpu)
-        system_read_checkpoint_data(checkpoint, cpu->fpu, sizeof(fpu_state_t));
 
     // Object-tree binding — instance_data on the cpu node is the cpu_t
     // itself, on the fpu node it's the fpu_state_t* directly.
-    cpu->cpu_object = object_new(&cpu_class, cpu, "cpu");
+    cpu->cpu_object = object_new(cpu_class_for(cpu->cpu_model), cpu, "cpu");
     if (cpu->cpu_object) {
         object_set_label(cpu->cpu_object, "CPU");
         object_set_order(cpu->cpu_object, OBJ_ORDER_CPU);
@@ -495,6 +475,23 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu, checkpoint_t *checkpoint) {
         register_fpu_aliases();
 
     return cpu;
+}
+
+// Load a saved CPU over one as built, in cpu_checkpoint's order: the
+// plain-data prefix (the pointer fields and the bindings built for THIS
+// machine stay), the 040's MMU register file without the bus backlink
+// (mmu_attach_mmu040 establishes it), then the FP register file.
+void cpu_load(cpu_t *cpu, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, cpu, cpu_t);
+    if (cpu->cpu_model == CPU_MODEL_68040 && cpu->mmu) {
+        mmu040_state_t *m040 = (mmu040_state_t *)cpu->mmu;
+        checkpoint_load_prefix(checkpoint, m040, mmu040_state_t);
+        // The bus walker took the as-built enable when the board attached it
+        if (m040->bus)
+            mmu_attach_mmu040(m040->bus, m040);
+    }
+    if (cpu->fpu)
+        system_read_checkpoint_data(checkpoint, cpu->fpu, sizeof(fpu_state_t));
 }
 
 // Attach an MMU instance to the CPU and bind a `cpu.mmu` child object.
@@ -997,12 +994,42 @@ static const member_t cpu_members[] = {
 };
 // clang-format on
 
-static const class_desc_t cpu_class = {
-    .name = "cpu",
-    .members = cpu_members,
-    .n_members = sizeof(cpu_members) / sizeof(cpu_members[0]),
-    .doc = "The main CPU: registers and execution state",
-};
+// The CPU's lifecycle: its block, saved and loaded over it as built.
+static void cpu_class_life_save(void *self, checkpoint_t *cp) {
+    cpu_checkpoint((cpu_t *)self, cp);
+}
+static void cpu_class_life_load(void *self, checkpoint_t *cp) {
+    cpu_load((cpu_t *)self, cp);
+}
+static const object_life_t cpu_class_life = {.save = cpu_class_life_save, .load = cpu_class_life_load};
+
+// One class per processor over the same members.
+#define CPU_CLASS(var, class_name, class_doc)                                                                          \
+    static const class_desc_t var = {                                                                                  \
+        .life = &cpu_class_life,                                                                                       \
+        .name = class_name,                                                                                            \
+        .members = cpu_members,                                                                                        \
+        .n_members = sizeof(cpu_members) / sizeof(cpu_members[0]),                                                     \
+        .doc = class_doc,                                                                                              \
+    }
+CPU_CLASS(cpu_class, "m68000", "The main CPU, a 68000: registers and execution state");
+CPU_CLASS(cpu_class_68020, "m68020", "The main CPU, a 68020: registers and execution state");
+CPU_CLASS(cpu_class_68030, "m68030", "The main CPU, a 68030: registers and execution state");
+CPU_CLASS(cpu_class_68040, "m68040", "The main CPU, a 68040: registers and execution state");
+
+// The class of a CPU of `model`.
+static const class_desc_t *cpu_class_for(int model) {
+    switch (model) {
+    case CPU_MODEL_68020:
+        return &cpu_class_68020;
+    case CPU_MODEL_68030:
+        return &cpu_class_68030;
+    case CPU_MODEL_68040:
+        return &cpu_class_68040;
+    default:
+        return &cpu_class;
+    }
+}
 
 // === CPU.fpu child class ====================================================
 //
@@ -1468,7 +1495,7 @@ static const member_t mmu_members[] = {
 };
 
 static const class_desc_t mmu_class = {
-    .name = "mmu",
+    .name = "pmmu030",
     .doc = "The 68030 PMMU: translation registers; translate, walk, map, descriptor and peek",
     .members = mmu_members,
     .n_members = sizeof(mmu_members) / sizeof(mmu_members[0]),
@@ -1564,7 +1591,7 @@ static const member_t mmu851_members[] = {
 };
 
 static const class_desc_t mmu851_class = {
-    .name = "mmu851",
+    .name = "pmmu851",
     .doc = "The MC68851 PMMU: translation and access-control registers; translate, walk, map, descriptor and peek",
     .members = mmu851_members,
     .n_members = sizeof(mmu851_members) / sizeof(mmu851_members[0]),
@@ -1652,3 +1679,8 @@ static const class_desc_t mmu040_class = {
     .members = mmu040_members,
     .n_members = sizeof(mmu040_members) / sizeof(mmu040_members[0]),
 };
+
+// The node in the machine's tree (see the header).
+struct object *cpu_object(cpu_t *self) {
+    return self ? self->cpu_object : NULL;
+}

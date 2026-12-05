@@ -54,8 +54,9 @@ typedef struct cuda cuda_t;
 // Quadras never sends RdTime at boot -- it asks for one-second mode 3 and
 // seeds lowmem Time from those ticks, so with the bare tick the guest clock
 // counted up from 1 January 1904.
-cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched, checkpoint_t *cp,
-                  bool mode3_clock);
+cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched, bool mode3_clock);
+// Load a saved Cuda over one as built (cuda_checkpoint's block).
+void cuda_load(cuda_t *cuda, checkpoint_t *cp);
 void cuda_delete(cuda_t *cuda);
 
 // The machine was power-cycled.  Cuda itself stays powered (it is what turns
@@ -135,5 +136,12 @@ void cuda_attach_i2c_bus(cuda_t *cuda, cuda_i2c_read_fn rd, cuda_i2c_write_fn wr
 // dispatch table extends to $26, adding $25 COMBINED_FORMAT_IIC and the
 // undocumented $26.  Wiring, not guest state.
 void cuda_set_firmware_240(cuda_t *cuda);
+
+// Put the companion in the machine's tree as `cuda` under `parent`; its
+// checkpoint part is keyed by the node's path.
+struct object;
+struct object *cuda_attach_object(cuda_t *self, struct object *parent);
+// Its node, or NULL before it is attached.
+struct object *cuda_object(cuda_t *self);
 
 #endif // GS_CORE_PERIPHERALS_CUDA_H

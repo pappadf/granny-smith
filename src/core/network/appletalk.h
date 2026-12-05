@@ -335,7 +335,7 @@ void atalk_nbp_lookup_cancel(void);
 // transaction numbering go into a checkpoint; the sessions never do.
 //
 // The network has one cable.  A connection is built off it and plugged in
-// when its machine becomes the active one (system_swap_in), which unplugs
+// when its machine becomes the active one (system_install), which unplugs
 // whichever was.  To the restored or new Mac every node has restarted: the
 // servers have no sessions with it, and the LaserWriter has restarted, so no
 // print job runs on from one machine into the next (the nodes keep their
@@ -353,10 +353,11 @@ atalk_network_t *appletalk_network(void);
 
 // Construct a machine's connection on `scc` and `scheduler`, not plugged in;
 // its timers are registered with `scheduler`.
-// With `checkpoint`, its block is read back first: the link's enabled flag
-// and counters, the next session reference and the ATP TID cursor.  It
-// comes back with no sessions -- to the guest, the server has restarted.
-atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, scc_t *scc, checkpoint_t *checkpoint);
+atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, scc_t *scc);
+// Load a saved connection over one as built: the link's enabled flag and
+// counters, the next session reference and the ATP TID cursor.  It comes
+// back with no sessions -- to the guest, the server has restarted.
+void atalk_conn_load(atalk_conn_t *c, checkpoint_t *checkpoint);
 
 // Write the connection's block (its checkpoint part, machine_parts.h).
 void atalk_conn_checkpoint(const atalk_conn_t *conn, checkpoint_t *checkpoint);
@@ -392,5 +393,9 @@ void atalk_conn_delete(atalk_conn_t *conn);
 // owns what it returns.
 typedef struct afp_server afp_server_t;
 afp_server_t *atalk_server_init(void);
+
+// Put the machine's link in its tree as `appletalk` under `parent` (class
+// atalk_link); its checkpoint part is keyed by the node's path.
+struct object *atalk_conn_attach_object(atalk_conn_t *c, struct object *parent);
 
 #endif // APPLETALK_H

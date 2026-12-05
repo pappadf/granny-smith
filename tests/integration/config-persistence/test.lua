@@ -2,8 +2,8 @@
 
 -- The machine the document built: cards, storage.
 local function assert_built(when)
-    assert(machine.nubus.slot[12].card.id == "mdc_8_24", F"${when}: slot C's card")
-    assert(machine.nubus.slot[13].card.id == "display_card_24ac", F"${when}: slot D's card")
+    assert(machine.board.nubus_bridge.slot[12].card.id == "mdc_8_24", F"${when}: slot C's card")
+    assert(machine.board.nubus_bridge.slot[13].card.id == "display_card_24ac", F"${when}: slot D's card")
     assert(#machine.storage == 3, F"${when}: ${#machine.storage} storage devices")
     assert(gs.contains(F"${machine.storage}", "\"bus\":\"scsi2\",\"bus_label\":\"External SCSI\",\"unit\":5"), F"${when}: the external disk")
 end
@@ -19,7 +19,7 @@ end
 machine.boot{model = "q900", rom = vars.ROM, config = "{\"options\":{\"appletalk\":\"inactive\"},\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"mdc_8_24\"},{\"slot\":\"nubus_d\",\"card\":\"display_card_24ac\"}],\"displays\":{\"builtin\":{\"monitor\":\"13in_rgb\",\"mode\":\"640x480x8\"}},\"storage\":[{\"bus\":\"scsi\",\"unit\":2,\"type\":\"hd\"},{\"bus\":\"scsi\",\"unit\":3,\"type\":\"cd\"},{\"bus\":\"scsi2\",\"unit\":5,\"type\":\"hd\"}],\"startup\":{\"bus\":\"scsi\",\"unit\":2}}"}
 
 -- --- Seeded at construction. ---------------------------------------------------
-assert(scheduler.instr_count == 0, "the machine ran before the read")
+assert(machine.scheduler.instr_count == 0, "the machine ran before the read")
 assert((machine.rtc.pram.peek(0x13) & 0x0F) == 0, "AppleTalk not seeded inactive")
 assert(machine.rtc.pram.boot_device == 2, "startup disk not seeded at ID 2")
 assert(machine.rtc.pram.peek(0x47) == 0x2B, "built-in video's record: BoardID")
@@ -33,17 +33,17 @@ assert(machine.rtc.pram.peek(0x13) == 0x00, F"the seeded port configuration ${ma
 machine.rtc.pram.poke(0x13, gs.bytes(0x01, 1))
 machine.rtc.pram.boot_device = 1
 machine.rtc.pram.poke(0x48, gs.bytes(0x82, 1))
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 assert_guest_records("running")
 
 -- --- Reset, power cycle, checkpoint: nothing seeds again. ----------------------
 machine.reset()
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 assert_guest_records("after machine.reset")
 assert_built("after machine.reset")
 
 machine.restart()
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 assert_guest_records("after machine.restart")
 assert_built("after machine.restart")
 
@@ -53,6 +53,6 @@ assert(machine.rtc.pram.boot_device == 0, "the default machine's startup disk")
 assert(checkpoint.load(F"${vars.WORK_DIR}/persist.checkpoint"), "checkpoint load")
 assert_guest_records("after a checkpoint round trip")
 assert_built("after a checkpoint round trip")
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 assert_guest_records("running the restored machine")
 quit()

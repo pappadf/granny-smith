@@ -49,7 +49,7 @@ Reading and changing a value:
 
 ```
 machine.screen.width                     → 640
-machine.imagewriter.paper = "a4"         change a setting
+machine.printer.paper = "a4"         change a setting
 ```
 
 Calling a method: arguments after the name, separated by spaces, or in
@@ -92,6 +92,8 @@ The browser storage is `/opfs`; your images are in `/opfs/images/<kind>/`.
 | `machine.attach_hd "<image>" [n]` | Attach a hard disk to the machine's n-th hard-disk position (0 is the startup disk) |
 | `machine.attach_cdrom "<image>"` | Put a CD into the CD-ROM drive |
 | `machine.eject_media <bus> [id]` | Take a medium out (`floppy`, `scsi`, `profile`; for example `machine.eject_media scsi 3`) |
+| `machine.ejected` | The writable disks ejected with their writes: inserting the same file again continues it |
+| `machine.export_ejected <source> <dest>` | Save an ejected disk to a file, as it was ejected |
 
 ### 3.3 The machine
 
@@ -112,9 +114,9 @@ The browser storage is `/opfs`; your images are in `/opfs/images/<kind>/`.
 
 | Command | Does |
 |---|---|
-| `machine.adb.keyboard.type "text"` | Type into the Mac ([Mouse and keyboard](mouse-and-keyboard.md) §4) |
-| `machine.adb.mouse.move x y "global"`, `machine.adb.mouse.click true` | Move the Mac's pointer, press the button |
-| `machine.imagewriter.connection = "serial-b"` | Connect the ImageWriter ([Printing](printing.md)) |
+| `machine.input.keyboard.type "text"` | Type into the Mac ([Mouse and keyboard](mouse-and-keyboard.md) §4) |
+| `machine.input.mouse.move x y "global"`, `machine.input.mouse.click true` | Move the Mac's pointer, press the button |
+| `machine.printer.connection = "serial-b"` | Connect the ImageWriter ([Printing](printing.md)) |
 | `appletalk.afp.volumes.add "<name>" "<folder>"` | Share another folder with the Mac as an AppleShare volume |
 | `log.set <category> <level>` | Turn up logging for one area, shown in the Logs panel ([Debugger and logs](debugger.md)) |
 

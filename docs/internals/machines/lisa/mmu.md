@@ -93,7 +93,7 @@ The memory views reach the same choice through a *debug view*
 `LISA_VIEW_PHYSICAL` (main memory by physical address, the RAM address a
 segment origin selects). `lisa_mmu_debug_read` — and so every
 `memory_debug_read_*` caller: `memory.dump`, `memory.peek.bytes`,
-`debug.disasm` — reads through it. A method that takes a `context` sets the
+`machine.debug.disasm` — reads through it. A method that takes a `context` sets the
 view around its reads and restores the previous one before returning
 (`debug_view_begin` / `debug_view_end` in `debug.c`), so the setting never
 outlives one request. `memory_debug_read_phys` on the Lisa reads main
@@ -119,16 +119,16 @@ main memory has physical addresses here: an I/O or ROM access never
 matches a physical range.
 
 **No Macintosh names under the Lisa's own systems.** The disassembler and
-`debug.mac.*` name line-A words and low-memory globals as a Macintosh
+`machine.debug.mac.*` name line-A words and low-memory globals as a Macintosh
 does. Under LOS or Xenix those words are not Macintosh traps, so
-`debug.mac.mode` (`auto`, `on`, `off`; `debug.c`) decides: in `auto` the
+`machine.debug.mac.mode` (`auto`, `on`, `off`; `debug.c`) decides: in `auto` the
 Macintosh views apply on every Macintosh and on a Lisa only while it runs
 MacWorks — told apart by ROMBase (`$2AE`, read in context 0) pointing at
 the Macintosh ROM image MacWorks loads above `$400000` and the line-A
-vector (`$28`) leading into it. Elsewhere `debug.mac.*` refuses, saying
+vector (`$28`) leading into it. Elsewhere `machine.debug.mac.*` refuses, saying
 why, and a line-A word disassembles as `LINEA $Axxx`
 (`debug_mac_naming_active`, `mac_traps_data.c`). The same test decides
-`debug.mac.os` on a Lisa, and with it whether the machine watch's Mac OS
+`machine.debug.mac.os` on a Lisa, and with it whether the machine watch's Mac OS
 detectors (system error, `Ticks` frozen; `watch.c`) apply: under LOS and
 Xenix `$16A` and `$AF0` are ordinary memory, which those detectors used to
 report as a crashed guest.

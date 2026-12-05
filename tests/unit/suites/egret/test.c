@@ -219,6 +219,22 @@ static uint8_t s_sr[64];
 static int s_sr_len;
 static bool s_xcvr_high;
 
+// egret.c builds its object nodes; the suite runs without an object tree.
+struct object *object_new(const class_desc_t *cls, void *instance_data, const char *name) {
+    (void)cls, (void)instance_data, (void)name;
+    return NULL;
+}
+void object_attach(struct object *parent, struct object *child) {
+    (void)parent, (void)child;
+}
+void object_destroy(struct object **slot) {
+    if (slot)
+        *slot = NULL;
+}
+void adb_detach_bus(adb_t *adb) {
+    (void)adb;
+}
+
 void via_input_sr(via_t *via, uint8_t byte) {
     (void)via;
     if (s_sr_len < (int)sizeof s_sr)
@@ -262,7 +278,7 @@ static egret_t *setup(void) {
 
     // Non-NULL adb: egret_adb_service gates on the pointer, and the
     // stubs above never dereference it.
-    egret_t *eg = egret_init(NULL, NULL, (struct adb *)1, (struct scheduler *)1, NULL);
+    egret_t *eg = egret_init(NULL, NULL, (struct adb *)1, (struct scheduler *)1);
     ASSERT_TRUE(eg != NULL);
     return eg;
 }
@@ -436,16 +452,22 @@ TEST(test_a_new_command_supersedes_a_parked_reply) {
     egret_delete(eg);
 }
 
-// A restore must arm nothing: the tick (and any watchdog in flight) is in
-// the scheduler's checkpointed queue and comes back from there.  Arming the
-// tick in egret_init as well ran two self-perpetuating 1 s chains.
+// A load arms nothing: the construction armed the self-re-arming tick, and a
+// restore's event queue replaces whatever the build armed with the saved one
+// (scheduler_restore_events), so a load adding its own would run two chains.
 TEST(test_restore_arms_no_events) {
     memset(s_events, 0, sizeof s_events);
     s_type_count = 0;
-    egret_t *eg = egret_init(NULL, NULL, (struct adb *)1, (struct scheduler *)1, (checkpoint_t *)1);
+    egret_t *eg = egret_init(NULL, NULL, (struct adb *)1, (struct scheduler *)1);
     ASSERT_TRUE(eg != NULL);
+    int built = 0;
     for (int i = 0; i < MAX_EVENTS; i++)
-        ASSERT_TRUE(!s_events[i].live);
+        built += s_events[i].live;
+    egret_load(eg, (checkpoint_t *)1);
+    int loaded = 0;
+    for (int i = 0; i < MAX_EVENTS; i++)
+        loaded += s_events[i].live;
+    ASSERT_EQ_INT(built, loaded);
     egret_delete(eg);
 }
 

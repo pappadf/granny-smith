@@ -46,7 +46,9 @@ typedef struct av_psc av_psc_t;
 
 // === Lifecycle ==============================================================
 
-av_psc_t *av_psc_init(config_t *cfg, checkpoint_t *cp);
+av_psc_t *av_psc_init(config_t *cfg);
+// Load a saved PSC over one as built (av_psc_checkpoint's block).
+void av_psc_load(av_psc_t *psc, checkpoint_t *cp);
 void av_psc_delete(av_psc_t *psc);
 void av_psc_checkpoint(av_psc_t *psc, checkpoint_t *cp);
 
@@ -177,5 +179,9 @@ bool av_psc_dma_chain_in(av_psc_t *psc, int chan, const uint8_t *head, int head_
 // set), 0 = memory→device, -1 = not armed/paused.  A device pump reads
 // this before touching its FIFO so probing has no side effects.
 int av_psc_dma_dir(av_psc_t *psc, int chan);
+
+// Its node in the machine's tree.
+struct object;
+struct object *av_psc_object(av_psc_t *self);
 
 #endif // GS_MACHINES_AV_PSC_H

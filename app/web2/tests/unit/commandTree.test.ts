@@ -218,7 +218,8 @@ describe('CommandTree', () => {
     expect(shown()).toContain('3:machine.floppy.drive[1]');
     reads.length = 0;
     floppyEntries = [0, 1, 2];
-    for (const l of coreListeners) l({ kind: 'notify', event: 'floppy', data: {} });
+    for (const l of coreListeners)
+      l({ kind: 'notify', event: 'floppy', data: { path: 'machine.floppy' } });
     await vi.waitFor(() => expect(shown()).toContain('3:machine.floppy.drive[2]'));
     // Only the dropped levels were asked again.
     expect(reads).not.toContain('machine.cpu.meta.members');

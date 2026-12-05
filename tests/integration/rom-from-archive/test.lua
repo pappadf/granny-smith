@@ -23,7 +23,7 @@ assert(machine.rom.path == member, "the machine's ROM names the member")
 
 -- And the machine runs it: the ROM's boot code draws the screen.
 local before = machine.screen.checksum()
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 assert(machine.screen.checksum() ~= before, "the ROM from the archive runs")
 
 quit()

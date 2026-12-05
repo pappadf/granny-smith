@@ -240,13 +240,13 @@ static void on_kick(void *ctx) {
 static void setup(void) {
     s_irq_level = 0;
     s_dbdma_kicks = 0;
-    s_bus = scsi_init_named(NULL, NULL, NULL, "scsi");
+    s_bus = scsi_init_named(NULL, NULL, "scsi");
     ASSERT_TRUE(s_bus != NULL);
     scsi_add_device(s_bus, TARGET, "GS", "SCRATCH", "1.0", NULL, scsi_dev_hd, BLK, false);
-    s_m = mesh_init(NULL, NULL);
+    s_m = mesh_init(NULL);
     ASSERT_TRUE(s_m != NULL);
     mesh_attach_bus(s_m, s_bus);
-    mesh_set_irq_callback(s_m, on_irq, NULL);
+    line_connect(mesh_irq_line(s_m), on_irq, NULL, NULL);
     mesh_set_dbdma_kick(s_m, on_kick, NULL);
     mesh_reset(s_m);
 }
@@ -437,7 +437,7 @@ TEST(reset_clears_state_but_keeps_the_wiring) {
 
     // Still wired: the bus, the interrupt line and the DMA channel.
     ASSERT_TRUE(s_m->bus == s_bus);
-    ASSERT_TRUE(s_m->irq_cb == on_irq);
+    ASSERT_TRUE(s_m->irq.on_change == on_irq);
     ASSERT_TRUE(s_m->dbdma_kick == on_kick);
 
     // ...and it still works afterwards.

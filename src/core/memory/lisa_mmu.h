@@ -45,8 +45,7 @@ extern lisa_mmu_t *g_lisa_mmu;
 // the way Lisa memory boards actually populate the space — required for LOS to
 // lay out its real-memory segments and kernel stack); false for the Macintosh
 // XL, whose MacWorks framebuffer and boot path live in low RAM (based at 0).
-lisa_mmu_t *lisa_mmu_init(uint8_t *ram, uint32_t ram_size, uint8_t *rom, uint32_t rom_size, bool ram_high,
-                          checkpoint_t *cp);
+lisa_mmu_t *lisa_mmu_init(uint8_t *ram, uint32_t ram_size, uint8_t *rom, uint32_t rom_size, bool ram_high);
 
 // Tear down and clear g_lisa_mmu.
 void lisa_mmu_delete(lisa_mmu_t *m);

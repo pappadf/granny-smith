@@ -284,12 +284,9 @@ static bool init_test_memory(void) {
 
     // Update the page table and SoA arrays to point to our test buffer for all pages
     // This makes the full 24-bit address space accessible
-    if (g_page_table) {
+    if (memory_phys_page(0)) {
         for (int p = 0; p < (TEST_MEM_SIZE >> MEM_PAGE_SHIFT); p++) {
-            g_page_table[p].host_base = test_memory_buffer + (p << MEM_PAGE_SHIFT);
-            g_page_table[p].dev = NULL;
-            g_page_table[p].dev_context = NULL;
-            g_page_table[p].writable = true;
+            memory_page_set_host((uint32_t)p, test_memory_buffer + (p << MEM_PAGE_SHIFT), true);
             // Update SoA fast-path arrays with adjusted base (write entries
             // through memory_write_fill: the predecoded executor's code-page
             // marks must be able to find and suppress them)

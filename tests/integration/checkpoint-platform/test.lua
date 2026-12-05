@@ -14,7 +14,7 @@ local function count(needle)
     return n
 end
 machine.floppy.drive[0].insert(F"${vars.WORK_DIR}/media/System_3_2_0.dsk", true)
-scheduler.run(1000000)
+machine.scheduler.run(1000000)
 assert(count(".delta") == 2, "the inserted floppy's delta joined the stale one")
 assert(checkpoint.snapshot("test"), "quick checkpoint saved")
 assert(checkpoint.probe(), "probe finds it")

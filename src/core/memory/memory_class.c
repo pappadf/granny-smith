@@ -191,6 +191,19 @@ static const arg_decl_t mem_dump_args[] = {
 // physical address), and the page-table backing of the physical page.
 // Diagnostic aid for when memory.peek/find results look wrong: the debug
 // read path is only trustworthy where this reports a valid mapping.
+// What backs a physical page, for memory.translate: host memory ("ram/rom"),
+// a split page that reads one host page and writes another ("split": the ROM
+// overlay), a device, or nothing.
+static const char *page_backing(const page_entry_t *pe) {
+    if (!pe)
+        return "unmapped";
+    if (pe->host_rd && pe->host_wr && pe->host_rd != pe->host_wr)
+        return "split";
+    if (pe->host_rd || pe->host_wr)
+        return "ram/rom";
+    return pe->dev ? "device" : "unmapped";
+}
+
 static DEF_METHOD(method_mem_translate) {
     uint32_t addr = (uint32_t)argv[0].u & g_address_mask;
     char buf[256];
@@ -208,10 +221,7 @@ static DEF_METHOD(method_mem_translate) {
     if (!g_mmu || !g_mmu->enabled) {
         uint32_t page = addr >> MEM_PAGE_SHIFT;
         const char *backing = "unmapped";
-        if (page < g_page_count) {
-            page_entry_t *pe = &g_page_table[page];
-            backing = pe->host_base ? "ram/rom" : (pe->dev ? "device" : "unmapped");
-        }
+        backing = page_backing(memory_phys_page(page));
         snprintf(buf, sizeof(buf), "mmu=off phys=0x%08x backing=%s", addr, backing);
         return val_str(buf);
     }
@@ -220,10 +230,8 @@ static DEF_METHOD(method_mem_translate) {
     bool ok_u = mmu_translate_checked(g_mmu, addr, false, &pa_u);
     const char *backing_s = "unmapped";
     uint32_t page_s = pa_s >> MEM_PAGE_SHIFT;
-    if (ok_s && page_s < g_page_count) {
-        page_entry_t *pe = &g_page_table[page_s];
-        backing_s = pe->host_base ? "ram/rom" : (pe->dev ? "device" : "unmapped");
-    }
+    if (ok_s)
+        backing_s = page_backing(memory_phys_page(page_s));
     snprintf(buf, sizeof(buf), "mmu=on super=%s phys_s=0x%08x user=%s phys_u=0x%08x backing_s=%s",
              ok_s ? "valid" : "INVALID", pa_s, ok_u ? "valid" : "INVALID", pa_u, backing_s);
     return val_str(buf);
@@ -291,7 +299,30 @@ static const member_t memory_members[] = {
                 .fn = method_mem_translate}},
 };
 
+// The memory map's lifecycle: RAM, saved and loaded over the map as built.
+static void memory_life_save(void *self, checkpoint_t *cp) {
+    memory_map_checkpoint((memory_map_t *)self, cp);
+}
+static void memory_life_load(void *self, checkpoint_t *cp) {
+    memory_map_load((memory_map_t *)self, cp);
+}
+// DRAM loses its contents at power-off: a power-on reads zeros (a fresh map
+// is calloc'd, so a new machine's power-on changes nothing).
+static void memory_life_power_on(void *self) {
+    memory_map_t *mem = self;
+    uint8_t *ram = ram_native_pointer(mem, 0);
+    uint32_t size = memory_ram_size(mem);
+    if (ram && size) {
+        memory_host_written(ram, size); // cached code goes with it
+        memset(ram, 0, size);
+    }
+}
+
+static const object_life_t memory_life = {
+    .save = memory_life_save, .load = memory_life_load, .power_on = memory_life_power_on};
+
 static const class_desc_t memory_class = {
+    .life = &memory_life,
     .name = "memory",
     .members = memory_members,
     .n_members = sizeof(memory_members) / sizeof(memory_members[0]),

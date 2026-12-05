@@ -137,8 +137,8 @@ for (const machine of MACHINES) {
     await page.locator('button.ptab[data-tab="terminal"]').click();
     await expect(page.locator(".console")).toBeVisible({ timeout: 15_000 });
 
-    await terminalRun(page, 'scheduler.mode = "turbo"');
-    expect(await terminalEval(page, "scheduler.mode")).toBe("turbo");
+    await terminalRun(page, 'machine.scheduler.mode = "turbo"');
+    expect(await terminalEval(page, "machine.scheduler.mode")).toBe("turbo");
     // Boot the System to the measured state (and let the wasm tier up) first;
     // a media-free row only settles into its ROM loop.
     if (row.settle === "finder") await settleFinder(page);

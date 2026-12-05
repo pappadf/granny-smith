@@ -56,8 +56,11 @@ describe('checkpoint signature detection', () => {
   it('matches v3 signature (GSCHKPT3)', () => {
     expect(bufferHasCheckpointSignature(makeBuf('GSCHKPT', 0x33))).toBe(true);
   });
+  it('matches v4 signature (GSCHKPT4)', () => {
+    expect(bufferHasCheckpointSignature(makeBuf('GSCHKPT', 0x34))).toBe(true);
+  });
   it('rejects unknown version byte', () => {
-    expect(bufferHasCheckpointSignature(makeBuf('GSCHKPT', 0x34))).toBe(false);
+    expect(bufferHasCheckpointSignature(makeBuf('GSCHKPT', 0x35))).toBe(false);
   });
   it('rejects wrong prefix', () => {
     expect(bufferHasCheckpointSignature(makeBuf('OTHERPK', 0x32))).toBe(false);

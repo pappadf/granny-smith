@@ -63,21 +63,21 @@ local function run_stub(heap, first, last)
   machine.memory.poke.l(base + OFF.posoff, block_of(WEAK_TRACK, WEAK_SIDE, WEAK_SECTOR) * 512)
   -- GetNextEvent ($A970): the toolbox trap table at $0C00.
   local gne = machine.memory.peek.l(0x0C00 + 0x170 * 4)
-  debug.breakpoints.clear()
-  debug.breakpoints.add(gne)
-  scheduler.run(100000000)
+  machine.debug.breakpoints.clear()
+  machine.debug.breakpoints.add(gne)
+  machine.scheduler.run(100000000)
   assert(machine.cpu.pc == gne, F"never reached GetNextEvent (0x${gne:08x}; pc 0x${machine.cpu.pc:08x})")
-  debug.breakpoints.clear()
+  machine.debug.breakpoints.clear()
   local saved = {}
   for _, r in ipairs({"d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "a0", "a1", "a2", "a3", "a4", "a5", "a6",
     "a7", "sr", "pc"}) do
     saved[r] = machine.cpu[r]
   end
   machine.cpu.pc = base
-  debug.breakpoints.add(base + OFF.done)
-  scheduler.run(1000000000)
+  machine.debug.breakpoints.add(base + OFF.done)
+  machine.scheduler.run(1000000000)
   assert(machine.cpu.pc == base + OFF.done, F"the stub did not finish (pc 0x${machine.cpu.pc:08x})")
-  debug.breakpoints.clear()
+  machine.debug.breakpoints.clear()
   local block = machine.memory.peek.l(base + OFF.heap)
   assert(block ~= 0, "the stub has its heap block")
   for k, v in pairs(saved) do
@@ -160,7 +160,7 @@ assert(again.line == first.line and digest(again) == digest(first), F"the same r
 assert(machine.floppy.drive[1].track_data(WEAK_TRACK, WEAK_SIDE) == last_draw, "the same last draw")
 echo("deterministic")
 
-scheduler.run(20000000)
-assert(debug.mac.globals.read("Ticks") > 0, "the Mac is still running")
+machine.scheduler.run(20000000)
+assert(machine.debug.mac.globals.read("Ticks") > 0, "the Mac is still running")
 echo("weak-bits-ok")
 quit()

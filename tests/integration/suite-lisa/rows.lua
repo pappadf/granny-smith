@@ -18,17 +18,17 @@ function row_lisa_los31_profile()
     --
     -- The ProFile image is the one the lisa-los-profile install test produces (copied
     -- to a writable scratch path by TEST_SETUP).  The PRAM (also from TEST_SETUP, via
-    -- machine.hd.pram_init(2, false)) is intentionally invalid: BootVol=2 so the ROM boots
+    -- machine.disk.pram_init(2, false)) is intentionally invalid: BootVol=2 so the ROM boots
     -- the ProFile, but an empty device table + corrupted checksum so the OS computes
     -- pm_good=false and restores the device configuration from the boot volume's MDDF
     -- snapshot (the copy written at a clean shutdown FROM the ProFile).  A good image
     -- resolves the ProFile from that snapshot and boots; a non-clean-shutdown image
     -- leaves a floppy-only snapshot and fails with error 10738.
 
-    machine.hd.insert(F"${vars.WORK_DIR}/profile.image")
+    machine.disk.insert(F"${vars.WORK_DIR}/profile.image")
     assert(machine.id == "lisa", "machine.id != lisa")
     assert(machine.rom.id == "3f7b", "rom.id != 3f7b (rev-H)")
-    assert(machine.hd.present == true, "ProFile should be attached")
+    assert(machine.disk.present == true, "ProFile should be attached")
 
     -- Seed the parameter memory before the ROM reads it at startup, IN THE
     -- MODEL -- BootVol=2 (the parallel-port ProFile) and a deliberately
@@ -39,7 +39,7 @@ function row_lisa_los31_profile()
     -- emulator that reimplemented the ROM's own VFYCHKSM checksum and packed the
     -- device-configuration table by hand.  The store is now synthesised by the
     -- device model that owns it.
-    assert(machine.hd.pram_init(2, false), "pram_init failed")
+    assert(machine.disk.pram_init(2, false), "pram_init failed")
 
     -- The ROM reads PRAM -> BootVol=2 -> PROBOOT the ProFile -> loader -> SYSTEM.OS;
     -- pm_good=false, so INIT_CONFIG restores the on-disk MDDF snapshot and FIND_PM_IDS
@@ -57,12 +57,12 @@ function row_lisa_los31_profile()
     mac.run_until_match("goldens/lisa-los3.1-720x364x1-office.png", 112000000, 5000000)
     mac.check("goldens/lisa-los3.1-720x364x1-office.png")
     -- Not Mac OS: no MMU32bit global to report (report_row_foreign); the
-    -- Mac globals refuse on a Lisa running its own system (debug.mac.mode).
+    -- Mac globals refuse on a Lisa running its own system (machine.debug.mac.mode).
     -- Not Mac OS either for the machine watch: its Mac OS detectors (system
     -- error, Ticks frozen) would read arbitrary memory here.
-    assert(not debug.mac.os, "debug.mac.os under the Lisa Office System")
+    assert(not machine.debug.mac.os, "machine.debug.mac.os under the Lisa Office System")
     mac.report_row_foreign("LOS 3.1", "builtin", "profile-boot own-pram")
-    mac.report_perf("suite-lisa/lisa-los31-profile", scheduler.instr_count)
+    mac.report_perf("suite-lisa/lisa-los31-profile", machine.scheduler.instr_count)
 end
 
 -- The Office System must stay responsive once its disk goes quiet.  LOS's
@@ -80,8 +80,8 @@ end
 -- at interrupt level 1 for half a second.
 function row_lisa_los31_idle()
     machine.boot{model = "lisa", ram = 2048, rom = "../../data/roms/lisa2-revh-098917b2.rom"}
-    machine.hd.insert(F"${vars.WORK_DIR}/profile-idle.image")
-    assert(machine.hd.pram_init(2, false), "pram_init failed")
+    machine.disk.insert(F"${vars.WORK_DIR}/profile-idle.image")
+    assert(machine.disk.pram_init(2, false), "pram_init failed")
     mac.run_until_match("goldens/lisa-los3.1-720x364x1-office.png", 112000000, 5000000)
     mac.check("goldens/lisa-los3.1-720x364x1-office.png")
     -- 2000 samples 10 ms apart (5094 instructions at 10 per cycle-slot of the
@@ -90,7 +90,7 @@ function row_lisa_los31_idle()
     local longest = 0
     local i = 0
     while i < 2000 do
-        scheduler.run(5094)
+        machine.scheduler.run(5094)
         if (machine.cpu.sr & 0x0700) == 0x0100 then
             run = run + 1
         else
@@ -103,7 +103,7 @@ function row_lisa_los31_idle()
     end
     echo(F"lisa-los31-idle: longest level-1 run ${longest} x 10 ms")
     assert(longest < 50, F"level-1 handler held the CPU ${longest}0 ms (ProFile Timer-2 storm)")
-    mac.report_perf("suite-lisa/lisa-los31-idle", scheduler.instr_count)
+    mac.report_perf("suite-lisa/lisa-los31-idle", machine.scheduler.instr_count)
 end
 
 function row_lisa_xenix_hdinit()
@@ -127,10 +127,10 @@ function row_lisa_xenix_hdinit()
 
     -- Attach a blank in-memory ProFile to the parallel port (the Lisa 2/5 install
     -- target).  Without it the kernel panics "pf0 not on line".
-    machine.hd.insert()
+    machine.disk.insert()
     assert(machine.id == "lisa", "machine.id != lisa")
     assert(machine.rom.id == "3f7b", "rom.id != 3f7b (rev-H)")
-    assert(machine.hd.present == true, "ProFile should be attached")
+    assert(machine.disk.present == true, "ProFile should be attached")
 
     -- (§1.5.1) Boot the floppy to the loader's "boot :" prompt (a COPS poll loop).
     mac.run_until_match("goldens/lisa-xenix3.0-720x364x1-hdinit-bootprompt.png", 60000000, 5000000)
@@ -139,11 +139,11 @@ function row_lisa_xenix_hdinit()
     -- The ROM's pre-handoff COPS re-init leaves the loader's protocol decoder in its
     -- 3-byte-report state, so the first injected key is swallowed; send a dummy key to
     -- clear it, then RETURN to load the kernel from fd(2,0)xenix.
-    machine.adb.keyboard.raw(0xC8)
-    scheduler.run(3000000)
-    machine.adb.keyboard.raw(0xC8)
-    machine.adb.keyboard.raw(0x48)
-    scheduler.run(120000000)
+    machine.input.keyboard.raw(0xC8)
+    machine.scheduler.run(3000000)
+    machine.input.keyboard.raw(0xC8)
+    machine.input.keyboard.raw(0x48)
+    machine.scheduler.run(120000000)
     -- Kernel booted to the boot-floppy single-user shell ("<BootFloppy>").
     mac.check("goldens/lisa-xenix3.0-720x364x1-hdinit-bootfloppy.png")
 
@@ -161,34 +161,34 @@ function row_lisa_xenix_hdinit()
     -- are paced 4 ms apart by a scheduler source that belongs to this machine
     -- rather than to an adb_t the Lisa has not got.  "hdinit\n" is 7
     -- characters = 14 bytes, inside the keyboard.type budget.
-    machine.adb.keyboard.type("hdinit\n")
-    scheduler.run(34000000)
+    machine.input.keyboard.type("hdinit\n")
+    machine.scheduler.run(34000000)
     -- A line over the budget is refused rather than half-typed.  The Lisa
     -- used to have a 24-byte budget of its own, sized as if a whole line sat
     -- in the 32-byte COPS FIFO at once; the transitions are paced 4 ms apart
     -- and the OS drains each byte as it arrives, so it takes the default 96
     -- bytes now (lisa.c).  49 characters is 98 bytes: refused.
-    assert(not gs.ok(function() return machine.adb.keyboard.type("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvw") end), "the Lisa accepted a line over the keyboard.type budget")
+    assert(not gs.ok(function() return machine.input.keyboard.type("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvw") end), "the Lisa accepted a line over the keyboard.type budget")
     -- "WARNING: ... Do you want to continue <y/n>?"
     mac.check("goldens/lisa-xenix3.0-720x364x1-hdinit-continue.png")
 
     -- Answer "y" + RETURN.
-    machine.adb.keyboard.press("y")
-    machine.adb.keyboard.press("return")
-    scheduler.run(20000000)
+    machine.input.keyboard.press("y")
+    machine.input.keyboard.press("return")
+    machine.scheduler.run(20000000)
     -- "Enter size of hard disk (5 or 10):"
     mac.check("goldens/lisa-xenix3.0-720x364x1-hdinit-size.png")
 
     -- Answer "5" (5 MB ProFile) + RETURN.  hdinit builds the filesystem, runs fsck,
     -- writes the boot block, then shuts the system down.
-    machine.adb.keyboard.raw(0xE4)
-    machine.adb.keyboard.raw(0x64)
-    machine.adb.keyboard.raw(0xC8)
-    machine.adb.keyboard.raw(0x48)
-    scheduler.run(150000000)
+    machine.input.keyboard.raw(0xE4)
+    machine.input.keyboard.raw(0x64)
+    machine.input.keyboard.raw(0xC8)
+    machine.input.keyboard.raw(0x48)
+    machine.scheduler.run(150000000)
     -- "Disk initialization complete. / ** Normal System Shutdown **"
     mac.check("goldens/lisa-xenix3.0-720x364x1-hdinit-complete.png")
-    mac.report_perf("suite-lisa/lisa-xenix-hdinit", scheduler.instr_count)
+    mac.report_perf("suite-lisa/lisa-xenix-hdinit", machine.scheduler.instr_count)
 end
 
 function row_lisa_xenix_boot()
@@ -204,73 +204,73 @@ function row_lisa_xenix_boot()
     -- parens in "pf(0,0)xenix" hold SHIFT (kc 0x7e) around the digit with a short
     -- settle.  Keycodes: p=44 f=69 e=60 x=7a 0=51 9=50 comma=5d Return=48 shift=7e.
 
-    machine.hd.insert(F"${vars.WORK_DIR}/xenix-profile.image")
+    machine.disk.insert(F"${vars.WORK_DIR}/xenix-profile.image")
     assert(machine.id == "lisa", "machine.id != lisa")
     assert(machine.rom.id == "3f7b", "rom.id != 3f7b (rev-H)")
-    assert(machine.hd.present == true, "ProFile should be attached")
+    assert(machine.disk.present == true, "ProFile should be attached")
 
     -- Boot the floppy loader to its "boot :" prompt.
-    scheduler.run(60000000)
+    machine.scheduler.run(60000000)
 
     -- Dummy key clears the loader's COPS state-3, then type "pf(0,0)xenix" + RETURN.
-    machine.adb.keyboard.raw(0xC8)
-    scheduler.run(3000000)
-    machine.adb.keyboard.raw(0xC4)
-    machine.adb.keyboard.raw(0x44)
-    scheduler.run(600000)
-    machine.adb.keyboard.raw(0xE9)
-    machine.adb.keyboard.raw(0x69)
-    scheduler.run(600000)
-    machine.adb.keyboard.raw(0xFE)
-    scheduler.run(300000)
-    machine.adb.keyboard.raw(0xD0)
-    machine.adb.keyboard.raw(0x50)
-    scheduler.run(300000)
-    machine.adb.keyboard.raw(0x7E)
-    scheduler.run(600000)
-    machine.adb.keyboard.raw(0xD1)
-    machine.adb.keyboard.raw(0x51)
-    scheduler.run(600000)
-    machine.adb.keyboard.raw(0xDD)
-    machine.adb.keyboard.raw(0x5D)
-    scheduler.run(600000)
-    machine.adb.keyboard.raw(0xD1)
-    machine.adb.keyboard.raw(0x51)
-    scheduler.run(600000)
-    machine.adb.keyboard.raw(0xFE)
-    scheduler.run(300000)
-    machine.adb.keyboard.raw(0xD1)
-    machine.adb.keyboard.raw(0x51)
-    scheduler.run(300000)
-    machine.adb.keyboard.raw(0x7E)
-    scheduler.run(600000)
-    machine.adb.keyboard.raw(0xFA)
-    machine.adb.keyboard.raw(0x7A)
-    scheduler.run(600000)
-    machine.adb.keyboard.raw(0xE0)
-    machine.adb.keyboard.raw(0x60)
-    scheduler.run(600000)
-    machine.adb.keyboard.raw(0xEF)
-    machine.adb.keyboard.raw(0x6F)
-    scheduler.run(600000)
-    machine.adb.keyboard.raw(0xD3)
-    machine.adb.keyboard.raw(0x53)
-    scheduler.run(600000)
-    machine.adb.keyboard.raw(0xFA)
-    machine.adb.keyboard.raw(0x7A)
-    scheduler.run(600000)
-    machine.adb.keyboard.raw(0xC8)
-    machine.adb.keyboard.raw(0x48)
-    scheduler.run(120000000)
+    machine.input.keyboard.raw(0xC8)
+    machine.scheduler.run(3000000)
+    machine.input.keyboard.raw(0xC4)
+    machine.input.keyboard.raw(0x44)
+    machine.scheduler.run(600000)
+    machine.input.keyboard.raw(0xE9)
+    machine.input.keyboard.raw(0x69)
+    machine.scheduler.run(600000)
+    machine.input.keyboard.raw(0xFE)
+    machine.scheduler.run(300000)
+    machine.input.keyboard.raw(0xD0)
+    machine.input.keyboard.raw(0x50)
+    machine.scheduler.run(300000)
+    machine.input.keyboard.raw(0x7E)
+    machine.scheduler.run(600000)
+    machine.input.keyboard.raw(0xD1)
+    machine.input.keyboard.raw(0x51)
+    machine.scheduler.run(600000)
+    machine.input.keyboard.raw(0xDD)
+    machine.input.keyboard.raw(0x5D)
+    machine.scheduler.run(600000)
+    machine.input.keyboard.raw(0xD1)
+    machine.input.keyboard.raw(0x51)
+    machine.scheduler.run(600000)
+    machine.input.keyboard.raw(0xFE)
+    machine.scheduler.run(300000)
+    machine.input.keyboard.raw(0xD1)
+    machine.input.keyboard.raw(0x51)
+    machine.scheduler.run(300000)
+    machine.input.keyboard.raw(0x7E)
+    machine.scheduler.run(600000)
+    machine.input.keyboard.raw(0xFA)
+    machine.input.keyboard.raw(0x7A)
+    machine.scheduler.run(600000)
+    machine.input.keyboard.raw(0xE0)
+    machine.input.keyboard.raw(0x60)
+    machine.scheduler.run(600000)
+    machine.input.keyboard.raw(0xEF)
+    machine.input.keyboard.raw(0x6F)
+    machine.scheduler.run(600000)
+    machine.input.keyboard.raw(0xD3)
+    machine.input.keyboard.raw(0x53)
+    machine.scheduler.run(600000)
+    machine.input.keyboard.raw(0xFA)
+    machine.input.keyboard.raw(0x7A)
+    machine.scheduler.run(600000)
+    machine.input.keyboard.raw(0xC8)
+    machine.input.keyboard.raw(0x48)
+    machine.scheduler.run(120000000)
     -- The installed Xenix has booted to its multi-user startup prompt
     -- ("Type CONTROL-d to proceed with normal startup, / or give root password ...").
     mac.check("goldens/lisa-xenix3.0-720x364x1-startup.png")
     -- Not Mac OS: no MMU32bit global to report (report_row_foreign).
     -- Not Mac OS for the machine watch: under Xenix $16A and $AF0 change
     -- freely, which its Mac OS detectors reported as a crashed, hung guest.
-    assert(not debug.mac.os, "debug.mac.os under Xenix")
+    assert(not machine.debug.mac.os, "machine.debug.mac.os under Xenix")
     mac.report_row_foreign("Xenix 3.0", "builtin", "fd-boot cops-typing profile")
-    mac.report_perf("suite-lisa/lisa-xenix-boot", scheduler.instr_count)
+    mac.report_perf("suite-lisa/lisa-xenix-boot", machine.scheduler.instr_count)
 end
 
 function row_lisa_xenix_nofloppy()
@@ -283,55 +283,55 @@ function row_lisa_xenix_nofloppy()
     -- "boot :" prompt is pre-filled with the default pf(0,0)xenix, so a bare Return
     -- (0xC8/0x48) boots it.
 
-    machine.hd.insert(F"${vars.WORK_DIR}/xenix-profile.image")
+    machine.disk.insert(F"${vars.WORK_DIR}/xenix-profile.image")
     assert(machine.id == "lisa", "machine.id != lisa")
     assert(machine.rom.id == "3f7b", "rom.id != 3f7b (rev-H)")
-    assert(machine.hd.present == true, "ProFile should be attached")
+    assert(machine.disk.present == true, "ProFile should be attached")
 
     -- === No floppy: the ROM "insert diskette / STARTUP FROM…" screen =============
     mac.run_until_match("goldens/lisa-xenix3.0-720x364x1-nofloppy.png", 200000000, 5000000)
     mac.check("goldens/lisa-xenix3.0-720x364x1-nofloppy.png")
 
     -- === Apple-3 → the ROM STARTUP FROM device picker ===========================
-    machine.adb.keyboard.raw(0xFF)
-    scheduler.run(200000)
-    machine.adb.keyboard.raw(0xF2)
-    scheduler.run(200000)
-    machine.adb.keyboard.raw(0x72)
-    scheduler.run(200000)
-    machine.adb.keyboard.raw(0x7F)
-    scheduler.run(5000000)
+    machine.input.keyboard.raw(0xFF)
+    machine.scheduler.run(200000)
+    machine.input.keyboard.raw(0xF2)
+    machine.scheduler.run(200000)
+    machine.input.keyboard.raw(0x72)
+    machine.scheduler.run(200000)
+    machine.input.keyboard.raw(0x7F)
+    machine.scheduler.run(5000000)
     -- Picker shows two boot devices: ▣2 (floppy) and ▣3 (the parallel-port ProFile).
     mac.check("goldens/lisa-xenix3.0-720x364x1-nofloppy-startupfrom.png")
 
     -- === Apple-3 → select the ProFile (▣3); its on-disk loader boots ============
-    machine.adb.keyboard.raw(0xFF)
-    scheduler.run(200000)
-    machine.adb.keyboard.raw(0xF2)
-    scheduler.run(200000)
-    machine.adb.keyboard.raw(0x72)
-    scheduler.run(200000)
-    machine.adb.keyboard.raw(0x7F)
+    machine.input.keyboard.raw(0xFF)
+    machine.scheduler.run(200000)
+    machine.input.keyboard.raw(0xF2)
+    machine.scheduler.run(200000)
+    machine.input.keyboard.raw(0x72)
+    machine.scheduler.run(200000)
+    machine.input.keyboard.raw(0x7F)
     -- The ProFile's loader reaches its "boot :" prompt (default cmd: pf(0,0)xenix).
-    scheduler.run(60000000)
+    machine.scheduler.run(60000000)
 
     -- === Accept the loader default (pf(0,0)xenix) and boot ======================
     -- Dummy Return first clears the loader's COPS state-3, then Return boots the
     -- kernel off the ProFile.  Completing the read depends on the deferred BSY/CA1
     -- data-ready edge (lisa_profile.c pro_complete); without it this hangs forever.
-    machine.adb.keyboard.raw(0xC8)
-    scheduler.run(300000)
-    machine.adb.keyboard.raw(0x48)
-    scheduler.run(5000000)
-    machine.adb.keyboard.raw(0xC8)
-    scheduler.run(300000)
-    machine.adb.keyboard.raw(0x48)
+    machine.input.keyboard.raw(0xC8)
+    machine.scheduler.run(300000)
+    machine.input.keyboard.raw(0x48)
+    machine.scheduler.run(5000000)
+    machine.input.keyboard.raw(0xC8)
+    machine.scheduler.run(300000)
+    machine.input.keyboard.raw(0x48)
 
     -- Xenix boots to its multi-user startup prompt ("Type CONTROL-d to proceed with
     -- normal startup, / or give root password for system maintenance").
     mac.run_until_match("goldens/lisa-xenix3.0-720x364x1-startup.png", 120000000, 5000000)
     mac.check("goldens/lisa-xenix3.0-720x364x1-startup.png")
-    mac.report_perf("suite-lisa/lisa-xenix-nofloppy", scheduler.instr_count)
+    mac.report_perf("suite-lisa/lisa-xenix-nofloppy", machine.scheduler.instr_count)
 end
 
 function row_xl_macworks_boot()
@@ -349,7 +349,7 @@ function row_xl_macworks_boot()
     -- and Finder.  Nothing special triggers the boot — just the plain insert.
 
     -- Run until MacWorks has loaded and ejected the loader disk (drive empty).
-    scheduler.run(200000000)
+    machine.scheduler.run(200000000)
 
     assert(machine.id == "macxl", "machine.id != macxl")
     assert(machine.rom.id == "d905", "rom.id != d905")
@@ -375,26 +375,26 @@ function row_xl_macworks_boot()
     assert(machine.floppy.drive[0].present == true, "system disk should be inserted")
 
     -- Boot the Mac System + Finder from the system disk.
-    scheduler.run(550000000)
+    machine.scheduler.run(550000000)
 
     -- Verify the Finder desktop: menu bar (File/Edit/View/Special), the open
     -- "MacWorks System Disk" window with its icons, the Trash, and the gray desktop.
     mac.check("goldens/xl-macworks3.0-608x431x1-finder.png")
     -- Under MacWorks the Lisa hardware runs the Macintosh system, so the
-    -- debugger's Macintosh views apply (debug.mac.mode "auto").
-    assert(debug.mac.active, "debug.mac does not apply under MacWorks")
-    assert(debug.mac.atrap(0xA022) == "_NewHandle", "no Macintosh trap names under MacWorks")
-    assert(debug.mac.os, "MacWorks runs Mac OS, but debug.mac.os is false")
+    -- debugger's Macintosh views apply (machine.debug.mac.mode "auto").
+    assert(machine.debug.mac.active, "machine.debug.mac does not apply under MacWorks")
+    assert(machine.debug.mac.atrap(0xA022) == "_NewHandle", "no Macintosh trap names under MacWorks")
+    assert(machine.debug.mac.os, "MacWorks runs Mac OS, but machine.debug.mac.os is false")
     -- The absolute mouse move steers the Macintosh cursor (the Mouse global,
     -- v then h) under MacWorks; it used to read the LOS cursor and do nothing.
-    machine.adb.mouse.move(300, 200, "global")
-    scheduler.run(10000000)
-    local mw_mouse = debug.mac.globals.read("Mouse")
+    machine.input.mouse.move(300, 200, "global")
+    machine.scheduler.run(10000000)
+    local mw_mouse = machine.debug.mac.globals.read("Mouse")
     local mw_h = mw_mouse & 0xFFFF
     local mw_v = mw_mouse >> 16
     assert(mw_h >= 297 and mw_h <= 303 and mw_v >= 197 and mw_v <= 203, "the global mouse move missed under MacWorks")
     mac.report_row("MacWorks 3.0", "builtin", "fd-boot loader-eject")
-    mac.report_perf("suite-lisa/xl-macworks-boot", scheduler.instr_count)
+    mac.report_perf("suite-lisa/xl-macworks-boot", machine.scheduler.instr_count)
 end
 
 function row_xl_no_media()
@@ -422,17 +422,17 @@ function row_xl_no_media()
     assert(machine.screen.height == 431, "screen.height != 431")
     -- Nothing to boot from: the drive is empty and no ProFile is attached.
     assert(machine.floppy.drive[0].present == false, "no floppy should be present")
-    assert(machine.hd.present == false, "no ProFile should be attached")
+    assert(machine.disk.present == false, "no ProFile should be attached")
 
     -- Let the boot ROM run its startup scan and give up.  The prompt renders and stays
     -- put (a static idle loop) well before this budget; it is stable through 300M+
     -- instructions, so 120M leaves a comfortable margin while staying cheap.
-    scheduler.run(120000000)
+    machine.scheduler.run(120000000)
 
     -- The "insert a diskette" prompt: disk-drive icon + insert arrow + drive id 2, no
     -- error code, with the CONTINUE and STARTUP FROM... buttons.  Pixel-exact match.
     mac.check("goldens/xl-608x431x1-no-media.png")
-    mac.report_perf("suite-lisa/xl-no-media", scheduler.instr_count)
+    mac.report_perf("suite-lisa/xl-no-media", machine.scheduler.instr_count)
 end
 
 -- ---- lisa-checkpoint --------------------------------------------------------
@@ -459,16 +459,16 @@ function row_lisa_checkpoint()
     -- of descriptor RAM was indistinguishable from a correct one, and this row
     -- passed against a checkpoint that was a literal no-op on both sides.
     -- Saving from a mapped state is what makes the round trip observable.
-    scheduler.run(60000000)
+    machine.scheduler.run(60000000)
     -- Put COPS state in the machine BEFORE saving.  Until 2026-09-21
     -- cops_checkpoint was a no-op, so a restored Lisa came up with an empty
     -- response FIFO, the mouse disabled and any in-flight warp forgotten --
     -- and this row could not see it, because it saved a COPS that had never
     -- been touched.  A keypress and a mouse delta are enough to make the FIFO
     -- and the accumulated deltas non-empty at save time.
-    machine.adb.keyboard.raw(0xEB)
-    machine.adb.mouse.move(40, 24)
-    scheduler.run(2000000)
+    machine.input.keyboard.raw(0xEB)
+    machine.input.mouse.move(40, 24)
+    machine.scheduler.run(2000000)
     assert(checkpoint.save(F"${vars.WORK_DIR}/suite-lisa.gsc"), "lisa-checkpoint: save failed")
     -- A different RAM size, so a restore that quietly kept the old machine fails
     -- the assert below rather than passing by accident.
@@ -491,7 +491,7 @@ function row_lisa_checkpoint()
     -- itself nor a size check can show.
     mac.run_until_match("goldens/lisa-checkpoint-720x364x1-restored.png", 40000000, 5000000)
     mac.check("goldens/lisa-checkpoint-720x364x1-restored.png")
-    mac.report_perf("suite-lisa/lisa-checkpoint", scheduler.instr_count)
+    mac.report_perf("suite-lisa/lisa-checkpoint", machine.scheduler.instr_count)
 end
 
 function row_lisa_los31_lisaem()
@@ -505,11 +505,11 @@ function row_lisa_los31_lisaem()
     -- layer's "lisaem" wrapper serves it as 532-byte ProFile blocks in
     -- drive order (format_registry.c, docs/internals/machines/lisa/profile.md).
     -- Writes land in the image's delta; the file itself is never written.
-    machine.hd.insert("../../data/Lisa/LisaOfficeSystem-3.1/LOS-3.1-apps.dc42")
-    assert(machine.hd.present == true, "ProFile should be attached")
-    assert(machine.hd.pram_init(2, false), "pram_init failed")
-    scheduler.run(112000000)
+    machine.disk.insert("../../data/Lisa/LisaOfficeSystem-3.1/LOS-3.1-apps.dc42")
+    assert(machine.disk.present == true, "ProFile should be attached")
+    assert(machine.disk.pram_init(2, false), "pram_init failed")
+    machine.scheduler.run(112000000)
     -- The clean Office System desktop, as lisa-los31-profile's.
     mac.check("goldens/lisa-los3.1-720x364x1-office.png")
-    mac.report_perf("suite-lisa/lisa-los31-lisaem", scheduler.instr_count)
+    mac.report_perf("suite-lisa/lisa-los31-lisaem", machine.scheduler.instr_count)
 end

@@ -951,6 +951,71 @@ TEST(storage_v2_reopen_after_crash_is_committed_state) {
     teardown_sandbox();
 }
 
+// A clean close keeps the current state: a resuming reopen reads the
+// writes made since the last commit, a rollback after it still returns to
+// that commit, and a plain reopen of a cleanly closed delta is at the commit.
+TEST(storage_v2_clean_close_resumes_current_state) {
+    setup_sandbox();
+    const uint64_t blocks = 64 * 1024;
+    create_base_image(BASE_FILE, blocks, 0x51);
+    storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, blocks);
+    storage_t *storage = NULL;
+    ASSERT_OK(storage_new(&config, &storage));
+    ASSERT_TRUE(!storage_has_blocks(storage));
+    uint8_t block[STORAGE_BLOCK_SIZE], verify[STORAGE_BLOCK_SIZE];
+    fill_block(3, 0x10, block);
+    ASSERT_OK(storage_write_block(storage, 3 * STORAGE_BLOCK_SIZE, block));
+    ASSERT_OK(storage_clear_rollback(storage));
+    fill_block(3, 0x11, block);
+    ASSERT_OK(storage_write_block(storage, 3 * STORAGE_BLOCK_SIZE, block));
+    fill_block(40001, 0x44, block);
+    ASSERT_OK(storage_write_block(storage, 40001 * STORAGE_BLOCK_SIZE, block));
+    ASSERT_TRUE(storage_has_blocks(storage));
+    ASSERT_OK(storage_close_clean(storage));
+
+    // Resumed: the current state, twice (the mark is cleared, and set again)
+    config.resume = true;
+    for (int round = 0; round < 2; round++) {
+        storage = NULL;
+        ASSERT_OK(storage_new(&config, &storage));
+        ASSERT_OK(storage_read_block(storage, 3 * STORAGE_BLOCK_SIZE, verify));
+        expect_block(3, 0x11, verify);
+        ASSERT_OK(storage_read_block(storage, 40001 * STORAGE_BLOCK_SIZE, verify));
+        expect_block(40001, 0x44, verify);
+        ASSERT_OK(storage_close_clean(storage));
+    }
+
+    // A rollback after a resume returns to the commit
+    storage = NULL;
+    ASSERT_OK(storage_new(&config, &storage));
+    ASSERT_OK(storage_apply_rollback(storage));
+    ASSERT_OK(storage_read_block(storage, 3 * STORAGE_BLOCK_SIZE, verify));
+    expect_block(3, 0x10, verify);
+    ASSERT_OK(storage_read_block(storage, 40001 * STORAGE_BLOCK_SIZE, verify));
+    expect_block(40001, 0x51, verify);
+    fill_block(40001, 0x45, block);
+    ASSERT_OK(storage_write_block(storage, 40001 * STORAGE_BLOCK_SIZE, block));
+    ASSERT_OK(storage_close_clean(storage));
+
+    // Not asked to resume: the last commit, and the mark is gone, so a
+    // resume after it is at the commit too
+    config.resume = false;
+    storage = NULL;
+    ASSERT_OK(storage_new(&config, &storage));
+    ASSERT_OK(storage_read_block(storage, 40001 * STORAGE_BLOCK_SIZE, verify));
+    expect_block(40001, 0x51, verify);
+    ASSERT_OK(storage_delete(storage));
+    config.resume = true;
+    storage = NULL;
+    ASSERT_OK(storage_new(&config, &storage));
+    ASSERT_OK(storage_read_block(storage, 40001 * STORAGE_BLOCK_SIZE, verify));
+    expect_block(40001, 0x51, verify);
+    ASSERT_OK(storage_read_block(storage, 3 * STORAGE_BLOCK_SIZE, verify));
+    expect_block(3, 0x10, verify);
+    ASSERT_OK(storage_delete(storage));
+    teardown_sandbox();
+}
+
 // A version-1 delta (LBA-positioned, written by earlier builds) still opens,
 // reads and takes writes in place.
 TEST(storage_v1_delta_still_opens) {
@@ -1423,6 +1488,7 @@ int main(void) {
     RUN(storage_v2_last_block_is_one_slot);
     RUN(storage_v2_rollback_truncates_new_slots);
     RUN(storage_v2_reopen_after_crash_is_committed_state);
+    RUN(storage_v2_clean_close_resumes_current_state);
     RUN(storage_v1_delta_still_opens);
     RUN(storage_read_blocks_matches_per_block);
     RUN(storage_read_blocks_one_base_read_per_run);

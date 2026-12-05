@@ -524,7 +524,7 @@ static const member_t tnt_board_members[] = {
 };
 
 static const class_desc_t tnt_board_class = {
-    .name = "board",
+    .name = "ans_gbus",
     .doc = "The logic board's system registers: keyswitch, bus clock, NVRAM clear",
     .members = tnt_board_members,
     .n_members = sizeof(tnt_board_members) / sizeof(tnt_board_members[0]),
@@ -564,7 +564,9 @@ void tnt_gbus_init(config_t *cfg) {
     g->rear_locked = 1;
     tnt_gbus_reset(cfg);
 
-    st->board_object = object_attach_new(machine_object(), &tnt_board_class, cfg, "board", "Board", OBJ_ORDER_BOARD);
+    st->board_object = object_attach_new(st->gc_object, &tnt_board_class, cfg, "gbus", "GBUS", OBJ_ORDER_BOARD);
+    if (st->board_object)
+        object_set_owned_elsewhere(st->board_object); // tnt_gbus_teardown deletes it, not Grand Central
 }
 
 void tnt_gbus_teardown(config_t *cfg) {

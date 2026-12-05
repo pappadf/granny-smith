@@ -21,7 +21,7 @@ dofile("../lib/afp.lua")
 machine.rtc.time = "2026-04-26T21:30:36"
 
 -- Boot to the Finder desktop (same budget as the scsi test).
-scheduler.run(30000000)
+machine.scheduler.run(30000000)
 
 -- Publish the host share BEFORE AppleTalk activates, as the legacy UI did.
 -- add() returns the volume it created, so one call both registers and
@@ -47,42 +47,42 @@ afp_mount_and_close()
 
 -- Open the volume's window. The gap between the two clicks has to fit inside
 -- DoubleTime, so it is a fraction of the budgets used for single clicks.
-machine.adb.mouse.move(468, 108)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.move(468, 108)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(80000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(80000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 
 -- Opening the volume listed both files, adopting them into the catalog.
 assert(appletalk.afp.volumes["My Volume"].cnid_count == 3, "the two files were not listed")
 
 -- View > by Name.
-machine.adb.mouse.move(145, 10)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-scheduler.run(4000000)
-machine.adb.mouse.move(150, 58)
-scheduler.run(4000000)
-machine.adb.mouse.click(false)
-scheduler.run(40000000)
+machine.input.mouse.move(145, 10)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(4000000)
+machine.input.mouse.move(150, 58)
+machine.scheduler.run(4000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(40000000)
 
 -- Drag the 40-character file onto the local disk -- the copy HFS refused
 -- while the name went out whole.
-machine.adb.mouse.move(60, 97)
-scheduler.run(2000000)
-machine.adb.mouse.click(true)
-scheduler.run(4000000)
-machine.adb.mouse.move(300, 97)
-scheduler.run(2000000)
-machine.adb.mouse.move(470, 56)
-scheduler.run(4000000)
-machine.adb.mouse.click(false)
-scheduler.run(150000000)
+machine.input.mouse.move(60, 97)
+machine.scheduler.run(2000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(4000000)
+machine.input.mouse.move(300, 97)
+machine.scheduler.run(2000000)
+machine.input.mouse.move(470, 56)
+machine.scheduler.run(4000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(150000000)
 -- The copy went through: no "couldn't be written" dialog over the window,
 -- the file's six bytes were read for it, and nothing is left open.  Two
 -- regions are left out of the match: the info bar's free space, as in

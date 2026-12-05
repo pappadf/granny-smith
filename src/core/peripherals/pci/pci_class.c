@@ -47,12 +47,15 @@ static pci_slot_nodes_t g_slot_nodes[PCI_OBJ_SLOTS];
 // The slot collection (machine.pci and its slot nodes), the shared shape.
 static const class_desc_t pci_class, pci_slot_class;
 static const collection_desc_t pci_slots;
+static struct object *pci_slot_holder(struct config *cfg, int bus);
+
 static card_slot_bus_t g_slots = {
     .name = "pci",
     .label = "PCI",
     .order = OBJ_ORDER_PCI,
     .bus_class = &pci_class,
     .slots_desc = &pci_slots,
+    .holder = pci_slot_holder,
     .nodes = CARD_SLOT_NODES(&pci_slot_class),
 };
 
@@ -149,7 +152,7 @@ static const member_t bar_members[] = {
      .attr = {.type = VK_BOOL, .get = bar_attr_mapped}                               },
 };
 static const class_desc_t pci_bar_class = {
-    .name = "bar", .members = bar_members, .n_members = sizeof(bar_members) / sizeof(bar_members[0])};
+    .name = "pci_bar", .members = bar_members, .n_members = sizeof(bar_members) / sizeof(bar_members[0])};
 
 // === config node ============================================================
 
@@ -223,7 +226,7 @@ static const collection_desc_t pci_bars = {
 };
 
 static const class_desc_t pci_config_class = {
-    .name = "config", .members = config_members, .n_members = sizeof(config_members) / sizeof(config_members[0])};
+    .name = "pci_config", .members = config_members, .n_members = sizeof(config_members) / sizeof(config_members[0])};
 
 // === card node ==============================================================
 
@@ -332,8 +335,10 @@ static const member_t slot_members[] = {
      .doc = "Interrupt-controller line the slot's strapped INTA-D reaches",
      .attr = {.type = VK_INT, .get = slot_attr_irq}             },
 };
-static const class_desc_t pci_slot_class = {
-    .name = "slot", .members = slot_members, .n_members = sizeof(slot_members) / sizeof(slot_members[0])};
+static const class_desc_t pci_slot_class = {.name = "pci_slot",
+                                            .role = "pci_slot",
+                                            .members = slot_members,
+                                            .n_members = sizeof(slot_members) / sizeof(slot_members[0])};
 
 // `machine.pci.slot` -- the slot collection: a container (attached under
 // `machine.pci` by the install hook below) whose entries are the declared
@@ -356,6 +361,11 @@ static const class_desc_t pci_class = {
 };
 
 // `machine.pci` and its slot collection, on a machine with that bus.
+// The node that decodes bus `bus`'s slots, as the board said (machine_profile.h).
+static struct object *pci_slot_holder(struct config *cfg, int bus) {
+    return machine_slot_holder(cfg, MACHINE_SLOTS_PCI, bus);
+}
+
 static void pci_root_install(struct config *cfg) {
     card_slots_install(&g_slots, cfg, cfg && cfg->pci);
 }
@@ -373,6 +383,21 @@ static uint64_t pci_fb_base(void *owner) {
     return (dev && dev->ops && dev->ops->fb_base) ? dev->ops->fb_base(dev) : 0;
 }
 
+// The role a card kind's node carries, from its UI group: a display, a SCSI
+// controller, an Ethernet controller, or none.
+static const char *pci_card_role(const pci_card_kind_t *k) {
+    const char *group = k ? k->card_class : NULL;
+    if (!group)
+        return pci_card_monitors(k) ? "display" : NULL;
+    if (strcmp(group, "display") == 0)
+        return "display";
+    if (strcmp(group, "scsi") == 0)
+        return "scsi_controller";
+    if (strcmp(group, "network") == 0)
+        return "ethernet";
+    return NULL;
+}
+
 // === Object-tree build / teardown ===========================================
 
 void pci_objects_build(pci_root_t *root) {
@@ -387,13 +412,16 @@ void pci_objects_build(pci_root_t *root) {
             continue; // only DECLARED slots get nodes
         pci_slot_nodes_t *n = &g_slot_nodes[i];
         n->rec.number = i;
+        n->rec.bus = decl->bus;
         n->dev = pci_slot_device(root, i);
         n->slot = card_slot_open(&g_slots, &n->rec, decl->label);
         if (!n->slot || !n->dev)
             continue; // empty socket: its declaration only
 
-        n->card = card_slot_seat(n->slot, &n->rec, &pci_card_class, n->dev,
-                                 (n->dev->ops && n->dev->ops->name) ? n->dev->ops->name(n->dev) : "Card");
+        const pci_card_kind_t *seated = pci_seated_kind(root, i);
+        const char *cls = seated ? (seated->class_name ? seated->class_name : seated->id) : NULL;
+        n->card = card_slot_seat(n->slot, &n->rec, card_slot_class_named(&pci_card_class, cls, pci_card_role(seated)),
+                                 n->dev, (n->dev->ops && n->dev->ops->name) ? n->dev->ops->name(n->dev) : "Card");
         if (!n->card)
             continue;
 

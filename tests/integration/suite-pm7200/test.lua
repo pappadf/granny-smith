@@ -50,10 +50,10 @@ local function check_board(rom_id)
     assert(machine.video.framebuffer.depth == 16, F"depth ${machine.video.framebuffer.depth}, want 16 (1 MB VRAM)")
 end
 
--- Pending scheduler events of one source.event (scheduler.events).
+-- Pending scheduler events of one source.event (machine.scheduler.events).
 local function pending(source, event)
     local n = 0
-    for _, e in ipairs(scheduler.events) do
+    for _, e in ipairs(machine.scheduler.events) do
         if e.source == source and e.event == event then n = n + 1 end
     end
     return n
@@ -96,7 +96,7 @@ row{label = "pm7200-753-hd", rom = vars.ROM, rom_id = id_v1, ram = 16384, hd = h
 row{label = "pm7200-76-hd", rom = rom_v2, rom_id = id_v2, ram = 32768, hd = hd_76, system = "7.6",
     finder = "goldens/pm7200-7.6-finder.png", about = "goldens/pm7200-7.6-about.png",
     before_finder = function()
-        machine.adb.keyboard.press("Return")
+        machine.input.keyboard.press("Return")
         mac.run_ticks(60)
     end}
 
@@ -111,7 +111,7 @@ mac.media_row("pm7200-76-fd", function()
     mac.boot_install1("pm7200", 16384, rom_v2, "2026-04-26T21:30:36", fd_76, "goldens/pm7200-7.6-floppy-boot.png")
     check_board(id_v2)
     mac.report_row("7.6", "swim3", "fd-boot")
-    mac.report_perf("suite-pm7200/pm7200-76-fd", scheduler.instr_count)
+    mac.report_perf("suite-pm7200/pm7200-76-fd", machine.scheduler.instr_count)
 end, fd_76)
 
 mac.suite_done()

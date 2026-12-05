@@ -13,7 +13,9 @@
 #include "appletalk.h"
 #include "build_id.h"
 #include "checkpoint.h"
+#include "checkpoint_images.h"
 #include "checkpoint_machine.h"
+#include "codec.h"
 #include "cpu.h"
 #include "display.h"
 #include "drive_catalog.h"
@@ -27,6 +29,7 @@
 #include "log.h"
 #include "machine_parts.h"
 #include "machine_profile.h"
+#include "media_ejected.h"
 #include "memory.h"
 #include "mouse.h"
 #include "nubus.h"
@@ -63,9 +66,11 @@
 
 LOG_USE_CATEGORY_NAME("system");
 
+static void machine_nodes_destroy(config_t *cfg);
+
 // The active machine (NULL before the first boot), private to this file:
 // everyone else reads it through system_config() / system_running().
-// Ownership contract: system.c is the only writer -- system_swap_in publishes
+// Ownership contract: system.c is the only writer -- system_install publishes
 // a fully built config and system_destroy clears the pointer when it destroys
 // the config it names -- and every reader is expected to run on the emulator
 // thread, so no barrier is needed today (nothing enforces this; a reader on
@@ -146,10 +151,12 @@ void config_add_image(config_t *cfg, image_t *image) {
     t->items[t->view.n++] = image;
 }
 
-// Close a tracked image its drive gave up (an ejected floppy) and free its
+// Close a tracked image its drive gave up (an ejected disk) and free its
 // slot, so the file is released at once: it can then be copied, renamed,
-// deleted or replaced, and inserting it again opens it afresh.  An image the
-// table does not hold is left to whoever owns it.
+// deleted or replaced.  A writable disk with writes in its delta is closed
+// cleanly and listed as ejected, so inserting the same file again continues
+// where it left off (media_ejected.h).  An image the table does not hold is
+// left to whoever owns it.
 void config_release_image(config_t *cfg, image_t *image) {
     struct image_table *t = (cfg && image) ? cfg->image_table : NULL;
     if (!t)
@@ -157,7 +164,7 @@ void config_release_image(config_t *cfg, image_t *image) {
     for (int i = 0; i < t->view.n; ++i) {
         if (t->items[i] == image) {
             t->items[i] = NULL;
-            image_close(image);
+            ejected_release(cfg, image);
             return;
         }
     }
@@ -315,13 +322,13 @@ void system_machine_power_cycle(void) {
     config_t *cfg = global_emulator;
     if (!cfg || !cfg->memory_map)
         return;
-    uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
-    if (ram && cfg->ram_size) {
-        memory_host_written(ram, cfg->ram_size); // cached code goes with it
-        memset(ram, 0, cfg->ram_size); // DRAM loses its contents
-    }
-    // The ADB bus is powered by the machine: its devices lose power too.
-    adb_power_on(cfg->adb);
+    // power_on over the machine's tree: each class's own (DRAM loses its
+    // contents, the ADB devices lose power, ...)
+    object_power_on_tree(machine_object());
+    // What the tree does not reach yet: an ADB transceiver with no node of
+    // its own (the families that have not taken theirs)
+    if (!adb_object(cfg->adb))
+        adb_power_on(cfg->adb); // the ADB bus is powered by the machine
     // State a power-up initialises and /RESET does not (machine_profile.h).
     if (cfg->machine && cfg->machine->substrate->power_on)
         cfg->machine->substrate->power_on(cfg);
@@ -689,6 +696,10 @@ void system_init(void) {
     // was the tell that a manifest was missing.
     log_register_manifest();
 
+    // An insert of a disk the running machine ejected with writes continues
+    // its delta (media_ejected.h).
+    ejected_install_lookup();
+
     // The AppleTalk network: host state, one per process.  Machines plug into
     // it as they are built (atalk_conn_new) and never tear it down.
     appletalk_network_init();
@@ -1019,48 +1030,10 @@ int system_find_media(const char *dir_path, const char *dest) {
     return 0;
 }
 
-// The board's block: the model and the RAM size, which the rest of the
-// machine is built for.  It is the checkpoint's first part, so a restore
-// reads it before it builds anything (system_restore).
-typedef struct {
-    char model[40];
-    uint32_t ram_kb;
-} board_block_t;
-
-static void board_part_save(void *obj, checkpoint_t *cp) {
-    const config_t *cfg = obj;
-    board_block_t b;
-    memset(&b, 0, sizeof b);
-    snprintf(b.model, sizeof b.model, "%s", cfg->machine->id);
-    b.ram_kb = cfg->ram_size / 1024u; // exact: system_create sets ram_size = ram_kb * 1024
-    system_write_checkpoint_data(cp, &b, sizeof b, "machine");
-}
-
-// The storage devices part: their count, then the devices.
-static void storage_part_save(void *obj, checkpoint_t *cp) {
-    const config_t *cfg = obj;
-    int32_t n = cfg->n_storage;
-    system_write_checkpoint_data(cp, &n, sizeof n, "storage");
-    system_write_checkpoint_data(cp, cfg->storage, (size_t)n * sizeof cfg->storage[0], "storage");
-}
-
-// The storage devices a machine is built with: a restore's from its
-// checkpoint, a boot's from the document, else the model's default
-// configuration.
-static void storage_part(config_t *cfg, checkpoint_t *cp) {
-    machine_part_begin(cfg, cp, "storage");
-    if (cp) {
-        int32_t n = 0;
-        system_read_checkpoint_data(cp, &n, sizeof n, "storage");
-        if (n < 0 || n > MACHINE_STORAGE_MAX) {
-            checkpoint_set_error(cp);
-            n = 0;
-        }
-        system_read_checkpoint_data(cp, cfg->storage, (size_t)n * sizeof cfg->storage[0], "storage");
-        cfg->n_storage = n;
-        for (int i = 0; i < n; i++)
-            cfg->storage[i].bus[sizeof cfg->storage[i].bus - 1] = '\0';
-    } else if (cfg->build_opts.storage_given) {
+// The storage devices a machine is built with: the document's (a restore's
+// description is one), else the model's default configuration.
+static void storage_configure(config_t *cfg) {
+    if (cfg->build_opts.storage_given) {
         cfg->n_storage = cfg->build_opts.n_storage;
         memcpy(cfg->storage, cfg->build_opts.storage, sizeof cfg->storage);
     } else {
@@ -1072,10 +1045,28 @@ static void storage_part(config_t *cfg, checkpoint_t *cp) {
             d->type = s->type;
         }
     }
-    machine_part(cfg, cp, "storage", storage_part_save, cfg);
+}
+
+// What the machine under construction is, from the build options as the
+// build resolved them: kept in cfg->description once build_opts is cleared.
+static void describe_construction(config_t *cfg) {
+    machine_description_t *d = &cfg->description;
+    const machine_build_opts_t *o = &cfg->build_opts;
+    memset(d, 0, sizeof *d); // the padding too: the description is written whole
+    snprintf(d->model, sizeof d->model, "%s", cfg->machine->id);
+    d->ram_kb = cfg->ram_size / 1024u; // exact: ram_size = ram_kb * 1024
+    d->n_floppies = machine_floppy_count(cfg);
+    snprintf(d->rom_path, sizeof d->rom_path, "%s", o->rom.path ? o->rom.path : "");
+    snprintf(d->rom_path2, sizeof d->rom_path2, "%s", o->rom.path2 ? o->rom.path2 : "");
+    d->n_options = o->n_options;
+    memcpy(d->options, o->options, sizeof d->options);
+    d->builtin_sense = o->builtin_sense;
+    d->builtin_connected = o->builtin_connected ? 1 : 0;
+    snprintf(d->builtin_monitor, sizeof d->builtin_monitor, "%s", o->builtin_monitor);
 }
 
 MACHINE_PART_SAVE(scheduler_checkpoint_events, struct scheduler)
+MACHINE_PART_LOAD_EXTERN(events, scheduler_restore_events, struct scheduler)
 
 // Put the running machine's memory map back after a build selected its own:
 // the aliases memory_map_select derives, plus the access pair the CPU had
@@ -1135,16 +1126,14 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // The RAM size is a build option: the caller validated and defaulted it.
     cfg->ram_size = cfg->build_opts.ram_kb * 1024u;
 
-    // The board is the checkpoint's first part: what the machine is.  On a
-    // restore, system_restore has read it -- name and block -- to choose the
-    // model and the RAM size it is built with, so nothing is read here.
-    machine_part_begin(cfg, NULL, "machine");
-    machine_part(cfg, checkpoint, "machine", board_part_save, cfg);
-    storage_part(cfg, checkpoint);
+    // What the machine is -- the model, the RAM, the storage -- comes from
+    // the build options on a restore as on a boot: the restore read them
+    // from the checkpoint's description (system_checkpoint_load).
+    storage_configure(cfg);
 
     // Delegate all machine-specific initialisation to the profile.  The substrate
     // builds every device and registers its own object nodes against cfg; the
-    // object-model root that wraps them is installed later, by system_swap_in
+    // object-model root that wraps them is installed later, by system_install
     // (root_install), so init never touches the root.  A
     // non-zero return means the machine could not be built (the only cause
     // today is an allocation failure); tear down whatever it managed and
@@ -1159,6 +1148,9 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
         LOG(0, "Error: failed to construct %s", profile->name);
         machine_teardown_bracket(cfg);
         image_table_free(cfg);
+        ejected_free(cfg);
+        object_destroy(&cfg->irq_router_object);
+        machine_nodes_destroy(cfg);
         machine_parts_free(cfg);
         free(cfg);
         reselect_active_map(active_read, active_write);
@@ -1176,7 +1168,8 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // The build options are construction's arguments, and construction is
     // over: every device took what it needed (the memory map copied the ROM,
     // the buses their slot entries, the video its monitor strap).  Nothing
-    // reads them again, so the machine keeps none of them.
+    // reads them again; the machine keeps only its description of them.
+    describe_construction(cfg);
     cfg->build_opts = machine_build_opts_default();
 
     // A new machine powers on: the CPU starts from its reset vector, with the
@@ -1204,27 +1197,72 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
 
     // The event queue is the checkpoint's last part, restored once every
     // event source has been constructed and registered its types.
-    machine_part_begin(cfg, checkpoint, "events");
+    machine_part_obj(cfg, checkpoint, "events", scheduler_checkpoint_events_part, part_load_events, cfg->scheduler);
+    // EVKEY
+    //  A restore: the machine is built; load every part over it, the event
+    //  queue last.
     if (checkpoint)
-        scheduler_restore_events(cfg->scheduler, checkpoint);
-    machine_part(cfg, checkpoint, "events", scheduler_checkpoint_events_part, cfg->scheduler);
+        machine_parts_load(cfg, checkpoint);
     s_constructing = false;
     event_hold(0);
 
-    // The fast-path aliases go back to the active machine's until the swap
-    // step.
+    // The fast-path aliases go back to the active machine's (none: a boot or
+    // a load destroyed it first) until the install step.
     reselect_active_map(active_read, active_write);
 
     return cfg;
 }
 
-// Make a constructed machine the active one, then destroy the machine it
-// replaces: the swap step of build, swap, destroy.  Everything that names "the
-// active machine" changes here and nowhere else, so a build that fails --
-// system_create returning NULL, or a restore whose checkpoint flagged an
-// error -- has changed nothing and leaves nothing to put back.
-void system_swap_in(config_t *cfg, bool restored, const struct host_pacing *pacing) {
+// Set while a replace destroys the running machine (system_replace_begin):
+// what outlives a replace -- a recording -- is kept through the destroy.
+// The nodes a family made through machine_board_node and machine_chip_node,
+// children before the board.
+static void machine_nodes_destroy(config_t *cfg) {
+    for (int i = (int)(sizeof cfg->node_owned / sizeof cfg->node_owned[0]) - 1; i >= 0; i--)
+        object_destroy(&cfg->node_owned[i]);
+    object_destroy(&cfg->board_object);
+}
+
+static bool s_replacing;
+
+// One machine at a time: a boot or a load that has validated everything it
+// can without a machine announces the replace, then destroys the running
+// machine before it builds the new one.  Nothing is built beside a running
+// machine, so nothing it holds -- its disks' deltas, its AppleTalk names --
+// can be touched by a build that then fails.
+void system_replace_begin(void) {
     config_t *old = global_emulator;
+    if (!old)
+        return;
+    event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_replacing\"}");
+    // A run in progress ends first, so its mode_ended event goes out while
+    // the machine still exists; a background checkpoint's write in flight
+    // lands before the machine goes.
+    if (old->scheduler)
+        scheduler_stop(old->scheduler);
+    checkpoint_quick_wait();
+    s_replacing = true;
+    system_destroy(old);
+    s_replacing = false;
+    GS_ASSERT(global_emulator == NULL);
+    memory_map_select(NULL);
+    machine_set_active_label(NULL);
+    adb_bus_describe(NULL, NULL);
+}
+
+// A replace whose build failed after the running machine was destroyed:
+// there is no machine, as after a shut-down, and the services that kept
+// their state across the replace release it.
+void system_replace_failed(void) {
+    recorder_machine_gone();
+    LOG(0, "No machine: the replacement could not be built");
+    event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_shut_down\"}");
+}
+
+// Make a constructed machine the active one.  Everything that names "the
+// active machine" changes here and nowhere else.
+void system_install(config_t *cfg, bool restored, const struct host_pacing *pacing) {
+    GS_ASSERT(global_emulator == NULL);
     global_emulator = cfg;
     memory_map_select(cfg->memory_map);
 
@@ -1259,9 +1297,9 @@ void system_swap_in(config_t *cfg, bool restored, const struct host_pacing *paci
     // The debugger's node and the memory-logpoint hook it owns.
     debug_activate(cfg->debugger);
 
-    // The new machine takes the AppleTalk cable.  The one it replaces comes
-    // off it now, its sessions closing as a server sees a Mac vanish; the
-    // network itself is untouched.
+    // The new machine takes the AppleTalk cable.  The one it replaced came
+    // off it when it was destroyed, its sessions closing as a server sees a
+    // Mac vanish; the network itself is untouched.
     atalk_conn_plug(cfg->atalk);
 
     // Cold boot: stamp out a manifest documenting what was set up.  Skipped
@@ -1269,11 +1307,6 @@ void system_swap_in(config_t *cfg, bool restored, const struct host_pacing *paci
     // time and is purely informational.  Failure is non-fatal.
     if (!restored && checkpoint_machine_dir())
         checkpoint_machine_write_manifest(cfg);
-
-    // The machine it replaces goes last; its teardown leaves the new
-    // machine's object tree alone (root_uninstall_if).
-    if (old)
-        system_destroy(old);
 
     // A new machine is active: machine.boot and checkpoint.load both end here
     // (machine.restart builds nothing).  The page reloads its object trees on this.
@@ -1288,8 +1321,8 @@ void system_swap_in(config_t *cfg, bool restored, const struct host_pacing *paci
     recorder_machine_attached(restored);
 }
 
-// Shut the active machine down (system.h): the destroy step of build, swap,
-// destroy with nothing swapped in.  Everything system_swap_in pointed at the
+// Shut the active machine down (system.h): the destroy step of a replace
+// with nothing built after it.  Everything system_install pointed at the
 // machine is pointed at nothing, so the core is as it was before the first
 // boot.
 bool system_shut_down(void) {
@@ -1342,8 +1375,9 @@ void system_destroy(config_t *config) {
     root_uninstall_if(config);
 
     // The active machine going with nothing in its place (quit, shut down)
-    // ends a recording: the file is finalised while the machine still exists
-    if (global_emulator == config)
+    // ends a recording: the file is finalised while the machine still exists.
+    // A replace keeps it: the recording carries on over the next machine.
+    if (global_emulator == config && !s_replacing)
         recorder_machine_gone();
 
     // The keyboard object goes with the root teardown: it is per machine, and
@@ -1379,11 +1413,13 @@ void system_destroy(config_t *config) {
     // Delegate machine-specific teardown to the profile
     machine_teardown_bracket(config);
 
-    // Free all tracked images (managed at the system level)
+    // Free all tracked images (managed at the system level), and the list of
+    // ejected ones: their deltas stay in the machine directory
     image_table_free(config);
+    ejected_free(config);
 
     // The process-global pointer dies with the config it names.  This used to
-    // be every caller's job: five sites remembered and one -- system_restore's
+    // be every caller's job: five sites remembered and one -- system_checkpoint_load's
     // failure path, which deliberately restores a DIFFERENT config -- did not,
     // which is what made the pattern look load-bearing rather than fragile.
     // `global_emulator` is read from roughly sixty places (system_scheduler,
@@ -1392,13 +1428,13 @@ void system_destroy(config_t *config) {
     // all of them pointing at freed memory -- and system_is_initialized()
     // answering true for it.
     //
-    // The guard is what keeps the swap step working: it installs the new
-    // config first and destroys the old one after, so by the time this runs
-    // the global already names someone else and must not be cleared; a build
-    // that failed was never installed at all.
+    // The guard matters for a build that failed: it was never installed, so
+    // the global does not name it and must not be cleared.
     if (global_emulator == config)
         global_emulator = NULL;
 
+    object_destroy(&config->irq_router_object);
+    machine_nodes_destroy(config);
     machine_parts_free(config);
     free(config);
 }
@@ -1731,6 +1767,43 @@ int system_media_eject(config_t *cfg, media_bus_t bus, int unit) {
     return sub->media_eject(cfg, bus, unit);
 }
 
+// The content id a checkpoint names a ROM by: its size and a CRC-64 of its
+// bytes.
+static void rom_content_id(char *out, size_t n, uint64_t size, uint64_t crc) {
+    snprintf(out, n, "rom-%llu-%016llx", (unsigned long long)size, (unsigned long long)crc);
+}
+
+// Whether a file at `path` outlives the session (the browser's OPFS): a
+// quick checkpoint may then name it rather than carry it.
+static bool path_persists(const char *path) {
+    return path && strncmp(path, "/opfs/", 6) == 0;
+}
+
+// Write the running machine's description, and the ROM it ran -- its bytes
+// as they are in the machine's memory, never re-read from the file -- when
+// the checkpoint must carry it: always in a consolidated checkpoint, and in
+// a quick one unless the file it was booted from persists.
+static void write_description(config_t *cfg, checkpoint_t *cp) {
+    machine_description_t d;
+    memcpy(&d, &cfg->description, sizeof d); // padding included: the description is written whole
+    d.n_storage = cfg->n_storage;
+    memcpy(d.storage, cfg->storage, sizeof d.storage);
+    const uint8_t *rom = memory_rom_bytes(cfg->memory_map);
+    uint32_t rom_size = memory_rom_size(cfg->memory_map);
+    d.rom_size = rom_size;
+    d.rom_crc64 = rom ? codec_crc64(0, rom, rom_size) : 0;
+    rom_identity_t id;
+    rom_identify_data(rom, rom_size, &id);
+    snprintf(d.rom_id, sizeof d.rom_id, "%s", id.id);
+    checkpoint_write_description(cp, &d, sizeof d);
+    bool hint_persists = path_persists(d.rom_path) && (!d.rom_path2[0] || path_persists(d.rom_path2));
+    if (rom && (checkpoint_get_kind(cp) == CHECKPOINT_KIND_CONSOLIDATED || !hint_persists)) {
+        char cid[64];
+        rom_content_id(cid, sizeof cid, d.rom_size, d.rom_crc64);
+        checkpoint_write_embedded(cp, cid, rom, rom_size);
+    }
+}
+
 // Save current machine state to a checkpoint file.
 // STATUS_OK on success; STATUS_E_NOENT with no machine, STATUS_E_IO when the
 // file cannot be opened, written or finished.
@@ -1747,8 +1820,9 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
         return STATUS_E_IO;
     }
 
-    // Every part of the machine, in the order it was built: the board first,
-    // the event queue last (machine_parts.h).
+    // What the machine is, then every part of it, each under its name
+    // (machine_parts.h).
+    write_description(global_emulator, checkpoint);
     machine_parts_save(global_emulator, checkpoint);
 
     if (checkpoint_has_error(checkpoint)) {
@@ -1771,57 +1845,102 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
     return STATUS_OK;
 }
 
-// Restore machine state from a checkpoint file.
-config_t *system_restore(const char *filename) {
-    checkpoint_t *checkpoint = checkpoint_open_read(filename);
-    if (!checkpoint) {
-        LOG_WITH(log_register_category("ckpt"), 0, "Error: failed to open checkpoint file for reading: %s", filename);
+// Read a checkpoint's description into build options: the model to build,
+// its RAM, its floppy drives, options, storage and built-in monitor, and
+// its ROM -- the bytes the checkpoint carries, else the file the machine was
+// booted from, if that still holds the same bytes.  Everything is checked as
+// a boot checks it.  Returns the profile, or NULL (having said why); *rom is
+// the caller's to free.
+static const hw_profile_t *read_description(checkpoint_t *cp, const char *filename, machine_build_opts_t *o,
+                                            uint8_t **rom) {
+    log_category_t *cat = log_register_category("ckpt");
+    *o = machine_build_opts_default();
+    *rom = NULL;
+    size_t len = 0;
+    machine_description_t *d = checkpoint_read_description(cp, &len);
+    if (!d || len != sizeof *d) {
+        LOG_WITH(cat, 0, "Error: checkpoint %s has no machine description this build reads", filename);
+        free(d);
         return NULL;
     }
-
-    // The board's block comes first: the model and the RAM size to build.
-    // Everything else -- the cards in the slots, their ROMs and options, the
-    // monitor straps -- is read by the part it belongs to as the machine is
-    // built.
-    board_block_t board;
-    machine_part_expect(checkpoint, "machine", 0);
-    system_read_checkpoint_data(checkpoint, &board, sizeof board, "machine");
-    board.model[sizeof board.model - 1] = '\0';
-    const hw_profile_t *profile = checkpoint_has_error(checkpoint) ? NULL : machine_find(board.model);
-    if (!profile) {
-        LOG_WITH(log_register_category("ckpt"), 0, "Error: checkpoint %s names no model this build has ('%s')",
-                 filename, board.model);
-        checkpoint_close(checkpoint);
+    // Every string terminated, every count in range: the description is a
+    // value off disk
+    d->model[sizeof d->model - 1] = '\0';
+    d->rom_id[sizeof d->rom_id - 1] = '\0';
+    d->rom_path[sizeof d->rom_path - 1] = '\0';
+    d->rom_path2[sizeof d->rom_path2 - 1] = '\0';
+    d->builtin_monitor[sizeof d->builtin_monitor - 1] = '\0';
+    const hw_profile_t *profile = machine_find(d->model);
+    const char *why = NULL;
+    if (!profile)
+        why = "it names no model this build has";
+    else if (!hw_profile_ram_option_allowed(profile, d->ram_kb))
+        why = "its RAM size is not one the model offers";
+    else if (d->n_floppies < 0 || d->n_floppies > profile_floppy_count(profile))
+        why = "its floppy drive count is not one the model has";
+    else if (d->n_options < 0 || d->n_options > MACHINE_OPTIONS_MAX || d->n_storage < 0 ||
+             d->n_storage > MACHINE_STORAGE_MAX || d->builtin_sense > MACHINE_SENSE_NONE)
+        why = "it is corrupt";
+    else if (d->rom_size != profile->rom_size)
+        why = "its ROM is not the model's ROM size";
+    if (why) {
+        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: %s ('%s')", filename, why, d->model);
+        free(d);
         return NULL;
     }
-
-    // The RAM size is validated like a boot's: a size the model does not
-    // offer rejects the restore rather than clamping.
-    if (!hw_profile_ram_option_allowed(profile, board.ram_kb)) {
-        LOG_WITH(log_register_category("ckpt"), 0, "Error: checkpoint RAM %u KB is not a size %s offers", board.ram_kb,
-                 profile->name);
-        checkpoint_close(checkpoint);
+    // The ROM: carried, or found where the machine was booted from it
+    char cid[64];
+    rom_content_id(cid, sizeof cid, d->rom_size, d->rom_crc64);
+    uint8_t *bytes = malloc((size_t)d->rom_size);
+    bool have = bytes && checkpoint_read_embedded(cp, cid, bytes, (size_t)d->rom_size);
+    if (bytes && !have && !checkpoint_has_error(cp) && d->rom_path[0]) {
+        size_t n = 0;
+        uint8_t *f =
+            d->rom_path2[0] ? rom_load_lisa_pair(d->rom_path, d->rom_path2, &n) : rom_read_file(d->rom_path, &n, true);
+        if (f && n == d->rom_size && codec_crc64(0, f, n) == d->rom_crc64) {
+            memcpy(bytes, f, n);
+            have = true;
+        }
+        free(f);
+    }
+    if (!have) {
+        LOG_WITH(cat, 0,
+                 "Error: checkpoint %s needs the ROM it was saved with (id %s, %llu bytes), which it does not carry "
+                 "and %s%s no longer holds",
+                 filename, d->rom_id[0] ? d->rom_id : "unknown", (unsigned long long)d->rom_size,
+                 d->rom_path[0] ? d->rom_path : "(no file)", d->rom_path2[0] ? " (with its pair)" : "");
+        free(bytes);
+        free(d);
         return NULL;
     }
-
-    machine_build_opts_t build_opts = machine_build_opts_default();
-    build_opts.ram_kb = board.ram_kb;
-
-    config_t *config = system_create(profile, &build_opts, checkpoint);
-
-    // The build is not yet the active machine, so a failure leaves the
-    // running one exactly as it was.
-    if (!config || checkpoint_has_error(checkpoint)) {
-        LOG(0, "Error: Failed to read checkpoint");
-        checkpoint_close(checkpoint);
-        system_destroy(config);
-        return NULL;
+    // The build options, as the saved machine's build resolved them.  The
+    // paths are copied into the ROM image's own storage: the description is
+    // freed below, and system_create keeps the path as the ROM's file.
+    static char path[MACHINE_DESC_PATH_MAX], path2[MACHINE_DESC_PATH_MAX];
+    snprintf(path, sizeof path, "%s", d->rom_path);
+    snprintf(path2, sizeof path2, "%s", d->rom_path2);
+    o->ram_kb = d->ram_kb;
+    o->rom = (rom_image_t){.data = bytes, .size = (size_t)d->rom_size, .path = path, .path2 = path2[0] ? path2 : NULL};
+    o->n_floppies = d->n_floppies;
+    o->n_options = d->n_options;
+    memcpy(o->options, d->options, sizeof o->options);
+    for (int i = 0; i < o->n_options; i++) {
+        o->options[i].id[sizeof o->options[i].id - 1] = '\0';
+        o->options[i].value[sizeof o->options[i].value - 1] = '\0';
     }
-
-    checkpoint_close(checkpoint);
-
-    LOG_WITH(log_register_category("ckpt"), 1, "Checkpoint restored from %s", filename);
-    return config;
+    o->storage_given = true;
+    o->n_storage = d->n_storage;
+    memcpy(o->storage, d->storage, sizeof o->storage);
+    for (int i = 0; i < o->n_storage; i++) {
+        o->storage[i].bus[sizeof o->storage[i].bus - 1] = '\0';
+        o->storage[i].model[sizeof o->storage[i].model - 1] = '\0';
+    }
+    o->builtin_sense = d->builtin_sense;
+    o->builtin_connected = d->builtin_connected != 0;
+    snprintf(o->builtin_monitor, sizeof o->builtin_monitor, "%s", d->builtin_monitor);
+    *rom = bytes;
+    free(d);
+    return profile;
 }
 
 // Load a saved checkpoint.  `filename` NULL or empty auto-loads the latest
@@ -1844,17 +1963,57 @@ int system_checkpoint_load(const char *filename) {
         filename = auto_buf;
     }
 
-    config_t *new_config = system_restore(filename);
-    if (!new_config)
+    // 1. Validate, with the running machine untouched: the file's header,
+    // build and index (checkpoint_open_read), the description and the ROM it
+    // names (read_description), the framing of every part, and every image
+    // the checkpoint names (opened read-only).  A failure here is the common
+    // one -- a file damaged, an image gone or changed -- and changes nothing.
+    log_category_t *cat = log_register_category("ckpt");
+    checkpoint_t *checkpoint = checkpoint_open_read(filename);
+    if (!checkpoint) {
+        LOG_WITH(cat, 0, "Error: failed to open checkpoint file for reading: %s", filename);
         return -1;
+    }
+    machine_build_opts_t build_opts;
+    uint8_t *rom = NULL;
+    const hw_profile_t *profile = read_description(checkpoint, filename, &build_opts, &rom);
+    if (!profile || !checkpoint_validate_records(checkpoint) || !mac_checkpoint_probe_images(checkpoint)) {
+        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored; the running machine is untouched", filename);
+        free(rom);
+        checkpoint_close(checkpoint);
+        return -1;
+    }
 
-    // Swap the restored machine in; the old one is destroyed.  The caller is
-    // a typed method on the emulator thread: object nodes and commands are
-    // process-wide, not per-config, and nothing between here and the job's
-    // entry point keeps a config pointer across this call.  (Nothing checks
-    // that; a caller that cached system_config() before this returns holds a
-    // freed pointer.)
-    system_swap_in(new_config, true, platform_pacing());
+    // 2. Destroy the running machine, 3. build the saved one.  A failure from
+    // here on (the host out of memory, a file gone between the probe and the
+    // open) leaves no machine.
+    system_replace_begin();
+    config_t *new_config = system_create(profile, &build_opts, checkpoint);
+    free(rom); // copied into the ROM region
+    // A part no constructor read belongs to a machine other than the one
+    // built.
+    const char *unread = new_config ? checkpoint_unread_part(checkpoint) : NULL;
+    if (unread && !checkpoint_has_error(checkpoint)) {
+        LOG_WITH(cat, 0,
+                 "Error: checkpoint does not match the machine: its part '%s' has no place in the %s built from it",
+                 unread, profile->name);
+        checkpoint_set_error(checkpoint);
+    }
+    if (!new_config || checkpoint_has_error(checkpoint)) {
+        LOG(0, "Error: Failed to read checkpoint");
+        checkpoint_close(checkpoint);
+        system_destroy(new_config);
+        system_replace_failed();
+        return -1;
+    }
+    checkpoint_close(checkpoint);
+    LOG_WITH(cat, 1, "Checkpoint restored from %s", filename);
+
+    // The new machine becomes the active one.  The caller is a typed method
+    // on the emulator thread: object nodes and commands are process-wide,
+    // not per-config, and nothing between here and the job's entry point
+    // keeps a config pointer across this call.
+    system_install(new_config, true, platform_pacing());
 
     // The swap selected the memory map's supervisor view; a CPU saved in
     // user mode re-picks its own only when it next runs, so until then every
@@ -1901,3 +2060,19 @@ int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id) {
 
 // Create a blank SCSI hard-disk image sized per `size_str` (a drive
 // model, human size, or byte count). Returns 0 / negative.
+
+// The node that decodes a bus's slots (see machine_profile.h).
+struct object *machine_slot_holder(config_t *cfg, int kind, int bus) {
+    if (!cfg || kind < 0 || kind >= MACHINE_SLOTS_KINDS || bus < 0 || bus >= MACHINE_SLOT_BUSES)
+        return NULL;
+    return cfg->slot_holder[kind][bus];
+}
+
+// Name the node that decodes a bus's slots (see machine_profile.h).
+void machine_set_slot_holder(config_t *cfg, int kind, int bus, struct object *node) {
+    if (!cfg || kind < 0 || kind >= MACHINE_SLOTS_KINDS || bus >= MACHINE_SLOT_BUSES)
+        return;
+    for (int b = 0; b < MACHINE_SLOT_BUSES; b++)
+        if (bus < 0 || b == bus)
+            cfg->slot_holder[kind][b] = node;
+}

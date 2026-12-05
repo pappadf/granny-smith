@@ -126,7 +126,7 @@ PLLCTRL = dac_rd(5)
 dac_wr(4, 0xE)
 dac_wr(5, PLLCTRL & 0xEF)
 cfg_wr(0x40, 0x00000003)
-GKHZ = machine.pci.slot[1].card.dac.graphics_khz
+GKHZ = machine.board.pci_bridge[0].slot[1].card.dac.graphics_khz
 assert(GKHZ > 85000 and GKHZ < 95000, "the graphics PLL lands in the Voodoo2's clock class")
 
 -- --- Step 10: LFB reads on, alternate mapping on, register swizzle on. ------
@@ -140,7 +140,7 @@ vreg_wr(0x210, vreg_rd(0x210) | 0x8)
 -- object model reads the latch back, which is what makes a write-only
 -- register's routing observable.
 machine.memory.poke.l(BAR + 0x200000 + 0x02C, swap32(0x00123456))
-assert(machine.pci.slot[1].card.regs.read(0x024) == 0x00123456, "an alternate-map write must land on the standard register")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.read(0x024) == 0x00123456, "an alternate-map write must land on the standard register")
 
 -- The REGISTER swizzle path: fbiInit0[3] is only an enable — address bit
 -- 20 selects per access.  A big-endian guest writing through the bit-20
@@ -148,7 +148,7 @@ assert(machine.pci.slot[1].card.regs.read(0x024) == 0x00123456, "an alternate-ma
 -- address it must byte-swap itself.  color0 ($144) is R/W, so the round
 -- trip closes both ways.
 machine.memory.poke.l(BAR + 0x100000 + 0x144, 0x11223344)
-assert(machine.pci.slot[1].card.regs.read(0x144) == 0x11223344, "a bit-20 write carries the guest's native value")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.read(0x144) == 0x11223344, "a bit-20 write carries the guest's native value")
 assert(vreg_rd(0x144) == 0x11223344, "...and the unswizzled path sees the same register")
 assert(machine.memory.peek.l(BAR + 0x100000 + 0x144) == 0x11223344, "a bit-20 read swizzles back to the native value")
 assert(machine.memory.peek.l(BAR + 0x144) == swap32(0x11223344), "...while the plain address returns the little-endian lanes")
@@ -171,7 +171,7 @@ vreg_wr(0x214, (vreg_rd(0x214) & 0xFFFFEEFF) | 0x1E000)
 -- The beam advances: vRetrace and hvRetrace must move or a driver that
 -- spins on beam position hangs (the CRTC_VLINE lesson from the Mach64).
 L0 = (vreg_rd(0x240) >> 16) & 0x1FFF
-scheduler.run(200000)
+machine.scheduler.run(200000)
 L1 = (vreg_rd(0x240) >> 16) & 0x1FFF
 assert(L0 ~= L1, "the beam counters must advance")
 

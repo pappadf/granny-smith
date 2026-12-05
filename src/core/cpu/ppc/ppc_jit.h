@@ -66,6 +66,12 @@ void ppc_jit_code_written(const uint8_t *host, uint32_t len);
 // checkpoint restore).
 void ppc_jit_reset(void);
 
+// Bumped when the physical decode changes (the CPU's decode_changed hook):
+// the real-mode translations, which are identity-mapped onto host pages,
+// are dropped at the JIT's next entry.  A counter of its own, because
+// moving the memory map's generation would empty the predecode pool too.
+extern uint32_t g_ppc_decode_gen;
+
 // The `jit` node (object root).
 void ppc_jit_object_install(void);
 

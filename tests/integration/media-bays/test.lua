@@ -1,7 +1,7 @@
 -- hd= went to the default configuration's hard disk (front bay 2, id 2),
 -- cdrom= to its CD-ROM drive (front bay 0, id 0).
-assert(machine.scsi.device[2].type == "hd", "hd= in the default hard disk's place")
-assert(machine.scsi.device[0].type == "cdrom", "cdrom= in the default CD-ROM drive")
+assert(machine.scsi.bus.device[2].type == "hd", "hd= in the default hard disk's place")
+assert(machine.scsi.bus.device[0].type == "cdrom", "cdrom= in the default CD-ROM drive")
 
 -- The profile's default configuration says the same.
 local d = catalog.default_config("ans500")
@@ -24,7 +24,7 @@ assert(catalog.default_config("plus").storage[2].type == "cd", "the Plus has an 
 local b = machine.attach_media("scsi2", 4, "hd", F"${vars.WORK_DIR}/hd2.img")
 assert(b.bus == "scsi2", "attach_media answers the bus")
 assert(b.id == 4, "attach_media answers the id")
-assert(machine.scsi2.device[4].type == "hd", "the disk is on machine.scsi2")
+assert(machine.scsi2.bus.device[4].type == "hd", "the disk is on machine.scsi2")
 
 -- An occupied position, a unit the bus does not have, a second CD: refused,
 -- not overwritten.
@@ -45,7 +45,7 @@ assert(gs.try(function() return machine.eject_media("bogus", 0) end, "bad") == "
 -- loader wants its disk at ID 6 on bus 0, whose bays are 0-3).
 local o = machine.attach_media("scsi", 6, "hd", F"${vars.WORK_DIR}/hd2.img")
 assert(o.bus == "scsi" and o.id == 6, "ID 6 on bus 0")
-assert(machine.scsi.device[6].type == "hd", "the disk is on machine.scsi")
+assert(machine.scsi.bus.device[6].type == "hd", "the disk is on machine.scsi")
 machine.eject_media("scsi", 6)
 
 -- The Plus's external CD-ROM drive is at ID 3, its hard disk at ID 0.
@@ -57,20 +57,20 @@ assert(h.id == 0, "a Plus's first disk at id 0")
 
 -- A configuration without a CD-ROM drive has none to insert into.
 machine.boot{model = "plus", rom = F"${vars.TEST_DATA}/roms/plus-v3-4d1f8172.rom", config = "{\"storage\":[{\"bus\":\"scsi\",\"unit\":0,\"type\":\"hd\"}]}"}
-assert(gs.try(function() return machine.scsi.device[3].type end, "none") ~= "cdrom", "no CD-ROM drive when the configuration has none")
+assert(gs.try(function() return machine.scsi.bus.device[3].type end, "none") ~= "cdrom", "no CD-ROM drive when the configuration has none")
 
 -- Only a CD-ROM goes in a CD-ROM drive, even an empty one: a disk at the
 -- IIcx's CD-ROM drive would save a checkpoint no restore of it can rebuild.
 machine.boot{model = "iicx", rom = F"${vars.TEST_DATA}/roms/iix-iicx-se30-97221136.rom"}
-assert(machine.scsi.device[3].type == "cdrom", "the IIcx's CD-ROM drive is id 3")
-assert(machine.scsi.attach_hd(F"${vars.WORK_DIR}/hd2.img", 3) == false, "a disk in the CD-ROM drive refused")
-assert(machine.scsi.device[3].type == "cdrom", "the CD-ROM drive keeps its drive")
+assert(machine.scsi.bus.device[3].type == "cdrom", "the IIcx's CD-ROM drive is id 3")
+assert(machine.scsi.bus.attach_hd(F"${vars.WORK_DIR}/hd2.img", 3) == false, "a disk in the CD-ROM drive refused")
+assert(machine.scsi.bus.device[3].type == "cdrom", "the CD-ROM drive keeps its drive")
 
 -- The configuration places CD-ROM drives anywhere a bus takes one: two here.
 machine.boot{model = "iicx", rom = F"${vars.TEST_DATA}/roms/iix-iicx-se30-97221136.rom", config = "{\"storage\":[{\"bus\":\"scsi\",\"unit\":0,\"type\":\"hd\"},{\"bus\":\"scsi\",\"unit\":4,\"type\":\"cd\"},{\"bus\":\"scsi\",\"unit\":5,\"type\":\"cd\"}]}"}
-assert(machine.scsi.device[4].type == "cdrom", "a CD-ROM drive at id 4")
-assert(machine.scsi.device[5].type == "cdrom", "and one at id 5")
-assert(gs.try(function() return machine.scsi.device[3].type end, "none") ~= "cdrom", "and none at the default id 3")
+assert(machine.scsi.bus.device[4].type == "cdrom", "a CD-ROM drive at id 4")
+assert(machine.scsi.bus.device[5].type == "cdrom", "and one at id 5")
+assert(gs.try(function() return machine.scsi.bus.device[3].type end, "none") ~= "cdrom", "and none at the default id 3")
 
 -- A bus id of the configuration is not a bay bus: the G3's second ATA bus
 -- (ata1) is ATA unit 2, and storage says so, with the image in it.

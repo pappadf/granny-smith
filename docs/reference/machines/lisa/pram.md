@@ -36,8 +36,8 @@ the 64-byte PRAM to a file, `pram_load` restores it (call it before booting;
 the ROM reads PRAM at startup):
 
 ```
-machine.hd.pram_save "<path>"
-machine.hd.pram_load "<path>"
+machine.disk.pram_save "<path>"
+machine.disk.pram_load "<path>"
 ```
 
 (backed by `lisa_fdc_pram_save` / `lisa_fdc_pram_load` in `src/machines/lisa/lisa_fdc.c`.)

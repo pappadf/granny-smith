@@ -39,11 +39,11 @@
 --        WR3 $DD (Rx 8 bits, hunt, CRC, address search, enable),
 --        WR5 $6B (Tx 8 bits, enable, RTS, CRC), $FF
 
-debug.breakpoints.add(0x00FE2DC6)
-scheduler.run(40000000)
+machine.debug.breakpoints.add(0x00FE2DC6)
+machine.scheduler.run(40000000)
 assert(machine.id == "lisa", "machine.id != lisa")
 assert(machine.cpu.pc == 0x00FE2DC6, "did not reach the boot-menu input wait")
-debug.breakpoints.clear()
+machine.debug.breakpoints.clear()
 
 -- The cable is plugged in and nothing has crossed it yet.
 assert(appletalk.stats.llap_rx == 0, "frames on the wire before the routine ran")
@@ -76,9 +76,9 @@ machine.memory.poke.l(0x055C, 0x04200ae0)
 machine.memory.poke.l(0x0560, 0x0642077e)
 machine.memory.poke.l(0x0564, 0x03dd056b)
 machine.memory.poke.l(0x0568, 0xff000000)
-debug.breakpoints.add(0x00000558)
+machine.debug.breakpoints.add(0x00000558)
 machine.cpu.pc = 0x00000500
-scheduler.run(4000000)
+machine.scheduler.run(4000000)
 assert(machine.cpu.pc == 0x00000558, "the routine did not finish")
 
 -- The network received the lapENQ from the Lisa and answered it.

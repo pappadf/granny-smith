@@ -1,5 +1,5 @@
 # Integration test: the RTC is a simulated-time counter, seeded from the
-# host wall clock when the machine is built, and a `machine.rtc.time = N`
+# host wall clock when the machine is built, and a `machine.board.amic.rtc.time = N`
 # written on the line after the boot overrides it and sticks.
 #
 #   * positive control: a pinned 68k (SE/30) and a pinned PDM clock advance by

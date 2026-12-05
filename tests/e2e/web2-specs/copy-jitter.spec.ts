@@ -45,7 +45,7 @@ test("request round trips while a 192 MB copy runs", async ({ page }) => {
   );
   await page.waitForTimeout(3_000);
   // A terminal boot leaves the machine stopped: run it, live.
-  await typeLine(page, "scheduler.run");
+  await typeLine(page, "machine.scheduler.run");
   await page.waitForTimeout(2_000);
   // The source: a sparse blank image is fast to make; the copy reads and
   // writes every byte.

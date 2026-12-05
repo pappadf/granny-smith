@@ -150,7 +150,7 @@ static void mcu_map_ram(config_t *cfg) {
     for (int b = 0; b < ORWELL_MAX_BANKS; b++)
         banks[b] =
             (m68k_board_bank_t){st->bank_start[b], b < st->bank_count ? st->bank_size[b] : 0, st->bank_image_off[b]};
-    m68k_board_map_banks(cfg, banks, ORWELL_MAX_BANKS, ORWELL_BANK_WINDOW, 0, &st->ram_extent, st->q.bus_mmu);
+    m68k_board_map_banks(cfg, banks, ORWELL_MAX_BANKS, ORWELL_BANK_WINDOW, 0, &st->ram, st->q.bus_mmu);
 }
 
 // Recompute bank starts from the staged config register and re-map.  Called
@@ -224,7 +224,7 @@ static const uint8_t mcu_mac_prom[8] = {0x10, 0x00, 0xE0, 0x90, 0xE0, 0x80, 0x00
 
 // --- NCR 53C96 ($5000F000; registers on a 16-byte spacing) and its
 // pseudo-DMA aperture ($5000F100, the TurboSCSI payload port) are device rows
-// (BOARD_DEV_SCSI96, BOARD_IO_STRIDE_16 / BOARD_IO_FIXED).  The engine
+// (BOARD_DEV_SCSI96, a register row and a /DACK row).  The engine
 // byte-decomposes 16-bit pDMA accesses, so the byte port carries both widths
 // in wire order (big-endian high byte first).
 //
@@ -256,18 +256,22 @@ static const uint8_t mcu_mac_prom[8] = {0x10, 0x00, 0xE0, 0x90, 0xE0, 0x80, 0x00
 
 //   base     end      device            penalty          xform            rd wr  rd_fn/wr_fn      name
 const board_io_range_t mcu_q700_io_ranges[] = {
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via1", .esync = 1},
-    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via2", .esync = 1},
-    {0x08000, 0x0A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_prom_read, quadra040_prom_write, "mac_prom"},
-    {0x0A000, 0x0B100, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_sonic_read, quadra040_sonic_write, "sonic"},
-    {0x0C000, 0x0E000, BOARD_DEV_SCC, MCU_SCC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc"},
-    {0x0E000, 0x0F000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, mcu_reg_read, mcu_reg_write, "mcu"},
-    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_STRIDE_16, 0, 0, NULL, NULL, "scsi_53c96"},
-    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_FIXED, SCSI_53C96_PDMA_SUB, SCSI_53C96_PDMA_SUB, NULL,
-     NULL, "scsi_pdma"},
-    {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "easc"},
-    {0x1E000, 0x20000, BOARD_DEV_FLOPPY, MCU_SWIM_IO_PENALTY, BOARD_IO_STRIDE_512, 0, 0, NULL, NULL, "swim"},
-    {0x28000, 0x2A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_yancc_read, quadra040_yancc_write, "yancc",
+    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1, .reg_shift = 9,
+     .reg_mask = 15},
+    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2", .esync = 1, .reg_shift = 9,
+     .reg_mask = 15},
+    {0x08000, 0x0A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, quadra040_prom_read, quadra040_prom_write, "mac_prom"},
+    {0x0A000, 0x0B100, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, quadra040_sonic_read, quadra040_sonic_write, "sonic"},
+    {0x0C000, 0x0E000, BOARD_DEV_SCC, MCU_SCC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc", .reg_shift = 1,
+     .reg_mask = 3},
+    {0x0E000, 0x0F000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, mcu_reg_read, mcu_reg_write, "mcu"},
+    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_53c96", .reg_shift = 4,
+     .reg_mask = 15},
+    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_pdma"},
+    {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "easc", .reg_mask = 0xFFF},
+    {0x1E000, 0x20000, BOARD_DEV_FLOPPY, MCU_SWIM_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "swim", .reg_shift = 9,
+     .reg_mask = 15},
+    {0x28000, 0x2A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, quadra040_yancc_read, quadra040_yancc_write, "yancc",
      .peek_fn = quadra040_yancc_peek},
     {0}, // sentinel: end == 0
 };
@@ -285,21 +289,25 @@ const board_io_range_t mcu_q700_io_ranges[] = {
 
 //   base     end      device            penalty          xform            rd wr  rd_fn/wr_fn      name
 const board_io_range_t mcu_q900_io_ranges[] = {
-    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via1", .esync = 1},
-    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_MASK_A0, 0, 0, NULL, NULL, "via2", .esync = 1},
-    {0x08000, 0x0A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_prom_read, quadra040_prom_write, "mac_prom"},
-    {0x0A000, 0x0B100, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_sonic_read, quadra040_sonic_write, "sonic"},
-    {0x0C000, 0x0E000, BOARD_DEV_SCC_IOP, MCU_IOP_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc_iop"},
-    {0x0E000, 0x0F000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, mcu_reg_read, mcu_reg_write, "mcu"},
-    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_STRIDE_16, 0, 0, NULL, NULL, "scsi_53c96"},
-    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_FIXED, SCSI_53C96_PDMA_SUB, SCSI_53C96_PDMA_SUB, NULL,
-     NULL, "scsi_pdma"},
-    {0x0F400, 0x0F500, BOARD_DEV_SCSI96_EXT, MCU_IO_PENALTY, BOARD_IO_STRIDE_16, 0, 0, NULL, NULL, "scsi1_53c96"},
-    {0x0F500, 0x0F510, BOARD_DEV_SCSI96_EXT, MCU_IO_PENALTY, BOARD_IO_FIXED, SCSI_53C96_PDMA_SUB, SCSI_53C96_PDMA_SUB,
-     NULL, NULL, "scsi1_pdma"},
-    {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "easc"},
-    {0x1E000, 0x20000, BOARD_DEV_SWIM_IOP, MCU_IOP_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "swim_iop"},
-    {0x28000, 0x2A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, quadra040_yancc_read, quadra040_yancc_write, "yancc",
+    {0x00000, 0x02000, BOARD_DEV_VIA1, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1, .reg_shift = 9,
+     .reg_mask = 15},
+    {0x02000, 0x04000, BOARD_DEV_VIA2, MCU_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via2", .esync = 1, .reg_shift = 9,
+     .reg_mask = 15},
+    {0x08000, 0x0A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, quadra040_prom_read, quadra040_prom_write, "mac_prom"},
+    {0x0A000, 0x0B100, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, quadra040_sonic_read, quadra040_sonic_write, "sonic"},
+    {0x0C000, 0x0E000, BOARD_DEV_SCC_IOP, MCU_IOP_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc_iop", .reg_shift = 1,
+     .reg_mask = 0x1F},
+    {0x0E000, 0x0F000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, mcu_reg_read, mcu_reg_write, "mcu"},
+    {0x0F000, 0x0F100, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_53c96", .reg_shift = 4,
+     .reg_mask = 15},
+    {0x0F100, 0x0F102, BOARD_DEV_SCSI96, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_pdma"},
+    {0x0F400, 0x0F500, BOARD_DEV_SCSI96_EXT, MCU_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi1_53c96", .reg_shift = 4,
+     .reg_mask = 15},
+    {0x0F500, 0x0F510, BOARD_DEV_SCSI96_EXT, MCU_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi1_pdma"},
+    {0x14000, 0x16000, BOARD_DEV_ASC, MCU_ASC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "easc", .reg_mask = 0xFFF},
+    {0x1E000, 0x20000, BOARD_DEV_SWIM_IOP, MCU_IOP_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "swim_iop", .reg_shift = 1,
+     .reg_mask = 0x1F},
+    {0x28000, 0x2A000, 0, MCU_IO_PENALTY, BOARD_IO_NORMAL, quadra040_yancc_read, quadra040_yancc_write, "yancc",
      .peek_fn = quadra040_yancc_peek},
     {0}, // sentinel: end == 0
 };
@@ -309,7 +317,7 @@ void mcu_io_bind(config_t *cfg) {
     mcu_state_t *st = mcu_st(cfg);
     quadra040_io_bind(cfg);
     if (st->scsi96_ext) // towers only
-        board_io_bind_dev(&st->q.io, BOARD_DEV_SCSI96_EXT, st->scsi96_ext, scsi_53c96_get_memory_interface());
+        board_io_bind_port(&st->q.io, BOARD_DEV_SCSI96_EXT, st->scsi96_ext, &scsi_53c96_reg_port);
 }
 
 // ============================================================
@@ -350,8 +358,9 @@ static void mcu_memory_layout_init(config_t *cfg) {
 
     // Work out the physical bank arrangement before anything maps RAM.
     mcu_bank_layout(cfg);
-    // Nothing tracked yet: the first remap clears the banks' whole reach.
-    st->ram_extent = MCU_RAM_REACH;
+    // The banks' reach is the Orwell's claim; it decodes RAM from the first
+    // overlay drop on.
+    m68k_board_ram_claim(cfg, &st->ram, MCU_RAM_REACH, "Orwell RAM");
 
     // I/O island at $50000000, DAFB registers at $F9800000 and VRAM at
     // $F9000000, then the armed ROM-aperture trip-wire.
@@ -364,6 +373,8 @@ static void mcu_memory_layout_init(config_t *cfg) {
 // Substrate lifecycle
 // ============================================================
 
+static const class_desc_t mcu_board_class;
+
 static int mcu_init(config_t *cfg, checkpoint_t *cp) {
     const mcu_board_t *board = mcu_board(cfg);
     mcu_state_t *st = calloc(1, sizeof(*st));
@@ -372,8 +383,10 @@ static int mcu_init(config_t *cfg, checkpoint_t *cp) {
         return -1;
     }
     cfg->machine_context = st;
+    machine_board_node(cfg, &mcu_board_class);
     st->q.mac_prom = mcu_mac_prom;
     yancc_init(&st->q.yancc, "YANCC", quadra040_yancc_irq, cfg);
+    quadra040_yancc_part(cfg, cp, "YANCC");
 
     // Shared core + RTC + SCC + the two VIAs.  Towers intercept the SCC chip
     // INT (OR with the SCC IOP host INT); the Q700 routes it straight to the
@@ -387,6 +400,10 @@ static int mcu_init(config_t *cfg, checkpoint_t *cp) {
         return -1;
 
     quadra040_build_finish(cfg, cp);
+    // machine.scsi[0], the internal bus; scsi[1], the Q900 and Q950's external one
+    machine_indexed_put(cfg, machine_object(), "scsi", 0, scsi_object(cfg->scsi));
+    if (cfg->scsi2)
+        machine_indexed_put(cfg, machine_object(), "scsi", 1, scsi_object(cfg->scsi2));
     return 0;
 }
 
@@ -397,7 +414,6 @@ static void mcu_bus_reset(config_t *cfg) {
     // MMU goes off and the 53C96 chips reset (scsi96_ext is NULL on the
     // Q700).
     quadra040_bus_reset(cfg, /*reset_video*/ true);
-    st->ram_extent = MCU_RAM_REACH; // the ROM at zero: the next remap clears the whole reach
     scsi_53c96_reset(st->scsi96_ext);
     // The YANCC is on the NuBus /RESET: its register file clears, and an
     // error request pending at reset no longer holds level 7.  The Orwell
@@ -450,8 +466,6 @@ static void mcu_teardown(config_t *cfg) {
 #define MCU_PRIVATE_CP_FIELDS(OP, cp, st)                                                                              \
     CP_FIELD(OP, cp, (st)->orwell_cfg);                                                                                \
     CP_ARRAY(OP, cp, (st)->bank_start);                                                                                \
-    CP_ARRAY(OP, cp, (st)->q.yancc.regs);                                                                              \
-    CP_FIELD(OP, cp, (st)->q.yancc.touched);                                                                           \
     CP_FIELD(OP, cp, (st)->q.slot_pa_mask);                                                                            \
     CP_FIELD(OP, cp, (st)->q.sonic_byte2);                                                                             \
     CP_FIELD(OP, cp, (st)->scc_irq_or);                                                                                \
@@ -459,7 +473,7 @@ static void mcu_teardown(config_t *cfg) {
 
 // Saves the substrate-private part.
 static void part_save_mcu_private(void *obj, checkpoint_t *cp) {
-    mcu_state_t *st = obj;
+    mcu_state_t *st = mcu_st((config_t *)obj);
     CP_FIELD(system_write_checkpoint_data, cp, st->q.overlay.armed);
     MCU_PRIVATE_CP_FIELDS(system_write_checkpoint_data, cp, st);
 }
@@ -468,18 +482,23 @@ static void part_save_mcu_private(void *obj, checkpoint_t *cp) {
 // interrupt lines re-driven.  At the end of each board's build_devices,
 // after the memory layout armed the overlay and parked the VIA input lines
 // at idle.
-static void mcu_restore_private(config_t *cfg, checkpoint_t *cp);
+static void part_load_mcu_private(void *obj, checkpoint_t *cp);
+
+static const object_life_t mcu_board_life = {.save = part_save_mcu_private, .load = part_load_mcu_private};
+
+static const class_desc_t mcu_board_class = {
+    .name = "mcu_board",
+    .doc = "The MCU (Orwell) decoder: its registers, the ROM overlay, the /SLOTIRQ aggregate and the wired-OR latches",
+    .life = &mcu_board_life,
+};
 
 void mcu_private_part(config_t *cfg, checkpoint_t *cp) {
-    mcu_state_t *st = mcu_st(cfg);
-    machine_part_begin(cfg, cp, "mcu");
-    if (cp)
-        mcu_restore_private(cfg, cp);
-    machine_part(cfg, cp, "mcu", part_save_mcu_private, st);
+    machine_part_object(cfg, cp, machine_board_node(cfg, &mcu_board_class));
 }
 
 // Reads the private part on a restore and re-drives the lines it derives.
-static void mcu_restore_private(config_t *cfg, checkpoint_t *cp) {
+static void part_load_mcu_private(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
     mcu_state_t *st = mcu_st(cfg);
     bool overlay = false;
     CP_FIELD(system_read_checkpoint_data, cp, overlay);

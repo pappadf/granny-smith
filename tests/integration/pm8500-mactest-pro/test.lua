@@ -1,7 +1,7 @@
 -- MacTest Pro (PPC) CD v11.0 (12/15/98) on a Power Macintosh 8500: every
 -- test the Power Macintosh configuration offers must pass.
 --
--- The CD goes into the 8500's own drive (machine.scsi2 ID 3): the ROM loads
+-- The CD goes into the 8500's own drive (machine.board.pci_bridge[0].gc.scsi[0] ID 3): the ROM loads
 -- the disc's own CD driver and boots its Mac OS 8.1 System Folder to the
 -- Finder.  The Finder opens the disc, "Run MacTest Pro (PPC)", and the
 -- "Power Macintosh" configuration, which launches MacTest Pro for Power
@@ -40,8 +40,8 @@ local cd = "../../data/apps/mactest_pro_ppc_dec_1998.iso"
 
 if mac.have_media(cd) then
     machine.boot{model = "pm8500", ram = 32768, rom = vars.ROM}
-    machine.rtc.time = "2026-10-01T12:00:00"
-    assert(machine.scsi2.device[3].type == "cdrom", "no CD-ROM drive at machine.scsi2 ID 3")
+    machine.board.pci_bridge[0].gc.rtc.time = "2026-10-01T12:00:00"
+    assert(machine.board.pci_bridge[0].gc.scsi[0].bus.device[3].type == "cdrom", "no CD-ROM drive at machine.board.pci_bridge[0].gc.scsi[0] ID 3")
     machine.attach_cdrom(cd)
 
     -- The disc's Finder: ~2 G instructions.
@@ -68,7 +68,7 @@ if mac.have_media(cd) then
     mac.check("insert-disk.png")
     local blank = F"${vars.WORK_DIR}/blank-hd.dsk"
     assert(files.create(blank, "floppy", "1440K"), "could not create a blank 1.44 MB image")
-    machine.floppy.drive[0].insert(blank, true)
+    machine.board.pci_bridge[0].gc.floppy.drive[0].insert(blank, true)
 
     mac.run_until_match("passed.png", 40000000000, 500000000)
     mac.check("passed.png")

@@ -102,9 +102,9 @@ export async function bootWithCard(page: Page, cardId: string): Promise<void> {
   await page.waitForTimeout(1500);
   // Halt whatever the boot left running: the guest's own Open Firmware
   // would otherwise enumerate the bus underneath the config pokes.
-  await terminalRun(page, "scheduler.stop");
-  expect(await terminalEval(page, "scheduler.running")).toBe("false");
-  expect(await terminalEval(page, "machine.pci.slot[1].card.regs.fb_size")).toBe(
+  await terminalRun(page, "machine.scheduler.stop");
+  expect(await terminalEval(page, "machine.scheduler.running")).toBe("false");
+  expect(await terminalEval(page, "machine.board.pci_bridge[0].slot[1].card.regs.fb_size")).toBe(
     "4194304",
   );
 }
@@ -133,7 +133,7 @@ function cfg_rd(reg)
 end
 cfg_wr(0x10, 0x81000000)
 cfg_wr(0x04, 0x0002)
-BAR = machine.pci.slot[1].card.config.bar[0].base
+BAR = machine.board.pci_bridge[0].slot[1].card.config.bar[0].base
 function vreg_wr(off, val)
     machine.memory.poke.l(BAR + off, swap32(val))
 end
@@ -173,7 +173,7 @@ vreg_wr(0x208, (25 << 16) | 38)
 vreg_wr(0x20C, (480 << 16) | 639)
 vreg_wr(0x214, (vreg_rd(0x214) & 0xFFFFEEFF) | 0x1E000)
 vreg_wr(0x210, vreg_rd(0x210) | 0x1)
-assert(machine.pci.slot[1].card.video.drives_monitor, "the card drives the monitor")
+assert(machine.board.pci_bridge[0].slot[1].card.video.drives_monitor, "the card drives the monitor")
 -- Reading the screen re-resolves the display chain, which is where the
 -- card sees the edge (the scheduler is halted, so no frame would).
 local W = machine.screen.width

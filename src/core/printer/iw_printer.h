@@ -48,19 +48,22 @@ typedef struct {
 typedef bool (*iw_title_fn)(char *out, size_t cap);
 
 // Build the machine's printer.  `wiring[0]`/`[1]` describe SCC channels A
-// and B.  With `checkpoint`, the printer restores its state from it.
-iw_printer_t *iw_printer_new(struct scheduler *scheduler, scc_t *scc, const iw_port_wiring_t wiring[2],
-                             checkpoint_t *checkpoint);
+// and B.
+iw_printer_t *iw_printer_new(struct scheduler *scheduler, scc_t *scc, const iw_port_wiring_t wiring[2]);
 
 // The machine's title source (a Macintosh reads CurApName); jobs without
 // one are titled "Print".
 void iw_printer_set_title_source(iw_printer_t *p, iw_title_fn fn);
 
 // The AppleTalk ImageWriter: an ImageWriter II with the LocalTalk Option
-// card, published on the network from now on.  With `checkpoint`, it
-// restores its state from it.  Built after the machine's AppleTalk
-// connection; the newest one takes the card over (build, swap, destroy).
-iw_printer_t *iw_printer_new_network(struct scheduler *scheduler, checkpoint_t *checkpoint);
+// card, published on the network from now on.  Built after the machine's
+// AppleTalk connection; the newest one takes the card over (build, swap,
+// destroy).
+iw_printer_t *iw_printer_new_network(struct scheduler *scheduler);
+
+// Load a saved printer over one as built (iw_printer_checkpoint's block):
+// its settings, job, sheet and queued input, plugged into the saved port.
+void iw_printer_load(iw_printer_t *p, checkpoint_t *cp);
 
 // The machine configuration's serial printer, at a fresh boot: `model` powered
 // on and plugged into `conn` (a serial port or none).  False when the
@@ -94,5 +97,9 @@ bool iw_printer_sheet_feeder(const iw_printer_t *p);
 bool iw_printer_busy(const iw_printer_t *p); // a job is in progress
 const char *iw_printer_status(const iw_printer_t *p);
 const char *iw_printer_name(const iw_printer_t *p);
+
+// The ImageWriter's node in the machine's tree (its checkpoint part is keyed by
+// the node's path, machine_part_object).
+struct object *iw_printer_object(iw_printer_t *self);
 
 #endif // IW_PRINTER_H

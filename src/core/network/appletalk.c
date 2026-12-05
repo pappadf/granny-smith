@@ -232,6 +232,8 @@ typedef struct {
 struct atalk_conn {
     scc_t *scc;
     scheduler_t *scheduler;
+    struct object *object; // machine.appletalk, once attached
+    struct object *peer_object; // machine.appletalk.peer: the network's end of the cable
     // Attached to the link.  The object model is the user's switch to take
     // the machine off the network; every frame in and out passes this guard.
     bool enabled;
@@ -287,7 +289,7 @@ struct atalk_network {
     bool up; // appletalk_network_init has run
     // The cable: the one connection the network is serving, or NULL.  The
     // active machine's connection is plugged in (atalk_conn_plug, from
-    // system_swap_in); deleting it leaves the cable empty.
+    // system_install); deleting it leaves the cable empty.
     atalk_conn_t *plugged;
     atalk_nbp_entry_t nbp_entries[NBP_MAX_ENTRIES]; // names this host registers
     // Enumerator cursor.  One for every socket: an enumerator only has to
@@ -333,7 +335,9 @@ void atalk_timer_init(atalk_conn_t *c, atalk_timer_t *t, const char *source_name
     if (!c || !t || !cb || !c->scheduler)
         return;
     t->cb = cb;
-    scheduler_new_event_type(c->scheduler, source_name, t, event_name, cb);
+    // Host-side: the network's timers are not the guest's (a restore is a
+    // server restart, with no transaction in flight)
+    scheduler_new_unsaved_event_type(c->scheduler, source_name, t, event_name, cb);
     for (int i = 0; i < c->num_timers; i++)
         if (c->timers[i] == t)
             return;
@@ -968,7 +972,7 @@ static void atalk_conn_unplug(atalk_conn_t *c) {
     g_net.plugged = NULL;
 }
 
-atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, scc_t *scc, checkpoint_t *checkpoint) {
+atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, scc_t *scc) {
     (void)network; // unused when asserts compile out
     GS_ASSERT(network == &g_net && network->up);
     atalk_conn_t *c = calloc(1, sizeof(*c));
@@ -990,27 +994,27 @@ atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, s
         return NULL;
     }
 
-    // The connection's block.  The reader zero-fills on failure, and a
-    // checkpoint in error is not applied.
-    if (checkpoint) {
-        atalk_persist_t saved;
-        system_read_checkpoint_data(checkpoint, &saved, sizeof(saved), "appletalk");
-        if (!checkpoint_has_error(checkpoint) && saved.magic == ATALK_PERSIST_MAGIC) {
-            // A bool read off disk may hold any byte; take it as a byte.
-            uint8_t enabled_byte;
-            memcpy(&enabled_byte, &saved.enabled, 1);
-            c->enabled = enabled_byte != 0;
-            c->stats = saved.stats;
-            c->next_tid = saved.next_tid & 0xFFFFu;
-            asp_link_set_numbering(c->asp, saved.next_sess_ref, saved.next_sess_id);
-            LOG(1, "atalk: connection restored from checkpoint (%s)", c->enabled ? "enabled" : "disabled");
-        }
-    }
-
     // Built, not plugged in: the machine takes the cable when it becomes the
     // active one (atalk_conn_plug), so a build that fails touches nothing.
     atalk_conn_register_timers(c);
     return c;
+}
+
+// Load a saved connection's block over one as built.  The reader zero-fills
+// on failure, and a checkpoint in error is not applied.
+void atalk_conn_load(atalk_conn_t *c, checkpoint_t *checkpoint) {
+    atalk_persist_t saved;
+    system_read_checkpoint_data(checkpoint, &saved, sizeof(saved), "appletalk");
+    if (!checkpoint_has_error(checkpoint) && saved.magic == ATALK_PERSIST_MAGIC) {
+        // A bool read off disk may hold any byte; take it as a byte.
+        uint8_t enabled_byte;
+        memcpy(&enabled_byte, &saved.enabled, 1);
+        c->enabled = enabled_byte != 0;
+        c->stats = saved.stats;
+        c->next_tid = saved.next_tid & 0xFFFFu;
+        asp_link_set_numbering(c->asp, saved.next_sess_ref, saved.next_sess_id);
+        LOG(1, "atalk: connection restored from checkpoint (%s)", c->enabled ? "enabled" : "disabled");
+    }
 }
 
 void atalk_conn_plug(atalk_conn_t *c) {
@@ -1049,6 +1053,8 @@ void atalk_conn_delete(atalk_conn_t *c) {
     atalk_adsp_link_free(c->adsp);
     afp_link_free(c->afp);
     asp_link_free(c->asp);
+    object_destroy(&c->peer_object);
+    object_destroy(&c->object);
     free(c);
 }
 
@@ -2821,4 +2827,41 @@ static void atp_in(atalk_conn_t *c, const ddp_header_t *ddp, const uint8_t *buf,
     }
 
     atp_dispatch_registered_request(c, ddp, &atp);
+}
+
+// === The link as an object ====================================================
+
+// The link's lifecycle: its block (the network's own state is the
+// process's, never a machine's).
+static void atalk_link_life_save(void *self, checkpoint_t *cp) {
+    atalk_conn_checkpoint((const atalk_conn_t *)self, cp);
+}
+static void atalk_link_life_load(void *self, checkpoint_t *cp) {
+    atalk_conn_load((atalk_conn_t *)self, cp);
+}
+static const object_life_t atalk_link_life = {.save = atalk_link_life_save, .load = atalk_link_life_load};
+
+static const class_desc_t atalk_link_class = {
+    .name = "atalk_link",
+    .doc = "This machine's AppleTalk link: its end of the network cable, on the serial controller or Ethernet",
+    .life = &atalk_link_life,
+};
+
+static const class_desc_t atalk_peer_class = {
+    .name = "atalk_peer",
+    .doc = "The network's end of this machine's cable: external, never saved (a restore is a server restart)",
+};
+
+// Attach the link as `appletalk` under `parent` (see the header).
+struct object *atalk_conn_attach_object(atalk_conn_t *c, struct object *parent) {
+    if (!c || !parent || c->object)
+        return c ? c->object : NULL;
+    c->object = object_new(&atalk_link_class, c, "appletalk");
+    if (c->object) {
+        object_attach(parent, c->object);
+        c->peer_object = object_new(&atalk_peer_class, c, "peer");
+        if (c->peer_object)
+            object_attach(c->object, c->peer_object);
+    }
+    return c->object;
 }

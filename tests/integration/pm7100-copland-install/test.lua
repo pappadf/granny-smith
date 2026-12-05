@@ -42,9 +42,9 @@ local host_hd = "../../data/systems/system_7_5_0_77mb_mode32_24ac.img"
 -- emulated 1.44 MB drive.  1500 polls = 30 G instructions.
 local function await_request_named(n, golden)
     local k = 0
-    while machine.floppy.drive[0].present do
+    while machine.board.amic.floppy.drive[0].present do
         assert(k < 1500, F"disk ${n:d}: the Installer never ejected the previous disk")
-        scheduler.run(20000000)
+        machine.scheduler.run(20000000)
         k = k + 1
     end
     mac.wait_stable(900000000)
@@ -57,7 +57,7 @@ end
 
 local function hand_over(n)
     await_request(n)
-    assert(machine.floppy.drive[0].insert(tostring(ssw75) .. "/Install Disk " .. ("%d"):format(n) .. ".img", true) == true, F"insert of Install Disk ${n:d} failed")
+    assert(machine.board.amic.floppy.drive[0].insert(tostring(ssw75) .. "/Install Disk " .. ("%d"):format(n) .. ".img", true) == true, F"insert of Install Disk ${n:d} failed")
 end
 
 -- Phase 3 — the System 7.5.0 install.
@@ -66,28 +66,28 @@ local function phase3_install_75()
     -- phase 2, so 0xE0080000, above the format phase and below install-os8, so
     -- every timestamp is monotonic across the chain and crDat <= mdDat.
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
-    machine.rtc.time = 0xE0080000
-    machine.scsi.attach_hd(host_hd, 0)
-    machine.scsi.attach_hd(target, 1)
-    machine.scsi.attach_cdrom(ddk_cd, 3)
+    machine.board.amic.rtc.time = 0xE0080000
+    machine.board.amic.scsi[0].bus.attach_hd(host_hd, 0)
+    machine.board.amic.scsi[0].bus.attach_hd(target, 1)
+    machine.board.amic.scsi[0].bus.attach_cdrom(ddk_cd, 3)
 
     -- suite-pdm's boot_pdm_75() recipe: chip init and bus scan (no spin-up
     -- wait: the machine's PRAM disables it), then boot blocks to the Finder.
-    scheduler.run(360000000)
-    scheduler.run(1200000000)
+    machine.scheduler.run(360000000)
+    machine.scheduler.run(1200000000)
     mac.wait_stable(900000000)
     assert(machine.cpu.mmu.peek(0xAF0, 2) == 0, F"system error ${machine.cpu.mmu.peek(0xAF0, 2)} during boot")
 
     -- The formatted target mounts as `untitled` beside the host volume and the
     -- CD — phase 2's work, seen from the guest for the first time.
-    machine.floppy.drive[0].insert(tostring(ssw75) .. "/Install Disk 1.img", true)
-    scheduler.run(600000000)
+    machine.board.amic.floppy.drive[0].insert(tostring(ssw75) .. "/Install Disk 1.img", true)
+    machine.scheduler.run(600000000)
     mac.wait_stable(900000000)
     mac.check_ex("host-with-target.png", 0, 440, 20, 640)
 
     -- The floppy's window auto-opens on its single Installer.
     mac.double_click(153, 95)
-    scheduler.run(800000000)
+    machine.scheduler.run(800000000)
     mac.wait_stable(3000000000)
     mac.check_ex("welcome.png", 0, 440, 20, 640)
 
@@ -104,7 +104,7 @@ local function phase3_install_75()
     -- (../lib/mac.lua, click()).
     mac.click(307, 355)
     mac.wait_stable(1000000000)
-    machine.adb.mouse.move(420, 300, "global")
+    machine.input.mouse.move(420, 300, "global")
     mac.run_ticks(10)
     mac.click(307, 355)
     mac.wait_stable(1000000000)
@@ -127,14 +127,14 @@ local function phase3_install_75()
     -- a long time after disk 7 goes in (measured: 2 G instructions later it was
     -- still reading AppleScript resources) before it asks.
     await_request_named(1, "insert-disk1-again.png")
-    assert(machine.floppy.drive[0].insert(tostring(ssw75) .. "/Install Disk 1.img", true) == true, "re-insert of Install Disk 1 failed")
+    assert(machine.board.amic.floppy.drive[0].insert(tostring(ssw75) .. "/Install Disk 1.img", true) == true, "re-insert of Install Disk 1 failed")
 
     -- ...and then it writes the volume out.  A stability wait, with a ceiling
     -- sized for the real thing rather than a guess: the whole install is ~91 G
     -- instructions, and a 6 G ceiling here timed out with "screen never
     -- settled" while the run was still going — which is what a too-small
     -- ceiling looks like, not a hang.
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
     mac.wait_stable(30000000000)
     -- NOT the end.  7.5's Installer stops on an advisory about QuickDraw GX and
     -- PowerTalk that has to be dismissed before it reports anything.  Treating
@@ -146,18 +146,18 @@ local function phase3_install_75()
     mac.click(445, 360)
 
     -- NOW it finishes.
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
     mac.wait_stable(30000000000)
     -- Always leave the frame behind, so a golden mismatch is diagnosable from
     -- the run's artifacts rather than needing a 25-minute re-run.
     gs.try(function() return machine.screen.save(F"${mac.RESULTS_DIR}/tail.png") end, nil)
     mac.check_ex("installed.png", 0, 440, 20, 640)
-    mac.report_perf("pm7100-copland-install/phase3", scheduler.instr_count)
+    mac.report_perf("pm7100-copland-install/phase3", machine.scheduler.instr_count)
 end
 
 -- Prove the System landed, and publish the volume for phase 4.
 local function phase3_export()
-    machine.scsi.device[1].image.export(F"${vars.WORK_DIR}/installed.img")
+    machine.board.amic.scsi[0].bus.device[1].image.export(F"${vars.WORK_DIR}/installed.img")
     local root = files.list(F"${vars.WORK_DIR}/installed.img/partition6")
     echo(F"target root: ${root}")
     local sysfolder = files.list(F"${vars.WORK_DIR}/installed.img/partition6/System Folder")

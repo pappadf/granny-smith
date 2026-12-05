@@ -138,7 +138,7 @@ type Sample = {
 const num = (v: unknown): number => {
   if (typeof v === "number") return v;
   if (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v)) return Number(v);
-  // A hex-flagged unsigned (an address from debug.find.*) is a JSON string
+  // A hex-flagged unsigned (an address from machine.debug.find.*) is a JSON string
   if (typeof v === "string" && /^0x[0-9a-f]+$/i.test(v)) return Number(v);
   if (v && typeof v === "object" && "value" in (v as object))
     return num((v as { value: unknown }).value);
@@ -267,14 +267,14 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
     rom: STORED_ROM,
     config: JSON.stringify(doc),
   });
-  await ev("scheduler.stop");
+  await ev("machine.scheduler.stop");
   await ev("checkpoint.auto", [false]);
   // No background checkpoint (the periodic save, the tab-hidden save) in
   // the timed runs
   const autoCheckpoint = await ev("checkpoint.auto");
   log(`checkpoint.auto=${JSON.stringify(autoCheckpoint)}`);
   expect(autoCheckpoint, "background checkpointing is off").toBe(false);
-  const raster = await ev("machine.pci.slot[1].card.regs.raster");
+  const raster = await ev("machine.board.grackle.slot[1].card.regs.raster");
   log(`raster=${JSON.stringify(raster)}`);
   expect(raster, `the Rage 128 draws with raster ${RASTER}`).toBe(RASTER);
   if (ENGINE === "interpreter") {
@@ -287,17 +287,17 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
   log(
     `engine=${ENGINE} predecode=${JSON.stringify(await ev("predecode.enabled"))} jit=${JSON.stringify(await ev("jit.enabled"))}`,
   );
-  await call("machine.rtc.time", ["2026-10-01T12:00:00"]);
-  await call("machine.scsi.attach_hd", [OPFS_HD, 0]);
-  await call("machine.scsi.attach_cdrom", [OPFS_CD, 3]);
+  await call("machine.board.grackle.heathrow.rtc.time", ["2026-10-01T12:00:00"]);
+  await call("machine.board.grackle.heathrow.scsi.bus.attach_hd", [OPFS_HD, 0]);
+  await call("machine.board.grackle.heathrow.scsi.bus.attach_cdrom", [OPFS_CD, 3]);
   // A backing-store failure shows as a SCSI MEDIUM ERROR to the guest ("a
   // disk error occurred"); the image log names it on the terminal
   await call("log.set", ["image", 1]);
 
   // The guest's own pace for the boot and Quake's start: turbo
-  await call("scheduler.mode", ["turbo"]);
-  await call("scheduler.run", []);
-  const instr = async () => num(await ev("scheduler.instr_count"));
+  await call("machine.scheduler.mode", ["turbo"]);
+  await call("machine.scheduler.run", []);
+  const instr = async () => num(await ev("machine.scheduler.instr_count"));
   // Wait until the guest has retired n more instructions.  An alert (a
   // disk write that failed, a hung guest...) is printed on the terminal,
   // which keeps only its last lines: save it as soon as the count rises.
@@ -315,15 +315,15 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
     }
   };
   const press = async (k: string | number) => {
-    await call("machine.adb.keyboard.press", [k]);
+    await call("machine.input.keyboard.press", [k]);
   };
   const cmdKey = async (k: string) => {
-    await call("machine.adb.keyboard.down", ["Command"]);
+    await call("machine.input.keyboard.down", ["Command"]);
     await waitInstr(60e6);
-    await call("machine.adb.keyboard.down", [k]);
+    await call("machine.input.keyboard.down", [k]);
     await waitInstr(60e6);
-    await call("machine.adb.keyboard.up", [k]);
-    await call("machine.adb.keyboard.up", ["Command"]);
+    await call("machine.input.keyboard.up", [k]);
+    await call("machine.input.keyboard.up", ["Command"]);
   };
   const peekBytes = async (addr: number, len: number): Promise<Buffer> => {
     const r = await ev("machine.memory.peek.bytes", [addr, len]);
@@ -371,7 +371,7 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
     return b.subarray(1, 1 + Math.min(b[0], 63)).toString("latin1");
   };
   const flips = async () =>
-    num(await ev("machine.pci.slot[1].card.regs.flips"));
+    num(await ev("machine.board.grackle.slot[1].card.regs.flips"));
   // Run until `cond` holds, polling while the scheduler runs, for at most
   // maxS host seconds: a progress line every 15 s, and on a timeout a
   // screenshot and the terminal before the failure, so a stuck step costs
@@ -426,7 +426,7 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
   ) => {
     const attempt = async () => {
       await wake();
-      await call("machine.adb.keyboard.type", [name]);
+      await call("machine.input.keyboard.type", [name]);
       await waitInstr(500e6);
       await cmdKey("o");
       await waitUntil(what, done, maxS);
@@ -479,9 +479,9 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
   await wake();
   await press("tab");
   await waitInstr(600e6);
-  await call("machine.adb.keyboard.down", ["return"]);
+  await call("machine.input.keyboard.down", ["return"]);
   await waitInstr(200e6);
-  await call("machine.adb.keyboard.up", ["return"]);
+  await call("machine.input.keyboard.up", ["return"]);
   await waitInstr(4e9);
   await press("escape");
   await waitInstr(2e9);
@@ -490,7 +490,7 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
 
   // Quake's console: open it, type a line, Return
   const consoleLine = async (text: string) => {
-    await call("machine.adb.keyboard.type", [text]);
+    await call("machine.input.keyboard.type", [text]);
     await waitInstr(1e9);
     await press("return");
     await waitInstr(1e9);
@@ -500,7 +500,7 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
     lo = 0,
     hi = 0x10000000,
   ): Promise<number[]> => {
-    const r = await ev("debug.find.bytes", [pattern, lo, hi]);
+    const r = await ev("machine.debug.find.bytes", [pattern, lo, hi]);
     return Array.isArray(r) ? r.map(num) : [];
   };
   // The console ring around the echo, as text lines
@@ -522,19 +522,19 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
   };
   const sample = async (): Promise<Sample> => {
     const gpu: Record<string, number> = {};
-    const gs = await ev("machine.pci.slot[1].card.regs.gpu_stats");
+    const gs = await ev("machine.board.grackle.slot[1].card.regs.gpu_stats");
     for (const m of String(gs ?? "").matchAll(/(\w+)=(-?\d+)/g))
       gpu[m[1]] = Number(m[2]);
     return {
       instr: await instr(),
-      cycles: num(await ev("scheduler.cycles")),
-      hz: num(await ev("scheduler.frequency")),
-      wallNs: num(await ev("scheduler.host_wall_ns")),
-      userNs: num(await ev("scheduler.host_user_ns")),
-      flips: num(await ev("machine.pci.slot[1].card.regs.flips")),
-      prims: num(await ev("machine.pci.slot[1].card.regs.prims3d")),
+      cycles: num(await ev("machine.scheduler.cycles")),
+      hz: num(await ev("machine.scheduler.frequency")),
+      wallNs: num(await ev("machine.scheduler.host_wall_ns")),
+      userNs: num(await ev("machine.scheduler.host_user_ns")),
+      flips: num(await ev("machine.board.grackle.slot[1].card.regs.flips")),
+      prims: num(await ev("machine.board.grackle.slot[1].card.regs.prims3d")),
       jit: num(await ev("jit.instructions")),
-      ticks: num(await ev("debug.mac.globals.read", ["Ticks"])),
+      ticks: num(await ev("machine.debug.mac.globals.read", ["Ticks"])),
       gpu,
       nodeMs: Date.now(),
     };
@@ -544,7 +544,7 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
     await ev(k, [/^-?[\d.]+$/.test(v) ? Number(v) : v]);
     log(`set ${k}=${JSON.stringify(await ev(k))}`);
   }
-  const cpi = num(await ev("scheduler.cpi"));
+  const cpi = num(await ev("machine.scheduler.cpi"));
   const results: Record<string, unknown>[] = [];
   let run = 0;
   for (const mode of MODES) {
@@ -558,35 +558,35 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
     // 0.9 s of guest time, past Mac OS's key-repeat delay: the repeat
     // toggled the console shut again, and the typed line's Return chose
     // menu items (Single Player, Choose Level).
-    await call("scheduler.mode", ["turbo"]);
+    await call("machine.scheduler.mode", ["turbo"]);
     const setLine = `set nextdemo "echo ${marker}"`;
     await wake();
-    await call("machine.adb.keyboard.down", [0x32]);
+    await call("machine.input.keyboard.down", [0x32]);
     await waitInstr(60e6);
-    await call("machine.adb.keyboard.up", [0x32]);
+    await call("machine.input.keyboard.up", [0x32]);
     await waitInstr(1.5e9);
     await consoleLine(setLine);
     const setEchoed = (await find(cells(7, `]\\${setLine}`))).length > 0;
     if (!setEchoed) await shot(`console-miss-run${run}`);
     expect(setEchoed, "the console took the set line").toBe(true);
     if (TIMEDEMO) await consoleLine("timedemo 1");
-    await call("machine.adb.keyboard.type", ["demo four"]);
+    await call("machine.input.keyboard.type", ["demo four"]);
     await waitInstr(500e6);
     // The run's pacing, and a moment for its governor to climb off its
     // floor before the start
-    await call("scheduler.mode", [mode === "fast" ? "accelerated" : mode]);
+    await call("machine.scheduler.mode", [mode === "fast" ? "accelerated" : mode]);
     await page.waitForTimeout(3000);
 
     // The start: paused, the counters, Return queued, resumed
     const echoesBefore = new Set(await find(PAT_ECHO));
     const fragBefore = new Set(await find(PAT_FRAGLIMIT));
-    await call("scheduler.stop");
+    await call("machine.scheduler.stop");
     perfFile = path.join(OUT, `perf-run${run}-${mode}.log`);
     fs.writeFileSync(perfFile, "");
     await call("log.perf_every", [1]);
     const s0 = await sample();
     await press("return");
-    await call("scheduler.run", []);
+    await call("machine.scheduler.run", []);
 
     // The console: the new echo of the command
     // (a search of all RAM: once a second, so the search does not take the
@@ -643,7 +643,7 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
         if (k !== sweepAt && k <= SWEEP.length) {
           sweepAt = k;
           const floor = k < SWEEP.length ? SWEEP[k] : 0.25;
-          await ev("scheduler.min_speed", [floor]);
+          await ev("machine.scheduler.min_speed", [floor]);
           log(`sweep: min_speed ${floor}`);
           if (perfFile) fs.appendFileSync(perfFile, `sweep: min_speed ${floor}\n`);
         }
@@ -655,7 +655,7 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
         fragAt = Date.now();
       if (fragAt && (await ended())) break;
     }
-    await call("scheduler.stop");
+    await call("machine.scheduler.stop");
     if (profiling) await profiling;
     const s1 = await sample();
     await call("log.perf_every", [0]);
@@ -743,7 +743,7 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
     expect(frames, "Quake drew frames").toBeGreaterThan(500);
     // Back to the main menu for the next run, if there is one
     if (run < MODES.length) {
-      await call("scheduler.run", []);
+      await call("machine.scheduler.run", []);
       await waitInstr(2e9);
     }
   }

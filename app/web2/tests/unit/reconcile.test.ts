@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { bridge } from '../helpers/bridgeMock';
+import { bridge, findReply } from '../helpers/bridgeMock';
 
 vi.mock('@/bus/emulator', async () => (await import('../helpers/bridgeMock')).emulatorModule());
 
@@ -27,6 +27,10 @@ function se30(mode = 'paced', realtime = false): void {
   bridge.reply('machine.id', 'se30');
   bridge.reply('machine.name', 'Macintosh SE/30');
   bridge.reply('machine.ram', 8192);
+  bridge.reply(
+    'find',
+    findReply({ floppy_drive: ['machine.floppy.drive[0]', 'machine.floppy.drive[1]'] }),
+  );
   bridge.reply('catalog.profile', {
     id: 'se30',
     capabilities: { mmu: { kind: '68030_pmmu' }, realtime_default: realtime },
@@ -34,8 +38,8 @@ function se30(mode = 'paced', realtime = false): void {
   bridge.reply('pacing.mode', null);
   // An enum reads as {enum, index} over the bridge.
   const index = ['paced', 'accelerated', 'turbo'].indexOf(mode);
-  bridge.reply('scheduler.mode', (args: unknown) => (args ? null : { enum: mode, index }));
-  bridge.reply('scheduler.run', null);
+  bridge.reply('machine.scheduler.mode', (args: unknown) => (args ? null : { enum: mode, index }));
+  bridge.reply('machine.scheduler.run', null);
 }
 
 const BOOT = {
@@ -60,7 +64,7 @@ describe('one post-boot reconciliation, every path', () => {
     await initEmulator(BOOT);
     const paths = bridge.paths();
     expect(paths).toContain(RECONCILE_MARK);
-    expect(paths.indexOf(RECONCILE_MARK)).toBeLessThan(paths.lastIndexOf('scheduler.run'));
+    expect(paths.indexOf(RECONCILE_MARK)).toBeLessThan(paths.lastIndexOf('machine.scheduler.run'));
     expect(machine.model).toBe('Macintosh SE/30');
     expect(machine.ram).toBe('8 MB');
     expect(machine.mmuKind).toBe('68030_pmmu');
@@ -124,7 +128,7 @@ describe('one post-boot reconciliation, every path', () => {
     se30();
     images.mounted['/opfs/images/hd/a.img'] = { kind: 'hd', bus: 'scsi', drive: 2 };
     await restartEmulator();
-    expect(bridge.paths()).toEqual(['machine.restart', 'scheduler.run']);
+    expect(bridge.paths()).toEqual(['machine.restart', 'machine.scheduler.run']);
     delete images.mounted['/opfs/images/hd/a.img'];
   });
 
@@ -206,7 +210,7 @@ describe('one post-boot reconciliation, every path', () => {
     await reconcileUiWithMachine('restore');
     await reconcileUiWithMachine('boot');
     expect(machine.scheduler).toBe('live');
-    expect(bridge.paths()).not.toContain('scheduler.mode');
+    expect(bridge.paths()).not.toContain('machine.scheduler.mode');
     expect(bridge.paths()).not.toContain('pacing.mode');
     expect(images.fdDriveCount).toBe(-1);
   });
@@ -252,10 +256,10 @@ describe('one post-boot reconciliation, every path', () => {
   it('a restore sets the run state from the core, from Welcome too (#239)', async () => {
     se30();
     machine.status = 'no-machine';
-    bridge.reply('scheduler.running', true);
+    bridge.reply('machine.scheduler.running', true);
     await reconcileUiWithMachine('restore');
     expect(machine.status).toBe('running');
-    bridge.reply('scheduler.running', false);
+    bridge.reply('machine.scheduler.running', false);
     await reconcileUiWithMachine('restore');
     expect(machine.status).toBe('paused');
   });
@@ -267,7 +271,7 @@ describe('one post-boot reconciliation, every path', () => {
     // A paused machine first, so the bridge's mirror says "not running".
     dispatchCoreEvent(EVT_STATE, '{"event":"mode_ended","mode":1}');
     machine.status = 'no-machine';
-    bridge.reply('scheduler.running', true);
+    bridge.reply('machine.scheduler.running', true);
     await reconcileUiWithMachine('restore');
     expect(machine.status).toBe('running');
     dispatchCoreEvent(EVT_STATE, '{"event":"mode_ended","mode":1}');
@@ -316,7 +320,7 @@ describe('one post-boot reconciliation, every path', () => {
     se30();
     bridge.reply('checkpoint.probe', true);
     bridge.reply('checkpoint.load', true);
-    bridge.reply('scheduler.running', true);
+    bridge.reply('machine.scheduler.running', true);
     const resumed = maybeOfferBackgroundCheckpoint();
     await vi.waitFor(() => expect(bridge.paths()).toContain('checkpoint.probe'));
     resolveResume(true);

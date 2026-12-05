@@ -106,7 +106,7 @@ instructions against the same DSP pace, and the RTM init's handshake
 with the kernel is lost: at a pinned 4x or 8x the kernel boots (0.5–1.1 M
 DSP instructions) and the host then gives up on it and holds it in reset
 for the rest of the session — no sound output or input.  Reproducible
-headlessly with `scheduler.mode = "accelerated"; scheduler.speed = 4`
+headlessly with `machine.scheduler.mode = "accelerated"; machine.scheduler.speed = 4`
 before the boot, and byte-identically on main's scheduler before the
 adaptive-governor work, so it predates it.  In the browser even 2x loses
 it about one boot in three (the kernel runs to exactly 2,199,920

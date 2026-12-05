@@ -10,7 +10,6 @@
 #include "cpu.h"
 #include "gs_assert.h"
 #include "log.h"
-#include "memory_iface_sized.h"
 #include "object.h"
 #include "object_order.h"
 #include "platform.h"
@@ -161,7 +160,6 @@ struct scc {
     scc_channel_t ch[2];
 
     struct scheduler *scheduler;
-    memory_map_t *memory_map;
 
     // Per-instance IRQ callback routing
     scc_irq_fn irq_cb;
@@ -690,7 +688,7 @@ static uint8_t rr2(scc_t *scc, int ch) {
     // V4 and V0 entirely, so any driver dispatching on RR2B read a wrong
     // vector.  The `(rr[2] & 0xC0) == 0` assert that used to sit here was a
     // vestige of a version that did merge, and was guest-reachable besides:
-    // wr2 writes land straight in rr[2] (see scc_write_uint8 case 2), so a
+    // wr2 writes land straight in rr[2] (see scc_reg_write case 2), so a
     // guest writing WR2 = $C0 and then reading RR2B would have aborted the
     // emulator.  Fixing the merge removes the need for it.
     uint8_t vec = scc->ch[0].wr[2];
@@ -1168,15 +1166,9 @@ static void wr9(scc_t *scc, uint8_t value) {
 // A register read from the CPU bus, or an inspection (`peek`): the same value,
 // but the register pointer stays where WR0 left it and a data read pops
 // nothing off the receive FIFO (nor clears the receive interrupt).
-static uint8_t reg_read(scc_t *scc, uint32_t addr, bool peek) {
-
-    // address pin 1 is connected to A/B (A = 1)
-    int ab = addr >> 1 & 1;
-
-    // address pin 2 is connected to D/C (D = 1)
-    int dc = addr >> 2 & 1;
-
-    int ch = !ab;
+uint8_t scc_reg_read(scc_t *scc, unsigned channel, bool data, bool peek) {
+    int ch = channel ? 1 : 0; // 0 = A, 1 = B
+    int dc = data;
     // wr0 sets `pointer` to (value & 7) and the "point high" command adds 8,
     // so it is structurally in [0, 15]; only a corrupted checkpoint can put
     // it outside.  GS_ASSERT reports and RETURNS, and the default arm below
@@ -1190,7 +1182,7 @@ static uint8_t reg_read(scc_t *scc, uint32_t addr, bool peek) {
         if (reg == 0x08) // the byte the next data read would return
             return RX_EMPTY(c) ? 0xFF : c->rx.buf[c->rx.tail];
     } else {
-        LOG(4, "scc_read: addr=0x%X ch=%d dc=%d reg=%d", addr, ch, dc, reg);
+        LOG(4, "scc_read: ch=%d dc=%d reg=%d", ch, dc, reg);
         scc->ch[ch].pointer = 0;
     }
 
@@ -1220,34 +1212,16 @@ static uint8_t reg_read(scc_t *scc, uint32_t addr, bool peek) {
     }
 }
 
-static uint8_t read_uint8(void *s, uint32_t addr) {
-    return reg_read(s, addr, false);
-}
-static uint8_t peek_uint8(void *s, uint32_t addr) {
-    return reg_read(s, addr, true);
-}
-
-// SCC registers are byte-only; wide accesses come from misaligned guest code
-// (a buggy driver, a debugger probe, etc.): open bus, logged, rather than
-// aborting -- and a peek reads it silently.
-MEMORY_IFACE_OPEN_BUS_WIDE(scc_wide, "SCC")
-
-// write access from cpu bus
-static void scc_write_uint8(void *s, uint32_t addr, uint8_t value) {
-    scc_t *scc = (scc_t *)s;
-
-    // address pin 1 is connected to A/B (A = 1)
-    int ab = addr >> 1 & 1;
-
-    // address pin 2 is connected to D/C (D = 1)
-    int dc = addr >> 2 & 1;
-
-    int ch = !ab;
+// A register write: channel `channel` (0 = A), the data register when `data`
+// (D/C high), else the register WR0's pointer selects.
+void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
+    int ch = channel ? 1 : 0;
+    int dc = data;
     // Same bound, same reason as scc_read's: the default arm writes wr[reg].
     GS_ASSERT(scc->ch[ch].pointer >= 0 && scc->ch[ch].pointer < 16);
     int reg = dc ? 8 : (scc->ch[ch].pointer & 0x0F);
 
-    LOG(4, "scc_write: addr=0x%X ch=%d dc=%d reg=%d value=0x%02X", addr, ch, dc, reg, value);
+    LOG(4, "scc_write: ch=%d dc=%d reg=%d value=0x%02X", ch, dc, reg, value);
 
     scc->ch[ch].pointer = 0;
 
@@ -1775,15 +1749,17 @@ CHECKPOINT_PREFIX(scc_channel_t, scc);
 
 // The SCC's register window; every instance shares it (the chip rides
 // beside it at the mapping)
-static const memory_interface_t scc_iface = {
-    .read_uint8 = read_uint8,
-    .peek_uint8 = peek_uint8,
-    .write_uint8 = scc_write_uint8,
-    MEMORY_IFACE_OPEN_BUS_WIDE_FIELDS(scc_wide),
-};
+// The register port's entries (reg_port.h): `reg` is the two select pins,
+// bit 0 A/B (1 = channel A) and bit 1 D/C (1 = data).
+static uint8_t scc_port_read(void *chip, unsigned reg, bool peek) {
+    return scc_reg_read((scc_t *)chip, (reg & 1) ? 0 : 1, (reg & 2) != 0, peek);
+}
+static void scc_port_write(void *chip, unsigned reg, uint8_t value) {
+    scc_reg_write((scc_t *)chip, (reg & 1) ? 0 : 1, (reg & 2) != 0, value);
+}
+const reg_port8_t scc_reg_port = {.read = scc_port_read, .write = scc_port_write};
 
-scc_t *scc_init(memory_map_t *map, struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context,
-                checkpoint_t *checkpoint) {
+scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context) {
     scc_t *scc = (scc_t *)malloc(sizeof(scc_t));
 
     if (scc == NULL)
@@ -1794,10 +1770,6 @@ scc_t *scc_init(memory_map_t *map, struct scheduler *scheduler, scc_irq_fn irq_c
     scc->scheduler = scheduler;
     scc->irq_cb = irq_cb;
     scc->cb_context = cb_context;
-
-    // Register with memory map if provided (NULL = machine handles registration)
-    if (map)
-        memory_map_add(map, 0x00800000, 0x00400000, "SCC", &scc_iface, scc);
 
     scc->pclk_hz = 0;
     scc->rtxc_hz = 0;
@@ -1812,40 +1784,8 @@ scc_t *scc_init(memory_map_t *map, struct scheduler *scheduler, scc_irq_fn irq_c
         scheduler_new_event_type(scheduler, "scc", scc, "tx_eom", &tx_eom_callback);
     }
 
-    // If a checkpoint is provided, restore channel plain-data (everything up to the
-    // embedded scc pointer inside scc_channel_t). The scc_channel_t.scc pointer will be re-linked below.
-    if (checkpoint) {
-        // One block per channel, mirroring the save (see scc_checkpoint for
-        // why this is not a single two-channel read).
-        for (int i = 0; i < 2; i++)
-            checkpoint_load_prefix(checkpoint, &scc->ch[i], scc_channel_t);
-
-        uint8_t loopback = 0;
-        system_read_checkpoint_data(checkpoint, &loopback, sizeof(loopback));
-        scc->external_loopback = loopback != 0;
-
-        // What the host side was still sending (see scc_checkpoint).  The
-        // cursors come from a file the user supplies and index the ring, so a
-        // value out of range empties the queue rather than read past it.
-        for (int i = 0; i < 2; i++) {
-            line_in_t *q = &scc->port[i].line_in;
-            system_read_checkpoint_data(checkpoint, q, sizeof(*q));
-            if (q->head >= LINE_IN_SIZE || q->len > LINE_IN_SIZE)
-                q->head = q->len = 0;
-        }
-
-        // Re-link channel back-pointers and ensure index is correct
-        for (int i = 0; i < 2; i++) {
-            scc->ch[i].scc = scc;
-            scc->ch[i].index = i;
-        }
-
-        // Update IRQ state after restoring registers
-        update_irqs(scc);
-    }
-
     // Object-tree binding — instance_data is the scc itself.
-    scc->object = object_new(&scc_class, scc, "scc");
+    scc->object = object_new(&scc_class, scc, "serial");
     if (scc->object) {
         object_set_label(scc->object, "SCC");
         object_set_order(scc->object, OBJ_ORDER_SCC);
@@ -1865,17 +1805,42 @@ scc_t *scc_init(memory_map_t *map, struct scheduler *scheduler, scc_irq_fn irq_c
     return scc;
 }
 
+// Load a saved scc over one as built (scc_init without its checkpoint).
+void scc_load(scc_t *scc, checkpoint_t *checkpoint) {
+    // One block per channel, mirroring the save (see scc_checkpoint for
+    // why this is not a single two-channel read).
+    for (int i = 0; i < 2; i++)
+        checkpoint_load_prefix(checkpoint, &scc->ch[i], scc_channel_t);
+
+    uint8_t loopback = 0;
+    system_read_checkpoint_data(checkpoint, &loopback, sizeof(loopback));
+    scc->external_loopback = loopback != 0;
+
+    // What the host side was still sending (see scc_checkpoint).  The
+    // cursors come from a file the user supplies and index the ring, so a
+    // value out of range empties the queue rather than read past it.
+    for (int i = 0; i < 2; i++) {
+        line_in_t *q = &scc->port[i].line_in;
+        system_read_checkpoint_data(checkpoint, q, sizeof(*q));
+        if (q->head >= LINE_IN_SIZE || q->len > LINE_IN_SIZE)
+            q->head = q->len = 0;
+    }
+
+    // Re-link channel back-pointers and ensure index is correct
+    for (int i = 0; i < 2; i++) {
+        scc->ch[i].scc = scc;
+        scc->ch[i].index = i;
+    }
+
+    // Update IRQ state after restoring registers
+    update_irqs(scc);
+}
+
 // Set BRG source clock frequencies
 void scc_set_clocks(scc_t *restrict scc, uint32_t pclk_hz, uint32_t rtxc_hz) {
     GS_ASSERT(scc != NULL);
     scc->pclk_hz = pclk_hz;
     scc->rtxc_hz = rtxc_hz;
-}
-
-// Return the SCC memory-mapped I/O interface for machine-level address decode
-const memory_interface_t *scc_get_memory_interface(scc_t *scc) {
-    (void)scc; // one table serves every instance
-    return &scc_iface;
 }
 
 // Enable or disable external loopback (cable between port A and port B)
@@ -2354,9 +2319,25 @@ static const member_t scc_members[] = {
      .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = scc_method_reset}},
 };
 
+// The SCC's lifecycle: its block, saved and loaded over it as built.
+static void scc_class_life_save(void *self, checkpoint_t *cp) {
+    scc_checkpoint((scc_t *)self, cp);
+}
+static void scc_class_life_load(void *self, checkpoint_t *cp) {
+    scc_load((scc_t *)self, cp);
+}
+static const object_life_t scc_class_life = {.save = scc_class_life_save, .load = scc_class_life_load};
+
 static const class_desc_t scc_class = {
-    .name = "scc",
+    .life = &scc_class_life,
+    .name = "z8530",
+    .role = "serial",
     .doc = "The Z8530 SCC serial controller: channels a and b",
     .members = scc_members,
     .n_members = sizeof(scc_members) / sizeof(scc_members[0]),
 };
+
+// The node in the machine's tree (see the header).
+struct object *scc_object(scc_t *self) {
+    return self ? self->object : NULL;
+}

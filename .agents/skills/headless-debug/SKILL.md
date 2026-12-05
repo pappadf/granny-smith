@@ -23,7 +23,7 @@ triggers:
 
 The daemon exposes the emulator's shell on a TCP port. The shell is a typed
 object-model REPL: every subsystem is a dotted path (`machine.cpu.pc`,
-`debug.breakpoints`, `scheduler.run`). **The model is self-describing — when
+`machine.debug.breakpoints`, `machine.scheduler.run`). **The model is self-describing — when
 this file and the daemon disagree, trust `objects` / `attributes` / `methods`
 / `help`.**
 
@@ -69,7 +69,7 @@ make -f Makefile.headless                       # -> build/headless/gs-headless
 
 ```bash
 echo 'machine.cpu.pc' | nc -w 3 localhost 6800
-printf 'debug.step\nmachine.cpu.pc\n' | nc -w 3 localhost 6800
+printf 'machine.debug.step\nmachine.cpu.pc\n' | nc -w 3 localhost 6800
 ```
 
 - Use `nc -w <secs>`; give long runs a long `-w`. **Disconnecting cancels an
@@ -79,10 +79,10 @@ printf 'debug.step\nmachine.cpu.pc\n' | nc -w 3 localhost 6800
   however the input is chunked; pipelined statements wait their turn. The
   daemon closes 500 ms after the client goes quiet with nothing running. An
   unclosed block at the end is reported (`incomplete block at end of input`).
-- During `scheduler.run` the daemon prints `# running... N instructions`
+- During `machine.scheduler.run` the daemon prints `# running... N instructions`
   heartbeats; filter with `grep -v '^#'`.
 - While a run is in flight, another connection accepts only `stop`,
-  `scheduler.stop`, `shell.interrupt` or `quit`; anything else gets
+  `machine.scheduler.stop`, `shell.interrupt` or `quit`; anything else gets
   `# busy: ...`. A `stop` also cancels a script loop around the run.
 - Lua globals (`x = 5`, `function f() … end`) and aliases are daemon-global:
   they persist across connections.
@@ -97,16 +97,16 @@ then argument-mode words or `= value`) or **Lua** (anything else).
 ```
 machine.cpu.pc                          -- command line: bare path, read and print (hex)
 machine.cpu.d0 = machine.cpu.pc + 4     -- typed write; RHS is a Lua expression
-scheduler.mode = turbo                  -- a bare word naming nothing is an enum label
-debug.disasm 0x408986 3                 -- argument mode: bare words are strings/numbers
-debug.breakpoints.add ($pc + 0x10) space=physical   -- (expr) is Lua; name=value
+machine.scheduler.mode = turbo                  -- a bare word naming nothing is an enum label
+machine.debug.disasm 0x408986 3                 -- argument mode: bare words are strings/numbers
+machine.debug.breakpoints.add ($pc + 0x10) space=physical   -- (expr) is Lua; name=value
 machine.boot model="plus" rom="${vars.ROM}"         -- "..." fills ${expr}
-debug.disasm(0x408986, 3)               -- Lua call (a method followed by `(`)
+machine.debug.disasm(0x408986, 3)               -- Lua call (a method followed by `(`)
 t0 = machine.cpu.instr_count            -- Lua: a global, kept across lines
 print(F"pc=${machine.cpu.pc:08x} spent=${machine.cpu.instr_count - t0}")
 assert(machine.cpu.pc ~= 0, "msg")
 if machine.cpu.d0 == 0 then print("zero") end
-for _, a in ipairs(debug.find.str("Apple", 0x400000, 0x410000)) do print(("%08x"):format(a)) end
+for _, a in ipairs(machine.debug.find.str("Apple", 0x400000, 0x410000)) do print(("%08x"):format(a)) end
 function where() return F"pc=${machine.cpu.pc:08x}" end
 mac = dofile("tests/integration/lib/mac.lua")
 ```
@@ -120,7 +120,7 @@ mac = dofile("tests/integration/lib/mac.lua")
   kept). Lists read from the tree are 1-based; path indices (`drive[0]`)
   are the tree's. A tree error is a Lua error; an uncaught one aborts.
 - Map results: `catalog.profile("se30").capabilities.mmu.kind`. Methods need
-  a call before a key: `debug.frame().regs.pc`, not `debug.frame.regs`.
+  a call before a key: `machine.debug.frame().regs.pc`, not `machine.debug.frame.regs`.
 - Built-in aliases: `$pc $sr $ccr $sp $ssp $usp $msp $vbr $d0..$d7 $a0..$a7`, plus
   `$fp0..$fp7 $fpcr $fpsr $fpiar` when the CPU has an FPU. `shell.alias.list` shows
   all. In Lua lines `$pc` reads the alias's value.
@@ -134,28 +134,28 @@ objects                        # root: storage shell debug appletalk scheduler f
 objects machine                # devices: cpu memory screen adb floppy scsi via1 via2 scc rtc sound nubus pci rom vrom prom config ...
 attributes machine.cpu
 methods debug
-help debug.disasm
+help machine.debug.disasm
 ```
 
 ## Execution control
 
 ```
-scheduler.run 1000000          # run N instructions (or until a breakpoint / stop)
-scheduler.run                  # unbounded
-scheduler.stop                 # from a second connection
-debug.step                     # one instruction
-debug.step 100
+machine.scheduler.run 1000000          # run N instructions (or until a breakpoint / stop)
+machine.scheduler.run                  # unbounded
+machine.scheduler.stop                 # from a second connection
+machine.debug.step                     # one instruction
+machine.debug.step 100
 machine.cpu.instr_count
-pacing.mode                    # turbo | paced | accelerated (writable; also scheduler.mode)
+pacing.mode                    # turbo | paced | accelerated (writable; also machine.scheduler.mode)
 machine.reset                  # warm reset: keeps RAM, PRAM/NVRAM, the clock and media
 machine.restart                # power cycle: RAM cold, nothing rebuilt (PRAM/NVRAM, clock, media kept)
 machine.boot model="iicx" rom="tests/data/roms/iix-iicx-se30-97221136.rom" ram=8192   # a new machine; media go with the old one
 ```
 
-- `debug.step N` runs through the frame loop exactly as `scheduler.run N`
+- `machine.debug.step N` runs through the frame loop exactly as `machine.scheduler.run N`
   does: VBL and VIA timers keep running and `Ticks` moves, so stepping and
   running from the same state end in the same place.
-- `scheduler.run N` can retire fewer than N instructions when the guest
+- `machine.scheduler.run N` can retire fewer than N instructions when the guest
   sits in `STOP`; loop on `machine.cpu.instr_count` for an exact count.
 - `machine.boot` is a complete document: `model=` and `rom=` are required,
   and every other field defaults per model.
@@ -165,13 +165,13 @@ machine.boot model="iicx" rom="tests/data/roms/iix-iicx-se30-97221136.rom" ram=8
 ## Breakpoints
 
 ```
-debug.breakpoints.add 0x408988                          # returns the entry (note its id)
-debug.breakpoints.add 0x408988 "machine.cpu.d0 == 0"    # conditional
-debug.breakpoints.add 0x40802A14 "" "physical"          # physical address space
-debug.breakpoints.entries                               # table of all
-debug.breakpoints[0].hit_count
-debug.breakpoints[0].remove
-debug.breakpoints.clear
+machine.debug.breakpoints.add 0x408988                          # returns the entry (note its id)
+machine.debug.breakpoints.add 0x408988 "machine.cpu.d0 == 0"    # conditional
+machine.debug.breakpoints.add 0x40802A14 "" "physical"          # physical address space
+machine.debug.breakpoints.entries                               # table of all
+machine.debug.breakpoints[0].hit_count
+machine.debug.breakpoints[0].remove
+machine.debug.breakpoints.clear
 ```
 
 - A hit prints `breakpoint hit at $XXXXXXXX` after the run's `true`.
@@ -182,12 +182,12 @@ debug.breakpoints.clear
 ## Logpoints (log without stopping)
 
 ```
-debug.logpoints.add addr=0x408988 message="pc=${machine.cpu.pc}"
-debug.logpoints.add addr=0x16A width=l mode=write message="Ticks=${value:08x}"
-debug.logpoints.add addr=0x160 end=0x170 mode=rw
-debug.logpoints.add addr=0x16A mode=write value=0x2800 message="hit"
-debug.logpoints.entries
-debug.logpoints.clear
+machine.debug.logpoints.add addr=0x408988 message="pc=${machine.cpu.pc}"
+machine.debug.logpoints.add addr=0x16A width=l mode=write message="Ticks=${value:08x}"
+machine.debug.logpoints.add addr=0x160 end=0x170 mode=rw
+machine.debug.logpoints.add addr=0x16A mode=write value=0x2800 message="hit"
+machine.debug.logpoints.entries
+machine.debug.logpoints.clear
 ```
 
 - Args: `addr` (required), `mode` = `pc` (default) / `read` / `write` / `rw`,
@@ -209,13 +209,13 @@ machine.memory.poke.l 0x10000 0xdeadbeef
 machine.memory.dump 0x100 32           # hex + ASCII
 machine.memory.read_cstring 0x40a714
 machine.memory.translate 0x400         # MMU translation of a logical address
-debug.disasm                           # 16 instructions from PC
-debug.disasm 5
-debug.disasm 0x408986 3
-debug.find.str "Apple" 0x400000 0x410000     # [start, end) - end is exclusive
-debug.find.long 0x4170706c 0x400000 0x410000
-debug.find.word 0x4e75 0x408980 0x408990
-debug.find.bytes "4e 75" 0x408980 0x408990   # space-separated 2-digit hex
+machine.debug.disasm                           # 16 instructions from PC
+machine.debug.disasm 5
+machine.debug.disasm 0x408986 3
+machine.debug.find.str "Apple" 0x400000 0x410000     # [start, end) - end is exclusive
+machine.debug.find.long 0x4170706c 0x400000 0x410000
+machine.debug.find.word 0x4e75 0x408980 0x408990
+machine.debug.find.bytes "4e 75" 0x408980 0x408990   # space-separated 2-digit hex
 ```
 
 - The inspection commands never fault the guest or crash the daemon.
@@ -228,9 +228,9 @@ debug.find.bytes "4e 75" 0x408980 0x408990   # space-separated 2-digit hex
 ## Crash hunting
 
 ```
-debug.exceptions                       # last 256 exceptions (vector, pc, sr, fault addr)
-debug.exceptions filter=1              # hide routine traps/IRQs
-f = debug.frame()                      # regs + 32 disasm rows + MMU translation (= machine.cpu.frame)
+machine.debug.exceptions                       # last 256 exceptions (vector, pc, sr, fault addr)
+machine.debug.exceptions filter=1              # hide routine traps/IRQs
+f = machine.debug.frame()                      # regs + 32 disasm rows + MMU translation (= machine.cpu.frame)
 machine.dsp.frame{count = 8}           # the same map for the AV DSP3210 (any aux core)
 f.regs.pc
 machine.cpu.mmu                        # tc crp srp tt0 tt1 mmusr enabled (68030)
@@ -264,18 +264,18 @@ machine.cpu.mmu.peek 0x2000 4 physical
 ## Mac OS globals and traps
 
 ```
-debug.mac.globals.read "Ticks"         # 1/2/4-byte globals come back as ints
-debug.mac.globals.read "KeyMap"        # bigger ones as bytes: # = 16
-debug.mac.globals.address "MBState"
-debug.mac.globals.write "MBState" 0x80  # 1/2/4-byte globals only
-debug.mac.globals.list
-debug.mac.atrap 0xa05d                 # -> _SwapMMUMode
-debug.mac.active                       # do these apply here?
-debug.mac.mode = "on"                  # auto (default) | on | off
+machine.debug.mac.globals.read "Ticks"         # 1/2/4-byte globals come back as ints
+machine.debug.mac.globals.read "KeyMap"        # bigger ones as bytes: # = 16
+machine.debug.mac.globals.address "MBState"
+machine.debug.mac.globals.write "MBState" 0x80  # 1/2/4-byte globals only
+machine.debug.mac.globals.list
+machine.debug.mac.atrap 0xa05d                 # -> _SwapMMUMode
+machine.debug.mac.active                       # do these apply here?
+machine.debug.mac.mode = "on"                  # auto (default) | on | off
 ```
 
-On a Lisa running its own system (LOS, Xenix) `debug.mac.mode` "auto"
-turns these off: `debug.mac.*` refuses, and the disassembler shows a line-A
+On a Lisa running its own system (LOS, Xenix) `machine.debug.mac.mode` "auto"
+turns these off: `machine.debug.mac.*` refuses, and the disassembler shows a line-A
 word as `LINEA $Axxx` rather than a Macintosh trap name. Under MacWorks
 (ROMBase and the line-A vector point at the Mac ROM image it loaded) they
 apply as on a Macintosh.
@@ -325,23 +325,23 @@ machine.rom.identify "tests/data/roms/plus-v3-4d1f8172.rom"
 machine.floppy.create "/tmp/blank.dsk"      # 800K blank, into a free drive; won't overwrite
 machine.floppy.drive[1].eject
 machine.floppy.drive[1].insert "/tmp/blank.dsk"
-machine.scsi.attach_hd "disk.img" 0
-machine.scsi.device[0]                      # vendor product image ...
+machine.scsi.bus.attach_hd "disk.img" 0
+machine.scsi.bus.device[0]                      # vendor product image ...
 machine.scsi.bus.phase
 machine.via1                                # ifr ier acr pcr sr, .port_a/.port_b
 machine.rtc.pram.peek 0x10                  # peek poke dump snapshot restore
 # machine.adb is the keyboard-and-mouse path on EVERY machine (a Plus's VIA
 # keyboard, a Lisa's COPS); only its label says what the machine has
-# (machine.adb.meta.label: "ADB" | "COPS" | "Keyboard & Mouse").
-machine.adb.mouse.move 100 100
-machine.adb.mouse.click true                # press; the default is press too
-machine.adb.mouse.click false               # release
-machine.adb.keyboard.press "Return"         # names: return space esc tab delete up down left right command shift option control capslock
-machine.adb.keyboard.press "a"              # single characters work
-machine.adb.keyboard.press 0x2E             # ADB keycode
-machine.adb.keyboard.down "Command"         # chords: down, press, up
-machine.adb.keyboard.up "Command"
-machine.adb.keyboard.type "hello\n"         # short line, US layout
+# (machine.input.meta.label: "ADB" | "COPS" | "Keyboard & Mouse").
+machine.input.mouse.move 100 100
+machine.input.mouse.click true                # press; the default is press too
+machine.input.mouse.click false               # release
+machine.input.keyboard.press "Return"         # names: return space esc tab delete up down left right command shift option control capslock
+machine.input.keyboard.press "a"              # single characters work
+machine.input.keyboard.press 0x2E             # ADB keycode
+machine.input.keyboard.down "Command"         # chords: down, press, up
+machine.input.keyboard.up "Command"
+machine.input.keyboard.type "hello\n"         # short line, US layout
 ```
 
 For guest-paced input, `mac = dofile("tests/integration/lib/mac.lua")` and use
@@ -373,7 +373,7 @@ rather than `files.cat` for binary data.
   interrupt handler** mostly does not fire. On a Plus, `0x8d96`, the level-1
   vector target, fired 2 times where the next instruction fired 65. Put it on
   the handler's second instruction.
-- `machine.scc.a.sent()` keeps **64 KB** of what the guest transmitted since
+- `machine.serial.a.sent()` keeps **64 KB** of what the guest transmitted since
   the last drain and drops the rest (`sent_dropped` counts). A probe that
   drains every few billion instructions sees the console "stop" mid-line
   while the guest is fine; drain every 20 M or so, as `nt_ldr` does.

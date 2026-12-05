@@ -16,7 +16,7 @@
 -- (the nanokernel sizes the HTAB for 24 MB at $017E0000 with HTABMASK 1),
 -- the Emulator Data Page (EDP = HTAB - $1000) carrying the "Boot PDM 601
 -- 1.0" bootstrap string, and the 68k world's own low-memory globals read
--- back through the MMU translate hook (debug.mac).  Video-init markers
+-- back through the MMU translate hook (machine.debug.mac).  Video-init markers
 -- (L16-L18): the DynamicBoxFlag byte, the tick RATE under exact-rational
 -- VIA scaling, and HMCMerge's framebuffer/DMA logical windows — the boot
 -- now runs through video init (monitor sense 6 + the 66.67 Hz VBL raster)
@@ -33,7 +33,7 @@ machine.boot{model = "pm6100", ram = 24576, rom = vars.ROM}
 -- must be armed before the run — the chime plays ~50M-135M instructions in,
 -- by pure polling of the +$18 half-done flags and the 24-bit position
 -- counter, with interrupts off.
-machine.sound.capture.start()
+machine.board.amic.sound.capture.start()
 
 -- L1 sanity: the 601 comes out of reset at the documented vector.
 assert(machine.cpu.pc == 0xFFF00100, "reset vector != $FFF00100")
@@ -41,13 +41,13 @@ assert(machine.cpu.pc == 0xFFF00100, "reset vector != $FFF00100")
 -- 200M instructions: checksum (~13M), HWInit, boot chime (~100M), kernel
 -- entry (~135M), nanokernel init, rfi into the 68k emulator, and the 68k
 -- Start Manager through video init to the SCSI-scan wall.
-scheduler.run(200000000)
+machine.scheduler.run(200000000)
 
 -- Park in USER mode (the 68k world) so the context-dependent reads below
 -- (machine.cpu.mmu.peek/translate follow the CURRENT MSR context) resolve
 -- against the 68k mappings whatever supervisor slice the fixed budget
 -- happened to stop in.  Deterministic: the whole run is.
-while (machine.cpu.msr & 0x4000) == 0 do scheduler.run(1000) end
+while (machine.cpu.msr & 0x4000) == 0 do machine.scheduler.run(1000) end
 
 -- --- L2/L3/L5/L6: HWInit ran end-to-end (cold path, HMC config live) -------
 -- Proven transitively: nothing below is reachable without them.
@@ -102,12 +102,12 @@ assert(machine.memory.peek.l(0x17DFF04) == 0x2050444D, "L14: EDP bootstrap strin
 -- The 68k Start Manager initialized low memory (ROMBase) and services the
 -- 60.15 Hz tick through the full chain: AMIC edge latch -> 601 external
 -- interrupt -> nanokernel AMICIrq2IPL -> emulated 68k level-1 handler
--- incrementing Ticks.  debug.mac resolves the 68k world's logical space
+-- incrementing Ticks.  machine.debug.mac resolves the 68k world's logical space
 -- through the user-context translate hook — the nanokernel relocates
 -- logical low memory once the framebuffer claims physical 0, so a physical
 -- read here would see the gray desktop pattern instead.
-assert(debug.mac.globals.read("ROMBase") == 0x40800000, "L15: 68k low memory not initialized (ROMBase)")
-assert(debug.mac.globals.read("Ticks") ~= 0, "L15: 68k tick handler not running (Ticks)")
+assert(machine.debug.mac.globals.read("ROMBase") == 0x40800000, "L15: 68k low memory not initialized (ROMBase)")
+assert(machine.debug.mac.globals.read("Ticks") ~= 0, "L15: 68k tick handler not running (Ticks)")
 
 -- --- L16: DynamicBoxFlag classified the machine ----------------------------
 -- StartInit's DynamicBoxFlag maps (family, measured CPU clock) to the
@@ -137,15 +137,15 @@ assert(machine.cpu.mmu.translate(0x61000000).phys == 0x1780000, "L18: DMA window
 -- old rounded divisor sat 0.5% off and a real regression lands far
 -- outside), and the tick handler's Time accumulation follows.  The Cuda
 -- RDTIME sync itself happens post-SCSI-scan; Time counts from 0 until
--- then.  debug.mac reads are stop-context-free (the user-view translate
+-- then.  machine.debug.mac reads are stop-context-free (the user-view translate
 -- hook), so no re-park is needed after the run.
-local t0 = debug.mac.globals.read("Time")
-local k0 = debug.mac.globals.read("Ticks")
-local c0 = scheduler.cycles
-scheduler.run(120000000)
-local dticks = debug.mac.globals.read("Ticks") - k0
-local dsecs = debug.mac.globals.read("Time") - t0
-local dcyc = scheduler.cycles - c0
+local t0 = machine.debug.mac.globals.read("Time")
+local k0 = machine.debug.mac.globals.read("Ticks")
+local c0 = machine.scheduler.cycles
+machine.scheduler.run(120000000)
+local dticks = machine.debug.mac.globals.read("Ticks") - k0
+local dsecs = machine.debug.mac.globals.read("Time") - t0
+local dcyc = machine.scheduler.cycles - c0
 -- 60.15 Hz against the 60 MHz cycle clock: expected = dcyc * 60.15 / 60e6
 local expect = dcyc * 6015 // 100 // 60000000
 assert(dticks >= expect - 10, F"L17: tick rate low (${dticks} vs ~${expect})")
@@ -163,9 +163,9 @@ assert(dsecs >= 1, "L17: Time global not advancing")
 -- chime: the beep's stop sequence clears RUN and drops the shared rate
 -- field back to the 22 050 Hz power-on default.
 mac.check_sound("chime.wav", 88064)
-assert(machine.sound.peak >= 4000, F"L19: chime rendered silent (peak ${machine.sound.peak})")
-assert(machine.sound.out_enabled == false, "L19: sound-out RUN still set at the wall")
-assert(machine.sound.sample_rate == 22050, "L19: post-chime rate != 22050")
+assert(machine.board.amic.sound.peak >= 4000, F"L19: chime rendered silent (peak ${machine.board.amic.sound.peak})")
+assert(machine.board.amic.sound.out_enabled == false, "L19: sound-out RUN still set at the wall")
+assert(machine.board.amic.sound.sample_rate == 22050, "L19: post-chime rate != 22050")
 
 -- --- L20: the gray desktop through the Ariel scanout -----------------------
 -- 640x480 at 8 bpp (the HRc default depth the sensed 14" Hi-Res config
@@ -188,5 +188,5 @@ mac.check("gray-desktop.png")
 -- one faults recoverably; it is asserted where a card can be seated beside
 -- it, in suite-pdm's `pdm-nubus-empty` and `8100-75-24ac` rows.
 
-echo(F"pdm-rom-ladder: high-water rung L20 reached (pc=${machine.cpu.pc:08x} sdr1=${machine.cpu.sdr1:08x} ticks=${debug.mac.globals.read(\"Ticks\")} box=${machine.cpu.mmu.peek(0xCB3, 1)} chime peak=${machine.sound.peak})")
+echo(F"pdm-rom-ladder: high-water rung L20 reached (pc=${machine.cpu.pc:08x} sdr1=${machine.cpu.sdr1:08x} ticks=${machine.debug.mac.globals.read(\"Ticks\")} box=${machine.cpu.mmu.peek(0xCB3, 1)} chime peak=${machine.board.amic.sound.peak})")
 quit()

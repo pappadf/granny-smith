@@ -28,7 +28,7 @@
 --                   truths only.
 --   av-dsp-determinism  Two identical boots through DSP start compare
 --                   state fingerprints at an identical instruction budget.
---   av-audio-in-device  The microphone plug contract: machine.audioin
+--   av-audio-in-device  The microphone plug contract: machine.board.psc.sound.audioin
 --                   surface, singerStat straps, and the tone source landing
 --                   in the guest input double buffer.  ROM only.
 --   q840av-71-hd-desktop  840AV boots System 7.1 + System Enabler 088 from
@@ -132,14 +132,14 @@ local function av_in_rom(label)
     local spent = 0
     while machine.cpu.pc < 0x40800000 do
         assert(spent < 10000000, F"av-identity: ${label} PC ${machine.cpu.pc:08x} outside ROM")
-        scheduler.run(100000)
+        machine.scheduler.run(100000)
         spent = spent + 100000
     end
 end
 
 local function row_av_identity()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
-    scheduler.run(90000000)
+    machine.scheduler.run(90000000)
     assert(machine.id == "q840av", "av-identity: machine.id != q840av")
     -- $A55A2830 for every AV machine, and the ROM tests write-protection.
     assert(machine.memory.peek.l(0x5FFFFFFC) == 0xA55A2830, F"av-identity: CPU-ID is ${machine.memory.peek.l(0x5FFFFFFC):08x}, want A55A2830")
@@ -155,7 +155,7 @@ local function row_av_identity()
     assert(machine.cpu.instr_count > 20000000, "av-identity: 840AV made no progress")
 
     machine.boot{model = "q660av", ram = 16384, rom = av_rom}
-    scheduler.run(90000000)
+    machine.scheduler.run(90000000)
     assert(machine.id == "q660av", "av-identity: machine.id != q660av")
     -- Strap nibble $B (Tempest25) = %1011: strap 2 is the low one.
     assert(machine.memory.peek.l(0x50F30438) >= 0x80000000, "av-identity: 660AV strap 0 low")
@@ -168,7 +168,7 @@ local function row_av_identity()
     -- probe must bus-error rather than read a value, which is what clears
     -- MUNIExists.  The boot above already ran that probe — reaching here at
     -- all means the fault was taken and handled.
-    mac.report_perf("suite-av/av-identity", scheduler.instr_count)
+    mac.report_perf("suite-av/av-identity", machine.scheduler.instr_count)
 end
 
 -- ---- av-ram-sizing ----------------------------------------------------------
@@ -181,24 +181,24 @@ end
 -- 16 and 32 MB.
 local function av_660_sized(kb, n)
     machine.boot{model = "q660av", ram = kb, rom = av_rom}
-    scheduler.run(n)
-    assert(debug.mac.globals.read("MemTop") == kb * 1024, F"av-ram-sizing: 660AV ${kb} KB sized as ${debug.mac.globals.read(\"MemTop\"):08x}")
+    machine.scheduler.run(n)
+    assert(machine.debug.mac.globals.read("MemTop") == kb * 1024, F"av-ram-sizing: 660AV ${kb} KB sized as ${machine.debug.mac.globals.read(\"MemTop\"):08x}")
 end
 
 local function row_av_ram_sizing()
     machine.boot{model = "q840av", ram = 8192, rom = av_rom}
-    scheduler.run(120000000)
-    assert(debug.mac.globals.read("MemTop") == 0x800000, F"av-ram-sizing: 8 MB sized as ${debug.mac.globals.read(\"MemTop\"):08x}")
+    machine.scheduler.run(120000000)
+    assert(machine.debug.mac.globals.read("MemTop") == 0x800000, F"av-ram-sizing: 8 MB sized as ${machine.debug.mac.globals.read(\"MemTop\"):08x}")
 
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
-    scheduler.run(200000000)
-    assert(debug.mac.globals.read("MemTop") == 0x1000000, F"av-ram-sizing: 16 MB sized as ${debug.mac.globals.read(\"MemTop\"):08x}")
+    machine.scheduler.run(200000000)
+    assert(machine.debug.mac.globals.read("MemTop") == 0x1000000, F"av-ram-sizing: 16 MB sized as ${machine.debug.mac.globals.read(\"MemTop\"):08x}")
 
     av_660_sized(12288, 150000000)
     av_660_sized(28672, 150000000)
     av_660_sized(45056, 150000000)
     av_660_sized(69632, 150000000)
-    mac.report_perf("suite-av/av-ram-sizing", scheduler.instr_count)
+    mac.report_perf("suite-av/av-ram-sizing", machine.scheduler.instr_count)
 end
 
 -- ---- av-video ---------------------------------------------------------------
@@ -213,16 +213,16 @@ local function row_av_video()
     -- cold boot scans out black, not white), so "checksum != 0" would pass on a
     -- screen nothing ever drew to.  Compare against the actual blank instead.
     local blank = machine.screen.checksum()
-    scheduler.run(400000000)
+    machine.scheduler.run(400000000)
     assert(machine.screen.width == 640, F"av-video: width ${machine.screen.width}, want 640")
     assert(machine.screen.height == 480, F"av-video: height ${machine.screen.height}, want 480")
-    local scrn = debug.mac.globals.read("ScrnBase")
+    local scrn = machine.debug.mac.globals.read("ScrnBase")
     assert(scrn >= 0x50100000, F"av-video: ScrnBase ${scrn:08x} below the CIVIC VRAM aperture")
     assert(scrn < 0x50300000, F"av-video: ScrnBase ${scrn:08x} above the CIVIC VRAM aperture")
     -- Something was actually painted, i.e. the screen moved off the power-on
     -- blank this very machine produced a moment ago.
     assert(machine.screen.checksum() ~= blank, "av-video: framebuffer never painted")
-    mac.report_perf("suite-av/av-video", scheduler.instr_count)
+    mac.report_perf("suite-av/av-video", machine.scheduler.instr_count)
 end
 
 -- ---- av-hd-device -----------------------------------------------------------
@@ -232,17 +232,17 @@ end
 -- update the desktop database on it, as a real machine would.
 local function row_av_hd_device()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
-    machine.scsi.attach_hd(av_hd, 0)
-    assert(machine.scsi.device[0].type == "hd", "av-hd-device: SCSI 0 is not a hard disk")
-    assert(not machine.scsi.device[0].read_only, "av-hd-device: disk came up read-only")
-    assert(machine.scsi.device[0].present, "av-hd-device: no medium present")
-    assert(machine.scsi.device[0].block_size == 512, F"av-hd-device: block_size ${machine.scsi.device[0].block_size}, want 512 (from the image's DDM)")
+    machine.scsi.bus.attach_hd(av_hd, 0)
+    assert(machine.scsi.bus.device[0].type == "hd", "av-hd-device: SCSI 0 is not a hard disk")
+    assert(not machine.scsi.bus.device[0].read_only, "av-hd-device: disk came up read-only")
+    assert(machine.scsi.bus.device[0].present, "av-hd-device: no medium present")
+    assert(machine.scsi.bus.device[0].block_size == 512, F"av-hd-device: block_size ${machine.scsi.bus.device[0].block_size}, want 512 (from the image's DDM)")
     -- No other MEDIUM on the bus: any boot below can only come from this disk.
     -- The CD bay itself is always there — a machine with a CD drive carries it
     -- from power-on, empty or not, because SCSI is not hot-plug and a drive the
     -- boot scan never saw is one the guest will never poll (system_create).
-    assert(machine.scsi.device[3].type == "cdrom", "av-hd-device: SCSI 3 is not the empty CD bay")
-    assert(not machine.scsi.device[3].present, "av-hd-device: a disc is in the CD bay")
+    assert(machine.scsi.bus.device[3].type == "cdrom", "av-hd-device: SCSI 3 is not the empty CD bay")
+    assert(not machine.scsi.bus.device[3].present, "av-hd-device: a disc is in the CD bay")
 end
 
 -- golden-collision-ok: q840av-7.1-640x480x8-hd-finder.png q660av-7.1-640x480x8-hd-finder.png — both
@@ -260,7 +260,7 @@ end
 -- Manager programs the channel one byte short to match); once the desktop is
 -- idle the pump must have stopped.
 local function pump_stopped()
-    for _, e in ipairs(scheduler.events) do
+    for _, e in ipairs(machine.scheduler.events) do
         if e.source == "av" and e.event == "scsi_pump" then return false end
     end
     return true
@@ -282,16 +282,16 @@ end
 local function row_q840av_71_hd_desktop()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(av_hd, 0)
+    machine.scsi.bus.attach_hd(av_hd, 0)
     mac.wait_desktop(1500000000)
 
     assert(machine.id == "q840av", "q840av-hd: machine.id != q840av")
-    assert(debug.mac.globals.read("BootDrive") ~= 0, "q840av-hd: BootDrive is 0 — nothing booted")
-    assert(debug.mac.globals.read("SysMap") ~= 0, "q840av-hd: SysMap unset — no System file opened")
-    assert(debug.mac.globals.read("ApplZone") ~= debug.mac.globals.read("SysZone"), "q840av-hd: ApplZone == SysZone — no application heap, the Finder never launched")
+    assert(machine.debug.mac.globals.read("BootDrive") ~= 0, "q840av-hd: BootDrive is 0 — nothing booted")
+    assert(machine.debug.mac.globals.read("SysMap") ~= 0, "q840av-hd: SysMap unset — no System file opened")
+    assert(machine.debug.mac.globals.read("ApplZone") ~= machine.debug.mac.globals.read("SysZone"), "q840av-hd: ApplZone == SysZone — no application heap, the Finder never launched")
     -- The tick interrupt has run for over 5 s of guest time (the desktop is
     -- up in under 600 ticks on both models).
-    assert(debug.mac.globals.read("Ticks") > 300, F"q840av-hd: only ${debug.mac.globals.read(\"Ticks\")} ticks — System not running")
+    assert(machine.debug.mac.globals.read("Ticks") > 300, F"q840av-hd: only ${machine.debug.mac.globals.read(\"Ticks\")} ticks — System not running")
 
     mac.check("goldens/q840av-7.1-640x480x8-hd-finder.png")
     -- The two models render an identical desktop from the same volume, so the
@@ -304,7 +304,7 @@ local function row_q840av_71_hd_desktop()
     mac.check_about("goldens/q840av-7.1-640x480x8-hd-about.png")
     check_pump_stopped("q840av-hd")
     mac.report_row("7.1", "civic", "hd-boot about")
-    mac.report_perf("suite-av/q840av-71-hd-desktop", scheduler.instr_count)
+    mac.report_perf("suite-av/q840av-71-hd-desktop", machine.scheduler.instr_count)
 end
 
 -- ---- av-checkpoint ----------------------------------------------------------
@@ -321,7 +321,7 @@ end
 local function row_av_checkpoint()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(av_hd, 0)
+    machine.scsi.bus.attach_hd(av_hd, 0)
     mac.wait_desktop(1500000000)
     mac.check("goldens/q840av-7.1-640x480x8-hd-finder.png")
     assert(checkpoint.save(F"${vars.WORK_DIR}/suite-av.gsc"), "av-checkpoint: save failed")
@@ -329,10 +329,10 @@ local function row_av_checkpoint()
     assert(checkpoint.load(F"${vars.WORK_DIR}/suite-av.gsc"), "av-checkpoint: load failed")
     assert(machine.ram == 16384, "av-checkpoint: restored RAM size wrong")
     assert(machine.id == "q840av", "av-checkpoint: restored machine.id wrong")
-    scheduler.run(5000000)
+    machine.scheduler.run(5000000)
     mac.wait_stable(400000000)
     mac.check("goldens/q840av-7.1-640x480x8-hd-finder.png")
-    mac.report_perf("suite-av/av-checkpoint", scheduler.instr_count)
+    mac.report_perf("suite-av/av-checkpoint", machine.scheduler.instr_count)
 end
 
 -- ---- q660av-71-hd-desktop ---------------------------------------------------
@@ -340,16 +340,16 @@ end
 local function row_q660av_71_hd_desktop()
     machine.boot{model = "q660av", ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(av_hd, 0)
+    machine.scsi.bus.attach_hd(av_hd, 0)
     mac.wait_desktop(1500000000)
 
     assert(machine.id == "q660av", "q660av-hd: machine.id != q660av")
-    assert(debug.mac.globals.read("BootDrive") ~= 0, "q660av-hd: BootDrive is 0 — nothing booted")
-    assert(debug.mac.globals.read("SysMap") ~= 0, "q660av-hd: SysMap unset — no System file opened")
-    assert(debug.mac.globals.read("ApplZone") ~= debug.mac.globals.read("SysZone"), "q660av-hd: ApplZone == SysZone — no application heap, the Finder never launched")
+    assert(machine.debug.mac.globals.read("BootDrive") ~= 0, "q660av-hd: BootDrive is 0 — nothing booted")
+    assert(machine.debug.mac.globals.read("SysMap") ~= 0, "q660av-hd: SysMap unset — no System file opened")
+    assert(machine.debug.mac.globals.read("ApplZone") ~= machine.debug.mac.globals.read("SysZone"), "q660av-hd: ApplZone == SysZone — no application heap, the Finder never launched")
     -- The tick interrupt has run for over 5 s of guest time (the desktop is
     -- up in under 600 ticks on both models).
-    assert(debug.mac.globals.read("Ticks") > 300, F"q660av-hd: only ${debug.mac.globals.read(\"Ticks\")} ticks — System not running")
+    assert(machine.debug.mac.globals.read("Ticks") > 300, F"q660av-hd: only ${machine.debug.mac.globals.read(\"Ticks\")} ticks — System not running")
 
     mac.check("goldens/q660av-7.1-640x480x8-hd-finder.png")
     -- The two models render an identical desktop from the same volume, so the
@@ -362,7 +362,7 @@ local function row_q660av_71_hd_desktop()
     mac.check_about("goldens/q660av-7.1-640x480x8-hd-about.png")
     check_pump_stopped("q660av-hd")
     mac.report_row("7.1", "civic", "hd-boot about")
-    mac.report_perf("suite-av/q660av-71-hd-desktop", scheduler.instr_count)
+    mac.report_perf("suite-av/q660av-71-hd-desktop", machine.scheduler.instr_count)
 end
 
 -- ---- video-in rows ----------------------------------------------------------
@@ -383,28 +383,28 @@ end
 local function row_video_in(model, golden)
     machine.boot{model = model, ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(av_hd, 0)
+    machine.scsi.bus.attach_hd(av_hd, 0)
     -- A fixed head start, not wait_desktop(): the captured frame at the
     -- golden instant depends on the boot timeline it was captured on.
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
     mac.wait_stable(1500000000)
 
     -- Default state: nothing plugged in — the machine booted with the
     -- digitizer present but idle, and the DMSD reports no signal lock.
-    assert(machine.videoin.source == "none", F"video-in: default source is ${machine.videoin.source}, want none")
-    assert(not machine.videoin.connected, "video-in: connected with no source")
-    assert(machine.videoin.fields == 0, F"video-in: ${machine.videoin.fields} fields written before any capture")
+    assert(machine.cuda.i2c.digitizer.source == "none", F"video-in: default source is ${machine.cuda.i2c.digitizer.source}, want none")
+    assert(not machine.cuda.i2c.digitizer.connected, "video-in: connected with no source")
+    assert(machine.cuda.i2c.digitizer.fields == 0, F"video-in: ${machine.cuda.i2c.digitizer.fields} fields written before any capture")
 
     -- Plug in the deterministic pattern source, then launch Video Monitor.
-    machine.videoin.pattern()
-    assert(machine.videoin.connected, "video-in: pattern source not connected")
-    machine.adb.mouse.move(50, 50, "global")
+    machine.cuda.i2c.digitizer.pattern()
+    assert(machine.cuda.i2c.digitizer.connected, "video-in: pattern source not connected")
+    machine.input.mouse.move(50, 50, "global")
     mac.run_ticks(30)
     mac.double_click(536, 150)
     mac.run_ticks(600)
 
     -- Hardware truths before pixels: the vdig started the capture engine.
-    assert(machine.videoin.fields > 0, "video-in: no fields captured — the vdig never started the VDC")
+    assert(machine.cuda.i2c.digitizer.fields > 0, "video-in: no fields captured — the vdig never started the VDC")
     assert((machine.memory.peek.l(0x50036018) & 1) == 0, "video-in: VDCClk still gated off")
     assert((machine.memory.peek.l(0x50036010) & 1) == 1, "video-in: VDC field interrupt not enabled")
     assert((machine.memory.peek.l(0x5003604C) & 1) == 0, "video-in: BusSize still 64-bit — video-in impossible")
@@ -419,7 +419,7 @@ local function row_video_in(model, golden)
     -- is composited the scanout descriptor is a 32-bpp XRGB buffer — so a claim
     -- from here would register a phantom 640x480x32 cell for a guest whose
     -- graphics mode is 8 bpp.  What this row covers is a feature, not a raster.
-    mac.report_perf(F"suite-av/${model}-71-video-in", scheduler.instr_count)
+    mac.report_perf(F"suite-av/${model}-71-video-in", machine.scheduler.instr_count)
 end
 
 -- ---- the floppy rows --------------------------------------------------------
@@ -437,7 +437,7 @@ local av_fd_boot = "../../data/systems/SSW-7.6-1.4M/Install 1.img"
 local function av_hd_desktop(model)
     machine.boot{model = model, ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(av_hd, 0)
+    machine.scsi.bus.attach_hd(av_hd, 0)
     mac.wait_desktop(1500000000)
 end
 
@@ -462,7 +462,7 @@ local function row_av_floppy_mount()
     assert(machine.cpu.mmu.peek(0xAF0, 2) == 0, F"system error ${machine.cpu.mmu.peek(0xAF0, 2)} mounting the floppy")
     mac.check("goldens/q840av-7.1-floppy-mount.png")
     mac.report_row("7.1", "civic", "fd-mount mfm1440k")
-    mac.report_perf("suite-av/av-floppy-mount", scheduler.instr_count)
+    mac.report_perf("suite-av/av-floppy-mount", machine.scheduler.instr_count)
 end
 
 -- ---- av-floppy-800k ---------------------------------------------------------
@@ -476,7 +476,7 @@ local function row_av_floppy_800k()
     assert(machine.cpu.mmu.peek(0xAF0, 2) == 0, F"system error ${machine.cpu.mmu.peek(0xAF0, 2)} mounting the 800K disk")
     mac.check("goldens/q660av-7.1-floppy-800k.png")
     mac.report_row("7.1", "civic", "fd-mount gcr800k")
-    mac.report_perf("suite-av/av-floppy-800k", scheduler.instr_count)
+    mac.report_perf("suite-av/av-floppy-800k", machine.scheduler.instr_count)
 end
 
 -- ---- av-floppy-write-eject --------------------------------------------------
@@ -488,7 +488,7 @@ end
 local function row_av_floppy_write_eject()
     av_hd_desktop("q840av")
     machine.floppy.drive[0].insert(av_fd_144, true)
-    scheduler.run(2400000000) -- ~60 s at 40 MIPS: the mount and window open
+    machine.scheduler.run(2400000000) -- ~60 s at 40 MIPS: the mount and window open
     mac.wait_stable(900000000)
     local inst = machine.floppy.drive[0].image.delta
     local delta = F"${inst}.delta"
@@ -496,11 +496,11 @@ local function row_av_floppy_write_eject()
 
     -- Activate the disk's window, then File > New Folder (cmd-N).
     mac.click(200, 100)
-    machine.adb.keyboard.down(0x37)
-    scheduler.run(2000000)
-    machine.adb.keyboard.press(0x2D)
-    scheduler.run(2000000)
-    machine.adb.keyboard.up(0x37)
+    machine.input.keyboard.down(0x37)
+    machine.scheduler.run(2000000)
+    machine.input.keyboard.press(0x2D)
+    machine.scheduler.run(2000000)
+    machine.input.keyboard.up(0x37)
     -- The screen holds still while the Finder writes the new folder to the
     -- disk (the menu title stays inverted until it is done), so a stability
     -- wait alone can stop mid-write: wait for the finished window.
@@ -511,16 +511,16 @@ local function row_av_floppy_write_eject()
 
     -- Select the disk icon and Put Away (cmd-Y).
     mac.click(600, 95)
-    machine.adb.keyboard.down(0x37)
-    scheduler.run(2000000)
-    machine.adb.keyboard.press(0x10)
-    scheduler.run(2000000)
-    machine.adb.keyboard.up(0x37)
+    machine.input.keyboard.down(0x37)
+    machine.scheduler.run(2000000)
+    machine.input.keyboard.press(0x10)
+    machine.scheduler.run(2000000)
+    machine.input.keyboard.up(0x37)
     mac.wait_stable(900000000)
     assert(not machine.floppy.drive[0].present, "the disk is still in the drive after Put Away")
     assert(files.path_size(delta) > before, F"nothing reached the medium (delta still ${before} bytes)")
     mac.report_row("7.1", "civic", "fd-write fd-eject")
-    mac.report_perf("suite-av/av-floppy-write-eject", scheduler.instr_count)
+    mac.report_perf("suite-av/av-floppy-write-eject", machine.scheduler.instr_count)
 end
 
 -- ---- av-floppy-format -------------------------------------------------------
@@ -540,7 +540,7 @@ local function row_av_floppy_format()
     mac.settle(300000000)
     mac.click(410, 176)
     mac.settle(300000000)
-    machine.adb.keyboard.press(0x24)
+    machine.input.keyboard.press(0x24)
     -- Not a bare settle: "Formatting disk..." sits unchanged on the screen
     -- for the whole format and verify, so a settle returns mid-format.
     -- Format, verify and the HFS write take about 3 G instructions here;
@@ -551,7 +551,7 @@ local function row_av_floppy_format()
     assert(machine.floppy.drive[0].present, "the disk left the drive during the format")
     mac.check("goldens/q840av-7.1-floppy-format.png")
     mac.report_row("7.1", "civic", "fd-format")
-    mac.report_perf("suite-av/av-floppy-format", scheduler.instr_count)
+    mac.report_perf("suite-av/av-floppy-format", machine.scheduler.instr_count)
 end
 
 -- ---- av-floppy-boot ---------------------------------------------------------
@@ -563,14 +563,14 @@ local function row_av_floppy_boot()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
     machine.floppy.drive[0].insert(av_fd_boot)
-    assert(not gs.ok(function() return machine.scsi.device[0].type end), "a SCSI disk is attached: this row must boot from the floppy")
+    assert(not gs.ok(function() return machine.scsi.bus.device[0].type end), "a SCSI disk is attached: this row must boot from the floppy")
     -- A budget, not a settle: a floppy boot has long quiet stretches.  It
     -- ends early once the Installer is on the screen.
     mac.run_until_match("goldens/q840av-7.6-floppy-boot.png", 8000000000, 250000000)
     assert(machine.cpu.mmu.peek(0xAF0, 2) == 0, F"system error ${machine.cpu.mmu.peek(0xAF0, 2)} booting from the floppy")
     mac.check("goldens/q840av-7.6-floppy-boot.png")
     mac.report_row("7.6", "civic", "fd-boot")
-    mac.report_perf("suite-av/av-floppy-boot", scheduler.instr_count)
+    mac.report_perf("suite-av/av-floppy-boot", machine.scheduler.instr_count)
 end
 
 -- ---- av-beep ----------------------------------------------------------------
@@ -589,50 +589,50 @@ end
 local function row_av_beep()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(av_hd, 0)
+    machine.scsi.bus.attach_hd(av_hd, 0)
     -- A fixed head start, not wait_desktop(): the sound capture is
     -- sample-exact, so the boot timeline it was captured on is fixed.
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
     mac.wait_stable(1500000000)
 
     -- Apple menu → Control Panels (menus are press-drag-release; park the
     -- mouse first — the first warp after boot is swallowed).
-    machine.adb.mouse.move(50, 50, "global")
+    machine.input.mouse.move(50, 50, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.move(14, 8, "global")
+    machine.input.mouse.move(14, 8, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(40)
-    machine.adb.mouse.move(70, 150, "global")
+    machine.input.mouse.move(70, 150, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(400)
     mac.double_click(104, 131) -- the Sound cdev icon
     mac.run_ticks(600) -- panel open — "Built-in" visible
 
     -- Raise the volume slider: press on the track, drag up in two steps,
     -- release (plays the feedback alert).
-    machine.adb.mouse.move(173, 205, "global")
+    machine.input.mouse.move(173, 205, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(15)
-    machine.adb.mouse.move(173, 165, "global")
+    machine.input.mouse.move(173, 165, "global")
     mac.run_ticks(15)
-    machine.adb.mouse.move(173, 128, "global")
+    machine.input.mouse.move(173, 128, "global")
     mac.run_ticks(15)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(300)
     assert(machine.dsp.emr == 0x8000, F"av-beep: emr=${machine.dsp.emr:04x} after the slider alert — kernel died")
-    assert(machine.sound.overruns == 0, F"av-beep: ${machine.sound.overruns} frame overruns after the slider alert")
+    assert(machine.board.psc.sound.overruns == 0, F"av-beep: ${machine.board.psc.sound.overruns} frame overruns after the slider alert")
 
-    machine.sound.capture.start()
+    machine.board.psc.sound.capture.start()
     mac.click(280, 163) -- "Simple Beep" in the alert-sound list
     mac.run_ticks(400)
     assert(machine.dsp.state == "running", F"av-beep: DSP ${machine.dsp.state} after playback")
     assert(machine.dsp.emr == 0x8000, F"av-beep: emr=${machine.dsp.emr:04x} after playback — kernel died")
-    assert(machine.sound.overruns == 0, F"av-beep: ${machine.sound.overruns} frame overruns after playback")
+    assert(machine.board.psc.sound.overruns == 0, F"av-beep: ${machine.board.psc.sound.overruns} frame overruns after playback")
     mac.check_sound("goldens/av-beep.wav", 7200)
-    mac.report_perf("suite-av/av-beep", scheduler.instr_count)
+    mac.report_perf("suite-av/av-beep", machine.scheduler.instr_count)
 end
 
 -- ---- av-tts -----------------------------------------------------------------
@@ -647,34 +647,34 @@ end
 local function row_av_tts()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(av_hd, 0)
+    machine.scsi.bus.attach_hd(av_hd, 0)
     -- A fixed head start, not wait_desktop(): the sound capture is
     -- sample-exact, so the boot timeline it was captured on is fixed.
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
     mac.wait_stable(1500000000)
 
     -- Volume up via the Sound cdev (ships at 0 — silent otherwise).
-    machine.adb.mouse.move(50, 50, "global")
+    machine.input.mouse.move(50, 50, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.move(14, 8, "global")
+    machine.input.mouse.move(14, 8, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(40)
-    machine.adb.mouse.move(70, 150, "global")
+    machine.input.mouse.move(70, 150, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(400)
     mac.double_click(104, 131) -- the Sound cdev icon
     mac.run_ticks(600)
-    machine.adb.mouse.move(173, 205, "global")
+    machine.input.mouse.move(173, 205, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(15)
-    machine.adb.mouse.move(173, 165, "global")
+    machine.input.mouse.move(173, 165, "global")
     mac.run_ticks(15)
-    machine.adb.mouse.move(173, 128, "global")
+    machine.input.mouse.move(173, 128, "global")
     mac.run_ticks(15)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(300)
     assert(machine.dsp.emr == 0x8000, F"av-tts: emr=${machine.dsp.emr:04x} after the slider alert — kernel died")
 
@@ -690,26 +690,26 @@ local function row_av_tts()
     mac.run_ticks(800)
 
     -- Type "hello" (Speak All is grayed on an empty document), then Cmd-H.
-    machine.adb.keyboard.press(0x04)
+    machine.input.keyboard.press(0x04)
     mac.run_ticks(5)
-    machine.adb.keyboard.press(0x0E)
+    machine.input.keyboard.press(0x0E)
     mac.run_ticks(5)
-    machine.adb.keyboard.press(0x25)
+    machine.input.keyboard.press(0x25)
     mac.run_ticks(5)
-    machine.adb.keyboard.press(0x25)
+    machine.input.keyboard.press(0x25)
     mac.run_ticks(5)
-    machine.adb.keyboard.press(0x1F)
+    machine.input.keyboard.press(0x1F)
     mac.run_ticks(30)
-    machine.sound.capture.start()
-    machine.adb.keyboard.down(0x37)
-    machine.adb.keyboard.press(0x04)
-    machine.adb.keyboard.up(0x37)
+    machine.board.psc.sound.capture.start()
+    machine.input.keyboard.down(0x37)
+    machine.input.keyboard.press(0x04)
+    machine.input.keyboard.up(0x37)
     mac.run_ticks(200)
     assert(machine.dsp.state == "running", F"av-tts: DSP ${machine.dsp.state} after speech")
     assert(machine.dsp.emr == 0x8000, F"av-tts: emr=${machine.dsp.emr:04x} after speech — kernel died")
-    assert(machine.sound.overruns == 0, F"av-tts: ${machine.sound.overruns} frame overruns")
+    assert(machine.board.psc.sound.overruns == 0, F"av-tts: ${machine.board.psc.sound.overruns} frame overruns")
     mac.check_sound("goldens/av-tts.wav", 76560)
-    mac.report_perf("suite-av/av-tts", scheduler.instr_count)
+    mac.report_perf("suite-av/av-tts", machine.scheduler.instr_count)
 end
 
 -- ---- av-sound-in ------------------------------------------------------------
@@ -725,60 +725,60 @@ end
 local function row_av_sound_in()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(av_hd, 0)
-    machine.audioin.source = "tone"
-    assert(machine.audioin.connected, "av-sound-in: tone source not connected")
+    machine.scsi.bus.attach_hd(av_hd, 0)
+    machine.board.psc.sound.audioin.source = "tone"
+    assert(machine.board.psc.sound.audioin.connected, "av-sound-in: tone source not connected")
     -- A fixed head start, not wait_desktop(): the sound capture is
     -- sample-exact, so the boot timeline it was captured on is fixed.
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
     mac.wait_stable(1500000000)
 
     -- Volume up via the Sound cdev (ships at 0 — playback silent otherwise).
-    machine.adb.mouse.move(50, 50, "global")
+    machine.input.mouse.move(50, 50, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.move(14, 8, "global")
+    machine.input.mouse.move(14, 8, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(40)
-    machine.adb.mouse.move(70, 150, "global")
+    machine.input.mouse.move(70, 150, "global")
     mac.run_ticks(30)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(400)
     mac.double_click(104, 131) -- the Sound cdev icon
     mac.run_ticks(600)
-    machine.adb.mouse.move(173, 205, "global")
+    machine.input.mouse.move(173, 205, "global")
     mac.run_ticks(20)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(15)
-    machine.adb.mouse.move(173, 165, "global")
+    machine.input.mouse.move(173, 165, "global")
     mac.run_ticks(15)
-    machine.adb.mouse.move(173, 128, "global")
+    machine.input.mouse.move(173, 128, "global")
     mac.run_ticks(15)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.run_ticks(300)
 
     -- "Add…" opens the standard SndRecord dialog (Record/Stop/Pause/Play).
     mac.click(261, 240)
     mac.run_ticks(600)
-    local samples_before = machine.audioin.samples
+    local samples_before = machine.board.psc.sound.audioin.samples
     mac.click(138, 152) -- Record
     mac.run_ticks(400)
-    assert(machine.sound.in_enabled, "av-sound-in: input DMA not running while recording")
-    assert(machine.audioin.samples > samples_before, "av-sound-in: no samples pulled from the source while recording")
+    assert(machine.board.psc.sound.in_enabled, "av-sound-in: input DMA not running while recording")
+    assert(machine.board.psc.sound.audioin.samples > samples_before, "av-sound-in: no samples pulled from the source while recording")
     assert(machine.dsp.emr == 0x8000, F"av-sound-in: emr=${machine.dsp.emr:04x} while recording — kernel died")
     mac.click(174, 152) -- Stop
     mac.run_ticks(200)
 
     -- Play the recording back out through the DSP path.
-    machine.sound.capture.start()
+    machine.board.psc.sound.capture.start()
     mac.click(248, 152) -- Play
     mac.run_ticks(400)
     assert(machine.dsp.emr == 0x8000, F"av-sound-in: emr=${machine.dsp.emr:04x} after playback — kernel died")
-    assert(machine.sound.overruns == 0, F"av-sound-in: ${machine.sound.overruns} frame overruns")
+    assert(machine.board.psc.sound.overruns == 0, F"av-sound-in: ${machine.board.psc.sound.overruns} frame overruns")
     mac.check_sound("goldens/av-sound-in.wav", 160320)
     mac.click(377, 169) -- Cancel — never Save
     mac.run_ticks(100)
-    mac.report_perf("suite-av/av-sound-in", scheduler.instr_count)
+    mac.report_perf("suite-av/av-sound-in", machine.scheduler.instr_count)
 end
 
 -- ---- the speech-recognition rows --------------------------------------------
@@ -788,20 +788,20 @@ end
 -- bottom-left reading "Computer / Starting up… / Ready.", which IS the
 -- listening state (the Attention Key is a toggle, not push-to-talk).
 --
--- Nothing may be loaded into machine.audioin before this: a loaded WAV
+-- Nothing may be loaded into machine.board.psc.sound.audioin before this: a loaded WAV
 -- plays once on its own during the blackout, which would recognize early
 -- and change the state the row asserts on.
 local function sr_bring_up()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(av_hd, 0)
-    machine.audioin.source = "none"
+    machine.scsi.bus.attach_hd(av_hd, 0)
+    machine.board.psc.sound.audioin.source = "none"
     -- A fixed head start, not wait_desktop(): the sound capture is
     -- sample-exact, so the boot timeline it was captured on is fixed.
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
     mac.wait_stable(1500000000)
 
-    machine.adb.mouse.move(50, 50, "global")
+    machine.input.mouse.move(50, 50, "global")
     mac.run_ticks(30)
     -- The fixed-tick clicks: which take the recognizer lands depends on this
     -- exact timeline (row_av_sr_macro).
@@ -811,19 +811,19 @@ local function sr_bring_up()
     mac.run_ticks(1800) -- the recognizer's startup blackout
     mac.click_fixed(114, 51) -- close the Speech Setup panel
     mac.run_ticks(200)
-    machine.adb.mouse.move(320, 400, "global")
+    machine.input.mouse.move(320, 400, "global")
     mac.run_ticks(1200)
 
     assert(machine.dsp.state == "running", F"sr: DSP ${machine.dsp.state} after the recognizer started")
     assert(machine.dsp.emr == 0x8000, F"sr: emr=${machine.dsp.emr:04x} — kernel died bringing the recognizer up")
-    assert(machine.sound.in_enabled, "sr: input DMA not running — the recognizer is not listening")
+    assert(machine.board.psc.sound.in_enabled, "sr: input DMA not running — the recognizer is not listening")
 end
 
 -- Play one utterance and let the endpointer close it (400 ms of silence)
 -- before the host's language-model search and the feedback draw.
 local function sr_say(path)
-    machine.audioin.load(path)
-    machine.audioin.rewind()
+    machine.board.psc.sound.audioin.load(path)
+    machine.board.psc.sound.audioin.rewind()
     mac.run_ticks(320) -- long enough to play the whole ~3.5 s utterance
     mac.run_ticks(200) -- endpointer close + the host search + the feedback draw
 end
@@ -832,7 +832,7 @@ end
 -- A Speakable Item spoken as a command: "Computer, open the Trash".  The
 -- feedback windoid prints the recognized text and the Finder opens the
 -- Trash window — so the golden covers the whole chain at once, from the
--- machine.audioin seam through the Singer, the DSP front end, the host
+-- machine.board.psc.sound.audioin seam through the Singer, the DSP front end, the host
 -- language-model search and the alias action.
 --
 -- Two takes: per-take recognition is roughly one in two even with a
@@ -849,9 +849,9 @@ local function row_av_sr_command()
     sr_say(av_sr_trash)
 
     assert(machine.dsp.emr == 0x8000, F"av-sr-command: emr=${machine.dsp.emr:04x} after the utterance — kernel died")
-    assert(machine.sound.overruns == 0, F"av-sr-command: ${machine.sound.overruns} frame overruns")
+    assert(machine.board.psc.sound.overruns == 0, F"av-sr-command: ${machine.board.psc.sound.overruns} frame overruns")
     mac.check("goldens/av-sr-command.png")
-    mac.report_perf("suite-av/av-sr-command", scheduler.instr_count)
+    mac.report_perf("suite-av/av-sr-command", machine.scheduler.instr_count)
 end
 
 -- ---- av-sr-macro ------------------------------------------------------------
@@ -884,20 +884,20 @@ local function row_av_sr_macro()
     -- endpointer's 400 ms close, the host's language-model search and the
     -- macro's AppleScript action.
     sr_say(av_sr_date) -- warm-up take
-    machine.audioin.load(av_sr_date)
-    machine.audioin.rewind()
+    machine.board.psc.sound.audioin.load(av_sr_date)
+    machine.board.psc.sound.audioin.rewind()
     mac.run_ticks(180)
-    machine.sound.capture.start()
+    machine.board.psc.sound.capture.start()
     mac.run_ticks(700)
 
     assert(machine.dsp.emr == 0x8000, F"av-sr-macro: emr=${machine.dsp.emr:04x} after the utterance — kernel died")
-    assert(machine.sound.overruns == 0, F"av-sr-macro: ${machine.sound.overruns} frame overruns")
+    assert(machine.board.psc.sound.overruns == 0, F"av-sr-macro: ${machine.board.psc.sound.overruns} frame overruns")
     -- The golden alone would still pass if a regen ever captured silence,
     -- so assert the answer was actually SPOKEN before comparing it.
-    assert(machine.sound.capture.peak > 2000, F"av-sr-macro: capture peak ${machine.sound.capture.peak} — nothing was spoken back")
+    assert(machine.board.psc.sound.capture.peak > 2000, F"av-sr-macro: capture peak ${machine.board.psc.sound.capture.peak} — nothing was spoken back")
     mac.check_sound("goldens/av-sr-macro.wav", 279360)
     mac.check("goldens/av-sr-macro.png")
-    mac.report_perf("suite-av/av-sr-macro", scheduler.instr_count)
+    mac.report_perf("suite-av/av-sr-macro", machine.scheduler.instr_count)
 end
 
 -- ---- av-dsp-boot ------------------------------------------------------------
@@ -911,14 +911,14 @@ end
 local function row_av_dsp_boot()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(av_hd, 0)
+    machine.scsi.bus.attach_hd(av_hd, 0)
     -- The RTM init runs ~150M instructions into boot; sample the window.
-    scheduler.run(180000000)
+    machine.scheduler.run(180000000)
     local saw_live = 0
     local saw_alive = 0
     local i = 0
     while i < 40 do
-        scheduler.run(4000000)
+        machine.scheduler.run(4000000)
         if machine.dsp.state == "running" or machine.dsp.state == "idle" then
             saw_live = 1
             if machine.dsp.evtp ~= 0 then
@@ -933,7 +933,7 @@ local function row_av_dsp_boot()
     assert(saw_live == 1, "av-dsp-boot: the DSP never left reset — StartProcessorRoutine did not release it")
     assert(saw_alive == 1, "av-dsp-boot: kernel-alive bits 0+1 of data+$198 never both set")
     assert(machine.dsp.instr_count > 100000, F"av-dsp-boot: only ${machine.dsp.instr_count} DSP instructions — the kernel never reached its service loop")
-    assert(machine.sound.overruns == 0, F"av-dsp-boot: ${machine.sound.overruns} frame overruns during a healthy boot")
+    assert(machine.board.psc.sound.overruns == 0, F"av-dsp-boot: ${machine.board.psc.sound.overruns} frame overruns during a healthy boot")
     -- With the GPB calibration measuring a real frame period (live EXT1 pin
     -- model) the RTM's sound install now SUCCEEDS: the sound team stays
     -- signed in and the kernel parks in its idle loop awaiting frame ticks
@@ -941,7 +941,7 @@ local function row_av_dsp_boot()
     assert(machine.dsp.state ~= "reset", F"av-dsp-boot: DSP parked ('${machine.dsp.state}') — the RTM sound install failed and shut it down")
     assert(machine.dsp.state ~= "crashed", "av-dsp-boot: DSP crashed after the install")
     assert(machine.dsp.emr == 0x8000, F"av-dsp-boot: emr=${machine.dsp.emr:04x} at rest, want $8000 (idle loop awaiting frame ticks)")
-    mac.report_perf("suite-av/av-dsp-boot", scheduler.instr_count)
+    mac.report_perf("suite-av/av-dsp-boot", machine.scheduler.instr_count)
 end
 
 -- ---- av-dsp-determinism -----------------------------------------------------
@@ -951,23 +951,23 @@ end
 -- instruction budget across two fresh boots — a divergence in any burst
 -- budget, interrupt ordering or frame cadence shows up here.
 local function dsp_fingerprint()
-    return (F"${machine.screen.checksum()}/${machine.dsp.instr_count}/${machine.dsp.pc:08x}/${machine.dsp.state}/${machine.sound.frames}")
+    return (F"${machine.screen.checksum()}/${machine.dsp.instr_count}/${machine.dsp.pc:08x}/${machine.dsp.state}/${machine.board.psc.sound.frames}")
 end
 
 local function row_av_dsp_determinism()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(av_hd, 0)
-    scheduler.run(400000000)
+    machine.scsi.bus.attach_hd(av_hd, 0)
+    machine.scheduler.run(400000000)
     local fp1 = dsp_fingerprint()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(av_hd, 0)
-    scheduler.run(400000000)
+    machine.scsi.bus.attach_hd(av_hd, 0)
+    machine.scheduler.run(400000000)
     local fp2 = dsp_fingerprint()
     assert(fp1 == fp2, F"av-dsp-determinism: ${fp1} != ${fp2}")
     assert(machine.dsp.instr_count > 100000, "av-dsp-determinism: the DSP did not run inside the window")
-    mac.report_perf("suite-av/av-dsp-determinism", scheduler.instr_count)
+    mac.report_perf("suite-av/av-dsp-determinism", machine.scheduler.instr_count)
 end
 
 -- ---- av-chime ---------------------------------------------------------------
@@ -977,18 +977,18 @@ end
 -- stereo), sample-exact against the golden.
 local function row_av_chime()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
-    machine.sound.capture.start()
+    machine.board.psc.sound.capture.start()
     -- The chime plays out-enabled frames ~10-67 (~0.6 s); run well past it.
-    scheduler.run(200000000)
-    assert(machine.sound.frames > 100, "av-chime: sound frame engine not ticking")
-    -- machine.psc — on the AV machines the PSC is both the VIA2 replacement
+    machine.scheduler.run(200000000)
+    assert(machine.board.psc.sound.frames > 100, "av-chime: sound frame engine not ticking")
+    -- machine.board.psc — on the AV machines the PSC is both the VIA2 replacement
     -- and the L3-L6 level controller, so one node carries two register
     -- families: the generic four describe the VIA2 window, `levels` the
     -- L-file where an AV storm is actually diagnosed.
-    assert(machine.psc.chip == "PSC", "av-chime: machine.psc missing")
-    assert(#machine.psc.levels == 4, "av-chime: PSC level map is not L3..L6")
-    assert(machine.psc.levels[1].ipl == 3, "av-chime: PSC level map does not start at IPL 3")
-    assert(#machine.psc.level_ier == 4, "av-chime: PSC has four level IERs")
+    assert(machine.board.psc.chip == "PSC", "av-chime: machine.board.psc missing")
+    assert(#machine.board.psc.levels == 4, "av-chime: PSC level map is not L3..L6")
+    assert(machine.board.psc.levels[1].ipl == 3, "av-chime: PSC level map does not start at IPL 3")
+    assert(#machine.board.psc.level_ier == 4, "av-chime: PSC has four level IERs")
     -- 53,760 frames (2.24 s): 28 passes of the 1920-frame double buffer,
     -- CycloneBeep's loop count.  The length used to wander with CPU timing
     -- (27,840 at CPI 4, 52,800, then 38,400): a long read of sndPhase was
@@ -999,36 +999,36 @@ local function row_av_chime()
     -- the ROM's chime PCM ($408C5D24) end to end at one gain, checked against
     -- the ROM bytes.
     mac.check_sound("goldens/av-chime.wav", 53760)
-    mac.report_perf("suite-av/av-chime", scheduler.instr_count)
+    mac.report_perf("suite-av/av-chime", machine.scheduler.instr_count)
 end
 
 -- ---- av-audio-in-device -----------------------------------------------------
 -- The plug contract for the emulator's first microphone: the
--- machine.audioin object surface, the singerStat mic-present straps, and
+-- machine.board.psc.sound.audioin object surface, the singerStat mic-present straps, and
 -- the input datapath itself — the PSC input engine is programmed directly
 -- (sndInBase/sndSize/pSndInEn), and the deterministic tone source must
 -- land samples in the guest double buffer.  ROM only — no guest driver.
 local function row_av_audio_in_device()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
-    scheduler.run(5000000)
+    machine.scheduler.run(5000000)
     -- Surface defaults: no mic, unity gain.
-    assert(machine.audioin.source == "none", F"audioin: default source '${machine.audioin.source}', want none")
-    assert(machine.audioin.connected == false, "audioin: 'none' reports connected")
-    assert(machine.audioin.gain == 100, F"audioin: default gain ${machine.audioin.gain}, want 100")
+    assert(machine.board.psc.sound.audioin.source == "none", F"audioin: default source '${machine.board.psc.sound.audioin.source}', want none")
+    assert(machine.board.psc.sound.audioin.connected == false, "audioin: 'none' reports connected")
+    assert(machine.board.psc.sound.audioin.gain == 100, F"audioin: default gain ${machine.board.psc.sound.audioin.gain}, want 100")
     -- singerStat presents the mic straps (BI1/BI3 for the input-source
     -- enumeration, BI4 for the output port — docs/internals/machines/av/singer.md).
     assert((machine.memory.peek.l(0x50F31208) & 0xD) == 0xD, F"audioin: singerStat ${machine.memory.peek.l(0x50F31208):08x} lacks the mic straps")
     -- Tone source: connected, deterministic.
-    machine.audioin.source = "tone"
-    assert(machine.audioin.connected, "audioin: tone source not connected")
+    machine.board.psc.sound.audioin.source = "tone"
+    assert(machine.board.psc.sound.audioin.connected, "audioin: tone source not connected")
     -- Drive the input engine the way the Singer driver would: input
     -- double buffer at $10000, 240-frame halves, pSndInEn on.
     machine.memory.poke.l(0x50F31210, 0x10000)
     machine.memory.poke.w(0x50F31218, 240)
     machine.memory.poke.w(0x50F31200, 0x0080)
-    local pulled0 = machine.audioin.samples
-    scheduler.run(3000000)
-    assert(machine.audioin.samples > pulled0, "audioin: the frame engine pulled nothing from the source")
+    local pulled0 = machine.board.psc.sound.audioin.samples
+    machine.scheduler.run(3000000)
+    assert(machine.board.psc.sound.audioin.samples > pulled0, "audioin: the frame engine pulled nothing from the source")
     -- The sawtooth lands in guest RAM: some words of both halves nonzero.
     local nz = 0
     local j = 0
@@ -1037,7 +1037,7 @@ local function row_av_audio_in_device()
         j = j + 1
     end
     assert(nz > 4, F"audioin: only ${nz}/8 probed words nonzero — tone not reaching the double buffer")
-    mac.report_perf("suite-av/av-audio-in-device", scheduler.instr_count)
+    mac.report_perf("suite-av/av-audio-in-device", machine.scheduler.instr_count)
 end
 
 -- --- row calls ---------------------------------------------------------------

@@ -295,7 +295,7 @@ const ALIAS_GROUPS = [
 // The Aliases group an alias is listed under.
 export function aliasGroupKey(a: AliasInfo): string {
   if (!a.builtin) return 'group:aliases:user';
-  return a.path.startsWith('debug.mac.globals.')
+  return a.path.startsWith('machine.debug.mac.globals.')
     ? 'group:aliases:globals'
     : 'group:aliases:builtin';
 }

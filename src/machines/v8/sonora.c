@@ -133,17 +133,15 @@ const board_io_range_t sonora_io_ranges_tbl[] = {
     MDU_IO_ROW_VIA1,
     MDU_IO_ROW_SCC,
     MDU_IO_ROW_SCSI_DRQ,
-    {0x0A000, 0x0C000, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "sonic", .berr = 1},
+    {0x0A000, 0x0C000, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, NULL, NULL, "sonic", .berr = 1},
     MDU_IO_ROW_SCSI_REG,
     MDU_IO_ROW_SCSI_BLIND,
     MDU_IO_ROW_ASC,
     MDU_IO_ROW_SWIM("swim2"),
     MDU_IO_ROW_VDAC("ariel"),
-    {0x26004, 0x26010, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, sonora_misc_read, sonora_misc_write,
-      "sonora_regs"},
+    {0x26004, 0x26010, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, sonora_misc_read, sonora_misc_write, "sonora_regs"},
     MDU_IO_ROW_RBV("sonora_via2"),
-    {0x28000, 0x28004, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, 0, 0, sonora_vctl_read, sonora_vctl_write,
-      "sonora_video"},
+    {0x28000, 0x28004, 0, MDU_DEV_IO_PENALTY, BOARD_IO_NORMAL, sonora_vctl_read, sonora_vctl_write, "sonora_video"},
     {0}, // sentinel
 };
 
@@ -158,40 +156,67 @@ static uint32_t sonora_simm_bank(const v8_state_t *st) {
     return (s == 2 * MB || s == 8 * MB || s == 32 * MB) ? s / 2 : s;
 }
 
-// Map one bank's host bytes from `addr`, repeating `size` through `span`.
-static void sonora_map_bank(uint32_t addr, uint32_t span, uint8_t *host, uint32_t size) {
-    if (!size)
-        return;
-    for (uint32_t off = 0; off < span; off += MEM_PAGE_SIZE)
-        page_fill_68k((addr + off) >> MEM_PAGE_SHIFT, host + (off % size), true);
+// The host byte of one bank at `a`, when [addr, addr + span) holds the bank
+// repeating `size`; NULL outside it.
+static uint8_t *sonora_bank_at(uint32_t a, uint32_t addr, uint32_t span, uint8_t *host, uint32_t size) {
+    if (!size || a < addr || a - addr >= span)
+        return NULL;
+    return host + ((a - addr) % size);
 }
 
-// Map the RAM space as the configuration register `cfg_reg` decodes it.
-static void sonora_map_ram_decode(config_t *cfg, uint8_t cfg_reg) {
+// The RAM space as the decoded configuration register places it, for one
+// page (the claim's resolve): nothing until the first decode.
+static void sonora_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    config_t *cfg = owner;
     v8_state_t *st = v8_st(cfg);
-    for (uint32_t a = 0; a < SONORA_RAM_SPACE; a += MEM_PAGE_SIZE)
-        page_clear(a >> MEM_PAGE_SHIFT);
+    *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
+    if (!st->ram_decoded)
+        return;
+    uint8_t cfg_reg = st->ram_decoded_exp;
+    uint32_t a = page << MEM_PAGE_SHIFT;
     uint32_t bank = sonora_simm_bank(st);
+    uint8_t *host = NULL, *h;
     if ((cfg_reg & 7u) == 7u) {
         // Sizing: a bank per 16 MB, each repeating through its span.
-        sonora_map_bank(0, SONORA_RAM_BANK, st->pcb_host, st->pcb_size);
-        sonora_map_bank(SONORA_RAM_BANK, SONORA_RAM_BANK, st->simm_host, bank);
-        if (bank < st->simm_size)
-            sonora_map_bank(2 * SONORA_RAM_BANK, SONORA_RAM_BANK, st->simm_host + bank, st->simm_size - bank);
+        if ((h = sonora_bank_at(a, 0, SONORA_RAM_BANK, st->pcb_host, st->pcb_size)))
+            host = h;
+        if ((h = sonora_bank_at(a, SONORA_RAM_BANK, SONORA_RAM_BANK, st->simm_host, bank)))
+            host = h;
+        if (bank < st->simm_size &&
+            (h = sonora_bank_at(a, 2 * SONORA_RAM_BANK, SONORA_RAM_BANK, st->simm_host + bank, st->simm_size - bank)))
+            host = h;
     } else {
         // Stitched: the built-in RAM, then the first socket's SIMM.
-        sonora_map_bank(0, st->pcb_size, st->pcb_host, st->pcb_size);
+        if ((h = sonora_bank_at(a, 0, st->pcb_size, st->pcb_host, st->pcb_size)))
+            host = h;
         uint32_t code = cfg_reg & 7u;
         uint32_t decode = code ? (1u << (code - 1)) * MB : 0;
         uint32_t simm = decode < st->simm_size ? decode : st->simm_size;
-        sonora_map_bank(st->pcb_size, simm, st->simm_host, simm);
+        if ((h = sonora_bank_at(a, st->pcb_size, simm, st->simm_host, simm)))
+            host = h;
     }
+    if (host)
+        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
+}
+
+// Decode the RAM space as the configuration register `cfg_reg` places it.
+static void sonora_map_ram_decode(config_t *cfg, uint8_t cfg_reg) {
+    v8_state_t *st = v8_st(cfg);
     st->ram_exp = cfg_reg;
+    st->ram_decoded_exp = cfg_reg;
+    st->ram_decoded = true;
+    memory_decode_changed(cfg->memory_map, 0, SONORA_RAM_SPACE);
 }
 
 // Overlay drop: RAM at zero as the register decodes it.
 static void sonora_map_ram(config_t *cfg) {
     sonora_map_ram_decode(cfg, v8_st(cfg)->ram_exp);
+}
+
+// The overlay's change hook: a drop decodes the RAM space.
+static void sonora_overlay_changed(config_t *cfg, bool armed) {
+    if (!armed)
+        sonora_map_ram(cfg);
 }
 
 static int sonora_ram_layout(config_t *cfg) {
@@ -220,17 +245,26 @@ static void sonora_memory_layout_init(config_t *cfg) {
     // The CPU ID register: the shared page, answering only in its last longword
     cpuid_page_install(&st->cpuid, cfg->memory_map, b->cpu_id);
 
+    // The RAM space, decoded by the configuration register
+    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+                                                    .base = 0,
+                                                    .size = SONORA_RAM_SPACE,
+                                                    .level = 1,
+                                                    .resolve = sonora_resolve_ram,
+                                                    .name = "RAM"});
+
     // VRAM: the soldered bank at $60B00000; the SIMM bank above it floats.
     if (st->video.vram) {
-        sonora_map_bank(SONORA_VRAM_BASE, b->vram_size, st->video.vram, b->vram_size);
+        memory_claim_host(cfg->memory_map, SONORA_VRAM_BASE, b->vram_size, st->video.vram, b->vram_size, true, 1,
+                          "VRAM");
         memory_map_host_region(cfg->memory_map, "sonora_vram", st->video.vram, SONORA_VRAM_BASE, b->vram_size, true);
     }
 
     // The overlay: ROM at zero until the first access to the ROM space.
     const m68k_board_desc_t *d = &sonora_chip_ops.desc;
     m68k_board_overlay_init(&st->overlay, cfg, d->rom_base, d->rom_end, sonora_map_ram, v8_ops(cfg)->desc.chipset);
-    memory_map_add(cfg->memory_map, d->rom_base, d->rom_end - d->rom_base, "ROM aperture", &st->overlay.iface,
-                   &st->overlay);
+    st->overlay.on_change = sonora_overlay_changed;
+    m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
 

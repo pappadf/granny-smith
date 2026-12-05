@@ -25,7 +25,9 @@ typedef struct sound sound_t;
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
-sound_t *sound_init(memory_map_t *map, struct scheduler *scheduler, checkpoint_t *checkpoint);
+sound_t *sound_init(memory_map_t *map, struct scheduler *scheduler);
+// Load a saved sound over one as built.
+void sound_load(sound_t *sound, checkpoint_t *checkpoint);
 
 void sound_delete(sound_t *sound);
 
@@ -63,5 +65,9 @@ const uint8_t *sound_main_buffer(const sound_t *sound, unsigned *words);
 bool sound_get_enabled(const sound_t *sound);
 unsigned sound_get_volume(const sound_t *sound);
 unsigned sound_get_sample_rate(const sound_t *sound);
+
+// The sound's node in the machine's tree.
+struct object;
+struct object *sound_object(sound_t *sound);
 
 #endif // SOUND_H

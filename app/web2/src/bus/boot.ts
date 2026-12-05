@@ -208,7 +208,7 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
       clearMounts();
     }
   }
-  // machine.videoin / machine.audioin reset with the machine; re-assert the
+  // the digitizer / audioin nodes reset with the machine; re-assert the
   // user's camera and microphone toggles (or drop them if the new model has
   // no digitizer / no audio input).
   await reapplyCameraSource();
@@ -224,7 +224,7 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
   // Every restore entry point (background resume, Open Checkpoint, a drop,
   // the Checkpoints tab) brings the page's run state into line here.
   if (origin === 'restore' && model) {
-    const running = (await gsEval('scheduler.running')) === true;
+    const running = (await gsEval('machine.scheduler.running')) === true;
     setRunStateMirror(running);
     machine.status = running ? 'running' : 'paused';
   }
@@ -237,8 +237,8 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
 // Copland D11E4's boot blocks test.  The mode events then flip
 // machine.status to 'running' once the worker pushes the transition.
 export async function prepareFreshMachine(): Promise<void> {
-  if (machine.capsLock) await gsEval('machine.adb.keyboard.down', ['capslock']);
-  const run = await gsEval('scheduler.run');
+  if (machine.capsLock) await gsEval('machine.input.keyboard.down', ['capslock']);
+  const run = await gsEval('machine.scheduler.run');
   if (!gsOk(run)) showNotification(`Could not run the machine: ${gsErrorText(run)}`, 'error');
 }
 
@@ -301,7 +301,7 @@ export async function restartEmulator(): Promise<void> {
     showNotification(`Restart failed: ${gsErrorText(ok)}`, 'error');
     return;
   }
-  const run = await gsEval('scheduler.run');
+  const run = await gsEval('machine.scheduler.run');
   if (!gsOk(run)) {
     showNotification(`Restarted, but could not run: ${gsErrorText(run)}`, 'error');
     return;

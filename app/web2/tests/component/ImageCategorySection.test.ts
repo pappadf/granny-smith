@@ -11,6 +11,13 @@ const { mediaMock, drives } = vi.hoisted(() => ({
 
 vi.mock('@/bus/emulator', () => ({
   gsEval: async (path: string) => {
+    // find role=floppy_drive: the machine's drives, as object references
+    if (path === 'find')
+      return Array.from({ length: drives.count }, (_, i) => ({
+        object: 'floppy_drive',
+        name: '',
+        path: `machine.floppy.drive[${i}]`,
+      }));
     const m = /^machine\.floppy\.drive\[(\d+)\]\.present$/.exec(path);
     return m ? drives.present[Number(m[1])] : null;
   },

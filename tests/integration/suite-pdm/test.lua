@@ -32,7 +32,7 @@ local run_pdm_75
 --
 -- All three rows share one recipe (boot_pdm_75):
 --
---   * machine.rtc.time is pinned AFTER machine.boot (boot reseeds the RTC
+--   * machine.board.amic.rtc.time is pinned AFTER machine.boot (boot reseeds the RTC
 --     from the host wall clock, so a pre-boot set is discarded).  Setting it
 --     after boot makes the menu-bar clock byte-deterministic run to run —
 --     it now shows a fixed 0xE0000000 time instead of the host's, once the
@@ -45,7 +45,7 @@ local run_pdm_75
 --     the deadline; now the machine is built with PRAM that disables the
 --     wait ($01 bit 7, rtc.h pram_defaults_t), exactly as the web build
 --     has always booted, so BootDrive is set by 450 M.  The disk's SCSI id
---     is named as the startup device through machine.rtc.pram.boot_device;
+--     is named as the startup device through machine.board.amic.rtc.pram.boot_device;
 --     the 7100 row puts its disk at id 2 to keep that honest.
 --   * ~1.1 G more instructions cover boot blocks, CFM init, the
 --     extensions parade, and the Finder through drawing the desktop;
@@ -84,16 +84,16 @@ end
 -- The same, on the machine just booted (a row whose document says more than
 -- model and RAM boots it itself, then runs this).
 function run_pdm_75(model, id)
-    machine.rtc.time = 0xE0000000
-    machine.scsi.attach_hd(hd_75, id)
+    machine.board.amic.rtc.time = 0xE0000000
+    machine.board.amic.scsi[0].bus.attach_hd(hd_75, id)
     -- The Start Manager's default startup device is the disk's own id --
     -- the core writes the PRAM bytes, as the web page asks it to.
-    machine.rtc.pram.boot_device = id
+    machine.board.amic.rtc.pram.boot_device = id
     -- Chip init, bus scan, driver load, DQE post -- and no spin-up wait: the
     -- machine's PRAM disables it (see header).  The Start Manager has
     -- committed to the disk by 450 M.
-    scheduler.run(450000000)
-    assert(debug.mac.globals.read("BootDrive") ~= 0, F"${model}: no startup device by 450 M")
+    machine.scheduler.run(450000000)
+    assert(machine.debug.mac.globals.read("BootDrive") ~= 0, F"${model}: no startup device by 450 M")
     -- Boot blocks -> CFM init -> extensions parade -> Finder desktop.
     mac.wait_desktop(1500000000)
 end
@@ -110,7 +110,7 @@ end
 
 -- Shared post-boot facts + the two goldens for one model row.
 local function pdm_75_row(model, ram_kb, boxflag, want_bart, id, finder, about)
-    local t0 = scheduler.host_user_ns
+    local t0 = machine.scheduler.host_user_ns
     boot_pdm_75(model, ram_kb, id)
     assert(machine.id == model, F"${model}: machine.id != ${model}")
     assert(machine.ram == ram_kb, F"${model}: machine.ram != ${ram_kb}")
@@ -118,10 +118,10 @@ local function pdm_75_row(model, ram_kb, boxflag, want_bart, id, finder, about)
     assert(machine.screen.height == 480, F"${model}: not in 640x480")
     assert(machine.screen.depth == 8, F"${model}: not 8 bpp")
     -- The Start Manager committed to the SCSI drive.
-    assert(debug.mac.globals.read("BootDrive") ~= 0, F"${model}: BootDrive == 0 (no startup device)")
+    assert(machine.debug.mac.globals.read("BootDrive") ~= 0, F"${model}: BootDrive == 0 (no startup device)")
     -- DynamicBoxFlag identity (ladder L16 mechanism, per-model value) —
     -- read through the user-context window, so park in USER mode first.
-    while (machine.cpu.msr & 0x4000) == 0 do scheduler.run(1000) end
+    while (machine.cpu.msr & 0x4000) == 0 do machine.scheduler.run(1000) end
     assert(machine.cpu.mmu.peek(0xCB3, 1) == boxflag, F"${model}: BoxFlag ${machine.cpu.mmu.peek(0xCB3, 1)}, want ${boxflag}")
     -- ...and, read the same way, what the ROM concluded about BART.
     assert(bart_exists() == want_bart, F"${model}: BARTExists ${bart_exists()}, want ${want_bart}")
@@ -134,7 +134,7 @@ local function pdm_75_row(model, ram_kb, boxflag, want_bart, id, finder, about)
     -- assert-enabled build, floor well below.
     mac.mips_floor(F"${model}-75-hd", t0, 20)
     mac.report_row("7.5", "ariel", "hd-boot 53c96 about")
-    mac.report_perf(F"suite-pdm/${model}-75-hd", scheduler.instr_count)
+    mac.report_perf(F"suite-pdm/${model}-75-hd", machine.scheduler.instr_count)
 end
 
 -- golden-collision-ok: pm6100-7.5-640x480-finder.png pm7100-7.5-640x480-finder.png pm8100-7.5-640x480-finder.png — the same System 7.5 Finder desktop on the same 640x480x8 Ariel raster; pdm_75_row asserts each machine's BoxFlag and BART presence, and the three About-box goldens (which name the model) differ.
@@ -170,25 +170,25 @@ local function row_8100_75_24ac()
     machine.boot{model = "pm8100", ram = 16384, rom = vars.ROM, slots = "12=display_card_24ac,rom=substitute"}
     run_pdm_75("pm8100", 0)
 
-    assert(machine.nubus.slot[12].card.name == "Macintosh Display Card 24AC (substitute ROM)", "slot C card != 24AC")
-    assert(machine.nubus.slot[12].card.declrom.present, "slot C declaration ROM not present")
+    assert(machine.board.nubus_bridge.slot[12].card.name == "Macintosh Display Card 24AC (substitute ROM)", "slot C card != 24AC")
+    assert(machine.board.nubus_bridge.slot[12].card.declrom.present, "slot C declaration ROM not present")
     -- The empty sockets either side of it are still empty — what an
     -- unpopulated BART window must look like, to us and to the Slot
     -- Manager alike.
-    assert(not gs.ok(function() return machine.nubus.slot[13].card.name end), "slot D is populated")
-    assert(not gs.ok(function() return machine.nubus.slot[14].card.name end), "slot E is populated")
+    assert(not gs.ok(function() return machine.board.nubus_bridge.slot[13].card.name end), "slot D is populated")
+    assert(not gs.ok(function() return machine.board.nubus_bridge.slot[14].card.name end), "slot E is populated")
 
     -- The OS drove the card: geometry and depth come from its driver.
-    assert(machine.nubus.slot[12].card.framebuffer.base == 0xFC000000, "slot C framebuffer base != 0xFC000000")
-    assert(machine.nubus.slot[12].card.framebuffer.width == 640, "slot C framebuffer width != 640")
-    assert(machine.nubus.slot[12].card.framebuffer.height == 480, "slot C framebuffer height != 480")
-    assert(machine.nubus.slot[12].card.framebuffer.depth == 1, "slot C framebuffer depth != 1 (driver never set the mode)")
+    assert(machine.board.nubus_bridge.slot[12].card.framebuffer.base == 0xFC000000, "slot C framebuffer base != 0xFC000000")
+    assert(machine.board.nubus_bridge.slot[12].card.framebuffer.width == 640, "slot C framebuffer width != 640")
+    assert(machine.board.nubus_bridge.slot[12].card.framebuffer.height == 480, "slot C framebuffer height != 480")
+    assert(machine.board.nubus_bridge.slot[12].card.framebuffer.depth == 1, "slot C framebuffer depth != 1 (driver never set the mode)")
     -- ...and painted it: the secondary-screen dither in the card's own VRAM.
     assert(machine.memory.peek.l(0xFC000000) == 0xAAAAAAAA, "slot C fb: no gray dither at row 0")
     assert(machine.memory.peek.l(0xFC004000) == 0xAAAAAAAA, "slot C fb: no gray dither at row 128")
 
     -- The bridge the card sits behind, as the ROM sees it.
-    while (machine.cpu.msr & 0x4000) == 0 do scheduler.run(1000) end
+    while (machine.cpu.msr & 0x4000) == 0 do machine.scheduler.run(1000) end
     assert(bart_exists(), "pm8100+24AC: BARTExists clear")
     -- The built-in video keeps the menu bar, and it is the SAME desktop the
     -- cardless row produces — a second screen off the canvas changes
@@ -198,7 +198,7 @@ local function row_8100_75_24ac()
     assert(machine.screen.depth == 8, "built-in screen not 8 bpp")
     mac.check_ex("goldens/pm8100-7.5-640x480-finder.png", 0, 440, 20, 640)
     mac.report_row("7.5", "24ac", "nubus slot C hd-boot")
-    mac.report_perf("suite-pdm/pm8100-75-24ac", scheduler.instr_count)
+    mac.report_perf("suite-pdm/pm8100-75-24ac", machine.scheduler.instr_count)
 end
 
 -- ---- pdm-nubus-empty --------------------------------------------------------
@@ -214,14 +214,14 @@ end
 -- is exactly the shape of this contract.
 local function row_pdm_nubus_empty()
     machine.boot{model = "pm8100", ram = 16384, rom = vars.ROM}
-    machine.rtc.time = 0xE0000000
-    assert(not gs.ok(function() return machine.nubus.slot[12].card.name end), "slot C is populated")
-    -- machine.amic — the AMIC has no per-source mask of its own, so
+    machine.board.amic.rtc.time = 0xE0000000
+    assert(not gs.ok(function() return machine.board.nubus_bridge.slot[12].card.name end), "slot C is populated")
+    -- machine.board.amic — the AMIC has no per-source mask of its own, so
     -- `enabled` reports all six ICR sources and the masking that matters is
     -- one level down in the pseudo-VIA2 IERs, which the node also carries.
-    assert(machine.amic.chip == "AMIC", "pdm-nubus-empty: machine.amic missing")
-    assert(machine.amic.enabled == 0x3F, "pdm-nubus-empty: AMIC should report six ICR sources")
-    assert(machine.amic.mode == 0, "pdm-nubus-empty: AMIC INTMODE should be 0 out of reset")
+    assert(machine.board.amic.chip == "AMIC", "pdm-nubus-empty: machine.board.amic missing")
+    assert(machine.board.amic.enabled == 0x3F, "pdm-nubus-empty: AMIC should report six ICR sources")
+    assert(machine.board.amic.mode == 0, "pdm-nubus-empty: AMIC INTMODE should be 0 out of reset")
 
     -- The Ethernet ID PROM ($50F08000) and MACE ($50F0A000) windows are
     -- declared in the AMIC decode with nothing behind them yet.  They read 0,
@@ -235,8 +235,8 @@ local function row_pdm_nubus_empty()
     -- LocalTalk networking keeps MACE as a stub.
     assert(machine.memory.peek.b(0x50F08000) == 0, "pdm: Ethernet ID PROM window should read 0, not float")
     assert(machine.memory.peek.b(0x50F0A000) == 0, "pdm: MACE window should read 0, not float")
-    assert(not gs.ok(function() return machine.nubus.slot[13].card.name end), "slot D is populated")
-    assert(not gs.ok(function() return machine.nubus.slot[14].card.name end), "slot E is populated")
+    assert(not gs.ok(function() return machine.board.nubus_bridge.slot[13].card.name end), "slot D is populated")
+    assert(not gs.ok(function() return machine.board.nubus_bridge.slot[14].card.name end), "slot E is populated")
     -- The connectors are $C/$D/$E, and $B is NOT one of them.  This is not
     -- cosmetic: the pseudo-VIA2 slot bit is `slot - 9`, so a socket at $B
     -- would land on bit 2 — which the OS never enables and never services,
@@ -246,12 +246,12 @@ local function row_pdm_nubus_empty()
     -- would make this boot succeed.
     assert(not gs.truthy(function() return machine.boot{model = "pm8100", ram = 16384, rom = vars.ROM, slots = "11=display_card_24ac"} end), "slot B is declared a socket; the connectors are C/D/E (see pm8100.c)")
     -- Chip init, the slot scan, and on to the "insert disk" gray desktop.
-    scheduler.run(360000000)
-    while (machine.cpu.msr & 0x4000) == 0 do scheduler.run(1000) end
+    machine.scheduler.run(360000000)
+    while (machine.cpu.msr & 0x4000) == 0 do machine.scheduler.run(1000) end
     assert(bart_exists(), "pm8100: BARTExists clear with the bridge present")
     -- The Slot Manager got through the scan and built its sInfo list: the
     -- guest-side proof that the faults were RECOVERED, not merely taken.
-    assert(debug.mac.globals.read("SInfoPtr") ~= 0, "Slot Manager built no sInfo list")
+    assert(machine.debug.mac.globals.read("SInfoPtr") ~= 0, "Slot Manager built no sInfo list")
     assert(machine.screen.checksum() ~= 0, "no picture after the slot scan")
     mac.report_row("rom", "bart", "rom-stage empty sockets")
 end
@@ -266,18 +266,18 @@ end
 -- same picture, and it still runs afterwards.
 local function row_pdm_nubus_checkpoint()
     machine.boot{model = "pm8100", ram = 16384, rom = vars.ROM, slots = "12=display_card_24ac,rom=substitute"}
-    machine.rtc.time = 0xE0000000
-    assert(machine.nubus.slot[12].card.name == "Macintosh Display Card 24AC (substitute ROM)", "slot C did not seat the 24AC")
-    scheduler.run(360000000)
+    machine.board.amic.rtc.time = 0xE0000000
+    assert(machine.board.nubus_bridge.slot[12].card.name == "Macintosh Display Card 24AC (substitute ROM)", "slot C did not seat the 24AC")
+    machine.scheduler.run(360000000)
     local before = machine.screen.checksum()
     assert(checkpoint.save(F"${mac.RESULTS_DIR}/pdm-nubus.gs"), "checkpoint save failed")
     assert(checkpoint.load(F"${mac.RESULTS_DIR}/pdm-nubus.gs"), "checkpoint load failed")
     assert(machine.id == "pm8100", "restored machine is not a pm8100")
     assert(machine.ram == 16384, "restored machine lost its RAM size")
-    assert(machine.nubus.slot[12].card.name == "Macintosh Display Card 24AC (substitute ROM)", "card gone after restore")
+    assert(machine.board.nubus_bridge.slot[12].card.name == "Macintosh Display Card 24AC (substitute ROM)", "card gone after restore")
     assert(machine.screen.checksum() == before, "picture changed across the restore")
     -- ...and the restored machine is live, not frozen.
-    scheduler.run(20000000)
+    machine.scheduler.run(20000000)
     assert(machine.screen.checksum() == before, "picture changed after running on")
     mac.report_row("rom", "24ac", "rom-stage nubus checkpoint")
 end
@@ -294,13 +294,13 @@ end
 -- would put a CD icon on the desktop and invalidate the goldens above.
 local function row_pdm_cd_device()
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
-    machine.scsi.attach_cdrom(cd_disc, 3)
-    assert(machine.scsi.device[3].type == "cdrom", "cd-device: SCSI 3 is not a CD-ROM")
-    assert(machine.scsi.device[3].read_only, "cd-device: CD-ROM is not read-only")
-    assert(machine.scsi.device[3].present, "cd-device: no medium present")
-    assert(machine.scsi.device[3].block_size == 2048, F"cd-device: block_size ${machine.scsi.device[3].block_size}, want 2048 (a CD-ROM's Mode 1 sector)")
+    machine.board.amic.scsi[0].bus.attach_cdrom(cd_disc, 3)
+    assert(machine.board.amic.scsi[0].bus.device[3].type == "cdrom", "cd-device: SCSI 3 is not a CD-ROM")
+    assert(machine.board.amic.scsi[0].bus.device[3].read_only, "cd-device: CD-ROM is not read-only")
+    assert(machine.board.amic.scsi[0].bus.device[3].present, "cd-device: no medium present")
+    assert(machine.board.amic.scsi[0].bus.device[3].block_size == 2048, F"cd-device: block_size ${machine.board.amic.scsi[0].bus.device[3].block_size}, want 2048 (a CD-ROM's Mode 1 sector)")
     -- The HD slots the same bus already served must be undisturbed by it.
-    assert(not gs.ok(function() return machine.scsi.device[0].type end), "cd-device: something is attached at SCSI 0")
+    assert(not gs.ok(function() return machine.board.amic.scsi[0].bus.device[0].type end), "cd-device: something is attached at SCSI 0")
     mac.report_row("rom", "curio", "rom-stage cd-device")
 end
 
@@ -323,21 +323,21 @@ end
 -- own row below.
 local function row_pdm_floppy_mount()
     boot_pdm_75("pm7100", 24576, 0)
-    assert(machine.floppy.type == "swim3", F"floppy controller type ${machine.floppy.type}, want swim3")
-    assert(not machine.floppy.drive[0].present, "FD0 occupied before the insert")
+    assert(machine.board.amic.floppy.type == "swim3", F"floppy controller type ${machine.board.amic.floppy.type}, want swim3")
+    assert(not machine.board.amic.floppy.drive[0].present, "FD0 occupied before the insert")
 
     -- The family has ONE bay, so there is no drive 1 to put a disk in.
-    assert(gs.try(function() return machine.floppy.drive[1].present end, "none") == "none", "FD1 exists on a family with one bay")
+    assert(gs.try(function() return machine.board.amic.floppy.drive[1].present end, "none") == "none", "FD1 exists on a family with one bay")
 
-    machine.floppy.drive[0].insert(fd_144)
-    assert(machine.floppy.drive[0].present, "FD0 empty after insert")
-    assert(machine.floppy.drive[0].present, "FD0 disk node absent after insert")
+    machine.board.amic.floppy.drive[0].insert(fd_144)
+    assert(machine.board.amic.floppy.drive[0].present, "FD0 empty after insert")
+    assert(machine.board.amic.floppy.drive[0].present, "FD0 disk node absent after insert")
     -- A fixed budget BEFORE the stability wait, deliberately: nothing on the
     -- desktop changes while the drive spins up, seeks and reads the volume,
     -- so a bare wait_stable would return three polls later having watched an
     -- idle screen.  600 M instructions covers the mount on this machine; the
     -- settle then absorbs the window opening.
-    scheduler.run(600000000)
+    machine.scheduler.run(600000000)
     mac.wait_stable(900000000)
     -- No system error was raised mounting it (DSErrCode, 68k logical $AF0).
     assert(machine.cpu.mmu.peek(0xAF0, 2) == 0, F"system error ${machine.cpu.mmu.peek(0xAF0, 2)} mounting the floppy")
@@ -351,7 +351,7 @@ local function row_pdm_floppy_mount()
     mac.run_until_match_ex("goldens/pm7100-floppy-sysinfo.png", 0, 440, 20, 640, 1500000000, 37000000)
     mac.check_ex("goldens/pm7100-floppy-sysinfo.png", 0, 440, 20, 640)
     mac.report_row("7.5", "swim3", "fd-mount ppc-launch")
-    mac.report_perf("suite-pdm/pdm-floppy-mount", scheduler.instr_count)
+    mac.report_perf("suite-pdm/pdm-floppy-mount", machine.scheduler.instr_count)
 end
 
 -- ---- pdm-floppy-800k --------------------------------------------------------
@@ -364,8 +364,8 @@ end
 -- outcome: an 800K System Tools disk mounts.
 local function row_pdm_floppy_800k()
     boot_pdm_75("pm7100", 24576, 0)
-    machine.floppy.drive[0].insert(fd_800)
-    assert(machine.floppy.drive[0].present, "FD0 empty after insert")
+    machine.board.amic.floppy.drive[0].insert(fd_800)
+    assert(machine.board.amic.floppy.drive[0].present, "FD0 empty after insert")
     -- GCR: the driver's MFM attempts time out first, so the mount takes
     -- longer than the 1.44 MB one (see the note on the fixed budget above);
     -- the budget ends early once the mounted disk is on the screen.
@@ -374,7 +374,7 @@ local function row_pdm_floppy_800k()
     assert(machine.cpu.mmu.peek(0xAF0, 2) == 0, F"system error ${machine.cpu.mmu.peek(0xAF0, 2)} mounting the 800K disk")
     mac.check_ex("goldens/pm7100-floppy-800k.png", 0, 440, 20, 640)
     mac.report_row("7.5", "swim3", "fd-mount gcr800k")
-    mac.report_perf("suite-pdm/pdm-floppy-800k", scheduler.instr_count)
+    mac.report_perf("suite-pdm/pdm-floppy-800k", machine.scheduler.instr_count)
 end
 
 -- ---- pdm-floppy-write-eject -------------------------------------------------
@@ -397,20 +397,20 @@ end
 -- flushed them.
 local function row_pdm_floppy_write_eject()
     boot_pdm_75("pm7100", 24576, 0)
-    machine.floppy.drive[0].insert(fd_144, true)
-    scheduler.run(600000000)
+    machine.board.amic.floppy.drive[0].insert(fd_144, true)
+    machine.scheduler.run(600000000)
     mac.wait_stable(900000000)
-    local inst = machine.floppy.drive[0].image.delta
+    local inst = machine.board.amic.floppy.drive[0].image.delta
     local delta = F"${inst}.delta"
     local before = files.path_size(delta)
 
     -- Activate the disk's window, then File > New Folder (cmd-N).
     mac.click(200, 140)
-    machine.adb.keyboard.down(0x37)
-    scheduler.run(2000000)
-    machine.adb.keyboard.press(0x2D)
-    scheduler.run(2000000)
-    machine.adb.keyboard.up(0x37)
+    machine.input.keyboard.down(0x37)
+    machine.scheduler.run(2000000)
+    machine.input.keyboard.press(0x2D)
+    machine.scheduler.run(2000000)
+    machine.input.keyboard.up(0x37)
     mac.wait_stable(600000000)
     assert(machine.cpu.mmu.peek(0xAF0, 2) == 0, F"system error ${machine.cpu.mmu.peek(0xAF0, 2)} writing to the floppy")
     mac.check_ex("goldens/pm7100-floppy-write.png", 0, 440, 20, 640)
@@ -418,19 +418,19 @@ local function row_pdm_floppy_write_eject()
     -- Select the disk icon on the desktop and Put Away (cmd-Y): the unmount
     -- flushes the volume and then the driver ejects it.
     mac.click(600, 95)
-    machine.adb.keyboard.down(0x37)
-    scheduler.run(2000000)
-    machine.adb.keyboard.press(0x10)
-    scheduler.run(2000000)
-    machine.adb.keyboard.up(0x37)
+    machine.input.keyboard.down(0x37)
+    machine.scheduler.run(2000000)
+    machine.input.keyboard.press(0x10)
+    machine.scheduler.run(2000000)
+    machine.input.keyboard.up(0x37)
     mac.wait_stable(900000000)
-    assert(not machine.floppy.drive[0].present, "the disk is still in the drive after Put Away")
+    assert(not machine.board.amic.floppy.drive[0].present, "the disk is still in the drive after Put Away")
     -- ...and only NOW look at the medium.  Checking before the unmount would
     -- be checking the Finder's disk cache: how much of a volume it has
     -- written back at any given moment is its business, not ours.
     assert(files.path_size(delta) > before, F"nothing reached the medium (delta still ${before} bytes)")
     mac.report_row("7.5", "swim3", "fd-write fd-eject")
-    mac.report_perf("suite-pdm/pdm-floppy-write-eject", scheduler.instr_count)
+    mac.report_perf("suite-pdm/pdm-floppy-write-eject", machine.scheduler.instr_count)
 end
 
 -- ---- pdm-floppy-format ------------------------------------------------------
@@ -449,7 +449,7 @@ local function row_pdm_floppy_format()
     boot_pdm_75("pm7100", 24576, 0)
     local blank = F"${vars.WORK_DIR}/pdm-blank-1440.img"
     assert(files.create(blank, "floppy", "1440K"), "could not create a blank 1.44 MB image")
-    machine.floppy.drive[0].insert(blank, true)
+    machine.board.amic.floppy.drive[0].insert(blank, true)
     mac.run_until_match_ex("goldens/pm7100-floppy-initdialog.png", 0, 440, 20, 640, 600000000, 50000000)
     mac.wait_stable(900000000)
     -- "This disk is unreadable... initialize?" -> Initialize -> Continue.
@@ -459,10 +459,10 @@ local function row_pdm_floppy_format()
     mac.click(416, 168)
     mac.settle(12000000000)
     assert(machine.cpu.mmu.peek(0xAF0, 2) == 0, F"system error ${machine.cpu.mmu.peek(0xAF0, 2)} formatting the floppy")
-    assert(machine.floppy.drive[0].present, "the disk left the drive during the format")
+    assert(machine.board.amic.floppy.drive[0].present, "the disk left the drive during the format")
     mac.check_ex("goldens/pm7100-floppy-format.png", 0, 440, 20, 640)
     mac.report_row("7.5", "swim3", "fd-format")
-    mac.report_perf("suite-pdm/pdm-floppy-format", scheduler.instr_count)
+    mac.report_perf("suite-pdm/pdm-floppy-format", machine.scheduler.instr_count)
 end
 
 -- ---- pdm-floppy-boot --------------------------------------------------------
@@ -480,10 +480,10 @@ end
 -- a floppy boot, but the Installer is the one that keeps running.
 local function row_pdm_floppy_boot()
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
-    machine.rtc.time = 0xE0000000
-    machine.floppy.drive[0].insert(fd_boot)
-    assert(machine.floppy.drive[0].present, "boot floppy not in FD0")
-    assert(not gs.ok(function() return machine.scsi.device[0].type end), "a SCSI disk is attached: this row must boot from the floppy")
+    machine.board.amic.rtc.time = 0xE0000000
+    machine.board.amic.floppy.drive[0].insert(fd_boot)
+    assert(machine.board.amic.floppy.drive[0].present, "boot floppy not in FD0")
+    assert(not gs.ok(function() return machine.board.amic.scsi[0].bus.device[0].type end), "a SCSI disk is attached: this row must boot from the floppy")
     -- Boot blocks, System, extensions, then the Installer's welcome screen.
     -- A budget, not a settle: a floppy boot has long quiet stretches while
     -- the drive works, and a stability wait lands on the first of them — an
@@ -492,7 +492,7 @@ local function row_pdm_floppy_boot()
     mac.run_until_match_ex("goldens/pm7100-floppy-boot.png", 0, 440, 20, 640, 7600000000, 250000000)
     mac.check_ex("goldens/pm7100-floppy-boot.png", 0, 440, 20, 640)
     mac.report_row("7.6", "swim3", "fd-boot")
-    mac.report_perf("suite-pdm/pdm-floppy-boot", scheduler.instr_count)
+    mac.report_perf("suite-pdm/pdm-floppy-boot", machine.scheduler.instr_count)
 end
 
 -- ---- row dispatch -----------------------------------------------------------
@@ -539,13 +539,13 @@ end
 -- make the chip reset itself and prove nothing.
 local function row_pdm_swim3_reset()
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
-    scheduler.run(20000000)
+    machine.scheduler.run(20000000)
     machine.memory.poke.b(0x50F16A00, 0x24)
     assert(machine.memory.peek.b(0x50F16A00) == 0x24, "pdm-swim3-reset: Setup did not take the poke")
     machine.reset()
-    scheduler.run(200000)
+    machine.scheduler.run(200000)
     assert(machine.memory.peek.b(0x50F16A00) == 0, "pdm-swim3-reset: SWIM3 Setup survived a machine reset")
-    mac.report_perf("suite-pdm/pdm-swim3-reset", scheduler.instr_count)
+    mac.report_perf("suite-pdm/pdm-swim3-reset", machine.scheduler.instr_count)
 end
 
 mac.row("pdm-nubus-empty", row_pdm_nubus_empty)

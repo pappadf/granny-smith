@@ -208,30 +208,135 @@ void gos_nvram_clear(config_t *cfg) {
     LOG(1, "NVRAM cleared (battery removed)");
 }
 
-// Checkpoint parts of the board's own (machine_parts.h).
-// Grackle, Heathrow, the I2C bus and the Screamer registers.
-#define GOSSAMER_BOARD_CP_FIELDS(OP, cp, st)                                                                           \
-    CP_FIELD(OP, cp, (st)->grackle.cfg);                                                                               \
-    CP_FIELD(OP, cp, (st)->grackle.cfg_addr);                                                                          \
-    CP_FIELD(OP, cp, (st)->hr);                                                                                        \
-    CP_FIELD(OP, cp, (st)->i2c);                                                                                       \
-    CP_FIELD(OP, cp, (st)->screamer)
+// Checkpoint parts of the board's own (machine_parts.h), each the block of
+// one node in machine.board: Grackle, Heathrow and its NVRAM, the I2C bus
+// and its devices, and the Screamer registers.
 
-// Saves the board's own part.
-static void part_save_gossamer_board(void *obj, checkpoint_t *cp) {
-    gossamer_state_t *st = obj;
-    GOSSAMER_BOARD_CP_FIELDS(system_write_checkpoint_data, cp, st);
+// Grackle's config space and its CONFIG_ADDR latch.
+#define GOS_GRACKLE_CP_FIELDS(OP, cp, st)                                                                              \
+    CP_FIELD(OP, cp, (st)->grackle.cfg);                                                                               \
+    CP_FIELD(OP, cp, (st)->grackle.cfg_addr)
+// Heathrow's registers; its store is the nvram node's.
+#define GOS_HR_CP_FIELDS(OP, cp, st)    OP((cp), &(st)->hr, offsetof(gos_heathrow_t, nvram))
+#define GOS_NVRAM_CP_FIELDS(OP, cp, st) CP_FIELD(OP, cp, (st)->hr.nvram)
+// The I2C bus's byte pointer, and its devices.
+#define GOS_I2C_CP_FIELDS(OP, cp, st) CP_FIELD(OP, cp, (st)->i2c.ptr)
+#define GOS_PERCH_CP_FIELDS(OP, cp, st)                                                                                \
+    CP_FIELD(OP, cp, (st)->i2c.perch);                                                                                 \
+    CP_FIELD(OP, cp, (st)->i2c.perch_present)
+#define GOS_TDA_CP_FIELDS(OP, cp, st)      CP_FIELD(OP, cp, (st)->i2c.tda7433)
+#define GOS_SCREAMER_CP_FIELDS(OP, cp, st) CP_FIELD(OP, cp, (st)->screamer)
+
+// Saves and loads one of the board's chip blocks (the ones above).
+#define GOS_CHIP_PART(NAME, FIELDS)                                                                                    \
+    static void part_save_gos_##NAME(void *obj, checkpoint_t *cp) {                                                    \
+        FIELDS(system_write_checkpoint_data, cp, gos_st((config_t *)obj));                                             \
+    }                                                                                                                  \
+    static void part_load_gos_##NAME(void *obj, checkpoint_t *cp) {                                                    \
+        FIELDS(system_read_checkpoint_data, cp, gos_st((config_t *)obj));                                              \
+    }
+GOS_CHIP_PART(grackle, GOS_GRACKLE_CP_FIELDS)
+GOS_CHIP_PART(heathrow, GOS_HR_CP_FIELDS)
+GOS_CHIP_PART(nvram, GOS_NVRAM_CP_FIELDS)
+GOS_CHIP_PART(i2c, GOS_I2C_CP_FIELDS)
+GOS_CHIP_PART(perch, GOS_PERCH_CP_FIELDS)
+GOS_CHIP_PART(tda7433, GOS_TDA_CP_FIELDS)
+GOS_CHIP_PART(screamer, GOS_SCREAMER_CP_FIELDS)
+
+// An SPD EEPROM's 256 bytes.
+static void part_save_gos_spd(void *obj, checkpoint_t *cp) {
+    system_write_checkpoint_data(cp, obj, GOS_SPD_SIZE);
+}
+
+// Loads an SPD EEPROM.
+static void part_load_gos_spd(void *obj, checkpoint_t *cp) {
+    system_read_checkpoint_data(cp, obj, GOS_SPD_SIZE);
+}
+
+// === The board's nodes =======================================================
+
+static const class_desc_t gos_board_class = {
+    .name = "gossamer_board",
+    .doc = "The Gossamer board: the $FF000000 board register page",
+};
+
+static const class_desc_t gos_dbdma_class = {
+    .name = "dbdma",
+    .doc = "Heathrow's DBDMA engine: thirteen channel blocks",
+};
+
+static const class_desc_t gos_i2c_class = {
+    .name = "i2c_bus",
+    .doc = "Cuda's I2C bus: the DIMMs' SPD EEPROMs, the personality card's ID EEPROM and the audio processor",
+};
+
+static const class_desc_t gos_spd_class = {
+    .name = "spd_eeprom",
+    .doc = "A DIMM's serial presence detect EEPROM",
+};
+
+static const class_desc_t gos_perch_class = {
+    .name = "perch_eeprom",
+    .doc = "The personality card's ID EEPROM (Open Firmware's /perch)",
+};
+
+static const class_desc_t gos_tda7433_class = {
+    .name = "tda7433",
+    .doc = "The TDA7433 audio processor between the codec and the speaker",
+};
+
+// Place the chips the shared code made under Heathrow, in the tree's order.
+static void gos_place_nodes(config_t *cfg) {
+    gossamer_state_t *st = gos_st(cfg);
+    struct object *hr = st->hr_object;
+    machine_node_move(via_object(cfg->via1), hr, NULL);
+    machine_node_move(cuda_object(st->cuda), hr, NULL);
+    machine_node_move(rtc_object(cfg->rtc), hr, NULL);
+    machine_node_move(scc_object(cfg->scc), hr, NULL);
+    machine_node_move(floppy_object(cfg->floppy), hr, NULL);
+    machine_node_move(scsi_object(cfg->scsi), hr, NULL);
+    machine_node_move(st->screamer_host.snd_object, hr, NULL);
+    machine_node_move(st->ata_object, hr, NULL);
+    machine_node_move(st->bmac_object, hr, "ethernet");
 }
 
 // The floppy controller (its plain-data prefix) and its DBDMA byte ring.
 static void part_save_gossamer_swim3(void *obj, checkpoint_t *cp) {
-    gossamer_state_t *st = obj;
+    gossamer_state_t *st = gos_st((config_t *)obj);
     swim3_checkpoint(&st->swim3, cp);
     CP_FIELD(system_write_checkpoint_data, cp, st->fdport.ring);
 }
 
+// Load the part over the board as built.
+static void part_load_gossamer_swim3(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
+    gossamer_state_t *st = gos_st(cfg);
+    swim3_restore(&st->swim3, cp);
+    CP_FIELD(system_read_checkpoint_data, cp, st->fdport.ring);
+    gos_swim3_bind(cfg);
+    gos_recompute_irq(cfg);
+}
+
 MACHINE_PART_SAVE(gos_ata_checkpoint_save, config_t)
 MACHINE_PART_SAVE(gos_bmac_checkpoint_save, config_t)
+MACHINE_PART_LOAD_EXTERN(gos_bmac, gos_bmac_load, config_t)
+MACHINE_PART_LOAD_EXTERN(gos_ata, gos_ata_load, config_t)
+
+// A restore: every PCI device loaded its config header (its decode waits for
+// the bus windows, which the build made); VIA1's outputs and the interrupt
+// fabric from the loaded registers.
+static void gos_board_restored(void *ctx) {
+    config_t *cfg = ctx;
+    gos_grackle_remap(cfg); // reads only the Grackle fields
+    pci_replay_decode(cfg->pci);
+    via_redrive_outputs(cfg->via1);
+    gos_recompute_irq(cfg);
+}
+
+// A restore: the interrupt fabric once every cell feeding it is loaded.
+static void gos_irq_restored(void *ctx) {
+    gos_recompute_irq((config_t *)ctx);
+}
 
 static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     gossamer_state_t *st = calloc(1, sizeof(*st));
@@ -284,15 +389,28 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     cuda_set_firmware_240(st->cuda);
     cuda_attach_i2c_bus(st->cuda, gos_i2c_read, gos_i2c_write, cfg);
 
+    // The board, Grackle and Heathrow behind it: machine.board.grackle.heathrow,
+    // with its non-volatile store.
+    struct object *board_node = machine_board_node(cfg, &gos_board_class);
+    gos_grackle_attach_objects(cfg);
+    gos_heathrow_attach_objects(cfg);
+    machine_node_move(st->grackle_object, board_node, NULL);
+    machine_set_slot_holder(cfg, MACHINE_SLOTS_PCI, GOS_PCI_BUS, st->grackle_object);
+    machine_node_move(st->hr_object, st->grackle_object, NULL);
+    machine_node_move(st->nvram_object, st->hr_object, NULL);
+
     // DBDMA: Heathrow's thirteen channel blocks.
-    machine_part_begin(cfg, cp, "dbdma");
-    st->dbdma = dbdma_init(cp, DBDMA_CHANNELS_HEATHROW);
+    st->dbdma = dbdma_init(DBDMA_CHANNELS_HEATHROW);
     if (!st->dbdma)
         return -1;
-    machine_part(cfg, cp, "dbdma", part_save_dbdma, st->dbdma);
-    machine_part_begin(cfg, cp, "floppy");
-    cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM3, cfg->scheduler, machine_floppy_count(cfg), cp, config_images(cfg));
-    machine_part(cfg, cp, "floppy", part_save_floppy, cfg->floppy);
+    machine_part_node(cfg, cp, machine_chip_node(cfg, st->hr_object, &gos_dbdma_class, st->dbdma, "dma"),
+                      part_save_dbdma, part_load_dbdma, st->dbdma);
+    // The image list restores before the floppy, which resolves its
+    // media out of it (and is saved after it, so a save assigns the
+    // image indices before the floppy writes its references).
+    machine_part_images(cfg, cp);
+    cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM3, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
+    machine_part_object(cfg, cp, floppy_object(cfg->floppy));
     gos_swim3_bind(cfg);
     gos_swim3_init(cfg);
     gos_scc_dma_init(cfg);
@@ -329,39 +447,37 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     // inventory reads them), then Heathrow, then the memory map.
     gos_i2c_init(cfg);
     gos_heathrow_init(cfg);
-    gos_grackle_attach_objects(cfg);
-    gos_heathrow_attach_objects(cfg);
     gos_memory_layout(cfg, cp);
 
     // The PCI slot walk: builtins and whatever the boot document names.
     pci_seat_slots(cfg->pci, cp);
 
-    // The board's own state.
-    machine_part_begin(cfg, cp, "gossamer");
-    if (cp) {
-        GOSSAMER_BOARD_CP_FIELDS(system_read_checkpoint_data, cp, st);
-        gos_grackle_remap(cfg); // reads only the Grackle fields
-    }
-    machine_part(cfg, cp, "gossamer", part_save_gossamer_board, st);
+    // The board's own chips: Grackle, Heathrow and its store, the I2C bus
+    // with its EEPROMs and audio processor, the Screamer registers.
+    machine_part_node(cfg, cp, st->grackle_object, part_save_gos_grackle, part_load_gos_grackle, cfg);
+    machine_part_node(cfg, cp, st->hr_object, part_save_gos_heathrow, part_load_gos_heathrow, cfg);
+    machine_part_node(cfg, cp, st->nvram_object, part_save_gos_nvram, part_load_gos_nvram, cfg);
+    struct object *i2c = machine_chip_node(cfg, cuda_object(st->cuda), &gos_i2c_class, cfg, "i2c");
+    machine_part_node(cfg, cp, i2c, part_save_gos_i2c, part_load_gos_i2c, cfg);
+    for (int n = 0; n < GOS_DIMMS; n++)
+        machine_part_node(cfg, cp, machine_indexed_chip(cfg, i2c, "spd", n, &gos_spd_class, st->i2c.spd[n]),
+                          part_save_gos_spd, part_load_gos_spd, st->i2c.spd[n]);
+    machine_part_node(cfg, cp, machine_chip_node(cfg, i2c, &gos_perch_class, cfg, "personality_id"),
+                      part_save_gos_perch, part_load_gos_perch, cfg);
+    machine_part_node(cfg, cp, machine_chip_node(cfg, i2c, &gos_tda7433_class, cfg, "audio_processor"),
+                      part_save_gos_tda7433, part_load_gos_tda7433, cfg);
+    machine_part_node(cfg, cp, st->screamer_host.snd_object, part_save_gos_screamer, part_load_gos_screamer, cfg);
     // Every PCI device read its config header with its own part; its decode
     // waits for the bus windows, which exist now.
-    if (cp)
-        pci_replay_decode(cfg->pci);
-    if (cp) {
-        via_redrive_outputs(cfg->via1);
-        gos_recompute_irq(cfg);
-    }
+    machine_part_restored(cfg, cp, gos_board_restored, cfg);
 
     // SCSI: the one MESH bus (internal and external connectors share it).
-    machine_part_images(cfg, cp);
-    machine_part_begin(cfg, cp, "scsi");
-    cfg->scsi = machine_scsi_bus_init(cfg, cp, "scsi");
-    machine_part(cfg, cp, "scsi", part_save_scsi, cfg->scsi);
-    machine_part_begin(cfg, cp, "mesh");
-    st->mesh = mesh_init(cfg->scheduler, cp);
-    machine_part(cfg, cp, "mesh", part_save_mesh, st->mesh);
+    cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
+    machine_part_object(cfg, cp, scsi_object(cfg->scsi));
+    st->mesh = mesh_init(cfg->scheduler);
+    machine_part_scsi_chip(cfg, cp, cfg->scsi, "mesh", part_save_mesh, part_load_mesh, st->mesh);
     mesh_attach_bus(st->mesh, cfg->scsi);
-    mesh_set_irq_callback(st->mesh, gos_mesh_irq, cfg);
+    line_connect(mesh_irq_line(st->mesh), gos_mesh_irq, cfg, NULL);
     mesh_set_dbdma_kick(st->mesh, gos_mesh_dbdma_kick, cfg);
     // The SCSI bus of every card in a PCI socket that brings one; the slot
     // walk above seated the cards.
@@ -375,26 +491,18 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     };
     dbdma_set_port(st->dbdma, GOS_DMA_MESH, &mesh_port);
 
-    machine_part_begin(cfg, cp, "swim3");
-    if (cp) {
-        swim3_restore(&st->swim3, cp);
-        CP_FIELD(system_read_checkpoint_data, cp, st->fdport.ring);
-        gos_swim3_bind(cfg);
-        gos_recompute_irq(cfg);
-    }
-    machine_part(cfg, cp, "swim3", part_save_gossamer_swim3, st);
+    machine_part_node(cfg, cp, floppy_controller_object(cfg->floppy), part_save_gossamer_swim3,
+                      part_load_gossamer_swim3, cfg);
 
     // The two ATA cells and their ATAPI back end.
-    machine_part_begin(cfg, cp, "ata");
-    gos_ata_init(cfg, cp);
-    machine_part(cfg, cp, "ata", gos_ata_checkpoint_save_part, cfg);
+    gos_ata_init(cfg);
     gos_ata_attach_objects(cfg);
-    machine_part_begin(cfg, cp, "bmac");
-    gos_bmac_init(cfg, cp);
-    machine_part(cfg, cp, "bmac", gos_bmac_checkpoint_save_part, cfg);
+    machine_part_node(cfg, cp, st->ata_object, gos_ata_checkpoint_save_part, part_load_gos_ata, cfg);
+    gos_bmac_init(cfg);
     gos_bmac_attach_objects(cfg);
-    if (cp)
-        gos_recompute_irq(cfg);
+    machine_part_node(cfg, cp, st->bmac_object, gos_bmac_checkpoint_save_part, part_load_gos_bmac, cfg);
+    machine_part_restored(cfg, cp, gos_irq_restored, cfg);
+    gos_place_nodes(cfg);
 
     cfg->debugger = debug_init();
     return 0;

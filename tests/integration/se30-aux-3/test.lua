@@ -20,30 +20,30 @@ machine.rtc.time = "2026-04-26T21:30:36"
 -- the SCSI DRQ "data ready" interrupt the NCR 5380 model raises autonomously
 -- from the scheduler (scsi.c scsi_drq_service).  Run in chunks so the per-frame
 -- VBL heartbeat is injected across the boot.
-scheduler.run(300000000)
-scheduler.run(300000000)
+machine.scheduler.run(300000000)
+machine.scheduler.run(300000000)
 
 machine.screen.match("installer.png")
 
 -- Click "Easy Install" (button center ~(380, 80)) — opens a confirm dialog
 -- asking "...will be overwritten by the installation process. Do you wish to
 -- continue?" with Cancel / OK buttons.
-machine.adb.mouse.move(380, 80, "aux")
-machine.adb.mouse.click(true)
-scheduler.run(5000000)
-machine.adb.mouse.click(false)
-scheduler.run(25000000)
+machine.input.mouse.move(380, 80, "aux")
+machine.input.mouse.click(true)
+machine.scheduler.run(5000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(25000000)
 
 machine.screen.match("confirm.png")
 
 -- Click "OK" (button center ~(337, 185)) — confirms and dismisses the dialog.
 -- The cursor is hidden by the dialog, but the click still hit-tests against
 -- MTemp (which --aux keeps pinned at our target), so the click lands on OK.
-machine.adb.mouse.move(337, 185, "aux")
-machine.adb.mouse.click(true)
-scheduler.run(1000000)
-machine.adb.mouse.click(false)
-scheduler.run(3000000)
+machine.input.mouse.move(337, 185, "aux")
+machine.input.mouse.click(true)
+machine.scheduler.run(1000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(3000000)
 
 -- The confirm dialog has been dismissed; the installer shows a gray screen
 -- with a wait cursor while it begins scanning the CD.

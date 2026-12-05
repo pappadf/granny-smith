@@ -97,7 +97,7 @@ Right-click an image:
 
 | Action | What it does |
 |---|---|
-| **Insert** / **Eject** | Put a floppy or CD into the running machine's drive, or take it out. With several drives, choose which ("Insert into …"). Ejecting a floppy here asks first: it pulls the disk out without the Mac's knowledge, so anything the Mac has not yet written to it is lost. To eject a floppy safely, eject it in the Mac (drag it to the Trash or press ⌘E). Once ejected, either way, the floppy's file is free again: it can be renamed, replaced or deleted, and the files on it copied out. (A Lisa keeps each disk it has had open until the machine shuts down, so that one inserted again comes back as the Lisa left it.) |
+| **Insert** / **Eject** | Put a floppy or CD into the running machine's drive, or take it out. With several drives, choose which ("Insert into …"). Ejecting a floppy here asks first: it pulls the disk out without the Mac's knowledge, so anything the Mac has not yet written to it is lost. To eject a floppy safely, eject it in the Mac (drag it to the Trash or press ⌘E). Once ejected, either way, the floppy's file is free again: it can be renamed, replaced or deleted, and the files on it copied out. A disk the Mac wrote to keeps those writes: inserted again into the same machine, unchanged, it comes back as the Mac left it (`machine.ejected` lists such disks, and `machine.export_ejected` saves one to a file). (A Lisa keeps each disk it has had open until the machine shuts down.) |
 | **Mount** / **Unmount** | Attach a hard-disk image to the running machine, or detach it. |
 | **Save to computer…** | Download the stored file. |
 | **Export as raw image…** | Download a `.dmg` as a plain, uncompressed image. |
@@ -156,7 +156,7 @@ alongside its saved state. This means:
   ([Sharing files](sharing-files.md)), or save the whole machine with
   **Save State**.
 - To start another machine from a disk *with* the changes, write the disk
-  out as a new image first. On a Lisa, `machine.hd.image.export "<new
+  out as a new image first. On a Lisa, `machine.disk.image.export "<new
   name>"` in the Terminal writes the ProFile as it is now (its contents and
   the changes, one self-contained file) and
   `machine.floppy.drive[0].image.export "<new name>"` the diskette (one the

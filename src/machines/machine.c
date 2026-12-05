@@ -15,6 +15,7 @@
 #include "json_value.h"
 #include "log.h"
 #include "machine_parts.h"
+#include "media_ejected.h"
 #include "nubus.h"
 #include "object.h"
 #include "object_order.h"
@@ -229,13 +230,14 @@ int machine_floppy_count(const struct config *cfg) {
     return cfg->build_opts.n_floppies >= 0 ? cfg->build_opts.n_floppies : profile_floppy_count(cfg->machine);
 }
 
-struct scsi *machine_scsi_bus_init(struct config *cfg, checkpoint_t *cp, const char *bus_id) {
-    scsi_t *bus = scsi_init_named(cfg->scheduler, cp, config_images(cfg), bus_id);
-    if (!bus || cp)
-        return bus; // a restored bus brings its drives in its own block
-    // Power-on: the configuration's CD-ROM drives on this bus, empty.  SCSI is
-    // not hot-plug -- the guest's CD driver claims its targets at the boot-time
-    // bus scan -- so a drive must exist from power-on, disc or no disc.
+struct scsi *machine_scsi_bus_init(struct config *cfg, const char *bus_id) {
+    scsi_t *bus = scsi_init_named(cfg->scheduler, config_images(cfg), bus_id);
+    if (!bus)
+        return bus;
+    // The configuration's CD-ROM drives on this bus, empty (a load restores
+    // the device records over them).  SCSI is not hot-plug -- the guest's CD
+    // driver claims its targets at the boot-time bus scan -- so a drive must
+    // exist from power-on, disc or no disc.
     for (int i = 0; i < cfg->build_opts.n_storage; i++) {
         const machine_storage_dev_t *d = &cfg->build_opts.storage[i];
         const struct scsi_cd_drive *drive = machine_cd_drive_model(cfg->machine, d);
@@ -253,6 +255,9 @@ const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const 
 
 // A card bus's checkpoint part: the bus and its drives.
 MACHINE_PART_SAVE(scsi_checkpoint, scsi_t)
+static void scsi_load_part(void *obj, checkpoint_t *cp) {
+    scsi_load((scsi_t *)obj, cp);
+}
 
 void machine_card_scsi_buses(struct config *cfg, checkpoint_t *cp) {
     for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
@@ -268,9 +273,8 @@ void machine_card_scsi_buses(struct config *cfg, checkpoint_t *cp) {
         static char names[CARD_SCSI_SLOTS][8];
         char *name = names[d->slot];
         snprintf(name, sizeof names[0], "pci_%d", d->slot);
-        machine_part_begin(cfg, cp, name);
-        scsi_t *bus = machine_scsi_bus_init(cfg, cp, name);
-        machine_part(cfg, cp, name, scsi_checkpoint_part, bus);
+        scsi_t *bus = machine_scsi_bus_init(cfg, name);
+        machine_part_obj(cfg, cp, name, scsi_checkpoint_part, scsi_load_part, bus);
         cfg->card_scsi[d->slot] = bus;
         kind->attach_scsi_bus(dev, bus);
         LOG(1, "%s: SCSI bus of the card in %s", name, d->label ? d->label : "the slot");
@@ -419,6 +423,26 @@ static DEF_GETTER(attr_machine_storage) {
         if (have_bay)
             val_map_put(m, "media", media_bay_value(&bay));
         val_map_put(m, "source", val_str(source ? source : ""));
+        items[i] = val_map_finish(m);
+    }
+    return val_list(items, n);
+}
+
+// The ejected media (media_ejected.h): {source, kind} for each, oldest first.
+static DEF_GETTER(attr_machine_ejected) {
+    value_t err;
+    config_t *cfg = active_cfg_or_error("ejected", &err);
+    if (!cfg)
+        return err;
+    size_t n = (size_t)ejected_count(cfg);
+    value_t *items = n ? (value_t *)calloc(n, sizeof(value_t)) : NULL;
+    if (n && !items)
+        return val_err("machine.ejected: out of memory");
+    for (size_t i = 0; i < n; i++) {
+        const ejected_entry_t *e = ejected_at(cfg, (int)i);
+        value_map_builder_t *m = val_map_new();
+        val_map_put(m, "source", val_str(e->name));
+        val_map_put(m, "kind", val_str(image_kind_name(e->kind)));
         items[i] = val_map_finish(m);
     }
     return val_list(items, n);
@@ -618,7 +642,8 @@ static value_t boot_rom_read(const boot_config_t *doc, const hw_profile_t *profi
     if (!id->intact)
         out_printf("Warning: ROM %s — the dump is probably damaged\n", id->reason);
     *bytes = data;
-    *rom = (rom_image_t){.data = data, .size = size, .path = doc->rom};
+    *rom = (rom_image_t){
+        .data = data, .size = size, .path = doc->rom, .path2 = (doc->rom2 && *doc->rom2) ? doc->rom2 : NULL};
     return val_none();
 }
 
@@ -670,10 +695,11 @@ static value_t boot_read_config(boot_config_t *doc, value_t *out) {
     return val_none();
 }
 
-// Apply one boot document: validate, build the new machine beside the
-// running one, swap it in, destroy the old one (system_swap_in).  Shared by
-// machine.boot and headless startup.  Returns VK_NONE on success, VK_ERROR (with
-// the old machine still running) on rejection.
+// Apply one boot document: validate, destroy the running machine, build the
+// new one, install it (system_replace_begin, system_install).  Shared by
+// machine.boot and headless startup.  Returns VK_NONE on success, VK_ERROR on
+// rejection: with the old machine still running when the document failed
+// validation, with no machine when the build itself failed.
 value_t machine_boot_apply(const boot_config_t *doc_in) {
     boot_config_t doc = *doc_in;
     value_t config;
@@ -732,19 +758,21 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
         goto out;
     build_opts.rom = build_rom;
 
-    // 3. Build, then swap, then destroy.  The new machine is built from the
-    // document alone while the running one is untouched; only a complete
-    // build replaces it.
+    // 2. Destroy the running machine, 3. build the new one from the document
+    // alone.  Everything that can be checked without a machine was checked
+    // above, so what fails from here (the host out of memory) leaves no
+    // machine.
+    system_replace_begin();
     config_t *cfg = system_create(profile, &build_opts, NULL);
     free(rom_bytes); // copied into the ROM region
     if (!cfg) {
-        result = val_err("machine.boot: failed to create %s", profile->id);
+        system_replace_failed();
+        result = val_err("machine.boot: failed to create %s; there is no machine", profile->id);
         goto out;
     }
 
-    // 4. The swap: the new machine becomes the active one, and the one it
-    // replaces is destroyed.
-    system_swap_in(cfg, false, platform_pacing());
+    // 4. The new machine becomes the active one.
+    system_install(cfg, false, platform_pacing());
     // ram_size is ram_kb * 1024 (system_create), so the division is exact.
     LOG(1, "Machine booted: %s (%s), RAM: %u KB", profile->name, profile->id, cfg->ram_size / 1024u);
 out:
@@ -832,6 +860,30 @@ static DEF_METHOD(machine_method_shutdown) {
 
 // machine.register(id, created) — record the active machine identity for
 // checkpointing. Routes to the platform's system_register_machine.
+// export_ejected(source, dest, [codec]): write the newest ejected medium of
+// `source` as it was ejected, the way image.export writes an inserted one.
+static DEF_METHOD(machine_method_export_ejected) {
+    value_t err;
+    config_t *cfg = active_cfg_or_error("export_ejected", &err);
+    if (!cfg)
+        return err;
+    const char *codec = (argc > 2 && argv[2].kind == VK_STRING) ? argv[2].s : NULL;
+    for (int i = ejected_count(cfg) - 1; i >= 0; i--) {
+        if (strcmp(ejected_at(cfg, i)->name, argv[0].s) != 0)
+            continue;
+        image_t *img = ejected_open(cfg, i);
+        if (!img)
+            return val_err("machine.export_ejected: '%s' will not reopen", argv[0].s);
+        int rc = image_export_to_codec(img, argv[1].s, codec);
+        image_close_clean(img);
+        if (rc != 0)
+            return val_err("machine.export_ejected: failed to write '%s' (refuses to overwrite an existing file)",
+                           argv[1].s);
+        return val_bool(true);
+    }
+    return val_err("machine.export_ejected: no ejected medium '%s' (machine.ejected lists them)", argv[0].s);
+}
+
 static DEF_METHOD(machine_method_register) {
     return val_bool(system_register_machine(argv[0].s, argv[1].s) == 0);
 }
@@ -922,6 +974,23 @@ static const arg_decl_t machine_boot_args[] = {
 static const arg_decl_t machine_register_args[] = {
     {.name = "id",      .kind = VK_STRING, .doc = "Machine identity (UUID-like)"},
     {.name = "created", .kind = VK_STRING, .doc = "Creation timestamp"          },
+};
+
+static const arg_decl_t machine_export_ejected_args[] = {
+    {.name = "source",
+     .kind = VK_STRING,
+     .presentation_flags = VFLAG_PATH,
+     .validation_flags = OBJ_ARG_NONEMPTY,
+     .doc = "The ejected medium, by its source as machine.ejected lists it"},
+    {.name = "dest",
+     .kind = VK_STRING,
+     .presentation_flags = VFLAG_PATH,
+     .validation_flags = OBJ_ARG_NONEMPTY,
+     .doc = "Destination file (never overwritten)"},
+    {.name = "codec",
+     .kind = VK_STRING,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "A .dmg's compression, as image.export takes it"},
 };
 
 static const arg_decl_t catalog_profile_args[] = {
@@ -1093,6 +1162,10 @@ static const member_t machine_members[] = {
      .doc = "The storage devices the machine was built with: {bus, bus_label, unit, position, type, present, media, "
             "source}", .attr = {.type = VK_LIST, .get = attr_machine_storage, .set = NULL}},
     {.kind = MK_ATTR,
+     .name = "ejected",
+     .doc = "Writable disks ejected with their writes, which an insert of the same file continues: {source, kind}",
+     .attr = {.type = VK_LIST, .get = attr_machine_ejected, .set = NULL}},
+    {.kind = MK_ATTR,
      .name = "irq",
      .doc = "Raw interrupt-source bitmap the family aggregates (bit meanings are per family)",
      .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = attr_machine_irq, .set = NULL}},
@@ -1165,6 +1238,12 @@ static const member_t machine_members[] = {
      .examples = EXAMPLES("machine.eject_media floppy", "machine.eject_media scsi 3"),
      .doc = "Take the medium out of a bay, named as attach_hd/attach_cdrom answer it (bus, id)",
      .method = {.args = machine_eject_media_args, .nargs = 2, .result = VK_NONE, .fn = machine_method_eject_media}},
+    {.kind = MK_METHOD,
+     .name = "export_ejected",
+     .examples = EXAMPLES("machine.export_ejected \"images/disk.img\" \"out/disk.img\""),
+     .doc = "Write an ejected disk (machine.ejected) to a file as it was ejected, as image.export does",
+     .method =
+         {.args = machine_export_ejected_args, .nargs = 3, .result = VK_BOOL, .fn = machine_method_export_ejected}},
 };
 
 static const class_desc_t machine_class = {
@@ -1293,7 +1372,7 @@ void catalog_init(void) {
 // Update the machine node's display label to the active model name
 // ("Macintosh IIcx"), or clear it back to the bare "machine" segment when no
 // machine is booted. The profile name is static for the process lifetime, so
-// the borrowed pointer stays valid. Called from the swap step (system_swap_in).
+// the borrowed pointer stays valid. Called from the install step (system_install).
 void machine_set_active_label(const char *name) {
     object_set_label(machine_object(), name);
 }

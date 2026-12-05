@@ -47,26 +47,26 @@ local mac = dofile("../lib/mac.lua")
 -- poke skips the 20 s spin-up window, then boot blocks -> CFM -> extensions
 -- -> desktop.
 machine.boot{model = "pm8100", ram = 16384, rom = vars.ROM, slots = "12=display_card_24ac,mode=rgb_640x480_8bpp"}
-machine.rtc.time = 0xE0000000
-machine.scsi.attach_hd("../../data/systems/system_7_5_0_77mb_mode32_24ac.img", 0)
-scheduler.run(360000000)
-scheduler.run(1200000000)
+machine.board.amic.rtc.time = 0xE0000000
+machine.board.amic.scsi[0].bus.attach_hd("../../data/systems/system_7_5_0_77mb_mode32_24ac.img", 0)
+machine.scheduler.run(360000000)
+machine.scheduler.run(1200000000)
 mac.wait_stable(300000000)
 
 -- --- The card, as the emulator sees it --------------------------------------
 assert(machine.id == "pm8100", "machine.id != pm8100")
-assert(machine.nubus.slot[12].card.name == "Macintosh Display Card 24AC", "slot $C card != 24AC (on its substitute ROM instead?)")
-assert(machine.nubus.slot[12].card.declrom.present, "slot $C declaration ROM not present")
+assert(machine.board.nubus_bridge.slot[12].card.name == "Macintosh Display Card 24AC", "slot $C card != 24AC (on its substitute ROM instead?)")
+assert(machine.board.nubus_bridge.slot[12].card.declrom.present, "slot $C declaration ROM not present")
 -- The sockets either side stay empty — an unpopulated BART window must look
 -- empty to us and to the Slot Manager alike.
-assert(not gs.ok(function() return machine.nubus.slot[13].card.name end), "slot $D is populated")
-assert(not gs.ok(function() return machine.nubus.slot[14].card.name end), "slot $E is populated")
+assert(not gs.ok(function() return machine.board.nubus_bridge.slot[13].card.name end), "slot $D is populated")
+assert(not gs.ok(function() return machine.board.nubus_bridge.slot[14].card.name end), "slot $E is populated")
 -- The card's OWN driver set this: 640x480 at 8 bpp, which the substitute ROM
 -- in suite-pdm never reaches (it stays at 1 bpp).
-assert(machine.nubus.slot[12].card.framebuffer.base == 0xFC000000, "slot $C framebuffer base != 0xFC000000")
-assert(machine.nubus.slot[12].card.framebuffer.width == 640, "slot $C framebuffer width != 640")
-assert(machine.nubus.slot[12].card.framebuffer.height == 480, "slot $C framebuffer height != 480")
-assert(machine.nubus.slot[12].card.framebuffer.depth == 8, "slot $C framebuffer depth != 8 (the card's vROM driver never set the mode)")
+assert(machine.board.nubus_bridge.slot[12].card.framebuffer.base == 0xFC000000, "slot $C framebuffer base != 0xFC000000")
+assert(machine.board.nubus_bridge.slot[12].card.framebuffer.width == 640, "slot $C framebuffer width != 640")
+assert(machine.board.nubus_bridge.slot[12].card.framebuffer.height == 480, "slot $C framebuffer height != 480")
+assert(machine.board.nubus_bridge.slot[12].card.framebuffer.depth == 8, "slot $C framebuffer depth != 8 (the card's vROM driver never set the mode)")
 
 -- --- The card, as the GUEST sees it -----------------------------------------
 -- The strongest statement this test makes about the 24AC: System 7.5 built a
@@ -77,7 +77,7 @@ assert(machine.nubus.slot[12].card.framebuffer.depth == 8, "slot $C framebuffer 
 -- GDevice layout (Inside Macintosh: Imaging With QuickDraw, "Graphics
 -- Devices"): gdRefNum +$00, gdPMap +$16, gdNextGD +$1E.  PixMap: baseAddr
 -- +$00, rowBytes +$04, bounds +$06, pixelSize +$20.
-while (machine.cpu.msr & 0x4000) == 0 do scheduler.run(1000) end
+while (machine.cpu.msr & 0x4000) == 0 do machine.scheduler.run(1000) end
 
 local function gd_pixmap(gd) return machine.cpu.mmu.peek(machine.cpu.mmu.peek(gd + 0x16, 4), 4) end
 
@@ -92,7 +92,7 @@ local pm1 = gd_pixmap(gd1)
 -- (video.md), and the address the 68K side sees for it is the OS's to
 -- choose, not a hardware constant.  What matters is the pairing: main
 -- device != card, second device == card.
-assert(machine.cpu.mmu.peek(pm1, 4) ~= machine.nubus.slot[12].card.framebuffer.base, "the MAIN GDevice is the card; the built-in video should own the menu bar")
+assert(machine.cpu.mmu.peek(pm1, 4) ~= machine.board.nubus_bridge.slot[12].card.framebuffer.base, "the MAIN GDevice is the card; the built-in video should own the menu bar")
 assert(machine.cpu.mmu.peek(pm1 + 0x20, 2) == 8, "GDevice 1 pixelSize != 8")
 -- ...and it is the screen every golden below captures.
 assert(machine.screen.width == 640, "built-in screen width != 640")
@@ -105,7 +105,7 @@ local gd2_h = machine.cpu.mmu.peek(gd1 + 0x1E, 4)
 assert(gd2_h ~= 0, "no second GDevice — 7.5 did not enumerate the 24AC as a screen")
 local gd2 = machine.cpu.mmu.peek(gd2_h, 4)
 local pm2 = gd_pixmap(gd2)
-assert(machine.cpu.mmu.peek(pm2, 4) == machine.nubus.slot[12].card.framebuffer.base, F"GDevice 2 baseAddr ${machine.cpu.mmu.peek(pm2, 4):08x} != the card's framebuffer base")
+assert(machine.cpu.mmu.peek(pm2, 4) == machine.board.nubus_bridge.slot[12].card.framebuffer.base, F"GDevice 2 baseAddr ${machine.cpu.mmu.peek(pm2, 4):08x} != the card's framebuffer base")
 assert(machine.cpu.mmu.peek(pm2 + 0x20, 2) == 8, "GDevice 2 pixelSize != 8")
 assert(machine.cpu.mmu.peek(pm2 + 0x0A, 2) == 480, "GDevice 2 bounds.bottom != 480")
 assert(machine.cpu.mmu.peek(pm2 + 0x0C, 2) == 640, "GDevice 2 bounds.right != 640")
@@ -128,9 +128,9 @@ mac.check_ex("goldens/pm8100-7.5-640x480-finder.png", 0, 440, 20, 640)
 -- FIXED budget before the settle, deliberately: nothing on the desktop
 -- changes while the drive spins up, seeks and reads the volume, so a bare
 -- wait_stable would return three polls later having watched an idle screen.
-machine.floppy.drive[0].insert("../../data/apps/Norton-Utils-Disk-2.image")
-assert(machine.floppy.drive[0].present, "Utilities Disk 2 not present in FD0")
-scheduler.run(600000000)
+machine.board.amic.floppy.drive[0].insert("../../data/apps/Norton-Utils-Disk-2.image")
+assert(machine.board.amic.floppy.drive[0].present, "Utilities Disk 2 not present in FD0")
+machine.scheduler.run(600000000)
 mac.wait_stable(900000000)
 -- No system error was raised mounting it (DSErrCode, 68K logical $AF0).
 assert(machine.cpu.mmu.peek(0xAF0, 2) == 0, F"system error ${machine.cpu.mmu.peek(0xAF0, 2)} inserting Utilities Disk 2")
@@ -196,5 +196,5 @@ mac.run_until_match_ex("goldens/pm8100-system-info-video-rating.png", 0, 440, 20
 mac.check_ex("goldens/pm8100-system-info-video-rating.png", 0, 440, 20, 640)
 
 mac.report_row("7.5", "ariel+24ac", "hd-boot fd-mount ppc-launch display-benchmark")
-mac.report_perf("pm8100-24ac-sysinfo/bench", scheduler.instr_count)
+mac.report_perf("pm8100-24ac-sysinfo/bench", machine.scheduler.instr_count)
 quit()

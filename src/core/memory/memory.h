@@ -138,10 +138,12 @@ typedef struct memory_bus_err_window {
 // rom_size: ROM size in bytes (e.g. 0x020000 for Plus)
 // bus_err: the board's bus-error window (MEMORY_BUS_ERR_NONE for none)
 // rom: the ROM to build the region with (copied in; NULL or empty leaves it
-//      zero), or nothing on a restore
-// checkpoint: if non-NULL, restore RAM and ROM from checkpoint
+//      zero); a restore passes the ROM its description resolved
+// checkpoint: if non-NULL, restore RAM from checkpoint
 memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_size, memory_bus_err_window_t bus_err,
-                              const rom_image_t *rom, checkpoint_t *checkpoint);
+                              const rom_image_t *rom);
+// Load a saved map over one as built: RAM (memory_map_checkpoint's block).
+void memory_map_load(memory_map_t *mem, checkpoint_t *checkpoint);
 
 void memory_map_delete(memory_map_t *mem);
 
@@ -157,7 +159,7 @@ void memory_map_set_cpu_decode(memory_map_t *mem, uint32_t cpu_address_mask, mem
 // g_address_mask, the CPU hooks, g_mmu / g_lisa_mmu, the bus-error window)
 // are ALIASES of one memory map's own state: the map selected here.
 // memory_map_init selects the map it creates, so the machine under
-// construction builds into its own map; the swap step selects the active
+// construction builds into its own map; the install step selects the active
 // machine's (NULL clears every alias).  A map that is not selected keeps its
 // state, and deleting it touches no alias.
 void memory_map_select(memory_map_t *mem);
@@ -175,6 +177,10 @@ typedef struct memory_cpu_hooks {
     // Plant device entries in the physical (real-mode) view as well as in the
     // CPU's logical fills (g_mem_dev_entries_phys).
     bool dev_entries_phys;
+    // The physical decode changed (memory_decode_changed): drop the CPU's own
+    // translation caches that may describe it.  NULL: the CPU keeps none the
+    // fast-path arrays do not cover.
+    void (*decode_changed)(void *ctx);
 } memory_cpu_hooks_t;
 void memory_map_set_cpu_hooks(memory_map_t *mem, const memory_cpu_hooks_t *hooks);
 
@@ -186,6 +192,68 @@ void memory_map_set_pmmu(memory_map_t *mem, struct mmu_state *mmu);
 void memory_map_set_lisa_mmu(memory_map_t *mem, struct lisa_mmu *mmu);
 
 void memory_map_checkpoint(memory_map_t *restrict mem, checkpoint_t *checkpoint);
+
+// === Address decode: claims ===
+//
+// A board, a card or a bus owner declares once, at construction, the range of
+// physical addresses it can ever decode -- a CLAIM -- with a pure function
+// that says what one page decodes to now, for each direction.  The page table
+// is a cache of those answers: registering a claim, and every change of an
+// owner's registers it reports (memory_decode_changed), marks the range
+// UNRESOLVED, and the next lookup of a page (memory_phys_page and the memory
+// core's own paths) asks the claims again.  Nothing is resolved during a
+// build, and nothing fills the fast-path arrays there: they fill from the
+// resolved entries as the guest touches its pages.
+//
+// Claims stack by level: 2 (an overlay), 1 (the board's memory and devices,
+// the cards), 0 (a bus's empty-slot window).  For a page each level's one
+// covering claim is asked, highest first; a side it DECLINES falls through
+// to the next level, and a side every level declines is empty.  Two claims
+// of one level may not overlap.
+//
+// Old-style writers (memory_page_set_host and friends, memory_map_add) push
+// entries directly, as every family did before its conversion; pushes and
+// claims never share a range.
+
+// What a claim answers for one direction of one page.  Zero-initialised means
+// DECLINED: the next lower level is asked.
+typedef enum { DECODE_DECLINED = 0, DECODE_EMPTY, DECODE_HOST, DECODE_DEVICE } decode_kind_t;
+typedef struct decode_side {
+    uint8_t kind;
+    uint8_t *host; // DECODE_HOST: the host page
+    const memory_interface_t *dev; // DECODE_DEVICE: handlers,
+    void *dev_context; //   context
+    uint32_t base_addr; //   and mapping base (subtracted before the handler)
+} decode_side_t;
+
+// One claim.  `resolve` fills the read and the write side of one page: a pure
+// function of the owner's registers and parameters.  The legal pairs are
+// host/host (the same page, or a split page), host/empty (ROM),
+// device/device (the same device) and empty/empty.
+typedef struct decode_claim {
+    void *owner;
+    uint32_t base, size; // the most the owner can ever decode (page-aligned)
+    uint8_t level; // 0 empty-slot window, 1 board and cards, 2 overlay
+    void (*resolve)(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr);
+    const char *name; // for the overlap assertion and diagnostics
+} decode_claim_t;
+
+#define DECODE_LEVELS 3
+
+// Register a claim on the map being built.  Marks its range unresolved.
+void memory_claim(memory_map_t *mem, const decode_claim_t *claim);
+
+// A claim of host memory that never changes: [base, base + size) shows
+// `host_size` bytes from `host`, mirrored across the window, read-only or
+// read-write.  The map owns the claim's state.
+void memory_claim_host(memory_map_t *mem, uint32_t base, uint32_t size, uint8_t *host, uint32_t host_size,
+                       bool writable, uint8_t level, const char *name);
+
+// An owner's decode over [base, base + size) changed (a register write, an
+// overlay line): the range is unresolved again, and the device-page
+// descriptors, the fast-path arrays and the CPU's own translation caches
+// that may describe it are dropped.  Idempotent; order-independent.
+void memory_decode_changed(memory_map_t *mem, uint32_t base, uint32_t size);
 
 // === Operations ===
 
@@ -303,22 +371,33 @@ void memory_populate_ram_mirror(memory_map_t *mem, uint32_t mirror_start, uint32
 #define MEM_PAGE_SIZE  (1 << MEM_PAGE_SHIFT) // 4096
 #define MEM_PAGE_MASK  (MEM_PAGE_SIZE - 1) // 0xFFF
 
-// Each page maps to either a direct host pointer or a device handler
+// Each page maps to direct host memory or to a device handler.  Host memory
+// has two sides: the page reads `host_rd` and writes `host_wr`.  They are the
+// same page for RAM; ROM has no write side (writes are dropped); a SPLIT page
+// reads one host page and writes another (the ROM overlay: ROM read, RAM
+// written).  Every path that turns an entry into a host pointer names the
+// direction it takes -- reading `host_rd` for a write is how a write to an
+// overlaid page once landed in the ROM image.
 typedef struct page_entry {
-    uint8_t *host_base; // non-NULL: direct access (RAM/ROM)
+    uint8_t *host_rd; // non-NULL: reads come from this host page
+    uint8_t *host_wr; // non-NULL: writes go to this host page (the page is writable)
     const memory_interface_t *dev; // non-NULL: device-mapped I/O
     void *dev_context; // opaque device context for dev callbacks
     uint32_t base_addr; // base address of device mapping (subtracted before calling dev)
-    bool writable; // true for RAM pages, false for ROM/I/O
+    uint8_t unresolved; // the claims have not been asked since the decode changed
 } page_entry_t;
 
-// Global page table and address mask (set by memory_map_init)
-extern page_entry_t *g_page_table;
+// The selected map's entry for physical page `page`, or NULL past its end:
+// the one way outside the memory core reads the page table.
+page_entry_t *memory_phys_page(uint32_t page);
+
+// Global address mask and page count (set by memory_map_init).  The page
+// table itself is private to memory.c: memory_phys_page reads it.
 extern uint32_t g_address_mask; // 0x00FFFFFF for 24-bit, 0xFFFFFFFF for 32-bit
 extern uint32_t g_page_count; // total number of pages in the current page table
 
 // SoA (Struct-of-Arrays) fast-path page tables.
-// Each entry stores an adjusted host address: (uintptr_t)host_base - page_guest_base
+// Each entry stores an adjusted host address: (uintptr_t)host - page_guest_base
 // so that (uint8_t *)(entry + masked_addr) yields the correct host pointer directly.
 // Zero entry = slow path (device I/O, unmapped, or MMU miss).
 extern uintptr_t *g_supervisor_read; // supervisor-mode read mapping
@@ -874,6 +953,11 @@ extern bool g_mem_dev_entries_phys;
 // Each drops the device entries resolved from the page; the caller keeps
 // the fast tables of its view in step as before.
 void memory_page_set_host(uint32_t p, uint8_t *host, bool writable);
+
+// Point page `p` at host memory with separate sides: reads from `rd`, writes
+// to `wr` (NULL: writes dropped).  memory_page_set_host(p, h, w) is
+// memory_page_set_split(p, h, w ? h : NULL).
+void memory_page_set_split(uint32_t p, uint8_t *rd, uint8_t *wr);
 void memory_page_set_device(uint32_t p, const memory_interface_t *iface, void *ctx, uint32_t base_addr);
 void memory_page_clear(uint32_t p);
 
@@ -974,5 +1058,9 @@ static inline __attribute__((always_inline)) void memory_write_uint32(uint32_t a
     }
     memory_write_uint32_slow(masked, value);
 }
+
+// The memory map's node in the machine's tree (its checkpoint part is keyed
+// by the node's path, machine_part_object).
+struct object *memory_map_object(memory_map_t *mem);
 
 #endif // MEMORY_H

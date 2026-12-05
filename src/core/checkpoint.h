@@ -52,6 +52,47 @@ void checkpoint_set_error(checkpoint_t *checkpoint);
 // Returns the kind of an open checkpoint
 checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint);
 
+// === Parts ===
+//
+// A checkpoint is a set of named parts, each one contiguous run of blocks,
+// found through the file's index by name (machine_parts.h names a machine's).
+
+// Writing: start the part `name`; what is written next belongs to it, until
+// the next part begins.  A name longer than 31 bytes, or one already written,
+// flags the checkpoint.  Blocks written before any part belong to an
+// unnamed one.
+void checkpoint_part_begin(checkpoint_t *checkpoint, const char *name);
+
+// Reading: position the stream at the part `name` and limit reads to it.
+// A part the file does not have, or one already read, flags the checkpoint
+// and returns false.  Before any part is opened, reads run front to back
+// through every part.
+bool checkpoint_part_open(checkpoint_t *checkpoint, const char *name);
+
+// Reading: position the stream at the part `name` without opening it: a
+// probe reads it ahead of the restore, which then opens it as usual.  False
+// (nothing flagged) when the file has no such part.
+bool checkpoint_part_peek(checkpoint_t *checkpoint, const char *name);
+
+// Reading: walk every record of every part -- size, tag, encoding, payload
+// -- and check that each lies inside its part and the last ends exactly at
+// the part's end.  A file whose framing is damaged anywhere is refused here,
+// before anything is built.  Flags the checkpoint and returns false.
+bool checkpoint_validate_records(checkpoint_t *checkpoint);
+
+// Reading: the open part's restore is done.  A part with bytes left unread
+// was written by a save its restore disagrees with: flags the checkpoint
+// and returns false.
+bool checkpoint_part_end(checkpoint_t *checkpoint);
+
+// Reading: the name of a part the file holds that no one opened, or NULL.
+// A restore that built a machine without reading every part did not build
+// the machine that was saved.
+const char *checkpoint_unread_part(checkpoint_t *checkpoint);
+
+// Whether the file (reading) or the stream so far (writing) has part `name`.
+bool checkpoint_has_part(checkpoint_t *checkpoint, const char *name);
+
 // === Liveness during long checkpoint work ===
 
 // Called on every block read or written.  A checkpoint of a machine with a
@@ -61,7 +102,7 @@ checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint);
 // still working.  The default does nothing.
 void checkpoint_busy_heartbeat(void);
 
-// === Block I/O (with file:line metadata for diagnostics) ===
+// === Block I/O (the call site's file:line names it in a diagnostic) ===
 
 // Reads a data block from the checkpoint with size and tag validation
 void system_read_checkpoint_data_loc(checkpoint_t *checkpoint, void *data, size_t size, const char *tag,
@@ -73,14 +114,13 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
 
 // === Block tags ===
 //
-// A machine's checkpoint is the list of its parts in construction order, each
-// followed by its name (machine_parts.h), so a part that is not where the
-// machine being built expects it fails at that part.  Within a part, blocks
-// are read in the order they were written, and the tags catch a part whose
-// own save and restore disagree -- different sizes would surface as a
-// confusing mismatch a block later, and **equal sizes would not be detected
-// at all**: the IIfx once saved ASC -> ADB -> floppy and restored ASC ->
-// floppy -> ADB.
+// A machine's checkpoint is a set of named parts (machine_parts.h), found by
+// name, so a part read by the wrong machine fails at that part.  Within a
+// part, blocks are read in the order they were written, and the tags catch
+// a part whose own save and restore disagree -- different sizes would
+// surface as a confusing mismatch a block later, and **equal sizes would not
+// be detected at all**: the IIfx once saved ASC -> ADB -> floppy and
+// restored ASC -> floppy -> ADB.
 //
 // So every block carries a 32-bit tag beside its size.  Pass an optional
 // fourth argument naming the block, on BOTH paths:
@@ -99,9 +139,9 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
 // stream ever desynchronising -- the field is ALWAYS present, so the layout
 // never depends on whether a caller chose to name its block.
 //
-// A source location cannot serve as the tag, which is why the stored
-// __FILE__/__LINE__ is a diagnostic and not a check: the writer and the
-// reader sit at different lines by construction.
+// A source location cannot serve as the tag: the writer and the reader sit
+// at different lines by construction.  The reader's __FILE__/__LINE__ names
+// the failing read in a diagnostic; nothing of the writer's is stored.
 #define CP_SELECT_4(p1, p2, p3, p4, NAME, ...) NAME
 #define CP_READ_TAGGED(cp, data, size, tag)                                                                            \
     system_read_checkpoint_data_loc((cp), (data), (size), (tag), __FILE__, __LINE__)
@@ -218,19 +258,30 @@ void checkpoint_write_sparse(checkpoint_t *checkpoint, const uint8_t *buf, size_
 // the checkpoint and stops.
 void checkpoint_read_sparse(checkpoint_t *checkpoint, uint8_t *buf, size_t size, uint32_t page);
 
-// === File Serialization (content or reference mode) ===
+// === Description and files ===
+//
+// Before its first part a checkpoint carries the machine's description (what
+// to build) and the files a build needs that the checkpoint holds itself,
+// each found by a content id.  Writing either after a part has begun, the
+// description twice, or a file with an empty or over-long id flags the
+// checkpoint.
 
-// Writes a file to the checkpoint (either embedded or as reference)
-void checkpoint_write_file_loc(checkpoint_t *checkpoint, const char *path, const char *file, int line);
+// Write the description: once, before any file or part.
+void checkpoint_write_description(checkpoint_t *checkpoint, const void *data, size_t len);
 
-// Reads a file from the checkpoint into a buffer
-size_t checkpoint_read_file_loc(checkpoint_t *checkpoint, uint8_t *dest, size_t capacity, char **out_path,
-                                const char *file, int line);
+// Write a file's bytes under `id` (at most 256 bytes): after the
+// description, before any part.
+void checkpoint_write_embedded(checkpoint_t *checkpoint, const char *id, const void *data, size_t len);
 
-// Convenience macros
-#define checkpoint_write_file(cp, path) checkpoint_write_file_loc((cp), (path), __FILE__, __LINE__)
-#define checkpoint_read_file(cp, dest, cap, out_path)                                                                  \
-    checkpoint_read_file_loc((cp), (dest), (cap), (out_path), __FILE__, __LINE__)
+// The description, as a malloc'd copy (caller frees) of *len bytes; NULL
+// with *len = 0 when the file has none or it could not be read (the latter
+// flags the checkpoint).
+void *checkpoint_read_description(checkpoint_t *checkpoint, size_t *len);
+
+// Read the file `id`, exactly `len` bytes, into `dest`.  False when the
+// checkpoint carries no file of that id and size (or the section is
+// corrupt, which flags the checkpoint).
+bool checkpoint_read_embedded(checkpoint_t *checkpoint, const char *id, void *dest, size_t len);
 
 // Whether a checkpoint file was written by this build: it reads the
 // signature and build ID only.  A file that cannot be opened or read, is

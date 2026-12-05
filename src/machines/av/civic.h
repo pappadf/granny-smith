@@ -32,7 +32,11 @@ typedef struct av_civic av_civic_t;
 
 // === Lifecycle ==============================================================
 
-av_civic_t *av_civic_init(config_t *cfg, checkpoint_t *cp);
+av_civic_t *av_civic_init(config_t *cfg);
+// Load a saved CIVIC over one as built (av_civic_checkpoint's block).
+void av_civic_load(av_civic_t *cv, checkpoint_t *cp);
+// A fresh machine's first picture: black.
+void av_civic_cold(av_civic_t *cv);
 void av_civic_delete(av_civic_t *cv);
 void av_civic_checkpoint(av_civic_t *cv, checkpoint_t *cp);
 

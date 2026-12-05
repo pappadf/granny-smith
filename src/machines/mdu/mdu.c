@@ -50,6 +50,32 @@ static inline mdu_state_t *mdu_st(config_t *cfg) {
     return (mdu_state_t *)cfg->machine_context;
 }
 
+// The board's block: whether the ROM overlay is armed (the board holds it;
+// a restore re-derives nothing from VIA1).
+static void mdu_board_save(void *self, checkpoint_t *cp) {
+    mdu_state_t *st = self;
+    CP_FIELD(system_write_checkpoint_data, cp, st->overlay.armed);
+}
+
+// Load the board's block over the board as built, applying the overlay.
+static void mdu_board_load(void *self, checkpoint_t *cp) {
+    mdu_state_t *st = self;
+    bool armed = true;
+    CP_FIELD(system_read_checkpoint_data, cp, armed);
+    if (armed)
+        m68k_board_overlay_arm(&st->overlay);
+    else
+        m68k_board_overlay_drop(&st->overlay);
+}
+
+static const object_life_t mdu_board_life = {.save = mdu_board_save, .load = mdu_board_load};
+
+static const class_desc_t mdu_board_class = {
+    .name = "mdu_board",
+    .doc = "The MDU: the address decoder, the RAM banks and the ROM overlay of the IIci and IIsi",
+    .life = &mdu_board_life,
+};
+
 int mdu_init(config_t *cfg, checkpoint_t *cp, const mdu_board_t *board) {
     mdu_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
@@ -57,6 +83,7 @@ int mdu_init(config_t *cfg, checkpoint_t *cp, const mdu_board_t *board) {
         return -1;
     }
     cfg->machine_context = st;
+    st->board_object = object_attach_new(machine_object(), &mdu_board_class, st, "board", NULL, 0);
 
     // Shared II-family core (memory_map, cpu-from-profile, scheduler) + RTC + SCC +
     // VIA1.  Note: no VIA2 (the RBV replaces it), and rtc_set_via is left to the
@@ -71,10 +98,9 @@ int mdu_init(config_t *cfg, checkpoint_t *cp, const mdu_board_t *board) {
     // them.  It used to be 20 — correct for the 16 MHz IIcx this code was
     // adapted from, and 1.6x too fast on a IIci, which is what made MacTest's
     // VIA timer test overshoot its interrupt-count window.
-    machine_part_begin(cfg, cp, "via1");
-    cfg->via1 = via_init(NULL, cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1",
-                         board->via1_output, board->via1_shift_out, m68k_board_via1_irq, cfg, cp);
-    machine_part(cfg, cp, "via1", part_save_via, cfg->via1);
+    cfg->via1 = via_init(cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", board->via1_output,
+                         board->via1_shift_out, m68k_board_via1_irq, cfg);
+    machine_part_object(cfg, cp, via_object(cfg->via1));
     // Exact-rational phi2: the integer divisor above rounds, and on this
     // substrate that rounding is not negligible -- the IIsi lands 1.80% slow, the IIci 0.27%.  via_set_exact_clock
     // installs ticks = cycles x 783360/cpu_hz reduced, which is what the
@@ -85,6 +111,9 @@ int mdu_init(config_t *cfg, checkpoint_t *cp, const mdu_board_t *board) {
     // NuBus video, mdu_io_bind, bus-error, memory layout, checkpoint restore).
     if (board->build_devices(cfg, cp) != 0)
         return -1;
+    // The board's block: after the layout armed the overlay it applies
+    if (st->board_object)
+        machine_part_object(cfg, cp, st->board_object);
 
     m68k_board_finish(cfg, cp, &st->mdu_io);
     return 0;
@@ -116,6 +145,8 @@ static void mdu_teardown(config_t *cfg) {
     mdu_state_t *st = mdu_st(cfg);
     rbv_board_teardown(cfg, st ? &(rbv_board_slots_t){.rbv = &st->rbv, .asc = &st->asc, .egret = &st->egret} : NULL,
                        st ? &st->mmu : NULL);
+    if (st)
+        object_destroy(&st->board_object);
 }
 
 // substrate.nubus_slot_irq — the RBV aggregates NuBus slot interrupts itself

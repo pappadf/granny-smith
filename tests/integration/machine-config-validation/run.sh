@@ -130,7 +130,7 @@ boot_case ok-empty iici "$IICI" '{"storage":[],"cards":[],"startup":null}' OK
 # V10's twin: the variables are in the new machine's NVRAM before it runs.
 script="$WORK_DIR/v10-set.lua"
 printf 'machine.boot{model = "pmg3dt", rom = "%s", config = "{\\"nvram\\":{\\"boot-command\\":\\"0 bootr\\",\\"use-nvramrc?\\":true,\\"load-base\\":\\"600000\\"}}"}\n' "$G3" > "$script"
-printf '%s\n' 'echo(F"NV ${machine.nvram.getenv(\"boot-command\")}|${machine.nvram.getenv(\"use-nvramrc?\")}|${machine.nvram.getenv(\"load-base\")}")' 'quit()' >> "$script"
+printf '%s\n' 'echo(F"NV ${machine.board.grackle.heathrow.nvram.getenv(\"boot-command\")}|${machine.board.grackle.heathrow.nvram.getenv(\"use-nvramrc?\")}|${machine.board.grackle.heathrow.nvram.getenv(\"load-base\")}")' 'quit()' >> "$script"
 "$HEADLESS_BIN" rom="$IICI" script="$script" --speed=turbo > "$WORK_DIR/v10-set.out" 2>&1 || true
 n=$((n + 1))
 if ! grep -qx 'NV 0 bootr|true|600000' "$WORK_DIR/v10-set.out"; then
@@ -144,7 +144,7 @@ fi
 # sixteen bytes), and machine.storage names it.
 script="$WORK_DIR/cd-model.lua"
 printf 'machine.boot{model = "iici", rom = "%s", config = "{\\"storage\\":[{\\"bus\\":\\"scsi\\",\\"unit\\":3,\\"type\\":\\"cd\\",\\"model\\":\\"applecd600i\\"}]}"}\n' "$IICI" > "$script"
-printf '%s\n' 'echo(F"CD ${machine.storage[1].model}|${machine.scsi.device[3].vendor}|${machine.scsi.device[3].product}")' 'quit()' >> "$script"
+printf '%s\n' 'echo(F"CD ${machine.storage[1].model}|${machine.scsi.bus.device[3].vendor}|${machine.scsi.bus.device[3].product}")' 'quit()' >> "$script"
 "$HEADLESS_BIN" rom="$IICI" script="$script" --speed=turbo > "$WORK_DIR/cd-model.out" 2>&1 || true
 n=$((n + 1))
 if ! grep -qx 'CD applecd600i|MATSHITA|CD-ROM CR-8005A ' "$WORK_DIR/cd-model.out"; then
@@ -180,7 +180,7 @@ for row in "21in_rgb 0" "multiscan_17 6"; do
     set -- $row
     script="$WORK_DIR/pci-sense-$1.lua"
     printf 'machine.boot{model = "pm9500", rom = "%s", config = "{\\"cards\\":[{\\"slot\\":\\"pci_1\\",\\"card\\":\\"mach64_gx\\"}],\\"displays\\":{\\"pci_1\\":{\\"monitor\\":\\"%s\\"}}}"}\n' "$TNT" "$1" > "$script"
-    printf '%s\n' 'echo(F"MON ${machine.pci.slot[1].card.monitor.id}|${machine.pci.slot[1].card.monitor.sense_code}")' 'quit()' >> "$script"
+    printf '%s\n' 'echo(F"MON ${machine.board.pci_bridge[0].slot[1].card.monitor.id}|${machine.board.pci_bridge[0].slot[1].card.monitor.sense_code}")' 'quit()' >> "$script"
     "$HEADLESS_BIN" rom="$IICI" script="$script" --speed=turbo > "$WORK_DIR/pci-sense-$1.out" 2>&1 || true
     n=$((n + 1))
     if ! grep -qx "MON $1|$2" "$WORK_DIR/pci-sense-$1.out"; then

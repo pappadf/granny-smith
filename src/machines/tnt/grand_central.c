@@ -406,7 +406,8 @@ static const member_t gc_members[] = {
 };
 
 static const class_desc_t gc_class = {
-    .name = "irq_controller",
+    .name = "grand_central",
+    .role = "interrupt_router",
     .doc = "Grand Central, the PCI Power Mac I/O controller: interrupt state",
     .members = gc_members,
     .n_members = sizeof(gc_members) / sizeof(gc_members[0]),
@@ -504,7 +505,8 @@ static uint8_t *gprf_data(uint8_t *nv) {
     return of_nvram_nr_find(nv, "gprf");
 }
 
-static DEF_GETTER(nvram_attr_depth) {
+// Control's saved depth in the store (machine.board.display_bridge.display.depth).
+DEF_GETTER(tnt_control_attr_depth) {
     uint8_t *nv = nvram_store(self);
     uint8_t *d = nv ? gprf_data(nv) : NULL;
     return val_uint(1, (d && d[2] <= 2) ? (8u << d[2]) : 0);
@@ -537,7 +539,7 @@ static void gprf_mode_for_sense(uint8_t sense, uint8_t *mode, uint8_t *code) {
     }
 }
 
-static DEF_SETTER(nvram_attr_depth_set) {
+DEF_SETTER(tnt_control_attr_depth_set) {
     config_t *cfg = (config_t *)object_data(self);
     tnt_state_t *st = tnt_st(cfg);
     bool ok = true;
@@ -546,10 +548,10 @@ static DEF_SETTER(nvram_attr_depth_set) {
     if (!st)
         return val_err("nvram not available");
     if (tnt_board(cfg)->kind != TNT_BOARD_MAC)
-        return val_err("nvram.depth: this board has no built-in Control video");
+        return val_err("depth: this board has no built-in Control video");
     uint8_t idx = bpp == 8 ? 0 : bpp == 16 ? 1 : bpp == 32 ? 2 : 0xFF;
     if (!ok || idx == 0xFF)
-        return val_err("nvram.depth: 8, 16 or 32");
+        return val_err("depth: 8, 16 or 32");
     uint8_t *d = gprf_data(st->gc.nvram);
     if (d) {
         d[2] = idx;
@@ -627,14 +629,10 @@ static const member_t nvram_members[] = {
      .name = "startup_disk",
      .doc = "Mac OS's default startup device as a SCSI ID (XPRAM $78-$7B); -1 = none",
      .attr = {.type = VK_INT, .get = nvram_attr_startup_disk, .set = nvram_attr_startup_disk_set}     },
-    {.kind = MK_ATTR,
-     .name = "depth",
-     .doc = "Built-in video's saved depth in bpp (8/16/32; 0 = not saved yet), read at boot",
-     .attr = {.type = VK_UINT, .get = nvram_attr_depth, .set = nvram_attr_depth_set}                  },
 };
 
 static const class_desc_t nvram_class = {
-    .name = "nvram",
+    .name = "nvram8k",
     .doc = "Grand Central's NVRAM: read, write, snapshot, clear",
     .members = nvram_members,
     .n_members = sizeof(nvram_members) / sizeof(nvram_members[0]),
@@ -919,31 +917,31 @@ BOARD_IO_ROW_WRITE(gc_nvdata_write, nvram_write)
 //
 //   base         end                  device           pen xform  rd wr  read_fn  write_fn  name
 static const board_io_range_t gc_io_ranges[] = {
-    {OFF_DBDMA, OFF_DBDMA_END, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_dbdma_read8, gc_open_write, "dbdma"},
-    {OFF_SCSI0, OFF_SCSI0 + 0x1000u, 0, 0, BOARD_IO_STRIDE_16, 0, 0, gc_scsi_read, gc_scsi_write, "scsi0",
+    {OFF_DBDMA, OFF_DBDMA_END, 0, 0, BOARD_IO_NORMAL, gc_dbdma_read8, gc_open_write, "dbdma"},
+    {OFF_SCSI0, OFF_SCSI0 + 0x1000u, 0, 0, BOARD_IO_STRIDE_16, gc_scsi_read, gc_scsi_write, "scsi0",
      .peek_fn = gc_scsi_peek},
-    {OFF_MACE, OFF_MACE + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_mace_read, gc_mace_write, "mace",
-     .peek_fn = gc_mace_peek, .present = gc_no_gbus},
-    {OFF_SCCLEG, OFF_SCCLEG + 0x1000u, BOARD_DEV_SCC, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "scc_legacy"},
-    {OFF_ESCC, OFF_ESCC + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_escc_read, gc_escc_write, "escc",
-     .peek_fn = gc_escc_peek},
-    {OFF_SWIM3, OFF_SWIM3 + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_swim3_read, gc_swim3_write, "swim3",
+    {OFF_MACE, OFF_MACE + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_mace_read, gc_mace_write, "mace", .peek_fn = gc_mace_peek,
+     .present = gc_no_gbus},
+    {OFF_SCCLEG, OFF_SCCLEG + 0x1000u, BOARD_DEV_SCC, 0, BOARD_IO_REG, NULL, NULL, "scc_legacy", .reg_shift = 1,
+     .reg_mask = 3},
+    {OFF_ESCC, OFF_ESCC + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_escc_read, gc_escc_write, "escc", .peek_fn = gc_escc_peek},
+    {OFF_SWIM3, OFF_SWIM3 + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_swim3_read, gc_swim3_write, "swim3",
      .peek_fn = gc_swim3_peek},
     // VIA1/Cuda: 16 regs at stride $200 span the 8 KB window
-    {OFF_VIA, OFF_VIA + 0x2000u, BOARD_DEV_VIA1, 0, BOARD_IO_NORMAL, 0, 0, NULL, NULL, "via1"},
-    {OFF_MESH, OFF_MESH + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_mesh_read, gc_mesh_write, "mesh",
-     .peek_fn = gc_mesh_peek, .present = gc_has_mesh},
-    {OFF_EPROM, OFF_EPROM + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_gbus_read, gc_gbus_write, "eprom",
+    {OFF_VIA, OFF_VIA + 0x2000u, BOARD_DEV_VIA1, 0, BOARD_IO_REG, NULL, NULL, "via1", .reg_shift = 9, .reg_mask = 15,
+     .lane_mask = 1, .lane_sel = 0, .lane_idle = 0},
+    {OFF_MESH, OFF_MESH + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_mesh_read, gc_mesh_write, "mesh", .peek_fn = gc_mesh_peek,
+     .present = gc_has_mesh},
+    {OFF_EPROM, OFF_EPROM + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_gbus_read, gc_gbus_write, "eprom",
      .peek_fn = gc_gbus_peek, .present = gc_has_gbus},
-    {OFF_BOXID, OFF_BOXID + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_boxid_read8, gc_open_write, "boxid"},
-    {OFF_RADACAL, OFF_RADACAL + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_rad_read, gc_rad_write, "radacal",
+    {OFF_BOXID, OFF_BOXID + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_boxid_read8, gc_open_write, "boxid"},
+    {OFF_RADACAL, OFF_RADACAL + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_rad_read, gc_rad_write, "radacal",
      .peek_fn = gc_rad_peek},
-    {OFF_LCDGB, OFF_LCDGB + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_lcd_read, gc_lcd_write, "lcd",
-     .present = gc_has_gbus},
-    {OFF_NVPORT, OFF_NVPORT + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_nvport_read, gc_nvport_write, "nvram_port"},
-    {OFF_BREG2, OFF_BREG2 + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_gbus_read, gc_gbus_write, "breg2",
+    {OFF_LCDGB, OFF_LCDGB + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_lcd_read, gc_lcd_write, "lcd", .present = gc_has_gbus},
+    {OFF_NVPORT, OFF_NVPORT + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_nvport_read, gc_nvport_write, "nvram_port"},
+    {OFF_BREG2, OFF_BREG2 + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_gbus_read, gc_gbus_write, "breg2",
      .peek_fn = gc_gbus_peek, .present = gc_has_gbus},
-    {OFF_NVDATA, OFF_NVDATA + 0x1000u, 0, 0, BOARD_IO_NORMAL, 0, 0, gc_nvdata_read, gc_nvdata_write, "nvram_data"},
+    {OFF_NVDATA, OFF_NVDATA + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_nvdata_read, gc_nvdata_write, "nvram_data"},
     {0}, // sentinel: end == 0
 };
 
@@ -952,8 +950,8 @@ void tnt_gc_io_bind(config_t *cfg) {
     // Undecoded island space reads 0, as it always has here.
     board_io_install_table(io, cfg, gc_io_ranges, TNT_GC_ISLAND_SIZE - 1u, 0);
     board_io_mark_untimed(io);
-    board_io_bind_dev(io, BOARD_DEV_VIA1, cfg->via1, via_get_memory_interface(cfg->via1));
-    board_io_bind_dev(io, BOARD_DEV_SCC, cfg->scc, scc_get_memory_interface(cfg->scc));
+    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
     board_io_validate(io, cfg->machine->id);
 }
 

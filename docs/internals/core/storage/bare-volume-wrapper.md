@@ -13,7 +13,7 @@ driver it names, and that driver is what puts the disk's volumes in the drive
 queue. The ROM's SCSI Manager mounts nothing by itself. Without a map and a
 driver, the disk is visible to SCSI probes and to nothing else.
 
-So `scsi.attach_hd` (every SCSI hard-disk attach: `machine.attach_hd`, the
+So `scsi.bus.attach_hd` (every SCSI hard-disk attach: `machine.attach_hd`, the
 `hd=` command-line argument, the web UI's `?hd0=`) **wraps** a bare volume:
 the guest sees a disk with a synthesised map and an in-tree driver in front of
 the untouched volume.
@@ -148,7 +148,7 @@ starts `wrap_base` bytes into the image's storage (0 for a bare volume, the
 (`IMAGE_CKPT_WRITABLE`, formerly the bare `writable` flag) gains
 `IMAGE_CKPT_WRAPPED`; the saved `raw_size` is the storage's
 (`wrap_storage_size`). The restore (`mac_checkpoint_restore_images` in
-`src/machines/runtime/checkpoint_images.c`)
+`src/core/storage/checkpoint_images.c`)
 re-wraps an image carrying the bit (re-running the same sniff, which finds the
 same partition) after its storage is restored, so the SCSI device that re-binds to it (by its position in the image list)
 sees the same disk. The order matters for a consolidated checkpoint opened where

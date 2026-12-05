@@ -124,6 +124,11 @@ struct object *sound_object_new(const sound_surface_t *s) {
     (void)s;
     return NULL;
 }
+struct object *sound_object_new_as(const sound_surface_t *s, const char *cls) {
+    (void)s;
+    (void)cls;
+    return NULL;
+}
 void sound_object_delete(struct object *o) {
     (void)o;
 }
@@ -155,7 +160,6 @@ void memory_map_remove(memory_map_t *mem, uint32_t addr, void *device) {
 // ============================================================================
 
 static rbv_t *g_rbv;
-static const memory_interface_t *g_rbv_if;
 static int g_irq_rises, g_irq_falls;
 static bool g_irq_state;
 
@@ -170,10 +174,10 @@ static void machine_irq(void *ctx, bool active) {
 }
 
 static uint8_t rrd(uint32_t addr) {
-    return g_rbv_if->read_uint8(g_rbv, addr);
+    return rbv_reg_port.read(g_rbv, addr, false);
 }
 static void rwr(uint32_t addr, uint8_t v) {
-    g_rbv_if->write_uint8(g_rbv, addr, v);
+    rbv_reg_port.write(g_rbv, addr, v);
 }
 
 static void fresh_rbv(void) {
@@ -182,9 +186,8 @@ static void fresh_rbv(void) {
     g_irq_rises = 0;
     g_irq_falls = 0;
     g_irq_state = false;
-    g_rbv = rbv_init(RBV_VARIANT_IICI, 6, NULL);
+    g_rbv = rbv_init(RBV_VARIANT_IICI, 6);
     ASSERT_TRUE(g_rbv != NULL);
-    g_rbv_if = rbv_get_memory_interface(g_rbv);
     rbv_set_irq_callback(g_rbv, machine_irq, NULL);
 }
 
@@ -255,15 +258,14 @@ TEST(test_asc_to_rbv_chain) {
     rwr(RV_IER, 0x90); // sound interrupts enabled
 
     s_cb = NULL;
-    asc_t *asc = asc_init(NULL, (scheduler_t *)0x1, NULL);
+    asc_t *asc = asc_init((scheduler_t *)0x1);
     ASSERT_TRUE(asc != NULL);
     asc_set_irq_handler(asc, asc_to_rbv, g_rbv);
-    const memory_interface_t *aif = asc_get_memory_interface(asc);
 
     // FIFO mode; fill channel A to the half threshold
-    aif->write_uint8(asc, R_MODE, 1);
+    asc_reg_port.write(asc, R_MODE, 1);
     for (int i = 0; i < 512; i++)
-        aif->write_uint8(asc, 0x000, 0x80);
+        asc_reg_port.write(asc, 0x000, 0x80);
     ASSERT_EQ_INT(g_irq_rises, 0);
 
     // One drain tick crosses below 512: half-empty latches and propagates
@@ -274,7 +276,7 @@ TEST(test_asc_to_rbv_chain) {
     ASSERT_EQ_INT(rrd(RV_IFR), 0x90); // any-pending | RvSndIRQ
 
     // Servicing the ASC (read ascFifoInt, read-clears) releases the chain
-    ASSERT_EQ_INT(aif->read_uint8(asc, R_FIFOINT), 0x01);
+    ASSERT_EQ_INT(asc_reg_port.read(asc, R_FIFOINT, false), 0x01);
     ASSERT_EQ_INT(g_irq_falls, 1);
     ASSERT_EQ_INT(rrd(RV_IFR), 0x00);
 

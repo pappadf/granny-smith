@@ -51,21 +51,22 @@ export function scratchPath(name: string): string {
   return `${TAB_SCRATCH_DIR}/${nonce}-${name}`;
 }
 
-// Checkpoint file signatures (v2 = per-block RLE, v3 = whole-file RLE).
-// First 7 bytes are shared; byte 7 is the version digit.
+// Checkpoint file signatures: "GSCHKPT" and a version digit.  '4' is the
+// indexed format this build writes; '2' and '3' are earlier builds' formats,
+// still recognised so the core can say another build saved the file.
 export const CHECKPOINT_MAGIC_PREFIX = 'GSCHKPT';
 export const CHECKPOINT_MAGIC_PREFIX_BYTES = Array.from(CHECKPOINT_MAGIC_PREFIX).map((c) =>
   c.charCodeAt(0),
 );
 
-// Returns true if `buf` begins with a checkpoint signature (v2 or v3).
+// Returns true if `buf` begins with a checkpoint signature (v2, v3 or v4).
 export function bufferHasCheckpointSignature(buf: Uint8Array): boolean {
   if (buf.length < 8) return false;
   for (let i = 0; i < 7; i++) {
     if (buf[i] !== CHECKPOINT_MAGIC_PREFIX_BYTES[i]) return false;
   }
-  // Version digit '2' (0x32) or '3' (0x33).
-  return buf[7] === 0x32 || buf[7] === 0x33;
+  // Version digit '2' (0x32) through '4' (0x34).
+  return buf[7] >= 0x32 && buf[7] <= 0x34;
 }
 
 export async function fileHasCheckpointSignature(file: File): Promise<boolean> {

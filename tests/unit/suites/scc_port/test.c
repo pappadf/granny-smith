@@ -50,13 +50,6 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, 
     (void)tag;
     (void)cp, (void)data, (void)size, (void)file, (void)line;
 }
-void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, const memory_interface_t *iface,
-                    void *device) {
-    (void)mem, (void)addr, (void)size, (void)name, (void)iface, (void)device;
-}
-void memory_map_remove(memory_map_t *mem, uint32_t addr, void *device) {
-    (void)mem, (void)addr, (void)device;
-}
 void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
     (void)s, (void)sn, (void)src, (void)en, (void)cb;
 }
@@ -119,48 +112,39 @@ static void irq_sink(void *ctx, bool active) {
 #define RR0_CTS  0x20
 #define RR3_A_TX 0x10
 
+// The chip by its select pins, in the classic wiring the tests name them in
+// (A/B on bit 1, D/C on bit 2 of `off`).
+static uint8_t scc_rd(scc_t *s, uint32_t off) {
+    return scc_reg_read(s, ((off >> 1) & 1) ? 0 : 1, (off >> 2) & 1, false);
+}
+static void scc_wr(scc_t *s, uint32_t off, uint8_t value) {
+    scc_reg_write(s, ((off >> 1) & 1) ? 0 : 1, (off >> 2) & 1, value);
+}
+
 static void wr(scc_t *scc, uint32_t off, uint8_t reg, uint8_t value) {
-    const memory_interface_t *mi = scc_get_memory_interface(scc);
-    mi->write_uint8(scc, off, reg); // point at the register
-    mi->write_uint8(scc, off, value); // then write it
+    scc_wr(scc, off, reg); // point at the register
+    scc_wr(scc, off, value); // then write it
 }
 
 static uint8_t rd(scc_t *scc, uint32_t off, uint8_t reg) {
-    const memory_interface_t *mi = scc_get_memory_interface(scc);
-    mi->write_uint8(scc, off, reg); // point at the register
-    return (uint8_t)mi->read_uint8(scc, off);
+    scc_wr(scc, off, reg); // point at the register
+    return scc_rd(scc, off);
 }
 
 // Writes one byte to channel A's transmit buffer (WR8, the data port).
 static void send_a(scc_t *scc, uint8_t byte) {
-    scc_get_memory_interface(scc)->write_uint8(scc, CH_A_DATA, byte);
+    scc_wr(scc, CH_A_DATA, byte);
 }
 
 // A chip with interrupts on (WR9 MIE) and channel A in asynchronous mode
 // (WR4 $44: x16 clock, one stop bit), as the Lisa driver programs it.
 static scc_t *make_async(void) {
     g_irq = false;
-    scc_t *scc = scc_init(NULL, NULL, irq_sink, NULL, NULL);
+    scc_t *scc = scc_init(NULL, irq_sink, NULL);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_A_CTL, 9, 0x08); // MIE
     wr(scc, CH_A_CTL, 4, 0x44);
     return scc;
-}
-
-// The SCC decodes no 16/32-bit access: a wide read floats the bus to
-// all-ones with a log line.  A debugger's wide peek must read the same
-// all-ones WITHOUT it -- its peek slots used to be the logging read slots,
-// so a memory.dump across the chip logged a line per word.
-TEST(test_wide_peek_is_silent_open_bus) {
-    scc_t *scc = make_async();
-    const memory_interface_t *mi = scc_get_memory_interface(scc);
-    ASSERT_TRUE(mi->peek_uint16 && mi->peek_uint32);
-    ASSERT_TRUE(mi->peek_uint16 != mi->read_uint16); // not the logging read
-    ASSERT_TRUE(mi->peek_uint32 != mi->read_uint32);
-    ASSERT_EQ_INT(mi->peek_uint16(scc, CH_A_CTL), 0xFFFF);
-    ASSERT_TRUE(mi->peek_uint32(scc, CH_A_CTL) == 0xFFFFFFFFu);
-    ASSERT_EQ_INT(mi->read_uint16(scc, CH_A_CTL), 0xFFFF); // the guest's read: the same open bus
-    scc_delete(scc);
 }
 
 // A scratch path for an output file, unique per run.
@@ -299,7 +283,7 @@ TEST(test_reset_tx_pending_holds_until_next_char) {
     scc_t *scc = make_async();
     wr(scc, CH_A_CTL, 1, 0x02);
     ASSERT_TRUE(g_irq);
-    scc_get_memory_interface(scc)->write_uint8(scc, CH_A_CTL, 0x28); // Reset Tx Int Pending
+    scc_wr(scc, CH_A_CTL, 0x28); // Reset Tx Int Pending
     ASSERT_TRUE(!(g_irq));
     wr(scc, CH_A_CTL, 1, 0x00);
     wr(scc, CH_A_CTL, 1, 0x02);
@@ -386,7 +370,7 @@ TEST(test_line_send_is_paced) {
     static int fake_scheduler;
     g_irq = false;
     memset(&g_ev, 0, sizeof g_ev);
-    scc_t *scc = scc_init(NULL, (struct scheduler *)&fake_scheduler, irq_sink, NULL, NULL);
+    scc_t *scc = scc_init((struct scheduler *)&fake_scheduler, irq_sink, NULL);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_A_CTL, 9, 0x08); // MIE
     wr(scc, CH_A_CTL, 4, 0x44);
@@ -435,7 +419,7 @@ TEST(test_line_send_is_paced) {
 static scc_t *make_sdlc(struct scheduler *s) {
     g_irq = false;
     memset(&g_ev, 0, sizeof g_ev);
-    scc_t *scc = scc_init(NULL, s, irq_sink, NULL, NULL);
+    scc_t *scc = scc_init(s, irq_sink, NULL);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_B_CTL, 4, 0x20); // SDLC
     wr(scc, CH_B_CTL, 9, 0x0A);
@@ -445,12 +429,11 @@ static scc_t *make_sdlc(struct scheduler *s) {
 // Puts a 3-byte lapRTS in channel B's transmitter and ends it with WR0
 // "reset Tx underrun/EOM latch", as the driver does after its DMA stops.
 static void send_rts_b(scc_t *scc) {
-    const memory_interface_t *mi = scc_get_memory_interface(scc);
     wr(scc, CH_B_CTL, 5, 0x6B); // Tx enable, RTS, CRC
-    mi->write_uint8(scc, CH_B_DATA, 0xFF);
-    mi->write_uint8(scc, CH_B_DATA, 0x01);
-    mi->write_uint8(scc, CH_B_DATA, 0x84);
-    mi->write_uint8(scc, CH_B_CTL, 0xC0);
+    scc_wr(scc, CH_B_DATA, 0xFF);
+    scc_wr(scc, CH_B_DATA, 0x01);
+    scc_wr(scc, CH_B_DATA, 0x84);
+    scc_wr(scc, CH_B_CTL, 0xC0);
 }
 
 // With WR15 bit 6 set, the Tx Underrun/EOM latch rises -- and raises an
@@ -477,7 +460,7 @@ TEST(test_tx_eom_interrupt_waits_for_the_frame) {
     ASSERT_TRUE(rd(scc, CH_A_CTL, 3) & RR3_B_EXT);
     ASSERT_EQ_INT((int)scc_irq_channels(scc), 2); // channel B's source only
 
-    scc_get_memory_interface(scc)->write_uint8(scc, CH_B_CTL, 0x10); // Reset Ext/Status Interrupts
+    scc_wr(scc, CH_B_CTL, 0x10); // Reset Ext/Status Interrupts
     ASSERT_TRUE(!g_irq);
     ASSERT_EQ_INT((int)scc_irq_channels(scc), 0);
     scc_delete(scc);
@@ -518,7 +501,7 @@ TEST(test_end_of_frame_survives_the_crc_reads) {
     ASSERT_TRUE(rd(scc, CH_A_CTL, 3) & RR3_B_RX);
     ASSERT_TRUE(rd(scc, CH_B_CTL, 1) & RR1_EOF);
 
-    scc_get_memory_interface(scc)->write_uint8(scc, CH_B_CTL, 0x30); // Error Reset
+    scc_wr(scc, CH_B_CTL, 0x30); // Error Reset
     ASSERT_TRUE(!g_irq);
     ASSERT_TRUE(!(rd(scc, CH_A_CTL, 3) & RR3_B_RX));
     scc_delete(scc);
@@ -552,7 +535,6 @@ int main(void) {
     RUN(test_tx_eom_interrupt_waits_for_the_frame);
     RUN(test_tx_eom_latch_without_interrupt);
     RUN(test_end_of_frame_survives_the_crc_reads);
-    RUN(test_wide_peek_is_silent_open_bus);
     printf("[PASS] All scc_port tests passed\n");
     return 0;
 }

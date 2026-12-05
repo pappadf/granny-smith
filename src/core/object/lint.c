@@ -70,7 +70,18 @@ static void lint_member(struct object *o, const member_t *m, const char *path, b
     cx->path = path;
     object_member_doc_gaps(m, lint_gap, cx);
     for (size_t e = 0; cx->example_ok && m->examples && m->examples[e]; e++) {
-        if (!cx->example_ok(m->examples[e])) {
+        // A member several objects share (a bus's verbs, an MMU's) shows one
+        // object's path in its examples; it is checked at this object's, by
+        // putting `path` in place of the example's own path to the member.
+        const char *ex = m->examples[e];
+        char at[1024];
+        size_t nlen = strlen(m->name);
+        const char *sp = strpbrk(ex, " (");
+        size_t plen = sp ? (size_t)(sp - ex) : strlen(ex);
+        if (plen > nlen && ex[plen - nlen - 1] == '.' && strncmp(ex + plen - nlen, m->name, nlen) == 0 &&
+            snprintf(at, sizeof at, "%s%s", path, ex + plen) < (int)sizeof at)
+            ex = at;
+        if (!cx->example_ok(ex)) {
             char rule[300];
             snprintf(rule, sizeof(rule), "example does not resolve: %s", m->examples[e]);
             report(cx, path, rule);

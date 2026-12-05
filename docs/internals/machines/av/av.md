@@ -170,7 +170,7 @@ beyond the emulator's AppleTalk network (no host network bridge: the cable carri
 built-in AppleTalk servers only), and NuBus cards in the AV slots.  The DSP3210 **is** modelled — a live core
 executing Apple's RTM kernel out of the ROM ([dsp.md](dsp.md)) — as is the
 Singer sound datapath in both directions ([singer.md](singer.md):
-`machine.sound` with the golden-WAV capture sink, and `machine.audioin`,
+`machine.sound` with the golden-WAV capture sink, and `machine.board.psc.sound.audioin`,
 the emulator's first microphone surface).  Video *input* is modelled — the
 digitizer, its capture path and the browser webcam feed are
 [vdc.md](vdc.md); capture is no longer mute: the boot chime and Singer

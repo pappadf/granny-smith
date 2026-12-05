@@ -221,7 +221,7 @@ struct object *machine_object(void) {
 // eject is refused, default_block_size is what a bus reset restores to, and
 // loopback is whether the diagnostic card is fitted.
 TEST(test_device_state_survives_a_round_trip) {
-    scsi_t *a = scsi_init_named(NULL, NULL, NULL, "scsi");
+    scsi_t *a = scsi_init_named(NULL, NULL, "scsi");
     ASSERT_TRUE(a != NULL);
     scsi_add_device(a, 3, "SONY", "CD-ROM CDU-8002", "1.8g", NULL, scsi_dev_cdrom, 2048, true);
 
@@ -242,7 +242,9 @@ TEST(test_device_state_survives_a_round_trip) {
     scsi_checkpoint(a, (checkpoint_t *)1);
     cp_rewind();
 
-    scsi_t *b = scsi_init_named(NULL, (checkpoint_t *)1, NULL, "scsi");
+    scsi_t *b = scsi_init_named(NULL, NULL, "scsi");
+
+    scsi_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
 
     ASSERT_EQ_INT(b->devices[3].sense.key, SENSE_UNIT_ATTENTION);
@@ -269,8 +271,8 @@ TEST(test_device_state_survives_a_round_trip) {
 // has to come back in it, or the restored machine starts accepting payload the
 // target never asked for.
 TEST(test_a_pending_data_out_settle_survives_a_round_trip) {
-    scsi_t *a = scsi_init_named(NULL, NULL, NULL, "scsi");
-    ASSERT_TRUE(scsi_5380_attach(a, NULL) != NULL);
+    scsi_t *a = scsi_init_named(NULL, NULL, "scsi");
+    ASSERT_TRUE(scsi_5380_attach(a) != NULL);
     a->bus.phase = scsi_data_out; // phase lines valid...
     a->bus.data_out_pending = true;
     a->bus.data_out_ready_cy = 0x1234ABCDu;
@@ -280,8 +282,9 @@ TEST(test_a_pending_data_out_settle_survives_a_round_trip) {
     scsi_checkpoint(a, (checkpoint_t *)1);
     cp_rewind();
 
-    scsi_t *b = scsi_init_named(NULL, (checkpoint_t *)1, NULL, "scsi");
-    ASSERT_TRUE(scsi_5380_attach(b, (checkpoint_t *)1) != NULL);
+    scsi_t *b = scsi_init_named(NULL, NULL, "scsi");
+    ASSERT_TRUE(scsi_5380_attach(b) != NULL);
+    scsi_load(b, (checkpoint_t *)1);
 
     ASSERT_EQ_INT((int)b->bus.phase, (int)scsi_data_out);
     ASSERT_TRUE(b->bus.data_out_pending);
@@ -296,8 +299,8 @@ TEST(test_a_pending_data_out_settle_survives_a_round_trip) {
 // restores a chip that says it is driving no interrupt and has no transfer in
 // flight, whatever it was actually doing.
 TEST(test_5380_state_survives_a_round_trip) {
-    scsi_t *a = scsi_init_named(NULL, NULL, NULL, "scsi");
-    ASSERT_TRUE(scsi_5380_attach(a, NULL) != NULL);
+    scsi_t *a = scsi_init_named(NULL, NULL, "scsi");
+    ASSERT_TRUE(scsi_5380_attach(a) != NULL);
     a->chip5380->reg.mr = MR_DMA;
     a->chip5380->reg.icr = ICR_ACK;
     a->chip5380->end_of_dma = true;
@@ -308,8 +311,9 @@ TEST(test_5380_state_survives_a_round_trip) {
     scsi_checkpoint(a, (checkpoint_t *)1);
     cp_rewind();
 
-    scsi_t *b = scsi_init_named(NULL, (checkpoint_t *)1, NULL, "scsi");
-    ASSERT_TRUE(scsi_5380_attach(b, (checkpoint_t *)1) != NULL);
+    scsi_t *b = scsi_init_named(NULL, NULL, "scsi");
+    ASSERT_TRUE(scsi_5380_attach(b) != NULL);
+    scsi_load(b, (checkpoint_t *)1);
 
     ASSERT_EQ_INT(b->chip5380->reg.mr, MR_DMA);
     ASSERT_EQ_INT(b->chip5380->reg.icr, ICR_ACK);
@@ -331,7 +335,7 @@ TEST(test_5380_state_survives_a_round_trip) {
 // while size < max, so a restored max beyond the allocation was an OOB heap
 // write: the buffer must cover max, and an inconsistent triple must fail.
 TEST(test_restored_transfer_buffer_covers_its_max) {
-    scsi_t *a = scsi_init_named(NULL, NULL, NULL, "scsi");
+    scsi_t *a = scsi_init_named(NULL, NULL, "scsi");
     a->bus.phase = scsi_data_out;
     a->buf.max = a->buf.cap * 4; // as if a large WRITE(10) were mid-DATA-OUT
     a->buf.size = 0;
@@ -341,7 +345,8 @@ TEST(test_restored_transfer_buffer_covers_its_max) {
     scsi_checkpoint(a, (checkpoint_t *)1);
     cp_rewind();
     g_cp_errors = 0;
-    scsi_t *b = scsi_init_named(NULL, (checkpoint_t *)1, NULL, "scsi");
+    scsi_t *b = scsi_init_named(NULL, NULL, "scsi");
+    scsi_load(b, (checkpoint_t *)1);
     ASSERT_EQ_INT(g_cp_errors, 0);
     ASSERT_TRUE(b->buf.cap >= b->buf.max);
     scsi_delete(b);
@@ -351,7 +356,8 @@ TEST(test_restored_transfer_buffer_covers_its_max) {
     cp_reset();
     scsi_checkpoint(a, (checkpoint_t *)1);
     cp_rewind();
-    b = scsi_init_named(NULL, (checkpoint_t *)1, NULL, "scsi");
+    b = scsi_init_named(NULL, NULL, "scsi");
+    scsi_load(b, (checkpoint_t *)1);
     ASSERT_EQ_INT(g_cp_errors, 1);
     ASSERT_TRUE(b->buf.size == 0 && b->buf.cap >= b->buf.max);
     g_cp_errors = 0;
@@ -364,7 +370,7 @@ TEST(test_restored_transfer_buffer_covers_its_max) {
 // A bus with no 5380 -- a Quadra, a PowerMac -- writes no chip block, and the
 // restore must not go looking for one.
 TEST(test_busless_round_trip_is_symmetric) {
-    scsi_t *a = scsi_init_named(NULL, NULL, NULL, "scsi");
+    scsi_t *a = scsi_init_named(NULL, NULL, "scsi");
     scsi_add_device(a, 0, "GS", "SCRATCH", "1.0", NULL, scsi_dev_hd, 512, false);
     a->devices[0].sense.key = SENSE_NOT_READY;
     a->devices[0].sense.asc = ASC_SONY_CADDY_NOT_INSERTED;
@@ -374,7 +380,9 @@ TEST(test_busless_round_trip_is_symmetric) {
     size_t written = s_cp_w;
     cp_rewind();
 
-    scsi_t *b = scsi_init_named(NULL, (checkpoint_t *)1, NULL, "scsi");
+    scsi_t *b = scsi_init_named(NULL, NULL, "scsi");
+
+    scsi_load(b, (checkpoint_t *)1);
     ASSERT_EQ_INT(b->devices[0].sense.key, SENSE_NOT_READY);
     ASSERT_EQ_INT(b->devices[0].sense.asc, ASC_SONY_CADDY_NOT_INSERTED);
     ASSERT_TRUE(b->chip5380 == NULL);
@@ -413,11 +421,11 @@ static void dummy_irq(void *ctx, bool level) {
 }
 
 TEST(test_53c96_writes_no_host_pointers) {
-    scsi_t *bus = scsi_init_named(NULL, NULL, NULL, "scsi");
-    scsi_53c96_t *c = scsi_53c96_init(NULL, 25000000, NULL);
+    scsi_t *bus = scsi_init_named(NULL, NULL, "scsi");
+    scsi_53c96_t *c = scsi_53c96_init(NULL, 25000000);
     ASSERT_TRUE(c != NULL);
     scsi_53c96_attach_bus(c, bus);
-    scsi_53c96_set_irq_callback(c, dummy_irq, bus);
+    line_connect(scsi_53c96_irq_line(c), dummy_irq, bus, NULL);
 
     cp_reset();
     scsi_53c96_checkpoint(c, (checkpoint_t *)1);
@@ -436,7 +444,7 @@ TEST(test_53c96_writes_no_host_pointers) {
 // scsi_53c96 is private to its translation unit -- which is the right way to
 // test it anyway: these are the bytes a driver can actually observe.
 TEST(test_53c96_state_survives_a_round_trip) {
-    scsi_53c96_t *a = scsi_53c96_init(NULL, 25000000, NULL);
+    scsi_53c96_t *a = scsi_53c96_init(NULL, 25000000);
     ASSERT_TRUE(a != NULL);
     scsi_53c96_write(a, 0x8, 0x47); // Config 1: bus ID + parity enables
     scsi_53c96_write(a, 0xB, 0x08); // Config 2: SCSI-2 features
@@ -448,7 +456,8 @@ TEST(test_53c96_state_survives_a_round_trip) {
     scsi_53c96_checkpoint(a, (checkpoint_t *)1);
     cp_rewind();
 
-    scsi_53c96_t *b = scsi_53c96_init(NULL, 25000000, (checkpoint_t *)1);
+    scsi_53c96_t *b = scsi_53c96_init(NULL, 25000000);
+    scsi_53c96_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     ASSERT_EQ_INT(scsi_53c96_read(b, 0x8), 0x47);
     ASSERT_EQ_INT(scsi_53c96_read(b, 0xB), 0x08);
@@ -470,7 +479,7 @@ static void dummy_seltmo(void *ctx) {
 }
 
 TEST(test_armed_select_timeout_does_not_cross_a_checkpoint) {
-    scsi_t *a = scsi_init_named(NULL, NULL, NULL, "scsi");
+    scsi_t *a = scsi_init_named(NULL, NULL, "scsi");
     ASSERT_TRUE(a != NULL);
     // Set the fields directly: with no scheduler under the suite the arming
     // helper reports immediately rather than leaving anything armed, which is
@@ -486,7 +495,8 @@ TEST(test_armed_select_timeout_does_not_cross_a_checkpoint) {
     ASSERT_TRUE(!stream_contains_pointer(a));
 
     cp_rewind();
-    scsi_t *b = scsi_init_named(NULL, (checkpoint_t *)1, NULL, "scsi");
+    scsi_t *b = scsi_init_named(NULL, NULL, "scsi");
+    scsi_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b->seltmo_fn == NULL);
     ASSERT_TRUE(b->seltmo_ctx == NULL);
 
@@ -499,26 +509,28 @@ TEST(test_armed_select_timeout_does_not_cross_a_checkpoint) {
 TEST(test_a_restore_brings_the_cd_drives_back) {
     static const scsi_cd_drive_t drive = {
         .vendor = "SONY", .product = "CD-ROM CDU-8002", .revision = "1.8g", .block_size = 2048};
-    scsi_t *a = scsi_init_named(NULL, NULL, NULL, "scsi");
+    scsi_t *a = scsi_init_named(NULL, NULL, "scsi");
     ASSERT_TRUE(a != NULL);
     scsi_add_cd_drive(a, 3, &drive);
     cp_reset();
     scsi_checkpoint(a, (checkpoint_t *)1);
     cp_rewind();
     g_cp_errors = 0;
-    scsi_t *b = scsi_init_named(NULL, (checkpoint_t *)1, NULL, "scsi");
+    scsi_t *b = scsi_init_named(NULL, NULL, "scsi");
+    scsi_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     ASSERT_EQ_INT(g_cp_errors, 0);
     ASSERT_TRUE(b->devices[3].type == scsi_dev_cdrom);
     scsi_delete(b);
     scsi_delete(a);
 
-    scsi_t *c = scsi_init_named(NULL, NULL, NULL, "scsi"); // a bus with no CD drive
+    scsi_t *c = scsi_init_named(NULL, NULL, "scsi"); // a bus with no CD drive
     ASSERT_TRUE(c != NULL);
     cp_reset();
     scsi_checkpoint(c, (checkpoint_t *)1);
     cp_rewind();
-    scsi_t *d = scsi_init_named(NULL, (checkpoint_t *)1, NULL, "scsi");
+    scsi_t *d = scsi_init_named(NULL, NULL, "scsi");
+    scsi_load(d, (checkpoint_t *)1);
     ASSERT_TRUE(d != NULL);
     ASSERT_EQ_INT(g_cp_errors, 0);
     ASSERT_TRUE(d->devices[3].type != scsi_dev_cdrom);
@@ -530,14 +542,15 @@ TEST(test_a_restore_brings_the_cd_drives_back) {
 // must find it again from the INQUIRY identity it did save: an AppleCD 600i
 // comes back answering as a SCSI-2 tray drive, not as the default SONY.
 TEST(test_a_restore_keeps_the_cd_drive_model) {
-    scsi_t *a = scsi_init_named(NULL, NULL, NULL, "scsi");
+    scsi_t *a = scsi_init_named(NULL, NULL, "scsi");
     ASSERT_TRUE(a != NULL);
     scsi_add_cd_drive(a, 3, &scsi_cd_drive_applecd_600i);
     cp_reset();
     scsi_checkpoint(a, (checkpoint_t *)1);
     cp_rewind();
     g_cp_errors = 0;
-    scsi_t *b = scsi_init_named(NULL, (checkpoint_t *)1, NULL, "scsi");
+    scsi_t *b = scsi_init_named(NULL, NULL, "scsi");
+    scsi_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     ASSERT_EQ_INT(g_cp_errors, 0);
     ASSERT_TRUE(scsi_cd_drive_at(b, 3) == &scsi_cd_drive_applecd_600i);

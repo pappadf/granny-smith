@@ -132,7 +132,12 @@ struct via {
 
     /* Pointers and interfaces last */
     struct scheduler *scheduler;
-    memory_map_t *memory_map;
+
+    // The two ports' pins (line.h): the board's pulls, the level last
+    // published (saved after the prefix, via_checkpoint) and the receivers.
+    port8_t out[2];
+    // The IRQ output: a computed line (IFR bit 7), its receiver the board.
+    line_t irq;
 
     // Per-instance callback routing for output signals and interrupts
     via_output_fn output_cb;
@@ -183,6 +188,38 @@ static uint64_t via_cycles_to_cpu(via_t *via, uint64_t phi2_ticks) {
     return (phi2_ticks * via->ff_den + via->ff_num - 1) / via->ff_num;
 }
 
+// A port's register write: its pins' new level reaches the board if it
+// changed (port8_publish), and a written pulse fires if the board asked
+// for one.
+static void publish(via_t *restrict via, int port) {
+    port8_publish(&via->out[port], via->ports[port].output, via->ports[port].direction);
+}
+
+// The port receivers' trampolines: the board's handler takes the port.
+static void port_a_changed(void *ctx, uint8_t level, uint8_t changed) {
+    via_t *via = (via_t *)ctx;
+    (void)changed;
+    via->output_cb(via->cb_context, PORT_A, level);
+}
+static void port_b_changed(void *ctx, uint8_t level, uint8_t changed) {
+    via_t *via = (via_t *)ctx;
+    (void)changed;
+    via->output_cb(via->cb_context, PORT_B, level);
+}
+
+// Hand both ports' current levels to the board, whether or not they changed:
+// the restore's fix-up (via_redrive_outputs), never the run-time path.
+static void redrive(via_t *restrict via) {
+    for (int p = 0; p < 2; p++)
+        via->output_cb(via->cb_context, (uint8_t)p,
+                       port8_level(&via->out[p], via->ports[p].output, via->ports[p].direction));
+}
+
+// The IRQ line's level: IFR bit 7.
+static bool irq_level(void *drv) {
+    return (((via_t *)drv)->ifr >> 7) & 1;
+}
+
 // Update the interrupt flag register and invoke IRQ callback if aggregate changes
 static void update_ifr(via_t *restrict via, uint8_t new_ifr) {
     // Bit 7 of IFR is the aggregate "any-enabled-flag-set" bit: set if any of
@@ -192,11 +229,10 @@ static void update_ifr(via_t *restrict via, uint8_t new_ifr) {
     uint8_t flags = new_ifr & 0x7F;
     new_ifr = (flags & via->ier) ? (flags | 0x80) : flags;
 
-    if ((via->ifr ^ new_ifr) & 0x80) {
-        via->irq_cb(via->cb_context, new_ifr >> 7 & 1);
-    }
-
+    bool changed = ((via->ifr ^ new_ifr) & 0x80) != 0;
     via->ifr = new_ifr;
+    if (changed && via->irq.on_change)
+        via->irq.on_change(via->irq.rx, line_get(&via->irq));
 }
 
 // Read the current value of a VIA timer counter (accounting for elapsed time)
@@ -231,7 +267,7 @@ static void t1_set_pb7(via_t *restrict via, bool level) {
     if (now == old)
         return;
     via->ports[PORT_B].output = now;
-    via->output_cb(via->cb_context, PORT_B, now & via->ports[PORT_B].direction);
+    publish(via, PORT_B);
 }
 
 // Arm a VIA timer with the specified counter value and callback.
@@ -449,23 +485,13 @@ static inline bool generic_reg_log(unsigned rs) {
     return rs != T1C_L && rs != T1C_H && rs != T2C_L && rs != T2C_H;
 }
 
-// A register read: the guest's, or an inspection's (`peek`), which reports the
-// same value but clears no IFR flag and pulses no handshake.
-static uint8_t via_reg_read(via_t *via, uint32_t addr, bool peek) {
+// A register read by RS3..RS0: the guest's, or an inspection's (`peek`),
+// which reports the same value but clears no IFR flag and pulses no
+// handshake.
+uint8_t via_reg_read(via_t *via, unsigned rs, bool peek) {
     uint8_t ret = 0;
-    uint8_t rs = (addr >> 9) & 15; // register select
+    rs &= 15; // four select pins
 
-    // VIA is on the upper byte of the 16-bit wide data bus, so the odd
-    // halves of its cells are not the chip.  A guest — or a debugger's
-    // memory scan — may read one anyway, and that is not the emulator's
-    // business to die over: the bus floats and reads back as the last
-    // thing on it, which this model has always presented as zero.
-    if (addr & 1) {
-        LOG(3, "odd-address read at $%08X: the VIA is on the upper byte only", addr);
-        return 0;
-    }
-
-    // VIA's 4 RS (register select) lines are connected to line 9-12 of the address bus
     switch (rs) {
     case ORB_IRB:
         ret = read_port(via, PORT_B, peek);
@@ -570,41 +596,25 @@ static uint8_t via_reg_read(via_t *via, uint32_t addr, bool peek) {
     return ret;
 }
 
-static uint8_t via_read_uint8(void *via, uint32_t addr) {
-    return via_reg_read(via, addr, false);
-}
-static uint8_t via_peek_uint8(void *via, uint32_t addr) {
-    return via_reg_read(via, addr, true);
-}
+// A register write by RS3..RS0.
+void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
+    rs &= 15; // four select pins
 
-// Memory-mapped write handler for VIA registers
-static void via_write_uint8(void *v, uint32_t addr, uint8_t value) {
-    via_t *via = (via_t *)v;
-    uint8_t rs = (addr >> 9) & 15; // register select
-
-    // The odd halves of the VIA's cells are not the chip (see the read
-    // side): the write goes nowhere rather than taking the emulator down.
-    if (addr & 1) {
-        LOG(3, "odd-address write at $%08X = $%02X: the VIA is on the upper byte only", addr, value);
-        return;
-    }
-
-    // VIA's 4 RS (register select)lines are connected to line 9-12 of the address bus
     switch (rs) {
     case ORB_IRB:
         via->ports[PORT_B].output = value;
-        via->output_cb(via->cb_context, 1, via->ports[PORT_B].output & via->ports[PORT_B].direction);
+        publish(via, PORT_B);
         update_ifr(via, via->ifr & (uint8_t)~port_access_ifr_clear_mask(via, PORT_B));
         break;
 
     case DDRB:
         via->ports[PORT_B].direction = value;
-        via->output_cb(via->cb_context, 1, via->ports[PORT_B].output & via->ports[PORT_B].direction);
+        publish(via, PORT_B);
         break;
 
     case DDRA:
         via->ports[PORT_A].direction = value;
-        via->output_cb(via->cb_context, 0, via->ports[PORT_A].output & via->ports[PORT_A].direction);
+        publish(via, PORT_A);
         break;
 
     case T1C_L: {
@@ -734,7 +744,7 @@ static void via_write_uint8(void *v, uint32_t addr, uint8_t value) {
         // unless the PCR selects an independent input (port_access_ifr_clear_mask).
         // Handshaked access pulses CA2/PSTRB → a hooked device latches the byte.
         via->ports[PORT_A].output = value;
-        via->output_cb(via->cb_context, 0, via->ports[PORT_A].output & via->ports[PORT_A].direction);
+        publish(via, PORT_A);
         if (via->porta_write)
             via->porta_write(via->porta_ctx, value, true);
         update_ifr(via, via->ifr & (uint8_t)~port_access_ifr_clear_mask(via, PORT_A));
@@ -743,7 +753,7 @@ static void via_write_uint8(void *v, uint32_t addr, uint8_t value) {
     case ORA:
         // Register 15: Write Port A WITHOUT handshake — no flag clearing, no PSTRB.
         via->ports[PORT_A].output = value;
-        via->output_cb(via->cb_context, 0, via->ports[PORT_A].output & via->ports[PORT_A].direction);
+        publish(via, PORT_A);
         if (via->porta_write)
             via->porta_write(via->porta_ctx, value, false);
         break;
@@ -756,42 +766,15 @@ static void via_write_uint8(void *v, uint32_t addr, uint8_t value) {
         LOG(2, "Write register %s=0x%02x", via_reg_names[rs], value);
 }
 
-// The VIA is an 8-bit peripheral on the upper byte of the bus, so a wider
-// access is not something it answers -- but it is also not something to die
-// over.  A guest, a debugger's memory scan, a `memory.peek width=w` or a memory
-// logpoint may issue one, and on the Plus and the Lisa the VIA sits directly in
-// the memory map where any of those reach it.  Compose from the byte handlers
-// the way the RBV does (rbv.c) and log at level 3: the odd byte of each pair
-// falls to via_read_uint8's own odd-address path, which is the floating upper
-// byte the hardware presents.  These used to be GS_ASSERT(0), which took the
-// emulator down on a debugger read -- and contradicted the odd-byte policy this
-// same file argues for eleven lines above it.
-
-// 16-bit read: two byte reads, big-endian, VIA on the even (upper) byte.
-static uint16_t via_read_uint16(void *via, uint32_t addr) {
-    LOG(3, "16-bit read at $%08X: the VIA is 8-bit; composing from byte reads", addr);
-    return (uint16_t)((via_read_uint8(via, addr) << 8) | via_read_uint8(via, addr + 1));
+// The register port's entries (reg_port.h): one-jump adapters, since the
+// typed functions take a via_t.
+static uint8_t via_port_read(void *chip, unsigned reg, bool peek) {
+    return via_reg_read((via_t *)chip, reg, peek);
 }
-
-// 32-bit read: two word reads.
-static uint32_t via_read_uint32(void *via, uint32_t addr) {
-    LOG(3, "32-bit read at $%08X: the VIA is 8-bit; composing from byte reads", addr);
-    return ((uint32_t)via_read_uint16(via, addr) << 16) | via_read_uint16(via, addr + 2);
+static void via_port_write(void *chip, unsigned reg, uint8_t value) {
+    via_reg_write((via_t *)chip, reg, value);
 }
-
-// 16-bit write: two byte writes, big-endian.
-static void via_write_uint16(void *via, uint32_t addr, uint16_t value) {
-    LOG(3, "16-bit write at $%08X = $%04X: the VIA is 8-bit; splitting into byte writes", addr, value);
-    via_write_uint8(via, addr, (uint8_t)(value >> 8));
-    via_write_uint8(via, addr + 1, (uint8_t)value);
-}
-
-// 32-bit write: two word writes.
-static void via_write_uint32(void *via, uint32_t addr, uint32_t value) {
-    LOG(3, "32-bit write at $%08X = $%08X: the VIA is 8-bit; splitting into byte writes", addr, value);
-    via_write_uint16(via, addr, (uint16_t)(value >> 16));
-    via_write_uint16(via, addr + 2, (uint16_t)value);
-}
+const reg_port8_t via_reg_port = {.read = via_port_read, .write = via_port_write};
 
 // ============================================================================
 // Lifecycle: Constructor
@@ -876,22 +859,9 @@ void via_reset(via_t *restrict via) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(via_t, scheduler);
 
-// The VIA's register window; every instance shares it (the chip rides
-// beside it at the mapping)
-static const memory_interface_t via_iface = {
-    .read_uint8 = via_read_uint8,
-    .read_uint16 = via_read_uint16,
-    .read_uint32 = via_read_uint32,
-    .peek_uint8 = via_peek_uint8, // wider peeks compose
-    .write_uint8 = via_write_uint8,
-    .write_uint16 = via_write_uint16,
-    .write_uint32 = via_write_uint32,
-};
-
 // Initialize a new VIA instance with callbacks and optional checkpoint restoration
-via_t *via_init(memory_map_t *restrict map, struct scheduler *scheduler, uint8_t freq_factor, const char *name,
-                via_output_fn output_cb, via_shift_out_fn shift_cb, via_irq_fn irq_cb, void *cb_context,
-                checkpoint_t *checkpoint) {
+via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *name, via_output_fn output_cb,
+                via_shift_out_fn shift_cb, via_irq_fn irq_cb, void *cb_context) {
     via_t *via = (via_t *)malloc(sizeof(via_t));
     if (via == NULL)
         return NULL;
@@ -908,6 +878,9 @@ via_t *via_init(memory_map_t *restrict map, struct scheduler *scheduler, uint8_t
     via->shift_cb = shift_cb;
     via->irq_cb = irq_cb;
     via->cb_context = cb_context;
+    via->out[PORT_A] = (port8_t){.fn = port_a_changed, .ctx = via};
+    via->out[PORT_B] = (port8_t){.fn = port_b_changed, .ctx = via};
+    via->irq = (line_t){.compute = irq_level, .drv = via, .on_change = irq_cb, .rx = cb_context};
 
     // Both ports idle high, and so do all four control lines.  This is the
     // 6522 at power-on with the pull-ups every Macintosh board fits: nothing
@@ -944,24 +917,6 @@ via_t *via_init(memory_map_t *restrict map, struct scheduler *scheduler, uint8_t
     scheduler_new_event_type(scheduler, event_name, via, "t2", &t2_callback);
     scheduler_new_event_type(scheduler, event_name, via, "sr", &sr_shift_complete_callback);
 
-    // Register with memory map if provided (NULL = machine handles registration)
-    if (map)
-        memory_map_add(map, 0x00E80000, 0x00080000, "via", &via_iface, via);
-
-    // Load from checkpoint if provided
-    if (checkpoint) {
-        checkpoint_load_prefix(checkpoint, via, via_t);
-
-        // After restoring raw register bits, recompute aggregated IFR bit 7 and
-        // re-drive the CPU IRQ line based on IER/IFR state.
-        update_ifr(via, via->ifr);
-
-        // Re-drive the external outputs so connected devices reflect restored state.
-        via->output_cb(via->cb_context, PORT_A, via->ports[PORT_A].output & via->ports[PORT_A].direction);
-        via->output_cb(via->cb_context, PORT_B, via->ports[PORT_B].output & via->ports[PORT_B].direction);
-        LOG(1, "via_init: restored from checkpoint IFR=0x%02x", (unsigned)via->ifr);
-    }
-
     // Object-tree binding — instance_data is the via_t itself; ports are
     // attached as named children. Both child member tables share the same
     // class descriptors (via_port_a_class / via_port_b_class) — the channel
@@ -982,15 +937,34 @@ via_t *via_init(memory_map_t *restrict map, struct scheduler *scheduler, uint8_t
     return via;
 }
 
+// Load the VIA's saved state over it as built: its registers, the level each
+// port last published, then the IRQ line and -- the boards' fix-up -- the
+// ports' levels re-driven.
+void via_load(via_t *via, checkpoint_t *checkpoint) {
+    checkpoint_load_prefix(checkpoint, via, via_t);
+    // The level each port last published: the driver's state, restored
+    // without calling the receiver (port8_restore).
+    for (int p = 0; p < 2; p++) {
+        uint8_t seen = 0, known = 0;
+        system_read_checkpoint_data(checkpoint, &seen, sizeof seen);
+        system_read_checkpoint_data(checkpoint, &known, sizeof known);
+        port8_restore(&via->out[p], seen, known != 0);
+    }
+
+    // After restoring raw register bits, recompute aggregated IFR bit 7 and
+    // re-drive the CPU IRQ line based on IER/IFR state.
+    update_ifr(via, via->ifr);
+
+    // The outputs are not re-driven here: the load runs once the machine is
+    // built, before the devices on the ports are loaded.  A board whose
+    // copies of what the ports drive are not saved yet re-drives them in a
+    // step once they are (via_redrive_outputs).
+    LOG(1, "via_load: restored from checkpoint IFR=0x%02x", (unsigned)via->ifr);
+}
+
 // ============================================================================
 // Accessors
 // ============================================================================
-
-// Return the VIA's memory-mapped I/O interface for machine-level address decode
-const memory_interface_t *via_get_memory_interface(via_t *via) {
-    (void)via; // one table serves every instance
-    return &via_iface;
-}
 
 // === Read-only views for the object model ===================================
 
@@ -1075,11 +1049,30 @@ void via_checkpoint(via_t *restrict via, checkpoint_t *checkpoint) {
     if (!via || !checkpoint)
         return;
     checkpoint_save_prefix(checkpoint, via, via_t);
+    for (int p = 0; p < 2; p++) {
+        uint8_t known = via->out[p].known ? 1 : 0;
+        system_write_checkpoint_data(checkpoint, &via->out[p].seen, sizeof via->out[p].seen);
+        system_write_checkpoint_data(checkpoint, &known, sizeof known);
+    }
 }
 
 // ============================================================================
 // Operations (Public API)
 // ============================================================================
+
+// The board's pulls on a port's pins (line.h): what an undriven pin reads.
+void via_set_port_pull(via_t *via, unsigned port, uint8_t pull) {
+    if (via && port < 2)
+        via->out[port].pull = pull;
+}
+
+// A pulse on every write of a port's output or direction register.
+void via_set_port_written(via_t *via, unsigned port, void (*fn)(void *ctx, uint8_t out, uint8_t ddr), void *ctx) {
+    if (via && port < 2) {
+        via->out[port].written = fn;
+        via->out[port].written_ctx = ctx;
+    }
+}
 
 // Helper to re-drive outputs after dependent devices are initialized (e.g., floppy)
 void via_redrive_outputs(via_t *via) {
@@ -1087,8 +1080,7 @@ void via_redrive_outputs(via_t *via) {
         return;
     LOG(2, "via_redrive_outputs: ORA=0x%02x ORB=0x%02x", via->ports[PORT_A].output & via->ports[PORT_A].direction,
         via->ports[PORT_B].output & via->ports[PORT_B].direction);
-    via->output_cb(via->cb_context, PORT_A, via->ports[PORT_A].output & via->ports[PORT_A].direction);
-    via->output_cb(via->cb_context, PORT_B, via->ports[PORT_B].output & via->ports[PORT_B].direction);
+    redrive(via);
 }
 
 void via_set_porta_hooks(via_t *via, via_porta_read_fn read_fn, via_porta_write_fn write_fn, void *ctx) {
@@ -1374,9 +1366,25 @@ static const member_t via_members[] = {
      .attr = {.type = VK_UINT, .get = via_attr_freq_factor, .set = NULL}                         },
 };
 
+// The VIA's lifecycle: its block, saved and loaded over it as built.
+static void via_class_life_save(void *self, checkpoint_t *cp) {
+    via_checkpoint((via_t *)self, cp);
+}
+static void via_class_life_load(void *self, checkpoint_t *cp) {
+    via_load((via_t *)self, cp);
+}
+static const object_life_t via_class_life = {.save = via_class_life_save, .load = via_class_life_load};
+
 static const class_desc_t via_class = {
-    .name = "via",
+    .life = &via_class_life,
+    .name = "via6522",
+    .role = "via",
     .doc = "A 6522 VIA: timers, shift register, interrupt flags, ports a and b",
     .members = via_members,
     .n_members = sizeof(via_members) / sizeof(via_members[0]),
 };
+
+// The node in the machine's tree (see the header).
+struct object *via_object(via_t *self) {
+    return self ? self->object : NULL;
+}

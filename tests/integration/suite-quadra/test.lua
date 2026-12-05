@@ -39,6 +39,14 @@
 
 local mac = dofile("../lib/mac.lua")
 
+-- The internal SCSI bus: machine.scsi[0] on the MCU boards (Q700, Q900,
+-- Q950), machine.scsi on the others.
+local function scsi_bus()
+    local id = machine.id
+    if id == "q700" or id == "q900" or id == "q950" then return machine.scsi[0].bus end
+    return machine.scsi.bus
+end
+
 local disk_tools_71 = "../../data/systems/SSW-7.1-1.4M/Disk Tools.img"
 local disk_tools_76 = "../../data/systems/SSW-7.6-1.4M/Disk Tools 1.img"
 local hd_71 = "../../data/systems/system_7_1_20mb_24ac_cd_32bit.img"
@@ -87,15 +95,15 @@ local q950_rom = "../../data/roms/q950-3dc27823.rom"
 local function row_q700_chime()
     machine.boot{model = "q700", ram = 8192, rom = quadra_rom}
     machine.sound.capture.start()
-    scheduler.run(120000000)
+    machine.scheduler.run(120000000)
     machine.sound.capture.stop()
     assert(machine.sound.capture.frames == 62104, F"q700-chime: capture length ${machine.sound.capture.frames}, want 62104 (bit-reproducible across processes — a change here is a real change)")
-    assert(debug.mac.globals.read("MemTop") == 0x800000, "q700-chime: RAM sizing wrong")
-    assert(debug.mac.globals.read("ROMBase") == 0x40800000, "q700-chime: ROMBase wrong")
-    local t0 = debug.mac.globals.read("Ticks")
-    scheduler.run(10000000)
-    assert(debug.mac.globals.read("Ticks") > t0, "q700-chime: Ticks stalled")
-    mac.report_perf("suite-quadra/q700-chime", scheduler.instr_count)
+    assert(machine.debug.mac.globals.read("MemTop") == 0x800000, "q700-chime: RAM sizing wrong")
+    assert(machine.debug.mac.globals.read("ROMBase") == 0x40800000, "q700-chime: ROMBase wrong")
+    local t0 = machine.debug.mac.globals.read("Ticks")
+    machine.scheduler.run(10000000)
+    assert(machine.debug.mac.globals.read("Ticks") > t0, "q700-chime: Ticks stalled")
+    mac.report_perf("suite-quadra/q700-chime", machine.scheduler.instr_count)
 end
 
 -- ---- q700-71-fd -------------------------------------------------------------
@@ -112,15 +120,15 @@ local function boot_q700_fd()
     return spent
 end
 local function row_q700_71_fd()
-    local t0 = scheduler.host_user_ns
+    local t0 = machine.scheduler.host_user_ns
     boot_q700_fd()
     -- ADB alive: a mouse move changes the frame (cursor redraw).
     local before = machine.screen.checksum()
-    machine.adb.mouse.move(320, 240)
+    machine.input.mouse.move(320, 240)
     mac.wait_change(before, 60000000)
     mac.mips_floor("q700-71-fd", t0, 3)
     mac.report_row("7.1", "dafb", "fd-boot swim-direct")
-    mac.report_perf("suite-quadra/q700-71-fd", scheduler.instr_count)
+    mac.report_perf("suite-quadra/q700-71-fd", machine.scheduler.instr_count)
 end
 
 -- ---- q700-75-hd -------------------------------------------------------------
@@ -132,7 +140,7 @@ end
 local function row_q700_75_hd()
     machine.boot{model = "q700", ram = 8192, rom = quadra_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(hd_75, 0)
+    scsi_bus().attach_hd(hd_75, 0)
     mac.wait_desktop(1500000000)
     assert(machine.id == "q700", "q700-75-hd: machine.id != q700")
     assert(machine.ram == 8192, "q700-75-hd: machine.ram != 8192")
@@ -140,7 +148,7 @@ local function row_q700_75_hd()
     -- 7.5's About box says just "Macintosh" (no Gestalt name string in
     -- the minimal install), so machine identity rides on BoxFlag:
     -- boxQuadra700 = 16.
-    assert(debug.mac.globals.read("MMUFluff") == 16, "q700-75-hd: not identified as Quadra 700")
+    assert(machine.debug.mac.globals.read("MMUFluff") == 16, "q700-75-hd: not identified as Quadra 700")
     -- Measured: under default PRAM the towers boot 7.5 in 24-bit
     -- compatibility mode; deliberately selecting 32-bit is a PRAM
     -- follow-up.
@@ -149,7 +157,7 @@ local function row_q700_75_hd()
     mac.about_box()
     mac.check_about_clock("goldens/q700-7.5-640x480-about.png")
     mac.report_row("7.5", "dafb", "hd-boot 53c96 about")
-    mac.report_perf("suite-quadra/q700-75-hd", scheduler.instr_count)
+    mac.report_perf("suite-quadra/q700-75-hd", machine.scheduler.instr_count)
 end
 
 -- ---- q700-20m ---------------------------------------------------------------
@@ -175,11 +183,11 @@ end
 local function row_q700_20m()
     for _, kb in ipairs({4096, 8192, 20480, 36864, 69632}) do
         machine.boot{model = "q700", ram = kb, rom = quadra_rom}
-        scheduler.run(100000000)
+        machine.scheduler.run(100000000)
         assert(machine.ram == kb, F"q700-20m: machine.ram != ${kb}")
-        assert(debug.mac.globals.read("MemTop") == kb * 1024, F"q700-20m: RAM sizing incomplete at ${kb} KB (MemTop=${debug.mac.globals.read(\"MemTop\"):08x}, want ${kb * 1024:08x}, PC=${machine.cpu.pc:08x})")
+        assert(machine.debug.mac.globals.read("MemTop") == kb * 1024, F"q700-20m: RAM sizing incomplete at ${kb} KB (MemTop=${machine.debug.mac.globals.read(\"MemTop\"):08x}, want ${kb * 1024:08x}, PC=${machine.cpu.pc:08x})")
     end
-    mac.report_perf("suite-quadra/q700-20m", scheduler.instr_count)
+    mac.report_perf("suite-quadra/q700-20m", machine.scheduler.instr_count)
 end
 
 -- ---- tower-256m -------------------------------------------------------------
@@ -193,18 +201,18 @@ local function tower_sizes(m, rom)
         -- POST's memory test scales with the size: ~190 M instructions to
         -- publish 128 MB, ~340 M for 256 MB.
         local n = 0
-        while debug.mac.globals.read("MemTop") ~= kb * 1024 and n < 12 do
-            scheduler.run(50000000)
+        while machine.debug.mac.globals.read("MemTop") ~= kb * 1024 and n < 12 do
+            machine.scheduler.run(50000000)
             n = n + 1
         end
         assert(machine.ram == kb, F"tower-256m: ${m} machine.ram != ${kb}")
-        assert(debug.mac.globals.read("MemTop") == kb * 1024, F"tower-256m: ${m} RAM sizing incomplete at ${kb} KB (MemTop=${debug.mac.globals.read(\"MemTop\"):08x}, want ${kb * 1024:08x}, PC=${machine.cpu.pc:08x})")
+        assert(machine.debug.mac.globals.read("MemTop") == kb * 1024, F"tower-256m: ${m} RAM sizing incomplete at ${kb} KB (MemTop=${machine.debug.mac.globals.read(\"MemTop\"):08x}, want ${kb * 1024:08x}, PC=${machine.cpu.pc:08x})")
     end
 end
 local function row_tower_256m()
     tower_sizes("q900", quadra_rom)
     tower_sizes("q950", q950_rom)
-    mac.report_perf("suite-quadra/tower-256m", scheduler.instr_count)
+    mac.report_perf("suite-quadra/tower-256m", machine.scheduler.instr_count)
 end
 
 -- ---- q700-dafb-senses -------------------------------------------------------
@@ -228,7 +236,7 @@ end
 -- difference between "unsupported" and "silently wrong".
 local function sense_is(code, w, h, what)
     machine.boot{model = "q700", ram = 8192, rom = quadra_rom, video_sense = code}
-    scheduler.run(60000000)
+    machine.scheduler.run(60000000)
     assert(machine.screen.width == w, F"q700-dafb-senses: sense ${code} (${what}) gave width ${machine.screen.width}, want ${w}")
     assert(machine.screen.height == h, F"q700-dafb-senses: sense ${code} (${what}) gave height ${machine.screen.height}, want ${h}")
 end
@@ -253,7 +261,7 @@ local function row_q700_dafb_senses()
     sense_is(9, 640, 480, "PAL (extended $30)")
     sense_is(11, 640, 480, "19in (extended $3A)")
     sense_is(14, 640, 480, "multiscan band 3 (extended $23)")
-    mac.report_perf("suite-quadra/q700-dafb-senses", scheduler.instr_count)
+    mac.report_perf("suite-quadra/q700-dafb-senses", machine.scheduler.instr_count)
 end
 
 -- ---- q700-75-monitors -------------------------------------------------------
@@ -273,8 +281,8 @@ end
 local function row_q700_75_monitors()
     machine.boot{model = "q700", ram = 8192, rom = quadra_rom, video_sense = 10}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(hd_75, 0)
-    scheduler.run(400000000)
+    scsi_bus().attach_hd(hd_75, 0)
+    machine.scheduler.run(400000000)
     mac.wait_stable(1200000000)
     assert(machine.screen.width == 832, F"q700-75-monitors: 16in width ${machine.screen.width}, want 832")
     assert(machine.screen.height == 624, F"q700-75-monitors: 16in height ${machine.screen.height}, want 624")
@@ -282,14 +290,14 @@ local function row_q700_75_monitors()
     mac.report_row("7.5", "dafb", "hd-boot 832x624 16in-extended-sense")
 
     machine.boot{model = "q700", ram = 8192, rom = quadra_rom, video_sense = 0}
-    machine.scsi.attach_hd(hd_75, 0)
-    scheduler.run(400000000)
+    scsi_bus().attach_hd(hd_75, 0)
+    machine.scheduler.run(400000000)
     mac.wait_stable(1200000000)
     assert(machine.screen.width == 1152, F"q700-75-monitors: 2-page width ${machine.screen.width}, want 1152")
     assert(machine.screen.height == 870, F"q700-75-monitors: 2-page height ${machine.screen.height}, want 870")
     mac.check_ex("goldens/q700-7.5-1152x870-finder.png", 0, 952, 20, 1152)
     mac.report_row("7.5", "dafb", "hd-boot 1152x870 two-page")
-    mac.report_perf("suite-quadra/q700-75-monitors", scheduler.instr_count)
+    mac.report_perf("suite-quadra/q700-75-monitors", machine.scheduler.instr_count)
 end
 
 -- ---- q900-76-fd -------------------------------------------------------------
@@ -300,7 +308,7 @@ local function row_q900_76_fd()
     machine.boot{model = "q900", ram = 8192, rom = quadra_rom}
     machine.rtc.time = 3000000000
     machine.floppy.drive[0].insert(disk_tools_76)
-    scheduler.run(300000000)
+    machine.scheduler.run(300000000)
     mac.wait_stable(900000000)
     assert(machine.id == "q900", "q900-76-fd: machine.id != q900")
     assert(machine.screen.width == 640, "q900-76-fd: not in 640x480")
@@ -309,7 +317,7 @@ local function row_q900_76_fd()
     mac.assert_addr(false)
     mac.check_ex("goldens/q900-7.6-640x480-finder.png", 0, 440, 20, 640)
     mac.report_row("7.6", "dafb", "fd-boot swim-iop")
-    mac.report_perf("suite-quadra/q900-76-fd", scheduler.instr_count)
+    mac.report_perf("suite-quadra/q900-76-fd", machine.scheduler.instr_count)
 end
 
 -- ---- q900-75-hd -------------------------------------------------------------
@@ -319,7 +327,7 @@ end
 local function row_q900_75_hd()
     machine.boot{model = "q900", ram = 16384, rom = quadra_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(hd_75, 0)
+    scsi_bus().attach_hd(hd_75, 0)
     -- The Q900 is the only 68k machine with two SCSI buses, and both used to
     -- mount as `machine.scsi`.  object_attach head-pushes and the lookup takes
     -- the first match, so `machine.scsi` silently addressed the *external*
@@ -328,22 +336,22 @@ local function row_q900_75_hd()
     -- tree entirely.  Both boot -- the ROM probes both 53C96s -- which is
     -- exactly why nothing caught it.  Pin the two buses as distinct and
     -- correctly addressed.
-    assert(machine.scsi.device[0].id == 0, "q900-75-hd: boot disk not on machine.scsi")
-    -- `machine.scsi2` must resolve as its own node -- that it is reachable at
+    assert(machine.scsi[0].bus.device[0].id == 0, "q900-75-hd: boot disk not on machine.scsi[0]")
+    -- `machine.scsi[1]` must resolve as its own node -- that it is reachable at
     -- all is the proof the second bus no longer shares the first one's name.
     -- (Its device slots are deliberately not asserted: the external chain is
     -- empty, and an empty slot does not resolve.)
-    local _ = machine.scsi2
+    local _ = machine.scsi[1]
     mac.wait_desktop(1500000000)
     assert(machine.id == "q900", "q900-75-hd: machine.id != q900")
     assert(machine.ram == 16384, "q900-75-hd: machine.ram != 16384")
-    assert(debug.mac.globals.read("MMUFluff") == 14, "q900-75-hd: not identified as Quadra 900")
+    assert(machine.debug.mac.globals.read("MMUFluff") == 14, "q900-75-hd: not identified as Quadra 900")
     mac.assert_addr(false)
     mac.check_ex("goldens/q900-7.5-640x480-finder.png", 0, 440, 20, 640)
     mac.about_box()
     mac.check_about_clock("goldens/q900-7.5-640x480-about.png")
     mac.report_row("7.5", "dafb", "hd-boot caboose iop about")
-    mac.report_perf("suite-quadra/q900-75-hd", scheduler.instr_count)
+    mac.report_perf("suite-quadra/q900-75-hd", machine.scheduler.instr_count)
 end
 
 -- ---- q950-71-hd -------------------------------------------------------------
@@ -354,35 +362,35 @@ end
 -- so it is CPU-clock independent.
 local function row_q950_71_hd()
     machine.boot{model = "q950", ram = 8192, rom = q950_rom}
-    machine.scsi.attach_hd(hd_71, 0)
-    scheduler.run(700000000)
+    scsi_bus().attach_hd(hd_71, 0)
+    machine.scheduler.run(700000000)
     mac.wait_stable(1400000000)
-    assert(debug.mac.globals.read("MMUFluff") == 20, "q950-71-hd: not identified as Quadra 950")
+    assert(machine.debug.mac.globals.read("MMUFluff") == 20, "q950-71-hd: not identified as Quadra 950")
     assert(machine.screen.width == 640, "q950-71-hd: not in 640x480")
     -- Apple menu → Control Panels (press on the title, drag down, release).
-    machine.adb.mouse.move(14, 5, "global")
+    machine.input.mouse.move(14, 5, "global")
     mac.run_ticks(8)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(12)
-    machine.adb.mouse.move(80, 132, "global")
+    machine.input.mouse.move(80, 132, "global")
     mac.run_ticks(12)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.wait_stable(400000000)
     -- Double-click the Monitors control panel icon.
     mac.double_click(124, 137)
     mac.settle(500000000)
     -- Click "Thousands": the driver writes PCBR1=$C0, scanout goes x555.
-    machine.adb.mouse.move(189, 130, "global")
+    machine.input.mouse.move(189, 130, "global")
     mac.run_ticks(8)
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     mac.run_ticks(4)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
     mac.wait_stable(500000000)
     mac.check("goldens/q950-7.1-640x480x16-thousands.png")
     mac.about_box()
     mac.check_about("goldens/q950-7.1-640x480x16-about.png")
     mac.report_row("7.1", "dafb", "hd-boot thousands x555 about")
-    mac.report_perf("suite-quadra/q950-71-hd", scheduler.instr_count)
+    mac.report_perf("suite-quadra/q950-71-hd", machine.scheduler.instr_count)
 end
 
 -- ---- q950-76-hd -------------------------------------------------------------
@@ -396,16 +404,16 @@ end
 local function row_q950_76_hd()
     machine.boot{model = "q950", ram = 32768, rom = q950_rom}
     machine.rtc.time = 3000000000
-    machine.scsi.attach_hd(hd_76, 0)
-    scheduler.run(700000000)
+    scsi_bus().attach_hd(hd_76, 0)
+    machine.scheduler.run(700000000)
     mac.wait_stable(1600000000)
-    assert(debug.mac.globals.read("MMUFluff") == 20, "q950-76-hd: not identified as Quadra 950")
+    assert(machine.debug.mac.globals.read("MMUFluff") == 20, "q950-76-hd: not identified as Quadra 950")
     assert(machine.ram == 32768, "q950-76-hd: machine.ram != 32768")
     mac.assert_addr(true)
     assert(appletalk.stats.llap_rx > 0, "q950-76-hd: AppleTalk never reached the wire")
     mac.check_ex("goldens/q950-7.6-640x480-finder.png", 0, 440, 20, 640)
     mac.report_row("7.6", "dafb", "hd-boot")
-    mac.report_perf("suite-quadra/q950-76-hd", scheduler.instr_count)
+    mac.report_perf("suite-quadra/q950-76-hd", machine.scheduler.instr_count)
 end
 
 -- ---- q700-checkpoint --------------------------------------------------------
@@ -418,9 +426,9 @@ local function row_q700_checkpoint()
     assert(checkpoint.save(F"${vars.WORK_DIR}/suite-quadra.gsc"), "q700-checkpoint: save failed")
     machine.boot{model = "q700", ram = 4096, rom = quadra_rom}
     assert(checkpoint.load(F"${vars.WORK_DIR}/suite-quadra.gsc"), "q700-checkpoint: load failed")
-    scheduler.run(2000000)
+    machine.scheduler.run(2000000)
     mac.check("goldens/q700-7.1-640x480-finder.png")
-    mac.report_perf("suite-quadra/q700-checkpoint", scheduler.instr_count)
+    mac.report_perf("suite-quadra/q700-checkpoint", machine.scheduler.instr_count)
 end
 
 -- ---- q700-sense-checkpoint --------------------------------------------------
@@ -438,7 +446,7 @@ end
 -- ~1 & 7 = 6. Before the fix the second read returned ~6 & 7 = 1 (measured).
 local function row_q700_sense_checkpoint()
     machine.boot{model = "q700", ram = 4096, rom = quadra_rom, video_sense = 1}
-    scheduler.run(5000000)
+    machine.scheduler.run(5000000)
     machine.memory.poke.l(0xf980001c, 0x7)
     assert(machine.memory.peek.l(0xf980001c) == 0x6, F"q700-sense-checkpoint: sense reg reads ${machine.memory.peek.l(0xf980001c):x} at boot, want 6 (video_sense=1 inverted)")
     assert(checkpoint.save(F"${vars.WORK_DIR}/suite-quadra-sense.gsc"), "q700-sense-checkpoint: save failed")
@@ -446,10 +454,10 @@ local function row_q700_sense_checkpoint()
     -- the default in place and the assert below catches it.
     machine.boot{model = "q700", ram = 4096, rom = quadra_rom}
     assert(checkpoint.load(F"${vars.WORK_DIR}/suite-quadra-sense.gsc"), "q700-sense-checkpoint: load failed")
-    scheduler.run(2000000)
+    machine.scheduler.run(2000000)
     machine.memory.poke.l(0xf980001c, 0x7)
     assert(machine.memory.peek.l(0xf980001c) == 0x6, F"q700-sense-checkpoint: sense reg reads ${machine.memory.peek.l(0xf980001c):x} after restore, want 6 — the restore path dropped video_sense and fell back to the default")
-    mac.report_perf("suite-quadra/q700-sense-checkpoint", scheduler.instr_count)
+    mac.report_perf("suite-quadra/q700-sense-checkpoint", machine.scheduler.instr_count)
 end
 
 -- ---- row dispatch -----------------------------------------------------------

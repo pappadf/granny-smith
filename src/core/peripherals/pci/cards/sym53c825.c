@@ -656,6 +656,7 @@ static int sym825_ch1_init(pci_device_t *dev, config_t *cfg, const rom_image_t *
 // machine's slot table names them, never offered on a socket.
 const pci_card_kind_t sym53c825_ch0_kind = {
     .id = "sym53c825_0",
+    .class_name = "sym53c825",
     .display_name = "Fast and wide SCSI-2 controller (channel 0)",
     .attach = PCI_ATTACH_BUILTIN,
     .card_class = "scsi",
@@ -666,6 +667,7 @@ const pci_card_kind_t sym53c825_ch0_kind = {
 
 const pci_card_kind_t sym53c825_ch1_kind = {
     .id = "sym53c825_1",
+    .class_name = "sym53c825",
     .display_name = "Fast and wide SCSI-2 controller (channel 1)",
     .attach = PCI_ATTACH_BUILTIN,
     .card_class = "scsi",

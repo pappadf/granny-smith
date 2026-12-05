@@ -110,7 +110,7 @@ static sonic_t *fresh(void) {
     static sonic_t *s;
     if (s)
         sonic_delete(s);
-    s = sonic_init(NULL);
+    s = sonic_init();
     ASSERT_TRUE(s != NULL);
     static const dma_mem_port_t port = {.read = mock_read, .write = mock_write};
     sonic_set_memory_port(s, &port);
@@ -517,7 +517,8 @@ TEST(test_the_checkpoint_round_trips) {
     sonic_checkpoint(s, (checkpoint_t *)1);
 
     cp_r = 0;
-    sonic_t *b = sonic_init((checkpoint_t *)1);
+    sonic_t *b = sonic_init();
+    sonic_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     ASSERT_EQ_INT(0x0BEE, sonic_reg_read(b, S_EOBC));
     sonic_delete(b);

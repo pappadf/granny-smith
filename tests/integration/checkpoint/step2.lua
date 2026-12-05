@@ -7,10 +7,10 @@ local mac = dofile("../lib/mac.lua")
 -- Boot the HD far enough to have a real System running off it (its own
 -- drivers, volume, desktop) before the restore replaces everything.
 mac.wait_stable(600000000)
-assert(machine.scsi.device[0].image ~= nil, "step2: HD not attached")
+assert(machine.scsi.bus.device[0].image ~= nil, "step2: HD not attached")
 
 assert(checkpoint.load("checkpoint.gs"), "step2: checkpoint load failed")
-scheduler.run(20000000)
+machine.scheduler.run(20000000)
 mac.wait_stable(400000000)
 
 -- The restored screen is step 1's floppy desktop, not the HD's.

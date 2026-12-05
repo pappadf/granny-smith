@@ -60,6 +60,18 @@ static DEF_GETTER(meta_get_children) {
     return object_member_names(meta_inspected(self), MK_CHILD);
 }
 
+// `roles` — the inspected node's class's role tags: none, or one (K2).
+static DEF_GETTER(meta_get_roles) {
+    const class_desc_t *cls = object_class(meta_inspected(self));
+    if (!cls || !cls->role)
+        return val_list(NULL, 0);
+    value_t *items = malloc(sizeof *items);
+    if (!items)
+        return val_err("out of memory");
+    items[0] = val_str(cls->role);
+    return val_list(items, 1);
+}
+
 static DEF_GETTER(meta_get_attributes) {
     return object_member_names(meta_inspected(self), MK_ATTR);
 }
@@ -322,6 +334,8 @@ static value_t describe_member(struct object *insp, const member_t *mb, bool val
         break;
     case MK_CHILD:
         val_map_put(b, "indexed", val_bool(member_is_collection(mb)));
+        // A reference names an object that sits elsewhere (its own path)
+        val_map_put(b, "reference", val_bool(mb->child.reference));
         if (member_is_collection(mb)) {
             val_map_put(b, "indices", by_index(mb) ? indices_of(insp, mb) : val_none());
             val_map_put(b, "keys", keys_of(insp, mb));
@@ -477,6 +491,10 @@ static const member_t meta_members[] = {
      .name = "children",
      .doc = "Names of sub-objects on the inspected node",
      .attr = {.type = VK_LIST, .get = meta_get_children, .set = NULL}                                                                                                                        },
+    {.kind = MK_ATTR,
+     .name = "roles",
+     .doc = "Role tags of the inspected node's class (none, or one)",
+     .attr = {.type = VK_LIST, .get = meta_get_roles, .set = NULL}                                                                                                                           },
     {.kind = MK_ATTR,
      .name = "attributes",
      .doc = "Names of attribute members on the inspected class",

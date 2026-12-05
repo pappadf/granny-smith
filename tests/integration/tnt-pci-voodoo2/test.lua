@@ -45,14 +45,14 @@ assert(gs.str(catalog.pci_cards) == "[tnt_control, mach64_gx, cirrus_54m30, sym5
 
 -- The 8 MB board: the row's pinned values were captured on it.
 machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM, pci_card = "voodoo2", pci_option = "memory=8m"}
-assert(machine.pci.slot[1].firmware_name == "A1", "the card sits in socket A1")
-assert(machine.pci.slot[1].card.name == "3dfx Voodoo2", "the card is seated")
+assert(machine.board.pci_bridge[0].slot[1].firmware_name == "A1", "the card sits in socket A1")
+assert(machine.board.pci_bridge[0].slot[1].card.name == "3dfx Voodoo2", "the card is seated")
 
 -- --- The type-0 header, before a single instruction runs. -------------------
 assert(cfg_rd(0x00) == 0x0002121A, "vendor $121A / device $0002 — the halves of the generated node name pci121a,2")
 assert(cfg_rd(0x08) == 0x03800002, "class $038000 (display/other), revision $02 (pinned for Voodoo1 compat)")
 assert((cfg_rd(0x3C) & 0x0000FF00) == 0x00000100, "interrupt pin 1 = INTA#")
-assert(machine.pci.slot[1].card.config.status == 0x0200, "medium DEVSEL")
+assert(machine.board.pci_bridge[0].slot[1].card.config.status == 0x0200, "medium DEVSEL")
 
 -- BAR0 sizes as 16 MB PREFETCHABLE memory — the universal $FFFFFFFF
 -- probe; only bits 31:24 are writable and bit 3 reads back set.
@@ -107,17 +107,17 @@ assert(cfg_rd(0xC0) == 0x00000000, "reserved config space reads zero and swallow
 -- $80000000 window — and, this being a ROM-less card, loads NO driver
 -- and leaves Memory Space Enable CLEAR (Apple p.97).  Nothing below is
 -- emulator behaviour: it is the guest's firmware doing the enumerating.
-scheduler.run(400000000)
-assert(machine.pci.slot[1].card.config.bar[0].base == 0x81000000, "OF assigns BAR0 inside Bandit 1's window")
-assert((machine.pci.slot[1].card.config.command & 0x0002) == 0, "Memory Space Enable left CLEAR — no ROM, no driver, nobody set it")
-assert(not machine.pci.slot[1].card.config.bar[0].mapped, "...so the card does not decode its aperture yet")
+machine.scheduler.run(400000000)
+assert(machine.board.pci_bridge[0].slot[1].card.config.bar[0].base == 0x81000000, "OF assigns BAR0 inside Bandit 1's window")
+assert((machine.board.pci_bridge[0].slot[1].card.config.command & 0x0002) == 0, "Memory Space Enable left CLEAR — no ROM, no driver, nobody set it")
+assert(not machine.board.pci_bridge[0].slot[1].card.config.bar[0].mapped, "...so the card does not decode its aperture yet")
 
 -- --- The driver's first act: set Memory Space Enable itself. ----------------
 -- This is why the Glide library imports ExpMgrConfigWriteWord — the same
 -- write, made here through the config port, exactly as the driver would.
 cfg_wr(0x04, cfg_rd(0x04) | 0x0002)
-assert(machine.pci.slot[1].card.config.bar[0].mapped, "the aperture decodes once the driver enables memory space")
-BAR = machine.pci.slot[1].card.config.bar[0].base
+assert(machine.board.pci_bridge[0].slot[1].card.config.bar[0].mapped, "the aperture decodes once the driver enables memory space")
+BAR = machine.board.pci_bridge[0].slot[1].card.config.bar[0].base
 
 function vreg_wr(off, val)
     machine.memory.poke.l(BAR + off, swap32(val))
@@ -166,13 +166,13 @@ dofile("draw.lua")
 -- the script interpreter); the escape hatch (a host-overlay fast path)
 -- stays out of scope unless a guest-driven workload shows the need.
 local mac = dofile("../lib/mac.lua")
-local T0 = scheduler.host_user_ns
+local T0 = machine.scheduler.host_user_ns
 for i = 0, 4095 do
     machine.memory.poke.l(LFB + (i << 2), 0x11111111)
 end
-local LFB_NS = scheduler.host_user_ns - T0
+local LFB_NS = machine.scheduler.host_user_ns - T0
 echo(F"lfb-throughput: 4096 dword LFB writes in ${LFB_NS} ns (shell-driven upper bound)")
-mac.report_perf("tnt-pci-voodoo2", scheduler.instr_count)
+mac.report_perf("tnt-pci-voodoo2", machine.scheduler.instr_count)
 
 -- --- The raster seam: the null backend, and the timing invariant. ------------
 -- pci_option="raster=null" installs the backend that draws nothing
@@ -183,7 +183,7 @@ mac.report_perf("tnt-pci-voodoo2", scheduler.instr_count)
 machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM, pci_card = "voodoo2", pci_option = "raster=null,memory=8m"}
 cfg_wr(0x10, 0x81000000)
 cfg_wr(0x04, 0x0002)
-BAR = machine.pci.slot[1].card.config.bar[0].base
+BAR = machine.board.pci_bridge[0].slot[1].card.config.bar[0].base
 cfg_wr(0x40, 0x00000003)
 vreg_wr(0x008, 0x00000320)
 vreg_wr(0x00C, 0x00000320)
@@ -191,11 +191,11 @@ vreg_wr(0x010, 0x00000320)
 vreg_wr(0x014, 0x00000420)
 vreg_wr(0x018, 0x00000420)
 vreg_wr(0x01C, 0x00000320)
-local NC0 = scheduler.cycles
+local NC0 = machine.scheduler.cycles
 vreg_wr(0x080, 0x80000000)
-assert(scheduler.cycles == NC0, "null backend: a draw consumes no scheduled time")
-assert(machine.pci.slot[1].card.regs.read(0x15C) == 0, "null backend: nothing was drawn — only CONTENTS may differ between backends")
-assert(machine.pci.slot[1].card.regs.read(0x25C) == 1, "...but the triangle RETIRED: the guest-visible command stream is backend-independent")
+assert(machine.scheduler.cycles == NC0, "null backend: a draw consumes no scheduled time")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.read(0x15C) == 0, "null backend: nothing was drawn — only CONTENTS may differ between backends")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.read(0x25C) == 1, "...but the triangle RETIRED: the guest-visible command stream is backend-independent")
 
 -- --- The raster seam: the two backends are byte-identical. -----------------
 -- The default backend is the worker thread — the same executor on a
@@ -208,11 +208,11 @@ assert(machine.pci.slot[1].card.regs.read(0x25C) == 1, "...but the triangle RETI
 machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM, pci_card = "voodoo2", pci_option = "raster=sw,memory=8m"}
 cfg_wr(0x10, 0x81000000)
 cfg_wr(0x04, 0x0002)
-BAR = machine.pci.slot[1].card.config.bar[0].base
-echo(F"raster backend for the replay: ${machine.pci.slot[1].card.regs.raster}")
+BAR = machine.board.pci_bridge[0].slot[1].card.config.bar[0].base
+echo(F"raster backend for the replay: ${machine.board.pci_bridge[0].slot[1].card.regs.raster}")
 dofile("glide-init.lua")
 dofile("draw.lua")
-assert(machine.pci.slot[1].card.regs.raster == "sw", "the replay ran on the normative walker")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.raster == "sw", "the replay ran on the normative walker")
 
 -- --- The debug instruments: the pixel watch and the cross-check. -----------
 -- The same section once more, on the INSTRUMENTED walker copy, against the
@@ -225,23 +225,23 @@ assert(machine.pci.slot[1].card.regs.raster == "sw", "the replay ran on the norm
 machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM, pci_card = "voodoo2", pci_option = "memory=8m,xcheck=on"}
 cfg_wr(0x10, 0x81000000)
 cfg_wr(0x04, 0x0002)
-BAR = machine.pci.slot[1].card.config.bar[0].base
-assert(machine.pci.slot[1].card.regs.raster == "thread", "the cross-check runs on the default backend too")
-machine.pci.slot[1].card.watch.add{x = 55, y = 52}
-machine.pci.slot[1].card.watch.add{x = 60, y = 51}
-assert(machine.pci.slot[1].card.regs.raster == "sw", "the first watch swapped in the synchronous walker")
-assert(#machine.pci.slot[1].card.watch.entries == 2, "two pixels watched")
-assert(machine.pci.slot[1].card.watch.entries[0].x == 55 and machine.pci.slot[1].card.watch.entries[0].y == 52, "entry #0 is (55,52)")
-assert(not gs.ok(function() return machine.pci.slot[1].card.watch.add(70000, 0) end), "a pixel off every screen is refused")
+BAR = machine.board.pci_bridge[0].slot[1].card.config.bar[0].base
+assert(machine.board.pci_bridge[0].slot[1].card.regs.raster == "thread", "the cross-check runs on the default backend too")
+machine.board.pci_bridge[0].slot[1].card.watch.add{x = 55, y = 52}
+machine.board.pci_bridge[0].slot[1].card.watch.add{x = 60, y = 51}
+assert(machine.board.pci_bridge[0].slot[1].card.regs.raster == "sw", "the first watch swapped in the synchronous walker")
+assert(#machine.board.pci_bridge[0].slot[1].card.watch.entries == 2, "two pixels watched")
+assert(machine.board.pci_bridge[0].slot[1].card.watch[0].x == 55 and machine.board.pci_bridge[0].slot[1].card.watch[0].y == 52, "entry #0 is (55,52)")
+assert(not gs.ok(function() return machine.board.pci_bridge[0].slot[1].card.watch.add(70000, 0) end), "a pixel off every screen is refused")
 dofile("glide-init.lua")
 dofile("draw.lua")
-assert(machine.pci.slot[1].card.watch.entries[0].hit_count > 0, "the watch saw the stores to (55,52)")
-machine.pci.slot[1].card.watch.entries[1].remove()
-assert(#machine.pci.slot[1].card.watch.entries == 1, "remove drops one entry")
-assert(machine.pci.slot[1].card.regs.raster == "sw", "...and the walker stays while a pixel is watched")
-machine.pci.slot[1].card.watch.clear()
-assert(#machine.pci.slot[1].card.watch.entries == 0, "clear drops the rest")
-assert(machine.pci.slot[1].card.regs.raster == "thread", "the last removal put the thread backend back")
+assert(machine.board.pci_bridge[0].slot[1].card.watch[0].hit_count > 0, "the watch saw the stores to (55,52)")
+machine.board.pci_bridge[0].slot[1].card.watch[1].remove()
+assert(#machine.board.pci_bridge[0].slot[1].card.watch.entries == 1, "remove drops one entry")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.raster == "sw", "...and the walker stays while a pixel is watched")
+machine.board.pci_bridge[0].slot[1].card.watch.clear()
+assert(#machine.board.pci_bridge[0].slot[1].card.watch.entries == 0, "clear drops the rest")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.raster == "thread", "the last removal put the thread backend back")
 assert(not gs.truthy(function() return machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM, pci_card = "voodoo2", pci_option = "xcheck=maybe"} end), "xcheck takes on or off only")
 
 -- --- The board memory: 12 MB by default, the 8 MB SKU on request. ----------
@@ -251,11 +251,11 @@ assert(not gs.truthy(function() return machine.boot{model = "pm7500", ram = 3276
 -- accepted through pci_option for the sizing probe's aliasing and the
 -- goldens captured on the 8 MB board.
 machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM, pci_card = "voodoo2"}
-assert(machine.pci.slot[1].card.regs.fb_size == 0x400000, "4 MB framebuffer")
-assert(machine.pci.slot[1].card.regs.tmu_size == 0x400000, "12 MB board: 4 MB per TMU is the default")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.fb_size == 0x400000, "4 MB framebuffer")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.tmu_size == 0x400000, "12 MB board: 4 MB per TMU is the default")
 machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM, pci_card = "voodoo2", pci_option = "memory=8m"}
-assert(machine.pci.slot[1].card.regs.tmu_size == 0x200000, "8 MB board: 2 MB per TMU by the unadvertised option")
-assert(machine.pci.slot[1].card.regs.fb_size == 0x400000, "...same 4 MB framebuffer either way")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.tmu_size == 0x200000, "8 MB board: 2 MB per TMU by the unadvertised option")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.fb_size == 0x400000, "...same 4 MB framebuffer either way")
 -- The card advertises one option, Rendering, whose WebGPU value is offered
 -- only where a WebGPU device exists: headless has none, so Software alone.
 -- The board memory stays unadvertised.
@@ -280,10 +280,10 @@ assert(#catalog.profile("pm7500").cards == 6, "...and the WebGPU variant is not 
 -- Named anyway, it comes up: the same card, whose rasteriser falls back
 -- to the thread backend at creation — honestly — and draws exactly.
 machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM, pci_card = "voodoo2_webgpu"}
-assert(machine.pci.slot[1].card.name == "3dfx Voodoo2", "the WebGPU variant is the same card")
-assert(machine.pci.slot[1].card.regs.raster == "thread", "voodoo2_webgpu without a GPU transport falls back to the thread backend")
-assert(not machine.pci.slot[1].card.regs.gpu_engaged, "...and GPU mode is never engaged")
-assert(machine.pci.slot[1].card.regs.gpu_stats == "", "...with nothing to report")
+assert(machine.board.pci_bridge[0].slot[1].card.name == "3dfx Voodoo2", "the WebGPU variant is the same card")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.raster == "thread", "voodoo2_webgpu without a GPU transport falls back to the thread backend")
+assert(not machine.board.pci_bridge[0].slot[1].card.regs.gpu_engaged, "...and GPU mode is never engaged")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.gpu_stats == "", "...with nothing to report")
 
 -- --- The positive control: an EMPTY slot reads all-ones. --------------------
 -- No "the card enumerated" assertion above is trusted until its negative

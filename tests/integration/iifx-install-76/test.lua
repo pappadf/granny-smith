@@ -75,7 +75,7 @@ local function settle_frames(limit)
     local j = 0
     while stable < 3 do
         assert(j < limit, "the screen never settled")
-        scheduler.run(20000000)
+        machine.scheduler.run(20000000)
         local now = machine.screen.checksum()
         if now == previous then
             stable = stable + 1
@@ -105,12 +105,12 @@ machine.rtc.time = 3000000000
 -- and insert the Mac OS 7.6 "Disk Tools 1" floppy, which carries Apple HD SC
 -- Setup.  The floppy is mounted writable so the guest can update its desktop
 -- database the way it would on real media.
-machine.scsi.attach_hd(F"${vars.WORK_DIR}/blank.img", 0)
+machine.scsi.bus.attach_hd(F"${vars.WORK_DIR}/blank.img", 0)
 machine.floppy.drive[0].insert(F"${src}/Disk Tools 1.img", true)
 
 -- Boot to the Finder desktop.  7.6 opens the "Disk Tools 1" window itself;
 -- the desktop is stable by ~585M instructions (~15 s at 40 MHz).
-scheduler.run(600000000)
+machine.scheduler.run(600000000)
 
 assert(machine.id == "iifx", "machine.id != iifx")
 assert(machine.rom.id == "4147dd77", "rom.id != 4147dd77")
@@ -122,25 +122,25 @@ check("desktop.png")
 
 -- Double-click the "Apple HD SC Setup" label to launch it.  (The clickable
 -- hit region is the text label, not the gap above it.)
-machine.adb.mouse.move(52, 110, "global")
+machine.input.mouse.move(52, 110, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(1000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(1000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(120000000)
+machine.scheduler.run(120000000)
 -- HD SC Setup recognises the uninitialised drive at SCSI Device 0:
 -- "The disk is uninitialized, or its partition map has become invalid."
 check("ready.png")
 
 -- Click "Initialize".
-machine.adb.mouse.move(245, 113, "global")
+machine.input.mouse.move(245, 113, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 mac.run_until_match("confirm.png", 30000000, 5000000)
 check("confirm.png")
@@ -148,28 +148,28 @@ check("confirm.png")
 -- Click "Init" in the "erase all data" confirmation alert.  This writes the
 -- partition map, the Apple_Driver43 partition and the HFS volume structures
 -- over the IIfx's SCSI DMA engine.
-machine.adb.mouse.move(430, 195, "global")
+machine.input.mouse.move(430, 195, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 mac.run_until_match("name.png", 100000000, 5000000)
 check("name.png")
 
 -- Click "OK" to accept the default volume name ("Untitled").
-machine.adb.mouse.move(263, 170, "global")
+machine.input.mouse.move(263, 170, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(150000000)
+machine.scheduler.run(150000000)
 -- The guest OS reports the format completed and mounted the volume:
 -- "Disk initialization successfully completed."
 check("done.png")
 
 -- The formatted drive really carries an Apple Partition Map with a driver
 -- partition and an HFS volume — flatten base + delta and read it back.
-machine.scsi.device[0].image.export(F"${vars.WORK_DIR}/formatted.img")
+machine.scsi.bus.device[0].image.export(F"${vars.WORK_DIR}/formatted.img")
 files.partmap(F"${vars.WORK_DIR}/formatted.img")
 assert(#files.list(F"${vars.WORK_DIR}/formatted.img") == 4, "formatted HD partition map != 4 entries")
 
@@ -180,7 +180,7 @@ assert(#files.list(F"${vars.WORK_DIR}/formatted.img") == 4, "formatted HD partit
 -- same drive as the Installer asks for them.
 machine.boot{model = "iifx", ram = 16384, video_card = "mdc_8_24", video_mode = "13in_rgb_8bpp", rom = vars.ROM}
 machine.rtc.time = 3000000000
-machine.scsi.attach_hd(F"${vars.WORK_DIR}/formatted.img", 0)
+machine.scsi.bus.attach_hd(F"${vars.WORK_DIR}/formatted.img", 0)
 machine.floppy.drive[0].insert(F"${src}/Install 1.img", true)
 
 -- The Installer auto-launches from the floppy's System Folder; its welcome
@@ -189,20 +189,20 @@ mac.run_until_match("installer.png", 800000000, 20000000)
 check("installer.png")
 
 -- Click "Continue" to reach the software licence.
-machine.adb.mouse.move(470, 366, "global")
+machine.input.mouse.move(470, 366, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 mac.run_until_match("licence.png", 60000000, 5000000)
 check("licence.png")
 
 -- Click "Agree" to reach the "Install System Software" window (Easy Install,
 -- destination disk "Untitled" — the volume Part 1 just created).
-machine.adb.mouse.move(510, 390, "global")
+machine.input.mouse.move(510, 390, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 mac.run_until_match("easy-install.png", 80000000, 5000000)
 check("easy-install.png")
@@ -210,14 +210,14 @@ check("easy-install.png")
 -- Switch the mode popup from "Easy Install" to "Custom Install".  It is a
 -- press-drag-release menu — Easy Install / Custom Install / Custom Remove at
 -- 16-pixel spacing — so Custom Install sits one item below the button.
-machine.adb.mouse.move(170, 133, "global")
+machine.input.mouse.move(170, 133, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-scheduler.run(20000000)
-machine.adb.mouse.move(170, 147, "global")
-scheduler.run(10000000)
-machine.adb.mouse.click(false)
-scheduler.run(60000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(20000000)
+machine.input.mouse.move(170, 147, "global")
+machine.scheduler.run(10000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(60000000)
 -- The feature list appears with the three system variants at the top and every
 -- category unchecked ("Selected size: zero K").
 check("custom-install.png")
@@ -225,20 +225,20 @@ check("custom-install.png")
 -- Tick "Minimum system for any supported computer" — the third row, and the
 -- only system variant whose contents exclude the corrupt "English Dialect"
 -- (see the header).  "Selected size" changes from "zero K" to "6,528K".
-machine.adb.mouse.move(114, 199, "global")
+machine.input.mouse.move(114, 199, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 mac.run_until_match("minimum-checked.png", 30000000, 5000000)
 check("minimum-checked.png")
 
 -- Click "Install".  The Installer reads its script off Install 1, ejects the
 -- disk and asks for the first source floppy.
-machine.adb.mouse.move(471, 359, "global")
+machine.input.mouse.move(471, 359, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 
 -- --- Part 3: feed every floppy the Installer asks for ------------------------
@@ -251,7 +251,7 @@ local function await_request(ref)
     local k = 0
     while machine.floppy.drive[0].present do
         assert(k < 80, F"${ref}: the Installer never ejected the previous disk")
-        scheduler.run(20000000)
+        machine.scheduler.run(20000000)
         k = k + 1
     end
     -- The disk-request screen is completely static — no progress bar movement,
@@ -306,7 +306,7 @@ settle_frames(160)
 check("success.png")
 
 -- The destination carries a real System Folder.
-machine.scsi.device[0].image.export(F"${vars.WORK_DIR}/installed.img")
+machine.scsi.bus.device[0].image.export(F"${vars.WORK_DIR}/installed.img")
 local root = files.list(F"${vars.WORK_DIR}/installed.img/partition1")
 echo(F"destination root: ${root}")
 local sysfolder = files.list(F"${vars.WORK_DIR}/installed.img/partition1/System Folder")
@@ -318,8 +318,8 @@ assert(#sysfolder >= 10, "System Folder has fewer than 10 items — the install 
 -- formatted, installed, bootable.
 machine.boot{model = "iifx", ram = 16384, video_card = "mdc_8_24", video_mode = "13in_rgb_8bpp", rom = vars.ROM}
 machine.rtc.time = 3000000000
-machine.scsi.attach_hd(F"${vars.WORK_DIR}/installed.img", 0)
-scheduler.run(900000000)
+machine.scsi.bus.attach_hd(F"${vars.WORK_DIR}/installed.img", 0)
+machine.scheduler.run(900000000)
 settle_frames(120)
 check("installed-desktop.png")
 

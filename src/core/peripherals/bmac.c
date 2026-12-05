@@ -468,7 +468,7 @@ void bmac_reset(bmac_t *b) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(bmac_t, irq);
 
-bmac_t *bmac_init(checkpoint_t *cp, const uint8_t mac[6]) {
+bmac_t *bmac_init(const uint8_t mac[6]) {
     bmac_t *b = calloc(1, sizeof(*b));
     if (!b)
         return NULL;
@@ -479,13 +479,14 @@ bmac_t *bmac_init(checkpoint_t *cp, const uint8_t mac[6]) {
     // (several guest seconds idle at "Initializing network").
     b->link_down = true;
     bmac_reset(b);
-    if (cp) {
-        checkpoint_load_prefix(cp, b, bmac_t);
-        // The level the consumer last heard, so the next edge is filtered
-        // against it exactly as before the save
-        CP_FIELD(system_read_checkpoint_data, cp, b->irq.level);
-    }
     return b;
+}
+
+// Load a saved BMAC over one as built, with the INT level the consumer last
+// heard, so the next edge is filtered against it exactly as before the save.
+void bmac_load(bmac_t *b, checkpoint_t *cp) {
+    checkpoint_load_prefix(cp, b, bmac_t);
+    CP_FIELD(system_read_checkpoint_data, cp, b->irq.level);
 }
 
 void bmac_delete(bmac_t *b) {

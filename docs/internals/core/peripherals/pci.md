@@ -2,7 +2,7 @@
 
 `src/core/peripherals/pci/` is the platform-agnostic PCI substrate: the bus
 controller, the generic type-0 configuration header, the card-kind
-registry, the slot walk and the `machine.pci.*` object model. It is the PCI sibling of `nubus/`, and deliberately a separate
+registry, the slot walk and the slot nodes. It is the PCI sibling of `nubus/`, and deliberately a separate
 module — see "Why not one expansion-bus abstraction" below.
 
 | File | What it holds |
@@ -10,7 +10,7 @@ module — see "Why not one expansion-bus abstraction" below.
 | `pci.h` / `pci.c` | bus controller: buses, devices, decode windows, config dispatch, slot table, kind registry, slot walk, lifecycle and interrupt fan-outs |
 | `pci_card.h` | `pci_device_t` / `pci_device_ops_t` / `pci_card_kind_t` — the only header a card driver under `cards/` needs |
 | `config_space.h` / `config_space.c` | the generic type-0 header: IDs, class, command/status, BAR latch + sizing, expansion-ROM BAR, interrupt line |
-| `pci_class.c` | the `machine.pci.slot[N]` object surface |
+| `pci_class.c` | the slot nodes (`machine.board.pci_bridge[b].slot[N]` on TNT, `machine.board.grackle.slot[N]` on Gossamer) |
 | `cards/` | pluggable card drivers (`mach64gx.c`, `voodoo2.c`, `scripts53c8xx.c` / `sym53c825.c`, `cirrus54m30.c`) |
 
 Host **bridges** are chipset, so they live with their family
@@ -181,8 +181,8 @@ hook, and unadvertised options through `accepts_option()`, so the generic layer 
 learns a card's identity — the two places `nubus.c` had to include card
 headers.
 
-Each seated card names its kind (`machine.pci.slot[N].card.id`, and
-`machine.nubus.slot[N].card.id` on the other bus), and the root's part of a
+Each seated card names its kind (`<slot>.card.id` -- a slot is under the bridge that decodes it --, and
+a NuBus slot's on the other bus), and the root's part of a
 checkpoint carries the slot entries it seated, which a checkpoint restore
 builds the slots from. (`machine.restart` builds nothing: the cards it
 power-cycles are the ones already seated.)
@@ -204,7 +204,7 @@ own source bit in the machine's interrupt controller.
 
 ## Object model
 
-`machine.pci.slot[N]` carries `number`, `empty`, `label`, `firmware_name`,
+A slot node (`machine.board.pci_bridge[b].slot[N]` on TNT, `machine.board.grackle.slot[N]` on Gossamer: under the bridge that decodes it) carries `number`, `empty`, `label`, `firmware_name`,
 `bus`, `device` and `irq`. A node exists for **every declared socket and
 builtin, populated or not** — the board's topology, built by the slot
 collection both buses share (`card_slots.c`; `machine.nubus.slot[N]` is made

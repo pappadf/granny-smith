@@ -33,7 +33,7 @@ machine.boot{model = "iicx", ram = 8192, video_card = "display_card_24ac", video
 
 -- Attach the cdev HD at SCSI ID 0 (the boot device).  The complete valid PRAM
 -- lets the ROM boot straight from SCSI (no cold-init scan).
-machine.scsi.attach_hd("../../data/systems/system_7_1_20mb_24ac_cd_32bit_gc.img", 0)
+machine.scsi.bus.attach_hd("../../data/systems/system_7_1_20mb_24ac_cd_32bit_gc.img", 0)
 
 -- --- Seed a configured low-PRAM: 128 KB disk cache + AppleTalk inactive -------
 -- System Info (below) pops a modal "System Differences" dialog before running if
@@ -63,7 +63,7 @@ machine.rtc.pram.poke(0x18, gs.bytes(0x0000000000026301, 8))
 
 -- Run to the desktop.  The image reaches a stable Finder by ~150M instr; 200M
 -- gives margin.
-scheduler.run(200000000)
+machine.scheduler.run(200000000)
 
 -- The card that booted into the IIcx video slot ($9) is the 24AC, at 8-bpp
 -- colour 640x480 — i.e. machine.nubus.video_card took effect.
@@ -83,7 +83,7 @@ mac.check("finder-640x480-8bpp.png")
 -- settled, static frame.
 machine.floppy.drive[0].insert("../../data/apps/Norton-Utils-Disk-2.image")
 assert(machine.floppy.drive[0].present, "Utilities Disk 2 not present in FD0")
-scheduler.run(60000000)
+machine.scheduler.run(60000000)
 -- No system error must have been raised (DSErrCode/$AF0 == 0) mounting/opening.
 assert(machine.memory.peek.w(0xaf0) == 0, "system error raised inserting Utilities Disk 2")
 -- The mounted disk with its window open, showing the "System Info" app icon.
@@ -95,16 +95,16 @@ mac.check("utilities-disk-640x480-8bpp.png")
 -- se30-format-hd's mouseDoubleClick); 5M after the move lets the cursor VBL
 -- propagate.  50M instr after the second release is well past System Info's
 -- fully-drawn benchmark window.
-machine.adb.mouse.move(264, 100, "global")
+machine.input.mouse.move(264, 100, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(1000000)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.scheduler.run(1000000)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(50000000)
+machine.scheduler.run(50000000)
 -- System Info's window is up and it has identified the machine + the 24AC card.
 -- All four suites (Test CPU / Display / Volume / FPU) are checked by default.
 mac.check("system-info-640x480-8bpp.png")
@@ -113,24 +113,24 @@ mac.check("system-info-640x480-8bpp.png")
 -- Single-click each checkbox (they toggle) to UNCHECK Test CPU, Test Volume and
 -- Test FPU, leaving only Test Display.  The checkboxes are at screen x=187,
 -- y=224 (CPU) / 264 (Volume) / 284 (FPU) — Test Display at y=244 is left alone.
-machine.adb.mouse.move(187, 224, "global")
+machine.input.mouse.move(187, 224, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(1500000)
-machine.adb.mouse.move(187, 264, "global")
+machine.scheduler.run(1500000)
+machine.input.mouse.move(187, 264, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(1500000)
-machine.adb.mouse.move(187, 284, "global")
+machine.scheduler.run(1500000)
+machine.input.mouse.move(187, 284, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(3000000)
+machine.scheduler.run(3000000)
 -- Pixel-proof that ONLY Test Display is now checked (CPU/Volume/FPU cleared).
 mac.check("system-info-display-only-640x480-8bpp.png")
 
@@ -142,12 +142,12 @@ mac.check("system-info-display-only-640x480-8bpp.png")
 -- 24AC card, then settles on the "System Ratings" window; it is static by ~350M
 -- instr after the click (verified: identical frame at +350M and +400M), so 380M
 -- lands on the stable result.
-machine.adb.mouse.move(456, 255, "global")
+machine.input.mouse.move(456, 255, "global")
 mac.wait_cursor(20)
-machine.adb.mouse.click(true)
-machine.adb.mouse.click(false)
+machine.input.mouse.click(true)
+machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
-scheduler.run(380000000)
+machine.scheduler.run(380000000)
 -- The Display benchmark completed: "System Ratings" (Video) with a Current
 -- System rating vs the Quadra 700 reference — only the Display suite ran.
 mac.check("system-info-video-rating-640x480-8bpp.png")

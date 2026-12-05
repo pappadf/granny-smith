@@ -40,7 +40,7 @@ local cd = "../../data/apps/mactest_pro_68k_feb_1996.iso"
 if mac.have_media(cd) then
     machine.boot{model = "q700", slots = "13=mdc_8_24;14=display_card_24ac", rom = vars.ROM}
     machine.rtc.time = "2026-10-01T12:00:00"
-    assert(machine.scsi.attach_cdrom(cd, 3), "attach the CD at SCSI id 3")
+    assert(machine.scsi[0].bus.attach_cdrom(cd, 3), "attach the CD at SCSI id 3")
 
     mac.wait_desktop(3000000000)
     mac.wait_stable(1000000000)

@@ -9,6 +9,7 @@
 
 #include "checkpoint.h"
 #include "memory.h"
+#include "reg_port.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -27,8 +28,12 @@ typedef void (*oss_control_fn)(void *context, uint8_t value);
 // Creates an OSS instance with optional checkpoint restoration.
 // `scheduler` drives the free-running counter ($208-$20F), which is derived
 // from emulated time rather than counted per access.
-oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, struct scheduler *scheduler,
-                checkpoint_t *checkpoint);
+oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, struct scheduler *scheduler);
+// Load a saved OSS over one as built (oss_checkpoint's block).
+void oss_load(oss_t *oss, checkpoint_t *checkpoint);
+// The OSS's node in the machine's tree.
+struct object;
+struct object *oss_object(oss_t *oss);
 
 // Frees all resources associated with an OSS instance.
 void oss_delete(oss_t *oss);
@@ -40,7 +45,9 @@ void oss_power_on(oss_t *oss);
 void oss_checkpoint(oss_t *oss, checkpoint_t *checkpoint);
 
 // Returns the memory-mapped I/O interface for machine-level address decode.
-const memory_interface_t *oss_get_memory_interface(oss_t *oss);
+// The chip's registers by their offsets in its own space, as a register port
+// (the IIfx's island decodes the window).
+extern const reg_port8_t oss_reg_port;
 
 // Sets or clears one interrupt source latch.
 void oss_set_source(oss_t *oss, int source, bool active);

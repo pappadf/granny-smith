@@ -183,15 +183,17 @@ static cops_t *setup(void) {
     s_now_ns = 0;
     s_delivered_len = 0;
     s_pending_byte = 0;
-    cops_t *c = cops_init((via_t *)1, (struct scheduler *)1, NULL);
+    cops_t *c = cops_init((via_t *)1, (struct scheduler *)1);
     ASSERT_TRUE(c != NULL);
+    cops_power_on(c);
     return c;
 }
 
-// The host jams one command byte onto port A.
+// The host jams one command byte onto port A: a write that drives the whole
+// port (the written pulse, via_set_port_written).
 static void command(cops_t *c, uint8_t cmd) {
     s_porta_out = cmd;
-    cops_via_output(c, 0, cmd);
+    cops_via_written(c, cmd, 0xFF);
 }
 
 // Read the clock and return the six bytes after the $80 lead-in.

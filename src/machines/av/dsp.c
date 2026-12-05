@@ -552,7 +552,7 @@ static const member_t av_dsp_members[] = {
 };
 
 static const class_desc_t av_dsp_class = {
-    .name = "dsp",
+    .name = "dsp3210",
     .doc = "The AT&T DSP3210 on the AV Macs: registers, step, disassembly",
     .members = av_dsp_members,
     .n_members = sizeof(av_dsp_members) / sizeof(av_dsp_members[0]),
@@ -565,7 +565,17 @@ static const class_desc_t av_dsp_class = {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(av_dsp_t, cfg);
 
-av_dsp_t *av_dsp_init(config_t *cfg, checkpoint_t *cp) {
+// The core's bus and doorbell wiring: host pointers, planted at build and
+// again over a loaded core.
+static void av_dsp_wire(av_dsp_t *d) {
+    d->core->read_fn = av_dsp_bus_read;
+    d->core->write_fn = av_dsp_bus_write;
+    d->core->hook_ctx = d;
+    d->core->bio_fn = av_dsp_bio_transition;
+    d->core->bio_ctx = d;
+}
+
+av_dsp_t *av_dsp_init(config_t *cfg) {
     av_dsp_t *d = calloc(1, sizeof(*d));
     if (!d)
         return NULL;
@@ -586,17 +596,7 @@ av_dsp_t *av_dsp_init(config_t *cfg, checkpoint_t *cp) {
     dsp3210_init(d->core, NULL, 0);
     dsp3210_reset(d->core, 0); // processor-mode straps
 
-    if (cp) {
-        checkpoint_load_prefix(cp, d, av_dsp_t);
-        system_read_checkpoint_data(cp, d->core, DSP3210_CHECKPOINT_SIZE);
-    }
-
-    // Bus + doorbell wiring survives restore (pointers re-planted here).
-    d->core->read_fn = av_dsp_bus_read;
-    d->core->write_fn = av_dsp_bus_write;
-    d->core->hook_ctx = d;
-    d->core->bio_fn = av_dsp_bio_transition;
-    d->core->bio_ctx = d;
+    av_dsp_wire(d);
 
     scheduler_new_event_type(cfg->scheduler, "dsp", d, "burst", &av_dsp_burst_event);
 
@@ -604,6 +604,14 @@ av_dsp_t *av_dsp_init(config_t *cfg, checkpoint_t *cp) {
 
     LOG(1, "DSP3210 init (%u Hz, ratio_x256=%u)", dsp_freq, d->ratio_x256);
     return d;
+}
+
+// Load a saved DSP over one as built: the glue's prefix, then the core,
+// whose host pointers are planted again.
+void av_dsp_load(av_dsp_t *d, checkpoint_t *cp) {
+    checkpoint_load_prefix(cp, d, av_dsp_t);
+    system_read_checkpoint_data(cp, d->core, DSP3210_CHECKPOINT_SIZE);
+    av_dsp_wire(d);
 }
 
 void av_dsp_delete(av_dsp_t *d) {
@@ -621,4 +629,9 @@ void av_dsp_checkpoint(av_dsp_t *d, checkpoint_t *cp) {
         return;
     checkpoint_save_prefix(cp, d, av_dsp_t);
     system_write_checkpoint_data(cp, d->core, DSP3210_CHECKPOINT_SIZE);
+}
+
+// The node (see the header).
+struct object *av_dsp_object(av_dsp_t *self) {
+    return self ? self->object : NULL;
 }

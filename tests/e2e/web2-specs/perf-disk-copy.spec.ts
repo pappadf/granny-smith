@@ -45,9 +45,9 @@ async function untilInstr(page: Page, instr: number, timeoutMs: number) {
 // Press a key (an ADB code), optionally with Command held, then let the
 // guest run `after` more instructions.
 async function key(page: Page, code: number, cmd = false, after = 30_000_000) {
-  if (cmd) await terminalRun(page, "machine.adb.keyboard.down(0x37)");
-  await terminalRun(page, `machine.adb.keyboard.press(${code})`);
-  if (cmd) await terminalRun(page, "machine.adb.keyboard.up(0x37)");
+  if (cmd) await terminalRun(page, "machine.input.keyboard.down(0x37)");
+  await terminalRun(page, `machine.input.keyboard.press(${code})`);
+  if (cmd) await terminalRun(page, "machine.input.keyboard.up(0x37)");
   await untilInstr(page, (await probeSample(page)).instr + after, 120_000);
 }
 
@@ -56,7 +56,7 @@ async function sample(page: Page): Promise<{ instr: number; wallNs: number; writ
   for (let attempt = 0; attempt < 30; attempt++) {
     const m = await terminalEcho(
       page,
-      "${machine.cpu.instr_count},${scheduler.host_wall_ns},${files.images[0].writes}",
+      "${machine.cpu.instr_count},${machine.scheduler.host_wall_ns},${files.images[0].writes}",
       "(\\d+),(\\d+),(\\d+)",
     );
     if (m) return { instr: Number(m[1]), wallNs: Number(m[2]), writes: Number(m[3]) };
@@ -110,10 +110,10 @@ test("perf-disk-copy: pm8500 duplicates its System Folder (turbo, tracked number
   console.log(`PERFCOPY label=${LABEL} before ${await counters(page)}`);
 
   // Cmd-D, then until the writes stop: the time to the last one
-  await terminalRun(page, "machine.adb.keyboard.down(0x37)");
-  await terminalRun(page, "machine.adb.keyboard.press(0x02)");
+  await terminalRun(page, "machine.input.keyboard.down(0x37)");
+  await terminalRun(page, "machine.input.keyboard.press(0x02)");
   const a = await sample(page);
-  await terminalRun(page, "machine.adb.keyboard.up(0x37)");
+  await terminalRun(page, "machine.input.keyboard.up(0x37)");
   let last = a;
   const deadline = Date.now() + 15 * 60 * 1000;
   for (;;) {

@@ -15,7 +15,7 @@ grep -q '^object-metadata-ok$' "$out" || exit 1
 regen=0
 case " $TEST_VAR_ARGS " in *" REGEN=1 "*) regen=1 ;; esac
 fail=0
-for path in debug.breakpoints.add 'machine.floppy.drive[0].insert' scheduler.mode machine.cpu.d0 machine.floppy; do
+for path in machine.debug.breakpoints.add 'machine.floppy.drive[0].insert' machine.scheduler.mode machine.cpu.d0 machine.floppy; do
     golden="$HERE/usage-$(echo "$path" | tr -c 'A-Za-z0-9._\n' '_').txt"
     got="$WORK_DIR/$(basename "$golden")"
     awk -v p="=== USAGE $path" '$0 == p {on = 1; next} /^=== (USAGE|END)/ {on = 0} on' "$out" > "$got"

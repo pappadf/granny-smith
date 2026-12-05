@@ -35,7 +35,7 @@ local REGS = 0x88000000
 cfg_wr(0x10, APER)
 cfg_wr(0x18, REGS)
 cfg_wr(0x04, 0x0006) -- memory space + bus master
-assert(machine.pci.slot[1].card.config.bar[2].mapped, "the register aperture decodes")
+assert(machine.board.pci_bridge[0].slot[1].card.config.bar[2].mapped, "the register aperture decodes")
 
 local function wr(off, v)
     machine.memory.poke.l(REGS + off, swap32(v))
@@ -122,7 +122,7 @@ local PM4_FIFO_DATA_ODD = 0x1004
 local FREERUN = 0x40000000
 
 -- --- 1. Microcode RAM (SDK §5.2: 256 DATAH/DATAL pairs from address 0) -------
-assert(machine.pci.slot[1].card.regs.microcode == "none", "no microcode before an upload")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.microcode == "none", "no microcode before an upload")
 wr(PM4_MICROCODE_ADDR, 0)
 for i = 0, 255 do
     wr(PM4_MICROCODE_DATAH, 0x00010000 | i)
@@ -131,7 +131,7 @@ end
 assert(rd(PM4_MICROCODE_ADDR) == 0, "the address auto-increments per pair and wraps after 256")
 -- Not ATI's image (that is the guest driver's to bring): recognised as such,
 -- and the packets run natively regardless.
-assert(machine.pci.slot[1].card.regs.microcode == "unknown", "an arbitrary image is not the known microcode")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.microcode == "unknown", "an arbitrary image is not the known microcode")
 wr(PM4_MICROCODE_RADDR, 5)
 assert(rd(PM4_MICROCODE_DATAH) == 0x00010005, "read-back: DATAH at RADDR 5")
 assert(rd(PM4_MICROCODE_DATAL) == 0x00020005, "read-back: DATAL at RADDR 5")
@@ -146,7 +146,7 @@ wr(PM4_MICRO_CNTL, FREERUN)
 assert((rd(PM4_STAT) & 0xFFF) == 192, "PM4_STAT: the 192-entry PIO FIFO reads empty")
 assert((rd(PM4_STAT) & 0x80010000) == 0, "PM4_STAT: neither busy nor GUI-active")
 fill32(0, 0, 64, 32, 0)
-local P0 = machine.pci.slot[1].card.regs.cce_packets
+local P0 = machine.board.pci_bridge[0].slot[1].card.regs.cce_packets
 -- PAINT_MULTI (SDK §F.17): GUI_CONTROL, DST_PITCH_OFFSET, the brush colour,
 -- then [X | Y] [W | H] per rectangle — the 4d fill as one packet.
 wr(PM4_FIFO_DATA_EVEN, pkt3(0x9A, 7))
@@ -164,7 +164,7 @@ assert(px32(28, 10) == 0, "PAINT_MULTI: width 8")
 assert(px32(20, 14) == 0, "PAINT_MULTI: height 4")
 assert(px32(41, 2) == 0x00112233, "PAINT_MULTI: the second rectangle in the same packet")
 assert(px32(42, 0) == 0, "PAINT_MULTI: second rectangle width 2")
-assert(machine.pci.slot[1].card.regs.cce_packets == P0 + 1, "one packet executed")
+assert(machine.board.pci_bridge[0].slot[1].card.regs.cce_packets == P0 + 1, "one packet executed")
 -- Type 0 (consecutive registers), ONE_REG_WR, type 1, and a type-2 filler.
 wr(PM4_FIFO_DATA_EVEN, pkt0(0x0010, 2)) -- BIOS_0_SCRATCH, BIOS_1_SCRATCH
 wr(PM4_FIFO_DATA_ODD, 0xCAFE0001)

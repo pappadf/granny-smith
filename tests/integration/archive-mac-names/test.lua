@@ -45,7 +45,7 @@ assert(not gs.truthy(function() return files.path_exists(F"${zip}/CAFÉ") end), 
 -- path, and a load finds it there again.
 local fd = F"${sit}/Système.dsk"
 machine.floppy.drive[0].insert(fd)
-scheduler.run(2000000)
+machine.scheduler.run(2000000)
 assert(machine.floppy.drive[0].image.source == fd, "the floppy names the member in UTF-8")
 assert(checkpoint.save(F"${vars.WORK_DIR}/state.checkpoint"), "consolidated checkpoint saved")
 assert(checkpoint.load(F"${vars.WORK_DIR}/state.checkpoint"), "checkpoint loaded")
