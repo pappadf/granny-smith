@@ -879,6 +879,7 @@ static const decode_claim_t *claim_at(const memory_map_t *m, int level, uint32_t
 // Fold the two sides a resolution found into page `page`'s entry
 static void decode_fold(page_entry_t *pe, const decode_side_t *rd, const decode_side_t *wr, uint32_t page) {
     memset(pe, 0, sizeof *pe);
+    (void)page; // only the assertion below names it
     bool rdev = rd->kind == DECODE_DEVICE, wdev = wr->kind == DECODE_DEVICE;
     if (rdev || wdev) {
         // One device answers both directions: an entry has one handler set
@@ -1007,6 +1008,7 @@ void memory_claim(memory_map_t *m, const decode_claim_t *claim) {
         GS_ASSERTF(o->level != claim->level || oend <= first || end <= ofirst,
                    "claims '%s' and '%s' overlap at level %u", o->name ? o->name : "?", claim->name ? claim->name : "?",
                    (unsigned)claim->level);
+        (void)ofirst, (void)oend; // the assertion's alone
     }
     if (m->n_claims == m->cap_claims) {
         int cap = m->cap_claims ? m->cap_claims * 2 : 16;
