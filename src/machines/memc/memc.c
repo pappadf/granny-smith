@@ -527,6 +527,8 @@ static void part_save_memc_private(void *obj, checkpoint_t *cp) {
     memc_state_t *st = memc_st((config_t *)obj);
     CP_FIELD(system_write_checkpoint_data, cp, st->q.overlay.armed);
     MEMC_PRIVATE_CP_FIELDS(system_write_checkpoint_data, cp, st);
+    if (!((config_t *)obj)->machine->nubus_slots) // no NuBus bridge node: the board carries the Kiwi's file
+        quadra040_yancc_save(&st->q.yancc, cp);
     iosb_checkpoint(&st->iosb, cp);
 }
 
@@ -538,6 +540,8 @@ static void part_load_memc_private(void *obj, checkpoint_t *cp) {
     bool overlay = false;
     CP_FIELD(system_read_checkpoint_data, cp, overlay);
     MEMC_PRIVATE_CP_FIELDS(system_read_checkpoint_data, cp, st);
+    if (!cfg->machine->nubus_slots)
+        quadra040_yancc_load(&st->q.yancc, cp);
     iosb_restore(&st->iosb, cp);
     if (overlay)
         m68k_board_overlay_arm(&st->q.overlay);

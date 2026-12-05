@@ -63,17 +63,25 @@ void quadra040_build_core(config_t *cfg, checkpoint_t *cp, const m68k_board_desc
 }
 
 // Saves the YANCC / Kiwi register file and the log-once bitmap that guards it.
-static void part_save_yancc(void *obj, checkpoint_t *cp) {
-    yancc_t *y = obj;
+void quadra040_yancc_save(yancc_t *y, checkpoint_t *cp) {
     CP_ARRAY(system_write_checkpoint_data, cp, y->regs);
     CP_FIELD(system_write_checkpoint_data, cp, y->touched);
 }
 
 // Loads the register file (the board re-derives the error request).
-static void part_load_yancc(void *obj, checkpoint_t *cp) {
-    yancc_t *y = obj;
+void quadra040_yancc_load(yancc_t *y, checkpoint_t *cp) {
     CP_ARRAY(system_read_checkpoint_data, cp, y->regs);
     CP_FIELD(system_read_checkpoint_data, cp, y->touched);
+}
+
+// The NuBus bridge's block: its register file.
+static void part_save_yancc(void *obj, checkpoint_t *cp) {
+    quadra040_yancc_save(obj, cp);
+}
+
+// Loads the bridge's block.
+static void part_load_yancc(void *obj, checkpoint_t *cp) {
+    quadra040_yancc_load(obj, cp);
 }
 
 static const class_desc_t yancc_class = {
@@ -85,11 +93,10 @@ static const class_desc_t yancc_class = {
 void quadra040_yancc_part(config_t *cfg, checkpoint_t *cp, const char *chip) {
     (void)chip;
     quadra040_t *q = quadra040_st(cfg);
-    struct object *node = cfg->board_object;
-    if (cfg->machine->nubus_slots) {
-        node = machine_chip_node(cfg, cfg->board_object, &yancc_class, &q->yancc, "nubus_bridge");
-        machine_set_slot_holder(cfg, MACHINE_SLOTS_NUBUS, -1, node);
-    }
+    if (!cfg->machine->nubus_slots)
+        return; // no bridge node: the board's block carries the file (memc.c)
+    struct object *node = machine_chip_node(cfg, cfg->board_object, &yancc_class, &q->yancc, "nubus_bridge");
+    machine_set_slot_holder(cfg, MACHINE_SLOTS_NUBUS, -1, node);
     machine_part_node(cfg, cp, node, part_save_yancc, part_load_yancc, &q->yancc);
 }
 

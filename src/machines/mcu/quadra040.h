@@ -103,8 +103,12 @@ void quadra040_build_finish(config_t *cfg, checkpoint_t *cp);
 
 // The NuBus bridge (YANCC, Kiwi) as machine.board.nubus_bridge, the parent of
 // the slots, with its register file as its block; on a board without NuBus
-// slots the board carries the block.  Right after yancc_init.
+// slots the board carries the block instead.  Right after yancc_init.
 void quadra040_yancc_part(config_t *cfg, checkpoint_t *cp, const char *chip);
+
+// The YANCC / Kiwi register file as a block, for a board that carries it.
+void quadra040_yancc_save(yancc_t *y, checkpoint_t *cp);
+void quadra040_yancc_load(yancc_t *y, checkpoint_t *cp);
 
 // Idle levels of the lines every board parks the same way: VIA1 port A to
 // `via1_pa` (the identity straps), VIA1 CA1/CB1 high, VIA2 port A (the
