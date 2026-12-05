@@ -59,23 +59,23 @@ test('the Voodoo2 rasterises on a second Web Worker, and the shadow is authorita
   await page.waitForTimeout(1500);
   // Halt whatever the boot left running: the guest's own Open Firmware
   // would otherwise enumerate the bus underneath the config pokes below.
-  await terminalRun(page, 'scheduler.stop');
-  expect(await terminalEval(page, 'scheduler.running')).toBe('false');
+  await terminalRun(page, 'machine.scheduler.stop');
+  expect(await terminalEval(page, 'machine.scheduler.running')).toBe('false');
   // The card is seated: its 4 MB framebuffer (the name carries a space,
   // which the probe's strict value pattern deliberately excludes).
-  expect(await terminalEval(page, 'machine.pci.slot[1].card.regs.fb_size')).toBe('4194304');
+  expect(await terminalEval(page, 'machine.board.pci_bridge[0].slot[1].card.regs.fb_size')).toBe('4194304');
 
   // --- The backend the browser build installs. -----------------------------
   // "thread" means pthread_create succeeded on Emscripten's Worker pool
   // and the worker is running; a fallback to "sw" is exactly the failure
   // this spec exists to catch.
-  expect(await terminalEval(page, 'machine.pci.slot[1].card.regs.raster')).toBe('thread');
+  expect(await terminalEval(page, 'machine.board.pci_bridge[0].slot[1].card.regs.raster')).toBe('thread');
 
   // --- Map the aperture and open the gates, as the driver would. -----------
   await cfgWrite(page, 0x10, BAR);
   await cfgWrite(page, 0x04, 0x0002);
   await cfgWrite(page, 0x40, 0x00000003);
-  expect(await terminalEval(page, 'machine.pci.slot[1].card.config.bar[0].base')).toBe(hex(BAR).toLowerCase());
+  expect(await terminalEval(page, 'machine.board.pci_bridge[0].slot[1].card.config.bar[0].base')).toBe(hex(BAR).toLowerCase());
   // LFB reads on (fbiInit1[3], gated by initEnable[0] just opened) and the
   // front-buffer layout the unit row uses.
   await vregWrite(page, 0x218, (150 << 11) | 0x400000);
@@ -104,8 +104,8 @@ test('the Voodoo2 rasterises on a second Web Worker, and the shadow is authorita
   // fbiPixelsOut is executor-owned: the read retires the queue on the
   // second Worker and mirrors the count.  fbiTrianglesOut counts at
   // submission on the producer and needs no fence (the seam's contract).
-  expect(await terminalEval(page, 'machine.pci.slot[1].card.regs.read(0x15C)')).toBe('136');
-  expect(await terminalEval(page, 'machine.pci.slot[1].card.regs.read(0x25C)')).toBe('1');
+  expect(await terminalEval(page, 'machine.board.pci_bridge[0].slot[1].card.regs.read(0x15C)')).toBe('136');
+  expect(await terminalEval(page, 'machine.board.pci_bridge[0].slot[1].card.regs.read(0x25C)')).toBe('1');
   // The pixel at vertex A, through an LFB read: 5-6-5 red $F800 in the
   // card's little-endian domain, so the big-endian halfword view reads
   // $00F8 = 248.  (LFB offset = y<<11 | x<<1.)

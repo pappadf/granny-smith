@@ -149,13 +149,13 @@ test('shell prompt reflects machine and run state', async ({ page }) => {
   // --- Stopped: "gs se30 @<pc>> " ---------------------------------------
   // shell.run computes the returned prompt after the command executes, so
   // the stop's own return already carries the halted-PC form.
-  await terminalRun(page, 'scheduler.stop');
+  await terminalRun(page, 'machine.scheduler.stop');
   await expect
     .poll(() => lastTermLine(page), { timeout: 15_000 })
     .toMatch(/^gs se30 @[0-9A-F]{8}>$/);
 
   // --- Resumed: back to "gs se30> " -------------------------------------
-  await terminalRun(page, 'scheduler.run');
+  await terminalRun(page, 'machine.scheduler.run');
   await expect
     .poll(() => lastTermLine(page), { timeout: 15_000 })
     .toMatch(/^gs se30>$/);
@@ -176,8 +176,8 @@ test('shell prompt reflects machine and run state', async ({ page }) => {
   expect(stops.length).toBeGreaterThanOrEqual(2);
   expect(stops.every((e) => e.data.reason === 'stop_request')).toBe(true);
   expect(before[before.length - 1]?.event).toBe('mode_started');
-  await terminalRun(page, 'scheduler.stop');
-  await terminalRun(page, 'debug.step 100');
+  await terminalRun(page, 'machine.scheduler.stop');
+  await terminalRun(page, 'machine.debug.step 100');
   await expect
     .poll(
       async () => (await events()).filter((e) => e.event === 'mode_ended').length,

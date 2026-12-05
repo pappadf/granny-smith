@@ -103,7 +103,7 @@ async function bootFromLink(page: Page): Promise<void> {
   // The machine exists once the scheduler answers; only then do the
   // terminal's commands find it
   await expect
-    .poll(() => attr(page, "scheduler.mode"), {
+    .poll(() => attr(page, "machine.scheduler.mode"), {
       timeout: 600_000,
       intervals: [2_000],
     })
@@ -111,12 +111,12 @@ async function bootFromLink(page: Page): Promise<void> {
   await page.locator('button.ptab[data-tab="terminal"]').click();
   await expect(page.locator(".console")).toBeVisible({ timeout: 15_000 });
   await terminalRun(page, "checkpoint.auto = false");
-  await terminalRun(page, 'scheduler.mode = "turbo"');
+  await terminalRun(page, 'machine.scheduler.mode = "turbo"');
   await expect
     .poll(() => attr(page, "checkpoint.auto"), { timeout: 15_000 })
     .toBe("false");
   await expect
-    .poll(() => attr(page, "scheduler.mode"), { timeout: 15_000 })
+    .poll(() => attr(page, "machine.scheduler.mode"), { timeout: 15_000 })
     .toBe("turbo");
 }
 
@@ -185,7 +185,7 @@ test("perf-osx-interactive: Mac OS X menu, minimize and restore (turbo, tracked 
         page,
         "/opfs/upload/osx-driver.lua",
         `vars.MODE = "live"\nvars.CKPT = ""\nvars.TEST_DATA = "/opfs"\nfunction scen_setup()\n${body}\nend\n` +
-          `scheduler.run(25000000000)\n` +
+          `machine.scheduler.run(25000000000)\n` +
           `assert(machine.screen.width == 1024, "not at the Finder's 1024 x 768")\n` +
           `dofile("/opfs/upload/osx-interactive.lua")\n`,
       );

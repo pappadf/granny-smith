@@ -86,7 +86,7 @@ test("?speed= reaches the core before a machine, and the machine runs under it",
 
   await stageOpfsFile(page, ROM_OPFS, ROM);
   await boot(page, "se30");
-  expect(await enumAt(page, "scheduler.mode")).toBe("turbo");
+  expect(await enumAt(page, "machine.scheduler.mode")).toBe("turbo");
   expect(await enumAt(page, "pacing.mode")).toBe("turbo");
 });
 

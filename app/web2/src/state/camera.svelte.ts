@@ -260,7 +260,7 @@ async function syncStreamInner(): Promise<void> {
 // --- The master toggle ------------------------------------------------------
 
 // User intent: connect/disconnect the camera from the guest's video input.
-// Connecting selects the `host` source on machine.videoin (the DMSD then
+// Connecting selects the `host` source on machine.cuda.i2c.digitizer (the DMSD then
 // reports signal lock); the physical camera attaches only while the guest
 // captures (syncStream).
 export async function setCameraEnabled(on: boolean): Promise<void> {
@@ -293,7 +293,7 @@ export async function setCameraEnabled(on: boolean): Promise<void> {
   }
 }
 
-// Re-apply the user's camera intent after a (re)boot: machine.videoin
+// Re-apply the user's camera intent after a (re)boot: machine.cuda.i2c.digitizer
 // resets to `none` with the machine, while `camera.enabled` is UI intent
 // that survives it. Called from initEmulator once capabilities are known.
 export async function reapplyCameraSource(): Promise<void> {

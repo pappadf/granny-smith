@@ -81,7 +81,7 @@ test('Storage: a device added and one removed are what the machine is built with
   }[];
   const cds = storage.filter((d) => d.type === 'cd');
   expect(cds.map((d) => `${d.bus}:${d.unit}`)).toEqual(['scsi:5']);
-  expect(await gsEvalInPage(page, 'machine.scsi.device[5].type')).toMatchObject({ enum: 'cdrom' });
+  expect(await gsEvalInPage(page, 'machine.scsi.bus.device[5].type')).toMatchObject({ enum: 'cdrom' });
 });
 
 test('Monitor: the connected card gets the monitor and startup mode; built-in video none', async ({
@@ -150,9 +150,9 @@ test('Start up from: a G3 disk by volume name, written to Open Firmware', async 
 
   await start(page);
 
-  expect(await gsEvalInPage(page, 'machine.nvram.getenv', ['boot-device'])).toBe(
+  expect(await gsEvalInPage(page, 'machine.board.grackle.heathrow.nvram.getenv', ['boot-device'])).toBe(
     '/pci@80000000/mac-io@10/ide@20000/@0:3',
   );
-  expect(await gsEvalInPage(page, 'machine.nvram.getenv', ['boot-command'])).toBe('0 bootr');
-  expect(await gsEvalInPage(page, 'machine.nvram.getenv', ['use-nvramrc?'])).toBe('true');
+  expect(await gsEvalInPage(page, 'machine.board.grackle.heathrow.nvram.getenv', ['boot-command'])).toBe('0 bootr');
+  expect(await gsEvalInPage(page, 'machine.board.grackle.heathrow.nvram.getenv', ['use-nvramrc?'])).toBe('true');
 });

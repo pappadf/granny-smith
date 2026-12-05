@@ -208,7 +208,7 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
       clearMounts();
     }
   }
-  // machine.videoin / machine.audioin reset with the machine; re-assert the
+  // the digitizer / audioin nodes reset with the machine; re-assert the
   // user's camera and microphone toggles (or drop them if the new model has
   // no digitizer / no audio input).
   await reapplyCameraSource();

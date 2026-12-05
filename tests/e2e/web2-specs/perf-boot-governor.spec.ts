@@ -161,7 +161,7 @@ test("perf-boot-governor: pm8500 System 7.6 boot under the governor (trace)", as
   }
   for (const line of (process.env.PERF_SETUP ?? "").split(";").map((l) => l.trim()).filter(Boolean))
     await terminalRun(page, line);
-  const mode = await probe(page, ["scheduler.mode", "scheduler.cpi", "jit.enabled", "jit.supervisor", "jit.async", "checkpoint.auto"]);
+  const mode = await probe(page, ["machine.scheduler.mode", "machine.scheduler.cpi", "jit.enabled", "jit.supervisor", "jit.async", "checkpoint.auto"]);
   console.log(`PERFGOV start mode=${mode?.join(" ")} engine=${engine ?? "default"}`);
 
   let nextProbe = 0;
@@ -184,7 +184,7 @@ test("perf-boot-governor: pm8500 System 7.6 boot under the governor (trace)", as
     );
     if (t >= nextProbe) {
       nextProbe = t + PROBE_MS / 1000;
-      const p = await probe(page, ["machine.cpu.instr_count", "scheduler.cycles", "scheduler.host_wall_ns", "machine.cpu.pc:08x", "jit.instructions", "jit.compile_us", "jit.deferred"]);
+      const p = await probe(page, ["machine.cpu.instr_count", "machine.scheduler.cycles", "machine.scheduler.host_wall_ns", "machine.cpu.pc:08x", "jit.instructions", "jit.compile_us", "jit.deferred"]);
       if (p)
         console.log(
           `PERFGOVP t=${((Date.now() - t0) / 1000).toFixed(1)} instr=${p[0]} cycles=${p[1]} wall_ns=${p[2]} pc=${p[3]} jit_instr=${p[4]} jit_compile_us=${p[5]} jit_deferred=${p[6]}`,

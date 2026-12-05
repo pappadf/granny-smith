@@ -58,12 +58,12 @@ for (const ramKb of [32768, 131072]) {
     await page.waitForTimeout(3_000);
     // A terminal boot leaves the machine stopped (the page's own boot path
     // starts it): run it, live.
-    await typeLine(page, "scheduler.run");
+    await typeLine(page, "machine.scheduler.run");
     await page.waitForTimeout(2_000);
     // The checkpoint needs a machine directory, which an attached disk gives.
     await typeLine(page, 'files.create("/opfs/images/hd/cp.img", "hd", "20mb")');
     await page.waitForTimeout(3_000);
-    await typeLine(page, 'machine.scsi.attach_hd "/opfs/images/hd/cp.img" 0');
+    await typeLine(page, 'machine.scsi.bus.attach_hd "/opfs/images/hd/cp.img" 0');
     await page.waitForTimeout(3_000);
     // A terminal boot carries no checkpoint identity (the page registers one
     // once at module ready, before its own boots); give this machine one.

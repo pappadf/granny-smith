@@ -15,7 +15,7 @@ export async function probeSample(page: Page): Promise<{ instr: number; wallNs: 
   for (let attempt = 0; attempt < 30; attempt++) {
     const m = await terminalEcho(
       page,
-      "${machine.cpu.instr_count},${scheduler.host_wall_ns}",
+      "${machine.cpu.instr_count},${machine.scheduler.host_wall_ns}",
       "(\\d+),(\\d+)",
     );
     if (m) return { instr: Number(m[1]), wallNs: Number(m[2]) };
@@ -45,7 +45,7 @@ export async function settleFinder(page: Page): Promise<void> {
       () =>
         terminalEval(
           page,
-          'debug.mac.globals.read("ApplZone") != debug.mac.globals.read("SysZone")',
+          'machine.debug.mac.globals.read("ApplZone") != machine.debug.mac.globals.read("SysZone")',
         ),
       { timeout: 600_000, intervals: [5_000] },
     )
@@ -62,11 +62,11 @@ export async function launchMarathon(page: Page): Promise<void> {
   await expect
     .poll(() => instrCount(page), { timeout: 240_000, intervals: [3_000] })
     .toBeGreaterThan(230_000_000);
-  await terminalRun(page, 'machine.adb.mouse.move 237 157 "global"', { settleMs: 250 });
+  await terminalRun(page, 'machine.input.mouse.move 237 157 "global"', { settleMs: 250 });
   await page.waitForTimeout(500);
   for (let i = 0; i < 2; i++) {
-    await terminalRun(page, "machine.adb.mouse.click true", { settleMs: 250 });
-    await terminalRun(page, "machine.adb.mouse.click false", { settleMs: 250 });
+    await terminalRun(page, "machine.input.mouse.click true", { settleMs: 250 });
+    await terminalRun(page, "machine.input.mouse.click false", { settleMs: 250 });
   }
   // Marathon's main menu is up ~85 M instructions after the double-click.
   const after = await instrCount(page);

@@ -83,9 +83,9 @@ test("a boot at page-ready gets the GPU backend, even with a slow adapter answer
   ).toBe(true);
   // Halted before any vblank: headless Chromium destroys the device on the
   // first present (see the header).
-  await gsEvalInPage(page, "scheduler.stop");
+  await gsEvalInPage(page, "machine.scheduler.stop");
   expect(held).toBe(1);
-  expect(await gsEvalInPage(page, "machine.pci.slot[1].card.regs.raster")).toBe(
+  expect(await gsEvalInPage(page, "machine.board.pci_bridge[0].slot[1].card.regs.raster")).toBe(
     "webgpu",
   );
 });
@@ -99,10 +99,10 @@ test("the takeover engages when the card takes the monitor, and the GPU covers e
   // The backend the browser build installed: "webgpu" means the page
   // had a device and the GPU worker attached within the create-time
   // wait; "thread" would be the fallback this test exists to catch.
-  expect(await terminalEval(page, "machine.pci.slot[1].card.regs.raster")).toBe(
+  expect(await terminalEval(page, "machine.board.pci_bridge[0].slot[1].card.regs.raster")).toBe(
     "webgpu",
   );
-  expect(await terminalEval(page, "machine.pci.slot[1].card.regs.gpu_engaged")).toBe(
+  expect(await terminalEval(page, "machine.board.pci_bridge[0].slot[1].card.regs.gpu_engaged")).toBe(
     "false",
   );
   await expect(page.locator("#screen3d")).toBeHidden();
@@ -130,7 +130,7 @@ test("the takeover engages when the card takes the monitor, and the GPU covers e
   // Engaged — but the overlay is shown only after the first PRESENT, and
   // this spec never presents (headless Chromium would destroy the device),
   // so it stays hidden while the GPU holds the frame.
-  expect(await terminalEval(page, "machine.pci.slot[1].card.regs.gpu_engaged")).toBe(
+  expect(await terminalEval(page, "machine.board.pci_bridge[0].slot[1].card.regs.gpu_engaged")).toBe(
     "true",
   );
   await expect(page.locator("#screen3d")).toBeHidden();
@@ -140,9 +140,9 @@ test("the takeover engages when the card takes the monitor, and the GPU covers e
   await terminalRun(page, "vreg_wr(0x210, vreg_rd(0x210) & 0xFFFFFFFE)");
   await terminalRun(page, 'print(F"w=${machine.screen.width}")');
   expect(
-    await terminalEval(page, "machine.pci.slot[1].card.video.drives_monitor"),
+    await terminalEval(page, "machine.board.pci_bridge[0].slot[1].card.video.drives_monitor"),
   ).toBe("false");
-  expect(await terminalEval(page, "machine.pci.slot[1].card.regs.gpu_engaged")).toBe(
+  expect(await terminalEval(page, "machine.board.pci_bridge[0].slot[1].card.regs.gpu_engaged")).toBe(
     "false",
   );
   await expect(page.locator("#screen3d")).toBeHidden();

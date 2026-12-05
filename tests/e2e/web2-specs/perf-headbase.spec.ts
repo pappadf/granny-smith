@@ -155,8 +155,8 @@ async function bootRow(page: Page, url: string, machine: string, row: Row): Prom
 
   await page.locator('button.ptab[data-tab="terminal"]').click();
   await expect(page.locator('.console')).toBeVisible({ timeout: 15_000 });
-  await terminalRun(page, 'scheduler.mode = "turbo"');
-  expect(await terminalEval(page, 'scheduler.mode')).toBe('turbo');
+  await terminalRun(page, 'machine.scheduler.mode = "turbo"');
+  expect(await terminalEval(page, 'machine.scheduler.mode')).toBe('turbo');
   if (row.settle === 'finder') await settleFinder(page);
   else if (row.settle === 'marathon') await launchMarathon(page);
   else
@@ -168,10 +168,10 @@ async function bootRow(page: Page, url: string, machine: string, row: Row): Prom
 // One measured window on the page in front, its machine running.
 async function measureFront(page: Page): Promise<number> {
   await page.bringToFront();
-  await terminalRun(page, 'scheduler.run');
+  await terminalRun(page, 'machine.scheduler.run');
   await page.waitForTimeout(2_000);
   const mips = await measureOnce(page, WINDOW_SECS);
-  await terminalRun(page, 'scheduler.stop');
+  await terminalRun(page, 'machine.scheduler.stop');
   return mips;
 }
 
@@ -368,7 +368,7 @@ for (const machine of MACHINES) {
     for (const side of ['head', 'base'] as const) {
       await pages[side].bringToFront();
       await bootRow(pages[side], side === 'head' ? HEAD_URL : BASE_URL, machine, row);
-      await terminalRun(pages[side], 'scheduler.stop');
+      await terminalRun(pages[side], 'machine.scheduler.stop');
     }
 
     const results: Record<'head' | 'base', number[]> = { head: [], base: [] };

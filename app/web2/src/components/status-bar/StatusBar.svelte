@@ -96,7 +96,7 @@
     if (!name.startsWith('ImageWriter')) return;
     ev.preventDefault();
     openContextMenu(
-      [{ label: 'Printer settings', action: () => revealInSystem('machine.imagewriter') }],
+      [{ label: 'Printer settings', action: () => revealInSystem('machine.printer') }],
       ev.clientX,
       ev.clientY,
     );

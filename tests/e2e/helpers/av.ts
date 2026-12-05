@@ -107,7 +107,7 @@ export async function shutDown(page: Page): Promise<void> {
 // setting a budget-pinned run uses), or a loaded runner slows the CPU and
 // every wait comes up short.
 export async function holdRealTime(page: Page): Promise<void> {
-  await gsCallInPage(page, "scheduler.min_speed", [1]);
+  await gsCallInPage(page, "machine.scheduler.min_speed", [1]);
 }
 
 // Stay in real time until the 840AV's DSP kernel is up and idling (emr
@@ -137,7 +137,7 @@ export async function bootAVToFinder(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Faster", exact: true }).click();
   await waitForStableScreen(page, 420_000);
   await page.getByRole("button", { name: "Real", exact: true }).click();
-  await expect.poll(async () => probeValue(page, "scheduler.mode"), { timeout: 30_000 }).toBe("paced");
+  await expect.poll(async () => probeValue(page, "machine.scheduler.mode"), { timeout: 30_000 }).toBe("paced");
 }
 
 // --- driving the guest's GUI -------------------------------------------------
@@ -151,11 +151,11 @@ export function ticksMs(n: number): number {
 }
 
 export async function moveTo(page: Page, x: number, y: number): Promise<void> {
-  await gsCallInPage(page, "machine.adb.mouse.move", [x, y, "global"]);
+  await gsCallInPage(page, "machine.input.mouse.move", [x, y, "global"]);
 }
 
 export async function mouseButton(page: Page, down: boolean): Promise<void> {
-  await gsCallInPage(page, "machine.adb.mouse.click", [down]);
+  await gsCallInPage(page, "machine.input.mouse.click", [down]);
 }
 
 export async function click(page: Page, x: number, y: number): Promise<void> {
@@ -184,11 +184,11 @@ export async function doubleClick(page: Page, x: number, y: number): Promise<voi
 // ADB keycode: debug_mac_resolve_key_name knows the modifiers and the named
 // keys but not a-z, and `o` is $1F.
 export async function openSelected(page: Page): Promise<void> {
-  await gsCallInPage(page, "machine.adb.keyboard.down", ["command"]);
+  await gsCallInPage(page, "machine.input.keyboard.down", ["command"]);
   await page.waitForTimeout(ticksMs(4));
-  await gsCallInPage(page, "machine.adb.keyboard.press", [0x1f]);
+  await gsCallInPage(page, "machine.input.keyboard.press", [0x1f]);
   await page.waitForTimeout(ticksMs(4));
-  await gsCallInPage(page, "machine.adb.keyboard.up", ["command"]);
+  await gsCallInPage(page, "machine.input.keyboard.up", ["command"]);
 }
 
 // The Finder is up once the screen stops changing.  Polling the checksum is

@@ -107,8 +107,8 @@ for (const machine of MACHINES) {
     await expect(page.locator(".console")).toBeVisible({ timeout: 15_000 });
     expect(await terminalEval(page, "jit.available")).toBe("1");
 
-    await terminalRun(page, 'scheduler.mode = "turbo"');
-    expect(await terminalEval(page, "scheduler.mode")).toBe("turbo");
+    await terminalRun(page, 'machine.scheduler.mode = "turbo"');
+    expect(await terminalEval(page, "machine.scheduler.mode")).toBe("turbo");
     await expect
       .poll(async () => (await probeSample(page)).instr, {
         timeout: 20 * 60 * 1000,

@@ -111,9 +111,9 @@ test("the 3D engine's triangles drawn on the GPU read back as the walker drew th
     pci_card: "rage128",
     pci_option: "raster=webgpu,gpu=always",
   });
-  await gsEvalInPage(page, "scheduler.stop");
-  expect(await gsEvalInPage(page, "machine.pci.slot[1].card.regs.raster")).toBe("webgpu");
-  expect(await gsEvalInPage(page, "machine.pci.slot[1].card.regs.gpu_engaged")).toBe(false);
+  await gsEvalInPage(page, "machine.scheduler.stop");
+  expect(await gsEvalInPage(page, "machine.board.pci_bridge[0].slot[1].card.regs.raster")).toBe("webgpu");
+  expect(await gsEvalInPage(page, "machine.board.pci_bridge[0].slot[1].card.regs.gpu_engaged")).toBe(false);
 
   await page.locator('button.ptab[data-tab="terminal"]').click();
   await expect(page.locator(".console")).toBeVisible({ timeout: 15_000 });
@@ -137,7 +137,7 @@ test("the 3D engine's triangles drawn on the GPU read back as the walker drew th
   console.log(`[rage128-webgpu] console tail:\n${text.slice(-1500)}`);
   const stats = String(
     await Promise.race([
-      gsEvalInPage(page, "machine.pci.slot[1].card.regs.gpu_stats"),
+      gsEvalInPage(page, "machine.board.pci_bridge[0].slot[1].card.regs.gpu_stats"),
       new Promise((resolve) => setTimeout(() => resolve("(no answer: the core is busy)"), 20_000)),
     ]),
   );

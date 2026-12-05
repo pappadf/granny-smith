@@ -5,7 +5,7 @@
 //
 // suite-av's av-sr-command row already proves the recognizer works end to
 // end — spoken "Computer, open the Trash" opens the Trash window — but it
-// injects the utterance at machine.audioin, BELOW the seam. Everything
+// injects the utterance at machine.board.psc.sound.audioin, BELOW the seam. Everything
 // unique to a live microphone is therefore untested by it:
 //
 //   getUserMedia → AudioContext at the browser's NATIVE rate (44.1 kHz on
@@ -159,7 +159,7 @@ test("PlainTalk recognises speech from the browser microphone", async ({ page })
   );
   expect(await probeValue(page, "machine.dsp.emr"), "the DSP kernel died bringing the recognizer up").toBe("0x8000");
   expect(
-    await probeValue(page, "machine.sound.in_enabled"),
+    await probeValue(page, "machine.board.psc.sound.in_enabled"),
     "input DMA is not running — the recognizer is not listening",
   ).toBe("true");
 
@@ -171,9 +171,9 @@ test("PlainTalk recognises speech from the browser microphone", async ({ page })
   await expect(micBtn).toHaveCount(1);
   await micBtn.click();
   await expect(micBtn).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(async () => probeValue(page, "machine.audioin.source")).toBe("host");
+  await expect.poll(async () => probeValue(page, "machine.board.psc.sound.audioin.source")).toBe("host");
   await expect
-    .poll(async () => probeValue(page, "machine.audioin.connected"), { timeout: 30_000 })
+    .poll(async () => probeValue(page, "machine.board.psc.sound.audioin.connected"), { timeout: 30_000 })
     .toBe("true");
 
   // --- 5a. Wait for AUDIO before judging anything. -------------------------
@@ -192,7 +192,7 @@ test("PlainTalk recognises speech from the browser microphone", async ({ page })
   let peak = 0;
   const audioDeadline = Date.now() + 45_000;
   while (Date.now() < audioDeadline && peak <= AUDIO_FLOOR) {
-    const p = await probeNumber(page, "machine.audioin.peak");
+    const p = await probeNumber(page, "machine.board.psc.sound.audioin.peak");
     if (Number.isFinite(p)) peak = Math.max(peak, p);
     await page.waitForTimeout(1000);
   }
@@ -228,7 +228,7 @@ test("PlainTalk recognises speech from the browser microphone", async ({ page })
   let last: MicStats | null = null;
   const deadline = Date.now() + 180_000;
   while (Date.now() < deadline && !opened) {
-    const p = await probeNumber(page, "machine.audioin.peak");
+    const p = await probeNumber(page, "machine.board.psc.sound.audioin.peak");
     if (Number.isFinite(p)) peak = Math.max(peak, p);
     last = await micStats(page);
     const now = await probeValue(page, "machine.screen.checksum", TRASH_RECT);
@@ -257,14 +257,14 @@ test("PlainTalk recognises speech from the browser microphone", async ({ page })
   // --- 6. The diagnostics, printed before anything is asserted. ------------
   console.log(`  RESULT: Trash window opened: ${opened}`);
   // Reference: suite-av's av-sr-command feeds this same asset straight at
-  // machine.audioin and recognises it. Its peak there is the file's own
+  // machine.board.psc.sound.audioin and recognises it. Its peak there is the file's own
   // 5318 counts times the codec's 2.37x A/D gain — about 12,600. A browser
   // figure far above that is the level error that makes Casper's AGC wind
   // the codec gain down and reject the utterance.
   console.log(`  codec saw a peak of ${peak} counts (headless av-sr-command sees ~12600 for this asset)`);
   console.log(`  final micStats: ${JSON.stringify(last)}`);
-  console.log(`  audioin.level=${await probeValue(page, "machine.audioin.level")}`);
-  console.log(`  scheduler.mode=${await probeValue(page, "scheduler.mode")}`);
+  console.log(`  audioin.level=${await probeValue(page, "machine.board.psc.sound.audioin.level")}`);
+  console.log(`  machine.scheduler.mode=${await probeValue(page, "machine.scheduler.mode")}`);
 
   expect(await probeValue(page, "machine.dsp.emr"), "the DSP kernel died while listening").toBe("0x8000");
 

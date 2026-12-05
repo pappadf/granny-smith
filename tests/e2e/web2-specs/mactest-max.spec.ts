@@ -95,9 +95,9 @@ async function shellDone(page: Page): Promise<void> {
 }
 
 // Stepping the scheduler from the shell leaves the machine stopped when the
-// command returns; a bare scheduler.run hands it back to live running.
+// command returns; a bare machine.scheduler.run hands it back to live running.
 async function runLive(page: Page): Promise<void> {
-  await typeLine(page, 'scheduler.run');
+  await typeLine(page, 'machine.scheduler.run');
   await shellDone(page);
 }
 
@@ -139,12 +139,12 @@ test('MacTest Pro (68k) on a IIci with a 24AC and an 8*24 GC passes at Max speed
   );
   await sleep(page, 3_000);
   await typeLine(page, 'machine.rtc.time = "2026-10-01T12:00:00"');
-  await typeLine(page, 'machine.scsi.attach_cdrom "/opfs/images/cd/mactest68k.iso" 3');
+  await typeLine(page, 'machine.scsi.bus.attach_cdrom "/opfs/images/cd/mactest68k.iso" 3');
   await sleep(page, 1_000);
   await typeLine(page, 'mac = dofile("/opfs/upload/mtmax/mac.lua")');
   await shellDone(page);
   // A terminal boot leaves the machine stopped: run it live, at Max.
-  await typeLine(page, 'scheduler.run');
+  await typeLine(page, 'machine.scheduler.run');
   const t0 = Date.now();
   const log = (s: string) => console.log(`mactest-max +${((Date.now() - t0) / 1000).toFixed(1)}s ${s}`);
 
@@ -183,7 +183,7 @@ test('MacTest Pro (68k) on a IIci with a 24AC and an 8*24 GC passes at Max speed
   log('blank HD floppy inserted');
 
   const passMs = await waitMatch(page, 'passed.png', 20 * 60 * 1000);
-  log(`passed after ${passMs} ms; instr_count=${await gsEvalInPage(page, 'scheduler.instr_count')}`);
+  log(`passed after ${passMs} ms; instr_count=${await gsEvalInPage(page, 'machine.scheduler.instr_count')}`);
   await shot(page, '5-end');
   expect(passMs, '"All selected tests passed."').toBeGreaterThanOrEqual(0);
 });

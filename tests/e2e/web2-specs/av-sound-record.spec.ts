@@ -19,7 +19,7 @@
 // stack version: a real System 7 boot and real clicks in the real cdev, so
 // nothing between the user's voice and the recorded sound is stubbed.
 //
-// The assertion that matters is machine.audioin.peak WHILE RECORDING. The
+// The assertion that matters is machine.board.psc.sound.audioin.peak WHILE RECORDING. The
 // guest's recorder gains up hard, so a dead capture path and a live one are
 // indistinguishable by ear — both come back as loud noise (the codec's own
 // ±1 LSB dither, amplified). Measuring at the source is the only way to tell
@@ -69,7 +69,7 @@ test("record from the browser microphone in the Sound control panel", async ({
   await micBtn.click();
   await expect(micBtn).toHaveAttribute("aria-pressed", "true");
   await expect
-    .poll(async () => probeValue(page, "machine.audioin.source"))
+    .poll(async () => probeValue(page, "machine.board.psc.sound.audioin.source"))
     .toBe("host");
 
   // --- 4. Apple menu → Control Panels, then open the Sound cdev. ------------
@@ -103,13 +103,13 @@ test("record from the browser microphone in the Sound control panel", async ({
   await click(page, 261, 240);
   await page.waitForTimeout(ticksMs(600));
 
-  const samplesBefore = await probeNumber(page, "machine.audioin.samples");
+  const samplesBefore = await probeNumber(page, "machine.board.psc.sound.audioin.samples");
   await click(page, 138, 152); // Record
   await page.waitForTimeout(ticksMs(400));
 
   // The guest really is recording…
   expect(
-    await probeValue(page, "machine.sound.in_enabled"),
+    await probeValue(page, "machine.board.psc.sound.in_enabled"),
     "input DMA is not running while the recorder is armed",
   ).toBe("true");
   expect(
@@ -117,7 +117,7 @@ test("record from the browser microphone in the Sound control panel", async ({
     "the DSP kernel died during recording",
   ).toBe("0x8000");
   expect(
-    await probeNumber(page, "machine.audioin.samples"),
+    await probeNumber(page, "machine.board.psc.sound.audioin.samples"),
     "the frame engine pulled nothing from the host source",
   ).toBeGreaterThan(samplesBefore);
 
@@ -128,10 +128,10 @@ test("record from the browser microphone in the Sound control panel", async ({
   // amplifies into the "aggressive static" this test exists to catch.
   let peak = 0;
   for (let i = 0; i < 20 && peak <= 64; i++) {
-    peak = Math.max(peak, await probeNumber(page, "machine.audioin.peak"));
+    peak = Math.max(peak, await probeNumber(page, "machine.board.psc.sound.audioin.peak"));
     await page.waitForTimeout(500);
   }
-  console.log(`  machine.audioin.peak while recording: ${peak}`);
+  console.log(`  machine.board.psc.sound.audioin.peak while recording: ${peak}`);
   console.log(`  micStats: ${JSON.stringify(await micStats(page))}`);
   expect(
     peak,
@@ -144,13 +144,13 @@ test("record from the browser microphone in the Sound control panel", async ({
   // --- 6. Listen back. -----------------------------------------------------
   // Play sends the recorded sound out through the Sound Manager and the DSP to
   // the sdev; capturing the producer side is the host's ear on it.
-  await gsCallInPage(page, "machine.sound.capture.start");
+  await gsCallInPage(page, "machine.board.psc.sound.capture.start");
   await click(page, 248, 152); // Play
   await page.waitForTimeout(ticksMs(400));
 
   let outPeak = 0;
   for (let i = 0; i < 12 && outPeak <= 256; i++) {
-    outPeak = Math.max(outPeak, await probeNumber(page, "machine.sound.capture.peak"));
+    outPeak = Math.max(outPeak, await probeNumber(page, "machine.board.psc.sound.capture.peak"));
     await page.waitForTimeout(500);
   }
   console.log(`  playback capture peak: ${outPeak}`);

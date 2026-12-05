@@ -17,7 +17,7 @@
 //      accelerated governor's ladder cap.
 //
 // Measurement: one `echo` samples machine.cpu.instr_count and
-// scheduler.host_wall_ns in the SAME expansion inside the worker, so the
+// machine.scheduler.host_wall_ns in the SAME expansion inside the worker, so the
 // instruction and clock samples are atomic and terminal round-trip latency
 // never enters the measured interval.
 //
@@ -61,7 +61,7 @@ async function measureWindows(
     await page.waitForTimeout(WINDOW_SECS * 1000);
     const b = await probeSample(page);
     const mips = (b.instr - a.instr) / ((b.wallNs - a.wallNs) / 1e9) / 1e6;
-    const speed = await terminalEval(page, 'scheduler.speed');
+    const speed = await terminalEval(page, 'machine.scheduler.speed');
     mipsPerWindow.push(mips);
     console.log(
       `PERFBENCH label=${LABEL} mode=${modeLabel} window=${w} mips=${mips.toFixed(2)} speed=${speed}`,
@@ -104,9 +104,9 @@ test('perf-bench: accelerated + turbo throughput (tracked numbers)', async ({
   // --- PRIMARY: Accelerated via the web2 toolbar ----------------------------
   await page.getByRole('button', { name: 'Faster', exact: true }).click();
   await expect
-    .poll(async () => terminalEval(page, 'scheduler.mode'), { timeout: 30_000 })
+    .poll(async () => terminalEval(page, 'machine.scheduler.mode'), { timeout: 30_000 })
     .toBe('accelerated');
-  expect(await terminalEval(page, 'scheduler.speed_auto')).toBe('true');
+  expect(await terminalEval(page, 'machine.scheduler.speed_auto')).toBe('true');
 
   // Wait for the adaptive governor to plateau: the multiplier must hold the
   // same value across two consecutive 4 s samples (the ladder dwells ~2 s per
@@ -116,7 +116,7 @@ test('perf-bench: accelerated + turbo throughput (tracked numbers)', async ({
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline && stable < 2) {
     await page.waitForTimeout(4_000);
-    const s = await terminalEval(page, 'scheduler.speed');
+    const s = await terminalEval(page, 'machine.scheduler.speed');
     stable = s === lastSpeed ? stable + 1 : 0;
     lastSpeed = s;
   }
@@ -125,8 +125,8 @@ test('perf-bench: accelerated + turbo throughput (tracked numbers)', async ({
   const accel = await measureWindows(page, 'accel', WINDOWS);
 
   // --- SECONDARY: turbo engine throughput -----------------------------------
-  await terminalRun(page, 'scheduler.mode = "turbo"');
-  expect(await terminalEval(page, 'scheduler.mode')).toBe('turbo');
+  await terminalRun(page, 'machine.scheduler.mode = "turbo"');
+  expect(await terminalEval(page, 'machine.scheduler.mode')).toBe('turbo');
   await page.waitForTimeout(3_000);
   const turbo = await measureWindows(page, 'turbo', WINDOWS);
 

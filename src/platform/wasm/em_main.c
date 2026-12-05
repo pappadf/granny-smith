@@ -390,7 +390,7 @@ uint32_t platform_current_client(void) {
     return mailbox_current_client(&g_mailbox);
 }
 
-// A bare `scheduler.run` typed in the browser's terminal returns at once
+// A bare `machine.scheduler.run` typed in the browser's terminal returns at once
 // and the machine runs on (Ctrl-C stops it); only a budgeted run holds
 // the line.  The script suites' "run until stopped" is headless's.
 bool job_glue_unbounded_waits(uint32_t client) {
@@ -1118,7 +1118,7 @@ static bool g_storage_persistent = true;
 
 int main(void) {
     // No signal handlers: the browser delivers none (the page stops the
-    // machine with gsEval('scheduler.stop'), like every other JS->C call).
+    // machine with gsEval('machine.scheduler.stop'), like every other JS->C call).
     debug_set_failure_hook(em_assertion_callback);
 
     // Single OPFS mount at /opfs — everything under it persists.

@@ -108,7 +108,7 @@ async function waitReady(page: Page): Promise<void> {
 // Read a Mac OS low-memory global through the object model (the core
 // answers with a hex string, "0x8023").
 async function macGlobal(page: Page, name: string): Promise<number> {
-  const v = await gsEvalInPage(page, 'debug.mac.globals.read', [name]);
+  const v = await gsEvalInPage(page, 'machine.debug.mac.globals.read', [name]);
   if (typeof v === 'number') return v;
   return typeof v === 'string' ? Number(v) : -1;
 }
@@ -141,7 +141,7 @@ test('archive.org ROM-in-zip + bare HD0 image boots the IIci off the wrapped vol
   expect(asked).toEqual([ROM_MEMBER_URL, HD_CORS_URL]);
 
   // The bare volume went in as a hard disk, grown by the wrapper's prefix.
-  expect(await gsEvalInPage(page, 'machine.scsi.device[0].type')).toMatchObject({ enum: 'hd' });
+  expect(await gsEvalInPage(page, 'machine.scsi.bus.device[0].type')).toMatchObject({ enum: 'hd' });
   const size = fs.statSync(BARE_753).size;
   const images = (await gsEvalInPage(page, 'files.images.count')) as number;
   let wrapped = false;
@@ -294,7 +294,7 @@ test('a Lisa boots Office System from archive.org: two ROM chips + a ProFile zip
   expect(asked).toEqual([LISA_ODD_URL, LISA_EVEN_URL, LISA_HD_URL]);
   // The interleaved pair is the verified Rev H ROM.
   expect(await gsEvalInPage(page, 'machine.rom.id')).toBe('3f7b');
-  expect(await gsEvalInPage(page, 'machine.hd.present')).toBe(true);
+  expect(await gsEvalInPage(page, 'machine.disk.present')).toBe(true);
 
   // Booted from the ProFile, not parked at the ROM's startup-device screen:
   // the Office System runs out of RAM, the boot ROM lives at $FE0000.

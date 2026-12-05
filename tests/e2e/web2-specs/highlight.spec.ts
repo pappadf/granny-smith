@@ -31,18 +31,18 @@ test("the console highlights paths, and the round trip fits the budget", async (
 
   // A correct path, an enum and a command entry that keeps its colours.
   await page.keyboard.press("Control+a");
-  await page.keyboard.type("scheduler.mode = turbo");
+  await page.keyboard.type("machine.scheduler.mode = turbo");
   await expect(input.locator(".hl-enum")).toHaveText("turbo", {
     timeout: 10_000,
   });
   await expect(input.locator(".hl-attribute")).toHaveText("mode");
   await page.keyboard.press("Enter");
   const entry = page.locator(".console-output .entry.command").last();
-  await expect(entry).toHaveText("scheduler.mode = turbo", { timeout: 10_000 });
+  await expect(entry).toHaveText("machine.scheduler.mode = turbo", { timeout: 10_000 });
   await expect(entry.locator(".hl-enum")).toHaveText("turbo");
 
   // Latency with the machine running flat out.
-  await page.keyboard.type("scheduler.run");
+  await page.keyboard.type("machine.scheduler.run");
   await page.keyboard.press("Enter");
   await expect
     .poll(
@@ -52,7 +52,7 @@ test("the console highlights paths, and the round trip fits the budget", async (
             window as unknown as {
               __gsEvalForTests: (p: string) => Promise<unknown>;
             }
-          ).__gsEvalForTests("scheduler.running"),
+          ).__gsEvalForTests("machine.scheduler.running"),
         ),
       {
         timeout: 15_000,
@@ -69,7 +69,7 @@ test("the console highlights paths, and the round trip fits the budget", async (
       "machine.floppy.drive[0].insert /opfs/a.img writable=true",
       "local x = $pc + 0x10 -- step",
       'if x > 3 then print(F"n=${x}") end',
-      "debug.breakpoints.add 0x40800000 space=physical",
+      "machine.debug.breakpoints.add 0x40800000 space=physical",
     ];
     const out: number[] = [];
     for (let i = 0; i < 200; i++) {

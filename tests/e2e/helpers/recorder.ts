@@ -31,7 +31,7 @@ export async function bootPlus(
   // A hidden page writes a background checkpoint too; not these tests' subject
   await gsCallInPage(page, "checkpoint.auto", [false]);
   await beforeRun?.();
-  await gsCallInPage(page, "scheduler.run");
+  await gsCallInPage(page, "machine.scheduler.run");
   await expect(page.locator(".gs-statusbar")).toHaveAttribute(
     "data-state",
     "running",

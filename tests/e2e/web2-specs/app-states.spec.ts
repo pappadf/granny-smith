@@ -260,9 +260,9 @@ for (const skin of SKINS) {
       // setting a budget-pinned run uses -- so the readout is the same
       // whatever the runner's load; it leaves with the pause (a paused
       // machine runs at no speed), so the shot's status bar has no readout.
-      await gsEvalInPage(page, "scheduler.min_speed", [1]);
+      await gsEvalInPage(page, "machine.scheduler.min_speed", [1]);
       await expect(page.locator(".gs-statusbar .sb-speed .label")).toHaveText("1×");
-      await gsEvalInPage(page, "scheduler.stop");
+      await gsEvalInPage(page, "machine.scheduler.stop");
       await expect(page.locator(".gs-statusbar .sb-state .label")).toHaveText(
         "Paused",
         {

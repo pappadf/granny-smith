@@ -648,7 +648,7 @@ bool platform_audio_in_frames(int16_t *lr, uint32_t frames, uint32_t rate) {
     return true;
 }
 
-// Report the capture side's own state for machine.audioin's level meter:
+// Report the capture side's own state for the audioin node's level meter:
 // whether the browser is delivering at all, how the ring is tracking, and
 // where the conditioner's normaliser has settled.  The guest-side level says
 // only that audio is missing; this says which side lost it.
@@ -668,7 +668,7 @@ bool platform_audio_in_debug(char *buf, size_t buflen) {
     return true;
 }
 
-// machine.audioin.inject: name the injected file to the UI so it can play
+// the audioin node.inject: name the injected file to the UI so it can play
 // the same OPFS file through the host speakers (a demo affordance — the
 // audience hears what the guest was just fed).  The path is copied into a
 // static buffer because the async main-thread JS runs after this call

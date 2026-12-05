@@ -510,7 +510,7 @@ async function syncStreamInner(): Promise<void> {
 // --- The master toggle ------------------------------------------------------
 
 // User intent: connect/disconnect the microphone from the guest's sound
-// input. Connecting selects the `host` source on machine.audioin (the Singer
+// input. Connecting selects the `host` source on the audioin node (the Singer
 // then reports a microphone present); the device itself attaches once the
 // guest starts recording (syncStream).
 export async function setMicrophoneEnabled(on: boolean): Promise<void> {
@@ -534,7 +534,7 @@ export async function setMicrophoneEnabled(on: boolean): Promise<void> {
   }
 }
 
-// machine.audioin.inject monitor: the worker names the injected OPFS file
+// the audioin node.inject monitor: the worker names the injected OPFS file
 // and we play the same file through the host speakers, so a demo audience
 // hears what the guest was just fed. Fully decoupled from the emulator's
 // own audio path — this is an ordinary WebAudio one-shot from OPFS.
@@ -556,7 +556,7 @@ export async function onAudioInInjected(path: string): Promise<void> {
   }
 }
 
-// Re-apply the user's microphone intent after a (re)boot: machine.audioin
+// Re-apply the user's microphone intent after a (re)boot: the audioin node
 // resets to `none` with the machine, while `microphone.enabled` is UI intent
 // that survives it. Called from initEmulator once capabilities are known.
 export async function reapplyMicrophoneSource(): Promise<void> {
