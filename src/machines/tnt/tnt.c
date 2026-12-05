@@ -260,7 +260,7 @@ static int tnt_memory_layout(config_t *cfg, checkpoint_t *cp) {
     // device-11 header and the PCI memory windows.
     cfg->pci = pci_root_create(cfg);
     pci_init(cfg->pci, cfg->machine->pci_slots);
-    tnt_bandit_init(cfg, cp);
+    tnt_bandit_init(cfg);
 
     // The rest of the Chaos display-bus window, logged open bus until the
     // Control model claims its apertures: reads 0, and every access is
@@ -609,11 +609,13 @@ static void part_load_tnt_mc(void *obj, checkpoint_t *cp) {
 // Saves Grand Central's registers.
 static void part_save_tnt_gc(void *obj, checkpoint_t *cp) {
     system_write_checkpoint_data(cp, &tnt_st((config_t *)obj)->gc, TNT_GC_REG_BYTES);
+    CP_FIELD(system_write_checkpoint_data, cp, tnt_st((config_t *)obj)->gc_dev.cfg); // its PCI header
 }
 
 // Loads Grand Central's registers.
 static void part_load_tnt_gc(void *obj, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, &tnt_st((config_t *)obj)->gc, TNT_GC_REG_BYTES);
+    CP_FIELD(system_read_checkpoint_data, cp, tnt_st((config_t *)obj)->gc_dev.cfg);
 }
 
 // Saves the 8 KB non-volatile store (machine.board.pci_bridge[0].gc.nvram).
@@ -626,11 +628,13 @@ static void part_load_tnt_nvram(void *obj, checkpoint_t *cp) {
     CP_FIELD(system_read_checkpoint_data, cp, tnt_st((config_t *)obj)->gc.nvram);
 }
 
-// A bridge's mode registers (Bandit, or Chaos).
+// A bridge's mode registers (Bandit, or Chaos), and a Bandit's own PCI header.
 static void part_save_tnt_bridge(void *obj, checkpoint_t *cp) {
     tnt_bandit_t *b = obj;
     CP_FIELD(system_write_checkpoint_data, cp, b->cfg_addr);
     CP_FIELD(system_write_checkpoint_data, cp, b->mode_select);
+    if (!b->is_chaos)
+        CP_FIELD(system_write_checkpoint_data, cp, b->self_dev.cfg);
 }
 
 // Loads a bridge's mode registers.
@@ -638,6 +642,8 @@ static void part_load_tnt_bridge(void *obj, checkpoint_t *cp) {
     tnt_bandit_t *b = obj;
     CP_FIELD(system_read_checkpoint_data, cp, b->cfg_addr);
     CP_FIELD(system_read_checkpoint_data, cp, b->mode_select);
+    if (!b->is_chaos)
+        CP_FIELD(system_read_checkpoint_data, cp, b->self_dev.cfg);
 }
 
 // A restore: the memory controller's bank bases and the bridges' lanes.

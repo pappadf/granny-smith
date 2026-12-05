@@ -115,6 +115,10 @@ struct scheduler {
     // the machine's own, which its build sets after the scheduler (0: none).
     // Not checkpointed: outside the saved block.
     uint32_t restored_cpi;
+    // While the machine's blocks load (scheduler_freeze_queue): no load and no
+    // restore step may post or cancel an event, because the queue is the
+    // scheduler's own block and replaces whatever is pending when it loads.
+    bool queue_frozen;
 
     double vbl_acc_error; // accumulated VBL timing error (seconds)
     double host_secs_per_vbl; // smoothed host seconds per VBL

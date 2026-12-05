@@ -65,9 +65,16 @@ def tag_hash(name):
     return h or 1
 
 
-# The storage part (the image table, "images"): the attached devices'
-# host-side records, not guest state.
-STORAGE_PARTS = ("images", "ejected")
+# The media (host-side records of the disks, not guest state): the
+# description's media section, each attached image's storage block (its bay's
+# image node, or a files.images entry for one in no bay), and the ejected
+# media's files.
+MEDIA_PART = "(media)"
+
+
+def is_storage_part(part, kind="data"):
+    return (part == MEDIA_PART or part.endswith(".image") or part.startswith("files.images[")
+            or (part == "(files)" and kind.startswith("file:ejected.")))
 
 # The GSDisk driver's build stamp (__DATE__ __TIME__), as it appears in RAM.
 BUILD_STAMP_RE = re.compile(rb"GSDisk build [A-Z][a-z]{2} [ \d]\d \d{4} \d\d:\d\d:\d\d")
@@ -135,7 +142,11 @@ def decode_bytes(d, name="checkpoint"):
     """[Block] for every block of the checkpoint held in `d`: the description,
     each file, then part by part in file order."""
     desc, files = read_sections(d, name)
-    out = [Block("(description)", 0, 0, "data", desc)]
+    # The description: the media section's length, the media, the fixed part
+    if len(desc) < 4 or struct.unpack_from("<I", desc)[0] > len(desc) - 4:
+        raise CheckpointFormatError("%s: corrupt description" % name)
+    ml = struct.unpack_from("<I", desc)[0]
+    out = [Block("(description)", 0, 0, "data", desc[4 + ml:]), Block(MEDIA_PART, 0, 0, "data", desc[4:4 + ml])]
     for n, fid in enumerate(sorted(files)):
         out.append(Block("(files)", n, 0, "file:" + fid, files[fid]))
     for pname, off, size in read_index(d, name):
@@ -179,7 +190,7 @@ def is_storage_block(b):
     # Host-side backing-file bookkeeping (instance paths, delta ids): not
     # guest state.  The guest-visible disk content is driven by the very
     # RAM/register timeline the callers compare.
-    return b.part in STORAGE_PARTS
+    return is_storage_part(b.part, b.kind)
 
 
 def looks_like_host_pointer(v):
@@ -274,14 +285,15 @@ def selftest():
             ("memory", _data_block(tag_hash("ram"), ram, rle=True)),
             ("cpu", _data_block(tag_hash("cpu"), b"\0" * 4) + _data_block(tag_hash("cpu"), cpu)),
             ("via1", _data_block(tag_hash("via"), ptr + guest)),
-            ("images", _data_block(0, b"/tmp/a")),
-        ], desc=b"plus", files=[("rom-4-0", b"ROM!")])
+            ("machine.floppy.drive[0].image", _data_block(0, b"/tmp/a")),
+        ], desc=struct.pack("<I", 2) + b"md" + b"plus", files=[("rom-4-0", b"ROM!")])
 
     a = decode_bytes(image(cpu_a, ptr_a, ram_a, b"\1\2"), "a")
     b = decode_bytes(image(cpu_b, ptr_b, ram_b, b"\1\3"), "b")
-    assert [x.kind for x in a] == ["data", "file:rom-4-0", "data", "data", "data", "data", "data"], a
-    assert a[0].part == "(description)" and a[0].data == b"plus" and a[1].data == b"ROM!"
-    a, b = a[1:], b[1:]
+    assert [x.kind for x in a] == ["data", "data", "file:rom-4-0", "data", "data", "data", "data", "data"], a
+    assert a[0].part == "(description)" and a[0].data == b"plus" and a[2].data == b"ROM!"
+    assert a[1].part == "(media)" and a[1].data == b"md" and is_storage_block(a[1])
+    a, b = a[2:], b[2:]
     assert a[1].data == ram_a, "RLE decode"
     assert block_name(a[3]) == "cpu#1"
     assert is_storage_block(a[5]) and not is_storage_block(a[1])

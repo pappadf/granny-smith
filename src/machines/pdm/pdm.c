@@ -331,12 +331,6 @@ static void pdm_place_nodes(config_t *cfg) {
     machine_indexed_put(cfg, amic, "scsi", 0, scsi_object(cfg->scsi));
 }
 
-// Ariel's identity part: the monitor strapped to the built-in port.
-static void part_save_ariel_monitor(void *obj, checkpoint_t *cp) {
-    pdm_state_t *st = obj;
-    system_write_checkpoint_data(cp, &st->video.sense, sizeof(st->video.sense), "ariel.monitor");
-}
-
 // A restore: Ariel's scanout from the loaded register file.
 static void pdm_video_restored(void *ctx) {
     config_t *cfg = ctx;
@@ -448,19 +442,16 @@ static int pdm_init(config_t *cfg, checkpoint_t *cp) {
     // claimed above.
     cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, cp);
 
-    // The monitor strapped to Ariel's built-in port: the document's on a
-    // boot, the one the board was built with on a restore.  PDM_SENSE_NONE
-    // (nothing connected) is what lets a NuBus card be the only screen.
+    // The monitor strapped to Ariel's built-in port, a parameter of the
+    // build: the document's on a boot, the description's on a restore.
+    // PDM_SENSE_NONE (nothing connected) is what lets a NuBus card be the
+    // only screen.
     uint8_t monitor = cfg->build_opts.builtin_sense;
-    machine_part_begin(cfg, cp, "ariel.monitor");
-    if (cp)
-        system_read_checkpoint_data(cp, &monitor, sizeof monitor, "ariel.monitor");
 
     // Presentation state, derived from the register file (a restore derives
     // it again once the file is loaded): the scanout descriptor over
     // physical DRAM 0 and the AWACS staging buffer + machine.sound node.
     pdm_video_init(cfg, monitor);
-    machine_part(cfg, cp, "ariel.monitor", part_save_ariel_monitor, st);
     machine_part_restored(cfg, cp, pdm_video_restored, cfg);
     pdm_awacs_init(cfg);
     pdm_place_nodes(cfg);

@@ -705,10 +705,10 @@ struct scheduler *scheduler_init(const sched_cpu_if_t *cpu) {
     return s;
 }
 
-// Load a saved scheduler over one as built: the saved block, then the
-// transient state derived from it (the governor, the effective CPI).  The
-// event queue is a part of its own ("events"), loaded once the machine is
-// built.
+// Load a saved scheduler over one as built: the saved block, the transient
+// state derived from it (the governor, the effective CPI), then the event
+// queue, which replaces whatever the build armed.  The machine is built before
+// any block loads, so every event type is registered.
 void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint) {
     // Restore the saved block from the checkpoint
     system_read_checkpoint_data(checkpoint, &s->saved, sizeof(s->saved));
@@ -746,6 +746,22 @@ void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint) {
     s->sprint_burndown = 0;
     governor_reset(&s->governor);
     scheduler_update_cpi_eff(s);
+    if (!checkpoint_has_error(checkpoint))
+        scheduler_restore_events(s, checkpoint);
+}
+
+void scheduler_freeze_queue(struct scheduler *s, bool frozen) {
+    if (s)
+        s->queue_frozen = frozen;
+}
+
+// A post or a cancel while the queue is frozen (scheduler_freeze_queue).
+static void queue_frozen_violation(struct scheduler *s, const char *what, void *source, event_callback_t cb) {
+    const event_type_t *t = scheduler_find_event_type(s, source, cb);
+    LOG(0, "Error: %s of event '%s.%s' while a restored machine's blocks load (the queue is the scheduler's block)",
+        what, t ? t->source_name : "?", t ? t->event_name : "?");
+    GS_ASSERTF(false, "event %s while the queue is frozen: %s.%s", what, t ? t->source_name : "?",
+               t ? t->event_name : "?");
 }
 
 // ============================================================================
@@ -788,8 +804,9 @@ void scheduler_checkpoint(struct scheduler *restrict s, checkpoint_t *checkpoint
 
     validate_cpu_events(s);
 
-    // Save the checkpointed block
+    // Save the checkpointed block, then the queue
     system_write_checkpoint_data(checkpoint, &s->saved, sizeof(s->saved));
+    scheduler_checkpoint_events(s, checkpoint);
 }
 
 // Save the event queue: the last block of a machine checkpoint, so its
@@ -1087,6 +1104,8 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *s, event_callback_t callba
                event_name, (unsigned long long)cycles, (unsigned long long)ns);
 #endif
 
+    if (s->queue_frozen)
+        queue_frozen_violation(s, "post", source, callback);
     CHECK_INVARIANTS(s);
     validate_cpu_events(s);
     reconcile_sprint(s);
@@ -1103,6 +1122,8 @@ static void remove_matching_events(struct scheduler *restrict s, event_callback_
                                    bool match_data, uint64_t data) {
     GS_ASSERT(s != NULL);
     GS_ASSERT(callback != NULL);
+    if (s->queue_frozen)
+        queue_frozen_violation(s, "cancel", source, callback);
 
     event_t **ev = &s->cpu_events;
     while (*ev != NULL) {

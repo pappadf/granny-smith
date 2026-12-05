@@ -125,7 +125,7 @@ void quadra040_build_scsi0(config_t *cfg, checkpoint_t *cp, void (*irq)(void *ct
 void quadra040_build_sonic_asc_floppy(config_t *cfg, checkpoint_t *cp, void (*sonic_irq)(void *ctx, bool active),
                                       void (*asc_irq)(void *ctx, bool active));
 
-// The built-in video and its monitor strap (parts "dafb.monitor", "dafb"),
+// The built-in video, strapped to the description's built-in monitor,
 // its interrupt on VIA2 PA6.  `scsi96_ext` is the towers' second 53C96 for
 // TurboSCSI channel 1 (NULL elsewhere).  -1 when out of memory.
 int quadra040_build_dafb(config_t *cfg, checkpoint_t *cp, const quadra040_video_t *video,

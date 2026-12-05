@@ -208,7 +208,7 @@ static void part_load_images(void *obj, checkpoint_t *cp) {
 }
 
 void machine_part_images(config_t *cfg, checkpoint_t *cp) {
-    machine_part_obj(cfg, cp, "images", mac_checkpoint_save_images_part, part_load_images, cfg);
+    machine_part_blocks(cfg, cp, mac_checkpoint_save_images_part, part_load_images, cfg);
 }
 
 // Register cfg->adb (see the header).

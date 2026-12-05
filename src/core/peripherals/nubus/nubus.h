@@ -242,4 +242,13 @@ void nubus_reset(nubus_bus_t *bus);
 // or for a card without one the bus default over its ops->vram (card.h).
 void nubus_power_on(nubus_bus_t *bus);
 
+// The seat of every declared slot as the bus seated it (its definite entry),
+// for the machine's description: at most `max`, the count returned.
+int nubus_seats(const nubus_bus_t *bus, slot_opts_t *out, int max);
+
+// The declaration ROM file the card in `slot` runs (bytes, size, the file it
+// came from), for the checkpoint to carry; false for no card or a generated
+// ROM.
+bool nubus_card_rom(const nubus_bus_t *bus, int slot, const uint8_t **data, size_t *size, const char **path);
+
 #endif // NUBUS_H

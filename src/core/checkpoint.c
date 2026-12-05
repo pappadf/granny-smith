@@ -55,7 +55,7 @@ static const char CHECKPOINT_MAGIC[] = "GSCHKPT";
 
 // An index entry: the part's name (NUL-padded), its offset and size in the
 // file, flags (none defined yet; a reader refuses any it does not know).
-#define CP_PART_NAME_MAX   64
+#define CP_PART_NAME_MAX   CHECKPOINT_PART_NAME_MAX
 #define CP_INDEX_ENTRY_LEN (CP_PART_NAME_MAX + 8 + 8 + 4 + 4)
 
 // Most parts a checkpoint may index.  A machine has well under two hundred
@@ -145,6 +145,13 @@ struct checkpoint {
     // (no part has begun), and the number of files written
     bool sections_closed;
     uint32_t n_files;
+    // A file of the files section being written as a stream of blocks
+    // (checkpoint_embedded_begin): where its size field is, to be patched at
+    // its end.  On the read side, a file's stream open for reading
+    // (checkpoint_embedded_open) and where the reader was before it.
+    bool in_file;
+    uint64_t file_size_at;
+    uint64_t file_ret_pos, file_ret_end;
     // Where the blocks section starts and ends (read side)
     uint64_t blocks_off;
     uint64_t blocks_end;
@@ -282,6 +289,8 @@ void checkpoint_part_begin(checkpoint_t *cp, const char *name) {
 // A block written before any part was opened goes to an unnamed part (the
 // unit suites write bare streams).
 static void cp_ensure_write_part(checkpoint_t *cp) {
+    if (cp->in_file)
+        return; // a file's stream (checkpoint_embedded_begin)
     cp->sections_closed = true;
     if (cp->cur_part < 0)
         cp_parts_push(cp, "");
@@ -487,6 +496,51 @@ void checkpoint_write_embedded(checkpoint_t *cp, const char *id, const void *dat
     }
 }
 
+void checkpoint_embedded_begin(checkpoint_t *cp, const char *id) {
+    if (!cp || cp->error || !cp->is_writing)
+        return;
+    size_t id_len = id ? strlen(id) : 0;
+    if (cp->sections_closed || cp->in_file || id_len == 0 || id_len > CP_MAX_FILE_ID) {
+        LOG(0, "Error: a checkpoint file stream (id '%s') begins after the first part, inside another or unnamed",
+            id ? id : "");
+        cp->error = true;
+        return;
+    }
+    uint32_t il = (uint32_t)id_len;
+    uint64_t sz = 0; // patched at checkpoint_embedded_end
+    if (cp_out(cp, &il, sizeof il) && cp_out(cp, id, id_len)) {
+        cp->file_size_at = cp->pos;
+        if (cp_out(cp, &sz, sizeof sz))
+            cp->in_file = true;
+    }
+}
+
+// Overwrite `len` bytes at offset `at`, already written
+static void cp_patch(checkpoint_t *cp, uint64_t at, const void *data, size_t len) {
+    if (cp->buf) {
+        memcpy(cp->buf + at, data, len);
+        return;
+    }
+    off_t here = ftello(cp->file);
+    if (here < 0 || fseeko(cp->file, (off_t)at, SEEK_SET) != 0 || fwrite(data, 1, len, cp->file) != len ||
+        fseeko(cp->file, here, SEEK_SET) != 0) {
+        LOG(0, "Error: cannot patch the checkpoint at offset %llu", (unsigned long long)at);
+        cp->error = true;
+    }
+}
+
+void checkpoint_embedded_end(checkpoint_t *cp) {
+    if (!cp || !cp->is_writing || !cp->in_file)
+        return;
+    cp->in_file = false;
+    if (cp->error)
+        return;
+    uint64_t sz = cp->pos - (cp->file_size_at + sizeof sz);
+    cp_patch(cp, cp->file_size_at, &sz, sizeof sz);
+    cp->n_files++;
+    cp->files_size = cp->pos - cp->files_off;
+}
+
 // Position the reader in the description or files section, remembering
 // where it was (cp_section_return puts it back).
 static bool cp_section_seek(checkpoint_t *cp, uint64_t off, uint64_t size, uint64_t *saved_pos, uint64_t *saved_end) {
@@ -526,6 +580,60 @@ void *checkpoint_read_description(checkpoint_t *cp, size_t *len) {
     }
     *len = (size_t)cp->desc_size;
     return buf;
+}
+
+bool checkpoint_embedded_open(checkpoint_t *cp, const char *id) {
+    if (!cp || cp->is_writing || cp->error || !id || cp->in_file)
+        return false;
+    uint64_t pos, end;
+    if (!cp_section_seek(cp, cp->files_off, cp->files_size, &pos, &end))
+        return false;
+    char name[CP_MAX_FILE_ID + 1];
+    while (!cp->error && cp->pos < cp->end) {
+        uint32_t il = 0;
+        uint64_t sz = 0;
+        if (!cp_in(cp, &il, sizeof il))
+            break;
+        if (il == 0 || il > CP_MAX_FILE_ID) {
+            LOG(0, "Error: checkpoint file entry claims a %u-byte id (cap %u)", il, CP_MAX_FILE_ID);
+            cp->error = true;
+            break;
+        }
+        if (!cp_in(cp, name, il) || !cp_in(cp, &sz, sizeof sz))
+            break;
+        name[il] = '\0';
+        if (strcmp(name, id) == 0) {
+            if (sz > cp->end - cp->pos) {
+                LOG(0, "Error: checkpoint file '%s' runs past its section", id);
+                cp->error = true;
+                break;
+            }
+            cp->file_ret_pos = pos;
+            cp->file_ret_end = end;
+            cp->in_file = true;
+            cp->cur_part = -1;
+            cp->block_no = 0;
+            cp->end = cp->pos + sz; // the reads see the file's stream and nothing past it
+            return true;
+        }
+        if (!cp_skip(cp, sz))
+            break;
+    }
+    cp_section_return(cp, pos, end);
+    return false;
+}
+
+bool checkpoint_embedded_close(checkpoint_t *cp) {
+    if (!cp || cp->is_writing || !cp->in_file)
+        return !checkpoint_has_error(cp);
+    cp->in_file = false;
+    if (!cp->error && cp->pos != cp->end) {
+        LOG(0, "Error: a checkpoint file stream was read with %llu bytes left: its save and restore disagree",
+            (unsigned long long)(cp->end - cp->pos));
+        cp->error = true;
+    }
+    cp_section_return(cp, cp->file_ret_pos, cp->file_ret_end);
+    return !cp->error;
 }
 
 bool checkpoint_read_embedded(checkpoint_t *cp, const char *id, void *dest, size_t len) {

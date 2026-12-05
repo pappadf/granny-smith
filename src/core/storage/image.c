@@ -1494,48 +1494,49 @@ void image_checkpoint(const image_t *image, checkpoint_t *checkpoint) {
     image_checkpoint_storage(image, checkpoint);
 }
 
-void image_checkpoint_header(const image_t *image, checkpoint_t *checkpoint) {
-    if (!image || !checkpoint)
+void image_describe(const image_t *image, image_description_t *out) {
+    memset(out, 0, sizeof *out);
+    if (!image)
         return;
-    checkpoint_write_string(checkpoint, image->filename);
-
+    out->filename = image->filename;
     // Bit 0: writable.  Bit 1: wrapped by the bare-volume wrapper — the
     // restore re-wraps rather than trusting the file to say so (the prefix
     // is never in the file).  raw_size is the storage's own size, which is
     // what the restore's geometry check and base materialisation expect.
-    uint8_t flags =
-        (uint8_t)((image->writable ? IMAGE_CKPT_WRITABLE : 0) | (image->wrap_prefix ? IMAGE_CKPT_WRAPPED : 0));
-    system_write_checkpoint_data(checkpoint, &flags, sizeof(flags));
+    out->flags = (uint8_t)((image->writable ? IMAGE_CKPT_WRITABLE : 0) | (image->wrap_prefix ? IMAGE_CKPT_WRAPPED : 0));
     // The kind the drive presents it as: the restore reopens it as the same
     // (a ProFile at its 532-byte block, a CD read-only).
-    uint8_t kind = (uint8_t)image->kind;
-    system_write_checkpoint_data(checkpoint, &kind, sizeof(kind));
+    out->kind = (uint8_t)image->kind;
+    out->raw_size = (uint64_t)(image->wrap_prefix ? image->wrap_storage_size : image->raw_size);
+    // The instance, so a restore reopens the same delta files; none for a
+    // read-only or ghost mount.
+    out->instance = (image->writable && image->instance_path) ? image->instance_path : "";
+    // The key of the source the path opened: a restore that reuses the base
+    // checks it is still the same bytes.
+    out->source_key = image->source_key;
+    // Two captures can share a size and a time stamp; a quick restore's probe
+    // refuses another one before anything is torn down.
+    out->capture_crc = image_capture_crc(image_capture((image_t *)image));
+}
 
-    uint64_t raw_size = (uint64_t)(image->wrap_prefix ? image->wrap_storage_size : image->raw_size);
-    system_write_checkpoint_data(checkpoint, &raw_size, sizeof(raw_size));
-
-    // Persist the instance path so a future restore can reopen the same delta
-    // directory without relying on adjacent-to-base sidecars.  None
-    // (length 0) for read-only / ghost mounts.  Written here rather than
-    // through checkpoint_write_string: the path names this run's own storage
-    // cache, and the checkpoint decoders (scripts/lib/gscheckpoint.py,
-    // is_storage_block) skip it as host bookkeeping by its writer's file.
-    const char *instance = (image->writable && image->instance_path) ? image->instance_path : "";
-    uint32_t instance_len = *instance ? (uint32_t)(strlen(instance) + 1) : 0;
+void image_checkpoint_header(const image_t *image, checkpoint_t *checkpoint) {
+    if (!image || !checkpoint)
+        return;
+    image_description_t d;
+    image_describe(image, &d);
+    checkpoint_write_string(checkpoint, d.filename);
+    system_write_checkpoint_data(checkpoint, &d.flags, sizeof(d.flags));
+    system_write_checkpoint_data(checkpoint, &d.kind, sizeof(d.kind));
+    system_write_checkpoint_data(checkpoint, &d.raw_size, sizeof(d.raw_size));
+    // Written here rather than through checkpoint_write_string: the path names
+    // this run's own storage cache, and the checkpoint decoders skip it as host
+    // bookkeeping by its writer's file.
+    uint32_t instance_len = *d.instance ? (uint32_t)(strlen(d.instance) + 1) : 0;
     system_write_checkpoint_data(checkpoint, &instance_len, sizeof(instance_len));
     if (instance_len)
-        system_write_checkpoint_data(checkpoint, instance, instance_len);
-
-    // The key of the source the path opened (source.h): a restore that
-    // reuses the base checks it is still the same bytes -- the same file,
-    // size and time stamp, or the same member of the same archive.
-    checkpoint_write_string(checkpoint, image->source_key);
-
-    // The fingerprint of the bit-level capture behind the sectors (a MOOF's),
-    // 0 for none: two captures can share a size and a time stamp, and a
-    // quick restore's probe refuses another one before anything is torn down.
-    uint32_t capture_crc = image_capture_crc(image_capture((image_t *)image));
-    system_write_checkpoint_data(checkpoint, &capture_crc, sizeof(capture_crc));
+        system_write_checkpoint_data(checkpoint, d.instance, instance_len);
+    checkpoint_write_string(checkpoint, d.source_key);
+    system_write_checkpoint_data(checkpoint, &d.capture_crc, sizeof(d.capture_crc));
 }
 
 void image_checkpoint_storage(const image_t *image, checkpoint_t *checkpoint) {

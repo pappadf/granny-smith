@@ -67,7 +67,7 @@ LOG_USE_CATEGORY_NAME("board");
 // Memory layout
 // ============================================================
 
-static void gos_memory_layout(config_t *cfg, checkpoint_t *cp) {
+static void gos_memory_layout(config_t *cfg) {
     // ROM: the 4 MB image at $FFC00000, and its alias at $FF800000 — "any
     // system ROM space that is not physically implemented in a bank will be
     // aliased to the physical device(s) within that bank" (MPC106UM §6.5).
@@ -82,8 +82,8 @@ static void gos_memory_layout(config_t *cfg, checkpoint_t *cp) {
     // header, the windows, the board page), then Heathrow on the bus.
     cfg->pci = pci_root_create(cfg);
     pci_init(cfg->pci, cfg->machine->pci_slots);
-    gos_grackle_init(cfg, cp);
-    gos_heathrow_pci_attach(cfg, cp);
+    gos_grackle_init(cfg);
+    gos_heathrow_pci_attach(cfg);
 }
 
 // ============================================================
@@ -212,12 +212,15 @@ void gos_nvram_clear(config_t *cfg) {
 // one node in machine.board: Grackle, Heathrow and its NVRAM, the I2C bus
 // and its devices, and the Screamer registers.
 
-// Grackle's config space and its CONFIG_ADDR latch.
+// Grackle's config space and its CONFIG_ADDR latch, and its device-0 header.
 #define GOS_GRACKLE_CP_FIELDS(OP, cp, st)                                                                              \
     CP_FIELD(OP, cp, (st)->grackle.cfg);                                                                               \
-    CP_FIELD(OP, cp, (st)->grackle.cfg_addr)
-// Heathrow's registers; its store is the nvram node's.
-#define GOS_HR_CP_FIELDS(OP, cp, st)    OP((cp), &(st)->hr, offsetof(gos_heathrow_t, nvram))
+    CP_FIELD(OP, cp, (st)->grackle.cfg_addr);                                                                          \
+    CP_FIELD(OP, cp, (st)->grackle_dev.cfg)
+// Heathrow's registers, and its PCI header; its store is the nvram node's.
+#define GOS_HR_CP_FIELDS(OP, cp, st)                                                                                   \
+    OP((cp), &(st)->hr, offsetof(gos_heathrow_t, nvram));                                                              \
+    CP_FIELD(OP, cp, (st)->heathrow_dev.cfg)
 #define GOS_NVRAM_CP_FIELDS(OP, cp, st) CP_FIELD(OP, cp, (st)->hr.nvram)
 // The I2C bus's byte pointer, and its devices.
 #define GOS_I2C_CP_FIELDS(OP, cp, st) CP_FIELD(OP, cp, (st)->i2c.ptr)
@@ -447,7 +450,7 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     // inventory reads them), then Heathrow, then the memory map.
     gos_i2c_init(cfg);
     gos_heathrow_init(cfg);
-    gos_memory_layout(cfg, cp);
+    gos_memory_layout(cfg);
 
     // The PCI slot walk: builtins and whatever the boot document names.
     pci_seat_slots(cfg->pci, cp);

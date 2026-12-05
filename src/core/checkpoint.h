@@ -224,6 +224,10 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
 // Longest path a restore may claim for an image or its delta directory.
 #define CHECKPOINT_MAX_PATH 4096u
 
+// The longest part name (an object path) a checkpoint's index holds, with
+// its NUL.
+#define CHECKPOINT_PART_NAME_MAX 64
+
 // Read a uint32 count, refusing and flagging the checkpoint when it exceeds
 // `max`.  `what` names the items for the diagnostic ("images", "events").
 // Returns false with *out = 0 when the value is rejected or the read failed.
@@ -272,6 +276,20 @@ void checkpoint_write_description(checkpoint_t *checkpoint, const void *data, si
 // Write a file's bytes under `id` (at most 256 bytes): after the
 // description, before any part.
 void checkpoint_write_embedded(checkpoint_t *checkpoint, const char *id, const void *data, size_t len);
+
+// A file whose bytes are a stream of blocks (system_write_checkpoint_data
+// and the other writers), under `id`: begun after the description and before
+// any part, every block written until checkpoint_embedded_end is the file's.
+// For a stream too large to hold in memory (an ejected disk's blocks).
+void checkpoint_embedded_begin(checkpoint_t *checkpoint, const char *id);
+void checkpoint_embedded_end(checkpoint_t *checkpoint);
+
+// Read such a file: position the reader at the start of `id`'s stream, so the
+// block readers read it and nothing past it, until checkpoint_embedded_close
+// puts the reader back (false, the checkpoint flagged, when the stream was
+// not read to its end).  False when the checkpoint carries no file `id`.
+bool checkpoint_embedded_open(checkpoint_t *checkpoint, const char *id);
+bool checkpoint_embedded_close(checkpoint_t *checkpoint);
 
 // The description, as a malloc'd copy (caller frees) of *len bytes; NULL
 // with *len = 0 when the file has none or it could not be read (the latter

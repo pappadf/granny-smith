@@ -182,12 +182,6 @@ static void quadra040_dafb_irq(void *context, bool active) {
     quadra040_slot_irq_source((config_t *)context, 6, active);
 }
 
-// The DAFB's identity part: the monitor strapped to it.
-static void part_save_dafb_monitor(void *obj, checkpoint_t *cp) {
-    uint8_t monitor = dafb_monitor(((quadra040_t *)obj)->dafb);
-    system_write_checkpoint_data(cp, &monitor, sizeof monitor, "dafb.monitor");
-}
-
 MACHINE_PART_SAVE(dafb_checkpoint, dafb_t)
 MACHINE_PART_LOAD_EXTERN(dafb, dafb_load, dafb_t)
 
@@ -195,15 +189,9 @@ int quadra040_build_dafb(config_t *cfg, checkpoint_t *cp, const quadra040_video_
                          struct scsi_53c96 *scsi96_ext) {
     quadra040_t *q = quadra040_st(cfg);
 
-    // The monitor on the built-in port: the document's on a boot, the one
-    // the board was built with on a restore.
-    uint8_t monitor = cfg->build_opts.builtin_sense;
-    machine_part_begin(cfg, cp, "dafb.monitor");
-    if (cp)
-        system_read_checkpoint_data(cp, &monitor, sizeof monitor, "dafb.monitor");
-    machine_part(cfg, cp, "dafb.monitor", part_save_dafb_monitor, q);
-
-    q->dafb = dafb_init(video->vram_size, monitor);
+    // The monitor on the built-in port, a parameter of the build: the
+    // document's on a boot, the description's on a restore.
+    q->dafb = dafb_init(video->vram_size, cfg->build_opts.builtin_sense);
     if (!q->dafb) {
         LOG(0, "Error: out of memory constructing the built-in video");
         return -1;

@@ -737,7 +737,7 @@ the level contract over every model in the registry.
 | State | `machine.boot` | `machine.restart` | `machine.reset` | `checkpoint.load` |
 |---|---|---|---|---|
 | Devices | New | **Kept** | **Kept** | New |
-| Model, RAM size, cards | From the document; each omitted field takes the model's default | Unchanged | Unchanged | From the checkpoint's parts: the board's (model, RAM size) and one part per seated card (`nubus.slot.<n>`, `pci.slot.<n>`: its slot entry, ROM bytes and state) |
+| Model, RAM size, cards | From the document; each omitted field takes the model's default | Unchanged | Unchanged | From the checkpoint's description: the model, RAM size, each slot's seat and each card's ROM (its bytes in the checkpoint's files); a card's state is the block of its node |
 | ROM bytes | Read from the `rom=` file before the running machine is touched, and built into the new machine's ROM region at construction | Unchanged | Unchanged | From the checkpoint, by content or file reference |
 | RAM contents | Zeroed (fresh `calloc`) | **Cleared** to zero | **Kept** | Restored |
 | CPU registers | Reset | Reset vector, reset-state SR/VBR/CACR, MMU and TTx enables off | The same | Restored |

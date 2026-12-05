@@ -67,7 +67,6 @@ struct config {
     // The checkpoint parts, in construction order (machine_parts.h).
     struct machine_part_entry *parts;
     int n_parts, cap_parts;
-    char part_open[64]; // the part being built (machine_part_begin), "" between parts
     void *machine_context; // machine-specific state (e.g., plus_state_t)
     struct object *irq_router_object; // machine.interrupt_router, where the board has no router chip
     struct object *board_object; // machine.board, for a family whose board block takes the config (machine_board_node)
@@ -123,6 +122,9 @@ struct config {
     // through config_get_image / config_get_n_images / config_images /
     // config_add_image (system.h)
     struct image_table *image_table;
+    // A restore's media, as its description listed them: borrowed from the
+    // restore while the machine's blocks load (mac_checkpoint_restore_images).
+    struct media_list *restore_media;
     // Writable disks ejected with writes in their deltas (media_ejected.h)
     struct ejected_list *ejected;
 

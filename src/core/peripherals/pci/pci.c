@@ -902,10 +902,10 @@ static bool resolve_card_rom(const pci_card_kind_t *kind, const slot_opts_t *opt
     return true;
 }
 
-// A device's checkpoint part, opened before it is built and closed after
-// (defined with the part's save, below).
-static void device_part_open(config_t *cfg, checkpoint_t *cp, const char *name, rom_image_t *rom);
-static void device_part_close(config_t *cfg, checkpoint_t *cp, pci_device_t *dev, const char *name);
+// A seated card's header and state: the block of its node (defined below).
+static void pci_card_key(void *ctx, char *buf, size_t size);
+static void pci_device_state_save(void *obj, checkpoint_t *cp);
+static void pci_device_state_load(void *obj, checkpoint_t *cp);
 
 // The bus's slot-entry check as a card_entry_check_fn.
 static bool slot_entry_check_thunk(const void *slots, const char *model, const slot_opts_t *e, bool roms_final,
@@ -929,11 +929,6 @@ static bool slot_table_valid(slot_opts_t *entry, const pci_slot_decl_t *slots, c
     return false;
 }
 
-static void pci_slots_part_save(void *obj, checkpoint_t *cp) {
-    pci_root_t *root = obj;
-    system_write_checkpoint_data(cp, root->entry, sizeof(root->entry), "pci");
-}
-
 // The document's entry for `slot`, or NULL when it said nothing about it.
 static const slot_opts_t *slot_entry(const pci_root_t *root, int slot) {
     if (slot < 0 || slot >= PCI_MAX_SLOTS || root->entry[slot].slot != slot || !slot)
@@ -944,12 +939,16 @@ static const slot_opts_t *slot_entry(const pci_root_t *root, int slot) {
 void pci_seat_slots(pci_root_t *root, checkpoint_t *cp) {
     if (!root)
         return;
-    // A boot takes the slot entries from the document; a restore, from the
-    // root's own block.
-    machine_part_begin(root->cfg, cp, "pci");
-    if (cp) {
-        system_read_checkpoint_data(cp, root->entry, sizeof(root->entry), "pci");
-        if (!slot_table_valid(root->entry, root->slots, root->cfg->machine->id))
+    // A boot takes the slot entries from the document; a restore, the
+    // definite seats its description gives.
+    const machine_build_opts_t *o = &root->cfg->build_opts;
+    if (o->slots_definite) {
+        for (int i = 0; i < o->n_slots; i++) {
+            const slot_opts_t *e = &o->slots[i];
+            if (e->slot > 0 && e->slot < PCI_MAX_SLOTS)
+                root->entry[e->slot] = *e;
+        }
+        if (!slot_table_valid(root->entry, root->slots, root->cfg->machine->id) && cp)
             checkpoint_set_error(cp);
     } else {
         for (int i = 0; i < root->cfg->build_opts.n_slots; i++) {
@@ -972,7 +971,6 @@ void pci_seat_slots(pci_root_t *root, checkpoint_t *cp) {
             root->entry[s->slot].connected = root->cfg->build_opts.builtin_connected;
         }
     }
-    machine_part(root->cfg, cp, "pci", pci_slots_part_save, root);
     if (root->slots) {
         // Which card classes the SOCKETS will supply.  Resolved in a first
         // pass so a BUILTIN_FALLBACK can stand down before it is built —
@@ -1007,7 +1005,7 @@ void pci_seat_slots(pci_root_t *root, checkpoint_t *cp) {
                     kind = NULL;
                     break;
                 }
-                if (kind && !cp) {
+                if (kind && !o->slots_definite) {
                     fallback_seat(root, s);
                     entry = slot_entry(root, s->slot);
                 }
@@ -1034,13 +1032,10 @@ void pci_seat_slots(pci_root_t *root, checkpoint_t *cp) {
                 LOG(0, "slot %d names bus %d, which this machine does not have", s->slot, s->bus);
                 continue;
             }
-            // Each seated card is a part of its own, after the slot table: on a
-            // restore its block gives the expansion ROM it runs, which the
-            // factory takes, then its config header and state.
-            char part[32];
-            snprintf(part, sizeof part, "pci.slot.%d", s->slot);
-            rom_image_t rom;
-            device_part_open(root->cfg, cp, part, &rom);
+            // On a restore the expansion ROM the card ran comes with the
+            // description (the checkpoint carried its bytes); the factory
+            // takes it.
+            rom_image_t rom = o->slot_rom[s->slot];
             // A slot the document says nothing about builds with the card's
             // defaults.
             slot_opts_t seat = {.slot = s->slot, .sense = MACHINE_SENSE_NONE};
@@ -1071,7 +1066,6 @@ void pci_seat_slots(pci_root_t *root, checkpoint_t *cp) {
                                          kind->requires_prom ? &prom : (rom.data ? &rom : NULL),
                                          variant_opts(kind, opts, &merged));
             }
-            free((void *)rom.data);
             if (dev && prom.data) {
                 // The bus owns the ROM the card runs (pci_root_delete frees it)
                 dev->rom = (uint8_t *)prom.data;
@@ -1088,7 +1082,6 @@ void pci_seat_slots(pci_root_t *root, checkpoint_t *cp) {
                     LOG(0, "Error: the checkpoint's PCI slot %d card '%s' could not be built", s->slot, kind->id);
                     checkpoint_set_error(cp);
                 }
-                machine_part_cancel(root->cfg);
                 continue;
             }
             pci_bus_add_device(bus, dev, s->device);
@@ -1098,7 +1091,6 @@ void pci_seat_slots(pci_root_t *root, checkpoint_t *cp) {
                 // leave a phantom nobody frees.
                 LOG(0, "slot %d: device %d on bus %d is already seated; '%s' dropped", s->slot, s->device, s->bus,
                     kind->id);
-                machine_part_cancel(root->cfg);
                 dev->bus = NULL; // never seated
                 pci_device_free(dev, root->cfg);
                 continue;
@@ -1110,7 +1102,8 @@ void pci_seat_slots(pci_root_t *root, checkpoint_t *cp) {
             // AAPL,interrupts and the OSes copy the number into $3C, so
             // the slot table and the header cannot disagree.
             dev->cfg.interrupt_line = (uint8_t)s->int_line;
-            device_part_close(root->cfg, cp, dev, part);
+            // Its header and state: loaded over it once the machine is built
+            machine_part_keyed(root->cfg, cp, pci_card_key, dev, pci_device_state_save, pci_device_state_load, dev);
         }
     }
     // machine.pci's tree is built by the install step (system_install), like
@@ -1161,18 +1154,7 @@ static int pci_collect(pci_root_t *root, pci_device_t **out, int max) {
 
 #define PCI_MAX_TOTAL_DEVICES (PCI_MAX_BUSES * PCI_MAX_DEVICES)
 
-// The largest expansion ROM a device's block may carry.
-#define DEVICE_ROM_MAX (256u * 1024u)
-
-// A device's block: its expansion ROM (none for most), its config header,
-// then its own state.  The ROM is always in the block, so a checkpoint
-// restores the card it was saved with whatever PROM files the host offers now.
-static void pci_device_part_save(void *obj, checkpoint_t *cp) {
-    pci_device_t *dev = obj;
-    checkpoint_write_blob(cp, dev->rom, dev->rom ? (uint32_t)dev->rom_size : 0, "pci.rom");
-}
-
-// A device's config header and state, its own part after its ROM's.
+// A seated card's header and state, saved as its node's block.
 static void pci_device_state_save(void *obj, checkpoint_t *cp) {
     pci_device_t *dev = obj;
     system_write_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
@@ -1180,7 +1162,7 @@ static void pci_device_state_save(void *obj, checkpoint_t *cp) {
         dev->ops->checkpoint_save(dev, cp);
 }
 
-// A device's config header and state, loaded over the device as built.
+// A seated card's header and state, loaded over the device as built.
 static void pci_device_state_load(void *obj, checkpoint_t *cp) {
     pci_device_t *dev = obj;
     system_read_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
@@ -1188,38 +1170,34 @@ static void pci_device_state_load(void *obj, checkpoint_t *cp) {
         dev->ops->checkpoint_restore(dev, cp);
 }
 
-// Open the part `name` and, on a restore, read the expansion ROM its block
-// begins with into *rom (data owned by the caller; size 0 for none).
-static void device_part_open(config_t *cfg, checkpoint_t *cp, const char *name, rom_image_t *rom) {
-    *rom = (rom_image_t){0};
-    machine_part_begin(cfg, cp, name);
-    if (!cp)
-        return;
-    uint32_t size = 0;
-    uint8_t *data = checkpoint_read_blob(cp, DEVICE_ROM_MAX, &size, "pci.rom");
-    *rom = (rom_image_t){.data = data, .size = size};
+// The canonical path of a seated card, the key of its block: its bus's slot
+// holder's slot collection, else machine.pci's.
+static void pci_card_key(void *ctx, char *buf, size_t size) {
+    pci_device_t *dev = ctx;
+    config_t *cfg = dev->bus ? dev->bus->cfg : NULL;
+    const pci_slot_decl_t *decl = cfg ? pci_slot_decl_get(cfg->pci, dev->slot_index) : NULL;
+    struct object *holder = decl ? machine_slot_holder(cfg, MACHINE_SLOTS_PCI, decl->bus) : NULL;
+    char base[96] = "machine.pci";
+    if (holder)
+        object_compute_path(holder, base, sizeof base);
+    snprintf(buf, size, "%s.slot[%d].card", base, dev->slot_index);
 }
 
-// Register a built device as the open part (its ROM), and its config header
-// and state as the part "<name>.state", loaded once the machine is built.
-static void device_part_close(config_t *cfg, checkpoint_t *cp, pci_device_t *dev, const char *name) {
-    machine_part(cfg, cp, name, pci_device_part_save, dev);
-    char state[40];
-    snprintf(state, sizeof state, "%s.state", name);
-    machine_part_obj(cfg, cp, state, pci_device_state_save, pci_device_state_load, dev);
+int pci_seats(const pci_root_t *root, slot_opts_t *out, int max) {
+    int n = 0;
+    for (int i = 1; root && i < PCI_MAX_SLOTS && n < max; i++)
+        if (root->entry[i].slot == i)
+            out[n++] = root->entry[i];
+    return n;
 }
 
-void pci_device_part(config_t *cfg, checkpoint_t *cp, pci_device_t *dev, const char *name) {
-    rom_image_t rom;
-    device_part_open(cfg, cp, name, &rom);
-    if (rom.data) {
-        // A board chip carries no expansion ROM; a block that says otherwise
-        // was not written by this machine.
-        LOG(0, "Error: the checkpoint gives board device '%s' an expansion ROM", name);
-        checkpoint_set_error(cp);
-        free((void *)rom.data);
-    }
-    device_part_close(cfg, cp, dev, name);
+bool pci_slot_rom(const pci_root_t *root, int slot, const uint8_t **data, size_t *size) {
+    const pci_device_t *dev = (root && slot > 0 && slot < PCI_MAX_SLOTS) ? root->slot_dev[slot] : NULL;
+    if (!dev || !dev->rom || !dev->rom_size)
+        return false;
+    *data = dev->rom;
+    *size = dev->rom_size;
+    return true;
 }
 
 void pci_replay_decode(pci_root_t *root) {

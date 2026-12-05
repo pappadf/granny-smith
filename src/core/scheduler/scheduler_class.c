@@ -285,8 +285,8 @@ static const member_t scheduler_members[] = {
      .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = sched_method_stop}},
 };
 
-// The scheduler's lifecycle: its block (the event queue is the part
-// "events", loaded last).
+// The scheduler's lifecycle: its block, the counters and then the event
+// queue, which replaces whatever the build armed.
 static void scheduler_life_save(void *self, checkpoint_t *cp) {
     scheduler_checkpoint((struct scheduler *)self, cp);
 }
