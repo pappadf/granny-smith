@@ -9,6 +9,8 @@
 // ============================================================================
 
 #include "appletalk.h"
+#include "iw_printer.h"
+#include "system_internal.h"
 
 #include "afp_server.h"
 #include "appletalk_adsp.h"
@@ -1015,6 +1017,11 @@ void atalk_conn_load(atalk_conn_t *c, checkpoint_t *checkpoint) {
         asp_link_set_numbering(c->asp, saved.next_sess_ref, saved.next_sess_id);
         LOG(1, "atalk: connection restored from checkpoint (%s)", c->enabled ? "enabled" : "disabled");
     }
+}
+
+void atalk_conn_set_scc(atalk_conn_t *c, scc_t *scc) {
+    if (c)
+        c->scc = scc;
 }
 
 void atalk_conn_plug(atalk_conn_t *c) {
@@ -2841,7 +2848,31 @@ static void atalk_link_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t atalk_link_life = {.save = atalk_link_life_save, .load = atalk_link_life_load};
 
-static const class_desc_t atalk_link_class = {
+// Built by the engine (machine_build.h): the link, with its AppleTalk
+// ImageWriter beside the network's LaserWriter on every machine with
+// AppleTalk (#345); the machine connects it to its SCC (atalk_conn_set_scc).
+static void atalk_link_children(const void *params, struct object_emit *e) {
+    (void)params;
+    object_emit_child(e, "printer", &iw_printer_class, &(iw_printer_params_t){.network = true});
+}
+static void *atalk_link_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)params;
+    atalk_conn_t *c = atalk_conn_new(appletalk_network(), cfg->scheduler, NULL);
+    if (c)
+        atalk_conn_attach_object(c, object_parent(self));
+    cfg->atalk = c;
+    return c;
+}
+static void atalk_link_destroy(void *state, struct config *cfg) {
+    if (cfg->atalk == state)
+        cfg->atalk = NULL;
+    atalk_conn_delete(state);
+}
+static const object_build_ops_t atalk_link_build = {
+    .children = atalk_link_children, .construct = atalk_link_construct, .destroy = atalk_link_destroy};
+
+const class_desc_t atalk_link_class = {
+    .build = &atalk_link_build,
     .name = "atalk_link",
     .role = "appletalk",
     .doc = "This machine's AppleTalk link: its end of the network cable, on the serial controller or Ethernet",
@@ -2857,9 +2888,8 @@ static const class_desc_t atalk_peer_class = {
 struct object *atalk_conn_attach_object(atalk_conn_t *c, struct object *parent) {
     if (!c || !parent || c->object)
         return c ? c->object : NULL;
-    c->object = object_new(&atalk_link_class, c, "appletalk");
+    c->object = object_claim(&atalk_link_class, c, "appletalk", parent);
     if (c->object) {
-        object_attach(parent, c->object);
         c->peer_object = object_new(&atalk_peer_class, c, "peer");
         if (c->peer_object)
             object_attach(c->object, c->peer_object);

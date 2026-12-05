@@ -628,6 +628,7 @@ static void compact_children(const void *params, struct object_emit *e) {
     int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(m);
     object_emit_child(e, "floppy", floppy_class_for(board->floppy_chip),
                       &(floppy_params_t){.type = board->floppy_chip, .n_drives = drives});
+    machine_serial_children(e, false);
 }
 
 // The board's own work once its devices exist: the address decode (RAM,
@@ -773,11 +774,8 @@ static void compact_connect(struct object *self, config_t *cfg) {
         st->scsi_irq = line_get(ncr5380_irq_line(cfg->scsi)); // the board's copy
     }
 
-    // The machine's connection to the AppleTalk network, through the SCC,
-    // and the ImageWriter on its other port
-    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
-    machine_part_object(cfg, checkpoint, atalk_conn_attach_object(cfg->atalk, machine_object()));
-    machine_part_imagewriter(cfg, checkpoint, false);
+    // The AppleTalk link and the ImageWriter on the SCC
+    machine_serial_connect(cfg, self, cfg->scc, false);
 
     // Initialise IRQ/IPL only for cold boot; on restore, devices already
     // re-assert.
@@ -788,12 +786,6 @@ static void compact_connect(struct object *self, config_t *cfg) {
 // AppleTalk connection and the printers on the SCC go before it does) and
 // the debugger.  The engine then destroys the devices.
 static void compact_teardown(config_t *cfg) {
-    iw_printer_delete(cfg->imagewriter);
-    cfg->imagewriter = NULL;
-    iw_printer_delete(cfg->atalk_imagewriter);
-    cfg->atalk_imagewriter = NULL;
-    atalk_conn_delete(cfg->atalk);
-    cfg->atalk = NULL;
     if (cfg->debugger) {
         debug_cleanup(cfg->debugger);
         cfg->debugger = NULL;

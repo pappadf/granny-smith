@@ -14,6 +14,7 @@
 // state.
 
 #include "iw_printer.h"
+#include "system_internal.h" // config_t: the machine a build constructs into
 
 #include "appletalk.h"
 #include "byteq.h"
@@ -151,7 +152,7 @@ struct iw_printer {
 // The printer on LocalTalk: the AppleTalk ImageWriter
 static iw_printer_t *g_localtalk;
 
-static const class_desc_t iw_printer_class;
+const class_desc_t iw_printer_class;
 static void process_event(void *source, uint64_t data);
 static void idle_event(void *source, uint64_t data);
 static void reply_event(void *source, uint64_t data);
@@ -816,11 +817,10 @@ static iw_printer_t *printer_build(struct scheduler *scheduler, scc_t *scc, cons
     port_attach(p, true);
     update_status(p);
 
-    p->object = object_new(&iw_printer_class, p, network ? "imagewriter" : "printer");
-    if (p->object) {
+    p->object = object_claim(&iw_printer_class, p, network ? "imagewriter" : "printer",
+                             network ? atalk_object() : machine_object());
+    if (p->object)
         object_set_label(p->object, network ? "AppleTalk ImageWriter" : "ImageWriter");
-        object_attach(network ? atalk_object() : machine_object(), p->object);
-    }
     return p;
 }
 
@@ -830,6 +830,15 @@ iw_printer_t *iw_printer_new(struct scheduler *scheduler, scc_t *scc, const iw_p
 
 iw_printer_t *iw_printer_new_network(struct scheduler *scheduler) {
     return printer_build(scheduler, NULL, NULL, true);
+}
+
+void iw_printer_connect(iw_printer_t *p, scc_t *scc) {
+    if (!p || p->network || p->scc == scc)
+        return;
+    port_attach(p, false);
+    p->scc = scc;
+    port_attach(p, true);
+    update_status(p);
 }
 
 void iw_printer_load(iw_printer_t *p, checkpoint_t *cp) {
@@ -1516,7 +1525,26 @@ static void iw_printer_class_life_load(void *self, checkpoint_t *cp) {
 static const object_life_t iw_printer_class_life = {.save = iw_printer_class_life_save,
                                                     .load = iw_printer_class_life_load};
 
-static const class_desc_t iw_printer_class = {
+// Built by the engine (machine_build.h): a printer with no cable yet; its
+// machine connects the serial one to the SCC (iw_printer_connect).
+static void *iw_printer_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    const iw_printer_params_t *pp = params;
+    return printer_build(cfg->scheduler, NULL, pp->network ? NULL : pp->wiring, pp->network);
+}
+static void iw_printer_build_destroy(void *state, struct config *cfg) {
+    if (cfg->imagewriter == state)
+        cfg->imagewriter = NULL;
+    if (cfg->atalk_imagewriter == state)
+        cfg->atalk_imagewriter = NULL;
+    iw_printer_delete(state);
+}
+static const object_build_ops_t iw_printer_build = {.construct = iw_printer_build_construct,
+                                                    .destroy = iw_printer_build_destroy};
+
+const class_desc_t iw_printer_class = {
+    .build = &iw_printer_build,
+    .params_size = sizeof(iw_printer_params_t),
     .life = &iw_printer_class_life,
     .name = "imagewriter",
     .role = "printer",

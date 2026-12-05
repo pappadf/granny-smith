@@ -319,6 +319,28 @@ typedef struct object_build_ops {
     void (*destroy)(void *state, struct config *cfg);
 } object_build_ops_t;
 
+// --- Emitting children (what a class's children() is handed) ----------------
+
+// A child object named `name` of class `cls` with parameters `params` (the
+// class's params_size bytes, copied).
+void object_emit_child(struct object_emit *e, const char *name, const struct class_desc *cls, const void *params);
+
+// Entry `index` of the indexed collection `collection` (scsi[0], pci_bridge[1]).
+void object_emit_entry(struct object_emit *e, const char *collection, int index, const struct class_desc *cls,
+                       const void *params);
+
+// A child built by `ops` rather than its class's own: for a class several
+// devices share (a sound surface, a chip node), each device builds its object.
+void object_emit_with(struct object_emit *e, const char *name, const struct class_desc *cls,
+                      const struct object_build_ops *ops, size_t params_size, const void *params);
+
+// object_emit_child for a child its family moves, once the family's own
+// nodes exist, under `place` -- a path under the machine node, such as
+// "board.amic".  It is built where it is emitted; the dry run, and with it a
+// restore's validation and the debug consistency pass, name it where it ends up.
+void object_emit_child_at(struct object_emit *e, const char *place, const char *name, const struct class_desc *cls,
+                          const void *params);
+
 typedef struct class_desc {
     const char *name;
     const member_t *members;

@@ -38,12 +38,20 @@ void part_load_dbdma(void *obj, checkpoint_t *cp); // dbdma_t
 void part_save_mesh(void *obj, checkpoint_t *cp); // mesh_t
 void part_load_mesh(void *obj, checkpoint_t *cp); // mesh_t
 
-// The machine's ImageWriter (iw_printer.h): build it, reading its block on a
-// restore, and register it.  After the SCC and the AppleTalk connection.
-// `lisa`: the Lisa's Serial A ready line is wired by the machine itself and
-// it has no AppleTalk; the Macs wire the printer's DTR to HSKi -> /CTS on
-// both ports when a printer is plugged in.
-void machine_part_imagewriter(struct config *cfg, checkpoint_t *cp, bool lisa);
+// The machine's serial peripherals, built by the engine (machine_build.h):
+// `appletalk`, its AppleTalk link (with the AppleTalk ImageWriter, its
+// `printer`), and `printer`, the ImageWriter for a serial port.  `lisa`: the
+// Lisa wires Serial A's ready line itself; the Macs wire the printer's DTR to
+// HSKi -> /CTS on both ports.  Emitted after the SCC, so they go first.
+struct object_emit;
+void machine_serial_children(struct object_emit *e, bool lisa);
+
+// The machine's connect: both to the SCC `scc`, the printers' job titles
+// from the Mac's Print Manager, and on a fresh boot the configuration's
+// printer plugged into its port.  `machine` is the node they were emitted
+// under.
+struct scc;
+void machine_serial_connect(struct config *cfg, struct object *machine, struct scc *scc, bool lisa);
 
 // The 68030 PMMU, part "mmu": on a restore, re-drive `pre` (the VIA whose
 // outputs write the SoA arrays -- the ROM overlay) while the PMMU is still the

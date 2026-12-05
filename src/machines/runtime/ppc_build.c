@@ -52,6 +52,7 @@ void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, u
     // (via_set_exact_clock) and guest-measured timer rates stay exact
     object_emit_child_at(e, place, "via1", &via_class,
                          &(via_params_t){.freq_factor = via_freq_factor_for_clock(m->freq)});
+    machine_serial_children(e, false);
 }
 
 void ppc_core_construct(config_t *cfg, struct object *machine, const ppc_core_opts_t *o, const ppc_lowspeed_opts_t *l) {
@@ -74,27 +75,15 @@ void ppc_core_construct(config_t *cfg, struct object *machine, const ppc_core_op
     via_input_c(cfg->via1, 0, 0, 1);
     via_input_c(cfg->via1, 1, 0, 1);
     via_input_c(cfg->via1, 1, 1, 1);
-    // The AppleTalk connection rides the SCC's LocalTalk channel; built
-    // before the board's devices, which may bind to it (an Ethernet
-    // controller's EtherTalk)
-    checkpoint_t *cp = machine_build_checkpoint();
-    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
-    machine_part_object(cfg, cp, atalk_conn_attach_object(cfg->atalk, machine_object()));
-    machine_part_imagewriter(cfg, cp, false);
 }
 
 void ppc_core_connect(config_t *cfg, const ppc_lowspeed_opts_t *l) {
     scc_set_irq(cfg->scc, l->scc_irq, cfg);
     via_set_handlers(cfg->via1, l->via1_output, l->via1_shift_out, l->via1_irq, cfg);
+    machine_serial_connect(cfg, machine_object(), cfg->scc, false);
 }
 
 void ppc_core_teardown(config_t *cfg) {
-    iw_printer_delete(cfg->imagewriter);
-    cfg->imagewriter = NULL;
-    iw_printer_delete(cfg->atalk_imagewriter);
-    cfg->atalk_imagewriter = NULL;
-    atalk_conn_delete(cfg->atalk);
-    cfg->atalk = NULL;
     cfg->via1 = NULL;
     cfg->scc = NULL;
     cfg->rtc = NULL;

@@ -1128,6 +1128,7 @@ static void lisa_children(const void *params, struct object_emit *e) {
     object_emit_child(e, "via1", &via_class, &vp);
     object_emit_child(e, "via2", &via_class, &vp);
     object_emit_child(e, "serial", &scc_class, NULL);
+    machine_serial_children(e, true);
 }
 
 static void *lisa_construct(struct object *self, const void *params, config_t *cfg) {
@@ -1300,10 +1301,7 @@ static void lisa_connect(struct object *self, config_t *cfg) {
     // The SCC hands channel B's SDLC frames to the network.  The Lisa has no
     // parameter memory to seed AppleTalk's on/off state into, so the profile
     // has no AppleTalk option: the cable is always in.
-    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
-    machine_part_object(cfg, checkpoint, atalk_conn_attach_object(cfg->atalk, machine_object()));
-    // The ImageWriter the Office System prints to, on Serial A or B
-    machine_part_imagewriter(cfg, checkpoint, true);
+    machine_serial_connect(cfg, self, cfg->scc, true);
     machine_irq_cold_reset(cfg, checkpoint);
     machine_part_restored(cfg, checkpoint, lisa_l1_restored, cfg);
 }
@@ -1360,13 +1358,6 @@ static void lisa_teardown(config_t *cfg) {
     // The Lisa builds no scsi and no rtc; the chain NULL-checks its way past
     // both.  Note it also deletes the scheduler LAST of those, which is what
     // keeps the device destructors' scheduler_forget_source calls valid.
-    // The AppleTalk link and the printers on the SCC go before it does
-    iw_printer_delete(cfg->imagewriter);
-    cfg->imagewriter = NULL;
-    iw_printer_delete(cfg->atalk_imagewriter);
-    cfg->atalk_imagewriter = NULL;
-    atalk_conn_delete(cfg->atalk);
-    cfg->atalk = NULL;
     machine_teardown_config_devices(cfg);
 }
 

@@ -59,8 +59,6 @@ MACHINE_PART_LOAD_EXTERN(dbdma, dbdma_load, dbdma_t)
 MACHINE_PART_SAVE_EXTERN(mesh, mesh_checkpoint, mesh_t)
 MACHINE_PART_LOAD_EXTERN(mesh, mesh_load, mesh_t)
 
-MACHINE_PART_SAVE(iw_printer_checkpoint, iw_printer_t)
-
 // A Macintosh print job's title: the foreground application's name, the
 // Pascal string in the low-memory global CurApName ($910, 32 bytes).
 static bool mac_print_title(char *out, size_t cap) {
@@ -80,62 +78,49 @@ static bool mac_print_title(char *out, size_t cap) {
     return true;
 }
 
-MACHINE_PART_LOAD_EXTERN(iw_printer, iw_printer_load, iw_printer_t)
+// HSKi reaches the SCC's /CTS uninverted (Guide to the Macintosh Family
+// Hardware, 2nd ed., Table 10-1): a ready printer holds its DTR high, so
+// /CTS reads high -- RR0's CTS bit clear.  The Lisa wires Serial A's DSR to
+// /SYNC itself (lisa.c) and has no handshake on Serial B.
+static const iw_port_wiring_t mac_printer_wiring[2] = {
+    {true, SCC_PIN_CTS, false},
+    {true, SCC_PIN_CTS, false}
+};
+static const iw_port_wiring_t lisa_printer_wiring[2] = {
+    {false, SCC_PIN_SYNC, true },
+    {false, SCC_PIN_CTS,  false}
+};
 
-void machine_part_imagewriter(config_t *cfg, checkpoint_t *cp, bool lisa) {
-    // HSKi reaches the SCC's /CTS uninverted (Guide to the Macintosh Family
-    // Hardware, 2nd ed., Table 10-1): a ready printer holds its DTR high, so
-    // /CTS reads high -- RR0's CTS bit clear.  The Lisa wires Serial A's DSR
-    // to /SYNC itself (lisa.c) and has no handshake on Serial B.
-    static const iw_port_wiring_t mac[2] = {
-        {true, SCC_PIN_CTS, false},
-        {true, SCC_PIN_CTS, false}
-    };
-    static const iw_port_wiring_t lisa_wiring[2] = {
-        {false, SCC_PIN_SYNC, true },
-        {false, SCC_PIN_CTS,  false}
-    };
-    cfg->imagewriter = iw_printer_new(cfg->scheduler, cfg->scc, lisa ? lisa_wiring : mac);
-    if (!cfg->imagewriter) {
-        if (cp)
-            checkpoint_set_error(cp); // the checkpoint's printer cannot be built
-        return;
+void machine_serial_children(struct object_emit *e, bool lisa) {
+    object_emit_child(e, "appletalk", &atalk_link_class, NULL);
+    iw_printer_params_t pp = {.network = false};
+    memcpy(pp.wiring, lisa ? lisa_printer_wiring : mac_printer_wiring, sizeof pp.wiring);
+    object_emit_child(e, "printer", &iw_printer_class, &pp);
+}
+
+void machine_serial_connect(config_t *cfg, struct object *machine, scc_t *scc, bool lisa) {
+    atalk_conn_t *link = machine_built_child(cfg, machine, "appletalk");
+    iw_printer_t *printer = machine_built_child(cfg, machine, "printer");
+    iw_printer_t *net_printer =
+        link ? machine_built_child(cfg, atalk_conn_attach_object(link, machine), "printer") : NULL;
+    atalk_conn_set_scc(link, scc);
+    cfg->imagewriter = printer;
+    cfg->atalk_imagewriter = net_printer;
+    if (!lisa) {
+        iw_printer_set_title_source(printer, mac_print_title);
+        iw_printer_set_title_source(net_printer, mac_print_title);
     }
-    if (!lisa)
-        iw_printer_set_title_source(cfg->imagewriter, mac_print_title);
+    iw_printer_connect(printer, scc);
     // A fresh boot plugs in the configuration's printer (a restore keeps the
     // checkpoint's): on the port AppleTalk leaves free -- the modem port while
     // it is active, else the printer port; the Lisa's Serial A
-    const char *choice = cp ? NULL : machine_build_opts_option(&cfg->build_opts, "imagewriter");
-    if (choice && strcmp(choice, "none") != 0) {
+    const char *choice = machine_build_checkpoint() ? NULL : machine_build_opts_option(&cfg->build_opts, "imagewriter");
+    if (printer && choice && strcmp(choice, "none") != 0) {
         const char *atalk = machine_build_opts_option(&cfg->build_opts, "appletalk");
         bool atalk_active = !atalk || strcmp(atalk, "inactive") != 0;
         iw_connection_t conn = (lisa || atalk_active) ? IW_CONN_SERIAL_A : IW_CONN_SERIAL_B;
         iw_model_t model = strcmp(choice, "imagewriter") == 0 ? IW_MODEL_IW1 : IW_MODEL_IW2;
-        iw_printer_install(cfg->imagewriter, model, conn);
-    }
-    machine_part_object(cfg, cp, iw_printer_object(cfg->imagewriter)); // machine.printer
-    // The AppleTalk ImageWriter: on the network beside the LaserWriter on
-    // every machine with AppleTalk, whatever is on the serial ports (#345)
-    if (!cfg->atalk)
-        return;
-    cfg->atalk_imagewriter = iw_printer_new_network(cfg->scheduler);
-    if (!cfg->atalk_imagewriter) {
-        if (cp)
-            checkpoint_set_error(cp);
-        return;
-    }
-    if (!lisa)
-        iw_printer_set_title_source(cfg->atalk_imagewriter, mac_print_title);
-    // machine.appletalk.printer: the printer on this machine's link
-    struct object *link = atalk_conn_attach_object(cfg->atalk, machine_object());
-    struct object *node = iw_printer_object(cfg->atalk_imagewriter);
-    if (link && node) {
-        machine_node_move(node, link, "printer");
-        machine_part_object(cfg, cp, node);
-    } else {
-        machine_part_obj(cfg, cp, "atalk_imagewriter", iw_printer_checkpoint_part, part_load_iw_printer,
-                         cfg->atalk_imagewriter);
+        iw_printer_install(printer, model, conn);
     }
 }
 

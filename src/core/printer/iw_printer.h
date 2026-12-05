@@ -51,6 +51,20 @@ typedef bool (*iw_title_fn)(char *out, size_t cap);
 // and B.
 iw_printer_t *iw_printer_new(struct scheduler *scheduler, scc_t *scc, const iw_port_wiring_t wiring[2]);
 
+// The printer as the build engine makes it (machine_build.h): a node of
+// iw_printer_class with these parameters -- the serial printer and its
+// wiring, or the AppleTalk one.  Its cable is a connection (below).
+typedef struct iw_printer_params {
+    bool network;
+    iw_port_wiring_t wiring[2];
+} iw_printer_params_t;
+struct class_desc;
+extern const struct class_desc iw_printer_class;
+
+// Connect the serial printer to the machine's SCC: the cable its
+// configuration puts it on (the AppleTalk printer takes none).
+void iw_printer_connect(iw_printer_t *p, scc_t *scc);
+
 // The machine's title source (a Macintosh reads CurApName); jobs without
 // one are titled "Print".
 void iw_printer_set_title_source(iw_printer_t *p, iw_title_fn fn);

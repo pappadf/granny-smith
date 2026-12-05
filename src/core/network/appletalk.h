@@ -216,6 +216,13 @@ int atalk_imagewriter_publish(bool on);
 // The `appletalk` object at the root (NULL before the network is up): the
 // AppleTalk ImageWriter, a part of each machine, attaches under it.
 struct object *atalk_object(void);
+
+// The link as the build engine makes it (machine_build.h): `appletalk`, a
+// node of atalk_link_class, no parameters; its AppleTalk ImageWriter is its
+// child `printer`.  Its machine connects it to the SCC's LocalTalk channel
+// (atalk_conn_set_scc).
+struct class_desc;
+extern const struct class_desc atalk_link_class;
 bool atalk_imagewriter_published(void);
 // The NBP object name ("Virtual ImageWriter"); renaming re-publishes.  The
 // name follows NBP's rule (atalk_nbp_name_check); -1 with `err` saying why.
@@ -354,6 +361,8 @@ atalk_network_t *appletalk_network(void);
 // Construct a machine's connection on `scc` and `scheduler`, not plugged in;
 // its timers are registered with `scheduler`.
 atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, scc_t *scc);
+// Connect the link to the SCC's LocalTalk channel (atalk_link_class).
+void atalk_conn_set_scc(atalk_conn_t *c, scc_t *scc);
 // Load a saved connection over one as built: the link's enabled flag and
 // counters, the next session reference and the ATP TID cursor.  It comes
 // back with no sessions -- to the guest, the server has restarted.

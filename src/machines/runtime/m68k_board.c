@@ -106,6 +106,7 @@ void m68k_board_core_children(struct object_emit *e, const machine_build_params_
     object_emit_child(e, "via1", &via_class, &vp);
     if (flags & M68K_CORE_VIA2)
         object_emit_child(e, "via2", &via_class, &vp);
+    machine_serial_children(e, false);
 }
 
 void m68k_board_core_construct(config_t *cfg, struct object *machine) {
@@ -116,13 +117,6 @@ void m68k_board_core_construct(config_t *cfg, struct object *machine) {
     // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac.
     scc_set_clocks(cfg->scc, 7833600, 3686400);
     g_uncached_read_cycles = 0; // a board that prices uncached reads sets it after this
-    // The machine's connection to the AppleTalk network on the SCC's
-    // LocalTalk channel, before the board's devices: an Ethernet controller
-    // binds EtherTalk to it as it is built (the AV's MACE)
-    checkpoint_t *cp = machine_build_checkpoint();
-    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
-    machine_part_object(cfg, cp, atalk_conn_attach_object(cfg->atalk, machine_object()));
-    machine_part_imagewriter(cfg, cp, false);
 }
 
 void m68k_board_core_connect(config_t *cfg, const m68k_board_wiring_t *w) {
@@ -132,15 +126,10 @@ void m68k_board_core_connect(config_t *cfg, const m68k_board_wiring_t *w) {
     if (cfg->via2)
         via_set_handlers(cfg->via2, w->via2_output, w->via2_shift_out, w->via2_irq ? w->via2_irq : m68k_board_via2_irq,
                          cfg);
+    machine_serial_connect(cfg, machine_object(), cfg->scc, false);
 }
 
 void m68k_board_core_teardown(config_t *cfg) {
-    iw_printer_delete(cfg->imagewriter);
-    cfg->imagewriter = NULL;
-    iw_printer_delete(cfg->atalk_imagewriter);
-    cfg->atalk_imagewriter = NULL;
-    atalk_conn_delete(cfg->atalk);
-    cfg->atalk = NULL;
     cfg->via1 = cfg->via2 = NULL;
     cfg->scc = NULL;
     cfg->rtc = NULL;

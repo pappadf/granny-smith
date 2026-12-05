@@ -62,17 +62,6 @@ void machine_teardown_config_devices(config_t *cfg) {
         via_delete(cfg->via1);
         cfg->via1 = NULL;
     }
-    // The printers are plugged into the SCC (or the network), and the
-    // AppleTalk one is a child of the machine's link: they go first.
-    iw_printer_delete(cfg->imagewriter);
-    cfg->imagewriter = NULL;
-    iw_printer_delete(cfg->atalk_imagewriter);
-    cfg->atalk_imagewriter = NULL;
-    // The AppleTalk connection is a client of the SCC's LocalTalk channel, so
-    // it goes before the SCC -- it holds the scc pointer it was built with.
-    // Its sessions close as a server sees a Mac vanish; the network stays.
-    atalk_conn_delete(cfg->atalk);
-    cfg->atalk = NULL;
     if (cfg->scc && !machine_build_owns(cfg, cfg->scc)) {
         scc_delete(cfg->scc);
         cfg->scc = NULL;
