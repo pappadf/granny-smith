@@ -28,6 +28,7 @@
 #include "scheduler.h"
 #include "status.h"
 #include "system.h"
+#include "system_internal.h" // config_t: the machine a build constructs into
 #include "value.h"
 
 LOG_USE_CATEGORY_NAME("ppc");
@@ -36,7 +37,7 @@ LOG_USE_CATEGORY_NAME("ppc");
 // These must stay at file scope: a block-scope `static const class_desc_t x;`
 // is not a declaration of the file-scope object, it is a *new* zero-filled
 // one that shadows it, so object_new() would bind an empty member table.
-static const class_desc_t *ppc_class_for(int model);
+const class_desc_t *ppc_class_for(int model);
 static const class_desc_t ppc_mmu_class;
 static const class_desc_t ppc_fpu_class;
 
@@ -894,11 +895,10 @@ ppc_t *ppc_init(int cpu_model) {
     ppc_reset(p);
 
     // Object-tree binding: the main CPU owns `machine.cpu`.
-    p->cpu_object = object_new(ppc_class_for(p->cpu_model), p, "cpu");
+    p->cpu_object = object_claim(ppc_class_for(p->cpu_model), p, "cpu", machine_object());
     if (p->cpu_object) {
         object_set_label(p->cpu_object, "CPU");
         object_set_order(p->cpu_object, OBJ_ORDER_CPU);
-        object_attach(machine_object(), p->cpu_object);
         // machine.cpu.mmu: the translation debug window.
         p->mmu_object = object_new(&ppc_mmu_class, p, "mmu");
         if (p->mmu_object) {
@@ -943,7 +943,9 @@ void ppc_delete(ppc_t *p) {
         return;
     memory_lines_drop_all(&p->dlines);
     // The decrementer event carries `p`; only the live re-arm path removed it.
-    scheduler_forget_source(p->scheduler, p);
+    // (No scheduler: the build engine destroyed it first, with its events.)
+    if (p->scheduler)
+        scheduler_forget_source(p->scheduler, p);
     object_destroy(&p->fpu_object);
     object_destroy(&p->mmu_object);
     object_destroy(&p->cpu_object);
@@ -1360,18 +1362,50 @@ static const object_life_t ppc_life = {.save = ppc_life_save, .load = ppc_life_l
 // One class per processor over the same members.
 #define PPC_CLASS(var, class_name, class_doc)                                                                          \
     static const class_desc_t var = {                                                                                  \
+        .build = &ppc_build,                                                                                           \
+        .params_size = sizeof(ppc_params_t),                                                                           \
         .life = &ppc_life,                                                                                             \
         .name = class_name,                                                                                            \
         .members = ppc_members,                                                                                        \
         .n_members = sizeof(ppc_members) / sizeof(ppc_members[0]),                                                     \
         .doc = class_doc,                                                                                              \
     }
+// Built by the engine (machine_build.h): the core, bound to the memory map's
+// CPU hooks, and the scheduler's view of it (cfg->main_cpu_if).  The board
+// binds its time base once the scheduler exists (ppc_bind_time).
+static void *ppc_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    const ppc_params_t *pp = params;
+    ppc_t *p = ppc_init(pp->model);
+    if (!p) {
+        LOG(0, "Error: out of memory constructing the PowerPC core");
+        return NULL;
+    }
+    cfg->ppc = p;
+    memory_cpu_hooks_t hooks = ppc_memory_hooks(p);
+    memory_map_set_cpu_hooks(cfg->memory_map, &hooks);
+    cfg->main_cpu_if = ppc_sched_if(p);
+    return p;
+}
+
+static void ppc_build_destroy(void *state, struct config *cfg) {
+    ppc_t *p = state;
+    if (cfg->ppc == p)
+        cfg->ppc = NULL;
+    // The scheduler was built after the core, so the engine destroyed it first
+    if (cfg->scheduler != p->scheduler)
+        p->scheduler = NULL;
+    ppc_delete(p);
+}
+
+static const object_build_ops_t ppc_build = {.construct = ppc_build_construct, .destroy = ppc_build_destroy};
+
 PPC_CLASS(ppc_cpu_class, "ppc601", "The main CPU, a PowerPC 601: registers and execution state");
 PPC_CLASS(ppc_cpu_class_604, "ppc604", "The main CPU, a PowerPC 604: registers and execution state");
 PPC_CLASS(ppc_cpu_class_750, "ppc750", "The main CPU, a PowerPC 750: registers and execution state");
 
 // The class of a core of `model`.
-static const class_desc_t *ppc_class_for(int model) {
+const class_desc_t *ppc_class_for(int model) {
     return model == CPU_MODEL_PPC604   ? &ppc_cpu_class_604
            : model == CPU_MODEL_PPC750 ? &ppc_cpu_class_750
                                        : &ppc_cpu_class;

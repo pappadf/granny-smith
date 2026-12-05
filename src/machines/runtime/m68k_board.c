@@ -7,6 +7,9 @@
 #include "m68k_board.h"
 
 #include "appletalk.h"
+#include "iw_printer.h"
+#include "machine_build.h"
+#include "memory_class.h"
 
 #include "checkpoint.h"
 #include "cpu.h"
@@ -22,6 +25,7 @@
 #include "rtc.h"
 #include "scc.h"
 #include "scheduler.h"
+#include "via.h"
 
 LOG_USE_CATEGORY_NAME("system");
 
@@ -70,62 +74,76 @@ struct mmu_state *m68k_board_build_bus_mmu040(config_t *cfg, uint32_t ram_apertu
     return mmu;
 }
 
-// Build the low-speed spine every 68k family shares: the RTC, the SCC at the
-// Mac's clocks, and the machine's connection to the AppleTalk network on its
-// LocalTalk channel.
-//
-// Each of the three is a checkpoint part, registered as it is built
-// (machine_parts.h).
-//
-// `scc_irq` is the only genuine per-family variation at this level; the VIAs
-// below it differ enough (one or two, different hooks, different IRQ sinks)
-// that they stay with each family.
-void m68k_board_build_lowspeed(config_t *cfg, checkpoint_t *cp, void (*scc_irq)(void *, bool)) {
-    cfg->rtc = rtc_init(cfg->scheduler, true, cfg->machine->pram);
-    machine_part_object(cfg, cp, rtc_object(cfg->rtc));
-    cfg->scc = scc_init(cfg->scheduler, scc_irq ? scc_irq : m68k_board_scc_irq, cfg);
-    machine_part_object(cfg, cp, scc_object(cfg->scc));
-    // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac.
-    scc_set_clocks(cfg->scc, 7833600, 3686400);
-    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
-    machine_part_object(cfg, cp, atalk_conn_attach_object(cfg->atalk, machine_object()));
-    machine_part_imagewriter(cfg, cp, false);
-}
-
-// Finish init: debugger, scheduler start, cold-boot IRQ/IPL reset.
-void m68k_board_finish(config_t *cfg, checkpoint_t *cp, const board_io_t *io) {
-    // Every family's I/O table is checked here, once the machine is fully
-    // built.  This is a parameter rather than a lookup so a new family cannot
-    // quietly skip it -- see board_io_validate.
-    board_io_validate(io, cfg->machine->id);
-    cfg->debugger = debug_init();
-    machine_irq_cold_reset(cfg, cp);
-}
-
-// Build the shared II-family construction prefix.  Reads the CPU model from
-// the profile (single source of truth), not a hardcoded constant.
-void m68k_board_build_core(config_t *cfg, const struct m68k_board_desc *desc, checkpoint_t *cp) {
-    // The board's NuBus bus-error window is part of the bus it builds.
-    const memory_bus_err_window_t bus_err = {.lo = desc->bus_err_lo, .hi = desc->bus_err_hi};
-    cfg->memory_map = memory_map_init(cfg->machine->address_bits, cfg->ram_size, cfg->machine->rom_size, bus_err,
-                                      &cfg->build_opts.rom);
-    machine_part_object(cfg, cp, memory_map_object(cfg->memory_map));
-    cfg->cpu = cpu_init_fpu(cfg->machine->cpu_model, profile_has_fpu(cfg->machine));
-    machine_part_object(cfg, cp, cpu_object(cfg->cpu));
-    sched_cpu_if_t cpu_if = cpu_sched_if(cfg->cpu); // the 68K main-CPU seam adapter
-    cfg->scheduler = scheduler_init(&cpu_if);
-    machine_part_object(cfg, cp, scheduler_object(cfg->scheduler));
-    scheduler_set_frequency(cfg->scheduler, cfg->machine->freq);
+// The core prefix, as the engine builds it (see the header).
+void m68k_board_core_children(struct object_emit *e, const machine_build_params_t *p, const m68k_board_desc_t *desc,
+                              unsigned flags) {
+    const hw_profile_t *m = p->profile;
+    object_emit_child(e, "memory", &memory_class,
+                      &(memory_params_t){
+                          .address_bits = m->address_bits,
+                          .ram_size = p->opts->ram_kb * 1024u,
+                          .rom_size = m->rom_size,
+                          .bus_err = {.lo = desc->bus_err_lo, .hi = desc->bus_err_hi},
+                          .rom = &p->opts->rom
+    });
+    object_emit_child(e, "cpu", cpu_class_for(m->cpu_model),
+                      &(cpu_params_t){.model = m->cpu_model, .fpu = profile_has_fpu(m)});
     // CPI by CPU, both from Apple's "Macintosh Family: MIPS Ratings" (Tech
     // Info Library, Oct 1996) read as MHz / MIPS, which folds in the memory
     // system's wait states as this one constant must.  The 68030 machines sit
     // at 4.0 (IIx/IIcx/SE/30 3.9 MIPS at 15.67 MHz, IIfx 10 MIPS at 40 MHz).
     // The 68040 sits at 1.14 (22 MIPS at 25 MHz, 35 at 40 MHz), and Apple's
     // 68040 description states 1.3 cycles per instruction; 1 is the nearest
-    // integer.  The 68040 machines build on this core too, and used to
-    // inherit the 68030's 4, which ran a Quadra at a quarter of its speed.
-    scheduler_set_cpi(cfg->scheduler, cfg->machine->cpu_model == CPU_MODEL_68040 ? 1 : 4);
+    // integer.
+    object_emit_child(e, "scheduler", &scheduler_class,
+                      &(scheduler_params_t){.frequency = m->freq, .cpi = m->cpu_model == CPU_MODEL_68040 ? 1 : 4});
+    if (!(flags & M68K_CORE_NO_IRQ_ROUTER))
+        object_emit_child(e, "interrupt_router", &irq_router_class, NULL);
+    object_emit_child(e, "rtc", &rtc_class, &(rtc_params_t){.extended = true, .defaults = m->pram});
+    object_emit_child(e, "serial", &scc_class, NULL);
+    // The VIA clock is derived from the CPU's, never a literal divisor
+    const via_params_t vp = {.freq_factor = via_freq_factor_for_clock(m->freq)};
+    object_emit_child(e, "via1", &via_class, &vp);
+    if (flags & M68K_CORE_VIA2)
+        object_emit_child(e, "via2", &via_class, &vp);
+}
+
+void m68k_board_core_construct(config_t *cfg, struct object *machine) {
+    cfg->rtc = machine_built_child(cfg, machine, "rtc");
+    cfg->scc = machine_built_child(cfg, machine, "serial");
+    cfg->via1 = machine_built_child(cfg, machine, "via1");
+    cfg->via2 = machine_built_child(cfg, machine, "via2");
+    // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac.
+    scc_set_clocks(cfg->scc, 7833600, 3686400);
     g_uncached_read_cycles = 0; // a board that prices uncached reads sets it after this
+    // The machine's connection to the AppleTalk network on the SCC's
+    // LocalTalk channel, before the board's devices: an Ethernet controller
+    // binds EtherTalk to it as it is built (the AV's MACE)
+    checkpoint_t *cp = machine_build_checkpoint();
+    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
+    machine_part_object(cfg, cp, atalk_conn_attach_object(cfg->atalk, machine_object()));
+    machine_part_imagewriter(cfg, cp, false);
+}
+
+void m68k_board_core_connect(config_t *cfg, const m68k_board_wiring_t *w) {
+    scc_set_irq(cfg->scc, w->scc_irq ? w->scc_irq : m68k_board_scc_irq, cfg);
+    via_set_handlers(cfg->via1, w->via1_output, w->via1_shift_out, w->via1_irq ? w->via1_irq : m68k_board_via1_irq,
+                     cfg);
+    if (cfg->via2)
+        via_set_handlers(cfg->via2, w->via2_output, w->via2_shift_out, w->via2_irq ? w->via2_irq : m68k_board_via2_irq,
+                         cfg);
+}
+
+void m68k_board_core_teardown(config_t *cfg) {
+    iw_printer_delete(cfg->imagewriter);
+    cfg->imagewriter = NULL;
+    iw_printer_delete(cfg->atalk_imagewriter);
+    cfg->atalk_imagewriter = NULL;
+    atalk_conn_delete(cfg->atalk);
+    cfg->atalk = NULL;
+    cfg->via1 = cfg->via2 = NULL;
+    cfg->scc = NULL;
+    cfg->rtc = NULL;
 }
 
 void m68k_board_map_mirrored(uint32_t start_page, uint32_t window_pages, uint8_t *host, uint32_t size_pages,

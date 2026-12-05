@@ -149,6 +149,13 @@ void machine_part_keyed(struct config *cfg, checkpoint_t *cp, machine_part_key_f
 void machine_part_blocks(struct config *cfg, checkpoint_t *cp, machine_part_save_fn save, machine_part_load_fn load,
                          void *obj) {
     GS_ASSERT(cfg && save && load);
+    // The same set registered again is one registration: the build engine
+    // registers the media first (machine_build), and a builder a converted
+    // family shares with one that is not still registers them in its place.
+    for (int i = 0; i < cfg->n_parts; i++)
+        if (cfg->parts[i].blocks && cfg->parts[i].save == save && cfg->parts[i].load == load &&
+            cfg->parts[i].obj == obj)
+            return;
     if (part_add(cfg, cp, "", save, load, obj)) {
         cfg->parts[cfg->n_parts - 1].blocks = true;
         cfg->parts[cfg->n_parts - 1].pending = cp != NULL;

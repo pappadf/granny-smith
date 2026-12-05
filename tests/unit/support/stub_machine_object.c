@@ -39,3 +39,18 @@ __attribute__((weak)) void object_compute_path(struct object *o, char *buf, size
     if (size)
         buf[0] = '\0';
 }
+
+// A device's constructor claims its node (object_claim): with no build engine
+// in the suite there is no node to claim, so it is a new one under `parent`
+// (weak, as above: a suite that links object.c gets the real one).
+struct class_desc;
+// Weak references: a suite with no object layer at all has no node either.
+__attribute__((weak)) struct object *object_new(const struct class_desc *cls, void *instance_data, const char *name);
+__attribute__((weak)) void object_attach(struct object *parent, struct object *child);
+__attribute__((weak)) struct object *object_claim(const struct class_desc *cls, void *instance_data, const char *name,
+                                                  struct object *parent) {
+    struct object *o = object_new ? object_new(cls, instance_data, name) : NULL;
+    if (o && parent && object_attach)
+        object_attach(parent, o);
+    return o;
+}

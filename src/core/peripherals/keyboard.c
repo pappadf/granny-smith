@@ -11,6 +11,7 @@
 #include "object.h"
 #include "scheduler.h"
 #include "system.h"
+#include "system_internal.h" // config_t: the machine a build constructs into
 #include "via.h"
 
 #include <stddef.h>
@@ -614,7 +615,25 @@ static void keyboard_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t keyboard_life = {.save = keyboard_life_save, .load = keyboard_life_load};
 
-static const class_desc_t keyboard_object_class = {
+// Built by the engine (machine_build.h): the board connects it to the SCC
+// and the VIA it signals (keyboard_set_ports).
+static void *keyboard_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)params;
+    keyboard_t *keyboard = keyboard_init(cfg->scheduler, NULL, NULL);
+    if (keyboard)
+        keyboard_attach_object(keyboard, object_parent(self), object_name(self));
+    return keyboard;
+}
+static void keyboard_build_destroy(void *state, struct config *cfg) {
+    if (cfg->keyboard == state)
+        cfg->keyboard = NULL;
+    keyboard_delete(state);
+}
+static const object_build_ops_t keyboard_build = {.construct = keyboard_build_construct,
+                                                  .destroy = keyboard_build_destroy};
+
+const class_desc_t keyboard_object_class = {
+    .build = &keyboard_build,
     .name = "m0110_keyboard",
     .doc = "The M0110 keyboard on the front-panel cable: its key matrix and the VIA handshake",
     .life = &keyboard_life,
@@ -624,8 +643,13 @@ static const class_desc_t keyboard_object_class = {
 struct object *keyboard_attach_object(keyboard_t *keyboard, struct object *parent, const char *name) {
     if (!keyboard || !parent || keyboard->object)
         return keyboard ? keyboard->object : NULL;
-    keyboard->object = object_new(&keyboard_object_class, keyboard, name);
-    if (keyboard->object)
-        object_attach(parent, keyboard->object);
+    keyboard->object = object_claim(&keyboard_object_class, keyboard, name, parent);
     return keyboard->object;
+}
+
+void keyboard_set_ports(keyboard_t *keyboard, scc_t *scc, via_t *via) {
+    if (!keyboard)
+        return;
+    keyboard->scc = scc;
+    keyboard->via = via;
 }

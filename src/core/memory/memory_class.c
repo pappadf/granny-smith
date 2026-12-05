@@ -14,17 +14,21 @@
 #include "cpu.h"
 #include "debug.h"
 #include "lisa_mmu.h"
+#include "log.h"
 #include "memory.h"
 #include "mmu.h"
 #include "object.h"
 #include "object_order.h"
 #include "out.h"
 #include "system.h"
+#include "system_internal.h" // config_t: the machine a build constructs into
 #include "value.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+LOG_USE_CATEGORY_NAME("memory");
 
 // instance_data on the memory node is the memory_map_t* itself.
 // Lifetime is tied to memory_map_init / memory_map_delete.
@@ -318,10 +322,43 @@ static void memory_life_power_on(void *self) {
     }
 }
 
-static const object_life_t memory_life = {
-    .save = memory_life_save, .load = memory_life_load, .power_on = memory_life_power_on};
+// A block a memory map of `params` can load: its RAM record is the RAM the
+// description builds, byte for byte.
+static bool memory_life_check(const void *params, checkpoint_t *cp) {
+    const memory_params_t *p = params;
+    uint64_t size = 0;
+    if (!checkpoint_peek_record_size(cp, &size) || size != p->ram_size) {
+        LOG(0, "Error: the checkpoint's RAM is %llu bytes; the machine it describes has %u", (unsigned long long)size,
+            (unsigned)p->ram_size);
+        return false;
+    }
+    return true;
+}
 
-static const class_desc_t memory_class = {
+static const object_life_t memory_life = {
+    .save = memory_life_save, .load = memory_life_load, .power_on = memory_life_power_on, .check = memory_life_check};
+
+// Built by the engine (machine_build.h): the machine's address space, its RAM
+// and ROM, the infrastructure every later construct reaches through cfg.
+static void *memory_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    const memory_params_t *p = params;
+    memory_map_t *m = memory_map_init(p->address_bits, p->ram_size, p->rom_size, p->bus_err, p->rom);
+    cfg->memory_map = m;
+    return m;
+}
+
+static void memory_build_destroy(void *state, struct config *cfg) {
+    if (cfg->memory_map == state)
+        cfg->memory_map = NULL;
+    memory_map_delete(state);
+}
+
+static const object_build_ops_t memory_build = {.construct = memory_build_construct, .destroy = memory_build_destroy};
+
+const class_desc_t memory_class = {
+    .build = &memory_build,
+    .params_size = sizeof(memory_params_t),
     .life = &memory_life,
     .name = "memory",
     .members = memory_members,
@@ -512,12 +549,11 @@ static const class_desc_t mem_poke_class = {
 
 struct object *memory_object_new(memory_map_t *mem, struct object **peek_out, struct object **poke_out) {
     *peek_out = *poke_out = NULL;
-    struct object *obj = object_new(&memory_class, mem, "memory");
+    struct object *obj = object_claim(&memory_class, mem, "memory", machine_object());
     if (!obj)
         return NULL;
     object_set_label(obj, "Memory");
     object_set_order(obj, OBJ_ORDER_MEMORY);
-    object_attach(machine_object(), obj);
     // memory.peek's accessors call into the global memory_read_* helpers
     // directly, so its instance_data is unused (likewise poke).
     *peek_out = object_new(&mem_peek_class, NULL, "peek");

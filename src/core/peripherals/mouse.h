@@ -100,4 +100,10 @@ static inline int input_clamp_delta(int delta, int lo, int hi, int *remaining) {
 struct object;
 struct object *mouse_attach_object(mouse_t *mouse, struct object *parent, const char *name);
 
+// The quadrature mouse as the build engine makes it (machine_build.h); the
+// board connects it to the SCC and the VIA it signals.
+struct class_desc;
+extern const struct class_desc mouse_object_class;
+void mouse_set_ports(mouse_t *mouse, scc_t *scc, via_t *via);
+
 #endif // MOUSE_H

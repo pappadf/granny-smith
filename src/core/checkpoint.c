@@ -384,6 +384,14 @@ bool checkpoint_part_peek(checkpoint_t *cp, const char *name) {
     return cp_seek(cp, cp->parts[i].off, cp->parts[i].off + cp->parts[i].size);
 }
 
+bool checkpoint_peek_record_size(checkpoint_t *cp, uint64_t *size) {
+    if (!cp || cp->is_writing || cp->error || cp->end - cp->pos < sizeof *size)
+        return false;
+    uint64_t pos = cp->pos, end = cp->end;
+    bool ok = cp_in(cp, size, sizeof *size);
+    return cp_seek(cp, pos, end) && ok;
+}
+
 bool checkpoint_validate_records(checkpoint_t *cp) {
     if (!cp || cp->is_writing || cp->error)
         return false;

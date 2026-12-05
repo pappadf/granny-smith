@@ -10,6 +10,7 @@
 #include "amu.h"
 
 #include "config_seed.h"
+#include "machine_build.h"
 #include "machine_teardown.h"
 
 #include "mac_host_io.h" // mac_fd_*/mac_input_* substrate methods (shared by all Macs)
@@ -18,6 +19,7 @@
 #include "adb.h"
 #include "asc.h"
 #include "checkpoint.h"
+#include "debug.h"
 #include "floppy.h"
 #include "image.h"
 #include "log.h"
@@ -42,18 +44,10 @@ static void glue_scsi_drq(void *rx, bool level) {
     via_input_c(((config_t *)rx)->via2, 0, 1, !level);
 }
 
-// Construct the GLUE peripheral set in canonical order — see header.
-int glue_build_peripherals(config_t *cfg, checkpoint_t *cp, glue_state_t *st, const m68k_board_desc_t *desc) {
-    cfg->adb = adb_init(cfg->via1, cfg->scheduler);
-    machine_part_adb(cfg, cp, true);
-
-    // The image list before the devices that reference it.
-    machine_part_images(cfg, cp);
-
-    cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
-    // SE/30, IIcx and IIx: an NCR 5380 behind the glue's own decode.
-    scsi_5380_attach(cfg->scsi);
-    machine_part_object(cfg, cp, scsi_object(cfg->scsi));
+// The GLUE peripheral set the family construct finishes: the engine built the
+// ADB transceiver, the SCSI bus with its 5380 and the floppy chip; the board
+// decodes them, routes the 5380's lines and adds the ASC.
+static void glue_build_peripherals(config_t *cfg, checkpoint_t *cp, glue_state_t *st, const m68k_board_desc_t *desc) {
     // The 5380's /IRQ and /DRQ are VIA2's CB2 and CA2, active low
     line_connect(ncr5380_irq_line(cfg->scsi), glue_scsi_irq, cfg, NULL);
     line_connect(ncr5380_drq_line(cfg->scsi), glue_scsi_drq, cfg, NULL);
@@ -63,13 +57,7 @@ int glue_build_peripherals(config_t *cfg, checkpoint_t *cp, glue_state_t *st, co
     asc_set_via(st->asc, cfg->via2);
     asc_set_mix(st->asc, desc->asc_mix); // board speaker fold (not checkpointed)
 
-    const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
-    floppy_type_t chip = board->iwm ? FLOPPY_TYPE_IWM : FLOPPY_TYPE_SWIM; // the II's IWM; the others' SWIM
-    cfg->floppy = floppy_init(chip, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
-    machine_part_object(cfg, cp, floppy_object(cfg->floppy));
-
     glue_io_bind(&st->glue_io, cfg, desc, st->asc, cfg->floppy);
-    return 0;
 }
 
 // The GLUE family's memory layout — RAM, ROM and the I/O dispatcher.
@@ -149,7 +137,43 @@ static void glue_board_load(void *self, checkpoint_t *cp) {
 
 static const object_life_t glue_board_life = {.save = glue_board_save, .load = glue_board_load};
 
+// The board's state is the family's (config_t.machine_context): made with
+// its node, freed with it.  Its AMU node, the PMMU and the ASC are the
+// family construct's, and go with the board.
+static void *glue_board_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    glue_state_t *st = calloc(1, sizeof *st);
+    if (!st) {
+        LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
+        return NULL;
+    }
+    st->cfg = cfg;
+    st->board_object = self;
+    cfg->machine_context = st;
+    return st;
+}
+
+static void glue_board_destroy(void *state, config_t *cfg) {
+    glue_state_t *st = state;
+    // Borrowed slot-$E video pointers (SE/30 only; already NULL on IIcx/IIx).
+    st->vram = NULL;
+    st->vrom = NULL;
+    st->video_card = NULL;
+    if (st->mmu)
+        mmu_delete(st->mmu); // also clears g_mmu if it matches
+    asc_delete(st->asc);
+    object_destroy(&st->amu_object);
+    amu_delete(st->amu);
+    object_destroy(&st->board_object);
+    if (cfg->machine_context == st)
+        cfg->machine_context = NULL;
+    free(st);
+}
+
+static const object_build_ops_t glue_board_build = {.construct = glue_board_construct, .destroy = glue_board_destroy};
+
 static const class_desc_t glue_board_class = {
+    .build = &glue_board_build,
     .name = "glue_board",
     .doc = "The GLUE: the address decoder, the ROM overlay, the /SLOTIRQ aggregate and the IIcx's soft power",
     .life = &glue_board_life,
@@ -177,51 +201,48 @@ static const class_desc_t glue_amu_class = {
     .life = &glue_amu_life,
 };
 
-// The shared GLUE init — board-driven (see header).  Order is the canonical
-// se30/iicx/iix init spine; per-machine deltas come from the board's data and
-// hooks.  TT1 is uniform across the GLUE family ($F0..$FF supervisor identity);
-// it is set right after the PMMU is built (no MMU walk happens during
-// construction, so the exact moment is immaterial).
-int glue_init(config_t *cfg, checkpoint_t *cp, const glue_board_t *board) {
-    glue_state_t *st = calloc(1, sizeof(*st));
-    if (!st) {
-        LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return -1;
-    }
-    cfg->machine_context = st;
-    st->cfg = cfg;
-    st->board_object = object_attach_new(machine_object(), &glue_board_class, st, "board", NULL, 0);
+// The machine's objects, in the order they are built (machine_build.h): the
+// 68k core with both VIAs, the board, then the ADB transceiver, the SCSI bus
+// with its 5380 and the floppy chip -- the II's IWM, the others' SWIM.
+static void glue_children(const void *params, struct object_emit *e) {
+    const machine_build_params_t *p = params;
+    const glue_board_t *board = (const glue_board_t *)p->profile->board;
+    m68k_board_core_children(e, p, board->desc, M68K_CORE_VIA2);
+    object_emit_child(e, "board", &glue_board_class, NULL);
+    object_emit_with(e, "adb_transceiver", &adb_transceiver_class, &machine_adb_build_ops, 0, NULL);
+    // SE/30, IIcx and IIx: an NCR 5380 behind the glue's own decode.
+    object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                     &(machine_scsi_params_t){.ncr5380 = true});
+    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
+    floppy_type_t chip = board->iwm ? FLOPPY_TYPE_IWM : FLOPPY_TYPE_SWIM;
+    object_emit_child(e, "floppy", floppy_class_for(chip), &(floppy_params_t){.type = chip, .n_drives = drives});
+}
 
-    m68k_board_build_core(cfg, board->desc, cp);
+// The board's own work once its devices exist -- the canonical
+// se30/iicx/iix construction spine, per-machine deltas from the board's data
+// and hooks.  TT1 is uniform across the GLUE family ($F0..$FF supervisor
+// identity); it is set right after the PMMU is built (no MMU walk happens
+// during construction, so the exact moment is immaterial).
+static void *glue_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
+    glue_state_t *st = glue_st(cfg);
+    checkpoint_t *cp = machine_build_checkpoint();
+    if (!st)
+        return NULL;
+    m68k_board_core_construct(cfg, self);
+    cfg->adb = machine_built_child(cfg, self, "adb_transceiver");
+    cfg->scsi = machine_built_child(cfg, self, "scsi");
+    cfg->floppy = machine_built_child(cfg, self, "floppy");
+
     if (board->pre_devices)
         board->pre_devices(cfg);
-    machine_part_irq(cfg, cp);
-
-    m68k_board_build_lowspeed(cfg, cp, NULL); // NULL: the family-default SCC IRQ
-
-    // Derived, not the literal 20 this used to pass.  Every GLUE machine is
-    // 15.6672 MHz so the number is unchanged -- but 20 was exactly the stale
-    // inherited divisor mdu.c:68-72 and mcu.c:639-641 both record being burned
-    // by ("correct for the 16 MHz IIcx this code was adapted from, and 1.6x
-    // too fast on a IIci"), and a GLUE sibling on another clock would inherit
-    // it the same way.
-    uint8_t via_ff = via_freq_factor_for_clock(cfg->machine->freq);
-    cfg->via1 =
-        via_init(cfg->scheduler, via_ff, "via1", board->via1_output, board->via1_shift_out, m68k_board_via1_irq, cfg);
-    machine_part_object(cfg, cp, via_object(cfg->via1));
-    cfg->via2 =
-        via_init(cfg->scheduler, via_ff, "via2", board->via2_output, board->via2_shift_out, m68k_board_via2_irq, cfg);
-    machine_part_object(cfg, cp, via_object(cfg->via2));
-    rtc_set_via(cfg->rtc, cfg->via1);
-
     board->setup_id(cfg);
-
-    if (glue_build_peripherals(cfg, cp, st, board->desc) != 0)
-        return -1;
+    glue_build_peripherals(cfg, cp, st, board->desc);
 
     st->mmu = m68k_board_build_mmu(cfg, board->desc->rom_base, board->desc->rom_end);
     if (!st->mmu)
-        return -1; // m68k_board_build_mmu reported the reason
+        return NULL; // m68k_board_build_mmu reported the reason
     // TT1 is a 68030 PMMU register: the Macintosh II's MC68851 has none, and
     // an AMU (or an empty socket) has no translation unit at all.
     if (st->mmu->pmmu_model == MMU_PMMU_68030)
@@ -231,7 +252,7 @@ int glue_init(config_t *cfg, checkpoint_t *cp, const glue_board_t *board) {
         st->amu = amu_new(cfg, board->desc);
         if (!st->amu) {
             LOG(0, "Error: out of memory allocating the AMU for %s", cfg->machine->name);
-            return -1;
+            return NULL;
         }
     }
 
@@ -250,15 +271,29 @@ int glue_init(config_t *cfg, checkpoint_t *cp, const glue_board_t *board) {
             machine_part_object(cfg, cp, st->amu_object);
         }
     }
-    // The board's block: after the layout armed the overlay it applies
-    if (st->board_object)
-        machine_part_object(cfg, cp, st->board_object);
+    board_io_validate(&st->glue_io, cfg->machine->id);
+    cfg->debugger = debug_init();
+    return st;
+}
 
-    // VIA2 drives GLUE outputs too: re-driven once the PMMU is bound
+// The board's wiring: the 68k core's (the VIAs' ports and interrupts, the
+// SCC's, the RTC on VIA1, AppleTalk and the ImageWriter), the ADB
+// transceiver on VIA1, and -- VIA2 drives GLUE outputs too -- the PMMU bound
+// and both VIAs re-driven once a restore has loaded them.
+static void glue_connect(struct object *self, config_t *cfg) {
+    (void)self;
+    const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
+    glue_state_t *st = glue_st(cfg);
+    checkpoint_t *cp = machine_build_checkpoint();
+    m68k_board_core_connect(cfg, &(m68k_board_wiring_t){.via1_output = board->via1_output,
+                                                        .via1_shift_out = board->via1_shift_out,
+                                                        .via2_output = board->via2_output,
+                                                        .via2_shift_out = board->via2_shift_out});
+    rtc_set_via(cfg->rtc, cfg->via1);
+    adb_set_via(cfg->adb, cfg->via1);
     machine_part_pmmu(cfg, cp, st->mmu, cfg->via1, cfg->via2);
-
-    m68k_board_finish(cfg, cp, &st->glue_io);
-    return 0;
+    // Initialise IRQ/IPL only for cold boot; on restore, devices re-assert
+    machine_irq_cold_reset(cfg, cp);
 }
 
 // A VIA output the board does not observe.
@@ -319,40 +354,36 @@ static inline const glue_board_t *glue_board(config_t *cfg) {
     return (const glue_board_t *)cfg->machine->board;
 }
 
-static int glue_substrate_init(config_t *cfg, checkpoint_t *cp) {
-    if (glue_init(cfg, cp, glue_board(cfg)) != 0)
-        return -1;
-    return 0;
-}
-
+// The board's /RESET net: VIA1 goes back to power-on and pulls Overlay high,
+// so the GLUE uses the ROM overlay map again (Guide p.256), plus the devices
+// every board shares (m68k_board_bus_reset).
 static void glue_bus_reset(config_t *cfg) {
     glue_state_t *st = glue_st(cfg);
     m68k_board_bus_reset(cfg, &st->overlay);
 }
 
+// What the engine does not destroy: the NuBus cards and the debugger go
+// first, then the connections the 68k core made.  The board's destroy frees
+// the PMMU, the ASC and the AMU with its state; the engine destroys the
+// devices.
 static void glue_teardown(config_t *cfg) {
-    glue_state_t *st = glue_st(cfg);
-    if (st) {
-        // Borrowed slot-$E video pointers (SE/30 only; already NULL on IIcx/IIx).
-        // system_destroy ran nubus_delete first, so the card buffer is gone.
-        st->vram = NULL;
-        st->vrom = NULL;
-        st->video_card = NULL;
-        if (st->mmu) {
-            mmu_delete(st->mmu); // also clears g_mmu if it matches
-            st->mmu = NULL;
-        }
-        if (st->asc) {
-            asc_delete(st->asc);
-            st->asc = NULL;
-        }
-        object_destroy(&st->amu_object);
-        amu_delete(st->amu);
-        st->amu = NULL;
-        object_destroy(&st->board_object);
+    if (cfg->debugger) {
+        debug_cleanup(cfg->debugger);
+        cfg->debugger = NULL;
     }
-    machine_teardown_config_devices(cfg); // floppy, adb, scsi, VIAs, ... (machine_teardown.h)
+    m68k_board_core_teardown(cfg);
 }
+
+// Before the engine destroys the devices: the machine's view of them goes
+static void glue_destroy(void *state, config_t *cfg) {
+    (void)state;
+    cfg->adb = NULL;
+    cfg->scsi = NULL;
+    cfg->floppy = NULL;
+}
+
+static const object_build_ops_t glue_build = {
+    .children = glue_children, .construct = glue_construct, .connect = glue_connect, .destroy = glue_destroy};
 
 // One 60.15 Hz VBL pulse on a VIA's CA1.  The lines idle high (via_init parks
 // them there), so the active transition is the falling edge and the line is
@@ -384,7 +415,7 @@ static void glue_trigger_vbl(config_t *cfg) {
 }
 
 const machine_substrate_t glue_substrate = {
-    .init = glue_substrate_init,
+    .build = &glue_build,
     .bus_reset = glue_bus_reset,
     .teardown = glue_teardown,
     .seed = mac_seed_rtc_pram,

@@ -74,19 +74,13 @@ static inline glue_state_t *glue_st(config_t *cfg) {
     return (glue_state_t *)cfg->machine_context;
 }
 
-// Construct the GLUE peripheral set shared by se30/iicx/iix in canonical
-// order: ADB, (checkpoint image restore), SCSI (+VIA2), images, ASC (+VIA2),
-// SWIM floppy, then bind the I/O dispatcher.  Stores the device handles in
-// the unified state and on config_t.  Call after VIA1/VIA2 exist.
-int glue_build_peripherals(config_t *cfg, checkpoint_t *cp, glue_state_t *st, const m68k_board_desc_t *desc);
-
 // The I/O window sits directly above the ROM window and is 256 MB on every
 // GLUE machine ($50000000-$5FFFFFFF), so its base is desc->rom_end.
 #define GLUE_IO_SIZE 0x10000000UL
 
 // The GLUE family's shared memory layout: RAM (with the SIMM address wrap the
 // ROM's ram_address_test needs), the ROM window from desc->rom_base/rom_end,
-// and the I/O dispatcher.  glue_init calls this, then the board's
+// and the I/O dispatcher.  glue_construct calls this, then the board's
 // memory_layout_tail.  One motherboard design, one function.
 void glue_memory_layout(config_t *cfg, const m68k_board_desc_t *desc);
 
@@ -131,12 +125,6 @@ typedef struct glue_board {
 // (named via hw_profile_t.board) and profile.  The lifecycle methods read the
 // board from cfg->machine->board.
 extern const machine_substrate_t glue_substrate;
-
-// The shared GLUE init: allocates the unified state, builds the II-family
-// core + RTC/SCC/VIA1/VIA2 + peripherals + PMMU + NuBus in canonical order,
-// applies the board's deltas via its hooks, and finishes.  A GLUE machine's
-// substrate.init is a one-liner that calls this with its board.
-int glue_init(config_t *cfg, checkpoint_t *cp, const glue_board_t *board);
 
 // The GLUE machines' RAM range: 8 MB stock, 128 MB the most the 68030 boards
 // here take (SE/30, IIcx, IIx profiles).

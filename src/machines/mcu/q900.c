@@ -154,8 +154,6 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
     // the VIA so slot-3 IOP traffic reaches adb_iop_transact() directly.
     cfg->adb = adb_init(NULL, cfg->scheduler); // registered with the SWIM IOP, below
 
-    machine_part_images(cfg, cp);
-
     // Internal SCSI bus: carries the configured disks + CD through the
     // shared bus/target model; the internal 53C96 fronts it.
     quadra040_build_scsi0(cfg, cp, q900_scsi96_irq);

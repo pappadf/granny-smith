@@ -285,7 +285,39 @@ typedef struct object_life {
     void (*save)(void *self, struct checkpoint *cp); // write this object's block
     void (*load)(void *self, struct checkpoint *cp); // read it over the object as built
     void (*power_on)(void *self); // a fresh machine's volatile state
+    // The /RESET behaviour: what the board's reset net does to the object
+    // (a family's reset calls it on the children its net reaches).
+    void (*reset)(void *self);
+    // Pure: whether a saved block is one `load` can read, without an object
+    // -- sizes, ranges, counts, everything load would otherwise reject.  The
+    // reader is positioned at the block; `params` are the object's as the
+    // description builds it.  NULL: the block's framing is all there is.
+    bool (*check)(const void *params, struct checkpoint *cp);
 } object_life_t;
+
+// How an object of the class is built (machine_build.h): its children for its
+// parameters, its own state, and the connections among its descendants.
+// `cfg` is the machine under construction: its infrastructure (scheduler,
+// memory map, CPU) is what a construct may reach, never another device.
+struct object_emit;
+struct config;
+typedef struct object_build_ops {
+    // Pure: the children an object of the class has for `params`, in the
+    // order they are built (object_emit_child, object_emit_entry).  No
+    // allocation that outlives the call, no globals, no I/O.
+    void (*children)(const void *params, struct object_emit *emit);
+    // The object's state from its parameters, once its children exist:
+    // returns its instance data (NULL: the construct failed).  Calls no other
+    // device; reaches the machine's infrastructure through `cfg`.
+    void *(*construct)(struct object *self, const void *params, struct config *cfg);
+    // Joins the lines and ports among the object's descendants whose lowest
+    // common ancestor it is.  The only place connections are made.
+    void (*connect)(struct object *self, struct config *cfg);
+    // Frees what construct made (`state`), the object's node with it (a
+    // device's delete frees the node it claimed); cancels the object's own
+    // events.  NULL: the engine deletes the node.
+    void (*destroy)(void *state, struct config *cfg);
+} object_build_ops_t;
 
 typedef struct class_desc {
     const char *name;
@@ -297,6 +329,11 @@ typedef struct class_desc {
     // What an object of the class is for, on any model (floppy_drive,
     // scsi_device, display, ...): the tag `find role=` matches.  NULL: none.
     const char *role;
+    // How an object of the class is built, and the size of its parameter
+    // struct (NULL / 0: the class is not built by the engine -- a view, a
+    // namespace, or an object its owner makes).
+    const object_build_ops_t *build;
+    size_t params_size;
 } class_desc_t;
 
 // === Root object =============================================================
@@ -339,6 +376,22 @@ struct object *object_new(const class_desc_t *cls, void *instance_data, const ch
 // behind instance_data. Attached children are NOT recursively freed here;
 // use object_delete_tree for cascade teardown.
 void object_delete(struct object *o);
+
+// A device's node: the one the build engine made for it, when its class's
+// construct is running and the node has the device's class (machine_build.h),
+// else a new one attached under `parent` (NULL: unattached).  So a device's
+// constructor serves both an engine build and a caller that builds it alone.
+struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent);
+// The engine's: the node the running construct may claim (NULL: none).
+void object_set_claimable(struct object *node);
+
+// The engine's setters (machine_build.c): an object built before its state exists
+// gets its instance data once its class's construct has made it; its
+// parameters are a copy it owns; its name, a copy it owns.
+void object_set_data(struct object *o, void *instance_data);
+void object_set_params(struct object *o, const void *params, size_t size);
+const void *object_params(const struct object *o);
+void object_set_owned_name(struct object *o, const char *name);
 
 // Cascade-delete: free `o` and its entire owned subtree in post-order
 // (deepest children first, then `o`). "Owned" means the attached-child

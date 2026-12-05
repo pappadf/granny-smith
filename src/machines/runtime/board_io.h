@@ -399,7 +399,7 @@ extern const memory_interface_t board_io_row_iface;
 // A row naming a chip nobody built is not a crash any more (the dispatcher
 // falls back to unmapped_read), which makes it silent: the machine boots and
 // the window just reads $FF forever.  This is the thing that says so.  Called
-// from m68k_board_finish once a 68k machine is fully built, and from each
+// from each 68k family's construct once its board is built, and from each
 // PowerPC island's bind -- and it takes the engine as a parameter precisely
 // so a new family cannot forget to run it.  Returns the number of unbound
 // rows found, logging each.

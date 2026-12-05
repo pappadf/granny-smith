@@ -56,6 +56,14 @@ typedef struct ppc ppc_t;
 // Registers the `machine.cpu` object node and `$` register aliases (the
 // main-CPU privilege per docs/internals/core/cpu/cores.md).
 ppc_t *ppc_init(int cpu_model);
+
+// The core as the build engine makes it (machine_build.h): a node of
+// ppc_class_for(model), named "cpu", with these parameters.
+typedef struct ppc_params {
+    int model;
+} ppc_params_t;
+struct class_desc;
+const struct class_desc *ppc_class_for(int model);
 // Load a saved core over one as built (ppc_checkpoint's block).
 void ppc_load(ppc_t *p, checkpoint_t *checkpoint);
 // The core's node, machine.cpu (its checkpoint part is keyed by its path).

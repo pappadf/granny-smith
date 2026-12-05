@@ -338,7 +338,7 @@ static const nubus_slot_decl_t se30_slots[] = {
 // After nubus_init: borrow the slot-$E card's VRAM/VROM and wire them into the
 // memory map at both their TT-identity bases and their page-table-mapped
 // physical aliases, so the PMMU and the I/O dispatcher resolve the apertures.
-// TT1 itself is set by glue_init right after the PMMU is built (the SE/30
+// TT1 itself is set by glue_construct right after the PMMU is built (the SE/30
 // ROM never writes TT registers; the GLUE chip routes $F0-$FF to NuBus, and TT1
 // identity-maps that for supervisor FCs so phys_to_host resolves the VRAM).
 static void se30_post_nubus(config_t *cfg) {
@@ -368,7 +368,7 @@ static void se30_post_nubus(config_t *cfg) {
 }
 
 // Restore the card-owned VRAM/VROM bytes from a checkpoint (before the shared
-// MMU-register restore that glue_init performs).
+// MMU-register restore that glue_construct performs).
 
 // SE/30 board: GLUE family with built-in slot-$E video; bus-error window covers
 // only slots $9..$D (slot $E is the mapped built-in video).

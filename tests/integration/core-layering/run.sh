@@ -69,13 +69,28 @@ echo "core-layering: OK — no path fabrication in the ROM/vROM loader areas"
 #
 # The allow-list is the set with a real cross-file consumer.  Adding to it is
 # a deliberate act; growing it by accident is what this check stops.
+#
+# The build engine (machine_build.h) adds a kind of consumer: a family's
+# children() names the class of each object it emits, so a device's class is
+# imported by every family that builds one (adb_transceiver_class through
+# via_class below).
 ALLOWED_EXTERNAL_CLASSES="
+adb_transceiver_class
 display_fb_class
 find_class
 image_class
+irq_router_class
+keyboard_object_class
+memory_class
+mouse_object_class
+rtc_class
+scc_class
+scheduler_class
+scsi_class
 shell_alias_class
 shell_command_class
 shell_class
+via_class
 "
 
 fail=0

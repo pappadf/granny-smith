@@ -36,11 +36,6 @@ typedef struct mdu_board {
     int (*build_devices)(config_t *cfg, checkpoint_t *cp);
 } mdu_board_t;
 
-// The shared MDU init: allocate the unified state, build the II-family core +
-// RTC/SCC/VIA1, run the board's build_devices, then finish.  An MDU machine's
-// substrate is just &mdu_substrate; this is what its init resolves to.
-int mdu_init(config_t *cfg, checkpoint_t *cp, const mdu_board_t *board);
-
 // The one MDU+RBV-family substrate (IIci + IIsi).
 extern const machine_substrate_t mdu_substrate;
 // The RBV built-in video as a display device (IIci and IIsi).

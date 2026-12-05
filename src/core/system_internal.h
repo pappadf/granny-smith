@@ -71,6 +71,12 @@ struct config {
     struct object *irq_router_object; // machine.interrupt_router, where the board has no router chip
     struct object *board_object; // machine.board, for a family whose board block takes the config (machine_board_node)
     struct object *node_owned[16]; // chip nodes a family made beside the shared code's (machine_chip_node)
+    // The main CPU's scheduling interface, which its construct publishes for
+    // the scheduler's (machine_build.h)
+    sched_cpu_if_t main_cpu_if;
+    // The objects the build engine made, in construction order (machine_build.h)
+    struct machine_built *built;
+    int n_built, cap_built;
     struct machine_indexed {
         struct object *entry[4];
     } indexed[4]; // the entries of indexed nodes, scsi[n] say (machine_indexed_node)
@@ -147,5 +153,10 @@ struct config {
     // Freed after the PCI root, so a card never outlives its bus.
     scsi_t *card_scsi[CARD_SCSI_SLOTS];
 };
+
+// The machine system_create is building, for a class's construct and connect
+// (machine_build.h): its scheduler, memory map and CPU.  Asserts outside a
+// build.
+config_t *system_building(void);
 
 #endif // SYSTEM_INTERNAL_H

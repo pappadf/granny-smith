@@ -45,10 +45,6 @@ void part_load_mesh(void *obj, checkpoint_t *cp); // mesh_t
 // both ports when a printer is plugged in.
 void machine_part_imagewriter(struct config *cfg, checkpoint_t *cp, bool lisa);
 
-// cfg->rt.irq, the 68k families' aggregated interrupt-source bitmap: read it
-// on a restore, and register it.
-void machine_part_irq(struct config *cfg, checkpoint_t *cp);
-
 // The 68030 PMMU, part "mmu": on a restore, re-drive `pre` (the VIA whose
 // outputs write the SoA arrays -- the ROM overlay) while the PMMU is still the
 // fresh, disabled one, then read the PMMU, invalidate its TLB, bind it to the
@@ -80,6 +76,14 @@ void machine_part_companion(struct config *cfg, checkpoint_t *cp, struct object 
 struct class_desc;
 struct object *machine_board_node(struct config *cfg, const struct class_desc *cls);
 
+// machine.board built by the engine (machine_build.h): emitted with these
+// operations under the family's board class, it is the node
+// machine_board_node returns, with the config as its instance.  It is
+// destroyed with the machine's other board nodes, as one made on the first
+// call is.
+struct object_build_ops;
+extern const struct object_build_ops machine_board_build_ops;
+
 // A node `name` of class `cls` for `chip` under `parent`, for a chip whose
 // shared code makes no node of its own; destroyed with the machine.
 struct object *machine_chip_node(struct config *cfg, struct object *parent, const struct class_desc *cls, void *chip,
@@ -109,5 +113,15 @@ struct object *machine_indexed_chip(struct config *cfg, struct object *parent, c
 struct scsi;
 void machine_part_scsi_chip(struct config *cfg, checkpoint_t *cp, struct scsi *bus, const char *chip,
                             machine_part_save_fn save, machine_part_load_fn load, void *obj);
+
+// The board's interrupt router (machine.interrupt_router) as the build
+// engine makes it (machine_build.h); no parameters.
+struct class_desc;
+extern const struct class_desc irq_router_class;
+
+// The ADB transceiver as the build engine makes it (machine_build.h): emitted
+// with these operations as an adb_transceiver_class node; no parameters.
+struct object_build_ops;
+extern const struct object_build_ops machine_adb_build_ops;
 
 #endif // GS_MACHINES_RUNTIME_MACHINE_CHECKPOINT_H

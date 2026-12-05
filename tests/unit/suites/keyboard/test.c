@@ -326,6 +326,22 @@ void object_destroy(struct object **slot) {
     if (slot)
         *slot = NULL;
 }
+struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent) {
+    (void)cls;
+    (void)instance_data;
+    (void)name;
+    (void)parent;
+    return NULL;
+}
+// The engine's construct names the node by its own (keyboard.c's build ops)
+struct object *object_parent(struct object *o) {
+    (void)o;
+    return NULL;
+}
+const char *object_name(const struct object *o) {
+    (void)o;
+    return "";
+}
 
 int main(void) {
     RUN(test_instant_after_inquiry_cancels_the_stale_timeout);

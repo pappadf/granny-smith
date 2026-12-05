@@ -21,6 +21,7 @@
 #include "scheduler.h"
 #include "status.h"
 #include "system.h"
+#include "system_internal.h" // config_t: the machine a build constructs into
 #include "system_internal.h"
 #include "value.h"
 
@@ -29,7 +30,7 @@
 
 // Forward declarations — class descriptors are at the bottom of the file but
 // cpu_init / cpu_delete reference them.
-static const class_desc_t *cpu_class_for(int model);
+const class_desc_t *cpu_class_for(int model);
 static const class_desc_t fpu_class;
 static const class_desc_t mmu_class;
 static const class_desc_t mmu851_class;
@@ -281,7 +282,7 @@ uint32_t cpu_get_ipl(cpu_t *restrict cpu) {
 //   1. inside a scheduler event callback -- every *_update_ipl in
 //      m68k_board.c, av.c, iifx.c, lisa.c and compact.c reaches here that way;
 //   2. before the run loop starts (the cold-boot `cpu_set_ipl(cpu, 0)` in
-//      m68k_board_finish and its siblings).
+//      machine_irq_cold_reset, from each family's connect).
 //
 // In both, the scheduler polls before the CPU next executes anything.
 //
@@ -448,11 +449,10 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu) {
 
     // Object-tree binding — instance_data on the cpu node is the cpu_t
     // itself, on the fpu node it's the fpu_state_t* directly.
-    cpu->cpu_object = object_new(cpu_class_for(cpu->cpu_model), cpu, "cpu");
+    cpu->cpu_object = object_claim(cpu_class_for(cpu->cpu_model), cpu, "cpu", machine_object());
     if (cpu->cpu_object) {
         object_set_label(cpu->cpu_object, "CPU");
         object_set_order(cpu->cpu_object, OBJ_ORDER_CPU);
-        object_attach(machine_object(), cpu->cpu_object);
         if (cpu->fpu) {
             cpu->fpu_object = object_new(&fpu_class, cpu->fpu, "fpu");
             if (cpu->fpu_object)
@@ -1003,10 +1003,32 @@ static void cpu_class_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t cpu_class_life = {.save = cpu_class_life_save, .load = cpu_class_life_load};
 
+// Built by the engine (machine_build.h): the main 68k CPU, which the
+// scheduler's construct then reaches through cfg->cpu.
+static void *cpu_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    const cpu_params_t *p = params;
+    cpu_t *cpu = cpu_init_fpu(p->model, p->fpu);
+    cfg->cpu = cpu;
+    if (cpu)
+        cfg->main_cpu_if = cpu_sched_if(cpu);
+    return cpu;
+}
+
+static void cpu_build_destroy(void *state, struct config *cfg) {
+    if (cfg->cpu == state)
+        cfg->cpu = NULL;
+    cpu_delete(state);
+}
+
+static const object_build_ops_t cpu_build = {.construct = cpu_build_construct, .destroy = cpu_build_destroy};
+
 // One class per processor over the same members.
 #define CPU_CLASS(var, class_name, class_doc)                                                                          \
     static const class_desc_t var = {                                                                                  \
         .life = &cpu_class_life,                                                                                       \
+        .build = &cpu_build,                                                                                           \
+        .params_size = sizeof(cpu_params_t),                                                                           \
         .name = class_name,                                                                                            \
         .members = cpu_members,                                                                                        \
         .n_members = sizeof(cpu_members) / sizeof(cpu_members[0]),                                                     \
@@ -1018,7 +1040,7 @@ CPU_CLASS(cpu_class_68030, "m68030", "The main CPU, a 68030: registers and execu
 CPU_CLASS(cpu_class_68040, "m68040", "The main CPU, a 68040: registers and execution state");
 
 // The class of a CPU of `model`.
-static const class_desc_t *cpu_class_for(int model) {
+const class_desc_t *cpu_class_for(int model) {
     switch (model) {
     case CPU_MODEL_68020:
         return &cpu_class_68020;

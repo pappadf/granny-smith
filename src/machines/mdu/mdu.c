@@ -24,6 +24,7 @@
 #include "debug.h"
 #include "floppy.h"
 #include "image.h"
+#include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "memory.h"
 #include "mmu.h"
@@ -70,60 +71,81 @@ static void mdu_board_load(void *self, checkpoint_t *cp) {
 
 static const object_life_t mdu_board_life = {.save = mdu_board_save, .load = mdu_board_load};
 
+// The board's state is the family's (config_t.machine_context): made with
+// its node, freed with it.  The devices it holds go first (mdu_teardown).
+static void *mdu_board_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    mdu_state_t *st = calloc(1, sizeof *st);
+    if (!st) {
+        LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
+        return NULL;
+    }
+    st->board_object = self;
+    cfg->machine_context = st;
+    return st;
+}
+
+static void mdu_board_destroy(void *state, config_t *cfg) {
+    mdu_state_t *st = state;
+    object_destroy(&st->board_object);
+    if (cfg->machine_context == st)
+        cfg->machine_context = NULL;
+    free(st);
+}
+
+static const object_build_ops_t mdu_board_build = {.construct = mdu_board_construct, .destroy = mdu_board_destroy};
+
 static const class_desc_t mdu_board_class = {
+    .build = &mdu_board_build,
     .name = "mdu_board",
     .doc = "The MDU: the address decoder, the RAM banks and the ROM overlay of the IIci and IIsi",
     .life = &mdu_board_life,
 };
 
-int mdu_init(config_t *cfg, checkpoint_t *cp, const mdu_board_t *board) {
-    mdu_state_t *st = calloc(1, sizeof(*st));
-    if (!st) {
-        LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return -1;
-    }
-    cfg->machine_context = st;
-    st->board_object = object_attach_new(machine_object(), &mdu_board_class, st, "board", NULL, 0);
+// The machine's objects, in the order they are built (machine_build.h): the
+// 68k core with VIA1 alone -- the RBV stands where VIA2 would -- and the board.
+static void mdu_children(const void *params, struct object_emit *e) {
+    const machine_build_params_t *p = params;
+    const mdu_board_t *board = (const mdu_board_t *)p->profile->board;
+    m68k_board_core_children(e, p, board->desc, 0);
+    object_emit_child(e, "board", &mdu_board_class, NULL);
+}
 
-    // Shared II-family core (memory_map, cpu-from-profile, scheduler) + RTC + SCC +
-    // VIA1.  Note: no VIA2 (the RBV replaces it), and rtc_set_via is left to the
-    // machine (IIci bit-bangs the RTC on VIA1; the IIsi drives it via Egret).
-    m68k_board_build_core(cfg, board->desc, cp);
-    machine_part_irq(cfg, cp);
-
-    m68k_board_build_lowspeed(cfg, cp, NULL); // NULL: the family-default SCC IRQ
-
-    // Derived from the CPU clock, not hardcoded: this substrate serves the
-    // 25 MHz IIci and the 20 MHz IIsi, so a single literal is wrong for one of
-    // them.  It used to be 20 — correct for the 16 MHz IIcx this code was
-    // adapted from, and 1.6x too fast on a IIci, which is what made MacTest's
-    // VIA timer test overshoot its interrupt-count window.
-    cfg->via1 = via_init(cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", board->via1_output,
-                         board->via1_shift_out, m68k_board_via1_irq, cfg);
-    machine_part_object(cfg, cp, via_object(cfg->via1));
-    // Exact-rational phi2: the integer divisor above rounds, and on this
-    // substrate that rounding is not negligible -- the IIsi lands 1.80% slow, the IIci 0.27%.  via_set_exact_clock
-    // installs ticks = cycles x 783360/cpu_hz reduced, which is what the
-    // PowerPC families already do.
+// The board's own work once the core exists: the machine-specific devices
+// (straps, ADB/Egret, SCSI, ASC, SWIM, RBV, MMU, NuBus video, the I/O
+// binding, the memory layout).  The RTC is the machine's to wire: the IIci
+// bit-bangs it on VIA1, the IIsi drives it through Egret.
+static void *mdu_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    const mdu_board_t *board = mdu_board(cfg);
+    mdu_state_t *st = mdu_st(cfg);
+    if (!st)
+        return NULL;
+    m68k_board_core_construct(cfg, self);
+    // Exact-rational phi2: the integer divisor rounds, and on this substrate
+    // that rounding is not negligible -- the IIsi lands 1.80% slow, the IIci
+    // 0.27%.  via_set_exact_clock installs ticks = cycles x 783360/cpu_hz
+    // reduced, which is what the PowerPC families already do.
     via_set_exact_clock(cfg->via1, cfg->machine->freq);
-
-    // Everything machine-specific (straps, ADB/Egret, SCSI, ASC, SWIM, RBV, MMU,
-    // NuBus video, mdu_io_bind, bus-error, memory layout, checkpoint restore).
-    if (board->build_devices(cfg, cp) != 0)
-        return -1;
-    // The board's block: after the layout armed the overlay it applies
-    if (st->board_object)
-        machine_part_object(cfg, cp, st->board_object);
-
-    m68k_board_finish(cfg, cp, &st->mdu_io);
-    return 0;
+    if (board->build_devices(cfg, machine_build_checkpoint()) != 0)
+        return NULL;
+    board_io_validate(&st->mdu_io, cfg->machine->id);
+    cfg->debugger = debug_init();
+    return st;
 }
 
-static int mdu_substrate_init(config_t *cfg, checkpoint_t *cp) {
-    if (mdu_init(cfg, cp, mdu_board(cfg)) != 0)
-        return -1;
-    return 0;
+// The 68k core's wiring with the board's VIA1 handlers, then the cold-boot
+// IRQ/IPL state (a restore's devices re-assert their own).
+static void mdu_connect(struct object *self, config_t *cfg) {
+    (void)self;
+    const mdu_board_t *board = mdu_board(cfg);
+    m68k_board_core_connect(
+        cfg, &(m68k_board_wiring_t){.via1_output = board->via1_output, .via1_shift_out = board->via1_shift_out});
+    machine_irq_cold_reset(cfg, machine_build_checkpoint());
 }
+
+static const object_build_ops_t mdu_build = {
+    .children = mdu_children, .construct = mdu_construct, .connect = mdu_connect};
 
 // The MDU board's /RESET net: the overlay and the common devices (the
 // shared GLUE-family half), plus the RBV, which stands where VIA2 does.
@@ -141,12 +163,13 @@ static void mdu_power_on(config_t *cfg) {
 
 // MDU delete-chain (no VIA2; RBV instead; Egret on the IIsi): egret → rbv →
 // mmu → asc, then the shared chain from floppy and adb on (rbv_board.h).
+// What the engine did not build, before it destroys what it did: the
+// devices the board built, the connections the core made on the SCC.
 static void mdu_teardown(config_t *cfg) {
     mdu_state_t *st = mdu_st(cfg);
     rbv_board_teardown(cfg, st ? &(rbv_board_slots_t){.rbv = &st->rbv, .asc = &st->asc, .egret = &st->egret} : NULL,
                        st ? &st->mmu : NULL);
-    if (st)
-        object_destroy(&st->board_object);
+    m68k_board_core_teardown(cfg);
 }
 
 // substrate.nubus_slot_irq — the RBV aggregates NuBus slot interrupts itself
@@ -244,7 +267,7 @@ const builtin_video_desc_t mdu_builtin_video_iisi = {
 };
 
 const machine_substrate_t mdu_substrate = {
-    .init = mdu_substrate_init,
+    .build = &mdu_build,
     .bus_reset = mdu_bus_reset,
     .power_on = mdu_power_on,
     .teardown = mdu_teardown,

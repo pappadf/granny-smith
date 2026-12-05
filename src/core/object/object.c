@@ -62,6 +62,10 @@ struct object {
     bool lkeyed; // true: lname is a collection key, not a member name
     int entry_index; // index its object_cache made it at, or -1
     bool owned_elsewhere; // its parent does not own it: a subtree delete detaches it (object_set_owned_elsewhere)
+    // Built by the engine (build.c): its parameters (a copy, owned) and its
+    // name (owned), which the build's children() emitted.
+    void *params;
+    char *owned_name;
 };
 
 // Monotonic counter handed out at each object_attach, giving attached
@@ -222,7 +226,41 @@ void object_delete(struct object *o) {
     // Drop the weak back-link so the parent's invalidator list does not keep
     // a callback into freed memory.
     object_set_logical_parent(o, NULL, NULL, -1, NULL);
+    free(o->params);
+    free(o->owned_name);
     free(o);
+}
+
+void object_set_data(struct object *o, void *instance_data) {
+    if (o)
+        o->instance_data = instance_data;
+}
+
+void object_set_params(struct object *o, const void *params, size_t size) {
+    if (!o)
+        return;
+    free(o->params);
+    o->params = NULL;
+    if (params && size) {
+        o->params = malloc(size);
+        if (o->params)
+            memcpy(o->params, params, size);
+    }
+}
+
+const void *object_params(const struct object *o) {
+    return o ? o->params : NULL;
+}
+
+void object_set_owned_name(struct object *o, const char *name) {
+    if (!o || !name)
+        return;
+    char *copy = strdup(name);
+    if (!copy)
+        return;
+    free(o->owned_name);
+    o->owned_name = copy;
+    o->name = copy;
 }
 
 void object_delete_tree(struct object *o) {
@@ -473,15 +511,35 @@ void object_set_order(struct object *o, int order) {
         o->order = order;
 }
 
+// The node the build engine made for the object whose construct is running,
+// until that construct claims it (object_claim).
+static struct object *g_claimable;
+
+void object_set_claimable(struct object *node) {
+    g_claimable = node;
+}
+
+struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent) {
+    struct object *o = g_claimable;
+    if (o && o->cls == cls && !o->instance_data) {
+        g_claimable = NULL; // claimed once: a device's own sub-nodes are new
+        o->instance_data = instance_data;
+        return o;
+    }
+    o = object_new(cls, instance_data, name);
+    if (o && parent)
+        object_attach(parent, o);
+    return o;
+}
+
 struct object *object_attach_new(struct object *parent, const class_desc_t *cls, void *instance_data, const char *name,
                                  const char *label, int order) {
-    struct object *o = object_new(cls, instance_data, name);
+    struct object *o = object_claim(cls, instance_data, name, parent);
     if (!o)
         return NULL;
     if (label)
         object_set_label(o, label);
     object_set_order(o, order);
-    object_attach(parent, o);
     return o;
 }
 

@@ -117,6 +117,7 @@
     X("prom", 0, "Boot/parameter ROM")                                                                                 \
     X("board", 0, "Machine construction and teardown")                                                                 \
     X("system", 0, "System setup and media attachment")                                                                \
+    X("build", 0, "The build engine: building a machine from its classes")                                             \
     X("ckpt", 0, "Checkpoint save and restore")                                                                        \
     X("alias", 0, "Shell alias table")                                                                                 \
     /* Debug surfaces, declared in log.h rather than by a module */                                                    \

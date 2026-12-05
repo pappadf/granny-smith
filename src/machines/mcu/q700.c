@@ -71,8 +71,6 @@ static int q700_build_devices(config_t *cfg, checkpoint_t *cp) {
     cfg->adb = adb_init(cfg->via1, cfg->scheduler);
     machine_part_adb(cfg, cp, true);
 
-    machine_part_images(cfg, cp);
-
     quadra040_build_scsi0(cfg, cp, quadra040_scsi96_irq);
 
     // SONIC Ethernet (~20 MHz part on the Q700), the EASC and the SWIM.

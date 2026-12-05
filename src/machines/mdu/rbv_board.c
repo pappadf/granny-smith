@@ -60,8 +60,6 @@ int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spe
     cfg->adb = adb_init(spec->companion == RBV_BOARD_NO_COMPANION ? cfg->via1 : NULL, cfg->scheduler);
     machine_part_adb(cfg, cp, spec->companion == RBV_BOARD_NO_COMPANION);
 
-    machine_part_images(cfg, cp);
-
     cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
     scsi_5380_attach(cfg->scsi); // the NCR 5380 (the V8 boards': the Combo's 53C80)
     machine_part_object(cfg, cp, scsi_object(cfg->scsi));

@@ -676,10 +676,10 @@ Objects in the tree fall into two camps:
 - **Cfg-scoped subsystems.** CPU, memory, scheduler, peripherals
   (scc / rtc / via / scsi / floppy / sound / appletalk), and the per-
   entry debug objects (breakpoints / logpoints / watchpoints) are attached when a
-  machine is created (`system_create` → `profile->init`) and torn
-  down when the machine is destroyed. Their `_init` is the place
-  where the object node is allocated and attached to the root, and
-  where any built-in aliases the subsystem owns get registered.
+  machine is created (`system_create` → the build engine, below) and
+  torn down when the machine is destroyed. The engine makes the node a
+  device's constructor claims (`object_claim`); its constructor is where
+  any built-in aliases the subsystem owns get registered.
 
 The cfg-scoped install path (`root_install`) attaches the shell namespace,
 then runs every subsystem's **install hook**: a subsystem registers
@@ -699,6 +699,69 @@ state untouched; a build that fails after the destroy leaves no machine.
 The result is that paths like `machine.cpu.pc` resolve as soon as a machine is
 booted and disappear cleanly when the machine is torn down, without
 the caller having to track machine-lifetime explicitly.
+
+## Building a machine
+
+A machine is built one object at a time by the build engine
+(`src/machines/runtime/machine_build.h`), from its classes:
+
+    build(parent, name, class, params):
+        obj = new object of class, under parent
+        class.children(params, emit)    -- recurse
+        class.construct(obj)            -- its own state
+        class.connect(obj)              -- its descendants' wiring
+
+A class says how its objects are built in `class_desc_t.build`
+(`object_build_ops_t`) and how big their parameters are (`params_size`):
+
+- `children(params, emit)` is **pure**: it names the objects an object has
+  for its parameters (`object_emit_child`, `object_emit_entry` for an
+  indexed collection's entry, `object_emit_with` for a class several devices
+  share, `object_emit_child_at` for one its family moves under a node of its
+  own).  It allocates nothing and reads no state.
+- `construct(self, params, cfg)` makes the object's state once its children
+  exist and returns it (NULL: the build fails).  It calls no other device;
+  the machine's infrastructure (memory map, scheduler, CPU) is `cfg`'s.
+  A device's constructor claims the node the engine made (`object_claim`),
+  so a device keeps its one constructor whether the engine or a family
+  builds it.
+- `connect(self, cfg)` joins the lines and ports among the object's
+  descendants: the only place connections are made.
+- `destroy(state, cfg)` frees what construct made, its node with it.
+
+The root step runs a family's operations (`machine_substrate_t.build`) on
+the machine node with the machine's description (`machine_build_params_t`:
+the profile and the build options) as parameters; its construct's result
+is the family's state (`config_t.machine_context`).  A family emits the
+objects every board of its kind has (`m68k_board_core_children`,
+`ppc_core_children`, `quadra040_core_children`) and its own; its construct
+does what is still the board's (the decode, the chips the engine does not
+yet emit), its connect the wiring.  An object whose class saves a block is
+a checkpoint part keyed by its path as soon as it is built; a new
+machine's objects power on (`object_life_t.power_on`) once the whole
+machine is built and connected.  The objects are destroyed in the reverse
+of the order they were built, after the family's `teardown` (what its
+construct made beside the engine); `machine_teardown_config_devices`
+leaves what the engine built (`machine_build_owns`) to it.
+
+Because `children` is pure, running it without building
+(`machine_describe`) lists exactly the objects a build makes, with their
+paths, classes and parameters.  Two things use that list:
+
+- **Validation before destroy.**  `checkpoint.load` checks, before it
+  touches the running machine, that the checkpoint has a block for every
+  listed object whose class saves one, and that each is one the class can
+  read (`object_life_t.check`, a pure check of the block against the
+  object's parameters): `machine_validate`.
+- **The consistency pass.**  A debug build checks after every build that
+  the list is exactly what was built -- the same objects, in the same
+  order, of the classes emitted, at the paths named -- so a `children` that
+  is not pure, or a family that moves an object somewhere other than it
+  declared, fails at once.
+
+The /RESET net is a lifecycle operation too: `object_life_t.reset` is
+what a chip's /RESET pin does to it, and a family's bus reset names its
+net (`machine_reset_net`).
 
 ## Machine lifecycle
 

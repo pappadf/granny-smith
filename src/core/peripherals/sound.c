@@ -331,6 +331,20 @@ sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler) {
     return sound;
 }
 
+// Built by the engine (machine_build.h), as a pwm_sound surface
+// (object_emit_with): the PWM over the machine's memory map.
+static void *sound_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    (void)params;
+    return sound_init(cfg->memory_map, cfg->scheduler);
+}
+static void sound_build_destroy(void *state, struct config *cfg) {
+    if (cfg->sound == state)
+        cfg->sound = NULL;
+    sound_delete(state);
+}
+const object_build_ops_t sound_build_ops = {.construct = sound_build_construct, .destroy = sound_build_destroy};
+
 // Load a saved sound over one as built (sound_init without its checkpoint).
 void sound_load(sound_t *sound, checkpoint_t *checkpoint) {
     // Read contiguous plain-data portion of sound_t (everything before pointer(s)).

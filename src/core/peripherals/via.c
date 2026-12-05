@@ -28,7 +28,7 @@
 
 // Forward declarations — class descriptors are at the bottom of the file but
 // via_init / via_delete reference them.
-static const class_desc_t via_class;
+extern const class_desc_t via_class;
 static const class_desc_t via_port_a_class;
 static const class_desc_t via_port_b_class;
 
@@ -199,20 +199,29 @@ static void publish(via_t *restrict via, int port) {
 static void port_a_changed(void *ctx, uint8_t level, uint8_t changed) {
     via_t *via = (via_t *)ctx;
     (void)changed;
-    via->output_cb(via->cb_context, PORT_A, level);
+    if (via->output_cb) // none until the board connects it
+        via->output_cb(via->cb_context, PORT_A, level);
 }
 static void port_b_changed(void *ctx, uint8_t level, uint8_t changed) {
     via_t *via = (via_t *)ctx;
     (void)changed;
-    via->output_cb(via->cb_context, PORT_B, level);
+    if (via->output_cb)
+        via->output_cb(via->cb_context, PORT_B, level);
 }
 
-// Hand both ports' current levels to the board, whether or not they changed:
+// Hand both ports' levels to the board again, whether or not they changed:
 // the restore's fix-up (via_redrive_outputs), never the run-time path.
+//
+// What is handed over is the level each port last published, and only a port
+// that published one: a receiver of a port the guest never wrote heard
+// nothing, and its own state (loaded, or as built) already agrees with that.
+// Handing it the port's unpublished level would be a change the saved
+// machine never made -- an ADB transceiver would see its state lines move
+// and start a transaction while the blocks load.
 static void redrive(via_t *restrict via) {
-    for (int p = 0; p < 2; p++)
-        via->output_cb(via->cb_context, (uint8_t)p,
-                       port8_level(&via->out[p], via->ports[p].output, via->ports[p].direction));
+    for (int p = 0; p < 2 && via->output_cb; p++)
+        if (via->out[p].known)
+            via->output_cb(via->cb_context, (uint8_t)p, via->out[p].seen);
 }
 
 // The IRQ line's level: IFR bit 7.
@@ -922,10 +931,9 @@ via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *na
     // class descriptors (via_port_a_class / via_port_b_class) — the channel
     // index is encoded in the member's user_data, the VIA identity comes
     // from the object's instance_data.
-    via->object = object_new(&via_class, via, name ? name : "via");
+    via->object = object_claim(&via_class, via, name ? name : "via", machine_object());
     if (via->object) {
         object_set_order(via->object, OBJ_ORDER_VIA); // via1/via2 tiebreak on attach order
-        object_attach(machine_object(), via->object);
         via->port_a_object = object_new(&via_port_a_class, via, "port_a");
         if (via->port_a_object)
             object_attach(via->object, via->port_a_object);
@@ -1373,9 +1381,29 @@ static void via_class_life_save(void *self, checkpoint_t *cp) {
 static void via_class_life_load(void *self, checkpoint_t *cp) {
     via_load((via_t *)self, cp);
 }
-static const object_life_t via_class_life = {.save = via_class_life_save, .load = via_class_life_load};
+// The board's /RESET net reaches it (object_life_t.reset)
+static void via_class_life_reset(void *self) {
+    via_reset((via_t *)self);
+}
+static const object_life_t via_class_life = {
+    .save = via_class_life_save, .load = via_class_life_load, .reset = via_class_life_reset};
 
-static const class_desc_t via_class = {
+// Built by the engine (machine_build.h): named by its node (via1, via2),
+// which names its events; the board connects its ports and interrupt
+// (via_set_handlers).
+static void *via_build_construct(struct object *self, const void *params, struct config *cfg) {
+    const via_params_t *p = params;
+    return via_init(cfg->scheduler, p->freq_factor, object_name(self), NULL, NULL, NULL, NULL);
+}
+static void via_build_destroy(void *state, struct config *cfg) {
+    (void)cfg;
+    via_delete(state);
+}
+static const object_build_ops_t via_build = {.construct = via_build_construct, .destroy = via_build_destroy};
+
+const class_desc_t via_class = {
+    .build = &via_build,
+    .params_size = sizeof(via_params_t),
     .life = &via_class_life,
     .name = "via6522",
     .role = "via",
@@ -1387,4 +1415,16 @@ static const class_desc_t via_class = {
 // The node in the machine's tree (see the header).
 struct object *via_object(via_t *self) {
     return self ? self->object : NULL;
+}
+
+void via_set_handlers(via_t *via, via_output_fn output_cb, via_shift_out_fn shift_cb, via_irq_fn irq_cb,
+                      void *cb_context) {
+    if (!via)
+        return;
+    via->output_cb = output_cb;
+    via->shift_cb = shift_cb;
+    via->irq_cb = irq_cb;
+    via->cb_context = cb_context;
+    via->irq.on_change = irq_cb;
+    via->irq.rx = cb_context;
 }

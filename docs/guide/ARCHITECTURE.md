@@ -240,10 +240,12 @@ interactions are handled cleanly.
     category and process-singleton class registration — run once at startup.
   - `system_create(const hw_profile_t *profile, const machine_build_opts_t
     *opts, checkpoint_t *)`: Allocates the `config_t`, wires the selected
-    machine descriptor, and dispatches to
-    `profile->substrate->init(cfg, cp)`; the machine's substrate constructs
-    all modules in dependency order and optionally restores from a
-    checkpoint, whose event queue is read last.  The new machine is not the
+    machine descriptor, and builds it with the build engine
+    (`machine_build`, `src/machines/runtime/machine_build.h`): the family's
+    `substrate->build` operations emit the machine's objects, each built
+    with its class's construct, then the family's own construct and
+    connect; a restore then loads each object's block over the machine as
+    built.  The new machine is not the
     active one: constructors use the `cfg` they are given, never the
     `system_*()` accessors (which assert it).
   - `system_replace_begin()`: one machine at a time.  Once a boot or a load
@@ -254,10 +256,10 @@ interactions are handled cleanly.
     active one (global, object root, memory-map selection, label,
     `machine_booted`).
   - `system_destroy(config_t *)`: Deletes the NuBus cards, then stops the
-    scheduler, calls `profile->substrate->teardown(cfg)` (the family's own
-    devices, then the shared `machine_teardown_config_devices` chain) and
-    frees `machine_context` (`machine_teardown_bracket`), closes images, and
-    frees the configuration.
+    scheduler, calls `profile->substrate->teardown(cfg)` (what the family's
+    construct made beside the engine), then destroys what the engine built,
+    in the reverse of the order it was built, the family's state with it
+    (`machine_teardown_bracket`), closes images, and frees the configuration.
 
 - **Module interconnection via callbacks:**
   - Peripherals use function pointer callbacks for hardware signal routing,

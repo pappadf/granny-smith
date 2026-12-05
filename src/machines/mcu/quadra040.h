@@ -89,16 +89,25 @@ typedef struct quadra040_video {
 
 // --- Construction ------------------------------------------------------------
 
-// The construction prefix: the shared 68k core (memory map, CPU, scheduler),
-// the IRQ part, the low-speed spine (RTC, SCC, AppleTalk; `scc_irq` NULL for
-// the family default) and the two VIAs on exact-rational clocks, with the
-// board's VIA hooks.  Records `common` in the shared block.
-void quadra040_build_core(config_t *cfg, checkpoint_t *cp, const m68k_board_desc_t *common,
-                          void (*scc_irq)(void *, bool), void (*via1_output)(void *, uint8_t, uint8_t),
-                          void (*via1_shift_out)(void *, uint8_t), void (*via2_output)(void *, uint8_t, uint8_t));
+// The construction prefix, built by the engine (machine_build.h): the shared
+// 68k core with both VIAs (m68k_board_core_children).
+struct object_emit;
+struct machine_build_params;
+void quadra040_core_children(struct object_emit *e, const struct machine_build_params *p,
+                             const m68k_board_desc_t *common);
+
+// The family construct's first step: the core's objects (cfg->via1, ...),
+// both VIAs on exact-rational clocks; records `common` in the shared block.
+void quadra040_core_construct(config_t *cfg, struct object *machine, const m68k_board_desc_t *common);
+
+// The family connect's share: the SCC's interrupt (`scc_irq` NULL for the
+// family default), the board's VIA hooks, AppleTalk and the ImageWriter.
+void quadra040_core_connect(config_t *cfg, void (*scc_irq)(void *, bool), void (*via1_output)(void *, uint8_t, uint8_t),
+                            void (*via1_shift_out)(void *, uint8_t), void (*via2_output)(void *, uint8_t, uint8_t));
 
 // The construction suffix: NuBus (the declared slot cards), their host
-// regions projected into the page table, and m68k_board_finish.
+// regions projected into the page table, the I/O table checked and the
+// debugger.  The cold-boot IRQ state is the family connect's.
 void quadra040_build_finish(config_t *cfg, checkpoint_t *cp);
 
 // The NuBus bridge (YANCC, Kiwi) as machine.board.nubus_bridge, the parent of

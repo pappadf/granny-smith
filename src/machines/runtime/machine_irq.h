@@ -4,7 +4,7 @@
 // machine_irq.h
 // The 68K families' interrupt-source to CPU-IPL route engine.  A family keeps
 // its active sources in cfg->rt.irq (one bit each, saved by
-// machine_part_irq) and an ordered table of routes; an edge on any source
+// machine.interrupt_router) and an ordered table of routes; an edge on any source
 // sets or clears its bit and re-derives the IPL from the highest-priority
 // active one.  GLUE, MDU and MCU route through one table, the AV through its
 // own, the Plus and the Lisa through theirs -- one engine.  (The IIfx asks its
@@ -41,7 +41,7 @@ static inline int machine_irq_resolve_ipl(const machine_irq_route_t *routes, uin
 int machine_irq_update(struct config *cfg, const machine_irq_route_t *routes, int source, bool active);
 
 // A cold boot starts with no source active and the IPL at 0; a restore keeps
-// the checkpoint's (machine_part_irq), so this does nothing then.
+// the checkpoint's (machine.interrupt_router's block), so this does nothing then.
 void machine_irq_cold_reset(struct config *cfg, checkpoint_t *cp);
 
 #endif // GS_MACHINES_RUNTIME_MACHINE_IRQ_H

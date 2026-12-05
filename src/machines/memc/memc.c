@@ -14,6 +14,7 @@
 #include "config_seed.h"
 #include "cpuid_page.h"
 #include "mac_host_io.h"
+#include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "machine_teardown.h"
 #include "regfile.h"
@@ -591,8 +592,6 @@ static int memc_build_devices(config_t *cfg, checkpoint_t *cp) {
         machine_part_companion(cfg, cp, cuda_attach_object(st->cuda, machine_object()));
     }
 
-    machine_part_images(cfg, cp);
-
     // One 53C96 for the internal and external connectors.
     quadra040_build_scsi0(cfg, cp, quadra040_scsi96_irq);
 
@@ -628,13 +627,23 @@ static int memc_build_devices(config_t *cfg, checkpoint_t *cp) {
 // emulated Quadras on one network differ.
 static const uint8_t memc_mac_prom[8] = {0x10, 0x00, 0xE0, 0x90, 0xE0, 0x40, 0x00, 0x3F};
 
-// substrate.init: the shared core, the board's devices, the shared suffix.
-static int memc_init(config_t *cfg, checkpoint_t *cp) {
+// The machine's objects, in the order they are built (machine_build.h): the
+// 68k core with both VIAs.  The board and its devices are the family
+// construct's: the board's block loads after theirs (memc_build_devices).
+static void memc_children(const void *params, struct object_emit *e) {
+    const machine_build_params_t *p = params;
+    const memc_board_desc_t *desc = (const memc_board_desc_t *)p->profile->board;
+    quadra040_core_children(e, p, &desc->common);
+}
+
+static void *memc_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
     const memc_board_desc_t *desc = memc_board(cfg);
+    checkpoint_t *cp = machine_build_checkpoint();
     memc_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return -1;
+        return NULL;
     }
     cfg->machine_context = st;
     machine_board_node(cfg, &memc_board_class);
@@ -642,17 +651,30 @@ static int memc_init(config_t *cfg, checkpoint_t *cp) {
     st->q.mac_prom = memc_mac_prom;
     yancc_init(&st->q.yancc, "Kiwi", quadra040_yancc_irq, cfg);
     quadra040_yancc_part(cfg, cp, "Kiwi");
-
-    bool cuda = desc->adb == MEMC_ADB_CUDA;
-    quadra040_build_core(cfg, cp, &desc->common, NULL, cuda ? memc_cuda_via1_output : quadra040_via1_output,
-                         cuda ? memc_cuda_via1_shift_out : NULL, quadra040_via2_output);
-
+    quadra040_core_construct(cfg, self, &desc->common);
     if (memc_build_devices(cfg, cp) != 0)
-        return -1;
-
+        return NULL;
     quadra040_build_finish(cfg, cp);
-    return 0;
+    return st;
 }
+
+static void memc_connect(struct object *self, config_t *cfg) {
+    (void)self;
+    bool cuda = memc_board(cfg)->adb == MEMC_ADB_CUDA;
+    quadra040_core_connect(cfg, NULL, cuda ? memc_cuda_via1_output : quadra040_via1_output,
+                           cuda ? memc_cuda_via1_shift_out : NULL, quadra040_via2_output);
+    machine_irq_cold_reset(cfg, machine_build_checkpoint());
+}
+
+// The family's state goes after its teardown (memc_teardown)
+static void memc_destroy(void *state, config_t *cfg) {
+    if (cfg->machine_context == state)
+        cfg->machine_context = NULL;
+    free(state);
+}
+
+static const object_build_ops_t memc_build = {
+    .children = memc_children, .construct = memc_construct, .connect = memc_connect, .destroy = memc_destroy};
 
 // substrate.bus_reset: the board's /RESET net.
 static void memc_bus_reset(config_t *cfg) {
@@ -680,6 +702,7 @@ static void memc_teardown(config_t *cfg) {
         }
         quadra040_teardown(&st->q);
     }
+    m68k_board_core_teardown(cfg);
     machine_teardown_config_devices(cfg);
 }
 
@@ -713,7 +736,7 @@ const builtin_video_desc_t memc_builtin_video = MEMC_BUILTIN_VIDEO("MEMC (DAFB-c
 const builtin_video_desc_t memcjr_builtin_video = MEMC_BUILTIN_VIDEO("MEMCjr (DAFB-compatible) + Antelope");
 
 const machine_substrate_t memc_substrate = {
-    .init = memc_init,
+    .build = &memc_build,
     .bus_reset = memc_bus_reset,
     .power_on = memc_power_on,
     .teardown = memc_teardown,

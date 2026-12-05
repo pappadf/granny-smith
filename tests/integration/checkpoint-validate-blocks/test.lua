@@ -1,0 +1,2 @@
+-- Integration test: a restore checks each block (see config.mk).
+-- This test uses a custom runner (run.sh) - this file exists for auto-discovery

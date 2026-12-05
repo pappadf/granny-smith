@@ -29,6 +29,7 @@
 #include "image.h"
 #include "iop.h" // tower SCC/SWIM Apple PIC/IOPs (IIfx-compatible host aperture)
 #include "log.h"
+#include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "memory.h"
 #include "mmu.h"
@@ -375,37 +376,63 @@ static void mcu_memory_layout_init(config_t *cfg) {
 
 static const class_desc_t mcu_board_class;
 
-static int mcu_init(config_t *cfg, checkpoint_t *cp) {
+// The machine's objects, in the order they are built (machine_build.h): the
+// 68k core with both VIAs.  The board and its devices are the family
+// construct's: the board's block loads after theirs (mcu_private_part).
+static void mcu_children(const void *params, struct object_emit *e) {
+    const machine_build_params_t *p = params;
+    const mcu_board_t *board = (const mcu_board_t *)p->profile->board;
+    quadra040_core_children(e, p, &board->desc->common);
+}
+
+static void *mcu_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
     const mcu_board_t *board = mcu_board(cfg);
+    checkpoint_t *cp = machine_build_checkpoint();
     mcu_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return -1;
+        return NULL;
     }
     cfg->machine_context = st;
     machine_board_node(cfg, &mcu_board_class);
     st->q.mac_prom = mcu_mac_prom;
     yancc_init(&st->q.yancc, "YANCC", quadra040_yancc_irq, cfg);
     quadra040_yancc_part(cfg, cp, "YANCC");
-
-    // Shared core + RTC + SCC + the two VIAs.  Towers intercept the SCC chip
-    // INT (OR with the SCC IOP host INT); the Q700 routes it straight to the
-    // level-4 source, which is the family default the NULL selects.
-    quadra040_build_core(cfg, cp, &board->desc->common, board->scc_irq, board->via1_output, board->via1_shift_out,
-                         board->via2_output);
+    quadra040_core_construct(cfg, self, &board->desc->common);
 
     // Machine-specific tail: straps, ADB, EASC, SWIM, DAFB, bus resolver,
-    // memory layout, checkpoint restore.
+    // memory layout, the board's block.
     if (board->build_devices(cfg, cp) != 0)
-        return -1;
+        return NULL;
 
     quadra040_build_finish(cfg, cp);
     // machine.scsi[0], the internal bus; scsi[1], the Q900 and Q950's external one
     machine_indexed_put(cfg, machine_object(), "scsi", 0, scsi_object(cfg->scsi));
     if (cfg->scsi2)
         machine_indexed_put(cfg, machine_object(), "scsi", 1, scsi_object(cfg->scsi2));
-    return 0;
+    return st;
 }
+
+// Towers intercept the SCC chip INT (OR with the SCC IOP host INT); the Q700
+// routes it straight to the level-4 source, which is the family default the
+// NULL selects.
+static void mcu_connect(struct object *self, config_t *cfg) {
+    (void)self;
+    const mcu_board_t *board = mcu_board(cfg);
+    quadra040_core_connect(cfg, board->scc_irq, board->via1_output, board->via1_shift_out, board->via2_output);
+    machine_irq_cold_reset(cfg, machine_build_checkpoint());
+}
+
+// The family's state goes after its teardown (mcu_teardown)
+static void mcu_destroy(void *state, config_t *cfg) {
+    if (cfg->machine_context == state)
+        cfg->machine_context = NULL;
+    free(state);
+}
+
+static const object_build_ops_t mcu_build = {
+    .children = mcu_children, .construct = mcu_construct, .connect = mcu_connect, .destroy = mcu_destroy};
 
 // substrate.bus_reset: the board's /RESET net.
 static void mcu_bus_reset(config_t *cfg) {
@@ -450,8 +477,9 @@ static void mcu_teardown(config_t *cfg) {
         }
         quadra040_teardown(&st->q);
     }
-    // The config_t-owned devices, in the family-shared canonical order
-    // (machine_teardown.h).  Was a byte-identical copy in five families.
+    m68k_board_core_teardown(cfg);
+    // The config_t-owned devices the engine did not build, in the
+    // family-shared canonical order (machine_teardown.h)
     machine_teardown_config_devices(cfg);
 }
 
@@ -588,7 +616,7 @@ const builtin_video_desc_t mcu_builtin_video_q900 = MCU_BUILTIN_VIDEO(quadra040_
 const builtin_video_desc_t mcu_builtin_video_q950 = MCU_BUILTIN_VIDEO(quadra040_monitor_passive_at, q950_startup);
 
 const machine_substrate_t mcu_substrate = {
-    .init = mcu_init,
+    .build = &mcu_build,
     .bus_reset = mcu_bus_reset,
     .power_on = mcu_power_on,
     .teardown = mcu_teardown,

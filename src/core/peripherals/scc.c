@@ -41,7 +41,7 @@ LOG_USE_CATEGORY_NAME("scc");
 
 // Forward declarations — class descriptors are at the bottom of the file but
 // scc_init / scc_delete reference them.
-static const class_desc_t scc_class;
+extern const class_desc_t scc_class;
 static const class_desc_t scc_channel_class;
 
 static inline bool scc_should_log(int level) {
@@ -492,7 +492,8 @@ static void update_irqs(scc_t *scc) {
     // calls that arrive before their own state exists (tnt/gossamer) or fold
     // the level into shared IPL bookkeeping, so a repeat call is what keeps
     // them in step.  Each call is a couple of bit tests on our side.
-    scc->irq_cb(scc->cb_context, should_fire);
+    if (scc->irq_cb)
+        scc->irq_cb(scc->cb_context, should_fire); // none until the board connects it
 }
 
 // Check for incoming SDLC frames and move them to the receive buffer
@@ -1785,11 +1786,10 @@ scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context
     }
 
     // Object-tree binding — instance_data is the scc itself.
-    scc->object = object_new(&scc_class, scc, "serial");
+    scc->object = object_claim(&scc_class, scc, "serial", machine_object());
     if (scc->object) {
         object_set_label(scc->object, "SCC");
         object_set_order(scc->object, OBJ_ORDER_SCC);
-        object_attach(machine_object(), scc->object);
         // instance_data is the CHANNEL, not the chip: that is what lets one
         // member table serve both children.  No free hazard from handing out
         // an interior pointer -- class_desc_t has no destructor, and the
@@ -2326,9 +2326,28 @@ static void scc_class_life_save(void *self, checkpoint_t *cp) {
 static void scc_class_life_load(void *self, checkpoint_t *cp) {
     scc_load((scc_t *)self, cp);
 }
-static const object_life_t scc_class_life = {.save = scc_class_life_save, .load = scc_class_life_load};
+// The board's /RESET net reaches it (object_life_t.reset)
+static void scc_class_life_reset(void *self) {
+    scc_reset((scc_t *)self);
+}
+static const object_life_t scc_class_life = {
+    .save = scc_class_life_save, .load = scc_class_life_load, .reset = scc_class_life_reset};
 
-static const class_desc_t scc_class = {
+// Built by the engine (machine_build.h): its interrupt is connected by the
+// board (scc_set_irq).
+static void *scc_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    (void)params;
+    return scc_init(cfg->scheduler, NULL, NULL);
+}
+static void scc_build_destroy(void *state, struct config *cfg) {
+    (void)cfg;
+    scc_delete(state);
+}
+static const object_build_ops_t scc_build = {.construct = scc_build_construct, .destroy = scc_build_destroy};
+
+const class_desc_t scc_class = {
+    .build = &scc_build,
     .life = &scc_class_life,
     .name = "z8530",
     .role = "serial",
@@ -2340,4 +2359,11 @@ static const class_desc_t scc_class = {
 // The node in the machine's tree (see the header).
 struct object *scc_object(scc_t *self) {
     return self ? self->object : NULL;
+}
+
+void scc_set_irq(scc_t *scc, scc_irq_fn irq_cb, void *cb_context) {
+    if (!scc)
+        return;
+    scc->irq_cb = irq_cb;
+    scc->cb_context = cb_context;
 }

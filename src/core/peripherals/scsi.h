@@ -487,4 +487,9 @@ struct image *scsi_device_image(const scsi_t *scsi, unsigned which);
 // the node's path, machine_part_object).
 struct object *scsi_object(scsi_t *self);
 
+// A SCSI controller node's class (machine.scsi): what a family emits a bus as
+// (machine_scsi_build_ops, machine_profile.h).
+struct class_desc;
+extern const struct class_desc scsi_class;
+
 #endif // SCSI_H

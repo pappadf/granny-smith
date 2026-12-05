@@ -184,4 +184,15 @@ void via_set_exact_clock(via_t *via, uint32_t cpu_hz);
 // the node's path, machine_part_object).
 struct object *via_object(via_t *self);
 
+// A VIA as the build engine makes it (machine_build.h): its timers' clock
+// divisor; its node's name (via1, via2) names its events.  The board connects
+// its ports, shift register and interrupt (via_set_handlers).
+typedef struct via_params {
+    uint8_t freq_factor;
+} via_params_t;
+struct class_desc;
+extern const struct class_desc via_class;
+void via_set_handlers(via_t *via, via_output_fn output_cb, via_shift_out_fn shift_cb, via_irq_fn irq_cb,
+                      void *cb_context);
+
 #endif // VIA_H

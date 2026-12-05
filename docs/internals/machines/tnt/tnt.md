@@ -761,7 +761,7 @@ A healthy 700/150 settles on:
 The CPU figure is `075` rather than `150` because POST measures the clock
 by timing an instruction loop against the timebase, and the family models
 the 604 at CPI 2 — so the panel reports exactly half the profile's clock.
-That is a readout of a deliberate modelling choice (see `tnt_init`), not a
+That is a readout of a deliberate modelling choice (see `tnt_construct`), not a
 defect, and the ladder asserts what the ROM actually prints so that changing
 it would show up as a deliberate change.
 

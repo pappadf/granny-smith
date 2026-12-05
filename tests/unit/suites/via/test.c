@@ -127,6 +127,19 @@ void object_attach(struct object *parent, struct object *child) {
     (void)parent;
     (void)child;
 }
+// A device's constructor claims its node (object_claim): no engine here, so
+// it makes one as object_new does.
+struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent) {
+    struct object *o = object_new(cls, instance_data, name);
+    if (o && parent)
+        object_attach(parent, o);
+    return o;
+}
+// The engine's construct names a device by its node (via.c's build ops)
+const char *object_name(const struct object *o) {
+    (void)o;
+    return "via";
+}
 void object_detach(struct object *child) {
     (void)child;
 }

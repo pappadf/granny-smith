@@ -74,6 +74,11 @@ bool checkpoint_part_open(checkpoint_t *checkpoint, const char *name);
 // (nothing flagged) when the file has no such part.
 bool checkpoint_part_peek(checkpoint_t *checkpoint, const char *name);
 
+// Reading: the size of the record at the read position (its payload, as
+// decoded), without reading it: a class's check (object_life_t.check) after
+// checkpoint_part_peek.  False when the part has no record left.
+bool checkpoint_peek_record_size(checkpoint_t *checkpoint, uint64_t *size);
+
 // Reading: walk every record of every part -- size, tag, encoding, payload
 // -- and check that each lies inside its part and the last ends exactly at
 // the part's end.  A file whose framing is damaged anywhere is refused here,

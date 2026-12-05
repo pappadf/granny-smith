@@ -156,4 +156,13 @@ struct object *floppy_object(floppy_t *self);
 // The controller's register view, <floppy>.controller.
 struct object *floppy_controller_object(floppy_t *floppy);
 
+// The floppy controller as the build engine makes it (machine_build.h): the
+// class of a controller of `type`, its chip and drive count.
+typedef struct floppy_params {
+    floppy_type_t type;
+    int n_drives;
+} floppy_params_t;
+struct class_desc;
+const struct class_desc *floppy_class_for(int type);
+
 #endif // FLOPPY_H

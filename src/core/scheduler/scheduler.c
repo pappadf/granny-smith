@@ -44,8 +44,8 @@ LOG_USE_CATEGORY_NAME("scheduler");
 // scheduler_set_cpi(); CPI never depends on the pacing mode.
 #define CYCLES_PER_INSTR_DEFAULT 12
 // Fallback clock, used only until a machine calls scheduler_set_frequency().
-// Every substrate now does so from hw_profile_t.freq -- five call sites, three
-// direct and the rest through m68k_board_build_core -- so no machine's timing
+// Every machine's scheduler is built with hw_profile_t.freq (its build
+// parameters, scheduler_params_t), so no machine's timing
 // depends on this value any more.  It stays for the unit-test harness, which
 // builds a scheduler with no profile behind it.
 #define MAC_CPU_FREQUENCY 7833600.0

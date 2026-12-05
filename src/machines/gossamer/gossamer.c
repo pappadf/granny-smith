@@ -38,6 +38,7 @@
 #include "image.h"
 #include "log.h"
 #include "mac_host_io.h"
+#include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "machine_teardown.h"
 #include "of_nvram.h"
@@ -341,54 +342,60 @@ static void gos_irq_restored(void *ctx) {
     gos_recompute_irq((config_t *)ctx);
 }
 
-static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
+// CPI 1: the 750 sustains close to one instruction per clock, and with the
+// translation tier the host can pace 267 MIPS of busy guest at 1x (CPI 2
+// halved a fully busy guest to 134 MIPS of real time).
+#define GOS_CPI 1
+
+// The ESCC behind Heathrow's two apertures; RTxC 3.6864 MHz, the value every
+// driver assumes (Linux ZS_CLOCK 3686400; NetBSD "RTxC is 230400*16").
+// VIA1: the 6522 cell at Heathrow +$16000 ($200 stride), timers at the
+// classic 783.36 kHz.
+static const ppc_lowspeed_opts_t gos_lowspeed = {
+    .scc_irq = gos_scc_irq,
+    .scc_rtxc_hz = 3686400,
+    .via1_output = gos_via1_output,
+    .via1_shift_out = gos_via1_shift_out,
+    .via1_irq = gos_via1_irq,
+};
+
+// The machine's objects, in the order they are built (machine_build.h): the
+// PowerPC core, its I/O cells moved under Heathrow once it exists.  The
+// chipset and the devices behind it are the family construct's.
+static void gos_children(const void *params, struct object_emit *e) {
+    ppc_core_children(e, params, GOS_CPI, "board.grackle.heathrow");
+}
+
+static void *gos_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    checkpoint_t *cp = machine_build_checkpoint();
     gossamer_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return -1;
+        return NULL;
     }
     cfg->machine_context = st;
     of_nvram_factory(st->hr.nvram, &of_nvram_defaults_g3); // a checkpoint below restores over it
     const gossamer_board_desc_t *board = gos_board(cfg);
 
-    // Core: memory map, the 750 with the board's PVR and PLL straps, the
-    // scheduler on the PPC seam.
-    //
-    // CPI 1: the 750 sustains close to one instruction per clock, and with
-    // the translation tier the host can pace 267 MIPS of busy guest at 1x
-    // (CPI 2 halved a fully busy guest to 134 MIPS of real time).
-    //
-    // Time base and decrementer at bus/4 = 16,705,000 Hz (the tree's
-    // timebase-frequency $00FEE5E8; MPC750UM §2.1.1).
+    // The 750 with the board's PVR and PLL straps.  Time base and
+    // decrementer at bus/4 = 16,705,000 Hz (the tree's timebase-frequency
+    // $00FEE5E8; MPC750UM S2.1.1).
     const ppc_core_opts_t core = {
         .fill_page = page_fill_identity_sv,
-        .cpi = 1,
+        .cpi = GOS_CPI,
         .tb_hz = board->bus_hz / 4u,
         .set_identity = true,
         .pvr = board->pvr,
         .hid1 = board->hid1,
     };
-    if (ppc_build_core(cfg, cp, &core) != 0)
-        return -1;
-
-    // The ESCC behind Heathrow's two apertures; RTxC 3.6864 MHz, the value
-    // every driver assumes (Linux ZS_CLOCK 3686400; NetBSD "RTxC is 230400*16").
-    // VIA1: the 6522 cell at Heathrow +$16000 ($200 stride), timers at the
-    // classic 783.36 kHz.
-    const ppc_lowspeed_opts_t lowspeed = {
-        .scc_irq = gos_scc_irq,
-        .scc_rtxc_hz = 3686400,
-        .via1_output = gos_via1_output,
-        .via1_shift_out = gos_via1_shift_out,
-        .via1_irq = gos_via1_irq,
-    };
-    ppc_build_lowspeed(cfg, cp, &lowspeed);
+    ppc_core_construct(cfg, self, &core, &gos_lowspeed);
 
     // Cuda: the 341S0060 part with firmware 2.40, the RTC seed in the
     // Mode3Clock tick (the PDM/TNT choice), and the board's I2C bus.
     st->cuda = ppc_build_cuda(cfg, cp);
     if (!st->cuda)
-        return -1;
+        return NULL;
     cuda_set_firmware_240(st->cuda);
     cuda_attach_i2c_bus(st->cuda, gos_i2c_read, gos_i2c_write, cfg);
 
@@ -405,13 +412,9 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     // DBDMA: Heathrow's thirteen channel blocks.
     st->dbdma = dbdma_init(DBDMA_CHANNELS_HEATHROW);
     if (!st->dbdma)
-        return -1;
+        return NULL;
     machine_part_node(cfg, cp, machine_chip_node(cfg, st->hr_object, &gos_dbdma_class, st->dbdma, "dma"),
                       part_save_dbdma, part_load_dbdma, st->dbdma);
-    // The image list restores before the floppy, which resolves its
-    // media out of it (and is saved after it, so a save assigns the
-    // image indices before the floppy writes its references).
-    machine_part_images(cfg, cp);
     cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM3, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
     machine_part_object(cfg, cp, floppy_object(cfg->floppy));
     gos_swim3_bind(cfg);
@@ -508,8 +511,23 @@ static int gossamer_init(config_t *cfg, checkpoint_t *cp) {
     gos_place_nodes(cfg);
 
     cfg->debugger = debug_init();
-    return 0;
+    return st;
 }
+
+static void gos_connect(struct object *self, config_t *cfg) {
+    (void)self;
+    ppc_core_connect(cfg, &gos_lowspeed);
+}
+
+// The family's state goes after its teardown (gos_teardown)
+static void gos_destroy(void *state, config_t *cfg) {
+    if (cfg->machine_context == state)
+        cfg->machine_context = NULL;
+    free(state);
+}
+
+static const object_build_ops_t gos_build = {
+    .children = gos_children, .construct = gos_construct, .connect = gos_connect, .destroy = gos_destroy};
 
 // The board's reset net: every chip back to power-on (NVRAM survives).
 // A power cycle's power-on-only half (machine_profile.h): Cuda stays
@@ -560,6 +578,7 @@ static void gossamer_teardown(config_t *cfg) {
         cuda_delete(st->cuda);
         st->cuda = NULL;
     }
+    ppc_core_teardown(cfg);
     machine_teardown_config_devices(cfg); // the adb after the Cuda above, then the rest
 }
 
@@ -804,7 +823,7 @@ static void gossamer_seed(config_t *cfg) {
 }
 
 const machine_substrate_t gossamer_substrate = {
-    .init = gossamer_init,
+    .build = &gos_build,
     .bus_reset = gossamer_bus_reset,
     .power_on = gossamer_power_on,
     .teardown = gossamer_teardown,

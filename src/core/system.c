@@ -175,6 +175,14 @@ void config_release_image(config_t *cfg, image_t *image) {
 // constructor reaches its devices through the cfg it was given, never through
 // the accessors below, which name the ACTIVE machine.  They assert it.
 static bool s_constructing;
+// The machine system_create is building (NULL between builds): what a
+// class's construct reaches the machine's infrastructure through.
+static config_t *s_building;
+
+config_t *system_building(void) {
+    GS_ASSERTF(s_building, "system_building() outside a build");
+    return s_building;
+}
 #define NOT_DURING_CONSTRUCTION()                                                                                      \
     do {                                                                                                               \
         if (s_constructing)                                                                                            \
@@ -1078,24 +1086,28 @@ static void reselect_active_map(uintptr_t *active_read, uintptr_t *active_write)
 }
 
 // The bracket around every substrate teardown: stop the scheduler so no
-// device callback fires mid-teardown, let the family delete what it built
-// (machine_teardown_config_devices does the config_t-owned rest), then free
-// the family's private state.  Tolerates a partially-constructed machine.
+// device callback fires mid-teardown, let the family delete what its
+// construct made beside the engine, then the engine destroys what it built
+// (the family's private state with it).  Tolerates a partially-constructed
+// machine.
 static void machine_teardown_bracket(config_t *cfg) {
     if (cfg->scheduler)
         scheduler_stop(cfg->scheduler);
     if (cfg->machine && cfg->machine->substrate->teardown)
         cfg->machine->substrate->teardown(cfg);
-    free(cfg->machine_context);
+    // What the build engine made, after the family's own teardown; the
+    // family's state is the engine's then (its objects' destroy frees it)
+    if (cfg->machine)
+        machine_build_destroy(cfg, cfg->machine->substrate->build);
     cfg->machine_context = NULL;
 }
 
 // Create an emulator instance for the given machine profile: allocate the
-// config_t, wire the machine descriptor, and call profile->substrate->init().
+// config_t, wire the machine descriptor, and build it (machine_build).
 config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t *opts, checkpoint_t *checkpoint) {
 
     assert(profile != NULL);
-    assert(profile->substrate != NULL && profile->substrate->init != NULL);
+    assert(profile->substrate != NULL && profile->substrate->build != NULL);
     assert(opts != NULL && opts->ram_kb != 0);
     assert(checkpoint != NULL || (opts->rom.data != NULL && opts->rom.size != 0)); // a machine has its ROM
 
@@ -1128,19 +1140,22 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // from the checkpoint's description (system_checkpoint_load).
     storage_configure(cfg);
 
-    // Delegate all machine-specific initialisation to the profile.  The substrate
-    // builds every device and registers its own object nodes against cfg; the
-    // object-model root that wraps them is installed later, by system_install
-    // (root_install), so init never touches the root.  A
-    // non-zero return means the machine could not be built (the only cause
-    // today is an allocation failure); tear down whatever it managed and
-    // report the failure rather than handing back a half-built config.  Every
-    // teardown tolerates a partially-constructed machine -- each guards its
-    // machine_context -- which is what makes this safe to call here.
+    // Build the machine (machine_build.h): the family's objects and its own
+    // construct register their object nodes against cfg; the object-model
+    // root that wraps them is installed later, by system_install
+    // (root_install), so the build never touches the root.  A non-zero return
+    // means the machine could not be built (an allocation failure, a resource
+    // gone); tear down whatever was made and report the failure rather than
+    // handing back a half-built config.  Every teardown tolerates a
+    // partially-constructed machine, which is what makes this safe here.
     s_constructing = true;
+    s_building = cfg;
     event_hold(1);
-    if (profile->substrate->init(cfg, checkpoint) != 0) {
+    int built = machine_build(cfg, checkpoint, profile->substrate->build,
+                              &(machine_build_params_t){.profile = profile, .opts = &cfg->build_opts});
+    if (built != 0) {
         s_constructing = false;
+        s_building = NULL;
         event_hold(0);
         LOG(0, "Error: failed to construct %s", profile->name);
         machine_teardown_bracket(cfg);
@@ -1204,6 +1219,7 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
         cfg->restore_media = NULL;
     }
     s_constructing = false;
+    s_building = NULL;
     event_hold(0);
 
     // The fast-path aliases go back to the active machine's (none: a boot or
@@ -2108,7 +2124,9 @@ int system_checkpoint_load(const char *filename) {
     // 1. Validate, with the running machine untouched: the file's header,
     // build and index (checkpoint_open_read), the description and the ROM it
     // names (read_description), the framing of every part, and every image
-    // the checkpoint names (opened read-only).  A failure here is the common
+    // the checkpoint names (opened read-only), and -- for a family the build
+    // engine builds -- a block for every object the description makes, each
+    // one its class can read (machine_validate).  A failure here is the common
     // one -- a file damaged, an image gone or changed -- and changes nothing.
     log_category_t *cat = log_register_category("ckpt");
     checkpoint_t *checkpoint = checkpoint_open_read(filename);
@@ -2120,7 +2138,9 @@ int system_checkpoint_load(const char *filename) {
     uint8_t *rom = NULL;
     const hw_profile_t *profile = read_description(checkpoint, filename, &build_opts, &rom);
     if (!profile || !checkpoint_validate_records(checkpoint) ||
-        !mac_checkpoint_probe_images(checkpoint, build_opts.media)) {
+        !mac_checkpoint_probe_images(checkpoint, build_opts.media) ||
+        !machine_validate(checkpoint, profile->substrate->build,
+                          &(machine_build_params_t){.profile = profile, .opts = &build_opts})) {
         LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored; the running machine is untouched", filename);
         free(rom);
         machine_build_opts_free_slot_roms(&build_opts);

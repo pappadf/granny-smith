@@ -3,9 +3,9 @@
 
 // m68k_board.h
 // The board runtime every 68k II/Quadra family shares (GLUE, MDU, OSS, MCU,
-// AV): the board descriptor, the core and low-speed builders, the PMMU and
-// 040 bus-MMU builders, RAM-bank mirroring, the IRQ→IPL routing, finish and
-// bus reset.  The descriptor face of the I/O engine is m68k_board_io.h; the
+// MEMC, AV, V8): the board descriptor, the core every board's build engine
+// emits (m68k_board_core_*), the PMMU and 040 bus-MMU builders, RAM-bank
+// mirroring, the IRQ→IPL routing and bus reset.  The descriptor face of the I/O engine is m68k_board_io.h; the
 // ROM overlay is m68k_board_overlay.h; the GLUE family itself is glue/glue.h.
 
 #ifndef GS_MACHINES_RUNTIME_M68K_BOARD_H
@@ -19,21 +19,61 @@
 #include "memory.h" // memory_interface_t
 #include "page_fill.h" // page_fill_68k / page_clear, the family's page fills
 #include "system_internal.h"
+#include "via.h" // via_output_fn
 
 #include <stdbool.h>
 #include <stdint.h>
 
 struct mmu_state;
 
-// The II-family construction prefix shared by every 68k board: build the
-// memory map, the CPU (model read FROM THE PROFILE — closing the drift
-// where every init hardcoded CPU_MODEL_68030), the scheduler, and its
-// frequency/CPI.  `desc` supplies the board's bus-error window, which the
-// memory map takes at construction.  The caller continues with any
-// machine-specific scheduler event types, IRQ-state restore, and device
-// construction.
 struct m68k_board_desc;
-void m68k_board_build_core(config_t *cfg, const struct m68k_board_desc *desc, checkpoint_t *cp);
+
+// --- The core every 68k board has, built by the engine (machine_build.h) --
+
+// What a board's core has beyond the objects every 68k board has.
+enum {
+    M68K_CORE_VIA2 = 1 << 0, // a second VIA (the GLUE boards); the others have a chip in its place
+    M68K_CORE_NO_IRQ_ROUTER = 1 << 1, // the chipset routes the interrupts and holds their state (the IIfx's OSS)
+};
+
+// The objects every 68k board has, emitted in the order the core and the
+// low-speed builders made them: memory (the board's bus-error window from
+// `desc`), cpu (the profile's model), scheduler (the CPU's CPI),
+// interrupt_router, rtc and serial (the SCC); then via1, and via2 -- named
+// so, they are the families' event sources.  `flags`: M68K_CORE_*.
+struct object_emit;
+struct machine_build_params;
+void m68k_board_core_children(struct object_emit *e, const struct machine_build_params *p,
+                              const struct m68k_board_desc *desc, unsigned flags);
+
+// The family construct's first step: the machine's view of those objects
+// (cfg->rtc, scc, via1, via2), the SCC's clocks, no uncached-read price
+// until the board sets one, and the machine's AppleTalk connection and
+// ImageWriter on the SCC -- before the board's devices, which may bind to
+// the connection (an Ethernet controller's EtherTalk).  `machine` is the
+// machine node.
+void m68k_board_core_construct(config_t *cfg, struct object *machine);
+
+// How a board wires the core: each VIA's handlers, and the SCC's and each
+// VIA's interrupt (NULL: the family default, m68k_board_*_irq).
+typedef struct m68k_board_wiring {
+    void (*scc_irq)(void *context, bool active);
+    via_output_fn via1_output;
+    via_shift_out_fn via1_shift_out;
+    via_irq_fn via1_irq;
+    via_output_fn via2_output;
+    via_shift_out_fn via2_shift_out;
+    via_irq_fn via2_irq;
+} m68k_board_wiring_t;
+
+// The family connect's share: the SCC's and the VIAs' handlers as `w` says.
+// The RTC is the family's to wire: on VIA1's port B (rtc_set_via), or behind a
+// companion (Egret, Cuda).
+void m68k_board_core_connect(config_t *cfg, const m68k_board_wiring_t *w);
+
+// Before the engine destroys them: the machine's view of the core objects
+// goes, and the AppleTalk connection and printers on the SCC go first.
+void m68k_board_core_teardown(config_t *cfg);
 
 // Shared IRQ callbacks: route the SCC / VIA1 / VIA2 interrupt line to the
 // CPU IPL via m68k_board_update_ipl.  Identical across se30/iicx/iix, and
@@ -114,12 +154,6 @@ void m68k_board_bus_reset(config_t *cfg, m68k_board_overlay_t *overlay);
 // (m68k_board_build_mmu — the board-parameterised PMMU builder — is declared below,
 // next to m68k_board_desc_t which carries the ROM window it uses.)
 
-// Finish init: validate the family's I/O table against the devices it bound,
-// create the debugger, start the scheduler, and zero the IRQ/IPL on a cold
-// boot (left intact on checkpoint restore).  `io` is the family's engine (NULL
-// only for a family that has none).
-void m68k_board_finish(config_t *cfg, checkpoint_t *cp, const board_io_t *io);
-
 struct nubus_slot_decl;
 
 // The 68k board descriptor: the per-machine HARDWARE DATA,
@@ -130,8 +164,8 @@ struct nubus_slot_decl;
 // the family-specific device construction stays a code path (see each init).
 // The field set every 68k board descriptor shares, and that the shared code
 // reads: m68k_board_io_install takes io_ranges / io_mirror_mask / io_unmapped_read,
-// m68k_board_build_mmu takes rom_base / rom_end, and m68k_board_build_core passes the
-// bus-error pair to memory_map_init.  The MCU and AV descriptors EMBED this rather
+// m68k_board_build_mmu takes rom_base / rom_end, and m68k_board_core_children passes the
+// bus-error pair to the memory map.  The MCU and AV descriptors EMBED this rather
 // than redeclaring the fields -- which is what lets
 // mcu_io_bind and av_io_bind hand &desc->common to m68k_board_io_install
 // instead of each carrying its own copy of the same four assignments.
@@ -170,19 +204,6 @@ typedef struct m68k_board_desc {
     uint32_t io_berr_lo, io_berr_hi;
     asc_mix_t asc_mix; // speaker fold of the ASC stereo pair (SE/30 sums; IIx/IIcx take A)
 } m68k_board_desc_t;
-
-// Build the low-speed spine every 68k family shares: RTC, the SCC at the Mac's
-// clocks (7.8336 MHz PCLK / 3.6864 MHz RTxC), and the machine's connection to
-// the AppleTalk network on its LocalTalk channel.  Pass NULL for `scc_irq` to take the family
-// default (m68k_board_scc_irq).
-//
-// Each is a checkpoint part, registered as it is built (machine_parts.h).
-//
-// The VIAs are deliberately NOT here: one machine or two, different port
-// hooks, different IRQ sinks, and the GLUE machines' exact 20:1 clock ratio
-// versus the derived factor everyone else needs.  That variation is real, and
-// a parameter list long enough to absorb it would be longer than the code.
-void m68k_board_build_lowspeed(config_t *cfg, checkpoint_t *cp, void (*scc_irq)(void *, bool));
 
 // Create the 68030 PMMU over a board's ROM window, make it the global MMU and
 // attach it to the CPU.  Returns the MMU; the caller sets any TT registers.

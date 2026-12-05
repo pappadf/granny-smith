@@ -418,4 +418,15 @@ void cpu_reschedule(struct scheduler *s);
 struct object;
 struct object *scheduler_object(struct scheduler *s);
 
+// The scheduler as the build engine makes it (machine_build.h): over the
+// machine's main CPU (built before it; its construct publishes
+// cfg->main_cpu_if), at the model's clock and CPI (0: the default).  Its
+// construct sets cfg->scheduler.
+typedef struct scheduler_params {
+    uint32_t frequency;
+    uint32_t cpi;
+} scheduler_params_t;
+struct class_desc;
+extern const struct class_desc scheduler_class;
+
 #endif // SCHEDULE_H

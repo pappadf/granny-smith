@@ -33,6 +33,7 @@
 #include "image.h"
 #include "log.h"
 #include "mac_host_io.h"
+#include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "machine_teardown.h" // the shared config_t-owned delete chain
 #include "nubus.h"
@@ -338,49 +339,51 @@ static void pdm_video_restored(void *ctx) {
     pdm_st(cfg)->video.display.response_dirty = true;
 }
 
-static int pdm_init(config_t *cfg, checkpoint_t *cp) {
+// Core: memory map, the 601, the scheduler on the PPC seam.  CPI is 1.0 --
+// the 601 is near-1-CPI on HWInit's measurement loop, and 1.0 makes the
+// measured clock land exactly on the snap-table value.  The 601's RTC input:
+// 7.8336 MHz on every PDM board.  No 68k MMU owns this machine's page table,
+// so host-backed regions that core code registers on the bus map -- a NuBus
+// card's VRAM and declaration ROM -- are filled through our own page filler.
+static const ppc_core_opts_t pdm_core = {.fill_page = page_fill_identity_sv, .cpi = 1, .tb_hz = 7833600u};
+
+// The ESCC cell in Curio behind the AMIC island decode (single base
+// $50F04000, +0 bCtl / +2 aCtl / +4 bData / +6 aData; PCLK 15.6672 MHz, RTxC
+// 3.672 MHz synthesized by AMIC), the AppleTalk connection on its LocalTalk
+// channel, and the AMIC pseudo-VIA1: a real 6522 core instance behind the
+// island decode, its timers at 783.36 kHz on every model (checked at
+// pdm-rom-ladder rung L17).
+static const ppc_lowspeed_opts_t pdm_lowspeed = {
+    .scc_irq = pdm_scc_irq,
+    .scc_rtxc_hz = 3672000,
+    .via1_output = pdm_via1_output,
+    .via1_shift_out = pdm_via1_shift_out,
+    .via1_irq = pdm_via1_irq,
+};
+
+// The machine's objects, in the order they are built (machine_build.h): the
+// PowerPC core.  The chipset's cells (AMIC, Curio, HMC, BART) and the
+// devices behind them are the family construct's.
+static void pdm_children(const void *params, struct object_emit *e) {
+    ppc_core_children(e, params, pdm_core.cpi, "board.amic");
+}
+
+static void *pdm_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    checkpoint_t *cp = machine_build_checkpoint();
     pdm_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return -1;
+        return NULL;
     }
     cfg->machine_context = st;
-
-    // Core: memory map, the 601, the scheduler on the PPC seam.  CPI is
-    // 1.0 — the 601 is near-1-CPI on HWInit's measurement loop, and 1.0
-    // makes the measured clock land exactly on the snap-table value.  The
-    // 601's RTC input: 7.8336 MHz on every PDM board.  No 68k MMU owns this
-    // machine's page table, so host-backed regions that core code registers
-    // on the bus map — a NuBus card's VRAM and declaration ROM — are filled
-    // through our own page filler.
-    const ppc_core_opts_t core = {.fill_page = page_fill_identity_sv, .cpi = 1, .tb_hz = 7833600u};
-    if (ppc_build_core(cfg, cp, &core) != 0)
-        return -1;
-
-    // The ESCC cell in Curio behind the AMIC island decode (single base
-    // $50F04000, +0 bCtl / +2 aCtl / +4 bData / +6 aData;
-    // PCLK 15.6672 MHz, RTxC 3.672 MHz synthesized by AMIC), the AppleTalk
-    // connection on its LocalTalk channel, and the AMIC pseudo-VIA1: a real
-    // 6522 core instance behind the island decode, its timers at 783.36 kHz
-    // on every model (checked at pdm-rom-ladder rung L17).
-    const ppc_lowspeed_opts_t lowspeed = {
-        .scc_irq = pdm_scc_irq,
-        .scc_rtxc_hz = 3672000,
-        .via1_output = pdm_via1_output,
-        .via1_shift_out = pdm_via1_shift_out,
-        .via1_irq = pdm_via1_irq,
-    };
-    ppc_build_lowspeed(cfg, cp, &lowspeed);
+    ppc_core_construct(cfg, self, &pdm_core, &pdm_lowspeed);
 
     // ADB, and the behavioral Cuda (firmware 2.37 — the same 341S0788 part
     // as the AV machines) on the pseudo-VIA1 shift register + PB3/4/5.
     st->cuda = ppc_build_cuda(cfg, cp);
     if (!st->cuda)
-        return -1;
-
-    // The image list before the devices that reference it (floppy and SCSI
-    // both resolve their media out of it by filename).
-    machine_part_images(cfg, cp);
+        return NULL;
 
     // SCSI: the shared bus/target model on the Curio 53C94 cell (20 MHz
     // SCSI clock — the divided "Ethernet" oscillator).  The 8100 adds the
@@ -456,15 +459,30 @@ static int pdm_init(config_t *cfg, checkpoint_t *cp) {
     pdm_awacs_init(cfg);
     pdm_place_nodes(cfg);
 
-    // Finish: the debugger (the m68k_board_finish shape).
+    // Finish: the debugger.
     cfg->debugger = debug_init();
 
     // Fresh boot: start the free-running VBL raster (a restore rebinds
     // the checkpointed pending event through the registered type).
     if (!cp)
         pdm_amic_start_vbl(cfg);
-    return 0;
+    return st;
 }
+
+static void pdm_connect(struct object *self, config_t *cfg) {
+    (void)self;
+    ppc_core_connect(cfg, &pdm_lowspeed);
+}
+
+// The family's state goes after its teardown (pdm_teardown)
+static void pdm_destroy(void *state, config_t *cfg) {
+    if (cfg->machine_context == state)
+        cfg->machine_context = NULL;
+    free(state);
+}
+
+static const object_build_ops_t pdm_build = {
+    .children = pdm_children, .construct = pdm_construct, .connect = pdm_connect, .destroy = pdm_destroy};
 
 // A power cycle's power-on-only half (machine_profile.h): Cuda stays
 // powered, but the host side of its VIA1 handshake went down under it.
@@ -535,6 +553,7 @@ static void pdm_teardown(config_t *cfg) {
         cuda_delete(st->cuda);
         st->cuda = NULL;
     }
+    ppc_core_teardown(cfg);
     machine_teardown_config_devices(cfg); // the adb after the Cuda above, then the rest
 }
 
@@ -563,7 +582,7 @@ static struct display *pdm_display(config_t *cfg) {
 // mac_fd_* (bounded by the profile's floppy_slots) refuse slot 1.
 
 const machine_substrate_t pdm_substrate = {
-    .init = pdm_init,
+    .build = &pdm_build,
     .bus_reset = pdm_bus_reset,
     .power_on = pdm_power_on,
     .teardown = pdm_teardown,
