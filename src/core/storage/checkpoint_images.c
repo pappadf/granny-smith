@@ -431,6 +431,26 @@ static image_t *entry_open(checkpoint_t *cp, const media_entry_t *e) {
     return img;
 }
 
+image_t *mac_checkpoint_restore_one_image(checkpoint_t *cp) {
+    // What image_checkpoint_header wrote, then the storage
+    media_entry_t e = {0};
+    e.name = checkpoint_read_string(cp, CHECKPOINT_MAX_PATH, "image path");
+    system_read_checkpoint_data(cp, &e.flags, sizeof e.flags);
+    system_read_checkpoint_data(cp, &e.kind, sizeof e.kind);
+    if (e.kind >= IMAGE_KIND_COUNT) {
+        out_printf("Error: image kind %u in the checkpoint is not one this build knows\n", (unsigned)e.kind);
+        checkpoint_set_error(cp);
+        e.kind = IMAGE_KIND_NONE;
+    }
+    system_read_checkpoint_data(cp, &e.raw_size, sizeof e.raw_size);
+    e.instance = checkpoint_read_string(cp, CHECKPOINT_MAX_PATH, "image instance path");
+    e.key = checkpoint_read_string(cp, CHECKPOINT_MAX_PATH, "image source key");
+    system_read_checkpoint_data(cp, &e.capture_crc, sizeof e.capture_crc);
+    image_t *img = checkpoint_has_error(cp) ? NULL : entry_open(cp, &e);
+    entry_free(&e);
+    return img;
+}
+
 void mac_checkpoint_restore_images(config_t *cfg, checkpoint_t *cp) {
     const media_list_t *m = cfg->restore_media;
     if (!m)

@@ -63,6 +63,11 @@ void mac_checkpoint_save_images(config_t *cfg, checkpoint_t *cp);
 // ejected ones onto its ejected list.  Fails loudly via checkpoint_set_error.
 void mac_checkpoint_restore_images(config_t *cfg, checkpoint_t *cp);
 
+// Restore ONE image from a stream image_checkpoint wrote (its metadata, then
+// its storage), reopened as the kind it was saved as.  The caller owns it; it
+// is not added to any list.  NULL, the checkpoint flagged, when it cannot be.
+image_t *mac_checkpoint_restore_one_image(checkpoint_t *cp);
+
 // Before a restore touches anything: every medium the description names is
 // there to be restored.  A quick checkpoint's base must open and be the same
 // source it was saved with, and a reused delta's files must exist; nothing
