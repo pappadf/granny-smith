@@ -223,17 +223,6 @@ void memory_signal_bus_error(uint32_t addr, bool write) {
 
 // --- VIA/SCC apertures are not exercised here; the island dispatch
 // references the accessors, so give them inert interfaces ---
-static uint8_t stub_read8(void *d, uint32_t a) {
-    (void)d;
-    (void)a;
-    return 0;
-}
-static void stub_write8(void *d, uint32_t a, uint8_t v) {
-    (void)d;
-    (void)a;
-    (void)v;
-}
-static memory_interface_t s_stub_if = {.read_uint8 = stub_read8, .write_uint8 = stub_write8};
 static uint8_t stub_port_read(void *chip, unsigned reg, bool peek) {
     (void)chip;
     (void)reg;
