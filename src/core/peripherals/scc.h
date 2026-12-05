@@ -218,4 +218,10 @@ size_t scc_channel_take_sent(scc_t *scc, unsigned int ch, uint8_t *out, size_t m
 // the node's path, machine_part_object).
 struct object *scc_object(scc_t *self);
 
+// The SCC as the build engine makes it (machine_build.h), with no parameters;
+// the board connects its interrupt.
+struct class_desc;
+extern const struct class_desc scc_class;
+void scc_set_irq(scc_t *scc, scc_irq_fn irq_cb, void *cb_context);
+
 #endif // SCC_H

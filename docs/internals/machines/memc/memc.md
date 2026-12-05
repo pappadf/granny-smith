@@ -170,7 +170,7 @@ The `memc` part saves the overlay state, the MEMC and Kiwi register
 files, the MEMCjr per-bank latch bits, the slot-IRQ mask, the SONIC byte
 latch and the IOSB; the MEMCjr boards' Cuda is its own `cuda` part; a restore
 re-applies the bank map through the overlay drop. The DAFB's monitor strap
-is its own identity part (`dafb.monitor`). `suite-memc`'s
+is the description's built-in sense. `suite-memc`'s
 `q800-checkpoint` row round-trips a booted Finder, `suite-memcjr`'s
 `q605-checkpoint` the MEMCjr side.
 

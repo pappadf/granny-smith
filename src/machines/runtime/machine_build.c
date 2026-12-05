@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) pappadf
+
+// machine_build.c
+// The build engine (machine_build.h).
+
+#include "machine_build.h"
+
+#include "gs_assert.h"
+#include "log.h"
+#include "machine_checkpoint.h" // machine_indexed_put, the indexed collections
+#include "machine_parts.h"
+#include "machine_profile.h" // machine_object
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+LOG_USE_CATEGORY_NAME("build");
+
+// The most an object path may be (as a checkpoint's index holds them)
+#define BUILD_PATH_MAX 128
+
+// One object the engine built: its node, how it is built, and what its
+// construct made (the state its destroy frees).
+struct machine_built {
+    struct object *node;
+    const class_desc_t *cls; // as emitted (a device may change its node's: a 5380 seated on a SCSI bus)
+    const object_build_ops_t *ops;
+    void *state;
+};
+
+// What children() emits into: a build under a node, or a dry run under a path.
+struct object_emit {
+    config_t *cfg; // a build
+    struct object *parent;
+    char path[BUILD_PATH_MAX]; // a dry run: the parent's path
+    machine_describe_fn describe;
+    void *ud;
+};
+
+// A child's path in a dry run: the parent's, then ".name" or ".name[index]".
+// False (and an assertion) for a path the index could not hold.
+static bool child_path(char *out, const char *parent, const char *name, int index) {
+    char tail[64];
+    int n = index >= 0 ? snprintf(tail, sizeof tail, ".%s[%d]", name, index) : snprintf(tail, sizeof tail, ".%s", name);
+    size_t pl = strlen(parent);
+    if (n < 0 || (size_t)n >= sizeof tail || pl + (size_t)n >= BUILD_PATH_MAX) {
+        GS_ASSERTF(false, "build: the path under '%s' is too long", parent);
+        return false;
+    }
+    memcpy(out, parent, pl);
+    memcpy(out + pl, tail, (size_t)n + 1);
+    return true;
+}
+
+static const char *s_failed; // why a construct failed, NULL while none has
+static checkpoint_t *s_cp; // the build's checkpoint: a restore's, NULL for a new machine
+static bool s_running; // a build is in progress
+
+config_t *machine_build_config(void) {
+    return system_building();
+}
+
+void machine_build_fail(const char *why) {
+    static char reason[128];
+    if (!s_failed) {
+        snprintf(reason, sizeof reason, "%s", why ? why : "a construct failed");
+        s_failed = reason;
+    }
+}
+
+// Remember a built object, in construction order (machine_build_destroy).
+// Its index in the list, or -1 when out of memory.
+static int built_add(config_t *cfg, struct object *o, const class_desc_t *cls, const object_build_ops_t *ops) {
+    if (cfg->n_built == cfg->cap_built) {
+        int cap = cfg->cap_built ? cfg->cap_built * 2 : 64;
+        struct machine_built *p = realloc(cfg->built, (size_t)cap * sizeof *p);
+        if (!p)
+            return -1;
+        cfg->built = p;
+        cfg->cap_built = cap;
+    }
+    cfg->built[cfg->n_built] = (struct machine_built){.node = o, .cls = cls, .ops = ops};
+    return cfg->n_built++;
+}
+
+// Run `ops` over the existing node `self` with `params`: its children, its
+// construct, its connect.  What the construct made is returned (NULL: it
+// failed, or the class has no construct).
+static void *build_at(config_t *cfg, struct object *self, const object_build_ops_t *ops, const void *params) {
+    if (ops->children) {
+        struct object_emit e = {.cfg = cfg, .parent = self};
+        ops->children(params, &e);
+    }
+    if (s_failed)
+        return NULL;
+    void *state = NULL;
+    if (ops->construct) {
+        object_set_claimable(self); // the device's constructor finds its node (object_claim)
+        state = ops->construct(self, params, cfg);
+        object_set_claimable(NULL);
+        if (!state) {
+            char why[96];
+            snprintf(why, sizeof why, "'%s' could not be constructed", object_name(self));
+            machine_build_fail(why);
+            return NULL;
+        }
+    }
+    if (ops->connect && !s_failed)
+        ops->connect(self, cfg);
+    return state;
+}
+
+static void build_object(config_t *cfg, struct object *parent, const char *name, const char *collection, int index,
+                         const class_desc_t *cls, const object_build_ops_t *ops, size_t params_size,
+                         const void *params) {
+    if (s_failed)
+        return;
+    GS_ASSERTF(cls && ops, "build: class '%s' is not built by the engine", cls ? cls->name : "?");
+    struct object *o = object_new(cls, NULL, collection ? collection : name);
+    int at = o ? built_add(cfg, o, cls, ops) : -1;
+    if (at < 0) {
+        object_delete(o);
+        machine_build_fail("out of memory building the machine");
+        return;
+    }
+    object_set_owned_name(o, collection ? collection : name);
+    object_set_params(o, params, params_size);
+    object_set_owned_elsewhere(o); // the engine deletes it (machine_build_destroy)
+    if (collection)
+        machine_indexed_put(cfg, parent, collection, index, o);
+    else
+        object_attach(parent, o);
+    void *state = build_at(cfg, o, ops, object_params(o));
+    if (!state)
+        return;
+    cfg->built[at].state = state;
+    // The device claimed its node (object_claim) and gave it its own data;
+    // otherwise the node's data is what the construct made
+    if (!object_data(o))
+        object_set_data(o, state);
+    // An object whose class saves a block is a part of the checkpoint, keyed
+    // by its path.  Its power-on waits for the whole machine (machine_build).
+    if (cls->life && cls->life->save && cls->life->load)
+        machine_part_node(cfg, s_cp, o, cls->life->save, cls->life->load, object_data(o));
+}
+
+// Emit one child, or describe it in a dry run.  `place`: where the family
+// moves it once its own nodes exist, a path under the machine node (NULL:
+// where it is built).
+static void emit(struct object_emit *e, const char *place, const char *name, const char *collection, int index,
+                 const class_desc_t *cls, const object_build_ops_t *ops, size_t params_size, const void *params) {
+    if (e->describe) {
+        struct object_emit child = {.describe = e->describe, .ud = e->ud};
+        char placed[BUILD_PATH_MAX];
+        if (place && snprintf(placed, sizeof placed, "machine.%s", place) >= (int)sizeof placed) {
+            GS_ASSERTF(false, "build: the place '%s' is too long", place);
+            return;
+        }
+        if (!child_path(child.path, place ? placed : e->path, collection ? collection : name, collection ? index : -1))
+            return;
+        e->describe(e->ud, child.path, cls, params);
+        if (ops && ops->children)
+            ops->children(params, &child);
+        return;
+    }
+    build_object(e->cfg, e->parent, name, collection, index, cls, ops, params_size, params);
+}
+
+void object_emit_child(struct object_emit *e, const char *name, const class_desc_t *cls, const void *params) {
+    emit(e, NULL, name, NULL, -1, cls, cls ? cls->build : NULL, cls ? cls->params_size : 0, params);
+}
+
+void object_emit_entry(struct object_emit *e, const char *collection, int index, const class_desc_t *cls,
+                       const void *params) {
+    emit(e, NULL, NULL, collection, index, cls, cls ? cls->build : NULL, cls ? cls->params_size : 0, params);
+}
+
+void object_emit_with(struct object_emit *e, const char *name, const class_desc_t *cls, const object_build_ops_t *ops,
+                      size_t params_size, const void *params) {
+    emit(e, NULL, name, NULL, -1, cls, ops, params_size, params);
+}
+
+void object_emit_child_at(struct object_emit *e, const char *place, const char *name, const class_desc_t *cls,
+                          const void *params) {
+    emit(e, place, name, NULL, -1, cls, cls ? cls->build : NULL, cls ? cls->params_size : 0, params);
+}
+
+#ifndef GS_FAST
+// The debug consistency pass: the dry run lists exactly the objects the
+// build made -- the same count, in the same order, each with the same class
+// and path.  A children() that is not pure (it read state, or made a node
+// itself) is caught here, on every build, instead of by a restore that
+// validated against a list the build does not follow.
+struct consistency {
+    config_t *cfg;
+    int at;
+    bool ok;
+};
+static void consistency_one(void *ud, const char *path, const class_desc_t *cls, const void *params) {
+    (void)params;
+    struct consistency *c = ud;
+    if (!c->ok)
+        return;
+    if (c->at >= c->cfg->n_built) {
+        GS_ASSERTF(false, "build: the dry run lists '%s', which the build did not make", path);
+        c->ok = false;
+        return;
+    }
+    const struct machine_built *b = &c->cfg->built[c->at++];
+    char built[BUILD_PATH_MAX];
+    object_compute_path(b->node, built, sizeof built);
+    if (b->cls != cls || strcmp(built, path) != 0) {
+        GS_ASSERTF(false, "build: the dry run lists '%s' (%s) where the build made '%s' (%s)", path,
+                   cls ? cls->name : "?", built, b->cls->name);
+        c->ok = false;
+    }
+}
+static void consistency_pass(config_t *cfg, const object_build_ops_t *family, const void *params) {
+    struct consistency c = {.cfg = cfg, .ok = true};
+    machine_describe(family, params, consistency_one, &c);
+    GS_ASSERTF(!c.ok || c.at == cfg->n_built, "build: the build made %d objects the dry run does not list",
+               cfg->n_built - c.at);
+}
+#endif
+
+int machine_build(config_t *cfg, checkpoint_t *cp, const object_build_ops_t *family, const void *params) {
+    GS_ASSERTF(!s_running, "machine_build while another machine is being built");
+    s_running = true;
+    s_failed = NULL;
+    s_cp = cp;
+    // The media first: a drive's block names the image it held by its place
+    // in the media list, so the media load before any drive does
+    machine_part_images(cfg, cp);
+    // The root step: the machine node exists; its construct's result is the
+    // family's state, the machine's context
+    void *state = build_at(cfg, machine_object(), family, params);
+    if (state)
+        cfg->machine_context = state;
+    // A new machine powers on once it is built and connected: each object's
+    // volatile state, in construction order (a power_on writes only its own
+    // object's state and drives no line, so the order is not load-bearing)
+    for (int i = 0; !cp && !s_failed && i < cfg->n_built; i++) {
+        struct object *o = cfg->built[i].node;
+        const class_desc_t *cls = o ? object_class(o) : NULL;
+        if (cls && cls->life && cls->life->power_on && object_data(o))
+            cls->life->power_on(object_data(o));
+    }
+#ifndef GS_FAST
+    if (!s_failed)
+        consistency_pass(cfg, family, params);
+#endif
+    int rc = 0;
+    if (s_failed) {
+        LOG(0, "Error: the machine could not be built: %s", s_failed);
+        rc = -1;
+    }
+    s_running = false;
+    s_failed = NULL;
+    s_cp = NULL;
+    return rc;
+}
+
+checkpoint_t *machine_build_checkpoint(void) {
+    GS_ASSERTF(s_running, "machine_build_checkpoint outside a build");
+    return s_running ? s_cp : NULL;
+}
+
+void *machine_built_state(config_t *cfg, struct object *node) {
+    for (int i = 0; node && i < cfg->n_built; i++)
+        if (cfg->built[i].node == node)
+            return cfg->built[i].state;
+    return NULL;
+}
+
+bool machine_build_owns(const config_t *cfg, const void *state) {
+    for (int i = 0; state && i < cfg->n_built; i++)
+        if (cfg->built[i].state == state)
+            return true;
+    return false;
+}
+
+void *machine_built_child(config_t *cfg, struct object *parent, const char *name) {
+    for (int i = 0; parent && i < cfg->n_built; i++) {
+        struct object *o = cfg->built[i].node;
+        if (o && object_parent(o) == parent && strcmp(object_name(o), name) == 0)
+            return cfg->built[i].state;
+    }
+    return NULL;
+}
+
+void machine_build_destroy(config_t *cfg, const object_build_ops_t *family) {
+    if (family && family->destroy && cfg->machine_context)
+        family->destroy(cfg->machine_context, cfg);
+    // The objects in the reverse of the order they were made: an object is
+    // made before its children, so their destroy runs before its own, and
+    // the infrastructure (memory, CPU, scheduler) built first goes last.
+    // A class's destroy frees the object's node with its state (a device's
+    // delete frees the node it claimed); the engine deletes the rest.
+    for (int i = cfg->n_built - 1; i >= 0; i--) {
+        struct machine_built *b = &cfg->built[i];
+        if (b->ops && b->ops->destroy && b->state) {
+            b->ops->destroy(b->state, cfg);
+            b->node = NULL;
+        }
+    }
+    for (int i = cfg->n_built - 1; i >= 0; i--)
+        object_delete(cfg->built[i].node);
+    free(cfg->built);
+    cfg->built = NULL;
+    cfg->n_built = cfg->cap_built = 0;
+}
+
+void machine_describe(const object_build_ops_t *family, const void *params, machine_describe_fn fn, void *ud) {
+    if (!family || !family->children)
+        return;
+    struct object_emit e = {.describe = fn, .ud = ud};
+    snprintf(e.path, sizeof e.path, "machine");
+    family->children(params, &e);
+}
+
+// --- Validation (machine_validate) ------------------------------------------
+
+struct validate {
+    checkpoint_t *cp;
+    bool ok;
+};
+
+// One object a build would make: a class that saves a block must find its
+// block in the index, and the block must be one the class can read.
+static void validate_one(void *ud, const char *path, const class_desc_t *cls, const void *params) {
+    struct validate *v = ud;
+    const object_life_t *life = cls ? cls->life : NULL;
+    if (!life || !life->save || !life->load)
+        return;
+    if (!checkpoint_has_part(v->cp, path)) {
+        LOG(0, "Error: the checkpoint has no block for '%s', which the machine it describes has", path);
+        v->ok = false;
+        return;
+    }
+    if (life->check && (!checkpoint_part_peek(v->cp, path) || !life->check(params, v->cp))) {
+        LOG(0, "Error: the checkpoint's block '%s' cannot be read into a %s", path, cls->name);
+        v->ok = false;
+    }
+}
+
+bool machine_validate(checkpoint_t *cp, const object_build_ops_t *family, const void *params) {
+    struct validate v = {.cp = cp, .ok = true};
+    machine_describe(family, params, validate_one, &v);
+    return v.ok && !checkpoint_has_error(cp);
+}
+
+// --- The /RESET net ---------------------------------------------------------
+
+void machine_reset_net(config_t *cfg, struct object *board, const char *const *net) {
+    for (int n = 0; board && net && net[n]; n++)
+        for (int i = 0; i < cfg->n_built; i++) {
+            struct object *o = cfg->built[i].node;
+            if (!o || object_parent(o) != board || strcmp(object_name(o), net[n]) != 0)
+                continue;
+            const class_desc_t *cls = object_class(o);
+            if (cls->life && cls->life->reset && object_data(o))
+                cls->life->reset(object_data(o));
+            break;
+        }
+}

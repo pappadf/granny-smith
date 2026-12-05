@@ -1813,7 +1813,7 @@ static void adb_life_power_on(void *self) {
 }
 static const object_life_t adb_bus_life = {.save = adb_life_save, .load = adb_life_load, .power_on = adb_life_power_on};
 
-static const class_desc_t adb_transceiver_class = {
+const class_desc_t adb_transceiver_class = {
     .name = "adb_transceiver",
     .doc = "The discrete ADB transceiver, driven through VIA1's shift register and port B",
 };
@@ -1830,10 +1830,9 @@ static const class_desc_t adb_bus_class = {
 struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *name) {
     if (!adb || !parent || adb->object)
         return adb ? adb->object : NULL;
-    adb->object = object_new(&adb_transceiver_class, adb, name);
+    adb->object = object_claim(&adb_transceiver_class, adb, name, parent);
     if (!adb->object)
         return NULL;
-    object_attach(parent, adb->object);
     adb_attach_bus(adb, adb->object);
     return adb->bus_object;
 }
@@ -1859,4 +1858,9 @@ void adb_detach_bus(adb_t *adb) {
 // The bus's node, or NULL (see the header).
 struct object *adb_object(adb_t *adb) {
     return adb ? adb->bus_object : NULL;
+}
+
+void adb_set_via(adb_t *adb, via_t *via) {
+    if (adb)
+        adb->via = via;
 }

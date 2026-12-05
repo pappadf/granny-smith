@@ -173,6 +173,13 @@ SOUND_CLASS(davbus_sound_class, "davbus", "The DAVbus sound cell, with its AWACS
 static const class_desc_t *const sound_classes[] = {&sound_surface_class, &pwm_sound_class,  &asc_sound_class,
                                                     &psc_sound_class,     &amic_sound_class, &davbus_sound_class};
 
+const class_desc_t *sound_class_named(const char *class_name) {
+    for (size_t i = 0; class_name && i < sizeof sound_classes / sizeof sound_classes[0]; i++)
+        if (strcmp(class_name, sound_classes[i]->name) == 0)
+            return sound_classes[i];
+    return &sound_surface_class;
+}
+
 struct object *sound_object_new(const sound_surface_t *s) {
     return sound_object_new_as(s, NULL);
 }
@@ -189,14 +196,13 @@ struct object *sound_object_new_as(const sound_surface_t *s, const char *class_n
         return NULL;
     *copy = *s;
 
-    struct object *obj = object_new(cls, copy, "sound");
+    struct object *obj = object_claim(cls, copy, "sound", machine_object());
     if (!obj) {
         free(copy);
         return NULL;
     }
     object_set_label(obj, "Sound");
     object_set_order(obj, OBJ_ORDER_SOUND);
-    object_attach(machine_object(), obj);
     // Deterministic capture sink for golden-WAV tests (sound.capture.*).
     audio_out_capture_attach(obj);
     return obj;

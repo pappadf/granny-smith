@@ -143,6 +143,15 @@ typedef struct machine_build_opts {
     // the model (machine_boot_apply); the bus seats each from its entry.
     int n_slots;
     slot_opts_t slots[MACHINE_SLOTS_MAX];
+    // A restore's slot table: the definite seats the saved machine was built
+    // with (its description's), which the buses take as they stand instead of
+    // resolving a document; and each seated card's ROM by slot number, as the
+    // checkpoint carried it (none: a generated ROM, or a card without one).
+    bool slots_definite;
+    rom_image_t slot_rom[MACHINE_SLOTS_MAX];
+    // A restore's media: the attached and the ejected ones its description
+    // lists (checkpoint_images.h), opened once the machine is built.
+    struct media_list *media;
     // The scalar options the document chose (appletalk, power_supplies, …),
     // every declared option present with its value.
     int n_options;
@@ -188,6 +197,10 @@ static inline machine_build_opts_t machine_build_opts_default(void) {
     o.ram_kb = 0;
     o.rom = (rom_image_t){.data = NULL, .size = 0, .path = NULL};
     o.n_slots = 0;
+    o.slots_definite = false;
+    o.media = NULL;
+    for (int i = 0; i < MACHINE_SLOTS_MAX; i++)
+        o.slot_rom[i] = (rom_image_t){.data = NULL, .size = 0, .path = NULL};
     o.n_options = 0;
     o.n_floppies = -1;
     o.storage_given = false;
@@ -277,6 +290,16 @@ static inline const char *slot_opts_option(const slot_opts_t *e, const char *key
 // travels in the expansion bus's own part, with each card's ROM bytes.
 #define MACHINE_DESC_MODEL_MAX 40
 #define MACHINE_DESC_PATH_MAX  1024
+// A slot card's ROM as the description names it: its bytes' size and CRC-64
+// (the content id the checkpoint embeds them under) and the file they came
+// from.  slot 0: no entry.
+typedef struct slot_rom_desc {
+    int32_t slot;
+    uint64_t size;
+    uint64_t crc64;
+    char path[SLOT_ROM_PATH_MAX];
+} slot_rom_desc_t;
+
 typedef struct machine_description {
     char model[MACHINE_DESC_MODEL_MAX];
     uint32_t ram_kb;
@@ -293,6 +316,12 @@ typedef struct machine_description {
     uint8_t builtin_sense;
     uint8_t builtin_connected;
     char builtin_monitor[NUBUS_MONITOR_ID_MAX];
+    // The expansion slots as the machine was built: every declared slot's
+    // definite seat (its card, monitor, ROM choice, options, or empty), and
+    // the ROM each seated card runs.
+    int32_t n_slots;
+    slot_opts_t slots[MACHINE_SLOTS_MAX];
+    slot_rom_desc_t slot_roms[MACHINE_SLOTS_MAX];
 } machine_description_t;
 
 #endif // MACHINE_BUILD_OPTS_H

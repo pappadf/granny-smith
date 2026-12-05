@@ -16,6 +16,7 @@
 #include "object.h"
 #include "object_order.h"
 #include "system.h"
+#include "system_internal.h" // config_t: the machine a build constructs into
 #include "value.h"
 
 #include <stdlib.h>
@@ -285,8 +286,8 @@ static const member_t scheduler_members[] = {
      .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = sched_method_stop}},
 };
 
-// The scheduler's lifecycle: its block (the event queue is the part
-// "events", loaded last).
+// The scheduler's lifecycle: its block, the counters and then the event
+// queue, which replaces whatever the build armed.
 static void scheduler_life_save(void *self, checkpoint_t *cp) {
     scheduler_checkpoint((struct scheduler *)self, cp);
 }
@@ -295,7 +296,39 @@ static void scheduler_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t scheduler_life = {.save = scheduler_life_save, .load = scheduler_life_load};
 
-static const class_desc_t scheduler_class = {
+// Built by the engine (machine_build.h): the scheduler over the machine's
+// main CPU (cfg->cpu, built before it), at the model's clock and CPI.  Its
+// construct sets cfg->scheduler, which every later construct reaches.
+static void *scheduler_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    const scheduler_params_t *p = params;
+    if (!cfg->main_cpu_if.run_sprint)
+        return NULL; // no CPU was built before it
+    struct scheduler *s = scheduler_init(&cfg->main_cpu_if);
+    if (!s)
+        return NULL;
+    scheduler_set_frequency(s, p->frequency);
+    if (p->cpi)
+        scheduler_set_cpi(s, p->cpi);
+    cfg->scheduler = s;
+    return s;
+}
+
+static void scheduler_build_destroy(void *state, struct config *cfg) {
+    if (cfg->scheduler == state)
+        cfg->scheduler = NULL;
+    // The events whose source is the machine itself (a board's VBL, a slot
+    // de-assert): their owner is going away
+    scheduler_forget_source(state, cfg);
+    scheduler_delete(state);
+}
+
+static const object_build_ops_t scheduler_build = {.construct = scheduler_build_construct,
+                                                   .destroy = scheduler_build_destroy};
+
+const class_desc_t scheduler_class = {
+    .build = &scheduler_build,
+    .params_size = sizeof(scheduler_params_t),
     .name = "scheduler",
     .life = &scheduler_life,
     .members = scheduler_members,
@@ -304,11 +337,9 @@ static const class_desc_t scheduler_class = {
 };
 
 struct object *scheduler_object_new(struct scheduler *s) {
-    struct object *obj = object_new(&scheduler_class, s, "scheduler");
-    if (obj) {
+    struct object *obj = object_claim(&scheduler_class, s, "scheduler", machine_object());
+    if (obj)
         object_set_order(obj, OBJ_ORDER_SCHEDULER);
-        object_attach(machine_object(), obj);
-    }
     return obj;
 }
 

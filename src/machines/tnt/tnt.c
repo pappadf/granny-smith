@@ -40,6 +40,7 @@
 #include "image.h"
 #include "log.h"
 #include "mac_host_io.h"
+#include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "machine_teardown.h" // the shared config_t-owned delete chain
 #include "of_nvram.h"
@@ -260,7 +261,7 @@ static int tnt_memory_layout(config_t *cfg, checkpoint_t *cp) {
     // device-11 header and the PCI memory windows.
     cfg->pci = pci_root_create(cfg);
     pci_init(cfg->pci, cfg->machine->pci_slots);
-    tnt_bandit_init(cfg, cp);
+    tnt_bandit_init(cfg);
 
     // The rest of the Chaos display-bus window, logged open bus until the
     // Control model claims its apertures: reads 0, and every access is
@@ -609,11 +610,13 @@ static void part_load_tnt_mc(void *obj, checkpoint_t *cp) {
 // Saves Grand Central's registers.
 static void part_save_tnt_gc(void *obj, checkpoint_t *cp) {
     system_write_checkpoint_data(cp, &tnt_st((config_t *)obj)->gc, TNT_GC_REG_BYTES);
+    CP_FIELD(system_write_checkpoint_data, cp, tnt_st((config_t *)obj)->gc_dev.cfg); // its PCI header
 }
 
 // Loads Grand Central's registers.
 static void part_load_tnt_gc(void *obj, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, &tnt_st((config_t *)obj)->gc, TNT_GC_REG_BYTES);
+    CP_FIELD(system_read_checkpoint_data, cp, tnt_st((config_t *)obj)->gc_dev.cfg);
 }
 
 // Saves the 8 KB non-volatile store (machine.board.pci_bridge[0].gc.nvram).
@@ -626,11 +629,13 @@ static void part_load_tnt_nvram(void *obj, checkpoint_t *cp) {
     CP_FIELD(system_read_checkpoint_data, cp, tnt_st((config_t *)obj)->gc.nvram);
 }
 
-// A bridge's mode registers (Bandit, or Chaos).
+// A bridge's mode registers (Bandit, or Chaos), and a Bandit's own PCI header.
 static void part_save_tnt_bridge(void *obj, checkpoint_t *cp) {
     tnt_bandit_t *b = obj;
     CP_FIELD(system_write_checkpoint_data, cp, b->cfg_addr);
     CP_FIELD(system_write_checkpoint_data, cp, b->mode_select);
+    if (!b->is_chaos)
+        CP_FIELD(system_write_checkpoint_data, cp, b->self_dev.cfg);
 }
 
 // Loads a bridge's mode registers.
@@ -638,6 +643,8 @@ static void part_load_tnt_bridge(void *obj, checkpoint_t *cp) {
     tnt_bandit_t *b = obj;
     CP_FIELD(system_read_checkpoint_data, cp, b->cfg_addr);
     CP_FIELD(system_read_checkpoint_data, cp, b->mode_select);
+    if (!b->is_chaos)
+        CP_FIELD(system_read_checkpoint_data, cp, b->self_dev.cfg);
 }
 
 // A restore: the memory controller's bank bases and the bridges' lanes.
@@ -846,11 +853,52 @@ static void tnt_place_nodes(config_t *cfg) {
         machine_node_move(st->lcd_object, gc, NULL);
 }
 
-static int tnt_init(config_t *cfg, checkpoint_t *cp) {
+// CPI 2: a real 601/604 under Mac OS sustains well under one instruction per
+// clock (cache misses, the 68k emulator's dispatch); CPI 1 over-modeled the
+// chip and demanded 100+ host MIPS to pace real time -- beyond what the wasm
+// build delivers, which surfaced as stretched guest time and a jumpy,
+// accelerated-step mouse.
+#define TNT_CPI 2
+
+// The ESCC cell behind the Grand Central decode, reachable through two
+// apertures (legacy +$12000 for the 68k Serial Driver, ESCC +$13000 for Open
+// Firmware/native drivers -- grand_central.c).  Clocks follow the PDM values
+// pending a TNT-specific measurement.  The chip's one INT line fans to Grand
+// Central interrupts 15/16 (ch A/B) -- per-channel splitting belongs to the
+// serial datapath.
+//
+// AppleTalk rides the SCC's LocalTalk channel.  LocalTalk is the only
+// AppleTalk path these machines have here: the MACE (tnt_mace.c) has no cable
+// bound, so there is no EtherTalk to prefer.  NOTE: the stack has only ever
+// been exercised against a Mac Plus guest (tests/integration/appletalk-*), so
+// this wires the family up rather than proving it.
+//
+// VIA1: one real 6522 behind the Grand Central decode, byte-wide on $200
+// centres.  Timer clock: 783.36 kHz is the classic rate and the starting
+// assumption -- the actual TNT VIA input clock is pinned at the ladder's
+// tick-rate rung (T8).
+static const ppc_lowspeed_opts_t tnt_lowspeed = {
+    .scc_irq = tnt_scc_irq,
+    .scc_rtxc_hz = 3672000,
+    .via1_output = tnt_via1_output,
+    .via1_shift_out = tnt_via1_shift_out,
+    .via1_irq = tnt_via1_irq,
+};
+
+// The machine's objects, in the order they are built (machine_build.h): the
+// PowerPC core, its I/O cells moved under Grand Central once it exists.  The
+// chipset and the devices behind it are the family construct's.
+static void tnt_children(const void *params, struct object_emit *e) {
+    ppc_core_children(e, params, TNT_CPI, "board.pci_bridge[0].gc");
+}
+
+static void *tnt_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    checkpoint_t *cp = machine_build_checkpoint();
     tnt_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return -1;
+        return NULL;
     }
     cfg->machine_context = st;
     // The board's chips (tnt.h): Hammerhead and Control unless it names others.
@@ -858,61 +906,24 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     st->video = tnt_board(cfg)->video ? tnt_board(cfg)->video : &tnt_control_video;
     tnt_nvram_factory(cfg); // a checkpoint below restores over it
 
-    // Core: memory map, the 601/604 per profile, the scheduler on the PPC
-    // seam; no 68k MMU owns this machine's page table, so host-backed
-    // regions that core code registers on the bus map are filled through
-    // our filler.
-    //
-    // CPI 2: a real 601/604 under Mac OS sustains well under one
-    // instruction per clock (cache misses, the 68k emulator's dispatch);
-    // CPI 1 over-modeled the chip and demanded 100+ host MIPS to pace
-    // real time — beyond what the wasm build delivers, which surfaced as
-    // stretched guest time and a jumpy, accelerated-step mouse.
-    //
+    // No 68k MMU owns this machine's page table, so host-backed regions
+    // that core code registers on the bus map are filled through our filler.
     // Time: the 601's RTC input keeps the PDM 7.8336 MHz assumption until
     // ladder rung T2 proves otherwise; the 604's timebase/DEC tick at a
-    // quarter of the bus clock (Motorola, MPC604UM/AD, §1.3.2.2).
+    // quarter of the bus clock (Motorola, MPC604UM/AD, S1.3.2.2).
     const int cpu_model = cfg->machine->cpu_model;
     const ppc_core_opts_t core = {
         .fill_page = page_fill_identity_sv,
-        .cpi = 2,
+        .cpi = TNT_CPI,
         .tb_hz = (cpu_model == CPU_MODEL_PPC601) ? 7833600u : tnt_board(cfg)->bus_hz / 4u,
     };
-    if (ppc_build_core(cfg, cp, &core) != 0)
-        return -1;
-
-    // The ESCC cell behind the Grand Central decode, reachable through two
-    // apertures (legacy +$12000 for the 68k Serial Driver, ESCC +$13000
-    // for Open Firmware/native drivers — grand_central.c).  Clocks follow
-    // the PDM values pending a TNT-specific measurement.  The chip's one
-    // INT line fans to Grand Central interrupts 15/16 (ch A/B) — per-
-    // channel splitting belongs to the serial datapath.
-    //
-    // AppleTalk rides the SCC's LocalTalk channel, so it is built as soon as
-    // the SCC exists.  LocalTalk is the only AppleTalk path these machines have here: the
-    // MACE (tnt_mace.c) has no cable bound, so there is no EtherTalk to
-    // prefer.  NOTE: the stack has only ever been exercised
-    // against a Mac Plus guest (tests/integration/appletalk-*), so this wires
-    // the family up rather than proving it.
-    //
-    // VIA1: one real 6522 behind the Grand Central decode, byte-wide on
-    // $200 centres.  Timer clock: 783.36 kHz is the classic rate and the
-    // starting assumption — the actual TNT VIA input clock is pinned at
-    // the ladder's tick-rate rung (T8).
-    const ppc_lowspeed_opts_t lowspeed = {
-        .scc_irq = tnt_scc_irq,
-        .scc_rtxc_hz = 3672000,
-        .via1_output = tnt_via1_output,
-        .via1_shift_out = tnt_via1_shift_out,
-        .via1_irq = tnt_via1_irq,
-    };
-    ppc_build_lowspeed(cfg, cp, &lowspeed);
+    ppc_core_construct(cfg, self, &core, &tnt_lowspeed);
 
     // ADB, and the behavioral Cuda (firmware 2.37 — the same 341S0788 part
     // as the AV and PDM machines) on the VIA1 shift register + PB3/4/5.
     st->cuda = ppc_build_cuda(cfg, cp);
     if (!st->cuda)
-        return -1;
+        return NULL;
     // Control's pixel-clock synthesiser hangs off Cuda's I2C bus (device
     // $50): the video driver programs it with three RdWrIIC packets per
     // mode-set, and the retrace period derives from what it wrote.
@@ -930,17 +941,13 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     // channel's data commands stall honestly.
     st->dbdma = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
     if (!st->dbdma)
-        return -1;
+        return NULL;
     machine_part_node(cfg, cp, machine_chip_node(cfg, st->gc_object, &tnt_dbdma_class, st->dbdma, "dma"),
                       part_save_dbdma, part_load_dbdma, st->dbdma);
     // The internal SuperDrive behind SWIM3: the shared floppy module owns
     // the drive and media, the shared SWIM3 model (core/peripherals) the
     // chip, and swim3.c here binds the two to Grand Central and DBDMA
     // channel 1.  No memory map of its own: the island decodes it.
-    // The image list restores before the floppy, which resolves its
-    // media out of it (and is saved after it, so a save assigns the
-    // image indices before the floppy writes its references).
-    machine_part_images(cfg, cp);
     cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM3, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
     machine_part_object(cfg, cp, floppy_object(cfg->floppy));
     tnt_swim3_bind(cfg);
@@ -949,7 +956,7 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     // The on-board MACE (Macintosh boards; see the island decode).
     if (!tnt_board(cfg)->has_gbus && tnt_mace_init(cfg) != 0) {
         LOG(0, "Error: out of memory constructing the MACE Ethernet");
-        return -1;
+        return NULL;
     }
     static const dma_mem_port_t dbdma_port = {
         .read = tnt_dbdma_mem_read1,
@@ -986,7 +993,7 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
         tnt_lcd_init(cfg);
     }
     if (tnt_memory_layout(cfg, cp) != 0)
-        return -1;
+        return NULL;
 
     // The PCI slot walk: seats every device the machine's slot table names
     // — Control (the BUILTIN video entry, whose factory allocates its VRAM
@@ -1033,8 +1040,8 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
     machine_part_node(cfg, cp, control, part_save_tnt_control, part_load_tnt_control, cfg);
     machine_part_restored(cfg, cp, tnt_av_restored, cfg);
 
-    // SCSI.  The image list (restored above, before the floppy) resolves
-    // the media; then the shared bus, then the chips.  hd= media land on
+    // SCSI.  The image list (the build's first part) resolves the media;
+    // then the shared bus, then the chips.  hd= media land on
     // cfg->scsi = the MESH internal bus (boot disks are internal on the
     // real machines).  On the Macintosh boards the 53C94 drives the second
     // bus, `machine.scsi2`: the internal CD-ROM drive and the external
@@ -1129,8 +1136,23 @@ static int tnt_init(config_t *cfg, checkpoint_t *cp) {
 
     // Finish: the debugger.
     cfg->debugger = debug_init();
-    return 0;
+    return st;
 }
+
+static void tnt_connect(struct object *self, config_t *cfg) {
+    (void)self;
+    ppc_core_connect(cfg, &tnt_lowspeed);
+}
+
+// The family's state goes after its teardown (tnt_teardown)
+static void tnt_destroy(void *state, config_t *cfg) {
+    if (cfg->machine_context == state)
+        cfg->machine_context = NULL;
+    free(state);
+}
+
+static const object_build_ops_t tnt_build = {
+    .children = tnt_children, .construct = tnt_construct, .connect = tnt_connect, .destroy = tnt_destroy};
 
 // A power cycle's power-on-only half (machine_profile.h): Cuda stays
 // powered, but the host side of its VIA1 handshake went down under it.
@@ -1237,6 +1259,7 @@ static void tnt_teardown(config_t *cfg) {
         cuda_delete(st->cuda);
         st->cuda = NULL;
     }
+    ppc_core_teardown(cfg);
     machine_teardown_config_devices(cfg); // the adb after the Cuda above, then the rest
 }
 
@@ -1622,7 +1645,7 @@ static display_t *tnt_display(config_t *cfg) {
 }
 
 const machine_substrate_t tnt_substrate = {
-    .init = tnt_init,
+    .build = &tnt_build,
     .bus_reset = tnt_bus_reset,
     .power_on = tnt_power_on,
     .teardown = tnt_teardown,

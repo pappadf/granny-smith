@@ -347,16 +347,21 @@ void lisa_profile_porta_write(lisa_profile_t *pf, uint8_t value, bool handshake)
     }
 }
 
-void lisa_profile_reset(lisa_profile_t *pf) {
-    if (!pf)
-        return;
-    if (pf->sched)
-        remove_event(pf->sched, &pro_complete, pf); // drop any in-flight read completion
+// The handshake back to idle and ready: the controller's own state only.
+static void pro_reset_state(lisa_profile_t *pf) {
     pf->phase = PH_IDLE;
     pf->cmd_asserted = false;
     pf->cmd_idx = 0;
     pf->buf_idx = 0;
     pro_set_busy(pf, false); // ready after reset
+}
+
+void lisa_profile_reset(lisa_profile_t *pf) {
+    if (!pf)
+        return;
+    if (pf->sched)
+        remove_event(pf->sched, &pro_complete, pf); // drop any in-flight read completion
+    pro_reset_state(pf);
     LOG(2, "controller reset");
 }
 
@@ -425,7 +430,9 @@ void lisa_profile_load(lisa_profile_t *pf, checkpoint_t *cp) {
     if (img) {
         pf->image = img;
         pf->nblocks = (uint32_t)(disk_size(img) / PRO_DATA);
-        lisa_profile_reset(pf);
+        // The handshake is not saved: it starts idle.  A pending completion is
+        // the scheduler's block's, so a load leaves the queue alone.
+        pro_reset_state(pf);
     }
 }
 

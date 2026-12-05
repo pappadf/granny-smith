@@ -37,6 +37,7 @@
 #include "debug.h"
 #include "image.h"
 #include "log.h"
+#include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "memory.h"
 #include "mmu.h"
@@ -359,7 +360,7 @@ static void av_scsi_pump_event(void *source, uint64_t data) {
     }
     // Re-arm only while there is something to pump.
     //
-    // This used to re-arm unconditionally, from av_init onward, for the life
+    // This used to re-arm unconditionally, from av_construct onward, for the life
     // of the machine.  The cost is not the wake-ups: scheduler.md S1.2 gives
     // the sprint length as min(remaining_budget, cycles_to_next_event), so a
     // permanently-scheduled 10 us event caps EVERY sprint at 10 us of guest
@@ -753,8 +754,6 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
     machine_part_node(cfg, cp, av_vdc_object(st->vdc), av_vdc_checkpoint_part, part_load_av_vdc, st->vdc);
     av_vdc_attach_cuda(st->vdc, st->cuda);
 
-    machine_part_images(cfg, cp);
-
     // The internal SuperDrive (after the image list it resolves its media
     // from) and the New Age FDC that drives it.  No memory map: the PSC
     // island decodes the controller (av_io_ranges), so the shared module
@@ -845,53 +844,75 @@ static const class_desc_t av_board_class = {
     .life = &av_board_life,
 };
 
-static int av_init(config_t *cfg, checkpoint_t *cp) {
+// The machine's objects, in the order they are built (machine_build.h): the
+// 68k core with the single VIA (there is no VIA2 chip on this platform).
+// The board and its devices are the family construct's: the board's block
+// loads after theirs.
+static void av_children(const void *params, struct object_emit *e) {
+    const machine_build_params_t *p = params;
+    const av_board_t *board = (const av_board_t *)p->profile->board;
+    m68k_board_core_children(e, p, &board->desc->common, 0);
+}
+
+static void *av_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
     const av_board_t *board = av_board(cfg);
+    checkpoint_t *cp = machine_build_checkpoint();
     av_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return -1;
+        return NULL;
     }
     cfg->machine_context = st;
     machine_board_node(cfg, &av_board_class);
-
-    // Shared core (memory_map, 68040 CPU from the profile, scheduler) + RTC +
-    // SCC + the single VIA (there is no VIA2 chip on this platform).
-    m68k_board_build_core(cfg, &board->desc->common, cp);
+    m68k_board_core_construct(cfg, self);
     g_uncached_read_cycles = board->desc->uncached_read_cycles;
-    machine_part_irq(cfg, cp);
-
-    m68k_board_build_lowspeed(cfg, cp, av_scc_irq);
-
-    uint8_t via_ff = via_freq_factor_for_clock(cfg->machine->freq);
-    cfg->via1 = via_init(cfg->scheduler, via_ff, "via1", board->via1_output, board->via1_shift_out, av_via1_irq, cfg);
-    machine_part_object(cfg, cp, via_object(cfg->via1));
-    // Exact-rational phi2: the integer divisor above rounds, and on this
-    // substrate that rounding is not negligible -- the 840AV lands 0.12% fast, the 660AV 0.27% slow.
-    // via_set_exact_clock installs ticks = cycles x 783360/cpu_hz reduced, which is what the PowerPC families already
-    // do.
+    // Exact-rational phi2: the integer divisor rounds, and on this substrate
+    // that rounding is not negligible -- the 840AV lands 0.12% fast, the
+    // 660AV 0.27% slow.  via_set_exact_clock installs ticks = cycles x
+    // 783360/cpu_hz reduced, which is what the PowerPC families already do.
     via_set_exact_clock(cfg->via1, cfg->machine->freq);
 
     // The installed RAM as the board's banks; the registers start split.
     if (!av_ram_banks(board->desc, cfg->ram_size, st->bank_size)) {
         LOG(0, "Error: %u MB is no SIMM population of the %s", cfg->ram_size >> 20, cfg->machine->name);
-        return -1;
+        return NULL;
     }
     av_bank_image(st);
     av_ymca_split(st);
 
     // Machine-specific tail (shared for both AV leaves).
     if (board->build_devices(cfg, cp) != 0)
-        return -1;
+        return NULL;
 
     cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, cp);
 
-    // The substrate's own part.
+    // The substrate's own part, after the devices whose state it re-derives from
     machine_part_object(cfg, cp, cfg->board_object);
-
-    m68k_board_finish(cfg, cp, &st->io);
-    return 0;
+    board_io_validate(&st->io, cfg->machine->id);
+    cfg->debugger = debug_init();
+    return st;
 }
+
+static void av_connect(struct object *self, config_t *cfg) {
+    (void)self;
+    const av_board_t *board = av_board(cfg);
+    m68k_board_core_connect(cfg, &(m68k_board_wiring_t){.scc_irq = av_scc_irq,
+                                                        .via1_output = board->via1_output,
+                                                        .via1_shift_out = board->via1_shift_out,
+                                                        .via1_irq = av_via1_irq});
+    machine_irq_cold_reset(cfg, machine_build_checkpoint());
+}
+
+// The family's state goes after its teardown (av_teardown)
+static void av_destroy(void *state, config_t *cfg) {
+    if (cfg->machine_context == state)
+        cfg->machine_context = NULL;
+    free(state);
+}
+
+static const object_build_ops_t av_build = {
+    .children = av_children, .construct = av_construct, .connect = av_connect, .destroy = av_destroy};
 
 // A power cycle's power-on-only half (machine_profile.h): Cuda stays
 // powered, but the host side of its VIA1 handshake went down under it, and
@@ -974,8 +995,9 @@ static void av_teardown(config_t *cfg) {
             st->bus_mmu = NULL;
         }
     }
-    // The config_t-owned devices, in the family-shared canonical order
-    // (machine_teardown.h).  Was a byte-identical copy in five families.
+    m68k_board_core_teardown(cfg);
+    // The config_t-owned devices the engine did not build, in the
+    // family-shared canonical order (machine_teardown.h)
     machine_teardown_config_devices(cfg);
 }
 
@@ -1053,7 +1075,7 @@ const builtin_video_desc_t av_builtin_video_q660av = {
 };
 
 const machine_substrate_t av_substrate = {
-    .init = av_init,
+    .build = &av_build,
     .bus_reset = av_bus_reset,
     .power_on = av_power_on,
     .teardown = av_teardown,

@@ -193,6 +193,7 @@ void pci_objects_build(pci_root_t *root) {
     (void)root;
 }
 void pci_objects_teardown(void) {}
+
 void pci_objects_teardown_owned(pci_root_t *root) {
     (void)root;
 }

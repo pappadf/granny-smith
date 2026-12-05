@@ -687,7 +687,7 @@ void tnt_hh_init(config_t *cfg);
 // Build all bridge instances (per the board's bandit_count): the config
 // ports, one generic PCI bus per bridge, each bridge's own device-11
 // header and the PCI memory windows the buses claim.  Requires cfg->pci.
-void tnt_bandit_init(config_t *cfg, checkpoint_t *cp);
+void tnt_bandit_init(config_t *cfg);
 void tnt_bandit_reset(config_t *cfg); // power-on: idle latches, straight lanes
 void tnt_bandit_modes_restored(config_t *cfg); // re-project restored mode registers onto the buses
 // The PCI memory windows, claimed AFTER pci_seat_slots(): which bridge
@@ -809,7 +809,7 @@ void tnt_fb_free(config_t *cfg);
 
 void tnt_gc_init(config_t *cfg); // power-on state (NVRAM contents survive)
 // Seat Grand Central's config presence at device 16 on Bandit 1's bus.
-void tnt_gc_pci_attach(config_t *cfg, pci_bus_t *bus, checkpoint_t *cp);
+void tnt_gc_pci_attach(config_t *cfg, pci_bus_t *bus);
 // Install Grand Central's byte decode table and bind its VIA and SCC rows;
 // once, at construction, after cfg->via1 and cfg->scc exist.
 void tnt_gc_io_bind(config_t *cfg);

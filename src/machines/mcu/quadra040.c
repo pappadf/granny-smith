@@ -7,6 +7,7 @@
 
 #include "quadra040.h"
 
+#include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "slot_irq.h"
 
@@ -15,6 +16,7 @@
 #include "checkpoint.h"
 #include "cpu.h"
 #include "dafb.h"
+#include "debug.h"
 #include "dma_mem.h" // dma_mem_port_physical (SONIC bus-master DMA)
 #include "floppy.h"
 #include "image.h"
@@ -37,29 +39,27 @@ LOG_USE_CATEGORY_NAME("board");
 // Construction
 // ============================================================
 
-void quadra040_build_core(config_t *cfg, checkpoint_t *cp, const m68k_board_desc_t *common,
-                          void (*scc_irq)(void *, bool), void (*via1_output)(void *, uint8_t, uint8_t),
-                          void (*via1_shift_out)(void *, uint8_t), void (*via2_output)(void *, uint8_t, uint8_t)) {
+void quadra040_core_children(struct object_emit *e, const machine_build_params_t *p, const m68k_board_desc_t *common) {
+    m68k_board_core_children(e, p, common, M68K_CORE_VIA2);
+}
+
+void quadra040_core_construct(config_t *cfg, struct object *machine, const m68k_board_desc_t *common) {
     quadra040_t *q = quadra040_st(cfg);
     q->common = common;
-
-    // Shared core (memory_map, 68040 CPU from the profile, scheduler), the
-    // IRQ part, then RTC + SCC + AppleTalk.
-    m68k_board_build_core(cfg, common, cp);
-    machine_part_irq(cfg, cp);
-    m68k_board_build_lowspeed(cfg, cp, scc_irq);
-
-    // The VIA clock factor derives from the CPU clock (25 or 33 MHz here).
-    uint8_t via_ff = via_freq_factor_for_clock(cfg->machine->freq);
-    cfg->via1 = via_init(cfg->scheduler, via_ff, "via1", via1_output, via1_shift_out, m68k_board_via1_irq, cfg);
-    machine_part_object(cfg, cp, via_object(cfg->via1));
-    cfg->via2 = via_init(cfg->scheduler, via_ff, "via2", via2_output, NULL, m68k_board_via2_irq, cfg);
-    machine_part_object(cfg, cp, via_object(cfg->via2));
-    // Exact-rational phi2: the integer divisor above rounds, and on these
-    // clocks that rounding is not negligible (the Q950 lands 1.04% slow).
+    m68k_board_core_construct(cfg, machine);
+    // Exact-rational phi2: the integer divisor rounds, and on these clocks
+    // that rounding is not negligible (the Q950 lands 1.04% slow).
     // via_set_exact_clock installs ticks = cycles x 783360/cpu_hz reduced.
     via_set_exact_clock(cfg->via1, cfg->machine->freq);
     via_set_exact_clock(cfg->via2, cfg->machine->freq);
+}
+
+void quadra040_core_connect(config_t *cfg, void (*scc_irq)(void *, bool), void (*via1_output)(void *, uint8_t, uint8_t),
+                            void (*via1_shift_out)(void *, uint8_t), void (*via2_output)(void *, uint8_t, uint8_t)) {
+    m68k_board_core_connect(cfg, &(m68k_board_wiring_t){.scc_irq = scc_irq,
+                                                        .via1_output = via1_output,
+                                                        .via1_shift_out = via1_shift_out,
+                                                        .via2_output = via2_output});
 }
 
 // Saves the YANCC / Kiwi register file and the log-once bitmap that guards it.
@@ -112,7 +112,8 @@ void quadra040_build_finish(config_t *cfg, checkpoint_t *cp) {
     // Systems are 32-bit clean, and a low alias would shadow RAM at
     // $00s00000 on large-memory configurations.
     mmu_host_regions_fill_pages(q->bus_mmu, page_set_68k_lazy, /*mode24_alias*/ false);
-    m68k_board_finish(cfg, cp, &q->io);
+    board_io_validate(&q->io, cfg->machine->id);
+    cfg->debugger = debug_init();
 }
 
 void quadra040_idle_lines(config_t *cfg, uint8_t via1_pa) {
@@ -182,12 +183,6 @@ static void quadra040_dafb_irq(void *context, bool active) {
     quadra040_slot_irq_source((config_t *)context, 6, active);
 }
 
-// The DAFB's identity part: the monitor strapped to it.
-static void part_save_dafb_monitor(void *obj, checkpoint_t *cp) {
-    uint8_t monitor = dafb_monitor(((quadra040_t *)obj)->dafb);
-    system_write_checkpoint_data(cp, &monitor, sizeof monitor, "dafb.monitor");
-}
-
 MACHINE_PART_SAVE(dafb_checkpoint, dafb_t)
 MACHINE_PART_LOAD_EXTERN(dafb, dafb_load, dafb_t)
 
@@ -195,15 +190,9 @@ int quadra040_build_dafb(config_t *cfg, checkpoint_t *cp, const quadra040_video_
                          struct scsi_53c96 *scsi96_ext) {
     quadra040_t *q = quadra040_st(cfg);
 
-    // The monitor on the built-in port: the document's on a boot, the one
-    // the board was built with on a restore.
-    uint8_t monitor = cfg->build_opts.builtin_sense;
-    machine_part_begin(cfg, cp, "dafb.monitor");
-    if (cp)
-        system_read_checkpoint_data(cp, &monitor, sizeof monitor, "dafb.monitor");
-    machine_part(cfg, cp, "dafb.monitor", part_save_dafb_monitor, q);
-
-    q->dafb = dafb_init(video->vram_size, monitor);
+    // The monitor on the built-in port, a parameter of the build: the
+    // document's on a boot, the description's on a restore.
+    q->dafb = dafb_init(video->vram_size, cfg->build_opts.builtin_sense);
     if (!q->dafb) {
         LOG(0, "Error: out of memory constructing the built-in video");
         return -1;

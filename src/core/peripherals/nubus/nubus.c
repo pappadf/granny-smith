@@ -13,7 +13,8 @@
 #include "display.h"
 #include "log.h"
 #include "machine_parts.h"
-#include "machine_profile.h" // machine_substrate_t (slot-IRQ routing)
+#include "machine_profile.h" // machine_substrate_t (slot-IRQ routing), the slot holder
+#include "object.h"
 #include "out.h"
 #include "system_internal.h"
 #include "vrom.h"
@@ -358,15 +359,7 @@ bool nubus_slot_entry_check(const nubus_slot_decl_t *slots, const char *model, c
 // image, empty for a generated ROM -- then the card's own state.  The image
 // is always in the block, so a checkpoint restores the card it was saved with
 // whatever ROM files the host offers now.
-static void nubus_card_part_save(void *obj, checkpoint_t *cp) {
-    nubus_card_t *card = obj;
-    bool file_backed = card->rom_chip && card->rom_chip_size;
-    checkpoint_write_string(cp, file_backed ? card->rom_path : NULL);
-    checkpoint_write_blob(cp, file_backed ? card->rom_chip : NULL, file_backed ? (uint32_t)card->rom_chip_size : 0,
-                          "card.rom");
-}
-
-// A card's state, its own part after its ROM's.
+// A card's state: the block of its node, `<slot holder>.slot[N].card`.
 static void nubus_card_state_save(void *obj, checkpoint_t *cp) {
     nubus_card_t *card = obj;
     card->ops->checkpoint_save(card, cp);
@@ -376,22 +369,6 @@ static void nubus_card_state_save(void *obj, checkpoint_t *cp) {
 static void nubus_card_state_load(void *obj, checkpoint_t *cp) {
     nubus_card_t *card = obj;
     card->ops->checkpoint_restore(card, cp);
-}
-
-// Read the ROM a card's block carries: none (*size 0, a generated ROM) or a
-// bounded chip image.  False when the block is malformed.
-static bool read_card_rom(checkpoint_t *cp, int slot, uint8_t **out, size_t *size, char **path) {
-    *out = NULL;
-    *size = 0;
-    *path = checkpoint_read_string(cp, CHECKPOINT_MAX_PATH, "card ROM path");
-    uint32_t n = 0;
-    *out = checkpoint_read_blob(cp, CARD_ROM_MAX, &n, "card.rom");
-    *size = n;
-    if (checkpoint_has_error(cp)) {
-        LOG(0, "Error: the checkpoint's slot $%X card ROM block is malformed", slot);
-        return false;
-    }
-    return true;
 }
 
 // The bus's slot-entry check as a card_entry_check_fn.
@@ -416,9 +393,15 @@ static bool slot_table_valid(slot_opts_t *seated, const nubus_slot_decl_t *slots
     return false;
 }
 
-static void nubus_slots_part_save(void *obj, checkpoint_t *cp) {
-    nubus_bus_t *bus = obj;
-    system_write_checkpoint_data(cp, bus->seated, sizeof(bus->seated), "nubus");
+// The canonical path of a seated card, the key of its block: the slot holder's
+// slot collection, else machine.nubus's (the glue decodes slot space).
+static void nubus_card_key(void *ctx, char *buf, size_t size) {
+    nubus_card_t *card = ctx;
+    struct object *holder = machine_slot_holder(card->bus->cfg, MACHINE_SLOTS_NUBUS, 0);
+    char base[96] = "machine.nubus";
+    if (holder)
+        object_compute_path(holder, base, sizeof base);
+    snprintf(buf, size, "%s.slot[%d].card", base, card->slot);
 }
 
 nubus_bus_t *nubus_init(config_t *cfg, const nubus_slot_decl_t *slots, checkpoint_t *cp) {
@@ -437,11 +420,14 @@ nubus_bus_t *nubus_init(config_t *cfg, const nubus_slot_decl_t *slots, checkpoin
     // which declaration ROM its card runs, and the monitor on its connector
     // -- built-in video takes the build's monitor and connection, a socket's
     // card the monitor its entry chose or its default.  A restore takes the
-    // entries from the bus's own block.
-    machine_part_begin(cfg, cp, "nubus");
-    if (cp) {
-        system_read_checkpoint_data(cp, bus->seated, sizeof(bus->seated), "nubus");
-        if (!slot_table_valid(bus->seated, slots, cfg->machine->id))
+    // definite seats its description gives, as they stand.
+    if (cfg->build_opts.slots_definite) {
+        for (int i = 0; i < cfg->build_opts.n_slots; i++) {
+            const slot_opts_t *e = &cfg->build_opts.slots[i];
+            if (e->slot > 0 && e->slot < NUBUS_MAX_SLOTS)
+                bus->seated[e->slot] = *e;
+        }
+        if (!slot_table_valid(bus->seated, slots, cfg->machine->id) && cp)
             checkpoint_set_error(cp);
     } else if (slots) {
         for (const nubus_slot_decl_t *s = slots; s->slot != 0; s++) {
@@ -479,7 +465,6 @@ nubus_bus_t *nubus_init(config_t *cfg, const nubus_slot_decl_t *slots, checkpoin
             }
         }
     }
-    machine_part(cfg, cp, "nubus", nubus_slots_part_save, bus);
 
     for (int n = 0; slots && n < NUBUS_MAX_SLOTS; n++) {
         slot_opts_t *seat = &bus->seated[n];
@@ -514,25 +499,14 @@ nubus_bus_t *nubus_init(config_t *cfg, const nubus_slot_decl_t *slots, checkpoin
                        : vrom_card_resolvable(kind->id, seat->rom[0] ? seat->rom : NULL) ? ""
                                                                                          : " (Apple's ROM not loaded)");
 
-        // Each card is a part of its own, after the slot table: on a restore
-        // its block gives the declaration ROM it runs, which init takes; the
-        // card's state is a further part, loaded once the machine is built.
-        char part[32];
-        snprintf(part, sizeof part, "nubus.slot.%X", n);
-        machine_part_begin(cfg, cp, part);
-        uint8_t *rom = NULL;
-        char *rom_path = NULL;
-        if (cp && !read_card_rom(cp, n, &rom, &card->restored_rom.size, &rom_path))
-            checkpoint_set_error(cp);
-        card->restored_rom.data = rom;
-        card->restored_rom.path = rom_path;
+        // On a restore the declaration ROM the card ran comes with the
+        // description (the checkpoint carried its bytes); init takes it.
+        card->restored_rom = cfg->build_opts.slot_rom[n];
         // The bus seats the declaration ROM the card's init reads (and owns it)
         int rc = -1;
         if (!kind->declrom_bus_size || declrom_seat(card, kind, seat, cp))
             rc = card->ops->init(card, cfg, cp, seat);
         card->restored_rom = (rom_image_t){0};
-        free(rom);
-        free(rom_path);
         if (rc != 0) {
             // Typically a missing/invalid VROM file or out of memory.  Log
             // it, so a boot-time failure does not manifest later as "the
@@ -543,7 +517,6 @@ nubus_bus_t *nubus_init(config_t *cfg, const nubus_slot_decl_t *slots, checkpoin
                 LOG(0, "Error: the checkpoint's slot $%X card '%s' could not be built", n, kind->id ? kind->id : "?");
                 checkpoint_set_error(cp);
             }
-            machine_part_cancel(cfg);
             free(card->declrom);
             free(card->rom_path);
             free(card->rom_chip);
@@ -553,12 +526,9 @@ nubus_bus_t *nubus_init(config_t *cfg, const nubus_slot_decl_t *slots, checkpoin
             continue;
         }
         bus->cards[n] = card;
-        machine_part(cfg, cp, part, nubus_card_part_save, card);
         // The card's state: loaded over it once the machine is built
-        if (card->ops->checkpoint_save && card->ops->checkpoint_restore) {
-            snprintf(part, sizeof part, "nubus.slot.%X.state", n);
-            machine_part_obj(cfg, cp, part, nubus_card_state_save, nubus_card_state_load, card);
-        }
+        if (card->ops->checkpoint_save && card->ops->checkpoint_restore)
+            machine_part_keyed(cfg, cp, nubus_card_key, card, nubus_card_state_save, nubus_card_state_load, card);
     }
     // The object model's machine.nubus tree is built when the machine becomes
     // the active one (system_install), not here: a build that fails must leave
@@ -734,4 +704,22 @@ void nubus_deassert_irq(nubus_card_t *card) {
     if (!card || !card->bus)
         return;
     nubus_route_slot_irq(card->bus->cfg, card->slot, /*active*/ false);
+}
+
+int nubus_seats(const nubus_bus_t *bus, slot_opts_t *out, int max) {
+    int n = 0;
+    for (int i = 1; bus && i < NUBUS_MAX_SLOTS && n < max; i++)
+        if (bus->seated[i].slot == i)
+            out[n++] = bus->seated[i];
+    return n;
+}
+
+bool nubus_card_rom(const nubus_bus_t *bus, int slot, const uint8_t **data, size_t *size, const char **path) {
+    const nubus_card_t *card = (bus && slot > 0 && slot < NUBUS_MAX_SLOTS) ? bus->cards[slot] : NULL;
+    if (!card || !card->rom_chip || !card->rom_chip_size)
+        return false; // no card, or a generated ROM the build makes again
+    *data = card->rom_chip;
+    *size = card->rom_chip_size;
+    *path = card->rom_path;
+    return true;
 }

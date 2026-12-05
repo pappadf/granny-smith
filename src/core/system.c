@@ -175,6 +175,14 @@ void config_release_image(config_t *cfg, image_t *image) {
 // constructor reaches its devices through the cfg it was given, never through
 // the accessors below, which name the ACTIVE machine.  They assert it.
 static bool s_constructing;
+// The machine system_create is building (NULL between builds): what a
+// class's construct reaches the machine's infrastructure through.
+static config_t *s_building;
+
+config_t *system_building(void) {
+    GS_ASSERTF(s_building, "system_building() outside a build");
+    return s_building;
+}
 #define NOT_DURING_CONSTRUCTION()                                                                                      \
     do {                                                                                                               \
         if (s_constructing)                                                                                            \
@@ -1065,9 +1073,6 @@ static void describe_construction(config_t *cfg) {
     snprintf(d->builtin_monitor, sizeof d->builtin_monitor, "%s", o->builtin_monitor);
 }
 
-MACHINE_PART_SAVE(scheduler_checkpoint_events, struct scheduler)
-MACHINE_PART_LOAD_EXTERN(events, scheduler_restore_events, struct scheduler)
-
 // Put the running machine's memory map back after a build selected its own:
 // the aliases memory_map_select derives, plus the access pair the CPU had
 // chosen, which selection resets to supervisor (a 68000 re-picks it only on a
@@ -1081,24 +1086,28 @@ static void reselect_active_map(uintptr_t *active_read, uintptr_t *active_write)
 }
 
 // The bracket around every substrate teardown: stop the scheduler so no
-// device callback fires mid-teardown, let the family delete what it built
-// (machine_teardown_config_devices does the config_t-owned rest), then free
-// the family's private state.  Tolerates a partially-constructed machine.
+// device callback fires mid-teardown, let the family delete what its
+// construct made beside the engine, then the engine destroys what it built
+// (the family's private state with it).  Tolerates a partially-constructed
+// machine.
 static void machine_teardown_bracket(config_t *cfg) {
     if (cfg->scheduler)
         scheduler_stop(cfg->scheduler);
     if (cfg->machine && cfg->machine->substrate->teardown)
         cfg->machine->substrate->teardown(cfg);
-    free(cfg->machine_context);
+    // What the build engine made, after the family's own teardown; the
+    // family's state is the engine's then (its objects' destroy frees it)
+    if (cfg->machine)
+        machine_build_destroy(cfg, cfg->machine->substrate->build);
     cfg->machine_context = NULL;
 }
 
 // Create an emulator instance for the given machine profile: allocate the
-// config_t, wire the machine descriptor, and call profile->substrate->init().
+// config_t, wire the machine descriptor, and build it (machine_build).
 config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t *opts, checkpoint_t *checkpoint) {
 
     assert(profile != NULL);
-    assert(profile->substrate != NULL && profile->substrate->init != NULL);
+    assert(profile->substrate != NULL && profile->substrate->build != NULL);
     assert(opts != NULL && opts->ram_kb != 0);
     assert(checkpoint != NULL || (opts->rom.data != NULL && opts->rom.size != 0)); // a machine has its ROM
 
@@ -1131,19 +1140,22 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // from the checkpoint's description (system_checkpoint_load).
     storage_configure(cfg);
 
-    // Delegate all machine-specific initialisation to the profile.  The substrate
-    // builds every device and registers its own object nodes against cfg; the
-    // object-model root that wraps them is installed later, by system_install
-    // (root_install), so init never touches the root.  A
-    // non-zero return means the machine could not be built (the only cause
-    // today is an allocation failure); tear down whatever it managed and
-    // report the failure rather than handing back a half-built config.  Every
-    // teardown tolerates a partially-constructed machine -- each guards its
-    // machine_context -- which is what makes this safe to call here.
+    // Build the machine (machine_build.h): the family's objects and its own
+    // construct register their object nodes against cfg; the object-model
+    // root that wraps them is installed later, by system_install
+    // (root_install), so the build never touches the root.  A non-zero return
+    // means the machine could not be built (an allocation failure, a resource
+    // gone); tear down whatever was made and report the failure rather than
+    // handing back a half-built config.  Every teardown tolerates a
+    // partially-constructed machine, which is what makes this safe here.
     s_constructing = true;
+    s_building = cfg;
     event_hold(1);
-    if (profile->substrate->init(cfg, checkpoint) != 0) {
+    int built = machine_build(cfg, checkpoint, profile->substrate->build,
+                              &(machine_build_params_t){.profile = profile, .opts = &cfg->build_opts});
+    if (built != 0) {
         s_constructing = false;
+        s_building = NULL;
         event_hold(0);
         LOG(0, "Error: failed to construct %s", profile->name);
         machine_teardown_bracket(cfg);
@@ -1195,15 +1207,19 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // because it wants the scheduler.
     cfg->host_input = host_input_init(cfg, cfg->scheduler);
 
-    // The event queue is the checkpoint's last part, restored once every
-    // event source has been constructed and registered its types.
-    machine_part_obj(cfg, checkpoint, "events", scheduler_checkpoint_events_part, part_load_events, cfg->scheduler);
-    // EVKEY
-    //  A restore: the machine is built; load every part over it, the event
-    //  queue last.
-    if (checkpoint)
+    // A restore: the machine is built; load every part over it.  The event
+    // queue is the scheduler's block, so nothing that loads may post or cancel
+    // an event (it would land in, or be lost from, the queue the scheduler
+    // loads).
+    if (checkpoint) {
+        cfg->restore_media = opts->media;
+        scheduler_freeze_queue(cfg->scheduler, true);
         machine_parts_load(cfg, checkpoint);
+        scheduler_freeze_queue(cfg->scheduler, false);
+        cfg->restore_media = NULL;
+    }
     s_constructing = false;
+    s_building = NULL;
     event_hold(0);
 
     // The fast-path aliases go back to the active machine's (none: a boot or
@@ -1795,13 +1811,72 @@ static void write_description(config_t *cfg, checkpoint_t *cp) {
     rom_identity_t id;
     rom_identify_data(rom, rom_size, &id);
     snprintf(d.rom_id, sizeof d.rom_id, "%s", id.id);
-    checkpoint_write_description(cp, &d, sizeof d);
+    // The expansion slots as the machine was built, and the ROM each card
+    // runs: always carried, since a card's ROM is small and the offers it was
+    // found among are the host's, not the checkpoint's.
+    const uint8_t *card_rom[MACHINE_SLOTS_MAX] = {0};
+    memset(d.slots, 0, sizeof d.slots);
+    memset(d.slot_roms, 0, sizeof d.slot_roms);
+    d.n_slots = cfg->nubus ? nubus_seats(cfg->nubus, d.slots, MACHINE_SLOTS_MAX)
+                : cfg->pci ? pci_seats(cfg->pci, d.slots, MACHINE_SLOTS_MAX)
+                           : 0;
+    for (int slot = 1, r = 0; slot < MACHINE_SLOTS_MAX; slot++) {
+        const uint8_t *data = NULL;
+        size_t size = 0;
+        const char *path = NULL;
+        bool has = cfg->nubus ? nubus_card_rom(cfg->nubus, slot, &data, &size, &path)
+                   : cfg->pci ? pci_slot_rom(cfg->pci, slot, &data, &size)
+                              : false;
+        if (!has)
+            continue;
+        slot_rom_desc_t *e = &d.slot_roms[r];
+        e->slot = slot;
+        e->size = size;
+        e->crc64 = codec_crc64(0, data, size);
+        snprintf(e->path, sizeof e->path, "%s", path ? path : "");
+        card_rom[r++] = data;
+    }
+    // The media: the description's section after the fixed part
+    // (checkpoint_images.h), which reopens the ejected ones to describe them
+    uint8_t *media = NULL;
+    size_t media_len = 0;
+    media_save_t *ms = media_save_begin(cfg, &media, &media_len);
+    // The description: the media section's length, the media, the fixed part
+    // (so a reader can tell the media -- host bookkeeping, paths and delta
+    // instances -- from the machine's construction facts)
+    uint32_t ml = (uint32_t)media_len;
+    uint8_t *desc = ms ? malloc(sizeof ml + media_len + sizeof d) : NULL;
+    if (!desc) {
+        LOG(0, "Error: cannot describe the machine's media for the checkpoint");
+        free(media);
+        media_save_end(ms, NULL);
+        checkpoint_set_error(cp);
+        return;
+    }
+    memcpy(desc, &ml, sizeof ml);
+    memcpy(desc + sizeof ml, media, media_len);
+    memcpy(desc + sizeof ml + media_len, &d, sizeof d);
+    checkpoint_write_description(cp, desc, sizeof ml + media_len + sizeof d);
+    free(desc);
+    free(media);
+    for (int r = 0; r < MACHINE_SLOTS_MAX && d.slot_roms[r].slot; r++) {
+        bool seen = false; // two cards running one ROM carry it once
+        for (int q = 0; q < r && !seen; q++)
+            seen = d.slot_roms[q].size == d.slot_roms[r].size && d.slot_roms[q].crc64 == d.slot_roms[r].crc64;
+        if (seen)
+            continue;
+        char cid[64];
+        rom_content_id(cid, sizeof cid, d.slot_roms[r].size, d.slot_roms[r].crc64);
+        checkpoint_write_embedded(cp, cid, card_rom[r], (size_t)d.slot_roms[r].size);
+    }
     bool hint_persists = path_persists(d.rom_path) && (!d.rom_path2[0] || path_persists(d.rom_path2));
     if (rom && (checkpoint_get_kind(cp) == CHECKPOINT_KIND_CONSOLIDATED || !hint_persists)) {
         char cid[64];
         rom_content_id(cid, sizeof cid, d.rom_size, d.rom_crc64);
         checkpoint_write_embedded(cp, cid, rom, rom_size);
     }
+    // Each ejected medium's storage, a file of the checkpoint's own
+    media_save_end(ms, cp);
 }
 
 // Save current machine state to a checkpoint file.
@@ -1845,6 +1920,21 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
     return STATUS_OK;
 }
 
+// The largest card ROM a description may name (a PCI expansion ROM is at most
+// 256 KB; a NuBus declaration ROM chip less).
+#define SLOT_CARD_ROM_MAX (256u * 1024u)
+
+// Free the card ROMs read_description gave a restore's build options.
+static void machine_build_opts_free_slot_roms(machine_build_opts_t *o) {
+    for (int i = 0; i < MACHINE_SLOTS_MAX; i++) {
+        free((void *)o->slot_rom[i].data);
+        free((void *)o->slot_rom[i].path);
+        o->slot_rom[i] = (rom_image_t){0};
+    }
+    media_list_free(o->media);
+    o->media = NULL;
+}
+
 // Read a checkpoint's description into build options: the model to build,
 // its RAM, its floppy drives, options, storage and built-in monitor, and
 // its ROM -- the bytes the checkpoint carries, else the file the machine was
@@ -1857,9 +1947,27 @@ static const hw_profile_t *read_description(checkpoint_t *cp, const char *filena
     *o = machine_build_opts_default();
     *rom = NULL;
     size_t len = 0;
-    machine_description_t *d = checkpoint_read_description(cp, &len);
-    if (!d || len != sizeof *d) {
+    uint8_t *raw = checkpoint_read_description(cp, &len);
+    // [media length][media][the fixed part] (write_description)
+    uint32_t media_len = 0;
+    if (raw && len >= sizeof media_len)
+        memcpy(&media_len, raw, sizeof media_len);
+    if (!raw || len < sizeof media_len || media_len > len - sizeof media_len ||
+        len - sizeof media_len - media_len != sizeof(machine_description_t)) {
         LOG_WITH(cat, 0, "Error: checkpoint %s has no machine description this build reads", filename);
+        free(raw);
+        return NULL;
+    }
+    machine_description_t *d = malloc(sizeof *d);
+    if (!d) {
+        free(raw);
+        return NULL;
+    }
+    memcpy(d, raw + sizeof media_len + media_len, sizeof *d);
+    o->media = media_list_parse(raw + sizeof media_len, media_len);
+    free(raw);
+    if (!o->media) {
+        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: its list of media is corrupt", filename);
         free(d);
         return NULL;
     }
@@ -1885,6 +1993,7 @@ static const hw_profile_t *read_description(checkpoint_t *cp, const char *filena
         why = "its ROM is not the model's ROM size";
     if (why) {
         LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: %s ('%s')", filename, why, d->model);
+        machine_build_opts_free_slot_roms(o);
         free(d);
         return NULL;
     }
@@ -1909,6 +2018,7 @@ static const hw_profile_t *read_description(checkpoint_t *cp, const char *filena
                  "and %s%s no longer holds",
                  filename, d->rom_id[0] ? d->rom_id : "unknown", (unsigned long long)d->rom_size,
                  d->rom_path[0] ? d->rom_path : "(no file)", d->rom_path2[0] ? " (with its pair)" : "");
+        machine_build_opts_free_slot_roms(o);
         free(bytes);
         free(d);
         return NULL;
@@ -1938,6 +2048,54 @@ static const hw_profile_t *read_description(checkpoint_t *cp, const char *filena
     o->builtin_sense = d->builtin_sense;
     o->builtin_connected = d->builtin_connected != 0;
     snprintf(o->builtin_monitor, sizeof o->builtin_monitor, "%s", d->builtin_monitor);
+    // The slots as the saved machine was built: its definite seats, which the
+    // buses take as they stand, and the ROM each card ran.
+    if (d->n_slots < 0 || d->n_slots > MACHINE_SLOTS_MAX) {
+        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: its slot table is corrupt", filename);
+        machine_build_opts_free_slot_roms(o);
+        free(bytes);
+        free(d);
+        return NULL;
+    }
+    o->slots_definite = true;
+    o->n_slots = d->n_slots;
+    memcpy(o->slots, d->slots, sizeof o->slots);
+    for (int i = 0; i < o->n_slots; i++) {
+        slot_opts_t *e = &o->slots[i];
+        e->card[sizeof e->card - 1] = '\0';
+        e->video_mode[sizeof e->video_mode - 1] = '\0';
+        e->custom_mode[sizeof e->custom_mode - 1] = '\0';
+        e->rom[sizeof e->rom - 1] = '\0';
+        e->monitor[sizeof e->monitor - 1] = '\0';
+        if (e->n_options < 0 || e->n_options > SLOT_OPTIONS_MAX)
+            e->n_options = 0;
+        for (int k = 0; k < e->n_options; k++) {
+            e->options[k].key[sizeof e->options[k].key - 1] = '\0';
+            e->options[k].value[sizeof e->options[k].value - 1] = '\0';
+        }
+    }
+    for (int r = 0; r < MACHINE_SLOTS_MAX && d->slot_roms[r].slot; r++) {
+        slot_rom_desc_t *e = &d->slot_roms[r];
+        e->path[sizeof e->path - 1] = '\0';
+        char cid[64];
+        rom_content_id(cid, sizeof cid, e->size, e->crc64);
+        uint8_t *card = (e->slot > 0 && e->slot < MACHINE_SLOTS_MAX && e->size && e->size <= SLOT_CARD_ROM_MAX &&
+                         !o->slot_rom[e->slot].data)
+                            ? malloc((size_t)e->size)
+                            : NULL;
+        if (!card || !checkpoint_read_embedded(cp, cid, card, (size_t)e->size) ||
+            codec_crc64(0, card, (size_t)e->size) != e->crc64) {
+            LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: it does not carry slot %d's card ROM", filename,
+                     e->slot);
+            free(card);
+            machine_build_opts_free_slot_roms(o);
+            free(bytes);
+            free(d);
+            return NULL;
+        }
+        o->slot_rom[e->slot] =
+            (rom_image_t){.data = card, .size = (size_t)e->size, .path = e->path[0] ? strdup(e->path) : NULL};
+    }
     *rom = bytes;
     free(d);
     return profile;
@@ -1966,7 +2124,9 @@ int system_checkpoint_load(const char *filename) {
     // 1. Validate, with the running machine untouched: the file's header,
     // build and index (checkpoint_open_read), the description and the ROM it
     // names (read_description), the framing of every part, and every image
-    // the checkpoint names (opened read-only).  A failure here is the common
+    // the checkpoint names (opened read-only), and -- for a family the build
+    // engine builds -- a block for every object the description makes, each
+    // one its class can read (machine_validate).  A failure here is the common
     // one -- a file damaged, an image gone or changed -- and changes nothing.
     log_category_t *cat = log_register_category("ckpt");
     checkpoint_t *checkpoint = checkpoint_open_read(filename);
@@ -1977,9 +2137,13 @@ int system_checkpoint_load(const char *filename) {
     machine_build_opts_t build_opts;
     uint8_t *rom = NULL;
     const hw_profile_t *profile = read_description(checkpoint, filename, &build_opts, &rom);
-    if (!profile || !checkpoint_validate_records(checkpoint) || !mac_checkpoint_probe_images(checkpoint)) {
+    if (!profile || !checkpoint_validate_records(checkpoint) ||
+        !mac_checkpoint_probe_images(checkpoint, build_opts.media) ||
+        !machine_validate(checkpoint, profile->substrate->build,
+                          &(machine_build_params_t){.profile = profile, .opts = &build_opts})) {
         LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored; the running machine is untouched", filename);
         free(rom);
+        machine_build_opts_free_slot_roms(&build_opts);
         checkpoint_close(checkpoint);
         return -1;
     }
@@ -1990,6 +2154,7 @@ int system_checkpoint_load(const char *filename) {
     system_replace_begin();
     config_t *new_config = system_create(profile, &build_opts, checkpoint);
     free(rom); // copied into the ROM region
+    machine_build_opts_free_slot_roms(&build_opts); // the cards copied theirs; the media are open
     // A part no constructor read belongs to a machine other than the one
     // built.
     const char *unread = new_config ? checkpoint_unread_part(checkpoint) : NULL;

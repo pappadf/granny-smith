@@ -26,7 +26,7 @@ static void floppy_notify_present(floppy_t *floppy, int drive, bool present);
 
 // Forward declarations — class descriptors are at the bottom of the file but
 // floppy_init / floppy_delete reference them.
-static const class_desc_t *floppy_class_for(int type);
+const class_desc_t *floppy_class_for(int type);
 static const class_desc_t floppy_drive_class;
 static const class_desc_t floppy_drives_collection_class;
 static const class_desc_t floppy_controller_class;
@@ -1097,11 +1097,10 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
 
     // Object-tree binding — instance_data is the floppy itself; the
     // drives collection child and per-drive entries follow.
-    floppy->object = object_new(floppy_class_for(floppy->type), floppy, "floppy");
+    floppy->object = object_claim(floppy_class_for(floppy->type), floppy, "floppy", machine_object());
     if (floppy->object) {
         object_set_label(floppy->object, "Floppy");
         object_set_order(floppy->object, OBJ_ORDER_FLOPPY);
-        object_attach(machine_object(), floppy->object);
         floppy->controller_object = object_new(&floppy_controller_class, floppy, "controller");
         if (floppy->controller_object) {
             object_set_category(floppy->controller_object, M_CAT_ADVANCED);
@@ -1446,14 +1445,35 @@ static void floppy_class_life_save(void *self, checkpoint_t *cp) {
 static void floppy_class_life_load(void *self, checkpoint_t *cp) {
     floppy_load((floppy_t *)self, cp);
 }
-static const object_life_t floppy_class_life = {.save = floppy_class_life_save, .load = floppy_class_life_load};
+// The board's /RESET net reaches it (object_life_t.reset)
+static void floppy_class_life_reset(void *self) {
+    floppy_reset((floppy_t *)self);
+}
+static const object_life_t floppy_class_life = {
+    .save = floppy_class_life_save, .load = floppy_class_life_load, .reset = floppy_class_life_reset};
 
 // One class per controller chip, over the same members: the IWM, the SWIM,
 // and (until their families carry their own controller cells) the drives
 // the SWIM III and New Age boards hang off their I/O chips.
+// Built by the engine (machine_build.h): its drives over the machine's image
+// list (config_images).
+static void *floppy_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    const floppy_params_t *p = params;
+    return floppy_init(p->type, cfg->scheduler, p->n_drives, config_images(cfg));
+}
+static void floppy_build_destroy(void *state, struct config *cfg) {
+    if (cfg->floppy == state)
+        cfg->floppy = NULL;
+    floppy_delete(state);
+}
+static const object_build_ops_t floppy_build = {.construct = floppy_build_construct, .destroy = floppy_build_destroy};
+
 #define FLOPPY_CLASS(var, class_name, class_doc)                                                                       \
     static const class_desc_t var = {                                                                                  \
         .life = &floppy_class_life,                                                                                    \
+        .build = &floppy_build,                                                                                        \
+        .params_size = sizeof(floppy_params_t),                                                                        \
         .name = class_name,                                                                                            \
         .role = "floppy_controller",                                                                                   \
         .members = floppy_members,                                                                                     \
@@ -1466,7 +1486,7 @@ FLOPPY_CLASS(floppy_swim3_class, "swim3", "The SWIM III floppy controller cell a
 FLOPPY_CLASS(floppy_new_age_class, "new_age", "The New Age floppy controller and its drive");
 
 // The class of a controller of `type`.
-static const class_desc_t *floppy_class_for(int type) {
+const class_desc_t *floppy_class_for(int type) {
     switch (type) {
     case FLOPPY_TYPE_IWM:
         return &floppy_iwm_class;

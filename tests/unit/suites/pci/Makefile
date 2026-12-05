@@ -10,7 +10,7 @@
 TEST_NAME    := pci
 TEST_SRCS    := test.c
 TEST_HARNESS := none
-STUBS        := assert checkpoint prom
+STUBS        := assert checkpoint prom machine_object
 EXTRA_SRCS   := ../../../../src/core/peripherals/pci/pci.c \
                 ../../../../src/core/peripherals/card_registry.c \
                 ../../../../src/core/object/value.c \

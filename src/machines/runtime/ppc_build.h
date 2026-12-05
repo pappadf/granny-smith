@@ -5,8 +5,8 @@
 // The construction prefix every PowerPC Macintosh family shares (PDM, TNT,
 // Gossamer): the memory map, the CPU and the scheduler on the PPC seam; the
 // low-speed spine (RTC, SCC, AppleTalk, ImageWriter, VIA1); and ADB with the
-// behavioral Cuda on that VIA1.  The 68k twin is m68k_board_build_core /
-// m68k_board_build_lowspeed (m68k_board.c).
+// behavioral Cuda on that VIA1.  The 68k twin is m68k_board_core_children /
+// _construct / _connect (m68k_board.c).
 //
 // Each step registers its checkpoint parts as it builds them, with the same
 // names in the same order the families used, so a checkpoint's layout is
@@ -53,13 +53,34 @@ typedef struct ppc_lowspeed_opts {
 
 // === Operations =============================================================
 
-// Memory map, CPU and scheduler, with the timebase bound.  Returns 0, or -1
-// (logged) when the CPU cannot be built.
-int ppc_build_core(struct config *cfg, checkpoint_t *cp, const ppc_core_opts_t *o);
+// --- Built by the engine (machine_build.h) ----------------------------------
 
-// RTC, SCC, the AppleTalk connection, the ImageWriter and VIA1 at its idle
-// input levels (PB3 Cuda TREQ and the CA1/CB1/CB2 lines high).
-void ppc_build_lowspeed(struct config *cfg, checkpoint_t *cp, const ppc_lowspeed_opts_t *o);
+// The objects every PowerPC board has, in the order they are built: memory
+// (no bus-error watchdog: unanswered reads float to $FF), cpu (the profile's
+// core), scheduler (`cpi`), rtc, serial (the SCC) and via1 -- the last three
+// cells of the board's I/O chip, which the family moves under it: `place`,
+// that chip's path under the machine node (object_emit_child_at).
+struct object;
+struct object_emit;
+struct machine_build_params;
+void ppc_core_children(struct object_emit *e, const struct machine_build_params *p, uint32_t cpi, const char *place);
+
+// The family construct's first step: the machine's view of those objects
+// (cfg->rtc, scc, via1), the page filler for host-backed regions, the board's
+// identity straps and the timebase (`core`), the SCC's clocks and VIA1's
+// exact clock and idle input levels (PB3 Cuda TREQ and the CA1/CB1/CB2 lines
+// high), and the AppleTalk connection on the SCC's LocalTalk channel with
+// the ImageWriter -- before the board's devices, which may bind to it.
+// `machine` is the machine node.
+void ppc_core_construct(struct config *cfg, struct object *machine, const ppc_core_opts_t *core,
+                        const ppc_lowspeed_opts_t *lowspeed);
+
+// The family connect's share: the SCC's and VIA1's handlers.
+void ppc_core_connect(struct config *cfg, const ppc_lowspeed_opts_t *lowspeed);
+
+// Before the engine destroys them: the AppleTalk connection and the printers
+// go before the SCC, and the machine's view of the core objects goes.
+void ppc_core_teardown(struct config *cfg);
 
 // ADB and the behavioral Cuda on VIA1 (Mode3Clock tick on).  Returns the
 // Cuda, or NULL (logged) when it cannot be built.

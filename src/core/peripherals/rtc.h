@@ -165,4 +165,14 @@ void rtc_pram_reset(rtc_t *rtc);
 // the node's path, machine_part_object).
 struct object *rtc_object(rtc_t *self);
 
+// The RTC as the build engine makes it (machine_build.h): extended (the
+// 256-byte PRAM) or not, and its factory defaults.  Its VIA is connected by
+// the board (rtc_set_via).
+typedef struct rtc_params {
+    bool extended;
+    const pram_defaults_t *defaults;
+} rtc_params_t;
+struct class_desc;
+extern const struct class_desc rtc_class;
+
 #endif // RTC_H

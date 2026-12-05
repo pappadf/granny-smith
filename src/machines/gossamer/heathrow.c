@@ -664,7 +664,7 @@ static const pci_device_ops_t hr_pci_ops = {
     .name = hr_pci_name,
 };
 
-void gos_heathrow_pci_attach(config_t *cfg, checkpoint_t *cp) {
+void gos_heathrow_pci_attach(config_t *cfg) {
     gossamer_state_t *st = gos_st(cfg);
     hr_io_bind(cfg);
     st->heathrow_if.read_uint8 = hr_read8;
@@ -681,8 +681,7 @@ void gos_heathrow_pci_attach(config_t *cfg, checkpoint_t *cp) {
     st->heathrow_dev.priv = cfg;
     pci_cfg_reset(&st->heathrow_dev);
     pci_bar_backing_iface(&st->heathrow_dev, 0, &st->heathrow_if, cfg);
-    pci_bus_add_device(st->bus, &st->heathrow_dev, GOS_DEV_HEATHROW);
-    pci_device_part(cfg, cp, &st->heathrow_dev, "pci.heathrow");
+    pci_bus_add_device(st->bus, &st->heathrow_dev, GOS_DEV_HEATHROW); // its header: the heathrow node's block
 }
 
 // ============================================================

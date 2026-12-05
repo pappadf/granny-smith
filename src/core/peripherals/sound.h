@@ -70,4 +70,9 @@ unsigned sound_get_sample_rate(const sound_t *sound);
 struct object;
 struct object *sound_object(sound_t *sound);
 
+// How the build engine makes the PWM (machine_build.h): the node's class is
+// sound_class_named("pwm_sound").
+struct object_build_ops;
+extern const struct object_build_ops sound_build_ops;
+
 #endif // SOUND_H

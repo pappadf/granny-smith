@@ -79,15 +79,16 @@ static void machine_free(config_t *cfg) {
     free(cfg);
 }
 
-// Build one device as the part `name`: open the part, construct (reading the
-// block on a restore), register.
+// The part-load half of a uint32_t device.
+static void load_u32(void *obj, checkpoint_t *cp) {
+    system_read_checkpoint_data(cp, obj, sizeof(uint32_t));
+}
+
+// Build one device as the part `name`: built at `power_on`, its block loaded
+// over it once the machine is built (machine_parts_load) on a restore.
 static void build_device(config_t *cfg, checkpoint_t *cp, const char *name, uint32_t *dev, uint32_t power_on) {
-    machine_part_begin(cfg, cp, name);
-    if (cp)
-        system_read_checkpoint_data(cp, dev, sizeof *dev);
-    else
-        *dev = power_on;
-    machine_part(cfg, cp, name, save_u32, dev);
+    *dev = power_on;
+    machine_part_obj(cfg, cp, name, save_u32, load_u32, dev);
 }
 
 // Save a machine of parts `names` holding `values`.
@@ -113,10 +114,9 @@ static bool restore_machine(const char *const *names, uint32_t *out, int n) {
     if (!cp)
         return false;
     config_t *cfg = machine_new();
-    for (int i = 0; i < n; i++) {
-        out[i] = 0xDEADBEEFu;
+    for (int i = 0; i < n; i++)
         build_device(cfg, cp, names[i], &out[i], 0);
-    }
+    machine_parts_load(cfg, cp);
     bool ok = !checkpoint_has_error(cp) && checkpoint_unread_part(cp) == NULL;
     checkpoint_close(cp);
     machine_free(cfg);
@@ -163,9 +163,9 @@ TEST(same_machine_round_trips) {
     remove(CP_PATH);
 }
 
-// A machine whose second part differs fails there, and that part's constructor
-// is not handed the saved second part's bytes: the name is looked up first,
-// and after the error every read returns zeros.
+// A machine whose second part differs fails there, and that part is not
+// handed the saved second part's bytes: the name is looked up first, and the
+// loads stop at the error.
 TEST(mismatched_part_fails_before_its_block_is_read) {
     save_machine(ABC, VALUES, 3);
     static const char *const AXC[] = {"a", "x", "c"};
@@ -177,8 +177,8 @@ TEST(mismatched_part_fails_before_its_block_is_read) {
     remove(CP_PATH);
 }
 
-// Two equal-sized parts built in the other order: each constructor finds its
-// own part by name, so the machine restores exactly.  (Positional parts once
+// Two equal-sized parts built in the other order: each load finds its own
+// part by name, so the machine restores exactly.  (Positional parts once
 // made a machine that built its image list after the floppy that resolved
 // media out of it restore wrongly.)
 TEST(reordered_construction_restores_by_name) {
@@ -223,11 +223,6 @@ TEST(truncated_checkpoint_fails) {
 }
 
 // === Parts loaded over the machine as built =================================
-
-// The part-load half of a uint32_t device.
-static void load_u32(void *obj, checkpoint_t *cp) {
-    system_read_checkpoint_data(cp, obj, sizeof(uint32_t));
-}
 
 // A device's power-on step: its power-on value.
 static void power_on_u32(void *obj) {

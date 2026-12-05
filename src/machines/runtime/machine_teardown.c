@@ -6,6 +6,7 @@
 // contract and for why the ordering is load-bearing.
 
 #include "machine_teardown.h"
+#include "machine_build.h"
 
 #include "adb.h"
 #include "appletalk.h"
@@ -33,31 +34,31 @@ void machine_teardown_config_devices(config_t *cfg) {
     // in every family.  A family whose Cuda or Egret holds the adb frees that
     // first; one that orders the floppy against its own devices (the DBDMA
     // of PDM/TNT/Gossamer, the AV's New Age) frees it itself and leaves NULL.
-    if (cfg->floppy) {
+    if (cfg->floppy && !machine_build_owns(cfg, cfg->floppy)) {
         floppy_delete(cfg->floppy);
         cfg->floppy = NULL;
     }
-    if (cfg->adb) {
+    if (cfg->adb && !machine_build_owns(cfg, cfg->adb)) {
         adb_delete(cfg->adb);
         cfg->adb = NULL;
     }
-    if (cfg->scsi) {
+    if (cfg->scsi && !machine_build_owns(cfg, cfg->scsi)) {
         scsi_delete(cfg->scsi);
         cfg->scsi = NULL;
     }
     // A family that orders its second bus against its own devices frees it
     // itself (TNT, MCU); this catches the rest.
-    if (cfg->scsi2) {
+    if (cfg->scsi2 && !machine_build_owns(cfg, cfg->scsi2)) {
         scsi_delete(cfg->scsi2);
         cfg->scsi2 = NULL;
     }
     // NULL on the single-VIA machines (MDU, OSS, AV, and the three PowerPC
     // families) -- they simply pass through.
-    if (cfg->via2) {
+    if (cfg->via2 && !machine_build_owns(cfg, cfg->via2)) {
         via_delete(cfg->via2);
         cfg->via2 = NULL;
     }
-    if (cfg->via1) {
+    if (cfg->via1 && !machine_build_owns(cfg, cfg->via1)) {
         via_delete(cfg->via1);
         cfg->via1 = NULL;
     }
@@ -72,11 +73,11 @@ void machine_teardown_config_devices(config_t *cfg) {
     // Its sessions close as a server sees a Mac vanish; the network stays.
     atalk_conn_delete(cfg->atalk);
     cfg->atalk = NULL;
-    if (cfg->scc) {
+    if (cfg->scc && !machine_build_owns(cfg, cfg->scc)) {
         scc_delete(cfg->scc);
         cfg->scc = NULL;
     }
-    if (cfg->rtc) {
+    if (cfg->rtc && !machine_build_owns(cfg, cfg->rtc)) {
         rtc_delete(cfg->rtc);
         cfg->rtc = NULL;
     }
@@ -88,15 +89,15 @@ void machine_teardown_config_devices(config_t *cfg) {
     // value and does not run -- so this order is the safe one, and it is the
     // one the invariant wants: everything that can reference the scheduler is
     // gone before the scheduler is.
-    if (cfg->cpu) {
+    if (cfg->cpu && !machine_build_owns(cfg, cfg->cpu)) {
         cpu_delete(cfg->cpu);
         cfg->cpu = NULL;
     }
-    if (cfg->ppc) {
+    if (cfg->ppc && !machine_build_owns(cfg, cfg->ppc)) {
         ppc_delete(cfg->ppc);
         cfg->ppc = NULL;
     }
-    if (cfg->scheduler) {
+    if (cfg->scheduler && !machine_build_owns(cfg, cfg->scheduler)) {
         // Events sourced on the MACHINE rather than on a device are dropped
         // here, because this is their owner's destructor.
         //
@@ -129,7 +130,7 @@ void machine_teardown_config_devices(config_t *cfg) {
         scheduler_delete(cfg->scheduler);
         cfg->scheduler = NULL;
     }
-    if (cfg->memory_map) {
+    if (cfg->memory_map && !machine_build_owns(cfg, cfg->memory_map)) {
         memory_map_delete(cfg->memory_map);
         cfg->memory_map = NULL;
     }

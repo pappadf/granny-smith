@@ -151,15 +151,20 @@ void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint);
 // Free all resources associated with a scheduler instance
 void scheduler_delete(struct scheduler *s);
 
-// Save scheduler state to a checkpoint (everything but the event queue).
+// Save the scheduler's block: its counters, then the event queue (the events
+// of saved types).  scheduler_load reads both back.
 void scheduler_checkpoint(struct scheduler *restrict s, checkpoint_t *checkpoint);
 
-// Save / restore the event queue.  It is the LAST block of a machine
-// checkpoint: system_create restores it once the whole machine -- every event
-// source -- exists, so every saved event binds as it is read, or the restore
-// fails.
+// The two halves of the block, for the unit suite: the queue alone.  A restore
+// reads the queue once the whole machine is built, so every saved event's
+// type is registered and binds as it is read, or the restore fails.
 void scheduler_checkpoint_events(struct scheduler *restrict s, checkpoint_t *checkpoint);
 void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkpoint);
+
+// While a restored machine's blocks load, the queue is the scheduler's block:
+// no load and no restore step posts or cancels an event (an assertion; a
+// release build logs it).  system_create freezes it around the loads.
+void scheduler_freeze_queue(struct scheduler *s, bool frozen);
 
 // === Operations ===
 
@@ -412,5 +417,16 @@ void cpu_reschedule(struct scheduler *s);
 // the node's path).
 struct object;
 struct object *scheduler_object(struct scheduler *s);
+
+// The scheduler as the build engine makes it (machine_build.h): over the
+// machine's main CPU (built before it; its construct publishes
+// cfg->main_cpu_if), at the model's clock and CPI (0: the default).  Its
+// construct sets cfg->scheduler.
+typedef struct scheduler_params {
+    uint32_t frequency;
+    uint32_t cpi;
+} scheduler_params_t;
+struct class_desc;
+extern const struct class_desc scheduler_class;
 
 #endif // SCHEDULE_H

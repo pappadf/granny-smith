@@ -305,7 +305,24 @@ static void mouse_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t mouse_life = {.save = mouse_life_save, .load = mouse_life_load};
 
-static const class_desc_t mouse_object_class = {
+// Built by the engine (machine_build.h): the board connects it to the SCC
+// and the VIA it signals (mouse_set_ports).
+static void *mouse_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)params;
+    mouse_t *mouse = mouse_init(cfg->scheduler, NULL, NULL);
+    if (mouse)
+        mouse_attach_object(mouse, object_parent(self), object_name(self));
+    return mouse;
+}
+static void mouse_build_destroy(void *state, struct config *cfg) {
+    if (cfg->mouse == state)
+        cfg->mouse = NULL;
+    mouse_delete(state);
+}
+static const object_build_ops_t mouse_build = {.construct = mouse_build_construct, .destroy = mouse_build_destroy};
+
+const class_desc_t mouse_object_class = {
+    .build = &mouse_build,
     .name = "quadrature_mouse",
     .doc = "The quadrature mouse: motion counts and the button, on the SCC and the VIA",
     .life = &mouse_life,
@@ -315,8 +332,13 @@ static const class_desc_t mouse_object_class = {
 struct object *mouse_attach_object(mouse_t *mouse, struct object *parent, const char *name) {
     if (!mouse || !parent || mouse->object)
         return mouse ? mouse->object : NULL;
-    mouse->object = object_new(&mouse_object_class, mouse, name);
-    if (mouse->object)
-        object_attach(parent, mouse->object);
+    mouse->object = object_claim(&mouse_object_class, mouse, name, parent);
     return mouse->object;
+}
+
+void mouse_set_ports(mouse_t *mouse, scc_t *scc, via_t *via) {
+    if (!mouse)
+        return;
+    mouse->scc = scc;
+    mouse->via = via;
 }

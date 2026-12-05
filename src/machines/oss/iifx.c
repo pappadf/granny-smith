@@ -10,6 +10,7 @@
 #include "m68k_board_overlay.h"
 #include "mac_host_io.h"
 #include "machine.h"
+#include "machine_build.h"
 #include "machine_teardown.h"
 #include "slot_tables.h"
 #include "system_internal.h"
@@ -288,7 +289,6 @@ static inline iifx_state_t *iifx_st(config_t *cfg) {
 }
 
 // Forward declarations for profile callbacks.
-static int iifx_init(config_t *cfg, checkpoint_t *checkpoint);
 static void iifx_teardown(config_t *cfg);
 static void iifx_bus_reset(config_t *cfg);
 static void iifx_memory_layout_init(config_t *cfg);
@@ -1433,41 +1433,70 @@ static void iifx_board_load(void *self, checkpoint_t *cp) {
 
 static const object_life_t iifx_board_life = {.save = iifx_board_save, .load = iifx_board_load};
 
+// The board's state is the family's (config_t.machine_context): made with
+// its node, freed with it once the devices it holds are gone (iifx_teardown).
+static void *iifx_board_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    iifx_state_t *st = calloc(1, sizeof(*st));
+    if (!st) {
+        LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
+        return NULL;
+    }
+    st->cfg = cfg;
+    st->board_object = self;
+    cfg->machine_context = st;
+    return st;
+}
+
+static void iifx_board_destroy(void *state, config_t *cfg) {
+    iifx_state_t *st = state;
+    object_destroy(&st->board_object);
+    if (cfg->machine_context == st)
+        cfg->machine_context = NULL;
+    free(st);
+}
+
+static const object_build_ops_t iifx_board_build = {.construct = iifx_board_construct, .destroy = iifx_board_destroy};
+
 static const class_desc_t iifx_board_class = {
+    .build = &iifx_board_build,
     .name = "iifx_board",
     .doc = "The IIfx's FMC decoder: the ROM overlay and invert, the OSS-extension RAM, the machine-ID register",
     .life = &iifx_board_life,
 };
 
-// Initializes a Macintosh IIfx machine.
-static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
-    iifx_state_t *st = calloc(1, sizeof(*st));
-    if (!st) {
-        LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return -1;
-    }
-    cfg->machine_context = st;
-    st->cfg = cfg;
-    st->board_object = object_attach_new(machine_object(), &iifx_board_class, st, "board", NULL, 0);
+// The machine's objects, in the order they are built (machine_build.h): the
+// 68k core with VIA1 alone and no interrupt router -- the OSS routes, and its
+// block holds the state -- then the board, the 5380 behind the OSS and the
+// SWIM behind its IOP.
+static void iifx_children(const void *params, struct object_emit *e) {
+    const machine_build_params_t *p = params;
+    m68k_board_core_children(e, p, &iifx_board_desc, M68K_CORE_NO_IRQ_ROUTER);
+    object_emit_child(e, "board", &iifx_board_class, NULL);
+    object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                     &(machine_scsi_params_t){.ncr5380 = true});
+    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
+    object_emit_child(e, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM),
+                      &(floppy_params_t){.type = FLOPPY_TYPE_SWIM, .n_drives = drives});
+}
 
-    // Build the shared II-family core (memory_map, cpu-from-profile, scheduler).
-    m68k_board_build_core(cfg, &iifx_board_desc, checkpoint);
-    // No interrupt_router: the OSS routes, and its block holds the state
-
-    m68k_board_build_lowspeed(cfg, checkpoint, iifx_scc_irq);
-
-    // Divisor derived from the profile clock rather than the literal 51 this
-    // used to carry -- via.h asks for exactly that, since a literal that suits
-    // one member of a family is wrong for any sibling with a different clock.
-    cfg->via1 = via_init(cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", iifx_via1_output,
-                         iifx_via1_shift_out, iifx_via1_irq, cfg);
-    machine_part_object(cfg, checkpoint, via_object(cfg->via1));
-    // Exact-rational phi2: the integer divisor above rounds, and on this
-    // substrate that rounding is not negligible -- 40 MHz lands 0.12% fast.  via_set_exact_clock
-    // installs ticks = cycles x 783360/cpu_hz reduced, which is what the
-    // PowerPC families already do.
+// The board's own work once its devices exist: VIA1's straps, the ASC, the
+// OSS, the two IOPs (the SWIM IOP drives ADB), the PMMU, NuBus and the
+// memory layout.
+static void *iifx_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    iifx_state_t *st = iifx_st(cfg);
+    checkpoint_t *checkpoint = machine_build_checkpoint();
+    if (!st)
+        return NULL;
+    m68k_board_core_construct(cfg, self);
+    cfg->scsi = machine_built_child(cfg, self, "scsi");
+    cfg->floppy = machine_built_child(cfg, self, "floppy");
+    // Exact-rational phi2: the integer divisor rounds, and on this substrate
+    // that rounding is not negligible -- 40 MHz lands 0.12% fast.
+    // via_set_exact_clock installs ticks = cycles x 783360/cpu_hz reduced,
+    // which is what the PowerPC families already do.
     via_set_exact_clock(cfg->via1, cfg->machine->freq);
-    rtc_set_via(cfg->rtc, cfg->via1);
 
     via_input(cfg->via1, 0, 7, 1);
     via_input(cfg->via1, 0, 6, 1);
@@ -1481,17 +1510,9 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     via_input_c(cfg->via1, 1, 0, 1);
     via_input_c(cfg->via1, 1, 1, 1);
 
-    machine_part_images(cfg, checkpoint);
-
-    cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
-    scsi_5380_attach(cfg->scsi); // IIfx: NCR 5380 behind the OSS
-    machine_part_object(cfg, checkpoint, scsi_object(cfg->scsi));
-
     st->asc = asc_init(cfg->scheduler);
     machine_part_obj(cfg, checkpoint, "machine.sound", part_save_asc, part_load_asc, st->asc);
     asc_set_mix(st->asc, ASC_MIX_CH_A); // internal speaker takes the left channel
-    cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
-    machine_part_object(cfg, checkpoint, floppy_object(cfg->floppy));
 
     // ADB device state: the IIfx's ADB bus is bit-banged by the SWIM IOP
     // firmware ($F032 in iop-swim.bin), not by VIA1's shift register, so
@@ -1525,7 +1546,7 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
 
     st->mmu = m68k_board_build_mmu(cfg, iifx_board_desc.rom_base, iifx_board_desc.rom_end);
     if (!st->mmu)
-        return -1; // m68k_board_build_mmu reported the reason
+        return NULL; // m68k_board_build_mmu reported the reason
     st->mmu->tt1 = st->mmu->tt1_board = M68K_BOARD_TT1_NUBUS_SUPER; // from power-on
 
     cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, checkpoint);
@@ -1535,15 +1556,27 @@ static int iifx_init(config_t *cfg, checkpoint_t *checkpoint) {
     st->scsi_dma_object = object_attach_new(machine_object(), &iifx_scsi_dma_class, st, "scsi_dma", NULL, 0);
     if (st->scsi_dma_object)
         machine_part_object(cfg, checkpoint, st->scsi_dma_object);
-    if (st->board_object)
-        machine_part_object(cfg, checkpoint, st->board_object);
-    machine_part_pmmu(cfg, checkpoint, st->mmu, cfg->via1, NULL);
-
-    m68k_board_finish(cfg, checkpoint, &st->iifx_io);
-    return 0;
+    board_io_validate(&st->iifx_io, cfg->machine->id);
+    cfg->debugger = debug_init();
+    return st;
 }
 
-// Tears down an IIfx machine.
+// The 68k core's wiring -- the SCC and VIA1 interrupts reach the OSS -- the
+// RTC on VIA1, the PMMU bound and VIA1 re-driven once a restore has loaded
+// them, and the cold-boot IRQ/IPL state.
+static void iifx_connect(struct object *self, config_t *cfg) {
+    (void)self;
+    checkpoint_t *checkpoint = machine_build_checkpoint();
+    m68k_board_core_connect(cfg, &(m68k_board_wiring_t){.scc_irq = iifx_scc_irq,
+                                                        .via1_output = iifx_via1_output,
+                                                        .via1_shift_out = iifx_via1_shift_out,
+                                                        .via1_irq = iifx_via1_irq});
+    rtc_set_via(cfg->rtc, cfg->via1);
+    machine_part_pmmu(cfg, checkpoint, iifx_st(cfg)->mmu, cfg->via1, NULL);
+    machine_irq_cold_reset(cfg, checkpoint);
+}
+
+// What the engine did not build, before it destroys what it did.
 static void iifx_teardown(config_t *cfg) {
     iifx_state_t *st = iifx_st(cfg);
     if (st) {
@@ -1572,18 +1605,21 @@ static void iifx_teardown(config_t *cfg) {
             st->asc = NULL;
         }
         object_destroy(&st->scsi_dma_object);
-        object_destroy(&st->board_object);
     }
-    // The config_t-owned devices, in the family-shared canonical order
-    // (machine_teardown.h).  Was a byte-identical copy in five families.
+    m68k_board_core_teardown(cfg);
+    // The config_t-owned devices the engine did not build (the ADB), in the
+    // family-shared canonical order (machine_teardown.h)
     machine_teardown_config_devices(cfg);
 }
+
+static const object_build_ops_t iifx_build = {
+    .children = iifx_children, .construct = iifx_construct, .connect = iifx_connect};
 
 // Machine descriptor data.
 static const uint32_t iifx_ram_options_kb[] = {4096, 8192, 16384, 32768, 65536, 131072, 0};
 
 static const machine_substrate_t iifx_substrate = {
-    .init = iifx_init,
+    .build = &iifx_build,
     .bus_reset = iifx_bus_reset,
     .power_on = iifx_power_on,
     .teardown = iifx_teardown,

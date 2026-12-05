@@ -20,4 +20,18 @@ struct object *memory_object_new(memory_map_t *mem, struct object **peek_out, st
 // Detach and free the three nodes memory_object_new made (any may be NULL).
 void memory_object_delete(struct object *obj, struct object *peek, struct object *poke);
 
+// The machine's address space as the build engine makes it (machine_build.h):
+// machine.memory, with what memory_map_init takes.  Its construct sets
+// cfg->memory_map.
+struct rom_image;
+typedef struct memory_params {
+    int address_bits;
+    uint32_t ram_size;
+    uint32_t rom_size;
+    memory_bus_err_window_t bus_err;
+    const struct rom_image *rom;
+} memory_params_t;
+struct class_desc;
+extern const struct class_desc memory_class;
+
 #endif // MEMORY_CLASS_H

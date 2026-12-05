@@ -86,7 +86,7 @@ handlers used to answer it.
 - `compact_board_t` — the per-model data above.
 - `compact_state_t` — the display descriptor, the PWM sound handle, the
   overlay object (either policy) and the latched SCSI IRQ level.
-- `compact_substrate` — init, bus reset, teardown, PRAM seed, VBL, host I/O
+- `compact_substrate` — build (`compact_children`, `compact_construct`, `compact_connect`), bus reset, teardown, PRAM seed, VBL, host I/O
   and media, and the display hook.
 
 ## 3. Behaviour/algorithms

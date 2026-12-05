@@ -79,6 +79,16 @@ cpu_t *cpu_init(int cpu_model);
 // takes the F-line trap and the OS falls back to software floating point.
 cpu_t *cpu_init_fpu(int cpu_model, bool fpu);
 
+// The main CPU as the build engine makes it (machine_build.h): the class of
+// a CPU of `model`, with the model and whether its FPU is fitted.  Its
+// construct sets cfg->cpu.
+typedef struct cpu_params {
+    int model;
+    bool fpu;
+} cpu_params_t;
+struct class_desc;
+const struct class_desc *cpu_class_for(int model);
+
 // Load a saved CPU over one as built (cpu_checkpoint's block).
 void cpu_load(cpu_t *cpu, checkpoint_t *checkpoint);
 

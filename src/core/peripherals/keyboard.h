@@ -54,4 +54,10 @@ bool keyboard_input_pending(keyboard_t *keyboard);
 struct object;
 struct object *keyboard_attach_object(keyboard_t *keyboard, struct object *parent, const char *name);
 
+// The keyboard as the build engine makes it (machine_build.h); the board
+// connects it to the SCC and the VIA it signals.
+struct class_desc;
+extern const struct class_desc keyboard_object_class;
+void keyboard_set_ports(keyboard_t *keyboard, scc_t *scc, via_t *via);
+
 #endif // KEYBOARD_H

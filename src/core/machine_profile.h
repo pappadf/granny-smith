@@ -30,6 +30,7 @@ struct nubus_slot_decl;
 struct image;
 struct image_list;
 struct object;
+struct object_build_ops; // object.h
 struct scsi;
 
 // Floppy drive capabilities form a strict superset hierarchy:
@@ -244,18 +245,14 @@ bool media_bus_parse(const char *name, media_bus_t *out);
 // each device it builds reads its own block and registers itself as a
 // checkpoint part (machine_parts.h), which is what a save walks.
 typedef struct machine_substrate {
-    // Build the machine.  Returns 0 on success, non-zero on failure --
-    // matching the NuBus card layer's ops->init, which has always worked this
-    // way.  On failure system_create tears down what was built and returns
-    // NULL, which machine_boot_apply already handles, so a machine that cannot
-    // be constructed rejects the boot instead of leaving a half-built config
-    // for the caller to dereference.
-    // Construction inputs that must be known before devices exist reach the
-    // family through `cfg->build_opts`, filled by system_create from what the
-    // caller asked for (machine_build_opts.h).  Devices several layers below
-    // this seam read it too, which is why it rides on the config rather than
-    // being a parameter here -- one name for one thing.
-    int (*init)(struct config *cfg, checkpoint_t *cp);
+    // How the machine is built (machine_build.h): the family's children,
+    // construct and connect run on the machine node, with the machine's
+    // description as parameters (machine_build_params_t).  A construct that
+    // fails makes system_create tear down what was built and return NULL,
+    // which machine_boot_apply already handles, so a machine that cannot be
+    // constructed rejects the boot instead of leaving a half-built config.
+    // The engine's objects are destroyed after `teardown`.
+    const struct object_build_ops *build;
     // The board's /RESET net: every device THIS BOARD wires to it.
     //
     // /RESET is ONE bidirectional net with one destination list (MC68030 UM
@@ -411,6 +408,34 @@ typedef struct machine_substrate {
     const char *input_doc;
 } machine_substrate_t;
 
+// The build engine's root step (machine_build.h), as the system drives it.
+// A family's parameters: the machine's description -- the model's profile and
+// the build options it was booted or restored with.
+typedef struct machine_build_params {
+    const struct hw_profile *profile;
+    const machine_build_opts_t *opts;
+} machine_build_params_t;
+
+// Run the family's build operations on the machine node, with `params` (its
+// description) as the node's parameters.  0, or -1 when a construct failed
+// (out of memory, a resource gone): the machine is then partly built, and
+// machine_build_destroy takes down what exists.
+int machine_build(struct config *cfg, checkpoint_t *cp, const struct object_build_ops *family, const void *params);
+
+// Whether the checkpoint `cp` holds what a build of `family` with `params`
+// reads: a block for every object the dry run (machine_describe) says saves
+// one, each one its class's check accepts.  Pure: it builds nothing, so a
+// restore runs it before it takes the running machine down.  The objects a
+// construct makes itself, and the parts registered beside the engine (the
+// media, a slot's card), are checked as before: by the restore that reads
+// them.
+bool machine_validate(checkpoint_t *cp, const struct object_build_ops *family, const void *params);
+
+// Destroy every object the engine built, in the reverse of the order they were
+// constructed: the family's destroy on the machine node first, then each
+// object's class's destroy, then the nodes.
+void machine_build_destroy(struct config *cfg, const struct object_build_ops *family);
+
 // Machine descriptor: static metadata for each emulated machine model.  The
 // behavior (lifecycle + host input) lives on the bound machine_substrate_t.
 struct pram_defaults; // rtc.h
@@ -557,8 +582,8 @@ typedef struct hw_profile {
     const char *(*of_nvram_check)(int n, const char *packed, const char **bad);
 
     // "Bespoke substrate" is not "bespoke machine": every II-class 68k family,
-    // the IIfx included, builds through m68k_board_build_core +
-    // m68k_board_build_lowspeed (the Plus and the Lisa build their own core), and
+    // the IIfx included, builds its core through m68k_board_core_children /
+    // _construct / _connect (the Plus and the Lisa emit their own), and
     // every family tears down through machine_teardown_config_devices.  What a family keeps for itself is what
     // its hardware actually does differently -- for the IIfx, the OSS
     // interrupt controller, the FMC ROM-invert POST window, the SCSI DMA
@@ -636,6 +661,14 @@ int machine_floppy_count(const struct config *cfg);
 // configuration's CD-ROM drives on it; a load restores its device records
 // over them (scsi_load).
 struct scsi *machine_scsi_bus_init(struct config *cfg, const char *bus_id);
+
+// A SCSI bus as the build engine makes it (machine_build.h): emitted with
+// these operations as a scsi_class node, named by its storage id (scsi,
+// scsi2); `ncr5380` seats a 5380 on it.
+typedef struct machine_scsi_params {
+    bool ncr5380;
+} machine_scsi_params_t;
+extern const struct object_build_ops machine_scsi_build_ops;
 // The CD-ROM drive model storage entry `d` is built as: the model it names,
 // else the profile's (NULL when the machine takes no CD-ROM drive).
 const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const machine_storage_dev_t *d);

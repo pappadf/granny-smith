@@ -30,7 +30,7 @@
 
 // Forward declarations — class descriptors are at the bottom of the file but
 // scsi_init / scsi_delete reference them.
-static const class_desc_t scsi_class;
+extern const class_desc_t scsi_class;
 static const class_desc_t ncr5380_class;
 static const class_desc_t scsi_bus_class;
 static const class_desc_t scsi_devices_collection_class;
@@ -1355,11 +1355,10 @@ scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, con
     // and devices children plus the per-slot device entries that the
     // indexed-child get() returns on demand.
     bool primary = (name == NULL) || strcmp(name, "scsi") == 0;
-    scsi->object = object_new(&scsi_class, scsi, primary ? "scsi" : name);
+    scsi->object = object_claim(&scsi_class, scsi, primary ? "scsi" : name, machine_object());
     if (scsi->object) {
         object_set_label(scsi->object, primary ? "SCSI" : name);
         object_set_order(scsi->object, primary ? OBJ_ORDER_SCSI : OBJ_ORDER_SCSI_SECONDARY);
-        object_attach(machine_object(), scsi->object);
         scsi->bus_object = object_new(&scsi_bus_class, scsi, "bus");
         if (scsi->bus_object) {
             object_set_category(scsi->bus_object, M_CAT_ADVANCED);
@@ -2136,9 +2135,14 @@ static void scsi_class_life_save(void *self, checkpoint_t *cp) {
 static void scsi_class_life_load(void *self, checkpoint_t *cp) {
     scsi_load((scsi_t *)self, cp);
 }
-static const object_life_t scsi_class_life = {.save = scsi_class_life_save, .load = scsi_class_life_load};
+// The board's /RESET net reaches it (object_life_t.reset)
+static void scsi_class_life_reset(void *self) {
+    scsi_reset_pin((scsi_t *)self);
+}
+static const object_life_t scsi_class_life = {
+    .save = scsi_class_life_save, .load = scsi_class_life_load, .reset = scsi_class_life_reset};
 
-static const class_desc_t scsi_class = {
+const class_desc_t scsi_class = {
     .life = &scsi_class_life,
     .name = "scsi",
     .members = scsi_members,

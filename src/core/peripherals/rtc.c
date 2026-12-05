@@ -30,7 +30,7 @@ LOG_USE_CATEGORY_NAME("rtc");
 
 // Forward declaration — class descriptor is defined at the bottom of the
 // file but rtc_init / rtc_delete reference it.
-static const class_desc_t rtc_class;
+extern const class_desc_t rtc_class;
 
 // === Private Types ===
 // RTC state structure (opaque to callers)
@@ -515,11 +515,10 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_
     // node so per-byte / range / whole-buffer access lives at one
     // dotted prefix instead of being smeared across `pram`/`pram_read`/
     // `pram_write` on the rtc root.
-    rtc->object = object_new(&rtc_class, rtc, "rtc");
+    rtc->object = object_claim(&rtc_class, rtc, "rtc", machine_object());
     if (rtc->object) {
         object_set_label(rtc->object, "RTC");
         object_set_order(rtc->object, OBJ_ORDER_RTC);
-        object_attach(machine_object(), rtc->object);
         rtc->pram_object = object_new(&rtc_pram_class, rtc, "pram");
         if (rtc->pram_object) {
             object_set_category(rtc->pram_object, M_CAT_ADVANCED);
@@ -667,7 +666,21 @@ static void rtc_class_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t rtc_class_life = {.save = rtc_class_life_save, .load = rtc_class_life_load};
 
-static const class_desc_t rtc_class = {
+// Built by the engine (machine_build.h)
+static void *rtc_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    const rtc_params_t *p = params;
+    return rtc_init(cfg->scheduler, p->extended, p->defaults);
+}
+static void rtc_build_destroy(void *state, struct config *cfg) {
+    (void)cfg;
+    rtc_delete(state);
+}
+static const object_build_ops_t rtc_build = {.construct = rtc_build_construct, .destroy = rtc_build_destroy};
+
+const class_desc_t rtc_class = {
+    .build = &rtc_build,
+    .params_size = sizeof(rtc_params_t),
     .life = &rtc_class_life,
     .name = "rtc",
     .role = "rtc",

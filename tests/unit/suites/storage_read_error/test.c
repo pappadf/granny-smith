@@ -119,16 +119,6 @@ size_t checkpoint_read_file_loc(checkpoint_t *cp, uint8_t *dest, size_t capacity
         *out_path = NULL;
     return 0;
 }
-void machine_part_begin(struct config *cfg, checkpoint_t *cp, const char *name) {
-    (void)cfg, (void)cp, (void)name;
-}
-void machine_part_cancel(struct config *cfg) {
-    (void)cfg;
-}
-void machine_part(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save, void *obj) {
-    (void)cfg, (void)cp, (void)name, (void)save, (void)obj;
-}
-
 static void cp_free(checkpoint_t *cp) {
     free(cp->buf);
     memset(cp, 0, sizeof *cp);

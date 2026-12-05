@@ -204,9 +204,10 @@ void pci_init(pci_root_t *root, const pci_slot_decl_t *slots);
 
 // Walk the slot table, resolve each entry's card (the boot document's entry
 // for the slot in cfg->build_opts, else the declared default_card), run the
-// factories with the slot's entry and seat the results, each card a
-// checkpoint part of its own (pci_device_part).  Called by the family AFTER
-// its bridges and builtin devices exist.
+// factories with the slot's entry and seat the results, each card's header
+// and state the block of its node.  A restore takes the description's
+// definite seats and card ROMs instead (cfg->build_opts.slots_definite).
+// Called by the family AFTER its bridges and builtin devices exist.
 void pci_seat_slots(pci_root_t *root, checkpoint_t *cp);
 
 // The slot declaration for `slot`, or NULL when the machine doesn't
@@ -225,11 +226,13 @@ bool pci_slot_entry_check(const pci_slot_decl_t *slots, const char *model, const
 pci_device_t *pci_slot_device(pci_root_t *root, int slot);
 const pci_card_kind_t *pci_seated_kind(pci_root_t *root, int slot);
 
-// Make `dev`, just attached, the checkpoint part `name`: its config header
-// and its own state (ops->checkpoint_save / _restore).  A restore reads them
-// into the device here; the decode its BARs open waits for pci_replay_decode,
-// since the board claims the bus windows after the walk.
-void pci_device_part(struct config *cfg, checkpoint_t *cp, pci_device_t *dev, const char *name);
+// The seat of every declared slot as the root seated it (its definite entry),
+// for the machine's description: at most `max`, the count returned.
+int pci_seats(const pci_root_t *root, slot_opts_t *out, int max);
+
+// The expansion ROM the card in `slot` runs, for the checkpoint to carry;
+// false for no card or no ROM.
+bool pci_slot_rom(const pci_root_t *root, int slot, const uint8_t **data, size_t *size);
 
 // Rebuild every device's decode from its config header -- after a restore,
 // once the board's bus windows exist.  Reads nothing from the checkpoint.

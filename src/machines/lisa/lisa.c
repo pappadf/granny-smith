@@ -12,6 +12,7 @@
 #include "board_io.h"
 #include "image_class.h"
 #include "machine.h"
+#include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "machine_irq.h"
 #include "machine_teardown.h"
@@ -26,12 +27,14 @@
 #include "image.h"
 #include "image_kind.h"
 #include "io_leaf.h"
+#include "iw_printer.h"
 #include "lisa_fdc.h"
 #include "lisa_keymap.h"
 #include "lisa_mmu.h"
 #include "lisa_profile.h"
 #include "log.h"
 #include "memory.h"
+#include "memory_class.h"
 #include "object.h"
 #include "object_order.h"
 #include "out.h"
@@ -102,7 +105,7 @@ typedef struct lisa_state {
 
 // Where the boot ROM answers in the CPU's view, setup mode and segment 127 alike.
 #define LISA_ROM_BASE 0x00FE0000u
-// Cycles per instruction at the real machine's pace (see lisa_init).
+// Cycles per instruction at the real machine's pace (see lisa_children).
 #define LISA_CPI 10
 // CPU cycles per 68000 E-clock period (E = CPU/10 on every 68000).
 #define LISA_E_DIVIDER 10
@@ -1088,55 +1091,60 @@ static void lisa_l1_restored(void *ctx) {
     lisa_fdc_update_int(ls->fdc); // FDIR -> PB4 and l1_floppy, then level 1
 }
 
-static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
-    lisa_state_t *ls = (lisa_state_t *)malloc(sizeof(lisa_state_t));
+// The machine's objects, in the order they are built (machine_build.h): the
+// memory map (24-bit, no bus-error watchdog), the 68000, the scheduler at the
+// Lisa's 5.09375 MHz, the interrupt router, the two VIAs and the SCC.  The
+// boards' COPS, floppy controller and ProFile are the family construct's.
+static void lisa_children(const void *params, struct object_emit *e) {
+    const machine_build_params_t *p = params;
+    const hw_profile_t *m = p->profile;
+    const lisa_board_desc_t *board = (const lisa_board_desc_t *)m->board;
+    object_emit_child(e, "memory", &memory_class,
+                      &(memory_params_t){.address_bits = m->address_bits,
+                                         .ram_size = p->opts->ram_kb * 1024u,
+                                         .rom_size = m->rom_size,
+                                         .bus_err = MEMORY_BUS_ERR_NONE,
+                                         .rom = &p->opts->rom});
+    // The profile is the source of truth for the CPU model, as it is for the
+    // clock: both profiles behind this substrate declare a 68000.
+    object_emit_child(e, "cpu", cpu_class_for(m->cpu_model), &(cpu_params_t){.model = m->cpu_model, .fpu = false});
+    // Run at the Lisa's real 5.09375 MHz, not the scheduler's Mac-Plus default
+    // (7.8336 MHz): the VIAs' timer clock is CPU/N, so the wrong CPU frequency
+    // would skew every VIA-timer-derived rate -- including the ~250 Hz tick
+    // MacWorks XL programs into VIA2 T1.  10 cycles per instruction, the real
+    // machine's pace: the video fetch owns every other 400 ns memory slot, so
+    // every 68000 instruction takes a whole number of 800 ns bus cycles
+    // (docs/reference/machines/lisa/video.md §1.5), and the boot ROM's video
+    // self-test (VIDCHK) needs the "about 5.6 us per loop" its source states.
+    object_emit_child(e, "scheduler", &scheduler_class, &(scheduler_params_t){.frequency = m->freq, .cpi = LISA_CPI});
+    object_emit_child(e, "interrupt_router", &irq_router_class, NULL);
+    // freq_factor is the board's: 10 = 68000/10 ~ 509 kHz on the Lisa 2/5, 4 =
+    // 68000/4 ~ 1.27 MHz on the Macintosh XL's Pepsi board
+    // (docs/reference/machines/lisa/lisa.md §10).  Deliberately NOT
+    // via_freq_factor_for_clock(): that helper divides by the 783.36 kHz phi2
+    // every Macintosh 6522 runs at; the Lisa's VIAs are clocked from the CPU
+    // by a board-specific divider, a different quantity.
+    const via_params_t vp = {.freq_factor = board->via_freq_factor};
+    object_emit_child(e, "via1", &via_class, &vp);
+    object_emit_child(e, "via2", &via_class, &vp);
+    object_emit_child(e, "serial", &scc_class, NULL);
+}
+
+static void *lisa_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    checkpoint_t *checkpoint = machine_build_checkpoint();
+    lisa_state_t *ls = (lisa_state_t *)calloc(1, sizeof(lisa_state_t));
     if (!ls) {
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return -1;
+        return NULL;
     }
-    memset(ls, 0, sizeof(*ls));
     cfg->machine_context = ls;
-
-    // 24-bit address space, configured RAM, 16 KB interleaved boot ROM.
-    cfg->memory_map = memory_map_init(cfg->machine->address_bits, cfg->ram_size, cfg->machine->rom_size,
-                                      MEMORY_BUS_ERR_NONE, &cfg->build_opts.rom); // no bus-error watchdog
-    machine_part_object(cfg, checkpoint, memory_map_object(cfg->memory_map));
-
-    // The profile is the source of truth for the CPU model, as it is for the
-    // clock below and as m68k_board_build_core states for the II families.  Both
-    // profiles behind this substrate declare 68000, so this reads back exactly
-    // what the constant said -- but system_create derives cfg->cpu_arch from
-    // the profile unconditionally, so a profile that ever disagreed with a
-    // hardcoded core here would tag the machine with an arch it is not running.
-    cfg->cpu = cpu_init(cfg->machine->cpu_model);
-    machine_part_object(cfg, checkpoint, cpu_object(cfg->cpu));
-    sched_cpu_if_t cpu_if = cpu_sched_if(cfg->cpu); // the 68K main-CPU seam adapter
-    cfg->scheduler = scheduler_init(&cpu_if);
-    machine_part_object(cfg, checkpoint, scheduler_object(cfg->scheduler));
-    // Run at the Lisa's real 5.09375 MHz, not the scheduler's Mac-Plus default
-    // (7.8336 MHz).  Set before the VIAs init: their timer clock is CPU/N, so the
-    // wrong CPU frequency would skew every VIA-timer-derived rate — including the
-    // ~250 Hz tick MacWorks XL programs into VIA2 T1 — and inflate the real-time
-    // CPU budget ~1.5x, which on a throughput-bound host shows up as a sluggish
-    // "?" blink and a choppy cursor.
-    scheduler_set_frequency(cfg->scheduler, cfg->machine->freq);
-    // 10 cycles per instruction, the real machine's pace.  The video fetch
-    // owns every other 400 ns memory slot, so every 68000 instruction takes a
-    // whole number of 800 ns (4-cycle) bus cycles
-    // (docs/reference/machines/lisa/video.md §1.5): the boot ROM's own
-    // calibrated loop, BTST Dn,(An) / BEQ.S / DBF at 8 + 8 + 12 cycles, is
-    // the "about 5.6 us per loop" its source states, 9.3 cycles each.  10 is
-    // the whole number at or above that (the Plus, the same 68000 behind a
-    // video interleave, runs at 10 too).  At the old 4 the ROM's video
-    // self-test (VIDCHK), which waits ~20 ms of loop for a vertical retrace,
-    // lasted under half a frame and failed with CPU error 42 whenever it
-    // started in the wrong half (S1018-54).
-    scheduler_set_cpi(cfg->scheduler, LISA_CPI);
+    cfg->via1 = machine_built_child(cfg, self, "via1");
+    cfg->via2 = machine_built_child(cfg, self, "via2");
+    cfg->scc = machine_built_child(cfg, self, "serial");
     // The 68000's E is CPU/10 whatever the board; only boards with E-clocked
     // VIAs charge the synchronous-cycle stall against it (via_esync).
     scheduler_set_esync_divider(cfg->scheduler, LISA_E_DIVIDER);
-
-    machine_part_irq(cfg, checkpoint);
 
     // The segment MMU owns all translation; it reads/writes directly into the
     // flat RAM+ROM image the memory map allocated, ROM already in place.
@@ -1159,22 +1167,6 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     lisa_mmu_set_clock(ls->mmu, cfg->scheduler); // cycle source for the retrace status bit
     lisa_mmu_set_vbl_ack(ls->mmu, lisa_vbl_ack, cfg); // Status-Register read acks the latched VBL
 
-    // Two 6522 VIAs (reused unchanged).  map=NULL: the machine registers the
-    // interface itself.  freq_factor is the board's: 10 = 68000/10 ≈ 509 kHz on
-    // the Lisa 2/5, 4 = 68000/4 ≈ 1.27 MHz on the Macintosh XL's Pepsi board
-    // (docs/reference/machines/lisa/lisa.md §10).
-    //
-    // Deliberately NOT via_freq_factor_for_clock(): that helper divides by the
-    // 783.36 kHz φ2 every Macintosh 6522 runs at.  The Lisa's VIAs are clocked
-    // from the CPU by a board-specific divider, a different quantity, so this
-    // is the one family where the value comes from the board table rather
-    // than the clock.
-    cfg->via1 = via_init(cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via1", lisa_via1_output,
-                         lisa_via_shift_out, lisa_via1_irq, cfg);
-    machine_part_object(cfg, checkpoint, via_object(cfg->via1));
-    cfg->via2 = via_init(cfg->scheduler, lisa_board_of(cfg)->via_freq_factor, "via2", lisa_via2_output,
-                         lisa_via_shift_out, lisa_via2_irq, cfg);
-    machine_part_object(cfg, checkpoint, via_object(cfg->via2));
     // Port B's lines to the ProFile are open-collector and pulled up: an
     // undriven pin reads high (CMD/ is asserted only when driven low).
     via_set_port_pull(cfg->via2, 1, 0xFF);
@@ -1213,10 +1205,6 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // even base $00C000 so word/long accesses at the even base (used by Xenix's
     // boot loader) reach the controller; the iface models the odd-byte RAM.
     // FDIR completion is signalled on VIA1 PB4.
-    // The image list lands before the FDC and the ProFile, both of which
-    // reference it.
-    machine_part_images(cfg, checkpoint);
-
     ls->fdc = lisa_fdc_init(cfg->scheduler, lisa_fdc_fdir, cfg, config_images(cfg));
     lisa_mmu_map_io(ls->mmu, 0xC000, 0x800, &lisa_fdc_iface, ls->fdc);
     // PB4 carries the FDC's FDIR (drive interrupt request) line.  The 6504A drives
@@ -1269,8 +1257,6 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // (docs/reference/machines/lisa/lisa.md §15).  PCLK is 4 MHz; a 3.6864 MHz
     // oscillator drives channel B's RTxC (the model has one RTxC for both
     // channels; nothing drives RTxCA).  Autovectored at IPL 6.
-    cfg->scc = scc_init(cfg->scheduler, lisa_scc_irq, cfg);
-    machine_part_object(cfg, checkpoint, scc_object(cfg->scc));
     scc_set_clocks(cfg->scc, 4000000, 3686400);
     ls->scc_decode = (board_io_row_dev_t){.rows = lisa_scc_rows,
                                           .mirror = ~0u,
@@ -1293,20 +1279,40 @@ static int lisa_init(config_t *cfg, checkpoint_t *checkpoint) {
     // 230.4 kbit/s.  The SCC hands channel B's SDLC frames to the network.
     // The Lisa has no parameter memory to seed AppleTalk's on/off state
     // into, so the profile has no AppleTalk option: the cable is always in.
-    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
-    machine_part_object(cfg, checkpoint, atalk_conn_attach_object(cfg->atalk, machine_object()));
-    // The ImageWriter the Office System prints to, on Serial A or B
-    machine_part_imagewriter(cfg, checkpoint, true);
 
     lisa_display_init(cfg);
     scheduler_new_event_type(cfg->scheduler, "lisa", cfg, "vbl_off", &lisa_vbl_off);
     scheduler_new_event_type(cfg->scheduler, "lisa", cfg, "nmi_off", &lisa_nmi_off);
 
     cfg->debugger = debug_init();
+    return ls;
+}
 
+// The wiring among the core's devices: the VIAs' and the SCC's interrupts and
+// the VIAs' ports, the AppleTalk cable and the ImageWriter on the SCC, the
+// cold-boot IRQ state and the level-1 sources a restore re-derives.
+static void lisa_connect(struct object *self, config_t *cfg) {
+    (void)self;
+    checkpoint_t *checkpoint = machine_build_checkpoint();
+    via_set_handlers(cfg->via1, lisa_via1_output, lisa_via_shift_out, lisa_via1_irq, cfg);
+    via_set_handlers(cfg->via2, lisa_via2_output, lisa_via_shift_out, lisa_via2_irq, cfg);
+    scc_set_irq(cfg->scc, lisa_scc_irq, cfg);
+    // The SCC hands channel B's SDLC frames to the network.  The Lisa has no
+    // parameter memory to seed AppleTalk's on/off state into, so the profile
+    // has no AppleTalk option: the cable is always in.
+    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
+    machine_part_object(cfg, checkpoint, atalk_conn_attach_object(cfg->atalk, machine_object()));
+    // The ImageWriter the Office System prints to, on Serial A or B
+    machine_part_imagewriter(cfg, checkpoint, true);
     machine_irq_cold_reset(cfg, checkpoint);
     machine_part_restored(cfg, checkpoint, lisa_l1_restored, cfg);
-    return 0;
+}
+
+// The family's state goes after its teardown (lisa_teardown)
+static void lisa_destroy(void *state, config_t *cfg) {
+    if (cfg->machine_context == state)
+        cfg->machine_context = NULL;
+    free(state);
 }
 
 static void lisa_teardown(config_t *cfg) {
@@ -1354,8 +1360,18 @@ static void lisa_teardown(config_t *cfg) {
     // The Lisa builds no scsi and no rtc; the chain NULL-checks its way past
     // both.  Note it also deletes the scheduler LAST of those, which is what
     // keeps the device destructors' scheduler_forget_source calls valid.
+    // The AppleTalk link and the printers on the SCC go before it does
+    iw_printer_delete(cfg->imagewriter);
+    cfg->imagewriter = NULL;
+    iw_printer_delete(cfg->atalk_imagewriter);
+    cfg->atalk_imagewriter = NULL;
+    atalk_conn_delete(cfg->atalk);
+    cfg->atalk = NULL;
     machine_teardown_config_devices(cfg);
 }
+
+static const object_build_ops_t lisa_build = {
+    .children = lisa_children, .construct = lisa_construct, .connect = lisa_connect, .destroy = lisa_destroy};
 
 // ============================================================
 // Checkpoint
@@ -1527,7 +1543,7 @@ static void lisa_power_on(config_t *cfg) {
 
 // Apple Lisa 2 hardware profile.
 static const machine_substrate_t lisa_substrate = {
-    .init = lisa_init,
+    .build = &lisa_build,
     .power_on = lisa_power_on,
     .teardown = lisa_teardown,
     .seed = lisa_seed,

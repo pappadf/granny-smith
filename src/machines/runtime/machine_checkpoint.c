@@ -5,6 +5,7 @@
 // header.
 
 #include "machine_checkpoint.h"
+#include "machine_build.h"
 
 #include "adb.h"
 #include "appletalk.h"
@@ -151,21 +152,27 @@ static void part_load_irq(void *obj, checkpoint_t *cp) {
 
 static const object_life_t irq_router_life = {.save = part_save_irq, .load = part_load_irq};
 
-static const class_desc_t irq_router_class = {
+// Built by the engine (machine_build.h): the board's router (its state is
+// the config's, cfg->rt); system_destroy deletes the node.
+static void *irq_router_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)params;
+    cfg->irq_router_object = self;
+    return cfg;
+}
+static void irq_router_build_destroy(void *state, struct config *cfg) {
+    (void)state;
+    object_destroy(&cfg->irq_router_object);
+}
+static const object_build_ops_t irq_router_build = {.construct = irq_router_build_construct,
+                                                    .destroy = irq_router_build_destroy};
+
+const class_desc_t irq_router_class = {
+    .build = &irq_router_build,
     .name = "irq_router",
     .role = "interrupt_router",
     .doc = "The board's interrupt router: each source's level, folded into the CPU's priority level",
     .life = &irq_router_life,
 };
-
-void machine_part_irq(config_t *cfg, checkpoint_t *cp) {
-    cfg->irq_router_object = object_attach_new(machine_object(), &irq_router_class, cfg, "interrupt_router", NULL, 0);
-    if (!cfg->irq_router_object) {
-        machine_part_obj(cfg, cp, "machine.interrupt_router", part_save_irq, part_load_irq, cfg);
-        return;
-    }
-    machine_part_object(cfg, cp, cfg->irq_router_object); // destroyed with the machine (system.c)
-}
 
 // What a restored PMMU and its VIAs need once they are loaded.
 typedef struct {
@@ -208,7 +215,7 @@ static void part_load_images(void *obj, checkpoint_t *cp) {
 }
 
 void machine_part_images(config_t *cfg, checkpoint_t *cp) {
-    machine_part_obj(cfg, cp, "images", mac_checkpoint_save_images_part, part_load_images, cfg);
+    machine_part_blocks(cfg, cp, mac_checkpoint_save_images_part, part_load_images, cfg);
 }
 
 // Register cfg->adb (see the header).
@@ -218,6 +225,26 @@ void machine_part_adb(config_t *cfg, checkpoint_t *cp, bool transceiver) {
     if (transceiver)
         machine_part_object(cfg, cp, adb_attach_object(cfg->adb, machine_object(), "adb_transceiver"));
 }
+
+// Built by the engine (machine_build.h): the transceiver and its bus, whose
+// block is the bus node's.  The board connects its VIA (adb_set_via).
+static void *adb_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)params;
+    adb_t *adb = adb_init(NULL, cfg->scheduler);
+    struct object *bus = adb ? adb_attach_object(adb, object_parent(self), object_name(self)) : NULL;
+    if (!bus) {
+        adb_delete(adb);
+        return NULL;
+    }
+    machine_part_object(cfg, machine_build_checkpoint(), bus);
+    return adb;
+}
+static void adb_build_destroy(void *state, struct config *cfg) {
+    if (cfg->adb == state)
+        cfg->adb = NULL;
+    adb_delete(state);
+}
+const object_build_ops_t machine_adb_build_ops = {.construct = adb_build_construct, .destroy = adb_build_destroy};
 
 // Register a companion's node, and the machine's ADB bus under it (see the header).
 void machine_part_companion(config_t *cfg, checkpoint_t *cp, struct object *node) {
@@ -242,6 +269,18 @@ struct object *machine_board_node(config_t *cfg, const class_desc_t *cls) {
         cfg->board_object = object_attach_new(machine_object(), cls, cfg, "board", NULL, 0);
     return cfg->board_object;
 }
+
+// machine.board as the engine builds it (see the header).
+static void *board_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)params;
+    cfg->board_object = self;
+    return cfg;
+}
+static void board_build_destroy(void *state, struct config *cfg) {
+    (void)state;
+    (void)cfg; // the node goes with the machine's other board nodes (system_destroy)
+}
+const object_build_ops_t machine_board_build_ops = {.construct = board_build_construct, .destroy = board_build_destroy};
 
 // A chip node the shared code does not make (see the header).
 struct object *machine_chip_node(config_t *cfg, struct object *parent, const class_desc_t *cls, void *chip,

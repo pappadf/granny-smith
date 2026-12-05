@@ -130,6 +130,22 @@ bool image_key_is_open_writable(const char *key);
 #define IMAGE_CKPT_WRITABLE 0x01
 #define IMAGE_CKPT_WRAPPED  0x02 // re-wrap on restore (image_wrap.h)
 
+// What a checkpoint's description says of an image (its medium's parameters):
+// the base's path, the flags above, the kind the drive presents it as, the
+// storage's raw size, the delta instance ("" for none: read-only), the base's
+// source key (source.h) and the fingerprint of its bit-level capture (0 for
+// none).  The strings are the image's own; valid while it is open.
+typedef struct image_description {
+    const char *filename;
+    uint8_t flags;
+    uint8_t kind;
+    uint64_t raw_size;
+    const char *instance;
+    const char *source_key;
+    uint32_t capture_crc;
+} image_description_t;
+void image_describe(const image_t *image, image_description_t *out);
+
 // Write image metadata to checkpoint, then its storage (blocks, tags in-band)
 void image_checkpoint(const image_t *image, checkpoint_t *checkpoint);
 

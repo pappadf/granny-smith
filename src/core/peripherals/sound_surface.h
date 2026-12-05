@@ -81,4 +81,9 @@ struct object *sound_object_new_as(const sound_surface_t *s, const char *class_n
 // Tear it down (detach + delete, including the capture child).
 void sound_object_delete(struct object *obj);
 
+// The sound class named `class_name` (pwm_sound, asc_sound, ...), else the
+// generic surface's: what a family emits a sound device's node as.
+struct class_desc;
+const struct class_desc *sound_class_named(const char *class_name);
+
 #endif // GS_CORE_PERIPHERALS_SOUND_SURFACE_H

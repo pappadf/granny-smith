@@ -32,6 +32,7 @@
 #include "config_seed.h"
 #include "m68k_board.h"
 #include "mac_host_io.h"
+#include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "mdu_io.h" // mdu_io_ranges_tbl: the island
 #include "slot_tables.h"
@@ -40,6 +41,7 @@
 #include "checkpoint.h"
 #include "cpu.h"
 #include "cuda.h"
+#include "debug.h"
 #include "egret.h"
 #include "floppy.h"
 #include "image.h"
@@ -393,24 +395,32 @@ static const class_desc_t v8_board_class = {
     .life = &v8_board_life,
 };
 
-static int v8_init(config_t *cfg, checkpoint_t *cp) {
+// The machine's objects, in the order they are built (machine_build.h): the
+// 68k core with VIA1 alone -- the decoder's pseudo-VIA2 stands for VIA2 --
+// and the board.
+static void v8_children(const void *params, struct object_emit *e) {
+    const machine_build_params_t *p = params;
+    const v8_board_t *b = (const v8_board_t *)p->profile->board;
+    const v8_chip_ops_t *ops = b->kind == V8_KIND_SONORA ? &sonora_chip_ops : &v8_chip_ops;
+    m68k_board_core_children(e, p, &ops->desc, 0);
+    object_emit_with(e, "board", &v8_board_class, &machine_board_build_ops, 0, NULL);
+}
+
+// The decoder's own work once the core exists: the machine-ID strap, the RAM
+// layout, the devices it shares with the IIsi, the video and the pseudo-VIA2,
+// the PMMU, the I/O island.
+static void *v8_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
     const v8_board_t *b = v8_board(cfg);
     const v8_chip_ops_t *ops = v8_ops(cfg);
+    checkpoint_t *cp = machine_build_checkpoint();
     v8_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return -1;
+        return NULL;
     }
     cfg->machine_context = st;
-    machine_board_node(cfg, &v8_board_class);
-
-    m68k_board_build_core(cfg, &ops->desc, cp);
-    machine_part_irq(cfg, cp);
-    m68k_board_build_lowspeed(cfg, cp, NULL);
-
-    cfg->via1 = via_init(cfg->scheduler, via_freq_factor_for_clock(cfg->machine->freq), "via1", v8_via1_output,
-                         v8_via1_shift_out, m68k_board_via1_irq, cfg);
-    machine_part_object(cfg, cp, via_object(cfg->via1));
+    m68k_board_core_construct(cfg, self);
     via_set_exact_clock(cfg->via1, cfg->machine->freq);
 
     // Machine-ID strap on PA6/PA4/PA2/PA1; CA1/CB1 idle high.
@@ -421,7 +431,7 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
     via_input_c(cfg->via1, 1, 0, 1);
 
     if (ops->ram_layout(cfg) != 0)
-        return -1;
+        return NULL;
 
     // ADB, the images, the Combo's 5380, the sound block (an ASC subset),
     // SWIM and the Egret or Cuda companion, as the IIsi builds them.
@@ -432,15 +442,15 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
     };
     const rbv_board_slots_t slots = {.rbv = &st->rbv, .asc = &st->asc, .egret = &st->egret, .cuda = &st->cuda};
     if (rbv_board_build_devices(cfg, cp, &spec, &slots) != 0)
-        return -1;
+        return NULL;
 
     // The pseudo-VIA2, its MonP sense lines strapped with the monitor.
     if (v8_video_init(cfg, cfg->build_opts.builtin_sense) != 0) {
         LOG(0, "Error: out of memory constructing the %s video", v8_ops(cfg)->desc.chipset);
-        return -1;
+        return NULL;
     }
     if (rbv_board_build_rbv(cfg, cp, RBV_VARIANT_V8, v8_video_sense(cfg), &slots) != 0)
-        return -1;
+        return NULL;
     // The V8's video follows MonP; Sonora's has its own depth and mode
     // registers at $50F28000 (sonora.c), so a MonP write must not reach it.
     // RvVIDOff switches off the VRAM video (the LC II's and the Color
@@ -457,7 +467,7 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
 
     st->mmu = m68k_board_build_mmu(cfg, ops->desc.rom_base, ops->desc.rom_end);
     if (!st->mmu)
-        return -1;
+        return NULL;
     // The ROMs' MMU-enable sequence runs on from the instruction cache
     // across PMOVE to TC (mmu.h, icache_hold_*)
     st->mmu->icache_hold_enabled = true;
@@ -468,13 +478,34 @@ static int v8_init(config_t *cfg, checkpoint_t *cp) {
     v8_io_bind(cfg);
     ops->memory_layout_init(cfg);
 
-    machine_part_object(cfg, cp, cfg->board_object);
-    machine_part_step(cfg, cp, v8_map_select_step, cfg); // the map RvDataB selects (loaded, or its reset value)
-
-    machine_part_pmmu(cfg, cp, st->mmu, cfg->via1, NULL);
-    m68k_board_finish(cfg, cp, &st->io);
-    return 0;
+    // The map RvDataB selects (loaded, or its reset value), once the board's
+    // block and the pseudo-VIA2's have loaded
+    machine_part_step(cfg, cp, v8_map_select_step, cfg);
+    board_io_validate(&st->io, cfg->machine->id);
+    cfg->debugger = debug_init();
+    return st;
 }
+
+// The 68k core's wiring with the decoder's VIA1 handlers; the PMMU bound and
+// VIA1 re-driven once a restore has loaded them; the cold-boot IRQ/IPL state.
+static void v8_connect(struct object *self, config_t *cfg) {
+    (void)self;
+    checkpoint_t *cp = machine_build_checkpoint();
+    m68k_board_core_connect(cfg,
+                            &(m68k_board_wiring_t){.via1_output = v8_via1_output, .via1_shift_out = v8_via1_shift_out});
+    machine_part_pmmu(cfg, cp, v8_st(cfg)->mmu, cfg->via1, NULL);
+    machine_irq_cold_reset(cfg, cp);
+}
+
+// The family's state goes after its teardown (v8_teardown)
+static void v8_destroy(void *state, config_t *cfg) {
+    if (cfg->machine_context == state)
+        cfg->machine_context = NULL;
+    free(state);
+}
+
+static const object_build_ops_t v8_build = {
+    .children = v8_children, .construct = v8_construct, .connect = v8_connect, .destroy = v8_destroy};
 
 // The board's /RESET net: the overlay re-arms, the shared devices, the
 // decoder's own half, the pseudo-VIA2 (whose RAM-decode register clears, so
@@ -504,6 +535,7 @@ static void v8_teardown(config_t *cfg) {
     rbv_board_teardown(
         cfg, st ? &(rbv_board_slots_t){.rbv = &st->rbv, .asc = &st->asc, .egret = &st->egret, .cuda = &st->cuda} : NULL,
         st ? &st->mmu : NULL);
+    m68k_board_core_teardown(cfg);
 }
 
 // VBL: the 60.15 Hz tick on VIA1 CA1 and the built-in video's frame
@@ -523,7 +555,7 @@ static display_t *v8_display(config_t *cfg) {
 }
 
 const machine_substrate_t v8_substrate = {
-    .init = v8_init,
+    .build = &v8_build,
     .bus_reset = v8_bus_reset,
     .power_on = v8_power_on,
     .teardown = v8_teardown,

@@ -5,7 +5,9 @@
 // The machine's ejected media: a writable disk ejected with writes in its
 // delta is closed cleanly and listed here, so inserting the same file again
 // (same source, same kind) continues from its current state rather than
-// opening a fresh delta.  A checkpoint carries the list (part "ejected").
+// opening a fresh delta.  A checkpoint carries the list in its description's
+// media section, and each entry's storage as its file "ejected.<i>"
+// (checkpoint_images.h).
 
 #ifndef GS_CORE_STORAGE_MEDIA_EJECTED_H
 #define GS_CORE_STORAGE_MEDIA_EJECTED_H

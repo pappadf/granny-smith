@@ -14,6 +14,7 @@
 #include "checkpoint_machine.h"
 #include "format_registry.h"
 #include "image.h"
+#include "image_class.h"
 #include "image_internal.h" // the block geometry under test
 #include "image_kind.h"
 #include "image_wrap.h"
@@ -107,6 +108,30 @@ bool checkpoint_part_peek(checkpoint_t *cp, const char *name) {
     (void)name;
     return false;
 }
+// The machine's media list (checkpoint_images.c) is not under test: its
+// files-section streams and its bay lookup are never reached here.
+void checkpoint_embedded_begin(checkpoint_t *cp, const char *id) {
+    (void)cp;
+    (void)id;
+}
+void checkpoint_embedded_end(checkpoint_t *cp) {
+    (void)cp;
+}
+bool checkpoint_embedded_open(checkpoint_t *cp, const char *id) {
+    (void)cp;
+    (void)id;
+    return false;
+}
+bool checkpoint_embedded_close(checkpoint_t *cp) {
+    (void)cp;
+    return true;
+}
+const class_desc_t image_class = {.name = "image"};
+struct image *image_node_image(struct object *self) {
+    (void)self;
+    return NULL;
+}
+
 bool checkpoint_part_end(checkpoint_t *cp) {
     (void)cp;
     return true;

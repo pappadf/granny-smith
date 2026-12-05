@@ -280,6 +280,14 @@ void object_attach(struct object *parent, struct object *child) {
     (void)parent;
     (void)child;
 }
+// A device's constructor claims its node (object_claim): no engine here, so
+// it makes one as object_new does.
+struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent) {
+    struct object *o = object_new(cls, instance_data, name);
+    if (o && parent)
+        object_attach(parent, o);
+    return o;
+}
 void object_detach(struct object *o) {
     (void)o;
 }
@@ -1541,8 +1549,7 @@ static void cp_save_valid(uint32_t cpi) {
     ASSERT_TRUE(a != NULL);
     scheduler_set_frequency(a, 16000000);
     scheduler_set_cpi(a, cpi);
-    scheduler_checkpoint(a, (checkpoint_t *)1);
-    scheduler_checkpoint_events(a, (checkpoint_t *)1);
+    scheduler_checkpoint(a, (checkpoint_t *)1); // the counters, then the queue
     ASSERT_TRUE(g_cp_w[0] > 0);
     scheduler_delete(a);
     g_cp_r = 0;
@@ -1611,19 +1618,17 @@ TEST(test_restore_refuses_absurd_event_count) {
 
     g_cp_errors = 0;
     scheduler_t *b = scheduler_init(TEST_CPU);
-    scheduler_load(b, (checkpoint_t *)1);
+    scheduler_load(b, (checkpoint_t *)1); // the queue is the scheduler's block
     ASSERT_TRUE(b != NULL);
-    scheduler_restore_events(b, (checkpoint_t *)1);
     ASSERT_EQ_INT(g_cp_errors, 1);
     scheduler_delete(b);
 }
 
 // The saved event queue is resolved against the types registered by the time
-// it is read -- the last block of a machine checkpoint.  Both checks on a saved event were GS_ASSERTs: in a
-// release build an unknown type indexed event_types[-1] and restored a wild
-// callback (reproduced with a real AppleShare session -- `atp.xo_release` was
-// registered only when first armed).  A checkpoint is
-// user input, so both now fail the load instead.
+// it is read: a machine's blocks load once the whole machine is built.  Both checks on a saved event were GS_ASSERTs:
+// in a release build an unknown type indexed event_types[-1] and restored a wild callback (reproduced with a real
+// AppleShare session -- `atp.xo_release` was registered only when first armed).  A checkpoint is user input, so both
+// now fail the load instead.
 static int g_restore_owner;
 
 // Save a stream whose queue holds one "net.poll" event, rewound for reading.
@@ -1637,7 +1642,6 @@ static void cp_save_with_one_event(void) {
     scheduler_new_event_type(a, "net", &g_restore_owner, "poll", ping_event);
     scheduler_new_cpu_event(a, ping_event, &g_restore_owner, 7, 0, 1000000);
     scheduler_checkpoint(a, (checkpoint_t *)1);
-    scheduler_checkpoint_events(a, (checkpoint_t *)1);
     scheduler_delete(a);
     g_cp_r = 0;
 }
@@ -1646,10 +1650,9 @@ TEST(test_restore_resolves_a_registered_event) {
     cp_save_with_one_event();
     g_cp_errors = 0;
     scheduler_t *b = scheduler_init(TEST_CPU);
-    scheduler_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
-    scheduler_new_event_type(b, "net", &g_restore_owner, "poll", ping_event);
-    scheduler_restore_events(b, (checkpoint_t *)1);
+    scheduler_new_event_type(b, "net", &g_restore_owner, "poll", ping_event); // built before the load
+    scheduler_load(b, (checkpoint_t *)1);
     ASSERT_EQ_INT(g_cp_errors, 0);
     ASSERT_EQ_INT(scheduler_pending_device_events(b), 1);
     scheduler_delete(b);
@@ -1659,10 +1662,9 @@ TEST(test_restore_refuses_an_event_whose_type_is_not_registered) {
     cp_save_with_one_event();
     g_cp_errors = 0;
     scheduler_t *b = scheduler_init(TEST_CPU);
-    scheduler_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     // Nothing registers "net.poll" this time.
-    scheduler_restore_events(b, (checkpoint_t *)1);
+    scheduler_load(b, (checkpoint_t *)1);
     ASSERT_EQ_INT(g_cp_errors, 1);
     ASSERT_EQ_INT(scheduler_pending_device_events(b), 0);
     scheduler_delete(b);
