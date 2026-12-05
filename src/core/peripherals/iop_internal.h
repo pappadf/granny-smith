@@ -190,6 +190,8 @@ struct iop {
 
     // SWIM IOP only: the ADB bus it drives (iop_swim_attach_adb).
     struct adb *adb;
+
+    struct object *object; // machine.scc_iop / machine.swim_iop, once attached
 };
 
 // ============================================================================

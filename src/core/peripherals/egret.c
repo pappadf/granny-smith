@@ -35,6 +35,7 @@
 #include "adb_mcu_link.h"
 #include "checkpoint.h"
 #include "log.h"
+#include "object.h"
 #include "rtc.h"
 #include "scheduler.h"
 #include "system.h"
@@ -157,6 +158,7 @@ struct egret {
     struct scheduler *sched;
     void (*power_cb)(void *ctx);
     void *power_ctx;
+    struct object *object; // machine.egret, once attached
 };
 
 // Forward declarations.
@@ -601,6 +603,8 @@ void egret_delete(egret_t *eg) {
         return;
     scheduler_forget_source(eg->sched, eg);
     adb_set_data_hook(eg->adb, NULL, NULL); // teardown frees Egret before the ADB it was handed
+    adb_detach_bus(eg->adb); // its node is a child of this one's
+    object_destroy(&eg->object);
     free(eg);
 }
 
@@ -615,4 +619,31 @@ void egret_checkpoint(egret_t *eg, checkpoint_t *cp) {
 void egret_set_power_off_callback(egret_t *eg, void (*cb)(void *ctx), void *ctx) {
     eg->power_cb = cb;
     eg->power_ctx = ctx;
+}
+
+// === The companion as an object ================================================
+
+// The egret's lifecycle: its block, saved and loaded over it as built.
+static void egret_life_save(void *self, checkpoint_t *cp) {
+    egret_checkpoint((egret_t *)self, cp);
+}
+static void egret_life_load(void *self, checkpoint_t *cp) {
+    egret_load((egret_t *)self, cp);
+}
+static const object_life_t egret_life = {.save = egret_life_save, .load = egret_life_load};
+
+static const class_desc_t egret_object_class = {
+    .name = "egret",
+    .doc = "Egret (and the towers' Caboose): ADB, the clock, PRAM and soft power over VIA1's shift register",
+    .life = &egret_life,
+};
+
+// Attach the node (see the header).
+struct object *egret_attach_object(egret_t *self, struct object *parent) {
+    if (!self || !parent || self->object)
+        return self ? self->object : NULL;
+    self->object = object_new(&egret_object_class, self, "egret");
+    if (self->object)
+        object_attach(parent, self->object);
+    return self->object;
 }

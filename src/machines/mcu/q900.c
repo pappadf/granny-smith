@@ -191,7 +191,7 @@ int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
         LOG(0, "Error: out of memory constructing the Caboose");
         return -1;
     }
-    machine_part_obj(cfg, cp, "caboose", part_save_egret, part_load_egret, st->caboose);
+    machine_part_object(cfg, cp, egret_attach_object(st->caboose, machine_object())); // Caboose: no ADB
 
     // The two Apple PIC/IOPs.  The host aperture layout matches the IIfx
     // PIC exactly (shared HardwarePrivateEqu.a equates), so the IIfx bridge

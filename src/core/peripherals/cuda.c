@@ -36,6 +36,7 @@
 #include "adb_mcu_link.h"
 #include "checkpoint.h"
 #include "log.h"
+#include "object.h"
 #include "rtc.h"
 #include "scheduler.h"
 #include "system.h"
@@ -229,6 +230,7 @@ struct cuda {
     // machine: the AV Quadras' System 7.1 sends no RdTime at boot, only
     // Wr1SecMode mode 3, and seeds lowmem Time from the ticks.
     bool mode3_clock;
+    struct object *object; // machine.cuda, once attached
 };
 
 static void cuda_tick_event(void *source, uint64_t data);
@@ -1170,6 +1172,8 @@ void cuda_delete(cuda_t *cuda) {
     // covers whatever is actually queued.
     scheduler_forget_source(cuda->sched, cuda);
     adb_set_data_hook(cuda->adb, NULL, NULL); // teardown frees Cuda before the ADB it was handed
+    adb_detach_bus(cuda->adb); // its node is a child of this one's
+    object_destroy(&cuda->object);
     free(cuda);
 }
 
@@ -1204,4 +1208,31 @@ void cuda_attach_i2c_bus(cuda_t *cuda, cuda_i2c_read_fn rd, cuda_i2c_write_fn wr
 void cuda_set_firmware_240(cuda_t *cuda) {
     if (cuda)
         cuda->fw240 = true;
+}
+
+// === The companion as an object ================================================
+
+// The cuda's lifecycle: its block, saved and loaded over it as built.
+static void cuda_life_save(void *self, checkpoint_t *cp) {
+    cuda_checkpoint((cuda_t *)self, cp);
+}
+static void cuda_life_load(void *self, checkpoint_t *cp) {
+    cuda_load((cuda_t *)self, cp);
+}
+static const object_life_t cuda_life = {.save = cuda_life_save, .load = cuda_life_load};
+
+static const class_desc_t cuda_object_class = {
+    .name = "cuda",
+    .doc = "Cuda: ADB, the clock, PRAM, soft power and on some boards an I2C bus, over VIA1's shift register",
+    .life = &cuda_life,
+};
+
+// Attach the node (see the header).
+struct object *cuda_attach_object(cuda_t *self, struct object *parent) {
+    if (!self || !parent || self->object)
+        return self ? self->object : NULL;
+    self->object = object_new(&cuda_object_class, self, "cuda");
+    if (self->object)
+        object_attach(parent, self->object);
+    return self->object;
 }

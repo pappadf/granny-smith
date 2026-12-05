@@ -18,8 +18,10 @@
 
 #include "iop_internal.h"
 
+#include "adb.h"
 #include "checkpoint.h"
 #include "log.h"
+#include "object.h"
 #include "system.h"
 
 #include <stddef.h>
@@ -419,6 +421,8 @@ void iop_delete(iop_t *iop) {
     // iop_swim.c schedules eight events with `iop` as their source; this
     // destructor was one line and dropped none of them.
     scheduler_forget_source(iop->scheduler, iop);
+    adb_detach_bus(iop->adb); // the SWIM IOP's bus node is a child of its own
+    object_destroy(&iop->object);
     free(iop);
 }
 
@@ -440,4 +444,38 @@ void iop_checkpoint(iop_t *iop, checkpoint_t *checkpoint) {
     if (!iop || !checkpoint)
         return;
     checkpoint_save_prefix(checkpoint, iop, iop_t);
+}
+
+// === The IOP as an object ======================================================
+
+// The IOP's lifecycle: its block, saved and loaded over it as built.
+static void iop_life_save(void *self, checkpoint_t *cp) {
+    iop_checkpoint((iop_t *)self, cp);
+}
+static void iop_life_load(void *self, checkpoint_t *cp) {
+    iop_load((iop_t *)self, cp);
+}
+static const object_life_t iop_life = {.save = iop_life_save, .load = iop_life_load};
+
+static const class_desc_t iop_scc_class = {
+    .name = "iop_scc",
+    .doc = "The SCC IOP: a 6502 with its own RAM in front of the serial controller",
+    .life = &iop_life,
+};
+
+static const class_desc_t iop_swim_class = {
+    .name = "iop_swim",
+    .doc = "The SWIM IOP: a 6502 with its own RAM in front of the floppy controller, and the ADB master",
+    .life = &iop_life,
+};
+
+// Attach the node (see the header).
+struct object *iop_attach_object(iop_t *iop, struct object *parent) {
+    if (!iop || !parent || iop->object)
+        return iop ? iop->object : NULL;
+    bool scc = iop->behavior == &iop_scc_behavior;
+    iop->object = object_new(scc ? &iop_scc_class : &iop_swim_class, iop, scc ? "scc_iop" : "swim_iop");
+    if (iop->object)
+        object_attach(parent, iop->object);
+    return iop->object;
 }

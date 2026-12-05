@@ -250,11 +250,15 @@ void machine_part_images(config_t *cfg, checkpoint_t *cp) {
 
 // Register cfg->adb (see the header).
 void machine_part_adb(config_t *cfg, checkpoint_t *cp, bool transceiver) {
-    if (transceiver) {
+    // A companion's bus (Egret, Cuda) is registered with the companion
+    // (machine_part_companion)
+    if (transceiver)
         machine_part_object(cfg, cp, adb_attach_object(cfg->adb, machine_object(), "adb_transceiver"));
-        return;
-    }
-    // The companion's bus (Egret, Cuda, the SWIM IOP): its node comes with
-    // the companion's own
-    machine_part_device(cfg, cp, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
+}
+
+// Register a companion's node, and the machine's ADB bus under it (see the header).
+void machine_part_companion(config_t *cfg, checkpoint_t *cp, struct object *node) {
+    machine_part_object(cfg, cp, node);
+    if (cfg->adb)
+        machine_part_object(cfg, cp, adb_attach_bus(cfg->adb, node));
 }

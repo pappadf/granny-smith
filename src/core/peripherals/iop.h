@@ -128,4 +128,9 @@ void iop_swim_attach_adb(iop_t *iop, struct adb *adb);
 // (the IIfx and the Quadra 900 wire the pins to A1-A5).
 extern const reg_port8_t iop_host_port;
 
+// Put the IOP in the machine's tree under `parent`: scc_iop (class iop_scc)
+// or swim_iop (iop_swim); its checkpoint part is keyed by the node's path.
+struct object;
+struct object *iop_attach_object(iop_t *iop, struct object *parent);
+
 #endif // IOP_H

@@ -14,6 +14,7 @@
 #include "regfile.h"
 #include "scheduler.h"
 #include "system.h"
+#include "system_internal.h" // config_t: the routed interrupt state
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -317,8 +318,25 @@ static const member_t oss_members[] = {
                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = oss_attr_counter, .set = NULL}      },
 };
 
+// The OSS's lifecycle: its prefix, and the machine's interrupt state it
+// routes (the IIfx has no other router: it holds what was the `irq` part).
+static void oss_life_save(void *self, checkpoint_t *cp) {
+    oss_t *oss = self;
+    oss_checkpoint(oss, cp);
+    config_t *cfg = oss->cb_context;
+    system_write_checkpoint_data(cp, &cfg->rt.irq, sizeof(cfg->rt.irq));
+}
+static void oss_life_load(void *self, checkpoint_t *cp) {
+    oss_t *oss = self;
+    oss_load(oss, cp);
+    config_t *cfg = oss->cb_context;
+    system_read_checkpoint_data(cp, &cfg->rt.irq, sizeof(cfg->rt.irq));
+}
+static const object_life_t oss_life = {.save = oss_life_save, .load = oss_life_load};
+
 static const class_desc_t oss_class = {
-    .name = "irq_controller",
+    .life = &oss_life,
+    .name = "oss",
     .doc = "OSS, the Mac IIfx interrupt controller: sources and levels",
     .members = oss_members,
     .n_members = sizeof(oss_members) / sizeof(oss_members[0]),
@@ -478,4 +496,9 @@ uint8_t oss_highest_ipl(const oss_t *oss) {
             ipl = oss->level[i];
     }
     return ipl;
+}
+
+// The OSS's node (see the header).
+struct object *oss_object(oss_t *oss) {
+    return oss ? oss->object : NULL;
 }

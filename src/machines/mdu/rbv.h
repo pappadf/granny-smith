@@ -56,6 +56,9 @@ typedef enum rbv_variant {
 rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3);
 // Load a saved RBV over one as built (rbv_checkpoint's block).
 void rbv_load(rbv_t *rbv, checkpoint_t *cp);
+// The RBV's node in the machine's tree.
+struct object;
+struct object *rbv_object(rbv_t *rbv);
 void rbv_delete(rbv_t *rbv);
 // /RESET: the registers back to their power-on values, keeping the wiring,
 // the monitor-sense strap and the live interrupt sources driven by other chips.

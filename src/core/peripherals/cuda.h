@@ -137,4 +137,9 @@ void cuda_attach_i2c_bus(cuda_t *cuda, cuda_i2c_read_fn rd, cuda_i2c_write_fn wr
 // undocumented $26.  Wiring, not guest state.
 void cuda_set_firmware_240(cuda_t *cuda);
 
+// Put the companion in the machine's tree as `cuda` under `parent`; its
+// checkpoint part is keyed by the node's path.
+struct object;
+struct object *cuda_attach_object(cuda_t *self, struct object *parent);
+
 #endif // GS_CORE_PERIPHERALS_CUDA_H

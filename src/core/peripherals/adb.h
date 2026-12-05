@@ -201,11 +201,15 @@ uint16_t adb_device_mask(const adb_t *adb);
 bool adb_autopoll_next(adb_t *adb, uint16_t enable_mask, uint8_t *cmd_out, uint8_t *out_data, int *len_out);
 
 // Put a discrete transceiver in the machine's tree as `name` under `parent`
-// (class adb_transceiver), with its bus `adb` (adb_bus) under it; its
-// checkpoint part is keyed by the node's path.
+// (class adb_transceiver), with its bus `adb` (adb_bus) under it.  Returns
+// the bus: it carries the block, a part keyed by its path.
 struct object;
 struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *name);
-// Its node, or NULL when the transceiver has none (yet).
+// The bus alone, `adb` under `parent` (a companion: Egret, Cuda).
+struct object *adb_attach_bus(adb_t *adb, struct object *parent);
+// Take the bus off its parent before the parent's node goes.
+void adb_detach_bus(adb_t *adb);
+// The bus's node, or NULL when it has none (yet).
 struct object *adb_object(adb_t *adb);
 
 #endif // ADB_H

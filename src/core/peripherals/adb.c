@@ -1814,18 +1814,18 @@ static void adb_life_load(void *self, checkpoint_t *cp) {
 static void adb_life_power_on(void *self) {
     adb_power_on((adb_t *)self);
 }
-static const object_life_t adb_transceiver_life = {
-    .save = adb_life_save, .load = adb_life_load, .power_on = adb_life_power_on};
+static const object_life_t adb_bus_life = {.save = adb_life_save, .load = adb_life_load, .power_on = adb_life_power_on};
 
 static const class_desc_t adb_transceiver_class = {
     .name = "adb_transceiver",
     .doc = "The discrete ADB transceiver, driven through VIA1's shift register and port B",
-    .life = &adb_transceiver_life,
 };
 
+// The bus carries the block: its devices' state and the transaction in flight.
 static const class_desc_t adb_bus_class = {
     .name = "adb_bus",
     .doc = "The Apple Desktop Bus and the devices on it",
+    .life = &adb_bus_life,
 };
 
 // Attach the transceiver and its bus (see the header).
@@ -1836,13 +1836,27 @@ struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *
     if (!adb->object)
         return NULL;
     object_attach(parent, adb->object);
-    adb->bus_object = object_new(&adb_bus_class, adb, "adb");
-    if (adb->bus_object)
-        object_attach(adb->object, adb->bus_object);
-    return adb->object;
+    adb_attach_bus(adb, adb->object);
+    return adb->bus_object;
 }
 
-// The transceiver's node, or NULL (see the header).
+// Attach the bus alone (see the header).
+struct object *adb_attach_bus(adb_t *adb, struct object *parent) {
+    if (!adb || !parent || adb->bus_object)
+        return adb ? adb->bus_object : NULL;
+    adb->bus_object = object_new(&adb_bus_class, adb, "adb");
+    if (adb->bus_object)
+        object_attach(parent, adb->bus_object);
+    return adb->bus_object;
+}
+
+// Take the bus off its parent, which is about to go (see the header).
+void adb_detach_bus(adb_t *adb) {
+    if (adb && adb->bus_object)
+        object_detach(adb->bus_object);
+}
+
+// The bus's node, or NULL (see the header).
 struct object *adb_object(adb_t *adb) {
-    return adb ? adb->object : NULL;
+    return adb ? adb->bus_object : NULL;
 }

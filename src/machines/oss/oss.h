@@ -31,6 +31,9 @@ typedef void (*oss_control_fn)(void *context, uint8_t value);
 oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, struct scheduler *scheduler);
 // Load a saved OSS over one as built (oss_checkpoint's block).
 void oss_load(oss_t *oss, checkpoint_t *checkpoint);
+// The OSS's node in the machine's tree.
+struct object;
+struct object *oss_object(oss_t *oss);
 
 // Frees all resources associated with an OSS instance.
 void oss_delete(oss_t *oss);

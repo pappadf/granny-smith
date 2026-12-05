@@ -459,8 +459,18 @@ static const member_t rbv_members[] = {
                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = rbv_attr_reg_datab, .set = NULL}},
 };
 
+// The RBV's lifecycle: its register prefix, saved and loaded over it as built.
+static void rbv_life_save(void *self, checkpoint_t *cp) {
+    rbv_checkpoint((rbv_t *)self, cp);
+}
+static void rbv_life_load(void *self, checkpoint_t *cp) {
+    rbv_load((rbv_t *)self, cp);
+}
+static const object_life_t rbv_life = {.save = rbv_life_save, .load = rbv_life_load};
+
 static const class_desc_t rbv_class = {
-    .name = "irq_controller",
+    .life = &rbv_life,
+    .name = "rbv",
     .doc = "RBV, the IIci/IIsi RAM-based video and interrupt chip",
     .members = rbv_members,
     .n_members = sizeof(rbv_members) / sizeof(rbv_members[0]),
@@ -621,4 +631,9 @@ void rbv_set_snd_irq(rbv_t *rbv, bool active) {
 
 int rbv_current_depth(rbv_t *rbv) {
     return rbv->reg_monp & RVMONP_DEPTH_MASK;
+}
+
+// The RBV's node (see the header).
+struct object *rbv_object(rbv_t *rbv) {
+    return rbv ? rbv->object : NULL;
 }

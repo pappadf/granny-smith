@@ -686,8 +686,7 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
 
     // ADB device state, serviced through Cuda packets (adb_iop_transact),
     // not the VIA shifter — pass NULL for the VIA (the IIsi/Egret pattern).
-    cfg->adb = adb_init(NULL, cfg->scheduler);
-    machine_part_device(cfg, cp, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
+    cfg->adb = adb_init(NULL, cfg->scheduler); // registered with the Cuda, below
 
     // The behavioral Cuda on VIA1's shift register + PB3/PB4/PB5.  The
     // one-second tick carries the RTC (Mode3Clock): it is how the AV's
@@ -697,7 +696,7 @@ int av_build_devices(config_t *cfg, checkpoint_t *cp) {
         LOG(0, "Error: out of memory constructing the Cuda");
         return -1;
     }
-    machine_part_obj(cfg, cp, "cuda", part_save_cuda, part_load_cuda, st->cuda);
+    machine_part_companion(cfg, cp, cuda_attach_object(st->cuda, machine_object()));
 
     // The built-in Ethernet: the MACE on PSC channels 1/2 and level 3, the
     // address PROM, and the AAUI port cabled to the AppleTalk network.

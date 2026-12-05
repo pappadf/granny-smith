@@ -95,6 +95,8 @@ typedef struct mdu_state {
     mdu_io_t mdu_io; // device handles for the shared MDU dispatcher
 
     memory_interface_t io_interface; // registered at the $50000000 I/O region
+
+    struct object *board_object; // machine.board (mdu_board)
 } mdu_state_t;
 
 #endif // GS_MACHINES_MDU_IO_H

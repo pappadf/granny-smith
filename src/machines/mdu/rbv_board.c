@@ -90,14 +90,14 @@ int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spe
             LOG(0, "Error: out of memory constructing the Cuda");
             return -1;
         }
-        machine_part_obj(cfg, cp, "cuda", part_save_cuda, part_load_cuda, *slots->cuda);
+        machine_part_companion(cfg, cp, cuda_attach_object(*slots->cuda, machine_object()));
     } else if (spec->companion == RBV_BOARD_EGRET) {
         *slots->egret = egret_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler);
         if (!*slots->egret) {
             LOG(0, "Error: out of memory constructing the Egret");
             return -1;
         }
-        machine_part_obj(cfg, cp, "egret", part_save_egret, part_load_egret, *slots->egret);
+        machine_part_companion(cfg, cp, egret_attach_object(*slots->egret, machine_object()));
         egret_set_power_off_callback(*slots->egret, rbv_board_power_off, cfg);
     }
     return 0;
@@ -110,7 +110,16 @@ int rbv_board_build_rbv(config_t *cfg, checkpoint_t *cp, rbv_variant_t variant, 
         LOG(0, "Error: out of memory constructing the RBV");
         return -1;
     }
-    machine_part_obj(cfg, cp, "rbv", part_save_rbv, part_load_rbv, rbv);
+    // A board chip: machine.board.rbv where the board has its node (it was
+    // machine.rbv, which resolves until the path migration)
+    struct object *node = rbv_object(rbv);
+    node_t board = object_resolve(machine_object(), "board");
+    if (node && board.obj && !board.member) {
+        object_detach(node);
+        object_attach(board.obj, node);
+        object_forward(machine_object(), "rbv", node);
+    }
+    machine_part_object(cfg, cp, node);
     rbv_set_irq_callback(rbv, m68k_board_via2_irq, cfg); // the combined interrupt -> IPL 2, VIA2's level
     asc_set_irq_handler(*slots->asc, rbv_board_asc_irq, rbv); // sound IRQ -> RvIFR bit 4
     return 0;

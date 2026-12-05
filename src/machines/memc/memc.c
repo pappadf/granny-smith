@@ -578,7 +578,7 @@ static int memc_build_devices(config_t *cfg, checkpoint_t *cp) {
             LOG(0, "Error: out of memory constructing the Cuda");
             return -1;
         }
-        machine_part_obj(cfg, cp, "cuda", part_save_cuda, part_load_cuda, st->cuda);
+        machine_part_companion(cfg, cp, cuda_attach_object(st->cuda, machine_object()));
     }
 
     machine_part_images(cfg, cp);

@@ -93,8 +93,7 @@ void ppc_build_lowspeed(config_t *cfg, checkpoint_t *cp, const ppc_lowspeed_opts
 
 struct cuda *ppc_build_cuda(config_t *cfg, checkpoint_t *cp) {
     // ADB device state, serviced through Cuda packets
-    cfg->adb = adb_init(NULL, cfg->scheduler);
-    machine_part_device(cfg, cp, "adb", part_save_adb, part_load_adb, part_power_on_adb, cfg->adb);
+    cfg->adb = adb_init(NULL, cfg->scheduler); // registered with the Cuda, below
 
     // The Mode3Clock tick is on: the guest clock lives behind Cuda RdTime/PRAM
     cuda_t *cuda = cuda_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler, /*mode3_clock=*/true);
@@ -102,6 +101,6 @@ struct cuda *ppc_build_cuda(config_t *cfg, checkpoint_t *cp) {
         LOG(0, "Error: out of memory constructing the Cuda");
         return NULL;
     }
-    machine_part_obj(cfg, cp, "cuda", part_save_cuda, part_load_cuda, cuda);
+    machine_part_companion(cfg, cp, cuda_attach_object(cuda, machine_object()));
     return cuda;
 }

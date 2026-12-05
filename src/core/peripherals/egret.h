@@ -97,4 +97,9 @@ void egret_set_power_off_callback(egret_t *eg, void (*cb)(void *ctx), void *ctx)
 
 // Force a 1-second tick packet now (test helper; normally autonomous).
 
+// Put the companion in the machine's tree as `egret` under `parent`; its
+// checkpoint part is keyed by the node's path.
+struct object;
+struct object *egret_attach_object(egret_t *self, struct object *parent);
+
 #endif // EGRET_H

@@ -98,4 +98,10 @@ void machine_part_images(struct config *cfg, checkpoint_t *cp);
 // path; a companion's bus (Egret, Cuda, the SWIM IOP) is the part "adb".
 void machine_part_adb(struct config *cfg, checkpoint_t *cp, bool transceiver);
 
+// Register a companion chip's node (Egret, Cuda: machine.egret, machine.cuda)
+// and the machine's ADB bus under it (machine.<companion>.adb), each a part
+// keyed by its path.
+struct object;
+void machine_part_companion(struct config *cfg, checkpoint_t *cp, struct object *node);
+
 #endif // GS_MACHINES_RUNTIME_MACHINE_CHECKPOINT_H
