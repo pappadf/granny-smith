@@ -8,7 +8,7 @@
 // the CD-ROM drive of the model's default configuration".  Nothing here
 // knows a bus.
 
-import { gsEval, gsEvalWithProgress, gsOk, gsErrorText, isGsError, isGsObject } from './emulator';
+import { gsEval, gsEvalWithProgress, gsOk, gsErrorText, isGsObject } from './emulator';
 import {
   MEDIA_TYPES,
   identifyFile,
@@ -19,23 +19,27 @@ import {
 } from '@/lib/media';
 import type { MediaBay } from './profile';
 import { images, type MountInfo } from '@/state/images.svelte';
+import { findRole } from '@/lib/objectFind';
 
-// The most floppy drives any machine has.
-const MAX_FLOPPY_DRIVES = 4;
+// The running machine's floppy drives, by their paths: the drives it was
+// built with, which is what its configuration asked for (a position left
+// empty has no drive), wherever its model puts them (find role=floppy_drive).
+let fdDrives: string[] = [];
 
-// How many floppy drives the running machine has: the drives it was built
-// with, which is what its configuration asked for (a position left empty has
-// no drive).  machine.floppy.drive[] holds exactly those, so the first index
-// that does not resolve is the count.  Cached in the Images state (the badge
-// names the drive only when there are several); refresh=true after a
-// machine change.
+// How many floppy drives the running machine has.  Cached in the Images
+// state (the badge names the drive only when there are several);
+// refresh=true after a machine change.
 export async function detectFdDriveCount(refresh = false): Promise<number> {
   if (images.fdDriveCount >= 0 && !refresh) return images.fdDriveCount;
-  let n = 0;
-  while (n < MAX_FLOPPY_DRIVES && !isGsError(await gsEval(`machine.floppy.drive[${n}].present`)))
-    n++;
-  images.fdDriveCount = n;
-  return n;
+  fdDrives = await findRole(gsEval, 'floppy_drive');
+  images.fdDriveCount = fdDrives.length;
+  return fdDrives.length;
+}
+
+// The path of floppy drive `d` (0 is the first), for a member of it.
+async function fdDrive(d: number): Promise<string> {
+  if (images.fdDriveCount < 0 || d >= fdDrives.length) await detectFdDriveCount(true);
+  return fdDrives[d] ?? `floppy_drive_${d}_absent`; // a path that resolves to nothing
 }
 
 export type MediaResult =
@@ -143,7 +147,7 @@ export async function insertFloppy(
 ): Promise<MediaResult> {
   const insert = async (d: number): Promise<MediaResult> => {
     const args = writable === null ? [path] : [path, writable];
-    const r = await gsEval(`machine.floppy.drive[${d}].insert`, args);
+    const r = await gsEval(`${await fdDrive(d)}.insert`, args);
     return gsOk(r)
       ? { ok: true, mount: { kind: 'fd', bus: 'floppy', drive: d } }
       : { ok: false, reason: gsErrorText(r) };
@@ -151,7 +155,7 @@ export async function insertFloppy(
   if (drive !== undefined) return insert(drive);
   const count = await detectFdDriveCount(true);
   for (let d = 0; d < count; d++) {
-    if ((await gsEval(`machine.floppy.drive[${d}].present`)) === true) continue;
+    if ((await gsEval(`${await fdDrive(d)}.present`)) === true) continue;
     // An empty drive that refuses means the image could not be opened, not
     // that the drives are full; the next drive would refuse it too.
     return insert(d);
@@ -173,7 +177,7 @@ export async function readMounts(): Promise<Record<string, MountInfo>> {
   const out: Record<string, MountInfo> = {};
   const count = await detectFdDriveCount(true);
   for (let d = 0; d < count; d++) {
-    const name = await gsEval(`machine.floppy.drive[${d}].image.source`);
+    const name = await gsEval(`${await fdDrive(d)}.image.source`);
     if (gsOk(name) && typeof name === 'string' && name)
       out[name] = { kind: 'fd', bus: 'floppy', drive: d };
   }
@@ -195,7 +199,7 @@ export async function readMounts(): Promise<Record<string, MountInfo>> {
 export async function ejectMedia(mount: MountInfo): Promise<{ ok: boolean; reason?: string }> {
   const r =
     mount.kind === 'fd'
-      ? await gsEval(`machine.floppy.drive[${mount.drive}].eject`)
+      ? await gsEval(`${await fdDrive(mount.drive)}.eject`)
       : await gsEval('machine.eject_media', [mount.bus ?? '', mount.drive]);
   return gsOk(r) ? { ok: true } : { ok: false, reason: gsErrorText(r) };
 }
@@ -230,7 +234,7 @@ export async function machineCreated(): Promise<boolean> {
 
 // Whether floppy drive `d` holds a disk.
 export async function fdDrivePresent(d: number): Promise<boolean> {
-  return (await gsEval(`machine.floppy.drive[${d}].present`)) === true;
+  return (await gsEval(`${await fdDrive(d)}.present`)) === true;
 }
 
 // The floppy layout `path` is (gcr400, gcr800, mfm720, mfm1440), or "" when

@@ -119,8 +119,9 @@ const EVENT_DROPS: Record<string, string | null> = {
   'state:machine_replacing': '',
   'state:machine_booted': '',
   'state:machine_shut_down': '',
-  'notify:floppy': 'machine.floppy',
-  'notify:media': 'machine.scsi',
+  // A medium's drive or bus: the event names its path (where the model puts it).
+  'notify:floppy': 'machine',
+  'notify:media': 'machine',
   'notify:checkpoint_saved': 'checkpoint',
   'state:mode_started': null,
   'state:mode_ended': null,
@@ -129,11 +130,13 @@ const EVENT_DROPS: Record<string, string | null> = {
   'notify:drive_activity': null,
 };
 
-// The change a core event (`kind:event`) makes, or null when it changes
-// nothing shown.
-export function changeFor(event: string): MembersChange | null {
+// The change a core event (`kind:event`, with its data) makes, or null when it
+// changes nothing shown.  An event that names the node it changed (`path`)
+// drops that subtree.
+export function changeFor(event: string, data?: Record<string, unknown>): MembersChange | null {
   if (!(event in EVENT_DROPS)) return null;
-  const drop = EVENT_DROPS[event];
+  const named = data && typeof data.path === 'string' && data.path ? data.path : null;
+  const drop = EVENT_DROPS[event] === null ? null : (named ?? EVENT_DROPS[event]);
   if (drop === '') return { reload: true, dropped: [] };
   return { reload: false, dropped: drop === null ? [] : [drop] };
 }
@@ -148,7 +151,10 @@ function emit(change: MembersChange): void {
 
 function hook(): () => void {
   const offEvents = onCoreEvent((ev) => {
-    const change = changeFor(`${ev.kind}:${ev.event}`);
+    const change = changeFor(
+      `${ev.kind}:${ev.event}`,
+      ev.data as Record<string, unknown> | undefined,
+    );
     if (!change) return;
     if (change.reload) invalidate('');
     for (const p of change.dropped) invalidate(p);

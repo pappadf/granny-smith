@@ -12,7 +12,7 @@
 #include "memory_iface_sized.h"
 #include "event/event.h"
 
-static void floppy_notify_present(int drive, bool present);
+static void floppy_notify_present(floppy_t *floppy, int drive, bool present);
 #include "checkpoint.h"
 #include "gs_assert.h"
 #include "memory.h"
@@ -743,10 +743,13 @@ void floppy_set_sel_signal(floppy_t *floppy, bool sel) {
 
 // Inserts a disk image into the specified drive
 // A drive's disk came or went: the page clears or sets its badge on this
-// (it used to poll the drives every tick).
-static void floppy_notify_present(int drive, bool present) {
-    event_emitf(GS_EVENT_NOTIFY, "{\"event\":\"floppy\",\"drive\":%d,\"present\":%s}", drive,
-                present ? "true" : "false");
+// (it used to poll the drives every tick), and refreshes what it shows at
+// `path`, the controller's node, wherever the model puts it.
+static void floppy_notify_present(floppy_t *floppy, int drive, bool present) {
+    char path[OBJ_PATH_MAX];
+    object_compute_path(floppy ? floppy->object : NULL, path, sizeof path);
+    event_emitf(GS_EVENT_NOTIFY, "{\"event\":\"floppy\",\"drive\":%d,\"present\":%s,\"path\":\"%s\"}", drive,
+                present ? "true" : "false", path);
 }
 
 int floppy_insert(floppy_t *floppy, int drive, image_t *disk) {
@@ -774,7 +777,7 @@ int floppy_insert(floppy_t *floppy, int drive, image_t *disk) {
     }
 
     floppy->disk[drive] = disk;
-    floppy_notify_present(drive, true);
+    floppy_notify_present(floppy, drive, true);
 
     // The drive being loaded, not whichever the IWM SELECT line happens to
     // point at: this used to leave a stale offset on the freshly loaded drive
@@ -900,7 +903,7 @@ bool floppy_drive_eject(floppy_t *floppy, unsigned drive) {
     // it again opens it afresh.  A restore of a checkpoint taken while it was
     // in reopens it from the checkpoint's own image list.
     config_release_image(system_running(), disk);
-    floppy_notify_present((int)drive, false);
+    floppy_notify_present(floppy, (int)drive, false);
     return true;
 }
 
@@ -1148,7 +1151,7 @@ void floppy_load(floppy_t *floppy, checkpoint_t *checkpoint) {
         floppy->disk[i] = checkpoint_read_image_ref(checkpoint, floppy->images, what, &named);
         // A drive that held a disk tells the frontend whether it is back
         if (named)
-            floppy_notify_present(i, floppy->disk[i] != NULL);
+            floppy_notify_present(floppy, i, floppy->disk[i] != NULL);
     }
 
     // A quick checkpoint's disk is its base plus the saved delta, so a

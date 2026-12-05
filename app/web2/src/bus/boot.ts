@@ -237,7 +237,7 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
 // Copland D11E4's boot blocks test.  The mode events then flip
 // machine.status to 'running' once the worker pushes the transition.
 export async function prepareFreshMachine(): Promise<void> {
-  if (machine.capsLock) await gsEval('machine.adb.keyboard.down', ['capslock']);
+  if (machine.capsLock) await gsEval('machine.input.keyboard.down', ['capslock']);
   const run = await gsEval('scheduler.run');
   if (!gsOk(run)) showNotification(`Could not run the machine: ${gsErrorText(run)}`, 'error');
 }

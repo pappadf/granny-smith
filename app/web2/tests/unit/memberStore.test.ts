@@ -88,7 +88,8 @@ describe('memberStore', () => {
     const off = onMembersChanged((c) => heard.push(c));
     await members('machine');
     await members('machine.cpu');
-    for (const l of coreListeners) l({ kind: 'notify', event: 'floppy', data: {} });
+    for (const l of coreListeners)
+      l({ kind: 'notify', event: 'floppy', data: { path: 'machine.floppy' } });
     for (const l of coreListeners) l({ kind: 'notify', event: 'screen', data: {} });
     // A job drops the levels listing a collection: machine, not machine.cpu.
     for (const l of jobListeners) l();

@@ -1066,7 +1066,7 @@ export function getModuleHeap(): { u8: Uint8Array; i16: Int16Array; i32: Int32Ar
 export async function setCapsLock(on: boolean): Promise<void> {
   machine.capsLock = on;
   if (!isModuleReady() || machine.status === 'no-machine') return;
-  const r = await gsEval(on ? 'machine.adb.keyboard.down' : 'machine.adb.keyboard.up', [
+  const r = await gsEval(on ? 'machine.input.keyboard.down' : 'machine.input.keyboard.up', [
     'capslock',
   ]);
   if (!gsOk(r)) showNotification(`Caps Lock: ${gsErrorText(r)}`, 'warning');

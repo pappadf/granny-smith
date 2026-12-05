@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { bridge } from '../helpers/bridgeMock';
+import { bridge, findReply } from '../helpers/bridgeMock';
 
 vi.mock('@/bus/emulator', async () => (await import('../helpers/bridgeMock')).emulatorModule());
 
@@ -27,6 +27,10 @@ function se30(mode = 'paced', realtime = false): void {
   bridge.reply('machine.id', 'se30');
   bridge.reply('machine.name', 'Macintosh SE/30');
   bridge.reply('machine.ram', 8192);
+  bridge.reply(
+    'find',
+    findReply({ floppy_drive: ['machine.floppy.drive[0]', 'machine.floppy.drive[1]'] }),
+  );
   bridge.reply('catalog.profile', {
     id: 'se30',
     capabilities: { mmu: { kind: '68030_pmmu' }, realtime_default: realtime },

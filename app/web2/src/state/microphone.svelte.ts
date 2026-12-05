@@ -53,6 +53,13 @@ import { opfs } from '@/bus/opfs';
 import { machine } from './machine.svelte';
 import { showNotification } from './toasts.svelte';
 import { exposeDebug } from '@/lib/debugGlobal';
+import { findClass } from '@/lib/objectFind';
+
+// The machine's sound input node (an AV model's; where the model puts it), for its
+// \`source\`.
+async function audioInPath(): Promise<string> {
+  return (await findClass(gsEval, 'av_audio_in')) ?? 'machine.board.psc.sound.audioin';
+}
 
 export interface AudioInputDevice {
   id: string;
@@ -516,14 +523,14 @@ export async function setMicrophoneEnabled(on: boolean): Promise<void> {
     // and the seam reports "no source", so the guest records the codec's own
     // noise floor rather than stale audio.
     setConnected(true);
-    await gsEval('machine.audioin.source', ['host']);
+    await gsEval(`${await audioInPath()}.source`, ['host']);
     // Under the click's user gesture: attaches the device if the guest is
     // recording, and otherwise asks for permission and releases it again.
     await syncStream();
   } else {
     setConnected(false);
     stopStream();
-    await gsEval('machine.audioin.source', ['none']);
+    await gsEval(`${await audioInPath()}.source`, ['none']);
   }
 }
 
@@ -561,6 +568,6 @@ export async function reapplyMicrophoneSource(): Promise<void> {
   }
   if (microphone.enabled) {
     setConnected(true);
-    await gsEval('machine.audioin.source', ['host']);
+    await gsEval(`${await audioInPath()}.source`, ['host']);
   }
 }

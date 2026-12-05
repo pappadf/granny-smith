@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { bridge } from '../helpers/bridgeMock';
+import { bridge, findReply } from '../helpers/bridgeMock';
 
 vi.mock('@/bus/emulator', async () => (await import('../helpers/bridgeMock')).emulatorModule());
 
@@ -15,11 +15,11 @@ const {
 } = await import('@/bus/media');
 const { getProfile, clearProfileCache } = await import('@/bus/profile');
 
-// A running one-drive machine: machine.floppy.drive[] holds the drives it
-// was built with, so drive[1] does not resolve.
+// A running one-drive machine: `find role=floppy_drive` answers the drives it
+// was built with.
 function q700(): void {
   bridge.reply('machine.id', 'q700');
-  bridge.reply('machine.floppy.drive[1].present', { error: "path 'drive[1]' did not resolve" });
+  bridge.reply('find', findReply({ floppy_drive: ['machine.floppy.drive[0]'] }));
   bridge.reply('catalog.profile', {
     id: 'q700',
     name: 'Macintosh Quadra 700',
@@ -153,10 +153,11 @@ describe('bus/media: one attach helper over the core verbs', () => {
 
   it('ejects from where the mount put it', async () => {
     bridge.reply('machine.eject_media', null);
+    bridge.reply('find', findReply({ floppy_drive: ['machine.floppy.drive[0]'] }));
     bridge.reply('machine.floppy.drive[0].eject', true);
     expect(await ejectMedia({ kind: 'hd', bus: 'scsi2', drive: 4 })).toEqual({ ok: true });
     expect(await ejectMedia({ kind: 'fd', bus: 'floppy', drive: 0 })).toEqual({ ok: true });
-    expect(bridge.calls).toEqual([
+    expect(bridge.calls.filter((c) => c.path !== 'find')).toEqual([
       { path: 'machine.eject_media', args: ['scsi2', 4] },
       { path: 'machine.floppy.drive[0].eject', args: undefined },
     ]);

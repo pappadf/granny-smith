@@ -33,6 +33,13 @@ import {
 import { coalesced } from '@/lib/serialize';
 import { machine } from './machine.svelte';
 import { showNotification } from './toasts.svelte';
+import { findClass } from '@/lib/objectFind';
+
+// The machine's video digitizer node (an AV model's; where the model puts it), for its
+// \`source\`.
+async function videoInPath(): Promise<string> {
+  return (await findClass(gsEval, 'av_digitizer')) ?? 'machine.cuda.i2c.digitizer';
+}
 
 interface CameraState {
   // The user's master toggle (the toolbar button).
@@ -266,7 +273,7 @@ export async function setCameraEnabled(on: boolean): Promise<void> {
     // -1, so the digitizer captures black rather than stale pixels.
     resetSlots();
     setConnected(true);
-    await gsEval('machine.videoin.source', ['host']);
+    await gsEval(`${await videoInPath()}.source`, ['host']);
     // Prime the permission prompt under the click's user gesture, then
     // release the device again if the guest is not capturing yet.
     await syncStream();
@@ -282,7 +289,7 @@ export async function setCameraEnabled(on: boolean): Promise<void> {
   } else {
     setConnected(false);
     stopStream();
-    await gsEval('machine.videoin.source', ['none']);
+    await gsEval(`${await videoInPath()}.source`, ['none']);
   }
 }
 
@@ -298,6 +305,6 @@ export async function reapplyCameraSource(): Promise<void> {
   }
   if (camera.enabled) {
     setConnected(true);
-    await gsEval('machine.videoin.source', ['host']);
+    await gsEval(`${await videoInPath()}.source`, ['host']);
   }
 }
