@@ -39,39 +39,13 @@
 #include "system_internal.h"
 #include "via.h"
 
-// The shared part-save adapters (machine_checkpoint.h): one typed call each.
-MACHINE_PART_SAVE_EXTERN(memory, memory_map_checkpoint, memory_map_t)
-MACHINE_PART_LOAD_EXTERN(memory, memory_map_load, memory_map_t)
-// The CPU: on the 040 families its block carries the MMU register file too
-MACHINE_PART_SAVE_EXTERN(cpu, cpu_checkpoint, cpu_t)
-MACHINE_PART_LOAD_EXTERN(cpu, cpu_load, cpu_t)
-MACHINE_PART_SAVE_EXTERN(ppc, ppc_checkpoint, ppc_t)
-MACHINE_PART_LOAD_EXTERN(ppc, ppc_load, ppc_t)
-MACHINE_PART_SAVE_EXTERN(scheduler, scheduler_checkpoint, struct scheduler)
-MACHINE_PART_LOAD_EXTERN(scheduler, scheduler_load, struct scheduler)
-MACHINE_PART_SAVE_EXTERN(rtc, rtc_checkpoint, rtc_t)
-MACHINE_PART_LOAD_EXTERN(rtc, rtc_load, rtc_t)
+// The shared part-save adapters (machine_checkpoint.h): one typed call each,
+// for the chips whose class does not carry its own lifecycle yet.
 MACHINE_PART_SAVE_EXTERN(scc, scc_checkpoint, scc_t)
 MACHINE_PART_LOAD_EXTERN(scc, scc_load, scc_t)
-MACHINE_PART_SAVE_EXTERN(atalk, atalk_conn_checkpoint, atalk_conn_t)
-MACHINE_PART_LOAD_EXTERN(atalk, atalk_conn_load, atalk_conn_t)
-MACHINE_PART_SAVE_EXTERN(via, via_checkpoint, via_t)
 MACHINE_PART_LOAD_EXTERN(via, via_load, via_t)
-MACHINE_PART_SAVE_EXTERN(adb, adb_checkpoint, adb_t)
-MACHINE_PART_LOAD_EXTERN(adb, adb_load, adb_t)
-void part_power_on_adb(void *obj) {
-    adb_power_on((adb_t *)obj);
-}
-MACHINE_PART_SAVE_EXTERN(scsi, scsi_checkpoint, scsi_t)
-MACHINE_PART_LOAD_EXTERN(scsi, scsi_load, scsi_t)
 MACHINE_PART_SAVE_EXTERN(asc, asc_checkpoint, asc_t)
 MACHINE_PART_LOAD_EXTERN(asc, asc_load, asc_t)
-MACHINE_PART_SAVE_EXTERN(floppy, floppy_checkpoint, floppy_t)
-MACHINE_PART_LOAD_EXTERN(floppy, floppy_load, floppy_t)
-MACHINE_PART_SAVE_EXTERN(keyboard, keyboard_checkpoint, keyboard_t)
-MACHINE_PART_LOAD_EXTERN(keyboard, keyboard_load, keyboard_t)
-MACHINE_PART_SAVE_EXTERN(mouse, mouse_checkpoint, mouse_t)
-MACHINE_PART_LOAD_EXTERN(mouse, mouse_load, mouse_t)
 MACHINE_PART_SAVE_EXTERN(sound, sound_checkpoint, sound_t)
 MACHINE_PART_LOAD_EXTERN(sound, sound_load, sound_t)
 MACHINE_PART_SAVE_EXTERN(mmu, mmu_checkpoint_save, mmu_state_t)
@@ -79,12 +53,6 @@ MACHINE_PART_SAVE_EXTERN(scsi96, scsi_53c96_checkpoint, scsi_53c96_t)
 MACHINE_PART_LOAD_EXTERN(scsi96, scsi_53c96_load, scsi_53c96_t)
 MACHINE_PART_SAVE_EXTERN(sonic, sonic_checkpoint, sonic_t)
 MACHINE_PART_LOAD_EXTERN(sonic, sonic_load, sonic_t)
-MACHINE_PART_SAVE_EXTERN(egret, egret_checkpoint, egret_t)
-MACHINE_PART_LOAD_EXTERN(egret, egret_load, egret_t)
-MACHINE_PART_SAVE_EXTERN(iop, iop_checkpoint, iop_t)
-MACHINE_PART_LOAD_EXTERN(iop, iop_load, iop_t)
-MACHINE_PART_SAVE_EXTERN(cuda, cuda_checkpoint, cuda_t)
-MACHINE_PART_LOAD_EXTERN(cuda, cuda_load, cuda_t)
 MACHINE_PART_SAVE_EXTERN(dbdma, dbdma_checkpoint, dbdma_t)
 MACHINE_PART_LOAD_EXTERN(dbdma, dbdma_load, dbdma_t)
 MACHINE_PART_SAVE_EXTERN(mesh, mesh_checkpoint, mesh_t)
