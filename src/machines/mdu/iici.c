@@ -174,15 +174,15 @@ static void iici_via1_output(void *context, uint8_t port, uint8_t output) {
     config_t *cfg = (config_t *)context;
 
     if (port == 0) {
-        if (cfg->floppy)
-            floppy_set_sel_signal(cfg->floppy, (output & 0x20) != 0);
+        if (mdu(cfg)->devs.floppy)
+            floppy_set_sel_signal(mdu(cfg)->devs.floppy, (output & 0x20) != 0);
         iici_set_rom_overlay(cfg, (output & 0x10) != 0);
     } else {
         // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
         // ST-transition filter and its port-B shadow live in adb.c now.
-        if (cfg->adb)
-            adb_port_b_output(cfg->adb, output);
-        rtc_via1_pb_output(cfg->rtc, output);
+        if (mdu(cfg)->devs.adb)
+            adb_port_b_output(mdu(cfg)->devs.adb, output);
+        rtc_via1_pb_output(mdu(cfg)->core.rtc, output);
     }
 }
 
@@ -239,31 +239,19 @@ static const m68k_board_desc_t iici_board_desc = {
 static int iici_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
     iici_state_t *st = iici_st(cfg);
     // The IIci bit-bangs the RTC on VIA1 (classic transceiver path).
-    rtc_set_via(cfg->rtc, cfg->via1);
+    rtc_set_via(mdu(cfg)->core.rtc, mdu(cfg)->core.via1);
 
     // Machine-ID readback on VIA1 port A: PA6/PA4/PA2/PA1 = 1/0/1/1 for the
     // production (no Parity Generator Card) IIci — mask $56, value $46 per
     // InfoMacIIci.  (Verified at the assembler level during bring-up.)
-    via_input(cfg->via1, 0, 6, 1);
-    via_input(cfg->via1, 0, 4, 0);
-    via_input(cfg->via1, 0, 2, 1);
-    via_input(cfg->via1, 0, 1, 1);
+    via_input(mdu(cfg)->core.via1, 0, 6, 1);
+    via_input(mdu(cfg)->core.via1, 0, 4, 0);
+    via_input(mdu(cfg)->core.via1, 0, 2, 1);
+    via_input(mdu(cfg)->core.via1, 0, 1, 1);
     // CA1 / CB1 idle high (VBL heartbeat + ADB clock reference edges).
-    via_input_c(cfg->via1, 0, 0, 1);
-    via_input_c(cfg->via1, 1, 0, 1);
+    via_input_c(mdu(cfg)->core.via1, 0, 0, 1);
+    via_input_c(mdu(cfg)->core.via1, 1, 0, 1);
 
-    // ADB on the VIA1 transceiver, the images, the 5380 (through the RBV,
-    // not a VIA2), the ASC and SWIM: no companion.
-    static const rbv_board_spec_t spec = {.companion = RBV_BOARD_NO_COMPANION};
-    const rbv_board_slots_t slots = {.rbv = &st->rbv, .asc = &st->asc};
-    if (rbv_board_build_devices(cfg, checkpoint, &spec, &slots) != 0)
-        return -1;
-
-    // RBV chip (VIA2 replacement + video control), the built-in port's
-    // monitor strapped on its sense lines (7, nothing connected, turns
-    // built-in video off).  IRQ → IPL 2; RvPowerOff → scheduler stop.
-    if (rbv_board_build_rbv(cfg, checkpoint, RBV_VARIANT_IICI, cfg->build_opts.builtin_sense, &slots) != 0)
-        return -1;
     mdu_wire_rbv(cfg);
 
     st->mmu = m68k_board_build_mmu(cfg, iici_board_desc.rom_base, iici_board_desc.rom_end);
@@ -277,7 +265,7 @@ static int iici_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
     cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, checkpoint);
     st->video_card = nubus_card(cfg->nubus, 0xB);
     assert(st->video_card != NULL);
-    builtin_rbv_video_set_rbv(st->video_card, st->rbv);
+    builtin_rbv_video_set_rbv(st->video_card, mdu(cfg)->devs.rbv);
     // The RBV scans its frame buffer out of the BOTTOM of Bank A -- physical 0,
     // the 320 KB the ROM keeps out of the logical RAM map (its level-A
     // descriptor $00050019 starts logical 0 at physical $50000).  The ROM's own
@@ -288,13 +276,13 @@ static int iici_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
     // reads, as on the IIsi.
 
     // Bind device handles + the board's I/O window table for the shared engine.
-    mdu_io_bind(&st->mdu_io, cfg, &iici_board_desc, st->asc, cfg->floppy, st->rbv, st->video_card);
+    mdu_io_bind(&st->mdu_io, cfg, &iici_board_desc, &mdu(cfg)->core, &mdu(cfg)->devs, st->video_card);
 
     iici_memory_layout_init(cfg);
 
     // VIA1 is re-driven before the PMMU restore: the guest's tables start
     // logical 0 at physical $50000, past the frame buffer (machine_part_pmmu)
-    machine_part_pmmu(cfg, checkpoint, st->mmu, cfg->via1, NULL);
+    machine_part_pmmu(cfg, checkpoint, st->mmu, mdu(cfg)->core.via1, NULL);
     return 0;
 }
 
@@ -313,6 +301,9 @@ static const mdu_board_t iici_board = {
     .desc = &iici_board_desc,
     .via1_output = iici_via1_output,
     .via1_shift_out = NULL, // ADB reads SR itself (BUG-004, glue.h)
+    // ADB on the VIA1 transceiver; the 5380 through the RBV, not a VIA2
+    .spec = {.companion = RBV_BOARD_NO_COMPANION},
+    .rbv_variant = RBV_VARIANT_IICI,
     .build_devices = iici_build_devices,
 };
 

@@ -7,8 +7,8 @@
 #include "rbv_board.h"
 
 #include "m68k_board.h" // m68k_board_via2_irq
+#include "machine_build.h"
 #include "machine_checkpoint.h"
-#include "machine_teardown.h"
 
 #include "adb.h"
 #include "asc.h"
@@ -19,24 +19,18 @@
 #include "mmu.h"
 #include "scheduler.h"
 #include "scsi.h"
+#include "sound_surface.h"
 #include "via.h"
 
 LOG_USE_CATEGORY_NAME("board");
 
-MACHINE_PART_SAVE_EXTERN(rbv, rbv_checkpoint, rbv_t)
-MACHINE_PART_LOAD_EXTERN(rbv, rbv_load, rbv_t)
-
 // The 5380's IRQ/DRQ, routed through the RBV flags (RvSCSIRQ / RvSCSIDRQ)
-// rather than a VIA2.  Context: the slot the RBV is built into.
+// rather than a VIA2.  Context: the RBV.
 static void rbv_board_scsi_irq(void *context, bool level) {
-    rbv_t *rbv = *(rbv_t **)context;
-    if (rbv) // the 5380 is built before the RBV
-        rbv_set_scsi_irq(rbv, level);
+    rbv_set_scsi_irq((rbv_t *)context, level);
 }
 static void rbv_board_scsi_drq(void *context, bool level) {
-    rbv_t *rbv = *(rbv_t **)context;
-    if (rbv)
-        rbv_set_scsi_drq(rbv, level);
+    rbv_set_scsi_drq((rbv_t *)context, level);
 }
 
 // The sound block's interrupt -> the RBV sound flag (RvSndIRQ, RvIFR bit 4).
@@ -53,96 +47,59 @@ void rbv_board_power_off(void *context) {
         scheduler_stop(cfg->scheduler);
 }
 
-int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spec_t *spec,
-                            const rbv_board_slots_t *slots) {
+void rbv_board_children(struct object_emit *e, const rbv_board_spec_t *spec, rbv_variant_t variant, uint8_t sense,
+                        int n_drives) {
     // With no companion the ADB transceiver is VIA1's shift register; Egret
-    // and Cuda drive ADB themselves (adb_iop_transact), so no VIA.
-    cfg->adb = adb_init(spec->companion == RBV_BOARD_NO_COMPANION ? cfg->via1 : NULL, cfg->scheduler);
-    machine_part_adb(cfg, cp, spec->companion == RBV_BOARD_NO_COMPANION);
+    // and Cuda service ADB themselves (adb_iop_transact), and own its bus.
+    if (spec->companion == RBV_BOARD_NO_COMPANION)
+        object_emit_with(e, "adb_transceiver", &adb_transceiver_class, &machine_adb_build_ops, 0, NULL);
+    else if (spec->companion == RBV_BOARD_EGRET)
+        object_emit_with(e, "egret", &egret_object_class, &machine_egret_build_ops, sizeof(machine_companion_params_t),
+                         &(machine_companion_params_t){.adb = true});
+    else
+        object_emit_with(e, "cuda", &cuda_object_class, &machine_cuda_build_ops, sizeof(machine_companion_params_t),
+                         &(machine_companion_params_t){.cuda = true, .adb = true});
+    // The NCR 5380 (the V8 boards': the Combo's 53C80)
+    object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                     &(machine_scsi_params_t){.ncr5380 = true});
+    // The internal speaker takes the left channel
+    object_emit_with(
+        e, "sound", sound_class_named("asc"), &machine_asc_build_ops, sizeof(asc_params_t),
+        &(asc_params_t){.mix = ASC_MIX_CH_A, .version = spec->asc_version, .fifo_only = spec->asc_fifo_only});
+    object_emit_child(e, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM),
+                      &(floppy_params_t){.type = FLOPPY_TYPE_SWIM, .n_drives = n_drives});
+    // A board chip: machine.board.rbv
+    object_emit_child_at(e, "board", "rbv", &rbv_class, &(rbv_params_t){.variant = variant, .sense = sense});
+}
 
-    cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
-    scsi_5380_attach(cfg->scsi); // the NCR 5380 (the V8 boards': the Combo's 53C80)
-    machine_part_object(cfg, cp, scsi_object(cfg->scsi));
+void rbv_board_construct(config_t *cfg, struct object *machine, rbv_board_devs_t *d) {
+    d->egret = machine_built_child(cfg, machine, "egret");
+    d->cuda = machine_built_child(cfg, machine, "cuda");
+    d->adb = d->egret  ? egret_adb(d->egret)
+             : d->cuda ? cuda_adb(d->cuda)
+                       : machine_built_child(cfg, machine, "adb_transceiver");
+    d->scsi = machine_built_child(cfg, machine, "scsi");
+    d->asc = machine_built_child(cfg, machine, "sound");
+    d->floppy = machine_built_child(cfg, machine, "floppy");
+    d->rbv = machine_built_child(cfg, machine, "rbv");
+    struct object *board = machine_built_node(cfg, machine, "board");
+    if (d->rbv && board)
+        machine_node_move(rbv_object(d->rbv), board, NULL);
+}
+
+void rbv_board_connect(config_t *cfg, const rbv_board_devs_t *d, via_t *via1, rtc_t *rtc) {
     // Through the RBV, not a VIA2
-    line_connect(ncr5380_irq_line(cfg->scsi), rbv_board_scsi_irq, slots->rbv, NULL);
-    line_connect(ncr5380_drq_line(cfg->scsi), rbv_board_scsi_drq, slots->rbv, NULL);
-
-    struct asc *asc = *slots->asc = asc_init(cfg->scheduler);
-    if (!asc)
-        return -1;
-    machine_part_obj(cfg, cp, "machine.sound", part_save_asc, part_load_asc, asc);
-    if (spec->asc_version)
-        asc_set_version(asc, spec->asc_version);
-    if (spec->asc_fifo_only)
-        asc_set_fifo_only(asc); // no wavetable, always draining
-    asc_set_mix(asc, ASC_MIX_CH_A); // the internal speaker takes the left channel
-
-    cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
-    machine_part_object(cfg, cp, floppy_object(cfg->floppy));
-
-    // The companion owns ADB / RTC / PRAM / the 1-second tick / soft
-    // power-off over VIA1's shift register; built after via1/rtc/adb exist.
-    if (spec->companion == RBV_BOARD_CUDA) {
-        *slots->cuda = cuda_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler, /*mode3_clock=*/false);
-        if (!*slots->cuda) {
-            LOG(0, "Error: out of memory constructing the Cuda");
-            return -1;
-        }
-        machine_part_companion(cfg, cp, cuda_attach_object(*slots->cuda, machine_object()));
-    } else if (spec->companion == RBV_BOARD_EGRET) {
-        *slots->egret = egret_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler);
-        if (!*slots->egret) {
-            LOG(0, "Error: out of memory constructing the Egret");
-            return -1;
-        }
-        machine_part_companion(cfg, cp, egret_attach_object(*slots->egret, machine_object()));
-        egret_set_power_off_callback(*slots->egret, rbv_board_power_off, cfg);
-    }
-    return 0;
-}
-
-int rbv_board_build_rbv(config_t *cfg, checkpoint_t *cp, rbv_variant_t variant, uint8_t sense,
-                        const rbv_board_slots_t *slots) {
-    rbv_t *rbv = *slots->rbv = rbv_init(variant, sense);
-    if (!rbv) {
-        LOG(0, "Error: out of memory constructing the RBV");
-        return -1;
-    }
-    // A board chip: machine.board.rbv where the board has its node
-    struct object *node = rbv_object(rbv);
-    node_t board = object_resolve(machine_object(), "board");
-    if (node && board.obj && !board.member)
-        machine_node_move(node, board.obj, NULL);
-    machine_part_object(cfg, cp, node);
-    rbv_set_irq_callback(rbv, m68k_board_via2_irq, cfg); // the combined interrupt -> IPL 2, VIA2's level
-    asc_set_irq_handler(*slots->asc, rbv_board_asc_irq, rbv); // sound IRQ -> RvIFR bit 4
-    return 0;
-}
-
-void rbv_board_teardown(config_t *cfg, const rbv_board_slots_t *slots, struct mmu_state **mmu) {
-    if (slots) {
-        // The companion goes before the adb it was handed.
-        if (slots->egret && *slots->egret) {
-            egret_delete(*slots->egret);
-            *slots->egret = NULL;
-        }
-        if (slots->cuda && *slots->cuda) {
-            cuda_delete(*slots->cuda);
-            *slots->cuda = NULL;
-        }
-        if (slots->rbv && *slots->rbv) {
-            rbv_delete(*slots->rbv);
-            *slots->rbv = NULL;
-        }
-        if (mmu && *mmu) {
-            mmu_delete(*mmu);
-            *mmu = NULL;
-        }
-        if (slots->asc && *slots->asc) {
-            asc_delete(*slots->asc);
-            *slots->asc = NULL;
-        }
-    }
-    // The config_t-owned devices, in the family-shared canonical order.
-    machine_teardown_config_devices(cfg);
+    line_connect(ncr5380_irq_line(d->scsi), rbv_board_scsi_irq, d->rbv, NULL);
+    line_connect(ncr5380_drq_line(d->scsi), rbv_board_scsi_drq, d->rbv, NULL);
+    rbv_set_irq_callback(d->rbv, m68k_board_via2_irq, cfg); // the combined interrupt -> IPL 2, VIA2's level
+    asc_set_irq_handler(d->asc, rbv_board_asc_irq, d->rbv); // sound IRQ -> RvIFR bit 4
+    // The companion owns ADB / RTC / PRAM / the 1-second tick / soft power-off
+    // over VIA1's shift register
+    if (d->egret) {
+        egret_connect(d->egret, via1, rtc);
+        egret_set_power_off_callback(d->egret, rbv_board_power_off, cfg);
+    } else if (d->cuda)
+        cuda_connect(d->cuda, via1, rtc);
+    else
+        adb_set_via(d->adb, via1);
 }

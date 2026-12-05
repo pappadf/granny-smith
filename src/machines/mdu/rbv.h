@@ -54,6 +54,15 @@ typedef enum rbv_variant {
 // checkpoint.  Does not register itself in the memory map — the machine's
 // I/O island decodes the $50F26000 window and calls rbv_reg_port.
 rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3);
+
+// The chip as the build engine makes it (machine_build.h): `rbv`, a node of
+// rbv_class with these parameters.
+typedef struct rbv_params {
+    rbv_variant_t variant;
+    uint8_t sense; // the monitor strapped on its sense lines (7: nothing connected)
+} rbv_params_t;
+struct class_desc;
+extern const struct class_desc rbv_class;
 // Load a saved RBV over one as built (rbv_checkpoint's block).
 void rbv_load(rbv_t *rbv, checkpoint_t *cp);
 // The RBV's node in the machine's tree.

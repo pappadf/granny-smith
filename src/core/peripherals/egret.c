@@ -632,18 +632,30 @@ static void egret_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t egret_life = {.save = egret_life_save, .load = egret_life_load};
 
-static const class_desc_t egret_object_class = {
+const class_desc_t egret_object_class = {
     .name = "egret",
     .doc = "Egret (and the towers' Caboose): ADB, the clock, PRAM and soft power over VIA1's shift register",
     .life = &egret_life,
 };
 
 // Attach the node (see the header).
+void egret_connect(egret_t *eg, struct via *via1, struct rtc *rtc) {
+    if (!eg)
+        return;
+    eg->via1 = via1;
+    eg->rtc = rtc;
+    // Drive the idle xcvrSes level onto PB3
+    if (via1)
+        via_input(via1, 1, 3, eg->xcvr_high);
+}
+
+struct adb *egret_adb(egret_t *eg) {
+    return eg ? eg->adb : NULL;
+}
+
 struct object *egret_attach_object(egret_t *self, struct object *parent) {
     if (!self || !parent || self->object)
         return self ? self->object : NULL;
-    self->object = object_new(&egret_object_class, self, "egret");
-    if (self->object)
-        object_attach(parent, self->object);
+    self->object = object_claim(&egret_object_class, self, "egret", parent);
     return self->object;
 }

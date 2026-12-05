@@ -15,9 +15,11 @@
 #ifndef GS_MACHINES_MDU_IO_H
 #define GS_MACHINES_MDU_IO_H
 
+#include "m68k_board.h" // m68k_core_t
 #include "m68k_board_io.h" // the shared engine (board_io_t + board_io_*)
 #include "m68k_board_overlay.h"
 #include "memory.h"
+#include "rbv_board.h" // rbv_board_devs_t
 #include "system_internal.h"
 
 #include <stdbool.h>
@@ -40,8 +42,8 @@ struct m68k_board_desc;
 
 // Cache the MDU device interfaces and install the board's window table + mirror
 // + unmapped-read value.
-void mdu_io_bind(mdu_io_t *io, config_t *cfg, const struct m68k_board_desc *desc, void *asc, void *floppy, void *rbv,
-                 struct nubus_card *video_card);
+void mdu_io_bind(mdu_io_t *io, config_t *cfg, const struct m68k_board_desc *desc, const m68k_core_t *core,
+                 const rbv_board_devs_t *devs, struct nubus_card *video_card);
 
 // The MDU family's ordered window table (sentinel-terminated).  Exposed for the
 // address-map unit test and for MDU machines' board descriptors.
@@ -84,9 +86,6 @@ const board_io_range_t *mdu_io_ranges(void);
 // IIsi (mirrors the GLUE-family unification).  Superset: the IIsi uses egret;
 // the IIci leaves egret NULL.
 typedef struct mdu_state {
-    struct asc *asc; // (the adb and floppy are cfg->adb / cfg->floppy)
-    struct egret *egret; // IIsi companion (ADB/RTC/PRAM/power); NULL on IIci
-    struct rbv *rbv; // RBV chip (VIA2 replacement + video control)
     struct nubus_card *video_card; // built-in RBV video pseudo-card
 
     m68k_board_overlay_t overlay; // ROM at $00000000, following VIA1 PA4 (line policy)
@@ -98,5 +97,21 @@ typedef struct mdu_state {
 
     struct object *board_object; // machine.board (mdu_board)
 } mdu_state_t;
+
+// The family's part of the machine node: typed pointers to the machine's own
+// children (machine_build.h) -- the 68k core and the devices the boards share
+// (rbv_board.h).
+typedef struct mdu {
+    mdu_state_t *board;
+    m68k_core_t core;
+    rbv_board_devs_t devs;
+} mdu_t;
+
+static inline mdu_t *mdu(config_t *cfg) {
+    return (mdu_t *)cfg->machine_context;
+}
+static inline mdu_state_t *mdu_st(config_t *cfg) {
+    return mdu(cfg) ? mdu(cfg)->board : NULL;
+}
 
 #endif // GS_MACHINES_MDU_IO_H

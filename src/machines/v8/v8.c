@@ -34,6 +34,7 @@
 #include "mac_host_io.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
+#include "machine_teardown.h"
 #include "mdu_io.h" // mdu_io_ranges_tbl: the island
 #include "slot_tables.h"
 
@@ -94,12 +95,12 @@ static void v8_io_bind(config_t *cfg) {
     board_io_t *io = &st->io;
     m68k_board_io_install(io, cfg, &v8_ops(cfg)->desc);
     io->window_base = V8_ISLAND_BASE; // the island is mapped here, not at the ROM space's end
-    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
-    board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
-    board_io_bind_port(io, BOARD_DEV_SCSI, cfg->scsi, &ncr5380_reg_port);
-    board_io_bind_port(io, BOARD_DEV_ASC, st->asc, &asc_reg_port);
-    board_io_bind_port(io, BOARD_DEV_FLOPPY, cfg->floppy, &floppy_reg_port);
-    board_io_bind_port(io, BOARD_DEV_RBV, st->rbv, &rbv_reg_port);
+    board_io_bind_port(io, BOARD_DEV_VIA1, v8_st(cfg)->core.via1, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCC, v8_st(cfg)->core.scc, &scc_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCSI, v8_st(cfg)->devs.scsi, &ncr5380_reg_port);
+    board_io_bind_port(io, BOARD_DEV_ASC, st->devs.asc, &asc_reg_port);
+    board_io_bind_port(io, BOARD_DEV_FLOPPY, v8_st(cfg)->devs.floppy, &floppy_reg_port);
+    board_io_bind_port(io, BOARD_DEV_RBV, st->devs.rbv, &rbv_reg_port);
     board_io_bind_dev(io, BOARD_DEV_VDAC, cfg, &v8_ariel_iface);
 }
 
@@ -152,7 +153,7 @@ static void v8_map_ram_decode(config_t *cfg, uint8_t exp) {
 // Overlay drop: RAM at zero, as the size bits currently decode (the overlay
 // turns both ROM windows direct itself; its alias is the 32-bit ROM space).
 static void v8_map_ram(config_t *cfg) {
-    v8_map_ram_decode(cfg, rbv_exp(v8_st(cfg)->rbv));
+    v8_map_ram_decode(cfg, rbv_exp(v8_st(cfg)->devs.rbv));
 }
 
 // The overlay's change hook: a drop decodes the RAM space (an arm leaves it
@@ -180,7 +181,7 @@ static void v8_apply_map_select(config_t *cfg) {
     v8_state_t *st = v8_st(cfg);
     if (!v8_board(cfg)->map_select)
         return;
-    bool map32 = (rbv_datab(st->rbv) & V8_DATAB_MAP32) != 0;
+    bool map32 = (rbv_datab(st->devs.rbv) & V8_DATAB_MAP32) != 0;
     const m68k_board_desc_t *desc = &v8_ops(cfg)->desc;
     memory_bus_err_window_t bus_err = {.lo = desc->bus_err_lo, .hi = desc->bus_err_hi};
     memory_map_set_cpu_decode(cfg->memory_map, map32 ? 0xFFFFFFFFu : 0x00FFFFFFu, bus_err);
@@ -317,24 +318,24 @@ const v8_chip_ops_t v8_chip_ops = {
 static void v8_via1_output(void *context, uint8_t port, uint8_t output) {
     config_t *cfg = (config_t *)context;
     if (port == 0) {
-        if (cfg->floppy)
-            floppy_set_sel_signal(cfg->floppy, (output & 0x20) != 0);
+        if (v8_st(cfg)->devs.floppy)
+            floppy_set_sel_signal(v8_st(cfg)->devs.floppy, (output & 0x20) != 0);
         return;
     }
     v8_state_t *st = v8_st(cfg);
-    if (st->cuda)
-        cuda_via1_port_output(st->cuda, port, output);
+    if (st->devs.cuda)
+        cuda_via1_port_output(st->devs.cuda, port, output);
     else
-        egret_via1_port_output(st->egret, port, output);
+        egret_via1_port_output(st->devs.egret, port, output);
 }
 
 // VIA1 shift-out: a byte for Egret.
 static void v8_via1_shift_out(void *context, uint8_t byte) {
     v8_state_t *st = v8_st((config_t *)context);
-    if (st->cuda)
-        cuda_via1_shift_input(st->cuda, byte);
+    if (st->devs.cuda)
+        cuda_via1_shift_input(st->devs.cuda, byte);
     else
-        egret_via1_shift_input(st->egret, byte);
+        egret_via1_shift_input(st->devs.egret, byte);
 }
 
 // MonP depth field -> the built-in video.
@@ -404,6 +405,17 @@ static void v8_children(const void *params, struct object_emit *e) {
     const v8_chip_ops_t *ops = b->kind == V8_KIND_SONORA ? &sonora_chip_ops : &v8_chip_ops;
     m68k_board_core_children(e, p, &ops->desc, 0);
     object_emit_with(e, "board", &v8_board_class, &machine_board_build_ops, 0, NULL);
+    // ADB, the Combo's 5380, the sound block (an ASC subset), SWIM and the
+    // Egret or Cuda companion, as the IIsi builds them; the pseudo-VIA2, its
+    // MonP sense lines strapped with the monitor (a built-in CRT's own strap)
+    const rbv_board_spec_t spec = {
+        .companion = b->cuda ? RBV_BOARD_CUDA : RBV_BOARD_EGRET,
+        .asc_version = b->asc_version,
+        .asc_fifo_only = true,
+    };
+    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
+    uint8_t sense = b->crt_width ? b->crt_sense : (uint8_t)(p->opts->builtin_sense & 7u);
+    rbv_board_children(e, &spec, RBV_VARIANT_V8, sense, drives);
 }
 
 // The decoder's own work once the core exists: the machine-ID strap, the RAM
@@ -420,50 +432,38 @@ static void *v8_construct(struct object *self, const void *params, config_t *cfg
         return NULL;
     }
     cfg->machine_context = st;
-    m68k_board_core_construct(cfg, self, NULL);
-    via_set_exact_clock(cfg->via1, cfg->machine->freq);
+    m68k_board_core_construct(cfg, self, &st->core);
+    rbv_board_construct(cfg, self, &st->devs);
+    via_set_exact_clock(st->core.via1, cfg->machine->freq);
 
     // Machine-ID strap on PA6/PA4/PA2/PA1; CA1/CB1 idle high.
     static const uint8_t id_pins[] = {6, 4, 2, 1};
     for (size_t i = 0; i < sizeof id_pins; i++)
-        via_input(cfg->via1, 0, id_pins[i], (b->id_strap >> id_pins[i]) & 1);
-    via_input_c(cfg->via1, 0, 0, 1);
-    via_input_c(cfg->via1, 1, 0, 1);
+        via_input(v8_st(cfg)->core.via1, 0, id_pins[i], (b->id_strap >> id_pins[i]) & 1);
+    via_input_c(v8_st(cfg)->core.via1, 0, 0, 1);
+    via_input_c(v8_st(cfg)->core.via1, 1, 0, 1);
 
     if (ops->ram_layout(cfg) != 0)
         return NULL;
 
-    // ADB, the images, the Combo's 5380, the sound block (an ASC subset),
-    // SWIM and the Egret or Cuda companion, as the IIsi builds them.
-    const rbv_board_spec_t spec = {
-        .companion = b->cuda ? RBV_BOARD_CUDA : RBV_BOARD_EGRET,
-        .asc_version = b->asc_version,
-        .asc_fifo_only = true,
-    };
-    const rbv_board_slots_t slots = {.rbv = &st->rbv, .asc = &st->asc, .egret = &st->egret, .cuda = &st->cuda};
-    if (rbv_board_build_devices(cfg, cp, &spec, &slots) != 0)
-        return NULL;
-
-    // The pseudo-VIA2, its MonP sense lines strapped with the monitor.
+    // The pseudo-VIA2's video, its MonP sense lines strapped with the monitor
     if (v8_video_init(cfg, cfg->build_opts.builtin_sense) != 0) {
         LOG(0, "Error: out of memory constructing the %s video", v8_ops(cfg)->desc.chipset);
         return NULL;
     }
-    if (rbv_board_build_rbv(cfg, cp, RBV_VARIANT_V8, v8_video_sense(cfg), &slots) != 0)
-        return NULL;
     // The V8's video follows MonP; Sonora's has its own depth and mode
     // registers at $50F28000 (sonora.c), so a MonP write must not reach it.
     // RvVIDOff switches off the VRAM video (the LC II's and the Color
     // Classic's); the Classic II's screen is scanned from DRAM by other logic,
     // and its ROM leaves the bit set.
     if (!ops->video_ctl) {
-        rbv_set_mode_callback(st->rbv, v8_rbv_mode, cfg);
+        rbv_set_mode_callback(st->devs.rbv, v8_rbv_mode, cfg);
         if (b->fb_source == V8_FB_VRAM)
-            rbv_set_blank_callback(st->rbv, v8_rbv_blank, cfg);
+            rbv_set_blank_callback(st->devs.rbv, v8_rbv_blank, cfg);
     }
-    rbv_set_exp_callback(st->rbv, v8_ram_reg_written, cfg);
+    rbv_set_exp_callback(st->devs.rbv, v8_ram_reg_written, cfg);
     if (b->map_select)
-        rbv_set_datab_callback(st->rbv, v8_datab_written, cfg);
+        rbv_set_datab_callback(st->devs.rbv, v8_datab_written, cfg);
 
     st->mmu = m68k_board_build_mmu(cfg, ops->desc.rom_base, ops->desc.rom_end);
     if (!st->mmu)
@@ -493,7 +493,9 @@ static void v8_connect(struct object *self, config_t *cfg) {
     checkpoint_t *cp = machine_build_checkpoint();
     m68k_board_core_connect(cfg,
                             &(m68k_board_wiring_t){.via1_output = v8_via1_output, .via1_shift_out = v8_via1_shift_out});
-    machine_part_pmmu(cfg, cp, v8_st(cfg)->mmu, cfg->via1, NULL);
+    v8_state_t *st = v8_st(cfg);
+    rbv_board_connect(cfg, &st->devs, st->core.via1, st->core.rtc);
+    machine_part_pmmu(cfg, cp, st->mmu, st->core.via1, NULL);
     machine_irq_cold_reset(cfg, cp);
 }
 
@@ -515,14 +517,14 @@ static void v8_bus_reset(config_t *cfg) {
     m68k_board_bus_reset(cfg, &st->overlay);
     if (v8_ops(cfg)->bus_reset)
         v8_ops(cfg)->bus_reset(cfg);
-    rbv_reset(st->rbv);
+    rbv_reset(st->devs.rbv);
     st->ram_exp = 0;
     v8_apply_map_select(cfg); // RvDataB's reset value selects the map
 }
 
 // A power cycle's power-on-only half: the sound block's power-on clear.
 static void v8_power_on(config_t *cfg) {
-    asc_power_on(v8_st(cfg)->asc);
+    asc_power_on(v8_st(cfg)->devs.asc);
 }
 
 static void v8_teardown(config_t *cfg) {
@@ -532,19 +534,21 @@ static void v8_teardown(config_t *cfg) {
         free(st->pcb_hidden);
         st->pcb_hidden = NULL;
     }
-    rbv_board_teardown(
-        cfg, st ? &(rbv_board_slots_t){.rbv = &st->rbv, .asc = &st->asc, .egret = &st->egret, .cuda = &st->cuda} : NULL,
-        st ? &st->mmu : NULL);
+    if (st && st->mmu) {
+        mmu_delete(st->mmu);
+        st->mmu = NULL;
+    }
     m68k_board_core_teardown(cfg);
+    machine_teardown_config_devices(cfg); // the debugger
 }
 
 // VBL: the 60.15 Hz tick on VIA1 CA1 and the built-in video's frame
 // interrupt (slot 0, bit 6 of the slot-interrupt register).
 static void v8_trigger_vbl(config_t *cfg) {
     v8_state_t *st = v8_st(cfg);
-    via_pulse_c(cfg->via1, 0, 0);
-    if (st->rbv && v8_video_display(cfg))
-        rbv_assert_slot_irq(st->rbv, 0);
+    via_pulse_c(v8_st(cfg)->core.via1, 0, 0);
+    if (st->devs.rbv && v8_video_display(cfg))
+        rbv_assert_slot_irq(st->devs.rbv, 0);
     v8_video_vbl(cfg);
     image_tick_all(cfg);
 }

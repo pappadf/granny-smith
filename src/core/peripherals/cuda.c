@@ -1221,19 +1221,31 @@ static void cuda_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t cuda_life = {.save = cuda_life_save, .load = cuda_life_load};
 
-static const class_desc_t cuda_object_class = {
+const class_desc_t cuda_object_class = {
     .name = "cuda",
     .doc = "Cuda: ADB, the clock, PRAM, soft power and on some boards an I2C bus, over VIA1's shift register",
     .life = &cuda_life,
 };
 
 // Attach the node (see the header).
+void cuda_connect(cuda_t *cuda, struct via *via1, struct rtc *rtc) {
+    if (!cuda)
+        return;
+    cuda->via1 = via1;
+    cuda->rtc = rtc;
+    // Drive the idle TREQ level onto PB3
+    if (via1)
+        via_input(via1, 1, 3, cuda->treq_high);
+}
+
+struct adb *cuda_adb(cuda_t *cuda) {
+    return cuda ? cuda->adb : NULL;
+}
+
 struct object *cuda_attach_object(cuda_t *self, struct object *parent) {
     if (!self || !parent || self->object)
         return self ? self->object : NULL;
-    self->object = object_new(&cuda_object_class, self, "cuda");
-    if (self->object)
-        object_attach(parent, self->object);
+    self->object = object_claim(&cuda_object_class, self, "cuda", parent);
     return self->object;
 }
 

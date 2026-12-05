@@ -136,4 +136,16 @@ extern const struct object_build_ops machine_adb_build_ops;
 // asc_params_t (asc.h).
 extern const struct object_build_ops machine_asc_build_ops;
 
+// The system-management companions as the build engine makes them: emitted
+// as `cuda` (cuda_object_class, machine_cuda_build_ops) or `egret`
+// (egret_object_class, machine_egret_build_ops) with these parameters.  The
+// ADB bus it services, when it has one, is its child `adb`.
+typedef struct machine_companion_params {
+    bool cuda; // a Cuda, else an Egret (the Quadra 900's Caboose is an Egret)
+    bool adb; // it services the ADB (the Caboose does not)
+    bool mode3_clock; // the Cuda's Mode3Clock tick
+} machine_companion_params_t;
+extern const struct object_build_ops machine_cuda_build_ops;
+extern const struct object_build_ops machine_egret_build_ops;
+
 #endif // GS_MACHINES_RUNTIME_MACHINE_CHECKPOINT_H

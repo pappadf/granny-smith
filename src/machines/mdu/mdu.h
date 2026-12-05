@@ -16,6 +16,7 @@
 
 #include "checkpoint.h"
 #include "machine_profile.h" // machine_substrate_t
+#include "rbv_board.h"
 #include "system_internal.h"
 
 struct m68k_board_desc;
@@ -30,9 +31,14 @@ typedef struct mdu_board {
     void (*via1_output)(void *context, uint8_t port, uint8_t value);
     void (*via1_shift_out)(void *context, uint8_t byte);
 
-    // Build all machine-specific devices (everything after VIA1, before finish):
-    // straps, ADB/Egret, SCSI, ASC, SWIM, RBV, MMU (+ any 2-bank), NuBus video,
-    // mdu_io_bind, bus-error range, memory layout, and the checkpoint restore.
+    // The devices the board shares with the V8 boards (rbv_board.h): its
+    // companion, and the RBV's variant.
+    rbv_board_spec_t spec;
+    rbv_variant_t rbv_variant;
+
+    // The board's own construction once the engine built its devices:
+    // straps, the RBV's wiring, the MMU (+ any 2-bank), NuBus video,
+    // mdu_io_bind, bus-error range and the memory layout.
     int (*build_devices)(config_t *cfg, checkpoint_t *cp);
 } mdu_board_t;
 

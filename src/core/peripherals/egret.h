@@ -100,6 +100,18 @@ void egret_set_power_off_callback(egret_t *eg, void (*cb)(void *ctx), void *ctx)
 // Put the companion in the machine's tree as `egret` under `parent`; its
 // checkpoint part is keyed by the node's path.
 struct object;
+// Connect the companion to the VIA1 it talks over and the RTC it keeps the
+// clock and PRAM in (an engine-built one is constructed without them).
+// The companion as the build engine makes it (machine_build.h): a node of
+// this class, built by machine_companion_build_ops (machine_checkpoint.h).
+struct class_desc;
+extern const struct class_desc egret_object_class;
+
+void egret_connect(egret_t *eg, struct via *via1, struct rtc *rtc);
+
+// The ADB bus the companion services (NULL: none).
+struct adb *egret_adb(egret_t *eg);
+
 struct object *egret_attach_object(egret_t *self, struct object *parent);
 
 #endif // EGRET_H

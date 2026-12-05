@@ -468,7 +468,23 @@ static void rbv_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t rbv_life = {.save = rbv_life_save, .load = rbv_life_load};
 
-static const class_desc_t rbv_class = {
+// Built by the engine (machine_build.h): the chip with its variant and the
+// monitor strapped on its sense lines; its board wires its interrupts.
+static void *rbv_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    (void)cfg;
+    const rbv_params_t *p = params;
+    return rbv_init(p->variant, p->sense);
+}
+static void rbv_build_destroy(void *state, struct config *cfg) {
+    (void)cfg;
+    rbv_delete(state);
+}
+static const object_build_ops_t rbv_build = {.construct = rbv_build_construct, .destroy = rbv_build_destroy};
+
+const class_desc_t rbv_class = {
+    .build = &rbv_build,
+    .params_size = sizeof(rbv_params_t),
     .life = &rbv_life,
     .name = "rbv",
     .doc = "RBV, the IIci/IIsi RAM-based video and interrupt chip",

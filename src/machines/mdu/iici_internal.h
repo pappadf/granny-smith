@@ -33,7 +33,7 @@ struct nubus_card;
 typedef mdu_state_t iici_state_t;
 
 static inline iici_state_t *iici_st(config_t *cfg) {
-    return (iici_state_t *)cfg->machine_context;
+    return mdu_st(cfg);
 }
 
 // (I/O penalties + window offsets live with the shared dispatcher, mdu_io.c.)

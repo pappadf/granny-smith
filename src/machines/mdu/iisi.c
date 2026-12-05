@@ -124,8 +124,8 @@ static void iisi_via1_output(void *context, uint8_t port, uint8_t output) {
     iisi_state_t *st = iisi_st(cfg);
 
     if (port == 0) {
-        if (cfg->floppy)
-            floppy_set_sel_signal(cfg->floppy, (output & 0x20) != 0);
+        if (mdu(cfg)->devs.floppy)
+            floppy_set_sel_signal(mdu(cfg)->devs.floppy, (output & 0x20) != 0);
         // ROM overlay.  Unlike the IIci (reset PC in high ROM) the IIsi reset
         // vector is $0000002A: the ROM runs its early POST from the $0 overlay
         // and PA4 here is a machine-ID *input* (not the SE/30's overlay output).
@@ -139,12 +139,12 @@ static void iisi_via1_output(void *context, uint8_t port, uint8_t output) {
             iisi_set_rom_overlay(cfg, false);
         return;
     }
-    egret_via1_port_output(st->egret, port, output);
+    egret_via1_port_output(mdu(cfg)->devs.egret, port, output);
 }
 
 // VIA1 shift-out: bytes the host shifts to Egret (command packets).
 static void iisi_via1_shift_out(void *context, uint8_t byte) {
-    egret_via1_shift_input(iisi_st((config_t *)context)->egret, byte);
+    egret_via1_shift_input(mdu((config_t *)context)->devs.egret, byte);
 }
 
 // ============================================================
@@ -191,26 +191,14 @@ static int iisi_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
 
     // Machine-ID readback on VIA1 port A: PA6/PA4/PA2/PA1 = 0/1/1/1 for the
     // IIsi ("Erickson") — mask $56, value $16 per InfoMacIIsi.
-    via_input(cfg->via1, 0, 6, 0);
-    via_input(cfg->via1, 0, 4, 1);
-    via_input(cfg->via1, 0, 2, 1);
-    via_input(cfg->via1, 0, 1, 1);
+    via_input(mdu(cfg)->core.via1, 0, 6, 0);
+    via_input(mdu(cfg)->core.via1, 0, 4, 1);
+    via_input(mdu(cfg)->core.via1, 0, 2, 1);
+    via_input(mdu(cfg)->core.via1, 0, 1, 1);
     // CA1 / CB1 idle high (VBL heartbeat + shift-register clock reference).
-    via_input_c(cfg->via1, 0, 0, 1);
-    via_input_c(cfg->via1, 1, 0, 1);
+    via_input_c(mdu(cfg)->core.via1, 0, 0, 1);
+    via_input_c(mdu(cfg)->core.via1, 1, 0, 1);
 
-    // ADB, the images, the 5380 (through the RBV, as on the IIci), the ASC,
-    // SWIM, and the Egret companion: it owns ADB / RTC / PRAM / the 1-second
-    // tick / soft power-off over the VIA1 shift register.
-    static const rbv_board_spec_t spec = {.companion = RBV_BOARD_EGRET};
-    const rbv_board_slots_t slots = {.rbv = &st->rbv, .asc = &st->asc, .egret = &st->egret};
-    if (rbv_board_build_devices(cfg, checkpoint, &spec, &slots) != 0)
-        return -1;
-
-    // RBV chip in the V8/VISA variant, the built-in port's monitor strapped
-    // on its sense lines (7, nothing connected, turns built-in video off).
-    if (rbv_board_build_rbv(cfg, checkpoint, RBV_VARIANT_V8_IISI, cfg->build_opts.builtin_sense, &slots) != 0)
-        return -1;
     mdu_wire_rbv(cfg);
 
     uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
@@ -233,10 +221,10 @@ static int iisi_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
     cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, checkpoint);
     st->video_card = nubus_card(cfg->nubus, 0xE);
     assert(st->video_card != NULL);
-    builtin_rbv_video_set_rbv(st->video_card, st->rbv);
+    builtin_rbv_video_set_rbv(st->video_card, mdu(cfg)->devs.rbv);
 
     // Bind device handles + the board's I/O window table for the shared engine.
-    mdu_io_bind(&st->mdu_io, cfg, &iisi_board_desc, st->asc, cfg->floppy, st->rbv, st->video_card);
+    mdu_io_bind(&st->mdu_io, cfg, &iisi_board_desc, &mdu(cfg)->core, &mdu(cfg)->devs, st->video_card);
 
     // On-board video reads its frame buffer from the BOTTOM of Bank A — physical
     // 0 (Developer Note §8.2; VideoInfoMacIIsi screen physical base = 0), and
@@ -250,7 +238,7 @@ static int iisi_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
 
     // VIA1 is re-driven before the PMMU restore, as on the IIci: the frame
     // buffer is the bottom of Bank A, past which the guest's tables start
-    machine_part_pmmu(cfg, checkpoint, st->mmu, cfg->via1, NULL);
+    machine_part_pmmu(cfg, checkpoint, st->mmu, mdu(cfg)->core.via1, NULL);
     return 0;
 }
 
@@ -271,6 +259,10 @@ static const mdu_board_t iisi_board = {
     .desc = &iisi_board_desc,
     .via1_output = iisi_via1_output,
     .via1_shift_out = iisi_via1_shift_out,
+    // The Egret owns ADB / RTC / PRAM / the 1-second tick / soft power-off
+    // over the VIA1 shift register; the RBV in its V8/VISA variant
+    .spec = {.companion = RBV_BOARD_EGRET},
+    .rbv_variant = RBV_VARIANT_V8_IISI,
     .build_devices = iisi_build_devices,
 };
 

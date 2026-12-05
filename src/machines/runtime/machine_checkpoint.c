@@ -252,6 +252,46 @@ static void asc_build_destroy(void *state, struct config *cfg) {
 }
 const object_build_ops_t machine_asc_build_ops = {.construct = asc_build_construct, .destroy = asc_build_destroy};
 
+// Built by the engine (machine_build.h): the companion, with the ADB bus it
+// services as its child (its block keyed under the companion's node).  Its
+// board connects it to VIA1 and the RTC (egret_connect, cuda_connect).
+static void *companion_build_construct(struct object *self, const void *params, struct config *cfg) {
+    const machine_companion_params_t *p = params;
+    adb_t *adb = p->adb ? adb_init(NULL, cfg->scheduler) : NULL;
+    if (p->adb && !adb)
+        return NULL;
+    void *chip = p->cuda ? (void *)cuda_init(NULL, NULL, adb, cfg->scheduler, p->mode3_clock)
+                         : (void *)egret_init(NULL, NULL, adb, cfg->scheduler);
+    if (!chip) {
+        adb_delete(adb);
+        return NULL;
+    }
+    if (p->cuda)
+        cuda_attach_object(chip, object_parent(self));
+    else
+        egret_attach_object(chip, object_parent(self));
+    if (adb)
+        machine_part_object(cfg, machine_build_checkpoint(), adb_attach_bus(adb, self));
+    return chip;
+}
+// The companion goes before the ADB bus it services
+static void cuda_build_destroy(void *state, struct config *cfg) {
+    (void)cfg;
+    adb_t *adb = cuda_adb(state);
+    cuda_delete(state);
+    adb_delete(adb);
+}
+static void egret_build_destroy(void *state, struct config *cfg) {
+    (void)cfg;
+    adb_t *adb = egret_adb(state);
+    egret_delete(state);
+    adb_delete(adb);
+}
+const object_build_ops_t machine_cuda_build_ops = {.construct = companion_build_construct,
+                                                   .destroy = cuda_build_destroy};
+const object_build_ops_t machine_egret_build_ops = {.construct = companion_build_construct,
+                                                    .destroy = egret_build_destroy};
+
 // Register a companion's node, and the machine's ADB bus under it (see the header).
 void machine_part_companion(config_t *cfg, checkpoint_t *cp, struct object *node) {
     machine_part_object(cfg, cp, node);

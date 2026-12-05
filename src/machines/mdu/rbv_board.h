@@ -41,36 +41,38 @@ typedef struct rbv_board_spec {
     bool asc_fifo_only; // a sound block with no wavetable, always draining (the V8's)
 } rbv_board_spec_t;
 
-// The devices the run builds, by where the family's state keeps them.  `rbv`
-// is read later (the 5380's interrupt routes through it), so it must point
-// into state that outlives the machine; `egret`/`cuda` may be NULL when the
-// spec names no such companion.
-typedef struct rbv_board_slots {
-    struct rbv **rbv;
-    struct asc **asc;
-    struct egret **egret;
-    struct cuda **cuda;
-} rbv_board_slots_t;
+// The devices the boards share, built by the engine (machine_build.h), as
+// the family's typed pointers to them.
+typedef struct rbv_board_devs {
+    struct adb *adb; // the transceiver's, or the companion's
+    struct scsi *scsi;
+    struct asc *asc;
+    struct floppy *floppy;
+    struct rbv *rbv; // the RBV, or the V8's pseudo-VIA2 (machine.board.rbv)
+    struct egret *egret; // NULL unless the spec names one
+    struct cuda *cuda;
+} rbv_board_devs_t;
 
-// Build ADB, the images, the 5380, the sound block, SWIM and the companion,
-// each a checkpoint part, in that order.  Returns -1 when a device cannot be
-// constructed.
-int rbv_board_build_devices(config_t *cfg, checkpoint_t *cp, const rbv_board_spec_t *spec,
-                            const rbv_board_slots_t *slots);
+// Emit the shared devices, after the 68k core: ADB (the VIA1 transceiver, or
+// the companion with its bus), the 5380, the sound block, the SWIM with
+// `n_drives` drives, and the RBV in `variant` with `sense` strapped on its
+// lines, placed under the board.
+struct object_emit;
+void rbv_board_children(struct object_emit *e, const rbv_board_spec_t *spec, rbv_variant_t variant, uint8_t sense,
+                        int n_drives);
 
-// Build the RBV part (`variant`, `sense` strapped on its monitor-sense lines)
-// into *slots->rbv, route its combined interrupt to IPL 2 and the sound
-// block's interrupt to its sound flag.  Returns -1 when it cannot be built.
-int rbv_board_build_rbv(config_t *cfg, checkpoint_t *cp, rbv_variant_t variant, uint8_t sense,
-                        const rbv_board_slots_t *slots);
+// The family construct's share: `d` from the machine node's children, the
+// RBV moved under the board.
+void rbv_board_construct(config_t *cfg, struct object *machine, rbv_board_devs_t *d);
+
+// The family connect's share: the 5380's lines and the sound block's
+// interrupt into the RBV, the RBV's combined interrupt to IPL 2, the
+// companion (or the transceiver) on VIA1 and the RTC, and the companion's
+// soft power-off.
+void rbv_board_connect(config_t *cfg, const rbv_board_devs_t *d, via_t *via1, rtc_t *rtc);
 
 // Soft power-off (the RBV's RvPowerOff edge, Egret's PwrDown): stop the
 // scheduler so the run ends cleanly.  Context: cfg.
 void rbv_board_power_off(void *context);
-
-// Delete the family-owned devices (companion before the adb it was handed,
-// then the RBV, the MMU and the sound block), clearing each pointer, then the
-// config_t-owned chain (machine_teardown.h).  Any argument may be NULL.
-void rbv_board_teardown(config_t *cfg, const rbv_board_slots_t *slots, struct mmu_state **mmu);
 
 #endif // GS_MACHINES_MDU_RBV_BOARD_H

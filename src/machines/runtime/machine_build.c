@@ -276,6 +276,15 @@ void *machine_built_state(config_t *cfg, struct object *node) {
     return NULL;
 }
 
+struct object *machine_built_node(config_t *cfg, struct object *parent, const char *name) {
+    for (int i = 0; parent && i < cfg->n_built; i++) {
+        struct object *o = cfg->built[i].node;
+        if (o && object_parent(o) == parent && strcmp(object_name(o), name) == 0)
+            return o;
+    }
+    return NULL;
+}
+
 bool machine_build_owns(const config_t *cfg, const void *state) {
     for (int i = 0; state && i < cfg->n_built; i++)
         if (cfg->built[i].state == state)

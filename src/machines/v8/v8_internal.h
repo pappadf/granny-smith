@@ -17,6 +17,7 @@
 #include "m68k_board.h"
 #include "m68k_board_overlay.h"
 #include "memory.h"
+#include "rbv_board.h"
 #include "system_internal.h"
 #include "v8.h"
 
@@ -53,10 +54,11 @@ typedef struct v8_video {
 
 // The machine state.
 typedef struct v8_state {
-    struct asc *asc;
-    struct egret *egret; // the companion, when Egret
-    struct cuda *cuda; // the companion, when Cuda
-    struct rbv *rbv; // the V8's pseudo-VIA2 register file
+    // Typed pointers to the machine's own children (machine_build.h): the
+    // 68k core, and the devices the V8 boards share with the IIsi -- the
+    // companion, the sound block and the pseudo-VIA2 register file (rbv)
+    m68k_core_t core;
+    rbv_board_devs_t devs;
     struct mmu_state *mmu;
 
     m68k_board_overlay_t overlay; // ROM at zero until the first ROM access

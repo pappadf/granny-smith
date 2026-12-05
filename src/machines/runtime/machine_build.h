@@ -54,6 +54,8 @@ checkpoint_t *machine_build_checkpoint(void);
 // reach their children's devices this way.
 void *machine_built_state(config_t *cfg, struct object *node);
 void *machine_built_child(config_t *cfg, struct object *parent, const char *name);
+// The node of the built child `name` of `parent` (NULL: none).
+struct object *machine_built_node(config_t *cfg, struct object *parent, const char *name);
 
 // Whether `state` is what a construct of the engine made: the engine destroys
 // it (machine_build_destroy), so a family's own teardown leaves it alone.
