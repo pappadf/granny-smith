@@ -6,6 +6,7 @@
 
 #include "machine_checkpoint.h"
 #include "machine_build.h"
+#include "machine_irq.h"
 
 #include "adb.h"
 #include "appletalk.h"
@@ -113,14 +114,14 @@ void machine_serial_connect(config_t *cfg, struct object *machine, scc_t *scc, b
 }
 
 static void part_save_irq(void *obj, checkpoint_t *cp) {
-    const config_t *cfg = obj;
-    system_write_checkpoint_data(cp, &cfg->rt.irq, sizeof(cfg->rt.irq));
+    const irq_router_t *r = obj;
+    system_write_checkpoint_data(cp, &r->irq, sizeof(r->irq));
 }
 
 // The machine's interrupt state, loaded over the state as built.
 static void part_load_irq(void *obj, checkpoint_t *cp) {
-    config_t *cfg = obj;
-    system_read_checkpoint_data(cp, &cfg->rt.irq, sizeof(cfg->rt.irq));
+    irq_router_t *r = obj;
+    system_read_checkpoint_data(cp, &r->irq, sizeof(r->irq));
 }
 
 static const object_life_t irq_router_life = {.save = part_save_irq, .load = part_load_irq};
@@ -129,8 +130,8 @@ static const object_life_t irq_router_life = {.save = part_save_irq, .load = par
 // CPU's level.  The bit meanings are per family (M68K_BOARD_IRQ_* and the
 // family equivalents), which is why this is a bitmap and not an enum.
 static DEF_GETTER(irq_router_attr_pending) {
-    const config_t *cfg = object_data(self);
-    value_t v = val_uint(4, cfg ? (uint64_t)(uint32_t)cfg->rt.irq : 0);
+    const irq_router_t *r = object_data(self);
+    value_t v = val_uint(4, r ? (uint64_t)r->irq : 0);
     v.flags |= VFLAG_HEX;
     return v;
 }
@@ -142,14 +143,24 @@ static const member_t irq_router_members[] = {
      .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = irq_router_attr_pending}},
 };
 
-// Built by the engine (machine_build.h): the board's router (its state is
-// the config's, cfg->rt); the engine deletes the node.
+// Built by the engine (machine_build.h): the board's router, its state its
+// own; the board's interrupt sources reach it through cfg->irq_router.  The
+// engine deletes the node.
 static void *irq_router_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
     (void)params;
-    return cfg;
+    irq_router_t *r = calloc(1, sizeof(*r));
+    if (r)
+        cfg->irq_router = r;
+    return r;
 }
-static const object_build_ops_t irq_router_build = {.construct = irq_router_build_construct};
+static void irq_router_build_destroy(void *state, struct config *cfg) {
+    if (cfg->irq_router == state)
+        cfg->irq_router = NULL;
+    free(state);
+}
+static const object_build_ops_t irq_router_build = {.construct = irq_router_build_construct,
+                                                    .destroy = irq_router_build_destroy};
 
 const class_desc_t irq_router_class = {
     .build = &irq_router_build,
@@ -231,6 +242,8 @@ static void *companion_build_construct(struct object *self, const void *params, 
         adb_delete(adb);
         return NULL;
     }
+    if (p->cuda && p->fw240)
+        cuda_set_firmware_240(chip);
     if (p->cuda)
         cuda_attach_object(chip, object_parent(self));
     else

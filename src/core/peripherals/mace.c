@@ -219,8 +219,7 @@ static bool rx_queue(mace_t *m, const uint8_t *frame, int len, bool fcs) {
     m->rxq_len[slot] = (uint16_t)n;
     m->rx_count++;
     LOG(3, "receive: %d-byte frame queued (%u waiting)", n, m->rx_count);
-    if (m->ops.rx_ready)
-        m->ops.rx_ready(m->ops_ctx);
+    m->ops.rx_ready(m->ops_ctx);
     return true;
 }
 
@@ -260,7 +259,7 @@ static void tx_send(mace_t *m) {
     raise(m, MACE_IR_XMTINT);
     unsigned mode = loop_mode(m);
     LOG(3, "transmit: %d-byte frame (loop %u)", n, mode >> 1);
-    if (!internal_loopback(m) && m->ops.wire_tx)
+    if (!internal_loopback(m))
         m->ops.wire_tx(m->ops_ctx, frame, n);
     if (mode) {
         // Loopback: the frame comes back through the receiver.  With
@@ -353,7 +352,7 @@ uint8_t mace_read(mace_t *m, unsigned reg) {
             m->xmtfs = 0;
             m->xmtrc = 0;
             tx_send(m);
-            if (mace_tx_ready(m) && m->ops.tx_ready)
+            if (mace_tx_ready(m))
                 m->ops.tx_ready(m->ops_ctx);
         }
         break;
@@ -429,7 +428,7 @@ void mace_write(mace_t *m, unsigned reg, uint8_t value) {
     case MACE_MACCC:
         m->maccc = value;
         tx_send(m); // a frame held for ENXMT goes now
-        if (mace_tx_ready(m) && m->ops.tx_ready)
+        if (mace_tx_ready(m))
             m->ops.tx_ready(m->ops_ctx);
         break;
     case MACE_PLSCC:
@@ -574,10 +573,19 @@ void mace_reset(mace_t *m) {
     line_set(&m->irq, false);
 }
 
+// The unconnected host side: every hook does nothing
+static void no_wire_tx(void *ctx, const uint8_t *frame, int len) {
+    (void)ctx, (void)frame, (void)len;
+}
+static void no_ready(void *ctx) {
+    (void)ctx;
+}
+
 mace_t *mace_init(void) {
     mace_t *m = calloc(1, sizeof(*m));
     if (!m)
         return NULL;
+    mace_connect(m, NULL, NULL);
     mace_reset(m);
     return m;
 }
@@ -599,7 +607,13 @@ line_t *mace_irq(mace_t *m) {
     return &m->irq;
 }
 
-void mace_set_ops(mace_t *m, const mace_ops_t *ops, void *ctx) {
+void mace_connect(mace_t *m, const mace_ops_t *ops, void *ctx) {
     m->ops = ops ? *ops : (mace_ops_t){0};
+    if (!m->ops.wire_tx)
+        m->ops.wire_tx = no_wire_tx;
+    if (!m->ops.rx_ready)
+        m->ops.rx_ready = no_ready;
+    if (!m->ops.tx_ready)
+        m->ops.tx_ready = no_ready;
     m->ops_ctx = ctx;
 }

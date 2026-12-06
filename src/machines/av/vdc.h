@@ -74,8 +74,8 @@ void av_vdc_i2c_write(av_vdc_t *vdc, uint8_t slave, const uint8_t *data, int len
 int av_vdc_i2c_read(av_vdc_t *vdc, uint8_t slave, bool has_sub, uint8_t sub, uint8_t *out, int maxlen);
 
 // Its peers (the board's connect): the DMSD and VDC behind `cuda`'s
-// pseudo-command $22 (the three calls above, as cuda_attach_i2c_targets
-// hooks), and the CIVIC frame buffer it captures fields into.
+// pseudo-command $22 (the three calls above, behind cuda_connect_i2c), and
+// the CIVIC frame buffer it captures fields into.
 struct cuda;
 struct av_civic;
 void av_vdc_connect(av_vdc_t *vdc, struct cuda *cuda, struct av_civic *civic);

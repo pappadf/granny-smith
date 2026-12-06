@@ -97,38 +97,23 @@ void cuda_via1_pb_input(cuda_t *cuda, uint8_t port_b);
 
 // Firmware identity string ("Cuda 2.37").
 
-// A fixed set of I2C targets behind pseudo-command $22, consulted after the
-// write hook below: the AV video digitizer's DMSD + VDC (av_vdc_connect,
-// wired from av_build_devices once both exist).  `slave_known` names the
-// addresses on the bus (a transaction to any other is rejected with an error
-// packet); `read` fills `out` with up to `max` bytes from `slave` (odd
-// address; with `has_sub`, from subaddress `sub`) and returns the count;
-// `write` takes the bytes after the address, subaddress first.  With none
-// attached every $22 slave is a NAK.
-typedef struct cuda_i2c_targets {
-    bool (*slave_known)(uint8_t slave);
-    int (*read)(void *ctx, uint8_t slave, bool has_sub, uint8_t sub, uint8_t *out, int max);
-    void (*write)(void *ctx, uint8_t slave, const uint8_t *data, int len);
-} cuda_i2c_targets_t;
-void cuda_attach_i2c_targets(cuda_t *cuda, const cuda_i2c_targets_t *targets, void *ctx);
-
-// A machine-level I2C WRITE target behind pseudo-command $22, consulted
-// before the digitizer bus: `slave` is the wire address (bit 0 clear =
-// write), `data` the bytes after it (subaddress first).  Returns true when
-// the slave is its own.  The TNT's Control pixel-clock synthesiser (device
-// $50) is the one such target; a write nobody claims stays the header-only
-// acknowledgement it always was.
-typedef bool (*cuda_i2c_write_fn)(void *ctx, uint8_t slave, const uint8_t *data, int len);
-void cuda_attach_i2c_write(cuda_t *cuda, cuda_i2c_write_fn fn, void *ctx);
-
-// A machine-level I2C BUS behind pseudo-commands $22 and $25: every
-// transaction goes to it, and a slave neither hook claims is a NAK (an
-// error packet, which is how firmware learns a device is absent).  `rd`
-// fills `out` with up to `max` bytes read from `addr8` (bit 0 set; with
-// `has_sub`, from subaddress `sub`) and returns the count, or -1 for a
-// NAK.  Takes precedence over the digitizer bus and the write hook.
-typedef int (*cuda_i2c_read_fn)(void *ctx, uint8_t addr8, bool has_sub, uint8_t sub, uint8_t *out, int max);
-void cuda_attach_i2c_bus(cuda_t *cuda, cuda_i2c_read_fn rd, cuda_i2c_write_fn wr, void *ctx);
+// The I2C bus Cuda masters through pseudo-commands $22 (RdWrIIC) and, on
+// firmware 2.40, $25 (combined format): a typed interface its board connects
+// (cuda_connect_i2c) -- the AV video digitizer's DMSD and VDC, the TNT's
+// Control pixel-clock synthesiser, the Gossamer board's SPD and PERCH
+// EEPROMs.  `read` fills `out` with up to `max` bytes from `addr8` (bit 0
+// set; with `has_sub`, from subaddress `sub`) and returns the count, or -1
+// when no slave answers; `write` takes the bytes after `addr8` (bit 0
+// clear), subaddress first, and returns false when no slave answers.  A
+// slave that does not answer is a NAK, which Cuda reports with an error
+// packet -- the only way firmware learns a part is absent.  Unconnected (or
+// a NULL hook), every slave NAKs.
+typedef struct cuda_i2c_ops {
+    int (*read)(void *ctx, uint8_t addr8, bool has_sub, uint8_t sub, uint8_t *out, int max);
+    bool (*write)(void *ctx, uint8_t addr8, const uint8_t *data, int len);
+} cuda_i2c_ops_t;
+// Connect the bus (connect time; `ops` is copied).
+void cuda_connect_i2c(cuda_t *cuda, const cuda_i2c_ops_t *ops, void *ctx);
 
 // Model the 341S0060 part with firmware 2.40 (the beige G3's): the
 // dispatch table extends to $26, adding $25 COMBINED_FORMAT_IIC and the

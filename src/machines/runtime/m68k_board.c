@@ -65,7 +65,8 @@ void m68k_board_core_children_vias(struct object_emit *e, const machine_build_pa
     if (!(flags & M68K_CORE_NO_IRQ_ROUTER))
         object_emit_child(e, "interrupt_router", &irq_router_class, NULL);
     object_emit_child(e, "rtc", &rtc_class, &(rtc_params_t){.extended = true, .defaults = m->pram});
-    object_emit_child(e, "serial", &scc_class, NULL);
+    // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac
+    object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = 7833600, .rtxc_hz = 3686400});
     // The VIA clock is derived from the CPU's, never a literal divisor
     const m68k_core_vias_t none = {0};
     if (!vias)
@@ -89,8 +90,6 @@ void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_
                           .via2 = machine_built_child(cfg, machine, "via2"),
                           .scc = machine_built_child(cfg, machine, "serial"),
                           .rtc = machine_built_child(cfg, machine, "rtc")};
-    // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac.
-    scc_set_clocks(core->scc, 7833600, 3686400);
     g_uncached_read_cycles = 0; // a board that prices uncached reads sets it after this
 }
 
@@ -221,8 +220,8 @@ void m68k_board_via2_irq(void *context, bool active) {
 // is the data-driven board_irq_routes table (m68k_board_io.c) run by the
 // shared engine (machine_irq.h).
 void m68k_board_update_ipl(config_t *cfg, int source, bool active) {
-    int old_irq = cfg->rt.irq;
+    uint32_t old_irq = cfg->irq_router->irq;
     int new_ipl = machine_irq_update(cfg, m68k_board_irq_routes(), source, active);
-    LOG(2, "m68k_board_update_ipl: source=%d active=%d irq:%d->%d ipl->%d", source, active ? 1 : 0, old_irq,
-        cfg->rt.irq, new_ipl);
+    LOG(2, "m68k_board_update_ipl: source=%d active=%d irq:%u->%u ipl->%d", source, active ? 1 : 0, old_irq,
+        cfg->irq_router->irq, new_ipl);
 }

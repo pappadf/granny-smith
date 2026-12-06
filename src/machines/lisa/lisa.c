@@ -1449,7 +1449,9 @@ static void lisa_children(const void *params, struct object_emit *e) {
                           .freq_factor = board->via_freq_factor, .strap_low = {0, 0x50}
     });
     object_emit_child(e, "via2", &via_class, &(via_params_t){.freq_factor = board->via_freq_factor});
-    object_emit_child(e, "serial", &scc_class, NULL);
+    // PCLK is 4 MHz; a 3.6864 MHz oscillator drives channel B's RTxC (the
+    // model has one RTxC for both channels; nothing drives RTxCA)
+    object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = 4000000, .rtxc_hz = 3686400});
     machine_serial_children(e, true);
     // The board's logic, and on it the segment MMU that decodes every access
     object_emit_child(e, "board", &lisa_board_class, NULL);
@@ -1540,10 +1542,8 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
     // Fig. 2-5), and only A1 (A/B) and A2 (D/C) reach the chip, so every
     // 8-byte mirror is the same four registers: the boot ROM uses
     // $00D241/43/45/47, the OS's RS-232 driver $00D201/03/05/07
-    // (docs/reference/machines/lisa/lisa.md §15).  PCLK is 4 MHz; a 3.6864 MHz
-    // oscillator drives channel B's RTxC (the model has one RTxC for both
-    // channels; nothing drives RTxCA).  Autovectored at IPL 6.
-    scc_set_clocks(ls->scc, 4000000, 3686400);
+    // (docs/reference/machines/lisa/lisa.md §15).  Its clocks are its
+    // parameters (lisa_children).  Autovectored at IPL 6.
     ls->scc_decode = (board_io_row_dev_t){.rows = lisa_scc_rows,
                                           .mirror = ~0u,
                                           .port = &scc_reg_port,

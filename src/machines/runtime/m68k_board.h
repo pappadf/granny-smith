@@ -221,7 +221,7 @@ typedef struct m68k_board_desc {
 // (NULL: none).
 struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32_t rom_base, uint32_t tt1);
 
-// IRQ source bits driven into cfg->rt.irq.  GLUE routes them to fixed IPLs:
+// IRQ source bits driven into the interrupt router.  GLUE routes them to fixed IPLs:
 // VIA1→1, VIA2→2, SCC→4, NMI→7.  The one set for the whole family (the
 // per-machine SE30_IRQ_* / IICX_IRQ_* aliases are gone).
 #define M68K_BOARD_IRQ_VIA1 (1 << 0)

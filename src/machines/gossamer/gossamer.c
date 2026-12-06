@@ -166,28 +166,28 @@ static const ppc_lowspeed_opts_t gos_lowspeed = {
 // board with its chips, and the SCSI bus a card in a socket brings.
 static void gos_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
-    ppc_core_children(e, p, GOS_CPI, "board.grackle.heathrow");
-    object_emit_with(e, "board", &gos_board_class, &gos_board_build, sizeof(machine_build_params_t), p);
-    machine_card_scsi_bus_children(e, p);
-}
-
-// The core's straps (the 750's PVR and PLL, the time base at a quarter of
-// the bus clock), Cuda's firmware, and its low-speed cells and the I2C bus
-// moved under the chips whose cells they are.  The family's state is its
-// board.
-static void *gos_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
-    const gossamer_board_desc_t *board = gos_board(cfg);
+    const gossamer_board_desc_t *board = (const gossamer_board_desc_t *)p->profile->board;
+    // The core's straps (the 750's PVR and PLL, the time base at a quarter of
+    // the bus clock) and the Cuda's firmware
     const ppc_core_opts_t core_opts = {
         .cpi = GOS_CPI,
         .tb_hz = board->bus_hz / 4u,
         .set_identity = true,
         .pvr = board->pvr,
         .hid1 = board->hid1,
+        .cuda_fw240 = true,
     };
+    ppc_core_children(e, p, &core_opts, &gos_lowspeed, "board.grackle.heathrow");
+    object_emit_with(e, "board", &gos_board_class, &gos_board_build, sizeof(machine_build_params_t), p);
+    machine_card_scsi_bus_children(e, p);
+}
+
+// The core's time base, and its low-speed cells and the I2C bus moved under
+// the chips whose cells they are.  The family's state is its board.
+static void *gos_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
     ppc_core_t core;
-    ppc_core_construct(cfg, self, &core_opts, &gos_lowspeed, &core);
-    cuda_set_firmware_240(core.cuda);
+    ppc_core_construct(cfg, self, &core);
 
     gos_board_t *b = machine_built_child(cfg, self, "board");
     struct object *hr =
@@ -209,7 +209,8 @@ static void gos_connect(struct object *self, config_t *cfg) {
     gos_heathrow_t *hr = gos_board_of(cfg)->hr;
     ppc_core_t core;
     ppc_core_cells(cfg, self, &core);
-    cuda_attach_i2c_bus(core.cuda, gos_i2c_read, gos_i2c_write, hr->i2c);
+    static const cuda_i2c_ops_t i2c = {.read = gos_i2c_read, .write = gos_i2c_write};
+    cuda_connect_i2c(core.cuda, &i2c, hr->i2c);
     gos_heathrow_take_core(hr, &core, cfg->machine->id);
     ppc_core_connect(cfg, &core, &gos_lowspeed, hr);
     machine_card_scsi_buses_connect(cfg, self);

@@ -57,7 +57,6 @@ struct oss {
     // changes, and each write of the ROM-control register (word: the value)
     pulse_t changed;
     pulse_t control;
-    struct config *cfg; // the machine whose interrupt state it routes (its block carries it)
     struct scheduler *scheduler; // counter time base; not checkpointed
     struct object *object; // machine.oss; after the blob, never saved
 };
@@ -318,19 +317,13 @@ static const member_t oss_members[] = {
                                          .attr = {.type = VK_UINT, .presentation_flags = VFLAG_VOLATILE, .get = oss_attr_counter, .set = NULL}      },
 };
 
-// The OSS's lifecycle: its prefix, and the machine's interrupt state it
-// routes (the IIfx has no other router: it holds what was the `irq` part).
+// The OSS's lifecycle: its prefix, which holds the interrupt state it
+// routes (the IIfx has no other router).
 static void oss_life_save(void *self, checkpoint_t *cp) {
-    oss_t *oss = self;
-    oss_checkpoint(oss, cp);
-    config_t *cfg = oss->cfg;
-    system_write_checkpoint_data(cp, &cfg->rt.irq, sizeof(cfg->rt.irq));
+    oss_checkpoint((oss_t *)self, cp);
 }
 static void oss_life_load(void *self, checkpoint_t *cp) {
-    oss_t *oss = self;
-    oss_load(oss, cp);
-    config_t *cfg = oss->cfg;
-    system_read_checkpoint_data(cp, &cfg->rt.irq, sizeof(cfg->rt.irq));
+    oss_load((oss_t *)self, cp);
 }
 static const object_life_t oss_life = {.save = oss_life_save, .load = oss_life_load};
 
@@ -339,10 +332,7 @@ static const object_life_t oss_life = {.save = oss_life_save, .load = oss_life_l
 static void *oss_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
     (void)params;
-    oss_t *oss = oss_init(cfg->scheduler);
-    if (oss)
-        oss->cfg = cfg;
-    return oss;
+    return oss_init(cfg->scheduler);
 }
 static void oss_build_destroy(void *state, struct config *cfg) {
     (void)cfg;

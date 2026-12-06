@@ -29,14 +29,7 @@ typedef struct adb adb_t;
 
 struct card_slot;
 
-// The machine's mutable runtime state, kept apart from the fields that say
-// what the machine is made of: written by interrupt sources and read on
-// dispatch while the composition above it stays fixed after construction.
-typedef struct system_runtime {
-    // Active interrupt-source bitmask; the bits are the family's own
-    // (PLUS_IRQ_*, M68K_BOARD_IRQ_*, AV_IRQ_*, the Lisa's levels, OSS).
-    uint32_t irq;
-} system_runtime_t;
+struct irq_router;
 
 // Full definition of the opaque config_t handle.
 // The forward declaration (`struct config;`) in system.h makes this type
@@ -99,8 +92,10 @@ struct config {
 
     scheduler_t *scheduler;
 
-    // Runtime state (system_runtime_t above)
-    system_runtime_t rt;
+    // The 68k board's interrupt router (machine.interrupt_router), whose
+    // state its object owns (machine_irq.h); NULL where the board routes
+    // otherwise (the IIfx's OSS, the PowerPC interrupt controllers)
+    struct irq_router *irq_router;
 
     // The SCSI bus each PCI slot card that brings one owns, by slot number
     // (the bus the family declares beside the card; its connect hands it to

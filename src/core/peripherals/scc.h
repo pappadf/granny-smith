@@ -35,7 +35,13 @@ typedef enum {
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
 // Create an SCC; its interrupt starts unconnected (scc_irq).
-scc_t *scc_init(struct scheduler *scheduler);
+// The chip's parameters: its BRG source clocks (Hz), for accurate baud-rate
+// timing -- PCLK (7833600, C8M, on the 68k Macs) and RTxC (e.g. 3686400).
+typedef struct scc_params {
+    uint32_t pclk_hz;
+    uint32_t rtxc_hz;
+} scc_params_t;
+scc_t *scc_init(struct scheduler *scheduler, uint32_t pclk_hz, uint32_t rtxc_hz);
 // Load a saved scc over one as built.
 void scc_load(scc_t *scc, checkpoint_t *checkpoint);
 
@@ -46,10 +52,6 @@ void scc_checkpoint(scc_t *restrict scc, checkpoint_t *checkpoint);
 // === Operations ===
 
 void scc_clock(scc_t *restrict scc, int n);
-
-// Set the BRG source clock frequencies (Hz) for accurate baud-rate timing.
-// pclk_hz: PCLK input (e.g. 7833600 for C8M); rtxc_hz: RTxC input (e.g. 3686400).
-void scc_set_clocks(scc_t *restrict scc, uint32_t pclk_hz, uint32_t rtxc_hz);
 
 void scc_reset(scc_t *restrict scc);
 

@@ -1394,6 +1394,10 @@ static void *ppc_build_construct(struct object *self, const void *params, struct
         LOG(0, "Error: out of memory constructing the PowerPC core");
         return NULL;
     }
+    // The board's straps (a load reads the registers over them, and the
+    // straps stay outside its block)
+    if (pp->set_identity)
+        ppc_set_identity(p, pp->pvr, pp->hid1);
     cfg->ppc = p;
     memory_cpu_hooks_t hooks = ppc_memory_hooks(p);
     memory_map_set_cpu_hooks(cfg->memory_map, &hooks);

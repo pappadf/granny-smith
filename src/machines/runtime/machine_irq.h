@@ -2,9 +2,10 @@
 // Copyright (c) pappadf
 
 // machine_irq.h
-// The 68K families' interrupt-source to CPU-IPL route engine.  A family keeps
-// its active sources in cfg->rt.irq (one bit each, saved by
-// machine.interrupt_router) and an ordered table of routes; an edge on any source
+// The 68K families' interrupt-source to CPU-IPL route engine.  The board's
+// router (machine.interrupt_router, cfg->irq_router) keeps its active sources
+// (one bit each, its block) and the family an ordered table of routes; an
+// edge on any source
 // sets or clears its bit and re-derives the IPL from the highest-priority
 // active one.  GLUE, MDU and MCU route through one table, the AV through its
 // own, the Plus and the Lisa through theirs -- one engine.  (The IIfx asks its
@@ -20,10 +21,17 @@
 
 struct config;
 
+// The router's state: the interrupt sources asserted now, one bit each; the
+// bits are the family's own (M68K_BOARD_IRQ_*, AV_IRQ_*, the compact's and
+// the Lisa's levels).
+typedef struct irq_router {
+    uint32_t irq;
+} irq_router_t;
+
 // One IRQ source → CPU-IPL routing rule.  A family's routing is an ordered
 // table of these, highest IPL first, ending in a {0, 0} sentinel.
 typedef struct machine_irq_route {
-    int source; // IRQ source bit(s) in cfg->rt.irq
+    int source; // IRQ source bit(s) in the router's irq
     int ipl; // CPU IPL it raises
 } machine_irq_route_t;
 
@@ -36,13 +44,13 @@ static inline int machine_irq_resolve_ipl(const machine_irq_route_t *routes, uin
     return 0;
 }
 
-// Set or clear `source` in cfg->rt.irq, drive the CPU IPL from `routes` and
-// reschedule; returns the new IPL.
+// Set or clear `source` in the machine's router, drive the CPU IPL from
+// `routes` and reschedule; returns the new IPL.
 int machine_irq_update(struct config *cfg, const machine_irq_route_t *routes, int source, bool active);
 
 // A built machine starts with no source active and the IPL at 0 (a family's
 // connect); a restore then loads the checkpoint's (machine.interrupt_router's
-// block, the CPU's).
+// block, the CPU's).  A board without the router only sets the IPL.
 void machine_irq_cold_reset(struct config *cfg);
 
 #endif // GS_MACHINES_RUNTIME_MACHINE_IRQ_H

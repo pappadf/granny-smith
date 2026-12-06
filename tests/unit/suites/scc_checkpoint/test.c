@@ -140,7 +140,7 @@ static void irq_sink(void *ctx, bool active) {
 
 // An SCC with its interrupt connected to irq_sink
 static scc_t *new_scc(struct scheduler *sched) {
-    scc_t *scc = scc_init(sched);
+    scc_t *scc = scc_init(sched, 7833600, 3686400); // C8M PCLK, 3.6864 MHz RTxC
     if (scc)
         line_connect(scc_irq(scc), irq_sink, NULL, NULL);
     return scc;
@@ -185,7 +185,6 @@ TEST(test_save_restore_save_is_byte_identical) {
     s_slot = 0;
     scc_t *a = new_scc(NULL);
     ASSERT_TRUE(a != NULL);
-    scc_set_clocks(a, 7833600, 3686400);
     stage_brg(a, CH_B_CTL, 0x1234); // channel B, the LocalTalk one
     stage_brg(a, CH_A_CTL, 0x5678);
     scc_checkpoint(a, (checkpoint_t *)1);

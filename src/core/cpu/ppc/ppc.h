@@ -59,8 +59,16 @@ ppc_t *ppc_init(int cpu_model);
 
 // The core as the build engine makes it (machine_build.h): a node of
 // ppc_class_for(model), named "cpu", with these parameters.
+// The core's parameters: its model; the board's straps -- with
+// `set_identity`, the PVR (0: the model's default part) and the 750's HID1
+// (PLL_CFG), applied as ppc_set_identity does -- and the timebase/decrementer
+// tick (ppc_bind_time's `tick_hz`, bound by the board once its scheduler
+// exists).
 typedef struct ppc_params {
     int model;
+    bool set_identity;
+    uint32_t pvr, hid1;
+    uint32_t tb_hz;
 } ppc_params_t;
 struct class_desc;
 const struct class_desc *ppc_class_for(int model);

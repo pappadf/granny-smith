@@ -241,8 +241,6 @@ av_enet_t *av_enet_init(config_t *cfg) {
         free(e);
         return NULL;
     }
-    static const mace_ops_t ops = {.wire_tx = enet_wire_tx, .rx_ready = enet_rx_ready, .tx_ready = enet_tx_ready};
-    mace_set_ops(e->mace, &ops, e);
     // Registered at construction, before a checkpoint's event queue replays.
     e->ev_tx = scheduler_new_event_type(cfg->scheduler, e, "tx", &av_enet_tx_event);
     e->ev_rx = scheduler_new_event_type(cfg->scheduler, e, "rx", &av_enet_rx_event);
@@ -251,6 +249,9 @@ av_enet_t *av_enet_init(config_t *cfg) {
 
 void av_enet_connect(av_enet_t *e, av_psc_t *psc, atalk_conn_t *atalk) {
     e->psc = psc;
+    // The MACE's host side: the cable, and this object's DMA pumps
+    static const mace_ops_t ops = {.wire_tx = enet_wire_tx, .rx_ready = enet_rx_ready, .tx_ready = enet_tx_ready};
+    mace_connect(e->mace, &ops, e);
     // The MACE's interrupt reaches the PSC's level 3 through this object
     line_connect(mace_irq(e->mace), enet_irq, e, NULL);
     pulse_connect(av_psc_enet_touch(psc), av_enet_dma_touch, e);

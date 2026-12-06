@@ -181,24 +181,25 @@ int av_vdc_i2c_read(av_vdc_t *vdc, uint8_t slave, bool has_sub, uint8_t sub, uin
     return n;
 }
 
-// The digitizer's face on Cuda's pseudo-command $22 (cuda_i2c_targets_t):
-// the context is the av_vdc_t.
+// The digitizer on Cuda's I2C bus (cuda_i2c_ops_t): the context is the
+// av_vdc_t.  Only the DMSD and VDC are on the bus; any other slave NAKs.
 static int vdc_cuda_i2c_read(void *ctx, uint8_t slave, bool has_sub, uint8_t sub, uint8_t *out, int max) {
+    if (!av_vdc_i2c_slave_known(slave))
+        return -1;
     return av_vdc_i2c_read((av_vdc_t *)ctx, slave, has_sub, sub, out, max);
 }
 
-static void vdc_cuda_i2c_write(void *ctx, uint8_t slave, const uint8_t *data, int len) {
+static bool vdc_cuda_i2c_write(void *ctx, uint8_t slave, const uint8_t *data, int len) {
+    if (!av_vdc_i2c_slave_known(slave))
+        return false;
     av_vdc_i2c_write((av_vdc_t *)ctx, slave, data, len);
+    return true;
 }
 
-static const cuda_i2c_targets_t vdc_cuda_i2c_targets = {
-    .slave_known = av_vdc_i2c_slave_known,
-    .read = vdc_cuda_i2c_read,
-    .write = vdc_cuda_i2c_write,
-};
+static const cuda_i2c_ops_t vdc_cuda_i2c = {.read = vdc_cuda_i2c_read, .write = vdc_cuda_i2c_write};
 
 void av_vdc_connect(av_vdc_t *vdc, struct cuda *cuda, av_civic_t *civic) {
-    cuda_attach_i2c_targets(cuda, &vdc_cuda_i2c_targets, vdc);
+    cuda_connect_i2c(cuda, &vdc_cuda_i2c, vdc);
     vdc->civic = civic;
 }
 

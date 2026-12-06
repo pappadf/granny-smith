@@ -779,8 +779,8 @@ pci_device_t *tnt_control_card(config_t *cfg);
 int tnt_control_start(tnt_control_t *c, pci_device_t *dev);
 void tnt_control_reset(tnt_control_t *c); // power-on registers (VRAM survives)
 void tnt_control_host_vbl(tnt_control_t *c); // the host frame: re-composite, mark the frame dirty
-// The pixel-clock synthesiser on Cuda's I2C bus (cuda_attach_i2c_write; its
-// context the chip).
+// The pixel-clock synthesiser on Cuda's I2C bus (the write hook of the board's
+// cuda_connect_i2c; its context the chip).
 bool tnt_control_i2c_write(void *ctx, uint8_t slave, const uint8_t *data, int len);
 // The chip's block: its registers (the strap excluded) and its VRAM where it
 // has a card -- also what the board saves for its synthesiser instance.

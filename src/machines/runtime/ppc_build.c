@@ -35,7 +35,8 @@ LOG_USE_CATEGORY_NAME("board");
 // Operations
 // ============================================================================
 
-void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, uint32_t cpi, const char *place) {
+void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, const ppc_core_opts_t *o,
+                       const ppc_lowspeed_opts_t *l, const char *place) {
     const hw_profile_t *m = p->profile;
     object_emit_child(e, "memory", &memory_class,
                       &(memory_params_t){.address_bits = m->address_bits,
@@ -43,10 +44,14 @@ void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, u
                                          .rom_size = m->rom_size,
                                          .bus_err = MEMORY_BUS_ERR_NONE,
                                          .rom = &p->opts->rom});
-    object_emit_child(e, "cpu", ppc_class_for(m->cpu_model), &(ppc_params_t){.model = m->cpu_model});
-    object_emit_child(e, "scheduler", &scheduler_class, &(scheduler_params_t){.frequency = m->freq, .cpi = cpi});
+    object_emit_child(
+        e, "cpu", ppc_class_for(m->cpu_model),
+        &(ppc_params_t){
+            .model = m->cpu_model, .set_identity = o->set_identity, .pvr = o->pvr, .hid1 = o->hid1, .tb_hz = o->tb_hz});
+    object_emit_child(e, "scheduler", &scheduler_class, &(scheduler_params_t){.frequency = m->freq, .cpi = o->cpi});
     object_emit_child_at(e, place, "rtc", &rtc_class, &(rtc_params_t){.extended = true, .defaults = m->pram});
-    object_emit_child_at(e, place, "serial", &scc_class, NULL);
+    object_emit_child_at(e, place, "serial", &scc_class,
+                         &(scc_params_t){.pclk_hz = PPC_SCC_PCLK_HZ, .rtxc_hz = l->scc_rtxc_hz});
     // VIA1: timers at the classic 783.36 kHz; no PowerPC CPU clock divides
     // integrally by that, so it counts by the reduced rational of this clock
     // (via_params_t.exact_clock_hz) and guest-measured timer rates stay exact.  Its
@@ -56,9 +61,9 @@ void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, u
                          &(via_params_t){.freq_factor = via_freq_factor_for_clock(m->freq), .exact_clock_hz = m->freq});
     // The behavioral Cuda on VIA1, servicing the ADB in packets; the
     // Mode3Clock tick carries the guest clock
-    object_emit_with_at(e, place, "cuda", &cuda_object_class, &machine_cuda_build_ops,
-                        sizeof(machine_companion_params_t),
-                        &(machine_companion_params_t){.cuda = true, .adb = true, .mode3_clock = true});
+    object_emit_with_at(
+        e, place, "cuda", &cuda_object_class, &machine_cuda_build_ops, sizeof(machine_companion_params_t),
+        &(machine_companion_params_t){.cuda = true, .adb = true, .mode3_clock = true, .fw240 = o->cuda_fw240});
     machine_serial_children(e, false);
 }
 
@@ -69,16 +74,12 @@ void ppc_core_cells(config_t *cfg, struct object *machine, ppc_core_t *out) {
                         .cuda = machine_built_child(cfg, machine, "cuda")};
 }
 
-void ppc_core_construct(config_t *cfg, struct object *machine, const ppc_core_opts_t *o, const ppc_lowspeed_opts_t *l,
-                        ppc_core_t *out) {
-    // The board's straps: construction parameters of the CPU (a load reads its
-    // registers over them, and the straps stay outside its block)
-    if (o->set_identity)
-        ppc_set_identity(cfg->ppc, o->pvr, o->hid1);
-    ppc_bind_time(cfg->ppc, cfg->scheduler, cfg->machine->freq, o->tb_hz);
-
+void ppc_core_construct(config_t *cfg, struct object *machine, ppc_core_t *out) {
+    // The CPU's time base on the scheduler built after it, at the tick its
+    // parameters give
+    const ppc_params_t *pp = object_params(machine_built_node(cfg, machine, "cpu"));
+    ppc_bind_time(cfg->ppc, cfg->scheduler, cfg->machine->freq, pp->tb_hz);
     ppc_core_cells(cfg, machine, out);
-    scc_set_clocks(out->scc, PPC_SCC_PCLK_HZ, l->scc_rtxc_hz);
 }
 
 void ppc_core_connect(config_t *cfg, const ppc_core_t *core, const ppc_lowspeed_opts_t *l, void *irq_rx) {

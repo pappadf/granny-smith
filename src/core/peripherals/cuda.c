@@ -217,19 +217,10 @@ struct cuda {
     struct scheduler *sched;
     sched_event_t ev_tick, ev_adb_talk, ev_push, ev_sendto, ev_resend, ev_reset,
         ev_treqrel; // its event types (scheduler handles)
-    // A fixed set of I2C targets behind pseudo-command $22 (the AV video
-    // digitizer's DMSD + VDC); NULL when the board has none.
-    const cuda_i2c_targets_t *targets;
-    void *targets_ctx;
-    cuda_i2c_write_fn i2c_write; // machine-level I2C write target (may be NULL)
-    void *i2c_write_ctx;
-    // A machine-level I2C BUS (reads and writes, every slave on it): when
-    // set, it answers every $22/$25 transaction, and a slave it does not
-    // claim gets the error packet a real Cuda returns for a NAK.  The
-    // Gossamer board's SPD and PERCH EEPROMs live here.
-    cuda_i2c_read_fn bus_read;
-    cuda_i2c_write_fn bus_write;
-    void *bus_ctx;
+    // The I2C bus behind $22/$25 (cuda_connect_i2c): a slave it does not
+    // answer for gets the error packet a real Cuda returns for a NAK.
+    cuda_i2c_ops_t i2c;
+    void *i2c_ctx;
     // Firmware 2.40's wider pseudo-command table (cuda_set_firmware_240).
     bool fw240;
 
@@ -619,71 +610,38 @@ static void cuda_process_pseudo(cuda_t *cuda) {
         uint8_t slave = data[0];
         LOG(3, "RdWrIIC slave=$%02X %s len=%d sub=$%02X val=$%02X", slave, (slave & 1) ? "read" : "write", data_len - 1,
             (data_len >= 2) ? data[1] : 0u, (data_len >= 3) ? data[2] : 0u);
-        // A whole machine-level bus answers every slave itself: reads carry
-        // an optional subaddress byte (the Gossamer boot program's
-        // [addr|1][sub] form), writes the bytes after the address.  A
-        // slave nobody claims is a NAK, which Cuda reports as an error
-        // packet — the only way the ROM learns a DIMM slot is empty.
-        if (cuda->bus_read || cuda->bus_write) {
-            int got = -1;
-            if (slave & 1) {
-                if (cuda->bus_read)
-                    got = cuda->bus_read(cuda->bus_ctx, slave, data_len >= 2, (data_len >= 2) ? data[1] : 0,
-                                         &cuda->tx_buf[n], CUDA_TX_MAX - n);
-            } else if (cuda->bus_write && cuda->bus_write(cuda->bus_ctx, slave, &data[1], data_len - 1)) {
-                got = 0;
-            }
-            if (got < 0) {
-                LOG(2, "RdWrIIC slave=$%02X NAK", slave);
-                cuda_send_error(cuda, CUDA_ERR_INVPSEUDO, ADB_MCU_PKT_PSEUDO, cmd);
-                return;
-            }
-            n += got;
-            break;
-        }
-        // A machine-level write target (the TNT's pixel-clock synthesiser)
-        // answers first; the acknowledgement is header-only either way.
-        if (!(slave & 1) && cuda->i2c_write && cuda->i2c_write(cuda->i2c_write_ctx, slave, &data[1], data_len - 1))
-            break;
-        if (!cuda->targets) {
-            // Nothing else on this board's bus: the slave does not ACK, and
-            // the transaction fails as it does on the wire.  Acknowledging
-            // it instead tells the guest a part is there.  System 7.5's
-            // TV patch (System 'gpch' 750) probes the TV-tuner parts at
-            // $41/$4F/$80/$C1 this way and builds Gestalt 'tv  ' from the
-            // ones that answer; with every probe acknowledged a 7500 or
-            // 6100 claimed a video decoder, and the 'jbtv' digitizer's
-            // open then read a 68K-Mac ROM address ($40800012) that is
-            // unmapped on TNT -- a bus error at startup (#245).
-            LOG(2, "RdWrIIC slave=$%02X NAK (no such device)", slave);
-            cuda_send_error(cuda, CUDA_ERR_INVPSEUDO, ADB_MCU_PKT_PSEUDO, cmd);
-            return;
-        }
-        if (!cuda->targets->slave_known(slave)) {
-            // Only the DMSD and VDC are on the bus; the real handler's behavior
-            // for other addresses was never analysed — reject loudly so a guest
-            // probing one is visible.
-            LOG(1, "RdWrIIC to unknown I2C slave $%02X rejected", slave);
-            cuda_send_error(cuda, CUDA_ERR_INVPSEUDO, ADB_MCU_PKT_PSEUDO, cmd);
-            return;
-        }
+        // The bus answers for every slave: reads carry an optional
+        // subaddress byte (the Gossamer boot program's [addr|1][sub] form),
+        // writes the bytes after the address.  A slave nobody answers for is
+        // a NAK, which Cuda reports as an error packet -- the only way the
+        // ROM learns a DIMM slot is empty, and how System 7.5's TV patch
+        // (System 'gpch' 750) finds no TV-tuner parts on a 7500 or 6100: with
+        // its probes of $41/$4F/$80/$C1 acknowledged it built Gestalt 'tv  '
+        // and the 'jbtv' digitizer's open hit an unmapped address (#245).
+        int got = -1;
         if (slave & 1)
-            n += cuda->targets->read(cuda->targets_ctx, slave, data_len >= 2, (data_len >= 2) ? data[1] : 0,
-                                     &cuda->tx_buf[n], CUDA_TX_MAX - n);
-        else
-            cuda->targets->write(cuda->targets_ctx, slave, &data[1], data_len - 1);
+            got = cuda->i2c.read(cuda->i2c_ctx, slave, data_len >= 2, (data_len >= 2) ? data[1] : 0, &cuda->tx_buf[n],
+                                 CUDA_TX_MAX - n);
+        else if (cuda->i2c.write(cuda->i2c_ctx, slave, &data[1], data_len - 1))
+            got = 0;
+        if (got < 0) {
+            LOG(2, "RdWrIIC slave=$%02X NAK", slave);
+            cuda_send_error(cuda, CUDA_ERR_INVPSEUDO, ADB_MCU_PKT_PSEUDO, cmd);
+            return;
+        }
+        n += got;
         break;
     }
     case CMD_COMBIIC: {
         // Combined format (2.40): [write address][subaddress][read address]
         // — a subaddress write then a repeated-start read, the Gossamer
         // boot program's SPD access (ROM $FFF05554).  Open-ended like $22.
-        if (data_len < 3 || !cuda->bus_read) {
-            LOG(2, "CombIIC len=%d with no bus: NAK", data_len);
+        if (data_len < 3) {
+            LOG(2, "CombIIC len=%d: NAK", data_len);
             cuda_send_error(cuda, CUDA_ERR_INVPSEUDO, ADB_MCU_PKT_PSEUDO, cmd);
             return;
         }
-        int got = cuda->bus_read(cuda->bus_ctx, data[2], true, data[1], &cuda->tx_buf[n], CUDA_TX_MAX - n);
+        int got = cuda->i2c.read(cuda->i2c_ctx, data[2], true, data[1], &cuda->tx_buf[n], CUDA_TX_MAX - n);
         LOG(3, "CombIIC wr=$%02X sub=$%02X rd=$%02X -> %d", data[0], data[1], data[2], got);
         if (got < 0) {
             cuda_send_error(cuda, CUDA_ERR_INVPSEUDO, ADB_MCU_PKT_PSEUDO, cmd);
@@ -1130,6 +1088,7 @@ cuda_t *cuda_init(struct adb *adb, struct scheduler *sched, bool mode3_clock) {
     cuda->treq = (line_t){.compute = treq_level, .drv = cuda};
     cuda->host_sr_ext_out = line_input_none();
     cuda->rtc = (rtc_store_t){.ops = &rtc_store_none};
+    cuda_connect_i2c(cuda, NULL, NULL); // no slave answers
     cuda->adb = adb;
     cuda->sched = sched;
     cuda->mode3_clock = mode3_clock; // config; lives outside the checkpointed region
@@ -1211,26 +1170,23 @@ void cuda_checkpoint(cuda_t *cuda, checkpoint_t *cp) {
     checkpoint_save_prefix(cp, cuda, cuda_t);
 }
 
-void cuda_attach_i2c_targets(cuda_t *cuda, const cuda_i2c_targets_t *targets, void *ctx) {
-    if (cuda) {
-        cuda->targets = targets;
-        cuda->targets_ctx = ctx;
-    }
+// The unconnected bus: no slave answers
+static int i2c_no_read(void *ctx, uint8_t addr8, bool has_sub, uint8_t sub, uint8_t *out, int max) {
+    (void)ctx, (void)addr8, (void)has_sub, (void)sub, (void)out, (void)max;
+    return -1;
+}
+static bool i2c_no_write(void *ctx, uint8_t addr8, const uint8_t *data, int len) {
+    (void)ctx, (void)addr8, (void)data, (void)len;
+    return false;
 }
 
-void cuda_attach_i2c_write(cuda_t *cuda, cuda_i2c_write_fn fn, void *ctx) {
-    if (cuda) {
-        cuda->i2c_write = fn;
-        cuda->i2c_write_ctx = ctx;
-    }
-}
-
-void cuda_attach_i2c_bus(cuda_t *cuda, cuda_i2c_read_fn rd, cuda_i2c_write_fn wr, void *ctx) {
-    if (cuda) {
-        cuda->bus_read = rd;
-        cuda->bus_write = wr;
-        cuda->bus_ctx = ctx;
-    }
+void cuda_connect_i2c(cuda_t *cuda, const cuda_i2c_ops_t *ops, void *ctx) {
+    cuda->i2c = ops ? *ops : (cuda_i2c_ops_t){0};
+    if (!cuda->i2c.read)
+        cuda->i2c.read = i2c_no_read;
+    if (!cuda->i2c.write)
+        cuda->i2c.write = i2c_no_write;
+    cuda->i2c_ctx = ctx;
 }
 
 void cuda_set_firmware_240(cuda_t *cuda) {

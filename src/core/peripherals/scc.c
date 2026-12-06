@@ -1794,7 +1794,7 @@ static void scc_port_write(void *chip, unsigned reg, uint8_t value) {
 }
 const reg_port8_t scc_reg_port = {.read = scc_port_read, .write = scc_port_write};
 
-scc_t *scc_init(struct scheduler *scheduler) {
+scc_t *scc_init(struct scheduler *scheduler, uint32_t pclk_hz, uint32_t rtxc_hz) {
     scc_t *scc = (scc_t *)malloc(sizeof(scc_t));
 
     if (scc == NULL)
@@ -1805,8 +1805,8 @@ scc_t *scc_init(struct scheduler *scheduler) {
     scc->scheduler = scheduler;
     scc->irq = (line_t){.compute = irq_level, .drv = scc}; // unconnected until the board connects it
 
-    scc->pclk_hz = 0;
-    scc->rtxc_hz = 0;
+    scc->pclk_hz = pclk_hz;
+    scc->rtxc_hz = rtxc_hz;
     for (unsigned i = 0; i < 2; i++)
         scc->port[i].rx = (scc_port_rx_t){.scc = scc, .ch = i};
 
@@ -1883,13 +1883,6 @@ void scc_load(scc_t *scc, checkpoint_t *checkpoint) {
         scc->ch[i].scc = scc;
         scc->ch[i].index = i;
     }
-}
-
-// Set BRG source clock frequencies
-void scc_set_clocks(scc_t *restrict scc, uint32_t pclk_hz, uint32_t rtxc_hz) {
-    GS_ASSERT(scc != NULL);
-    scc->pclk_hz = pclk_hz;
-    scc->rtxc_hz = rtxc_hz;
 }
 
 // Enable or disable external loopback (cable between port A and port B)
@@ -2396,8 +2389,8 @@ static const object_life_t scc_class_life = {
 // board (scc_irq).
 static void *scc_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
-    (void)params;
-    return scc_init(cfg->scheduler);
+    const scc_params_t *p = params;
+    return scc_init(cfg->scheduler, p->pclk_hz, p->rtxc_hz);
 }
 static void scc_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
@@ -2407,6 +2400,7 @@ static const object_build_ops_t scc_build = {.construct = scc_build_construct, .
 
 const class_desc_t scc_class = {
     .build = &scc_build,
+    .params_size = sizeof(scc_params_t),
     .life = &scc_class_life,
     .name = "z8530",
     .role = "serial",

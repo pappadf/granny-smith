@@ -396,7 +396,7 @@ void gos_heathrow_scc_irq(void *hr, bool active);
 
 // === gossamer_i2c.c =========================================================
 
-// The Cuda I2C transaction hooks (cuda_attach_i2c_bus), on the bus (a
+// The Cuda I2C transaction hooks (cuda_connect_i2c), on the bus (a
 // gos_i2c_t).
 int gos_i2c_read(void *ctx, uint8_t addr8, bool has_sub, uint8_t sub, uint8_t *out, int max);
 bool gos_i2c_write(void *ctx, uint8_t addr8, const uint8_t *data, int len);

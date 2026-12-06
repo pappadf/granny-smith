@@ -30,10 +30,11 @@ struct config;
 typedef struct ppc_core_opts {
     uint32_t cpi; // the scheduler's cycles per instruction
     uint32_t tb_hz; // the timebase/decrementer tick (the 601's RTC input)
-    // The board's PVR and HID1 (PLL straps), written right after the CPU is
-    // built (and restored) when `set_identity` is true.
+    // The board's PVR and HID1 (PLL straps), parameters of the CPU when
+    // `set_identity` is true.
     bool set_identity;
     uint32_t pvr, hid1;
+    bool cuda_fw240; // the Cuda is the 341S0060 with firmware 2.40 (cuda_set_firmware_240)
 } ppc_core_opts_t;
 
 // The receivers of the SCC's and VIA1's interrupts (their context the
@@ -62,20 +63,21 @@ typedef struct ppc_core {
 } ppc_core_t;
 
 // The machine's core objects, in the order they are built: memory, cpu (the
-// core), scheduler (`cpi`), rtc, serial (the SCC), via1 and the Cuda -- the
+// core, with the board's straps and time-base tick from `o`), scheduler
+// (`o->cpi`), rtc, serial (the SCC, its RTxC from `l`), via1 and the Cuda -- the
 // low-speed cells of the board's I/O chip, which end up under it: `place`,
 // that chip's path under the machine node (object_emit_child_at) -- and the
 // AppleTalk link with its printers.
 struct object;
 struct object_emit;
 struct machine_build_params;
-void ppc_core_children(struct object_emit *e, const struct machine_build_params *p, uint32_t cpi, const char *place);
+void ppc_core_children(struct object_emit *e, const struct machine_build_params *p, const ppc_core_opts_t *o,
+                       const ppc_lowspeed_opts_t *l, const char *place);
 
-// The family construct's first step: the board's identity straps and the
-// timebase (`core`), the SCC's clocks, and the typed pointers to the core's
-// cells (`out`).  `machine` is the machine node.
-void ppc_core_construct(struct config *cfg, struct object *machine, const ppc_core_opts_t *core,
-                        const ppc_lowspeed_opts_t *lowspeed, ppc_core_t *out);
+// The family construct's first step: the CPU's time base bound to the
+// scheduler built after it (at the tick its parameters give), and the typed
+// pointers to the core's cells (`out`).  `machine` is the machine node.
+void ppc_core_construct(struct config *cfg, struct object *machine, ppc_core_t *out);
 
 // The typed pointers to the core's cells (the children ppc_core_children
 // emitted at the machine node `machine`), wherever they were placed.

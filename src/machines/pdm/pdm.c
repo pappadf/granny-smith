@@ -290,7 +290,7 @@ static const ppc_lowspeed_opts_t pdm_lowspeed = {
 // the board with its chips.
 static void pdm_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
-    ppc_core_children(e, p, pdm_core.cpi, "board.amic");
+    ppc_core_children(e, p, &pdm_core, &pdm_lowspeed, "board.amic");
     object_emit_with(e, "board", &pdm_board_class, &pdm_board_build, sizeof(machine_build_params_t), p);
 }
 
@@ -301,7 +301,7 @@ static void *pdm_construct(struct object *self, const void *params, config_t *cf
     (void)params;
     pdm_board_t *b = machine_built_child(cfg, self, "board");
     ppc_core_t core;
-    ppc_core_construct(cfg, self, &pdm_core, &pdm_lowspeed, &core);
+    ppc_core_construct(cfg, self, &core);
     struct object *amic = machine_built_node(cfg, machine_built_node(cfg, self, "board"), "amic");
     machine_node_move(via_object(core.via1), amic, NULL);
     machine_node_move(scc_object(core.scc), amic, NULL);

@@ -1112,7 +1112,6 @@ static void iifx_oss_irq_changed(void *context, uint32_t word) {
     (void)word;
     iifx_state_t *st = context;
     config_t *cfg = st->cfg;
-    cfg->rt.irq = oss_pending(st->oss);
     cpu_set_ipl(cfg->cpu, oss_highest_ipl(st->oss));
     cpu_reschedule(cfg->scheduler);
 }

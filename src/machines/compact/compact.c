@@ -210,7 +210,7 @@ static void compact_route_enbl(compact_state_t *st, bool upper);
 // Video buffer helper (family address constants)
 // ============================================================
 
-// Interrupt source bits in cfg->rt.irq, matching the M68K_BOARD_IRQ_* /
+// Interrupt source bits in the router's irq, matching the M68K_BOARD_IRQ_* /
 // AV_IRQ_* convention.  These are a source MASK, not an IPL level: the PALs
 // (or the BBU) derive the level from the set of asserted sources
 // (compact_update_ipl).  The Lisa's identically-named lisa_update_ipl()
@@ -726,7 +726,8 @@ static void compact_children(const void *params, struct object_emit *e) {
     object_emit_child(e, "scheduler", &scheduler_class, &(scheduler_params_t){.frequency = m->freq, .cpi = 10});
     object_emit_child(e, "interrupt_router", &irq_router_class, NULL);
     object_emit_child(e, "rtc", &rtc_class, &(rtc_params_t){.extended = true, .defaults = m->pram});
-    object_emit_child(e, "serial", &scc_class, NULL);
+    // SCC PCLK = C8M (7.8336 MHz = CPU clock), RTxC = 3.6864 MHz
+    object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = 7833600, .rtxc_hz = 3686400});
     // 7.8336 MHz / 783.36 kHz = exactly 10.  VIA PA3's input is held LOW.
     // (PA3 is an output here: vSndPg2 on the PAL boards, vSync on the BBU;
     // the SCC's W/REQ is PA7, vSCCWrReq -- Guide 2e, Table 4-2.)
@@ -781,8 +782,6 @@ static void compact_connect(struct object *self, config_t *cfg) {
     st->scc_decode.chip = st->scc;
     st->scsi_decode.chip = st->scsi;
     st->floppy_decode.chip = st->floppy;
-    // SCC PCLK = C8M (7.8336 MHz = CPU clock), RTxC = 3.6864 MHz
-    scc_set_clocks(st->scc, 7833600, 3686400);
     // PA4 undriven selects the lower internal drive; a restore's board block
     // replaces it
     if (board->bbu && board->drive_select)
@@ -846,7 +845,7 @@ static const object_build_ops_t compact_build = {
 // re-derive the CPU IPL -- the same (cfg, source, active) shape as
 // m68k_board_update_ipl.
 static void compact_update_ipl(config_t *cfg, int source, bool active) {
-    int old_irq = cfg->rt.irq;
+    uint32_t old_irq = cfg->irq_router->irq;
     int old_ipl = cfg->cpu ? cpu_get_ipl(cfg->cpu) : 0;
 
     // Guide to the Macintosh Family Hardware, chapter 3:
@@ -860,8 +859,8 @@ static void compact_update_ipl(config_t *cfg, int source, bool active) {
     // above describes (compact_irq_routes).
     int new_ipl = machine_irq_update(cfg, compact_irq_routes, source, active);
 
-    LOG(2, "compact_update_ipl: source=%d active=%d irq:%d->%d ipl:%d->%d", source, active ? 1 : 0, old_irq,
-        cfg->rt.irq, old_ipl, new_ipl);
+    LOG(2, "compact_update_ipl: source=%d active=%d irq:%u->%u ipl:%d->%d", source, active ? 1 : 0, old_irq,
+        cfg->irq_router->irq, old_ipl, new_ipl);
 }
 
 // VIA port A: the screen and sound buffers, the drives' SEL line, the
@@ -935,12 +934,12 @@ static void compact_via_shift_out(void *context, uint32_t byte) {
     keyboard_input(st->keyboard, (uint8_t)byte);
 }
 
-// VIA IRQ callback: the VIA drives cfg->rt.irq bit 0
+// VIA IRQ callback: the VIA drives the router's bit 0
 static void compact_via_irq(void *context, bool active) {
     compact_update_ipl((config_t *)context, COMPACT_IRQ_VIA, active);
 }
 
-// SCC IRQ callback: the SCC drives cfg->rt.irq bit 1
+// SCC IRQ callback: the SCC drives the router's bit 1
 static void compact_scc_irq(void *context, bool active) {
     compact_update_ipl((config_t *)context, COMPACT_IRQ_SCC, active);
 }

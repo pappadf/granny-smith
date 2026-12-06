@@ -339,7 +339,14 @@ static const ppc_lowspeed_opts_t tnt_lowspeed = {
 static void tnt_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const tnt_board_desc_t *bd = (const tnt_board_desc_t *)p->profile->board;
-    ppc_core_children(e, p, TNT_CPI, "board.pci_bridge[0].gc");
+    // The core's straps: the 601's RTC input keeps the PDM 7.8336 MHz, the
+    // 604's timebase/DEC ticks at a quarter of the bus clock (Motorola
+    // MPC604UM/AD S1.3.2.2)
+    const ppc_core_opts_t core_opts = {
+        .cpi = TNT_CPI,
+        .tb_hz = (p->profile->cpu_model == CPU_MODEL_PPC601) ? 7833600u : bd->bus_hz / 4u,
+    };
+    ppc_core_children(e, p, &core_opts, &tnt_lowspeed, "board.pci_bridge[0].gc");
     bool control_node = bd->has_chaos && bd->kind == TNT_BOARD_MAC;
     object_emit_with(e, "board", control_node ? &tnt_board_class : &tnt_board_control_class, &tnt_board_build,
                      sizeof(machine_build_params_t), p);
@@ -352,20 +359,13 @@ static void tnt_children(const void *params, struct object_emit *e) {
     }
 }
 
-// The core's straps (no 68k MMU owns this machine's page table; the 601's
-// RTC input keeps the PDM 7.8336 MHz, the 604's timebase/DEC tick at a
-// quarter of the bus clock, Motorola MPC604UM/AD S1.3.2.2), and its
+// The core's time base (no 68k MMU owns this machine's page table), and its
 // low-speed cells and the floppy placed under Grand Central in the tree's
 // order.  The family's state is its board.
 static void *tnt_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
-    const tnt_board_desc_t *bd = tnt_board(cfg);
-    const ppc_core_opts_t core_opts = {
-        .cpi = TNT_CPI,
-        .tb_hz = (cfg->machine->cpu_model == CPU_MODEL_PPC601) ? 7833600u : bd->bus_hz / 4u,
-    };
     ppc_core_t core;
-    ppc_core_construct(cfg, self, &core_opts, &tnt_lowspeed, &core);
+    ppc_core_construct(cfg, self, &core);
     tnt_board_t *b = machine_built_child(cfg, self, "board");
     struct object *gc = machine_built_node(cfg, machine_built_node(cfg, self, "board"), "gc");
     machine_node_move(via_object(core.via1), gc, NULL);
@@ -410,7 +410,8 @@ static void tnt_connect(struct object *self, config_t *cfg) {
     tnt_board_t *b = tnt_board_of(cfg);
     ppc_core_t core;
     ppc_core_cells(cfg, self, &core);
-    cuda_attach_i2c_write(core.cuda, tnt_control_i2c_write, b->control);
+    static const cuda_i2c_ops_t control_i2c = {.write = tnt_control_i2c_write}; // write-only
+    cuda_connect_i2c(core.cuda, &control_i2c, b->control);
     tnt_gc_take_core(b->gc, &core, cfg->machine->id);
     ppc_core_connect(cfg, &core, &tnt_lowspeed, b->gc);
     // Each 53C825A its bus: the Network Servers' two soldered ones the

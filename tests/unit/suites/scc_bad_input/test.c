@@ -117,7 +117,7 @@ static void irq_sink(void *ctx, bool active) {
 
 // An SCC with its interrupt connected to irq_sink
 static scc_t *new_scc(struct scheduler *sched) {
-    scc_t *scc = scc_init(sched);
+    scc_t *scc = scc_init(sched, 0, 0);
     if (scc)
         line_connect(scc_irq(scc), irq_sink, NULL, NULL);
     return scc;
