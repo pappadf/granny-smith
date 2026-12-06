@@ -82,9 +82,12 @@ const board_io_range_t *mdu_io_ranges(void);
 #define MDU_IO_ROW_RBV(name)                                                                                           \
     {0x26000, 0x28000, BOARD_DEV_RBV, MDU_DEV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, (name), .reg_mask = 0x1FFF}
 
-// Unified MDU+RBV machine state — the single struct shared by the IIci and
-// IIsi (mirrors the GLUE-family unification).  Superset: the IIsi uses egret;
-// the IIci leaves egret NULL.
+// The board (machine.board, class mdu_board), one struct for the IIci and
+// IIsi: the MDU's own state -- the overlay and its I/O decode -- and the
+// chips beside it under the machine that it decodes and drives, its peers:
+// the 68k core and the devices the RBV boards share (rbv_board.h; the IIsi
+// has an Egret, the IIci none), and the built-in video, slot-space's card.
+// The family's construct and connect name them.
 typedef struct mdu_state {
     struct nubus_card *video_card; // built-in RBV video pseudo-card
 
@@ -95,23 +98,14 @@ typedef struct mdu_state {
     memory_interface_t io_interface; // registered at the $50000000 I/O region
 
     struct object *board_object; // machine.board (mdu_board)
-} mdu_state_t;
+    config_t *cfg; // the machine the board is (its lifecycle's way back)
 
-// The family's part of the machine node: typed pointers to the machine's own
-// children (machine_build.h) -- the 68k core and the devices the boards share
-// (rbv_board.h).
-typedef struct mdu {
-    mdu_state_t *board;
     m68k_core_t core;
     rbv_board_devs_t devs;
-    struct nubus_decode *slots; // machine.nubus's decode of slot space
-} mdu_t;
+} mdu_state_t;
 
-static inline mdu_t *mdu(config_t *cfg) {
-    return (mdu_t *)cfg->machine_context;
-}
-static inline mdu_state_t *mdu_st(config_t *cfg) {
-    return mdu(cfg) ? mdu(cfg)->board : NULL;
-}
+// The machine's board (machine.board), for the substrate's hooks, which are
+// handed the machine; NULL before it is built.
+mdu_state_t *mdu_board_of(config_t *cfg);
 
 #endif // GS_MACHINES_MDU_IO_H

@@ -3,9 +3,8 @@
 
 // mdu.c
 // The one MDU+RBV-family substrate — see mdu.h.  IIci and IIsi share this; the
-// reset/teardown/checkpoint/VBL lifecycle is the former per-machine clones,
-// unified (the only IIci/IIsi delta is the IIsi's Egret, handled by an
-// `if (st->egret)` — IIci leaves egret NULL in the unified mdu_state_t).
+// reset/checkpoint/VBL lifecycle is the former per-machine clones, unified
+// (the IIsi's Egret is the board's spec, rbv_board.h; the IIci has none).
 
 #include "mdu.h"
 #include "appletalk.h"
@@ -53,15 +52,13 @@ static void mdu_board_save(void *self, checkpoint_t *cp) {
     CP_FIELD(system_write_checkpoint_data, cp, st->overlay.armed);
 }
 
-// Load the board's block over the board as built, applying the overlay.
+// Load the board's block over the board as built: the overlay's decode is
+// marked stale.
 static void mdu_board_load(void *self, checkpoint_t *cp) {
     mdu_state_t *st = self;
     bool armed = true;
     CP_FIELD(system_read_checkpoint_data, cp, armed);
-    if (armed)
-        m68k_board_overlay_arm(&st->overlay);
-    else
-        m68k_board_overlay_drop(&st->overlay);
+    m68k_board_overlay_loaded(&st->overlay, armed);
 }
 
 static const object_life_t mdu_board_life = {.save = mdu_board_save, .load = mdu_board_load};
@@ -76,7 +73,12 @@ static void *mdu_board_construct(struct object *self, const void *params, config
         return NULL;
     }
     st->board_object = self;
+    st->cfg = cfg;
     return st;
+}
+
+mdu_state_t *mdu_board_of(config_t *cfg) {
+    return machine_built_child(cfg, machine_object(), "board");
 }
 
 static void mdu_board_destroy(void *state, config_t *cfg) {
@@ -101,7 +103,14 @@ static const class_desc_t mdu_board_class = {
 static void mdu_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const mdu_board_t *board = (const mdu_board_t *)p->profile->board;
-    m68k_board_core_children(e, p, board->desc, 0);
+    // VIA1's timers run from the CPU clock exactly: the integer divisor
+    // rounds, and on this substrate that rounding is not negligible -- the
+    // IIsi lands 1.80% slow, the IIci 0.27% (via_set_exact_clock)
+    m68k_board_core_children_vias(e, p, board->desc, 0,
+                                  &(m68k_core_vias_t){
+                                      .via1_strap_low = {board->via1_strap_low, 0},
+                                        .exact_clock = true
+    });
     object_emit_child(e, "board", &mdu_board_class, NULL);
     int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
     rbv_board_children(e, &board->spec, board->rbv_variant, p->opts->builtin_sense, drives);
@@ -109,34 +118,22 @@ static void mdu_children(const void *params, struct object_emit *e) {
     object_emit_child(e, "nubus", &nubus_class, &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->opts});
 }
 
-// The board's own work once the core exists: the machine-specific devices
-// (straps, ADB/Egret, SCSI, ASC, SWIM, RBV, MMU, NuBus video, the I/O
-// binding, the memory layout).  The RTC is the machine's to wire: the IIci
-// bit-bangs it on VIA1, the IIsi drives it through Egret.
+// The board's address decode once the machine's devices exist: the board's
+// typed pointers to the core and the RBV boards' shared devices (the RBV
+// moved under the board), and the machine-specific layout (the MMU's strap,
+// the RAM banks, the ROM, the I/O island, the Mode-24 slot windows, the
+// overlay).  The family keeps no state of its own: the machine node's family
+// data is its board.  The RTC is the machine's to wire: the IIci bit-bangs it
+// on VIA1, the IIsi drives it through Egret.
 static void *mdu_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     const mdu_board_t *board = mdu_board(cfg);
-    mdu_t *m = calloc(1, sizeof *m);
-    if (!m)
-        return NULL;
-    cfg->machine_context = m;
-    m->board = machine_built_child(cfg, self, "board");
-    mdu_state_t *st = m->board;
-    if (!st)
-        return NULL;
-    m68k_board_core_construct(cfg, self, &m->core);
-    rbv_board_construct(cfg, self, &m->devs);
-    m->slots = machine_built_child(cfg, self, "nubus");
-    // Exact-rational phi2: the integer divisor rounds, and on this substrate
-    // that rounding is not negligible -- the IIsi lands 1.80% slow, the IIci
-    // 0.27%.  via_set_exact_clock installs ticks = cycles x 783360/cpu_hz
-    // reduced, which is what the PowerPC families already do.
-    via_set_exact_clock(m->core.via1, cfg->machine->freq);
-    if (board->build_devices(cfg) != 0)
-        return NULL;
-    board_io_validate(&st->mdu_io, cfg->machine->id);
+    mdu_state_t *st = machine_built_child(cfg, self, "board");
+    m68k_board_core_construct(cfg, self, &st->core);
+    rbv_board_construct(cfg, self, &st->devs);
+    board->memory_layout(st, machine_built_child(cfg, self, "nubus"));
     cfg->debugger = debug_init();
-    return m;
+    return st;
 }
 
 static void mdu_rbv_blank(void *context, bool video_off);
@@ -147,43 +144,42 @@ static void mdu_rbv_mode(void *context, uint32_t depth_code);
 // VIA1, the IIsi drives it through Egret), then the cold-boot IRQ/IPL state
 // (a restore's devices re-assert their own).
 static void mdu_connect(struct object *self, config_t *cfg) {
-    (void)self;
     const mdu_board_t *board = mdu_board(cfg);
-    mdu_t *m = mdu(cfg);
-    m68k_board_core_connect(cfg, &m->core,
-                            &(m68k_board_wiring_t){.via1_pa = board->via1_pa, .via1_pb = board->via1_pb});
-    rbv_board_connect(cfg, &m->devs, m->core.via1, m->core.rtc);
+    mdu_state_t *st = machine_built_child(cfg, self, "board");
+    // The built-in video is its pseudo-slot's card, the RBV its depth source;
+    // the I/O island decodes the chips and the card's DAC
+    st->video_card = nubus_slot_card(cfg, board->video_slot);
+    assert(st->video_card != NULL);
+    builtin_rbv_video_set_rbv(st->video_card, st->devs.rbv);
+    mdu_io_bind(&st->mdu_io, cfg, board->desc, &st->core, &st->devs, st->video_card);
+    board_io_validate(&st->mdu_io, cfg->machine->id);
+    m68k_board_core_connect(cfg, &st->core,
+                            &(m68k_board_wiring_t){.board = st, .via1_pa = board->via1_pa, .via1_pb = board->via1_pb});
+    rbv_board_connect(cfg, &st->devs, st->core.via1, st->core.rtc);
     // The RBV's soft power-off, and its depth and blank outputs to the
     // built-in video card
-    rbv_t *rbv = m->devs.rbv;
+    rbv_t *rbv = st->devs.rbv;
     pulse_connect(rbv_power_off(rbv), rbv_board_power_off, cfg);
-    pulse_connect(rbv_mode(rbv), mdu_rbv_mode, cfg);
-    line_connect(rbv_blank(rbv), mdu_rbv_blank, cfg, NULL);
+    pulse_connect(rbv_mode(rbv), mdu_rbv_mode, st);
+    line_connect(rbv_blank(rbv), mdu_rbv_blank, st, NULL);
     machine_irq_cold_reset(cfg);
 }
 
-// The family's part of the machine node goes before the devices it points at
-static void mdu_destroy(void *state, config_t *cfg) {
-    if (cfg->machine_context == state)
-        cfg->machine_context = NULL;
-    free(state);
-}
-
 static const object_build_ops_t mdu_build = {
-    .children = mdu_children, .construct = mdu_construct, .connect = mdu_connect, .destroy = mdu_destroy};
+    .children = mdu_children, .construct = mdu_construct, .connect = mdu_connect};
 
 // The MDU board's /RESET net: the overlay and the common devices (the
 // shared GLUE-family half), plus the RBV, which stands where VIA2 does.
 static void mdu_bus_reset(config_t *cfg) {
-    mdu_state_t *st = mdu_st(cfg);
+    mdu_state_t *st = mdu_board_of(cfg);
     m68k_board_bus_reset(cfg, &st->overlay);
-    rbv_reset(mdu(cfg)->devs.rbv);
+    rbv_reset(st->devs.rbv);
 }
 
 // A power cycle's power-on-only half (machine_profile.h): the ASC's Power On
 // Clear.
 static void mdu_power_on(config_t *cfg) {
-    asc_power_on(mdu(cfg)->devs.asc);
+    asc_power_on(mdu_board_of(cfg)->devs.asc);
 }
 
 // substrate.nubus_slot_irq — the RBV aggregates NuBus slot interrupts itself
@@ -204,33 +200,34 @@ static void mdu_power_on(config_t *cfg) {
 // RvSInt numbering is logical: 0 is the built-in video (RvIRQ0, bit 6) and
 // 1..6 are RvIRQ1..6, so NuBus $9..$E map to 1..6.
 static void mdu_nubus_slot_irq(config_t *cfg, int slot, bool active) {
-    mdu_state_t *st = mdu_st(cfg);
-    if (!st || !mdu(cfg)->devs.rbv || slot < 0x9 || slot > 0xE)
+    if (slot < 0x9 || slot > 0xE)
         return;
+    rbv_t *rbv = mdu_board_of(cfg)->devs.rbv;
     int logical = slot - 0x8;
     if (active)
-        rbv_assert_slot_irq(mdu(cfg)->devs.rbv, logical);
+        rbv_assert_slot_irq(rbv, logical);
     else
-        rbv_clear_slot_irq(mdu(cfg)->devs.rbv, logical);
+        rbv_clear_slot_irq(rbv, logical);
 }
 
 // ============================================================
 // RBV / SCSI / sound wiring (IIci and IIsi)
 // ============================================================
 
-// RBV video on/off (RvMonP bit 6) -> blank or unblank the raster.
+// RBV video on/off (RvMonP bit 6) -> blank or unblank the raster.  Context:
+// the board.
 static void mdu_rbv_blank(void *context, bool video_off) {
-    builtin_rbv_video_set_blank(mdu_st((config_t *)context)->video_card, video_off);
+    builtin_rbv_video_set_blank(((mdu_state_t *)context)->video_card, video_off);
 }
 
 // RBV depth change (RvMonP bits 0-2) -> reshape the built-in video display.
 static void mdu_rbv_mode(void *context, uint32_t depth_code) {
-    builtin_rbv_video_set_depth(mdu_st((config_t *)context)->video_card, (int)depth_code);
+    builtin_rbv_video_set_depth(((mdu_state_t *)context)->video_card, (int)depth_code);
 }
 
 // MDU VBL: single VIA1 CA1 pulse (no VIA2), then fan out to NuBus.
 static void mdu_trigger_vbl(config_t *cfg) {
-    via_pulse_c(mdu(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
+    via_pulse_c(mdu_board_of(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
     nubus_tick_vbl(cfg);
 }
 
@@ -254,7 +251,7 @@ static void mdu_trigger_vbl(config_t *cfg) {
          .record = {0x00, (board), 0x80, 0x81, 0, 0, 0, 0},                                                            \
          .modes = {{1, 0x80}, {2, 0x81}, {4, 0x82}}},                                                                  \
         {0},                                                                                                           \
-}
+    }
 static const builtin_startup_t iici_startup[] = RBV_STARTUP(0x1F);
 static const builtin_startup_t iisi_startup[] = RBV_STARTUP(0x28);
 

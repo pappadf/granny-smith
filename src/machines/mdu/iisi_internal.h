@@ -19,7 +19,7 @@
 #include "mdu_io.h"
 #include "memory.h"
 #include "mmu.h"
-#include "system_internal.h" // for config_t.machine_context
+#include "system_internal.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -33,10 +33,6 @@ struct nubus_card;
 // IIsi state is the unified MDU+RBV state struct (mdu_io.h).  The IIsi uses
 // the egret companion.
 typedef mdu_state_t iisi_state_t;
-
-static inline iisi_state_t *iisi_st(config_t *cfg) {
-    return mdu_st(cfg);
-}
 
 // (I/O penalties + window offsets live with the shared dispatcher, mdu_io.c.)
 

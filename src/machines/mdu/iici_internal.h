@@ -18,7 +18,7 @@
 #include "mdu_io.h"
 #include "memory.h"
 #include "mmu.h"
-#include "system_internal.h" // for config_t.machine_context
+#include "system_internal.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -31,10 +31,6 @@ struct nubus_card;
 // IIci state is the unified MDU+RBV state struct (mdu_io.h).  The IIci leaves
 // the egret member NULL.
 typedef mdu_state_t iici_state_t;
-
-static inline iici_state_t *iici_st(config_t *cfg) {
-    return mdu_st(cfg);
-}
 
 // (I/O penalties + window offsets live with the shared dispatcher, mdu_io.c.)
 
