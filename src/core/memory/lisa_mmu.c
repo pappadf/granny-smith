@@ -113,10 +113,8 @@ struct lisa_mmu {
     bool parity_detect; // parity-error detection enabled (PARON/PAROFF)
     uint32_t bad_par_gran; // 32-byte granule written with bad parity (~0 = none)
     uint32_t mealtch; // Memory Error Address latch (physical addr >> 5)
-    void (*nmi_cb)(void *ctx, bool active); // assert/clear the level-7 parity NMI
-    void *nmi_ctx;
-    void (*vbl_ack_cb)(void *ctx); // OS read of the Status Register acks the latched VBL IRQ
-    void *vbl_ack_ctx;
+    line_t nmi; // the level-7 parity NMI (lisa_mmu_nmi), driven on every assertion
+    pulse_t vbl_ack; // OS read of the Status Register acks the latched VBL IRQ (lisa_mmu_vbl_ack)
 
     lisa_io_dev_t io[LISA_MAX_IO_DEVS];
     int io_count;
@@ -275,11 +273,8 @@ bool lisa_mmu_vbl_active(const lisa_mmu_t *m) {
     return m && m->vbl_active;
 }
 
-void lisa_mmu_set_vbl_ack(lisa_mmu_t *m, void (*cb)(void *), void *ctx) {
-    if (m) {
-        m->vbl_ack_cb = cb;
-        m->vbl_ack_ctx = ctx;
-    }
+pulse_t *lisa_mmu_vbl_ack(lisa_mmu_t *m) {
+    return &m->vbl_ack;
 }
 
 void lisa_mmu_set_clock(lisa_mmu_t *m, struct scheduler *sched) {
@@ -332,8 +327,7 @@ static void lisa_strobe(lisa_mmu_t *m, uint32_t phys) {
         break; // DG2ON  $E006 (write-wrong-parity on)
     case 0x1C: // PAROFF $E01C: disable parity detect + clear any latched error
         m->parity_detect = false;
-        if (m->nmi_cb)
-            m->nmi_cb(m->nmi_ctx, false);
+        line_drive(&m->nmi, false);
         break;
     case 0x1E:
         m->parity_detect = true;
@@ -343,12 +337,9 @@ static void lisa_strobe(lisa_mmu_t *m, uint32_t phys) {
     }
 }
 
-// Set the level-7 parity-NMI callback (machine routes it to cpu_set_ipl).
-void lisa_mmu_set_nmi(lisa_mmu_t *m, void (*cb)(void *, bool), void *ctx) {
-    if (!m)
-        return;
-    m->nmi_cb = cb;
-    m->nmi_ctx = ctx;
+// The level-7 parity NMI (the machine routes it to the CPU's IPL).
+line_t *lisa_mmu_nmi(lisa_mmu_t *m) {
+    return &m->nmi;
 }
 
 // Read the Status Register byte.  Bit 2 is the vertical-retrace signal.  We
@@ -392,8 +383,7 @@ static uint8_t lisa_status_byte(lisa_mmu_t *m) {
     bool in_retrace = m->vertical || m->vbl_active;
     if (m->vbl_active) {
         m->vbl_active = false;
-        if (m->vbl_ack_cb)
-            m->vbl_ack_cb(m->vbl_ack_ctx);
+        pulse_fire(&m->vbl_ack, 0);
     }
     return in_retrace ? 0u : (uint8_t)(1u << 2); // active-low: 0 in retrace, bit-2 set otherwise
 }
@@ -766,8 +756,7 @@ static uint32_t lisa_rom_read(const lisa_mmu_t *m, uint32_t off, unsigned size) 
 static uint32_t lisa_ram_read(lisa_mmu_t *m, uint32_t phys, unsigned size) {
     if (m->parity_detect && (phys >> 5) == m->bad_par_gran) {
         m->mealtch = phys >> 5; // Memory Error Address latch (64-byte resolution)
-        if (m->nmi_cb)
-            m->nmi_cb(m->nmi_ctx, true); // parity NMI (level 7)
+        line_drive(&m->nmi, true); // parity NMI (level 7)
     }
     if (phys < m->ram_min || phys + size > m->ram_max) {
         return 0xFFFFFFFFu >> ((4 - size) * 8);

@@ -1301,7 +1301,7 @@ static const class_desc_t lisa_power_class = {.build = &lisa_power_build,
 // ============================================================
 
 static void lisa_vbl_off(void *source, uint64_t data); // defined in the VBL section
-static void lisa_vbl_ack(void *source); // defined in the VBL section
+static void lisa_vbl_ack(void *source, uint32_t word); // defined in the VBL section
 
 // The board's block: the input latches it acts on -- VIA1 PB7 (CRES/) for
 // the ProFile reset's edge, and level 1's three sub-sources (#325), so a
@@ -1452,11 +1452,6 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
     // VIAs charge the synchronous-cycle stall against it (via_esync).
     scheduler_set_esync_divider(cfg->scheduler, LISA_E_DIVIDER);
 
-    // The segment MMU owns all translation (lisa_mmu_class); the board takes
-    // its parity NMI and its VBL acknowledge.
-    lisa_mmu_set_nmi(ls->mmu, lisa_parity_nmi, cfg); // level-7 parity NMI (PARTST)
-    lisa_mmu_set_vbl_ack(ls->mmu, lisa_vbl_ack, cfg); // Status-Register read acks the latched VBL
-
     // Register each VIA at its Lisa physical I/O base through the stride
     // adapter.  16 registers: VIA1 spans 16*2=32 bytes from $DD81, VIA2 uses an
     // 8-byte register stride.  The canonical VIA2 base is $D901 (docs/reference/machines/lisa/lisa.md
@@ -1568,6 +1563,10 @@ static void lisa_connect(struct object *self, config_t *cfg) {
     pulse_connect(via_sr_out(ls->via2), lisa_via_shift_out, cfg);
     line_connect(via_irq(ls->via2), lisa_via2_irq, cfg, NULL);
     line_connect(scc_irq(ls->scc), lisa_scc_irq, cfg, NULL);
+    // The MMU's parity NMI (PARTST) on level 7; its Status-Register read
+    // acks the latched VBL
+    line_connect(lisa_mmu_nmi(ls->mmu), lisa_parity_nmi, cfg, NULL);
+    pulse_connect(lisa_mmu_vbl_ack(ls->mmu), lisa_vbl_ack, cfg);
 
     // The COPS on VIA1: CRDY on PB6 (the pin takes the level its power-on
     // drove), the response bytes on port A with CA1, and the command jam --
@@ -1633,7 +1632,8 @@ static void lisa_vbl_off(void *source, uint64_t data) {
 // The OS's IPL-1 handler reads the Status Register to identify the VBL; that read
 // is the VBL acknowledge.  Clear the latched VBL IRQ (the real hardware's edge-fired
 // autovector is taken once per retrace).
-static void lisa_vbl_ack(void *source) {
+static void lisa_vbl_ack(void *source, uint32_t word) {
+    (void)word;
     config_t *cfg = (config_t *)source;
     lisa_state_t *ls = lisa_st(cfg);
     if (ls && ls->l1_vbl) {

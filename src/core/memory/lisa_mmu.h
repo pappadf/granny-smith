@@ -18,6 +18,8 @@
 #ifndef LISA_MMU_H
 #define LISA_MMU_H
 
+#include "line.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -116,10 +118,11 @@ uint32_t lisa_mmu_video_base(const lisa_mmu_t *m);
 // True when the vertical-retrace (VBL) interrupt is enabled (VTMSK latch).
 bool lisa_mmu_vbl_enabled(const lisa_mmu_t *m);
 
-// Set the level-7 parity-NMI callback.  The MMU asserts it (active=true) when a
-// read hits a location written with deliberately-bad parity (the ROM's PARTST),
-// and clears it (active=false) on PAROFF.  The machine routes it to the CPU IPL.
-void lisa_mmu_set_nmi(lisa_mmu_t *m, void (*cb)(void *ctx, bool active), void *ctx);
+// The level-7 parity NMI (a line, driven on every assertion).  The MMU asserts
+// it when a read hits a location written with deliberately-bad parity (the
+// ROM's PARTST), and clears it on PAROFF.  The machine routes it to the CPU
+// IPL.
+line_t *lisa_mmu_nmi(lisa_mmu_t *m);
 
 // Pulse the Status Register vertical-retrace bit (bit 2) for one frame so the
 // ROM's video test / the OS VBL handler observe a retrace.  Called by the
@@ -127,7 +130,8 @@ void lisa_mmu_set_nmi(lisa_mmu_t *m, void (*cb)(void *ctx, bool active), void *c
 void lisa_mmu_set_vbl_active(lisa_mmu_t *m, bool active);
 // True while a VBL interrupt is latched (set by trigger_vbl, cleared on ack).
 bool lisa_mmu_vbl_active(const lisa_mmu_t *m);
-void lisa_mmu_set_vbl_ack(lisa_mmu_t *m, void (*cb)(void *ctx), void *ctx);
+// Fired when the OS's read of the Status Register acks the latched VBL.
+pulse_t *lisa_mmu_vbl_ack(lisa_mmu_t *m);
 
 // Provide the cycle counter the Status Register's vertical-retrace bit is
 // derived from.  The video state machine scans continuously, so bit 2 is a pure
