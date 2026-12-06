@@ -164,7 +164,7 @@ struct nubus_slot_decl;
 // chipset-neutral, instantiated by EVERY II-family machine (GLUE se30/iicx/iix,
 // MDU+RBV iici/iisi, OSS+FMC iifx) and consumed at init time by the shared
 // helpers — m68k_board_build_mmu (ROM window), the family I/O bind (io_ranges +
-// mirror + unmapped), nubus_init (slots) and the bus-error range.  Pure data;
+// mirror + unmapped), the slot cards' mapping and the bus-error range.  Pure data;
 // the family-specific device construction stays a code path (see each init).
 // The field set every 68k board descriptor shares, and that the shared code
 // reads: m68k_board_io_install takes io_ranges / io_mirror_mask / io_unmapped_read,

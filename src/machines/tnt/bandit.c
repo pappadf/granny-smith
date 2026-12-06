@@ -80,7 +80,7 @@ LOG_USE_CATEGORY_NAME("bandit");
 // Macintosh OS runs on; clear = the bridge reverses its eight byte lanes
 // for everything it FORWARDS -- the pass-through Grand Central island, the
 // PCI memory and I/O windows, and bus-master DMA on its way to host memory
-// (pci.h, pci_bus_set_lane_reverse).
+// (pci.h, pci_bus_set_lane_source).
 //
 // The bridge's own config ports reverse with the lanes (port_offset /
 // port_val32 below, and why: the firmware's `xl!`/`xl@` are only the
@@ -150,10 +150,15 @@ static bool bandit_lanes_reversed(const tnt_bandit_t *b) {
     return !b->is_chaos && (b->mode_select & BANDIT_BIG_ENDIAN) == 0;
 }
 
-// Project the mode register onto the bus: the windows and the bus masters
-// read the flag from there (pci.h).
+// The bus's lane source (pci.h): the windows and the bus masters read the
+// flag from the mode register through it.
+static bool bandit_lane_source(void *ctx) {
+    return bandit_lanes_reversed((const tnt_bandit_t *)ctx);
+}
+
+// The mode register changed: what was resolved with the old lanes goes.
 static void bandit_apply_mode(tnt_bandit_t *b) {
-    pci_bus_set_lane_reverse(b->bus, bandit_lanes_reversed(b));
+    pci_bus_lane_changed(b->bus);
 }
 
 // The lane reversal on the bridge's OWN config ports.  It applies here for
@@ -416,7 +421,8 @@ static tnt_bandit_t *bridge_add(config_t *cfg, uint32_t base, bool is_chaos, int
     snprintf(label, sizeof(label), "%s cfg data", name);
     memory_map_add(cfg->memory_map, base + TNT_PCI_CFG_DATA, MEM_PAGE_SIZE, label, &b->data_if, b);
 
-    b->bus = pci_bus_create(cfg->pci, name, bus_index);
+    b->bus = pci_bus_create(cfg, name, bus_index);
+    pci_bus_set_lane_source(b->bus, bandit_lane_source, b);
     b->mode_select = BANDIT_BIG_ENDIAN; // power-on: straight lanes
     bandit_apply_mode(b);
     // The bridge's own header at device 11 (kPCIBridgeSelfDevice).  Chaos
@@ -431,7 +437,26 @@ static tnt_bandit_t *bridge_add(config_t *cfg, uint32_t base, bool is_chaos, int
         pci_cfg_reset(&b->self_dev);
         pci_bus_add_device(b->bus, &b->self_dev, 11); // its header: the bridge node's block
     }
+    // The cards of the slots behind it, which its object was built with
+    pci_bus_seat_cards(cfg, b->bus, bus_index);
     return b;
+}
+
+void tnt_bandit_delete_bus(tnt_bandit_t *b) {
+    if (!b)
+        return;
+    pci_bus_delete(b->bus);
+    b->bus = NULL;
+}
+
+void tnt_bandit_bus_reset(config_t *cfg) {
+    tnt_state_t *st = tnt_st(cfg);
+    for (int i = 0; i < st->bridge_count; i++)
+        pci_bus_reset(st->bridge[i]->bus);
+}
+
+void tnt_bandit_tick_vbl(config_t *cfg) {
+    pci_tick_vbl(cfg);
 }
 
 void tnt_bandit_init(config_t *cfg) {
@@ -499,15 +524,7 @@ void tnt_bandit_reset(config_t *cfg) {
     }
 }
 
-// After a checkpoint restore has refilled mode_select: re-project it onto
-// the buses, which are rebuilt rather than restored.
-void tnt_bandit_modes_restored(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    for (int i = 0; i < st->bridge_count; i++)
-        bandit_apply_mode(st->bridge[i]);
-}
-
-// The PCI MEMORY windows, claimed after the slot walk.
+// The PCI MEMORY windows, claimed once the buses hold their slots' cards.
 //
 // Bandit 1's 256 MB at $80000000 is unconditional.  $90000000 is not:
 // two bridges claim it, and on real hardware they never coexist — a
@@ -522,8 +539,8 @@ void tnt_bandit_modes_restored(config_t *cfg) {
 // (PCI_SLOT_BUILTIN_FALLBACK).  So the tie is broken by what actually
 // seated rather than by machine name: if the VCI bus has a device, Chaos
 // keeps the window it needs to reach that device's apertures; if it is
-// empty, the range is free and Bandit 2 takes it.  That is why this runs
-// after pci_seat_slots() instead of beside the other windows.
+// empty, the range is free and Bandit 2 takes it.  The slot cards were built
+// with the bridges, so the VCI bus says which.
 //
 // When Chaos leaves pm9500 for good, the condition collapses to "Bandit 2
 // always claims it" with no other change.
@@ -576,7 +593,10 @@ void tnt_bandit_claim_memory(config_t *cfg) {
                                TNT_BANDIT2_BASE + 0x01000000u, 0xFFFFFFFFu, "PCI pass-through memory (Bandit 2)");
     }
 
-    pci_bus_t *vci = pci_bus_by_index(cfg->pci, TNT_PCI_BUS_VCI);
+    pci_bus_t *vci = NULL;
+    for (int i = 0; i < st->bridge_count; i++)
+        if (st->bridge[i]->is_chaos)
+            vci = st->bridge[i]->bus;
     if (pci_bus_is_populated(vci)) {
         pci_bus_add_window(vci, PCI_SPACE_MEM, TNT_PCI_MEM_VCI, 0x10000000u, TNT_PCI_MEM_VCI, 0xFFFFFFFFu,
                            "VCI memory (Chaos)");

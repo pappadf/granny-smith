@@ -283,17 +283,17 @@ static const memory_interface_t s_toby_iface = {
 // JMFB -- see jmfb.c), and the declaration ROM at the slot top -- and at the
 // top of the first megabyte, where a 24-bit $sFFFFF lands ($Fs0FFFFF): the
 // Macintosh II's v1 ROM scans the slots through their 24-bit windows.
-static void map_regions(toby_t *t, config_t *cfg) {
-    memory_map_host_region(cfg->memory_map, "toby_vram", t->vram, t->slot_base, TOBY_VRAM_SIZE, true);
-    memory_map_host_region(cfg->memory_map, "toby_declrom", t->card->declrom,
-                           t->slot_base + 0x1000000u - TOBY_DECLROM_BUS_SIZE, TOBY_DECLROM_BUS_SIZE, false);
-    memory_map_host_region_alias(cfg->memory_map, t->slot_base + 0x900000u, t->slot_base);
-    memory_map_host_region_alias(cfg->memory_map, t->slot_base + 0x100000u - TOBY_DECLROM_BUS_SIZE,
-                                 t->slot_base + 0x1000000u - TOBY_DECLROM_BUS_SIZE);
-    memory_map_add(cfg->memory_map, t->slot_base + TOBY_TFB_BASE, TOBY_IO_END - TOBY_TFB_BASE, "TFB regs",
-                   &s_toby_iface, t);
-    memory_map_add(cfg->memory_map, t->slot_base + 0x900000u + TOBY_TFB_BASE, TOBY_IO_END - TOBY_TFB_BASE,
-                   "TFB regs (24-bit alias)", &s_toby_iface, t);
+static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
+    toby_t *t = card->priv;
+    nubus_region_host(rs, "toby_vram", t->vram, t->slot_base, TOBY_VRAM_SIZE, true);
+    nubus_region_host(rs, "toby_declrom", t->card->declrom, t->slot_base + 0x1000000u - TOBY_DECLROM_BUS_SIZE,
+                      TOBY_DECLROM_BUS_SIZE, false);
+    nubus_region_alias(rs, t->slot_base + 0x900000u, t->slot_base);
+    nubus_region_alias(rs, t->slot_base + 0x100000u - TOBY_DECLROM_BUS_SIZE,
+                       t->slot_base + 0x1000000u - TOBY_DECLROM_BUS_SIZE);
+    nubus_region_device(rs, t->slot_base + TOBY_TFB_BASE, TOBY_IO_END - TOBY_TFB_BASE, "TFB regs", &s_toby_iface, t);
+    nubus_region_device(rs, t->slot_base + 0x900000u + TOBY_TFB_BASE, TOBY_IO_END - TOBY_TFB_BASE,
+                        "TFB regs (24-bit alias)", &s_toby_iface, t);
 }
 
 // The chip's power-on state: no picture until the driver programs it, the
@@ -308,6 +308,7 @@ static void power_on_registers(toby_t *t) {
 }
 
 static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const slot_opts_t *opts) {
+    (void)cfg;
     (void)cp;
     (void)opts;
     toby_t *t = calloc(1, sizeof *t);
@@ -335,7 +336,6 @@ static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const 
     t->display.response_dirty = true;
 
     card->priv = t;
-    map_regions(t, cfg);
     return 0;
 }
 
@@ -425,6 +425,7 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
 
 static const nubus_card_ops_t mac_ii_video_card_ops = {
     .init = card_init,
+    .regions = card_regions,
     .reset = card_reset,
     .power_on = card_power_on,
     .teardown = card_teardown,

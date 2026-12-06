@@ -766,6 +766,11 @@ static void av_children(const void *params, struct object_emit *e) {
     // model fronts it through the external-initiator API.
     object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
                      &(machine_scsi_params_t){.ncr53c96_hz = 25000000});
+    // The board decodes slot space: machine.nubus holds the slots and their
+    // cards, where the profile declares any (neither AV model does today)
+    if (p->profile->nubus_slots)
+        object_emit_child(e, "nubus", &nubus_class,
+                          &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->opts});
 }
 
 // The board's own work once its devices exist: the typed pointers, the board
@@ -848,7 +853,7 @@ static void *av_construct(struct object *self, const void *params, config_t *cfg
     av_memory_layout(cfg);
     av_civic_install_memory(cfg, st->civic);
 
-    cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, machine_build_checkpoint());
+    nubus_map_slots(cfg); // the slot cards' windows, where there are any
     board_io_validate(&st->io, cfg->machine->id);
     cfg->debugger = debug_init();
     return st;
@@ -940,8 +945,7 @@ static void av_trigger_vbl(config_t *cfg) {
     via_pulse_c(st->core.via1, 0, 0); // VBL: CA1 low then high
     if (st && st->psc)
         av_psc_tick60(st->psc);
-    if (cfg->nubus)
-        nubus_tick_vbl(cfg->nubus);
+    nubus_tick_vbl(cfg);
     image_tick_all(cfg);
 }
 

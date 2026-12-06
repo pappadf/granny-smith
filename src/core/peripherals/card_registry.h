@@ -56,6 +56,11 @@ value_t card_registry_list(const void *const *registry, const char *what);
 int card_slot_table_check(slot_opts_t *table, int n_slots, card_entry_check_fn check, const void *slots,
                           const char *model, char *why, size_t why_len);
 
+// The same for one restored entry, the one for slot `slot`: true when it
+// holds, else false with the reason in `why` ("" for a malformed entry).
+bool card_slot_entry_valid(slot_opts_t *e, int slot, card_entry_check_fn check, const void *slots, const char *model,
+                           char *why, size_t why_len);
+
 // The monitor rows a slot entry may name: a card kind's `monitors` (a
 // sentinel-terminated nubus_monitor_t array, NULL for a card without video).
 

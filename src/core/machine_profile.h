@@ -259,7 +259,7 @@ typedef struct machine_substrate {
     // 3rd ed. §5.10.1; Guide to the Macintosh Family Hardware 2e, the 68000
     // PDS signal table: "Master reset for entire board").  The emulator used
     // to hold two lists -- system_reset_devices() reset machine.scsi and
-    // cfg->nubus and nothing else, while substrate->reset re-armed the ROM
+    // the NuBus cards and nothing else, while substrate->reset re-armed the ROM
     // overlay and disabled the MMU -- and they reset DISJOINT sets, which is
     // how two lists always end up.  They are one list now, and both entry
     // points call it.
@@ -438,6 +438,13 @@ bool machine_validate(checkpoint_t *cp, const struct object_build_ops *family, c
 // machine's ADB bus or keyboard, the media path to a floppy controller --
 // rather than through a pointer the machine publishes.
 struct object *machine_find_role_node(const char *role, int nth);
+
+// For a class in core built by the engine (machine_build.h has the rest):
+// what the construct of its child `name` made, and saying that its own
+// construct failed.
+void *machine_built_child(struct config *cfg, struct object *parent, const char *name);
+void machine_build_fail(const char *why);
+checkpoint_t *machine_build_checkpoint(void);
 void *machine_find_role(const char *role, int nth);
 
 // Destroy every object the engine built, in the reverse of the order they were
@@ -521,17 +528,18 @@ typedef struct hw_profile {
     // the card registry (nubus_card_fits_socket), not listed here.
     // Used by catalog.profile to enumerate cards per slot and build
     // the per-card video-mode catalog the configuration dialog needs.
-    // NULL for non-NuBus machines (Plus, …).  Every machine's `init` passes
-    // THIS pointer to nubus_init(), so the runtime view and the profile view
-    // are the same object -- not two initialisers that have to agree.
+    // NULL for non-NuBus machines (Plus, …).  Every machine builds its slots
+    // from THIS pointer (nubus_emit_slots), so the runtime view and the
+    // profile view are the same object -- not two initialisers that have to
+    // agree.
     //
     // They used to be two.  Eleven machines wrote the table into their board
     // descriptor as well, and this comment claimed the views were "guaranteed
     // identical" when the guarantee was really a hand-maintained invariant
     // nothing checked (they did all agree, as it happens).
     // The two feed different consumers -- the profile drives the config
-    // dialog and the boot document's slot checks, nubus_init builds what the guest
-    // sees -- so a divergence would have offered a card for a socket that
+    // dialog and the boot document's slot checks, the slots are built from it
+    // -- so a divergence would have offered a card for a socket that
     // never gets populated.  Reading the profile directly is what makes the
     // sentence above true rather than aspirational; the same is already so
     // for pci_slots, which the TNT reads from here.
@@ -686,11 +694,12 @@ extern const struct object_build_ops machine_scsi_build_ops;
 // The CD-ROM drive model storage entry `d` is built as: the model it names,
 // else the profile's (NULL when the machine takes no CD-ROM drive).
 const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const machine_storage_dev_t *d);
-// Build the SCSI bus of every card in a PCI socket that brings one (a
-// 53C825A): "pci_<slot>", a checkpoint part of its own, handed to its card.
-// Called by a PCI family after its slot walk, in the same place on a boot
-// and a restore so the parts line up.
-void machine_card_scsi_buses(struct config *cfg, checkpoint_t *cp);
+// The SCSI bus every card in a PCI socket that brings one (a 53C825A) comes
+// with: machine.pci_<slot>, declared by a PCI family's children() beside the
+// card, and given to the card by the family's connect.
+struct object_emit;
+void machine_card_scsi_bus_children(struct object_emit *e, const machine_build_params_t *p);
+void machine_card_scsi_buses_connect(struct config *cfg, struct object *machine);
 
 // === Machine-level attach and eject (system.c) =============================
 // Open `path` as the medium `bay` takes (a hard disk, or with `cdrom` a CD)
@@ -720,17 +729,6 @@ struct image *system_media_image_scsi_bus(struct scsi *bus, int unit);
 // include) so subsystem *_init code can attach hardware to it instead of the
 // root.  Lazily created; a process-singleton that outlives every cfg.
 struct object *machine_object(void);
-
-// The expansion buses whose slots sit under the node that decodes them.
-enum { MACHINE_SLOTS_NUBUS, MACHINE_SLOTS_PCI, MACHINE_SLOTS_KINDS };
-#define MACHINE_SLOT_BUSES 4
-
-// The node that decodes the slots of `kind`'s bus `bus` (the board's NuBus
-// bridge, a PCI host bridge), their parent; NULL where the board named none.
-struct object *machine_slot_holder(struct config *cfg, int kind, int bus);
-
-// Name `node` as what decodes the slots of `kind`'s bus `bus` (bus -1: every bus).
-void machine_set_slot_holder(struct config *cfg, int kind, int bus, struct object *node);
 
 // Set the machine node's display label to the active model name
 // ("Macintosh IIcx"), or NULL to clear it back to the bare "machine" segment.

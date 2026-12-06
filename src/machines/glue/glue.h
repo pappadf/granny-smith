@@ -128,7 +128,7 @@ typedef struct glue_board {
     void (*memory_layout_tail)(config_t *cfg);
 
     void (*pre_devices)(config_t *cfg); // optional: before device construction (SE/30 VBL event type)
-    void (*post_nubus)(config_t *cfg); // optional: after nubus_init (SE/30 VRAM/VROM wiring)
+    void (*post_nubus)(config_t *cfg); // optional: after the slot cards are mapped (SE/30 VRAM/VROM wiring)
     void (*trigger_vbl)(config_t *cfg); // optional VBL override; NULL → the default GLUE NuBus VBL
 
     // The floppy controller is an IWM (the Macintosh II's, 400K/800K GCR

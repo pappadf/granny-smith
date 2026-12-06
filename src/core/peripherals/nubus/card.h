@@ -22,22 +22,57 @@ typedef struct config config_t;
 typedef struct checkpoint checkpoint_t;
 typedef struct display display_t;
 
-struct nubus_bus;
 struct nubus_card;
+struct nubus_card_kind;
+struct nubus_slot_decl;
 struct object;
-typedef struct nubus_bus nubus_bus_t;
+struct memory_interface;
 typedef struct nubus_card nubus_card_t;
+
+// What a card answers in slot space, as it declares it (nubus_card_ops_t.
+// regions): host-backed regions (VRAM writable, a declaration ROM not), a
+// second address of a host region (a mirror), and register windows answered
+// through an interface.  The slot holder puts them in the map, in order
+// (nubus_map_slots); a card makes no mapping itself.
+#define NUBUS_REGIONS_MAX 16
+typedef enum { NUBUS_REGION_HOST, NUBUS_REGION_ALIAS, NUBUS_REGION_DEVICE } nubus_region_kind_t;
+typedef struct nubus_region {
+    nubus_region_kind_t kind;
+    const char *name;
+    uint32_t addr; // where it answers
+    uint32_t size; // HOST and DEVICE
+    uint32_t original; // ALIAS: the address of the HOST region it shows again
+    uint8_t *host; // HOST: the bytes
+    bool writable; // HOST: VRAM rather than ROM
+    const struct memory_interface *iface; // DEVICE: its handlers
+    void *ctx; // DEVICE: their context
+} nubus_region_t;
+typedef struct nubus_regions {
+    int n;
+    nubus_region_t r[NUBUS_REGIONS_MAX];
+} nubus_regions_t;
+
+// Declare one region into `rs` (a card's regions hook).
+void nubus_region_host(nubus_regions_t *rs, const char *name, uint8_t *host, uint32_t addr, uint32_t size,
+                       bool writable);
+void nubus_region_alias(nubus_regions_t *rs, uint32_t addr, uint32_t original);
+void nubus_region_device(nubus_regions_t *rs, uint32_t addr, uint32_t size, const char *name,
+                         const struct memory_interface *iface, void *ctx);
 
 // Per-card vtable.  Cards implement whichever entry-points they need;
 // NULL hooks are safe and skipped by the bus controller.
 typedef struct nubus_card_ops {
-    // Called once during machine init.  Returns 0 on success.  The card
-    // may allocate VRAM, register host-backed regions on the bus map, and
-    // populate any internal state.  `opts` is what the boot document says
-    // about this slot (never NULL; empty fields mean the card's defaults):
-    // its video mode, custom geometry, declaration-ROM file, whether it runs
-    // the substitute ROM, and the monitor on its connector.
+    // Called once, by the card's object as it is built.  Returns 0 on
+    // success.  The card may allocate VRAM and populate any internal state;
+    // it maps nothing (its regions hook says what it answers).  `opts` is the
+    // slot's seat (never NULL; empty fields mean the card's defaults): its
+    // video mode, custom geometry, declaration-ROM file, whether it runs the
+    // substitute ROM, and the monitor on its connector.
     int (*init)(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const slot_opts_t *opts);
+
+    // What the card answers in slot space (nubus_regions_t), which the slot
+    // holder maps once the board's map exists.  NULL: nothing.
+    void (*regions)(nubus_card_t *card, nubus_regions_t *out);
 
     // Called during machine teardown, in inverse init order.
     void (*teardown)(nubus_card_t *card, config_t *cfg);
@@ -94,7 +129,9 @@ typedef struct nubus_card_ops {
 struct nubus_card {
     const nubus_card_ops_t *ops;
     int slot; // $9..$E
-    nubus_bus_t *bus; // owning bus (back-pointer)
+    config_t *cfg; // the machine it is in
+    const struct nubus_card_kind *kind; // the kind it was built as
+    const struct nubus_slot_decl *decl; // its slot's declaration
     void *priv; // card-private state (named "priv"
                 // because `private` is a C++ keyword
                 // that snags some tooling).
@@ -102,26 +139,18 @@ struct nubus_card {
     size_t declrom_size;
     // Where the declaration ROM came from: its file, or "builtin:<kind>" for
     // a generated one (NULL: none loaded), and its Format-Block CRC.  Set by
-    // declrom_load_vrom_card / declrom_install_builtin; freed by the bus.
+    // declrom_load_vrom_card / declrom_install_builtin; freed with the card.
     char *rom_path;
     uint32_t rom_crc;
     // The chip image of a file-backed ROM (NULL for a generated one), kept so
-    // the card's checkpoint part carries the ROM it runs.  Freed by the bus.
+    // the checkpoint's description carries the ROM it runs.  Freed with the
+    // card.
     uint8_t *rom_chip;
     size_t rom_chip_size;
-    // On a restore, the declaration ROM the card's checkpoint part carries,
-    // set by the bus before ops->init: declrom_load_vrom_card takes it rather
-    // than looking the card up again (the file may be gone, or another
-    // revision offered).  Borrowed for init only.
-    rom_image_t restored_rom;
     // The card runs the emulator's substitute declaration ROM (its seat's
-    // `substitute`, set by the bus before ops->init).
+    // `substitute`, set before ops->init).
     bool substitute;
 };
-
-// (The per-card factory is gone.  The bus controller allocates the
-// nubus_card_t itself and calls ops->init on it -- see
-// nubus_card_kind_t.ops.)
 
 // One monitor a card advertises (resolution + supported depths).  Used
 // by the card-kind registry so the dialog can populate a monitor / depth
@@ -215,8 +244,8 @@ typedef struct nubus_card_kind {
     // included) and returns it, or returns NULL for the lists above.
     const nubus_monitor_t *(*substitute_monitors_for)(const slot_opts_t *opts, nubus_monitor_t *scratch);
 
-    // The declaration ROM the bus seats before ops->init (declrom_seat):
-    // the size of its bus window, 0 for a card that seats none.  The bus
+    // The declaration ROM seated before ops->init (declrom_seat): the size
+    // of its bus window, 0 for a card that seats none.  The card's object
     // allocates card->declrom, fills it (Apple's ROM, or the substitute
     // generated with `gsvrom`), and frees it; the card only reads it.
     uint32_t declrom_bus_size;
@@ -224,16 +253,8 @@ typedef struct nubus_card_kind {
     // Apple's ROM failing to load runs the substitute instead of leaving the
     // slot empty: a board's built-in video (the SE/30's) cannot be unseated.
     bool declrom_falls_back;
-    // The card's vtable.  The bus controller allocates the nubus_card_t,
-    // fills in ops / bus / slot, and calls ops->init once per populated slot.
-    //
-    // This used to be a per-card `factory` that allocated the card itself --
-    // which meant `bus` could only be assigned AFTER the factory returned, so
-    // nubus_assert_irq / nubus_deassert_irq reached from card_init were a
-    // silent no-op (they early-return on !card->bus).  No card did that, but
-    // card_reset legitimately does, and the two call sites look identical.
-    // Nine kinds also carried five byte-identical `factory_common` bodies to
-    // do the allocation.
+    // The card's vtable.  The card's object allocates the nubus_card_t,
+    // fills in ops / cfg / kind / slot, and calls ops->init.
     const nubus_card_ops_t *ops;
     // Can the kind build at a w x h x d custom geometry (custom_mode=)?  A
     // kind whose substitute ROM can carry one answers; NULL for a kind with
@@ -249,11 +270,11 @@ typedef struct nubus_card_kind {
     // NULL for a kind with no startup mode.
     bool (*startup_record)(const slot_opts_t *e, uint8_t rec[8]);
 
-    // Attach this kind's OWN object children under the generic card node.
-    // The same seam PCI has: a card's private nodes belong to the card, not
-    // to a core file testing `is_card()` on every seated slot.  NULL for a
-    // kind with nothing card-specific to expose.  Children attached here are
-    // freed with the slot's tree; the callee keeps no handle.
+    // Attach this kind's OWN views under its card node.  The same seam PCI
+    // has: a card's private nodes belong to the card, not to a core file
+    // testing `is_card()` on every seated slot.  NULL for a kind with nothing
+    // card-specific to expose.  Children attached here are freed with the
+    // card's object; the callee keeps no handle.
     void (*attach_objects)(struct nubus_card *card, struct object *card_node);
 } nubus_card_kind_t;
 

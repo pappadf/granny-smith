@@ -141,9 +141,9 @@ void mac_seed_rtc_pram(struct config *cfg) {
         for (int i = 0; i < 8; i++)
             rtc_pram_write(rtc, (uint8_t)(SLOT_PRAM_BASE + (o->builtin_startup.slot - 0x9) * 8 + i),
                            o->builtin_startup.record[i]);
-    for (int slot = 0x9; cfg->nubus && slot <= 0xE; slot++) {
+    for (int slot = 0x9; slot <= 0xE; slot++) {
         uint8_t rec[8];
-        if (!nubus_startup_record(cfg->nubus, slot, rec))
+        if (!nubus_startup_record(cfg, slot, rec))
             continue;
         for (int i = 0; i < 8; i++)
             rtc_pram_write(rtc, (uint8_t)(SLOT_PRAM_BASE + (slot - 0x9) * 8 + i), rec[i]);

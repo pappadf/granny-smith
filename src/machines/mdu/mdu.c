@@ -109,6 +109,8 @@ static void mdu_children(const void *params, struct object_emit *e) {
     object_emit_child(e, "board", &mdu_board_class, NULL);
     int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
     rbv_board_children(e, &board->spec, board->rbv_variant, p->opts->builtin_sense, drives);
+    // The MDU decodes slot space: machine.nubus holds the slots and their cards
+    object_emit_child(e, "nubus", &nubus_class, &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->opts});
 }
 
 // The board's own work once the core exists: the machine-specific devices
@@ -232,7 +234,7 @@ void mdu_wire_rbv(config_t *cfg) {
 // MDU VBL: single VIA1 CA1 pulse (no VIA2), then fan out to NuBus.
 static void mdu_trigger_vbl(config_t *cfg) {
     via_pulse_c(mdu(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
-    nubus_tick_vbl(cfg->nubus);
+    nubus_tick_vbl(cfg);
     image_tick_all(cfg);
 }
 

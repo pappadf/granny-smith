@@ -119,7 +119,7 @@ The board model is the chipset skeleton plus the DMA architecture:
   stand-in only materialises when no socket supplied a display card
   (`PCI_SLOT_BUILTIN_FALLBACK`).
 
-  So `tnt_bandit_claim_memory()` runs AFTER `pci_seat_slots()`: if the VCI
+  So `tnt_bandit_claim_memory()` runs once the buses hold their slots' cards: if the VCI
   bus has a device, Chaos keeps the window it needs to reach that device's
   apertures; if it is empty, Bandit 2 takes it.  The `$48` address-select
   register follows by construction — a bridge advertises the range only if

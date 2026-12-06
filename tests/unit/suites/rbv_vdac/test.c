@@ -24,20 +24,6 @@
 
 // === Bus stubs ===============================================================
 
-// The card asks the bus which kind is seated, to decode its monitor.
-const nubus_card_kind_t *nubus_seated_kind(nubus_bus_t *bus, int slot) {
-    (void)bus;
-    (void)slot;
-    return &builtin_rbv_video_kind;
-}
-
-// No slot declaration: the framebuffer stays the card's own.
-const nubus_slot_decl_t *nubus_slot_decl_get(nubus_bus_t *bus, int slot) {
-    (void)bus;
-    (void)slot;
-    return NULL;
-}
-
 // Never reached without a slot declaration.
 uint8_t *ram_native_pointer(memory_map_t *ram, uint32_t addr) {
     (void)ram;
@@ -58,6 +44,7 @@ static nubus_card_t make_card(void) {
     nubus_card_t card;
     memset(&card, 0, sizeof card);
     card.ops = builtin_rbv_video_kind.ops;
+    card.kind = &builtin_rbv_video_kind; // decodes its monitor; no slot declaration: its own framebuffer
     slot_opts_t opts;
     memset(&opts, 0, sizeof opts);
     opts.sense = 6;

@@ -182,6 +182,7 @@ typedef struct gos_grackle {
     uint32_t bank_size[GOS_MEM_BANKS];
     uint32_t bank_host_off[GOS_MEM_BANKS];
     pci_device_t dev; // Grackle's own header at device 0
+    pci_bus_t *bus; // the PCI bus it bridges to (its slots' cards on it)
 } gos_grackle_t;
 
 // One DIMM: its SPD EEPROM (machine.board.grackle.heathrow.cuda.i2c.spd[k],
@@ -364,7 +365,7 @@ int gos_dbdma_source(int chan);
 extern const class_desc_t gos_grackle_class;
 // Build the bridge: config ports, the PCI bus, Grackle's own header at
 // device 0, the PCI memory/I/O windows, the board-register page, and the
-// bank inventory from the DIMMs.  Requires cfg->pci.
+// bank inventory from the DIMMs; the cards of Grackle's slots on its bus.
 void gos_grackle_init(config_t *cfg);
 void gos_grackle_reset(config_t *cfg); // power-on register file (DIMM inventory survives)
 void gos_grackle_remap(config_t *cfg); // rebuild the RAM decode from the bank registers

@@ -218,8 +218,9 @@ static int iisi_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
     mmu_set_ram_bank_b(st->mmu, IISI_BANK_A_SIZE, ram_base + IISI_BANK_A_SIZE, IISI_BANK_B_PHYS,
                        (ram_size > IISI_BANK_A_SIZE) ? (ram_size - IISI_BANK_A_SIZE) : 0, IISI_BANK_WINDOW);
 
-    cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, checkpoint);
-    st->video_card = nubus_card(cfg->nubus, 0xE);
+    // Slot space: the cards' windows; the built-in video is slot $E's card
+    nubus_map_slots(cfg);
+    st->video_card = nubus_slot_card(cfg, 0xE);
     assert(st->video_card != NULL);
     builtin_rbv_video_set_rbv(st->video_card, mdu(cfg)->devs.rbv);
 

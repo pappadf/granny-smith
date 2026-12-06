@@ -3656,7 +3656,7 @@ static void mach64_attach_objects(pci_device_t *dev, struct object *card_node) {
     mach64_t *m = (mach64_t *)dev->priv;
     if (!m || !card_node)
         return;
-    // The framebuffer node is the generic layer's (pci_objects_build), with
+    // The framebuffer node is the generic layer's (the card's object, pci_class.c), with
     // its base from mach64_fb_base.
     object_attach_new(card_node, &mach64_monitor_class, m, "monitor", "Monitor", 20);
     struct object *regs = object_attach_new(card_node, &mach64_regs_class, m, "regs", "Registers", 30);

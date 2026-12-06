@@ -2,26 +2,30 @@
 // Copyright (c) pappadf
 
 // pci_class.c
-// The `machine.pci.*` object-model surface (docs/internals/core/peripherals/pci.md,
-// "Object model").
+// The PCI slots and cards as objects of the machine (docs/internals/core/
+// peripherals/pci.md, "Object model").
 //
-// The slot nodes are the shared slot collection's (card_slots.h, the same as
-// NuBus's).  A slot node exists for every declared slot and describes the
-// board: its declaration (number, label, bus, device, irq), whether it is
-// `empty`, and, when populated, a `card` subtree whose `config` child exposes the
-// live header (command/status and the six BARs plus the
-// expansion-ROM BAR).  Card-specific children are attached through the
-// KIND's attach_objects() hook, never by identity tests here.
+// A slot is `<bridge>.slot[N]` (class pci_slot), an entry of the host bridge
+// that decodes it, which the family's children() declares (pci_emit_slots)
+// for every slot the machine declares.  It describes the board: its
+// declaration (number, label, bus, device, irq) and whether it is `empty`.
+// The card in it is its `card` child, an object of the card's own class (the
+// kind's class_name, or its id), which the slot's children() declares; its
+// construct builds the device, its `config` child exposes the live header
+// (command/status and the six BARs plus the expansion-ROM BAR), a display
+// card has the shared `framebuffer` node, and a kind's own views come
+// through its attach_objects hook, never by identity tests here.  A card
+// object's block is its header and its state; its reset is PCI RST#.
 
 #include "card_registry.h"
 #include "card_slots.h"
 #include "config_space.h"
+#include "display.h"
 #include "display_class.h"
+#include "log.h"
 #include "machine_profile.h"
 #include "object.h"
-#include "object_order.h"
 #include "pci.h"
-#include "root.h"
 #include "system_internal.h"
 #include "value.h"
 
@@ -29,40 +33,45 @@
 #include <stdlib.h>
 #include <string.h>
 
+LOG_USE_CATEGORY_NAME("pci");
+
 #define PCI_OBJ_SLOTS 16 // slot numbers are 1-based
 
-// One declared slot's node tree.  `dev` is NULL for an empty socket.
-typedef struct pci_slot_nodes {
-    card_slot_t rec; // the slot node's instance data
-    struct object *slot;
-    struct object *card;
+// A card object's state: the device and the views attached under its node.
+typedef struct pci_card_obj {
+    pci_device_t *dev;
+    const pci_card_kind_t *kind; // as the slot seats it (a variant, say)
+    struct object *node;
     struct object *config;
     object_cache_t bars; // the bar nodes, by BAR index; their data is this record
     struct object *fb; // the device's framebuffer node, when it has a display
     display_fb_node_t fb_node; // instance data for the shared framebuffer class
-    pci_device_t *dev;
-} pci_slot_nodes_t;
+    config_t *cfg;
+} pci_card_obj_t;
 
-static pci_slot_nodes_t g_slot_nodes[PCI_OBJ_SLOTS];
-// The slot collection (machine.pci and its slot nodes), the shared shape.
-static const class_desc_t pci_class, pci_slot_class;
-static const collection_desc_t pci_slots;
-static struct object *pci_slot_holder(struct config *cfg, int bus);
+// A slot object's state: its record (card_slots.h) and its declaration.
+typedef struct pci_slot_obj {
+    card_slot_t rec;
+    const pci_slot_decl_t *decl;
+    pci_card_obj_t *card;
+    config_t *cfg;
+} pci_slot_obj_t;
 
-static card_slot_bus_t g_slots = {
-    .name = "pci",
-    .label = "PCI",
-    .order = OBJ_ORDER_PCI,
-    .bus_class = &pci_class,
-    .slots_desc = &pci_slots,
-    .holder = pci_slot_holder,
-    .nodes = CARD_SLOT_NODES(&pci_slot_class),
-};
+// What a slot is built from: its plan (pci_plan_slots), and on a restore the
+// ROM its card ran, as the description carried it.
+typedef struct pci_slot_params {
+    pci_slot_plan_t plan;
+    rom_image_t rom;
+    bool definite;
+} pci_slot_params_t;
 
-// The root the slot nodes describe (NULL: none built).
-static pci_root_t *obj_root(void) {
-    return (pci_root_t *)g_slots.owner;
-}
+// What a card is built from.
+typedef struct pci_card_params {
+    const pci_card_kind_t *kind;
+    const pci_slot_decl_t *decl;
+    slot_opts_t seat;
+    rom_image_t rom;
+} pci_card_params_t;
 
 // === catalog.pci_cards ======================================================
 
@@ -75,13 +84,13 @@ value_t pci_cards_list(void) {
 
 // The slot record a config/bar node belongs to (both carry it as their
 // instance data, so their accessors reach the live device and BAR index).
-static pci_slot_nodes_t *node_rec(struct object *self) {
-    return (pci_slot_nodes_t *)object_data(self);
+static pci_card_obj_t *node_rec(struct object *self) {
+    return (pci_card_obj_t *)object_data(self);
 }
 
 // The BAR index a bar node stands for (its cache index), and the slot record
 // it belongs to (its instance data).
-static int bar_index_of(struct object *self, pci_slot_nodes_t **rec_out) {
+static int bar_index_of(struct object *self, pci_card_obj_t **rec_out) {
     if (rec_out)
         *rec_out = node_rec(self);
     return object_entry_index(self);
@@ -92,25 +101,25 @@ static DEF_GETTER(bar_attr_index) {
 }
 
 static DEF_GETTER(bar_attr_base) {
-    pci_slot_nodes_t *rec = NULL;
+    pci_card_obj_t *rec = NULL;
     int b = bar_index_of(self, &rec);
     return val_uint(4, (rec && rec->dev && b >= 0) ? pci_cfg_bar_base(rec->dev, b) : 0);
 }
 
 static DEF_GETTER(bar_attr_size) {
-    pci_slot_nodes_t *rec = NULL;
+    pci_card_obj_t *rec = NULL;
     int b = bar_index_of(self, &rec);
     return val_uint(4, (rec && rec->dev && b >= 0) ? pci_cfg_bar_size(rec->dev, b) : 0);
 }
 
 static DEF_GETTER(bar_attr_mapped) {
-    pci_slot_nodes_t *rec = NULL;
+    pci_card_obj_t *rec = NULL;
     int b = bar_index_of(self, &rec);
     return val_bool(rec && rec->dev && b >= 0 && pci_cfg_bar_enabled(rec->dev, b));
 }
 
 static DEF_GETTER(bar_attr_kind) {
-    pci_slot_nodes_t *rec = NULL;
+    pci_card_obj_t *rec = NULL;
     int b = bar_index_of(self, &rec);
     if (!rec || !rec->dev || b < 0 || !rec->dev->decl)
         return val_str("");
@@ -157,34 +166,34 @@ static const class_desc_t pci_bar_class = {
 // === config node ============================================================
 
 static DEF_GETTER(cfg_attr_command) {
-    pci_slot_nodes_t *n = node_rec(self);
+    pci_card_obj_t *n = node_rec(self);
     return val_uint(2, (n && n->dev) ? n->dev->cfg.command : 0);
 }
 static DEF_GETTER(cfg_attr_status) {
-    pci_slot_nodes_t *n = node_rec(self);
+    pci_card_obj_t *n = node_rec(self);
     return val_uint(2, (n && n->dev) ? n->dev->cfg.status : 0);
 }
 static DEF_GETTER(cfg_attr_cache_line) {
-    pci_slot_nodes_t *n = node_rec(self);
+    pci_card_obj_t *n = node_rec(self);
     return val_uint(1, (n && n->dev) ? n->dev->cfg.cache_line_size : 0);
 }
 static DEF_GETTER(cfg_attr_int_line) {
-    pci_slot_nodes_t *n = node_rec(self);
+    pci_card_obj_t *n = node_rec(self);
     return val_int((n && n->dev) ? n->dev->cfg.interrupt_line : 0);
 }
 static DEF_GETTER(cfg_attr_rom_bar) {
-    pci_slot_nodes_t *n = node_rec(self);
+    pci_card_obj_t *n = node_rec(self);
     return val_uint(4, (n && n->dev) ? n->dev->cfg.rom_bar : 0);
 }
 static DEF_GETTER(cfg_attr_rom_size) {
-    pci_slot_nodes_t *n = node_rec(self);
+    pci_card_obj_t *n = node_rec(self);
     return val_uint(4, (n && n->dev) ? (uint64_t)n->dev->rom_size : 0);
 }
 
 // A bar node exists for every BAR the device declares, plus the ROM BAR
 // when it carries one; enumeration keys off node existence.
 static struct object *pci_bar_get(struct object *self, int index) {
-    pci_slot_nodes_t *n = node_rec(self);
+    pci_card_obj_t *n = node_rec(self);
     if (!n || index < 0 || index >= PCI_BAR_SLOTS)
         return NULL;
     return object_cache_find(&n->bars, index);
@@ -230,8 +239,12 @@ static const class_desc_t pci_config_class = {
 
 // === card node ==============================================================
 
+static pci_card_obj_t *card_obj(struct object *self) {
+    return (pci_card_obj_t *)object_data(self);
+}
 static pci_device_t *card_dev(struct object *self) {
-    return (pci_device_t *)object_data(self);
+    pci_card_obj_t *c = card_obj(self);
+    return c ? c->dev : NULL;
 }
 
 static DEF_GETTER(card_attr_name) {
@@ -239,9 +252,8 @@ static DEF_GETTER(card_attr_name) {
     return val_str((d && d->ops && d->ops->name) ? d->ops->name(d) : "");
 }
 static DEF_GETTER(card_attr_id) {
-    pci_device_t *d = card_dev(self);
-    const pci_card_kind_t *k = d && obj_root() ? pci_seated_kind(obj_root(), d->slot_index) : NULL;
-    return val_str(k && k->id ? k->id : "");
+    pci_card_obj_t *c = card_obj(self);
+    return val_str(c && c->kind && c->kind->id ? c->kind->id : "");
 }
 static DEF_GETTER(card_attr_vendor) {
     pci_device_t *d = card_dev(self);
@@ -275,14 +287,165 @@ static const member_t card_members[] = {
      .doc = "24-bit class / subclass / prog-if (config $09..$0B)",
      .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = card_attr_class}                               },
 };
-static const class_desc_t pci_card_class = {
-    .name = "card", .members = card_members, .n_members = sizeof(card_members) / sizeof(card_members[0])};
+
+// The card's block: its header, then its own state.
+static void card_save(void *self, checkpoint_t *cp) {
+    pci_device_t *dev = ((pci_card_obj_t *)self)->dev;
+    system_write_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
+    if (dev->ops && dev->ops->checkpoint_save)
+        dev->ops->checkpoint_save(dev, cp);
+}
+
+// Loaded over the card as built.  Its decode is a function of the header,
+// so the header read is all a restore of it takes.
+static void card_load(void *self, checkpoint_t *cp) {
+    pci_device_t *dev = ((pci_card_obj_t *)self)->dev;
+    system_read_checkpoint_data(cp, &dev->cfg, sizeof(dev->cfg), "pci.cfg");
+    pci_device_regions_changed(dev);
+    if (dev->ops && dev->ops->checkpoint_restore)
+        dev->ops->checkpoint_restore(dev, cp);
+}
+
+// PCI RST#: the header returns to power-on (command clear: nothing decodes),
+// then the card's own reset.
+static void card_reset(void *self) {
+    pci_card_obj_t *c = self;
+    pci_cfg_reset(c->dev);
+    pci_device_regions_changed(c->dev);
+    if (c->dev->ops && c->dev->ops->reset)
+        c->dev->ops->reset(c->dev, c->cfg);
+}
+
+static const object_life_t pci_card_life = {.save = card_save, .load = card_load, .reset = card_reset};
+
+// The role a card kind's node carries, from its UI group: a display, a SCSI
+// controller, an Ethernet controller, or none.
+static const char *pci_card_role(const pci_card_kind_t *k) {
+    const char *group = k ? k->card_class : NULL;
+    if (!group)
+        return pci_card_monitors(k) ? "display" : NULL;
+    if (strcmp(group, "display") == 0)
+        return "display";
+    if (strcmp(group, "scsi") == 0)
+        return "scsi_controller";
+    if (strcmp(group, "network") == 0)
+        return "ethernet";
+    return NULL;
+}
+
+// The framebuffer node: display_class.c's, shared with NuBus and the built-in
+// chips.  It reaches the device's live descriptor through its `display` op
+// and its base through the optional `fb_base` op.
+static display_t *pci_fb_resolve(void *owner) {
+    pci_device_t *dev = (pci_device_t *)owner;
+    return (dev && dev->ops && dev->ops->display) ? dev->ops->display(dev) : NULL;
+}
+static uint64_t pci_fb_base(void *owner) {
+    pci_device_t *dev = (pci_device_t *)owner;
+    return (dev && dev->ops && dev->ops->fb_base) ? dev->ops->fb_base(dev) : 0;
+}
+
+// The card's views: its live header, its framebuffer, and its kind's own.
+static void card_attach_views(pci_card_obj_t *c) {
+    pci_device_t *dev = c->dev;
+    // The live config header, Advanced so it doesn't clutter the default
+    // SYSTEM tree.  Its instance data is the card: the BAR children reach the
+    // device through it.
+    c->config = object_attach_new(c->node, &pci_config_class, c, "config", "Config space", 10);
+    if (c->config) {
+        object_set_category(c->config, M_CAT_ADVANCED);
+        struct object *bars = object_collection_new(&pci_bars, c, "bar");
+        if (bars) {
+            object_set_label(bars, "BARs");
+            object_set_order(bars, 10);
+            object_attach(c->config, bars);
+        }
+        c->bars = (object_cache_t)OBJECT_CACHE(&pci_bar_class, "bar");
+        object_cache_set_parent(&c->bars, bars);
+        for (int b = 0; b < PCI_BAR_SLOTS; b++) {
+            if (!pci_cfg_bar_size(dev, b))
+                continue;
+            struct object *bar = object_cache_at(&c->bars, b, c);
+            if (!bar)
+                continue;
+            object_set_label(bar, "BAR");
+            object_set_order(bar, b);
+        }
+    }
+    // Every device that produces a display gets the shared framebuffer node
+    // -- the one `machine.screen.source` resolves to while it is the primary
+    // display.
+    if (dev->ops && dev->ops->display) {
+        c->fb_node = (display_fb_node_t){.owner = dev, .resolve = pci_fb_resolve, .base = pci_fb_base};
+        c->fb = object_attach_new(c->node, &display_fb_class, &c->fb_node, "framebuffer", "Framebuffer", 10);
+    }
+    // Card-specific children, through the KIND -- never by identity tests.
+    if (c->kind && c->kind->attach_objects)
+        c->kind->attach_objects(dev, c->node);
+}
+
+static void *card_construct(struct object *self, const void *params, config_t *cfg) {
+    const pci_card_params_t *p = params;
+    pci_card_obj_t *c = calloc(1, sizeof *c);
+    if (!c)
+        return NULL;
+    c->kind = p->kind;
+    c->node = self;
+    c->cfg = cfg;
+    // A card that runs its own FCode gets it before it is built: the image the
+    // description carries on a restore, else the slot's file or the offers
+    // (the slot's plan found one).
+    rom_image_t prom = {0};
+    if (p->kind->requires_prom && !pci_card_rom_resolve(p->kind, &p->seat, &p->rom, &prom)) {
+        LOG(0, "slot %d: no expansion ROM available for the %s", p->decl->slot,
+            p->kind->display_name ? p->kind->display_name : p->kind->id);
+        free(c);
+        return NULL;
+    }
+    // A variant is built by the card it is a variant of.
+    c->dev =
+        pci_card_construct(pci_card_base(p->kind), NULL, p->decl->slot, cfg, (uint8_t *)prom.data, prom.size, &p->seat);
+    if (!c->dev) {
+        LOG(0, "slot %d: card '%s' could not be built", p->decl->slot, p->kind->id);
+        free(c);
+        return NULL;
+    }
+    c->dev->kind = p->kind;
+    // A declared ROM BAR the device backs with nothing: the default face
+    if (c->dev->decl && c->dev->decl->rom_size && c->dev->backing[PCI_ROM_BAR_INDEX].kind == PCI_BACKING_NONE)
+        pci_bar_backing_iface(c->dev, PCI_ROM_BAR_INDEX, &pci_rom_bar_iface, c->dev);
+    object_set_label(self, (c->dev->ops && c->dev->ops->name) ? c->dev->ops->name(c->dev) : "Card");
+    card_attach_views(c);
+    return c;
+}
+
+static void card_destroy(void *state, config_t *cfg) {
+    pci_card_obj_t *c = state;
+    // The bar nodes are not attached to the config node (the collection
+    // serves them), so they go first; then the other views
+    object_cache_clear(&c->bars);
+    card_slot_delete_views(c->node);
+    if (c->dev && c->dev->bus)
+        pci_bus_remove_device(c->dev->bus, c->dev);
+    pci_device_free(c->dev, cfg);
+    free(c);
+}
+
+static const object_build_ops_t pci_card_build = {.construct = card_construct, .destroy = card_destroy};
+
+// The class every card's is named after (card_slot_class_named).
+static const class_desc_t pci_card_class = {.name = "card",
+                                            .members = card_members,
+                                            .n_members = sizeof(card_members) / sizeof(card_members[0]),
+                                            .life = &pci_card_life,
+                                            .build = &pci_card_build,
+                                            .params_size = sizeof(pci_card_params_t)};
 
 // === slot node ==============================================================
 
 static const pci_slot_decl_t *node_slot_decl(struct object *self) {
-    const card_slot_t *rec = (const card_slot_t *)object_data(self);
-    return rec ? pci_slot_decl_get(obj_root(), rec->number) : NULL;
+    const pci_slot_obj_t *s = (const pci_slot_obj_t *)object_data(self);
+    return s ? s->decl : NULL;
 }
 static DEF_GETTER(slot_attr_label) {
     const pci_slot_decl_t *d = node_slot_decl(self);
@@ -335,160 +498,137 @@ static const member_t slot_members[] = {
      .doc = "Interrupt-controller line the slot's strapped INTA-D reaches",
      .attr = {.type = VK_INT, .get = slot_attr_irq}             },
 };
+
+// What the machine-wide questions ask of a slot (card_slots.h).
+static display_t *slot_display(card_slot_t *s) {
+    pci_device_t *dev = s->card;
+    return dev->ops && dev->ops->display ? dev->ops->display(dev) : NULL;
+}
+
+// A pass-through 3D card (the Voodoo2) sits between the display card and the
+// monitor and answers display() only while it holds the output: then the
+// monitor shows it, whichever device it is connected to.
+static bool slot_holds_monitor(card_slot_t *s) {
+    pci_device_t *dev = s->card;
+    const pci_card_kind_t *k = dev->kind;
+    return k && k->card_class && strcmp(k->card_class, "3d") == 0 && slot_display(s);
+}
+
+static bool slot_rom(const card_slot_t *s, const uint8_t **data, size_t *size, const char **path) {
+    const pci_device_t *dev = s->card;
+    if (!dev->rom || !dev->rom_size)
+        return false;
+    *data = dev->rom;
+    *size = dev->rom_size;
+    *path = NULL;
+    return true;
+}
+
+// A power cycle: the card's power_on, or the default -- a device with VRAM
+// comes up as a cold one does (power-on registers, VRAM lost, the raster
+// black) rather than showing the last session's picture until its ROM
+// redraws (the NuBus default's twin).
+static void slot_power_cycle(card_slot_t *s) {
+    pci_device_t *dev = s->card;
+    config_t *cfg = ((pci_slot_obj_t *)s)->cfg;
+    if (!dev->ops)
+        return;
+    if (dev->ops->power_on) {
+        dev->ops->power_on(dev, cfg);
+        return;
+    }
+    uint8_t *vram = NULL;
+    size_t size = dev->ops->vram ? dev->ops->vram(dev, &vram) : 0;
+    if (!size || !vram)
+        return; // nothing the power held
+    // Registers first: the blank below paints the power-on raster
+    if (dev->ops->reset)
+        dev->ops->reset(dev, cfg);
+    memset(vram, 0, size);
+    if (dev->ops->display)
+        display_blank_raster(dev->ops->display(dev));
+}
+
+static const card_slot_ops_t pci_slot_ops = {
+    .display = slot_display,
+    .holds_monitor = slot_holds_monitor,
+    .rom = slot_rom,
+    .power_cycle = slot_power_cycle,
+};
+
+// The card the slot's plan seats, as its `card` child.
+static void slot_children(const void *params, struct object_emit *e) {
+    const pci_slot_params_t *p = params;
+    const pci_slot_plan_t *plan = &p->plan;
+    if (!plan->kind || plan->rom_missing)
+        return;
+    const char *name = plan->kind->class_name ? plan->kind->class_name : plan->kind->id;
+    pci_card_params_t card = {.kind = plan->kind, .decl = plan->decl, .seat = plan->seat, .rom = p->rom};
+    object_emit_child(e, "card", card_slot_class_named(&pci_card_class, name, pci_card_role(plan->kind)), &card);
+}
+
+static void *slot_construct(struct object *self, const void *params, config_t *cfg) {
+    const pci_slot_params_t *p = params;
+    const pci_slot_decl_t *d = p->plan.decl;
+    pci_slot_obj_t *s = calloc(1, sizeof *s);
+    if (!s)
+        return NULL;
+    s->decl = d;
+    s->cfg = cfg;
+    s->card = machine_built_child(cfg, self, "card");
+    s->rec = (card_slot_t){.number = d->slot,
+                           .bus = d->bus,
+                           .described = p->plan.entry.slot == d->slot,
+                           .seat = p->plan.entry,
+                           .card = s->card ? s->card->dev : NULL,
+                           .node = self,
+                           .fb = s->card ? s->card->fb : NULL,
+                           .ops = &pci_slot_ops};
+    // A restore's seat is a file the user supplied: it holds as a boot's
+    // entry would, bar the PROM file (the card's comes with the description)
+    if (p->definite && s->rec.described &&
+        !pci_slot_seat_valid(cfg->machine->pci_slots, cfg->machine->id, &s->rec.seat)) {
+        free(s);
+        machine_build_fail("a checkpoint's PCI slot does not hold");
+        return NULL;
+    }
+    if (p->plan.rom_missing)
+        LOG(0,
+            "slot %d: no expansion ROM available for the %s — the card cannot enumerate without its own FCode, so "
+            "the slot is left empty",
+            d->slot, p->plan.kind->display_name ? p->plan.kind->display_name : p->plan.kind->id);
+    object_set_label(self, d->label ? d->label : "Slot");
+    object_set_order(self, d->slot);
+    card_slot_register(cfg, &s->rec);
+    return s;
+}
+
+static void slot_destroy(void *state, config_t *cfg) {
+    pci_slot_obj_t *s = state;
+    card_slot_unregister(cfg, &s->rec);
+    free(s);
+}
+
+static const object_build_ops_t pci_slot_build = {
+    .children = slot_children, .construct = slot_construct, .destroy = slot_destroy};
+
 static const class_desc_t pci_slot_class = {.name = "pci_slot",
                                             .role = "pci_slot",
+                                            .doc = "A PCI slot: its declaration, and the card in it",
                                             .members = slot_members,
-                                            .n_members = sizeof(slot_members) / sizeof(slot_members[0])};
+                                            .n_members = sizeof(slot_members) / sizeof(slot_members[0]),
+                                            .build = &pci_slot_build,
+                                            .params_size = sizeof(pci_slot_params_t)};
 
-// `machine.pci.slot` -- the slot collection: a container (attached under
-// `machine.pci` by the install hook below) whose entries are the declared
-// slots.
-static const collection_desc_t pci_slots = {
-    .entry = &pci_slot_class,
-    .by_index = {.get = card_slots_entry, .slots = PCI_OBJ_SLOTS},
-    .name = "pci_slots",
-    .doc = "PCI slots, by slot number",
-    .entries_doc = "Declared PCI slots, populated or empty; index by slot number, e.g. slot[1].card.config",
-};
-
-// `machine.pci` itself carries no members of its own: its `slot` child is
-// the container above.
-static const class_desc_t pci_class = {
-    .name = "pci",
-    .doc = "The PCI expansion bus: slots and their cards",
-    .members = NULL,
-    .n_members = 0,
-};
-
-// `machine.pci` and its slot collection, on a machine with that bus.
-// The node that decodes bus `bus`'s slots, as the board said (machine_profile.h).
-static struct object *pci_slot_holder(struct config *cfg, int bus) {
-    return machine_slot_holder(cfg, MACHINE_SLOTS_PCI, bus);
-}
-
-static void pci_root_install(struct config *cfg) {
-    card_slots_install(&g_slots, cfg, cfg && cfg->pci);
-}
-
-// === Framebuffer node =======================================================
-// The node is display_class.c's, shared with NuBus and the built-in chips.
-// It reaches the device's live descriptor through its `display` op and its
-// base through the optional `fb_base` op.
-static display_t *pci_fb_resolve(void *owner) {
-    pci_device_t *dev = (pci_device_t *)owner;
-    return (dev && dev->ops && dev->ops->display) ? dev->ops->display(dev) : NULL;
-}
-static uint64_t pci_fb_base(void *owner) {
-    pci_device_t *dev = (pci_device_t *)owner;
-    return (dev && dev->ops && dev->ops->fb_base) ? dev->ops->fb_base(dev) : 0;
-}
-
-// The role a card kind's node carries, from its UI group: a display, a SCSI
-// controller, an Ethernet controller, or none.
-static const char *pci_card_role(const pci_card_kind_t *k) {
-    const char *group = k ? k->card_class : NULL;
-    if (!group)
-        return pci_card_monitors(k) ? "display" : NULL;
-    if (strcmp(group, "display") == 0)
-        return "display";
-    if (strcmp(group, "scsi") == 0)
-        return "scsi_controller";
-    if (strcmp(group, "network") == 0)
-        return "ethernet";
-    return NULL;
-}
-
-// === Object-tree build / teardown ===========================================
-
-void pci_objects_build(pci_root_t *root) {
-    pci_objects_teardown(); // idempotent — drop any prior trees first
-    if (!root)
-        return;
-    root_register_install(pci_root_install, NULL); // idempotent
-    card_slots_begin(&g_slots, root);
-    for (int i = 0; i < PCI_OBJ_SLOTS; i++) {
-        const pci_slot_decl_t *decl = pci_slot_decl_get(root, i);
-        if (!decl)
-            continue; // only DECLARED slots get nodes
-        pci_slot_nodes_t *n = &g_slot_nodes[i];
-        n->rec.number = i;
-        n->rec.bus = decl->bus;
-        n->dev = pci_slot_device(root, i);
-        n->slot = card_slot_open(&g_slots, &n->rec, decl->label);
-        if (!n->slot || !n->dev)
-            continue; // empty socket: its declaration only
-
-        const pci_card_kind_t *seated = pci_seated_kind(root, i);
-        const char *cls = seated ? (seated->class_name ? seated->class_name : seated->id) : NULL;
-        n->card = card_slot_seat(n->slot, &n->rec, card_slot_class_named(&pci_card_class, cls, pci_card_role(seated)),
-                                 n->dev, (n->dev->ops && n->dev->ops->name) ? n->dev->ops->name(n->dev) : "Card");
-        if (!n->card)
+void pci_emit_slots(struct object_emit *e, const char *place, int bus_index, const pci_slot_decl_t *slots,
+                    const machine_build_opts_t *o) {
+    pci_slot_plan_t plan[PCI_OBJ_SLOTS];
+    int n = pci_plan_slots(slots, o, plan, PCI_OBJ_SLOTS);
+    for (int i = 0; i < n; i++) {
+        const pci_slot_decl_t *d = plan[i].decl;
+        if (d->bus != bus_index)
             continue;
-
-        // The live config header, Advanced so it doesn't clutter the
-        // default SYSTEM tree.  Its instance data is the slot record: the
-        // BAR children reach the device through it.
-        n->config = object_attach_new(n->card, &pci_config_class, n, "config", "Config space", 10);
-        if (n->config) {
-            object_set_category(n->config, M_CAT_ADVANCED);
-            struct object *bars = object_collection_new(&pci_bars, n, "bar");
-            if (bars) {
-                object_set_label(bars, "BARs");
-                object_set_order(bars, 10);
-                object_attach(n->config, bars);
-            }
-            n->bars = (object_cache_t)OBJECT_CACHE(&pci_bar_class, "bar");
-            object_cache_set_parent(&n->bars, bars);
-            for (int b = 0; b < PCI_BAR_SLOTS; b++) {
-                if (!pci_cfg_bar_size(n->dev, b))
-                    continue;
-                struct object *bar = object_cache_at(&n->bars, b, n);
-                if (!bar)
-                    continue;
-                object_set_label(bar, "BAR");
-                object_set_order(bar, b);
-            }
-        }
-
-        // Every device that produces a display gets the shared framebuffer
-        // node -- the one `machine.screen.source` resolves to while it is the
-        // primary display.
-        if (n->dev->ops && n->dev->ops->display) {
-            n->fb_node = (display_fb_node_t){.owner = n->dev, .resolve = pci_fb_resolve, .base = pci_fb_base};
-            n->fb = object_attach_new(n->card, &display_fb_class, &n->fb_node, "framebuffer", "Framebuffer", 10);
-        }
-
-        // Card-specific children, through the KIND that actually seated
-        // this slot — pci_class.c never tests a device's identity.
-        const pci_card_kind_t *kind = pci_seated_kind(root, i);
-        if (kind && kind->attach_objects)
-            kind->attach_objects(n->dev, n->card);
+        pci_slot_params_t sp = {.plan = plan[i], .rom = o->slot_rom[d->slot], .definite = o->slots_definite};
+        object_emit_entry_at(e, place, "slot", d->slot, &pci_slot_class, NULL, 0, &sp);
     }
-}
-
-struct object *pci_active_framebuffer_object(void) {
-    if (!obj_root())
-        return NULL;
-    pci_device_t *dev = pci_connected_display_card(obj_root());
-    if (!dev)
-        return NULL;
-    for (int i = 0; i < PCI_OBJ_SLOTS; i++)
-        if (g_slot_nodes[i].dev == dev)
-            return g_slot_nodes[i].fb;
-    return NULL;
-}
-
-void pci_objects_teardown(void) {
-    // The bar nodes are not attached to the config node (the collection
-    // serves them), so free them first; then each slot with its subtree.
-    for (int i = 0; i < PCI_OBJ_SLOTS; i++)
-        object_cache_clear(&g_slot_nodes[i].bars);
-    card_slots_clear(&g_slots);
-    memset(g_slot_nodes, 0, sizeof(g_slot_nodes));
-}
-
-void pci_objects_teardown_owned(pci_root_t *root) {
-    // Only when the trees describe THIS root (card_slots_owned_by)
-    if (card_slots_owned_by(&g_slots, root))
-        pci_objects_teardown();
 }

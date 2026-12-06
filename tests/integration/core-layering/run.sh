@@ -100,6 +100,7 @@ keyboard_object_class
 lisa_mmu_class
 memory_class
 mouse_object_class
+nubus_class
 oss_class
 pdm_amic_class
 rbv_class

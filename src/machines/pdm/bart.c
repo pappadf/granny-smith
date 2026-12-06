@@ -73,7 +73,7 @@ LOG_USE_CATEGORY_NAME("bart");
 // ============================================================
 // Address ranges BART claims but that no card answers.  Registered as
 // device regions so that a card's own regions, registered later by
-// nubus_init, take over the pages they occupy — what is left faults.
+// nubus_map_slots, take over the pages they occupy — what is left faults.
 
 // One access, one fault — the width does not matter: the bridge times the
 // whole transaction out and reports it once.  The data the CPU never
@@ -257,8 +257,7 @@ static void bart_reg_write8(void *ctx, uint32_t offset, uint8_t value) {
             // the pin does.
             b->reset_pulses++;
             LOG(2, "bart: NuBus /RESET pulse (%u)", b->reset_pulses);
-            if (cfg->nubus)
-                nubus_reset(cfg->nubus);
+            nubus_reset_cards(cfg);
         }
         break;
     case BART_REG_SLOW:
@@ -294,7 +293,7 @@ static void bart_reg_write32(void *ctx, uint32_t offset, uint32_t value) {
 // ============================================================
 
 // Build the bridge's address decode.  Called from the family memory layout,
-// BEFORE nubus_init: every window is claimed empty here, and each card's
+// BEFORE nubus_map_slots: every window is claimed empty here, and each card's
 // own regions then overlay the pages it answers.
 void pdm_bart_init(config_t *cfg) {
     pdm_state_t *st = pdm_st(cfg);

@@ -1258,7 +1258,7 @@ static void iifx_trigger_vbl(config_t *cfg) {
         oss_set_source(st->oss, IIFX_OSS_60HZ, true);
     // (Per-IOP periodic state machines run via scheduler_new_cpu_event
     // from iop_swim.c / iop_scc.c — they don't need VBL ticks here.)
-    nubus_tick_vbl(cfg->nubus);
+    nubus_tick_vbl(cfg);
     image_tick_all(cfg);
 }
 
@@ -1517,6 +1517,9 @@ static void iifx_children(const void *params, struct object_emit *e) {
                      &(machine_iop_params_t){.kind = SccIopNum});
     object_emit_with(e, "swim_iop", &iop_swim_class, &machine_iop_build_ops, sizeof(machine_iop_params_t),
                      &(machine_iop_params_t){.kind = SwimIopNum, .adb = true});
+    // The OSS board decodes slot space: machine.nubus holds the slots and
+    // their cards
+    object_emit_child(e, "nubus", &nubus_class, &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->opts});
 }
 
 // The board's own work once its devices exist: VIA1's straps, the ASC, the
@@ -1525,7 +1528,6 @@ static void iifx_children(const void *params, struct object_emit *e) {
 static void *iifx_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     iifx_state_t *st = iifx_st(cfg);
-    checkpoint_t *checkpoint = machine_build_checkpoint();
     if (!st)
         return NULL;
     m68k_board_core_construct(cfg, self, &st->core);
@@ -1566,7 +1568,8 @@ static void *iifx_construct(struct object *self, const void *params, config_t *c
         return NULL; // m68k_board_build_mmu reported the reason
     st->mmu->tt1 = st->mmu->tt1_board = M68K_BOARD_TT1_NUBUS_SUPER; // from power-on
 
-    cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, checkpoint);
+    // Slot space: the cards' windows, once the PMMU that resolves them exists
+    nubus_map_slots(cfg);
 
     iifx_memory_layout_init(cfg);
     board_io_validate(&st->iifx_io, cfg->machine->id);

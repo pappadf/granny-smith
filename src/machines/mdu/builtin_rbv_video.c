@@ -161,7 +161,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const 
     // The raster follows the monitor strapped on the sense lines -- the code
     // the RBV latches in RvMonP (the bus seats the same code the chip gets).
     uint8_t sense = opts ? opts->sense : MACHINE_SENSE_NONE;
-    const display_timing_t *t = rbv_decode_sense(nubus_seated_kind(card->bus, card->slot), sense);
+    const display_timing_t *t = rbv_decode_sense(card->kind, sense);
     p->halted = (t == NULL);
     if (!t)
         t = display_timing_for_sense(RBV_HALTED_SENSE);
@@ -206,7 +206,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const 
     // here, before the card's checkpoint part is read -- a card that does not
     // own its buffer has no VRAM in its block.  A cold boot blanks the screen;
     // a restore's RAM image already holds it.
-    const nubus_slot_decl_t *decl = nubus_slot_decl_get(card->bus, card->slot);
+    const nubus_slot_decl_t *decl = card->decl;
     if (decl && decl->fb_in_ram)
         builtin_rbv_video_set_framebuffer(card, ram_native_pointer(cfg->memory_map, 0), 0, /*blank*/ cp == NULL);
     return 0;

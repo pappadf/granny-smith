@@ -604,7 +604,7 @@ table declares *topology* only (which slots exist, which are user-populatable
 default); each card kind declares its *attachment* (`card_attach_t` — a
 genuine NuBus card vs. builtin motherboard circuitry). Which cards a socket
 offers is **computed** by matching the two (`nubus_card_fits_socket`), used
-identically by the `catalog.profile` encoder and `nubus_init`'s boot-time
+identically by the `catalog.profile` encoder and the slot plan's boot-time
 pick validation. Adding a NuBus card is one registry line plus one
 `VROM_CATALOG` row — it is then offered on every machine with a socket, with
 no per-machine edits (`nubus_card_fits_socket` in

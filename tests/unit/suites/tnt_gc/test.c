@@ -72,8 +72,8 @@ void tnt_awacs_write32(config_t *cfg, uint32_t offset, uint32_t value) {
 // device-16 config presence.  With no slot table declared, no socket is
 // populated, so BoxID's low six bits stay zero — which is what the
 // presence-pin assertions below expect. ---
-pci_device_t *pci_slot_device(pci_root_t *root, int slot) {
-    (void)root;
+pci_device_t *pci_slot_device(config_t *cfg, int slot) {
+    (void)cfg;
     (void)slot;
     return NULL;
 }

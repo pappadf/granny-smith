@@ -975,8 +975,8 @@ bool declrom_install_builtin(nubus_card_t *card, const char *card_id, const uint
     return true;
 }
 
-bool declrom_load_vrom_card(nubus_card_t *card, const char *card_id, const char *rom, uint8_t *bus_buf, size_t bus_size,
-                            char **out_path) {
+bool declrom_load_vrom_card(nubus_card_t *card, const char *card_id, const char *rom, const rom_image_t *restored,
+                            uint8_t *bus_buf, size_t bus_size, char **out_path) {
     if (out_path)
         *out_path = NULL;
     if (!card_id || !bus_buf || bus_size == 0)
@@ -984,8 +984,8 @@ bool declrom_load_vrom_card(nubus_card_t *card, const char *card_id, const char 
 
     // A restore: the ROM the card ran, from its checkpoint.  It must still be
     // this card's -- the checkpoint is a file the user supplied.
-    if (card && card->restored_rom.data) {
-        const rom_image_t *r = &card->restored_rom;
+    if (restored && restored->data) {
+        const rom_image_t *r = restored;
         vrom_id_t id;
         if (!vrom_identify_bytes(r->data, r->size, &id) || strcmp(id.card_id, card_id) != 0) {
             LOG(0, "declrom_load_vrom_card: the checkpoint's declaration ROM is not card '%s''s", card_id);
@@ -1070,7 +1070,8 @@ static void seat_substitute(nubus_card_t *card, const nubus_card_kind_t *kind, c
     declrom_builder_free(bld);
 }
 
-bool declrom_seat(nubus_card_t *card, const nubus_card_kind_t *kind, const slot_opts_t *opts, checkpoint_t *cp) {
+bool declrom_seat(nubus_card_t *card, const nubus_card_kind_t *kind, const slot_opts_t *opts,
+                  const rom_image_t *restored, checkpoint_t *cp) {
     if (!card || !kind || !opts || !kind->declrom_bus_size)
         return false;
     card->declrom = calloc(1, kind->declrom_bus_size);
@@ -1086,8 +1087,8 @@ bool declrom_seat(nubus_card_t *card, const nubus_card_kind_t *kind, const slot_
     // substitute), so a miss is a file that went away or a checkpoint whose
     // ROM is not this card's.  Logged at level 0, the always-on level: a card
     // that comes up without its ROM is something the user must see.
-    if (declrom_load_vrom_card(card, kind->id, opts->rom[0] ? opts->rom : NULL, card->declrom, kind->declrom_bus_size,
-                               NULL)) {
+    if (declrom_load_vrom_card(card, kind->id, opts->rom[0] ? opts->rom : NULL, restored, card->declrom,
+                               kind->declrom_bus_size, NULL)) {
         card->declrom_size = kind->declrom_bus_size;
         return true;
     }

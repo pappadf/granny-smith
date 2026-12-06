@@ -464,7 +464,7 @@ static void *mcu_construct(struct object *self, const void *params, config_t *cf
     // DAFB apertures and the armed overlay.
     mcu_io_bind(cfg);
     mcu_memory_layout_init(cfg);
-    quadra040_build_finish(cfg, machine_build_checkpoint());
+    quadra040_build_finish(cfg);
     return st;
 }
 

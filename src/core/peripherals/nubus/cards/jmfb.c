@@ -366,19 +366,20 @@ static const nubus_monitor_t *substitute_monitors_for(const slot_opts_t *opts, n
     return custom_monitors(opts, scratch, NULL, NULL);
 }
 
-// Put the card on the bus: VRAM (writable) and the declaration ROM
-// (read-only) as host-backed regions, the register window through a
-// memory_interface_t, and the 24-bit-mode VRAM mirror.
-static void map_regions(jmfb_priv_t *p, config_t *cfg) {
-    // Register host-backed regions on the bus map.  VRAM is writable;
+// What the card answers in slot space (the slot holder maps it): VRAM
+// (writable) and the declaration ROM (read-only) as host-backed regions, the
+// register window through a memory_interface_t, and the 24-bit-mode VRAM
+// mirror.
+static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
+    jmfb_priv_t *p = card->priv;
+    // Host-backed regions: VRAM is writable;
     // the declaration ROM is read-only.  The register window goes
-    // through memory_map_add with a memory_interface_t since it needs
+    // is a device region with a memory_interface_t since it needs
     // I/O dispatch on every access.
-    memory_map_host_region(cfg->memory_map, "jmfb_vram", p->vram, p->slot_base, JMFB_VRAM_SIZE, /*writable*/ true);
-    memory_map_host_region(cfg->memory_map, "jmfb_declrom", p->card->declrom, p->slot_base + JMFB_DECLROM_BUS_OFFSET,
-                           JMFB_DECLROM_BUS_SIZE, /*writable*/ false);
-    memory_map_add(cfg->memory_map, p->slot_base + JMFB_BLOCK_OFFSET, JMFB_REGISTER_SIZE, "JMFB regs",
-                   &s_jmfb_mem_iface, p);
+    nubus_region_host(rs, "jmfb_vram", p->vram, p->slot_base, JMFB_VRAM_SIZE, /*writable*/ true);
+    nubus_region_host(rs, "jmfb_declrom", p->card->declrom, p->slot_base + JMFB_DECLROM_BUS_OFFSET,
+                      JMFB_DECLROM_BUS_SIZE, /*writable*/ false);
+    nubus_region_device(rs, p->slot_base + JMFB_BLOCK_OFFSET, JMFB_REGISTER_SIZE, "JMFB regs", &s_jmfb_mem_iface, p);
 
     // VRAM mirror at slot+$900000 — the Mac IIcx ROM, when running in
     // 24-bit Memory Manager Mode, builds framebuffer pointers with the
@@ -390,7 +391,7 @@ static void map_regions(jmfb_priv_t *p, config_t *cfg) {
     // multiple base offsets; the slot $900000 region is one of those
     // aliases.  Without this mirror, ScrnBase = $F9900A00 reads land in
     // unmapped memory and QuickDraw bus-errors.
-    memory_map_host_region_alias(cfg->memory_map, p->slot_base + 0x900000u, p->slot_base);
+    nubus_region_alias(rs, p->slot_base + 0x900000u, p->slot_base);
 }
 
 // The power-on picture: registers at PrimaryInit's starting point (1 bpp,
@@ -454,6 +455,7 @@ static void init_power_on_state(jmfb_priv_t *p, const nubus_monitor_t *monitor, 
 }
 
 static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const slot_opts_t *opts) {
+    (void)cfg;
     // The monitor on the card's connector: its seat's sense (from the
     // document on a boot, from the bus's block on a restore).
     uint8_t sense = opts->sense;
@@ -514,9 +516,6 @@ static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const 
     init_power_on_state(p, monitor, mon_w, mon_h, substitute);
 
     card->priv = p;
-
-    map_regions(p, cfg);
-
     return 0;
 }
 
@@ -643,6 +642,7 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
 
 static const nubus_card_ops_t mdc_8_24_ops = {
     .init = card_init,
+    .regions = card_regions,
     .reset = card_reset,
     .teardown = card_teardown,
     .on_vbl = card_on_vbl,

@@ -906,7 +906,35 @@ static void set_poweron_defaults(display_card_824gc_priv_t *p) {
 
 static bool video_mode_lookup(const char *id, const nubus_monitor_t **out_monitor, int *out_depth_bpp);
 
+// What the card answers in slot space, which the slot holder maps.
+static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
+    display_card_824gc_priv_t *p = card->priv;
+    // --- Standard slot space: VRAM, framebuffer alias, declrom, display regs.
+    nubus_region_host(rs, "gc824_vram", p->vram, p->slot_base, GC824_VRAM_SIZE, /*writable*/ true);
+    nubus_region_alias(rs, p->slot_base + GC824_FB_ALIAS_OFFSET, p->slot_base);
+    nubus_region_host(rs, "gc824_declrom", card->declrom, p->slot_base + GC824_DECLROM_BUS_OFFSET,
+                      GC824_DECLROM_BUS_SIZE, /*writable*/ false);
+    nubus_region_device(rs, p->slot_base + GC824_JMFB_BLOCK_OFFSET, GC824_REGISTER_SIZE, "gc824_jmfb_regs",
+                        &s_gc824_mem_iface, &p->ctx_jmfb);
+    // GCQD command-block window (standard slot, card+$16C+$8C00) — a device
+    // region so CB writes fire the trigger engine; added after the FB alias so
+    // its page-table entries win over the alias for the (unused) pages it spans.
+    nubus_region_device(rs, p->gcp_base, GC824_GCP_WINDOW, "gc824_gcp", &s_gc824_mem_iface, &p->ctx_gcp);
+
+    // --- Super-slot space: one catch-all device region over the whole
+    // 256 MB slot super-space.  The driver reaches the accelerator (SRAM,
+    // DRAM+comm regions, control registers) here in 32-bit mode; the single
+    // dispatcher (gc_read/gc_write) decodes SRAM (+ instruction alias), the
+    // control-register page, the config register, and DRAM (bank 0 + mirror)
+    // from the card-local offset, and drives the bring-up/RPC state machine
+    // on comm-region writes.  A device region (not host) is required so those
+    // writes are observed; SRAM/DRAM are backed by real buffers so the guest
+    // dereferences card addresses faithfully.
+    nubus_region_device(rs, p->super_base, 0x10000000u, "gc824_super", &s_gc824_mem_iface, &p->ctx_super);
+}
+
 static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const slot_opts_t *opts) {
+    (void)cfg;
     (void)cp;
     display_card_824gc_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
@@ -977,31 +1005,10 @@ static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const 
 
     card->priv = p;
 
-    // --- Standard slot space: VRAM, framebuffer alias, declrom, display regs.
-    memory_map_host_region(cfg->memory_map, "gc824_vram", p->vram, p->slot_base, GC824_VRAM_SIZE, /*writable*/ true);
-    memory_map_host_region_alias(cfg->memory_map, p->slot_base + GC824_FB_ALIAS_OFFSET, p->slot_base);
-    memory_map_host_region(cfg->memory_map, "gc824_declrom", card->declrom, p->slot_base + GC824_DECLROM_BUS_OFFSET,
-                           GC824_DECLROM_BUS_SIZE, /*writable*/ false);
+    // The register windows' contexts (card_regions maps them)
     p->ctx_jmfb = (gc_reg_ctx_t){.p = p, .region_base = p->slot_base + GC824_JMFB_BLOCK_OFFSET};
-    memory_map_add(cfg->memory_map, p->slot_base + GC824_JMFB_BLOCK_OFFSET, GC824_REGISTER_SIZE, "gc824_jmfb_regs",
-                   &s_gc824_mem_iface, &p->ctx_jmfb);
-    // GCQD command-block window (standard slot, card+$16C+$8C00) — a device
-    // region so CB writes fire the trigger engine; added after the FB alias so
-    // its page-table entries win over the alias for the (unused) pages it spans.
     p->ctx_gcp = (gc_reg_ctx_t){.p = p, .region_base = p->gcp_base};
-    memory_map_add(cfg->memory_map, p->gcp_base, GC824_GCP_WINDOW, "gc824_gcp", &s_gc824_mem_iface, &p->ctx_gcp);
-
-    // --- Super-slot space: one catch-all device region over the whole
-    // 256 MB slot super-space.  The driver reaches the accelerator (SRAM,
-    // DRAM+comm regions, control registers) here in 32-bit mode; the single
-    // dispatcher (gc_read/gc_write) decodes SRAM (+ instruction alias), the
-    // control-register page, the config register, and DRAM (bank 0 + mirror)
-    // from the card-local offset, and drives the bring-up/RPC state machine
-    // on comm-region writes.  A device region (not host) is required so those
-    // writes are observed; SRAM/DRAM are backed by real buffers so the guest
-    // dereferences card addresses faithfully.
     p->ctx_super = (gc_reg_ctx_t){.p = p, .region_base = p->super_base};
-    memory_map_add(cfg->memory_map, p->super_base, 0x10000000u, "gc824_super", &s_gc824_mem_iface, &p->ctx_super);
 
     return 0;
 }
@@ -1193,6 +1200,7 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
 
 static const nubus_card_ops_t display_card_824gc_ops = {
     .init = card_init,
+    .regions = card_regions,
     .checkpoint_save = card_checkpoint_save,
     .checkpoint_restore = card_checkpoint_restore,
     .teardown = card_teardown,

@@ -1662,7 +1662,7 @@ static void r128_attach_objects(pci_device_t *dev, struct object *card_node) {
     rage128_t *r = (rage128_t *)dev->priv;
     if (!r || !card_node)
         return;
-    // The framebuffer node is the generic layer's (pci_objects_build), with
+    // The framebuffer node is the generic layer's (the card's object, pci_class.c), with
     // its base from r128_fb_base.
     object_attach_new(card_node, &r128_monitor_class, r, "monitor", "Monitor", 20);
     struct object *regs = object_attach_new(card_node, &r128_regs_class, r, "regs", "Registers", 30);

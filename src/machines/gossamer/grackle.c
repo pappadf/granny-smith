@@ -526,13 +526,17 @@ void gos_grackle_init(config_t *cfg) {
     memory_map_add(cfg->memory_map, GOS_INTACK_BASE, 0x00100000u, "Grackle INT ACK", &st->intack_if, cfg);
     memory_map_add(cfg->memory_map, GOS_BOARD_BASE, GOS_BOARD_SIZE, "board register", &st->board_if, cfg);
 
-    // The one PCI bus, and Grackle's own header at device 0.
-    st->bus = pci_bus_create(cfg->pci, "Grackle", GOS_PCI_BUS);
+    // The one PCI bus (the Grackle object's), and Grackle's own header at
+    // device 0.
+    st->grackle->bus = pci_bus_create(cfg, "Grackle", GOS_PCI_BUS);
+    st->bus = st->grackle->bus;
     pci_bus_set_abort_policy(st->bus, grackle_abort_faults, cfg);
     st->grackle->dev.ops = &grackle_ops;
     st->grackle->dev.decl = &grackle_decl;
     st->grackle->dev.priv = cfg;
     pci_bus_add_device(st->bus, &st->grackle->dev, GOS_DEV_GRACKLE); // its header: the grackle node's block
+    // The cards of the slots behind it, which its object was built with
+    pci_bus_seat_cards(cfg, st->bus, GOS_PCI_BUS);
 
     // Map B's windows.  PCI memory passes through 1:1; the 16 MB ISA-memory
     // alias reaches PCI memory 0; PCI I/O is 8 MB from 0 (the ROM's own
@@ -670,6 +674,7 @@ static void *grk_build_construct(struct object *self, const void *params, config
 }
 static void grk_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
+    pci_bus_delete(((gos_grackle_t *)state)->bus);
     free(state);
 }
 static const object_build_ops_t grk_build = {.construct = grk_build_construct, .destroy = grk_build_destroy};

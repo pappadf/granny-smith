@@ -111,7 +111,7 @@ uint32_t tnt_gc_boxid(config_t *cfg) {
     for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
         if (d->kind != PCI_SLOT_SOCKET || d->slot < 1 || d->slot > 6)
             continue;
-        if (pci_slot_device(cfg->pci, d->slot))
+        if (pci_slot_device(cfg, d->slot))
             id |= 1u << (d->slot - 1);
     }
     // On a Network Server this same register is Board Register 1, and its

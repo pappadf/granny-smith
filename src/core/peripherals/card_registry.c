@@ -82,22 +82,26 @@ value_t card_registry_list(const void *const *registry, const char *what) {
     return val_list(items, n);
 }
 
+bool card_slot_entry_valid(slot_opts_t *e, int slot, card_entry_check_fn check, const void *slots, const char *model,
+                           char *why, size_t why_len) {
+    // An entry whose strings or counts are out of range is refused before reading it
+    if (!slot_opts_sanitize(e, slot)) {
+        if (why_len)
+            why[0] = '\0';
+        return false;
+    }
+    if (!e->card[0])
+        return true;
+    // The ROM path is a boot-time input; a restore's ROM comes from its block
+    slot_opts_t probe = *e;
+    probe.rom[0] = '\0';
+    return check(slots, model, &probe, false, why, why_len);
+}
+
 int card_slot_table_check(slot_opts_t *table, int n_slots, card_entry_check_fn check, const void *slots,
                           const char *model, char *why, size_t why_len) {
     for (int n = 0; n < n_slots; n++) {
-        slot_opts_t *e = &table[n];
-        // An entry whose strings or counts are out of range is refused before reading it
-        if (!slot_opts_sanitize(e, n)) {
-            if (why_len)
-                why[0] = '\0';
-            return n;
-        }
-        if (!e->card[0])
-            continue;
-        // The ROM path is a boot-time input; a restore's ROM comes from its block
-        slot_opts_t probe = *e;
-        probe.rom[0] = '\0';
-        if (!check(slots, model, &probe, false, why, why_len))
+        if (!card_slot_entry_valid(&table[n], n, check, slots, model, why, why_len))
             return n;
     }
     return -1;

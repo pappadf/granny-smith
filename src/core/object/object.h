@@ -469,6 +469,7 @@ void object_attach(struct object *parent, struct object *child);
 // delete of the parent's subtree only detaches it (a node moved under
 // another device's, a companion's bus under the companion).
 void object_set_owned_elsewhere(struct object *o);
+bool object_owned_elsewhere(const struct object *o);
 
 // Rename an object (the name is borrowed, as object_new's).
 void object_set_name(struct object *o, const char *name);

@@ -171,8 +171,10 @@ void quadra040_children(struct object_emit *e, const machine_build_params_t *p, 
     // document's on a boot, the description's on a restore
     object_emit_child_at(e, "board", "display", &dafb_node_class,
                          &(dafb_params_t){.video = spec->video, .sense = p->opts->builtin_sense});
-    if (spec->bridge) // a board with NuBus
+    if (spec->bridge) { // a board with NuBus: the bridge decodes slot space and holds the slots
         object_emit_child_at(e, "board", "nubus_bridge", &yancc_class, &spec->bridge);
+        nubus_emit_slots(e, "board.nubus_bridge", p->profile->nubus_slots, p->opts);
+    }
 }
 
 void quadra040_construct(config_t *cfg, struct object *machine, const m68k_board_desc_t *common) {
@@ -193,10 +195,7 @@ void quadra040_construct(config_t *cfg, struct object *machine, const m68k_board
     // latter the parent of the NuBus slots
     struct object *board = machine_built_node(cfg, machine, "board");
     machine_node_move(machine_built_node(cfg, machine, "display"), board, NULL);
-    struct object *bridge = machine_built_node(cfg, machine, "nubus_bridge");
-    machine_node_move(bridge, board, NULL);
-    if (bridge && cfg->machine->nubus_slots)
-        machine_set_slot_holder(cfg, MACHINE_SLOTS_NUBUS, -1, bridge);
+    machine_node_move(machine_built_node(cfg, machine, "nubus_bridge"), board, NULL);
     // Exact-rational phi2: the integer divisor rounds, and on these clocks
     // that rounding is not negligible (the Q950 lands 1.04% slow).
     // via_set_exact_clock installs ticks = cycles x 783360/cpu_hz reduced.
@@ -237,12 +236,12 @@ void quadra040_turbo_scsi(config_t *cfg, struct scsi_53c96 *scsi96_ext) {
         dafb_set_scsi_drq_query(q->dafb, 1, (dafb_drq_query_fn)scsi_53c96_dreq, scsi96_ext);
 }
 
-void quadra040_build_finish(config_t *cfg, checkpoint_t *cp) {
+void quadra040_build_finish(config_t *cfg) {
     quadra040_t *q = quadra040_st(cfg);
-    // NuBus: seat the declared slot cards; their windows layer over the
+    // NuBus: the bridge maps its slots' cards; their windows layer over the
     // bus-error range, and slot IRQs route through the substrate's
     // nubus_slot_irq into the VIA2 PA aggregate.
-    cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, cp);
+    nubus_map_slots(cfg);
     // Project the cards' host regions (VRAM, declaration ROMs) into the page
     // table so CPU accesses resolve with the MMU off; the bus resolver serves
     // the 040 walker when it's on.  No Mode-24 aliases -- these ROMs and
@@ -377,7 +376,7 @@ void quadra040_restore_lines(config_t *cfg) {
 
 void quadra040_trigger_vbl(config_t *cfg) {
     via_pulse_c(quadra040_st(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
-    nubus_tick_vbl(cfg->nubus);
+    nubus_tick_vbl(cfg);
     image_tick_all(cfg);
 }
 

@@ -79,10 +79,9 @@ static void gos_memory_layout(config_t *cfg) {
         page_fill_identity_sv((GOS_ROM_BANK0 >> MEM_PAGE_SHIFT) + p, rom + (p << MEM_PAGE_SHIFT), false);
     }
 
-    // PCI: the root, then the bridge (config ports, the bus, Grackle's own
-    // header, the windows, the board page), then Heathrow on the bus.
-    cfg->pci = pci_root_create(cfg);
-    pci_init(cfg->pci, cfg->machine->pci_slots);
+    // PCI: the bridge (config ports, the bus with the cards its slots were
+    // built with, Grackle's own header, the windows, the board page), then
+    // Heathrow on the bus.
     gos_grackle_init(cfg);
     gos_heathrow_pci_attach(cfg);
 }
@@ -312,14 +311,13 @@ static void screamer_build_destroy(void *state, config_t *cfg) {
 static const object_build_ops_t gos_screamer_build = {.construct = screamer_build_construct,
                                                       .destroy = screamer_build_destroy};
 
-// A restore: every PCI device loaded its config header (its decode waits for
-// the bus windows, which the build made); the floppy controller bound
-// again, VIA1's outputs and the interrupt fabric from the loaded registers.
+// A restore: the floppy controller bound again, VIA1's outputs and the
+// interrupt fabric from the loaded registers.  (Every PCI device's decode is
+// its loaded header's.)
 static void gos_board_restored(void *ctx) {
     config_t *cfg = ctx;
     gossamer_state_t *st = gos_st(cfg);
     gos_grackle_remap(cfg); // reads only the Grackle fields
-    pci_replay_decode(cfg->pci);
     gos_swim3_bind(cfg);
     via_redrive_outputs(st->core.via1);
     gos_recompute_irq(cfg);
@@ -369,14 +367,17 @@ static void gos_children(const void *params, struct object_emit *e) {
     object_emit_with_at(e, GOS_HR, "sound", sound_class_named("davbus"), &gos_screamer_build, 0, NULL);
     object_emit_child_at(e, GOS_HR, "ata", &gos_ata_class, NULL);
     object_emit_child_at(e, GOS_HR, "ethernet", &gos_bmac_class, NULL);
+    // The PCI slots under Grackle, each with the card its seat names, and the
+    // SCSI bus a card in a socket brings
+    pci_emit_slots(e, "board.grackle", GOS_PCI_BUS, p->profile->pci_slots, p->opts);
+    machine_card_scsi_bus_children(e, p);
 }
 
 // The board's own work once its devices exist: the typed pointers, the core
-// cells moved under Heathrow and the I2C bus under Cuda, the memory map with
-// the PCI bus, and the slot walk.
+// cells moved under Heathrow and the I2C bus under Cuda, and the memory map
+// with the PCI bus.
 static void *gos_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
-    checkpoint_t *cp = machine_build_checkpoint();
     gossamer_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
@@ -431,16 +432,10 @@ static void *gos_construct(struct object *self, const void *params, config_t *cf
     machine_node_move(rtc_object(st->core.rtc), hr, NULL);
     machine_node_move(scc_object(st->core.scc), hr, NULL);
     machine_node_move(i2c, cuda_object(st->cuda), NULL);
-    machine_set_slot_holder(cfg, MACHINE_SLOTS_PCI, GOS_PCI_BUS, grackle);
 
     // The memory map: the ROM, the PCI bus behind Grackle (the bank
-    // inventory from the DIMMs) and Heathrow on it.
+    // inventory from the DIMMs) with its cards, and Heathrow on it.
     gos_memory_layout(cfg);
-
-    // The PCI slot walk: builtins and whatever the boot document names; then
-    // the SCSI bus of every card in a PCI socket that brings one.
-    pci_seat_slots(cfg->pci, cp);
-    machine_card_scsi_buses(cfg, cp);
 
     cfg->debugger = debug_init();
     return st;
@@ -450,7 +445,6 @@ static void *gos_construct(struct object *self, const void *params, config_t *cf
 // each cell on its channels and interrupt sources, the core's handlers, and
 // what a restore derives.
 static void gos_connect(struct object *self, config_t *cfg) {
-    (void)self;
     gossamer_state_t *st = gos_st(cfg);
     checkpoint_t *cp = machine_build_checkpoint();
     cuda_attach_i2c_bus(st->cuda, gos_i2c_read, gos_i2c_write, st->i2c);
@@ -486,6 +480,8 @@ static void gos_connect(struct object *self, config_t *cfg) {
     gos_bmac_connect(cfg);
 
     ppc_core_connect(cfg, &gos_st(cfg)->core, &gos_lowspeed);
+    // A 53C825A card in a socket gets the bus declared beside it
+    machine_card_scsi_buses_connect(cfg, self);
     machine_part_restored(cfg, cp, gos_board_restored, cfg);
 }
 
@@ -518,6 +514,7 @@ static void gossamer_bus_reset(config_t *cfg) {
     gos_bmac_reset(cfg);
     scc_reset(st->core.scc);
     system_reset_common_devices(cfg);
+    pci_bus_reset(st->bus); // PCI RST# for Grackle's and Heathrow's own headers
     gos_recompute_irq(cfg);
 }
 
@@ -527,13 +524,13 @@ static void gossamer_bus_reset(config_t *cfg) {
 static void gossamer_trigger_vbl(config_t *cfg) {
     via_pulse_c(gos_st(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
     image_tick_all(cfg);
-    pci_tick_vbl(cfg->pci);
+    pci_tick_vbl(cfg);
 }
 
 // A PCI slot's INTA-D line reaches the Heathrow source its declaration
 // names (A1/B1/C1 -> $17/$18/$19, the ATI -> $16).
 static void gossamer_pci_slot_irq(config_t *cfg, int slot, bool active) {
-    const pci_slot_decl_t *d = pci_slot_decl_get(cfg->pci, slot);
+    const pci_slot_decl_t *d = pci_slot_decl_find(cfg->machine->pci_slots, slot);
     if (!d || d->int_line <= 0) {
         LOG(1, "PCI slot %d asserted an interrupt but declares no line", slot);
         return;

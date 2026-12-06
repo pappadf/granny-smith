@@ -23,16 +23,6 @@ __attribute__((weak)) void object_set_owned_elsewhere(struct object *o) {
     (void)o;
 }
 
-// No board says which node decodes its slots: a slot card's block key (pci.c,
-// nubus.c) starts from machine.<bus>.
-struct config;
-struct object *machine_slot_holder(struct config *cfg, int kind, int bus) {
-    (void)cfg;
-    (void)kind;
-    (void)bus;
-    return NULL;
-}
-
 // No object model: no path (weak, as above).
 __attribute__((weak)) void object_compute_path(struct object *o, char *buf, size_t size) {
     (void)o;

@@ -282,7 +282,7 @@ static void se30_trigger_vbl(config_t *cfg) {
     // The built-in card is slot $E on this machine, and the default GLUE path
     // ticks the bus; overriding trigger_vbl dropped that, so a card with an
     // on_vbl hook would silently never tick.
-    nubus_tick_vbl(cfg->nubus);
+    nubus_tick_vbl(cfg);
     image_tick_all(cfg);
 }
 
@@ -335,15 +335,17 @@ static const nubus_slot_decl_t se30_slots[] = {
     {0},
 };
 
-// After nubus_init: borrow the slot-$E card's VRAM/VROM and wire them into the
-// memory map at both their TT-identity bases and their page-table-mapped
-// physical aliases, so the PMMU and the I/O dispatcher resolve the apertures.
+// After the slot cards are mapped: borrow the slot-$E card's VRAM/VROM and
+// wire them into the memory map at both their TT-identity bases and their
+// page-table-mapped physical aliases, so the PMMU and the I/O dispatcher
+// resolve the apertures.  The card is the slot's child, built with the
+// machine.
 // TT1 itself is set by glue_construct right after the PMMU is built (the SE/30
 // ROM never writes TT registers; the GLUE chip routes $F0-$FF to NuBus, and TT1
 // identity-maps that for supervisor FCs so phys_to_host resolves the VRAM).
 static void se30_post_nubus(config_t *cfg) {
     se30_state_t *se30 = se30_st(cfg);
-    se30->video_card = nubus_card(cfg->nubus, 0xE);
+    se30->video_card = nubus_slot_card(cfg, 0xE);
     assert(se30->video_card != NULL);
     se30->vram = builtin_se30_video_vram(se30->video_card);
     se30->vrom = builtin_se30_video_vrom(se30->video_card);
@@ -405,8 +407,8 @@ static const glue_board_t se30_board = {
 // hand-serialised through the board's ckpt_save_extra / ckpt_restore_extra
 // hooks -- a per-machine workaround for a generic mechanism that was missing.
 // builtin_se30_video.c implements the ordinary NuBus card checkpoint ops now,
-// so the shared nubus_checkpoint_save/_restore carry them and both hooks are
-// gone from glue_board_t.
+// so the card's own block carries them and both hooks are gone from
+// glue_board_t.
 
 // ============================================================
 // Machine descriptor
@@ -455,8 +457,8 @@ const hw_profile_t machine_se30 = {
 
     // Built-in slot-$E video card.  Exposed in the profile so the config
     // dialog reads the VROM requirement from the card (it needs the SE/30
-    // onboard-video vROM); this is the same table the substrate passes to
-    // nubus_init().
+    // onboard-video vROM); this is the same table machine.nubus builds its
+    // slots from.
     .nubus_slots = se30_slots,
 
     .pram = &pram_defaults_mac_ii,

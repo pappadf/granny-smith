@@ -2,8 +2,20 @@
 // Copyright (c) pappadf
 
 // nubus.h
-// NuBus subsystem — bus controller, slot table, slot-IRQ aggregation, and
-// the public API every glue030-family machine uses.
+// NuBus -- a library with no state: the card-kind registry and slot-entry
+// validation, the monitor and mode tables, slot address arithmetic, and the
+// slots and cards the build engine makes.
+//
+// The object that decodes slot space holds the slots: `machine.nubus` (class
+// `nubus`) where the board's glue decodes it (GLUE, MDU, OSS, AV), the NuBus
+// bridge `machine.board.nubus_bridge` where the board has one (YANCC and Kiwi
+// on the MCU and MEMC boards, BART on PDM).  Each slot is that object's entry
+// `slot[N]`, and the card in it the slot's `card` child, an object of the
+// card's own class, which the slot's children() declares from the seat the
+// build options give it (nubus_emit_slots).  The holder maps its slots' cards
+// into slot space once the board's map exists (nubus_map_slots): each card
+// declares the regions it answers (nubus_card_ops_t.regions) and the holder
+// puts them in the map.
 
 #ifndef NUBUS_H
 #define NUBUS_H
@@ -19,6 +31,8 @@ struct config;
 struct checkpoint;
 struct display;
 struct object;
+struct object_emit;
+struct machine_build_opts;
 typedef struct config config_t;
 typedef struct checkpoint checkpoint_t;
 typedef struct display display_t;
@@ -158,13 +172,60 @@ static inline uint32_t nubus_super_slot_base(int slot) {
 // and the machine has always excluded it.
 #define NUBUS_BERR_HI_EXCL_SLOT_E 0xFDFFFFFFu // == nubus_slot_base(0xD) + 0xFFFFFF
 
-// Bus controller.  Walks the slot table at init: each slot seats the card
-// the boot document's entry for it names (cfg->build_opts, validated by
-// machine_slots_resolve), else its declared builtin / default card, and the
-// card's init gets the slot's entry.  Returns NULL on failure.
-nubus_bus_t *nubus_init(config_t *cfg, const nubus_slot_decl_t *slots, checkpoint_t *cp);
+// === Slots ==================================================================
 
-void nubus_delete(nubus_bus_t *bus);
+// What one slot that takes a card is built with (nubus_plan_slots): the card
+// it seats (NULL: empty) and the definite seat -- what the card is built from
+// and what the checkpoint's description says.  `rom_missing` names a card
+// whose Apple ROM cannot be loaded and that has no substitute, which leaves
+// the slot empty.
+typedef struct nubus_slot_plan {
+    const nubus_slot_decl_t *decl;
+    const nubus_card_kind_t *kind;
+    const nubus_card_kind_t *rom_missing;
+    slot_opts_t seat;
+} nubus_slot_plan_t;
+
+// Plan every slot of `slots` that takes a card (a socket or a builtin), from
+// the build options (see nubus_emit_slots).  At most `max`, the count
+// returned.  Pure.
+int nubus_plan_slots(const nubus_slot_decl_t *slots, const struct machine_build_opts *o, nubus_slot_plan_t *out,
+                     int max);
+
+// Whether a restore's seat holds as a boot's entry would, bar the ROM file
+// (logged when it does not).
+bool nubus_slot_seat_valid(const nubus_slot_decl_t *slots, const char *model, slot_opts_t *seat);
+
+// Declare the slots of `slots` that take a card, as entries `slot[N]` of the
+// object at `place` (a path under the machine node; NULL: the emitter), each
+// with the card its seat names as its `card` child.  A boot seats the
+// document's entry for a slot (validated by machine_slots_resolve), else its
+// declared builtin / default card, so a machine boots as many cards as its
+// sockets carry configuration for (multi-display); each seat is made definite:
+// which declaration ROM its card runs, and the monitor on its connector --
+// built-in video the build's monitor and connection, a socket's card the
+// monitor its entry chose or its default.  A restore seats the definite seats
+// its description gives, as they stand.  For a children().
+void nubus_emit_slots(struct object_emit *e, const char *place, const nubus_slot_decl_t *slots,
+                      const struct machine_build_opts *o);
+
+// The `nubus` object that decodes slot space where the board's glue does
+// (machine.nubus), its slots its children: emit it as the family's child
+// `nubus` with these parameters.
+typedef struct nubus_params {
+    const nubus_slot_decl_t *slots;
+    const struct machine_build_opts *opts;
+} nubus_params_t;
+extern const struct class_desc nubus_class;
+
+// Map the machine's slot cards into slot space: each card's regions
+// (nubus_card_ops_t.regions), slot by slot.  The slot holder's family, once
+// the board's memory map (and its MMU) exist, where the cards' windows layer
+// over the board's.
+void nubus_map_slots(config_t *cfg);
+
+// The card in `slot`, or NULL (empty, or no such slot).
+nubus_card_t *nubus_slot_card(config_t *cfg, int slot);
 
 // Parse/validate a "WxHxD" custom-mode spec (shared by boot validation
 // and card_init).  Returns false with *err set (static string) on a
@@ -175,80 +236,31 @@ bool nubus_custom_mode_parse(const char *spec, uint32_t *out_w, uint32_t *out_h,
 // Boot-document validation for machine.boot's video_mode= argument.
 bool nubus_video_mode_known(const char *id);
 
-// The slot declaration for slot `slot` on the running bus, or NULL when the
-// bus doesn't declare it.
-const nubus_slot_decl_t *nubus_slot_decl_get(nubus_bus_t *bus, int slot);
+// The declaration of `slot` in `slots`, or NULL.
+const nubus_slot_decl_t *nubus_slot_decl_find(const nubus_slot_decl_t *slots, int slot);
 
 // Per-slot IRQ assertion.  The bus aggregates and drives VIA2 PA[0..5]
 // (active-low) plus pulses CA1 on the umbrella transition.
 void nubus_assert_irq(nubus_card_t *card);
 void nubus_deassert_irq(nubus_card_t *card);
 
-// Look up the active card in a slot, or NULL if unpopulated.
-nubus_card_t *nubus_card(nubus_bus_t *bus, int slot);
-
-// The KIND that seated `slot`, or NULL.  How the object layer reaches a
-// card's attach_objects hook without knowing which cards exist.
-const nubus_card_kind_t *nubus_seated_kind(nubus_bus_t *bus, int slot);
-
-// What `slot` was built from (its seat: card, ROM, monitor, sense), or NULL
-// for a slot out of range.
-const slot_opts_t *nubus_seat(nubus_bus_t *bus, int slot);
-
 // The seeding step's record for `slot`: the 8-byte slot PRAM record
 // (at $46 + (slot - 9) * 8) that starts its card in the video mode its seat
 // chose.  False when the slot seats no card with a startup mode, chose none,
 // or has no monitor plugged in.
-bool nubus_startup_record(nubus_bus_t *bus, int slot, uint8_t rec[8]);
+bool nubus_startup_record(config_t *cfg, int slot, uint8_t rec[8]);
 
-// The display of the card the configuration connected the monitor to (its
-// slot entry's `connected`), or NULL when no card has it -- and the card,
-// which the object model wires `machine.screen.source` to.
-display_t *nubus_connected_display(nubus_bus_t *bus);
-nubus_card_t *nubus_connected_display_card(nubus_bus_t *bus);
-
-// === Object-model surface ===================================================
-//
-// Build / tear down the per-slot `slot[N].card.{framebuffer,declrom,clut,mode}`
-// object trees for every populated slot.  nubus_init calls _build after the
-// cards exist; nubus_delete calls _teardown before freeing them.  The node
-// objects are owned here (object_delete_tree on teardown), not by the bus.
-// `machine.nubus` and its slot collection are installed from nubus_class.c
-// with every NuBus machine (root_register_install).
-void nubus_objects_build(nubus_bus_t *bus);
-void nubus_objects_teardown(void);
 // Every registered card-driver id (catalog.nubus_cards).
 value_t nubus_cards_list(void);
-// Teardown only if the trees describe `bus` (checkpoint-restore ordering:
-// the new machine's tree is built before the old machine is destroyed).
-void nubus_objects_teardown_owned(nubus_bus_t *bus);
 
-// The framebuffer node object of the active (primary-display) card, or NULL —
-// the target of the `machine.screen.source` reference edge.  Re-resolved on
-// demand so a card swap can never leave it dangling.
-struct object *nubus_active_framebuffer_object(void);
+// VBL fan-out: each of the machine's slot cards' ops->on_vbl, in slot order.
+// The slot holder's walk, which the family calls from its VBL trigger after
+// pulsing the glue-driven CA1 lines.
+void nubus_tick_vbl(config_t *cfg);
 
-// VBL fan-out.  Family code calls this from glue030_trigger_vbl after
-// pulsing the GLUE-driven CA1 lines; it iterates the slot table and
-// calls each populated card's ops->on_vbl().
-void nubus_tick_vbl(nubus_bus_t *bus);
-
-// /RESET fan-out.  system_reset_devices calls this on the 68k RESET
-// instruction; it resets each populated card to power-on via ops->reset.
-void nubus_reset(nubus_bus_t *bus);
-
-// Power-cycle fan-out (system_machine_power_cycle, ahead of the /RESET):
-// each populated card's ops->power_on, which drops what power loses (VRAM),
-// or for a card without one the bus default over its ops->vram (card.h).
-void nubus_power_on(nubus_bus_t *bus);
-
-// The seat of every declared slot as the bus seated it (its definite entry),
-// for the machine's description: at most `max`, the count returned.
-int nubus_seats(const nubus_bus_t *bus, slot_opts_t *out, int max);
-
-// The declaration ROM file the card in `slot` runs (bytes, size, the file it
-// came from), for the checkpoint to carry; false for no card or a generated
-// ROM.
-bool nubus_card_rom(const nubus_bus_t *bus, int slot, const uint8_t **data, size_t *size, const char **path);
+// NuBus /RESET from the bridge that drives it (BART's reset register): each
+// of the machine's slot cards to power-on via ops->reset.  The board's /RESET
+// net reaches the cards as objects (their class's reset).
+void nubus_reset_cards(config_t *cfg);
 
 #endif // NUBUS_H

@@ -20,6 +20,7 @@
 // right thing.
 
 #include "card.h"
+#include "card_slots.h"
 #include "config_space.h"
 #include "display.h"
 #include "pci.h"
@@ -93,12 +94,11 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
     (void)device;
 }
 
-void pci_objects_build(pci_root_t *root) {
-    (void)root;
-}
-void pci_objects_teardown(void) {}
-void pci_objects_teardown_owned(pci_root_t *root) {
-    (void)root;
+// The machine's slots: none in this rig.
+card_slot_t *card_slot_find(struct config *cfg, int number) {
+    (void)cfg;
+    (void)number;
+    return NULL;
 }
 
 // The card reads the scheduler only for Input Status 1, and only when cfg->scheduler is set;
@@ -119,7 +119,6 @@ uint64_t scheduler_cpu_cycles(scheduler_t *s) {
 #define WIN_BASE  0x00FE0000u // the mirror, at the top of the aperture
 #define WIN_MMIO  0x00018000u // $B8000 within the mirror
 
-static pci_root_t *g_root;
 static pci_bus_t *g_bus;
 static pci_device_t *g_dev;
 static const memory_interface_t *g_win;
@@ -128,6 +127,12 @@ static void *g_wctx;
 static machine_substrate_t g_substrate;
 static hw_profile_t g_profile;
 static config_t g_cfg;
+
+// Bandit reverses its eight byte lanes for a little-endian client.
+static bool lanes_reversed(void *ctx) {
+    (void)ctx;
+    return true;
+}
 
 // A little-endian PowerPC does not reorder bytes: it XORs the low three address bits of every
 // access with 8 - size, and the bridge's lane reversal undoes it.  These four helpers apply the
@@ -196,14 +201,12 @@ static void cfg_write32(uint32_t reg, uint32_t value) {
 static void rig_setup(void) {
     g_profile.substrate = &g_substrate;
     g_cfg.machine = &g_profile;
-    g_root = pci_root_create(&g_cfg);
-    g_bus = pci_bus_create(g_root, "bandit1", 1);
+    g_bus = pci_bus_create(&g_cfg, "bandit1", 1);
     pci_bus_add_window(g_bus, PCI_SPACE_MEM, WIN_MAP, WIN_SIZE, WIN_MAP, 0xFFFFFFFFu, "pci-mem");
     pci_bus_add_window(g_bus, PCI_SPACE_IO, WIN_MAP + WIN_SIZE, 0x10000u, 0, 0xFFFFu, "pci-io");
-    // Bandit reverses its eight byte lanes for a little-endian client.
-    pci_bus_set_lane_reverse(g_bus, true);
+    pci_bus_set_lane_source(g_bus, lanes_reversed, NULL);
 
-    g_dev = pci_card_construct(&cirrus_54m30_kind, g_bus, 0, &g_cfg, NULL, &(slot_opts_t){.slot = 1});
+    g_dev = pci_card_construct(&cirrus_54m30_kind, g_bus, 0, &g_cfg, NULL, 0, &(slot_opts_t){.slot = 1});
     ASSERT_TRUE(g_dev != NULL);
     pci_bus_add_device(g_bus, g_dev, 15);
 
@@ -228,11 +231,8 @@ static void rig_setup(void) {
 }
 
 static void rig_teardown(void) {
-    pci_root_delete(g_root); // tears the card down; the rig seated it, so the rig frees it
-    if (g_dev && g_dev->priv_owned)
-        free(g_dev->priv);
-    free(g_dev);
-    g_root = NULL;
+    pci_bus_delete(g_bus); // takes the card off the bus; the rig built it, so the rig frees it
+    pci_device_free(g_dev, &g_cfg);
     g_bus = NULL;
     g_dev = NULL;
 }

@@ -342,7 +342,7 @@ static const class_desc_t machine_indexed_entry_class = {
 
 static const collection_desc_t machine_indexed_entries = {
     .entry = &machine_indexed_entry_class,
-    .by_index = {.get = machine_indexed_get, .slots = 4},
+    .by_index = {.get = machine_indexed_get, .slots = 16},
 };
 
 static const member_t machine_indexed_members[] = {

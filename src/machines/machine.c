@@ -30,6 +30,7 @@
 #include "value.h"
 #include "vrom.h"
 #include "nubus/card.h"
+#include "pci/cards/sym53c8xx.h"
 #include "pci/pci.h"
 
 LOG_USE_CATEGORY_NAME("system");
@@ -253,31 +254,43 @@ const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const 
     return p ? p->cdrom_drive : NULL;
 }
 
-// A card bus's checkpoint part: the bus and its drives.
-MACHINE_PART_SAVE(scsi_checkpoint, scsi_t)
-static void scsi_load_part(void *obj, checkpoint_t *cp) {
-    scsi_load((scsi_t *)obj, cp);
+// The storage id and the object name of the bus a card in slot N brings.
+static const char *const card_bus_names[CARD_SCSI_SLOTS] = {
+    "pci_0", "pci_1", "pci_2",  "pci_3",  "pci_4",  "pci_5",  "pci_6",  "pci_7",
+    "pci_8", "pci_9", "pci_10", "pci_11", "pci_12", "pci_13", "pci_14", "pci_15",
+};
+_Static_assert(CARD_SCSI_SLOTS <= 16, "card_bus_names names every card SCSI slot");
+
+// The sockets whose card brings a SCSI bus (a 53C825A), from the slots' plan.
+// Only a socket: a soldered controller is wired to the board's own bus.
+static bool card_brings_bus(const pci_slot_plan_t *plan) {
+    const pci_slot_decl_t *d = plan->decl;
+    return d->kind == PCI_SLOT_SOCKET && d->slot > 0 && d->slot < CARD_SCSI_SLOTS && plan->kind && !plan->rom_missing &&
+           plan->kind->brings_scsi_bus;
 }
 
-void machine_card_scsi_buses(struct config *cfg, checkpoint_t *cp) {
+void machine_card_scsi_bus_children(struct object_emit *e, const machine_build_params_t *p) {
+    pci_slot_plan_t plan[MACHINE_SLOTS_MAX];
+    int n = pci_plan_slots(p->profile->pci_slots, p->opts, plan, MACHINE_SLOTS_MAX);
+    for (int i = 0; i < n; i++) {
+        if (!card_brings_bus(&plan[i]))
+            continue;
+        object_emit_with(e, card_bus_names[plan[i].decl->slot], &scsi_class, &machine_scsi_build_ops,
+                         sizeof(machine_scsi_params_t), &(machine_scsi_params_t){0});
+    }
+}
+
+void machine_card_scsi_buses_connect(struct config *cfg, struct object *machine) {
     for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
-        // Only a socket: a soldered controller is wired to the board's own bus.
-        if (d->kind != PCI_SLOT_SOCKET || d->slot >= CARD_SCSI_SLOTS)
+        if (d->kind != PCI_SLOT_SOCKET || d->slot <= 0 || d->slot >= CARD_SCSI_SLOTS)
             continue;
-        const pci_card_kind_t *kind = pci_seated_kind(cfg->pci, d->slot);
-        pci_device_t *dev = pci_slot_device(cfg->pci, d->slot);
-        if (!kind || !dev || !kind->attach_scsi_bus)
+        scsi_t *bus = machine_built_child(cfg, machine, card_bus_names[d->slot]);
+        sym53c8xx_t *chip = sym53c8xx_from_device(pci_slot_device(cfg, d->slot));
+        if (!bus || !chip)
             continue;
-        // The storage id and the object name.  Static: the bus object keeps
-        // the pointer, not a copy.
-        static char names[CARD_SCSI_SLOTS][8];
-        char *name = names[d->slot];
-        snprintf(name, sizeof names[0], "pci_%d", d->slot);
-        scsi_t *bus = machine_scsi_bus_init(cfg, name);
-        machine_part_obj(cfg, cp, name, scsi_checkpoint_part, scsi_load_part, bus);
         cfg->card_scsi[d->slot] = bus;
-        kind->attach_scsi_bus(dev, bus);
-        LOG(1, "%s: SCSI bus of the card in %s", name, d->label ? d->label : "the slot");
+        sym53c8xx_attach_bus(chip, bus);
+        LOG(1, "%s: SCSI bus of the card in %s", card_bus_names[d->slot], d->label ? d->label : "the slot");
     }
 }
 

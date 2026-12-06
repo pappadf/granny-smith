@@ -71,7 +71,7 @@ above `$87` is unknown, so the window is kept minimal.
 
 Both are claimed for every declared connector, plus the slot-`$E` standard
 window for the PDS.  Each is registered as an *empty* window before
-`nubus_init` runs; a seated card's own regions then overlay the pages it
+`nubus_map_slots` maps the slots' cards; a card's regions then overlay the pages it
 answers, and everything left over faults.
 
 ## Faults are the contract

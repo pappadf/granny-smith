@@ -13,6 +13,7 @@
 
 #include "addr_format.h"
 #include "alias.h"
+#include "card_slots.h"
 #include "codec.h"
 #include "common.h"
 #include "cpu.h"
@@ -28,10 +29,8 @@
 #include "log_categories.h"
 #include "memory.h"
 #include "mmu.h"
-#include "nubus.h"
 #include "object.h"
 #include "object_order.h"
-#include "pci.h"
 #include "scheduler.h"
 #include "shell.h"
 #include "storage_util.h"
@@ -3820,8 +3819,7 @@ static DEF_GETTER(screen_attr_par_h) {
 static struct object *screen_source_lookup(struct object *self, const char *name) {
     (void)self;
     (void)name;
-    struct object *pci_fb = pci_active_framebuffer_object();
-    return pci_fb ? pci_fb : nubus_active_framebuffer_object();
+    return card_slots_framebuffer(system_running());
 }
 
 static const arg_decl_t screen_save_args[] = {

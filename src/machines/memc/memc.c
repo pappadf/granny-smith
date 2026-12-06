@@ -617,7 +617,7 @@ static void *memc_construct(struct object *self, const void *params, config_t *c
         return NULL;
     quadra040_io_bind(cfg);
     memc_memory_layout(cfg);
-    quadra040_build_finish(cfg, machine_build_checkpoint());
+    quadra040_build_finish(cfg);
     return st;
 }
 

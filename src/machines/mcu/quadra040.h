@@ -141,7 +141,7 @@ void quadra040_turbo_scsi(config_t *cfg, struct scsi_53c96 *scsi96_ext);
 // The construction suffix: NuBus (the declared slot cards), their host
 // regions projected into the page table, the I/O table checked and the
 // debugger.  The cold-boot IRQ state is the family connect's.
-void quadra040_build_finish(config_t *cfg, checkpoint_t *cp);
+void quadra040_build_finish(config_t *cfg);
 
 // Idle levels of the lines every board parks the same way: VIA1 port A to
 // `via1_pa` (the identity straps), VIA1 CA1/CB1 high, VIA2 port A (the

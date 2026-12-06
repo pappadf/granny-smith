@@ -27,8 +27,7 @@
 struct adb;
 typedef struct adb adb_t;
 
-struct nubus_bus;
-typedef struct nubus_bus nubus_bus_t;
+struct card_slot;
 
 // The machine's mutable runtime state, kept apart from the fields that say
 // what the machine is made of: written by interrupt sources and read on
@@ -76,10 +75,12 @@ struct config {
     int n_built, cap_built;
     struct machine_indexed {
         struct object *node;
-        struct object *entry[4];
-    } indexed[4]; // the entries of indexed nodes, scsi[n] say (machine_indexed_node)
+        struct object *entry[16];
+    } indexed[8]; // the entries of indexed nodes, scsi[n] say (machine_indexed_node)
     int n_indexed;
-    struct object *slot_holder[2][4]; // what decodes each expansion bus's slots (machine_set_slot_holder)
+    // The machine's expansion slots by slot number (card_slots.h): each slot
+    // object's record, which reaches its card.  NULL where none is declared.
+    struct card_slot *card_slot[MACHINE_SLOTS_MAX];
 
     // Core CPU and memory subsystems.  The main CPU is a tagged handle:
     // cpu_arch discriminates, and exactly one of
@@ -110,18 +111,9 @@ struct config {
     // Runtime state (system_runtime_t above)
     system_runtime_t rt;
 
-    // NuBus subsystem. NULL on machines without NuBus.
-    nubus_bus_t *nubus;
-
-    // PCI subsystem (one root, one bus per host bridge).  NULL on machines
-    // without PCI.  Declared by struct tag: core/peripherals/pci/pci.h is
-    // a machine-side include, and this header must not drag it in (its
-    // sibling card.h would shadow the NuBus one).
-    struct pci_root *pci;
-
     // The SCSI bus each PCI slot card that brings one owns, by slot number
-    // (machine_card_scsi_buses).  NULL where the slot holds no such card.
-    // Freed after the PCI root, so a card never outlives its bus.
+    // (the bus the family declares beside the card; its connect hands it to
+    // the card).  NULL where the slot holds no such card.
     scsi_t *card_scsi[CARD_SCSI_SLOTS];
 };
 

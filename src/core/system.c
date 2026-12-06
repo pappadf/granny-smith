@@ -12,6 +12,7 @@
 #include "adb.h"
 #include "appletalk.h"
 #include "build_id.h"
+#include "card_slots.h"
 #include "checkpoint.h"
 #include "checkpoint_images.h"
 #include "checkpoint_machine.h"
@@ -32,9 +33,7 @@
 #include "media_ejected.h"
 #include "memory.h"
 #include "mouse.h"
-#include "nubus.h"
 #include "out.h"
-#include "pci.h"
 #include "platform_hooks.h"
 #include "ppc.h" // ppc_debug_if (the PPC main-CPU debug seam)
 #include "rom.h"
@@ -346,12 +345,9 @@ void system_machine_power_cycle(void) {
     // State a power-up initialises and /RESET does not (machine_profile.h).
     if (cfg->machine && cfg->machine->substrate->power_on)
         cfg->machine->substrate->power_on(cfg);
-    // NuBus cards lose their VRAM as main RAM does (a board's built-in video
-    // is its substrate's power_on).
-    if (cfg->nubus)
-        nubus_power_on(cfg->nubus);
-    if (cfg->pci)
-        pci_power_on(cfg->pci); // and PCI display devices theirs
+    // Expansion cards lose their VRAM as main RAM does (a board's built-in
+    // video is its substrate's power_on).
+    card_slots_power_cycle(cfg);
     system_machine_reset();
 }
 
@@ -378,11 +374,9 @@ void system_reset_common_devices(config_t *cfg) {
     // Overlay output goes high, which is why the ROM overlay comes back), the
     // RTC (its /CE floats once VIA1 lets go of PB2), the SCC and the floppy
     // chip ("MC68000, VIA, SWIM, SCC, SCSI, BBU")
+    // The expansion cards are on the net as well: each card's class resets
+    // it (NuBus /RESET, PCI RST#).
     object_reset_tree(machine_object());
-    if (cfg->nubus)
-        nubus_reset(cfg->nubus); // each populated card → power-on state
-    if (cfg->pci)
-        pci_reset(cfg->pci); // PCI RST#, on the same net
 }
 
 // Level 1 -- the 68k RESET opcode asserts the peripheral reset line.
@@ -518,9 +512,7 @@ display_t *system_display(void) {
     config_t *cfg = global_emulator;
     if (!cfg || !cfg->machine)
         return NULL;
-    display_t *connected = cfg->nubus ? nubus_connected_display(cfg->nubus) : NULL;
-    if (!connected && cfg->pci)
-        connected = pci_connected_display(cfg->pci);
+    display_t *connected = card_slots_display(cfg);
     if (connected)
         return connected;
     return cfg->machine->substrate->display ? cfg->machine->substrate->display(cfg) : NULL;
@@ -1306,16 +1298,6 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     else
         adb_bus_describe(substrate ? substrate->input_label : NULL, substrate ? substrate->input_doc : NULL);
 
-    // The expansion buses' slot trees (machine.nubus.slot[N], machine.pci.
-    // slot[N]) -- and with them machine.screen.source -- project this
-    // machine's cards.  They are process state, so they change here, never
-    // while a machine is being built.  Before root_install, which attaches the
-    // bus nodes they register.
-    if (cfg->nubus)
-        nubus_objects_build(cfg->nubus);
-    if (cfg->pci)
-        pci_objects_build(cfg->pci);
-
     // Stand up the object-model root: attaches stub classes for
     // cpu/memory/scheduler/machine/shell/storage so `eval` can read
     // runtime state.
@@ -1413,29 +1395,10 @@ void system_destroy(config_t *config) {
     host_input_delete(config->host_input);
     config->host_input = NULL;
 
-    // Tear down the expansion buses before the peripherals, so cards --
-    // which hold pointers to devices the substrate owns -- free cleanly
-    // first.  NuBus cards hold cfg->via2 and friends; the Network
-    // Servers' two 53C825As borrow machine.scsi and machine.scsi2, so a card
-    // outliving its bus is a use-after-free either way.  Both are no-ops
-    // when the machine has no such bus.
-    //
-    // The order BETWEEN the two is not load-bearing: no profile declares
-    // both nubus_slots and pci_slots, so a machine has at most one of
-    // these.  Do not read a dependency into it.
-    if (config->pci) {
-        pci_root_delete(config->pci);
-        config->pci = NULL;
-    }
-    // The buses PCI slot cards brought: their cards are gone, now them.
-    for (int i = 0; i < CARD_SCSI_SLOTS; i++) {
-        scsi_delete(config->card_scsi[i]);
-        config->card_scsi[i] = NULL;
-    }
-    if (config->nubus) {
-        nubus_delete(config->nubus);
-        config->nubus = NULL;
-    }
+    // The expansion slots and their cards are objects of the machine's tree,
+    // which the build engine destroys with it; so are the buses PCI slot cards
+    // brought.
+    memset(config->card_scsi, 0, sizeof config->card_scsi);
 
     // Delegate machine-specific teardown to the profile
     machine_teardown_bracket(config);
@@ -1833,16 +1796,12 @@ static void write_description(config_t *cfg, checkpoint_t *cp) {
     const uint8_t *card_rom[MACHINE_SLOTS_MAX] = {0};
     memset(d.slots, 0, sizeof d.slots);
     memset(d.slot_roms, 0, sizeof d.slot_roms);
-    d.n_slots = cfg->nubus ? nubus_seats(cfg->nubus, d.slots, MACHINE_SLOTS_MAX)
-                : cfg->pci ? pci_seats(cfg->pci, d.slots, MACHINE_SLOTS_MAX)
-                           : 0;
+    d.n_slots = card_slots_seats(cfg, d.slots, MACHINE_SLOTS_MAX);
     for (int slot = 1, r = 0; slot < MACHINE_SLOTS_MAX; slot++) {
         const uint8_t *data = NULL;
         size_t size = 0;
         const char *path = NULL;
-        bool has = cfg->nubus ? nubus_card_rom(cfg->nubus, slot, &data, &size, &path)
-                   : cfg->pci ? pci_slot_rom(cfg->pci, slot, &data, &size)
-                              : false;
+        bool has = card_slots_rom(cfg, slot, &data, &size, &path);
         if (!has)
             continue;
         slot_rom_desc_t *e = &d.slot_roms[r];
@@ -2241,19 +2200,3 @@ int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id) {
 
 // Create a blank SCSI hard-disk image sized per `size_str` (a drive
 // model, human size, or byte count). Returns 0 / negative.
-
-// The node that decodes a bus's slots (see machine_profile.h).
-struct object *machine_slot_holder(config_t *cfg, int kind, int bus) {
-    if (!cfg || kind < 0 || kind >= MACHINE_SLOTS_KINDS || bus < 0 || bus >= MACHINE_SLOT_BUSES)
-        return NULL;
-    return cfg->slot_holder[kind][bus];
-}
-
-// Name the node that decodes a bus's slots (see machine_profile.h).
-void machine_set_slot_holder(config_t *cfg, int kind, int bus, struct object *node) {
-    if (!cfg || kind < 0 || kind >= MACHINE_SLOTS_KINDS || bus >= MACHINE_SLOT_BUSES)
-        return;
-    for (int b = 0; b < MACHINE_SLOT_BUSES; b++)
-        if (bus < 0 || b == bus)
-            cfg->slot_holder[kind][b] = node;
-}

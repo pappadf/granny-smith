@@ -262,8 +262,10 @@ static int iici_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
     // tables govern slot space -- and they map the built-in video's screen
     // base $FBB08000 to Bank A, which an identity TT1 would bypass.
 
-    cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, checkpoint);
-    st->video_card = nubus_card(cfg->nubus, 0xB);
+    // Slot space: the cards' windows, once the PMMU that resolves them
+    // exists; the built-in video is slot $B's card
+    nubus_map_slots(cfg);
+    st->video_card = nubus_slot_card(cfg, 0xB);
     assert(st->video_card != NULL);
     builtin_rbv_video_set_rbv(st->video_card, mdu(cfg)->devs.rbv);
     // The RBV scans its frame buffer out of the BOTTOM of Bank A -- physical 0,

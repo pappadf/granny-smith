@@ -703,11 +703,14 @@ void tnt_hh_init(config_t *cfg);
 
 // Build all bridge instances (per the board's bandit_count): the config
 // ports, one generic PCI bus per bridge, each bridge's own device-11
-// header and the PCI memory windows the buses claim.  Requires cfg->pci.
+// header and the PCI memory windows the buses claim, each bus with the cards
+// of the slots behind its bridge.
 void tnt_bandit_init(config_t *cfg);
 void tnt_bandit_reset(config_t *cfg); // power-on: idle latches, straight lanes
-void tnt_bandit_modes_restored(config_t *cfg); // re-project restored mode registers onto the buses
-// The PCI memory windows, claimed AFTER pci_seat_slots(): which bridge
+void tnt_bandit_delete_bus(tnt_bandit_t *b); // the bridge object's destroy
+void tnt_bandit_bus_reset(config_t *cfg); // PCI RST# for the bridges' own devices
+void tnt_bandit_tick_vbl(config_t *cfg); // VBL to the slot cards
+// The PCI memory windows, claimed once the buses hold their cards: which bridge
 // owns $90000000 depends on whether the VCI bus seated anything.
 void tnt_bandit_claim_memory(config_t *cfg);
 
@@ -767,10 +770,15 @@ extern const builtin_video_desc_t tnt_platinum_video;
 // === control.c ==============================================================
 
 // Control is a registered PCI card kind ("tnt_control", BUILTIN attach):
-// the machine's slot table names it, and pci_seat_slots runs its factory,
-// which is what calls the three functions below.
+// the machine's slot table names it, the VCI slot is built with its card, and
+// the board starts it (tnt_control_start), which calls the three functions
+// below.
 void tnt_control_register_events(config_t *cfg); // event type (pre-start)
 int tnt_control_init(config_t *cfg, uint8_t sense); // VRAM, display, BAR backings; 0 on success
+// Control's card (built with the VCI slot) joins the board's state: VRAM,
+// display and BAR backings, at the sense its seat gave it.  0 on success.
+int tnt_control_start(config_t *cfg, pci_device_t *dev);
+pci_device_t *tnt_control_card(config_t *cfg); // Control's card, or NULL
 void tnt_control_reset(config_t *cfg); // power-on registers (VRAM survives)
 void tnt_control_update(config_t *cfg); // re-derive the display descriptor
 void tnt_control_teardown(config_t *cfg);

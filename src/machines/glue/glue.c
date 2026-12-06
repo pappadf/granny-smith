@@ -218,6 +218,8 @@ static void glue_children(const void *params, struct object_emit *e) {
     object_emit_child(e, "floppy", floppy_class_for(chip), &(floppy_params_t){.type = chip, .n_drives = drives});
     object_emit_with(e, "sound", sound_class_named("asc"), &machine_asc_build_ops, sizeof(asc_params_t),
                      &(asc_params_t){.mix = board->desc->asc_mix}); // the board's speaker fold
+    // The GLUE decodes slot space: machine.nubus holds the slots and their cards
+    object_emit_child(e, "nubus", &nubus_class, &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->opts});
 }
 
 // The board's own work once its devices exist -- the canonical
@@ -228,7 +230,6 @@ static void glue_children(const void *params, struct object_emit *e) {
 static void *glue_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
-    checkpoint_t *cp = machine_build_checkpoint();
     glue_t *g = calloc(1, sizeof *g);
     if (!g)
         return NULL;
@@ -256,7 +257,8 @@ static void *glue_construct(struct object *self, const void *params, config_t *c
     if (st->mmu->pmmu_model == MMU_PMMU_68030)
         st->mmu->tt1 = st->mmu->tt1_board = M68K_BOARD_TT1_NUBUS_SUPER;
 
-    cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, cp);
+    // Slot space: the cards' windows, once the PMMU that resolves them exists
+    nubus_map_slots(cfg);
     if (board->post_nubus)
         board->post_nubus(cfg);
 
@@ -407,7 +409,7 @@ static void glue_trigger_vbl(config_t *cfg) {
     // interrupt (VBL) request, WHICH IS SENT BY VIA2 TO VIA1."  Two different
     // interrupts; only one of them lands on a CA1 pin here.
     mac_vbl_pulse(glue(cfg)->core.via1);
-    nubus_tick_vbl(cfg->nubus);
+    nubus_tick_vbl(cfg);
     image_tick_all(cfg);
 }
 

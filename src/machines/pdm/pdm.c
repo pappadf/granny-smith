@@ -190,7 +190,7 @@ static void pdm_memory_layout(config_t *cfg) {
     // space, super slot space and the PDS slot-$E window — each of them
     // registered EMPTY, so an access no card answers takes the recoverable
     // transfer error the Slot Manager's probe expects.  Must run before
-    // nubus_init, whose cards overlay the pages they answer (bart.c).
+    // the slots' cards, which overlay the pages they answer (bart.c).
     //
     // Undecoded space outside those windows is not claimed by anything on
     // the board: AMIC's 40 us error there is documented as unrecoverable
@@ -459,8 +459,10 @@ static void pdm_children(const void *params, struct object_emit *e) {
                          &(machine_scsi_params_t){.bus_id = "scsi", .ncr53c96_hz = 20000000, .bus_master = true});
     if (bd->has_fast_scsi)
         object_emit_entry_at(e, "board.amic", "scsi", 1, &pdm_scsi_fast_class, NULL, 0, NULL);
-    if (p->profile->nubus_slots)
+    if (p->profile->nubus_slots) { // BART decodes slot space and holds the slots
         object_emit_child_at(e, "board", "nubus_bridge", &pdm_bart_class, NULL);
+        nubus_emit_slots(e, "board.nubus_bridge", p->profile->nubus_slots, p->opts);
+    }
 }
 
 // The board's own work once its devices exist: the typed pointers, the core
@@ -498,14 +500,10 @@ static void *pdm_construct(struct object *self, const void *params, config_t *cf
     pdm_amic_register_events(cfg);
     pdm_awacs_register_events(cfg);
     pdm_memory_layout(cfg);
-    struct object *bart = machine_built_node(cfg, self, "nubus_bridge");
-    if (bart)
-        machine_set_slot_holder(cfg, MACHINE_SLOTS_NUBUS, -1, bart);
 
-    // NuBus: the bus controller seats whatever cards the slots carry, and
-    // each card registers its own regions over the empty windows BART
-    // claimed in the layout.
-    cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, cp);
+    // NuBus: BART maps its slots' cards, their regions over the empty windows
+    // it claimed in the layout.
+    nubus_map_slots(cfg);
 
     // Presentation state, derived from the register file (a restore derives
     // it again once the file is loaded): the scanout descriptor over
@@ -581,15 +579,14 @@ static void pdm_bus_reset(config_t *cfg) {
     st->hmc->wait_state = false;
     pdm_hmc_remap(cfg);
     pdm_video_update(cfg); // blanked power-on raster follows the reset regs
-    system_reset_common_devices(cfg); // scsi, NuBus, PCI -- the same net
+    system_reset_common_devices(cfg); // scsi, NuBus -- the same net
 }
 
 // The AMIC-internal 60.15 Hz tick: VIA1 CA1 pulse.
 static void pdm_trigger_vbl(config_t *cfg) {
     via_pulse_c(pdm_st(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
     image_tick_all(cfg);
-    if (cfg->nubus)
-        nubus_tick_vbl(cfg->nubus);
+    nubus_tick_vbl(cfg);
 }
 
 // A NuBus card's /NMRQ.  The umbrella edge is AMIC's own business (the

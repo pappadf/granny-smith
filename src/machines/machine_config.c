@@ -402,7 +402,7 @@ static value_t check_card_buses(const hw_profile_t *p, const machine_build_opts_
                 card = d->default_card; // the socket's factory card
         }
         const pci_card_kind_t *k = card ? pci_card_find(card) : NULL;
-        if (!k || !k->attach_scsi_bus)
+        if (!k || !k->brings_scsi_bus)
             return bad(
                 "storage: \"%s\" needs a SCSI card in PCI slot %d (pci_card=sym53c825 or slots=\"%d=sym53c825\")",
                 b->label, slot, slot);
@@ -689,7 +689,7 @@ static int model_sockets(const hw_profile_t *p, socket_t *out, int max) {
 
 // The card class a kind presents: every NuBus kind with monitors is a
 // display card; a PCI kind says so itself.
-static const char *nubus_class(const nubus_card_kind_t *k) {
+static const char *nubus_card_group(const nubus_card_kind_t *k) {
     return k->monitors ? "display" : "other";
 }
 
@@ -827,7 +827,7 @@ static value_t nubus_card_entry(const nubus_card_kind_t *k, const char *id, cons
     value_map_builder_t *b = val_map_new();
     val_map_put(b, "id", val_str(id));
     val_map_put(b, "label", val_str(label));
-    val_map_put(b, "class", val_str(nubus_class(k)));
+    val_map_put(b, "class", val_str(nubus_card_group(k)));
     val_map_put(b, "fits", fits);
     if (variant_of)
         val_map_put(b, "variant_of", val_str(variant_of));
@@ -914,7 +914,7 @@ static value_t cards_value(const hw_profile_t *p, const socket_t *socks, int ns)
         val_map_put(b, "class", val_str(pci_class(*k)));
         val_map_put(b, "fits", vl_finish(&fits));
         // The card brings a SCSI bus of its own: storage bus "<its slot id>".
-        if ((*k)->attach_scsi_bus)
+        if ((*k)->brings_scsi_bus)
             val_map_put(b, "scsi_bus", val_bool(true));
         if ((*k)->requires_prom) {
             value_map_builder_t *r = val_map_new();

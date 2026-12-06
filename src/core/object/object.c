@@ -194,6 +194,10 @@ void object_set_owned_elsewhere(struct object *o) {
         o->owned_elsewhere = true;
 }
 
+bool object_owned_elsewhere(const struct object *o) {
+    return o && o->owned_elsewhere;
+}
+
 void object_set_name(struct object *o, const char *name) {
     if (o && name)
         o->name = name;

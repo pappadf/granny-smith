@@ -680,17 +680,12 @@ const pci_card_kind_t sym53c825_ch1_kind = {
 // adapter of the PC kind, with no FCode PROM, so Open Firmware and the Mac
 // OS leave it alone and an operating system with its own 53C8xx driver --
 // Windows NT's symc810.sys -- drives it.  It brings its own SCSI bus, which
-// the machine builds as "pci_<slot>" once the card is seated
-// (machine_card_scsi_buses) and hands over here.
+// the machine declares as "pci_<slot>" beside the card and gives it in its
+// connect (machine_card_scsi_buses_connect).
 static int sym825_socket_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts) {
     (void)opts;
     (void)rom;
     return sym825_init_for(dev, cfg, -1);
-}
-
-// Take the bus the machine built for this card.
-static void sym825_attach_scsi_bus(pci_device_t *dev, struct scsi *bus) {
-    sym53c8xx_attach_bus(sym53c8xx_from_device(dev), bus);
 }
 
 const pci_card_kind_t sym53c825_kind = {
@@ -701,5 +696,5 @@ const pci_card_kind_t sym53c825_kind = {
     .ops = &sym825_ops,
     .decl = &sym825_decl,
     .init = sym825_socket_init,
-    .attach_scsi_bus = sym825_attach_scsi_bus,
+    .brings_scsi_bus = true,
 };

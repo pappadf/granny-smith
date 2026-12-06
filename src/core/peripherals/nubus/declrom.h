@@ -15,6 +15,7 @@
 #define NUBUS_DECLROM_H
 
 #include "common.h"
+#include "machine_build_opts.h" // rom_image_t
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -175,15 +176,17 @@ bool declrom_layout_chip(const uint8_t *chip, size_t chip_size, uint8_t *bus_buf
 // registry the platform populated before boot (vrom.offer — see vrom.h),
 // tried in pick order (the catalog's preferred revision, then catalog order)
 // -- or, when `rom` is given (the slot's own file from the boot document),
-// that file alone.  Core never fabricates a search path.
+// that file alone; on a restore, `restored`, the ROM the checkpoint's
+// description carries (it must still be this card's).  Core never
+// fabricates a search path.
 // On success returns true, records the file and its Format-Block CRC on
 // `card` (machine.nubus.slot[N].card.declrom.path / .crc) and stores a
 // freshly-strdup'd copy of the path in *out_path (caller frees); on miss
 // returns false and leaves *out_path NULL.  Shared by every card with a real
 // ROM file (JMFB, 24AC, 8•24 GC, SE/30 built-in video).
 struct nubus_card;
-bool declrom_load_vrom_card(struct nubus_card *card, const char *card_id, const char *rom, uint8_t *bus_buf,
-                            size_t bus_size, char **out_path);
+bool declrom_load_vrom_card(struct nubus_card *card, const char *card_id, const char *rom, const rom_image_t *restored,
+                            uint8_t *bus_buf, size_t bus_size, char **out_path);
 
 // Install a BUILT-IN declaration ROM image (a gsvrom.h blob) into the tail
 // of the card's bus window, exactly as declrom_load_vrom_card lays out a
@@ -193,19 +196,19 @@ bool declrom_load_vrom_card(struct nubus_card *card, const char *card_id, const 
 bool declrom_install_builtin(struct nubus_card *card, const char *card_id, const uint8_t *chip, size_t chip_size,
                              uint8_t *bus_buf, size_t bus_size);
 
-// Seat a card's declaration ROM, the bus's step before ops->init for a kind
-// with declrom_bus_size (card.h): allocate card->declrom at that size, then
-// generate the substitute (opts->substitute; a generation failure leaves the
-// ROM zero-filled and declrom_size 0, and the card up) or load Apple's
-// through declrom_load_vrom_card.  Apple's ROM that cannot be loaded fails
-// the seat -- the buffer is freed and the slot stays empty -- unless the kind
-// falls back to its substitute (declrom_falls_back), which also flags
-// card->substitute and, on a restore, the checkpoint's error.  The bus owns
-// the buffer either way.
+// Seat a card's declaration ROM, its object's step before ops->init for a
+// kind with declrom_bus_size (card.h): allocate card->declrom at that size,
+// then generate the substitute (opts->substitute; a generation failure leaves
+// the ROM zero-filled and declrom_size 0, and the card up) or load Apple's
+// through declrom_load_vrom_card (`restored`: a restore's, from the
+// description).  Apple's ROM that cannot be loaded fails the seat -- the
+// buffer is freed -- unless the kind falls back to its substitute
+// (declrom_falls_back), which also flags card->substitute and, on a restore,
+// the checkpoint's error.  The card's object owns the buffer either way.
 struct nubus_card_kind;
 struct slot_opts;
 struct checkpoint;
 bool declrom_seat(struct nubus_card *card, const struct nubus_card_kind *kind, const struct slot_opts *opts,
-                  struct checkpoint *cp);
+                  const rom_image_t *restored, struct checkpoint *cp);
 
 #endif // NUBUS_DECLROM_H

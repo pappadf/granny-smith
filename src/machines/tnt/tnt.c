@@ -256,11 +256,9 @@ static int tnt_memory_layout(config_t *cfg, checkpoint_t *cp) {
     st->hh_interface.write_uint32 = hh_write32;
     memory_map_add(cfg->memory_map, TNT_HH_BASE, MEM_PAGE_SIZE, st->mc->name, &st->hh_interface, cfg);
 
-    // PCI: the root first (the bridges create their buses on it), then the
-    // bridges themselves — config ports, per-bridge bus, each bridge's own
-    // device-11 header and the PCI memory windows.
-    cfg->pci = pci_root_create(cfg);
-    pci_init(cfg->pci, cfg->machine->pci_slots);
+    // PCI: the bridges -- config ports, per-bridge bus with the cards its
+    // slots were built with, each bridge's own device-11 header and the PCI
+    // I/O windows.
     tnt_bandit_init(cfg);
 
     // The rest of the Chaos display-bus window, logged open bus until the
@@ -502,19 +500,18 @@ static void tnt_scsi0_port_init(config_t *cfg) {
     dbdma_set_port(tnt_st(cfg)->dbdma, 0, &port);
 }
 
-// Hand each fast/wide controller the bus it drives.  The two 53C825As are
-// PCI cards the slot table seated (slots 8 and 9 in the Network Server
-// profiles), so this runs after pci_seat_slots and after both bus objects
-// exist.  Channel 0 gets machine.scsi -- the bus every existing consumer
-// knows -- and channel 1 gets machine.scsi2.  A Macintosh board seats
-// neither card and this does nothing.
+// Hand each fast/wide controller the bus it drives (the machine's connect).
+// The two 53C825As are the cards of built-in slots (8 and 9 in the Network
+// Server profiles).  Channel 0 gets machine.scsi -- the bus every existing
+// consumer knows -- and channel 1 gets machine.scsi2.  A Macintosh board
+// seats neither card and this does nothing.
 static void tnt_fwscsi_attach(config_t *cfg) {
     struct scsi **bus = tnt_st(cfg)->fw_bus;
     for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
         // A 53C825A card in a socket brings its own bus (machine_card_scsi_buses).
         if (d->kind == PCI_SLOT_SOCKET)
             continue;
-        sym53c8xx_t *chip = sym53c8xx_from_device(pci_slot_device(cfg->pci, d->slot));
+        sym53c8xx_t *chip = sym53c8xx_from_device(pci_slot_device(cfg, d->slot));
         if (!chip)
             continue;
         if (chip->channel < 0 || chip->channel > 1) {
@@ -627,7 +624,6 @@ static void tnt_board_restored(void *ctx) {
     tnt_state_t *st = tnt_st(cfg);
     if (st->mc->board_restored)
         st->mc->board_restored(cfg); // the restored bank bases
-    tnt_bandit_modes_restored(cfg); // the buses are rebuilt, not restored
 }
 
 // Control and the on-board VRAM where the board has any.  A Network
@@ -686,12 +682,6 @@ static void tnt_io_restored(void *ctx) {
     config_t *cfg = ctx;
     tnt_swim3_bind(cfg);
     tnt_gc_recompute(cfg);
-}
-
-// A restore: every PCI device loaded its config header; its decode waits for
-// the bus windows, which the build made.
-static void tnt_pci_restored(void *ctx) {
-    pci_replay_decode(((config_t *)ctx)->pci);
 }
 
 // A restore: VIA1's outputs, the fabric's lines and the board video's
@@ -768,7 +758,13 @@ static void *tnt_bridge_construct(struct object *self, const void *params, confi
     (void)cfg;
     return calloc(1, sizeof(tnt_bandit_t));
 }
-static const object_build_ops_t tnt_bridge_build = {.construct = tnt_bridge_construct, .destroy = tnt_free_destroy};
+// The bridge and the bus its board made for it
+static void tnt_bridge_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    tnt_bandit_delete_bus(state);
+    free(state);
+}
+static const object_build_ops_t tnt_bridge_build = {.construct = tnt_bridge_construct, .destroy = tnt_bridge_destroy};
 
 static const class_desc_t tnt_bandit_class = {
     .build = &tnt_bridge_build,
@@ -958,6 +954,18 @@ static void tnt_children(const void *params, struct object_emit *e) {
         object_emit_child_at(e, "board.display_bridge", "display", &tnt_control_class, NULL);
     for (int k = 0; k < bd->bandit_count; k++)
         object_emit_entry_at(e, "board", "pci_bridge", k, &tnt_bandit_class, NULL, 0, NULL);
+    // The PCI slots, under the bridges that decode them, each with the card
+    // its seat names: pci_bridge[k] for Bandit k+1, the display bridge the VCI
+    // bus
+    if (bd->has_chaos)
+        pci_emit_slots(e, "board.display_bridge", TNT_PCI_BUS_VCI, p->profile->pci_slots, p->opts);
+    for (int k = 0; k < bd->bandit_count; k++) {
+        char place[32];
+        snprintf(place, sizeof place, "board.pci_bridge[%d]", k);
+        pci_emit_slots(e, place, k == 0 ? TNT_PCI_BUS_1 : TNT_PCI_BUS_2, p->profile->pci_slots, p->opts);
+    }
+    // The SCSI bus a card in a socket brings
+    machine_card_scsi_bus_children(e, p);
     const char *gc = "board.pci_bridge[0].gc";
     object_emit_child_at(e, "board.pci_bridge[0]", "gc", &tnt_gc_class, NULL);
     object_emit_child_at(e, gc, "nvram", &tnt_nvram_class, NULL);
@@ -1060,15 +1068,6 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
         st->fw_bus[1] = machine_built_child(cfg, self, "scsi2");
     }
     tnt_nvram_factory(cfg); // a checkpoint restores over it
-    // The bridges hold the PCI buses: pci_bridge[k] for Bandit k+1, the
-    // display bridge the VCI bus
-    for (int k = 0; k < bd->bandit_count; k++)
-        machine_set_slot_holder(cfg, MACHINE_SLOTS_PCI, k == 0 ? TNT_PCI_BUS_1 : TNT_PCI_BUS_2,
-                                machine_indexed_entry(cfg, board, "pci_bridge", k));
-    struct object *display_bridge = machine_built_node(cfg, self, "display_bridge");
-    if (display_bridge)
-        machine_set_slot_holder(cfg, MACHINE_SLOTS_PCI, TNT_PCI_BUS_VCI, display_bridge);
-
     // No 68k MMU owns this machine's page table, so host-backed regions
     // that core code registers on the bus map are filled through our filler.
     // Time: the 601's RTC input keeps the PDM 7.8336 MHz assumption until
@@ -1131,19 +1130,19 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
     if (tnt_memory_layout(cfg, cp) != 0)
         return NULL;
 
-    // The PCI slot walk: seats every device the machine's slot table names
-    // — Control (the BUILTIN video entry, whose factory allocates its VRAM
-    // and display) and any card the boot document names for a socket — then
-    // projects the whole topology into the object model.
-    pci_seat_slots(cfg->pci, cp);
+    // Control, where the VCI slot seats it (the BUILTIN video entry, or the
+    // 9500's stand-in): its card joins the board's state -- VRAM, display
+    // and the BAR backings.
+    pci_device_t *control = tnt_control_card(cfg);
+    if (control && tnt_control_start(cfg, control) != 0) {
+        machine_build_fail("Control's VRAM could not be allocated");
+        return NULL;
+    }
 
-    // The PCI memory windows come after the walk: $90000000 goes to Chaos
-    // or to Bandit 2 depending on whether the VCI bus seated anything.
+    // The PCI memory windows: $90000000 goes to Chaos or to Bandit 2
+    // depending on whether the VCI bus seated anything.
     tnt_bandit_claim_memory(cfg);
     machine_part_restored(cfg, cp, tnt_board_restored, cfg);
-    // Every PCI device read its config header with its own part; its decode
-    // waits for the bus windows, which exist now.
-    machine_part_restored(cfg, cp, tnt_pci_restored, cfg);
 
     machine_part_restored(cfg, cp, tnt_av_restored, cfg);
 
@@ -1175,12 +1174,6 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
     // (grand_central.c) and DBDMA channel 10, which simply goes unused
     // there along with TNT_INT_MESH.
     tnt_scsi0_port_init(cfg); // DBDMA ch-0 port (53C94 pdma)
-    // Hand each 53C825A its bus.  The controllers are PCI cards seated by
-    // the slot walk, so this runs after it — and after the buses exist,
-    // which is why it is here rather than in the card factory.
-    tnt_fwscsi_attach(cfg);
-    // And every card in a socket that brings a SCSI bus of its own.
-    machine_card_scsi_buses(cfg, cp);
 
     tnt_place_nodes(cfg);
 
@@ -1190,8 +1183,11 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
 }
 
 static void tnt_connect(struct object *self, config_t *cfg) {
-    (void)self;
     ppc_core_connect(cfg, &tnt_st(cfg)->core, &tnt_lowspeed);
+    // Each 53C825A its bus: the Network Servers' two soldered ones the
+    // board's, a card in a socket the one declared beside it.
+    tnt_fwscsi_attach(cfg);
+    machine_card_scsi_buses_connect(cfg, self);
 }
 
 // The family's state goes after its teardown (tnt_teardown)
@@ -1250,18 +1246,18 @@ static void tnt_bus_reset(config_t *cfg) {
     tnt_bandit_reset(cfg);
     // PCI RST# (every seated device's header back to power-on, dropping the
     // assigned BARs and with them the decode), NuBus and SCSI -- the shared
-    // fan-out, since they are all on the one net.
+    // fan-out, since they are all on the one net -- and the bridges' own
+    // devices.
     system_reset_common_devices(cfg);
+    tnt_bandit_bus_reset(cfg);
     tnt_gc_recompute(cfg);
 }
 
 // What the engine did not build, before it destroys what it did.
 static void tnt_teardown(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
-    // The PCI root is NOT deleted here: system_destroy owns both expansion
-    // buses and tears them down before calling this, which is what frees
-    // Control's VRAM and display buffers (its ops->teardown) and what puts
-    // the 53C825As in their graves before the buses they borrow.
+    // The slots and their cards are the engine's; Control's VRAM and display
+    // buffers are the board's (its video teardown).
     if (st && st->video->teardown)
         st->video->teardown(cfg);
 }
@@ -1280,7 +1276,7 @@ static void tnt_trigger_vbl(config_t *cfg) {
     via_pulse_c(tnt_st(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
     image_tick_all(cfg);
     tnt_st(cfg)->video->host_vbl(cfg);
-    pci_tick_vbl(cfg->pci);
+    tnt_bandit_tick_vbl(cfg);
 }
 
 // A PCI slot's strapped INTA-D line.  The slot table names the Grand
@@ -1289,7 +1285,7 @@ static void tnt_trigger_vbl(config_t *cfg) {
 // level-sensitive, which the interrupt block's mode-1 "interrupt on
 // change" semantics already handle, deassert edge included.
 static void tnt_pci_slot_irq(config_t *cfg, int slot, bool active) {
-    const pci_slot_decl_t *d = pci_slot_decl_get(cfg->pci, slot);
+    const pci_slot_decl_t *d = pci_slot_decl_find(cfg->machine->pci_slots, slot);
     if (!d || d->int_line <= 0) {
         LOG(1, "PCI slot %d asserted an interrupt but declares no line", slot);
         return;

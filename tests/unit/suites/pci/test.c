@@ -7,16 +7,17 @@
 // devices read all-ones and swallow writes; the type-0 header assembles
 // from the declaration; BAR sizing works by masked read-back for every BAR
 // kind; the command register gates the decode; the expansion-ROM BAR's
-// enable bit is honoured; bar_map fires exactly on real transitions; the
+// enable bit is honoured; the decode is the header's, whatever wrote it; the
 // bridge-window dispatcher routes to the right device and faults on
-// everything else; and the slot walk seats each socket from the boot
-// document's entry for it (cfg->build_opts), else its declared default.
+// everything else; and the slot plan seats each socket from the boot
+// document's entry for it, else its declared default.
 //
 // The empty-slot coverage in particular is the gap this suite closes: the
 // hand-rolled model it replaces was never unit-tested at all.
 
 #include "card.h"
 #include "card_registry.h"
+#include "card_slots.h"
 #include "config_space.h"
 #include "pci.h"
 #include "system_internal.h"
@@ -35,15 +36,15 @@ extern bool stub_prom_offered;
 // pci.c's card registry names the one registered driver by extern, exactly
 // as nubus.c names its own (the "explicit list, no linker constructors"
 // rule).  The real one lives in machines/tnt/control.c, which this suite
-// deliberately does not link — so it gets a factory-less stand-in.
+// deliberately does not link — so it gets a stand-in with no init.
 const pci_card_kind_t tnt_control_kind = {
     .id = "tnt_control", .display_name = "Control / Chaos on-board video", .attach = PCI_ATTACH_BUILTIN};
 // ...and the pluggable one, from core/peripherals/pci/cards/mach64gx.c, which
 // this suite also does not link (it would drag in the whole prom/object
 // stack).  requires_prom is kept true so the socket-fit rows below exercise a
-// card with a real ROM requirement; the factory is the counting one, so the
-// slot walk can be watched seating it.
-static pci_device_t *counting_factory(int slot_index, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts);
+// card with a real ROM requirement; its init is the counting one, so the slot
+// plan can be watched choosing it.
+static int counting_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts);
 // Two monitor rows, as the real card's carry them (the default first).
 static const nubus_monitor_t stub_mach64_monitors[] = {
     {.id = "13in_rgb", .monitor = "13in_rgb", .width = 640, .height = 480, .sense_code = 6},
@@ -56,7 +57,7 @@ const pci_card_kind_t mach64_gx_kind = {.id = "mach64_gx",
                                         .requires_prom = true,
                                         .card_class = "display",
                                         .monitors = stub_mach64_monitors,
-                                        .factory = counting_factory};
+                                        .init = counting_init};
 // ...and the beige G3's on-board Rage Pro, the same file's builtin variant.
 const pci_card_kind_t ati_rage_pro_kind = {.id = "ati_rage_pro",
                                            .display_name = "ATI 3D Rage Pro (on-board)",
@@ -101,7 +102,7 @@ const pci_card_kind_t voodoo2_kind = {.id = "voodoo2",
                                       .attach = PCI_ATTACH_PCI,
                                       .requires_prom = false,
                                       .card_class = "3d",
-                                      .factory = counting_factory,
+                                      .init = counting_init,
                                       .options = v2_stub_options,
                                       .accepts_option = v2_stub_accepts_option};
 // ...and its WebGPU variant: the same card, registered everywhere (a boot
@@ -188,14 +189,11 @@ void memory_write_bytes_slow(uint32_t addr, const uint8_t *bytes, uint32_t len) 
         memory_write_uint8_slow(addr + i, bytes[i]);
 }
 
-// The object model is exercised by the integration suites, not here.
-void pci_objects_build(pci_root_t *root) {
-    (void)root;
-}
-void pci_objects_teardown(void) {}
-
-void pci_objects_teardown_owned(pci_root_t *root) {
-    (void)root;
+// The machine's slots are exercised by the integration suites, not here.
+card_slot_t *card_slot_find(struct config *cfg, int number) {
+    (void)cfg;
+    (void)number;
+    return NULL;
 }
 
 static void stub_slot_irq(config_t *cfg, int slot, bool active) {
@@ -215,7 +213,20 @@ static config_t *test_cfg(void) {
     g_substrate.pci_slot_irq = stub_slot_irq;
     g_profile.substrate = &g_substrate;
     g_cfg.machine = &g_profile;
+    g_cfg.machine_context = &g_profile; // a built machine: its slot lines route
     return &g_cfg;
+}
+
+// The bridge's lane register, as the bus reads it (pci_bus_set_lane_source).
+static bool g_lanes_reversed;
+static bool lane_source(void *ctx) {
+    (void)ctx;
+    return g_lanes_reversed;
+}
+static void set_lanes(pci_bus_t *bus, bool on) {
+    pci_bus_set_lane_source(bus, lane_source, NULL);
+    g_lanes_reversed = on;
+    pci_bus_lane_changed(bus);
 }
 
 // --- A test device: two memory BARs, one I/O BAR, an expansion ROM ---------
@@ -298,27 +309,12 @@ static const memory_interface_t region_iface = {
     .write_uint32 = region_write32,
 };
 
-// bar_map observations
-static int g_map_calls;
-static int g_last_map_bar;
-static uint32_t g_last_map_base;
-static bool g_last_map_on;
-
-static void test_bar_map(pci_device_t *dev, int bar, uint32_t base, bool on) {
-    (void)dev;
-    g_map_calls++;
-    g_last_map_bar = bar;
-    g_last_map_base = base;
-    g_last_map_on = on;
-}
-
 static const char *test_name(const pci_device_t *dev) {
     (void)dev;
     return "test device";
 }
 
 static const pci_device_ops_t test_ops = {
-    .bar_map = test_bar_map,
     .name = test_name,
 };
 
@@ -329,7 +325,6 @@ static void device_reset(void) {
     memset(&g_regs, 0, sizeof(g_regs));
     memset(&g_vram, 0, sizeof(g_vram));
     memset(&g_io, 0, sizeof(g_io));
-    g_map_calls = 0;
     g_bus_errors = 0;
     g_dev.ops = &test_ops;
     g_dev.decl = &test_decl;
@@ -436,39 +431,52 @@ TEST(test_rom_bar) {
     ASSERT_TRUE(pci_cfg_read(&d, PCI_CFG_ROM_BAR) == 0u);
 }
 
-TEST(test_bar_map_transitions) {
+// The decode is the header's: a BAR answers where its latch says once the
+// command register enables its space, and nothing keeps a copy of either.
+TEST(test_decode_follows_the_header) {
+    config_t *cfg = test_cfg();
+    pci_bus_t *bus = pci_bus_create(cfg, "test", 0);
     device_reset();
+    pci_bus_add_device(bus, &g_dev, 13);
+    pci_bus_add_window(bus, PCI_SPACE_MEM, 0x80000000u, 0x10000000u, 0x80000000u, 0xFFFFFFFFu, "mem");
+    const memory_interface_t *mem_if = pci_bus_window_iface(bus, 0);
+    void *mem_ctx = pci_bus_window_ctx(bus, 0);
+
     // An assigned BAR does not decode until the command register enables
-    // its space — and the notification fires only on real transitions.
+    // its space.
     cfg_write_dword(&g_dev, PCI_CFG_BAR0, 0x80001000u);
-    ASSERT_EQ_INT(g_map_calls, 0);
     ASSERT_TRUE(!pci_cfg_bar_enabled(&g_dev, 0));
+    g_bus_errors = 0;
+    mem_if->read_uint8(mem_ctx, 0x1000u);
+    ASSERT_EQ_INT(g_bus_errors, 1);
 
     cfg_write_dword(&g_dev, PCI_CFG_COMMAND, PCI_CMD_MEM_SPACE);
-    ASSERT_EQ_INT(g_map_calls, 1);
-    ASSERT_EQ_INT(g_last_map_bar, 0);
-    ASSERT_EQ_INT((int)g_last_map_base, (int)0x80001000u);
-    ASSERT_TRUE(g_last_map_on);
+    mem_if->read_uint8(mem_ctx, 0x1004u);
+    ASSERT_EQ_INT(g_regs.reads, 1);
+    ASSERT_EQ_INT((int)g_regs.last_offset, 4);
 
-    // Re-writing the same value is not a transition.
-    int before = g_map_calls;
-    cfg_write_dword(&g_dev, PCI_CFG_BAR0, 0x80001000u);
-    ASSERT_EQ_INT(g_map_calls, before);
-
-    // Moving it is.  The bridge data port delivers a BAR one byte at a
-    // time, so an assignment that changes several lanes decodes at each
-    // intermediate base — exactly as the hardware does; what the model
-    // guarantees is that the FINAL state is right and that no transition
-    // goes unreported.
+    // Moving it moves the decode.  The bridge data port delivers a BAR one
+    // byte at a time, so an assignment that changes several lanes decodes at
+    // each intermediate base -- exactly as the hardware does.
     cfg_write_dword(&g_dev, PCI_CFG_BAR0, 0x82000000u);
-    ASSERT_TRUE(g_map_calls > before);
-    ASSERT_EQ_INT((int)g_last_map_base, (int)0x82000000u);
-    ASSERT_TRUE(g_last_map_on);
     ASSERT_EQ_INT((int)pci_cfg_bar_base(&g_dev, 0), (int)0x82000000u);
+    mem_if->read_uint8(mem_ctx, 0x02000008u);
+    ASSERT_EQ_INT(g_regs.reads, 2);
+    ASSERT_EQ_INT((int)g_regs.last_offset, 8);
+    g_bus_errors = 0;
+    mem_if->read_uint8(mem_ctx, 0x1000u);
+    ASSERT_EQ_INT(g_bus_errors, 1);
+
+    // A header written behind the decode's back (a checkpoint's) decodes as
+    // soon as the bus is told it changed.
+    g_dev.cfg.bar[0] = 0x83000000u;
+    pci_device_regions_changed(&g_dev);
+    mem_if->read_uint8(mem_ctx, 0x0300000Cu);
+    ASSERT_EQ_INT(g_regs.reads, 3);
+    ASSERT_EQ_INT((int)g_regs.last_offset, 12);
 
     // Clearing the space-enable gate undecodes it.
     cfg_write_dword(&g_dev, PCI_CFG_COMMAND, 0);
-    ASSERT_TRUE(!g_last_map_on);
     ASSERT_TRUE(!pci_cfg_bar_enabled(&g_dev, 0));
 
     // An I/O BAR is gated by the I/O bit, not the memory bit.
@@ -477,12 +485,12 @@ TEST(test_bar_map_transitions) {
     ASSERT_TRUE(!pci_cfg_bar_enabled(&g_dev, 2));
     cfg_write_dword(&g_dev, PCI_CFG_COMMAND, PCI_CMD_MEM_SPACE | PCI_CMD_IO_SPACE);
     ASSERT_TRUE(pci_cfg_bar_enabled(&g_dev, 2));
+    pci_bus_delete(bus);
 }
 
 TEST(test_absent_devices_read_all_ones) {
     config_t *cfg = test_cfg();
-    pci_root_t *root = pci_root_create(cfg);
-    pci_bus_t *bus = pci_bus_create(root, "test", 0);
+    pci_bus_t *bus = pci_bus_create(cfg, "test", 0);
     device_reset();
     pci_bus_add_device(bus, &g_dev, 13);
 
@@ -500,13 +508,12 @@ TEST(test_absent_devices_read_all_ones) {
     // Functions other than 0 are all-ones until a multi-function device
     // exists.
     ASSERT_TRUE(pci_bus_cfg_read(bus, 13, 1, PCI_CFG_ID) == 0xFFFFFFFFu);
-    pci_root_delete(root);
+    pci_bus_delete(bus);
 }
 
 TEST(test_window_dispatch_and_faults) {
     config_t *cfg = test_cfg();
-    pci_root_t *root = pci_root_create(cfg);
-    pci_bus_t *bus = pci_bus_create(root, "test", 0);
+    pci_bus_t *bus = pci_bus_create(cfg, "test", 0);
     device_reset();
     pci_bus_add_device(bus, &g_dev, 13);
     pci_bus_add_window(bus, PCI_SPACE_MEM, 0x80000000u, 0x10000000u, 0x80000000u, 0xFFFFFFFFu, "mem");
@@ -553,11 +560,11 @@ TEST(test_window_dispatch_and_faults) {
     ASSERT_EQ_INT(g_bus_errors, 1);
 
     // PCI RST# drops the command register, and with it the whole decode.
-    pci_reset(root);
+    pci_bus_reset(bus);
     g_bus_errors = 0;
     mem_if->read_uint32(mem_ctx, 0x1040u);
     ASSERT_EQ_INT(g_bus_errors, 1);
-    pci_root_delete(root);
+    pci_bus_delete(bus);
 }
 
 // Little-endian byte-lane reversal on a bridge window (pci.h): a host
@@ -569,8 +576,7 @@ TEST(test_window_dispatch_and_faults) {
 // little-endian firmware.)
 TEST(test_window_lane_reversal) {
     config_t *cfg = test_cfg();
-    pci_root_t *root = pci_root_create(cfg);
-    pci_bus_t *bus = pci_bus_create(root, "test", 0);
+    pci_bus_t *bus = pci_bus_create(cfg, "test", 0);
     device_reset();
     pci_bus_add_device(bus, &g_dev, 13);
     pci_bus_add_window(bus, PCI_SPACE_MEM, 0x80000000u, 0x10000000u, 0x80000000u, 0xFFFFFFFFu, "mem");
@@ -591,7 +597,7 @@ TEST(test_window_lane_reversal) {
     ASSERT_EQ_INT((int)g_regs.last_offset, 0x40);
 
     // Turn the reversal on and read the flag back.
-    pci_bus_set_lane_reverse(bus, true);
+    set_lanes(bus, true);
     ASSERT_TRUE(pci_bus_lane_reverse(bus));
 
     // A byte read at offset $1040 now reaches device offset $1040^7 = $1047.
@@ -615,12 +621,12 @@ TEST(test_window_lane_reversal) {
     ASSERT_EQ_INT((int)g_regs.last_value, 0x3412);
 
     // Back to straight lanes: the transform is gone and the flag clears.
-    pci_bus_set_lane_reverse(bus, false);
+    set_lanes(bus, false);
     ASSERT_TRUE(!pci_bus_lane_reverse(bus));
     mem_if->read_uint8(mem_ctx, 0x1040u);
     ASSERT_EQ_INT((int)g_regs.last_offset, 0x40);
 
-    pci_root_delete(root);
+    pci_bus_delete(bus);
 }
 
 // A device that decodes I/O at STRAPPED addresses, with no I/O BAR — the
@@ -631,8 +637,7 @@ TEST(test_window_lane_reversal) {
 // the whole thing exactly as it gates a BAR.
 TEST(test_fixed_region_sparse_decode) {
     config_t *cfg = test_cfg();
-    pci_root_t *root = pci_root_create(cfg);
-    pci_bus_t *bus = pci_bus_create(root, "test", 0);
+    pci_bus_t *bus = pci_bus_create(cfg, "test", 0);
     device_reset();
     pci_bus_add_device(bus, &g_dev, 13);
     pci_bus_add_window(bus, PCI_SPACE_IO, 0xF2000000u, 0x00800000u, 0, 0xFFFFu, "io");
@@ -707,15 +712,14 @@ TEST(test_fixed_region_sparse_decode) {
     mem_if->read_uint32(mem_ctx, 0x72ECu);
     ASSERT_EQ_INT(g_bus_errors, 1);
     ASSERT_EQ_INT(g_io.reads, 0);
-    pci_root_delete(root);
+    pci_bus_delete(bus);
 }
 
 // A mask of zero makes the match vacuous, which is how the same mechanism
 // expresses an ordinary contiguous legacy claim.
 TEST(test_fixed_region_contiguous) {
     config_t *cfg = test_cfg();
-    pci_root_t *root = pci_root_create(cfg);
-    pci_bus_t *bus = pci_bus_create(root, "test", 0);
+    pci_bus_t *bus = pci_bus_create(cfg, "test", 0);
     device_reset();
     pci_bus_add_device(bus, &g_dev, 13);
     pci_bus_add_window(bus, PCI_SPACE_IO, 0xF2000000u, 0x00800000u, 0, 0xFFFFu, "io");
@@ -734,13 +738,12 @@ TEST(test_fixed_region_contiguous) {
     io_if->read_uint8(io_ctx, 0x3E0u);
     ASSERT_EQ_INT(g_bus_errors, 2);
     ASSERT_EQ_INT(g_io.reads, 1);
-    pci_root_delete(root);
+    pci_bus_delete(bus);
 }
 
 TEST(test_slot_interrupts) {
     config_t *cfg = test_cfg();
-    pci_root_t *root = pci_root_create(cfg);
-    pci_bus_t *bus = pci_bus_create(root, "test", 0);
+    pci_bus_t *bus = pci_bus_create(cfg, "test", 0);
     device_reset();
     pci_bus_add_device(bus, &g_dev, 13);
     g_dev.slot_index = 2;
@@ -754,44 +757,31 @@ TEST(test_slot_interrupts) {
     pci_deassert_irq(&g_dev);
     ASSERT_EQ_INT(g_slot_irqs, 2);
     ASSERT_TRUE(!g_last_irq_active);
-    pci_root_delete(root);
+    pci_bus_delete(bus);
 }
 
 // --- Slot-table resolution ---------------------------------------------------
 
-static int g_factory_calls;
-static int g_factory_slots[8];
-static const char *g_factory_vram[8]; // each call's vram= option, or NULL
-static char g_factory_raster[8][16]; // each call's raster= option, or ""
-static char g_factory_monitor[8][NUBUS_MONITOR_ID_MAX]; // each call's monitor
-static int g_factory_sense[8]; // ...and the sense code its connector reads
+static int g_init_count;
+static int counting_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts) {
+    (void)dev, (void)cfg, (void)rom, (void)opts;
+    g_init_count++;
+    return 0;
+}
 
-static pci_device_t *counting_factory(int slot_index, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts) {
-    (void)cfg;
-    (void)rom;
-    if (g_factory_calls < 8) {
-        g_factory_slots[g_factory_calls] = slot_index;
-        g_factory_vram[g_factory_calls] = slot_opts_option(opts, "vram");
-        const char *raster = slot_opts_option(opts, "raster");
-        snprintf(g_factory_raster[g_factory_calls], sizeof g_factory_raster[0], "%s", raster ? raster : "");
-        snprintf(g_factory_monitor[g_factory_calls], sizeof g_factory_monitor[0], "%s", opts->monitor);
-        g_factory_sense[g_factory_calls] = opts->sense;
-    }
-    g_factory_calls++;
-    pci_device_t *d = (pci_device_t *)calloc(1, sizeof(pci_device_t));
-    if (!d)
-        return NULL;
-    d->ops = &test_ops;
-    d->decl = &test_decl;
-    pci_cfg_reset(d);
-    return d;
+// The plan's row for `slot`, or NULL.
+static const pci_slot_plan_t *plan_row(const pci_slot_plan_t *plan, int n, int slot) {
+    for (int i = 0; i < n; i++)
+        if (plan[i].decl->slot == slot)
+            return &plan[i];
+    return NULL;
 }
 
 // Two kinds so the fits-socket predicate has something to reject.
 static const pci_card_kind_t g_socket_kind = {
-    .id = "test_card", .display_name = "Test Card", .attach = PCI_ATTACH_PCI, .factory = counting_factory};
+    .id = "test_card", .display_name = "Test Card", .attach = PCI_ATTACH_PCI, .init = counting_init};
 static const pci_card_kind_t g_builtin_kind = {
-    .id = "test_builtin", .display_name = "Test Builtin", .attach = PCI_ATTACH_BUILTIN, .factory = counting_factory};
+    .id = "test_builtin", .display_name = "Test Builtin", .attach = PCI_ATTACH_BUILTIN, .init = counting_init};
 
 TEST(test_card_fits_socket) {
     pci_slot_decl_t socket = {.slot = 1, .kind = PCI_SLOT_SOCKET, .bus = 0, .device = 13};
@@ -806,74 +796,59 @@ TEST(test_card_fits_socket) {
     ASSERT_TRUE(!pci_card_fits_socket(&socket, NULL));
 }
 
-TEST(test_slot_walk) {
-    config_t *cfg = test_cfg();
+TEST(test_slot_plan) {
     static const pci_slot_decl_t slots[] = {
         {.slot = 1, .kind = PCI_SLOT_SOCKET, .label = "A1", .bus = 0, .device = 13, .int_line = 23},
         {.slot = 2, .kind = PCI_SLOT_SOCKET, .label = "B1", .bus = 0, .device = 14, .int_line = 24},
         {.slot = 3, .kind = PCI_SLOT_SOCKET, .label = "C1", .bus = 0, .device = 15, .int_line = 25},
         {0},
     };
-    pci_root_t *root = pci_root_create(cfg);
-    pci_bus_t *bus = pci_bus_create(root, "test", 0);
-    pci_init(root, slots);
+    machine_build_opts_t o = machine_build_opts_default();
+    pci_slot_plan_t plan[8];
 
     // A socket ships empty unless the boot document names a card for it, so
     // nothing is seated and the declarations are still visible.
-    g_factory_calls = 0;
-    pci_seat_slots(root, NULL);
-    ASSERT_EQ_INT(g_factory_calls, 0);
-    ASSERT_TRUE(pci_slot_decl_get(root, 2)->int_line == 24);
-    ASSERT_TRUE(pci_slot_decl_get(root, 9) == NULL);
-    ASSERT_TRUE(pci_bus_cfg_read(bus, 13, 0, PCI_CFG_ID) == 0xFFFFFFFFu);
-    pci_root_delete(root);
+    int n = pci_plan_slots(slots, &o, plan, 8);
+    ASSERT_EQ_INT(n, 3);
+    for (int i = 0; i < n; i++)
+        ASSERT_TRUE(plan[i].kind == NULL);
+    ASSERT_TRUE(pci_slot_decl_find(slots, 2)->int_line == 24);
+    ASSERT_TRUE(pci_slot_decl_find(slots, 9) == NULL);
 }
 
-// The slot walk seats what the boot document's entries say, slot by slot: a
-// named card, an emptied socket, and a socket the document says nothing about
-// (its declared default) -- and each factory gets its own slot's entry.
-TEST(test_slot_walk_seats_the_documents_entries) {
-    config_t *cfg = test_cfg();
+// The plan seats what the boot document's entries say, slot by slot: a named
+// card, an emptied socket, and a socket the document says nothing about (its
+// declared default) -- and each card gets its own slot's entry.
+TEST(test_slot_plan_seats_the_documents_entries) {
     static const pci_slot_decl_t slots[] = {
         {.slot = 1, .kind = PCI_SLOT_SOCKET, .label = "A1", .bus = 0, .device = 13, .default_card = "mach64_gx"},
         {.slot = 2, .kind = PCI_SLOT_SOCKET, .label = "B1", .bus = 0, .device = 14, .default_card = "mach64_gx"},
         {.slot = 3, .kind = PCI_SLOT_SOCKET, .label = "C1", .bus = 0, .device = 15},
         {0},
     };
-    cfg->build_opts = machine_build_opts_default();
-    cfg->build_opts.n_slots = 2;
-    cfg->build_opts.slots[0] = (slot_opts_t){.slot = 2, .empty = true};
-    cfg->build_opts.slots[1] =
-        (slot_opts_t){.slot = 3, .card = "mach64_gx", .n_options = 1, .options = {{"vram", "4m"}}};
-    pci_root_t *root = pci_root_create(cfg);
-    pci_bus_t *bus = pci_bus_create(root, "test", 0);
-    pci_init(root, slots);
+    machine_build_opts_t o = machine_build_opts_default();
+    o.n_slots = 2;
+    o.slots[0] = (slot_opts_t){.slot = 2, .empty = true};
+    o.slots[1] = (slot_opts_t){.slot = 3, .card = "mach64_gx", .n_options = 1, .options = {{"vram", "4m"}}};
+    pci_slot_plan_t plan[8];
 
     stub_prom_offered = true;
-    g_factory_calls = 0;
-    pci_seat_slots(root, NULL);
+    int n = pci_plan_slots(slots, &o, plan, 8);
     stub_prom_offered = false;
-    ASSERT_EQ_INT(g_factory_calls, 2);
-    ASSERT_EQ_INT(g_factory_slots[0], 1); // the default, no options
-    ASSERT_TRUE(g_factory_vram[0] == NULL);
-    ASSERT_EQ_INT(g_factory_slots[1], 3); // the document's card and option
-    ASSERT_TRUE(g_factory_vram[1] && strcmp(g_factory_vram[1], "4m") == 0);
-    ASSERT_TRUE(pci_slot_device(root, 2) == NULL); // emptied despite its default
-    ASSERT_TRUE(pci_bus_cfg_read(bus, 14, 0, PCI_CFG_ID) == 0xFFFFFFFFu);
-    pci_root_delete(root);
+    ASSERT_TRUE(plan_row(plan, n, 1)->kind == &mach64_gx_kind); // the default, no options
+    ASSERT_TRUE(slot_opts_option(&plan_row(plan, n, 1)->seat, "vram") == NULL);
+    ASSERT_TRUE(!plan_row(plan, n, 1)->entry.slot); // the description says nothing of it
+    ASSERT_TRUE(plan_row(plan, n, 2)->kind == NULL); // emptied despite its default
+    ASSERT_TRUE(plan_row(plan, n, 2)->entry.empty);
+    const pci_slot_plan_t *p3 = plan_row(plan, n, 3); // the document's card and option
+    ASSERT_TRUE(p3->kind == &mach64_gx_kind);
+    ASSERT_TRUE(strcmp(slot_opts_option(&p3->seat, "vram"), "4m") == 0);
+    ASSERT_EQ_INT(p3->entry.slot, 3);
 
     // A default card whose PROM nobody offers is not seated: the socket the
     // document says nothing about stays empty.
-    root = pci_root_create(cfg);
-    pci_bus_create(root, "test", 0);
-    pci_init(root, slots);
-    g_factory_calls = 0;
-    pci_seat_slots(root, NULL);
-    ASSERT_EQ_INT(g_factory_calls, 1);
-    ASSERT_EQ_INT(g_factory_slots[0], 3); // only the document's card
-    ASSERT_TRUE(pci_slot_device(root, 1) == NULL);
-    pci_root_delete(root);
-    cfg->build_opts = machine_build_opts_default();
+    n = pci_plan_slots(slots, &o, plan, 8);
+    ASSERT_TRUE(plan_row(plan, n, 1)->kind == NULL);
 }
 
 // The monitor reaches a card one way, its slot entry's `monitor`: the shared
@@ -898,35 +873,26 @@ TEST(test_monitor_is_checked_and_drives_the_sense) {
     e = (slot_opts_t){.slot = 1, .card = "mach64_gx", .monitor = "none"};
     ASSERT_TRUE(pci_slot_entry_check(slots, "test", &e, false, why, sizeof why));
 
-    // Seated: slot 1 with the 21" plugged in (its row's sense, 0), slot 2
+    // Planned: slot 1 with the 21" plugged in (its row's sense, 0), slot 2
     // naming no monitor (the first row, sense 6).
-    config_t *cfg = test_cfg();
-    cfg->build_opts = machine_build_opts_default();
-    cfg->build_opts.n_slots = 2;
-    cfg->build_opts.slots[0] = (slot_opts_t){.slot = 1, .card = "mach64_gx"};
-    card_entry_set_monitor(&cfg->build_opts.slots[0], card_monitor_row(stub_mach64_monitors, "21in_rgb"));
-    cfg->build_opts.slots[1] = (slot_opts_t){.slot = 2, .card = "mach64_gx"};
-    pci_root_t *root = pci_root_create(cfg);
-    pci_bus_create(root, "test", 0);
-    pci_init(root, slots);
+    machine_build_opts_t o = machine_build_opts_default();
+    o.n_slots = 2;
+    o.slots[0] = (slot_opts_t){.slot = 1, .card = "mach64_gx"};
+    card_entry_set_monitor(&o.slots[0], card_monitor_row(stub_mach64_monitors, "21in_rgb"));
+    o.slots[1] = (slot_opts_t){.slot = 2, .card = "mach64_gx"};
+    pci_slot_plan_t plan[8];
     stub_prom_offered = true;
-    g_factory_calls = 0;
-    pci_seat_slots(root, NULL);
+    int n = pci_plan_slots(slots, &o, plan, 8);
     stub_prom_offered = false;
-    ASSERT_EQ_INT(g_factory_calls, 2);
-    ASSERT_TRUE(strcmp(g_factory_monitor[0], "21in_rgb") == 0);
-    ASSERT_EQ_INT(g_factory_sense[0], 0);
-    ASSERT_TRUE(strcmp(g_factory_monitor[1], "13in_rgb") == 0);
-    ASSERT_EQ_INT(g_factory_sense[1], 6);
-    pci_root_delete(root);
-    cfg->build_opts = machine_build_opts_default();
+    ASSERT_TRUE(strcmp(plan_row(plan, n, 1)->seat.monitor, "21in_rgb") == 0);
+    ASSERT_EQ_INT(plan_row(plan, n, 1)->seat.sense, 0);
+    ASSERT_TRUE(strcmp(plan_row(plan, n, 2)->seat.monitor, "13in_rgb") == 0);
+    ASSERT_EQ_INT(plan_row(plan, n, 2)->seat.sense, 6);
 }
 
 // A card that raises its slot interrupt while it is built (a power-on
-// pending interrupt, say).  Through a factory the device has no slot and no
-// bus until the factory returns, so the request is dropped -- the bug class
-// NuBus's card.h documents for its old factories.  Through `init` the bus
-// has already made the device whole.
+// pending interrupt, say): through `init` the device is whole -- its slot
+// known -- while it is built.
 static int g_init_calls;
 static size_t g_init_priv_bytes; // how much zeroed priv the hook was handed
 static int irq_at_build_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts) {
@@ -939,12 +905,6 @@ static int irq_at_build_init(pci_device_t *dev, config_t *cfg, const rom_image_t
     pci_assert_irq(dev);
     return 0;
 }
-static pci_device_t *irq_at_build_factory(int slot_index, config_t *cfg, const rom_image_t *rom,
-                                          const slot_opts_t *opts) {
-    pci_device_t *d = counting_factory(slot_index, cfg, rom, opts);
-    pci_assert_irq(d);
-    return d;
-}
 static const pci_card_kind_t g_init_kind = {.id = "init_card",
                                             .attach = PCI_ATTACH_PCI,
                                             .ops = &test_ops,
@@ -952,8 +912,6 @@ static const pci_card_kind_t g_init_kind = {.id = "init_card",
                                             .priv_size = 64,
                                             .init = irq_at_build_init};
 static const pci_card_kind_t g_failing_init_kind = {.id = "failing_card", .attach = PCI_ATTACH_PCI};
-static const pci_card_kind_t g_old_factory_kind = {
-    .id = "old_card", .attach = PCI_ATTACH_PCI, .factory = irq_at_build_factory};
 
 static int fail_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts) {
     (void)dev, (void)cfg, (void)rom, (void)opts;
@@ -962,13 +920,12 @@ static int fail_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
 
 TEST(test_init_hook_builds_a_whole_device) {
     config_t *cfg = test_cfg();
-    pci_root_t *root = pci_root_create(cfg);
-    pci_bus_t *bus = pci_bus_create(root, "test", 0);
+    pci_bus_t *bus = pci_bus_create(cfg, "test", 0);
     slot_opts_t opts = {.slot = 3};
 
     g_slot_irqs = 0;
     g_init_calls = 0;
-    pci_device_t *dev = pci_card_construct(&g_init_kind, bus, 3, cfg, NULL, &opts);
+    pci_device_t *dev = pci_card_construct(&g_init_kind, bus, 3, cfg, NULL, 0, &opts);
     ASSERT_TRUE(dev != NULL);
     ASSERT_EQ_INT(g_init_calls, 1);
     ASSERT_TRUE(dev->ops == &test_ops && dev->decl == &test_decl);
@@ -977,22 +934,15 @@ TEST(test_init_hook_builds_a_whole_device) {
     ASSERT_EQ_INT(g_last_irq_slot, 3); // ...for its own slot
     pci_device_free(dev, cfg);
 
-    // The factory form cannot: the request is dropped.
-    g_slot_irqs = 0;
-    dev = pci_card_construct(&g_old_factory_kind, bus, 3, cfg, NULL, &opts);
-    ASSERT_TRUE(dev != NULL);
-    ASSERT_EQ_INT(dev->slot_index, 3); // known only once the factory returned
-    ASSERT_EQ_INT(g_slot_irqs, 0);
-    pci_device_free(dev, cfg);
-
     // A failing hook leaves nothing behind (ASan's leak check is the judge).
     pci_card_kind_t failing = g_failing_init_kind;
     failing.ops = &test_ops;
     failing.decl = &test_decl;
     failing.priv_size = 32;
     failing.init = fail_init;
-    ASSERT_TRUE(pci_card_construct(&failing, bus, 3, cfg, NULL, &opts) == NULL);
-    pci_root_delete(root);
+    // ...and the ROM it was handed goes with it.
+    ASSERT_TRUE(pci_card_construct(&failing, bus, 3, cfg, malloc(16), 16, &opts) == NULL);
+    pci_bus_delete(bus);
 }
 
 // The generic option check: an advertised value needs no card code, a key or
@@ -1018,37 +968,32 @@ TEST(test_option_check_is_data_driven) {
     ASSERT_EQ_INT(pci_card_option_payload(v2_stub_options, &e, "memory", 99), 99);
 }
 
-// A variant kind is built by its base card's factory with its defaults merged
-// in -- unless the slot's entry names the option itself -- and the slot keeps
-// the variant's identity.
+// A variant kind is built by its base card with its defaults merged in --
+// unless the slot's entry names the option itself -- and the slot keeps the
+// variant's identity.
 TEST(test_variant_builds_the_base_with_its_defaults) {
-    config_t *cfg = test_cfg();
     static const pci_slot_decl_t slots[] = {
         {.slot = 1, .kind = PCI_SLOT_SOCKET, .label = "A1", .bus = 0, .device = 13},
         {.slot = 2, .kind = PCI_SLOT_SOCKET, .label = "B1", .bus = 0, .device = 14},
         {.slot = 3, .kind = PCI_SLOT_SOCKET, .label = "C1", .bus = 0, .device = 15},
         {0},
     };
-    cfg->build_opts = machine_build_opts_default();
-    cfg->build_opts.n_slots = 3;
-    cfg->build_opts.slots[0] = (slot_opts_t){.slot = 1, .card = "voodoo2_webgpu"};
-    cfg->build_opts.slots[1] =
-        (slot_opts_t){.slot = 2, .card = "voodoo2_webgpu", .n_options = 1, .options = {{"raster", "thread"}}};
-    cfg->build_opts.slots[2] = (slot_opts_t){.slot = 3, .card = "voodoo2"};
-    pci_root_t *root = pci_root_create(cfg);
-    pci_bus_create(root, "test", 0);
-    pci_init(root, slots);
-    g_factory_calls = 0;
-    pci_seat_slots(root, NULL);
-    ASSERT_EQ_INT(g_factory_calls, 3);
-    ASSERT_TRUE(strcmp(g_factory_raster[0], "webgpu") == 0); // the variant's default
-    ASSERT_TRUE(strcmp(g_factory_raster[1], "thread") == 0); // the document's choice stands
-    ASSERT_TRUE(strcmp(g_factory_raster[2], "") == 0); // the base card: nothing merged
-    ASSERT_TRUE(pci_seated_kind(root, 1) == &voodoo2_webgpu_kind);
-    ASSERT_TRUE(pci_seated_kind(root, 3) == &voodoo2_kind);
-    ASSERT_EQ_INT(cfg->build_opts.slots[0].n_options, 0); // the document is not rewritten
-    pci_root_delete(root);
-    cfg->build_opts = machine_build_opts_default();
+    machine_build_opts_t o = machine_build_opts_default();
+    o.n_slots = 3;
+    o.slots[0] = (slot_opts_t){.slot = 1, .card = "voodoo2_webgpu"};
+    o.slots[1] = (slot_opts_t){.slot = 2, .card = "voodoo2_webgpu", .n_options = 1, .options = {{"raster", "thread"}}};
+    o.slots[2] = (slot_opts_t){.slot = 3, .card = "voodoo2"};
+    pci_slot_plan_t plan[8];
+    int n = pci_plan_slots(slots, &o, plan, 8);
+    const char *r1 = slot_opts_option(&plan_row(plan, n, 1)->seat, "raster");
+    const char *r2 = slot_opts_option(&plan_row(plan, n, 2)->seat, "raster");
+    ASSERT_TRUE(r1 && strcmp(r1, "webgpu") == 0); // the variant's default
+    ASSERT_TRUE(r2 && strcmp(r2, "thread") == 0); // the document's choice stands
+    ASSERT_TRUE(slot_opts_option(&plan_row(plan, n, 3)->seat, "raster") == NULL); // the base card: nothing merged
+    ASSERT_TRUE(plan_row(plan, n, 1)->kind == &voodoo2_webgpu_kind);
+    ASSERT_TRUE(plan_row(plan, n, 3)->kind == &voodoo2_kind);
+    ASSERT_EQ_INT(plan_row(plan, n, 1)->entry.n_options, 0); // the description is the document's entry
+    ASSERT_EQ_INT(o.slots[0].n_options, 0); // and the document is not rewritten
 }
 
 // pci_bus_is_populated is the whole question behind "which bridge decodes
@@ -1057,9 +1002,8 @@ TEST(test_variant_builds_the_base_with_its_defaults) {
 // that would otherwise want it actually seated anything.
 TEST(test_bus_population) {
     config_t *cfg = test_cfg();
-    pci_root_t *root = pci_root_create(cfg);
-    pci_bus_t *empty = pci_bus_create(root, "empty", 0);
-    pci_bus_t *seated = pci_bus_create(root, "seated", 1);
+    pci_bus_t *empty = pci_bus_create(cfg, "empty", 0);
+    pci_bus_t *seated = pci_bus_create(cfg, "seated", 1);
     device_reset();
 
     ASSERT_TRUE(!pci_bus_is_populated(empty));
@@ -1073,7 +1017,8 @@ TEST(test_bus_population) {
     // A NULL bus is "not populated" rather than a crash: a family asks this
     // about a bus its board may not have created at all.
     ASSERT_TRUE(!pci_bus_is_populated(NULL));
-    pci_root_delete(root);
+    pci_bus_delete(empty);
+    pci_bus_delete(seated);
 }
 
 // The capabilities pointer ($34) answers from the declaration; a device with
@@ -1122,8 +1067,7 @@ TEST(test_large_prefetchable_bar) {
         .rom_size = 0x20000u,
     };
     config_t *cfg = test_cfg();
-    pci_root_t *root = pci_root_create(cfg);
-    pci_bus_t *bus = pci_bus_create(root, "test", 0);
+    pci_bus_t *bus = pci_bus_create(cfg, "test", 0);
     device_reset();
     g_dev.decl = &rage128_geometry;
     pci_cfg_reset(&g_dev);
@@ -1166,7 +1110,7 @@ TEST(test_large_prefetchable_bar) {
     mem_if->read_uint32(mem_ctx, 0x00803FFCu);
     ASSERT_EQ_INT((int)g_io.last_offset, 0x3FFC);
 
-    pci_root_delete(root);
+    pci_bus_delete(bus);
 }
 
 // Bus mastering (pci_dma_read/write): the gate, the RAM fast path, the slow
@@ -1176,8 +1120,7 @@ TEST(test_bus_master_dma) {
     config_t *cfg = test_cfg();
     cfg->ram_size = DMA_RAM_SIZE;
     cfg->memory_map = (memory_map_t *)g_dma_ram; // only ever handed back to the stub
-    pci_root_t *root = pci_root_create(cfg);
-    pci_bus_t *bus = pci_bus_create(root, "test", 0);
+    pci_bus_t *bus = pci_bus_create(cfg, "test", 0);
     device_reset();
     for (uint32_t i = 0; i < DMA_RAM_SIZE; i++)
         g_dma_ram[i] = (uint8_t)i;
@@ -1223,7 +1166,7 @@ TEST(test_bus_master_dma) {
     ASSERT_EQ_INT(g_slow_reads, 4);
 
     // Lane reversal: PCI byte n of the transfer is host byte n^7.
-    pci_bus_set_lane_reverse(bus, true);
+    set_lanes(bus, true);
     ASSERT_EQ_INT((int)pci_dma_read(&g_dev, 0x300u, buf, 8), 8);
     ASSERT_TRUE(buf[0] == 0x07u && buf[7] == 0x00u);
     ASSERT_EQ_INT((int)pci_dma_write(&g_dev, 0x400u, pattern, 4), 4);
@@ -1231,7 +1174,7 @@ TEST(test_bus_master_dma) {
     g_slow_writes = 0;
     ASSERT_EQ_INT((int)pci_dma_write(&g_dev, 0xF3000000u, pattern, 1), 1);
     ASSERT_TRUE(g_slow_last_addr == 0xF3000007u);
-    pci_bus_set_lane_reverse(bus, false);
+    set_lanes(bus, false);
 
     // Clearing BUS_MASTER_EN again stops it.
     cfg_write_dword(&g_dev, PCI_CFG_COMMAND, 0);
@@ -1239,7 +1182,7 @@ TEST(test_bus_master_dma) {
 
     cfg->memory_map = NULL;
     cfg->ram_size = 0;
-    pci_root_delete(root);
+    pci_bus_delete(bus);
 }
 
 int main(void) {
@@ -1247,7 +1190,7 @@ int main(void) {
     RUN(test_command_masking);
     RUN(test_bar_sizing);
     RUN(test_rom_bar);
-    RUN(test_bar_map_transitions);
+    RUN(test_decode_follows_the_header);
     RUN(test_absent_devices_read_all_ones);
     RUN(test_window_dispatch_and_faults);
     RUN(test_window_lane_reversal);
@@ -1255,8 +1198,8 @@ int main(void) {
     RUN(test_fixed_region_contiguous);
     RUN(test_slot_interrupts);
     RUN(test_card_fits_socket);
-    RUN(test_slot_walk);
-    RUN(test_slot_walk_seats_the_documents_entries);
+    RUN(test_slot_plan);
+    RUN(test_slot_plan_seats_the_documents_entries);
     RUN(test_bus_population);
     RUN(test_capability_pointer);
     RUN(test_large_prefetchable_bar);

@@ -548,13 +548,24 @@ static const pci_config_decl_t control_decl = {
               },
 };
 
-static display_t *control_pci_display(pci_device_t *dev) {
-    return tnt_control_display((config_t *)dev->priv);
+// The device's own data: the machine whose board state Control's registers
+// and VRAM are, and the sense its built-in port reads (its seat's).
+typedef struct control_priv {
+    config_t *cfg;
+    uint8_t sense;
+} control_priv_t;
+
+static config_t *control_cfg(const pci_device_t *dev) {
+    return ((const control_priv_t *)dev->priv)->cfg;
 }
 
-// The VRAM a power cycle loses (the bus default, pci_power_on).
+static display_t *control_pci_display(pci_device_t *dev) {
+    return tnt_control_display(control_cfg(dev));
+}
+
+// The VRAM a power cycle loses (the slot's default power cycle).
 static size_t control_pci_vram(pci_device_t *dev, uint8_t **base) {
-    tnt_state_t *st = tnt_st((config_t *)dev->priv);
+    tnt_state_t *st = tnt_st(control_cfg(dev));
     *base = st->vram;
     return TNT_VRAM_SIZE;
 }
@@ -562,11 +573,6 @@ static size_t control_pci_vram(pci_device_t *dev, uint8_t **base) {
 static const char *control_pci_name(const pci_device_t *dev) {
     (void)dev;
     return "Control";
-}
-
-static void control_pci_teardown(pci_device_t *dev, config_t *cfg) {
-    (void)dev;
-    tnt_control_teardown(cfg);
 }
 
 // The guest physical address of the first displayed byte: the VRAM BAR's
@@ -589,11 +595,10 @@ uint64_t tnt_control_fb_base(config_t *cfg) {
 }
 
 static uint64_t control_pci_fb_base(pci_device_t *dev) {
-    return tnt_control_fb_base((config_t *)dev->priv);
+    return tnt_control_fb_base(control_cfg(dev));
 }
 
 static const pci_device_ops_t control_pci_ops = {
-    .teardown = control_pci_teardown,
     .display = control_pci_display,
     .fb_base = control_pci_fb_base,
     .vram = control_pci_vram,
@@ -603,17 +608,22 @@ static const pci_device_ops_t control_pci_ops = {
 // The card kind.  Control is soldered down, so it attaches BUILTIN and is
 // instantiable only where a machine's slot table names it — it can never
 // be offered on a socket (pci_card_fits_socket).
-// The device's state is the machine's own (priv_size 0: `priv` is cfg).
+// The device's registers and VRAM are the board's state (tnt_state_t), which
+// the board sets up once its own state exists (tnt_control_start); the card
+// keeps the machine and the sense its seat gives the port.
 static int control_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts) {
     (void)rom;
+    control_priv_t *p = dev->priv;
+    p->cfg = cfg;
+    p->sense = opts->sense;
+    return 0;
+}
+
+int tnt_control_start(config_t *cfg, pci_device_t *dev) {
     tnt_state_t *st = tnt_st(cfg);
-    dev->priv = cfg;
     st->control_dev = dev;
     tnt_control_register_events(cfg);
-    if (tnt_control_init(cfg, opts->sense) != 0) {
-        // The PCI layer logs and skips a failed build, so the machine
-        // comes up without built-in video rather than dereferencing NULL
-        // framebuffers on the first scanout.
+    if (tnt_control_init(cfg, ((control_priv_t *)dev->priv)->sense) != 0) {
         st->control_dev = NULL;
         return -1;
     }
@@ -650,6 +660,7 @@ const pci_card_kind_t tnt_control_kind = {
     .monitors = control_monitors,
     .ops = &control_pci_ops,
     .decl = &control_decl,
+    .priv_size = sizeof(control_priv_t),
     .init = control_init,
 };
 
@@ -882,6 +893,18 @@ const tnt_video_ops_t tnt_control_video = {
     .dac_peek = tnt_control_rad_peek,
     .dac_write = tnt_control_rad_write,
     .reset = tnt_control_reset,
+    .teardown = tnt_control_teardown,
     .restored = control_restored,
     .host_vbl = tnt_control_host_vbl,
 };
+
+// The card the VCI slot seats as Control, or NULL (a Network Server, a 7200,
+// or a 9500 whose sockets supply the display).
+pci_device_t *tnt_control_card(config_t *cfg) {
+    for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
+        pci_device_t *dev = pci_slot_device(cfg, d->slot);
+        if (dev && dev->kind == &tnt_control_kind)
+            return dev;
+    }
+    return NULL;
+}

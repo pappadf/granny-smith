@@ -3320,7 +3320,7 @@ static const class_desc_t v2_dac_class = {
 };
 
 // The displayed buffer: the video node's, beside the pass-through predicate.
-// The `framebuffer` node is the generic layer's (pci_objects_build): it
+// The `framebuffer` node is the generic layer's (the card's object, pci_class.c): it
 // reads v2_display, which answers only while the card drives the monitor.
 static DEF_GETTER(video_attr_displayed) {
     voodoo2_t *v = node_card(self);

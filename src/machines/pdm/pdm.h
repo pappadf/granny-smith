@@ -397,7 +397,7 @@ bool pdm_amic_fd_dma_put(config_t *cfg, uint8_t value);
 // === bart.c =================================================================
 // The NuBus '90 bridge: the $F0000000 register file, the slot-space windows,
 // and the recoverable faults an empty slot answers with.  Call from the
-// family memory layout, BEFORE nubus_init builds the cards.
+// family memory layout, BEFORE nubus_map_slots maps the cards.
 void pdm_bart_init(config_t *cfg);
 // A card's /NMRQ, which reaches the CPU through AMIC and not through BART.
 void pdm_bart_slot_irq(config_t *cfg, int slot, bool active);

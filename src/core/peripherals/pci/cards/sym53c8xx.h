@@ -246,9 +246,8 @@ void sym53c8xx_abort(sym53c8xx_t *s);
 void sym53c8xx_checkpoint_save(sym53c8xx_t *s, checkpoint_t *cp);
 void sym53c8xx_checkpoint_restore(sym53c8xx_t *s, checkpoint_t *cp);
 
-// Attach the SCSI bus this channel drives (the machine does this after
-// pci_seat_slots; a unit suite leaves it NULL and drives the engine
-// against a mock).
+// Attach the SCSI bus this channel drives (the machine's connect does this;
+// a unit suite leaves it NULL and drives the engine against a mock).
 void sym53c8xx_attach_bus(sym53c8xx_t *s, struct scsi *bus);
 
 // The chip behind a seated PCI device, or NULL when that device is not a

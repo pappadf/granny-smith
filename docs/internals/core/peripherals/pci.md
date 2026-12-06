@@ -2,15 +2,15 @@
 
 `src/core/peripherals/pci/` is the platform-agnostic PCI substrate: the bus
 controller, the generic type-0 configuration header, the card-kind
-registry, the slot walk and the slot nodes. It is the PCI sibling of `nubus/`, and deliberately a separate
+registry, the slot plan and the slot and card objects. It is the PCI sibling of `nubus/`, and deliberately a separate
 module — see "Why not one expansion-bus abstraction" below.
 
 | File | What it holds |
 |---|---|
-| `pci.h` / `pci.c` | bus controller: buses, devices, decode windows, config dispatch, slot table, kind registry, slot walk, lifecycle and interrupt fan-outs |
+| `pci.h` / `pci.c` | bus controller: buses, devices, decode windows, config dispatch, slot table, kind registry, slot plan, interrupts and bus mastering |
 | `pci_card.h` | `pci_device_t` / `pci_device_ops_t` / `pci_card_kind_t` — the only header a card driver under `cards/` needs |
 | `config_space.h` / `config_space.c` | the generic type-0 header: IDs, class, command/status, BAR latch + sizing, expansion-ROM BAR, interrupt line |
-| `pci_class.c` | the slot nodes (`machine.board.pci_bridge[b].slot[N]` on TNT, `machine.board.grackle.slot[N]` on Gossamer) |
+| `pci_class.c` | the slot and card objects the build engine makes (`machine.board.pci_bridge[b].slot[N]` and its `card` on TNT, `machine.board.grackle.slot[N]` on Gossamer) |
 | `cards/` | pluggable card drivers (`mach64gx.c`, `voodoo2.c`, `scripts53c8xx.c` / `sym53c825.c`, `cirrus54m30.c`) |
 
 Host **bridges** are chipset, so they live with their family
@@ -19,10 +19,14 @@ Host **bridges** are chipset, so they live with their family
 
 ## The model in five sentences
 
-A machine has one `pci_root_t` and one `pci_bus_t` per host bridge. The
-family creates the buses, hands each one the decode **windows** its bridge
-forwards, and seats its own builtin devices; the slot walk then seats
-whatever the boot document names for each socket. A **device** answers config
+A machine has one `pci_bus_t` per host bridge, owned by the bridge's object.
+A **slot** is an entry `slot[N]` of the bridge that decodes it, and the card
+in it is the slot's `card` child, an object of the card's own class, both
+declared by the family's `children()` (`pci_emit_slots`) from the seat the
+build options give each slot (`pci_plan_slots`). The family creates the
+buses, hands each one the decode **windows** its bridge forwards, seats its
+own builtin devices, and puts each slot's card on its bridge's bus
+(`pci_bus_seat_cards`). A **device** answers config
 cycles: registered → the generic header plus whatever quirks its ops
 claim; unregistered IDSEL → all-ones, which is the entire "empty slot"
 model. A device's **regions** are not geographic the way NuBus slot space
@@ -130,13 +134,13 @@ translated into, and `pci_card=` / `pci_option=` / `prom=` are sugar for
 the first socket (and, for `prom=`, every slot whose card the file
 provides).  A pass-through 3D card (`card_class` `"3d"`, the Voodoo2) takes
 the screen while it holds the output, whichever device the monitor is
-connected to (`pci_connected_display`).
+connected to (`card_slots_display`).
 `machine_slots_resolve` validates every entry before the running machine
 is touched — the card fits (`pci_card_fits_socket`), the kind accepts each
 option (`pci_card_accepts_option`), the entry's monitor is one of the card's
 (`card_monitor_check`), the PROM identifies as the card's — and puts the
-result in `cfg->build_opts`. `pci_seat_slots` seats each socket from its
-entry, else its `default_card`, and hands the card its slot's entry.
+result in `cfg->build_opts`. `pci_plan_slots` seats each socket from its
+entry, else its `default_card`, and the card is built from its slot's entry.
 
 ### The monitor
 
@@ -282,8 +286,10 @@ application (`grLfbWriteColorSwizzle`).
 ### Bridge byte-lane reversal for a little-endian client
 
 A host bridge can be told to reverse its eight byte lanes so that a CPU
-running in little-endian mode sees PCI as byte-address-invariant. Turn it
-on with `pci_bus_set_lane_reverse(bus, true)`; a bus master consults
+running in little-endian mode sees PCI as byte-address-invariant. The bus
+reads the bridge's register through the lane source the bridge gives it
+(`pci_bus_set_lane_source`), keeping no copy, and the bridge says when the
+register changed (`pci_bus_lane_changed`); a bus master consults
 `pci_bus_lane_reverse(bus)`. When it is on, the window dispatch applies the
 reversal once, before decode: an N-byte access at window offset `o` reaches
 PCI offset `o ^ (8 - N)` with its bytes reversed, so no device model ever
@@ -354,12 +360,12 @@ the Apple Accelerated PCI Graphics Card
 (`src/core/peripherals/pci/cards/mach64gx.c`), which boots System 7.6 to a
 desktop on a Power Macintosh 9500.
 
-The expansion ROM is the bus's, not the card's: for a kind with
-`requires_prom`, `pci_seat_slots` resolves it before the card is built (the
-image the slot's checkpoint block carries on a restore, else
-`prom_load_card` for `pci_card_rom_id(kind)`), leaves the slot empty with a
-log when nothing resolves, hands the image to `init` as its `rom`
-argument and keeps it as `dev->rom`. A device that declares a ROM BAR
+For a kind with `requires_prom` the card's object resolves the expansion ROM
+before the card is built (the image the checkpoint's description carries on
+a restore, else `prom_load_card` for `pci_card_rom_id(kind)`) and the device
+owns it as `dev->rom` from the start, which `init` sees as its `rom`
+argument; the slot plan leaves a slot empty, with a log, when nothing
+resolves. A device that declares a ROM BAR
 (`decl->rom_size`) and backs it with nothing of its own gets the bus's
 default face over `dev->rom`: big-endian bytes, `$FF` past the image, writes
 logged and ignored.
@@ -424,15 +430,15 @@ pick and the card uses the mode its driver programs.
 ## A card that brings its own SCSI bus
 
 A SCSI host adapter in a socket is wired to no bus of the board's, so it
-brings one. A kind that does sets `pci_card_kind_t.attach_scsi_bus`; after
-its slot walk a PCI family calls `machine_card_scsi_buses()`, which for every
-such card in a **socket** builds a SCSI bus named for the slot's id
-(`pci_1`, `pci_2`, ...), registers it as a checkpoint part of its own (after
-the slot walk, so a restore reads the parts in the order they were saved),
-keeps it in `config_t.card_scsi[slot]` and hands it to the card. A
-soldered controller wired to the board's own bus (the Network Server's two
-53C825A channels, bound by `tnt_fwscsi_attach`) is not in a socket and is
-left alone. The bus is freed after the PCI root, so a card never outlives it.
+brings one. A kind that does says so (`pci_card_kind_t.brings_scsi_bus`);
+a PCI family's `children()` declares, for every such card in a **socket**, a
+SCSI bus named for the slot's id (`pci_1`, `pci_2`, ...;
+`machine_card_scsi_bus_children`), an object with its own block, and the
+family's `connect` keeps it in `config_t.card_scsi[slot]` and gives it to
+the card (`machine_card_scsi_buses_connect`). A soldered controller wired
+to the board's own bus (the Network Server's two 53C825A channels, bound by
+`tnt_fwscsi_attach` in the board's connect) is not in a socket and is left
+alone.
 
 The bus is an ordinary one from there on:
 

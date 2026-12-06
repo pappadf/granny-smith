@@ -17,8 +17,8 @@
 //     display bus and every future slot card are all instances of this,
 //     which is what lets "absent devices read all-ones" be "no device
 //     registered here" instead of a hard-coded literal.
-//   * pci_card_kind_t — the per-driver descriptor + factory, collected in
-//     one explicit registry array in pci.c (the NuBus rule: no linker
+//   * pci_card_kind_t — the per-driver descriptor, collected in one
+//     explicit registry array in pci.c (the NuBus rule: no linker
 //     constructors).  Machines declare topology, cards declare
 //     attachment, compatibility is COMPUTED (pci_card_fits_socket).
 
@@ -55,8 +55,7 @@ typedef struct pci_device pci_device_t;
 struct scsi; // peripherals/scsi.h
 
 typedef struct pci_device_ops {
-    // Construction / destruction.  Returns 0 on success.
-    int (*init)(pci_device_t *dev, config_t *cfg, checkpoint_t *cp);
+    // Destruction (construction is the kind's `init`).
     void (*teardown)(pci_device_t *dev, config_t *cfg);
     void (*reset)(pci_device_t *dev, config_t *cfg); // PCI RST#
 
@@ -76,13 +75,6 @@ typedef struct pci_device_ops {
     // Returning false falls through to the generic behaviour.
     bool (*cfg_read)(pci_device_t *dev, uint32_t reg, uint32_t *out);
     bool (*cfg_write)(pci_device_t *dev, uint32_t reg, uint32_t byte, uint8_t value);
-
-    // A decoded region changed: BAR `bar` (PCI_ROM_BAR_INDEX for the
-    // expansion ROM) is now at `base`, or is no longer decoded (`on` =
-    // false).  The generic layer installs/removes the declared backing
-    // before calling this; the hook is for devices that must react
-    // (re-derive a view, log, invalidate a cache).
-    void (*bar_map)(pci_device_t *dev, int bar, uint32_t base, bool on);
 
     void (*on_vbl)(pci_device_t *dev, config_t *cfg);
     display_t *(*display)(pci_device_t *dev);
@@ -112,8 +104,6 @@ typedef struct pci_bar_backing {
     pci_backing_kind_t kind;
     const memory_interface_t *iface;
     void *ctx;
-    bool mapped; // currently decoded at `base`
-    uint32_t base; // where it is decoded (valid while mapped)
 } pci_bar_backing_t;
 
 // Which address space a bridge window forwards / a region decodes.  Lives
@@ -138,8 +128,8 @@ typedef enum pci_space {
 // claim.
 //
 // Gated by the command register's space-enable bit exactly like a BAR, so
-// a card software has not enabled decodes nothing.  The gate is derived
-// from cfg.command, so there is no new checkpointed state.
+// a card software has not enabled decodes nothing.  The gate is read from
+// cfg.command whenever the decode is derived, so it is never a copy.
 #define PCI_FIXED_REGIONS 2
 
 typedef struct pci_fixed_region {
@@ -150,46 +140,37 @@ typedef struct pci_fixed_region {
     uint32_t span; // bytes it covers
     uint32_t match_mask; // 0 = contiguous claim, no sparse match
     uint32_t match_value;
-    bool mapped; // command register currently enables this space
 } pci_fixed_region_t;
 
 // One seated device.  Per-device private state hangs off `priv`; the bus
 // controller never reads it.
+struct pci_card_kind;
+
 struct pci_device {
     const pci_device_ops_t *ops;
     const pci_config_decl_t *decl;
+    const struct pci_card_kind *kind; // the card kind it was built as (NULL: a family device)
     pci_bus_t *bus; // owning bus (back-pointer, set by pci_bus_add_device)
     int device_num; // IDSEL AD line (11..31); -1 until seated
     int slot_index; // profile slot number; 0 for non-slot devices
     pci_cfg_state_t cfg; // live generic header state (config_space.h)
     void *priv;
-    uint8_t *rom; // expansion-ROM image (FCode), or NULL
+    uint8_t *rom; // expansion-ROM image (FCode), or NULL; the device owns it
     size_t rom_size;
     pci_bar_backing_t backing[PCI_BAR_SLOTS]; // BARs 0..5 + the ROM BAR
     pci_fixed_region_t fixed[PCI_FIXED_REGIONS]; // non-BAR strapped decode
-    bool priv_owned; // `priv` was allocated by the bus (kind priv_size); freed after teardown
+    bool priv_owned; // `priv` was allocated with the device (kind priv_size); freed after teardown
 };
 
-// Per-card initialiser: the NuBus-style construction hook.  The bus allocates
-// the device (and `priv`, when the kind declares priv_size), sets ops, decl,
-// slot_index and bus, resets the generic header, then calls this with what
-// the boot document says about the slot (`opts`, never NULL) and, for a card
-// with one, its expansion ROM (see pci_card_factory_fn).  So the device is
-// whole -- it can raise its slot interrupt -- while it is built.  Returns 0
-// on success; on failure the hook frees only what it allocated itself, and
-// the bus drops the device.  A kind with priv_size 0 sets `priv` here.
+// Per-card initialiser.  The card's object allocates the device (and `priv`,
+// when the kind declares priv_size), sets ops, decl and slot_index, gives it
+// its expansion ROM (dev->rom, which `rom` views; NULL for a card without
+// one), resets the generic header, then calls this with what the slot's
+// seat says (`opts`, never NULL; empty fields mean the card's defaults).
+// The device is on no bus yet: the bridge's family seats it once the bus
+// exists.  Returns 0 on success; on failure the hook frees only what it
+// allocated itself.  A kind with priv_size 0 sets `priv` here.
 typedef int (*pci_card_init_fn)(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts);
-
-// Per-card constructor (the older form; used when a kind has no `init`).
-// The bus controller calls this once per populated
-// slot during pci_seat_slots(), with what the boot document says about the
-// slot (`opts`, never NULL; empty fields mean the card's defaults): its
-// options and its expansion-ROM file.  On a restore `rom` is the expansion
-// ROM the card's checkpoint part carries, which a card with one takes instead
-// of looking its file up again (NULL on a boot, or when it had none).  Returns
-// the new device (the bus takes ownership) or NULL on failure.
-typedef pci_device_t *(*pci_card_factory_fn)(int slot_index, config_t *cfg, const rom_image_t *rom,
-                                             const slot_opts_t *opts);
 
 // What a card kind physically attaches through.  BUILTIN is deliberately
 // 0 so a kind that forgets to declare its attachment is conservatively
@@ -251,14 +232,12 @@ typedef struct pci_card_kind {
     // (card_monitor_check) and gives the card a definite one.
     const struct nubus_monitor *monitors;
     // Construction.  A kind declares its vtable, its config-header
-    // declaration, the size of its private state and an `init` hook, and
-    // the bus builds the device (pci_card_construct).  `factory` is the
-    // older form, used only when `init` is NULL.
+    // declaration, the size of its private state and an `init` hook, and its
+    // object builds the device (pci_card_construct).
     const pci_device_ops_t *ops;
     const pci_config_decl_t *decl;
-    size_t priv_size; // bytes of zeroed `priv` the bus allocates; 0 = init sets priv
+    size_t priv_size; // bytes of zeroed `priv` allocated with the device; 0 = init sets priv
     pci_card_init_fn init;
-    pci_card_factory_fn factory;
 
     // The options a user is offered, DECLARED so a frontend can render a
     // control for each without knowing what card this is.  Sentinel-
@@ -298,11 +277,10 @@ typedef struct pci_card_kind {
     const struct pci_option_default *variant_defaults;
 
     // A card that brings its own SCSI bus (a 53C825A in a socket): the
-    // machine builds the bus, "pci_<slot>", after the slot walk and hands it
-    // over here (machine_card_scsi_buses).  NULL: the card brings no bus.  A
-    // soldered controller wired to the board's own bus leaves it NULL, and
-    // the board binds it instead.
-    void (*attach_scsi_bus)(pci_device_t *dev, struct scsi *bus);
+    // machine declares the bus, "pci_<slot>", beside the card and its connect
+    // gives the card the bus.  A soldered controller wired to the board's own
+    // bus brings none, and the board binds it instead.
+    bool brings_scsi_bus;
 } pci_card_kind_t;
 
 // The card whose expansion ROM a kind uses: a variant runs the ROM of the
@@ -336,46 +314,49 @@ const pci_card_kind_t *const *pci_card_registry(void);
 // only by underscores, or NULL.
 const char *pci_card_suggest(const char *id);
 
-// Build a device of kind `k` the way the bus seats one: through its `init`
-// hook (allocating the device and its priv_size bytes of `priv`, setting ops,
-// decl, slot_index and bus and resetting the header first), else through its
-// `factory`.  NULL on failure.  `bus` may be NULL (a unit test's bare card);
-// pci_bus_add_device sets it either way.
-static inline pci_device_t *pci_card_construct(const pci_card_kind_t *k, pci_bus_t *bus, int slot_index, config_t *cfg,
-                                               const rom_image_t *rom, const slot_opts_t *opts) {
-    if (!k->init) {
-        pci_device_t *dev = k->factory ? k->factory(slot_index, cfg, rom, opts) : NULL;
-        if (dev)
-            dev->slot_index = slot_index;
-        return dev;
-    }
-    pci_device_t *dev = (pci_device_t *)calloc(1, sizeof(*dev));
-    if (!dev)
+// Build a device of kind `k`: allocate it and its priv_size bytes of `priv`,
+// set ops, decl, kind and slot_index, give it `rom` (rom_size bytes the
+// device owns from here on, freed with it; NULL: none), reset the header,
+// then run the kind's `init`.  NULL on failure, the ROM freed.  `bus` may be
+// NULL (a card's object seats it later; a unit test's bare card).
+static inline pci_device_t *pci_card_construct(const struct pci_card_kind *k, pci_bus_t *bus, int slot_index,
+                                               config_t *cfg, uint8_t *rom, size_t rom_size, const slot_opts_t *opts) {
+    pci_device_t *dev = k->init ? (pci_device_t *)calloc(1, sizeof(*dev)) : NULL;
+    if (!dev) {
+        free(rom);
         return NULL;
+    }
     if (k->priv_size) {
         dev->priv = calloc(1, k->priv_size);
         if (!dev->priv) {
             free(dev);
+            free(rom);
             return NULL;
         }
         dev->priv_owned = true;
     }
     dev->ops = k->ops;
     dev->decl = k->decl;
+    dev->kind = k;
     dev->slot_index = slot_index;
     dev->bus = bus;
+    dev->device_num = -1;
+    dev->rom = rom;
+    dev->rom_size = rom ? rom_size : 0;
     pci_cfg_reset(dev); // power-on header state, including status_reset
-    if (k->init(dev, cfg, rom, opts) != 0) {
+    rom_image_t view = {.data = dev->rom, .size = dev->rom_size};
+    if (k->init(dev, cfg, dev->rom ? &view : NULL, opts) != 0) {
         if (dev->priv_owned)
             free(dev->priv);
+        free(dev->rom);
         free(dev);
         return NULL;
     }
     return dev;
 }
 
-// Release a device the bus built: its teardown, its expansion ROM, the
-// `priv` the bus allocated for it, and the device itself.
+// Release a device a card's object built: its teardown, its expansion ROM,
+// the `priv` allocated with it, and the device itself.
 static inline void pci_device_free(pci_device_t *dev, config_t *cfg) {
     if (!dev)
         return;
