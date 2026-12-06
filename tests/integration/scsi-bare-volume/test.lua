@@ -160,7 +160,7 @@ end
 -- Match the Finder desktop in `golden`, excluding the right-hand end of the
 -- menu bar (System 7.5's clock) on whatever width the screen has.
 local function check_desktop(golden)
-    local w = machine.screen.width
+    local w = machine.screen.source.width
     mac.check_ex(golden, 0, w - 240, 20, w)
 end
 

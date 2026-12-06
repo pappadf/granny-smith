@@ -46,8 +46,8 @@ local function plus_fd_row(label, ram, media, golden, ceiling)
     assert(machine.debug.mac.os, F"${label}: the Finder is up but machine.debug.mac.os is false")
     assert(machine.id == "plus", F"${label}: machine.id != plus")
     assert(machine.ram == ram, F"${label}: machine.ram != ${ram}")
-    assert(machine.screen.width == 512, F"${label}: screen.width != 512")
-    assert(machine.screen.height == 342, F"${label}: screen.height != 342")
+    assert(machine.screen.source.width == 512, F"${label}: screen.width != 512")
+    assert(machine.screen.source.height == 342, F"${label}: screen.height != 342")
     return spent
 end
 
@@ -156,7 +156,7 @@ local function row_plus_71_hd()
     machine.scheduler.run(60000000)
     mac.wait_stable(1200000000)
     assert(machine.id == "plus", "plus-71-hd: machine.id != plus")
-    assert(machine.screen.width == 512, "plus-71-hd: screen.width != 512")
+    assert(machine.screen.source.width == 512, "plus-71-hd: screen.width != 512")
     mac.check("goldens/plus-7.1-512x342-fsaccess-dialog.png")
 
     -- Continue (quadrature mouse: plain positional moves, no warp).

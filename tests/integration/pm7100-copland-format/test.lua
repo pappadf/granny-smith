@@ -96,9 +96,9 @@ local function phase1_host_desktop()
     -- The machine Copland's rule 200 gates on, and the video it wants.
     assert(machine.id == "pm7100", "machine.id != pm7100")
     assert(machine.ram == 24576, "machine.ram != 24576")
-    assert(machine.screen.width == 640, "screen.width != 640")
-    assert(machine.screen.height == 480, "screen.height != 480")
-    assert(machine.screen.depth == 8, "screen.depth != 8")
+    assert(machine.screen.source.width == 640, "screen.width != 640")
+    assert(machine.screen.source.height == 480, "screen.height != 480")
+    assert(machine.screen.source.depth == 8, "screen.depth != 8")
     -- DynamicBoxFlag identity, read through the user-context window (so park in
     -- USER mode first) — 106 is the 7100, the value suite-pdm pins.
     while (machine.cpu.msr & 0x4000) == 0 do machine.scheduler.run(1000) end

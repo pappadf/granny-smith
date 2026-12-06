@@ -13,7 +13,7 @@ machine.rtc.time = 3000000000
 machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
 machine.scheduler.run(40000000)
 local spent = mac.wait_match("goldens/iix-7.0.1-finder.png", 900000000, 20000000)
-assert(machine.screen.width == 640, F"width ${machine.screen.width}")
+assert(machine.screen.source.width == 640, F"width ${machine.screen.source.width}")
 echo(F"pc=${machine.cpu.pc:08x} spent=${spent}")
 quit()
 ```

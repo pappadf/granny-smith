@@ -40,8 +40,8 @@ assert(checkpoint.load("$CHECKPOINT_FILE"), "step2 checkpoint load failed")
 -- the extra margin absorbs restore-time scheduler drift.
 machine.scheduler.run(500000000)
 assert(machine.debug.mac.globals.read("MMUFluff") == 14, "restored machine is not a Quadra 900")
-assert(machine.screen.width == 640, "not in 640x480 mode")
-assert(machine.screen.height == 480, "not in 640x480 mode")
+assert(machine.screen.source.width == 640, "not in 640x480 mode")
+assert(machine.screen.source.height == 480, "not in 640x480 mode")
 machine.screen.match("hd-desktop.png")
 quit()
 EOF

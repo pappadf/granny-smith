@@ -67,9 +67,9 @@ local function row_iicx_gc_accel8()
     assert(machine.nubus.slot[9].card.gc.error == 0, "iicx-gc-accel8: accelerator posted an error")
     assert(machine.nubus.slot[9].card.gc.rpc_count > 0, "iicx-gc-accel8: no RPCs serviced")
     assert(machine.nubus.slot[9].card.gc.queue_bytes > 100, "iicx-gc-accel8: geometry queue never drained")
-    assert(machine.screen.width == 640, "iicx-gc-accel8: screen width != 640")
-    assert(machine.screen.height == 480, "iicx-gc-accel8: screen height != 480")
-    assert(machine.screen.depth == 8, "iicx-gc-accel8: screen depth != 8")
+    assert(machine.screen.source.width == 640, "iicx-gc-accel8: screen width != 640")
+    assert(machine.screen.source.height == 480, "iicx-gc-accel8: screen height != 480")
+    assert(machine.screen.source.depth == 8, "iicx-gc-accel8: screen depth != 8")
     mac.check("goldens/iicx-6.0.8-640x480x8-gc-finder.png")
     mac.report_row("6.0.8", "824gc", "hd-boot gc-accel-on 8bpp rpc-counted")
 
@@ -99,8 +99,8 @@ local function row_iicx_gc_decline8()
     assert(machine.nubus.slot[9].card.gc.on == true, "iicx-gc-decline8: accelerator did not turn on")
     assert(machine.nubus.slot[9].card.gc.error == 0, "iicx-gc-decline8: accelerator posted an error")
     assert(machine.nubus.slot[9].card.gc.rpc_count > 0, "iicx-gc-decline8: no RPCs serviced")
-    assert(machine.screen.width == 640, "iicx-gc-decline8: screen width != 640")
-    assert(machine.screen.depth == 8, "iicx-gc-decline8: screen depth != 8")
+    assert(machine.screen.source.width == 640, "iicx-gc-decline8: screen width != 640")
+    assert(machine.screen.source.depth == 8, "iicx-gc-decline8: screen depth != 8")
     -- The oracle: the SAME golden as the accel row above.
     mac.check("goldens/iicx-6.0.8-640x480x8-gc-finder.png")
     mac.report_perf("suite-iicx/iicx-gc-decline8", machine.scheduler.instr_count)
@@ -302,8 +302,8 @@ local function row_iicx_24ac()
     -- slot-default 8•24 — i.e. machine.nubus.video_card took effect.
     assert(machine.nubus.slot[9].card.name == "Macintosh Display Card 24AC", "slot $9 card != 24AC")
     -- 8-bpp colour at 640x480: MODE depth bits 7-5 == 0x40, framebuffer 8 bpp.
-    assert(machine.screen.width == 640, "boot: screen width != 640")
-    assert(machine.screen.height == 480, "boot: screen height != 480")
+    assert(machine.screen.source.width == 640, "boot: screen width != 640")
+    assert(machine.screen.source.height == 480, "boot: screen height != 480")
     assert((machine.memory.peek.b(0xF9D80001) & 0xE0) == 0x40, "boot: MODE depth latch != 8 bpp")
     assert(machine.nubus.slot[9].card.framebuffer.depth == 8, "boot: framebuffer not 8 bpp")
     -- The 8-bpp colour Finder desktop, booted from the SCSI HD, pixel-exact.
@@ -404,8 +404,8 @@ local function row_iicx_24ac_restart()
     -- Sanity: the 24AC booted into the IIcx video slot ($9) at 8-bpp 640x480 and we
     -- are sitting on the colour Finder desktop (pixel-exact, shared iicx-24ac baseline).
     assert(machine.nubus.slot[9].card.name == "Macintosh Display Card 24AC", "boot: slot $9 card != 24AC")
-    assert(machine.screen.width == 640, "boot: screen width != 640")
-    assert(machine.screen.height == 480, "boot: screen height != 480")
+    assert(machine.screen.source.width == 640, "boot: screen width != 640")
+    assert(machine.screen.source.height == 480, "boot: screen height != 480")
     assert(machine.nubus.slot[9].card.framebuffer.depth == 8, "boot: framebuffer not 8 bpp")
     mac.check("goldens/iicx-7.1-640x480x8-24ac-finder-640x480-8bpp.png")
 
@@ -439,8 +439,8 @@ local function row_iicx_24ac_restart()
 
     -- Robust signal: after a clean reboot the OS/cdev has re-selected 8-bpp colour.
     -- The bug left the card in the ROM boot's 1-bpp mode (and then aborted in SCSI).
-    assert(machine.screen.width == 640, "restart: screen width != 640")
-    assert(machine.screen.height == 480, "restart: screen height != 480")
+    assert(machine.screen.source.width == 640, "restart: screen width != 640")
+    assert(machine.screen.source.height == 480, "restart: screen height != 480")
     assert(machine.nubus.slot[9].card.framebuffer.depth == 8, "restart: did not reboot to 8-bpp desktop (hung in 1-bpp ROM boot)")
 
     -- Park the cursor back at the top-left boot position — the ADB mouse was left

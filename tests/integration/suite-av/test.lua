@@ -214,8 +214,8 @@ local function row_av_video()
     -- screen nothing ever drew to.  Compare against the actual blank instead.
     local blank = machine.screen.checksum()
     machine.scheduler.run(400000000)
-    assert(machine.screen.width == 640, F"av-video: width ${machine.screen.width}, want 640")
-    assert(machine.screen.height == 480, F"av-video: height ${machine.screen.height}, want 480")
+    assert(machine.screen.source.width == 640, F"av-video: width ${machine.screen.source.width}, want 640")
+    assert(machine.screen.source.height == 480, F"av-video: height ${machine.screen.source.height}, want 480")
     local scrn = machine.debug.mac.globals.read("ScrnBase")
     assert(scrn >= 0x50100000, F"av-video: ScrnBase ${scrn:08x} below the CIVIC VRAM aperture")
     assert(scrn < 0x50300000, F"av-video: ScrnBase ${scrn:08x} above the CIVIC VRAM aperture")
@@ -415,7 +415,7 @@ local function row_video_in(model, golden)
     -- No report_row() here, deliberately.  The coverage matrix is keyed on the
     -- raster (machine x system x card x WxHxD), and these rows add none: the
     -- -hd-desktop rows above already claim 640x480x8 for both models.  Worse,
-    -- report_row reads machine.screen.depth live, and while the video overlay
+    -- report_row reads machine.screen.source.depth live, and while the video overlay
     -- is composited the scanout descriptor is a 32-bpp XRGB buffer — so a claim
     -- from here would register a phantom 640x480x32 cell for a guest whose
     -- graphics mode is 8 bpp.  What this row covers is a feature, not a raster.

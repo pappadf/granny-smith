@@ -1105,7 +1105,7 @@ static void walk_object(walk_t *w, struct object *o, const member_t *via, const 
             continue;
         if (w->v->member)
             w->v->member(o, m, mpath, first, w->ud);
-        if (m->kind != MK_CHILD || m->child.reference)
+        if (m->kind != MK_CHILD)
             continue;
         if (!m->child.collection) {
             if (m->child.lookup)
@@ -1255,10 +1255,11 @@ static const member_t k_synth_count = {
 // Safety net for object_set_logical_parent: a callback-backed child whose
 // creator did not register its logical parent gets one the first time the
 // resolver hands it out, so it still has a path.  Owning (attached) children
-// and reference edges are left alone.
+// are left alone.
 static void adopt_logical(struct object *child, const member_t *m, struct object *parent, const char *name, int index,
                           const char *key) {
-    if (!child || child->parent || child->lparent || m->child.reference)
+    (void)m;
+    if (!child || child->parent || child->lparent)
         return;
     if (key && !object_valid_key(key))
         return;
@@ -2506,7 +2507,7 @@ void object_reset_tree(struct object *root) {
     // net as its attached children are
     for (size_t i = 0; cls && i < cls->n_members; i++) {
         const member_t *m = &cls->members[i];
-        if (m->kind != MK_CHILD || m->child.reference || !m->child.collection)
+        if (m->kind != MK_CHILD || !m->child.collection)
             continue;
         for (int k = object_child_next(root, m, -1); k >= 0; k = object_child_next(root, m, k))
             object_reset_tree(object_entry_at(root, m, k));

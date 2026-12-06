@@ -743,7 +743,7 @@ function M.check_about_at(ref, o)
     machine.screen.save(ref)
     return
   end
-  local w, h = machine.screen.width, machine.screen.height
+  local w, h = machine.screen.source.width, machine.screen.source.height
   local layout = o.layout or (w .. "x" .. h)
   local e = M.ABOUT_EXCL[layout]
   assert(e, "check_about_at: no About layout " .. layout)
@@ -868,12 +868,12 @@ function M.boot_finder(t)
     assert(b == t.box, F"${label}: BoxFlag ${b}, want ${t.box}")
   end
   if t.w then
-    assert(machine.screen.width == t.w and machine.screen.height == t.h,
-      F"${label}: screen ${machine.screen.width}x${machine.screen.height}, want ${t.w}x${t.h}")
+    assert(machine.screen.source.width == t.w and machine.screen.source.height == t.h,
+      F"${label}: screen ${machine.screen.source.width}x${machine.screen.source.height}, want ${t.w}x${t.h}")
   end
   if t.d then
-    if M.REGEN_MODE == "1" then echo(F"${label}: depth ${machine.screen.depth}") end
-    assert(M.REGEN_MODE == "1" or machine.screen.depth == t.d, F"${label}: depth ${machine.screen.depth}, want ${t.d}")
+    if M.REGEN_MODE == "1" then echo(F"${label}: depth ${machine.screen.source.depth}") end
+    assert(M.REGEN_MODE == "1" or machine.screen.source.depth == t.d, F"${label}: depth ${machine.screen.source.depth}, want ${t.d}")
   end
 end
 
@@ -1004,9 +1004,9 @@ end
 local function cov_record(system, card, feature, addr32)
   echo('@@COV {"machine":"' .. machine.id .. '","ram":' .. tostring(machine.ram)
     .. ',"system":"' .. system .. '","card":"' .. card
-    .. '","width":' .. tostring(machine.screen.width)
-    .. ',"height":' .. tostring(machine.screen.height)
-    .. ',"depth":' .. tostring(machine.screen.depth)
+    .. '","width":' .. tostring(machine.screen.source.width)
+    .. ',"height":' .. tostring(machine.screen.source.height)
+    .. ',"depth":' .. tostring(machine.screen.source.depth)
     .. ',"addr32":' .. addr32 .. ',"feature":"' .. feature .. '"}')
 end
 

@@ -40,8 +40,8 @@ machine.scheduler.run(280000000)
 -- The card that booted into the IIcx video slot ($9) is the 8•24 GC at 8-bpp
 -- 640x480, and the REAL .GraphAccel driver brought the accelerator up.
 assert(machine.nubus.slot[9].card.name == "Macintosh Display Card 8•24 GC", "slot $9 card != 8•24 GC")
-assert(machine.screen.width == 640, "boot: screen width != 640")
-assert(machine.screen.height == 480, "boot: screen height != 480")
+assert(machine.screen.source.width == 640, "boot: screen width != 640")
+assert(machine.screen.source.height == 480, "boot: screen height != 480")
 assert(machine.nubus.slot[9].card.framebuffer.depth == 8, "boot: framebuffer not 8 bpp")
 assert(machine.nubus.slot[9].card.gc.on == true, "accelerator did not turn on")
 assert(machine.nubus.slot[9].card.gc.state == "gc-on", "accelerator state != gc-on")

@@ -166,9 +166,9 @@ assert((machine.board.pci_bridge[0].slot[1].card.regs.mem_cntl & 7) == 2, "MEM_C
 -- registers the guest programmed.  The linebytes value is what settles
 -- CRTC_PITCH's field position: it is bits 31:22, and only the 10-bit read
 -- gives the 80 that makes 80 x 8 = $280.
-assert(machine.screen.width == 640, "640 pixels across (CRTC_H_DISP + 1, in characters)")
-assert(machine.screen.height == 480, "480 lines (CRTC_V_DISP + 1)")
-assert(machine.screen.depth == 8, "8 bpp, matching TN1062's depth 00000008")
+assert(machine.screen.source.width == 640, "640 pixels across (CRTC_H_DISP + 1, in characters)")
+assert(machine.screen.source.height == 480, "480 lines (CRTC_V_DISP + 1)")
+assert(machine.screen.source.depth == 8, "8 bpp, matching TN1062's depth 00000008")
 assert(machine.screen.source.stride == 640, "linebytes $280 — CRTC_PITCH x 8 x bytes-per-pixel")
 
 -- machine.screen.source is a reference edge to the framebuffer node of
@@ -379,9 +379,9 @@ machine.memory.poke.l(AL + 0x08, swap32(0x001F002C))
 machine.memory.poke.l(AL + 0x14, swap32(0x02000000))
 local GEN = machine.board.pci_bridge[0].slot[1].card.regs.crtc_gen_cntl
 machine.memory.poke.l(AL + 0x1C, swap32((GEN & 0xFFFFF8FF) | 0x400))
-assert(machine.screen.width == 64, "the reprogrammed CRTC must shape a 64-pixel raster")
-assert(machine.screen.height == 32, "...32 lines high")
-assert(machine.screen.depth == 16, "5,6,5 reports 16 bpp")
+assert(machine.screen.source.width == 64, "the reprogrammed CRTC must shape a 64-pixel raster")
+assert(machine.screen.source.height == 32, "...32 lines high")
+assert(machine.screen.source.depth == 16, "5,6,5 reports 16 bpp")
 assert(machine.screen.source.stride == 128, "pitch 8 characters at 2 bytes per pixel")
 -- The raster: pixel(x,y) = (x&31)<<11 | ((x+y)&63)<<5 | (y&31), written
 -- big-endian two pixels per poke — the byte order PIXEL_16BPP_565 declares.
@@ -402,7 +402,7 @@ machine.screen.match(F"${vars.WORK_DIR}/raster-565.png")
 assert(not gs.truthy(function() return machine.screen.matches(F"${vars.WORK_DIR}/raster-555.png") end), "the 5-5-5 expansion of the same bytes must NOT match")
 -- Flip only the pixel-width field to 5-5-5: identical bytes, other rule.
 machine.memory.poke.l(AL + 0x1C, swap32((GEN & 0xFFFFF8FF) | 0x300))
-assert(machine.screen.depth == 16, "5,5,5 is also 16 bpp")
+assert(machine.screen.source.depth == 16, "5,5,5 is also 16 bpp")
 machine.screen.match(F"${vars.WORK_DIR}/raster-555.png")
 assert(not gs.truthy(function() return machine.screen.matches(F"${vars.WORK_DIR}/raster-565.png") end), "...and must reject the 5-6-5 expansion")
 

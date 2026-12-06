@@ -95,9 +95,9 @@ local pm1 = gd_pixmap(gd1)
 assert(machine.cpu.mmu.peek(pm1, 4) ~= machine.board.nubus_bridge.slot[12].card.framebuffer.base, "the MAIN GDevice is the card; the built-in video should own the menu bar")
 assert(machine.cpu.mmu.peek(pm1 + 0x20, 2) == 8, "GDevice 1 pixelSize != 8")
 -- ...and it is the screen every golden below captures.
-assert(machine.screen.width == 640, "built-in screen width != 640")
-assert(machine.screen.height == 480, "built-in screen height != 480")
-assert(machine.screen.depth == 8, "built-in screen not 8 bpp")
+assert(machine.screen.source.width == 640, "built-in screen width != 640")
+assert(machine.screen.source.height == 480, "built-in screen height != 480")
+assert(machine.screen.source.depth == 8, "built-in screen not 8 bpp")
 
 -- Screen two is the card: same geometry, same depth, and a baseAddr that IS
 -- the slot $C framebuffer aperture.

@@ -137,6 +137,23 @@ static void part_load_irq(void *obj, checkpoint_t *cp) {
 
 static const object_life_t irq_router_life = {.save = part_save_irq, .load = part_load_irq};
 
+// `pending` — the raw interrupt-source bitmap the router folds into the
+// CPU's level.  The bit meanings are per family (M68K_BOARD_IRQ_* and the
+// family equivalents), which is why this is a bitmap and not an enum.
+static DEF_GETTER(irq_router_attr_pending) {
+    const config_t *cfg = object_data(self);
+    value_t v = val_uint(4, cfg ? (uint64_t)(uint32_t)cfg->rt.irq : 0);
+    v.flags |= VFLAG_HEX;
+    return v;
+}
+
+static const member_t irq_router_members[] = {
+    {.kind = MK_ATTR,
+     .name = "pending",
+     .doc = "Interrupt sources asserted now, one bit per source (bit meanings are per family)",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = irq_router_attr_pending}},
+};
+
 // Built by the engine (machine_build.h): the board's router (its state is
 // the config's, cfg->rt); the engine deletes the node.
 static void *irq_router_build_construct(struct object *self, const void *params, struct config *cfg) {
@@ -151,6 +168,8 @@ const class_desc_t irq_router_class = {
     .name = "irq_router",
     .role = "interrupt_router",
     .doc = "The board's interrupt router: each source's level, folded into the CPU's priority level",
+    .members = irq_router_members,
+    .n_members = sizeof(irq_router_members) / sizeof(irq_router_members[0]),
     .life = &irq_router_life,
 };
 

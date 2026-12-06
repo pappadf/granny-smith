@@ -186,7 +186,7 @@ test("perf-osx-interactive: Mac OS X menu, minimize and restore (turbo, tracked 
         "/opfs/upload/osx-driver.lua",
         `vars.MODE = "live"\nvars.CKPT = ""\nvars.TEST_DATA = "/opfs"\nfunction scen_setup()\n${body}\nend\n` +
           `machine.scheduler.run(25000000000)\n` +
-          `assert(machine.screen.width == 1024, "not at the Finder's 1024 x 768")\n` +
+          `assert(machine.screen.source.width == 1024, "not at the Finder's 1024 x 768")\n` +
           `dofile("/opfs/upload/osx-interactive.lua")\n`,
       );
       await terminalRun(page, 'dofile("/opfs/upload/osx-driver.lua")');

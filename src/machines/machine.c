@@ -485,24 +485,8 @@ static DEF_GETTER(attr_machine_ram) {
     return val_uint(4, cfg->ram_size / 1024u); // exact: ram_size is built as ram_kb * 1024
 }
 
-// `machine.irq` and `machine.ipl` — the family's raw interrupt-source
-// bitmap and the level the CPU is actually seeing.
-//
-// Every family aggregates its controllers into cfg->rt.irq and resolves one
-// IPL from it, and neither was readable from anywhere: an investigation
-// could see a controller's own view through machine.<chip> and the CPU's
-// behaviour, with the step between them invisible.  The bit meanings are
-// per family (M68K_BOARD_IRQ_* and the family equivalents), which is why
-// this is a bitmap and not an enum.
-static DEF_GETTER(attr_machine_irq) {
-    config_t *cfg = system_running();
-    if (!cfg || !cfg->machine)
-        return val_err("machine.irq: no machine");
-    value_t v = val_uint(4, (uint64_t)(uint32_t)cfg->rt.irq);
-    v.flags |= VFLAG_HEX;
-    return v;
-}
-
+// `machine.ipl` — the level the CPU is actually seeing.  The sources it is
+// resolved from are the interrupt router's `pending` (machine_checkpoint.c).
 static DEF_GETTER(attr_machine_ipl) {
     config_t *cfg = system_running();
     if (!cfg || !cfg->machine)
@@ -1178,10 +1162,7 @@ static const member_t machine_members[] = {
      .name = "ejected",
      .doc = "Writable disks ejected with their writes, which an insert of the same file continues: {source, kind}",
      .attr = {.type = VK_LIST, .get = attr_machine_ejected, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "irq",
-     .doc = "Raw interrupt-source bitmap the family aggregates (bit meanings are per family)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = attr_machine_irq, .set = NULL}},
+
     {.kind = MK_ATTR,
      .name = "ipl",
      .doc = "CPU interrupt level asserted now (0 on a PowerPC machine, which has a single pin)",

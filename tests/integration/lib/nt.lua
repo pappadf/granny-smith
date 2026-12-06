@@ -136,7 +136,7 @@ function nt_screen(golden, ceiling)
             assert(spent < ceiling, F"nt_screen(REGEN): ${golden}: the screen never settled")
             machine.scheduler.run(20000000)
             spent = spent + 20000000
-            local now = machine.screen.checksum(0, 0, machine.screen.height, machine.screen.width)
+            local now = machine.screen.checksum(0, 0, machine.screen.source.height, machine.screen.source.width)
             if now == seen or now == seen2 then
                 still = still + 1
             else

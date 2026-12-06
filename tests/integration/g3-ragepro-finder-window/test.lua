@@ -63,7 +63,7 @@ machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
 machine.board.grackle.heathrow.scsi.bus.attach_hd(hd, 0)
 machine.scheduler.run(24000000000)
 assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
-assert(machine.screen.depth == 16, "thousands of colours")
+assert(machine.screen.source.depth == 16, "thousands of colours")
 
 -- Quit the Setup Assistant (first boot) and confirm; the startup disk is
 -- the Finder's selection then, and File > Open opens its window.

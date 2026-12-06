@@ -27,8 +27,8 @@ machine.scsi.bus.loopback = true
 machine.scheduler.run(200000000)
 
 assert(machine.id == "iicx", "machine.id != iicx")
-assert(machine.screen.width == 640, "screen.width != 640 (JMFB not seated?)")
-assert(machine.screen.height == 480, "screen.height != 480")
+assert(machine.screen.source.width == 640, "screen.width != 640 (JMFB not seated?)")
+assert(machine.screen.source.height == 480, "screen.height != 480")
 assert(machine.rtc.pram.peek(0x48) == 0x83, "savedMode != 0x83 (8bpp)")
 assert(machine.memory.peek.l(0xf9200208) == 0x98, "JMFB CLUTPBCR != 0x98 (8bpp)")
 assert(machine.memory.peek.l(0xf920000c) == 0xa0, "JMFB RowWords != 0xa0 (640*8/8/8)")

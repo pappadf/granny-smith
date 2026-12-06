@@ -68,8 +68,8 @@ machine.scheduler.run(200000000)
 -- The card that booted into the IIcx video slot ($9) is the 24AC, at 8-bpp
 -- colour 640x480 — i.e. machine.nubus.video_card took effect.
 assert(machine.nubus.slot[9].card.name == "Macintosh Display Card 24AC", "slot $9 card != 24AC")
-assert(machine.screen.width == 640, "boot: screen width != 640")
-assert(machine.screen.height == 480, "boot: screen height != 480")
+assert(machine.screen.source.width == 640, "boot: screen width != 640")
+assert(machine.screen.source.height == 480, "boot: screen height != 480")
 assert((machine.memory.peek.b(0xF9D80001) & 0xE0) == 0x40, "boot: MODE depth latch != 8 bpp")
 assert(machine.nubus.slot[9].card.framebuffer.depth == 8, "boot: framebuffer not 8 bpp")
 -- The 8-bpp colour Finder desktop, booted from the SCSI HD, pixel-exact.

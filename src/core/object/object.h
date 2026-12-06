@@ -263,12 +263,6 @@ typedef struct member {
             // A collection's entries (the container's `entries` member):
             // the descriptor that hands them out.  A class has at most one.
             const struct collection_desc *collection;
-            // A non-owning reference edge: the child is a
-            // cross-reference the parent points at but does not own. It does
-            // not cascade-delete and renders as a clickable link, not an
-            // expandable child. Reference children are always callback-backed
-            // (never in the attached/owning list) so cascade never frees them.
-            bool reference;
         } child;
     };
 } member_t;
@@ -428,8 +422,8 @@ void object_set_owned_name(struct object *o, const char *name);
 // Cascade-delete: free `o` and its entire owned subtree in post-order
 // (deepest children first, then `o`). "Owned" means the attached-child
 // (object_attach) edges, which form the spanning tree and the canonical
-// path. Reference edges (member_t.child.reference, always
-// callback-backed and never attached) are not followed. Collection entries
+// path. A reference to another object is an attribute's value, not an
+// edge, so it is never followed. Collection entries
 // are likewise not attached, so they are not freed here — their owning
 // module (or its object_cache) frees them. Each object's destructor (object_set_destructor)
 // runs before its wrapper memory is freed.

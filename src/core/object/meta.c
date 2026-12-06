@@ -317,7 +317,7 @@ static value_t describe_member(struct object *insp, const member_t *mb, bool val
     val_map_put(b, "category", val_str(category_name(mb->flags)));
     val_map_put(b, "label", val_str(mb->label ? mb->label : (mb->name ? mb->name : "")));
     struct object *child = NULL;
-    if (mb->kind == MK_CHILD && !mb->child.reference)
+    if (mb->kind == MK_CHILD)
         child = object_named_child(insp, mb);
     const char *doc = mb->doc ? mb->doc : "";
     if (mb->kind == MK_CHILD && !*doc && child)
@@ -334,8 +334,7 @@ static value_t describe_member(struct object *insp, const member_t *mb, bool val
         break;
     case MK_CHILD:
         val_map_put(b, "indexed", val_bool(member_is_collection(mb)));
-        // A reference names an object that sits elsewhere (its own path)
-        val_map_put(b, "reference", val_bool(mb->child.reference));
+
         if (member_is_collection(mb)) {
             val_map_put(b, "indices", by_index(mb) ? indices_of(insp, mb) : val_none());
             val_map_put(b, "keys", keys_of(insp, mb));

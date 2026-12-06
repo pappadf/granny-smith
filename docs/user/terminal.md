@@ -48,7 +48,7 @@ help files.create            usage, arguments and an example
 Reading and changing a value:
 
 ```
-machine.screen.width                     → 640
+print(machine.screen.source.width)       → 640 (Lua: the framebuffer the screen shows)
 machine.printer.paper = "a4"         change a setting
 ```
 

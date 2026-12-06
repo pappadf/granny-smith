@@ -13,7 +13,6 @@
 
 #include "addr_format.h"
 #include "alias.h"
-#include "card_slots.h"
 #include "codec.h"
 #include "common.h"
 #include "cpu.h"
@@ -21,6 +20,7 @@
 #include "debug_data.h"
 #include "debug_mac.h"
 #include "display.h"
+#include "display_class.h"
 #include "fpu.h"
 #include "gs_assert.h"
 #include "gs_lua.h"
@@ -3738,59 +3738,40 @@ static DEF_METHOD(screen_method_checksum) {
     return val_uint(4, framebuffer_region_checksum(d, (int)t, (int)l, (int)b, (int)r));
 }
 
-// `screen.width` / `screen.height` — read the active display's pixel
-// dimensions.  Lets e2e and integration tests stop hardcoding 512/342 so
-// they keep working when a IIcx/IIx with a 640x480 NuBus card boots.
-static DEF_GETTER(screen_attr_width) {
-    const display_t *d = system_display();
-    return val_int(d ? (int64_t)d->width : 0);
+// `machine.screen.source` — an attribute whose value is a reference to the
+// `framebuffer` view of the selected display (the one system_display
+// returns: a connected card, else the built-in video), which prints as its
+// canonical path.  The geometry is that object's (`source.width`,
+// `.height`, `.depth`, `.stride`, `.format`, `.par_w`, `.par_h`): the
+// screen has no second name for it.  Re-resolved on each read, so a card
+// swap or a machine teardown can never leave it dangling.  None when no
+// display has the monitor.
+typedef struct {
+    const display_t *want;
+    struct object *found;
+} screen_source_find_t;
+
+static bool screen_source_visit(struct object *o, const member_t *via, const char *path, bool basic, bool first,
+                                void *ud) {
+    (void)via, (void)path, (void)basic, (void)first;
+    screen_source_find_t *f = ud;
+    if (f->found)
+        return false;
+    if (object_class(o) == &display_fb_class && display_fb_object_display(o) == f->want) {
+        f->found = o;
+        return false;
+    }
+    return true;
 }
 
-static DEF_GETTER(screen_attr_height) {
-    const display_t *d = system_display();
-    return val_int(d ? (int64_t)d->height : 0);
-}
-
-// `screen.depth` — bits per pixel of the active display, whichever device
-// is driving it (built-in video or a NuBus card).  Per-card depth is
-// reachable as `nubus.slot[N].card.framebuffer.depth`, but the coverage
-// records the integration suites emit need the depth of the screen that
-// is actually live, without first knowing which device owns it.
-static DEF_GETTER(screen_attr_depth) {
-    const display_t *d = system_display();
-    // A fourth copy of the bits-per-pixel switch lived here -- and this is the
-    // one every integration row asserts on (`machine.screen.depth`), so it is
-    // the copy that had to stay right while the others drifted.  display.h
-    // owns it now.
-    return val_int(d ? (int)display_bpp(d->format) : 0);
-}
-
-// `screen.par_w` / `screen.par_h` — the active display's pixel aspect ratio
-// (one display pixel's width:height in host units; see display.h).  1:1 is
-// square (every Mac); the Lisa 2's 720x364 raster reports 2:3 so the frontend
-// can stretch it vertically.  0 in the descriptor normalizes to 1 here.
-static DEF_GETTER(screen_attr_par_w) {
-    const display_t *d = system_display();
-    return val_int(d && d->par_w ? (int64_t)d->par_w : 1);
-}
-
-static DEF_GETTER(screen_attr_par_h) {
-    const display_t *d = system_display();
-    return val_int(d && d->par_h ? (int64_t)d->par_h : 1);
-}
-
-// `machine.screen.source` — a non-owning reference edge to the framebuffer
-// node of the slot device the monitor is connected to (machine.screen.source
-// → reference → machine.nubus.slot[N].card.framebuffer, or the PCI one).
-// Re-resolved on each access, so a card swap or machine teardown can never
-// leave it dangling.  NULL (no source) when the built-in video that is no
-// slot device has the monitor.
-// Screen CAPTURE does not depend on this — it reads the substrate's
-// display_t — so this is a debugging convenience, not a correctness path.
-static struct object *screen_source_lookup(struct object *self, const char *name) {
+static DEF_GETTER(screen_attr_source) {
     (void)self;
-    (void)name;
-    return card_slots_framebuffer(system_running());
+    screen_source_find_t f = {.want = system_display(), .found = NULL};
+    if (!f.want)
+        return val_none();
+    const object_visitor_t v = {.object = screen_source_visit};
+    object_walk(machine_object(), &v, &f);
+    return f.found ? val_obj(f.found) : val_none();
 }
 
 static const arg_decl_t screen_save_args[] = {
@@ -3843,51 +3824,15 @@ static const arg_decl_t screen_checksum_args[] = {
      .validation_flags = OBJ_ARG_OPTIONAL | OBJ_ARG_GROUPED,
      .doc = "Region right edge"                                                                                         },
 };
-// Stride and format: every per-card framebuffer node has had these, and the
-// generic `screen` node -- the one node that exists on EVERY machine,
-// including the ones with built-in video and no card node at all -- did not.
-static DEF_GETTER(screen_attr_stride) {
-    const display_t *d = system_display();
-    return val_uint(4, d ? d->stride : 0);
-}
-static DEF_GETTER(screen_attr_format) {
-    const display_t *d = system_display();
-    return val_str(d ? display_format_name(d->format) : "");
-}
-
 static const member_t screen_members[] = {
     {.kind = MK_ATTR,
-     .name = "width",
-     .doc = "Active display width in pixels",
-     .attr = {.type = VK_INT, .get = screen_attr_width, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "height",
-     .doc = "Active display height in pixels",
-     .attr = {.type = VK_INT, .get = screen_attr_height, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "depth",
-     .doc = "Bits per pixel of the active display (1/2/4/8/16/32; 0 if unknown)",
-     .attr = {.type = VK_INT, .get = screen_attr_depth, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "stride",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Row stride in bytes (rowBytes) of the active display",
-     .attr = {.type = VK_UINT, .get = screen_attr_stride, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "format",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Pixel encoding of the active display",
-     .attr = {.type = VK_STRING, .get = screen_attr_format, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "par_w",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Pixel aspect ratio numerator (display pixel width; 1 = square)",
-     .attr = {.type = VK_INT, .get = screen_attr_par_w, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "par_h",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Pixel aspect ratio denominator (display pixel height; 1 = square)",
-     .attr = {.type = VK_INT, .get = screen_attr_par_h, .set = NULL}},
+     .name = "source",
+     .doc = "The selected display's framebuffer (an object reference): its width, height, depth, stride, format, "
+            "par_w and par_h", .attr = {.type = VK_OBJECT,
+              .validation_flags = OBJ_ARG_NONE_OK,
+              .presentation_flags = VFLAG_VOLATILE,
+              .get = screen_attr_source,
+              .set = NULL}},
     {.kind = MK_METHOD,
      .name = "save",
      .doc = "Save the current framebuffer to a PNG file",
@@ -3912,12 +3857,6 @@ static const member_t screen_members[] = {
      .flags = M_CAT_ADVANCED,
      .doc = "Polynomial hash of the framebuffer (full screen or top/left/bottom/right region)",
      .method = {.args = screen_checksum_args, .nargs = 4, .result = VK_UINT, .fn = screen_method_checksum}},
-    {.kind = MK_CHILD,
-     .name = "source",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Reference to the active card's framebuffer node driving this screen",
-     .label = "Source",
-     .child = {.cls = NULL, .reference = true, .lookup = screen_source_lookup}},
 };
 
 static const class_desc_t screen_class = {

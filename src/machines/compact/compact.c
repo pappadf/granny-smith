@@ -37,6 +37,7 @@
 #include "cpu.h"
 #include "debug.h"
 #include "display.h"
+#include "display_class.h"
 #include "floppy.h"
 #include "image.h"
 #include "iw_printer.h"
@@ -103,6 +104,8 @@ typedef struct compact_video {
     bool main; // PA6 vPage2: the main screen buffer, else the alternate
     uint8_t *ram; // the RAM it fetches from, and how much there is
     uint32_t ram_size;
+    display_fb_node_t fb_node; // how its framebuffer view reads it
+    struct object *fb; // machine.board.display.framebuffer
 } compact_video_t;
 
 // The board (machine.board): the glue logic's own state -- the overlay, the
@@ -325,8 +328,20 @@ static const object_life_t compact_video_life = {.save = video_life_save, .load 
 // that zeroed DRAM gives at 1 bpp.  The framebuffer IS main RAM, so this only
 // touches the two visible windows, and only before the guest runs -- the
 // ROM's RAM test writes and reads back its own patterns over them regardless.
+// The framebuffer view's descriptor (NULL before a buffer is selected).
+static display_t *compact_fb_resolve(void *owner) {
+    compact_video_t *v = owner;
+    return v->display.bits ? &v->display : NULL;
+}
+
+// The scanned buffer's guest physical address: an offset into main RAM,
+// which sits at 0 once the ROM overlay is off.
+static uint64_t compact_fb_base(void *owner) {
+    compact_video_t *v = owner;
+    return v->display.bits ? (uint64_t)(v->display.bits - v->ram) : 0;
+}
+
 static void *compact_video_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
     (void)params;
     compact_video_t *v = calloc(1, sizeof *v);
     if (!v)
@@ -343,10 +358,15 @@ static void *compact_video_construct(struct object *self, const void *params, co
                    screen_bytes);
     }
     compact_video_select(v, true);
+    // The view machine.screen.source refers to
+    v->fb_node = (display_fb_node_t){.owner = v, .resolve = compact_fb_resolve, .base = compact_fb_base};
+    v->fb = display_attach_framebuffer(self, &v->fb_node);
     return v;
 }
 static void compact_video_destroy(void *state, config_t *cfg) {
     (void)cfg;
+    compact_video_t *v = state;
+    object_destroy(&v->fb); // before the engine deletes the display node
     free(state);
 }
 static const object_build_ops_t compact_video_build = {.construct = compact_video_construct,

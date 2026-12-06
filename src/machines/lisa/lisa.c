@@ -23,6 +23,7 @@
 #include "cpu.h"
 #include "debug.h"
 #include "display.h"
+#include "display_class.h"
 #include "image.h"
 #include "image_kind.h"
 #include "io_leaf.h"
@@ -85,6 +86,8 @@ typedef struct lisa_state {
     lisa_via_port_t via2_map; // VIA2 (parallel disk / contrast), $D800-$D9FF window, stride 8
     board_io_row_dev_t scc_decode; // the SCC's chip select: A/B on A1, D/C on A2, wide cycles open bus
     display_t display; // 720x364 1bpp framebuffer (direct, in main RAM)
+    display_fb_node_t fb_node; // how machine.board.framebuffer reads it
+    struct object *fb; // machine.board.framebuffer: the display's view
     // Which keys the host holds down, by ADB raw code.  A repeated down (a
     // host's auto-repeat) or an up with no down is not a key transition, and
     // the COPS must not report one -- the ADB and Plus keyboards suppress the
@@ -242,6 +245,11 @@ static void lisa_display_init(config_t *cfg) {
 static display_t *lisa_display(config_t *cfg) {
     lisa_state_t *ls = lisa_st(cfg);
     return ls && ls->display.bits ? &ls->display : NULL;
+}
+
+// The framebuffer view's descriptor: the same as the screen's.
+static display_t *lisa_fb_resolve(void *owner) {
+    return lisa_display((config_t *)owner);
 }
 
 // ============================================================
@@ -1415,6 +1423,10 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
     // into, so the profile has no AppleTalk option: the cable is always in.
 
     lisa_display_init(cfg);
+    // The display's view, which machine.screen.source refers to: on the
+    // board, whose video fetch it is.
+    ls->fb_node = (display_fb_node_t){.owner = cfg, .resolve = lisa_fb_resolve};
+    ls->fb = display_attach_framebuffer(machine_built_node(cfg, self, "board"), &ls->fb_node);
     scheduler_new_event_type(cfg->scheduler, "lisa", cfg, "vbl_off", &lisa_vbl_off);
     scheduler_new_event_type(cfg->scheduler, "lisa", cfg, "nmi_off", &lisa_nmi_off);
 
@@ -1442,6 +1454,8 @@ static void lisa_connect(struct object *self, config_t *cfg) {
 // The family's state goes first; the engine then destroys the chips it
 // built, in the reverse of the order it built them (machine_build_destroy).
 static void lisa_destroy(void *state, config_t *cfg) {
+    lisa_state_t *ls = state;
+    object_destroy(&ls->fb); // before the board node it hangs off goes
     if (cfg->machine_context == state)
         cfg->machine_context = NULL;
     free(state);

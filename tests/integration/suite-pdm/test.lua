@@ -114,9 +114,9 @@ local function pdm_75_row(model, ram_kb, boxflag, want_bart, id, finder, about)
     boot_pdm_75(model, ram_kb, id)
     assert(machine.id == model, F"${model}: machine.id != ${model}")
     assert(machine.ram == ram_kb, F"${model}: machine.ram != ${ram_kb}")
-    assert(machine.screen.width == 640, F"${model}: not in 640x480")
-    assert(machine.screen.height == 480, F"${model}: not in 640x480")
-    assert(machine.screen.depth == 8, F"${model}: not 8 bpp")
+    assert(machine.screen.source.width == 640, F"${model}: not in 640x480")
+    assert(machine.screen.source.height == 480, F"${model}: not in 640x480")
+    assert(machine.screen.source.depth == 8, F"${model}: not 8 bpp")
     -- The Start Manager committed to the SCSI drive.
     assert(machine.debug.mac.globals.read("BootDrive") ~= 0, F"${model}: BootDrive == 0 (no startup device)")
     -- DynamicBoxFlag identity (ladder L16 mechanism, per-model value) —
@@ -194,8 +194,8 @@ local function row_8100_75_24ac()
     -- cardless row produces — a second screen off the canvas changes
     -- nothing on the first — so this row reuses that golden deliberately:
     -- the identity is itself the assertion.
-    assert(machine.screen.width == 640, "screen.width != 640")
-    assert(machine.screen.depth == 8, "built-in screen not 8 bpp")
+    assert(machine.screen.source.width == 640, "screen.width != 640")
+    assert(machine.screen.source.depth == 8, "built-in screen not 8 bpp")
     mac.check_ex("goldens/pm8100-7.5-640x480-finder.png", 0, 440, 20, 640)
     mac.report_row("7.5", "24ac", "nubus slot C hd-boot")
     mac.report_perf("suite-pdm/pm8100-75-24ac", machine.scheduler.instr_count)

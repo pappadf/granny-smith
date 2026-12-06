@@ -26,7 +26,7 @@ local function row_iici_sarge()
     local spent = mac.run_until_match("sarge-login.png", 3000000000, 50000000)
     echo(F"iici-debian-sarge: login prompt after ${spent} instructions")
     mac.check("sarge-login.png")
-    assert(machine.screen.depth == 8, F"iici-debian-sarge: ${machine.screen.depth} bpp, want 8")
+    assert(machine.screen.source.depth == 8, F"iici-debian-sarge: ${machine.screen.source.depth} bpp, want 8")
     mac.report_row_foreign("Debian 3.1", "mdc_8_24", "linux-2.2 console login")
 
     -- Log in (root/debian) and start X.  Each line runs until the keys are

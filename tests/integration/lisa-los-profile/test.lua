@@ -41,8 +41,8 @@ assert(machine.disk.present == true, "ProFile should be attached")
 -- the install flow passes through the same screens, so the menu golden
 -- becomes a checkpoint inside the flow rather than a 80 M-cycle boot of its
 -- own. The geometry asserts came with it.
-assert(machine.screen.width == 720, "screen.width != 720")
-assert(machine.screen.height == 364, "screen.height != 364")
+assert(machine.screen.source.width == 720, "screen.width != 720")
+assert(machine.screen.source.height == 364, "screen.height != 364")
 mac.check("boot-menu.png")
 
 -- (1) Install.

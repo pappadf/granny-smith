@@ -47,6 +47,16 @@ typedef struct display_fb_node {
 // The shared class.  instance_data must be a display_fb_node_t *.
 extern const class_desc_t display_fb_class;
 
+// The live descriptor behind a `framebuffer` node (NULL when it has none
+// now, or `fb` is not one): what machine.screen.source matches against the
+// selected display.
+display_t *display_fb_object_display(struct object *fb);
+
+// Attach a `framebuffer` view under `parent` (a built-in display object),
+// reading `node` (which must outlive it).  Returns the node, or NULL; it goes
+// with `parent`.
+struct object *display_attach_framebuffer(struct object *parent, display_fb_node_t *node);
+
 // Attach `machine.video` with a `framebuffer` child, for a machine whose
 // display comes from a soldered-down chip rather than from a card -- DAFB,
 // Civic, Ariel, Control, RBV, the SE/30's built-in video.  Those machines had

@@ -190,12 +190,12 @@ assert(machine.nubus.slot[10].card.declrom.crc == 0x9e9857e8, "vrom= reaches slo
 -- port unconnected, so the machine has no screen until a card provides one. ---
 local pdm_rom = "../../data/roms/pm6100-pm7100-pm8100-9feb69b3.rom"
 machine.boot{model = "pm7100", rom = pdm_rom, monitor = "none"}
-assert(machine.screen.width == 0, "monitor=none: no built-in screen")
+assert(machine.screen.source == nil, "monitor=none: no built-in screen")
 assert(checkpoint.save(F"${vars.WORK_DIR}/monitor.checkpoint"), "checkpoint save (pm7100)")
 machine.boot{model = "pm7100", rom = pdm_rom}
-assert(machine.screen.width == 640, "default strap: the built-in 640x480")
+assert(machine.screen.source.width == 640, "default strap: the built-in 640x480")
 assert(checkpoint.load(F"${vars.WORK_DIR}/monitor.checkpoint"), "checkpoint load (pm7100)")
-assert(machine.screen.width == 0, "restored machine has no built-in screen")
+assert(machine.screen.source == nil, "restored machine has no built-in screen")
 
 -- --- A model change carries nothing (the v0.8.0 staging regression). ---
 -- video_card / video_mode / video_sense / vrom name a card in a slot, so

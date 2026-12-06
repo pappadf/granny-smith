@@ -55,11 +55,11 @@ if mac.have_media(hd) then
     else
         local spent = 20000000000
         local up = false
-        if machine.screen.width == 1024 then up = machine.screen.matches("finder.png") end
+        if machine.screen.source.width == 1024 then up = machine.screen.matches("finder.png") end
         while spent < 60000000000 and not up do
             machine.scheduler.run(500000000)
             spent = spent + 500000000
-            if machine.screen.width == 1024 then up = machine.screen.matches("finder.png") end
+            if machine.screen.source.width == 1024 then up = machine.screen.matches("finder.png") end
         end
         echo(F"the Finder after ${spent} of scheduler time")
     end

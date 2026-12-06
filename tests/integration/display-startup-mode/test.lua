@@ -8,7 +8,7 @@ local function startup(model, rom, monitor, mode, n, at, saved, depth)
     machine.rtc.time = 3000000000
     machine.scheduler.run(n)
     assert(machine.rtc.pram.peek(at + 2) == saved, F"${model}: the ROM rewrote the record (savedMode ${machine.rtc.pram.peek(at + 2):02x})")
-    assert(machine.screen.depth == depth, F"${model}: screen at ${machine.screen.depth} bpp, want ${depth}")
+    assert(machine.screen.source.depth == depth, F"${model}: screen at ${machine.screen.source.depth} bpp, want ${depth}")
 end
 
 startup("iici", "iici-368cadfe.rom", "13in_rgb", "640x480x8", 60000000, 0x56, 0x83, 8)

@@ -55,7 +55,7 @@ local function row_q950_bookworm()
     -- every guest minute, and it does not follow the RTC (it reads 2023).
     mac.run_until_match_ex("xfce-desktop.png", 0, 500, 28, 600, 20000000000, 200000000)
     mac.check_ex("xfce-desktop.png", 0, 500, 28, 600)
-    assert(machine.screen.depth == 16, F"q950-debian-bookworm: ${machine.screen.depth} bpp, want 16")
+    assert(machine.screen.source.depth == 16, F"q950-debian-bookworm: ${machine.screen.source.depth} bpp, want 16")
     mac.report_row_foreign("Debian 12", "dafb", "linux-6.1 systemd xfce")
     mac.report_perf("q950-debian-bookworm/desktop", machine.scheduler.instr_count)
 end

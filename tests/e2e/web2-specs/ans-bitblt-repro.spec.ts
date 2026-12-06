@@ -381,9 +381,9 @@ test('ANS 500: GUI-mode Setup draws in the browser', async ({ page }) => {
   // emulation diverged under wasm; the same number means the canvas is lying.
   for (const probe of [
     'machine.screen.checksum()',
-    'machine.screen.width',
-    'machine.screen.height',
-    'machine.screen.depth',
+    'print(machine.screen.source.width)',
+    'print(machine.screen.source.height)',
+    'print(machine.screen.source.depth)',
     'machine.cpu.pc',
     'machine.board.pci_bridge[0].slot[7].card.config.bar[0].base',
   ]) {
