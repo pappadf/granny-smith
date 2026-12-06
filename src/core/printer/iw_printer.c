@@ -60,8 +60,6 @@ LOG_USE_CATEGORY_NAME("imagewriter");
 #define IW_XON_FULL_FREE   266u
 #define IW_XON_RESUME_FREE 337u
 #define IW_DRAIN_TICK_NS   10000000ll
-// Checkpoint layout version of this part
-#define IW_CP_VERSION      2
 #define IW_DEFAULT_IDLE_MS 5000u
 
 // Paper choices
@@ -754,12 +752,6 @@ static void interp_setup(iw_printer_t *p) {
 
 // Restore everything iw_printer_checkpoint wrote.
 static void restore(iw_printer_t *p, checkpoint_t *cp) {
-    uint32_t version = 0;
-    system_read_checkpoint_data(cp, &version, sizeof(version), "iwver");
-    if (version != IW_CP_VERSION) {
-        checkpoint_set_error(cp);
-        return;
-    }
     system_read_checkpoint_data(cp, &p->set, sizeof(p->set), "iwset");
     system_read_checkpoint_data(cp, &p->job, sizeof(p->job), "iwjob");
     if (p->set.paper >= N_PAPERS || p->set.connection >= IW_CONN_COUNT || p->set.icfg.model >= IW_MODEL_COUNT ||
@@ -934,8 +926,6 @@ void iw_printer_delete(iw_printer_t *p) {
 void iw_printer_checkpoint(iw_printer_t *p, checkpoint_t *cp) {
     if (!p || !cp)
         return;
-    uint32_t version = IW_CP_VERSION;
-    system_write_checkpoint_data(cp, &version, sizeof(version), "iwver");
     system_write_checkpoint_data(cp, &p->set, sizeof(p->set), "iwset");
     system_write_checkpoint_data(cp, &p->job, sizeof(p->job), "iwjob");
     system_write_checkpoint_data(cp, &p->interp.st, sizeof(p->interp.st), "iwst");

@@ -126,7 +126,7 @@ av_new_age_t *av_new_age_init(config_t *cfg) {
     fdc->cfg = cfg;
     av_new_age_bind(fdc, NULL); // the drive is the board's to connect (av_new_age_attach)
     // The poller is armed; a restore replaces it with the checkpointed queue.
-    new_age_register_events(&fdc->chip, false);
+    new_age_register_events(&fdc->chip);
     return fdc;
 }
 

@@ -320,7 +320,7 @@ static void fresh(void) {
     const new_age_backend_t be = {.dma_put = dma_put, .dma_get = dma_get, .set_irq = set_irq};
     new_age_bind(&s_na, (floppy_t *)&s_img /* any non-NULL handle */, (struct scheduler *)1, &be);
     new_age_reset(&s_na);
-    new_age_register_events(&s_na, false);
+    new_age_register_events(&s_na);
     reset_fdc();
 }
 

@@ -10,17 +10,21 @@ scripts/bench/ckptdiff.py (two builds).
 
 The file is a header (signature, build id, kind, the offset and size of each
 section), the description and files sections, the blocks, and an index of
-parts: name, offset, size.  Every record in a part is size u64, tag u32,
-encoding u8 and a payload, so a part is walked without knowing its writer.
+parts: name, offset, size.  A part is the block of one object of the
+machine, named by the object's path (checkpoint_blocks.h); blocks are found
+through the index, never by position.  Every record in a part is size u64,
+tag u32, encoding u8 and a payload, so a part is walked without knowing its
+writer.
 The description (what the machine is) and the files (a ROM's bytes, by
 content id) are compared by the callers as the parts are: decode_bytes
 returns them as the pseudo-parts "(description)" and "(files)".
 
 Masked by diff_block, because they are not guest state:
-  * 8-byte words that hold a host pointer in both files (cpu_t/ppc_t and
-    several device structs are written verbatim, pointers included; the
-    reader nulls them, and ASLR plus a different heap history make them
-    differ between any two processes);
+  * 8-byte words that hold a host pointer in both files (a device's saved
+    plain-data prefix stops at its first pointer, but a few blocks still
+    carry one -- the floppy's track buffers are scrubbed, others are not --
+    and ASLR plus a different heap history make them differ between any two
+    processes);
   * the 68040's MMUSR, which mirrors the last table walk (fast-path state);
   * optionally, the GSDisk driver's build stamp, which differs between two
     builds only.
@@ -66,14 +70,13 @@ def tag_hash(name):
 
 
 # The media (host-side records of the disks, not guest state): the
-# description's media section, each attached image's storage block (its bay's
-# image node; machine.media[i] for one found in no bay, which is a defect), and the ejected
-# media's files.
+# description's media section, each attached image's storage (the block of
+# its bay's image object), and the ejected media's files.
 MEDIA_PART = "(media)"
 
 
 def is_storage_part(part, kind="data"):
-    return (part == MEDIA_PART or part.endswith(".image") or part.startswith("machine.media[")
+    return (part == MEDIA_PART or part.endswith(".image")
             or (part == "(files)" and kind.startswith("file:ejected.")))
 
 # The GSDisk driver's build stamp (__DATE__ __TIME__), as it appears in RAM.

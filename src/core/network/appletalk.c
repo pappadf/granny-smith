@@ -403,15 +403,12 @@ static void atalk_timers_forget(atalk_conn_t *c) {
 // restarted at 0x2000 would reuse TIDs the guest's responder may still hold
 // in its exactly-once cache, and take a new request for a retransmission --
 // and a replay from the checkpoint numbers its requests as the original did.
-#define ATALK_PERSIST_MAGIC 0x41544B32u // 'ATK2'
-
 typedef struct {
-    uint32_t magic;
     bool enabled;
     uint8_t next_sess_id;
     uint16_t next_sess_ref;
     uint32_t next_tid; // ATP TID cursor (atalk_conn.next_tid)
-    uint32_t reserved; // zero; keeps stats 8-byte aligned
+    uint32_t reserved[2]; // zero; keeps stats 8-byte aligned
     atalk_stats_t stats;
 } atalk_persist_t;
 
@@ -1018,7 +1015,7 @@ atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, s
 void atalk_conn_load(atalk_conn_t *c, checkpoint_t *checkpoint) {
     atalk_persist_t saved;
     system_read_checkpoint_data(checkpoint, &saved, sizeof(saved), "appletalk");
-    if (!checkpoint_has_error(checkpoint) && saved.magic == ATALK_PERSIST_MAGIC) {
+    if (!checkpoint_has_error(checkpoint)) {
         // A bool read off disk may hold any byte; take it as a byte.
         uint8_t enabled_byte;
         memcpy(&enabled_byte, &saved.enabled, 1);
@@ -1048,7 +1045,6 @@ void atalk_conn_checkpoint(const atalk_conn_t *c, checkpoint_t *checkpoint) {
         return;
     atalk_persist_t out;
     memset(&out, 0, sizeof(out));
-    out.magic = ATALK_PERSIST_MAGIC;
     out.enabled = c->enabled;
     out.next_tid = c->next_tid;
     asp_link_numbering(c->asp, &out.next_sess_ref, &out.next_sess_id);
