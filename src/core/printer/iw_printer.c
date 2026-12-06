@@ -731,6 +731,11 @@ iw_printer_t *iw_printer_localtalk(void) {
 void iw_printer_network_plug(void) {
     if (g_network && g_network != g_localtalk)
         port_attach(g_network, true);
+    // Carrier lost: the network's sessions are new, so a network job this
+    // printer still holds (one restored mid-job) has no session left to end
+    // it. It ends with what arrived, as when a workstation vanishes.
+    if (g_localtalk)
+        iw_printer_end_network_job(g_localtalk, true);
 }
 
 // Change the connection: the job in progress ends with the old one.

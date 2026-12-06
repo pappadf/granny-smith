@@ -66,7 +66,7 @@ static uint8_t *g_mem; // the flat host buffer behind every page
 // Executor differential (M68K_VECTORS_DIFF, default on): every replay also
 // runs through the executor CPU_TEST_PREDECODE did not select, from the
 // same established state, and the two results must agree element for
-// element and byte for byte — the proposal's "same guest timeline" oracle
+// element and byte for byte — a "same guest timeline" oracle
 // at instruction granularity, with randomized state, and independent of
 // whether either agrees with the model.
 static bool g_diff = true;

@@ -125,10 +125,11 @@ bool storage_has_blocks(const storage_t *storage);
 
 // === Checkpointing ===
 
-// Serializes storage metadata into a checkpoint stream, then commits (as
-// storage_clear_rollback does).
-// Quick checkpoints: writes the current bitmap and cluster table.
-// Consolidated checkpoints: streams all block data via storage_save_state().
+// Serializes storage into a checkpoint stream.
+// Quick checkpoints: writes the current bitmap and cluster table, then
+// commits (as storage_clear_rollback does).
+// Consolidated checkpoints: streams all block data via storage_save_state()
+// and commits nothing.
 // A NULL checkpoint is an error; to commit without one, call
 // storage_clear_rollback().
 status_t storage_checkpoint(storage_t *storage, checkpoint_t *checkpoint);

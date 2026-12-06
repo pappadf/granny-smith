@@ -1132,6 +1132,12 @@ status_t storage_checkpoint(storage_t *storage, checkpoint_t *checkpoint) {
             return STATUS_ERROR;
     }
 
+    // A quick save commits: the checkpoint names the delta at this commit,
+    // and a restore rolls back to it.  A consolidated one carries every block
+    // and touches no storage, so a quick checkpoint taken before it stays
+    // restorable.
+    if (header.has_data)
+        return STATUS_OK;
     return storage_clear_rollback(storage);
 }
 

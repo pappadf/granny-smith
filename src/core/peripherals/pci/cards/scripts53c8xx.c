@@ -1383,7 +1383,7 @@ void sym53c8xx_attach_bus(sym53c8xx_t *s, struct scsi *bus) {
 }
 
 // The consistency pass's invariants over the chip and the scheduler's queue
-// (consistency.h; one-machine-model §6.4): start_pending holds exactly when
+// (consistency.h): start_pending holds exactly when
 // one script-start event is queued, select_timeout_armed exactly when one
 // select-timeout event is.  All blocks are one snapshot, so these hold after
 // every load if no load tidies.

@@ -20,9 +20,7 @@ quit()
 
 Lua is the one script language: files, the terminal's and the daemon's
 lines (a line is either a **command line** in argument mode or a Lua chunk,
-see "The terminal"), breakpoint conditions and logpoint templates.  The
-design and its rationale are in the gs-docs proposal "Lua as the script
-language".
+see "The terminal"), breakpoint conditions and logpoint templates.
 
 ## Source files
 

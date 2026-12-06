@@ -28,7 +28,6 @@
 struct config;
 struct nubus_slot_decl;
 struct image;
-struct image_list;
 struct object;
 struct object_build_ops; // object.h
 struct scsi;

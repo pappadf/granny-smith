@@ -103,7 +103,8 @@ iw_printer_t *iw_printer_localtalk(void);
 // The network pulls the machine's AppleTalk ImageWriter when the machine is
 // plugged in (machine_booted): the printer publishes its name then, never
 // from its constructor or a load.  Later changes of its name or connection
-// are run-time changes, which it pushes itself.
+// are run-time changes, which it pushes itself.  The plug-in is also carrier
+// lost: a network job left open (restored mid-job) ends, abandoned.
 void iw_printer_network_plug(void);
 
 // Status for the PAP status word and the UI

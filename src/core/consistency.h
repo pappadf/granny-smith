@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // consistency.h
-// The debug-build consistency pass (one-machine-model §6.3).  A load reads
+// The debug-build consistency pass.  A load reads
 // its own block and nothing else, and there is no pass afterwards that
 // re-drives or recomputes anything; so a receiver that keeps its own copy of
 // a line's level must have that copy in its own block.  This pass turns a

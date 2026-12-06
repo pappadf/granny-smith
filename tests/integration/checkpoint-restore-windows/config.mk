@@ -1,6 +1,6 @@
 # Integration test: exact restore of the storage controllers, landing a save
-# inside the windows a restore used to normalise (one-machine-model §6.4,
-# §13.2's negative controls).
+# inside the windows a restore used to normalise, with negative
+# controls.
 #
 # For each row: boot, find the window by predicate (a probe pass in small
 # slices), save P at the first instant it holds, run M more and save U; then

@@ -1453,8 +1453,7 @@ TEST(test_checkpoint_keeps_the_whole_engine) {
 }
 
 // ...and the scheduler-linked flags come back exactly as saved, and the
-// construction parameters stay as built (exact restore, one-machine-model
-// §6.4).  start_pending and select_timeout_armed each say "an event is
+// construction parameters stay as built (exact restore).  start_pending and select_timeout_armed each say "an event is
 // coming": the event is in the scheduler's block, the same snapshot, so a
 // restored machine resumes the yielded start or the selection in flight.
 // The restore used to normalise both to false (N9) and flip the IRQ pin to

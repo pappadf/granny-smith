@@ -55,7 +55,26 @@ export function forgetRecent(list: readonly RecentMachine[], key: string): Recen
   return list.filter((e) => recentKey(e.config) !== key);
 }
 
-// A persisted list as read back: anything malformed is dropped, not trusted.
+// Whether every drive the entry names is named by its bay's path, as the
+// core's configuration document does.  An entry saved before that (media by
+// bus and unit, floppies by "fd0") names drives the boot no longer knows.
+function byBayPath(config: MachineConfig): boolean {
+  const isPath = (s: unknown) => typeof s === 'string' && s.startsWith('machine.');
+  const hasBay = (d: unknown) =>
+    !!d && typeof d === 'object' && isPath((d as { bay?: unknown }).bay);
+  const doc = config.config;
+  return (
+    Object.keys(config.floppies ?? {}).every(isPath) &&
+    (config.media ?? []).every(hasBay) &&
+    (!doc ||
+      (Object.keys(doc.floppies ?? {}).every(isPath) &&
+        (doc.storage ?? []).every(hasBay) &&
+        (!doc.startup || hasBay(doc.startup))))
+  );
+}
+
+// A persisted list as read back: anything malformed or in an old format is
+// dropped, not trusted.
 export function parseRecent(raw: unknown, max: number = RECENT_MAX): RecentMachine[] {
   if (!Array.isArray(raw)) return [];
   const out: RecentMachine[] = [];
@@ -64,6 +83,7 @@ export function parseRecent(raw: unknown, max: number = RECENT_MAX): RecentMachi
     const { config, label, lastUsed } = e as Partial<RecentMachine>;
     if (!config || typeof config !== 'object' || typeof config.model !== 'string') continue;
     if (typeof label !== 'string' || typeof lastUsed !== 'number') continue;
+    if (!byBayPath(config)) continue;
     out.push({ config, label, lastUsed });
   }
   return out.slice(0, max);

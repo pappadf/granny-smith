@@ -286,8 +286,8 @@ static inline const char *slot_opts_option(const slot_opts_t *e, const char *key
 // build options as the build resolved them (the floppy count a number, the
 // built-in port's monitor explicit), the storage configuration as it is at
 // the save, and the ROM by content: its size and CRC-64 over the bytes the
-// machine ran, with the file it was booted from as a hint.  The slot table
-// travels in the expansion bus's own part, with each card's ROM bytes.
+// machine ran, with the file it was booted from as a hint; and the slot table,
+// each card's ROM by content.
 #define MACHINE_DESC_MODEL_MAX 40
 #define MACHINE_DESC_PATH_MAX  1024
 // A slot card's ROM as the description names it: its bytes' size and CRC-64

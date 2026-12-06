@@ -223,7 +223,7 @@ static void print_usage(const char *program) {
     printf("  --script-stdin  Read script commands from stdin instead of a file\n");
     printf("  --var NAME=VAL  Set a shell variable (can be repeated)\n");
     printf("  --no-prompt     Disable the prompt status line for all connections\n");
-    printf("  --checkpoint-dir=DIR  Directory to host writable image deltas (default: alongside base image)\n");
+    printf("  --checkpoint-dir=DIR  Directory to host writable image deltas (default: a scratch directory)\n");
     printf("  --shared-dir=DIR     Publish DIR as the default AppleShare volume \"Shared\"\n");
     printf("                       (also settable with $GS_SHARED_DIR; created if missing)\n");
     printf("  --print-dir=DIR      Write each LaserWriter job's PDF as DIR/<job>-<title>.pdf\n");

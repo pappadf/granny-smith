@@ -33,11 +33,6 @@ void machine_serial_children(struct object_emit *e, bool lisa);
 struct scc;
 void machine_serial_connect(struct config *cfg, struct object *machine, struct scc *scc, bool lisa);
 
-// On a restore, once every block is loaded, re-drive the outputs of `first`
-// and then of `second` (may be NULL): the 68030 boards' VIAs.  (The PMMU is
-// the CPU's, machine.cpu.mmu, with a block of its own; nothing a build does
-// fills the fast-path arrays, so the order against it is immaterial.)
-
 struct object;
 struct class_desc;
 

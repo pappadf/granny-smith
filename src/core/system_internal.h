@@ -90,7 +90,6 @@ struct config {
     cpu_debug_if_t cpu_dbg; // main-CPU debug seam (populated by system_create)
     memory_map_t *memory_map;
 
-    // VIA chips (via1 = primary; via2 = NULL on Plus)
     struct host_input *host_input;
 
     debug_t *debugger;
