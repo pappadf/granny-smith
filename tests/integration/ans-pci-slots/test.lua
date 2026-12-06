@@ -83,13 +83,13 @@ local function topology(model)
     -- Six devices on one bridge with no PCI-to-PCI bridge: two sockets, the
     -- 54M30 at IDSEL 15, Grand Central at 16 (attached by grand_central.c,
     -- so it has no slot entry), and the two 53C825As at 17 and 18.
-    assert(machine.board.pci_bridge[0].slot[7].firmware_name == "VIDEO", F"${model} builtin video slot")
-    assert(machine.board.pci_bridge[0].slot[7].bus == 0, F"${model} the 54M30 is on Bandit 1")
-    assert(machine.board.pci_bridge[0].slot[7].device == 15, F"${model} 54M30 IDSEL")
+    -- The 54M30 is soldered to Bandit 1, its `display` (its IDSEL is the
+    -- config cycles below).
+    assert(not gs.ok(function() return machine.board.pci_bridge[0].slot[7].number end), F"${model} the 54M30 is no slot")
     -- "The 54M30 does not have an interrupt" — allocating it a Grand Central
     -- external would corrupt the map, so it declares none.
-    assert(machine.board.pci_bridge[0].slot[7].irq == 0, F"${model} the 54M30 must claim no interrupt line")
-    assert(machine.board.pci_bridge[0].slot[7].card.name == "Cirrus 54M30", F"${model} 54M30 not seated")
+    assert(machine.board.pci_bridge[0].display.config.interrupt_line == 0, F"${model} the 54M30 must claim no interrupt line")
+    assert(machine.board.pci_bridge[0].display.name == "Cirrus 54M30", F"${model} 54M30 not seated")
     -- The 53C825As are SCSI controllers soldered to Bandit 1, so they are
     -- not slots: `scsi[0]` and `scsi[1]` under it, in device order (their
     -- IDSELs are the config cycles below), each with its strapped Grand
@@ -155,7 +155,7 @@ local function topology(model)
     assert(checkpoint.save(F"${vars.WORK_DIR}/${model}-slots.checkpoint"), F"${model} checkpoint save")
     assert(checkpoint.load(F"${vars.WORK_DIR}/${model}-slots.checkpoint"), F"${model} checkpoint load")
     assert(machine.board.pci_bridge[0].scsi[0].name == "53C825A #0", F"${model} the restored machine kept its fast/wide channels")
-    assert(machine.board.pci_bridge[0].slot[7].card.name == "Cirrus 54M30", F"${model} the restored machine kept its video")
+    assert(machine.board.pci_bridge[0].display.name == "Cirrus 54M30", F"${model} the restored machine kept its video")
 
     echo(F"ans-pci-slots ${model}: six sockets + three builtins, interrupt map and identities verified")
 end

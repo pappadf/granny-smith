@@ -93,10 +93,11 @@ typedef struct pci_slot_decl {
     // 0 = after every slot that has one, in table order.
     int fill_order;
     // BUILTIN: a soldered function, not a slot -- the name the device has
-    // under the bridge that decodes it (the role's: `scsi`), as entry
-    // `function_index` of that indexed name, and no `slot[N]` object.  The
-    // declaration still numbers it, for the description and catalog.profile.
-    // NULL: a slot.
+    // under the bridge that decodes it (the role's: `scsi`, `display`), as
+    // entry `function_index` of that indexed name (`scsi[1]`), or as a plain
+    // child with -1 (`display`); and no `slot[N]` object.  The declaration
+    // still numbers it, for the description and catalog.profile.  NULL: a
+    // slot.
     const char *function;
     int function_index;
 } pci_slot_decl_t;

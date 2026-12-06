@@ -724,9 +724,12 @@ void pci_emit_slots(struct object_emit *e, const char *place, int bus_index, con
             if (!plan[i].kind)
                 continue;
             const char *name = plan[i].kind->class_name ? plan[i].kind->class_name : plan[i].kind->id;
-            object_emit_entry_at(e, place, d->function, d->function_index,
-                                 card_slot_class_named(&pci_card_class, name, pci_card_role(plan[i].kind)),
-                                 &pci_function_build, sizeof sp, &sp);
+            const class_desc_t *cls = card_slot_class_named(&pci_card_class, name, pci_card_role(plan[i].kind));
+            if (d->function_index < 0)
+                object_emit_with_at(e, place, d->function, cls, &pci_function_build, sizeof sp, &sp);
+            else
+                object_emit_entry_at(e, place, d->function, d->function_index, cls, &pci_function_build, sizeof sp,
+                                     &sp);
             continue;
         }
         object_emit_entry_at(e, place, "slot", d->slot, &pci_slot_class, NULL, 0, &sp);

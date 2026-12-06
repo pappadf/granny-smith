@@ -19,7 +19,7 @@ local hd = "../../data/systems/mac_os_9_2_1_516mb_g3.img"
 -- connected to it, so the built-in port has none.
 local doc = "{\"cards\":[{\"slot\":\"pci_1\",\"card\":\"rage128\"}],\"displays\":{\"pci_1\":{\"monitor\":\"13in_rgb\"}}}"
 machine.boot{model = "pmg3dt", ram = 65536, rom = vars.ROM, config = doc}
-assert(machine.board.grackle.slot[4].card.monitor.id == "none", F"the built-in Rage Pro senses ${machine.board.grackle.slot[4].card.monitor.id}, not an empty port")
+assert(machine.board.grackle.display.monitor.id == "none", F"the built-in Rage Pro senses ${machine.board.grackle.display.monitor.id}, not an empty port")
 assert(machine.board.grackle.slot[1].card.monitor.id == "13in_rgb", F"the card's monitor is ${machine.board.grackle.slot[1].card.monitor.id}")
 machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
 machine.board.grackle.heathrow.scsi.bus.attach_hd(hd, 0)

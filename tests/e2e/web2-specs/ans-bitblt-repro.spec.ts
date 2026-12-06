@@ -385,7 +385,7 @@ test('ANS 500: GUI-mode Setup draws in the browser', async ({ page }) => {
     'print(machine.screen.source.height)',
     'print(machine.screen.source.depth)',
     'machine.cpu.pc',
-    'machine.board.pci_bridge[0].slot[7].card.config.bar[0].base',
+    'machine.board.pci_bridge[0].display.config.bar[0].base',
   ]) {
     await sh(page, probe);
     await page.waitForTimeout(500);

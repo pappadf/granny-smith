@@ -142,8 +142,8 @@ mac.check("gray-desktop.png")
 local function multiscan(monitor, ext)
     machine.boot{model = "pmg3dt", ram = 65536, rom = vars.ROM, config = F"{\"displays\":{\"builtin\":{\"monitor\":\"${monitor}\"}}}"}
     machine.scheduler.run(1400000000)
-    assert(machine.board.grackle.slot[4].card.monitor.sensed_primary == 6, F"G12 ${monitor}: primary sense != 6")
-    assert(machine.board.grackle.slot[4].card.monitor.sensed_extended == ext, F"G12 ${monitor}: extended sense != ${ext:02x}")
+    assert(machine.board.grackle.display.monitor.sensed_primary == 6, F"G12 ${monitor}: primary sense != 6")
+    assert(machine.board.grackle.display.monitor.sensed_extended == ext, F"G12 ${monitor}: extended sense != ${ext:02x}")
 end
 multiscan("multiscan_15", 0x03)
 multiscan("multiscan_17", 0x0B)
@@ -156,7 +156,7 @@ multiscan("multiscan_20", 0x23)
 -- 14" every other code falls back to; else Mac OS keeps the built-in video as
 -- its main screen, menu bar and all, on a monitor nobody sees.
 machine.boot{model = "pmg3dt", ram = 65536, rom = vars.ROM, config = "{\"displays\":{\"builtin\":{\"monitor\":\"none\"}}}"}
-assert(machine.board.grackle.slot[4].card.monitor.id == "none", F"G13: the unplugged built-in port straps ${machine.board.grackle.slot[4].card.monitor.id}")
+assert(machine.board.grackle.display.monitor.id == "none", F"G13: the unplugged built-in port straps ${machine.board.grackle.display.monitor.id}")
 
 -- ============================================================================
 -- Rev A — Open Firmware 2.0f1, the same board program: G1-G7

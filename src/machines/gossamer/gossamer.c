@@ -359,9 +359,10 @@ const pci_slot_decl_t gossamer_pci_slots[] = {
      .bus = GOS_PCI_BUS,
      .device = GOS_DEV_SLOT_C1,
      .int_line = GOS_INT_SLOT_C1},
-    // The on-board ATI Rage Pro, "slot" F1 in the firmware's slot names.
-    // Its display is the screen when the configuration connects the monitor
-    // to it (the built-in video's slot entry).
+    // The on-board ATI Rage Pro, "slot" F1 in the firmware's slot names: a
+    // function soldered to Grackle, `grackle.display`.  Its display is the
+    // screen when the configuration connects the monitor to it (the built-in
+    // video's slot entry).
     {.slot = 4,
      .kind = PCI_SLOT_BUILTIN,
      .label = "Built-in video",
@@ -369,7 +370,9 @@ const pci_slot_decl_t gossamer_pci_slots[] = {
      .bus = GOS_PCI_BUS,
      .device = GOS_DEV_ATI,
      .int_line = GOS_INT_ATI,
-     .builtin_card_id = "ati_rage_pro"},
+     .builtin_card_id = "ati_rage_pro",
+     .function = "display",
+     .function_index = -1},
     {0},
 };
 

@@ -33,7 +33,7 @@ if mac.have_media(hd) then
     assert(gs.try(function() return machine.board.grackle.heathrow.ata.channel[0].device[1].type end, "none") == "none", "the disk is not ATA bus 0's master")
     assert(gs.try(function() return machine.board.grackle.heathrow.ata.channel[1].device[0].type end, "none") == "none", "the disk is not ATA bus 0's master")
     assert(gs.try(function() return machine.board.grackle.heathrow.ata.channel[1].device[1].type end, "none") == "none", "the disk is not ATA bus 0's master")
-    assert(machine.board.grackle.slot[4].card.monitor.id == "multiscan_17", "the configuration's 17\" monitor is not strapped")
+    assert(machine.board.grackle.display.monitor.id == "multiscan_17", "the configuration's 17\" monitor is not strapped")
     -- No nvram block in the configuration: the seeding wrote the patch and
     -- the startup partition's boot-device.
     local boot_device = machine.board.grackle.heathrow.nvram.getenv("boot-device")
@@ -72,7 +72,7 @@ if mac.have_media(hd) then
     gs.try(function() return machine.screen.save(F"${mac.RESULTS_DIR}/finder.png") end, nil)
 
     -- The ndrv drives the Rage Pro at 1024 x 768 and the Finder is up.
-    assert(machine.board.grackle.slot[4].card.monitor.sensed_extended == 0x0B, F"the ndrv sensed extended code ${machine.board.grackle.slot[4].card.monitor.sensed_extended:02x}, not the 17\"'s $0B")
+    assert(machine.board.grackle.display.monitor.sensed_extended == 0x0B, F"the ndrv sensed extended code ${machine.board.grackle.display.monitor.sensed_extended:02x}, not the 17\"'s $0B")
     mac.check("finder.png")
     mac.report_perf("g3-osx-10-0-finder/finder", machine.scheduler.instr_count)
     echo("g3-osx-10-0-finder: Mac OS X 10.0.3 at the Finder")

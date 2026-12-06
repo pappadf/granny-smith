@@ -794,7 +794,9 @@ const pci_slot_decl_t ans_pci_slots[] = {
      .bus = TNT_PCI_BUS_1,
      .device = 15,
      .int_line = 0,
-     .builtin_card_id = "cirrus_54m30"},
+     .builtin_card_id = "cirrus_54m30",
+     .function = "display", // soldered to Bandit 1: its `display`
+     .function_index = -1},
     // The two 53C825As are SCSI controllers soldered to Bandit 1: by their
     // role's name under it, `scsi[0]` and `scsi[1]` in device order, each
     // with its bus.
