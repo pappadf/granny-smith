@@ -148,14 +148,6 @@ void memory_map_load(memory_map_t *mem, checkpoint_t *checkpoint);
 
 void memory_map_delete(memory_map_t *mem);
 
-// Change the CPU's address decode at run time: the mask every guest access
-// is reduced by before the page-table lookup (g_address_mask) and the
-// bus-error window.  For a board whose address translation is a fixed
-// function of a mode line, such as the Macintosh II's AMU in 24-bit mode
-// (the top eight address bits ignored).  The page table keeps the span it
-// was built with, and regions register at their full addresses.
-void memory_map_set_cpu_decode(memory_map_t *mem, uint32_t cpu_address_mask, memory_bus_err_window_t bus_err);
-
 // The fast-path globals (g_page_table, the SoA arrays, the logpoint counts,
 // g_address_mask, the CPU hooks, g_mmu / g_lisa_mmu, the bus-error window)
 // are ALIASES of one memory map's own state: the map selected here.
@@ -185,10 +177,8 @@ typedef struct memory_cpu_hooks {
 } memory_cpu_hooks_t;
 void memory_map_set_cpu_hooks(memory_map_t *mem, const memory_cpu_hooks_t *hooks);
 
-// The machine's physical page-fill hook (g_mem_host_fill), its 68030 PMMU
-// (g_mmu) and the Lisa's MMU (g_lisa_mmu): state of the map, aliased while it
-// is selected.
-void memory_map_set_host_fill(memory_map_t *mem, void (*fill)(uint32_t page_index, uint8_t *host_ptr, bool writable));
+// The machine's 68030 PMMU (g_mmu) and the Lisa's MMU (g_lisa_mmu): state of
+// the map, aliased while it is selected.
 void memory_map_set_pmmu(memory_map_t *mem, struct mmu_state *mmu);
 void memory_map_set_lisa_mmu(memory_map_t *mem, struct lisa_mmu *mmu);
 
@@ -231,11 +221,21 @@ typedef struct decode_side {
 // function of the owner's registers and parameters.  The legal pairs are
 // host/host (the same page, or a split page), host/empty (ROM),
 // device/device (the same device) and empty/empty.
+//
+// `cpu_decode`, optional, is the CPU's address decode as a function of the
+// owner's state: the mask every guest access is reduced by before the
+// page-table lookup (g_address_mask) and the bus-error window, each given
+// the board's values (the map's span and the window it was built with) to
+// change or keep.  NULL for every owner but those whose decode a mode line
+// changes (the Macintosh II's AMU in 24-bit mode, the LC's map select).  It
+// is read when the claim is registered and again on memory_decode_changed
+// and memory_cpu_decode_changed; the page table keeps its span either way.
 typedef struct decode_claim {
     void *owner;
     uint32_t base, size; // the most the owner can ever decode (page-aligned)
     uint8_t level; // 0 empty-slot window, 1 board and cards, 2 overlay
     void (*resolve)(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr);
+    void (*cpu_decode)(void *owner, uint32_t *addr_mask, memory_bus_err_window_t *win);
     const char *name; // for the overlap assertion and diagnostics
 } decode_claim_t;
 
@@ -256,34 +256,15 @@ void memory_claim_host(memory_map_t *mem, uint32_t base, uint32_t size, uint8_t 
 // that may describe it are dropped.  Idempotent; order-independent.
 void memory_decode_changed(memory_map_t *mem, uint32_t base, uint32_t size);
 
+// An owner's cpu_decode answer changed and no page's decode did (a mode line
+// that only narrows the address bus): the CPU's mask and bus-error window are
+// read again.
+void memory_cpu_decode_changed(memory_map_t *mem);
+
 // === Operations ===
 
 void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, const memory_interface_t *iface,
                     void *device);
-
-// Register a host-backed region on the physical bus map.  `writable`
-// distinguishes RAM-shaped (VRAM, framebuffer) from ROM-shaped (declrom)
-// regions.  The NuBus cards call this once per card region.  The map keeps
-// the window in its own list.  On a machine with a page-fill hook (the
-// PowerPC families) the map fills the pages at once; on a 68k machine the
-// board projects the list into the page table once its devices are mapped
-// (memory_map_host_regions_fill).  No fast-path change.
-void memory_map_host_region(memory_map_t *m, const char *name, uint8_t *host_ptr, uint32_t phys_base, uint32_t size,
-                            bool writable);
-
-// Mirror an already-registered host region at a second physical address (a
-// card's 24-bit-mode frame-buffer window, say).  A page a device window
-// decodes keeps it: an alias never shadows a register.
-void memory_map_host_region_alias(memory_map_t *m, uint32_t alias_phys_base, uint32_t original_phys_base);
-
-// A 68k board's projection of the registered host regions into the page
-// table through `fill` (page_set_68k_lazy), once its devices are mapped:
-// each region, each alias where no device decodes the page, and with
-// `mode24_ram_top` non-zero the 1 MB Mode-24 slot window at $00s00000 of
-// each writable region in standard slot space $Fs000000 (slots $9-$E), on
-// the pages at or above `mode24_ram_top` (installed low RAM wins there).
-void memory_map_host_regions_fill(memory_map_t *m, void (*fill)(uint32_t page_index, uint8_t *host_ptr, bool writable),
-                                  uint32_t mode24_ram_top);
 
 // Latch a deferred bus error for a DEVICE-decoded access the hardware
 // terminates with a transfer error.  The CPU seam delivers it at the sprint
@@ -316,13 +297,6 @@ void memory_map_host_regions_fill(memory_map_t *m, void (*fill)(uint32_t page_in
 // states it outright ("if the CPU, PSC, or MUNI does not respond to a cycle
 // start signal within a critical time, the MCA ... issues a bus error").
 void memory_signal_bus_error(uint32_t addr, bool write);
-
-// Physical page-fill hook of the PowerPC families.  When set,
-// memory_map_host_region() fills each page of a card-registered host region
-// through it at once (a 68k board projects the regions itself:
-// memory_map_host_regions_fill).  See src/machines/pdm/pdm.c.  Alias of the
-// selected map's (memory_map_set_host_fill).
-extern void (*g_mem_host_fill)(uint32_t page_index, uint8_t *host_ptr, bool writable);
 
 // True when an unanswered access at `addr` should raise a bus error rather
 // than float to $FF: inside the installed map's bus-error window.  The window

@@ -941,36 +941,25 @@ TEST(test_degenerate_tc_invalid) {
 }
 
 // ============================================================================
-// Test: host regions and their aliases reach the page table, and the PMMU
+// Test: host claims and their mirrors reach the page table, and the PMMU
 // ============================================================================
 //
-// Re-aliasing a window replaces the existing clone in place; the alias used to
-// be flagged on whatever region was registered last.  The board's fill puts
-// every region and alias into the page table, an alias only where no device
-// decodes; a translated access then resolves them through the page table.
-static uint8_t *s_filled[0x70000];
-static void record_fill(uint32_t page, uint8_t *host, bool writable) {
-    (void)writable;
-    if (page < sizeof s_filled / sizeof s_filled[0])
-        s_filled[page] = host;
-    memory_page_set_host(page, host, writable);
-}
-TEST(test_host_region_alias_fill) {
+// A card's frame buffer and a second window of it (the mirror a NuBus card
+// declares) are claims; a page resolves from them on its first lookup, and
+// the PMMU's physical view is the page table.
+TEST(test_host_claim_alias_fill) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL);
     uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = test_pmmu(0x8000000, 0);
     memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
     static uint8_t vram[0x2000], other[0x2000];
 
-    memory_map_host_region(mem, "vram", vram, 0x50000000, sizeof(vram), true);
-    memory_map_host_region_alias(mem, 0x58000000, 0x50000000);
-    memory_map_host_region(mem, "other", other, 0x60000000, sizeof(other), true);
-    memory_map_host_region_alias(mem, 0x58000000, 0x50000000); // replace path
-    memset(s_filled, 0, sizeof s_filled);
-    memory_map_host_regions_fill(mem, record_fill, 0);
-    ASSERT_TRUE(s_filled[0x50000] == vram && s_filled[0x50001] == vram + 0x1000);
-    ASSERT_TRUE(s_filled[0x58000] == vram && s_filled[0x58001] == vram + 0x1000);
-    ASSERT_TRUE(s_filled[0x60000] == other && s_filled[0x60001] == other + 0x1000);
+    memory_claim_host(mem, 0x50000000, sizeof(vram), vram, sizeof(vram), true, 1, "vram");
+    memory_claim_host(mem, 0x58000000, sizeof(vram), vram, sizeof(vram), true, 1, "vram mirror");
+    memory_claim_host(mem, 0x60000000, sizeof(other), other, sizeof(other), true, 1, "other");
+    ASSERT_TRUE(memory_phys_page(0x50000)->host_rd == vram && memory_phys_page(0x50001)->host_rd == vram + 0x1000);
+    ASSERT_TRUE(memory_phys_page(0x58000)->host_rd == vram && memory_phys_page(0x58001)->host_wr == vram + 0x1000);
+    ASSERT_TRUE(memory_phys_page(0x60000)->host_rd == other && memory_phys_page(0x60001)->host_rd == other + 0x1000);
     // ...and the PMMU's physical view is the page table
     vram[0x1234] = 0x5A;
     ASSERT_EQ_INT(0x5A, memory_phys_read8(0x58001234));
@@ -1109,7 +1098,7 @@ int main(void) {
     RUN(test_debug_walk_trace);
     RUN(test_debug_map_sweep);
     RUN(test_degenerate_tc_invalid);
-    RUN(test_host_region_alias_fill);
+    RUN(test_host_claim_alias_fill);
     RUN(test_physical_read_bounds);
     RUN(test_translate_with_crp_leaves_crp_untouched);
     RUN(test_write_physical_is_all_or_nothing);

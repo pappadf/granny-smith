@@ -126,6 +126,7 @@ static void *mdu_construct(struct object *self, const void *params, config_t *cf
         return NULL;
     m68k_board_core_construct(cfg, self, &m->core);
     rbv_board_construct(cfg, self, &m->devs);
+    m->slots = machine_built_child(cfg, self, "nubus");
     // Exact-rational phi2: the integer divisor rounds, and on this substrate
     // that rounding is not negligible -- the IIsi lands 1.80% slow, the IIci
     // 0.27%.  via_set_exact_clock installs ticks = cycles x 783360/cpu_hz

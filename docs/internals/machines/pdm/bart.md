@@ -70,9 +70,10 @@ above `$87` is unknown, so the window is kept minimal.
 | `$s0000000-$sFFFFFFF` | super slot space, 256 MB per slot |
 
 Both are claimed for every declared connector, plus the slot-`$E` standard
-window for the PDS.  Each is registered as an *empty* window before
-`nubus_map_slots` maps the slots' cards; a card's regions then overlay the pages it
-answers, and everything left over faults.
+window for the PDS.  Each is an *empty* window, a level-0 claim: the level
+beneath the slots' claims (`nubus_decode_claim`, the bridge object's), so a
+card's regions answer the pages they cover and everything left over faults,
+whatever order the two are registered in.
 
 ## Faults are the contract
 

@@ -104,6 +104,7 @@ typedef struct mdu {
     mdu_state_t *board;
     m68k_core_t core;
     rbv_board_devs_t devs;
+    struct nubus_decode *slots; // machine.nubus's decode of slot space
 } mdu_t;
 
 static inline mdu_t *mdu(config_t *cfg) {

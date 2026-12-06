@@ -175,14 +175,19 @@ static void v8_ram_reg_written(void *ctx, uint8_t value) {
 }
 
 // The LC's map select (v8_board_t.map_select): RvDataB bit 3 clear decodes
-// the 24-bit map, the address bus's top byte ignored; set, all 32 lines.
+// the 24-bit map, the address bus's top byte ignored; set, all 32 lines.  The
+// CPU's decode as the RAM claim's owner declares it (its cpu_decode).
+static void v8_cpu_decode(void *owner, uint32_t *addr_mask, memory_bus_err_window_t *win) {
+    config_t *cfg = owner;
+    (void)win; // the board's window in either map
+    if (v8_board(cfg)->map_select && !v8_st(cfg)->map32)
+        *addr_mask = 0x00FFFFFFu;
+}
+
+// The map select latched: the CPU reads its decode again.
 static void v8_apply_map_select(config_t *cfg) {
-    v8_state_t *st = v8_st(cfg);
-    if (!v8_board(cfg)->map_select)
-        return;
-    const m68k_board_desc_t *desc = &v8_ops(cfg)->desc;
-    memory_bus_err_window_t bus_err = {.lo = desc->bus_err_lo, .hi = desc->bus_err_hi};
-    memory_map_set_cpu_decode(cfg->memory_map, st->map32 ? 0xFFFFFFFFu : 0x00FFFFFFu, bus_err);
+    if (v8_board(cfg)->map_select)
+        memory_cpu_decode_changed(cfg->memory_map);
 }
 
 // RvDataB written: the board latches the map select and decodes by it.
@@ -231,10 +236,13 @@ static void v8_memory_layout_init(config_t *cfg) {
     memory_map_add(cfg->memory_map, V8_ISLAND_BASE, V8_ISLAND_SIZE, "I/O", &st->io_interface, &st->io);
 
     // The RAM space, decoded by the size bits
-    memory_claim(
-        cfg->memory_map,
-        &(decode_claim_t){
-            .owner = cfg, .base = 0, .size = V8_RAM_SPACE, .level = 1, .resolve = v8_resolve_ram, .name = "RAM"});
+    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+                                                    .base = 0,
+                                                    .size = V8_RAM_SPACE,
+                                                    .level = 1,
+                                                    .resolve = v8_resolve_ram,
+                                                    .cpu_decode = v8_cpu_decode,
+                                                    .name = "RAM"});
 
     // VRAM pages direct over the island's window, repeating through the
     // 512 KB decode (the ROM sizes the VRAM by that wrap).

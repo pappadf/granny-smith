@@ -27,6 +27,7 @@
 #include "system_internal.h" // full config_t
 
 #include "adb.h"
+#include "amu.h"
 #include "asc.h"
 #include "floppy.h"
 #include "iicx_internal.h" // shared IIcx/IIx internals
@@ -82,20 +83,22 @@ void iicx_set_rom_overlay(config_t *cfg, bool overlay) {
 // Memory layout
 // ============================================================
 
-// The IIcx/IIx share of the memory layout: NuBus cards' host-backed regions.
+// The IIcx/IIx share of the memory layout: the Mode-24 slot window.
 // RAM, the ROM window and the I/O dispatcher are the family's
 // (glue_memory_layout); these two machines differ from the SE/30 only
 // in having card slots instead of a framebuffer on the board.
 void iicx_memory_layout_tail(config_t *cfg) {
     iicx_state_t *st = iicx_st(cfg);
 
-    // Populate page-table entries for the host-backed slot regions the NuBus
-    // cards registered, and their alias windows where no device decodes
-    // (the PMMU's table walks and fills read the page table).  The 1 MB
-    // Mode-24 slot windows at $00s00000 too, above installed RAM: the
+    // The 1 MB Mode-24 slot windows at $00s00000, above installed RAM: the
     // IIcx/IIx ROM is 24-bit-only, so QuickDraw routinely reaches a card
-    // framebuffer via a Mode-24 ScrnBase ($00900080).
-    memory_map_host_regions_fill(cfg->memory_map, page_set_68k_lazy, cfg->ram_size);
+    // framebuffer via a Mode-24 ScrnBase ($00900080).  The Macintosh II's
+    // AMU decodes the window's addresses itself, and answers the window's
+    // pages from the slots' decode in 32-bit mode (amu.c).
+    if (st->amu)
+        amu_claim(st->amu, glue(cfg)->slots, cfg->ram_size);
+    else
+        nubus_decode_claim_mode24(glue(cfg)->slots, cfg->ram_size);
 
     m68k_board_overlay_init_line(&st->overlay, cfg, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);

@@ -62,12 +62,4 @@ void page_clear(uint32_t p);
 // and take its fast-path entries away, so every access dispatches.
 void page_route_device(uint32_t p, const memory_interface_t *iface, void *dev, uint32_t base);
 
-// 68K: make page `dst` decode what the page-table entry `e` decodes, where
-// `e` describes page `e_page`: host memory through page_fill_68k, a device
-// through page_route_device with its offsets kept (an access at dst reaches
-// the device at the offset it would have at e_page), nothing through
-// page_clear.  `e` is a copy, so a board can alias a window onto another
-// (the Macintosh II AMU's 24-bit map) and later put back what was there.
-void page_copy_68k(uint32_t dst, const page_entry_t *e, uint32_t e_page);
-
 #endif // GS_MACHINES_RUNTIME_PAGE_FILL_H

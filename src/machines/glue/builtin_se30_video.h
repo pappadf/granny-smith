@@ -38,10 +38,9 @@ extern const nubus_card_kind_t builtin_se30_video_kind;
 // re-uploads.  No-op if `card` is NULL.
 void builtin_se30_video_select_buffer(nubus_card_t *card, bool main_buf);
 
-// Borrowed accessor for the card's VRAM buffer.  Used by se30_init to
-// register the VRAM region on the bus map (the existing
-// memory_map_host_region path) without dragging the card's private
-// struct into se30.c.  Returns NULL if `card` is NULL.
+// Borrowed accessor for the card's VRAM buffer, for the board's check that
+// its built-in video came up (the card's regions map it).  Returns NULL if
+// `card` is NULL.
 uint8_t *builtin_se30_video_vram(nubus_card_t *card);
 
 // Borrowed accessor for the card's VROM buffer (Apple's or the substitute

@@ -204,8 +204,7 @@ static int iisi_build_devices(config_t *cfg) {
     // TT1 identity-maps NuBus space $F0-$FF for supervisor FCs from power-on
     m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iisi_board_desc.rom_base, M68K_BOARD_TT1_NUBUS_SUPER);
 
-    // Slot space: the cards' windows; the built-in video is slot $E's card
-    nubus_map_slots(cfg);
+    // Slot space is machine.nubus's claim; the built-in video is slot $E's card
     st->video_card = nubus_slot_card(cfg, 0xE);
     assert(st->video_card != NULL);
     builtin_rbv_video_set_rbv(st->video_card, mdu(cfg)->devs.rbv);

@@ -82,6 +82,7 @@ typedef struct glue {
     struct scsi *scsi;
     struct floppy *floppy;
     struct asc *asc;
+    struct nubus_decode *slots; // machine.nubus's decode of slot space
 } glue_t;
 
 static inline glue_t *glue(config_t *cfg) {

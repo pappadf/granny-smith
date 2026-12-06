@@ -131,11 +131,6 @@ static inline void bus_fault_snapshot_regs(unsigned size) {
     }
 }
 uint32_t *g_bus_error_instr_ptr = NULL;
-// Physical page-fill hook of the PowerPC families: memory_map_host_region()
-// fills card-registered host regions through it at once.  NULL on 68k
-// machines, whose boards project the map's region list themselves
-// (memory_map_host_regions_fill).
-void (*g_mem_host_fill)(uint32_t page_index, uint8_t *host_ptr, bool writable) = NULL;
 
 // The running sprint's state shared with the slow paths (memory.h).  The
 // scheduler sets it up at each sprint's start and harvests it at its end;
@@ -218,20 +213,6 @@ typedef struct mapping {
     memory_interface_t memory_interface;
 } mapping_t;
 
-// The host regions on the bus map (card VRAM, declaration ROMs, and aliases
-// of them), as memory_map_host_region and its alias registered them.  On the
-// PowerPC families the page-fill hook has filled each already, and the list
-// is what the alias call looks a window up in; on a 68k machine the board
-// projects the list into the page table (memory_map_host_regions_fill).
-#define MEM_HOST_FILL_MAX 16
-typedef struct mem_host_fill_region {
-    uint8_t *host;
-    uint32_t phys_base;
-    uint32_t size;
-    bool writable;
-    bool alias; // a second window of another region: never shadows a device page
-} mem_host_fill_region_t;
-
 // One installed device entry (memory.h, mem_dev_desc_t): the table and slot.
 typedef struct mem_dev_install {
     uintptr_t *table;
@@ -250,7 +231,7 @@ typedef struct memory {
     int page_count;
     uint32_t address_mask; // the address space the page table spans (fixed)
     // The CPU's address decode, aliased by g_address_mask while selected:
-    // address_mask unless the board narrowed it (memory_map_set_cpu_decode).
+    // address_mask unless an owner's cpu_decode narrowed it.
     uint32_t cpu_address_mask;
     uintptr_t *supervisor_read, *supervisor_write, *user_read, *user_write;
     uint16_t *logpoint_page_count, *logpoint_phys_page_count;
@@ -273,14 +254,13 @@ typedef struct memory {
 
     // What the machine hangs on its map (aliased while selected).
     memory_cpu_hooks_t cpu_hooks;
-    void (*host_fill)(uint32_t page_index, uint8_t *host_ptr, bool writable);
     struct mmu_state *pmmu;
     struct lisa_mmu *lisa_mmu;
-    // Host windows on the bus map (memory_map_host_region)
-    mem_host_fill_region_t host_fill_regions[MEM_HOST_FILL_MAX];
-    int host_fill_count;
 
-    // The board's bus-error window (aliased by g_bus_err_lo/hi while installed)
+    // The board's bus-error window as built, and the one the CPU decodes now
+    // (an owner's cpu_decode may change it; aliased by g_bus_err_lo/hi while
+    // installed)
+    memory_bus_err_window_t board_bus_err;
     memory_bus_err_window_t bus_err;
 
     // Armed memory logpoints on this map (aliased by g_mem_logpoints_active)
@@ -311,6 +291,7 @@ typedef struct memory {
     // yet (so marking 2 GB is 2,048 byte writes).
     decode_claim_t *claims;
     int n_claims, cap_claims;
+    int n_cpu_decode; // claims with a cpu_decode
     uint8_t *unres_chunk;
     struct host_window *host_windows; // memory_claim_host's owners
 
@@ -1025,6 +1006,10 @@ void memory_claim(memory_map_t *m, const decode_claim_t *claim) {
         m->cap_claims = cap;
     }
     m->claims[m->n_claims++] = *claim;
+    if (claim->cpu_decode) {
+        m->n_cpu_decode++;
+        memory_cpu_decode_changed(m);
+    }
     if (!m->unres_chunk) {
         m->unres_chunk = calloc(((size_t)m->page_count + 255) >> UNRES_CHUNK_SHIFT, 1);
         GS_ASSERTF(m->unres_chunk != NULL, "out of memory for the decode summary");
@@ -1037,6 +1022,8 @@ void memory_claim(memory_map_t *m, const decode_claim_t *claim) {
 void memory_decode_changed(memory_map_t *m, uint32_t base, uint32_t size) {
     if (!m || !m->unres_chunk)
         return;
+    if (m->n_cpu_decode)
+        memory_cpu_decode_changed(m);
     uint32_t first = base >> MEM_PAGE_SHIFT, end = claim_end_page(m, base & ~(uint32_t)MEM_PAGE_MASK, size);
     mark_unresolved(m, first, end);
     if (g_installed_map != m)
@@ -2590,26 +2577,21 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
     //    address space.  If that overflows 32 bits, or exceeds the 24-bit
     //    mask on a Plus or Lisa, end_page comes out BELOW start_page, the
     //    loop body never runs, and the region claims nothing.
-    //    bart_claim_empty(cfg, 0xD0000000, 0x10000000, ...) sits one slot
-    //    away from this.
     // 2. SUB-PAGE.  A region smaller than a page claims the whole page, so
     //    two sub-page devices sharing one page silently collide -- the
     //    second wins for the entire page, including the first one's bytes.
     // 3. OVERLAP.  A later registration overwrites an earlier one's page
     //    entries with no diagnostic, while the earlier mapping stays in the
-    //    list.  That layering-by-call-order is load-bearing and documented
-    //    only in prose (bart.c, "BEFORE nubus_map_slots: every window is
-    //    claimed empty here"), and bart.c records a real bug
-    //    caused by getting it wrong.
+    //    list.  Slot space, where that layering by call order was
+    //    load-bearing (BART's empty windows under the cards' regions), is
+    //    decoded by claims now, the empty windows a level beneath the cards.
     if (size == 0)
         LOG(0, "memory_map_add('%s'): zero size at $%08X claims no pages", name ? name : "?", addr);
     if (addr + size - 1 < addr)
         LOG(0, "memory_map_add('%s'): $%08X + $%08X wraps the address space; the region will claim no pages",
             name ? name : "?", addr, size);
-    // Measured across every ROM in tests/data: exactly one hit, the IIfx's
-    // JMFB registering a 1 KB register window ('JMFB regs' at $F9200000+$400).
-    // It claims the whole 4 KB page and nothing else is in that page today,
-    // so it is a risk rather than a fault -- which is what level 2 is for.
+    // A card's sub-page register block (the JMFB's 1 KB window) is a region
+    // its slot's claim resolves now, never a mapping here.
     if ((addr & (MEM_PAGE_SIZE - 1)) != 0 || (size & (MEM_PAGE_SIZE - 1)) != 0)
         LOG(2,
             "memory_map_add('%s'): $%08X+$%08X is not page-aligned; it claims whole pages and can collide with a "
@@ -2839,11 +2821,17 @@ void memory_populate_ram_mirror(memory_map_t *mem, uint32_t mirror_start, uint32
 // Selection: the fast-path aliases
 // ============================================================================
 
-// Change the CPU's address decode on `mem` at run time (see memory.h).
-void memory_map_set_cpu_decode(memory_map_t *mem, uint32_t cpu_address_mask, memory_bus_err_window_t bus_err) {
+// The CPU's address decode on `mem`: the board's, as each owner's cpu_decode
+// changes it (see memory.h).
+void memory_cpu_decode_changed(memory_map_t *mem) {
     if (!mem)
         return;
-    mem->cpu_address_mask = cpu_address_mask & mem->address_mask; // never wider than the page table
+    uint32_t mask = mem->address_mask;
+    memory_bus_err_window_t bus_err = mem->board_bus_err;
+    for (int i = 0; i < mem->n_claims; i++)
+        if (mem->claims[i].cpu_decode)
+            mem->claims[i].cpu_decode(mem->claims[i].owner, &mask, &bus_err);
+    mem->cpu_address_mask = mask & mem->address_mask; // never wider than the page table
     mem->bus_err = bus_err;
     if (g_installed_map != mem)
         return; // memory_map_select aliases both when the map is selected
@@ -2888,7 +2876,6 @@ void memory_map_select(memory_map_t *mem) {
     g_mem_map_changed = mem ? mem->cpu_hooks.map_changed : NULL;
     g_mem_logical_xlate = mem ? mem->cpu_hooks.logical_xlate : NULL;
     g_mem_logical_xlate_ctx = mem ? mem->cpu_hooks.ctx : NULL;
-    g_mem_host_fill = mem ? mem->host_fill : NULL;
     g_mmu = mem ? mem->pmmu : NULL;
     g_lisa_mmu = mem ? mem->lisa_mmu : NULL;
     if (mem && mem->cpu_hooks.selected)
@@ -2899,12 +2886,6 @@ void memory_map_set_cpu_hooks(memory_map_t *mem, const memory_cpu_hooks_t *hooks
     mem->cpu_hooks = *hooks;
     if (g_installed_map == mem)
         memory_map_select(mem);
-}
-
-void memory_map_set_host_fill(memory_map_t *mem, void (*fill)(uint32_t page_index, uint8_t *host_ptr, bool writable)) {
-    mem->host_fill = fill;
-    if (g_installed_map == mem)
-        g_mem_host_fill = fill;
 }
 
 void memory_map_set_pmmu(memory_map_t *mem, struct mmu_state *mmu) {
@@ -2919,125 +2900,9 @@ void memory_map_set_lisa_mmu(memory_map_t *mem, struct lisa_mmu *mmu) {
         g_lisa_mmu = mmu;
 }
 
-// === Host-backed regions on the bus map ======================================
-
-// Fill one host window through the hook, page by page.
-static void host_fill_region(uint8_t *host_ptr, uint32_t phys_base, uint32_t size, bool writable) {
-    for (uint32_t off = 0; off < size; off += MEM_PAGE_SIZE)
-        g_mem_host_fill((phys_base + off) >> MEM_PAGE_SHIFT, host_ptr + off, writable);
-}
-
-// Record a window in the map's list; re-registration of the same window
-// replaces its record.  False when the list is full.
-static bool host_region_record(memory_map_t *sel, uint8_t *host, uint32_t phys_base, uint32_t size, bool writable,
-                               bool alias) {
-    for (int i = 0; i < sel->host_fill_count; i++) {
-        mem_host_fill_region_t *r = &sel->host_fill_regions[i];
-        if (r->phys_base == phys_base && r->size == size) {
-            r->host = host;
-            r->writable = writable;
-            r->alias = alias;
-            return true;
-        }
-    }
-    if (sel->host_fill_count >= MEM_HOST_FILL_MAX) {
-        LOG(0, "memory_map_host_region: list full (%d); region $%08X+$%X not recorded", MEM_HOST_FILL_MAX, phys_base,
-            size);
-        return false;
-    }
-    sel->host_fill_regions[sel->host_fill_count++] = (mem_host_fill_region_t){
-        .host = host, .phys_base = phys_base, .size = size, .writable = writable, .alias = alias};
-    return true;
-}
-
-// Runs only at machine build, on the map under construction -- the selected
-// one, whose page-fill hook (g_mem_host_fill) this reads.
-void memory_map_host_region(memory_map_t *m, const char *name, uint8_t *host_ptr, uint32_t phys_base, uint32_t size,
-                            bool writable) {
-    (void)m; // the selected map: the one under construction
-    (void)name; // regions are matched by physical window, not name
-    memory_map_t *sel = g_installed_map;
-    if (!sel || !host_ptr || size == 0)
-        return;
-    // A machine that installed a page-fill hook (the PowerPC families) fills
-    // its own physical view at once
-    if (g_mem_host_fill)
-        host_fill_region(host_ptr, phys_base, size, writable);
-    host_region_record(sel, host_ptr, phys_base, size, writable, false);
-    if (g_mem_map_changed)
-        g_mem_map_changed(); // fetch caches hold host pointers the SoA cannot evict
-}
-
-void memory_map_host_region_alias(memory_map_t *m, uint32_t alias_phys_base, uint32_t original_phys_base) {
-    (void)m; // the selected map, as above
-    memory_map_t *sel = g_installed_map;
-    for (int i = 0; sel && i < sel->host_fill_count; i++) {
-        const mem_host_fill_region_t r = sel->host_fill_regions[i];
-        if (r.phys_base != original_phys_base)
-            continue;
-        if (g_mem_host_fill) {
-            // Machine-owned physical view: the alias is a second page fill of
-            // the same host bytes.  Card register windows are registered
-            // AFTER their aliases (display_card_24ac.c), so a device page
-            // still wins its page.
-            host_fill_region(r.host, alias_phys_base, r.size, r.writable);
-            return;
-        }
-        host_region_record(sel, r.host, alias_phys_base, r.size, r.writable, true);
-        return;
-    }
-    LOG(1, "memory_map_host_region_alias: no host region at phys $%08X; alias $%08X dropped", original_phys_base,
-        alias_phys_base);
-}
-
-void memory_map_host_regions_fill(memory_map_t *m, void (*fill)(uint32_t page_index, uint8_t *host_ptr, bool writable),
-                                  uint32_t mode24_ram_top) {
-    if (!m || !fill)
-        return;
-    for (int i = 0; i < m->host_fill_count; i++) {
-        const mem_host_fill_region_t *r = &m->host_fill_regions[i];
-        uint32_t pages = r->size >> MEM_PAGE_SHIFT;
-        uint32_t start = r->phys_base >> MEM_PAGE_SHIFT;
-        if (r->alias) {
-            // A page a device window decodes keeps it (the 8•24 GC's
-            // command-block window over its frame-buffer alias): an alias is
-            // filled only where no device is
-            for (uint32_t p = 0; p < pages && start + p < g_page_count; p++)
-                if (!memory_phys_page(start + p)->dev)
-                    fill(start + p, r->host + (p << MEM_PAGE_SHIFT), r->writable);
-            continue;
-        }
-        for (uint32_t p = 0; p < pages && start + p < g_page_count; p++)
-            fill(start + p, r->host + (p << MEM_PAGE_SHIFT), r->writable);
-        // Mode-24 (24-bit Memory Manager) slot window: slot s ($9..$E) has a
-        // 1 MB region at $00s00000 mirroring the start of its 32-bit slot
-        // space at $Fs000000 (GLUE/BBU decode both to the same slot).
-        if (!mode24_ram_top || !r->writable)
-            continue;
-        uint32_t slot_nibble = r->phys_base >> 28; // $F for slot space
-        int slot = (int)((r->phys_base >> 24) & 0xFu);
-        if (slot_nibble != 0xFu || slot < 0x9 || slot > 0xE)
-            continue;
-        uint32_t alias_bytes = 0x100000u; // 1 MB Mode-24 slot window
-        if (alias_bytes > r->size)
-            alias_bytes = r->size;
-        uint32_t alias_pages = alias_bytes >> MEM_PAGE_SHIFT;
-        uint32_t start24 = ((uint32_t)slot << 20) >> MEM_PAGE_SHIFT; // $00s00000
-        // Installed RAM wins.  The window only exists where nothing else
-        // decodes: with more than 9 MB in the low bank, $00s00000 is RAM to the
-        // memory controller, which is how 32-bit Mac OS, A/UX and Linux use it.
-        // (24-bit mode addresses 8 MB of RAM at most, so the window it needs is
-        // never under RAM.)  Laid over RAM, it handed a 16 MB IIci's
-        // $00C00000-$00CFFFFF to a display card in slot $C: Linux put process
-        // stacks there and they filled with the desktop pattern.
-        uint32_t ram_pages = mode24_ram_top >> MEM_PAGE_SHIFT;
-        for (uint32_t p = 0; p < alias_pages && start24 + p < g_page_count; p++)
-            if (start24 + p >= ram_pages)
-                fill(start24 + p, r->host + (p << MEM_PAGE_SHIFT), true);
-    }
-}
-
 // ============================================================================
+
+// Allocate and initialise a memory map// ============================================================================
 
 // Allocate and initialise a memory map for the given address space and RAM/ROM sizes.
 // The page table is allocated dynamically based on address_bits.
@@ -3057,6 +2922,7 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
     mem->rom_size = rom_size;
 
     // The board's bus-error window (the slow path's alias while selected).
+    mem->board_bus_err = bus_err;
     mem->bus_err = bus_err;
 
     // The layout fills (memory_populate_pages, memory_populate_ram_mirror and

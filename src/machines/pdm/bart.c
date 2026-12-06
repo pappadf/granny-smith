@@ -71,9 +71,9 @@ LOG_USE_CATEGORY_NAME("bart");
 // ============================================================
 // Fault windows
 // ============================================================
-// Address ranges BART claims but that no card answers.  Registered as
-// device regions so that a card's own regions, registered later by
-// nubus_map_slots, take over the pages they occupy — what is left faults.
+// Address ranges BART decodes but that no card answers: level-0 claims, the
+// level beneath the slots' claims (nubus_decode_claim), so a card's regions
+// answer the pages they occupy and what is left faults.
 
 // One access, one fault — the width does not matter: the bridge times the
 // whole transaction out and reports it once.  The data the CPU never
@@ -140,8 +140,16 @@ static const memory_interface_t bart_fault_iface = {
     .peek_uint32 = bart_fault_peek32,
 };
 
+// A window's page: the fault handlers, at the window's offset
+static void bart_window_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    pdm_bart_window_t *w = owner;
+    (void)page;
+    *rd = *wr =
+        (decode_side_t){.kind = DECODE_DEVICE, .dev = &bart_fault_iface, .dev_context = w, .base_addr = w->base};
+}
+
 // Claim one address window for BART with nothing behind it: every access
-// that survives to here (no card region overlays the page) faults.
+// that reaches it (no card's region answers the page) faults.
 static void bart_claim_empty(config_t *cfg, uint32_t base, uint32_t size, const char *what) {
     pdm_state_t *st = pdm_st(cfg);
     if (st->bart_window_count >= PDM_BART_WINDOWS) {
@@ -151,7 +159,10 @@ static void bart_claim_empty(config_t *cfg, uint32_t base, uint32_t size, const 
     pdm_bart_window_t *w = &st->bart_window[st->bart_window_count++];
     w->base = base;
     snprintf(w->what, sizeof(w->what), "%s", what);
-    memory_map_add(cfg->memory_map, base, size, w->what, &bart_fault_iface, w);
+    memory_claim(
+        cfg->memory_map,
+        &(decode_claim_t){
+            .owner = w, .base = base, .size = size, .level = 0, .resolve = bart_window_resolve, .name = w->what});
 }
 
 // ============================================================
@@ -292,9 +303,9 @@ static void bart_reg_write32(void *ctx, uint32_t offset, uint32_t value) {
 // Wiring
 // ============================================================
 
-// Build the bridge's address decode.  Called from the family memory layout,
-// BEFORE nubus_map_slots: every window is claimed empty here, and each card's
-// own regions then overlay the pages it answers.
+// Build the bridge's address decode.  Called from the family memory layout:
+// every window is claimed empty here, beneath the slots' claims, so each
+// card's own regions answer the pages they occupy.
 void pdm_bart_init(config_t *cfg) {
     pdm_state_t *st = pdm_st(cfg);
     st->bart_window_count = 0;

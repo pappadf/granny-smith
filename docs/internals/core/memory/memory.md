@@ -74,8 +74,10 @@ All memory accesses are masked by `g_address_mask` before page table lookup:
 - **Plus (24-bit):** `g_address_mask = 0x00FFFFFF` — upper 8 bits discarded
 - **IIcx (32-bit):** `g_address_mask = 0xFFFFFFFF` — full 32-bit addressing
 
-A board can narrow the mask at run time with `memory_map_set_cpu_decode`,
-which also replaces the bus-error window.  Two boards switch between a
+A claim's owner can narrow the mask at run time with its `cpu_decode`
+(`decode_claim_t`), which also replaces the bus-error window; the memory core
+reads it when the claim is registered and on `memory_decode_changed` or
+`memory_cpu_decode_changed`.  Two boards switch between a
 24-bit and a 32-bit decode with no PMMU in the way: the Macintosh II's AMU
 in 24-bit mode ignores the top eight address bits, so the board sets
 `0x00FFFFFF` and remaps the pages of the 24-bit window
@@ -180,24 +182,34 @@ table entries are populated with:
 - `base_addr` = the device's base address (subtracted from absolute addresses
   before invoking callbacks)
 
-### Host-Backed Card Regions
+### Slot Space
 
-A NuBus card registers its VRAM and declaration ROM on the bus map with
-`memory_map_host_region()` (and `memory_map_host_region_alias()` for a second
-window onto the same bytes).  Where those pages land depends on who owns the
-machine's physical view:
+A NuBus card declares what it answers in slot space — its VRAM and
+declaration ROM, mirrors of them, register windows — as regions
+(`nubus_card_ops_t.regions`); it maps nothing itself.  The object that holds
+the slots (`machine.nubus`, or the board's NuBus bridge) claims each slot's
+standard and super slot space at level 1 (`nubus_decode_claim`) and resolves
+a page through the slot to the card's regions: host memory over a register
+window, a register window over a mirror.  A page no card answers is
+declined, so the level beneath — a bridge's empty-slot window, level 0 (the
+PDM's BART) — or the board's bus-error window says what it does.  The
+68020/68030 NuBus boards' Mode-24 slot window (`$00s00000`, the first
+megabyte of slot s's frame buffer above installed RAM) is a level-2 claim
+of the same holder (`nubus_decode_claim_mode24`); on the Macintosh II the
+AMU's claim answers it ([amu.md](../../machines/glue/amu.md)).
 
-- **68k machines** keep the window in the MMU's host-region list, which the
-  table walk resolves through and the layout code fills from.
-- **PowerPC machines** have no `mmu_state_t` at all, so they install a
-  page-fill hook (`g_mem_host_fill`, set to the family's own page filler) and
-  each window is filled straight into the page table through it.  The hook —
-  not "is there an MMU" — is the discriminator, because on a checkpoint
-  restore the outgoing machine's MMU is still installed while the incoming
-  one builds its cards.
+### The decode dump
 
-Card *register* windows go through `memory_map_add()` like any other device,
-and are registered after the host regions so a device page wins its page.
+`machine.memory.decode_dump(path)` (`memory_decode_dump`) writes what every
+physical page decodes to: runs of pages that decode alike, named by what
+backs them and never by host address — RAM and ROM by their offset in the
+map's image, other host memory (`hostN`) and devices (`devN`, with the
+offset the handler sees) by the order they are first met going up the
+address space, an empty page with `berr` where the bus-error window covers
+it — under a header with the CPU's mask and window.  Two builds' dumps of
+one machine, configuration and point in time compare line for line, which
+is how a change to the decode is shown to move nothing (or exactly what it
+says it moves).  Resolving is pure, so a dump changes nothing a guest sees.
 
 ### Device-Signalled Bus Errors
 

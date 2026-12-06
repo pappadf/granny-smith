@@ -148,12 +148,11 @@ static void iici_memory_layout_init(config_t *cfg) {
     board_io_fill_interface(&st->io_interface);
     memory_map_add(cfg->memory_map, IICI_IO_BASE, IICI_IO_SIZE, "I/O", &st->io_interface, &st->mdu_io);
 
-    // Wire any registered host regions (a socketed card's VRAM) and their
-    // Mode-24 slot aliases (above Bank A) into the page table — same
-    // machinery as the IIcx VRAM/Mode-24 handling.  The built-in video needs
-    // none: its frame buffer is Bank A RAM, which the guest reaches through
-    // its own PMMU tables.
-    memory_map_host_regions_fill(cfg->memory_map, page_set_68k_lazy, bank_a_size);
+    // The Mode-24 slot windows (a socketed card's frame buffer, above Bank
+    // A), which machine.nubus decodes -- as on the IIcx.  The built-in video
+    // needs none: its frame buffer is Bank A RAM, which the guest reaches
+    // through its own PMMU tables.
+    nubus_decode_claim_mode24(mdu(cfg)->slots, bank_a_size);
 
     m68k_board_overlay_init_line(&st->overlay, cfg, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);
@@ -256,9 +255,8 @@ static int iici_build_devices(config_t *cfg) {
     // tables govern slot space -- and they map the built-in video's screen
     // base $FBB08000 to Bank A, which an identity TT1 would bypass.
 
-    // Slot space: the cards' windows, once the PMMU that resolves them
-    // exists; the built-in video is slot $B's card
-    nubus_map_slots(cfg);
+    // Slot space is machine.nubus's claim; the built-in video is slot $B's
+    // card
     st->video_card = nubus_slot_card(cfg, 0xB);
     assert(st->video_card != NULL);
     builtin_rbv_video_set_rbv(st->video_card, mdu(cfg)->devs.rbv);

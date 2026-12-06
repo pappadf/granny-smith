@@ -303,7 +303,7 @@ static inline iifx_state_t *iifx_st(config_t *cfg) {
 // Forward declarations for profile callbacks.
 static void iifx_teardown(config_t *cfg);
 static void iifx_bus_reset(config_t *cfg);
-static void iifx_memory_layout_init(config_t *cfg);
+static void iifx_memory_layout_init(config_t *cfg, struct nubus_decode *slots);
 static void iifx_nubus_slot_irq(config_t *cfg, int slot, bool active);
 static void iifx_trigger_vbl(config_t *cfg);
 
@@ -1272,7 +1272,7 @@ static void iifx_trigger_vbl(config_t *cfg) {
 }
 
 // Initializes IIfx physical memory, ROM switching, I/O, and NuBus aliases.
-static void iifx_memory_layout_init(config_t *cfg) {
+static void iifx_memory_layout_init(config_t *cfg, struct nubus_decode *slots) {
     iifx_state_t *st = iifx_st(cfg);
     uint32_t ram_size = cfg->ram_size;
     uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
@@ -1312,9 +1312,9 @@ static void iifx_memory_layout_init(config_t *cfg) {
     };
     memory_map_add(cfg->memory_map, IIFX_IO_BASE, IIFX_IO_SIZE, "I/O", &st->io_interface, &st->iifx_io);
 
-    // Project card host regions (VRAM/declaration ROMs) plus their Mode-24
-    // slot aliases into the page table (shared helper; see iicx.c).
-    memory_map_host_regions_fill(cfg->memory_map, page_set_68k_lazy, cfg->ram_size);
+    // The Mode-24 slot windows above installed RAM, which machine.nubus
+    // decodes (as on the IIcx: iicx.c).
+    nubus_decode_claim_mode24(slots, cfg->ram_size);
 
     m68k_board_overlay_arm(&st->overlay);
 }
@@ -1577,10 +1577,8 @@ static void *iifx_construct(struct object *self, const void *params, config_t *c
     // TT1 identity-maps NuBus space $F0-$FF for supervisor FCs from power-on
     m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iifx_board_desc.rom_base, M68K_BOARD_TT1_NUBUS_SUPER);
 
-    // Slot space: the cards' windows, once the PMMU that resolves them exists
-    nubus_map_slots(cfg);
-
-    iifx_memory_layout_init(cfg);
+    // Slot space is machine.nubus's claim
+    iifx_memory_layout_init(cfg, machine_built_child(cfg, self, "nubus"));
     board_io_validate(&st->iifx_io, cfg->machine->id);
     cfg->debugger = debug_init();
     return st;

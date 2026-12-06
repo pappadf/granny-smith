@@ -56,18 +56,22 @@ static void part_load_yancc(void *obj, checkpoint_t *cp) {
 static const object_life_t yancc_life = {.save = part_save_yancc, .load = part_load_yancc};
 
 // Built by the engine (machine_build.h): the register file at reset, named
-// for its log lines; the board connects its error request.
+// for its log lines, and the bridge's claim of its slots' space; the board
+// connects its error request.
 static void *yancc_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
-    (void)cfg;
     yancc_t *y = calloc(1, sizeof *y);
-    if (y)
-        yancc_init(y, *(const char *const *)params, NULL, NULL);
+    if (!y)
+        return NULL;
+    yancc_init(y, *(const char *const *)params, NULL, NULL);
+    y->slots = nubus_decode_claim(cfg);
     return y;
 }
 static void yancc_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
-    free(state);
+    yancc_t *y = state;
+    nubus_decode_free(y->slots);
+    free(y);
 }
 static const object_build_ops_t yancc_build = {.construct = yancc_build_construct, .destroy = yancc_build_destroy};
 
@@ -251,15 +255,11 @@ void quadra040_turbo_scsi(config_t *cfg, struct scsi_53c96 *scsi96_ext) {
 
 void quadra040_build_finish(config_t *cfg) {
     quadra040_t *q = quadra040_st(cfg);
-    // NuBus: the bridge maps its slots' cards; their windows layer over the
-    // bus-error range, and slot IRQs route through the substrate's
-    // nubus_slot_irq into the VIA2 PA aggregate.
-    nubus_map_slots(cfg);
-    // Project the cards' host regions (VRAM, declaration ROMs) into the page
-    // table, which CPU accesses and the 040 walker both read.  No Mode-24
-    // aliases -- these ROMs and Systems are 32-bit clean, and a low alias
-    // would shadow RAM at $00s00000 on large-memory configurations.
-    memory_map_host_regions_fill(cfg->memory_map, page_set_68k_lazy, 0);
+    // NuBus: the bridge decodes its slots' space (its claim, in its
+    // construct), and slot IRQs route through the substrate's nubus_slot_irq
+    // into the VIA2 PA aggregate.  No Mode-24 slot window -- these ROMs and
+    // Systems are 32-bit clean, and a low window would shadow RAM at
+    // $00s00000 on large-memory configurations.
     board_io_validate(&q->io, cfg->machine->id);
     cfg->debugger = debug_init();
 }

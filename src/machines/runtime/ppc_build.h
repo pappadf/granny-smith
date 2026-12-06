@@ -28,10 +28,6 @@ struct config;
 
 // The per-family choices of the core step.
 typedef struct ppc_core_opts {
-    // Host-backed regions core code registers on the bus map (a card's VRAM
-    // and declaration ROM) are filled through the family's page filler: no
-    // 68k MMU owns a PowerPC machine's page table.
-    void (*fill_page)(uint32_t page_index, uint8_t *host_ptr, bool writable);
     uint32_t cpi; // the scheduler's cycles per instruction
     uint32_t tb_hz; // the timebase/decrementer tick (the 601's RTC input)
     // The board's PVR and HID1 (PLL straps), written right after the CPU is

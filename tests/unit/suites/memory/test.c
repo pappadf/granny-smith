@@ -248,6 +248,45 @@ TEST(claims_resolve_devices) {
     cleanup(b.mem);
 }
 
+// An owner's cpu_decode: the CPU's address mask and bus-error window follow
+// the owner's state, read when the claim is registered and on a change
+static bool s_narrow;
+static void toy_cpu_decode(void *owner, uint32_t *addr_mask, memory_bus_err_window_t *win) {
+    (void)owner;
+    if (!s_narrow)
+        return; // the board's
+    *addr_mask = 0x000FFFFFu;
+    *win = (memory_bus_err_window_t){.lo = 0x00090000u, .hi = 0x000EFFFFu};
+}
+static void toy_resolve_none(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    (void)owner, (void)page, (void)rd, (void)wr; // declines both sides
+}
+TEST(claims_cpu_decode) {
+    memory_map_t *mem =
+        memory_map_init(24, 0x400000, 0x020000, (memory_bus_err_window_t){.lo = 0xF00000, .hi = 0xFFFFFF}, NULL);
+    ASSERT_TRUE(mem != NULL);
+    s_narrow = true;
+    memory_claim(mem, &(decode_claim_t){.owner = mem,
+                                        .base = 0x800000,
+                                        .size = 0x10000,
+                                        .level = 1,
+                                        .resolve = toy_resolve_none,
+                                        .cpu_decode = toy_cpu_decode,
+                                        .name = "mode"});
+    ASSERT_EQ_INT(0x000FFFFF, (int)g_address_mask); // read at registration
+    ASSERT_TRUE(memory_addr_faults_when_unmapped(0x00090000u));
+    ASSERT_TRUE(!memory_addr_faults_when_unmapped(0x00F00000u));
+    s_narrow = false;
+    memory_cpu_decode_changed(mem);
+    ASSERT_EQ_INT(0x00FFFFFF, (int)g_address_mask); // the board's span and window again
+    ASSERT_TRUE(!memory_addr_faults_when_unmapped(0x00090000u));
+    ASSERT_TRUE(memory_addr_faults_when_unmapped(0x00F00000u));
+    s_narrow = true;
+    memory_decode_changed(mem, 0x800000, 0x1000); // a decode change reads it too
+    ASSERT_EQ_INT(0x000FFFFF, (int)g_address_mask);
+    cleanup(mem);
+}
+
 // A change marks only its range: the rest stays resolved
 TEST(claims_change_marks_only_its_range) {
     toy_board_t b;
@@ -274,6 +313,7 @@ int main(void) {
     RUN(claims_levels_fold_into_a_split_page);
     RUN(claims_resolve_devices);
     RUN(claims_change_marks_only_its_range);
+    RUN(claims_cpu_decode);
     printf("[PASS] All memory tests passed\n");
     return 0;
 }

@@ -12,10 +12,10 @@
 // on the MCU and MEMC boards, BART on PDM).  Each slot is that object's entry
 // `slot[N]`, and the card in it the slot's `card` child, an object of the
 // card's own class, which the slot's children() declares from the seat the
-// build options give it (nubus_emit_slots).  The holder maps its slots' cards
-// into slot space once the board's map exists (nubus_map_slots): each card
-// declares the regions it answers (nubus_card_ops_t.regions) and the holder
-// puts them in the map.
+// build options give it (nubus_emit_slots).  The holder decodes its slots'
+// space (nubus_decode_claim): each card declares the regions it answers
+// (nubus_card_ops_t.regions) and the holder's claim resolves a page through
+// the slot to them.
 
 #ifndef NUBUS_H
 #define NUBUS_H
@@ -218,11 +218,32 @@ typedef struct nubus_params {
 } nubus_params_t;
 extern const struct class_desc nubus_class;
 
-// Map the machine's slot cards into slot space: each card's regions
-// (nubus_card_ops_t.regions), slot by slot.  The slot holder's family, once
-// the board's memory map (and its MMU) exist, where the cards' windows layer
-// over the board's.
-void nubus_map_slots(config_t *cfg);
+// The decode of slot space by the object that holds the slots (machine.nubus,
+// or the board's NuBus bridge): a level-1 claim of each slot it declares, its
+// standard ($Fs000000, 16 MB) and super slot space ($s0000000, 256 MB), each
+// page resolved through the slot to the regions its card declares
+// (nubus_card_ops_t.regions).  Pages no card answers are declined: the level
+// beneath (a bridge's empty-slot window) or the board's bus-error window
+// says what they do.  The holder claims in its construct and frees the
+// decode in its destroy.
+typedef struct nubus_decode nubus_decode_t;
+nubus_decode_t *nubus_decode_claim(config_t *cfg);
+void nubus_decode_free(nubus_decode_t *d);
+
+// The Mode-24 slot window of the 68020/68030 NuBus boards that have one (the
+// IIcx, IIx, II and II FDHD, IIci, IIfx): physical $00s00000-$00sFFFFF shows
+// the first megabyte of the frame buffer of the card in slot s, above the
+// board's installed low RAM (`ram_top`, which wins below it).  A board claims
+// it through its slots' holder at level 2, over the RAM's claim.  A board
+// whose own decode covers the window (the Macintosh II's AMU) only says it
+// exists (nubus_decode_mode24) and answers its pages with
+// nubus_decode_mode24_resolve.
+#define NUBUS_MODE24_BASE 0x00900000u
+#define NUBUS_MODE24_END  0x00F00000u
+void nubus_decode_claim_mode24(nubus_decode_t *d, uint32_t ram_top);
+void nubus_decode_mode24(nubus_decode_t *d, uint32_t ram_top);
+struct decode_side;
+void nubus_decode_mode24_resolve(nubus_decode_t *d, uint32_t page, struct decode_side *rd, struct decode_side *wr);
 
 // The card in `slot`, or NULL (empty, or no such slot).
 nubus_card_t *nubus_slot_card(config_t *cfg, int slot);

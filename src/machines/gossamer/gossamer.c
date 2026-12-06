@@ -376,7 +376,6 @@ static void *gos_construct(struct object *self, const void *params, config_t *cf
     // decrementer at bus/4 = 16,705,000 Hz (the tree's timebase-frequency
     // $00FEE5E8; MPC750UM S2.1.1).
     const ppc_core_opts_t core = {
-        .fill_page = page_fill_identity_sv,
         .cpi = GOS_CPI,
         .tb_hz = board->bus_hz / 4u,
         .set_identity = true,

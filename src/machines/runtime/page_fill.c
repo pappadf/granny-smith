@@ -103,13 +103,3 @@ void page_route_device(uint32_t p, const memory_interface_t *iface, void *dev, u
     memory_page_set_device(p, iface, dev, base);
     page_soa_zero(p);
 }
-
-// 68K: page `dst` decodes what entry `e` (of page `e_page`) does
-void page_copy_68k(uint32_t dst, const page_entry_t *e, uint32_t e_page) {
-    if (e->host_rd || e->host_wr)
-        page_fill_68k_split(dst, e->host_rd, e->host_wr);
-    else if (e->dev) // device offset at dst = the offset at e_page
-        page_route_device(dst, e->dev, e->dev_context, e->base_addr - ((e_page - dst) << MEM_PAGE_SHIFT));
-    else
-        page_clear(dst);
-}

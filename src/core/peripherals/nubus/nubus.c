@@ -448,9 +448,19 @@ bool nubus_startup_record(config_t *cfg, int slot, uint8_t rec[8]) {
 
 void nubus_region_host(nubus_regions_t *rs, const char *name, uint8_t *host, uint32_t addr, uint32_t size,
                        bool writable) {
+    nubus_region_host_mirrored(rs, name, host, addr, size, size, writable);
+}
+
+void nubus_region_host_mirrored(nubus_regions_t *rs, const char *name, uint8_t *host, uint32_t addr, uint32_t size,
+                                uint32_t period, bool writable) {
     if (rs->n < NUBUS_REGIONS_MAX)
-        rs->r[rs->n++] = (nubus_region_t){
-            .kind = NUBUS_REGION_HOST, .name = name, .addr = addr, .size = size, .host = host, .writable = writable};
+        rs->r[rs->n++] = (nubus_region_t){.kind = NUBUS_REGION_HOST,
+                                          .name = name,
+                                          .addr = addr,
+                                          .size = size,
+                                          .period = period,
+                                          .host = host,
+                                          .writable = writable};
 }
 
 void nubus_region_alias(nubus_regions_t *rs, uint32_t addr, uint32_t original) {
@@ -465,29 +475,200 @@ void nubus_region_device(nubus_regions_t *rs, uint32_t addr, uint32_t size, cons
             .kind = NUBUS_REGION_DEVICE, .name = name, .addr = addr, .size = size, .iface = iface, .ctx = ctx};
 }
 
-void nubus_map_slots(config_t *cfg) {
-    for (int i = 0; i < NUBUS_MAX_SLOTS; i++) {
-        nubus_card_t *card = nubus_slot_card(cfg, i);
-        if (!card || !card->ops->regions)
-            continue;
-        nubus_regions_t rs = {0};
-        card->ops->regions(card, &rs);
-        GS_ASSERTF(rs.n < NUBUS_REGIONS_MAX, "slot $%X: more regions than nubus_regions_t holds", i);
-        for (int r = 0; r < rs.n; r++) {
-            const nubus_region_t *g = &rs.r[r];
-            switch (g->kind) {
-            case NUBUS_REGION_HOST:
-                memory_map_host_region(cfg->memory_map, g->name, g->host, g->addr, g->size, g->writable);
-                break;
-            case NUBUS_REGION_ALIAS:
-                memory_map_host_region_alias(cfg->memory_map, g->addr, g->original);
-                break;
-            case NUBUS_REGION_DEVICE:
-                memory_map_add(cfg->memory_map, g->addr, g->size, g->name, g->iface, g->ctx);
-                break;
+// === Slot space: the holder's claims ========================================
+//
+// The object that holds the slots decodes their space: one level-1 claim per
+// slot it declares (a socket or a built-in) over the slot's standard space
+// ($Fs000000, 16 MB) and one over its super slot space ($s0000000, 256 MB).
+// A page resolves through the slot to the card seated there, by the regions
+// the card declares; a page no region covers, or a slot with no card, is
+// declined, so the level beneath answers -- a bridge's empty-slot window
+// (level 0), else nothing, which the board's bus-error window turns into a
+// fault or the bus floats.
+//
+// Where the card's regions overlap, the order is the one the map always had:
+// host memory (VRAM, a declaration ROM) over a register window, a register
+// window over a mirror (the 8*24 GC's command block inside its frame-buffer
+// mirror), and among host memory and mirrors the later declaration.
+
+struct nubus_decode {
+    config_t *cfg;
+    bool mode24; // the board has the Mode-24 slot window (nubus_decode_mode24)
+    uint32_t mode24_ram_top; // its floor: installed low RAM wins below it
+    struct {
+        bool known; // regions read
+        nubus_regions_t rs;
+    } slot[NUBUS_MAX_SLOTS];
+};
+
+// The regions of the card in `slot`, read once (a card's regions are fixed
+// for its life); NULL for an empty slot
+static const nubus_regions_t *decode_regions(nubus_decode_t *d, int slot) {
+    if (slot <= 0 || slot >= NUBUS_MAX_SLOTS)
+        return NULL;
+    if (!d->slot[slot].known) {
+        nubus_card_t *card = nubus_slot_card(d->cfg, slot);
+        d->slot[slot].rs.n = 0;
+        if (card && card->ops && card->ops->regions) {
+            card->ops->regions(card, &d->slot[slot].rs);
+            GS_ASSERTF(d->slot[slot].rs.n < NUBUS_REGIONS_MAX, "slot $%X: more regions than nubus_regions_t holds",
+                       slot);
+        }
+        d->slot[slot].known = true;
+    }
+    return d->slot[slot].rs.n ? &d->slot[slot].rs : NULL;
+}
+
+// Whether region `r` (or, for a mirror, the region it shows) covers page
+// address `a`; *off is `a`'s offset into the host bytes for host memory
+static const nubus_region_t *region_at(const nubus_regions_t *rs, const nubus_region_t *r, uint32_t a, uint32_t *off) {
+    if (r->kind == NUBUS_REGION_ALIAS) {
+        for (int i = 0; i < rs->n; i++) {
+            const nubus_region_t *o = &rs->r[i];
+            if (o->kind == NUBUS_REGION_HOST && o->addr == r->original) {
+                if (a < r->addr || a - r->addr >= o->size)
+                    return NULL;
+                *off = a - r->addr;
+                return o;
             }
         }
+        return NULL; // a mirror of nothing
     }
+    // A region claims every page it touches (a register block smaller than a
+    // page answers its whole page)
+    uint32_t first = r->addr & ~(uint32_t)MEM_PAGE_MASK;
+    if (a < first || a > r->addr + (r->size - 1))
+        return NULL;
+    *off = a - r->addr;
+    if (r->kind == NUBUS_REGION_HOST)
+        *off %= r->period ? r->period : r->size;
+    return r;
+}
+
+// Page `a` of a slot whose card declares `rs`
+static void decode_resolve_card(const nubus_regions_t *rs, uint32_t a, decode_side_t *rd, decode_side_t *wr) {
+    const nubus_region_t *host = NULL, *dev = NULL;
+    uint32_t host_off = 0;
+    bool any_dev = false;
+    for (int i = 0; i < rs->n; i++) {
+        uint32_t off;
+        const nubus_region_t *r = &rs->r[i];
+        if (r->kind == NUBUS_REGION_DEVICE && region_at(rs, r, a, &off)) {
+            dev = r;
+            any_dev = true;
+        }
+    }
+    for (int i = 0; i < rs->n; i++) {
+        uint32_t off;
+        const nubus_region_t *r = &rs->r[i];
+        if (r->kind == NUBUS_REGION_DEVICE || (r->kind == NUBUS_REGION_ALIAS && any_dev))
+            continue; // a mirror never shadows a register window
+        const nubus_region_t *h = region_at(rs, r, a, &off);
+        if (h) {
+            host = h;
+            host_off = off;
+        }
+    }
+    if (host) {
+        *rd = (decode_side_t){.kind = DECODE_HOST, .host = host->host + host_off};
+        *wr = host->writable ? *rd : (decode_side_t){.kind = DECODE_EMPTY};
+    } else if (dev) {
+        *rd = *wr =
+            (decode_side_t){.kind = DECODE_DEVICE, .dev = dev->iface, .dev_context = dev->ctx, .base_addr = dev->addr};
+    }
+}
+
+// A page of standard or super slot space: through the slot to its card
+static void decode_resolve_slot(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    nubus_decode_t *d = owner;
+    uint32_t a = page << MEM_PAGE_SHIFT;
+    int slot = (a >> 28) == 0xFu ? (int)((a >> 24) & 0xFu) : (int)(a >> 28);
+    const nubus_regions_t *rs = decode_regions(d, slot);
+    if (rs)
+        decode_resolve_card(rs, a, rd, wr);
+}
+
+// The Mode-24 slot window: page $00sxxxxx shows the first megabyte of the
+// writable host memory the card in slot s declares in its standard space,
+// above the board's installed low RAM (which wins there)
+static void decode_resolve_mode24(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    nubus_decode_t *d = owner;
+    uint32_t a = page << MEM_PAGE_SHIFT;
+    if (a < d->mode24_ram_top)
+        return;
+    int slot = (int)((a >> 20) & 0xFu);
+    uint32_t k = a & 0x000FFFFFu;
+    const nubus_regions_t *rs = decode_regions(d, slot);
+    const nubus_region_t *win = NULL;
+    for (int i = 0; rs && i < rs->n; i++) {
+        const nubus_region_t *r = &rs->r[i];
+        if (r->kind == NUBUS_REGION_HOST && r->writable && (r->addr >> 28) == 0xFu &&
+            (int)((r->addr >> 24) & 0xFu) == slot && k < r->size)
+            win = r;
+    }
+    if (win)
+        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = win->host + k};
+}
+
+void nubus_decode_mode24_resolve(nubus_decode_t *d, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    if (d && d->mode24)
+        decode_resolve_mode24(d, page, rd, wr);
+}
+
+static const char *const s_std_names[NUBUS_MAX_SLOTS] = {
+    [0x9] = "NuBus slot $9", [0xA] = "NuBus slot $A", [0xB] = "NuBus slot $B",
+    [0xC] = "NuBus slot $C", [0xD] = "NuBus slot $D", [0xE] = "NuBus slot $E"};
+static const char *const s_super_names[NUBUS_MAX_SLOTS] = {
+    [0x9] = "NuBus super slot $9", [0xA] = "NuBus super slot $A", [0xB] = "NuBus super slot $B",
+    [0xC] = "NuBus super slot $C", [0xD] = "NuBus super slot $D", [0xE] = "NuBus super slot $E"};
+
+nubus_decode_t *nubus_decode_claim(config_t *cfg) {
+    nubus_decode_t *d = calloc(1, sizeof *d);
+    GS_ASSERTF(d != NULL, "out of memory for the slot decode");
+    d->cfg = cfg;
+    const nubus_slot_decl_t *slots = cfg->machine ? cfg->machine->nubus_slots : NULL;
+    for (const nubus_slot_decl_t *s = slots; s && s->slot; s++) {
+        if (s->kind != NUBUS_SLOT_SOCKET && s->kind != NUBUS_SLOT_BUILTIN)
+            continue; // no connector: nothing seats there
+        if (s->slot < 0x9 || s->slot > 0xE)
+            continue;
+        memory_claim(cfg->memory_map, &(decode_claim_t){.owner = d,
+                                                        .base = nubus_slot_base(s->slot),
+                                                        .size = 0x01000000u,
+                                                        .level = 1,
+                                                        .resolve = decode_resolve_slot,
+                                                        .name = s_std_names[s->slot]});
+        memory_claim(cfg->memory_map, &(decode_claim_t){.owner = d,
+                                                        .base = nubus_super_slot_base(s->slot),
+                                                        .size = 0x10000000u,
+                                                        .level = 1,
+                                                        .resolve = decode_resolve_slot,
+                                                        .name = s_super_names[s->slot]});
+    }
+    return d;
+}
+
+void nubus_decode_mode24(nubus_decode_t *d, uint32_t ram_top) {
+    if (!d)
+        return;
+    d->mode24 = true;
+    d->mode24_ram_top = ram_top;
+}
+
+void nubus_decode_claim_mode24(nubus_decode_t *d, uint32_t ram_top) {
+    if (!d)
+        return;
+    nubus_decode_mode24(d, ram_top);
+    memory_claim(d->cfg->memory_map, &(decode_claim_t){.owner = d,
+                                                       .base = NUBUS_MODE24_BASE,
+                                                       .size = NUBUS_MODE24_END - NUBUS_MODE24_BASE,
+                                                       .level = 2,
+                                                       .resolve = decode_resolve_mode24,
+                                                       .name = "Mode-24 slot window"});
+}
+
+void nubus_decode_free(nubus_decode_t *d) {
+    free(d);
 }
 
 void nubus_tick_vbl(config_t *cfg) {

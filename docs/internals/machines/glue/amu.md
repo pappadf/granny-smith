@@ -13,10 +13,10 @@ this page is how the emulator models it.  The Address Management Unit is
 | File | Holds |
 |---|---|
 | `src/machines/glue/iix.c` | the IIx and the three Macintosh II profiles (`GLUE_II_PROFILE_COMMON`, the six-slot table `GLUE_SIX_SLOTS`), the `macii_board` / `maciifdhd_board` hooks: VIA2 PB3 to the AMU, the PA6 strap, the memory-layout tail |
-| `src/machines/glue/amu.h`, `amu.c` | the AMU: its 24-bit translation (`amu_translate24`) and the remap on its mode line |
+| `src/machines/glue/amu.h`, `amu.c` | the AMU: its 24-bit translation (`amu_translate24`), its claim of the 24-bit window and its `cpu_decode` |
 | `src/machines/glue/glue.c` | the GLUE substrate every member builds through; it picks the floppy chip from `glue_board_t.iwm`, builds the AMU on a 68020 board with no PMMU, and arms TT1 only on a 68030 PMMU |
-| `src/machines/runtime/page_fill.c` | `page_copy_68k`, one page made to decode what another page's entry decodes |
-| `src/core/memory/memory.c` | `memory_map_set_cpu_decode`, the run-time address mask and bus-error window |
+| `src/core/memory/memory.c` | claims and `decode_claim_t.cpu_decode`, the run-time address mask and bus-error window |
+| `src/core/peripherals/nubus/nubus.c` | the slots' decode, and the Mode-24 slot window the AMU answers in 32-bit mode |
 
 Nothing in the CPU knows about the Macintosh II.  The 68020 core and the
 851 are the CPU's ([cpu_68020.md](../../core/cpu/cpu_68020.md)):
@@ -58,39 +58,41 @@ edge.
 ### 3.2 24-bit mode as a decode, not a translation
 
 The AMU's 24-bit mode is a fixed function of the address, at 1 MB
-granularity, so it is modelled in the page table the board already owns:
+granularity, so it is modelled as the AMU's own decode: a level-2 claim of
+`$800000`–`$FFFFFF` (`amu_claim`, from the memory-layout tail) with a
+`cpu_decode`:
 
-- `memory_map_set_cpu_decode(map, $00FFFFFF, {$900000, $EFFFFF})` narrows
-  `g_address_mask`, which every guest access is reduced by before the page
-  lookup, to 24 bits — the AMU ignoring LA31–LA24 — and makes the six slot
-  megabytes the bus-error window, so an empty slot still times out.
-- The 2,048 pages of `$800000`–`$FFFFFF` are saved and each is pointed, with
-  `page_copy_68k`, at what the page `amu_translate24` gives decodes: ROM,
-  the slot's first megabyte (host memory or a card's device window, its
-  offsets kept), or the I/O island.  `$000000`–`$7FFFFF` is RAM in both
-  modes and is not touched.
+- In 24-bit mode the `cpu_decode` narrows `g_address_mask`, which every
+  guest access is reduced by before the page lookup, to `$00FFFFFF` — the
+  AMU ignoring LA31–LA24 — and makes the six slot megabytes
+  (`$900000`–`$EFFFFF`) the bus-error window, so an empty slot still times
+  out.  In 32-bit mode it leaves the board's mask and window.
+- In 24-bit mode the claim resolves each page of the window to what the
+  page `amu_translate24` gives decodes: ROM, the slot's first megabyte (host
+  memory or a card's device window, its offsets kept), or the I/O island.
+  In 32-bit mode it passes the window through, but for the Mode-24 slot
+  window above installed RAM that every NuBus GLUE board has, which it
+  answers from the slots' decode (`nubus_decode_mode24_resolve`).
+  `$000000`–`$7FFFFF` is RAM in both modes and is not claimed.
 
-Back in 32-bit mode the saved entries go back and the decode widens to the
-board's.  A switch costs the work of a ROM-overlay flip; the guest switches
-modes thousands of times while it boots (every slot access and VIA
-interrupt), so per-switch cost matters.  Region registration
-(`memory_map_add` and friends) uses the page table's own span, not the
-narrowed CPU mask, so a region registered in 24-bit mode lands at its full
-address.
+A switch is one `memory_decode_changed` over the window: its pages resolve
+again on their next use, and the CPU reads the mask again.  Region
+registration (`memory_map_add` and friends) uses the page table's own span,
+not the narrowed CPU mask, so a region registered in 24-bit mode lands at
+its full address.
 
-The AMU is armed after the memory layout (`amu_arm`), so the saved entries
-are the finished 32-bit map.  It saves nothing in a checkpoint: a restore
+The AMU is armed after the memory layout (`amu_arm`).  It saves nothing in a checkpoint: a restore
 builds the 32-bit map and `machine_part_redrive_vias` re-drives VIA2, whose PB3
 puts the AMU back in the mode it was in.
 
 ### 3.3 The cards' alias windows
 
-A 68030 board reaches a card's alias windows
-(`memory_map_host_region_alias`: the JMFB's and the Macintosh II Video
-Card's `+$900000`) through its MMU's table walk.  The Macintosh II runs
-untranslated in 32-bit mode — the AMU passes addresses through and the ROM
-turns an 851 off — so `macii_memory_layout_tail` fills those windows into
-the page table, leaving any page a device window claims.  QuickDraw needs
+A card's alias windows (`nubus_region_alias`: the JMFB's and the
+Macintosh II Video Card's `+$900000`) are regions of the card, which the
+slot holder's claim (`machine.nubus`, `nubus_decode_claim`) resolves, a
+register window winning a page it shares with a mirror.  The Macintosh II
+runs untranslated in 32-bit mode — the AMU passes addresses through and the
+ROM turns an 851 off — and reaches them at their physical addresses.  QuickDraw needs
 them: it addresses the frame buffer at `$F99xxxxx` in 32-bit mode.  For the
 v1 ROM, whose Slot Manager reads declaration ROMs through the 24-bit
 windows, the Macintosh II Video Card also aliases its declaration ROM at the

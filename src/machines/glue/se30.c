@@ -53,21 +53,8 @@
 
 // Interrupt source bits: the family's M68K_BOARD_IRQ_* (m68k_board.h).
 
-// SE/30 Video RAM: 64 KB at logical $FEE00000 (NuBus slot E, offset $E00000)
-#define SE30_VRAM_BASE 0xFEE00000UL
-#define SE30_VRAM_SIZE 0x00010000UL // 64 KB
-
-// The same 64 KB also decodes at the base of slot E's standard space, the
-// "Video RAM space $FE00 0000-$FE00 FFFF" of Apple's SE/30 memory map.  The
-// video sResource's MinorBaseOS is 0, so in 32-bit mode the Slot Manager puts
-// the frame buffer (and ScrnBase) at $FE000000 + $8040; in 24-bit mode it
-// forms $FEE08040 from the 24-bit slot address $E08040 instead.
-#define SE30_VRAM_BASE_SLOT 0xFE000000UL
-
-// SE/30 Video ROM: 32 KB, mapped at logical $FEFF8000 (top of slot E)
-// Byte lanes = $0F (all lanes), so data is contiguous in the top 32 KB
-#define SE30_VROM_BASE 0xFEFF8000UL
-#define SE30_VROM_SIZE 0x00008000UL // 32 KB
+// The built-in video's VRAM and VROM are slot $E's card's regions
+// (builtin_se30_video.c).
 
 // How long the slot-$E vSync request stays asserted, in CPU cycles: 15700
 // ≈ 1 ms at 15.6672 MHz, the vertical blanking time (se30_trigger_vbl).
@@ -137,23 +124,12 @@ static void se30_set_rom_overlay(config_t *cfg, bool overlay) {
 // VRAM: $FEE00000-$FEE0FFFF (64 KB, writable; mirrored across $FEE00000-$FEEFFFFF)
 // VROM: $FEFF8000-$FEFFFFFF (32 KB, read-only, declaration ROM)
 // ROM overlay at $00000000 is active on reset.
-// The SE/30's share of the memory layout: its built-in video.  RAM, the ROM
-// window and the I/O dispatcher are the family's (glue_memory_layout);
-// this is the part only a machine with a framebuffer on the board has.
+// The SE/30's share of the memory layout: the ROM overlay.  RAM, the ROM
+// window and the I/O dispatcher are the family's (glue_memory_layout); the
+// built-in video's VRAM ($FEE00000, $FE000000) and VROM ($FEFF8000) are the
+// regions of slot $E's card, which machine.nubus decodes.
 static void se30_memory_layout_tail(config_t *cfg) {
     se30_state_t *se30 = se30_st(cfg);
-
-    // --- VRAM: $FEE00000 - $FEE0FFFF (64 KB writable) ---
-    // Mirror the 64 KB across the 1 MB decode window $FEE00000-$FEEFFFFF
-    if (se30->vram) {
-        memory_claim_host(cfg->memory_map, SE30_VRAM_BASE, 0x100000u, se30->vram, SE30_VRAM_SIZE, true, 1, "VRAM");
-        // The 32-bit-mode window at the base of slot E: $FE000000-$FE00FFFF
-        memory_claim_host(cfg->memory_map, SE30_VRAM_BASE_SLOT, SE30_VRAM_SIZE, se30->vram, SE30_VRAM_SIZE, true, 1,
-                          "VRAM (slot E)");
-    }
-
-    // --- VROM: $FEFF8000 - $FEFFFFFF (32 KB read-only) ---
-    memory_claim_host(cfg->memory_map, SE30_VROM_BASE, SE30_VROM_SIZE, se30->vrom, SE30_VROM_SIZE, false, 1, "VROM");
 
     // --- ROM overlay: map ROM at $00000000 on reset ---
     m68k_board_overlay_init_line(&se30->overlay, cfg, cfg->machine->name);

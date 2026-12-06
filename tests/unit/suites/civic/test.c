@@ -102,15 +102,6 @@ void page_set_68k_lazy(uint32_t page_index, uint8_t *host_ptr, bool writable) {
     (void)host_ptr;
     (void)writable;
 }
-void memory_map_host_region(memory_map_t *m, const char *name, uint8_t *host, uint32_t base, uint32_t size,
-                            bool writable) {
-    (void)m;
-    (void)name;
-    (void)host;
-    (void)base;
-    (void)size;
-    (void)writable;
-}
 void memory_map_add(memory_map_t *m, uint32_t base, uint32_t size, const char *name, const memory_interface_t *iface,
                     void *ctx) {
     (void)m;

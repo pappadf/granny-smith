@@ -122,7 +122,7 @@ static void macii_via2_output(void *context, uint8_t port, uint8_t output) {
 }
 
 // The Macintosh II's share of the memory layout is the IIx's, the cards'
-// alias windows included (memory_map_host_regions_fill).  The Macintosh II
+// alias windows included (their regions, which machine.nubus decodes).  The Macintosh II
 // runs untranslated in 32-bit mode -- its AMU passes addresses through, and
 // the ROM turns an MC68851 off for 32-bit mode -- and Mac OS uses them:
 // QuickDraw turns a 24-bit $9xxxxx frame-buffer pointer into $F99xxxxx in

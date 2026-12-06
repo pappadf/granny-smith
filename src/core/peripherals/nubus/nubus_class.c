@@ -508,7 +508,7 @@ void nubus_emit_slots(struct object_emit *e, const char *place, const nubus_slot
 // --- the nubus node -------------------------------------------------------------
 //
 // `machine.nubus`, where the board's glue decodes slot space: its slots are
-// its entries.
+// its entries, and it claims their space (nubus_decode_claim).
 
 static void nubus_children(const void *params, struct object_emit *e) {
     const nubus_params_t *p = params;
@@ -519,10 +519,16 @@ static void *nubus_construct(struct object *self, const void *params, config_t *
     (void)params;
     object_set_label(self, "NuBus");
     object_set_order(self, OBJ_ORDER_NUBUS);
-    return cfg;
+    return nubus_decode_claim(cfg);
 }
 
-static const object_build_ops_t nubus_build = {.children = nubus_children, .construct = nubus_construct};
+static void nubus_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    nubus_decode_free(state);
+}
+
+static const object_build_ops_t nubus_build = {
+    .children = nubus_children, .construct = nubus_construct, .destroy = nubus_destroy};
 
 const class_desc_t nubus_class = {
     .name = "nubus",

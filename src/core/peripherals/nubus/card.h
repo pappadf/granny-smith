@@ -32,8 +32,8 @@ typedef struct nubus_card nubus_card_t;
 // What a card answers in slot space, as it declares it (nubus_card_ops_t.
 // regions): host-backed regions (VRAM writable, a declaration ROM not), a
 // second address of a host region (a mirror), and register windows answered
-// through an interface.  The slot holder puts them in the map, in order
-// (nubus_map_slots); a card makes no mapping itself.
+// through an interface.  The slot holder's claim resolves slot space through
+// them (nubus_decode_claim); a card makes no mapping itself.
 #define NUBUS_REGIONS_MAX 16
 typedef enum { NUBUS_REGION_HOST, NUBUS_REGION_ALIAS, NUBUS_REGION_DEVICE } nubus_region_kind_t;
 typedef struct nubus_region {
@@ -41,6 +41,7 @@ typedef struct nubus_region {
     const char *name;
     uint32_t addr; // where it answers
     uint32_t size; // HOST and DEVICE
+    uint32_t period; // HOST: the host bytes repeat every `period` bytes across `size`
     uint32_t original; // ALIAS: the address of the HOST region it shows again
     uint8_t *host; // HOST: the bytes
     bool writable; // HOST: VRAM rather than ROM
@@ -55,6 +56,10 @@ typedef struct nubus_regions {
 // Declare one region into `rs` (a card's regions hook).
 void nubus_region_host(nubus_regions_t *rs, const char *name, uint8_t *host, uint32_t addr, uint32_t size,
                        bool writable);
+// Host memory of `period` bytes shown repeatedly across `size` (a decode
+// window wider than its memory)
+void nubus_region_host_mirrored(nubus_regions_t *rs, const char *name, uint8_t *host, uint32_t addr, uint32_t size,
+                                uint32_t period, bool writable);
 void nubus_region_alias(nubus_regions_t *rs, uint32_t addr, uint32_t original);
 void nubus_region_device(nubus_regions_t *rs, uint32_t addr, uint32_t size, const char *name,
                          const struct memory_interface *iface, void *ctx);
@@ -71,7 +76,7 @@ typedef struct nubus_card_ops {
     int (*init)(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts);
 
     // What the card answers in slot space (nubus_regions_t), which the slot
-    // holder maps once the board's map exists.  NULL: nothing.
+    // holder's claim resolves through.  NULL: nothing.
     void (*regions)(nubus_card_t *card, nubus_regions_t *out);
 
     // Called during machine teardown, in inverse init order.

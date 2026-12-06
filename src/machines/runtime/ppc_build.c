@@ -62,9 +62,6 @@ void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, u
 
 void ppc_core_construct(config_t *cfg, struct object *machine, const ppc_core_opts_t *o, const ppc_lowspeed_opts_t *l,
                         ppc_core_t *out) {
-    // No 68k MMU owns this machine's page table: host-backed regions are
-    // filled through the family's own page filler
-    memory_map_set_host_fill(cfg->memory_map, o->fill_page);
     // The board's straps: construction parameters of the CPU (a load reads its
     // registers over them, and the straps stay outside its block)
     if (o->set_identity)

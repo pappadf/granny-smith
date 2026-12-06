@@ -190,9 +190,10 @@ static void pdm_memory_layout(config_t *cfg) {
 
     // BART: the register file plus every window the bridge claims — slot
     // space, super slot space and the PDS slot-$E window — each of them
-    // registered EMPTY, so an access no card answers takes the recoverable
-    // transfer error the Slot Manager's probe expects.  Must run before
-    // the slots' cards, which overlay the pages they answer (bart.c).
+    // EMPTY, so an access no card answers takes the recoverable transfer
+    // error the Slot Manager's probe expects.  The windows are the level
+    // beneath the cards: a card's slot claim answers the pages it decodes
+    // (bart.c).
     //
     // Undecoded space outside those windows is not claimed by anything on
     // the board: AMIC's 40 us error there is documented as unrecoverable
@@ -310,14 +311,30 @@ static const class_desc_t pdm_hmc_class = {
     .doc = "HMC, the memory controller: the bank configuration shift register and the wait state",
 };
 
-// BART's register file at power-on (its windows are the board's memory layout).
+// The bridge object's state: BART's register file (its block, first, so the
+// node's data reads as the pdm_bart_t) and its decode of its slots' space.
+typedef struct pdm_bart_obj {
+    pdm_bart_t regs;
+    nubus_decode_t *slots;
+} pdm_bart_obj_t;
+
+// BART's register file at power-on, and its claim of its slots' space (its
+// empty windows beneath the cards are the board's memory layout).
 static void *bart_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
-    (void)cfg;
-    return calloc(1, sizeof(pdm_bart_t));
+    pdm_bart_obj_t *b = calloc(1, sizeof *b);
+    if (b)
+        b->slots = nubus_decode_claim(cfg);
+    return b;
 }
-static const object_build_ops_t bart_build = {.construct = bart_construct, .destroy = pdm_free_destroy};
+static void bart_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    pdm_bart_obj_t *b = state;
+    nubus_decode_free(b->slots);
+    free(b);
+}
+static const object_build_ops_t bart_build = {.construct = bart_construct, .destroy = bart_destroy};
 static const class_desc_t pdm_bart_class = {
     .build = &bart_build,
     .life = &bart_life,
@@ -387,10 +404,8 @@ static const class_desc_t pdm_board_class = {
 // Core: memory map, the 601, the scheduler on the PPC seam.  CPI is 1.0 --
 // the 601 is near-1-CPI on HWInit's measurement loop, and 1.0 makes the
 // measured clock land exactly on the snap-table value.  The 601's RTC input:
-// 7.8336 MHz on every PDM board.  No 68k MMU owns this machine's page table,
-// so host-backed regions that core code registers on the bus map -- a NuBus
-// card's VRAM and declaration ROM -- are filled through our own page filler.
-static const ppc_core_opts_t pdm_core = {.fill_page = page_fill_identity_sv, .cpi = 1, .tb_hz = 7833600u};
+// 7.8336 MHz on every PDM board.
+static const ppc_core_opts_t pdm_core = {.cpi = 1, .tb_hz = 7833600u};
 
 // The ESCC cell in Curio behind the AMIC island decode (single base
 // $50F04000, +0 bCtl / +2 aCtl / +4 bData / +6 aData; PCLK 15.6672 MHz, RTxC
@@ -480,10 +495,6 @@ static void *pdm_construct(struct object *self, const void *params, config_t *cf
     pdm_amic_register_events(cfg);
     pdm_awacs_register_events(cfg);
     pdm_memory_layout(cfg);
-
-    // NuBus: BART maps its slots' cards, their regions over the empty windows
-    // it claimed in the layout.
-    nubus_map_slots(cfg);
 
     // Presentation state, derived from the register file (a restore derives
     // it again once the file is loaded): the scanout descriptor over

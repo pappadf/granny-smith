@@ -826,7 +826,6 @@ static void *av_construct(struct object *self, const void *params, config_t *cfg
     av_memory_layout(cfg);
     av_civic_install_memory(cfg, st->civic);
 
-    nubus_map_slots(cfg); // the slot cards' windows, where there are any
     board_io_validate(&st->io, cfg->machine->id);
     cfg->debugger = debug_init();
     return st;

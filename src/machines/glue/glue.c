@@ -144,7 +144,7 @@ static const object_life_t glue_amu_life = {.save = glue_amu_save, .load = glue_
 static void *glue_amu_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
-    glue_amu_t *amu = amu_new(cfg, ((const glue_board_t *)cfg->machine->board)->desc);
+    glue_amu_t *amu = amu_new(cfg);
     if (!amu)
         LOG(0, "Error: out of memory allocating the AMU for %s", cfg->machine->name);
     return amu;
@@ -242,6 +242,7 @@ static void *glue_construct(struct object *self, const void *params, config_t *c
     g->scsi = machine_built_child(cfg, self, "scsi");
     g->floppy = machine_built_child(cfg, self, "floppy");
     g->asc = machine_built_child(cfg, self, "sound");
+    g->slots = machine_built_child(cfg, self, "nubus");
 
     if (board->pre_devices)
         board->pre_devices(cfg);
@@ -252,8 +253,7 @@ static void *glue_construct(struct object *self, const void *params, config_t *c
     // Macintosh II's MC68851 has none, and the AMU is no translation unit).
     m68k_board_strap_mmu(cfg, cfg->machine->ram_max, board->desc->rom_base, M68K_BOARD_TT1_NUBUS_SUPER);
 
-    // Slot space: the cards' windows, once the PMMU that resolves them exists
-    nubus_map_slots(cfg);
+    // Slot space is machine.nubus's claim (nubus_decode_claim)
     if (board->post_nubus)
         board->post_nubus(cfg);
 

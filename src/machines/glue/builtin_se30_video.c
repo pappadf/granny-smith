@@ -6,8 +6,9 @@
 // nubus_card_ops_t vtable plus the SE/30-specific hooks declared in
 // builtin_se30_video.h.  See docs/reference/machines/glue/se30.md.
 //
-// What the card owns:
-//   * 64 KB VRAM at $FEE00000
+// What the card owns (its regions, which machine.nubus decodes):
+//   * 64 KB VRAM at $FEE00000, mirrored through $FEEFFFFF, and again at
+//     the slot's base $FE000000
 //   * 32 KB declaration ROM at $FEFF8000 (Apple's SE/30 onboard-video vROM
 //     when one is offered — found by content via declrom_load_vrom_card —
 //     else the emulator's substitute, the generated GS vROM), seated by the
@@ -30,8 +31,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define SE30_VRAM_SIZE           0x00010000UL // 64 KB
-#define SE30_VROM_SIZE           0x00008000UL // 32 KB
+#define SE30_VRAM_SIZE 0x00010000UL // 64 KB
+#define SE30_VROM_SIZE 0x00008000UL // 32 KB
+// The VRAM's 1 MB decode window in slot $E ($FEE00000).  The same 64 KB also
+// decodes at the base of the slot's standard space, the "Video RAM space
+// $FE00 0000-$FE00 FFFF" of Apple's SE/30 memory map: the video sResource's
+// MinorBaseOS is 0, so in 32-bit mode the Slot Manager puts the frame buffer
+// (and ScrnBase) at $FE000000 + $8040; in 24-bit mode it forms $FEE08040
+// from the 24-bit slot address $E08040 instead.
+#define SE30_VRAM_OFFSET 0x00E00000UL
+#define SE30_VRAM_WINDOW 0x00100000UL
+// The declaration ROM: the top 32 KB of the slot ($FEFF8000), byte lanes $0F
+// (all lanes), so its data is contiguous.
+#define SE30_VROM_OFFSET         0x00FF8000UL
 #define SE30_FB_PRIMARY_OFFSET   0x8040
 #define SE30_FB_ALTERNATE_OFFSET 0x0040
 
@@ -176,8 +188,22 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     display_mark_all_dirty(&p->display);
 }
 
+// What the card answers in slot $E's space, which machine.nubus decodes: the
+// VRAM mirrored across its 1 MB window at $FEE00000, the VRAM once more at
+// the base of the slot ($FE000000, the 32-bit-mode window), and the
+// declaration ROM at the top.
+static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
+    se30_priv_t *p = card->priv;
+    uint32_t base = nubus_slot_base(card->slot);
+    nubus_region_host_mirrored(rs, "VRAM", p->vram, base + SE30_VRAM_OFFSET, SE30_VRAM_WINDOW, SE30_VRAM_SIZE,
+                               /*writable*/ true);
+    nubus_region_host(rs, "VRAM (slot E)", p->vram, base, SE30_VRAM_SIZE, /*writable*/ true);
+    nubus_region_host(rs, "VROM", card->declrom, base + SE30_VROM_OFFSET, SE30_VROM_SIZE, /*writable*/ false);
+}
+
 static const nubus_card_ops_t builtin_se30_video_ops = {
     .init = card_init,
+    .regions = card_regions,
     .checkpoint_save = card_checkpoint_save,
     .checkpoint_restore = card_checkpoint_restore,
     .teardown = card_teardown,

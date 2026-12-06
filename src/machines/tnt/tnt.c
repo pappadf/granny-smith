@@ -1016,7 +1016,6 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
     // quarter of the bus clock (Motorola, MPC604UM/AD, S1.3.2.2).
     const int cpu_model = cfg->machine->cpu_model;
     const ppc_core_opts_t core = {
-        .fill_page = page_fill_identity_sv,
         .cpi = TNT_CPI,
         .tb_hz = (cpu_model == CPU_MODEL_PPC601) ? 7833600u : bd->bus_hz / 4u,
     };

@@ -96,11 +96,10 @@ per access and buys correct fault semantics for free, no memory-map churn
 apertures — Control's banked VRAM view has a *hole* between its banks that
 the sizing probe depends on, which no flat host mapping can express.
 
-A host-overlay fast path for a framebuffer is **not** implemented, and the reason is concrete: the memory
-map has no removal counterpart to `memory_map_host_region` (its fill list
-is a fixed 16-entry table built for init-time registration), so a *movable*
-host-backed BAR cannot be unmapped today. That primitive lands with the
-first card that wants the fast path.
+A host-overlay fast path for a framebuffer is **not** implemented: a
+*movable* host-backed BAR needs the bus window to become a claim whose
+resolve reads the BAR (`memory_decode_changed` over the old and new range
+on a move), which lands with the first card that wants the fast path.
 
 ## Topology, attachment, and computed fit
 

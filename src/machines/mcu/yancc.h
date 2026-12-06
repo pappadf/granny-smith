@@ -45,6 +45,7 @@ typedef struct yancc {
     const char *name; // log prefix: "YANCC" or "Kiwi"
     yancc_irq_fn err_irq; // the level-7 request's sink
     void *irq_ctx;
+    struct nubus_decode *slots; // the bridge's decode of its slots' space
 } yancc_t;
 
 // Wire the controller: its log name and the error interrupt's sink.  The
