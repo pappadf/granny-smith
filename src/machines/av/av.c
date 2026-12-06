@@ -865,10 +865,11 @@ static void av_connect(struct object *self, config_t *cfg) {
     const av_board_t *board = av_board(cfg);
     av_state_t *st = av_st(cfg);
     checkpoint_t *cp = machine_build_checkpoint();
-    m68k_board_core_connect(cfg, &(m68k_board_wiring_t){.scc_irq = av_scc_irq,
-                                                        .via1_output = board->via1_output,
-                                                        .via1_shift_out = board->via1_shift_out,
-                                                        .via1_irq = av_via1_irq});
+    m68k_board_core_connect(cfg, &st->core,
+                            &(m68k_board_wiring_t){.scc_irq = av_scc_irq,
+                                                   .via1_output = board->via1_output,
+                                                   .via1_shift_out = board->via1_shift_out,
+                                                   .via1_irq = av_via1_irq});
     cuda_connect(st->cuda, st->core.via1, st->core.rtc);
     av_psc_set_dsp_hook(st->psc, av_dsp_overrun_hook, st->dsp);
     line_connect(scsi_53c96_irq_line(st->scsi96), av_scsi96_irq, cfg, NULL);
@@ -931,7 +932,6 @@ static void av_teardown(config_t *cfg) {
         mmu_delete(st->bus_mmu);
         st->bus_mmu = NULL;
     }
-    m68k_board_core_teardown(cfg);
     machine_teardown_config_devices(cfg); // the debugger
 }
 

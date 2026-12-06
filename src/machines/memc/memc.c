@@ -677,7 +677,6 @@ static void memc_teardown(config_t *cfg) {
     memc_state_t *st = memc_st(cfg);
     if (st)
         quadra040_teardown(&st->q);
-    m68k_board_core_teardown(cfg);
     machine_teardown_config_devices(cfg); // the debugger
 }
 

@@ -491,7 +491,7 @@ static void *v8_construct(struct object *self, const void *params, config_t *cfg
 static void v8_connect(struct object *self, config_t *cfg) {
     (void)self;
     checkpoint_t *cp = machine_build_checkpoint();
-    m68k_board_core_connect(cfg,
+    m68k_board_core_connect(cfg, &v8_st(cfg)->core,
                             &(m68k_board_wiring_t){.via1_output = v8_via1_output, .via1_shift_out = v8_via1_shift_out});
     v8_state_t *st = v8_st(cfg);
     rbv_board_connect(cfg, &st->devs, st->core.via1, st->core.rtc);
@@ -538,7 +538,6 @@ static void v8_teardown(config_t *cfg) {
         mmu_delete(st->mmu);
         st->mmu = NULL;
     }
-    m68k_board_core_teardown(cfg);
     machine_teardown_config_devices(cfg); // the debugger
 }
 

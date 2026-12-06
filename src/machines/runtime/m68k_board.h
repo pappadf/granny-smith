@@ -59,8 +59,7 @@ typedef struct m68k_core {
 
 // The family construct's first step: `core` filled from the machine node's
 // children, the SCC's clocks, and no uncached-read price until the board
-// sets one.  `machine` is the machine node.  (A family not yet keeping its
-// own pointers passes NULL and reads config_t's.)
+// sets one.  `machine` is the machine node.
 void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_t *core);
 
 // How a board wires the core: each VIA's handlers, and the SCC's and each
@@ -78,11 +77,7 @@ typedef struct m68k_board_wiring {
 // The family connect's share: the SCC's and the VIAs' handlers as `w` says.
 // The RTC is the family's to wire: on VIA1's port B (rtc_set_via), or behind a
 // companion (Egret, Cuda).
-void m68k_board_core_connect(config_t *cfg, const m68k_board_wiring_t *w);
-
-// Before the engine destroys them: the machine's view of the core objects
-// goes, and the AppleTalk connection and printers on the SCC go first.
-void m68k_board_core_teardown(config_t *cfg);
+void m68k_board_core_connect(config_t *cfg, const m68k_core_t *core, const m68k_board_wiring_t *w);
 
 // Shared IRQ callbacks: route the SCC / VIA1 / VIA2 interrupt line to the
 // CPU IPL via m68k_board_update_ipl.  Identical across se30/iicx/iix, and

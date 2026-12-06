@@ -110,31 +110,23 @@ void m68k_board_core_children(struct object_emit *e, const machine_build_params_
 }
 
 void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_t *core) {
-    cfg->rtc = machine_built_child(cfg, machine, "rtc");
-    cfg->scc = machine_built_child(cfg, machine, "serial");
-    cfg->via1 = machine_built_child(cfg, machine, "via1");
-    cfg->via2 = machine_built_child(cfg, machine, "via2");
-    if (core)
-        *core = (m68k_core_t){.via1 = cfg->via1, .via2 = cfg->via2, .scc = cfg->scc, .rtc = cfg->rtc};
+    *core = (m68k_core_t){.via1 = machine_built_child(cfg, machine, "via1"),
+                          .via2 = machine_built_child(cfg, machine, "via2"),
+                          .scc = machine_built_child(cfg, machine, "serial"),
+                          .rtc = machine_built_child(cfg, machine, "rtc")};
     // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac.
-    scc_set_clocks(cfg->scc, 7833600, 3686400);
+    scc_set_clocks(core->scc, 7833600, 3686400);
     g_uncached_read_cycles = 0; // a board that prices uncached reads sets it after this
 }
 
-void m68k_board_core_connect(config_t *cfg, const m68k_board_wiring_t *w) {
-    scc_set_irq(cfg->scc, w->scc_irq ? w->scc_irq : m68k_board_scc_irq, cfg);
-    via_set_handlers(cfg->via1, w->via1_output, w->via1_shift_out, w->via1_irq ? w->via1_irq : m68k_board_via1_irq,
+void m68k_board_core_connect(config_t *cfg, const m68k_core_t *core, const m68k_board_wiring_t *w) {
+    scc_set_irq(core->scc, w->scc_irq ? w->scc_irq : m68k_board_scc_irq, cfg);
+    via_set_handlers(core->via1, w->via1_output, w->via1_shift_out, w->via1_irq ? w->via1_irq : m68k_board_via1_irq,
                      cfg);
-    if (cfg->via2)
-        via_set_handlers(cfg->via2, w->via2_output, w->via2_shift_out, w->via2_irq ? w->via2_irq : m68k_board_via2_irq,
+    if (core->via2)
+        via_set_handlers(core->via2, w->via2_output, w->via2_shift_out, w->via2_irq ? w->via2_irq : m68k_board_via2_irq,
                          cfg);
-    machine_serial_connect(cfg, machine_object(), cfg->scc, false);
-}
-
-void m68k_board_core_teardown(config_t *cfg) {
-    cfg->via1 = cfg->via2 = NULL;
-    cfg->scc = NULL;
-    cfg->rtc = NULL;
+    machine_serial_connect(cfg, machine_object(), core->scc, false);
 }
 
 void m68k_board_map_mirrored(uint32_t start_page, uint32_t window_pages, uint8_t *host, uint32_t size_pages,

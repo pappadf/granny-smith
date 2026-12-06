@@ -214,10 +214,11 @@ void quadra040_connect(config_t *cfg, void (*scc_irq)(void *, bool), void (*via1
                        void (*via1_shift_out)(void *, uint8_t), void (*via2_output)(void *, uint8_t, uint8_t),
                        void (*scsi96_irq)(void *, bool)) {
     quadra040_t *q = quadra040_st(cfg);
-    m68k_board_core_connect(cfg, &(m68k_board_wiring_t){.scc_irq = scc_irq,
-                                                        .via1_output = via1_output,
-                                                        .via1_shift_out = via1_shift_out,
-                                                        .via2_output = via2_output});
+    m68k_board_core_connect(cfg, &q->core,
+                            &(m68k_board_wiring_t){.scc_irq = scc_irq,
+                                                   .via1_output = via1_output,
+                                                   .via1_shift_out = via1_shift_out,
+                                                   .via2_output = via2_output});
     line_connect(scsi_53c96_irq_line(q->scsi96), scsi96_irq, cfg, NULL);
     if (q->sonic)
         sonic_set_irq_callback(q->sonic, quadra040_sonic_irq, cfg);

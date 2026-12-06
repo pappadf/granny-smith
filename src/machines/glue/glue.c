@@ -279,10 +279,11 @@ static void glue_connect(struct object *self, config_t *cfg) {
     const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
     glue_state_t *st = glue_st(cfg);
     checkpoint_t *cp = machine_build_checkpoint();
-    m68k_board_core_connect(cfg, &(m68k_board_wiring_t){.via1_output = board->via1_output,
-                                                        .via1_shift_out = board->via1_shift_out,
-                                                        .via2_output = board->via2_output,
-                                                        .via2_shift_out = board->via2_shift_out});
+    m68k_board_core_connect(cfg, &glue(cfg)->core,
+                            &(m68k_board_wiring_t){.via1_output = board->via1_output,
+                                                   .via1_shift_out = board->via1_shift_out,
+                                                   .via2_output = board->via2_output,
+                                                   .via2_shift_out = board->via2_shift_out});
     glue_t *g = glue(cfg);
     // The 5380's /IRQ and /DRQ are VIA2's CB2 and CA2, active low
     line_connect(ncr5380_irq_line(g->scsi), glue_scsi_irq, cfg, NULL);
@@ -370,7 +371,6 @@ static void glue_teardown(config_t *cfg) {
         debug_cleanup(cfg->debugger);
         cfg->debugger = NULL;
     }
-    m68k_board_core_teardown(cfg);
 }
 
 // The family's part of the machine node goes before the devices it points at

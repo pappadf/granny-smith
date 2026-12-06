@@ -1585,10 +1585,11 @@ static void iifx_connect(struct object *self, config_t *cfg) {
     (void)self;
     iifx_state_t *st = iifx_st(cfg);
     checkpoint_t *checkpoint = machine_build_checkpoint();
-    m68k_board_core_connect(cfg, &(m68k_board_wiring_t){.scc_irq = iifx_scc_irq,
-                                                        .via1_output = iifx_via1_output,
-                                                        .via1_shift_out = iifx_via1_shift_out,
-                                                        .via1_irq = iifx_via1_irq});
+    m68k_board_core_connect(cfg, &st->core,
+                            &(m68k_board_wiring_t){.scc_irq = iifx_scc_irq,
+                                                   .via1_output = iifx_via1_output,
+                                                   .via1_shift_out = iifx_via1_shift_out,
+                                                   .via1_irq = iifx_via1_irq});
     oss_connect(st->oss, iifx_oss_irq_changed, iifx_oss_control, cfg);
     asc_set_irq_handler(st->asc, iifx_asc_irq, cfg); // sound IRQ → OSS source 8
     line_connect(ncr5380_irq_line(st->scsi), iifx_scsi_irq, cfg, NULL);
@@ -1613,7 +1614,6 @@ static void iifx_teardown(config_t *cfg) {
         free(st->fmc_inverted_rom);
         st->fmc_inverted_rom = NULL;
     }
-    m68k_board_core_teardown(cfg);
     machine_teardown_config_devices(cfg); // the debugger
 }
 

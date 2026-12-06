@@ -151,7 +151,8 @@ static void mdu_connect(struct object *self, config_t *cfg) {
     const mdu_board_t *board = mdu_board(cfg);
     mdu_t *m = mdu(cfg);
     m68k_board_core_connect(
-        cfg, &(m68k_board_wiring_t){.via1_output = board->via1_output, .via1_shift_out = board->via1_shift_out});
+        cfg, &m->core,
+        &(m68k_board_wiring_t){.via1_output = board->via1_output, .via1_shift_out = board->via1_shift_out});
     rbv_board_connect(cfg, &m->devs, m->core.via1, m->core.rtc);
     machine_irq_cold_reset(cfg, machine_build_checkpoint());
 }
@@ -183,7 +184,6 @@ static void mdu_power_on(config_t *cfg) {
 // What the engine does not destroy: the connections the core made on the
 // SCC.  The board's destroy frees the PMMU; the engine destroys the devices.
 static void mdu_teardown(config_t *cfg) {
-    m68k_board_core_teardown(cfg);
     machine_teardown_config_devices(cfg); // the debugger
 }
 

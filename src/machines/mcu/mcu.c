@@ -529,7 +529,6 @@ static void mcu_teardown(config_t *cfg) {
     mcu_state_t *st = mcu_st(cfg);
     if (st)
         quadra040_teardown(&st->q);
-    m68k_board_core_teardown(cfg);
     machine_teardown_config_devices(cfg); // the debugger
 }
 
