@@ -2598,8 +2598,8 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
     // 3. OVERLAP.  A later registration overwrites an earlier one's page
     //    entries with no diagnostic, while the earlier mapping stays in the
     //    list.  That layering-by-call-order is load-bearing and documented
-    //    only in prose (bart.c:262-264, "Called from the family memory
-    //    layout, BEFORE nubus_init"), and bart.c:295-303 records a real bug
+    //    only in prose (bart.c, "BEFORE nubus_map_slots: every window is
+    //    claimed empty here"), and bart.c records a real bug
     //    caused by getting it wrong.
     if (size == 0)
         LOG(0, "memory_map_add('%s'): zero size at $%08X claims no pages", name ? name : "?", addr);
