@@ -81,8 +81,8 @@ bool has_event(struct scheduler *restrict s, event_callback_t cb) {
     return find_event(cb) >= 0;
 }
 
-void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
-    (void)s, (void)sn, (void)src, (void)en, (void)cb;
+void scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+    (void)s, (void)src, (void)en, (void)cb;
 }
 
 void scheduler_forget_source(struct scheduler *s, void *source) {

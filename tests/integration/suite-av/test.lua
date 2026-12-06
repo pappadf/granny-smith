@@ -261,7 +261,7 @@ end
 -- idle the pump must have stopped.
 local function pump_stopped()
     for _, e in ipairs(machine.scheduler.events) do
-        if e.source == "av" and e.event == "scsi_pump" then return false end
+        if e.source == "machine.board" and e.event == "scsi_pump" then return false end
     end
     return true
 end

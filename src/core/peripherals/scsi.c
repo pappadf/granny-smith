@@ -1295,9 +1295,9 @@ scsi_5380_t *scsi_5380_attach(scsi_t *bus) {
     // chip is attached -- before the event queue is restored, which may hold
     // one.
     if (bus->sched)
-        scheduler_new_event_type(bus->sched, bus->path, bus, "drq_service", &scsi_drq_service);
+        scheduler_new_event_type(bus->sched, bus, "drq_service", &scsi_drq_service);
     if (bus->sched)
-        scheduler_new_event_type(bus->sched, bus->path, bus, "status_irq", &scsi_status_irq);
+        scheduler_new_event_type(bus->sched, bus, "status_irq", &scsi_status_irq);
 
     return chip;
 }

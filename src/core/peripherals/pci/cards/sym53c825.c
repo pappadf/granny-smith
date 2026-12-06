@@ -597,11 +597,7 @@ sym53c8xx_t *sym53c8xx_from_device(pci_device_t *dev) {
 // state (priv_size 0), so this sets `priv`.
 static int sym825_init_for(pci_device_t *dev, config_t *cfg, int channel) {
     int slot_index = dev->slot_index;
-    char owner[24];
-    // A slot card's events are named for its slot, the board's for their channel.
-    if (channel < 0)
-        snprintf(owner, sizeof owner, "53c825-slot%d", slot_index);
-    sym53c8xx_t *s = channel < 0 ? sym53c8xx_new_named(cfg, channel, owner) : sym53c8xx_new(cfg, channel);
+    sym53c8xx_t *s = sym53c8xx_new(cfg, channel);
     if (!s)
         return -1;
     dev->priv = s;
@@ -654,6 +650,14 @@ static int sym825_ch1_init(pci_device_t *dev, config_t *cfg, const rom_image_t *
 // board — different IDSELs, different Grand Central lines, different drive
 // bays.  Both are BUILTIN: soldered down, instantiable only where a
 // machine's slot table names them, never offered on a socket.
+// The chip is not the card node's data (its record is): its events are the
+// card's, by the card's path (scheduler_set_source_object).
+static void sym825_attach_objects(pci_device_t *dev, struct object *card_node) {
+    sym53c8xx_t *s = dev ? dev->priv : NULL;
+    if (s && s->cfg && s->cfg->scheduler)
+        scheduler_set_source_object(s->cfg->scheduler, s, card_node);
+}
+
 const pci_card_kind_t sym53c825_ch0_kind = {
     .id = "sym53c825_0",
     .class_name = "sym53c825",
@@ -663,6 +667,7 @@ const pci_card_kind_t sym53c825_ch0_kind = {
     .ops = &sym825_ops,
     .decl = &sym825_decl,
     .init = sym825_ch0_init,
+    .attach_objects = sym825_attach_objects,
 };
 
 const pci_card_kind_t sym53c825_ch1_kind = {
@@ -674,6 +679,7 @@ const pci_card_kind_t sym53c825_ch1_kind = {
     .ops = &sym825_ops,
     .decl = &sym825_decl,
     .init = sym825_ch1_init,
+    .attach_objects = sym825_attach_objects,
 };
 
 // The same chip on a PCI card, for any machine's socket: a SCSI host
@@ -696,5 +702,6 @@ const pci_card_kind_t sym53c825_kind = {
     .ops = &sym825_ops,
     .decl = &sym825_decl,
     .init = sym825_socket_init,
+    .attach_objects = sym825_attach_objects,
     .brings_scsi_bus = true,
 };

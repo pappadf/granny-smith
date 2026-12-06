@@ -296,7 +296,7 @@ static void se30_vbl_slot_deassert(void *context, uint64_t data) {
 // SE/30 registers its built-in-video VBL slot-deassert event type before
 // device construction (keeps checkpoint event-type ordering stable).
 static void se30_pre_devices(config_t *cfg) {
-    scheduler_new_event_type(cfg->scheduler, "se30", cfg, "vbl_slot_deassert", &se30_vbl_slot_deassert);
+    scheduler_new_event_type(cfg->scheduler, cfg, "vbl_slot_deassert", &se30_vbl_slot_deassert);
 }
 
 // Machine-ID straps: PA6 = 1 / PB3 = 0 (SE/30 signature); VIA2 PA3 high; PB6

@@ -321,8 +321,8 @@ host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
     // The mouse trace (debug_mac.c) is this machine's too, for the same
     // reason: a checkpoint with it running restores it.
     if (hi->sched) {
-        scheduler_new_event_type(hi->sched, "keyboard", hi, "typed", &host_typed_key);
-        scheduler_new_unsaved_event_type(hi->sched, "mouse", hi, "trace", &debug_mac_mouse_trace_tick);
+        scheduler_new_event_type(hi->sched, hi, "typed", &host_typed_key);
+        scheduler_new_unsaved_event_type(hi->sched, hi, "trace", &debug_mac_mouse_trace_tick);
     }
 
     // instance_data is the host_input_t: this node is per machine, and that

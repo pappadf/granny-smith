@@ -97,11 +97,10 @@ typedef struct {
 static reg_t g_reg[REG_MAX];
 static int g_nreg;
 
-void scheduler_new_event_type(struct scheduler *restrict s, const char *source_name, void *source,
-                              const char *event_name, event_callback_t cb) {
+void scheduler_new_event_type(struct scheduler *restrict s, void *source, const char *event_name, event_callback_t cb) {
     ASSERT_TRUE(s == &g_sched);
     char name[48];
-    snprintf(name, sizeof name, "%s.%s", source_name, event_name);
+    snprintf(name, sizeof name, "%s", event_name);
     for (int i = 0; i < g_nreg; i++)
         if (g_reg[i].cb == cb && g_reg[i].src == source) {
             snprintf(g_reg[i].name, sizeof g_reg[i].name, "%s", name);
@@ -115,9 +114,8 @@ void scheduler_new_event_type(struct scheduler *restrict s, const char *source_n
 }
 
 // AppleTalk's timers are host-side: registered unsaved, recorded the same.
-void scheduler_new_unsaved_event_type(struct scheduler *s, const char *source_name, void *source,
-                                      const char *event_name, event_callback_t cb) {
-    scheduler_new_event_type(s, source_name, source, event_name, cb);
+void scheduler_new_unsaved_event_type(struct scheduler *s, void *source, const char *event_name, event_callback_t cb) {
+    scheduler_new_event_type(s, source, event_name, cb);
 }
 
 // The real scheduler asserts that a (callback, source) pair was registered

@@ -920,7 +920,7 @@ static int qd3d_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
 
     pci_bar_backing_iface(dev, 0, &qd3d_bar_iface, q);
 
-    scheduler_new_event_type(cfg->scheduler, "qd3d", q, "frame-done", frame_done_event);
+    scheduler_new_event_type(cfg->scheduler, q, "frame-done", frame_done_event);
     q->port_state = PORT_HEADER;
     LOG(1, "seated in slot %d (revision %u, %u texels), raster backend %s", dev->slot_index, QD3D_REVISION,
         QD3D_TEX_TEXELS, q3_raster_name(q->raster));

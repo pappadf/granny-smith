@@ -1108,13 +1108,13 @@ cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct sch
         via_input(cuda->via1, 1, 3, cuda->treq_high);
 
     if (cuda->sched) {
-        scheduler_new_event_type(cuda->sched, "cuda", cuda, "tick", &cuda_tick_event);
-        scheduler_new_event_type(cuda->sched, "cuda", cuda, "adb_talk", &cuda_adb_talk_event);
-        scheduler_new_event_type(cuda->sched, "cuda", cuda, "push", &cuda_push_event);
-        scheduler_new_event_type(cuda->sched, "cuda", cuda, "sendto", &cuda_send_timeout_event);
-        scheduler_new_event_type(cuda->sched, "cuda", cuda, "resend", &cuda_resend_event);
-        scheduler_new_event_type(cuda->sched, "cuda", cuda, "reset", &cuda_reset_event);
-        scheduler_new_event_type(cuda->sched, "cuda", cuda, "treqrel", &cuda_treq_release_event);
+        scheduler_new_event_type(cuda->sched, cuda, "tick", &cuda_tick_event);
+        scheduler_new_event_type(cuda->sched, cuda, "adb_talk", &cuda_adb_talk_event);
+        scheduler_new_event_type(cuda->sched, cuda, "push", &cuda_push_event);
+        scheduler_new_event_type(cuda->sched, cuda, "sendto", &cuda_send_timeout_event);
+        scheduler_new_event_type(cuda->sched, cuda, "resend", &cuda_resend_event);
+        scheduler_new_event_type(cuda->sched, cuda, "reset", &cuda_reset_event);
+        scheduler_new_event_type(cuda->sched, cuda, "treqrel", &cuda_treq_release_event);
         // The self-re-arming tick.  A restore's event queue replaces it with
         // the saved one (scheduler_restore_events).
         scheduler_new_cpu_event(cuda->sched, &cuda_tick_event, cuda, 0, 0, (uint64_t)CUDA_TICK_NS);

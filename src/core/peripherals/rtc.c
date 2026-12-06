@@ -503,7 +503,7 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_
     LOG(1, "rtc_init: seconds=%u", rtc->seconds);
 
     // Register event type for checkpointing
-    scheduler_new_event_type(scheduler, "rtc", rtc, "one_second", &one_second_interrupt);
+    scheduler_new_event_type(scheduler, rtc, "one_second", &one_second_interrupt);
 
     // Arm the one-second interrupt ONCE, periodically.  A restore's event
     // queue replaces it (scheduler_restore_events) with the saved one.

@@ -811,7 +811,7 @@ static void vram_write32(void *ctx, uint32_t offset, uint32_t value) {
 // ============================================================
 
 void tnt_control_register_events(config_t *cfg) {
-    scheduler_new_event_type(cfg->scheduler, "control", cfg, "vbl", control_vbl_event);
+    scheduler_new_event_type(cfg->scheduler, cfg, "vbl", control_vbl_event);
 }
 
 void tnt_control_reset(config_t *cfg) {

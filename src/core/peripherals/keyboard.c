@@ -571,8 +571,8 @@ keyboard_t *keyboard_init(struct scheduler *scheduler, scc_t *scc, via_t *via) {
     memset(keyboard->pressed, 0, sizeof(keyboard->pressed));
 
     // Register event types for checkpointing
-    scheduler_new_event_type(scheduler, "keyboard", keyboard, "timeout", &keyboard_timeout_callback);
-    scheduler_new_event_type(scheduler, "keyboard", keyboard, "tx", &keyboard_tx_callback);
+    scheduler_new_event_type(scheduler, keyboard, "timeout", &keyboard_timeout_callback);
+    scheduler_new_event_type(scheduler, keyboard, "tx", &keyboard_tx_callback);
 
     // Load from checkpoint if provided
 

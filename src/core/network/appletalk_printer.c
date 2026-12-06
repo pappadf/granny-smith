@@ -1628,8 +1628,8 @@ void atalk_printer_link_free(pap_link_t *link) {
 // printer's guest-time timers once it is plugged in, and a checkpoint restore
 // replays the saved queue before that (atalk_timer_t).
 void atalk_printer_register_timers(struct atalk_conn *conn, pap_link_t *link) {
-    atalk_timer_init(conn, &link->gap_timer, "pap", "senddata_gap", &pap_senddata_gap_cb);
-    atalk_timer_init(conn, &link->idle_timer, "pap", "idle", &pap_idle_cb);
+    atalk_timer_init(conn, &link->gap_timer, "pap.senddata_gap", &pap_senddata_gap_cb);
+    atalk_timer_init(conn, &link->idle_timer, "pap.idle", &pap_idle_cb);
     laserwriter_job_register_timers(conn);
 }
 

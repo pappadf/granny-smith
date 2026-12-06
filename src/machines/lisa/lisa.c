@@ -851,6 +851,7 @@ static void *lisa_fd_build_construct(struct object *self, const void *params, co
     // detect (lisa_board_desc_t.fdc_diskrom).
     if (p->diskrom)
         lisa_fdc_set_diskrom(fd->fdc, p->diskrom);
+    scheduler_set_source_object(cfg->scheduler, fd->fdc, self); // the FDC's events are the floppy's
     object_set_label(self, "Floppy");
     object_set_order(self, OBJ_ORDER_FLOPPY);
     // Named "drive" (singular) to match the standard floppy collection
@@ -1166,6 +1167,7 @@ static void *lisa_hd_build_construct(struct object *self, const void *params, co
         free(hd);
         return NULL;
     }
+    scheduler_set_source_object(cfg->scheduler, hd->profile, self); // the ProFile's events are the disk's
     object_set_label(self, "ProFile");
     object_set_order(self, OBJ_ORDER_PROFILE);
     hd->image_node = (image_node_t){.ops = &lisa_hd_image_ops, .dev = hd, .slot = MEDIA_BUS_PROFILE};
@@ -1539,8 +1541,8 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
     // The video scans from where the MMU's latch points
     ls->video->mmu = ls->mmu;
     lisa_video_refresh(ls->video);
-    scheduler_new_event_type(cfg->scheduler, "lisa", cfg, "vbl_off", &lisa_vbl_off);
-    scheduler_new_event_type(cfg->scheduler, "lisa", cfg, "nmi_off", &lisa_nmi_off);
+    scheduler_new_event_type(cfg->scheduler, cfg, "vbl_off", &lisa_vbl_off);
+    scheduler_new_event_type(cfg->scheduler, cfg, "nmi_off", &lisa_nmi_off);
 
     cfg->debugger = debug_init();
     return ls;

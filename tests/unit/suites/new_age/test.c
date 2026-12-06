@@ -210,9 +210,8 @@ double scheduler_time_ns(struct scheduler *s) {
     (void)s;
     return s_now;
 }
-void scheduler_new_event_type(struct scheduler *s, const char *source_name, void *source, const char *name,
-                              event_callback_t cb) {
-    (void)s, (void)source_name, (void)source, (void)name, (void)cb;
+void scheduler_new_event_type(struct scheduler *s, void *source, const char *name, event_callback_t cb) {
+    (void)s, (void)source, (void)name, (void)cb;
 }
 event_t *scheduler_new_cpu_event_ex(struct scheduler *s, event_callback_t cb, void *src, uint64_t data, uint64_t cycles,
                                     uint64_t ns, bool periodic) {

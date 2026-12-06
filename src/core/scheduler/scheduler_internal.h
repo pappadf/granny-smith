@@ -22,7 +22,8 @@
 struct object;
 
 // Capacity of the event-type registry (names for checkpointing)
-#define MAX_EVENT_TYPES 64
+#define MAX_EVENT_TYPES          64
+#define SCHED_SOURCE_OBJECTS_MAX 32
 
 // A single scheduled event in the priority queue
 struct event {
@@ -39,9 +40,9 @@ struct event {
     bool periodic;
 };
 
-// Maps a source/callback pair to human-readable names for checkpointing
+// A source/callback pair and its event name, for checkpointing (the source's
+// own name is its object's path: scheduler_set_source_key)
 typedef struct {
-    char source_name[64];
     void *source;
     char event_name[64];
     event_callback_t callback;
@@ -101,6 +102,13 @@ struct scheduler {
     // What saved events name their sources by (scheduler_set_source_key).
     scheduler_source_key_fn source_key;
     void *source_key_ctx;
+    // Sources that are no object's data, each with the object whose events
+    // they are (scheduler_set_source_object)
+    struct {
+        const void *source;
+        struct object *object;
+    } source_objects[SCHED_SOURCE_OBJECTS_MAX];
+    int n_source_objects;
 
     // These four are the pacing governor's wall-clock smoothing.  They used
     // to be inside the checkpointed block, so every checkpoint carried one

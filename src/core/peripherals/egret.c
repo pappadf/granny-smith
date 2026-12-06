@@ -573,10 +573,10 @@ egret_t *egret_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct s
 
     // Register checkpointable event types, then arm the tick timer.
     if (eg->sched) {
-        scheduler_new_event_type(eg->sched, "egret", eg, "tick", &egret_tick_event);
-        scheduler_new_event_type(eg->sched, "egret", eg, "adb_talk", &egret_adb_talk_event);
-        scheduler_new_event_type(eg->sched, "egret", eg, "sendto", &egret_send_timeout_event);
-        scheduler_new_event_type(eg->sched, "egret", eg, "resend", &egret_resend_event);
+        scheduler_new_event_type(eg->sched, eg, "tick", &egret_tick_event);
+        scheduler_new_event_type(eg->sched, eg, "adb_talk", &egret_adb_talk_event);
+        scheduler_new_event_type(eg->sched, eg, "sendto", &egret_send_timeout_event);
+        scheduler_new_event_type(eg->sched, eg, "resend", &egret_resend_event);
         // The self-re-arming tick.  A restore's event queue replaces it with
         // the saved one (scheduler_restore_events).
         scheduler_new_cpu_event(eg->sched, &egret_tick_event, eg, 0, 0, (uint64_t)EGRET_TICK_NS);

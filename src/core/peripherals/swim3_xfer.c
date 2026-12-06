@@ -709,5 +709,5 @@ void swim3_engine_update(swim3_t *sw) {
 }
 
 void swim3_xfer_register_events(swim3_t *sw) {
-    scheduler_new_event_type(sw->sched, "swim3", sw, "engine", swim3_engine_event);
+    scheduler_new_event_type(sw->sched, sw, "engine", swim3_engine_event);
 }

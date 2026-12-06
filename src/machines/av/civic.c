@@ -718,7 +718,7 @@ av_civic_t *av_civic_init(config_t *cfg) {
 
     civic_update_display(cv);
 
-    scheduler_new_event_type(cfg->scheduler, "civic", cv, "frame", &civic_frame_event);
+    scheduler_new_event_type(cfg->scheduler, cv, "frame", &civic_frame_event);
     // The frame event re-arms itself, so it is always in a checkpoint's
     // queue: a restore replaces this one with it.
     scheduler_new_cpu_event(cfg->scheduler, &civic_frame_event, cv, 0, 0, AV_CIVIC_FRAME_NS);

@@ -108,10 +108,8 @@ struct event *scheduler_new_cpu_event_ex(scheduler_t *sched, event_callback_t ca
     return 0;
 }
 
-void scheduler_new_event_type(scheduler_t *sched, const char *module, void *source, const char *name,
-                              event_callback_t callback) {
+void scheduler_new_event_type(scheduler_t *sched, void *source, const char *name, event_callback_t callback) {
     (void)sched;
-    (void)module;
     (void)source;
     (void)name;
     (void)callback;

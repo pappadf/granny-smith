@@ -81,20 +81,24 @@ const class_desc_t ncr53c96_class = {
 
 // === mesh ===================================================================
 
-// The node's data is the bus MESH drives: its block is the bus and then the
+// The node's data is the mesh_t: its block is the bus it drives and then the
 // chip, as a 5380's holds its bus.  The bus is on the board's /RESET net.
 static void mesh_life_save(void *self, checkpoint_t *cp) {
-    scsi_t *bus = self;
-    scsi_checkpoint(bus, cp);
-    mesh_checkpoint((mesh_t *)scsi_controller(bus), cp);
+    mesh_t *m = self;
+    if (m->bus)
+        scsi_checkpoint(m->bus, cp);
+    mesh_checkpoint(m, cp);
 }
 static void mesh_life_load(void *self, checkpoint_t *cp) {
-    scsi_t *bus = self;
-    scsi_load(bus, cp);
-    mesh_load((mesh_t *)scsi_controller(bus), cp);
+    mesh_t *m = self;
+    if (m->bus)
+        scsi_load(m->bus, cp);
+    mesh_load(m, cp);
 }
 static void mesh_life_reset(void *self) {
-    scsi_reset_pin((scsi_t *)self);
+    mesh_t *m = self;
+    if (m->bus)
+        scsi_reset_pin(m->bus);
 }
 static const object_life_t mesh_life = {.save = mesh_life_save, .load = mesh_life_load, .reset = mesh_life_reset};
 

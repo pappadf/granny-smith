@@ -683,9 +683,9 @@ cops_t *cops_init(via_t *via1, struct scheduler *scheduler) {
     c->via1 = via1;
     c->sched = scheduler;
     cops_clock_reset(c); // a load overwrites it
-    scheduler_new_event_type(scheduler, "cops", c, "pump", &cops_pump);
-    scheduler_new_event_type(scheduler, "cops", c, "mouse", &cops_mouse_tick);
-    scheduler_new_event_type(scheduler, "cops", c, "crdy", &cops_crdy_tick);
+    scheduler_new_event_type(scheduler, c, "pump", &cops_pump);
+    scheduler_new_event_type(scheduler, c, "mouse", &cops_mouse_tick);
+    scheduler_new_event_type(scheduler, c, "crdy", &cops_crdy_tick);
     return c;
 }
 

@@ -825,12 +825,11 @@ static iw_printer_t *printer_build(struct scheduler *scheduler, scc_t *scc, bool
     p->scheduler = scheduler;
     p->scc = scc;
     p->network = network;
-    // Each printer's events under its own name, so a restore tells them apart
-    const char *ev = network ? "atalk_imagewriter" : "imagewriter";
+    // Each printer's events: a checkpoint names them by the printer's object
     if (scheduler) {
-        scheduler_new_event_type(scheduler, ev, p, "process", &process_event);
-        scheduler_new_event_type(scheduler, ev, p, "idle", &idle_event);
-        scheduler_new_event_type(scheduler, ev, p, "reply", &reply_event);
+        scheduler_new_event_type(scheduler, p, "process", &process_event);
+        scheduler_new_event_type(scheduler, p, "idle", &idle_event);
+        scheduler_new_event_type(scheduler, p, "reply", &reply_event);
     }
     default_settings(&p->set, IW_MODEL_IW2);
     apply_paper(p);

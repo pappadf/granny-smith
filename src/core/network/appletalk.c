@@ -243,6 +243,8 @@ struct atalk_conn {
 
     atalk_timer_t *timers[ATALK_MAX_TIMERS];
     int num_timers;
+    // The process-level printer services' timers (atalk_peer_timer)
+    atalk_timer_t peer_timers[ATALK_PEER_TIMERS];
 
     // LLAP
     llap_rts_queue_t llap_rts;
@@ -331,26 +333,27 @@ uint64_t atalk_now_ns(void) {
 
 // === Timers (appletalk_internal.h) ===========================================
 
-void atalk_timer_init(atalk_conn_t *c, atalk_timer_t *t, const char *source_name, const char *event_name,
-                      atalk_timer_fn cb) {
+void atalk_timer_init(atalk_conn_t *c, atalk_timer_t *t, const char *event_name, atalk_timer_fn cb) {
     GS_ASSERT(c && t && cb && c->scheduler);
     if (!c || !t || !cb || !c->scheduler)
         return;
     t->cb = cb;
     // Host-side: the network's timers are not the guest's (a restore is a
     // server restart, with no transaction in flight)
-    scheduler_new_unsaved_event_type(c->scheduler, source_name, t, event_name, cb);
+    scheduler_new_unsaved_event_type(c->scheduler, t, event_name, cb);
     for (int i = 0; i < c->num_timers; i++)
         if (c->timers[i] == t)
             return;
     GS_ASSERT(c->num_timers < ATALK_MAX_TIMERS);
     if (c->num_timers < ATALK_MAX_TIMERS)
         c->timers[c->num_timers++] = t;
+    if (c->peer_object)
+        scheduler_set_source_object(c->scheduler, t, c->peer_object);
 }
 
 void atalk_timer_arm(atalk_timer_t *t, uint64_t data, uint64_t delay_ns) {
     scheduler_t *s = atalk_scheduler();
-    if (!s)
+    if (!s || !t)
         return;
     GS_ASSERT(t->cb); // a registration hook missed atalk_timer_init
     if (delay_ns < ATALK_TIMER_MIN_NS)
@@ -361,14 +364,22 @@ void atalk_timer_arm(atalk_timer_t *t, uint64_t data, uint64_t delay_ns) {
 
 void atalk_timer_cancel(atalk_timer_t *t, uint64_t data) {
     scheduler_t *s = atalk_scheduler();
-    if (s && t->cb)
+    if (s && t && t->cb)
         remove_event_by_data(s, t->cb, t, data);
 }
 
 void atalk_timer_cancel_all(atalk_timer_t *t) {
     scheduler_t *s = atalk_scheduler();
-    if (s && t->cb)
+    if (s && t && t->cb)
         remove_event(s, t->cb, t);
+}
+
+atalk_timer_t *atalk_peer_timer(atalk_conn_t *c, atalk_peer_timer_t which) {
+    return (c && which < ATALK_PEER_TIMERS) ? &c->peer_timers[which] : NULL;
+}
+
+atalk_timer_t *atalk_plugged_timer(atalk_peer_timer_t which) {
+    return atalk_peer_timer(g_net.plugged, which);
 }
 
 // Drop every pending event of the timers the connection registered: it is
@@ -481,8 +492,8 @@ static void llap_rts_kick_cb(void *source, uint64_t data);
 static void llap_wire_send(atalk_conn_t *c, const uint8_t *buf, size_t total);
 
 static void llap_timers_init(atalk_conn_t *c) {
-    atalk_timer_init(c, &c->llap_rts_timer, "llap", "rts_timeout", &llap_rts_timeout_cb);
-    atalk_timer_init(c, &c->llap_kick_timer, "llap", "rts_kick", &llap_rts_kick_cb);
+    atalk_timer_init(c, &c->llap_rts_timer, "llap.rts_timeout", &llap_rts_timeout_cb);
+    atalk_timer_init(c, &c->llap_kick_timer, "llap.rts_kick", &llap_rts_kick_cb);
 }
 
 static void llap_rts_reset(atalk_conn_t *c) {
@@ -2279,8 +2290,8 @@ static bool atp_decode_event_data(uint64_t data, uint16_t *index, uint32_t *gene
 // checkpoint taken with an ATP transaction in flight -- any AFP command, any
 // print job -- replays its events into the restored machine's scheduler.
 static void atp_timers_init(atalk_conn_t *c) {
-    atalk_timer_init(c, &c->atp_retry_timer, "atp", "retry_timeout", &atp_retry_timeout_cb);
-    atalk_timer_init(c, &c->atp_release_timer, "atp", "xo_release", &atp_release_timeout_cb);
+    atalk_timer_init(c, &c->atp_retry_timer, "atp.retry_timeout", &atp_retry_timeout_cb);
+    atalk_timer_init(c, &c->atp_release_timer, "atp.xo_release", &atp_release_timeout_cb);
 }
 
 // Handler registry ---------------------------------------------------------
@@ -2891,6 +2902,10 @@ struct object *atalk_conn_attach_object(atalk_conn_t *c, struct object *parent) 
         c->peer_object = object_new(&atalk_peer_class, c, "peer");
         if (c->peer_object)
             object_attach(c->object, c->peer_object);
+        // Every AppleTalk timer is the peer's: its events name it as their
+        // source (they are unsaved; the name is for whoever lists the queue)
+        for (int i = 0; c->peer_object && i < c->num_timers; i++)
+            scheduler_set_source_object(c->scheduler, c->timers[i], c->peer_object);
     }
     return c->object;
 }

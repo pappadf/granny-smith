@@ -400,6 +400,7 @@ static void *scsi_bus_build_construct(struct object *self, const void *params, s
             return NULL;
         }
         object_set_class(scsi_object(bus), &mesh_class);
+        object_set_data(scsi_object(bus), chip); // the node is the chip
         mesh_attach_bus(chip, bus); // the chip is the bus's parent
     }
     return bus;

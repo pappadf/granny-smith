@@ -259,7 +259,7 @@ void ppc_bind_time(ppc_t *p, struct scheduler *s, uint32_t freq_hz, uint32_t tic
     p->scheduler = s;
     p->tick_mul = tick_hz / a;
     p->tick_div = freq_hz / a;
-    scheduler_new_event_type(s, "ppc", p, "dec", ppc_dec_event);
+    scheduler_new_event_type(s, p, "dec", ppc_dec_event);
     // No rebase: the stored base ticks are in the scheduler-cycle-derived
     // tick domain, which checkpoint restore reproduces exactly (cold init
     // starts both at zero).  Only the expiry event needs re-arming.

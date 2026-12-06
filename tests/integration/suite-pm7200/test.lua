@@ -82,11 +82,11 @@ end
 row{label = "pm7200-753-hd", rom = vars.ROM, rom_id = id_v1, ram = 16384, hd = hd_753, system = "7.5.3", mips = 20,
     finder = "goldens/pm7200-7.5.3-finder.png", about = "goldens/pm7200-7.5.3-about.png",
     after_finder = function()
-        assert(pending("platinum", "vbl") == 1, F"${pending(\"platinum\", \"vbl\")} platinum.vbl events pending, want 1")
+        assert(pending("machine.board", "vbl") == 1, F"${pending(\"machine.board\", \"vbl\")} platinum.vbl events pending, want 1")
         for _ = 1, 2 do
             assert(checkpoint.save(F"${vars.WORK_DIR}/pm7200.checkpoint"), "checkpoint save")
             assert(checkpoint.load(F"${vars.WORK_DIR}/pm7200.checkpoint"), "checkpoint load")
-            local n = pending("platinum", "vbl")
+            local n = pending("machine.board", "vbl")
             assert(n == 1, F"${n} platinum.vbl events pending after the checkpoint round trip, want 1")
         end
         mac.check_ex("goldens/pm7200-7.5.3-finder.png", 0, 440, 20, 640)

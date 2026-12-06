@@ -46,8 +46,8 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback
     g_ev.at_ns = g_now_ns + (double)ns;
     return NULL;
 }
-void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
-    (void)s, (void)sn, (void)src, (void)en, (void)cb;
+void scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+    (void)s, (void)src, (void)en, (void)cb;
 }
 void remove_event_by_data(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data) {
     (void)s, (void)cb, (void)src, (void)data;

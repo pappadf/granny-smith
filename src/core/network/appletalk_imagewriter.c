@@ -84,8 +84,6 @@ static struct {
 } g_iw = {.object = IW_PAP_OBJECT_DEFAULT};
 
 static iw_session_t g_s;
-static atalk_timer_t g_gap_timer;
-static atalk_timer_t g_idle_timer;
 
 static void iw_pap_close(bool notify);
 
@@ -128,8 +126,8 @@ static void release_credits(void) {
 }
 
 static void session_reset(void) {
-    atalk_timer_cancel_all(&g_gap_timer);
-    atalk_timer_cancel_all(&g_idle_timer);
+    atalk_timer_cancel_all(atalk_plugged_timer(ATALK_PEER_IWPAP_GAP));
+    atalk_timer_cancel_all(atalk_plugged_timer(ATALK_PEER_IWPAP_IDLE));
     if (g_s.send)
         atp_request_cancel(g_s.send);
     if (g_s.tickle)
@@ -147,7 +145,7 @@ static void issue_senddata(void) {
     // The printer must take data: selected, with paper; otherwise wait
     iw_printer_t *p = iw_printer_localtalk();
     if (!p || !iw_printer_selected(p) || iw_printer_paper_out(p)) {
-        atalk_timer_arm(&g_gap_timer, 0, PAP_SENDDATA_GAP_NS * 10);
+        atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_IWPAP_GAP), 0, PAP_SENDDATA_GAP_NS * 10);
         return;
     }
     uint16_t seq = pap_take_seq(&g_s.next_seq);
@@ -181,7 +179,7 @@ static void idle_cb(void *source, uint64_t data) {
         iw_pap_close(true);
         return;
     }
-    atalk_timer_arm(&g_idle_timer, 0, PAP_SESSION_TIMEOUT_NS - idle);
+    atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_IWPAP_IDLE), 0, PAP_SESSION_TIMEOUT_NS - idle);
 }
 
 // One Data packet: its bytes go to the printer as they come.
@@ -219,7 +217,7 @@ static void on_complete(atp_request_handle_t *h, atp_request_result_t result, vo
         release_credits();
         // The workstation closes the connection, or sends the next job
     }
-    atalk_timer_arm(&g_gap_timer, 0, PAP_SENDDATA_GAP_NS);
+    atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_IWPAP_GAP), 0, PAP_SENDDATA_GAP_NS);
 }
 
 // End the connection (optionally telling the workstation); a job cut off
@@ -275,7 +273,7 @@ static void handle_open(const ddp_header_t *ddp, atp_packet_t *atp) {
         g_s.quantum = PAP_MAX_FLOW_QUANTUM;
         g_s.next_seq = 1;
         g_s.last_activity_ns = atalk_now_ns();
-        atalk_timer_arm(&g_idle_timer, 0, PAP_SESSION_TIMEOUT_NS);
+        atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_IWPAP_IDLE), 0, PAP_SESSION_TIMEOUT_NS);
         tickle_start();
     }
     uint8_t payload[7];
@@ -284,7 +282,7 @@ static void handle_open(const ddp_header_t *ddp, atp_packet_t *atp) {
     LOG(2, "imagewriter pap: OpenConn conn=%u -> %s", (unsigned)conn_id, result == PAP_RESULT_OK ? "ok" : "busy");
     atp_responder_send_simple(ddp, atp, user, payload, len, false);
     if (result == PAP_RESULT_OK)
-        atalk_timer_arm(&g_gap_timer, 0, PAP_SENDDATA_GAP_NS);
+        atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_IWPAP_GAP), 0, PAP_SENDDATA_GAP_NS);
 }
 
 static void handle_status(const ddp_header_t *ddp, atp_packet_t *atp) {
@@ -349,8 +347,8 @@ void atalk_imagewriter_register(void) {
 }
 
 void atalk_imagewriter_register_timers(struct atalk_conn *conn) {
-    atalk_timer_init(conn, &g_gap_timer, "iwpap", "senddata_gap", &gap_cb);
-    atalk_timer_init(conn, &g_idle_timer, "iwpap", "idle", &idle_cb);
+    atalk_timer_init(conn, atalk_peer_timer(conn, ATALK_PEER_IWPAP_GAP), "iwpap.senddata_gap", &gap_cb);
+    atalk_timer_init(conn, atalk_peer_timer(conn, ATALK_PEER_IWPAP_IDLE), "iwpap.idle", &idle_cb);
 }
 
 void atalk_imagewriter_unplug(void) {

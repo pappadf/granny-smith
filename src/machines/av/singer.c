@@ -1133,7 +1133,7 @@ av_singer_t *av_singer_init(config_t *cfg) {
         return NULL;
     }
 
-    scheduler_new_event_type(cfg->scheduler, "singer", s, "frame", &singer_frame_event);
+    scheduler_new_event_type(cfg->scheduler, s, "frame", &singer_frame_event);
     // First boundary of the absolute formula; a restore replaces the queue
     // with the checkpointed one.
     scheduler_new_cpu_event(cfg->scheduler, &singer_frame_event, s, 0, 0, (uint64_t)(240.0 * 1e9 / 24000.0));

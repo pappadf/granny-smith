@@ -111,8 +111,8 @@ void remove_event(struct scheduler *restrict s, event_callback_t cb, void *src) 
         if (s_events[i].live && s_events[i].cb == cb && s_events[i].src == src)
             s_events[i].live = false;
 }
-void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
-    (void)s, (void)sn, (void)src, (void)en, (void)cb;
+void scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+    (void)s, (void)src, (void)en, (void)cb;
 }
 // Emulated time, which the clock advances by.  Tests move it by hand.
 static double s_now_ns;

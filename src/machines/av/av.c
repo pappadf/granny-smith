@@ -814,7 +814,7 @@ static void *av_construct(struct object *self, const void *params, config_t *cfg
     // The PSC channel-0 pump (the hardware's DREQ/DACK engine).  Registered,
     // not armed: av_scsi_pump_arm() starts it when the guest programs the
     // PSC's SCSI channel, and it stops itself when the channel goes idle.
-    scheduler_new_event_type(cfg->scheduler, "av", cfg, "scsi_pump", &av_scsi_pump_event);
+    scheduler_new_event_type(cfg->scheduler, cfg, "scsi_pump", &av_scsi_pump_event);
 
     // The CPU's MMU: RAM decoded up to the ROM base, so RAM-sizing probes
     // above installed memory read $FF, not bus-error (no timeout window).

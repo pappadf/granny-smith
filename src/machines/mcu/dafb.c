@@ -321,7 +321,7 @@ void dafb_attach_scheduler(dafb_t *dafb, struct scheduler *sched) {
     if (!dafb || !sched)
         return;
     dafb->sched = sched;
-    scheduler_new_event_type(sched, "dafb", dafb, "swatch_frame", dafb_frame_event);
+    scheduler_new_event_type(sched, dafb, "swatch_frame", dafb_frame_event);
     // The frame event re-arms itself; a restore replaces this one with the
     // checkpointed queue's.
     if (!has_event(sched, dafb_frame_event))

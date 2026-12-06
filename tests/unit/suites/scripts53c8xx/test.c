@@ -88,11 +88,16 @@ void scheduler_forget_source(struct scheduler *scheduler, void *source);
 void scheduler_forget_source(struct scheduler *scheduler, void *source) {
     (void)scheduler, (void)source;
 }
-void scheduler_new_event_type(struct scheduler *scheduler, const char *source_name, void *source,
-                              const char *event_name, void (*cb)(void *, uint64_t));
-void scheduler_new_event_type(struct scheduler *scheduler, const char *source_name, void *source,
-                              const char *event_name, void (*cb)(void *, uint64_t)) {
-    (void)scheduler, (void)source_name, (void)source, (void)event_name, (void)cb;
+void scheduler_new_event_type(struct scheduler *scheduler, void *source, const char *event_name,
+                              void (*cb)(void *, uint64_t));
+void scheduler_new_event_type(struct scheduler *scheduler, void *source, const char *event_name,
+                              void (*cb)(void *, uint64_t)) {
+    (void)scheduler, (void)source, (void)event_name, (void)cb;
+}
+struct object;
+void scheduler_set_source_object(struct scheduler *scheduler, const void *source, struct object *object);
+void scheduler_set_source_object(struct scheduler *scheduler, const void *source, struct object *object) {
+    (void)scheduler, (void)source, (void)object;
 }
 
 void memory_write_uint8_slow(uint32_t addr, uint8_t value) {

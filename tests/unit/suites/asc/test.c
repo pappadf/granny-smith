@@ -82,10 +82,8 @@ void scheduler_forget_source(scheduler_t *sch, void *source) {
     (void)source;
 }
 
-void scheduler_new_event_type(scheduler_t *sch, const char *source_name, void *source, const char *event_name,
-                              event_callback_t callback) {
+void scheduler_new_event_type(scheduler_t *sch, void *source, const char *event_name, event_callback_t callback) {
     (void)sch;
-    (void)source_name;
     (void)source;
     (void)event_name;
     (void)callback;

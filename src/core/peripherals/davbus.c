@@ -385,7 +385,7 @@ static uint64_t davbus_snd_overruns(void *ctx) {
 // ============================================================
 
 void davbus_register_events(davbus_host_t *h) {
-    scheduler_new_event_type(h->sched, "awacs", h, "tick", awacs_tick_event);
+    scheduler_new_event_type(h->sched, h, "tick", awacs_tick_event);
 }
 
 void davbus_reset(davbus_host_t *h) {

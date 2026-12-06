@@ -298,7 +298,7 @@ sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler) {
     sound->mem = map;
     sound->scheduler = scheduler;
     if (scheduler)
-        scheduler_new_event_type(scheduler, "sound", sound, "pwm_scan", &sound_scan_batch_event);
+        scheduler_new_event_type(scheduler, sound, "pwm_scan", &sound_scan_batch_event);
 
     // Default to a reasonable audible volume unless/until the guest sets it via VIA.
     // This avoids a confusing "no sound" experience at cold boot if the ROM hasn't

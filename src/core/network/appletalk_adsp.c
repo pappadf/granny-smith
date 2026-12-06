@@ -1217,7 +1217,7 @@ void atalk_adsp_plug(adsp_link_t *link) {
 }
 
 void atalk_adsp_link_register_timers(struct atalk_conn *conn, adsp_link_t *link) {
-    atalk_timer_init(conn, &link->timer, "adsp", "timer", &adsp_host_timer_cb);
+    atalk_timer_init(conn, &link->timer, "adsp.timer", &adsp_host_timer_cb);
 }
 
 adsp_stack_t *atalk_adsp_stack(void) {

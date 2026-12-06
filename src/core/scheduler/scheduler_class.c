@@ -19,6 +19,7 @@
 #include "system_internal.h" // config_t: the machine a build constructs into
 #include "value.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 
@@ -58,8 +59,11 @@ static DEF_GETTER(sched_attr_events) {
         const event_type_t *t = scheduler_find_event_type(s, e->source, e->callback);
         int64_t delta = (int64_t)e->timestamp - (int64_t)s->saved.cpu_cycles;
 
+        char source[96];
+        if (!scheduler_event_source(s, e->source, e->callback, source, sizeof source))
+            snprintf(source, sizeof source, "unknown");
         value_map_builder_t *b = val_map_new();
-        val_map_put(b, "source", val_str(t ? t->source_name : "unknown"));
+        val_map_put(b, "source", val_str(source));
         val_map_put(b, "event", val_str(t ? t->event_name : "unknown"));
         val_map_put(b, "when", val_uint(8, e->timestamp));
         val_map_put(b, "delta", val_int(delta));
@@ -306,6 +310,9 @@ static void *scheduler_build_construct(struct object *self, const void *params, 
     struct scheduler *s = scheduler_init(&cfg->main_cpu_if);
     if (!s)
         return NULL;
+    // A saved event names its source by the path of the object it is an
+    // event of
+    scheduler_set_source_key(s, machine_source_key, cfg);
     scheduler_set_frequency(s, p->frequency);
     if (p->cpi)
         scheduler_set_cpi(s, p->cpi);

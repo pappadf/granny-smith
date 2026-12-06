@@ -81,10 +81,9 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict scheduler, event_
     return NULL;
 }
 
-void scheduler_new_event_type(struct scheduler *restrict scheduler, const char *source_name, void *source,
-                              const char *event_name, event_callback_t callback) {
+void scheduler_new_event_type(struct scheduler *restrict scheduler, void *source, const char *event_name,
+                              event_callback_t callback) {
     (void)scheduler;
-    (void)source_name;
     (void)source;
     (void)event_name;
     (void)callback;

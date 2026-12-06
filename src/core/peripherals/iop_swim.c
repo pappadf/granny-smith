@@ -1408,10 +1408,10 @@ static void swim_handle_rcv_slot(iop_t *iop, int slot) {
 static void iop_swim_register_event_types(iop_t *iop) {
     if (!iop || !iop->scheduler)
         return;
-    scheduler_new_event_type(iop->scheduler, "swim", iop, "main_loop", &swim_main_loop_tick);
-    scheduler_new_event_type(iop->scheduler, "swim", iop, "drive_poll", &swim_drive_poll_tick);
-    scheduler_new_event_type(iop->scheduler, "swim", iop, "adb_response", &swim_adb_response);
-    scheduler_new_event_type(iop->scheduler, "swim", iop, "adb_talk", &swim_adb_talk_event);
+    scheduler_new_event_type(iop->scheduler, iop, "main_loop", &swim_main_loop_tick);
+    scheduler_new_event_type(iop->scheduler, iop, "drive_poll", &swim_drive_poll_tick);
+    scheduler_new_event_type(iop->scheduler, iop, "adb_response", &swim_adb_response);
+    scheduler_new_event_type(iop->scheduler, iop, "adb_talk", &swim_adb_talk_event);
 }
 
 // The four firmware-equivalent timers, all scheduled with the IOP as source.

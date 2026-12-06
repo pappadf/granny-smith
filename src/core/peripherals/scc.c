@@ -1811,10 +1811,10 @@ scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context
 
     // Register BRG event type for checkpoint save/restore
     if (scheduler) {
-        scheduler_new_event_type(scheduler, "scc", scc, "brg", &brg_zero_count_callback);
-        scheduler_new_event_type(scheduler, "scc", scc, "tx", &tx_paced_callback);
-        scheduler_new_event_type(scheduler, "scc", scc, "line_in", &line_in_callback);
-        scheduler_new_event_type(scheduler, "scc", scc, "tx_eom", &tx_eom_callback);
+        scheduler_new_event_type(scheduler, scc, "brg", &brg_zero_count_callback);
+        scheduler_new_event_type(scheduler, scc, "tx", &tx_paced_callback);
+        scheduler_new_event_type(scheduler, scc, "line_in", &line_in_callback);
+        scheduler_new_event_type(scheduler, scc, "tx_eom", &tx_eom_callback);
     }
 
     // Object-tree binding — instance_data is the scc itself.

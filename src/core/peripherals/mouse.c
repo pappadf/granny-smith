@@ -247,8 +247,8 @@ mouse_t *mouse_init(struct scheduler *scheduler, scc_t *scc, via_t *restrict via
     mouse->via = via;
 
     // Register event type for checkpointing
-    scheduler_new_event_type(scheduler, "mouse", mouse, "train", &mouse_train_event);
-    scheduler_new_event_type(scheduler, "mouse", mouse, "button", &mouse_button_event);
+    scheduler_new_event_type(scheduler, mouse, "train", &mouse_train_event);
+    scheduler_new_event_type(scheduler, mouse, "button", &mouse_button_event);
 
     // Load from checkpoint if provided
 

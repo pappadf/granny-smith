@@ -560,7 +560,7 @@ av_vdc_t *av_vdc_init(config_t *cfg) {
         return NULL;
     }
 
-    scheduler_new_event_type(cfg->scheduler, "vdc", vdc, "field", &vdc_field_event);
+    scheduler_new_event_type(cfg->scheduler, vdc, "field", &vdc_field_event);
     // The field event re-arms itself, so a restore replaces this one with
     // the checkpointed queue's.
     scheduler_new_cpu_event(cfg->scheduler, &vdc_field_event, vdc, 0, 0, (uint64_t)AV_VDC_FIELD_NS);

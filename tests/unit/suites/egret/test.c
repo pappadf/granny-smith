@@ -63,8 +63,8 @@ static event_callback_t cb_named(const char *name) {
     return NULL;
 }
 
-void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
-    (void)s, (void)sn, (void)src;
+void scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+    (void)s, (void)src;
     ASSERT_TRUE(s_type_count < (int)(sizeof s_types / sizeof s_types[0]));
     s_types[s_type_count].name = en;
     s_types[s_type_count].cb = cb;

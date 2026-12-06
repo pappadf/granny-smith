@@ -140,11 +140,23 @@ sched_cpu_if_t cpu_sched_if(struct cpu *cpu);
 struct scheduler *scheduler_init(const sched_cpu_if_t *cpu);
 
 // What a saved event names its source by: the path of the object whose state
-// `source` is, written into `buf` (false: none; the type's name is used).
+// `source` is, written into `buf` (false: none -- an event of a saved type
+// whose source is no object's fails the save).
 typedef bool (*scheduler_source_key_fn)(void *ctx, void *source, char *buf, size_t size);
 
-// Key saved events by their source's object (the machine's part list).
+// Key saved events by their source's object (the machine's tree,
+// machine_source_key).
 void scheduler_set_source_key(struct scheduler *s, scheduler_source_key_fn fn, void *ctx);
+
+// Say that `source`'s events are `object`'s, for a source that is not the
+// data of any object (a chip a card's object wraps): a saved event names its
+// source by that object's path.
+struct object;
+void scheduler_set_source_object(struct scheduler *s, const void *source, struct object *object);
+
+// The path of the object whose state the registered event type (`source`,
+// `callback`) is an event of (false, buf "": none).
+bool scheduler_event_source(struct scheduler *s, void *source, event_callback_t callback, char *buf, size_t size);
 // Load a saved scheduler over one as built (scheduler_checkpoint's block).
 void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint);
 
@@ -247,14 +259,15 @@ void remove_event(struct scheduler *restrict s, event_callback_t callback, void 
 // Remove events matching callback, source, and data value
 void remove_event_by_data(struct scheduler *restrict s, event_callback_t callback, void *source, uint64_t data);
 
-// Register a new event type for checkpoint save/restore
-void scheduler_new_event_type(struct scheduler *s, const char *source_name, void *source, const char *event_name,
-                              event_callback_t callback);
+// Register an event type: (source, event name).  A saved event names its
+// source by the path of the object whose state `source` is
+// (scheduler_set_source_key), so no source has a name of its own.
+void scheduler_new_event_type(struct scheduler *s, void *source, const char *event_name, event_callback_t callback);
 // Register an event type a checkpoint never carries: a run's stop, a
 // debugger aid, a host-side timer.  Its pending events are left out of a
 // save, and a checkpoint that holds one is refused.
-void scheduler_new_unsaved_event_type(struct scheduler *s, const char *source_name, void *source,
-                                      const char *event_name, event_callback_t callback);
+void scheduler_new_unsaved_event_type(struct scheduler *s, void *source, const char *event_name,
+                                      event_callback_t callback);
 
 // Time and cycle queries
 

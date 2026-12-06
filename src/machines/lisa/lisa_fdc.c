@@ -625,7 +625,7 @@ lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb,
         return NULL;
     fdc->sched = scheduler;
     if (scheduler)
-        scheduler_new_event_type(scheduler, "lisa_fdc", fdc, "complete", &fdc_complete);
+        scheduler_new_event_type(scheduler, fdc, "complete", &fdc_complete);
     fdc->fdir_cb = fdir_cb;
     fdc->fdir_ctx = fdir_ctx;
     fdc->num_sides = 1;

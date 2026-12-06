@@ -271,7 +271,7 @@ void swim3_bind(swim3_t *sw, struct floppy *fd, struct scheduler *sched, const s
 }
 
 void swim3_register_events(swim3_t *sw) {
-    scheduler_new_event_type(sw->sched, "swim3", sw, "timer", swim3_timer_event);
+    scheduler_new_event_type(sw->sched, sw, "timer", swim3_timer_event);
 }
 
 // === Register file ==========================================================

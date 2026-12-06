@@ -1035,7 +1035,7 @@ mesh_t *mesh_init(struct scheduler *sched) {
         return NULL;
     m->sched = sched;
     if (sched)
-        scheduler_new_event_type(sched, "mesh", m, "dma_pump", &mesh_pump_event);
+        scheduler_new_event_type(sched, m, "dma_pump", &mesh_pump_event);
     return m;
 }
 

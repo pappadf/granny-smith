@@ -1322,13 +1322,13 @@ adb_t *adb_init(via_t *via, struct scheduler *scheduler) {
     adb->scheduler = scheduler;
 
     // Register the deferred delivery event type for checkpoint save/restore
-    scheduler_new_event_type(scheduler, "adb", adb, "deliver", &adb_deliver_next_byte_deferred);
+    scheduler_new_event_type(scheduler, adb, "deliver", &adb_deliver_next_byte_deferred);
 
     // Register the shift-complete event type (command/Listen byte completion)
-    scheduler_new_event_type(scheduler, "adb", adb, "shift_done", &adb_shift_complete_deferred);
+    scheduler_new_event_type(scheduler, adb, "shift_done", &adb_shift_complete_deferred);
 
     // Register the auto-poll event type (IDLE-state Talk R0 repetition)
-    scheduler_new_event_type(scheduler, "adb", adb, "idle_talk", &adb_idle_talk_event);
+    scheduler_new_event_type(scheduler, adb, "idle_talk", &adb_idle_talk_event);
 
     // Set device register 3 defaults and clear all queues/deltas
     adb_reset(adb);

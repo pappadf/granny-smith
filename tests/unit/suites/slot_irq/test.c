@@ -39,10 +39,8 @@ static uint64_t s_cycles;
 static event_callback_t s_armed_cb;
 static void *s_armed_src;
 
-void scheduler_new_event_type(scheduler_t *sch, const char *source_name, void *source, const char *event_name,
-                              event_callback_t callback) {
+void scheduler_new_event_type(scheduler_t *sch, void *source, const char *event_name, event_callback_t callback) {
     (void)sch;
-    (void)source_name;
     (void)source;
     (void)event_name;
     (void)callback;

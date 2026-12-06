@@ -734,7 +734,7 @@ asc_t *asc_init(scheduler_t *scheduler) {
 
     // Register the FIFO drain event type for checkpoint save/restore
     if (scheduler)
-        scheduler_new_event_type(scheduler, "asc", asc, "fifo_drain", &asc_fifo_drain_callback);
+        scheduler_new_event_type(scheduler, asc, "fifo_drain", &asc_fifo_drain_callback);
 
     // No producer event is scheduled here, restore or not.  A fresh chip is
     // off (mode 0).  A restored running chip already has its pending

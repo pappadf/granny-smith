@@ -420,7 +420,7 @@ lisa_profile_t *lisa_profile_init(struct scheduler *scheduler, lisa_profile_bsy_
     // Register the deferred read-completion event so the scheduler saves/restores
     // a pending completion across checkpoints (mirrors lisa_fdc's "complete").
     if (scheduler)
-        scheduler_new_event_type(scheduler, "lisa_profile", pf, "complete", &pro_complete);
+        scheduler_new_event_type(scheduler, pf, "complete", &pro_complete);
     return pf;
 }
 

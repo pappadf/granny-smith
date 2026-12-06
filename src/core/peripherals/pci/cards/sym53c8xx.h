@@ -229,9 +229,6 @@ typedef struct sym53c8xx {
 // === Lifecycle ==============================================================
 
 sym53c8xx_t *sym53c8xx_new(config_t *cfg, int channel);
-// The same with the name its scheduler events are registered under, which
-// must be unique per chip: a slot card is named for its slot.
-sym53c8xx_t *sym53c8xx_new_named(config_t *cfg, int channel, const char *owner);
 void sym53c8xx_delete(sym53c8xx_t *s);
 // The consistency pass's invariants against the scheduler's queue
 // (consistency.h): register with the chip as the context.

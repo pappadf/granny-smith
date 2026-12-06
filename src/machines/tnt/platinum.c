@@ -592,7 +592,7 @@ static void plat_vram_map(config_t *cfg) {
 
 // The retrace event type (before the scheduler starts).
 static void tnt_plat_register_events(config_t *cfg) {
-    scheduler_new_event_type(cfg->scheduler, "platinum", cfg, "vbl", plat_vbl_event);
+    scheduler_new_event_type(cfg->scheduler, cfg, "vbl", plat_vbl_event);
 }
 
 // Power-on registers (VRAM and the DIMM inventory survive).

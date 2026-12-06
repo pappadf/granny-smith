@@ -32,7 +32,7 @@ extern const struct class_desc i2c_bus_class;
 extern const struct class_desc ncr53c96_class;
 
 // The MESH SCSI controller cell (Grand Central's, Heathrow's).  The node's
-// data is the bus it drives; its block is the bus and the chip.
+// data is the mesh_t; its block is the bus it drives and the chip.
 extern const struct class_desc mesh_class;
 
 #endif // CHIP_CLASSES_H

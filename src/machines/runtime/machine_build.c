@@ -327,17 +327,18 @@ void machine_load_blocks(config_t *cfg, checkpoint_t *cp) {
 struct source_find {
     config_t *cfg;
     const void *source;
+    bool built; // match what a construct made, else an object's data
     struct object *hit;
 };
 
-// The first object, in the walk's order, whose data or built state is the
+// The first object, in the walk's order, whose data (or built state) is the
 // source.
 static bool source_visit(struct object *o, const member_t *via, const char *path, bool basic, bool first, void *ud) {
     (void)via, (void)path, (void)basic, (void)first;
     struct source_find *f = ud;
     if (f->hit)
         return false;
-    if (object_data(o) == f->source || machine_built_state(f->cfg, o) == f->source) {
+    if (f->built ? machine_built_state(f->cfg, o) == f->source : object_data(o) == f->source) {
         f->hit = o;
         return false;
     }
@@ -348,7 +349,12 @@ bool machine_source_key(void *ctx, void *source, char *buf, size_t size) {
     struct source_find f = {.cfg = ctx, .source = source};
     if (!f.cfg || !source)
         return false;
+    // An object whose data the source is, else one whose construct made it
+    // (a node whose data is another's: a controller node that is its chip)
     object_walk(machine_object(), &(object_visitor_t){.object = source_visit}, &f);
+    f.built = true;
+    if (!f.hit)
+        object_walk(machine_object(), &(object_visitor_t){.object = source_visit}, &f);
     if (!f.hit)
         return false;
     object_compute_path(f.hit, buf, size);

@@ -676,7 +676,7 @@ static void *ata_build_construct(struct object *self, const void *params, config
         *ctx = (gos_ata_ctx_t){.cfg = cfg, .ata = a, .cell = c};
         ata_set_irq(ch, ata_irq, ctx);
         ata_set_dma_kick(ch, ata_kick, ctx);
-        scheduler_new_event_type(cfg->scheduler, c ? "ata1" : "ata0", ctx, "dma_pump", ata_pump_fn[c]);
+        scheduler_new_event_type(cfg->scheduler, ctx, "dma_pump", ata_pump_fn[c]);
         ata_set_atapi_bus(ch, a->atapi);
     }
 

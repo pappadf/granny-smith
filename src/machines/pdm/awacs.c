@@ -343,7 +343,7 @@ static uint64_t pdm_snd_overruns(void *ctx) {
 // ============================================================
 
 void pdm_awacs_register_events(config_t *cfg) {
-    scheduler_new_event_type(cfg->scheduler, "amic", cfg, "sndout", pdm_awacs_out_event);
+    scheduler_new_event_type(cfg->scheduler, cfg, "sndout", pdm_awacs_out_event);
 }
 
 // Built by the engine (machine_build.h): the staging buffer and the sound

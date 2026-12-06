@@ -615,7 +615,7 @@ av_dsp_t *av_dsp_init(config_t *cfg) {
 
     av_dsp_wire(d);
 
-    scheduler_new_event_type(cfg->scheduler, "dsp", d, "burst", &av_dsp_burst_event);
+    scheduler_new_event_type(cfg->scheduler, d, "burst", &av_dsp_burst_event);
 
     d->object = object_attach_new(machine_object(), &av_dsp_class, d, "dsp", "DSP3210", OBJ_ORDER_DSP);
 

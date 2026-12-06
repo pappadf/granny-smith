@@ -903,12 +903,10 @@ via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *na
     via->ports[1].ctrl[0] = 1; // CB1
     via->ports[1].ctrl[1] = 1; // CB2
 
-    // Register event types for checkpointing under the per-instance name
-    // ("via1", "via2") so multi-VIA machines don't collide.
-    const char *event_name = name ? name : "via";
-    scheduler_new_event_type(scheduler, event_name, via, "t1", &t1_callback);
-    scheduler_new_event_type(scheduler, event_name, via, "t2", &t2_callback);
-    scheduler_new_event_type(scheduler, event_name, via, "sr", &sr_shift_complete_callback);
+    // Its events: a checkpoint names them by the VIA's object (via1, via2)
+    scheduler_new_event_type(scheduler, via, "t1", &t1_callback);
+    scheduler_new_event_type(scheduler, via, "t2", &t2_callback);
+    scheduler_new_event_type(scheduler, via, "sr", &sr_shift_complete_callback);
 
     // Object-tree binding — instance_data is the via_t itself; ports are
     // attached as named children of one class (via_port_class) -- the VIA

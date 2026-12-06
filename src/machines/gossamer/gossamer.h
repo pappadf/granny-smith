@@ -256,8 +256,8 @@ extern const struct object_build_ops gos_i2c_build_ops; // an i2c_bus_class obje
 // Screamer variant, output on DBDMA channel 8: the register block is the
 // node's block, the host is wiring.
 typedef struct gos_screamer {
+    davbus_host_t host; // first: its events' source is the cell's object
     davbus_t regs;
-    davbus_host_t host;
 } gos_screamer_t;
 
 // machine.board.grackle.heathrow.floppy.fdc: the shared SWIM3 model and its

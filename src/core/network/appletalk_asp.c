@@ -905,7 +905,7 @@ void asp_link_free(asp_link_t *link) {
 }
 
 void asp_link_register_timers(struct atalk_conn *conn, asp_link_t *link) {
-    atalk_timer_init(conn, &link->sweep_timer, "asp", "session_sweep", &asp_sweep_cb);
+    atalk_timer_init(conn, &link->sweep_timer, "asp.session_sweep", &asp_sweep_cb);
 }
 
 void asp_plug(asp_link_t *link) {

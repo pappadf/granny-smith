@@ -67,7 +67,7 @@ local hit = 0
 while n < 20000 do
 machine.scheduler.run(3000)
 n = n + 1
-if gs.contains(F"${machine.scheduler.events}", "\"atp\"") then
+if gs.contains(F"${machine.scheduler.events}", "\"atp.") then
 hit = 1
 break
 end
@@ -86,7 +86,7 @@ assert(gs.try(function() return appletalk.afp.sessions[0].session_ref end, 0) ==
 
 -- The transaction's timer is the network's, not the guest's: the checkpoint
 -- did not carry it, so the restored queue holds none.
-assert(not gs.contains(F"${machine.scheduler.events}", "\"atp\""), "the restored queue holds a saved ATP event")
+assert(not gs.contains(F"${machine.scheduler.events}", "\"atp."), "the restored queue holds a saved ATP event")
 
 -- The machine runs on past the instant that timer fires, and the guest's next
 -- request on its old session is refused: the volume leaves the desktop, and

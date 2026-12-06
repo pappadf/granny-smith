@@ -1076,14 +1076,14 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
         // armed.  New Age (the PSC island on the AV) is the same shape: its
         // own model times the /Ready handshake (core/peripherals/new_age.c).
     } else if (type == FLOPPY_TYPE_SWIM) {
-        scheduler_new_event_type(scheduler, "floppy", floppy, "motor_spinup", &floppy_swim_motor_spinup_callback);
-        scheduler_new_event_type(scheduler, "floppy", floppy, "ism_service", &floppy_swim_service_callback);
+        scheduler_new_event_type(scheduler, floppy, "motor_spinup", &floppy_swim_motor_spinup_callback);
+        scheduler_new_event_type(scheduler, floppy, "ism_service", &floppy_swim_service_callback);
         floppy_swim_setup(floppy);
     } else {
-        scheduler_new_event_type(scheduler, "floppy", floppy, "motor_spinup", &floppy_motor_spinup_callback);
+        scheduler_new_event_type(scheduler, floppy, "motor_spinup", &floppy_motor_spinup_callback);
     }
-    scheduler_new_event_type(scheduler, "floppy", floppy, "step_settle", &floppy_step_settle_callback);
-    scheduler_new_event_type(scheduler, "floppy", floppy, "speed_settle", &floppy_speed_settle_callback);
+    scheduler_new_event_type(scheduler, floppy, "step_settle", &floppy_step_settle_callback);
+    scheduler_new_event_type(scheduler, floppy, "speed_settle", &floppy_speed_settle_callback);
 
     // Object-tree binding — instance_data is the floppy itself; the
     // drives collection child and per-drive entries follow.
