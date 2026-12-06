@@ -8,7 +8,7 @@ function bench_boot()
     -- Pinned after the boot, which seeds the RTC from the host clock.
     machine.rtc.time = "2026-04-26T21:30:00"
     machine.floppy.drive[0].insert(F"${vars.TEST_DATA}/systems/SSW-6.08-800K/SSW 6.0.8-800k Disk1of4")
-    scheduler.run(60000000)
+    machine.scheduler.run(60000000)
     bench_guard()
 end
 

@@ -23,14 +23,14 @@
 -- instructions retired, memory slow-path accesses, host CPU time of the
 -- process, wall time, and where the PC ended.  One @@WIN line, read by run.py.
 function bench_window(n)
-    local i0 = scheduler.instr_count
+    local i0 = machine.scheduler.instr_count
     local s0 = machine.memory.slowpath_count
-    local t0 = scheduler.host_user_ns
-    local w0 = scheduler.host_wall_ns
-    scheduler.run(n)
-    local t1 = scheduler.host_user_ns
-    local w1 = scheduler.host_wall_ns
-    local di = scheduler.instr_count - i0
+    local t0 = machine.scheduler.host_user_ns
+    local w0 = machine.scheduler.host_wall_ns
+    machine.scheduler.run(n)
+    local t1 = machine.scheduler.host_user_ns
+    local w1 = machine.scheduler.host_wall_ns
+    local di = machine.scheduler.instr_count - i0
     local ds = machine.memory.slowpath_count - s0
     echo(F"@@WIN {\"planned\":${n},\"guest_instr\":${di},\"slowpath\":${ds},\"host_ns\":${t1 - t0},\"wall_ns\":${w1 - w0},\"pc\":\"${machine.cpu.pc:08x}\"}")
 end
@@ -54,7 +54,7 @@ end
 -- The Finder is the current application and has an application heap.
 function bench_assert_finder(label)
     assert(bench_app_is(0x0646696E, 0x6465), F"${label}: the Finder is not the current application")
-    assert(debug.mac.globals.read("ApplZone") ~= debug.mac.globals.read("SysZone"), F"${label}: no application heap")
+    assert(machine.debug.mac.globals.read("ApplZone") ~= machine.debug.mac.globals.read("SysZone"), F"${label}: no application heap")
 end
 
 -- A PowerPC machine is running 68K code under the ROM's emulator: the

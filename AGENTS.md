@@ -264,6 +264,8 @@ simulated network are its siblings at the root:
   runs), `mmu.descriptor` (raw table entries decoded) and
   `mmu.peek(addr, [size], [space])` the same way —
   `docs/internals/core/debug/debug_mmu.md`),
+  `machine.scheduler` (running the machine) and `machine.debug` (+ `.find`,
+  `.mac`, `breakpoints`/`logpoints`/`watchpoints`) -- the root has neither,
   `machine.memory`, `machine.rom`, `machine.via1`/`via2`,
   `machine.serial`, `machine.rtc`, `machine.input.keyboard` / `machine.input.mouse`
   (the input path on every machine; the node is *labelled* ADB only where
@@ -286,13 +288,12 @@ simulated network are its siblings at the root:
   `machine.hd` (ProFile, `machine.disk.image`) and `machine.power`; the G3
   desktop adds `machine.board.grackle.heathrow.ata.channel[c].device[d].image`.)
 - **emulator services** (siblings of `machine`, in this fixed root order):
-  `scheduler`, `checkpoint`, `recorder` (the screen and sound to a
-  lossless `.mkv` on the guest's clock: `recorder.start(path)` /
+  `checkpoint`, `pacing`, `predecode`, `jit`, `recorder` (the screen and
+  sound to a lossless `.mkv` on the guest's clock: `recorder.start(path)` /
   `recorder.stop()`; `docs/internals/core/record/record.md`), `files`
   (host files, disk images and mounts:
   `files.ls`/`cp`/`create`/…, `files.mounts[N]`,
-  `files.archive`), `debug` (+ `.find`, `.mac`, `breakpoints`/`logpoints`/
-  `watchpoints`), `log` (`log.set`, `log.levels`, `log.category["scsi"]`),
+  `files.archive`), `log` (`log.set`, `log.levels`, `log.category["scsi"]`),
   `shell`, `catalog` (what the emulator can build or fit: `models`,
   `profile(model)`, `nubus_cards`, `pci_cards`, `vroms`, `proms`).
 - **network**: `appletalk` (+ `stats`, `nbp`, `afp` with its `volumes` /

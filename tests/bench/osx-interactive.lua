@@ -35,7 +35,7 @@ function osx_goto(x, y)
     local i = 0
     while i < 20 do
         machine.adb.mouse.move(-100, -100, "relative")
-        scheduler.run(20000000)
+        machine.scheduler.run(20000000)
         i = i + 1
     end
     local cx = x * 100 // 226
@@ -50,27 +50,27 @@ function osx_goto(x, y)
             sy = 2
         end
         machine.adb.mouse.move(sx, sy, "relative")
-        scheduler.run(20000000)
+        machine.scheduler.run(20000000)
         cx = cx - sx
         cy = cy - sy
     end
-    scheduler.run(50000000)
+    machine.scheduler.run(50000000)
 end
 
 function osx_click()
     machine.adb.mouse.click(true)
-    scheduler.run(30000000)
+    machine.scheduler.run(30000000)
     machine.adb.mouse.click(false)
 end
 
 -- Run `slots` scheduler slots and report the host time and the guest
 -- instructions they took
 function scen_phase(name, slots)
-    local w0 = scheduler.host_wall_ns
+    local w0 = machine.scheduler.host_wall_ns
     local i0 = machine.cpu.instr_count
-    scheduler.run(slots)
+    machine.scheduler.run(slots)
     local di = machine.cpu.instr_count - i0
-    local ns = scheduler.host_wall_ns - w0
+    local ns = machine.scheduler.host_wall_ns - w0
     echo(F"@@SCEN {\"phase\":\"${name}\",\"ns\":${ns},\"instr\":${di}}")
 end
 
@@ -88,11 +88,11 @@ if vars.MODE == "boot" then
     -- CPI pinned at 2, the value the stretches and guards were placed with,
     -- so a change of the machine's default CPI does not move them (the
     -- checkpoint carries it into MODE=run)
-    scheduler.cpi = 2
+    machine.scheduler.cpi = 2
     machine.rtc.time = "2026-10-01T12:00:00"
     machine.board.grackle.heathrow.ata.channel[0].device[0].insert(F"${vars.TEST_DATA}/systems/mac_os_x_10_0_3_2gb_g3_minimal_aqua.dmg")
-    scheduler.run(10000000000)
-    scheduler.run(15000000000)
+    machine.scheduler.run(10000000000)
+    machine.scheduler.run(15000000000)
     assert(machine.screen.source.width == 1024, F"osx-interactive: the desktop is not at 1024 x 768 (${machine.screen.source.width})")
     checkpoint.save(vars.CKPT)
     echo(F"@@SCEN {\"phase\":\"boot\",\"instr\":${machine.cpu.instr_count}}")

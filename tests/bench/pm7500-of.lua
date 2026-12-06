@@ -6,7 +6,7 @@
 function bench_boot()
     machine.boot{model = "pm7500", ram = 32768, rom = F"${vars.TEST_DATA}/roms/pm7500-pm8500-pm9500-96cd923d.rom"}
     machine.rtc.time = 3000000000
-    scheduler.run(160000000)
+    machine.scheduler.run(160000000)
     bench_guard()
 end
 

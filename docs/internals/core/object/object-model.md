@@ -226,21 +226,24 @@ weights named in `src/core/object/object_order.h`), fall in three domains:
 | Order | Node | Domain | Holds |
 |---|---|---|---|
 | 0 | `machine` | machine | the emulated computer that exists now |
-| 10 | `scheduler` | emulator | running the machine; its `mode` / `speed` / `min_speed` / `max_speed` are the host's pacing, reached through the machine (`mode` is the enum `paced` / `accelerated` / `turbo`) |
 | 20 | `checkpoint` | emulator | save / load / snapshot |
 | 21 | `pacing` | emulator | the host's pacing setting (`mode`, `speed`, `min_speed`, `max_speed`), there with or without a machine; advanced |
 | 22 | `predecode` | emulator | the predecoded executors' switch (`enabled`), tuning (`elide`, `pool_cap`, the thrash rule), counters and `hist` ([predecode.md](../cpu/predecode.md)); advanced |
 | 23 | `jit` | emulator | the PowerPC translation tier's switch (`enabled`), tuning, counters and `trace` ([ppc_jit.md](../cpu/ppc/ppc_jit.md)); `available` is 0 in native builds; advanced |
 | 24 | `recorder` | emulator | the screen and sound to a lossless `.mkv` on the guest's clock: `start`, `stop`, `rate`, `audio`, … ([record.md](../record/record.md)) |
 | 30 | `files` | emulator | host files and disk images (`ls`, `cp`, `create`, …, `download`), `files.mounts[n]` (the image-VFS auto-mount cache, indexed by a never-reused mount serial; `find(path)`, `[n].unmount()`), `files.archive` |
-| 40 | `debug` | emulator | breakpoints, logpoints, watchpoints, `machine.debug.find` (memory search), `machine.debug.mac` |
 | 50 | `log` | emulator | `log.set(cat, level=, …)`, `log.levels`, `log.category["<cat>"]` with `level` / `stdout` / `file` / `ts` / `pc` |
 | 60 | `shell` | emulator | `run`, `eval`, `expand`, `script_run`, `vars`, `keywords`, `shell.alias` |
 | 70 | `catalog` | emulator | what the emulator can build or fit: `models`, `profile(model)`, `nubus_cards`, `pci_cards`, `vroms`, `proms` |
 | 100 | `appletalk` | network | the simulated network |
 
 Each root child carries its **domain** (`object_set_domain`: machine,
-emulator or network), which draws the dividers at the tree's top.
+emulator or network), which draws the dividers at the tree's top.  The
+scheduler (`machine.scheduler`: running the machine; its `mode` / `speed` /
+`min_speed` / `max_speed` are the host's pacing, reached through the
+machine) and the debugger (`machine.debug`: breakpoints, logpoints,
+watchpoints, `find`, `mac`) are the machine's, so the root has neither, and
+the host's keyboard and mouse are `machine.input`.
 
 ### Metadata: docs and types
 

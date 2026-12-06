@@ -15,7 +15,7 @@ function bench_boot()
     -- CPI 1 the same budget lands at 3.6 G instructions, where A is 21 %
     -- higher only because the code is different; on one guest state the
     -- two CPIs cost the same per instruction).
-    scheduler.cpi = 2
+    machine.scheduler.cpi = 2
     machine.rtc.time = "2026-10-01T12:00:00"
     -- Open Firmware's factory boot, as the checkpoint was placed with: a new
     -- G3 is seeded with Apple's Mac OS X patch (nvramrc, `0 bootr`), whose
@@ -31,7 +31,7 @@ function bench_boot()
     -- past 4.8 G.  Written only when it reads down -- an older binary has
     -- the cable in already, and its `link` setter asserts.
     if gs.try(function() return machine.bmac.link end, true) == false then machine.bmac.link = true end
-    scheduler.run(4800000000)
+    machine.scheduler.run(4800000000)
     bench_guard()
 end
 
