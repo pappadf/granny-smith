@@ -58,7 +58,7 @@ static const int ata_dma_chan[2] = {GOS_DMA_ATA0, GOS_DMA_ATA1};
 
 static void gos_ata_irq(void *ctx, bool level) {
     gos_ata_ctx_t *c = (gos_ata_ctx_t *)ctx;
-    gos_set_source(c->cfg, ata_irq_source[c->cell], level);
+    gos_set_source(c->ata->hr, ata_irq_source[c->cell], level);
 }
 
 // DMA pacing.  The device side of a DMA command is ready the moment the
@@ -77,12 +77,12 @@ static void gos_ata_irq(void *ctx, bool level) {
 
 static void ata_pump(gos_ata_ctx_t *c, event_callback_t self) {
     gos_ata_t *a = c->ata;
-    if (!a->ata_ready || !ata_dma_pending(&a->ata[c->cell]))
+    if (!ata_dma_pending(&a->ata[c->cell]))
         return; // the transfer is over: the pump stops with it
-    if (a->dbdma && dbdma_active(a->dbdma, ata_dma_chan[c->cell]))
+    if (dbdma_active(a->dbdma, ata_dma_chan[c->cell]))
         dbdma_kick(a->dbdma, ata_dma_chan[c->cell]);
     if (ata_dma_pending(&a->ata[c->cell]))
-        scheduler_new_cpu_event(c->cfg->scheduler, self, c, 0, 0, (uint64_t)ATA_DMA_PUMP_NS);
+        scheduler_new_cpu_event(c->ata->cfg->scheduler, self, c, 0, 0, (uint64_t)ATA_DMA_PUMP_NS);
 }
 
 static void ata_pump0(void *source, uint64_t data) {
@@ -102,22 +102,19 @@ static void ata_kick(void *ctx, uint32_t word) {
     (void)word;
     gos_ata_ctx_t *c = (gos_ata_ctx_t *)ctx;
     event_callback_t fn = ata_pump_fn[c->cell];
-    if (c->cfg->scheduler && !has_event(c->cfg->scheduler, fn))
-        scheduler_new_cpu_event(c->cfg->scheduler, fn, c, 0, 0, (uint64_t)ATA_DMA_PUMP_NS);
+    struct scheduler *sched = c->ata->cfg->scheduler;
+    if (!has_event(sched, fn))
+        scheduler_new_cpu_event(sched, fn, c, 0, 0, (uint64_t)ATA_DMA_PUMP_NS);
+}
+
+// The machine's ATA controller (the substrate's media hooks): Heathrow's
+// `ata` cell.
+static gos_ata_t *ata_of(config_t *cfg) {
+    return gos_board_of(cfg)->hr->ata;
 }
 
 // The cells follow the feature-control register.
-// The machine's cells, once wired (NULL before).
-static gos_ata_t *ata_of(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    gos_ata_t *a = st ? st->ata : NULL;
-    return a && a->ata_ready ? a : NULL;
-}
-
-void gos_ata_fcr_changed(config_t *cfg, uint32_t old, uint32_t fcr) {
-    gos_ata_t *a = ata_of(cfg);
-    if (!a)
-        return;
+void gos_ata_fcr_changed(gos_ata_t *a, uint32_t old, uint32_t fcr) {
     static const uint32_t en[2] = {FCR_IDE0_ENABLE, FCR_IDE1_ENABLE};
     static const uint32_t rst[2] = {FCR_IDE0_RESET_N, FCR_IDE1_RESET_N};
     for (int c = 0; c < 2; c++) {
@@ -129,10 +126,7 @@ void gos_ata_fcr_changed(config_t *cfg, uint32_t old, uint32_t fcr) {
 
 // ---- register decode ---------------------------------------------------------
 
-static ata_channel_t *cell_of(config_t *cfg, uint32_t off, uint32_t *rel) {
-    gos_ata_t *a = ata_of(cfg);
-    if (!a)
-        return NULL;
+static ata_channel_t *cell_of(gos_ata_t *a, uint32_t off, uint32_t *rel) {
     int c = (int)((off - GOS_HR_ATA0) / ATA_CELL_SIZE);
     if (c < 0 || c > 1)
         return NULL;
@@ -142,9 +136,9 @@ static ata_channel_t *cell_of(config_t *cfg, uint32_t off, uint32_t *rel) {
 
 // A byte read of a cell: the guest's, or an inspection's (`peek`), which goes
 // to the channel's ata_peek* and so changes nothing in it.
-static uint8_t cell_read8(config_t *cfg, uint32_t off, bool peek) {
+static uint8_t cell_read8(gos_ata_t *a, uint32_t off, bool peek) {
     uint32_t rel;
-    ata_channel_t *ch = cell_of(cfg, off, &rel);
+    ata_channel_t *ch = cell_of(a, off, &rel);
     if (!ch)
         return 0xFF;
     if (rel < 0x80u && (rel & 0xFu) == 0)
@@ -158,17 +152,17 @@ static uint8_t cell_read8(config_t *cfg, uint32_t off, bool peek) {
     return 0xFF;
 }
 
-uint8_t gos_ata_read8(config_t *cfg, uint32_t off) {
-    return cell_read8(cfg, off, false);
+uint8_t gos_ata_read8(gos_ata_t *a, uint32_t off) {
+    return cell_read8(a, off, false);
 }
 
-uint8_t gos_ata_peek8(config_t *cfg, uint32_t off) {
-    return cell_read8(cfg, off, true);
+uint8_t gos_ata_peek8(gos_ata_t *a, uint32_t off) {
+    return cell_read8(a, off, true);
 }
 
-void gos_ata_write8(config_t *cfg, uint32_t off, uint8_t value) {
+void gos_ata_write8(gos_ata_t *a, uint32_t off, uint8_t value) {
     uint32_t rel;
-    ata_channel_t *ch = cell_of(cfg, off, &rel);
+    ata_channel_t *ch = cell_of(a, off, &rel);
     if (!ch)
         return;
     if (rel < 0x80u && (rel & 0xFu) == 0) {
@@ -188,42 +182,42 @@ void gos_ata_write8(config_t *cfg, uint32_t off, uint8_t value) {
 
 // The data register is the cell's one 16-bit port: the halfword carries the
 // first byte of the stream in its high (lower-addressed) byte.
-static uint16_t cell_read16(config_t *cfg, uint32_t off, bool peek) {
+static uint16_t cell_read16(gos_ata_t *a, uint32_t off, bool peek) {
     uint32_t rel;
-    ata_channel_t *ch = cell_of(cfg, off, &rel);
+    ata_channel_t *ch = cell_of(a, off, &rel);
     if (!ch)
         return 0xFFFF;
     if (rel == 0)
         return peek ? ata_peek_data16(ch) : ata_read_data16(ch);
-    return (uint16_t)((cell_read8(cfg, off, peek) << 8) | cell_read8(cfg, off + 1, peek));
+    return (uint16_t)((cell_read8(a, off, peek) << 8) | cell_read8(a, off + 1, peek));
 }
 
-uint16_t gos_ata_read16(config_t *cfg, uint32_t off) {
-    return cell_read16(cfg, off, false);
+uint16_t gos_ata_read16(gos_ata_t *a, uint32_t off) {
+    return cell_read16(a, off, false);
 }
 
-uint16_t gos_ata_peek16(config_t *cfg, uint32_t off) {
-    return cell_read16(cfg, off, true);
+uint16_t gos_ata_peek16(gos_ata_t *a, uint32_t off) {
+    return cell_read16(a, off, true);
 }
 
-void gos_ata_write16(config_t *cfg, uint32_t off, uint16_t value) {
+void gos_ata_write16(gos_ata_t *a, uint32_t off, uint16_t value) {
     uint32_t rel;
-    ata_channel_t *ch = cell_of(cfg, off, &rel);
+    ata_channel_t *ch = cell_of(a, off, &rel);
     if (!ch)
         return;
     if (rel == 0) {
         ata_write_data16(ch, value);
         return;
     }
-    gos_ata_write8(cfg, off, (uint8_t)(value >> 8));
-    gos_ata_write8(cfg, off + 1, (uint8_t)value);
+    gos_ata_write8(a, off, (uint8_t)(value >> 8));
+    gos_ata_write8(a, off + 1, (uint8_t)value);
 }
 
 // Longword cycles: the timing latch is a little-endian register; anything
 // else is the byte cell on lane 0 (the data port, two halfwords).
-static uint32_t cell_read32(config_t *cfg, uint32_t off, bool peek) {
+static uint32_t cell_read32(gos_ata_t *a, uint32_t off, bool peek) {
     uint32_t rel;
-    ata_channel_t *ch = cell_of(cfg, off, &rel);
+    ata_channel_t *ch = cell_of(a, off, &rel);
     if (!ch)
         return 0xFFFFFFFFu;
     if (rel == ATA_TIMING)
@@ -234,20 +228,20 @@ static uint32_t cell_read32(config_t *cfg, uint32_t off, bool peek) {
         uint32_t hi = ata_read_data16(ch);
         return (hi << 16) | ata_read_data16(ch);
     }
-    return (uint32_t)cell_read8(cfg, off, peek) << 24;
+    return (uint32_t)cell_read8(a, off, peek) << 24;
 }
 
-uint32_t gos_ata_read32(config_t *cfg, uint32_t off) {
-    return cell_read32(cfg, off, false);
+uint32_t gos_ata_read32(gos_ata_t *a, uint32_t off) {
+    return cell_read32(a, off, false);
 }
 
-uint32_t gos_ata_peek32(config_t *cfg, uint32_t off) {
-    return cell_read32(cfg, off, true);
+uint32_t gos_ata_peek32(gos_ata_t *a, uint32_t off) {
+    return cell_read32(a, off, true);
 }
 
-void gos_ata_write32(config_t *cfg, uint32_t off, uint32_t value) {
+void gos_ata_write32(gos_ata_t *a, uint32_t off, uint32_t value) {
     uint32_t rel;
-    ata_channel_t *ch = cell_of(cfg, off, &rel);
+    ata_channel_t *ch = cell_of(a, off, &rel);
     if (!ch)
         return;
     if (rel == ATA_TIMING) {
@@ -259,15 +253,13 @@ void gos_ata_write32(config_t *cfg, uint32_t off, uint32_t value) {
         ata_write_data16(ch, (uint16_t)value);
         return;
     }
-    gos_ata_write8(cfg, off, (uint8_t)(value >> 24));
+    gos_ata_write8(a, off, (uint8_t)(value >> 24));
 }
 
 // ---- construction --------------------------------------------------------------
 
 // The cells follow the current feature-control word.
 static void gos_ata_follow_fcr(gos_ata_t *a) {
-    if (!a->fcr)
-        return; // not wired yet: the connect follows it
     uint32_t fcr = *a->fcr;
     for (int c = 0; c < 2; c++) {
         bool en = c == 0 ? (fcr & FCR_IDE0_ENABLE) && (fcr & FCR_IDE0_RESET_N)
@@ -277,27 +269,23 @@ static void gos_ata_follow_fcr(gos_ata_t *a) {
 }
 
 // The cells on Heathrow's DBDMA channels 11 and 12 and its FCR.
-void gos_ata_connect(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    gos_ata_t *a = st->ata;
-    a->dbdma = st->dbdma;
-    a->fcr = &st->hr->fcr;
+void gos_ata_connect(gos_heathrow_t *hr) {
+    gos_ata_t *a = hr->ata;
+    a->hr = hr;
+    a->dbdma = hr->dbdma;
+    a->fcr = &hr->fcr;
     for (int c = 0; c < 2; c++) {
         dbdma_port_t port = {
             .out = ata_dma_out, .in = ata_dma_in, .s_bits = NULL, .ctx = &a->ata[c], .burst = ATA_DMA_BURST};
         *dbdma_chan_port(a->dbdma, ata_dma_chan[c]) = port;
     }
-    a->ata_ready = true;
     gos_ata_follow_fcr(a);
 }
 
-void gos_ata_reset(config_t *cfg) {
-    gos_ata_t *a = ata_of(cfg);
-    if (!a)
-        return;
+void gos_ata_reset(gos_ata_t *a) {
     for (int c = 0; c < 2; c++)
         ata_hard_reset(&a->ata[c]);
-    gos_ata_fcr_changed(cfg, 0, *a->fcr);
+    gos_ata_fcr_changed(a, 0, *a->fcr);
 }
 
 // ---- media: attach and the runtime verbs -------------------------------------
@@ -313,7 +301,7 @@ int gos_media_attach(config_t *cfg, const media_slot_t *slot) {
     if (slot->bus != MEDIA_BUS_ATA)
         return system_media_attach_std(cfg, slot);
     gos_ata_t *a = ata_of(cfg);
-    if (!a || !unit_ok(slot->unit))
+    if (!unit_ok(slot->unit))
         return -1;
     if (slot->scsi_type == 2) // a CD-ROM: on the ATAPI back end
         return system_media_attach_scsi_bus(cfg, a->atapi, slot);
@@ -330,7 +318,7 @@ bool gos_media_present(config_t *cfg, media_bus_t bus, int unit) {
     if (bus != MEDIA_BUS_ATA)
         return system_media_present_std(cfg, bus, unit);
     gos_ata_t *a = ata_of(cfg);
-    if (!a || !unit_ok(unit))
+    if (!unit_ok(unit))
         return false;
     if (a->ata[unit >> 1].img[unit & 1])
         return true;
@@ -341,7 +329,7 @@ image_t *gos_media_image(config_t *cfg, media_bus_t bus, int unit) {
     if (bus != MEDIA_BUS_ATA)
         return system_media_image_std(cfg, bus, unit);
     gos_ata_t *a = ata_of(cfg);
-    if (!a || !unit_ok(unit))
+    if (!unit_ok(unit))
         return NULL;
     if (a->ata[unit >> 1].img[unit & 1])
         return a->ata[unit >> 1].img[unit & 1];
@@ -352,7 +340,7 @@ int gos_media_eject(config_t *cfg, media_bus_t bus, int unit) {
     if (bus != MEDIA_BUS_ATA)
         return system_media_eject_std(cfg, bus, unit);
     gos_ata_t *a = ata_of(cfg);
-    if (!a || !unit_ok(unit))
+    if (!unit_ok(unit))
         return -1;
     // A hard disk comes off the bus as a SCSI disk does (the host's detach,
     // not the guest's eject); a disc comes out of its ATAPI drive.  Either
@@ -415,25 +403,26 @@ static value_t ata_method_attach_cdrom(struct object *self, const member_t *m, i
 // machine.atapi.device[U].image shows.
 
 static image_t *ata_node_image(void *dev, unsigned slot) {
-    return gos_media_image((config_t *)dev, MEDIA_BUS_ATA, (int)slot);
+    return gos_media_image(((gos_ata_t *)dev)->cfg, MEDIA_BUS_ATA, (int)slot);
 }
 static int ata_node_eject(void *dev, unsigned slot) {
-    if (!gos_media_present((config_t *)dev, MEDIA_BUS_ATA, (int)slot))
+    config_t *cfg = ((gos_ata_t *)dev)->cfg;
+    if (!gos_media_present(cfg, MEDIA_BUS_ATA, (int)slot))
         return IMAGE_EJECT_EMPTY;
-    int rc = gos_media_eject((config_t *)dev, MEDIA_BUS_ATA, (int)slot);
+    int rc = gos_media_eject(cfg, MEDIA_BUS_ATA, (int)slot);
     return rc == 0 ? IMAGE_EJECT_OK : rc == -2 ? IMAGE_EJECT_LOCKED : IMAGE_EJECT_EMPTY;
 }
 // What the unit holds itself: a hard disk (a disc is its ATAPI drive's, and
 // saved there).
 static image_t *ata_node_held(void *dev, unsigned slot) {
-    gos_ata_t *a = ata_of((config_t *)dev);
-    return (a && unit_ok((int)slot)) ? a->ata[slot >> 1].img[slot & 1] : NULL;
+    gos_ata_t *a = dev;
+    return unit_ok((int)slot) ? a->ata[slot >> 1].img[slot & 1] : NULL;
 }
 // A restore's hard disk for the unit (image_node_ops_t.hold): the cell's
 // block holds the rest.
 static void ata_node_hold(void *dev, unsigned slot, image_t *img) {
-    gos_ata_t *a = ata_of((config_t *)dev);
-    if (a && unit_ok((int)slot))
+    gos_ata_t *a = dev;
+    if (unit_ok((int)slot))
         a->ata[slot >> 1].img[slot & 1] = img;
 }
 static const image_node_ops_t ata_image_ops = {.image = ata_node_image, .held = ata_node_held, .hold = ata_node_hold};
@@ -460,7 +449,7 @@ static DEF_GETTER(ata_dev_attr_type) {
 
 static DEF_GETTER(ata_dev_attr_present) {
     const image_node_t *n = ata_dev_node(self);
-    return val_bool(gos_media_present((config_t *)n->dev, MEDIA_BUS_ATA, (int)n->slot));
+    return val_bool(gos_media_present(((gos_ata_t *)n->dev)->cfg, MEDIA_BUS_ATA, (int)n->slot));
 }
 
 // The unit on its channel: 0 master, 1 slave.
@@ -489,10 +478,8 @@ static DEF_GETTER(ata_dev_attr_position) {
 // a hard disk's image.
 static DEF_METHOD(ata_dev_method_insert) {
     const image_node_t *n = ata_dev_node(self);
-    config_t *cfg = (config_t *)n->dev;
-    gos_ata_t *a = ata_of(cfg);
-    if (!a)
-        return val_err("ata.device[%u].insert: no ATA controller", n->slot);
+    gos_ata_t *a = n->dev;
+    config_t *cfg = a->cfg;
     ata_channel_t *ch = &a->ata[n->slot >> 1];
     ata_refresh_devices(ch);
     ata_dev_kind_t k = ata_device_kind(ch, n->slot & 1);
@@ -528,10 +515,10 @@ static DEF_METHOD(ata_dev_method_eject) {
 static struct object *ata_dev_image_lookup(struct object *self, const char *name) {
     (void)name;
     const image_node_t *n = ata_dev_node(self);
-    gossamer_state_t *st = gos_st((config_t *)n->dev);
-    if (!st || !st->ata || n->slot >= 4 || !ata_node_image(n->dev, n->slot))
+    gos_ata_t *a = n->dev;
+    if (n->slot >= 4 || !ata_node_image(a, n->slot))
         return NULL;
-    return st->ata->ata_image_objects[n->slot];
+    return a->ata_image_objects[n->slot];
 }
 
 static const member_t ata_device_members[] = {
@@ -680,7 +667,7 @@ static void *ata_build_construct(struct object *self, const void *params, config
         ata_channel_t *ch = &a->ata[c];
         ata_channel_init(ch, c);
         gos_ata_ctx_t *ctx = &a->ata_ctx[c];
-        *ctx = (gos_ata_ctx_t){.cfg = cfg, .ata = a, .cell = c};
+        *ctx = (gos_ata_ctx_t){.ata = a, .cell = c};
         // The channel is this cell's own part: its outputs are joined here
         line_connect(ata_irq(ch), gos_ata_irq, ctx, NULL);
         pulse_connect(ata_dma_kick(ch), ata_kick, ctx);
@@ -705,7 +692,7 @@ static void *ata_build_construct(struct object *self, const void *params, config
         }
     }
     for (int u = 0; u < 4; u++) {
-        a->ata_nodes[u] = (image_node_t){.ops = &ata_image_ops, .dev = cfg, .slot = (unsigned)u};
+        a->ata_nodes[u] = (image_node_t){.ops = &ata_image_ops, .dev = a, .slot = (unsigned)u};
         a->ata_device_objects[u] = object_new(&ata_device_class, &a->ata_nodes[u], NULL);
         a->ata_image_objects[u] = image_object_new(&a->ata_nodes[u]);
         object_set_logical_parent(a->ata_device_objects[u], a->ata_channel_devices_objects[u / 2], NULL, u % 2, NULL);
@@ -717,7 +704,6 @@ static void *ata_build_construct(struct object *self, const void *params, config
 // The unit nodes, the cells' events, the cells and their back end.
 static void ata_build_destroy(void *state, config_t *cfg) {
     gos_ata_t *a = state;
-    a->ata_ready = false;
     for (int u = 0; u < 4; u++) {
         image_object_delete(&a->ata_image_objects[u]);
         object_delete(a->ata_device_objects[u]);

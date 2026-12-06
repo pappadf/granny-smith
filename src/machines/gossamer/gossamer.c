@@ -31,6 +31,7 @@
 
 #include "adb.h"
 #include "appletalk.h"
+#include "bmac.h"
 #include "checkpoint.h"
 #include "checkpoint_images.h"
 #include "chip_classes.h"
@@ -66,441 +67,197 @@
 LOG_USE_CATEGORY_NAME("board");
 
 // ============================================================
-// Memory layout
+// The board (machine_build.h)
 // ============================================================
+// machine.board: the board-register page at $FF000000 and the ROM windows,
+// with Grackle (and behind it Heathrow and the PCI slots) as its children.
 
-static void gos_memory_layout(config_t *cfg) {
-    // ROM: the 4 MB image at $FFC00000, and its alias at $FF800000 — "any
-    // system ROM space that is not physically implemented in a bank will be
-    // aliased to the physical device(s) within that bank" (MPC106UM §6.5).
+// ROM bank 1: the board-identification latch answers the halfword at +4
+// (the boot program reads it with lhz, Darwin as the high half of a word
+// at +4, the nvramrc with `4+ w@`); the rest of the 8 MB is an absent ROM
+// and reads all-ones.
+static uint8_t board_read8(void *ctx, uint32_t o) {
+    uint16_t id = ((const gos_board_t *)ctx)->desc->board_id;
+    if (o == 4)
+        return (uint8_t)(id >> 8);
+    if (o == 5)
+        return (uint8_t)id;
+    return 0xFF;
+}
+static uint16_t board_read16(void *ctx, uint32_t o) {
+    return (uint16_t)((board_read8(ctx, o) << 8) | board_read8(ctx, o + 1));
+}
+static uint32_t board_read32(void *ctx, uint32_t o) {
+    return ((uint32_t)board_read16(ctx, o) << 16) | board_read16(ctx, o + 2);
+}
+static void board_write8(void *ctx, uint32_t o, uint8_t v) {
+    (void)ctx;
+    LOG(2, "write to ROM bank 1 +$%X = $%02X dropped (FLASH_WR_EN clear)", o, v);
+}
+static void board_write16(void *ctx, uint32_t o, uint16_t v) {
+    board_write8(ctx, o, (uint8_t)v);
+}
+static void board_write32(void *ctx, uint32_t o, uint32_t v) {
+    board_write8(ctx, o, (uint8_t)v);
+}
+
+// Its chip: Grackle, with Heathrow and the slots behind it.
+static void gos_board_children(const void *params, struct object_emit *e) {
+    object_emit_with(e, "grackle", &gos_grackle_class, gos_grackle_class.build, sizeof(machine_build_params_t), params);
+}
+
+// The ROM windows (the 4 MB image in both banks' top halves -- bank 0 the
+// boot ROM, the image aliasing through its 8 MB) and the board-register page.
+static void *gos_board_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    gos_board_t *b = calloc(1, sizeof *b);
+    if (!b)
+        return NULL;
+    b->desc = gos_board(cfg);
+    b->grackle = machine_built_child(cfg, self, "grackle");
+    b->hr = machine_built_child(cfg, machine_built_node(cfg, self, "grackle"), "heathrow");
     uint8_t *rom = ram_native_pointer(cfg->memory_map, cfg->ram_size);
     uint32_t rom_size = cfg->machine->rom_size;
     memory_claim_host(cfg->memory_map, GOS_ROM_BASE, rom_size, rom, rom_size, false, 1, "ROM");
     memory_claim_host(cfg->memory_map, GOS_ROM_BANK0, rom_size, rom, rom_size, false, 1, "ROM alias");
-
-    // PCI: the bridge (config ports, the bus with the cards its slots were
-    // built with, Grackle's own header, the windows, the board page), then
-    // Heathrow on the bus.
-    gos_grackle_init(cfg);
-    gos_heathrow_pci_attach(cfg);
+    b->board_if = (memory_interface_t){.read_uint8 = board_read8,
+                                       .read_uint16 = board_read16,
+                                       .read_uint32 = board_read32,
+                                       .write_uint8 = board_write8,
+                                       .write_uint16 = board_write16,
+                                       .write_uint32 = board_write32};
+    memory_map_add(cfg->memory_map, GOS_BOARD_BASE, GOS_BOARD_SIZE, "board register", &b->board_if, b);
+    return b;
 }
 
-// ============================================================
-// DBDMA hooks
-// ============================================================
-// Bus-master DMA: RAM through the host backing store (descriptors and
-// data buffers live there), anything else through the bus's slow path.
-// The RAM fast path must respect the Grackle decode — RAM is contiguous
-// from 0 once the ROM has sized it, and DMA never runs before that.
-
-static void gos_dbdma_mem_read(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
-    config_t *cfg = (config_t *)ctx;
-    if (phys < cfg->ram_size && len <= cfg->ram_size - phys) {
-        memcpy(buf, ram_native_pointer(cfg->memory_map, 0) + phys, len);
-        return;
-    }
-    for (uint32_t i = 0; i < len; i++)
-        buf[i] = memory_read_uint8_slow(phys + i);
+static void gos_board_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
 }
 
-static void gos_dbdma_mem_write(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len) {
-    config_t *cfg = (config_t *)ctx;
-    if (phys < cfg->ram_size && len <= cfg->ram_size - phys) {
-        uint8_t *dst = ram_native_pointer(cfg->memory_map, 0) + phys;
-        memory_host_written(dst, len); // bus-master DMA over cached code
-        memcpy(dst, buf, len);
-        return;
-    }
-    for (uint32_t i = 0; i < len; i++)
-        memory_write_uint8_slow(phys + i, buf[i]);
-}
-
-// A channel completion is a held level on the channel's source (the
-// Heathrow table, not the index) until its Clear bit is written.
-static void gos_dbdma_irq(void *ctx, uint32_t chan) {
-    int src = gos_dbdma_source((int)chan);
-    if (src >= 0)
-        gos_set_source((config_t *)ctx, src, true);
-}
-
-// ============================================================
-// VIA / Cuda, SCC, MESH wiring
-// ============================================================
-
-// VIA IRQ -> Heathrow source $12 (IPL 1 in the kind-7 classification).
-static void gos_via1_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    gos_set_source(cfg, GOS_INT_VIA, active);
-}
-
-// Each ESCC channel interrupts on its own Heathrow source: ch-a $0F, ch-b
-// $10.  Mac OS 9 binds the native Open Transport LocalTalk driver's
-// handler to ch-b alone; with a channel B event raised on both sources,
-// the 68k SCC dispatcher took it first and reset the External/Status
-// latch, and the LocalTalk driver's handler never ran.
-static void gos_scc_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    unsigned chans = active ? scc_irq_channels(gos_st(cfg)->core.scc) : 0;
-    gos_set_source(cfg, GOS_INT_SCCA, (chans & 1) != 0);
-    gos_set_source(cfg, GOS_INT_SCCB, (chans & 2) != 0);
-}
-
-static void gos_mesh_irq(void *ctx, bool level) {
-    gos_set_source((config_t *)ctx, GOS_INT_MESH, level);
-}
-
-static void gos_mesh_dbdma_kick(void *ctx, uint32_t word) {
-    (void)word;
-    dbdma_kick(gos_st((config_t *)ctx)->dbdma, GOS_DMA_MESH);
-}
-
-// ============================================================
-// SWIM3 glue: +$15000, source $13, DBDMA channel 1 -- the chip, and the
-// byte ring and channel port shared with TNT (runtime/swim3_dbdma.c)
-// ============================================================
-
-// The chip's IRQ pin: Heathrow source $13
-static void fd_set_irq(void *ctx, bool level) {
-    gos_set_source((config_t *)ctx, GOS_INT_SWIM3, level);
-}
-
-void gos_swim3_bind(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    swim3_dbdma_bind(st->fdport, st->swim3, st->floppy, cfg->scheduler);
-}
-
-// Wire the port to DBDMA channel 1 (once, at connection)
-static void gos_swim3_init(config_t *cfg) {
-    swim3_dbdma_init(gos_st(cfg)->fdport, gos_st(cfg)->dbdma, GOS_DMA_SWIM3, fd_set_irq, cfg);
-}
-
-// ============================================================
-// The board's objects (machine_build.h)
-// ============================================================
-// Each chip a node with its own block: Grackle (grackle.c), Heathrow and
-// its NVRAM (heathrow.c), the I2C bus behind Cuda and its devices
-// (gossamer_i2c.c), the ATA cells (gossamer_ata.c), the BMAC
-// (gossamer_bmac.c), and here the DBDMA engine, the floppy controller and
-// the Screamer registers.
-
-// machine.board: the $FF000000 board-register page (its node's data is the
-// machine's config: machine_board_build_ops).
+static const object_build_ops_t gos_board_build = {
+    .children = gos_board_children, .construct = gos_board_construct, .destroy = gos_board_destroy};
 static const class_desc_t gos_board_class = {
     .name = "gossamer_board",
     .doc = "The Gossamer board: the $FF000000 board register page",
 };
 
-// heathrow.dma (a dbdma_class object): the thirteen channel blocks, their
-// memory port the board's RAM (the hooks above).  The board wires their
-// completions (gos_connect).
-static void *dma_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
-    (void)params;
-    struct dbdma *d = dbdma_init(DBDMA_CHANNELS_HEATHROW);
-    if (!d)
-        return NULL;
-    static const dma_mem_port_t dbdma_port = {
-        .read_block = gos_dbdma_mem_read,
-        .write_block = gos_dbdma_mem_write,
-    };
-    dma_mem_port_t port = dbdma_port;
-    port.ctx = cfg;
-    *dbdma_mem(d) = port;
-    return d;
+gos_board_t *gos_board_of(config_t *cfg) {
+    return machine_built_child(cfg, machine_object(), "board");
 }
-static void dma_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    dbdma_delete(state);
-}
-static const object_build_ops_t dma_build = {.construct = dma_build_construct, .destroy = dma_build_destroy};
 
-// heathrow.floppy.fdc: the controller's plain-data prefix and its DBDMA
-// byte ring (bound once, in connect: the pointers are outside the block).
-static void fdc_life_save(void *self, checkpoint_t *cp) {
-    gos_fdc_t *f = self;
-    swim3_checkpoint(&f->chip, cp);
-    CP_FIELD(system_write_checkpoint_data, cp, f->port.ring);
-}
-static void fdc_life_load(void *self, checkpoint_t *cp) {
-    gos_fdc_t *f = self;
-    swim3_restore(&f->chip, cp);
-    CP_FIELD(system_read_checkpoint_data, cp, f->port.ring);
-}
-static const object_life_t fdc_life = {.save = fdc_life_save, .load = fdc_life_load};
-// The SWIM3 with its events; the board binds it to the drive and to DBDMA
-// channel 1 (gos_connect).
-static void *fdc_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
-    (void)params;
-    gos_fdc_t *f = calloc(1, sizeof *f);
-    if (!f)
-        return NULL;
-    swim3_bind(&f->chip, NULL, cfg->scheduler, &(swim3_backend_t){0}); // the drive and the port in connect
-    swim3_register_events(&f->chip);
-    swim3_xfer_register_events(&f->chip);
-    return f;
-}
-static void fdc_build_destroy(void *state, config_t *cfg) {
-    scheduler_forget_source(cfg->scheduler, &((gos_fdc_t *)state)->chip);
-    free(state);
-}
-static const object_build_ops_t fdc_build = {.construct = fdc_build_construct, .destroy = fdc_build_destroy};
-static const class_desc_t gos_fdc_class = {
-    .build = &fdc_build,
-    .life = &fdc_life,
-    .name = "heathrow_swim3",
-    .role = "floppy_fdc",
-    .doc = "The SWIM3 floppy controller cell at Heathrow +$15000, on DBDMA channel 1",
-};
+// ============================================================
+// The family
+// ============================================================
 
-// heathrow.sound: the Screamer face of the DAVbus cell, output on channel 8
-// (the ROM's boot program polls its status word for codec-ready before
-// anything else sound-related; the 68k Start Manager plays the boot beep
-// here).  Its node is the davbus sound surface (davbus_init claims it), a
-// class several cells share: its block, the register file, is these
-// operations'.
-static void screamer_part_save(void *obj, checkpoint_t *cp) {
-    CP_FIELD(system_write_checkpoint_data, cp, ((gos_screamer_t *)obj)->regs);
-}
-static void screamer_part_load(void *obj, checkpoint_t *cp) {
-    CP_FIELD(system_read_checkpoint_data, cp, ((gos_screamer_t *)obj)->regs);
-}
-static void *screamer_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
-    (void)params;
-    gos_screamer_t *s = calloc(1, sizeof *s);
-    if (!s)
-        return NULL;
-    davbus_host_t *h = &s->host;
-    h->regs = &s->regs;
-    h->sched = cfg->scheduler;
-    h->out_chan = GOS_DMA_AUD_OUT;
-    h->input = true; // the record channel runs (silence): see davbus.c
-    h->in_chan = GOS_DMA_AUD_IN;
-    h->cpu_hz = cfg->machine->freq;
-    h->screamer = true;
-    davbus_register_events(h);
-    davbus_init(h);
-    davbus_reset(h);
-    return s;
-}
-static void screamer_build_destroy(void *state, config_t *cfg) {
-    gos_screamer_t *s = state;
-    scheduler_forget_source(cfg->scheduler, &s->host);
-    davbus_teardown(&s->host); // the sound node with it
-    free(s);
-}
-static const object_life_t screamer_life = {.save = screamer_part_save, .load = screamer_part_load};
-static const object_build_ops_t gos_screamer_build = {
-    .construct = screamer_build_construct, .destroy = screamer_build_destroy, .life = &screamer_life};
-
-// CPI 1: the 750 sustains close to one instruction per clock, and with the
-// translation tier the host can pace 267 MIPS of busy guest at 1x (CPI 2
-// halved a fully busy guest to 134 MIPS of real time).
+// CPI 1: the 750 at 1 instruction per clock.
 #define GOS_CPI 1
 
-// The ESCC behind Heathrow's two apertures; RTxC 3.6864 MHz, the value every
-// driver assumes (Linux ZS_CLOCK 3686400; NetBSD "RTxC is 230400*16").
-// VIA1: the 6522 cell at Heathrow +$16000 ($200 stride), timers at the
-// classic 783.36 kHz.
+// The ESCC (PCLK 15.6672 MHz, RTxC 3.6864 MHz), the AppleTalk connection on
+// its LocalTalk channel, and VIA1; both interrupts are Heathrow sources.
 static const ppc_lowspeed_opts_t gos_lowspeed = {
-    .scc_irq = gos_scc_irq,
+    .scc_irq = gos_heathrow_scc_irq,
     .scc_rtxc_hz = 3686400,
-    .via1_irq = gos_via1_irq,
+    .via1_irq = gos_heathrow_via1_irq,
 };
-
-// Where Heathrow's cells sit in the tree.
-#define GOS_HR "board.grackle.heathrow"
 
 // The machine's objects, in the order they are built (machine_build.h): the
 // PowerPC core (its low-speed cells and Cuda end up under Heathrow), the
-// board with Grackle and Heathrow (with its NVRAM) behind it, and under
-// Heathrow the DBDMA engine, the I2C bus under Cuda with its devices, the
-// SuperDrive with its SWIM3, the MESH bus (internal and external connectors
-// share it), the Screamer sound, the ATA cells and the BMAC.
+// board with its chips, and the SCSI bus a card in a socket brings.
 static void gos_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
-    ppc_core_children(e, p, GOS_CPI, GOS_HR);
-    object_emit_with(e, "board", &gos_board_class, &machine_board_build_ops, 0, NULL);
-    object_emit_child_at(e, "board", "grackle", &gos_grackle_class, NULL);
-    object_emit_child_at(e, "board.grackle", "heathrow", &gos_heathrow_class, NULL);
-    object_emit_with_at(e, GOS_HR, "dma", &dbdma_class, &dma_build, 0, NULL);
-    object_emit_with_at(e, GOS_HR ".cuda", "i2c", &i2c_bus_class, &gos_i2c_build_ops, 0, NULL);
-    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
-    object_emit_with_at(e, GOS_HR, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM3),
-                        floppy_class_for(FLOPPY_TYPE_SWIM3)->build, sizeof(floppy_params_t),
-                        &(floppy_params_t){.type = FLOPPY_TYPE_SWIM3, .n_drives = drives});
-    object_emit_child_at(e, GOS_HR ".floppy", "fdc", &gos_fdc_class, NULL);
-    object_emit_with_at(e, GOS_HR, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                        &(machine_scsi_params_t){.bus_id = "scsi", .mesh = true});
-    object_emit_with_at(e, GOS_HR, "sound", sound_class_named("davbus"), &gos_screamer_build, 0, NULL);
-    object_emit_child_at(e, GOS_HR, "ata", &gos_ata_class, NULL);
-    object_emit_child_at(e, GOS_HR, "ethernet", &gos_bmac_class, NULL);
-    // The PCI slots under Grackle, each with the card its seat names, and the
-    // SCSI bus a card in a socket brings
-    pci_emit_slots(e, "board.grackle", GOS_PCI_BUS, p->profile->pci_slots, p->opts);
+    ppc_core_children(e, p, GOS_CPI, "board.grackle.heathrow");
+    object_emit_with(e, "board", &gos_board_class, &gos_board_build, sizeof(machine_build_params_t), p);
     machine_card_scsi_bus_children(e, p);
 }
 
-// The board's own work once its devices exist: the typed pointers, the core
-// cells moved under Heathrow and the I2C bus under Cuda, and the memory map
-// with the PCI bus.
+// The core's straps (the 750's PVR and PLL, the time base at a quarter of
+// the bus clock), Cuda's firmware, and its low-speed cells and the I2C bus
+// moved under the chips whose cells they are.  The family's state is its
+// board.
 static void *gos_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
-    gossamer_state_t *st = calloc(1, sizeof(*st));
-    if (!st) {
-        LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return NULL;
-    }
-    cfg->machine_context = st;
     const gossamer_board_desc_t *board = gos_board(cfg);
-
-    // The 750 with the board's PVR and PLL straps.  Time base and
-    // decrementer at bus/4 = 16,705,000 Hz (the tree's timebase-frequency
-    // $00FEE5E8; MPC750UM S2.1.1).
-    const ppc_core_opts_t core = {
+    const ppc_core_opts_t core_opts = {
         .cpi = GOS_CPI,
         .tb_hz = board->bus_hz / 4u,
         .set_identity = true,
         .pvr = board->pvr,
         .hid1 = board->hid1,
     };
-    ppc_core_construct(cfg, self, &core, &gos_lowspeed, &st->core);
+    ppc_core_t core;
+    ppc_core_construct(cfg, self, &core_opts, &gos_lowspeed, &core);
+    cuda_set_firmware_240(core.cuda);
 
-    // Cuda: the 341S0060 part with firmware 2.40, the RTC seed in the
-    // Mode3Clock tick (the PDM/TNT choice); its I2C bus is wired in connect.
-    st->cuda = st->core.cuda;
-    cuda_set_firmware_240(st->cuda);
-
-    // The devices.
-    struct object *grackle = machine_built_node(cfg, self, "grackle");
-    struct object *hr = machine_built_node(cfg, self, "heathrow");
-    struct object *i2c = machine_built_node(cfg, self, "i2c");
-    st->grackle = machine_built_state(cfg, grackle);
-    st->hr = machine_built_state(cfg, hr);
-    st->nvram = st->hr->nvram;
-    st->i2c = machine_built_state(cfg, i2c);
-    for (int k = 0; k < GOS_DIMMS; k++)
-        st->dimm[k] = st->i2c->dimm[k];
-    st->dbdma = machine_built_child(cfg, self, "dma");
-    st->floppy = machine_built_child(cfg, self, "floppy");
-    gos_fdc_t *fdc = machine_built_child(cfg, self, "fdc");
-    st->swim3 = &fdc->chip;
-    st->fdport = &fdc->port;
-    st->scsi = machine_built_child(cfg, self, "scsi");
-    st->mesh = scsi_controller(st->scsi);
-    st->screamer = machine_built_child(cfg, self, "sound");
-    st->ata = machine_built_child(cfg, self, "ata");
-    st->bmac = machine_built_child(cfg, self, "ethernet");
-
-    // The core's low-speed cells and Cuda are Heathrow's (VIA1, the ESCC);
-    // the I2C bus is Cuda's.
-    machine_node_move(via_object(st->core.via1), hr, NULL);
-    machine_node_move(cuda_object(st->cuda), hr, NULL);
-    machine_node_move(rtc_object(st->core.rtc), hr, NULL);
-    machine_node_move(scc_object(st->core.scc), hr, NULL);
-    machine_node_move(i2c, cuda_object(st->cuda), NULL);
-
-    // The memory map: the ROM, the PCI bus behind Grackle (the bank
-    // inventory from the DIMMs) with its cards, and Heathrow on it.
-    gos_memory_layout(cfg);
+    gos_board_t *b = machine_built_child(cfg, self, "board");
+    struct object *hr =
+        machine_built_node(cfg, machine_built_node(cfg, machine_built_node(cfg, self, "board"), "grackle"), "heathrow");
+    machine_node_move(via_object(core.via1), hr, NULL);
+    machine_node_move(cuda_object(core.cuda), hr, NULL);
+    machine_node_move(rtc_object(core.rtc), hr, NULL);
+    machine_node_move(scc_object(core.scc), hr, NULL);
+    machine_node_move(machine_built_node(cfg, hr, "i2c"), cuda_object(core.cuda), NULL);
 
     cfg->debugger = debug_init();
-    return st;
+    return b;
 }
 
-// The wiring among Heathrow's cells: Cuda's I2C bus, the DBDMA completions,
-// each cell on its channels and interrupt sources, and the core's handlers.
+// The core's cells into Heathrow (its island rows, the ESCC's DBDMA ports,
+// the interrupts), the I2C bus on Cuda, and the serial side; a card's SCSI
+// bus.
 static void gos_connect(struct object *self, config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    cuda_attach_i2c_bus(st->cuda, gos_i2c_read, gos_i2c_write, st->i2c);
-    pulse_connect(dbdma_irq(st->dbdma), gos_dbdma_irq, cfg);
-
-    // The floppy on DBDMA channel 1, the ESCC on 4-7.
-    gos_swim3_bind(cfg);
-    gos_swim3_init(cfg);
-    gos_scc_dma_init(cfg);
-
-    // The Screamer on channels 8/9, the TDA7433 between the codec and the
-    // speaker.
-    davbus_host_t *snd = &st->screamer->host;
-    snd->dbdma = st->dbdma;
-    snd->post_gains = gos_tda7433_gains;
-    snd->post_ctx = st->i2c->tda7433;
-    davbus_connect(snd);
-
-    // MESH on source $0C and channel 0.
-    line_connect(mesh_irq_line(st->mesh), gos_mesh_irq, cfg, NULL);
-    pulse_connect(mesh_dbdma_kick(st->mesh), gos_mesh_dbdma_kick, cfg);
-    dbdma_port_t mesh_port = {
-        .out = mesh_port_out,
-        .in = mesh_port_in,
-        .s_bits = NULL,
-        .burst = MESH_DMA_BURST,
-        .ctx = st->mesh,
-    };
-    *dbdma_chan_port(st->dbdma, GOS_DMA_MESH) = mesh_port;
-
-    // The ATA cells on channels 11/12 following the FCR, the BMAC on 2/3.
-    gos_ata_connect(cfg);
-    gos_bmac_connect(cfg);
-
-    ppc_core_connect(cfg, &gos_st(cfg)->core, &gos_lowspeed, cfg);
-    // A 53C825A card in a socket gets the bus declared beside it
+    gos_heathrow_t *hr = gos_board_of(cfg)->hr;
+    ppc_core_t core;
+    ppc_core_cells(cfg, self, &core);
+    cuda_attach_i2c_bus(core.cuda, gos_i2c_read, gos_i2c_write, hr->i2c);
+    gos_heathrow_take_core(hr, &core, cfg->machine->id);
+    ppc_core_connect(cfg, &core, &gos_lowspeed, hr);
     machine_card_scsi_buses_connect(cfg, self);
-    consistency_add_check(cfg, gos_irq_consistent, cfg, "Heathrow -> CPU external interrupt");
-}
-
-// The family's state goes after its teardown (gos_teardown)
-static void gos_destroy(void *state, config_t *cfg) {
-    if (cfg->machine_context == state)
-        cfg->machine_context = NULL;
-    free(state);
 }
 
 static const object_build_ops_t gos_build = {
-    .children = gos_children, .construct = gos_construct, .connect = gos_connect, .destroy = gos_destroy};
+    .children = gos_children, .construct = gos_construct, .connect = gos_connect};
 
-// The board's reset net: every chip back to power-on (NVRAM survives).
 // A power cycle's power-on-only half (machine_profile.h): Cuda stays
 // powered, but the host side of its VIA1 handshake went down under it.
 static void gossamer_power_on(config_t *cfg) {
-    cuda_host_power_cycle(gos_st(cfg)->cuda);
+    cuda_host_power_cycle(gos_board_of(cfg)->hr->core.cuda);
 }
 
+// The board's /RESET net: the chipset's registers to power-on (NVRAM and
+// the DIMM inventory survive), every cell, and the shared fan-out.
 static void gossamer_bus_reset(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    gos_grackle_reset(cfg);
-    gos_heathrow_init(cfg);
-    dbdma_reset(st->dbdma);
-    davbus_reset(&st->screamer->host);
-    swim3_reset(st->swim3);
-    mesh_reset(st->mesh);
-    gos_ata_reset(cfg);
-    gos_bmac_reset(cfg);
-    scc_reset(st->core.scc);
+    gos_board_t *b = gos_board_of(cfg);
+    gos_heathrow_t *hr = b->hr;
+    gos_grackle_reset(b->grackle);
+    gos_heathrow_reset(hr);
+    dbdma_reset(hr->dbdma);
+    davbus_reset(&hr->screamer->host);
+    swim3_reset(&hr->fdc->chip);
+    mesh_reset(hr->mesh);
+    gos_ata_reset(hr->ata);
+    bmac_reset(hr->bmac);
+    scc_reset(hr->core.scc);
     system_reset_common_devices(cfg);
-    pci_bus_reset(st->bus); // PCI RST# for Grackle's and Heathrow's own headers
-    gos_recompute_irq(cfg);
+    pci_bus_reset(b->grackle->bus); // PCI RST# for Grackle's and Heathrow's own headers
+    gos_recompute_irq(hr);
 }
 
-// Frame tick: the 60.15 Hz reference into VIA1 CA1 (the Cuda driver waits
-// for a CA1 edge in its init — the TNT/PDM/AV wiring), media polling and
-// the PCI cards' VBL.
+// The 60.15 Hz reference into VIA1 CA1 (Cuda's driver waits on it), and the
+// PCI cards' VBL.
 static void gossamer_trigger_vbl(config_t *cfg) {
-    via_pulse_c(gos_st(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
+    via_pulse_c(gos_board_of(cfg)->hr->core.via1, 0, 0); // VBL: CA1 low then high
     pci_tick_vbl(cfg);
 }
 
-// A PCI slot's INTA-D line reaches the Heathrow source its declaration
-// names (A1/B1/C1 -> $17/$18/$19, the ATI -> $16).
+// A PCI slot's INTA line: the Heathrow source its slot entry names.
 static void gossamer_pci_slot_irq(config_t *cfg, int slot, bool active) {
     const pci_slot_decl_t *d = pci_slot_decl_find(cfg->machine->pci_slots, slot);
     if (!d || d->int_line <= 0) {
         LOG(1, "PCI slot %d asserted an interrupt but declares no line", slot);
         return;
     }
-    gos_set_source(cfg, d->int_line, active);
+    gos_set_source(gos_board_of(cfg)->hr, d->int_line, active);
 }
 
 // The board's storage: the MESH SCSI bus (the internal 50-pin cable and the
@@ -700,13 +457,11 @@ static bool gos_rom_is_rev_c(const config_t *cfg) {
 // partition on ATA, the boot-device that names it -- what Startup Disk
 // writes on a G3 that has run Mac OS X.
 static void gossamer_seed(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st)
-        return;
-    mac_seed_of_nvram(st->nvram, cfg, &of_nvram_defaults_g3);
+    gos_heathrow_t *hr = gos_board_of(cfg)->hr;
+    mac_seed_of_nvram(hr->nvram, cfg, &of_nvram_defaults_g3);
     if (gos_rom_is_rev_c(cfg)) {
         for (size_t i = 0; i < sizeof gos_osx_patch / sizeof gos_osx_patch[0]; i++) {
-            const char *err = of_nvram_setenv(st->nvram, gos_osx_patch[i][0], gos_osx_patch[i][1]);
+            const char *err = of_nvram_setenv(hr->nvram, gos_osx_patch[i][0], gos_osx_patch[i][1]);
             if (err)
                 LOG(0, "Mac OS X NVRAM patch %s: %s", gos_osx_patch[i][0], err);
         }
@@ -720,12 +475,12 @@ static void gossamer_seed(config_t *cfg) {
         if (node) {
             char dev[96];
             snprintf(dev, sizeof dev, "%s/@%d:%d", node, unit, s->partition);
-            const char *err = of_nvram_setenv(st->nvram, "boot-device", dev);
+            const char *err = of_nvram_setenv(hr->nvram, "boot-device", dev);
             if (err)
                 LOG(0, "boot-device %s: %s", dev, err);
         }
     }
-    mac_seed_of_config_vars(st->nvram, cfg); // last: its boot-device wins
+    mac_seed_of_config_vars(hr->nvram, cfg); // last: its boot-device wins
 }
 
 const machine_substrate_t gossamer_substrate = {

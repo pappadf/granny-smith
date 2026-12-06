@@ -31,31 +31,21 @@ LOG_USE_CATEGORY_NAME("heathrow");
 static const uint8_t gos_bmac_mac[6] = {0x00, 0x05, 0x02, 0x47, 0x53, 0x01};
 
 static void gos_bmac_irq(void *ctx, bool level) {
-    gos_set_source((config_t *)ctx, GOS_INT_BMAC, level);
+    gos_set_source(ctx, GOS_INT_BMAC, level);
 }
 
-// Its interrupt (source $2A) and its DBDMA channels 2/3.
-void gos_bmac_connect(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    line_connect(bmac_irq(st->bmac), gos_bmac_irq, cfg, NULL);
-    bmac_attach_dbdma(st->bmac, st->dbdma, GOS_DMA_BMAC_TX, GOS_DMA_BMAC_RX);
-}
-
-void gos_bmac_reset(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (st->bmac)
-        bmac_reset(st->bmac);
+// Its interrupt (source $2A, into Heathrow) and its DBDMA channels 2/3.
+void gos_bmac_connect(gos_heathrow_t *hr) {
+    line_connect(bmac_irq(hr->bmac), gos_bmac_irq, hr, NULL);
+    bmac_attach_dbdma(hr->bmac, hr->dbdma, GOS_DMA_BMAC_TX, GOS_DMA_BMAC_RX);
 }
 
 // The reset pulse (bit 31 rising) returns the cell to its power-on
 // registers; the drivers enable it (bits 29-30) around the pulse.
-void gos_bmac_fcr_changed(config_t *cfg, uint32_t old, uint32_t fcr) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st->bmac)
-        return;
+void gos_bmac_fcr_changed(bmac_t *b, uint32_t old, uint32_t fcr) {
     if ((fcr & FCR_ENET_RESET) && !(old & FCR_ENET_RESET)) {
         LOG(2, "BMAC cell reset");
-        bmac_reset(st->bmac);
+        bmac_reset(b);
     }
     if ((fcr ^ old) & FCR_ENET_ENABLE)
         LOG(2, "BMAC %s", (fcr & FCR_ENET_ENABLE) == FCR_ENET_ENABLE ? "enabled" : "disabled");
@@ -65,52 +55,52 @@ void gos_bmac_fcr_changed(config_t *cfg, uint32_t old, uint32_t fcr) {
 
 // A halfword cycle: the guest's lhbrx/sthbrx composes the little-endian
 // register value, so the big-endian bus view is its byte swap.
-uint16_t gos_bmac_read16(config_t *cfg, uint32_t off) {
-    uint16_t v = bmac_read(gos_st(cfg)->bmac, off);
+uint16_t gos_bmac_read16(bmac_t *b, uint32_t off) {
+    uint16_t v = bmac_read(b, off);
     return (uint16_t)((v >> 8) | (v << 8));
 }
 
-void gos_bmac_write16(config_t *cfg, uint32_t off, uint16_t value) {
-    bmac_write(gos_st(cfg)->bmac, off, (uint16_t)((value >> 8) | (value << 8)));
+void gos_bmac_write16(bmac_t *b, uint32_t off, uint16_t value) {
+    bmac_write(b, off, (uint16_t)((value >> 8) | (value << 8)));
 }
 
 // A word cycle (Open Firmware's `rl@-flip` / `rl!-flip`): the register is
 // the low half of the little-endian longword.
-uint32_t gos_bmac_read32(config_t *cfg, uint32_t off) {
-    uint16_t v = bmac_read(gos_st(cfg)->bmac, off);
+uint32_t gos_bmac_read32(bmac_t *b, uint32_t off) {
+    uint16_t v = bmac_read(b, off);
     return ((uint32_t)(v & 0xFFu) << 24) | ((uint32_t)(v >> 8) << 16);
 }
 
-void gos_bmac_write32(config_t *cfg, uint32_t off, uint32_t value) {
-    bmac_write(gos_st(cfg)->bmac, off, (uint16_t)(((value >> 24) & 0xFFu) | (((value >> 16) & 0xFFu) << 8)));
+void gos_bmac_write32(bmac_t *b, uint32_t off, uint32_t value) {
+    bmac_write(b, off, (uint16_t)(((value >> 24) & 0xFFu) | (((value >> 16) & 0xFFu) << 8)));
 }
 
 // A byte cycle: lane 0 of a register is its low byte.  (DBDMA's LOAD_QUAD
 // of STATUS after each transmitted frame arrives this way; reading the
 // register clears it whichever byte is asked for.)
-uint8_t gos_bmac_read8(config_t *cfg, uint32_t off) {
-    uint16_t v = bmac_read(gos_st(cfg)->bmac, off & ~1u);
+uint8_t gos_bmac_read8(bmac_t *b, uint32_t off) {
+    uint16_t v = bmac_read(b, off & ~1u);
     return (uint8_t)((off & 1u) ? v >> 8 : v);
 }
 
-void gos_bmac_write8(config_t *cfg, uint32_t off, uint8_t value) {
+void gos_bmac_write8(bmac_t *b, uint32_t off, uint8_t value) {
     LOG(2, "byte write to BMAC +$%03X = $%02X", off & 0xFFFu, value);
-    bmac_write(gos_st(cfg)->bmac, off & ~1u, value);
+    bmac_write(b, off & ~1u, value);
 }
 
 // The same cycles as inspections: bmac_peek leaves a read-to-clear STATUS set.
-uint16_t gos_bmac_peek16(config_t *cfg, uint32_t off) {
-    uint16_t v = bmac_peek(gos_st(cfg)->bmac, off);
+uint16_t gos_bmac_peek16(bmac_t *b, uint32_t off) {
+    uint16_t v = bmac_peek(b, off);
     return (uint16_t)((v >> 8) | (v << 8));
 }
 
-uint32_t gos_bmac_peek32(config_t *cfg, uint32_t off) {
-    uint16_t v = bmac_peek(gos_st(cfg)->bmac, off);
+uint32_t gos_bmac_peek32(bmac_t *b, uint32_t off) {
+    uint16_t v = bmac_peek(b, off);
     return ((uint32_t)(v & 0xFFu) << 24) | ((uint32_t)(v >> 8) << 16);
 }
 
-uint8_t gos_bmac_peek8(config_t *cfg, uint32_t off) {
-    uint16_t v = bmac_peek(gos_st(cfg)->bmac, off & ~1u);
+uint8_t gos_bmac_peek8(bmac_t *b, uint32_t off) {
+    uint16_t v = bmac_peek(b, off & ~1u);
     return (uint8_t)((off & 1u) ? v >> 8 : v);
 }
 
