@@ -47,6 +47,19 @@ struct machine_build_params;
 void m68k_board_core_children(struct object_emit *e, const struct machine_build_params *p,
                               const struct m68k_board_desc *desc, unsigned flags);
 
+// What a board straps onto its VIAs (their parameters, via_params_t): the
+// input pins it ties low -- the machine-ID bits -- and whether their timers
+// run from the CPU clock exactly (via_set_exact_clock) rather than through
+// the rounded integer divisor.
+typedef struct m68k_core_vias {
+    uint8_t via1_strap_low[2], via2_strap_low[2]; // port A, port B
+    bool exact_clock;
+} m68k_core_vias_t;
+
+// m68k_board_core_children with the board's VIA straps (NULL: none).
+void m68k_board_core_children_vias(struct object_emit *e, const struct machine_build_params *p,
+                                   const struct m68k_board_desc *desc, unsigned flags, const m68k_core_vias_t *vias);
+
 // Typed pointers to those objects, kept by the family's part of the machine
 // node (machine_build.h: a parent keeps typed pointers to its own children).
 typedef struct m68k_core {
@@ -65,8 +78,10 @@ void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_
 // register, and of the SCC's and each VIA's interrupt (an interrupt left NULL
 // goes to the family default, m68k_board_*_irq; a port or shift register
 // left NULL stays unconnected, for the family's connect to join to a chip).
-// Every receiver's context is the config.
+// The board's receivers' context is `board` (NULL: the config); the
+// family defaults' is the config, whose interrupt router they drive.
 typedef struct m68k_board_wiring {
+    void *board;
     void (*scc_irq)(void *context, bool active);
     void (*via1_pa)(void *context, uint8_t level, uint8_t changed);
     void (*via1_pb)(void *context, uint8_t level, uint8_t changed);

@@ -1390,7 +1390,15 @@ static const object_life_t via_class_life = {
 // interrupt (via_port, via_sr_out, via_irq).
 static void *via_build_construct(struct object *self, const void *params, struct config *cfg) {
     const via_params_t *p = params;
-    return via_init(cfg->scheduler, p->freq_factor, object_name(self));
+    via_t *via = via_init(cfg->scheduler, p->freq_factor, object_name(self));
+    if (!via)
+        return NULL;
+    // The board's straps: what its tied pins read from power-on
+    for (int port = 0; port < 2; port++)
+        via->ports[port].input &= (uint8_t)~p->strap_low[port];
+    if (p->exact_clock_hz)
+        via_set_exact_clock(via, p->exact_clock_hz);
+    return via;
 }
 static void via_build_destroy(void *state, struct config *cfg) {
     (void)cfg;

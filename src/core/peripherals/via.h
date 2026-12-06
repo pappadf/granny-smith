@@ -224,9 +224,15 @@ struct object *via_object(via_t *self);
 
 // A VIA as the build engine makes it (machine_build.h): its timers' clock
 // divisor; its node's name (via1, via2) names its events.  The board connects
-// its ports, shift register and interrupt (Connections).
+// its ports, shift register and interrupt (Connections).  Two board facts are
+// parameters too: the pins the board straps low (machine-ID bits and other
+// tied inputs; every other input pin idles high on the pull-ups), and the CPU
+// clock to derive the timers' rate from exactly (via_set_exact_clock; 0: the
+// integer divisor).
 typedef struct via_params {
     uint8_t freq_factor;
+    uint8_t strap_low[2]; // port A, port B: input pins tied low
+    uint32_t exact_clock_hz;
 } via_params_t;
 struct class_desc;
 extern const struct class_desc via_class;

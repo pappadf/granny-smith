@@ -36,6 +36,11 @@ struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32
 // The core prefix, as the engine builds it (see the header).
 void m68k_board_core_children(struct object_emit *e, const machine_build_params_t *p, const m68k_board_desc_t *desc,
                               unsigned flags) {
+    m68k_board_core_children_vias(e, p, desc, flags, NULL);
+}
+
+void m68k_board_core_children_vias(struct object_emit *e, const machine_build_params_t *p,
+                                   const m68k_board_desc_t *desc, unsigned flags, const m68k_core_vias_t *vias) {
     const hw_profile_t *m = p->profile;
     object_emit_child(e, "memory", &memory_class,
                       &(memory_params_t){
@@ -62,10 +67,20 @@ void m68k_board_core_children(struct object_emit *e, const machine_build_params_
     object_emit_child(e, "rtc", &rtc_class, &(rtc_params_t){.extended = true, .defaults = m->pram});
     object_emit_child(e, "serial", &scc_class, NULL);
     // The VIA clock is derived from the CPU's, never a literal divisor
-    const via_params_t vp = {.freq_factor = via_freq_factor_for_clock(m->freq)};
+    const m68k_core_vias_t none = {0};
+    if (!vias)
+        vias = &none;
+    via_params_t vp = {
+        .freq_factor = via_freq_factor_for_clock(m->freq),
+        .strap_low = {vias->via1_strap_low[0], vias->via1_strap_low[1]},
+        .exact_clock_hz = vias->exact_clock ? m->freq : 0
+    };
     object_emit_child(e, "via1", &via_class, &vp);
-    if (flags & M68K_CORE_VIA2)
+    if (flags & M68K_CORE_VIA2) {
+        vp.strap_low[0] = vias->via2_strap_low[0];
+        vp.strap_low[1] = vias->via2_strap_low[1];
         object_emit_child(e, "via2", &via_class, &vp);
+    }
     machine_serial_children(e, false);
 }
 
@@ -79,24 +94,33 @@ void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_
     g_uncached_read_cycles = 0; // a board that prices uncached reads sets it after this
 }
 
-// Connect one VIA's ports, shift register and interrupt as the wiring says
-static void connect_via(config_t *cfg, via_t *via, void (*pa)(void *, uint8_t, uint8_t),
-                        void (*pb)(void *, uint8_t, uint8_t), void (*sr)(void *, uint32_t), void (*irq)(void *, bool)) {
+// Connect one VIA's ports, shift register and interrupt as the wiring says:
+// the board's receivers with `ctx`, the family default interrupt (`irq`
+// NULL) with the config
+static void connect_via(config_t *cfg, void *ctx, via_t *via, void (*pa)(void *, uint8_t, uint8_t),
+                        void (*pb)(void *, uint8_t, uint8_t), void (*sr)(void *, uint32_t), void (*irq)(void *, bool),
+                        void (*irq_default)(void *, bool)) {
     if (pa)
-        port8_connect(via_port(via, 0), pa, cfg, via_port(via, 0)->pull);
+        port8_connect(via_port(via, 0), pa, ctx, via_port(via, 0)->pull);
     if (pb)
-        port8_connect(via_port(via, 1), pb, cfg, via_port(via, 1)->pull);
+        port8_connect(via_port(via, 1), pb, ctx, via_port(via, 1)->pull);
     if (sr)
-        pulse_connect(via_sr_out(via), sr, cfg);
-    line_connect(via_irq(via), irq, cfg, NULL);
+        pulse_connect(via_sr_out(via), sr, ctx);
+    if (irq)
+        line_connect(via_irq(via), irq, ctx, NULL);
+    else
+        line_connect(via_irq(via), irq_default, cfg, NULL);
 }
 
 void m68k_board_core_connect(config_t *cfg, const m68k_core_t *core, const m68k_board_wiring_t *w) {
-    line_connect(scc_irq(core->scc), w->scc_irq ? w->scc_irq : m68k_board_scc_irq, cfg, NULL);
-    connect_via(cfg, core->via1, w->via1_pa, w->via1_pb, w->via1_sr, w->via1_irq ? w->via1_irq : m68k_board_via1_irq);
+    void *ctx = w->board ? w->board : cfg;
+    if (w->scc_irq)
+        line_connect(scc_irq(core->scc), w->scc_irq, ctx, NULL);
+    else
+        line_connect(scc_irq(core->scc), m68k_board_scc_irq, cfg, NULL);
+    connect_via(cfg, ctx, core->via1, w->via1_pa, w->via1_pb, w->via1_sr, w->via1_irq, m68k_board_via1_irq);
     if (core->via2)
-        connect_via(cfg, core->via2, w->via2_pa, w->via2_pb, w->via2_sr,
-                    w->via2_irq ? w->via2_irq : m68k_board_via2_irq);
+        connect_via(cfg, ctx, core->via2, w->via2_pa, w->via2_pb, w->via2_sr, w->via2_irq, m68k_board_via2_irq);
     machine_serial_connect(cfg, machine_object(), core->scc, false);
 }
 
