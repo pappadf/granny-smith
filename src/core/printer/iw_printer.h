@@ -100,6 +100,12 @@ void iw_printer_end_network_job(iw_printer_t *p, bool abandoned);
 // personality prints on it.
 iw_printer_t *iw_printer_localtalk(void);
 
+// The network pulls the machine's AppleTalk ImageWriter when the machine is
+// plugged in (machine_booted): the printer publishes its name then, never
+// from its constructor or a load.  Later changes of its name or connection
+// are run-time changes, which it pushes itself.
+void iw_printer_network_plug(void);
+
 // Status for the PAP status word and the UI
 bool iw_printer_paper_out(const iw_printer_t *p);
 bool iw_printer_selected(const iw_printer_t *p);

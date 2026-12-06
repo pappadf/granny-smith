@@ -453,6 +453,11 @@ static DEF_GETTER(videoin_attr_connected) {
     return val_bool(vdc ? av_vdc_connected(vdc) : false);
 }
 
+static DEF_GETTER(videoin_attr_capturing) {
+    av_vdc_t *vdc = vdc_self(self);
+    return val_bool(vdc && vdc->clock_on);
+}
+
 static DEF_GETTER(videoin_attr_fields) {
     av_vdc_t *vdc = vdc_self(self);
     return val_uint(8, vdc ? vdc->fields : 0);
@@ -495,19 +500,24 @@ static const member_t videoin_members[] = {
     {.kind = MK_ATTR,
      .name = "source",
      .doc = "Host video source: none | pattern | file | host (webcam)",
-     .attr = {.type = VK_STRING, .get = videoin_attr_source_get, .set = videoin_attr_source_set}    },
+     .attr = {.type = VK_STRING, .get = videoin_attr_source_get, .set = videoin_attr_source_set}},
     {.kind = MK_ATTR,
      .name = "connected",
      .doc = "True when the source reports a signal (drives the DMSD lock status)",
-     .attr = {.type = VK_BOOL, .get = videoin_attr_connected, .set = NULL}                          },
+     .attr = {.type = VK_BOOL, .get = videoin_attr_connected, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "capturing",
+     .flags = M_CAT_ADVANCED,
+     .doc = "True while the guest runs the capture clock: the host camera is attached only then",
+     .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = videoin_attr_capturing, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "fields",
      .doc = "Fields the capture engine has written since power-on",
-     .attr = {.type = VK_UINT, .get = videoin_attr_fields, .set = NULL}                             },
+     .attr = {.type = VK_UINT, .get = videoin_attr_fields, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "pattern",
      .doc = "Select the built-in deterministic test pattern as the source",
-     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = videoin_method_pattern}          },
+     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = videoin_method_pattern}},
     {.kind = MK_METHOD,
      .name = "load",
      .doc = "Load a 640x480 PNG and select it as the source frame",
@@ -537,6 +547,7 @@ const class_desc_t av_videoin_class = {
     .build = &vdc_build,
     .life = &vdc_life,
     .name = "av_digitizer",
+    .role = "video_in",
     .doc = "The video input: a source image or pattern, and captured fields",
     .members = videoin_members,
     .n_members = sizeof(videoin_members) / sizeof(videoin_members[0]),
@@ -571,7 +582,8 @@ av_vdc_t *av_vdc_init(config_t *cfg) {
         object_set_order(vdc->object, OBJ_ORDER_VIDEO_IN);
     }
 
-    platform_video_in_state(vdc->clock_on);
+    // The capture clock's state is host-observed: the platform pulls it when
+    // the machine is booted (`capturing`); only a run-time change is pushed.
 
     LOG(1, "VDC init (SAA7191B + SAA7186, source %s)", vdc_src_name(vdc->src_mode));
     return vdc;
@@ -588,10 +600,8 @@ void av_vdc_load(av_vdc_t *vdc, checkpoint_t *cp) {
         else
             checkpoint_set_error(cp); // the unread block would misalign every later read
     }
-    // Say where the capture clock stands: a restore brings it back running
-    // without a gate transition, and a page reloaded since (or one that ran
-    // another machine) would otherwise keep the wrong camera state.
-    platform_video_in_state(vdc->clock_on);
+    // Where the capture clock stands is pulled by the platform once the
+    // machine is booted (`capturing`): a load tells the host nothing.
 }
 
 void av_vdc_delete(av_vdc_t *vdc) {

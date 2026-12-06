@@ -1169,6 +1169,19 @@ void system_replace_failed(void) {
 
 // Announce a built machine: the running machine was built in place
 // (system_create); what names it from outside the tree changes here.
+// A host-observed boolean of the machine's device with `role`: its `attr`
+// (false when the machine has no such device).
+static bool host_observed(const char *role, const char *attr) {
+    struct object *o = machine_find_role_node(role, 0);
+    const member_t *m = o ? class_find_member(object_class(o), attr) : NULL;
+    if (!m)
+        return false;
+    value_t v = object_attr_get(o, m);
+    bool on = v.kind == VK_BOOL && v.b;
+    value_free(&v);
+    return on;
+}
+
 void system_install(config_t *cfg, bool restored, const struct host_pacing *pacing) {
     GS_ASSERT(global_emulator == cfg);
     s_replacing = false;
@@ -1207,6 +1220,11 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_booted\",\"model\":\"%s\",\"restored\":%s}",
                 cfg->machine->id ? cfg->machine->id : "", restored ? "true" : "false");
     platform_machine_attached();
+    // Host-observed state is pulled now, from the new machine's objects: its
+    // devices push only a run-time change, never from a constructor or a
+    // load.  A machine without the device states it off.
+    platform_video_in_state(host_observed("video_in", "capturing"));
+    platform_audio_in_state(host_observed("audio_in", "listening"));
     // A recording carries on over the new machine: a cut, or its next segment
     recorder_machine_attached(restored);
 }

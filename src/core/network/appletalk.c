@@ -935,6 +935,8 @@ static void atalk_conn_plug_in(atalk_conn_t *c) {
     atalk_ppc_plug(c->ppc);
     atalk_aevt_plug(c->aevt);
     atalk_printer_plug(c->pap);
+    // The machine's AppleTalk ImageWriter: its name is pulled now
+    iw_printer_network_plug();
 }
 
 // Register every timer the connection and the layers above use with its

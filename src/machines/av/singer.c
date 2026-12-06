@@ -808,6 +808,11 @@ static DEF_GETTER(ain_attr_connected) {
     return val_bool(s && singer_ain_connected(s));
 }
 
+static DEF_GETTER(ain_attr_listening) {
+    av_singer_t *s = singer_self(self);
+    return val_bool(s && (s->last_com & SND_IN_EN) != 0);
+}
+
 static DEF_GETTER(ain_attr_gain_get) {
     av_singer_t *s = singer_self(self);
     return val_uint(2, s ? s->ain_gain : 100);
@@ -923,55 +928,61 @@ static const member_t av_audioin_members[] = {
     {.kind = MK_ATTR,
      .name = "source",
      .doc = "Host audio source: none | tone | wav | host (microphone)",
-     .attr = {.type = VK_STRING, .get = ain_attr_source_get, .set = ain_attr_source_set}                                                                                                        },
+     .attr = {.type = VK_STRING, .get = ain_attr_source_get, .set = ain_attr_source_set}},
     {.kind = MK_ATTR,
      .name = "connected",
      .doc = "True when the source reports a signal (the mic-present sense)",
-     .attr = {.type = VK_BOOL, .get = ain_attr_connected, .set = NULL}                                                                                                                          },
+     .attr = {.type = VK_BOOL, .get = ain_attr_connected, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "gain",
      .doc = "Input gain in percent (100 = unity; bring-up level sweeps)",
-     .attr = {.type = VK_UINT, .get = ain_attr_gain_get, .set = ain_attr_gain_set}                                                                                                              },
+     .attr = {.type = VK_UINT, .get = ain_attr_gain_get, .set = ain_attr_gain_set}},
     {.kind = MK_ATTR,
      .name = "advise",
      .doc = "Judge the incoming audio ~1/s (level, clipping, spectrum); needs log.set singer level=1",
-     .attr = {.type = VK_BOOL, .get = ain_attr_advise_get, .set = ain_attr_advise_set}                                                                                                          },
+     .attr = {.type = VK_BOOL, .get = ain_attr_advise_get, .set = ain_attr_advise_set}},
     {.kind = MK_ATTR,
      .name = "monitor",
      .doc = "Log the input level ~1/s; needs the singer category on: log.set singer level=1",
-     .attr = {.type = VK_BOOL, .get = ain_attr_monitor_get, .set = ain_attr_monitor_set}                                                                                                        },
+     .attr = {.type = VK_BOOL, .get = ain_attr_monitor_get, .set = ain_attr_monitor_set}},
+    {.kind = MK_ATTR,
+     .name = "listening",
+     .flags = M_CAT_ADVANCED,
+     .doc = "True while the guest has sound input enabled: the host microphone is attached only then",
+     .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = ain_attr_listening, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "level",
      .doc = "RMS of the last second of input, in int16 counts (the codec's dither floor is ~1)",
-     .attr = {.type = VK_INT, .get = ain_attr_level, .set = NULL}                                                                                                                               },
+     .attr = {.type = VK_INT, .get = ain_attr_level, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "peak",
      .doc = "Peak |sample| of the last second of input, in int16 counts",
-     .attr = {.type = VK_INT, .get = ain_attr_peak, .set = NULL}                                                                                                                                },
+     .attr = {.type = VK_INT, .get = ain_attr_peak, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "samples",
      .doc = "Sample frames pulled from the source since power-on",
-     .attr = {.type = VK_UINT, .get = ain_attr_samples, .set = NULL}                                                                                                                            },
+     .attr = {.type = VK_UINT, .get = ain_attr_samples, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "position",
      .doc = "Playback position in the loaded WAV (frames)",
-     .attr = {.type = VK_UINT, .get = ain_attr_position, .set = NULL}                                                                                                                           },
+     .attr = {.type = VK_UINT, .get = ain_attr_position, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "load",
      .doc = "Inject a PCM16 WAV as the microphone: selects the wav source and feeds it "
-            "from the top to whatever is listening; returns its length in frames",                     .method = {.args = ain_load_args, .nargs = 1, .result = VK_UINT, .fn = ain_method_load}  },
+            "from the top to whatever is listening; returns its length in frames", .method = {.args = ain_load_args, .nargs = 1, .result = VK_UINT, .fn = ain_method_load}},
     {.kind = MK_METHOD,
      .name = "rewind",
      .doc = "Replay the loaded WAV from its start (no reload)",
-     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = ain_method_rewind}                                                                                                           },
+     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = ain_method_rewind}},
     {.kind = MK_METHOD,
      .name = "inject",
      .doc = "Like load, and additionally monitors the file through the host "
-            "speakers (browser) so an audience hears what the guest was fed",                          .method = {.args = ain_load_args, .nargs = 1, .result = VK_UINT, .fn = ain_method_inject}},
+            "speakers (browser) so an audience hears what the guest was fed", .method = {.args = ain_load_args, .nargs = 1, .result = VK_UINT, .fn = ain_method_inject}},
 };
 
 static const class_desc_t av_audioin_class = {
     .name = "av_audio_in",
+    .role = "audio_in",
     .doc = "The audio input: a WAV source, gain, level and injection into the guest",
     .members = av_audioin_members,
     .n_members = sizeof(av_audioin_members) / sizeof(av_audioin_members[0]),
@@ -1138,7 +1149,8 @@ av_singer_t *av_singer_init(config_t *cfg) {
     // with the checkpointed one.
     scheduler_new_cpu_event(cfg->scheduler, &singer_frame_event, s, 0, 0, (uint64_t)(240.0 * 1e9 / 24000.0));
 
-    platform_audio_in_state((s->last_com & SND_IN_EN) != 0);
+    // Sound input's gate is host-observed: the platform pulls it when the
+    // machine is booted (`listening`); only a run-time change is pushed.
 
     // The shared host stream + capture sink (stereo at the codec rate).
     s->open_rate = singer_rate(s);
@@ -1194,7 +1206,6 @@ void av_singer_load(av_singer_t *s, checkpoint_t *cp) {
     }
     if (!s->ain_gain)
         s->ain_gain = 100;
-    platform_audio_in_state((s->last_com & SND_IN_EN) != 0);
     s->open_rate = singer_rate(s);
     audio_out_open(s->open_rate, 2);
 }

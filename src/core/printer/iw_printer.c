@@ -152,6 +152,9 @@ struct iw_printer {
 
 // The printer on LocalTalk: the AppleTalk ImageWriter
 static iw_printer_t *g_localtalk;
+// The machine's AppleTalk ImageWriter, once built: what the network pulls
+// when the machine is plugged in (iw_printer_network_plug)
+static iw_printer_t *g_network;
 
 const class_desc_t iw_printer_class;
 static void process_event(void *source, uint64_t data);
@@ -725,6 +728,11 @@ iw_printer_t *iw_printer_localtalk(void) {
     return g_localtalk;
 }
 
+void iw_printer_network_plug(void) {
+    if (g_network && g_network != g_localtalk)
+        port_attach(g_network, true);
+}
+
 // Change the connection: the job in progress ends with the old one.
 static bool set_connection(iw_printer_t *p, iw_connection_t conn) {
     if (conn == p->set.connection)
@@ -828,7 +836,13 @@ static iw_printer_t *printer_build(struct scheduler *scheduler, scc_t *scc, bool
     interp_setup(p);
     snprintf(p->job.last_outcome, sizeof(p->job.last_outcome), "%s", "");
     settle_connection(p);
-    port_attach(p, true);
+    // A serial printer's lines take their levels (nothing is connected yet);
+    // the AppleTalk ImageWriter publishes nothing from here: the network
+    // pulls its name when the machine is plugged in (machine_booted).
+    if (network)
+        g_network = p;
+    else
+        port_attach(p, true);
     update_status(p);
 
     p->object = object_claim(&iw_printer_class, p, network ? "imagewriter" : "printer",
@@ -915,6 +929,8 @@ void iw_printer_delete(iw_printer_t *p) {
     // calling nothing
     if (p->set.connection == IW_CONN_LOCALTALK)
         port_attach(p, false);
+    if (g_network == p)
+        g_network = NULL;
     object_destroy(&p->object);
     iw_interp_free(&p->interp);
     pdf_writer_free(p->pdf);
