@@ -388,17 +388,10 @@ struct object *object_root(void);
 // a fresh, empty root on the next call.
 void object_root_reset(void);
 
-// Swap the root's class descriptor. Used by root_install to
-// register the top-level root methods while keeping
-// the substrate's lazy-creation contract for object_root() — the
-// initial namespace-only class lives in object.c so early callers
-// don't depend on root install order. After this call the
-// resolver finds members declared on `cls` directly on the root, in
-// addition to any runtime-attached children.
-//
-// Pass NULL to revert to the namespace-only default (used by
-// object_root_reset paths in tests).
-void object_root_set_class(const class_desc_t *cls);
+// Create the root with its class (the process's top-level methods), once,
+// at process start before anything reads object_root().  The root's class
+// is fixed from then on.
+struct object *object_root_create(const class_desc_t *cls);
 
 // === Object lifetime =========================================================
 

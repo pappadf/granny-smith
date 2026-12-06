@@ -21,15 +21,7 @@ __attribute__((weak)) uint32_t platform_current_client(void) {
     return 0;
 }
 
-static int s_held;
-
-void event_hold(int held) {
-    s_held = held;
-}
-
 void event_emitf(event_kind_t kind, const char *fmt, ...) {
-    if (s_held && kind != GS_EVENT_LOG)
-        return;
     char buf[GS_EVENT_MAX];
     va_list ap;
     va_start(ap, fmt);
@@ -41,8 +33,6 @@ void event_emitf(event_kind_t kind, const char *fmt, ...) {
 }
 
 void event_emit_text(event_kind_t kind, const char *event, const char *field, const char *text) {
-    if (s_held && kind != GS_EVENT_LOG)
-        return;
     if (!text)
         text = "";
     size_t n = strlen(text);

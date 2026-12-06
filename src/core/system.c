@@ -169,34 +169,6 @@ void config_release_image(config_t *cfg, image_t *image) {
     }
 }
 
-// Set while system_create builds a machine.  The machine under construction
-// is not the active machine -- it may be built while another one runs -- so a
-// constructor reaches its devices through the cfg it was given, never through
-// the accessors below, which name the ACTIVE machine.  They assert it.
-static bool s_constructing;
-// The machine system_create is building (NULL between builds): what a
-// class's construct reaches the machine's infrastructure through.
-static config_t *s_building;
-
-config_t *system_building(void) {
-    GS_ASSERTF(s_building, "system_building() outside a build");
-    return s_building;
-}
-#define NOT_DURING_CONSTRUCTION()                                                                                      \
-    do {                                                                                                               \
-        if (s_constructing)                                                                                            \
-            construction_misuse(__func__);                                                                             \
-    } while (0)
-
-// The assert handler itself reads the active machine (its backtrace), so the
-// flag is cleared before it runs.
-static void construction_misuse(const char *accessor) {
-    (void)accessor; // unused when asserts compile out
-    s_constructing = false;
-    event_hold(0);
-    GS_ASSERTF(false, "%s() names the active machine; a constructor uses its own cfg", accessor);
-}
-
 // The running machine's input devices, found by role: its ADB bus, else the
 // quadrature mouse and the M0110 keyboard of a compact PAL board.  None on a
 // Lisa (its COPS takes host input through the substrate).
@@ -400,11 +372,10 @@ __attribute__((weak)) void system_reset_devices(void) {
 }
 
 // One accessor for the active machine's subsystem `field`: NULL with no
-// machine, an assert during construction.  Adding a subsystem accessor is
+// machine (the machine being built is the running one).  Adding a subsystem accessor is
 // this one line plus its declaration in system.h.
 #define DEFINE_SUBSYSTEM_ACCESSOR(type, name, field)                                                                   \
     type *name(void) {                                                                                                 \
-        NOT_DURING_CONSTRUCTION();                                                                                     \
         return global_emulator ? global_emulator->field : NULL;                                                        \
     }
 
@@ -417,7 +388,6 @@ DEFINE_SUBSYSTEM_ACCESSOR(cpu_t, system_cpu, cpu) // the 68K main CPU (NULL on P
 // a machine with a main CPU has been built (ctx doubles as the "populated"
 // flag — system_create fills the vtable right after substrate init).
 const struct cpu_debug_if *system_cpu_debug_if(void) {
-    NOT_DURING_CONSTRUCTION();
     if (!global_emulator || !global_emulator->cpu_dbg.ctx)
         return NULL;
     return &global_emulator->cpu_dbg;
@@ -425,7 +395,6 @@ const struct cpu_debug_if *system_cpu_debug_if(void) {
 
 // The active machine configuration (what host-input/object methods act on).
 config_t *system_config(void) {
-    NOT_DURING_CONSTRUCTION();
     return global_emulator;
 }
 
@@ -508,7 +477,6 @@ display_t *system_display_synced(void) {
 // when no machine is booted or the booted machine has no screen (a IIcx with
 // no card seated, or a configuration that plugs no monitor in).
 display_t *system_display(void) {
-    NOT_DURING_CONSTRUCTION();
     config_t *cfg = global_emulator;
     if (!cfg || !cfg->machine)
         return NULL;
@@ -1073,18 +1041,6 @@ static void describe_construction(config_t *cfg) {
     snprintf(d->builtin_monitor, sizeof d->builtin_monitor, "%s", o->builtin_monitor);
 }
 
-// Put the running machine's memory map back after a build selected its own:
-// the aliases memory_map_select derives, plus the access pair the CPU had
-// chosen, which selection resets to supervisor (a 68000 re-picks it only on a
-// mode change).
-static void reselect_active_map(uintptr_t *active_read, uintptr_t *active_write) {
-    memory_map_select(global_emulator ? global_emulator->memory_map : NULL);
-    if (global_emulator) {
-        g_active_read = active_read;
-        g_active_write = active_write;
-    }
-}
-
 // The bracket around every substrate teardown: stop the scheduler so no
 // device callback fires mid-teardown, let the family delete what its
 // construct made beside the engine, then the engine destroys what it built
@@ -1114,6 +1070,9 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     assert(profile->substrate != NULL && profile->substrate->build != NULL);
     assert(opts != NULL && opts->ram_kb != 0);
     assert(checkpoint != NULL || (opts->rom.data != NULL && opts->rom.size != 0)); // a machine has its ROM
+    // One machine at a time: the running one was destroyed first
+    // (system_replace_begin), and this one is built as the running machine.
+    GS_ASSERTF(global_emulator == NULL, "system_create: a machine is running");
 
     config_t *cfg = malloc(sizeof(config_t));
     if (!cfg)
@@ -1125,11 +1084,6 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
         return NULL;
     }
     cfg->build_opts = *opts;
-
-    // The build selects its own memory map (memory_map_init); afterwards the
-    // running machine's goes back exactly as it was, down to the access mode
-    // its CPU had the fast path in.
-    uintptr_t *const active_read = g_active_read, *const active_write = g_active_write;
 
     cfg->machine = profile;
     // Main-CPU architecture tag: derived from the
@@ -1144,31 +1098,20 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // from the checkpoint's description (system_checkpoint_load).
     storage_configure(cfg);
 
+    // The machine being built is the running machine: there is no other.
+    global_emulator = cfg;
+
     // Build the machine (machine_build.h): the family's objects and its own
-    // construct register their object nodes against cfg; the object-model
-    // root that wraps them is installed later, by system_install
-    // (root_install), so the build never touches the root.  A non-zero return
-    // means the machine could not be built (an allocation failure, a resource
-    // gone); tear down whatever was made and report the failure rather than
-    // handing back a half-built config.  Every teardown tolerates a
-    // partially-constructed machine, which is what makes this safe here.
-    s_constructing = true;
-    s_building = cfg;
-    event_hold(1);
+    // construct, in place under `machine`.  A non-zero return means the
+    // machine could not be built (an allocation failure, a resource gone);
+    // tear down whatever was made and report the failure, leaving no
+    // machine.  Every teardown tolerates a partially-constructed machine,
+    // which is what makes this safe here.
     int built = machine_build(cfg, checkpoint, profile->substrate->build,
                               &(machine_build_params_t){.profile = profile, .opts = &cfg->build_opts});
     if (built != 0) {
-        s_constructing = false;
-        s_building = NULL;
-        event_hold(0);
         LOG(0, "Error: failed to construct %s", profile->name);
-        machine_teardown_bracket(cfg);
-        image_table_free(cfg);
-        ejected_free(cfg);
-        machine_nodes_destroy(cfg);
-        machine_parts_free(cfg);
-        free(cfg);
-        reselect_active_map(active_read, active_write);
+        system_destroy(cfg);
         return NULL;
     }
 
@@ -1206,7 +1149,7 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
         break;
     }
 
-    // The `machine.adb.keyboard` object, per machine.  After the substrate
+    // The `machine.input` object, per machine.  After the substrate
     // because it wants the scheduler.
     cfg->host_input = host_input_init(cfg, cfg->scheduler);
 
@@ -1221,19 +1164,10 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
         scheduler_freeze_queue(cfg->scheduler, false);
         cfg->restore_media = NULL;
     }
-    s_constructing = false;
-    s_building = NULL;
-    event_hold(0);
-
-    // The fast-path aliases go back to the active machine's (none: a boot or
-    // a load destroyed it first) until the install step.
-    reselect_active_map(active_read, active_write);
 
     return cfg;
 }
 
-// Set while a replace destroys the running machine (system_replace_begin):
-// what outlives a replace -- a recording -- is kept through the destroy.
 // The indexed nodes the build made (scsi[n], pci_bridge[n]), the last made
 // first; their entries are the engine's.
 static void machine_nodes_destroy(config_t *cfg) {
@@ -1242,7 +1176,20 @@ static void machine_nodes_destroy(config_t *cfg) {
     cfg->n_indexed = 0;
 }
 
+// Set from the start of a replace (system_replace_begin) until it ends in
+// an install or a failure: what outlives a replace -- a recording -- is kept
+// through the destroy of the old machine and of a new one that failed.
 static bool s_replacing;
+
+// Point everything that names the machine at nothing: after a destroy with
+// no machine in its place.
+static void system_forget_machine(void) {
+    GS_ASSERT(global_emulator == NULL);
+    memory_map_select(NULL);
+    // The machine container shows the bare "machine" segment again.
+    machine_set_active_label(NULL);
+    adb_bus_describe(NULL, NULL); // and the input node names no machine's wire
+}
 
 // One machine at a time: a boot or a load that has validated everything it
 // can without a machine announces the replace, then destroys the running
@@ -1250,6 +1197,7 @@ static bool s_replacing;
 // machine, so nothing it holds -- its disks' deltas, its AppleTalk names --
 // can be touched by a build that then fails.
 void system_replace_begin(void) {
+    s_replacing = true;
     config_t *old = global_emulator;
     if (!old)
         return;
@@ -1260,29 +1208,26 @@ void system_replace_begin(void) {
     if (old->scheduler)
         scheduler_stop(old->scheduler);
     checkpoint_quick_wait();
-    s_replacing = true;
     system_destroy(old);
-    s_replacing = false;
-    GS_ASSERT(global_emulator == NULL);
-    memory_map_select(NULL);
-    machine_set_active_label(NULL);
-    adb_bus_describe(NULL, NULL);
+    system_forget_machine();
 }
 
 // A replace whose build failed after the running machine was destroyed:
 // there is no machine, as after a shut-down, and the services that kept
 // their state across the replace release it.
 void system_replace_failed(void) {
+    s_replacing = false;
+    system_forget_machine();
     recorder_machine_gone();
     LOG(0, "No machine: the replacement could not be built");
     event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_shut_down\"}");
 }
 
-// Make a constructed machine the active one.  Everything that names "the
-// active machine" changes here and nowhere else.
+// Announce a built machine: the running machine was built in place
+// (system_create); what names it from outside the tree changes here.
 void system_install(config_t *cfg, bool restored, const struct host_pacing *pacing) {
-    GS_ASSERT(global_emulator == NULL);
-    global_emulator = cfg;
+    GS_ASSERT(global_emulator == cfg);
+    s_replacing = false;
     memory_map_select(cfg->memory_map);
 
     // Label the machine container node with the active model name so the
@@ -1298,13 +1243,8 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     else
         adb_bus_describe(substrate ? substrate->input_label : NULL, substrate ? substrate->input_doc : NULL);
 
-    // Stand up the object-model root: attaches stub classes for
-    // cpu/memory/scheduler/machine/shell/storage so `eval` can read
-    // runtime state.
-    root_install(cfg);
-
-    // The debugger's node and the memory-logpoint hook it owns.
-    debug_activate(cfg->debugger);
+    // The nodes subsystems attach for this machine (root_register_install).
+    root_machine_attach(cfg);
 
     // The new machine takes the AppleTalk cable.  The one it replaced came
     // off it when it was destroyed, its sessions closing as a server sees a
@@ -1317,7 +1257,7 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     if (!restored && checkpoint_machine_dir())
         checkpoint_machine_write_manifest(cfg);
 
-    // A new machine is active: machine.boot and checkpoint.load both end here
+    // A new machine is running: machine.boot and checkpoint.load both end here
     // (machine.restart builds nothing).  The page reloads its object trees on this.
     // The machine runs as the host says from its first frame: a machine is
     // built at the default pacing and given the host's here.
@@ -1345,16 +1285,11 @@ bool system_shut_down(void) {
     // A background checkpoint's write in flight lands before the machine goes.
     checkpoint_quick_wait();
 
-    // Destroyed while still the active machine, as a headless quit does;
     // system_destroy clears the active-machine pointer.  Teardown unplugs it
-    // from the AppleTalk cable and drops its object tree (root_uninstall_if,
+    // from the AppleTalk cable and drops its object tree (root_machine_detach,
     // debug_cleanup, the expansion buses' slot trees).
     system_destroy(old);
-    GS_ASSERT(global_emulator == NULL);
-    memory_map_select(NULL);
-    // The machine container shows the bare "machine" segment again.
-    machine_set_active_label(NULL);
-    adb_bus_describe(NULL, NULL); // and the input node names no machine's wire
+    system_forget_machine();
 
     LOG(1, "Machine shut down");
     event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_shut_down\"}");
@@ -1369,24 +1304,20 @@ void system_destroy(config_t *config) {
     // without one is corrupt: its teardown cannot be found.
     GS_ASSERTF(config->machine != NULL, "system_destroy: config has no machine");
 
-    // Tear down the object-model root before machine teardown so stub
-    // getters cannot dereference half-freed subsystem state.  Use the
-    // _if variant so the destroy of an already-replaced config (e.g.,
-    // after `checkpoint --load` ran system_create(new) before us) does
-    // NOT wipe the just-installed new-cfg stubs.
-    //
-    // Note: rom and vrom are deliberately NOT torn down here. They are
-    // process-scoped singletons (no per-config state); their object nodes
-    // outlive any specific emulator instance and are reclaimed at process
-    // exit. Calling rom_delete here would break checkpoint reload, where
-    // system_destroy(old) runs *after* system_create(new) has already
-    // pinned a fresh emulator that still references the rom object.
-    root_uninstall_if(config);
+    // There is one machine at a time, and this is it (or a build of it that
+    // failed).
+    GS_ASSERT(global_emulator == config);
 
-    // The active machine going with nothing in its place (quit, shut down)
-    // ends a recording: the file is finalised while the machine still exists.
-    // A replace keeps it: the recording carries on over the next machine.
-    if (global_emulator == config && !s_replacing)
+    // Free the nodes subsystems attached for this machine before machine
+    // teardown, so their getters cannot dereference half-freed subsystem
+    // state.  (None on a build that failed: it was never installed.)
+    root_machine_detach();
+
+    // The machine going with nothing in its place (quit, shut down) ends a
+    // recording: the file is finalised while the machine still exists.  A
+    // replace keeps it: the recording carries on over the next machine, or
+    // ends when the replace fails (system_replace_failed).
+    if (!s_replacing)
         recorder_machine_gone();
 
     // The keyboard object goes with the root teardown: it is per machine, and
@@ -1408,20 +1339,11 @@ void system_destroy(config_t *config) {
     image_table_free(config);
     ejected_free(config);
 
-    // The process-global pointer dies with the config it names.  This used to
-    // be every caller's job: five sites remembered and one -- system_checkpoint_load's
-    // failure path, which deliberately restores a DIFFERENT config -- did not,
-    // which is what made the pattern look load-bearing rather than fragile.
-    // `global_emulator` is read from roughly sixty places (system_scheduler,
-    // system_cpu, system_memory, system_is_initialized, machine.c's attribute
-    // getters, checkpoint_machine.c, iop_swim.c), so a caller that forgot left
-    // all of them pointing at freed memory -- and system_is_initialized()
-    // answering true for it.
-    //
-    // The guard matters for a build that failed: it was never installed, so
-    // the global does not name it and must not be cleared.
-    if (global_emulator == config)
-        global_emulator = NULL;
+    // The process-global pointer dies with the config it names: it is read
+    // from roughly sixty places (system_scheduler, system_cpu, system_memory,
+    // system_is_initialized, machine.c's attribute getters), which must not
+    // be left pointing at freed memory.
+    global_emulator = NULL;
 
     machine_nodes_destroy(config);
     machine_parts_free(config);

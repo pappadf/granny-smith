@@ -117,9 +117,4 @@ struct config {
     scsi_t *card_scsi[CARD_SCSI_SLOTS];
 };
 
-// The machine system_create is building, for a class's construct and connect
-// (machine_build.h): its scheduler, memory map and CPU.  Asserts outside a
-// build.
-config_t *system_building(void);
-
 #endif // SYSTEM_INTERNAL_H

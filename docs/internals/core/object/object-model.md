@@ -206,8 +206,9 @@ or `<parent>["<key>"]` — as `meta.path` and the bridge report it. The
 resolver adopts any callback-backed child that was not registered the first
 time it hands one out (`object_entry_at`, `object_entry_by_key`,
 `object_named_child`), so a missed registration costs nothing but the path
-before first use. Reference children (`child.reference`, e.g.
-`screen.source`) get no logical parent.
+before first use. A reference to another object is not a child at all but
+an attribute's value (`machine.screen.source`): it prints as the object's
+own path, and no path continues through it.
 
 A module whose entries are objects of their own keeps them in an **entry
 cache**, `object_cache_t`: entries made on first use by index
@@ -681,20 +682,27 @@ Objects in the tree fall into two camps:
   device's constructor claims (`object_claim`); its constructor is where
   any built-in aliases the subsystem owns get registered.
 
-The cfg-scoped install path (`root_install`) attaches the shell namespace,
-then runs every subsystem's **install hook**: a subsystem registers
-`root_register_install(install, uninstall)` once (storage from
-`files_init`, NuBus and PCI from their object build) and its install
-attaches its own nodes with `root_attach_stub` — `files.images`,
-the expansion slots (under their bridge, or `machine.nubus`) — so the object layer includes no
-subsystem header. It is idempotent for the
-same `cfg` and atomic across cfg changes.  `machine.boot` and
-`checkpoint.load` both validate, then destroy, then build: once everything
-that can be checked without a machine has been, `system_replace_begin`
-destroys the running machine (its tree goes with it), `system_create(new)`
-builds the new one, and `system_install(new)` runs `root_install(new)`.  A
-request that fails validation leaves the running machine's tree, label and
-state untouched; a build that fails after the destroy leaves no machine.
+The root is created once, with its class (the top-level methods), by
+`root_init` at `core_init` time, which also attaches the shell namespace.
+A subsystem whose nodes are not built by the engine registers an **install
+hook** once, `root_register_install(install, uninstall)` (NuBus and PCI,
+from their object build); `system_install` runs every hook
+(`root_machine_attach`) and the install attaches its nodes with
+`root_attach_stub` — the expansion slots, under their bridge or
+`machine.nubus` — so the object layer includes no subsystem header;
+`system_destroy` frees them (`root_machine_detach`).
+
+**One machine at a time.** `machine.boot` and `checkpoint.load` both
+validate, then destroy, then build: once everything that can be checked
+without a machine has been, `system_replace_begin` destroys the running
+machine (its tree goes with it), and `system_create(new)` builds the new one
+in place, as the running machine: there is no second machine, so nothing
+is built beside one, and the accessors that name the running machine
+(`system_scheduler`, `system_memory`, ...) name the one being built.
+`system_install(new)` then announces it (the label, the hooks above, the
+AppleTalk cable, `machine_booted`).  A request that fails validation leaves
+the running machine's tree, label and state untouched; a build that fails
+after the destroy leaves no machine (`machine_shut_down`).
 
 The result is that paths like `machine.cpu.pc` resolve as soon as a machine is
 booted and disappear cleanly when the machine is torn down, without
@@ -832,7 +840,7 @@ the level contract over every model in the registry.
 | A slot's ROM file (`vrom=`/`prom=`, a slot's `rom=`) | The document's, an argument of that slot's card; never written to the offer registries | Unchanged | Unchanged | From the card's part of the checkpoint, which carries the ROM's bytes (a checkpoint restores without the file) |
 | Each display device's monitor (the document's displays; `monitor=`, `video_sense=`) | The document's, an argument of the device: the built-in port's sense code, each card's monitor row and sense code in its slot entry | Unchanged | Unchanged | From the device's part of the checkpoint (a card's from the bus's slot table) |
 | Each NuBus card's declaration ROM: Apple's or its substitute | Decided as the bus seats the card | Unchanged | Unchanged | From the card's part of the checkpoint (Apple's bytes, or nothing for the substitute, which is regenerated) |
-| Object tree | Machine-scoped nodes rebuilt (`root_install`); process singletons (`machine`, `rom`, `vrom`, `prom`, `pacing`, `appletalk`) stay | Untouched | Untouched | Rebuilt |
+| Object tree | Machine-scoped nodes rebuilt (the build engine, `root_machine_attach`); process singletons (`machine`, `rom`, `vrom`, `prom`, `pacing`, `appletalk`) stay | Untouched | Untouched | Rebuilt |
 | AppleTalk network (`appletalk.*`: the AFP server and its shares, the LaserWriter, the program-linking peer, their NBP names) | Host state: untouched, but for the LaserWriter, which restarts (a job in flight and what jobs made permanent go); the new machine plugs into it | Untouched | Untouched | As `machine.boot`: never in a checkpoint. Nor kept across a page reload: the web app saves none of it, and a reloaded page starts with only the default share |
 | The machine's AppleTalk connection (`cfg->atalk`: link state and counters, ATP transactions, its ASP / AFP / ADSP / PPC sessions, forks, Apple events) | New, with no sessions; the old machine's sessions closed | Kept | Kept | Its block restored (enabled flag, link counters, session and ATP transaction numbering), with no sessions: the guest sees a restarted server |
 

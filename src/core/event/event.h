@@ -35,13 +35,6 @@ void event_emit(event_kind_t kind, const char *json);
 #define GS_EVENT_MAX 1024
 void event_emitf(event_kind_t kind, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 
-// While held, STATE and NOTIFY events are dropped (log lines still go out).
-// They describe the active machine, and a machine being built is not it
-// yet: it may never become active.
-// system_create holds them for the build; the install step then announces the
-// new machine (machine_booted), and the page re-reads everything on that.
-void event_hold(int held);
-
 // Emits {"event":<event>,<field>:"<text>"} with `text` JSON-escaped and
 // of any length (a log line, an assertion's expression).
 void event_emit_text(event_kind_t kind, const char *event, const char *field, const char *text);

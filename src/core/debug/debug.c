@@ -734,10 +734,6 @@ static bool current_access_is_supervisor(void) {
     return g_active_write == g_supervisor_write;
 }
 
-// The debug_t whose construction installed g_mem_logpoint_hook; only its
-// teardown clears the hook (debug_init / debug_delete).
-static debug_t *g_mem_hook_owner = NULL;
-
 // Hook invoked from the memory slow path for every access on a logpoint page.
 // Walks the memory-logpoint chain and emits a log line for each one that
 // matches this access.  Cost is O(num memory logpoints) per access on logged
@@ -1801,10 +1797,10 @@ debug_t *debug_init(void) {
     }
 
     // Object-tree binding — instance_data on the debug node and its
-    // collection / mac children is the debug_t* itself.  The node joins the
-    // root, and the memory-logpoint hook is installed, when the machine
-    // becomes the active one (debug_activate): a machine that fails to build
-    // must not touch either.
+    // collection / mac children is the debug_t* itself: machine.debug, the
+    // machine's (never saved).  The machine is built as the running one, so
+    // the node and the process-global memory-logpoint hook are its from
+    // here until debug_cleanup.
     debug->object = object_new(&debug_class, debug, "debug");
     if (debug->object) {
         object_set_order(debug->object, OBJ_ORDER_DEBUG);
@@ -1830,22 +1826,11 @@ debug_t *debug_init(void) {
             if (debug->mac_globals_object)
                 object_attach(debug->mac_object, debug->mac_globals_object);
         }
-    }
-
-    return debug;
-}
-
-void debug_activate(debug_t *debug) {
-    if (!debug)
-        return;
-    if (debug->object) {
-        // machine.debug: the debugger is the machine's (never saved)
         object_attach(machine_object(), debug->object);
     }
-    // The hook is process-global; this instance owns it until another is
-    // activated (see debug_delete).
     g_mem_logpoint_hook = debug_memory_logpoint_hook;
-    g_mem_hook_owner = debug;
+
+    return debug;
 }
 
 // ============================================================================
@@ -1889,22 +1874,8 @@ void debug_cleanup(debug_t *debug) {
     debug->logpoints = NULL;
     debug->pc_logpoints = NULL;
     debug->mem_logpoints = NULL;
-    // The hook is process-global but installed and cleared by cfg-scoped
-    // construction and teardown, and the documented reload order is
-    // system_create(new) THEN system_destroy(old).  Clearing unconditionally
-    // therefore removed the hook the NEW machine had just installed: its
-    // logpoints stayed registered -- pages forced onto the slow path, the
-    // fast-path cost paid -- with nothing to call, so none of them ever fired
-    // and nothing reported it.  root.c guards exactly this shape with
-    // g_installed_cfg (root.c:295-309); this is the same guard, keyed on the
-    // owning instance.  It used to compare the handler instead, which every
-    // instance installs, so the guard was always true and a checkpoint.load
-    // still cleared the new machine's hook: memory logpoints never fired
-    // after a load, even ones added afterwards (#172).
-    if (g_mem_hook_owner == debug) {
-        g_mem_logpoint_hook = NULL;
-        g_mem_hook_owner = NULL;
-    }
+    // The hook is the machine's, and the machine is going.
+    g_mem_logpoint_hook = NULL;
 
     // Free trace log buffer entries
     if (debug->trace_log_buffer) {

@@ -81,7 +81,7 @@ void alias_reset(void);
 // Drop only user aliases, keeping the built-ins.  Tests use this.
 void alias_clear_user(void);
 
-// The `shell.alias` class (alias_class.c), attached by root_install.
+// The `shell.alias` class (alias_class.c), attached by shell_class_register.
 struct class_desc;
 extern const struct class_desc shell_alias_class;
 

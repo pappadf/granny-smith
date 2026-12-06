@@ -117,13 +117,12 @@ void system_set_default_share(const char *path);
 
 // Create an emulator instance for the given machine profile.
 // If checkpoint is non-NULL, device state is restored from that checkpoint.
-// Returns the new config handle, NOT yet the active machine: construction
-// touches nothing outside it (the active-machine pointer, the object root,
-// the machine label).  system_install makes it the active machine.  A boot or
-// a load destroys the running machine first (system_replace_begin): there is
-// one machine at a time.  `opts` carries the construction arguments (see
-// machine_build_opts.h); machine_boot_apply and the checkpoint restore both
-// fill it.
+// There is one machine at a time: a boot or a load destroys the running
+// machine first (system_replace_begin), and the new one is built in place as
+// the running machine.  Returns it, or NULL -- with nothing left of it, and
+// no machine -- when it could not be built.  system_install then announces
+// it.  `opts` carries the construction arguments (see machine_build_opts.h);
+// machine_boot_apply and the checkpoint restore both fill it.
 config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t *opts, checkpoint_t *checkpoint);
 
 // Replacing the machine: announce machine_replacing, stop the running
@@ -135,10 +134,9 @@ void system_replace_begin(void);
 // and emits machine_shut_down.
 void system_replace_failed(void);
 
-// Make a constructed machine the active one -- the active-machine pointer,
-// the object root, the machine label, the machine_booted event.  There must
-// be no active machine (system_replace_begin).  `restored`: the machine came
-// from a checkpoint.  `pacing`: the host's pacing setting, which the machine
+// Announce the machine system_create built -- the machine label, the
+// subsystems' per-machine nodes, the AppleTalk cable, the machine_booted
+// event.  `restored`: the machine came from a checkpoint.  `pacing`: the host's pacing setting, which the machine
 // runs under from its first frame.
 struct host_pacing;
 void system_install(config_t *cfg, bool restored, const struct host_pacing *pacing);

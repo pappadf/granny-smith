@@ -386,8 +386,8 @@ typedef struct {
 void scheduler_perf_take(struct scheduler *s, scheduler_perf_t *out);
 
 // Emit the speed event for the current effective speed, whether or not it
-// changed.  The install step calls it: the speed a machine settled on while it
-// was built was not announced (event_hold).
+// changed.  The install step calls it, so the page hears the new machine's
+// speed after machine_replacing whatever its build announced.
 void scheduler_announce_speed(struct scheduler *s);
 
 // Set the CPU clock frequency in Hz (e.g. 7833600 for Plus, 15667200 for SE/30)

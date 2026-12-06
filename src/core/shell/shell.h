@@ -22,7 +22,7 @@
 // job, or the typed path form -- and the Shell class hands the line to
 // the script engine (gs_lua.h: a command line or a Lua chunk).
 
-// The `shell` class (shell_class.c), attached by root_install.
+// The `shell` class (shell_class.c), attached by root_init.
 struct class_desc;
 extern const struct class_desc shell_class;
 
@@ -39,11 +39,9 @@ void shell_build_prompt(char *buf, size_t buf_size);
 // core_init (core_init.h), which platforms call; idempotent.
 int shell_init(void);
 
-// Attach the `shell` node and its children (alias, command)
-// under the object root as cfg-scoped stubs.  root_install calls it on
-// every install, like the other subsystems' install hooks.
-struct config;
-void shell_class_register(struct config *cfg);
+// Attach the `shell` node and its children (alias, command) under the
+// object root, once, at process start (root_init).
+void shell_class_register(void);
 
 // === Public command primitives (used by the typed object-model bridge) ===
 

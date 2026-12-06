@@ -82,9 +82,9 @@ void object_set_meta(struct object *o, struct object *meta) {
         o->meta_node = meta;
 }
 
-// Root class: namespace-only by default. root_install swaps in a
-// richer class via object_root_set_class() to register the top-level
-// methods.
+// Root class until the process creates the root with its own
+// (object_root_create): namespace-only, for the unit suites that build a
+// tree without the process bootstrap.
 static const class_desc_t emu_root_class_default = {
     .name = "emu",
     .members = NULL,
@@ -99,11 +99,10 @@ struct object *object_root(void) {
     return g_root;
 }
 
-void object_root_set_class(const class_desc_t *cls) {
-    struct object *root = object_root();
-    if (!root)
-        return;
-    root->cls = cls ? cls : &emu_root_class_default;
+struct object *object_root_create(const class_desc_t *cls) {
+    GS_ASSERTF(!g_root, "object_root_create: the root already exists");
+    g_root = object_new(cls ? cls : &emu_root_class_default, NULL, "emu");
+    return g_root;
 }
 
 void object_root_reset(void) {
