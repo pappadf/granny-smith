@@ -364,9 +364,11 @@ void quadra040_teardown(quadra040_t *q) {
 
 void quadra040_restore_lines(config_t *cfg) {
     quadra040_t *q = quadra040_st(cfg);
-    // Re-drive the /SLOTIRQ PA lines + the CA1 aggregate from the restored
-    // mask (build parked them at the inactive level).
-    slot_irq_redrive(quadra040_st(cfg)->core.via2, q->slot_pa_mask);
+    // The /SLOTIRQ aggregate's mask is what the restored VIA2 port-A pins
+    // say (the sources' levels are their own state, put back silently), and
+    // the PA lines and CA1 are driven from it.
+    q->slot_pa_mask = slot_irq_mask_from_via(q->core.via2);
+    slot_irq_redrive(q->core.via2, q->slot_pa_mask);
     // A NuBus-controller error pending at save time keeps requesting level 7.
     if (q->yancc && yancc_err_irq(q->yancc))
         m68k_board_update_ipl(cfg, M68K_BOARD_IRQ_NMI, true);

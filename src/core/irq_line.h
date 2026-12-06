@@ -18,10 +18,13 @@
 // adopt it device by device, checking the consumer.
 //
 // fn and ctx are host pointers: an irq_line_t sits AFTER a device's
-// checkpointed POD prefix.  Its level is then not in the checkpoint, so a
-// device recomputes it on restore (irq_line_set from a level that starts
-// false re-asserts a high one), and irq_line_force re-drives a level the
-// consumer must hear even if it has not changed (binding a callback late).
+// checkpointed POD prefix.  The level is the driver's state: a load puts it
+// back with irq_line_restore (saved, or derived from the registers it
+// follows), which never calls the consumer -- the consumer's own copy of
+// the level (an IPL resolver's source bits, a VIA's input pin) is its own
+// saved state.  Binding (the board's connect) drives nothing either: at
+// build every line is at its idle level, which is where every consumer
+// starts.
 
 #ifndef IRQ_LINE_H
 #define IRQ_LINE_H
@@ -39,7 +42,7 @@ typedef struct irq_line {
     bool level; // the level last driven
 } irq_line_t;
 
-// Binds the consumer; does not drive the level (see irq_line_force)
+// Binds the consumer; does not drive the level
 static inline void irq_line_bind(irq_line_t *l, irq_fn fn, void *ctx) {
     l->fn = fn;
     l->ctx = ctx;
@@ -54,11 +57,9 @@ static inline void irq_line_set(irq_line_t *l, bool level) {
         l->fn(l->ctx, level);
 }
 
-// Drives `level` and tells the consumer whether or not it changed
-static inline void irq_line_force(irq_line_t *l, bool level) {
+// Puts back the level a load restored, without calling the consumer
+static inline void irq_line_restore(irq_line_t *l, bool level) {
     l->level = level;
-    if (l->fn)
-        l->fn(l->ctx, level);
 }
 
 #endif // IRQ_LINE_H

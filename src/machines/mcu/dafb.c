@@ -139,11 +139,14 @@ struct dafb {
 // Video IRQ (level: status & enable)
 // ============================================================
 
-static void update_irq(dafb_t *dafb) {
+static bool irq_active(const dafb_t *dafb) {
     uint32_t enable = dafb->regs[SWATCH_INTR_ENABLE >> 2];
     uint32_t status = dafb->regs[SWATCH_INTR_STATUS >> 2];
-    bool active = (enable & status & 0x7u) != 0;
-    irq_line_set(&dafb->irq, active);
+    return (enable & status & 0x7u) != 0;
+}
+
+static void update_irq(dafb_t *dafb) {
+    irq_line_set(&dafb->irq, irq_active(dafb));
 }
 
 // ============================================================
@@ -765,13 +768,12 @@ void dafb_load(dafb_t *dafb, checkpoint_t *cp) {
     else
         reconfigure(dafb);
     // ...and the INTERRUPT LEVEL, which is derived from the register file
-    // exactly as the descriptor is.  `irq.level` is not in the stream (it
-    // is an output, not state), so it starts false; a checkpoint taken
-    // with SWATCH_INTR_STATUS & _ENABLE non-zero has to re-assert it here,
-    // or the level is lost -- and irq_line_set's edge filter means a
-    // later status change may not re-raise it either.  The
-    // Quadra's whole VBL chain hangs off this level.
-    update_irq(dafb);
+    // exactly as the descriptor is: put back, not driven -- the board's
+    // /SLOTIRQ aggregate takes its copy from the VIA2 pins it drives, which
+    // are VIA2's saved state.  Without it irq_line_set's edge filter would
+    // miss the next status change.  The Quadra's whole VBL chain hangs off
+    // this level.
+    irq_line_restore(&dafb->irq, irq_active(dafb));
 }
 
 static display_t *dafb_fb_resolve(void *owner) {
@@ -813,7 +815,6 @@ void dafb_set_irq_callback(dafb_t *dafb, dafb_irq_cb cb, void *context) {
     if (!dafb)
         return;
     irq_line_bind(&dafb->irq, cb, context);
-    irq_line_force(&dafb->irq, dafb->irq.level);
 }
 
 // Apple maps the extended-sense monitors into the bottom of the normal sense
@@ -901,7 +902,7 @@ void dafb_reset(dafb_t *dafb) {
     ramdac_seq_init(&dafb->dac, 0);
     dafb->clock_hz = 0;
     dafb->timing_valid = false;
-    irq_line_force(&dafb->irq, false); // reset drops the line, told unconditionally
+    irq_line_set(&dafb->irq, false); // reset drops the line
     // ...and the presentation state that is DERIVED from those registers.
     // Zeroing the register file is not a reset of the chip if the descriptor
     // it produced survives.  The Swatch comes out of /RESET with sync off,

@@ -571,7 +571,7 @@ void mace_reset(mace_t *m) {
     m->tx_len = 0;
     m->tx_held = false;
     rx_flush(m);
-    irq_line_force(&m->irq, false);
+    irq_line_set(&m->irq, false);
 }
 
 mace_t *mace_init(void) {
@@ -584,7 +584,7 @@ mace_t *mace_init(void) {
 
 void mace_restore(mace_t *m, checkpoint_t *cp) {
     MACE_CP_FIELDS(system_read_checkpoint_data, cp, m);
-    irq_line_force(&m->irq, (m->ir & (uint8_t)~m->imr) != 0); // re-drive the restored level
+    irq_line_restore(&m->irq, (m->ir & (uint8_t)~m->imr) != 0); // the level follows the registers
 }
 
 void mace_delete(mace_t *m) {
@@ -597,7 +597,6 @@ void mace_checkpoint(const mace_t *m, checkpoint_t *cp) {
 
 void mace_set_irq(mace_t *m, irq_fn fn, void *ctx) {
     irq_line_bind(&m->irq, fn, ctx);
-    irq_line_force(&m->irq, (m->ir & (uint8_t)~m->imr) != 0); // the consumer hears the current level
 }
 
 void mace_set_ops(mace_t *m, const mace_ops_t *ops, void *ctx) {

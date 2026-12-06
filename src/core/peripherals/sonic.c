@@ -564,8 +564,6 @@ void sonic_checkpoint(sonic_t *s, checkpoint_t *cp) {
 
 void sonic_set_irq_callback(sonic_t *s, sonic_irq_cb cb, void *context) {
     irq_line_bind(&s->irq, cb, context);
-    if (s->irq.level)
-        irq_line_force(&s->irq, true); // re-drive the level after (re)binding
 }
 
 void sonic_set_memory_port(sonic_t *s, const dma_mem_port_t *port) {
