@@ -51,7 +51,8 @@ function bays(
   const byRole: Record<string, string[]> = {};
   for (const b of list) {
     (byRole[b.role] ??= []).push(b.bay);
-    bridge.reply(`${b.bay}.type`, b.type);
+    // An enum attribute: the bridge answers {enum, index}, as the core does.
+    bridge.reply(`${b.bay}.type`, { enum: b.type, index: b.type === 'cd' ? 2 : 1 });
     bridge.reply(`${b.bay}.unit`, b.unit);
     bridge.reply(`${b.bay}.position`, b.position);
     bridge.reply(`${b.bay}.present`, b.present);

@@ -20,7 +20,7 @@ import {
 } from '@/lib/media';
 import { images, type MountInfo } from '@/state/images.svelte';
 import { findRole } from '@/lib/objectFind';
-import { isTaggedObject } from '@/lib/taggedValue';
+import { isTaggedEnum, isTaggedObject } from '@/lib/taggedValue';
 
 // The running machine's floppy drives, by their paths: the drives it was
 // built with, which is what its configuration asked for (a position left
@@ -75,10 +75,11 @@ export interface MachineDevice {
 // The bay roles that take a hard disk or a disc (floppy drives are their own).
 const STORAGE_ROLES = ['scsi_device', 'ata_device', 'disk'];
 
-// What a bay takes, from its `type` ("hd" or "cd"), or null for anything
-// else.
+// What a bay takes, from its `type` (an enum: {enum: "hd" | "cd", index}
+// over the bridge, or its name), or null for anything else.
 function bayType(t: unknown): 'hd' | 'cd' | null {
-  return t === 'hd' || t === 'cd' ? t : null;
+  const name = isTaggedEnum(t) ? t.enum : t;
+  return name === 'hd' || name === 'cd' ? name : null;
 }
 
 // Every storage bay of the running machine, in tree order: [] with none.
