@@ -13,8 +13,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-LOG_USE_CATEGORY_NAME("ckpt");
-
 struct consistency_entry {
     const line_t *line; // a watched line, or NULL for an invariant
     consistency_fn fn;
@@ -28,6 +26,8 @@ struct consistency {
 };
 
 #ifndef GS_FAST
+LOG_USE_CATEGORY_NAME("ckpt");
+
 static void add(struct config *cfg, struct consistency_entry entry) {
     if (!cfg)
         return;

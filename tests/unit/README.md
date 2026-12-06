@@ -119,6 +119,7 @@ suite can add one with `STUBS` or drop one with `OMIT_STUBS`.
 | `stub_cpu.c` | | `cpu_set_an()`, `cpu_set_pc()` |
 | `stub_debugger.c` | isolated, cpu | No-op debugger hooks (`debugger_init()`, `debug_break_and_trace()`, ...) |
 | `stub_display_class.c` | | `display_attach_video_node()` / `display_detach_video_node()`, for a device linked without the framebuffer object |
+| `stub_engine.c` | all | Weak fallbacks for the build engine's and the machine's lookups, so a suite that builds a device on its own links without the engine |
 | `stub_lisa_mmu.c` | cpu | The Lisa segment-MMU entry points the real `memory.c` slow path calls |
 | `stub_machine_object.c` | | `machine_object()` alone, for `none` suites that do not link `stub_system.c` |
 | `stub_memory.c` | isolated | No-op memory access, for tests that do not use real memory |
