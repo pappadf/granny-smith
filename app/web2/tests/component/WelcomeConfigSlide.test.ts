@@ -44,10 +44,32 @@ vi.mock('@/bus/emulator', async (importOriginal) => {
         return t ?? null;
       }
       if (path === 'machine.boot') return true;
-      if (path === 'machine.attach_media') return { bus: a[0], id: a[1], label: '' };
-      // find role=floppy_drive: one drive, as an object reference
-      if (path === 'find')
-        return [{ object: 'floppy_drive', name: '', path: 'machine.floppy.drive[0]' }];
+      // The booted Plus: one floppy drive and its SCSI CD-ROM drive's bay at
+      // ID 3, each an object reference that find answers by role.
+      if (path === 'machine.id') return 'plus';
+      if (path === 'find') {
+        const role = (args as { role?: string } | undefined)?.role;
+        if (role === 'floppy_drive')
+          return [{ object: 'floppy_drive', name: '', path: 'machine.floppy.drive[0]' }];
+        if (role === 'scsi_device')
+          return [{ object: 'scsi_device', name: '', path: 'machine.scsi.bus.device[3]' }];
+        return [];
+      }
+      if (path.startsWith('machine.scsi.bus.device[3].')) {
+        const member = path.slice('machine.scsi.bus.device[3].'.length);
+        if (member === 'type') return 'cdrom';
+        if (member === 'unit') return 3;
+        if (member === 'present') return false;
+        if (member === 'insert') return true;
+        if (member === 'position') {
+          const bus = (
+            helper.tree('plus') as {
+              storage: { id: string; label: string; units: { unit: number; label: string }[] }[];
+            }
+          ).storage.find((b) => b.id === 'scsi')!;
+          return `${bus.label} · ${bus.units.find((u) => u.unit === 3)!.label}`;
+        }
+      }
       if (path.startsWith('machine.floppy.drive[')) return true;
       return null;
     },
@@ -275,8 +297,8 @@ describe('WelcomeConfigSlide: storage', () => {
       [...toasts.active, ...toasts.queued].some((t) => t.msg.includes('no hard disk at')),
     ).toBe(true);
     await waitFor(() => {
-      const attach = fake.calls.find((x) => x.path === 'machine.attach_media');
-      expect(attach?.args).toEqual(['scsi', 3, 'cd', '/opfs/images/cd/system7.iso']);
+      const attach = fake.calls.find((x) => x.path === 'machine.scsi.bus.device[3].insert');
+      expect(attach?.args).toEqual(['/opfs/images/cd/system7.iso']);
     });
     expect(fake.calls.some((x) => x.path === 'machine.floppy.drive[0].insert')).toBe(true);
   });

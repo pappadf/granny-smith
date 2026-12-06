@@ -32,7 +32,11 @@
   m.push({
     kind: 'value',
     job: 2,
-    json: [{ object: 'image', name: 'image', path: 'machine.scsi.bus.device[0].image' }, 'System.dsk', 42],
+    json: [
+      { object: 'image', name: 'image', path: 'machine.scsi.bus.device[0].image' },
+      'System.dsk',
+      42,
+    ],
   });
   m.push({ kind: 'job_end', job: 2 });
   m.command('machine.cpu.frob', [
