@@ -67,15 +67,20 @@ LOG_USE_CATEGORY_NAME("board");
 // I/O island
 // ============================================================
 
-// The Ariel as the island's colour-DAC device (the VDAC row), its context cfg.
+// The Ariel as the island's colour-DAC device (the VDAC row), its context the
+// board.
 static uint8_t v8_ariel_dev_read(void *dev, uint32_t off) {
-    return v8_ariel_read((config_t *)dev, off);
+    return v8_ariel_read((v8_state_t *)dev, off);
 }
 static uint8_t v8_ariel_dev_peek(void *dev, uint32_t off) {
-    return v8_ariel_peek((config_t *)dev, off);
+    return v8_ariel_peek((v8_state_t *)dev, off);
 }
 static void v8_ariel_dev_write(void *dev, uint32_t off, uint8_t value) {
-    v8_ariel_write((config_t *)dev, off, value);
+    v8_ariel_write((v8_state_t *)dev, off, value);
+}
+
+v8_state_t *v8_board_of(config_t *cfg) {
+    return machine_built_child(cfg, machine_object(), "board");
 }
 static const memory_interface_t v8_ariel_iface = {
     .read_uint8 = v8_ariel_dev_read,
@@ -89,18 +94,18 @@ static const memory_interface_t v8_ariel_iface = {
 // SWIM, the Ariel at the VDAC row and the V8 registers at the RBV row.
 
 // Bind the devices the island routes to.
-static void v8_io_bind(config_t *cfg) {
-    v8_state_t *st = v8_st(cfg);
+static void v8_io_bind(v8_state_t *st) {
+    config_t *cfg = st->cfg;
     board_io_t *io = &st->io;
     m68k_board_io_install(io, cfg, &v8_ops(cfg)->desc);
     io->window_base = V8_ISLAND_BASE; // the island is mapped here, not at the ROM space's end
-    board_io_bind_port(io, BOARD_DEV_VIA1, v8_st(cfg)->core.via1, &via_reg_port);
-    board_io_bind_port(io, BOARD_DEV_SCC, v8_st(cfg)->core.scc, &scc_reg_port);
-    board_io_bind_port(io, BOARD_DEV_SCSI, v8_st(cfg)->devs.scsi, &ncr5380_reg_port);
+    board_io_bind_port(io, BOARD_DEV_VIA1, st->core.via1, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCC, st->core.scc, &scc_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCSI, st->devs.scsi, &ncr5380_reg_port);
     board_io_bind_port(io, BOARD_DEV_ASC, st->devs.asc, &asc_reg_port);
-    board_io_bind_port(io, BOARD_DEV_FLOPPY, v8_st(cfg)->devs.floppy, &floppy_reg_port);
+    board_io_bind_port(io, BOARD_DEV_FLOPPY, st->devs.floppy, &floppy_reg_port);
     board_io_bind_port(io, BOARD_DEV_RBV, st->devs.rbv, &rbv_reg_port);
-    board_io_bind_dev(io, BOARD_DEV_VDAC, cfg, &v8_ariel_iface);
+    board_io_bind_dev(io, BOARD_DEV_VDAC, st, &v8_ariel_iface);
 }
 
 // ============================================================
@@ -119,8 +124,7 @@ static uint8_t *v8_pcb_at(v8_state_t *st, uint32_t off) {
 // The 10 MB RAM space as the decoded size bits place it, for one page (the
 // claim's resolve): nothing until the first decode.
 static void v8_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    config_t *cfg = owner;
-    v8_state_t *st = v8_st(cfg);
+    v8_state_t *st = owner;
     *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
     if (!st->ram_decoded)
         return;
@@ -141,8 +145,8 @@ static void v8_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, decode
 }
 
 // Decode the 10 MB RAM space as the size bits in `exp` place it (MMU-off view).
-static void v8_map_ram_decode(config_t *cfg, uint8_t exp) {
-    v8_state_t *st = v8_st(cfg);
+static void v8_map_ram_decode(v8_state_t *st, uint8_t exp) {
+    config_t *cfg = st->cfg;
     st->ram_exp = exp;
     st->ram_decoded_exp = exp;
     st->ram_decoded = true;
@@ -151,8 +155,10 @@ static void v8_map_ram_decode(config_t *cfg, uint8_t exp) {
 
 // Overlay drop: RAM at zero, as the size bits currently decode (the overlay
 // turns both ROM windows direct itself; its alias is the 32-bit ROM space).
+// The overlay hands its hooks the machine.
 static void v8_map_ram(config_t *cfg) {
-    v8_map_ram_decode(cfg, rbv_exp(v8_st(cfg)->devs.rbv));
+    v8_state_t *st = v8_board_of(cfg);
+    v8_map_ram_decode(st, rbv_exp(st->devs.rbv));
 }
 
 // The overlay's change hook: a drop decodes the RAM space (an arm leaves it
@@ -167,26 +173,27 @@ static void v8_overlay_changed(config_t *cfg, bool armed) {
 // (unless the ROM overlay still owns the bottom of it; the drop decodes then).
 static void v8_ram_reg_written(void *ctx, uint32_t word) {
     uint8_t value = (uint8_t)word;
-    config_t *cfg = (config_t *)ctx;
-    v8_state_t *st = v8_st(cfg);
+    v8_state_t *st = ctx;
+    config_t *cfg = st->cfg;
     LOG(2, "%s RAM decode register = $%02X (pc=%08X)", v8_ops(cfg)->desc.chipset, value, cpu_get_pc(cfg->cpu));
     st->ram_exp = value;
     if (!st->overlay.armed)
-        v8_ops(cfg)->map_ram_decode(cfg, value);
+        v8_ops(cfg)->map_ram_decode(st, value);
 }
 
 // The LC's map select (v8_board_t.map_select): RvDataB bit 3 clear decodes
 // the 24-bit map, the address bus's top byte ignored; set, all 32 lines.  The
 // CPU's decode as the RAM claim's owner declares it (its cpu_decode).
 static void v8_cpu_decode(void *owner, uint32_t *addr_mask, memory_bus_err_window_t *win) {
-    config_t *cfg = owner;
+    v8_state_t *st = owner;
     (void)win; // the board's window in either map
-    if (v8_board(cfg)->map_select && !v8_st(cfg)->map32)
+    if (v8_board(st->cfg)->map_select && !st->map32)
         *addr_mask = 0x00FFFFFFu;
 }
 
 // The map select latched: the CPU reads its decode again.
-static void v8_apply_map_select(config_t *cfg) {
+static void v8_apply_map_select(v8_state_t *st) {
+    config_t *cfg = st->cfg;
     if (v8_board(cfg)->map_select)
         memory_cpu_decode_changed(cfg->memory_map);
 }
@@ -194,16 +201,16 @@ static void v8_apply_map_select(config_t *cfg) {
 // RvDataB written: the board latches the map select and decodes by it.
 static void v8_datab_written(void *ctx, uint32_t word) {
     uint8_t value = (uint8_t)word;
-    config_t *cfg = ctx;
-    v8_st(cfg)->map32 = (value & V8_DATAB_MAP32) != 0;
-    v8_apply_map_select(cfg);
+    v8_state_t *st = ctx;
+    st->map32 = (value & V8_DATAB_MAP32) != 0;
+    v8_apply_map_select(st);
 }
 
 // Split the configured total into the SIMM bank and the soldered RAM and lay
 // out the host buffer (see the file header).
-static int v8_ram_layout(config_t *cfg) {
+static int v8_ram_layout(v8_state_t *st) {
+    config_t *cfg = st->cfg;
     const v8_board_t *b = v8_board(cfg);
-    v8_state_t *st = v8_st(cfg);
     uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
     uint32_t total = cfg->ram_size;
     st->pcb_size = b->pcb_ram;
@@ -227,9 +234,9 @@ static int v8_ram_layout(config_t *cfg) {
 // Memory layout
 // ============================================================
 
-static void v8_memory_layout_init(config_t *cfg) {
+static void v8_memory_layout_init(v8_state_t *st) {
+    config_t *cfg = st->cfg;
     const v8_board_t *b = v8_board(cfg);
-    v8_state_t *st = v8_st(cfg);
 
     // The I/O island, once.  It does NOT repeat at $50F40000: the VRAM window
     // is there (empty on the Eagle), and the ROM tells a VISA-lineage decoder
@@ -238,7 +245,7 @@ static void v8_memory_layout_init(config_t *cfg) {
     memory_map_add(cfg->memory_map, V8_ISLAND_BASE, V8_ISLAND_SIZE, "I/O", &st->io_interface, &st->io);
 
     // The RAM space, decoded by the size bits
-    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = st,
                                                     .base = 0,
                                                     .size = V8_RAM_SPACE,
                                                     .level = 1,
@@ -302,27 +309,27 @@ const v8_chip_ops_t v8_chip_ops = {
 
 // VIA1 port A: PA5 is the floppy head select.  (Port B carries the Egret or
 // Cuda handshake and the shift register its bytes: the companion's.)
+// Context: the board.
 static void v8_via1_pa(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
-    config_t *cfg = (config_t *)context;
-    floppy_set_sel_signal(v8_st(cfg)->devs.floppy, (output & 0x20) != 0);
+    v8_state_t *st = context;
+    floppy_set_sel_signal(st->devs.floppy, (output & 0x20) != 0);
 }
 
 // MonP depth field -> the built-in video.
 static void v8_rbv_mode(void *context, uint32_t depth_code) {
-    v8_video_set_depth((config_t *)context, (int)depth_code);
+    v8_video_set_depth((v8_state_t *)context, (int)depth_code);
 }
 
 // MonP RvVIDOff -> the built-in video switched off or on.
 static void v8_rbv_blank(void *context, bool video_off) {
-    v8_video_set_blank((config_t *)context, video_off);
+    v8_video_set_blank((v8_state_t *)context, video_off);
 }
 
-// The family's own checkpoint block: overlay state, the decoded size bits
-// and the video.
+// The board's block: overlay state, the decoded size bits and the video.
 static void part_save_v8(void *obj, checkpoint_t *cp) {
-    config_t *cfg = (config_t *)obj;
-    v8_state_t *st = v8_st(cfg);
+    v8_state_t *st = obj;
+    config_t *cfg = st->cfg;
     uint8_t armed = st->overlay.armed ? 1 : 0;
     system_write_checkpoint_data(cp, &armed, 1);
     system_write_checkpoint_data(cp, &st->ram_exp, 1);
@@ -335,14 +342,14 @@ static void part_save_v8(void *obj, checkpoint_t *cp) {
     if (st->pcb_hidden)
         system_write_checkpoint_data(cp, st->pcb_hidden, st->pcb_size - (V8_RAM_SPACE - 8 * MB));
     if (v8_ops(cfg)->checkpoint)
-        v8_ops(cfg)->checkpoint(cfg, cp);
-    v8_video_checkpoint(cfg, cp);
+        v8_ops(cfg)->checkpoint(st, cp);
+    v8_video_checkpoint(st, cp);
 }
 
 // Load the board's block over the board as built.
 static void part_load_v8(void *obj, checkpoint_t *cp) {
-    config_t *cfg = (config_t *)obj;
-    v8_state_t *st = v8_st(cfg);
+    v8_state_t *st = obj;
+    config_t *cfg = st->cfg;
     uint8_t armed = 1;
     system_read_checkpoint_data(cp, &armed, 1);
     system_read_checkpoint_data(cp, &st->ram_exp, 1);
@@ -356,13 +363,13 @@ static void part_load_v8(void *obj, checkpoint_t *cp) {
     if (st->pcb_hidden)
         system_read_checkpoint_data(cp, st->pcb_hidden, st->pcb_size - (V8_RAM_SPACE - 8 * MB));
     if (v8_ops(cfg)->restore)
-        v8_ops(cfg)->restore(cfg, cp);
-    v8_video_restore(cfg, cp);
+        v8_ops(cfg)->restore(st, cp);
+    v8_video_restore(st, cp);
     // The board's own decode follows what was just read: the overlay's pages
     // and the RAM space are stale, and the CPU decode follows the map latch
     m68k_board_overlay_loaded(&st->overlay, armed != 0);
     memory_decode_changed(cfg->memory_map, 0, v8_ops(cfg)->ram_space);
-    v8_apply_map_select(cfg);
+    v8_apply_map_select(st);
 }
 
 // ============================================================
@@ -371,7 +378,35 @@ static void part_load_v8(void *obj, checkpoint_t *cp) {
 
 static const object_life_t v8_board_life = {.save = part_save_v8, .load = part_load_v8};
 
+// The board's own state, built empty: the family's construct lays out its
+// decode once the devices it decodes exist (v8_construct).
+static void *v8_board_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    v8_state_t *st = calloc(1, sizeof(*st));
+    if (!st) {
+        LOG(0, "Error: out of memory allocating the board state for %s", cfg->machine->name);
+        return NULL;
+    }
+    st->cfg = cfg;
+    return st;
+}
+
+// What the board holds that the engine does not build: the video's buffers
+// and its node, the soldered RAM's hidden half.  v8_teardown has released
+// them already on a machine that was torn down.
+static void v8_board_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    v8_state_t *st = state;
+    v8_video_teardown(st);
+    free(st->pcb_hidden);
+    free(st);
+}
+
+static const object_build_ops_t v8_board_build = {.construct = v8_board_construct, .destroy = v8_board_destroy};
+
 static const class_desc_t v8_board_class = {
+    .build = &v8_board_build,
     .name = "v8_board",
     .doc = "The V8 / Sonora decoder: the RAM decode and map select, the ROM overlay, the I/O island and the video",
     .life = &v8_board_life,
@@ -384,8 +419,15 @@ static void v8_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const v8_board_t *b = (const v8_board_t *)p->profile->board;
     const v8_chip_ops_t *ops = b->kind == V8_KIND_SONORA ? &sonora_chip_ops : &v8_chip_ops;
-    m68k_board_core_children(e, p, &ops->desc, 0);
-    object_emit_with(e, "board", &v8_board_class, &machine_board_build_ops, 0, NULL);
+    // The machine-ID strap on VIA1 PA6/PA4/PA2/PA1 (a pin the strap holds
+    // low is tied low; the others idle high), and VIA1's timers from the CPU
+    // clock exactly
+    m68k_board_core_children_vias(e, p, &ops->desc, 0,
+                                  &(m68k_core_vias_t){
+                                      .via1_strap_low = {(uint8_t)(~b->id_strap & 0x56u), 0},
+                                        .exact_clock = true
+    });
+    object_emit_child(e, "board", &v8_board_class, NULL);
     // ADB, the Combo's 5380, the sound block (an ASC subset), SWIM and the
     // Egret or Cuda companion, as the IIsi builds them; the pseudo-VIA2, its
     // MonP sense lines strapped with the monitor (a built-in CRT's own strap)
@@ -399,35 +441,22 @@ static void v8_children(const void *params, struct object_emit *e) {
     rbv_board_children(e, &spec, RBV_VARIANT_V8, sense, drives);
 }
 
-// The decoder's own work once the core exists: the machine-ID strap, the RAM
-// layout, the devices it shares with the IIsi, the video and the pseudo-VIA2,
-// the PMMU, the I/O island.
+// The decoder's own work once the core exists: the board's typed pointers to
+// the core and the devices it shares with the IIsi, the RAM layout, the video,
+// the PMMU's strap and the memory map.  The family keeps no state of its own:
+// the machine node's family data is its board.
 static void *v8_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
-    const v8_board_t *b = v8_board(cfg);
     const v8_chip_ops_t *ops = v8_ops(cfg);
-    v8_state_t *st = calloc(1, sizeof(*st));
-    if (!st) {
-        LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return NULL;
-    }
-    cfg->machine_context = st;
+    v8_state_t *st = machine_built_child(cfg, self, "board");
     m68k_board_core_construct(cfg, self, &st->core);
     rbv_board_construct(cfg, self, &st->devs);
-    via_set_exact_clock(st->core.via1, cfg->machine->freq);
 
-    // Machine-ID strap on PA6/PA4/PA2/PA1; CA1/CB1 idle high.
-    static const uint8_t id_pins[] = {6, 4, 2, 1};
-    for (size_t i = 0; i < sizeof id_pins; i++)
-        via_input(v8_st(cfg)->core.via1, 0, id_pins[i], (b->id_strap >> id_pins[i]) & 1);
-    via_input_c(v8_st(cfg)->core.via1, 0, 0, 1);
-    via_input_c(v8_st(cfg)->core.via1, 1, 0, 1);
-
-    if (ops->ram_layout(cfg) != 0)
+    if (ops->ram_layout(st) != 0)
         return NULL;
 
     // The pseudo-VIA2's video, its MonP sense lines strapped with the monitor
-    if (v8_video_init(cfg, cfg->build_opts.builtin_sense) != 0) {
+    if (v8_video_init(st, cfg->build_opts.builtin_sense) != 0) {
         LOG(0, "Error: out of memory constructing the %s video", v8_ops(cfg)->desc.chipset);
         return NULL;
     }
@@ -441,25 +470,21 @@ static void *v8_construct(struct object *self, const void *params, config_t *cfg
                                              .fault_hi = ops->desc.rom_base,
                                              .icache_hold = true});
 
-    v8_io_bind(cfg);
-    ops->memory_layout_init(cfg);
-
-    // The map RvDataB selects at its reset value (a load replaces the latch)
-    st->map32 = (rbv_datab(st->devs.rbv) & V8_DATAB_MAP32) != 0;
-    v8_apply_map_select(cfg);
-    board_io_validate(&st->io, cfg->machine->id);
+    ops->memory_layout_init(st);
     cfg->debugger = debug_init();
     return st;
 }
 
-// The 68k core's wiring with the decoder's VIA1 port A, the devices the RBV
-// boards share, the pseudo-VIA2's outputs; the cold-boot IRQ/IPL state.
+// The island's chips, the 68k core's wiring with the decoder's VIA1 port A,
+// the devices the RBV boards share, the pseudo-VIA2's outputs and the map it
+// selects; the cold-boot IRQ/IPL state.
 static void v8_connect(struct object *self, config_t *cfg) {
-    (void)self;
     const v8_chip_ops_t *ops = v8_ops(cfg);
     const v8_board_t *b = v8_board(cfg);
-    m68k_board_core_connect(cfg, &v8_st(cfg)->core, &(m68k_board_wiring_t){.via1_pa = v8_via1_pa});
-    v8_state_t *st = v8_st(cfg);
+    v8_state_t *st = machine_built_child(cfg, self, "board");
+    v8_io_bind(st);
+    board_io_validate(&st->io, cfg->machine->id);
+    m68k_board_core_connect(cfg, &st->core, &(m68k_board_wiring_t){.board = st, .via1_pa = v8_via1_pa});
     rbv_board_connect(cfg, &st->devs, st->core.via1, st->core.rtc);
     // The V8's video follows MonP; Sonora's has its own depth and mode
     // registers at $50F28000 (sonora.c), so a MonP write must not reach it.
@@ -467,48 +492,45 @@ static void v8_connect(struct object *self, config_t *cfg) {
     // Classic's); the Classic II's screen is scanned from DRAM by other logic,
     // and its ROM leaves the bit set.
     if (!ops->video_ctl) {
-        pulse_connect(rbv_mode(st->devs.rbv), v8_rbv_mode, cfg);
+        pulse_connect(rbv_mode(st->devs.rbv), v8_rbv_mode, st);
         if (b->fb_source == V8_FB_VRAM)
-            line_connect(rbv_blank(st->devs.rbv), v8_rbv_blank, cfg, NULL);
+            line_connect(rbv_blank(st->devs.rbv), v8_rbv_blank, st, NULL);
     }
-    pulse_connect(rbv_exp_written(st->devs.rbv), v8_ram_reg_written, cfg);
+    pulse_connect(rbv_exp_written(st->devs.rbv), v8_ram_reg_written, st);
     if (b->map_select)
-        pulse_connect(rbv_datab_written(st->devs.rbv), v8_datab_written, cfg);
+        pulse_connect(rbv_datab_written(st->devs.rbv), v8_datab_written, st);
+    // The map RvDataB selects at its reset value (a load replaces the latch)
+    st->map32 = (rbv_datab(st->devs.rbv) & V8_DATAB_MAP32) != 0;
+    v8_apply_map_select(st);
     machine_irq_cold_reset(cfg);
 }
 
-// The family's state goes after its teardown (v8_teardown)
-static void v8_destroy(void *state, config_t *cfg) {
-    if (cfg->machine_context == state)
-        cfg->machine_context = NULL;
-    free(state);
-}
-
-static const object_build_ops_t v8_build = {
-    .children = v8_children, .construct = v8_construct, .connect = v8_connect, .destroy = v8_destroy};
+static const object_build_ops_t v8_build = {.children = v8_children, .construct = v8_construct, .connect = v8_connect};
 
 // The board's /RESET net: the overlay re-arms, the shared devices, the
 // decoder's own half, the pseudo-VIA2 (whose RAM-decode register clears, so
 // the RAM decode follows).
 static void v8_bus_reset(config_t *cfg) {
-    v8_state_t *st = v8_st(cfg);
+    v8_state_t *st = v8_board_of(cfg);
     m68k_board_bus_reset(cfg, &st->overlay);
     if (v8_ops(cfg)->bus_reset)
-        v8_ops(cfg)->bus_reset(cfg);
+        v8_ops(cfg)->bus_reset(st);
     rbv_reset(st->devs.rbv);
     st->ram_exp = 0;
-    v8_apply_map_select(cfg); // RvDataB's reset value selects the map
+    v8_apply_map_select(st); // RvDataB's reset value selects the map
 }
 
 // A power cycle's power-on-only half: the sound block's power-on clear.
 static void v8_power_on(config_t *cfg) {
-    asc_power_on(v8_st(cfg)->devs.asc);
+    asc_power_on(v8_board_of(cfg)->devs.asc);
 }
 
+// What the engine did not build, before it destroys what it did: the video's
+// node and buffers, the soldered RAM's hidden half.
 static void v8_teardown(config_t *cfg) {
-    v8_state_t *st = v8_st(cfg);
+    v8_state_t *st = v8_board_of(cfg);
     if (st) {
-        v8_video_teardown(cfg);
+        v8_video_teardown(st);
         free(st->pcb_hidden);
         st->pcb_hidden = NULL;
     }
@@ -517,16 +539,17 @@ static void v8_teardown(config_t *cfg) {
 // VBL: the 60.15 Hz tick on VIA1 CA1 and the built-in video's frame
 // interrupt (slot 0, bit 6 of the slot-interrupt register).
 static void v8_trigger_vbl(config_t *cfg) {
-    v8_state_t *st = v8_st(cfg);
-    via_pulse_c(v8_st(cfg)->core.via1, 0, 0);
-    if (st->devs.rbv && v8_video_display(cfg))
+    v8_state_t *st = v8_board_of(cfg);
+    via_pulse_c(st->core.via1, 0, 0);
+    if (v8_video_display(st))
         rbv_assert_slot_irq(st->devs.rbv, 0);
-    v8_video_vbl(cfg);
+    v8_video_vbl(st);
 }
 
 // substrate.display: the built-in video, which is no slot device.
 static display_t *v8_display(config_t *cfg) {
-    return v8_video_display(cfg);
+    v8_state_t *st = v8_board_of(cfg);
+    return st ? v8_video_display(st) : NULL;
 }
 
 const machine_substrate_t v8_substrate = {

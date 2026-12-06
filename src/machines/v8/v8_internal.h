@@ -52,11 +52,14 @@ typedef struct v8_video {
     struct object *video_node;
 } v8_video_t;
 
-// The machine state.
+// The board (machine.board, class v8_board): the decoder's own state -- the
+// overlay, the RAM decode and map select, the I/O island, the built-in video
+// and Sonora's register file -- and the chips beside it under the machine
+// that it decodes and drives, its peers: the 68k core and the devices the V8
+// boards share with the IIsi (the companion, the sound block and the
+// pseudo-VIA2 register file, rbv), named by the family's construct.
 typedef struct v8_state {
-    // Typed pointers to the machine's own children (machine_build.h): the
-    // 68k core, and the devices the V8 boards share with the IIsi -- the
-    // companion, the sound block and the pseudo-VIA2 register file (rbv)
+    config_t *cfg; // the machine the board is (its lifecycle's way back)
     m68k_core_t core;
     rbv_board_devs_t devs;
 
@@ -104,12 +107,12 @@ typedef struct v8_state {
 // V8's, sonora.c Sonora's; v8_ops() picks by the board's kind.
 typedef struct v8_chip_ops {
     m68k_board_desc_t desc; // ROM window, I/O table, bus-error window
-    int (*ram_layout)(config_t *cfg); // split the RAM and lay out the host buffer
-    void (*map_ram_decode)(config_t *cfg, uint8_t reg); // the RAM space as the decode register sets it
-    void (*memory_layout_init)(config_t *cfg); // the memory map, the overlay armed
-    void (*bus_reset)(config_t *cfg); // the decoder's own /RESET half (before the RBV's); optional
-    void (*checkpoint)(config_t *cfg, checkpoint_t *cp); // the decoder's own block, or NULL
-    void (*restore)(config_t *cfg, checkpoint_t *cp);
+    int (*ram_layout)(struct v8_state *st); // split the RAM and lay out the host buffer
+    void (*map_ram_decode)(struct v8_state *st, uint8_t reg); // the RAM space as the decode register sets it
+    void (*memory_layout_init)(struct v8_state *st); // the memory map, the overlay armed
+    void (*bus_reset)(struct v8_state *st); // the decoder's own /RESET half (before the RBV's); optional
+    void (*checkpoint)(struct v8_state *st, checkpoint_t *cp); // the decoder's own block, or NULL
+    void (*restore)(struct v8_state *st, checkpoint_t *cp);
     uint32_t vram_base; // the frame buffer's bus address
     // Sonora: the video has its own depth and mode registers and scans rows
     // packed at the mode's width; the V8's follows MonP, its row stride fixed
@@ -126,9 +129,10 @@ typedef struct v8_chip_ops {
 extern const v8_chip_ops_t v8_chip_ops;
 extern const v8_chip_ops_t sonora_chip_ops; // sonora.c
 
-static inline v8_state_t *v8_st(config_t *cfg) {
-    return (v8_state_t *)cfg->machine_context;
-}
+// The machine's board (machine.board), for what is handed the machine -- the
+// substrate's hooks, the overlay's and the I/O island's callbacks; NULL
+// before it is built.
+v8_state_t *v8_board_of(config_t *cfg);
 
 static inline const v8_board_t *v8_board(config_t *cfg) {
     return (const v8_board_t *)cfg->machine->board;
@@ -143,31 +147,31 @@ static inline const v8_chip_ops_t *v8_ops(config_t *cfg) {
 // Build the built-in video: allocate VRAM and the blank raster, decode the
 // monitor sense, attach the framebuffer node.  `sense` is the configured
 // monitor's code for an external port (ignored for a built-in CRT).
-int v8_video_init(config_t *cfg, uint8_t sense);
-void v8_video_teardown(config_t *cfg);
+int v8_video_init(v8_state_t *st, uint8_t sense);
+void v8_video_teardown(v8_state_t *st);
 // The descriptor system_display() presents (NULL with no monitor).
-display_t *v8_video_display(config_t *cfg);
+display_t *v8_video_display(v8_state_t *st);
 // Once per VBL: the guest may have drawn.
-void v8_video_vbl(config_t *cfg);
+void v8_video_vbl(v8_state_t *st);
 // The V8 MonP depth field changed (rbv mode callback).
-void v8_video_set_depth(config_t *cfg, int depth_code);
+void v8_video_set_depth(v8_state_t *st, int depth_code);
 // The video switched off (blank raster) or back on (rbv blank callback,
 // Sonora's video mode bit 7).
-void v8_video_set_blank(config_t *cfg, bool blanked);
+void v8_video_set_blank(v8_state_t *st, bool blanked);
 // /RESET: the video back to its power-on state (depth 0, the raster the
 // sense selects, not blanked).
-void v8_video_reset(config_t *cfg);
+void v8_video_reset(v8_state_t *st);
 // The monitor-sense code the V8 latches in MonP bits 3-5.
-uint8_t v8_video_sense(config_t *cfg);
+uint8_t v8_video_sense(v8_state_t *st);
 // Ariel register access at $50F24000 + off.
-uint8_t v8_ariel_read(config_t *cfg, uint32_t off);
-uint8_t v8_ariel_peek(config_t *cfg, uint32_t off);
-void v8_ariel_write(config_t *cfg, uint32_t off, uint8_t value);
+uint8_t v8_ariel_read(v8_state_t *st, uint32_t off);
+uint8_t v8_ariel_peek(v8_state_t *st, uint32_t off);
+void v8_ariel_write(v8_state_t *st, uint32_t off, uint8_t value);
 // Sonora: the monitor code in the video mode register (0 = keep the raster
 // the sense selected).
-void v8_video_set_mode(config_t *cfg, uint8_t mode_code);
+void v8_video_set_mode(v8_state_t *st, uint8_t mode_code);
 // Checkpoint the video's plain-data prefix.
-void v8_video_checkpoint(config_t *cfg, checkpoint_t *cp);
-void v8_video_restore(config_t *cfg, checkpoint_t *cp);
+void v8_video_checkpoint(v8_state_t *st, checkpoint_t *cp);
+void v8_video_restore(v8_state_t *st, checkpoint_t *cp);
 
 #endif // GS_MACHINES_V8_V8_INTERNAL_H

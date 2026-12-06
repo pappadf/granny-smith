@@ -62,34 +62,36 @@ LOG_USE_CATEGORY_NAME("board");
 
 // $50F26004-$50F2600F: the registers Sonora adds after the RBV-style ones
 // (VRAM size, CPU speed, the Ardbeg's power register): plain latches.
+// The island's handler rows are handed the machine: each finds the board.
 static uint8_t sonora_misc_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    return v8_st(cfg)->sonora.misc[win_off % sizeof v8_st(cfg)->sonora.misc];
+    v8_state_t *st = v8_board_of(cfg);
+    return st->sonora.misc[win_off % sizeof st->sonora.misc];
 }
 
 static void sonora_misc_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)addr;
     LOG(2, "Sonora register $%02X = $%02X", (unsigned)(4 + win_off), value);
-    v8_st(cfg)->sonora.misc[win_off % sizeof v8_st(cfg)->sonora.misc] = value;
+    v8_state_t *st = v8_board_of(cfg);
+    st->sonora.misc[win_off % sizeof st->sonora.misc] = value;
 }
 
 // The sense lines as the monitor presents them under the current drive.
-static uint8_t sonora_sense_lines(config_t *cfg) {
-    v8_state_t *st = v8_st(cfg);
-    return (uint8_t)(v8_video_sense(cfg) & st->sonora.vd_sense & 7u);
+static uint8_t sonora_sense_lines(v8_state_t *st) {
+    return (uint8_t)(v8_video_sense(st) & st->sonora.vd_sense & 7u);
 }
 
 // $50F28000-: the video control registers.
 static uint8_t sonora_vctl_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    v8_state_t *st = v8_st(cfg);
+    v8_state_t *st = v8_board_of(cfg);
     switch (win_off) {
     case 0:
         return st->sonora.vd_mode;
     case 1:
         return st->sonora.vd_colr;
     case 2:
-        return (uint8_t)((sonora_sense_lines(cfg) << 4) | (st->sonora.vd_sense & 7u));
+        return (uint8_t)((sonora_sense_lines(st) << 4) | (st->sonora.vd_sense & 7u));
     default:
         return 0xFF;
     }
@@ -97,18 +99,18 @@ static uint8_t sonora_vctl_read(config_t *cfg, uint32_t win_off, uint32_t addr) 
 
 static void sonora_vctl_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)addr;
-    v8_state_t *st = v8_st(cfg);
+    v8_state_t *st = v8_board_of(cfg);
     switch (win_off) {
     case 0:
         LOG(2, "Sonora video mode = $%02X", value);
         st->sonora.vd_mode = value;
-        v8_video_set_mode(cfg, value & 0x0Fu);
-        v8_video_set_blank(cfg, (value & 0x80u) != 0); // bit 7 switches the video off
+        v8_video_set_mode(st, value & 0x0Fu);
+        v8_video_set_blank(st, (value & 0x80u) != 0); // bit 7 switches the video off
         break;
     case 1:
         LOG(2, "Sonora video depth = $%02X", value);
         st->sonora.vd_colr = value;
-        v8_video_set_depth(cfg, value & 0x07u);
+        v8_video_set_depth(st, value & 0x07u);
         break;
     case 2:
         st->sonora.vd_sense = value;
@@ -167,8 +169,7 @@ static uint8_t *sonora_bank_at(uint32_t a, uint32_t addr, uint32_t span, uint8_t
 // The RAM space as the decoded configuration register places it, for one
 // page (the claim's resolve): nothing until the first decode.
 static void sonora_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    config_t *cfg = owner;
-    v8_state_t *st = v8_st(cfg);
+    v8_state_t *st = owner;
     *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
     if (!st->ram_decoded)
         return;
@@ -200,17 +201,19 @@ static void sonora_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, de
 }
 
 // Decode the RAM space as the configuration register `cfg_reg` places it.
-static void sonora_map_ram_decode(config_t *cfg, uint8_t cfg_reg) {
-    v8_state_t *st = v8_st(cfg);
+static void sonora_map_ram_decode(v8_state_t *st, uint8_t cfg_reg) {
+    config_t *cfg = st->cfg;
     st->ram_exp = cfg_reg;
     st->ram_decoded_exp = cfg_reg;
     st->ram_decoded = true;
     memory_decode_changed(cfg->memory_map, 0, SONORA_RAM_SPACE);
 }
 
-// Overlay drop: RAM at zero as the register decodes it.
+// Overlay drop: RAM at zero as the register decodes it.  The overlay hands
+// its hooks the machine.
 static void sonora_map_ram(config_t *cfg) {
-    sonora_map_ram_decode(cfg, v8_st(cfg)->ram_exp);
+    v8_state_t *st = v8_board_of(cfg);
+    sonora_map_ram_decode(st, st->ram_exp);
 }
 
 // The overlay's change hook: a drop decodes the RAM space.
@@ -219,9 +222,9 @@ static void sonora_overlay_changed(config_t *cfg, bool armed) {
         sonora_map_ram(cfg);
 }
 
-static int sonora_ram_layout(config_t *cfg) {
+static int sonora_ram_layout(v8_state_t *st) {
+    config_t *cfg = st->cfg;
     const v8_board_t *b = v8_board(cfg);
-    v8_state_t *st = v8_st(cfg);
     uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
     st->pcb_size = b->pcb_ram;
     st->simm_size = cfg->ram_size > b->pcb_ram ? cfg->ram_size - b->pcb_ram : 0;
@@ -236,9 +239,9 @@ static int sonora_ram_layout(config_t *cfg) {
 // Memory layout
 // ============================================================
 
-static void sonora_memory_layout_init(config_t *cfg) {
+static void sonora_memory_layout_init(v8_state_t *st) {
+    config_t *cfg = st->cfg;
     const v8_board_t *b = v8_board(cfg);
-    v8_state_t *st = v8_st(cfg);
 
     board_io_fill_interface(&st->io_interface);
     memory_map_add(cfg->memory_map, V8_ISLAND_BASE, V8_ISLAND_SIZE, "I/O", &st->io_interface, &st->io);
@@ -246,7 +249,7 @@ static void sonora_memory_layout_init(config_t *cfg) {
     cpuid_page_install(&st->cpuid, cfg->memory_map, b->cpu_id);
 
     // The RAM space, decoded by the configuration register
-    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = st,
                                                     .base = 0,
                                                     .size = SONORA_RAM_SPACE,
                                                     .level = 1,
@@ -271,26 +274,24 @@ static void sonora_memory_layout_init(config_t *cfg) {
 // Checkpoint and reset
 // ============================================================
 
-static void sonora_checkpoint(config_t *cfg, checkpoint_t *cp) {
-    v8_state_t *st = v8_st(cfg);
+static void sonora_checkpoint(v8_state_t *st, checkpoint_t *cp) {
     system_write_checkpoint_data(cp, &st->sonora, sizeof st->sonora);
 }
 
-static void sonora_restore(config_t *cfg, checkpoint_t *cp) {
-    v8_state_t *st = v8_st(cfg);
+// Load Sonora's registers.  The RAM decode they and the configuration
+// register select is the board's block's (ram_decoded, ram_decoded_exp),
+// which part_load_v8 marks stale.
+static void sonora_restore(v8_state_t *st, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, &st->sonora, sizeof st->sonora);
-    if (!st->overlay.armed)
-        sonora_map_ram_decode(cfg, st->ram_exp);
 }
 
 // /RESET: the decoder's registers back to power-on (sense lines tri-stated),
 // and the video they drive with them; the RBV half and the RAM decode
 // register follow (v8.c).
-static void sonora_bus_reset(config_t *cfg) {
-    v8_state_t *st = v8_st(cfg);
+static void sonora_bus_reset(v8_state_t *st) {
     memset(&st->sonora, 0, sizeof st->sonora);
     st->sonora.vd_sense = 7;
-    v8_video_reset(cfg);
+    v8_video_reset(st);
 }
 
 // The Sonora and Ardbeg decoders: 32-bit only, ROM through the whole ROM
