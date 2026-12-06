@@ -326,7 +326,7 @@ static void hh_write32(void *ctx, uint32_t offset, uint32_t value) {
 // Its block: the register file.  The DIMM inventory (bank sizes and host-RAM
 // offsets) is construction data, carved from the profile's RAM size, and not
 // in the block.  The DRAM decode it owns follows the bank registers just
-// read, so its resolved pages are marked stale (one-machine-model §6.3).
+// read, so its resolved pages are marked stale.
 static void hh_life_save(void *self, checkpoint_t *cp) {
     CP_FIELD(system_write_checkpoint_data, cp, ((tnt_hammerhead_t *)self)->reg);
 }

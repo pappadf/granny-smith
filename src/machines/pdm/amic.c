@@ -1168,7 +1168,7 @@ static void amic_life_load(void *self, checkpoint_t *cp) {
     pdm_video_mark_stale(a->video); // its scanout and Ariel's palette
 }
 
-// Power-on (one-machine-model §6.2): the register file's power-on values,
+// Power-on: the register file's power-on values,
 // and the free-running VBL raster armed on its frame grid from the
 // scheduler's time zero -- the raster is an oscillator that runs from the
 // moment the machine exists, so a power cycle (machine.restart) keeps the

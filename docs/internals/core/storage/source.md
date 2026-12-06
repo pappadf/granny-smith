@@ -257,7 +257,7 @@ its base is not compared.
 
 ## 7. Known debts
 
-- A source's key is not length-bounded (the proposal suggested 128 bytes);
+- A source's key is not length-bounded (a 128-byte bound was considered);
   deep nesting makes long keys.
 - The UDIF per-table checksum is not verified (§3.5).
 

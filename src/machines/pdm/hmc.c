@@ -355,7 +355,7 @@ void pdm_hmc_write(pdm_hmc_t *h, uint32_t offset, uint8_t value) {
 
 // The HMC's block is its configuration and bank inventory.  Its own decode
 // follows the configuration just read, so the load marks it stale, and the
-// scan base (configuration bit 33) with it (one-machine-model §6.3).
+// scan base (configuration bit 33) with it.
 static void hmc_life_save(void *self, checkpoint_t *cp) {
     system_write_checkpoint_data(cp, self, PDM_HMC_SAVED, "hmc");
 }

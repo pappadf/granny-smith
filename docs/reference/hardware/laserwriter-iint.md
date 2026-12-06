@@ -11,9 +11,9 @@ Everything below is drawn from the machine's own 1 MiB ROM (SHA-1 `efa102a84be8d
 ## 1. Identity
 
 The LaserWriter II NT has no machine family around it, so this page carries
-the family role as well as the machine role (per the proposal's documentation
-set): §2 and §3 are the board architecture and memory map a family doc would
-own, and no separate family page exists or is planned.
+the family role as well as the machine role: §2 and §3 are the board
+architecture and memory map a family doc would own, and no separate family
+page exists or is planned.
 
 | | |
 |---|---|

@@ -56,7 +56,7 @@ already in flight when the copy started). After, the copy is an I/O job:
 the worst round trip during the copy is 17 ms, and the core's own
 per-second `perf` events over the same window show the longest tick at
 2–7 ms (one at 11.7 ms) with the guest's MIPS going from 3.9 to 3.1 while
-the copy ran — a 20 % dip, at the edge of what the proposal's gate allowed,
+the copy ran — a 20 % dip, at the edge of what the gate allowed,
 from the copy's contention for the OPFS proxy thread and for the host's
 cores. Copy throughput was the same on both builds (about 10 MB/s, bound
 by OPFS through WasmFS), so the worker costs nothing in wall time.

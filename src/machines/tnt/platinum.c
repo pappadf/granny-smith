@@ -653,8 +653,7 @@ static void plat_win_write32(void *ctx, uint32_t offset, uint32_t value) {
 // Its block: the chip state -- everything before the DIMM inventory and the
 // monitor strap, which are construction data -- and its VRAM.  The decode
 // and the VRAM pages it owns follow the registers just read (its own
-// regions, one-machine-model §6.3); the display descriptor derived from
-// them is stale.
+// regions); the display descriptor derived from them is stale.
 static void plat_life_save(void *self, checkpoint_t *cp) {
     tnt_platinum_t *p = self;
     system_write_checkpoint_data(cp, p, offsetof(tnt_platinum_t, bank_size));
@@ -668,7 +667,7 @@ static void plat_life_load(void *self, checkpoint_t *cp) {
     p->fb.stale = true;
 }
 
-// Power-on (one-machine-model §6.2): the retrace clock, armed unless it
+// Power-on: the retrace clock, armed unless it
 // runs already -- a power cycle keeps the phase of the free-running clock
 // the build started.
 static void plat_power_on(void *self) {
