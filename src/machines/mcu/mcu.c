@@ -419,9 +419,9 @@ static void mcu_children(const void *params, struct object_emit *e) {
         return;
     }
     // The external bus: electrically isolated, its own 53C96.  It mounts as
-    // machine.scsi[1], its storage id `scsi2` (the profile's q900_storage)
+    // machine.scsi[1], whose bays the profile's q900_storage names by path
     object_emit_entry_with(e, "scsi", 1, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                           &(machine_scsi_params_t){.bus_id = "scsi2", .ncr53c96_hz = 25000000});
+                           &(machine_scsi_params_t){.ncr53c96_hz = 25000000});
     // Caboose: the Egret-protocol system manager (RTC/PRAM/power/keyswitch);
     // the tower's ADB is the SWIM IOP's
     object_emit_with(e, "egret", &egret_object_class, &machine_egret_build_ops, sizeof(machine_companion_params_t),
@@ -555,6 +555,5 @@ const machine_substrate_t mcu_substrate = {
     .trigger_vbl = quadra040_trigger_vbl,
     .nubus_slot_irq = quadra040_nubus_slot_irq, // slots → VIA2 PA1-PA5 + /SLOTIRQ aggregate
     MAC_SUBSTRATE_HOST_IO,
-    MAC_SUBSTRATE_MEDIA_STD,
     .display = quadra040_display,
 };

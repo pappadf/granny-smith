@@ -495,15 +495,6 @@ floppy_t *system_floppy(void) {
     return NULL;
 }
 
-// The running machine's SCSI bus by storage id (see the header).
-scsi_t *system_scsi_bus(const char *id) {
-    scsi_t *bus;
-    for (int n = 0; id && (bus = machine_find_role("scsi_bus", n)) != NULL; n++)
-        if (strcmp(scsi_bus_id(bus), id) == 0)
-            return bus;
-    return NULL;
-}
-
 static int sys_fd_count(config_t *cfg) {
     floppy_t *floppy = system_floppy();
     int n = floppy ? floppy_drive_count(floppy) : profile_floppy_count(cfg->machine);
@@ -595,11 +586,7 @@ static int do_attach_hd_on(struct scsi *bus, const char *path, int scsi_id) {
     // `attach_hd` on an unopenable file printed "Failed to open image" and then
     // answered true -- and once insert() started reporting its attach result,
     // a test could assert on a lie.
-    return system_attach_scsi_hd(config, bus ? bus : system_scsi_bus("scsi"), path, scsi_id) ? 0 : -1;
-}
-
-static int do_attach_hd(const char *path, int scsi_id) {
-    return do_attach_hd_on(NULL, path, scsi_id);
+    return system_attach_scsi_hd(config, bus, path, scsi_id) ? 0 : -1;
 }
 
 // One-time, machine-independent process setup: log categories, the image
@@ -1292,28 +1279,22 @@ void system_destroy(config_t *config) {
     free(config);
 }
 
-// Open `path` as the medium a bay on `bus` takes and fill in `slot` -- the
-// image handle plus, on SCSI, the identity the device presents -- ready for
-// a substrate's media_attach.  One open for every attach path: a hard disk
-// as the closest catalog drive over a base+delta image, a CD-ROM read-only
-// at 2048-byte blocks, a ProFile at its 532-byte block.  slot->unit is left
-// 0 for the caller.  Returns false (and says why) when the file cannot be
-// opened.
-static bool media_open(media_bus_t bus, bool cdrom, const char *path, media_slot_t *slot) {
-    *slot = (media_slot_t){.bus = bus};
+// Open `path` as a medium of `kind` and fill in `slot` (see the header).
+bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) {
+    *slot = (media_slot_t){0};
     if (!path || !*path) {
         out_printf("Cannot attach: no image path\n");
         return false;
     }
     char err[256];
-    if (bus == MEDIA_BUS_PROFILE) {
+    if (kind == IMAGE_KIND_PROFILE) {
         slot->img = media_insert_open(
             global_emulator, path, &(image_open_opts_t){.kind = IMAGE_KIND_PROFILE, .writable = true}, err, sizeof err);
         if (!slot->img)
             out_printf("Failed to open ProFile image: %s\n", err);
         return slot->img != NULL;
     }
-    if (cdrom) {
+    if (kind == IMAGE_KIND_CD) {
         // The drive is the one the machine's profile declares for its CD bay.
         const struct scsi_cd_drive *drive = global_emulator ? global_emulator->machine->cdrom_drive : NULL;
         if (!drive) {
@@ -1388,7 +1369,7 @@ static bool media_open(media_bus_t bus, bool cdrom, const char *path, media_slot
     // Find the closest drive model from the catalog
     const struct drive_model *best = drive_catalog_find_closest(sz);
     if (!best) {
-        LOG(1, "media_open: drive catalog is empty; cannot attach %s", path);
+        LOG(1, "system_media_open: drive catalog is empty; cannot attach %s", path);
         image_close(slot->img);
         slot->img = NULL;
         return false;
@@ -1420,7 +1401,7 @@ bool system_attach_scsi_hd(struct config *restrict config, struct scsi *bus, con
         return false;
     }
     media_slot_t slot;
-    if (!media_open(MEDIA_BUS_SCSI, false, filename, &slot))
+    if (!system_media_open(IMAGE_KIND_HD, filename, &slot))
         return false;
     slot.unit = scsi_id;
     if (system_media_attach_scsi_bus(config, bus, &slot) != 0) {
@@ -1439,7 +1420,7 @@ bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, 
         return false;
     }
     media_slot_t slot;
-    if (!media_open(MEDIA_BUS_SCSI, true, filename, &slot))
+    if (!system_media_open(IMAGE_KIND_CD, filename, &slot))
         return false;
     slot.unit = scsi_id;
     if (system_media_attach_scsi_bus(config, bus, &slot) != 0) {
@@ -1450,62 +1431,10 @@ bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, 
 }
 
 // === Media attach ===========================================================
-//
-// The standard substrate implementation over the machine's floppy module and
-// its SCSI buses (found by role), bound
-// into every Mac substrate's vtable (the Lisa implements its own: parallel
-// FDC + ProFile).  It hands an opened image to the same device paths a fresh
-// mount uses, minus the open-by-path step.
 
-// Attach one opened medium to the running machine.  Returns 0 on success
-// (the machine owns the handle), <0 when the medium cannot be attached (the
-// caller must close the handle).
-// The machine-level SCSI bus a media bus names (machine.scsi, machine.scsi2),
-// or NULL for any other bus kind or a machine without it.
-static scsi_t *media_scsi_bus(config_t *cfg, media_bus_t bus) {
-    (void)cfg;
-    switch (bus) {
-    case MEDIA_BUS_SCSI:
-        return system_scsi_bus("scsi");
-    case MEDIA_BUS_SCSI2:
-        return system_scsi_bus("scsi2");
-    default:
-        return NULL;
-    }
-}
-
-int system_media_attach_std(config_t *cfg, const media_slot_t *slot) {
-    switch (slot->bus) {
-    case MEDIA_BUS_FLOPPY:
-        if (sys_fd_insert(cfg, slot->unit, slot->img) != 0)
-            return -1;
-        return 0;
-    case MEDIA_BUS_SCSI:
-    case MEDIA_BUS_SCSI2:
-        return system_media_attach_scsi_bus(cfg, media_scsi_bus(cfg, slot->bus), slot);
-    case MEDIA_BUS_CARD: {
-        media_slot_t on_card = *slot;
-        on_card.unit = slot->unit % CARD_SCSI_IDS; // the SCSI id on that card's bus
-        return system_media_attach_scsi_bus(cfg, system_card_scsi_bus(cfg, slot->unit), &on_card);
-    }
-    default:
-        return -1;
-    }
-}
-
-// The SCSI bus of the PCI slot card a MEDIA_BUS_CARD unit names, or NULL.
-struct scsi *system_card_scsi_bus(config_t *cfg, int unit) {
-    int slot = unit / CARD_SCSI_IDS;
-    if (!cfg || unit < 0 || slot >= CARD_SCSI_SLOTS)
-        return NULL;
-    char id[16];
-    snprintf(id, sizeof id, "pci_%d", slot); // machine_card_scsi_buses' storage id
-    return system_scsi_bus(id);
-}
-
-// Attach one opened medium to a named SCSI bus: a machine may have more than
-// one visible bus, and a SCSI id does not identify a device on its own there
-// (the Network Servers' two fast/wide channels).
+// Attach one opened medium to a SCSI bus (see the header): a machine may
+// have more than one visible bus, and a SCSI id does not identify a device
+// on its own there (the Network Servers' two fast/wide channels).
 int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const media_slot_t *slot) {
     (void)cfg;
     if (!bus)
@@ -1519,7 +1448,7 @@ int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const media_sl
     }
     // A disc goes into the drive that is there: a CD-ROM drive seated at power-on
     // keeps its own model (a storage entry's "model" may differ from the
-    // profile's default that media_open filled in).
+    // profile's default that system_media_open filled in).
     const scsi_cd_drive_t *seated = NULL;
     if (slot->scsi_type == scsi_dev_cdrom && slot->unit >= 0)
         seated = scsi_cd_drive_at(bus, (unsigned)slot->unit);
@@ -1533,12 +1462,10 @@ int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const media_sl
     return 0;
 }
 
-// === Machine-level attach and eject ===========================
+// === Machine-level insert ===================================================
 //
 // One verb for "put this disk in that bay", whatever bus the bay is on: the
-// one substrate dispatch (media_attach), fed by media_open.  Before,
-// every caller branched on hd_bus itself and chose between scsi.attach_hd,
-// scsi2.attach_hd and hd.attach (now hd.insert) -- and several chose wrong.
+// bay object's own insert, found by the bay's path.
 
 image_t *system_media_image_scsi_bus(struct scsi *bus, int unit) {
     return (bus && unit >= 0 && unit <= 6) ? scsi_device_image(bus, (unsigned)unit) : NULL;
@@ -1555,77 +1482,112 @@ int system_media_eject_scsi_bus(struct scsi *bus, int unit) {
     return rc == 1 ? 0 : rc == -2 ? -2 : -1;
 }
 
-bool system_media_present_std(config_t *cfg, media_bus_t bus, int unit) {
-    switch (bus) {
-    case MEDIA_BUS_FLOPPY:
-        return sys_fd_is_inserted(cfg, unit);
-    case MEDIA_BUS_SCSI:
-    case MEDIA_BUS_SCSI2:
-        return system_media_present_scsi_bus(media_scsi_bus(cfg, bus), unit);
-    case MEDIA_BUS_CARD:
-        return system_media_present_scsi_bus(system_card_scsi_bus(cfg, unit), unit % CARD_SCSI_IDS);
-    default:
-        return false;
-    }
-}
-
-int system_media_eject_std(config_t *cfg, media_bus_t bus, int unit) {
-    switch (bus) {
-    case MEDIA_BUS_FLOPPY:
-        return (system_floppy() && unit >= 0 && floppy_drive_eject(system_floppy(), (unsigned)unit)) ? 0 : -1;
-    case MEDIA_BUS_SCSI:
-    case MEDIA_BUS_SCSI2:
-        return system_media_eject_scsi_bus(media_scsi_bus(cfg, bus), unit);
-    case MEDIA_BUS_CARD:
-        return system_media_eject_scsi_bus(system_card_scsi_bus(cfg, unit), unit % CARD_SCSI_IDS);
-    default:
-        return -1;
-    }
-}
-
-image_t *system_media_image_std(config_t *cfg, media_bus_t bus, int unit) {
-    if (bus == MEDIA_BUS_CARD)
-        return system_media_image_scsi_bus(system_card_scsi_bus(cfg, unit), unit % CARD_SCSI_IDS);
-    return system_media_image_scsi_bus(media_scsi_bus(cfg, bus), unit);
-}
-
-image_t *system_media_image(config_t *cfg, media_bus_t bus, int unit) {
-    const machine_substrate_t *sub = (cfg && cfg->machine) ? cfg->machine->substrate : NULL;
-    if (!sub)
+// The object at `path` (an entry of a collection included), or NULL.
+static struct object *path_object(const char *path) {
+    node_t n = object_resolve(object_root(), path);
+    if (!node_valid(n))
         return NULL;
-    return sub->media_image ? sub->media_image(cfg, bus, unit) : system_media_image_std(cfg, bus, unit);
+    if (!n.member)
+        return n.obj;
+    if (n.member->kind != MK_CHILD)
+        return NULL;
+    value_t v = node_get(n);
+    struct object *o = v.kind == VK_OBJECT ? v.obj : NULL;
+    value_free(&v);
+    return o;
 }
 
-int system_media_attach_path(config_t *cfg, const media_bay_t *bay, bool cdrom, const char *path, char *err,
-                             size_t errlen) {
-    const machine_substrate_t *sub = (cfg && cfg->machine) ? cfg->machine->substrate : NULL;
-    if (!sub || !sub->media_attach) {
+// Call method `name` of the object at `path` with `argc` arguments; the
+// result is the method's (an error value when there is no such method).
+static value_t bay_call(const char *path, const char *name, int argc, const value_t *argv) {
+    char at[MACHINE_STORAGE_BAY_MAX + 32];
+    snprintf(at, sizeof at, "%s.%s", path, name);
+    node_t n = object_resolve(object_root(), at);
+    if (!node_valid(n) || !n.member || n.member->kind != MK_METHOD)
+        return val_err("%s has no %s", path, name);
+    return node_call(n, argc, argv);
+}
+
+// Attribute `name` of the object at `path` (VK_NONE when it has none).
+static value_t bay_attr(const char *path, const char *name) {
+    char at[MACHINE_STORAGE_BAY_MAX + 32];
+    snprintf(at, sizeof at, "%s.%s", path, name);
+    node_t n = object_resolve(object_root(), at);
+    if (!node_valid(n) || !n.member || n.member->kind != MK_ATTR)
+        return val_none();
+    return node_get(n);
+}
+
+// Whether a call's result says it did what it was asked: an error, or a
+// false, is a refusal (a method with no result reports through its error).
+static bool bay_call_ok(value_t r, char *err, size_t errlen, const char *who) {
+    bool ok = r.kind != VK_ERROR && !(r.kind == VK_BOOL && !r.b);
+    if (!ok)
+        snprintf(err, errlen, "%s", r.kind == VK_ERROR && r.err ? r.err : who);
+    value_free(&r);
+    return ok;
+}
+
+struct object *system_bay_insert(config_t *cfg, const media_bay_t *bay, bool cdrom, const char *path, char *err,
+                                 size_t errlen) {
+    const char *who = bay->label ? bay->label : bay->path;
+    if (!cfg || !cfg->machine) {
         snprintf(err, errlen, "no machine is running");
-        return -1;
+        return NULL;
     }
-    if (sub->media_present && sub->media_present(cfg, bay->bus, bay->unit)) {
-        snprintf(err, errlen, "%s is occupied; eject it first", bay->label ? bay->label : "the bay");
-        return -1;
+    if (!path || !*path) {
+        snprintf(err, errlen, "cannot open '': no image path");
+        return NULL;
     }
-    media_slot_t slot;
-    if (!media_open(bay->bus, cdrom, path, &slot)) {
-        snprintf(err, errlen, "cannot open '%s'", path ? path : "");
-        return -1;
+    struct object *o = path_object(bay->path);
+    if (!o) {
+        // No device in that bay yet: a SCSI bus adds one with its attach
+        // verb, which makes the bay a bay of the description
+        const char *dev = strstr(bay->path, ".device[");
+        int unit = -1;
+        if (!dev || sscanf(dev, ".device[%d]", &unit) != 1) {
+            snprintf(err, errlen, "%s: no such bay", bay->path);
+            return NULL;
+        }
+        char bus[MACHINE_STORAGE_BAY_MAX];
+        snprintf(bus, sizeof bus, "%.*s", (int)(dev - bay->path), bay->path);
+        value_t args[2] = {val_str(path), val_int(unit)};
+        value_t r = bay_call(bus, cdrom ? "attach_cdrom" : "attach_hd", 2, args);
+        value_free(&args[0]);
+        char why[160];
+        snprintf(why, sizeof why, "%s cannot take '%s'", who, path);
+        if (!bay_call_ok(r, err, errlen, why))
+            return NULL;
+        o = path_object(bay->path);
+        if (!o)
+            snprintf(err, errlen, "%s: attached, but no bay holds the image", bay->path);
+        return o;
     }
-    slot.unit = bay->unit;
-    if (sub->media_attach(cfg, &slot) != 0) {
-        image_close(slot.img);
-        snprintf(err, errlen, "%s cannot take '%s'", bay->label ? bay->label : "the bay", path);
-        return -1;
+    value_t present = bay_attr(bay->path, "present");
+    bool occupied = present.kind == VK_BOOL && present.b;
+    value_free(&present);
+    if (occupied) {
+        snprintf(err, errlen, "%s is occupied; eject it first", who);
+        return NULL;
     }
-    return 0;
-}
-
-int system_media_eject(config_t *cfg, media_bus_t bus, int unit) {
-    const machine_substrate_t *sub = (cfg && cfg->machine) ? cfg->machine->substrate : NULL;
-    if (!sub || !sub->media_eject)
-        return -1;
-    return sub->media_eject(cfg, bus, unit);
+    // The bay takes what its configuration says: a hard disk or a CD-ROM
+    value_t type = bay_attr(bay->path, "type");
+    const char *t = type.kind == VK_STRING ? type.s
+                    : type.kind == VK_ENUM && type.enm.idx >= 0 && (size_t)type.enm.idx < type.enm.n_table
+                        ? type.enm.table[type.enm.idx]
+                        : NULL;
+    bool mismatch = t && ((cdrom && strcmp(t, "hd") == 0) || (!cdrom && strcmp(t, "cd") == 0));
+    value_free(&type);
+    if (mismatch) {
+        snprintf(err, errlen, "%s takes %s", who, cdrom ? "a hard disk, not a CD-ROM" : "a CD-ROM, not a hard disk");
+        return NULL;
+    }
+    value_t arg = val_str(path);
+    value_t r = bay_call(bay->path, "insert", 1, &arg);
+    value_free(&arg);
+    char why[160];
+    snprintf(why, sizeof why, "%s cannot take '%s'", who, path);
+    return bay_call_ok(r, err, errlen, why) ? o : NULL;
 }
 
 // The content id a checkpoint names a ROM by: its size and a CRC-64 of its
@@ -2054,12 +2016,7 @@ int system_fd_insert(const char *path, int drive, int writable) {
     return do_insert_fd(path, drive, writable);
 }
 
-// Attach a SCSI hard-disk image at `scsi_id`. Returns 0 / negative.
-int system_hd_attach(const char *path, int scsi_id) {
-    return do_attach_hd(path, scsi_id);
-}
-
-// ...on a NAMED bus (NULL = the machine's primary one).
+// Attach a SCSI hard-disk image at `scsi_id` on `bus` (NULL: refused).
 int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id) {
     return do_attach_hd_on(bus, path, scsi_id);
 }

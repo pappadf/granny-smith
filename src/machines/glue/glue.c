@@ -381,5 +381,4 @@ const machine_substrate_t glue_substrate = {
     .trigger_vbl = glue_trigger_vbl,
     .nubus_slot_irq = glue_nubus_slot_irq,
     MAC_SUBSTRATE_HOST_IO,
-    MAC_SUBSTRATE_MEDIA_STD,
 };

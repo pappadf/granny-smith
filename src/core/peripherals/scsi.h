@@ -112,26 +112,11 @@ void scsi_add_cd_drive(scsi_t *bus, int id, const scsi_cd_drive_t *drive);
 // medium in it or not; a hard disk with none answers no selection.
 void scsi_declare_bay(scsi_t *bus, int id, bool cd, const char *label, const char *position);
 
-// The bus's object path (machine.scsi, machine.scsi2, ...): the name its
-// events, and its controllers', are keyed by.
-const char *scsi_bus_path(const scsi_t *bus);
-
-// A SECOND (third, …) bus on the same machine, mounted under its own name.
-//
-// Every Macintosh this emulator models has exactly one SCSI bus a guest can
-// see, so `scsi_init` mounts itself at `machine.scsi` and everything —
-// `hd=`, `cd=`, the configuration dialog, every existing row — resolves
-// there.  The Apple Network Servers are the first machines with more than
-// one: two fast/wide 53C825A channels carrying seven hot-swap bays between
-// them, plus the narrow 53C94 external chain, and Open Firmware gives each
-// its own probe word (`probe-scsi1` / `probe-scsi2`).
-//
-// So a second instance mounts at `machine.<name>` instead; the first is
-// simply the one named "scsi".  Nothing about the first bus
-// changes, which is the point: a name is the smallest thing that can carry
-// this, and inventing a `machine.scsi.bus[N]` collection would have to
-// rename the existing `machine.scsi.bus` node (the live phase/target view)
-// out from under every consumer of it.
+// A SCSI bus.  Built by the engine it takes the node being constructed
+// (object_claim), wherever its family put it (machine.scsi, machine.scsi2,
+// ...gc.scsi[1]); otherwise it mounts at `machine.<name>` (the G3's ATAPI
+// back end, a unit suite's bus).  The bus's bays are its
+// `bus.device[n]` entries, named by that path.
 scsi_t *scsi_init_named(struct scheduler *sched, const char *name);
 // Load a saved bus over one as built: its block (signals, command block,
 // device records, the transfer buffer) and its 5380's,
@@ -161,9 +146,6 @@ typedef struct scsi_controller_ops {
 void scsi_set_controller(scsi_t *bus, void *chip, const scsi_controller_ops_t *ops);
 void *scsi_controller(const scsi_t *bus);
 
-// The storage id the bus was built under (scsi, scsi2, pci_<slot>): what the
-// media path names it by.
-const char *scsi_bus_id(const scsi_t *bus);
 struct object *scsi_bus_object(scsi_t *bus);
 
 void scsi_reset_pin(scsi_t *scsi);

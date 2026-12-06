@@ -1538,17 +1538,15 @@ static DEF_GETTER(floppy_drive_attr_unit) {
 // The drive's name as the configuration has it ("Internal floppy drive"): a
 // floppy drive is its own bay, so its label and its position are the same.
 static DEF_GETTER(floppy_drive_attr_label) {
-    unsigned slot = 0;
-    (void)floppy_drive_floppy(self, &slot);
-    char label[64], position[112];
-    machine_bay_label("floppy", (int)slot, label, sizeof label, position, sizeof position);
+    char path[OBJ_PATH_MAX], label[64], position[112];
+    object_compute_path(self, path, sizeof path);
+    machine_bay_label(path, label, sizeof label, position, sizeof position);
     return val_str(label);
 }
 static DEF_GETTER(floppy_drive_attr_position) {
-    unsigned slot = 0;
-    (void)floppy_drive_floppy(self, &slot);
-    char label[64], position[112];
-    machine_bay_label("floppy", (int)slot, label, sizeof label, position, sizeof position);
+    char path[OBJ_PATH_MAX], label[64], position[112];
+    object_compute_path(self, path, sizeof path);
+    machine_bay_label(path, label, sizeof label, position, sizeof position);
     return val_str(position);
 }
 

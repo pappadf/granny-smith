@@ -658,13 +658,11 @@ extern const config_option_decl_t ans700_options[];
 extern const builtin_video_desc_t ans_builtin_video;
 #define ANS_SCSI_DETAIL "Fast and wide SCSI-2 \xc2\xb7 Symbios 53C825A"
 #define ANS_STORAGE_BUS0                                                                                               \
-    {.id = "scsi",                                                                                                     \
-     .path = "machine.scsi.bus",                                                                                       \
+    {.path = "machine.scsi.bus",                                                                                       \
      .label = "Internal SCSI bus 0",                                                                                   \
      .detail = ANS_SCSI_DETAIL,                                                                                        \
      .kind = STORAGE_KIND_SCSI,                                                                                        \
      .wide = true,                                                                                                     \
-     .media_bus = MEDIA_BUS_SCSI,                                                                                      \
      .units = MAC_SCSI_UNITS,                                                                                          \
      .reserved = 0x80u,                                                                                                \
      .bays = ans_bays_bus0,                                                                                            \
@@ -673,13 +671,11 @@ extern const builtin_video_desc_t ans_builtin_video;
 // Fast/wide 1 over the model's `bays_`: any ID 0-6 (a bay is a physical
 // place, not an ID), and not startable from the record (see ans500.c).
 #define ANS_STORAGE_BUS1(bays_)                                                                                        \
-    {.id = "scsi2",                                                                                                    \
-     .path = "machine.scsi2.bus",                                                                                      \
+    {.path = "machine.scsi2.bus",                                                                                      \
      .label = "Internal SCSI bus 1",                                                                                   \
      .detail = ANS_SCSI_DETAIL,                                                                                        \
      .kind = STORAGE_KIND_SCSI,                                                                                        \
      .wide = true,                                                                                                     \
-     .media_bus = MEDIA_BUS_SCSI2,                                                                                     \
      .units = MAC_SCSI_UNITS,                                                                                          \
      .reserved = 0x80u,                                                                                                \
      .bays = (bays_),                                                                                                  \

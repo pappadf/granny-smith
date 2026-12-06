@@ -1029,7 +1029,7 @@ static void hr_build_children(const void *params, struct object_emit *e) {
                      sizeof(floppy_params_t), &(floppy_params_t){.type = FLOPPY_TYPE_SWIM3, .n_drives = drives});
     object_emit_child_at(e, GOS_HR ".floppy", "fdc", &gos_fdc_class, NULL);
     object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                     &(machine_scsi_params_t){.bus_id = "scsi", .mesh = true});
+                     &(machine_scsi_params_t){.mesh = true});
     object_emit_with(e, "sound", sound_class_named("davbus"), &gos_screamer_build, 0, NULL);
     object_emit_child(e, "ata", &gos_ata_class, NULL);
     object_emit_child(e, "ethernet", &gos_bmac_class, NULL);

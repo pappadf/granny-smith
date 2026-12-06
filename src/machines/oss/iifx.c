@@ -1586,7 +1586,6 @@ static const machine_substrate_t iifx_substrate = {
     .trigger_vbl = iifx_trigger_vbl,
     .nubus_slot_irq = iifx_nubus_slot_irq, // slots $9-$E → OSS source bits 0-5
     MAC_SUBSTRATE_HOST_IO,
-    MAC_SUBSTRATE_MEDIA_STD,
 };
 
 const hw_profile_t machine_iifx = {

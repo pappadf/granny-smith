@@ -51,7 +51,7 @@ checksum), [`gsdisk/gsdisk_drvr.s`](../../../../src/core/storage/gsdisk/gsdisk_d
   partition must itself pass the bare-volume sniff. It is clipped to the file
   if the map claims more.
 
-It is called only on the SCSI hard-disk attach path (`media_open` in
+It is called only on the SCSI hard-disk attach path (`system_media_open` in
 `system.c`):
 
 - **CD-ROM attaches are not wrapped.** The Apple CD-ROM driver reads bare HFS

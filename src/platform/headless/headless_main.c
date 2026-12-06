@@ -1411,8 +1411,7 @@ int main(int argc, char *argv[]) {
                     hd_files[i]);
             goto out;
         }
-        if (system_media_attach_path(system_config(), &bays[i], false, hd_files[i], attach_err, sizeof(attach_err)) !=
-            0) {
+        if (!system_bay_insert(system_config(), &bays[i], false, hd_files[i], attach_err, sizeof(attach_err))) {
             fprintf(stderr, "Error: hd=%s: %s\n", hd_files[i], attach_err);
             goto out;
         }
@@ -1438,7 +1437,7 @@ int main(int argc, char *argv[]) {
         media_bay_t bay;
         snprintf(attach_err, sizeof attach_err, "%s has no bay %.160s", active->name, bay_path);
         if (!machine_storage_media_bay(active, bay_path, &bay) ||
-            system_media_attach_path(system_config(), &bay, cd, image, attach_err, sizeof(attach_err)) != 0) {
+            !system_bay_insert(system_config(), &bay, cd, image, attach_err, sizeof(attach_err))) {
             fprintf(stderr, "Error: drive=%s: %s\n", drive_args[i], attach_err);
             goto out;
         }
@@ -1459,12 +1458,12 @@ int main(int argc, char *argv[]) {
             fprintf(stderr, "Error: %s has no CD-ROM bay for cdrom=%s\n", active->name, cdrom_files[0]);
             goto out;
         }
-        if (system_media_attach_path(system_config(), &cd, true, cdrom_files[0], attach_err, sizeof(attach_err)) != 0) {
+        if (!system_bay_insert(system_config(), &cd, true, cdrom_files[0], attach_err, sizeof(attach_err))) {
             fprintf(stderr, "Error: cdrom=%s: %s\n", cdrom_files[0], attach_err);
             goto out;
         }
         if (!quiet)
-            printf("Attached CD-ROM: %s (SCSI ID %d)\n", cdrom_files[0], cd.unit);
+            printf("Attached CD-ROM: %s (%s)\n", cdrom_files[0], cd.path);
     }
 
     // Insert explicit fd0=/fd1= floppy images into their designated drives

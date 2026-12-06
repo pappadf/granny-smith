@@ -545,11 +545,9 @@ static const storage_bay_decl_t tnt_bays_53c94[] = {
 // device is a MESH disk; holding C to start up from the CD is the guest's
 // business, not a configuration's.
 #define TNT_SCSI_53C94_BUS                                                                                             \
-    {.id = "scsi2",                                                                                                    \
-     .path = "machine.board.pci_bridge[0].gc.scsi[0].bus",                                                             \
+    {.path = "machine.board.pci_bridge[0].gc.scsi[0].bus",                                                             \
      .label = "SCSI",                                                                                                  \
      .kind = STORAGE_KIND_SCSI,                                                                                        \
-     .media_bus = MEDIA_BUS_SCSI2,                                                                                     \
      .units = MAC_SCSI_UNITS,                                                                                          \
      .reserved = MAC_SCSI_RESERVED,                                                                                    \
      .external_connector = true,                                                                                       \
@@ -557,15 +555,13 @@ static const storage_bay_decl_t tnt_bays_53c94[] = {
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD}
 
 const storage_bus_decl_t tnt_storage_7500[] = {
-    MAC_SCSI_BUS("scsi", "machine.board.pci_bridge[0].gc.scsi[1].bus", "Internal fast SCSI", MEDIA_BUS_SCSI,
-                 tnt_bays_7500, false),
+    MAC_SCSI_BUS("machine.board.pci_bridge[0].gc.scsi[1].bus", "Internal fast SCSI", tnt_bays_7500, false),
     TNT_SCSI_53C94_BUS,
     {0},
 };
 
 const storage_bus_decl_t tnt_storage_8500[] = {
-    MAC_SCSI_BUS("scsi", "machine.board.pci_bridge[0].gc.scsi[1].bus", "Internal fast SCSI", MEDIA_BUS_SCSI,
-                 tnt_bays_8500, false),
+    MAC_SCSI_BUS("machine.board.pci_bridge[0].gc.scsi[1].bus", "Internal fast SCSI", tnt_bays_8500, false),
     TNT_SCSI_53C94_BUS,
     {0},
 };
@@ -573,8 +569,8 @@ const storage_bus_decl_t tnt_storage_8500[] = {
 // A hard disk in the internal bay, and the factory CD-ROM drive at ID 3 on
 // the 53C94's bus.
 const storage_device_decl_t tnt_default_storage[] = {
-    {.bus = "scsi", .unit = 0, .type = STORAGE_DEV_HD},
-    {.bus = "scsi2", .unit = 3, .type = STORAGE_DEV_CD},
+    {.bus = 0, .unit = 0, .type = STORAGE_DEV_HD},
+    {.bus = 1, .unit = 3, .type = STORAGE_DEV_CD},
     {0},
 };
 
@@ -599,8 +595,8 @@ const storage_bay_decl_t ans_bays_bus0[] = {
 
 // The CD-ROM drive in front bay 0, the hard disk in front bay 2.
 const storage_device_decl_t ans_default_storage[] = {
-    {.bus = "scsi", .unit = 0, .type = STORAGE_DEV_CD},
-    {.bus = "scsi", .unit = 2, .type = STORAGE_DEV_HD},
+    {.bus = 0, .unit = 0, .type = STORAGE_DEV_CD},
+    {.bus = 0, .unit = 2, .type = STORAGE_DEV_HD},
     {0},
 };
 
@@ -868,6 +864,5 @@ const machine_substrate_t tnt_substrate = {
     .pci_slot_irq = tnt_pci_slot_irq,
     .trigger_vbl = tnt_trigger_vbl,
     MAC_SUBSTRATE_HOST_IO,
-    MAC_SUBSTRATE_MEDIA_STD,
     .display = tnt_display,
 };

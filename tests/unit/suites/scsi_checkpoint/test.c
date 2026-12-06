@@ -112,10 +112,6 @@ bool checkpoint_has_error(checkpoint_t *checkpoint) {
     (void)checkpoint;
     return g_cp_errors != 0;
 }
-int system_hd_attach(const char *path, int scsi_id) {
-    (void)path, (void)scsi_id;
-    return -1;
-}
 int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id) {
     (void)bus, (void)path, (void)scsi_id;
     return -1;

@@ -659,6 +659,5 @@ const machine_substrate_t memc_substrate = {
     .trigger_vbl = quadra040_trigger_vbl,
     .nubus_slot_irq = quadra040_nubus_slot_irq,
     MAC_SUBSTRATE_HOST_IO,
-    MAC_SUBSTRATE_MEDIA_STD,
     .display = quadra040_display,
 };

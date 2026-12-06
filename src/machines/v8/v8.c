@@ -564,6 +564,5 @@ const machine_substrate_t v8_substrate = {
     .seed = mac_seed_rtc_pram,
     .trigger_vbl = v8_trigger_vbl,
     MAC_SUBSTRATE_HOST_IO,
-    MAC_SUBSTRATE_MEDIA_STD,
     .display = v8_display,
 };

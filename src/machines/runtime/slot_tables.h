@@ -71,19 +71,16 @@ extern const uint32_t mac_ram_options_4mb_72pin_kb[];
 
 // A narrow SCSI bus declaration: units 0-6, the Macintosh at 7, hard disks and
 // CD-ROM drives, able to hold the startup device.
-#define MAC_SCSI_UNITS    0x7Fu
-#define MAC_SCSI_RESERVED 0x80u
-#define MAC_SCSI_BUS(id_, path_, label_, media_bus_, bays_, external_)                                                 \
-    MAC_SCSI_BUS_STARTUP(id_, path_, label_, media_bus_, bays_, external_, true)
+#define MAC_SCSI_UNITS                                0x7Fu
+#define MAC_SCSI_RESERVED                             0x80u
+#define MAC_SCSI_BUS(path_, label_, bays_, external_) MAC_SCSI_BUS_STARTUP(path_, label_, bays_, external_, true)
 
 // The same, saying whether the bus can hold the startup device: false on a
 // machine whose ROM keeps no startup-device record (the Plus).
-#define MAC_SCSI_BUS_STARTUP(id_, path_, label_, media_bus_, bays_, external_, startup_ok_)                            \
-    {.id = (id_),                                                                                                      \
-     .path = (path_),                                                                                                  \
+#define MAC_SCSI_BUS_STARTUP(path_, label_, bays_, external_, startup_ok_)                                             \
+    {.path = (path_),                                                                                                  \
      .label = (label_),                                                                                                \
      .kind = STORAGE_KIND_SCSI,                                                                                        \
-     .media_bus = (media_bus_),                                                                                        \
      .units = MAC_SCSI_UNITS,                                                                                          \
      .reserved = MAC_SCSI_RESERVED,                                                                                    \
      .external_connector = (external_),                                                                                \

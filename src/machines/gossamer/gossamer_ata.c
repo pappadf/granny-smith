@@ -106,12 +106,6 @@ static void ata_kick(void *ctx, uint32_t word) {
         scheduler_new_cpu_event(sched, c->ev_dma_pump, 0, 0, (uint64_t)ATA_DMA_PUMP_NS);
 }
 
-// The machine's ATA controller (the substrate's media hooks): Heathrow's
-// `ata` cell.
-static gos_ata_t *ata_of(config_t *cfg) {
-    return gos_board_of(cfg)->hr->ata;
-}
-
 // The cells follow the feature-control register.
 void gos_ata_fcr_changed(gos_ata_t *a, uint32_t old, uint32_t fcr) {
     static const uint32_t en[2] = {FCR_IDE0_ENABLE, FCR_IDE1_ENABLE};
@@ -287,73 +281,14 @@ void gos_ata_reset(gos_ata_t *a) {
     gos_ata_fcr_changed(a, 0, *a->fcr);
 }
 
-// ---- media: attach and the runtime verbs -------------------------------------
+// ---- media: each unit's insert and eject -------------------------------------
 //
-// MEDIA_BUS_ATA unit u = cell * 2 + device.  A hard disk is the ATA device
-// itself; a CD-ROM is the SCSI device at id u on the ATAPI back end.
+// Unit u = cell * 2 + device.  A hard disk is the ATA device itself; a CD-ROM
+// is the SCSI device at id u on the ATAPI back end.
 
 static bool unit_ok(int unit) {
     return unit >= 0 && unit < 4;
 }
-
-int gos_media_attach(config_t *cfg, const media_slot_t *slot) {
-    if (slot->bus != MEDIA_BUS_ATA)
-        return system_media_attach_std(cfg, slot);
-    gos_ata_t *a = ata_of(cfg);
-    if (!unit_ok(slot->unit))
-        return -1;
-    if (slot->scsi_type == 2) // a CD-ROM: on the ATAPI back end
-        return system_media_attach_scsi_bus(cfg, a->atapi, slot);
-    ata_channel_t *ch = &a->ata[slot->unit >> 1];
-    if (!ata_attach_hd(ch, slot->unit & 1, slot->img))
-        return -1;
-    LOG(1, "ATA cell %d device %d: hard disk %s (%llu sectors)", slot->unit >> 1, slot->unit & 1,
-        image_get_filename(slot->img) ? image_get_filename(slot->img) : "(unnamed)",
-        (unsigned long long)(disk_size(slot->img) / 512u));
-    return 0;
-}
-
-bool gos_media_present(config_t *cfg, media_bus_t bus, int unit) {
-    if (bus != MEDIA_BUS_ATA)
-        return system_media_present_std(cfg, bus, unit);
-    gos_ata_t *a = ata_of(cfg);
-    if (!unit_ok(unit))
-        return false;
-    if (a->ata[unit >> 1].img[unit & 1])
-        return true;
-    return system_media_present_scsi_bus(a->atapi, unit);
-}
-
-image_t *gos_media_image(config_t *cfg, media_bus_t bus, int unit) {
-    if (bus != MEDIA_BUS_ATA)
-        return system_media_image_std(cfg, bus, unit);
-    gos_ata_t *a = ata_of(cfg);
-    if (!unit_ok(unit))
-        return NULL;
-    if (a->ata[unit >> 1].img[unit & 1])
-        return a->ata[unit >> 1].img[unit & 1];
-    return system_media_image_scsi_bus(a->atapi, unit);
-}
-
-int gos_media_eject(config_t *cfg, media_bus_t bus, int unit) {
-    if (bus != MEDIA_BUS_ATA)
-        return system_media_eject_std(cfg, bus, unit);
-    gos_ata_t *a = ata_of(cfg);
-    if (!unit_ok(unit))
-        return -1;
-    // A hard disk comes off the bus as a SCSI disk does (the host's detach,
-    // not the guest's eject); a disc comes out of its ATAPI drive.  Either
-    // way the image is closed (media_ejected.h).
-    image_t *hd = a->ata[unit >> 1].img[unit & 1];
-    if (hd) {
-        ata_detach(&a->ata[unit >> 1], unit & 1);
-        ejected_release(cfg, hd);
-        return 0;
-    }
-    return system_media_eject_scsi_bus(a->atapi, unit);
-}
-
-// ---- machine.ata ---------------------------------------------------------------
 
 // Unit U's bay, by its canonical path (channel[U / 2].device[U % 2]).
 static void ata_bay_path(gos_ata_t *a, int unit, char *buf, size_t len) {
@@ -362,23 +297,94 @@ static void ata_bay_path(gos_ata_t *a, int unit, char *buf, size_t len) {
     snprintf(buf, len, "%s.device[%d]", ch, unit & 1);
 }
 
+// What the configuration puts in unit U's bay (STORAGE_DEV_*, 0: none).
+static unsigned ata_unit_bay_type(gos_ata_t *a, int unit) {
+    char path[OBJ_PATH_MAX + 16];
+    ata_bay_path(a, unit, path, sizeof path);
+    return machine_bay_type(path);
+}
+
+static bool ata_unit_present(gos_ata_t *a, int unit) {
+    if (!unit_ok(unit))
+        return false;
+    if (a->ata[unit >> 1].img[unit & 1])
+        return true;
+    return system_media_present_scsi_bus(a->atapi, unit);
+}
+
+static image_t *ata_unit_image(gos_ata_t *a, int unit) {
+    if (!unit_ok(unit))
+        return NULL;
+    if (a->ata[unit >> 1].img[unit & 1])
+        return a->ata[unit >> 1].img[unit & 1];
+    return system_media_image_scsi_bus(a->atapi, unit);
+}
+
+// Take unit U's medium out: 0 ejected, -1 nothing there, -2 the guest has
+// locked the drive.
+static int ata_unit_eject(gos_ata_t *a, int unit) {
+    if (!unit_ok(unit))
+        return -1;
+    // A hard disk comes off the bus as a SCSI disk does (the host's detach,
+    // not the guest's eject); a disc comes out of its ATAPI drive.  Either
+    // way the image is closed (media_ejected.h).
+    image_t *hd = a->ata[unit >> 1].img[unit & 1];
+    if (hd) {
+        ata_detach(&a->ata[unit >> 1], unit & 1);
+        ejected_release(a->cfg, hd);
+        return 0;
+    }
+    return system_media_eject_scsi_bus(a->atapi, unit);
+}
+
+// Open `path` and put it in unit U: a disc in its ATAPI drive (`cdrom`),
+// else a hard disk on the ATA device.  0, or -1 with the reason in `err`.
+static int ata_unit_insert(gos_ata_t *a, int unit, bool cdrom, const char *path, char *err, size_t errlen) {
+    if (!unit_ok(unit)) {
+        snprintf(err, errlen, "unit must be 0..3 (cell * 2 + device)");
+        return -1;
+    }
+    if (ata_unit_present(a, unit)) {
+        snprintf(err, errlen, "unit %d is occupied; eject it first", unit);
+        return -1;
+    }
+    media_slot_t slot;
+    if (!system_media_open(cdrom ? IMAGE_KIND_CD : IMAGE_KIND_HD, path, &slot)) {
+        snprintf(err, errlen, "cannot open '%s'", path ? path : "");
+        return -1;
+    }
+    slot.unit = unit;
+    bool ok;
+    if (cdrom) // a CD-ROM: on the ATAPI back end
+        ok = system_media_attach_scsi_bus(a->cfg, a->atapi, &slot) == 0;
+    else {
+        ok = ata_attach_hd(&a->ata[unit >> 1], unit & 1, slot.img);
+        if (ok)
+            LOG(1, "ATA cell %d device %d: hard disk %s (%llu sectors)", unit >> 1, unit & 1,
+                image_get_filename(slot.img) ? image_get_filename(slot.img) : "(unnamed)",
+                (unsigned long long)(disk_size(slot.img) / 512u));
+    }
+    if (!ok) {
+        image_close(slot.img);
+        snprintf(err, errlen, "unit %d cannot take '%s'", unit, path);
+        return -1;
+    }
+    return 0;
+}
+
+// ---- machine.ata ---------------------------------------------------------------
+
 static value_t ata_attach(struct object *self, const value_t *argv, bool cdrom) {
-    config_t *cfg = ((gos_ata_t *)object_data(self))->cfg;
+    gos_ata_t *a = object_data(self);
     int64_t unit = argv[1].i;
-    if (!unit_ok((int)unit))
-        return val_err("ata.attach_%s: unit must be 0..3 (cell * 2 + device)", cdrom ? "cdrom" : "hd");
     char err[160];
-    media_bay_t bay = {.bus = MEDIA_BUS_ATA,
-                       .unit = (int)unit,
-                       .label = unit < 2 ? (unit & 1 ? "Primary ATA bus, Slave" : "Primary ATA bus, Master")
-                                         : (unit & 1 ? "Secondary ATA bus, Slave" : "Secondary ATA bus, Master")};
-    if (system_media_attach_path(cfg, &bay, cdrom, argv[0].s, err, sizeof err) != 0)
+    if (ata_unit_insert(a, (int)unit, cdrom, argv[0].s, err, sizeof err) != 0)
         return val_err("ata.attach_%s: %s", cdrom ? "cdrom" : "hd", err);
     // The unit is a bay of the description from now on: it stays, empty,
     // when the medium is ejected, and a checkpoint rebuilds it.
     char path[OBJ_PATH_MAX + 16];
-    ata_bay_path((gos_ata_t *)object_data(self), (int)unit, path, sizeof path);
-    system_storage_add_bay(cfg, path, cdrom ? STORAGE_DEV_CD : STORAGE_DEV_HD);
+    ata_bay_path(a, (int)unit, path, sizeof path);
+    system_storage_add_bay(a->cfg, path, cdrom ? STORAGE_DEV_CD : STORAGE_DEV_HD);
     return val_bool(true);
 }
 
@@ -402,13 +408,12 @@ static value_t ata_method_attach_cdrom(struct object *self, const member_t *m, i
 // machine.atapi.device[U].image shows.
 
 static image_t *ata_node_image(void *dev, unsigned slot) {
-    return gos_media_image(((gos_ata_t *)dev)->cfg, MEDIA_BUS_ATA, (int)slot);
+    return ata_unit_image(dev, (int)slot);
 }
 static int ata_node_eject(void *dev, unsigned slot) {
-    config_t *cfg = ((gos_ata_t *)dev)->cfg;
-    if (!gos_media_present(cfg, MEDIA_BUS_ATA, (int)slot))
+    if (!ata_unit_present(dev, (int)slot))
         return IMAGE_EJECT_EMPTY;
-    int rc = gos_media_eject(cfg, MEDIA_BUS_ATA, (int)slot);
+    int rc = ata_unit_eject(dev, (int)slot);
     return rc == 0 ? IMAGE_EJECT_OK : rc == -2 ? IMAGE_EJECT_LOCKED : IMAGE_EJECT_EMPTY;
 }
 // What the unit holds itself: a hard disk (a disc is its ATAPI drive's, and
@@ -432,23 +437,17 @@ static const image_node_t *ata_dev_node(struct object *self) {
 
 static const char *const ATA_DEV_TYPE_NAMES[3] = {"none", "hd", "cd"};
 
-// The unit's storage bus, as the configuration names it: the two cells are
-// ata0 and ata1.
-static const char *ata_dev_bus_id(const image_node_t *n) {
-    return n->slot >> 1 ? "ata1" : "ata0";
-}
-
 // What the bay takes, as the description configures it: "hd" (an ATA disk)
 // or "cd" (an ATAPI CD-ROM drive); present says whether a medium is in.
 static DEF_GETTER(ata_dev_attr_type) {
     const image_node_t *n = ata_dev_node(self);
-    unsigned bay = machine_bay_type(ata_dev_bus_id(n), (int)(n->slot & 1));
+    unsigned bay = ata_unit_bay_type(n->dev, (int)n->slot);
     return val_enum(bay == STORAGE_DEV_HD ? 1 : bay == STORAGE_DEV_CD ? 2 : 0, ATA_DEV_TYPE_NAMES, 3);
 }
 
 static DEF_GETTER(ata_dev_attr_present) {
     const image_node_t *n = ata_dev_node(self);
-    return val_bool(gos_media_present(((gos_ata_t *)n->dev)->cfg, MEDIA_BUS_ATA, (int)n->slot));
+    return val_bool(ata_unit_present(n->dev, (int)n->slot));
 }
 
 // The unit on its channel: 0 master, 1 slave.
@@ -460,7 +459,9 @@ static DEF_GETTER(ata_dev_attr_unit) {
 // The bay's name, and with its channel's, as the configuration has them
 // (the storage buses ata0 and ata1 are the two cells).
 static void ata_dev_names(const image_node_t *n, char *label, size_t llen, char *position, size_t plen) {
-    machine_bay_label(ata_dev_bus_id(n), (int)(n->slot & 1), label, llen, position, plen);
+    char path[OBJ_PATH_MAX + 16];
+    ata_bay_path(n->dev, (int)n->slot, path, sizeof path);
+    machine_bay_label(path, label, llen, position, plen);
 }
 static DEF_GETTER(ata_dev_attr_label) {
     char label[64], position[112];
@@ -478,15 +479,12 @@ static DEF_GETTER(ata_dev_attr_position) {
 static DEF_METHOD(ata_dev_method_insert) {
     const image_node_t *n = ata_dev_node(self);
     gos_ata_t *a = n->dev;
-    config_t *cfg = a->cfg;
     ata_channel_t *ch = &a->ata[n->slot >> 1];
     ata_refresh_devices(ch);
     ata_dev_kind_t k = ata_device_kind(ch, n->slot & 1);
-    bool cd = k == ATA_DEV_ATAPI ||
-              (k == ATA_DEV_NONE && machine_bay_type(ata_dev_bus_id(n), (int)(n->slot & 1)) == STORAGE_DEV_CD);
-    const media_bay_t bay = {.bus = MEDIA_BUS_ATA, .unit = (int)n->slot};
+    bool cd = k == ATA_DEV_ATAPI || (k == ATA_DEV_NONE && ata_unit_bay_type(a, (int)n->slot) == STORAGE_DEV_CD);
     char err[256];
-    if (system_media_attach_path(cfg, &bay, cd, argv[0].s, err, sizeof err) != 0)
+    if (ata_unit_insert(a, (int)n->slot, cd, argv[0].s, err, sizeof err) != 0)
         return val_err("ata.device[%u].insert: %s", n->slot, err);
     return val_bool(true);
 }
@@ -569,7 +567,7 @@ static struct object *ata_channel_devices_get(struct object *self, int index) {
     const gos_ata_ctx_t *c = object_data(self);
     if (!c || index < 0 || index > 1)
         return NULL;
-    if (!machine_bay_type(c->cell ? "ata1" : "ata0", index))
+    if (!ata_unit_bay_type(c->ata, c->cell * 2 + index))
         return NULL;
     return c->ata->ata_device_objects[c->cell * 2 + index];
 }

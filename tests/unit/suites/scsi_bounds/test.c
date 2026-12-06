@@ -63,10 +63,6 @@ uint32_t cpu_get_pc(cpu_t *restrict cpu) {
 void via_input_c(via_t *via, int port, int c, bool value) {
     (void)via, (void)port, (void)c, (void)value;
 }
-int system_hd_attach(const char *path, int scsi_id) {
-    (void)path, (void)scsi_id;
-    return -1;
-}
 // The bus-explicit forms, which `scsi.attach_hd` / `scsi.attach_cdrom` call
 // so a machine with more than one visible SCSI bus (the Apple Network
 // Servers' two fast/wide channels) can attach to the one it was asked for.

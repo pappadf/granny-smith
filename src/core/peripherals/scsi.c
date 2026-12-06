@@ -1333,10 +1333,6 @@ void scsi_declare_bay(scsi_t *bus, int id, bool cd, const char *label, const cha
     snprintf(bus->bays[id].position, sizeof bus->bays[id].position, "%s", position ? position : "");
 }
 
-const char *scsi_bus_path(const scsi_t *bus) {
-    return bus ? bus->path : "";
-}
-
 scsi_t *scsi_init_named(struct scheduler *sched, const char *name) {
     scsi_t *scsi = (scsi_t *)malloc(sizeof(scsi_t));
     if (scsi == NULL)
@@ -1348,7 +1344,6 @@ scsi_t *scsi_init_named(struct scheduler *sched, const char *name) {
     // registered as the bus is built: the event queue, restored after every
     // part, may hold one.
     scsi->sched = sched;
-    snprintf(scsi->path, sizeof scsi->path, "machine.%s", (name && *name) ? name : "scsi");
     scsi_bus_register_events(scsi);
 
     // A bus, and nothing else.  Machines that have an NCR 5380 attach one with
@@ -2123,7 +2118,7 @@ static DEF_SETTER(scsi_attr_loopback_set) {
 // Weak: a unit suite of the SCSI layer links no machine, and so no
 // description to add a bay to.
 bool system_storage_add_bay(struct config *cfg, const char *bay, unsigned type) __attribute__((weak));
-void machine_bay_label(const char *bus_id, int unit, char *label, size_t label_len, char *position, size_t position_len)
+void machine_bay_label(const char *bay, char *label, size_t label_len, char *position, size_t position_len)
     __attribute__((weak));
 
 static void scsi_attach_adds_bay(scsi_t *bus, int id, bool cd) {
@@ -2134,15 +2129,12 @@ static void scsi_attach_adds_bay(scsi_t *bus, int id, bool cd) {
     snprintf(bay, sizeof bay, "%s.device[%d]", path, id);
     if (!system_storage_add_bay(system_config(), bay, cd ? STORAGE_DEV_CD : STORAGE_DEV_HD) || bus->bays[id].declared)
         return;
-    // The bus's name in the profile is its node's ("machine.<name>")
-    const char *name = strncmp(bus->path, "machine.", 8) == 0 ? bus->path + 8 : bus->path;
     char label[64], position[112];
-    machine_bay_label(name, id, label, sizeof label, position, sizeof position);
+    machine_bay_label(bay, label, sizeof label, position, sizeof position);
     scsi_declare_bay(bus, id, cd, label, position);
 }
 
 // `scsi.attach_hd(path, id)` — attach a hard-disk image at the given SCSI id.
-// Calls system_hd_attach directly.
 static DEF_METHOD(scsi_method_attach_hd) {
     int64_t id = argv[1].i;
     if (id < 0 || id > 6)
@@ -2165,7 +2157,7 @@ static DEF_METHOD(scsi_method_attach_cdrom) {
     if (!cfg)
         return val_err("scsi.attach_cdrom: emulator not initialised");
     scsi_t *bus = (scsi_t *)object_data(self);
-    bool ok = system_attach_scsi_cdrom(cfg, bus ? bus : system_scsi_bus("scsi"), argv[0].s, (int)id);
+    bool ok = system_attach_scsi_cdrom(cfg, bus, argv[0].s, (int)id);
     if (ok && bus)
         scsi_attach_adds_bay(bus, (int)id, true);
     return val_bool(ok);
@@ -2243,10 +2235,6 @@ void scsi_set_controller(scsi_t *bus, void *chip, const scsi_controller_ops_t *o
 
 void *scsi_controller(const scsi_t *bus) {
     return bus ? bus->controller : NULL;
-}
-
-const char *scsi_bus_id(const scsi_t *bus) {
-    return bus ? bus->path + strlen("machine.") : NULL;
 }
 
 struct object *scsi_bus_object(scsi_t *bus) {

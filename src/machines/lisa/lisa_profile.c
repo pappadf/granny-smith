@@ -399,7 +399,7 @@ image_t *lisa_profile_detach(lisa_profile_t *pf) {
     return img;
 }
 
-// Attach an already-open 532-bytes/block handle (media_attach).  No open-by-path step — geometry is re-derived
+// Attach an already-open 532-bytes/block handle (machine.disk.insert).  No open-by-path step — geometry is re-derived
 // from the handle, so nothing is re-probed (the checkpoint-restore caveat
 // about the ProFile's block size does not apply here).
 bool lisa_profile_attach_image(lisa_profile_t *pf, image_t *img) {

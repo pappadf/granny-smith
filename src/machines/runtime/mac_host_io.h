@@ -44,10 +44,4 @@ int mac_input_mouse_button(struct config *cfg, bool down, const char *mode);
     .fd_insert = mac_fd_insert, .fd_present = mac_fd_present, .input_key = mac_input_key,                              \
     .input_mouse_move = mac_input_mouse_move, .input_mouse_button = mac_input_mouse_button
 
-// The standard media slots over the floppy object and the SCSI buses (system.h),
-// for a family that has no media of its own (Gossamer's ATA does).
-#define MAC_SUBSTRATE_MEDIA_STD                                                                                        \
-    .media_attach = system_media_attach_std, .media_present = system_media_present_std,                                \
-    .media_eject = system_media_eject_std, .media_image = system_media_image_std
-
 #endif // GS_MACHINES_RUNTIME_MAC_HOST_IO_H

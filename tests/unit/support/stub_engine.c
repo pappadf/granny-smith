@@ -49,11 +49,6 @@ __attribute__((weak)) void *machine_built_child(struct config *cfg, struct objec
     return NULL;
 }
 
-__attribute__((weak)) struct scsi *system_scsi_bus(const char *id) {
-    (void)id;
-    return NULL;
-}
-
 __attribute__((weak)) const class_desc_t *sound_class_named(const char *class_name) {
     (void)class_name;
     return NULL;

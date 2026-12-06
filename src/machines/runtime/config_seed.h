@@ -18,6 +18,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "machine_config_decl.h"
 #include "rtc.h"
 
 struct config;
@@ -40,13 +41,14 @@ void mac_seed_xpram_sysparam(uint8_t xpram[256], const struct config *cfg, const
 #define SEED_STARTUP_NONE  (-1) // "no default", or a device on another bus
 #define SEED_STARTUP_UNSET (-2) // the configuration says nothing: keep the factory record
 
-// The startup SCSI ID the configuration names on bus `bus_id` (the
-// profile's key for it, "scsi"), SEED_STARTUP_NONE or SEED_STARTUP_UNSET.
-int mac_seed_startup_scsi_id(const struct config *cfg, const char *bus_id);
+// The startup SCSI ID the configuration names on the bus the ROM's record
+// addresses (the profile's first storage bus), SEED_STARTUP_NONE or
+// SEED_STARTUP_UNSET.
+int mac_seed_startup_scsi_id(const struct config *cfg);
 
-// The bus (the profile's key for it) and unit of the configuration's startup
-// device, whose bay the description names by path; NULL with none.
-const char *mac_seed_startup_bus(const struct config *cfg, int *unit);
+// The bus and unit of the configuration's startup device, whose bay the
+// description names by path; NULL with none.
+const storage_bus_decl_t *mac_seed_startup_bus(const struct config *cfg, int *unit);
 
 struct of_nvram_defaults;
 

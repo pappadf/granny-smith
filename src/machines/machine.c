@@ -190,10 +190,24 @@ int machine_floppy_count(const struct config *cfg) {
     return cfg->build_opts.n_floppies >= 0 ? cfg->build_opts.n_floppies : profile_floppy_count(cfg->machine);
 }
 
-struct scsi *machine_scsi_bus_init(struct config *cfg, const char *bus_id) {
-    scsi_t *bus = scsi_init_named(cfg->scheduler, bus_id);
-    if (!bus)
+// The unit of `bay` when it is a device of the bus at `bus_path`
+// ("<bus_path>.device[<unit>]"), else -1.
+static int bay_unit_on(const char *bay, const char *bus_path) {
+    size_t n = strlen(bus_path);
+    int unit = -1, len = 0;
+    if (strncmp(bay, bus_path, n) != 0 || sscanf(bay + n, ".device[%d]%n", &unit, &len) != 1 || bay[n + len])
+        return -1;
+    return unit;
+}
+
+struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name) {
+    scsi_t *bus = scsi_init_named(cfg->scheduler, name);
+    if (!bus || !scsi_bus_object(bus))
         return bus;
+    // The bus is named by its path: a bay of the configuration on it is
+    // "<path>.device[<unit>]"
+    char path[OBJ_PATH_MAX];
+    object_compute_path(scsi_bus_object(bus), path, sizeof path);
     // The configuration's CD-ROM drives on this bus, empty (a load restores
     // the device records over them).  SCSI is not hot-plug -- the guest's CD
     // driver claims its targets at the boot-time bus scan -- so a drive must
@@ -201,21 +215,19 @@ struct scsi *machine_scsi_bus_init(struct config *cfg, const char *bus_id) {
     for (int i = 0; i < cfg->build_opts.n_storage; i++) {
         const machine_storage_dev_t *d = &cfg->build_opts.storage[i];
         const struct scsi_cd_drive *drive = machine_cd_drive_model(cfg->machine, d);
-        int unit = 0;
-        const char *id = machine_storage_bus_id(cfg->machine, d->bay, &unit);
-        if (drive && d->type == STORAGE_DEV_CD && id && strcmp(id, bus_id) == 0)
+        int unit = bay_unit_on(d->bay, path);
+        if (drive && d->type == STORAGE_DEV_CD && unit >= 0)
             scsi_add_cd_drive(bus, unit, drive);
     }
     // Every device of the configuration on this bus is a bay, a device[n]
     // object with a medium in it or not.
     for (int i = 0; i < cfg->n_storage; i++) {
         const machine_storage_dev_t *d = &cfg->storage[i];
-        int unit = 0;
-        const char *id = machine_storage_bus_id(cfg->machine, d->bay, &unit);
-        if (!id || strcmp(id, bus_id) != 0)
+        int unit = bay_unit_on(d->bay, path);
+        if (unit < 0)
             continue;
         char label[64], position[112];
-        machine_bay_label(bus_id, unit, label, sizeof label, position, sizeof position);
+        machine_bay_label(d->bay, label, sizeof label, position, sizeof position);
         scsi_declare_bay(bus, unit, d->type == STORAGE_DEV_CD, label, position);
     }
     return bus;
@@ -227,7 +239,7 @@ const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const 
     return p ? p->cdrom_drive : NULL;
 }
 
-// The storage id and the object name of the bus a card in slot N brings.
+// The object name of the bus a card in slot N brings.
 static const char *const card_bus_names[CARD_SCSI_SLOTS] = {
     "pci_0", "pci_1", "pci_2",  "pci_3",  "pci_4",  "pci_5",  "pci_6",  "pci_7",
     "pci_8", "pci_9", "pci_10", "pci_11", "pci_12", "pci_13", "pci_14", "pci_15",
@@ -902,36 +914,10 @@ static const arg_decl_t catalog_profile_args[] = {
 // === machine.attach_hd / attach_cdrom ======================================
 // Shorthand for "the Nth hard disk / the CD-ROM drive of the model's default
 // configuration" (profile_hd_bays / profile_cdrom_bay), on whatever bus that
-// is.  Each answers the bay it used, an object reference that prints as its
-// path; every other bay is reached by its own path (find role=scsi_device,
-// ata_device, disk, floppy_drive) and its own insert and eject.
-
-typedef struct {
-    const image_t *img;
-    struct object *bay;
-} bay_find_t;
-
-static bool bay_holding_visit(struct object *o, const member_t *via, const char *path, bool basic, bool first,
-                              void *ud) {
-    (void)via, (void)path, (void)basic, (void)first;
-    bay_find_t *f = ud;
-    if (f->bay)
-        return false;
-    if (object_class(o) == &image_class && image_node_image(o) == f->img) {
-        f->bay = object_parent(o) ? object_parent(o) : object_logical_parent(o);
-        return false;
-    }
-    return true;
-}
-
-// The bay that holds the medium an attach put at `bay`, as an object
-// reference.
-static value_t bay_value(config_t *cfg, const media_bay_t *bay) {
-    bay_find_t f = {.img = system_media_image(cfg, bay->bus, bay->unit), .bay = NULL};
-    if (f.img)
-        object_walk(machine_object(), &(object_visitor_t){.object = bay_holding_visit}, &f);
-    return f.bay ? val_obj(f.bay) : val_err("attached, but no bay holds the image");
-}
+// is: the bay's own insert.  Each answers the bay it used, an object
+// reference that prints as its path; every other bay is reached by its own
+// path (find role=scsi_device, ata_device, disk, floppy_drive) and its own
+// insert and eject.
 
 static DEF_METHOD(machine_method_attach_hd) {
     config_t *cfg = system_running();
@@ -947,9 +933,8 @@ static DEF_METHOD(machine_method_attach_hd) {
                        "position)",
                        (long long)which, cfg->machine->name, n);
     char err[256];
-    if (system_media_attach_path(cfg, &bays[which], false, argv[0].s, err, sizeof(err)) != 0)
-        return val_err("machine.attach_hd: %s", err);
-    return bay_value(cfg, &bays[which]);
+    struct object *bay = system_bay_insert(cfg, &bays[which], false, argv[0].s, err, sizeof(err));
+    return bay ? val_obj(bay) : val_err("machine.attach_hd: %s", err);
 }
 
 static DEF_METHOD(machine_method_attach_cdrom) {
@@ -960,9 +945,8 @@ static DEF_METHOD(machine_method_attach_cdrom) {
     if (!profile_cdrom_bay(cfg->machine, &bay))
         return val_err("machine.attach_cdrom: %s has no CD-ROM drive in its default configuration", cfg->machine->name);
     char err[256];
-    if (system_media_attach_path(cfg, &bay, true, argv[0].s, err, sizeof(err)) != 0)
-        return val_err("machine.attach_cdrom: %s", err);
-    return bay_value(cfg, &bay);
+    struct object *o = system_bay_insert(cfg, &bay, true, argv[0].s, err, sizeof(err));
+    return o ? val_obj(o) : val_err("machine.attach_cdrom: %s", err);
 }
 
 // The bay index's default: a named argument after it must stay reachable.

@@ -17,8 +17,9 @@
 #include "debug.h"
 #include "drive_activity.h"
 #include "image.h"
+#include "image_kind.h"
 #include "keyboard.h"
-#include "machine_profile.h" // enum media_bus, media_slot_t
+#include "machine_profile.h" // media_slot_t
 #include "platform.h"
 #include "scheduler.h"
 #include "status.h"
@@ -67,27 +68,25 @@ typedef struct hw_profile hw_profile_t;
 struct config;
 typedef struct config config_t;
 
-// The running machine's SCSI bus built under the storage id `id` (scsi,
-// scsi2, pci_<slot>), found by role (the bus's `scsi_bus` node); NULL when
-// it has none.
 struct scsi;
-struct scsi *system_scsi_bus(const char *id);
 
 // The running machine's floppy module (its IWM, SWIM, SWIM III or New Age),
 // found by role; NULL on a machine with none or with its own (the Lisa's FDC).
 struct floppy;
 struct floppy *system_floppy(void);
 
-// Standard substrate implementation of media attach (the machine's floppy
-// module and SCSI buses, found by role); Mac substrates bind it into their vtables, the Lisa provides
-// its own.  See machine_profile.h media_slot_t.
+// Open `path` as a medium of `kind` (IMAGE_KIND_HD, _CD or _PROFILE) for a
+// bay and fill in `slot`: the image handle plus, for a SCSI or ATAPI target,
+// the identity the device presents -- a hard disk as the closest catalog
+// drive over a base+delta image (wrapped when it is a bare volume), a CD-ROM
+// read-only at 2048-byte blocks in the profile's drive, a ProFile at its
+// 532-byte block.  slot->unit is left 0 for the caller.  False (and says
+// why) when the file cannot be opened.
 struct media_slot;
-int system_media_attach_std(config_t *cfg, const struct media_slot *slot);
-// One SCSI bus's worth of the same, for a machine with more than one.
+bool system_media_open(image_kind_t kind, const char *path, struct media_slot *slot);
+// Attach one opened medium to a SCSI bus at slot->unit.  0 attached (the
+// bus owns the handle); <0 refused (the caller closes it).
 int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const struct media_slot *slot);
-// The SCSI bus of the PCI slot card a MEDIA_BUS_CARD unit (slot * 8 + id)
-// names, or NULL when that slot holds no card with a bus.
-struct scsi *system_card_scsi_bus(config_t *cfg, int unit);
 
 // === Generic Machine Lifecycle ===
 
@@ -295,7 +294,6 @@ bool system_fd_present(int drive);
 // INFO flag); 0 and 1 are the user's explicit choice and override it.
 #define FD_WRITABLE_DEFAULT (-1)
 int system_fd_insert(const char *path, int drive, int writable);
-int system_hd_attach(const char *path, int scsi_id);
 int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id);
 
 // A bus's run-time attach_hd / attach_cdrom configured a device in the bay

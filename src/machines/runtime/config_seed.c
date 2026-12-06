@@ -78,26 +78,31 @@ void mac_seed_xpram_sysparam(uint8_t xpram[256], const struct config *cfg, const
         sysparam_image(xpram, pram->sysparam, appletalk_choice(cfg));
 }
 
-const char *mac_seed_startup_bus(const struct config *cfg, int *unit) {
+const storage_bus_decl_t *mac_seed_startup_bus(const struct config *cfg, int *unit) {
     const machine_startup_t *s = &cfg->build_opts.startup;
     if (!cfg->build_opts.storage_given || s->none || !s->bay[0])
         return NULL;
-    return machine_storage_bus_id(cfg->machine, s->bay, unit);
+    int u = 0;
+    const storage_bus_decl_t *b = machine_storage_bay_find(cfg->machine, s->bay, &u);
+    if (unit)
+        *unit = u;
+    return b;
 }
 
-int mac_seed_startup_scsi_id(const struct config *cfg, const char *bus_id) {
+int mac_seed_startup_scsi_id(const struct config *cfg) {
     if (!cfg->build_opts.storage_given)
         return SEED_STARTUP_UNSET;
     int unit = 0;
-    const char *bus = mac_seed_startup_bus(cfg, &unit);
-    if (!bus || strcmp(bus, bus_id) != 0)
+    const storage_bus_decl_t *bus = mac_seed_startup_bus(cfg, &unit);
+    // The record names a SCSI ID on the profile's first bus
+    if (!bus || bus != cfg->machine->storage)
         return SEED_STARTUP_NONE;
     return unit;
 }
 
 void mac_seed_of_nvram(uint8_t *nv, const struct config *cfg, const of_nvram_defaults_t *d) {
     mac_seed_xpram_sysparam(nv + OF_NVRAM_XPRAM, cfg, d->pram); // SysParam into XPRAM
-    int id = mac_seed_startup_scsi_id(cfg, "scsi");
+    int id = mac_seed_startup_scsi_id(cfg);
     if (id != SEED_STARTUP_UNSET) // the configuration names a startup device (or none)
         of_nvram_set_startup_scsi(nv, id, d);
 }
@@ -160,7 +165,7 @@ void mac_seed_rtc_pram(struct config *cfg) {
     // A ROM with no Start Manager table (the Plus's) has no record to seed.
     if (pd && !pd->startmgr)
         return;
-    int id = mac_seed_startup_scsi_id(cfg, "scsi");
+    int id = mac_seed_startup_scsi_id(cfg);
     if (id == SEED_STARTUP_UNSET)
         return;
     // "No default": the refnum of no driver, which the Start Manager answers

@@ -57,13 +57,8 @@ void machine_storage_bay_path(const storage_bus_decl_t *b, int unit, char *buf, 
 // whether a card brings it is checked with the cards).
 const storage_bus_decl_t *machine_storage_bay_find(const hw_profile_t *p, const char *bay, int *unit);
 
-// The profile's own key for the bus of `bay` ("scsi", "ata1", "pci_2"),
-// with its unit in *unit (may be NULL); NULL for no bay of the model.  For
-// the code that builds a bus, which knows it by that key.
-const char *machine_storage_bus_id(const hw_profile_t *p, const char *bay, int *unit);
-
-// The device in bay `bay`, as the attach verbs address it: the bus's media
-// bus and the unit there.  False for a bay the model does not have.
+// Bay `bay` as the attach verbs take it: its canonical path and its bus's
+// label.  False for a bay the model does not have.
 bool machine_storage_media_bay(const hw_profile_t *p, const char *bay, media_bay_t *out);
 
 // The default configuration's devices of `type`, in order, as attach bays:

@@ -267,32 +267,24 @@ static void gossamer_pci_slot_irq(config_t *cfg, int slot, bool active) {
 // bus's master (Open Firmware's ide@21000/@0).  The startup record names a
 // SCSI ID, so only the SCSI bus can hold the startup device.
 const storage_bus_decl_t gossamer_storage[] = {
-    {.id = "scsi",
-     .path = "machine.board.grackle.heathrow.scsi.bus",
+    {.path = "machine.board.grackle.heathrow.scsi.bus",
      .label = "SCSI",
      .detail = "MESH",
      .kind = STORAGE_KIND_SCSI,
-     .media_bus = MEDIA_BUS_SCSI,
      .units = MAC_SCSI_UNITS,
      .reserved = MAC_SCSI_RESERVED,
      .external_connector = true,
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD,
      .startup_ok = true},
-    {.id = "ata0",
-     .path = "machine.board.grackle.heathrow.ata.channel[0]",
+    {.path = "machine.board.grackle.heathrow.ata.channel[0]",
      .label = "Primary ATA bus",
      .kind = STORAGE_KIND_ATA,
-     .media_bus = MEDIA_BUS_ATA,
-     .media_unit_base = 0,
      .units = 0x3u,
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD,
      .startup_ok = true},
-    {.id = "ata1",
-     .path = "machine.board.grackle.heathrow.ata.channel[1]",
+    {.path = "machine.board.grackle.heathrow.ata.channel[1]",
      .label = "Secondary ATA bus",
      .kind = STORAGE_KIND_ATA,
-     .media_bus = MEDIA_BUS_ATA,
-     .media_unit_base = 2,
      .units = 0x3u,
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD,
      .startup_ok = true},
@@ -302,8 +294,8 @@ const storage_bus_decl_t gossamer_storage[] = {
 // The SCSI path the install CD boots through: a hard disk at ID 0 and the
 // CD-ROM drive at the era's ID 3.
 const storage_device_decl_t gossamer_default_storage[] = {
-    {.bus = "scsi", .unit = 0, .type = STORAGE_DEV_HD},
-    {.bus = "scsi", .unit = 3, .type = STORAGE_DEV_CD},
+    {.bus = 0, .unit = 0, .type = STORAGE_DEV_HD},
+    {.bus = 0, .unit = 3, .type = STORAGE_DEV_CD},
     {0},
 };
 
@@ -431,11 +423,11 @@ static const char *const gos_osx_patch[][2] = {
     {"boot-command", "0 bootr"      },
 };
 
-// The Open Firmware node of each ATA bus's controller, by storage bus id.
+// The Open Firmware node of each ATA bus's controller, by the bus's path.
 static const char *gos_ata_of_node(const char *bus) {
-    if (strcmp(bus, "ata0") == 0)
+    if (strcmp(bus, "machine.board.grackle.heathrow.ata.channel[0]") == 0)
         return "/pci@80000000/mac-io@10/ide@20000";
-    if (strcmp(bus, "ata1") == 0)
+    if (strcmp(bus, "machine.board.grackle.heathrow.ata.channel[1]") == 0)
         return "/pci@80000000/mac-io@10/ide@21000";
     return NULL;
 }
@@ -468,8 +460,8 @@ static void gossamer_seed(config_t *cfg) {
         // reads XPRAM's startup device -- as does a disk with no partition.
         const machine_startup_t *s = &cfg->build_opts.startup;
         int unit = 0;
-        const char *bus = s->partition > 0 ? mac_seed_startup_bus(cfg, &unit) : NULL;
-        const char *node = bus ? gos_ata_of_node(bus) : NULL;
+        const storage_bus_decl_t *bus = s->partition > 0 ? mac_seed_startup_bus(cfg, &unit) : NULL;
+        const char *node = bus ? gos_ata_of_node(bus->path) : NULL;
         if (node) {
             char dev[96];
             snprintf(dev, sizeof dev, "%s/@%d:%d", node, unit, s->partition);
@@ -489,8 +481,4 @@ const machine_substrate_t gossamer_substrate = {
     .pci_slot_irq = gossamer_pci_slot_irq,
     .trigger_vbl = gossamer_trigger_vbl,
     MAC_SUBSTRATE_HOST_IO,
-    .media_attach = gos_media_attach,
-    .media_present = gos_media_present,
-    .media_eject = gos_media_eject,
-    .media_image = gos_media_image,
 };

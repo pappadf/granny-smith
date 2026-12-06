@@ -383,6 +383,5 @@ const machine_substrate_t pdm_substrate = {
     .nubus_slot_irq = pdm_nubus_slot_irq,
     .trigger_vbl = pdm_trigger_vbl,
     MAC_SUBSTRATE_HOST_IO,
-    MAC_SUBSTRATE_MEDIA_STD,
     .display = pdm_display,
 };

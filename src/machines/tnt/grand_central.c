@@ -1286,15 +1286,15 @@ static const object_build_ops_t tnt_mace_build = {.construct = tnt_mace_construc
 // channel 8 (Open Firmware's beep is the first exerciser, long before the
 // 68k chime), and SCSI: the 53C94 in Curio (25 MHz, the OF clock-frequency;
 // DBDMA channel 0 is its bus master) and, on the Macintosh boards with one,
-// MESH.  hd= media land on `scsi`: the MESH internal bus where there is one
-// (boot disks are internal on the real machines), and the 53C94 drives
-// `scsi2`, the internal CD-ROM drive and the external DB-25 chain ("a SCSI
-// bus for external SCSI devices and for the internal CD-ROM drive", Power
-// Macintosh 7500/8500 Developer Note, S3).  The Catalyst board (7200) has no
-// MESH and so one bus: the 53C94 drives `scsi` itself ("One bus, 5 MB per
-// sec. transfer rates for internal and external SCSI devices", Power
+// MESH.  hd= media land on the MESH internal bus where there is one,
+// scsi[1] (boot disks are internal on the real machines), and the 53C94
+// drives scsi[0], the internal CD-ROM drive and the external DB-25 chain ("a
+// SCSI bus for external SCSI devices and for the internal CD-ROM drive",
+// Power Macintosh 7500/8500 Developer Note, S3).  The Catalyst board (7200)
+// has no MESH and so one bus: the 53C94 drives scsi[0] itself ("One bus, 5
+// MB per sec. transfer rates for internal and external SCSI devices", Power
 // Macintosh 7200 Developer Note, Table 1-1).  The Network Servers' 53C94
-// drives an empty bus of its own (`curio`, no bays): every select times
+// drives an empty bus of its own (scsi[0], no bays): every select times
 // out, the empty-chain presentation.
 static void gc_build_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
@@ -1317,17 +1317,14 @@ static void gc_build_children(const void *params, struct object_emit *e) {
     object_emit_with(e, "sound", sound_class_named("davbus"), &tnt_awacs_build_ops, 0, NULL);
     if (bd->kind == TNT_BOARD_MAC) {
         object_emit_entry_with(e, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                               &(machine_scsi_params_t){.bus_id = bd->has_mesh ? "scsi2" : "scsi",
-                                                        .ncr53c96_hz = 25000000,
-                                                        .bus_master = true});
+                               &(machine_scsi_params_t){.ncr53c96_hz = 25000000, .bus_master = true});
         if (bd->has_mesh)
             object_emit_entry_with(e, "scsi", 1, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                                   &(machine_scsi_params_t){.bus_id = "scsi", .mesh = true});
+                                   &(machine_scsi_params_t){.mesh = true});
         return;
     }
-    object_emit_entry_with(
-        e, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-        &(machine_scsi_params_t){.bus_id = "curio", .ncr53c96_hz = 25000000, .bus_master = true}); // DBDMA channel 0
+    object_emit_entry_with(e, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                           &(machine_scsi_params_t){.ncr53c96_hz = 25000000, .bus_master = true}); // DBDMA channel 0
 }
 
 // The register file at power-on over its store, the typed pointers to its

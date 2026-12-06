@@ -171,38 +171,15 @@ struct aux_cpu_slot {
     uint32_t freq; // core clock in Hz
 };
 
-// Which bus a medium is attached through (media_slot_t below).
-typedef enum media_bus {
-    MEDIA_BUS_FLOPPY = 0, // unit = drive index
-    MEDIA_BUS_SCSI, // unit = SCSI id; the device-identity fields apply
-    // A machine's SECOND SCSI bus, where it has one.  The Apple Network
-    // Servers carry two fast/wide channels and a SCSI id names a device on
-    // neither without saying which channel it is on, so the bus has to
-    // ride along with the medium.
-    MEDIA_BUS_SCSI2,
-    MEDIA_BUS_PROFILE, // Lisa/XL parallel-port ProFile (unit unused)
-    // An ATA bus pair (the beige G3's two Heathrow cells): unit = cell * 2 +
-    // device.  A hard disk is the ATA device itself; a CD-ROM is an ATAPI
-    // drive, carried by the machine's ATAPI back end at SCSI id = unit.
-    MEDIA_BUS_ATA,
-    // The SCSI bus a PCI slot card brings with it (a 53C825A in a socket):
-    // unit = slot * CARD_SCSI_IDS + SCSI id, so one media bus names every
-    // card's bus.  The storage id is "pci_<slot>" (machine_storage_bus).
-    MEDIA_BUS_CARD,
-} media_bus_t;
-
-// SCSI ids per card bus, and the most PCI slots a card bus can sit in.
-#define CARD_SCSI_IDS   8
+// The most PCI slots a card's SCSI bus can sit in.
 #define CARD_SCSI_SLOTS 16
 
-// One medium to attach: the OPEN image handle plus the attachment
-// coordinates (media_attach).
+// One opened medium for a bay (system_media_open): the image handle plus,
+// for a SCSI or ATAPI target, the identity the device presents.
 typedef struct media_slot {
-    media_bus_t bus;
-    int unit; // floppy drive index / SCSI id
+    int unit; // the SCSI id (or ATA unit) the bay is at
     struct image *img; // open handle; the machine owns it once attached
-    // SCSI device identity (MEDIA_BUS_SCSI only): the drive presented to the
-    // guest.
+    // SCSI device identity: the drive presented to the guest.
     int scsi_type; // enum scsi_device_type value (1 = hd, 2 = cdrom)
     uint16_t block_size;
     bool read_only;
@@ -212,17 +189,16 @@ typedef struct media_slot {
 } media_slot_t;
 
 // A ProFile block: 512 data bytes plus a 20-byte tag.  A property of the
-// ProFile protocol (MEDIA_BUS_PROFILE), whatever machine the drive is on.
+// ProFile protocol, whatever machine the drive is on.
 #define PROFILE_BLOCK_SIZE 532
 
-// A place a medium goes: a bus and a unit on it (floppy drive index, SCSI id,
-// or 0 for the one ProFile), with the label of the storage bus it is on.
-// Derived from the profile's storage declarations (machine_config.h) so that
-// no caller -- the web frontend, headless, a script -- knows which bus a
-// machine's disks hang off.
+// A place a medium goes: a bay, by its canonical path (a SCSI or ATA
+// bus's "<bus>.device[<unit>]", the Lisa's "machine.disk"), with the label
+// of the storage bus it is on.  Derived from the profile's storage
+// declarations (machine_config.h) so that no caller -- the web frontend,
+// headless, a script -- knows which bus a machine's disks hang off.
 typedef struct media_bay {
-    media_bus_t bus;
-    int unit;
+    char path[MACHINE_STORAGE_BAY_MAX];
     const char *label;
 } media_bay_t;
 
@@ -360,27 +336,6 @@ typedef struct machine_substrate {
     int (*input_mouse_move)(struct config *cfg, int x, int y, const char *mode);
     int (*input_mouse_button)(struct config *cfg, bool down, const char *mode);
     struct display *(*display)(struct config *cfg);
-
-    // media_attach hands one opened image handle (plus its attachment
-    // coordinates) to the running machine (0 = attached, the callee now owns
-    // the handle; <0 = the caller must close it).  Macs bind the shared
-    // floppy/SCSI implementation in system.c (by role)
-    // (system_media_attach_std); the Lisa implements its own (parallel FDC +
-    // ProFile).
-    int (*media_attach)(struct config *cfg, const media_slot_t *slot);
-    // The runtime half of the same dispatch, for the machine-level attach and
-    // eject verbs (machine.attach_hd / attach_cdrom, the bays' insert and eject):
-    // media_present says whether a medium is in (bus, unit) now; media_eject
-    // takes it out (0 = ejected, -1 = no such bay or nothing there, -2 = the
-    // guest has locked the door).  Macs bind system_media_present_std /
-    // system_media_eject_std; a second SCSI bus or a ProFile adds its own.
-    bool (*media_present)(struct config *cfg, media_bus_t bus, int unit);
-    int (*media_eject)(struct config *cfg, media_bus_t bus, int unit);
-    // The image in the hard-disk or CD bay (bus, unit) now, or NULL: what
-    // machine.attach_hd / attach_cdrom find their bay by.  NULL hook = the standard
-    // machine.scsi (system_media_image_std); a second SCSI bus, the ATA buses or
-    // a ProFile add their own.
-    struct image *(*media_image)(struct config *cfg, media_bus_t bus, int unit);
 
     // How many key-transition bytes this machine's keyboard queue holds
     // before it starts dropping, which is what keyboard.type costs itself
@@ -684,17 +639,15 @@ int profile_floppy_count(const hw_profile_t *p);
 // How many floppy drives THIS machine is built with: the configuration's
 // count (positions left empty are not built), else the profile's.
 int machine_floppy_count(const struct config *cfg);
-// Build SCSI bus `bus_id` (the object name, "scsi" / "scsi2") with the
-// configuration's CD-ROM drives on it; a load restores its device records
-// over them (scsi_load).
-struct scsi *machine_scsi_bus_init(struct config *cfg, const char *bus_id);
+// Build a SCSI bus on the node being constructed (`name` is that node's)
+// with the configuration's bays on it: each device the configuration puts on
+// it, by the bay's path, and its CD-ROM drives (empty; a load restores the
+// device records over them, scsi_load).
+struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name);
 
 // A SCSI bus as the build engine makes it (machine_build.h): emitted with
-// these operations as a scsi_class node, named by its storage id (scsi,
-// scsi2) -- or an entry of the indexed `scsi`, named by `bus_id`;
-// `ncr5380` seats a 5380 on it.
+// these operations as a scsi_class node; `ncr5380` seats a 5380 on it.
 typedef struct machine_scsi_params {
-    const char *bus_id; // the storage id when it is not the node's name (an entry: scsi[1] is "scsi2")
     bool ncr5380; // a 5380 is the bus's register file
     uint32_t ncr53c96_hz; // else a 53C96 at this clock drives it (scsi_controller), 0: none
     bool bus_master; // the 53C96 is a bus master (its board's DMA pumps it)
@@ -711,25 +664,19 @@ struct object_emit;
 void machine_card_scsi_bus_children(struct object_emit *e, const machine_build_params_t *p);
 void machine_card_scsi_buses_connect(struct config *cfg, struct object *machine);
 
-// === Machine-level attach and eject (system.c) =============================
-// Open `path` as the medium `bay` takes (a hard disk, or with `cdrom` a CD)
-// and attach it through the substrate's media_attach.  Refuses an occupied
-// bay.  0 on success; -1 with the reason in `err`.
-int system_media_attach_path(struct config *cfg, const media_bay_t *bay, bool cdrom, const char *path, char *err,
-                             size_t errlen);
-// Take the medium out of (bus, unit) through the substrate's media_eject:
-// 0 ejected, -1 no such bay or nothing there, -2 the guest has locked it.
-int system_media_eject(struct config *cfg, media_bus_t bus, int unit);
-// The standard media_present / media_eject over the floppy and the SCSI buses (by role),
-// and the per-bus halves a substrate with a second SCSI bus reuses.
-bool system_media_present_std(struct config *cfg, media_bus_t bus, int unit);
-int system_media_eject_std(struct config *cfg, media_bus_t bus, int unit);
+// === Machine-level insert (system.c) =======================================
+// Put the image at `path` into the bay object at `bay->path`, through the
+// bay's own `insert` (a hard disk, or with `cdrom` a CD: the bay must take
+// that).  A SCSI bay the configuration has no device at yet is added by its
+// bus's attach_hd / attach_cdrom.  Refuses an occupied bay.  Returns the bay
+// object, or NULL with the reason in `err`.
+struct object *system_bay_insert(struct config *cfg, const media_bay_t *bay, bool cdrom, const char *path, char *err,
+                                 size_t errlen);
+// One SCSI target's medium, for a bay class over a SCSI bus (the ATAPI back
+// end): present, eject (0 ejected, -1 nothing there, -2 the guest has locked
+// it) and its image.
 bool system_media_present_scsi_bus(struct scsi *bus, int unit);
 int system_media_eject_scsi_bus(struct scsi *bus, int unit);
-// The image in the hard-disk or CD bay (bus, unit), through the substrate's
-// media_image (the standard machine.scsi when it has none); NULL when empty.
-struct image *system_media_image(struct config *cfg, media_bus_t bus, int unit);
-struct image *system_media_image_std(struct config *cfg, media_bus_t bus, int unit);
 struct image *system_media_image_scsi_bus(struct scsi *bus, int unit);
 
 // === Object-model topology =================================================
@@ -744,15 +691,13 @@ struct object *machine_object(void);
 // bay objects' `label` and `position`: `label` is the bay's own name on its
 // bus ("ID 0 · Internal hard disk bay", "Master", "Internal floppy drive"),
 // `position` that with the bus's ("Internal SCSI · ID 0 · Internal hard disk
-// bay").  `bus_id` is the storage bus the bay is on ("scsi", "ata0",
-// "profile", "pci_1"), or "floppy" for floppy drive `unit`.  Empty strings
-// with no machine or no such bay.
-void machine_bay_label(const char *bus_id, int unit, char *label, size_t label_len, char *position,
-                       size_t position_len);
+// bay").  `bay` is the bay's canonical path (a floppy drive's included).
+// Empty strings with no machine or no such bay.
+void machine_bay_label(const char *bay, char *label, size_t label_len, char *position, size_t position_len);
 
-// What the running machine's configuration puts at `unit` of storage bus
-// `bus_id`: STORAGE_DEV_HD or STORAGE_DEV_CD, or 0 for no bay there.
-unsigned machine_bay_type(const char *bus_id, int unit);
+// What the running machine's configuration puts in the bay at path `bay`:
+// STORAGE_DEV_HD or STORAGE_DEV_CD, or 0 for no device there.
+unsigned machine_bay_type(const char *bay);
 
 // Set the machine node's display label to the active model name
 // ("Macintosh IIcx"), or NULL to clear it back to the bare "machine" segment.

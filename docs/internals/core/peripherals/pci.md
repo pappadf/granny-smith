@@ -450,9 +450,8 @@ The bus is an ordinary one from there on:
   the configuration is refused when a device sits on a card's bus with no
   card that brings one in that slot (`check_card_buses`, run once the
   slots are resolved, since storage is read before the cards);
-- **media bus** `MEDIA_BUS_CARD`, one for every card: unit = slot × 8 + SCSI
-  id, routed by the shared `system_media_*_std` paths, which every PCI
-  family's substrate falls back to;
+- **bays** named by path like every other bus's, so the attach and eject
+  verbs reach a drive on the card's bus through its bay object;
 - **catalog**: `catalog.profile` lists each socket's potential card bus
   with `card_slot` set to the slot id, and each such card kind with
   `scsi_bus: true`. The web configuration dialog shows a card's bus only

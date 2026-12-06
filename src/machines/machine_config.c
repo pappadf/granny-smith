@@ -347,27 +347,31 @@ static void floppy_drive_path(const hw_profile_t *p, int i, char *buf, size_t le
 // card's bus has.  Built on first use, one per slot number; whether the
 // configuration actually seats a card with a bus there is check_card_buses'
 // business.
+static storage_bus_decl_t card_bus_decls[CARD_SCSI_SLOTS];
+
 static const storage_bus_decl_t *card_bus_decl(int slot) {
-    static storage_bus_decl_t decls[CARD_SCSI_SLOTS];
-    static char ids[CARD_SCSI_SLOTS][8], paths[CARD_SCSI_SLOTS][24], labels[CARD_SCSI_SLOTS][32];
+    static char paths[CARD_SCSI_SLOTS][24], labels[CARD_SCSI_SLOTS][32];
     if (slot <= 0 || slot >= CARD_SCSI_SLOTS)
         return NULL;
-    storage_bus_decl_t *b = &decls[slot];
-    if (!b->id) {
-        snprintf(ids[slot], sizeof ids[slot], "pci_%d", slot);
+    storage_bus_decl_t *b = &card_bus_decls[slot];
+    if (!b->path) {
         snprintf(paths[slot], sizeof paths[slot], "machine.pci_%d.bus", slot);
         snprintf(labels[slot], sizeof labels[slot], "SCSI card in PCI slot %d", slot);
-        *b = (storage_bus_decl_t){.id = ids[slot],
-                                  .path = paths[slot],
+        *b = (storage_bus_decl_t){.path = paths[slot],
                                   .label = labels[slot],
                                   .kind = STORAGE_KIND_SCSI,
-                                  .media_bus = MEDIA_BUS_CARD,
-                                  .media_unit_base = slot * CARD_SCSI_IDS, // one media bus for every card
                                   .units = 0x7Fu, // IDs 0-6
                                   .reserved = 0x80u, // ID 7 is the card
                                   .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD};
     }
     return b;
+}
+
+// The PCI slot whose card brings bus `b`, or 0 for a bus of the board.
+static int card_bus_slot(const storage_bus_decl_t *b) {
+    if (b < card_bus_decls || b >= card_bus_decls + CARD_SCSI_SLOTS)
+        return 0;
+    return (int)(b - card_bus_decls);
 }
 
 // The bus a card in socket `slot` brings, for a PCI socket the model has,
@@ -379,16 +383,24 @@ static const storage_bus_decl_t *card_bus_at(const hw_profile_t *p, int slot) {
     return NULL;
 }
 
-// The bus the profile keys `id` ("scsi", "pci_1"), or NULL.
-static const storage_bus_decl_t *bus_by_id(const hw_profile_t *p, const char *id) {
-    for (const storage_bus_decl_t *b = p->storage; id && b && b->id; b++) {
-        if (strcmp(b->id, id) == 0)
+// The bus at `path` (a board's, or a PCI card's), or NULL.
+static const storage_bus_decl_t *bus_by_path(const hw_profile_t *p, const char *path) {
+    for (const storage_bus_decl_t *b = p->storage; path && b && b->path; b++) {
+        if (strcmp(b->path, path) == 0)
             return b;
     }
     int slot = 0, len = 0;
-    if (!id || sscanf(id, "pci_%d%n", &slot, &len) != 1 || id[len] != '\0')
+    if (!path || sscanf(path, "machine.pci_%d.bus%n", &slot, &len) != 1 || path[len] != '\0')
         return NULL;
     return card_bus_at(p, slot);
+}
+
+// The profile's storage bus number `i`, or NULL.
+static const storage_bus_decl_t *bus_at(const hw_profile_t *p, int i) {
+    for (int n = 0; p->storage && i >= 0 && p->storage[n].path; n++)
+        if (n == i)
+            return &p->storage[n];
+    return NULL;
 }
 
 void machine_storage_bay_path(const storage_bus_decl_t *b, int unit, char *buf, size_t len) {
@@ -421,7 +433,7 @@ static bool bay_on_bus(const storage_bus_decl_t *b, const char *bay, int *unit) 
 
 const storage_bus_decl_t *machine_storage_bay_find(const hw_profile_t *p, const char *bay, int *unit) {
     int u = 0;
-    for (const storage_bus_decl_t *b = p->storage; bay && b && b->id; b++)
+    for (const storage_bus_decl_t *b = p->storage; bay && b && b->path; b++)
         if (bay_on_bus(b, bay, &u))
             return (*unit = u), b;
     for (const pci_slot_decl_t *d = p->pci_slots; bay && d && d->slot; d++) {
@@ -430,14 +442,6 @@ const storage_bus_decl_t *machine_storage_bay_find(const hw_profile_t *p, const 
             return (*unit = u), b;
     }
     return NULL;
-}
-
-const char *machine_storage_bus_id(const hw_profile_t *p, const char *bay, int *unit) {
-    int u = 0;
-    const storage_bus_decl_t *b = p ? machine_storage_bay_find(p, bay, &u) : NULL;
-    if (unit)
-        *unit = u;
-    return b ? b->id : NULL;
 }
 
 static value_t bad(const char *fmt, ...) __attribute__((format(printf, 1, 2))); // defined below
@@ -450,9 +454,9 @@ static value_t check_card_buses(const hw_profile_t *p, const machine_build_opts_
     for (int i = 0; i < n_storage; i++) {
         int unit = 0;
         const storage_bus_decl_t *b = machine_storage_bay_find(p, storage[i].bay, &unit);
-        if (!b || b->media_bus != MEDIA_BUS_CARD)
+        int slot = b ? card_bus_slot(b) : 0;
+        if (!slot)
             continue;
-        int slot = b->media_unit_base / CARD_SCSI_IDS;
         const char *card = NULL;
         for (int k = 0; k < o->n_slots; k++)
             if (o->slots[k].slot == slot && !o->slots[k].empty && o->slots[k].card[0])
@@ -473,9 +477,11 @@ static value_t check_card_buses(const hw_profile_t *p, const machine_build_opts_
     return val_none();
 }
 
-// The media bus and unit the attach verbs reach unit `unit` of `b` through.
+// Unit `unit` of `b` as an attach bay: its path and the bus's label.
 static media_bay_t bus_media_bay(const storage_bus_decl_t *b, int unit) {
-    return (media_bay_t){.bus = (media_bus_t)b->media_bus, .unit = unit + b->media_unit_base, .label = b->label};
+    media_bay_t bay = {.label = b->label};
+    machine_storage_bay_path(b, unit, bay.path, sizeof bay.path);
+    return bay;
 }
 
 bool machine_storage_media_bay(const hw_profile_t *p, const char *bay, media_bay_t *out) {
@@ -489,8 +495,8 @@ bool machine_storage_media_bay(const hw_profile_t *p, const char *bay, media_bay
 
 int machine_storage_default_bays(const hw_profile_t *p, unsigned type, media_bay_t *out, int max) {
     int n = 0;
-    for (const storage_device_decl_t *d = p ? p->default_storage : NULL; d && d->bus && n < max; d++) {
-        const storage_bus_decl_t *b = d->type == type ? bus_by_id(p, d->bus) : NULL;
+    for (const storage_device_decl_t *d = p ? p->default_storage : NULL; d && d->type && n < max; d++) {
+        const storage_bus_decl_t *b = d->type == type ? bus_at(p, d->bus) : NULL;
         if (b)
             out[n++] = bus_media_bay(b, d->unit);
     }
@@ -562,46 +568,42 @@ static void storage_position(const storage_bus_decl_t *b, int unit, char *buf, s
     }
 }
 
-void machine_bay_label(const char *bus_id, int unit, char *label, size_t label_len, char *position,
-                       size_t position_len) {
+void machine_bay_label(const char *bay, char *label, size_t label_len, char *position, size_t position_len) {
     if (label_len)
         label[0] = '\0';
     if (position_len)
         position[0] = '\0';
     config_t *cfg = system_running();
     const hw_profile_t *p = cfg ? cfg->machine : NULL;
-    if (!p || !bus_id)
+    if (!p || !bay)
         return;
-    if (strcmp(bus_id, "floppy") == 0) {
-        // A floppy drive is named by its position alone: it is its own bay
-        int n = 0;
-        for (const floppy_slot_t *s = p->floppy_slots; s && s->label; s++, n++) {
-            if (n == unit) {
-                snprintf(label, label_len, "%s", s->label);
-                snprintf(position, position_len, "%s", s->label);
-                return;
-            }
+    // A floppy drive is named by its position alone: it is its own bay
+    int n = 0;
+    for (const floppy_slot_t *s = p->floppy_slots; s && s->label; s++, n++) {
+        char drive[MACHINE_STORAGE_BAY_MAX];
+        floppy_drive_path(p, n, drive, sizeof drive);
+        if (strcmp(drive, bay) == 0) {
+            snprintf(label, label_len, "%s", s->label);
+            snprintf(position, position_len, "%s", s->label);
+            return;
         }
-        return;
     }
-    const storage_bus_decl_t *b = bus_by_id(p, bus_id);
+    int unit = 0;
+    const storage_bus_decl_t *b = machine_storage_bay_find(p, bay, &unit);
     if (!b)
         return;
     storage_position(b, unit, label, label_len);
-    const char *bus = b->label ? b->label : bus_id;
+    const char *bus = b->label ? b->label : b->path;
     if (label[0])
         snprintf(position, position_len, "%s \xc2\xb7 %s", bus, label);
     else
         snprintf(position, position_len, "%s", bus);
 }
 
-unsigned machine_bay_type(const char *bus_id, int unit) {
+unsigned machine_bay_type(const char *bay) {
     config_t *cfg = system_running();
-    const storage_bus_decl_t *b = (cfg && cfg->machine) ? bus_by_id(cfg->machine, bus_id) : NULL;
-    if (!b)
+    if (!cfg || !bay)
         return 0;
-    char bay[MACHINE_STORAGE_BAY_MAX];
-    machine_storage_bay_path(b, unit, bay, sizeof bay);
     for (int i = 0; i < cfg->n_storage; i++)
         if (strcmp(cfg->storage[i].bay, bay) == 0)
             return cfg->storage[i].type;
@@ -684,7 +686,7 @@ static value_t storage_bus_value(const hw_profile_t *p, const storage_bus_decl_t
     // (catalog cards' scsi_bus): a frontend shows it then.
     if (card) {
         char slot[16];
-        machine_slot_id(true, b->media_unit_base / CARD_SCSI_IDS, slot, sizeof slot);
+        machine_slot_id(true, card_bus_slot(b), slot, sizeof slot);
         val_map_put(m, "card_slot", val_str(slot));
     }
     val_map_put(m, "label", val_str(b->label));
@@ -723,7 +725,7 @@ static value_t storage_bus_value(const hw_profile_t *p, const storage_bus_decl_t
         vl_push(&accepts, id_label("hd", storage_type_label(STORAGE_DEV_HD), NULL));
     if (b->accepts & STORAGE_DEV_CD)
         vl_push(&accepts, id_label("cd", storage_type_label(STORAGE_DEV_CD), NULL));
-    const storage_bus_decl_t *sh = b->shares_units_with ? bus_by_id(p, b->shares_units_with) : NULL;
+    const storage_bus_decl_t *sh = b->shares_units_with ? bus_by_path(p, b->shares_units_with) : NULL;
     if (sh)
         vl_push(&shares, val_str(sh->path));
     val_map_put(m, "units", vl_finish(&units));
@@ -1367,8 +1369,8 @@ static void doc_defaults(const hw_profile_t *p, doc_t *d) {
     d->n_floppies = floppy_positions(p);
     for (int i = 0; i < d->n_floppies && i < 2; i++)
         copy_str(d->floppy[i], sizeof d->floppy[i], floppy_default_type(&p->floppy_slots[i]));
-    for (const storage_device_decl_t *s = p->default_storage; s && s->bus && d->n_storage < MACHINE_STORAGE_MAX; s++) {
-        const storage_bus_decl_t *b = bus_by_id(p, s->bus);
+    for (const storage_device_decl_t *s = p->default_storage; s && s->type && d->n_storage < MACHINE_STORAGE_MAX; s++) {
+        const storage_bus_decl_t *b = bus_at(p, s->bus);
         if (!b)
             continue;
         machine_storage_dev_t *e = &d->storage[d->n_storage++];
@@ -1503,7 +1505,7 @@ void machine_config_put_tree(const hw_profile_t *p, value_map_builder_t *b) {
     val_map_put(b, "floppies", vl_finish(&flops));
 
     vlist_t buses = {0};
-    for (const storage_bus_decl_t *s = p->storage; s && s->id; s++)
+    for (const storage_bus_decl_t *s = p->storage; s && s->path; s++)
         vl_push(&buses, storage_bus_value(p, s, false));
     // Then the bus each PCI socket's card may bring.
     for (const pci_slot_decl_t *d = p->pci_slots; d && d->slot; d++)
@@ -1712,8 +1714,8 @@ static value_t read_storage(const hw_profile_t *p, const value_t *l, doc_t *d) {
             if (!ob || ounit != unit)
                 continue;
             bool same = ob == b;
-            bool shared = (b->shares_units_with && strcmp(b->shares_units_with, ob->id) == 0) ||
-                          (ob->shares_units_with && strcmp(ob->shares_units_with, b->id) == 0);
+            bool shared = (b->shares_units_with && strcmp(b->shares_units_with, ob->path) == 0) ||
+                          (ob->shares_units_with && strcmp(ob->shares_units_with, b->path) == 0);
             if (same)
                 return bad("storage[%zu]: %s on \"%s\" is already used", i, pos, b->label);
             if (shared)
@@ -1788,7 +1790,7 @@ static value_t add_drives(const hw_profile_t *p, const char *spec, doc_t *d) {
 
 // Can any of the model's buses hold the startup device?
 static bool has_startup_bus(const hw_profile_t *p) {
-    for (const storage_bus_decl_t *b = p->storage; b && b->id; b++)
+    for (const storage_bus_decl_t *b = p->storage; b && b->path; b++)
         if (b->startup_ok)
             return true;
     return false;

@@ -36,28 +36,28 @@ const storage_bay_decl_t mac_bays_hd0_cd3[] = {
 };
 
 const storage_bus_decl_t mac_storage_scsi_hd_bay[] = {
-    MAC_SCSI_BUS("scsi", "machine.scsi.bus", "SCSI", MEDIA_BUS_SCSI, mac_bays_hd0, true),
+    MAC_SCSI_BUS("machine.scsi.bus", "SCSI", mac_bays_hd0, true),
     {0},
 };
 
 const storage_bus_decl_t mac_storage_scsi_cd_bay[] = {
-    MAC_SCSI_BUS("scsi", "machine.scsi.bus", "SCSI", MEDIA_BUS_SCSI, mac_bays_hd0_cd3, true),
+    MAC_SCSI_BUS("machine.scsi.bus", "SCSI", mac_bays_hd0_cd3, true),
     {0},
 };
 
 const storage_bus_decl_t mac_storage_scsi0_hd_bay[] = {
-    MAC_SCSI_BUS("scsi", "machine.scsi[0].bus", "SCSI", MEDIA_BUS_SCSI, mac_bays_hd0, true),
+    MAC_SCSI_BUS("machine.scsi[0].bus", "SCSI", mac_bays_hd0, true),
     {0},
 };
 
 const storage_bus_decl_t pdm_storage_scsi_cd_bay[] = {
-    MAC_SCSI_BUS("scsi", "machine.board.amic.scsi[0].bus", "SCSI", MEDIA_BUS_SCSI, mac_bays_hd0_cd3, true),
+    MAC_SCSI_BUS("machine.board.amic.scsi[0].bus", "SCSI", mac_bays_hd0_cd3, true),
     {0},
 };
 
 const storage_device_decl_t mac_default_storage_hd0_cd3[] = {
-    {.bus = "scsi", .unit = 0, .type = STORAGE_DEV_HD},
-    {.bus = "scsi", .unit = 3, .type = STORAGE_DEV_CD},
+    {.bus = 0, .unit = 0, .type = STORAGE_DEV_HD},
+    {.bus = 0, .unit = 3, .type = STORAGE_DEV_CD},
     {0},
 };
 

@@ -401,7 +401,7 @@ static const char *partition_volume_kind(image_t *img, uint64_t size, const apm_
 static value_t identify_volumes(image_t *img) {
     value_t *items = NULL;
     size_t len = 0, cap = 0;
-    // The same presentation attach gives the disk (system.c media_open).
+    // The same presentation attach gives the disk (system_media_open).
     if (image_wrap_volume(img) < 0)
         return val_list(NULL, 0);
     uint64_t size = disk_size(img);

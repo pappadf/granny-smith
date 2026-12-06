@@ -31,7 +31,7 @@ static const storage_bay_decl_t pm7100_bays[] = {
 };
 
 static const storage_bus_decl_t pm7100_storage[] = {
-    MAC_SCSI_BUS("scsi", "machine.board.amic.scsi[0].bus", "SCSI", MEDIA_BUS_SCSI, pm7100_bays, true),
+    MAC_SCSI_BUS("machine.board.amic.scsi[0].bus", "SCSI", pm7100_bays, true),
     {0},
 };
 

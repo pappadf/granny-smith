@@ -310,7 +310,7 @@ typedef struct gos_ata_ctx {
 // and the SCSI bus that carries their ATAPI CD-ROMs (machine.atapi):
 // gossamer_ata.c.  Its block is the ATAPI bus and both channels.
 typedef struct gos_ata {
-    struct config *cfg; // the machine whose media its bays hold (system_media_*)
+    struct config *cfg; // the machine whose media its bays hold
     ata_channel_t ata[2];
     gos_ata_ctx_t ata_ctx[2];
     struct scsi *atapi;
@@ -443,10 +443,5 @@ void gos_ata_write32(gos_ata_t *a, uint32_t off, uint32_t value);
 uint8_t gos_ata_peek8(gos_ata_t *a, uint32_t off);
 uint16_t gos_ata_peek16(gos_ata_t *a, uint32_t off);
 uint32_t gos_ata_peek32(gos_ata_t *a, uint32_t off);
-// The substrate's media hooks: the standard floppy/SCSI set plus the ATA units.
-int gos_media_attach(config_t *cfg, const media_slot_t *slot);
-bool gos_media_present(config_t *cfg, media_bus_t bus, int unit);
-int gos_media_eject(config_t *cfg, media_bus_t bus, int unit);
-struct image *gos_media_image(config_t *cfg, media_bus_t bus, int unit);
 
 #endif // GS_MACHINES_GOSSAMER_H

@@ -627,59 +627,23 @@ static bool lisa_fd_present(config_t *cfg, int drive) {
     return ls && lisa_fdc_disk_present(ls->fdc);
 }
 
-// hw_profile_t.media_attach.  The Lisa has no a floppy object or a SCSI bus, so the
-// std core implementation covers nothing here: the Sony disk lives in the
-// 6504A FDC and the hard disk is the parallel ProFile.  Both images belong to
-// their bays, like every other drive's.
-static int lisa_media_attach(config_t *cfg, const media_slot_t *slot) {
+// The ProFile's medium: in (the image belongs to the bay, machine.disk, as
+// every drive's does), and out.
+static bool lisa_profile_insert(config_t *cfg, image_t *img) {
     lisa_state_t *ls = lisa_st(cfg);
-    switch (slot->bus) {
-    case MEDIA_BUS_FLOPPY:
-        if (lisa_fd_insert(cfg, slot->unit, slot->img) != 0)
-            return -1;
-        return 0;
-    case MEDIA_BUS_PROFILE:
-        if (!ls || !lisa_profile_attach_image(ls->profile, slot->img))
-            return -1;
-        lisa_profile_update_lines(ls); // drive OCD//BSY so the ROM sees the drive
-        return 0;
-    default:
-        return -1; // no SCSI bus on a Lisa
-    }
-}
-
-// The runtime attach/eject verbs' view: the one Sony drive and the ProFile.
-static bool lisa_media_present(config_t *cfg, media_bus_t bus, int unit) {
-    lisa_state_t *ls = lisa_st(cfg);
-    switch (bus) {
-    case MEDIA_BUS_FLOPPY:
-        return unit == 0 && ls && lisa_fdc_disk_present(ls->fdc);
-    case MEDIA_BUS_PROFILE:
-        return ls && lisa_profile_attached(ls->profile);
-    default:
+    if (!ls || !lisa_profile_attach_image(ls->profile, img))
         return false;
-    }
+    lisa_profile_update_lines(ls); // drive OCD//BSY so the ROM sees the drive
+    return true;
 }
 
-// The ProFile's image: the Lisa's only hard-disk bay.
-static image_t *lisa_media_image(config_t *cfg, media_bus_t bus, int unit) {
-    (void)unit;
+static void lisa_profile_eject(config_t *cfg) {
     lisa_state_t *ls = lisa_st(cfg);
-    return (bus == MEDIA_BUS_PROFILE && ls) ? lisa_profile_image(ls->profile) : NULL;
-}
-
-static int lisa_media_eject(config_t *cfg, media_bus_t bus, int unit) {
-    lisa_state_t *ls = lisa_st(cfg);
-    if (!lisa_media_present(cfg, bus, unit))
-        return -1;
-    if (bus == MEDIA_BUS_FLOPPY) {
-        lisa_fdc_eject(ls->fdc);
-        return 0;
-    }
+    if (!ls || !lisa_profile_attached(ls->profile))
+        return;
     // The image is closed: the file is free (media_ejected.h).
     ejected_release(cfg, lisa_profile_detach(ls->profile));
     lisa_profile_update_lines(ls);
-    return 0;
 }
 
 // ============================================================
@@ -747,7 +711,7 @@ static const image_node_ops_t lisa_fd_image_ops = {.image = lisa_fd_node_image, 
 static struct object *lisa_fd_image_lookup(struct object *self, const char *name) {
     (void)name;
     lisa_floppy_t *fd = object_data(self);
-    return (fd && lisa_fd_node_image(fd, MEDIA_BUS_FLOPPY)) ? fd->image_obj : NULL;
+    return (fd && lisa_fd_node_image(fd, 0)) ? fd->image_obj : NULL;
 }
 
 static DEF_GETTER(lisa_fd_drive_unit) {
@@ -756,14 +720,19 @@ static DEF_GETTER(lisa_fd_drive_unit) {
 
 // The drive's name as the configuration has it: a drive is its own bay, so
 // its label and its position are the same.
+static void lisa_bay_names(struct object *self, char *label, size_t llen, char *position, size_t plen) {
+    char path[OBJ_PATH_MAX];
+    object_compute_path(self, path, sizeof path);
+    machine_bay_label(path, label, llen, position, plen);
+}
 static DEF_GETTER(lisa_fd_drive_label) {
     char label[64], position[112];
-    machine_bay_label("floppy", 0, label, sizeof label, position, sizeof position);
+    lisa_bay_names(self, label, sizeof label, position, sizeof position);
     return val_str(label);
 }
 static DEF_GETTER(lisa_fd_drive_position) {
     char label[64], position[112];
-    machine_bay_label("floppy", 0, label, sizeof label, position, sizeof position);
+    lisa_bay_names(self, label, sizeof label, position, sizeof position);
     return val_str(position);
 }
 static DEF_GETTER(lisa_fd_drive_type) {
@@ -879,7 +848,7 @@ static void *lisa_fd_build_construct(struct object *self, const void *params, co
     if (fd->drives_obj)
         object_attach(self, fd->drives_obj);
     fd->drive_obj = object_new(&lisa_fd_drive_class, fd, NULL); // returned by the indexed get
-    fd->image_node = (image_node_t){.ops = &lisa_fd_image_ops, .dev = fd, .slot = MEDIA_BUS_FLOPPY};
+    fd->image_node = (image_node_t){.ops = &lisa_fd_image_ops, .dev = fd, .slot = 0};
     fd->image_obj = image_object_new(&fd->image_node);
     if (fd->drive_obj && fd->drives_obj)
         object_set_logical_parent(fd->drive_obj, fd->drives_obj, NULL, 0, NULL);
@@ -952,11 +921,9 @@ static DEF_METHOD(lisa_hd_insert) {
              : image_create_blank_kind(IMAGE_KIND_PROFILE, LISA_PROFILE_DEFAULT_BLOCKS, NULL);
     if (!img)
         return val_err("hd.insert: %s", err[0] ? err : "cannot create a blank disk");
-    // The disk there goes out first (back to the table, which closes it).
-    if (lisa_profile_attached(ls->profile))
-        lisa_media_eject(cfg, MEDIA_BUS_PROFILE, 0);
-    media_slot_t slot = {.bus = MEDIA_BUS_PROFILE, .img = img};
-    if (lisa_media_attach(cfg, &slot) != 0) {
+    // The disk there goes out first (closed).
+    lisa_profile_eject(cfg);
+    if (!lisa_profile_insert(cfg, img)) {
         image_close(img);
         return val_err("hd.insert: the ProFile cannot take '%s'", path ? path : "(blank)");
     }
@@ -968,7 +935,7 @@ static DEF_METHOD(lisa_hd_eject) {
     lisa_state_t *ls = cfg ? lisa_st(cfg) : NULL;
     if (!ls || !lisa_profile_attached(ls->profile))
         return val_err("profile: no disk attached");
-    lisa_media_eject(cfg, MEDIA_BUS_PROFILE, 0);
+    lisa_profile_eject(cfg);
     return val_none();
 }
 
@@ -998,7 +965,7 @@ static const image_node_ops_t lisa_hd_image_ops = {.image = lisa_hd_node_image, 
 static struct object *lisa_hd_image_lookup(struct object *self, const char *name) {
     (void)name;
     lisa_disk_t *hd = object_data(self);
-    return (hd && lisa_hd_node_image(hd, MEDIA_BUS_PROFILE)) ? hd->image_obj : NULL;
+    return (hd && lisa_hd_node_image(hd, 0)) ? hd->image_obj : NULL;
 }
 
 // The Lisa's battery-backed parameter memory ($FCC181 in the FDC shared RAM)
@@ -1103,12 +1070,12 @@ static DEF_GETTER(lisa_hd_unit) {
 }
 static DEF_GETTER(lisa_hd_label) {
     char label[64], position[112];
-    machine_bay_label("profile", 0, label, sizeof label, position, sizeof position);
+    lisa_bay_names(self, label, sizeof label, position, sizeof position);
     return val_str(label);
 }
 static DEF_GETTER(lisa_hd_position) {
     char label[64], position[112];
-    machine_bay_label("profile", 0, label, sizeof label, position, sizeof position);
+    lisa_bay_names(self, label, sizeof label, position, sizeof position);
     return val_str(position);
 }
 static DEF_GETTER(lisa_hd_type) {
@@ -1190,7 +1157,7 @@ static void *lisa_hd_build_construct(struct object *self, const void *params, co
     scheduler_set_source_object(cfg->scheduler, hd->profile, self); // the ProFile's events are the disk's
     object_set_label(self, "ProFile");
     object_set_order(self, OBJ_ORDER_PROFILE);
-    hd->image_node = (image_node_t){.ops = &lisa_hd_image_ops, .dev = hd, .slot = MEDIA_BUS_PROFILE};
+    hd->image_node = (image_node_t){.ops = &lisa_hd_image_ops, .dev = hd, .slot = 0};
     hd->image_obj = image_object_new(&hd->image_node);
     if (hd->image_obj)
         object_set_logical_parent(hd->image_obj, self, "image", -1, NULL);
@@ -1710,11 +1677,9 @@ static const storage_bay_decl_t macxl_profile_bay[] = {
 };
 
 #define LISA_PROFILE_PORT(bays_, external_)                                                                            \
-    {.id = "profile",                                                                                                  \
-     .path = "machine.disk",                                                                                           \
+    {.path = "machine.disk",                                                                                           \
      .label = "ProFile port",                                                                                          \
      .kind = STORAGE_KIND_PROFILE,                                                                                     \
-     .media_bus = MEDIA_BUS_PROFILE,                                                                                   \
      .units = 0x1u,                                                                                                    \
      .external_connector = (external_),                                                                                \
      .bays = (bays_),                                                                                                  \
@@ -1732,7 +1697,7 @@ static const storage_bus_decl_t macxl_storage[] = {
 };
 
 static const storage_device_decl_t lisa_default_storage[] = {
-    {.bus = "profile", .unit = 0, .type = STORAGE_DEV_HD},
+    {.bus = 0, .unit = 0, .type = STORAGE_DEV_HD},
     {0},
 };
 
@@ -1758,8 +1723,8 @@ static const builtin_video_desc_t lisa_builtin_video = {
 // "No default" leaves the factory content: BootVol = the floppy.
 static void lisa_seed(config_t *cfg) {
     lisa_state_t *ls = lisa_st(cfg);
-    const char *bus = mac_seed_startup_bus(cfg, NULL);
-    if (!ls || !bus || strcmp(bus, "profile") != 0)
+    const storage_bus_decl_t *bus = mac_seed_startup_bus(cfg, NULL);
+    if (!ls || !bus || bus->kind != STORAGE_KIND_PROFILE)
         return;
     lisa_fdc_pram_init(ls->fdc, 2, false, false);
 }
@@ -1802,10 +1767,6 @@ static const machine_substrate_t lisa_substrate = {
     // A Lisa has no ADB: the device list names what its keys and mouse go through.
     .input_label = "COPS",
     .input_doc = "COPS microcontroller: keyboard and mouse",
-    .media_attach = lisa_media_attach,
-    .media_present = lisa_media_present,
-    .media_eject = lisa_media_eject,
-    .media_image = lisa_media_image,
 };
 
 const hw_profile_t machine_lisa = {

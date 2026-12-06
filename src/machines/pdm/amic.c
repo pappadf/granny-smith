@@ -1205,13 +1205,13 @@ static void amic_children(const void *params, struct object_emit *e) {
     object_emit_child_at(e, "board.amic.floppy", "fdc", &pdm_swim3_class, NULL);
     // hd=/cd= media land on the Curio bus on all models
     object_emit_entry_with(e, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                           &(machine_scsi_params_t){.bus_id = "scsi", .ncr53c96_hz = 20000000, .bus_master = true});
+                           &(machine_scsi_params_t){.ncr53c96_hz = 20000000, .bus_master = true});
     if (bd->has_fast_scsi)
         // The 8100's discrete 53CF96 (40 MHz) on an empty bus of its own
-        // (`scsi_fast`, no bays): every select times out, the empty-bus
+        // (scsi[1], no bays): every select times out, the empty-bus
         // presentation
         object_emit_entry_with(e, "scsi", 1, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                               &(machine_scsi_params_t){.bus_id = "scsi_fast", .ncr53c96_hz = 40000000});
+                               &(machine_scsi_params_t){.ncr53c96_hz = 40000000});
 }
 
 // Built by the engine (machine_build.h): the register file at its /RESET
