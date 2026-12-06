@@ -29,8 +29,18 @@
 // swaps with TNT_LE32 like a guest would.
 
 #include "checkpoint.h"
+#include "chip_classes.h"
+#include "consistency.h"
 #include "dbdma.h"
+#include "floppy.h"
+#include "machine_build.h"
+#include "nvram8k.h"
+#include "object.h"
+#include "pci.h"
 #include "ppc.h"
+#include "scsi.h"
+#include "scsi_53c96.h"
+#include "scsi_mesh.h"
 #include "tnt.h"
 
 #include "test_assert.h"
@@ -59,13 +69,13 @@ void ppc_set_ext_irq(ppc_t *p, bool level) {
 
 // --- the AWACS block is not exercised here (it has its own datapath in
 // machines/tnt/awacs.c); the island dispatch references it, so stub it ---
-uint32_t tnt_awacs_read32(config_t *cfg, uint32_t offset) {
-    (void)cfg;
+uint32_t tnt_awacs_read32(tnt_sound_t *snd, uint32_t offset) {
+    (void)snd;
     (void)offset;
     return 0;
 }
-void tnt_awacs_write32(config_t *cfg, uint32_t offset, uint32_t value) {
-    (void)cfg;
+void tnt_awacs_write32(tnt_sound_t *snd, uint32_t offset, uint32_t value) {
+    (void)snd;
     (void)offset;
     (void)value;
 }
@@ -112,33 +122,33 @@ void mesh_write(struct mesh *m, uint32_t offset, uint8_t value) {
 // The GBUS island and its front-panel LCD, which only a Shiner board has.
 // This suite drives a Macintosh Grand Central, whose `has_gbus` is false, so
 // these are the branches that are never taken.
-uint32_t tnt_gbus_boxid_bits(config_t *cfg) {
-    (void)cfg;
+uint32_t tnt_gbus_boxid_bits(const tnt_gbus_t *g) {
+    (void)g;
     return 0;
 }
-uint8_t tnt_gbus_read8(config_t *cfg, uint32_t offset) {
-    (void)cfg;
+uint8_t tnt_gbus_read8(tnt_gbus_t *g, uint32_t offset) {
+    (void)g;
     (void)offset;
     return 0;
 }
-uint8_t tnt_gbus_peek8(config_t *cfg, uint32_t offset) {
-    return tnt_gbus_read8(cfg, offset); // the stubs have no side effects to avoid
+uint8_t tnt_gbus_peek8(tnt_gbus_t *g, uint32_t offset) {
+    return tnt_gbus_read8(g, offset); // the stubs have no side effects to avoid
 }
-void tnt_gbus_write8(config_t *cfg, uint32_t offset, uint8_t value) {
-    (void)cfg;
+void tnt_gbus_write8(tnt_gbus_t *g, uint32_t offset, uint8_t value) {
+    (void)g;
     (void)offset;
     (void)value;
 }
-uint32_t tnt_gbus_read32(config_t *cfg, uint32_t offset) {
-    (void)cfg;
+uint32_t tnt_gbus_read32(tnt_gbus_t *g, uint32_t offset) {
+    (void)g;
     (void)offset;
     return 0;
 }
-uint32_t tnt_gbus_peek32(config_t *cfg, uint32_t offset) {
-    return tnt_gbus_read32(cfg, offset); // the stubs have no side effects to avoid
+uint32_t tnt_gbus_peek32(tnt_gbus_t *g, uint32_t offset) {
+    return tnt_gbus_read32(g, offset); // the stubs have no side effects to avoid
 }
-void tnt_gbus_write32(config_t *cfg, uint32_t offset, uint32_t value) {
-    (void)cfg;
+void tnt_gbus_write32(tnt_gbus_t *g, uint32_t offset, uint32_t value) {
+    (void)g;
     (void)offset;
     (void)value;
 }
@@ -151,42 +161,42 @@ unsigned scc_channel_rx_pending(const struct scc *scc, unsigned int ch) {
     return 0;
 }
 
-uint8_t tnt_swim3_read(config_t *cfg, uint32_t off) {
-    (void)cfg;
+uint8_t tnt_swim3_read(tnt_fdc_t *fdc, uint32_t off) {
+    (void)fdc;
     (void)off;
     return 0;
 }
-uint8_t tnt_swim3_peek(config_t *cfg, uint32_t off) {
-    return tnt_swim3_read(cfg, off); // the stubs have no side effects to avoid
+uint8_t tnt_swim3_peek(tnt_fdc_t *fdc, uint32_t off) {
+    return tnt_swim3_read(fdc, off); // the stubs have no side effects to avoid
 }
-void tnt_swim3_write(config_t *cfg, uint32_t off, uint8_t value) {
-    (void)cfg;
+void tnt_swim3_write(tnt_fdc_t *fdc, uint32_t off, uint8_t value) {
+    (void)fdc;
     (void)off;
     (void)value;
 }
 
 // --- MACE (machines/tnt/tnt_mace.c); the island dispatch references it ---
-uint8_t tnt_mace_read(config_t *cfg, uint32_t off) {
-    (void)cfg;
+uint8_t tnt_mace_read(tnt_gc_t *gc, uint32_t off) {
+    (void)gc;
     (void)off;
     return 0;
 }
-uint8_t tnt_mace_peek(config_t *cfg, uint32_t off) {
-    return tnt_mace_read(cfg, off); // the stubs have no side effects to avoid
+uint8_t tnt_mace_peek(tnt_gc_t *gc, uint32_t off) {
+    return tnt_mace_read(gc, off); // the stubs have no side effects to avoid
 }
-void tnt_mace_write(config_t *cfg, uint32_t off, uint8_t value) {
-    (void)cfg;
+void tnt_mace_write(tnt_gc_t *gc, uint32_t off, uint8_t value) {
+    (void)gc;
     (void)off;
     (void)value;
 }
 
-uint8_t tnt_lcd_read8(config_t *cfg, uint32_t offset) {
-    (void)cfg;
+uint8_t tnt_lcd_read8(tnt_lcd_t *l, uint32_t offset) {
+    (void)l;
     (void)offset;
     return 0x1C; // a mark: the board-guard test tells a decoded LCD from open bus
 }
-void tnt_lcd_write8(config_t *cfg, uint32_t offset, uint8_t value) {
-    (void)cfg;
+void tnt_lcd_write8(tnt_lcd_t *l, uint32_t offset, uint8_t value) {
+    (void)l;
     (void)offset;
     (void)value;
 }
@@ -262,6 +272,142 @@ static void scc_rec_port_write(void *chip, unsigned reg, uint8_t value) {
 const reg_port8_t scc_reg_port = {.read = scc_rec_port_read, .write = scc_rec_port_write};
 
 // ============================================================================
+// Grand Central as an object: its build (children, construct, connect) and
+// the wiring of its cells, which a built machine runs and this suite does
+// not -- the fixture below makes the state by hand.  Inert stand-ins.
+// ============================================================================
+
+const class_desc_t dbdma_class = {0};
+const class_desc_t mace_class = {0};
+const class_desc_t nvram8k_class = {0};
+const class_desc_t scsi_class = {0};
+const class_desc_t tnt_fdc_class = {0};
+const class_desc_t tnt_gbus_class = {0};
+const class_desc_t tnt_lcd_class = {0};
+const object_build_ops_t machine_scsi_build_ops = {0};
+const object_build_ops_t tnt_awacs_build_ops = {0};
+const class_desc_t *floppy_class_for(int type) {
+    (void)type;
+    return &dbdma_class;
+}
+int profile_floppy_count(const hw_profile_t *p) {
+    (void)p;
+    return 0;
+}
+void object_emit_child_at(struct object_emit *e, const char *place, const char *name, const class_desc_t *cls,
+                          const void *params) {
+    (void)e, (void)place, (void)name, (void)cls, (void)params;
+}
+void object_emit_entry_with(struct object_emit *e, const char *collection, int index, const class_desc_t *cls,
+                            const object_build_ops_t *ops, size_t params_size, const void *params) {
+    (void)e, (void)collection, (void)index, (void)cls, (void)ops, (void)params_size, (void)params;
+}
+struct object *machine_built_node(config_t *cfg, struct object *parent, const char *name) {
+    (void)cfg, (void)parent, (void)name;
+    return NULL;
+}
+struct object *machine_indexed_entry(config_t *cfg, struct object *parent, const char *name, int index) {
+    (void)cfg, (void)parent, (void)name, (void)index;
+    return NULL;
+}
+void consistency_add_check(config_t *cfg, consistency_fn fn, void *ctx, const char *name) {
+    (void)cfg, (void)fn, (void)ctx, (void)name;
+}
+void nvram8k_clear(nvram8k_t *nv) {
+    (void)nv;
+}
+mace_t *mace_init(void) {
+    return NULL;
+}
+void mace_delete(mace_t *m) {
+    (void)m;
+}
+void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, const memory_interface_t *iface,
+                    void *device) {
+    (void)mem, (void)addr, (void)size, (void)name, (void)iface, (void)device;
+}
+uint8_t *ram_native_pointer(memory_map_t *ram, uint32_t addr) {
+    (void)ram, (void)addr;
+    return NULL;
+}
+void memory_host_written(const uint8_t *host, uint32_t len) {
+    (void)host, (void)len;
+}
+uint8_t memory_read_uint8_slow(uint32_t addr) {
+    (void)addr;
+    return 0;
+}
+uint16_t memory_read_uint16_slow(uint32_t addr) {
+    (void)addr;
+    return 0;
+}
+uint32_t memory_read_uint32_slow(uint32_t addr) {
+    (void)addr;
+    return 0;
+}
+void memory_write_uint8_slow(uint32_t addr, uint8_t value) {
+    (void)addr, (void)value;
+}
+void memory_write_uint16_slow(uint32_t addr, uint16_t value) {
+    (void)addr, (void)value;
+}
+void memory_write_uint32_slow(uint32_t addr, uint32_t value) {
+    (void)addr, (void)value;
+}
+bool pci_bus_lane_reverse(const pci_bus_t *bus) {
+    (void)bus;
+    return false;
+}
+void *scsi_controller(const scsi_t *bus) {
+    (void)bus;
+    return NULL;
+}
+line_t *scsi_53c96_irq_line(scsi_53c96_t *c) {
+    (void)c;
+    return NULL;
+}
+uint8_t scsi_53c96_pdma_read8(scsi_53c96_t *c) {
+    (void)c;
+    return 0;
+}
+void scsi_53c96_pdma_write8(scsi_53c96_t *c, uint8_t value) {
+    (void)c, (void)value;
+}
+line_t *mesh_irq_line(mesh_t *m) {
+    (void)m;
+    return NULL;
+}
+pulse_t *mesh_dbdma_kick(mesh_t *m) {
+    (void)m;
+    return NULL;
+}
+pulse_t *mesh_dbdma_status_kick(mesh_t *m) {
+    (void)m;
+    return NULL;
+}
+uint8_t mesh_dbdma_s_bits(void *ctx) {
+    (void)ctx;
+    return 0;
+}
+int mesh_port_in(void *ctx, uint8_t *buf, int len) {
+    (void)ctx, (void)buf, (void)len;
+    return 0;
+}
+int mesh_port_out(void *ctx, const uint8_t *buf, int len) {
+    (void)ctx, (void)buf, (void)len;
+    return 0;
+}
+void tnt_swim3_connect(tnt_gc_t *gc) {
+    (void)gc;
+}
+void tnt_mace_connect(tnt_gc_t *gc) {
+    (void)gc;
+}
+void tnt_awacs_connect(tnt_gc_t *gc) {
+    (void)gc;
+}
+
+// ============================================================================
 // Fixture: a config with the family state and a board descriptor
 // ============================================================================
 
@@ -272,7 +418,6 @@ const reg_port8_t scc_reg_port = {.read = scc_rec_port_read, .write = scc_rec_po
 
 static tnt_board_desc_t s_board = {.boxid = TEST_BOXID, .bus_hz = 50000000u, .bandit_count = 1};
 static hw_profile_t s_prof;
-static tnt_state_t s_st;
 static tnt_gc_t s_gc; // Grand Central's state (its own object on a built machine)
 static uint8_t s_nvram[TNT_NVRAM_SIZE]; // its store (gc.nvram, an nvram8k on a built machine)
 static config_t s_cfg;
@@ -290,32 +435,35 @@ static void mem_write(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len
     memcpy(s_mem + phys, buf, len);
 }
 
-// Channel completion -> Grand Central event pulse (the tnt.c wiring).
+// Channel completion -> Grand Central event pulse (the machine's wiring).
 static void gc_dbdma_irq(void *ctx, uint32_t chan) {
-    tnt_gc_pulse_event((config_t *)ctx, (int)chan);
+    tnt_gc_pulse_event(ctx, (int)chan);
 }
 
 static void fixture(void) {
-    memset(&s_st, 0, sizeof(s_st));
+    struct dbdma *dbdma = s_gc.dbdma;
     memset(&s_gc, 0, sizeof(s_gc));
-    s_st.gc = &s_gc;
     memset(s_nvram, 0, sizeof(s_nvram));
     s_gc.nvram = s_nvram;
+    s_gc.desc = &s_board;
     memset(&s_cfg, 0, sizeof(s_cfg));
     memset(&s_prof, 0, sizeof(s_prof));
     s_prof.board = &s_board;
     s_cfg.machine = &s_prof;
-    s_cfg.machine_context = &s_st;
-    if (s_st.dbdma)
-        dbdma_delete(s_st.dbdma);
-    s_st.dbdma = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
+    s_gc.machine = &s_cfg;
+    if (dbdma)
+        dbdma_delete(dbdma);
+    s_gc.dbdma = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
     static const dma_mem_port_t port = {.read_block = mem_read, .write_block = mem_write};
-    *dbdma_mem(s_st.dbdma) = port;
-    pulse_connect(dbdma_irq(s_st.dbdma), gc_dbdma_irq, &s_cfg);
+    *dbdma_mem(s_gc.dbdma) = port;
+    pulse_connect(dbdma_irq(s_gc.dbdma), gc_dbdma_irq, &s_gc);
     memset(s_mem, 0, sizeof(s_mem));
-    tnt_gc_init(&s_cfg);
-    tnt_gc_io_bind(&s_cfg); // the island byte decode (the machine does this once at construction)
-    tnt_gc_recompute(&s_cfg);
+    tnt_gc_reset(&s_gc);
+    // The island byte decode and its VIA/SCC rows (the machine does this
+    // once, in Grand Central's construct and the root's connect).
+    tnt_gc_io_install(&s_gc, &s_cfg);
+    tnt_gc_take_core(&s_gc, &(ppc_core_t){0}, "tnt_gc test");
+    tnt_gc_recompute(&s_gc);
     s_line = -1;
     s_line_edges = 0;
 }
@@ -323,10 +471,10 @@ static void fixture(void) {
 // Guest-eye register access: compose/recover little-endian values the
 // way lwbrx/stwbrx would (the dispatcher takes bus-domain words).
 static uint32_t reg_read(uint32_t off) {
-    return TNT_LE32(tnt_gc_read32(&s_cfg, off));
+    return TNT_LE32(tnt_gc_read32(&s_gc, off));
 }
 static void reg_write(uint32_t off, uint32_t le_value) {
-    tnt_gc_write32(&s_cfg, off, TNT_LE32(le_value));
+    tnt_gc_write32(&s_gc, off, TNT_LE32(le_value));
 }
 
 #define R_EVENTS 0x20u
@@ -353,7 +501,7 @@ TEST(test_mklinux_init_and_ack) {
     ASSERT_EQ_INT((int)reg_read(R_EVENTS), 0);
     ASSERT_EQ_INT(s_line, 0);
     // A masked source edge latches into Events but does not assert.
-    tnt_gc_set_source(&s_cfg, TNT_INT_SCSI0, true);
+    tnt_gc_set_source(&s_gc, TNT_INT_SCSI0, true);
     ASSERT_EQ_INT((int)(reg_read(R_EVENTS) >> TNT_INT_SCSI0) & 1, 1);
     ASSERT_EQ_INT((int)(reg_read(R_LEVELS) >> TNT_INT_SCSI0) & 1, 1);
     ASSERT_EQ_INT(s_line, 0);
@@ -366,10 +514,10 @@ TEST(test_mklinux_init_and_ack) {
     ASSERT_EQ_INT((int)reg_read(R_EVENTS), 0);
     ASSERT_EQ_INT((int)(reg_read(R_LEVELS) >> TNT_INT_SCSI0) & 1, 1); // the level stands...
     ASSERT_EQ_INT(s_line, 0); // ...but the acknowledged line drops (mode 0)
-    tnt_gc_set_source(&s_cfg, TNT_INT_SCSI0, false);
+    tnt_gc_set_source(&s_gc, TNT_INT_SCSI0, false);
     ASSERT_EQ_INT(s_line, 0);
     // The source's next assertion is a new edge: it fires again.
-    tnt_gc_set_source(&s_cfg, TNT_INT_SCSI0, true);
+    tnt_gc_set_source(&s_gc, TNT_INT_SCSI0, true);
     ASSERT_EQ_INT(s_line, 1);
 }
 
@@ -378,7 +526,7 @@ TEST(test_mklinux_init_and_ack) {
 TEST(test_mode0_pulse_w1c) {
     fixture();
     reg_write(R_MASK, 1u << 8); // DBDMA audio-out channel bit, say
-    tnt_gc_pulse_event(&s_cfg, 8);
+    tnt_gc_pulse_event(&s_gc, 8);
     ASSERT_EQ_INT((int)(reg_read(R_EVENTS) >> 8) & 1, 1);
     ASSERT_EQ_INT((int)(reg_read(R_LEVELS) >> 8) & 1, 0); // pulses leave Levels alone
     ASSERT_EQ_INT(s_line, 1);
@@ -398,7 +546,7 @@ TEST(test_mode1_dbdma_level_ack) {
     reg_write(R_MASK, 1u << 8); // DBDMA audio out
     reg_write(R_CLEAR, 0x80000000u); // mode 1
     ASSERT_EQ_INT(s_line, 0);
-    tnt_gc_set_source(&s_cfg, 8, true); // channel 8 completes an interrupt command
+    tnt_gc_set_source(&s_gc, 8, true); // channel 8 completes an interrupt command
     ASSERT_EQ_INT(s_line, 1);
     reg_write(R_CLEAR, 0x80000000u); // the kernel's acknowledge drops the latch...
     ASSERT_EQ_INT(s_line, 0);
@@ -420,7 +568,7 @@ TEST(test_mode1_dbdma_level_ack) {
     reg_write(R_CLEAR, 1u << 8);
     ASSERT_EQ_INT(s_line, 0);
     reg_write(R_CLEAR, 0x80000000u);
-    tnt_gc_set_source(&s_cfg, 8, true);
+    tnt_gc_set_source(&s_gc, 8, true);
     ASSERT_EQ_INT(s_line, 1);
 }
 
@@ -436,7 +584,7 @@ TEST(test_mode1_latch) {
     fixture();
     reg_write(R_MASK, 1u << TNT_INT_VIA1);
     // First tick: edge asserts the line.
-    tnt_gc_set_source(&s_cfg, TNT_INT_VIA1, true);
+    tnt_gc_set_source(&s_gc, TNT_INT_VIA1, true);
     ASSERT_EQ_INT(s_line, 1);
     ASSERT_EQ_INT(s_line_edges, 1);
     // The kernel's acknowledge.
@@ -446,21 +594,21 @@ TEST(test_mode1_latch) {
     ASSERT_EQ_INT((int)(reg_read(R_LEVELS) >> TNT_INT_VIA1) & 1, 1); // level still up
     // No re-fire while the level merely stands (a combinational model
     // storms here — an earlier boot failure mode).
-    tnt_gc_recompute(&s_cfg);
+    tnt_gc_recompute(&s_gc);
     ASSERT_EQ_INT(s_line, 0);
     // The 68k handler serviced the VIA: the DEASSERTION is itself a
     // change interrupt — the kernel's chance to classify IPL 0.
-    tnt_gc_set_source(&s_cfg, TNT_INT_VIA1, false);
+    tnt_gc_set_source(&s_gc, TNT_INT_VIA1, false);
     ASSERT_EQ_INT(s_line, 1);
     ASSERT_EQ_INT(s_line_edges, 2);
     reg_write(R_CLEAR, 0x80000000u); // kernel acks, reads Levels quiet
     ASSERT_EQ_INT(s_line, 0);
     // A masked source's change never latches.
-    tnt_gc_set_source(&s_cfg, TNT_INT_MESH, true);
-    tnt_gc_set_source(&s_cfg, TNT_INT_MESH, false);
+    tnt_gc_set_source(&s_gc, TNT_INT_MESH, true);
+    tnt_gc_set_source(&s_gc, TNT_INT_MESH, false);
     ASSERT_EQ_INT(s_line, 0);
     // The next tick edges again.
-    tnt_gc_set_source(&s_cfg, TNT_INT_VIA1, true);
+    tnt_gc_set_source(&s_gc, TNT_INT_VIA1, true);
     ASSERT_EQ_INT(s_line, 1);
     ASSERT_EQ_INT(s_line_edges, 3);
 }
@@ -471,7 +619,7 @@ TEST(test_mode1_unmask_pending) {
     fixture();
     reg_write(R_CLEAR, 0x80000000u); // select mode 1
     ASSERT_EQ_INT(s_line, 0);
-    tnt_gc_set_source(&s_cfg, TNT_INT_MESH, true); // masked: no latch
+    tnt_gc_set_source(&s_gc, TNT_INT_MESH, true); // masked: no latch
     reg_write(R_CLEAR, 0x80000000u); // ack anything stale
     ASSERT_EQ_INT(s_line, 0);
     reg_write(R_MASK, 1u << TNT_INT_MESH); // unmask-of-pending = edge
@@ -495,8 +643,8 @@ TEST(test_mode1_mask_quiets_a_latched_source) {
     reg_write(R_MASK, (1u << TNT_INT_VIA1) | (1u << TNT_INT_MESH));
     reg_write(R_CLEAR, 0x80000000u); // select mode 1
     // Both change while enabled, so both are latched.
-    tnt_gc_set_source(&s_cfg, TNT_INT_MESH, true);
-    tnt_gc_set_source(&s_cfg, TNT_INT_VIA1, true);
+    tnt_gc_set_source(&s_gc, TNT_INT_MESH, true);
+    tnt_gc_set_source(&s_gc, TNT_INT_VIA1, true);
     ASSERT_EQ_INT(s_line, 1);
     // The guest turns MESH off but keeps VIA1: still asserted, for VIA1.
     reg_write(R_MASK, 1u << TNT_INT_VIA1);
@@ -516,20 +664,20 @@ TEST(test_mode1_mask_quiets_a_latched_source) {
 TEST(test_nvram_banking) {
     fixture();
     // Bank 3, byte j at data-window offset j*$10.
-    tnt_gc_write8(&s_cfg, 0x1D000, 3);
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x1D000), 3);
-    tnt_gc_write8(&s_cfg, 0x1F000 + 0 * 0x10, 0xAB);
-    tnt_gc_write8(&s_cfg, 0x1F000 + 31 * 0x10, 0xCD);
+    tnt_gc_write8(&s_gc, 0x1D000, 3);
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x1D000), 3);
+    tnt_gc_write8(&s_gc, 0x1F000 + 0 * 0x10, 0xAB);
+    tnt_gc_write8(&s_gc, 0x1F000 + 31 * 0x10, 0xCD);
     // Different bank: different bytes.
-    tnt_gc_write8(&s_cfg, 0x1D000, 4);
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x1F000), 0);
-    tnt_gc_write8(&s_cfg, 0x1F000, 0x11);
+    tnt_gc_write8(&s_gc, 0x1D000, 4);
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x1F000), 0);
+    tnt_gc_write8(&s_gc, 0x1F000, 0x11);
     // Back to bank 3 — the POST logging helper selects with stwbrx.
     reg_write(0x1D000, 3);
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x1F000), 0xAB);
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x1F000 + 31 * 0x10), 0xCD);
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x1F000), 0xAB);
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x1F000 + 31 * 0x10), 0xCD);
     // Off-centre data-window bytes are not NVRAM.
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x1F008), 0xFF);
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x1F008), 0xFF);
 }
 
 // BoxID: the lwbrx longword and the byte lanes compose the same
@@ -537,10 +685,10 @@ TEST(test_nvram_banking) {
 TEST(test_boxid) {
     fixture();
     ASSERT_EQ_INT((int)reg_read(0x1A000), (int)TEST_BOXID);
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x1A000), (int)(TEST_BOXID & 0xFF));
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x1A001), (int)((TEST_BOXID >> 8) & 0xFF));
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x1A002), 0);
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x1A003), 0);
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x1A000), (int)(TEST_BOXID & 0xFF));
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x1A001), (int)((TEST_BOXID >> 8) & 0xFF));
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x1A002), 0);
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x1A003), 0);
 }
 
 // The island routes the +$8000 channel windows to the engine with the
@@ -568,7 +716,7 @@ TEST(test_dbdma_island_routing) {
     // Byte reads see the little-endian register a byte at a time (the
     // SCSI Manager reads channel 0's s-bits as the low status byte).
     for (uint32_t j = 0; j < 4; j++)
-        ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x8800 + DBDMA_REG_STATUS + j), (int)((stat >> (8 * j)) & 0xFFu));
+        ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x8800 + DBDMA_REG_STATUS + j), (int)((stat >> (8 * j)) & 0xFFu));
     // The NOP's interrupt pulsed Grand Central event bit 8 (channel ==
     // interrupt number).
     ASSERT_EQ_INT((int)(reg_read(R_EVENTS) >> 8) & 1, 1);
@@ -586,15 +734,15 @@ TEST(test_escc_aperture_decodes_channel_regs_only) {
     fixture();
     s_scc_writes = 0;
     s_scc_reads = 0;
-    tnt_gc_write8(&s_cfg, OFF_ESCC_TEST + 0xA0u, 0x00);
-    tnt_gc_write8(&s_cfg, OFF_ESCC_TEST + 0xA0u, 0x01);
+    tnt_gc_write8(&s_gc, OFF_ESCC_TEST + 0xA0u, 0x00);
+    tnt_gc_write8(&s_gc, OFF_ESCC_TEST + 0xA0u, 0x01);
     ASSERT_EQ_INT(s_scc_writes, 0);
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, OFF_ESCC_TEST + 0xA0u), 0);
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, OFF_ESCC_TEST + 0xA0u), 0);
     ASSERT_EQ_INT(s_scc_reads, 0);
     // The channel registers themselves still reach the cell
-    tnt_gc_write8(&s_cfg, OFF_ESCC_TEST + 0x20u, 0x09); // A control
+    tnt_gc_write8(&s_gc, OFF_ESCC_TEST + 0x20u, 0x09); // A control
     ASSERT_EQ_INT(s_scc_writes, 1);
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, OFF_ESCC_TEST + 0x30u), 0x5A); // A data
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, OFF_ESCC_TEST + 0x30u), 0x5A); // A data
     ASSERT_EQ_INT(s_scc_reads, 1);
 }
 
@@ -606,13 +754,13 @@ TEST(test_board_guards) {
     fixture();
     s_board.has_mesh = true;
     s_board.has_gbus = false;
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x18000u), 0x4D); // MESH decoded
-    ASSERT_EQ_INT(tnt_gc_peek8(&s_cfg, 0x18010u), 0x4D);
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x1C000u), 0); // no GBUS: the LCD block floats
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x18000u), 0x4D); // MESH decoded
+    ASSERT_EQ_INT(tnt_gc_peek8(&s_gc, 0x18010u), 0x4D);
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x1C000u), 0); // no GBUS: the LCD block floats
     s_board.has_mesh = false;
     s_board.has_gbus = true;
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x18000u), 0); // no MESH on a Network Server
-    ASSERT_EQ_INT(tnt_gc_read8(&s_cfg, 0x1C000u), 0x1C); // the LCD answers
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x18000u), 0); // no MESH on a Network Server
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x1C000u), 0x1C); // the LCD answers
     s_board.has_mesh = false;
     s_board.has_gbus = false;
 }

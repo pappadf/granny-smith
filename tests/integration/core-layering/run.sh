@@ -108,6 +108,10 @@ nubus_class
 nvram8k_class
 oss_class
 pdm_amic_class
+pdm_bart_class
+pdm_hmc_class
+pdm_swim3_class
+pdm_video_class
 rbv_class
 rtc_class
 scc_class
@@ -116,9 +120,13 @@ scsi_class
 shell_alias_class
 shell_class
 shell_command_class
+tnt_control_class
+tnt_fdc_class
 tnt_gbus_class
 tnt_gc_class
+tnt_hammerhead_class
 tnt_lcd_class
+tnt_platinum_class
 via_class
 "
 

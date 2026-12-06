@@ -849,6 +849,18 @@ void tnt_gc_pci_attach(tnt_gc_t *gc, pci_bus_t *bus);
 // it: its VIA and SCC island rows and the ESCC's DBDMA ports (the root's
 // connect).
 void tnt_gc_take_core(tnt_gc_t *gc, const ppc_core_t *core, const char *model);
+// Install the island's byte decode table (its construct; the VIA and SCC
+// rows are bound by tnt_gc_take_core).
+void tnt_gc_io_install(tnt_gc_t *gc, struct config *cfg);
+// Island dispatch ($F3000000, offsets 0..$1FFFF).  Byte-wide cells decode
+// bytes only; the 32-bit LE registers (interrupt block, BoxID) decode
+// longwords only.
+uint8_t tnt_gc_read8(tnt_gc_t *gc, uint32_t offset);
+uint8_t tnt_gc_peek8(tnt_gc_t *gc, uint32_t offset); // side-effect-free (memory_interface_t.peek_*)
+void tnt_gc_write8(tnt_gc_t *gc, uint32_t offset, uint8_t value);
+uint32_t tnt_gc_read32(tnt_gc_t *gc, uint32_t offset);
+uint32_t tnt_gc_peek32(tnt_gc_t *gc, uint32_t offset); // side-effect-free
+void tnt_gc_write32(tnt_gc_t *gc, uint32_t offset, uint32_t value);
 // Level-sensitive source line n (0..30): updates Levels, edge-latches into
 // Events on assertion, recomputes the CPU line.
 void tnt_gc_set_source(tnt_gc_t *gc, int n, bool level);

@@ -855,21 +855,23 @@ static const board_io_range_t gc_io_ranges[] = {
     {0}, // sentinel: end == 0
 };
 
-static void gc_io_install(tnt_gc_t *gc, config_t *cfg) {
+// The island's byte decode on Grand Central (its construct; the unit test's
+// fixture).
+void tnt_gc_io_install(tnt_gc_t *gc, config_t *cfg) {
     board_io_install_table(&gc->io, cfg, gc_io_ranges, TNT_GC_ISLAND_SIZE - 1u, 0);
     board_io_set_owner(&gc->io, gc);
     board_io_mark_untimed(&gc->io);
 }
 
-static uint8_t tnt_gc_read8(tnt_gc_t *gc, uint32_t offset) {
+uint8_t tnt_gc_read8(tnt_gc_t *gc, uint32_t offset) {
     return board_io_direct_read_uint8(&gc->io, offset);
 }
 
-static uint8_t tnt_gc_peek8(tnt_gc_t *gc, uint32_t offset) {
+uint8_t tnt_gc_peek8(tnt_gc_t *gc, uint32_t offset) {
     return board_io_direct_peek_uint8(&gc->io, offset);
 }
 
-static void tnt_gc_write8(tnt_gc_t *gc, uint32_t offset, uint8_t value) {
+void tnt_gc_write8(tnt_gc_t *gc, uint32_t offset, uint8_t value) {
     board_io_direct_write_uint8(&gc->io, offset, value);
 }
 
@@ -906,15 +908,15 @@ static uint32_t gc_access32(tnt_gc_t *gc, uint32_t offset, bool peek) {
     return 0;
 }
 
-static uint32_t tnt_gc_read32(tnt_gc_t *gc, uint32_t offset) {
+uint32_t tnt_gc_read32(tnt_gc_t *gc, uint32_t offset) {
     return gc_access32(gc, offset, false);
 }
 
-static uint32_t tnt_gc_peek32(tnt_gc_t *gc, uint32_t offset) {
+uint32_t tnt_gc_peek32(tnt_gc_t *gc, uint32_t offset) {
     return gc_access32(gc, offset, true);
 }
 
-static void tnt_gc_write32(tnt_gc_t *gc, uint32_t offset, uint32_t value) {
+void tnt_gc_write32(tnt_gc_t *gc, uint32_t offset, uint32_t value) {
     if (offset >= OFF_INTS && offset < OFF_INTS + 0x10u) {
         int_write(gc, offset, TNT_LE32(value));
         return;
@@ -1354,7 +1356,7 @@ static void *gc_build_construct(struct object *self, const void *params, config_
     if (gc->desc->kind == TNT_BOARD_MAC)
         gc->mesh = scsi_controller(machine_built_state(cfg, machine_indexed_entry(cfg, self, "scsi", 1)));
     tnt_gc_reset(gc);
-    gc_io_install(gc, cfg);
+    tnt_gc_io_install(gc, cfg);
     gc->interface.read_uint8 = gc_read8;
     gc->interface.read_uint16 = gc_read16;
     gc->interface.read_uint32 = gc_read32;
