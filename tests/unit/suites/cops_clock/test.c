@@ -124,6 +124,14 @@ void remove_event(struct scheduler *restrict s, event_callback_t cb, void *src) 
         if (s_events[i].live && s_events[i].cb == cb && s_events[i].src == src)
             s_events[i].live = false;
 }
+int scheduler_count_events(const struct scheduler *s, event_callback_t cb, const void *src) {
+    (void)s;
+    int n = 0;
+    for (int i = 0; i < MAX_EVENTS; i++)
+        if (s_events[i].live && s_events[i].cb == cb && s_events[i].src == src)
+            n++;
+    return n;
+}
 void scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
     (void)s, (void)src, (void)en, (void)cb;
 }
