@@ -16,7 +16,7 @@
 #include "glue.h"
 #include "memory.h"
 #include "mmu.h"
-#include "system_internal.h" // for config_t.machine_context
+#include "system_internal.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -24,22 +24,17 @@ struct adb;
 struct asc;
 struct floppy;
 
-// IIcx/IIx state is the unified GLUE state struct (glue.h).  The IIcx
-// uses soft_power_armed for its PB2 soft-power detector; both machines leave
-// the SE/30 vram/vrom/video_card members NULL.
+// IIcx/IIx state is the unified GLUE board state (glue.h).  The IIcx uses
+// soft_power_armed for its PB2 soft-power detector; both machines leave the
+// SE/30 vram/vrom/video_card members NULL.
 typedef glue_state_t iicx_state_t;
 
-static inline iicx_state_t *iicx_st(config_t *cfg) {
-    return glue_st(cfg);
-}
-
 // Family-shared helpers — defined in iicx.c, called from iix.c.
-
-void iicx_set_rom_overlay(struct config *cfg, bool overlay);
 
 // I/O dispatch is the shared GLUE dispatcher (glue_io.c).
 
 // VIA1 callbacks — identical between IIcx and IIx (no PA6 buffer-select).
+// Context: the board.
 void iicx_via1_pa(void *context, uint8_t output, uint8_t changed);
 void iicx_via1_pb(void *context, uint8_t output, uint8_t changed);
 
@@ -47,7 +42,7 @@ void iicx_via1_pb(void *context, uint8_t output, uint8_t changed);
 
 // The IIcx/IIx memory-layout tail (NuBus card host regions + ROM overlay);
 // RAM/ROM/IO are the family's, in glue_memory_layout().
-void iicx_memory_layout_tail(struct config *cfg);
+void iicx_memory_layout_tail(glue_state_t *st, struct nubus_decode *slots);
 
 // IRQ source bits: the family's M68K_BOARD_IRQ_* (m68k_board.h).
 

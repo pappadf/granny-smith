@@ -65,14 +65,6 @@ LOG_USE_CATEGORY_NAME("board");
 static void iicx_via2_pb(void *context, uint8_t output, uint8_t changed);
 
 // ============================================================
-// ROM overlay
-// ============================================================
-
-void iicx_set_rom_overlay(config_t *cfg, bool overlay) {
-    m68k_board_overlay_set_line(&iicx_st(cfg)->overlay, overlay);
-}
-
-// ============================================================
 // I/O dispatcher
 // ============================================================
 // The GLUE I/O dispatcher is shared with SE/30 and IIx — see
@@ -87,8 +79,8 @@ void iicx_set_rom_overlay(config_t *cfg, bool overlay) {
 // RAM, the ROM window and the I/O dispatcher are the family's
 // (glue_memory_layout); these two machines differ from the SE/30 only
 // in having card slots instead of a framebuffer on the board.
-void iicx_memory_layout_tail(config_t *cfg) {
-    iicx_state_t *st = iicx_st(cfg);
+void iicx_memory_layout_tail(glue_state_t *st, struct nubus_decode *slots) {
+    config_t *cfg = st->cfg;
 
     // The 1 MB Mode-24 slot windows at $00s00000, above installed RAM: the
     // IIcx/IIx ROM is 24-bit-only, so QuickDraw routinely reaches a card
@@ -96,9 +88,9 @@ void iicx_memory_layout_tail(config_t *cfg) {
     // AMU decodes the window's addresses itself, and answers the window's
     // pages from the slots' decode in 32-bit mode (amu.c).
     if (st->amu)
-        amu_claim(st->amu, glue(cfg)->slots, cfg->ram_size);
+        amu_claim(st->amu, slots, cfg->ram_size);
     else
-        nubus_decode_claim_mode24(glue(cfg)->slots, cfg->ram_size);
+        nubus_decode_claim_mode24(slots, cfg->ram_size);
 
     m68k_board_overlay_init_line(&st->overlay, cfg, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);
@@ -113,21 +105,21 @@ void iicx_memory_layout_tail(config_t *cfg) {
 // built-in framebuffer, so PA6 is a free port pin we ignore.
 void iicx_via1_pa(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
-    config_t *cfg = (config_t *)context;
+    iicx_state_t *st = context;
     // Bit 5: floppy head select → SWIM
-    floppy_set_sel_signal(glue(cfg)->floppy, (output & 0x20) != 0);
+    floppy_set_sel_signal(st->floppy, (output & 0x20) != 0);
     // Bit 4: ROM overlay control (1 = ROM at $00000000, 0 = RAM) -- the
     // same vOverlay pin as the SE/30's
-    iicx_set_rom_overlay(cfg, (output & 0x10) != 0);
+    m68k_board_overlay_set_line(&st->overlay, (output & 0x10) != 0);
 }
 
 void iicx_via1_pb(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
-    config_t *cfg = (config_t *)context;
+    iicx_state_t *st = context;
     // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
     // ST-transition filter and its port-B shadow live in adb.c now.
-    adb_port_b_output(glue(cfg)->adb, output);
-    rtc_via1_pb_output(glue(cfg)->core.rtc, output);
+    adb_port_b_output(st->adb, output);
+    rtc_via1_pb_output(st->core.rtc, output);
 }
 
 // VIA2 outputs.  Adds the IIcx-specific soft-power-off on PB2.  When the
@@ -135,8 +127,8 @@ void iicx_via1_pb(void *context, uint8_t output, uint8_t changed) {
 // stop the scheduler so the headless run exits cleanly.
 static void iicx_via2_pb(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
-    config_t *cfg = (config_t *)context;
-    iicx_state_t *st = iicx_st(cfg);
+    iicx_state_t *st = context;
+    config_t *cfg = st->cfg;
 
     // Two independent transitions: PB2 driven high arms the detector (the
     // OS has taken the line), and PB2 low while armed is the power-off
@@ -150,8 +142,7 @@ static void iicx_via2_pb(void *context, uint8_t output, uint8_t changed) {
     if (st->soft_power_armed && !new_pb2) {
         st->soft_power_armed = false;
         LOG(1, "IIcx soft power-off (VIA2 PB2 = 0)");
-        if (cfg->scheduler)
-            scheduler_stop(cfg->scheduler);
+        scheduler_stop(cfg->scheduler);
     }
 }
 
@@ -173,9 +164,9 @@ static const nubus_slot_decl_t iicx_slots[] = {
 // Init / Teardown
 // ============================================================
 
-// Machine-ID straps.  The IIcx is VIA1 PA6 = 1 and VIA2 PB3 = 1; only PB3 is
-// written, because PA6 = 1 is now the VIA's idle-high power-on state --
-// the IIx, which needs PA6 = 0, is the one that has to drive it.
+// Machine-ID straps.  The IIcx is VIA1 PA6 = 1 and VIA2 PB3 = 1: both are the
+// VIA's idle-high power-on state, so the board straps nothing -- the IIx,
+// which needs PA6 = 0 and PB3 = 0, is the one that ties them low.
 //
 // This used to write VIA2 PA0-PA5 and the CA1/CA2/CB2 control lines too, all
 // of which are the idle-high default now.  It also drove PB6 (v2SNDEXT)
@@ -183,12 +174,9 @@ static const nubus_slot_decl_t iicx_slots[] = {
 // That had no hardware basis: the Guide gives one ASC circuit for "Macintosh
 // II, Macintosh IIx, Macintosh IIcx, Macintosh IIci and Macintosh IIfx" and
 // never separates the IIcx from the IIx, and PB6 reports a RUNTIME condition
-// rather than a board strap.  The SE/30 keeps its PB6 write because there the
+// rather than a board strap.  The SE/30 keeps its PB6 strap because there the
 // pin really is tied low in hardware.  Removing it is golden-neutral: the
 // iicx-chime capture still matches sample-exactly at 15,359 frames.
-static void iicx_setup_id(config_t *cfg) {
-    via_input(glue(cfg)->core.via2, 1, 3, 1); // PB3
-}
 
 // The IIcx and IIx board data (byte-identical): GLUE, the full NuBus bus-error
 // window, the internal speaker on the left channel.  The SE/30 differs (PDS in
@@ -211,7 +199,6 @@ static const glue_board_t iicx_board = {
     .via1_pa = iicx_via1_pa,
     .via1_pb = iicx_via1_pb,
     .via2_pb = iicx_via2_pb,
-    .setup_id = iicx_setup_id,
     .memory_layout_tail = iicx_memory_layout_tail,
 };
 

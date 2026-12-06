@@ -63,12 +63,13 @@ const board_io_range_t *glue_io_ranges(void) {
     return glue_io_ranges_tbl;
 }
 
-void glue_io_bind(board_io_t *io, config_t *cfg, const struct m68k_board_desc *desc, void *asc, void *floppy) {
+void glue_io_bind(board_io_t *io, config_t *cfg, const struct m68k_board_desc *desc, const struct m68k_core *core,
+                  void *scsi, void *asc, void *floppy) {
     m68k_board_io_install(io, cfg, desc);
-    board_io_bind_port(io, BOARD_DEV_VIA1, glue(cfg)->core.via1, &via_reg_port);
-    board_io_bind_port(io, BOARD_DEV_VIA2, glue(cfg)->core.via2, &via_reg_port);
-    board_io_bind_port(io, BOARD_DEV_SCC, glue(cfg)->core.scc, &scc_reg_port);
-    board_io_bind_port(io, BOARD_DEV_SCSI, glue(cfg)->scsi, &ncr5380_reg_port);
+    board_io_bind_port(io, BOARD_DEV_VIA1, core->via1, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_VIA2, core->via2, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCC, core->scc, &scc_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCSI, scsi, &ncr5380_reg_port);
     board_io_bind_port(io, BOARD_DEV_ASC, asc, &asc_reg_port);
     board_io_bind_port(io, BOARD_DEV_FLOPPY, floppy, &floppy_reg_port);
 }

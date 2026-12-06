@@ -27,16 +27,17 @@ struct glue_amu;
 struct floppy;
 struct mmu_state;
 struct nubus_card;
+struct nubus_decode;
+struct scsi;
 struct via;
 
-// Unified GLUE-family machine state — the single struct shared by SE/30,
-// IIcx and IIx (collapsing the former se30_state_t and iicx_state_t).  It is
-// a superset: the SE/30 uses vram/vrom/video_card and
-// leaves the IIcx soft-power fields unused; the IIcx/IIx use the soft-power
-// fields and leave the video pointers NULL.
-// The board (machine.board): the GLUE's own state -- the overlay, its I/O
-// decode, the /SLOTIRQ aggregate, the IIcx's soft-power latch -- and its own
-// children (the Macintosh II's AMU).
+// The board (machine.board, class glue_board): the GLUE's own state -- the
+// overlay, its I/O decode, the /SLOTIRQ aggregate, the IIcx's soft-power
+// latch -- its own child (the Macintosh II's AMU), and the chips beside it
+// under the machine that it decodes and drives: its peers, named by the
+// family's connect.  One struct for the SE/30, IIcx and IIx: the SE/30 uses
+// the built-in video's members and leaves the soft-power latch unused; the
+// IIcx and IIx use the latch and leave the video NULL.
 typedef struct glue_state {
 
     m68k_board_overlay_t overlay; // ROM at $00000000, following VIA1 PA4
@@ -70,27 +71,19 @@ typedef struct glue_state {
 
     config_t *cfg; // the machine the board is (its lifecycle's way back)
     struct object *board_object, *amu_object; // machine.board and machine.board.amu
-} glue_state_t;
 
-// The GLUE family's machine state (cfg->machine_context).
-// The family's part of the machine node: typed pointers to the machine's own
-// children (machine_build.h), which its construct and connect join.
-typedef struct glue {
-    glue_state_t *board;
-    m68k_core_t core; // VIA1, VIA2, the SCC and the RTC
+    // Its peers under the machine (glue_connect): VIA1, VIA2, the SCC and the
+    // RTC, the ADB transceiver, the 5380, the floppy chip and the ASC
+    m68k_core_t core;
     struct adb *adb;
     struct scsi *scsi;
     struct floppy *floppy;
     struct asc *asc;
-    struct nubus_decode *slots; // machine.nubus's decode of slot space
-} glue_t;
+} glue_state_t;
 
-static inline glue_t *glue(config_t *cfg) {
-    return (glue_t *)cfg->machine_context;
-}
-static inline glue_state_t *glue_st(config_t *cfg) {
-    return glue(cfg) ? glue(cfg)->board : NULL;
-}
+// The machine's board (machine.board), for the substrate's hooks, which are
+// handed the machine; NULL before it is built.
+glue_state_t *glue_board_of(config_t *cfg);
 
 // The I/O window sits directly above the ROM window and is 256 MB on every
 // GLUE machine ($50000000-$5FFFFFFF), so its base is desc->rom_end.
@@ -100,13 +93,13 @@ static inline glue_state_t *glue_st(config_t *cfg) {
 // ROM's ram_address_test needs), the ROM window from desc->rom_base/rom_end,
 // and the I/O dispatcher.  glue_construct calls this, then the board's
 // memory_layout_tail.  One motherboard design, one function.
-void glue_memory_layout(config_t *cfg, const m68k_board_desc_t *desc);
+void glue_memory_layout(glue_state_t *st, const m68k_board_desc_t *desc);
 
 // A GLUE machine = its board descriptor (data) + a few hooks.
-// The shared glue_init() walks this in canonical order; the per-machine
-// deltas are the VIA output/shift callbacks, the machine-ID strap sequence, the
-// memory layout, and (SE/30 only) the built-in-video wiring.  NULL hooks are
-// skipped.
+// The shared build walks this in canonical order; the per-machine deltas are
+// the VIA output callbacks (their context the board), the machine-ID straps,
+// the memory layout, and (SE/30 only) the built-in-video wiring.  NULL hooks
+// are skipped.
 typedef struct glue_board {
     const m68k_board_desc_t *desc; // hardware data (rom window, io map, slots, bus-error)
 
@@ -124,18 +117,18 @@ typedef struct glue_board {
     void (*via2_pa)(void *context, uint8_t level, uint8_t changed);
     void (*via2_pb)(void *context, uint8_t level, uint8_t changed);
 
-    void (*setup_id)(config_t *cfg); // machine-ID strap + VIA2 idle lines
+    // The machine-ID straps on VIA1 and VIA2 (the VIAs' parameters)
+    m68k_core_vias_t straps;
 
     // Per-board remainder of the memory layout, run right after the shared
-    // glue_memory_layout() has done RAM, ROM and the I/O dispatcher:
-    // the SE/30 maps its built-in video's VRAM/VROM, the IIcx and IIx fill
-    // page entries for NuBus cards' host-backed regions, and both then arm
-    // the ROM overlay.  Optional, like the other tail hooks.
-    void (*memory_layout_tail)(config_t *cfg);
+    // glue_memory_layout() has done RAM, ROM and the I/O dispatcher: the
+    // IIcx and IIx claim the Mode-24 slot windows that `slots` (machine.nubus)
+    // decodes, and every board then arms the ROM overlay.
+    void (*memory_layout_tail)(glue_state_t *st, struct nubus_decode *slots);
 
-    void (*pre_devices)(config_t *cfg); // optional: before device construction (SE/30 VBL event type)
-    void (*post_nubus)(config_t *cfg); // optional: after the slot cards are mapped (SE/30 VRAM/VROM wiring)
-    void (*trigger_vbl)(config_t *cfg); // optional VBL override; NULL → the default GLUE NuBus VBL
+    void (*events)(glue_state_t *st); // optional: the board's own event types (SE/30 VBL slot deassert)
+    void (*connect_video)(glue_state_t *st); // optional: the built-in video, once the slots exist (SE/30)
+    void (*trigger_vbl)(glue_state_t *st); // optional VBL override; NULL → the default GLUE NuBus VBL
 
     // The floppy controller is an IWM (the Macintosh II's, 400K/800K GCR
     // only) rather than the SWIM the 68030 boards and the II FDHD carry.
@@ -162,7 +155,7 @@ extern const machine_substrate_t glue_substrate;
 // One 60.15 Hz VBL pulse on a VIA's CA1 line.
 void mac_vbl_pulse(struct via *via);
 
-void glue_slot_irq_source(config_t *cfg, int pa_bit, bool active);
+void glue_slot_irq_source(glue_state_t *st, int pa_bit, bool active);
 
 void glue_nubus_slot_irq(config_t *cfg, int slot, bool active);
 

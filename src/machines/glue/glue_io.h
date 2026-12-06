@@ -21,13 +21,15 @@
 #define GLUE_IO_MIRROR 0x0001FFFFUL
 
 struct m68k_board_desc;
+struct m68k_core;
 
 // --- The GLUE family's tables ----------------------------------------------
 
-// Cache the GLUE device interfaces and install the board's window table +
-// mirror + unmapped-read value.  Call after rtc/scc/via/scsi/asc/floppy are up,
-// before installing the map.
-void glue_io_bind(board_io_t *io, config_t *cfg, const struct m68k_board_desc *desc, void *asc, void *floppy);
+// Bind the chips the GLUE decodes -- the core's VIAs and SCC, the 5380, the
+// ASC and the floppy chip -- and install the board's window table + mirror +
+// unmapped-read value.
+void glue_io_bind(board_io_t *io, config_t *cfg, const struct m68k_board_desc *desc, const struct m68k_core *core,
+                  void *scsi, void *asc, void *floppy);
 
 // The GLUE family's ordered window table (sentinel-terminated).  Exposed for
 // the address-map unit test and for GLUE machines' board descriptors.

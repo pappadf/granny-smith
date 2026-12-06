@@ -83,21 +83,15 @@ static const nubus_slot_decl_t macii_slots[] = GLUE_SIX_SLOTS("mac_ii_video_card
 // Init / Teardown
 // ============================================================
 
-// Machine-ID straps: VIA1 PA6 = 0 and VIA2 PB3 = 0 identify the IIx.  Both are
-// driven because both differ from the VIA's idle-high power-on state; the
-// slot-IRQ PA lines and the CA1/CA2/CB2 control lines this used to park are
-// that state already.
-static void iix_setup_id(config_t *cfg) {
-    via_input(glue(cfg)->core.via1, 0, 6, 0); // VIA1 PA6
-    via_input(glue(cfg)->core.via2, 1, 3, 0); // PB3
-}
-
-// IIx board: GLUE family, six NuBus slots, no soft-power / sound-jack.
+// IIx board: GLUE family, six NuBus slots, no soft-power / sound-jack.  Its
+// machine-ID straps, VIA1 PA6 = 0 and VIA2 PB3 = 0, are both tied low
+// because both differ from the VIA's idle-high power-on state; the slot-IRQ
+// PA lines and the CA1/CA2/CB2 control lines are that state already.
 static const glue_board_t iix_board = {
     .desc = &iicx_iix_board_desc, // shared with the IIcx (iicx.c)
     .via1_pa = iicx_via1_pa,
     .via1_pb = iicx_via1_pb,
-    .setup_id = iix_setup_id,
+    .straps = {.via1_strap_low = {0x40, 0}, .via2_strap_low = {0, 0x08}},
     .memory_layout_tail = iicx_memory_layout_tail,
 };
 
@@ -112,11 +106,10 @@ static const glue_board_t iix_board = {
 // it during its table searches) the line is pulled high: 32-bit mode.
 static void macii_via2_pb(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
-    config_t *cfg = (config_t *)context;
-    glue_state_t *st = glue_st(cfg);
+    glue_state_t *st = context;
     if (!st->amu)
         return; // no AMU (an 851 fitted)
-    bool driven = (via_port_direction(glue(cfg)->core.via2, 1) & 0x08) != 0;
+    bool driven = (via_port_direction(st->core.via2, 1) & 0x08) != 0;
     amu_set_line(st->amu, !driven || (output & 0x08) != 0);
 }
 
@@ -130,9 +123,10 @@ static void macii_via2_pb(void *context, uint8_t output, uint8_t changed) {
 // Machine-ID straps: VIA1 PA6 = 0, as on the IIx ("tied low in the Macintosh
 // II and the Macintosh IIx", Guide Table 4-5).  PB3 is not a strap here: it
 // reads the vFC3 line's pull-up, high, which is the idle level.
-static void macii_setup_id(config_t *cfg) {
-    via_input(glue(cfg)->core.via1, 0, 6, 0); // VIA1 PA6
-}
+#define MACII_STRAPS                                                                                                   \
+    {                                                                                                                  \
+        .via1_strap_low = { 0x40, 0 }                                                                                  \
+    }
 
 // The Macintosh II board: the IIx's (it is the board the IIx was made from),
 // with the AMU's mode line on VIA2 and an IWM.
@@ -141,7 +135,7 @@ static const glue_board_t macii_board = {
     .via1_pa = iicx_via1_pa,
     .via1_pb = iicx_via1_pb,
     .via2_pb = macii_via2_pb,
-    .setup_id = macii_setup_id,
+    .straps = MACII_STRAPS,
     .memory_layout_tail = iicx_memory_layout_tail,
     .iwm = true,
 };
@@ -153,7 +147,7 @@ static const glue_board_t maciifdhd_board = {
     .via1_pa = iicx_via1_pa,
     .via1_pb = iicx_via1_pb,
     .via2_pb = macii_via2_pb,
-    .setup_id = macii_setup_id,
+    .straps = MACII_STRAPS,
     .memory_layout_tail = iicx_memory_layout_tail,
 };
 

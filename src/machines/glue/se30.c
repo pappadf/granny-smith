@@ -68,15 +68,10 @@
 // SE/30-specific state
 // ============================================================
 
-// SE/30 state is the unified GLUE state struct (glue.h).  The SE/30
-// uses the vram/vrom/video_card members for its slot-$E built-in video and
-// leaves the IIcx soft-power members unused.
+// SE/30 state is the unified GLUE board state (glue.h).  The SE/30 uses the
+// vram/vrom/video_card members for its slot-$E built-in video and leaves the
+// IIcx soft-power members unused.
 typedef glue_state_t se30_state_t;
-
-// Helper: return the SE/30-specific state from a config handle
-static inline se30_state_t *se30_st(config_t *cfg) {
-    return glue_st(cfg);
-}
 
 // ============================================================
 // Forward declarations for SE/30 callbacks
@@ -99,8 +94,8 @@ static void se30_via1_pb(void *context, uint8_t output, uint8_t changed);
 // Toggle ROM/RAM mapping at $00000000.
 // On reset, ROM is overlaid at $00000000 for the initial vector fetch.
 // The ROM boot code disables the overlay by writing 0 to VIA1 PA4.
-static void se30_set_rom_overlay(config_t *cfg, bool overlay) {
-    m68k_board_overlay_set_line(&se30_st(cfg)->overlay, overlay);
+static void se30_set_rom_overlay(se30_state_t *se30, bool overlay) {
+    m68k_board_overlay_set_line(&se30->overlay, overlay);
 }
 
 // ============================================================
@@ -129,8 +124,9 @@ static void se30_set_rom_overlay(config_t *cfg, bool overlay) {
 // window and the I/O dispatcher are the family's (glue_memory_layout); the
 // built-in video's VRAM ($FEE00000, $FE000000) and VROM ($FEFF8000) are the
 // regions of slot $E's card, which machine.nubus decodes.
-static void se30_memory_layout_tail(config_t *cfg) {
-    se30_state_t *se30 = se30_st(cfg);
+static void se30_memory_layout_tail(se30_state_t *se30, struct nubus_decode *slots) {
+    (void)slots; // the built-in video's regions are its card's, decoded by the slots
+    config_t *cfg = se30->cfg;
 
     // --- ROM overlay: map ROM at $00000000 on reset ---
     m68k_board_overlay_init_line(&se30->overlay, cfg, cfg->machine->name);
@@ -152,41 +148,40 @@ static void se30_memory_layout_tail(config_t *cfg) {
 // VIA1 output callback: routes port A/B changes to peripherals
 static void se30_via1_pa(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
-    config_t *cfg = (config_t *)context;
-    se30_state_t *se30 = se30_st(cfg);
+    se30_state_t *se30 = context;
     // Port A outputs:
     // Bit 6: screen buffer select (1 = primary at VRAM+$8040, 0 = alternate at VRAM+$0040)
     bool main_buf = (output & 0x40) != 0;
     builtin_se30_video_select_buffer(se30->video_card, main_buf);
     // Bit 5: floppy head select → SWIM
-    floppy_set_sel_signal(glue(cfg)->floppy, (output & 0x20) != 0);
+    floppy_set_sel_signal(se30->floppy, (output & 0x20) != 0);
     // Bit 4: ROM overlay control (1 = ROM at $00000000, 0 = RAM)
-    se30_set_rom_overlay(cfg, (output & 0x10) != 0);
+    se30_set_rom_overlay(se30, (output & 0x10) != 0);
     // Bit 3: alternate sound buffer (legacy, ignored for ASC)
     // Bits 0-2: sound volume (legacy, ignored for ASC)
 }
 
 static void se30_via1_pb(void *context, uint8_t output, uint8_t changed) {
     (void)changed;
-    config_t *cfg = (config_t *)context;
+    se30_state_t *se30 = context;
     // Port B outputs:
     // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
     // ST-transition filter and its port-B shadow live in adb.c now.
-    adb_port_b_output(glue(cfg)->adb, output);
+    adb_port_b_output(se30->adb, output);
     // Bit 3: vADBInt (input — read-only, driven by ADB module)
     // Bits 0-2: RTC chip select/clock/data
-    rtc_via1_pb_output(glue(cfg)->core.rtc, output);
+    rtc_via1_pb_output(se30->core.rtc, output);
     // Bit 6: vSyncEnA (active low).  Raising it withdraws the slot-$E
     // vSync request: the video driver's interrupt handler acks each
     // VBL by pulsing it high, and a driver that closes leaves it high.
     if (output & 0x40)
-        glue_slot_irq_source(cfg, /*PA5 = slot $E*/ 5, false);
+        glue_slot_irq_source(se30, /*PA5 = slot $E*/ 5, false);
 }
 
 // True when VIA1 PB6 (vSyncEnA) drives low: the slot-$E vSync request is
 // enabled.  An undriven pin (DDR bit clear) counts as disabled.
-static bool se30_vsync_irq_enabled(config_t *cfg) {
-    return (via_port_direction(glue(cfg)->core.via1, 1) & 0x40) && !(via_port_output(glue(cfg)->core.via1, 1) & 0x40);
+static bool se30_vsync_irq_enabled(se30_state_t *se30) {
+    return (via_port_direction(se30->core.via1, 1) & 0x40) && !(via_port_output(se30->core.via1, 1) & 0x40);
 }
 
 // VIA1 IRQ callback: VIA1 drives IPL level 1
@@ -213,7 +208,8 @@ static bool se30_vsync_irq_enabled(config_t *cfg) {
 // prevent servicing before the ROM's Slot Manager has initialised.
 static void se30_vbl_slot_deassert(void *context, uint64_t data);
 
-static void se30_trigger_vbl(config_t *cfg) {
+static void se30_trigger_vbl(se30_state_t *se30) {
+    config_t *cfg = se30->cfg;
     // TWO DISTINCT INTERRUPTS, and the SE/30 is where the Guide spells the
     // difference out (2e p.211):
     //
@@ -236,9 +232,9 @@ static void se30_trigger_vbl(config_t *cfg) {
     // open, and a driver closed for a restart (the 32-bit enabler's switch)
     // leaves it high; raising the request anyway reached the ROM's slot
     // dispatcher with no handler in SlotQDT -- SysError 51, a Sad Mac.
-    if (se30_vsync_irq_enabled(cfg))
-        glue_slot_irq_source(cfg, /*PA5 = slot $E*/ 5, true);
-    mac_vbl_pulse(glue(cfg)->core.via1);
+    if (se30_vsync_irq_enabled(se30))
+        glue_slot_irq_source(se30, /*PA5 = slot $E*/ 5, true);
+    mac_vbl_pulse(se30->core.via1);
 
     // Deassert slot $E after the vertical blanking interval ends.
     // SE30_VBL_SLOT_IRQ_CYCLES ≈ 1 ms at 15.6672 MHz — matches the SE/30
@@ -246,7 +242,7 @@ static void se30_trigger_vbl(config_t *cfg) {
     // long enough for a second CA1 pulse to deliver into Mac OS's
     // empty-queue panic path during the MAE→A/UX kernel handoff window
     // for some RTC values.
-    scheduler_new_cpu_event(cfg->scheduler, &se30_vbl_slot_deassert, cfg, 0, 0, SE30_VBL_SLOT_IRQ_CYCLES);
+    scheduler_new_cpu_event(cfg->scheduler, &se30_vbl_slot_deassert, se30, 0, 0, SE30_VBL_SLOT_IRQ_CYCLES);
 
     // The built-in card is slot $E on this machine, and the default GLUE path
     // ticks the bus; overriding trigger_vbl dropped that, so a card with an
@@ -257,39 +253,35 @@ static void se30_trigger_vbl(config_t *cfg) {
 // Deferred callback: deasserts slot $E when the blanking interval ends.
 static void se30_vbl_slot_deassert(void *context, uint64_t data) {
     (void)data;
-    config_t *cfg = (config_t *)context;
     // Through the aggregate, exactly as the assert was: poking VIA2 port A
     // directly would clear the pin but leave the chipset's /SLOTIRQ mask
     // holding, so CA1 would stay asserted with no source behind it.
-    glue_slot_irq_source(cfg, 5, false);
+    glue_slot_irq_source((se30_state_t *)context, 5, false);
 }
 
 // ============================================================
 // Init / Teardown
 // ============================================================
 
-// Initialise all SE/30 subsystems.
-// If checkpoint is non-NULL, each device restores state from it.
-// SE/30 registers its built-in-video VBL slot-deassert event type before
-// device construction (keeps checkpoint event-type ordering stable).
-static void se30_pre_devices(config_t *cfg) {
-    scheduler_new_event_type(cfg->scheduler, cfg, "vbl_slot_deassert", &se30_vbl_slot_deassert);
+// The board's own event: the end of the slot-$E vSync request
+// (machine.board's vbl_slot_deassert).
+static void se30_events(se30_state_t *se30) {
+    scheduler_new_event_type(se30->cfg->scheduler, se30, "vbl_slot_deassert", &se30_vbl_slot_deassert);
 }
 
-// Machine-ID straps: PA6 = 1 / PB3 = 0 (SE/30 signature); VIA2 PA3 high; PB6
-// reports the sound jack inserted; control lines idle high.
-// Only the board's genuine straps: everything else this used to write --
-// VIA2 PA0-PA5 and the CA1/CA2/CB2 control lines -- is now the VIA's own
-// idle-high power-on state.
-static void se30_setup_id(config_t *cfg) {
-    via_input(glue(cfg)->core.via2, 1, 3, 0); // PB3
-    // PB6 = v2SNDEXT, and on the SE/30 it is TIED LOW in hardware "so that the
-    // Sound Manager always operates in stereo mode ... the SE/30 sound circuit
-    // includes a mixer to convert the stereo signal to mono for the internal
-    // speaker" (Guide to the Macintosh Family Hardware 2e, VIA2 port B).  This
-    // models a solder strap, which is why the IIcx and IIx do NOT write it.
-    via_input(glue(cfg)->core.via2, 1, 6, 0);
-}
+// Machine-ID straps: PA6 = 1 / PB3 = 0 (SE/30 signature); PB6 reports the
+// sound jack inserted.  Only the board's genuine straps: everything else this
+// used to write -- VIA2 PA0-PA5 and the CA1/CA2/CB2 control lines -- is the
+// VIA's own idle-high power-on state.  PB6 = v2SNDEXT, and on the SE/30 it is
+// TIED LOW in hardware "so that the Sound Manager always operates in stereo
+// mode ... the SE/30 sound circuit includes a mixer to convert the stereo
+// signal to mono for the internal speaker" (Guide to the Macintosh Family
+// Hardware 2e, VIA2 port B).  This models a solder strap, which is why the
+// IIcx and IIx do NOT tie it.
+#define SE30_STRAPS                                                                                                    \
+    {                                                                                                                  \
+        .via2_strap_low = { 0, 0x48 }                                                                                  \
+    } // VIA2 PB3, PB6
 
 // SE/30 slot table: slot $E is the built-in video card; $9..$B are empty PDS
 // pseudo-slots.
@@ -303,15 +295,14 @@ static const nubus_slot_decl_t se30_slots[] = {
     {0},
 };
 
-// After the slot cards are mapped: borrow the slot-$E card's VRAM/VROM (the
-// card is the slot's child, built with the machine), which the board's
-// claims decode (se30_memory_layout_tail) -- for the PMMU too, whose table
-// walks and fills read the page table.  TT1 is strapped by glue_construct (the
+// The built-in video, once the slots exist: the slot-$E card (the slot's
+// child, built with the machine), whose VRAM/VROM the slots' claims decode --
+// for the PMMU too, whose table walks and fills read the page table -- and
+// whose buffer VIA1 PA6 selects.  TT1 is strapped by glue_construct (the
 // SE/30 ROM never writes TT registers; the GLUE chip routes $F0-$FF to NuBus,
 // and TT1 identity-maps that for supervisor FCs).
-static void se30_post_nubus(config_t *cfg) {
-    se30_state_t *se30 = se30_st(cfg);
-    se30->video_card = nubus_slot_card(cfg, 0xE);
+static void se30_connect_video(se30_state_t *se30) {
+    se30->video_card = nubus_slot_card(se30->cfg, 0xE);
     assert(se30->video_card != NULL);
     se30->vram = builtin_se30_video_vram(se30->video_card);
     se30->vrom = builtin_se30_video_vrom(se30->video_card);
@@ -349,10 +340,10 @@ static const glue_board_t se30_board = {
     .desc = &se30_board_desc,
     .via1_pa = se30_via1_pa,
     .via1_pb = se30_via1_pb,
-    .setup_id = se30_setup_id,
+    .straps = SE30_STRAPS,
     .memory_layout_tail = se30_memory_layout_tail,
-    .pre_devices = se30_pre_devices,
-    .post_nubus = se30_post_nubus,
+    .events = se30_events,
+    .connect_video = se30_connect_video,
     .trigger_vbl = se30_trigger_vbl, // built-in video VBL (slot-$E assert)
 };
 
