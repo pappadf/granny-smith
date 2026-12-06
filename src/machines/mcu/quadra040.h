@@ -13,8 +13,9 @@
 //
 // Each family's machine state embeds a quadra040_t as its FIRST member, so
 // quadra040_st() reaches it from cfg->machine_context whichever family is
-// running, and the builders, island handler rows and IRQ callbacks below
-// serve both.
+// running: the typed pointers to the devices every 040 board shares, which
+// the build engine makes (quadra040_children), and the board's own decode
+// state.  The island handler rows and IRQ callbacks below serve both.
 
 #ifndef GS_MACHINES_MCU_QUADRA040_H
 #define GS_MACHINES_MCU_QUADRA040_H
@@ -30,11 +31,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct adb;
 struct asc;
 struct dafb;
 struct mmu_state;
 struct scsi_53c96;
 struct sonic;
+struct scsi;
+struct floppy;
 
 // The .common block of a 68040 Quadra board: the 256 MB ROM window at
 // $40000000 (the 1 MB ROM mirrors through it), the 256 KiB I/O island whose
@@ -57,7 +61,14 @@ struct sonic;
 // memc_state_t.
 typedef struct quadra040 {
     const m68k_board_desc_t *common; // the board's ROM window and island table
-    struct asc *asc; // EASC (ASC-compatible core); the adb and floppy are cfg->'s
+    // Typed pointers to the machine's devices (machine_build.h): the 68k core
+    // with both VIAs, the internal SCSI bus (its 53C96 is scsi96), the SWIM,
+    // the VIA ADB transceiver, the EASC, the video, the SONIC and the bridge.
+    m68k_core_t core;
+    struct scsi *scsi;
+    struct floppy *floppy;
+    struct adb *adb; // the VIA-driven ADB transceiver; NULL where an IOP or Egret has the bus
+    struct asc *asc; // EASC (ASC-compatible core)
     struct dafb *dafb; // DAFB(-compatible) built-in video
     struct scsi_53c96 *scsi96; // the (first) NCR 53C96
     struct sonic *sonic; // DP83932 SONIC Ethernet (no wire); NULL on a board without one
@@ -66,7 +77,7 @@ typedef struct quadra040 {
     // /SLOTIRQ aggregate: bit n set = the VIA2 PA n source is asserting
     // (Ethernet 0, NuBus $A-$E 1-5, built-in video 6).  CA1 follows the OR.
     uint8_t slot_pa_mask;
-    yancc_t yancc; // the YANCC / Kiwi NuBus controller register file ($28000)
+    yancc_t *yancc; // the YANCC / Kiwi NuBus bridge (machine.board.nubus_bridge)
     m68k_board_overlay_t overlay; // ROM-at-zero until the aperture is touched
     struct mmu_state *bus_mmu; // bus-side resolver; the 040 walker's registers live on the CPU
     board_io_t io; // device handles for the shared I/O engine
@@ -78,67 +89,64 @@ static inline quadra040_t *quadra040_st(config_t *cfg) {
     return (quadra040_t *)cfg->machine_context;
 }
 
-// What a board's built-in video is (quadra040_build_dafb).
+// What a board's built-in video is (quadra040_spec_t).
 typedef struct quadra040_video {
     uint32_t vram_size; // VRAM fitted into the fixed 2 MiB aperture
     uint8_t version; // DAFB_Test bits 11:9 (3 on the Quadra 950's DAFB 3)
     bool ac842a; // AC842a-compatible RAMDAC (PCBR1, x555 16-bit mode)
     bool antelope; // the Antelope CLUT/DAC: PCBR1's mfg/rev nibble reads non-zero
-    bool turbo_scsi; // TurboSCSI control readback carries the 53C96 DRQ (the MCU boards)
 } quadra040_video_t;
 
 // --- Construction ------------------------------------------------------------
 
-// The construction prefix, built by the engine (machine_build.h): the shared
-// 68k core with both VIAs (m68k_board_core_children).
+// What a board has of the devices the 040 boards share.
+typedef struct quadra040_spec {
+    bool sonic; // the SONIC Ethernet (a MEMC board may have none)
+    quadra040_video_t video; // the built-in video
+    const char *bridge; // the NuBus bridge's name in its log lines ("YANCC", "Kiwi"); NULL: no NuBus
+    // The internal bus is machine.scsi[0] (the MCU boards, whose towers add
+    // scsi[1]), else machine.scsi.
+    bool scsi_indexed;
+} quadra040_spec_t;
+
+// The devices every 040 board has, built by the engine (machine_build.h):
+// the 68k core with both VIAs, the board (`board_class`, its block the
+// family's), the internal SCSI bus with its 53C96, the SONIC (`spec`), the
+// EASC, the SWIM, the built-in video (machine.board.display, strapped to the
+// description's monitor) and the NuBus bridge (machine.board.nubus_bridge).
 struct object_emit;
 struct machine_build_params;
-void quadra040_core_children(struct object_emit *e, const struct machine_build_params *p,
-                             const m68k_board_desc_t *common);
+struct class_desc;
+void quadra040_children(struct object_emit *e, const struct machine_build_params *p, const m68k_board_desc_t *common,
+                        const struct class_desc *board_class, const quadra040_spec_t *spec);
 
-// The family construct's first step: the core's objects (cfg->via1, ...),
-// both VIAs on exact-rational clocks; records `common` in the shared block.
-void quadra040_core_construct(config_t *cfg, struct object *machine, const m68k_board_desc_t *common);
+// The family construct's first step: the shared block's typed pointers, both
+// VIAs on exact-rational clocks, the video and the bridge moved under the
+// board, the bridge holding the NuBus slots.
+void quadra040_construct(config_t *cfg, struct object *machine, const m68k_board_desc_t *common);
 
-// The family connect's share: the SCC's interrupt (`scc_irq` NULL for the
-// family default), the board's VIA hooks, AppleTalk and the ImageWriter.
-void quadra040_core_connect(config_t *cfg, void (*scc_irq)(void *, bool), void (*via1_output)(void *, uint8_t, uint8_t),
-                            void (*via1_shift_out)(void *, uint8_t), void (*via2_output)(void *, uint8_t, uint8_t));
+// The family connect's share: the 68k core's (the SCC's interrupt,
+// `scc_irq` NULL for the family default, and the board's VIA hooks), the
+// 53C96's interrupt on `scsi96_irq`, the SONIC's, the EASC's, the video's
+// and the bridge's interrupts.
+void quadra040_connect(config_t *cfg, void (*scc_irq)(void *, bool), void (*via1_output)(void *, uint8_t, uint8_t),
+                       void (*via1_shift_out)(void *, uint8_t), void (*via2_output)(void *, uint8_t, uint8_t),
+                       void (*scsi96_irq)(void *, bool));
+
+// TurboSCSI (the MCU boards): the video's control readback carries the
+// 53C96s' DRQ -- channel 0 the internal chip, channel 1 `scsi96_ext` (the
+// towers' second 53C96, NULL elsewhere).
+void quadra040_turbo_scsi(config_t *cfg, struct scsi_53c96 *scsi96_ext);
 
 // The construction suffix: NuBus (the declared slot cards), their host
 // regions projected into the page table, the I/O table checked and the
 // debugger.  The cold-boot IRQ state is the family connect's.
 void quadra040_build_finish(config_t *cfg, checkpoint_t *cp);
 
-// The NuBus bridge (YANCC, Kiwi) as machine.board.nubus_bridge, the parent of
-// the slots, with its register file as its block; on a board without NuBus
-// slots the board carries the block instead.  Right after yancc_init.
-void quadra040_yancc_part(config_t *cfg, checkpoint_t *cp, const char *chip);
-
-// The YANCC / Kiwi register file as a block, for a board that carries it.
-void quadra040_yancc_save(yancc_t *y, checkpoint_t *cp);
-void quadra040_yancc_load(yancc_t *y, checkpoint_t *cp);
-
 // Idle levels of the lines every board parks the same way: VIA1 port A to
 // `via1_pa` (the identity straps), VIA1 CA1/CB1 high, VIA2 port A (the
 // active-low slot requests) and its CA1 (/SLOTIRQ) and CB1 (sound) high.
 void quadra040_idle_lines(config_t *cfg, uint8_t via1_pa);
-
-// The internal SCSI bus (part "scsi", with the configured disks and CD) and
-// the 53C96 fronting it (part "scsi96"), its interrupt on `irq`.
-void quadra040_build_scsi0(config_t *cfg, checkpoint_t *cp, void (*irq)(void *ctx, bool active));
-
-// The SONIC Ethernet (part "sonic"; no wire, bus-master DMA through the
-// guest-physical port) -- none when `sonic_irq` is NULL -- then the EASC
-// (part "asc", left channel to the speaker) and the SWIM (part "floppy").
-void quadra040_build_sonic_asc_floppy(config_t *cfg, checkpoint_t *cp, void (*sonic_irq)(void *ctx, bool active),
-                                      void (*asc_irq)(void *ctx, bool active));
-
-// The built-in video, strapped to the description's built-in monitor,
-// its interrupt on VIA2 PA6.  `scsi96_ext` is the towers' second 53C96 for
-// TurboSCSI channel 1 (NULL elsewhere).  -1 when out of memory.
-int quadra040_build_dafb(config_t *cfg, checkpoint_t *cp, const quadra040_video_t *video,
-                         struct scsi_53c96 *scsi96_ext);
 
 // The bus-side physical resolver for the 040 walker: RAM at 0 through the
 // full 1 GiB aperture, the ROM mirroring through its window.  -1 when out
@@ -170,11 +178,13 @@ void quadra040_map_overlay(config_t *cfg, void (*map_ram)(config_t *cfg), const 
 // adds its own parts, then system_reset_common_devices.
 void quadra040_bus_reset(config_t *cfg, bool reset_video);
 
-// Delete the shared devices (SONIC, 53C96, video, bus resolver, EASC).
+// Delete what the shared construction made beside the engine: the bus
+// resolver.
 void quadra040_teardown(quadra040_t *q);
 
 // Re-drive what a restored checkpoint derives: the /SLOTIRQ lines, a pending
 // NuBus-controller error request, the bus resolver's TLB and VIA1's outputs.
+// A restore step (machine_part_restored), after every block has loaded.
 void quadra040_restore_lines(config_t *cfg);
 
 // substrate.trigger_vbl: VIA1 CA1 (the 60.15 Hz chain), the NuBus cards'

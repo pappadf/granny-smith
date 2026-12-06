@@ -734,7 +734,7 @@ the machine node with the machine's description (`machine_build_params_t`:
 the profile and the build options) as parameters; its construct's result
 is the family's state (`config_t.machine_context`).  A family emits the
 objects every board of its kind has (`m68k_board_core_children`,
-`ppc_core_children`, `quadra040_core_children`) and its own; its construct
+`ppc_core_children`, `quadra040_children`) and its own; its construct
 does what is still the board's (the decode, the chips the engine does not
 yet emit), its connect the wiring.  An object whose class saves a block is
 a checkpoint part keyed by its path as soon as it is built; a new

@@ -329,16 +329,31 @@ void object_emit_child(struct object_emit *e, const char *name, const struct cla
 void object_emit_entry(struct object_emit *e, const char *collection, int index, const struct class_desc *cls,
                        const void *params);
 
+// object_emit_entry built by `ops` (object_emit_with).
+void object_emit_entry_with(struct object_emit *e, const char *collection, int index, const struct class_desc *cls,
+                            const struct object_build_ops *ops, size_t params_size, const void *params);
+
 // A child built by `ops` rather than its class's own: for a class several
 // devices share (a sound surface, a chip node), each device builds its object.
 void object_emit_with(struct object_emit *e, const char *name, const struct class_desc *cls,
                       const struct object_build_ops *ops, size_t params_size, const void *params);
 
-// object_emit_child for a child its family moves, once the family's own
-// nodes exist, under `place` -- a path under the machine node, such as
-// "board.amic".  It is built where it is emitted; the dry run, and with it a
-// restore's validation and the debug consistency pass, name it where it ends up.
+// object_emit_child for a child that ends up under `place` -- a path under
+// the machine node, such as "board.amic".  It is built there when that node
+// exists already (the family emitted it first), else where it is emitted,
+// for its family to move once its own nodes exist (machine_node_move).  The
+// dry run, and with it a restore's validation and the debug consistency
+// pass, name it where it ends up.  Its emitter still finds it by name
+// (machine_built_child).
 void object_emit_child_at(struct object_emit *e, const char *place, const char *name, const struct class_desc *cls,
+                          const void *params);
+
+// The same with `ops` (object_emit_with), and as an entry of `collection`
+// under `place` (ops NULL: the class's own).
+void object_emit_with_at(struct object_emit *e, const char *place, const char *name, const struct class_desc *cls,
+                         const struct object_build_ops *ops, size_t params_size, const void *params);
+void object_emit_entry_at(struct object_emit *e, const char *place, const char *collection, int index,
+                          const struct class_desc *cls, const struct object_build_ops *ops, size_t params_size,
                           const void *params);
 
 typedef struct class_desc {

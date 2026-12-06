@@ -2495,5 +2495,14 @@ void object_reset_tree(struct object *root) {
     const class_desc_t *cls = root->cls;
     if (cls && cls->life && cls->life->reset)
         cls->life->reset(root->instance_data);
+    // The entries of its indexed collections (machine.scsi[1]) are on the
+    // net as its attached children are
+    for (size_t i = 0; cls && i < cls->n_members; i++) {
+        const member_t *m = &cls->members[i];
+        if (m->kind != MK_CHILD || m->child.reference || !m->child.collection)
+            continue;
+        for (int k = object_child_next(root, m, -1); k >= 0; k = object_child_next(root, m, k))
+            object_reset_tree(object_entry_at(root, m, k));
+    }
     object_each_attached_ordered(root, reset_visit, NULL);
 }

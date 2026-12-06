@@ -67,6 +67,14 @@ void iosb_reg_write(iosb_t *iosb, uint32_t win_off, uint8_t value);
 // VIA2's IFR with the DREQ bit: `ifr` is what the 6522 itself returns.
 uint8_t iosb_via2_ifr(const iosb_t *iosb, uint8_t ifr);
 
+// The IOSB as the build engine makes it (machine_build.h): its node's block
+// is the register file; the board wires the DREQ (iosb_set_dreq).
+typedef struct iosb_params {
+    bool bus_33mhz; // the bus-clock bit's reset value
+} iosb_params_t;
+struct class_desc;
+extern const struct class_desc iosb_class;
+
 // Checkpoint the register file (the DREQ wiring is rebuilt by the board).
 void iosb_checkpoint(const iosb_t *iosb, checkpoint_t *cp);
 void iosb_restore(iosb_t *iosb, checkpoint_t *cp);

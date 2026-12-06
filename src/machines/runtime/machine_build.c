@@ -29,6 +29,7 @@ struct machine_built {
     const object_build_ops_t *ops;
     void *state;
     bool claimed; // a device's constructor claimed the node (object_claim): its delete frees it
+    struct object *emitter; // the node whose children() emitted it (its parent, unless it was placed)
 };
 
 // What children() emits into: a build under a node, or a dry run under a path.
@@ -73,7 +74,8 @@ void machine_build_fail(const char *why) {
 
 // Remember a built object, in construction order (machine_build_destroy).
 // Its index in the list, or -1 when out of memory.
-static int built_add(config_t *cfg, struct object *o, const class_desc_t *cls, const object_build_ops_t *ops) {
+static int built_add(config_t *cfg, struct object *o, const class_desc_t *cls, const object_build_ops_t *ops,
+                     struct object *emitter) {
     if (cfg->n_built == cfg->cap_built) {
         int cap = cfg->cap_built ? cfg->cap_built * 2 : 64;
         struct machine_built *p = realloc(cfg->built, (size_t)cap * sizeof *p);
@@ -82,14 +84,15 @@ static int built_add(config_t *cfg, struct object *o, const class_desc_t *cls, c
         cfg->built = p;
         cfg->cap_built = cap;
     }
-    cfg->built[cfg->n_built] = (struct machine_built){.node = o, .cls = cls, .ops = ops};
+    cfg->built[cfg->n_built] = (struct machine_built){.node = o, .cls = cls, .ops = ops, .emitter = emitter};
     return cfg->n_built++;
 }
 
 // Run `ops` over the existing node `self` with `params`: its children, its
 // construct, its connect.  What the construct made is returned (NULL: it
-// failed, or the class has no construct).
-static void *build_at(config_t *cfg, struct object *self, const object_build_ops_t *ops, const void *params) {
+// failed, or the class has no construct), and recorded as built entry `at`'s
+// (-1: the machine node) before the connect, so the connect reaches it.
+static void *build_at(config_t *cfg, int at, struct object *self, const object_build_ops_t *ops, const void *params) {
     if (ops->children) {
         struct object_emit e = {.cfg = cfg, .parent = self};
         ops->children(params, &e);
@@ -108,19 +111,27 @@ static void *build_at(config_t *cfg, struct object *self, const object_build_ops
             return NULL;
         }
     }
+    if (at >= 0 && state) {
+        cfg->built[at].state = state;
+        // The device claimed its node (object_claim) and gave it its own
+        // data; otherwise the node's data is what the construct made
+        cfg->built[at].claimed = object_data(self) != NULL;
+        if (!object_data(self))
+            object_set_data(self, state);
+    }
     if (ops->connect && !s_failed)
         ops->connect(self, cfg);
     return state;
 }
 
-static void build_object(config_t *cfg, struct object *parent, const char *name, const char *collection, int index,
-                         const class_desc_t *cls, const object_build_ops_t *ops, size_t params_size,
-                         const void *params) {
+static void build_object(config_t *cfg, struct object *parent, struct object *emitter, const char *name,
+                         const char *collection, int index, const class_desc_t *cls, const object_build_ops_t *ops,
+                         size_t params_size, const void *params) {
     if (s_failed)
         return;
     GS_ASSERTF(cls && ops, "build: class '%s' is not built by the engine", cls ? cls->name : "?");
     struct object *o = object_new(cls, NULL, collection ? collection : name);
-    int at = o ? built_add(cfg, o, cls, ops) : -1;
+    int at = o ? built_add(cfg, o, cls, ops, emitter) : -1;
     if (at < 0) {
         object_delete(o);
         machine_build_fail("out of memory building the machine");
@@ -133,19 +144,17 @@ static void build_object(config_t *cfg, struct object *parent, const char *name,
         machine_indexed_put(cfg, parent, collection, index, o);
     else
         object_attach(parent, o);
-    void *state = build_at(cfg, o, ops, object_params(o));
+    void *state = build_at(cfg, at, o, ops, object_params(o));
     if (!state)
         return;
-    cfg->built[at].state = state;
-    // The device claimed its node (object_claim) and gave it its own data;
-    // otherwise the node's data is what the construct made
-    cfg->built[at].claimed = object_data(o) != NULL;
-    if (!object_data(o))
-        object_set_data(o, state);
     // An object whose class saves a block is a part of the checkpoint, keyed
     // by its path.  Its power-on waits for the whole machine (machine_build).
-    if (cls->life && cls->life->save && cls->life->load)
-        machine_part_node(cfg, s_cp, o, cls->life->save, cls->life->load, object_data(o));
+    // The class is the node's as its construct left it: a device that makes
+    // its node another class (a SCSI bus that a 53C96 drives) registers its
+    // own blocks.
+    const class_desc_t *now = object_class(o);
+    if (now->life && now->life->save && now->life->load)
+        machine_part_node(cfg, s_cp, o, now->life->save, now->life->load, object_data(o));
 }
 
 // Emit one child, or describe it in a dry run.  `place`: where the family
@@ -167,7 +176,16 @@ static void emit(struct object_emit *e, const char *place, const char *name, con
             ops->children(params, &child);
         return;
     }
-    build_object(e->cfg, e->parent, name, collection, index, cls, ops, params_size, params);
+    // A placed child is built where it ends up when that node exists already
+    // (its family emitted it first); else under its emitter, for the family
+    // to move once its own nodes exist
+    struct object *parent = e->parent;
+    if (place) {
+        node_t at = object_resolve(machine_object(), place);
+        if (node_valid(at) && !at.member)
+            parent = at.obj;
+    }
+    build_object(e->cfg, parent, e->parent, name, collection, index, cls, ops, params_size, params);
 }
 
 void object_emit_child(struct object_emit *e, const char *name, const class_desc_t *cls, const void *params) {
@@ -177,6 +195,26 @@ void object_emit_child(struct object_emit *e, const char *name, const class_desc
 void object_emit_entry(struct object_emit *e, const char *collection, int index, const class_desc_t *cls,
                        const void *params) {
     emit(e, NULL, NULL, collection, index, cls, cls ? cls->build : NULL, cls ? cls->params_size : 0, params);
+}
+
+void object_emit_entry_with(struct object_emit *e, const char *collection, int index, const class_desc_t *cls,
+                            const object_build_ops_t *ops, size_t params_size, const void *params) {
+    emit(e, NULL, NULL, collection, index, cls, ops, params_size, params);
+}
+
+void object_emit_entry_at(struct object_emit *e, const char *place, const char *collection, int index,
+                          const class_desc_t *cls, const object_build_ops_t *ops, size_t params_size,
+                          const void *params) {
+    if (!ops) {
+        ops = cls ? cls->build : NULL;
+        params_size = cls ? cls->params_size : 0;
+    }
+    emit(e, place, NULL, collection, index, cls, ops, params_size, params);
+}
+
+void object_emit_with_at(struct object_emit *e, const char *place, const char *name, const class_desc_t *cls,
+                         const object_build_ops_t *ops, size_t params_size, const void *params) {
+    emit(e, place, name, NULL, -1, cls, ops, params_size, params);
 }
 
 void object_emit_with(struct object_emit *e, const char *name, const class_desc_t *cls, const object_build_ops_t *ops,
@@ -237,7 +275,7 @@ int machine_build(config_t *cfg, checkpoint_t *cp, const object_build_ops_t *fam
     machine_part_images(cfg, cp);
     // The root step: the machine node exists; its construct's result is the
     // family's state, the machine's context
-    void *state = build_at(cfg, machine_object(), family, params);
+    void *state = build_at(cfg, -1, machine_object(), family, params);
     if (state)
         cfg->machine_context = state;
     // A new machine powers on once it is built and connected: each object's
@@ -279,7 +317,7 @@ void *machine_built_state(config_t *cfg, struct object *node) {
 struct object *machine_built_node(config_t *cfg, struct object *parent, const char *name) {
     for (int i = 0; parent && i < cfg->n_built; i++) {
         struct object *o = cfg->built[i].node;
-        if (o && object_parent(o) == parent && strcmp(object_name(o), name) == 0)
+        if (o && (object_parent(o) == parent || cfg->built[i].emitter == parent) && strcmp(object_name(o), name) == 0)
             return o;
     }
     return NULL;
@@ -295,7 +333,7 @@ bool machine_build_owns(const config_t *cfg, const void *state) {
 void *machine_built_child(config_t *cfg, struct object *parent, const char *name) {
     for (int i = 0; parent && i < cfg->n_built; i++) {
         struct object *o = cfg->built[i].node;
-        if (o && object_parent(o) == parent && strcmp(object_name(o), name) == 0)
+        if (o && (object_parent(o) == parent || cfg->built[i].emitter == parent) && strcmp(object_name(o), name) == 0)
             return cfg->built[i].state;
     }
     return NULL;

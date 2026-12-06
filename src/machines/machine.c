@@ -247,25 +247,6 @@ struct scsi *machine_scsi_bus_init(struct config *cfg, const char *bus_id) {
     return bus;
 }
 
-// Built by the engine (machine_build.h): a bus named by its node, with its
-// configured CD-ROM drives, and its 5380 when the board has one.
-static void *scsi_bus_build_construct(struct object *self, const void *params, struct config *cfg) {
-    const machine_scsi_params_t *p = params;
-    scsi_t *bus = machine_scsi_bus_init(cfg, object_name(self));
-    if (bus && p->ncr5380)
-        scsi_5380_attach(bus);
-    return bus;
-}
-static void scsi_bus_build_destroy(void *state, struct config *cfg) {
-    if (cfg->scsi == state)
-        cfg->scsi = NULL;
-    if (cfg->scsi2 == state)
-        cfg->scsi2 = NULL;
-    scsi_delete(state);
-}
-const object_build_ops_t machine_scsi_build_ops = {.construct = scsi_bus_build_construct,
-                                                   .destroy = scsi_bus_build_destroy};
-
 const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const machine_storage_dev_t *d) {
     if (d && d->model[0])
         return scsi_cd_drive_find(d->model); // validated when the document was read

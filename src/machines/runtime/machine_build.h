@@ -50,8 +50,9 @@ config_t *machine_build_config(void);
 checkpoint_t *machine_build_checkpoint(void);
 
 // What the construct of a built object made: of the node `node`, or of the
-// child `name` of `parent` (NULL: none).  A parent's construct and connect
-// reach their children's devices this way.
+// child `name` of `parent` (NULL: none) -- a child it emitted, wherever that
+// was placed.  A parent's construct and connect reach their children's
+// devices this way.
 void *machine_built_state(config_t *cfg, struct object *node);
 void *machine_built_child(config_t *cfg, struct object *parent, const char *name);
 // The node of the built child `name` of `parent` (NULL: none).

@@ -463,3 +463,49 @@ void machine_node_move(struct object *node, struct object *parent, const char *n
     object_set_owned_elsewhere(node); // its maker still deletes it
     object_attach(parent, node);
 }
+
+// Built by the engine (machine_build.h): a bus named by its node, with its
+// configured CD-ROM drives, and its 5380 when the board has one.
+// A bus's checkpoint block, where its node's class does not carry it (a card's
+// bus, a 53C96's): the bus and its drives.
+MACHINE_PART_SAVE(scsi_checkpoint, scsi_t)
+static void scsi_load_part(void *obj, checkpoint_t *cp) {
+    scsi_load((scsi_t *)obj, cp);
+}
+
+static void *scsi_bus_build_construct(struct object *self, const void *params, struct config *cfg) {
+    const machine_scsi_params_t *p = params;
+    scsi_t *bus = machine_scsi_bus_init(cfg, p->bus_id ? p->bus_id : object_name(self));
+    if (!bus)
+        return NULL;
+    if (p->ncr5380)
+        scsi_5380_attach(bus);
+    else if (p->ncr53c96_hz) {
+        // The 53C96 is the protocol front-end driving the bus through the
+        // external-initiator API: its block is the bus node's, the bus's
+        // own the `bus` node's (machine_part_scsi_chip)
+        scsi_53c96_t *chip = scsi_53c96_init(cfg->scheduler, p->ncr53c96_hz);
+        if (!chip) {
+            scsi_delete(bus);
+            return NULL;
+        }
+        scsi_set_controller(bus, chip);
+        checkpoint_t *cp = machine_build_checkpoint();
+        machine_part_node(cfg, cp, scsi_bus_object(bus), scsi_checkpoint_part, scsi_load_part, bus);
+        machine_part_scsi_chip(cfg, cp, bus, "ncr53c96", part_save_scsi96, part_load_scsi96, chip);
+        scsi_53c96_attach_bus(chip, bus);
+        if (p->bus_master)
+            scsi_53c96_set_bus_master(chip, true);
+    }
+    return bus;
+}
+static void scsi_bus_build_destroy(void *state, struct config *cfg) {
+    if (cfg->scsi == state)
+        cfg->scsi = NULL;
+    if (cfg->scsi2 == state)
+        cfg->scsi2 = NULL;
+    scsi_53c96_delete(scsi_controller(state)); // the chip goes before the bus it drives
+    scsi_delete(state);
+}
+const object_build_ops_t machine_scsi_build_ops = {.construct = scsi_bus_build_construct,
+                                                   .destroy = scsi_bus_build_destroy};

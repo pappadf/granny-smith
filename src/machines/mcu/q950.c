@@ -36,8 +36,11 @@ static const mcu_board_t q950_board = {
     .via1_output = q900_via1_output,
     .via1_shift_out = q900_via1_shift_out,
     .via2_output = quadra040_via2_output,
-    .build_devices = q900_build_devices,
+    .tower = true,
+    .straps = q900_straps,
+    .wire = q900_wire,
     .scc_irq = q900_scc_irq,
+    .scsi96_irq = q900_scsi96_irq,
 };
 
 const hw_profile_t machine_q950 = {

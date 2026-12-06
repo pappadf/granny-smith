@@ -673,9 +673,13 @@ struct scsi *machine_scsi_bus_init(struct config *cfg, const char *bus_id);
 
 // A SCSI bus as the build engine makes it (machine_build.h): emitted with
 // these operations as a scsi_class node, named by its storage id (scsi,
-// scsi2); `ncr5380` seats a 5380 on it.
+// scsi2) -- or an entry of the indexed `scsi`, named by `bus_id`;
+// `ncr5380` seats a 5380 on it.
 typedef struct machine_scsi_params {
-    bool ncr5380;
+    const char *bus_id; // the storage id when it is not the node's name (an entry: scsi[1] is "scsi2")
+    bool ncr5380; // a 5380 is the bus's register file
+    uint32_t ncr53c96_hz; // else a 53C96 at this clock drives it (scsi_controller), 0: none
+    bool bus_master; // the 53C96 is a bus master (its board's DMA pumps it)
 } machine_scsi_params_t;
 extern const struct object_build_ops machine_scsi_build_ops;
 // The CD-ROM drive model storage entry `d` is built as: the model it names,

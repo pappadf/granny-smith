@@ -85,10 +85,10 @@ void q900_via1_shift_out(void *context, uint8_t byte) {
 static void q900_scsi_irq_update(config_t *cfg, int bit, bool active) {
     mcu_state_t *st = mcu_st(cfg);
     st->scsi_irq_or = active ? (st->scsi_irq_or | (uint8_t)(1u << bit)) : (st->scsi_irq_or & (uint8_t) ~(1u << bit));
-    via_input_c(cfg->via2, 1, 1, st->scsi_irq_or ? 0 : 1);
+    via_input_c(st->q.core.via2, 1, 1, st->scsi_irq_or ? 0 : 1);
 }
 
-static void q900_scsi96_irq(void *context, bool active) {
+void q900_scsi96_irq(void *context, bool active) {
     q900_scsi_irq_update((config_t *)context, 0, active);
 }
 
@@ -116,108 +116,47 @@ static void q900_scc_iop_irq(void *context, bool active) {
 // SWIM/ADB IOP host INT → VIA2 CA2 (level 2; VIA2InitQuadra900
 // PCR "CA2 ind input neg active edge (SWIM IOP)").
 static void q900_swim_iop_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    via_input_c(cfg->via2, 0, 1, active ? 0 : 1);
+    via_input_c(mcu_st((config_t *)context)->q.core.via2, 0, 1, active ? 0 : 1);
 }
 
 // ============================================================
-// Device construction (mcu_board_t.build_devices)
+// Board hooks (mcu_board_t)
 // ============================================================
 
-int q900_build_devices(config_t *cfg, checkpoint_t *cp) {
-    mcu_state_t *st = mcu_st(cfg);
+// Model sense on VIA1 PA: the ROM's identify table matches PA & $56 == $50
+// for the Q900 (InfoQuadra900: PA6=1, PA4=1, PA2=0, PA1=0).  PA7 idles high
+// (board default), PA0 is the diagnostic-mode strap and must idle HIGH for a
+// normal boot (same as the Q700).  The shared lines idle (VIA1 CA1 the 60 Hz
+// tick reference, VIA2 PA the Ethernet/slot/video requests, CA1 /SLOTIRQ,
+// CB1 sound); the tower adds VIA1 CA2, the keyswitch "secure" sense (high =
+// not secure), and VIA2 CA2 (SWIM IOP host INT) and CB2 (SCSI INT).
+void q900_straps(config_t *cfg) {
     const mcu_board_t *board = (const mcu_board_t *)cfg->machine->board;
-    const mcu_board_desc_t *desc = board->desc;
-
-    // Model sense on VIA1 PA: the ROM's identify table matches
-    // PA & $56 == $50 for the Q900 (InfoQuadra900: PA6=1, PA4=1, PA2=0,
-    // PA1=0).  PA7 idles high (board default), PA0 is the diagnostic-mode
-    // strap and must idle HIGH for a normal boot (same as the Q700).  The
-    // shared lines idle (VIA1 CA1 the 60 Hz tick reference, VIA2 PA the
-    // Ethernet/slot/video requests, CA1 /SLOTIRQ, CB1 sound); the tower adds
-    // VIA1 CA2, the keyswitch "secure" sense (high = not secure), and VIA2
-    // CA2 (SWIM IOP host INT) and CB2 (SCSI INT).
-    quadra040_idle_lines(cfg, desc->via1_pa_model | 1u);
-    via_input_c(cfg->via1, 0, 1, 1);
-    via_input_c(cfg->via2, 0, 1, 1);
-    via_input_c(cfg->via2, 1, 1, 1);
+    via_t *via1 = mcu_st(cfg)->q.core.via1, *via2 = mcu_st(cfg)->q.core.via2;
+    quadra040_idle_lines(cfg, board->desc->via1_pa_model | 1u);
+    via_input_c(via1, 0, 1, 1);
+    via_input_c(via2, 0, 1, 1);
+    via_input_c(via2, 1, 1, 1);
     // VIA2 PB keyswitch/power/speed senses (HardwarePrivateEqu.a): PB0
     // keyswitch shadow (0 = SECURE) idles ON, PB1 bus unlocked, PB2 soft
     // power (0 = off) idles ON, PB5 CPU speed sense (0 = 25 MHz).
-    via_input(cfg->via2, 1, 0, 1);
-    via_input(cfg->via2, 1, 1, 1);
-    via_input(cfg->via2, 1, 2, 1);
-    via_input(cfg->via2, 1, 5, cfg->machine->freq >= 33000000 ? 1 : 0);
+    via_input(via2, 1, 0, 1);
+    via_input(via2, 1, 1, 1);
+    via_input(via2, 1, 2, 1);
+    via_input(via2, 1, 5, cfg->machine->freq >= 33000000 ? 1 : 0);
+}
 
-    // ADB device state: the tower's ADB bus is serviced by the SWIM/ADB IOP
-    // (ADBIop in InfoQuadra900), not VIA1's shift register — pass NULL for
-    // the VIA so slot-3 IOP traffic reaches adb_iop_transact() directly.
-    cfg->adb = adb_init(NULL, cfg->scheduler); // registered with the SWIM IOP, below
-
-    // Internal SCSI bus: carries the configured disks + CD through the
-    // shared bus/target model; the internal 53C96 fronts it.
-    quadra040_build_scsi0(cfg, cp, q900_scsi96_irq);
-
-    // External SCSI bus: electrically isolated second 53C96.  The profile
-    // declares its bays (mac_scsi_slots_ext01); with nothing attached,
-    // selections time out like an empty chain.
-    //
-    // It mounts as `machine.scsi2`, not `machine.scsi`.  Both buses used to
-    // call scsi_init(), which names its object "scsi"; object_attach()
-    // head-pushes and the lookup returns the first match, so `machine.scsi`
-    // resolved to whichever bus was constructed *last* -- this empty one.
-    // The boot disk on the internal bus was unreachable from the object tree.
-    // TNT already does it this way (tnt.c: "scsi2"), and scsi.h documents the
-    // second-bus case; the Q900 predates the helper and was never converted.
-    cfg->scsi2 = machine_scsi_bus_init(cfg, "scsi2");
-    machine_part_object(cfg, cp, scsi_object(cfg->scsi2));
-    st->scsi96_ext = scsi_53c96_init(cfg->scheduler, 25000000);
-    machine_part_scsi_chip(cfg, cp, cfg->scsi2, "ncr53c96", part_save_scsi96, part_load_scsi96, st->scsi96_ext);
+// The tower's own connections: the external 53C96's INT onto the VIA2 CB2
+// wire-OR; Caboose on VIA1's SR and PB handshake, keeping the RTC/PRAM; the
+// IOPs' host INTs and the chips behind their bypass windows.
+void q900_wire(config_t *cfg) {
+    mcu_state_t *st = mcu_st(cfg);
     line_connect(scsi_53c96_irq_line(st->scsi96_ext), q900_scsi96_ext_irq, cfg, NULL);
-    scsi_53c96_attach_bus(st->scsi96_ext, cfg->scsi2);
-
-    // SONIC Ethernet (20 MHz-class part on the Q900), the EASC and the SWIM.
-    quadra040_build_sonic_asc_floppy(cfg, cp, quadra040_sonic_irq, quadra040_asc_irq);
-
-    // Caboose: the Egret-protocol system manager (RTC/PRAM/power/keyswitch;
-    // the ROM drives it through the same EgretMgr dispatch it uses for
-    // Egret8 — ChkFirmware branches on the box flag, not the chip).  ADB
-    // stays NULL here: tower ADB belongs to the SWIM IOP.
-    st->caboose = egret_init(cfg->via1, cfg->rtc, NULL, cfg->scheduler);
-    if (!st->caboose) {
-        LOG(0, "Error: out of memory constructing the Caboose");
-        return -1;
-    }
-    machine_part_object(cfg, cp, egret_attach_object(st->caboose, machine_object())); // Caboose: no ADB
-
-    // The two Apple PIC/IOPs.  The host aperture layout matches the IIfx
-    // PIC exactly (shared HardwarePrivateEqu.a equates), so the IIfx bridge
-    // + firmware-behaviour models are reused as-is; only the base addresses
-    // and IRQ routing differ.  Front-side devices ride the bypass windows.
-    st->scc_iop = iop_init(SccIopNum, q900_scc_iop_irq, cfg, cfg->scheduler);
-    iop_set_bypass_port(st->scc_iop, &scc_reg_port, cfg->scc);
-    machine_part_object(cfg, cp, iop_attach_object(st->scc_iop, machine_object()));
-    st->swim_iop = iop_init(SwimIopNum, q900_swim_iop_irq, cfg, cfg->scheduler);
-    iop_set_bypass_port(st->swim_iop, &floppy_reg_port, cfg->floppy);
-    machine_part_companion(cfg, cp, iop_attach_object(st->swim_iop, machine_object())); // and its ADB bus
-    iop_swim_attach_adb(st->swim_iop, cfg->adb); // ADB is driven through IOP slot 3
-
-    if (mcu_build_dafb(cfg, cp) != 0)
-        return -1;
-
-    // Bus-side physical resolver for the 040 walker.
-    if (quadra040_build_bus_mmu(cfg) != 0)
-        return -1;
-
-    // Bind the I/O island (tower decode: IOP apertures + dual SCSI), then
-    // hook the IOP host interfaces the shared table routes to.
-    mcu_io_bind(cfg);
-    board_io_bind_port(&st->q.io, BOARD_DEV_SCC_IOP, st->scc_iop, &iop_host_port);
-    board_io_bind_port(&st->q.io, BOARD_DEV_SWIM_IOP, st->swim_iop, &iop_host_port);
-    mcu_memory_layout(cfg);
-
-    mcu_private_part(cfg, cp);
-    return 0;
+    egret_connect(st->caboose, st->q.core.via1, st->q.core.rtc);
+    iop_set_irq(st->scc_iop, q900_scc_iop_irq, cfg);
+    iop_set_bypass_port(st->scc_iop, &scc_reg_port, st->q.core.scc);
+    iop_set_irq(st->swim_iop, q900_swim_iop_irq, cfg);
+    iop_set_bypass_port(st->swim_iop, &floppy_reg_port, st->q.floppy);
 }
 
 // ============================================================
@@ -294,8 +233,11 @@ static const mcu_board_t q900_board = {
     .via1_output = q900_via1_output,
     .via1_shift_out = q900_via1_shift_out,
     .via2_output = quadra040_via2_output,
-    .build_devices = q900_build_devices,
+    .tower = true,
+    .straps = q900_straps,
+    .wire = q900_wire,
     .scc_irq = q900_scc_irq, // SCC chip INT ORs with the SCC IOP host INT
+    .scsi96_irq = q900_scsi96_irq, // both 53C96 INTs wire-OR onto VIA2 CB2
 };
 
 const hw_profile_t machine_q900 = {

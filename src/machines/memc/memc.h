@@ -183,7 +183,7 @@ typedef struct memc_state {
     memory_interface_t video_interface; // video_latch: the video registers seen through the latch
     const memory_interface_t *dafb_iface; // video_latch: the frame-buffer controller's own face
 
-    iosb_t iosb; // IOSB configuration registers ($18000)
+    iosb_t *iosb; // IOSB configuration registers ($18000; machine.iosb)
 
     // MEMC/MEMCjr register file and the bank map it drives.
     uint32_t memc_regs[MEMCJR_REG_COUNT];

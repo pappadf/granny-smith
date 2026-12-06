@@ -283,13 +283,13 @@ void memc_reg_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t valu
 
 static uint8_t memc_iosb_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    return iosb_reg_read(&memc_st(cfg)->iosb, win_off);
+    return iosb_reg_read(memc_st(cfg)->iosb, win_off);
 }
 
 // ...and written.
 static void memc_iosb_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)addr;
-    iosb_reg_write(&memc_st(cfg)->iosb, win_off, value);
+    iosb_reg_write(memc_st(cfg)->iosb, win_off, value);
 }
 
 // VIA2's IFR register (one $200 register slot): the 6522's flags with the
@@ -297,22 +297,22 @@ static void memc_iosb_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint
 static uint8_t memc_via2_ifr_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)win_off;
     (void)addr;
-    uint8_t ifr = via_reg_read(cfg->via2, IOSB_VIA2_IFR_REG, false);
-    return iosb_via2_ifr(&memc_st(cfg)->iosb, ifr);
+    uint8_t ifr = via_reg_read(memc_st(cfg)->q.core.via2, IOSB_VIA2_IFR_REG, false);
+    return iosb_via2_ifr(memc_st(cfg)->iosb, ifr);
 }
 
 // The same, as an inspection: the 6522's flags without its read side effects.
 static uint8_t memc_via2_ifr_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)win_off;
     (void)addr;
-    return iosb_via2_ifr(&memc_st(cfg)->iosb, via_get_ifr(cfg->via2));
+    return iosb_via2_ifr(memc_st(cfg)->iosb, via_get_ifr(memc_st(cfg)->q.core.via2));
 }
 
 // A write to the IFR slot: the 6522's own.
 static void memc_via2_ifr_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)win_off;
     (void)addr;
-    via_reg_write(cfg->via2, IOSB_VIA2_IFR_REG, value);
+    via_reg_write(memc_st(cfg)->q.core.via2, IOSB_VIA2_IFR_REG, value);
 }
 
 // ============================================================
@@ -383,11 +383,10 @@ const board_io_range_t memcjr_io_ranges[] = {
 // VIA1 outputs of the Cuda boards: PA5 = floppy head select; PB the Cuda
 // handshake (PB3 TREQ in, PB4 BYTEACK, PB5 TIP out).
 static void memc_cuda_via1_output(void *context, uint8_t port, uint8_t output) {
-    config_t *cfg = (config_t *)context;
-    memc_state_t *st = memc_st(cfg);
+    memc_state_t *st = memc_st((config_t *)context);
     if (port == 0) {
-        if (cfg->floppy)
-            floppy_set_sel_signal(cfg->floppy, (output & 0x20) != 0);
+        if (st && st->q.floppy)
+            floppy_set_sel_signal(st->q.floppy, (output & 0x20) != 0);
     } else if (st) {
         cuda_via1_port_output(st->cuda, port, output);
     }
@@ -528,27 +527,21 @@ static void part_save_memc_private(void *obj, checkpoint_t *cp) {
     memc_state_t *st = memc_st((config_t *)obj);
     CP_FIELD(system_write_checkpoint_data, cp, st->q.overlay.armed);
     MEMC_PRIVATE_CP_FIELDS(system_write_checkpoint_data, cp, st);
-    if (!((config_t *)obj)->machine->nubus_slots) // no NuBus bridge node: the board carries the Kiwi's file
-        quadra040_yancc_save(&st->q.yancc, cp);
-    iosb_checkpoint(&st->iosb, cp);
 }
 
 // Reads the substrate-private part on a restore, then re-applies the bank map
-// (through the overlay) and re-drives the lines it derives.
+// (through the overlay); the lines it derives are a restore step
+// (quadra040_restore_lines, registered by memc_connect).
 static void part_load_memc_private(void *obj, checkpoint_t *cp) {
     config_t *cfg = obj;
     memc_state_t *st = memc_st(cfg);
     bool overlay = false;
     CP_FIELD(system_read_checkpoint_data, cp, overlay);
     MEMC_PRIVATE_CP_FIELDS(system_read_checkpoint_data, cp, st);
-    if (!cfg->machine->nubus_slots)
-        quadra040_yancc_load(&st->q.yancc, cp);
-    iosb_restore(&st->iosb, cp);
     if (overlay)
         m68k_board_overlay_arm(&st->q.overlay);
     else
         m68k_board_overlay_drop(&st->q.overlay); // maps RAM from the restored banks
-    quadra040_restore_lines(cfg);
 }
 
 // ============================================================
@@ -563,61 +556,6 @@ static const class_desc_t memc_board_class = {
     .life = &memc_board_life,
 };
 
-static int memc_build_devices(config_t *cfg, checkpoint_t *cp) {
-    memc_state_t *st = memc_st(cfg);
-    const memc_board_desc_t *desc = memc_board(cfg);
-    bool cuda = desc->adb == MEMC_ADB_CUDA;
-
-    // The VIA ADB boards bit-bang the classic RTC on VIA1.
-    if (!cuda)
-        rtc_set_via(cfg->rtc, cfg->via1);
-
-    // VIA1 port A: the identity straps, PA7 and PA0 (the diagnostic strap)
-    // high -- see mcu.h on PA0; the VIA1/VIA2 lines idle.  The Cuda's TREQ
-    // (VIA1 PB3) idles high.
-    quadra040_idle_lines(cfg, (uint8_t)((desc->via1_id & MEMC_VIA1_ID_MASK) | 0x81u));
-    if (cuda)
-        via_input(cfg->via1, 1, 3, 1);
-
-    // ADB: the VIA shifter and transceiver, or the Cuda servicing it in
-    // packets (the VIA is not the ADB's then).
-    cfg->adb = adb_init(cuda ? NULL : cfg->via1, cfg->scheduler);
-    machine_part_adb(cfg, cp, !cuda);
-    if (cuda) {
-        st->cuda = cuda_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler, /*mode3_clock=*/false);
-        if (!st->cuda) {
-            LOG(0, "Error: out of memory constructing the Cuda");
-            return -1;
-        }
-        machine_part_companion(cfg, cp, cuda_attach_object(st->cuda, machine_object()));
-    }
-
-    // One 53C96 for the internal and external connectors.
-    quadra040_build_scsi0(cfg, cp, quadra040_scsi96_irq);
-
-    // The IOSB: its registers, and the DREQ it shows in VIA2's IFR.
-    iosb_init(&st->iosb, cfg->machine->freq >= 30000000u);
-    iosb_set_dreq(&st->iosb, memc_scsi_dreq, st->q.scsi96);
-
-    // The SONIC (where the board has one), the sound block and the SWIM II.
-    quadra040_build_sonic_asc_floppy(cfg, cp, desc->has_sonic ? quadra040_sonic_irq : NULL, quadra040_asc_irq);
-
-    // The frame-buffer controller and its monitor strap: the Antelope answers
-    // the AC842a probe and reports a non-zero mfg/rev.
-    const quadra040_video_t video = {.vram_size = desc->vram_size, .ac842a = true, .antelope = true};
-    if (quadra040_build_dafb(cfg, cp, &video, NULL) != 0)
-        return -1;
-
-    if (quadra040_build_bus_mmu(cfg) != 0)
-        return -1;
-
-    quadra040_io_bind(cfg);
-    memc_memory_layout(cfg);
-
-    machine_part_object(cfg, cp, machine_board_node(cfg, &memc_board_class));
-    return 0;
-}
-
 // ============================================================
 // Substrate lifecycle
 // ============================================================
@@ -628,42 +566,82 @@ static int memc_build_devices(config_t *cfg, checkpoint_t *cp) {
 static const uint8_t memc_mac_prom[8] = {0x10, 0x00, 0xE0, 0x90, 0xE0, 0x40, 0x00, 0x3F};
 
 // The machine's objects, in the order they are built (machine_build.h): the
-// 68k core with both VIAs.  The board and its devices are the family
-// construct's: the board's block loads after theirs (memc_build_devices).
+// devices every 040 board shares (quadra040_children; the SONIC where the
+// board has one, the Kiwi where it has NuBus), the VIA ADB transceiver or
+// the Cuda with its ADB bus, and the IOSB.
 static void memc_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const memc_board_desc_t *desc = (const memc_board_desc_t *)p->profile->board;
-    quadra040_core_children(e, p, &desc->common);
+    // The frame-buffer controller and its monitor strap: the Antelope answers
+    // the AC842a probe and reports a non-zero mfg/rev.
+    const quadra040_spec_t spec = {
+        .sonic = desc->has_sonic,
+        .video = {.vram_size = desc->vram_size, .ac842a = true, .antelope = true},
+        .bridge = p->profile->nubus_slots ? "Kiwi" : NULL,
+    };
+    quadra040_children(e, p, &desc->common, &memc_board_class, &spec);
+    // ADB: the VIA shifter and transceiver, or the Cuda servicing it in
+    // packets (the VIA is not the ADB's then).
+    if (desc->adb == MEMC_ADB_CUDA)
+        object_emit_with(e, "cuda", &cuda_object_class, &machine_cuda_build_ops, sizeof(machine_companion_params_t),
+                         &(machine_companion_params_t){.cuda = true, .adb = true});
+    else
+        object_emit_with(e, "adb_transceiver", &adb_transceiver_class, &machine_adb_build_ops, 0, NULL);
+    object_emit_child(e, "iosb", &iosb_class, &(iosb_params_t){.bus_33mhz = p->profile->freq >= 30000000u});
 }
 
+// The board's own work once its devices exist: the shared block's pointers,
+// the straps, the bus resolver, the island and the memory layout, NuBus.
 static void *memc_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     const memc_board_desc_t *desc = memc_board(cfg);
-    checkpoint_t *cp = machine_build_checkpoint();
     memc_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
         return NULL;
     }
     cfg->machine_context = st;
-    machine_board_node(cfg, &memc_board_class);
     memc_reset_regs(desc, st);
     st->q.mac_prom = memc_mac_prom;
-    yancc_init(&st->q.yancc, "Kiwi", quadra040_yancc_irq, cfg);
-    quadra040_yancc_part(cfg, cp, "Kiwi");
-    quadra040_core_construct(cfg, self, &desc->common);
-    if (memc_build_devices(cfg, cp) != 0)
+    quadra040_construct(cfg, self, &desc->common);
+    st->cuda = machine_built_child(cfg, self, "cuda");
+    st->iosb = machine_built_child(cfg, self, "iosb");
+
+    // VIA1 port A: the identity straps, PA7 and PA0 (the diagnostic strap)
+    // high -- see mcu.h on PA0; the VIA1/VIA2 lines idle.  The Cuda's TREQ
+    // (VIA1 PB3) idles high.
+    quadra040_idle_lines(cfg, (uint8_t)((desc->via1_id & MEMC_VIA1_ID_MASK) | 0x81u));
+    if (st->cuda)
+        via_input(st->q.core.via1, 1, 3, 1);
+
+    if (quadra040_build_bus_mmu(cfg) != 0)
         return NULL;
-    quadra040_build_finish(cfg, cp);
+    quadra040_io_bind(cfg);
+    memc_memory_layout(cfg);
+    quadra040_build_finish(cfg, machine_build_checkpoint());
     return st;
 }
 
+// The shared wiring (the Cuda boards' VIA1 drives the Cuda), the VIA ADB
+// boards' classic RTC and transceiver on VIA1, or the Cuda on VIA1 keeping
+// the RTC/PRAM; the IOSB's DREQ flag; the restore step and the cold-boot
+// IRQ state.
 static void memc_connect(struct object *self, config_t *cfg) {
     (void)self;
-    bool cuda = memc_board(cfg)->adb == MEMC_ADB_CUDA;
-    quadra040_core_connect(cfg, NULL, cuda ? memc_cuda_via1_output : quadra040_via1_output,
-                           cuda ? memc_cuda_via1_shift_out : NULL, quadra040_via2_output);
-    machine_irq_cold_reset(cfg, machine_build_checkpoint());
+    memc_state_t *st = memc_st(cfg);
+    checkpoint_t *cp = machine_build_checkpoint();
+    bool cuda = st->cuda != NULL;
+    quadra040_connect(cfg, NULL, cuda ? memc_cuda_via1_output : quadra040_via1_output,
+                      cuda ? memc_cuda_via1_shift_out : NULL, quadra040_via2_output, quadra040_scsi96_irq);
+    if (cuda) {
+        cuda_connect(st->cuda, st->q.core.via1, st->q.core.rtc);
+    } else {
+        rtc_set_via(st->q.core.rtc, st->q.core.via1);
+        adb_set_via(st->q.adb, st->q.core.via1);
+    }
+    iosb_set_dreq(st->iosb, memc_scsi_dreq, st->q.scsi96);
+    machine_part_restored(cfg, cp, (machine_part_step_fn)quadra040_restore_lines, cfg);
+    machine_irq_cold_reset(cfg, cp);
 }
 
 // The family's state goes after its teardown (memc_teardown)
@@ -688,22 +666,19 @@ static void memc_bus_reset(config_t *cfg) {
     // controller's bank registers are kept -- the RAM decode must survive a
     // RESET instruction, and the ROM reprograms them as it sizes -- and so
     // are the IOSB's timing registers, which the ROM sets once at start-up.
-    yancc_reset(&st->q.yancc);
+    if (st->q.yancc)
+        yancc_reset(st->q.yancc);
     system_reset_common_devices(cfg);
 }
 
-// substrate.teardown: the Cuda, the shared devices, the config_t-owned ones.
+// substrate.teardown: what the engine did not build, before it destroys what
+// it did.
 static void memc_teardown(config_t *cfg) {
     memc_state_t *st = memc_st(cfg);
-    if (st) {
-        if (st->cuda) {
-            cuda_delete(st->cuda);
-            st->cuda = NULL;
-        }
+    if (st)
         quadra040_teardown(&st->q);
-    }
     m68k_board_core_teardown(cfg);
-    machine_teardown_config_devices(cfg);
+    machine_teardown_config_devices(cfg); // the debugger
 }
 
 // Power cycle: the video's VRAM and registers go with main RAM; the Cuda

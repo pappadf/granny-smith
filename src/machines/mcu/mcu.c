@@ -313,32 +313,16 @@ const board_io_range_t mcu_q900_io_ranges[] = {
     {0}, // sentinel: end == 0
 };
 
-// Bind the island: the shared device set plus the towers' second 53C96.
+// Bind the island: the shared device set plus the towers' second 53C96 and IOPs.
 void mcu_io_bind(config_t *cfg) {
     mcu_state_t *st = mcu_st(cfg);
     quadra040_io_bind(cfg);
     if (st->scsi96_ext) // towers only
         board_io_bind_port(&st->q.io, BOARD_DEV_SCSI96_EXT, st->scsi96_ext, &scsi_53c96_reg_port);
-}
-
-// ============================================================
-// DAFB construction (shared by every MCU board)
-// ============================================================
-
-int mcu_build_dafb(config_t *cfg, checkpoint_t *cp) {
-    mcu_state_t *st = mcu_st(cfg);
-    const mcu_board_desc_t *desc = mcu_board(cfg)->desc;
-    // The version / AC842a facts come from the descriptor on every board
-    // (DAFB 343S0128-01 is "Q700 and Q900; version values 0, 1, or 2"; only
-    // the Q950 is DAFB II, version 3).  TurboSCSI DRQ observation is wired:
-    // channel 0 the internal 53C96, channel 1 the towers' external one.
-    const quadra040_video_t video = {
-        .vram_size = desc->dafb_vram_size,
-        .version = desc->dafb_version,
-        .ac842a = desc->has_ac842a,
-        .turbo_scsi = true,
-    };
-    return quadra040_build_dafb(cfg, cp, &video, st->scsi96_ext);
+    if (st->scc_iop)
+        board_io_bind_port(&st->q.io, BOARD_DEV_SCC_IOP, st->scc_iop, &iop_host_port);
+    if (st->swim_iop)
+        board_io_bind_port(&st->q.io, BOARD_DEV_SWIM_IOP, st->swim_iop, &iop_host_port);
 }
 
 // ============================================================
@@ -374,54 +358,143 @@ static void mcu_memory_layout_init(config_t *cfg) {
 // Substrate lifecycle
 // ============================================================
 
-static const class_desc_t mcu_board_class;
+// The substrate-private part: overlay flag + Orwell config/bank starts + the
+// /SLOTIRQ aggregate mask + the in-flight SONIC write latch + the tower
+// wire-OR IRQ masks (zero on the Q700).
+//
+// The overlay flag leads the part; it is restored into a local and applied
+// through mcu_set_overlay, so it stays out of the field list.
+#define MCU_PRIVATE_CP_FIELDS(OP, cp, st)                                                                              \
+    CP_FIELD(OP, cp, (st)->orwell_cfg);                                                                                \
+    CP_ARRAY(OP, cp, (st)->bank_start);                                                                                \
+    CP_FIELD(OP, cp, (st)->q.slot_pa_mask);                                                                            \
+    CP_FIELD(OP, cp, (st)->q.sonic_byte2);                                                                             \
+    CP_FIELD(OP, cp, (st)->scc_irq_or);                                                                                \
+    CP_FIELD(OP, cp, (st)->scsi_irq_or)
+
+// Saves the substrate-private part.
+static void part_save_mcu_private(void *obj, checkpoint_t *cp) {
+    mcu_state_t *st = mcu_st((config_t *)obj);
+    CP_FIELD(system_write_checkpoint_data, cp, st->q.overlay.armed);
+    MCU_PRIVATE_CP_FIELDS(system_write_checkpoint_data, cp, st);
+}
+
+// Reads the private part on a restore: the build armed the overlay, a
+// post-overlay snapshot drops it (the RAM decode from the loaded banks).
+static void part_load_mcu_private(void *obj, checkpoint_t *cp) {
+    config_t *cfg = obj;
+    mcu_state_t *st = mcu_st(cfg);
+    bool overlay = false;
+    CP_FIELD(system_read_checkpoint_data, cp, overlay);
+    MCU_PRIVATE_CP_FIELDS(system_read_checkpoint_data, cp, st);
+    if (!overlay)
+        mcu_set_overlay(cfg, false);
+}
+
+static const object_life_t mcu_board_life = {.save = part_save_mcu_private, .load = part_load_mcu_private};
+
+static const class_desc_t mcu_board_class = {
+    .name = "mcu_board",
+    .doc = "The MCU (Orwell) decoder: its registers, the ROM overlay, the /SLOTIRQ aggregate and the wired-OR latches",
+    .life = &mcu_board_life,
+};
 
 // The machine's objects, in the order they are built (machine_build.h): the
-// 68k core with both VIAs.  The board and its devices are the family
-// construct's: the board's block loads after theirs (mcu_private_part).
+// devices every 040 board shares (quadra040_children), then the Q700's VIA
+// ADB transceiver, or the towers' external SCSI bus with its second 53C96,
+// the Caboose (an Egret without the ADB) and the two IOPs, the SWIM IOP's
+// with the ADB bus.
 static void mcu_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const mcu_board_t *board = (const mcu_board_t *)p->profile->board;
-    quadra040_core_children(e, p, &board->desc->common);
+    const mcu_board_desc_t *desc = board->desc;
+    // The DAFB's version and AC842a come from the descriptor (DAFB
+    // 343S0128-01 is "Q700 and Q900; version values 0, 1, or 2"; only the
+    // Q950 is DAFB II, version 3); TurboSCSI reads the 53C96s' DRQ
+    const quadra040_spec_t spec = {
+        .sonic = true,
+        .video = {.vram_size = desc->dafb_vram_size, .version = desc->dafb_version, .ac842a = desc->has_ac842a},
+        .bridge = "YANCC",
+        .scsi_indexed = true,
+    };
+    quadra040_children(e, p, &desc->common, &mcu_board_class, &spec);
+    if (!board->tower) {
+        object_emit_with(e, "adb_transceiver", &adb_transceiver_class, &machine_adb_build_ops, 0, NULL);
+        return;
+    }
+    // The external bus: electrically isolated, its own 53C96.  It mounts as
+    // machine.scsi[1], its storage id `scsi2` (the profile's q900_storage)
+    object_emit_entry_with(e, "scsi", 1, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                           &(machine_scsi_params_t){.bus_id = "scsi2", .ncr53c96_hz = 25000000});
+    // Caboose: the Egret-protocol system manager (RTC/PRAM/power/keyswitch);
+    // the tower's ADB is the SWIM IOP's
+    object_emit_with(e, "egret", &egret_object_class, &machine_egret_build_ops, sizeof(machine_companion_params_t),
+                     &(machine_companion_params_t){0});
+    // The two Apple PIC/IOPs: the host aperture layout matches the IIfx PIC
+    // (shared HardwarePrivateEqu.a equates), so the IIfx models serve
+    object_emit_with(e, "scc_iop", &iop_scc_class, &machine_iop_build_ops, sizeof(machine_iop_params_t),
+                     &(machine_iop_params_t){.kind = SccIopNum});
+    object_emit_with(e, "swim_iop", &iop_swim_class, &machine_iop_build_ops, sizeof(machine_iop_params_t),
+                     &(machine_iop_params_t){.kind = SwimIopNum, .adb = true});
 }
 
+// The board's own work once its devices exist: the shared block's pointers,
+// the straps, the bus resolver, the island and the memory layout, NuBus.
 static void *mcu_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     const mcu_board_t *board = mcu_board(cfg);
-    checkpoint_t *cp = machine_build_checkpoint();
     mcu_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
         return NULL;
     }
     cfg->machine_context = st;
-    machine_board_node(cfg, &mcu_board_class);
     st->q.mac_prom = mcu_mac_prom;
-    yancc_init(&st->q.yancc, "YANCC", quadra040_yancc_irq, cfg);
-    quadra040_yancc_part(cfg, cp, "YANCC");
-    quadra040_core_construct(cfg, self, &board->desc->common);
+    quadra040_construct(cfg, self, &board->desc->common);
+    st->scsi2 = machine_built_state(cfg, machine_indexed_entry(cfg, self, "scsi", 1));
+    st->scsi96_ext = scsi_controller(st->scsi2);
+    st->caboose = machine_built_child(cfg, self, "egret");
+    st->scc_iop = machine_built_child(cfg, self, "scc_iop");
+    st->swim_iop = machine_built_child(cfg, self, "swim_iop");
 
-    // Machine-specific tail: straps, ADB, EASC, SWIM, DAFB, bus resolver,
-    // memory layout, the board's block.
-    if (board->build_devices(cfg, cp) != 0)
+    board->straps(cfg);
+    // Bus-side physical resolver for the 040 walker.
+    if (quadra040_build_bus_mmu(cfg) != 0)
         return NULL;
-
-    quadra040_build_finish(cfg, cp);
-    // machine.scsi[0], the internal bus; scsi[1], the Q900 and Q950's external one
-    machine_indexed_put(cfg, machine_object(), "scsi", 0, scsi_object(cfg->scsi));
-    if (cfg->scsi2)
-        machine_indexed_put(cfg, machine_object(), "scsi", 1, scsi_object(cfg->scsi2));
+    // The I/O island (the towers' IOP apertures and second 53C96 too), the
+    // DAFB apertures and the armed overlay.
+    mcu_io_bind(cfg);
+    mcu_memory_layout_init(cfg);
+    quadra040_build_finish(cfg, machine_build_checkpoint());
     return st;
 }
 
-// Towers intercept the SCC chip INT (OR with the SCC IOP host INT); the Q700
-// routes it straight to the level-4 source, which is the family default the
-// NULL selects.
+// Lines a restore derives from the loaded state: the tower wire-ORs -- VIA2
+// CB2 (dual 53C96) and the level-4 SCC source (chip INT | SCC IOP host INT)
+// at their save-time levels -- then the /SLOTIRQ lines, a pending YANCC
+// error, the bus TLB and VIA1's outputs.
+static void mcu_restore_lines(config_t *cfg) {
+    mcu_state_t *st = mcu_st(cfg);
+    if (st->scsi96_ext)
+        via_input_c(st->q.core.via2, 1, 1, st->scsi_irq_or ? 0 : 1);
+    if (st->scc_iop)
+        m68k_board_update_ipl(cfg, M68K_BOARD_IRQ_SCC, st->scc_irq_or != 0);
+    quadra040_restore_lines(cfg);
+}
+
+// The shared wiring (the towers intercept the SCC chip INT to OR it with the
+// SCC IOP host INT; the Q700 takes the family default the NULL selects), the
+// board's own, and the cold-boot IRQ state.
 static void mcu_connect(struct object *self, config_t *cfg) {
     (void)self;
     const mcu_board_t *board = mcu_board(cfg);
-    quadra040_core_connect(cfg, board->scc_irq, board->via1_output, board->via1_shift_out, board->via2_output);
-    machine_irq_cold_reset(cfg, machine_build_checkpoint());
+    checkpoint_t *cp = machine_build_checkpoint();
+    quadra040_connect(cfg, board->scc_irq, board->via1_output, board->via1_shift_out, board->via2_output,
+                      board->scsi96_irq ? board->scsi96_irq : quadra040_scsi96_irq);
+    quadra040_turbo_scsi(cfg, mcu_st(cfg)->scsi96_ext);
+    board->wire(cfg);
+    machine_part_restored(cfg, cp, (machine_part_step_fn)mcu_restore_lines, cfg);
+    machine_irq_cold_reset(cfg, cp);
 }
 
 // The family's state goes after its teardown (mcu_teardown)
@@ -446,102 +519,18 @@ static void mcu_bus_reset(config_t *cfg) {
     // error request pending at reset no longer holds level 7.  The Orwell
     // keeps its bank configuration (the RAM decode survives a RESET
     // instruction; the ROM reprograms it as it sizes).
-    yancc_reset(&st->q.yancc);
+    yancc_reset(st->q.yancc);
     system_reset_common_devices(cfg);
 }
 
-// substrate.teardown: the tower devices, the shared ones, the config_t-owned ones.
+// substrate.teardown: what the engine did not build, before it destroys what
+// it did.
 static void mcu_teardown(config_t *cfg) {
     mcu_state_t *st = mcu_st(cfg);
-    if (st) {
-        // Tower devices first (Q900/Q950; all NULL on the Q700).
-        if (st->caboose) {
-            egret_delete(st->caboose);
-            st->caboose = NULL;
-        }
-        if (st->scc_iop) {
-            iop_delete(st->scc_iop);
-            st->scc_iop = NULL;
-        }
-        if (st->swim_iop) {
-            iop_delete(st->swim_iop);
-            st->swim_iop = NULL;
-        }
-        if (st->scsi96_ext) {
-            scsi_53c96_delete(st->scsi96_ext);
-            st->scsi96_ext = NULL;
-        }
-        if (cfg->scsi2) {
-            scsi_delete(cfg->scsi2);
-            cfg->scsi2 = NULL;
-        }
+    if (st)
         quadra040_teardown(&st->q);
-    }
     m68k_board_core_teardown(cfg);
-    // The config_t-owned devices the engine did not build, in the
-    // family-shared canonical order (machine_teardown.h)
-    machine_teardown_config_devices(cfg);
-}
-
-// The substrate-private part: overlay flag + Orwell config/bank starts + the
-// YANCC register file + the /SLOTIRQ aggregate mask + the in-flight SONIC
-// write latch + the tower wire-OR IRQ masks (zero on the Q700).
-//
-// The overlay flag leads the part; it is restored into a local and applied
-// through mcu_set_overlay, so it stays out of the field list.  The YANCC
-// log-once bitmap travels with the registers it guards; without it a
-// restore re-logs every YANCC register the guest had already touched.
-#define MCU_PRIVATE_CP_FIELDS(OP, cp, st)                                                                              \
-    CP_FIELD(OP, cp, (st)->orwell_cfg);                                                                                \
-    CP_ARRAY(OP, cp, (st)->bank_start);                                                                                \
-    CP_FIELD(OP, cp, (st)->q.slot_pa_mask);                                                                            \
-    CP_FIELD(OP, cp, (st)->q.sonic_byte2);                                                                             \
-    CP_FIELD(OP, cp, (st)->scc_irq_or);                                                                                \
-    CP_FIELD(OP, cp, (st)->scsi_irq_or)
-
-// Saves the substrate-private part.
-static void part_save_mcu_private(void *obj, checkpoint_t *cp) {
-    mcu_state_t *st = mcu_st((config_t *)obj);
-    CP_FIELD(system_write_checkpoint_data, cp, st->q.overlay.armed);
-    MCU_PRIVATE_CP_FIELDS(system_write_checkpoint_data, cp, st);
-}
-
-// The substrate-private part, read on a restore -- then the derived
-// interrupt lines re-driven.  At the end of each board's build_devices,
-// after the memory layout armed the overlay and parked the VIA input lines
-// at idle.
-static void part_load_mcu_private(void *obj, checkpoint_t *cp);
-
-static const object_life_t mcu_board_life = {.save = part_save_mcu_private, .load = part_load_mcu_private};
-
-static const class_desc_t mcu_board_class = {
-    .name = "mcu_board",
-    .doc = "The MCU (Orwell) decoder: its registers, the ROM overlay, the /SLOTIRQ aggregate and the wired-OR latches",
-    .life = &mcu_board_life,
-};
-
-void mcu_private_part(config_t *cfg, checkpoint_t *cp) {
-    machine_part_object(cfg, cp, machine_board_node(cfg, &mcu_board_class));
-}
-
-// Reads the private part on a restore and re-drives the lines it derives.
-static void part_load_mcu_private(void *obj, checkpoint_t *cp) {
-    config_t *cfg = obj;
-    mcu_state_t *st = mcu_st(cfg);
-    bool overlay = false;
-    CP_FIELD(system_read_checkpoint_data, cp, overlay);
-    MCU_PRIVATE_CP_FIELDS(system_read_checkpoint_data, cp, st);
-    // The layout armed the overlay; a post-overlay snapshot drops it.
-    if (!overlay)
-        mcu_set_overlay(cfg, false);
-    // Tower wire-ORs: VIA2 CB2 (dual 53C96) and the level-4 SCC source
-    // (chip INT | SCC IOP host INT) resume at their save-time levels.
-    if (st->scsi96_ext)
-        via_input_c(cfg->via2, 1, 1, st->scsi_irq_or ? 0 : 1);
-    if (st->scc_iop)
-        m68k_board_update_ipl(cfg, M68K_BOARD_IRQ_SCC, st->scc_irq_or != 0);
-    // The /SLOTIRQ lines, a pending YANCC error, the bus TLB, VIA1's outputs.
-    quadra040_restore_lines(cfg);
+    machine_teardown_config_devices(cfg); // the debugger
 }
 
 // Power cycle: the DAFB's VRAM goes with main RAM (system_machine_power_cycle).
@@ -627,12 +616,6 @@ const machine_substrate_t mcu_substrate = {
     MAC_SUBSTRATE_MEDIA_STD,
     .display = quadra040_display,
 };
-
-// Shared layout entry for the machine files (called from build_devices once
-// the DAFB and bus resolver exist).
-void mcu_memory_layout(config_t *cfg) {
-    mcu_memory_layout_init(cfg);
-}
 
 // Public overlay control for checkpoint restore: layout leaves the overlay
 // armed; a restore of a post-overlay state drops it again.

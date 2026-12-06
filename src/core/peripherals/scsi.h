@@ -146,6 +146,11 @@ scsi_5380_t *scsi_5380_attach(scsi_t *bus); // its state loads with the bus (scs
 // ("mesh") drives (the 5380's says so itself, scsi_5380_attach).
 void scsi_set_controller_class(scsi_t *bus, const char *chip);
 // The bus's own node, <controller>.bus.
+// The chip that drives the bus when it is not the 5380 (a 53C96): kept by the
+// bus for whoever built them together.
+void scsi_set_controller(scsi_t *bus, void *chip);
+void *scsi_controller(const scsi_t *bus);
+
 // The storage id the bus was built under (scsi, scsi2, pci_<slot>): what the
 // media path names it by.
 const char *scsi_bus_id(const scsi_t *bus);

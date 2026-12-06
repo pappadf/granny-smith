@@ -77,6 +77,10 @@ echo "core-layering: OK — no path fabrication in the ROM/vROM loader areas"
 ALLOWED_EXTERNAL_CLASSES="
 adb_transceiver_class
 atalk_link_class
+av_dsp_class
+av_new_age_class
+av_psc_class
+av_videoin_class
 cuda_object_class
 display_fb_class
 egret_object_class
@@ -84,20 +88,22 @@ find_class
 image_class
 iop_scc_class
 iop_swim_class
+iosb_class
 irq_router_class
 iw_printer_class
 keyboard_object_class
 memory_class
-rbv_class
 mouse_object_class
 oss_class
+pdm_amic_class
+rbv_class
 rtc_class
 scc_class
 scheduler_class
 scsi_class
 shell_alias_class
-shell_command_class
 shell_class
+shell_command_class
 via_class
 "
 

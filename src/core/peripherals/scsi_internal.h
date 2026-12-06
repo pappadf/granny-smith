@@ -376,6 +376,7 @@ struct scsi {
     scsi_5380_t *chip5380;
 
     struct object *object; // top-level scsi node
+    void *controller; // the chip that drives the bus when it is not the 5380 (a 53C96), or NULL
     struct object *bus_object; // scsi.bus child
     struct object *devices_object; // scsi.device collection
     struct object *device_objects[8]; // per-slot entry objects

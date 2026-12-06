@@ -52,43 +52,23 @@
 // through the /SLOTIRQ aggregate (A/UX level-3 remap not modeled).
 
 // ============================================================
-// Device construction (mcu_board_t.build_devices)
+// Board hooks (mcu_board_t)
 // ============================================================
 
-static int q700_build_devices(config_t *cfg, checkpoint_t *cp) {
+// Model sense on VIA1 PA from the board descriptor ($C0: the ROM's identify
+// table matches PA & $56 == $40 for the Q700) plus the PA0 diagnostic strap;
+// the VIA1/VIA2 lines idle (Q700 VIA2 PA exposes D, E/PDS, video, Ethernet).
+static void q700_straps(config_t *cfg) {
     const mcu_board_t *board = (const mcu_board_t *)cfg->machine->board;
-    const mcu_board_desc_t *desc = board->desc;
+    quadra040_idle_lines(cfg, board->desc->via1_pa_model | 1u);
+}
 
-    // The Q700 bit-bangs the classic RTC on VIA1.
-    rtc_set_via(cfg->rtc, cfg->via1);
-
-    // Model sense on VIA1 PA from the board descriptor ($C0: the ROM's
-    // identify table matches PA & $56 == $40 for the Q700) plus the PA0
-    // diagnostic strap; the VIA1/VIA2 lines idle (Q700 VIA2 PA exposes D,
-    // E/PDS, video, Ethernet).
-    quadra040_idle_lines(cfg, desc->via1_pa_model | 1u);
-
-    cfg->adb = adb_init(cfg->via1, cfg->scheduler);
-    machine_part_adb(cfg, cp, true);
-
-    quadra040_build_scsi0(cfg, cp, quadra040_scsi96_irq);
-
-    // SONIC Ethernet (~20 MHz part on the Q700), the EASC and the SWIM.
-    quadra040_build_sonic_asc_floppy(cfg, cp, quadra040_sonic_irq, quadra040_asc_irq);
-
-    if (mcu_build_dafb(cfg, cp) != 0)
-        return -1;
-
-    // Bus-side physical resolver for the 040 walker.
-    if (quadra040_build_bus_mmu(cfg) != 0)
-        return -1;
-
-    // Bind the I/O island + DAFB apertures + overlay, then arm the overlay.
-    mcu_io_bind(cfg);
-    mcu_memory_layout(cfg);
-
-    mcu_private_part(cfg, cp);
-    return 0;
+// The Q700 bit-bangs the classic RTC on VIA1, and its ADB transceiver hangs
+// off VIA1's shift register and PB4-5.
+static void q700_wire(config_t *cfg) {
+    quadra040_t *q = quadra040_st(cfg);
+    rtc_set_via(q->core.rtc, q->core.via1);
+    adb_set_via(q->adb, q->core.via1);
 }
 
 // ============================================================
@@ -125,7 +105,8 @@ static const mcu_board_t q700_board = {
     .via1_output = quadra040_via1_output,
     .via1_shift_out = NULL, // ADB reads SR itself (BUG-004, glue.h)
     .via2_output = quadra040_via2_output,
-    .build_devices = q700_build_devices,
+    .straps = q700_straps,
+    .wire = q700_wire,
 };
 
 const hw_profile_t machine_q700 = {

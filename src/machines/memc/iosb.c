@@ -9,8 +9,10 @@
 
 #include "checkpoint.h"
 #include "log.h"
+#include "object.h"
 #include "system.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CATEGORY_NAME("board");
@@ -58,3 +60,36 @@ void iosb_checkpoint(const iosb_t *iosb, checkpoint_t *cp) {
 void iosb_restore(iosb_t *iosb, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, iosb->regs, sizeof iosb->regs, "iosb.regs");
 }
+
+// The register file is the IOSB's block (the DREQ wiring is the board's).
+static void iosb_life_save(void *obj, checkpoint_t *cp) {
+    iosb_checkpoint(obj, cp);
+}
+static void iosb_life_load(void *obj, checkpoint_t *cp) {
+    iosb_restore(obj, cp);
+}
+static const object_life_t iosb_life = {.save = iosb_life_save, .load = iosb_life_load};
+
+// Built by the engine (machine_build.h): the registers at power-on for the
+// board's bus clock.
+static void *iosb_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    (void)cfg;
+    iosb_t *iosb = calloc(1, sizeof *iosb);
+    if (iosb)
+        iosb_init(iosb, ((const iosb_params_t *)params)->bus_33mhz);
+    return iosb;
+}
+static void iosb_build_destroy(void *state, struct config *cfg) {
+    (void)cfg;
+    free(state);
+}
+static const object_build_ops_t iosb_build = {.construct = iosb_build_construct, .destroy = iosb_build_destroy};
+
+const class_desc_t iosb_class = {
+    .build = &iosb_build,
+    .params_size = sizeof(iosb_params_t),
+    .name = "iosb",
+    .doc = "The IOSB's configuration registers: bus clock, pseudo-DMA timing, revision, brightness, watchdog",
+    .life = &iosb_life,
+};

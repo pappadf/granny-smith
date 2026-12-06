@@ -112,11 +112,19 @@ typedef struct mcu_board {
     void (*via1_output)(void *context, uint8_t port, uint8_t value);
     void (*via1_shift_out)(void *context, uint8_t byte);
     void (*via2_output)(void *context, uint8_t port, uint8_t value);
-    int (*build_devices)(config_t *cfg, checkpoint_t *cp); // machine-specific tail
+    // A tower (Q900/Q950): the external SCSI bus with its second 53C96, the
+    // Caboose, and the SCC and SWIM behind their IOPs (the SWIM IOP drives
+    // ADB); else the Q700's direct chips and VIA ADB transceiver.
+    bool tower;
+    void (*straps)(config_t *cfg); // the board's straps and idle input lines (construct)
+    void (*wire)(config_t *cfg); // the board's own connections (connect)
     // SCC chip IRQ callback override (NULL → m68k_board_scc_irq).  The towers
     // OR the SCC chip INT with the SCC IOP host INT onto the level-4 source,
     // so they intercept the chip line here.
     void (*scc_irq)(void *context, bool active);
+    // 53C96 INT override (NULL -> quadra040_scsi96_irq): the towers wire-OR
+    // both chips' onto VIA2 CB2.
+    void (*scsi96_irq)(void *context, bool active);
 } mcu_board_t;
 
 // Unified MCU-family machine state.
@@ -127,6 +135,7 @@ typedef struct mcu_state {
     struct egret *caboose; // Egret-protocol system manager ("Caboose" firmware)
     struct iop *scc_iop; // SCC behind an Apple PIC/IOP at island $C000
     struct iop *swim_iop; // SWIM/ADB behind the second IOP at island $1E000
+    struct scsi *scsi2; // the external SCSI bus (machine.scsi2), its 53C96 scsi96_ext
     struct scsi_53c96 *scsi96_ext; // second 53C96 — external bus (regs $F402, pdma $F502)
     uint8_t scc_irq_or; // level-4 requesters: bit0 = SCC chip, bit1 = SCC IOP host INT
     uint8_t scsi_irq_or; // VIA2 CB2 requesters: bit0 = internal 53C96, bit1 = external
@@ -163,25 +172,10 @@ extern const board_io_range_t mcu_q700_io_ranges[];
 extern const board_io_range_t mcu_q900_io_ranges[];
 
 // Bind the I/O island: the shared device set (quadra040_io_bind) plus the
-// towers' second 53C96.  The IOP apertures are the tower build's to bind.
+// towers' second 53C96 and IOP host apertures.
 void mcu_io_bind(config_t *cfg);
-
-// Install the family memory layout: I/O island, DAFB apertures, ROM-aperture
-// trigger device, and the armed overlay.  Called from a machine's
-// build_devices once the DAFB and bus resolver exist.
-void mcu_memory_layout(config_t *cfg);
 
 // Overlay control (checkpoint restore / tests); layout arms it by default.
 void mcu_set_overlay(config_t *cfg, bool on);
-
-// The family's own checkpoint part (overlay, Orwell, YANCC, the IRQ
-// aggregates): read it on a restore and re-drive the lines it derives,
-// then register it.  The last thing each board's build_devices does.
-void mcu_private_part(config_t *cfg, checkpoint_t *cp);
-
-// Build the DAFB and everything that hangs off it, for every MCU board
-// (quadra040_build_dafb with the descriptor's version, AC842a and VRAM, and
-// the TurboSCSI DRQ readback wired to the 53C96s).
-int mcu_build_dafb(config_t *cfg, checkpoint_t *cp);
 
 #endif // GS_MACHINES_MCU_H
