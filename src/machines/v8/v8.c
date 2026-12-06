@@ -291,6 +291,7 @@ const v8_chip_ops_t v8_chip_ops = {
     // windows): nothing there times out.  A write the ROM's tables send to
     // the ROM through $A00000 completes and is dropped, as on the hardware.
     .ram_size_max = V8_LOW_IO_BASE + V8_LOW_IO_SIZE,
+    .ram_space = V8_RAM_SPACE,
 };
 
 // ============================================================
@@ -375,7 +376,7 @@ static void part_load_v8(void *obj, checkpoint_t *cp) {
     // The board's own decode follows what was just read: the overlay's pages
     // and the RAM space are stale, and the CPU decode follows the map latch
     m68k_board_overlay_loaded(&st->overlay, armed != 0);
-    memory_decode_changed(cfg->memory_map, 0, SONORA_RAM_SPACE > V8_RAM_SPACE ? SONORA_RAM_SPACE : V8_RAM_SPACE);
+    memory_decode_changed(cfg->memory_map, 0, v8_ops(cfg)->ram_space);
     v8_apply_map_select(cfg);
 }
 

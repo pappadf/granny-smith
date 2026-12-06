@@ -117,6 +117,10 @@ typedef struct v8_chip_ops {
     bool video_ctl;
     // The decoder answers the PMMU's physical space up to here (0: RAM only).
     uint32_t ram_size_max;
+    // The RAM space the decode register lays out (its RAM claim): what a
+    // load marks stale, and nothing beyond it (the 24-bit I/O window above
+    // the V8's 10 MB is a separate mapping).
+    uint32_t ram_space;
 } v8_chip_ops_t;
 
 extern const v8_chip_ops_t v8_chip_ops;

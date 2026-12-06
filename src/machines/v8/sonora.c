@@ -316,4 +316,5 @@ const v8_chip_ops_t sonora_chip_ops = {
     .vram_base = SONORA_VRAM_BASE,
     .video_ctl = true,
     // No 24-bit windows: its MMU tables do the remapping.
+    .ram_space = SONORA_RAM_SPACE,
 };
