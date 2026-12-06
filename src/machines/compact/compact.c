@@ -301,7 +301,7 @@ static void compact_video_select(compact_video_t *v, bool main) {
 // system_display() on the non-NuBus path.
 static display_t *compact_display(config_t *cfg) {
     compact_state_t *st = compact_board_of(cfg);
-    return st && st->video && st->video->display.bits ? &st->video->display : NULL;
+    return st && st->video->display.bits ? &st->video->display : NULL;
 }
 
 // The video's block: which buffer it scans.

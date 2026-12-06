@@ -294,7 +294,7 @@ static const class_desc_t lisa_video_class = {
 // hw_profile_t.display callback — surface the framebuffer on the non-NuBus path.
 static display_t *lisa_display(config_t *cfg) {
     lisa_state_t *ls = lisa_st(cfg);
-    return ls && ls->video && ls->video->display.bits ? &ls->video->display : NULL;
+    return ls && ls->video->display.bits ? &ls->video->display : NULL;
 }
 
 // ============================================================
@@ -510,7 +510,7 @@ static void lisa_profile_update_lines(lisa_state_t *ls) {
 // hold a modifier.
 static int lisa_input_key(config_t *cfg, int adb_code, bool down) {
     lisa_state_t *ls = lisa_st(cfg);
-    if (!ls || !ls->cops)
+    if (!ls)
         return -1;
     uint8_t code = lisa_keycode_for_adb(adb_code);
     if (code == LISA_NO_KEY)
@@ -528,7 +528,7 @@ static int lisa_input_key(config_t *cfg, int adb_code, bool down) {
 // substrate hook is NULL on every other machine.
 static int lisa_input_key_raw(config_t *cfg, uint8_t byte) {
     lisa_state_t *ls = lisa_st(cfg);
-    if (!ls || !ls->cops)
+    if (!ls)
         return -1;
     cops_inject_key(ls->cops, byte);
     return 0;
@@ -544,7 +544,7 @@ static int lisa_input_key_raw(config_t *cfg, uint8_t byte) {
 // against the cursor it has tracked there.
 static int lisa_input_mouse_move(config_t *cfg, int x, int y, const char *mode) {
     lisa_state_t *ls = lisa_st(cfg);
-    if (!ls || !ls->cops)
+    if (!ls)
         return -1;
     if (mode && strcmp(mode, "global") == 0) {
         // Absolute: steer the OS cursor to screen pixel (x,y) via the COPS
@@ -559,7 +559,7 @@ static int lisa_input_mouse_move(config_t *cfg, int x, int y, const char *mode) 
 static int lisa_input_mouse_button(config_t *cfg, bool down, const char *mode) {
     (void)mode;
     lisa_state_t *ls = lisa_st(cfg);
-    if (!ls || !ls->cops)
+    if (!ls)
         return -1;
     cops_inject_mouse(ls->cops, 0, 0, down ? 1 : 0);
     return 0;
@@ -614,7 +614,7 @@ static void lisa_fdir_in(void *ctx, bool asserted) {
 // hw_profile_t.fd_insert / fd_present — the Lisa uses lisa_fdc, not the floppy object.
 static int lisa_fd_insert(config_t *cfg, int drive, struct image *disk) {
     lisa_state_t *ls = lisa_st(cfg);
-    if (drive != 0 || !ls || !ls->fdc)
+    if (drive != 0 || !ls)
         return -1; // one Sony drive
     lisa_fdc_insert(ls->fdc, (image_t *)disk);
     return 0;
@@ -623,7 +623,7 @@ static bool lisa_fd_present(config_t *cfg, int drive) {
     lisa_state_t *ls = lisa_st(cfg);
     if (drive != 0)
         return false; // only drive 0 exists; the others hold nothing
-    return ls && ls->fdc && lisa_fdc_disk_present(ls->fdc);
+    return ls && lisa_fdc_disk_present(ls->fdc);
 }
 
 // hw_profile_t.media_attach.  The Lisa has no a floppy object or a SCSI bus, so the
@@ -638,7 +638,7 @@ static int lisa_media_attach(config_t *cfg, const media_slot_t *slot) {
             return -1;
         return 0;
     case MEDIA_BUS_PROFILE:
-        if (!ls || !ls->profile || !lisa_profile_attach_image(ls->profile, slot->img))
+        if (!ls || !lisa_profile_attach_image(ls->profile, slot->img))
             return -1;
         lisa_profile_update_lines(ls); // drive OCD//BSY so the ROM sees the drive
         return 0;
@@ -652,9 +652,9 @@ static bool lisa_media_present(config_t *cfg, media_bus_t bus, int unit) {
     lisa_state_t *ls = lisa_st(cfg);
     switch (bus) {
     case MEDIA_BUS_FLOPPY:
-        return unit == 0 && ls && ls->fdc && lisa_fdc_disk_present(ls->fdc);
+        return unit == 0 && ls && lisa_fdc_disk_present(ls->fdc);
     case MEDIA_BUS_PROFILE:
-        return ls && ls->profile && lisa_profile_attached(ls->profile);
+        return ls && lisa_profile_attached(ls->profile);
     default:
         return false;
     }
@@ -940,7 +940,7 @@ static DEF_METHOD(lisa_hd_insert) {
     // read-only -- is expressible at all.
     const char *path = (argc >= 1 && argv[0].kind == VK_STRING) ? argv[0].s : NULL; // NULL = blank in-memory disk
     bool writable = (argc >= 2 && argv[1].kind == VK_BOOL) ? argv[1].b : true;
-    if (!ls || !ls->profile)
+    if (!ls)
         return val_err("profile: no controller");
     // A blank disk of the canonical 5 MB geometry, or the file as a ProFile
     // image (its base never modified; writes go to its delta).
@@ -964,7 +964,7 @@ static DEF_METHOD(lisa_hd_insert) {
 static DEF_METHOD(lisa_hd_eject) {
     config_t *cfg = lisa_hd_cfg(self);
     lisa_state_t *ls = cfg ? lisa_st(cfg) : NULL;
-    if (!ls || !ls->profile || !lisa_profile_attached(ls->profile))
+    if (!ls || !lisa_profile_attached(ls->profile))
         return val_err("profile: no disk attached");
     lisa_media_eject(cfg, MEDIA_BUS_PROFILE, 0);
     return val_none();
@@ -1018,7 +1018,7 @@ static struct object *lisa_hd_image_lookup(struct object *self, const char *name
 // a broken one.
 static DEF_METHOD(lisa_hd_pram_init) {
     lisa_state_t *ls = lisa_st(lisa_hd_cfg(self));
-    if (!ls || !ls->fdc)
+    if (!ls)
         return val_err("pram: no controller");
     uint64_t boot_vol = (argc >= 1) ? argv[0].u : 1;
     if (boot_vol > 15)
@@ -1032,7 +1032,7 @@ static DEF_METHOD(lisa_hd_pram_init) {
 static DEF_METHOD(lisa_hd_pram_save) {
     lisa_state_t *ls = lisa_st(lisa_hd_cfg(self));
     const char *path = (argc >= 1) ? argv[0].s : NULL;
-    if (!ls || !ls->fdc)
+    if (!ls)
         return val_err("pram: no controller");
     if (!path || !*path)
         return val_err("profile.pram_save: a destination path is required");
@@ -1044,7 +1044,7 @@ static DEF_METHOD(lisa_hd_pram_save) {
 static DEF_METHOD(lisa_hd_pram_load) {
     lisa_state_t *ls = lisa_st(lisa_hd_cfg(self));
     const char *path = (argc >= 1) ? argv[0].s : NULL;
-    if (!ls || !ls->fdc)
+    if (!ls)
         return val_err("pram: no controller");
     if (!path || !*path)
         return val_err("profile.pram_load: a source path is required");
@@ -1759,7 +1759,7 @@ static const builtin_video_desc_t lisa_builtin_video = {
 static void lisa_seed(config_t *cfg) {
     lisa_state_t *ls = lisa_st(cfg);
     const char *bus = mac_seed_startup_bus(cfg, NULL);
-    if (!ls || !ls->fdc || !bus || strcmp(bus, "profile") != 0)
+    if (!ls || !bus || strcmp(bus, "profile") != 0)
         return;
     lisa_fdc_pram_init(ls->fdc, 2, false, false);
 }

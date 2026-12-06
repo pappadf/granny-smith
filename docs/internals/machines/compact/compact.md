@@ -84,8 +84,12 @@ handlers used to answer it.
 ## 2. Key types & files
 
 - `compact_board_t` — the per-model data above.
-- `compact_state_t` — the display descriptor, the PWM sound handle, the
-  overlay object (either policy) and the latched SCSI IRQ level.
+- `compact_state_t` — the board object's state (`machine.board`): the
+  overlay (either policy), each chip's aperture decode, the latched SCSI
+  IRQ level and drive select, its own children (the video, the PWM sound,
+  the PAL boards' keyboard and mouse) and its peers under the machine (the
+  VIA, SCC, RTC, ADB transceiver, 5380 and floppy chip), which
+  `compact_connect` names.  The family keeps no state of its own.
 - `compact_substrate` — build (`compact_children`, `compact_construct`, `compact_connect`), bus reset, teardown, PRAM seed, VBL, host I/O
   and media, and the display hook.
 

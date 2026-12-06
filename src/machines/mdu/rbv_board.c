@@ -44,8 +44,7 @@ void rbv_board_power_off(void *context, uint32_t word) {
     (void)word;
     config_t *cfg = (config_t *)context;
     LOG(1, "%s soft power-off", cfg->machine->name);
-    if (cfg->scheduler)
-        scheduler_stop(cfg->scheduler);
+    scheduler_stop(cfg->scheduler);
 }
 
 void rbv_board_children(struct object_emit *e, const rbv_board_spec_t *spec, rbv_variant_t variant, uint8_t sense,
