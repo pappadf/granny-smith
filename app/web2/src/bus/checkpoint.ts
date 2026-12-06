@@ -6,7 +6,8 @@
 //   3. Else it opens the prompt via state.showCheckpointPrompt(); the
 //      CheckpointResumePrompt component renders, the user picks Resume or
 //      Discard, the component calls state.resolveCheckpointPrompt(accept).
-//   4. On Resume, gsEval('checkpoint.load') runs and the bus updates
+//   4. On Resume, gsEval('checkpoint.load') runs; the restored machine is
+//      stopped, and reconcileUiWithMachine runs it and updates
 //      machine.status from scheduler.running.
 
 import { scratchPath } from '@/lib/opfsPaths';

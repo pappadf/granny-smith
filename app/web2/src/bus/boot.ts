@@ -225,8 +225,12 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
   }
   debug.sectionsModel = model;
   // Every restore entry point (background resume, Open Checkpoint, a drop,
-  // the Checkpoints tab) brings the page's run state into line here.
+  // the Checkpoints tab) brings the page's run state into line here.  A
+  // checkpoint does not say whether its machine was running: the core leaves
+  // a restored machine stopped and the page, its caller, runs it.
   if (origin === 'restore' && model) {
+    const run = await gsEval('machine.scheduler.run');
+    if (!gsOk(run)) showNotification(`Could not run the machine: ${gsErrorText(run)}`, 'error');
     const running = (await gsEval('machine.scheduler.running')) === true;
     setRunStateMirror(running);
     machine.status = running ? 'running' : 'paused';

@@ -2047,10 +2047,8 @@ int system_checkpoint_load(const char *filename) {
     // Force a one-shot screen redraw so the restored framebuffer appears
     platform_force_redraw();
 
-    // The scheduler came back in the run state it was saved in: a machine
-    // checkpointed while running runs again on the platform's next frame.
-    if (scheduler_is_running(new_config->scheduler))
-        LOG(1, "Checkpoint was saved while running - the scheduler is restored running");
+    // Whether the machine was running is not in the checkpoint: the restored
+    // machine is stopped, as a built one is, until the caller runs it.
     return 0;
 }
 

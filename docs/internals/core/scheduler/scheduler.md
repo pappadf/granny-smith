@@ -314,7 +314,7 @@ checkpoint writes and reads as a unit (§11). The fields that matter for timing:
 
 ```c
 struct scheduler {
-    struct scheduler_saved saved;    // checkpointed: running, cpu_cycles, cpi,
+    struct scheduler_saved saved;    // checkpointed: cpu_cycles, cpi,
                                      //   io_penalty_remainder, io_stall_slots,
                                      //   frame_cycles_left, total_instructions
     uint32_t frequency;              // CPU clock in Hz
@@ -1075,7 +1075,7 @@ Two parts are written:
 
 1. **Plain-data fields** — the nested `struct scheduler_saved` block, written whole via
    `system_write_checkpoint_data` ([scheduler.c](../../../../src/core/scheduler/scheduler.c)).
-   A static assert pins its size (48 bytes), so a new field there is a deliberate
+   A static assert pins its size (40 bytes), so a new field there is a deliberate
    checkpoint-format change.
 2. **Event queue** — each event is converted to a checkpoint-friendly form
    (`event_as_checkpoint_t`) with `source_name` and `event_name` strings instead of
@@ -1102,7 +1102,12 @@ machine exists, in any order with the other blocks:
 **The scheduler (`scheduler_load`, over the scheduler as built):**
 
 - Plain-data fields are read back into the struct, `total_instructions` and
-  `frame_cycles_left` included.
+  `frame_cycles_left` included.  The CPI the block carries is the current one
+  (a `scheduler.cpi` override included); the model's CPI is only the power-on
+  value the build sets.
+- Whether the scheduler was running is not machine state and not in the
+  block: a restored machine is stopped, as a built one is, and the caller of
+  `checkpoint.load` decides whether it runs.
 - Host-timing fields (`previous_time`, `vbl_acc_error`, `host_secs_per_vbl`,
   `host_secs_per_loop`) are re-initialized from the *current* host clock — they do not
   survive a restore.

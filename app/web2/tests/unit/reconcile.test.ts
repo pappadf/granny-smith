@@ -297,6 +297,8 @@ describe('one post-boot reconciliation, every path', () => {
     machine.status = 'no-machine';
     bridge.reply('machine.scheduler.running', true);
     await reconcileUiWithMachine('restore');
+    // A checkpoint does not say whether its machine ran: the page runs it
+    expect(bridge.paths()).toContain('machine.scheduler.run');
     expect(machine.status).toBe('running');
     bridge.reply('machine.scheduler.running', false);
     await reconcileUiWithMachine('restore');

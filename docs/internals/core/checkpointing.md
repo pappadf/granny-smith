@@ -211,9 +211,9 @@ object's parameters (sizes, counts, ranges), run before anything is built.
 
 A failure after the destroy (the host out of memory, a file gone between the
 probe and the open) leaves no machine (`machine_shut_down`), and the load can
-be retried. The scheduler comes back in the run state it was saved in. The
-debugger is part of the machine, so breakpoints and logpoints do not survive
-a load.
+be retried. Whether the machine was running is not saved: a restored machine
+is stopped until the caller runs it. The debugger is part of the machine, so
+breakpoints and logpoints do not survive a load.
 
 ## Media
 

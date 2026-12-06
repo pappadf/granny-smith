@@ -558,7 +558,7 @@ static void open_mode(struct scheduler *s, uint64_t instructions) {
     s->mode_seq++;
     s->mode_open = true;
     s->mode_bounded = instructions != 0;
-    s->saved.running = true;
+    s->running = true;
     event_emitf(GS_EVENT_STATE, "{\"event\":\"mode_started\",\"mode\":%u,\"owner\":%u,\"budget\":%llu}",
                 (unsigned)s->mode_seq, (unsigned)s->run_owner, (unsigned long long)instructions);
 }
@@ -571,7 +571,7 @@ static uint32_t mode_pc(void) {
 
 // Reports the end of an open mode once `running` has dropped.
 static void close_mode_if_stopped(struct scheduler *s) {
-    if (!s->mode_open || s->saved.running)
+    if (!s->mode_open || s->running)
         return;
     s->mode_open = false;
     event_emitf(GS_EVENT_STATE,
@@ -669,7 +669,7 @@ struct scheduler *scheduler_init(const sched_cpu_if_t *cpu) {
 
     s->cpu = *cpu;
     s->cpu_events = NULL;
-    s->saved.running = false;
+    s->running = false;
     s->previous_time = host_time_ms() / 1000.0; // seconds
     host_timing_reset(s);
     s->frequency = (uint32_t)MAC_CPU_FREQUENCY;
@@ -726,22 +726,10 @@ void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint) {
         s->saved.io_stall_slots = 0;
         s->saved.frame_cycles_left = 0;
         s->saved.total_instructions = 0;
-    } else {
-        s->restored_cpi = s->saved.cpi;
     }
 
-    // A machine saved while running comes back running, yet the mode is
-    // not checkpointed: open one (unbounded, owned by nobody) so the
-    // stop that ends this run reports mode_ended like any other.  No
-    // mode_started goes out -- the restore may still be refused, and the
-    // page reads the run state after every restore.
-    if (s->saved.running) {
-        s->run_owner = 0;
-        s->stop_reason = SCHED_STOP_NONE;
-        s->mode_seq++;
-        s->mode_open = true;
-        s->mode_bounded = false;
-    }
+    // Whether the scheduler was running is not in the block: a restored
+    // machine stays stopped, as built, until its caller runs it.
     s->sprint_total = 0;
     s->sprint_burndown = 0;
     governor_reset(&s->governor);
@@ -923,14 +911,10 @@ void scheduler_checkpoint_events(struct scheduler *restrict s, checkpoint_t *che
 void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkpoint) {
     GS_ASSERT(s != NULL && checkpoint != NULL);
 
-    // The build is done: the machine has set its clock and CPI.  The CPI the
-    // checkpoint carries wins (an override is part of the guest's timeline),
-    // and the remainders are checked against the clock the machine runs.
-    if (s->restored_cpi) {
-        s->saved.cpi = s->restored_cpi;
-        s->restored_cpi = 0;
-        scheduler_update_cpi_eff(s);
-    }
+    // The build is done: the machine has set its clock.  The remainders are
+    // checked against the clock it runs and the CPI the block carries (the
+    // build's CPI is the power-on value, a parameter; the block's is the
+    // current one, an override included).
     const char *bad = NULL;
     if (s->saved.io_penalty_remainder >= (s->saved.cpi << 8))
         bad = "I/O penalty remainder out of range"; // always under one CPI
@@ -1357,9 +1341,9 @@ const char *sched_stop_reason_name(sched_stop_reason_t reason) {
 // Stop the scheduler immediately, halting CPU execution
 void scheduler_stop_reason(struct scheduler *restrict s, sched_stop_reason_t reason) {
     GS_ASSERT(s != NULL);
-    if (s->saved.running)
+    if (s->running)
         s->stop_reason = reason;
-    s->saved.running = false;
+    s->running = false;
     reconcile_sprint(s);
     // A stop from outside a frame (a scheduler.stop leaf between ticks, a
     // signal) is reported here; one from inside (budget, breakpoint) at the
@@ -1374,7 +1358,7 @@ void scheduler_stop(struct scheduler *restrict s) {
 
 bool scheduler_stop_owned(struct scheduler *restrict s, uint32_t owner) {
     GS_ASSERT(s != NULL);
-    if (!s->saved.running || (owner != 0 && s->run_owner != owner))
+    if (!s->running || (owner != 0 && s->run_owner != owner))
         return false;
     scheduler_stop_reason(s, SCHED_STOP_REQUEST);
     return true;
@@ -1422,7 +1406,7 @@ bool scheduler_mode_bounded(struct scheduler *restrict s) {
 bool scheduler_is_running(struct scheduler *restrict s) {
     if (!s)
         return false;
-    return s->saved.running;
+    return s->running;
 }
 
 // Run under the host's pacing from now on.  Nothing to do when it is what
@@ -1518,7 +1502,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         GS_ASSERT(s->cpu_events->timestamp >= s->saved.cpu_cycles);
 
     const sched_cpu_if_t *cpu = &s->cpu;
-    s->saved.running = true;
+    s->running = true;
 
     // Check once at loop entry whether debugger is engaged
     debug_t *debugger = system_debug();
@@ -1611,9 +1595,9 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
             cpu->poll_interrupt(cpu->ctx);
             if (dif && dif->get_pc(dif->ctx) != pc_before && (debug_note_pc(), debug_break_and_trace())) {
                 remaining_cycles = 0;
-                if (s->saved.running)
+                if (s->running)
                     s->stop_reason = SCHED_STOP_BREAKPOINT;
-                s->saved.running = false;
+                s->running = false;
                 break;
             }
         }
@@ -1725,14 +1709,14 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         if (debugger_active) {
             if (debug_break_and_trace()) {
                 remaining_cycles = 0;
-                if (s->saved.running)
+                if (s->running)
                     s->stop_reason = SCHED_STOP_BREAKPOINT;
-                s->saved.running = false;
+                s->running = false;
                 break;
             }
         }
 
-        if (!s->saved.running) {
+        if (!s->running) {
             reconcile_sprint(s);
             break;
         }
@@ -1914,7 +1898,7 @@ void scheduler_main_loop(config_t *restrict config, double now_msecs, const host
         scheduler_run_frame(s, config, pacing);
         executed_vbls++;
         crumb_after_vbl(config, scheduler_instr_count(s));
-        if (!s->saved.running)
+        if (!s->running)
             break;
     }
 

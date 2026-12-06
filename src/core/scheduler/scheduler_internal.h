@@ -55,7 +55,6 @@ typedef struct {
 // through a longer struct -- adding a field here changes the checkpoint
 // format, and the static assert below makes that a deliberate act.
 struct scheduler_saved {
-    bool running;
     uint64_t cpu_cycles; // authoritative cycle counter, updated at sprint boundaries
 
     // Per-machine cycles-per-instruction constant — guest-visible, identical
@@ -87,11 +86,11 @@ struct scheduler_saved {
     uint64_t total_instructions;
 };
 
-// The on-disk size of the block above (48 bytes on every target: bool and
-// uint64_t align the same on x86-64, aarch64 and wasm32).  Changing it breaks
+// The on-disk size of the block above (40 bytes on every target: uint64_t
+// aligns the same on x86-64, aarch64 and wasm32).  Changing it breaks
 // every existing checkpoint, so it is a conscious edit here, not a side
 // effect of a new field.
-_Static_assert(sizeof(struct scheduler_saved) == 48, "scheduler checkpoint block changed size");
+_Static_assert(sizeof(struct scheduler_saved) == 40, "scheduler checkpoint block changed size");
 
 // Core scheduler state
 struct scheduler {
@@ -99,6 +98,9 @@ struct scheduler {
     // host-relative or re-derivable stays out of it, the same reason
     // cpi_eff_x256 is not in it.
     struct scheduler_saved saved;
+    // Whether the scheduler is running.  Not machine state: a restore leaves
+    // the scheduler stopped, and the caller of checkpoint.load decides.
+    bool running;
     // What saved events name their sources by (scheduler_set_source_key).
     scheduler_source_key_fn source_key;
     void *source_key_ctx;
@@ -118,11 +120,6 @@ struct scheduler {
     // produced files differing in the mantissa of these doubles: host state
     // leaking into a save file.
     double previous_time; // previous time in seconds
-    // On a restore, the CPI the checkpoint carries -- a scheduler.cpi
-    // override included -- until scheduler_restore_events puts it back over
-    // the machine's own, which its build sets after the scheduler (0: none).
-    // Not checkpointed: outside the saved block.
-    uint32_t restored_cpi;
     // While the machine's blocks load (scheduler_freeze_queue): no load and no
     // restore step may post or cancel an event, because the queue is the
     // scheduler's own block and replaces whatever is pending when it loads.
@@ -174,8 +171,7 @@ struct scheduler {
 
     // The mode: who started the current run and why it stopped.  Live
     // run-loop state, so never checkpointed; a
-    // restored machine starts with no mode open -- unless it was saved
-    // running, when scheduler_init opens an unbounded one.  `mode_open` is
+    // restored machine starts stopped, with no mode open.  `mode_open` is
     // set by scheduler_run_with_budget and cleared by scheduler_run_frame when it
     // sees `running` down, which is where the mode_ended event goes out --
     // once per mode, whichever path dropped `running`.
