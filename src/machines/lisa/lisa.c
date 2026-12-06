@@ -1545,8 +1545,6 @@ static void lisa_connect(struct object *self, config_t *cfg) {
 // The family's state goes first; the engine then destroys the chips it
 // built, in the reverse of the order it built them (machine_build_destroy).
 static void lisa_destroy(void *state, config_t *cfg) {
-    lisa_state_t *ls = state;
-    object_destroy(&ls->fb); // before the board node it hangs off goes
     if (cfg->machine_context == state)
         cfg->machine_context = NULL;
     free(state);
