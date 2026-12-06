@@ -13,6 +13,7 @@
 #ifndef FLOPPY_INTERNAL_H
 #define FLOPPY_INTERNAL_H
 
+#include "checkpoint.h"
 #include "floppy.h" // FLOPPY_NUM_DRIVES, FLOPPY_TYPE_*
 #include "floppy_geometry.h" // zone helpers + floppy_media_t (public API)
 #include "image.h"
@@ -187,13 +188,14 @@ typedef struct floppy_track {
                // (iwm_track_index); false once the guest writes into it.
                // Plain data: a restore rebuilds draw `draw` from it.
     uint32_t draw; // the weak track's draw: the drive's revolution when it was made
-    uint8_t *data; // pointer to encoded GCR data.  NOT excluded from the
-                   // checkpoint: this field sits inside FLOPPY_CHECKPOINT_SIZE,
-                   // so 320 host pointers are written to every save file and
-                   // replaced on restore from the per-track has_data byte.
+    uint8_t *data; // the encoded GCR bytes, or NULL until the track is touched.
+                   // Never saved: the drive's block carries each track's plain
+                   // fields one by one, and a residue's bytes
 } floppy_track_t;
 
-// Represents a physical floppy drive with head position and motor state
+// Represents a physical floppy drive with head position and motor state.
+// Its object (<floppy>.drive[N]) saves it as its own block: the plain data
+// before `tracks`, then each track's fields (floppy.c).
 typedef struct floppy_drive {
     bool dirtn; // step direction: 0=inward (higher tracks), 1=outward
     bool motoron; // motor signal (active low: true=off, false=on)
@@ -216,6 +218,7 @@ typedef struct floppy_drive {
                          // the draw counter behind weak bits (iwm_track_index)
     floppy_track_t tracks[NUM_SIDES][NUM_TRACKS]; // GCR encoded track data
 } floppy_drive_t;
+CHECKPOINT_PREFIX(floppy_drive_t, tracks);
 
 // ============================================================================
 // Unified Floppy Controller Struct
@@ -231,7 +234,7 @@ typedef struct {
 // Unified floppy disk controller state (IWM or SWIM)
 typedef struct floppy floppy_t;
 struct floppy {
-    // === Plain data (checkpointed via single memcpy) ===
+    // === Plain data: the controller's block (its prefix, up to `drives`) ===
 
     // Controller type (FLOPPY_TYPE_IWM or FLOPPY_TYPE_SWIM)
     floppy_type_t type;
@@ -240,12 +243,6 @@ struct floppy {
     uint8_t iwm_lines; // packed IWM state lines (CA0-Q7)
     uint8_t mode; // IWM mode register
     bool sel; // VIA-driven SEL signal (head select)
-    floppy_drive_t drives[NUM_DRIVES]; // drive state machines
-
-    // SWIM-only fields (unused when type == FLOPPY_TYPE_IWM)
-    int cstin_delay[NUM_DRIVES]; // UNUSED: no insertion delay is modelled.
-                                 // Kept so the checkpoint layout is unchanged;
-                                 // see the /CSTIN case in floppy_disk_status.
 
     // SWIM mode tracking
     bool in_ism_mode; // true = ISM mode active
@@ -289,7 +286,11 @@ struct floppy {
     uint8_t ism_write_id_pos; // ID field bytes captured so far (0-4)
     bool ism_write_id_valid; // ism_write_id is complete and addresses the next data field
 
-    // === Pointers (not checkpointed) ===
+    // === Not the controller's block ===
+
+    // The drive state machines: each is its drive object's block
+    floppy_drive_t drives[NUM_DRIVES];
+
     image_t *disk[NUM_DRIVES]; // disk image pointers
     struct scheduler *scheduler; // scheduler for timed events
 
@@ -339,8 +340,8 @@ static inline image_t *floppy_cabled_disk(const struct floppy *f, int drv) {
     return (drv >= 0 && drv < f->n_drives) ? f->disk[drv] : NULL;
 }
 
-// Size of plain-data portion for checkpointing (excludes pointers at end)
-#define FLOPPY_CHECKPOINT_SIZE offsetof(floppy_t, disk)
+// The controller's block: its plain data, before the drives
+CHECKPOINT_PREFIX(floppy_t, drives);
 
 // ============================================================================
 // Shared Utility Functions (parameterized, no struct dependency)

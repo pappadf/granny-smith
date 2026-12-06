@@ -215,7 +215,7 @@ than return the zeros the sector view holds. Writing it makes it readable.
 ### Track lengths
 
 A track's length is its buffer's (`floppy_track_len`, keyed on the buffer
-being there: `size` is checkpointed plain data and is stale without one). A
+being there: `size` means nothing without one). A
 captured track is as long as its revolution — Applesauce captures run a
 little longer than the zone constants — so the data-register read and its
 latch-mode search, the write path, and the time-based RDDATA sense bit all
@@ -232,17 +232,28 @@ toward its activity light); a plain disk's unbuilt track reads as sync.
 
 ### Checkpoints
 
+The controller and each drive are blocks of their own. The controller's
+node (`machine.floppy`) saves the chip's plain data (`floppy_t`'s prefix:
+the IWM lines and mode, the SWIM's ISM registers, FIFO and sector buffers),
+which holds no pointer. Each drive's object (`machine.floppy.drive[N]`, a
+drive the machine cables) saves the drive's plain data (`floppy_drive_t`'s
+prefix: head, motor, side, format, revolution), its disk's capture
+fingerprint, and each track's fields one by one — its `weak` flag and
+`draw`, and its residue — so no host pointer (a track's buffer) reaches the
+file. (The drives used to sit inside the controller's prefix, whose 320
+track-buffer pointers were scrubbed from a copy on every save.)
+
 A checkpoint saves each drive's residues — the buffers the guest wrote that
 are `modified` — each with its length; clean buffers are rebuilt from the
 image. A restore bounds a residue's length, before allocating it, by the
 longest track the disk can have: the zone's length, or the capture's longest
-track, plus the 2% a splice may add. The image is reopened by name, so a
-checkpoint also records each drive's capture fingerprint (the MOOF header's
+track, plus the 2% a splice may add. The image is rebuilt from its recorded
+parameters, so a checkpoint also records each drive's capture fingerprint (the MOOF header's
 CRC, or one computed when the file leaves it 0). A quick checkpoint's disk is
 its base plus a delta, so a quick restore that reopens a different capture
 is refused. A consolidated one carries every block and restores whatever
-became of the file, logging the change: with the MOOF gone the recreated
-base has no capture, so the disk's tracks are laid down from the restored
+became of the file, logging the change: with the MOOF gone the disk is
+rebuilt from its geometry with no base and so no capture, so the disk's tracks are laid down from the restored
 sectors (rule 1) and a sector the capture could not read reads as the zeros
 the image holds; onto another capture they are that capture's, by the same
 rule. Its residues come back as saved — each is a whole buffer, not a
@@ -251,7 +262,8 @@ change to the capture, and holds guest writes the image does not have yet
 read from is not there to say. No captured bits go into a checkpoint.
 
 A weak entry is not a residue and is not saved. Each drive's `revolution`
-and each entry's `weak` flag and `draw` are plain data in the checkpointed
-prefix, and the first touch after a restore rebuilds the saved draw — not
+(in its prefix) and each entry's `weak` flag and `draw` (saved field by
+field) are in the drive's block, and the first touch after a restore
+rebuilds the saved draw — not
 the current count's, which reads of another weak track may have moved — so
 the guest reads on from the same bytes at the same `offset`.

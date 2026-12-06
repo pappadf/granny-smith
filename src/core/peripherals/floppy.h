@@ -45,8 +45,6 @@ typedef struct floppy floppy_t;
 // selects, but drives past n_drives are not in the object model and refuse an
 // insert.
 floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives);
-// Load a saved floppy over one as built.
-void floppy_load(floppy_t *floppy, checkpoint_t *checkpoint);
 
 // How many drives the controller was built with (or restored with).
 int floppy_drive_count(const floppy_t *floppy);
@@ -56,8 +54,9 @@ int floppy_drive_count(const floppy_t *floppy);
 void floppy_reset(floppy_t *floppy);
 
 void floppy_delete(floppy_t *floppy);
-// Saves the floppy controller state to a checkpoint
-void floppy_checkpoint(floppy_t *restrict floppy, checkpoint_t *checkpoint);
+// The controller's checkpoint block is its node's, and each drive's is its
+// drive object's (<floppy>.drive[N]): the object model's lifecycle saves
+// and loads them.
 
 // === Operations ===
 // Inserts a disk image into the specified drive
