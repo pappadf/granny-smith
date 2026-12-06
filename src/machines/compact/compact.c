@@ -34,6 +34,7 @@
 #include "appletalk.h"
 #include "checkpoint.h"
 #include "checkpoint_machine.h"
+#include "consistency.h"
 #include "cpu.h"
 #include "debug.h"
 #include "display.h"
@@ -826,7 +827,8 @@ static void compact_connect(struct object *self, config_t *cfg) {
     // The BBU boards route the 5380's IRQ to /IPL0 behind the PB6 mask; the
     // Plus leaves it unconnected (polled, interrupt-less).
     if (board->bbu && board->has_scsi) {
-        line_connect(ncr5380_irq_line(m->scsi), compact_scsi_irq, cfg, &st->scsi_irq);
+        line_connect_watched(cfg, ncr5380_irq_line(m->scsi), compact_scsi_irq, cfg, &st->scsi_irq,
+                             "5380 /IRQ -> the board's copy");
         st->scsi_irq = line_get(ncr5380_irq_line(m->scsi)); // the board's copy
     }
 
