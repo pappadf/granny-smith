@@ -254,6 +254,11 @@ void scheduler_forget_source(struct scheduler *restrict s, void *source);
 // types.  The scheduler object nodes will want both; scheduler_forget_source
 // is untestable without them, since `struct scheduler` is opaque.
 int scheduler_pending_events(const struct scheduler *s);
+// Whether the queue is empty, as a build leaves it: a construct, connect or
+// load posts nothing; the timers a device runs from power-on are armed by its
+// power_on.  An event pending is logged by name and asserted, `when` saying
+// at what point (false: not empty).
+bool scheduler_queue_idle(const struct scheduler *s, const char *when);
 int scheduler_pending_device_events(const struct scheduler *s);
 int scheduler_event_type_count(const struct scheduler *s);
 

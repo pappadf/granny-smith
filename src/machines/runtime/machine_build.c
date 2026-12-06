@@ -272,14 +272,26 @@ int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *famil
     void *state = build_at(cfg, -1, machine_object(), family, params);
     if (state)
         cfg->machine_context = state;
+    // Built and connected, and nothing armed yet: the timers a machine runs
+    // from power-on are its objects' power_on's (a restored machine's are the
+    // checkpoint's queue)
+    if (!s_failed)
+        scheduler_queue_idle(cfg->scheduler, "the machine is built");
     // A new machine powers on once it is built and connected: each object's
     // volatile state, in construction order (a power_on writes only its own
-    // object's state and drives no line, so the order is not load-bearing)
+    // object's state and drives no line, so the order is not load-bearing).
+    // Its build operations' power_on where they carry one (called with what
+    // its construct made), else its class's.
     for (int i = 0; !restoring && !s_failed && i < cfg->n_built; i++) {
-        struct object *o = cfg->built[i].node;
+        const struct machine_built *b = &cfg->built[i];
+        struct object *o = b->node;
         const class_desc_t *cls = o ? object_class(o) : NULL;
-        if (cls && cls->life && cls->life->power_on && object_data(o))
+        if (b->ops && b->ops->life && b->ops->life->power_on) {
+            if (b->state)
+                b->ops->life->power_on(b->state);
+        } else if (cls && cls->life && cls->life->power_on && object_data(o)) {
             cls->life->power_on(object_data(o));
+        }
     }
 #ifndef GS_FAST
     if (!s_failed)

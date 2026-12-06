@@ -89,6 +89,8 @@ void asc_set_version(asc_t *asc, uint8_t version);
 // the Color Classic's ROM plays its boot sound without ever writing the mode
 // register).  Call right after asc_init.
 void asc_set_fifo_only(asc_t *asc);
+// Power-on: a FIFO-only chip starts draining (unless it already is).
+void asc_start(asc_t *asc);
 
 // === Operations ===
 

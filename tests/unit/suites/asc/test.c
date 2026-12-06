@@ -75,6 +75,11 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_
     return NULL;
 }
 
+bool has_event(scheduler_t *sch, sched_event_t ev) {
+    (void)sch;
+    (void)ev;
+    return false;
+}
 void remove_event(scheduler_t *sch, sched_event_t ev_) {
     event_callback_t callback = stub_ev_callback(ev_);
     (void)callback;

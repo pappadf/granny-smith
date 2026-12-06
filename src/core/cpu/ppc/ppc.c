@@ -262,8 +262,8 @@ void ppc_bind_time(ppc_t *p, struct scheduler *s, uint32_t freq_hz, uint32_t tic
     p->ev_dec = scheduler_new_event_type(s, p, "dec", ppc_dec_event);
     // No rebase: the stored base ticks are in the scheduler-cycle-derived
     // tick domain, which checkpoint restore reproduces exactly (cold init
-    // starts both at zero).  Only the expiry event needs re-arming.
-    ppc_dec_arm(p);
+    // starts both at zero).  The expiry event is armed by power_on, or is
+    // the checkpoint's.
 }
 
 // === SPR file (mfspr/mtspr Tables 10-4/10-5) ================================
@@ -1363,7 +1363,14 @@ static void ppc_life_save(void *self, checkpoint_t *cp) {
 static void ppc_life_load(void *self, checkpoint_t *cp) {
     ppc_load((ppc_t *)self, cp);
 }
-static const object_life_t ppc_life = {.save = ppc_life_save, .load = ppc_life_load};
+// The decrementer's expiry event runs from power-on; a power cycle leaves the
+// pending one alone (the reset that follows re-arms it against the new base)
+static void ppc_life_power_on(void *self) {
+    ppc_t *p = self;
+    if (p->scheduler && !has_event(p->scheduler, p->ev_dec))
+        ppc_dec_arm(p);
+}
+static const object_life_t ppc_life = {.save = ppc_life_save, .load = ppc_life_load, .power_on = ppc_life_power_on};
 
 // One class per processor over the same members.
 #define PPC_CLASS(var, class_name, class_doc)                                                                          \

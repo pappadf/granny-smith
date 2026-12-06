@@ -290,7 +290,7 @@ static const member_t scheduler_members[] = {
 };
 
 // The scheduler's lifecycle: its block, the counters and then the event
-// queue, which replaces whatever the build armed.
+// queue, loaded into the empty queue the build left.
 static void scheduler_life_save(void *self, checkpoint_t *cp) {
     scheduler_checkpoint((struct scheduler *)self, cp);
 }

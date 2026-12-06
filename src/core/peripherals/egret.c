@@ -606,12 +606,7 @@ egret_t *egret_init(struct adb *adb, struct scheduler *sched) {
         eg->ev_adb_talk = scheduler_new_event_type(eg->sched, eg, "adb_talk", &egret_adb_talk_event);
         eg->ev_sendto = scheduler_new_event_type(eg->sched, eg, "sendto", &egret_send_timeout_event);
         eg->ev_resend = scheduler_new_event_type(eg->sched, eg, "resend", &egret_resend_event);
-        // The self-re-arming tick.  A restore's event queue replaces it with
-        // the saved one (scheduler_restore_events).
-        scheduler_new_cpu_event(eg->sched, eg->ev_tick, 0, 0, (uint64_t)EGRET_TICK_NS);
-        // An auto-poll, abandonment watchdog or resend pending at checkpoint
-        // time is restored with the queue as well; re-arming it here would
-        // add a stale duplicate that could fire a later one early.
+        // The self-re-arming tick runs from power-on (egret_life_power_on)
     }
 
     LOG(1, "Egret init (firmware Egret8)");
@@ -664,7 +659,15 @@ static void egret_life_save(void *self, checkpoint_t *cp) {
 static void egret_life_load(void *self, checkpoint_t *cp) {
     egret_load((egret_t *)self, cp);
 }
-static const object_life_t egret_life = {.save = egret_life_save, .load = egret_life_load};
+// The self-re-arming tick runs from power-on; a power cycle leaves the
+// running one alone (a restored machine's is the checkpoint's)
+static void egret_life_power_on(void *self) {
+    egret_t *eg = self;
+    if (eg->sched && !has_event(eg->sched, eg->ev_tick))
+        scheduler_new_cpu_event(eg->sched, eg->ev_tick, 0, 0, (uint64_t)EGRET_TICK_NS);
+}
+static const object_life_t egret_life = {
+    .save = egret_life_save, .load = egret_life_load, .power_on = egret_life_power_on};
 
 const class_desc_t egret_object_class = {
     .name = "egret",

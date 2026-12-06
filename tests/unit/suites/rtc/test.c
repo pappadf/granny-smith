@@ -76,6 +76,12 @@ sched_event_t scheduler_new_event_type(struct scheduler *restrict scheduler, voi
     return stub_event_type(source, event_name, callback);
 }
 
+bool has_event(struct scheduler *restrict scheduler, sched_event_t ev) {
+    (void)scheduler;
+    (void)ev;
+    return false;
+}
+
 void scheduler_forget_source(struct scheduler *restrict scheduler, void *source) {
     (void)scheduler;
     (void)source;

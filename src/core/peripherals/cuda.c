@@ -1151,12 +1151,7 @@ cuda_t *cuda_init(struct adb *adb, struct scheduler *sched, bool mode3_clock) {
         cuda->ev_resend = scheduler_new_event_type(cuda->sched, cuda, "resend", &cuda_resend_event);
         cuda->ev_reset = scheduler_new_event_type(cuda->sched, cuda, "reset", &cuda_reset_event);
         cuda->ev_treqrel = scheduler_new_event_type(cuda->sched, cuda, "treqrel", &cuda_treq_release_event);
-        // The self-re-arming tick.  A restore's event queue replaces it with
-        // the saved one (scheduler_restore_events).
-        scheduler_new_cpu_event(cuda->sched, cuda->ev_tick, 0, 0, (uint64_t)CUDA_TICK_NS);
-        // An auto-poll, push, abandonment watchdog or TREQ release pending at
-        // checkpoint time is restored with the queue as well; re-arming it
-        // here would add a stale duplicate that could fire a later one early.
+        // The self-re-arming tick runs from power-on (cuda_life_power_on)
     }
 
     LOG(1, "Cuda init (firmware Cuda 2.37)");
@@ -1252,7 +1247,14 @@ static void cuda_life_save(void *self, checkpoint_t *cp) {
 static void cuda_life_load(void *self, checkpoint_t *cp) {
     cuda_load((cuda_t *)self, cp);
 }
-static const object_life_t cuda_life = {.save = cuda_life_save, .load = cuda_life_load};
+// The self-re-arming tick runs from power-on; a power cycle leaves the
+// running one alone (a restored machine's is the checkpoint's)
+static void cuda_life_power_on(void *self) {
+    cuda_t *cuda = self;
+    if (cuda->sched && !has_event(cuda->sched, cuda->ev_tick))
+        scheduler_new_cpu_event(cuda->sched, cuda->ev_tick, 0, 0, (uint64_t)CUDA_TICK_NS);
+}
+static const object_life_t cuda_life = {.save = cuda_life_save, .load = cuda_life_load, .power_on = cuda_life_power_on};
 
 const class_desc_t cuda_object_class = {
     .name = "cuda",

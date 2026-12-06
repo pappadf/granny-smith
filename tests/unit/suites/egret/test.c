@@ -24,6 +24,7 @@
 
 #include "adb.h"
 #include "checkpoint.h"
+#include "object.h"
 #include "rtc.h"
 #include "via.h"
 
@@ -289,6 +290,7 @@ static egret_t *setup(void) {
     // stubs above never dereference it.
     egret_t *eg = egret_init((struct adb *)1, (struct scheduler *)1);
     ASSERT_TRUE(eg != NULL);
+    egret_object_class.life->power_on(eg); // the tick runs from power-on
     line_connect(egret_xcvr(eg), xcvr_in, NULL, NULL);
     pulse_connect(egret_sr_out(eg), sr_in, NULL);
     s_data_rx = eg;
@@ -464,8 +466,8 @@ TEST(test_a_new_command_supersedes_a_parked_reply) {
     egret_delete(eg);
 }
 
-// A load arms nothing: the construction armed the self-re-arming tick, and a
-// restore's event queue replaces whatever the build armed with the saved one
+// Neither the construction nor a load arms anything: the self-re-arming tick
+// is power_on's, and a restore's event queue is the saved one
 // (scheduler_restore_events), so a load adding its own would run two chains.
 TEST(test_restore_arms_no_events) {
     memset(s_events, 0, sizeof s_events);
@@ -475,6 +477,7 @@ TEST(test_restore_arms_no_events) {
     int built = 0;
     for (int i = 0; i < MAX_EVENTS; i++)
         built += s_events[i].live;
+    ASSERT_EQ_INT(0, built); // a construct arms nothing: the tick is power_on's
     egret_load(eg, (checkpoint_t *)1);
     int loaded = 0;
     for (int i = 0; i < MAX_EVENTS; i++)

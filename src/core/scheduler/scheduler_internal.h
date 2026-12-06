@@ -123,7 +123,7 @@ struct scheduler {
     double previous_time; // previous time in seconds
     // While the machine's blocks load (scheduler_freeze_queue): no load and no
     // restore step may post or cancel an event, because the queue is the
-    // scheduler's own block and replaces whatever is pending when it loads.
+    // scheduler's own block, loaded into the empty queue the build left.
     bool queue_frozen;
 
     double vbl_acc_error; // accumulated VBL timing error (seconds)

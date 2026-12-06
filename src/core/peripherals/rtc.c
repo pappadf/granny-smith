@@ -525,13 +525,8 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_
 
     LOG(1, "rtc_init: seconds=%u", rtc->seconds);
 
-    // Register event type for checkpointing
+    // Register event type for checkpointing; power_on arms it
     rtc->ev_one_second = scheduler_new_event_type(scheduler, rtc, "one_second", &one_second_interrupt);
-
-    // Arm the one-second interrupt ONCE, periodically.  A restore's event
-    // queue replaces it (scheduler_restore_events) with the saved one.
-    scheduler_new_cpu_event(rtc->scheduler, rtc->ev_one_second, 0, 0, 1000000000ULL, true);
-    LOG(1, "rtc_init: scheduled one-second interrupt");
 
     // Object-tree binding — instance_data is the rtc itself, so getters
     // can recover it without consulting cfg.  rtc.pram is its own child
@@ -693,8 +688,18 @@ static void rtc_class_life_load(void *self, checkpoint_t *cp) {
 static void rtc_class_life_reset(void *self) {
     rtc_deselect((rtc_t *)self);
 }
-static const object_life_t rtc_class_life = {
-    .save = rtc_class_life_save, .load = rtc_class_life_load, .reset = rtc_class_life_reset};
+// The one-second interrupt runs from power-on, ONCE, periodically: a power
+// cycle leaves the running one alone (a restored machine's is the
+// checkpoint's).
+static void rtc_class_life_power_on(void *self) {
+    rtc_t *rtc = self;
+    if (!has_event(rtc->scheduler, rtc->ev_one_second))
+        scheduler_new_cpu_event(rtc->scheduler, rtc->ev_one_second, 0, 0, 1000000000ULL, true);
+}
+static const object_life_t rtc_class_life = {.save = rtc_class_life_save,
+                                             .load = rtc_class_life_load,
+                                             .power_on = rtc_class_life_power_on,
+                                             .reset = rtc_class_life_reset};
 
 // Built by the engine (machine_build.h)
 static void *rtc_build_construct(struct object *self, const void *params, struct config *cfg) {

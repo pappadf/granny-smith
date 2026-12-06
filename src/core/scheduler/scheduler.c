@@ -694,7 +694,7 @@ struct scheduler *scheduler_init(const sched_cpu_if_t *cpu) {
 
 // Load a saved scheduler over one as built: the saved block, the transient
 // state derived from it (the governor, the effective CPI), then the event
-// queue, which replaces whatever the build armed.  The machine is built before
+// queue, into the empty queue the build left.  The machine is built before
 // any block loads, so every event type is registered.
 void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint) {
     // Restore the saved block from the checkpoint
@@ -928,15 +928,13 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
         return;
     }
 
-    // The saved queue is the whole of what is pending: an event the build
-    // armed (a timer a device starts at power-on) is not the checkpoint's,
-    // so the queue is emptied before the saved events go in.
-    for (event_t *e = s->cpu_events; e;) {
-        event_t *next = e->next;
-        event_free(e);
-        e = next;
+    // The saved queue is the whole of what is pending, and it goes into an
+    // empty one: a build arms no event (a device's timers are armed by its
+    // power_on, which a restored machine does not run), and no load posts.
+    if (!scheduler_queue_idle(s, "the event queue loads")) {
+        checkpoint_set_error(checkpoint);
+        return;
     }
-    s->cpu_events = NULL;
 
     // Everything below comes off disk, so it is checked, not asserted: a
     // release build compiles GS_ASSERT out.  A saved event whose type nothing
@@ -1173,6 +1171,15 @@ void scheduler_forget_source(struct scheduler *restrict s, void *source) {
         s->event_types[out++] = s->event_types[i];
     }
     s->num_event_types = out;
+}
+
+bool scheduler_queue_idle(const struct scheduler *s, const char *when) {
+    if (!s || !s->cpu_events)
+        return true;
+    for (const event_t *e = s->cpu_events; e; e = e->next)
+        LOG(0, "Error: %s with a '%s' event pending (a build arms no event)", when, e->type->event_name);
+    GS_ASSERTF(false, "the event queue is not empty when %s", when);
+    return false;
 }
 
 // Number of events currently queued.

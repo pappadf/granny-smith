@@ -1118,9 +1118,13 @@ machine exists, in any order with the other blocks:
 registered its types by then, so each saved event binds as it is read, by
 its source's object path (`machine_source_key`) and event name.  No load
 posts or cancels an event: the queue is frozen around the loads
-(`scheduler_freeze_queue`).  The queue the build armed (a device's first
-periodic event) is emptied first: the saved queue is the whole of what is
-pending.
+(`scheduler_freeze_queue`).  The queue it loads into is empty: no construct,
+connect or load posts an event, and the timers a device runs from power-on
+(its first periodic event) are armed by its `power_on`, which a restored
+machine does not run.  A non-empty queue at that point is asserted
+(`scheduler_queue_idle`) and refuses the restore, so the saved queue is the
+whole of what is pending.  The same check runs when a machine is built,
+before it powers on.
 
 - It is matched by `(source path, event_name)` against the live `event_types`
   registry.
