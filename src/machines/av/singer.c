@@ -1238,17 +1238,21 @@ struct object *av_singer_audioin_object(av_singer_t *self) {
     return self ? self->ain_object : NULL;
 }
 
-// Built by the engine (machine_build.h): the frame engine, its block keyed
-// by its node.
-MACHINE_PART_SAVE(av_singer_checkpoint, av_singer_t)
-MACHINE_PART_LOAD_EXTERN(av_singer, av_singer_load, av_singer_t)
+// Built by the engine (machine_build.h): the frame engine.  Its node's class
+// is the shared sound surface's, so its block is these operations' (keyed by
+// its node).
 static void *singer_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
-    av_singer_t *s = av_singer_init(cfg);
-    if (s)
-        machine_part_node(cfg, machine_build_checkpoint(), self, av_singer_checkpoint_part, part_load_av_singer, s);
-    return s;
+    (void)self;
+    return av_singer_init(cfg);
 }
+static void singer_life_save(void *self, checkpoint_t *cp) {
+    av_singer_checkpoint((av_singer_t *)self, cp);
+}
+static void singer_life_load(void *self, checkpoint_t *cp) {
+    av_singer_load((av_singer_t *)self, cp);
+}
+static const object_life_t singer_life = {.save = singer_life_save, .load = singer_life_load};
 static void singer_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
     av_singer_delete(state);
@@ -1258,4 +1262,5 @@ void av_singer_set_psc(av_singer_t *s, av_psc_t *psc) {
         s->psc = psc;
 }
 
-const object_build_ops_t av_singer_build_ops = {.construct = singer_build_construct, .destroy = singer_build_destroy};
+const object_build_ops_t av_singer_build_ops = {
+    .construct = singer_build_construct, .destroy = singer_build_destroy, .life = &singer_life};

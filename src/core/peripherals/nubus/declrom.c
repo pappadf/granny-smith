@@ -15,6 +15,7 @@
 #include "checkpoint.h"
 #include "gsvrom.h"
 #include "log.h"
+#include "machine_profile.h" // machine_build_fail
 #include "vrom.h" // content identification + the platform-fed offer registry
 
 #include <stdint.h>
@@ -1071,7 +1072,7 @@ static void seat_substitute(nubus_card_t *card, const nubus_card_kind_t *kind, c
 }
 
 bool declrom_seat(nubus_card_t *card, const nubus_card_kind_t *kind, const slot_opts_t *opts,
-                  const rom_image_t *restored, checkpoint_t *cp) {
+                  const rom_image_t *restored) {
     if (!card || !kind || !opts || !kind->declrom_bus_size)
         return false;
     card->declrom = calloc(1, kind->declrom_bus_size);
@@ -1093,11 +1094,12 @@ bool declrom_seat(nubus_card_t *card, const nubus_card_kind_t *kind, const slot_
         return true;
     }
     if (kind->declrom_falls_back) {
-        // The machine around the card stays whole, and a restore fails on
-        // the checkpoint's error
+        // The machine around the card stays whole; a build whose description
+        // carried the ROM's bytes (a restore's) fails, since the card it
+        // describes is not the one that would run
         LOG(0, "slot $%X: %s: the declaration ROM could not be loaded; running the substitute", card->slot, name);
-        if (cp)
-            checkpoint_set_error(cp);
+        if (restored && restored->data)
+            machine_build_fail("a card's declaration ROM is not the one its description carries");
         card->substitute = true;
         seat_substitute(card, kind, opts);
         return true;

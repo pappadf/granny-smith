@@ -628,19 +628,19 @@ static const member_t ata_members[] = {
 
 // ---- built by the engine (machine_build.h) -------------------------------------
 
-// Its block: the ATAPI back end and both cells.
+// Its block: both cells.  The ATAPI back end (machine.atapi) is an object
+// with a block of its own.
 static void ata_life_save(void *self, checkpoint_t *cp) {
     gos_ata_t *a = self;
-    scsi_checkpoint(a->atapi, cp);
     for (int c = 0; c < 2; c++)
         ata_checkpoint_save(&a->ata[c], cp);
 }
 
-// Load the ATAPI back end and both cells over the ones built: each cell's
-// enable (its saved `enabled`) already follows the feature-control word.
+// Load both cells over the ones built: each cell's enable (its saved
+// `enabled`) already follows the feature-control word.  The ATAPI back end
+// (machine.atapi) loads its own block.
 static void ata_life_load(void *self, checkpoint_t *cp) {
     gos_ata_t *a = self;
-    scsi_load(a->atapi, cp);
     for (int c = 0; c < 2; c++)
         ata_checkpoint_restore(&a->ata[c], cp, config_images(a->cfg));
 }

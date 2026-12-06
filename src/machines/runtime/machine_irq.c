@@ -22,10 +22,7 @@ int machine_irq_update(config_t *cfg, const machine_irq_route_t *routes, int sou
     return ipl;
 }
 
-void machine_irq_cold_reset(config_t *cfg, checkpoint_t *cp) {
-    // On a restore the devices and the irq part already hold the state
-    if (cp)
-        return;
+void machine_irq_cold_reset(config_t *cfg) {
     cfg->rt.irq = 0;
     cpu_set_ipl(cfg->cpu, 0);
 }

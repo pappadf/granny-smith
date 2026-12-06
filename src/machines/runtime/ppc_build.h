@@ -8,9 +8,8 @@
 // behavioral Cuda on that VIA1.  The 68k twin is m68k_board_core_children /
 // _construct / _connect (m68k_board.c).
 //
-// Each step registers its checkpoint parts as it builds them, with the same
-// names in the same order the families used, so a checkpoint's layout is
-// unchanged (machine_parts.h).  What differs per family is data: the page
+// Each object's checkpoint block is its class's, keyed by its path
+// (checkpoint_blocks.h).  What differs per family is data: the page
 // filler, CPI, the timebase rate, the board's PVR/HID1 straps, the SCC RTxC
 // clock and the VIA1 / SCC callbacks.
 

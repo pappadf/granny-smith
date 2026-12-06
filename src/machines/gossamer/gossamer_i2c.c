@@ -375,10 +375,11 @@ static void *i2c_build_construct(struct object *self, const void *params, config
     bus->perch = machine_built_child(cfg, self, "personality_id");
     bus->tda7433 = machine_built_child(cfg, self, "audio_processor");
     gos_i2c_init(bus, cfg);
-    machine_part_node(cfg, machine_build_checkpoint(), self, i2c_life_save, i2c_life_load, bus);
     return bus;
 }
 // Cuda's I2C bus on Gossamer: the DIMMs' SPD EEPROMs, the personality card's
 // ID EEPROM and the audio processor.
+// The bus's class is the shared i2c_bus: its block is these operations'.
+static const object_life_t i2c_life = {.save = i2c_life_save, .load = i2c_life_load};
 const object_build_ops_t gos_i2c_build_ops = {
-    .children = i2c_build_children, .construct = i2c_build_construct, .destroy = i2c_free_destroy};
+    .children = i2c_build_children, .construct = i2c_build_construct, .destroy = i2c_free_destroy, .life = &i2c_life};

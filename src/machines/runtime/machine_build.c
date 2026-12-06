@@ -6,10 +6,10 @@
 
 #include "machine_build.h"
 
+#include "checkpoint_blocks.h"
 #include "gs_assert.h"
 #include "log.h"
 #include "machine_checkpoint.h" // machine_indexed_put, the indexed collections
-#include "machine_parts.h"
 #include "machine_profile.h" // machine_object
 
 #include <stdio.h>
@@ -57,7 +57,6 @@ static bool child_path(char *out, const char *parent, const char *name, int inde
 }
 
 static const char *s_failed; // why a construct failed, NULL while none has
-static checkpoint_t *s_cp; // the build's checkpoint: a restore's, NULL for a new machine
 static bool s_running; // a build is in progress
 
 config_t *machine_build_config(void) {
@@ -148,17 +147,7 @@ static void build_object(config_t *cfg, struct object *parent, struct object *em
         machine_indexed_put(cfg, parent, collection, index, o);
     else
         object_attach(parent, o);
-    void *state = build_at(cfg, at, o, ops, object_params(o));
-    if (!state)
-        return;
-    // An object whose class saves a block is a part of the checkpoint, keyed
-    // by its path.  Its power-on waits for the whole machine (machine_build).
-    // The class is the node's as its construct left it: a device that makes
-    // its node another class (a SCSI bus that a 53C96 drives) registers its
-    // own blocks.
-    const class_desc_t *now = object_class(o);
-    if (now->life && now->life->save && now->life->load)
-        machine_part_node(cfg, s_cp, o, now->life->save, now->life->load, object_data(o));
+    build_at(cfg, at, o, ops, object_params(o));
 }
 
 // Emit one child, or describe it in a dry run.  `place`: where the family
@@ -175,7 +164,7 @@ static void emit(struct object_emit *e, const char *place, const char *name, con
         }
         if (!child_path(child.path, place ? placed : e->path, collection ? collection : name, collection ? index : -1))
             return;
-        e->describe(e->ud, child.path, cls, params);
+        e->describe(e->ud, child.path, cls, ops && ops->life ? ops->life : cls ? cls->life : NULL, params);
         if (ops && ops->children)
             ops->children(params, &child);
         return;
@@ -246,8 +235,9 @@ struct consistency {
     int at;
     bool ok;
 };
-static void consistency_one(void *ud, const char *path, const class_desc_t *cls, const void *params) {
-    (void)params;
+static void consistency_one(void *ud, const char *path, const class_desc_t *cls, const object_life_t *life,
+                            const void *params) {
+    (void)params, (void)life;
     struct consistency *c = ud;
     if (!c->ok)
         return;
@@ -273,14 +263,10 @@ static void consistency_pass(config_t *cfg, const object_build_ops_t *family, co
 }
 #endif
 
-int machine_build(config_t *cfg, checkpoint_t *cp, const object_build_ops_t *family, const void *params) {
+int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *family, const void *params) {
     GS_ASSERTF(!s_running, "machine_build while another machine is being built");
     s_running = true;
     s_failed = NULL;
-    s_cp = cp;
-    // The media first: a drive's block names the image it held by its place
-    // in the media list, so the media load before any drive does
-    machine_part_images(cfg, cp);
     // The root step: the machine node exists; its construct's result is the
     // family's state, the machine's context
     void *state = build_at(cfg, -1, machine_object(), family, params);
@@ -289,7 +275,7 @@ int machine_build(config_t *cfg, checkpoint_t *cp, const object_build_ops_t *fam
     // A new machine powers on once it is built and connected: each object's
     // volatile state, in construction order (a power_on writes only its own
     // object's state and drives no line, so the order is not load-bearing)
-    for (int i = 0; !cp && !s_failed && i < cfg->n_built; i++) {
+    for (int i = 0; !restoring && !s_failed && i < cfg->n_built; i++) {
         struct object *o = cfg->built[i].node;
         const class_desc_t *cls = o ? object_class(o) : NULL;
         if (cls && cls->life && cls->life->power_on && object_data(o))
@@ -306,13 +292,67 @@ int machine_build(config_t *cfg, checkpoint_t *cp, const object_build_ops_t *fam
     }
     s_running = false;
     s_failed = NULL;
-    s_cp = NULL;
     return rc;
 }
 
-checkpoint_t *machine_build_checkpoint(void) {
-    GS_ASSERTF(s_running, "machine_build_checkpoint outside a build");
-    return s_running ? s_cp : NULL;
+// --- The machine's blocks ---------------------------------------------------
+
+// The life that saves object `o`'s block (checkpoint_blocks.h): the build
+// operations' where they carry one (a shared class's object, called with what
+// its construct made), else its class's, called with its data.
+static const object_life_t *engine_block_life(void *ctx, struct object *o, void **self) {
+    config_t *cfg = ctx;
+    for (int i = 0; i < cfg->n_built; i++) {
+        const struct machine_built *b = &cfg->built[i];
+        if (b->node == o && b->ops && b->ops->life) {
+            *self = b->state;
+            return b->ops->life;
+        }
+    }
+    const class_desc_t *cls = object_class(o);
+    *self = object_data(o);
+    return cls ? cls->life : NULL;
+}
+
+void machine_save_blocks(config_t *cfg, checkpoint_t *cp) {
+    checkpoint_blocks_save(machine_object(), cp, engine_block_life, cfg);
+}
+
+void machine_load_blocks(config_t *cfg, checkpoint_t *cp) {
+    checkpoint_blocks_load(machine_object(), cp, engine_block_life, cfg);
+}
+
+// --- Event sources ----------------------------------------------------------
+
+struct source_find {
+    config_t *cfg;
+    const void *source;
+    struct object *hit;
+};
+
+// The first object, in the walk's order, whose data or built state is the
+// source.
+static bool source_visit(struct object *o, const member_t *via, const char *path, bool basic, bool first, void *ud) {
+    (void)via, (void)path, (void)basic, (void)first;
+    struct source_find *f = ud;
+    if (f->hit)
+        return false;
+    if (object_data(o) == f->source || machine_built_state(f->cfg, o) == f->source) {
+        f->hit = o;
+        return false;
+    }
+    return true;
+}
+
+bool machine_source_key(void *ctx, void *source, char *buf, size_t size) {
+    struct source_find f = {.cfg = ctx, .source = source};
+    if (!f.cfg || !source)
+        return false;
+    object_walk(machine_object(), &(object_visitor_t){.object = source_visit}, &f);
+    if (!f.hit)
+        return false;
+    object_compute_path(f.hit, buf, size);
+    return buf[0] != '\0';
 }
 
 void *machine_built_state(config_t *cfg, struct object *node) {
@@ -387,9 +427,9 @@ struct validate {
 
 // One object a build would make: a class that saves a block must find its
 // block in the index, and the block must be one the class can read.
-static void validate_one(void *ud, const char *path, const class_desc_t *cls, const void *params) {
+static void validate_one(void *ud, const char *path, const class_desc_t *cls, const object_life_t *life,
+                         const void *params) {
     struct validate *v = ud;
-    const object_life_t *life = cls ? cls->life : NULL;
     if (!life || !life->save || !life->load)
         return;
     if (!checkpoint_has_part(v->cp, path)) {

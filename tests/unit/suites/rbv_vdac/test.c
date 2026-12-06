@@ -48,7 +48,7 @@ static nubus_card_t make_card(void) {
     slot_opts_t opts;
     memset(&opts, 0, sizeof opts);
     opts.sense = 6;
-    ASSERT_EQ_INT(0, card.ops->init(&card, NULL, NULL, &opts));
+    ASSERT_EQ_INT(0, card.ops->init(&card, NULL, &opts));
     return card;
 }
 

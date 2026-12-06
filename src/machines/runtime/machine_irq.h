@@ -40,8 +40,9 @@ static inline int machine_irq_resolve_ipl(const machine_irq_route_t *routes, uin
 // reschedule; returns the new IPL.
 int machine_irq_update(struct config *cfg, const machine_irq_route_t *routes, int source, bool active);
 
-// A cold boot starts with no source active and the IPL at 0; a restore keeps
-// the checkpoint's (machine.interrupt_router's block), so this does nothing then.
-void machine_irq_cold_reset(struct config *cfg, checkpoint_t *cp);
+// A built machine starts with no source active and the IPL at 0 (a family's
+// connect); a restore then loads the checkpoint's (machine.interrupt_router's
+// block, the CPU's).
+void machine_irq_cold_reset(struct config *cfg);
 
 #endif // GS_MACHINES_RUNTIME_MACHINE_IRQ_H

@@ -1397,7 +1397,6 @@ static void lisa_children(const void *params, struct object_emit *e) {
 // the MMU's I/O decode of each, and the lines among them.
 static void *lisa_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
-    checkpoint_t *checkpoint = machine_build_checkpoint();
     const lisa_board_desc_t *board = lisa_board_of(cfg);
     lisa_state_t *ls = (lisa_state_t *)calloc(1, sizeof(lisa_state_t));
     if (!ls) {
@@ -1445,12 +1444,11 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
     lisa_mmu_map_io(ls->mmu, 0xDD81, 16 * 2, &lisa_via_iface, &ls->via1_map);
     lisa_mmu_map_io(ls->mmu, board->via2_base, board->via2_len, &lisa_via_iface, &ls->via2_map);
 
-    // COPS keyboard/mouse/clock/power microcontroller on VIA1 port A.  A
-    // fresh machine's COPS starts with CRDY ready and toggling; a restore's
-    // comes back with its block and the scheduler's queue.
+    // COPS keyboard/mouse/clock/power microcontroller on VIA1 port A,
+    // starting with CRDY ready and toggling (a restore's comes back with its
+    // block and the scheduler's queue, which replaces the build's).
     cops_set_via(ls->cops, ls->via1);
-    if (!checkpoint)
-        cops_power_on(ls->cops);
+    cops_power_on(ls->cops);
     // The COPS latches a command on every write that drives port A whole,
     // the same byte twice included: a written pulse, not a level.
     via_set_port_written(ls->via1, 0, cops_via_written, ls->cops);
@@ -1489,10 +1487,9 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
     // callback (lisa_via2_output), data via the port-A hooks, BSY back to PB1/CA1.
     lisa_profile_set_bsy(ls->profile, lisa_profile_bsy, cfg);
     via_set_porta_hooks(ls->via2, lisa_profile_porta_read_cb, lisa_profile_porta_write_cb, cfg);
-    // OCD/ and BSY at a fresh machine's levels (no disk yet); a restore's are
-    // in VIA2's block
-    if (!checkpoint)
-        lisa_profile_update_lines(cfg);
+    // OCD/ and BSY at a machine's levels with no disk yet (a restore's are in
+    // VIA2's block, loaded after the build)
+    lisa_profile_update_lines(cfg);
 
     // Z8530 SCC (reused as-is).  Its chip select is the whole Serial Ports
     // Control block, physical $00D000-$00D3FF (Lisa Hardware Manual 1983,
@@ -1538,7 +1535,6 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
 // the VIAs' ports, the AppleTalk cable and the ImageWriter on the SCC, the
 // cold-boot IRQ state.
 static void lisa_connect(struct object *self, config_t *cfg) {
-    checkpoint_t *checkpoint = machine_build_checkpoint();
     lisa_state_t *ls = lisa_st(cfg);
     via_set_handlers(ls->via1, lisa_via1_output, lisa_via_shift_out, lisa_via1_irq, cfg);
     via_set_handlers(ls->via2, lisa_via2_output, lisa_via_shift_out, lisa_via2_irq, cfg);
@@ -1547,7 +1543,7 @@ static void lisa_connect(struct object *self, config_t *cfg) {
     // parameter memory to seed AppleTalk's on/off state into, so the profile
     // has no AppleTalk option: the cable is always in.
     machine_serial_connect(cfg, self, ls->scc, true);
-    machine_irq_cold_reset(cfg, checkpoint);
+    machine_irq_cold_reset(cfg);
 }
 
 // The family's state goes first; the engine then destroys the chips it

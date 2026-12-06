@@ -307,9 +307,8 @@ static void power_on_registers(toby_t *t) {
     t->blanked = 1;
 }
 
-static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const slot_opts_t *opts) {
+static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts) {
     (void)cfg;
-    (void)cp;
     (void)opts;
     toby_t *t = calloc(1, sizeof *t);
     if (!t)

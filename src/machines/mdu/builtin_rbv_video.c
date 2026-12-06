@@ -153,7 +153,7 @@ static void rbv_video_apply_clut_window(rbv_video_priv_t *p) {
 
 // === Card vtable ============================================================
 
-static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const slot_opts_t *opts) {
+static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts) {
     rbv_video_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
         return -1;
@@ -203,12 +203,12 @@ static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const 
     card->priv = p;
 
     // The IIci and IIsi scan out of main RAM: a board fact, so it is taken
-    // here, before the card's checkpoint part is read -- a card that does not
-    // own its buffer has no VRAM in its block.  A cold boot blanks the screen;
-    // a restore's RAM image already holds it.
+    // here, before the card's block is read -- a card that does not own its
+    // buffer has no VRAM in its block.  The screen starts blank; a restore's
+    // RAM block then holds the live one.
     const nubus_slot_decl_t *decl = card->decl;
     if (decl && decl->fb_in_ram)
-        builtin_rbv_video_set_framebuffer(card, ram_native_pointer(cfg->memory_map, 0), 0, /*blank*/ cp == NULL);
+        builtin_rbv_video_set_framebuffer(card, ram_native_pointer(cfg->memory_map, 0), 0, /*blank*/ true);
     return 0;
 }
 
@@ -335,8 +335,8 @@ void builtin_rbv_video_set_framebuffer(nubus_card_t *card, uint8_t *aperture, ui
     // a white screen (zeroed DRAM is white at 1 bpp) while every other machine
     // comes up black.  Only the screen the renderer scans out is touched, and
     // only before the guest has run; the ROM's RAM test writes and reads back
-    // its own patterns over this either way.  A checkpoint restore skips it:
-    // the RAM image it has loaded (or is about to) holds the live screen.
+    // its own patterns over this either way.  A restore's RAM block, loaded
+    // after the build, holds the live screen.
     if (blank)
         display_blank_raster(&p->display);
     p->display.fb_dirty = true;

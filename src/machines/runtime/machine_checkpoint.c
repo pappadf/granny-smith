@@ -11,7 +11,6 @@
 #include "appletalk.h"
 #include "asc.h"
 #include "checkpoint.h"
-#include "checkpoint_images.h"
 #include "chip_classes.h"
 #include "consistency.h"
 #include "cpu.h"
@@ -41,22 +40,6 @@
 #include "via.h"
 
 #include <string.h>
-
-// The shared part-save adapters (machine_checkpoint.h): one typed call each,
-// for the chips whose class does not carry its own lifecycle yet.
-MACHINE_PART_SAVE_EXTERN(scc, scc_checkpoint, scc_t)
-MACHINE_PART_LOAD_EXTERN(scc, scc_load, scc_t)
-MACHINE_PART_LOAD_EXTERN(via, via_load, via_t)
-MACHINE_PART_SAVE_EXTERN(asc, asc_checkpoint, asc_t)
-MACHINE_PART_LOAD_EXTERN(asc, asc_load, asc_t)
-MACHINE_PART_SAVE_EXTERN(sound, sound_checkpoint, sound_t)
-MACHINE_PART_LOAD_EXTERN(sound, sound_load, sound_t)
-MACHINE_PART_SAVE_EXTERN(scsi96, scsi_53c96_checkpoint, scsi_53c96_t)
-MACHINE_PART_LOAD_EXTERN(scsi96, scsi_53c96_load, scsi_53c96_t)
-MACHINE_PART_SAVE_EXTERN(sonic, sonic_checkpoint, sonic_t)
-MACHINE_PART_LOAD_EXTERN(sonic, sonic_load, sonic_t)
-MACHINE_PART_SAVE_EXTERN(mesh, mesh_checkpoint, mesh_t)
-MACHINE_PART_LOAD_EXTERN(mesh, mesh_load, mesh_t)
 
 // A Macintosh print job's title: the foreground application's name, the
 // Pascal string in the low-memory global CurApName ($910, 32 bytes).
@@ -116,10 +99,10 @@ void machine_serial_connect(config_t *cfg, struct object *machine, scc_t *scc, b
                                  scc_port_ready_copy(scc, ch), "printer -> SCC port ready");
         }
     }
-    // A fresh boot plugs in the configuration's printer (a restore keeps the
-    // checkpoint's): on the port AppleTalk leaves free -- the modem port while
-    // it is active, else the printer port; the Lisa's Serial A
-    const char *choice = machine_build_checkpoint() ? NULL : machine_build_opts_option(&cfg->build_opts, "imagewriter");
+    // The configuration's printer, plugged in on the port AppleTalk leaves
+    // free -- the modem port while it is active, else the printer port; the
+    // Lisa's Serial A.  A restore's printer block replaces it.
+    const char *choice = machine_build_opts_option(&cfg->build_opts, "imagewriter");
     if (printer && choice && strcmp(choice, "none") != 0) {
         const char *atalk = machine_build_opts_option(&cfg->build_opts, "appletalk");
         bool atalk_active = !atalk || strcmp(atalk, "inactive") != 0;
@@ -178,19 +161,9 @@ const class_desc_t irq_router_class = {
     .life = &irq_router_life,
 };
 
-MACHINE_PART_SAVE(mac_checkpoint_save_images, config_t)
-
-// The image list, loaded over the (empty) one a build has.
-static void part_load_images(void *obj, checkpoint_t *cp) {
-    mac_checkpoint_restore_images((config_t *)obj, cp);
-}
-
-void machine_part_images(config_t *cfg, checkpoint_t *cp) {
-    machine_part_blocks(cfg, cp, mac_checkpoint_save_images_part, part_load_images, cfg);
-}
-
 // Built by the engine (machine_build.h): the transceiver and its bus, whose
-// block is the bus node's.  The board connects its VIA (adb_set_via).
+// block is the bus node's (its class's).  The board connects its VIA
+// (adb_set_via).
 static void *adb_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)params;
     adb_t *adb = adb_init(NULL, cfg->scheduler);
@@ -199,7 +172,6 @@ static void *adb_build_construct(struct object *self, const void *params, struct
         adb_delete(adb);
         return NULL;
     }
-    machine_part_object(cfg, machine_build_checkpoint(), bus);
     return adb;
 }
 static void adb_build_destroy(void *state, struct config *cfg) {
@@ -208,9 +180,11 @@ static void adb_build_destroy(void *state, struct config *cfg) {
 }
 const object_build_ops_t machine_adb_build_ops = {.construct = adb_build_construct, .destroy = adb_build_destroy};
 
-// Built by the engine (machine_build.h): the sound block, its block keyed by
-// its node (machine.sound).  The board connects its VIA and its interrupt.
+// Built by the engine (machine_build.h): the sound block, keyed by its node
+// (machine.sound), whose class is the shared sound surface's: its block is
+// these operations'.  The board connects its VIA and its interrupt.
 static void *asc_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
     const asc_params_t *p = params;
     asc_t *asc = asc_init(cfg->scheduler);
     if (!asc)
@@ -220,14 +194,21 @@ static void *asc_build_construct(struct object *self, const void *params, struct
     if (p->fifo_only)
         asc_set_fifo_only(asc); // no wavetable, always draining
     asc_set_mix(asc, p->mix); // the board's speaker fold (not checkpointed)
-    machine_part_node(cfg, machine_build_checkpoint(), self, part_save_asc, part_load_asc, asc);
     return asc;
 }
 static void asc_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
     asc_delete(state);
 }
-const object_build_ops_t machine_asc_build_ops = {.construct = asc_build_construct, .destroy = asc_build_destroy};
+static void asc_life_save(void *self, checkpoint_t *cp) {
+    asc_checkpoint((asc_t *)self, cp);
+}
+static void asc_life_load(void *self, checkpoint_t *cp) {
+    asc_load((asc_t *)self, cp);
+}
+static const object_life_t asc_life = {.save = asc_life_save, .load = asc_life_load};
+const object_build_ops_t machine_asc_build_ops = {
+    .construct = asc_build_construct, .destroy = asc_build_destroy, .life = &asc_life};
 
 // Built by the engine (machine_build.h): the companion, with the ADB bus it
 // services as its child (its block keyed under the companion's node).  Its
@@ -248,7 +229,7 @@ static void *companion_build_construct(struct object *self, const void *params, 
     else
         egret_attach_object(chip, object_parent(self));
     if (adb)
-        machine_part_object(cfg, machine_build_checkpoint(), adb_attach_bus(adb, self));
+        adb_attach_bus(adb, self); // its block is the bus node's
     return chip;
 }
 // The companion goes before the ADB bus it services
@@ -285,7 +266,7 @@ static void *iop_build_construct(struct object *self, const void *params, struct
             return NULL;
         }
         iop_swim_attach_adb(iop, adb); // ADB is driven through IOP slot 3
-        machine_part_object(cfg, machine_build_checkpoint(), adb_attach_bus(adb, self));
+        adb_attach_bus(adb, self); // its block is the bus node's
     }
     return iop;
 }
@@ -297,20 +278,6 @@ static void iop_build_destroy(void *state, struct config *cfg) {
     adb_delete(adb);
 }
 const object_build_ops_t machine_iop_build_ops = {.construct = iop_build_construct, .destroy = iop_build_destroy};
-
-// Register a SCSI controller chip on its bus (see the header).
-void machine_part_scsi_chip(config_t *cfg, checkpoint_t *cp, scsi_t *bus, const char *chip, machine_part_save_fn save,
-                            machine_part_load_fn load, void *obj) {
-    struct object *ctl = scsi_object(bus);
-    if (strcmp(chip, "ncr53c96") == 0) {
-        object_set_class(ctl, &ncr53c96_class);
-        object_set_data(ctl, obj); // the node is the chip
-    } else
-        scsi_set_controller_class(bus, chip);
-    // The bus's block is the bus node's, the chip's the controller node's
-    machine_part_rekey(cfg, ctl, scsi_bus_object(bus));
-    machine_part_node(cfg, cp, ctl, save, load, obj);
-}
 
 // machine.board as the engine builds it (see the header): its data the
 // machine's configuration.
@@ -401,14 +368,9 @@ void machine_node_move(struct object *node, struct object *parent, const char *n
 }
 
 // Built by the engine (machine_build.h): a bus named by its node, with its
-// configured CD-ROM drives, and its 5380 when the board has one.
-// A bus's checkpoint block, where its node's class does not carry it (a card's
-// bus, a 53C96's): the bus and its drives.
-MACHINE_PART_SAVE(scsi_checkpoint, scsi_t)
-static void scsi_load_part(void *obj, checkpoint_t *cp) {
-    scsi_load((scsi_t *)obj, cp);
-}
-
+// configured CD-ROM drives, and its 5380 when the board has one.  A 53C96 or
+// a MESH that drives the bus takes the controller node (its class's block is
+// the bus and the chip).
 static void *scsi_bus_build_construct(struct object *self, const void *params, struct config *cfg) {
     const machine_scsi_params_t *p = params;
     scsi_t *bus = machine_scsi_bus_init(cfg, p->bus_id ? p->bus_id : object_name(self));
@@ -418,17 +380,16 @@ static void *scsi_bus_build_construct(struct object *self, const void *params, s
         scsi_5380_attach(bus);
     else if (p->ncr53c96_hz) {
         // The 53C96 is the protocol front-end driving the bus through the
-        // external-initiator API: its block is the bus node's, the bus's
-        // own the `bus` node's (machine_part_scsi_chip)
+        // external-initiator API: the controller node is the chip's, its
+        // block the bus and the chip (ncr53c96_class)
         scsi_53c96_t *chip = scsi_53c96_init(cfg->scheduler, p->ncr53c96_hz);
         if (!chip) {
             scsi_delete(bus);
             return NULL;
         }
-        checkpoint_t *cp = machine_build_checkpoint();
+        object_set_class(scsi_object(bus), &ncr53c96_class);
+        object_set_data(scsi_object(bus), chip); // the node is the chip
         scsi_53c96_attach_bus(chip, bus); // the chip is the bus's parent
-        machine_part_node(cfg, cp, scsi_bus_object(bus), scsi_checkpoint_part, scsi_load_part, bus);
-        machine_part_scsi_chip(cfg, cp, bus, "ncr53c96", part_save_scsi96, part_load_scsi96, chip);
         if (p->bus_master)
             scsi_53c96_set_bus_master(chip, true);
     } else if (p->mesh) {
@@ -438,10 +399,8 @@ static void *scsi_bus_build_construct(struct object *self, const void *params, s
             scsi_delete(bus);
             return NULL;
         }
-        checkpoint_t *cp = machine_build_checkpoint();
+        object_set_class(scsi_object(bus), &mesh_class);
         mesh_attach_bus(chip, bus); // the chip is the bus's parent
-        machine_part_node(cfg, cp, scsi_bus_object(bus), scsi_checkpoint_part, scsi_load_part, bus);
-        machine_part_scsi_chip(cfg, cp, bus, "mesh", part_save_mesh, part_load_mesh, chip);
     }
     return bus;
 }

@@ -39,7 +39,7 @@ typedef struct mdu_board {
     // The board's own construction once the engine built its devices:
     // straps, the RBV's wiring, the MMU (+ any 2-bank), NuBus video,
     // mdu_io_bind, bus-error range and the memory layout.
-    int (*build_devices)(config_t *cfg, checkpoint_t *cp);
+    int (*build_devices)(config_t *cfg);
 } mdu_board_t;
 
 // The one MDU+RBV-family substrate (IIci + IIsi).

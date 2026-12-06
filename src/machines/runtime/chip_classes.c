@@ -13,6 +13,7 @@
 #include "object.h"
 #include "scsi.h"
 #include "scsi_53c96.h"
+#include "scsi_mesh.h"
 
 // === dbdma ==================================================================
 
@@ -54,13 +55,54 @@ static void ncr53c96_life_reset(void *self) {
     if (bus)
         scsi_reset_pin(bus);
 }
-static const object_life_t ncr53c96_life = {.reset = ncr53c96_life_reset};
+// The bus it drives (its targets, the selection), then the chip: one block,
+// as the 5380's holds its bus.  A chip with no bus saves itself alone.
+static void ncr53c96_life_save(void *self, checkpoint_t *cp) {
+    scsi_t *bus = scsi_53c96_bus((scsi_53c96_t *)self);
+    if (bus)
+        scsi_checkpoint(bus, cp);
+    scsi_53c96_checkpoint((scsi_53c96_t *)self, cp);
+}
+static void ncr53c96_life_load(void *self, checkpoint_t *cp) {
+    scsi_t *bus = scsi_53c96_bus((scsi_53c96_t *)self);
+    if (bus)
+        scsi_load(bus, cp);
+    scsi_53c96_load((scsi_53c96_t *)self, cp);
+}
+static const object_life_t ncr53c96_life = {
+    .save = ncr53c96_life_save, .load = ncr53c96_life_load, .reset = ncr53c96_life_reset};
 
 const class_desc_t ncr53c96_class = {
     .life = &ncr53c96_life,
     .name = "ncr53c96",
     .role = "scsi_controller",
     .doc = "The NCR 53C9x SCSI controller and the bus it drives",
+};
+
+// === mesh ===================================================================
+
+// The node's data is the bus MESH drives: its block is the bus and then the
+// chip, as a 5380's holds its bus.  The bus is on the board's /RESET net.
+static void mesh_life_save(void *self, checkpoint_t *cp) {
+    scsi_t *bus = self;
+    scsi_checkpoint(bus, cp);
+    mesh_checkpoint((mesh_t *)scsi_controller(bus), cp);
+}
+static void mesh_life_load(void *self, checkpoint_t *cp) {
+    scsi_t *bus = self;
+    scsi_load(bus, cp);
+    mesh_load((mesh_t *)scsi_controller(bus), cp);
+}
+static void mesh_life_reset(void *self) {
+    scsi_reset_pin((scsi_t *)self);
+}
+static const object_life_t mesh_life = {.save = mesh_life_save, .load = mesh_life_load, .reset = mesh_life_reset};
+
+const class_desc_t mesh_class = {
+    .life = &mesh_life,
+    .name = "mesh",
+    .role = "scsi_controller",
+    .doc = "The MESH SCSI controller cell and the bus it drives",
 };
 
 // === i2c_bus ================================================================

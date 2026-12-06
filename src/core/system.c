@@ -29,7 +29,6 @@
 #include "image_wrap.h"
 #include "keyboard.h"
 #include "log.h"
-#include "machine_parts.h"
 #include "machine_profile.h"
 #include "media_ejected.h"
 #include "memory.h"
@@ -1109,7 +1108,7 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // tear down whatever was made and report the failure, leaving no
     // machine.  Every teardown tolerates a partially-constructed machine,
     // which is what makes this safe here.
-    int built = machine_build(cfg, checkpoint, profile->substrate->build,
+    int built = machine_build(cfg, checkpoint != NULL, profile->substrate->build,
                               &(machine_build_params_t){.profile = profile, .opts = &cfg->build_opts});
     if (built != 0) {
         LOG(0, "Error: failed to construct %s", profile->name);
@@ -1162,7 +1161,8 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     if (checkpoint) {
         cfg->restore_media = opts->media;
         scheduler_freeze_queue(cfg->scheduler, true);
-        machine_parts_load(cfg, checkpoint);
+        mac_checkpoint_restore_images(cfg, checkpoint);
+        machine_load_blocks(cfg, checkpoint);
         scheduler_freeze_queue(cfg->scheduler, false);
         cfg->restore_media = NULL;
         // Nothing runs after the loads: every receiver's copy of a line is
@@ -1345,7 +1345,6 @@ void system_destroy(config_t *config) {
     global_emulator = NULL;
 
     machine_nodes_destroy(config);
-    machine_parts_free(config);
     consistency_free(config);
     free(config);
 }
@@ -1792,10 +1791,11 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
         return STATUS_E_IO;
     }
 
-    // What the machine is, then every part of it, each under its name
-    // (machine_parts.h).
+    // What the machine is, then the block of every object of it that has
+    // one, each under its path (checkpoint_blocks.h).
     write_description(global_emulator, checkpoint);
-    machine_parts_save(global_emulator, checkpoint);
+    machine_save_blocks(global_emulator, checkpoint);
+    mac_checkpoint_save_images(global_emulator, checkpoint);
 
     if (checkpoint_has_error(checkpoint)) {
         LOG_WITH(log_register_category("ckpt"), 0, "Error: failed to write checkpoint");

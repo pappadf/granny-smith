@@ -68,7 +68,7 @@ typedef struct nubus_card_ops {
     // slot's seat (never NULL; empty fields mean the card's defaults): its
     // video mode, custom geometry, declaration-ROM file, whether it runs the
     // substitute ROM, and the monitor on its connector.
-    int (*init)(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const slot_opts_t *opts);
+    int (*init)(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts);
 
     // What the card answers in slot space (nubus_regions_t), which the slot
     // holder maps once the board's map exists.  NULL: nothing.

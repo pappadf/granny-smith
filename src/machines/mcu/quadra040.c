@@ -79,8 +79,12 @@ static const class_desc_t yancc_class = {
     .life = &yancc_life,
 };
 
-MACHINE_PART_SAVE(dafb_checkpoint, dafb_t)
-MACHINE_PART_LOAD_EXTERN(dafb, dafb_load, dafb_t)
+static void dafb_life_save(void *self, checkpoint_t *cp) {
+    dafb_checkpoint((dafb_t *)self, cp);
+}
+static void dafb_life_load(void *self, checkpoint_t *cp) {
+    dafb_load((dafb_t *)self, cp);
+}
 
 // The built-in video's parameters: the board's video and the monitor
 // strapped on its sense lines.
@@ -111,7 +115,7 @@ static void dafb_build_destroy(void *state, config_t *cfg) {
     dafb_delete(state);
 }
 static const object_build_ops_t dafb_build = {.construct = dafb_build_construct, .destroy = dafb_build_destroy};
-static const object_life_t dafb_node_life = {.save = dafb_checkpoint_part, .load = part_load_dafb};
+static const object_life_t dafb_node_life = {.save = dafb_life_save, .load = dafb_life_load};
 
 static const class_desc_t dafb_node_class = {
     .build = &dafb_build,
@@ -138,7 +142,13 @@ static void sonic_build_destroy(void *state, config_t *cfg) {
     sonic_delete(state);
 }
 static const object_build_ops_t sonic_build = {.construct = sonic_build_construct, .destroy = sonic_build_destroy};
-static const object_life_t sonic_node_life = {.save = part_save_sonic, .load = part_load_sonic};
+static void sonic_life_save(void *self, checkpoint_t *cp) {
+    sonic_checkpoint((sonic_t *)self, cp);
+}
+static void sonic_life_load(void *self, checkpoint_t *cp) {
+    sonic_load((sonic_t *)self, cp);
+}
+static const object_life_t sonic_node_life = {.save = sonic_life_save, .load = sonic_life_load};
 
 static const class_desc_t sonic_node_class = {
     .build = &sonic_build,

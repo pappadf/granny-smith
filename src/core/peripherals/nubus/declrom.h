@@ -203,12 +203,12 @@ bool declrom_install_builtin(struct nubus_card *card, const char *card_id, const
 // through declrom_load_vrom_card (`restored`: a restore's, from the
 // description).  Apple's ROM that cannot be loaded fails the seat -- the
 // buffer is freed -- unless the kind falls back to its substitute
-// (declrom_falls_back), which also flags card->substitute and, on a restore,
-// the checkpoint's error.  The card's object owns the buffer either way.
+// (declrom_falls_back), which also flags card->substitute and, where the
+// description carried the ROM's bytes (`restored`), fails the build.  The
+// card's object owns the buffer either way.
 struct nubus_card_kind;
 struct slot_opts;
-struct checkpoint;
 bool declrom_seat(struct nubus_card *card, const struct nubus_card_kind *kind, const struct slot_opts *opts,
-                  const rom_image_t *restored, struct checkpoint *cp);
+                  const rom_image_t *restored);
 
 #endif // NUBUS_DECLROM_H

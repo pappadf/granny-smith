@@ -132,7 +132,7 @@ static void *mdu_construct(struct object *self, const void *params, config_t *cf
     // reduced, which is what the PowerPC families already do.
     via_set_exact_clock(m->core.via1, cfg->machine->freq);
     mdu_wire_rbv(cfg);
-    if (board->build_devices(cfg, machine_build_checkpoint()) != 0)
+    if (board->build_devices(cfg) != 0)
         return NULL;
     board_io_validate(&st->mdu_io, cfg->machine->id);
     cfg->debugger = debug_init();
@@ -151,7 +151,7 @@ static void mdu_connect(struct object *self, config_t *cfg) {
         cfg, &m->core,
         &(m68k_board_wiring_t){.via1_output = board->via1_output, .via1_shift_out = board->via1_shift_out});
     rbv_board_connect(cfg, &m->devs, m->core.via1, m->core.rtc);
-    machine_irq_cold_reset(cfg, machine_build_checkpoint());
+    machine_irq_cold_reset(cfg);
 }
 
 // The family's part of the machine node goes before the devices it points at

@@ -30,6 +30,7 @@ static void awacs_life_load(void *self, checkpoint_t *cp) {
 // record channel on 9 (silence: see davbus.c), and its sound node; the board
 // connects it to the DBDMA engine (tnt_awacs_connect).
 static void *awacs_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
     (void)params;
     tnt_sound_t *snd = calloc(1, sizeof *snd);
     if (!snd)
@@ -45,7 +46,6 @@ static void *awacs_build_construct(struct object *self, const void *params, conf
     davbus_register_events(h);
     davbus_init(h);
     davbus_reset(h);
-    machine_part_node(cfg, machine_build_checkpoint(), self, awacs_life_save, awacs_life_load, snd);
     return snd;
 }
 static void awacs_build_destroy(void *state, config_t *cfg) {
@@ -54,7 +54,11 @@ static void awacs_build_destroy(void *state, config_t *cfg) {
     davbus_teardown(&snd->host); // the sound node with it
     free(snd);
 }
-const object_build_ops_t tnt_awacs_build_ops = {.construct = awacs_build_construct, .destroy = awacs_build_destroy};
+// Its node's class is the shared sound surface's: its block is these
+// operations' (the register file).
+static const object_life_t awacs_life = {.save = awacs_life_save, .load = awacs_life_load};
+const object_build_ops_t tnt_awacs_build_ops = {
+    .construct = awacs_build_construct, .destroy = awacs_build_destroy, .life = &awacs_life};
 
 void tnt_awacs_connect(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);

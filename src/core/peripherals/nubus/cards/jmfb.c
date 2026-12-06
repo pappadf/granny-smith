@@ -454,13 +454,12 @@ static void init_power_on_state(jmfb_priv_t *p, const nubus_monitor_t *monitor, 
     display_seed_gray_ramp(p->clut);
 }
 
-static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const slot_opts_t *opts) {
+static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts) {
     (void)cfg;
     // The monitor on the card's connector: its seat's sense (from the
     // document on a boot, from the bus's block on a restore).
     uint8_t sense = opts->sense;
     bool substitute = opts->substitute;
-    (void)cp;
     jmfb_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
         return -1;

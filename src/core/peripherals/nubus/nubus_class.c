@@ -299,7 +299,6 @@ static const object_life_t nubus_card_life = {.save = card_save, .load = card_lo
 static void *card_construct(struct object *self, const void *params, config_t *cfg) {
     const nubus_card_params_t *p = params;
     const nubus_card_kind_t *kind = p->kind;
-    checkpoint_t *cp = machine_build_checkpoint();
     nubus_card_obj_t *o = calloc(1, sizeof *o);
     if (!o)
         return NULL;
@@ -312,9 +311,9 @@ static void *card_construct(struct object *self, const void *params, config_t *c
     card->decl = p->decl;
     card->slot = p->decl->slot;
     card->substitute = o->seat.substitute;
-    // Say so when a new machine's card runs the substitute declaration ROM:
-    // it can offer fewer modes and depths than Apple's (S1018-62)
-    if (card->substitute && !cp)
+    // Say so when the card runs the substitute declaration ROM: it can offer
+    // fewer modes and depths than Apple's (S1018-62)
+    if (card->substitute)
         out_printf("NuBus slot $%X: %s runs Granny Smith's substitute declaration ROM%s\n", card->slot,
                    kind->display_name ? kind->display_name : kind->id,
                    o->seat.custom_mode[0]                                                ? " (custom mode)"
@@ -323,8 +322,8 @@ static void *card_construct(struct object *self, const void *params, config_t *c
     // The declaration ROM the card's init reads: on a restore, the one the
     // description carried
     int rc = -1;
-    if (!kind->declrom_bus_size || declrom_seat(card, kind, &o->seat, &p->rom, cp))
-        rc = card->ops->init(card, cfg, cp, &o->seat);
+    if (!kind->declrom_bus_size || declrom_seat(card, kind, &o->seat, &p->rom))
+        rc = card->ops->init(card, cfg, &o->seat);
     if (rc != 0) {
         LOG(0, "Error: slot $%X card '%s' could not be built", card->slot, kind->id ? kind->id : "?");
         free(card->declrom);

@@ -16,7 +16,6 @@
 #include "image_class.h"
 #include "json_value.h"
 #include "log.h"
-#include "machine_parts.h"
 #include "media_ejected.h"
 #include "nubus.h"
 #include "object.h"

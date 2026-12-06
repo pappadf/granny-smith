@@ -156,8 +156,8 @@ typedef struct tnt_mc_ops {
     uint8_t (*read)(config_t *cfg, uint32_t offset); // window offsets 0..$7FF
     void (*write)(config_t *cfg, uint32_t offset, uint8_t value);
     // Claim the DRAM decode, and any aperture the part owns, once the fixed
-    // map is in place (construction; `cp` on a restore).  0 on success.
-    int (*map)(config_t *cfg, checkpoint_t *cp);
+    // map is in place (construction).  0 on success.
+    int (*map)(config_t *cfg);
     // Its block was just loaded: mark what it derives stale (the decode)
     void (*loaded)(config_t *cfg);
     // Bus reset: power-on registers, right after Hammerhead's.

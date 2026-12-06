@@ -350,13 +350,13 @@ static void *compact_video_construct(struct object *self, const void *params, co
     v->display.shape_dirty = true;
     v->ram = ram_native_pointer(cfg->memory_map, 0);
     v->ram_size = cfg->ram_size;
-    if (!machine_build_checkpoint()) {
-        size_t screen_bytes = (size_t)v->display.stride * v->display.height;
-        uint8_t fill = display_black_fill(v->display.format);
-        for (int main_buf = 0; main_buf <= 1; main_buf++)
-            memset(v->ram + v->ram_size - COMPACT_SCREEN_FROM_TOP - (main_buf ? 0 : COMPACT_ALT_SCREEN_BELOW), fill,
-                   screen_bytes);
-    }
+    // Both screen buffers start black (a restore's RAM block, loaded after
+    // the build, holds the live ones)
+    size_t screen_bytes = (size_t)v->display.stride * v->display.height;
+    uint8_t fill = display_black_fill(v->display.format);
+    for (int main_buf = 0; main_buf <= 1; main_buf++)
+        memset(v->ram + v->ram_size - COMPACT_SCREEN_FROM_TOP - (main_buf ? 0 : COMPACT_ALT_SCREEN_BELOW), fill,
+               screen_bytes);
     compact_video_select(v, true);
     // The view machine.screen.source refers to
     v->fb_node = (display_fb_node_t){.owner = v, .resolve = compact_fb_resolve, .base = compact_fb_base};
@@ -707,7 +707,6 @@ static void compact_children(const void *params, struct object_emit *e) {
 static void *compact_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     const compact_board_t *board = compact_board(cfg);
-    checkpoint_t *checkpoint = machine_build_checkpoint();
     compact_t *m = calloc(1, sizeof *m);
     if (!m)
         return NULL;
@@ -748,10 +747,6 @@ static void *compact_construct(struct object *self, const void *params, config_t
     st->via_decode = (board_io_row_dev_t){
         .rows = compact_via_rows, .mirror = ~0u, .port = &via_reg_port, .chip = m->via1, .unmapped_read = 0};
     memory_map_add(cfg->memory_map, COMPACT_VIA_BASE, COMPACT_VIA_SIZE, "via", &board_io_row_iface, &st->via_decode);
-
-    // The PWM's block: its surface node's class is shared, so the board
-    // registers it
-    machine_part_node(cfg, checkpoint, sound_object(st->sound), part_save_sound, part_load_sound, st->sound);
 
     if (board->has_scsi) {
         // Where the 5380 answers is this machine's decode, not the chip
@@ -801,7 +796,6 @@ static void compact_connect(struct object *self, config_t *cfg) {
     const compact_board_t *board = compact_board(cfg);
     compact_t *m = compact(cfg);
     compact_state_t *st = m->board;
-    checkpoint_t *checkpoint = machine_build_checkpoint();
 
     // The BBU boards take no shift-out callback: adb.c reads the shift
     // register itself at each port-B ST transition (glue.h, BUG-004).
@@ -831,7 +825,7 @@ static void compact_connect(struct object *self, config_t *cfg) {
 
     // Initialise IRQ/IPL only for cold boot; on restore, devices already
     // re-assert.
-    machine_irq_cold_reset(cfg, checkpoint);
+    machine_irq_cold_reset(cfg);
 }
 
 // What the engine does not destroy: the connections made in connect (the

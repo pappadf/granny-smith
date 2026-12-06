@@ -186,8 +186,7 @@ static const m68k_board_desc_t iisi_board_desc = {
 // IIsi device construction (mdu_board_t.build_devices): everything after
 // the shared core/RTC/SCC/VIA1 prefix (mdu_construct).  No
 // rtc_set_via — the IIsi drives the RTC through Egret, not the VIA1 transceiver.
-static int iisi_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
-    (void)checkpoint;
+static int iisi_build_devices(config_t *cfg) {
     iisi_state_t *st = iisi_st(cfg);
 
     // Machine-ID readback on VIA1 port A: PA6/PA4/PA2/PA1 = 0/1/1/1 for the

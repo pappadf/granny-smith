@@ -368,7 +368,7 @@ void atalk_conn_set_scc(atalk_conn_t *c, scc_t *scc);
 // back with no sessions -- to the guest, the server has restarted.
 void atalk_conn_load(atalk_conn_t *c, checkpoint_t *checkpoint);
 
-// Write the connection's block (its checkpoint part, machine_parts.h).
+// Write the connection's block (checkpoint_blocks.h).
 void atalk_conn_checkpoint(const atalk_conn_t *conn, checkpoint_t *checkpoint);
 
 // === EtherTalk: a machine's Ethernet port ===================================

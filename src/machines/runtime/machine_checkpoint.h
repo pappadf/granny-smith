@@ -2,38 +2,21 @@
 // Copyright (c) pappadf
 
 // machine_checkpoint.h
-// The checkpoint parts every machine family has (machine_parts.h).
-//
-// A family registers each part right after the constructor that reads its
-// block on a restore, so a checkpoint's order is the family's construction
-// order by construction.  The save functions below write the devices every
-// family shares; a family's own blocks use family-local save functions.
+// What every machine family builds alike: the serial peripherals, the
+// interrupt router, the shared chips' build operations and the indexed nodes.
+// Each object's checkpoint block is its class's (or, for a class several
+// devices share, its build operations'): checkpoint_blocks.h.
 
 #ifndef GS_MACHINES_RUNTIME_MACHINE_CHECKPOINT_H
 #define GS_MACHINES_RUNTIME_MACHINE_CHECKPOINT_H
 
 #include "checkpoint.h"
 #include "common.h"
-#include "machine_parts.h"
 
 struct config;
 struct mmu_state;
+struct object;
 struct via;
-
-// Part-save functions: `obj` is the device the part names.
-void part_save_scc(void *obj, checkpoint_t *cp); // scc_t
-void part_load_scc(void *obj, checkpoint_t *cp); // scc_t
-void part_load_via(void *obj, checkpoint_t *cp); // via_t
-void part_save_asc(void *obj, checkpoint_t *cp); // asc_t
-void part_load_asc(void *obj, checkpoint_t *cp); // asc_t
-void part_save_sound(void *obj, checkpoint_t *cp); // sound_t
-void part_load_sound(void *obj, checkpoint_t *cp); // sound_t
-void part_save_scsi96(void *obj, checkpoint_t *cp); // scsi_53c96_t
-void part_load_scsi96(void *obj, checkpoint_t *cp); // scsi_53c96_t
-void part_save_sonic(void *obj, checkpoint_t *cp); // sonic_t
-void part_load_sonic(void *obj, checkpoint_t *cp); // sonic_t
-void part_save_mesh(void *obj, checkpoint_t *cp); // mesh_t
-void part_load_mesh(void *obj, checkpoint_t *cp); // mesh_t
 
 // The machine's serial peripherals, built by the engine (machine_build.h):
 // `appletalk`, its AppleTalk link (with the AppleTalk ImageWriter, its
@@ -54,10 +37,6 @@ void machine_serial_connect(struct config *cfg, struct object *machine, struct s
 // and then of `second` (may be NULL): the 68030 boards' VIAs.  (The PMMU is
 // the CPU's, machine.cpu.mmu, with a block of its own; nothing a build does
 // fills the fast-path arrays, so the order against it is immaterial.)
-
-// The machine's image list (checkpoint_images.h): read it on a restore,
-// before the devices that reference it, and register it.
-void machine_part_images(struct config *cfg, checkpoint_t *cp);
 
 struct object;
 struct class_desc;
@@ -81,13 +60,6 @@ void machine_indexed_put(struct config *cfg, struct object *parent, const char *
 
 // Entry `index` of the indexed node `name` under `parent` (NULL when none).
 struct object *machine_indexed_entry(struct config *cfg, struct object *parent, const char *name, int index);
-
-// Register a SCSI controller chip (`chip`: "ncr53c96", "mesh") on the bus it
-// drives: the controller node <bus's node> takes the chip's class and block,
-// the bus's block moves to <controller>.bus.  The bus registered already.
-struct scsi;
-void machine_part_scsi_chip(struct config *cfg, checkpoint_t *cp, struct scsi *bus, const char *chip,
-                            machine_part_save_fn save, machine_part_load_fn load, void *obj);
 
 // The board's interrupt router (machine.interrupt_router) as the build
 // engine makes it (machine_build.h); no parameters.

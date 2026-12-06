@@ -273,7 +273,6 @@ static void *glue_construct(struct object *self, const void *params, config_t *c
 static void glue_connect(struct object *self, config_t *cfg) {
     (void)self;
     const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
-    checkpoint_t *cp = machine_build_checkpoint();
     m68k_board_core_connect(cfg, &glue(cfg)->core,
                             &(m68k_board_wiring_t){.via1_output = board->via1_output,
                                                    .via1_shift_out = board->via1_shift_out,
@@ -289,7 +288,7 @@ static void glue_connect(struct object *self, config_t *cfg) {
     g->board->slot_check = (slot_irq_check_t){.via2 = &g->core.via2, .mask = &g->board->slot_pa_mask};
     consistency_add_check(cfg, slot_irq_consistent, &g->board->slot_check, "GLUE /SLOTIRQ mask vs VIA2 port A");
     // Initialise IRQ/IPL only for cold boot; on restore, devices re-assert
-    machine_irq_cold_reset(cfg, cp);
+    machine_irq_cold_reset(cfg);
 }
 
 // A VIA output the board does not observe.

@@ -215,8 +215,8 @@ size_t scc_channel_sent_pending(const scc_t *scc, unsigned int ch);
 uint64_t scc_channel_sent_dropped(const scc_t *scc, unsigned int ch);
 size_t scc_channel_take_sent(scc_t *scc, unsigned int ch, uint8_t *out, size_t max);
 
-// The SCC's node in the machine's tree (its checkpoint part is keyed by
-// the node's path, machine_part_object).
+// The SCC's node in the machine's tree (its checkpoint block is keyed by
+// the node's path, checkpoint_blocks.h).
 struct object *scc_object(scc_t *self);
 
 // The SCC as the build engine makes it (machine_build.h), with no parameters;

@@ -451,7 +451,6 @@ static void pdm_children(const void *params, struct object_emit *e) {
 // map, NuBus, and the scanout started.
 static void *pdm_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
-    checkpoint_t *cp = machine_build_checkpoint();
     pdm_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
@@ -492,10 +491,9 @@ static void *pdm_construct(struct object *self, const void *params, config_t *cf
     pdm_video_start(cfg);
     cfg->debugger = debug_init();
 
-    // Fresh boot: start the free-running VBL raster (a restore rebinds
-    // the checkpointed pending event through the registered type).
-    if (!cp)
-        pdm_amic_start_vbl(cfg);
+    // Start the free-running VBL raster (a restore's queue replaces the
+    // queue the build left).
+    pdm_amic_start_vbl(cfg);
     return st;
 }
 

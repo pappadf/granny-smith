@@ -933,9 +933,8 @@ static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
     nubus_region_device(rs, p->super_base, 0x10000000u, "gc824_super", &s_gc824_mem_iface, &p->ctx_super);
 }
 
-static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const slot_opts_t *opts) {
+static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts) {
     (void)cfg;
-    (void)cp;
     display_card_824gc_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
         return -1;

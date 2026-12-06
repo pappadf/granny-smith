@@ -74,8 +74,7 @@ static void blank_both_rasters(se30_priv_t *p) {
 
 // === Card vtable ============================================================
 
-static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const slot_opts_t *opts) {
-    (void)cp;
+static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts) {
     se30_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
         return -1;

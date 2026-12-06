@@ -23,6 +23,9 @@
 #include <string.h>
 
 // --- Stubs for declrom.c's loader-side dependencies (unused here) -----------
+void machine_build_fail(const char *why) {
+    (void)why;
+}
 bool vrom_identify_bytes(const uint8_t *data, size_t size, vrom_id_t *out) {
     (void)data;
     (void)size;

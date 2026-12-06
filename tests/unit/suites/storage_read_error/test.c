@@ -15,7 +15,6 @@
 #include "cpu.h"
 #include "image.h"
 #include "image_internal.h"
-#include "machine_parts.h"
 #include "memory.h"
 #include "scsi.h"
 #include "scsi_internal.h"

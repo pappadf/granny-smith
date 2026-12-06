@@ -71,7 +71,7 @@ struct object;
 struct object *sound_object(sound_t *sound);
 
 // How the build engine makes the PWM (machine_build.h): the node's class is
-// sound_class_named("pwm_sound").
+// sound_class_named("pwm_sound"); its block is these operations' life.
 struct object_build_ops;
 extern const struct object_build_ops sound_build_ops;
 

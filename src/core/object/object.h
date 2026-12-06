@@ -272,8 +272,8 @@ typedef struct member {
 // Static description shared by all instances of a class.
 // What a class's objects do over their life in a machine.  Each operation
 // takes the object's instance data; a NULL operation is one the class does
-// not have.  An object whose class has `save` and `load` is a checkpoint
-// part keyed by its path (machine_part_object).
+// not have.  An object whose class has `save` and `load` has a checkpoint
+// block keyed by its path (checkpoint_blocks.h).
 struct checkpoint;
 typedef struct object_life {
     void (*save)(void *self, struct checkpoint *cp); // write this object's block
@@ -311,6 +311,10 @@ typedef struct object_build_ops {
     // events.  A device's delete also frees the node it claimed
     // (object_claim); the engine deletes any other node.
     void (*destroy)(void *state, struct config *cfg);
+    // The block of an object these operations build, where its class is one
+    // several devices share and does not carry it (a sound surface, an I2C
+    // bus): called with what construct returned.  NULL: the class's own.
+    const struct object_life *life;
 } object_build_ops_t;
 
 // --- Emitting children (what a class's children() is handed) ----------------

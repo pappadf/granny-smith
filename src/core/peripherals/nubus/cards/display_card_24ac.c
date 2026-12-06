@@ -849,9 +849,8 @@ static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
                         "display_card_24ac_engine", &s_display_card_24ac_mem_iface, &p->ctx_active);
 }
 
-static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const slot_opts_t *opts) {
+static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts) {
     (void)cfg;
-    (void)cp;
     display_card_24ac_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
         return -1;

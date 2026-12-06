@@ -26,9 +26,13 @@ extern const struct class_desc mace_class;
 extern const struct class_desc i2c_bus_class;
 
 // The NCR 53C9x SCSI controller, on every board that has one.  The node's
-// data is the scsi_53c96_t, whose block its builder registers (with its bus,
-// machine_part_scsi_chip; a chip with no bus, its own construct).  /RESET
-// reaches the bus it drives; a chip with no bus has nothing on the net.
+// data is the scsi_53c96_t; its block is the bus it drives (when it has one)
+// and the chip.  /RESET reaches the bus it drives; a chip with no bus has
+// nothing on the net.
 extern const struct class_desc ncr53c96_class;
+
+// The MESH SCSI controller cell (Grand Central's, Heathrow's).  The node's
+// data is the bus it drives; its block is the bus and the chip.
+extern const struct class_desc mesh_class;
 
 #endif // CHIP_CLASSES_H

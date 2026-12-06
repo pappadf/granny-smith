@@ -234,9 +234,9 @@ typedef struct media_bay {
 // hw_profile_t is pure descriptor DATA and points at one of
 // these.  system.c / nubus.c / pci.c dispatch through it; every hook is
 // NULL-safe.
-// There is no checkpoint hook: init builds the machine, and on a restore
-// each device it builds reads its own block and registers itself as a
-// checkpoint part (machine_parts.h), which is what a save walks.
+// There is no checkpoint hook: the build makes the machine's objects, and
+// each object whose class has a block saves and loads it under its path
+// (checkpoint_blocks.h).
 typedef struct machine_substrate {
     // How the machine is built (machine_build.h): the family's children,
     // construct and connect run on the machine node, with the machine's
@@ -412,16 +412,30 @@ typedef struct machine_build_params {
 // Run the family's build operations on the machine node, with `params` (its
 // description) as the node's parameters.  0, or -1 when a construct failed
 // (out of memory, a resource gone): the machine is then partly built, and
-// machine_build_destroy takes down what exists.
-int machine_build(struct config *cfg, checkpoint_t *cp, const struct object_build_ops *family, const void *params);
+// machine_build_destroy takes down what exists.  A new machine is powered on
+// once it is built; a restore's (`restoring`) is left as built, for
+// machine_load_blocks.  No checkpoint reaches construction.
+int machine_build(struct config *cfg, bool restoring, const struct object_build_ops *family, const void *params);
+
+// Write the block of every object of the machine that has one, under its
+// path (checkpoint_blocks.h).
+void machine_save_blocks(struct config *cfg, checkpoint_t *cp);
+
+// A restore, once the machine is built: every object with a block reads it.
+// Nothing runs after the loads.
+void machine_load_blocks(struct config *cfg, checkpoint_t *cp);
+
+// What a saved event names its source by (scheduler_set_source_key): the
+// path of the first object, in the tree's order, whose data or built state
+// is `source`.
+bool machine_source_key(void *cfg, void *source, char *buf, size_t size);
 
 // Whether the checkpoint `cp` holds what a build of `family` with `params`
 // reads: a block for every object the dry run (machine_describe) says saves
 // one, each one its class's check accepts.  Pure: it builds nothing, so a
 // restore runs it before it takes the running machine down.  The objects a
-// construct makes itself, and the parts registered beside the engine (the
-// media, a slot's card), are checked as before: by the restore that reads
-// them.
+// construct makes itself (a slot's card, an image in a bay) are checked by
+// the restore that reads them.
 bool machine_validate(checkpoint_t *cp, const struct object_build_ops *family, const void *params);
 
 // The `nth` object (0: the first) under the machine node whose class carries
@@ -437,7 +451,6 @@ struct object *machine_find_role_node(const char *role, int nth);
 // construct failed.
 void *machine_built_child(struct config *cfg, struct object *parent, const char *name);
 void machine_build_fail(const char *why);
-checkpoint_t *machine_build_checkpoint(void);
 void *machine_find_role(const char *role, int nth);
 
 // Destroy every object the engine built, in the reverse of the order they were

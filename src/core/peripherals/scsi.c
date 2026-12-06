@@ -2194,24 +2194,6 @@ static const class_desc_t ncr5380_class = {
     .doc = "The NCR 5380 SCSI controller and the bus it drives",
 };
 
-// The MESH's node (the 53C9x's is ncr53c96_class, chip_classes.h): the chip's
-// own block is a part of its board's (machine_part_scsi_chip), the bus's is
-// the bus node's.  The bus is on the board's /RESET net all the same.
-static const object_life_t scsi_controller_life = {.reset = scsi_class_life_reset};
-static const class_desc_t mesh_class = {
-    .life = &scsi_controller_life,
-    .name = "mesh",
-    .role = "scsi_controller",
-    .doc = "The MESH SCSI controller cell and the bus it drives",
-};
-
-void scsi_set_controller_class(scsi_t *bus, const char *chip) {
-    if (!bus || !bus->object || !chip)
-        return;
-    if (strcmp(chip, "mesh") == 0)
-        object_set_class(bus->object, &mesh_class);
-}
-
 // The bus's own node (see the header).
 void scsi_set_controller(scsi_t *bus, void *chip, const scsi_controller_ops_t *ops) {
     if (bus) {

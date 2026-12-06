@@ -302,8 +302,7 @@ static void tnt_hh_write(config_t *cfg, uint32_t offset, uint8_t value) {
 
 // Claim the DRAM decode space at construction; what it decodes follows the
 // bank registers, the power-on ones or (loaded) the file's.
-static int hh_map(config_t *cfg, checkpoint_t *cp) {
-    (void)cp;
+static int hh_map(config_t *cfg) {
     memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
                                                     .base = 0,
                                                     .size = HH_DECODE_TOP,

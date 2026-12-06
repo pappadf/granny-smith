@@ -232,8 +232,7 @@ static const m68k_board_desc_t iici_board_desc = {
 
 // IIci device construction (mdu_board_t.build_devices): everything after
 // the shared core/RTC/SCC/VIA1 prefix (mdu_construct).
-static int iici_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
-    (void)checkpoint;
+static int iici_build_devices(config_t *cfg) {
     iici_state_t *st = iici_st(cfg);
     // The IIci bit-bangs the RTC on VIA1 (classic transceiver path).
     rtc_set_via(mdu(cfg)->core.rtc, mdu(cfg)->core.via1);

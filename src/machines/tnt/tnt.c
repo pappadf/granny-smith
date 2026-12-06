@@ -229,7 +229,7 @@ static void chaos_probe_write32(void *ctx, uint32_t offset, uint32_t value) {
 // Memory layout
 // ============================================================
 
-static int tnt_memory_layout(config_t *cfg, checkpoint_t *cp) {
+static int tnt_memory_layout(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
 
     // ROM: 4 MB at $FFC00000 (direct read-only pages).
@@ -285,7 +285,7 @@ static int tnt_memory_layout(config_t *cfg, checkpoint_t *cp) {
     // DIMMs (hammerhead.c, platinum.c).  POST sizes them and re-bases them
     // contiguously from 0; Open Firmware then publishes /memory's reg -- the
     // tree is the contract.
-    return st->mc->map(cfg, cp);
+    return st->mc->map(cfg);
 }
 
 // ============================================================
@@ -570,7 +570,7 @@ void tnt_nvram_clear(config_t *cfg) {
     LOG(1, "NVRAM cleared (battery removed)");
 }
 
-// Checkpoint parts of the TNT board's own (machine_parts.h), each the block of
+// Checkpoint blocks of the TNT board's own objects (checkpoint_blocks.h), each the block of
 // one node in machine.board.
 
 // Hammerhead's register file, powered on on every board (machine.board.hammerhead,
@@ -967,7 +967,6 @@ static void tnt_children(const void *params, struct object_emit *e) {
 
 static void *tnt_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
-    checkpoint_t *cp = machine_build_checkpoint();
     tnt_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
@@ -1069,7 +1068,7 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
         tnt_gbus_init(cfg);
         tnt_lcd_reset(cfg);
     }
-    if (tnt_memory_layout(cfg, cp) != 0)
+    if (tnt_memory_layout(cfg) != 0)
         return NULL;
 
     // Control, where the VCI slot seats it (the BUILTIN video entry, or the

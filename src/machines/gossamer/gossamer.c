@@ -271,8 +271,9 @@ static const class_desc_t gos_fdc_class = {
 // heathrow.sound: the Screamer face of the DAVbus cell, output on channel 8
 // (the ROM's boot program polls its status word for codec-ready before
 // anything else sound-related; the 68k Start Manager plays the boot beep
-// here).  Its node is the davbus sound surface (davbus_init claims it); its
-// block is the register file.
+// here).  Its node is the davbus sound surface (davbus_init claims it), a
+// class several cells share: its block, the register file, is these
+// operations'.
 static void screamer_part_save(void *obj, checkpoint_t *cp) {
     CP_FIELD(system_write_checkpoint_data, cp, ((gos_screamer_t *)obj)->regs);
 }
@@ -280,6 +281,7 @@ static void screamer_part_load(void *obj, checkpoint_t *cp) {
     CP_FIELD(system_read_checkpoint_data, cp, ((gos_screamer_t *)obj)->regs);
 }
 static void *screamer_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
     (void)params;
     gos_screamer_t *s = calloc(1, sizeof *s);
     if (!s)
@@ -295,7 +297,6 @@ static void *screamer_build_construct(struct object *self, const void *params, c
     davbus_register_events(h);
     davbus_init(h);
     davbus_reset(h);
-    machine_part_node(cfg, machine_build_checkpoint(), self, screamer_part_save, screamer_part_load, s);
     return s;
 }
 static void screamer_build_destroy(void *state, config_t *cfg) {
@@ -304,8 +305,9 @@ static void screamer_build_destroy(void *state, config_t *cfg) {
     davbus_teardown(&s->host); // the sound node with it
     free(s);
 }
-static const object_build_ops_t gos_screamer_build = {.construct = screamer_build_construct,
-                                                      .destroy = screamer_build_destroy};
+static const object_life_t screamer_life = {.save = screamer_part_save, .load = screamer_part_load};
+static const object_build_ops_t gos_screamer_build = {
+    .construct = screamer_build_construct, .destroy = screamer_build_destroy, .life = &screamer_life};
 
 // CPI 1: the 750 sustains close to one instruction per clock, and with the
 // translation tier the host can pace 267 MIPS of busy guest at 1x (CPI 2

@@ -616,8 +616,12 @@ void av_via1_shift_out(void *context, uint8_t byte) {
 // Devices the board builds (machine_build.h)
 // ============================================================
 
-MACHINE_PART_SAVE(av_civic_checkpoint, av_civic_t)
-MACHINE_PART_LOAD_EXTERN(av_civic, av_civic_load, av_civic_t)
+static void av_civic_life_save(void *self, checkpoint_t *cp) {
+    av_civic_checkpoint((av_civic_t *)self, cp);
+}
+static void av_civic_life_load(void *self, checkpoint_t *cp) {
+    av_civic_load((av_civic_t *)self, cp);
+}
 
 // A fresh machine's first picture: black (a restore loads real pixels).
 static void part_power_on_av_civic(void *obj) {
@@ -642,7 +646,7 @@ static const object_build_ops_t av_mace_build = {.construct = av_mace_construct,
 
 // CIVIC + Sebastian video (Hi-Res 640x480 monitor, 2 MB VRAM).
 static const object_life_t av_civic_life = {
-    .save = av_civic_checkpoint_part, .load = part_load_av_civic, .power_on = part_power_on_av_civic};
+    .save = av_civic_life_save, .load = av_civic_life_load, .power_on = part_power_on_av_civic};
 static void *av_civic_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
@@ -837,7 +841,6 @@ static void av_connect(struct object *self, config_t *cfg) {
     (void)self;
     const av_board_t *board = av_board(cfg);
     av_state_t *st = av_st(cfg);
-    checkpoint_t *cp = machine_build_checkpoint();
     m68k_board_core_connect(cfg, &st->core,
                             &(m68k_board_wiring_t){.scc_irq = av_scc_irq,
                                                    .via1_output = board->via1_output,
@@ -853,7 +856,7 @@ static void av_connect(struct object *self, config_t *cfg) {
     av_enet_connect(st->enet, st->psc, machine_find_role("appletalk", 0));
     av_vdc_attach_cuda(st->vdc, st->cuda);
     av_new_age_attach(st->fdc, st->floppy);
-    machine_irq_cold_reset(cfg, cp);
+    machine_irq_cold_reset(cfg);
 }
 
 // The family's state

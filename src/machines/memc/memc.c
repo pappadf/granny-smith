@@ -628,7 +628,6 @@ static void *memc_construct(struct object *self, const void *params, config_t *c
 static void memc_connect(struct object *self, config_t *cfg) {
     (void)self;
     memc_state_t *st = memc_st(cfg);
-    checkpoint_t *cp = machine_build_checkpoint();
     bool cuda = st->cuda != NULL;
     quadra040_connect(cfg, NULL, cuda ? memc_cuda_via1_output : quadra040_via1_output,
                       cuda ? memc_cuda_via1_shift_out : NULL, quadra040_via2_output, quadra040_scsi96_irq);
@@ -639,7 +638,7 @@ static void memc_connect(struct object *self, config_t *cfg) {
         adb_set_via(st->q.adb, st->q.core.via1);
     }
     iosb_set_dreq(st->iosb, memc_scsi_dreq, st->q.scsi96);
-    machine_irq_cold_reset(cfg, cp);
+    machine_irq_cold_reset(cfg);
 }
 
 // The family's state goes after its teardown

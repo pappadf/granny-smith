@@ -1377,7 +1377,7 @@ static const m68k_board_desc_t iifx_board_desc = {
     .bus_err_hi = NUBUS_BERR_HI,
 };
 
-// Checkpoint parts of the IIfx's own (machine_parts.h).
+// Checkpoint blocks of the IIfx's own objects (checkpoint_blocks.h).
 
 // The SCSI DMA engine's registers, which live in the machine state: one
 // list for the save and the restore (checkpoint.h, "Field lists").
@@ -1596,7 +1596,6 @@ static void *iifx_construct(struct object *self, const void *params, config_t *c
 static void iifx_connect(struct object *self, config_t *cfg) {
     (void)self;
     iifx_state_t *st = iifx_st(cfg);
-    checkpoint_t *checkpoint = machine_build_checkpoint();
     m68k_board_core_connect(cfg, &st->core,
                             &(m68k_board_wiring_t){.scc_irq = iifx_scc_irq,
                                                    .via1_output = iifx_via1_output,
@@ -1611,7 +1610,7 @@ static void iifx_connect(struct object *self, config_t *cfg) {
     iop_set_irq(st->swim_iop, iifx_swim_iop_irq, cfg);
     iop_set_bypass_port(st->swim_iop, &floppy_reg_port, st->floppy);
     rtc_set_via(st->core.rtc, st->core.via1);
-    machine_irq_cold_reset(cfg, checkpoint);
+    machine_irq_cold_reset(cfg);
 }
 
 // What the engine did not build, before it destroys what it did.

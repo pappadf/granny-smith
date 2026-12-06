@@ -673,7 +673,7 @@ static void tnt_plat_teardown(config_t *cfg) {
 
 // Claim Platinum's decode at construction: the buffers, the VRAM
 // aperture and the DRAM, through a power-on reset.
-static int plat_map(config_t *cfg, checkpoint_t *cp) {
+static int plat_map(config_t *cfg) {
     if (tnt_plat_init(cfg) != 0)
         return -1;
     memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
@@ -682,12 +682,8 @@ static int plat_map(config_t *cfg, checkpoint_t *cp) {
                                                     .level = 1,
                                                     .resolve = plat_resolve,
                                                     .name = "Platinum DRAM"});
-    // The retrace clock starts on a fresh machine only: on a restore its
-    // pending event comes back with the scheduler's queue
-    // (scheduler_restore_events), and the reset arming it here too ran
-    // two chains.  Marked armed, the reset leaves it to the queue.
-    if (cp)
-        tnt_st(cfg)->plat->vbl_armed = 1;
+    // The power-on registers, the retrace clock started (a restore's queue
+    // replaces the queue the build left, and its block the armed flag)
     tnt_plat_reset(cfg);
     return 0;
 }

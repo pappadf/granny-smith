@@ -55,7 +55,8 @@ checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint);
 // === Parts ===
 //
 // A checkpoint is a set of named parts, each one contiguous run of blocks,
-// found through the file's index by name (machine_parts.h names a machine's).
+// found through the file's index by name (a machine's are its objects' paths,
+// checkpoint_blocks.h).
 
 // Writing: start the part `name`; what is written next belongs to it, until
 // the next part begins.  A name longer than 31 bytes, or one already written,
@@ -119,7 +120,7 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
 
 // === Block tags ===
 //
-// A machine's checkpoint is a set of named parts (machine_parts.h), found by
+// A machine's checkpoint is a set of named parts (checkpoint_blocks.h), found by
 // name, so a part read by the wrong machine fails at that part.  Within a
 // part, blocks are read in the order they were written, and the tags catch
 // a part whose own save and restore disagree -- different sizes would

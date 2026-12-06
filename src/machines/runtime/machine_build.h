@@ -44,11 +44,6 @@
 // construct and connect.
 config_t *machine_build_config(void);
 
-// The build's checkpoint (a restore's; NULL for a new machine), for a
-// construct that registers a block of a node it makes itself (a device's
-// sub-node with state of its own).
-checkpoint_t *machine_build_checkpoint(void);
-
 // What the construct of a built object made: of the node `node`, or of the
 // child `name` of `parent` (NULL: none) -- a child it emitted, wherever that
 // was placed.  A parent's construct and connect reach their children's
@@ -70,7 +65,10 @@ void machine_build_fail(const char *why);
 
 // Every object a build of `family` with `params` would make, without making
 // any: its canonical path, class and parameters, in build order.
-typedef void (*machine_describe_fn)(void *ud, const char *path, const class_desc_t *cls, const void *params);
+// `life` is what saves the object's block: its build operations' where they
+// carry one, else its class's.
+typedef void (*machine_describe_fn)(void *ud, const char *path, const class_desc_t *cls, const object_life_t *life,
+                                    const void *params);
 void machine_describe(const object_build_ops_t *family, const void *params, machine_describe_fn fn, void *ud);
 
 #endif // MACHINE_BUILD_H

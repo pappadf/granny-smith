@@ -179,8 +179,8 @@ uint8_t via_get_freq_factor(const via_t *via);
 // via_init; the integer-divisor machines keep the historical arithmetic.
 void via_set_exact_clock(via_t *via, uint32_t cpu_hz);
 
-// The VIA's node in the machine's tree (its checkpoint part is keyed by
-// the node's path, machine_part_object).
+// The VIA's node in the machine's tree (its checkpoint block is keyed by
+// the node's path, checkpoint_blocks.h).
 struct object *via_object(via_t *self);
 
 // A VIA as the build engine makes it (machine_build.h): its timers' clock

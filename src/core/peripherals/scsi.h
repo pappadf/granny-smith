@@ -148,9 +148,6 @@ void scsi_delete(scsi_t *scsi);
 // Servers -- drives the bus with a 53C96, a 53C825 or MESH and needs no 5380.
 typedef struct scsi_5380 scsi_5380_t;
 scsi_5380_t *scsi_5380_attach(scsi_t *bus); // its state loads with the bus (scsi_load)
-// The controller node's class, for a bus a 53C96 ("ncr53c96") or MESH
-// ("mesh") drives (the 5380's says so itself, scsi_5380_attach).
-void scsi_set_controller_class(scsi_t *bus, const char *chip);
 // The bus's own node, <controller>.bus.
 // The chip that drives the bus when it is not the 5380 (a 53C96, MESH): the
 // bus's parent, which the bus calls through its class operations (`ops`,
@@ -494,8 +491,8 @@ const char *scsi_device_revision(const scsi_t *scsi, unsigned which);
 // is empty or the device has no medium loaded.
 struct image *scsi_device_image(const scsi_t *scsi, unsigned which);
 
-// The SCSI bus's node in the machine's tree (its checkpoint part is keyed by
-// the node's path, machine_part_object).
+// The SCSI bus's node in the machine's tree (its checkpoint block is keyed by
+// the node's path, checkpoint_blocks.h).
 struct object *scsi_object(scsi_t *self);
 
 // A SCSI controller node's class (machine.scsi): what a family emits a bus as
