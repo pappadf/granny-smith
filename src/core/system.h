@@ -142,6 +142,10 @@ void trigger_vbl(config_t *restrict config);
 // STATUS_OK on success; STATUS_E_NOENT with no machine, STATUS_E_IO when the
 // file cannot be opened, written or finished.
 status_t system_checkpoint(const char *filename, checkpoint_kind_t kind);
+// Whether the machine was running when the last restored checkpoint was
+// saved (the file's annotation, not machine state; a restored machine is
+// stopped and its caller decides).
+bool system_checkpoint_loaded_was_running(void);
 
 // Command handlers for checkpoint operations
 // Checkpoint load / probe.  These replace the retired

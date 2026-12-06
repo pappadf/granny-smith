@@ -296,12 +296,22 @@ describe('one post-boot reconciliation, every path', () => {
     se30();
     machine.status = 'no-machine';
     bridge.reply('machine.scheduler.running', true);
+    bridge.reply('checkpoint.was_running', true);
     await reconcileUiWithMachine('restore');
-    // A checkpoint does not say whether its machine ran: the page runs it
+    // The checkpoint was saved running: the page runs the restored machine
     expect(bridge.paths()).toContain('machine.scheduler.run');
     expect(machine.status).toBe('running');
     bridge.reply('machine.scheduler.running', false);
     await reconcileUiWithMachine('restore');
+    expect(machine.status).toBe('paused');
+  });
+
+  it('a checkpoint saved paused restores paused: the page does not run it', async () => {
+    se30();
+    bridge.reply('checkpoint.was_running', false);
+    bridge.reply('machine.scheduler.running', false);
+    await reconcileUiWithMachine('restore');
+    expect(bridge.paths()).not.toContain('machine.scheduler.run');
     expect(machine.status).toBe('paused');
   });
 

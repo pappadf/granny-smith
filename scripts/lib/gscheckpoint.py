@@ -41,7 +41,7 @@ import sys
 
 MAGIC = b"GSCHKPT4"
 BUILD_ID_LEN = 20
-# magic, build id, kind u8 + 3 reserved, five u64 (description offset and
+# magic, build id, kind u8, flags u8 + 2 reserved, five u64 (description offset and
 # size, files offset and size, index offset), index count u32, 4 reserved.
 HEADER_FMT = "<B3xQQQQQI4x"
 HEADER_LEN = 8 + BUILD_ID_LEN + struct.calcsize(HEADER_FMT)

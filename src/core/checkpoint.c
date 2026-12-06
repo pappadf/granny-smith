@@ -47,11 +47,15 @@ static const char CHECKPOINT_MAGIC[] = "GSCHKPT";
 #define CHECKPOINT_VERSION     '4'
 #define CHECKPOINT_MAGIC_LEN   (CHECKPOINT_MAGIC_BYTES + 1)
 
-// The fixed header: signature, build id, kind (u8) and three reserved
-// bytes, the description and files sections (offset, size: u64 each), the
+// The fixed header: signature, build id, kind (u8), flags (u8) and two
+// reserved bytes, the description and files sections (offset, size: u64 each), the
 // index (offset u64, entry count u32) and four reserved bytes.
 #define CP_HDR_KIND_OFF (CHECKPOINT_MAGIC_LEN + BUILD_ID_LEN)
 #define CP_HDR_LEN      (CP_HDR_KIND_OFF + 4 + 5 * 8 + 4 + 4)
+
+// The flag byte: the saver's annotation for whoever loads the file, never
+// machine state.  The machine was running when it was saved.
+#define CP_FLAG_RUNNING 0x01u
 
 // An index entry: the part's name (NUL-padded), its offset and size in the
 // file, flags (none defined yet; a reader refuses any it does not know).
@@ -127,6 +131,9 @@ struct checkpoint {
     bool is_writing;
     bool error;
     checkpoint_kind_t kind;
+    // The caller's annotation, not machine state: whether the machine was
+    // running when the checkpoint was saved (the header's flag byte).
+    bool was_running;
     // Write side, quick: the accumulation buffer (borrowed from
     // g_quick_write_buf; the header is laid down at its front at close).
     uint8_t *buf;
@@ -1130,6 +1137,7 @@ static uint64_t get_u64(const uint8_t *p) {
 // The header's sections, in file order
 typedef struct {
     uint8_t kind;
+    uint8_t flags; // CP_FLAG_*
     uint64_t desc_off, desc_size;
     uint64_t files_off, files_size;
     uint64_t index_off;
@@ -1144,6 +1152,7 @@ static void header_encode(uint8_t *h, const cp_header_t *hd) {
     memcpy(h + CHECKPOINT_MAGIC_LEN, build_id_get(), BUILD_ID_LEN);
     uint8_t *p = h + CP_HDR_KIND_OFF;
     p[0] = hd->kind;
+    p[1] = hd->flags;
     p += 4;
     put_u64(p, hd->desc_off), p += 8;
     put_u64(p, hd->desc_size), p += 8;
@@ -1157,6 +1166,7 @@ static void header_encode(uint8_t *h, const cp_header_t *hd) {
 static void header_decode(const uint8_t *h, cp_header_t *hd) {
     const uint8_t *p = h + CP_HDR_KIND_OFF;
     hd->kind = p[0];
+    hd->flags = p[1];
     p += 4;
     hd->desc_off = get_u64(p), p += 8;
     hd->desc_size = get_u64(p), p += 8;
@@ -1182,14 +1192,15 @@ static bool read_index(checkpoint_t *cp, const char *filename) {
     cp_header_t hd;
     header_decode(h, &hd);
     uint64_t size = (uint64_t)fsize;
-    if (hd.kind > CHECKPOINT_KIND_CONSOLIDATED || hd.desc_off < CP_HDR_LEN || hd.desc_size > size - hd.desc_off ||
-        hd.files_off < hd.desc_off + hd.desc_size || hd.files_off > size || hd.files_size > size - hd.files_off ||
-        hd.index_off < hd.files_off + hd.files_size || hd.index_off > size || hd.index_count > CP_MAX_PARTS ||
-        (uint64_t)hd.index_count * CP_INDEX_ENTRY_LEN != size - hd.index_off) {
+    if (hd.kind > CHECKPOINT_KIND_CONSOLIDATED || (hd.flags & ~CP_FLAG_RUNNING) || hd.desc_off < CP_HDR_LEN ||
+        hd.desc_size > size - hd.desc_off || hd.files_off < hd.desc_off + hd.desc_size || hd.files_off > size ||
+        hd.files_size > size - hd.files_off || hd.index_off < hd.files_off + hd.files_size || hd.index_off > size ||
+        hd.index_count > CP_MAX_PARTS || (uint64_t)hd.index_count * CP_INDEX_ENTRY_LEN != size - hd.index_off) {
         LOG(0, "Error: %s has a corrupt checkpoint header (sections out of order or outside the file)", filename);
         return false;
     }
     cp->kind = hd.kind == 0 ? CHECKPOINT_KIND_QUICK : CHECKPOINT_KIND_CONSOLIDATED;
+    cp->was_running = (hd.flags & CP_FLAG_RUNNING) != 0;
     cp->desc_off = hd.desc_off;
     cp->desc_size = hd.desc_size;
     cp->files_off = hd.files_off;
@@ -1331,6 +1342,15 @@ checkpoint_t *checkpoint_open_write(const char *filename, checkpoint_kind_t kind
     return cp;
 }
 
+void checkpoint_set_was_running(checkpoint_t *checkpoint, bool running) {
+    if (checkpoint)
+        checkpoint->was_running = running;
+}
+
+bool checkpoint_was_running(const checkpoint_t *checkpoint) {
+    return checkpoint && checkpoint->was_running;
+}
+
 // Get the checkpoint kind (consolidated vs quick)
 checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint) {
     if (!checkpoint)
@@ -1382,6 +1402,7 @@ static void finish_write(checkpoint_t *cp) {
     cp_part_finish(cp);
     cp_header_t hd = {
         .kind = cp->kind == CHECKPOINT_KIND_QUICK ? 0 : 1,
+        .flags = cp->was_running ? CP_FLAG_RUNNING : 0,
         .desc_off = cp->desc_off,
         .desc_size = cp->desc_size,
         .files_off = cp->files_off,

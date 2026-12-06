@@ -34,6 +34,13 @@ checkpoint_t *checkpoint_open_read(const char *filename);
 // Opens a checkpoint file for writing with the specified kind
 checkpoint_t *checkpoint_open_write(const char *filename, checkpoint_kind_t kind);
 
+// Whether the machine was running when the checkpoint was saved: an
+// annotation for the caller of a load, which decides whether to run the
+// restored machine.  It is not machine state and no load reads it (a
+// restored machine is stopped).  Set before close; read after open.
+void checkpoint_set_was_running(checkpoint_t *checkpoint, bool running);
+bool checkpoint_was_running(const checkpoint_t *checkpoint);
+
 // Closes a checkpoint file and frees resources.  A consolidated checkpoint
 // is written to "<filename>.tmp" and renamed over `filename` here, when no
 // error occurred (else the partial file is removed and `filename` is left

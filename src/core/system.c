@@ -1710,6 +1710,9 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
 
     // What the machine is, then the block of every object of it that has
     // one, each under its path (checkpoint_blocks.h).
+    // Whether it was running is the caller's annotation, not machine state.
+    checkpoint_set_was_running(checkpoint,
+                               global_emulator->scheduler && scheduler_is_running(global_emulator->scheduler));
     write_description(global_emulator, checkpoint);
     machine_save_blocks(global_emulator, checkpoint);
 
@@ -1921,6 +1924,14 @@ static const hw_profile_t *read_description(checkpoint_t *cp, const char *filena
 // it was reached by string-matching argv[1], and since the typed method passed
 // the USER'S PATH as argv[1], `checkpoint.load("probe")` ran a probe instead
 // of loading a file called probe.  That collision goes with the argv[] layer.
+// The last restored checkpoint's annotation (checkpoint_was_running), for
+// the caller of checkpoint.load to decide whether to run the machine.
+static bool s_loaded_was_running;
+
+bool system_checkpoint_loaded_was_running(void) {
+    return s_loaded_was_running;
+}
+
 int system_checkpoint_load(const char *filename) {
     char auto_buf[1024];
     if (!filename || !*filename) {
@@ -1984,6 +1995,7 @@ int system_checkpoint_load(const char *filename) {
         system_replace_failed();
         return -1;
     }
+    s_loaded_was_running = checkpoint_was_running(checkpoint);
     checkpoint_close(checkpoint);
     LOG_WITH(cat, 1, "Checkpoint restored from %s", filename);
 

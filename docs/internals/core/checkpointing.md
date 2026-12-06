@@ -52,8 +52,9 @@ index         one entry per part: name (an object path), offset, size, flags
 ```
 
 - The header is the signature (`GSCHKPT` and one ASCII format digit, 8
-  bytes), the build id (20 bytes), the kind (1 byte) and three reserved
-  bytes, five little-endian u64 (description offset and size, files offset
+  bytes), the build id (20 bytes), the kind (1 byte), a flag byte (bit 0:
+  the machine was running when saved, an annotation for the caller of a
+  load) and two reserved bytes, five little-endian u64 (description offset and size, files offset
   and size, index offset), the index entry count (u32) and four reserved
   bytes. A new format is a new digit; the web app recognises a checkpoint by
   the magic.
@@ -222,8 +223,11 @@ object's parameters (sizes, counts, ranges), run before anything is built.
 
 A failure after the destroy (the host out of memory, a file gone between the
 probe and the open) leaves no machine (`machine_shut_down`), and the load can
-be retried. Whether the machine was running is not saved: a restored machine
-is stopped until the caller runs it. The debugger is part of the machine, so
+be retried. Whether the machine was running is not machine state: no block
+holds it, and a restored machine is stopped until the caller runs it. The
+header's flag byte notes it for that caller (`checkpoint.was_running` after a
+load), so the web app runs a machine that was saved running and leaves one
+saved paused as it was. The debugger is part of the machine, so
 breakpoints and logpoints do not survive a load.
 
 ## Media
