@@ -353,7 +353,6 @@ static void i2c_life_save(void *self, checkpoint_t *cp) {
 static void i2c_life_load(void *self, checkpoint_t *cp) {
     CP_FIELD(system_read_checkpoint_data, cp, ((gos_i2c_t *)self)->ptr);
 }
-static const object_life_t i2c_life = {.save = i2c_life_save, .load = i2c_life_load};
 
 // The devices on the bus: the three DIMMs' SPD EEPROMs, the PERCH card's
 // ID EEPROM and the audio processor.
@@ -365,7 +364,7 @@ static void i2c_build_children(const void *params, struct object_emit *e) {
     object_emit_child(e, "audio_processor", &gos_tda7433_class, NULL);
 }
 
-// The bus over its devices, all at power-on.
+// The bus over its devices, all at power-on; its block is the byte pointer.
 static void *i2c_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     gos_i2c_t *bus = calloc(1, sizeof *bus);
@@ -376,14 +375,10 @@ static void *i2c_build_construct(struct object *self, const void *params, config
     bus->perch = machine_built_child(cfg, self, "personality_id");
     bus->tda7433 = machine_built_child(cfg, self, "audio_processor");
     gos_i2c_init(bus, cfg);
+    machine_part_node(cfg, machine_build_checkpoint(), self, i2c_life_save, i2c_life_load, bus);
     return bus;
 }
-static const object_build_ops_t i2c_build = {
+// Cuda's I2C bus on Gossamer: the DIMMs' SPD EEPROMs, the personality card's
+// ID EEPROM and the audio processor.
+const object_build_ops_t gos_i2c_build_ops = {
     .children = i2c_build_children, .construct = i2c_build_construct, .destroy = i2c_free_destroy};
-
-const class_desc_t gos_i2c_class = {
-    .build = &i2c_build,
-    .life = &i2c_life,
-    .name = "i2c_bus",
-    .doc = "Cuda's I2C bus: the DIMMs' SPD EEPROMs, the personality card's ID EEPROM and the audio processor",
-};

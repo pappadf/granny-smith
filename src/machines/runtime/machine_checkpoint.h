@@ -33,8 +33,6 @@ void part_save_scsi96(void *obj, checkpoint_t *cp); // scsi_53c96_t
 void part_load_scsi96(void *obj, checkpoint_t *cp); // scsi_53c96_t
 void part_save_sonic(void *obj, checkpoint_t *cp); // sonic_t
 void part_load_sonic(void *obj, checkpoint_t *cp); // sonic_t
-void part_save_dbdma(void *obj, checkpoint_t *cp); // dbdma_t (the TNT and Gossamer DBDMA)
-void part_load_dbdma(void *obj, checkpoint_t *cp); // dbdma_t
 void part_save_mesh(void *obj, checkpoint_t *cp); // mesh_t
 void part_load_mesh(void *obj, checkpoint_t *cp); // mesh_t
 

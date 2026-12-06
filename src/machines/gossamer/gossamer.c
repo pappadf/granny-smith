@@ -33,6 +33,7 @@
 #include "appletalk.h"
 #include "checkpoint.h"
 #include "checkpoint_images.h"
+#include "chip_classes.h"
 #include "debug.h"
 #include "floppy.h"
 #include "image.h"
@@ -203,9 +204,9 @@ static const class_desc_t gos_board_class = {
     .doc = "The Gossamer board: the $FF000000 board register page",
 };
 
-// heathrow.dma: the thirteen channel blocks, their memory port the board's
-// RAM (the hooks above).  The board wires their completions (gos_connect).
-static const object_life_t dma_life = {.save = part_save_dbdma, .load = part_load_dbdma};
+// heathrow.dma (a dbdma_class object): the thirteen channel blocks, their
+// memory port the board's RAM (the hooks above).  The board wires their
+// completions (gos_connect).
 static void *dma_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
@@ -226,12 +227,6 @@ static void dma_build_destroy(void *state, config_t *cfg) {
     dbdma_delete(state);
 }
 static const object_build_ops_t dma_build = {.construct = dma_build_construct, .destroy = dma_build_destroy};
-static const class_desc_t gos_dbdma_class = {
-    .build = &dma_build,
-    .life = &dma_life,
-    .name = "dbdma",
-    .doc = "Heathrow's DBDMA engine: thirteen channel blocks",
-};
 
 // heathrow.floppy.fdc: the controller's plain-data prefix and its DBDMA
 // byte ring (a restore binds it again: gos_board_restored).
@@ -355,8 +350,8 @@ static void gos_children(const void *params, struct object_emit *e) {
     object_emit_with(e, "board", &gos_board_class, &machine_board_build_ops, 0, NULL);
     object_emit_child_at(e, "board", "grackle", &gos_grackle_class, NULL);
     object_emit_child_at(e, "board.grackle", "heathrow", &gos_heathrow_class, NULL);
-    object_emit_child_at(e, GOS_HR, "dma", &gos_dbdma_class, NULL);
-    object_emit_child_at(e, GOS_HR ".cuda", "i2c", &gos_i2c_class, NULL);
+    object_emit_with_at(e, GOS_HR, "dma", &dbdma_class, &dma_build, 0, NULL);
+    object_emit_with_at(e, GOS_HR ".cuda", "i2c", &i2c_bus_class, &gos_i2c_build_ops, 0, NULL);
     int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
     object_emit_with_at(e, GOS_HR, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM3),
                         floppy_class_for(FLOPPY_TYPE_SWIM3)->build, sizeof(floppy_params_t),

@@ -738,6 +738,10 @@ line_t *scsi_53c96_irq_line(scsi_53c96_t *c) {
     return &c->irq;
 }
 
+struct scsi *scsi_53c96_bus(const scsi_53c96_t *c) {
+    return c ? c->bus : NULL;
+}
+
 void scsi_53c96_attach_bus(scsi_53c96_t *c, struct scsi *bus) {
     if (!c)
         return;

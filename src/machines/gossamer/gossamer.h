@@ -248,7 +248,7 @@ typedef struct gos_i2c {
     gos_tda7433_t *tda7433;
 } gos_i2c_t;
 // The bus as the build engine makes it (machine_build.h), with its devices.
-extern const class_desc_t gos_i2c_class;
+extern const struct object_build_ops gos_i2c_build_ops; // an i2c_bus_class object
 
 // === The cells behind Heathrow ===============================================
 

@@ -399,7 +399,7 @@ typedef struct tnt_gc {
     uint32_t int_latch;
     uint8_t int_mode1; // Clear-mode 1 selected (see above)
     uint8_t nvram_bank; // +$1D000 bank-select port (bank = offset / 32)
-    uint8_t nvram[TNT_NVRAM_SIZE];
+    uint8_t *nvram; // the store: gc.nvram's bytes (an nvram8k), past the saved registers
 } tnt_gc_t;
 
 // Grand Central interrupt numbers (little-endian bit positions; the same
@@ -855,12 +855,11 @@ void tnt_gc_write32(config_t *cfg, uint32_t offset, uint32_t value);
 // Events on assertion, recomputes the CPU line.
 void tnt_gc_set_source(config_t *cfg, int n, bool level);
 
-// Grand Central and its store as the build engine makes them
-// (machine_build.h): machine.board.pci_bridge[0].gc and its child nvram.
+// Grand Central as the build engine makes it (machine_build.h):
+// machine.board.pci_bridge[0].gc (its store, gc.nvram, is an nvram8k).
 // tnt_gc_init (also the /RESET) powers the registers on.
 struct class_desc;
 extern const struct class_desc tnt_gc_class;
-extern const struct class_desc tnt_nvram_class;
 
 // Control's display node's `depth`: the depth its driver saved in the NVRAM
 // (8/16/32; 0 before the first save), read at boot (grand_central.c).

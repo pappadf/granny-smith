@@ -35,6 +35,7 @@
 #include "adb.h"
 #include "appletalk.h"
 #include "checkpoint.h"
+#include "chip_classes.h"
 #include "debug.h"
 #include "floppy.h"
 #include "image.h"
@@ -42,6 +43,7 @@
 #include "mac_host_io.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
+#include "nvram8k.h"
 #include "of_nvram.h"
 #include "page_fill.h"
 #include "pci.h"
@@ -546,17 +548,8 @@ static void tnt_fwscsi_attach(config_t *cfg) {
 // The Network Server still starts blank.  Its firmware versions and their
 // defaults are not characterised, and its POST caches the DIMM sizing in
 // the store; rows that need the second boot (suite-ans's ans500-diag-floppy)
-// take it with machine.restart.  A checkpoint restore loads the store from
-// the gc blob.
-static void tnt_nvram_factory(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    if (!st)
-        return;
-    if (tnt_board(cfg)->kind == TNT_BOARD_MAC)
-        of_nvram_factory(st->gc->nvram, &of_nvram_defaults_tnt);
-    else
-        memset(st->gc->nvram, 0, TNT_NVRAM_SIZE);
-}
+// take it with machine.restart.  The store is an nvram8k object
+// (gc.nvram) built in that state; a checkpoint restore loads over it.
 
 // Clear the non-volatile store -- what pulling the battery does: the store
 // goes back to what a new board carries (above).
@@ -568,7 +561,10 @@ static void tnt_nvram_factory(config_t *cfg) {
 // ROM caches its DIMM sizing and its Open Firmware environment in there, so
 // a store written by one model is not necessarily meaningful to another.
 void tnt_nvram_clear(config_t *cfg) {
-    tnt_nvram_factory(cfg);
+    tnt_state_t *st = tnt_st(cfg);
+    if (!st || !st->nvram_object)
+        return;
+    nvram8k_clear(object_data(st->nvram_object));
     LOG(1, "NVRAM cleared (battery removed)");
 }
 
@@ -665,16 +661,6 @@ static void part_save_tnt_swim3(void *obj, checkpoint_t *cp) {
 static void part_load_tnt_swim3(void *obj, checkpoint_t *cp) {
     tnt_state_t *st = tnt_st((config_t *)obj);
     TNT_SWIM3_CP_FIELDS(system_read_checkpoint_data, cp, st);
-}
-
-// Saves the MACE (machine.board.pci_bridge[0].gc.ethernet).
-static void part_save_tnt_mace(void *obj, checkpoint_t *cp) {
-    MACE_CP(system_write_checkpoint_data, cp, (mace_t *)obj);
-}
-
-// Loads the MACE.
-static void part_load_tnt_mace(void *obj, checkpoint_t *cp) {
-    MACE_CP(system_read_checkpoint_data, cp, (mace_t *)obj);
 }
 
 // A restore: the SWIM3's pointer tail, and the mesh/53C94 lines folded into the fabric.
@@ -800,7 +786,6 @@ static const class_desc_t tnt_control_class = {
 // Grand Central's DBDMA engine; the board attaches its memory port and its
 // interrupt.  No device ports yet: each datapath registers its port as it
 // lands; until then a channel's data commands stall honestly.
-static const object_life_t tnt_dbdma_life = {.save = part_save_dbdma, .load = part_load_dbdma};
 static void *tnt_dbdma_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
@@ -812,15 +797,9 @@ static void tnt_dbdma_destroy(void *state, config_t *cfg) {
     dbdma_delete(state);
 }
 static const object_build_ops_t tnt_dbdma_build = {.construct = tnt_dbdma_construct, .destroy = tnt_dbdma_destroy};
-static const class_desc_t tnt_dbdma_class = {
-    .build = &tnt_dbdma_build,
-    .life = &tnt_dbdma_life,
-    .name = "dbdma",
-    .doc = "Grand Central's DBDMA engine: eleven channels",
-};
 
-// The on-board MACE; the board wires its interrupt and its channels.
-static const object_life_t tnt_mace_life = {.save = part_save_tnt_mace, .load = part_load_tnt_mace};
+// The on-board MACE (a mace_class object); the board wires its interrupt and
+// its channels.
 static void *tnt_mace_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
@@ -832,13 +811,6 @@ static void tnt_mace_destroy(void *state, config_t *cfg) {
     mace_delete(state);
 }
 static const object_build_ops_t tnt_mace_build = {.construct = tnt_mace_construct, .destroy = tnt_mace_destroy};
-static const class_desc_t tnt_mace_class = {
-    .build = &tnt_mace_build,
-    .life = &tnt_mace_life,
-    .name = "mace",
-    .role = "ethernet",
-    .doc = "MACE, the on-board Ethernet",
-};
 
 // The SWIM3 with its DBDMA byte ring, the node's data the machine; the
 // board binds it to the drive and channel 1 (tnt_swim3_bind, tnt_swim3_init).
@@ -860,18 +832,20 @@ static const object_build_ops_t tnt_fdc_build = {.construct = tnt_fdc_construct,
 static const class_desc_t tnt_fdc_class = {
     .build = &tnt_fdc_build,
     .life = &tnt_fdc_life,
-    .name = "swim3_fdc",
+    .name = "grand_central_swim3",
     .role = "floppy_fdc",
     .doc = "The SWIM3 floppy controller, on Grand Central's DBDMA channel 1",
 };
 
-static const object_life_t tnt_scsi_curio_life = {.save = part_save_scsi96, .load = part_load_scsi96};
+// The 53C94 in Curio (an ncr53c96 object; no bus attached on the Network
+// Servers: every select times out).  Its block is the chip's.
 static void *tnt_scsi_curio_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
     (void)params;
     scsi_53c96_t *chip = scsi_53c96_init(cfg->scheduler, 25000000);
-    if (chip)
-        scsi_53c96_set_bus_master(chip, true); // Grand Central DBDMA channel 0
+    if (!chip)
+        return NULL;
+    scsi_53c96_set_bus_master(chip, true); // Grand Central DBDMA channel 0
+    machine_part_node(cfg, machine_build_checkpoint(), self, part_save_scsi96, part_load_scsi96, chip);
     return chip;
 }
 static void tnt_scsi_curio_destroy(void *state, config_t *cfg) {
@@ -880,13 +854,6 @@ static void tnt_scsi_curio_destroy(void *state, config_t *cfg) {
 }
 static const object_build_ops_t tnt_scsi_curio_build = {.construct = tnt_scsi_curio_construct,
                                                         .destroy = tnt_scsi_curio_destroy};
-static const class_desc_t tnt_scsi_curio_class = {
-    .build = &tnt_scsi_curio_build,
-    .life = &tnt_scsi_curio_life,
-    .name = "ncr53c96",
-    .role = "scsi_controller",
-    .doc = "The 53C94 in Curio (no bus attached on the Network Servers: every select times out)",
-};
 
 // Place the chips the shared code made under Grand Central, in the tree's order.
 static void tnt_place_nodes(config_t *cfg) {
@@ -968,8 +935,11 @@ static void tnt_children(const void *params, struct object_emit *e) {
     machine_card_scsi_bus_children(e, p);
     const char *gc = "board.pci_bridge[0].gc";
     object_emit_child_at(e, "board.pci_bridge[0]", "gc", &tnt_gc_class, NULL);
-    object_emit_child_at(e, gc, "nvram", &tnt_nvram_class, NULL);
-    object_emit_child_at(e, gc, "dma", &tnt_dbdma_class, NULL);
+    // A new Macintosh board's store holds its firmware's format; the Network
+    // Server's starts blank (tnt_nvram_clear)
+    object_emit_child_at(e, gc, "nvram", &nvram8k_class,
+                         &(nvram8k_params_t){.defaults = &of_nvram_defaults_tnt, .blank = bd->kind != TNT_BOARD_MAC});
+    object_emit_with_at(e, gc, "dma", &dbdma_class, &tnt_dbdma_build, 0, NULL); // eleven channels
     // The internal SuperDrive behind SWIM3: the shared floppy module owns the
     // drive and media, the shared SWIM3 model the chip.  No memory map of its
     // own: the island decodes it.
@@ -982,7 +952,7 @@ static void tnt_children(const void *params, struct object_emit *e) {
         object_emit_child_at(e, gc, "gbus", &tnt_gbus_class, NULL);
         object_emit_child_at(e, gc, "lcd", &tnt_lcd_class, NULL);
     } else {
-        object_emit_child_at(e, gc, "ethernet", &tnt_mace_class, NULL);
+        object_emit_with_at(e, gc, "ethernet", &mace_class, &tnt_mace_build, 0, NULL);
     }
     // The AWACS sound face on channel 8 (Open Firmware's beep is the first
     // exerciser, long before the 68k chime)
@@ -1019,7 +989,7 @@ static void tnt_children(const void *params, struct object_emit *e) {
                      &(machine_scsi_params_t){0});
     object_emit_with(e, "scsi2", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
                      &(machine_scsi_params_t){0});
-    object_emit_entry_at(e, gc, "scsi", 0, &tnt_scsi_curio_class, NULL, 0, NULL);
+    object_emit_entry_at(e, gc, "scsi", 0, &ncr53c96_class, &tnt_scsi_curio_build, 0, NULL);
 }
 
 static void *tnt_construct(struct object *self, const void *params, config_t *cfg) {
@@ -1049,6 +1019,7 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
     // Grand Central sits behind the first Bandit
     machine_node_move(st->gc_object, machine_indexed_entry(cfg, board, "pci_bridge", 0), NULL);
     st->nvram_object = machine_built_node(cfg, self, "nvram");
+    st->gc->nvram = ((nvram8k_t *)machine_built_child(cfg, self, "nvram"))->bytes;
     st->dbdma = machine_built_child(cfg, self, "dma");
     st->floppy = machine_built_child(cfg, self, "floppy");
     st->fdc = machine_built_child(cfg, self, "fdc");
@@ -1067,7 +1038,6 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
         st->fw_bus[0] = machine_built_child(cfg, self, "scsi");
         st->fw_bus[1] = machine_built_child(cfg, self, "scsi2");
     }
-    tnt_nvram_factory(cfg); // a checkpoint restores over it
     // No 68k MMU owns this machine's page table, so host-backed regions
     // that core code registers on the bus map are filled through our filler.
     // Time: the 601's RTC input keeps the PDM 7.8336 MHz assumption until

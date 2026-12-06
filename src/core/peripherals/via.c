@@ -29,8 +29,7 @@
 // Forward declarations — class descriptors are at the bottom of the file but
 // via_init / via_delete reference them.
 extern const class_desc_t via_class;
-static const class_desc_t via_port_a_class;
-static const class_desc_t via_port_b_class;
+static const class_desc_t via_port_class;
 
 // ============================================================================
 // Constants and Macros
@@ -927,17 +926,15 @@ via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *na
     scheduler_new_event_type(scheduler, event_name, via, "sr", &sr_shift_complete_callback);
 
     // Object-tree binding — instance_data is the via_t itself; ports are
-    // attached as named children. Both child member tables share the same
-    // class descriptors (via_port_a_class / via_port_b_class) — the channel
-    // index is encoded in the member's user_data, the VIA identity comes
-    // from the object's instance_data.
+    // attached as named children of one class (via_port_class) -- the VIA
+    // identity comes from the object's instance_data, the port from its name.
     via->object = object_claim(&via_class, via, name ? name : "via", machine_object());
     if (via->object) {
         object_set_order(via->object, OBJ_ORDER_VIA); // via1/via2 tiebreak on attach order
-        via->port_a_object = object_new(&via_port_a_class, via, "port_a");
+        via->port_a_object = object_new(&via_port_class, via, "port_a");
         if (via->port_a_object)
             object_attach(via->object, via->port_a_object);
-        via->port_b_object = object_new(&via_port_b_class, via, "port_b");
+        via->port_b_object = object_new(&via_port_class, via, "port_b");
         if (via->port_b_object)
             object_attach(via->object, via->port_b_object);
     }
@@ -1266,77 +1263,54 @@ static DEF_GETTER(via_attr_freq_factor) {
 }
 
 // Port child: instance_data is the parent VIA's via_t*; the port index
-// (0 = A, 1 = B) lives in the member's user_data.
+// (0 = A, 1 = B) is its name (port_a, port_b).
 
-static unsigned port_index_from_member(const member_t *m) {
-    return (unsigned)(uintptr_t)m->attr.user_data;
+static unsigned port_index_of(struct object *self) {
+    return strcmp(object_name(self), "port_b") == 0 ? PORT_B : PORT_A;
 }
 
 static DEF_GETTER(via_port_attr_output) {
     via_t *via = via_instance_from(self);
-    value_t v = val_uint(1, via_port_output(via, port_index_from_member(m)));
+    value_t v = val_uint(1, via_port_output(via, port_index_of(self)));
     v.flags |= VFLAG_HEX;
     return v;
 }
 static DEF_GETTER(via_port_attr_input) {
     via_t *via = via_instance_from(self);
-    value_t v = val_uint(1, via_port_input(via, port_index_from_member(m)));
+    value_t v = val_uint(1, via_port_input(via, port_index_of(self)));
     v.flags |= VFLAG_HEX;
     return v;
 }
 static DEF_GETTER(via_port_attr_direction) {
     via_t *via = via_instance_from(self);
-    value_t v = val_uint(1, via_port_direction(via, port_index_from_member(m)));
+    value_t v = val_uint(1, via_port_direction(via, port_index_of(self)));
     v.flags |= VFLAG_HEX;
     return v;
 }
 
-// One member table per port index (A=0, B=1). Two tables instead of four
-// because instance_data carries the VIA identity now.
-#define VIA_PORT_MEMBERS(VAR, PORT)                                                                                    \
-    static const member_t VAR[] = {                                                                                    \
-        {.kind = MK_ATTR,                                                                                              \
-         .name = "output",                                                                                             \
-         .flags = M_CAT_ADVANCED,                                                                                      \
-         .doc = "ORA/ORB — the byte the VIA drives onto the pins that `direction` marks as outputs",                   \
-         .attr = {.type = VK_UINT,                                                                                     \
-                  .presentation_flags = VFLAG_HEX,                                                                     \
-                  .get = via_port_attr_output,                                                                         \
-                  .set = NULL,                                                                                         \
-                  .user_data = (void *)(uintptr_t)(PORT)}},                                                            \
-        {.kind = MK_ATTR,                                                                                              \
-         .name = "input",                                                                                              \
-         .flags = M_CAT_ADVANCED,                                                                                      \
-         .doc = "IRA/IRB — the level attached hardware presents on the pins that `direction` marks as inputs",         \
-         .attr = {.type = VK_UINT,                                                                                     \
-                  .presentation_flags = VFLAG_HEX,                                                                     \
-                  .get = via_port_attr_input,                                                                          \
-                  .set = NULL,                                                                                         \
-                  .user_data = (void *)(uintptr_t)(PORT)}},                                                            \
-        {.kind = MK_ATTR,                                                                                              \
-         .name = "direction",                                                                                          \
-         .flags = M_CAT_ADVANCED,                                                                                      \
-         .doc = "DDRA/DDRB — per-pin data direction; a 1 bit is an output, a 0 bit an input",                          \
-         .attr = {.type = VK_UINT,                                                                                     \
-                  .presentation_flags = VFLAG_HEX,                                                                     \
-                  .get = via_port_attr_direction,                                                                      \
-                  .set = NULL,                                                                                         \
-                  .user_data = (void *)(uintptr_t)(PORT)}},                                                            \
-    }
+// One member table for both ports: the port is the object's name.
+static const member_t via_port_members[] = {
+    {.kind = MK_ATTR,
+     .name = "output",
+     .flags = M_CAT_ADVANCED,
+     .doc = "ORA/ORB — the byte the VIA drives onto the pins that `direction` marks as outputs",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = via_port_attr_output, .set = NULL}   },
+    {.kind = MK_ATTR,
+     .name = "input",
+     .flags = M_CAT_ADVANCED,
+     .doc = "IRA/IRB — the level attached hardware presents on the pins that `direction` marks as inputs",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = via_port_attr_input, .set = NULL}    },
+    {.kind = MK_ATTR,
+     .name = "direction",
+     .flags = M_CAT_ADVANCED,
+     .doc = "DDRA/DDRB — per-pin data direction; a 1 bit is an output, a 0 bit an input",
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = via_port_attr_direction, .set = NULL}},
+};
 
-// clang-format off — macro expands to definitions; no trailing semicolons.
-VIA_PORT_MEMBERS(via_port_a_members, 0);
-VIA_PORT_MEMBERS(via_port_b_members, 1);
-// clang-format on
-
-static const class_desc_t via_port_a_class = {.name = "via_port",
-                                              .doc = "VIA port A: output, input and direction registers",
-                                              .members = via_port_a_members,
-                                              .n_members = sizeof(via_port_a_members) / sizeof(via_port_a_members[0])};
-static const class_desc_t via_port_b_class = {.name = "via_port",
-                                              .doc = "VIA port B: output, input and direction registers",
-                                              .members = via_port_b_members,
-                                              .n_members = sizeof(via_port_b_members) / sizeof(via_port_b_members[0])};
+static const class_desc_t via_port_class = {.name = "via_port",
+                                            .doc = "A VIA port (port_a, port_b): output, input and direction registers",
+                                            .members = via_port_members,
+                                            .n_members = sizeof(via_port_members) / sizeof(via_port_members[0])};
 
 // Status-register member table (shared by via1 / via2 via instance_data).
 // The 6522's own registers. Advanced: a Mac-level reader wants `via1.port_a`,

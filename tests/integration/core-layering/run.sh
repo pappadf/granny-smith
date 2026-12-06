@@ -82,6 +82,7 @@ av_new_age_class
 av_psc_class
 av_videoin_class
 cuda_object_class
+dbdma_class
 display_fb_class
 egret_object_class
 find_class
@@ -89,7 +90,7 @@ gos_ata_class
 gos_bmac_class
 gos_grackle_class
 gos_heathrow_class
-gos_i2c_class
+i2c_bus_class
 image_class
 iop_scc_class
 iop_swim_class
@@ -98,9 +99,12 @@ irq_router_class
 iw_printer_class
 keyboard_object_class
 lisa_mmu_class
+mace_class
 memory_class
 mouse_object_class
+ncr53c96_class
 nubus_class
+nvram8k_class
 oss_class
 pdm_amic_class
 rbv_class
@@ -114,7 +118,6 @@ shell_command_class
 tnt_gbus_class
 tnt_gc_class
 tnt_lcd_class
-tnt_nvram_class
 via_class
 "
 

@@ -272,9 +272,8 @@ void av_enet_connect(av_enet_t *e, av_psc_t *psc, atalk_conn_t *atalk) {
         atalk_conn_attach_ether(atalk, enet_wire_rx, e);
 }
 
-// Load a saved MACE over one as built; its INT is re-driven to the PSC.
-void av_enet_load(av_enet_t *e, checkpoint_t *cp) {
-    mace_restore(e->mace, cp);
+mace_t *av_enet_mace(av_enet_t *e) {
+    return e->mace;
 }
 
 void av_enet_delete(av_enet_t *e) {
@@ -286,12 +285,6 @@ void av_enet_delete(av_enet_t *e) {
         scheduler_forget_source(e->cfg->scheduler, e);
     mace_delete(e->mace);
     free(e);
-}
-
-void av_enet_checkpoint(av_enet_t *e, checkpoint_t *cp) {
-    if (!e || !cp)
-        return;
-    mace_checkpoint(e->mace, cp);
 }
 
 void av_enet_reset(av_enet_t *e) {

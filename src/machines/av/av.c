@@ -17,6 +17,7 @@
 #include "config_seed.h"
 #include "cpuid_page.h"
 
+#include "chip_classes.h"
 #include "civic.h"
 #include "cuda.h"
 #include "dsp.h"
@@ -616,9 +617,7 @@ void av_via1_shift_out(void *context, uint8_t byte) {
 // Devices the board builds (machine_build.h)
 // ============================================================
 
-MACHINE_PART_SAVE(av_enet_checkpoint, av_enet_t)
 MACHINE_PART_SAVE(av_civic_checkpoint, av_civic_t)
-MACHINE_PART_LOAD_EXTERN(av_enet, av_enet_load, av_enet_t)
 MACHINE_PART_LOAD_EXTERN(av_civic, av_civic_load, av_civic_t)
 
 // A fresh machine's first picture: black (a restore loads real pixels).
@@ -626,26 +625,21 @@ static void part_power_on_av_civic(void *obj) {
     av_civic_cold((av_civic_t *)obj);
 }
 
-// The MACE, on PSC DMA channels 1 and 2 and level 3, with the address PROM;
-// the board cables its AAUI port to the AppleTalk network (av_enet_connect).
-static const object_life_t av_mace_life = {.save = av_enet_checkpoint_part, .load = part_load_av_enet};
+// The MACE (a mace_class object, its data the core), on PSC DMA channels 1
+// and 2 and level 3, with the address PROM; the board cables its AAUI port to
+// the AppleTalk network (av_enet_connect).
 static void *av_mace_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
     (void)params;
-    return av_enet_init(cfg);
+    av_enet_t *e = av_enet_init(cfg);
+    if (e)
+        object_set_data(self, av_enet_mace(e));
+    return e;
 }
 static void av_mace_destroy(void *state, config_t *cfg) {
     (void)cfg;
     av_enet_delete(state);
 }
 static const object_build_ops_t av_mace_build = {.construct = av_mace_construct, .destroy = av_mace_destroy};
-static const class_desc_t av_mace_class = {
-    .build = &av_mace_build,
-    .life = &av_mace_life,
-    .name = "mace",
-    .role = "ethernet",
-    .doc = "The MACE Ethernet controller, on PSC DMA channels 1 and 2",
-};
 
 // CIVIC + Sebastian video (Hi-Res 640x480 monitor, 2 MB VRAM).
 static const object_life_t av_civic_life = {
@@ -666,19 +660,6 @@ static const class_desc_t av_civic_class = {
     .name = "civic",
     .role = "display",
     .doc = "CIVIC and Sebastian: the AV Quadras' built-in video",
-};
-
-// Cuda's I2C bus: the node its targets hang under (the digitizer).
-static void *av_i2c_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
-    (void)cfg;
-    return self;
-}
-static const object_build_ops_t av_i2c_build = {.construct = av_i2c_construct};
-static const class_desc_t av_i2c_class = {
-    .build = &av_i2c_build,
-    .name = "i2c_bus",
-    .doc = "Cuda's I2C bus",
 };
 
 // ============================================================
@@ -749,11 +730,11 @@ static void av_children(const void *params, struct object_emit *e) {
     // it is how the AV's System seeds its clock.
     object_emit_with(e, "cuda", &cuda_object_class, &machine_cuda_build_ops, sizeof(machine_companion_params_t),
                      &(machine_companion_params_t){.cuda = true, .adb = true, .mode3_clock = true});
-    object_emit_child(e, "ethernet", &av_mace_class, NULL);
+    object_emit_with(e, "ethernet", &mace_class, &av_mace_build, 0, NULL);
     object_emit_child_at(e, "board", "display", &av_civic_class, NULL);
     // The video digitizer (DMSD + VDC + frame engine) is an I2C target of
     // Cuda, reached through pseudo-command $22 and CIVIC's video-in gates
-    object_emit_child_at(e, "cuda", "i2c", &av_i2c_class, NULL);
+    object_emit_child_at(e, "cuda", "i2c", &i2c_bus_class, NULL); // the digitizer's bus
     object_emit_child_at(e, "cuda.i2c", "digitizer", &av_videoin_class, NULL);
     // The internal SuperDrive and the New Age FDC that drives it.  No memory
     // map: the PSC island decodes the controller (av_io_ranges), so the

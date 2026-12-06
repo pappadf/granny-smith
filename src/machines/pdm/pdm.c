@@ -27,6 +27,7 @@
 #include "adb.h"
 #include "appletalk.h"
 #include "checkpoint.h"
+#include "chip_classes.h"
 #include "config_seed.h"
 #include "debug.h"
 #include "floppy.h"
@@ -338,7 +339,7 @@ static const object_build_ops_t swim3_build = {.construct = swim3_construct, .de
 static const class_desc_t pdm_swim3_class = {
     .build = &swim3_build,
     .life = &swim3_life,
-    .name = "swim3_fdc",
+    .name = "amic_swim3",
     .role = "floppy_fdc",
     .doc = "The SWIM3 floppy controller, on the AMIC's floppy DMA channel",
 };
@@ -365,26 +366,21 @@ static const class_desc_t pdm_video_class = {
     .doc = "The built-in video: Ariel's palette and the AMIC's scanout",
 };
 
-// machine.board.amic.scsi[1]: the 8100's discrete 53CF96 (40 MHz), with no
-// bus: every select times out, the empty-bus presentation.
-static const object_life_t scsi_fast_life = {.save = part_save_scsi96, .load = part_load_scsi96};
+// machine.board.amic.scsi[1]: the 8100's discrete 53CF96 (40 MHz, an
+// ncr53c96 object), with no bus: every select times out, the empty-bus
+// presentation.  Its block is the chip's.
 static void *scsi_fast_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
     (void)params;
-    return scsi_53c96_init(cfg->scheduler, 40000000);
+    scsi_53c96_t *chip = scsi_53c96_init(cfg->scheduler, 40000000);
+    if (chip)
+        machine_part_node(cfg, machine_build_checkpoint(), self, part_save_scsi96, part_load_scsi96, chip);
+    return chip;
 }
 static void scsi_fast_destroy(void *state, config_t *cfg) {
     (void)cfg;
     scsi_53c96_delete(state);
 }
 static const object_build_ops_t scsi_fast_build = {.construct = scsi_fast_construct, .destroy = scsi_fast_destroy};
-static const class_desc_t pdm_scsi_fast_class = {
-    .build = &scsi_fast_build,
-    .life = &scsi_fast_life,
-    .name = "ncr53c96",
-    .role = "scsi_controller",
-    .doc = "The 53CF96 on the fast internal SCSI bus (no bus attached: every select times out)",
-};
 
 // machine.board: the I/O island dispatch, the ROM windows and the CPU-ID page.
 static const class_desc_t pdm_board_class = {
@@ -458,7 +454,7 @@ static void pdm_children(const void *params, struct object_emit *e) {
                          sizeof(machine_scsi_params_t),
                          &(machine_scsi_params_t){.bus_id = "scsi", .ncr53c96_hz = 20000000, .bus_master = true});
     if (bd->has_fast_scsi)
-        object_emit_entry_at(e, "board.amic", "scsi", 1, &pdm_scsi_fast_class, NULL, 0, NULL);
+        object_emit_entry_at(e, "board.amic", "scsi", 1, &ncr53c96_class, &scsi_fast_build, 0, NULL);
     if (p->profile->nubus_slots) { // BART decodes slot space and holds the slots
         object_emit_child_at(e, "board", "nubus_bridge", &pdm_bart_class, NULL);
         nubus_emit_slots(e, "board.nubus_bridge", p->profile->nubus_slots, p->opts);

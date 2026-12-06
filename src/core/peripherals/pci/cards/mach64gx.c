@@ -3519,8 +3519,9 @@ static const member_t monitor_members[] = {
      .doc = "The 6-bit extended code the guest's four-step walk assembled",
      .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = mon_attr_sensed_ext}},
 };
-static const class_desc_t mach64_monitor_class = {
-    .name = "monitor", .members = monitor_members, .n_members = sizeof(monitor_members) / sizeof(monitor_members[0])};
+static const class_desc_t mach64_monitor_class = {.name = "mach64_monitor",
+                                                  .members = monitor_members,
+                                                  .n_members = sizeof(monitor_members) / sizeof(monitor_members[0])};
 
 static DEF_GETTER(regs_attr_chip_id) {
     return val_uint(4, MACH64_CHIP_ID);
@@ -3597,7 +3598,7 @@ static const member_t regs_members[] = {
      .method = {.args = regs_read_arg, .nargs = 1, .result = VK_UINT, .fn = regs_method_read}},
 };
 static const class_desc_t mach64_regs_class = {
-    .name = "regs", .members = regs_members, .n_members = sizeof(regs_members) / sizeof(regs_members[0])};
+    .name = "mach64_regs", .members = regs_members, .n_members = sizeof(regs_members) / sizeof(regs_members[0])};
 
 static DEF_GETTER(dac_attr_index) {
     mach64_t *c = node_card(self);

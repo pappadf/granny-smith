@@ -1529,8 +1529,9 @@ static const member_t monitor_members[] = {
      .doc = "An Apple-sense cable: VSYNC loopback and tied sense lines",
      .attr = {.type = VK_BOOL, .get = mon_attr_apple_sense}                                                             },
 };
-static const class_desc_t r128_monitor_class = {
-    .name = "monitor", .members = monitor_members, .n_members = sizeof(monitor_members) / sizeof(monitor_members[0])};
+static const class_desc_t r128_monitor_class = {.name = "rage128_monitor",
+                                                .members = monitor_members,
+                                                .n_members = sizeof(monitor_members) / sizeof(monitor_members[0])};
 
 static DEF_METHOD(regs_method_read) {
     rage128_t *c = node_card(self);
@@ -1656,7 +1657,7 @@ static const member_t regs_members[] = {
      .method = {.args = regs_pll_arg, .nargs = 1, .result = VK_UINT, .fn = regs_method_pll}  },
 };
 static const class_desc_t r128_regs_class = {
-    .name = "regs", .members = regs_members, .n_members = sizeof(regs_members) / sizeof(regs_members[0])};
+    .name = "rage128_regs", .members = regs_members, .n_members = sizeof(regs_members) / sizeof(regs_members[0])};
 
 static void r128_attach_objects(pci_device_t *dev, struct object *card_node) {
     rage128_t *r = (rage128_t *)dev->priv;

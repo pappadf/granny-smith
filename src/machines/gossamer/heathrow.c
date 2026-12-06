@@ -54,7 +54,6 @@
 
 #include "gossamer.h"
 
-#include "byte_store.h"
 #include "checkpoint.h"
 #include "davbus.h"
 #include "dbdma.h"
@@ -63,6 +62,7 @@
 #include "log.h"
 #include "machine.h"
 #include "machine_build.h"
+#include "nvram8k.h"
 #include "object.h"
 #include "object_order.h"
 #include "of_nvram.h"
@@ -804,193 +804,11 @@ static const member_t hr_members[] = {
                                                                                        .attr = {.type = VK_UINT, .get = hr_attr_clear_mode, .set = NULL}                                              },
 };
 
-// heathrow.nvram: the flat 8 KB store (the tnt shape: peek/poke/dump/
-// snapshot/restore/clear).
-static uint8_t *nvram_store(struct object *self) {
-    return (uint8_t *)object_data(self);
-}
-
-// peek/poke/dump/snapshot/restore: the shared byte-store methods.
-static const byte_store_ops_t gos_nvram_ops = {
-    .store = nvram_store,
-    .size = GOS_NVRAM_SIZE,
-    .what = "nvram",
-    .missing = "nvram not available",
-};
-BYTE_STORE_METHODS(nvram_method, gos_nvram_ops)
-
-static value_t nvram_method_clear(struct object *self, const member_t *m, int argc, const value_t *argv) {
-    (void)m;
-    (void)argc;
-    (void)argv;
-    uint8_t *nv = nvram_store(self);
-    if (!nv)
-        return val_err("nvram not available");
-    // Pulling the battery: the store goes back to what a new board carries.
-    of_nvram_factory(nv, &of_nvram_defaults_g3);
-    LOG(1, "NVRAM cleared (battery removed)");
-    return val_bool(true);
-}
-
-// The named fields (tnt's grand_central.c has the same set, plus depth).
-static const arg_decl_t nvram_getenv_args[] = {
-    {.name = "name", .kind = VK_STRING, .doc = "Open Firmware variable, e.g. \"boot-device\""},
-};
-static const arg_decl_t nvram_setenv_args[] = {
-    {.name = "name",  .kind = VK_STRING, .doc = "Open Firmware variable"                 },
-    {.name = "value", .kind = VK_STRING, .doc = "true/false, a hex number, or the string"},
-};
-
-static value_t nvram_method_getenv(struct object *self, const member_t *m, int argc, const value_t *argv) {
-    (void)m;
-    (void)argc;
-    uint8_t *nv = nvram_store(self);
-    if (!nv)
-        return val_err("nvram not available");
-    char buf[OF_NVRAM_OF_SIZE + 1];
-    if (of_nvram_getenv(nv, argv[0].s, buf, sizeof(buf)) == OF_VAR_NONE)
-        return val_err("nvram.getenv: no variable '%s' (or no valid Open Firmware partition)", argv[0].s);
-    return val_str(buf);
-}
-
-static value_t nvram_method_setenv(struct object *self, const member_t *m, int argc, const value_t *argv) {
-    (void)m;
-    (void)argc;
-    uint8_t *nv = nvram_store(self);
-    if (!nv)
-        return val_err("nvram not available");
-    const char *err = of_nvram_setenv(nv, argv[0].s, argv[1].s);
-    if (err)
-        return val_err("nvram.setenv %s: %s", argv[0].s, err);
-    return val_none();
-}
-
-static value_t nvram_attr_startup_disk(struct object *self, const member_t *m) {
-    (void)m;
-    uint8_t *nv = nvram_store(self);
-    return val_int(nv ? of_nvram_startup_scsi(nv) : -1);
-}
-
-static value_t nvram_attr_startup_disk_set(struct object *self, const member_t *m, value_t in) {
-    (void)m;
-    uint8_t *nv = nvram_store(self);
-    bool ok = true;
-    int64_t id = val_as_i64(&in, &ok);
-    value_free(&in);
-    if (!nv)
-        return val_err("nvram not available");
-    if (!ok || id < -1 || id > 6)
-        return val_err("nvram.startup_disk: a SCSI ID 0..6, or -1 for no default");
-    of_nvram_set_startup_scsi(nv, (int)id, &of_nvram_defaults_g3);
-    return val_none();
-}
-
-static value_t nvram_attr_size(struct object *self, const member_t *m) {
-    (void)self;
-    (void)m;
-    return val_uint(4, GOS_NVRAM_SIZE);
-}
-
-static const arg_decl_t nvram_peek_args[] = {
-    {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "byte offset (0..$1FFF)"},
-};
-static const arg_decl_t nvram_poke_args[] = {
-    {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "byte offset (0..$1FFF)"},
-    {.name = "bytes", .kind = VK_BYTES, .doc = "1..N bytes to write (use the :N integer-width suffix)"},
-};
-static const arg_decl_t nvram_dump_args[] = {
-    {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "byte offset (0..$1FFF)"},
-    {.name = "n", .kind = VK_UINT, .doc = "byte count"},
-};
-static const arg_decl_t nvram_restore_args[] = {
-    {.name = "bytes", .kind = VK_BYTES, .doc = "8192-byte buffer (typically from nvram.snapshot)"},
-};
-
-static const member_t nvram_members[] = {
-    {.kind = MK_ATTR,
-     .name = "size",
-     .doc = "Store size in bytes",
-     .attr = {.type = VK_UINT, .get = nvram_attr_size, .set = NULL}                                   },
-    {.kind = MK_METHOD,
-     .name = "peek",
-     .doc = "Read one byte (XPRAM at $1300, Name Registry at $1400, Open Firmware at $1800)",
-     .method = {.args = nvram_peek_args, .nargs = 1, .result = VK_UINT, .fn = nvram_method_peek}      },
-    {.kind = MK_METHOD,
-     .name = "poke",
-     .doc = "Write 1..N bytes at an offset",
-     .method = {.args = nvram_poke_args, .nargs = 2, .result = VK_NONE, .fn = nvram_method_poke}      },
-    {.kind = MK_METHOD,
-     .name = "dump",
-     .doc = "Read N bytes starting at an offset",
-     .method = {.args = nvram_dump_args, .nargs = 2, .result = VK_BYTES, .fn = nvram_method_dump}     },
-    {.kind = MK_METHOD,
-     .name = "snapshot",
-     .doc = "Read the whole 8 KB store",
-     .method = {.args = NULL, .nargs = 0, .result = VK_BYTES, .fn = nvram_method_snapshot}            },
-    {.kind = MK_METHOD,
-     .name = "restore",
-     .doc = "Write the whole store from a snapshot",
-     .method = {.args = nvram_restore_args, .nargs = 1, .result = VK_NONE, .fn = nvram_method_restore}},
-    {.kind = MK_METHOD,
-     .name = "clear",
-     .doc = "Pull the battery: back to the store a new board carries",
-     .method = {.args = NULL, .nargs = 0, .result = VK_BOOL, .fn = nvram_method_clear}                },
-    {.kind = MK_METHOD,
-     .name = "getenv",
-     .doc = "Read an Open Firmware variable, as printenv shows it",
-     .method = {.args = nvram_getenv_args, .nargs = 1, .result = VK_STRING, .fn = nvram_method_getenv}},
-    {.kind = MK_METHOD,
-     .name = "setenv",
-     .doc = "Set an Open Firmware variable, as setenv does (repacks, re-checksums)",
-     .method = {.args = nvram_setenv_args, .nargs = 2, .result = VK_NONE, .fn = nvram_method_setenv}  },
-    {.kind = MK_ATTR,
-     .name = "startup_disk",
-     .doc = "Mac OS's default startup device as a SCSI ID (XPRAM $78-$7B); -1 = none",
-     .attr = {.type = VK_INT, .get = nvram_attr_startup_disk, .set = nvram_attr_startup_disk_set}     },
-};
-
-// The store is its block.
-static void nvram_life_save(void *self, checkpoint_t *cp) {
-    system_write_checkpoint_data(cp, self, GOS_NVRAM_SIZE);
-}
-static void nvram_life_load(void *self, checkpoint_t *cp) {
-    system_read_checkpoint_data(cp, self, GOS_NVRAM_SIZE);
-}
-static const object_life_t nvram_life = {.save = nvram_life_save, .load = nvram_life_load};
-
 // A plain allocation freed whole.
 static void hr_free_destroy(void *state, config_t *cfg) {
     (void)cfg;
     free(state);
 }
-
-// The NVRAM is non-volatile: its content survives machine.restart (the
-// power switch) because a restart never destroys the machine, and a new
-// machine (machine.boot) gets a new part -- the TNT rule and its reasons
-// (tnt.c).  Nothing carries it across a teardown.  The new part holds what
-// the board's own firmware formats (of_nvram.h): OF 2.4's variables and the
-// ROM's parameter RAM defaults (a restore loads over it).  The Rev A ROM's
-// OF 2.0f1 accepts it as it stands (its own format differs in one default,
-// diag-device).
-static void *nvram_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
-    (void)cfg;
-    uint8_t *nv = calloc(1, GOS_NVRAM_SIZE);
-    if (nv)
-        of_nvram_factory(nv, &of_nvram_defaults_g3);
-    object_set_label(self, "NVRAM");
-    object_set_order(self, OBJ_ORDER_NVRAM);
-    return nv;
-}
-static const object_build_ops_t nvram_build = {.construct = nvram_build_construct, .destroy = hr_free_destroy};
-
-static const class_desc_t nvram_class = {
-    .build = &nvram_build,
-    .life = &nvram_life,
-    .name = "nvram8k",
-    .members = nvram_members,
-    .n_members = sizeof(nvram_members) / sizeof(nvram_members[0]),
-};
 
 // Heathrow's block: its registers (the store is the nvram node's), and its
 // PCI header.
@@ -1009,7 +827,11 @@ static const object_life_t hr_life = {.save = hr_life_save, .load = hr_life_load
 // Its child: the non-volatile store behind +$60000.
 static void hr_build_children(const void *params, struct object_emit *e) {
     (void)params;
-    object_emit_child(e, "nvram", &nvram_class, NULL);
+    // A new board's store holds what its own firmware formats (of_nvram.h): OF
+    // 2.4's variables and the ROM's parameter RAM defaults.  The Rev A ROM's OF
+    // 2.0f1 accepts it as it stands (its own format differs in one default,
+    // diag-device).
+    object_emit_child(e, "nvram", &nvram8k_class, &(nvram8k_params_t){.defaults = &of_nvram_defaults_g3});
 }
 // The chip at power-on, over its store; the board puts it on the PCI bus
 // (gos_heathrow_pci_attach).
@@ -1019,7 +841,7 @@ static void *hr_build_construct(struct object *self, const void *params, config_
     if (!hr)
         return NULL;
     gos_heathrow_reset(hr);
-    hr->nvram = machine_built_child(cfg, self, "nvram");
+    hr->nvram = ((nvram8k_t *)machine_built_child(cfg, self, "nvram"))->bytes;
     object_set_label(self, "Heathrow");
     object_set_order(self, OBJ_ORDER_IO_CONTROLLER);
     return hr;

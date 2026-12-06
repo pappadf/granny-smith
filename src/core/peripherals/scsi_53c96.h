@@ -59,6 +59,8 @@ void scsi_53c96_reset(scsi_53c96_t *c);
 // targets, transfer commands move data through the shared buffer, and
 // the pseudo-DMA aperture below carries the payload.
 void scsi_53c96_attach_bus(scsi_53c96_t *c, struct scsi *bus);
+// The bus it drives (NULL: none attached).
+struct scsi *scsi_53c96_bus(const scsi_53c96_t *c);
 
 // TurboSCSI pseudo-DMA aperture: the CPU moves 16-bit words (or bytes)
 // through this port while a DMA Transfer Information command is active.

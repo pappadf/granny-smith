@@ -12,9 +12,9 @@
 #include "asc.h"
 #include "checkpoint.h"
 #include "checkpoint_images.h"
+#include "chip_classes.h"
 #include "cpu.h"
 #include "cuda.h"
-#include "dbdma.h"
 #include "debug.h"
 #include "egret.h"
 #include "floppy.h"
@@ -56,8 +56,6 @@ MACHINE_PART_SAVE_EXTERN(scsi96, scsi_53c96_checkpoint, scsi_53c96_t)
 MACHINE_PART_LOAD_EXTERN(scsi96, scsi_53c96_load, scsi_53c96_t)
 MACHINE_PART_SAVE_EXTERN(sonic, sonic_checkpoint, sonic_t)
 MACHINE_PART_LOAD_EXTERN(sonic, sonic_load, sonic_t)
-MACHINE_PART_SAVE_EXTERN(dbdma, dbdma_checkpoint, dbdma_t)
-MACHINE_PART_LOAD_EXTERN(dbdma, dbdma_load, dbdma_t)
 MACHINE_PART_SAVE_EXTERN(mesh, mesh_checkpoint, mesh_t)
 MACHINE_PART_LOAD_EXTERN(mesh, mesh_load, mesh_t)
 
@@ -330,7 +328,11 @@ const object_build_ops_t machine_iop_build_ops = {.construct = iop_build_constru
 void machine_part_scsi_chip(config_t *cfg, checkpoint_t *cp, scsi_t *bus, const char *chip, machine_part_save_fn save,
                             machine_part_load_fn load, void *obj) {
     struct object *ctl = scsi_object(bus);
-    scsi_set_controller_class(bus, chip);
+    if (strcmp(chip, "ncr53c96") == 0) {
+        object_set_class(ctl, &ncr53c96_class);
+        object_set_data(ctl, obj); // the node is the chip
+    } else
+        scsi_set_controller_class(bus, chip);
     // The bus's block is the bus node's, the chip's the controller node's
     machine_part_rekey(cfg, ctl, scsi_bus_object(bus));
     machine_part_node(cfg, cp, ctl, save, load, obj);
