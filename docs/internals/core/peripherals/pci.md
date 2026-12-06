@@ -433,8 +433,7 @@ brings one. A kind that does says so (`pci_card_kind_t.brings_scsi_bus`);
 a PCI family's `children()` declares, for every such card in a **socket**, a
 SCSI bus named for the slot's id (`pci_1`, `pci_2`, ...;
 `machine_card_scsi_bus_children`), an object with its own block, and the
-family's `connect` keeps it in `config_t.card_scsi[slot]` and gives it to
-the card (`machine_card_scsi_buses_connect`). A soldered controller wired
+family's `connect` gives it to the card (`machine_card_scsi_buses_connect`). A soldered controller wired
 to the board's own bus (the Network Server's two 53C825A channels, bound by
 `tnt_fwscsi_attach` in the board's connect) is not in a socket and is left
 alone.

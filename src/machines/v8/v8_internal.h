@@ -57,7 +57,7 @@ typedef struct v8_video {
 // and Sonora's register file -- and the chips beside it under the machine
 // that it decodes and drives, its peers: the 68k core and the devices the V8
 // boards share with the IIsi (the companion, the sound block and the
-// pseudo-VIA2 register file, rbv), named by the family's construct.
+// pseudo-VIA2 register file, rbv), named by the family root's connect.
 typedef struct v8_state {
     config_t *cfg; // the machine the board is (its lifecycle's way back)
     m68k_core_t core;

@@ -138,7 +138,7 @@ to detect the machine and choose the **Twiggy vs Sony floppy driver** (see
 `docs/reference/machines/lisa/lisa.md` §16.2 for the full byte→model table). It is **not** a command-block
 field. A `calloc`-zeroed value reads as a Lisa 1 ⇒ the OS installs the Twiggy
 driver on our Sony hardware and OS startup strands. `machine_lisa` therefore sets
-it to `$A0` (`iob_sony`, Lisa 2/5) in `lisa_construct` via `lisa_fdc_set_diskrom()`;
+it to `$A0` (`iob_sony`, Lisa 2/5) as the controller's parameter (`lisa_fd_params_t`);
 `machine_macxl` leaves it `0` (MacWorks XL's loader-eject only matches SYSTYPE 0).
 Parameter memory (boot volume, contrast, etc.) also lives in this shared RAM at
 `$FCC181` (= byte 192, 32 words, `CHKPM` rotate-sum checksum; `docs/reference/machines/lisa/lisa.md` §13.4).

@@ -213,7 +213,7 @@ static config_t *test_cfg(void) {
     g_substrate.pci_slot_irq = stub_slot_irq;
     g_profile.substrate = &g_substrate;
     g_cfg.machine = &g_profile;
-    g_cfg.machine_context = &g_profile; // a built machine: its slot lines route
+    g_cfg.board_ready = true; // a built machine: its slot lines route
     return &g_cfg;
 }
 

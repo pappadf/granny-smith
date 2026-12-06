@@ -1509,10 +1509,9 @@ static void iifx_children(const void *params, struct object_emit *e) {
 // The board's address decode once the machine's devices exist: the board's
 // typed pointers to its peers -- the 68k core, the 5380 and its DMA wrapper,
 // the SWIM, the ASC, the OSS (moved under the board) and the two IOPs -- the
-// PMMU's strap, NuBus and the memory layout.  The family keeps no state of
-// its own: the machine node's family data is its board.
-static void *iifx_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
+// PMMU's strap, NuBus and the memory layout; the first step of the root's
+// connect: the family keeps no state of its own.
+static void iifx_setup(struct object *self, config_t *cfg) {
     iifx_state_t *st = machine_built_child(cfg, self, "board");
     m68k_board_core_construct(cfg, self, &st->core);
     st->scsi = machine_built_child(cfg, self, "scsi");
@@ -1531,7 +1530,6 @@ static void *iifx_construct(struct object *self, const void *params, config_t *c
     // Slot space is machine.nubus's claim
     iifx_memory_layout_init(st, machine_built_child(cfg, self, "nubus"));
     cfg->debugger = debug_init();
-    return st;
 }
 
 // The island's chips, the 68k core's wiring -- the SCC and VIA1 interrupts
@@ -1541,6 +1539,7 @@ static void *iifx_construct(struct object *self, const void *params, config_t *c
 // windows, the RTC on VIA1, and the cold-boot IRQ/IPL state.  Every receiver
 // is the board's.
 static void iifx_connect(struct object *self, config_t *cfg) {
+    iifx_setup(self, cfg); // the family root keeps no state of its own
     iifx_state_t *st = machine_built_child(cfg, self, "board");
     iifx_io_bind(&st->iifx_io, cfg, st, &iifx_board_desc);
     board_io_validate(&st->iifx_io, cfg->machine->id);
@@ -1573,8 +1572,7 @@ static void iifx_teardown(config_t *cfg) {
     }
 }
 
-static const object_build_ops_t iifx_build = {
-    .children = iifx_children, .construct = iifx_construct, .connect = iifx_connect};
+static const object_build_ops_t iifx_build = {.children = iifx_children, .connect = iifx_connect};
 
 // Machine descriptor data.
 static const uint32_t iifx_ram_options_kb[] = {4096, 8192, 16384, 32768, 65536, 131072, 0};

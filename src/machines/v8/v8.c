@@ -378,8 +378,8 @@ static void part_load_v8(void *obj, checkpoint_t *cp) {
 
 static const object_life_t v8_board_life = {.save = part_save_v8, .load = part_load_v8};
 
-// The board's own state, built empty: the family's construct lays out its
-// decode once the devices it decodes exist (v8_construct).
+// The board's own state, built empty: the family root's connect lays out its
+// decode once the devices it decodes exist (v8_setup).
 static void *v8_board_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
@@ -443,22 +443,21 @@ static void v8_children(const void *params, struct object_emit *e) {
 
 // The decoder's own work once the core exists: the board's typed pointers to
 // the core and the devices it shares with the IIsi, the RAM layout, the video,
-// the PMMU's strap and the memory map.  The family keeps no state of its own:
-// the machine node's family data is its board.
-static void *v8_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
+// the PMMU's strap and the memory map; the first step of the root's connect
+// (false: a resource is missing).  The family keeps no state of its own.
+static bool v8_setup(struct object *self, config_t *cfg) {
     const v8_chip_ops_t *ops = v8_ops(cfg);
     v8_state_t *st = machine_built_child(cfg, self, "board");
     m68k_board_core_construct(cfg, self, &st->core);
     rbv_board_construct(cfg, self, &st->devs);
 
     if (ops->ram_layout(st) != 0)
-        return NULL;
+        return false;
 
     // The pseudo-VIA2's video, its MonP sense lines strapped with the monitor
     if (v8_video_init(st, cfg->build_opts.builtin_sense) != 0) {
         LOG(0, "Error: out of memory constructing the %s video", v8_ops(cfg)->desc.chipset);
-        return NULL;
+        return false;
     }
 
     // The CPU's MMU (none on the LC's 68020), strapped by the board: how far
@@ -472,13 +471,18 @@ static void *v8_construct(struct object *self, const void *params, config_t *cfg
 
     ops->memory_layout_init(st);
     cfg->debugger = debug_init();
-    return st;
+    return true;
 }
 
 // The island's chips, the 68k core's wiring with the decoder's VIA1 port A,
 // the devices the RBV boards share, the pseudo-VIA2's outputs and the map it
 // selects; the cold-boot IRQ/IPL state.
 static void v8_connect(struct object *self, config_t *cfg) {
+    // The board's setup first (the family root keeps no state of its own)
+    if (!v8_setup(self, cfg)) {
+        machine_build_fail("the board could not be set up");
+        return;
+    }
     const v8_chip_ops_t *ops = v8_ops(cfg);
     const v8_board_t *b = v8_board(cfg);
     v8_state_t *st = machine_built_child(cfg, self, "board");
@@ -505,7 +509,7 @@ static void v8_connect(struct object *self, config_t *cfg) {
     machine_irq_cold_reset(cfg);
 }
 
-static const object_build_ops_t v8_build = {.children = v8_children, .construct = v8_construct, .connect = v8_connect};
+static const object_build_ops_t v8_build = {.children = v8_children, .connect = v8_connect};
 
 // The board's /RESET net: the overlay re-arms, the shared devices, the
 // decoder's own half, the pseudo-VIA2 (whose RAM-decode register clears, so

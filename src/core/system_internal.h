@@ -58,13 +58,16 @@ struct config {
     uint32_t ram_size; // actual RAM size in bytes
     // The debug-build consistency pass's lines and invariants (consistency.h)
     struct consistency *consistency;
-    void *machine_context; // machine-specific state (e.g., plus_state_t)
     // The main CPU's scheduling interface, which its construct publishes for
     // the scheduler's (machine_build.h)
     sched_cpu_if_t main_cpu_if;
-    // The objects the build engine made, in construction order (machine_build.h)
+    // The objects the build engine made, in construction order (machine_build.h),
+    // and whether it has reached the family root's own step (its connect):
+    // everything below the machine node is built and connected, so the
+    // board's interrupt routes are in place (a slot's line reaches it)
     struct machine_built *built;
     int n_built, cap_built;
+    bool board_ready;
     struct machine_indexed {
         struct object *node;
         struct object *entry[16];
@@ -74,10 +77,9 @@ struct config {
     // object's record, which reaches its card.  NULL where none is declared.
     struct card_slot *card_slot[MACHINE_SLOTS_MAX];
 
-    // Core CPU and memory subsystems.  The main CPU is a tagged handle:
-    // cpu_arch discriminates, and exactly one of
-    // cpu / ppc is non-NULL on a built machine.
-    cpu_arch_t cpu_arch; // set by system_create from machine->cpu_model
+    // Core CPU and memory subsystems.  Exactly one of cpu / ppc is non-NULL on
+    // a built machine: the one the profile's cpu_model names
+    // (cpu_arch_for_model).
     cpu_t *cpu; // 68K main CPU (NULL on PPC machines)
     struct ppc *ppc; // PowerPC main CPU (NULL on 68K machines)
     cpu_debug_if_t cpu_dbg; // main-CPU debug seam (populated by system_create)
@@ -96,11 +98,6 @@ struct config {
     // state its object owns (machine_irq.h); NULL where the board routes
     // otherwise (the IIfx's OSS, the PowerPC interrupt controllers)
     struct irq_router *irq_router;
-
-    // The SCSI bus each PCI slot card that brings one owns, by slot number
-    // (the bus the family declares beside the card; its connect hands it to
-    // the card).  NULL where the slot holds no such card.
-    scsi_t *card_scsi[CARD_SCSI_SLOTS];
 };
 
 #endif // SYSTEM_INTERNAL_H

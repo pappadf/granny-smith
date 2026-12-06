@@ -261,7 +261,6 @@ void machine_card_scsi_buses_connect(struct config *cfg, struct object *machine)
         sym53c8xx_t *chip = sym53c8xx_from_device(pci_slot_device(cfg, d->slot));
         if (!bus || !chip)
             continue;
-        cfg->card_scsi[d->slot] = bus;
         sym53c8xx_attach_bus(chip, bus);
         consistency_add_check(cfg, sym53c8xx_queue_consistent, chip, "53C825A start/select-timeout vs the queue");
         LOG(1, "%s: SCSI bus of the card in %s", card_bus_names[d->slot], d->label ? d->label : "the slot");

@@ -69,7 +69,7 @@ typedef struct lisa_via_port {
 // The board (machine.board, class lisa_board): the board logic's own state --
 // the input latches it acts on, its I/O decode of each chip -- and the chips
 // it decodes and drives, its peers: its own children (the MMU and the video)
-// and the chips beside it under the machine, which the family's construct
+// and the chips beside it under the machine, which the family root's connect
 // names.
 typedef struct lisa_state {
     config_t *cfg; // the machine the board is (its lifecycle's way back)
@@ -1377,7 +1377,7 @@ static const object_life_t lisa_cops_life = {
     .save = lisa_cops_life_save, .load = lisa_cops_life_load, .power_on = lisa_cops_life_power_on};
 
 // Built by the engine (machine_build.h): the COPS with its power switch,
-// machine.cops.power.  The board puts it on VIA1 (lisa_construct).
+// machine.cops.power.  The board puts it on VIA1 (lisa_setup).
 static void lisa_cops_build_children(const void *params, struct object_emit *e) {
     (void)params;
     object_emit_child(e, "power", &lisa_power_class, NULL);
@@ -1472,10 +1472,9 @@ static void lisa_children(const void *params, struct object_emit *e) {
 }
 
 // The board, once every chip is built: its typed pointers to them and the
-// MMU's I/O decode of each.  The family keeps no state of its own: the
-// machine node's family data is its board.
-static void *lisa_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
+// MMU's I/O decode of each; the first step of the root's connect.  The family
+// keeps no state of its own.
+static void lisa_setup(struct object *self, config_t *cfg) {
     const lisa_board_desc_t *board = lisa_board_of(cfg);
     lisa_state_t *ls = machine_built_child(cfg, self, "board");
     ls->via1 = machine_built_child(cfg, self, "via1");
@@ -1570,13 +1569,13 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
     lisa_video_refresh(ls->video);
 
     cfg->debugger = debug_init();
-    return ls;
 }
 
 // The wiring among the core's devices: the VIAs' and the SCC's interrupts and
 // the VIAs' ports, the AppleTalk cable and the ImageWriter on the SCC, the
 // cold-boot IRQ state.
 static void lisa_connect(struct object *self, config_t *cfg) {
+    lisa_setup(self, cfg); // the family root keeps no state of its own
     lisa_state_t *ls = machine_built_child(cfg, self, "board");
     port8_connect(via_port(ls->via1, 1), lisa_via1_pb, ls, via_port(ls->via1, 1)->pull);
     pulse_connect(via_sr_out(ls->via1), lisa_via_shift_out, ls);
@@ -1614,8 +1613,7 @@ static void lisa_connect(struct object *self, config_t *cfg) {
     machine_irq_cold_reset(cfg);
 }
 
-static const object_build_ops_t lisa_build = {
-    .children = lisa_children, .construct = lisa_construct, .connect = lisa_connect};
+static const object_build_ops_t lisa_build = {.children = lisa_children, .connect = lisa_connect};
 
 // ============================================================
 // Checkpoint

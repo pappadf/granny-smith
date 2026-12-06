@@ -183,13 +183,11 @@ static void gos_children(const void *params, struct object_emit *e) {
 }
 
 // The core's time base, and its low-speed cells and the I2C bus moved under
-// the chips whose cells they are.  The family's state is its board.
-static void *gos_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
+// the chips whose cells they are.
+static void gos_setup(struct object *self, config_t *cfg) {
     ppc_core_t core;
     ppc_core_construct(cfg, self, &core);
 
-    gos_board_t *b = machine_built_child(cfg, self, "board");
     struct object *hr =
         machine_built_node(cfg, machine_built_node(cfg, machine_built_node(cfg, self, "board"), "grackle"), "heathrow");
     machine_node_move(via_object(core.via1), hr, NULL);
@@ -199,13 +197,13 @@ static void *gos_construct(struct object *self, const void *params, config_t *cf
     machine_node_move(machine_built_node(cfg, hr, "i2c"), cuda_object(core.cuda), NULL);
 
     cfg->debugger = debug_init();
-    return b;
 }
 
 // The core's cells into Heathrow (its island rows, the ESCC's DBDMA ports,
 // the interrupts), the I2C bus on Cuda, and the serial side; a card's SCSI
 // bus.
 static void gos_connect(struct object *self, config_t *cfg) {
+    gos_setup(self, cfg); // the family root keeps no state of its own
     gos_heathrow_t *hr = gos_board_of(cfg)->hr;
     ppc_core_t core;
     ppc_core_cells(cfg, self, &core);
@@ -216,8 +214,7 @@ static void gos_connect(struct object *self, config_t *cfg) {
     machine_card_scsi_buses_connect(cfg, self);
 }
 
-static const object_build_ops_t gos_build = {
-    .children = gos_children, .construct = gos_construct, .connect = gos_connect};
+static const object_build_ops_t gos_build = {.children = gos_children, .connect = gos_connect};
 
 // A power cycle's power-on-only half (machine_profile.h): Cuda stays
 // powered, but the host side of its VIA1 handshake went down under it.

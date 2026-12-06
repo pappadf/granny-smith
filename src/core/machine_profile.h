@@ -453,9 +453,9 @@ void machine_build_fail(const char *why);
 void *machine_find_role(const char *role, int nth);
 
 // Destroy every object the engine built, in the reverse of the order they were
-// constructed: the family's destroy on the machine node first, then each
-// object's class's destroy, then the nodes.
-void machine_build_destroy(struct config *cfg, const struct object_build_ops *family);
+// constructed: each object's class's destroy, then the nodes.  (A family root
+// keeps no state, so it has no destroy.)
+void machine_build_destroy(struct config *cfg);
 
 // Machine descriptor: static metadata for each emulated machine model.  The
 // behavior (lifecycle + host input) lives on the bound machine_substrate_t.

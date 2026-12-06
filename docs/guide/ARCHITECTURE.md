@@ -256,10 +256,10 @@ interactions are handled cleanly.
     active one (global, object root, memory-map selection, label,
     `machine_booted`).
   - `system_destroy(config_t *)`: Deletes the NuBus cards, then stops the
-    scheduler, calls `profile->substrate->teardown(cfg)` (what the family's
-    construct made beside the engine), then destroys what the engine built,
-    in the reverse of the order it was built, the family's state with it
-    (`machine_teardown_bracket`), closes images, and frees the configuration.
+    scheduler, calls `profile->substrate->teardown(cfg)` (what the family
+    made beside the engine), then destroys what the engine built, in the
+    reverse of the order it was built (`machine_teardown_bracket`), closes
+    images, and frees the configuration.
 
 - **Module interconnection via callbacks:**
   - Peripherals use function pointer callbacks for hardware signal routing,
@@ -329,8 +329,8 @@ This design keeps the `config_t` struct mostly opaque to external code while
 providing controlled access to subsystems. The platform layer and core modules
 can access what they need without depending on internal struct layout.
 `config_t` holds the machine's infrastructure (memory map, CPU, scheduler,
-images, the build engine's record) and the family's state; it holds no
-device.  Every device is an object the build engine made, and core code
+the 68k board's interrupt router, images, the build engine's record); it
+holds no device and no family state (a family root keeps none).  Every device is an object the build engine made, and core code
 finds one by its role (`machine_find_role`: `scsi_bus`, `floppy_controller`,
 `adb`, ...).
 
@@ -548,8 +548,9 @@ disassembler, `machine.<name>` object node, `capabilities.aux_cpus` — is
 main CPU through the narrow `sched_cpu_if_t` seam so a main-CPU architecture
 plugs in without scheduler changes.
 
-**The main CPU is per-machine.** `config_t` carries a tagged main-CPU handle
-(`cpu_arch` selects `cpu` — the 68K — or `ppc`); the **PDM family**
+**The main CPU is per-machine.** `config_t` carries the main CPU as `cpu` —
+the 68K — or `ppc`, whichever the profile's `cpu_model` names
+(`cpu_arch_for_model`); the **PDM family**
 (`pdm/` — pm6100/pm7100/pm8100, the first Power Macintosh generation) is the
 first consumer of the non-68K arm: its PowerPC 601 core
 (`src/core/cpu/ppc/`) owns time through the same `sched_cpu_if_t` seam, and

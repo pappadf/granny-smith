@@ -436,7 +436,7 @@ bool system_is_initialized(void) {
 
 // Whether the current machine's main CPU is a PowerPC (false with none)
 bool system_cpu_is_ppc(void) {
-    return global_emulator && global_emulator->cpu_arch == CPU_ARCH_PPC;
+    return global_emulator && cpu_arch_for_model(global_emulator->machine->cpu_model) == CPU_ARCH_PPC;
 }
 
 // Return the id of the current machine, or NULL if none is active
@@ -1000,8 +1000,7 @@ static void machine_teardown_bracket(config_t *cfg) {
     // What the build engine made, after the family's own teardown; the
     // family's state is the engine's then (its objects' destroy frees it)
     if (cfg->machine)
-        machine_build_destroy(cfg, cfg->machine->substrate->build);
-    cfg->machine_context = NULL;
+        machine_build_destroy(cfg);
 }
 
 // Create an emulator instance for the given machine profile: allocate the
@@ -1023,9 +1022,6 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     cfg->build_opts = *opts;
 
     cfg->machine = profile;
-    // Main-CPU architecture tag: derived from the
-    // profile's cpu_model; the substrate init below builds the matching core.
-    cfg->cpu_arch = cpu_arch_for_model(profile->cpu_model);
 
     // The RAM size is a build option: the caller validated and defaulted it.
     cfg->ram_size = cfg->build_opts.ram_kb * 1024u;
@@ -1075,7 +1071,7 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
         system_cpu_reset(cfg);
 
     // Bind the main-CPU debug seam to whichever core the substrate built.
-    switch (cfg->cpu_arch) {
+    switch (cpu_arch_for_model(profile->cpu_model)) {
     case CPU_ARCH_M68K:
         if (cfg->cpu)
             cfg->cpu_dbg = cpu_debug_if(cfg->cpu);
@@ -1269,11 +1265,6 @@ void system_destroy(config_t *config) {
     // is about to stop existing.
     host_input_delete(config->host_input);
     config->host_input = NULL;
-
-    // The expansion slots and their cards are objects of the machine's tree,
-    // which the build engine destroys with it; so are the buses PCI slot cards
-    // brought.
-    memset(config->card_scsi, 0, sizeof config->card_scsi);
 
     // The images the bays hold go with the machine: gathered before its
     // objects are destroyed, closed after

@@ -231,11 +231,10 @@ static void glue_children(const void *params, struct object_emit *e) {
 // board's data and hooks.  TT1 is uniform across the GLUE family ($F0..$FF
 // supervisor identity); it is set right after the PMMU is built (no MMU walk
 // happens during construction, so the exact moment is immaterial).  The
-// family keeps no state of its own: the machine node's family data is its
-// board, which holds the decode, and the board reaches its peers through
-// the pointers the family's connect names.
-static void *glue_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
+// first step of the root's connect: the family keeps no state of its own --
+// the board holds the decode, and reaches its peers through the pointers the
+// family's connect names.
+static void glue_setup(struct object *self, config_t *cfg) {
     const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
     glue_state_t *st = machine_built_child(cfg, self, "board");
     m68k_board_core_construct(cfg, self, &st->core);
@@ -249,7 +248,6 @@ static void *glue_construct(struct object *self, const void *params, config_t *c
     board->memory_layout_tail(st, machine_built_child(cfg, self, "nubus"));
     amu_arm(st->amu); // the 32-bit map is complete: the AMU may now remap it
     cfg->debugger = debug_init();
-    return st;
 }
 
 // The board's wiring: its peers and the chips its I/O island decodes, the
@@ -258,6 +256,7 @@ static void *glue_construct(struct object *self, const void *params, config_t *c
 // Every receiver of the VIAs' ports latches what it acts on in its own
 // block, so a restore re-drives nothing.
 static void glue_connect(struct object *self, config_t *cfg) {
+    glue_setup(self, cfg); // the family root keeps no state of its own
     const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
     glue_state_t *st = machine_built_child(cfg, self, "board");
     st->adb = machine_built_child(cfg, self, "adb_transceiver");
@@ -343,8 +342,7 @@ static void glue_teardown(config_t *cfg) {
     }
 }
 
-static const object_build_ops_t glue_build = {
-    .children = glue_children, .construct = glue_construct, .connect = glue_connect};
+static const object_build_ops_t glue_build = {.children = glue_children, .connect = glue_connect};
 
 // One 60.15 Hz VBL pulse on a VIA's CA1.  The lines idle high (via_init parks
 // them there), so the active transition is the falling edge and the line is

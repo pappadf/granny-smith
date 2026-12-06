@@ -90,7 +90,7 @@ handlers used to answer it.
   the PAL boards' keyboard and mouse) and its peers under the machine (the
   VIA, SCC, RTC, ADB transceiver, 5380 and floppy chip), which
   `compact_connect` names.  The family keeps no state of its own.
-- `compact_substrate` — build (`compact_children`, `compact_construct`, `compact_connect`), bus reset, teardown, PRAM seed, VBL, host I/O
+- `compact_substrate` — build (`compact_children`, `compact_connect`), bus reset, teardown, PRAM seed, VBL, host I/O
   and media, and the display hook.
 
 ## 3. Behaviour/algorithms

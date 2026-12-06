@@ -753,23 +753,16 @@ static void compact_children(const void *params, struct object_emit *e) {
     machine_serial_children(e, false);
 }
 
-// The machine node's own construct: the debugger.  The family keeps no state
-// of its own -- the board's is the board object's, and what the board drives
-// it reaches through the peers its connect names -- so the node's family data
-// is its board.
-static void *compact_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
-    compact_state_t *st = machine_built_child(cfg, self, "board");
-    cfg->debugger = debug_init();
-    return st;
-}
-
 // The board's wiring among its devices: the board's peers and the chip each
 // aperture decodes, the VIA's ports and interrupt, the SCC's interrupt, the
 // RTC on PB0-PB2, the keyboard and mouse (or the ADB transceiver) on the VIA
 // and SCC, the BBU's SCSI interrupt, and the machine's AppleTalk connection
 // and ImageWriter on the SCC.
 static void compact_connect(struct object *self, config_t *cfg) {
+    // The family keeps no state of its own -- the board's is the board
+    // object's, and what the board drives it reaches through the peers named
+    // here
+    cfg->debugger = debug_init();
     const compact_board_t *board = compact_board(cfg);
     compact_state_t *st = machine_built_child(cfg, self, "board");
     st->via1 = machine_built_child(cfg, self, "via1");
@@ -834,8 +827,7 @@ static void compact_teardown(config_t *cfg) {
     }
 }
 
-static const object_build_ops_t compact_build = {
-    .children = compact_children, .construct = compact_construct, .connect = compact_connect};
+static const object_build_ops_t compact_build = {.children = compact_children, .connect = compact_connect};
 
 // ============================================================
 // VIA / SCC callbacks

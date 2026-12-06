@@ -92,7 +92,7 @@ glue_state_t *glue_board_of(config_t *cfg);
 
 // The GLUE family's shared memory layout: RAM (with the SIMM address wrap the
 // ROM's ram_address_test needs), the ROM window from desc->rom_base/rom_end,
-// and the I/O dispatcher.  glue_construct calls this, then the board's
+// and the I/O dispatcher.  glue_setup calls this, then the board's
 // memory_layout_tail.  One motherboard design, one function.
 void glue_memory_layout(glue_state_t *st, const m68k_board_desc_t *desc);
 

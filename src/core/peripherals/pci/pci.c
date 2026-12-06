@@ -1051,7 +1051,7 @@ void pci_tick_vbl(config_t *cfg) {
 // (TNT → Grand Central externals 23-25 / 27-29).  pci.c stays
 // machine-agnostic — no cfg->machine chipset pokes here.
 static void pci_route_slot_irq(config_t *cfg, int slot, bool active) {
-    if (cfg && cfg->machine && cfg->machine_context && cfg->machine->substrate->pci_slot_irq)
+    if (cfg && cfg->machine && cfg->board_ready && cfg->machine->substrate->pci_slot_irq)
         cfg->machine->substrate->pci_slot_irq(cfg, slot, active);
 }
 

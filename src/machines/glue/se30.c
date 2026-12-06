@@ -299,7 +299,7 @@ static const nubus_slot_decl_t se30_slots[] = {
 // The built-in video, once the slots exist: the slot-$E card (the slot's
 // child, built with the machine), whose VRAM/VROM the slots' claims decode --
 // for the PMMU too, whose table walks and fills read the page table -- and
-// whose buffer VIA1 PA6 selects.  TT1 is strapped by glue_construct (the
+// whose buffer VIA1 PA6 selects.  TT1 is strapped by glue_setup (the
 // SE/30 ROM never writes TT registers; the GLUE chip routes $F0-$FF to NuBus,
 // and TT1 identity-maps that for supervisor FCs).
 static void se30_connect_video(se30_state_t *se30) {
@@ -321,7 +321,7 @@ static void se30_connect_video(se30_state_t *se30) {
 }
 
 // Restore the card-owned VRAM/VROM bytes from a checkpoint (before the shared
-// MMU-register restore that glue_construct performs).
+// MMU-register restore that glue_setup performs).
 
 // SE/30 board: GLUE family with built-in slot-$E video; bus-error window covers
 // only slots $9..$D (slot $E is the mapped built-in video).

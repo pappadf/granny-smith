@@ -295,11 +295,8 @@ static void pdm_children(const void *params, struct object_emit *e) {
 }
 
 // The core's straps, and its low-speed cells moved under the AMIC whose
-// cells they are (Curio's ESCC, the pseudo-VIA1, Cuda and the RTC).  The
-// family's state is its board.
-static void *pdm_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
-    pdm_board_t *b = machine_built_child(cfg, self, "board");
+// cells they are (Curio's ESCC, the pseudo-VIA1, Cuda and the RTC).
+static void pdm_setup(struct object *self, config_t *cfg) {
     ppc_core_t core;
     ppc_core_construct(cfg, self, &core);
     struct object *amic = machine_built_node(cfg, machine_built_node(cfg, self, "board"), "amic");
@@ -308,13 +305,13 @@ static void *pdm_construct(struct object *self, const void *params, config_t *cf
     machine_node_move(cuda_object(core.cuda), amic, NULL);
     machine_node_move(rtc_object(core.rtc), amic, NULL);
     cfg->debugger = debug_init();
-    return b;
 }
 
 // The core's cells into the AMIC: its island rows for the VIA and the SCC,
 // their interrupts as ICR sources, the Cuda on the pseudo-VIA1, and the
 // serial side (AppleTalk, the printers).
 static void pdm_connect(struct object *self, config_t *cfg) {
+    pdm_setup(self, cfg); // the family root keeps no state of its own
     pdm_amic_t *a = pdm_board_of(cfg)->amic;
     ppc_core_t core;
     ppc_core_cells(cfg, self, &core);
@@ -322,8 +319,7 @@ static void pdm_connect(struct object *self, config_t *cfg) {
     ppc_core_connect(cfg, &core, &pdm_lowspeed, a);
 }
 
-static const object_build_ops_t pdm_build = {
-    .children = pdm_children, .construct = pdm_construct, .connect = pdm_connect};
+static const object_build_ops_t pdm_build = {.children = pdm_children, .connect = pdm_connect};
 
 // A power cycle's power-on-only half (machine_profile.h): Cuda stays
 // powered, but the host side of its VIA1 handshake went down under it.

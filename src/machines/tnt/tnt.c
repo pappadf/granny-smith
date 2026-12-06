@@ -361,9 +361,8 @@ static void tnt_children(const void *params, struct object_emit *e) {
 
 // The core's time base (no 68k MMU owns this machine's page table), and its
 // low-speed cells and the floppy placed under Grand Central in the tree's
-// order.  The family's state is its board.
-static void *tnt_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
+// order.
+static void tnt_setup(struct object *self, config_t *cfg) {
     ppc_core_t core;
     ppc_core_construct(cfg, self, &core);
     tnt_board_t *b = machine_built_child(cfg, self, "board");
@@ -374,7 +373,6 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
     machine_node_move(scc_object(core.scc), gc, NULL);
     machine_node_move(floppy_object(b->gc->floppy), gc, NULL);
     cfg->debugger = debug_init();
-    return b;
 }
 
 // Hand each fast/wide controller the bus it drives.  The two 53C825As are the
@@ -407,6 +405,7 @@ static void tnt_fwscsi_attach(config_t *cfg, struct object *self) {
 // three RdWrIIC packets per mode-set, and the retrace period derives from
 // what it wrote), the serial side, and the SCSI buses of the 53C825As.
 static void tnt_connect(struct object *self, config_t *cfg) {
+    tnt_setup(self, cfg); // the family root keeps no state of its own
     tnt_board_t *b = tnt_board_of(cfg);
     ppc_core_t core;
     ppc_core_cells(cfg, self, &core);
@@ -420,8 +419,7 @@ static void tnt_connect(struct object *self, config_t *cfg) {
     machine_card_scsi_buses_connect(cfg, self);
 }
 
-static const object_build_ops_t tnt_build = {
-    .children = tnt_children, .construct = tnt_construct, .connect = tnt_connect};
+static const object_build_ops_t tnt_build = {.children = tnt_children, .connect = tnt_connect};
 
 // A power cycle's power-on-only half (machine_profile.h): Cuda stays
 // powered, but the host side of its VIA1 handshake went down under it.

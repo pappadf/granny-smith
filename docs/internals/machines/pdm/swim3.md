@@ -118,7 +118,7 @@ the presence gates, §4.4–§4.8 for the read/write/format driver paths.)
 
 ## Machine seams
 
-`pdm_construct` creates the drive with `floppy_init(FLOPPY_TYPE_SWIM3, …)`,
+The family's build creates the drive with `floppy_init(FLOPPY_TYPE_SWIM3, …)`,
 cabling the profile's one drive — it maps nothing: PDM decodes SWIM3 through the AMIC
 island, not through a memory-mapped floppy region, so the shared module
 carries only the drive and the media.  The shared `mac_fd_insert` /

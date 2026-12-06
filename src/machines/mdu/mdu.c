@@ -122,18 +122,16 @@ static void mdu_children(const void *params, struct object_emit *e) {
 // typed pointers to the core and the RBV boards' shared devices (the RBV
 // moved under the board), and the machine-specific layout (the MMU's strap,
 // the RAM banks, the ROM, the I/O island, the Mode-24 slot windows, the
-// overlay).  The family keeps no state of its own: the machine node's family
-// data is its board.  The RTC is the machine's to wire: the IIci bit-bangs it
+// overlay), the first step of the root's connect: the family keeps no state
+// of its own (the board's is the board object's).  The RTC is the machine's to wire: the IIci bit-bangs it
 // on VIA1, the IIsi drives it through Egret.
-static void *mdu_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
+static void mdu_setup(struct object *self, config_t *cfg) {
     const mdu_board_t *board = mdu_board(cfg);
     mdu_state_t *st = machine_built_child(cfg, self, "board");
     m68k_board_core_construct(cfg, self, &st->core);
     rbv_board_construct(cfg, self, &st->devs);
     board->memory_layout(st, machine_built_child(cfg, self, "nubus"));
     cfg->debugger = debug_init();
-    return st;
 }
 
 static void mdu_rbv_blank(void *context, bool video_off);
@@ -144,6 +142,7 @@ static void mdu_rbv_mode(void *context, uint32_t depth_code);
 // VIA1, the IIsi drives it through Egret), then the cold-boot IRQ/IPL state
 // (a restore's devices re-assert their own).
 static void mdu_connect(struct object *self, config_t *cfg) {
+    mdu_setup(self, cfg); // the family root keeps no state of its own
     const mdu_board_t *board = mdu_board(cfg);
     mdu_state_t *st = machine_built_child(cfg, self, "board");
     // The built-in video is its pseudo-slot's card, the RBV its depth source;
@@ -165,8 +164,7 @@ static void mdu_connect(struct object *self, config_t *cfg) {
     machine_irq_cold_reset(cfg);
 }
 
-static const object_build_ops_t mdu_build = {
-    .children = mdu_children, .construct = mdu_construct, .connect = mdu_connect};
+static const object_build_ops_t mdu_build = {.children = mdu_children, .connect = mdu_connect};
 
 // The MDU board's /RESET net: the overlay and the common devices (the
 // shared GLUE-family half), plus the RBV, which stands where VIA2 does.

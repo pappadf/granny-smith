@@ -779,16 +779,19 @@ later construct.
 **The root step.**  The `machine` node exists already.  A build runs the
 family's operations (`machine_substrate_t.build`) on it with the machine's
 description as parameters (`machine_build_params_t`: the profile and the
-build options), exactly as for any other object; its construct's result is
-the family's state (`config_t.machine_context`).  A family emits the
-objects every board of its kind has (`m68k_board_core_children`,
-`ppc_core_children`, `quadra040_children`) and its own chips; its state
-keeps typed pointers to them (`m68k_core_t`, `ppc_core_t` and the family's
-own), its construct does the board's decode (memory claims, the I/O island
-tables), its connect the wiring.  `config_t` holds the machine's
-infrastructure (memory map, CPU, scheduler), its description, its bays and
-its ejected media, and no device but a slot card's SCSI bus
-(`card_scsi`): core code finds a device by its role (`machine_find_role`, [above](#where-a-device-is-the-machines-tree-and-find)).
+build options), exactly as for any other object, except that a family root
+keeps no state: it has children and a connect, no construct and no
+destroy.  A family emits the objects every board of its kind has
+(`m68k_board_core_children`, `ppc_core_children`, `quadra040_children`) and
+its own chips; its board object keeps typed pointers to them (`m68k_core_t`,
+`ppc_core_t` and the family's own), and the root's connect first does the
+board's decode (memory claims, the I/O island tables), then the wiring.
+Once the engine reaches that step every object below the root is built and
+connected (`config_t.board_ready`, which is what lets a slot's interrupt
+line reach the board).  `config_t` holds the machine's infrastructure
+(memory map, CPU, scheduler, the 68k board's interrupt router), its
+description, its bays and its ejected media, and no device: core code finds
+a device by its role (`machine_find_role`, [above](#where-a-device-is-the-machines-tree-and-find)).
 
 **Teardown** (`machine_teardown_bracket` in `system.c`): the scheduler
 stops, the family's `teardown` frees what its construct made beside the
