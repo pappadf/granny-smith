@@ -202,10 +202,6 @@ struct display *quadra040_display(config_t *cfg);
 // sets the active-low PA input and re-resolves the CA1 aggregate.
 void quadra040_slot_irq_source(quadra040_t *q, int pa_bit, bool active);
 
-// substrate.nubus_slot_irq: a card's /NMRQ lands on VIA2 PA(slot - 9)
-// (slot $A -> PA1 .. $E -> PA5).
-void quadra040_nubus_slot_irq(config_t *cfg, int slot, bool active);
-
 // VIA1's ports on the boards with the classic RTC and the VIA ADB
 // transceiver: PA5 floppy head select; PB the RTC serial (bits 0-2) and the
 // ADB state lines (bits 4-5).  (VIA2's ports carry nothing the model

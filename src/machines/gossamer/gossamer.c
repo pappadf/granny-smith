@@ -32,6 +32,7 @@
 #include "adb.h"
 #include "appletalk.h"
 #include "bmac.h"
+#include "card_slots.h"
 #include "checkpoint.h"
 #include "checkpoint_images.h"
 #include "chip_classes.h"
@@ -199,6 +200,8 @@ static void gos_setup(struct object *self, config_t *cfg) {
     cfg->debugger = debug_init();
 }
 
+static void gossamer_pci_slot_irq(void *rx, int slot, bool active);
+
 // The core's cells into Heathrow (its island rows, the ESCC's DBDMA ports,
 // the interrupts), the I2C bus on Cuda, and the serial side; a card's SCSI
 // bus.
@@ -212,6 +215,7 @@ static void gos_connect(struct object *self, config_t *cfg) {
     gos_heathrow_take_core(hr, &core, cfg->machine->id);
     ppc_core_connect(cfg, &core, &gos_lowspeed, hr);
     machine_card_scsi_buses_connect(cfg, self);
+    card_slots_connect_irq(cfg, gossamer_pci_slot_irq, cfg); // the slots' INTA lines into Heathrow
 }
 
 static const object_build_ops_t gos_build = {.children = gos_children, .connect = gos_connect};
@@ -248,8 +252,11 @@ static void gossamer_trigger_vbl(config_t *cfg) {
     pci_tick_vbl(cfg);
 }
 
-// A PCI slot's INTA line: the Heathrow source its slot entry names.
-static void gossamer_pci_slot_irq(config_t *cfg, int slot, bool active) {
+// A PCI slot's INTA line: the Heathrow source its slot entry names.  The
+// receiver of the slots' lines (card_slots_connect_irq), with the machine as
+// `rx`.
+static void gossamer_pci_slot_irq(void *rx, int slot, bool active) {
+    config_t *cfg = rx;
     const pci_slot_decl_t *d = pci_slot_decl_find(cfg->machine->pci_slots, slot);
     if (!d || d->int_line <= 0) {
         LOG(1, "PCI slot %d asserted an interrupt but declares no line", slot);
@@ -478,7 +485,6 @@ const machine_substrate_t gossamer_substrate = {
     .bus_reset = gossamer_bus_reset,
     .power_on = gossamer_power_on,
     .seed = gossamer_seed,
-    .pci_slot_irq = gossamer_pci_slot_irq,
     .trigger_vbl = gossamer_trigger_vbl,
     MAC_SUBSTRATE_HOST_IO,
 };

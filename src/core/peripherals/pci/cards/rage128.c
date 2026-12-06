@@ -51,6 +51,7 @@
 
 #include "card.h"
 #include "card_registry.h"
+#include "card_view.h"
 #include "checkpoint.h"
 #include "config_space.h"
 #include "display.h"
@@ -1665,16 +1666,13 @@ static const member_t regs_members[] = {
 static const class_desc_t r128_regs_class = {
     .name = "rage128_regs", .members = regs_members, .n_members = sizeof(regs_members) / sizeof(regs_members[0])};
 
-static void r128_attach_objects(pci_device_t *dev, struct object *card_node) {
-    rage128_t *r = (rage128_t *)dev->priv;
-    if (!r || !card_node)
-        return;
-    // The framebuffer node is the generic layer's (the card's object, pci_class.c), with
-    // its base from r128_fb_base.
-    object_attach_new(card_node, &r128_monitor_class, r, "monitor", "Monitor", 20);
-    struct object *regs = object_attach_new(card_node, &r128_regs_class, r, "regs", "Registers", 30);
-    object_set_category(regs, M_CAT_ADVANCED);
-}
+// The card's views (card_view.h).  The framebuffer node is the generic
+// layer's (the card's object, pci_class.c), with its base from r128_fb_base.
+static const card_view_t r128_views[] = {
+    {.name = "monitor", .cls = &r128_monitor_class, .label = "Monitor", .order = 20},
+    {.name = "regs", .cls = &r128_regs_class, .label = "Registers", .order = 30, .advanced = true},
+    {0},
+};
 
 // ============================================================
 // The factory and the card kind
@@ -1774,7 +1772,7 @@ const pci_card_kind_t rage128_kind = {
     .init = r128_init,
     .options = r128_options,
     .accepts_option = r128_accepts_option,
-    .attach_objects = r128_attach_objects,
+    .views = r128_views,
 };
 
 const pci_card_kind_t rage128_webgpu_kind = {
@@ -1784,7 +1782,7 @@ const pci_card_kind_t rage128_webgpu_kind = {
     .attach = PCI_ATTACH_PCI,
     .requires_prom = true,
     .card_class = "display",
-    .attach_objects = r128_attach_objects,
+    .views = r128_views,
     .offered = platform_gpu_available,
     .variant_of = "rage128", // its "Rendering: WebGPU" option
     .variant_defaults = r128_webgpu_defaults,

@@ -72,6 +72,7 @@
 // (null).  A frame's pixels reach host memory when the frame completes, at
 // the time its size gives it, whichever backend drew them.
 
+#include "card_view.h"
 #include "checkpoint.h"
 #include "common.h"
 #include "log.h"
@@ -1035,17 +1036,11 @@ static const class_desc_t renderer_class = {
     .n_members = sizeof(renderer_members) / sizeof(renderer_members[0]),
 };
 
-static void qd3d_attach_objects(pci_device_t *dev, struct object *card_node) {
-    qd3d_t *q = (qd3d_t *)dev->priv;
-    if (!q || !card_node)
-        return;
-    struct object *r = object_new(&renderer_class, q, "renderer");
-    if (r) {
-        object_set_label(r, "Renderer");
-        object_set_order(r, 10);
-        object_attach(card_node, r);
-    }
-}
+// The card's views (card_view.h).
+static const card_view_t qd3d_views[] = {
+    {.name = "renderer", .cls = &renderer_class, .label = "Renderer", .order = 10},
+    {0},
+};
 
 const pci_card_kind_t qd3d_kind = {
     .id = "qd3d",
@@ -1057,5 +1052,5 @@ const pci_card_kind_t qd3d_kind = {
     .priv_size = sizeof(qd3d_t),
     .init = qd3d_init,
     .accepts_option = qd3d_accepts_option,
-    .attach_objects = qd3d_attach_objects,
+    .views = qd3d_views,
 };

@@ -121,8 +121,9 @@ pseudo-VIA2 slot bank at `$50F26002`, **active low** (`bit = slot - 9`, so
 the three connectors are bits 3/4/5): bit 2 = the decoded-but-unpopulated
 `$B`, bit 3 =
 `$C`, bit 4 = `$D`, bit 5 = `$E`, bit 6 = the built-in video VBL.  The bus
-controller's per-slot hook (`machine_substrate_t.nubus_slot_irq`) therefore
-lands in `pdm_bart_slot_irq`, which forwards to `pdm_amic_set_slot_irq`.
+slots' request lines (each slot's `irq` line, joined in the board's connect
+by `card_slots_connect_irq`) therefore land in `pdm_bart_slot_irq`, which
+forwards to `pdm_amic_set_slot_irq`.
 See amic.md for the enable/aggregate side.
 
 A note on which screen the guest picks: with a 24AC in slot `$C` and a

@@ -60,13 +60,9 @@ struct config {
     // The main CPU's scheduling interface, which its construct publishes for
     // the scheduler's (machine_build.h)
     sched_cpu_if_t main_cpu_if;
-    // The objects the build engine made, in construction order (machine_build.h),
-    // and whether it has reached the family root's own step (its connect):
-    // everything below the machine node is built and connected, so the
-    // board's interrupt routes are in place (a slot's line reaches it)
+    // The objects the build engine made, in construction order (machine_build.h)
     struct machine_built *built;
     int n_built, cap_built;
-    bool board_ready;
     struct machine_indexed {
         struct object *node;
         struct object *entry[16];

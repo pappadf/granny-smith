@@ -6,6 +6,7 @@
 
 #include "machine_build.h"
 
+#include "card_slots.h" // card_slots_connect_irq
 #include "checkpoint_blocks.h"
 #include "gs_assert.h"
 #include "log.h"
@@ -124,9 +125,6 @@ static void *build_at(config_t *cfg, int at, struct object *self, const object_b
         if (!object_data(self))
             object_set_data(self, state);
     }
-    // The family root's own step: everything below it is built and connected
-    if (at < 0 && !s_failed)
-        cfg->board_ready = true;
     if (ops->connect && !s_failed)
         ops->connect(self, cfg);
     return state;
@@ -275,7 +273,7 @@ int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *famil
 #endif
     s_failed = NULL;
     // The root step: the machine node exists.  A family root keeps no state:
-    // its children and its connect (board_ready says it has been reached)
+    // its children and its connect
     GS_ASSERTF(!family->construct && !family->destroy, "build: a family root keeps no state");
     build_at(cfg, -1, machine_object(), family, params);
     // Built and connected, and nothing armed yet: the timers a machine runs
@@ -414,7 +412,9 @@ void *machine_built_child(config_t *cfg, struct object *parent, const char *name
 }
 
 void machine_build_destroy(config_t *cfg) {
-    cfg->board_ready = false;
+    // Nothing is called through a connection while the machine is destroyed:
+    // a card's teardown drives no request into a board already freed
+    card_slots_connect_irq(cfg, NULL, NULL);
     // The objects in the reverse of the order they were made: an object is
     // made before its children, so their destroy runs before its own, and
     // the infrastructure (memory, CPU, scheduler) built first goes last.

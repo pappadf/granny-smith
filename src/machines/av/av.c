@@ -31,6 +31,7 @@
 #include "mmu040.h"
 
 #include "adb.h"
+#include "card_slots.h"
 #include "checkpoint.h"
 #include "cpu.h"
 #include "debug.h"
@@ -267,7 +268,7 @@ static void av_via1_irq(void *board, bool active) {
     av_update_ipl(((av_board_state_t *)board)->cfg, AV_IRQ_VIA1, active);
 }
 
-// substrate.nubus_slot_irq — the PSC aggregates NuBus slot interrupts itself,
+// The NuBus slots' /NMRQ lines (card_slots_connect_irq) — the PSC aggregates NuBus slot interrupts itself,
 // so the bus drives one SInt source per slot and the PSC raises the VIA2
 // window's CA1 bit while any of them is asserted (psc.c psc_update_slot_bit).
 // The umbrella edge is therefore the chip's business, not ours, exactly as on
@@ -281,11 +282,11 @@ static void av_via1_irq(void *board, bool active) {
 // No AV board declares a slot table yet (.slots = NULL on both, "declared but
 // unpopulated"), so nothing reaches this today.  It exists so the first AV
 // declaration-ROM card does not have to discover that its /NMRQ went nowhere.
-static void av_nubus_slot_irq(config_t *cfg, int slot, bool active) {
+static void av_nubus_slot_irq(void *board, int slot, bool active) {
     int bit = slot - 0x9;
     if (bit < 3 || bit > 5) // only C/D/E exist on this family
         return;
-    av_psc_slot_source(av_board_of(cfg)->psc, bit, active);
+    av_psc_slot_source(((av_board_state_t *)board)->psc, bit, active);
 }
 
 // ============================================================
@@ -830,6 +831,7 @@ static void av_connect(struct object *self, config_t *cfg) {
     av_vdc_connect(vdc, st->cuda, st->civic);
     av_new_age_attach(st->fdc, floppy, st->psc);
     board_io_validate(&st->io, cfg->machine->id);
+    card_slots_connect_irq(cfg, av_nubus_slot_irq, st); // slots C/D/E → PSC SInt bits 3-5
     cfg->debugger = debug_init();
     machine_irq_cold_reset(cfg);
 }
@@ -935,7 +937,6 @@ const machine_substrate_t av_substrate = {
     .bus_reset = av_bus_reset,
     .power_on = av_power_on,
     .seed = mac_seed_rtc_pram,
-    .nubus_slot_irq = av_nubus_slot_irq, // slots C/D/E → PSC SInt bits 3-5
     .trigger_vbl = av_trigger_vbl,
     MAC_SUBSTRATE_HOST_IO,
     .display = av_display,

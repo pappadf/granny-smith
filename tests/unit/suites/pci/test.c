@@ -200,24 +200,23 @@ card_slot_t *card_slot_find(struct config *cfg, int number) {
     return NULL;
 }
 
-static void stub_slot_irq(config_t *cfg, int slot, bool active) {
+// A slot card drives its slot's interrupt line (card_slots.h): the record
+// of what reached it.
+void card_slot_drive_irq(struct config *cfg, int number, bool level) {
     (void)cfg;
     g_slot_irqs++;
-    g_last_irq_slot = slot;
-    g_last_irq_active = active;
+    g_last_irq_slot = number;
+    g_last_irq_active = level;
 }
 
-// A machine just real enough for pci.c: a substrate with the slot-IRQ hook
-// and a profile that points at it.
+// A machine just real enough for pci.c: a profile.
 static machine_substrate_t g_substrate;
 static hw_profile_t g_profile;
 static config_t g_cfg;
 
 static config_t *test_cfg(void) {
-    g_substrate.pci_slot_irq = stub_slot_irq;
     g_profile.substrate = &g_substrate;
     g_cfg.machine = &g_profile;
-    g_cfg.board_ready = true; // a built machine: its slot lines route
     return &g_cfg;
 }
 
@@ -849,10 +848,11 @@ TEST(test_slot_plan_seats_the_documents_entries) {
     ASSERT_TRUE(strcmp(slot_opts_option(&p3->seat, "vram"), "4m") == 0);
     ASSERT_EQ_INT(p3->entry.slot, 3);
 
-    // A default card whose PROM nobody offers is not seated: the socket the
-    // document says nothing about stays empty.
+    // The plan asks no host: a default card whose PROM nobody offers is
+    // still the plan's (the resolver, machine_slots_resolve, empties such a
+    // socket in the description before the build).
     n = pci_plan_slots(slots, &o, plan, 8);
-    ASSERT_TRUE(plan_row(plan, n, 1)->kind == NULL);
+    ASSERT_TRUE(plan_row(plan, n, 1)->kind == &mach64_gx_kind);
 }
 
 // The monitor reaches a card one way, its slot entry's `monitor`: the shared

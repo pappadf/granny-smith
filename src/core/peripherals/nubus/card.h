@@ -275,12 +275,11 @@ typedef struct nubus_card_kind {
     // NULL for a kind with no startup mode.
     bool (*startup_record)(const slot_opts_t *e, uint8_t rec[8]);
 
-    // Attach this kind's OWN views under its card node.  The same seam PCI
-    // has: a card's private nodes belong to the card, not to a core file
-    // testing `is_card()` on every seated slot.  NULL for a kind with nothing
-    // card-specific to expose.  Children attached here are freed with the
-    // card's object; the callee keeps no handle.
-    void (*attach_objects)(struct nubus_card *card, struct object *card_node);
+    // This kind's OWN views under its card node (card_view.h), each
+    // presenting the nubus_card_t: a card's private nodes belong to the card,
+    // not to a core file testing `is_card()` on every seated slot.  NULL for
+    // a kind with nothing card-specific to expose.
+    const struct card_view *views;
 } nubus_card_kind_t;
 
 // Parse a "monitor_Nbpp" video-mode id against a kind's monitor catalogue.

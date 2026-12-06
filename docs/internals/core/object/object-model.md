@@ -787,8 +787,9 @@ its own chips; its board object keeps typed pointers to them (`m68k_core_t`,
 `ppc_core_t` and the family's own), and the root's connect first does the
 board's decode (memory claims, the I/O island tables), then the wiring.
 Once the engine reaches that step every object below the root is built and
-connected (`config_t.board_ready`, which is what lets a slot's interrupt
-line reach the board).  `config_t` holds the machine's infrastructure
+connected; among the wiring is each slot's interrupt line, which a card
+drives and the board or bridge that aggregates the slots receives
+(`card_slots_connect_irq`).  `config_t` holds the machine's infrastructure
 (memory map, CPU, scheduler, the 68k board's interrupt router), its
 description, its bays and its ejected media, and no device: core code finds
 a device by its role (`machine_find_role`, [above](#where-a-device-is-the-machines-tree-and-find)).

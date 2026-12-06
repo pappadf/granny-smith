@@ -18,6 +18,7 @@
 #include "adb.h"
 #include "asc.h"
 #include "builtin_rbv_video.h"
+#include "card_slots.h"
 #include "checkpoint.h"
 #include "cpu.h"
 #include "debug.h"
@@ -137,6 +138,8 @@ static void mdu_setup(struct object *self, config_t *cfg) {
 static void mdu_rbv_blank(void *context, bool video_off);
 static void mdu_rbv_mode(void *context, uint32_t depth_code);
 
+static void mdu_nubus_slot_irq(void *board, int slot, bool active);
+
 // The 68k core's wiring with the board's VIA1 handlers, the devices the RBV
 // boards share (the RTC is the machine's to wire: the IIci bit-bangs it on
 // VIA1, the IIsi drives it through Egret), then the cold-boot IRQ/IPL state
@@ -161,6 +164,7 @@ static void mdu_connect(struct object *self, config_t *cfg) {
     pulse_connect(rbv_power_off(rbv), rbv_board_power_off, cfg);
     pulse_connect(rbv_mode(rbv), mdu_rbv_mode, st);
     line_connect(rbv_blank(rbv), mdu_rbv_blank, st, NULL);
+    card_slots_connect_irq(cfg, mdu_nubus_slot_irq, st); // straight to the RBV's slot-interrupt register
     machine_irq_cold_reset(cfg);
 }
 
@@ -180,7 +184,7 @@ static void mdu_power_on(config_t *cfg) {
     asc_power_on(mdu_board_of(cfg)->devs.asc);
 }
 
-// substrate.nubus_slot_irq — the RBV aggregates NuBus slot interrupts itself
+// The NuBus slots' /NMRQ lines (card_slots_connect_irq) — the RBV aggregates NuBus slot interrupts itself
 // (RvSInt & RvSEnb -> RvAnySlot -> the chip's combined interrupt -> IPL 2), so a
 // slot source has to go to the chip, not to a generic IPL setter.
 //
@@ -197,10 +201,10 @@ static void mdu_power_on(config_t *cfg) {
 //
 // RvSInt numbering is logical: 0 is the built-in video (RvIRQ0, bit 6) and
 // 1..6 are RvIRQ1..6, so NuBus $9..$E map to 1..6.
-static void mdu_nubus_slot_irq(config_t *cfg, int slot, bool active) {
+static void mdu_nubus_slot_irq(void *board, int slot, bool active) {
     if (slot < 0x9 || slot > 0xE)
         return;
-    rbv_t *rbv = mdu_board_of(cfg)->devs.rbv;
+    rbv_t *rbv = ((mdu_state_t *)board)->devs.rbv;
     int logical = slot - 0x8;
     if (active)
         rbv_assert_slot_irq(rbv, logical);
@@ -273,6 +277,5 @@ const machine_substrate_t mdu_substrate = {
     .power_on = mdu_power_on,
     .seed = mac_seed_rtc_pram,
     .trigger_vbl = mdu_trigger_vbl,
-    .nubus_slot_irq = mdu_nubus_slot_irq, // straight to the RBV's slot-interrupt register
     MAC_SUBSTRATE_HOST_IO,
 };

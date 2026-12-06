@@ -28,7 +28,7 @@
 // Everything else about a slot interrupt is AMIC's: each connector's /NMRQ
 // runs straight to an AMIC pin, and the Slot Manager reads the flags from
 // the pseudo-VIA2 slot bank (amic.c).  BART is not in that path — see
-// pdm_bart_slot_irq below, which routes through AMIC for exactly that
+// pdm_bart_slot_irq below, which forwards to AMIC for exactly that
 // reason.
 //
 // Register truth: the shipping 1994-03 ROM (NuBusReset, SlotBlockXferCtl),
@@ -365,10 +365,10 @@ static void bart_decode(pdm_bart_t *b, memory_map_t *map) {
 
 // Drive one slot's /NMRQ.  The line does not pass through BART at all: it
 // runs from the connector to an AMIC pin, and the Slot Manager reads it
-// from the pseudo-VIA2 slot bank.  This is the bus controller's entry point
-// (machine_substrate_t.nubus_slot_irq), so it lives with the bridge and
-// forwards to AMIC.
-void pdm_bart_slot_irq(pdm_bart_t *b, int slot, bool active) {
+// from the pseudo-VIA2 slot bank.  The receiver of the bridge's slots' lines
+// (card_slots_connect_irq), so it lives with the bridge and forwards to AMIC.
+void pdm_bart_slot_irq(void *bart, int slot, bool active) {
+    pdm_bart_t *b = bart;
     // The 9150's FAT AMIC adds slot $A's line at bit 1 (wgs9150.c).
     if (slot < b->first_slot || slot > PDM_LAST_NUBUS_SLOT) {
         LOG(1, "bart: slot $%X has no interrupt line on this board", slot);

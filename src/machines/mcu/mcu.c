@@ -553,7 +553,6 @@ const machine_substrate_t mcu_substrate = {
     .bus_reset = mcu_bus_reset,
     .seed = mac_seed_rtc_pram,
     .trigger_vbl = quadra040_trigger_vbl,
-    .nubus_slot_irq = quadra040_nubus_slot_irq, // slots → VIA2 PA1-PA5 + /SLOTIRQ aggregate
     MAC_SUBSTRATE_HOST_IO,
     .display = quadra040_display,
 };

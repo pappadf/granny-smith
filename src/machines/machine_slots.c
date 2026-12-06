@@ -30,6 +30,7 @@
 
 #include "machine_profile.h"
 #include "nubus.h"
+#include "out.h"
 #include "prom.h"
 #include "value.h"
 #include "vrom.h"
@@ -438,6 +439,33 @@ static value_t check_entries(const hw_profile_t *profile, slots_bus_t bus, const
     return val_none();
 }
 
+// A PCI socket the document says nothing about seats its factory card --
+// unless that card runs its own FCode and no offered .prom file provides it:
+// then the socket ships empty (a stand-in, where the machine has one, takes
+// its place), and says so.  Decided here, by the resolver, and written into
+// the entries, so the build never consults the host's offers and a
+// checkpoint's description says what the slot holds.
+static value_t settle_pci_defaults(const hw_profile_t *p, machine_build_opts_t *out) {
+    for (const pci_slot_decl_t *d = p->pci_slots; d && d->slot; d++) {
+        if (d->kind != PCI_SLOT_SOCKET || !d->default_card)
+            continue;
+        const slot_opts_t *e = machine_build_opts_slot(out, d->slot);
+        if (e && (e->empty || e->card[0]))
+            continue;
+        const pci_card_kind_t *k = pci_card_find(d->default_card);
+        if (!k || !k->requires_prom || prom_card_resolvable(pci_card_rom_id(k), e && e->rom[0] ? e->rom : NULL))
+            continue;
+        out_printf("PCI slot %d: no expansion ROM available for the %s; the card cannot enumerate without its own "
+                   "FCode, so the slot is left empty\n",
+                   d->slot, k->display_name ? k->display_name : k->id);
+        slot_opts_t *empty = machine_build_opts_slot_get_or_add(out, d->slot);
+        if (!empty)
+            return val_err("machine.boot: slots= names too many slots");
+        *empty = (slot_opts_t){.slot = d->slot, .empty = true};
+    }
+    return val_none();
+}
+
 value_t machine_slots_resolve(const hw_profile_t *profile, const boot_config_t *doc, machine_build_opts_t *out) {
     slots_bus_t bus = model_bus(profile);
     out->n_slots = 0;
@@ -462,5 +490,8 @@ value_t machine_slots_resolve(const hw_profile_t *profile, const boot_config_t *
     // The ROM sugar may have added entries for declared cards: check them too
     // (their ROM must provide their card, which it does by construction), and
     // now that every ROM is known, that each named card's ROM resolves.
-    return check_entries(profile, bus, out, true);
+    err = check_entries(profile, bus, out, true);
+    if (val_is_error(&err) || bus != SLOTS_PCI)
+        return err;
+    return settle_pci_defaults(profile, out);
 }

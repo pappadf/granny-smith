@@ -179,8 +179,8 @@ state is the machine's; the 53C825A, whose engine allocates its own) leaves
 `priv_size` 0 and sets `priv` in `init`. The older `factory` form is still
 honoured for a kind with no `init`.
 
-Card-specific object children go through the kind's `attach_objects()`
-hook, and unadvertised options through `accepts_option()`, so the generic layer never
+Card-specific views are declared by the kind (`views`, `card_view.h`), and
+unadvertised options go through `accepts_option()`, so the generic layer never
 learns a card's identity — the two places `nubus.c` had to include card
 headers.
 
@@ -200,9 +200,10 @@ does not keep showing the last session's frame -- the NuBus default's twin
 
 One line per slot: `/INTA`-`/INTD` are strapped together on these
 machines, so there is no swizzle and a multi-function card collapses onto
-one line. `pci_assert_irq` / `pci_deassert_irq` keep the aggregate and
-call `machine_substrate_t.pci_slot_irq`; the family owns delivery. There
-is no umbrella edge (unlike NuBus's CA1 pulse) because each slot has its
+one line. `pci_assert_irq` / `pci_deassert_irq` drive the slot's `irq`
+line (`card_slots.h`), which the family's connect joins to its interrupt
+controller (`card_slots_connect_irq`); the family owns delivery and the
+bus keeps no aggregate. There is no umbrella edge (unlike NuBus's CA1 pulse) because each slot has its
 own source bit in the machine's interrupt controller.
 
 ## Object model
@@ -225,7 +226,8 @@ display. Its `base` is the device's optional `fb_base` op: the guest
 physical address of the first displayed byte (the aperture BAR's base plus
 the scan offset), or 0 when the displayed frame is not in guest memory (a
 blanked scanout; the Voodoo2's converted pass-through frame). Card-specific
-children come from the kind's `attach_objects` hook.
+views are the ones the kind declares (`views`); the card's chip state is
+the card's, so its events are named by the card's path.
 
 ## Why not one expansion-bus abstraction
 

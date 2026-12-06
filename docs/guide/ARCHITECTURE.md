@@ -567,7 +567,7 @@ behavior pointers:
 
 - **`.substrate`** — a `machine_substrate_t` lifecycle + host-input vtable
   (`init`/`reset`/`teardown`/`checkpoint_save`/`update_ipl`/`trigger_vbl`/
-  `nubus_slot_irq`/`fd_*`/`input_*`/`display`), shared **per family**: all three
+  `fd_*`/`input_*`/`display`), shared **per family**: all three
   GLUE machines bind the same `glue_substrate`, both MDU machines bind
   `mdu_substrate`, all three Quadras bind `mcu_substrate`, both AV machines
   bind `av_substrate`, and the bespoke IIfx binds `iifx_substrate`. `system.c` and

@@ -17,6 +17,7 @@
 
 #include "adb.h"
 #include "asc.h"
+#include "card_slots.h"
 #include "checkpoint.h"
 #include "checkpoint_machine.h"
 #include "cpu.h"
@@ -309,7 +310,7 @@ static iifx_state_t *iifx_board_of(config_t *cfg) {
 static void iifx_teardown(config_t *cfg);
 static void iifx_bus_reset(config_t *cfg);
 static void iifx_memory_layout_init(iifx_state_t *st, struct nubus_decode *slots);
-static void iifx_nubus_slot_irq(config_t *cfg, int slot, bool active);
+static void iifx_nubus_slot_irq(void *board, int slot, bool active);
 static void iifx_trigger_vbl(config_t *cfg);
 
 // Repoints the page-table entries for $40008000-$4000FFFF to either
@@ -1213,7 +1214,7 @@ static void iifx_scsi_irq(void *context, bool level) {
 }
 
 // Handles external machine IRQ requests such as NuBus slots.
-// substrate.nubus_slot_irq — the OSS is its own interrupt controller and
+// The NuBus slots' /NMRQ lines (card_slots_connect_irq) — the OSS is its own interrupt controller and
 // aggregates the slots internally, so the umbrella edge is the chip's
 // business (the MDU/RBV shape).  Slots $9..$E are OSS source bits 0..5.
 //
@@ -1223,11 +1224,11 @@ static void iifx_scsi_irq(void *context, bool level) {
 // adapter here.  That indirection was the last survivor of nubus.c's old
 // "non-VIA2 path"; the IIfx was the only machine still using it, so both
 // hops and the vtable slot behind them are gone.
-static void iifx_nubus_slot_irq(config_t *cfg, int slot, bool active) {
+static void iifx_nubus_slot_irq(void *board, int slot, bool active) {
     int source = slot - 0x9;
     if (source < 0 || source > 5)
         return;
-    oss_set_source_mask(iifx_board_of(cfg)->oss, (uint16_t)(1u << source), active);
+    oss_set_source_mask(((iifx_state_t *)board)->oss, (uint16_t)(1u << source), active);
 }
 
 // Pulses the IIfx 60 Hz sources.
@@ -1560,6 +1561,7 @@ static void iifx_connect(struct object *self, config_t *cfg) {
     line_connect(iop_irq(st->swim_iop), iifx_swim_iop_irq, st, NULL);
     iop_set_bypass_port(st->swim_iop, &floppy_reg_port, st->floppy);
     machine_connect_rtc_via1(st->core.rtc, st->core.via1);
+    card_slots_connect_irq(cfg, iifx_nubus_slot_irq, st); // slots $9-$E → OSS source bits 0-5
     machine_irq_cold_reset(cfg);
 }
 
@@ -1584,7 +1586,6 @@ static const machine_substrate_t iifx_substrate = {
     .teardown = iifx_teardown,
     .seed = mac_seed_rtc_pram,
     .trigger_vbl = iifx_trigger_vbl,
-    .nubus_slot_irq = iifx_nubus_slot_irq, // slots $9-$E → OSS source bits 0-5
     MAC_SUBSTRATE_HOST_IO,
 };
 

@@ -13,12 +13,14 @@
 // kind's class_name, or its id), which the slot's children() declares; its
 // construct builds the device, its `config` child exposes the live header
 // (command/status and the six BARs plus the expansion-ROM BAR), a display
-// card has the shared `framebuffer` node, and a kind's own views come
-// through its attach_objects hook, never by identity tests here.  A card
-// object's block is its header and its state; its reset is PCI RST#.
+// card has the shared `framebuffer` node, and a kind's own views are those it
+// declares (views), never found by identity tests here.  The card's chip state
+// is the card's: its events are named by the card's path.  A card object's
+// block is its header and its state; its reset is PCI RST#.
 
 #include "card_registry.h"
 #include "card_slots.h"
+#include "card_view.h"
 #include "config_space.h"
 #include "display.h"
 #include "display_class.h"
@@ -379,9 +381,9 @@ static void card_attach_views(pci_card_obj_t *c) {
         c->fb_node = (display_fb_node_t){.owner = dev, .resolve = pci_fb_resolve, .base = pci_fb_base};
         c->fb = object_attach_new(c->node, &display_fb_class, &c->fb_node, "framebuffer", "Framebuffer", 10);
     }
-    // Card-specific children, through the KIND -- never by identity tests.
-    if (c->kind && c->kind->attach_objects)
-        c->kind->attach_objects(dev, c->node);
+    // The views its kind declares -- never found by identity tests
+    if (c->kind)
+        card_views_attach(c->node, c->kind->views, dev->priv);
 }
 
 static void *card_construct(struct object *self, const void *params, config_t *cfg) {
@@ -415,6 +417,10 @@ static void *card_construct(struct object *self, const void *params, config_t *c
     if (c->dev->decl && c->dev->decl->rom_size && c->dev->backing[PCI_ROM_BAR_INDEX].kind == PCI_BACKING_NONE)
         pci_bar_backing_iface(c->dev, PCI_ROM_BAR_INDEX, &pci_rom_bar_iface, c->dev);
     object_set_label(self, (c->dev->ops && c->dev->ops->name) ? c->dev->ops->name(c->dev) : "Card");
+    // The chip's events are the card's, by the card's path: the chip is not
+    // the data of any node
+    if (c->dev->priv)
+        scheduler_set_source_object(cfg->scheduler, c->dev->priv, self);
     card_attach_views(c);
     return c;
 }
@@ -560,7 +566,7 @@ static const card_slot_ops_t pci_slot_ops = {
 static void slot_children(const void *params, struct object_emit *e) {
     const pci_slot_params_t *p = params;
     const pci_slot_plan_t *plan = &p->plan;
-    if (!plan->kind || plan->rom_missing)
+    if (!plan->kind)
         return;
     const char *name = plan->kind->class_name ? plan->kind->class_name : plan->kind->id;
     pci_card_params_t card = {.kind = plan->kind, .decl = plan->decl, .seat = plan->seat, .rom = p->rom};
@@ -592,11 +598,6 @@ static void *slot_construct(struct object *self, const void *params, config_t *c
         machine_build_fail("a checkpoint's PCI slot does not hold");
         return NULL;
     }
-    if (p->plan.rom_missing)
-        LOG(0,
-            "slot %d: no expansion ROM available for the %s — the card cannot enumerate without its own FCode, so "
-            "the slot is left empty",
-            d->slot, p->plan.kind->display_name ? p->plan.kind->display_name : p->plan.kind->id);
     object_set_label(self, d->label ? d->label : "Slot");
     object_set_order(self, d->slot);
     card_slot_register(cfg, &s->rec);

@@ -5,6 +5,7 @@
 
 #include "card_slots.h"
 
+#include "card_view.h"
 #include "machine_profile.h"
 #include "nubus.h" // nubus_slot_decl_t: a NuBus machine's slots that take no card
 #include "system_internal.h"
@@ -31,6 +32,37 @@ card_slot_t *card_slot_find(struct config *cfg, int number) {
     if (!cfg || number <= 0 || number >= MACHINE_SLOTS_MAX)
         return NULL;
     return cfg->card_slot[number];
+}
+
+void card_slot_drive_irq(struct config *cfg, int number, bool level) {
+    card_slot_t *s = card_slot_find(cfg, number);
+    if (s)
+        line_drive(&s->irq, level);
+}
+
+// A slot's request reached its receiver: tell it which slot.
+static void slot_irq_changed(void *rx, bool level) {
+    card_slot_t *s = rx;
+    s->irq_rx_fn(s->irq_rx, s->number, level);
+}
+
+void card_slots_connect_irq(struct config *cfg, void (*fn)(void *rx, int slot, bool level), void *rx) {
+    for (int i = 1; cfg && i < MACHINE_SLOTS_MAX; i++) {
+        card_slot_t *s = cfg->card_slot[i];
+        if (!s)
+            continue;
+        s->irq_rx_fn = fn;
+        s->irq_rx = rx;
+        line_connect(&s->irq, fn ? slot_irq_changed : NULL, fn ? s : NULL, NULL);
+    }
+}
+
+void card_views_attach(struct object *card_node, const card_view_t *views, void *data) {
+    for (const card_view_t *v = views; card_node && v && v->name; v++) {
+        struct object *o = object_attach_new(card_node, v->cls, data, v->name, v->label, v->order);
+        if (o && v->advanced)
+            object_set_category(o, M_CAT_ADVANCED);
+    }
 }
 
 // The card classes named so far (see the header).

@@ -250,7 +250,7 @@ _Static_assert(CARD_SCSI_SLOTS <= 16, "card_bus_names names every card SCSI slot
 // Only a socket: a soldered controller is wired to the board's own bus.
 static bool card_brings_bus(const pci_slot_plan_t *plan) {
     const pci_slot_decl_t *d = plan->decl;
-    return d->kind == PCI_SLOT_SOCKET && d->slot > 0 && d->slot < CARD_SCSI_SLOTS && plan->kind && !plan->rom_missing &&
+    return d->kind == PCI_SLOT_SOCKET && d->slot > 0 && d->slot < CARD_SCSI_SLOTS && plan->kind &&
            plan->kind->brings_scsi_bus;
 }
 

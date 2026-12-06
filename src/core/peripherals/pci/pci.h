@@ -213,11 +213,8 @@ void pci_device_regions_changed(pci_device_t *dev);
 // (pci_plan_slots): the card it seats and what the card is built from.
 typedef struct pci_slot_plan {
     const pci_slot_decl_t *decl;
-    // The card the slot seats; NULL leaves it empty.  `rom_missing` names a
-    // kind that needs an expansion ROM no one offers, which leaves the slot
-    // empty too (the kind kept for the log).
+    // The card the slot seats; NULL leaves it empty.
     const pci_card_kind_t *kind;
-    bool rom_missing;
     // What the checkpoint's description says about the slot (entry.slot 0:
     // nothing), and what the card is built from: the entry with a definite
     // monitor.

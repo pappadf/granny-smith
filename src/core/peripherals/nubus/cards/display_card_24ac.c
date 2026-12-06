@@ -32,6 +32,7 @@
 #include "display_card_24ac.h"
 
 #include "card.h"
+#include "card_view.h"
 #include "checkpoint.h"
 #include "declrom.h"
 #include "display.h"
@@ -1081,8 +1082,8 @@ static nubus_card_t *node_card(struct object *self) {
 }
 
 // --- machine.nubus.slot[N].card.engine ---------------------------------------
-// This card's own object children, attached through the KIND's attach_objects
-// hook.  They used to live in nubus_class.c behind an is_card() test, which
+// This card's own views, which its KIND declares (card_view.h).  They used
+// to live in nubus_class.c behind an is_card() test, which
 // meant a core file knew this card existed.
 static DEF_GETTER(eng_attr_enabled_get) {
     return val_bool(display_card_24ac_engine_enabled(node_card(self)));
@@ -1147,17 +1148,12 @@ static const member_t engine_members[] = {
 static const class_desc_t display_card_24ac_engine_class = {
     .name = "engine", .members = engine_members, .n_members = sizeof(engine_members) / sizeof(engine_members[0])};
 
-static void display_card_24ac_attach_objects(nubus_card_t *card, struct object *card_node) {
-    if (!card || !card_node)
-        return;
-    struct object *o = object_new(&display_card_24ac_engine_class, card, "engine");
-    if (!o)
-        return;
-    object_set_label(o, "Accelerator");
-    object_set_order(o, 50);
-    object_set_category(o, M_CAT_ADVANCED); // keep it out of the default SYSTEM tree
-    object_attach(card_node, o);
-}
+// The card's views (card_view.h): the accelerator, kept out of the default
+// SYSTEM tree.
+static const card_view_t display_card_24ac_views[] = {
+    {.name = "engine", .cls = &display_card_24ac_engine_class, .label = "Accelerator", .order = 50, .advanced = true},
+    {0},
+};
 
 const nubus_card_kind_t display_card_24ac_kind = {
     .id = "display_card_24ac",
@@ -1172,7 +1168,7 @@ const nubus_card_kind_t display_card_24ac_kind = {
     .gsvrom = GSVROM_BOOGIE,
     .ops = &display_card_24ac_ops,
     .startup_record = startup_record,
-    .attach_objects = display_card_24ac_attach_objects,
+    .views = display_card_24ac_views,
 };
 
 // === Video-mode selection ===================================================

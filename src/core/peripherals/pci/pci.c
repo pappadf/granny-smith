@@ -26,7 +26,7 @@
 #include "config_space.h"
 #include "display.h"
 #include "log.h"
-#include "machine_profile.h" // machine_substrate_t (slot-IRQ routing)
+#include "machine_profile.h"
 #include "prom.h"
 #include "system_internal.h"
 
@@ -690,18 +690,15 @@ const pci_slot_decl_t *pci_slot_decl_find(const pci_slot_decl_t *slots, int slot
 
 // The card a SOCKET seats: the boot document's entry for it (machine_slots.c
 // validated that the card fits), else the declared default_card (NULL = the
-// socket ships empty).
+// socket ships empty).  Whether the factory card can run -- its expansion ROM
+// offered on this host -- is the resolver's decision, made before the build
+// (machine_slots_resolve empties the socket's entry when it cannot): the plan
+// is a function of the description and the profile alone.
 static const char *socket_card_id(const pci_slot_decl_t *s, const slot_opts_t *e) {
     if (e && e->empty)
         return NULL;
     if (e && e->card[0])
         return e->card;
-    // The slot's factory card -- unless it needs an expansion ROM nobody
-    // offers, which leaves the socket empty (and a stand-in, if the machine
-    // has one, in its place).
-    const pci_card_kind_t *k = s->default_card ? pci_card_find(s->default_card) : NULL;
-    if (k && k->requires_prom && !prom_card_resolvable(pci_card_rom_id(k), NULL))
-        return NULL;
     return s->default_card;
 }
 
@@ -971,13 +968,9 @@ int pci_plan_slots(const pci_slot_decl_t *slots, const machine_build_opts_t *o, 
         // A card that runs its own FCode is useless without it: Open
         // Firmware runs it to build the node, and Mac OS loads the ndrv the
         // same image publishes.  A card the document named that cannot
-        // resolve one has already failed machine.boot's validation; reaching
-        // here with nothing means a slot DEFAULT could not resolve, which
-        // degrades to an empty slot (logged by the slot) rather than killing
-        // the boot.  A restore carries the ROM with its description.
-        if (kind->requires_prom && !o->slot_rom[s->slot].data &&
-            !prom_card_resolvable(pci_card_rom_id(kind), p->seat.rom[0] ? p->seat.rom : NULL))
-            p->rom_missing = true;
+        // resolve one has already failed machine.boot's validation, and a
+        // slot DEFAULT that could not was emptied by the resolver; a restore
+        // carries the ROM with its description.  The plan asks no host.
     }
     return n;
 }
@@ -1046,29 +1039,21 @@ void pci_tick_vbl(config_t *cfg) {
 
 // === Slot interrupts ========================================================
 
-// Drive a slot's strapped INTA-D line through the machine substrate: the
-// bus owns the aggregate, the chipset owns HOW the line reaches the CPU
-// (TNT → Grand Central externals 23-25 / 27-29).  pci.c stays
-// machine-agnostic — no cfg->machine chipset pokes here.
-static void pci_route_slot_irq(config_t *cfg, int slot, bool active) {
-    if (cfg && cfg->machine && cfg->board_ready && cfg->machine->substrate->pci_slot_irq)
-        cfg->machine->substrate->pci_slot_irq(cfg, slot, active);
-}
-
-// Like the NuBus side, the PCI root keeps NO aggregate of asserted slot
-// lines: the chipset owns the OR, and the mask here was maintained and
-// checkpointed but read by nothing.  See the note above nubus_assert_irq
-// before reintroducing it.
+// A slot card's strapped INTA-D is its slot's line (card_slots.h): the card
+// drives it, and the board joins it, in its connect, to the interrupt
+// controller input the slot table names (TNT: Grand Central externals 23-25 /
+// 27-29; Gossamer: Heathrow).  The bus keeps NO aggregate of asserted slot
+// lines: the chipset owns the OR.  See the note above nubus_assert_irq.
 void pci_assert_irq(pci_device_t *dev) {
     if (!dev || !dev->bus || dev->slot_index <= 0 || dev->slot_index >= PCI_MAX_SLOTS)
         return;
-    pci_route_slot_irq(dev->bus->cfg, dev->slot_index, /*active*/ true);
+    card_slot_drive_irq(dev->bus->cfg, dev->slot_index, /*active*/ true);
 }
 
 void pci_deassert_irq(pci_device_t *dev) {
     if (!dev || !dev->bus || dev->slot_index <= 0 || dev->slot_index >= PCI_MAX_SLOTS)
         return;
-    pci_route_slot_irq(dev->bus->cfg, dev->slot_index, /*active*/ false);
+    card_slot_drive_irq(dev->bus->cfg, dev->slot_index, /*active*/ false);
 }
 
 // === Bus mastering ==========================================================

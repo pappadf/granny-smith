@@ -76,8 +76,9 @@ PA0 Ethernet (SONIC), PA1–PA5 NuBus slots $A–$E, PA6 built-in video
 each source drives its PA input line, and CA1 (/SLOTIRQ) follows the OR
 of all sources. The board drives those eight lines (`slot_pin[]`,
 `slot_irq`), joined to VIA2 in the family's connect; a load takes their
-levels from the loaded mask. NuBus card /NMRQ lines route in via the substrate's
-`nubus_slot_irq` hook (slot $A → PA1 … $E → PA5).
+levels from the loaded mask. A NuBus card's /NMRQ is its slot's `irq` line,
+which the family's connect joins to the aggregate (`card_slots_connect_irq`;
+slot $A → PA1 … $E → PA5).
 
 ## Shared 040 Quadra block
 

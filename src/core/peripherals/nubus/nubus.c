@@ -15,7 +15,7 @@
 #include "display.h"
 #include "gs_assert.h"
 #include "log.h"
-#include "machine_profile.h" // machine_substrate_t (slot-IRQ routing)
+#include "machine_profile.h"
 #include "memory.h"
 #include "system_internal.h"
 #include "vrom.h"
@@ -690,46 +690,28 @@ void nubus_reset_cards(config_t *cfg) {
     }
 }
 
-// === Slot-IRQ aggregation ===================================================
+// === Slot interrupts ========================================================
 //
-// Each NuBus slot's /NMRQ line maps to a VIA2 PA bit (active-low):
-//   slot $9 → PA0 ... slot $E → PA5
-// The bus controller drives the per-slot bit and pulses CA1 on the
-// umbrella transition (no slot asserted → any slot asserted).
-
-// Drive a slot's /NMRQ line through the machine substrate: the chipset owns
-// HOW the line reaches the CPU (GLUE/MCU → VIA2; MDU → the RBV; OSS → the
-// OSS; AV → the PSC; PDM → BART), including converting the slot number into
-// whatever its controller numbers sources by.  nubus.c stays
-// machine-agnostic — no cfg->via2 here.  The family's board is set up by its
-// root's connect, which runs after every card is built (board_ready): before
-// it a card has no line to drive yet, and the line is deasserted then.
-static void nubus_route_slot_irq(config_t *cfg, int slot, bool active) {
-    if (cfg && cfg->machine && cfg->machine->substrate->nubus_slot_irq && cfg->board_ready)
-        cfg->machine->substrate->nubus_slot_irq(cfg, slot, active);
-}
-
-// No aggregate of which slots are asserting is kept here, deliberately.
+// A card's /NMRQ is its slot's line (card_slots.h): the card drives it, and
+// the chipset that aggregates the slots -- VIA2 on GLUE and MCU, the RBV,
+// the OSS, the PSC, BART -- is its receiver, joined in the family's connect.
+// It also owns HOW the line reaches the CPU, including converting the slot
+// number into whatever its controller numbers sources by.
 //
-// It used to: a `slot_irq_mask` here computed an `umbrella_edge` that was
-// passed down to the substrate.  That was wrong, because only the chipset can
-// see the non-NuBus contributors to /SLOTIRQ -- the SE/30's built-in video,
-// the MCU's DAFB on PA6 and SONIC on PA0 -- so a bus-side OR was always a
-// partial one.  With the edge consumer gone the mask was maintained and
-// checkpointed but read by nothing, and it is now deleted.
-//
-// Do not bring it back as an edge source.  Its checkpointing exists in the
-// history for a reason (restoring it as zero while a slot was still asserting
-// made both edges compute from a lie), and reintroducing the mask without
-// that fix reintroduces the bug.  The chipset owns the OR.
+// No aggregate of which slots are asserting is kept here, deliberately.  It
+// used to be: a `slot_irq_mask` here computed an `umbrella_edge` passed down
+// to the chipset.  That was wrong, because only the chipset can see the
+// non-NuBus contributors to /SLOTIRQ -- the SE/30's built-in video, the MCU's
+// DAFB on PA6 and SONIC on PA0 -- so a bus-side OR was always a partial one.
+// Do not bring it back as an edge source: the chipset owns the OR.
 void nubus_assert_irq(nubus_card_t *card) {
     if (!card)
         return;
-    nubus_route_slot_irq(card->cfg, card->slot, /*active*/ true);
+    card_slot_drive_irq(card->cfg, card->slot, /*active*/ true);
 }
 
 void nubus_deassert_irq(nubus_card_t *card) {
     if (!card)
         return;
-    nubus_route_slot_irq(card->cfg, card->slot, /*active*/ false);
+    card_slot_drive_irq(card->cfg, card->slot, /*active*/ false);
 }

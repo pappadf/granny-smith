@@ -17,6 +17,7 @@
 
 #include "adb.h"
 #include "asc.h"
+#include "card_slots.h"
 #include "checkpoint.h"
 #include "consistency.h"
 #include "debug.h"
@@ -250,6 +251,16 @@ static void glue_setup(struct object *self, config_t *cfg) {
     cfg->debugger = debug_init();
 }
 
+// The receiver of the NuBus slots' /NMRQ lines (card_slots_connect_irq): each
+// maps to a VIA2 port-A bit (active-low; slot $9→PA0 .. $E→PA5), and the OR
+// of the sources drives CA1.
+static void glue_nubus_slot_irq(void *board, int slot, bool active) {
+    int pa_bit = slot - 0x9;
+    if (pa_bit < 0 || pa_bit > 5)
+        return;
+    glue_slot_irq_source(board, pa_bit, active);
+}
+
 // The board's wiring: its peers and the chips its I/O island decodes, the
 // 68k core's connections (the VIAs' ports and interrupts, the SCC's, the RTC
 // on VIA1, AppleTalk and the ImageWriter) and the ADB transceiver on VIA1.
@@ -283,15 +294,11 @@ static void glue_connect(struct object *self, config_t *cfg) {
     machine_connect_adb_via1(st->adb, st->core.via1);
     st->slot_check = (slot_irq_check_t){.via2 = &st->core.via2, .mask = &st->slot_pa_mask};
     consistency_add_check(cfg, slot_irq_consistent, &st->slot_check, "GLUE /SLOTIRQ mask vs VIA2 port A");
+    card_slots_connect_irq(cfg, glue_nubus_slot_irq, st); // the slots' /NMRQ lines
     // Initialise IRQ/IPL only for cold boot; on restore, devices re-assert
     machine_irq_cold_reset(cfg);
 }
 
-// substrate.nubus_slot_irq (GLUE): each NuBus slot's /NMRQ line maps to a VIA2
-// port-A bit (active-low; slot $9→PA0 .. $E→PA5); the umbrella OR-line edge
-// (no slot asserted ↔ any slot asserted) pulses CA1.  Verbatim from the former
-// nubus.c VIA2 fast-path — now reached uniformly through the substrate so
-// nubus.c carries no VIA2 of its own.
 // One source of the family's /SLOTIRQ aggregate changes state.
 //
 // The chipset keeps the OR, not the bus.  GLUE used to pulse CA1 only when
@@ -303,13 +310,6 @@ static void glue_connect(struct object *self, config_t *cfg) {
 // cannot compute the edge.  The OR itself is shared with the MCU (slot_irq.h).
 void glue_slot_irq_source(glue_state_t *st, int pa_bit, bool active) {
     slot_irq_source(st->core.via2, &st->slot_pa_mask, pa_bit, active);
-}
-
-void glue_nubus_slot_irq(config_t *cfg, int slot, bool active) {
-    int pa_bit = slot - 0x9;
-    if (pa_bit < 0 || pa_bit > 5)
-        return;
-    glue_slot_irq_source(glue_board_of(cfg), pa_bit, active);
 }
 
 // ============================================================
@@ -379,6 +379,5 @@ const machine_substrate_t glue_substrate = {
     .teardown = glue_teardown,
     .seed = mac_seed_rtc_pram,
     .trigger_vbl = glue_trigger_vbl,
-    .nubus_slot_irq = glue_nubus_slot_irq,
     MAC_SUBSTRATE_HOST_IO,
 };

@@ -34,6 +34,7 @@
 
 #include "adb.h"
 #include "appletalk.h"
+#include "card_slots.h"
 #include "checkpoint.h"
 #include "chip_classes.h"
 #include "consistency.h"
@@ -399,6 +400,8 @@ static void tnt_fwscsi_attach(config_t *cfg, struct object *self) {
     }
 }
 
+static void tnt_pci_slot_irq(void *rx, int slot, bool active);
+
 // The core's cells into Grand Central (its island rows, the ESCC's DBDMA
 // ports, the interrupts), the Cuda on VIA1 with Control's pixel-clock
 // synthesiser on its I2C bus (device $50: the video driver programs it with
@@ -417,6 +420,7 @@ static void tnt_connect(struct object *self, config_t *cfg) {
     // board's, a card in a socket the one declared beside it.
     tnt_fwscsi_attach(cfg, self);
     machine_card_scsi_buses_connect(cfg, self);
+    card_slots_connect_irq(cfg, tnt_pci_slot_irq, cfg); // the slots' INTA-D lines into Grand Central
 }
 
 static const object_build_ops_t tnt_build = {.children = tnt_children, .connect = tnt_connect};
@@ -499,8 +503,10 @@ static void tnt_trigger_vbl(config_t *cfg) {
 // Central external it reaches (23-25 on Bandit 1, 27-29 on Bandit 2 — the
 // 9500's own published external-interrupt assignment); the lines are
 // level-sensitive, which the interrupt block's mode-1 "interrupt on
-// change" semantics already handle, deassert edge included.
-static void tnt_pci_slot_irq(config_t *cfg, int slot, bool active) {
+// change" semantics already handle, deassert edge included.  The receiver
+// of the slots' lines (card_slots_connect_irq), with the machine as `rx`.
+static void tnt_pci_slot_irq(void *rx, int slot, bool active) {
+    config_t *cfg = rx;
     const pci_slot_decl_t *d = pci_slot_decl_find(cfg->machine->pci_slots, slot);
     if (!d || d->int_line <= 0) {
         LOG(1, "PCI slot %d asserted an interrupt but declares no line", slot);
@@ -861,7 +867,6 @@ const machine_substrate_t tnt_substrate = {
     .bus_reset = tnt_bus_reset,
     .power_on = tnt_power_on,
     .seed = tnt_seed,
-    .pci_slot_irq = tnt_pci_slot_irq,
     .trigger_vbl = tnt_trigger_vbl,
     MAC_SUBSTRATE_HOST_IO,
     .display = tnt_display,

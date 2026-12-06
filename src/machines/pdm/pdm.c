@@ -26,6 +26,7 @@
 
 #include "adb.h"
 #include "appletalk.h"
+#include "card_slots.h"
 #include "checkpoint.h"
 #include "chip_classes.h"
 #include "config_seed.h"
@@ -237,8 +238,10 @@ static void pdm_board_connect(struct object *self, config_t *cfg) {
     pdm_board_t *b = machine_built_state(cfg, self);
     b->hmc->video = b->amic->video;
     b->amic->video->hmc = b->hmc;
-    if (b->bart)
+    if (b->bart) {
         b->bart->amic = b->amic;
+        card_slots_connect_irq(cfg, pdm_bart_slot_irq, b->bart);
+    }
 }
 
 static void pdm_board_destroy(void *state, config_t *cfg) {
@@ -359,13 +362,6 @@ static void pdm_trigger_vbl(config_t *cfg) {
     nubus_tick_vbl(cfg);
 }
 
-// A NuBus card's /NMRQ.  The umbrella edge is AMIC's own business (the
-// pseudo-VIA2 "any slot" bit is recomputed from the slot levels on every
-// read), so the bus controller's edge hint is not needed here.
-static void pdm_nubus_slot_irq(config_t *cfg, int slot, bool active) {
-    pdm_bart_slot_irq(pdm_board_of(cfg)->bart, slot, active);
-}
-
 // Primary display: the Ariel scanout over physical DRAM 0 (ariel.c).
 static struct display *pdm_display(config_t *cfg) {
     return pdm_video_display(pdm_board_of(cfg)->amic->video);
@@ -380,7 +376,6 @@ const machine_substrate_t pdm_substrate = {
     .bus_reset = pdm_bus_reset,
     .power_on = pdm_power_on,
     .seed = mac_seed_rtc_pram,
-    .nubus_slot_irq = pdm_nubus_slot_irq,
     .trigger_vbl = pdm_trigger_vbl,
     MAC_SUBSTRATE_HOST_IO,
     .display = pdm_display,

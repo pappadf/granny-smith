@@ -13,12 +13,13 @@
 // its kind's class (the kind's class_name, or its id), which the slot's
 // children() declares from its seat.  The card's construct seats its
 // declaration ROM and builds the card; its views are the shared `framebuffer`
-// node, `declrom`, `clut`, `mode`, and the kind's own (attach_objects).  Its
+// node, `declrom`, `clut`, `mode`, and those its kind declares (views).  Its
 // block is the card's state; its reset is NuBus /RESET.
 
 #include "card.h"
 #include "card_registry.h"
 #include "card_slots.h"
+#include "card_view.h"
 #include "declrom.h"
 #include "display.h"
 #include "display_class.h"
@@ -340,9 +341,8 @@ static void *card_construct(struct object *self, const void *params, config_t *c
     object_attach_new(self, &nubus_declrom_class, card, "declrom", "Declaration ROM", 20);
     object_attach_new(self, &nubus_clut_class, card, "clut", "CLUT", 30);
     object_attach_new(self, &nubus_mode_class, card, "mode", "Mode", 40);
-    // Card-specific children, through the KIND -- never by identity tests.
-    if (kind->attach_objects)
-        kind->attach_objects(card, self);
+    // The views its kind declares -- never found by identity tests
+    card_views_attach(self, kind->views, card);
     return o;
 }
 

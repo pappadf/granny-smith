@@ -55,6 +55,7 @@
 
 #include "card.h"
 #include "card_registry.h"
+#include "card_view.h"
 #include "checkpoint.h"
 #include "config_space.h"
 #include "display.h"
@@ -3624,19 +3625,21 @@ static const member_t dac_members[] = {
 static const class_desc_t mach64_dac_class = {
     .name = "dac", .members = dac_members, .n_members = sizeof(dac_members) / sizeof(dac_members[0])};
 
-static void mach64_attach_objects(pci_device_t *dev, struct object *card_node) {
-    mach64_t *m = (mach64_t *)dev->priv;
-    if (!m || !card_node)
-        return;
-    // The framebuffer node is the generic layer's (the card's object, pci_class.c), with
-    // its base from mach64_fb_base.
-    object_attach_new(card_node, &mach64_monitor_class, m, "monitor", "Monitor", 20);
-    struct object *regs = object_attach_new(card_node, &mach64_regs_class, m, "regs", "Registers", 30);
-    object_set_category(regs, M_CAT_ADVANCED);
-    struct object *dac = object_attach_new(card_node, &mach64_dac_class, m, "dac",
-                                           m->gp ? "Palette DAC (integrated)" : "RAMDAC (IBM RGB514)", 40);
-    object_set_category(dac, M_CAT_ADVANCED);
-}
+// The card's views (card_view.h).  The framebuffer node is the generic
+// layer's (the card's object, pci_class.c), with its base from mach64_fb_base.
+// The Mach64 GX's DAC is the IBM RGB514, the Rage Pro's its integrated one.
+static const card_view_t mach64_gx_views[] = {
+    {.name = "monitor", .cls = &mach64_monitor_class, .label = "Monitor", .order = 20},
+    {.name = "regs", .cls = &mach64_regs_class, .label = "Registers", .order = 30, .advanced = true},
+    {.name = "dac", .cls = &mach64_dac_class, .label = "RAMDAC (IBM RGB514)", .order = 40, .advanced = true},
+    {0},
+};
+static const card_view_t ragepro_views[] = {
+    {.name = "monitor", .cls = &mach64_monitor_class, .label = "Monitor", .order = 20},
+    {.name = "regs", .cls = &mach64_regs_class, .label = "Registers", .order = 30, .advanced = true},
+    {.name = "dac", .cls = &mach64_dac_class, .label = "Palette DAC (integrated)", .order = 40, .advanced = true},
+    {0},
+};
 
 // ============================================================
 // The factory and the card kind
@@ -3708,7 +3711,7 @@ const pci_card_kind_t mach64_gx_kind = {
     .priv_size = sizeof(mach64_t),
     .init = mach64_init,
     .options = mach64_options,
-    .attach_objects = mach64_attach_objects,
+    .views = mach64_gx_views,
 };
 
 // ============================================================
@@ -3775,5 +3778,5 @@ const pci_card_kind_t ati_rage_pro_kind = {
     .decl = &ragepro_decl,
     .priv_size = sizeof(mach64_t),
     .init = ragepro_init,
-    .attach_objects = mach64_attach_objects,
+    .views = ragepro_views,
 };

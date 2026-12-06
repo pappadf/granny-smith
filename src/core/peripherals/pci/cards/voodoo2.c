@@ -61,6 +61,7 @@
 // Guide nobody has.  See voodoo2.md for the convention and the
 // divergence list.
 
+#include "card_view.h"
 #include "checkpoint.h"
 #include "config_space.h"
 #include "display.h"
@@ -3388,6 +3389,16 @@ static voodoo2_t *watch_card(struct object *self) {
     return (voodoo2_t *)object_data(self);
 }
 
+// The card behind the `watch` view, whose entries are that view's children:
+// the entry cache is parented to the view as it is reached (the view is the
+// kind's declared view, card_view.h).
+static voodoo2_t *watch_view(struct object *self) {
+    voodoo2_t *v = watch_card(self);
+    if (v)
+        object_cache_set_parent(&v->watch.entries, self);
+    return v;
+}
+
 static DEF_GETTER(watch_entry_attr_x) {
     v2_watch_px_t *w = watch_card(self) ? v2_watch_by_id(watch_card(self), object_entry_index(self)) : NULL;
     return w ? val_int(w->x) : val_err("watch entry removed");
@@ -3449,7 +3460,7 @@ static const class_desc_t v2_watch_entry_class = {
 };
 
 static struct object *watch_entries_get(struct object *self, int index) {
-    voodoo2_t *v = watch_card(self);
+    voodoo2_t *v = watch_view(self);
     if (!v || !v2_watch_by_id(v, index))
         return NULL;
     return object_cache_at(&v->watch.entries, index, v);
@@ -3466,7 +3477,7 @@ static int watch_entries_next(struct object *self, int prev_index) {
 // `card.watch.add x=320 y=240` -- watch one screen pixel; adding a pixel
 // already watched returns its entry.
 static DEF_METHOD(watch_method_add) {
-    voodoo2_t *v = watch_card(self);
+    voodoo2_t *v = watch_view(self);
     if (!v)
         return val_err("watch.add: no card");
     int64_t x = argv[0].i, y = argv[1].i;
@@ -3499,7 +3510,7 @@ static DEF_METHOD(watch_method_add) {
 }
 
 static DEF_METHOD(watch_method_clear) {
-    voodoo2_t *v = watch_card(self);
+    voodoo2_t *v = watch_view(self);
     if (!v)
         return val_err("watch.clear: no card");
     v2_raster_sync(v->raster);
@@ -3541,19 +3552,14 @@ static const class_desc_t v2_watch_class = {
     .n_members = sizeof(watch_members) / sizeof(watch_members[0]),
 };
 
-static void v2_attach_objects(pci_device_t *dev, struct object *card_node) {
-    voodoo2_t *v = (voodoo2_t *)dev->priv;
-    if (!v || !card_node)
-        return;
-    object_attach_new(card_node, &v2_video_class, v, "video", "Video / Pass-through", 20);
-    struct object *regs = object_attach_new(card_node, &v2_regs_class, v, "regs", "Registers", 30);
-    object_set_category(regs, M_CAT_ADVANCED);
-    struct object *dac = object_attach_new(card_node, &v2_dac_class, v, "dac", "DAC (ICS5342)", 40);
-    object_set_category(dac, M_CAT_ADVANCED);
-    struct object *watch = object_attach_new(card_node, &v2_watch_class, v, "watch", "Pixel watch", 50);
-    object_set_category(watch, M_CAT_ADVANCED);
-    object_cache_set_parent(&v->watch.entries, watch);
-}
+// The card's views (card_view.h).
+static const card_view_t v2_views[] = {
+    {.name = "video", .cls = &v2_video_class, .label = "Video / Pass-through", .order = 20},
+    {.name = "regs", .cls = &v2_regs_class, .label = "Registers", .order = 30, .advanced = true},
+    {.name = "dac", .cls = &v2_dac_class, .label = "DAC (ICS5342)", .order = 40, .advanced = true},
+    {.name = "watch", .cls = &v2_watch_class, .label = "Pixel watch", .order = 50, .advanced = true},
+    {0},
+};
 
 // ============================================================
 // Options, factory, and the card kind
@@ -3678,7 +3684,7 @@ const pci_card_kind_t voodoo2_kind = {
     .init = v2_init,
     .options = v2_options,
     .accepts_option = v2_accepts_option,
-    .attach_objects = v2_attach_objects,
+    .views = v2_views,
 };
 
 const pci_card_kind_t voodoo2_webgpu_kind = {
@@ -3689,7 +3695,7 @@ const pci_card_kind_t voodoo2_webgpu_kind = {
     .requires_prom = false,
     .card_class = "3d",
     .monitors = NULL,
-    .attach_objects = v2_attach_objects,
+    .views = v2_views,
     .offered = platform_gpu_available,
     .variant_of = "voodoo2", // its "Rendering: WebGPU" option
     .variant_defaults = v2_webgpu_defaults,

@@ -250,10 +250,12 @@ typedef struct pci_card_kind {
     // Does the kind take an option key=value it does NOT advertise above (a
     // debugging key, or a hidden value of an advertised one)?  The generic
     // check asks it only after the advertised values.  NULL: nothing beyond
-    // them.  Like attach_objects below, a seam through the KIND, so the
-    // generic layer never tests card identity.
+    // them.  Like `views` below, a seam through the KIND, so the generic
+    // layer never tests card identity.
     bool (*accepts_option)(const char *key, const char *value);
-    void (*attach_objects)(pci_device_t *dev, struct object *card_node);
+    // This kind's OWN views under its card node (card_view.h), each
+    // presenting the device's private state (pci_device_t.priv).  NULL: none.
+    const struct card_view *views;
 
     // Is the kind OFFERED on this host right now?  NULL means always.  A
     // kind that needs a host facility (the Voodoo2's WebGPU variant needs

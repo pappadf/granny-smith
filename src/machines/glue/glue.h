@@ -147,17 +147,13 @@ extern const machine_substrate_t glue_substrate;
 #define GLUE_RAM_DEFAULT 0x800000u // 8 MB
 #define GLUE_RAM_MAX     0x8000000u // 128 MB
 
-// substrate.nubus_slot_irq for the GLUE family: each slot's /NMRQ is a VIA2
-// port-A bit (active-low; slot $9→PA0 .. $E→PA5), and the umbrella OR-line edge
-// pulses CA1.  (se30/iicx/iix.)
-// One source of the family /SLOTIRQ aggregate on VIA2 port A changes state.
-// pa_bit 0-5 are NuBus slots $9-$E; 6 is available for a built-in source the
-// bus knows nothing about (the SE/30's video, the MCU's DAFB).
 // One 60.15 Hz VBL pulse on a VIA's CA1 line.
 void mac_vbl_pulse(struct via *via);
 
+// One source of the family /SLOTIRQ aggregate on VIA2 port A changes state.
+// pa_bit 0-5 are NuBus slots $9-$E (each slot's /NMRQ, active-low); 6 is
+// available for a built-in source the bus knows nothing about (the SE/30's
+// video, the MCU's DAFB).
 void glue_slot_irq_source(glue_state_t *st, int pa_bit, bool active);
-
-void glue_nubus_slot_irq(config_t *cfg, int slot, bool active);
 
 #endif // GS_MACHINES_GLUE_GLUE_H

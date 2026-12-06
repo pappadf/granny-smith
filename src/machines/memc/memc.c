@@ -658,7 +658,6 @@ const machine_substrate_t memc_substrate = {
     .power_on = memc_power_on,
     .seed = mac_seed_rtc_pram,
     .trigger_vbl = quadra040_trigger_vbl,
-    .nubus_slot_irq = quadra040_nubus_slot_irq,
     MAC_SUBSTRATE_HOST_IO,
     .display = quadra040_display,
 };

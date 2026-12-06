@@ -425,8 +425,9 @@ extern const class_desc_t pdm_bart_class;
 // The register page of a board with no bridge (the 6100), claimed empty: the
 // presence probe must fault.
 void pdm_bart_claim_absent(pdm_bart_window_t *w, memory_map_t *map);
-// A card's /NMRQ, which reaches the CPU through AMIC and not through BART.
-void pdm_bart_slot_irq(pdm_bart_t *b, int slot, bool active);
+// A card's /NMRQ, which reaches the CPU through AMIC and not through BART:
+// the receiver of the bridge's slots' lines (card_slots_connect_irq).
+void pdm_bart_slot_irq(void *bart, int slot, bool active);
 // The /RESET values of its latches.
 void pdm_bart_reset(pdm_bart_t *b);
 

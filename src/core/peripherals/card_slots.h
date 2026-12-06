@@ -24,6 +24,7 @@
 
 // === Includes ===
 
+#include "line.h"
 #include "machine_build_opts.h" // slot_opts_t
 #include "object.h"
 
@@ -65,6 +66,15 @@ typedef struct card_slot {
     struct object *node; // the slot node
     struct object *fb; // the card's framebuffer node (NULL: no display)
     const card_slot_ops_t *ops;
+    // The slot's interrupt request (NuBus /NMRQ, a PCI slot's strapped INTx),
+    // true while the card requests.  The card drives it (card_slot_drive_irq);
+    // the board or bridge that aggregates the slots' requests is its receiver,
+    // joined in the family's connect (card_slots_connect_irq).  The level is
+    // not saved: the card's own registers hold the request, and the receiver
+    // keeps the latch the guest reads.
+    line_t irq;
+    void (*irq_rx_fn)(void *rx, int slot, bool level);
+    void *irq_rx;
 } card_slot_t;
 
 // === Operations ===
@@ -76,6 +86,17 @@ void card_slot_unregister(struct config *cfg, card_slot_t *s);
 
 // The machine's slot record for `number`, or NULL.
 card_slot_t *card_slot_find(struct config *cfg, int number);
+
+// The card in slot `number` drives its interrupt request.  Every drive
+// reaches the receiver, a repeated level included: a card re-asserts its
+// request on each event that raises it (each VBL), and the receiver latches
+// it each time, as it latches the hardware's level.  Unconnected, nothing.
+void card_slot_drive_irq(struct config *cfg, int number, bool level);
+
+// Join every slot's interrupt request to the board or bridge that aggregates
+// them: `fn(rx, slot, level)` on each drive.  For the family's connect; a
+// NULL `fn` disconnects them (a machine being destroyed).
+void card_slots_connect_irq(struct config *cfg, void (*fn)(void *rx, int slot, bool level), void *rx);
 
 // The class of a card node: `base` (the bus's card members, lifecycle and
 // build operations) named `name` with role `role`, one per name for the life

@@ -7,6 +7,7 @@
 
 #include "quadra040.h"
 
+#include "card_slots.h"
 #include "consistency.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
@@ -331,12 +332,15 @@ void quadra040_turbo_scsi(quadra040_t *q, struct scsi_53c96 *scsi96_ext) {
         *dafb_scsi_drq(q->dafb, 1) = scsi_53c96_dreq_line(scsi96_ext);
 }
 
+static void quadra040_nubus_slot_irq(void *board, int slot, bool active);
+
 void quadra040_connect_finish(quadra040_t *q) {
     // NuBus: the bridge decodes its slots' space (its claim, in its
-    // construct), and slot IRQs route through the substrate's nubus_slot_irq
-    // into the VIA2 PA aggregate.  No Mode-24 slot window -- these ROMs and
+    // construct), and the slots' /NMRQ lines join the VIA2 PA aggregate.
+    // No Mode-24 slot window -- these ROMs and
     // Systems are 32-bit clean, and a low window would shadow RAM at
     // $00s00000 on large-memory configurations.
+    card_slots_connect_irq(q->cfg, quadra040_nubus_slot_irq, q);
     board_io_validate(&q->io, q->cfg->machine->id);
     q->cfg->debugger = debug_init();
 }
@@ -404,13 +408,15 @@ void quadra040_slot_irq_source(quadra040_t *q, int pa_bit, bool active) {
     line_set(&q->slot_irq, q->slot_pa_mask == 0); // /SLOTIRQ = OR of sources
 }
 
-void quadra040_nubus_slot_irq(config_t *cfg, int slot, bool active) {
+// The receiver of the NuBus slots' /NMRQ lines (card_slots_connect_irq): a
+// card's request lands on VIA2 PA(slot - 9) (slot $A -> PA1 .. $E -> PA5).
+static void quadra040_nubus_slot_irq(void *board, int slot, bool active) {
     // Slot 9 is the built-in video and never arrives here: it drives PA6
     // directly through the aggregate.
     int pa_bit = slot - 0x9;
     if (pa_bit < 1 || pa_bit > 5)
         return;
-    quadra040_slot_irq_source(quadra040_of(cfg), pa_bit, active);
+    quadra040_slot_irq_source(board, pa_bit, active);
 }
 
 void quadra040_via1_pa(void *board, uint8_t output, uint8_t changed) {

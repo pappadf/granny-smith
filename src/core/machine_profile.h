@@ -248,11 +248,9 @@ typedef struct machine_substrate {
     // to system_reset_common_devices for it.  (The Plus had the same gap; it
     // binds plus_bus_reset now.)
     //
-    // Distinguish this from `nubus_slot_irq` and `pci_slot_irq` below, which
-    // are NULL because the bus genuinely is not on the board.  A NULL that
-    // means "no such hardware" and a NULL that means "not written yet" must
-    // not read the same way here, or this header becomes the reason nobody
-    // notices the second kind.
+    // A NULL that means "no such hardware" and a NULL that means "not written
+    // yet" must not read the same way here, or this header becomes the reason
+    // nobody notices the second kind.
     void (*bus_reset)(struct config *cfg);
     // Power-on-only state: what switching the machine off and on clears that
     // the /RESET net does NOT reach -- latches and SRAM a chip initialises only
@@ -275,29 +273,6 @@ typedef struct machine_substrate {
     void (*seed)(struct config *cfg);
 
     void (*trigger_vbl)(struct config *cfg);
-
-    // Drive NuBus slot `slot` ($9..$E) /NMRQ active/inactive.  `umbrella_edge`
-    // is true when this transition flips the "any slot asserted" aggregate.
-    // Every NuBus machine implements it, and each converts the slot number to
-    // its own controller's numbering ITSELF: GLUE → VIA2 port-A bit + CA1 on
-    // the umbrella edge; MCU → VIA2 PA1-5 + /SLOTIRQ; MDU → the RBV's slot
-    // register; OSS → OSS source bits; AV → PSC SInt bits 3-5; PDM → BART.
-    // There is deliberately no shared "convert slot to an IRQ source mask"
-    // helper: slot numbering matches a machine's interrupt-source numbering
-    // only by coincidence, and the one that existed put a IIci's slot $C on
-    // its NMI source (mdu.c).  Keeps nubus.c machine-agnostic — no cfg->via2
-    // poke.  NULL on the three substrates with no NuBus --
-    // `compact` (Plus), `lisa`, and `tnt`, which is PCI -- and they never
-    // reach it.
-    void (*nubus_slot_irq)(struct config *cfg, int slot, bool active);
-
-    // Drive PCI slot `slot`'s strapped INTA-D line active/inactive.  The
-    // PCI slot lines are level-sensitive and have no umbrella (each has
-    // its own source bit in the machine's interrupt controller), so there
-    // is no edge argument.  Implemented by every PCI machine (TNT → Grand
-    // Central externals 23-25 / 27-29); keeps pci.c machine-agnostic.
-    // NULL on machines without PCI slots.
-    void (*pci_slot_irq)(struct config *cfg, int slot, bool active);
 
     // Floppy insertion + host-input injection + primary display.  The first
     // five ARE bound by all 9 substrates (Macs route to the shared mac_*

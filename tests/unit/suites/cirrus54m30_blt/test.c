@@ -105,6 +105,11 @@ card_slot_t *card_slot_find(struct config *cfg, int number) {
     (void)number;
     return NULL;
 }
+void card_slot_drive_irq(struct config *cfg, int number, bool level) {
+    (void)cfg;
+    (void)number;
+    (void)level;
+}
 
 // The card reads the scheduler only for Input Status 1, and only when cfg->scheduler is set;
 // this suite leaves it NULL, so this exists purely to satisfy the linker.

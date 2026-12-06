@@ -28,6 +28,7 @@
 #include "display_card_824gc.h"
 
 #include "card.h"
+#include "card_view.h"
 #include "checkpoint.h"
 #include "declrom.h"
 #include "display.h"
@@ -1247,8 +1248,8 @@ static nubus_card_t *node_card(struct object *self) {
 }
 
 // --- machine.nubus.slot[N].card.gc -------------------------------------------
-// This card's own object children, attached through the KIND's attach_objects
-// hook.  They used to live in nubus_class.c behind an is_card() test, which
+// This card's own views, which its KIND declares (card_view.h).  They used
+// to live in nubus_class.c behind an is_card() test, which
 // meant a core file knew this card existed.
 static DEF_GETTER(gc_attr_state) {
     return val_str(display_card_824gc_state(node_card(self)));
@@ -1329,17 +1330,12 @@ static const class_desc_t display_card_824gc_gc_class = {.name = "gc",
                                                          .members = gc_members,
                                                          .n_members = sizeof(gc_members) / sizeof(gc_members[0])};
 
-static void display_card_824gc_attach_objects(nubus_card_t *card, struct object *card_node) {
-    if (!card || !card_node)
-        return;
-    struct object *o = object_new(&display_card_824gc_gc_class, card, "gc");
-    if (!o)
-        return;
-    object_set_label(o, "GC Accelerator");
-    object_set_order(o, 50);
-    object_set_category(o, M_CAT_ADVANCED); // keep it out of the default SYSTEM tree
-    object_attach(card_node, o);
-}
+// The card's views (card_view.h): the accelerator, kept out of the default
+// SYSTEM tree.
+static const card_view_t display_card_824gc_views[] = {
+    {.name = "gc", .cls = &display_card_824gc_gc_class, .label = "GC Accelerator", .order = 50, .advanced = true},
+    {0},
+};
 
 // The rows the substitute ROM carries: config 0 (640×480) only for now --
 // the 16" config rides the GC-OS VidComm channel and lands with the
@@ -1373,7 +1369,7 @@ const nubus_card_kind_t display_card_824gc_kind = {
     .gsvrom = GSVROM_MDCGC,
     .ops = &display_card_824gc_ops,
     .startup_record = startup_record,
-    .attach_objects = display_card_824gc_attach_objects,
+    .views = display_card_824gc_views,
 };
 
 // === Video-mode selection ===================================================
