@@ -241,11 +241,6 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
     (void)iface;
     (void)device;
 }
-void memory_map_remove(memory_map_t *mem, uint32_t addr, void *device) {
-    (void)mem;
-    (void)addr;
-    (void)device;
-}
 // --- checkpoint: one recording stream; a save appends, a restore replays ---
 static uint8_t s_cp_buf[65536];
 static size_t s_cp_w, s_cp_r;

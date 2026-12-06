@@ -302,6 +302,39 @@ TEST(claims_change_marks_only_its_range) {
     cleanup(b.mem);
 }
 
+// memory_map_add is a claim: a decode change over a range wider than the
+// mapping (a board marking its whole space stale after a load, as the V8 did
+// over its 24-bit I/O window) leaves the mapping decoding its device, and
+// the claims beside it what they decode
+static uint8_t map_dev_read8(void *ctx, uint32_t addr) {
+    (void)ctx;
+    return (uint8_t)(addr ^ 0x5A);
+}
+static const memory_interface_t map_dev = {.read_uint8 = map_dev_read8};
+TEST(map_add_survives_a_decode_change) {
+    toy_board_t b;
+    toy_build(&b);
+    int ctx;
+    memory_map_add(b.mem, 0xF00000, 0x20000, "I/O", &map_dev, &ctx);
+    page_entry_t *pe = memory_phys_page(0xF01);
+    ASSERT_TRUE(pe->dev != NULL && pe->dev->read_uint8 == map_dev_read8 && pe->dev_context == &ctx);
+    ASSERT_EQ_INT(pe->base_addr, 0xF00000);
+    // Over the whole space, then over a range straddling the mapping's edge
+    memory_decode_changed(b.mem, 0, 0);
+    memory_decode_changed(b.mem, 0xE00000, 0x110000);
+    for (uint32_t p = 0xF00; p < 0xF20; p++) {
+        pe = memory_phys_page(p);
+        ASSERT_TRUE(pe->dev != NULL && pe->dev->read_uint8 == map_dev_read8 && pe->dev_context == &ctx);
+        ASSERT_EQ_INT(pe->base_addr, 0xF00000);
+    }
+    ASSERT_EQ_INT(memory_debug_read_uint8(0xF01234), (0x01234 ^ 0x5A) & 0xFF);
+    pe = memory_phys_page(0xF20); // past it: nothing
+    ASSERT_TRUE(!pe->host_rd && !pe->dev);
+    pe = memory_phys_page(0x200); // the RAM claim, resolved again
+    ASSERT_TRUE(pe->host_rd == ram_native_pointer(b.mem, 0) + 0x200000);
+    cleanup(b.mem);
+}
+
 int main(void) {
     RUN(test_24bit_init);
     RUN(test_32bit_init);
@@ -314,6 +347,7 @@ int main(void) {
     RUN(claims_resolve_devices);
     RUN(claims_change_marks_only_its_range);
     RUN(claims_cpu_decode);
+    RUN(map_add_survives_a_decode_change);
     printf("[PASS] All memory tests passed\n");
     return 0;
 }

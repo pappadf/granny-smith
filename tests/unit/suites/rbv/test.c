@@ -147,11 +147,6 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
     (void)iface;
     (void)device;
 }
-void memory_map_remove(memory_map_t *mem, uint32_t addr, void *device) {
-    (void)mem;
-    (void)addr;
-    (void)device;
-}
 
 // ============================================================================
 // Harness

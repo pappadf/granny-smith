@@ -282,11 +282,12 @@ static bool init_test_memory(void) {
     // predecoded executor may cache (CPU_TEST_PREDECODE=1).
     memory_code_region_register(test_memory_buffer, TEST_MEM_SIZE);
 
-    // Update the page table and SoA arrays to point to our test buffer for all pages
-    // This makes the full 24-bit address space accessible
+    // Claim the whole 24-bit space for the test buffer, over the harness
+    // map's own layout (level 2), and plant the SoA arrays from it
     if (memory_phys_page(0)) {
+        memory_claim_host(test_get_active_context()->memory, 0, TEST_MEM_SIZE, test_memory_buffer, TEST_MEM_SIZE, true,
+                          2, "test memory");
         for (int p = 0; p < (TEST_MEM_SIZE >> MEM_PAGE_SHIFT); p++) {
-            memory_page_set_host((uint32_t)p, test_memory_buffer + (p << MEM_PAGE_SHIFT), true);
             // Update SoA fast-path arrays with adjusted base (write entries
             // through memory_write_fill: the predecoded executor's code-page
             // marks must be able to find and suppress them)

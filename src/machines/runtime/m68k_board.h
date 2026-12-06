@@ -17,7 +17,6 @@
 #include "m68k_board_overlay.h"
 #include "machine_irq.h" // machine_irq_route_t
 #include "memory.h" // memory_interface_t
-#include "page_fill.h" // page_fill_68k / page_clear, the family's page fills
 #include "rtc.h"
 #include "scc.h"
 #include "system_internal.h"
@@ -95,24 +94,6 @@ void m68k_board_sr_ignored(void *context, uint32_t byte);
 void m68k_board_scc_irq(void *context, bool active);
 void m68k_board_via1_irq(void *context, bool active);
 void m68k_board_via2_irq(void *context, bool active);
-
-// A page-filler for the mirroring helper below (page_fill_68k, page_fill.h).
-typedef void (*m68k_board_fill_fn)(uint32_t page_index, uint8_t *host_ptr, bool writable);
-
-// Map `window_pages` pages from `start_page`, mirroring `size_pages` pages of
-// host memory throughout — the shape every family's RAM-bank decode has: a
-// bank smaller than its decode window repeats, which is how the boot ROMs size
-// memory (they probe down from the window top and read where the address
-// wraps).
-//
-// The guard is the point.  Each family computed `size >> MEM_PAGE_SHIFT` and took
-// `p % that` with nothing checking it was non-zero, so a bank under 4 KB would
-// divide by zero.  Unreachable through machine.boot today, which validates
-// against ram_options, but iici_split_ram_banks' fallback is written to accept
-// arbitrary totals ("let the ROM's own sizing decide what it thinks of that"),
-// and a bank of zero pages decodes nothing rather than being undefined.
-void m68k_board_map_mirrored(uint32_t start_page, uint32_t window_pages, uint8_t *host, uint32_t size_pages,
-                             m68k_board_fill_fn fill, bool writable);
 
 // One DRAM bank as a memory controller places it.
 typedef struct m68k_board_bank {

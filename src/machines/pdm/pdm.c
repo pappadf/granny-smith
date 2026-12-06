@@ -38,7 +38,6 @@
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "nubus.h"
-#include "page_fill.h"
 #include "ppc.h"
 #include "ppc_build.h"
 #include "rtc.h"
@@ -157,11 +156,7 @@ static void pdm_io_write32(void *ctx, uint32_t offset, uint32_t value) {
 // $40800000 OS view, and the $FFF00100 reset fetch all rely on).
 static void pdm_map_rom_window(config_t *cfg, uint32_t base, uint32_t window) {
     uint8_t *rom = ram_native_pointer(cfg->memory_map, cfg->ram_size);
-    uint32_t rom_size = cfg->machine->rom_size;
-    uint32_t first = base >> MEM_PAGE_SHIFT;
-    uint32_t pages = window >> MEM_PAGE_SHIFT;
-    for (uint32_t p = 0; p < pages; p++)
-        page_fill_identity_sv(first + p, rom + ((p << MEM_PAGE_SHIFT) % rom_size), false);
+    memory_claim_host(cfg->memory_map, base, window, rom, cfg->machine->rom_size, false, 1, "ROM");
 }
 
 static void pdm_memory_layout(config_t *cfg) {

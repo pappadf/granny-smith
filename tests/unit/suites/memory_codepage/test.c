@@ -8,7 +8,6 @@
 
 #include "memory.h"
 #include "mmu.h"
-#include "page_fill.h"
 #include "test_assert.h"
 
 #include <stdint.h>
@@ -45,11 +44,19 @@ static void reset_hook(void) {
     g_mem_code_written_hook = capture_hook;
 }
 
-// Plus layout: 4 MB RAM at 0 (mirrored up to the ROM), 128 KB ROM at $400000.
+// Touch pages [first, end) through the slow path with the MMU off, so each
+// host page's fast-path entries are installed from its claim as a guest
+// access would (nothing fills them at construction)
+static void touch_pages(uint32_t first, uint32_t end) {
+    for (uint32_t p = first; p < end; p++)
+        (void)memory_read_uint8_slow(p << MEM_PAGE_SHIFT);
+}
+
+// Plus layout: 4 MB RAM at 0, 128 KB ROM at $400000, the pages touched.
 static memory_map_t *make_plus(void) {
     memory_map_t *mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
     memory_populate_pages(mem, 0x400000, 0x580000);
-    memory_populate_ram_mirror(mem, 0x400000 - 0x400000 + 0x100000 * 0, 0); // no-op range
+    touch_pages(0, 0x580);
     return mem;
 }
 
@@ -214,7 +221,9 @@ TEST(test_debug_write_reports) {
 TEST(test_alias_mirror) {
     memory_map_t *mem = memory_map_init(24, 0x100000, 0x020000, MEMORY_BUS_ERR_NONE, NULL); // 1 MB RAM
     memory_populate_pages(mem, 0x400000, 0x580000);
-    memory_populate_ram_mirror(mem, 0x100000, 0x400000); // 3 aliases of RAM
+    // 3 aliases of RAM, as the Plus's undecoded high address bits give
+    memory_claim_host(mem, 0x100000, 0x300000, ram_native_pointer(mem, 0), 0x100000, true, 1, "RAM mirror");
+    touch_pages(0, 0x580);
     reset_hook();
     uint32_t page = 0x30; // $030000
     uint32_t alias = 0x130; // $130000 → same host bytes
@@ -296,26 +305,48 @@ TEST(test_mmu_slow_write_lands) {
     memory_map_delete(mem);
 }
 
-// A read-only 68K page fill (the ROM overlay going on over a RAM page that
-// holds code) drops the page's refused-write record with its write entries,
-// as memory.h requires.  The GLUE/MDU/MCU/AV fill used to leave the record
-// standing, so with the MMU on the slow path completed a store through the
-// read entry -- straight into the ROM image now mapped there.
+// A page's decode turning read-only (the ROM overlay going on over a RAM page
+// that holds code) drops the page's refused-write record with its write
+// entries, as memory.h requires.  The GLUE/MDU/MCU/AV fill used to leave the
+// record standing, so with the MMU on the slow path completed a store through
+// the read entry -- straight into the ROM image now mapped there.
+typedef struct test_overlay {
+    bool armed;
+    uint8_t *rom;
+} test_overlay_t;
+static void test_overlay_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    (void)page;
+    test_overlay_t *ov = owner;
+    if (!ov->armed)
+        return; // declined: the RAM beneath
+    *rd = (decode_side_t){.kind = DECODE_HOST, .host = ov->rom};
+    *wr = (decode_side_t){.kind = DECODE_EMPTY};
+}
+
 TEST(test_read_only_fill_drops_refused_record) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x080000, MEMORY_BUS_ERR_NONE, NULL);
     memory_populate_pages(mem, 0x40800000, 0x40900000);
     uint8_t *ram = ram_native_pointer(mem, 0);
     uint8_t *rom = (uint8_t *)memory_rom_bytes(mem);
+    static test_overlay_t ov;
+    ov = (test_overlay_t){.armed = false, .rom = rom};
+    memory_claim(mem, &(decode_claim_t){.owner = &ov,
+                                        .base = 0x20000,
+                                        .size = MEM_PAGE_SIZE,
+                                        .level = 2,
+                                        .resolve = test_overlay_resolve,
+                                        .name = "overlay"});
     mmu_state_t *mmu = test_pmmu(0x40000000, 0x40800000);
     ASSERT_TRUE(mmu != NULL);
     g_mmu = mmu;
     // RAM page $20 holds code: its write entries are refused and recorded.
-    page_fill_68k(0x20, ram + 0x20 * MEM_PAGE_SIZE, true);
+    touch_pages(0x20, 0x21);
     memory_code_page_mark(ram + 0x20 * MEM_PAGE_SIZE);
     ASSERT_TRUE(memory_write_refused(0x20, true));
     ASSERT_TRUE(memory_write_refused(0x20, false));
     // The overlay maps a ROM page there read-only.
-    page_fill_68k(0x20, rom, false);
+    ov.armed = true;
+    memory_decode_changed(mem, 0x20000, MEM_PAGE_SIZE);
     ASSERT_EQ_INT(0, (int)g_supervisor_write[0x20]);
     ASSERT_EQ_INT(0, (int)g_user_write[0x20]);
     ASSERT_TRUE(!memory_write_refused(0x20, true));

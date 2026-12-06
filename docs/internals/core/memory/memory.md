@@ -63,9 +63,14 @@ fill lazily as the guest touches its pages.
 The compact family (Plus, SE, Classic, and the 128K/512K) decodes through
 claims: RAM and its images below $400000, the ROM window with its A17
 mirrors, the overlay (`m68k_board_overlay_claim`) at level 2, and the PAL
-boards' overlay RAM image at $600000.  The other families still push
-entries (`memory_page_set_host` and friends, `memory_map_add`); a push marks
-its entry resolved, and pushes and claims never share a range.
+boards' overlay RAM image at $600000.  Every other owner is a claim too:
+`memory_map_add` registers a level-1 claim of the pages it covers, resolved
+to the device; the PCI bridges claim their windows (`pci_bus_add_window`),
+whose interface resolves each page's descriptor through its own decode
+table (`memory_interface_t.resolve_page`); ROMs, VRAM apertures and the
+overlay are claims.  Nothing writes a page-table entry but the resolution
+of the claims, so a `memory_decode_changed` over any range, however wide,
+leaves every page decoding what its owners say.
 
 ### Address Masking
 
@@ -441,9 +446,8 @@ without a check on the fast path.
   PowerPC MMU's supervisor-translated fills).  `memory_code_page_unmark` clears the mark; the
   entries come back on the next refill.
 - **One planter.** Every site that plants a write entry —
-  `rebuild_soa_page`, `memory_populate_pages`, `memory_populate_ram_mirror`,
-  `mmu_fill_soa_entry` (68030), `user_soa_fill` (PowerPC), the
-  PDM/TNT/Gossamer glue — goes through `memory_write_fill(page, host, adjusted)`, which
+  `rebuild_soa_page` (the lazy identity install),
+  `mmu_fill_soa_entry` (68030), `user_soa_fill` (PowerPC) — goes through `memory_write_fill(page, host, adjusted)`, which
   sets the chunk flag and **declines on a marked page** (the store then
   takes the slow path).  Do not write `g_*_write[]` directly.
 - **Refused writes stay cache hits.**  On the switch core a page that

@@ -91,16 +91,16 @@ void scheduler_new_event_type(scheduler_t *sch, void *source, const char *name, 
 // --- memory: civic installs VRAM pages + the low alias; not exercised here
 // (the page-table globals come from support/stub_memory.c) ---
 
-void page_fill_68k(uint32_t page_index, uint8_t *host_ptr, bool writable) {
-    (void)page_index;
-    (void)host_ptr;
+void memory_claim_host(memory_map_t *m, uint32_t base, uint32_t size, uint8_t *host, uint32_t host_size, bool writable,
+                       uint8_t level, const char *name) {
+    (void)m;
+    (void)base;
+    (void)size;
+    (void)host;
+    (void)host_size;
     (void)writable;
-}
-
-void page_set_68k_lazy(uint32_t page_index, uint8_t *host_ptr, bool writable) {
-    (void)page_index;
-    (void)host_ptr;
-    (void)writable;
+    (void)level;
+    (void)name;
 }
 void memory_map_add(memory_map_t *m, uint32_t base, uint32_t size, const char *name, const memory_interface_t *iface,
                     void *ctx) {

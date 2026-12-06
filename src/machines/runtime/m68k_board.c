@@ -105,14 +105,6 @@ void m68k_board_sr_ignored(void *context, uint32_t byte) {
     (void)byte;
 }
 
-void m68k_board_map_mirrored(uint32_t start_page, uint32_t window_pages, uint8_t *host, uint32_t size_pages,
-                             m68k_board_fill_fn fill, bool writable) {
-    if (size_pages == 0)
-        return; // a bank smaller than one page decodes nothing
-    for (uint32_t i = 0; i < window_pages && start_page + i < g_page_count; i++)
-        fill(start_page + i, host + ((i % size_pages) << MEM_PAGE_SHIFT), writable);
-}
-
 // The claim's resolve: the last window of the last decode that covers the
 // page, its page offset into the bank wrapped to the bank's whole pages
 static void board_ram_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {

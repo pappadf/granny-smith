@@ -57,6 +57,7 @@ struct lisa_mmu;
 // at a line-aligned `addr`, in the interface's address order: what a CPU's
 // castout puts on the bus as one burst.  Without it a line arrives as
 // write_uint32 calls in address order.
+struct mem_dev_desc;
 typedef struct memory_interface {
     uint8_t (*read_uint8)(void *device, uint32_t addr);
     uint16_t (*read_uint16)(void *device, uint32_t addr);
@@ -68,6 +69,12 @@ typedef struct memory_interface {
     uint16_t (*peek_uint16)(void *device, uint32_t addr);
     uint32_t (*peek_uint32)(void *device, uint32_t addr);
     void (*write_line)(void *device, uint32_t addr, const uint8_t *bytes);
+    // Optional, for a bus window (pci.c): the window's own decode, asked for
+    // the device-page descriptor (mem_dev_desc_t) of the page at window
+    // offset `addr`.  Fills `out` and returns true when one handler decodes
+    // the whole page; false leaves the page on the window's per-access path.
+    // Set, the interface itself is never dispatched from the fast tables.
+    bool (*resolve_page)(void *device, uint32_t addr, struct mem_dev_desc *out);
 } memory_interface_t;
 
 // A byte read through `m` on behalf of an I/O island that fronts the device:
@@ -202,9 +209,8 @@ void memory_map_checkpoint(memory_map_t *restrict mem, checkpoint_t *checkpoint)
 // to the next level, and a side every level declines is empty.  Two claims
 // of one level may not overlap.
 //
-// Old-style writers (memory_page_set_host and friends, memory_map_add) push
-// entries directly, as every family did before its conversion; pushes and
-// claims never share a range.
+// Every entry of the page table is such an answer: nothing writes an entry
+// but the resolution of the claims (memory_map_add is a claim too).
 
 // What a claim answers for one direction of one page.  Zero-initialised means
 // DECLINED: the next lower level is asked.
@@ -263,6 +269,10 @@ void memory_cpu_decode_changed(memory_map_t *mem);
 
 // === Operations ===
 
+// A device at [addr, addr + size): a level-1 claim of the pages it covers,
+// both directions resolved to `iface` with `device` as context and offsets
+// from `addr`.  Like every claim it is registered while the machine is built,
+// and a memory_decode_changed over its pages leaves them decoding the device.
 void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, const memory_interface_t *iface,
                     void *device);
 
@@ -303,10 +313,6 @@ void memory_signal_bus_error(uint32_t addr, bool write);
 // is a BUS property, so it applies with the MMU on or off -- see memory.c.
 bool memory_addr_faults_when_unmapped(uint32_t addr);
 
-// Remove `device`'s mapping that starts at `addr` (the mapping's own size is
-// used); no-op when there is none.
-void memory_map_remove(memory_map_t *mem, uint32_t addr, void *device);
-
 void memory_map_print(memory_map_t *mem);
 
 // Write what every physical page of `mem` (the selected map) decodes to, as
@@ -338,21 +344,11 @@ uint32_t memory_read(unsigned int size, uint32_t addr);
 
 void memory_write(unsigned int size, uint32_t addr, uint32_t value);
 
-// Populate page table entries for RAM (writable) and ROM (read-only) regions.
-// ROM pages in [rom_start_addr, rom_region_end) are populated with page-table
-// mirroring: guest addresses wrap at rom_size so the ROM content repeats.
-// Called from machine-specific layout callbacks (e.g. plus_memory_layout_init).
+// The plain layout of the unit tests' maps, as claims: RAM read-write from 0,
+// and the ROM read-only over [rom_start_addr, rom_region_end), repeating every
+// 2 * rom_size from rom_start_addr with the other half of each cycle empty
+// (the Plus's A17 decode).
 void memory_populate_pages(memory_map_t *mem, uint32_t rom_start_addr, uint32_t rom_region_end);
-
-// Populate page table entries for a RAM-mirror region.  Each guest address in
-// [mirror_start, mirror_end) aliases the corresponding RAM byte at
-// `(guest_addr % ram_size)`, with full read+write access.  On a Mac Plus with
-// less than 4 MB of RAM, the unmapped gap between top-of-RAM and the ROM
-// region wraps physically through the address decoder back into installed
-// RAM — the ROM's exception save area at $3FFC80 relies on this.  Call this
-// from the machine layout callback for any machine that needs that
-// behaviour (Plus does; explicitly-decoded machines like the SE/30 do not).
-void memory_populate_ram_mirror(memory_map_t *mem, uint32_t mirror_start, uint32_t mirror_end);
 
 // === Page Table ===
 
@@ -942,34 +938,15 @@ void memory_dev_entry_install(uintptr_t *table, uint32_t page, const mem_dev_des
 // Zero every installed device entry and re-resolve descriptors on next use
 // (the PCI decode changed).
 void memory_dev_entries_flush(void);
-// Physical page `ppage` changed what backs it: drop entries resolved from it.
-// Every writer of a physical page entry must call this (the memory_page_set_*
-// helpers below do).
+// Physical page `ppage` changed what backs it: drop entries resolved from it
+// (memory_decode_changed does, for the pages it marks).
 void memory_dev_page_changed(uint32_t ppage);
 // Drop the install records for `table` without writing to it (the table is
 // about to be freed).
 void memory_dev_entries_forget(const uintptr_t *table);
-// The bus layer's page resolver (pci.c): fills `out` when one handler decodes
-// the whole page at device offset `off` of `iface`.  With `out` NULL it only
-// answers whether `iface` is one it resolves (true: never dispatch `iface`
-// itself from the table).
-typedef bool (*memory_dev_resolver_t)(const memory_interface_t *iface, void *ctx, uint32_t off, mem_dev_desc_t *out);
-void memory_map_set_dev_resolver(memory_map_t *mem, memory_dev_resolver_t fn);
 // True while the selected map plants device entries in its physical
 // (real-mode) view too (the PowerPC front end: memory_cpu_hooks_t).
 extern bool g_mem_dev_entries_phys;
-
-// Rewrite physical page `p`'s entry: host memory, a device, or nothing.
-// Each drops the device entries resolved from the page; the caller keeps
-// the fast tables of its view in step as before.
-void memory_page_set_host(uint32_t p, uint8_t *host, bool writable);
-
-// Point page `p` at host memory with separate sides: reads from `rd`, writes
-// to `wr` (NULL: writes dropped).  memory_page_set_host(p, h, w) is
-// memory_page_set_split(p, h, w ? h : NULL).
-void memory_page_set_split(uint32_t p, uint8_t *rd, uint8_t *wr);
-void memory_page_set_device(uint32_t p, const memory_interface_t *iface, void *ctx, uint32_t base_addr);
-void memory_page_clear(uint32_t p);
 
 // === Inline Accessors (SoA fast-path with adjusted-base trick) ===
 // Odd entry in g_active_read/write = adjusted host address | 1.

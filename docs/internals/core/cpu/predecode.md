@@ -1072,10 +1072,9 @@ from.  The memory layer guarantees that without a check on any fast path
    `memory_write_fill(page, host, adjusted, tables)`.  It flags the chunk
    and **returns 0 for a marked page**, so the refill leaves the store on
    the slow path.  The sites are:
-   - `rebuild_soa_page`, `memory_populate_pages`, `memory_populate_ram_mirror`;
+   - `rebuild_soa_page` (the lazy identity install);
    - the 030 PMMU fill, the 68040 fill, the PowerPC `user_soa_fill` and
-     `sv_soa_fill`;
-   - the PDM / TNT / Gossamer / Mac II glue.
+     `sv_soa_fill`.
 
    Read entries are untouched, so **fetches and loads stay on the fast
    path**.

@@ -56,8 +56,12 @@ LOG_USE_CATEGORY_NAME("board");
 
 #define IIFX_ROM_START 0x40000000UL
 #define IIFX_ROM_END   0x50000000UL
-#define IIFX_IO_BASE   0x50000000UL
-#define IIFX_IO_SIZE   0x10000000UL
+
+// The FMC's ROM-invert test window (iifx_apply_fmc_rom_invert)
+#define IIFX_FMC_INVERT_BASE 0x40008000u
+#define IIFX_FMC_INVERT_SIZE 0x00008000u
+#define IIFX_IO_BASE         0x50000000UL
+#define IIFX_IO_SIZE         0x10000000UL
 
 // IIfx I/O devices mirror through the canonical 0x50Fxxxxx island.
 #define IIFX_IO_MIRROR 0x0003ffffUL
@@ -421,39 +425,33 @@ static void iifx_apply_fmc_rom_invert(config_t *cfg, bool enable) {
         for (uint32_t i = 0; i < rom_size; i++)
             st->fmc_inverted_rom[i] = (uint8_t)~rom_data[i];
     }
-    uint8_t *src = enable ? st->fmc_inverted_rom : rom_data;
-    // Pages $40008000-$4000FFFF (8 pages × 4 KB = 32 KB) get repointed.
-    uint32_t start_page = 0x40008000u >> MEM_PAGE_SHIFT;
-    uint32_t end_page = 0x40010000u >> MEM_PAGE_SHIFT;
-    for (uint32_t p = start_page; p < end_page; p++) {
-        uint32_t guest = p << MEM_PAGE_SHIFT;
-        uint8_t *host_ptr = src + ((guest - 0x40000000u) % rom_size);
-        page_fill_68k(p, host_ptr, false);
-    }
+    (void)enable; // the flag is the caller's; the overlay's claim reads it (iifx_fmc_image)
+    // Pages $40008000-$4000FFFF (8 pages × 4 KB = 32 KB) decode afresh.
+    memory_decode_changed(cfg->memory_map, IIFX_FMC_INVERT_BASE, IIFX_FMC_INVERT_SIZE);
 }
 
-// RAM back at zero once the overlay drops: the same wrapped RAM mapping
-// iifx_memory_layout_init installs (identical to a linear one while
-// rom_size <= ram_size, but keep the two expressions in lock-step).
-//
-// The overlay itself is the shared trip-wire (m68k_board_overlay.h): while
-// armed the $40000000 ROM window sits on its trigger device, so the first
-// genuine ROM access clears the overlay (real OSS behaviour); once cleared
-// the whole window becomes host-backed read-only pages (the ROM image
-// mirrored every rom_size) so the SoA fast path serves ROM fetches.  Leaving
-// the device in place taxed EVERY ROM access with a per-byte function-call
-// dispatch, and Mac OS runs QuickDraw out of ROM: measured on Marathon
-// gameplay, 45% of all accesses were ROM-bound slow-path, costing ~3.6x
-// whole-machine throughput vs the IIcx.  RESET re-arms the trap.  The FMC
-// ROM-invert POST window ($40008000-$4000FFFF) re-points its 8 pages after
-// the drop through page_fill_68k.
-static void iifx_overlay_map_ram(config_t *cfg) {
-    uint32_t rom_pages = cfg->machine->rom_size >> MEM_PAGE_SHIFT;
-    uint32_t ram_pages = cfg->ram_size >> MEM_PAGE_SHIFT;
-    uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
-    for (uint32_t p = 0; p < rom_pages && p < g_page_count; p++)
-        page_fill_68k(p, ram_base + ((p % ram_pages) << MEM_PAGE_SHIFT), true);
+// The dropped ROM aperture's image for one page (m68k_board_overlay_t's
+// aperture_image): the inverted copy over the FMC test window while the
+// invert is on, else the ROM itself.
+static uint8_t *iifx_fmc_image(config_t *cfg, uint32_t page) {
+    iifx_state_t *st = iifx_st(cfg);
+    uint32_t a = page << MEM_PAGE_SHIFT;
+    if (st->fmc_rom_invert && st->fmc_inverted_rom && a - IIFX_FMC_INVERT_BASE < IIFX_FMC_INVERT_SIZE)
+        return st->fmc_inverted_rom;
+    return NULL;
 }
+
+// The overlay itself is the shared trip-wire (m68k_board_overlay.h): while
+// armed the $40000000 ROM window is its trigger device, so the first genuine
+// ROM access clears the overlay (real OSS behaviour); once cleared the whole
+// window is host-backed read-only pages (the ROM image mirrored every
+// rom_size) so the SoA fast path serves ROM fetches.  Leaving the device in
+// place taxed EVERY ROM access with a per-byte function-call dispatch, and
+// Mac OS runs QuickDraw out of ROM: measured on Marathon gameplay, 45% of all
+// accesses were ROM-bound slow-path, costing ~3.6x whole-machine throughput
+// vs the IIcx.  RESET re-arms the trap.  The FMC ROM-invert POST window
+// ($40008000-$4000FFFF) shows the inverted image through the same claim
+// (iifx_fmc_image).
 
 // ============================================================================
 // IIfx SCSI DMA controller — Apple 343S0064-A spec-compliant model
@@ -1289,7 +1287,8 @@ static void iifx_memory_layout_init(config_t *cfg, struct nubus_decode *slots) {
     // The overlay and its trip-wire over the ROM window ("ROM switch"):
     // while armed the window is the trigger device, once dropped the ROM
     // image mirrored every rom_size (m68k_board_overlay_claim).
-    m68k_board_overlay_init(&st->overlay, cfg, IIFX_ROM_START, IIFX_ROM_END, iifx_overlay_map_ram, "IIfx");
+    m68k_board_overlay_init(&st->overlay, cfg, IIFX_ROM_START, IIFX_ROM_END, NULL, "IIfx");
+    st->overlay.aperture_image = iifx_fmc_image;
     m68k_board_overlay_claim(&st->overlay);
 
     // Reads keep the machID pre-check (above the mirror) then delegate to the

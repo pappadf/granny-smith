@@ -51,8 +51,8 @@ RAM from offset 0, wrapping on a board smaller than the 2 MB window — and
 the range is empty again once the ROM drops the overlay; the overlay
 object's `on_change` hook (`compact_pal_overlay_changed`) maps and clears
 it. Both generations take the shared `m68k_board_bus_reset` (overlay
-re-armed, then the common devices), and both map RAM back at zero with
-`m68k_board_overlay_map_ram_identity`, which wraps into the installed RAM.
+re-armed, then the common devices), and in both a dropped overlay
+declines its pages, so the board's RAM claim answers at zero again.
 
 **BBU boards** (SE, SE FDHD, Classic) differ in four wired facts:
 
@@ -101,7 +101,7 @@ SE and Classic, where its ROM's SCSI addresses ($580000 read, $580001
 write) fall.
 
 **RAM decode.** RAM below 4 MB repeats up to $400000
-(`memory_populate_ram_mirror`), except at 2.5 MB: there the two unequal
+(the board's RAM claim), except at 2.5 MB: there the two unequal
 SIMM rows decode separately — the 2 MB row at $000000 and the 512 KB row
 at $200000 repeating through $3FFFFF — and the SE ROM's sizing depends on
 it (a plain wrap of the 2.5 MB total aliases $280000 onto $000000 and the

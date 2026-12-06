@@ -111,8 +111,7 @@ static void detach_mmu(cpu_t *cpu, mmu_state_t *mmu) {
     mmu_invalidate_tlb(mmu);
     cpu->mmu = NULL;
     g_mmu = NULL;
-    mmu_delete(mmu);
-    memory_populate_pages(test_get_active_context()->memory, 0x400000, 0x580000);
+    mmu_delete(mmu); // the identity entries refill from the claims as pages are touched
 }
 
 // ============================================================================

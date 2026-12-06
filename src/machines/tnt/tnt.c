@@ -46,7 +46,6 @@
 #include "machine_checkpoint.h"
 #include "nvram8k.h"
 #include "of_nvram.h"
-#include "page_fill.h"
 #include "pci.h"
 #include "ppc.h"
 #include "ppc_build.h"
@@ -234,8 +233,8 @@ static int tnt_memory_layout(config_t *cfg) {
 
     // ROM: 4 MB at $FFC00000 (direct read-only pages).
     uint8_t *rom = ram_native_pointer(cfg->memory_map, cfg->ram_size);
-    for (uint32_t p = 0; p < (cfg->machine->rom_size >> MEM_PAGE_SHIFT); p++)
-        page_fill_identity_sv((TNT_ROM_BASE >> MEM_PAGE_SHIFT) + p, rom + (p << MEM_PAGE_SHIFT), false);
+    memory_claim_host(cfg->memory_map, TNT_ROM_BASE, cfg->machine->rom_size, rom, cfg->machine->rom_size, false, 1,
+                      "ROM");
 
     // Grand Central: the 128 KB island.
     st->gc_interface.read_uint8 = gc_read8;

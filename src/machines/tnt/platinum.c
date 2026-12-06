@@ -50,7 +50,6 @@
 
 #include "display.h"
 #include "log.h"
-#include "page_fill.h"
 #include "ppc.h"
 #include "scheduler.h"
 
@@ -566,24 +565,26 @@ static void vhalf_write32(void *ctx, uint32_t offset, uint32_t value) {
     vhalf_write16(ctx, offset + 2, (uint16_t)value);
 }
 
-// Put the fitted VRAM on the page table: straight, or through the half
-// bank's even-longword view.
-static void plat_vram_map(config_t *cfg) {
+// The frame-buffer aperture's page (the claim's resolve): the fitted VRAM,
+// straight or through the half bank's even-longword view, and the empty
+// sockets above it.
+static void plat_vram_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    config_t *cfg = owner;
     tnt_state_t *st = tnt_st(cfg);
-    if (!st->vram)
-        return;
-    uint32_t vsize = plat_vram_size(cfg);
-    bool half = plat_half_bank_wide(cfg);
-    for (uint32_t pg = 0; pg < (vsize >> MEM_PAGE_SHIFT); pg++) {
-        uint32_t p = (PLAT_VRAM_BASE >> MEM_PAGE_SHIFT) + pg;
-        if (half)
-            page_route_device(p, &st->plat_vhalf_if, cfg, PLAT_VRAM_BASE);
-        else
-            page_fill_identity_sv(p, st->vram + (pg << MEM_PAGE_SHIFT), true);
-    }
-    // The physical map moved under the MMU's caches.
-    if (cfg->ppc)
-        ppc_mmu_invalidate_all(cfg->ppc);
+    uint32_t off = (page << MEM_PAGE_SHIFT) - PLAT_VRAM_BASE, vsize = plat_vram_size(cfg);
+    if (off >= vsize) // offsets past the fitted VRAM (vhole_log)
+        *rd = *wr = (decode_side_t){
+            .kind = DECODE_DEVICE, .dev = &st->plat_vram_if, .dev_context = cfg, .base_addr = PLAT_VRAM_BASE + vsize};
+    else if (plat_half_bank_wide(cfg))
+        *rd = *wr = (decode_side_t){
+            .kind = DECODE_DEVICE, .dev = &st->plat_vhalf_if, .dev_context = cfg, .base_addr = PLAT_VRAM_BASE};
+    else
+        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = st->vram + off};
+}
+
+// The aperture's decode follows the VRAM configuration register.
+static void plat_vram_map(config_t *cfg) {
+    memory_decode_changed(cfg->memory_map, PLAT_VRAM_BASE, PLAT_VRAM_APERTURE);
 }
 
 // ============================================================
@@ -644,9 +645,8 @@ static int tnt_plat_init(config_t *cfg) {
     st->plat->mon_grounded = (uint8_t)(~cfg->build_opts.builtin_sense & 7u);
     if (tnt_fb_alloc(cfg, "Platinum") != 0)
         return -1;
-    // The fitted VRAM on the page table (plat_vram_map, from the reset);
-    // the rest of the aperture answers as empty sockets.
-    uint32_t vsize = plat_vram_size(cfg);
+    // The aperture's claim: the fitted VRAM (plat_vram_resolve), the rest
+    // of it answering as empty sockets.
     st->plat_vhalf_if.read_uint8 = vhalf_read8;
     st->plat_vhalf_if.read_uint16 = vhalf_read16;
     st->plat_vhalf_if.read_uint32 = vhalf_read32;
@@ -659,8 +659,12 @@ static int tnt_plat_init(config_t *cfg) {
     st->plat_vram_if.write_uint8 = vhole_write8;
     st->plat_vram_if.write_uint16 = vhole_write16;
     st->plat_vram_if.write_uint32 = vhole_write32;
-    memory_map_add(cfg->memory_map, PLAT_VRAM_BASE + vsize, PLAT_VRAM_APERTURE - vsize, "Platinum VRAM (empty)",
-                   &st->plat_vram_if, cfg);
+    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+                                                    .base = PLAT_VRAM_BASE,
+                                                    .size = PLAT_VRAM_APERTURE,
+                                                    .level = 1,
+                                                    .resolve = plat_vram_resolve,
+                                                    .name = "Platinum VRAM"});
     st->display.response_dirty = true;
     tnt_fb_attach_node(cfg, plat_fb_resolve, plat_fb_base, "Video (Platinum)");
     return 0;

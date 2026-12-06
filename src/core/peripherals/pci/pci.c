@@ -451,16 +451,11 @@ static void window_write_line(void *ctx, uint32_t offset, const uint8_t *bytes) 
         window_write32(ctx, offset + o, LOAD_BE32(bytes + o));
 }
 
-// Resolve one window page for the fast tables (memory.h,
-// mem_dev_desc_t).  `out` NULL asks only whether `iface` is a PCI window.
-// A page resolves when a single BAR decodes all of it linearly; anything
-// else (a fixed or sparse region, a partial claim, nothing) stays on the
-// window's per-access path.
-static bool window_resolve_page(const memory_interface_t *iface, void *ctx, uint32_t offset, mem_dev_desc_t *out) {
-    if (iface->read_uint8 != window_read8)
-        return false;
-    if (!out)
-        return true;
+// Resolve one window page for the fast tables (memory.h, mem_dev_desc_t):
+// the window interface's resolve_page.  A page resolves when a single BAR
+// decodes all of it linearly; anything else (a fixed or sparse region, a
+// partial claim, nothing) stays on the window's per-access path.
+static bool window_resolve_page(void *ctx, uint32_t offset, mem_dev_desc_t *out) {
     const pci_window_t *w = (const pci_window_t *)ctx;
     uint32_t a0 = window_pci_addr(w, offset), a1 = window_pci_addr(w, offset + MEM_PAGE_SIZE - 1);
     if (a1 - a0 != MEM_PAGE_SIZE - 1)
@@ -475,6 +470,13 @@ static bool window_resolve_page(const memory_interface_t *iface, void *ctx, uint
     out->sub_base = d0.sub;
     out->lane_reverse = pci_bus_lane_reverse(w->bus) ? 1 : 0;
     return true;
+}
+
+// The window's claim (memory.h): each page of it decodes to the window.
+static void window_claim_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    (void)page;
+    pci_window_t *w = owner;
+    *rd = *wr = (decode_side_t){.kind = DECODE_DEVICE, .dev = &w->iface, .dev_context = w, .base_addr = w->map_base};
 }
 
 void pci_bus_add_window(pci_bus_t *bus, pci_space_t space, uint32_t map_base, uint32_t size, uint32_t pci_base,
@@ -505,8 +507,13 @@ void pci_bus_add_window(pci_bus_t *bus, pci_space_t space, uint32_t map_base, ui
     w->iface.peek_uint16 = window_peek16;
     w->iface.peek_uint32 = window_peek32;
     w->iface.write_line = window_write_line;
-    memory_map_add(bus->cfg->memory_map, map_base, size, w->what, &w->iface, w);
-    memory_map_set_dev_resolver(bus->cfg->memory_map, window_resolve_page); // flushes resolved pages
+    w->iface.resolve_page = window_resolve_page;
+    // The bridge's claim of the window: every page of it is the window,
+    // which finds the BAR per access (and per page for the fast tables).
+    memory_claim(
+        bus->cfg->memory_map,
+        &(decode_claim_t){
+            .owner = w, .base = map_base, .size = size, .level = 1, .resolve = window_claim_resolve, .name = w->what});
 }
 
 const memory_interface_t *pci_bus_window_iface(pci_bus_t *bus, int window) {

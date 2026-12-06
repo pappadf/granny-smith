@@ -43,7 +43,6 @@
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "of_nvram.h"
-#include "page_fill.h"
 #include "pci.h"
 #include "ppc.h"
 #include "ppc_build.h"
@@ -75,11 +74,9 @@ static void gos_memory_layout(config_t *cfg) {
     // system ROM space that is not physically implemented in a bank will be
     // aliased to the physical device(s) within that bank" (MPC106UM §6.5).
     uint8_t *rom = ram_native_pointer(cfg->memory_map, cfg->ram_size);
-    uint32_t rom_pages = cfg->machine->rom_size >> MEM_PAGE_SHIFT;
-    for (uint32_t p = 0; p < rom_pages; p++) {
-        page_fill_identity_sv((GOS_ROM_BASE >> MEM_PAGE_SHIFT) + p, rom + (p << MEM_PAGE_SHIFT), false);
-        page_fill_identity_sv((GOS_ROM_BANK0 >> MEM_PAGE_SHIFT) + p, rom + (p << MEM_PAGE_SHIFT), false);
-    }
+    uint32_t rom_size = cfg->machine->rom_size;
+    memory_claim_host(cfg->memory_map, GOS_ROM_BASE, rom_size, rom, rom_size, false, 1, "ROM");
+    memory_claim_host(cfg->memory_map, GOS_ROM_BANK0, rom_size, rom, rom_size, false, 1, "ROM alias");
 
     // PCI: the bridge (config ports, the bus with the cards its slots were
     // built with, Grackle's own header, the windows, the board page), then

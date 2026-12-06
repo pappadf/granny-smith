@@ -225,7 +225,8 @@ TEST(test_um_history_bits) {
 }
 
 // ============================================================================
-// Test: SoA arrays are populated for RAM/ROM (identity mapping, MMU disabled)
+// Test: SoA arrays fill for RAM/ROM as pages are touched (identity mapping,
+// MMU disabled); nothing fills them when the layout is claimed
 // ============================================================================
 
 TEST(test_soa_identity_mapping) {
@@ -241,6 +242,17 @@ TEST(test_soa_identity_mapping) {
 
     // Populate pages: RAM at 0, ROM at 0x40000000
     memory_populate_pages(mem, 0x40000000, 0x40080000);
+    uint32_t rom_page = 0x40000000 >> MEM_PAGE_SHIFT;
+
+    // Claimed, not filled: the arrays are a cache of the page table
+    ASSERT_TRUE(g_supervisor_read[0] == 0);
+    ASSERT_TRUE(g_supervisor_read[rom_page] == 0);
+
+    // The first access to a page installs its entries (the slow path)
+    (void)memory_read_uint8_slow(0x0000);
+    (void)memory_read_uint8_slow(0x1000);
+    (void)memory_read_uint8_slow(0x40000000);
+    (void)memory_read_uint8_slow(0x80000000);
 
     // RAM page 0: should have non-zero entries in all 4 SoA arrays
     ASSERT_TRUE(g_supervisor_read[0] != 0);
@@ -252,7 +264,6 @@ TEST(test_soa_identity_mapping) {
     ASSERT_TRUE(g_supervisor_read[1] != 0);
 
     // ROM page at 0x40000000: read-only (read entries non-zero, write entries zero)
-    uint32_t rom_page = 0x40000000 >> MEM_PAGE_SHIFT;
     ASSERT_TRUE(g_supervisor_read[rom_page] != 0);
     ASSERT_TRUE(g_supervisor_write[rom_page] == 0); // ROM is read-only
     ASSERT_TRUE(g_user_read[rom_page] != 0);
@@ -305,6 +316,7 @@ TEST(test_mmu_init_delete) {
 TEST(test_tlb_invalidation) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL);
     memory_populate_pages(mem, 0x40000000, 0x40080000);
+    (void)memory_read_uint8_slow(0); // the first access installs the page's entries
 
     // Verify some entries are non-zero before invalidation
     ASSERT_TRUE(g_supervisor_read[0] != 0);
@@ -585,11 +597,9 @@ TEST(test_invalid_descriptor_bus_error) {
 
 TEST(test_transparent_translation) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x040000, MEMORY_BUS_ERR_NONE, NULL);
-    memory_populate_pages(mem, 0x40000000, 0x40080000);
+    memory_populate_pages(mem, 0x40000000, 0x40080000); // RAM too: the walks read the page table
 
-    uint8_t *ram = ram_native_pointer(mem, 0);
     mmu_state_t *mmu = test_pmmu(0x8000000, 0);
-    memory_claim_host(mem, 0, 0x400000, ram, 0x400000, true, 1, "RAM"); // the walks read the page table
 
     // Enable MMU but don't set up translation tables
     mmu->tc = (1u << 31) | (4u << 20) | (8u << 12) | (12u << 8);
@@ -743,6 +753,8 @@ TEST(test_24bit_soa_compatibility) {
     ASSERT_TRUE(mem != NULL);
 
     memory_populate_pages(mem, 0x400000, 0x580000);
+    (void)memory_read_uint8_slow(0x000000); // the first access installs a page's entries
+    (void)memory_read_uint8_slow(0x400000);
 
     // RAM page 0: all four SoA arrays populated
     ASSERT_TRUE(g_supervisor_read[0] != 0);
@@ -981,7 +993,7 @@ TEST(test_physical_read_bounds) {
     static uint8_t buf[0x1001];
     buf[0xFFF] = 0x12;
     buf[0x1000] = 0xAB;
-    memory_page_set_host(0x50000000u >> MEM_PAGE_SHIFT, buf, true); // as a board fills its regions
+    memory_claim_host(mem, 0x50000000u, MEM_PAGE_SIZE, buf, MEM_PAGE_SIZE, true, 1, "buf"); // a board's region
     ASSERT_EQ_INT(0x1200, memory_phys_read16(0x50000FFF));
 
     // Nothing decodes past RAM: reads as 0

@@ -68,20 +68,25 @@ typedef struct m68k_board_overlay {
     m68k_board_overlay_policy_t policy;
     memory_interface_t iface; // the trigger device while armed (DROP_ON_ACCESS)
     bool armed; // checkpointed by the MCU substrate; GLUE/MDU re-derive it from VIA1
-    // The overlay decodes through claims (m68k_board_overlay_claim): arming
-    // and dropping change `armed` and report the decode change, and its
-    // claims answer what the pages are; nothing is pushed into the page table.
-    bool claimed;
+    // Optional (DROP_ON_ACCESS): the ROM image a dropped aperture's page
+    // shows, NULL for the ROM itself -- the IIfx FMC's inverted image over
+    // its test window.  The owner reports a change with memory_decode_changed.
+    uint8_t *(*aperture_image)(struct config *cfg, uint32_t page);
 } m68k_board_overlay_t;
 
-// Fill in `ov` and its trigger interface.  Does not arm; call _arm after the
-// aperture has been registered with memory_map_add(&ov->iface, ov).
+// The overlay decodes through claims (m68k_board_overlay_claim): arming and
+// dropping change `armed` and report the decode change, and its claims answer
+// what the pages are; nothing is pushed into the page table.
+
+// Fill in `ov` and its trigger interface.  Does not arm; call _arm after
+// m68k_board_overlay_claim.  `map_ram` is the board's own hook, kept for it
+// (NULL: none); the overlay never calls it.
 void m68k_board_overlay_init(m68k_board_overlay_t *ov, struct config *cfg, uint32_t rom_base, uint32_t rom_end,
                              void (*map_ram)(struct config *cfg), const char *name);
 
 // Fill in `ov` for the FOLLOW_LINE policy (GLUE, MDU): no trigger device and
-// no aperture of its own; RAM at zero is the identity map of the overlaid
-// pages (m68k_board_overlay_map_ram_identity).  Does not arm.
+// no aperture of its own; dropped, the board's RAM claim answers at zero.
+// Does not arm.
 void m68k_board_overlay_init_line(m68k_board_overlay_t *ov, struct config *cfg, const char *name);
 
 // The same for the FOLLOW_READS policy (the compact PAL boards), with an
@@ -89,22 +94,16 @@ void m68k_board_overlay_init_line(m68k_board_overlay_t *ov, struct config *cfg, 
 void m68k_board_overlay_init_line_reads(m68k_board_overlay_t *ov, struct config *cfg, const char *name,
                                         void (*on_change)(struct config *cfg, bool armed));
 
-// Add an alias of the ROM aperture, [base2, end2) (DROP_ON_ACCESS): every
-// arm routes its pages to the trigger device too (offsets relative to
-// base2), every drop (and m68k_board_overlay_fill_aperture) fills it with
-// direct ROM pages, mirroring the image across it from base2.  Call after
+// Add an alias of the ROM aperture, [base2, end2) (DROP_ON_ACCESS): armed,
+// its pages are the trigger device too (offsets relative to base2); dropped,
+// direct ROM pages, the image mirrored across it from base2.  Call after
 // m68k_board_overlay_init, before the first arm.  The V8's 32-bit ROM space
 // beside its 24-bit window.
 void m68k_board_overlay_set_alias(m68k_board_overlay_t *ov, uint32_t base2, uint32_t end2);
 
-// RAM back at zero: the pages the overlay covered (the ROM's size from zero),
-// each at its own offset wrapped into the installed RAM.  The FOLLOW_LINE
-// default, and a DROP_ON_ACCESS board's map_ram when it needs no more.
-void m68k_board_overlay_map_ram_identity(struct config *cfg);
-
 // ROM readable (read-only) at zero; under DROP_ON_ACCESS the aperture pages
-// are routed to the trigger device.  Cold boot and hardware RESET both arm.
-// Unconditional: it re-points the pages even while armed.
+// are the trigger device.  Cold boot and hardware RESET both arm.
+// Unconditional: it reports the decode change even while armed.
 void m68k_board_overlay_arm(m68k_board_overlay_t *ov);
 
 // RAM at zero; under DROP_ON_ACCESS the aperture pages become direct ROM.
@@ -119,11 +118,7 @@ void m68k_board_overlay_loaded(m68k_board_overlay_t *ov, bool armed);
 // when it falls.  No-op while the level is unchanged.
 void m68k_board_overlay_set_line(m68k_board_overlay_t *ov, bool on);
 
-// Point the aperture (both, with a second one) at direct ROM pages,
-// mirroring the image across it.
-void m68k_board_overlay_fill_aperture(const m68k_board_overlay_t *ov);
-
-// Decode through claims (memory.h) instead of pushing pages: register the
+// Decode through claims (memory.h): register the
 // overlay as level-2 claims over the pages it covers at zero (the ROM's size)
 // and over its aperture(s).  Armed, the low pages read the ROM and either
 // drop writes or, steering reads only, leave them to the RAM claim beneath;

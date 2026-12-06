@@ -49,7 +49,6 @@
 #include "memory.h"
 #include "memory_class.h"
 #include "mouse.h"
-#include "page_fill.h"
 #include "pram_defaults.h"
 #include "rtc.h"
 #include "scc.h"
@@ -522,8 +521,7 @@ static void compact_memory_layout_init(config_t *cfg) {
 // arm it.  Called once the RAM and ROM pages are in place.
 static void compact_bbu_overlay_init(config_t *cfg) {
     compact_state_t *st = compact_st(cfg);
-    m68k_board_overlay_init(&st->overlay, cfg, COMPACT_ROM_START, COMPACT_ROM_END, m68k_board_overlay_map_ram_identity,
-                            cfg->machine->name);
+    m68k_board_overlay_init(&st->overlay, cfg, COMPACT_ROM_START, COMPACT_ROM_END, NULL, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
