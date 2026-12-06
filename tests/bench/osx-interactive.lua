@@ -34,7 +34,7 @@
 function osx_goto(x, y)
     local i = 0
     while i < 20 do
-        machine.adb.mouse.move(-100, -100, "relative")
+        machine.input.mouse.move(-100, -100, "relative")
         machine.scheduler.run(20000000)
         i = i + 1
     end
@@ -49,7 +49,7 @@ function osx_goto(x, y)
         if cy >= 2 then
             sy = 2
         end
-        machine.adb.mouse.move(sx, sy, "relative")
+        machine.input.mouse.move(sx, sy, "relative")
         machine.scheduler.run(20000000)
         cx = cx - sx
         cy = cy - sy
@@ -58,9 +58,9 @@ function osx_goto(x, y)
 end
 
 function osx_click()
-    machine.adb.mouse.click(true)
+    machine.input.mouse.click(true)
     machine.scheduler.run(30000000)
-    machine.adb.mouse.click(false)
+    machine.input.mouse.click(false)
 end
 
 -- Run `slots` scheduler slots and report the host time and the guest

@@ -54,7 +54,7 @@ struct image {
     bool from_diskcopy; // True if a DiskCopy 4.2 layer was peeled
 
     // disk_read_data / disk_write_data calls since open: the drive-activity
-    // lights (drive_activity.h) and files.images[i].reads / .writes.
+    // lights (drive_activity.h) and <bay>.image.reads / .writes.
     uint64_t reads;
     uint64_t writes;
     // Reads the backing store failed (a corrupt compressed chunk, a bad

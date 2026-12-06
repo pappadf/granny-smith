@@ -370,7 +370,7 @@ typedef struct machine_substrate {
     // ProFile).
     int (*media_attach)(struct config *cfg, const media_slot_t *slot);
     // The runtime half of the same dispatch, for the machine-level attach and
-    // eject verbs (machine.attach_hd / attach_cdrom / eject_media):
+    // eject verbs (machine.attach_hd / attach_cdrom, the bays' insert and eject):
     // media_present says whether a medium is in (bus, unit) now; media_eject
     // takes it out (0 = ejected, -1 = no such bay or nothing there, -2 = the
     // guest has locked the door).  Macs bind system_media_present_std /
@@ -378,7 +378,7 @@ typedef struct machine_substrate {
     bool (*media_present)(struct config *cfg, media_bus_t bus, int unit);
     int (*media_eject)(struct config *cfg, media_bus_t bus, int unit);
     // The image in the hard-disk or CD bay (bus, unit) now, or NULL: what
-    // machine.storage names as the device's medium.  NULL hook = the standard
+    // machine.attach_hd / attach_cdrom find their bay by.  NULL hook = the standard
     // machine.scsi (system_media_image_std); a second SCSI bus, the ATA buses or
     // a ProFile add their own.
     struct image *(*media_image)(struct config *cfg, media_bus_t bus, int unit);
@@ -393,7 +393,7 @@ typedef struct machine_substrate {
     int key_queue_bytes;
 
     // What a device list calls this machine's keyboard-and-mouse node
-    // (`machine.adb`, a path that is the same on every machine) when the
+    // (`machine.input`, a path that is the same on every machine) when the
     // machine has no ADB bus, and its one-line doc: the Lisa's COPS.  NULL
     // takes the neutral "Keyboard & Mouse".  Not read on a machine with an
     // ADB transceiver, whose node says ADB.

@@ -331,7 +331,7 @@ machine.scsi.bus.device[0]                      # vendor product image ...
 machine.scsi.bus.phase
 machine.via1                                # ifr ier acr pcr sr, .port_a/.port_b
 machine.rtc.pram.peek 0x10                  # peek poke dump snapshot restore
-# machine.adb is the keyboard-and-mouse path on EVERY machine (a Plus's VIA
+# machine.input is the keyboard-and-mouse path on EVERY machine (a Plus's VIA
 # keyboard, a Lisa's COPS); only its label says what the machine has
 # (machine.input.meta.label: "ADB" | "COPS" | "Keyboard & Mouse").
 machine.input.mouse.move 100 100

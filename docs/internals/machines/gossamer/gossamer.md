@@ -141,7 +141,7 @@ snapshot/restore/clear on the 8 KB store), `machine.board`,
 `machine.board.grackle.heathrow.scsi` (MESH), `machine.board.grackle.heathrow.ata` and `machine.atapi`
 ([ata.md](../../core/peripherals/ata.md) §4), `machine.board.grackle.heathrow.ethernet`
 ([bmac.md](../../core/peripherals/bmac.md)), plus the PCI slots under `machine.board.grackle`,
-`machine.cpu`, `machine.adb`, `machine.screen`.
+`machine.cpu`, `machine.input`, `machine.screen`.
 
 ## 3. Checkpointing
 

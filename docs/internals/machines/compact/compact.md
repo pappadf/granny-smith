@@ -129,7 +129,7 @@ addresses beyond the original 20 bytes (see §7).
 ## 4. Object-model / shell surface
 
 Nothing family-specific: `machine.floppy`, `machine.scsi` (absent on the
-128K/512K/512Ke), `machine.adb` (keyboard and mouse on every model — the
+128K/512K/512Ke), `machine.input` (keyboard and mouse on every model — the
 PAL boards' quadrature mouse and M0110 keyboard sit behind the same
 `machine.input.mouse`/`.keyboard` input surface), `machine.via1`,
 `machine.sound`, `machine.screen`.

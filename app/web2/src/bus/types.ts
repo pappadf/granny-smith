@@ -25,7 +25,7 @@ export interface MachineConfig {
   /** Floppy images by drive position id ("fd0", "fd1"). */
   floppies?: Record<string, string>;
   /** Images for the configuration's hard disks and CD-ROM drives, each by
-   *  its position (machine.attach_media). */
+   *  its position (the bay there takes it: bus/media.ts attachMedia). */
   media?: MediaImage[];
 }
 

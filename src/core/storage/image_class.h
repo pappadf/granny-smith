@@ -5,9 +5,9 @@
 // The object-model node of an image: `image`, the same class under every
 // drive that holds one -- machine.floppy.drive[N].image, a SCSI or ATAPI
 // device's, machine.ata.device[U].image, the Lisa's machine.hd.image -- and
-// each entry of files.images (docs/internals/core/storage/image_kind.md §3).
-// What differs per drive is how to find its image and how to eject it: the
-// drive hands both in as ops; every member is the class's.
+// nothing else: there is no list of open images (docs/internals/core/storage/image_kind.md §3).
+// What differs per drive is how to find its image: the
+// drive hands it in as an op; every member is the class's.
 
 #ifndef IMAGE_CLASS_H
 #define IMAGE_CLASS_H

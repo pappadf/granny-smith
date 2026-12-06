@@ -45,7 +45,7 @@ struct host_input {
     struct config *cfg;
     struct scheduler *sched;
     int budget; // key-transition bytes this machine's queue holds
-    struct object *node; // machine.adb.keyboard
+    struct object *node; // machine.input.keyboard
 };
 
 // A keyboard.type() key transition coming due.  The payload is an ADB

@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // host_input.h
-// The `machine.adb.keyboard` object and the paced typing behind it.
+// The `machine.input.keyboard` object and the paced typing behind it.
 //
 // This is a PER-MACHINE object, unlike the process-lifetime facade it
 // replaces.  It has to be: keyboard.type paces its key transitions as
@@ -34,7 +34,7 @@ struct scheduler;
 typedef struct host_input host_input_t;
 
 // Build the keyboard object for this machine and attach it under
-// `machine.adb`.  Called once per machine from system_create, after the
+// `machine.input`.  Called once per machine from system_create, after the
 // substrate has built the scheduler.
 host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler);
 
