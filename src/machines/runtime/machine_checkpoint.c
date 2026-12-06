@@ -40,6 +40,8 @@
 #include "system_internal.h"
 #include "via.h"
 
+#include <string.h>
+
 // The shared part-save adapters (machine_checkpoint.h): one typed call each,
 // for the chips whose class does not carry its own lifecycle yet.
 MACHINE_PART_SAVE_EXTERN(scc, scc_checkpoint, scc_t)
@@ -496,15 +498,30 @@ static void *scsi_bus_build_construct(struct object *self, const void *params, s
         scsi_53c96_attach_bus(chip, bus);
         if (p->bus_master)
             scsi_53c96_set_bus_master(chip, true);
+    } else if (p->mesh) {
+        // MESH, the same way: its block is the bus node's
+        mesh_t *chip = mesh_init(cfg->scheduler);
+        if (!chip) {
+            scsi_delete(bus);
+            return NULL;
+        }
+        scsi_set_controller(bus, chip);
+        checkpoint_t *cp = machine_build_checkpoint();
+        machine_part_node(cfg, cp, scsi_bus_object(bus), scsi_checkpoint_part, scsi_load_part, bus);
+        machine_part_scsi_chip(cfg, cp, bus, "mesh", part_save_mesh, part_load_mesh, chip);
+        mesh_attach_bus(chip, bus);
     }
     return bus;
 }
 static void scsi_bus_build_destroy(void *state, struct config *cfg) {
-    if (cfg->scsi == state)
-        cfg->scsi = NULL;
-    if (cfg->scsi2 == state)
-        cfg->scsi2 = NULL;
-    scsi_53c96_delete(scsi_controller(state)); // the chip goes before the bus it drives
+    (void)cfg;
+    // The chip goes before the bus it drives
+    void *chip = scsi_controller(state);
+    const class_desc_t *ctl = object_class(scsi_object(state));
+    if (chip && ctl && strcmp(ctl->name, "mesh") == 0)
+        mesh_delete(chip);
+    else
+        scsi_53c96_delete(chip);
     scsi_delete(state);
 }
 const object_build_ops_t machine_scsi_build_ops = {.construct = scsi_bus_build_construct,

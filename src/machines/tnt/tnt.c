@@ -54,6 +54,7 @@
 #include "scsi.h"
 #include "scsi_53c96.h"
 #include "slot_tables.h"
+#include "sound_surface.h"
 #include "swim3.h"
 #include "sym53c8xx.h" // the fast/wide controllers the ANS slot table seats
 #include "via.h"
@@ -505,11 +506,11 @@ static void tnt_scsi0_port_init(config_t *cfg) {
 // Hand each fast/wide controller the bus it drives.  The two 53C825As are
 // PCI cards the slot table seated (slots 8 and 9 in the Network Server
 // profiles), so this runs after pci_seat_slots and after both bus objects
-// exist.  Channel 0 gets cfg->scsi — the bus every existing consumer knows
-// — and channel 1 gets the second one.  A Macintosh board seats neither
-// card and this does nothing.
+// exist.  Channel 0 gets machine.scsi -- the bus every existing consumer
+// knows -- and channel 1 gets machine.scsi2.  A Macintosh board seats
+// neither card and this does nothing.
 static void tnt_fwscsi_attach(config_t *cfg) {
-    struct scsi *bus[2] = {cfg->scsi, cfg->scsi2};
+    struct scsi **bus = tnt_st(cfg)->fw_bus;
     for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
         // A 53C825A card in a socket brings its own bus (machine_card_scsi_buses).
         if (d->kind == PCI_SLOT_SOCKET)
@@ -630,16 +631,6 @@ static void tnt_board_restored(void *ctx) {
     tnt_bandit_modes_restored(cfg); // the buses are rebuilt, not restored
 }
 
-// AWACS, the DAVbus cell's codec (machine.board.pci_bridge[0].gc.sound).
-static void part_save_tnt_awacs(void *obj, checkpoint_t *cp) {
-    CP_FIELD(system_write_checkpoint_data, cp, tnt_st((config_t *)obj)->awacs);
-}
-
-// Loads AWACS.
-static void part_load_tnt_awacs(void *obj, checkpoint_t *cp) {
-    CP_FIELD(system_read_checkpoint_data, cp, tnt_st((config_t *)obj)->awacs);
-}
-
 // Control and the on-board VRAM where the board has any.  A Network
 // Server's video is a PCI card in a socket, so `vram` is NULL and the block
 // is absent on both sides.
@@ -720,6 +711,24 @@ static const class_desc_t tnt_board_class = {
     .doc = "The TNT board: its memory controller, its bridges and the I/O controller behind the first",
 };
 
+// Control and the on-board VRAM where the board has any: the display node on
+// the Macintosh boards with Chaos (machine.board.display_bridge.display);
+// elsewhere only its clock synthesiser is live (Cuda hands it every I2C
+// write), and the board's block carries that.
+static const object_life_t tnt_control_life = {.save = part_save_tnt_control, .load = part_load_tnt_control};
+static const class_desc_t tnt_board_control_class = {
+    .life = &tnt_control_life,
+    .name = "tnt_board_control",
+    .doc = "The TNT board: its memory controller, its bridges, the I/O controller behind the first, and Control's "
+           "clock synthesiser",
+};
+static void *tnt_control_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    object_set_data(self, cfg);
+    return self; // Control is a device on the Chaos bus (its factory made it)
+}
+static const object_build_ops_t tnt_control_build = {.construct = tnt_control_construct};
+
 // A plain allocation freed whole.
 static void tnt_free_destroy(void *state, config_t *cfg) {
     (void)cfg;
@@ -784,6 +793,8 @@ static const member_t tnt_control_members[] = {
 };
 
 static const class_desc_t tnt_control_class = {
+    .build = &tnt_control_build,
+    .life = &tnt_control_life,
     .name = "control",
     .members = tnt_control_members,
     .n_members = sizeof tnt_control_members / sizeof tnt_control_members[0],
@@ -859,7 +870,24 @@ static const class_desc_t tnt_fdc_class = {
     .doc = "The SWIM3 floppy controller, on Grand Central's DBDMA channel 1",
 };
 
+static const object_life_t tnt_scsi_curio_life = {.save = part_save_scsi96, .load = part_load_scsi96};
+static void *tnt_scsi_curio_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    scsi_53c96_t *chip = scsi_53c96_init(cfg->scheduler, 25000000);
+    if (chip)
+        scsi_53c96_set_bus_master(chip, true); // Grand Central DBDMA channel 0
+    return chip;
+}
+static void tnt_scsi_curio_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    scsi_53c96_delete(state);
+}
+static const object_build_ops_t tnt_scsi_curio_build = {.construct = tnt_scsi_curio_construct,
+                                                        .destroy = tnt_scsi_curio_destroy};
 static const class_desc_t tnt_scsi_curio_class = {
+    .build = &tnt_scsi_curio_build,
+    .life = &tnt_scsi_curio_life,
     .name = "ncr53c96",
     .role = "scsi_controller",
     .doc = "The 53C94 in Curio (no bus attached on the Network Servers: every select times out)",
@@ -874,15 +902,6 @@ static void tnt_place_nodes(config_t *cfg) {
     machine_node_move(rtc_object(st->core.rtc), gc, NULL);
     machine_node_move(scc_object(st->core.scc), gc, NULL);
     machine_node_move(floppy_object(st->floppy), gc, NULL);
-    if (tnt_board(cfg)->kind == TNT_BOARD_MAC) {
-        bool one_bus = !tnt_board(cfg)->has_mesh;
-        machine_indexed_put(cfg, gc, "scsi", 0, scsi_object(one_bus ? cfg->scsi : cfg->scsi2));
-        if (!one_bus)
-            machine_indexed_put(cfg, gc, "scsi", 1, scsi_object(cfg->scsi));
-    }
-    machine_node_move(st->awacs_host.snd_object, gc, NULL);
-    if (st->lcd_object)
-        machine_node_move(st->lcd_object, gc, NULL);
 }
 
 // CPI 2: a real 601/604 under Mac OS sustains well under one instruction per
@@ -928,12 +947,16 @@ static void tnt_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const tnt_board_desc_t *bd = (const tnt_board_desc_t *)p->profile->board;
     ppc_core_children(e, p, TNT_CPI, "board.pci_bridge[0].gc");
-    object_emit_with(e, "board", &tnt_board_class, &machine_board_build_ops, 0, NULL);
+    bool control_node = bd->has_chaos && bd->kind == TNT_BOARD_MAC;
+    object_emit_with(e, "board", control_node ? &tnt_board_class : &tnt_board_control_class, &machine_board_build_ops,
+                     0, NULL);
     bool plat = bd->mc == &tnt_platinum_mc;
     object_emit_child_at(e, "board", plat ? "platinum" : "hammerhead",
                          plat ? &tnt_platinum_class : &tnt_hammerhead_class, NULL);
     if (bd->has_chaos)
         object_emit_child_at(e, "board", "display_bridge", &tnt_chaos_class, NULL);
+    if (control_node)
+        object_emit_child_at(e, "board.display_bridge", "display", &tnt_control_class, NULL);
     for (int k = 0; k < bd->bandit_count; k++)
         object_emit_entry_at(e, "board", "pci_bridge", k, &tnt_bandit_class, NULL, 0, NULL);
     const char *gc = "board.pci_bridge[0].gc";
@@ -954,6 +977,42 @@ static void tnt_children(const void *params, struct object_emit *e) {
     } else {
         object_emit_child_at(e, gc, "ethernet", &tnt_mace_class, NULL);
     }
+    // The AWACS sound face on channel 8 (Open Firmware's beep is the first
+    // exerciser, long before the 68k chime)
+    object_emit_with_at(e, gc, "sound", sound_class_named("davbus"), &tnt_awacs_build_ops, 0, NULL);
+    // SCSI.  The 53C94 in Curio (25 MHz, the OF clock-frequency; Grand
+    // Central DBDMA channel 0 is its bus master) and, on the Macintosh boards
+    // with one, MESH.  hd= media land on `scsi`: the MESH internal bus where
+    // there is one (boot disks are internal on the real machines), and the
+    // 53C94 drives `scsi2`, the internal CD-ROM drive and the external DB-25
+    // chain ("a SCSI bus for external SCSI devices and for the internal
+    // CD-ROM drive", Power Macintosh 7500/8500 Developer Note, S3).  The
+    // Catalyst board (7200) has no MESH and so one bus: the 53C94 drives
+    // `scsi` itself ("One bus, 5 MB per sec. transfer rates for internal and
+    // external SCSI devices", Power Macintosh 7200 Developer Note, Table
+    // 1-1).
+    if (bd->kind == TNT_BOARD_MAC) {
+        object_emit_entry_at(e, gc, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                             &(machine_scsi_params_t){.bus_id = bd->has_mesh ? "scsi2" : "scsi",
+                                                      .ncr53c96_hz = 25000000,
+                                                      .bus_master = true});
+        if (bd->has_mesh)
+            object_emit_entry_at(e, gc, "scsi", 1, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                                 &(machine_scsi_params_t){.bus_id = "scsi", .mesh = true});
+        return;
+    }
+    // The Network Servers carry TWO fast/wide buses, driven by the 53C825A
+    // PCI controllers (tnt_fwscsi_attach): `scsi` is channel 0 (Open
+    // Firmware's `scsi-int`, bays 0-3, the `disk0`..`disk3` aliases), so
+    // hd= / cd= and every consumer of machine.scsi land where the boot disk
+    // goes; channel 1 (`scsi-int2`, bays 4-6 plus the 700's two rear drives)
+    // is `scsi2`.  Their 53C94 has no bus attached: every select times out,
+    // the empty-chain presentation.
+    object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                     &(machine_scsi_params_t){0});
+    object_emit_with(e, "scsi2", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                     &(machine_scsi_params_t){0});
+    object_emit_entry_at(e, gc, "scsi", 0, &tnt_scsi_curio_class, NULL, 0, NULL);
 }
 
 static void *tnt_construct(struct object *self, const void *params, config_t *cfg) {
@@ -991,6 +1050,16 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
     st->lcd = machine_built_child(cfg, self, "lcd");
     st->board_object = machine_built_node(cfg, self, "gbus");
     st->lcd_object = machine_built_node(cfg, self, "lcd");
+    st->snd = machine_built_child(cfg, self, "sound");
+    struct object *gc_node = st->gc_object;
+    if (bd->kind == TNT_BOARD_MAC) {
+        st->scsi96 = scsi_controller(machine_built_state(cfg, machine_indexed_entry(cfg, gc_node, "scsi", 0)));
+        st->mesh = scsi_controller(machine_built_state(cfg, machine_indexed_entry(cfg, gc_node, "scsi", 1)));
+    } else {
+        st->scsi96 = machine_built_state(cfg, machine_indexed_entry(cfg, gc_node, "scsi", 0));
+        st->fw_bus[0] = machine_built_child(cfg, self, "scsi");
+        st->fw_bus[1] = machine_built_child(cfg, self, "scsi2");
+    }
     tnt_nvram_factory(cfg); // a checkpoint restores over it
     // The bridges hold the PCI buses: pci_bridge[k] for Bandit k+1, the
     // display bridge the VCI bus
@@ -1040,13 +1109,10 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
     if (st->mace)
         tnt_mace_init(cfg);
 
-    // The AWACS sound face on channel 8 (Open Firmware's beep is the
-    // first exerciser, long before the 68k chime).
-    tnt_awacs_register_events(cfg);
+    // The AWACS cell's channels 8 and 9
+    tnt_awacs_connect(cfg);
     if (st->video->register_events)
         st->video->register_events(cfg);
-    tnt_awacs_init(cfg);
-    tnt_awacs_reset(cfg);
 
     // Board state + memory map.  Hammerhead's register file is powered on
     // on every board: it is in the memory controller's block whatever the
@@ -1080,67 +1146,12 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
     // waits for the bus windows, which exist now.
     machine_part_restored(cfg, cp, tnt_pci_restored, cfg);
 
-    // AWACS, and Control with its VRAM: the display node on the Macintosh
-    // boards with Chaos; elsewhere only its clock synthesiser is live (Cuda
-    // hands it every I2C write), and the board carries that.
-    machine_part_node(cfg, cp, st->awacs_host.snd_object, part_save_tnt_awacs, part_load_tnt_awacs, cfg);
-    struct object *control = (display_bridge && tnt_board(cfg)->kind == TNT_BOARD_MAC)
-                                 ? machine_chip_node(cfg, display_bridge, &tnt_control_class, cfg, "display")
-                                 : board;
-    machine_part_node(cfg, cp, control, part_save_tnt_control, part_load_tnt_control, cfg);
     machine_part_restored(cfg, cp, tnt_av_restored, cfg);
 
-    // SCSI.  The image list (the build's first part) resolves the media;
-    // then the shared bus, then the chips.  hd= media land on
-    // cfg->scsi = the MESH internal bus (boot disks are internal on the
-    // real machines).  On the Macintosh boards the 53C94 drives the second
-    // bus, `machine.scsi2`: the internal CD-ROM drive and the external
-    // DB-25 chain.  On the Network Servers it has no bus attached -- every
-    // select times out, the empty-chain presentation.
-    cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
-    machine_part_object(cfg, cp, scsi_object(cfg->scsi));
-    // The Network Servers carry TWO fast/wide buses.  `cfg->scsi` is
-    // channel 0 (Open Firmware's `scsi-int`, bays 0-3, the `disk0`..`disk3`
-    // aliases), so `hd=` / `cd=` and every existing consumer of
-    // `machine.scsi` keep landing where the boot disk goes.  Channel 1
-    // (`scsi-int2`, bays 4-6 plus the 700's two rear drives) mounts beside
-    // it as `machine.scsi2`.  On the Macintosh boards `machine.scsi2` is
-    // the 53C94's bus instead (below), so every board has one.
-    //
-    // A Macintosh board without MESH -- the Catalyst board (7200) -- has no
-    // second bus either: the 53C94 drives `machine.scsi` itself, internal bays and external connector
-    // alike ("One bus, 5 MB per sec. transfer rates for internal and
-    // external SCSI devices", Power Macintosh 7200 Developer Note, Table 1-1).
-    bool one_bus = tnt_board(cfg)->kind == TNT_BOARD_MAC && !tnt_board(cfg)->has_mesh;
-    if (!one_bus) {
-        cfg->scsi2 = machine_scsi_bus_init(cfg, "scsi2");
-        machine_part_object(cfg, cp, scsi_object(cfg->scsi2));
-    }
-    st->scsi96 = scsi_53c96_init(cfg->scheduler, 25000000); // 25 MHz (OF clock-frequency)
-    // On the Macintosh boards the 53C94 drives the slow bus; the Network
-    // Servers' has none (its part keeps its name until they take their tree)
-    if (tnt_board(cfg)->kind == TNT_BOARD_MAC)
-        machine_part_scsi_chip(cfg, cp, one_bus ? cfg->scsi : cfg->scsi2, "ncr53c96", part_save_scsi96,
-                               part_load_scsi96, st->scsi96);
-    else
-        machine_part_node(cfg, cp,
-                          machine_indexed_chip(cfg, st->gc_object, "scsi", 0, &tnt_scsi_curio_class, st->scsi96),
-                          part_save_scsi96, part_load_scsi96, st->scsi96);
+    // The 53C94's interrupt, and MESH's: its interrupt, its DBDMA kicks and
+    // its channel-10 port.
     line_connect(scsi_53c96_irq_line(st->scsi96), tnt_scsi96_irq, cfg, NULL);
-    scsi_53c96_set_bus_master(st->scsi96, true); // Grand Central DBDMA channel 0
-    // The Macintosh boards' slow bus: the CD-ROM bay and the external
-    // connector ("a SCSI bus for external SCSI devices and for the internal
-    // CD-ROM drive", Power Macintosh 7500/8500 Developer Note, S3)
-    if (tnt_board(cfg)->kind == TNT_BOARD_MAC)
-        scsi_53c96_attach_bus(st->scsi96, one_bus ? cfg->scsi : cfg->scsi2);
-    if (tnt_board(cfg)->has_mesh) {
-        // MESH is a controller like any other: the machine builds it, tells it
-        // where its interrupt goes and which bus it drives, and registers its
-        // DBDMA channel-10 port.  It used to reach all three back through
-        // config_t from inside its own model.
-        st->mesh = mesh_init(cfg->scheduler);
-        machine_part_scsi_chip(cfg, cp, cfg->scsi, "mesh", part_save_mesh, part_load_mesh, st->mesh);
-        mesh_attach_bus(st->mesh, cfg->scsi);
+    if (st->mesh) {
         line_connect(mesh_irq_line(st->mesh), tnt_mesh_irq, cfg, NULL);
         mesh_set_dbdma_kick(st->mesh, tnt_mesh_dbdma_kick, cfg);
         mesh_set_dbdma_status_kick(st->mesh, tnt_mesh_dbdma_status);
@@ -1248,28 +1259,12 @@ static void tnt_bus_reset(config_t *cfg) {
 // What the engine did not build, before it destroys what it did.
 static void tnt_teardown(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
-    if (st) {
-        tnt_awacs_teardown(cfg);
-        if (st->video->teardown)
-            st->video->teardown(cfg);
-    }
     // The PCI root is NOT deleted here: system_destroy owns both expansion
     // buses and tears them down before calling this, which is what frees
     // Control's VRAM and display buffers (its ops->teardown) and what puts
-    // the 53C825As in their graves before the buses they borrow below.
-    // The 53C94 and MESH go before the buses they drive.
-    if (st && st->scsi96) {
-        scsi_53c96_delete(st->scsi96);
-        st->scsi96 = NULL;
-    }
-    if (st && st->mesh) {
-        mesh_delete(st->mesh);
-        st->mesh = NULL;
-    }
-    if (cfg->scsi2) {
-        scsi_delete(cfg->scsi2);
-        cfg->scsi2 = NULL;
-    }
+    // the 53C825As in their graves before the buses they borrow.
+    if (st && st->video->teardown)
+        st->video->teardown(cfg);
     ppc_core_teardown(cfg);
     machine_teardown_config_devices(cfg); // the SCSI bus, the debugger
 }

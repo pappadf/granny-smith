@@ -517,8 +517,7 @@ typedef struct tnt_state {
     ppc_core_t core; // the PowerPC core's low-speed chips and Cuda (ppc_build.h)
     struct cuda *cuda;
     struct dbdma *dbdma; // the 11-channel DMA engine (island +$8000)
-    tnt_awacs_t awacs;
-    davbus_host_t awacs_host; // the cell's wiring (awacs.c; not checkpointed)
+    struct tnt_sound *snd; // the AWACS cell (machine.board.pci_bridge[0].gc.sound)
 
     // Control video (control.c): register/RaDACal state is checkpointed;
     // the VRAM blob follows it in the tail; the display descriptor and its
@@ -550,6 +549,7 @@ typedef struct tnt_state {
     struct object *board_object; // machine.board node (gbus.c)
     struct object *lcd_object; // machine.lcd node (lcd.c)
     struct scsi_53c96 *scsi96; // the 53C94 (no bus attached on the Network Servers)
+    struct scsi *fw_bus[2]; // the Network Servers' fast/wide buses, machine.scsi and .scsi2 (NULL elsewhere)
     uint8_t *vram; // TNT_VRAM_SIZE host buffer (bank 2 at +$200000)
     struct display display; // scanout descriptor (display.h)
     rgba8_t clut_view[256]; // materialized CLUT for the renderer
@@ -713,10 +713,15 @@ void tnt_bandit_claim_memory(config_t *cfg);
 
 // === awacs.c ================================================================
 
-void tnt_awacs_register_events(config_t *cfg); // event type (before sched start)
-void tnt_awacs_init(config_t *cfg); // stream, machine.sound, DBDMA ch-8 port
+// The AWACS cell as the build engine makes it: Grand Central's child `sound`,
+// a node of sound_class_named("davbus"), its block the register file.
+typedef struct tnt_sound {
+    davbus_host_t host; // the cell's wiring (not checkpointed)
+    tnt_awacs_t regs;
+} tnt_sound_t;
+extern const struct object_build_ops tnt_awacs_build_ops;
+void tnt_awacs_connect(config_t *cfg); // the DBDMA ch-8/9 ports
 void tnt_awacs_reset(config_t *cfg); // power-on register state
-void tnt_awacs_teardown(config_t *cfg);
 // Island access for the +$14000 block (little-endian register domain).
 uint32_t tnt_awacs_read32(config_t *cfg, uint32_t offset);
 void tnt_awacs_write32(config_t *cfg, uint32_t offset, uint32_t value);

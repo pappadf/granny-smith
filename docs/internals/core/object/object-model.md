@@ -717,14 +717,26 @@ A class says how its objects are built in `class_desc_t.build`
 - `children(params, emit)` is **pure**: it names the objects an object has
   for its parameters (`object_emit_child`, `object_emit_entry` for an
   indexed collection's entry, `object_emit_with` for a class several devices
-  share, `object_emit_child_at` for one its family moves under a node of its
-  own).  It allocates nothing and reads no state.
+  share, and the `_at` forms for one that ends up under another node, a
+  `place` such as `board.amic` or `board.pci_bridge[0].gc`).  A placed
+  object is built at its place when that node exists already -- the family
+  emits the parent first -- else under its emitter, for the family to move;
+  either way its emitter finds it by name (`machine_built_child`).  It
+  allocates nothing and reads no state.
 - `construct(self, params, cfg)` makes the object's state once its children
   exist and returns it (NULL: the build fails).  It calls no other device;
   the machine's infrastructure (memory map, scheduler, CPU) is `cfg`'s.
   A device's constructor claims the node the engine made (`object_claim`),
   so a device keeps its one constructor whether the engine or a family
-  builds it.
+  builds it.  A construct may instead give the node other data
+  (`object_set_data`), for a block that spans the board; the engine still
+  deletes that node.  The construct's result is recorded before the
+  object's `connect` runs.
+- Construction order is bottom-up: an object's children are built (and
+  connected) before its own construct, so the family's root construct --
+  which sets `config_t.machine_context` -- runs last, and no child's
+  construct may reach the family state or a sibling.  A sibling's wiring
+  is its lowest common ancestor's `connect`.
 - `connect(self, cfg)` joins the lines and ports among the object's
   descendants: the only place connections are made.
 - `destroy(state, cfg)` frees what construct made, its node with it.
@@ -734,9 +746,10 @@ the machine node with the machine's description (`machine_build_params_t`:
 the profile and the build options) as parameters; its construct's result
 is the family's state (`config_t.machine_context`).  A family emits the
 objects every board of its kind has (`m68k_board_core_children`,
-`ppc_core_children`, `quadra040_children`) and its own; its construct
-does what is still the board's (the decode, the chips the engine does not
-yet emit), its connect the wiring.  An object whose class saves a block is
+`ppc_core_children`, `quadra040_children`) and its own chips; its state
+keeps typed pointers to them (`m68k_core_t`, `ppc_core_t` and the
+family's own), its construct does the board's decode (the memory map,
+the I/O island tables), its connect the wiring.  An object whose class saves a block is
 a checkpoint part keyed by its path as soon as it is built; a new
 machine's objects power on (`object_life_t.power_on`) once the whole
 machine is built and connected.  The objects are destroyed in the reverse

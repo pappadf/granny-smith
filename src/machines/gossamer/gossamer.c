@@ -445,6 +445,7 @@ static void *gos_construct(struct object *self, const void *params, config_t *cf
     snd->post_ctx = cfg;
     davbus_register_events(snd);
     davbus_init(snd);
+    davbus_connect(snd);
     davbus_reset(snd);
 
     // Board state: the DIMMs and their SPD bytes first (the Grackle bank

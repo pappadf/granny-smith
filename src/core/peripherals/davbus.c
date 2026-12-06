@@ -418,14 +418,6 @@ void davbus_init(davbus_host_t *h) {
     // 68k chime first plays.
     audio_out_open(22050, 2);
 
-    // The output channel's device port (replaces nothing: attached at build).
-    dbdma_port_t port = {.out = awacs_port_out, .ctx = h};
-    dbdma_set_port(h->dbdma, h->out_chan, &port);
-    if (h->input) {
-        dbdma_port_t in = {.in = awacs_port_in, .ctx = h};
-        dbdma_set_port(h->dbdma, h->in_chan, &in);
-    }
-
     const sound_surface_t surface = {
         .sample_rate = davbus_snd_sample_rate,
         .volume = davbus_snd_volume,
@@ -438,6 +430,16 @@ void davbus_init(davbus_host_t *h) {
         .ctx = h,
     };
     h->snd_object = sound_object_new_as(&surface, "davbus");
+}
+
+void davbus_connect(davbus_host_t *h) {
+    // The output channel's device port (replaces nothing: attached at build).
+    dbdma_port_t port = {.out = awacs_port_out, .ctx = h};
+    dbdma_set_port(h->dbdma, h->out_chan, &port);
+    if (h->input) {
+        dbdma_port_t in = {.in = awacs_port_in, .ctx = h};
+        dbdma_set_port(h->dbdma, h->in_chan, &in);
+    }
 }
 
 void davbus_teardown(davbus_host_t *h) {
