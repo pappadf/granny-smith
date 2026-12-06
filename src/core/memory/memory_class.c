@@ -245,6 +245,25 @@ static const arg_decl_t mem_translate_args[] = {
     {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "logical guest address"},
 };
 
+// `memory.decode_dump(path)` -- write what every physical page decodes to
+// (memory_decode_dump), for comparing two builds' decode of one machine.
+static DEF_METHOD(method_mem_decode_dump) {
+    memory_map_t *mem = (memory_map_t *)object_data(self);
+    const char *path = argv[0].s;
+    if (!path || !*path)
+        return val_err("memory.decode_dump: a file path is required");
+    FILE *f = fopen(path, "w");
+    if (!f)
+        return val_err("memory.decode_dump: cannot write '%s'", path);
+    memory_decode_dump(mem, f);
+    fclose(f);
+    return val_bool(true);
+}
+
+static const arg_decl_t mem_decode_dump_args[] = {
+    {.name = "path", .kind = VK_STRING, .doc = "file the dump is written to"},
+};
+
 static DEF_GETTER(attr_mem_slowpath_count) {
     return val_uint(8, g_mem_slowpath_count);
 }
@@ -301,6 +320,16 @@ static const member_t memory_members[] = {
                 .nargs = 1,
                 .result = VK_STRING,
                 .fn = method_mem_translate}},
+    {.kind = MK_METHOD,
+     .name = "decode_dump",
+     .flags = M_CAT_ADVANCED,
+     .examples = EXAMPLES("machine.memory.decode_dump /tmp/decode.txt"),
+     .doc = "Write what every physical page decodes to, as text two builds can compare",
+     .method = {.result_doc = "true once the file is written",
+                .args = mem_decode_dump_args,
+                .nargs = 1,
+                .result = VK_BOOL,
+                .fn = method_mem_decode_dump}},
 };
 
 // The memory map's lifecycle: RAM, saved and loaded over the map as built.

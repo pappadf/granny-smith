@@ -3220,3 +3220,166 @@ void memory_map_print(memory_map_t *restrict mem) {
 struct object *memory_map_object(memory_map_t *mem) {
     return mem ? mem->memory_object : NULL;
 }
+
+// === The decode dump ==========================================================
+//
+// What every physical page of the selected map decodes to, as text a build can
+// compare with another's: runs of pages that decode alike, each named by what
+// backs it rather than by host addresses.  RAM and ROM by their offset in the
+// map's image; other host memory (card VRAM, declaration ROMs) by the order its
+// buffers are first met, walking up the address space; devices likewise, by
+// their handlers and context, with the offset the handler sees.  Resolving a
+// page is pure (it fills the page table, a cache), so a dump changes nothing a
+// guest can see.
+
+#define DUMP_MAX_IDS 512
+
+typedef struct dump_buf {
+    const uint8_t *base;
+    size_t len;
+} dump_buf_t;
+
+typedef struct dump_dev {
+    const void *r8, *r32, *w32;
+    const void *ctx;
+} dump_dev_t;
+
+typedef struct dump_state {
+    const memory_map_t *m;
+    dump_buf_t bufs[DUMP_MAX_IDS];
+    int n_bufs;
+    dump_dev_t devs[DUMP_MAX_IDS];
+    int n_devs;
+} dump_state_t;
+
+// A host page's name: "ram+off", "rom+off", or "hostN+off"
+static void dump_host_name(dump_state_t *s, const uint8_t *p, char *out, size_t n) {
+    const memory_map_t *m = s->m;
+    if (!p) {
+        snprintf(out, n, "-");
+        return;
+    }
+    if (p >= m->image && p < m->image + m->ram_size) {
+        snprintf(out, n, "ram+%X", (unsigned)(p - m->image));
+        return;
+    }
+    if (p >= m->image + m->ram_size && p < m->image + m->ram_size + m->rom_size) {
+        snprintf(out, n, "rom+%X", (unsigned)(p - m->image - m->ram_size));
+        return;
+    }
+    for (int i = 0; i < s->n_bufs; i++) {
+        dump_buf_t *b = &s->bufs[i];
+        if (p >= b->base && p < b->base + b->len) {
+            snprintf(out, n, "host%d+%X", i, (unsigned)(p - b->base));
+            return;
+        }
+        if (p == b->base + b->len) { // the buffer continues
+            b->len += MEM_PAGE_SIZE;
+            snprintf(out, n, "host%d+%X", i, (unsigned)(p - b->base));
+            return;
+        }
+    }
+    if (s->n_bufs < DUMP_MAX_IDS) {
+        s->bufs[s->n_bufs] = (dump_buf_t){.base = p, .len = MEM_PAGE_SIZE};
+        snprintf(out, n, "host%d+0", s->n_bufs++);
+        return;
+    }
+    snprintf(out, n, "host?");
+}
+
+// A device's id: the order its handlers and context are first met
+static int dump_dev_id(dump_state_t *s, const page_entry_t *pe) {
+    dump_dev_t d = {.r8 = (const void *)pe->dev->read_uint8,
+                    .r32 = (const void *)pe->dev->read_uint32,
+                    .w32 = (const void *)pe->dev->write_uint32,
+                    .ctx = pe->dev_context};
+    for (int i = 0; i < s->n_devs; i++)
+        if (!memcmp(&s->devs[i], &d, sizeof d))
+            return i;
+    if (s->n_devs < DUMP_MAX_IDS) {
+        s->devs[s->n_devs] = d;
+        return s->n_devs++;
+    }
+    return -1;
+}
+
+// One page's description, with `delta` the part that advances a page per page
+// (so a run is pages whose descriptions match once the delta is taken out)
+typedef struct dump_page {
+    char what[112]; // kind and identity
+    int64_t off_rd, off_wr; // offsets that advance by a page along a run
+    bool has_rd, has_wr; // which of them a side has
+} dump_page_t;
+
+static void dump_describe(dump_state_t *s, uint32_t page, dump_page_t *d) {
+    const page_entry_t *pe = memory_phys_page(page);
+    uint32_t addr = page << MEM_PAGE_SHIFT;
+    d->off_rd = d->off_wr = 0;
+    d->has_rd = d->has_wr = false;
+    if (!pe || (!pe->host_rd && !pe->host_wr && !pe->dev)) {
+        bool berr = addr >= s->m->bus_err.lo && addr <= s->m->bus_err.hi;
+        snprintf(d->what, sizeof d->what, "empty%s", berr ? " berr" : "");
+        return;
+    }
+    if (pe->dev) {
+        int id = dump_dev_id(s, pe);
+        snprintf(d->what, sizeof d->what, "dev%d", id);
+        d->off_rd = d->off_wr = (int64_t)addr - (int64_t)pe->base_addr;
+        d->has_rd = d->has_wr = true;
+        return;
+    }
+    char rd[48], wr[48];
+    dump_host_name(s, pe->host_rd, rd, sizeof rd);
+    dump_host_name(s, pe->host_wr, wr, sizeof wr);
+    // The names carry the offset: split the "+off" off so a run can advance it
+    char *prd = strchr(rd, '+'), *pwr = strchr(wr, '+');
+    d->has_rd = prd != NULL;
+    d->has_wr = pwr != NULL;
+    if (prd) {
+        d->off_rd = (int64_t)strtoull(prd + 1, NULL, 16);
+        *prd = 0;
+    }
+    if (pwr) {
+        d->off_wr = (int64_t)strtoull(pwr + 1, NULL, 16);
+        *pwr = 0;
+    }
+    const char *kind = pe->host_wr == pe->host_rd ? "rw" : (pe->host_wr ? "split" : "ro");
+    snprintf(d->what, sizeof d->what, "%s %s %s", kind, rd, wr);
+}
+
+// One run, pages [first, end)
+static void dump_run(FILE *f, const dump_page_t *run, uint32_t first, uint32_t end) {
+    fprintf(f, "%08X-%08X %s", first << MEM_PAGE_SHIFT, (uint32_t)(((uint64_t)end << MEM_PAGE_SHIFT) - 1), run->what);
+    if (!strncmp(run->what, "dev", 3))
+        fprintf(f, " @%llX", (unsigned long long)run->off_rd);
+    else if (strncmp(run->what, "empty", 5))
+        fprintf(f, " @%llX/%llX", (unsigned long long)run->off_rd, (unsigned long long)run->off_wr);
+    fputc('\n', f);
+}
+
+void memory_decode_dump(memory_map_t *m, FILE *f) {
+    if (!m || !f || g_installed_map != m)
+        return;
+    dump_state_t *s = calloc(1, sizeof *s);
+    if (!s)
+        return;
+    s->m = m;
+    fprintf(f, "# decode dump: span $%08X cpu-mask $%08X berr $%08X-$%08X ram $%X rom $%X\n", m->address_mask,
+            m->cpu_address_mask, m->bus_err.lo, m->bus_err.hi, m->ram_size, m->rom_size);
+    uint32_t pages = (uint32_t)m->page_count;
+    dump_page_t run = {0}, cur;
+    uint32_t run_start = 0;
+    for (uint32_t p = 0; p < pages; p++) {
+        dump_describe(s, p, &cur);
+        int64_t step = (int64_t)(p - run_start) * MEM_PAGE_SIZE;
+        if (p > 0 && !strcmp(cur.what, run.what) && cur.off_rd == run.off_rd + (cur.has_rd ? step : 0) &&
+            cur.off_wr == run.off_wr + (cur.has_wr ? step : 0))
+            continue;
+        if (p > 0)
+            dump_run(f, &run, run_start, p);
+        run = cur;
+        run_start = p;
+    }
+    dump_run(f, &run, run_start, pages);
+    free(s);
+}

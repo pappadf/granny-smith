@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 // === Macros ===
 // Big-endian access through a host pointer.  The guest may address any of
@@ -333,6 +334,12 @@ bool memory_addr_faults_when_unmapped(uint32_t addr);
 void memory_map_remove(memory_map_t *mem, uint32_t addr, void *device);
 
 void memory_map_print(memory_map_t *mem);
+
+// Write what every physical page of `mem` (the selected map) decodes to, as
+// comparable text: runs of pages named by what backs them (RAM, ROM, other
+// host buffers and devices by the order they are first met), never by host
+// address.  A debug and test facility (machine.memory.decode_dump).
+void memory_decode_dump(memory_map_t *mem, FILE *f);
 
 // Host pointer to guest RAM byte `addr`: exactly mem->image + addr.  Never
 // NULL for a live map; no bounds check and no address folding (the caller
