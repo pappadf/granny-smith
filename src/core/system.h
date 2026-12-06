@@ -260,6 +260,9 @@ typedef struct display display_t;
 // what to re-upload.  Pointer identity is stable across the machine's
 // lifetime; the pointed-to fields are live-mutable.
 display_t *system_display(void);
+// The same for machine `cfg` (NULL: none), and with its pixels made current.
+display_t *system_display_of(config_t *cfg);
+display_t *system_display_synced_of(config_t *cfg);
 
 // Check if emulator is initialized and running
 bool system_is_initialized(void);

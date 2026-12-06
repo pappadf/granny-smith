@@ -3599,8 +3599,23 @@ static const class_desc_t debug_mac_class = {
 
 // --- screen ---------------------------------------------------------------
 //
-// Wraps the legacy `screenshot` subcommand family. Each method
-// delegates to the framebuffer logic in this module.
+// machine.screen: the display the user sees, one per machine, with the
+// machine as its data and no saved state.  Each method reads the display
+// the machine's monitor is on (system_display_of) and delegates to the
+// framebuffer logic in this module; the geometry is the display's own, read
+// through `source`.
+
+struct screen {
+    struct config *cfg; // the machine whose display this is
+    struct object *node; // machine.screen
+};
+
+// The display the machine's screen shows, its pixels made current; NULL
+// when the monitor is on no display.
+static const display_t *screen_display(struct object *self) {
+    const screen_t *sc = object_data(self);
+    return sc ? system_display_synced_of(sc->cfg) : NULL;
+}
 
 static DEF_METHOD(screen_method_save) {
     const char *path = argv[0].s;
@@ -3608,7 +3623,7 @@ static DEF_METHOD(screen_method_save) {
         return val_err("screen.save: empty path");
     if (!path_has_ext(path, ".png"))
         return val_err("screen.save: path must end in .png (got '%s')", path);
-    const display_t *d = system_display_synced();
+    const display_t *d = screen_display(self);
     if (!d || !d->bits)
         return val_err("screen.save: framebuffer not available");
     if (save_framebuffer_as_png(d, path) < 0)
@@ -3654,7 +3669,7 @@ static int screen_parse_exclude_rects(const char *who, const display_t *d, int a
 
 static DEF_METHOD(screen_method_match) {
     const char *ref = argv[0].s;
-    const display_t *d = system_display_synced();
+    const display_t *d = screen_display(self);
     if (!d || !d->bits)
         return val_err("screen.match: framebuffer not available");
     int rect[SCREEN_MAX_EXCLUDE_RECTS * 4];
@@ -3684,7 +3699,7 @@ static DEF_METHOD(screen_method_match) {
 // ceiling and report a timeout instead of the actual mistake.
 static DEF_METHOD(screen_method_matches) {
     const char *ref = argv[0].s;
-    const display_t *d = system_display_synced();
+    const display_t *d = screen_display(self);
     if (!d || !d->bits)
         return val_err("screen.matches: framebuffer not available");
     int rect[SCREEN_MAX_EXCLUDE_RECTS * 4];
@@ -3701,7 +3716,7 @@ static DEF_METHOD(screen_method_matches) {
 static DEF_METHOD(screen_method_match_or_save) {
     const char *ref = argv[0].s;
     const char *actual = (argc >= 2 && argv[1].s && *argv[1].s) ? argv[1].s : NULL;
-    const display_t *d = system_display_synced();
+    const display_t *d = screen_display(self);
     if (!d || !d->bits)
         return val_err("screen.match_or_save: framebuffer not available");
     int result = match_framebuffer_with_png(d, ref, NULL, 0);
@@ -3725,7 +3740,7 @@ static DEF_METHOD(screen_method_match_or_save) {
 }
 
 static DEF_METHOD(screen_method_checksum) {
-    const display_t *d = system_display_synced();
+    const display_t *d = screen_display(self);
     if (!d || !d->bits)
         return val_err("screen.checksum: framebuffer not available");
     if (argc == 0)
@@ -3765,8 +3780,8 @@ static bool screen_source_visit(struct object *o, const member_t *via, const cha
 }
 
 static DEF_GETTER(screen_attr_source) {
-    (void)self;
-    screen_source_find_t f = {.want = system_display(), .found = NULL};
+    const screen_t *sc = object_data(self);
+    screen_source_find_t f = {.want = sc ? system_display_of(sc->cfg) : NULL, .found = NULL};
     if (!f.want)
         return val_none();
     const object_visitor_t v = {.object = screen_source_visit};
@@ -3866,21 +3881,20 @@ static const class_desc_t screen_class = {
     .doc = "The machine's display",
 };
 
-// === Process-singleton lifecycle ============================================
-//
-// `screen` is a stateless facade — checksum/save read the framebuffer
-// from whatever machine is currently booted. Register once at
-// core_init.
+// === Per-machine lifecycle ==================================================
 
-static struct object *s_screen_object = NULL;
+screen_t *screen_init(struct config *cfg) {
+    screen_t *sc = calloc(1, sizeof *sc);
+    if (!sc)
+        return NULL;
+    sc->cfg = cfg;
+    sc->node = object_attach_new(machine_object(), &screen_class, sc, "screen", "Screen", OBJ_ORDER_SCREEN);
+    return sc;
+}
 
-void screen_class_register(void) {
-    if (s_screen_object)
+void screen_delete(screen_t *sc) {
+    if (!sc)
         return;
-    s_screen_object = object_new(&screen_class, NULL, "screen");
-    if (s_screen_object) {
-        object_set_label(s_screen_object, "Screen");
-        object_set_order(s_screen_object, OBJ_ORDER_SCREEN);
-        object_attach(machine_object(), s_screen_object);
-    }
+    object_destroy(&sc->node);
+    free(sc);
 }

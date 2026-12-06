@@ -60,11 +60,9 @@ int core_init(void) {
     files_init();
     log_class_init();
     catalog_init();
-    // `machine.input` (keyboard and mouse) is NOT registered here: it is per
-    // machine, built by system_create (host_input.h).  It needs a scheduler
-    // source that lives and dies with the machine, which a process-lifetime
-    // facade cannot have.
-    screen_class_register();
+    // `machine.input` (keyboard and mouse) and `machine.screen` are NOT
+    // registered here: they are per machine, made by system_create
+    // (host_input.h, debug.h).
 
     done = true;
     return 0;

@@ -159,6 +159,14 @@ typedef void (*debug_failure_hook_fn)(const char *kind, const char *expr, const 
 void debug_set_failure_hook(debug_failure_hook_fn fn);
 void debug_cleanup(debug_t *debug);
 
+// machine.screen, the display the user sees: per machine, made by
+// system_create once the machine is built and deleted with it.  Its methods
+// read the machine's selected display; its `source` names it.
+struct config;
+typedef struct screen screen_t;
+screen_t *screen_init(struct config *cfg);
+void screen_delete(screen_t *sc);
+
 // === Operations ===
 
 // Framebuffer utilities — used by typed `screen.*` wrappers and the

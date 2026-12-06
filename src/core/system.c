@@ -407,7 +407,11 @@ uint8_t *system_framebuffer(void) {
 }
 
 display_t *system_display_synced(void) {
-    display_t *d = system_display();
+    return system_display_synced_of(global_emulator);
+}
+
+display_t *system_display_synced_of(config_t *cfg) {
+    display_t *d = system_display_of(cfg);
     display_sync_pixels(d);
     return d;
 }
@@ -420,7 +424,10 @@ display_t *system_display_synced(void) {
 // when no machine is booted or the booted machine has no screen (a IIcx with
 // no card seated, or a configuration that plugs no monitor in).
 display_t *system_display(void) {
-    config_t *cfg = global_emulator;
+    return system_display_of(global_emulator);
+}
+
+display_t *system_display_of(config_t *cfg) {
     if (!cfg || !cfg->machine)
         return NULL;
     display_t *connected = card_slots_display(cfg);
@@ -1070,6 +1077,8 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // the substrate because it wants the scheduler, and says whether the
     // machine has an ADB bus.
     cfg->host_input = host_input_init(cfg, cfg->scheduler);
+    // `machine.screen`, per machine: the display the user sees.
+    cfg->screen = screen_init(cfg);
 
     // A restore: the machine is built; load every part over it.  The event
     // queue is the scheduler's block, so nothing that loads may post or cancel
@@ -1249,6 +1258,8 @@ void system_destroy(config_t *config) {
     // is about to stop existing.
     host_input_delete(config->host_input);
     config->host_input = NULL;
+    screen_delete(config->screen);
+    config->screen = NULL;
 
     // The images the bays hold go with the machine: gathered before its
     // objects are destroyed, closed after

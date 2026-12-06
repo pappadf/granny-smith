@@ -39,9 +39,6 @@ void files_init(void);
 void log_class_init(void);
 void catalog_init(void);
 
-// Class registrations for singletons whose node is attached from elsewhere.
-void screen_class_register(void);
-
 #ifdef __cplusplus
 }
 #endif

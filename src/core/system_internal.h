@@ -85,6 +85,8 @@ struct config {
     memory_map_t *memory_map;
 
     struct host_input *host_input;
+    // machine.screen: the display the user sees (debug.h)
+    struct screen *screen;
 
     debug_t *debugger;
 
