@@ -85,9 +85,7 @@ typedef struct lisa_state {
     lisa_via_port_t via1_map; // VIA1 (keyboard / COPS), base $00DD81, stride 2
     lisa_via_port_t via2_map; // VIA2 (parallel disk / contrast), $D800-$D9FF window, stride 8
     board_io_row_dev_t scc_decode; // the SCC's chip select: A/B on A1, D/C on A2, wide cycles open bus
-    display_t display; // 720x364 1bpp framebuffer (direct, in main RAM)
-    display_fb_node_t fb_node; // how machine.board.framebuffer reads it
-    struct object *fb; // machine.board.framebuffer: the display's view
+    struct lisa_video *video; // the built-in video (machine.board.display)
     // Which keys the host holds down, by ADB raw code.  A repeated down (a
     // host's auto-repeat) or an up with no down is not a key transition, and
     // the COPS must not report one -- the ADB and Plus keyboards suppress the
@@ -202,15 +200,32 @@ static inline lisa_state_t *lisa_st(config_t *cfg) {
 // Video (direct 1bpp framebuffer in main RAM, base from the $E800 latch)
 // ============================================================
 
+// The built-in video (machine.board.display, class lisa_video): the raster
+// the board fetches out of main RAM from wherever the MMU's Video Address
+// Latch points.  It holds no state of its own -- the latch is the MMU's
+// register -- only the descriptor the host shows.
+typedef struct lisa_video {
+    display_t display; // 720x364 (608x431 on the XL) 1bpp framebuffer, direct in main RAM
+    uint8_t *ram; // the RAM it fetches from, and how much there is
+    uint32_t ram_size;
+    lisa_mmu_t *mmu; // whose latch says where (the board connects it)
+    display_fb_node_t fb_node; // how machine.board.display.framebuffer reads it
+    struct object *fb; // the display's view, which machine.screen.source refers to
+} lisa_video_t;
+
+// The raster's geometry: the board's.
+typedef struct lisa_video_params {
+    uint32_t width, height;
+    uint8_t par_w, par_h;
+} lisa_video_params_t;
+
 // Point the display at the current framebuffer, which the Video Address Latch
 // relocates anywhere in RAM (docs/reference/machines/lisa/lisa.md §8).  Re-read each frame so a latch
 // write (the ROM moves the screen during sizing) takes effect.  Marks the
 // framebuffer dirty only when the base actually moves.
-static void lisa_refresh_framebuffer(config_t *cfg) {
-    lisa_state_t *ls = lisa_st(cfg);
-    const lisa_board_desc_t *board = lisa_board_of(cfg);
-    const uint8_t *prev = ls->display.bits;
-    uint32_t base = lisa_mmu_video_base(ls->mmu);
+static void lisa_video_refresh(lisa_video_t *v) {
+    const uint8_t *prev = v->display.bits;
+    uint32_t base = lisa_mmu_video_base(v->mmu);
     // The latch can point the raster anywhere in RAM, so the base is checked
     // against installed RAM here rather than resting on lisa_mmu_video_base's
     // `base & (ram_size - 1)` fallback, which is only a bound because every
@@ -218,38 +233,61 @@ static void lisa_refresh_framebuffer(config_t *cfg) {
     // smaller than the alignment.  A base the RAM cannot back
     // scans nothing -- lisa_display() then reports no display for that frame,
     // and the next latch write that lands in range brings it back.
-    display_set_scanout(&ls->display, ram_native_pointer(cfg->memory_map, 0), memory_ram_size(cfg->memory_map), base,
-                        board->screen_w / 8u, board->screen_w, board->screen_h, NULL, 0);
-    ls->display.fb_dirty = true; // contents change every frame
-    if (ls->display.bits != prev)
-        ls->display.shape_dirty = true;
+    display_set_scanout(&v->display, v->ram, v->ram_size, base, v->display.width / 8u, v->display.width,
+                        v->display.height, NULL, 0);
+    v->display.fb_dirty = true; // contents change every frame
+    if (v->display.bits != prev)
+        v->display.shape_dirty = true;
 }
 
-static void lisa_display_init(config_t *cfg) {
-    lisa_state_t *ls = lisa_st(cfg);
-    const lisa_board_desc_t *board = lisa_board_of(cfg);
-    ls->display.width = board->screen_w;
-    ls->display.height = board->screen_h;
-    ls->display.stride = ls->display.width / 8;
-    ls->display.format = PIXEL_1BPP_MSB;
-    ls->display.par_w = board->par_w;
-    ls->display.par_h = board->par_h;
-    ls->display.bits = NULL;
-    ls->display.clut = NULL;
-    ls->display.clut_len = 0;
-    ls->display.shape_dirty = true;
-    lisa_refresh_framebuffer(cfg);
+// Built by the engine (machine_build.h): the descriptor of the board's
+// raster, scanning nothing until the board connects the MMU's latch.
+// The framebuffer view's descriptor: the raster, once the board has pointed
+// it at the RAM (NULL before).
+static display_t *lisa_video_fb_resolve(void *owner) {
+    lisa_video_t *v = owner;
+    return v->display.bits ? &v->display : NULL;
 }
+
+static void *lisa_video_construct(struct object *self, const void *params, config_t *cfg) {
+    const lisa_video_params_t *p = params;
+    lisa_video_t *v = calloc(1, sizeof *v);
+    if (!v)
+        return NULL;
+    v->display = (display_t){.width = p->width,
+                             .height = p->height,
+                             .stride = p->width / 8,
+                             .format = PIXEL_1BPP_MSB,
+                             .par_w = p->par_w,
+                             .par_h = p->par_h,
+                             .shape_dirty = true};
+    v->ram = ram_native_pointer(cfg->memory_map, 0);
+    v->ram_size = memory_ram_size(cfg->memory_map);
+    // The view machine.screen.source refers to
+    v->fb_node = (display_fb_node_t){.owner = v, .resolve = lisa_video_fb_resolve};
+    v->fb = display_attach_framebuffer(self, &v->fb_node);
+    return v;
+}
+static void lisa_video_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    lisa_video_t *v = state;
+    object_destroy(&v->fb); // before the engine deletes the display node
+    free(state);
+}
+static const object_build_ops_t lisa_video_build = {.construct = lisa_video_construct, .destroy = lisa_video_destroy};
+
+static const class_desc_t lisa_video_class = {
+    .build = &lisa_video_build,
+    .params_size = sizeof(lisa_video_params_t),
+    .name = "lisa_video",
+    .role = "display",
+    .doc = "The Lisa's built-in video: the raster fetched out of main RAM where the MMU's video latch points",
+};
 
 // hw_profile_t.display callback — surface the framebuffer on the non-NuBus path.
 static display_t *lisa_display(config_t *cfg) {
     lisa_state_t *ls = lisa_st(cfg);
-    return ls && ls->display.bits ? &ls->display : NULL;
-}
-
-// The framebuffer view's descriptor: the same as the screen's.
-static display_t *lisa_fb_resolve(void *owner) {
-    return lisa_display((config_t *)owner);
+    return ls && ls->video && ls->video->display.bits ? &ls->video->display : NULL;
 }
 
 // ============================================================
@@ -772,7 +810,7 @@ static const member_t lisa_fd_drives_members[] = {
     OBJ_ENTRIES(&lisa_fd_drives_entries, NULL),
 };
 static const class_desc_t lisa_fd_drives_class = {
-    .name = "floppy_drives", .doc = "Floppy drives, by index", .members = lisa_fd_drives_members, .n_members = 1};
+    .name = "lisa_floppy_drives", .doc = "Floppy drives, by index", .members = lisa_fd_drives_members, .n_members = 1};
 
 // The controller's block: its shared RAM and the diskette it holds.
 static void lisa_fd_life_save(void *self, checkpoint_t *cp) {
@@ -1333,6 +1371,11 @@ static void lisa_children(const void *params, struct object_emit *e) {
     // The board's logic, and on it the segment MMU that decodes every access
     object_emit_with(e, "board", &lisa_board_class, &machine_board_build_ops, 0, NULL);
     object_emit_child_at(e, "board", "mmu", &lisa_mmu_class, &(lisa_mmu_params_t){.ram_high = board->ram_high});
+    // ...and the video it fetches out of main RAM
+    object_emit_child_at(
+        e, "board", "display", &lisa_video_class,
+        &(lisa_video_params_t){
+            .width = board->screen_w, .height = board->screen_h, .par_w = board->par_w, .par_h = board->par_h});
     // The COPS keyboard/mouse/clock/power microcontroller, with its power switch
     object_emit_child(e, "cops", &lisa_cops_class, NULL);
     // Expose the Sony drive so disks can be inserted/ejected at runtime
@@ -1359,6 +1402,7 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
     ls->via2 = machine_built_child(cfg, self, "via2");
     ls->scc = machine_built_child(cfg, self, "serial");
     ls->mmu = machine_built_child(cfg, self, "mmu"); // machine.board.mmu
+    ls->video = machine_built_child(cfg, self, "display"); // machine.board.display
     ls->cops = machine_built_child(cfg, self, "cops");
     lisa_floppy_t *fd = machine_built_child(cfg, self, "floppy");
     lisa_disk_t *hd = machine_built_child(cfg, self, "disk");
@@ -1471,11 +1515,9 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
     // The Lisa has no parameter memory to seed AppleTalk's on/off state
     // into, so the profile has no AppleTalk option: the cable is always in.
 
-    lisa_display_init(cfg);
-    // The display's view, which machine.screen.source refers to: on the
-    // board, whose video fetch it is.
-    ls->fb_node = (display_fb_node_t){.owner = cfg, .resolve = lisa_fb_resolve};
-    ls->fb = display_attach_framebuffer(machine_built_node(cfg, self, "board"), &ls->fb_node);
+    // The video scans from where the MMU's latch points
+    ls->video->mmu = ls->mmu;
+    lisa_video_refresh(ls->video);
     scheduler_new_event_type(cfg->scheduler, "lisa", cfg, "vbl_off", &lisa_vbl_off);
     scheduler_new_event_type(cfg->scheduler, "lisa", cfg, "nmi_off", &lisa_nmi_off);
 
@@ -1571,7 +1613,7 @@ static void lisa_trigger_vbl(config_t *cfg) {
             ls->l1_vbl = true;
             lisa_update_l1(cfg);
         }
-        lisa_refresh_framebuffer(cfg);
+        lisa_video_refresh(ls->video);
     }
 }
 
