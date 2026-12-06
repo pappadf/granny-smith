@@ -1,0 +1,2 @@
+-- Exact restore inside the storage controllers' windows (see config.mk).
+-- This test uses a custom runner (run.sh) - this file exists for auto-discovery
