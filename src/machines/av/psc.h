@@ -19,6 +19,7 @@
 #include "checkpoint.h"
 #include "dma_mem.h"
 #include "line.h"
+#include "reg_port.h"
 #include "system_internal.h"
 
 #include <stdbool.h>
@@ -58,17 +59,21 @@ void av_psc_load(av_psc_t *psc, checkpoint_t *cp);
 void av_psc_delete(av_psc_t *psc);
 void av_psc_checkpoint(av_psc_t *psc, checkpoint_t *cp);
 
-// === I/O island handlers (board_io engine rows) ===============================
+// === Register ports (the board's island rows, board_io.h) ======================
 
 // The 3-register VIA2 window at island $02000 ($1A00 IFR / $1C00 IER /
-// $1E00 SInt).
-uint8_t av_psc_via2_read(config_t *cfg, uint32_t win_off, uint32_t addr);
-void av_psc_via2_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value);
+// $1E00 SInt), `off` its window offset.
+uint8_t av_psc_via2_read(av_psc_t *psc, uint32_t off);
+void av_psc_via2_write(av_psc_t *psc, uint32_t off, uint8_t value);
 
 // The PSC register block at island $31000-$32FFF (level regs, UTSC, ISR,
-// sound block, DMA control + register sets).
-uint8_t av_psc_reg_read(config_t *cfg, uint32_t win_off, uint32_t addr);
-void av_psc_reg_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value);
+// sound block, DMA control + register sets), `off` its window offset.
+uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off);
+void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value);
+
+// The two as register ports, the register the window offset (reg_port.h).
+extern const reg_port8_t av_psc_via2_port;
+extern const reg_port8_t av_psc_reg_port;
 
 // === Interrupt sources ======================================================
 

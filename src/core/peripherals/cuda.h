@@ -98,7 +98,7 @@ void cuda_via1_pb_input(cuda_t *cuda, uint8_t port_b);
 // Firmware identity string ("Cuda 2.37").
 
 // A fixed set of I2C targets behind pseudo-command $22, consulted after the
-// write hook below: the AV video digitizer's DMSD + VDC (av_vdc_attach_cuda,
+// write hook below: the AV video digitizer's DMSD + VDC (av_vdc_connect,
 // wired from av_build_devices once both exist).  `slave_known` names the
 // addresses on the bus (a transaction to any other is rejected with an error
 // packet); `read` fills `out` with up to `max` bytes from `slave` (odd

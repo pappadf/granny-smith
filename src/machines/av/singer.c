@@ -113,6 +113,7 @@ struct av_singer {
     // --- pointers (not checkpointed) ---
     config_t *cfg;
     av_psc_t *psc; // the PSC whose sound registers it plays (av_singer_set_psc)
+    av_dsp_t *dsp; // the DSP the frame ticks (av_singer_set_dsp)
     int16_t *stage; // staging buffer for one half-buffer (stereo)
     int16_t *wav; // loaded WAV, interleaved stereo at the codec rate
     struct object *object; // the machine.sound node
@@ -609,7 +610,6 @@ static void singer_fill_input(av_singer_t *s, uint32_t base, uint32_t nframes) {
 static void singer_frame_event(void *source, uint64_t data) {
     (void)data;
     av_singer_t *s = (av_singer_t *)source;
-    av_state_t *st = (av_state_t *)s->cfg->machine_context; // the DSP the frame ticks
     uint32_t rate = singer_rate(s);
     uint32_t size = singer_size(s);
     uint16_t com = av_psc_snd_read16(s->psc, 0x00);
@@ -655,15 +655,14 @@ static void singer_frame_event(void *source, uint64_t data) {
         // Frame overrun: the previous tick's EXT1 is still latched — the
         // kernel never serviced it.  Sticky $21C bit 2 + L5 bit 1; the
         // host's FRMOVRNhndlr kills the DSP, no restart.
-        if (st->dsp && av_dsp_running(st->dsp) && av_dsp_ext1_pending(st->dsp)) {
+        if (av_dsp_running(s->dsp) && av_dsp_ext1_pending(s->dsp)) {
             s->overruns++;
             LOG(1, "frame overrun (frame %llu)", (unsigned long long)frame);
             av_psc_dsp_frame_overrun(s->psc);
         }
         // The host IFR bit and the DSP tick are the SAME gated tick.
         av_psc_via2_latch(s->psc, AV_PSC_VIA2_SNDFRM);
-        if (st->dsp)
-            av_dsp_ext1_tick(st->dsp);
+        av_dsp_ext1_tick(s->dsp);
     }
 
     // Next boundary of the absolute formula (re-reads rate/size next tick
@@ -1145,9 +1144,6 @@ av_singer_t *av_singer_init(config_t *cfg) {
     }
 
     scheduler_new_event_type(cfg->scheduler, s, "frame", &singer_frame_event);
-    // First boundary of the absolute formula; a restore replaces the queue
-    // with the checkpointed one.
-    scheduler_new_cpu_event(cfg->scheduler, &singer_frame_event, s, 0, 0, (uint64_t)(240.0 * 1e9 / 24000.0));
 
     // Sound input's gate is host-observed: the platform pulls it when the
     // machine is booted (`listening`); only a run-time change is pushed.
@@ -1269,8 +1265,17 @@ static void singer_build_destroy(void *state, config_t *cfg) {
     av_singer_delete(state);
 }
 void av_singer_set_psc(av_singer_t *s, av_psc_t *psc) {
-    if (s)
-        s->psc = psc;
+    s->psc = psc;
+}
+
+void av_singer_set_dsp(av_singer_t *s, av_dsp_t *dsp) {
+    s->dsp = dsp;
+}
+
+void av_singer_start_frames(av_singer_t *s) {
+    // First boundary of the absolute formula
+    if (!has_event(s->cfg->scheduler, &singer_frame_event))
+        scheduler_new_cpu_event(s->cfg->scheduler, &singer_frame_event, s, 0, 0, (uint64_t)(240.0 * 1e9 / 24000.0));
 }
 
 const object_build_ops_t av_singer_build_ops = {

@@ -226,6 +226,13 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *s, event_callback_t cb, vo
     ASSERT_TRUE(!"fake scheduler full");
     return NULL;
 }
+bool has_event(struct scheduler *s, event_callback_t cb) {
+    (void)s;
+    for (int i = 0; i < 16; i++)
+        if (s_ev[i].live && s_ev[i].cb == cb)
+            return true;
+    return false;
+}
 void remove_event_by_data(struct scheduler *s, event_callback_t cb, void *src, uint64_t data) {
     (void)s;
     for (int i = 0; i < 16; i++)
@@ -321,6 +328,7 @@ static void fresh(void) {
     new_age_bind(&s_na, (floppy_t *)&s_img /* any non-NULL handle */, (struct scheduler *)1, &be);
     new_age_reset(&s_na);
     new_age_register_events(&s_na);
+    new_age_start_poll(&s_na);
     reset_fdc();
 }
 

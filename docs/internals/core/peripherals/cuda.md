@@ -149,7 +149,7 @@ the data bytes to it. Only the two Philips slaves (`$8A`/`$8B` DMSD,
 `$B8`/`$B9` VDC) are on the bus — anything else gets an error packet and a
 warning, since the firmware's behavior for other addresses was never analysed.
 The chips themselves are [vdc.md](../../machines/av/vdc.md); the AV family puts
-them on the bus through `cuda_attach_i2c_targets` (`av_vdc_attach_cuda`), so
+them on the bus through `cuda_attach_i2c_targets` (`av_vdc_connect`), so
 the model includes no family header.
 
 The same model serves the Power Macs' Cuda. There the bus carries what the

@@ -54,13 +54,25 @@
 
 LOG_USE_CATEGORY_NAME("board");
 
-static inline const av_board_t *av_board(config_t *cfg) {
-    return (const av_board_t *)cfg->machine->board;
+// The running board's state (machine.board's data): for the substrate's
+// hooks and the overlay's, which are called with the configuration.
+static inline av_board_state_t *av_board_of(config_t *cfg) {
+    return machine_built_child(cfg, machine_object(), "board");
 }
 
-static inline av_state_t *av_st(config_t *cfg) {
-    return (av_state_t *)cfg->machine_context;
-}
+// The island's register-port rows (board_io.h: BOARD_DEV_FAMILY + n), each
+// bound to the chip it decodes -- the board's own for YMCA and MUNI.
+#define AV_DEV(n)        ((board_dev_t)(BOARD_DEV_FAMILY + (n)))
+#define AV_DEV_PSC_VIA2  AV_DEV(0)
+#define AV_DEV_MAC_PROM  AV_DEV(1)
+#define AV_DEV_MACE      AV_DEV(2)
+#define AV_DEV_NEW_AGE   AV_DEV(3)
+#define AV_DEV_CLOCK     AV_DEV(4)
+#define AV_DEV_MUNI      AV_DEV(5)
+#define AV_DEV_YMCA      AV_DEV(6)
+#define AV_DEV_SEBASTIAN AV_DEV(7)
+#define AV_DEV_PSC       AV_DEV(8)
+#define AV_DEV_CIVIC     AV_DEV(9)
 
 // ============================================================
 // YMCA register file ($50F30400)
@@ -72,10 +84,10 @@ static inline av_state_t *av_st(config_t *cfg) {
 // else is a latch that reads back (speed/width semantics are not modelled —
 // even the ROM only knows fixed patterns).
 
-static uint8_t av_ymca_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    (void)win_off; // this window's handler decodes from addr itself
-    av_state_t *st = av_st(cfg);
-    uint32_t off = addr & 0x3FFu; // island offset $30400 + $000..$3FF
+static uint8_t av_ymca_read(void *board, unsigned reg, bool peek) {
+    (void)peek; // reads have no side effects
+    av_board_state_t *st = board;
+    uint32_t off = reg & 0x3FFu; // island offset $30400 + $000..$3FF
     if ((off & 3) != 0)
         return 0; // only the MSB byte lane carries the bit
     uint32_t idx = off >> 2;
@@ -83,13 +95,13 @@ static uint8_t av_ymca_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
         return 0;
     // Straps CPUID0..3 ($38/$3C/$40/$44): nibble bit n in strap register n.
     if (idx >= AV_YMCA_CPUID0 && idx < AV_YMCA_CPUID0 + 4) {
-        uint8_t bit = (uint8_t)((av_board(cfg)->desc->strap_nibble >> (idx - AV_YMCA_CPUID0)) & 1);
+        uint8_t bit = (uint8_t)((st->desc->strap_nibble >> (idx - AV_YMCA_CPUID0)) & 1);
         return (uint8_t)(bit << 7);
     }
     return (uint8_t)((st->ymca_regs[idx] & 1) << 7);
 }
 
-static void av_ymca_remap(config_t *cfg);
+static void av_ymca_remap(av_board_state_t *st);
 
 // The register index of bank `bank`'s bit `bit`: boundary A20..A26 are bits
 // 0-6, the size code Sz0..Sz2 bits 7-9.
@@ -97,10 +109,9 @@ static inline uint32_t ymca_bank_reg(int bank, int bit) {
     return (AV_YMCA_BANK_BASE + (uint32_t)bank * AV_YMCA_BANK_STRIDE) / 4 + (uint32_t)bit;
 }
 
-static void av_ymca_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)win_off; // this window's handler decodes from addr itself
-    av_state_t *st = av_st(cfg);
-    uint32_t off = addr & 0x3FFu;
+static void av_ymca_write(void *board, unsigned reg, uint8_t value) {
+    av_board_state_t *st = board;
+    uint32_t off = reg & 0x3FFu;
     if ((off & 3) != 0)
         return;
     uint32_t idx = off >> 2;
@@ -109,15 +120,18 @@ static void av_ymca_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_
     if (idx >= AV_YMCA_CPUID0 && idx < AV_YMCA_CPUID0 + 4)
         return; // straps are inputs
     st->ymca_regs[idx] = (uint8_t)((value >> 7) & 1);
-    LOG(3, "YMCA write $%03X = %d (pc=%08X)", off, st->ymca_regs[idx], cpu_get_pc(cfg->cpu));
+    LOG(3, "YMCA write $%03X = %d (pc=%08X)", off, st->ymca_regs[idx], cpu_get_pc(st->cfg->cpu));
     // A bank's ten bits are written boundary first and Sz2 last (the ROM's
     // split and merge passes), so its last write moves the bank.
     for (int b = 0; b < AV_YMCA_BANK_COUNT; b++)
         if (idx == ymca_bank_reg(b, AV_YMCA_BDRY_BITS + AV_YMCA_SIZE_BITS - 1)) {
-            av_ymca_remap(cfg);
+            av_ymca_remap(st);
             break;
         }
 }
+
+// The register file's port: the register is the window offset.
+static const reg_port8_t av_ymca_port = {.read = av_ymca_read, .write = av_ymca_write};
 
 // ============================================================
 // MUNI ($50F30000)
@@ -127,45 +141,45 @@ static void av_ymca_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_
 // bus-error so the ROM's TestForMUNI clears MUNIExists (the speed-programming
 // write in JumpIntoROM runs under a temp bus-error handler and is skipped).
 
-static uint8_t av_muni_read_access(config_t *cfg, uint32_t win_off, uint32_t addr, bool peek) {
-    (void)win_off; // this window's handler decodes from addr itself
-    av_state_t *st = av_st(cfg);
-    uint32_t off = addr & 0x3FFu;
+// The window's island offset: the bus error a missing MUNI raises is
+// reported at the island offset of the register (the island's base window;
+// the handler row this replaces reported the access's own offset, which
+// differs only for an access through the island's mirror).
+#define AV_MUNI_ISLAND_OFF 0x30000u
+
+static uint8_t av_muni_read(void *board, unsigned win_off, bool peek) {
+    av_board_state_t *st = board;
+    uint32_t off = win_off & 0x3FFu;
     uint32_t reg = off & ~3u;
-    if (reg == AV_MUNI_CONTROL && !av_board(cfg)->desc->muni_present) {
+    if (reg == AV_MUNI_CONTROL && !st->desc->muni_present) {
         if (!peek)
-            memory_signal_bus_error(addr, false);
+            memory_signal_bus_error(AV_MUNI_ISLAND_OFF + off, false);
         return 0xFF;
     }
     uint32_t v = (reg == AV_MUNI_CONTROL) ? st->muni_control : (reg == AV_MUNI_INTCNTRL) ? st->muni_intcntrl : 0;
     return be_lane8(v, off & 3);
 }
 
-static uint8_t av_muni_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    return av_muni_read_access(cfg, win_off, addr, false);
-}
-static uint8_t av_muni_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    return av_muni_read_access(cfg, win_off, addr, true);
-}
-
-static void av_muni_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)win_off; // this window's handler decodes from addr itself
-    av_state_t *st = av_st(cfg);
-    uint32_t off = addr & 0x3FFu;
+static void av_muni_write(void *board, unsigned win_off, uint8_t value) {
+    av_board_state_t *st = board;
+    uint32_t off = win_off & 0x3FFu;
     uint32_t reg = off & ~3u;
     unsigned lane = off & 3u;
     if (reg == AV_MUNI_CONTROL) {
-        if (!av_board(cfg)->desc->muni_present) {
-            memory_signal_bus_error(addr, true);
+        if (!st->desc->muni_present) {
+            memory_signal_bus_error(AV_MUNI_ISLAND_OFF + off, true);
             return;
         }
         be_lane8_set(&st->muni_control, lane, value);
-        LOG(2, "MUNI Control = $%08X (pc=%08X)", st->muni_control, cpu_get_pc(cfg->cpu));
+        LOG(2, "MUNI Control = $%08X (pc=%08X)", st->muni_control, cpu_get_pc(st->cfg->cpu));
     } else if (reg == AV_MUNI_INTCNTRL) {
         be_lane8_set(&st->muni_intcntrl, lane, value);
-        LOG(2, "MUNI IntCntrl = $%08X (pc=%08X)", st->muni_intcntrl, cpu_get_pc(cfg->cpu));
+        LOG(2, "MUNI IntCntrl = $%08X (pc=%08X)", st->muni_intcntrl, cpu_get_pc(st->cfg->cpu));
     }
 }
+
+// The latches' port: the register is the window offset.
+static const reg_port8_t av_muni_port = {.read = av_muni_read, .write = av_muni_write};
 
 // ============================================================
 // CPU-ID register ($5FFFFFFC = $A55A2830, read-only)
@@ -190,35 +204,39 @@ static void av_muni_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_
 const board_io_range_t av_io_ranges[] = {
     {0x00000, 0x02000, BOARD_DEV_VIA1, AV_VIA_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "via1", .esync = 1, .reg_shift = 9,
      .reg_mask = 15},
-    {0x02000, 0x04000, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_psc_via2_read, av_psc_via2_write, "psc_via2"},
+    {0x02000, 0x04000, AV_DEV_PSC_VIA2, AV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "psc_via2", .reg_mask = 0x1FFF},
     {0x04000, 0x08000, BOARD_DEV_SCC, AV_SCC_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scc", .reg_shift = 1,
      .reg_mask = 3},
-    {0x08000, 0x08080, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_enet_prom_read, av_enet_prom_write, "mac_prom"},
+    {0x08000, 0x08080, AV_DEV_MAC_PROM, AV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "mac_prom", .reg_mask = 0x7F},
     {0x18000, 0x18100, BOARD_DEV_SCSI96, AV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "scsi_53c96", .reg_shift = 4,
      .reg_mask = 15},
     {0x18100, 0x18200, BOARD_DEV_SCSI96, AV_IO_PENALTY, BOARD_IO_DACK, NULL, NULL, "scsi_rdma"},
-    {0x1C000, 0x1C200, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_enet_mace_read, av_enet_mace_write, "mace",
-     .peek_fn = av_enet_mace_peek},
-    {0x2A000, 0x2A200, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_new_age_read, av_new_age_write, "new_age",
-     .peek_fn = av_new_age_peek},
-    {0x2E000, 0x2E100, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_civic_clk_read, av_civic_clk_write, "clock"},
-    {0x30000, 0x30400, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_muni_read, av_muni_write, "muni", .peek_fn = av_muni_peek},
-    {0x30400, 0x30800, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_ymca_read, av_ymca_write, "ymca"},
-    {0x30800, 0x30C00, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_civic_seb_read, av_civic_seb_write, "sebastian",
-     .peek_fn = av_civic_seb_peek},
-    {0x31000, 0x33000, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_psc_reg_read, av_psc_reg_write, "psc"},
-    {0x36000, 0x38000, 0, AV_IO_PENALTY, BOARD_IO_NORMAL, av_civic_read, av_civic_write, "civic"},
+    {0x1C000, 0x1C200, AV_DEV_MACE, AV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "mace", .reg_mask = 0x1FF},
+    {0x2A000, 0x2A200, AV_DEV_NEW_AGE, AV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "new_age", .reg_mask = 0x1FF},
+    {0x2E000, 0x2E100, AV_DEV_CLOCK, AV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "clock", .reg_mask = 0xFF},
+    {0x30000, 0x30400, AV_DEV_MUNI, AV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "muni", .reg_mask = 0x3FF},
+    {0x30400, 0x30800, AV_DEV_YMCA, AV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "ymca", .reg_mask = 0x3FF},
+    {0x30800, 0x30C00, AV_DEV_SEBASTIAN, AV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "sebastian", .reg_mask = 0x3FF},
+    {0x31000, 0x33000, AV_DEV_PSC, AV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "psc", .reg_mask = 0x1FFF},
+    {0x36000, 0x38000, AV_DEV_CIVIC, AV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, "civic", .reg_mask = 0x1FFF},
     {0}, // sentinel: end == 0
 };
 
-// Bind the family device set + board tables into the shared I/O engine.
-static void av_io_bind(board_io_t *io, config_t *cfg, const av_board_desc_t *desc) {
-    m68k_board_io_install(io, cfg, &desc->common);
-    av_state_t *st = av_st(cfg);
+// Bind the devices the island decodes, each on its own port (the board's
+// own registers are bound with the table, at construction).
+static void av_io_bind(av_board_state_t *st) {
+    board_io_t *io = &st->io;
     board_io_bind_port(io, BOARD_DEV_VIA1, st->core.via1, &via_reg_port);
-    if (st->core.scc)
-        board_io_bind_port(io, BOARD_DEV_SCC, st->core.scc, &scc_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCC, st->core.scc, &scc_reg_port);
     board_io_bind_port(io, BOARD_DEV_SCSI96, st->scsi96, &scsi_53c96_reg_port);
+    board_io_bind_port(io, AV_DEV_PSC_VIA2, st->psc, &av_psc_via2_port);
+    board_io_bind_port(io, AV_DEV_PSC, st->psc, &av_psc_reg_port);
+    board_io_bind_port(io, AV_DEV_MAC_PROM, st->enet, &av_enet_prom_port);
+    board_io_bind_port(io, AV_DEV_MACE, st->enet, &av_enet_mace_port);
+    board_io_bind_port(io, AV_DEV_NEW_AGE, st->fdc, &av_new_age_port);
+    board_io_bind_port(io, AV_DEV_CLOCK, st->civic, &av_civic_clk_port);
+    board_io_bind_port(io, AV_DEV_SEBASTIAN, st->civic, &av_civic_seb_port);
+    board_io_bind_port(io, AV_DEV_CIVIC, st->civic, &av_civic_reg_port);
 }
 
 // ============================================================
@@ -244,9 +262,9 @@ void av_update_ipl(config_t *cfg, int source, bool active) {
     machine_irq_update(cfg, av_irq_routes_tbl, source, active);
 }
 
-// VIA1 interrupt line → IPL 1.
-static void av_via1_irq(void *context, bool active) {
-    av_update_ipl((config_t *)context, AV_IRQ_VIA1, active);
+// VIA1 interrupt line → IPL 1 (the board is the context).
+static void av_via1_irq(void *board, bool active) {
+    av_update_ipl(((av_board_state_t *)board)->cfg, AV_IRQ_VIA1, active);
 }
 
 // substrate.nubus_slot_irq — the PSC aggregates NuBus slot interrupts itself,
@@ -264,13 +282,10 @@ static void av_via1_irq(void *context, bool active) {
 // unpopulated"), so nothing reaches this today.  It exists so the first AV
 // declaration-ROM card does not have to discover that its /NMRQ went nowhere.
 static void av_nubus_slot_irq(config_t *cfg, int slot, bool active) {
-    av_state_t *st = (av_state_t *)cfg->machine_context;
-    if (!st || !st->psc)
-        return;
     int bit = slot - 0x9;
     if (bit < 3 || bit > 5) // only C/D/E exist on this family
         return;
-    av_psc_slot_source(st->psc, bit, active);
+    av_psc_slot_source(av_board_of(cfg)->psc, bit, active);
 }
 
 // ============================================================
@@ -294,12 +309,8 @@ static void av_nubus_slot_irq(config_t *cfg, int slot, bool active) {
 // and the next transaction's select is never issued — verified against the
 // reference CD image, where the boot hangs in SCSIComplete's phase wait with
 // the mirror driven and reaches the desktop without it.
-static void av_scsi96_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    av_state_t *st = av_st(cfg);
-    if (!st || !st->psc)
-        return;
-    av_psc_via2_source(st->psc, AV_PSC_VIA2_SCSI_CB2, active);
+static void av_scsi96_irq(void *board, bool active) {
+    av_psc_via2_source(((av_board_state_t *)board)->psc, AV_PSC_VIA2_SCSI_CB2, active);
 }
 
 // The channel-0 pump: the hardware's DREQ/DACK engine, functionally — while
@@ -319,44 +330,40 @@ static void av_scsi96_irq(void *context, bool active) {
 // DMA-mode select streams the CDB out of the same engine.  STATUS and the
 // MESSAGE phases are always the CPU's through the FIFO, so pumping there
 // would steal bytes the driver is about to read.
-static bool av_scsi_data_phase(config_t *cfg) {
-    int ph = scsi_get_bus_phase(av_st(cfg)->scsi);
+static bool av_scsi_data_phase(av_board_state_t *st) {
+    int ph = scsi_get_bus_phase(st->scsi);
     return ph == scsi_data_in || ph == scsi_data_out || ph == scsi_command;
 }
 
 static void av_scsi_pump_event(void *source, uint64_t data) {
     (void)data;
-    config_t *cfg = (config_t *)source;
-    av_state_t *st = av_st(cfg);
-    bool running = false;
-    if (st && st->psc && st->scsi96 && st->scsi) {
-        int dir = av_psc_dma_dir(st->psc, AV_PSC_DMA_SCSI);
-        // The channel being armed at all is what keeps the pump alive; a
-        // transfer that has not reached its first DREQ yet still counts.
-        running = dir >= 0;
-        bool mem_to_scsi = dir == 0;
-        int moved = 0;
-        while (dir >= 0 && moved < AV_SCSI_PUMP_MAX && av_scsi_data_phase(cfg) && scsi_53c96_dreq(st->scsi96)) {
-            uint8_t byte;
-            if (dir == 1) { // device → memory
-                byte = scsi_53c96_pdma_read8(st->scsi96);
-                if (av_psc_dma_device_in(st->psc, AV_PSC_DMA_SCSI, &byte, 1) != 1)
-                    break;
-            } else { // memory → device
-                if (av_psc_dma_device_out(st->psc, AV_PSC_DMA_SCSI, &byte, 1) != 1)
-                    break;
-                scsi_53c96_pdma_write8(st->scsi96, byte);
-            }
-            moved++;
-            dir = av_psc_dma_dir(st->psc, AV_PSC_DMA_SCSI);
+    av_board_state_t *st = source;
+    int dir = av_psc_dma_dir(st->psc, AV_PSC_DMA_SCSI);
+    // The channel being armed at all is what keeps the pump alive; a
+    // transfer that has not reached its first DREQ yet still counts.
+    bool running = dir >= 0;
+    bool mem_to_scsi = dir == 0;
+    int moved = 0;
+    while (dir >= 0 && moved < AV_SCSI_PUMP_MAX && av_scsi_data_phase(st) && scsi_53c96_dreq(st->scsi96)) {
+        uint8_t byte;
+        if (dir == 1) { // device → memory
+            byte = scsi_53c96_pdma_read8(st->scsi96);
+            if (av_psc_dma_device_in(st->psc, AV_PSC_DMA_SCSI, &byte, 1) != 1)
+                break;
+        } else { // memory → device
+            if (av_psc_dma_device_out(st->psc, AV_PSC_DMA_SCSI, &byte, 1) != 1)
+                break;
+            scsi_53c96_pdma_write8(st->scsi96, byte);
         }
-        if (moved)
-            running = true; // a pass that did work is asked again next tick
-        // Did the loop stop because the TARGET ran out?  Same rule the AMIC
-        // pump applies, and for the same reason -- this path had the identical
-        // structure and never asked.
-        scsi_53c96_dma_end_if_short(st->scsi96, moved, mem_to_scsi, av_scsi_data_phase(cfg));
+        moved++;
+        dir = av_psc_dma_dir(st->psc, AV_PSC_DMA_SCSI);
     }
+    if (moved)
+        running = true; // a pass that did work is asked again next tick
+    // Did the loop stop because the TARGET ran out?  Same rule the AMIC
+    // pump applies, and for the same reason -- this path had the identical
+    // structure and never asked.
+    scsi_53c96_dma_end_if_short(st->scsi96, moved, mem_to_scsi, av_scsi_data_phase(st));
     // Re-arm only while there is something to pump.
     //
     // This used to re-arm unconditionally, from av_construct onward, for the life
@@ -367,7 +374,7 @@ static void av_scsi_pump_event(void *source, uint64_t data) {
     // transfer exists.  Measured across the AV suite: 129,200,000 firings in
     // 1,292 s of guest time, of which 24,604 moved a byte.  One in 5,251.
     if (running)
-        scheduler_new_cpu_event(cfg->scheduler, &av_scsi_pump_event, cfg, 0, 0, (uint64_t)AV_SCSI_PUMP_NS);
+        scheduler_new_cpu_event(st->cfg->scheduler, &av_scsi_pump_event, st, 0, 0, (uint64_t)AV_SCSI_PUMP_NS);
 }
 
 // Arm the pump when the PSC's SCSI channel is touched.
@@ -386,12 +393,12 @@ static void av_scsi_pump_event(void *source, uint64_t data) {
 // pump's phase is an emulation artifact, so nothing may depend on it -- but
 // things downstream of sprint boundaries evidently do, and the cheapest way to
 // owe them nothing is never to move it.
-void av_scsi_pump_arm(void *ctx, uint32_t chan) {
+void av_scsi_pump_arm(void *board, uint32_t chan) {
     (void)chan;
-    config_t *cfg = (config_t *)ctx;
-    if (has_event(cfg->scheduler, &av_scsi_pump_event))
+    av_board_state_t *st = board;
+    if (has_event(st->cfg->scheduler, &av_scsi_pump_event))
         return; // already pumping: leave its cadence where it is
-    scheduler_new_cpu_event(cfg->scheduler, &av_scsi_pump_event, cfg, 0, 0, (uint64_t)AV_SCSI_PUMP_NS);
+    scheduler_new_cpu_event(st->cfg->scheduler, &av_scsi_pump_event, st, 0, 0, (uint64_t)AV_SCSI_PUMP_NS);
 }
 
 // The PSC's SCC transmit channels.  The ROM's LocalTalk driver (.MPP,
@@ -408,8 +415,7 @@ void av_scsi_pump_arm(void *ctx, uint32_t chan) {
 
 // Move channel `chan`'s armed memory -> device set into SCC channel
 // `scc_ch`'s data register (0 = A).
-static void av_scc_tx_deliver(config_t *cfg, int chan, unsigned scc_ch) {
-    av_state_t *st = av_st(cfg);
+static void av_scc_tx_deliver(av_board_state_t *st, int chan, unsigned scc_ch) {
     // Both sets may be armed back to back; each terminal count flips to the other.
     while (av_psc_dma_dir(st->psc, chan) == 0) {
         uint8_t buf[AV_SCC_TX_MAX];
@@ -425,11 +431,10 @@ static void av_scc_tx_deliver(config_t *cfg, int chan, unsigned scc_ch) {
 
 // The PSC's SCC-channel touch (av_psc_scc_touch): a transmit channel whose
 // set is now ready memory -> device sends it.
-void av_scc_dma_arm(void *ctx, uint32_t chan) {
+void av_scc_dma_arm(void *board, uint32_t chan) {
     (void)chan;
-    config_t *cfg = (config_t *)ctx;
-    av_scc_tx_deliver(cfg, AV_PSC_DMA_SCCB, 1);
-    av_scc_tx_deliver(cfg, AV_PSC_DMA_SCCA_TX, 0);
+    av_scc_tx_deliver(board, AV_PSC_DMA_SCCB, 1);
+    av_scc_tx_deliver(board, AV_PSC_DMA_SCCA_TX, 0);
 }
 
 // PSC bus-master DMA: guest-physical accesses through the page table
@@ -438,9 +443,8 @@ void av_scc_dma_arm(void *ctx, uint32_t chan) {
 // SCC chip INT → PSC level-4 SCCA/SCCB bits.  The chip has one INT line;
 // the ROM's SccDecode handler reads SCC RR3 to find the channel, so both
 // bits track the line.
-static void av_scc_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    av_state_t *st = av_st(cfg);
+static void av_scc_irq(void *board, bool active) {
+    av_board_state_t *st = board;
     av_psc_level_source(st->psc, AV_PSC_L4, 1, active);
     av_psc_level_source(st->psc, AV_PSC_L4, 2, active);
 }
@@ -497,7 +501,7 @@ bool av_ram_banks(const av_board_desc_t *desc, uint32_t ram, uint32_t size[AV_YM
 
 // Lay the banks into the flat image in the order YMCAMerge packs them:
 // largest first, ties in bank order.
-static void av_bank_image(av_state_t *st) {
+static void av_bank_image(av_board_state_t *st) {
     uint32_t off = 0;
     for (uint32_t sz = 16u << 20; sz >= 1u << 20; sz >>= 1)
         for (int b = 0; b < AV_YMCA_BANK_COUNT; b++)
@@ -509,7 +513,7 @@ static void av_bank_image(av_state_t *st) {
 
 // The registers' power-on layout, what @YMCASplit also programs: bank n at
 // n x 16 MB, every window 16 MB (size code 5).
-static void av_ymca_split(av_state_t *st) {
+static void av_ymca_split(av_board_state_t *st) {
     for (int b = 0; b < AV_YMCA_BANK_COUNT; b++) {
         uint32_t boundary = (uint32_t)b * 16, code = 5;
         for (int k = 0; k < AV_YMCA_BDRY_BITS; k++)
@@ -521,8 +525,7 @@ static void av_ymca_split(av_state_t *st) {
 
 // Rebuild the RAM decode from the bank registers.  Not while the ROM
 // overlay holds low memory: dropping it maps RAM (av_map_ram).
-static void av_ymca_remap(config_t *cfg) {
-    av_state_t *st = av_st(cfg);
+static void av_ymca_remap(av_board_state_t *st) {
     if (st->overlay.armed)
         return;
     m68k_board_ram_window_t w[AV_YMCA_BANK_COUNT];
@@ -541,14 +544,10 @@ static void av_ymca_remap(config_t *cfg) {
     m68k_board_ram_decode(&st->ram, w, n, NULL);
 }
 
-static void av_map_ram(config_t *cfg) {
-    av_ymca_remap(cfg);
-}
-
 // The overlay's change hook: a drop decodes the RAM.
 static void av_overlay_changed(config_t *cfg, bool armed) {
     if (!armed)
-        av_map_ram(cfg);
+        av_ymca_remap(av_board_of(cfg));
 }
 
 // ============================================================
@@ -562,35 +561,6 @@ static void av_overlay_changed(config_t *cfg, bool armed) {
 // happens before any RAM is touched.
 
 // ============================================================
-// Memory layout
-// ============================================================
-
-static void av_memory_layout(config_t *cfg) {
-    av_state_t *st = av_st(cfg);
-    const av_board_desc_t *desc = av_board(cfg)->desc;
-
-    // I/O island: the serialized window at $50F00000 plus its non-serialized
-    // alias at $50F40000, folded by the $3FFFF mirror mask.
-    board_io_fill_interface(&st->io_interface);
-    memory_map_add(cfg->memory_map, 0x50F00000u, 0x00080000u, "I/O", &st->io_interface, &st->io);
-
-    // CPU-ID register page at $5FFFF000 (the register itself is $5FFFFFFC).
-    cpuid_page_install(&st->cpuid, cfg->memory_map, AV_CPUID_VALUE);
-
-    // The RAM the YMCA decodes: a bank boundary is 7 bits of 1 MB and a
-    // window at most 16 MB, so its reach ends 144 MB up.
-    m68k_board_ram_claim(cfg, &st->ram, (128u << 20) + (16u << 20), "YMCA RAM");
-
-    // The overlay over low memory and its ROM-aperture trip-wire, as claims;
-    // its drop decodes the RAM (av_map_ram, the change hook).
-    m68k_board_overlay_init(&st->overlay, cfg, desc->common.rom_base, desc->common.rom_end, av_map_ram, "AV");
-    st->overlay.on_change = av_overlay_changed;
-    m68k_board_overlay_claim(&st->overlay);
-
-    m68k_board_overlay_arm(&av_st(cfg)->overlay);
-}
-
-// ============================================================
 // Devices the board builds (machine_build.h)
 // ============================================================
 
@@ -601,9 +571,10 @@ static void av_civic_life_load(void *self, checkpoint_t *cp) {
     av_civic_load((av_civic_t *)self, cp);
 }
 
-// A fresh machine's first picture: black (a restore loads real pixels).
+// Power-on: VRAM lost and the first picture black (a restore loads real
+// pixels), the frame clock running.
 static void part_power_on_av_civic(void *obj) {
-    av_civic_cold((av_civic_t *)obj);
+    av_civic_power_on((av_civic_t *)obj);
 }
 
 // The MACE (a mace_class object, its data the core), on PSC DMA channels 1
@@ -644,43 +615,102 @@ static const class_desc_t av_civic_class = {
 };
 
 // ============================================================
-// Substrate lifecycle
+// The board object (machine.board)
 // ============================================================
 
-// The substrate-private part after its leading overlay flag (which is
-// restored into a local and applied through av_set_overlay): YMCA and MUNI.
+// The board's block: the overlay flag, YMCA and MUNI.  The overlay flag leads
+// it; its load marks the overlay's decode stale, and a dropped overlay's RAM
+// decodes from the loaded bank registers.
 #define AV_PRIVATE_CP_FIELDS(OP, cp, st)                                                                               \
     CP_ARRAY(OP, cp, (st)->ymca_regs);                                                                                 \
     CP_FIELD(OP, cp, (st)->muni_intcntrl);                                                                             \
     CP_FIELD(OP, cp, (st)->muni_control)
 
-// The substrate-private part: the overlay flag, YMCA and MUNI.
-static void part_save_av_private(void *obj, checkpoint_t *cp) {
-    av_state_t *st = av_st((config_t *)obj);
+static void av_board_save(void *obj, checkpoint_t *cp) {
+    av_board_state_t *st = obj;
     CP_FIELD(system_write_checkpoint_data, cp, st->overlay.armed);
     AV_PRIVATE_CP_FIELDS(system_write_checkpoint_data, cp, st);
 }
 
-// Load the private part over the board as built, then the overlay (the layout
-// armed it; a post-overlay snapshot drops it).  The lines it derives are a
-// restore step (av_restore_lines).
-static void part_load_av_private(void *obj, checkpoint_t *cp) {
-    config_t *cfg = obj;
-    av_state_t *st = av_st(cfg);
+static void av_board_load(void *obj, checkpoint_t *cp) {
+    av_board_state_t *st = obj;
     bool overlay = true;
     CP_FIELD(system_read_checkpoint_data, cp, overlay);
     AV_PRIVATE_CP_FIELDS(system_read_checkpoint_data, cp, st);
-    if (!overlay)
-        av_set_overlay(cfg, false);
+    m68k_board_overlay_loaded(&st->overlay, overlay);
+    av_ymca_remap(st); // nothing while the overlay holds low memory
 }
 
-static const object_life_t av_board_life = {.save = part_save_av_private, .load = part_load_av_private};
+// Power-on: the bank registers come up split (what @YMCASplit also
+// programs).
+static void av_board_power_on(void *obj) {
+    av_ymca_split(obj);
+}
+
+static const object_life_t av_board_life = {
+    .save = av_board_save, .load = av_board_load, .power_on = av_board_power_on};
+
+// Built by the engine (machine_build.h): the board's own decode -- the
+// installed RAM as its banks, the I/O island (serialized at $50F00000, its
+// non-serialized alias at $50F40000, folded by the $3FFFF mirror mask) with
+// YMCA and MUNI on it, the CPU-ID page at $5FFFF000 (the register itself is
+// $5FFFFFFC), the RAM claim, and the armed ROM-aperture trip-wire; and the
+// PSC channel-0 pump's event (registered, not armed: av_scsi_pump_arm()
+// starts it when the guest programs the PSC's SCSI channel, and it stops
+// itself when the channel goes idle).  The devices it decodes are its
+// peers, joined by the family's connect.
+static void *av_board_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    av_board_state_t *st = calloc(1, sizeof(*st));
+    if (!st) {
+        LOG(0, "Error: out of memory allocating the board state for %s", cfg->machine->name);
+        return NULL;
+    }
+    const av_board_desc_t *desc = ((const av_board_t *)cfg->machine->board)->desc;
+    st->cfg = cfg;
+    st->desc = desc;
+    // The installed RAM as the board's banks
+    if (!av_ram_banks(desc, cfg->ram_size, st->bank_size)) {
+        LOG(0, "Error: %u MB is no SIMM population of the %s", cfg->ram_size >> 20, cfg->machine->name);
+        free(st);
+        return NULL;
+    }
+    av_bank_image(st);
+    scheduler_new_event_type(cfg->scheduler, st, "scsi_pump", &av_scsi_pump_event);
+    m68k_board_io_install(&st->io, cfg, &desc->common);
+    board_io_bind_port(&st->io, AV_DEV_MUNI, st, &av_muni_port);
+    board_io_bind_port(&st->io, AV_DEV_YMCA, st, &av_ymca_port);
+    board_io_fill_interface(&st->io_interface);
+    memory_map_add(cfg->memory_map, 0x50F00000u, 0x00080000u, "I/O", &st->io_interface, &st->io);
+    cpuid_page_install(&st->cpuid, cfg->memory_map, AV_CPUID_VALUE);
+    // The RAM the YMCA decodes: a bank boundary is 7 bits of 1 MB and a
+    // window at most 16 MB, so its reach ends 144 MB up.
+    m68k_board_ram_claim(cfg, &st->ram, (128u << 20) + (16u << 20), "YMCA RAM");
+    // The overlay over low memory and its ROM-aperture trip-wire, as claims;
+    // its drop decodes the RAM (the change hook).
+    m68k_board_overlay_init(&st->overlay, cfg, desc->common.rom_base, desc->common.rom_end, NULL, "AV");
+    st->overlay.on_change = av_overlay_changed;
+    m68k_board_overlay_claim(&st->overlay);
+    m68k_board_overlay_arm(&st->overlay);
+    return st;
+}
+static void av_board_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
+}
+static const object_build_ops_t av_board_build = {.construct = av_board_construct, .destroy = av_board_destroy};
 
 static const class_desc_t av_board_class = {
+    .build = &av_board_build,
     .name = "av_board",
     .doc = "The AV Quadras' decoder (YMCA, MUNI): the RAM decode, the ROM overlay and the CPU-ID page",
     .life = &av_board_life,
 };
+
+// ============================================================
+// Substrate lifecycle
+// ============================================================
 
 // The machine's objects, in the order they are built (machine_build.h): the
 // 68k core with the single VIA (there is no VIA2 chip on this platform), the
@@ -691,8 +721,22 @@ static const class_desc_t av_board_class = {
 static void av_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const av_board_t *board = (const av_board_t *)p->profile->board;
-    m68k_board_core_children(e, p, &board->desc->common, 0);
-    object_emit_with(e, "board", &av_board_class, &machine_board_build_ops, 0, NULL);
+    // VIA1 on exact-rational phi2: the integer divisor rounds, and on this
+    // substrate that rounding is not negligible -- the 840AV lands 0.12%
+    // fast, the 660AV 0.27% slow.  via_set_exact_clock installs ticks =
+    // cycles x 783360/cpu_hz reduced, which is what the PowerPC families
+    // already do.  Its idle input levels are its parameters.  Port A: PA0/PA1
+    // are the POST CheckLoopBack burn-in probe -- held at differing levels so
+    // no jumper is detected (PA0 high, PA1 low); PA2 and PA5 low; PA7
+    // vSCCWrReq idles high (no SCC request).  Port B: PB3 is Cuda TREQ
+    // (active-low, idle high).  CA1 (60 Hz) and the Cuda CB1/CB2 lines idle
+    // high -- the VIA's own power-on state.
+    const m68k_core_vias_t vias = {
+        .via1_strap_low = {0x26, 0},
+          .exact_clock = true
+    };
+    m68k_board_core_children_vias(e, p, &board->desc->common, 0, &vias);
+    object_emit_child(e, "board", &av_board_class, NULL);
     // The PSC interrupt controller + DMA engine (VIA2 window, L3-L6,
     // sndPhase, the 7 channels)
     object_emit_child_at(e, "board", "psc", &av_psc_class, NULL);
@@ -727,28 +771,27 @@ static void av_children(const void *params, struct object_emit *e) {
                           &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->opts});
 }
 
-// The board's own work once its devices exist: the typed pointers, the board
-// chips moved to their places, VIA1's straps, the RAM banks, the bus
-// resolver, the island and the memory layout, NuBus.
-static void *av_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
-    const av_board_t *board = av_board(cfg);
-    const av_board_desc_t *desc = board->desc;
-    av_state_t *st = calloc(1, sizeof(*st));
-    if (!st) {
-        LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return NULL;
-    }
-    cfg->machine_context = st;
+// The machine's connections, the lowest common ancestor of the board and its
+// peers: the board's pointers to the devices it decodes and wires, the board
+// chips moved to their places, the CPU MMU's strap, the island's devices,
+// the CIVIC's VRAM and low register alias, the 68k core's wiring (the SCC and
+// VIA1 reach the PSC's levels, VIA1 drives the Cuda), the Cuda on VIA1
+// keeping the RTC, the PSC's hooks into the DSP, the 53C96, the SCC and the
+// MACE, the MACE's AAUI cable, the digitizer on Cuda's I2C bus, the New Age
+// on its drive, and the cold-boot IRQ state.
+static void av_connect(struct object *self, config_t *cfg) {
+    av_board_state_t *st = machine_built_child(cfg, self, "board");
+    const av_board_desc_t *desc = st->desc;
     m68k_board_core_construct(cfg, self, &st->core);
+    g_uncached_read_cycles = desc->uncached_read_cycles;
     st->psc = machine_built_child(cfg, self, "psc");
-    st->singer = machine_built_child(cfg, machine_built_node(cfg, self, "psc"), "sound");
-    st->dsp = machine_built_child(cfg, self, "dsp");
+    av_singer_t *singer = machine_built_child(cfg, machine_built_node(cfg, self, "psc"), "sound");
+    av_dsp_t *dsp = machine_built_child(cfg, self, "dsp");
     st->cuda = machine_built_child(cfg, self, "cuda");
     st->enet = machine_built_child(cfg, self, "ethernet");
     st->civic = machine_built_child(cfg, self, "display");
-    st->vdc = machine_built_child(cfg, self, "digitizer");
-    st->floppy = machine_built_child(cfg, self, "floppy");
+    av_vdc_t *vdc = machine_built_child(cfg, self, "digitizer");
+    struct floppy *floppy = machine_built_child(cfg, self, "floppy");
     st->fdc = machine_built_child(cfg, self, "fdc");
     st->scsi = machine_built_child(cfg, self, "scsi");
     st->scsi96 = scsi_controller(st->scsi);
@@ -760,100 +803,47 @@ static void *av_construct(struct object *self, const void *params, config_t *cfg
     struct object *i2c = machine_built_node(cfg, self, "i2c");
     machine_node_move(i2c, cuda_object(st->cuda), NULL);
     machine_node_move(machine_built_node(cfg, self, "digitizer"), i2c, NULL);
-    machine_node_move(machine_built_node(cfg, self, "fdc"), floppy_object(st->floppy), NULL);
-
-    g_uncached_read_cycles = desc->uncached_read_cycles;
-    // Exact-rational phi2: the integer divisor rounds, and on this substrate
-    // that rounding is not negligible -- the 840AV lands 0.12% fast, the
-    // 660AV 0.27% slow.  via_set_exact_clock installs ticks = cycles x
-    // 783360/cpu_hz reduced, which is what the PowerPC families already do.
-    via_t *via1 = st->core.via1;
-    via_set_exact_clock(via1, cfg->machine->freq);
-    // VIA1 idle input levels.  Port A: PA0/PA1 are the POST CheckLoopBack
-    // burn-in probe -- held at differing levels so no jumper is detected;
-    // PA7 vSCCWrReq idles high (no SCC request).
-    via_input(via1, 0, 0, 1);
-    via_input(via1, 0, 1, 0);
-    via_input(via1, 0, 2, 0);
-    via_input(via1, 0, 5, 0);
-    via_input(via1, 0, 7, 1);
-    // Port B: PB3 is Cuda TREQ (active-low, idle high).  CA1 (60 Hz) and the
-    // Cuda CB1/CB2 lines idle high -- the VIA's own power-on state.
-    via_input(via1, 1, 3, 1);
-
-    // The installed RAM as the board's banks; the registers start split.
-    if (!av_ram_banks(desc, cfg->ram_size, st->bank_size)) {
-        LOG(0, "Error: %u MB is no SIMM population of the %s", cfg->ram_size >> 20, cfg->machine->name);
-        return NULL;
-    }
-    av_bank_image(st);
-    av_ymca_split(st);
-
-    // The PSC channel-0 pump (the hardware's DREQ/DACK engine).  Registered,
-    // not armed: av_scsi_pump_arm() starts it when the guest programs the
-    // PSC's SCSI channel, and it stops itself when the channel goes idle.
-    scheduler_new_event_type(cfg->scheduler, cfg, "scsi_pump", &av_scsi_pump_event);
-
+    machine_node_move(machine_built_node(cfg, self, "fdc"), floppy_object(floppy), NULL);
     // The CPU's MMU: RAM decoded up to the ROM base, so RAM-sizing probes
     // above installed memory read $FF, not bus-error (no timeout window).
     m68k_board_strap_mmu(cfg, desc->common.rom_base, desc->common.rom_base, 0);
-
-    // Bind the I/O island + CPU-ID + ROM aperture, then arm the overlay;
-    // VRAM pages + the $50036000 CIVIC alias layer over the flat map.
-    av_io_bind(&st->io, cfg, desc);
-    av_memory_layout(cfg);
+    // The island's devices; VRAM pages + the $50036000 CIVIC alias layer
+    // over the flat map.
+    av_io_bind(st);
     av_civic_install_memory(cfg, st->civic);
-
-    board_io_validate(&st->io, cfg->machine->id);
-    cfg->debugger = debug_init();
-    return st;
-}
-
-// The 68k core's wiring (the SCC and VIA1 reach the PSC's levels, VIA1 drives
-// the Cuda), the Cuda on VIA1 keeping the RTC, the PSC's hooks into the DSP,
-// the 53C96, the SCC and the MACE, the MACE's AAUI cable, the digitizer on
-// Cuda's I2C bus, the New Age on its drive, the restore step and the
-// cold-boot IRQ state.
-static void av_connect(struct object *self, config_t *cfg) {
-    (void)self;
-    av_state_t *st = av_st(cfg);
     // VIA1's port B carries the Cuda handshake (PB3 TREQ in, PB4 BYTEACK
     // out, PB5 TIP out) and its shift register Cuda's command bytes
-    m68k_board_core_connect(cfg, &st->core, &(m68k_board_wiring_t){.scc_irq = av_scc_irq, .via1_irq = av_via1_irq});
+    m68k_board_core_connect(cfg, &st->core,
+                            &(m68k_board_wiring_t){.scc_irq = av_scc_irq, .via1_irq = av_via1_irq, .board = st});
     machine_connect_cuda_via1(st->cuda, st->core.via1, st->core.rtc);
-    pulse_connect(av_psc_dsp(st->psc), av_dsp_overrun_hook, st->dsp);
-    line_connect(scsi_53c96_irq_line(st->scsi96), av_scsi96_irq, cfg, NULL);
+    pulse_connect(av_psc_dsp(st->psc), av_dsp_overrun_hook, dsp);
+    av_dsp_connect(dsp, st->psc);
+    av_singer_set_dsp(singer, dsp);
+    line_connect(scsi_53c96_irq_line(st->scsi96), av_scsi96_irq, st, NULL);
     // The HAL polls PSC-VIA2 IFR bit 0 for the chip's DREQ (see psc.c).
     *av_psc_dreq(st->psc) = scsi_53c96_dreq_line(st->scsi96);
-    pulse_connect(av_psc_scsi_touch(st->psc), av_scsi_pump_arm, cfg);
-    pulse_connect(av_psc_scc_touch(st->psc), av_scc_dma_arm, cfg);
+    pulse_connect(av_psc_scsi_touch(st->psc), av_scsi_pump_arm, st);
+    pulse_connect(av_psc_scc_touch(st->psc), av_scc_dma_arm, st);
     av_enet_connect(st->enet, st->psc, machine_find_role("appletalk", 0));
-    av_vdc_attach_cuda(st->vdc, st->cuda);
-    av_new_age_attach(st->fdc, st->floppy);
+    av_civic_connect(st->civic, st->psc, vdc);
+    av_vdc_connect(vdc, st->cuda, st->civic);
+    av_new_age_attach(st->fdc, floppy, st->psc);
+    board_io_validate(&st->io, cfg->machine->id);
+    cfg->debugger = debug_init();
     machine_irq_cold_reset(cfg);
 }
 
-// The family's state
-static void av_destroy(void *state, config_t *cfg) {
-    if (cfg->machine_context == state)
-        cfg->machine_context = NULL;
-    free(state);
-}
-
-static const object_build_ops_t av_build = {
-    .children = av_children, .construct = av_construct, .connect = av_connect, .destroy = av_destroy};
+static const object_build_ops_t av_build = {.children = av_children, .connect = av_connect};
 
 // A power cycle's power-on-only half (machine_profile.h): Cuda stays
-// powered, but the host side of its VIA1 handshake went down under it, and
-// YMCA's bank registers return to their power-on layout.
+// powered, but the host side of its VIA1 handshake went down under it.  (The
+// CIVIC's VRAM and YMCA's bank registers are their objects' power-on.)
 static void av_power_on(config_t *cfg) {
-    cuda_host_power_cycle(av_st(cfg)->cuda);
-    av_civic_power_on(av_st(cfg)->civic); // Civic's VRAM goes with main RAM
-    av_ymca_split(av_st(cfg)); // the bank registers come up split
+    cuda_host_power_cycle(av_board_of(cfg)->cuda);
 }
 
 static void av_bus_reset(config_t *cfg) {
-    av_state_t *st = av_st(cfg);
+    av_board_state_t *st = av_board_of(cfg);
     // Overlay re-arms; the 040's own MMU is reset by cpu_hardware_reset_040.
     m68k_board_overlay_arm(&st->overlay);
     av_civic_reset(st->civic); // sync off until the ROM re-enables video
@@ -872,17 +862,16 @@ static void av_bus_reset(config_t *cfg) {
 // VBL tick: VIA1 CA1 pulse (60 Hz reference) + the PSC's own 60.15 Hz
 // level-6 source.
 static void av_trigger_vbl(config_t *cfg) {
-    av_state_t *st = av_st(cfg);
+    av_board_state_t *st = av_board_of(cfg);
     via_pulse_c(st->core.via1, 0, 0); // VBL: CA1 low then high
-    if (st && st->psc)
-        av_psc_tick60(st->psc);
+    av_psc_tick60(st->psc);
     nubus_tick_vbl(cfg);
 }
 
 // Primary display: the CIVIC scanout (substrate .display hook).
 static struct display *av_display(config_t *cfg) {
-    av_state_t *st = av_st(cfg);
-    return (st && st->civic) ? av_civic_display(st->civic) : NULL;
+    av_board_state_t *st = av_board_of(cfg); // none before the board is built
+    return st ? av_civic_display(st->civic) : NULL;
 }
 
 // CIVIC's built-in video as a display device.  Its monitor strap is fixed at
@@ -918,7 +907,7 @@ static bool civic_monitor_sense(const char *id, uint8_t *out) {
          .record = {0x00, (board), 0x80, 0xB1, 0xB1, 0x06, 0, 0},                                                      \
          .modes = {{1, 0x80}, {2, 0x81}, {4, 0x82}, {8, 0x83}, {16, 0x84}, {32, 0x85}}},                               \
         {0},                                                                                                           \
-}
+    }
 static const builtin_startup_t q840av_startup[] = CIVIC_STARTUP(0x3D);
 static const builtin_startup_t q660av_startup[] = CIVIC_STARTUP(0x50);
 
@@ -951,11 +940,3 @@ const machine_substrate_t av_substrate = {
     MAC_SUBSTRATE_MEDIA_STD,
     .display = av_display,
 };
-
-// Public overlay control for checkpoint restore / tests.
-void av_set_overlay(config_t *cfg, bool on) {
-    if (on)
-        m68k_board_overlay_arm(&av_st(cfg)->overlay);
-    else
-        m68k_board_overlay_drop(&av_st(cfg)->overlay);
-}

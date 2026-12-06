@@ -67,4 +67,7 @@ __attribute__((weak)) const object_build_ops_t av_singer_build_ops = {0};
 __attribute__((weak)) void av_singer_set_psc(struct av_singer *s, struct av_psc *psc) {
     (void)s, (void)psc;
 }
+__attribute__((weak)) void av_singer_start_frames(struct av_singer *s) {
+    (void)s;
+}
 #endif

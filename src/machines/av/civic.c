@@ -96,6 +96,10 @@ struct av_civic {
 
     // --- pointers and construction parameters (not checkpointed) ---
     config_t *cfg;
+    // Peers (av_civic_connect): the PSC its slot line (VBL, VDC field) is a
+    // source of, and the digitizer its VDCClk gate clocks.
+    av_psc_t *psc;
+    av_vdc_t *vdc;
     // The monitor strapped on the sense lines (the build's built-in
     // monitor): 6 = Hi-Res 640x480, 7 = nothing connected.
     uint8_t sense;
@@ -109,10 +113,6 @@ struct av_civic {
     rgba8_t disp_clut[256]; // derived CLUT the display consumes
     memory_interface_t lo_iface; // the $50036000 register alias
 };
-
-static inline av_civic_t *civic_of(config_t *cfg) {
-    return ((av_state_t *)cfg->machine_context)->civic;
-}
 
 // ============================================================
 // Monitor sense
@@ -391,9 +391,7 @@ static void civic_update_display(av_civic_t *cv) {
 // VDCInt), so the line is the OR of the two latches with independent acks.
 
 static void civic_update_slot_line(av_civic_t *cv) {
-    av_state_t *st = (av_state_t *)cv->cfg->machine_context;
-    if (st && st->psc)
-        av_psc_slot_source(st->psc, AV_PSC_SINT_VBL, cv->vbl_flag || cv->vdc_flag);
+    av_psc_slot_source(cv->psc, AV_PSC_SINT_VBL, cv->vbl_flag || cv->vdc_flag);
 }
 
 static void civic_set_vbl(av_civic_t *cv, bool active) {
@@ -473,14 +471,11 @@ static void civic_slot_write(av_civic_t *cv, uint32_t off, uint8_t value) {
             cv->vdc_armed = true;
         }
         break;
-    case SLOT_VDCCLK: {
+    case SLOT_VDCCLK:
         // The capture-engine gate (1 = clock off); the digitizer model
         // tracks transitions for the host camera lifecycle.
-        av_state_t *st = (av_state_t *)cv->cfg->machine_context;
-        if (st && st->vdc)
-            av_vdc_clock_gate(st->vdc, bit != 0);
+        av_vdc_clock_gate(cv->vdc, bit != 0);
         break;
-    }
     case SLOT_ENABLE:
         // The ROM's video enable after /RESET: scan VRAM again.
         if (bit) {
@@ -525,15 +520,24 @@ void av_civic_vdc_field(av_civic_t *cv) {
     }
 }
 
-uint8_t av_civic_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    (void)win_off; // this window's handler decodes from addr itself
-    return civic_slot_read(civic_of(cfg), addr & 0x1FFFu);
+uint8_t av_civic_read(av_civic_t *cv, uint32_t off) {
+    return civic_slot_read(cv, off & 0x1FFFu);
 }
 
-void av_civic_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)win_off; // this window's handler decodes from addr itself
-    civic_slot_write(civic_of(cfg), addr & 0x1FFFu, value);
+void av_civic_write(av_civic_t *cv, uint32_t off, uint8_t value) {
+    civic_slot_write(cv, off & 0x1FFFu, value);
 }
+
+// The serial registers' port: the register is the window offset; a read has
+// no side effects.
+static uint8_t civic_port_read(void *chip, unsigned reg, bool peek) {
+    (void)peek;
+    return av_civic_read(chip, reg);
+}
+static void civic_port_write(void *chip, unsigned reg, uint8_t value) {
+    av_civic_write(chip, reg, value);
+}
+const reg_port8_t av_civic_reg_port = {.read = civic_port_read, .write = civic_port_write};
 
 // --- The $50036000 register alias (own region, byte-decomposed here) ---
 
@@ -567,10 +571,8 @@ static void civic_lo_write32(void *ctx, uint32_t off, uint32_t value) {
 // Sebastian RAMDAC
 // ============================================================
 
-static uint8_t av_civic_seb_read_access(config_t *cfg, uint32_t win_off, uint32_t addr, bool peek) {
-    (void)win_off; // this window's handler decodes from addr itself
-    av_civic_t *cv = civic_of(cfg);
-    uint32_t reg = (addr & 0xFFu) >> 4;
+static uint8_t av_civic_seb_read_access(av_civic_t *cv, uint32_t off, bool peek) {
+    uint32_t reg = (off & 0xFFu) >> 4;
     int bank = (cv->seb_pcbr >> 6) & 1;
     switch (reg) {
     case 0: // address register
@@ -587,17 +589,15 @@ static uint8_t av_civic_seb_read_access(config_t *cfg, uint32_t win_off, uint32_
     }
 }
 
-uint8_t av_civic_seb_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    return av_civic_seb_read_access(cfg, win_off, addr, false);
+uint8_t av_civic_seb_read(av_civic_t *cv, uint32_t off) {
+    return av_civic_seb_read_access(cv, off, false);
 }
-uint8_t av_civic_seb_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    return av_civic_seb_read_access(cfg, win_off, addr, true);
+uint8_t av_civic_seb_peek(av_civic_t *cv, uint32_t off) {
+    return av_civic_seb_read_access(cv, off, true);
 }
 
-void av_civic_seb_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)win_off; // this window's handler decodes from addr itself
-    av_civic_t *cv = civic_of(cfg);
-    uint32_t reg = (addr & 0xFFu) >> 4;
+void av_civic_seb_write(av_civic_t *cv, uint32_t off, uint8_t value) {
+    uint32_t reg = (off & 0xFFu) >> 4;
     int bank = (cv->seb_pcbr >> 6) & 1;
     switch (reg) {
     case 0:
@@ -634,20 +634,36 @@ void av_civic_seb_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t 
 // Pure write-latches; the PUMA ID probe reads EndeavorM bit-serially and a
 // Clifton answers all ones — return $FF so a 660AV detects Clifton.
 
-uint8_t av_civic_clk_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    (void)win_off; // this window's handler decodes from addr itself
-    (void)cfg;
-    (void)addr;
+uint8_t av_civic_clk_read(av_civic_t *cv, uint32_t off) {
+    (void)cv;
+    (void)off;
     return 0xFF;
 }
 
-void av_civic_clk_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)win_off; // this window's handler decodes from addr itself
-    av_civic_t *cv = civic_of(cfg);
-    uint32_t reg = (addr & 0xFFu) >> 4;
+void av_civic_clk_write(av_civic_t *cv, uint32_t off, uint8_t value) {
+    uint32_t reg = (off & 0xFFu) >> 4;
     if (reg < 3)
         cv->clk_reg[reg] = value;
 }
+
+// Sebastian's port (an inspection takes no step of the RGBA phase) and the
+// clock latches' port: the register is the window offset.
+static uint8_t seb_port_read(void *chip, unsigned reg, bool peek) {
+    return av_civic_seb_read_access(chip, reg, peek);
+}
+static void seb_port_write(void *chip, unsigned reg, uint8_t value) {
+    av_civic_seb_write(chip, reg, value);
+}
+const reg_port8_t av_civic_seb_port = {.read = seb_port_read, .write = seb_port_write};
+
+static uint8_t clk_port_read(void *chip, unsigned reg, bool peek) {
+    (void)peek;
+    return av_civic_clk_read(chip, reg);
+}
+static void clk_port_write(void *chip, unsigned reg, uint8_t value) {
+    av_civic_clk_write(chip, reg, value);
+}
+const reg_port8_t av_civic_clk_port = {.read = clk_port_read, .write = clk_port_write};
 
 // ============================================================
 // Memory installation
@@ -717,21 +733,12 @@ av_civic_t *av_civic_init(config_t *cfg) {
     civic_update_display(cv);
 
     scheduler_new_event_type(cfg->scheduler, cv, "frame", &civic_frame_event);
-    // The frame event re-arms itself, so it is always in a checkpoint's
-    // queue: a restore replaces this one with it.
-    scheduler_new_cpu_event(cfg->scheduler, &civic_frame_event, cv, 0, 0, AV_CIVIC_FRAME_NS);
 
     cv->fb_node = (display_fb_node_t){.owner = cv, .resolve = civic_fb_resolve, .base = civic_fb_base};
     cv->video_node = display_attach_video_node(&cv->fb_node, "Video (CIVIC)");
 
     LOG(1, "CIVIC init (Hi-Res 640x480 monitor, 2 MB VRAM)");
     return cv;
-}
-
-// Cold boot scans out black, not the white an all-zero 1 bpp buffer gives
-// (a fresh machine only: a restore loads real pixels instead).
-void av_civic_cold(av_civic_t *cv) {
-    display_blank_raster(&cv->display);
 }
 
 // Load a saved CIVIC over one as built: registers and VRAM, then the views
@@ -747,24 +754,30 @@ void av_civic_load(av_civic_t *cv, checkpoint_t *cp) {
     civic_compose(cv);
 }
 
-// Power cycle (av_power_on, before the /RESET): VRAM is lost, so the
-// graphics plane comes up black instead of showing the last session's
-// picture until the ROM redraws it.
+// Power-on (a new machine, and a power cycle before the /RESET): VRAM is
+// lost, so the graphics plane comes up black -- not the white an all-zero
+// 1 bpp buffer gives, nor the last session's picture until the ROM redraws
+// it -- and the frame clock runs.  The frame event re-arms itself, so a
+// power cycle keeps its phase, and a load takes it from the checkpointed
+// queue.
 void av_civic_power_on(av_civic_t *cv) {
-    if (!cv)
-        return;
     memset(cv->vram, 0, AV_CIVIC_VRAM_SIZE);
     civic_update_display(cv);
     display_blank_raster(&cv->display);
     cv->display.fb_dirty = true;
+    if (!has_event(cv->cfg->scheduler, &civic_frame_event))
+        scheduler_new_cpu_event(cv->cfg->scheduler, &civic_frame_event, cv, 0, 0, AV_CIVIC_FRAME_NS);
+}
+
+void av_civic_connect(av_civic_t *cv, av_psc_t *psc, av_vdc_t *vdc) {
+    cv->psc = psc;
+    cv->vdc = vdc;
 }
 
 // /RESET: the registers and VRAM are left as they are (not modelled as
 // cleared), but the timing generator comes up with sync off, so the display
 // shows black -- not the old VRAM picture -- until the ROM re-enables video.
 void av_civic_reset(av_civic_t *cv) {
-    if (!cv)
-        return;
     cv->blanked = true;
     civic_update_display(cv);
     cv->display.fb_dirty = true;

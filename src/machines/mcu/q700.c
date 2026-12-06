@@ -55,20 +55,16 @@
 // Board hooks (mcu_board_t)
 // ============================================================
 
-// Model sense on VIA1 PA from the board descriptor ($C0: the ROM's identify
-// table matches PA & $56 == $40 for the Q700) plus the PA0 diagnostic strap;
-// the VIA1/VIA2 lines idle (Q700 VIA2 PA exposes D, E/PDS, video, Ethernet).
-static void q700_straps(config_t *cfg) {
-    const mcu_board_t *board = (const mcu_board_t *)cfg->machine->board;
-    quadra040_idle_lines(cfg, board->desc->via1_pa_model | 1u);
-}
+// Model sense on VIA1 PA comes from the board descriptor ($C0: the ROM's
+// identify table matches PA & $56 == $40 for the Q700) plus the PA0
+// diagnostic strap, VIA1's parameters (mcu_children); the VIA1/VIA2 lines
+// idle high (Q700 VIA2 PA exposes D, E/PDS, video, Ethernet).
 
 // The Q700 bit-bangs the classic RTC on VIA1, and its ADB transceiver hangs
 // off VIA1's shift register and PB4-5.
-static void q700_wire(config_t *cfg) {
-    quadra040_t *q = quadra040_st(cfg);
-    machine_connect_rtc_via1(q->core.rtc, q->core.via1);
-    machine_connect_adb_via1(q->adb, q->core.via1);
+static void q700_wire(mcu_board_state_t *b) {
+    machine_connect_rtc_via1(b->q.core.rtc, b->q.core.via1);
+    machine_connect_adb_via1(b->q.adb, b->q.core.via1);
 }
 
 // ============================================================
@@ -104,7 +100,6 @@ static const mcu_board_t q700_board = {
     .desc = &q700_board_desc,
     .via1_pa = quadra040_via1_pa, // VIA1's SR: ADB reads it itself (BUG-004, glue.h)
     .via1_pb = quadra040_via1_pb,
-    .straps = q700_straps,
     .wire = q700_wire,
 };
 

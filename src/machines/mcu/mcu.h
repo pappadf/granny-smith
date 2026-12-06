@@ -88,7 +88,7 @@ typedef struct mcu_board_desc {
     // fact: it idles HIGH for a normal boot, and driving it low sends the
     // ROM into its serial test manager (an endless SCC poll at $40847BFx
     // with no fault, observed during Q700 bring-up).  The boards raise it on
-    // top of this field (quadra040_idle_lines(cfg, via1_pa_model | 1)).
+    // top of this field (their straps: via1_pa_model | 1).
     uint8_t via1_pa_model;
     uint8_t dafb_version; // DAFB_Test bits 11:9 (0 = Q700/Q900, 3 = Q950 "DAFB 3")
     bool has_ac842a; // AC842a RAMDAC (PCBR1 + x555 16-bit mode; Q950 only)
@@ -107,36 +107,39 @@ typedef struct mcu_board_desc {
 #define MCU_BOARD_COMMON(io_ranges_) M68K040_BOARD_COMMON("MCU+DAFB", io_ranges_)
 
 // Per-machine hooks + data, named by hw_profile_t.board.
+struct mcu_board_state;
 typedef struct mcu_board {
     const mcu_board_desc_t *desc;
-    // VIA1's port receivers (NULL: unconnected -- the towers' VIA1 is
-    // Caboose's, connected by their `wire`)
-    void (*via1_pa)(void *context, uint8_t level, uint8_t changed);
-    void (*via1_pb)(void *context, uint8_t level, uint8_t changed);
+    // VIA1's port receivers, their context the board (NULL: unconnected --
+    // the towers' VIA1 is Caboose's, connected by their `wire`)
+    void (*via1_pa)(void *board, uint8_t level, uint8_t changed);
+    void (*via1_pb)(void *board, uint8_t level, uint8_t changed);
     // A tower (Q900/Q950): the external SCSI bus with its second 53C96, the
     // Caboose, and the SCC and SWIM behind their IOPs (the SWIM IOP drives
     // ADB); else the Q700's direct chips and VIA ADB transceiver.
     bool tower;
-    void (*straps)(config_t *cfg); // the board's straps and idle input lines (construct)
-    void (*wire)(config_t *cfg); // the board's own connections (connect)
+    void (*wire)(struct mcu_board_state *b); // the board's own connections (the family's connect)
     // SCC chip IRQ callback override (NULL → m68k_board_scc_irq).  The towers
     // OR the SCC chip INT with the SCC IOP host INT onto the level-4 source,
-    // so they intercept the chip line here.
-    void (*scc_irq)(void *context, bool active);
+    // so they intercept the chip line here.  Its context is the board.
+    void (*scc_irq)(void *board, bool active);
     // 53C96 INT override (NULL -> quadra040_scsi96_irq): the towers wire-OR
-    // both chips' onto VIA2 CB2.
-    void (*scsi96_irq)(void *context, bool active);
+    // both chips' onto VIA2 CB2.  Its context is the board.
+    void (*scsi96_irq)(void *board, bool active);
 } mcu_board_t;
 
-// Unified MCU-family machine state.
-typedef struct mcu_state {
-    quadra040_t q; // the shared 040 Quadra device block -- first, for quadra040_st()
+// The MCU board's state (machine.board, class mcu_board): the 040 boards'
+// shared part, the Orwell's registers and the bank map they drive, the
+// towers' wired-OR latches, and the board's pointers to the towers' peers.
+typedef struct mcu_board_state {
+    quadra040_t q; // the 040 boards' shared part -- first, for quadra040_of()
+    const mcu_board_t *board; // the profile's board
 
-    // --- Tower (Q900/Q950) devices — NULL on the Q700 ---
+    // --- Tower (Q900/Q950) peers -- NULL on the Q700 (the family's connect) ---
     struct egret *caboose; // Egret-protocol system manager ("Caboose" firmware)
     struct iop *scc_iop; // SCC behind an Apple PIC/IOP at island $C000
     struct iop *swim_iop; // SWIM/ADB behind the second IOP at island $1E000
-    struct scsi *scsi2; // the external SCSI bus (machine.scsi2), its 53C96 scsi96_ext
+    struct scsi *scsi2; // the external SCSI bus (machine.scsi[1]), its 53C96 scsi96_ext
     struct scsi_53c96 *scsi96_ext; // second 53C96 — external bus (regs $F402, pdma $F502)
     uint8_t scc_irq_or; // level-4 requesters: bit0 = SCC chip, bit1 = SCC IOP host INT
     uint8_t scsi_irq_or; // VIA2 CB2 requesters: bit0 = internal 53C96, bit1 = external
@@ -149,12 +152,7 @@ typedef struct mcu_state {
     uint32_t bank_image_off[ORWELL_MAX_BANKS]; // where the bank lives in the flat RAM image
     int bank_count; // populated banks
     m68k_board_ram_t ram; // the RAM decode's claim (m68k_board.h)
-} mcu_state_t;
-
-// The MCU family's machine state (cfg->machine_context).
-static inline mcu_state_t *mcu_st(config_t *cfg) {
-    return (mcu_state_t *)cfg->machine_context;
-}
+} mcu_board_state_t;
 
 // The one MCU-family substrate; q700/q900/q950 bind this.
 extern const machine_substrate_t mcu_substrate;
@@ -171,12 +169,5 @@ extern const board_io_range_t mcu_q700_io_ranges[];
 // Q900/Q950 tower I/O window table: IOP apertures replace direct SCC/SWIM,
 // second 53C96 windows at $F400/$F500.
 extern const board_io_range_t mcu_q900_io_ranges[];
-
-// Bind the I/O island: the shared device set (quadra040_io_bind) plus the
-// towers' second 53C96 and IOP host apertures.
-void mcu_io_bind(config_t *cfg);
-
-// Overlay control (checkpoint restore / tests); layout arms it by default.
-void mcu_set_overlay(config_t *cfg, bool on);
 
 #endif // GS_MACHINES_MCU_H

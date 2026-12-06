@@ -45,10 +45,15 @@ void dafb_load(dafb_t *dafb, checkpoint_t *cp);
 void dafb_delete(dafb_t *dafb);
 void dafb_checkpoint(dafb_t *dafb, checkpoint_t *cp);
 
-// Attach the scheduler: Swatch VBL/cursor events run from the programmed
-// timing (a 60.15 Hz fallback covers the pre-mode-set window).  On a
-// restore (`cp` non-NULL) the frame event comes back with the event queue.
+// Attach the scheduler and register the frame event: Swatch VBL/cursor
+// events run from the programmed timing (a 60.15 Hz fallback covers the
+// pre-mode-set window).
 void dafb_attach_scheduler(dafb_t *dafb, struct scheduler *sched);
+
+// Power-on: arm the frame event unless it is already pending (it re-arms
+// itself, so a power cycle keeps its phase; a load brings it back with the
+// event queue).
+void dafb_start_frames(dafb_t *dafb);
 
 // The video interrupt output, active high (line.h): VIA2 PA6 and the
 // /SLOTIRQ aggregate.
@@ -92,7 +97,8 @@ void dafb_set_antelope(dafb_t *dafb, bool antelope);
 const line_t **dafb_scsi_drq(dafb_t *dafb, int chan);
 
 // Host pointer to the VRAM buffer (for page-table mapping).
-// A power cycle: VRAM cleared, the power-on raster blanked.
+// Power-on (a new machine, and a power cycle): VRAM cleared, the power-on
+// raster blanked.
 void dafb_power_on(dafb_t *dafb);
 
 uint8_t *dafb_vram(dafb_t *dafb);

@@ -47,6 +47,16 @@ extern const struct object_build_ops av_singer_build_ops;
 // PSC's connect: it is the PSC's child).
 struct av_psc;
 void av_singer_set_psc(av_singer_t *s, struct av_psc *psc);
+
+// The DSP the frame ticks (EXT1) and whose overrun it watches: the board's
+// connect sets it.
+struct av_dsp;
+void av_singer_set_dsp(av_singer_t *s, struct av_dsp *dsp);
+
+// Power-on (its PSC's): the frame clock runs, unless it already does (it
+// re-arms itself, so a power cycle keeps its phase; a load brings it back
+// with the event queue).
+void av_singer_start_frames(av_singer_t *s);
 // Load a saved Singer over one as built (av_singer_checkpoint's block).
 void av_singer_load(av_singer_t *s, checkpoint_t *cp);
 void av_singer_delete(av_singer_t *s);

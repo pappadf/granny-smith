@@ -135,45 +135,34 @@ typedef struct av_board {
     const av_board_desc_t *desc;
 } av_board_t;
 
-// Unified AV-family machine state.
-typedef struct av_state {
-    // Typed pointers to the machine's devices (machine_build.h): the 68k core
-    // (VIA1 alone -- the PSC is the VIA2), the SCSI bus (its 53C96 is
-    // scsi96) and the floppy drive the New Age runs.
+// The AV board's state (machine.board, class av_board): the YMCA and MUNI
+// register files and the bank map they drive, the ROM overlay, the I/O
+// island and the CPU-ID page -- and the board's concrete pointers to the
+// peers it decodes and wires (Connections), which the family's connect sets.
+typedef struct av_board_state {
+    config_t *cfg; // the machine's infrastructure: memory map, scheduler, CPU (log PCs)
+    const av_board_desc_t *desc; // the profile's board
+    // Peers (the family's connect)
     m68k_core_t core;
     struct scsi *scsi;
-    struct floppy *floppy;
     struct cuda *cuda; // behavioral Cuda 2.37 model on VIA1's SR
     struct av_psc *psc; // DMA + interrupt controller (the platform's heart)
-    struct av_dsp *dsp; // the DSP3210 aux core on the PSC reset latch
-    struct av_singer *singer; // Singer codec + PSC sound frame engine
     struct av_civic *civic; // CIVIC frame buffer + Sebastian RAMDAC
-    struct av_vdc *vdc; // video digitizer: DMSD + VDC models + frame engine
     struct av_new_age *fdc; // New Age floppy controller (machine.floppy.fdc; the drive is floppy)
     struct av_enet *enet; // built-in Ethernet: MACE + PSC channels 1/2 (enet.c)
     struct scsi_53c96 *scsi96; // NCR 53C96 inside Curio
 
     m68k_board_overlay_t overlay; // ROM-at-zero until the aperture is touched
-
     board_io_t io; // device handles for the shared I/O engine
-
-    // YMCA register file: one latched bit per register.  Strap
-    // registers read the board's ID nibble instead of the latch.
     uint8_t ymca_regs[AV_YMCA_REG_COUNT];
-
-    // The installed RAM as YMCA banks (av_ram_banks), each decoded where
-    // its boundary and size registers put it (av_ymca_remap).
     uint32_t bank_size[AV_YMCA_BANK_COUNT]; // installed bytes (0 = empty)
     uint32_t bank_image_off[AV_YMCA_BANK_COUNT]; // offset in the flat RAM image
     m68k_board_ram_t ram; // the YMCA's RAM decode claim (m68k_board.h)
-
-    // MUNI latches: IntCntrl write-only in practice, Control R/W.
     uint32_t muni_intcntrl;
     uint32_t muni_control;
-
     memory_interface_t io_interface; // registered at the $50F00000 island
     cpuid_page_t cpuid; // $5FFFFFFC CPU-ID register page
-} av_state_t;
+} av_board_state_t;
 
 // The one AV-family substrate; q840av/q660av bind this.
 extern const machine_substrate_t av_substrate;
@@ -191,14 +180,10 @@ void av_update_ipl(config_t *cfg, int source, bool active);
 // The AV family's IRQ routing table (sentinel-terminated; for unit tests).
 const machine_irq_route_t *av_irq_routes(void);
 
-// Overlay control (checkpoint restore / tests); layout arms it by default.
-void av_set_overlay(config_t *cfg, bool on);
-
 // The New Age floppy controller's AV face (new_age.c): the shared chip
 // model (core/peripherals/new_age.h) decoded at $50F2A000 — $101 = STR read
 // / DRR write, $141 = the data register — with its DMA on PSC channel 3 and
-// its INT a level into PSC-VIA2 bit 5.  Construct after the floppy object and the
-// PSC exist; a restore rebinds as it reads.
+// its INT a level into PSC-VIA2 bit 5.
 typedef struct av_new_age av_new_age_t;
 av_new_age_t *av_new_age_init(config_t *cfg);
 // Load a saved FDC over one as built (av_new_age_checkpoint's block).
@@ -206,20 +191,21 @@ void av_new_age_load(av_new_age_t *fdc, checkpoint_t *cp);
 void av_new_age_delete(av_new_age_t *fdc);
 void av_new_age_checkpoint(av_new_age_t *fdc, checkpoint_t *cp);
 void av_new_age_reset(av_new_age_t *fdc); // the board's /RESET net
-// Connect the controller to the drive it runs.
+// Connect the controller to the drive it runs and to the PSC its DMA channel
+// and interrupt are on (the board's connect).
 struct floppy;
-void av_new_age_attach(av_new_age_t *fdc, struct floppy *drive);
+struct av_psc;
+void av_new_age_attach(av_new_age_t *fdc, struct floppy *drive, struct av_psc *psc);
 // The FDC as the build engine makes it (machine_build.h): machine.floppy.fdc.
 extern const class_desc_t av_new_age_class;
-uint8_t av_new_age_read(config_t *cfg, uint32_t win_off, uint32_t addr);
-// The same register without popping the result FIFO (board_io_range_t.peek_fn).
-uint8_t av_new_age_peek(config_t *cfg, uint32_t win_off, uint32_t addr);
-void av_new_age_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value);
+// Its register port, the register the window offset; an inspection does not
+// pop the result FIFO.
+extern const reg_port8_t av_new_age_port;
 
 // Wake the PSC SCSI bus-master pump.  It stops re-arming itself when the
 // channel goes idle, so the guest programming that channel (psc.c) starts it
-// again.
-void av_scsi_pump_arm(void *ctx, uint32_t chan); // av_psc_scsi_touch's receiver
-void av_scc_dma_arm(void *ctx, uint32_t chan); // av_psc_scc_touch's receiver
+// again.  Their context is the board.
+void av_scsi_pump_arm(void *board, uint32_t chan); // av_psc_scsi_touch's receiver
+void av_scc_dma_arm(void *board, uint32_t chan); // av_psc_scc_touch's receiver
 
 #endif // GS_MACHINES_AV_H

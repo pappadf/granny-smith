@@ -74,25 +74,33 @@ VIA2 port A carries the slot-level interrupt requests, all active-low:
 PA0 Ethernet (SONIC), PA1–PA5 NuBus slots $A–$E, PA6 built-in video
 (DAFB). `quadra040_slot_irq_source` maintains the `slot_pa_mask` aggregate:
 each source drives its PA input line, and CA1 (/SLOTIRQ) follows the OR
-of all sources. NuBus card /NMRQ lines route in via the substrate's
+of all sources. The board drives those eight lines (`slot_pin[]`,
+`slot_irq`), joined to VIA2 in the family's connect; a load takes their
+levels from the loaded mask. NuBus card /NMRQ lines route in via the substrate's
 `nubus_slot_irq` hook (slot $A → PA1 … $E → PA5).
 
 ## Shared 040 Quadra block
 
-`quadra040_t` is the first member of `mcu_state_t` (and of the MEMC
-family's `memc_state_t`), so `quadra040_st(cfg)` reaches it whichever
-family runs. It holds the devices both generations carry — EASC, DAFB,
-the first 53C96, SONIC and the MAC-PROM bytes, the `/SLOTIRQ` mask, the
-YANCC/Kiwi `yancc_t`, the ROM overlay, the bus MMU and the I/O engine —
-and `quadra040.c` the code over them: the shared children
-(`quadra040_children`) and the construct's suffix
-(`quadra040_build_finish`: NuBus, host regions, finish), the idle VIA
-lines, the SCSI / SONIC-EASC-SWIM / DAFB / bus-MMU builders, the island
-bind and the island, video (VRAM repeating through the 2 MB aperture) and
-overlay mappings, the shared half of `/RESET`, teardown, the VBL and
-display hooks, the IRQ callbacks, the PROM / SONIC /
-YANCC island handler rows and the DAFB monitor table
-(`quadra040_monitor_*`). `M68K040_BOARD_COMMON(chipset, io)` is the
+`quadra040_t` is the first member of the board object's state
+(`machine.board`: `mcu_board_state_t`, and the MEMC family's
+`memc_board_state_t`), so `quadra040_of(cfg)` reaches it from the
+substrate's hooks whichever family runs. It holds the board's own decode —
+the island and its I/O engine, the ROM overlay, the `/SLOTIRQ` mask and
+its lines, the SONIC write latch, the MAC-PROM bytes — and the board's
+pointers to the devices both generations carry (EASC, DAFB, the first
+53C96, SONIC, the YANCC/Kiwi `yancc_t`, the VIAs), which the family's
+connect sets. `quadra040.c` holds the code over them: the shared
+children (`quadra040_children`: the 68k core with the VIAs strapped by
+their parameters, SCSI, SONIC, EASC, SWIM, DAFB, bridge), the board's
+construct (`quadra040_board_init`: the island's table and claim, the armed
+overlay) and the family connect's share (`quadra040_connect`: the peers,
+the CPU MMU's strap, the island's devices, the interrupts), the video
+mapping (VRAM repeating through the 2 MB aperture), the shared half of
+`/RESET`, the board's load, the VBL and display hooks, the IRQ receivers,
+the PROM / SONIC / YANCC island rows (register ports bound to the board)
+and the DAFB monitor table (`quadra040_monitor_*`). The family's root
+keeps no state of its own: the board is an object of its own class
+(`mcu_board`, `memc_board`) built by the engine. `M68K040_BOARD_COMMON(chipset, io)` is the
 descriptor `.common` block both families use (`MCU_BOARD_COMMON(io)` is
 it with `"MCU+DAFB"`).
 

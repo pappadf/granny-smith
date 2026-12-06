@@ -110,9 +110,12 @@ typedef struct new_age {
 // plain-data part.  Does not touch the register state.
 void new_age_bind(new_age_t *na, struct floppy *fd, struct scheduler *sched, const new_age_backend_t *be);
 
-// Register the chip's scheduler event types and start the /CSTIN poller
-// (a restore's queue replaces the build's).  Once, at construction.
+// Register the chip's scheduler event types.  Once, at construction.
 void new_age_register_events(new_age_t *na);
+
+// Start the /CSTIN poller (power-on): a periodic event, so one already
+// pending keeps its phase; a load brings it back with the event queue.
+void new_age_start_poll(new_age_t *na);
 
 // Hardware /RESET (and the DRR's self-clearing software reset): idle, the
 // configuration latches back to their defaults, INT low, every drive

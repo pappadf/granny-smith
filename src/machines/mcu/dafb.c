@@ -321,10 +321,13 @@ void dafb_attach_scheduler(dafb_t *dafb, struct scheduler *sched) {
         return;
     dafb->sched = sched;
     scheduler_new_event_type(sched, dafb, "swatch_frame", dafb_frame_event);
-    // The frame event re-arms itself; a restore replaces this one with the
-    // checkpointed queue's.
-    if (!has_event(sched, dafb_frame_event))
-        scheduler_new_cpu_event(sched, dafb_frame_event, dafb, 0, 0, DAFB_FALLBACK_FRAME_NS);
+}
+
+// The frame event re-arms itself, so once armed it stays: a power cycle keeps
+// its phase, and a load takes it from the checkpointed queue.
+void dafb_start_frames(dafb_t *dafb) {
+    if (!has_event(dafb->sched, dafb_frame_event))
+        scheduler_new_cpu_event(dafb->sched, dafb_frame_event, dafb, 0, 0, DAFB_FALLBACK_FRAME_NS);
 }
 
 // ============================================================
@@ -907,13 +910,11 @@ void dafb_reset(dafb_t *dafb) {
     dafb_present_blanked(dafb);
 }
 
-// Power cycle (the MCU substrate's power_on, before the /RESET): VRAM is
-// lost, and the controller comes up as a cold build does -- the power-on
-// raster, scanning out black -- instead of showing the last session's
-// picture until the ROM's first mode set.
+// Power-on (its class's: a new machine, and a power cycle before the
+// /RESET): VRAM is lost, and the controller comes up as a cold build does --
+// the power-on raster, scanning out black -- instead of showing the last
+// session's picture until the ROM's first mode set.
 void dafb_power_on(dafb_t *dafb) {
-    if (!dafb)
-        return;
     memset(dafb->vram, 0, dafb->vram_size);
     dafb_poweron_display(dafb, /*cold*/ true);
 }

@@ -83,6 +83,13 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, event_callback_t callback,
     }
     return NULL;
 }
+bool has_event(scheduler_t *sch, event_callback_t callback) {
+    (void)sch;
+    for (int i = 0; i < s_event_count; i++)
+        if (s_events[i].cb == (void (*)(void *, uint64_t))callback)
+            return true;
+    return false;
+}
 void remove_event(scheduler_t *sch, event_callback_t callback, void *source) {
     (void)sch;
     (void)callback;
@@ -309,16 +316,19 @@ int debug_load_png_rgba(const char *filename, int width, int height, uint8_t *ou
 // ============================================================================
 
 static config_t s_cfg;
-static av_state_t s_st;
+static struct {
+    av_civic_t *civic;
+    av_vdc_t *vdc;
+    cuda_t *cuda;
+} s_st;
 
-#define CIVIC_BASE 0x50F36000u
-
-// Write one CIVIC 1-bit slot (byte lane 3 carries D[0]).
+// Write one CIVIC 1-bit slot (byte lane 3 carries D[0]; the port's register
+// is the window offset).
 static void civic_w(uint32_t off, uint8_t bit) {
-    av_civic_write(&s_cfg, off + 3, CIVIC_BASE + off + 3, bit); // (cfg, win_off, addr)
+    av_civic_write(s_st.civic, off + 3, bit);
 }
 static uint8_t civic_r(uint32_t off) {
-    return av_civic_read(&s_cfg, off + 3, CIVIC_BASE + off + 3);
+    return av_civic_read(s_st.civic, off + 3);
 }
 
 // Golden register tables (the shipping ROM's open path).
@@ -614,18 +624,19 @@ TEST(test_clock_gate_notifications) {
 int main(void) {
     memset(&s_cfg, 0, sizeof(s_cfg));
     memset(&s_st, 0, sizeof(s_st));
-    s_cfg.machine_context = &s_st;
-    s_st.psc = (av_psc_t *)&s_st; // any non-NULL handle will do
     s_st.civic = av_civic_init(&s_cfg);
-    av_civic_cold(s_st.civic);
     ASSERT_TRUE(s_st.civic != NULL);
     s_st.vdc = av_vdc_init(&s_cfg);
     ASSERT_TRUE(s_st.vdc != NULL);
+    // The PSC's slot line is the stub above (any handle will do)
+    av_civic_connect(s_st.civic, (av_psc_t *)&s_st, s_st.vdc);
+    av_civic_power_on(s_st.civic);
+    av_videoin_class.life->power_on(s_st.vdc); // the field clock runs
     s_st.cuda = cuda_init(NULL, NULL, /*mode3_clock=*/false);
     ASSERT_TRUE(s_st.cuda != NULL);
     line_connect(cuda_treq(s_st.cuda), treq_in, NULL, NULL);
     pulse_connect(cuda_sr_out(s_st.cuda), sr_in, NULL);
-    av_vdc_attach_cuda(s_st.vdc, s_st.cuda);
+    av_vdc_connect(s_st.vdc, s_st.cuda, s_st.civic);
 
     RUN(test_golden_open_sequence);
     RUN(test_status_bytes);

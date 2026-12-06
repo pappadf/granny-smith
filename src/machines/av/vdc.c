@@ -85,16 +85,12 @@ struct av_vdc {
     uint8_t *frame; // 640x480 RGBA staging buffer for the current field
     uint8_t *file_frame; // the loaded PNG frame (VDC_SRC_FILE); checkpointed when active
     struct object *object; // the machine.videoin node
+    av_civic_t *civic; // the frame buffer it captures into (av_vdc_connect)
 };
 
 const class_desc_t av_videoin_class;
 
 static void vdc_field_event(void *source, uint64_t data);
-
-static inline av_civic_t *vdc_civic(av_vdc_t *vdc) {
-    av_state_t *st = (av_state_t *)vdc->cfg->machine_context;
-    return st ? st->civic : NULL;
-}
 
 // ============================================================
 // I2C register files + status bytes
@@ -200,8 +196,9 @@ static const cuda_i2c_targets_t vdc_cuda_i2c_targets = {
     .write = vdc_cuda_i2c_write,
 };
 
-void av_vdc_attach_cuda(av_vdc_t *vdc, struct cuda *cuda) {
-    cuda_attach_i2c_targets(cuda, vdc ? &vdc_cuda_i2c_targets : NULL, vdc);
+void av_vdc_connect(av_vdc_t *vdc, struct cuda *cuda, av_civic_t *civic) {
+    cuda_attach_i2c_targets(cuda, &vdc_cuda_i2c_targets, vdc);
+    vdc->civic = civic;
 }
 
 // ============================================================
@@ -369,12 +366,12 @@ static void vdc_write_field(av_vdc_t *vdc, av_civic_t *cv, int parity) {
 static void vdc_field_event(void *source, uint64_t data) {
     (void)data;
     av_vdc_t *vdc = (av_vdc_t *)source;
-    av_civic_t *cv = vdc_civic(vdc);
+    av_civic_t *cv = vdc->civic;
 
     vdc->src_seq++; // the source's own frame clock keeps running
 
     bool vpe = (vdc->vdc[0x00] & 0x10) != 0;
-    if (cv && vpe && !av_civic_vidin_clock_off(cv) && !av_civic_bus64(cv)) {
+    if (vpe && !av_civic_vidin_clock_off(cv) && !av_civic_bus64(cv)) {
         uint8_t of = (uint8_t)((vdc->vdc[0x00] >> 5) & 0x03);
         // Field parity: alternating for both-fields modes, pinned for the
         // single-field modes (10 = odd only, 11 = even only).
@@ -396,8 +393,6 @@ static void vdc_field_event(void *source, uint64_t data) {
 }
 
 void av_vdc_clock_gate(av_vdc_t *vdc, bool clock_off) {
-    if (!vdc)
-        return;
     bool on = !clock_off;
     if (on == vdc->clock_on)
         return;
@@ -531,7 +526,15 @@ static void vdc_life_save(void *self, checkpoint_t *cp) {
 static void vdc_life_load(void *self, checkpoint_t *cp) {
     av_vdc_load(self, cp);
 }
-static const object_life_t vdc_life = {.save = vdc_life_save, .load = vdc_life_load};
+// Power-on: the field clock runs at NTSC cadence for the machine's lifetime
+// (it re-arms itself, so a power cycle keeps its phase; a load brings it back
+// with the event queue).
+static void vdc_life_power_on(void *self) {
+    av_vdc_t *vdc = self;
+    if (!has_event(vdc->cfg->scheduler, &vdc_field_event))
+        scheduler_new_cpu_event(vdc->cfg->scheduler, &vdc_field_event, vdc, 0, 0, (uint64_t)AV_VDC_FIELD_NS);
+}
+static const object_life_t vdc_life = {.save = vdc_life_save, .load = vdc_life_load, .power_on = vdc_life_power_on};
 static void *vdc_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
@@ -572,9 +575,6 @@ av_vdc_t *av_vdc_init(config_t *cfg) {
     }
 
     scheduler_new_event_type(cfg->scheduler, vdc, "field", &vdc_field_event);
-    // The field event re-arms itself, so a restore replaces this one with
-    // the checkpointed queue's.
-    scheduler_new_cpu_event(cfg->scheduler, &vdc_field_event, vdc, 0, 0, (uint64_t)AV_VDC_FIELD_NS);
 
     vdc->object = object_claim(&av_videoin_class, vdc, "videoin", machine_object());
     if (vdc->object) {

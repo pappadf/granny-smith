@@ -52,7 +52,7 @@ void av_vdc_load(av_vdc_t *vdc, checkpoint_t *cp);
 
 // The digitizer as the build engine makes it (machine_build.h): an I2C
 // target of Cuda, machine.cuda.i2c.digitizer; the board attaches it to the
-// Cuda (av_vdc_attach_cuda).
+// Cuda (av_vdc_connect).
 struct class_desc;
 extern const struct class_desc av_videoin_class;
 void av_vdc_delete(av_vdc_t *vdc);
@@ -73,10 +73,12 @@ void av_vdc_i2c_write(av_vdc_t *vdc, uint8_t slave, const uint8_t *data, int len
 // Returns the byte count placed in `out` (bounded by `maxlen`).
 int av_vdc_i2c_read(av_vdc_t *vdc, uint8_t slave, bool has_sub, uint8_t sub, uint8_t *out, int maxlen);
 
-// Put the DMSD and VDC behind `cuda`'s pseudo-command $22 (the three calls
-// above, as cuda_attach_i2c_targets hooks).  A NULL `vdc` detaches them.
+// Its peers (the board's connect): the DMSD and VDC behind `cuda`'s
+// pseudo-command $22 (the three calls above, as cuda_attach_i2c_targets
+// hooks), and the CIVIC frame buffer it captures fields into.
 struct cuda;
-void av_vdc_attach_cuda(av_vdc_t *vdc, struct cuda *cuda);
+struct av_civic;
+void av_vdc_connect(av_vdc_t *vdc, struct cuda *cuda, struct av_civic *civic);
 
 // === Host source control (the machine.videoin surface + tests) ==============
 

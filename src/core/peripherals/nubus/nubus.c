@@ -701,11 +701,15 @@ void nubus_reset_cards(config_t *cfg) {
 // HOW the line reaches the CPU (GLUE/MCU → VIA2; MDU → the RBV; OSS → the
 // OSS; AV → the PSC; PDM → BART), including converting the slot number into
 // whatever its controller numbers sources by.  nubus.c stays
-// machine-agnostic — no cfg->via2 here.  A card built before its board (the
-// board's construct runs after its children) has no line to drive yet; the
-// line is deasserted then.
+// machine-agnostic — no cfg->via2 here.  A family whose root keeps a state
+// (machine_context) reaches its board through it, and a card built before
+// that state exists (the family's construct runs after its children) has no
+// line to drive yet; the line is deasserted then.  A family whose root keeps
+// none (no construct) reaches its board, built before any slot, through the
+// machine's tree.
 static void nubus_route_slot_irq(config_t *cfg, int slot, bool active) {
-    if (cfg && cfg->machine && cfg->machine_context && cfg->machine->substrate->nubus_slot_irq)
+    if (cfg && cfg->machine && cfg->machine->substrate->nubus_slot_irq &&
+        (cfg->machine_context || !cfg->machine->substrate->build->construct))
         cfg->machine->substrate->nubus_slot_irq(cfg, slot, active);
 }
 

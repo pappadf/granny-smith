@@ -34,7 +34,6 @@ static const mcu_board_desc_t q950_board_desc = {
 static const mcu_board_t q950_board = {
     .desc = &q950_board_desc,
     .tower = true,
-    .straps = q900_straps,
     .wire = q900_wire,
     .scc_irq = q900_scc_irq,
     .scsi96_irq = q900_scsi96_irq,

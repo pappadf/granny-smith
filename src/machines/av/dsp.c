@@ -68,16 +68,12 @@ struct av_dsp {
     config_t *cfg;
     dsp3210_t *core; // heap-allocated (embeds the 64 KB on-chip window)
     struct object *object; // the machine.dsp node
+    av_psc_t *psc; // the PSC its doorbell rings (av_dsp_connect)
 };
 
 const class_desc_t av_dsp_class;
 
 static void av_dsp_burst_event(void *source, uint64_t data);
-
-static inline av_psc_t *dsp_psc(av_dsp_t *d) {
-    av_state_t *st = (av_state_t *)d->cfg->machine_context;
-    return st ? st->psc : NULL;
-}
 
 // ============================================================
 // Bus hooks: guest-physical, never the CPU MMU
@@ -145,10 +141,9 @@ static void av_dsp_bus_write(void *ctx, uint32_t addr, uint32_t val, int size, i
 
 static void av_dsp_bio_transition(void *ctx, uint8_t old_pins, uint8_t new_pins) {
     av_dsp_t *d = (av_dsp_t *)ctx;
-    av_psc_t *psc = dsp_psc(d);
-    if (psc && ((old_pins ^ new_pins) & 1)) {
+    if ((old_pins ^ new_pins) & 1) {
         LOG(3, "BIO0 %d->%d: L5 bit 0 latched (doorbell)", old_pins & 1, new_pins & 1);
-        av_psc_level_latch(psc, AV_PSC_L5, 0);
+        av_psc_level_latch(d->psc, AV_PSC_L5, 0);
     }
 }
 
@@ -646,6 +641,10 @@ void av_dsp_checkpoint(av_dsp_t *d, checkpoint_t *cp) {
         return;
     checkpoint_save_prefix(cp, d, av_dsp_t);
     system_write_checkpoint_data(cp, d->core, DSP3210_CHECKPOINT_SIZE);
+}
+
+void av_dsp_connect(av_dsp_t *d, av_psc_t *psc) {
+    d->psc = psc;
 }
 
 // The node (see the header).

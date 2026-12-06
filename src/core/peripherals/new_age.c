@@ -982,7 +982,11 @@ void new_age_bind(new_age_t *na, struct floppy *fd, struct scheduler *sched, con
 void new_age_register_events(new_age_t *na) {
     scheduler_new_event_type(na->sched, na, "engine", na_event);
     scheduler_new_event_type(na->sched, na, "poll", na_poll_event);
-    scheduler_new_cpu_event(na->sched, na_poll_event, na, 0, 0, (uint64_t)NA_POLL_NS, true);
+}
+
+void new_age_start_poll(new_age_t *na) {
+    if (!has_event(na->sched, na_poll_event))
+        scheduler_new_cpu_event(na->sched, na_poll_event, na, 0, 0, (uint64_t)NA_POLL_NS, true);
 }
 
 void new_age_reset(new_age_t *na) {

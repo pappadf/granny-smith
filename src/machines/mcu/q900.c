@@ -74,41 +74,39 @@ LOG_USE_CATEGORY_NAME("board");
 
 // The two 53C96 INT outputs wire-OR (active-low) onto VIA2 CB2:
 // don't drop the line while the other controller still requests.
-static void q900_scsi_irq_update(config_t *cfg, int bit, bool active) {
-    mcu_state_t *st = mcu_st(cfg);
+static void q900_scsi_irq_update(mcu_board_state_t *st, int bit, bool active) {
     st->scsi_irq_or = active ? (st->scsi_irq_or | (uint8_t)(1u << bit)) : (st->scsi_irq_or & (uint8_t) ~(1u << bit));
     via_input_c(st->q.core.via2, 1, 1, st->scsi_irq_or ? 0 : 1);
 }
 
-void q900_scsi96_irq(void *context, bool active) {
-    q900_scsi_irq_update((config_t *)context, 0, active);
+void q900_scsi96_irq(void *board, bool active) {
+    q900_scsi_irq_update(board, 0, active);
 }
 
-static void q900_scsi96_ext_irq(void *context, bool active) {
-    q900_scsi_irq_update((config_t *)context, 1, active);
+static void q900_scsi96_ext_irq(void *board, bool active) {
+    q900_scsi_irq_update(board, 1, active);
 }
 
 // Level-4 source: the SCC chip INT (bypass-mode servicing) ORs with the SCC
 // IOP host INT (mailbox traffic) — same combination the IIfx routes into its
 // OSS source.
-static void q900_scc_irq_update(config_t *cfg, int bit, bool active) {
-    mcu_state_t *st = mcu_st(cfg);
+static void q900_scc_irq_update(mcu_board_state_t *st, int bit, bool active) {
     st->scc_irq_or = active ? (st->scc_irq_or | (uint8_t)(1u << bit)) : (st->scc_irq_or & (uint8_t) ~(1u << bit));
-    m68k_board_update_ipl(cfg, M68K_BOARD_IRQ_SCC, st->scc_irq_or != 0);
+    m68k_board_update_ipl(st->q.cfg, M68K_BOARD_IRQ_SCC, st->scc_irq_or != 0);
 }
 
-void q900_scc_irq(void *context, bool active) {
-    q900_scc_irq_update((config_t *)context, 0, active);
+void q900_scc_irq(void *board, bool active) {
+    q900_scc_irq_update(board, 0, active);
 }
 
-static void q900_scc_iop_irq(void *context, bool active) {
-    q900_scc_irq_update((config_t *)context, 1, active);
+static void q900_scc_iop_irq(void *board, bool active) {
+    q900_scc_irq_update(board, 1, active);
 }
 
 // SWIM/ADB IOP host INT → VIA2 CA2 (level 2; VIA2InitQuadra900
 // PCR "CA2 ind input neg active edge (SWIM IOP)").
-static void q900_swim_iop_irq(void *context, bool active) {
-    via_input_c(mcu_st((config_t *)context)->q.core.via2, 0, 1, active ? 0 : 1);
+static void q900_swim_iop_irq(void *board, bool active) {
+    via_input_c(((mcu_board_state_t *)board)->q.core.via2, 0, 1, active ? 0 : 1);
 }
 
 // ============================================================
@@ -118,36 +116,23 @@ static void q900_swim_iop_irq(void *context, bool active) {
 // Model sense on VIA1 PA: the ROM's identify table matches PA & $56 == $50
 // for the Q900 (InfoQuadra900: PA6=1, PA4=1, PA2=0, PA1=0).  PA7 idles high
 // (board default), PA0 is the diagnostic-mode strap and must idle HIGH for a
-// normal boot (same as the Q700).  The shared lines idle (VIA1 CA1 the 60 Hz
-// tick reference, VIA2 PA the Ethernet/slot/video requests, CA1 /SLOTIRQ,
-// CB1 sound); the tower adds VIA1 CA2, the keyswitch "secure" sense (high =
-// not secure), and VIA2 CA2 (SWIM IOP host INT) and CB2 (SCSI INT).
-void q900_straps(config_t *cfg) {
-    const mcu_board_t *board = (const mcu_board_t *)cfg->machine->board;
-    via_t *via1 = mcu_st(cfg)->q.core.via1, *via2 = mcu_st(cfg)->q.core.via2;
-    quadra040_idle_lines(cfg, board->desc->via1_pa_model | 1u);
-    via_input_c(via1, 0, 1, 1);
-    via_input_c(via2, 0, 1, 1);
-    via_input_c(via2, 1, 1, 1);
-    // VIA2 PB keyswitch/power/speed senses (HardwarePrivateEqu.a): PB0
-    // keyswitch shadow (0 = SECURE) idles ON, PB1 bus unlocked, PB2 soft
-    // power (0 = off) idles ON, PB5 CPU speed sense (0 = 25 MHz).
-    via_input(via2, 1, 0, 1);
-    via_input(via2, 1, 1, 1);
-    via_input(via2, 1, 2, 1);
-    via_input(via2, 1, 5, cfg->machine->freq >= 33000000 ? 1 : 0);
-}
+// normal boot (same as the Q700).  Every control line idles high: VIA1 CA1
+// the 60 Hz tick reference and CA2 the keyswitch "secure" sense (high = not
+// secure), VIA2 CA1 /SLOTIRQ, CA2 the SWIM IOP host INT, CB1 sound and CB2
+// the SCSI INT.  VIA2 PB keyswitch/power/speed senses
+// (HardwarePrivateEqu.a): PB0 keyswitch shadow (0 = SECURE) idles ON, PB1
+// bus unlocked, PB2 soft power (0 = off) idles ON, PB5 CPU speed sense
+// (0 = 25 MHz).  The pins tied low are the VIAs' parameters (mcu_children).
 
 // The tower's own connections: the external 53C96's INT onto the VIA2 CB2
 // wire-OR; Caboose on VIA1's SR and PB handshake, keeping the RTC/PRAM; the
 // IOPs' host INTs and the chips behind their bypass windows.
-void q900_wire(config_t *cfg) {
-    mcu_state_t *st = mcu_st(cfg);
-    line_connect(scsi_53c96_irq_line(st->scsi96_ext), q900_scsi96_ext_irq, cfg, NULL);
+void q900_wire(mcu_board_state_t *st) {
+    line_connect(scsi_53c96_irq_line(st->scsi96_ext), q900_scsi96_ext_irq, st, NULL);
     machine_connect_egret_via1(st->caboose, st->q.core.via1, st->q.core.rtc);
-    line_connect(iop_irq(st->scc_iop), q900_scc_iop_irq, cfg, NULL);
+    line_connect(iop_irq(st->scc_iop), q900_scc_iop_irq, st, NULL);
     iop_set_bypass_port(st->scc_iop, &scc_reg_port, st->q.core.scc);
-    line_connect(iop_irq(st->swim_iop), q900_swim_iop_irq, cfg, NULL);
+    line_connect(iop_irq(st->swim_iop), q900_swim_iop_irq, st, NULL);
     iop_set_bypass_port(st->swim_iop, &floppy_reg_port, st->q.floppy);
 }
 
@@ -225,7 +210,6 @@ static const mcu_board_desc_t q900_board_desc = {
 static const mcu_board_t q900_board = {
     .desc = &q900_board_desc,
     .tower = true,
-    .straps = q900_straps,
     .wire = q900_wire,
     .scc_irq = q900_scc_irq, // SCC chip INT ORs with the SCC IOP host INT
     .scsi96_irq = q900_scsi96_irq, // both 53C96 INTs wire-OR onto VIA2 CB2

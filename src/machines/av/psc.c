@@ -102,11 +102,8 @@ struct av_psc {
     pulse_t dsp;
     dma_mem_port_t mem; // guest-physical port for DMA (dma_mem.h)
     struct object *object; // machine.psc; after the blob, never saved
+    av_singer_t *sound; // its sound engine (the child `sound`), whose frames its power-on starts
 };
-
-static inline av_psc_t *psc_of(config_t *cfg) {
-    return ((av_state_t *)cfg->machine_context)->psc;
-}
 
 // ============================================================
 // IPL derivation
@@ -198,10 +195,7 @@ void av_psc_dsp_frame_overrun(av_psc_t *psc) {
 // VIA2 window ($50F02000: $1A00 IFR / $1C00 IER / $1E00 SInt)
 // ============================================================
 
-uint8_t av_psc_via2_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    av_psc_t *psc = psc_of(cfg);
-    uint32_t off = win_off; // decoded by the engine; was (addr & island mask) - base
-    (void)addr;
+uint8_t av_psc_via2_read(av_psc_t *psc, uint32_t off) {
     switch (off) {
     case 0x1A00: {
         uint8_t ifr = (uint8_t)((psc->via2_level | psc->via2_latched) & 0x7F);
@@ -231,10 +225,7 @@ uint8_t av_psc_via2_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     }
 }
 
-void av_psc_via2_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    av_psc_t *psc = psc_of(cfg);
-    uint32_t off = win_off; // decoded by the engine; was (addr & island mask) - base
-    (void)addr;
+void av_psc_via2_write(av_psc_t *psc, uint32_t off, uint8_t value) {
     switch (off) {
     case 0x1A00:
         // Write-1-to-clear on the latched bits; level bits re-derive.
@@ -247,12 +238,22 @@ void av_psc_via2_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t v
         break;
     case 0x1E00:
         // VIA2InitCyclone ORs one byte of zeros in here; no writable state.
-        LOG(3, "VIA2 SInt write $%02X ignored (pc=%08X)", value, cpu_get_pc(cfg->cpu));
+        LOG(3, "VIA2 SInt write $%02X ignored (pc=%08X)", value, cpu_get_pc(psc->cfg->cpu));
         break;
     default:
         break;
     }
 }
+
+// The window's port: reads have no side effects.
+static uint8_t psc_via2_port_read(void *chip, unsigned reg, bool peek) {
+    (void)peek;
+    return av_psc_via2_read(chip, reg);
+}
+static void psc_via2_port_write(void *chip, unsigned reg, uint8_t value) {
+    av_psc_via2_write(chip, reg, value);
+}
+const reg_port8_t av_psc_via2_port = {.read = psc_via2_port_read, .write = psc_via2_port_write};
 
 // ============================================================
 // Sound block ($200-$21F)
@@ -527,10 +528,8 @@ static uint64_t psc_utsc(config_t *cfg) {
 // PSC register block ($50F31000-$50F32FFF)
 // ============================================================
 
-uint8_t av_psc_reg_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    av_psc_t *psc = psc_of(cfg);
-    uint32_t off = win_off; // decoded by the engine; was (addr & island mask) - base
-    (void)addr;
+uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off) {
+    config_t *cfg = psc->cfg;
 
     // Level 3-6 interrupt register pairs ($130..$164, byte-wide).
     if (off >= 0x130 && off <= 0x167) {
@@ -616,10 +615,8 @@ uint8_t av_psc_reg_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     }
 }
 
-void av_psc_reg_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    av_psc_t *psc = psc_of(cfg);
-    uint32_t off = win_off; // decoded by the engine; was (addr & island mask) - base
-    (void)addr;
+void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value) {
+    config_t *cfg = psc->cfg;
 
     if (off >= 0x130 && off <= 0x167) {
         int level = (int)((off - 0x130) >> 4);
@@ -712,6 +709,18 @@ void av_psc_reg_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t va
         return;
     }
 }
+
+// The block's port.  A read of sndPhase samples the phase for the lanes of
+// its access, and an inspection takes that sample too, as the handler row
+// it replaces did.
+static uint8_t psc_reg_port_read(void *chip, unsigned reg, bool peek) {
+    (void)peek;
+    return av_psc_reg_read(chip, reg);
+}
+static void psc_reg_port_write(void *chip, unsigned reg, uint8_t value) {
+    av_psc_reg_write(chip, reg, value);
+}
+const reg_port8_t av_psc_reg_port = {.read = psc_reg_port_read, .write = psc_reg_port_write};
 
 // ============================================================
 // Lifecycle
@@ -826,7 +835,12 @@ static void psc_life_save(void *self, checkpoint_t *cp) {
 static void psc_life_load(void *self, checkpoint_t *cp) {
     av_psc_load(self, cp);
 }
-static const object_life_t psc_life = {.save = psc_life_save, .load = psc_life_load};
+// Power-on: its sound engine's frame clock runs (a power cycle leaves it
+// where it is).
+static void psc_life_power_on(void *self) {
+    av_singer_start_frames(((av_psc_t *)self)->sound);
+}
+static const object_life_t psc_life = {.save = psc_life_save, .load = psc_life_load, .power_on = psc_life_power_on};
 
 // Built by the engine (machine_build.h): the PSC with its sound engine, the
 // Singer codec's frame engine, as its child `sound`.  Its DMA reaches guest
@@ -845,7 +859,9 @@ static void *psc_build_construct(struct object *self, const void *params, config
 }
 // The sound engine plays the PSC's sound registers.
 static void psc_build_connect(struct object *self, config_t *cfg) {
-    av_singer_set_psc(machine_built_child(cfg, self, "sound"), machine_built_state(cfg, self));
+    av_psc_t *psc = machine_built_state(cfg, self);
+    psc->sound = machine_built_child(cfg, self, "sound");
+    av_singer_set_psc(psc->sound, psc);
 }
 static void psc_build_destroy(void *state, config_t *cfg) {
     (void)cfg;

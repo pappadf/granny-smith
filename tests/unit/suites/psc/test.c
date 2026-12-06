@@ -92,21 +92,21 @@ static void mem_write(void *ctx, uint32_t phys, uint32_t value, unsigned width) 
 // Register access helpers (byte-lane shaped, like the board_io engine)
 // ============================================================================
 
-// Handler rows take (cfg, win_off, addr): the engine decodes the
-// window-relative offset once and hands it over, instead of each handler
-// re-deriving it from the island mirror mask by hand.  For this window win_off
-// is exactly `off`.
-#define PSC_BASE 0x50F31000u
+// The register block's port takes the window offset: the engine decodes it
+// once and hands it over, instead of each handler re-deriving it from the
+// island mirror mask by hand.
 
 static config_t s_cfg;
-static av_state_t s_st;
+static struct {
+    av_psc_t *psc;
+} s_st;
 
 static void w8(uint32_t off, uint8_t v) {
-    av_psc_reg_write(&s_cfg, off, PSC_BASE + off, v);
+    av_psc_reg_write(s_st.psc, off, v);
 }
 
 static uint8_t r8(uint32_t off) {
-    return av_psc_reg_read(&s_cfg, off, PSC_BASE + off);
+    return av_psc_reg_read(s_st.psc, off);
 }
 
 static void w16(uint32_t off, uint16_t v) {
@@ -531,7 +531,6 @@ TEST(test_checkpoint_roundtrip) {
 }
 
 int main(void) {
-    s_cfg.machine_context = &s_st;
     s_st.psc = av_psc_init(&s_cfg);
     ASSERT_TRUE(s_st.psc != NULL);
     static const dma_mem_port_t port = {.read = mem_read, .write = mem_write};

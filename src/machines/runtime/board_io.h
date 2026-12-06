@@ -45,8 +45,13 @@ typedef enum {
     BOARD_DEV_OSS, // OSS only (the OSS interrupt/glue controller)
     BOARD_DEV_SCSI96, // MCU/AV: the (first) NCR 53C96, registers + pseudo-DMA
     BOARD_DEV_SCSI96_EXT, // Q900/Q950 only: the second (external-bus) 53C96
-    BOARD_DEV_COUNT,
+    // A family's own register blocks, each on register-port rows of its own
+    // (the chip's port, or the board's for its own registers): the family
+    // names them, BOARD_DEV_FAMILY + n for n < BOARD_DEV_FAMILY_SLOTS.
+    BOARD_DEV_FAMILY,
+    BOARD_DEV_COUNT = BOARD_DEV_FAMILY + 12,
 } board_dev_t;
+#define BOARD_DEV_FAMILY_SLOTS (BOARD_DEV_COUNT - BOARD_DEV_FAMILY)
 
 // How a window maps a masked bus offset to the device's sub-register offset.
 typedef enum {

@@ -42,6 +42,11 @@ void av_dsp_checkpoint(av_dsp_t *dsp, checkpoint_t *cp);
 // (StartProcessorRoutine's 7-word bootstrap); a bit-0 set write re-holds.
 void av_dsp_overrun_write(av_dsp_t *dsp, uint8_t bits, uint8_t written);
 
+// The PSC whose level 5 its BIO0 doorbell latches: the board's connect sets
+// it (a peer of one known class, Connections).
+struct av_psc;
+void av_dsp_connect(av_dsp_t *dsp, struct av_psc *psc);
+
 // The receiver of the PSC's dspOverRun pulse (av_psc_dsp; ctx = the av_dsp_t).
 void av_dsp_overrun_hook(void *ctx, uint32_t word);
 
