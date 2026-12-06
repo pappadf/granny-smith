@@ -41,9 +41,9 @@ Clock, RAM banks, storage, PRAM and the substrate are the IIx's
 (`GLUE_II_PROFILE_COMMON`); the board descriptor (`iicx_iix_board_desc`),
 VIA1 hook and I/O table are the IIcx/IIx ones.  The 851 is a profile of its
 own rather than a configuration option because it is a construction fact
-the machine's checkpoint stream depends on (the 851's registers follow the
-shared PMMU block, `mmu_checkpoint.c`), and options are not carried by a
-checkpoint.
+the machine's checkpoint depends on (the 851's registers follow the 68030's
+in the PMMU's block, `machine.cpu.mmu`, `pmmu_life` in `cpu.c`), and the
+model is what the checkpoint's description names.
 
 ## 3. The AMU
 
@@ -81,9 +81,10 @@ registration (`memory_map_add` and friends) uses the page table's own span,
 not the narrowed CPU mask, so a region registered in 24-bit mode lands at
 its full address.
 
-The AMU is armed after the memory layout (`amu_arm`).  It saves nothing in a checkpoint: a restore
-builds the 32-bit map and `machine_part_redrive_vias` re-drives VIA2, whose PB3
-puts the AMU back in the mode it was in.
+The AMU is armed after the memory layout (`amu_arm`).  Its checkpoint block
+(`machine.board.amu`, `glue_amu_life` in `glue.c`) is the level of the mode
+line it last saw; loading it sets the line, whose map follows
+(`amu_set_line`, one `memory_decode_changed`).  No VIA output is re-driven.
 
 ### 3.3 The cards' alias windows
 

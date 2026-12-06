@@ -131,7 +131,8 @@ Debug view renders it from `capabilities.aux_cpus`.  No `$` aliases.
 
 ## Checkpointing
 
-Glue POD + the core's plain-data blob (`DSP3210_CHECKPOINT_SIZE`,
-including the 64 KB on-chip window) at the family slot after the PSC;
-the burst event restores through the named type `"dsp"/"burst"`.  Hook
-pointers are re-planted on restore.
+The DSP object's block (`machine.dsp`): the glue's plain-data prefix and
+the core's plain-data blob (`DSP3210_CHECKPOINT_SIZE`, including the 64 KB
+on-chip window); the burst event is in the scheduler's queue, keyed by the
+DSP's path and `"burst"`.  The load plants the core's host pointers again
+(`av_dsp_wire`), which are its own.

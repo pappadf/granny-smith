@@ -475,7 +475,7 @@ without a check on the fast path.
 |---|---|---|
 | `memory.write` / debug pokes | `memory_debug_write_*` (memory.c) | after the store |
 | ROM installation | `memory_map_init` (memory.c), before the map's first instruction | a new map is a new code region (`memory_map_select`) |
-| Checkpoint restore of the image | `memory_map_init` + the restore path | generation bump (`g_mem_map_generation`) resets the pool |
+| Checkpoint restore of the image | a restore builds a new map (`memory_map_init`), selected when the machine is installed | generation bump (`g_mem_map_generation`) resets the pool |
 | PowerPC HTAB R/C write-back | `ppc_mmu.c` | `memory_host_written` |
 | AMIC DMA (SCSI, SCC, sound, floppy) | `amic.c` byte writers | `memory_host_written` |
 | DBDMA channels | `tnt.c`, `gossamer.c` memcpy paths | `memory_host_written` |

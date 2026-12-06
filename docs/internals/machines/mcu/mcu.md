@@ -84,13 +84,13 @@ family's `memc_state_t`), so `quadra040_st(cfg)` reaches it whichever
 family runs. It holds the devices both generations carry — EASC, DAFB,
 the first 53C96, SONIC and the MAC-PROM bytes, the `/SLOTIRQ` mask, the
 YANCC/Kiwi `yancc_t`, the ROM overlay, the bus MMU and the I/O engine —
-and `quadra040.c` the code over them: the init prefix
-(`quadra040_build_core`: core, IRQ part, low-speed spine, VIAs) and suffix
+and `quadra040.c` the code over them: the shared children
+(`quadra040_children`) and the construct's suffix
 (`quadra040_build_finish`: NuBus, host regions, finish), the idle VIA
 lines, the SCSI / SONIC-EASC-SWIM / DAFB / bus-MMU builders, the island
 bind and the island, video (VRAM repeating through the 2 MB aperture) and
-overlay mappings, the shared half of `/RESET`, teardown, restore
-re-drives, the VBL and display hooks, the IRQ callbacks, the PROM / SONIC /
+overlay mappings, the shared half of `/RESET`, teardown, the VBL and
+display hooks, the IRQ callbacks, the PROM / SONIC /
 YANCC island handler rows and the DAFB monitor table
 (`quadra040_monitor_*`). `M68K040_BOARD_COMMON(chipset, io)` is the
 descriptor `.common` block both families use (`MCU_BOARD_COMMON(io)` is
@@ -105,25 +105,15 @@ while sizing leaves no stale image, and the bus MMU's TLB is flushed.
 
 ## Checkpoint / save-state
 
-`mcu_checkpoint_save` writes the device stream **in the exact order each
-board's `build_devices` constructs (= restores) them** — q900's superset
-order with the tower entries guarded, so one save set serves all three
-machines:
-
-```
-memory_map, cpu (incl. 040 MMU regs), scheduler, irq,
-rtc, scc, via1, via2, adb, images,
-scsi, 53c96, [scsi_ext, 53c96_ext], sonic, asc, floppy,
-[caboose, scc_iop, swim_iop], dafb,
-private tail: overlay flag, MCU regs, YANCC regs, slot_pa_mask,
-              sonic write latch, tower wire-OR IRQ masks
-```
-
-`mcu_restore_private` (called at the end of each board's restore path)
-reads the private tail and **re-drives the derived interrupt lines**: the
-/SLOTIRQ PA lines + CA1 from the restored mask, and on the towers the
-VIA2 CB2 (dual-53C96 wire-OR) and level-4 SCC (chip INT | SCC IOP host
-INT) sources. The `q900-checkpoint` integration test pins the whole set:
+Each object the build makes has its own block, keyed by its path
+([checkpointing.md](../../core/checkpointing.md)): the CPU (with the 040
+MMU's registers), the VIAs, the 53C96s, SONIC, the EASC, the floppy, the
+Caboose and the IOPs, DAFB, YANCC, and so on.  The board's own block
+(`mcu_board_class`, `part_save_mcu_private`) is the overlay flag, the
+Orwell configuration and bank starts, the /SLOTIRQ mask, the SONIC write
+latch and the towers' wire-OR interrupt masks.  Its load re-applies the
+overlay (a post-overlay snapshot drops it) and drives no interrupt line:
+each receiver's level is in its own block.  The `q900-checkpoint` integration test pins the whole set:
 a mid-boot save (IOP mailboxes, Caboose, and both 53C96s live), restored
 in a fresh process, must finish booting to the pixel-exact desktop.
 

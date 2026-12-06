@@ -66,8 +66,8 @@ switching.
 pointer, as every other device in the tree does — this was the last
 whole-struct checkpoint write anywhere, and it put three host addresses
 (the IRQ callback, its context and the memory port's function pointers)
-into every save file. `sonic_set_irq_callback` re-drives an asserted INT
-level on rebind.
+into every save file. Its INT is a line the board connects once; a restore
+sets the line's level silently, without calling the receiver.
 
 The byte-write latch that the machine wiring note above describes belongs
 to the **board**, not the chip: Apple's register window puts the 16-bit

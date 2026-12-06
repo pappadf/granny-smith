@@ -64,14 +64,14 @@ whatever the caller validated before it.
 Every eject ends in `floppy_drive_eject`: the IWM/SWIM eject command, the
 SWIM3, the New Age, the IIfx SWIM IOP and the host's `eject()`. It writes the
 modified GCR tracks back into the image, drops the track cache, and hands the
-image to `config_release_image`, which closes it and frees its slot in the
-machine's tracked images. The file is released at once, so it can be copied,
-renamed, deleted or replaced; inserting it again opens it afresh. A checkpoint
-taken while the disk was in still restores, since the restore reopens the
-image from the checkpoint's own image list. The Lisa's Sony drive is not a
-`floppy_t` and keeps an ejected diskette open for a faithful reinsert (its
-writes and page-label tags, both in that image's delta, then come back with
-it).
+image to `ejected_release` (`media_ejected.h`): a writable disk whose delta
+holds writes is closed cleanly and listed on the machine (`machine.ejected`),
+so inserting the same file again continues from its state; any other image
+is closed. Either way the file is released at once, so it can be copied,
+renamed, deleted or replaced. A checkpoint taken while the disk was in still
+restores, since the restore reopens the image from the checkpoint's media
+list. The Lisa's Sony drive is not a `floppy_t`; its eject ends in
+`ejected_release` too.
 
 The write-back reads each modified buffer with the sector scan the MOOF
 importer and the capture use (`moof_scan_track`): as a loop, so a sector

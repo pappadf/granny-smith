@@ -59,8 +59,8 @@ declines its pages, so the board's RAM claim answers at zero again.
 1. *Overlay.* The BBU drops the overlay on the first access to
    $400000-$5FFFFF. This is the shared access-trigger object
    `m68k_board_overlay_t` (DROP_ON_ACCESS) over $400000-$57FFFF; the armed
-   flag is saved in the board's `compact` checkpoint part, since no VIA
-   line re-derives it.
+   flag is saved in the board's checkpoint block, since no VIA line
+   re-derives it.
 2. *ADB.* `adb.c` behind the VIA shift register and PB3-PB5, exactly as on
    the GLUE family (no shift-out callback; `adb.c` reads SR itself). There
    is no `keyboard.c` or `mouse.c` on these boards.
@@ -136,11 +136,10 @@ PAL boards' quadrature mouse and M0110 keyboard sit behind the same
 
 ## 5. Checkpointing
 
-Parts in build order: memory, cpu, scheduler, irq, rtc, scc, appletalk,
-imagewriter, via1, sound, then `adb` (BBU) or `mouse` (PAL), images,
-`scsi` (with SCSI), `keyboard` (PAL), floppy, and `compact` (BBU: the
-overlay flag). The PAL overlay, the BBU drive-enable steering and the PWM
-spindle speed are not saved: VIA re-drive and the next VBL restore them.
+Each object the build makes has its own block, keyed by its path
+([checkpointing.md](../../core/checkpointing.md)); the board's block holds
+the BBU's overlay flag. The PAL overlay, the BBU drive-enable steering and
+the PWM spindle speed are not saved.
 
 ## 6. Testing
 

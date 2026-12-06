@@ -444,7 +444,8 @@ without side effects, `pll(index)`).
 
 The register file, PLL file, AGP/power latches, palette and indices, the
 DDC slave's state, a 2D host-data operation in flight, the 3D fog table,
-the CCE (microcode RAM and partially gathered packets) and VRAM. The ROM travels in the slot's checkpoint part.
+the CCE (microcode RAM and partially gathered packets) and VRAM. The ROM is not in the card's block: the checkpoint's description names it
+and carries its bytes.
 Under the WebGPU takeover VRAM is made current (every GPU-newer row read
 back) before it is written; a restore disengages, discarding the GPU's
 surfaces. The rasteriser is not state: a checkpoint names the card kind.

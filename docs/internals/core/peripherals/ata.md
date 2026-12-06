@@ -133,11 +133,12 @@ traces commands at level 3 and packet contents and completions at level 4.
 ## 5. Checkpointing
 
 `ata_checkpoint_save` writes the plain-data block, the 128 KB staging
-buffer, the ATAPI response (its length is in the block) and each HD
-image's filename; `ata_checkpoint_restore` re-binds the images through the
-machine's image table — a disk whose image is gone restores as absent.
-The INTRQ line is re-derived, not re-driven: the owner's interrupt
-controller restores its own source levels.  A transfer interrupted by a
+buffer, the ATAPI response (its length is in the block) and INTRQ's level;
+`ata_checkpoint_restore` reads them back over the channel as built.  Each
+device's disk is not in this block: it is the block of the device's image
+node, and the restore hands the image to the unit before the blocks load.
+INTRQ is restored silently (`line_restore`), not re-driven: the owner's
+interrupt controller restores its own source levels.  A transfer interrupted by a
 checkpoint resumes mid-block.
 
 ## 6. Testing

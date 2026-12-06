@@ -41,9 +41,11 @@ AMIC floppy channel (`pdm_amic_fd_dma_*`); the TNT family answers from a
 byte ring in front of DBDMA channel 1 (`tnt/swim3.c`), which turns the
 engine's push into the DBDMA engine's pull.
 
-`swim3_t` is plain data first — a board checkpoints it positionally
-inside its own state — followed by the drive, scheduler and backend
-pointers, which the board re-binds with `swim3_bind()` after a restore.
+`swim3_t` is plain data first — the checkpoint block (`swim3_checkpoint`,
+or `SWIM3_CP` in a board's own field list) is that prefix — followed by the
+drive, scheduler and backend pointers, which the board binds once with
+`swim3_bind()` (the scheduler at construction, the drive and backend in its
+connect).  A restore binds nothing.
 
 ## Registers
 

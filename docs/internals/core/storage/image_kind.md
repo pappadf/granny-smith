@@ -276,16 +276,16 @@ written in either case.
 
 ### 2.6 Ownership, eject, delta placement
 
-- **One owner.** The machine's media table (today `image_table`,
-  `system.c:93`) owns every attached medium, the ProFile included. Devices
-  borrow the pointer.
-- **One eject.** Every eject — host or guest, on every device — drops the
-  device's pointer and hands the image to `config_release_image`, which
-  closes it and frees its table slot. The floppy did; SCSI (and so ATAPI),
-  the ATA hard disk and the ProFile do now. The Lisa diskette is the one
-  exception, on purpose: the Lisa FDC keeps a reinsert cache that hands the
-  same image back when the same diskette goes in again, so what the OS wrote
-  to it (the boot diskette's overmount stamp) survives an eject. A SCSI CD keeps
+- **One owner.** As landed, each bay's `image` node holds the medium in it
+  (`image_node_hold`, `image_class.h`), the ProFile's included; there is no
+  machine-wide media table. Devices borrow the pointer.
+- **One eject.** Every eject — host or guest, on every device, the Lisa
+  diskette included — drops the device's pointer and hands the image to
+  `ejected_release` (`media_ejected.h`): a writable disk with writes in its
+  delta is closed cleanly and listed on the machine (`machine.ejected`), so
+  inserting the same file again continues from its state; any other image
+  is closed. (The design's `config_release_image` and the Lisa FDC's
+  reinsert cache are gone.) A SCSI CD keeps
   its (empty) drive. The guest's PREVENT MEDIUM REMOVAL still refuses
   (`scsi_eject_device` `-2`). The host may eject an HD on every bus, which
   is SCSI's behaviour today, so ATA's refusal goes (§1.4 item 9).
@@ -295,8 +295,11 @@ written in either case.
 
 ### 2.7 Checkpoints
 
-The images part (`machine_part_images`) is the only place a medium is
-saved. Per entry:
+*As landed* (this section's original design had an images part and image
+refs by position; [checkpointing.md](../checkpointing.md) "Media" is the
+model as it is): the checkpoint's description lists each medium, with the
+path of the bay's image node that holds it, and the medium's storage is
+that node's block.  The design's per-entry fields were:
 
 `source (string, "" = blank) · kind (u8) · flags (writable, wrapped) ·
 sectors (u64) · tag_bytes (u32) · instance (string) · source key (string) ·
@@ -306,13 +309,11 @@ storage blob · DiskCopy identity (name field, format byte)`
   same base view and the same presentation. The `image_geometry_t` argument
   goes away, and so does the ProFile's private restore
   (`lisa_profile_init` `:471`, `lisa_profile_checkpoint` `:511`).
-- Device parts store the image's **position** in the saved list (`u32`,
-  `IMAGE_REF_NONE` for an empty drive) instead of the filename
-  (`checkpoint_write_image_ref`). Matching by name cannot resolve a blank
-  image, and it is ambiguous when two entries share a name. The images part
-  stamps each image with its position as it saves it
-  (`image_set_checkpoint_index`): NULL slots are skipped there, and it is
-  saved before any device that refers to it.
+- The design had device parts store the image's position in a saved image
+  list.  As landed there is no list and no position: a medium's entry names
+  the path of the bay's image node, which also resolves a blank image and
+  two entries of the same file, and the restore hands each medium to that
+  node before any block loads (`media_restore_hold`).
 - The format changes, which `checkpoint_validate_build_id` already handles.
   No migration code is needed (owner rule).
 

@@ -604,8 +604,9 @@ shared unchanged.
 | Display (`video->display`) | Control, a PCI card on the Chaos bus | `substrate.display` → `tnt_plat_display` |
 
 Hammerhead's register file is powered on (`tnt_hh_init`) on every board,
-the Catalyst board included: it is part of the `tnt` checkpoint part
-whatever the controller.  The Hammerhead hot path is one indirect call
+the Catalyst board included: it is in the memory controller's checkpoint
+block (`machine.board.hammerhead`, or `machine.board.platinum`) whatever
+the controller.  The Hammerhead hot path is one indirect call
 through the resolved table, with no per-access board test.
 
 The model's facts, each from the ROM's own behaviour
@@ -635,11 +636,13 @@ The model's facts, each from the ROM's own behaviour
 - **Width needs a unit.**  The horizontal timing registers count one, two
   or four dots by mode; `plat_hunit` takes the largest that fits the pitch.
 
-Platinum's state (`tnt_platinum_t`) rides the `tnt.av` checkpoint part only
-on a Platinum board (`tnt_video_ops_t.save`/`load`, after Control's block
-and the VRAM), so the Hammerhead boards' checkpoints are unchanged; the bank
-decode and the VRAM view are rebuilt from the restored registers
-(`video->restored`).
+Platinum's chip state (`tnt_platinum_t` up to its construction data, the
+DIMM inventory and the strap) follows Hammerhead's register file in the
+memory controller's block, only on a Platinum board
+(`tnt_video_ops_t.save`/`load`), so the Hammerhead boards' blocks are
+unchanged.  Its load re-decodes the banks and the VRAM view from the
+registers just read (`tnt_plat_remap`: the pages are marked unresolved) and
+marks the display descriptor stale.
 
 Verification: `suite-pm7200` — System 7.5.3 (with a checkpoint round trip),
 System 7.6 and Mac OS 8.1 from the 53C94 disk to the Finder and About box,

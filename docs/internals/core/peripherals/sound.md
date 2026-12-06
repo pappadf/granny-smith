@@ -431,8 +431,8 @@ Structure layout considerations:
 
 Checkpoint operations:
 * **Save**: `sound_checkpoint()` writes only the plain-data fields (volume and enabled state) using `offsetof` to calculate size. Buffer pointer and memory map reference are NOT serialized.
-* **Restore**: `sound_init()` loads the plain-data portion from checkpoint if provided. The actual buffer contents are NOT restored here—RAM is checkpointed separately by the memory subsystem and already contains both main and alternate sound buffers.
-* **Post-restore**: VIA device outputs will re-drive buffer selection, volume, and enable state after device initialization completes.
+* **Restore**: `sound_load()` reads the plain-data portion over the sound device as built (`sound_init()` takes no checkpoint). The actual buffer contents are NOT restored here—RAM is the memory map's block and already contains both main and alternate sound buffers.
+* Nothing is re-driven after a restore: the load reads its own block and calls no other device.
 
 Design rationale:
 * Pointers would be invalid after restore (different address space).

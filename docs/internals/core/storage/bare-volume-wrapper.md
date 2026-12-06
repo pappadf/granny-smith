@@ -147,11 +147,11 @@ starts `wrap_base` bytes into the image's storage (0 for a bare volume, the
 **Checkpoints.** The per-image flags byte `image_checkpoint` writes
 (`IMAGE_CKPT_WRITABLE`, formerly the bare `writable` flag) gains
 `IMAGE_CKPT_WRAPPED`; the saved `raw_size` is the storage's
-(`wrap_storage_size`). The restore (`mac_checkpoint_restore_images` in
-`src/core/storage/checkpoint_images.c`)
+(`wrap_storage_size`). The restore (the image node's `load`, `image_class.c`;
+`entry_open` in `src/core/storage/checkpoint_images.c` for an ejected medium)
 re-wraps an image carrying the bit (re-running the same sniff, which finds the
-same partition) after its storage is restored, so the SCSI device that re-binds to it (by its position in the image list)
-sees the same disk. The order matters for a consolidated checkpoint opened where
+same partition) after its storage is restored, so the SCSI device whose bay
+holds it sees the same disk. The order matters for a consolidated checkpoint opened where
 its image file is gone: the restore puts a zero-filled placeholder there, and a
 sniff before the blocks arrive finds no volume, which left the disk unwrapped
 and every block shifted by the prefix. A carrying image that does not re-wrap

@@ -1095,8 +1095,9 @@ restart, with no transaction in flight).
 
 ### 11.2 Restore
 
-The scheduler's state and its event queue are separate blocks of a machine
-checkpoint, and the queue is the **last** block of the stream:
+The scheduler's state and its event queue are the scheduler object's block
+(`machine.scheduler`), loaded over the scheduler as built once the whole
+machine exists, in any order with the other blocks:
 
 **The scheduler (`scheduler_load`, over the scheduler as built):**
 
@@ -1106,22 +1107,23 @@ checkpoint, and the queue is the **last** block of the stream:
   `host_secs_per_loop`) are re-initialized from the *current* host clock — they do not
   survive a restore.
 
-**The event queue (`scheduler_restore_events`, the last part
-`machine_parts_load` loads once the whole machine is built):** every event
-source has been constructed and has registered its types by then, so each
-saved event binds as it is read.  The queue the build armed (a device's first
+**The event queue:** every event source has been constructed and has
+registered its types by then, so each saved event binds as it is read, by
+its source's object path (`machine_source_key`) and event name.  No load
+posts or cancels an event: the queue is frozen around the loads
+(`scheduler_freeze_queue`).  The queue the build armed (a device's first
 periodic event) is emptied first: the saved queue is the whole of what is
 pending.
 
-- It is matched by `(source_name, event_name)` against the live `event_types`
+- It is matched by `(source path, event_name)` against the live `event_types`
   registry.
 - A live `event_t` is allocated, populated with the resolved `source` and
   `callback` pointers, and inserted into `cpu_events` via `insert_event_queue`.
 
 An event whose type no source registered, or whose time is already past, fails
-the restore: the checkpoint is flagged, the build is discarded, and the machine
-that was running stays. Event types are registered at construction, never on
-first use.
+the restore: the checkpoint is flagged and the build is discarded; the running
+machine was destroyed before the build, so none is left (`machine_shut_down`).
+Event types are registered at construction, never on first use.
 
 ### 11.3 Cross-target checkpoints (headless ↔ WASM)
 

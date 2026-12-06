@@ -80,10 +80,12 @@ needs the AMIC's Ethernet DMA first. The hardware page is
 `MACE_CP_FIELDS` in mace.c is the one list for both directions
 (checkpoint.h, "Field lists"): every register, the address RAM and its
 pointers, the counters, the last RFS and its read index, the frame in the
-transmit FIFO, the receive queue and the INTR level. `MACE_CP(OP, cp, m)`
-makes the core an entry of a board's own list (TNT's `TNT_IO_CP_FIELDS`);
-the AV glue saves it as its machine part. Hooks are rebound on the fresh
-core; `mace_restore` re-drives INTR.
+transmit FIFO, the receive queue and the INTR level. On both boards the
+MACE is an object of its own (`mace_class`, `src/machines/runtime/chip_classes.c`;
+the AV glue's and Grand Central's `ethernet`), and that list is its block.
+The hooks and the INTR line are connected once when the machine is built;
+`mace_restore` restores INTR's level from the registers silently
+(`line_restore`), without calling the receiver.
 
 ## Testing
 

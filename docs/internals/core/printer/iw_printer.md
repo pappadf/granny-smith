@@ -41,7 +41,7 @@ one interpreter for the byte stream, whichever front end delivers it.
 | `src/core/printer/iw_font.{c,h}`, `iw_font_data.{c,h}` | Glyphs: the generated tables (ImageWriter II draft, correspondence, NLQ, both proportional sets; the original ImageWriter's fixed and proportional sets), a built-in 5×7 placeholder where no table exists |
 | `src/core/printer/pdf_writer.{c,h}` | A small PDF 1.4 writer: pages added as 1-bit stencils or 4-bit indexed images, compressed as they come; no dates, so the same pages give the same bytes |
 | `src/core/printer/printer_sink.{c,h}` | The platform sinks (`printer_sink_document`, `_capture`, `_status`) with weak defaults |
-| `src/core/printer/iw_printer.{c,h}` | The device: settings, connection, input queue and scheduler events, jobs, the object model, the checkpoint part |
+| `src/core/printer/iw_printer.{c,h}` | The device: settings, connection, input queue and scheduler events, jobs, the object model, the checkpoint block |
 | `src/core/network/appletalk_imagewriter.c` | The LocalTalk Option card's PAP server |
 
 ## 2. The interpreter
@@ -222,7 +222,7 @@ the page's `documentName` mirrors; unit suite `printer_sink`:
 
 The machine configuration's `imagewriter` option (`none`, `imagewriter`,
 `imagewriter2`; the dialog's "ImageWriter" menu, every model, default
-`none`) plugs the printer in at a fresh boot (`machine_part_imagewriter`,
+`none`) plugs the printer in when the machine is built (`machine_serial_connect`,
 `iw_printer_install`): on the serial port AppleTalk does not use -- the
 modem port (channel A) while the `appletalk` option is active, else the
 printer port (channel B) -- and on the Lisa, Serial A. A checkpoint restore
@@ -254,15 +254,15 @@ The printer's settings live in the machine checkpoint, as AppleTalk's do, so
 they persist across sessions wherever the machine does; a fresh boot starts
 from the defaults.
 
-The printer is a machine part (`machine_part_imagewriter`, after the SCC and
-AppleTalk): its settings and job state, the interpreter state as one block,
+The printer is an object the build engine makes (`machine.printer`, emitted by
+`machine_serial_children`), and its checkpoint block is: its settings and job state, the interpreter state as one block,
 the sheet in progress (planes deflated), the document so far (the PDF
 writer's buffer), the input queue and the capture. Its scheduler events
 (`imagewriter.process`, `.idle`, `.reply`) are registered at construction so
 a restore re-arms them. The connection is configuration: a restore plugs the
 printer back into its port or re-publishes the card. The AppleTalk
-ImageWriter is its own part, `atalk_imagewriter`, right after it, with its
-events under `atalk_imagewriter.*`.
+ImageWriter is its own object with its own block, and its events are keyed
+by its own path.
 
 ## 10. Tests
 

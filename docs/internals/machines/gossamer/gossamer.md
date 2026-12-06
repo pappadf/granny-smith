@@ -145,11 +145,11 @@ snapshot/restore/clear on the 8 KB store), `machine.board`,
 
 ## 3. Checkpointing
 
-The core stream, ADB, Cuda, DBDMA and the floppy, then the substrate tail:
+Each object has its own block, keyed by its path ([checkpointing.md](../../core/checkpointing.md)):
 Grackle's configuration and address latch, the Heathrow block, the I2C
-state, the Screamer registers, the PCI bus, the image table, the MESH bus
-and chip, SWIM3, the ATAPI bus and the two ATA channels, and last BMAC.  The NVRAM
-is part of the Heathrow block; it survives `machine.reset` and
+state, the Screamer registers, the PCI bus, the MESH bus and chip, SWIM3,
+the ATAPI bus, the two ATA channels and BMAC among them; the disks are
+their bays' image nodes' blocks.  The NVRAM is part of the Heathrow block; it survives `machine.reset` and
 `machine.restart` because neither destroys the machine (the board
 battery), and a new machine (`machine.boot`) gets a new
 part. The new part holds what the board's own firmware formats
