@@ -10,7 +10,6 @@
 #include "image.h"
 #include "image_capture.h"
 #include "image_kind.h"
-#include "image_wrap.h"
 #include "out.h"
 #include "status.h"
 #include "storage.h"
@@ -32,7 +31,6 @@ value_t io_leaf_export_image(struct image *img, const char *dest, const char *co
 // drive links no storage engine and saves no image node.
 void image_checkpoint_storage(const struct image *image, checkpoint_t *checkpoint) __attribute__((weak));
 status_t storage_restore_from_checkpoint(storage_t *storage, checkpoint_t *checkpoint) __attribute__((weak));
-int image_wrap_volume(struct image *img) __attribute__((weak));
 
 // The node an image-class object is.
 static const image_node_t *node_of(struct object *self) {
@@ -142,44 +140,33 @@ void image_nodes_each(struct object *root, void (*fn)(struct object *node, struc
 
 // === The block ===============================================================
 //
-// The storage of the image the bay holds (none when it holds none, or shows
-// another bay's).  A restore opened the image from the description and
-// handed it to the bay before the blocks load (image_node_hold), so a bay
-// holds one here exactly when it held one when saved.
+// The storage of the writable image the bay holds.  A bay that holds none,
+// or holds a read-only one (its disk is its base, or a file of the
+// checkpoint's own: checkpoint_images.h), has no block.  A restore built the
+// image from the description and handed it to the bay before the blocks
+// load (image_node_hold), so a bay has a block exactly when it had one when
+// saved.
+
+static bool image_life_has_block(void *self) {
+    struct image *img = node_held(self);
+    return img && image_is_writable(img);
+}
 
 static void image_life_save(void *self, checkpoint_t *cp) {
-    struct image *img = node_held(self);
-    if (img)
-        image_checkpoint_storage(img, cp);
+    image_checkpoint_storage(node_held(self), cp);
 }
 
 static void image_life_load(void *self, checkpoint_t *cp) {
     struct image *img = node_held(self);
-    if (!img)
-        return;
     if (storage_restore_from_checkpoint(image_get_storage(img), cp) != STATUS_OK) {
-        out_printf("Error: storage_restore_from_checkpoint failed for %s\n",
+        out_printf("Error: cannot restore the disk %s from the checkpoint\n",
                    image_get_filename(img) ? image_get_filename(img) : "<unnamed>");
         checkpoint_set_error(cp);
-        return;
-    }
-    // A volume that was attached through the wrapper is re-wrapped, so the
-    // SCSI device that serves it sees the same disk.  After the blocks are
-    // restored, not before: the wrapper is built from what the disk holds,
-    // and a consolidated checkpoint whose image file was gone restores onto
-    // a zero-filled placeholder, where a sniff finds no volume.  A volume
-    // that was wrapped and cannot be again fails the restore rather than
-    // coming back at the wrong offsets.
-    if (image_restore_wrap(img)) {
-        image_set_restore_wrap(img, false);
-        if (image_wrap_volume(img) <= IMAGE_WRAP_NONE) {
-            out_printf("Error: cannot re-wrap volume %s while restoring checkpoint\n", image_get_filename(img));
-            checkpoint_set_error(cp);
-        }
     }
 }
 
-static const object_life_t image_life = {.save = image_life_save, .load = image_life_load};
+static const object_life_t image_life = {
+    .save = image_life_save, .load = image_life_load, .has_block = image_life_has_block};
 
 // The kind names, indexed by image_kind_t (image_kind_name spells them).
 static const char *const IMAGE_KIND_NAMES[IMAGE_KIND_COUNT] = {

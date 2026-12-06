@@ -554,9 +554,12 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
         return -1;
 
     char err[256];
-    image_t *disk = image_open_kind(
-        path, &(image_open_opts_t){.kind = IMAGE_KIND_FLOPPY, .writable = writable, .honour_media_lock = honour_lock},
-        err, sizeof err);
+    // The drive's insert: a disk this machine ejected with its writes
+    // continues where it was (media_ejected.h).
+    image_t *disk = media_insert_open(
+        config, path,
+        &(image_open_opts_t){.kind = IMAGE_KIND_FLOPPY, .writable = writable, .honour_media_lock = honour_lock}, err,
+        sizeof err);
     if (!disk) {
         out_printf("fd insert: %s\n", err);
         return -1;
@@ -613,10 +616,6 @@ void system_init(void) {
     // "appletalk" that existed for exactly this reason -- and whose presence
     // was the tell that a manifest was missing.
     log_register_manifest();
-
-    // An insert of a disk the running machine ejected with writes continues
-    // its delta (media_ejected.h).
-    ejected_install_lookup();
 
     // The AppleTalk network: host state, one per process.  Machines plug into
     // it as they are built (atalk_conn_new) and never tear it down.
@@ -1317,8 +1316,8 @@ static bool media_open(media_bus_t bus, bool cdrom, const char *path, media_slot
     }
     char err[256];
     if (bus == MEDIA_BUS_PROFILE) {
-        slot->img =
-            image_open_kind(path, &(image_open_opts_t){.kind = IMAGE_KIND_PROFILE, .writable = true}, err, sizeof err);
+        slot->img = media_insert_open(
+            global_emulator, path, &(image_open_opts_t){.kind = IMAGE_KIND_PROFILE, .writable = true}, err, sizeof err);
         if (!slot->img)
             out_printf("Failed to open ProFile image: %s\n", err);
         return slot->img != NULL;
@@ -1369,7 +1368,10 @@ static bool media_open(media_bus_t bus, bool cdrom, const char *path, media_slot
                    (unsigned long long)disk_size(slot->img), slot->block_size);
         return true;
     }
-    slot->img = image_open_kind(path, &(image_open_opts_t){.kind = IMAGE_KIND_HD, .writable = true}, err, sizeof err);
+    // The bay's insert: a disk this machine ejected with its writes continues
+    // where it was (media_ejected.h), wrapped as it was.
+    slot->img = media_insert_open(global_emulator, path, &(image_open_opts_t){.kind = IMAGE_KIND_HD, .writable = true},
+                                  err, sizeof err);
     if (!slot->img) {
         out_printf("Failed to open image: %s\n", err);
         return false;
@@ -1685,10 +1687,11 @@ static void write_description(config_t *cfg, checkpoint_t *cp) {
         card_rom[r++] = data;
     }
     // The media: the description's section after the fixed part
-    // (checkpoint_images.h), which reopens the ejected ones to describe them
+    // (checkpoint_images.h).  A quick save commits each writable disk here,
+    // so the description records the commit the checkpoint's disk is at.
     uint8_t *media = NULL;
     size_t media_len = 0;
-    media_save_t *ms = media_save_begin(cfg, &media, &media_len);
+    media_save_t *ms = media_save_begin(cfg, cp, &media, &media_len);
     // The description: the media section's length, the media, the fixed part
     // (so a reader can tell the media -- host bookkeeping, paths and delta
     // instances -- from the machine's construction facts)
@@ -1723,7 +1726,8 @@ static void write_description(config_t *cfg, checkpoint_t *cp) {
         rom_content_id(cid, sizeof cid, d.rom_size, d.rom_crc64);
         checkpoint_write_embedded(cp, cid, rom, rom_size);
     }
-    // Each ejected medium's storage, a file of the checkpoint's own
+    // The disks a consolidated checkpoint carries as files of its own: each
+    // read-only one once, and each ejected one
     media_save_end(ms, cp);
 }
 

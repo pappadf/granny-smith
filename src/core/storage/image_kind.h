@@ -66,7 +66,7 @@ const char *image_kind_name(image_kind_t kind);
 
 // Bytes a raw file of `kind` takes for `data_bytes` of disk: the same, but
 // for a ProFile, whose files hold each sector's 20 tag bytes in-band
-// (532-byte blocks).  What a checkpoint's restore recreates a missing base as.
+// (532-byte blocks).  What files.create makes a blank file of the kind as.
 uint64_t image_kind_file_bytes(image_kind_t kind, uint64_t data_bytes);
 
 // Where a writable medium opened from `path` keeps its delta: the active
@@ -83,12 +83,9 @@ typedef struct image_open_opts {
     // capture's INFO flag) opens read-only all the same -- what an insert
     // asks when the user did not say writable= explicitly.
     bool honour_media_lock;
-    // Reopen this existing delta+journal stem (a quick checkpoint's restore)
-    // instead of minting a fresh instance.  NULL for a fresh one.
+    // Reopen this existing delta+journal stem instead of minting a fresh
+    // instance (at its last commit).  NULL for a fresh one.
     const char *instance;
-    // With `instance`: continue a cleanly closed delta at its current state
-    // (an ejected disk inserted again) rather than at its last commit.
-    bool resume;
     // A fresh writable instance's directory; NULL = image_delta_dir(path).
     const char *delta_dir;
 } image_open_opts_t;
@@ -98,13 +95,6 @@ typedef struct image_open_opts {
 // is not a medium of that kind (a floppy drive takes only floppy sizes);
 // the reason is in `err` (may be NULL).
 struct image *image_open_kind(const char *path, const image_open_opts_t *o, char *err, size_t err_cap);
-
-// The ejected media an insert consults (media_ejected.h): given the key of
-// the source a path opens and the kind, the instance of an ejected disk of
-// that source to continue (malloc'd, taken off the list), or NULL.  A
-// writable open with neither an instance nor a delta directory asks it.
-typedef char *(*image_ejected_lookup_fn)(const char *source_key, image_kind_t kind);
-void image_kind_set_ejected_lookup(image_ejected_lookup_fn fn);
 
 // What files.identify learned about a file, for the kinds' accept rules.
 typedef struct image_facts {

@@ -436,7 +436,8 @@ struct validate {
 static void validate_one(void *ud, const char *path, const class_desc_t *cls, const object_life_t *life,
                          const void *params) {
     struct validate *v = ud;
-    if (!life || !life->save || !life->load)
+    // An object whose block depends on what it holds is checked as it loads
+    if (!life || !life->save || !life->load || life->has_block)
         return;
     if (!checkpoint_has_part(v->cp, path)) {
         LOG(0, "Error: the checkpoint has no block for '%s', which the machine it describes has", path);

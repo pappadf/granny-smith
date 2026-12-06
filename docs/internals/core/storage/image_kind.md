@@ -252,10 +252,10 @@ written in either case.
   `<delta_dir>/<id>.{delta,journal}`. A read-only image is write-protected:
   `disk_write_data` refuses a write, and its scratch pair is **lazy**
   (`storage_config_t.lazy`) — created only by the first write to the
-  storage, which for a read-only image is only a consolidated checkpoint's
-  restore over a missing base. Identify, probes, VFS mounts and CDs create no
-  files. (The design had read-only images without any delta; the lazy pair
-  keeps that one restore case working with no engine mode of its own.)
+  storage, which a read-only image never has. Identify, probes, VFS mounts
+  and CDs create no files. (A consolidated restore that rebuilds a read-only
+  disk without its base builds it as a blank of its recorded geometry with a
+  delta of its own, `image_medium_open`.)
 - **Write-protect is enforced twice.** The device reports it to the guest:
   the IWM/SWIM sense, SCSI DATA PROTECT, Lisa FDC status `$20`. The image
   refuses the write as a backstop. The Lisa FDC and the SWIM ISM write path
@@ -267,8 +267,8 @@ written in either case.
   `writable=true` overrides it.
 - **Blank images** (`image_create_blank_kind(kind, blocks, instance)`) are
   writable images with no base: a delta where `image_delta_dir` puts it,
-  unwritten blocks read as zeros, and a checkpoint entry with no name plus
-  the size, which the restore recreates. This fixes §1.4 item 5. Creating a blank *file*
+  unwritten blocks read as zeros, and a checkpoint entry with no source and
+  its geometry, which the restore rebuilds. This fixes §1.4 item 5. Creating a blank *file*
   is a separate verb and stays file-level: `files.create(path, kind, size)`
   (C7; `image_create_file_kind`), `size` being the data bytes, the image
   node's `size`.

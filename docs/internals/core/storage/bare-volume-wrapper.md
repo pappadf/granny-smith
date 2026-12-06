@@ -144,20 +144,20 @@ starts `wrap_base` bytes into the image's storage (0 for a bare volume, the
   in-memory copy and is logged; it is not persisted, and the prefix is rebuilt
   on the next open.
 
-**Checkpoints.** The per-image flags byte `image_checkpoint` writes
-(`IMAGE_CKPT_WRITABLE`, formerly the bare `writable` flag) gains
-`IMAGE_CKPT_WRAPPED`; the saved `raw_size` is the storage's
-(`wrap_storage_size`). The restore (the image node's `load`, `image_class.c`;
-`entry_open` in `src/core/storage/checkpoint_images.c` for an ejected medium)
-re-wraps an image carrying the bit (re-running the same sniff, which finds the
-same partition) after its storage is restored, so the SCSI device whose bay
-holds it sees the same disk. The order matters for a consolidated checkpoint opened where
-its image file is gone: the restore puts a zero-filled placeholder there, and a
-sniff before the blocks arrive finds no volume, which left the disk unwrapped
-and every block shifted by the prefix. A carrying image that does not re-wrap
-fails the restore. The `checkpoint-wrapped-volume` integration test covers the
-missing-file case. Checkpoints written before this change never have the bit
-set, and read unchanged.
+**Checkpoints.** The wrapper's parameters are facts the attach recorded:
+`image_wrap_volume` sniffs the disk once, at attach, into an
+`image_wrap_params_t` (the shape, where the volume starts, its length, and
+the volume's own map entry for its boot fields) and builds the prefix from
+it (`image_wrap_apply`). The image keeps the parameters, a checkpoint
+records them with the medium (`image_medium_t.wrap`), and so does an ejected
+disk's entry; the saved geometry is the storage's (`wrap_storage_size`). A
+restore, and a reinsertion of an ejected disk, wrap the image again from
+those parameters (`image_medium_open`) without reading the disk, so the
+SCSI device whose bay holds it sees the same disk whatever the disk holds by
+then -- a consolidated checkpoint restores with its image file gone, onto a
+disk rebuilt from its geometry. Parameters that do not fit the image fail
+the restore. The `checkpoint-wrapped-volume` and `checkpoint-media-params`
+integration tests cover the missing-file case.
 
 ### The ROM's side of the contract
 

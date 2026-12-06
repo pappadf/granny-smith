@@ -27,19 +27,26 @@ Both kinds use one format (`checkpoint_kind_t`); they differ in settings:
 | Written | Into a memory buffer, published by the I/O worker as `<machine dir>/state.checkpoint` | Streamed to `<path>.tmp`, renamed over `<path>` at a clean close |
 | Blocks | Raw | RLE-encoded when 64 bytes or more (a per-record flag) |
 | Main ROM | Named by its path when that path is under `/opfs/` (it persists); carried otherwise | Always carried |
-| A disk | Its delta's bitmap and cluster table; the blocks stay in the delta files, which must still exist at restore | Every block of the disk, inline |
+| A writable disk | The commit generation the save made; the blocks stay in the delta files, which must still exist, at that commit, at restore | Every block of the disk, its image node's block |
+| A read-only disk | Nothing: its base is named | Every block of the disk, once, as a file of the checkpoint (`medium.<id>`) |
 
-Card ROMs are always carried. Both kinds commit every writable disk's delta
-as its block is written (`storage_checkpoint` ends with
-`storage_clear_rollback`), which is what makes a quick checkpoint's disk
-state the delta's committed state.
+Card ROMs are always carried. A quick save commits every writable disk's
+delta (`storage_clear_rollback`) and records the delta's new **commit
+generation** (`storage_generation`, kept in the delta's header) in the
+description and in the disk's block: the checkpoint's disk is the delta at
+that commit. A quick restore rolls the delta back to its last commit and
+refuses it unless that commit is the recorded generation, so a checkpoint
+whose delta has been committed since (a later quick save), or never reached
+it (a save whose file was not published), is refused, before the running
+machine is touched (the probe reads the generation from the delta's
+header). A consolidated save touches no storage.
 
 ## The file
 
 ```
 header        "GSCHKPT4", build id, kind, offset and size of each section
 description   what to build: the machine's description and its media list
-files         files the checkpoint carries, by id (ROMs, ejected media)
+files         files the checkpoint carries, by id (ROMs, read-only and ejected disks)
 blocks        one part per object, each a contiguous run of records
 index         one entry per part: name (an object path), offset, size, flags
 ```
@@ -63,8 +70,9 @@ index         one entry per part: name (an object path), offset, size, flags
   and `checkpoint_busy_heartbeat` is called between pieces and on every
   block, for the browser's watchdog.
 - A file in the files section is `id length u32, id, size u64, bytes`. A
-  ROM's id is its content id, `rom-<size>-<crc64>`; an ejected medium's is
-  `ejected.<i>`, written as a stream of records
+  ROM's id is its content id, `rom-<size>-<crc64>`; a read-only disk's is
+  `medium.<hash of its source>.<sectors>` and an ejected medium's
+  `ejected.<i>`, each written as a stream of records
   (`checkpoint_embedded_begin` / `_end`, read back with
   `checkpoint_embedded_open` / `_close`).
 - **Only the build that wrote a checkpoint reads it.** The build id is
@@ -171,8 +179,10 @@ object's parameters (sizes, counts, ranges), run before anything is built.
 `system_checkpoint(path, kind)`:
 
 1. Open for writing (`checkpoint_open_write`).
-2. Write the description, the card ROMs, the main ROM when this kind carries
-   it, and each ejected medium's file (`write_description`).
+2. Write the description (a quick save commits every writable disk first, so
+   the media list records each one's commit generation), the card ROMs, the
+   main ROM when this kind carries it, and the files a consolidated
+   checkpoint carries disks in (`write_description`).
 3. Write every object's block (`machine_save_blocks`).
 4. Close: append the index, lay down the header, and publish (a quick
    checkpoint through the I/O worker, a consolidated one by renaming
@@ -188,7 +198,8 @@ object's parameters (sizes, counts, ranges), run before anything is built.
    (`checkpoint_validate_records`); every medium the media list names
    (`mac_checkpoint_probe_images`: a quick checkpoint's base must open
    read-only, be the same source and have the same capture fingerprint, and
-   a reused delta's `.delta` and `.journal` must exist); and, from the dry
+   a reused delta's `.delta` and `.journal` must exist, the delta at the
+   commit generation the checkpoint recorded); and, from the dry
    run of the build (`machine_describe`), a block for every object the
    description builds that has one, each accepted by its class's `check`
    (`machine_validate`). A failure here leaves the running machine as it
@@ -202,7 +213,7 @@ object's parameters (sizes, counts, ranges), run before anything is built.
    - the seeding step (`substrate->seed`) and the CPU's reset-vector fetch
      are skipped: their results are in the blocks;
    - then the deferred steps, once the whole machine exists: the queue is
-     frozen, each attached medium is opened and handed to its bay and each
+     frozen, each attached medium is built and handed to its bay and each
      ejected medium restored onto the ejected list (`media_restore_hold`),
      every block is loaded (`machine_load_blocks`), the queue unfrozen, and
      the consistency pass run.
@@ -218,52 +229,62 @@ breakpoints and logpoints do not survive a load.
 ## Media
 
 A medium is not an object's construction fact: the description's **media
-list** names them (`checkpoint_images.h`), ahead of the fixed description:
+list** names them (`checkpoint_images.h`), ahead of the fixed description,
+each as its **parameters** (`image_medium_t`, `image.h`): its source (the
+base's source key and the path it was opened from, as a hint; none for a
+medium with no base), kind, whether it is writable, its **geometry**
+(sectors, tag bytes, whether the base holds whole tagged blocks), the
+**wrapper's parameters** the attach found (`image_wrap_params_t`), its delta
+instance, the delta's commit generation and the capture CRC:
 
-- each attached image: its base path, flags (`IMAGE_CKPT_WRITABLE`,
-  `IMAGE_CKPT_WRAPPED`), kind, raw size, delta instance, source key and
-  capture CRC, and the path of the **bay's image node** that holds it
-  (`machine.floppy.drive[0].image`, a SCSI or ATA device's `image`);
-- each ejected medium, with the same entry and no node.
+- each attached image, with the path of the **bay's image node** that holds
+  it (`machine.floppy.drive[0].image`, a SCSI or ATA device's `image`);
+- each ejected medium, with no node.
 
-An attached image's storage is the block of its image node
+A writable attached image's storage is the block of its image node
 (`image_class.c`): `image_checkpoint_storage` on save,
-`storage_restore_from_checkpoint` on load, then the re-wrap of a volume that
-was attached through the wrapper (after the blocks, since the wrapper is
-found from what the disk holds; see
-[bare-volume-wrapper.md](storage/bare-volume-wrapper.md)).
+`storage_restore_from_checkpoint` on load. A read-only one has no block
+(`object_life_t.has_block`): a quick checkpoint names its base, and a
+consolidated one carries its disk once, as the file `medium.<id>`, however
+many bays hold it. An empty bay has no block either.
 
-On a restore, `media_restore_hold` opens each attached medium as its kind
-and hands it to the bay whose image node its entry names
-(`image_node_hold`), so a bay holds an image when its block loads exactly
-when it held one at the save. How the image is opened:
+On a restore, `media_restore_hold` builds each attached medium from its
+parameters (`image_medium_open`) and hands it to the bay whose image node its
+entry names (`image_node_hold`), so a bay holds an image when its block loads
+exactly when it held one at the save. A volume attached through the wrapper
+is wrapped again from the recorded parameters, without reading the disk
+(`image_wrap_apply`; see
+[bare-volume-wrapper.md](storage/bare-volume-wrapper.md)). How the image is
+built:
 
-- **Quick, writable:** the same delta and journal (`instance`); the block
-  rolls the delta back to its last commit and sets the saved bitmap and
-  cluster table as current. The blocks themselves were already in the delta.
-- **Consolidated, writable:** a fresh instance in the machine directory,
-  filled from the block's data. If the base file is gone, an empty one of
-  the right size is created first (`image_create_empty`, or
-  `image_create_empty_udif` for a `.dmg`), only to give the opener its
-  geometry.
-- **Read-only:** opened read-only; its throwaway scratch pair is made only
-  if a consolidated restore writes to it.
-- **Blank** (no base, a blank ProFile): recreated blank, a quick checkpoint
-  reopening its delta.
+- **Quick:** the base the key names (the same source, the same geometry) and
+  the same delta and journal (`instance`), rolled back to the delta's last
+  commit, which must be the recorded generation; a medium with no base is a
+  blank of its geometry over the same delta. A read-only one is its base.
+- **Consolidated:** a fresh instance in the machine directory, over the base
+  when it is still the same source and geometry, else over **no base at
+  all** -- a blank of the recorded geometry, which keeps the path as its
+  name. A writable one is filled from its block, a read-only one rebuilt
+  without its base from its `medium.<id>` file; one over its base reads the
+  base. So a consolidated checkpoint restores with every image file gone.
 
 ### Ejected media
 
 A writable disk ejected with writes in its delta is closed cleanly and
-listed on the machine (`ejected_release`, `media_ejected.h`), so inserting
-the same source again as the same kind continues from its state
-(`ejected_take`). `machine.ejected` lists them and `machine.export_ejected`
-writes one out.
+listed on the machine as its parameters (`ejected_release`,
+`media_ejected.h`). A bay's insert (`media_insert_open`) consults the
+machine's list: a writable insert of the same source as the same kind
+continues the newest such disk from its state, in any bay that takes the
+kind, and drops the entry. `machine.ejected` lists them and
+`machine.export_ejected` writes one out.
 
-A checkpoint carries the list in the media list and each entry's storage as
-its file `ejected.<i>`: the save reopens each one at its current state,
-writes its storage stream (a quick one commits it) and closes it cleanly.
-The restore opens each as an attached image is opened, restores its storage
-from the file, closes it cleanly and lists it on the new machine.
+A quick save reopens each entry's delta, commits it, closes it cleanly and
+records the new generation in the entry; its restore rolls the delta back to
+that commit (refusing another generation) and closes it cleanly again. A
+consolidated save carries each entry's disk as the file `ejected.<i>` and
+commits nothing; its restore builds each afresh (over its base, or over none
+from its geometry), fills it from the file, closes it cleanly and records the
+new instance in the entry. Either way the entry is listed on the new machine.
 
 ## The browser: OPFS
 

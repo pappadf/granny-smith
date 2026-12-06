@@ -590,8 +590,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
         // A read-only mount's delta+journal are ghosts in the scratch root,
         // so they never land beside the media (a NULL path is caught below),
         // and lazy: nothing writes to a read-only image (disk_write_data
-        // refuses), so a probe or a mount never creates them.  Only a
-        // consolidated checkpoint's restore over a missing base does.
+        // refuses), so a probe or a mount never creates them.
         ghost_paths(image);
     }
     if (image->instance_path) {
@@ -1418,26 +1417,6 @@ int image_export_to(image_t *image, const char *dest_path) {
 // Image creation
 // ============================================================================
 
-int image_create_empty(const char *filename, uint64_t size) {
-    if (!filename || !*filename || size == 0)
-        return -1;
-    mkdir_parents(filename);
-    FILE *f = fopen(filename, "wb");
-    if (!f)
-        return -1;
-    // Use ftruncate to extend the file — POSIX guarantees the new bytes read
-    // as zero. Skips the 40 000+ iteration chunked-fwrite loop a 160 MB HD
-    // would otherwise take.
-    int fd = fileno(f);
-    if (fd < 0 || ftruncate(fd, (off_t)size) != 0) {
-        fclose(f);
-        remove(filename);
-        return -1;
-    }
-    fclose(f);
-    return 0;
-}
-
 int image_create_empty_udif(const char *filename, uint64_t size) {
     if (!filename || !*filename || size == 0)
         return -1;
@@ -1476,53 +1455,252 @@ const char *image_get_filename(const image_t *image) {
 // ============================================================================
 
 void image_checkpoint(const image_t *image, checkpoint_t *checkpoint) {
+    // A quick checkpoint commits first, so the parameters name the commit
+    // the storage's own record does.
+    if (image && image->writable && checkpoint && checkpoint_get_kind(checkpoint) == CHECKPOINT_KIND_QUICK &&
+        storage_clear_rollback(image->storage) != STATUS_OK)
+        checkpoint_set_error(checkpoint);
     image_checkpoint_header(image, checkpoint);
     image_checkpoint_storage(image, checkpoint);
 }
 
-void image_describe(const image_t *image, image_description_t *out) {
+// ============================================================================
+// The medium's parameters
+// ============================================================================
+
+void image_medium_clear(image_medium_t *m) {
+    if (!m)
+        return;
+    free(m->name);
+    free(m->key);
+    free(m->instance);
+    memset(m, 0, sizeof *m);
+}
+
+// strdup of a string that may be NULL; *ok goes false when it cannot be.
+static char *dup_or_null(const char *s, bool *ok) {
+    if (!s)
+        return NULL;
+    char *d = gs_strdup(s);
+    if (!d)
+        *ok = false;
+    return d;
+}
+
+bool image_medium_copy(image_medium_t *dst, const image_medium_t *src) {
+    bool ok = true;
+    *dst = *src;
+    dst->name = dup_or_null(src->name, &ok);
+    dst->key = dup_or_null(src->key, &ok);
+    dst->instance = dup_or_null(src->instance, &ok);
+    if (!ok)
+        image_medium_clear(dst);
+    return ok;
+}
+
+bool image_medium_of(const image_t *image, image_medium_t *out) {
     memset(out, 0, sizeof *out);
     if (!image)
-        return;
-    out->filename = image->filename;
-    // Bit 0: writable.  Bit 1: wrapped by the bare-volume wrapper — the
-    // restore re-wraps rather than trusting the file to say so (the prefix
-    // is never in the file).  raw_size is the storage's own size, which is
-    // what the restore's geometry check and base materialisation expect.
-    out->flags = (uint8_t)((image->writable ? IMAGE_CKPT_WRITABLE : 0) | (image->wrap_prefix ? IMAGE_CKPT_WRAPPED : 0));
-    // The kind the drive presents it as: the restore reopens it as the same
-    // (a ProFile at its 532-byte block, a CD read-only).
+        return false;
+    bool ok = true;
+    out->name = dup_or_null(image->filename, &ok);
+    // The base's source: a restore that reuses it checks it is still the
+    // same bytes.  An image with no base (a blank, or one a consolidated
+    // restore rebuilt without its file) has none.
+    out->key = dup_or_null(image->source_key, &ok);
     out->kind = (uint8_t)image->kind;
-    out->raw_size = (uint64_t)(image->wrap_prefix ? image->wrap_storage_size : image->raw_size);
-    // The instance, so a restore reopens the same delta files; none for a
-    // read-only or ghost mount.
-    out->instance = (image->writable && image->instance_path) ? image->instance_path : "";
-    // The key of the source the path opened: a restore that reuses the base
-    // checks it is still the same bytes.
-    out->source_key = image->source_key;
+    out->writable = image->writable;
+    // The geometry: the storage's own (a wrapper's prefix is not stored), so
+    // the image can be built again with no base at all.
+    out->sectors = (image->wrap_prefix ? image->wrap_storage_size : image->raw_size) / STORAGE_BLOCK_SIZE;
+    out->tag_bytes = image->tag_bytes;
+    out->units_in_file = image->units_in_file;
+    // The wrapper as the attach built it: a restore wraps the disk the same
+    // way without sniffing it (the prefix is never in the file).
+    if (image->wrap_prefix)
+        out->wrap = image->wrap_params;
+    // The instance, so a restore reopens the same delta files: a writable
+    // image's, or a read-only one's that is the disk itself (rebuilt with no
+    // base); none for a read-only base's ghost scratch.
+    if (image->instance_path && !image->ghost_instance)
+        out->instance = dup_or_null(image->instance_path, &ok);
+    out->generation = storage_generation(image->storage);
     // Two captures can share a size and a time stamp; a quick restore's probe
     // refuses another one before anything is torn down.
     out->capture_crc = image_capture_crc(image_capture((image_t *)image));
+    if (!ok)
+        image_medium_clear(out);
+    return ok;
+}
+
+// The encoding: little-endian, field by field.  A string is a uint32 length
+// (counting its NUL; 0 for none) and the bytes.
+#define MEDIUM_WRITABLE      0x01u
+#define MEDIUM_UNITS_IN_FILE 0x02u
+#define MEDIUM_STRING_MAX    CHECKPOINT_MAX_PATH
+
+typedef struct {
+    uint8_t *p;
+    size_t len, cap;
+    bool failed;
+} medium_buf_t;
+
+static void mb_put(medium_buf_t *b, const void *p, size_t n) {
+    if (b->failed)
+        return;
+    if (b->len + n > b->cap) {
+        size_t cap = b->cap ? b->cap * 2 : 256;
+        while (cap < b->len + n)
+            cap *= 2;
+        uint8_t *d = realloc(b->p, cap);
+        if (!d) {
+            b->failed = true;
+            return;
+        }
+        b->p = d;
+        b->cap = cap;
+    }
+    memcpy(b->p + b->len, p, n);
+    b->len += n;
+}
+
+static void mb_u8(medium_buf_t *b, uint8_t v) {
+    mb_put(b, &v, 1);
+}
+static void mb_u32(medium_buf_t *b, uint32_t v) {
+    uint8_t le[4];
+    WR_LE32(le, v);
+    mb_put(b, le, 4);
+}
+static void mb_u64(medium_buf_t *b, uint64_t v) {
+    uint8_t le[8];
+    WR_LE64(le, v);
+    mb_put(b, le, 8);
+}
+static void mb_str(medium_buf_t *b, const char *s) {
+    uint32_t n = (s && *s) ? (uint32_t)strlen(s) + 1 : 0;
+    mb_u32(b, n);
+    if (n)
+        mb_put(b, s, n);
+}
+
+uint8_t *image_medium_encode(const image_medium_t *m, size_t *len) {
+    medium_buf_t b = {0};
+    mb_str(&b, m->name);
+    mb_str(&b, m->key);
+    mb_u8(&b, m->kind);
+    mb_u8(&b, (uint8_t)((m->writable ? MEDIUM_WRITABLE : 0) | (m->units_in_file ? MEDIUM_UNITS_IN_FILE : 0)));
+    mb_u64(&b, m->sectors);
+    mb_u32(&b, m->tag_bytes);
+    mb_u8(&b, m->wrap.kind);
+    mb_u8(&b, m->wrap.has_entry ? 1 : 0);
+    mb_u64(&b, m->wrap.base);
+    mb_u64(&b, m->wrap.volume_blocks);
+    if (m->wrap.has_entry)
+        mb_put(&b, m->wrap.hfs_entry, sizeof m->wrap.hfs_entry);
+    mb_str(&b, m->instance);
+    mb_u64(&b, m->generation);
+    mb_u32(&b, m->capture_crc);
+    if (b.failed) {
+        free(b.p);
+        return NULL;
+    }
+    *len = b.len;
+    return b.p;
+}
+
+// A bounded reader over recorded bytes
+typedef struct {
+    const uint8_t *p;
+    size_t left;
+    bool bad;
+} medium_rd_t;
+
+static const uint8_t *mr_take(medium_rd_t *r, size_t n) {
+    if (r->bad || n > r->left) {
+        r->bad = true;
+        return NULL;
+    }
+    const uint8_t *p = r->p;
+    r->p += n;
+    r->left -= n;
+    return p;
+}
+static uint8_t mr_u8(medium_rd_t *r) {
+    const uint8_t *p = mr_take(r, 1);
+    return p ? p[0] : 0;
+}
+static uint32_t mr_u32(medium_rd_t *r) {
+    const uint8_t *p = mr_take(r, 4);
+    return p ? RD_LE32(p) : 0;
+}
+static uint64_t mr_u64(medium_rd_t *r) {
+    const uint8_t *p = mr_take(r, 8);
+    return p ? RD_LE64(p) : 0;
+}
+static char *mr_str(medium_rd_t *r) {
+    uint32_t n = mr_u32(r);
+    if (r->bad || n == 0)
+        return NULL;
+    const uint8_t *p = n <= MEDIUM_STRING_MAX ? mr_take(r, n) : NULL;
+    char *s = p ? malloc(n) : NULL;
+    if (!s) {
+        r->bad = true;
+        return NULL;
+    }
+    memcpy(s, p, n);
+    s[n - 1] = '\0'; // terminated whatever the bytes say
+    return s;
+}
+
+size_t image_medium_decode(const uint8_t *p, size_t len, image_medium_t *m) {
+    memset(m, 0, sizeof *m);
+    medium_rd_t r = {.p = p, .left = len};
+    m->name = mr_str(&r);
+    m->key = mr_str(&r);
+    m->kind = mr_u8(&r);
+    uint8_t flags = mr_u8(&r);
+    m->writable = (flags & MEDIUM_WRITABLE) != 0;
+    m->units_in_file = (flags & MEDIUM_UNITS_IN_FILE) != 0;
+    m->sectors = mr_u64(&r);
+    m->tag_bytes = mr_u32(&r);
+    m->wrap.kind = mr_u8(&r);
+    m->wrap.has_entry = mr_u8(&r) != 0;
+    m->wrap.base = mr_u64(&r);
+    m->wrap.volume_blocks = mr_u64(&r);
+    if (m->wrap.has_entry) {
+        const uint8_t *e = mr_take(&r, sizeof m->wrap.hfs_entry);
+        if (e)
+            memcpy(m->wrap.hfs_entry, e, sizeof m->wrap.hfs_entry);
+    }
+    m->instance = mr_str(&r);
+    m->generation = mr_u64(&r);
+    m->capture_crc = mr_u32(&r);
+    // Every value in range: the bytes are a file's
+    if (m->kind >= IMAGE_KIND_COUNT || (flags & ~(MEDIUM_WRITABLE | MEDIUM_UNITS_IN_FILE)) || m->sectors == 0 ||
+        m->sectors > UINT32_MAX || m->tag_bytes > STORAGE_MAX_BLOCK_SIZE - STORAGE_BLOCK_SIZE || m->tag_bytes % 4 ||
+        m->wrap.kind > IMAGE_WRAP_DRIVERLESS)
+        r.bad = true;
+    if (r.bad) {
+        image_medium_clear(m);
+        return 0;
+    }
+    return len - r.left;
 }
 
 void image_checkpoint_header(const image_t *image, checkpoint_t *checkpoint) {
     if (!image || !checkpoint)
         return;
-    image_description_t d;
-    image_describe(image, &d);
-    checkpoint_write_string(checkpoint, d.filename);
-    system_write_checkpoint_data(checkpoint, &d.flags, sizeof(d.flags));
-    system_write_checkpoint_data(checkpoint, &d.kind, sizeof(d.kind));
-    system_write_checkpoint_data(checkpoint, &d.raw_size, sizeof(d.raw_size));
-    // Written here rather than through checkpoint_write_string: the path names
-    // this run's own storage cache, and the checkpoint decoders skip it as host
-    // bookkeeping by its writer's file.
-    uint32_t instance_len = *d.instance ? (uint32_t)(strlen(d.instance) + 1) : 0;
-    system_write_checkpoint_data(checkpoint, &instance_len, sizeof(instance_len));
-    if (instance_len)
-        system_write_checkpoint_data(checkpoint, d.instance, instance_len);
-    checkpoint_write_string(checkpoint, d.source_key);
-    system_write_checkpoint_data(checkpoint, &d.capture_crc, sizeof(d.capture_crc));
+    image_medium_t m;
+    size_t len = 0;
+    uint8_t *data = image_medium_of(image, &m) ? image_medium_encode(&m, &len) : NULL;
+    image_medium_clear(&m);
+    if (!data) {
+        checkpoint_set_error(checkpoint);
+        return;
+    }
+    checkpoint_write_blob(checkpoint, data, (uint32_t)len, "image_medium");
+    free(data);
 }
 
 void image_checkpoint_storage(const image_t *image, checkpoint_t *checkpoint) {

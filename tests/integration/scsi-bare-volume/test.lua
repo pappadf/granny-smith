@@ -294,9 +294,10 @@ local function row_plus_608_fd()
 end
 
 -- ---- checkpoint -------------------------------------------------------------------
--- The prefix is not in the file, so a restore has to re-wrap the image
--- (IMAGE_CKPT_WRAPPED); a restored machine that lost it would read the bare
--- volume at the wrong offset and crash.
+-- The prefix is not in the file, so a restore has to wrap the image again
+-- (from the wrapper's parameters recorded with the medium); a restored
+-- machine that lost it would read the bare volume at the wrong offset and
+-- crash.
 local function row_checkpoint()
     machine.boot{model = "iici", ram = 8192, rom = vars.ROM}
     assert(scsi_bus().attach_hd(vol753, 0), "checkpoint: attach_hd failed")

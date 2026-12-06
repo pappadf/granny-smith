@@ -156,9 +156,10 @@ const char *checkpoint_machine_dir(void) {
 }
 
 // Never reached: no image here is attached through the volume wrapper.
-int image_wrap_volume(image_t *img) {
+int image_wrap_apply(image_t *img, const image_wrap_params_t *params) {
     (void)img;
-    return IMAGE_WRAP_NONE;
+    (void)params;
+    return -1;
 }
 
 // ============================================================

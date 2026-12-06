@@ -100,6 +100,8 @@ static const object_life_t *block_life(struct object *o, checkpoint_block_life_f
     }
     if (!life || !life->save || !life->load || !*self)
         return NULL;
+    if (life->has_block && !life->has_block(*self))
+        return NULL;
     return life;
 }
 

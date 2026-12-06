@@ -19,21 +19,13 @@ LOG_USE_CATEGORY_NAME("image");
 
 // The list a config owns.
 struct ejected_list {
-    ejected_entry_t *items;
+    image_medium_t *items;
     int n;
     int cap;
 };
 
-// Free one entry's strings.
-static void entry_clear(ejected_entry_t *e) {
-    free(e->name);
-    free(e->key);
-    free(e->instance);
-    memset(e, 0, sizeof *e);
-}
-
-bool ejected_add(config_t *cfg, const char *name, const char *key, image_kind_t kind, const char *instance) {
-    if (!cfg || !name || !instance)
+bool ejected_add(config_t *cfg, const image_medium_t *m) {
+    if (!cfg || !m)
         return false;
     if (!cfg->ejected) {
         cfg->ejected = calloc(1, sizeof(*cfg->ejected));
@@ -43,29 +35,30 @@ bool ejected_add(config_t *cfg, const char *name, const char *key, image_kind_t 
     struct ejected_list *l = cfg->ejected;
     if (l->n == l->cap) {
         int cap = l->cap ? l->cap * 2 : 4;
-        ejected_entry_t *p = realloc(l->items, (size_t)cap * sizeof(*p));
+        image_medium_t *p = realloc(l->items, (size_t)cap * sizeof(*p));
         if (!p)
             return false;
         l->items = p;
         l->cap = cap;
     }
-    ejected_entry_t e = {strdup(name), strdup(key ? key : ""), kind, strdup(instance)};
-    if (!e.name || !e.key || !e.instance) {
-        entry_clear(&e);
+    if (!image_medium_copy(&l->items[l->n], m))
         return false;
-    }
-    l->items[l->n++] = e;
+    l->n++;
     return true;
 }
 
 void ejected_release(config_t *cfg, image_t *image) {
     if (!image)
         return;
-    const char *name = image_get_filename(image);
-    const char *instance = image_path(image);
-    if (cfg && image_is_writable(image) && name && *name && instance && *instance && image_has_blocks(image)) {
-        if (ejected_add(cfg, name, image_get_source_key(image), image_get_kind(image), instance)) {
-            LOG(1, "'%s' ejected with its writes; its delta %s is kept for a reinsertion", name, instance);
+    image_medium_t m;
+    // Only a disk an insert can match again is kept: one with a base (its
+    // source key) and a delta that holds something.
+    if (cfg && image_is_writable(image) && image_has_blocks(image) && image_medium_of(image, &m)) {
+        bool kept = m.key && *m.key && m.name && *m.name && m.instance && ejected_add(cfg, &m);
+        if (kept)
+            LOG(1, "'%s' ejected with its writes; its delta %s is kept for a reinsertion", m.name, m.instance);
+        image_medium_clear(&m);
+        if (kept) {
             image_close_clean(image);
             return;
         }
@@ -77,50 +70,63 @@ int ejected_count(const config_t *cfg) {
     return cfg && cfg->ejected ? cfg->ejected->n : 0;
 }
 
-const ejected_entry_t *ejected_at(const config_t *cfg, int i) {
+image_medium_t *ejected_at(const config_t *cfg, int i) {
     return i >= 0 && i < ejected_count(cfg) ? &cfg->ejected->items[i] : NULL;
 }
 
-char *ejected_take(config_t *cfg, const char *key, image_kind_t kind) {
-    if (!key || !*key)
-        return NULL;
-    for (int i = ejected_count(cfg) - 1; i >= 0; i--) {
-        ejected_entry_t *e = &cfg->ejected->items[i];
-        if (e->kind != kind || !source_key_same_source(e->key, key))
-            continue;
-        char *instance = e->instance;
-        e->instance = NULL;
-        entry_clear(e);
-        memmove(e, e + 1, (size_t)(cfg->ejected->n - i - 1) * sizeof(*e));
-        cfg->ejected->n--;
-        return instance;
-    }
-    return NULL;
+// Remove entry `i`.
+static void ejected_remove(config_t *cfg, int i) {
+    struct ejected_list *l = cfg->ejected;
+    image_medium_clear(&l->items[i]);
+    memmove(&l->items[i], &l->items[i + 1], (size_t)(l->n - i - 1) * sizeof(l->items[0]));
+    l->n--;
 }
 
 void ejected_free(config_t *cfg) {
     if (!cfg || !cfg->ejected)
         return;
     for (int i = 0; i < cfg->ejected->n; i++)
-        entry_clear(&cfg->ejected->items[i]);
+        image_medium_clear(&cfg->ejected->items[i]);
     free(cfg->ejected->items);
     free(cfg->ejected);
     cfg->ejected = NULL;
 }
 
 image_t *ejected_open(const config_t *cfg, int i) {
-    const ejected_entry_t *e = ejected_at(cfg, i);
-    if (!e)
-        return NULL;
-    image_open_opts_t o = {.kind = e->kind, .writable = true, .instance = e->instance, .resume = true};
-    return image_open_kind(e->name, &o, NULL, 0);
+    const image_medium_t *m = ejected_at(cfg, i);
+    char err[256];
+    image_t *img = m ? image_medium_open(m, IMAGE_MEDIUM_RESUME, NULL, NULL, err, sizeof err) : NULL;
+    if (m && !img)
+        LOG(0, "the ejected disk %s will not reopen: %s", m->name ? m->name : "?", err);
+    return img;
 }
 
-// The insert hook: an entry of the running machine for this source and kind.
-static char *lookup_running(const char *key, image_kind_t kind) {
-    return ejected_take(system_running(), key, kind);
-}
-
-void ejected_install_lookup(void) {
-    image_kind_set_ejected_lookup(lookup_running);
+image_t *media_insert_open(config_t *cfg, const char *path, const image_open_opts_t *o, char *err, size_t err_cap) {
+    bool fresh = o && o->writable && !(o->instance && *o->instance) && !o->delta_dir;
+    if (fresh && path && ejected_count(cfg)) {
+        source_t *s = source_open_path(path, GS_FORK_DATA, NULL);
+        char *key = s ? strdup(source_key(s)) : NULL;
+        source_release(s);
+        for (int i = ejected_count(cfg) - 1; key && i >= 0; i--) {
+            image_medium_t *e = ejected_at(cfg, i);
+            if (e->kind != (uint8_t)o->kind || !e->key || !source_key_same_source(e->key, key))
+                continue;
+            // The disk as it was ejected, under the path it is inserted by
+            image_medium_t m = *e;
+            m.name = (char *)path;
+            char why[256];
+            image_t *img = image_medium_open(&m, IMAGE_MEDIUM_RESUME, NULL, NULL, why, sizeof why);
+            if (!img)
+                LOG(0, "'%s': the delta it was ejected with (%s) will not reopen (%s); opening it afresh", path,
+                    e->instance ? e->instance : "?", why);
+            ejected_remove(cfg, i);
+            if (img) {
+                free(key);
+                return img;
+            }
+            break;
+        }
+        free(key);
+    }
+    return image_open_kind(path, o, err, err_cap);
 }

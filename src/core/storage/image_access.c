@@ -20,13 +20,6 @@ image_kind_t image_get_kind(const image_t *image) {
 image_layout_t image_layout(const image_t *image) {
     return image ? image_layout_of_size(image->raw_size) : IMAGE_LAYOUT_NONE;
 }
-void image_set_restore_wrap(image_t *image, bool wrap) {
-    if (image)
-        image->restore_wrap = wrap;
-}
-bool image_restore_wrap(const image_t *image) {
-    return image && image->restore_wrap;
-}
 bool image_is_writable(const image_t *image) {
     return image && image->writable;
 }

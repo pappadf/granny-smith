@@ -16,3 +16,12 @@
 const char *checkpoint_machine_dir(void) {
     return NULL;
 }
+
+// Nor is a medium rebuilt from its recorded parameters (image_medium_open),
+// so none is wrapped again.
+#include "image_wrap.h"
+int image_wrap_apply(image_t *image, const image_wrap_params_t *params) {
+    (void)image;
+    (void)params;
+    return -1;
+}

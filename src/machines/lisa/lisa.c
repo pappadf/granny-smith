@@ -945,9 +945,10 @@ static DEF_METHOD(lisa_hd_insert) {
     // A blank disk of the canonical 5 MB geometry, or the file as a ProFile
     // image (its base never modified; writes go to its delta).
     char err[256] = "";
-    image_t *img = path ? image_open_kind(path, &(image_open_opts_t){.kind = IMAGE_KIND_PROFILE, .writable = writable},
-                                          err, sizeof err)
-                        : image_create_blank_kind(IMAGE_KIND_PROFILE, LISA_PROFILE_DEFAULT_BLOCKS, NULL);
+    image_t *img =
+        path ? media_insert_open(cfg, path, &(image_open_opts_t){.kind = IMAGE_KIND_PROFILE, .writable = writable}, err,
+                                 sizeof err)
+             : image_create_blank_kind(IMAGE_KIND_PROFILE, LISA_PROFILE_DEFAULT_BLOCKS, NULL);
     if (!img)
         return val_err("hd.insert: %s", err[0] ? err : "cannot create a blank disk");
     // The disk there goes out first (back to the table, which closes it).

@@ -287,6 +287,11 @@ typedef struct object_life {
     // reader is positioned at the block; `params` are the object's as the
     // description builds it.  NULL: the block's framing is all there is.
     bool (*check)(const void *params, struct checkpoint *cp);
+    // Whether the object has a block now: one whose block depends on what it
+    // holds (a bay's image node has one only for a writable medium).  Asked
+    // on save and on load alike, so a restore that built what was saved
+    // reads exactly the blocks that were written.  NULL: always.
+    bool (*has_block)(void *self);
 } object_life_t;
 
 // How an object of the class is built (machine_build.h): its children for its

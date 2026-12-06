@@ -50,7 +50,6 @@ struct image {
     bool writable; // True when the caller requested write access
     bool ghost_instance; // True when delta+journal are ephemeral scratch (read-only mounts)
     image_kind_t kind; // What the opening device presents it as (image_open_kind); IMAGE_KIND_NONE unheld
-    bool restore_wrap; // a restore wraps it again once its storage has loaded (image_set_restore_wrap)
     bool from_diskcopy; // True if a DiskCopy 4.2 layer was peeled
 
     // disk_read_data / disk_write_data calls since open: the drive-activity
@@ -79,6 +78,9 @@ struct image {
     uint32_t wrap_blocks;
     uint64_t wrap_base;
     uint64_t wrap_storage_size;
+    // What the wrapper was built from (image_wrap_apply): recorded with the
+    // medium, so a restore wraps it again without sniffing the disk.
+    image_wrap_params_t wrap_params;
 
     // A bit-level capture behind the sector view (image_capture.h): the
     // MOOF source the format registry peeled (a reference), and the store

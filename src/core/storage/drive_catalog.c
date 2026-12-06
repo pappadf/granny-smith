@@ -14,7 +14,7 @@
 
 // Known SCSI hard disk models, sorted by size ascending.
 // Sizes must be multiples of 512 (SCSI block size) so that
-// image_create_empty/image_open produce valid block-aligned images.
+// image_create_zeros/image_open produce valid block-aligned images.
 // Where possible, use the earliest OEM mechanism for backward compatibility.
 // Source: Apple product brochures (Jul 1987, Feb 1989), Quantum/Seagate manuals.
 //

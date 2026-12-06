@@ -22,8 +22,8 @@ returns them as the pseudo-parts "(description)" and "(files)".
 Masked by diff_block, because they are not guest state:
   * 8-byte words that hold a host pointer in both files (a device's saved
     plain-data prefix stops at its first pointer, but a few blocks still
-    carry one -- the floppy's track buffers are scrubbed, others are not --
-    and ASLR plus a different heap history make them differ between any two
+    carry one -- the floppy's drives save their tracks field by field,
+    others do not -- and ASLR plus a different heap history make them differ between any two
     processes);
   * the 68040's MMUSR, which mirrors the last table walk (fast-path state);
   * optionally, the GSDisk driver's build stamp, which differs between two
@@ -70,14 +70,16 @@ def tag_hash(name):
 
 
 # The media (host-side records of the disks, not guest state): the
-# description's media section, each attached image's storage (the block of
-# its bay's image object), and the ejected media's files.
+# description's media section, each writable attached image's storage (the
+# block of its bay's image object), and the files a consolidated checkpoint
+# carries disks in (a read-only disk's "medium.<id>", an ejected one's
+# "ejected.<i>").
 MEDIA_PART = "(media)"
 
 
 def is_storage_part(part, kind="data"):
     return (part == MEDIA_PART or part.endswith(".image")
-            or (part == "(files)" and kind.startswith("file:ejected.")))
+            or (part == "(files)" and kind.startswith(("file:ejected.", "file:medium."))))
 
 # The GSDisk driver's build stamp (__DATE__ __TIME__), as it appears in RAM.
 BUILD_STAMP_RE = re.compile(rb"GSDisk build [A-Z][a-z]{2} [ \d]\d \d{4} \d\d:\d\d:\d\d")

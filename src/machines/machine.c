@@ -357,10 +357,10 @@ static DEF_GETTER(attr_machine_ejected) {
     if (n && !items)
         return val_err("machine.ejected: out of memory");
     for (size_t i = 0; i < n; i++) {
-        const ejected_entry_t *e = ejected_at(cfg, (int)i);
+        const image_medium_t *e = ejected_at(cfg, (int)i);
         value_map_builder_t *m = val_map_new();
-        val_map_put(m, "source", val_str(e->name));
-        val_map_put(m, "kind", val_str(image_kind_name(e->kind)));
+        val_map_put(m, "source", val_str(e->name ? e->name : ""));
+        val_map_put(m, "kind", val_str(image_kind_name((image_kind_t)e->kind)));
         items[i] = val_map_finish(m);
     }
     return val_list(items, n);
@@ -771,7 +771,8 @@ static DEF_METHOD(machine_method_export_ejected) {
         return err;
     const char *codec = (argc > 2 && argv[2].kind == VK_STRING) ? argv[2].s : NULL;
     for (int i = ejected_count(cfg) - 1; i >= 0; i--) {
-        if (strcmp(ejected_at(cfg, i)->name, argv[0].s) != 0)
+        const char *name = ejected_at(cfg, i)->name;
+        if (!name || strcmp(name, argv[0].s) != 0)
             continue;
         image_t *img = ejected_open(cfg, i);
         if (!img)

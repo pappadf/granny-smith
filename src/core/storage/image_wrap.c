@@ -151,6 +151,30 @@ static bool sniff(image_t *image, uint64_t offset, uint8_t *buf, size_t size) {
     return got == size;
 }
 
+int image_wrap_apply(image_t *image, const image_wrap_params_t *p) {
+    if (!image || !p || image->wrap_prefix || image->block_size != BLK)
+        return -1;
+    if (p->kind != IMAGE_WRAP_BARE && p->kind != IMAGE_WRAP_DRIVERLESS)
+        return -1;
+    // The parameters must fit the storage they are laid over: a recorded
+    // medium's are checked against the image it was built as.
+    uint64_t storage_blocks = image->raw_size / BLK;
+    if (p->base % BLK || p->volume_blocks < 3 || p->base / BLK > storage_blocks ||
+        p->volume_blocks > storage_blocks - p->base / BLK)
+        return -1;
+    uint8_t *prefix = (uint8_t *)malloc((size_t)IMAGE_WRAP_PREFIX_BLOCKS * BLK);
+    if (!prefix)
+        return -1;
+    image_wrap_build_prefix_boot(prefix, p->volume_blocks, build_id_get(), p->has_entry ? p->hfs_entry : NULL);
+    image->wrap_params = *p;
+    image->wrap_prefix = prefix;
+    image->wrap_blocks = IMAGE_WRAP_PREFIX_BLOCKS;
+    image->wrap_base = p->base;
+    image->wrap_storage_size = image->raw_size;
+    image->raw_size = (uint64_t)(IMAGE_WRAP_PREFIX_BLOCKS + p->volume_blocks) * BLK;
+    return 0;
+}
+
 int image_wrap_volume(image_t *image) {
     if (!image || image->wrap_prefix || image->block_size != BLK || image->raw_size < 3 * BLK)
         return IMAGE_WRAP_NONE;
@@ -159,19 +183,17 @@ int image_wrap_volume(image_t *image) {
     uint8_t *head = (uint8_t *)malloc(head_len);
     if (!head)
         return -1;
-    int kind = IMAGE_WRAP_NONE;
+    image_wrap_params_t p = {.kind = IMAGE_WRAP_NONE};
     uint64_t start = 0, blocks = 0;
-    uint8_t hfs_entry[BLK];
-    bool have_entry = false;
     if (sniff(image, 0, head, head_len)) {
         if (image_wrap_is_bare_volume(head, head_len)) {
-            kind = IMAGE_WRAP_BARE;
+            p.kind = IMAGE_WRAP_BARE;
             blocks = total_blocks;
         } else if (image_wrap_find_driverless_hfs(head, head_len, &start, &blocks) && start < total_blocks) {
             const uint8_t *e = find_hfs_entry(head, head_len, start);
             if (e) {
-                memcpy(hfs_entry, e, BLK);
-                have_entry = true;
+                memcpy(p.hfs_entry, e, BLK);
+                p.has_entry = true;
             }
             // The partition must hold an HFS volume where the map says, and
             // is clipped to the file (an image cut short of its map's claim).
@@ -179,22 +201,17 @@ int image_wrap_volume(image_t *image) {
                 blocks = total_blocks - start;
             if (blocks >= 3 && sniff(image, (uint64_t)start * BLK, head, 3 * BLK) &&
                 image_wrap_is_bare_volume(head, 3 * BLK))
-                kind = IMAGE_WRAP_DRIVERLESS;
+                p.kind = IMAGE_WRAP_DRIVERLESS;
         }
     }
     free(head);
-    if (kind == IMAGE_WRAP_NONE)
+    if (p.kind == IMAGE_WRAP_NONE)
         return IMAGE_WRAP_NONE;
-    uint8_t *prefix = (uint8_t *)malloc((size_t)IMAGE_WRAP_PREFIX_BLOCKS * BLK);
-    if (!prefix)
+    p.base = (uint64_t)start * BLK;
+    p.volume_blocks = blocks;
+    if (image_wrap_apply(image, &p) != 0)
         return -1;
-    image_wrap_build_prefix_boot(prefix, blocks, build_id_get(), have_entry ? hfs_entry : NULL);
-    image->wrap_prefix = prefix;
-    image->wrap_blocks = IMAGE_WRAP_PREFIX_BLOCKS;
-    image->wrap_base = (uint64_t)start * BLK;
-    image->wrap_storage_size = image->raw_size;
-    image->raw_size = (uint64_t)(IMAGE_WRAP_PREFIX_BLOCKS + blocks) * BLK;
-    if (kind == IMAGE_WRAP_BARE)
+    if (p.kind == IMAGE_WRAP_BARE)
         LOG(1, "wrapped bare volume %s: %u-block partition map + GSDisk driver in front of %llu blocks",
             image->filename ? image->filename : "?", IMAGE_WRAP_PREFIX_BLOCKS, (unsigned long long)blocks);
     else
@@ -203,5 +220,5 @@ int image_wrap_volume(image_t *image) {
             "Apple_HFS partition (%llu blocks at block %llu)",
             image->filename ? image->filename : "?", IMAGE_WRAP_PREFIX_BLOCKS, (unsigned long long)blocks,
             (unsigned long long)start);
-    return kind;
+    return p.kind;
 }
