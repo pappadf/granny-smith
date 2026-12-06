@@ -126,8 +126,8 @@ bool storage_has_blocks(const storage_t *storage);
 // === Checkpointing ===
 
 // Serializes storage into a checkpoint stream.
-// Quick checkpoints: writes the current bitmap and cluster table, then
-// commits (as storage_clear_rollback does).
+// Quick checkpoints: commits (as storage_clear_rollback does) and writes the
+// commit generation: the checkpoint's disk is the delta at that commit.
 // Consolidated checkpoints: streams all block data via storage_save_state()
 // and commits nothing.
 // A NULL checkpoint is an error; to commit without one, call
@@ -135,10 +135,22 @@ bool storage_has_blocks(const storage_t *storage);
 status_t storage_checkpoint(storage_t *storage, checkpoint_t *checkpoint);
 
 // Restores storage state from a checkpoint stream.
-// Quick checkpoints: reads bitmap, sets as current, clears journal.
+// Quick checkpoints: rolls the delta back to its last commit
+// (storage_rollback_to_commit) and refuses it (STATUS_E_INVAL) unless that
+// commit is the generation the checkpoint names.
 // Consolidated checkpoints: loads all block data via storage_load_state().
 // If storage is NULL, the serialized data is consumed and discarded.
 status_t storage_restore_from_checkpoint(storage_t *storage, checkpoint_t *checkpoint);
+
+// The commit generation: how many commits the delta has had since it was
+// created (0 for a fresh one; a version-1 delta records none and reads 0).
+uint64_t storage_generation(const storage_t *storage);
+
+// The commit generation the delta file at `delta_path` records, read from
+// its header without opening it as storage (a restore's probe, while the
+// running machine may hold it).  STATUS_E_IO when it cannot be read,
+// STATUS_E_INVAL when it is no delta.
+status_t storage_peek_generation(const char *delta_path, uint64_t *generation);
 
 // === Block I/O ===
 
@@ -171,6 +183,12 @@ status_t storage_apply_rollback(storage_t *storage);
 // Marks current state as committed: copies current bitmap to committed,
 // flushes both bitmaps to delta header, truncates journal.
 status_t storage_clear_rollback(storage_t *storage);
+
+// storage_apply_rollback, and then the current tables made the committed ones
+// whatever they hold (a reopened delta may name blocks written into clusters
+// the commit had placed, which have no preimage): the delta exactly at its
+// last commit.
+status_t storage_rollback_to_commit(storage_t *storage);
 
 // === Streaming (consolidated checkpoints / export) ===
 
