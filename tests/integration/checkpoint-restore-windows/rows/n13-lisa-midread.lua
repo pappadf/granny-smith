@@ -9,7 +9,7 @@ return {
     tries = 200000,
     pending = function()
         local ev = F"${machine.scheduler.events}"
-        return gs.contains(ev, "\"lisa_profile\"") and gs.contains(ev, "\"complete\"")
+        return gs.contains(ev, "\"machine.disk\"") and gs.contains(ev, "\"complete\"")
     end,
     after = 5000000,
 }

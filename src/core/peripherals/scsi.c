@@ -48,7 +48,15 @@ static void scsi_node_hold(void *dev, unsigned slot, struct image *img) {
         scsi->device_images[slot] = img;
 }
 
-static const image_node_ops_t scsi_image_ops = {.image = scsi_node_image, .hold = scsi_node_hold};
+// The image the slot holds, whatever its device record says yet (a restore
+// loads the record after the image, children first).
+static struct image *scsi_node_held(void *dev, unsigned slot) {
+    scsi_t *scsi = dev;
+    return slot < 8 ? scsi->device_images[slot] : NULL;
+}
+
+static const image_node_ops_t scsi_image_ops = {
+    .image = scsi_node_image, .held = scsi_node_held, .hold = scsi_node_hold};
 static const class_desc_t scsi_device_class;
 
 #include <assert.h>

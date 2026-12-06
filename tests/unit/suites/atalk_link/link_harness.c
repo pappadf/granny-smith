@@ -118,6 +118,11 @@ void scheduler_new_unsaved_event_type(struct scheduler *s, void *source, const c
     scheduler_new_event_type(s, source, event_name, cb);
 }
 
+// Every AppleTalk timer is the peer's object's (only a listing's name)
+void scheduler_set_source_object(struct scheduler *s, const void *source, struct object *object) {
+    (void)s, (void)source, (void)object;
+}
+
 // The real scheduler asserts that a (callback, source) pair was registered
 // before it is armed; so does this one.
 event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *source, uint64_t data,
