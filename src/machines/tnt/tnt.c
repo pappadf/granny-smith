@@ -1103,7 +1103,7 @@ static void tnt_connect(struct object *self, config_t *cfg) {
         tnt_mace_init(cfg);
     tnt_awacs_connect(cfg);
 
-    ppc_core_connect(cfg, &st->core, &tnt_lowspeed);
+    ppc_core_connect(cfg, &st->core, &tnt_lowspeed, cfg);
     consistency_add_check(cfg, tnt_gc_irq_consistent, cfg, "Grand Central -> CPU external interrupt");
     // Each 53C825A its bus: the Network Servers' two soldered ones the
     // board's, a card in a socket the one declared beside it.

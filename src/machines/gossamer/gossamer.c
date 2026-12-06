@@ -445,7 +445,7 @@ static void gos_connect(struct object *self, config_t *cfg) {
     gos_ata_connect(cfg);
     gos_bmac_connect(cfg);
 
-    ppc_core_connect(cfg, &gos_st(cfg)->core, &gos_lowspeed);
+    ppc_core_connect(cfg, &gos_st(cfg)->core, &gos_lowspeed, cfg);
     // A 53C825A card in a socket gets the bus declared beside it
     machine_card_scsi_buses_connect(cfg, self);
     consistency_add_check(cfg, gos_irq_consistent, cfg, "Heathrow -> CPU external interrupt");

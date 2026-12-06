@@ -32,8 +32,10 @@
 
 #include "log.h"
 
+#include "machine_build.h"
 #include "ppc.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CATEGORY_NAME("hmc");
@@ -54,14 +56,14 @@ LOG_USE_CATEGORY_NAME("hmc");
 // requires.  Host storage is contiguous: motherboard at offset 0, banks
 // following in order.
 
-static void pdm_hmc_wait_state(config_t *cfg, bool on);
+static void pdm_hmc_wait_state(pdm_hmc_t *h, bool on);
 
-void pdm_hmc_init(pdm_hmc_t *h, config_t *cfg) {
-    const pdm_board_desc_t *bd = pdm_board(cfg);
+// The HMC at power-on: its banks from the installed RAM (`ram` bytes).
+static void hmc_init(pdm_hmc_t *h, uint32_t ram) {
+    const pdm_board_desc_t *bd = h->desc;
 
-    memset(h, 0, sizeof(*h));
+    memset(h, 0, PDM_HMC_SAVED);
     h->wait_state = true; // power-on: DRAM timing field zero = slow
-    uint32_t ram = cfg->ram_size;
     h->mb_size = ram < 0x800000u ? ram : 0x800000u;
     uint32_t rest = ram - h->mb_size;
     uint32_t off = h->mb_size;
@@ -100,9 +102,8 @@ typedef struct {
 
 // The windows the configuration places, in decode priority (a later window
 // wins where two meet), at most HMC_WINDOWS_MAX.  Returns how many.
-static int hmc_windows(config_t *cfg, hmc_window_t *w) {
-    pdm_hmc_t *h = pdm_st(cfg)->hmc;
-    const pdm_board_desc_t *bd = pdm_board(cfg);
+static int hmc_windows(const pdm_hmc_t *h, hmc_window_t *w) {
+    const pdm_board_desc_t *bd = h->desc;
     int n = 0;
     // Motherboard bank at 0: 8 MB window, 4 MB parts alias twice.
     uint32_t mb_decode = (h->cfg_lo & HMC_MB_4MB) ? 0x400000u : 0x800000u;
@@ -146,19 +147,18 @@ static int hmc_windows(config_t *cfg, hmc_window_t *w) {
 // the bus-error range), so empty windows fail the probe's signature compare
 // (the "empty banks must not echo" requirement).
 static void hmc_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    config_t *cfg = owner;
-    pdm_state_t *st = pdm_st(cfg);
-    if (page == 0 && st->hmc->wait_state) {
-        *rd = *wr = (decode_side_t){.kind = DECODE_DEVICE, .dev = &st->wait_interface, .dev_context = cfg};
+    pdm_hmc_t *h = owner;
+    if (page == 0 && h->wait_state) {
+        *rd = *wr = (decode_side_t){.kind = DECODE_DEVICE, .dev = &h->wait_interface, .dev_context = h};
         return;
     }
     hmc_window_t w[HMC_WINDOWS_MAX];
-    int n = hmc_windows(cfg, w);
+    int n = hmc_windows(h, w);
     uint32_t a = page << MEM_PAGE_SHIFT;
     uint8_t *host = NULL;
     for (int i = 0; i < n; i++)
         if (w[i].size && a >= w[i].base && a - w[i].base < w[i].window)
-            host = ram_native_pointer(cfg->memory_map, 0) + w[i].host_off + ((a - w[i].base) % w[i].size);
+            host = ram_native_pointer(h->map, 0) + w[i].host_off + ((a - w[i].base) % w[i].size);
     if (host)
         *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
     else
@@ -166,22 +166,19 @@ static void hmc_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_si
 }
 
 // The DRAM decode follows the configuration: at power-on, after a config
-// write changes the placement-relevant fields (a load marks it stale: pdm_hmc_loaded).
-void pdm_hmc_remap(config_t *cfg) {
-    pdm_hmc_t *h = pdm_st(cfg)->hmc;
-    if (pdm_board(cfg)->bank_layout != PDM_BANKS_FIXED)
+// write changes the placement-relevant fields (a load marks it stale: hmc_life_load).
+static void hmc_remap(pdm_hmc_t *h) {
+    if (h->desc->bank_layout != PDM_BANKS_FIXED)
         h->active_code = (h->cfg_lo & HMC_SIMM_SIZE) >> 29;
-    memory_decode_changed(cfg->memory_map, 0, HMC_DECODE_TOP);
+    memory_decode_changed(h->map, 0, HMC_DECODE_TOP);
 }
 
-// A load of the HMC's block (pdm.c): the decode it owns follows the
-// configuration just read -- its resolved pages are stale -- and so does the
-// video's scan base (bit 33).  Marks only; derives nothing.
-void pdm_hmc_loaded(config_t *cfg) {
-    if (!cfg || !cfg->memory_map)
-        return;
-    memory_decode_changed(cfg->memory_map, 0, HMC_DECODE_TOP);
-    pdm_video_mark_stale(cfg);
+void pdm_hmc_reset(pdm_hmc_t *h) {
+    h->cfg_lo = 0;
+    h->cfg_hi = 0;
+    h->bit_ptr = 0;
+    h->wait_state = false;
+    hmc_remap(h);
 }
 
 // ============================================================
@@ -199,16 +196,21 @@ void pdm_hmc_loaded(config_t *cfg) {
 // see the penalty.)
 
 static uint8_t *pdm_wait_ram(void *ctx) {
-    return ram_native_pointer(((config_t *)ctx)->memory_map, 0);
+    return ram_native_pointer(((pdm_hmc_t *)ctx)->map, 0);
+}
+
+// The board's wait-state penalty, charged per access.
+static void wait_penalty(void *ctx) {
+    memory_io_penalty(((pdm_hmc_t *)ctx)->desc->wait_state_penalty);
 }
 
 static uint8_t wait_read8(void *ctx, uint32_t offset) {
-    memory_io_penalty(pdm_board((config_t *)ctx)->wait_state_penalty);
+    wait_penalty(ctx);
     return pdm_wait_ram(ctx)[offset];
 }
 
 static uint16_t wait_read16(void *ctx, uint32_t offset) {
-    memory_io_penalty(pdm_board((config_t *)ctx)->wait_state_penalty);
+    wait_penalty(ctx);
     return LOAD_BE16(pdm_wait_ram(ctx) + offset);
 }
 
@@ -225,48 +227,47 @@ static uint32_t wait_peek32(void *ctx, uint32_t offset) {
 }
 
 static uint32_t wait_read32(void *ctx, uint32_t offset) {
-    memory_io_penalty(pdm_board((config_t *)ctx)->wait_state_penalty);
+    wait_penalty(ctx);
     return LOAD_BE32(pdm_wait_ram(ctx) + offset);
 }
 
 static void wait_write8(void *ctx, uint32_t offset, uint8_t v) {
-    memory_io_penalty(pdm_board((config_t *)ctx)->wait_state_penalty);
+    wait_penalty(ctx);
     pdm_wait_ram(ctx)[offset] = v;
 }
 
 static void wait_write16(void *ctx, uint32_t offset, uint16_t v) {
-    memory_io_penalty(pdm_board((config_t *)ctx)->wait_state_penalty);
+    wait_penalty(ctx);
     STORE_BE16(pdm_wait_ram(ctx) + offset, v);
 }
 
 static void wait_write32(void *ctx, uint32_t offset, uint32_t v) {
-    memory_io_penalty(pdm_board((config_t *)ctx)->wait_state_penalty);
+    wait_penalty(ctx);
     STORE_BE32(pdm_wait_ram(ctx) + offset, v);
 }
 
 // Physical page 0 changes between RAM and the wait-state device.
-static void pdm_hmc_wait_state(config_t *cfg, bool on) {
+static void pdm_hmc_wait_state(pdm_hmc_t *h, bool on) {
     (void)on; // the claim reads hmc.wait_state
-    memory_decode_changed(cfg->memory_map, 0, MEM_PAGE_SIZE);
+    memory_decode_changed(h->map, 0, MEM_PAGE_SIZE);
 }
 
-// Claim the DRAM decode space at construction (pdm_memory_layout); the
-// wait-state device is fixed, and the claim answers whether page 0 is it.
-void pdm_hmc_claim(config_t *cfg) {
-    pdm_state_t *st = pdm_st(cfg);
-    st->wait_interface.read_uint8 = wait_read8;
-    st->wait_interface.read_uint16 = wait_read16;
-    st->wait_interface.read_uint32 = wait_read32;
-    st->wait_interface.write_uint8 = wait_write8;
-    st->wait_interface.write_uint16 = wait_write16;
-    st->wait_interface.write_uint32 = wait_write32;
-    st->wait_interface.peek_uint8 = wait_peek8;
-    st->wait_interface.peek_uint16 = wait_peek16;
-    st->wait_interface.peek_uint32 = wait_peek32;
+// Claim the DRAM decode space at construction; the wait-state device is
+// fixed, and the claim answers whether page 0 is it.
+static void hmc_claim(pdm_hmc_t *h) {
+    h->wait_interface.read_uint8 = wait_read8;
+    h->wait_interface.read_uint16 = wait_read16;
+    h->wait_interface.read_uint32 = wait_read32;
+    h->wait_interface.write_uint8 = wait_write8;
+    h->wait_interface.write_uint16 = wait_write16;
+    h->wait_interface.write_uint32 = wait_write32;
+    h->wait_interface.peek_uint8 = wait_peek8;
+    h->wait_interface.peek_uint16 = wait_peek16;
+    h->wait_interface.peek_uint32 = wait_peek32;
     memory_claim(
-        cfg->memory_map,
+        h->map,
         &(decode_claim_t){
-            .owner = cfg, .base = 0, .size = HMC_DECODE_TOP, .level = 1, .resolve = hmc_resolve, .name = "HMC DRAM"});
+            .owner = h, .base = 0, .size = HMC_DECODE_TOP, .level = 1, .resolve = hmc_resolve, .name = "HMC DRAM"});
 }
 
 // ============================================================
@@ -277,8 +278,7 @@ void pdm_hmc_claim(config_t *cfg) {
 // Per-bit immediate commit: nothing in the ROM distinguishes immediate vs
 // latch-on-35th, and its failure path does read-modify-write of the whole
 // register, so a partial write must leave the untouched bits intact.
-static void hmc_shift_in(config_t *cfg, uint32_t bit) {
-    pdm_hmc_t *h = pdm_st(cfg)->hmc;
+static void hmc_shift_in(pdm_hmc_t *h, uint32_t bit) {
     uint32_t n = h->bit_ptr;
     if (n >= 35)
         return; // extra accesses past the register fall off the end
@@ -296,25 +296,24 @@ static void hmc_shift_in(config_t *cfg, uint32_t bit) {
     // has no framebuffer-base register.
     if (n == 33) {
         LOG(1, "video base bit <- %u (scan from $%X)", bit, bit ? 0u : 0x100000u);
-        pdm_video_update(cfg); // scan base moves with the bit (ariel.c)
+        pdm_video_update(h->video); // scan base moves with the bit (ariel.c)
     }
 
     // Derived consequences, applied only when the relevant field changed
     if ((old_lo ^ h->cfg_lo) & (HMC_SIMM_SIZE | HMC_MB_4MB)) {
         LOG(1, "config remap: lo=$%08X hi=$%X", h->cfg_lo, h->cfg_hi);
-        pdm_hmc_remap(cfg);
+        hmc_remap(h);
     }
     h->wait_state = (h->cfg_lo & HMC_TIMING) == 0;
     if (h->wait_state != old_wait) {
         LOG(2, "wait state %d (timing field $%04X)", h->wait_state, h->cfg_lo & HMC_TIMING);
-        pdm_hmc_wait_state(cfg, h->wait_state);
+        pdm_hmc_wait_state(h, h->wait_state);
     }
 }
 
 // The next configuration bit; the guest's read advances the bit pointer, an
 // inspection (`peek`) does not.
-static uint32_t hmc_shift_out(config_t *cfg, bool peek) {
-    pdm_hmc_t *h = pdm_st(cfg)->hmc;
+static uint32_t hmc_shift_out(pdm_hmc_t *h, bool peek) {
     uint32_t n = h->bit_ptr;
     if (n >= 35)
         return 0;
@@ -329,24 +328,68 @@ static uint32_t hmc_shift_out(config_t *cfg, bool peek) {
     return (h->cfg_hi >> (n - 32)) & 1u;
 }
 
-uint8_t pdm_hmc_read(config_t *cfg, uint32_t offset) {
+uint8_t pdm_hmc_read(pdm_hmc_t *h, uint32_t offset) {
     if ((offset & 0xF) == 0)
-        return (uint8_t)hmc_shift_out(cfg, false);
+        return (uint8_t)hmc_shift_out(h, false);
     return 0;
 }
 
-uint8_t pdm_hmc_peek(config_t *cfg, uint32_t offset) {
+uint8_t pdm_hmc_peek(pdm_hmc_t *h, uint32_t offset) {
     if ((offset & 0xF) == 0)
-        return (uint8_t)hmc_shift_out(cfg, true);
+        return (uint8_t)hmc_shift_out(h, true);
     return 0;
 }
 
-void pdm_hmc_write(config_t *cfg, uint32_t offset, uint8_t value) {
-    pdm_hmc_t *h = pdm_st(cfg)->hmc;
+void pdm_hmc_write(pdm_hmc_t *h, uint32_t offset, uint8_t value) {
     if (offset & 0x8) {
         h->bit_ptr = 0; // any byte write to +8 resets the pointer
         LOG(3, "bit pointer reset");
     } else {
-        hmc_shift_in(cfg, value & 1u);
+        hmc_shift_in(h, value & 1u);
     }
 }
+
+// ============================================================
+// The object (machine_build.h)
+// ============================================================
+
+// The HMC's block is its configuration and bank inventory.  Its own decode
+// follows the configuration just read, so the load marks it stale, and the
+// scan base (configuration bit 33) with it (one-machine-model §6.3).
+static void hmc_life_save(void *self, checkpoint_t *cp) {
+    system_write_checkpoint_data(cp, self, PDM_HMC_SAVED, "hmc");
+}
+static void hmc_life_load(void *self, checkpoint_t *cp) {
+    pdm_hmc_t *h = self;
+    system_read_checkpoint_data(cp, h, PDM_HMC_SAVED, "hmc");
+    memory_decode_changed(h->map, 0, HMC_DECODE_TOP);
+    pdm_video_mark_stale(h->video);
+}
+static const object_life_t hmc_life = {.save = hmc_life_save, .load = hmc_life_load};
+
+// The HMC: its banks from the installed RAM, at power-on, and its claim on
+// the DRAM decode space (with the decode its power-on configuration gives).
+static void *hmc_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    pdm_hmc_t *h = calloc(1, sizeof *h);
+    if (!h)
+        return NULL;
+    h->desc = pdm_board(cfg);
+    h->map = cfg->memory_map;
+    hmc_init(h, cfg->ram_size);
+    hmc_claim(h);
+    hmc_remap(h);
+    return h;
+}
+static void hmc_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
+}
+static const object_build_ops_t hmc_build = {.construct = hmc_construct, .destroy = hmc_destroy};
+const class_desc_t pdm_hmc_class = {
+    .build = &hmc_build,
+    .life = &hmc_life,
+    .name = "hmc",
+    .doc = "HMC, the memory controller: the bank configuration shift register and the wait state",
+};

@@ -48,16 +48,25 @@ void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, u
     object_emit_child_at(e, place, "rtc", &rtc_class, &(rtc_params_t){.extended = true, .defaults = m->pram});
     object_emit_child_at(e, place, "serial", &scc_class, NULL);
     // VIA1: timers at the classic 783.36 kHz; no PowerPC CPU clock divides
-    // integrally by that, so the construct installs the reduced rational
-    // (via_set_exact_clock) and guest-measured timer rates stay exact
+    // integrally by that, so it counts by the reduced rational of this clock
+    // (via_params_t.exact_clock_hz) and guest-measured timer rates stay exact.  Its
+    // inputs idle high, as a 6522's do on the board's pull-ups: PB3 Cuda TREQ
+    // (active-low), CA1 and the Cuda CB1/CB2 lines.
     object_emit_child_at(e, place, "via1", &via_class,
-                         &(via_params_t){.freq_factor = via_freq_factor_for_clock(m->freq)});
+                         &(via_params_t){.freq_factor = via_freq_factor_for_clock(m->freq), .exact_clock_hz = m->freq});
     // The behavioral Cuda on VIA1, servicing the ADB in packets; the
     // Mode3Clock tick carries the guest clock
     object_emit_with_at(e, place, "cuda", &cuda_object_class, &machine_cuda_build_ops,
                         sizeof(machine_companion_params_t),
                         &(machine_companion_params_t){.cuda = true, .adb = true, .mode3_clock = true});
     machine_serial_children(e, false);
+}
+
+void ppc_core_cells(config_t *cfg, struct object *machine, ppc_core_t *out) {
+    *out = (ppc_core_t){.via1 = machine_built_child(cfg, machine, "via1"),
+                        .scc = machine_built_child(cfg, machine, "serial"),
+                        .rtc = machine_built_child(cfg, machine, "rtc"),
+                        .cuda = machine_built_child(cfg, machine, "cuda")};
 }
 
 void ppc_core_construct(config_t *cfg, struct object *machine, const ppc_core_opts_t *o, const ppc_lowspeed_opts_t *l,
@@ -68,23 +77,13 @@ void ppc_core_construct(config_t *cfg, struct object *machine, const ppc_core_op
         ppc_set_identity(cfg->ppc, o->pvr, o->hid1);
     ppc_bind_time(cfg->ppc, cfg->scheduler, cfg->machine->freq, o->tb_hz);
 
-    *out = (ppc_core_t){.via1 = machine_built_child(cfg, machine, "via1"),
-                        .scc = machine_built_child(cfg, machine, "serial"),
-                        .rtc = machine_built_child(cfg, machine, "rtc"),
-                        .cuda = machine_built_child(cfg, machine, "cuda")};
+    ppc_core_cells(cfg, machine, out);
     scc_set_clocks(out->scc, PPC_SCC_PCLK_HZ, l->scc_rtxc_hz);
-    via_set_exact_clock(out->via1, cfg->machine->freq);
-    // VIA1 idle input levels: PB3 is Cuda TREQ (active-low, idle high);
-    // CA1 and the Cuda CB1/CB2 lines idle high
-    via_input(out->via1, 1, 3, 1);
-    via_input_c(out->via1, 0, 0, 1);
-    via_input_c(out->via1, 1, 0, 1);
-    via_input_c(out->via1, 1, 1, 1);
 }
 
-void ppc_core_connect(config_t *cfg, const ppc_core_t *core, const ppc_lowspeed_opts_t *l) {
-    line_connect(scc_irq(core->scc), l->scc_irq, cfg, NULL);
-    line_connect(via_irq(core->via1), l->via1_irq, cfg, NULL);
+void ppc_core_connect(config_t *cfg, const ppc_core_t *core, const ppc_lowspeed_opts_t *l, void *irq_rx) {
+    line_connect(scc_irq(core->scc), l->scc_irq, irq_rx, NULL);
+    line_connect(via_irq(core->via1), l->via1_irq, irq_rx, NULL);
     machine_serial_connect(cfg, machine_object(), core->scc, false);
     machine_connect_cuda_via1(core->cuda, core->via1, core->rtc);
 }

@@ -166,6 +166,8 @@ static inline uint8_t io_read_byte(board_io_t *io, uint32_t addr, const board_io
         memory_io_penalty(r->penalty); // (a zero penalty charges nothing; skip its divide)
     if (r->read_fn)
         return r->read_fn(io->cfg, io_sub_offset(r, offset), addr);
+    if (r->read_at)
+        return r->read_at(io->owner, io_sub_offset(r, offset), addr);
     if (board_io_row_is_port(r))
         return board_io_port_read(r, io->port[r->device], io->handle[r->device], offset, false, io->unmapped_read);
     // A device-row whose chip this model does not build: the window is
@@ -185,6 +187,8 @@ static inline uint8_t io_peek_byte(board_io_t *io, uint32_t addr, const board_io
         return io->unmapped_read;
     if (r->read_fn)
         return (r->peek_fn ? r->peek_fn : r->read_fn)(io->cfg, io_sub_offset(r, offset), addr);
+    if (r->read_at)
+        return (r->peek_at ? r->peek_at : r->read_at)(io->owner, io_sub_offset(r, offset), addr);
     if (board_io_row_is_port(r))
         return board_io_port_read(r, io->port[r->device], io->handle[r->device], offset, true, io->unmapped_read);
     if (!io->iface[r->device])
@@ -215,6 +219,8 @@ static inline void io_write_byte(board_io_t *io, uint32_t addr, uint8_t value, c
         memory_io_penalty(r->penalty);
     if (r->write_fn)
         r->write_fn(io->cfg, io_sub_offset(r, offset), addr, value);
+    else if (r->write_at)
+        r->write_at(io->owner, io_sub_offset(r, offset), addr, value);
     else if (board_io_row_is_port(r))
         board_io_port_write(r, io->port[r->device], io->handle[r->device], offset, value);
     else if (io->iface[r->device]) // unpopulated device-row: acknowledged, dropped
@@ -383,6 +389,7 @@ void board_io_install_table(board_io_t *io, config_t *cfg, const board_io_range_
     io->ranges = ranges;
     io->mirror_mask = mirror_mask;
     io->cfg = cfg;
+    io->owner = NULL;
     io->unmapped_read = unmapped_read;
     io->untimed = false;
     io->direct = false;
@@ -416,7 +423,7 @@ void board_io_mark_untimed(board_io_t *io) {
         if (r->present || r->penalty || r->esync || r->berr || r->dir ||
             (r->xform != BOARD_IO_NORMAL && r->xform != BOARD_IO_REG))
             continue;
-        if (!r->read_fn != !r->write_fn) // a half handler row: leave it to the engine
+        if (!board_io_row_reads(r) != !board_io_row_writes(r)) // a half handler row: leave it to the engine
             continue;
         io->page_row[pg] = r;
     }
@@ -445,13 +452,13 @@ int board_io_validate(const board_io_t *io, const char *machine_id) {
         }
         // A handler row decodes both directions itself; half a handler row
         // would send the other direction to device slot `device`.
-        if ((r->read_fn != NULL) != (r->write_fn != NULL)) {
+        if (board_io_row_reads(r) != board_io_row_writes(r)) {
             LOG(0, "Error: %s I/O window '%s' ($%05X-$%05X) sets only one of read_fn / write_fn", machine_id,
                 r->debug_name ? r->debug_name : "(unnamed)", r->base, r->end);
             unbound++;
             continue;
         }
-        if (r->read_fn || r->berr) // handler-row or bus-error window: no device slot to bind
+        if (board_io_row_reads(r) || r->berr) // handler-row or bus-error window: no device slot to bind
             continue;
         if (r->xform == BOARD_IO_REG && r->reg_mask == 0) {
             LOG(0, "Error: %s I/O window '%s' ($%05X-$%05X) is a register row with no register field", machine_id,

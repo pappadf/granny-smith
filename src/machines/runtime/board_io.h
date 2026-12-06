@@ -140,7 +140,21 @@ typedef struct board_io_range {
     // (BOARD_IO_DIR_*; 0 = both).  The other reads the unmapped value and
     // drops the write.
     uint8_t dir;
+    // Handler rows on an island a device object decodes (board_io_set_owner):
+    // read_fn / write_fn / peek_fn again, called with that object rather than
+    // with the machine.  A handler row sets one pair or the other.
+    uint8_t (*read_at)(void *owner, uint32_t win_off, uint32_t addr);
+    void (*write_at)(void *owner, uint32_t win_off, uint32_t addr, uint8_t value);
+    uint8_t (*peek_at)(void *owner, uint32_t win_off, uint32_t addr);
 } board_io_range_t;
+
+// Whether a row is a handler row (either pair), and which directions it handles.
+static inline bool board_io_row_reads(const board_io_range_t *r) {
+    return r->read_fn || r->read_at;
+}
+static inline bool board_io_row_writes(const board_io_range_t *r) {
+    return r->write_fn || r->write_at;
+}
 
 // Directions a register-port row serves (board_io_range_t.dir).
 #define BOARD_IO_DIR_READ  1u
@@ -207,6 +221,19 @@ static inline bool board_io_row_is_port(const board_io_range_t *r) {
         (void)addr;                                                                                                    \
         FN(cfg, win_off, value);                                                                                       \
     }
+// The same for an island a device object decodes: a read_at / write_at /
+// peek_at named NAME around a face that takes (TYPE *owner, window offset
+// [, value]).
+#define BOARD_IO_AT_READ(NAME, TYPE, FN)                                                                               \
+    static uint8_t NAME(void *owner, uint32_t win_off, uint32_t addr) {                                                \
+        (void)addr;                                                                                                    \
+        return FN((TYPE *)owner, win_off);                                                                             \
+    }
+#define BOARD_IO_AT_WRITE(NAME, TYPE, FN)                                                                              \
+    static void NAME(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {                                    \
+        (void)addr;                                                                                                    \
+        FN((TYPE *)owner, win_off, value);                                                                             \
+    }
 
 // The island is at most 512 KB (Heathrow's BAR0; the widest 68k
 // io_mirror_mask is $0003FFFF), so 128 pages of 4 KB index all of it.
@@ -225,6 +252,7 @@ typedef struct board_io {
     const board_io_range_t *ranges; // ordered, sentinel-terminated
     uint32_t mirror_mask; // addr & mask before decode
     struct config *cfg; // for handler-row (read_fn/write_fn) dispatch
+    void *owner; // for owner-row (read_at/write_at) dispatch: the object that decodes the island
     uint8_t unmapped_read; // value returned on a no-match read (0 GLUE/MDU; 0xFF OSS)
     // The island models no bus turnaround: every window's penalty is 0 by
     // design, so board_io_validate does not insist on one.  The PowerPC
@@ -292,6 +320,12 @@ void board_io_fill_interface(memory_interface_t *iface);
 void board_io_install_table(board_io_t *io, struct config *cfg, const board_io_range_t *ranges, uint32_t mirror_mask,
                             uint8_t unmapped_read);
 
+// The object whose owner rows (read_at / write_at / peek_at) the island
+// calls: the device that decodes it.  After board_io_install_table.
+static inline void board_io_set_owner(board_io_t *io, void *owner) {
+    io->owner = owner;
+}
+
 // Declare the island untimed (no bus-turnaround model: the PowerPC islands,
 // whose timing lives in the CPU core) and build its direct page map, so the
 // board_io_direct_* fast paths below serve every page owned by one plain
@@ -311,6 +345,8 @@ static inline uint8_t board_io_direct_read_uint8(board_io_t *io, uint32_t offset
     if (r) {
         if (r->read_fn)
             return r->read_fn(io->cfg, off - r->base, offset);
+        if (r->read_at)
+            return r->read_at(io->owner, off - r->base, offset);
         if (r->xform == BOARD_IO_REG) {
             if (io->port[r->device])
                 return board_io_row_on_lane(r, off)
@@ -328,6 +364,8 @@ static inline uint8_t board_io_direct_peek_uint8(board_io_t *io, uint32_t offset
     if (r) {
         if (r->read_fn)
             return (r->peek_fn ? r->peek_fn : r->read_fn)(io->cfg, off - r->base, offset);
+        if (r->read_at)
+            return (r->peek_at ? r->peek_at : r->read_at)(io->owner, off - r->base, offset);
         if (r->xform == BOARD_IO_REG) {
             if (io->port[r->device])
                 return board_io_row_on_lane(r, off)
@@ -345,6 +383,10 @@ static inline void board_io_direct_write_uint8(board_io_t *io, uint32_t offset, 
     if (r) {
         if (r->write_fn) {
             r->write_fn(io->cfg, off - r->base, offset, value);
+            return;
+        }
+        if (r->write_at) {
+            r->write_at(io->owner, off - r->base, offset, value);
             return;
         }
         if (r->xform == BOARD_IO_REG) {

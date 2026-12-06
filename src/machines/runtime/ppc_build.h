@@ -37,7 +37,7 @@ typedef struct ppc_core_opts {
 } ppc_core_opts_t;
 
 // The receivers of the SCC's and VIA1's interrupts (their context the
-// config), with the SCC's RTxC clock (PCLK is 15.6672 MHz on every board).
+// family's receiver, ppc_core_connect), with the SCC's RTxC clock (PCLK is 15.6672 MHz on every board).
 // VIA1's port B and shift register are Cuda's.
 typedef struct ppc_lowspeed_opts {
     void (*scc_irq)(void *ctx, bool active);
@@ -71,18 +71,21 @@ struct object_emit;
 struct machine_build_params;
 void ppc_core_children(struct object_emit *e, const struct machine_build_params *p, uint32_t cpi, const char *place);
 
-// The family construct's first step: the typed pointers (`out`), the page
-// filler for host-backed regions, the board's identity straps and the
-// timebase (`core`), the SCC's clocks and VIA1's exact clock and idle input
-// levels (PB3 Cuda TREQ and the CA1/CB1/CB2 lines high).  `machine` is the
-// machine node.
+// The family construct's first step: the board's identity straps and the
+// timebase (`core`), the SCC's clocks, and the typed pointers to the core's
+// cells (`out`).  `machine` is the machine node.
 void ppc_core_construct(struct config *cfg, struct object *machine, const ppc_core_opts_t *core,
                         const ppc_lowspeed_opts_t *lowspeed, ppc_core_t *out);
 
-// The family connect's share: the SCC's and VIA1's interrupts, the Cuda on
-// VIA1 keeping the RTC (Mode3Clock tick on: the guest clock lives behind Cuda
-// RdTime/PRAM), and the AppleTalk connection on the SCC's LocalTalk channel
-// with the ImageWriter.
-void ppc_core_connect(struct config *cfg, const ppc_core_t *core, const ppc_lowspeed_opts_t *lowspeed);
+// The typed pointers to the core's cells (the children ppc_core_children
+// emitted at the machine node `machine`), wherever they were placed.
+void ppc_core_cells(struct config *cfg, struct object *machine, ppc_core_t *out);
+
+// The family connect's share: the SCC's and VIA1's interrupts into their
+// receiver `irq_rx` (the board's I/O chip), the Cuda on VIA1 keeping the RTC
+// (Mode3Clock tick on: the guest clock lives behind Cuda RdTime/PRAM), and
+// the AppleTalk connection on the SCC's LocalTalk channel with the
+// ImageWriter.
+void ppc_core_connect(struct config *cfg, const ppc_core_t *core, const ppc_lowspeed_opts_t *lowspeed, void *irq_rx);
 
 #endif // GS_MACHINES_RUNTIME_PPC_BUILD_H

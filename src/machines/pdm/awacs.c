@@ -58,26 +58,26 @@ LOG_USE_CATEGORY_NAME("awacs");
 // OUTPUT control register (+$10 bits 2:1): the drivers program %10 = 44 100
 // and %00 = 22 050, and read it back as `(+$10 & $FE) == $04 ? 44100 :
 // 22050` — the model implements exactly that predicate.
-static uint32_t awacs_rate(pdm_amic_t *a) {
+static uint32_t awacs_rate(const pdm_amic_t *a) {
     return ((a->snd[0x10] >> 1) & 3u) == 2u ? 44100u : 22050u;
 }
 
 // Half-buffer length in frames (+$08/+$09; 0 selects the full 2048-frame
 // region, and the register can't name more than the region holds).
-static uint32_t awacs_frames(pdm_amic_t *a) {
+static uint32_t awacs_frames(const pdm_amic_t *a) {
     uint32_t frames = (uint32_t)(((a->snd[0x08] & 0x07u) << 8) | a->snd[0x09]);
     if (frames == 0 || frames > AWACS_MAX_FRAMES)
         frames = AWACS_MAX_FRAMES;
     return frames;
 }
 
-static uint64_t awacs_half_ns(pdm_amic_t *a) {
+static uint64_t awacs_half_ns(const pdm_amic_t *a) {
     return (uint64_t)awacs_frames(a) * 1000000000ull / awacs_rate(a);
 }
 
 // Physical DMA window base: bytes [31:24]/[23:16] at $50F31000/1, low 18
 // bits ignored (256 KB alignment).
-static uint32_t awacs_window_base(pdm_amic_t *a) {
+static uint32_t awacs_window_base(const pdm_amic_t *a) {
     return (((uint32_t)a->dma_base[0] << 24) | ((uint32_t)a->dma_base[1] << 16)) & 0xFFFC0000u;
 }
 
@@ -103,10 +103,8 @@ static uint16_t awacs_phys_read16(uint32_t phys) {
 // from the DMA window, through the speaker path's codec controls (register
 // 4 attenuation, register 1 bit 7 mute — the headphone jack is never
 // connected, so the speaker is the audible output), into the host stream.
-static void awacs_render_half(config_t *cfg, uint32_t half) {
-    pdm_state_t *st = pdm_st(cfg);
-    pdm_amic_t *a = st->amic;
-    if (!st->awacs->stage)
+static void awacs_render_half(pdm_amic_t *a, uint32_t half) {
+    if (!a->awacs->stage)
         return;
     uint32_t frames = awacs_frames(a);
     uint32_t base = awacs_window_base(a) + (half ? AWACS_OUT_HALF1 : AWACS_OUT_HALF0);
@@ -123,8 +121,8 @@ static void awacs_render_half(config_t *cfg, uint32_t half) {
             l = (int16_t)(((int32_t)l * (int32_t)gl) >> 16);
             r = (int16_t)(((int32_t)r * (int32_t)gr) >> 16);
         }
-        st->awacs->stage[i * 2] = l;
-        st->awacs->stage[i * 2 + 1] = r;
+        a->awacs->stage[i * 2] = l;
+        a->awacs->stage[i * 2 + 1] = r;
         int32_t al = l < 0 ? -l : l;
         int32_t ar = r < 0 ? -r : r;
         if (al > a->snd_peak)
@@ -134,7 +132,7 @@ static void awacs_render_half(config_t *cfg, uint32_t half) {
     }
     uint32_t rate = awacs_rate(a);
     audio_out_ensure_rate(rate);
-    audio_out_push(st->awacs->stage, (int)frames, 7); // attenuation already applied
+    audio_out_push(a->awacs->stage, (int)frames, 7); // attenuation already applied
     a->snd_frames += frames; // sample frames, the unit machine.sound.frames is in
 }
 
@@ -143,12 +141,11 @@ static void awacs_render_half(config_t *cfg, uint32_t half) {
 // previous one), flip, re-arm.
 static void pdm_awacs_out_event(void *source, uint64_t data) {
     (void)data;
-    config_t *cfg = (config_t *)source;
-    pdm_amic_t *a = pdm_st(cfg)->amic;
+    pdm_amic_t *a = source;
     if (!(a->snd[0x10] & 0x01u))
         return; // stopped since scheduling
     LOG(2, "sndout half %d complete (snd18=$%02X)", a->snd_out_buf, a->snd[0x18]);
-    awacs_render_half(cfg, a->snd_out_buf);
+    awacs_render_half(a, a->snd_out_buf);
     uint8_t flag = a->snd_out_buf == 0 ? 0x40u : 0x80u; // bit 6 <-> +$10000
     if (a->snd[0x18] & flag) {
         a->snd[0x18] |= 0x20u; // over/underrun: ERR instead of the IF
@@ -157,14 +154,14 @@ static void pdm_awacs_out_event(void *source, uint64_t data) {
         a->snd[0x18] |= flag;
     }
     a->snd_out_buf ^= 1u;
-    a->snd_half_start_ns = scheduler_time_ns(cfg->scheduler);
-    pdm_amic_recompute(cfg);
-    scheduler_new_cpu_event(cfg->scheduler, pdm_awacs_out_event, cfg, 0, 0, awacs_half_ns(a));
+    a->snd_half_start_ns = scheduler_time_ns(a->sched);
+    pdm_amic_recompute(a);
+    scheduler_new_cpu_event(a->sched, pdm_awacs_out_event, a, 0, 0, awacs_half_ns(a));
 }
 
 // The combinational sound half of the AMIC DMA-flags mirror ($50F2A00A):
 // enables in bits 3:1 gate flags in bits 7:5 with a shift of 4.
-uint8_t pdm_awacs_irq_summary(pdm_amic_t *a) {
+uint8_t pdm_awacs_irq_summary(const pdm_amic_t *a) {
     return (uint8_t)((((a->snd[0x14] >> 4) & (a->snd[0x14] & 0x0Fu)) ? 0x01u : 0) |
                      (((a->snd[0x18] >> 4) & (a->snd[0x18] & 0x0Fu)) ? 0x02u : 0));
 }
@@ -178,10 +175,10 @@ uint8_t pdm_awacs_irq_summary(pdm_amic_t *a) {
 // until `(value & $3FFC0) == 0`, i.e. until the engine has stopped and the
 // pointer parked back at the window base — so a stopped engine reads 0 and
 // a running one walks its half-buffer region in real time.
-static uint32_t awacs_out_position(config_t *cfg, pdm_amic_t *a) {
+static uint32_t awacs_out_position(pdm_amic_t *a) {
     if (!(a->snd[0x10] & 0x01u))
         return 0;
-    double now = scheduler_time_ns(cfg->scheduler);
+    double now = scheduler_time_ns(a->sched);
     double elapsed = now - a->snd_half_start_ns;
     if (elapsed < 0.0)
         elapsed = 0.0;
@@ -193,8 +190,7 @@ static uint32_t awacs_out_position(config_t *cfg, pdm_amic_t *a) {
     return pos & 0xFFFFC0u;
 }
 
-uint8_t pdm_awacs_read(config_t *cfg, uint32_t off) {
-    pdm_amic_t *a = pdm_st(cfg)->amic;
+uint8_t pdm_awacs_read(pdm_amic_t *a, uint32_t off) {
     if (off >= 0x20)
         return 0;
     switch (off) {
@@ -212,7 +208,7 @@ uint8_t pdm_awacs_read(config_t *cfg, uint32_t off) {
     case 0x0C:
     case 0x0D:
     case 0x0E: {
-        uint32_t pos = awacs_out_position(cfg, a);
+        uint32_t pos = awacs_out_position(a);
         return (uint8_t)(pos >> (8 * (0x0E - off)));
     }
     default:
@@ -220,8 +216,7 @@ uint8_t pdm_awacs_read(config_t *cfg, uint32_t off) {
     }
 }
 
-void pdm_awacs_write(config_t *cfg, uint32_t off, uint8_t value) {
-    pdm_amic_t *a = pdm_st(cfg)->amic;
+void pdm_awacs_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
     if (off >= 0x20)
         return;
     switch (off) {
@@ -247,12 +242,12 @@ void pdm_awacs_write(config_t *cfg, uint32_t off, uint8_t value) {
         bool running = (value & 0x01u) != 0;
         if (running && !was_running) {
             a->snd_out_buf = 0; // playback starts with the +$10000 half
-            a->snd_half_start_ns = scheduler_time_ns(cfg->scheduler);
+            a->snd_half_start_ns = scheduler_time_ns(a->sched);
             LOG(2, "sndout run: %u frames/half at %u Hz", awacs_frames(a), awacs_rate(a));
-            remove_event(cfg->scheduler, pdm_awacs_out_event, cfg);
-            scheduler_new_cpu_event(cfg->scheduler, pdm_awacs_out_event, cfg, 0, 0, awacs_half_ns(a));
+            remove_event(a->sched, pdm_awacs_out_event, a);
+            scheduler_new_cpu_event(a->sched, pdm_awacs_out_event, a, 0, 0, awacs_half_ns(a));
         } else if (!running && was_running) {
-            remove_event(cfg->scheduler, pdm_awacs_out_event, cfg);
+            remove_event(a->sched, pdm_awacs_out_event, a);
             // The engine raises the stopped/underrun flag when it stops
             // (StopHardware acks bit 5 AFTER clearing RUN).
             a->snd[0x18] |= 0x20u;
@@ -267,7 +262,7 @@ void pdm_awacs_write(config_t *cfg, uint32_t off, uint8_t value) {
         a->snd[off] = value;
         break;
     }
-    pdm_amic_recompute(cfg);
+    pdm_amic_recompute(a);
 }
 
 // ============================================================
@@ -286,27 +281,26 @@ void pdm_awacs_write(config_t *cfg, uint32_t off, uint8_t value) {
 // sub-frame field, and a Power Mac has a Sound In jack.  When that path lands
 // this reads true with no change here.
 
-static pdm_amic_t *snd_amic_ctx(void *ctx) {
-    config_t *cfg = (config_t *)ctx;
-    return cfg && cfg->machine_context ? pdm_st(cfg)->amic : NULL;
+// The surface's context is the sound engine's host side; its registers are
+// the AMIC's (joined in the AMIC's connect).
+static const pdm_amic_t *snd_amic_ctx(void *ctx) {
+    return ((const pdm_awacs_t *)ctx)->amic;
 }
 
 static uint32_t pdm_snd_sample_rate(void *ctx) {
-    pdm_amic_t *a = snd_amic_ctx(ctx);
-    return a ? awacs_rate(a) : 0;
+    const pdm_amic_t *a = snd_amic_ctx(ctx);
+    return awacs_rate(a);
 }
 
 // The codec's left attenuation index (register 4, bits 6-9) is the guest's
 // level; left and right move together under the Sound control panel.
 static uint32_t pdm_snd_volume(void *ctx) {
-    pdm_amic_t *a = snd_amic_ctx(ctx);
-    return a ? sound_volume_from_atten((a->codec[4] >> 6) & 15u) : 0;
+    const pdm_amic_t *a = snd_amic_ctx(ctx);
+    return sound_volume_from_atten((a->codec[4] >> 6) & 15u);
 }
 
 static bool pdm_snd_muted(void *ctx) {
-    pdm_amic_t *a = snd_amic_ctx(ctx);
-    if (!a)
-        return true;
+    const pdm_amic_t *a = snd_amic_ctx(ctx);
     bool mute;
     uint32_t gl, gr;
     awacs_speaker_gains(a->codec, &gl, &gr, &mute);
@@ -314,8 +308,8 @@ static bool pdm_snd_muted(void *ctx) {
 }
 
 static bool pdm_snd_out_enabled(void *ctx) {
-    pdm_amic_t *a = snd_amic_ctx(ctx);
-    return a && (a->snd[0x10] & 0x01u);
+    const pdm_amic_t *a = snd_amic_ctx(ctx);
+    return (a->snd[0x10] & 0x01u) != 0;
 }
 
 static bool pdm_snd_in_enabled(void *ctx) {
@@ -324,26 +318,26 @@ static bool pdm_snd_in_enabled(void *ctx) {
 }
 
 static uint64_t pdm_snd_frames(void *ctx) {
-    pdm_amic_t *a = snd_amic_ctx(ctx);
-    return a ? a->snd_frames : 0;
+    const pdm_amic_t *a = snd_amic_ctx(ctx);
+    return a->snd_frames;
 }
 
 static int32_t pdm_snd_peak(void *ctx) {
-    pdm_amic_t *a = snd_amic_ctx(ctx);
-    return a ? a->snd_peak : 0;
+    const pdm_amic_t *a = snd_amic_ctx(ctx);
+    return a->snd_peak;
 }
 
 static uint64_t pdm_snd_overruns(void *ctx) {
-    pdm_amic_t *a = snd_amic_ctx(ctx);
-    return a ? a->snd_underruns : 0;
+    const pdm_amic_t *a = snd_amic_ctx(ctx);
+    return a->snd_underruns;
 }
 
 // ============================================================
 // Lifecycle
 // ============================================================
 
-void pdm_awacs_register_events(config_t *cfg) {
-    scheduler_new_event_type(cfg->scheduler, cfg, "sndout", pdm_awacs_out_event);
+void pdm_awacs_register_events(pdm_amic_t *a) {
+    scheduler_new_event_type(a->sched, a, "sndout", pdm_awacs_out_event);
 }
 
 // Built by the engine (machine_build.h): the staging buffer and the sound
@@ -351,6 +345,7 @@ void pdm_awacs_register_events(config_t *cfg) {
 static void *awacs_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
+    (void)cfg;
     pdm_awacs_t *w = calloc(1, sizeof *w);
     if (!w)
         return NULL;
@@ -368,7 +363,7 @@ static void *awacs_build_construct(struct object *self, const void *params, conf
         .frames = pdm_snd_frames,
         .peak = pdm_snd_peak,
         .overruns = pdm_snd_overruns,
-        .ctx = cfg,
+        .ctx = w,
     };
     w->object = sound_object_new_as(&surface, "amic_sound");
     return w;
