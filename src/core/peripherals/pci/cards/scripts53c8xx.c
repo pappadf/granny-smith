@@ -35,6 +35,7 @@
 
 #include "checkpoint.h"
 #include "config_space.h"
+#include "gs_assert.h"
 #include "log.h"
 #include "memory.h"
 #include "pci.h"
@@ -1386,6 +1387,24 @@ void sym53c8xx_attach_bus(sym53c8xx_t *s, struct scsi *bus) {
         s->bus = bus;
 }
 
+// The consistency pass's invariants over the chip and the scheduler's queue
+// (consistency.h; one-machine-model §6.4): start_pending holds exactly when
+// one script-start event is queued, select_timeout_armed exactly when one
+// select-timeout event is.  All blocks are one snapshot, so these hold after
+// every load if no load tidies.
+bool sym53c8xx_queue_consistent(void *ctx, char *why, size_t n) {
+    const sym53c8xx_t *s = ctx;
+    if (!s || !s->cfg || !s->cfg->scheduler)
+        return true;
+    int starts = scheduler_count_events(s->cfg->scheduler, script_start_event, s);
+    int timeouts = scheduler_count_events(s->cfg->scheduler, select_timeout_event, s);
+    if (starts == (s->start_pending ? 1 : 0) && timeouts == (s->select_timeout_armed ? 1 : 0))
+        return true;
+    snprintf(why, n, "%s: start_pending %d with %d script-start events, select_timeout_armed %d with %d select-timeout",
+             s->label, s->start_pending, starts, s->select_timeout_armed, timeouts);
+    return false;
+}
+
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(sym53c8xx_t, running);
 
@@ -1398,27 +1417,14 @@ void sym53c8xx_checkpoint_save(sym53c8xx_t *s, checkpoint_t *cp) {
     //
     // This used to name six members by hand and lost everything else.  See
     // sym53c8xx.h for what sits below the line and why.
+    GS_ASSERTF(!s->running, "53C8xx saved with a SCRIPT running");
     checkpoint_save_prefix(cp, s, sym53c8xx_t);
 }
 
+// Read the block, nothing else: a start pending and a select time-out armed
+// come back with their events, which the scheduler's block restores.
 void sym53c8xx_checkpoint_restore(sym53c8xx_t *s, checkpoint_t *cp) {
     if (!s || !cp)
         return;
     checkpoint_load_prefix(cp, s, sym53c8xx_t);
-
-    // The engine comes back HALTED with DSP intact, whatever it was doing.
-    // running is always false at save time anyway (it lives only inside
-    // sym53c8xx_run), but start_pending and select_timeout_armed can both be
-    // true, and each names a scheduler event this process does not have.
-    // Leaving them set would make sym53c8xx_start() return early forever.
-    //
-    // Halted-with-DSP-intact is a state a driver already knows how to leave:
-    // it is where every interrupt puts the chip, and the driver restarts it by
-    // writing DSP or strobing DCNTL[STD].
-    s->running = false;
-    s->start_pending = false;
-    s->select_timeout_armed = false;
-
-    s->irq = !s->irq; // force the pin to be re-derived
-    sym53c8xx_update_irq(s);
 }

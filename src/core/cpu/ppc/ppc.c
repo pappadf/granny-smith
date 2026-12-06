@@ -117,6 +117,10 @@ void ppc_poll_interrupt(ppc_t *p) {
     }
 }
 
+bool ppc_ext_irq(const ppc_t *p) {
+    return p && p->ext_irq != 0;
+}
+
 void ppc_set_ext_irq(ppc_t *p, bool level) {
     uint32_t next = level ? 1u : 0u;
     if (next != p->ext_irq) // temporary diagnostics for the 604 boot wall

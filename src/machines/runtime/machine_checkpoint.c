@@ -13,6 +13,7 @@
 #include "checkpoint.h"
 #include "checkpoint_images.h"
 #include "chip_classes.h"
+#include "consistency.h"
 #include "cpu.h"
 #include "cuda.h"
 #include "debug.h"
@@ -76,24 +77,10 @@ static bool mac_print_title(char *out, size_t cap) {
     return true;
 }
 
-// HSKi reaches the SCC's /CTS uninverted (Guide to the Macintosh Family
-// Hardware, 2nd ed., Table 10-1): a ready printer holds its DTR high, so
-// /CTS reads high -- RR0's CTS bit clear.  The Lisa wires Serial A's DSR to
-// /SYNC itself (lisa.c) and has no handshake on Serial B.
-static const iw_port_wiring_t mac_printer_wiring[2] = {
-    {true, SCC_PIN_CTS, false},
-    {true, SCC_PIN_CTS, false}
-};
-static const iw_port_wiring_t lisa_printer_wiring[2] = {
-    {false, SCC_PIN_SYNC, true },
-    {false, SCC_PIN_CTS,  false}
-};
-
 void machine_serial_children(struct object_emit *e, bool lisa) {
+    (void)lisa;
     object_emit_child(e, "appletalk", &atalk_link_class, NULL);
-    iw_printer_params_t pp = {.network = false};
-    memcpy(pp.wiring, lisa ? lisa_printer_wiring : mac_printer_wiring, sizeof pp.wiring);
-    object_emit_child(e, "printer", &iw_printer_class, &pp);
+    object_emit_child(e, "printer", &iw_printer_class, &(iw_printer_params_t){.network = false});
 }
 
 void machine_serial_connect(config_t *cfg, struct object *machine, scc_t *scc, bool lisa) {
@@ -106,7 +93,29 @@ void machine_serial_connect(config_t *cfg, struct object *machine, scc_t *scc, b
         iw_printer_set_title_source(printer, mac_print_title);
         iw_printer_set_title_source(net_printer, mac_print_title);
     }
+    // The printer on both SCC ports' cables (scc.h, scc_port_peer_t): its
+    // bytes, and per port its present and ready lines into the port's
+    // ready input -- HSKi reaches the SCC's /CTS uninverted (Guide to the
+    // Macintosh Family Hardware, 2nd ed., Table 10-1): a ready printer holds
+    // its DTR high, so /CTS reads high, RR0's CTS bit clear.  The Lisa wires
+    // Serial A's DSR to /SYNC, driven not-ready with nothing on the cable
+    // (its RS-232 driver holds output until DSR), and has no handshake on
+    // Serial B.
     iw_printer_connect(printer, scc);
+    if (lisa)
+        scc_wire_port_ready(scc, 0, SCC_PIN_SYNC, true, true);
+    else
+        for (unsigned ch = 0; ch < 2; ch++)
+            scc_wire_port_ready(scc, ch, SCC_PIN_CTS, false, false);
+    if (printer) {
+        scc_set_port_peer(scc, iw_printer_port_peer(), printer);
+        for (unsigned ch = 0; ch < 2; ch++) {
+            line_connect_watched(cfg, iw_printer_present_line(printer, ch), scc_port_present_in, scc_port_rx(scc, ch),
+                                 scc_port_present_copy(scc, ch), "printer -> SCC port present");
+            line_connect_watched(cfg, iw_printer_ready_line(printer, ch), scc_port_ready_in, scc_port_rx(scc, ch),
+                                 scc_port_ready_copy(scc, ch), "printer -> SCC port ready");
+        }
+    }
     // A fresh boot plugs in the configuration's printer (a restore keeps the
     // checkpoint's): on the port AppleTalk leaves free -- the modem port while
     // it is active, else the printer port; the Lisa's Serial A
@@ -168,23 +177,6 @@ const class_desc_t irq_router_class = {
     .n_members = sizeof(irq_router_members) / sizeof(irq_router_members[0]),
     .life = &irq_router_life,
 };
-
-// The VIAs a restore re-drives once every block is loaded.
-typedef struct {
-    via_t *first, *second;
-} vias_restored_t;
-
-static void vias_restored(void *ctx) {
-    const vias_restored_t *r = ctx;
-    via_redrive_outputs(r->first);
-    if (r->second)
-        via_redrive_outputs(r->second);
-}
-
-void machine_part_redrive_vias(config_t *cfg, checkpoint_t *cp, via_t *first, via_t *second) {
-    const vias_restored_t r = {first, second};
-    machine_part_restored_copy(cfg, cp, vias_restored, &r, sizeof r);
-}
 
 MACHINE_PART_SAVE(mac_checkpoint_save_images, config_t)
 
@@ -433,11 +425,10 @@ static void *scsi_bus_build_construct(struct object *self, const void *params, s
             scsi_delete(bus);
             return NULL;
         }
-        scsi_set_controller(bus, chip);
         checkpoint_t *cp = machine_build_checkpoint();
+        scsi_53c96_attach_bus(chip, bus); // the chip is the bus's parent
         machine_part_node(cfg, cp, scsi_bus_object(bus), scsi_checkpoint_part, scsi_load_part, bus);
         machine_part_scsi_chip(cfg, cp, bus, "ncr53c96", part_save_scsi96, part_load_scsi96, chip);
-        scsi_53c96_attach_bus(chip, bus);
         if (p->bus_master)
             scsi_53c96_set_bus_master(chip, true);
     } else if (p->mesh) {
@@ -447,11 +438,10 @@ static void *scsi_bus_build_construct(struct object *self, const void *params, s
             scsi_delete(bus);
             return NULL;
         }
-        scsi_set_controller(bus, chip);
         checkpoint_t *cp = machine_build_checkpoint();
+        mesh_attach_bus(chip, bus); // the chip is the bus's parent
         machine_part_node(cfg, cp, scsi_bus_object(bus), scsi_checkpoint_part, scsi_load_part, bus);
         machine_part_scsi_chip(cfg, cp, bus, "mesh", part_save_mesh, part_load_mesh, chip);
-        mesh_attach_bus(chip, bus);
     }
     return bus;
 }

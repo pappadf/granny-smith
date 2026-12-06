@@ -700,14 +700,6 @@ static const class_desc_t av_board_class = {
     .life = &av_board_life,
 };
 
-// Lines a restore derives from the loaded state: the MMU's TLB and VIA1's
-// outputs.
-static void av_restore_lines(config_t *cfg) {
-    av_state_t *st = av_st(cfg);
-    mmu_invalidate_tlb(cpu_mmu(cfg->cpu));
-    via_redrive_outputs(st->core.via1);
-}
-
 // The machine's objects, in the order they are built (machine_build.h): the
 // 68k core with the single VIA (there is no VIA2 chip on this platform), the
 // board, the PSC with its sound engine (machine.board.psc), the DSP3210, the
@@ -861,7 +853,6 @@ static void av_connect(struct object *self, config_t *cfg) {
     av_enet_connect(st->enet, st->psc, machine_find_role("appletalk", 0));
     av_vdc_attach_cuda(st->vdc, st->cuda);
     av_new_age_attach(st->fdc, st->floppy);
-    machine_part_restored(cfg, cp, (machine_part_step_fn)av_restore_lines, cfg);
     machine_irq_cold_reset(cfg, cp);
 }
 

@@ -636,14 +636,13 @@ static void ata_life_save(void *self, checkpoint_t *cp) {
         ata_checkpoint_save(&a->ata[c], cp);
 }
 
-// Load the ATAPI back end and both cells over the ones built, then follow
-// the (restored) feature-control word again.
+// Load the ATAPI back end and both cells over the ones built: each cell's
+// enable (its saved `enabled`) already follows the feature-control word.
 static void ata_life_load(void *self, checkpoint_t *cp) {
     gos_ata_t *a = self;
     scsi_load(a->atapi, cp);
     for (int c = 0; c < 2; c++)
         ata_checkpoint_restore(&a->ata[c], cp, config_images(a->cfg));
-    gos_ata_follow_fcr(a);
 }
 static const object_life_t ata_life = {.save = ata_life_save, .load = ata_life_load};
 

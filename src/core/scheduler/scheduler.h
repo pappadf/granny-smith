@@ -175,6 +175,9 @@ void scheduler_freeze_queue(struct scheduler *s, bool frozen);
 // deep, so no index is kept.  Fine for "arm unless already armed" checks;
 // keep it off per-instruction paths.
 bool has_event(struct scheduler *restrict s, event_callback_t callback);
+// How many events for `callback` from `source` are queued (read-only: the
+// consistency pass's invariants, consistency.h).
+int scheduler_count_events(const struct scheduler *s, event_callback_t callback, const void *source);
 
 // When the last event still queued for this callback is due, in emulated
 // nanoseconds (the scheduler_time_ns clock); 0 if none is queued.  See the

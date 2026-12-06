@@ -10,6 +10,7 @@
 
 #include "adb.h"
 #include "checkpoint.h"
+#include "consistency.h"
 #include "cpu.h"
 #include "image.h"
 #include "image_class.h"
@@ -271,6 +272,7 @@ void machine_card_scsi_buses_connect(struct config *cfg, struct object *machine)
             continue;
         cfg->card_scsi[d->slot] = bus;
         sym53c8xx_attach_bus(chip, bus);
+        consistency_add_check(cfg, sym53c8xx_queue_consistent, chip, "53C825A start/select-timeout vs the queue");
         LOG(1, "%s: SCSI bus of the card in %s", card_bus_names[d->slot], d->label ? d->label : "the slot");
     }
 }

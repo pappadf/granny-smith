@@ -660,6 +660,11 @@ static void grk_life_load(void *self, checkpoint_t *cp) {
     CP_FIELD(system_read_checkpoint_data, cp, g->cfg);
     CP_FIELD(system_read_checkpoint_data, cp, g->cfg_addr);
     CP_FIELD(system_read_checkpoint_data, cp, g->dev.cfg);
+    // The RAM decode follows the bank registers just read: its resolved
+    // pages are stale (one-machine-model §6.3, the owner's own regions)
+    config_t *cfg = g->dev.priv;
+    if (cfg)
+        memory_decode_changed(cfg->memory_map, 0, GOS_DECODE_TOP);
 }
 static const object_life_t grk_life = {.save = grk_life_save, .load = grk_life_load};
 

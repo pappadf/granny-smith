@@ -105,8 +105,6 @@ static inline uint8_t slot_bit(int slot) {
 
 struct rbv {
     // --- plain data (checkpointed up to the first pointer field) ---
-    rbv_variant_t variant;
-
     uint8_t reg_datab; // RvDataB latched control bits
     uint8_t reg_exp; // RvExp
     uint8_t reg_monp; // RvMonP (depth + sense + video bits)
@@ -139,6 +137,7 @@ struct rbv {
     void (*datab_cb)(void *ctx, uint8_t value); // RvDataB writes (the LC's map select)
     void *datab_ctx;
     struct object *object; // machine.rbv; after the blob, never saved
+    rbv_variant_t variant; // a construction parameter, not in the block
 };
 
 // === Interrupt aggregation ==================================================

@@ -25,6 +25,7 @@
 #include "m68k_board_io.h"
 #include "m68k_board_overlay.h"
 #include "memory.h"
+#include "slot_irq.h"
 #include "system_internal.h"
 #include "yancc.h"
 
@@ -77,6 +78,7 @@ typedef struct quadra040 {
     // /SLOTIRQ aggregate: bit n set = the VIA2 PA n source is asserting
     // (Ethernet 0, NuBus $A-$E 1-5, built-in video 6).  CA1 follows the OR.
     uint8_t slot_pa_mask;
+    slot_irq_check_t slot_check; // the consistency pass's view of it (slot_irq.h)
     yancc_t *yancc; // the YANCC / Kiwi NuBus bridge (machine.board.nubus_bridge)
     m68k_board_overlay_t overlay; // ROM-at-zero until the aperture is touched
     board_io_t io; // device handles for the shared I/O engine
@@ -176,11 +178,6 @@ void quadra040_map_overlay(config_t *cfg, void (*map_ram)(config_t *cfg), const 
 // not), the 53C96 resets (the CPU's MMU is reset with the CPU).  The caller
 // adds its own parts, then system_reset_common_devices.
 void quadra040_bus_reset(config_t *cfg, bool reset_video);
-
-// Re-drive what a restored checkpoint derives: the /SLOTIRQ lines, a pending
-// NuBus-controller error request, the CPU MMU's TLB and VIA1's outputs.
-// A restore step (machine_part_restored), after every block has loaded.
-void quadra040_restore_lines(config_t *cfg);
 
 // substrate.trigger_vbl: VIA1 CA1 (the 60.15 Hz chain), the NuBus cards'
 // VBL, the image tick.  The video interrupt is the DAFB's own timing.

@@ -21,6 +21,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "iw_interp.h"
+#include "line.h"
 #include "scc.h"
 
 struct scheduler;
@@ -35,35 +36,30 @@ typedef enum {
     IW_CONN_COUNT
 } iw_connection_t;
 
-// How the machine wires a printer's ready line (its DTR) into each SCC
-// channel: which input, and the level it shows when the printer is ready.
-typedef struct {
-    bool wired;
-    scc_pin_t pin;
-    bool ready_level;
-} iw_port_wiring_t;
-
 // Where a job's title comes from: the name of the guest's foreground
 // application as UTF-8 in `out` (`cap` bytes), false when there is none.
 typedef bool (*iw_title_fn)(char *out, size_t cap);
 
-// Build the machine's printer.  `wiring[0]`/`[1]` describe SCC channels A
-// and B.
-iw_printer_t *iw_printer_new(struct scheduler *scheduler, scc_t *scc, const iw_port_wiring_t wiring[2]);
+// Build the machine's printer.
+iw_printer_t *iw_printer_new(struct scheduler *scheduler, scc_t *scc);
 
 // The printer as the build engine makes it (machine_build.h): a node of
-// iw_printer_class with these parameters -- the serial printer and its
-// wiring, or the AppleTalk one.  Its cable is a connection (below).
+// iw_printer_class with these parameters -- the serial printer, or the
+// AppleTalk one.  Its cable is a connection (below).
 typedef struct iw_printer_params {
     bool network;
-    iw_port_wiring_t wiring[2];
 } iw_printer_params_t;
 struct class_desc;
 extern const struct class_desc iw_printer_class;
 
-// Connect the serial printer to the machine's SCC: the cable its
-// configuration puts it on (the AppleTalk printer takes none).
+// Connect the serial printer to the machine's SCC: where its replies go.
+// The family joins it to both SCC ports itself (scc_set_port_peer with
+// iw_printer_port_peer, and each port's two lines): which port it is on is
+// the printer's saved connection.  The AppleTalk printer takes none.
 void iw_printer_connect(iw_printer_t *p, scc_t *scc);
+const scc_port_peer_t *iw_printer_port_peer(void);
+line_t *iw_printer_present_line(iw_printer_t *p, unsigned int ch);
+line_t *iw_printer_ready_line(iw_printer_t *p, unsigned int ch);
 
 // The machine's title source (a Macintosh reads CurApName); jobs without
 // one are titled "Print".

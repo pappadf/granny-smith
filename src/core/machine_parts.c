@@ -21,12 +21,10 @@ LOG_USE_CATEGORY_NAME("ckpt");
 #define PART_NAME_MAX 64
 
 struct machine_part_entry {
-    char name[PART_NAME_MAX]; // "" for a step
-    machine_part_save_fn save; // NULL for a step
-    machine_part_load_fn load; // NULL for a part its constructor reads itself
-    machine_part_step_fn step; // a step: what a restore runs, in order, among the loads
+    char name[PART_NAME_MAX];
+    machine_part_save_fn save;
+    machine_part_load_fn load;
     void *obj;
-    void *owned; // a step's copy of its context, freed with the list
     struct object *node; // a node's part: its key is the node's path when saved or loaded
     machine_part_key_fn key; // else a part whose key its owner computes when saved or loaded
     void *key_ctx;
@@ -67,9 +65,7 @@ static bool part_add(struct config *cfg, checkpoint_t *cp, const char *name, mac
     snprintf(e->name, sizeof e->name, "%s", name);
     e->save = save;
     e->load = load;
-    e->step = NULL;
     e->obj = obj;
-    e->owned = NULL;
     e->node = NULL;
     e->key = NULL;
     e->key_ctx = NULL;
@@ -91,16 +87,6 @@ void machine_part_device(struct config *cfg, checkpoint_t *cp, const char *name,
     // A restore loads the part once the whole machine is built
     if (part_add(cfg, cp, name, save, load, obj) && cp && obj)
         cfg->parts[cfg->n_parts - 1].pending = true;
-}
-
-// Queue a step for machine_parts_load; false (the checkpoint flagged) when out of memory.
-static struct machine_part_entry *step_add(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, void *ctx) {
-    if (!part_add(cfg, cp, "", NULL, NULL, ctx))
-        return NULL;
-    struct machine_part_entry *e = &cfg->parts[cfg->n_parts - 1];
-    e->step = fn;
-    e->pending = true;
-    return e;
 }
 
 void machine_part_object(struct config *cfg, checkpoint_t *cp, struct object *o) {
@@ -168,48 +154,12 @@ void machine_part_rekey(struct config *cfg, struct object *from, struct object *
             cfg->parts[i].node = to;
 }
 
-void machine_part_step(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, void *ctx) {
-    GS_ASSERT(cfg && fn);
-    if (!cp)
-        fn(ctx);
-    else
-        step_add(cfg, cp, fn, ctx);
-}
-
-void machine_part_restored(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, void *ctx) {
-    GS_ASSERT(cfg && fn);
-    if (cp)
-        step_add(cfg, cp, fn, ctx);
-}
-
-void machine_part_restored_copy(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, const void *data,
-                                size_t size) {
-    GS_ASSERT(cfg && fn && data && size);
-    if (!cp)
-        return;
-    void *copy = malloc(size);
-    if (!copy) {
-        checkpoint_set_error(cp);
-        return;
-    }
-    memcpy(copy, data, size);
-    struct machine_part_entry *e = step_add(cfg, cp, fn, copy);
-    if (e)
-        e->owned = copy;
-    else
-        free(copy);
-}
-
 void machine_parts_load(struct config *cfg, checkpoint_t *cp) {
     for (int i = 0; i < cfg->n_parts && !checkpoint_has_error(cp); i++) {
         struct machine_part_entry *e = &cfg->parts[i];
         if (!e->pending)
             continue;
         e->pending = false;
-        if (e->step) {
-            e->step(e->obj);
-            continue;
-        }
         if (e->blocks) {
             e->load(e->obj, cp); // opens each of its blocks itself
             continue;
@@ -224,8 +174,6 @@ void machine_parts_load(struct config *cfg, checkpoint_t *cp) {
 void machine_parts_save(struct config *cfg, checkpoint_t *cp) {
     for (int i = 0; i < cfg->n_parts && !checkpoint_has_error(cp); i++) {
         struct machine_part_entry *e = &cfg->parts[i];
-        if (!e->save)
-            continue; // a step
         if (!e->blocks)
             checkpoint_part_begin(cp, entry_key(e));
         e->save(e->obj, cp);
@@ -233,8 +181,6 @@ void machine_parts_save(struct config *cfg, checkpoint_t *cp) {
 }
 
 void machine_parts_free(struct config *cfg) {
-    for (int i = 0; i < cfg->n_parts; i++)
-        free(cfg->parts[i].owned);
     free(cfg->parts);
     cfg->parts = NULL;
     cfg->n_parts = cfg->cap_parts = 0;

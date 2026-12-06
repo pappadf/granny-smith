@@ -2950,30 +2950,13 @@ static void v2_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     v->tgt.pal_gen[0]++;
     v->tgt.pal_gen[1]++;
     v2_raster_state_dirty(v->raster);
-    // A checkpoint from a 12 MB board must not restore into 8 MB
-    // buffers: resize rather than truncate (the mach64gx.c pattern).
-    // All TMUs resize or none do, and tex_size moves only with them: setting
-    // it after a failed calloc made the read below overflow the old, smaller
-    // buffer.  On failure (or a size no board has) the card stays as it was
-    // and the size-tagged read below fails the restore, as in mach64gx.c.
+    // The texture memory is a construction parameter (the board's size, from
+    // the description): a block from a board of another size is not this
+    // board's, and the restore fails -- nothing is resized to fit it.
     if (c.tex_size != v->tex_size) {
-        uint8_t *grown[V2_NUM_TMUS] = {0};
-        bool ok = c.tex_size == V2_TMU_2MB || c.tex_size == V2_TMU_4MB;
-        for (int t = 0; ok && t < V2_NUM_TMUS; t++)
-            ok = (grown[t] = (uint8_t *)calloc(1, c.tex_size)) != NULL;
-        if (ok) {
-            for (int t = 0; t < V2_NUM_TMUS; t++) {
-                free(v->tex_ram[t]);
-                v->tex_ram[t] = grown[t];
-                v->tgt.tex[t] = grown[t];
-            }
-            v->tex_size = c.tex_size;
-        } else {
-            for (int t = 0; t < V2_NUM_TMUS; t++)
-                free(grown[t]);
-            LOG(0, "Voodoo2: restore: cannot resize texture RAM %u -> %u bytes; the restore will fail", v->tex_size,
-                c.tex_size);
-        }
+        LOG(0, "Voodoo2: restore: checkpoint texture RAM is %u bytes, this board has %u", c.tex_size, v->tex_size);
+        checkpoint_set_error(cp);
+        return;
     }
     v->clut_dirty = true; // gamma_lut is derived state
     system_read_checkpoint_data(cp, v->fb_ram, V2_FB_SIZE);

@@ -34,6 +34,7 @@
 #include "checkpoint.h"
 #include "checkpoint_images.h"
 #include "chip_classes.h"
+#include "consistency.h"
 #include "debug.h"
 #include "floppy.h"
 #include "image.h"
@@ -229,7 +230,7 @@ static void dma_build_destroy(void *state, config_t *cfg) {
 static const object_build_ops_t dma_build = {.construct = dma_build_construct, .destroy = dma_build_destroy};
 
 // heathrow.floppy.fdc: the controller's plain-data prefix and its DBDMA
-// byte ring (a restore binds it again: gos_board_restored).
+// byte ring (bound once, in connect: the pointers are outside the block).
 static void fdc_life_save(void *self, checkpoint_t *cp) {
     gos_fdc_t *f = self;
     swim3_checkpoint(&f->chip, cp);
@@ -305,18 +306,6 @@ static void screamer_build_destroy(void *state, config_t *cfg) {
 }
 static const object_build_ops_t gos_screamer_build = {.construct = screamer_build_construct,
                                                       .destroy = screamer_build_destroy};
-
-// A restore: the floppy controller bound again, VIA1's outputs and the
-// interrupt fabric from the loaded registers.  (Every PCI device's decode is
-// its loaded header's.)
-static void gos_board_restored(void *ctx) {
-    config_t *cfg = ctx;
-    gossamer_state_t *st = gos_st(cfg);
-    gos_grackle_remap(cfg); // reads only the Grackle fields
-    gos_swim3_bind(cfg);
-    via_redrive_outputs(st->core.via1);
-    gos_recompute_irq(cfg);
-}
 
 // CPI 1: the 750 sustains close to one instruction per clock, and with the
 // translation tier the host can pace 267 MIPS of busy guest at 1x (CPI 2
@@ -437,11 +426,9 @@ static void *gos_construct(struct object *self, const void *params, config_t *cf
 }
 
 // The wiring among Heathrow's cells: Cuda's I2C bus, the DBDMA completions,
-// each cell on its channels and interrupt sources, the core's handlers, and
-// what a restore derives.
+// each cell on its channels and interrupt sources, and the core's handlers.
 static void gos_connect(struct object *self, config_t *cfg) {
     gossamer_state_t *st = gos_st(cfg);
-    checkpoint_t *cp = machine_build_checkpoint();
     cuda_attach_i2c_bus(st->cuda, gos_i2c_read, gos_i2c_write, st->i2c);
     dbdma_set_irq_hook(st->dbdma, gos_dbdma_irq, cfg);
 
@@ -477,7 +464,7 @@ static void gos_connect(struct object *self, config_t *cfg) {
     ppc_core_connect(cfg, &gos_st(cfg)->core, &gos_lowspeed);
     // A 53C825A card in a socket gets the bus declared beside it
     machine_card_scsi_buses_connect(cfg, self);
-    machine_part_restored(cfg, cp, gos_board_restored, cfg);
+    consistency_add_check(cfg, gos_irq_consistent, cfg, "Heathrow -> CPU external interrupt");
 }
 
 // The family's state goes after its teardown (gos_teardown)

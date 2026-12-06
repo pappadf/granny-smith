@@ -36,6 +36,7 @@
 #include "appletalk.h"
 #include "checkpoint.h"
 #include "chip_classes.h"
+#include "consistency.h"
 #include "debug.h"
 #include "floppy.h"
 #include "image.h"
@@ -521,6 +522,7 @@ static void tnt_fwscsi_attach(config_t *cfg) {
             continue;
         }
         sym53c8xx_attach_bus(chip, bus[chip->channel]);
+        consistency_add_check(cfg, sym53c8xx_queue_consistent, chip, "53C825A start/select-timeout vs the queue");
         LOG(1, "fast/wide channel %d bound to %s", chip->channel, chip->channel ? "machine.scsi2" : "machine.scsi");
     }
 }
@@ -574,24 +576,25 @@ void tnt_nvram_clear(config_t *cfg) {
 // Hammerhead's register file, powered on on every board (machine.board.hammerhead,
 // or machine.board.platinum with Platinum's own state after it).  The DIMM
 // inventory (bank sizes and host-RAM offsets) is construction data, carved
-// from the profile's RAM size by tnt_hh_init: the file's copy is read past,
-// never trusted, since the remap points page entries at ram + bank_host_off.
+// from the profile's RAM size by tnt_hh_init, and not in the block.
 static void part_save_tnt_mc(void *obj, checkpoint_t *cp) {
     tnt_state_t *st = tnt_st((config_t *)obj);
-    CP_FIELD(system_write_checkpoint_data, cp, *st->hh);
+    CP_FIELD(system_write_checkpoint_data, cp, st->hh->reg);
     if (st->video->save)
         st->video->save(st, cp);
 }
 
-// Load the memory controller over the board as built.
+// Load the memory controller over the board as built.  The DRAM decode it
+// owns follows the bank registers just read, so its resolved pages are
+// marked stale (one-machine-model §6.3); the board video's own block keeps
+// its construction data out the same way (Platinum's DIMM inventory and
+// strap).
 static void part_load_tnt_mc(void *obj, checkpoint_t *cp) {
-    tnt_state_t *st = tnt_st((config_t *)obj);
-    tnt_hammerhead_t hh_built = *st->hh;
-    CP_FIELD(system_read_checkpoint_data, cp, *st->hh);
-    memcpy(st->hh->bank_size, hh_built.bank_size, sizeof st->hh->bank_size);
-    memcpy(st->hh->bank_host_off, hh_built.bank_host_off, sizeof st->hh->bank_host_off);
-    // The board video's own state, which keeps its construction data the
-    // same way (Platinum's DIMM inventory and strap).
+    config_t *cfg = obj;
+    tnt_state_t *st = tnt_st(cfg);
+    CP_FIELD(system_read_checkpoint_data, cp, st->hh->reg);
+    if (st->mc->loaded)
+        st->mc->loaded(cfg);
     if (st->video->load)
         st->video->load(st, cp);
 }
@@ -614,19 +617,11 @@ static void part_load_tnt_bridge(void *obj, checkpoint_t *cp) {
         CP_FIELD(system_read_checkpoint_data, cp, b->self_dev.cfg);
 }
 
-// A restore: the memory controller's bank bases and the bridges' lanes.
-static void tnt_board_restored(void *ctx) {
-    config_t *cfg = ctx;
-    tnt_state_t *st = tnt_st(cfg);
-    if (st->mc->board_restored)
-        st->mc->board_restored(cfg); // the restored bank bases
-}
-
 // Control and the on-board VRAM where the board has any.  A Network
 // Server's video is a PCI card in a socket, so `vram` is NULL and the block
 // is absent on both sides.
 #define TNT_CONTROL_CP_FIELDS(OP, cp, st)                                                                              \
-    CP_FIELD(OP, cp, (st)->control);                                                                                   \
+    OP((cp), &(st)->control, offsetof(tnt_control_t, mon_grounded));                                                   \
     if ((st)->vram)                                                                                                    \
     OP((cp), (st)->vram, TNT_VRAM_SIZE)
 
@@ -638,12 +633,12 @@ static void part_save_tnt_control(void *obj, checkpoint_t *cp) {
 
 // Load Control over the board as built.  The monitor strap is not chip
 // state: it was set at construction from the slot entry
-// (tnt_control_init), and the saved copy does not replace it.
+// (tnt_control_init), and is not in the block (TNT_CONTROL_CP_FIELDS).  The
+// display descriptor derived from the registers is stale now.
 static void part_load_tnt_control(void *obj, checkpoint_t *cp) {
     tnt_state_t *st = tnt_st((config_t *)obj);
-    uint8_t mon_grounded = st->control.mon_grounded;
     TNT_CONTROL_CP_FIELDS(system_read_checkpoint_data, cp, st);
-    st->control.mon_grounded = mon_grounded;
+    st->display_stale = true;
 }
 
 // The floppy controller (its plain-data prefix) with its DBDMA byte ring.
@@ -663,20 +658,14 @@ static void part_load_tnt_swim3(void *obj, checkpoint_t *cp) {
     TNT_SWIM3_CP_FIELDS(system_read_checkpoint_data, cp, st);
 }
 
-// A restore: the SWIM3's pointer tail, and the mesh/53C94 lines folded into the fabric.
-static void tnt_io_restored(void *ctx) {
-    config_t *cfg = ctx;
-    tnt_swim3_bind(cfg);
-    tnt_gc_recompute(cfg);
-}
-
-// A restore: VIA1's outputs, the fabric's lines and the board video's
-// derived views, from the loaded registers.
-static void tnt_av_restored(void *ctx) {
-    config_t *cfg = ctx;
-    via_redrive_outputs(tnt_st(cfg)->core.via1);
-    tnt_gc_recompute(cfg);
-    tnt_st(cfg)->video->restored(cfg);
+// A load marked the display descriptor stale: derive it from the registers.
+void tnt_display_fresh(config_t *cfg) {
+    tnt_state_t *st = tnt_st(cfg);
+    if (!st || !st->display_stale)
+        return;
+    st->display_stale = false;
+    if (st->video && st->video->refresh)
+        st->video->refresh(cfg);
 }
 
 // === The board's nodes =======================================================
@@ -837,24 +826,6 @@ static const class_desc_t tnt_fdc_class = {
     .doc = "The SWIM3 floppy controller, on Grand Central's DBDMA channel 1",
 };
 
-// The 53C94 in Curio (an ncr53c96 object; no bus attached on the Network
-// Servers: every select times out).  Its block is the chip's.
-static void *tnt_scsi_curio_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
-    scsi_53c96_t *chip = scsi_53c96_init(cfg->scheduler, 25000000);
-    if (!chip)
-        return NULL;
-    scsi_53c96_set_bus_master(chip, true); // Grand Central DBDMA channel 0
-    machine_part_node(cfg, machine_build_checkpoint(), self, part_save_scsi96, part_load_scsi96, chip);
-    return chip;
-}
-static void tnt_scsi_curio_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    scsi_53c96_delete(state);
-}
-static const object_build_ops_t tnt_scsi_curio_build = {.construct = tnt_scsi_curio_construct,
-                                                        .destroy = tnt_scsi_curio_destroy};
-
 // Place the chips the shared code made under Grand Central, in the tree's order.
 static void tnt_place_nodes(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
@@ -983,13 +954,15 @@ static void tnt_children(const void *params, struct object_emit *e) {
     // Firmware's `scsi-int`, bays 0-3, the `disk0`..`disk3` aliases), so
     // hd= / cd= and every consumer of machine.scsi land where the boot disk
     // goes; channel 1 (`scsi-int2`, bays 4-6 plus the 700's two rear drives)
-    // is `scsi2`.  Their 53C94 has no bus attached: every select times out,
-    // the empty-chain presentation.
+    // is `scsi2`.  Their 53C94 drives an empty bus of its own (`curio`, no
+    // bays): every select times out, the empty-chain presentation.
     object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
                      &(machine_scsi_params_t){0});
     object_emit_with(e, "scsi2", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
                      &(machine_scsi_params_t){0});
-    object_emit_entry_at(e, gc, "scsi", 0, &ncr53c96_class, &tnt_scsi_curio_build, 0, NULL);
+    object_emit_entry_at(
+        e, gc, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+        &(machine_scsi_params_t){.bus_id = "curio", .ncr53c96_hz = 25000000, .bus_master = true}); // DBDMA channel 0
 }
 
 static void *tnt_construct(struct object *self, const void *params, config_t *cfg) {
@@ -1030,11 +1003,10 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
     st->lcd_object = machine_built_node(cfg, self, "lcd");
     st->snd = machine_built_child(cfg, self, "sound");
     struct object *gc_node = st->gc_object;
+    st->scsi96 = scsi_controller(machine_built_state(cfg, machine_indexed_entry(cfg, gc_node, "scsi", 0)));
     if (bd->kind == TNT_BOARD_MAC) {
-        st->scsi96 = scsi_controller(machine_built_state(cfg, machine_indexed_entry(cfg, gc_node, "scsi", 0)));
         st->mesh = scsi_controller(machine_built_state(cfg, machine_indexed_entry(cfg, gc_node, "scsi", 1)));
     } else {
-        st->scsi96 = machine_built_state(cfg, machine_indexed_entry(cfg, gc_node, "scsi", 0));
         st->fw_bus[0] = machine_built_child(cfg, self, "scsi");
         st->fw_bus[1] = machine_built_child(cfg, self, "scsi2");
     }
@@ -1112,9 +1084,6 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
     // The PCI memory windows: $90000000 goes to Chaos or to Bandit 2
     // depending on whether the VCI bus seated anything.
     tnt_bandit_claim_memory(cfg);
-    machine_part_restored(cfg, cp, tnt_board_restored, cfg);
-
-    machine_part_restored(cfg, cp, tnt_av_restored, cfg);
 
     // The 53C94's interrupt, and MESH's: its interrupt, its DBDMA kicks and
     // its channel-10 port.
@@ -1137,7 +1106,6 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
         dbdma_set_port(st->dbdma, 10, &mesh_port);
     }
 
-    machine_part_restored(cfg, cp, tnt_io_restored, cfg);
     // MESH is a Macintosh-only cell.  The Network Servers deleted it — two
     // 53C825A PCI controllers carry the internal fast/wide buses instead —
     // so the board flag gates construction, the island decode
@@ -1154,6 +1122,7 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
 
 static void tnt_connect(struct object *self, config_t *cfg) {
     ppc_core_connect(cfg, &tnt_st(cfg)->core, &tnt_lowspeed);
+    consistency_add_check(cfg, tnt_gc_irq_consistent, cfg, "Grand Central -> CPU external interrupt");
     // Each 53C825A its bus: the Network Servers' two soldered ones the
     // board's, a card in a socket the one declared beside it.
     tnt_fwscsi_attach(cfg);

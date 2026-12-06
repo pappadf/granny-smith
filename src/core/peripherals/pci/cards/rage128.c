@@ -1428,14 +1428,20 @@ static void r128_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, &r->cce, sizeof(r->cce));
     if (r->gpu)
         r128_gpu_disengage(r->gpu, true); // the restored VRAM is the truth
-    if (c.vram_size != r->vram_size)
-        // The card was built from the staged memory option; a stream from a
-        // card of another size fails the size-tagged read below, loudly.
+    if (c.vram_size != r->vram_size) {
+        // The card was built from the staged memory option, a construction
+        // parameter: a block from a card of another size is not this card's.
         LOG(0, "Rage 128: restore: checkpoint VRAM is %u bytes, this card has %u", c.vram_size, r->vram_size);
+        checkpoint_set_error(cp);
+        return;
+    }
     system_read_checkpoint_data(cp, r->vram, r->vram_size);
+    // The card's own derived views, from what was just read
     r128_refresh_clut(r);
     r128_update(r);
-    r128_irq_sync(r);
+    // Its interrupt line's level, restored silently from the registers that
+    // drive it: the interrupt controller holds its own copy of the source
+    r->irq_active = (r->reg[R_GEN_INT_STATUS / 4] & r->reg[R_GEN_INT_CNTL / 4] & INT_STATUS_MASK) != 0;
 }
 
 static const pci_device_ops_t r128_ops = {

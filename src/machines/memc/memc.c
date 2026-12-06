@@ -639,7 +639,6 @@ static void memc_connect(struct object *self, config_t *cfg) {
         adb_set_via(st->q.adb, st->q.core.via1);
     }
     iosb_set_dreq(st->iosb, memc_scsi_dreq, st->q.scsi96);
-    machine_part_restored(cfg, cp, (machine_part_step_fn)quadra040_restore_lines, cfg);
     machine_irq_cold_reset(cfg, cp);
 }
 

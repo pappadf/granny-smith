@@ -203,6 +203,21 @@ void pdm_amic_recompute(config_t *cfg) {
         ppc_set_ext_irq(cfg->ppc, a->icr_mode ? a->icr_latch != 0 : st->amic->icr_sources != 0);
 }
 
+// The consistency pass's invariant: the CPU's latched external-interrupt
+// level is the one the AMIC's saved sources and latch drive.
+bool pdm_amic_irq_consistent(void *ctx, char *why, size_t n) {
+    config_t *cfg = ctx;
+    pdm_state_t *st = pdm_st(cfg);
+    if (!st || !st->amic || !cfg->ppc)
+        return true;
+    pdm_amic_t *a = st->amic;
+    bool want = a->icr_mode ? a->icr_latch != 0 : a->icr_sources != 0;
+    if (ppc_ext_irq(cfg->ppc) == want)
+        return true;
+    snprintf(why, n, "the AMIC drives %d, the CPU's input is %d", want, !want);
+    return false;
+}
+
 // ============================================================
 // Pseudo-VIA2 bank ($50F26000)
 // ============================================================
@@ -1019,6 +1034,7 @@ static void amic_life_save(void *self, checkpoint_t *cp) {
 }
 static void amic_life_load(void *self, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, self, sizeof(pdm_amic_t), "amic");
+    pdm_video_mark_stale(system_running()); // its scanout and Ariel's palette
 }
 static const object_life_t amic_life = {.save = amic_life_save, .load = amic_life_load};
 

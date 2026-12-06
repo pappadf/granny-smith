@@ -208,21 +208,6 @@ static void port_b_changed(void *ctx, uint8_t level, uint8_t changed) {
         via->output_cb(via->cb_context, PORT_B, level);
 }
 
-// Hand both ports' levels to the board again, whether or not they changed:
-// the restore's fix-up (via_redrive_outputs), never the run-time path.
-//
-// What is handed over is the level each port last published, and only a port
-// that published one: a receiver of a port the guest never wrote heard
-// nothing, and its own state (loaded, or as built) already agrees with that.
-// Handing it the port's unpublished level would be a change the saved
-// machine never made -- an ADB transceiver would see its state lines move
-// and start a transaction while the blocks load.
-static void redrive(via_t *restrict via) {
-    for (int p = 0; p < 2 && via->output_cb; p++)
-        if (via->out[p].known)
-            via->output_cb(via->cb_context, (uint8_t)p, via->out[p].seen);
-}
-
 // The IRQ line's level: IFR bit 7.
 static bool irq_level(void *drv) {
     return (((via_t *)drv)->ifr >> 7) & 1;
@@ -942,9 +927,8 @@ via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *na
     return via;
 }
 
-// Load the VIA's saved state over it as built: its registers, the level each
-// port last published, then the IRQ line and -- the boards' fix-up -- the
-// ports' levels re-driven.
+// Load the VIA's saved state over it as built: its registers and the level
+// each port last published.  Nothing is driven.
 void via_load(via_t *via, checkpoint_t *checkpoint) {
     checkpoint_load_prefix(checkpoint, via, via_t);
     // The level each port last published: the driver's state, restored
@@ -956,14 +940,11 @@ void via_load(via_t *via, checkpoint_t *checkpoint) {
         port8_restore(&via->out[p], seen, known != 0);
     }
 
-    // After restoring raw register bits, recompute aggregated IFR bit 7 and
-    // re-drive the CPU IRQ line based on IER/IFR state.
-    update_ifr(via, via->ifr);
+    // IFR bit 7 (the IRQ line, computed from it) is as saved: nothing is
+    // recomputed and the interrupt's receiver is not called.
 
-    // The outputs are not re-driven here: the load runs once the machine is
-    // built, before the devices on the ports are loaded.  A board whose
-    // copies of what the ports drive are not saved yet re-drives them in a
-    // step once they are (via_redrive_outputs).
+    // The outputs are not re-driven: each receiver of the ports latches the
+    // levels it acts on in its own block.
     LOG(1, "via_load: restored from checkpoint IFR=0x%02x", (unsigned)via->ifr);
 }
 
@@ -1077,15 +1058,6 @@ void via_set_port_written(via_t *via, unsigned port, void (*fn)(void *ctx, uint8
         via->out[port].written = fn;
         via->out[port].written_ctx = ctx;
     }
-}
-
-// Helper to re-drive outputs after dependent devices are initialized (e.g., floppy)
-void via_redrive_outputs(via_t *via) {
-    if (!via)
-        return;
-    LOG(2, "via_redrive_outputs: ORA=0x%02x ORB=0x%02x", via->ports[PORT_A].output & via->ports[PORT_A].direction,
-        via->ports[PORT_B].output & via->ports[PORT_B].direction);
-    redrive(via);
 }
 
 void via_set_porta_hooks(via_t *via, via_porta_read_fn read_fn, via_porta_write_fn write_fn, void *ctx) {

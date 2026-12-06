@@ -114,12 +114,12 @@ typedef struct ata_channel {
     uint32_t atapi_out_len; // ATAPI: DATA OUT bytes the command wants
     ata_dev_t dev[2];
 
-    // ---- runtime (re-bound after a restore) --------------------------------
+    // ---- runtime (set when the machine is built) ---------------------------
     uint8_t *buf; // ATA_BUF_SIZE staging buffer
     uint8_t *atapi_resp; // the whole response of the current PACKET command
     struct image *img[2]; // HD media
     struct scsi *atapi_bus; // the ATAPI devices' back end (shared, may be NULL)
-    irq_line_t irq; // INTRQ out (its level is recomputed on a restore)
+    irq_line_t irq; // INTRQ out (its level saved after the prefix)
     ata_dma_kick_fn dma_kick;
     void *dma_ctx;
     int index; // channel number, for logs

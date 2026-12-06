@@ -213,43 +213,33 @@ TEST(test_out_of_range_source_is_ignored) {
     via_delete(via);
 }
 
-// A restore re-derives the mask from the VIA2 pins (the GLUE family saves
-// none): with slot $9 (PA0) requesting at save time, a built-in video VBL
-// pulse on PA5 after the restore must not raise CA1 under it.
-TEST(test_restore_derives_the_mask_from_via2) {
+// The family's saved mask and VIA2's pins agree after every change, which is
+// what the consistency pass asserts after a load: a load re-drives nothing.
+TEST(test_mask_matches_the_via2_pins) {
     via_t *via = make_via2();
     uint8_t mask = 0;
-    slot_irq_source(via, &mask, 0, true); // card in slot $9 requesting at save
-    // The restore: VIA2 comes back with its pins, the family state does not
-    uint8_t restored = slot_irq_mask_from_via(via);
-    ASSERT_EQ_INT(restored, 0x01);
-    clear_ifr();
-    slot_irq_source(via, &restored, 5, true); // VBL asserts ...
-    slot_irq_source(via, &restored, 5, false); // ... and withdraws
-    slot_irq_source(via, &restored, 5, true); // the next frame
-    ASSERT_TRUE(!ca1_flagged()); // PA0 kept /SLOTIRQ low: no forged edge
-    ASSERT_EQ_INT(restored, 0x21);
-    via_delete(via);
-}
-
-// The MCU saves its mask: re-driving from it restores the lines and CA1.
-TEST(test_redrive_from_saved_mask) {
-    via_t *via = make_via2();
-    slot_irq_redrive(via, 0x41); // SONIC (PA0) and DAFB (PA6) requesting
-    ASSERT_EQ_INT(via_port_input(via, 0) & 0x7F, 0x3E);
-    ASSERT_TRUE(ca1_flagged()); // CA1 went low from its idle-high power-on level
+    slot_irq_check_t check = {.via2 = &via, .mask = &mask};
+    char why[128];
+    ASSERT_TRUE(slot_irq_consistent(&check, why, sizeof why));
+    slot_irq_source(via, &mask, 0, true); // SONIC (PA0)
+    slot_irq_source(via, &mask, 6, true); // DAFB (PA6)
     ASSERT_EQ_INT(slot_irq_mask_from_via(via), 0x41);
-    slot_irq_redrive(via, 0);
-    ASSERT_EQ_INT(via_port_input(via, 0) & 0x7F, 0x7F);
+    ASSERT_TRUE(slot_irq_consistent(&check, why, sizeof why));
+    uint8_t stale = 0; // a mask that missed a source
+    check.mask = &stale;
+    ASSERT_TRUE(!slot_irq_consistent(&check, why, sizeof why));
+    slot_irq_source(via, &mask, 0, false);
+    slot_irq_source(via, &mask, 6, false);
+    check.mask = &mask;
     ASSERT_EQ_INT(slot_irq_mask_from_via(via), 0);
+    ASSERT_TRUE(slot_irq_consistent(&check, why, sizeof why));
     via_delete(via);
 }
 
 int main(void) {
     RUN(test_aggregate_is_the_or_of_every_source);
     RUN(test_out_of_range_source_is_ignored);
-    RUN(test_restore_derives_the_mask_from_via2);
-    RUN(test_redrive_from_saved_mask);
+    RUN(test_mask_matches_the_via2_pins);
     fprintf(stderr, "All /SLOTIRQ aggregate tests passed\n");
     return 0;
 }

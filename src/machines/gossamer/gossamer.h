@@ -380,6 +380,8 @@ void gos_heathrow_pci_attach(config_t *cfg); // header + BAR0 backing at device 
 // Events, recomputes the CPU line.
 void gos_set_source(config_t *cfg, int n, bool level);
 void gos_recompute_irq(config_t *cfg);
+// The consistency pass's check of the CPU's interrupt input (consistency.h).
+bool gos_irq_consistent(void *ctx, char *why, size_t n);
 void gos_scc_dma_init(config_t *cfg); // the ESCC's four DBDMA ports
 
 // === gossamer_i2c.c =========================================================

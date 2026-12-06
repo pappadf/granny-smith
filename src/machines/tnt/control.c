@@ -257,6 +257,7 @@ struct display *tnt_control_display(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
     if (!st || !st->blank)
         return NULL;
+    tnt_display_fresh(cfg);
     return &st->display;
 }
 
@@ -583,6 +584,8 @@ static const char *control_pci_name(const pci_device_t *dev) {
 // points at the composite while the hardware cursor is up.  0 while blanked.
 uint64_t tnt_control_fb_base(config_t *cfg) {
     tnt_state_t *st = cfg ? tnt_st(cfg) : NULL;
+    if (st && st->blank)
+        tnt_display_fresh(cfg);
     if (!st || !st->vram || !st->display.bits || st->display.bits == st->blank || !st->control_dev ||
         !pci_cfg_bar_enabled(st->control_dev, CONTROL_BAR_VRAM))
         return 0;
@@ -878,9 +881,9 @@ void tnt_control_teardown(config_t *cfg) {
     tnt_fb_free(cfg);
 }
 
-// After the "tnt.av" part: rebuild the descriptor from the restored
-// registers, where the board built Control (a Network Server did not).
-static void control_restored(config_t *cfg) {
+// The descriptor from the registers (a reader's, after a load), where the
+// board built Control (a Network Server did not).
+static void control_refresh(config_t *cfg) {
     if (tnt_st(cfg)->vram)
         tnt_control_update(cfg);
 }
@@ -894,7 +897,7 @@ const tnt_video_ops_t tnt_control_video = {
     .dac_write = tnt_control_rad_write,
     .reset = tnt_control_reset,
     .teardown = tnt_control_teardown,
-    .restored = control_restored,
+    .refresh = control_refresh,
     .host_vbl = tnt_control_host_vbl,
 };
 

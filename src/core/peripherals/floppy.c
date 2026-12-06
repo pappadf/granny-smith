@@ -959,61 +959,46 @@ static size_t floppy_residue_max(image_t *img, int t, bool other_capture) {
     return max + max / 50 + 16;
 }
 
-// Clamps checkpoint-supplied state that later code indexes with.  A checkpoint
-// is an untrusted file: the container validates per-block SIZES, not contents,
-// so a correctly-sized block with edited fields passes every existing check.
-//
-// Clamp rather than reject: by the time this runs the rest of the machine (RAM,
-// CPU, SCSI) is already restored and there is no unwind, so continuing from a
-// sane head position beats half-succeeding.  The LOG(1) lines are the point --
-// they turn a corrupt checkpoint from a mysterious hang into one grep.
-//
-// Order matters: `track` is clamped first because the `offset` bound derives
-// from it.
-static void floppy_validate_restored_state(floppy_t *floppy) {
+// Checks checkpoint-supplied state that later code indexes with.  A
+// checkpoint is an untrusted file: the container validates per-block SIZES,
+// not contents, so a correctly-sized block with edited fields passes every
+// existing check.  A block that fails is rejected (the restore fails, naming
+// the field), never tidied: a load does not normalise what it read.  `type`
+// is a construction parameter inside the block: a block saved by another
+// controller is rejected too.
+static bool floppy_restored_state_valid(const floppy_t *floppy, floppy_type_t built_type) {
+    if (floppy->type != built_type) {
+        LOG(0, "Floppy restore: the block is a type %d controller's, this one is type %d", (int)floppy->type,
+            (int)built_type);
+        return false;
+    }
     for (int d = 0; d < NUM_DRIVES; d++) {
-        floppy_drive_t *drv = &floppy->drives[d];
+        const floppy_drive_t *drv = &floppy->drives[d];
         // Signed on purpose: iwm_track_data's GS_ASSERT checks only the upper
         // bound, and tracks[] is the last field of floppy_drive_t, so an
         // out-of-range index yields a floppy_track_t-shaped view of adjacent
-        // memory whose `data` is then read AND written.
-        if (drv->track < 0 || drv->track >= NUM_TRACKS) {
-            LOG(1, "Drive %d: restored track %d out of range, clamping", d, drv->track);
-            drv->track = (drv->track < 0) ? 0 : NUM_TRACKS - 1;
-        }
-        // Both read paths index before they wrap.  The upper bound is the
-        // track's own length, known only once its buffer is there (a
-        // captured track's differs from the zone's), so iwm_track_data
+        // memory whose `data` is then read AND written.  Both read paths
+        // index before they wrap; the upper bound of `offset` is the track's
+        // own length, known only once its buffer is there, so iwm_track_data
         // brings both positions inside the buffer whenever it hands one out.
-        if (drv->offset < 0 || drv->offset > FLOPPY_TRACK_BYTES_MAX) {
-            LOG(1, "Drive %d: restored offset %d outside any track, resetting", d, drv->offset);
-            drv->offset = 0;
+        if (drv->track < 0 || drv->track >= NUM_TRACKS || drv->offset < 0 || drv->offset > FLOPPY_TRACK_BYTES_MAX ||
+            (drv->data_side != 0 && drv->data_side != 1) || drv->write_hdr_start < -1 ||
+            drv->write_hdr_start > FLOPPY_TRACK_BYTES_MAX) {
+            LOG(0, "Floppy restore: drive %d head state (track %d offset %d side %d header %d) is not valid", d,
+                drv->track, drv->offset, (int)drv->data_side, drv->write_hdr_start);
+            return false;
         }
-        if (drv->data_side != 0 && drv->data_side != 1)
-            drv->data_side = 0;
-        if (drv->write_hdr_start < -1 || drv->write_hdr_start > FLOPPY_TRACK_BYTES_MAX)
-            drv->write_hdr_start = -1;
     }
-
-    if (floppy->ism_fifo_count > ISM_FIFO_SIZE) {
-        LOG(1, "SWIM: restored ism_fifo_count %u > %d, draining", floppy->ism_fifo_count, ISM_FIFO_SIZE);
-        floppy->ism_fifo_count = 0;
+    if (floppy->ism_fifo_count > ISM_FIFO_SIZE || floppy->mfm_buf_len > MFM_SECTOR_BUF_SIZE ||
+        floppy->mfm_buf_pos > floppy->mfm_buf_len) {
+        LOG(0, "Floppy restore: SWIM FIFO %u or sector buffer %u/%u is not valid", floppy->ism_fifo_count,
+            floppy->mfm_buf_pos, floppy->mfm_buf_len);
+        return false;
     }
-    // mfm_buf_len == 0 is this module's own "buffer invalid, rebuild from the
-    // image" sentinel (swim_handle_action_set sets it on a side/track change
-    // and honours it by calling mfm_build_sector), so zeroing re-derives.
-    // Truncating to the buffer size would hand the guest stale sector bytes.
-    if (floppy->mfm_buf_len > MFM_SECTOR_BUF_SIZE) {
-        LOG(1, "SWIM: restored mfm_buf_len %u > %d, discarding sector buffer", floppy->mfm_buf_len,
-            MFM_SECTOR_BUF_SIZE);
-        floppy->mfm_buf_len = 0;
-        floppy->mfm_buf_pos = 0;
-    }
-    if (floppy->mfm_buf_pos > floppy->mfm_buf_len)
-        floppy->mfm_buf_pos = floppy->mfm_buf_len;
-    // ism_write_pos and ism_param_idx are deliberately NOT clamped: every use
-    // of the first is guarded by `< 512` before its store, and every use of the
-    // second masks with & 0x0F.  Neither can index out of range.
+    // ism_write_pos and ism_param_idx need no check: every use of the first
+    // is guarded by `< 512` before its store, and every use of the second
+    // masks with & 0x0F.  Neither can index out of range.
+    return true;
 }
 
 int floppy_drive_count(const floppy_t *floppy) {
@@ -1136,8 +1121,10 @@ void floppy_load(floppy_t *floppy, checkpoint_t *checkpoint) {
     // Every one of them is replaced below -- save writes has_data from
     // `data != NULL`, so a NULL at save restores as NULL -- but nothing
     // here may dereference one before that loop runs.
+    floppy_type_t built_type = floppy->type;
     system_read_checkpoint_data(checkpoint, floppy, FLOPPY_CHECKPOINT_SIZE, "floppy");
-    floppy_validate_restored_state(floppy);
+    if (!floppy_restored_state_valid(floppy, built_type))
+        checkpoint_set_error(checkpoint);
 
     // Restore disk images by filename
     for (int i = 0; i < NUM_DRIVES; i++) {

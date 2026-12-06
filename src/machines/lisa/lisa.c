@@ -1269,9 +1269,33 @@ static const class_desc_t lisa_power_class = {.build = &lisa_power_build,
 static void lisa_vbl_off(void *source, uint64_t data); // defined in the VBL section
 static void lisa_vbl_ack(void *source); // defined in the VBL section
 
+// The board's block: the input latches it acts on -- VIA1 PB7 (CRES/) for
+// the ProFile reset's edge, and level 1's three sub-sources (#325), so a
+// load needs nothing re-derived.  Its node's data is the machine's config
+// (machine_board_build_ops).
+typedef struct {
+    uint8_t via1_pb7, l1_via2, l1_vbl, l1_floppy;
+} lisa_board_saved_t;
+static void lisa_board_save(void *self, checkpoint_t *cp) {
+    lisa_state_t *ls = lisa_st((config_t *)self);
+    lisa_board_saved_t b = {ls->via1_pb7, ls->l1_via2, ls->l1_vbl, ls->l1_floppy};
+    system_write_checkpoint_data(cp, &b, sizeof b);
+}
+static void lisa_board_load(void *self, checkpoint_t *cp) {
+    lisa_state_t *ls = lisa_st((config_t *)self);
+    lisa_board_saved_t b = {0};
+    system_read_checkpoint_data(cp, &b, sizeof b);
+    ls->via1_pb7 = b.via1_pb7 != 0;
+    ls->l1_via2 = b.l1_via2 != 0;
+    ls->l1_vbl = b.l1_vbl != 0;
+    ls->l1_floppy = b.l1_floppy != 0;
+}
+static const object_life_t lisa_board_life = {.save = lisa_board_save, .load = lisa_board_load};
+
 static const class_desc_t lisa_board_class = {
     .name = "lisa_board",
     .doc = "The Lisa's board logic: the MMU that decodes every access, and the video",
+    .life = &lisa_board_life,
 };
 
 // The COPS's block: its response FIFO, clock and command state.  It has no
@@ -1310,23 +1334,6 @@ static const class_desc_t lisa_cops_class = {
     .name = "cops",
     .doc = "The COPS microcontroller: keyboard, mouse, clock and the power switch",
 };
-
-// The ProFile's lines from its state: a fresh machine has no disk yet (OCD/
-// high, disconnected); a restore's loaded one may.
-static void lisa_profile_lines_step(void *ctx) {
-    lisa_profile_update_lines((config_t *)ctx);
-}
-
-// A restore: level 1's sub-sources are not checkpointed, so each is
-// recomputed from its device's loaded state and cfg->rt.irq agrees with the
-// hardware (#325).
-static void lisa_l1_restored(void *ctx) {
-    config_t *cfg = ctx;
-    lisa_state_t *ls = lisa_st(cfg);
-    ls->l1_via2 = (via_get_ifr(ls->via2) & 0x80) != 0; // VIA2 aggregate IRQ
-    ls->l1_vbl = lisa_mmu_vbl_active(ls->mmu); // latched, unacknowledged VBL
-    lisa_fdc_update_int(ls->fdc); // FDIR -> PB4 and l1_floppy, then level 1
-}
 
 // The machine's objects, in the order they are built (machine_build.h): the
 // memory map (24-bit, no bus-error watchdog), the 68000, the scheduler at the
@@ -1482,7 +1489,10 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
     // callback (lisa_via2_output), data via the port-A hooks, BSY back to PB1/CA1.
     lisa_profile_set_bsy(ls->profile, lisa_profile_bsy, cfg);
     via_set_porta_hooks(ls->via2, lisa_profile_porta_read_cb, lisa_profile_porta_write_cb, cfg);
-    machine_part_step(cfg, checkpoint, lisa_profile_lines_step, cfg); // OCD/ follows the (loaded) disk
+    // OCD/ and BSY at a fresh machine's levels (no disk yet); a restore's are
+    // in VIA2's block
+    if (!checkpoint)
+        lisa_profile_update_lines(cfg);
 
     // Z8530 SCC (reused as-is).  Its chip select is the whole Serial Ports
     // Control block, physical $00D000-$00D3FF (Lisa Hardware Manual 1983,
@@ -1507,8 +1517,7 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
     // on the cable -- `machine.scc.a.output` set to a host file -- raises
     // it; with nothing attached the driver reports the printer not ready.
     // Port B (AppleBus, and the boot ROM's loopback self-test) is left as
-    // it was.
-    scc_set_port_ready_line(ls->scc, 0, SCC_PIN_SYNC, true);
+    // it was.  The wiring is the serial connect's (machine_serial_connect).
     // The AppleTalk cable on Serial B, the port built for AppleBus: RS-422
     // drivers, and the 3.6864 MHz RTxC whose x1 clock with TC = 6 is
     // 230.4 kbit/s.  The SCC hands channel B's SDLC frames to the network.
@@ -1527,7 +1536,7 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
 
 // The wiring among the core's devices: the VIAs' and the SCC's interrupts and
 // the VIAs' ports, the AppleTalk cable and the ImageWriter on the SCC, the
-// cold-boot IRQ state and the level-1 sources a restore re-derives.
+// cold-boot IRQ state.
 static void lisa_connect(struct object *self, config_t *cfg) {
     checkpoint_t *checkpoint = machine_build_checkpoint();
     lisa_state_t *ls = lisa_st(cfg);
@@ -1539,7 +1548,6 @@ static void lisa_connect(struct object *self, config_t *cfg) {
     // has no AppleTalk option: the cable is always in.
     machine_serial_connect(cfg, self, ls->scc, true);
     machine_irq_cold_reset(cfg, checkpoint);
-    machine_part_restored(cfg, checkpoint, lisa_l1_restored, cfg);
 }
 
 // The family's state goes first; the engine then destroys the chips it

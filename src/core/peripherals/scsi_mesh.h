@@ -80,7 +80,7 @@ typedef struct mesh {
                       // it took: the target cannot raise REQ for MESSAGE IN
                       // until the next sequence command (scsi_mesh.c)
 
-    // ---- runtime pointers: re-bound by the machine after a restore --------
+    // ---- runtime pointers: set when the machine is built ---------------
     struct scsi *bus;
     struct scheduler *sched;
     line_t irq; // the interrupt output, its level the masked summary (mesh_irq_line)

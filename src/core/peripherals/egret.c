@@ -592,10 +592,10 @@ egret_t *egret_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct s
 
 // Load a saved Egret over one as built, and drive its restored xcvrSes
 // level onto the VIA's PB3.
+// The block only: the transceiver-session level is Egret's (`xcvr_high`),
+// and VIA1 holds its own copy of the pin in its block.
 void egret_load(egret_t *eg, checkpoint_t *cp) {
     checkpoint_load_prefix(cp, eg, egret_t);
-    if (eg->via1)
-        via_input(eg->via1, 1, 3, eg->xcvr_high);
 }
 
 void egret_delete(egret_t *eg) {

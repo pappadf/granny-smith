@@ -45,6 +45,11 @@
 // --- the one external-interrupt wire into the CPU core ---
 static int s_line = -1; // -1 = never driven
 static int s_line_edges; // number of 0->1 transitions
+bool ppc_ext_irq(const ppc_t *p) {
+    (void)p;
+    return s_line == 1;
+}
+
 void ppc_set_ext_irq(ppc_t *p, bool level) {
     (void)p;
     if (level && s_line != 1)

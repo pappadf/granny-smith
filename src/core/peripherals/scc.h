@@ -78,8 +78,11 @@ void scc_set_frame_sink(scc_t *scc, scc_frame_fn fn, void *context);
 // `rx_frame` instead of the receiver, scc_sdlc_ready asks `ready`, and the
 // front end transmits through scc_sdlc_divert_tx.  Like the frame sink it is
 // the cable's, not the chip's: a reset keeps it and a checkpoint does not
-// carry it (the front end reinstalls it).
+// carry it.  It is static wiring, installed once when the machine is built;
+// `active` says whether the front end has the link now (its state, saved
+// with it).
 typedef struct scc_sdlc_divert {
+    bool (*active)(void *ctx); // the front end runs the link now
     bool (*ready)(void *ctx); // its LocalTalk driver is up
     void (*rx_frame)(void *ctx, const uint8_t *frame, size_t len); // network -> front end
 } scc_sdlc_divert_t;
@@ -99,23 +102,20 @@ void scc_port_tx_bytes(scc_t *scc, unsigned int ch, const uint8_t *buf, size_t l
 // Send every byte the guest transmits on channel `ch` (0 = A, 1 = B) in
 // asynchronous mode to the host file `path`, created or truncated; NULL
 // closes it.  An open output is a device on the cable, so the port's
-// ready line (scc_set_port_ready_line) goes to its ready level while it is
+// ready input (scc_wire_port_ready) goes to its ready level while it is
 // open.  False, with nothing changed, when the file cannot be opened.
 bool scc_set_output(scc_t *scc, unsigned int ch, const char *path);
 
 // The host file channel `ch`'s output goes to, or NULL when none.
 const char *scc_get_output(const scc_t *scc, unsigned int ch);
 
-// How the machine wires a device's ready line into channel `ch`: input
-// `pin`, at `ready_level` (asserted or not) when a device is there and
-// ready.  Drives the pin to "not ready" now; scc_set_output drives it to
-// ready while an output is open.  A port that is not wired this way has
-// no handshake the output touches.
-void scc_set_port_ready_line(scc_t *scc, unsigned int ch, scc_pin_t pin, bool ready_level);
-
-// Undo scc_set_port_ready_line: the input is no longer driven and reads as
-// not asserted, as before the port was wired.
-void scc_unwire_port_ready_line(scc_t *scc, unsigned int ch);
+// How the board wires channel `ch`'s ready input (a printer's DTR): input
+// `pin`, at `ready_level` (asserted or not) when the device on the cable is
+// ready.  With nothing on the cable the input is not driven, unless
+// `driven_empty` (then it reads not-ready).  Static wiring, made when the
+// machine is built.  The input follows an open `output` and the port peer's
+// lines (scc_set_port_peer).
+void scc_wire_port_ready(scc_t *scc, unsigned int ch, scc_pin_t pin, bool ready_level, bool driven_empty);
 
 // A device on channel `ch` drives input `pin` to `asserted`.  The level is
 // the device's, not the chip's, so a channel or chip reset keeps it; RR0
@@ -123,27 +123,28 @@ void scc_unwire_port_ready_line(scc_t *scc, unsigned int ch);
 // external/status interrupt when the guest enabled it for that input.
 void scc_set_input_pin(scc_t *scc, unsigned int ch, scc_pin_t pin, bool asserted);
 
-// A device on the far end of a serial port (a printer): it hears every byte
-// the guest transmits on the channel in asynchronous mode, answers through
-// scc_port_rx_byte, and says whether it is ready through
-// scc_port_device_ready, which drives the port's wired ready line
-// (scc_set_port_ready_line).  Like `output`, it is the cable's, not the
-// chip's: a channel reset keeps it and a checkpoint does not carry it.
-typedef struct scc_port_device {
-    const char *name; // what `machine.scc.<ch>.device` reports
-    void (*tx_byte)(void *ctx, uint8_t byte); // guest -> device
-} scc_port_device_t;
-
-// Plug `dev` into channel `ch` (replacing any device there); NULL unplugs.
-// A device starts not ready.
-void scc_attach_port_device(scc_t *scc, unsigned int ch, const scc_port_device_t *dev, void *ctx);
-
-// The device on channel `ch`, or NULL.
-const scc_port_device_t *scc_port_device(const scc_t *scc, unsigned int ch);
-
-// The device on channel `ch` is ready (or not): the wired ready line
-// follows, as it follows an open `output`.
-void scc_port_device_ready(scc_t *scc, unsigned int ch, bool ready);
+// The device at the far end of both serial ports' cables (a printer),
+// joined to both in the machine's connect.  Which port it is on is its own
+// state: per port it drives two lines into the chip, `present` (it is on
+// this port's cable) and `ready` (it takes data), whose receivers are
+// scc_port_present_in and scc_port_ready_in with the port's scc_port_rx
+// context.  The chip keeps a copy of each (its saved state;
+// scc_port_present_copy, scc_port_ready_copy) and hands the peer every byte
+// the guest transmits on a port it is present on.
+typedef struct scc_port_peer {
+    const char *(*name)(void *ctx, unsigned int ch); // what `machine.scc.<ch>.device` reports
+    void (*tx_byte)(void *ctx, unsigned int ch, uint8_t byte); // guest -> device
+} scc_port_peer_t;
+typedef struct scc_port_rx {
+    scc_t *scc;
+    unsigned int ch;
+} scc_port_rx_t;
+void scc_set_port_peer(scc_t *scc, const scc_port_peer_t *peer, void *ctx);
+void *scc_port_rx(scc_t *scc, unsigned int ch);
+void scc_port_present_in(void *rx, bool present);
+void scc_port_ready_in(void *rx, bool ready);
+const bool *scc_port_present_copy(const scc_t *scc, unsigned int ch);
+const bool *scc_port_ready_copy(const scc_t *scc, unsigned int ch);
 
 // Device -> guest: `byte` arrives on channel `ch`'s receiver as if from the
 // wire (receive FIFO, Rx Character Available, the receive interrupt).

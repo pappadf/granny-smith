@@ -217,6 +217,9 @@ static void mesh_select_timed_out(void *ctx) {
     raise_exception(m, EXC_SELTO);
 }
 
+// The class operation the bus calls when its select_timeout event fires.
+static const scsi_controller_ops_t mesh_controller_ops = {.select_timed_out = mesh_select_timed_out};
+
 // The ring is byte_fifo.h's; only the ends are MESH's.  Unlike the 53C96 --
 // whose overflow and empty-read are both spelled out in the NCR manual -- what
 // real MESH silicon does at either end is documented NOWHERE.  There is no
@@ -537,7 +540,7 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
             // NOT inside this register write -- see mesh_select_timed_out.
             LOG(2, "select %d: nobody answered, waiting out the period", target);
             m->connected = 0;
-            scsi_bus_arm_select_timeout(m->bus, mesh_select_timeout_ns(m), mesh_select_timed_out, m);
+            scsi_bus_arm_select_timeout(m->bus, mesh_select_timeout_ns(m));
             return;
         }
         // A target answered, so any wait from a previous attempt is moot.
@@ -1065,8 +1068,10 @@ void mesh_checkpoint(mesh_t *m, checkpoint_t *cp) {
 }
 
 void mesh_attach_bus(mesh_t *m, struct scsi *bus) {
-    if (m)
-        m->bus = bus;
+    if (!m)
+        return;
+    m->bus = bus;
+    scsi_set_controller(bus, m, &mesh_controller_ops); // the bus's parent
 }
 
 line_t *mesh_irq_line(mesh_t *m) {

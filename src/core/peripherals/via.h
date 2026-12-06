@@ -118,7 +118,6 @@ static inline uint8_t via_setclr(uint8_t reg, uint8_t value, uint8_t mask) {
 }
 
 // Re-drive outputs after initialization of dependent devices (e.g., floppy)
-void via_redrive_outputs(via_t *via);
 
 // The board's pulls on a port's pins: an undriven pin reads its pull, and the
 // level the board hears is (output & direction) | (pull & ~direction).  A

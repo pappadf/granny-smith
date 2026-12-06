@@ -29,6 +29,7 @@
 #include "checkpoint.h"
 #include "chip_classes.h"
 #include "config_seed.h"
+#include "consistency.h"
 #include "debug.h"
 #include "floppy.h"
 #include "image.h"
@@ -272,8 +273,19 @@ static void pdm_scc_irq(void *context, bool active) {
         system_read_checkpoint_data(cp, self, sizeof(TYPE), #NAME);                                                    \
     }                                                                                                                  \
     static const object_life_t NAME##_life = {.save = NAME##_life_save, .load = NAME##_life_load};
-PDM_RAW_LIFE(hmc, pdm_hmc_t)
 PDM_RAW_LIFE(bart, pdm_bart_t)
+
+// The HMC's block is its whole register struct.  Its own decode follows the
+// configuration just read, so the load marks it stale, and the scan base
+// (configuration bit 33) with it (one-machine-model §6.3).
+static void hmc_life_save(void *self, checkpoint_t *cp) {
+    system_write_checkpoint_data(cp, self, sizeof(pdm_hmc_t), "hmc");
+}
+static void hmc_life_load(void *self, checkpoint_t *cp) {
+    system_read_checkpoint_data(cp, self, sizeof(pdm_hmc_t), "hmc");
+    pdm_hmc_loaded(system_running());
+}
+static const object_life_t hmc_life = {.save = hmc_life_save, .load = hmc_life_load};
 
 // A plain allocation freed whole.
 static void pdm_free_destroy(void *state, config_t *cfg) {
@@ -366,43 +378,11 @@ static const class_desc_t pdm_video_class = {
     .doc = "The built-in video: Ariel's palette and the AMIC's scanout",
 };
 
-// machine.board.amic.scsi[1]: the 8100's discrete 53CF96 (40 MHz, an
-// ncr53c96 object), with no bus: every select times out, the empty-bus
-// presentation.  Its block is the chip's.
-static void *scsi_fast_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
-    scsi_53c96_t *chip = scsi_53c96_init(cfg->scheduler, 40000000);
-    if (chip)
-        machine_part_node(cfg, machine_build_checkpoint(), self, part_save_scsi96, part_load_scsi96, chip);
-    return chip;
-}
-static void scsi_fast_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    scsi_53c96_delete(state);
-}
-static const object_build_ops_t scsi_fast_build = {.construct = scsi_fast_construct, .destroy = scsi_fast_destroy};
-
 // machine.board: the I/O island dispatch, the ROM windows and the CPU-ID page.
 static const class_desc_t pdm_board_class = {
     .name = "pdm_board",
     .doc = "The PDM board: the I/O island dispatch, the ROM windows and the CPU-ID page",
 };
-
-// A restore: what the board derives from its chips' loaded registers.
-static void pdm_board_restored(void *ctx) {
-    config_t *cfg = ctx;
-    pdm_swim3_bind(cfg);
-    pdm_hmc_remap(cfg);
-    via_redrive_outputs(pdm_st(cfg)->core.via1);
-    pdm_amic_recompute(cfg);
-}
-
-// A restore: Ariel's scanout from the loaded register file.
-static void pdm_video_restored(void *ctx) {
-    config_t *cfg = ctx;
-    pdm_video_update(cfg);
-    pdm_st(cfg)->video->display.response_dirty = true;
-}
 
 // Core: memory map, the 601, the scheduler on the PPC seam.  CPI is 1.0 --
 // the 601 is near-1-CPI on HWInit's measurement loop, and 1.0 makes the
@@ -454,7 +434,12 @@ static void pdm_children(const void *params, struct object_emit *e) {
                          sizeof(machine_scsi_params_t),
                          &(machine_scsi_params_t){.bus_id = "scsi", .ncr53c96_hz = 20000000, .bus_master = true});
     if (bd->has_fast_scsi)
-        object_emit_entry_at(e, "board.amic", "scsi", 1, &ncr53c96_class, &scsi_fast_build, 0, NULL);
+        // The 8100's discrete 53CF96 (40 MHz) on an empty bus of its own
+        // (`scsi_fast`, no bays): every select times out, the empty-bus
+        // presentation
+        object_emit_entry_at(e, "board.amic", "scsi", 1, &scsi_class, &machine_scsi_build_ops,
+                             sizeof(machine_scsi_params_t),
+                             &(machine_scsi_params_t){.bus_id = "scsi_fast", .ncr53c96_hz = 40000000});
     if (p->profile->nubus_slots) { // BART decodes slot space and holds the slots
         object_emit_child_at(e, "board", "nubus_bridge", &pdm_bart_class, NULL);
         nubus_emit_slots(e, "board.nubus_bridge", p->profile->nubus_slots, p->opts);
@@ -485,7 +470,7 @@ static void *pdm_construct(struct object *self, const void *params, config_t *cf
     struct object *amic = machine_built_node(cfg, self, "amic");
     st->scsi = machine_built_state(cfg, machine_indexed_entry(cfg, amic, "scsi", 0));
     st->scsi96[0] = scsi_controller(st->scsi);
-    st->scsi96[1] = machine_built_state(cfg, machine_indexed_entry(cfg, amic, "scsi", 1));
+    st->scsi96[1] = scsi_controller(machine_built_state(cfg, machine_indexed_entry(cfg, amic, "scsi", 1)));
     // The core's low-speed cells are the AMIC's (Curio's ESCC, the pseudo-VIA1)
     machine_node_move(via_object(st->core.via1), amic, NULL);
     machine_node_move(scc_object(st->core.scc), amic, NULL);
@@ -516,18 +501,16 @@ static void *pdm_construct(struct object *self, const void *params, config_t *cf
 
 // The core's wiring (the Cuda on the pseudo-VIA1), the 53C9x INT pins into
 // the pseudo-VIA2 device bank, the SWIM3 on its drive and the AMIC's floppy
-// DMA, and what a restore derives.
+// DMA.
 static void pdm_connect(struct object *self, config_t *cfg) {
     (void)self;
     pdm_state_t *st = pdm_st(cfg);
-    checkpoint_t *cp = machine_build_checkpoint();
     ppc_core_connect(cfg, &pdm_st(cfg)->core, &pdm_lowspeed);
     line_connect(scsi_53c96_irq_line(st->scsi96[0]), pdm_scsi96a_irq, cfg, NULL);
     if (st->scsi96[1])
         line_connect(scsi_53c96_irq_line(st->scsi96[1]), pdm_scsi96b_irq, cfg, NULL);
     pdm_swim3_bind(cfg);
-    machine_part_restored(cfg, cp, pdm_board_restored, cfg);
-    machine_part_restored(cfg, cp, pdm_video_restored, cfg);
+    consistency_add_check(cfg, pdm_amic_irq_consistent, cfg, "AMIC -> CPU external interrupt");
 }
 
 // The family's state goes after its teardown (pdm_teardown)

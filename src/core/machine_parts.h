@@ -13,9 +13,9 @@
 //
 // Saving walks the list, each part under its key in the file's index.  A
 // restore builds the whole machine first -- from the description, never from
-// a block -- then loads every part over it in the order they were registered
-// (machine_parts_load); what a restored machine derives from loaded state runs
-// as a step queued among the loads (machine_part_step).
+// a block -- then loads every part over it (machine_parts_load).  A load
+// changes no other object's state and nothing runs after the loads: there is
+// no restore step (one-machine-model §6.3).
 // Opening a part on a restore finds it by its key and limits the reads to it,
 // so the order a machine is built in need not be the order it was saved in,
 // and no load is handed another part's bytes.  A part the file does not have fails the restore, naming it; so
@@ -35,7 +35,6 @@ struct config;
 typedef void (*machine_part_save_fn)(void *obj, checkpoint_t *cp);
 typedef void (*machine_part_load_fn)(void *obj, checkpoint_t *cp);
 typedef void (*machine_part_power_on_fn)(void *obj);
-typedef void (*machine_part_step_fn)(void *ctx);
 
 // Register an object built WITHOUT the checkpoint as part `name`, with the
 // two sides of its state: `save` writes its block, `load` reads it back over
@@ -94,27 +93,12 @@ void machine_part_device(struct config *cfg, checkpoint_t *cp, const char *name,
         fn((type *)obj, cp);                                                                                           \
     }
 
-// A step of the build that works on state a restore loads (a re-drive, a
-// remap, a line recomputed from registers): a fresh machine runs it now; a
-// restore runs it in machine_parts_load, after the parts registered before
-// it are loaded and before the ones registered after it.
-void machine_part_step(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, void *ctx);
-
-// machine_part_step for a restore only: what a restored machine must derive
-// from its loaded state (a fresh one was built in it).
-void machine_part_restored(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, void *ctx);
-
-// machine_part_restored with a copy of `size` bytes at `data` as its context,
-// kept until the machine's parts are freed.
-void machine_part_restored_copy(struct config *cfg, checkpoint_t *cp, machine_part_step_fn fn, const void *data,
-                                size_t size);
-
 // The path of the one node part whose object is `obj` (false: none, or more
 // than one): what a saved event names its source by (scheduler_set_source_key).
 bool machine_part_source_key(void *cfg, void *obj, char *buf, size_t size);
 
-// Load every registered part over the machine as built and run the steps
-// between them, in registration order (a restore, once the build is done).
+// Load every registered part over the machine as built, in registration
+// order (a restore, once the build is done).
 void machine_parts_load(struct config *cfg, checkpoint_t *cp);
 
 // Write every part, each under its name, in the order they were registered.

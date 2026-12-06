@@ -122,6 +122,8 @@ cpu_debug_if_t ppc_debug_if(ppc_t *p);
 // including immediately after rfi/mtmsr re-enable (the family recomputes and
 // re-asserts after every flag/enable write).
 void ppc_set_ext_irq(ppc_t *p, bool level);
+// The external-interrupt input's level, as the CPU last latched it (saved).
+bool ppc_ext_irq(const ppc_t *p);
 
 // Re-evaluate pending interrupts now (the sched-if poll hook): takes the
 // external or decrementer exception if one is pending and MSR[EE] allows.

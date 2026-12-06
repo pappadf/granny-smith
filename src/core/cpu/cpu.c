@@ -487,9 +487,13 @@ void cpu_load(cpu_t *cpu, checkpoint_t *checkpoint) {
     if (cpu->cpu_model == CPU_MODEL_68040 && cpu->mmu) {
         mmu040_state_t *m040 = (mmu040_state_t *)cpu->mmu;
         checkpoint_load_prefix(checkpoint, m040, mmu040_state_t);
-        // The MMU state takes the loaded enable
-        if (m040->bus)
+        // The MMU state takes the loaded enable, and the translations the
+        // software TLB holds are stale: the CPU's own cache, dropped here
+        // (one-machine-model §6.3)
+        if (m040->bus) {
             mmu_attach_mmu040(m040->bus, m040);
+            mmu_invalidate_tlb(m040->bus);
+        }
     }
     if (cpu->fpu)
         system_read_checkpoint_data(checkpoint, cpu->fpu, sizeof(fpu_state_t));

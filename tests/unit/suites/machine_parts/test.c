@@ -229,37 +229,14 @@ static void power_on_u32(void *obj) {
     *(uint32_t *)obj = 0x50505050u;
 }
 
-// What a step saw: the two devices around it, and how often it ran.
-static uint32_t *s_step_a, *s_step_b;
-static uint32_t s_step_saw_a, s_step_saw_b;
-static int s_step_runs, s_restored_runs;
-
-// A step between two parts: records what it sees of both.
-static void step_probe(void *ctx) {
-    (void)ctx;
-    s_step_saw_a = *s_step_a;
-    s_step_saw_b = *s_step_b;
-    s_step_runs++;
-}
-
-// A restore-only step.
-static void restored_probe(void *ctx) {
-    (void)ctx;
-    s_restored_runs++;
-}
-
-// Build devices "a", a step, "b" and a restore-only step; with `cp`, load
-// them after the build as system_create does.
+// Build devices "a" and "b"; with `cp`, load them after the build as
+// system_create does.
 static bool build_deferred(checkpoint_t *cp, uint32_t *a, uint32_t *b, bool *loaded_during_build) {
     config_t *cfg = machine_new();
-    s_step_a = a;
-    s_step_b = b;
     *a = 0xAAAA0000u; // as built
     *b = 0xBBBB0000u;
     machine_part_device(cfg, cp, "a", save_u32, load_u32, power_on_u32, a);
-    machine_part_step(cfg, cp, step_probe, NULL);
     machine_part_obj(cfg, cp, "b", save_u32, load_u32, b);
-    machine_part_restored(cfg, cp, restored_probe, NULL);
     *loaded_during_build = cp && (*a != 0xAAAA0000u || *b != 0xBBBB0000u);
     bool ok = true;
     if (cp) {
@@ -267,7 +244,7 @@ static bool build_deferred(checkpoint_t *cp, uint32_t *a, uint32_t *b, bool *loa
         ok = !checkpoint_has_error(cp) && checkpoint_unread_part(cp) == NULL;
     }
     if (!cp) {
-        // A fresh machine saves its parts, its steps not among them
+        // A fresh machine saves its parts
         checkpoint_t *w = checkpoint_open_write(CP_PATH, CHECKPOINT_KIND_CONSOLIDATED);
         ASSERT_TRUE(w != NULL);
         *a = VALUES[0];
@@ -280,32 +257,21 @@ static bool build_deferred(checkpoint_t *cp, uint32_t *a, uint32_t *b, bool *loa
     return ok;
 }
 
-// A fresh build runs the power-on step and the step in place, never the
-// restore-only one; a restore loads nothing while building, then loads the
-// parts in order with the step between them: it sees "a" loaded and "b" as
-// built; the restore-only step runs once, after both.
-TEST(restore_loads_after_the_build_with_steps_between) {
+// A fresh build runs the power-on step in place; a restore loads nothing
+// while building, then loads the parts after the build, and nothing else
+// runs (there are no restore steps).
+TEST(restore_loads_after_the_build) {
     remove(CP_PATH);
     uint32_t a, b;
     bool during = false;
-    s_step_runs = s_restored_runs = 0;
     ASSERT_TRUE(build_deferred(NULL, &a, &b, &during));
-    ASSERT_EQ_INT(s_step_runs, 1);
-    ASSERT_EQ_INT(s_restored_runs, 0);
-    ASSERT_TRUE(s_step_saw_a == 0x50505050u); // the power-on step ran first
-    ASSERT_TRUE(s_step_saw_b == 0xBBBB0000u);
 
-    s_step_runs = s_restored_runs = 0;
     checkpoint_t *cp = checkpoint_open_read(CP_PATH);
     ASSERT_TRUE(cp != NULL);
     ASSERT_TRUE(build_deferred(cp, &a, &b, &during));
     checkpoint_close(cp);
     ASSERT_TRUE(!during);
     ASSERT_TRUE(a == VALUES[0] && b == VALUES[1]);
-    ASSERT_EQ_INT(s_step_runs, 1);
-    ASSERT_TRUE(s_step_saw_a == VALUES[0]); // loaded before the step
-    ASSERT_TRUE(s_step_saw_b == 0xBBBB0000u); // not yet: registered after it
-    ASSERT_EQ_INT(s_restored_runs, 1);
     remove(CP_PATH);
 }
 
@@ -317,7 +283,7 @@ int main(void) {
     RUN(extra_part_fails);
     RUN(missing_part_fails);
     RUN(truncated_checkpoint_fails);
-    RUN(restore_loads_after_the_build_with_steps_between);
+    RUN(restore_loads_after_the_build);
     remove(CP_PATH);
     return 0;
 }

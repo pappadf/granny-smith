@@ -17,6 +17,7 @@
 #include "checkpoint_images.h"
 #include "checkpoint_machine.h"
 #include "codec.h"
+#include "consistency.h"
 #include "cpu.h"
 #include "display.h"
 #include "drive_catalog.h"
@@ -321,6 +322,7 @@ void system_machine_power_cycle(void) {
     // video is its substrate's power_on).
     card_slots_power_cycle(cfg);
     system_machine_reset();
+    consistency_check(cfg, "power_on");
 }
 
 // The 68k RESET instruction asserts the bus /RESET line, which resets the
@@ -1163,7 +1165,12 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
         machine_parts_load(cfg, checkpoint);
         scheduler_freeze_queue(cfg->scheduler, false);
         cfg->restore_media = NULL;
-    }
+        // Nothing runs after the loads: every receiver's copy of a line is
+        // its own saved state (consistency.h)
+        if (!checkpoint_has_error(checkpoint))
+            consistency_check(cfg, "load");
+    } else
+        consistency_check(cfg, "power_on");
 
     return cfg;
 }
@@ -1339,6 +1346,7 @@ void system_destroy(config_t *config) {
 
     machine_nodes_destroy(config);
     machine_parts_free(config);
+    consistency_free(config);
     free(config);
 }
 

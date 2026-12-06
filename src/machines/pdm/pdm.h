@@ -117,8 +117,8 @@ typedef struct pdm_dma_ch {
 // $200): the shared model (core/peripherals/swim3.h), bound to the AMIC
 // floppy DMA channel and the pseudo-VIA2 interrupt bank in pdm/swim3.c.
 // Drive and media state lives in the shared floppy module (the floppy object);
-// the struct is checkpointed as its own block and re-bound with
-// pdm_swim3_bind() after a restore.
+// the struct's prefix is checkpointed as its own block; its pointer tail is
+// bound once, in connect (pdm_swim3_bind).
 //
 // It sits in pdm_state_t rather than inside pdm_amic_t, matching TNT
 // (tnt.h).  It lived in the AMIC until a reset path was found clearing it:
@@ -234,6 +234,10 @@ typedef struct pdm_video {
     rgba8_t clut_view[256]; // depth-windowed palette the renderer indexes
     uint8_t *blank; // black raster presented while the blank bit is set
     uint8_t sense; // monitor strap (PDM_SENSE_NONE = nothing connected)
+    // The descriptor is derived from the AMIC's, Ariel's and the HMC's
+    // registers; their loads mark it stale and the next reader derives it
+    // (pdm_video_display)
+    bool stale;
     // machine.video -- the framebuffer node every display source exposes
     // (display_class.h).
     display_fb_node_t fb_node;
@@ -339,6 +343,10 @@ void pdm_hmc_write(config_t *cfg, uint32_t offset, uint8_t value);
 // (Re)build the RAM decode per the current config code; also the cold-boot
 // power-on mapping when called with the reset config.
 void pdm_hmc_remap(config_t *cfg);
+// A load of the HMC's block: marks its decode and the video's scan stale.
+void pdm_hmc_loaded(config_t *cfg);
+// A load changed registers the video's descriptor is derived from.
+void pdm_video_mark_stale(config_t *cfg);
 
 // Register the HMC's claim on the DRAM decode space (hmc.c): once, at
 // construction, before the first pdm_hmc_remap.
@@ -362,6 +370,8 @@ void pdm_amic_write(config_t *cfg, uint32_t offset, uint8_t value);
 // Recompute the ICR source levels and drive the 601 EXT line (level-
 // sensitive; called after every flag/enable write).
 void pdm_amic_recompute(config_t *cfg);
+// The consistency pass's check of the CPU's interrupt input (consistency.h).
+bool pdm_amic_irq_consistent(void *ctx, char *why, size_t n);
 // External source lines into the ICR
 #define PDM_ICR_VIA1 0
 #define PDM_ICR_VIA2 1
@@ -425,7 +435,7 @@ uint8_t pdm_swim3_read(config_t *cfg, uint32_t off);
 // The same register without the read's side effects (an inspection).
 uint8_t pdm_swim3_peek(config_t *cfg, uint32_t off);
 void pdm_swim3_write(config_t *cfg, uint32_t off, uint8_t value);
-void pdm_swim3_bind(config_t *cfg); // in connect and after a restore
+void pdm_swim3_bind(config_t *cfg); // in connect
 void pdm_swim3_register_events(swim3_t *chip, struct scheduler *sched); // at construction
 
 // === ariel.c ================================================================

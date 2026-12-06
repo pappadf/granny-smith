@@ -18,6 +18,7 @@
 #include "adb.h"
 #include "asc.h"
 #include "checkpoint.h"
+#include "consistency.h"
 #include "debug.h"
 #include "floppy.h"
 #include "image.h"
@@ -266,9 +267,9 @@ static void *glue_construct(struct object *self, const void *params, config_t *c
 }
 
 // The board's wiring: the 68k core's (the VIAs' ports and interrupts, the
-// SCC's, the RTC on VIA1, AppleTalk and the ImageWriter), the ADB
-// transceiver on VIA1, and -- VIA2 drives GLUE outputs too -- both VIAs
-// re-driven once a restore has loaded everything.
+// SCC's, the RTC on VIA1, AppleTalk and the ImageWriter) and the ADB
+// transceiver on VIA1.  Every receiver of the VIAs' ports latches what it
+// acts on in its own block, so a restore re-drives nothing.
 static void glue_connect(struct object *self, config_t *cfg) {
     (void)self;
     const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
@@ -285,7 +286,8 @@ static void glue_connect(struct object *self, config_t *cfg) {
     asc_set_via(g->asc, g->core.via2);
     rtc_set_via(g->core.rtc, g->core.via1);
     adb_set_via(g->adb, g->core.via1);
-    machine_part_redrive_vias(cfg, cp, g->core.via1, g->core.via2);
+    g->board->slot_check = (slot_irq_check_t){.via2 = &g->core.via2, .mask = &g->board->slot_pa_mask};
+    consistency_add_check(cfg, slot_irq_consistent, &g->board->slot_check, "GLUE /SLOTIRQ mask vs VIA2 port A");
     // Initialise IRQ/IPL only for cold boot; on restore, devices re-assert
     machine_irq_cold_reset(cfg, cp);
 }

@@ -166,6 +166,20 @@ void gos_recompute_irq(config_t *cfg) {
     ppc_set_ext_irq(cfg->ppc, (hr_request(hr, 0) | hr_request(hr, 1)) != 0);
 }
 
+// The consistency pass's invariant (consistency.h): the CPU's latched
+// external-interrupt level is the one the controller's saved inputs compute.
+bool gos_irq_consistent(void *ctx, char *why, size_t n) {
+    config_t *cfg = ctx;
+    gos_heathrow_t *hr = gos_st(cfg) ? gos_st(cfg)->hr : NULL;
+    if (!hr || !cfg->ppc)
+        return true;
+    bool want = (hr_request(hr, 0) | hr_request(hr, 1)) != 0;
+    if (ppc_ext_irq(cfg->ppc) == want)
+        return true;
+    snprintf(why, n, "Heathrow requests %d, the CPU's input is %d", want, !want);
+    return false;
+}
+
 // An enabled source edge sets the bank's output latch.
 static void hr_edge(gos_heathrow_t *hr, int b, uint32_t bit) {
     hr->events[b] |= bit;

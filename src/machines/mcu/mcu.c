@@ -466,19 +466,6 @@ static void *mcu_construct(struct object *self, const void *params, config_t *cf
     return st;
 }
 
-// Lines a restore derives from the loaded state: the tower wire-ORs -- VIA2
-// CB2 (dual 53C96) and the level-4 SCC source (chip INT | SCC IOP host INT)
-// at their save-time levels -- then the /SLOTIRQ lines, a pending YANCC
-// error, the bus TLB and VIA1's outputs.
-static void mcu_restore_lines(config_t *cfg) {
-    mcu_state_t *st = mcu_st(cfg);
-    if (st->scsi96_ext)
-        via_input_c(st->q.core.via2, 1, 1, st->scsi_irq_or ? 0 : 1);
-    if (st->scc_iop)
-        m68k_board_update_ipl(cfg, M68K_BOARD_IRQ_SCC, st->scc_irq_or != 0);
-    quadra040_restore_lines(cfg);
-}
-
 // The shared wiring (the towers intercept the SCC chip INT to OR it with the
 // SCC IOP host INT; the Q700 takes the family default the NULL selects), the
 // board's own, and the cold-boot IRQ state.
@@ -490,7 +477,6 @@ static void mcu_connect(struct object *self, config_t *cfg) {
                       board->scsi96_irq ? board->scsi96_irq : quadra040_scsi96_irq);
     quadra040_turbo_scsi(cfg, mcu_st(cfg)->scsi96_ext);
     board->wire(cfg);
-    machine_part_restored(cfg, cp, (machine_part_step_fn)mcu_restore_lines, cfg);
     machine_irq_cold_reset(cfg, cp);
 }
 

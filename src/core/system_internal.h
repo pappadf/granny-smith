@@ -66,6 +66,8 @@ struct config {
     // The checkpoint parts, in construction order (machine_parts.h).
     struct machine_part_entry *parts;
     int n_parts, cap_parts;
+    // The debug-build consistency pass's lines and invariants (consistency.h)
+    struct consistency *consistency;
     void *machine_context; // machine-specific state (e.g., plus_state_t)
     // The main CPU's scheduling interface, which its construct publishes for
     // the scheduler's (machine_build.h)

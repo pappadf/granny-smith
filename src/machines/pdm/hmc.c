@@ -166,12 +166,22 @@ static void hmc_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_si
 }
 
 // The DRAM decode follows the configuration: at power-on, after a config
-// write changes the placement-relevant fields, and after a restore.
+// write changes the placement-relevant fields (a load marks it stale: pdm_hmc_loaded).
 void pdm_hmc_remap(config_t *cfg) {
     pdm_hmc_t *h = pdm_st(cfg)->hmc;
     if (pdm_board(cfg)->bank_layout != PDM_BANKS_FIXED)
         h->active_code = (h->cfg_lo & HMC_SIMM_SIZE) >> 29;
     memory_decode_changed(cfg->memory_map, 0, HMC_DECODE_TOP);
+}
+
+// A load of the HMC's block (pdm.c): the decode it owns follows the
+// configuration just read -- its resolved pages are stale -- and so does the
+// video's scan base (bit 33).  Marks only; derives nothing.
+void pdm_hmc_loaded(config_t *cfg) {
+    if (!cfg || !cfg->memory_map)
+        return;
+    memory_decode_changed(cfg->memory_map, 0, HMC_DECODE_TOP);
+    pdm_video_mark_stale(cfg);
 }
 
 // ============================================================

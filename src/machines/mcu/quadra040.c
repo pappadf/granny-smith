@@ -7,6 +7,7 @@
 
 #include "quadra040.h"
 
+#include "consistency.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "slot_irq.h"
@@ -227,6 +228,8 @@ void quadra040_connect(config_t *cfg, void (*scc_irq)(void *, bool), void (*via1
         q->yancc->err_irq = quadra040_yancc_irq;
         q->yancc->irq_ctx = cfg;
     }
+    q->slot_check = (slot_irq_check_t){.via2 = &q->core.via2, .mask = &q->slot_pa_mask};
+    consistency_add_check(cfg, slot_irq_consistent, &q->slot_check, "/SLOTIRQ mask vs VIA2 port A");
 }
 
 void quadra040_turbo_scsi(config_t *cfg, struct scsi_53c96 *scsi96_ext) {
@@ -344,20 +347,6 @@ void quadra040_bus_reset(config_t *cfg, bool reset_video) {
     // The 53C96 is on /RESET as on PDM and TNT: its configuration and FIFO
     // clear (the bus itself is reset by the shared chain).
     scsi_53c96_reset(q->scsi96);
-}
-
-void quadra040_restore_lines(config_t *cfg) {
-    quadra040_t *q = quadra040_st(cfg);
-    // The /SLOTIRQ aggregate's mask is what the restored VIA2 port-A pins
-    // say (the sources' levels are their own state, put back silently), and
-    // the PA lines and CA1 are driven from it.
-    q->slot_pa_mask = slot_irq_mask_from_via(q->core.via2);
-    slot_irq_redrive(q->core.via2, q->slot_pa_mask);
-    // A NuBus-controller error pending at save time keeps requesting level 7.
-    if (q->yancc && yancc_err_irq(q->yancc))
-        m68k_board_update_ipl(cfg, M68K_BOARD_IRQ_NMI, true);
-    mmu_invalidate_tlb(cpu_mmu(cfg->cpu));
-    via_redrive_outputs(quadra040_st(cfg)->core.via1);
 }
 
 void quadra040_trigger_vbl(config_t *cfg) {

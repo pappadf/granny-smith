@@ -17,6 +17,8 @@ TEST_SRCS    := test.c
 # The test supplies the mock bus, the mock guest memory and a recording
 # checkpoint stream itself, so no stub modules are linked in.
 TEST_HARNESS := none
+# The assert stub: the engine's save asserts no SCRIPT is running.
+STUBS        := assert
 # sym53c825.c comes along for the register file.  The engine addresses
 # registers by 7-bit number and now goes through the same accessors the host
 # BAR windows use, so the read-to-clear and side-effect semantics are exercised

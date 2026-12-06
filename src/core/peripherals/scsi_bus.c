@@ -708,7 +708,7 @@ void run_cmd(scsi_t *scsi) {
     // recovers from — the machine stalls at `cd` and never reaches the
     // diagnostic floppy.  Told NOT READY, it reads the sense, gives up on
     // the empty drive and boots the floppy, which is what the hardware does.
-    if (!scsi->devices[target].medium_present) {
+    if (!scsi_device_medium_present(scsi, (unsigned)target)) {
         bool start_unit = scsi->cmd.opcode == CMD_START_STOP_UNIT && (scsi->buf.data[4] & 0x01) != 0;
         if (start_unit || scsi_cmd_needs_medium(scsi->cmd.opcode)) {
             scsi_check_no_medium(scsi, target);
@@ -726,7 +726,7 @@ void run_cmd(scsi_t *scsi) {
         // device "is ready when medium access commands can be executed", and
         // one with no volume mounted "normally returns CHECK CONDITION status
         // and sets the sense key to NOT READY".
-        if (!scsi->devices[target].medium_present) {
+        if (!scsi_device_medium_present(scsi, (unsigned)target)) {
             scsi_check_no_medium(scsi, target);
         } else {
             phase_status(scsi, STATUS_GOOD);
@@ -1595,29 +1595,27 @@ void command_complete(scsi_t *scsi) {
 // Selection time-out
 // ============================================================================
 
-static void scsi_bus_seltmo_event(void *source, uint64_t data) {
-    (void)data;
-    scsi_t *bus = (scsi_t *)source;
-    scsi_select_timeout_fn fn = bus->seltmo_fn;
-    void *ctx = bus->seltmo_ctx;
-    bus->seltmo_fn = NULL;
-    bus->seltmo_ctx = NULL;
-    if (fn)
-        fn(ctx);
+// The bus's parent is told (its class operation).
+static void select_timed_out(scsi_t *bus) {
+    if (bus->controller_ops && bus->controller_ops->select_timed_out)
+        bus->controller_ops->select_timed_out(bus->controller);
 }
 
-void scsi_bus_arm_select_timeout(scsi_t *bus, uint64_t ns, scsi_select_timeout_fn fn, void *ctx) {
-    if (!bus || !fn)
+static void scsi_bus_seltmo_event(void *source, uint64_t data) {
+    (void)data;
+    select_timed_out((scsi_t *)source);
+}
+
+void scsi_bus_arm_select_timeout(scsi_t *bus, uint64_t ns) {
+    if (!bus)
         return;
     scheduler_t *s = bus->sched;
     if (!s) {
         // No scheduler underneath: the unit suites drive the models directly,
         // and there is no time for a wait to pass in.
-        fn(ctx);
+        select_timed_out(bus);
         return;
     }
-    bus->seltmo_fn = fn;
-    bus->seltmo_ctx = ctx;
     remove_event(s, &scsi_bus_seltmo_event, bus);
     if (ns != 0) {
         scheduler_new_cpu_event(s, &scsi_bus_seltmo_event, bus, 0, 0, ns);
@@ -1638,11 +1636,7 @@ void scsi_bus_arm_select_timeout(scsi_t *bus, uint64_t ns, scsi_select_timeout_f
 }
 
 void scsi_bus_cancel_select_timeout(scsi_t *bus) {
-    if (!bus)
-        return;
-    bus->seltmo_fn = NULL;
-    bus->seltmo_ctx = NULL;
-    if (bus->sched)
+    if (bus && bus->sched)
         remove_event(bus->sched, &scsi_bus_seltmo_event, bus);
 }
 
@@ -1761,7 +1755,6 @@ void scsi_add_device(scsi_t *restrict scsi, int scsi_id, const char *vendor, con
     scsi->devices[scsi_id].block_size = block_size;
     scsi->devices[scsi_id].default_block_size = block_size;
     scsi->devices[scsi_id].read_only = read_only;
-    scsi->devices[scsi_id].medium_present = (image != NULL);
     scsi->devices[scsi_id].prevent_removal = false;
     memset(&scsi->devices[scsi_id].sense, 0, sizeof(scsi->devices[scsi_id].sense));
 
@@ -1959,7 +1952,7 @@ void scsi_external_release(scsi_t *scsi) {
 int scsi_eject_device(scsi_t *scsi, int id) {
     if (!scsi || id < 0 || id > 6)
         return -1;
-    if (!scsi->device_images[id] && !scsi->devices[id].medium_present)
+    if (!scsi->device_images[id])
         return 0;
 
     // PREVENT MEDIUM REMOVAL inhibits BOTH routes out of the drive, so the
@@ -1981,7 +1974,6 @@ int scsi_eject_device(scsi_t *scsi, int id) {
         return -2;
 
     image_t *img = scsi->device_images[id];
-    scsi->devices[id].medium_present = false;
     scsi->device_images[id] = NULL;
     // The machine's image table owns the image: closed now, as the floppy's
     // eject does, so the file is free at once.  It used to stay open, holding
@@ -2063,16 +2055,16 @@ bool scsi_device_present(const scsi_t *scsi, unsigned which) {
     return scsi_device_type(scsi, which) != scsi_dev_none;
 }
 
+// Whether a medium is in the slot: its image (not stored, so nothing on a
+// load can disagree with it).
 bool scsi_device_medium_present(const scsi_t *scsi, unsigned which) {
     if (!scsi || which > 7)
         return false;
-    return scsi->devices[which].medium_present;
+    return scsi->device_images[which] != NULL;
 }
 
 struct image *scsi_device_image(const scsi_t *scsi, unsigned which) {
     if (!scsi || which > 7 || scsi->devices[which].type == scsi_dev_none)
-        return NULL;
-    if (!scsi->devices[which].medium_present)
         return NULL;
     return scsi->device_images[which];
 }

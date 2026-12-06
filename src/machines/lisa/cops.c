@@ -703,10 +703,10 @@ void cops_power_on(cops_t *c) {
     scheduler_new_cpu_event(c->sched, &cops_crdy_tick, c, 0, COPS_CRDY_HALF_CYCLES, 0);
 }
 
-// Load a saved COPS over one as built, and re-drive CRDY's restored level.
+// The block only: CRDY's level is the COPS's (`crdy`), and VIA1 holds its
+// own copy of the pin in its block.
 void cops_load(cops_t *c, checkpoint_t *cp) {
     cops_restore(c, cp);
-    via_input(c->via1, 1, 6, c->crdy);
 }
 
 void cops_delete(cops_t *c) {

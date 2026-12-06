@@ -664,16 +664,16 @@ void lisa_fdc_load(lisa_fdc_t *fdc, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, &sides, sizeof(sides));
     fdc->num_sides = (int)sides;
     system_read_checkpoint_data(cp, fdc->ram, FDC_RAM_BYTES);
-    // A checkpoint from before the mask was modelled holds 0 there, which
-    // would silence the floppy for good: those ran with both enabled.
-    if (fdc->ram[FDC_IMSK] == 0)
-        fdc->ram[FDC_IMSK] = IMSK_BOTH;
-    // Reattach, not insert: the disk was already in the drive, and the restored
-    // RAM holds the true event/mask state, so latching a disk-in event here
-    // would be a phantom insertion nothing acknowledges (#325).  FDIR follows
-    // from that RAM once the machine is built (lisa_fdc_update_int).
-    if (disk)
-        fdc_attach(fdc, disk);
+    // FDIR as the controller drove it, restored without calling the board
+    uint8_t fdir = 0;
+    system_read_checkpoint_data(cp, &fdir, sizeof fdir);
+    fdc->fdir = fdir != 0;
+    // Reattach, not insert: the disk was already in the drive, and the
+    // restored RAM holds the true event, mask and disk-type state, so nothing
+    // is latched or rewritten here (#325).
+    fdc->image = disk;
+    if (disk) // the export's label, a property of the image (fdc_attach)
+        image_set_diskcopy_identity(disk, LISA_DC42_NAME, disk_size(disk) <= 400 * 1024 ? LISA_DC42_FORMAT_400K : 0);
 }
 
 // Set the disk-controller ROM id byte at $FCC031 (= ram[24]).  The boot ROM's
@@ -720,4 +720,6 @@ void lisa_fdc_checkpoint(lisa_fdc_t *fdc, checkpoint_t *cp) {
     uint8_t empty[FDC_RAM_BYTES];
     memset(empty, 0, sizeof(empty));
     system_write_checkpoint_data(cp, fdc ? fdc->ram : empty, FDC_RAM_BYTES);
+    uint8_t fdir = fdc && fdc->fdir ? 1u : 0u;
+    system_write_checkpoint_data(cp, &fdir, sizeof fdir);
 }

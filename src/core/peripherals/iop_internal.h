@@ -87,10 +87,10 @@ typedef struct iop_behavior {
     // if the behaviour schedules nothing.
     void (*cancel_events)(iop_t *iop);
 
-    // Called from iop_init after a checkpoint has been read into the
-    // PIC's state, to re-establish what the behaviour hangs off other
-    // devices (the SCC IOP's LocalTalk link).  NULL if nothing.
-    void (*on_restore)(iop_t *iop);
+    // Called when the board binds the chip behind the IOP's bypass window
+    // (iop_set_bypass_port, in connect): the static wiring the behaviour
+    // hangs off that chip (the SCC IOP's LocalTalk divert).  NULL if nothing.
+    void (*on_bind)(iop_t *iop);
 
     // Called from iop_delete before the IOP is freed, while the devices it
     // fronts still exist.  NULL if nothing.

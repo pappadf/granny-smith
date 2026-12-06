@@ -270,7 +270,7 @@ static void scsi_schedule_drq_service(scsi_t *scsi) {
     scheduler_t *s = scsi->sched;
     if (!s)
         return; // no scheduler (unit tests): fall back to poll-driven behaviour
-    scsi->chip5380->drq_pulse_last_size = scsi->buf.size;
+    scsi->chip5380->drq_pulse_last_size = (uint32_t)scsi->buf.size;
     remove_event(s, &scsi_drq_service, scsi);
     scheduler_new_cpu_event(s, &scsi_drq_service, scsi, 0, SCSI_DRQ_PULSE_CYCLES, 0);
 }
@@ -1397,38 +1397,28 @@ void scsi_load(scsi_t *scsi, checkpoint_t *checkpoint) {
     // pointer, so the block stops there.
     checkpoint_load_prefix(checkpoint, scsi, scsi_t);
 
+    // Nothing is back-filled or re-derived: the device records are as
+    // saved, a CD-ROM drive's model is the one the description built
+    // (scsi_add_cd_drive), and whether a medium is present is whether its
+    // image is (scsi_device_medium_present).
     for (int i = 0; i < 8; i++) {
-        // Backward compat: default HD values for old checkpoints missing
-        // these fields.
-        if (scsi->devices[i].block_size == 0)
-            scsi->devices[i].block_size = 512;
-        if (scsi->devices[i].default_block_size == 0)
-            scsi->devices[i].default_block_size = scsi->devices[i].block_size;
-        if (scsi->devices[i].type == scsi_dev_none && scsi->devices[i].vendor_id[0] != 0)
-            scsi->devices[i].type = scsi_dev_hd;
-        // A CD-ROM drive's model is a pointer, so it is not in the block:
-        // re-derive it from the INQUIRY identity, which is.
-        scsi->cd_drive[i] = scsi->devices[i].type == scsi_dev_cdrom
-                                ? scsi_cd_drive_by_identity((const char *)scsi->devices[i].vendor_id,
-                                                            (const char *)scsi->devices[i].product_id,
-                                                            (const char *)scsi->devices[i].revision)
-                                : NULL;
-
-        // The medium: re-opened by name.  medium_present is deliberately
-        // recomputed rather than restored -- it means "is there an image in
-        // this slot", and after a restore that is only knowable by whether
-        // the lookup succeeded.  Eject clears the image too (see
-        // scsi_eject_device), so the two cannot disagree.
         char what[24];
         snprintf(what, sizeof what, "SCSI id %d", i);
         scsi->device_images[i] = checkpoint_read_image_ref(checkpoint, scsi->images, what, NULL);
-        scsi->devices[i].medium_present = scsi->device_images[i] != NULL;
     }
 
     // Restore buffer contents (if any). The buf.data has been allocated above. Restore its max/size/pos first.
-    system_read_checkpoint_data(checkpoint, &scsi->buf.max, sizeof(scsi->buf.max));
-    system_read_checkpoint_data(checkpoint, &scsi->buf.size, sizeof(scsi->buf.size));
-    system_read_checkpoint_data(checkpoint, &scsi->buf.pos, sizeof(scsi->buf.pos));
+    uint64_t buf_meta[3] = {0, 0, 0}; // max, size, pos: fixed width (scsi_checkpoint)
+    system_read_checkpoint_data(checkpoint, buf_meta, sizeof buf_meta);
+    if (buf_meta[0] > INT_MAX || buf_meta[1] > INT_MAX || buf_meta[2] > INT_MAX) {
+        LOG(0, "SCSI restore: transfer buffer max=%llu size=%llu pos=%llu is not valid",
+            (unsigned long long)buf_meta[0], (unsigned long long)buf_meta[1], (unsigned long long)buf_meta[2]);
+        checkpoint_set_error(checkpoint);
+        return;
+    }
+    scsi->buf.max = (size_t)buf_meta[0];
+    scsi->buf.size = (size_t)buf_meta[1];
+    scsi->buf.pos = (size_t)buf_meta[2];
     // The meaningful staged region is [0 .. pos + size): data-out fills
     // [0..size); data-in keeps undelivered bytes at [pos..pos+size).  Grow
     // the buffer first so transfers larger than BUF_LIMIT round-trip.
@@ -1452,13 +1442,10 @@ void scsi_load(scsi_t *scsi, checkpoint_t *checkpoint) {
 
     // The attached 5380, if there is one: its own plain-data block, which
     // scsi_checkpoint writes after the bus's.  It stops at the runtime
-    // pointers (scsi_internal.h).  Then the restored pin levels are
-    // re-derived (their lines change only if the block disagrees).
-    if (scsi->chip5380) {
+    // pointers (scsi_internal.h).  Its IRQ and DRQ lines are computed from
+    // that block; no receiver is called.
+    if (scsi->chip5380)
         checkpoint_load_prefix(checkpoint, scsi->chip5380, scsi_5380_t);
-        scsi_update_irq(scsi);
-        scsi_update_drq(scsi);
-    }
 }
 
 // ============================================================================
@@ -1716,7 +1703,7 @@ void scsi_checkpoint(scsi_t *restrict scsi, checkpoint_t *checkpoint) {
     // One write for the whole plain-data region, the way via_t, scc_t and
     // rtc_t do it: bus signals, the command block, all eight device records
     // and the loopback flag.  Everything below `buf` in struct scsi is a
-    // pointer and is re-bound by the machine after a restore.
+    // pointer or wiring, set when the machine is built.
     //
     // This used to stop at `devices` and hand-copy eight fields per slot,
     // because an image_t* sat in the middle of the device record.  Moving
@@ -1736,9 +1723,9 @@ void scsi_checkpoint(scsi_t *restrict scsi, checkpoint_t *checkpoint) {
     // to a variable-length region.  Persist the full staged span
     // [0 .. pos + size) and the read cursor so an in-flight transfer (possibly
     // larger than BUF_LIMIT) round-trips exactly.
-    system_write_checkpoint_data(checkpoint, &scsi->buf.max, sizeof(scsi->buf.max));
-    system_write_checkpoint_data(checkpoint, &scsi->buf.size, sizeof(scsi->buf.size));
-    system_write_checkpoint_data(checkpoint, &scsi->buf.pos, sizeof(scsi->buf.pos));
+    // Fixed width, so a wasm32 file and an x86-64 file agree.
+    uint64_t buf_meta[3] = {scsi->buf.max, scsi->buf.size, scsi->buf.pos};
+    system_write_checkpoint_data(checkpoint, buf_meta, sizeof buf_meta);
     size_t used = scsi->buf.pos + scsi->buf.size;
     if (used && scsi->buf.data)
         system_write_checkpoint_data(checkpoint, scsi->buf.data, used);
@@ -2226,9 +2213,11 @@ void scsi_set_controller_class(scsi_t *bus, const char *chip) {
 }
 
 // The bus's own node (see the header).
-void scsi_set_controller(scsi_t *bus, void *chip) {
-    if (bus)
+void scsi_set_controller(scsi_t *bus, void *chip, const scsi_controller_ops_t *ops) {
+    if (bus) {
         bus->controller = chip;
+        bus->controller_ops = ops;
+    }
 }
 
 void *scsi_controller(const scsi_t *bus) {

@@ -1130,10 +1130,10 @@ cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct sch
 
 // Load a saved Cuda over one as built, and drive its restored TREQ level
 // onto the VIA's PB3.
+// The block only: TREQ's level is Cuda's (`treq_high`), and VIA1 holds its
+// own copy of the pin in its block.
 void cuda_load(cuda_t *cuda, checkpoint_t *cp) {
     checkpoint_load_prefix(cp, cuda, cuda_t);
-    if (cuda->via1)
-        via_input(cuda->via1, 1, 3, cuda->treq_high);
 }
 
 // See cuda.h.  The periodic tick and autopoll events stay armed: they test

@@ -890,12 +890,9 @@ static void compact_via_output(void *context, uint8_t port, uint8_t output) {
     compact_state_t *st = compact_st(cfg);
     bool bbu = compact_board(cfg)->bbu;
 
-    // via_init re-drives this callback while it restores a checkpoint, and
-    // the VIA is now built before the sound chip (compact_children), so the
-    // half-built case is real and the sound_* entry points do not guard
-    // against NULL.  Same shape as av.c's "scc_init fires this before the
-    // PSC is built" guard.  compact(cfg)->via1 is still NULL then too;
-    // via_redrive_outputs runs again once it is set.
+    // A port write can reach this before the family's state exists (the
+    // build's own power-on writes), and the sound_* entry points do not guard
+    // against NULL; compact(cfg)->via1 is still NULL then too.
     sound_t *snd = st ? st->sound : NULL;
 
     if (port == 0) {

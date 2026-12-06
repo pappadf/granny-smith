@@ -169,7 +169,7 @@ TEST(cd_drive_is_built_with_the_bus) {
     ASSERT_TRUE(scsi != NULL);
     ASSERT_TRUE(scsi_device_present(scsi, 3));
     ASSERT_TRUE(scsi->devices[3].type == scsi_dev_cdrom);
-    ASSERT_TRUE(!scsi->devices[3].medium_present);
+    ASSERT_TRUE(!scsi_device_medium_present(scsi, 3));
     ASSERT_TRUE(memcmp(scsi->devices[3].vendor_id, "SONY    ", 8) == 0);
     ASSERT_TRUE(!scsi_device_present(scsi, 0));
     scsi_delete(scsi);

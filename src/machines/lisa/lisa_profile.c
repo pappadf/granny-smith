@@ -109,11 +109,16 @@ struct lisa_profile {
     uint8_t buf[PRO_RDLEN]; // current transfer buffer (status+block / block / status)
     int buf_len;
     int buf_idx;
+
+    // The BSY line's level, the controller's own (true = busy): saved, and
+    // restored without calling the board
+    bool busy;
 };
 
 // === BSY line ===============================================================
 
 static void pro_set_busy(lisa_profile_t *pf, bool busy) {
+    pf->busy = busy;
     if (pf->bsy_cb)
         pf->bsy_cb(pf->bsy_ctx, busy);
 }
@@ -427,18 +432,47 @@ void lisa_profile_set_bsy(lisa_profile_t *pf, lisa_profile_bsy_fn bsy_cb, void *
     pf->bsy_ctx = bsy_ctx;
 }
 
-// Load a saved ProFile over one as built: lisa_profile_checkpoint wrote which
-// of the machine's restored images was attached (the images part carries its
-// content, at its 532-byte block: the kind it was saved as).
+// The handshake as saved: fixed-width fields, in this order, after the
+// image reference (lisa_profile_checkpoint).
+typedef struct {
+    uint8_t phase, cmd_asserted, state_byte, after_hs, reply, busy;
+    uint8_t cmd[6];
+    int32_t cmd_idx, buf_len, buf_idx;
+} pro_saved_t;
+
+// Load a saved ProFile over one as built: which of the machine's restored
+// images was attached (the images part carries its content, at its 532-byte
+// block: the kind it was saved as), then the whole handshake as it was --
+// a strobed read or write resumes at buf_idx, and a pending completion is the
+// scheduler's block's.  Nothing is reset and the board is not called.
 void lisa_profile_load(lisa_profile_t *pf, checkpoint_t *cp) {
     image_t *img = checkpoint_read_image_ref(cp, pf->images, "ProFile", NULL);
-    if (img) {
-        pf->image = img;
-        pf->nblocks = (uint32_t)(disk_size(img) / PRO_DATA);
-        // The handshake is not saved: it starts idle.  A pending completion is
-        // the scheduler's block's, so a load leaves the queue alone.
-        pro_reset_state(pf);
+    pf->image = img;
+    pf->nblocks = img ? (uint32_t)(disk_size(img) / PRO_DATA) : 0;
+    pro_saved_t sv;
+    memset(&sv, 0, sizeof sv);
+    system_read_checkpoint_data(cp, &sv, sizeof sv);
+    system_read_checkpoint_data(cp, pf->buf, sizeof pf->buf);
+    if (sv.phase > PH_RD_STATUS || sv.after_hs > PH_RD_STATUS || sv.cmd_idx < 0 || sv.cmd_idx > (int)sizeof pf->cmd ||
+        sv.buf_len < 0 || sv.buf_len > PRO_RDLEN || sv.buf_idx < 0 || sv.buf_idx > sv.buf_len) {
+        LOG(0, "ProFile restore: the saved handshake is not valid");
+        checkpoint_set_error(cp);
+        return;
     }
+    pf->phase = (pro_phase_t)sv.phase;
+    pf->cmd_asserted = sv.cmd_asserted != 0;
+    pf->state_byte = sv.state_byte;
+    pf->after_hs = sv.after_hs;
+    pf->reply = sv.reply;
+    pf->busy = sv.busy != 0;
+    memcpy(pf->cmd, sv.cmd, sizeof pf->cmd);
+    pf->cmd_idx = sv.cmd_idx;
+    pf->buf_len = sv.buf_len;
+    pf->buf_idx = sv.buf_idx;
+}
+
+bool lisa_profile_busy(const lisa_profile_t *pf) {
+    return pf && pf->busy;
 }
 
 void lisa_profile_delete(lisa_profile_t *pf) {
@@ -451,9 +485,24 @@ void lisa_profile_delete(lisa_profile_t *pf) {
 }
 
 void lisa_profile_checkpoint(lisa_profile_t *pf, checkpoint_t *cp) {
-    // Save path (lisa_checkpoint_save).  The handshake state is transient (it
-    // re-derives on the next transaction); the disk CONTENT is the images
-    // part's, so this only says which image is attached.  The matching restore
-    // read is lisa_profile_load.
+    // Save path (lisa_checkpoint_save): which image is attached (the disk
+    // CONTENT is the images part's), then the whole handshake (lisa_profile_load).
     checkpoint_write_image_ref(cp, pf ? pf->image : NULL);
+    pro_saved_t sv;
+    memset(&sv, 0, sizeof sv);
+    if (pf) {
+        sv.phase = (uint8_t)pf->phase;
+        sv.cmd_asserted = pf->cmd_asserted;
+        sv.state_byte = pf->state_byte;
+        sv.after_hs = pf->after_hs;
+        sv.reply = pf->reply;
+        sv.busy = pf->busy;
+        memcpy(sv.cmd, pf->cmd, sizeof sv.cmd);
+        sv.cmd_idx = pf->cmd_idx;
+        sv.buf_len = pf->buf_len;
+        sv.buf_idx = pf->buf_idx;
+    }
+    system_write_checkpoint_data(cp, &sv, sizeof sv);
+    static const uint8_t none[PRO_RDLEN];
+    system_write_checkpoint_data(cp, pf ? pf->buf : none, PRO_RDLEN);
 }

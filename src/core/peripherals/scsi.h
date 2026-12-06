@@ -152,9 +152,16 @@ scsi_5380_t *scsi_5380_attach(scsi_t *bus); // its state loads with the bus (scs
 // ("mesh") drives (the 5380's says so itself, scsi_5380_attach).
 void scsi_set_controller_class(scsi_t *bus, const char *chip);
 // The bus's own node, <controller>.bus.
-// The chip that drives the bus when it is not the 5380 (a 53C96): kept by the
-// bus for whoever built them together.
-void scsi_set_controller(scsi_t *bus, void *chip);
+// The chip that drives the bus when it is not the 5380 (a 53C96, MESH): the
+// bus's parent, which the bus calls through its class operations (`ops`,
+// static wiring set when the two are built together; NULL for a chip whose
+// bus never times out a select for it).
+typedef struct scsi_controller_ops {
+    // The bus's selection time-out fired (scsi_bus_arm_select_timeout):
+    // nobody answered the select the controller's own registers name.
+    void (*select_timed_out)(void *chip);
+} scsi_controller_ops_t;
+void scsi_set_controller(scsi_t *bus, void *chip, const scsi_controller_ops_t *ops);
 void *scsi_controller(const scsi_t *bus);
 
 // The storage id the bus was built under (scsi, scsi2, pci_<slot>): what the
@@ -196,24 +203,14 @@ void scsi_bus_reset(scsi_t *bus);
 // the error case."
 //
 // With no scheduler underneath (the unit suites drive the models directly)
-// there is no time to pass, so the callback fires immediately.
+// there is no time to pass, so the controller is told at once.
 //
-// ACROSS A CHECKPOINT: a restore lands the bus with NO selection in flight.
-//
-// The armed callback is a host function pointer and its context a host
-// address; neither can cross a checkpoint, so they sit below the bus's
-// plain-data line and are not written.  A controller that was waiting on a
-// time-out therefore comes back as though the wait had been abandoned, and it
-// is the driver's own timer that recovers -- which is the same thing that
-// happens on real hardware when a machine is reset out of an arbitration.
-//
-// This is stated here, once, because the wait is shared: every controller that
-// arms one inherits this answer rather than deciding its own.  The 53C825 is
-// the exception that proves it -- it keeps a private timer for the stacked
-// STO/UDC ordering AIX depends on, and so has to normalise itself
-// (sym53c8xx_checkpoint_restore).
-typedef void (*scsi_select_timeout_fn)(void *ctx);
-void scsi_bus_arm_select_timeout(scsi_t *bus, uint64_t ns, scsi_select_timeout_fn fn, void *ctx);
+// The wait is one event of the bus, keyed by the bus's path.  When it fires
+// the bus calls its controller's select_timed_out (scsi_set_controller).
+// Across a checkpoint the pending event in the scheduler's block IS the armed
+// state: the bus saves nothing for it, and the controller's own registers say
+// which select is waiting.
+void scsi_bus_arm_select_timeout(scsi_t *bus, uint64_t ns);
 void scsi_bus_cancel_select_timeout(scsi_t *bus);
 
 void scsi_checkpoint(scsi_t *restrict scsi, checkpoint_t *checkpoint);

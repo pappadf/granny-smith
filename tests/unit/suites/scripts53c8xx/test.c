@@ -75,6 +75,11 @@ struct event *scheduler_new_cpu_event_ex(struct scheduler *scheduler, void (*cb)
     (void)scheduler, (void)cb, (void)source, (void)data, (void)cycles, (void)ns, (void)periodic;
     return 0;
 }
+int scheduler_count_events(const struct scheduler *s, void (*cb)(void *, uint64_t), const void *source);
+int scheduler_count_events(const struct scheduler *s, void (*cb)(void *, uint64_t), const void *source) {
+    (void)s, (void)cb, (void)source;
+    return 0;
+}
 void remove_event(struct scheduler *scheduler, void (*cb)(void *, uint64_t), void *source);
 void remove_event(struct scheduler *scheduler, void (*cb)(void *, uint64_t), void *source) {
     (void)scheduler, (void)cb, (void)source;
@@ -1442,34 +1447,32 @@ TEST(test_checkpoint_keeps_the_whole_engine) {
     ASSERT_TRUE(s_c->waiting_reselect);
 }
 
-// ...and the scheduler-linked flags must NOT come back.
-//
-// start_pending and select_timeout_armed each say "an event is coming", and a
-// restored process has none queued.  Restoring either as true makes
-// sym53c8xx_start() return early forever, so the engine could never run again.
-// The restore normalises to halted with DSP intact -- where every interrupt
-// already leaves the chip, and a state the driver knows how to leave.
-TEST(test_checkpoint_lands_the_engine_halted) {
+// ...and the scheduler-linked flags come back exactly as saved, and the
+// construction parameters stay as built (exact restore, one-machine-model
+// §6.4).  start_pending and select_timeout_armed each say "an event is
+// coming": the event is in the scheduler's block, the same snapshot, so a
+// restored machine resumes the yielded start or the selection in flight.
+// The restore used to normalise both to false (N9) and flip the IRQ pin to
+// re-derive it (N10): a selection in flight then never reported STO/UDC.
+TEST(test_checkpoint_keeps_a_start_and_a_selection_in_flight) {
     setup();
     s_cp_w = s_cp_r = 0;
     set_reg32(SYM825_DSP, 0x00001000u);
     s_c->start_pending = true;
     s_c->select_timeout_armed = true;
+    s_c->irq = true;
 
     sym53c8xx_checkpoint_save(s_c, (checkpoint_t *)1);
     sym53c8xx_delete(s_c);
-    s_c = sym53c8xx_new(NULL, 0);
+    s_c = sym53c8xx_new(NULL, 1); // channel 1: a parameter, not in the block
     sym53c8xx_checkpoint_restore(s_c, (checkpoint_t *)1);
 
     ASSERT_TRUE(!s_c->running);
-    ASSERT_TRUE(!s_c->start_pending);
-    ASSERT_TRUE(!s_c->select_timeout_armed);
+    ASSERT_TRUE(s_c->start_pending);
+    ASSERT_TRUE(s_c->select_timeout_armed);
+    ASSERT_TRUE(s_c->irq); // as saved: not flipped, not re-derived
+    ASSERT_EQ_INT(s_c->channel, 1);
     ASSERT_EQ_INT((int)reg32(SYM825_DSP), 0x00001000); // DSP intact
-
-    // And the engine is startable: with no scheduler under it, start runs it
-    // directly, which is exactly what a driver's DSP write would do.
-    sym53c8xx_start(s_c);
-    ASSERT_TRUE(s_c->insn_count > 0);
 }
 
 int main(void) {
@@ -1504,7 +1507,7 @@ int main(void) {
     RUN(test_runaway_watchdog);
     RUN(test_checkpoint_roundtrip);
     RUN(test_checkpoint_keeps_the_whole_engine);
-    RUN(test_checkpoint_lands_the_engine_halted);
+    RUN(test_checkpoint_keeps_a_start_and_a_selection_in_flight);
     RUN(test_script_read_of_a_status_register_sees_the_latch);
     RUN(test_script_read_of_ctest2_consumes_sigp);
     RUN(test_store_of_sist0_reads_it_to_clear);

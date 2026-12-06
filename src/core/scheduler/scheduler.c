@@ -1238,6 +1238,14 @@ bool has_event(struct scheduler *restrict s, event_callback_t callback) {
     return false;
 }
 
+int scheduler_count_events(const struct scheduler *s, event_callback_t callback, const void *source) {
+    int n = 0;
+    for (const event_t *e = s ? s->cpu_events : NULL; e != NULL; e = e->next)
+        if (e->callback == callback && e->source == source)
+            n++;
+    return n;
+}
+
 // When the LAST event still queued for this callback is due, in emulated
 // nanoseconds on the same clock as scheduler_time_ns; 0 if none is queued.
 // Read-only, and the same walk has_event does.

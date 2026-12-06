@@ -80,6 +80,22 @@ static void overlay_decode_changed(m68k_board_overlay_t *ov) {
         memory_decode_changed(ov->cfg->memory_map, ov->rom_base2, ov->rom_end2 - ov->rom_base2);
 }
 
+// A load of the owner's block: the overlay is as saved.  A claimed overlay
+// decodes through its claims, so its pages are marked stale and nothing else
+// runs (no change hook: what the board derives from the overlay is in its
+// own block).  An unclaimed one still pushes pages, by arm or drop.
+void m68k_board_overlay_loaded(m68k_board_overlay_t *ov, bool armed) {
+    if (!ov->claimed) {
+        if (armed)
+            m68k_board_overlay_arm(ov);
+        else
+            m68k_board_overlay_drop(ov);
+        return;
+    }
+    ov->armed = armed;
+    overlay_decode_changed(ov);
+}
+
 // RAM at zero, aperture direct.  Idempotent.
 void m68k_board_overlay_drop(m68k_board_overlay_t *ov) {
     if (!ov->armed)

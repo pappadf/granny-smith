@@ -48,9 +48,9 @@ typedef struct swim3_backend {
 
 // === Chip state ==============================================================
 
-// Plain data first — a board checkpoints the struct positionally as part
-// of its own state and re-binds the pointer tail with swim3_bind() after a
-// restore (the cuda.c pattern).
+// Plain data first — a board checkpoints the prefix as part of its own
+// state; the pointer tail is outside the block and bound once, when the
+// machine is built (swim3_bind in the board's connect).
 typedef struct swim3 {
     // reg 1 Timer: a 1 us countdown (SWIM3-ERS:76).  `timer` is the loaded
     // value, `timer_start_ns` the scheduler time of the load; the running
@@ -89,9 +89,9 @@ typedef struct swim3 {
 
 // === Lifecycle ===============================================================
 
-// Attach the drive module, the scheduler and the board's backend.  Call at
-// board init and again after a checkpoint restore has overwritten the
-// plain-data part.  Does not touch the register state.
+// Attach the drive module, the scheduler and the board's backend: wiring,
+// made when the machine is built (a load never touches it).  Does not touch
+// the register state.
 void swim3_bind(swim3_t *sw, struct floppy *fd, struct scheduler *sched, const swim3_backend_t *be);
 
 // Power-on state (ERS v1.2 §3.10).  Driven by the guest's self-clearing
@@ -110,9 +110,8 @@ struct checkpoint;
 // diff-based checkpoint testing.
 void swim3_checkpoint(const swim3_t *sw, struct checkpoint *cp);
 
-// Read the prefix swim3_checkpoint wrote.  The pointer tail is untouched; the
-// caller still binds it (swim3_bind, through its board's *_swim3_bind) on a
-// freshly allocated chip.
+// Read the prefix swim3_checkpoint wrote.  The pointer tail is untouched:
+// it is the wiring the build made.
 void swim3_restore(swim3_t *sw, struct checkpoint *cp);
 
 // The prefix as an entry of a board's CP_FIELD list (checkpoint.h): OP is

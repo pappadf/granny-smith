@@ -158,8 +158,8 @@ typedef struct tnt_mc_ops {
     // Claim the DRAM decode, and any aperture the part owns, once the fixed
     // map is in place (construction; `cp` on a restore).  0 on success.
     int (*map)(config_t *cfg, checkpoint_t *cp);
-    // Re-project the restored "tnt" checkpoint part onto the page table.
-    void (*board_restored)(config_t *cfg);
+    // Its block was just loaded: mark what it derives stale (the decode)
+    void (*loaded)(config_t *cfg);
     // Bus reset: power-on registers, right after Hammerhead's.
     void (*reset)(config_t *cfg);
 } tnt_mc_ops_t;
@@ -178,9 +178,7 @@ typedef struct tnt_video_ops {
     // (NULL: none), written and read in that order.
     void (*save)(struct tnt_state *st, checkpoint_t *cp);
     void (*load)(struct tnt_state *st, checkpoint_t *cp);
-    // Rebuild the derived views (page table, display descriptor) from the
-    // restored "tnt.av" part.
-    void (*restored)(config_t *cfg);
+    void (*refresh)(config_t *cfg); // derive the display descriptor from the registers (after a load)
     void (*teardown)(config_t *cfg);
     void (*host_vbl)(config_t *cfg); // the host frame: re-composite, mark the frame dirty
     // substrate.display: the board's own raster, for video that is no slot
@@ -494,8 +492,8 @@ typedef struct tnt_mc_state {
 // The floppy controller's object: the shared SWIM3 model behind Grand
 // Central +$15000, fed by DBDMA channel 1 through the shared byte ring and
 // port (runtime/swim3_dbdma.c).  The chip's prefix and the ring are plain
-// data, checkpointed; the chip's pointer tail is re-bound after a restore
-// (tnt_swim3_bind), the port's wiring at init.
+// data, checkpointed; the chip's pointer tail is bound once when the
+// machine is built (tnt_swim3_bind), the port's wiring at init.
 typedef struct tnt_fdc {
     swim3_t swim3;
     swim3_dbdma_t fdport;
@@ -552,6 +550,9 @@ typedef struct tnt_state {
     struct scsi *fw_bus[2]; // the Network Servers' fast/wide buses, machine.scsi and .scsi2 (NULL elsewhere)
     uint8_t *vram; // TNT_VRAM_SIZE host buffer (bank 2 at +$200000)
     struct display display; // scanout descriptor (display.h)
+    // The descriptor is derived from the video's registers: a load of them
+    // marks it stale, and the next reader derives it (tnt_display_fresh)
+    bool display_stale;
     rgba8_t clut_view[256]; // materialized CLUT for the renderer
     uint8_t dac_view[3][256]; // the RaDACal table per channel, for the direct-colour modes
     uint8_t *blank; // black stub presented while the raster is blanked
@@ -733,9 +734,9 @@ void tnt_awacs_write32(config_t *cfg, uint32_t offset, uint32_t value);
 
 // === swim3.c (tnt) ==========================================================
 // The floppy: Grand Central +$15000 on $10 centres, interrupt 19, DBDMA
-// channel 1.  init attaches the channel port; bind (after floppy_init and
-// after a restore) points the shared model at the drive, the scheduler and
-// the DBDMA movers; register_events at construction.
+// channel 1.  init attaches the channel port; bind (in connect) points the
+// shared model at the drive, the scheduler and the DBDMA movers;
+// register_events at construction.
 void tnt_swim3_init(config_t *cfg);
 
 void tnt_scc_dma_init(config_t *cfg); // attach the ESCC's four DBDMA ports (after dbdma_init)
@@ -871,6 +872,10 @@ value_t tnt_control_attr_depth_set(struct object *self, const struct member *m, 
 void tnt_gc_pulse_event(config_t *cfg, int n);
 // Recompute ((events | levels) & mask) and drive the CPU external line.
 void tnt_gc_recompute(config_t *cfg);
+// The consistency pass's check of the CPU's interrupt input (consistency.h).
+bool tnt_gc_irq_consistent(void *ctx, char *why, size_t n);
+// Derive the display descriptor if a load marked it stale.
+void tnt_display_fresh(config_t *cfg);
 // Pull the battery: the store goes back to what a new board carries
 // (tnt.c; blank on the Network Server).
 void tnt_nvram_clear(config_t *cfg);

@@ -159,6 +159,21 @@ void tnt_gc_recompute(config_t *cfg) {
     ppc_set_ext_irq(cfg->ppc, line);
 }
 
+// The consistency pass's invariant (consistency.h): the CPU's latched
+// external-interrupt level is the one the saved interrupt block drives.
+bool tnt_gc_irq_consistent(void *ctx, char *why, size_t n) {
+    config_t *cfg = ctx;
+    tnt_state_t *st = tnt_st(cfg);
+    if (!st || !st->gc || !cfg->ppc)
+        return true;
+    tnt_gc_t *gc = st->gc;
+    bool want = gc->int_mode1 ? (gc->int_latch & gc->int_mask) != 0 : (gc->int_events & gc->int_mask) != 0;
+    if (ppc_ext_irq(cfg->ppc) == want)
+        return true;
+    snprintf(why, n, "Grand Central drives %d, the CPU's input is %d", want, !want);
+    return false;
+}
+
 // An enabled source edge sets the mode-1 output latch.
 static void gc_edge(tnt_gc_t *gc, uint32_t bit) {
     gc->int_events |= bit;

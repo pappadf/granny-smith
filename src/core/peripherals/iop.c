@@ -350,6 +350,8 @@ void iop_set_bypass_port(iop_t *iop, const reg_port8_t *port, void *chip) {
         return;
     iop->bypass_port = port;
     iop->bypass_device = chip;
+    if (chip && iop->behavior->on_bind)
+        iop->behavior->on_bind(iop);
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
@@ -377,12 +379,10 @@ iop_t *iop_init(iop_kind_t kind, iop_irq_fn irq_cb, void *context, struct schedu
 }
 
 // Load a saved IOP over one as built (and bound to its front-side chip):
-// one blob mirroring iop_checkpoint, host_irq included, then the behaviour's
-// own fix-ups (the SCC IOP's LocalTalk divert on the chip).
+// one blob mirroring iop_checkpoint, host_irq included.  What the behaviour
+// hangs off the chip is static wiring (on_bind), whose state is the blob's.
 void iop_load(iop_t *iop, checkpoint_t *checkpoint) {
     checkpoint_load_prefix(checkpoint, iop, iop_t);
-    if (iop->behavior->on_restore)
-        iop->behavior->on_restore(iop);
 }
 
 // See iop.h.

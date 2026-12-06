@@ -65,7 +65,8 @@ void ppc_core_construct(config_t *cfg, struct object *machine, const ppc_core_op
     // No 68k MMU owns this machine's page table: host-backed regions are
     // filled through the family's own page filler
     memory_map_set_host_fill(cfg->memory_map, o->fill_page);
-    // The board's straps rewrite what a restore just loaded with the same values
+    // The board's straps: construction parameters of the CPU (a load reads its
+    // registers over them, and the straps stay outside its block)
     if (o->set_identity)
         ppc_set_identity(cfg->ppc, o->pvr, o->hid1);
     ppc_bind_time(cfg->ppc, cfg->scheduler, cfg->machine->freq, o->tb_hz);

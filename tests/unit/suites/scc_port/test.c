@@ -45,6 +45,11 @@ void system_write_checkpoint_data_loc(checkpoint_t *cp, const void *data, size_t
     (void)tag;
     (void)cp, (void)data, (void)size, (void)file, (void)line;
 }
+// A load that rejects what it read flags the checkpoint (scc_load)
+void checkpoint_set_error(checkpoint_t *cp) {
+    (void)cp;
+}
+
 void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, const char *tag, const char *file,
                                      int line) {
     (void)tag;
@@ -251,7 +256,7 @@ TEST(test_ready_line_follows_output) {
     char path[64];
     scratch_path(path, sizeof(path));
     scc_t *scc = make_async();
-    scc_set_port_ready_line(scc, 0, SCC_PIN_SYNC, true);
+    scc_wire_port_ready(scc, 0, SCC_PIN_SYNC, true, true);
     ASSERT_TRUE(!(rd(scc, CH_A_CTL, 0) & RR0_SYNC));
     ASSERT_TRUE(scc_set_output(scc, 0, path));
     ASSERT_TRUE(rd(scc, CH_A_CTL, 0) & RR0_SYNC);
@@ -294,31 +299,44 @@ TEST(test_reset_tx_pending_holds_until_next_char) {
     scc_delete(scc);
 }
 
-// A device plugged into a port hears the channel's asynchronous bytes --
-// beside an output file, if both are attached -- and nothing in SDLC mode.
+// The port peer (a printer, joined to both ports) hears the asynchronous
+// bytes of the port it is present on -- beside an output file, if both are
+// attached -- and nothing in SDLC mode.  Its presence and readiness are two
+// lines per port, whose levels the chip keeps (its saved copies).
 static uint8_t g_dev_bytes[16];
 static int g_dev_n;
-static void dev_tx(void *ctx, uint8_t byte) {
+static unsigned g_dev_port;
+static void dev_tx(void *ctx, unsigned int ch, uint8_t byte) {
     (void)ctx;
+    g_dev_port = ch;
     if (g_dev_n < (int)sizeof(g_dev_bytes))
         g_dev_bytes[g_dev_n++] = byte;
 }
-static const scc_port_device_t test_device = {.name = "testdev", .tx_byte = dev_tx};
+static const char *dev_name(void *ctx, unsigned int ch) {
+    (void)ctx;
+    (void)ch;
+    return "testdev";
+}
+static const scc_port_peer_t test_peer = {.name = dev_name, .tx_byte = dev_tx};
 
 TEST(test_device_hears_async_bytes) {
     scc_t *scc = make_async();
     g_dev_n = 0;
-    scc_attach_port_device(scc, 0, &test_device, NULL);
-    ASSERT_TRUE(scc_port_device(scc, 0) == &test_device);
+    scc_set_port_peer(scc, &test_peer, NULL);
+    send_a(scc, 0x20); // not present on port A yet: nothing heard
+    ASSERT_EQ_INT(g_dev_n, 0);
+    scc_port_present_in(scc_port_rx(scc, 0), true);
+    ASSERT_TRUE(*scc_port_present_copy(scc, 0));
     send_a(scc, 0x1B);
     send_a(scc, 0x45);
     ASSERT_EQ_INT(g_dev_n, 2);
     ASSERT_EQ_INT(g_dev_bytes[1], 0x45);
+    ASSERT_EQ_INT(g_dev_port, 0);
     wr(scc, CH_A_CTL, 4, 0x20); // SDLC: not for a device
     send_a(scc, 0x7E);
     ASSERT_EQ_INT(g_dev_n, 2);
-    scc_attach_port_device(scc, 0, NULL, NULL);
-    ASSERT_TRUE(scc_port_device(scc, 0) == NULL);
+    scc_port_present_in(scc_port_rx(scc, 0), false);
+    ASSERT_TRUE(!*scc_port_present_copy(scc, 0));
     scc_delete(scc);
 }
 
@@ -328,7 +346,8 @@ TEST(test_device_hears_async_bytes) {
 TEST(test_local_loopback_stays_off_the_line) {
     scc_t *scc = make_async();
     g_dev_n = 0;
-    scc_attach_port_device(scc, 0, &test_device, NULL);
+    scc_set_port_peer(scc, &test_peer, NULL);
+    scc_port_present_in(scc_port_rx(scc, 0), true);
     wr(scc, CH_A_CTL, 14, 0x10); // local loopback
     send_a(scc, 0xFE);
     ASSERT_EQ_INT(g_dev_n, 0);
@@ -337,29 +356,39 @@ TEST(test_local_loopback_stays_off_the_line) {
     send_a(scc, 0x41);
     ASSERT_EQ_INT(g_dev_n, 1);
     ASSERT_EQ_INT(g_dev_bytes[0], 0x41);
-    scc_attach_port_device(scc, 0, NULL, NULL);
+    scc_port_present_in(scc_port_rx(scc, 0), false);
     scc_delete(scc);
 }
 
-// The wired ready line follows the device's ready state; unwiring leaves the
-// input undriven and not asserted.
+// The wired ready input follows the peer's lines: not driven with nothing on
+// the cable (a Mac's wiring), not ready while present and not ready, ready
+// while ready; the peer leaving leaves the input undriven and not asserted.
 TEST(test_ready_line_follows_device) {
     scc_t *scc = make_async();
-    scc_set_port_ready_line(scc, 0, SCC_PIN_SYNC, true);
-    scc_attach_port_device(scc, 0, &test_device, NULL);
-    ASSERT_TRUE(!(rd(scc, CH_A_CTL, 0) & RR0_SYNC)); // a device starts not ready
-    scc_port_device_ready(scc, 0, true);
-    ASSERT_TRUE(rd(scc, CH_A_CTL, 0) & RR0_SYNC);
-    scc_port_device_ready(scc, 0, false);
-    ASSERT_TRUE(!(rd(scc, CH_A_CTL, 0) & RR0_SYNC));
-    // A Mac's wiring: CTS, not asserted when ready
-    scc_set_port_ready_line(scc, 0, SCC_PIN_CTS, false);
+    scc_set_port_peer(scc, &test_peer, NULL);
+    // A Mac's wiring: CTS, not asserted when ready, undriven when empty
+    scc_wire_port_ready(scc, 0, SCC_PIN_CTS, false, false);
+    ASSERT_TRUE(!(rd(scc, CH_A_CTL, 0) & RR0_CTS)); // nothing on the cable
+    scc_port_present_in(scc_port_rx(scc, 0), true);
+    ASSERT_TRUE(rd(scc, CH_A_CTL, 0) & RR0_CTS); // present, not ready
+    scc_port_ready_in(scc_port_rx(scc, 0), true);
+    ASSERT_TRUE(!(rd(scc, CH_A_CTL, 0) & RR0_CTS));
+    scc_port_ready_in(scc_port_rx(scc, 0), false);
     ASSERT_TRUE(rd(scc, CH_A_CTL, 0) & RR0_CTS);
-    scc_port_device_ready(scc, 0, true);
-    ASSERT_TRUE(!(rd(scc, CH_A_CTL, 0) & RR0_CTS));
-    scc_port_device_ready(scc, 0, false);
-    scc_unwire_port_ready_line(scc, 0);
-    ASSERT_TRUE(!(rd(scc, CH_A_CTL, 0) & RR0_CTS));
+    scc_port_present_in(scc_port_rx(scc, 0), false);
+    ASSERT_TRUE(!(rd(scc, CH_A_CTL, 0) & RR0_CTS)); // undriven again
+    scc_delete(scc);
+    // The Lisa's Serial A: SYNC, asserted when ready, driven when empty
+    scc = make_async();
+    scc_set_port_peer(scc, &test_peer, NULL);
+    scc_wire_port_ready(scc, 0, SCC_PIN_SYNC, true, true);
+    ASSERT_TRUE(!(rd(scc, CH_A_CTL, 0) & RR0_SYNC)); // a device starts not ready
+    scc_port_present_in(scc_port_rx(scc, 0), true);
+    scc_port_ready_in(scc_port_rx(scc, 0), true);
+    ASSERT_TRUE(rd(scc, CH_A_CTL, 0) & RR0_SYNC);
+    ASSERT_TRUE(*scc_port_ready_copy(scc, 0));
+    scc_port_ready_in(scc_port_rx(scc, 0), false);
+    ASSERT_TRUE(!(rd(scc, CH_A_CTL, 0) & RR0_SYNC));
     scc_delete(scc);
 }
 

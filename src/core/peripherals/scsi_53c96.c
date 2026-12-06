@@ -103,17 +103,17 @@ struct scsi_53c96 {
     bool int_line; // INT output level
     bool sel_enabled; // enable selection/reselection latch
 
-    uint32_t clock_hz; // chip clock (time-out scaling)
-
     // Active DMA transfer through the pseudo-DMA aperture
     uint8_t xfer_mode; // XFER_* below
     uint32_t counter_live; // live byte counter (0 write = 65536)
     uint32_t xfer_residual; // bytes held back in the FIFO at INT time (odd = 1)
     uint8_t xfer_int_done; // completion INT already posted for this transfer
     uint8_t msg_skip; // ATN message bytes of a DMA select still to come through the aperture
-    bool bus_master; // a DMA engine, not the CPU, drains the aperture (no FIFO residual)
 
+    // ---- not saved: construction parameters and wiring ----
     struct scheduler *sched;
+    uint32_t clock_hz; // chip clock (time-out scaling), the board's
+    bool bus_master; // a DMA engine, not the CPU, drains the aperture (no FIFO residual)
     struct scsi *bus; // bus/target model (NULL until attached)
     line_t irq; // the INT output (a computed line: int_line), its receiver the board
 };
@@ -168,54 +168,33 @@ static void post_interrupt(scsi_53c96_t *c, uint8_t bits) {
     set_int(c, true);
 }
 
-// Selection time-out event: no target responded to a select sequence.
-// The chip disconnects and raises the Disconnect interrupt (ch. 5, select
-// sequences: "if the target does not respond within the time-out period").
-static void select_timeout_cb(void *source);
-
-// Scheduler thunk for the no-bus case above.
-static void busless_select_timeout_event(void *source, uint64_t data) {
-    (void)data;
-    select_timeout_cb(source);
-}
-
-static void select_timeout_cb(void *source) {
-    scsi_53c96_t *c = (scsi_53c96_t *)source;
+// Selection time-out: no target responded to a select sequence.  The bus
+// calls this, its parent's class operation, when its select_timeout event
+// fires (scsi_bus_arm_select_timeout).  The chip disconnects and raises the
+// Disconnect interrupt (ch. 5, select sequences: "if the target does not
+// respond within the time-out period").  The select it ends is the one the
+// chip's own `command` register names.
+static void select_timed_out(void *chip) {
+    scsi_53c96_t *c = (scsi_53c96_t *)chip;
     LOG(3, "select timeout fires (dest=%u)", c->dest_id);
     c->seq_step = 0; // no progress through the selection algorithm
     post_interrupt(c, IR_DISCONNECT);
 }
+
+static const scsi_controller_ops_t ncr53c96_controller_ops = {.select_timed_out = select_timed_out};
 
 // Wait out the selection period, then report.
 //
 // The wait belongs to the bus -- every controller needs the same one, and
 // reporting synchronously inside the driver's own register write is a
 // defect.  The period and the reporting stay here, because those are this
-// chip's.
-//
-// The exception is a chip with NO bus attached, which is how the Power
-// Macintosh models its empty 53C94 chain (tnt.c attaches no bus at all, so
-// every select finds nothing).  There is no bus object to hold the event, so
-// the chip schedules it itself.  Losing this is what made the 7500 disk boot fail to
-// find a boot drive: the timeout simply never arrived and the driver's scan
-// never finished.
+// chip's.  Every chip has a bus, an empty one where nothing is cabled (the
+// Network Servers' 53C94, the 8100's fast 53CF96), so every select of an
+// absent target times out the same way.
 static uint64_t select_timeout_ns(scsi_53c96_t *c);
 
 static void arm_select_timeout(scsi_53c96_t *c) {
-    if (c->bus) {
-        scsi_bus_arm_select_timeout(c->bus, select_timeout_ns(c), select_timeout_cb, c);
-        return;
-    }
-    if (!c->sched) {
-        select_timeout_cb(c);
-        return;
-    }
-    uint64_t ns = select_timeout_ns(c);
-    remove_event(c->sched, busless_select_timeout_event, c);
-    if (ns != 0)
-        scheduler_new_cpu_event(c->sched, busless_select_timeout_event, c, 0, 0, ns);
-    else
-        scheduler_new_cpu_event(c->sched, busless_select_timeout_event, c, 0, 1, 0);
+    scsi_bus_arm_select_timeout(c->bus, select_timeout_ns(c));
 }
 
 // Selection time-out in nanoseconds: RV * 8192 * clock-conversion / clock
@@ -674,24 +653,17 @@ scsi_53c96_t *scsi_53c96_init(struct scheduler *sched, uint32_t clock_hz) {
     c->sched = sched;
     chip_reset(c);
     c->clock_hz = clock_hz;
-    // The selection time-out's scheduler event belongs to the bus now
-    // (scsi_bus_arm_select_timeout).  The one exception is a chip with no bus
-    // attached -- the Power Macintosh's empty 53C94 chain -- which still needs
-    // an event type of its own.
-    if (sched)
-        scheduler_new_event_type(sched, "53c96", c, "select_timeout", busless_select_timeout_event);
+    // The selection time-out is the bus's event (scsi_bus_arm_select_timeout)
     return c;
 }
 
+// Read straight into the chip: the block stops before `sched`, so the
+// pointers and the board's parameters (the clock, bus_master) stay as built.
+// Nothing is normalised: a transfer in flight resumes at the next aperture
+// access or pump step, from xfer_mode, counter_live, the FIFO and the bus's
+// buffer.
 void scsi_53c96_load(scsi_53c96_t *c, checkpoint_t *cp) {
-    // Read straight into the chip: the block stops before `sched`, so the
-    // pointers stay as built.  The machine's clock wins over whatever the
-    // checkpoint carried: it is a property of the board this chip is built
-    // into, not of the saved session.
-    uint32_t clock_hz = c->clock_hz;
     checkpoint_load_prefix(cp, c, scsi_53c96_t);
-    c->clock_hz = clock_hz;
-    c->xfer_mode = XFER_IDLE; // a mid-transfer restore is not modelled
 }
 
 void scsi_53c96_delete(scsi_53c96_t *c) {
@@ -704,8 +676,6 @@ void scsi_53c96_delete(scsi_53c96_t *c) {
     // cancelled through the bus: an event outliving its source is the class of
     // bug this destructor exists to avoid.
     scsi_bus_cancel_select_timeout(c->bus);
-    if (c->sched)
-        remove_event(c->sched, busless_select_timeout_event, c);
     free(c);
 }
 
@@ -746,13 +716,7 @@ void scsi_53c96_attach_bus(scsi_53c96_t *c, struct scsi *bus) {
     if (!c)
         return;
     c->bus = bus;
-    // The chip's own event type is named for the bus it drives, so two
-    // chips' never share a name (scheduler events are keyed by name).
-    if (c->sched && bus) {
-        char path[64];
-        snprintf(path, sizeof path, "%s.controller", scsi_bus_path(bus));
-        scheduler_new_event_type(c->sched, path, c, "select_timeout", busless_select_timeout_event);
-    }
+    scsi_set_controller(bus, c, &ncr53c96_controller_ops); // the bus's parent
 }
 
 // ============================================================================

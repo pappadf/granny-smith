@@ -58,7 +58,8 @@ typedef struct new_age_backend {
 // === Chip state ==============================================================
 
 // Plain data first — the board checkpoints the struct positionally up to
-// `fd` and re-binds the pointer tail with new_age_bind() after a restore.
+// `fd`; the pointer tail is bound once when the machine is built
+// (new_age_bind).
 typedef struct new_age {
     // --- host interface (command / execution / result phases) ---
     uint8_t phase; // na_phase_t (new_age.c)

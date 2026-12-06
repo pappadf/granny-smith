@@ -1611,7 +1611,6 @@ static void iifx_connect(struct object *self, config_t *cfg) {
     iop_set_irq(st->swim_iop, iifx_swim_iop_irq, cfg);
     iop_set_bypass_port(st->swim_iop, &floppy_reg_port, st->floppy);
     rtc_set_via(st->core.rtc, st->core.via1);
-    machine_part_redrive_vias(cfg, checkpoint, st->core.via1, NULL);
     machine_irq_cold_reset(cfg, checkpoint);
 }
 

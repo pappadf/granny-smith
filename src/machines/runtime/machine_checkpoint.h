@@ -54,7 +54,6 @@ void machine_serial_connect(struct config *cfg, struct object *machine, struct s
 // and then of `second` (may be NULL): the 68030 boards' VIAs.  (The PMMU is
 // the CPU's, machine.cpu.mmu, with a block of its own; nothing a build does
 // fills the fast-path arrays, so the order against it is immaterial.)
-void machine_part_redrive_vias(struct config *cfg, checkpoint_t *cp, struct via *first, struct via *second);
 
 // The machine's image list (checkpoint_images.h): read it on a restore,
 // before the devices that reference it, and register it.

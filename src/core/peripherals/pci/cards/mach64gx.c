@@ -3373,50 +3373,21 @@ static void mach64_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     mach64_ckpt_t c;
     system_read_checkpoint_data(cp, &c, sizeof(c));
     MACH64_STAGE_FIELDS(CP_STAGE_IN, &c, m);
-    // A checkpoint taken on a 4 MB card must not be restored into a 2 MB
-    // buffer: resize rather than truncate the stream.  The card is built from
-    // the STAGED options (`pci_option="vram=2m"`) and the stream is replayed
-    // into it afterwards, so the two sizes really can differ.
-    //
-    // All THREE buffers move together.  `blank` and `compose` are sized to
-    // vram_size in the factory, and that is what makes them adequate: every
-    // scan is bounded by vram_size, so a buffer of that size can always hold
-    // one.  Growing `vram` alone broke the invariant and turned the very next
-    // mach64_update() -- which this function calls below -- into a 2 MB heap
-    // WRITE overflow, twice over: memcpy into `compose` in mach64_compose and
-    // memset of `blank` here.
+    // The VRAM size is a construction parameter (the card's `vram=` option,
+    // from the description): a block from a card of another size is not this
+    // card's, and the restore fails -- nothing is resized to fit it.
     if (c.vram_size != m->vram_size) {
-        uint8_t *v = (uint8_t *)calloc(1, c.vram_size);
-        uint8_t *b = (uint8_t *)calloc(1, c.vram_size);
-        uint8_t *comp = (uint8_t *)calloc(1, c.vram_size);
-        if (v && b && comp) {
-            free(m->vram);
-            free(m->blank);
-            free(m->compose);
-            m->vram = v;
-            m->blank = b;
-            m->compose = comp;
-            m->vram_size = c.vram_size;
-        } else {
-            // Out of memory: keep the card exactly as it was.  The read below
-            // then asks for the staged size against a block holding
-            // c.vram_size, and every checkpoint format size-tags its blocks
-            // and fails the restore on a mismatch -- so this ends as a loud
-            // failed restore, which is the right answer.  Say why here, since
-            // the size-mismatch message alone would not mention the OOM.
-            free(v);
-            free(b);
-            free(comp);
-            LOG(0,
-                "Mach64: restore: out of memory resizing VRAM %u -> %u bytes; the restore will fail rather than "
-                "truncate",
-                m->vram_size, c.vram_size);
-        }
+        LOG(0, "Mach64: restore: checkpoint VRAM is %u bytes, this card has %u", c.vram_size, m->vram_size);
+        checkpoint_set_error(cp);
+        return;
     }
     system_read_checkpoint_data(cp, m->vram, m->vram_size);
+    // The card's own derived views, from what was just read
     mach64_refresh_clut(m);
     mach64_update(m);
-    mach64_irq_sync(m);
+    // Its interrupt line's level, restored silently from the registers that
+    // drive it: the interrupt controller holds its own copy of the source
+    m->irq_active = CRTC_INT_ENABLE_FOR(m->reg[DW_CRTC_INT_CNTL]);
 }
 
 static const pci_device_ops_t mach64_ops = {

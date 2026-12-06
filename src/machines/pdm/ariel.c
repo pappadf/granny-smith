@@ -187,6 +187,8 @@ void pdm_video_update(config_t *cfg) {
     v->display.clut_dirty = true;
 }
 
+static void video_fresh(config_t *cfg);
+
 static display_t *ariel_fb_resolve(void *owner) {
     return pdm_video_display((config_t *)owner);
 }
@@ -199,6 +201,8 @@ static uint64_t ariel_fb_base(void *owner) {
     pdm_state_t *st = cfg ? pdm_st(cfg) : NULL;
     if (!st)
         return 0;
+    if (st->video->blank)
+        video_fresh(cfg);
     return display_guest_addr(&st->video->display, ram_native_pointer(cfg->memory_map, 0),
                               memory_ram_size(cfg->memory_map), 0);
 }
@@ -230,10 +234,27 @@ void pdm_video_delete(pdm_video_t *v) {
     free(v);
 }
 
+// A load marked the descriptor stale: derive it from the registers now.
+static void video_fresh(config_t *cfg) {
+    pdm_video_t *v = pdm_st(cfg)->video;
+    if (!v->stale)
+        return;
+    v->stale = false;
+    pdm_video_update(cfg);
+    v->display.response_dirty = true;
+}
+
+void pdm_video_mark_stale(config_t *cfg) {
+    pdm_state_t *st = cfg ? pdm_st(cfg) : NULL;
+    if (st && st->video)
+        st->video->stale = true;
+}
+
 display_t *pdm_video_display(config_t *cfg) {
     pdm_state_t *st = pdm_st(cfg);
     if (!st || !st->video || !st->video->blank)
         return NULL;
+    video_fresh(cfg);
     // Nothing plugged into the HDI-45: the machine has no built-in screen
     // to present.  Returning NULL is what lets system_display() fall
     // through to the NuBus primary display, so a seated card becomes the

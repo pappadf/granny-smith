@@ -274,6 +274,7 @@ static struct display *tnt_plat_display(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
     if (!st || !st->blank)
         return NULL;
+    tnt_display_fresh(cfg);
     return &st->display;
 }
 
@@ -630,6 +631,8 @@ static display_t *plat_fb_resolve(void *owner) {
 static uint64_t plat_fb_base(void *owner) {
     config_t *cfg = (config_t *)owner;
     tnt_state_t *st = tnt_st(cfg);
+    if (st->blank)
+        tnt_display_fresh(cfg);
     return display_guest_addr(&st->display, st->vram, plat_vram_size(cfg), PLAT_VRAM_BASE);
 }
 
@@ -690,24 +693,23 @@ static int plat_map(config_t *cfg, checkpoint_t *cp) {
 }
 
 // Platinum's chip state rides the "tnt.av" part after Control's block.
+// The chip state: everything before the DIMM inventory and the monitor
+// strap, which are construction data (tnt_platinum_t).
 static void plat_save(tnt_state_t *st, checkpoint_t *cp) {
-    CP_FIELD(system_write_checkpoint_data, cp, *st->plat);
+    system_write_checkpoint_data(cp, st->plat, offsetof(tnt_platinum_t, bank_size));
 }
 
-// Restore the chip state, keeping what is construction data: the DIMM
-// inventory (the remap points page entries at ram + bank_host_off) and the
-// monitor strap, both kept from the build like Hammerhead's and Control's.
+// Restore the chip state.  The decode and the VRAM pages it owns follow the
+// registers just read (its own regions, one-machine-model §6.3); the display
+// descriptor derived from them is stale.
 static void plat_load(tnt_state_t *st, checkpoint_t *cp) {
-    tnt_platinum_t built = *st->plat;
-    CP_FIELD(system_read_checkpoint_data, cp, *st->plat);
-    memcpy(st->plat->bank_size, built.bank_size, sizeof st->plat->bank_size);
-    memcpy(st->plat->bank_host_off, built.bank_host_off, sizeof st->plat->bank_host_off);
-    st->plat->mon_grounded = built.mon_grounded;
+    system_read_checkpoint_data(cp, st->plat, offsetof(tnt_platinum_t, bank_size));
+    tnt_plat_remap(system_running());
+    st->display_stale = true;
 }
 
-// After the "tnt.av" part: the restored bank bases and display registers.
-static void plat_restored(config_t *cfg) {
-    tnt_plat_remap(cfg);
+// The display descriptor from the registers (a reader's, after a load).
+static void plat_refresh(config_t *cfg) {
     tnt_plat_update(cfg);
 }
 
@@ -728,7 +730,7 @@ const tnt_video_ops_t tnt_platinum_video_ops = {
     .dac_write = tnt_plat_dac_write,
     .save = plat_save,
     .load = plat_load,
-    .restored = plat_restored,
+    .refresh = plat_refresh,
     .teardown = tnt_plat_teardown,
     .host_vbl = tnt_plat_host_vbl,
     .display = tnt_plat_display,

@@ -90,15 +90,15 @@ struct av_civic {
     ramdac_seq_t seb; // CLUT address register and the phase within the R,G,B,A quad
     uint8_t seb_pcbr; // Pixel Bus Control Register
     uint8_t clk_reg[3]; // Endeavor M/N/Clk latches
-    // The monitor strapped on the sense lines (the build's built-in monitor,
-    // restored with the rest): 6 = Hi-Res 640x480, 7 = nothing connected.
-    uint8_t sense;
     // Out of /RESET the timing generator has sync off: VRAM is not scanned
     // until the ROM writes Enable = 1 (av_civic_reset).
     bool blanked;
 
-    // --- pointers (not checkpointed) ---
+    // --- pointers and construction parameters (not checkpointed) ---
     config_t *cfg;
+    // The monitor strapped on the sense lines (the build's built-in
+    // monitor): 6 = Hi-Res 640x480, 7 = nothing connected.
+    uint8_t sense;
     uint8_t *vram; // 2 MB, host-owned
     uint8_t *compose; // 640x480 XRGB scanout while the video-in overlay is on
     display_t display;
@@ -736,22 +736,13 @@ void av_civic_cold(av_civic_t *cv) {
     display_blank_raster(&cv->display);
 }
 
-// Load a saved CIVIC over one as built: registers and VRAM, then the
-// outputs derived from them.
+// Load a saved CIVIC over one as built: registers and VRAM, then the views
+// of its own derived from them.  The shared slot line (vbl_flag || vdc_flag)
+// is the PSC's saved copy (sint_active): nothing is driven.
 void av_civic_load(av_civic_t *cv, checkpoint_t *cp) {
     checkpoint_load_prefix(cp, cv, av_civic_t);
     system_read_checkpoint_data(cp, cv->vram, AV_CIVIC_VRAM_SIZE);
     civic_update_display(cv);
-    // Two OUTPUTS derived from the state just loaded, neither of which is
-    // in the stream because neither is state.
-    //
-    // The shared slot line: vbl_flag / vdc_flag came back set, but nothing
-    // drove av_psc_slot_source, so a restored pending latch never reaches
-    // the PSC.  The note at the top of this file is explicit that the
-    // assertion "is not optional: without it the level-2 handler never
-    // runs, so no VBL tasks fire and the cursor never blinks" -- which is
-    // exactly the state a restore landed in.
-    civic_update_slot_line(cv);
     // The overlay composite: with the overlay active, civic_update_display
     // points display.bits at cv->compose, which is still zero from the
     // build -- a black frame until the next frame event.

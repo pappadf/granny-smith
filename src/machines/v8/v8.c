@@ -180,16 +180,16 @@ static void v8_apply_map_select(config_t *cfg) {
     v8_state_t *st = v8_st(cfg);
     if (!v8_board(cfg)->map_select)
         return;
-    bool map32 = (rbv_datab(st->devs.rbv) & V8_DATAB_MAP32) != 0;
     const m68k_board_desc_t *desc = &v8_ops(cfg)->desc;
     memory_bus_err_window_t bus_err = {.lo = desc->bus_err_lo, .hi = desc->bus_err_hi};
-    memory_map_set_cpu_decode(cfg->memory_map, map32 ? 0xFFFFFFFFu : 0x00FFFFFFu, bus_err);
+    memory_map_set_cpu_decode(cfg->memory_map, st->map32 ? 0xFFFFFFFFu : 0x00FFFFFFu, bus_err);
 }
 
-// RvDataB written: the map select may have changed.
+// RvDataB written: the board latches the map select and decodes by it.
 static void v8_datab_written(void *ctx, uint8_t value) {
-    (void)value;
-    v8_apply_map_select((config_t *)ctx);
+    config_t *cfg = ctx;
+    v8_st(cfg)->map32 = (value & V8_DATAB_MAP32) != 0;
+    v8_apply_map_select(cfg);
 }
 
 // Split the configured total into the SIMM bank and the soldered RAM and lay
@@ -332,16 +332,17 @@ static void part_save_v8(void *obj, checkpoint_t *cp) {
     uint8_t armed = st->overlay.armed ? 1 : 0;
     system_write_checkpoint_data(cp, &armed, 1);
     system_write_checkpoint_data(cp, &st->ram_exp, 1);
+    uint8_t map32 = st->map32 ? 1 : 0;
+    system_write_checkpoint_data(cp, &map32, 1);
+    // The RAM decode in force (the size bits it was decoded from): what the
+    // board decodes by, which the overlay's drop set
+    uint8_t decoded[2] = {st->ram_decoded ? 1 : 0, st->ram_decoded_exp};
+    system_write_checkpoint_data(cp, decoded, sizeof decoded);
     if (st->pcb_hidden)
         system_write_checkpoint_data(cp, st->pcb_hidden, st->pcb_size - (V8_RAM_SPACE - 8 * MB));
     if (v8_ops(cfg)->checkpoint)
         v8_ops(cfg)->checkpoint(cfg, cp);
     v8_video_checkpoint(cfg, cp);
-}
-
-// The map RvDataB selects, as a build step (machine_part_step).
-static void v8_map_select_step(void *ctx) {
-    v8_apply_map_select((config_t *)ctx);
 }
 
 // Load the board's block over the board as built.
@@ -351,13 +352,23 @@ static void part_load_v8(void *obj, checkpoint_t *cp) {
     uint8_t armed = 1;
     system_read_checkpoint_data(cp, &armed, 1);
     system_read_checkpoint_data(cp, &st->ram_exp, 1);
+    uint8_t map32 = 0;
+    system_read_checkpoint_data(cp, &map32, 1);
+    st->map32 = map32 != 0;
+    uint8_t decoded[2] = {0, 0};
+    system_read_checkpoint_data(cp, decoded, sizeof decoded);
+    st->ram_decoded = decoded[0] != 0;
+    st->ram_decoded_exp = decoded[1];
     if (st->pcb_hidden)
         system_read_checkpoint_data(cp, st->pcb_hidden, st->pcb_size - (V8_RAM_SPACE - 8 * MB));
     if (v8_ops(cfg)->restore)
         v8_ops(cfg)->restore(cfg, cp);
     v8_video_restore(cfg, cp);
-    if (!armed)
-        m68k_board_overlay_drop(&st->overlay);
+    // The board's own decode follows what was just read: the overlay's pages
+    // and the RAM space are stale, and the CPU decode follows the map latch
+    m68k_board_overlay_loaded(&st->overlay, armed != 0);
+    memory_decode_changed(cfg->memory_map, 0, SONORA_RAM_SPACE > V8_RAM_SPACE ? SONORA_RAM_SPACE : V8_RAM_SPACE);
+    v8_apply_map_select(cfg);
 }
 
 // ============================================================
@@ -401,7 +412,6 @@ static void *v8_construct(struct object *self, const void *params, config_t *cfg
     (void)params;
     const v8_board_t *b = v8_board(cfg);
     const v8_chip_ops_t *ops = v8_ops(cfg);
-    checkpoint_t *cp = machine_build_checkpoint();
     v8_state_t *st = calloc(1, sizeof(*st));
     if (!st) {
         LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
@@ -453,16 +463,16 @@ static void *v8_construct(struct object *self, const void *params, config_t *cfg
     v8_io_bind(cfg);
     ops->memory_layout_init(cfg);
 
-    // The map RvDataB selects (loaded, or its reset value), once the board's
-    // block and the pseudo-VIA2's have loaded
-    machine_part_step(cfg, cp, v8_map_select_step, cfg);
+    // The map RvDataB selects at its reset value (a load replaces the latch)
+    st->map32 = (rbv_datab(st->devs.rbv) & V8_DATAB_MAP32) != 0;
+    v8_apply_map_select(cfg);
     board_io_validate(&st->io, cfg->machine->id);
     cfg->debugger = debug_init();
     return st;
 }
 
-// The 68k core's wiring with the decoder's VIA1 handlers; VIA1 re-driven once
-// a restore has loaded everything; the cold-boot IRQ/IPL state.
+// The 68k core's wiring with the decoder's VIA1 handlers; the cold-boot
+// IRQ/IPL state.
 static void v8_connect(struct object *self, config_t *cfg) {
     (void)self;
     checkpoint_t *cp = machine_build_checkpoint();
@@ -470,7 +480,6 @@ static void v8_connect(struct object *self, config_t *cfg) {
                             &(m68k_board_wiring_t){.via1_output = v8_via1_output, .via1_shift_out = v8_via1_shift_out});
     v8_state_t *st = v8_st(cfg);
     rbv_board_connect(cfg, &st->devs, st->core.via1, st->core.rtc);
-    machine_part_redrive_vias(cfg, cp, st->core.via1, NULL);
     machine_irq_cold_reset(cfg, cp);
 }
 

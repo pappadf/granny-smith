@@ -15,6 +15,7 @@
 #include "m68k_board.h"
 #include "m68k_board_overlay.h"
 #include "memory.h" // memory_interface_t
+#include "slot_irq.h"
 #include "system_internal.h"
 
 #include <stdbool.h>
@@ -52,6 +53,7 @@ typedef struct glue_state {
     // knows nothing about -- which is why the bus's `umbrella_edge` was the
     // wrong abstraction.  Saved with the board (glue_board).
     uint8_t slot_pa_mask;
+    slot_irq_check_t slot_check; // the consistency pass's view of it (slot_irq.h)
 
     bool soft_power_armed; // IIcx soft-power detect (unused on se30/iix)
 

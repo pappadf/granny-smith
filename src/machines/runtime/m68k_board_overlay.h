@@ -111,6 +111,10 @@ void m68k_board_overlay_arm(m68k_board_overlay_t *ov);
 // Idempotent.
 void m68k_board_overlay_drop(m68k_board_overlay_t *ov);
 
+// A load of the owner's block put the overlay in state `armed`: its decode
+// is marked stale, and no change hook runs.
+void m68k_board_overlay_loaded(m68k_board_overlay_t *ov, bool armed);
+
 // FOLLOW_LINE: the board's Overlay line changed -- arm while it is high, drop
 // when it falls.  No-op while the level is unchanged.
 void m68k_board_overlay_set_line(m68k_board_overlay_t *ov, bool on);
