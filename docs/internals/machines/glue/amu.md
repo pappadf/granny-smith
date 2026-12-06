@@ -20,9 +20,9 @@ this page is how the emulator models it.  The Address Management Unit is
 
 Nothing in the CPU knows about the Macintosh II.  The 68020 core and the
 851 are the CPU's ([cpu_68020.md](../../core/cpu/cpu_68020.md)):
-`m68k_board_build_mmu` gives a 68020 board with `mmu_kind = MMU_NONE` a
-state that is only the bus map (`MMU_PMMU_ABSENT`), so coprocessor ID 0
-answers nothing, and `MMU_68851` an 851.
+the CPU makes its MMU (`machine.cpu.mmu`) from the profile: a 68020 board
+with `mmu_kind = MMU_NONE` has none, so coprocessor ID 0 answers nothing,
+and `MMU_68851` an 851.
 
 ## 2. A model is a profile
 
@@ -80,7 +80,7 @@ address.
 
 The AMU is armed after the memory layout (`amu_arm`), so the saved entries
 are the finished 32-bit map.  It saves nothing in a checkpoint: a restore
-builds the 32-bit map and `machine_part_pmmu` re-drives VIA2, whose PB3
+builds the 32-bit map and `machine_part_redrive_vias` re-drives VIA2, whose PB3
 puts the AMU back in the mode it was in.
 
 ### 3.3 The cards' alias windows

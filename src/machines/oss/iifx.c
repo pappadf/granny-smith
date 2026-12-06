@@ -201,7 +201,6 @@ typedef struct iifx_state {
     iop_t *swim_iop;
 
     m68k_board_overlay_t overlay; // ROM at $00000000 until the first ROM-window access
-    mmu_state_t *mmu;
 
     // OSS-extension R/W backing store covering $50F1C000-$50F1FFFF
     // (16 KB).  Populated/probed by the IIfx ROM during POST.
@@ -219,6 +218,7 @@ typedef struct iifx_state {
     bool fmc_rom_invert; // current state of the FMC's invert flip-flop
     uint8_t *fmc_inverted_rom; // pre-computed ~ROM image; lazy-alloc'd in iifx_apply_fmc_rom_invert
     bool fmc_prev_bit3; // last observed OSS_ROM_CTRL bit 3 (for edge detection)
+    bool fmc_invert_spent; // the test mode has run its course since the last power-on
 
     // ── IIfx SCSI DMA controller state (Apple 343S0064-A spec) ──────
     //
@@ -341,9 +341,11 @@ static void iifx_trigger_vbl(config_t *cfg);
 //
 // ── MODEL ──────────────────────────────────────────────────────────
 //
-// State:  fmc_rom_invert  (bool, initially false at reset)
-// Toggle: each time OSS_ROM_CTRL bit 3 transitions 0→1, flip
-//         fmc_rom_invert.
+// State:  fmc_rom_invert, fmc_invert_spent  (both false at power-on)
+// Set:    the first 0→1 transition of OSS_ROM_CTRL bit 3 since power-on
+//         sets fmc_rom_invert.
+// Clear:  the next write with bit 3 clear clears it and sets
+//         fmc_invert_spent: no later transition sets it again.
 // Effect: when fmc_rom_invert is true, reads from
 //         $40008000-$4000FFFF (32 KB ROM-mirror page 1) return the
 //         BITWISE COMPLEMENT of the corresponding ROM bytes.
@@ -351,28 +353,33 @@ static void iifx_trigger_vbl(config_t *cfg);
 //
 // ── WALK-THROUGH FOR PHASE $90 ─────────────────────────────────────
 //
-//   $40802E50 (init): write $0D, bit 3 = 1.  Edge 0→1 → toggle.
+//   $40802E50 (init): write $0D, bit 3 = 1.  First edge 0→1 → set.
 //                     invert = true.  A3 reads = ~ROM.
 //   Loop 2:           A3 = ~ROM, NOT = ROM, write to A2.  RAM = ROM.
-//   $40842F04 BCLR:   bit 3 = 0.  NO toggle.  invert still true.
+//   $40842F04 BCLR:   bit 3 = 0.  Clear: invert = false, spent.
 //   Loop 3:           reads A2 = RAM = ROM.  No state change.
-//   $40842F2E BSET:   bit 3 = 1.  Edge 0→1 → toggle.  invert = false.
+//   $40842F2E BSET:   bit 3 = 1.  Spent: invert stays false.
 //                     A3 reads = ROM (normal).
 //   Loop 4:           A3 = ROM, A2 = RAM = ROM.  EQUAL.  PASS ✓
 //   Loop 5:           A3 = ROM, NOT = NOT(ROM), write to A2.
 //                     RAM = NOT(ROM).
-//   $40842F62 BCLR:   bit 3 = 0.  NO toggle.  invert still false.
+//   $40842F62 BCLR:   bit 3 = 0.  invert still false.
 //   Loop 6:           A3 = ROM, NOT(A3) = NOT(ROM), A2 = RAM
 //                     = NOT(ROM).  EQUAL.  PASS ✓
-//   $40842F96 BSET:   cleanup; toggle → invert = true again.
+//   $40842F96 BSET:   cleanup; invert stays false.
 //
-// Both comparisons hold.  D6 = 0.  Phase $90 succeeds.
+// Both comparisons hold.  D6 = 0.  Phase $90 succeeds, and the mirror
+// reads plain ROM from then on -- which A/UX, mapping the ROM through this
+// mirror, depends on.  (The earlier model toggled on every rising edge,
+// which left the invert on after the cleanup BSET; translated reads saw
+// plain ROM only because the PMMU kept a private copy of the ROM, which
+// is gone: the PMMU reads the page table.)
 //
 // ── CONSTRAINT (why this can't be observed except in the test) ─────
 //
 // The boot writes $0D to OSS_ROM_CTRL at $40802E50 very early in
-// POST init (bit 3 = 1 → first toggle, invert becomes true).
-// From that point, reads at $40008000-$4000FFFF return ~ROM.
+// POST init (bit 3 = 1 → invert becomes true).  From that point until
+// phase $90's first BCLR, reads at $40008000-$4000FFFF return ~ROM.
 //
 // This region is ROM-mirror page 1 (= ROM bytes at file offset
 // $8000-$FFFF).  The boot's instruction fetches happen at
@@ -383,15 +390,13 @@ static void iifx_trigger_vbl(config_t *cfg);
 //
 // ── PHYSICAL HYPOTHESIS (why Apple built it this way) ──────────────
 //
-// Likely an FMC manufacturing/diagnostic feature: a flip-flop on
-// the bit-3 line, toggled on the rising edge, drives a bank of
-// XOR gates between the ROM data path and the CPU data bus for
-// the $40008000-$4000FFFF window.  Apple's ROM POST then runs
-// phase $90 once per boot as a self-check that the FMC's flip-
-// flop and inverter logic are functional.
+// Likely an FMC manufacturing/diagnostic feature: a latch on the bit-3
+// line drives a bank of XOR gates between the ROM data path and the CPU
+// data bus for the $40008000-$4000FFFF window.  Apple's ROM POST then
+// runs phase $90 once per boot as a self-check that the FMC's latch and
+// inverter logic are functional.
 //
-// Used by the phase-$90 invert mechanism (toggled on each 0→1
-// transition of OSS_ROM_CTRL bit 3 in `iifx_oss_control()`).
+// Used by the phase-$90 invert mechanism (`iifx_oss_control()`).
 static void iifx_apply_fmc_rom_invert(config_t *cfg, bool enable) {
     iifx_state_t *st = iifx_st(cfg);
     uint32_t rom_size = cfg->machine->rom_size;
@@ -939,14 +944,14 @@ static void iifx_scsidma_pump(config_t *cfg) {
         // equivalent to a direct byte path for this caller.
         uint8_t byte;
         while (st->dma->count > 0 && scsi_pop_data_in_byte(scsi, &byte)) {
-            mmu_write_physical_uint8(st->mmu, iifx_scsidma_bus_addr(st->dma->addr), byte);
+            memory_phys_write8(iifx_scsidma_bus_addr(st->dma->addr), byte);
             st->dma->addr++;
             st->dma->count--;
         }
     } else if (phase == scsi_data_out) {
         // mem -> SCSI. Direct byte path, same reasoning as data-in.
         while (st->dma->count > 0) {
-            uint8_t byte = mmu_read_physical_uint8(st->mmu, iifx_scsidma_bus_addr(st->dma->addr));
+            uint8_t byte = memory_phys_read8(iifx_scsidma_bus_addr(st->dma->addr));
             scsi_push_data_out_byte(scsi, byte);
             st->dma->addr++;
             st->dma->count--;
@@ -1127,10 +1132,10 @@ static void iifx_oss_irq_changed(void *context) {
 //
 // Bit 3 of OSS_ROM_CTRL drives an FMC test mode used by phase $90 of
 // POST.  See the model + algebraic walk above iifx_apply_fmc_rom_invert().
-// Briefly: each 0 → 1 transition of bit 3 (BSETs that change the bit,
-// not BCLRs or no-change writes) toggles an internal FMC "ROM-mirror
-// invert" flag that makes reads from $40008000-$4000FFFF return the
-// bitwise complement of the corresponding ROM bytes.
+// Briefly: the first 0 → 1 transition of bit 3 after power-on sets an
+// internal FMC "ROM-mirror invert" flag that makes reads from
+// $40008000-$4000FFFF return the bitwise complement of the corresponding ROM
+// bytes; the next write that clears bit 3 clears it until the next power-on.
 static void iifx_oss_control(void *context, uint8_t value) {
     config_t *cfg = (config_t *)context;
     iifx_state_t *st = iifx_st(cfg);
@@ -1140,10 +1145,15 @@ static void iifx_oss_control(void *context, uint8_t value) {
             scheduler_stop(cfg->scheduler);
     }
     bool new_bit3 = (value & 0x08u) != 0;
-    if (new_bit3 && !st->fmc_prev_bit3) {
-        // 0 → 1 transition: toggle the FMC ROM-invert state.
-        st->fmc_rom_invert = !st->fmc_rom_invert;
-        iifx_apply_fmc_rom_invert(cfg, st->fmc_rom_invert);
+    if (new_bit3 && !st->fmc_prev_bit3 && !st->fmc_invert_spent && !st->fmc_rom_invert) {
+        // The first 0 → 1 transition since power-on: the invert comes on
+        st->fmc_rom_invert = true;
+        iifx_apply_fmc_rom_invert(cfg, true);
+    } else if (!new_bit3 && st->fmc_rom_invert) {
+        // Bit 3 cleared: the invert goes off, for good
+        st->fmc_rom_invert = false;
+        st->fmc_invert_spent = true;
+        iifx_apply_fmc_rom_invert(cfg, false);
     }
     st->fmc_prev_bit3 = new_bit3;
 }
@@ -1305,7 +1315,7 @@ static void iifx_memory_layout_init(config_t *cfg) {
 
     // Project card host regions (VRAM/declaration ROMs) plus their Mode-24
     // slot aliases into the page table (shared helper; see iicx.c).
-    mmu_host_regions_fill_pages(st->mmu, page_set_68k_lazy, /*mode24_alias*/ true);
+    memory_map_host_regions_fill(cfg->memory_map, page_set_68k_lazy, cfg->ram_size);
 
     m68k_board_overlay_arm(&st->overlay);
 }
@@ -1338,6 +1348,7 @@ static void iifx_power_on(config_t *cfg) {
         iifx_apply_fmc_rom_invert(cfg, false);
     }
     st->fmc_prev_bit3 = false;
+    st->fmc_invert_spent = false;
 }
 
 // Slot table for the six-slot IIfx NuBus cage.
@@ -1429,7 +1440,8 @@ static const class_desc_t iifx_scsi_dma_class = {
 #define IIFX_BOARD_CP_FIELDS(OP, cp, st)                                                                               \
     CP_ARRAY(OP, cp, (st)->oss_ext);                                                                                   \
     CP_FIELD(OP, cp, (st)->oss_ext_shift);                                                                             \
-    CP_FIELD(OP, cp, (st)->fmc_prev_bit3)
+    CP_FIELD(OP, cp, (st)->fmc_prev_bit3);                                                                             \
+    CP_FIELD(OP, cp, (st)->fmc_invert_spent)
 
 // Save the board's block (iifx_board_load reads the same fields).
 static void iifx_board_save(void *self, checkpoint_t *cp) {
@@ -1563,10 +1575,8 @@ static void *iifx_construct(struct object *self, const void *params, config_t *c
     // into the shared-engine context registered above.
     iifx_io_bind(&st->iifx_io, cfg, st, &iifx_board_desc);
 
-    st->mmu = m68k_board_build_mmu(cfg, iifx_board_desc.rom_base, iifx_board_desc.rom_end);
-    if (!st->mmu)
-        return NULL; // m68k_board_build_mmu reported the reason
-    st->mmu->tt1 = st->mmu->tt1_board = M68K_BOARD_TT1_NUBUS_SUPER; // from power-on
+    // TT1 identity-maps NuBus space $F0-$FF for supervisor FCs from power-on
+    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iifx_board_desc.rom_base, M68K_BOARD_TT1_NUBUS_SUPER);
 
     // Slot space: the cards' windows, once the PMMU that resolves them exists
     nubus_map_slots(cfg);
@@ -1581,8 +1591,8 @@ static void *iifx_construct(struct object *self, const void *params, config_t *c
 // OSS's own outputs, the sound block's and the 5380's interrupts (both 5380
 // outputs reach the SCSI DMA wrapper, which gates them onto OSS source 9),
 // the IOPs' interrupts and the chips behind their bypass windows, the RTC on
-// VIA1, the PMMU bound and VIA1 re-driven once a restore has loaded them,
-// and the cold-boot IRQ/IPL state.
+// VIA1, VIA1 re-driven once a restore has loaded everything, and the
+// cold-boot IRQ/IPL state.
 static void iifx_connect(struct object *self, config_t *cfg) {
     (void)self;
     iifx_state_t *st = iifx_st(cfg);
@@ -1601,7 +1611,7 @@ static void iifx_connect(struct object *self, config_t *cfg) {
     iop_set_irq(st->swim_iop, iifx_swim_iop_irq, cfg);
     iop_set_bypass_port(st->swim_iop, &floppy_reg_port, st->floppy);
     rtc_set_via(st->core.rtc, st->core.via1);
-    machine_part_pmmu(cfg, checkpoint, st->mmu, st->core.via1, NULL);
+    machine_part_redrive_vias(cfg, checkpoint, st->core.via1, NULL);
     machine_irq_cold_reset(cfg, checkpoint);
 }
 
@@ -1609,10 +1619,6 @@ static void iifx_connect(struct object *self, config_t *cfg) {
 static void iifx_teardown(config_t *cfg) {
     iifx_state_t *st = iifx_st(cfg);
     if (st) {
-        if (st->mmu) {
-            mmu_delete(st->mmu);
-            st->mmu = NULL;
-        }
         free(st->fmc_inverted_rom);
         st->fmc_inverted_rom = NULL;
     }

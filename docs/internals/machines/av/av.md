@@ -97,7 +97,7 @@ The installed RAM is the board's banks (`av_ram_banks`): the soldered bank
 `simm_first_bank + 2k`/`+1` (a 32 MB SIMM is two 16 MB banks). Which banks
 the slots are wired to is undocumented; it only decides the order of equal
 banks. The flat RAM image holds the banks in merged order, so after
-`YMCAMerge` the decode is the image at 0 — what the 040 bus resolver, DMA and
+`YMCAMerge` the decode is the image at 0 — what the 040 walker, DMA and
 checkpoints address. A total that is no SIMM population of the board is not
 in the profile's list, and the build refuses it. This is why RAM presented as
 one flat block failed on the 660AV: 28 MB flat is banks of 16 + 12, and the

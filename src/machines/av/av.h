@@ -156,7 +156,6 @@ typedef struct av_state {
     struct scsi_53c96 *scsi96; // NCR 53C96 inside Curio
 
     m68k_board_overlay_t overlay; // ROM-at-zero until the aperture is touched
-    struct mmu_state *bus_mmu; // bus-side resolver; 040 walker regs on the CPU
 
     board_io_t io; // device handles for the shared I/O engine
 

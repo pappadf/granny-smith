@@ -22,6 +22,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+// An MMU strapped as a board would: a translated access with nothing behind
+// it in [fault_lo, fault_hi) times out (mmu_set_board_strap)
+static mmu_state_t *test_pmmu(uint32_t fault_lo, uint32_t fault_hi) {
+    mmu_state_t *m = mmu_init();
+    mmu_set_board_strap(m, &(mmu_board_strap_t){.fault_lo = fault_lo, .fault_hi = fault_hi});
+    return m;
+}
+
 // Table placement inside the 4 MB physical RAM buffer
 #define ROOT_TABLE   0x00008000u // 512-byte aligned
 #define ROOT_TABLE_S 0x00009000u // separate supervisor root for split tests
@@ -67,7 +75,7 @@ static void ctx_open(ctx_t *c) {
     memory_populate_pages(c->mem, 0x40000000, 0x40080000);
     c->ram = ram_native_pointer(c->mem, 0);
     ASSERT_TRUE(c->ram != NULL);
-    c->bus = mmu_init(c->ram, 0x400000, 0x8000000, c->ram + 0x400000, 0x040000, 0x40000000, 0x50000000);
+    c->bus = test_pmmu(0x8000000, 0x40000000);
     ASSERT_TRUE(c->bus != NULL);
     c->mmu = mmu040_init();
     ASSERT_TRUE(c->mmu != NULL);

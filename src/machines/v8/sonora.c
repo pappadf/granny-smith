@@ -257,7 +257,6 @@ static void sonora_memory_layout_init(config_t *cfg) {
     if (st->video.vram) {
         memory_claim_host(cfg->memory_map, SONORA_VRAM_BASE, b->vram_size, st->video.vram, b->vram_size, true, 1,
                           "VRAM");
-        memory_map_host_region(cfg->memory_map, "sonora_vram", st->video.vram, SONORA_VRAM_BASE, b->vram_size, true);
     }
 
     // The overlay: ROM at zero until the first access to the ROM space.

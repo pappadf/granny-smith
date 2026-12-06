@@ -240,16 +240,7 @@ static void v8_memory_layout_init(config_t *cfg) {
     // 512 KB decode (the ROM sizes the VRAM by that wrap).
     if (b->fb_source == V8_FB_VRAM && st->video.vram) {
         memory_claim_host(cfg->memory_map, V8_VRAM_BASE, V8_VRAM_WINDOW, st->video.vram, b->vram_size, true, 1, "VRAM");
-        memory_map_host_region(cfg->memory_map, "v8_vram", st->video.vram, V8_VRAM_BASE, b->vram_size, true);
-        if (b->vram_size < V8_VRAM_WINDOW)
-            memory_map_host_region_alias(cfg->memory_map, V8_VRAM_BASE + b->vram_size, V8_VRAM_BASE);
     }
-
-    // The final RAM decode's top-2 MB image, for the PMMU's physical resolver.
-    if (cfg->ram_size <= V8_RAM_IMAGE)
-        memory_map_host_region(cfg->memory_map, "v8_ram_image",
-                               v8_pcb_at(st, st->pcb_size - (V8_RAM_SPACE - V8_RAM_IMAGE)), V8_RAM_IMAGE,
-                               V8_RAM_SPACE - V8_RAM_IMAGE, true);
 
     // The low 16 MB repeats the 24-bit map in either addressing mode (Classic
     // II Developer Note p. 7: "the same address can be used in either 24-bit
@@ -258,20 +249,6 @@ static void v8_memory_layout_init(config_t *cfg) {
     if (b->fb_source == V8_FB_VRAM && st->video.vram)
         memory_claim_host(cfg->memory_map, V8_LOW_IO_BASE + (V8_VRAM_BASE & 0xFFFFFu), V8_VRAM_WINDOW, st->video.vram,
                           b->vram_size, true, 1, "VRAM (24-bit)");
-
-    // ...for the PMMU too: the ROM's own tables map ROMBase onto the 24-bit
-    // physical window, and the VRAM is reached at $F40000 as well.
-    uint8_t *rom = ram_native_pointer(cfg->memory_map, cfg->ram_size);
-    uint32_t rom_size = cfg->machine->rom_size;
-    memory_map_host_region(cfg->memory_map, "v8_rom_24", rom, V8_LOW_ROM_START, rom_size, false);
-    for (uint32_t a = V8_LOW_ROM_START + rom_size; a < V8_LOW_ROM_END; a += rom_size)
-        memory_map_host_region_alias(cfg->memory_map, a, V8_LOW_ROM_START);
-    if (b->fb_source == V8_FB_VRAM && st->video.vram) {
-        uint32_t low_vram = V8_LOW_IO_BASE + (V8_VRAM_BASE & 0xFFFFFu);
-        memory_map_host_region(cfg->memory_map, "v8_vram_24", st->video.vram, low_vram, b->vram_size, true);
-        if (b->vram_size < V8_VRAM_WINDOW)
-            memory_map_host_region_alias(cfg->memory_map, low_vram + b->vram_size, low_vram);
-    }
 
     // The overlay: ROM at zero until the first access to the ROM space, in
     // either map.  Its trigger aperture is the 24-bit ROM window; the 32-bit
@@ -464,15 +441,14 @@ static void *v8_construct(struct object *self, const void *params, config_t *cfg
     if (b->map_select)
         rbv_set_datab_callback(st->devs.rbv, v8_datab_written, cfg);
 
-    st->mmu = m68k_board_build_mmu(cfg, ops->desc.rom_base, ops->desc.rom_end);
-    if (!st->mmu)
-        return NULL;
-    // The ROMs' MMU-enable sequence runs on from the instruction cache
-    // across PMOVE to TC (mmu.h, icache_hold_*)
-    st->mmu->icache_hold_enabled = true;
-    // How far the decoder answers the PMMU's physical space (v8_chip_ops_t).
-    if (ops->ram_size_max)
-        st->mmu->ram_size_max = ops->ram_size_max;
+    // The CPU's MMU (none on the LC's 68020), strapped by the board: how far
+    // the decoder answers the PMMU's physical space (v8_chip_ops_t), and the
+    // ROMs' MMU-enable sequence runs on from the instruction cache across
+    // PMOVE to TC (mmu.h, icache_hold_*)
+    mmu_set_board_strap(cpu_mmu(cfg->cpu),
+                        &(mmu_board_strap_t){.fault_lo = ops->ram_size_max ? ops->ram_size_max : cfg->machine->ram_max,
+                                             .fault_hi = ops->desc.rom_base,
+                                             .icache_hold = true});
 
     v8_io_bind(cfg);
     ops->memory_layout_init(cfg);
@@ -485,8 +461,8 @@ static void *v8_construct(struct object *self, const void *params, config_t *cfg
     return st;
 }
 
-// The 68k core's wiring with the decoder's VIA1 handlers; the PMMU bound and
-// VIA1 re-driven once a restore has loaded them; the cold-boot IRQ/IPL state.
+// The 68k core's wiring with the decoder's VIA1 handlers; VIA1 re-driven once
+// a restore has loaded everything; the cold-boot IRQ/IPL state.
 static void v8_connect(struct object *self, config_t *cfg) {
     (void)self;
     checkpoint_t *cp = machine_build_checkpoint();
@@ -494,7 +470,7 @@ static void v8_connect(struct object *self, config_t *cfg) {
                             &(m68k_board_wiring_t){.via1_output = v8_via1_output, .via1_shift_out = v8_via1_shift_out});
     v8_state_t *st = v8_st(cfg);
     rbv_board_connect(cfg, &st->devs, st->core.via1, st->core.rtc);
-    machine_part_pmmu(cfg, cp, st->mmu, st->core.via1, NULL);
+    machine_part_redrive_vias(cfg, cp, st->core.via1, NULL);
     machine_irq_cold_reset(cfg, cp);
 }
 
@@ -532,10 +508,6 @@ static void v8_teardown(config_t *cfg) {
         v8_video_teardown(cfg);
         free(st->pcb_hidden);
         st->pcb_hidden = NULL;
-    }
-    if (st && st->mmu) {
-        mmu_delete(st->mmu);
-        st->mmu = NULL;
     }
 }
 

@@ -262,19 +262,27 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
 
 // Register a host-backed region on the physical bus map.  `writable`
 // distinguishes RAM-shaped (VRAM, framebuffer) from ROM-shaped (declrom)
-// regions.  The NuBus bus controller calls this once per card region
-// during nubus_init().  Defined in memory.c: on a machine whose page table
-// no 68k MMU manages (the PowerPC families) the map fills the pages itself
-// through its page-fill hook and keeps the window in its own table; on a 68k
-// machine the region joins the PMMU's host-region list (mmu_state_t), which
-// its table walks resolve through.  No fast-path change.
+// regions.  The NuBus cards call this once per card region.  The map keeps
+// the window in its own list.  On a machine with a page-fill hook (the
+// PowerPC families) the map fills the pages at once; on a 68k machine the
+// board projects the list into the page table once its devices are mapped
+// (memory_map_host_regions_fill).  No fast-path change.
 void memory_map_host_region(memory_map_t *m, const char *name, uint8_t *host_ptr, uint32_t phys_base, uint32_t size,
                             bool writable);
 
-// Mirror an already-registered host region at a second physical address.
-// Used on SE/30 where the same VRAM is reachable via TT identity-map at
-// $FEE00000 and via the page-table-mapped alias at $50FE0000.
+// Mirror an already-registered host region at a second physical address (a
+// card's 24-bit-mode frame-buffer window, say).  A page a device window
+// decodes keeps it: an alias never shadows a register.
 void memory_map_host_region_alias(memory_map_t *m, uint32_t alias_phys_base, uint32_t original_phys_base);
+
+// A 68k board's projection of the registered host regions into the page
+// table through `fill` (page_set_68k_lazy), once its devices are mapped:
+// each region, each alias where no device decodes the page, and with
+// `mode24_ram_top` non-zero the 1 MB Mode-24 slot window at $00s00000 of
+// each writable region in standard slot space $Fs000000 (slots $9-$E), on
+// the pages at or above `mode24_ram_top` (installed low RAM wins there).
+void memory_map_host_regions_fill(memory_map_t *m, void (*fill)(uint32_t page_index, uint8_t *host_ptr, bool writable),
+                                  uint32_t mode24_ram_top);
 
 // Latch a deferred bus error for a DEVICE-decoded access the hardware
 // terminates with a transfer error.  The CPU seam delivers it at the sprint
@@ -308,10 +316,10 @@ void memory_map_host_region_alias(memory_map_t *m, uint32_t alias_phys_base, uin
 // start signal within a critical time, the MCA ... issues a bus error").
 void memory_signal_bus_error(uint32_t addr, bool write);
 
-// Physical page-fill hook for machines whose page table is not owned by a
-// 68k mmu_state_t (the PowerPC families).  When set, memory_map_host_region()
-// routes each page of a card-registered host region through it instead of
-// the 68k MMU's host-region list.  See src/machines/pdm/pdm.c.  Alias of the
+// Physical page-fill hook of the PowerPC families.  When set,
+// memory_map_host_region() fills each page of a card-registered host region
+// through it at once (a 68k board projects the regions itself:
+// memory_map_host_regions_fill).  See src/machines/pdm/pdm.c.  Alias of the
 // selected map's (memory_map_set_host_fill).
 extern void (*g_mem_host_fill)(uint32_t page_index, uint8_t *host_ptr, bool writable);
 
@@ -390,6 +398,27 @@ typedef struct page_entry {
 // The selected map's entry for physical page `page`, or NULL past its end:
 // the one way outside the memory core reads the page table.
 page_entry_t *memory_phys_page(uint32_t page);
+
+// The host byte physical address `phys` reads, from the page table: NULL
+// where no host memory decodes it (a device page, or nothing).  With
+// `writable` non-NULL, also whether a store may go to that same byte (false
+// on ROM, and on a split page, whose write side is elsewhere).  What the
+// 68K MMUs' table walks and fills, and bus masters with no translation of
+// their own, see of physical memory.
+uint8_t *memory_phys_host(uint32_t phys, bool *writable);
+
+// Physical reads and writes of host memory through the page table, big-endian,
+// with no fast-path or device side effect: 0 where nothing host-backed
+// decodes a byte; a write is all or nothing (false: some byte is not writable
+// host memory, and nothing was written).  A bus master's view (the IIfx's
+// SCSI DMA, the AV's DSP and sound, the dma_mem physical port) and the
+// debugger's literal physical access.
+uint8_t memory_phys_read8(uint32_t phys);
+uint16_t memory_phys_read16(uint32_t phys);
+uint32_t memory_phys_read32(uint32_t phys);
+bool memory_phys_write8(uint32_t phys, uint8_t value);
+bool memory_phys_write16(uint32_t phys, uint16_t value);
+bool memory_phys_write32(uint32_t phys, uint32_t value);
 
 // Global address mask and page count (set by memory_map_init).  The page
 // table itself is private to memory.c: memory_phys_page reads it.

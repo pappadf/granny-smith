@@ -13,15 +13,12 @@
 
 #include "checkpoint.h"
 #include "cpu.h"
-#include "cpu_internal.h" // cpu->mmu, the CPU-owned 040 register file
 #include "debug.h"
 #include "gs_assert.h"
 #include "log.h"
 #include "machine_checkpoint.h"
 #include "memory.h"
 #include "mmu.h"
-#include "mmu040.h"
-#include "mmu851.h"
 #include "rtc.h"
 #include "scc.h"
 #include "scheduler.h"
@@ -29,48 +26,10 @@
 
 LOG_USE_CATEGORY_NAME("system");
 
-// Create + attach the 68030 PMMU (or a 68020's MC68851 / empty socket) over a
-// board's ROM window — see header.
-struct mmu_state *m68k_board_build_mmu(config_t *cfg, uint32_t rom_base, uint32_t rom_end) {
-    uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
-    uint32_t ram_size = cfg->ram_size;
-    uint8_t *rom_data = ram_native_pointer(cfg->memory_map, ram_size);
-    uint32_t rom_size = cfg->machine->rom_size;
-    mmu_state_t *mmu = mmu_init(ram_base, ram_size, cfg->machine->ram_max, rom_data, rom_size, rom_base, rom_end);
-    if (!mmu) {
-        LOG(0, "Error: out of memory constructing the PMMU");
-        return NULL; // m68k_board_build_mmu returns the MMU, not a status
-    }
-    // Which paged MMU the state models: a 68020 board has an MC68851 in its
-    // PMMU socket (mmu_kind MMU_68851) or nothing there -- an empty socket, or
-    // board logic such as the Macintosh II's AMU -- and then the state is only
-    // the bus map (mmu.h, mmu_pmmu_model_t).  Before cpu_attach_mmu, which
-    // picks the inspector by it.
-    if (cfg->machine->mmu_kind == MMU_68851)
-        mmu_set_pmmu_model(mmu, MMU_PMMU_68851);
-    else if (cfg->machine->cpu_model == CPU_MODEL_68020)
-        mmu_set_pmmu_model(mmu, MMU_PMMU_ABSENT);
-    // Set both, always together: the fault hook runs on the map's PMMU and
-    // the 68030 bus-error path reads cpu->mmu (asserted equal there).
-    memory_map_set_pmmu(cfg->memory_map, mmu);
-    cpu_attach_mmu(cfg->cpu, mmu);
-    return mmu;
-}
-
-struct mmu_state *m68k_board_build_bus_mmu040(config_t *cfg, uint32_t ram_aperture, uint32_t rom_base,
-                                              uint32_t rom_end) {
-    uint32_t ram_size = cfg->ram_size;
-    uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
-    uint8_t *rom_data = ram_native_pointer(cfg->memory_map, ram_size); // the ROM follows RAM
-    mmu_state_t *mmu = mmu_init(ram_base, ram_size, ram_aperture, rom_data, cfg->machine->rom_size, rom_base, rom_end);
-    if (!mmu) {
-        LOG(0, "Error: out of memory constructing the 040 bus MMU");
-        return NULL;
-    }
-    memory_map_set_pmmu(cfg->memory_map, mmu);
-    // The cpu.mmu debug object is bound by cpu_init itself (the 040-shaped
-    // mmu040_class in cpu.c); this only points the walker at the bus.
-    mmu_attach_mmu040(mmu, (mmu040_state_t *)cfg->cpu->mmu);
+// Strap the CPU's MMU -- see header.
+struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32_t rom_base, uint32_t tt1) {
+    mmu_state_t *mmu = cpu_mmu(cfg->cpu);
+    mmu_set_board_strap(mmu, &(mmu_board_strap_t){.tt1 = tt1, .fault_lo = ram_reach, .fault_hi = rom_base});
     return mmu;
 }
 
@@ -86,8 +45,9 @@ void m68k_board_core_children(struct object_emit *e, const machine_build_params_
                           .bus_err = {.lo = desc->bus_err_lo, .hi = desc->bus_err_hi},
                           .rom = &p->opts->rom
     });
-    object_emit_child(e, "cpu", cpu_class_for(m->cpu_model),
-                      &(cpu_params_t){.model = m->cpu_model, .fpu = profile_has_fpu(m)});
+    object_emit_child(
+        e, "cpu", cpu_class_for(m->cpu_model),
+        &(cpu_params_t){.model = m->cpu_model, .fpu = profile_has_fpu(m), .mmu851 = m->mmu_kind == MMU_68851});
     // CPI by CPU, both from Apple's "Macintosh Family: MIPS Ratings" (Tech
     // Info Library, Oct 1996) read as MHz / MIPS, which folds in the memory
     // system's wait states as this one constant must.  The 68030 machines sit
@@ -165,18 +125,18 @@ void m68k_board_ram_claim(config_t *cfg, m68k_board_ram_t *ram, uint32_t reach, 
                      .owner = ram, .base = 0, .size = reach, .level = 1, .resolve = board_ram_resolve, .name = name});
 }
 
-void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t *w, int n, struct mmu_state *bus_mmu) {
+void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t *w, int n, struct mmu_state *mmu) {
     GS_ASSERT(n <= M68K_BOARD_RAM_WINDOWS);
     ram->n = n;
     memcpy(ram->w, w, (size_t)n * sizeof *w);
     ram->decoded = true;
     memory_decode_changed(ram->cfg->memory_map, 0, ram->reach);
-    if (bus_mmu)
-        mmu_invalidate_tlb(bus_mmu);
+    if (mmu)
+        mmu_invalidate_tlb(mmu);
 }
 
 void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
-                          m68k_board_ram_t *ram, struct mmu_state *bus_mmu) {
+                          m68k_board_ram_t *ram, struct mmu_state *mmu) {
     (void)cfg;
     m68k_board_ram_window_t w[M68K_BOARD_RAM_WINDOWS];
     int n = 0;
@@ -197,7 +157,7 @@ void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int cou
             continue;
         w[n++] = (m68k_board_ram_window_t){start, end - start, banks[b].image_off, size};
     }
-    m68k_board_ram_decode(ram, w, n, bus_mmu);
+    m68k_board_ram_decode(ram, w, n, mmu);
 }
 
 // Hardware RESET: ROM overlay back on, shared devices reset.

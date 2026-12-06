@@ -28,8 +28,8 @@ emulator's model.
 
 SONIC DMAs descriptors and packet data to/from **guest-physical** memory
 (no IOMMU on this family — the CPU MMU is not in the path). Machines
-install memory hooks that resolve through the bus-side physical resolver
-(`mmu_read_physical_*` / `mmu_write_physical_*`); unit tests install mock
+install memory hooks that resolve through the page table
+(`memory_phys_read*` / `memory_phys_write*`); unit tests install mock
 hooks over a flat buffer.
 
 ## Machine wiring (Quadras)

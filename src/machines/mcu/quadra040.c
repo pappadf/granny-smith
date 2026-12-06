@@ -243,11 +243,10 @@ void quadra040_build_finish(config_t *cfg) {
     // nubus_slot_irq into the VIA2 PA aggregate.
     nubus_map_slots(cfg);
     // Project the cards' host regions (VRAM, declaration ROMs) into the page
-    // table so CPU accesses resolve with the MMU off; the bus resolver serves
-    // the 040 walker when it's on.  No Mode-24 aliases -- these ROMs and
-    // Systems are 32-bit clean, and a low alias would shadow RAM at
-    // $00s00000 on large-memory configurations.
-    mmu_host_regions_fill_pages(q->bus_mmu, page_set_68k_lazy, /*mode24_alias*/ false);
+    // table, which CPU accesses and the 040 walker both read.  No Mode-24
+    // aliases -- these ROMs and Systems are 32-bit clean, and a low alias
+    // would shadow RAM at $00s00000 on large-memory configurations.
+    memory_map_host_regions_fill(cfg->memory_map, page_set_68k_lazy, 0);
     board_io_validate(&q->io, cfg->machine->id);
     cfg->debugger = debug_init();
 }
@@ -268,10 +267,9 @@ void quadra040_idle_lines(config_t *cfg, uint8_t via1_pa) {
     via_input_c(q->core.via2, 1, 0, 1); // CB1 sound idle
 }
 
-int quadra040_build_bus_mmu(config_t *cfg) {
+void quadra040_strap_mmu(config_t *cfg) {
     quadra040_t *q = quadra040_st(cfg);
-    q->bus_mmu = m68k_board_build_bus_mmu040(cfg, 0x40000000u, q->common->rom_base, q->common->rom_end);
-    return q->bus_mmu ? 0 : -1;
+    m68k_board_strap_mmu(cfg, 0x40000000u, q->common->rom_base, 0);
 }
 
 void quadra040_io_bind(config_t *cfg) {
@@ -306,15 +304,13 @@ void quadra040_map_video(config_t *cfg, const char *regs_name, const memory_inte
     // installed VRAM repeating through it: the MEMC's PrimaryInit reads
     // the top of every possible VRAM size before it sizes (it must not
     // bus-error), and the repeat is what makes its write-then-compare sizing
-    // find the fitted amount.  (The MCU boards fit the whole 2 MB.)
+    // find the fitted amount.  (The MCU boards fit the whole 2 MB.)  The 040
+    // walker and translated accesses reaching physical $F9xxxxxx resolve to
+    // the buffer through the same claim.
     uint8_t *vram = dafb_vram(q->dafb);
     uint32_t vram_size = dafb_vram_size(q->dafb);
     memory_claim_host(cfg->memory_map, DAFB_VRAM_BASE, DAFB_VRAM_APERTURE, vram, vram_size & ~(uint32_t)MEM_PAGE_MASK,
                       true, 1, "VRAM");
-    // ...and the same repeat for the bus resolver, so 040 table walks and
-    // translated accesses reaching physical $F9xxxxxx resolve to the buffer.
-    for (uint32_t off = 0; off < DAFB_VRAM_APERTURE; off += vram_size)
-        memory_map_host_region(cfg->memory_map, "dafb_vram", vram, DAFB_VRAM_BASE + off, vram_size, true);
 }
 
 // The overlay's change hook: a drop decodes the RAM (the board's map_ram)
@@ -345,21 +341,9 @@ void quadra040_bus_reset(config_t *cfg, bool reset_video) {
     m68k_board_overlay_arm(&q->overlay);
     if (reset_video && q->dafb)
         dafb_reset(q->dafb);
-    // The bus MMU is a board part, not the CPU's, so it resets here.
-    if (q->bus_mmu) {
-        q->bus_mmu->enabled = false;
-        mmu_invalidate_tlb(q->bus_mmu);
-    }
     // The 53C96 is on /RESET as on PDM and TNT: its configuration and FIFO
     // clear (the bus itself is reset by the shared chain).
     scsi_53c96_reset(q->scsi96);
-}
-
-void quadra040_teardown(quadra040_t *q) {
-    if (q->bus_mmu) {
-        mmu_delete(q->bus_mmu);
-        q->bus_mmu = NULL;
-    }
 }
 
 void quadra040_restore_lines(config_t *cfg) {
@@ -372,7 +356,7 @@ void quadra040_restore_lines(config_t *cfg) {
     // A NuBus-controller error pending at save time keeps requesting level 7.
     if (q->yancc && yancc_err_irq(q->yancc))
         m68k_board_update_ipl(cfg, M68K_BOARD_IRQ_NMI, true);
-    mmu_invalidate_tlb(q->bus_mmu);
+    mmu_invalidate_tlb(cpu_mmu(cfg->cpu));
     via_redrive_outputs(quadra040_st(cfg)->core.via1);
 }
 

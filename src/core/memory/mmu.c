@@ -98,61 +98,12 @@ static void atc_record(mmu_state_t *mmu, uint32_t log_base, uint32_t log_mask, u
 
 // The PMMU's view of physical memory is the page table (memory_phys_page):
 // the board's claims and pushes, resolved on demand -- RAM with its banks
-// and mirrors, card memory.  What the page table does not decode, the
-// resolver-only alias windows the boards register for their cards
-// (memory_map_host_region_alias) may: those are not page-filled.
-//
-// One exception: the board's ROM window reads the ROM image, mirrored,
-// whatever the page table holds there.  The IIfx's FMC test mode inverts
-// the ROM's second 32 KB mirror for untranslated reads (its POST phase
-// $90), and as modelled leaves the invert on after POST; A/UX, which maps
-// the ROM through that mirror, needs translated reads of it to see the
-// plain ROM, as they always have.
-
-// The ROM image byte offset of `phys_addr` in the board's ROM window, or -1
-static inline int64_t phys_rom_offset(const mmu_state_t *mmu, uint32_t phys_addr) {
-    if (!mmu->physical_rom || phys_addr < mmu->rom_phys_base || phys_addr >= mmu->rom_region_end)
-        return -1;
-    return (int64_t)((phys_addr - mmu->rom_phys_base) % mmu->physical_rom_size);
-}
-
-// An alias window covering `phys_addr` (`span` bytes from it in range), or
-// NULL
-static inline const mmu_host_region_t *phys_alias(const mmu_state_t *mmu, uint32_t phys_addr, uint32_t span) {
-    for (int i = 0; i < mmu->host_region_count; i++) {
-        const mmu_host_region_t *r = &mmu->host_regions[i];
-        uint32_t off = phys_addr - r->phys_base;
-        if (r->alias && phys_addr >= r->phys_base && r->size >= span && off <= r->size - span)
-            return r;
-    }
-    return NULL;
-}
+// and mirrors, the ROM, card memory.  It keeps no copy of its own.
 
 // Read a 32-bit big-endian value from physical memory: a descriptor of the
 // guest's page tables during a walk.  0 where nothing host-backed decodes.
-static inline __attribute__((always_inline)) uint32_t phys_read32(mmu_state_t *mmu, uint32_t phys_addr) {
-    int64_t rom = phys_rom_offset(mmu, phys_addr);
-    if (rom >= 0)
-        return mmu->physical_rom_size >= 4 && rom <= (int64_t)mmu->physical_rom_size - 4
-                   ? LOAD_BE32(mmu->physical_rom + rom)
-                   : 0;
-    const page_entry_t *pe = memory_phys_page(phys_addr >> MEM_PAGE_SHIFT);
-    if (pe && pe->host_rd) {
-        if ((phys_addr & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - 4)
-            return LOAD_BE32(pe->host_rd + (phys_addr & MEM_PAGE_MASK));
-        // Straddles a page (a descriptor is long-aligned, so never in a
-        // walk): byte by byte, each through the table
-        uint32_t v = 0;
-        for (uint32_t i = 0; i < 4; i++) {
-            const page_entry_t *pb = memory_phys_page((phys_addr + i) >> MEM_PAGE_SHIFT);
-            v = (v << 8) | (pb && pb->host_rd ? pb->host_rd[(phys_addr + i) & MEM_PAGE_MASK] : 0u);
-        }
-        return v;
-    }
-    if (pe && pe->dev)
-        return 0;
-    const mmu_host_region_t *r = phys_alias(mmu, phys_addr, 4);
-    return r ? LOAD_BE32(r->host + (phys_addr - r->phys_base)) : 0;
+static inline __attribute__((always_inline)) uint32_t phys_read32(uint32_t phys_addr) {
+    return memory_phys_read32(phys_addr);
 }
 
 // Resolve a physical address to a host pointer for a translated fill, and
@@ -161,42 +112,8 @@ static inline __attribute__((always_inline)) uint32_t phys_read32(mmu_state_t *m
 // device page goes to the slow path, which dispatches it).  A split page
 // fills its read side read-only, so writes take the slow path to the write
 // side.
-static inline __attribute__((always_inline)) uint8_t *phys_resolve(mmu_state_t *mmu, uint32_t phys_addr,
-                                                                   bool *writable) {
-    int64_t rom = phys_rom_offset(mmu, phys_addr);
-    if (rom >= 0) {
-        if (writable)
-            *writable = false;
-        return mmu->physical_rom + rom;
-    }
-    const page_entry_t *pe = memory_phys_page(phys_addr >> MEM_PAGE_SHIFT);
-    uint8_t *host = NULL;
-    bool w = false;
-    if (pe && pe->host_rd) {
-        host = pe->host_rd + (phys_addr & MEM_PAGE_MASK);
-        w = pe->host_wr == pe->host_rd;
-    } else if (!pe || !pe->dev) {
-        const mmu_host_region_t *r = phys_alias(mmu, phys_addr, 1);
-        if (r) {
-            host = r->host + (phys_addr - r->phys_base);
-            w = r->writable;
-        }
-    }
-    if (writable)
-        *writable = w;
-    return host;
-}
-
-// Resolve a physical address to a host pointer; NULL if not host-backed.
-static inline __attribute__((always_inline)) uint8_t *phys_to_host(mmu_state_t *mmu, uint32_t phys_addr) {
-    return phys_resolve(mmu, phys_addr, NULL);
-}
-
-// Check if physical address is in writable RAM or VRAM (not ROM)
-static inline __attribute__((always_inline)) bool phys_is_writable(mmu_state_t *mmu, uint32_t phys_addr) {
-    bool w;
-    phys_resolve(mmu, phys_addr, &w);
-    return w;
+static inline __attribute__((always_inline)) uint8_t *phys_resolve(uint32_t phys_addr, bool *writable) {
+    return memory_phys_host(phys_addr, writable);
 }
 
 // ============================================================================
@@ -427,8 +344,8 @@ static mmu_walk_result_t mmu_table_walk_from(mmu_state_t *mmu, uint64_t root_ptr
         // Long format: upper 32 bits hold LIMIT/flags/DT; lower 32 bits hold
         // the table or page physical address.
         uint32_t desc_addr = table_addr + index * (long_desc ? 8 : 4);
-        uint32_t desc_hi = phys_read32(mmu, desc_addr);
-        uint32_t desc_lo = long_desc ? phys_read32(mmu, desc_addr + 4) : desc_hi;
+        uint32_t desc_hi = phys_read32(desc_addr);
+        uint32_t desc_lo = long_desc ? phys_read32(desc_addr + 4) : desc_hi;
         result.descriptor_addr = desc_addr; // track for PTEST's A-reg output
         levels_walked++;
 
@@ -477,7 +394,7 @@ static mmu_walk_result_t mmu_table_walk_from(mmu_state_t *mmu, uint64_t root_ptr
         // is denied at a lower level, which is why this is not deferred until
         // the walk is known to succeed.
         if (update_um && !(acc_s && !supervisor) && !((desc_hi >> 3) & 1))
-            (void)mmu_write_physical_uint32(mmu, desc_addr, desc_hi | (1u << 3));
+            (void)memory_phys_write32(desc_addr, desc_hi | (1u << 3));
 
         if (dt == DESC_DT_PAGE) {
             // Page descriptor (early termination) — translation complete.
@@ -533,7 +450,7 @@ static mmu_walk_result_t mmu_table_walk_from(mmu_state_t *mmu, uint64_t root_ptr
             // for updating purposes if either the R/W or RMC signal is low.
             // The MC68030 never clears this bit."
             if (update_um && write && !result.modified && !acc_wp && !(acc_s && !supervisor)) {
-                (void)mmu_write_physical_uint32(mmu, desc_addr, desc_hi | (1u << 4));
+                (void)memory_phys_write32(desc_addr, desc_hi | (1u << 4));
                 result.modified = true;
             }
 
@@ -656,23 +573,24 @@ static void mmu_fill_soa_entry(mmu_state_t *mmu, uint32_t logical_page, uint32_t
 // ============================================================================
 
 // Create MMU state
-mmu_state_t *mmu_init(uint8_t *physical_ram, uint32_t ram_size, uint32_t ram_size_max, uint8_t *physical_rom,
-                      uint32_t rom_size, uint32_t rom_phys_base, uint32_t rom_region_end) {
+mmu_state_t *mmu_init(void) {
     mmu_state_t *mmu = (mmu_state_t *)calloc(1, sizeof(mmu_state_t));
     if (!mmu)
         return NULL;
-
-    mmu->physical_ram = physical_ram;
-    mmu->physical_ram_size = ram_size;
-    mmu->ram_size_max = ram_size_max;
-    mmu->physical_rom = physical_rom;
-    mmu->physical_rom_size = rom_size;
-    mmu->rom_phys_base = rom_phys_base;
-    mmu->rom_region_end = rom_region_end;
     mmu->enabled = false;
     mmu->tlb_was_enabled = false;
-
     return mmu;
+}
+
+void mmu_set_board_strap(mmu_state_t *mmu, const mmu_board_strap_t *strap) {
+    if (!mmu || !strap)
+        return;
+    // TT1 is a 68030 PMMU register: the MC68851 has none
+    if (mmu->pmmu_model == MMU_PMMU_68030)
+        mmu->tt1 = mmu->tt1_board = strap->tt1;
+    mmu->fault_lo = strap->fault_lo;
+    mmu->fault_hi = strap->fault_hi;
+    mmu->icache_hold_enabled = strap->icache_hold;
 }
 
 // Destroy MMU state
@@ -684,92 +602,8 @@ void mmu_delete(mmu_state_t *mmu) {
     free(mmu);
 }
 
-// Register a VRAM region so table walks and TT matches can resolve it
-void mmu_register_host_region(mmu_state_t *mmu, uint8_t *host, uint32_t phys_base, uint32_t size, bool writable) {
-    if (!mmu || !host || size == 0)
-        return;
-    // Re-registration of the same physical window replaces the entry (a
-    // machine re-running its layout must not accumulate duplicates).
-    for (int i = 0; i < mmu->host_region_count; i++) {
-        mmu_host_region_t *r = &mmu->host_regions[i];
-        if (r->phys_base == phys_base && r->size == size) {
-            r->host = host;
-            r->writable = writable;
-            return;
-        }
-    }
-    if (mmu->host_region_count >= MMU_HOST_REGION_MAX) {
-        LOG(0, "mmu_register_host_region: list full (%d); region $%08X+$%X dropped", MMU_HOST_REGION_MAX, phys_base,
-            size);
-        return;
-    }
-    mmu_host_region_t *r = &mmu->host_regions[mmu->host_region_count++];
-    r->host = host;
-    r->phys_base = phys_base;
-    r->size = size;
-    r->writable = writable;
-    r->alias = false;
-}
-
-// Walk the host-region list, projecting each region (and optionally its
-// Mode-24 slot alias) into the CPU page table via the machine's fill hook.
-void mmu_host_regions_fill_pages(mmu_state_t *mmu, mmu_fill_page_fn fill, bool mode24_alias) {
-    if (!mmu || !fill)
-        return;
-    for (int i = 0; i < mmu->host_region_count; i++) {
-        const mmu_host_region_t *r = &mmu->host_regions[i];
-        if (r->alias)
-            continue; // resolver-only: device windows may overlap the alias range
-        uint32_t pages = r->size >> MEM_PAGE_SHIFT;
-        uint32_t start = r->phys_base >> MEM_PAGE_SHIFT;
-        for (uint32_t p = 0; p < pages && start + p < g_page_count; p++)
-            fill(start + p, r->host + (p << MEM_PAGE_SHIFT), r->writable);
-        // Mode-24 (24-bit Memory Manager) slot window: slot s ($9..$E) has a
-        // 1 MB region at $00s00000 mirroring the start of its 32-bit slot
-        // space at $Fs000000 (GLUE/BBU decode both to the same slot).
-        if (mode24_alias && r->writable) {
-            // A region in standard slot space $Fs000000 for slot s = $9..$E.
-            uint32_t slot_nibble = r->phys_base >> 28; // $F for slot space
-            int slot = (int)((r->phys_base >> 24) & 0xFu);
-            if (slot_nibble == 0xFu && slot >= 0x9 && slot <= 0xE) {
-                uint32_t alias_bytes = 0x100000u; // 1 MB Mode-24 slot window
-                if (alias_bytes > r->size)
-                    alias_bytes = r->size;
-                uint32_t alias_pages = alias_bytes >> MEM_PAGE_SHIFT;
-                uint32_t start24 = ((uint32_t)slot << 20) >> MEM_PAGE_SHIFT; // $00s00000
-                // Installed RAM wins.  The window only exists where nothing
-                // else decodes: with more than 9 MB in the low bank, $00s00000
-                // is RAM to the memory controller, which is how 32-bit Mac OS,
-                // A/UX and Linux use it.  (24-bit mode addresses 8 MB of RAM
-                // at most, so the window it needs is never under RAM.)  Laid
-                // over RAM, it handed a 16 MB IIci's $00C00000-$00CFFFFF to a
-                // display card in slot $C: Linux put process stacks there and
-                // they filled with the desktop pattern.
-                uint32_t ram_pages = mmu->physical_ram_size >> MEM_PAGE_SHIFT;
-                for (uint32_t p = 0; p < alias_pages && start24 + p < g_page_count; p++)
-                    if (start24 + p >= ram_pages)
-                        fill(start24 + p, r->host + (p << MEM_PAGE_SHIFT), true);
-            }
-        }
-    }
-}
-
-void mmu_set_ram_bank_b(mmu_state_t *mmu, uint32_t ram_a_size, uint8_t *bank_b_host, uint32_t bank_b_phys_base,
-                        uint32_t bank_b_size, uint32_t bank_b_window) {
-    if (!mmu)
-        return;
-    mmu->ram_a_size = ram_a_size;
-    mmu->physical_ram_b = bank_b_host;
-    mmu->ram_b_phys_base = bank_b_phys_base;
-    mmu->ram_b_size = bank_b_size;
-    mmu->ram_b_window = bank_b_window;
-    // From here on the single-bank resolvers must not shadow Bank B: cap the
-    // contiguous RAM size at Bank A so any stray `phys < physical_ram_size`
-    // path can only ever reach Bank A.
-    mmu->physical_ram_size = ram_a_size;
-}
-
-// Attach a 68040 register file (owned by the CPU) to this bus-side MMU state.
+// Attach a 68040 register file (owned by the CPU) to the MMU state the
+// memory map uses.
 // From here on translation dispatches to the mmu040.c walker; `enabled`
 // mirrors the 040's TC.E (kept in sync by mmu040_set_tc via the backlink).
 void mmu_attach_mmu040(mmu_state_t *mmu, struct mmu040_state *m040) {
@@ -787,8 +621,9 @@ void mmu_attach_mmu040(mmu_state_t *mmu, struct mmu040_state *m040) {
 // tracking with the PMMU fill above.
 void mmu_fill_soa_page(mmu_state_t *mmu, uint32_t logical_page, uint32_t physical_page, bool fill_super, bool fill_user,
                        bool writable) {
+    (void)mmu; // the page table is the one physical view
     bool host_writable;
-    uint8_t *host_ptr = phys_resolve(mmu, physical_page, &host_writable);
+    uint8_t *host_ptr = phys_resolve(physical_page, &host_writable);
     if (!host_ptr)
         return; // unmapped physical address — leave SoA entry as zero
 
@@ -827,28 +662,6 @@ void mmu_fill_soa_page(mmu_state_t *mmu, uint32_t logical_page, uint32_t physica
     // populated, so the next invalidation zeroes it (or, past the tracker's
     // capacity, falls back to zeroing everything).
     tlb_track_page(page_index);
-}
-
-// Clone the registered host region at `original_phys_base` at a second
-// physical address.  The clone is flagged `alias`: it resolves through
-// phys_to_host but is never page-filled (mmu_host_regions_fill_pages skips
-// it).  False when no region starts at `original_phys_base`.
-bool mmu_register_host_region_alias(mmu_state_t *mmu, uint32_t alias_phys_base, uint32_t original_phys_base) {
-    if (!mmu)
-        return false;
-    for (int i = 0; i < mmu->host_region_count; i++) {
-        const mmu_host_region_t *r = &mmu->host_regions[i];
-        if (r->phys_base == original_phys_base) {
-            mmu_register_host_region(mmu, r->host, alias_phys_base, r->size, r->writable);
-            // Flag the entry the call created or replaced -- found by its
-            // window, not assumed to be the last one (a full list drops it)
-            for (int j = 0; j < mmu->host_region_count; j++)
-                if (mmu->host_regions[j].phys_base == alias_phys_base && mmu->host_regions[j].size == r->size)
-                    mmu->host_regions[j].alias = true;
-            return true;
-        }
-    }
-    return false;
 }
 
 // Invalidate the software TLB.  The memory map's population tracker zeroes
@@ -937,7 +750,7 @@ static bool mmu_handle_fault_internal(mmu_state_t *mmu, uint32_t logical_addr, b
     if (mmu_check_tt(mmu, logical_addr, write, supervisor)) {
         // TT match: identity mapping (logical = physical)
         mmu_fill_soa_entry(mmu, emu_page, emu_page, false, false, supervisor, true);
-        // If phys_to_host returned NULL (unmapped physical), the SoA entry
+        // If the page table had no host page there (unmapped physical), the SoA entry
         // stays zero.  For reads, only bus error within the configured NuBus
         // expansion slot range (e.g. $F9-$FD on SE/30).  Outside that range,
         // return 0 silently — the hardware doesn't bus error for internal
@@ -1062,7 +875,7 @@ static bool mmu_handle_fault_internal(mmu_state_t *mmu, uint32_t logical_addr, b
                    result.write_protected, result.modified, supervisor);
     }
 
-    // If phys_to_host returned NULL (unmapped physical), the SoA entry
+    // If the page table had no host page there (unmapped physical), the SoA entry
     // stays zero.  On real hardware, the physical bus access would fail
     // (no device responds) and generate a bus error — see mmu_fault_epilogue.
     return mmu_fault_epilogue(mmu, emu_page, phys_page, write, supervisor);
@@ -1082,7 +895,7 @@ void mmu_icache_hold(mmu_state_t *mmu, uint32_t pc, bool supervisor) {
     mmu->icache_hold_pc = pc;
     mmu->icache_hold_log = pc & ~(uint32_t)MEM_PAGE_MASK;
     mmu->icache_hold_phys = phys & ~(uint32_t)MEM_PAGE_MASK;
-    mmu->icache_hold = phys_to_host(mmu, phys) != NULL;
+    mmu->icache_hold = phys_resolve(phys, NULL) != NULL;
 }
 
 // PLOAD: force a fresh table walk and (re)load the cached translation,
@@ -1170,18 +983,6 @@ uint16_t mmu_ptest(mmu_state_t *mmu, uint32_t logical_addr, bool write, bool sup
     if (desc_addr_out)
         *desc_addr_out = result.descriptor_addr;
     return status;
-}
-
-// Public wrappers around the file-local phys_to_host / phys_is_writable.
-uint8_t *mmu_phys_to_host(mmu_state_t *mmu, uint32_t phys_addr) {
-    if (!mmu)
-        return NULL;
-    return phys_to_host(mmu, phys_addr);
-}
-bool mmu_phys_is_writable(mmu_state_t *mmu, uint32_t phys_addr) {
-    if (!mmu)
-        return false;
-    return phys_is_writable(mmu, phys_addr);
 }
 
 // Debug-only translation: resolve logical address to physical without side effects.
@@ -1295,86 +1096,11 @@ bool mmu_translate_with_crp(mmu_state_t *mmu, uint32_t logical_addr, uint64_t cr
         return true;
     }
     // User-mode walk from the supplied root.  The walk reads guest tables
-    // via phys_to_host but does not touch the SoA arrays.
+    // through the page table but does not touch the SoA arrays.
     mmu_walk_result_t result = mmu_table_walk_from(mmu, crp_root, "crp", logical_addr, false, /*supervisor=*/false,
                                                    /*update_um=*/false, NULL, 0);
     if (!result.valid)
         return false;
     *pa_out = result.physical_addr;
     return true;
-}
-
-// Read a byte from physical memory for debug commands (P: prefix).
-// Returns 0 for unmapped physical addresses.
-uint8_t mmu_read_physical_uint8(mmu_state_t *mmu, uint32_t phys_addr) {
-    if (!mmu)
-        return 0;
-    uint8_t *host = phys_to_host(mmu, phys_addr);
-    if (!host)
-        return 0;
-    return *host;
-}
-
-// Read a 16-bit big-endian value from physical memory for debug commands.
-uint16_t mmu_read_physical_uint16(mmu_state_t *mmu, uint32_t phys_addr) {
-    if (!mmu)
-        return 0;
-    // Byte by byte: the two bytes may sit in different regions (or the
-    // second past the end of the first), and each is resolved on its own.
-    return (uint16_t)(((uint16_t)mmu_read_physical_uint8(mmu, phys_addr) << 8) |
-                      mmu_read_physical_uint8(mmu, phys_addr + 1));
-}
-
-// Read a 32-bit big-endian value from physical memory for debug commands.
-uint32_t mmu_read_physical_uint32(mmu_state_t *mmu, uint32_t phys_addr) {
-    if (!mmu)
-        return 0;
-    return phys_read32(mmu, phys_addr);
-}
-
-// Write helpers: literal physical writes, bypassing the CPU SoA / TLB.  Used
-// by debug commands (`set-phys`) and by harness code that needs to poke a
-// kernel-allocated structure regardless of which CPU mode happens to be
-// active.  Only RAM and VRAM are writable; ROM/VROM regions silently no-op
-// (matching the read helpers' behaviour for unmapped pages).
-//
-// Returns true on success (physical address mapped to writable host memory),
-// false otherwise.
-bool mmu_write_physical_uint8(mmu_state_t *mmu, uint32_t phys_addr, uint8_t value) {
-    if (!mmu)
-        return false;
-    if (!phys_is_writable(mmu, phys_addr))
-        return false; // unmapped or ROM/VROM
-    uint8_t *host = phys_to_host(mmu, phys_addr);
-    if (!host)
-        return false;
-    memory_host_written(host, 1); // a bus master (the AV's DSP) writing over cached code
-    *host = value;
-    return true;
-}
-
-// All-or-nothing big-endian write of `size` bytes: every byte is resolved to
-// writable host memory first, so a write that would fault part-way writes
-// nothing rather than leaving the leading bytes changed.
-static bool write_physical_n(mmu_state_t *mmu, uint32_t phys_addr, uint32_t value, unsigned size) {
-    if (!mmu)
-        return false;
-    uint8_t *host[4];
-    for (unsigned i = 0; i < size; i++) {
-        bool writable;
-        host[i] = phys_resolve(mmu, phys_addr + i, &writable);
-        if (!host[i] || !writable)
-            return false; // unmapped or ROM/VROM: nothing written
-    }
-    for (unsigned i = 0; i < size; i++)
-        *host[i] = (uint8_t)(value >> (8 * (size - 1 - i))); // most significant byte first
-    return true;
-}
-
-bool mmu_write_physical_uint16(mmu_state_t *mmu, uint32_t phys_addr, uint16_t value) {
-    return write_physical_n(mmu, phys_addr, value, 2);
-}
-
-bool mmu_write_physical_uint32(mmu_state_t *mmu, uint32_t phys_addr, uint32_t value) {
-    return write_physical_n(mmu, phys_addr, value, 4);
 }

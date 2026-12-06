@@ -79,7 +79,6 @@ typedef struct quadra040 {
     uint8_t slot_pa_mask;
     yancc_t *yancc; // the YANCC / Kiwi NuBus bridge (machine.board.nubus_bridge)
     m68k_board_overlay_t overlay; // ROM-at-zero until the aperture is touched
-    struct mmu_state *bus_mmu; // bus-side resolver; the 040 walker's registers live on the CPU
     board_io_t io; // device handles for the shared I/O engine
     memory_interface_t io_interface; // registered at the $50000000 island
 } quadra040_t;
@@ -148,10 +147,10 @@ void quadra040_build_finish(config_t *cfg);
 // active-low slot requests) and its CA1 (/SLOTIRQ) and CB1 (sound) high.
 void quadra040_idle_lines(config_t *cfg, uint8_t via1_pa);
 
-// The bus-side physical resolver for the 040 walker: RAM at 0 through the
-// full 1 GiB aperture, the ROM mirroring through its window.  -1 when out
-// of memory.
-int quadra040_build_bus_mmu(config_t *cfg);
+// Strap the CPU's 68040 MMU: RAM decodes through the full 1 GiB aperture,
+// and a translated access with nothing behind it between there and the ROM
+// window times out.
+void quadra040_strap_mmu(config_t *cfg);
 
 // Install the board's island table and bind the device set every board
 // shares: VIA1, VIA2, SCC, EASC, SWIM and the 53C96.
@@ -163,7 +162,7 @@ void quadra040_map_island(config_t *cfg);
 // Register the video: the controller's registers at $F9800000 as `regs_name`
 // through `regs_iface`/`regs_ctx` (NULL: the DAFB's own face), and the VRAM
 // at $F9000000 repeating through the 2 MB aperture, for the CPU's pages and
-// the bus resolver alike.
+// the 040 walker alike.
 void quadra040_map_video(config_t *cfg, const char *regs_name, const memory_interface_t *regs_iface, void *regs_ctx);
 
 // Register the ROM aperture's overlay trip-wire and arm it; `map_ram` puts
@@ -174,16 +173,12 @@ void quadra040_map_overlay(config_t *cfg, void (*map_ram)(config_t *cfg), const 
 
 // The shared half of the board's /RESET: the overlay re-arms, the video
 // resets when `reset_video` (the MCU's DAFB is on the net, the MEMC's is
-// not), the bus resolver goes back to off, the 53C96 resets.  The caller
+// not), the 53C96 resets (the CPU's MMU is reset with the CPU).  The caller
 // adds its own parts, then system_reset_common_devices.
 void quadra040_bus_reset(config_t *cfg, bool reset_video);
 
-// Delete what the shared construction made beside the engine: the bus
-// resolver.
-void quadra040_teardown(quadra040_t *q);
-
 // Re-drive what a restored checkpoint derives: the /SLOTIRQ lines, a pending
-// NuBus-controller error request, the bus resolver's TLB and VIA1's outputs.
+// NuBus-controller error request, the CPU MMU's TLB and VIA1's outputs.
 // A restore step (machine_part_restored), after every block has loaded.
 void quadra040_restore_lines(config_t *cfg);
 

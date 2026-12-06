@@ -19,7 +19,6 @@
 #include "asc.h"
 #include "checkpoint.h"
 #include "cpu.h"
-#include "cpu_internal.h" // cpu->mmu (attach the 040 walker to the bus resolver)
 #include "dafb.h"
 #include "debug.h"
 #include "dma_mem.h" // dma_mem_port_physical (SONIC bus-master DMA)
@@ -150,7 +149,7 @@ static void mcu_map_ram(config_t *cfg) {
     for (int b = 0; b < ORWELL_MAX_BANKS; b++)
         banks[b] =
             (m68k_board_bank_t){st->bank_start[b], b < st->bank_count ? st->bank_size[b] : 0, st->bank_image_off[b]};
-    m68k_board_map_banks(cfg, banks, ORWELL_MAX_BANKS, ORWELL_BANK_WINDOW, 0, &st->ram, st->q.bus_mmu);
+    m68k_board_map_banks(cfg, banks, ORWELL_MAX_BANKS, ORWELL_BANK_WINDOW, 0, &st->ram, cpu_mmu(cfg->cpu));
 }
 
 // Recompute bank starts from the staged config register and re-map.  Called
@@ -438,7 +437,8 @@ static void mcu_children(const void *params, struct object_emit *e) {
 }
 
 // The board's own work once its devices exist: the shared block's pointers,
-// the straps, the bus resolver, the island and the memory layout, NuBus.
+// the straps (the board's and the CPU MMU's), the island and the memory
+// layout, NuBus.
 static void *mcu_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     const mcu_board_t *board = mcu_board(cfg);
@@ -457,9 +457,7 @@ static void *mcu_construct(struct object *self, const void *params, config_t *cf
     st->swim_iop = machine_built_child(cfg, self, "swim_iop");
 
     board->straps(cfg);
-    // Bus-side physical resolver for the 040 walker.
-    if (quadra040_build_bus_mmu(cfg) != 0)
-        return NULL;
+    quadra040_strap_mmu(cfg);
     // The I/O island (the towers' IOP apertures and second 53C96 too), the
     // DAFB apertures and the armed overlay.
     mcu_io_bind(cfg);
@@ -496,7 +494,7 @@ static void mcu_connect(struct object *self, config_t *cfg) {
     machine_irq_cold_reset(cfg, cp);
 }
 
-// The family's state goes after its teardown (mcu_teardown)
+// The family's state goes after its teardown
 static void mcu_destroy(void *state, config_t *cfg) {
     if (cfg->machine_context == state)
         cfg->machine_context = NULL;
@@ -520,14 +518,6 @@ static void mcu_bus_reset(config_t *cfg) {
     // instruction; the ROM reprograms it as it sizes).
     yancc_reset(st->q.yancc);
     system_reset_common_devices(cfg);
-}
-
-// substrate.teardown: what the engine did not build, before it destroys what
-// it did.
-static void mcu_teardown(config_t *cfg) {
-    mcu_state_t *st = mcu_st(cfg);
-    if (st)
-        quadra040_teardown(&st->q);
 }
 
 // Power cycle: the DAFB's VRAM goes with main RAM (system_machine_power_cycle).
@@ -605,7 +595,6 @@ const machine_substrate_t mcu_substrate = {
     .build = &mcu_build,
     .bus_reset = mcu_bus_reset,
     .power_on = mcu_power_on,
-    .teardown = mcu_teardown,
     .seed = mac_seed_rtc_pram,
     .trigger_vbl = quadra040_trigger_vbl,
     .nubus_slot_irq = quadra040_nubus_slot_irq, // slots → VIA2 PA1-PA5 + /SLOTIRQ aggregate

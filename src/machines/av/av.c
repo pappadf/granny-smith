@@ -33,7 +33,6 @@
 #include "adb.h"
 #include "checkpoint.h"
 #include "cpu.h"
-#include "cpu_internal.h" // cpu->mmu (attach the 040 walker to the bus resolver)
 #include "debug.h"
 #include "image.h"
 #include "log.h"
@@ -436,7 +435,7 @@ void av_scc_dma_arm(void *ctx) {
     av_scc_tx_deliver(cfg, AV_PSC_DMA_SCCA_TX, 0);
 }
 
-// PSC bus-master DMA: guest-physical accesses through the bus resolver
+// PSC bus-master DMA: guest-physical accesses through the page table
 // (the sonic memory-hook pattern — the CPU MMU is deliberately not in the
 // path).
 // SCC chip INT → PSC level-4 SCCA/SCCB bits.  The chip has one INT line;
@@ -701,11 +700,11 @@ static const class_desc_t av_board_class = {
     .life = &av_board_life,
 };
 
-// Lines a restore derives from the loaded state: the bus TLB and VIA1's
+// Lines a restore derives from the loaded state: the MMU's TLB and VIA1's
 // outputs.
 static void av_restore_lines(config_t *cfg) {
     av_state_t *st = av_st(cfg);
-    mmu_invalidate_tlb(st->bus_mmu);
+    mmu_invalidate_tlb(cpu_mmu(cfg->cpu));
     via_redrive_outputs(st->core.via1);
 }
 
@@ -821,12 +820,9 @@ static void *av_construct(struct object *self, const void *params, config_t *cfg
     // PSC's SCSI channel, and it stops itself when the channel goes idle.
     scheduler_new_event_type(cfg->scheduler, "av", cfg, "scsi_pump", &av_scsi_pump_event);
 
-    // Bus-side physical resolver for the 040 walker: RAM decoded up to the
-    // ROM base, the 2 MB ROM at $40800000.  ram aperture max = $40800000 so
-    // RAM-sizing probes above installed memory read $FF, not bus-error.
-    st->bus_mmu = m68k_board_build_bus_mmu040(cfg, desc->common.rom_base, desc->common.rom_base, desc->common.rom_end);
-    if (!st->bus_mmu)
-        return NULL;
+    // The CPU's MMU: RAM decoded up to the ROM base, so RAM-sizing probes
+    // above installed memory read $FF, not bus-error (no timeout window).
+    m68k_board_strap_mmu(cfg, desc->common.rom_base, desc->common.rom_base, 0);
 
     // Bind the I/O island + CPU-ID + ROM aperture, then arm the overlay;
     // VRAM pages + the $50036000 CIVIC alias layer over the flat map.
@@ -869,7 +865,7 @@ static void av_connect(struct object *self, config_t *cfg) {
     machine_irq_cold_reset(cfg, cp);
 }
 
-// The family's state goes after its teardown (av_teardown)
+// The family's state
 static void av_destroy(void *state, config_t *cfg) {
     if (cfg->machine_context == state)
         cfg->machine_context = NULL;
@@ -892,11 +888,6 @@ static void av_bus_reset(config_t *cfg) {
     av_state_t *st = av_st(cfg);
     // Overlay re-arms; the 040's own MMU is reset by cpu_hardware_reset_040.
     m68k_board_overlay_arm(&st->overlay);
-    // The AV's BUS mmu is a board part, so it stays on this side.
-    if (st->bus_mmu) {
-        st->bus_mmu->enabled = false;
-        mmu_invalidate_tlb(st->bus_mmu);
-    }
     av_civic_reset(st->civic); // sync off until the ROM re-enables video
     // The floppy CONTROLLER; the drive and its media are reset by the shared
     // chain.
@@ -908,15 +899,6 @@ static void av_bus_reset(config_t *cfg) {
     // its FIFOs empty (the station address RAM survives).
     av_enet_reset(st->enet);
     system_reset_common_devices(cfg);
-}
-
-// What the engine did not build, before it destroys what it did.
-static void av_teardown(config_t *cfg) {
-    av_state_t *st = av_st(cfg);
-    if (st && st->bus_mmu) {
-        mmu_delete(st->bus_mmu);
-        st->bus_mmu = NULL;
-    }
 }
 
 // VBL tick: VIA1 CA1 pulse (60 Hz reference) + the PSC's own 60.15 Hz
@@ -995,7 +977,6 @@ const machine_substrate_t av_substrate = {
     .build = &av_build,
     .bus_reset = av_bus_reset,
     .power_on = av_power_on,
-    .teardown = av_teardown,
     .seed = mac_seed_rtc_pram,
     .nubus_slot_irq = av_nubus_slot_irq, // slots C/D/E → PSC SInt bits 3-5
     .trigger_vbl = av_trigger_vbl,

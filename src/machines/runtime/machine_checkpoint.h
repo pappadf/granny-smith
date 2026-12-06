@@ -28,7 +28,6 @@ void part_save_asc(void *obj, checkpoint_t *cp); // asc_t
 void part_load_asc(void *obj, checkpoint_t *cp); // asc_t
 void part_save_sound(void *obj, checkpoint_t *cp); // sound_t
 void part_load_sound(void *obj, checkpoint_t *cp); // sound_t
-void part_save_mmu(void *obj, checkpoint_t *cp); // mmu_state_t (the 68030 PMMU)
 void part_save_scsi96(void *obj, checkpoint_t *cp); // scsi_53c96_t
 void part_load_scsi96(void *obj, checkpoint_t *cp); // scsi_53c96_t
 void part_save_sonic(void *obj, checkpoint_t *cp); // sonic_t
@@ -51,15 +50,11 @@ void machine_serial_children(struct object_emit *e, bool lisa);
 struct scc;
 void machine_serial_connect(struct config *cfg, struct object *machine, struct scc *scc, bool lisa);
 
-// The 68030 PMMU, part "mmu": on a restore, re-drive `pre` (the VIA whose
-// outputs write the SoA arrays -- the ROM overlay) while the PMMU is still the
-// fresh, disabled one, then read the PMMU, invalidate its TLB, bind it to the
-// memory map and the CPU, and re-drive `post` (may be NULL); register the
-// part.  `pre` goes first because an overlay switch writes identity entries
-// for the low pages, which are wrong under guest tables that do not map
-// logical 0 to physical 0 (the IIci and IIsi frame buffer is the bottom of
-// Bank A); the invalidate after it drops them.
-void machine_part_pmmu(struct config *cfg, checkpoint_t *cp, struct mmu_state *mmu, struct via *pre, struct via *post);
+// On a restore, once every block is loaded, re-drive the outputs of `first`
+// and then of `second` (may be NULL): the 68030 boards' VIAs.  (The PMMU is
+// the CPU's, machine.cpu.mmu, with a block of its own; nothing a build does
+// fills the fast-path arrays, so the order against it is immaterial.)
+void machine_part_redrive_vias(struct config *cfg, checkpoint_t *cp, struct via *first, struct via *second);
 
 // The machine's image list (checkpoint_images.h): read it on a restore,
 // before the devices that reference it, and register it.

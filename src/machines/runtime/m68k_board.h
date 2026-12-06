@@ -136,9 +136,9 @@ typedef struct m68k_board_ram {
 // Register the claim over [0, reach), once, at construction.
 void m68k_board_ram_claim(config_t *cfg, m68k_board_ram_t *ram, uint32_t reach, const char *name);
 
-// Decode: the RAM shows these windows from now on.  `bus_mmu` (NULL: none)
-// has its TLB flushed.
-void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t *w, int n, struct mmu_state *bus_mmu);
+// Decode: the RAM shows these windows from now on.  `mmu` (NULL: none) has
+// its TLB flushed (the 040 boards pass the CPU's MMU, cpu_mmu).
+void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t *w, int n, struct mmu_state *mmu);
 
 // Decode a memory controller's bank placement.  A populated bank decodes
 // from its start up to whichever populated bank starts next above it, or
@@ -147,7 +147,7 @@ void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t 
 // where its image repeats.  `span` (0: none) caps every bank's decode at the
 // controller's reach.
 void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
-                          m68k_board_ram_t *ram, struct mmu_state *bus_mmu);
+                          m68k_board_ram_t *ram, struct mmu_state *mmu);
 
 // Hardware RESET (the board's /RESET net): re-enable the ROM overlay and reset
 // the devices every board shares.  The 68030 PMMU is inside the CPU, not on the
@@ -155,20 +155,17 @@ void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int cou
 // line-following ROM overlay.
 void m68k_board_bus_reset(config_t *cfg, m68k_board_overlay_t *overlay);
 
-// (m68k_board_build_mmu — the board-parameterised PMMU builder — is declared below,
-// next to m68k_board_desc_t which carries the ROM window it uses.)
-
 struct nubus_slot_decl;
 
 // The 68k board descriptor: the per-machine HARDWARE DATA,
 // chipset-neutral, instantiated by EVERY II-family machine (GLUE se30/iicx/iix,
 // MDU+RBV iici/iisi, OSS+FMC iifx) and consumed at init time by the shared
-// helpers — m68k_board_build_mmu (ROM window), the family I/O bind (io_ranges +
+// helpers — m68k_board_strap_mmu (ROM window), the family I/O bind (io_ranges +
 // mirror + unmapped), the slot cards' mapping and the bus-error range.  Pure data;
 // the family-specific device construction stays a code path (see each init).
 // The field set every 68k board descriptor shares, and that the shared code
 // reads: m68k_board_io_install takes io_ranges / io_mirror_mask / io_unmapped_read,
-// m68k_board_build_mmu takes rom_base / rom_end, and m68k_board_core_children passes the
+// m68k_board_strap_mmu takes rom_base, and m68k_board_core_children passes the
 // bus-error pair to the memory map.  The MCU and AV descriptors EMBED this rather
 // than redeclaring the fields -- which is what lets
 // mcu_io_bind and av_io_bind hand &desc->common to m68k_board_io_install
@@ -209,17 +206,14 @@ typedef struct m68k_board_desc {
     asc_mix_t asc_mix; // speaker fold of the ASC stereo pair (SE/30 sums; IIx/IIcx take A)
 } m68k_board_desc_t;
 
-// Create the 68030 PMMU over a board's ROM window, make it the global MMU and
-// attach it to the CPU.  Returns the MMU; the caller sets any TT registers.
-struct mmu_state *m68k_board_build_mmu(config_t *cfg, uint32_t rom_base, uint32_t rom_end);
-
-// The 68040 boards' (MCU, AV) bus-side physical resolver: RAM at 0 decoded up
-// to `ram_aperture` (probes above installed memory read $FF rather than
-// bus-erroring), the ROM mirrored through [rom_base, rom_end).  Makes it the
-// map's PMMU and attaches the CPU-owned 040 register file, so translation
-// dispatches to the mmu040 walker.  NULL (logged) when out of memory.
-struct mmu_state *m68k_board_build_bus_mmu040(config_t *cfg, uint32_t ram_aperture, uint32_t rom_base,
-                                              uint32_t rom_end);
+// Strap the CPU's MMU (machine.cpu.mmu, the CPU makes it) with what the board
+// decides about it: a translated access with nothing behind it in
+// [ram_reach, rom_base) times out (`ram_reach` is how far the memory
+// controller decodes RAM: the profile's ram_max on the 030 boards, the 1 GiB
+// RAM aperture on the 040's), and TT1 from power-on (`tt1`, 0: none; a
+// 68030's only).  No-op on a machine whose CPU has no MMU.  Returns the MMU
+// (NULL: none).
+struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32_t rom_base, uint32_t tt1);
 
 // IRQ source bits driven into cfg->rt.irq.  GLUE routes them to fixed IPLs:
 // VIA1→1, VIA2→2, SCC→4, NMI→7.  The one set for the whole family (the
@@ -241,7 +235,7 @@ void m68k_board_update_ipl(config_t *cfg, int source, bool active);
 // only transparent translation of $F0000000-$FFFFFFFF (NuBus slot space), so
 // slot accesses bypass the page tables.  The ROMs never write TT1
 // themselves; the chipset routes $F0-$FF to NuBus and this identity map lets
-// phys_to_host resolve card memory.
+// a translated access reach card memory.
 #define M68K_BOARD_TT1_NUBUS_SUPER 0xF00F8043u
 
 #endif // GS_MACHINES_RUNTIME_M68K_BOARD_H

@@ -16,6 +16,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+// An MMU strapped as a board would: a translated access with nothing behind
+// it in [fault_lo, fault_hi) times out (mmu_set_board_strap)
+static mmu_state_t *test_pmmu(uint32_t fault_lo, uint32_t fault_hi) {
+    mmu_state_t *m = mmu_init();
+    mmu_set_board_strap(m, &(mmu_board_strap_t){.fault_lo = fault_lo, .fault_hi = fault_hi});
+    return m;
+}
+
 // ============================================================================
 // Hook capture
 // ============================================================================
@@ -233,8 +241,7 @@ TEST(test_refill_sites_honour_mark) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x080000, MEMORY_BUS_ERR_NONE, NULL);
     memory_populate_pages(mem, 0x40800000, 0x40900000);
     uint8_t *ram = ram_native_pointer(mem, 0);
-    mmu_state_t *mmu =
-        mmu_init(ram, 0x400000, 0x40000000, (uint8_t *)memory_rom_bytes(mem), 0x080000, 0x40800000, 0x40900000);
+    mmu_state_t *mmu = test_pmmu(0x40000000, 0x40800000);
     ASSERT_TRUE(mmu != NULL);
     g_mmu = mmu;
     // Logical page $1000 → physical page $3 (a plain RAM page).
@@ -269,8 +276,7 @@ TEST(test_mmu_slow_write_lands) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x080000, MEMORY_BUS_ERR_NONE, NULL);
     memory_populate_pages(mem, 0x40800000, 0x40900000);
     uint8_t *ram = ram_native_pointer(mem, 0);
-    mmu_state_t *mmu =
-        mmu_init(ram, 0x400000, 0x40000000, (uint8_t *)memory_rom_bytes(mem), 0x080000, 0x40800000, 0x40900000);
+    mmu_state_t *mmu = test_pmmu(0x40000000, 0x40800000);
     g_mmu = mmu;
     // Transparent translation of the whole space (TT0: all addresses, any FC).
     mmu->tt0 = 0x00FF8043u;
@@ -300,7 +306,7 @@ TEST(test_read_only_fill_drops_refused_record) {
     memory_populate_pages(mem, 0x40800000, 0x40900000);
     uint8_t *ram = ram_native_pointer(mem, 0);
     uint8_t *rom = (uint8_t *)memory_rom_bytes(mem);
-    mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x40000000, rom, 0x080000, 0x40800000, 0x40900000);
+    mmu_state_t *mmu = test_pmmu(0x40000000, 0x40800000);
     ASSERT_TRUE(mmu != NULL);
     g_mmu = mmu;
     // RAM page $20 holds code: its write entries are refused and recorded.

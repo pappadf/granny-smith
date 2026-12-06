@@ -28,7 +28,6 @@
 #include "machine_checkpoint.h"
 #include "memory.h"
 #include "mmu.h"
-#include "mmu_checkpoint.h"
 #include "nubus.h"
 #include "rbv.h"
 #include "rbv_board.h"
@@ -82,10 +81,7 @@ static void *mdu_board_construct(struct object *self, const void *params, config
 
 static void mdu_board_destroy(void *state, config_t *cfg) {
     (void)cfg;
-    mdu_state_t *st = state;
-    if (st->mmu)
-        mmu_delete(st->mmu);
-    free(st);
+    free(state);
 }
 
 static const object_build_ops_t mdu_board_build = {.construct = mdu_board_construct, .destroy = mdu_board_destroy};

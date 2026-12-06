@@ -760,7 +760,7 @@ a checkpoint part keyed by its path as soon as it is built; a new
 machine's objects power on (`object_life_t.power_on`) once the whole
 machine is built and connected.  The objects are destroyed in the reverse
 of the order they were built, after the family's `teardown` (what its
-construct made beside the engine, such as a bus-side MMU).  `config_t`
+construct made beside the engine).  `config_t`
 holds the machine's infrastructure (memory map, CPU, scheduler, images)
 and the family's state; it holds no device: core code finds a device by
 its role (`machine_find_role`).

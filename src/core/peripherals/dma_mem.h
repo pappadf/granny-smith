@@ -23,7 +23,7 @@
 // `dma_mem_port_physical` now.
 //
 // Note what `dma_mem_port_physical` resolves: host memory (RAM/VRAM/ROM)
-// only.  mmu_read_physical_* returns 0 for device space rather than
+// only.  memory_phys_read* returns 0 for device space rather than
 // dispatching, which is why tnt.c's DBDMA port is a DIFFERENT
 // implementation -- RAM by memcpy, everything else through
 // memory_read_uint8_slow, i.e. the whole bus.  The two are not

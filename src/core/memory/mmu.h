@@ -63,34 +63,17 @@ struct mmu040_state;
 #define MMUSR_M       (1u << 4) // modified
 #define MMUSR_N_SHIFT 0 // number of levels traversed (bits 2:0)
 
-// One host-backed physical region on the bus map (card VRAM, a declaration
-// ROM, built-in video, or an alias of one of those).  Kept in a small list
-// in mmu_state_t; resolved by phys_to_host in registration order.
-#define MMU_HOST_REGION_MAX 16
-typedef struct mmu_host_region {
-    uint8_t *host; // host base pointer (NULL = unused entry)
-    uint32_t phys_base; // guest-physical base address
-    uint32_t size; // region size in bytes
-    bool writable; // false = read-only (declaration ROMs)
-    bool alias; // registered via memory_map_host_region_alias: resolver-only —
-                // never projected into the page table (a device window may
-                // deliberately overlap the alias range and must keep its pages,
-                // e.g. the 8•24 GC's command-block window over its FB alias)
-} mmu_host_region_t;
-
 // Which paged MMU a mmu_state_t models (MC68030UM section 9; MC68851UM).
 // The register file, table walker, ATC model and SoA fill are one, shared:
 // the 68030's PMMU is, for translation, a subset of the MC68851.  The model
 // decides only the extras: the 851 adds DRP, PCSR, CAL/VAL/SCC/AC and the
 // breakpoint registers, reports PTEST results in its PSR layout and has no
-// transparent-translation registers.  MMU_PMMU_ABSENT is a bus map with no
-// translation unit behind it -- a 68020 whose PMMU socket is empty (or holds
-// board logic such as the Macintosh II's AMU): the CPU's coprocessor ID 0
-// then finds nothing, and nothing ever enables translation.
+// transparent-translation registers.  A 68020 whose PMMU socket is empty (or
+// holds board logic such as the Macintosh II's AMU) has no MMU at all: the
+// CPU's coprocessor ID 0 then finds nothing.
 typedef enum mmu_pmmu_model {
-    MMU_PMMU_68030 = 0, // the 68030's on-chip PMMU (the zero value: every existing board)
+    MMU_PMMU_68030 = 0, // the 68030's on-chip PMMU (the zero value)
     MMU_PMMU_68851, // an MC68851 on a 68020's coprocessor interface
-    MMU_PMMU_ABSENT, // no paged MMU: the state is only the physical bus map
 } mmu_pmmu_model_t;
 
 // MC68851 extras (MC68851UM 6.1): the PSR bits the 68030's MMUSR lacks, and
@@ -149,7 +132,7 @@ typedef struct mmu_state {
     // restores (0: none -- a reset clears TT1.E as the 68030 does).  The II
     // boards use it for a supervisor-only identity map of NuBus $F0..$FF that
     // their slot space depends on (glue.c); a construction fact of the
-    // board, not guest state, so it is not checkpointed.
+    // board (mmu_board_strap_t), not guest state, so it is not checkpointed.
     uint32_t tt1_board;
     uint16_t mmusr; // MMU status register
 
@@ -160,46 +143,19 @@ typedef struct mmu_state {
                           // PMOVE updates to TC/SRP/TT0/TT1 don't perturb
                           // the direct-host SoA mappings under MMU-disabled.
 
-    // Host-side state for table walks
-    uint8_t *physical_ram; // base of physical RAM buffer
-    uint32_t physical_ram_size; // size of installed RAM in bytes (total, or Bank A in two-bank mode)
-    uint32_t ram_size_max; // max RAM the controller supports (e.g. 128MB on SE/30)
+    // The physical range where a translated access with nothing behind it
+    // times out -- past the memory controller's reach and below the ROM
+    // window (mmu_fault_epilogue).  A construction fact of the board
+    // (mmu_board_strap_t), not guest state.  The PMMU keeps no other view of
+    // physical memory: its table walks and fills read the page table
+    // (memory_phys_page, memory_phys_host).
+    uint32_t fault_lo, fault_hi;
 
-    // Optional second physical RAM bank (Macintosh IIsi: Bank A soldered at
-    // physical 0 holding the video frame buffer at its bottom; Bank B SIMM
-    // expansion at physical $04000000 which the OS makes system "low memory").
-    // When ram_b_size==0 (all other machines) RAM is a single contiguous bank
-    // and the resolvers use the simple `phys < physical_ram_size` path.  When
-    // set, RAM is two discontiguous banks, each mirroring within a 64 MB window
-    // (the boot ROM sizes each bank by that wrap).
-    uint8_t *physical_ram_b; // host base of Bank B (NULL = single-bank machine)
-    uint32_t ram_a_size; // Bank A size in bytes (mirror modulus for [0, ram_b_phys_base))
-    uint32_t ram_b_phys_base; // physical address where Bank B begins ($04000000)
-    uint32_t ram_b_size; // Bank B size in bytes (mirror modulus); 0 = single-bank
-    uint32_t ram_b_window; // size of Bank B's mirror window ($04000000 = 64 MB)
-    uint8_t *physical_rom; // base of physical ROM buffer
-    uint32_t physical_rom_size; // size of ROM in bytes
-    uint32_t rom_phys_base; // physical address where ROM region starts
-    uint32_t rom_region_end; // end of ROM mirror region (exclusive)
-
-    // Host-backed physical regions beyond RAM/ROM (card VRAM, declaration
-    // ROMs, built-in video buffers, and their aliases).  Formerly a single
-    // VRAM + single VROM slot pair — a list since the Quadra work, where a
-    // machine carries built-in DAFB VRAM *and* NuBus card regions at once.
-    // Registered through memory_map_host_region()/_alias(); resolved in
-    // registration order by phys_to_host/phys_is_writable.
-    mmu_host_region_t host_regions[MMU_HOST_REGION_MAX];
-    int host_region_count; // populated entries in host_regions[]
-
-    // NuBus bus error range: only unmapped reads in this physical address
-    // range generate bus errors.  Outside this range, unmapped TT-mapped
-    // reads return 0 silently (as the hardware does for non-NuBus slots).
-
-    // 68040 front-end: when non-NULL, this machine's
-    // translation front-end (TTR match + fixed three-level walk in mmu040.c)
-    // replaces the PMMU one; the physical resolver, SoA fill, and TLB
-    // tracking above are shared.  `enabled` mirrors the 040 TC.E bit so the
-    // memory.c fast-path checks stay unchanged.  Set via mmu_attach_mmu040.
+    // 68040 front-end: when non-NULL, this is the 68040's MMU (the CPU's, as
+    // the PMMU is): its translation front-end (TTR match + fixed three-level
+    // walk in mmu040.c) replaces the PMMU one; the SoA fill and TLB tracking
+    // are shared.  `enabled` mirrors the 040 TC.E bit so the memory.c
+    // fast-path checks stay unchanged.  Set via mmu_attach_mmu040.
     struct mmu040_state *m040;
 
     // The block-descriptor cache (the model of the 68030's ATC) and its
@@ -237,9 +193,8 @@ typedef struct mmu_state {
     uint32_t icache_hold_phys; // its physical page under the old translation
     uint8_t icache_hold; // 0 none, 1 armed, 2 armed past the PMOVE's own flush
 
-    // Which MMU this is (mmu_pmmu_model_t; 0, the 68030, for every board that
-    // does not say).  A construction fact the board sets once, before any
-    // guest code runs -- not guest state, so not checkpointed.
+    // Which MMU this is (mmu_pmmu_model_t; 0, the 68030).  A construction
+    // fact of the CPU's -- not guest state, so not checkpointed.
     uint8_t pmmu_model;
 
     // MC68851 registers (MC68851UM 6.1), zero and unused on the 68030.  The
@@ -267,14 +222,26 @@ static inline bool mmu_is_68851(const mmu_state_t *mmu) {
 
 // === Lifecycle ===
 
-// Create MMU state with pointers to physical RAM/ROM.
-// ram_size_max is the maximum RAM the memory controller supports (bus error above this).
-// rom_region_end marks the end of the address range where ROM mirrors repeat.
-mmu_state_t *mmu_init(uint8_t *physical_ram, uint32_t ram_size, uint32_t ram_size_max, uint8_t *physical_rom,
-                      uint32_t rom_size, uint32_t rom_phys_base, uint32_t rom_region_end);
+// Create an MMU in its power-on state (translation off, no board strap).
+mmu_state_t *mmu_init(void);
 
 // Destroy MMU state
 void mmu_delete(mmu_state_t *mmu);
+
+// What the board straps the CPU's MMU with: construction facts, not guest
+// state, so not checkpointed.
+typedef struct mmu_board_strap {
+    // TT1 from power-on, which every CPU reset restores (0: none).  A 68030's
+    // only: an MC68851 has no transparent-translation registers.
+    uint32_t tt1;
+    // [fault_lo, fault_hi): a translated access with nothing behind it there
+    // times out (mmu_fault_epilogue); elsewhere it floats.
+    uint32_t fault_lo, fault_hi;
+    // The board's ROM depends on the instruction-cache hold across a PMOVE
+    // to TC (the V8 family; see icache_hold_*).
+    bool icache_hold;
+} mmu_board_strap_t;
+void mmu_set_board_strap(mmu_state_t *mmu, const mmu_board_strap_t *strap);
 
 // Arm the instruction-cache hold for the page holding `pc`, translated with
 // the CURRENT state (call before the new TC takes effect).  See icache_hold_*.
@@ -350,50 +317,8 @@ void mmu_debug_translate(mmu_state_t *mmu, uint32_t logical_addr, bool superviso
 // `mmu->crp` around the walk; SoA tables are not touched.
 bool mmu_translate_with_crp(mmu_state_t *mmu, uint32_t logical_addr, uint64_t crp_root, uint32_t *pa_out);
 
-// Physical memory read for debug commands (P: prefix).
-// Bypasses MMU translation and reads directly from physical RAM/ROM/VRAM.
-uint8_t mmu_read_physical_uint8(mmu_state_t *mmu, uint32_t phys_addr);
-uint16_t mmu_read_physical_uint16(mmu_state_t *mmu, uint32_t phys_addr);
-uint32_t mmu_read_physical_uint32(mmu_state_t *mmu, uint32_t phys_addr);
-
-// Physical memory write for debug commands and harness code.  Bypasses the
-// CPU SoA, so the write reliably hits the targeted PA regardless of which
-// mode (user/supervisor) is currently active.  Returns true on success;
-// false if the PA is unmapped or in a read-only region (ROM/VROM).
-bool mmu_write_physical_uint8(mmu_state_t *mmu, uint32_t phys_addr, uint8_t value);
-bool mmu_write_physical_uint16(mmu_state_t *mmu, uint32_t phys_addr, uint16_t value);
-bool mmu_write_physical_uint32(mmu_state_t *mmu, uint32_t phys_addr, uint32_t value);
-
-// Resolve a physical address to a host pointer, or NULL if not host-backed
-// (RAM/ROM/VRAM/VROM only — I/O regions return NULL).  Used by the memory
-// slow path when a physical-space logpoint suppressed the SoA fill.
-uint8_t *mmu_phys_to_host(mmu_state_t *mmu, uint32_t phys_addr);
-// True when the physical address is backed by writable host memory.
-bool mmu_phys_is_writable(mmu_state_t *mmu, uint32_t phys_addr);
-
-// Append a host-backed region to the bus map so table walks and TT matches
-// can resolve it.  Registration order is resolution order; the list resets
-// with each mmu_init.  Logs and drops the region when the list is full.
-void mmu_register_host_region(mmu_state_t *mmu, uint8_t *host, uint32_t phys_base, uint32_t size, bool writable);
-
-// Clone the registered host region that starts at `original_phys_base` at a
-// second physical address (memory_map_host_region_alias on a 68k machine).
-// The clone resolves in table walks but is never page-filled.  False when no
-// region starts there.
-bool mmu_register_host_region_alias(mmu_state_t *mmu, uint32_t alias_phys_base, uint32_t original_phys_base);
-
-// Project every registered host region into the CPU page table by calling
-// `fill(page, host_ptr, writable)` per 4 KiB page — machines run this after
-// nubus_init so card VRAM/declaration ROMs are CPU-visible with the MMU off.
-// `mode24_alias` additionally projects the first 1 MB of each *writable*
-// slot-space region ($F9-$FE) at its Mode-24 window $00s00000 (the 24-bit
-// Memory Manager slot alias the GLUE/OSS/MDU machines rely on; the 32-bit-
-// clean MCU family passes false).
-typedef void (*mmu_fill_page_fn)(uint32_t page_index, uint8_t *host_ptr, bool writable);
-void mmu_host_regions_fill_pages(mmu_state_t *mmu, mmu_fill_page_fn fill, bool mode24_alias);
-
-// Attach a 68040 register file (owned by the CPU) to this bus-side MMU
-// state: translation dispatches to the mmu040.c walker from here on.
+// Attach a 68040 register file (the CPU's) to this MMU state: translation
+// dispatches to the mmu040.c walker from here on.
 void mmu_attach_mmu040(mmu_state_t *mmu, struct mmu040_state *m040);
 
 // Fill one 4 KiB SoA page from an already-resolved translation.  Exposed for
@@ -402,15 +327,6 @@ void mmu_attach_mmu040(mmu_state_t *mmu, struct mmu040_state *m040);
 // arrays (further limited by host writability).
 void mmu_fill_soa_page(mmu_state_t *mmu, uint32_t logical_page, uint32_t physical_page, bool fill_super, bool fill_user,
                        bool writable);
-
-// Configure a second physical RAM bank (e.g. the Macintosh IIsi's SIMM Bank B
-// at physical $04000000).  After this, Bank A is [0, ram_a_size) host-backed by
-// `physical_ram` and mirroring within [0, bank_b_phys_base); Bank B is host-
-// backed by `bank_b_host` and mirrors `bank_b_size` within
-// [bank_b_phys_base, bank_b_phys_base + bank_b_window).  `physical_ram_size` is
-// reset to ram_a_size so the single-bank paths never shadow Bank B.
-void mmu_set_ram_bank_b(mmu_state_t *mmu, uint32_t ram_a_size, uint8_t *bank_b_host, uint32_t bank_b_phys_base,
-                        uint32_t bank_b_size, uint32_t bank_b_window);
 
 // Global MMU state pointer (set by machine init, NULL for 68000 machines)
 extern struct mmu_state *g_mmu;
@@ -445,11 +361,11 @@ static inline bool mmu_fault_epilogue(struct mmu_state *bus, uint32_t emu_page, 
             // Closer unmapped ranges (e.g. $006DB000 from corrupted page
             // tables) do not fault here; an instruction fetch from one reads
             // $FFFF, and f_trap (cpu_internal.h) turns that into a bus error.
-            if (phys_page >= bus->ram_size_max && phys_page < bus->rom_phys_base) {
+            if (phys_page >= bus->fault_lo && phys_page < bus->fault_hi) {
                 // A write entry the code-page marks refused is backed memory,
-                // not a hole (RAM above ram_size_max: the IIsi's bank B): the
+                // not a hole (RAM above fault_lo: the IIsi's bank B): the
                 // slow path completes the store through the host page.
-                uint8_t *host = write ? mmu_phys_to_host(bus, phys_page) : NULL;
+                uint8_t *host = write ? memory_phys_host(phys_page, NULL) : NULL;
                 if (host && memory_host_is_code(host))
                     return true;
                 g_bus_error_is_pmmu = false; // bus timeout: skip semantics

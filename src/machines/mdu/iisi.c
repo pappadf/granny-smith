@@ -164,8 +164,8 @@ static const nubus_slot_decl_t iisi_slots[] = {
 
 // The IIsi board descriptor: MDU+RBV hardware data, consumed
 // at init by the shared helpers.  Shares the MDU window table + 18-bit mirror
-// with the IIci; ROM repeating through $4xxxxxxx (ROMBase $40800000).  (The IIsi's two-bank RAM layout is set up
-// in iisi_init after m68k_board_build_mmu — it isn't board-descriptor data.)
+// with the IIci; ROM repeating through $4xxxxxxx (ROMBase $40800000).  (The
+// IIsi's two-bank RAM layout is its own claims -- it isn't board-descriptor data.)
 static const m68k_board_desc_t iisi_board_desc = {
     .chipset = "MDU+RBV",
     .rom_base = IISI_ROM_START,
@@ -201,22 +201,8 @@ static int iisi_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
 
     mdu_wire_rbv(cfg);
 
-    uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
-    uint32_t ram_size = cfg->ram_size;
-    st->mmu = m68k_board_build_mmu(cfg, iisi_board_desc.rom_base, iisi_board_desc.rom_end);
-    if (!st->mmu)
-        return -1; // m68k_board_build_mmu reported the reason
-    // TT1 identity-maps NuBus space $F0-$FF for supervisor FCs (same as IIci).
-    st->mmu->tt1 = st->mmu->tt1_board = M68K_BOARD_TT1_NUBUS_SUPER; // from power-on
-
-    // Two physical RAM banks (Developer Note §3.2/§3.3): Bank A is the soldered
-    // 1 MB at physical 0 (its bottom is the video frame buffer); Bank B is the
-    // SIMM expansion at physical $04000000, which the OS makes system "low
-    // memory."  Bank B is backed by the host RAM image above Bank A.  Teaching
-    // the MMU about the second bank lets PMMU table walks resolve Bank B (where
-    // the OS puts its page tables and globals) and Bank A's video frame buffer.
-    mmu_set_ram_bank_b(st->mmu, IISI_BANK_A_SIZE, ram_base + IISI_BANK_A_SIZE, IISI_BANK_B_PHYS,
-                       (ram_size > IISI_BANK_A_SIZE) ? (ram_size - IISI_BANK_A_SIZE) : 0, IISI_BANK_WINDOW);
+    // TT1 identity-maps NuBus space $F0-$FF for supervisor FCs from power-on
+    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iisi_board_desc.rom_base, M68K_BOARD_TT1_NUBUS_SUPER);
 
     // Slot space: the cards' windows; the built-in video is slot $E's card
     nubus_map_slots(cfg);
@@ -237,9 +223,8 @@ static int iisi_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
 
     iisi_memory_layout_init(cfg);
 
-    // VIA1 is re-driven before the PMMU restore, as on the IIci: the frame
-    // buffer is the bottom of Bank A, past which the guest's tables start
-    machine_part_pmmu(cfg, checkpoint, st->mmu, mdu(cfg)->core.via1, NULL);
+    // VIA1's outputs are re-driven once a restore has loaded everything
+    machine_part_redrive_vias(cfg, checkpoint, mdu(cfg)->core.via1, NULL);
     return 0;
 }
 

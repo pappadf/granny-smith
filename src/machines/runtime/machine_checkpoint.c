@@ -24,7 +24,6 @@
 #include "macroman.h"
 #include "memory.h"
 #include "mmu.h"
-#include "mmu_checkpoint.h"
 #include "mouse.h"
 #include "nubus.h"
 #include "ppc.h"
@@ -51,7 +50,6 @@ MACHINE_PART_SAVE_EXTERN(asc, asc_checkpoint, asc_t)
 MACHINE_PART_LOAD_EXTERN(asc, asc_load, asc_t)
 MACHINE_PART_SAVE_EXTERN(sound, sound_checkpoint, sound_t)
 MACHINE_PART_LOAD_EXTERN(sound, sound_load, sound_t)
-MACHINE_PART_SAVE_EXTERN(mmu, mmu_checkpoint_save, mmu_state_t)
 MACHINE_PART_SAVE_EXTERN(scsi96, scsi_53c96_checkpoint, scsi_53c96_t)
 MACHINE_PART_LOAD_EXTERN(scsi96, scsi_53c96_load, scsi_53c96_t)
 MACHINE_PART_SAVE_EXTERN(sonic, sonic_checkpoint, sonic_t)
@@ -171,37 +169,21 @@ const class_desc_t irq_router_class = {
     .life = &irq_router_life,
 };
 
-// What a restored PMMU and its VIAs need once they are loaded.
+// The VIAs a restore re-drives once every block is loaded.
 typedef struct {
-    config_t *cfg;
-    mmu_state_t *mmu;
-    via_t *pre, *post;
-} pmmu_restored_t;
+    via_t *first, *second;
+} vias_restored_t;
 
-// The PMMU's registers, loaded over the PMMU as built.
-static void part_load_mmu(void *obj, checkpoint_t *cp) {
-    mmu_checkpoint_restore((mmu_state_t *)obj, cp);
+static void vias_restored(void *ctx) {
+    const vias_restored_t *r = ctx;
+    via_redrive_outputs(r->first);
+    if (r->second)
+        via_redrive_outputs(r->second);
 }
 
-// The loaded PMMU, then the VIAs' outputs, in either order and with no TLB
-// invalidate: nothing a build does fills the fast-path arrays (the page
-// table is resolved from the claims as the guest touches it), so there is
-// no identity entry for the restored tables to contradict.
-static void pmmu_restored(void *ctx) {
-    const pmmu_restored_t *r = ctx;
-    // Set both, always together: the fault hook runs on the map's PMMU and
-    // the 68030 bus-error path reads cpu->mmu (asserted equal there).
-    memory_map_set_pmmu(r->cfg->memory_map, r->mmu);
-    cpu_attach_mmu(r->cfg->cpu, r->mmu);
-    via_redrive_outputs(r->pre);
-    if (r->post)
-        via_redrive_outputs(r->post);
-}
-
-void machine_part_pmmu(config_t *cfg, checkpoint_t *cp, mmu_state_t *mmu, via_t *pre, via_t *post) {
-    machine_part_obj(cfg, cp, "machine.cpu.mmu", part_save_mmu, part_load_mmu, mmu);
-    const pmmu_restored_t r = {cfg, mmu, pre, post};
-    machine_part_restored_copy(cfg, cp, pmmu_restored, &r, sizeof r);
+void machine_part_redrive_vias(config_t *cfg, checkpoint_t *cp, via_t *first, via_t *second) {
+    const vias_restored_t r = {first, second};
+    machine_part_restored_copy(cfg, cp, vias_restored, &r, sizeof r);
 }
 
 MACHINE_PART_SAVE(mac_checkpoint_save_images, config_t)

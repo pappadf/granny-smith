@@ -52,7 +52,7 @@ LOG_USE_CATEGORY_NAME("cpu");
 #include "cpu_pmmu.h"
 
 // The MC68851 on the coprocessor interface, or NULL for an empty socket (no
-// MMU state, or one that models no 851 -- MMU_PMMU_ABSENT).
+// MMU: the CPU makes one only where the board fits an 851).
 #define CPU_MMU851(cpu_) (mmu_is_68851((mmu_state_t *)(cpu_)->mmu) ? (mmu_state_t *)(cpu_)->mmu : NULL)
 
 // True when <ea> (mode, reg) is one of the addressing modes in `modes` (an

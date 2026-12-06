@@ -141,11 +141,6 @@ static void iici_memory_layout_init(config_t *cfg) {
         memory_claim_host(cfg->memory_map, IICI_BANK_B_PHYS, IICI_BANK_WINDOW, bank_b,
                           bank_b_size & ~(uint32_t)MEM_PAGE_MASK, true, 1, "RAM bank B");
 
-    // Teach the PMMU-side physical resolver the same two-bank layout so
-    // table walks and TLB fills resolve Bank B (no-op when bank_b_size == 0
-    // — but ram_a_size must still be set so window mirroring resolves).
-    mmu_set_ram_bank_b(st->mmu, bank_a_size, bank_b, IICI_BANK_B_PHYS, bank_b_size, IICI_BANK_WINDOW);
-
     if (rom_size >= MEM_PAGE_SIZE)
         memory_claim_host(cfg->memory_map, IICI_ROM_START, IICI_ROM_END - IICI_ROM_START, rom_data, rom_size, false, 1,
                           "ROM");
@@ -154,10 +149,11 @@ static void iici_memory_layout_init(config_t *cfg) {
     memory_map_add(cfg->memory_map, IICI_IO_BASE, IICI_IO_SIZE, "I/O", &st->io_interface, &st->mdu_io);
 
     // Wire any registered host regions (a socketed card's VRAM) and their
-    // Mode-24 slot aliases into the page table — same machinery as the IIcx
-    // VRAM/Mode-24 handling.  The built-in video needs none: its frame buffer
-    // is Bank A RAM, which the guest reaches through its own PMMU tables.
-    mmu_host_regions_fill_pages(st->mmu, page_set_68k_lazy, /*mode24_alias*/ true);
+    // Mode-24 slot aliases (above Bank A) into the page table — same
+    // machinery as the IIcx VRAM/Mode-24 handling.  The built-in video needs
+    // none: its frame buffer is Bank A RAM, which the guest reaches through
+    // its own PMMU tables.
+    memory_map_host_regions_fill(cfg->memory_map, page_set_68k_lazy, bank_a_size);
 
     m68k_board_overlay_init_line(&st->overlay, cfg, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);
@@ -254,9 +250,7 @@ static int iici_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
 
     mdu_wire_rbv(cfg);
 
-    st->mmu = m68k_board_build_mmu(cfg, iici_board_desc.rom_base, iici_board_desc.rom_end);
-    if (!st->mmu)
-        return -1; // m68k_board_build_mmu reported the reason
+    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iici_board_desc.rom_base, 0);
     // No TT1 preset (the GLUE machines identity-map NuBus $F0-$FF with one).
     // Reset leaves TT0/TT1 disabled and this ROM never loads them, so its
     // tables govern slot space -- and they map the built-in video's screen
@@ -282,9 +276,8 @@ static int iici_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
 
     iici_memory_layout_init(cfg);
 
-    // VIA1 is re-driven before the PMMU restore: the guest's tables start
-    // logical 0 at physical $50000, past the frame buffer (machine_part_pmmu)
-    machine_part_pmmu(cfg, checkpoint, st->mmu, mdu(cfg)->core.via1, NULL);
+    // VIA1's outputs are re-driven once a restore has loaded everything
+    machine_part_redrive_vias(cfg, checkpoint, mdu(cfg)->core.via1, NULL);
     return 0;
 }
 

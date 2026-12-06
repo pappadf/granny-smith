@@ -559,7 +559,7 @@ static inline uint8_t *phys_host(uint32_t pa) {
 
 // The write side of the physical page at `pa` (NULL when it cannot be
 // written): where an update of a PTE lands.  Mirrors the check
-// mmu_write_physical_uint8 makes on the 68K side.
+// memory_phys_write8 makes on the 68K side.
 static inline uint8_t *phys_host_wr(uint32_t pa) {
     const page_entry_t *pe = memory_phys_page(pa >> MEM_PAGE_SHIFT);
     uint8_t *host = pe ? pe->host_wr : NULL;
@@ -637,7 +637,7 @@ static xl_result_t htab_search(ppc_t *p, uint32_t ea, uint32_t sr, bool user, bo
             // Update the in-memory PTE only when the page it lives on is
             // actually writable; the translation itself still proceeds, since
             // R/C are a hint to the OS, not a precondition.  (The 68K side has
-            // had the equivalent guard all along, in mmu_write_physical_uint8.)
+            // had the equivalent guard all along, in memory_phys_write8.)
             // The write side of this slot's PTE (pteg + 8 per slot)
             uint8_t *ptew = nosideffect ? NULL : phys_host_wr(pteg + (uint32_t)s * 8u);
             if (ptew) {

@@ -39,7 +39,6 @@ struct via;
 typedef struct glue_state {
 
     m68k_board_overlay_t overlay; // ROM at $00000000, following VIA1 PA4
-    struct mmu_state *mmu; // 68030 PMMU
 
     board_io_t glue_io; // device handles for the shared dispatcher
 

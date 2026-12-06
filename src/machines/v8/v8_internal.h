@@ -59,7 +59,6 @@ typedef struct v8_state {
     // companion, the sound block and the pseudo-VIA2 register file (rbv)
     m68k_core_t core;
     rbv_board_devs_t devs;
-    struct mmu_state *mmu;
 
     m68k_board_overlay_t overlay; // ROM at zero until the first ROM access
     cpuid_page_t cpuid; // Sonora: the CPU ID page at $5FFFF000 (cpuid_page.h)

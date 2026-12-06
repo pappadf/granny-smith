@@ -80,11 +80,15 @@ cpu_t *cpu_init(int cpu_model);
 cpu_t *cpu_init_fpu(int cpu_model, bool fpu);
 
 // The main CPU as the build engine makes it (machine_build.h): the class of
-// a CPU of `model`, with the model and whether its FPU is fitted.  Its
-// construct sets cfg->cpu.
+// a CPU of `model`, with the model, whether its FPU is fitted and whether
+// its MMU is: a 68030's and a 68040's are on the chip; a 68020's is an
+// MC68851 in its coprocessor socket (`mmu851`), or none.  The CPU makes its
+// MMU, machine.cpu.mmu, and hangs it on the memory map.  Its construct sets
+// cfg->cpu.
 typedef struct cpu_params {
     int model;
     bool fpu;
+    bool mmu851;
 } cpu_params_t;
 struct class_desc;
 const struct class_desc *cpu_class_for(int model);
@@ -107,10 +111,15 @@ void cpu_delete(cpu_t *cpu);
 // Save CPU state (register file, 040 MMU, FPU) to a checkpoint.
 void cpu_checkpoint(cpu_t *restrict cpu, checkpoint_t *checkpoint);
 
-// Attach an MMU instance to the CPU.  Sets `cpu->mmu` and creates a `cpu.mmu`
-// child object so debug probes can read TC/CRP/SRP/TT0/TT1.  Called by
-// machine setup code after both CPU and MMU instances exist.  Idempotent.
+// Attach an MMU instance to a CPU made outside the build engine (a unit
+// test's).  Sets `cpu->mmu` and creates a `cpu.mmu` child object so debug
+// probes can read TC/CRP/SRP/TT0/TT1.  Idempotent.  A machine's CPU makes
+// its own (cpu_params_t).
 void cpu_attach_mmu(cpu_t *cpu, void *mmu);
+
+// The CPU's paged MMU as the memory map uses it (g_mmu): the 68030's PMMU or
+// the 68020's MC68851, or the 68040's MMU; NULL where there is none.
+struct mmu_state *cpu_mmu(cpu_t *cpu);
 
 // === Operations ===
 

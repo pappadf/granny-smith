@@ -31,6 +31,14 @@
 #include <stdio.h>
 #include <string.h>
 
+// An MMU strapped as a board would: a translated access with nothing behind
+// it in [fault_lo, fault_hi) times out (mmu_set_board_strap)
+static mmu_state_t *test_pmmu(uint32_t fault_lo, uint32_t fault_hi) {
+    mmu_state_t *m = mmu_init();
+    mmu_set_board_strap(m, &(mmu_board_strap_t){.fault_lo = fault_lo, .fault_hi = fault_hi});
+    return m;
+}
+
 #define CODE_ADDR 0x001000u
 #define DATA_ADDR 0x002000u
 #define MOD_ENTRY 0x003000u
@@ -88,10 +96,9 @@ static unsigned frame_format(cpu_t *cpu) {
     return memory_read_uint16(cpu->a[7] + 6) >> 12;
 }
 
-// Fit an MC68851 (or, with `model` MMU_PMMU_ABSENT, an empty socket's bus map)
+// Fit an MC68851
 static mmu_state_t *attach_mmu(cpu_t *cpu, mmu_pmmu_model_t model) {
-    uint8_t *ram = ram_native_pointer(test_get_active_context()->memory, 0);
-    mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0x40000000, 0x50000000);
+    mmu_state_t *mmu = test_pmmu(0x8000000, 0x40000000);
     mmu_set_pmmu_model(mmu, model);
     cpu->mmu = mmu;
     g_mmu = mmu;
@@ -202,16 +209,8 @@ TEST(empty_pmmu_socket_takes_fline) {
         ASSERT_EQ_INT((int)cpu->pc, (int)VEC(11));
         ASSERT_EQ_INT((int)memory_read_uint32(cpu->a[7] + 2), (int)CODE_ADDR);
     }
-    // A board with a bus map but no 851 is the same empty socket
-    cpu_t *cpu = make_68020();
-    mmu_state_t *mmu = attach_mmu(cpu, MMU_PMMU_ABSENT);
-    cpu->a[0] = DATA_ADDR;
-    write_words(CODE_ADDR, ops[0], 2);
-    run_n(cpu, 1);
-    ASSERT_EQ_INT((int)cpu->pc, (int)VEC(11));
-    detach_mmu(cpu, mmu);
     // PSAVE checks the privilege before it asks the coprocessor
-    cpu = make_68020();
+    cpu_t *cpu = make_68020();
     uint16_t psave[] = {0xF110}; // PSAVE (A0)
     write_words(CODE_ADDR, psave, 1);
     cpu->a[0] = DATA_ADDR;

@@ -89,15 +89,13 @@ void iicx_set_rom_overlay(config_t *cfg, bool overlay) {
 void iicx_memory_layout_tail(config_t *cfg) {
     iicx_state_t *st = iicx_st(cfg);
 
-    // Populate page-table entries for any host-backed slot regions
-    // registered by NuBus cards (matches the SE/30 pattern of explicit
-    // se30_fill_page calls).  Without this, slot-space reads fall to the
-    // unmapped-$FF path even when phys_to_host would resolve, because
-    // memory_read's slow path doesn't probe phys_to_host directly.
-    // mode24_alias=true adds the 1 MB Mode-24 slot windows at $00s00000:
-    // the IIcx/IIx/SE/30 ROM is 24-bit-only, so QuickDraw routinely reaches
-    // a card framebuffer via a Mode-24 ScrnBase ($00900080).
-    mmu_host_regions_fill_pages(st->mmu, page_set_68k_lazy, /*mode24_alias*/ true);
+    // Populate page-table entries for the host-backed slot regions the NuBus
+    // cards registered, and their alias windows where no device decodes
+    // (the PMMU's table walks and fills read the page table).  The 1 MB
+    // Mode-24 slot windows at $00s00000 too, above installed RAM: the
+    // IIcx/IIx ROM is 24-bit-only, so QuickDraw routinely reaches a card
+    // framebuffer via a Mode-24 ScrnBase ($00900080).
+    memory_map_host_regions_fill(cfg->memory_map, page_set_68k_lazy, cfg->ram_size);
 
     m68k_board_overlay_init_line(&st->overlay, cfg, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);

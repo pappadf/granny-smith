@@ -10,7 +10,7 @@
 // pending) costs zero events until a kick.
 //
 // Board wiring (docs/internals/machines/av/dsp.md):
-//   * bus hooks — guest-physical through the bus resolver (the PSC-DMA
+//   * bus hooks — guest-physical through the page table (the PSC-DMA
 //     pattern; the CPU MMU is deliberately not in the path); the host
 //     decoder never maps the on-chip $5003xxxx window (the core decodes
 //     it internally); accesses into ROM/NuBus space ($40000000+) fault →
@@ -114,10 +114,10 @@ static uint32_t av_dsp_bus_read(void *ctx, uint32_t addr, int size, int *fault) 
         return 0;
     }
     if (size == 1)
-        return mmu_read_physical_uint8(g_mmu, addr);
+        return memory_phys_read8(addr);
     if (size == 2)
-        return mmu_read_physical_uint16(g_mmu, addr);
-    return mmu_read_physical_uint32(g_mmu, addr);
+        return memory_phys_read16(addr);
+    return memory_phys_read32(addr);
 }
 
 static void av_dsp_bus_write(void *ctx, uint32_t addr, uint32_t val, int size, int *fault) {
@@ -132,11 +132,11 @@ static void av_dsp_bus_write(void *ctx, uint32_t addr, uint32_t val, int size, i
         return;
     }
     if (size == 1)
-        mmu_write_physical_uint8(g_mmu, addr, (uint8_t)val);
+        memory_phys_write8(addr, (uint8_t)val);
     else if (size == 2)
-        mmu_write_physical_uint16(g_mmu, addr, (uint16_t)val);
+        memory_phys_write16(addr, (uint16_t)val);
     else
-        mmu_write_physical_uint32(g_mmu, addr, val);
+        memory_phys_write32(addr, val);
 }
 
 // ============================================================
@@ -363,7 +363,7 @@ static int dsp_peek_word(av_dsp_t *d, uint32_t addr, uint32_t *out) {
         return dsp3210_peek(d->core, addr, 4, out);
     if (addr >= 0x40000000u)
         return -1;
-    *out = mmu_read_physical_uint32(g_mmu, addr & ~3u);
+    *out = memory_phys_read32(addr & ~3u);
     return 0;
 }
 

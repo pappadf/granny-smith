@@ -231,7 +231,7 @@ static void memc_map_ram(config_t *cfg) {
         uint32_t start = b < ops->max_banks ? ops->bank_start(st, b) : 0;
         banks[b] = (m68k_board_bank_t){start, st->bank_size[b], st->bank_image_off[b]};
     }
-    m68k_board_map_banks(cfg, banks, MEMC_MAX_BANKS, MEMC_BANK_WINDOW, MEMC_RAM_SPAN, &st->ram, st->q.bus_mmu);
+    m68k_board_map_banks(cfg, banks, MEMC_MAX_BANKS, MEMC_BANK_WINDOW, MEMC_RAM_SPAN, &st->ram, cpu_mmu(cfg->cpu));
 }
 
 // The register file's power-up state: zero, then the chip's bank placement,
@@ -590,7 +590,8 @@ static void memc_children(const void *params, struct object_emit *e) {
 }
 
 // The board's own work once its devices exist: the shared block's pointers,
-// the straps, the bus resolver, the island and the memory layout, NuBus.
+// the straps (the board's and the CPU MMU's), the island and the memory
+// layout, NuBus.
 static void *memc_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     const memc_board_desc_t *desc = memc_board(cfg);
@@ -613,8 +614,7 @@ static void *memc_construct(struct object *self, const void *params, config_t *c
     if (st->cuda)
         via_input(st->q.core.via1, 1, 3, 1);
 
-    if (quadra040_build_bus_mmu(cfg) != 0)
-        return NULL;
+    quadra040_strap_mmu(cfg);
     quadra040_io_bind(cfg);
     memc_memory_layout(cfg);
     quadra040_build_finish(cfg);
@@ -643,7 +643,7 @@ static void memc_connect(struct object *self, config_t *cfg) {
     machine_irq_cold_reset(cfg, cp);
 }
 
-// The family's state goes after its teardown (memc_teardown)
+// The family's state goes after its teardown
 static void memc_destroy(void *state, config_t *cfg) {
     if (cfg->machine_context == state)
         cfg->machine_context = NULL;
@@ -668,14 +668,6 @@ static void memc_bus_reset(config_t *cfg) {
     if (st->q.yancc)
         yancc_reset(st->q.yancc);
     system_reset_common_devices(cfg);
-}
-
-// substrate.teardown: what the engine did not build, before it destroys what
-// it did.
-static void memc_teardown(config_t *cfg) {
-    memc_state_t *st = memc_st(cfg);
-    if (st)
-        quadra040_teardown(&st->q);
 }
 
 // Power cycle: the video's VRAM and registers go with main RAM; the Cuda
@@ -711,7 +703,6 @@ const machine_substrate_t memc_substrate = {
     .build = &memc_build,
     .bus_reset = memc_bus_reset,
     .power_on = memc_power_on,
-    .teardown = memc_teardown,
     .seed = mac_seed_rtc_pram,
     .trigger_vbl = quadra040_trigger_vbl,
     .nubus_slot_irq = quadra040_nubus_slot_irq,

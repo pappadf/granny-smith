@@ -273,7 +273,7 @@ static bool aux_write_uint16(uint32_t va, uint16_t value) {
     uint32_t pa = 0;
     if (!mmu_translate_with_crp(g_mmu, va, g_mmu->last_user_crp, &pa))
         return false;
-    return mmu_write_physical_uint16(g_mmu, pa, value);
+    return memory_phys_write16(pa, value);
 }
 
 // Same as aux_write_uint16 but for a single byte (used for CrsrNew).
@@ -281,7 +281,7 @@ static bool aux_write_uint8(uint32_t va, uint8_t value) {
     uint32_t pa = 0;
     if (!mmu_translate_with_crp(g_mmu, va, g_mmu->last_user_crp, &pa))
         return false;
-    return mmu_write_physical_uint8(g_mmu, pa, value);
+    return memory_phys_write8(pa, value);
 }
 
 // Same as aux_write_uint16 but for an 8-bit read (used to sample CrsrCouple).
@@ -290,7 +290,7 @@ static bool aux_read_uint8(uint32_t va, uint8_t *out) {
     uint32_t pa = 0;
     if (!mmu_translate_with_crp(g_mmu, va, g_mmu->last_user_crp, &pa))
         return false;
-    *out = mmu_read_physical_uint8(g_mmu, pa);
+    *out = memory_phys_read8(pa);
     return true;
 }
 
@@ -324,7 +324,7 @@ static void aux_tally(aux_tally_t *t, bool ok) {
 // `--aux` translates each VA against the *cached MAE CRP*
 // (`mmu_state_t.last_user_crp`, snapshotted by cpu_internal.h on every
 // supervisor→user transition) and writes directly to the resolved
-// physical address via `mmu_write_physical_uint16`.  Three consequences:
+// physical address via `memory_phys_write16`.  Three consequences:
 //
 //   1. The write reaches MAE's MTemp regardless of whether the CPU is
 //      currently in supervisor or user mode — the translation uses MAE's

@@ -69,14 +69,6 @@
 #define SE30_VROM_BASE 0xFEFF8000UL
 #define SE30_VROM_SIZE 0x00008000UL // 32 KB
 
-// ROM's MMU page table remaps NuBus slot $E to I/O space:
-// logical $FExxxxxx → physical $50Fxxxxx (I/O window for pseudoslot E)
-// These are the PHYSICAL addresses used after the MMU is enabled.  (The
-// declaration ROM's own physical address is SE30_VROM_BASE: TT1 maps slot
-// space identity.)
-#define SE30_VRAM_PHYS_ALT 0x50FE0000UL // page-table-mapped VRAM physical address
-#define SE30_VROM_PHYS_ALT 0x50FF8000UL // page-table-mapped VROM physical address
-
 // How long the slot-$E vSync request stays asserted, in CPU cycles: 15700
 // ≈ 1 ms at 15.6672 MHz, the vertical blanking time (se30_trigger_vbl).
 #define SE30_VBL_SLOT_IRQ_CYCLES 15700
@@ -335,14 +327,12 @@ static const nubus_slot_decl_t se30_slots[] = {
     {0},
 };
 
-// After the slot cards are mapped: borrow the slot-$E card's VRAM/VROM and
-// wire them into the memory map at both their TT-identity bases and their
-// page-table-mapped physical aliases, so the PMMU and the I/O dispatcher
-// resolve the apertures.  The card is the slot's child, built with the
-// machine.
-// TT1 itself is set by glue_construct right after the PMMU is built (the SE/30
-// ROM never writes TT registers; the GLUE chip routes $F0-$FF to NuBus, and TT1
-// identity-maps that for supervisor FCs so phys_to_host resolves the VRAM).
+// After the slot cards are mapped: borrow the slot-$E card's VRAM/VROM (the
+// card is the slot's child, built with the machine), which the board's
+// claims decode (se30_memory_layout_tail) -- for the PMMU too, whose table
+// walks and fills read the page table.  TT1 is strapped by glue_construct (the
+// SE/30 ROM never writes TT registers; the GLUE chip routes $F0-$FF to NuBus,
+// and TT1 identity-maps that for supervisor FCs).
 static void se30_post_nubus(config_t *cfg) {
     se30_state_t *se30 = se30_st(cfg);
     se30->video_card = nubus_slot_card(cfg, 0xE);
@@ -360,13 +350,6 @@ static void se30_post_nubus(config_t *cfg) {
     // media handles went with it.  (The card always comes up: without Apple's
     // onboard-video ROM it runs its substitute.)
     GS_ASSERTF(se30->vram && se30->vrom, "SE/30 slot-$E card has no %s", se30->vram ? "vROM" : "VRAM");
-    memory_map_host_region(cfg->memory_map, "se30_vram", se30->vram, SE30_VRAM_BASE, SE30_VRAM_SIZE, /*writable*/ true);
-    memory_map_host_region(cfg->memory_map, "se30_vrom", se30->vrom, SE30_VROM_BASE, SE30_VROM_SIZE,
-                           /*writable*/ false);
-    memory_map_host_region_alias(cfg->memory_map, SE30_VRAM_PHYS_ALT, SE30_VRAM_BASE);
-    // The 32-bit-mode frame-buffer window, reached through TT1 (ScrnBase $FE008040)
-    memory_map_host_region_alias(cfg->memory_map, SE30_VRAM_BASE_SLOT, SE30_VRAM_BASE);
-    memory_map_host_region_alias(cfg->memory_map, SE30_VROM_PHYS_ALT, SE30_VROM_BASE);
 }
 
 // Restore the card-owned VRAM/VROM bytes from a checkpoint (before the shared

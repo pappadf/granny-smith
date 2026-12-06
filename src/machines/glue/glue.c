@@ -54,7 +54,8 @@ static void glue_scsi_drq(void *rx, bool level) {
 // entries for NuBus cards' host-backed regions.  Both then arm the overlay.
 //
 // The ROM window comes from the board descriptor, which already carried it
-// for m68k_board_build_mmu — so the duplicated per-machine #defines are gone.
+// for the MMU strap (m68k_board_strap_mmu) — so the duplicated per-machine
+// #defines are gone.
 // I/O is the $10000000 window immediately above the ROM window on all three.
 void glue_memory_layout(config_t *cfg, const m68k_board_desc_t *desc) {
     glue_state_t *st = glue_st(cfg);
@@ -184,10 +185,7 @@ static void *glue_board_construct(struct object *self, const void *params, confi
 
 static void glue_board_destroy(void *state, config_t *cfg) {
     (void)cfg;
-    glue_state_t *st = state;
-    if (st->mmu)
-        mmu_delete(st->mmu); // also clears g_mmu if it matches
-    free(st);
+    free(state);
 }
 
 static const object_build_ops_t glue_board_build = {
@@ -249,13 +247,9 @@ static void *glue_construct(struct object *self, const void *params, config_t *c
     board->setup_id(cfg);
     glue_io_bind(&st->glue_io, cfg, board->desc, g->asc, g->floppy);
 
-    st->mmu = m68k_board_build_mmu(cfg, board->desc->rom_base, board->desc->rom_end);
-    if (!st->mmu)
-        return NULL; // m68k_board_build_mmu reported the reason
-    // TT1 is a 68030 PMMU register: the Macintosh II's MC68851 has none, and
-    // an AMU (or an empty socket) has no translation unit at all.
-    if (st->mmu->pmmu_model == MMU_PMMU_68030)
-        st->mmu->tt1 = st->mmu->tt1_board = M68K_BOARD_TT1_NUBUS_SUPER;
+    // The CPU's MMU, strapped by the board: TT1 is a 68030 PMMU register (the
+    // Macintosh II's MC68851 has none, and the AMU is no translation unit).
+    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, board->desc->rom_base, M68K_BOARD_TT1_NUBUS_SUPER);
 
     // Slot space: the cards' windows, once the PMMU that resolves them exists
     nubus_map_slots(cfg);
@@ -273,12 +267,11 @@ static void *glue_construct(struct object *self, const void *params, config_t *c
 
 // The board's wiring: the 68k core's (the VIAs' ports and interrupts, the
 // SCC's, the RTC on VIA1, AppleTalk and the ImageWriter), the ADB
-// transceiver on VIA1, and -- VIA2 drives GLUE outputs too -- the PMMU bound
-// and both VIAs re-driven once a restore has loaded them.
+// transceiver on VIA1, and -- VIA2 drives GLUE outputs too -- both VIAs
+// re-driven once a restore has loaded everything.
 static void glue_connect(struct object *self, config_t *cfg) {
     (void)self;
     const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
-    glue_state_t *st = glue_st(cfg);
     checkpoint_t *cp = machine_build_checkpoint();
     m68k_board_core_connect(cfg, &glue(cfg)->core,
                             &(m68k_board_wiring_t){.via1_output = board->via1_output,
@@ -292,7 +285,7 @@ static void glue_connect(struct object *self, config_t *cfg) {
     asc_set_via(g->asc, g->core.via2);
     rtc_set_via(g->core.rtc, g->core.via1);
     adb_set_via(g->adb, g->core.via1);
-    machine_part_pmmu(cfg, cp, st->mmu, g->core.via1, g->core.via2);
+    machine_part_redrive_vias(cfg, cp, g->core.via1, g->core.via2);
     // Initialise IRQ/IPL only for cold boot; on restore, devices re-assert
     machine_irq_cold_reset(cfg, cp);
 }

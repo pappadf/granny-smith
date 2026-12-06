@@ -206,8 +206,8 @@ static void singer_stage_output(av_singer_t *s, uint32_t base, uint32_t nframes)
         if (!mute) {
             // Reads may address ROM: CycloneBeep plays the chime PCM
             // straight out of the ROM image at $408C5D24.
-            l = (int16_t)mmu_read_physical_uint16(g_mmu, addr);
-            r = (int16_t)mmu_read_physical_uint16(g_mmu, addr + 2);
+            l = (int16_t)memory_phys_read16(addr);
+            r = (int16_t)memory_phys_read16(addr + 2);
             l = (int16_t)(((int32_t)l * (int32_t)gl) >> 16);
             r = (int16_t)(((int32_t)r * (int32_t)gr) >> 16);
             int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
@@ -601,8 +601,8 @@ static void singer_fill_input(av_singer_t *s, uint32_t base, uint32_t nframes) {
     }
     singer_ain_meter(s, nframes, singer_rate(s));
     for (uint32_t i = 0; i < nframes; i++) {
-        mmu_write_physical_uint16(g_mmu, base + i * 4, (uint16_t)s->stage[i * 2]);
-        mmu_write_physical_uint16(g_mmu, base + i * 4 + 2, (uint16_t)s->stage[i * 2 + 1]);
+        memory_phys_write16(base + i * 4, (uint16_t)s->stage[i * 2]);
+        memory_phys_write16(base + i * 4 + 2, (uint16_t)s->stage[i * 2 + 1]);
     }
 }
 

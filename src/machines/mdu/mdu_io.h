@@ -89,7 +89,6 @@ typedef struct mdu_state {
     struct nubus_card *video_card; // built-in RBV video pseudo-card
 
     m68k_board_overlay_t overlay; // ROM at $00000000, following VIA1 PA4 (line policy)
-    struct mmu_state *mmu;
 
     mdu_io_t mdu_io; // device handles for the shared MDU dispatcher
 

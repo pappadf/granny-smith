@@ -121,28 +121,12 @@ static void macii_via2_output(void *context, uint8_t port, uint8_t output) {
     amu_set_line(st->amu, !driven || (output & 0x08) != 0);
 }
 
-// The Macintosh II's share of the memory layout: the IIx's, plus the cards'
-// alias windows (memory_map_host_region_alias).  A 68030 board reaches those
-// through its MMU's table walk, which always runs there; the Macintosh II
+// The Macintosh II's share of the memory layout is the IIx's, the cards'
+// alias windows included (memory_map_host_regions_fill).  The Macintosh II
 // runs untranslated in 32-bit mode -- its AMU passes addresses through, and
-// the ROM turns an MC68851 off for 32-bit mode -- so the page table is the
-// whole decode and needs their entries.  Mac OS uses them: QuickDraw turns a
-// 24-bit $9xxxxx frame-buffer pointer into $F99xxxxx in 32-bit mode, which a
-// card that decodes 20 address bits answers.  A page a device window claims
-// keeps it, as under a walk.
-static void macii_memory_layout_tail(config_t *cfg) {
-    iicx_memory_layout_tail(cfg);
-    mmu_state_t *mmu = glue_st(cfg)->mmu;
-    for (int i = 0; i < mmu->host_region_count; i++) {
-        const mmu_host_region_t *r = &mmu->host_regions[i];
-        if (!r->alias)
-            continue;
-        uint32_t start = r->phys_base >> MEM_PAGE_SHIFT;
-        for (uint32_t p = 0; p < (r->size >> MEM_PAGE_SHIFT) && start + p < g_page_count; p++)
-            if (!memory_phys_page(start + p)->dev)
-                page_set_68k_lazy(start + p, r->host + (p << MEM_PAGE_SHIFT), r->writable);
-    }
-}
+// the ROM turns an MC68851 off for 32-bit mode -- and Mac OS uses them:
+// QuickDraw turns a 24-bit $9xxxxx frame-buffer pointer into $F99xxxxx in
+// 32-bit mode, which a card that decodes 20 address bits answers.
 
 // Machine-ID straps: VIA1 PA6 = 0, as on the IIx ("tied low in the Macintosh
 // II and the Macintosh IIx", Guide Table 4-5).  PB3 is not a strap here: it
@@ -160,7 +144,7 @@ static const glue_board_t macii_board = {
     .via2_output = macii_via2_output,
     .via2_shift_out = glue_via_shift_out_ignored,
     .setup_id = macii_setup_id,
-    .memory_layout_tail = macii_memory_layout_tail,
+    .memory_layout_tail = iicx_memory_layout_tail,
     .iwm = true,
 };
 
@@ -173,7 +157,7 @@ static const glue_board_t maciifdhd_board = {
     .via2_output = macii_via2_output,
     .via2_shift_out = glue_via_shift_out_ignored,
     .setup_id = macii_setup_id,
-    .memory_layout_tail = macii_memory_layout_tail,
+    .memory_layout_tail = iicx_memory_layout_tail,
 };
 
 // ============================================================

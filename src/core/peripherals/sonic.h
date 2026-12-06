@@ -33,8 +33,8 @@ typedef irq_fn sonic_irq_cb;
 // Bus-master memory hooks: SONIC DMAs descriptors and packet data to/from
 // guest-PHYSICAL memory (no IOMMU on this family).  Width is 1, 2, or 4 bytes;
 // values are big-endian guest data in host integers. When no hooks are
-// installed the chip uses the machine bus (mmu_read_physical_* /
-// mmu_write_physical_*); unit tests install mock hooks over a flat buffer.
+// installed the chip uses the machine bus (memory_phys_read* /
+// memory_phys_write*); unit tests install mock hooks over a flat buffer.
 // (The pair of typedefs that used to live here is now the shared
 // dma_mem_port_t -- one port type for every bus-master engine.)
 

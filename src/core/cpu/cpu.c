@@ -15,6 +15,7 @@
 #include "fpu_internal.h"
 #include "memory.h"
 #include "mmu040.h"
+#include "mmu851.h"
 #include "object.h"
 #include "object_order.h"
 #include "predecode.h"
@@ -440,8 +441,8 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu) {
     }
 
     // The 68040 MMU is on-chip: the CPU owns its state (created here, freed
-    // in cpu_delete), unlike the 030 PMMU which machine code constructs and
-    // attaches via cpu_attach_mmu.  MOVEC in cpu_68040.c reaches it through
+    // in cpu_delete); the 030 PMMU is the CPU's `mmu` child
+    // (cpu_build_children).  MOVEC in cpu_68040.c reaches it through
     // cpu->mmu.  On checkpoint restore the register file follows the cpu_t
     // blob in the stream (see cpu_checkpoint).
     if (cpu->cpu_model == CPU_MODEL_68040)
@@ -459,7 +460,7 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu) {
                 object_attach(cpu->cpu_object, cpu->fpu_object);
         }
         // The 040's on-chip MMU binds its inspector here (the 030 PMMU is
-        // machine-constructed and binds later via cpu_attach_mmu).
+        // the CPU's engine-built child).
         if (cpu->cpu_model == CPU_MODEL_68040 && cpu->mmu) {
             cpu->mmu_object = object_new(&mmu040_class, cpu->mmu, "mmu");
             if (cpu->mmu_object)
@@ -486,7 +487,7 @@ void cpu_load(cpu_t *cpu, checkpoint_t *checkpoint) {
     if (cpu->cpu_model == CPU_MODEL_68040 && cpu->mmu) {
         mmu040_state_t *m040 = (mmu040_state_t *)cpu->mmu;
         checkpoint_load_prefix(checkpoint, m040, mmu040_state_t);
-        // The bus walker took the as-built enable when the board attached it
+        // The MMU state takes the loaded enable
         if (m040->bus)
             mmu_attach_mmu040(m040->bus, m040);
     }
@@ -494,9 +495,16 @@ void cpu_load(cpu_t *cpu, checkpoint_t *checkpoint) {
         system_read_checkpoint_data(checkpoint, cpu->fpu, sizeof(fpu_state_t));
 }
 
-// Attach an MMU instance to the CPU and bind a `cpu.mmu` child object.
-// Called by machine setup after the MMU is constructed.  Idempotent —
-// safe to call again after a checkpoint restore that replants cpu->mmu.
+struct mmu_state *cpu_mmu(cpu_t *cpu) {
+    if (!cpu || !cpu->mmu)
+        return NULL;
+    if (cpu->cpu_model == CPU_MODEL_68040)
+        return ((mmu040_state_t *)cpu->mmu)->bus;
+    return (mmu_state_t *)cpu->mmu;
+}
+
+// Attach an MMU instance to a CPU made outside the engine and bind a
+// `cpu.mmu` child object.  Idempotent.
 void cpu_attach_mmu(cpu_t *cpu, void *mmu) {
     if (!cpu)
         return;
@@ -505,11 +513,7 @@ void cpu_attach_mmu(cpu_t *cpu, void *mmu) {
         return;
     if (cpu->mmu_object)
         return; // already attached (idempotent)
-    // An empty PMMU socket (a 68020 without an MC68851) has no MMU to show:
-    // the state is only the bus map behind it.
     mmu_state_t *state = (mmu_state_t *)mmu;
-    if (state->pmmu_model == MMU_PMMU_ABSENT)
-        return;
     cpu->mmu_object = object_new(state->pmmu_model == MMU_PMMU_68851 ? &mmu851_class : &mmu_class, mmu, "mmu");
     if (cpu->mmu_object)
         object_attach(cpu->cpu_object, cpu->mmu_object);
@@ -528,10 +532,12 @@ void cpu_delete(cpu_t *cpu) {
         fpu_free((fpu_state_t *)cpu->fpu);
         cpu->fpu = NULL;
     }
-    // The 040 MMU is CPU-owned (see cpu_init); the 030 PMMU belongs to the
-    // machine and must not be freed here.
+    // The 040 MMU is CPU-owned (see cpu_init), with the memory map's MMU
+    // state over it (cpu_build_construct); the PMMU is the mmu child's.
     if (cpu->cpu_model == CPU_MODEL_68040 && cpu->mmu) {
-        mmu040_delete((mmu040_state_t *)cpu->mmu);
+        mmu040_state_t *m040 = (mmu040_state_t *)cpu->mmu;
+        mmu_delete(m040->bus); // NULL-tolerant; clears g_mmu if it matches
+        mmu040_delete(m040);
         cpu->mmu = NULL;
     }
     free(cpu);
@@ -993,25 +999,67 @@ static void cpu_class_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t cpu_class_life = {.save = cpu_class_life_save, .load = cpu_class_life_load};
 
+// The CPU's own child: its paged MMU, machine.cpu.mmu -- the 68030's PMMU,
+// or the MC68851 in a 68020's socket.  (The 68040's is part of the chip's
+// register file: cpu_init makes it.)  A 68020 with an empty socket has none.
+static void cpu_build_children(const void *params, struct object_emit *e) {
+    const cpu_params_t *p = params;
+    if (p->model == CPU_MODEL_68030)
+        object_emit_child(e, "mmu", &mmu_class, NULL);
+    else if (p->model == CPU_MODEL_68020 && p->mmu851)
+        object_emit_child(e, "mmu", &mmu851_class, NULL);
+}
+
+// Find the CPU node's `mmu` child (built before the CPU)
+static void cpu_mmu_child_visit(struct object *parent, struct object *child, void *ud) {
+    (void)parent;
+    if (strcmp(object_name(child), "mmu") == 0)
+        *(void **)ud = object_data(child);
+}
+
 // Built by the engine (machine_build.h): the main 68k CPU, which the
-// scheduler's construct then reaches through cfg->cpu.
+// scheduler's construct then reaches through cfg->cpu, with its MMU.
 static void *cpu_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
     const cpu_params_t *p = params;
     cpu_t *cpu = cpu_init_fpu(p->model, p->fpu);
+    if (!cpu)
+        return NULL;
+    if (cpu->cpu_model == CPU_MODEL_68040) {
+        // The 040's translation: the memory map's MMU state over the
+        // register file cpu_init made
+        mmu_state_t *mmu = mmu_init();
+        if (!mmu) {
+            cpu_delete(cpu);
+            return NULL;
+        }
+        mmu_attach_mmu040(mmu, (mmu040_state_t *)cpu->mmu);
+        memory_map_set_pmmu(cfg->memory_map, mmu);
+    } else {
+        // The 68030's PMMU or the 68020's MC68851: the child, the map's
+        // already.  The fault hook runs on the map's PMMU and the 68030
+        // bus-error path reads cpu->mmu (asserted equal there).
+        void *mmu = NULL;
+        object_each_attached(self, cpu_mmu_child_visit, &mmu);
+        cpu->mmu = mmu;
+    }
     cfg->cpu = cpu;
-    if (cpu)
-        cfg->main_cpu_if = cpu_sched_if(cpu);
+    cfg->main_cpu_if = cpu_sched_if(cpu);
     return cpu;
 }
 
 static void cpu_build_destroy(void *state, struct config *cfg) {
+    cpu_t *cpu = state;
     if (cfg->cpu == state)
         cfg->cpu = NULL;
-    cpu_delete(state);
+    if (cpu->cpu_model == CPU_MODEL_68040 && cfg->memory_map)
+        memory_map_set_pmmu(cfg->memory_map, NULL); // the 040's MMU state goes with the CPU
+    else
+        cpu->mmu = NULL; // the PMMU is its child's
+    cpu_delete(cpu);
 }
 
-static const object_build_ops_t cpu_build = {.construct = cpu_build_construct, .destroy = cpu_build_destroy};
+static const object_build_ops_t cpu_build = {
+    .children = cpu_build_children, .construct = cpu_build_construct, .destroy = cpu_build_destroy};
 
 // One class per processor over the same members.
 #define CPU_CLASS(var, class_name, class_doc)                                                                          \
@@ -1277,8 +1325,8 @@ static DEF_METHOD(mmu030_method_descriptor) {
     value_t *items = NULL;
     size_t len = 0, cap = 0;
     for (uint32_t i = 0; i < count; i++, addr += is_long ? 8 : 4) {
-        uint32_t hi = mmu_read_physical_uint32(g_mmu, addr);
-        uint32_t lo = is_long ? mmu_read_physical_uint32(g_mmu, addr + 4) : hi;
+        uint32_t hi = memory_phys_read32(addr);
+        uint32_t lo = is_long ? memory_phys_read32(addr + 4) : hi;
         uint32_t dt = hi & 3;
         value_map_builder_t *b = val_map_new();
         debug_mmu_put_hex(b, "addr", addr);
@@ -1322,7 +1370,7 @@ static DEF_METHOD(mmu040_method_descriptor) {
     value_t *items = NULL;
     size_t len = 0, cap = 0;
     for (uint32_t i = 0; i < count; i++, addr += 4) {
-        uint32_t d = mmu_read_physical_uint32(g_mmu, addr);
+        uint32_t d = memory_phys_read32(addr);
         uint32_t dt = d & 3;
         value_map_builder_t *b = val_map_new();
         debug_mmu_put_hex(b, "addr", addr);
@@ -1506,7 +1554,84 @@ static const member_t mmu_members[] = {
                 .fn = mmu030_method_descriptor}},
 };
 
+// The PMMU's registers as its block, in canonical order, for both
+// directions.  tlb_was_enabled drives mmu_invalidate_tlb's disabled ->
+// disabled early-out, so a restored machine starts from the saved transition
+// state.
+#define MMU030_CP_FIELDS(OP, cp, mmu)                                                                                  \
+    CP_FIELD(OP, cp, (mmu)->tc);                                                                                       \
+    CP_FIELD(OP, cp, (mmu)->crp);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->srp);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->tt0);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->tt1);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->mmusr);                                                                                    \
+    CP_FIELD(OP, cp, (mmu)->enabled);                                                                                  \
+    CP_FIELD(OP, cp, (mmu)->tlb_was_enabled)
+
+// The MC68851's own registers (mmu.h), after the shared block: only an 851
+// carries them (the model is a construction fact, the same on both sides of
+// a checkpoint).
+#define MMU851_CP_FIELDS(OP, cp, mmu)                                                                                  \
+    CP_FIELD(OP, cp, (mmu)->drp);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->pcsr);                                                                                     \
+    CP_FIELD(OP, cp, (mmu)->ac);                                                                                       \
+    CP_FIELD(OP, cp, (mmu)->cal);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->val);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->scc);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->bad);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->bac);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->rpt);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->rpt_valid);                                                                                \
+    CP_FIELD(OP, cp, (mmu)->rpt_next)
+
+static void pmmu_life_save(void *self, checkpoint_t *cp) {
+    mmu_state_t *mmu = self;
+    MMU030_CP_FIELDS(system_write_checkpoint_data, cp, mmu);
+    if (mmu_is_68851(mmu)) {
+        MMU851_CP_FIELDS(system_write_checkpoint_data, cp, mmu);
+    }
+}
+static void pmmu_life_load(void *self, checkpoint_t *cp) {
+    mmu_state_t *mmu = self;
+    MMU030_CP_FIELDS(system_read_checkpoint_data, cp, mmu);
+    if (mmu_is_68851(mmu)) {
+        MMU851_CP_FIELDS(system_read_checkpoint_data, cp, mmu);
+    }
+}
+static const object_life_t pmmu_life = {.save = pmmu_life_save, .load = pmmu_life_load};
+
+// Built by the engine as the CPU's child (cpu_build_children): the PMMU at
+// power-on, the memory map's translation unit (g_mmu) from here on.  The
+// board straps it (mmu_set_board_strap) in its own construct.
+static void *pmmu_construct(config_t *cfg, mmu_pmmu_model_t model) {
+    mmu_state_t *mmu = mmu_init();
+    if (!mmu)
+        return NULL;
+    mmu_set_pmmu_model(mmu, model);
+    memory_map_set_pmmu(cfg->memory_map, mmu);
+    return mmu;
+}
+static void *pmmu030_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    return pmmu_construct(cfg, MMU_PMMU_68030);
+}
+static void *pmmu851_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    return pmmu_construct(cfg, MMU_PMMU_68851);
+}
+static void pmmu_build_destroy(void *state, config_t *cfg) {
+    if (cfg->memory_map)
+        memory_map_set_pmmu(cfg->memory_map, NULL);
+    mmu_delete(state); // also clears g_mmu if it matches
+}
+static const object_build_ops_t pmmu030_build = {.construct = pmmu030_build_construct, .destroy = pmmu_build_destroy};
+static const object_build_ops_t pmmu851_build = {.construct = pmmu851_build_construct, .destroy = pmmu_build_destroy};
+
 static const class_desc_t mmu_class = {
+    .build = &pmmu030_build,
+    .life = &pmmu_life,
     .name = "pmmu030",
     .doc = "The 68030 PMMU: translation registers; translate, walk, map, descriptor and peek",
     .members = mmu_members,
@@ -1603,6 +1728,8 @@ static const member_t mmu851_members[] = {
 };
 
 static const class_desc_t mmu851_class = {
+    .build = &pmmu851_build,
+    .life = &pmmu_life,
     .name = "pmmu851",
     .doc = "The MC68851 PMMU: translation and access-control registers; translate, walk, map, descriptor and peek",
     .members = mmu851_members,
