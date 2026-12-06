@@ -19,6 +19,7 @@
 #include "value.h"
 #include "via.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -39,14 +40,20 @@ static uint64_t s_cycles;
 static event_callback_t s_armed_cb;
 static void *s_armed_src;
 
-void scheduler_new_event_type(scheduler_t *sch, void *source, const char *event_name, event_callback_t callback) {
+sched_event_t scheduler_new_event_type(scheduler_t *sch, void *source, const char *event_name,
+                                       event_callback_t callback) {
     (void)sch;
     (void)source;
     (void)event_name;
     (void)callback;
+    return stub_event_type(source, event_name, callback);
 }
-event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, event_callback_t callback, void *source, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_t data, uint64_t cycles, uint64_t ns,
+                                    bool periodic) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)periodic;
     (void)sch;
     (void)data;
@@ -56,7 +63,11 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, event_callback_t callback,
     s_armed_src = source;
     return NULL;
 }
-void remove_event(scheduler_t *sch, event_callback_t callback, void *source) {
+void remove_event(scheduler_t *sch, sched_event_t ev_) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)sch;
     (void)callback;
     (void)source;

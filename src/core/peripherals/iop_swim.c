@@ -356,7 +356,7 @@ static void swim_main_loop_tick(void *source, uint64_t data) {
     iop->ram[IOPAliveAddr] = 'X';
     // Re-arm.
     if (iop->scheduler)
-        scheduler_new_cpu_event(iop->scheduler, &swim_main_loop_tick, iop, 0, 0, MAIN_LOOP_TICK_NS);
+        scheduler_new_cpu_event(iop->scheduler, iop->ev_main_loop, 0, 0, MAIN_LOOP_TICK_NS);
 }
 
 // ============================================================================
@@ -377,7 +377,7 @@ static void swim_drive_poll_tick(void *source, uint64_t data) {
     swim_drive_poll_scan(iop);
 
     if (iop->scheduler)
-        scheduler_new_cpu_event(iop->scheduler, &swim_drive_poll_tick, iop, 0, 0, DRIVE_POLL_TICK_NS);
+        scheduler_new_cpu_event(iop->scheduler, iop->ev_drive_poll, 0, 0, DRIVE_POLL_TICK_NS);
 }
 
 // Mapping between physical floppy module indices (0-based: 0 = internal,
@@ -491,11 +491,11 @@ static void iop_swim_on_run_start(iop_t *iop) {
     // Schedule main-loop heartbeat.  First tick fires after MAIN_LOOP_TICK_NS
     // (10 ms) — well past the host's ~256-iteration alive-poll window.
     if (iop->scheduler) {
-        remove_event(iop->scheduler, &swim_main_loop_tick, iop);
-        remove_event(iop->scheduler, &swim_adb_response, iop);
-        remove_event(iop->scheduler, &swim_adb_talk_event, iop);
-        remove_event(iop->scheduler, &swim_drive_poll_tick, iop);
-        scheduler_new_cpu_event(iop->scheduler, &swim_main_loop_tick, iop, 0, 0, MAIN_LOOP_TICK_NS);
+        remove_event(iop->scheduler, iop->ev_main_loop);
+        remove_event(iop->scheduler, iop->ev_adb_response);
+        remove_event(iop->scheduler, iop->ev_adb_talk);
+        remove_event(iop->scheduler, iop->ev_drive_poll);
+        scheduler_new_cpu_event(iop->scheduler, iop->ev_main_loop, 0, 0, MAIN_LOOP_TICK_NS);
     }
 }
 
@@ -638,8 +638,8 @@ static void swim_handle_start_polling(iop_t *iop) {
     LOG(3, "SWIM IOP: StartPolling — autonomous drive scan enabled");
 
     if (iop->scheduler) {
-        remove_event(iop->scheduler, &swim_drive_poll_tick, iop);
-        scheduler_new_cpu_event(iop->scheduler, &swim_drive_poll_tick, iop, 0, 0, DRIVE_POLL_TICK_NS);
+        remove_event(iop->scheduler, iop->ev_drive_poll);
+        scheduler_new_cpu_event(iop->scheduler, iop->ev_drive_poll, 0, 0, DRIVE_POLL_TICK_NS);
     }
     swim_slot2_complete(iop, MAC_ERR_NO_ERR);
 }
@@ -648,7 +648,7 @@ static void swim_handle_stop_polling(iop_t *iop) {
     iop->ram[SWIM_MODEL_POLL_ENABLED] = 0;
     LOG(3, "SWIM IOP: StopPolling — autonomous drive scan disabled");
     if (iop->scheduler)
-        remove_event(iop->scheduler, &swim_drive_poll_tick, iop);
+        remove_event(iop->scheduler, iop->ev_drive_poll);
     swim_slot2_complete(iop, MAC_ERR_NO_ERR);
 }
 
@@ -1150,8 +1150,8 @@ static void swim_start_adb_send(iop_t *iop, uint8_t cmd, uint8_t flags) {
     iop->ram[0x4EA0] = cmd;
 
     if (iop->scheduler) {
-        remove_event(iop->scheduler, &swim_adb_response, iop);
-        scheduler_new_cpu_event(iop->scheduler, &swim_adb_response, iop, 0, 0, ADB_TIMEOUT_NS);
+        remove_event(iop->scheduler, iop->ev_adb_response);
+        scheduler_new_cpu_event(iop->scheduler, iop->ev_adb_response, 0, 0, ADB_TIMEOUT_NS);
     }
 }
 
@@ -1247,7 +1247,7 @@ static void swim_adb_service(iop_t *iop) {
     uint64_t wait = adb_poll_wait_ns(now, iop->swim_adb.talk_start_ns, ADB_POLL_PERIOD_NS);
     iop->swim_adb.talk_start_ns = now + (double)wait;
     iop->swim_adb.talk_pending = true;
-    scheduler_new_cpu_event(iop->scheduler, &swim_adb_talk_event, iop, 0, 0, wait + talk_ns);
+    scheduler_new_cpu_event(iop->scheduler, iop->ev_adb_talk, 0, 0, wait + talk_ns);
 }
 
 // The auto-poll Talk has ended: notify the host with the data -- Explicit
@@ -1401,20 +1401,20 @@ static void swim_handle_rcv_slot(iop_t *iop, int slot) {
 static void iop_swim_register_event_types(iop_t *iop) {
     if (!iop || !iop->scheduler)
         return;
-    scheduler_new_event_type(iop->scheduler, iop, "main_loop", &swim_main_loop_tick);
-    scheduler_new_event_type(iop->scheduler, iop, "drive_poll", &swim_drive_poll_tick);
-    scheduler_new_event_type(iop->scheduler, iop, "adb_response", &swim_adb_response);
-    scheduler_new_event_type(iop->scheduler, iop, "adb_talk", &swim_adb_talk_event);
+    iop->ev_main_loop = scheduler_new_event_type(iop->scheduler, iop, "main_loop", &swim_main_loop_tick);
+    iop->ev_drive_poll = scheduler_new_event_type(iop->scheduler, iop, "drive_poll", &swim_drive_poll_tick);
+    iop->ev_adb_response = scheduler_new_event_type(iop->scheduler, iop, "adb_response", &swim_adb_response);
+    iop->ev_adb_talk = scheduler_new_event_type(iop->scheduler, iop, "adb_talk", &swim_adb_talk_event);
 }
 
 // The four firmware-equivalent timers, all scheduled with the IOP as source.
 static void iop_swim_cancel_events(iop_t *iop) {
     if (!iop->scheduler)
         return;
-    remove_event(iop->scheduler, &swim_main_loop_tick, iop);
-    remove_event(iop->scheduler, &swim_drive_poll_tick, iop);
-    remove_event(iop->scheduler, &swim_adb_response, iop);
-    remove_event(iop->scheduler, &swim_adb_talk_event, iop);
+    remove_event(iop->scheduler, iop->ev_main_loop);
+    remove_event(iop->scheduler, iop->ev_drive_poll);
+    remove_event(iop->scheduler, iop->ev_adb_response);
+    remove_event(iop->scheduler, iop->ev_adb_talk);
     iop->swim_adb.talk_pending = false;
 }
 

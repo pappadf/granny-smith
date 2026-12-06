@@ -56,11 +56,11 @@ static DEF_GETTER(sched_attr_events) {
     value_t *items = NULL;
     size_t len = 0, cap = 0;
     for (event_t *e = s->cpu_events; e; e = e->next) {
-        const event_type_t *t = scheduler_find_event_type(s, e->source, e->callback);
+        const event_type_t *t = e->type;
         int64_t delta = (int64_t)e->timestamp - (int64_t)s->saved.cpu_cycles;
 
         char source[96];
-        if (!scheduler_event_source(s, e->source, e->callback, source, sizeof source))
+        if (!scheduler_event_source(s, e->type, source, sizeof source))
             snprintf(source, sizeof source, "unknown");
         value_map_builder_t *b = val_map_new();
         val_map_put(b, "source", val_str(source));

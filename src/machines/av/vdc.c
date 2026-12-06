@@ -82,6 +82,7 @@ struct av_vdc {
 
     // --- pointers (not checkpointed) ---
     config_t *cfg;
+    sched_event_t ev_field; // its event types (scheduler handles)
     uint8_t *frame; // 640x480 RGBA staging buffer for the current field
     uint8_t *file_frame; // the loaded PNG frame (VDC_SRC_FILE); checkpointed when active
     struct object *object; // the machine.videoin node
@@ -389,7 +390,7 @@ static void vdc_field_event(void *source, uint64_t data) {
         av_civic_vdc_field(cv); // one interrupt per field
     }
 
-    scheduler_new_cpu_event(vdc->cfg->scheduler, &vdc_field_event, vdc, 0, 0, (uint64_t)AV_VDC_FIELD_NS);
+    scheduler_new_cpu_event(vdc->cfg->scheduler, vdc->ev_field, 0, 0, (uint64_t)AV_VDC_FIELD_NS);
 }
 
 void av_vdc_clock_gate(av_vdc_t *vdc, bool clock_off) {
@@ -531,8 +532,8 @@ static void vdc_life_load(void *self, checkpoint_t *cp) {
 // with the event queue).
 static void vdc_life_power_on(void *self) {
     av_vdc_t *vdc = self;
-    if (!has_event(vdc->cfg->scheduler, &vdc_field_event))
-        scheduler_new_cpu_event(vdc->cfg->scheduler, &vdc_field_event, vdc, 0, 0, (uint64_t)AV_VDC_FIELD_NS);
+    if (!has_event(vdc->cfg->scheduler, vdc->ev_field))
+        scheduler_new_cpu_event(vdc->cfg->scheduler, vdc->ev_field, 0, 0, (uint64_t)AV_VDC_FIELD_NS);
 }
 static const object_life_t vdc_life = {.save = vdc_life_save, .load = vdc_life_load, .power_on = vdc_life_power_on};
 static void *vdc_build_construct(struct object *self, const void *params, config_t *cfg) {
@@ -574,7 +575,7 @@ av_vdc_t *av_vdc_init(config_t *cfg) {
         return NULL;
     }
 
-    scheduler_new_event_type(cfg->scheduler, vdc, "field", &vdc_field_event);
+    vdc->ev_field = scheduler_new_event_type(cfg->scheduler, vdc, "field", &vdc_field_event);
 
     vdc->object = object_claim(&av_videoin_class, vdc, "videoin", machine_object());
     if (vdc->object) {

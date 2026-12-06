@@ -400,9 +400,9 @@ static void mesh_pump_event(void *source, uint64_t data);
 // Armed when a DMA sequence command starts; it stops itself when the
 // transfer ends, exactly like av_scsi_pump_arm's cadence rule.
 static void mesh_pump_arm(mesh_t *m) {
-    if (!m->sched || has_event(m->sched, &mesh_pump_event))
+    if (!m->sched || has_event(m->sched, m->ev_dma_pump))
         return; // already pumping: leave its cadence where it is
-    scheduler_new_cpu_event(m->sched, &mesh_pump_event, m, 0, 0, (uint64_t)MESH_DMA_PUMP_NS);
+    scheduler_new_cpu_event(m->sched, m->ev_dma_pump, 0, 0, (uint64_t)MESH_DMA_PUMP_NS);
 }
 
 static void mesh_pump_event(void *source, uint64_t data) {
@@ -412,7 +412,7 @@ static void mesh_pump_event(void *source, uint64_t data) {
         return; // transfer finished: the pump stops with it
     pulse_fire(&m->dbdma_kick, 0);
     if (m->active_dma && m->remaining > 0)
-        scheduler_new_cpu_event(m->sched, &mesh_pump_event, m, 0, 0, (uint64_t)MESH_DMA_PUMP_NS);
+        scheduler_new_cpu_event(m->sched, m->ev_dma_pump, 0, 0, (uint64_t)MESH_DMA_PUMP_NS);
 }
 
 int mesh_port_in(void *ctx, uint8_t *buf, int len) {
@@ -1031,7 +1031,7 @@ mesh_t *mesh_init(struct scheduler *sched) {
         return NULL;
     m->sched = sched;
     if (sched)
-        scheduler_new_event_type(sched, m, "dma_pump", &mesh_pump_event);
+        m->ev_dma_pump = scheduler_new_event_type(sched, m, "dma_pump", &mesh_pump_event);
     return m;
 }
 
@@ -1053,7 +1053,7 @@ void mesh_delete(mesh_t *m) {
     // (remove_event, not scheduler_forget_source: that primitive drops the
     // event-TYPE registration too and is for destructors of the whole
     // scheduler -- scheduler.h, DESTRUCTORS ONLY.)
-    remove_event(m->sched, &mesh_pump_event, m);
+    remove_event(m->sched, m->ev_dma_pump);
     free(m);
 }
 

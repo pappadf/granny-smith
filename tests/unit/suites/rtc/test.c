@@ -37,6 +37,7 @@
 
 #include "rtc.h"
 
+#include "stub_event_type.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,8 +51,12 @@
 // never advances time, so the events are inert.  Stubbed here rather than via
 // support/stub_system.c, which pulls in the display/framebuffer harness this
 // suite has no use for.
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict scheduler, event_callback_t callback, void *source,
-                                    uint64_t data, uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict scheduler, sched_event_t ev_, uint64_t data,
+                                    uint64_t cycles, uint64_t ns, bool periodic) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)periodic;
     (void)scheduler;
     (void)callback;
@@ -62,12 +67,13 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict scheduler, event_
     return NULL;
 }
 
-void scheduler_new_event_type(struct scheduler *restrict scheduler, void *source, const char *event_name,
-                              event_callback_t callback) {
+sched_event_t scheduler_new_event_type(struct scheduler *restrict scheduler, void *source, const char *event_name,
+                                       event_callback_t callback) {
     (void)scheduler;
     (void)source;
     (void)event_name;
     (void)callback;
+    return stub_event_type(source, event_name, callback);
 }
 
 void scheduler_forget_source(struct scheduler *restrict scheduler, void *source) {

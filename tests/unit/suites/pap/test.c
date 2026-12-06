@@ -9,6 +9,7 @@
 #include "laserwriter_job.h"
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -37,8 +38,7 @@ static struct {
 static int g_n_armed;
 void atalk_timer_init(struct atalk_conn *conn, atalk_timer_t *t, const char *event_name, atalk_timer_fn cb) {
     (void)conn;
-    (void)event_name;
-    t->cb = cb;
+    t->ev = stub_event_type(t, event_name, cb);
 }
 // The peer's handles of the process-level printer timers: one set here.
 static atalk_timer_t g_peer_timers[ATALK_PEER_TIMERS];
@@ -80,7 +80,7 @@ static void fire_timers(void) {
         atalk_timer_t *t = g_armed[i].t;
         uint64_t data = g_armed[i].data;
         g_armed[i] = g_armed[--g_n_armed];
-        t->cb(t, data);
+        stub_ev_callback(t->ev)(t, data);
         i = 0; // the callback may have armed or cancelled others
     }
 }

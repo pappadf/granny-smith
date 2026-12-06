@@ -240,9 +240,9 @@ which also tag the block with the type's name.
 
 **2. `scheduler_forget_source` in destructors, and nowhere else.**
 Every `*_delete` that owns a scheduler-visible object calls it before `free`.
-It also unregisters the event *types*, so calling it on a live device makes
-the next `scheduler_new_cpu_event` trip "event type not registered" — a live
-device that wants to cancel one event uses `remove_event` instead. The
+It also frees the event *types*, so on a live device it leaves the handles
+the device keeps dangling — a live device that wants to cancel one event uses
+`remove_event` instead. The
 comment on `scheduler_forget_source` in
 [`src/core/scheduler/scheduler.h`](../../src/core/scheduler/scheduler.h) carries
 the warning that guards it.

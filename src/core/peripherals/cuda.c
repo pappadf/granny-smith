@@ -215,6 +215,8 @@ struct cuda {
     rtc_store_t rtc;
     struct adb *adb;
     struct scheduler *sched;
+    sched_event_t ev_tick, ev_adb_talk, ev_push, ev_sendto, ev_resend, ev_reset,
+        ev_treqrel; // its event types (scheduler handles)
     // A fixed set of I2C targets behind pseudo-command $22 (the AV video
     // digitizer's DMSD + VDC); NULL when the board has none.
     const cuda_i2c_targets_t *targets;
@@ -265,8 +267,8 @@ static void cuda_push_after(cuda_t *cuda, uint8_t byte, double delay_ns) {
     cuda->push_pending = true;
     cuda->push_byte = byte;
     cuda->push_last = false;
-    remove_event(cuda->sched, &cuda_push_event, cuda);
-    scheduler_new_cpu_event(cuda->sched, &cuda_push_event, cuda, 0, 0, (uint64_t)delay_ns);
+    remove_event(cuda->sched, cuda->ev_push);
+    scheduler_new_cpu_event(cuda->sched, cuda->ev_push, 0, 0, (uint64_t)delay_ns);
 }
 
 static void cuda_push_delayed(cuda_t *cuda, uint8_t byte) {
@@ -282,7 +284,7 @@ static void cuda_cancel_push(cuda_t *cuda) {
     if (!cuda->push_pending)
         return;
     cuda->push_pending = false;
-    remove_event(cuda->sched, &cuda_push_event, cuda);
+    remove_event(cuda->sched, cuda->ev_push);
 }
 
 static void cuda_push_event(void *source, uint64_t data) {
@@ -334,8 +336,8 @@ static void cuda_begin_send(cuda_t *cuda) {
     // Give up on a host that never takes the attention byte (see
     // CUDA_SEND_ABANDON_NS); any transport progress cancels this.
     cuda->send_timeout_pending = true;
-    remove_event(cuda->sched, &cuda_send_timeout_event, cuda);
-    scheduler_new_cpu_event(cuda->sched, &cuda_send_timeout_event, cuda, 0, 0, (uint64_t)CUDA_SEND_ABANDON_NS);
+    remove_event(cuda->sched, cuda->ev_sendto);
+    scheduler_new_cpu_event(cuda->sched, cuda->ev_sendto, 0, 0, (uint64_t)CUDA_SEND_ABANDON_NS);
 }
 
 // Cancel the abandonment watchdog: the host engaged with the response.
@@ -343,7 +345,7 @@ static void cuda_send_progress(cuda_t *cuda) {
     if (!cuda->send_timeout_pending)
         return;
     cuda->send_timeout_pending = false;
-    remove_event(cuda->sched, &cuda_send_timeout_event, cuda);
+    remove_event(cuda->sched, cuda->ev_sendto);
 }
 
 // Re-present a sync-aborted response once the bus has settled: the sync
@@ -427,8 +429,8 @@ static void cuda_send_timeout_event(void *source, uint64_t data) {
         LOG(2, "response unclaimed by host — transport reset to idle, parked for re-presentation");
         cuda->resend_pending = true;
     }
-    remove_event(cuda->sched, &cuda_resend_event, cuda);
-    scheduler_new_cpu_event(cuda->sched, &cuda_resend_event, cuda, 0, 0, (uint64_t)CUDA_RESEND_DELAY_NS);
+    remove_event(cuda->sched, cuda->ev_resend);
+    scheduler_new_cpu_event(cuda->sched, cuda->ev_resend, 0, 0, (uint64_t)CUDA_RESEND_DELAY_NS);
 }
 
 // Build the 5-byte error packet [attn, errorPkt, code, pktType, cmd].
@@ -602,8 +604,8 @@ static void cuda_process_pseudo(cuda_t *cuda) {
         cuda->onesec_enabled = false;
         cuda->onesec_mode = 0;
         LOG(1, "Cuda Reset: asserting the system reset line");
-        remove_event(cuda->sched, &cuda_reset_event, cuda);
-        scheduler_new_cpu_event(cuda->sched, &cuda_reset_event, cuda, 0, 0, (uint64_t)CUDA_RESET_DELAY_NS);
+        remove_event(cuda->sched, cuda->ev_reset);
+        scheduler_new_cpu_event(cuda->sched, cuda->ev_reset, 0, 0, (uint64_t)CUDA_RESET_DELAY_NS);
         break;
     case CMD_RDWRIIC: {
         // I2C master transaction (OS/CudaMgr.a SetTransferParams wire
@@ -939,16 +941,16 @@ void cuda_via1_pb_input(cuda_t *cuda, uint8_t port_b) {
         // would be eaten and CudaInit would reach DeadCuda).
         if (!ba_old && ba_new) {
             cuda->treq_release_pending = true;
-            remove_event(cuda->sched, &cuda_treq_release_event, cuda);
-            scheduler_new_cpu_event(cuda->sched, &cuda_treq_release_event, cuda, 0, 0, (uint64_t)CUDA_SYNC_TREQ_NS);
+            remove_event(cuda->sched, cuda->ev_treqrel);
+            scheduler_new_cpu_event(cuda->sched, cuda->ev_treqrel, 0, 0, (uint64_t)CUDA_SYNC_TREQ_NS);
             cuda_push_delayed(cuda, 0x00);
             cuda->state = CUDA_IDLE;
             LOG(2, "sync cycle: terminated");
             if (cuda->resend_pending) {
                 // A sync-aborted solicited response re-presents once the
                 // bus settles (after the idle acknowledge above).
-                remove_event(cuda->sched, &cuda_resend_event, cuda);
-                scheduler_new_cpu_event(cuda->sched, &cuda_resend_event, cuda, 0, 0, (uint64_t)CUDA_RESEND_DELAY_NS);
+                remove_event(cuda->sched, cuda->ev_resend);
+                scheduler_new_cpu_event(cuda->sched, cuda->ev_resend, 0, 0, (uint64_t)CUDA_RESEND_DELAY_NS);
             }
         }
         break;
@@ -1049,7 +1051,7 @@ static void cuda_tick_event(void *source, uint64_t data) {
         }
         cuda_begin_send(cuda);
     }
-    scheduler_new_cpu_event(cuda->sched, &cuda_tick_event, cuda, 0, 0, (uint64_t)CUDA_TICK_NS);
+    scheduler_new_cpu_event(cuda->sched, cuda->ev_tick, 0, 0, (uint64_t)CUDA_TICK_NS);
 }
 
 // ADB auto-poll, as the host sees it (adb.h): while auto-poll is on and a
@@ -1073,7 +1075,7 @@ static void cuda_adb_service(cuda_t *cuda) {
     // Copland moves the devices with Listen R3 and leaves them there;
     // classic Mac OS moves them back -- the shared scan finds them either way.
     adb_mcu_autopoll_arm(&cuda->ap, cuda->autopoll_enabled, cuda->adb, cuda->sched, cuda->autopoll_ms,
-                         &cuda_adb_talk_event, cuda);
+                         cuda->ev_adb_talk);
 }
 
 // The auto-poll Talk has completed: the reply is Cuda's to pass on (unless
@@ -1142,16 +1144,16 @@ cuda_t *cuda_init(struct adb *adb, struct scheduler *sched, bool mode3_clock) {
     cuda->onesec_mode = 0;
 
     if (cuda->sched) {
-        scheduler_new_event_type(cuda->sched, cuda, "tick", &cuda_tick_event);
-        scheduler_new_event_type(cuda->sched, cuda, "adb_talk", &cuda_adb_talk_event);
-        scheduler_new_event_type(cuda->sched, cuda, "push", &cuda_push_event);
-        scheduler_new_event_type(cuda->sched, cuda, "sendto", &cuda_send_timeout_event);
-        scheduler_new_event_type(cuda->sched, cuda, "resend", &cuda_resend_event);
-        scheduler_new_event_type(cuda->sched, cuda, "reset", &cuda_reset_event);
-        scheduler_new_event_type(cuda->sched, cuda, "treqrel", &cuda_treq_release_event);
+        cuda->ev_tick = scheduler_new_event_type(cuda->sched, cuda, "tick", &cuda_tick_event);
+        cuda->ev_adb_talk = scheduler_new_event_type(cuda->sched, cuda, "adb_talk", &cuda_adb_talk_event);
+        cuda->ev_push = scheduler_new_event_type(cuda->sched, cuda, "push", &cuda_push_event);
+        cuda->ev_sendto = scheduler_new_event_type(cuda->sched, cuda, "sendto", &cuda_send_timeout_event);
+        cuda->ev_resend = scheduler_new_event_type(cuda->sched, cuda, "resend", &cuda_resend_event);
+        cuda->ev_reset = scheduler_new_event_type(cuda->sched, cuda, "reset", &cuda_reset_event);
+        cuda->ev_treqrel = scheduler_new_event_type(cuda->sched, cuda, "treqrel", &cuda_treq_release_event);
         // The self-re-arming tick.  A restore's event queue replaces it with
         // the saved one (scheduler_restore_events).
-        scheduler_new_cpu_event(cuda->sched, &cuda_tick_event, cuda, 0, 0, (uint64_t)CUDA_TICK_NS);
+        scheduler_new_cpu_event(cuda->sched, cuda->ev_tick, 0, 0, (uint64_t)CUDA_TICK_NS);
         // An auto-poll, push, abandonment watchdog or TREQ release pending at
         // checkpoint time is restored with the queue as well; re-arming it
         // here would add a stale duplicate that could fire a later one early.
@@ -1173,12 +1175,12 @@ void cuda_load(cuda_t *cuda, checkpoint_t *cp) {
 void cuda_host_power_cycle(cuda_t *cuda) {
     if (!cuda)
         return;
-    remove_event(cuda->sched, &cuda_push_event, cuda);
-    remove_event(cuda->sched, &cuda_send_timeout_event, cuda);
-    remove_event(cuda->sched, &cuda_resend_event, cuda);
-    remove_event(cuda->sched, &cuda_reset_event, cuda);
-    remove_event(cuda->sched, &cuda_treq_release_event, cuda);
-    remove_event(cuda->sched, &cuda_adb_talk_event, cuda);
+    remove_event(cuda->sched, cuda->ev_push);
+    remove_event(cuda->sched, cuda->ev_sendto);
+    remove_event(cuda->sched, cuda->ev_resend);
+    remove_event(cuda->sched, cuda->ev_reset);
+    remove_event(cuda->sched, cuda->ev_treqrel);
+    remove_event(cuda->sched, cuda->ev_adb_talk);
     cuda->ap.talk_pending = false;
     cuda->state = CUDA_IDLE;
     cuda->rx_len = 0;

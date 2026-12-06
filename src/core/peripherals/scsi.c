@@ -288,8 +288,8 @@ static void scsi_schedule_drq_service(scsi_t *scsi) {
     if (!s)
         return; // no scheduler (unit tests): fall back to poll-driven behaviour
     scsi->chip5380->drq_pulse_last_size = (uint32_t)scsi->buf.size;
-    remove_event(s, &scsi_drq_service, scsi);
-    scheduler_new_cpu_event(s, &scsi_drq_service, scsi, 0, SCSI_DRQ_PULSE_CYCLES, 0);
+    remove_event(s, scsi->ev_drq_service);
+    scheduler_new_cpu_event(s, scsi->ev_drq_service, 0, SCSI_DRQ_PULSE_CYCLES, 0);
 }
 
 // The target's turnaround from the last DATA IN byte to STATUS phase.  On the
@@ -341,7 +341,7 @@ void scsi_cancel_drq_service(scsi_t *scsi) {
         return;
 
     if (scsi->sched)
-        remove_event(scsi->sched, &scsi_drq_service, scsi);
+        remove_event(scsi->sched, scsi->ev_drq_service);
 }
 
 // Perform SCSI bus reset: release all bus signals and return to bus-free state.
@@ -452,8 +452,8 @@ void scsi_5380_entered_status(scsi_t *scsi, bool from_data_in) {
     // tests) the deferral degrades to the old skip.
     if (from_data_in && (scsi->chip5380->reg.mr & MR_DMA)) {
         if (scsi->sched) {
-            remove_event(scsi->sched, &scsi_status_irq, scsi);
-            scheduler_new_cpu_event(scsi->sched, &scsi_status_irq, scsi, 0, SCSI_STATUS_IRQ_CYCLES, 0);
+            remove_event(scsi->sched, scsi->ev_status_irq);
+            scheduler_new_cpu_event(scsi->sched, scsi->ev_status_irq, 0, SCSI_STATUS_IRQ_CYCLES, 0);
         }
         return;
     }
@@ -1304,9 +1304,9 @@ scsi_5380_t *scsi_5380_attach(scsi_t *bus) {
     // chip is attached -- before the event queue is restored, which may hold
     // one.
     if (bus->sched)
-        scheduler_new_event_type(bus->sched, bus, "drq_service", &scsi_drq_service);
+        bus->ev_drq_service = scheduler_new_event_type(bus->sched, bus, "drq_service", &scsi_drq_service);
     if (bus->sched)
-        scheduler_new_event_type(bus->sched, bus, "status_irq", &scsi_status_irq);
+        bus->ev_status_irq = scheduler_new_event_type(bus->sched, bus, "status_irq", &scsi_status_irq);
 
     return chip;
 }

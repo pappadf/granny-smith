@@ -238,13 +238,13 @@ static void swim3_timer_event(void *source, uint64_t data) {
 }
 
 static void swim3_timer_stop(swim3_t *sw) {
-    remove_event(sw->sched, swim3_timer_event, sw);
+    remove_event(sw->sched, sw->ev_timer);
     sw->timer = 0;
     sw->timer_running = 0;
 }
 
 static void swim3_timer_load(swim3_t *sw, uint8_t value) {
-    remove_event(sw->sched, swim3_timer_event, sw);
+    remove_event(sw->sched, sw->ev_timer);
     sw->timer = value;
     if (value == 0) { // write-0-to-stop
         sw->timer_running = 0;
@@ -252,7 +252,7 @@ static void swim3_timer_load(swim3_t *sw, uint8_t value) {
     }
     sw->timer_running = 1;
     sw->timer_start_ns = (uint64_t)scheduler_time_ns(sw->sched);
-    scheduler_new_cpu_event(sw->sched, swim3_timer_event, sw, 0, 0, (uint64_t)value * 1000u);
+    scheduler_new_cpu_event(sw->sched, sw->ev_timer, 0, 0, (uint64_t)value * 1000u);
 }
 
 static uint8_t swim3_timer_read(swim3_t *sw) {
@@ -271,7 +271,7 @@ void swim3_bind(swim3_t *sw, struct floppy *fd, struct scheduler *sched, const s
 }
 
 void swim3_register_events(swim3_t *sw) {
-    scheduler_new_event_type(sw->sched, sw, "timer", swim3_timer_event);
+    sw->ev_timer = scheduler_new_event_type(sw->sched, sw, "timer", swim3_timer_event);
 }
 
 // === Register file ==========================================================
@@ -359,8 +359,8 @@ uint8_t swim3_peek(swim3_t *sw, unsigned reg) {
 // tree that survived a machine reset.
 //
 // The bound pointers survive, because they are wiring rather than state --
-// the drive, the scheduler and the DMA backend are still attached to the
-// same board after a reset.  The three non-zero seeds are the chip's
+// the drive, the scheduler (and the event types registered with it) and the
+// DMA backend are still attached to the same board after a reset.  The three non-zero seeds are the chip's
 // documented power-on register values.
 void swim3_reset(swim3_t *sw) {
     if (!sw)
@@ -372,6 +372,8 @@ void swim3_reset(swim3_t *sw) {
     z.fd = sw->fd;
     z.sched = sw->sched;
     z.be = sw->be;
+    z.ev_timer = sw->ev_timer; // its event types, registered at construction
+    z.ev_engine = sw->ev_engine;
     swim3_timer_stop(sw);
     *sw = z;
     swim3_engine_update(sw);

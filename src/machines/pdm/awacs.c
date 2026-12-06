@@ -156,7 +156,7 @@ static void pdm_awacs_out_event(void *source, uint64_t data) {
     a->snd_out_buf ^= 1u;
     a->snd_half_start_ns = scheduler_time_ns(a->sched);
     pdm_amic_recompute(a);
-    scheduler_new_cpu_event(a->sched, pdm_awacs_out_event, a, 0, 0, awacs_half_ns(a));
+    scheduler_new_cpu_event(a->sched, a->ev_sndout, 0, 0, awacs_half_ns(a));
 }
 
 // The combinational sound half of the AMIC DMA-flags mirror ($50F2A00A):
@@ -244,10 +244,10 @@ void pdm_awacs_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
             a->snd_out_buf = 0; // playback starts with the +$10000 half
             a->snd_half_start_ns = scheduler_time_ns(a->sched);
             LOG(2, "sndout run: %u frames/half at %u Hz", awacs_frames(a), awacs_rate(a));
-            remove_event(a->sched, pdm_awacs_out_event, a);
-            scheduler_new_cpu_event(a->sched, pdm_awacs_out_event, a, 0, 0, awacs_half_ns(a));
+            remove_event(a->sched, a->ev_sndout);
+            scheduler_new_cpu_event(a->sched, a->ev_sndout, 0, 0, awacs_half_ns(a));
         } else if (!running && was_running) {
-            remove_event(a->sched, pdm_awacs_out_event, a);
+            remove_event(a->sched, a->ev_sndout);
             // The engine raises the stopped/underrun flag when it stops
             // (StopHardware acks bit 5 AFTER clearing RUN).
             a->snd[0x18] |= 0x20u;
@@ -337,7 +337,7 @@ static uint64_t pdm_snd_overruns(void *ctx) {
 // ============================================================
 
 void pdm_awacs_register_events(pdm_amic_t *a) {
-    scheduler_new_event_type(a->sched, a, "sndout", pdm_awacs_out_event);
+    a->ev_sndout = scheduler_new_event_type(a->sched, a, "sndout", pdm_awacs_out_event);
 }
 
 // Built by the engine (machine_build.h): the staging buffer and the sound

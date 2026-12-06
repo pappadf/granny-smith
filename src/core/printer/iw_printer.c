@@ -132,6 +132,7 @@ typedef struct {
 
 struct iw_printer {
     struct scheduler *scheduler;
+    sched_event_t ev_process, ev_idle, ev_reply; // its event types (scheduler handles)
     scc_t *scc; // where its replies go (the machine's connect)
     // Its two lines into each SCC port (scc.h, scc_port_peer_t): on the
     // port's cable, and ready to take data.  The levels are the printer's,
@@ -161,10 +162,9 @@ static void process_event(void *source, uint64_t data);
 static void idle_event(void *source, uint64_t data);
 static void reply_event(void *source, uint64_t data);
 
-// Whether this printer has `cb` queued.  Asked of the printer, not of the
-// callback: a machine can have two printers (serial and AppleTalk) sharing it.
-static bool pending(const iw_printer_t *p, event_callback_t cb) {
-    return scheduler_count_events(p->scheduler, cb, p) > 0;
+// Whether this printer has an event of type `ev` (one of its own) queued
+static bool pending(const iw_printer_t *p, sched_event_t ev) {
+    return has_event(p->scheduler, ev);
 }
 static void update_ready(iw_printer_t *p);
 static void interpret(iw_printer_t *p, const uint8_t *data, size_t len);
@@ -310,8 +310,8 @@ static void queue_reply(iw_printer_t *p, const uint8_t *data, size_t len) {
     }
     for (size_t i = 0; i < len && j->reply_len < sizeof(j->reply); i++)
         j->reply[j->reply_len++] = data[i];
-    if (p->scheduler && !pending(p, reply_event))
-        scheduler_new_cpu_event(p->scheduler, reply_event, p, 0, 0, IW_REPLY_BYTE_NS);
+    if (p->scheduler && !pending(p, p->ev_reply))
+        scheduler_new_cpu_event(p->scheduler, p->ev_reply, 0, 0, IW_REPLY_BYTE_NS);
 }
 
 // The interpreter answers (ESC ?): over a serial port, byte by byte.  Over
@@ -353,7 +353,7 @@ static void job_end(iw_printer_t *p) {
     iw_interp_end_job(&p->interp);
     j->job_active = false;
     if (p->scheduler)
-        remove_event(p->scheduler, idle_event, p);
+        remove_event(p->scheduler, p->ev_idle);
 
     if (p->set.capture && byteq_len(&p->capture)) {
         printer_capture_t cap = {.printer = iw_printer_name(p),
@@ -545,8 +545,8 @@ static void drain(iw_printer_t *p) {
         interpret(p, &b, 1);
         j->drain_credit_ns -= print_cost_ns(&before, &p->interp.st);
     }
-    if (byteq_len(&p->input) && !paused(p) && !pending(p, process_event))
-        scheduler_new_cpu_event(p->scheduler, process_event, p, 0, 0, IW_DRAIN_TICK_NS);
+    if (byteq_len(&p->input) && !paused(p) && !pending(p, p->ev_process))
+        scheduler_new_cpu_event(p->scheduler, p->ev_process, 0, 0, IW_DRAIN_TICK_NS);
     check_buffer(p);
 }
 
@@ -589,13 +589,13 @@ static void idle_event(void *source, uint64_t data) {
     double timeout = (double)p->set.idle_timeout_ms * 1e6;
     // A paused printer is not idle: its job waits for the operator
     if (paused(p)) {
-        scheduler_new_cpu_event(p->scheduler, idle_event, p, 0, 0, (uint64_t)timeout);
+        scheduler_new_cpu_event(p->scheduler, p->ev_idle, 0, 0, (uint64_t)timeout);
         return;
     }
     double quiet = scheduler_time_ns(p->scheduler) - p->job.last_rx_ns;
     if (quiet + 1.0 < timeout || byteq_len(&p->input)) {
         double left = timeout - quiet;
-        scheduler_new_cpu_event(p->scheduler, idle_event, p, 0, 0, (uint64_t)(left > 1e6 ? left : 1e6));
+        scheduler_new_cpu_event(p->scheduler, p->ev_idle, 0, 0, (uint64_t)(left > 1e6 ? left : 1e6));
         return;
     }
     job_end(p);
@@ -615,7 +615,7 @@ static void reply_event(void *source, uint64_t data) {
         scc_port_rx_byte(p->scc, ch, j->reply[j->reply_pos]);
     j->reply_pos++;
     if (j->reply_pos < j->reply_len)
-        scheduler_new_cpu_event(p->scheduler, reply_event, p, 0, 0, IW_REPLY_BYTE_NS);
+        scheduler_new_cpu_event(p->scheduler, p->ev_reply, 0, 0, IW_REPLY_BYTE_NS);
     else
         j->reply_pos = j->reply_len = 0;
 }
@@ -647,10 +647,10 @@ static void port_tx_byte(void *ctx, unsigned int ch, uint8_t byte) {
         p->job.buffer_peak = (uint32_t)byteq_len(&p->input);
     check_buffer(p);
     p->job.last_rx_ns = scheduler_time_ns(p->scheduler);
-    if (!pending(p, process_event))
-        scheduler_new_cpu_event(p->scheduler, process_event, p, 0, 0, IW_PROCESS_DELAY_NS);
-    if (!pending(p, idle_event))
-        scheduler_new_cpu_event(p->scheduler, idle_event, p, 0, 0, (uint64_t)p->set.idle_timeout_ms * 1000000ull);
+    if (!pending(p, p->ev_process))
+        scheduler_new_cpu_event(p->scheduler, p->ev_process, 0, 0, IW_PROCESS_DELAY_NS);
+    if (!pending(p, p->ev_idle))
+        scheduler_new_cpu_event(p->scheduler, p->ev_idle, 0, 0, (uint64_t)p->set.idle_timeout_ms * 1000000ull);
 }
 
 // What `machine.scc.<ch>.device` reports: asked of the printer
@@ -838,9 +838,9 @@ static iw_printer_t *printer_build(struct scheduler *scheduler, scc_t *scc, bool
     p->network = network;
     // Each printer's events: a checkpoint names them by the printer's object
     if (scheduler) {
-        scheduler_new_event_type(scheduler, p, "process", &process_event);
-        scheduler_new_event_type(scheduler, p, "idle", &idle_event);
-        scheduler_new_event_type(scheduler, p, "reply", &reply_event);
+        p->ev_process = scheduler_new_event_type(scheduler, p, "process", &process_event);
+        p->ev_idle = scheduler_new_event_type(scheduler, p, "idle", &idle_event);
+        p->ev_reply = scheduler_new_event_type(scheduler, p, "reply", &reply_event);
     }
     default_settings(&p->set, IW_MODEL_IW2);
     apply_paper(p);
@@ -1221,8 +1221,8 @@ static DEF_SETTER(attr_tof_offset_set) {
 static void resume_input(iw_printer_t *p) {
     if (paused(p) || !byteq_len(&p->input) || !p->scheduler)
         return;
-    if (!pending(p, process_event))
-        scheduler_new_cpu_event(p->scheduler, process_event, p, 0, 0, IW_PROCESS_DELAY_NS);
+    if (!pending(p, p->ev_process))
+        scheduler_new_cpu_event(p->scheduler, p->ev_process, 0, 0, IW_PROCESS_DELAY_NS);
 }
 
 static DEF_GETTER(attr_localtalk_name) {

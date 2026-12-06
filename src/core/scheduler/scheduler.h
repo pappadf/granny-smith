@@ -23,6 +23,13 @@ typedef struct event event_t;
 
 typedef void (*event_callback_t)(void *source, uint64_t data);
 
+// An event type: what registering (source, event name, callback) returns.
+// The owner keeps the handle in its state and posts, cancels and asks about
+// its events through it, so no scheduling call searches a table.  Valid until
+// scheduler_forget_source(source) or the scheduler's deletion.
+struct event_type;
+typedef struct event_type *sched_event_t;
+
 #define NS_PER_SEC 1000000000ULL
 
 // The Macintosh vertical-blanking rate: 60.15 Hz, the tick that paces Ticks,
@@ -154,9 +161,9 @@ void scheduler_set_source_key(struct scheduler *s, scheduler_source_key_fn fn, v
 struct object;
 void scheduler_set_source_object(struct scheduler *s, const void *source, struct object *object);
 
-// The path of the object whose state the registered event type (`source`,
-// `callback`) is an event of (false, buf "": none).
-bool scheduler_event_source(struct scheduler *s, void *source, event_callback_t callback, char *buf, size_t size);
+// The path of the object whose state the event type `ev` is an event of
+// (false, buf "": none).
+bool scheduler_event_source(struct scheduler *s, sched_event_t ev, char *buf, size_t size);
 // Load a saved scheduler over one as built (scheduler_checkpoint's block).
 void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint);
 
@@ -182,35 +189,34 @@ void scheduler_freeze_queue(struct scheduler *s, bool frozen);
 
 // Event management
 
-// Check if an event with the given callback is currently scheduled.  A linear
-// walk of the queue -- O(n), deliberately: the queue is a handful of entries
-// deep, so no index is kept.  Fine for "arm unless already armed" checks;
-// keep it off per-instruction paths.
-bool has_event(struct scheduler *restrict s, event_callback_t callback);
-// How many events for `callback` from `source` are queued (read-only: the
-// consistency pass's invariants, consistency.h).
-int scheduler_count_events(const struct scheduler *s, event_callback_t callback, const void *source);
+// Whether an event of type `ev` is pending (false for a NULL handle).  A
+// linear walk of the queue -- O(n), deliberately: the queue is a handful of
+// entries deep, so no index is kept.  Fine for "arm unless already armed"
+// checks; keep it off per-instruction paths.
+bool has_event(struct scheduler *restrict s, sched_event_t ev);
+// How many events of type `ev` are queued (read-only: the consistency pass's
+// invariants, consistency.h).
+int scheduler_count_events(const struct scheduler *s, sched_event_t ev);
 
-// When the last event still queued for this callback is due, in emulated
+// When the last event of type `ev` still queued is due, in emulated
 // nanoseconds (the scheduler_time_ns clock); 0 if none is queued.  See the
 // definition for why keyboard.type wants this rather than a shadow copy of
 // the same instant.
-double scheduler_last_event_ns(struct scheduler *restrict s, event_callback_t callback);
+double scheduler_last_event_ns(struct scheduler *restrict s, sched_event_t ev);
 
 // Arm an event to fire after `cycles` CPU cycles or `ns` nanoseconds.  Exactly
 // one of the two must be non-zero; a delay in ns is converted to cycles at the
 // machine's clock (truncating, except that a sub-cycle delay rounds up to one
-// cycle).  The (callback, source) pair must already be registered with
-// scheduler_new_event_type.
+// cycle).  `ev` is the handle scheduler_new_event_type returned.
 //
-// An optional SEVENTH argument makes the event periodic: it re-arms itself
+// An optional SIXTH argument makes the event periodic: it re-arms itself
 // inside the scheduler at timestamp + the interval it was armed with, until
 // something cancels it.
 //
-//     scheduler_new_cpu_event(s, cb, dev, 0, 0, ns);        // one-shot
-//     scheduler_new_cpu_event(s, cb, dev, 0, 0, ns, true);  // every ns
+//     scheduler_new_cpu_event(s, dev->ev_tick, 0, 0, ns);        // one-shot
+//     scheduler_new_cpu_event(s, dev->ev_tick, 0, 0, ns, true);  // every ns
 //
-// There is no separate periodic API and no handle type, deliberately.  The
+// There is no separate periodic API, deliberately.  The
 // units question is already answered here -- a scheduler_periodic_arm() would
 // have to duplicate the cycles/ns handling or pick one and be wrong for half
 // its callers -- and cancellation is already answered too: remove_event() and
@@ -223,23 +229,21 @@ double scheduler_last_event_ns(struct scheduler *restrict s, event_callback_t ca
 //
 // A handler MAY cancel its own event: the next occurrence is inserted before
 // the callback runs, so remove_event() from inside the handler finds it.
-event_t *scheduler_new_cpu_event_ex(struct scheduler *s, event_callback_t callback, void *source, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic);
+event_t *scheduler_new_cpu_event_ex(struct scheduler *s, sched_event_t ev, uint64_t data, uint64_t cycles, uint64_t ns,
+                                    bool periodic);
 
-#define SCHED_EV_SELECT_7(p1, p2, p3, p4, p5, p6, p7, NAME, ...) NAME
-#define SCHED_EV_PERIODIC(s, cb, src, d, cyc, ns, per)                                                                 \
-    scheduler_new_cpu_event_ex((s), (cb), (src), (d), (cyc), (ns), (per))
-#define SCHED_EV_ONESHOT(s, cb, src, d, cyc, ns) scheduler_new_cpu_event_ex((s), (cb), (src), (d), (cyc), (ns), false)
-#define scheduler_new_cpu_event(...)             SCHED_EV_SELECT_7(__VA_ARGS__, SCHED_EV_PERIODIC, SCHED_EV_ONESHOT)(__VA_ARGS__)
+#define SCHED_EV_SELECT_6(p1, p2, p3, p4, p5, p6, NAME, ...) NAME
+#define SCHED_EV_PERIODIC(s, ev, d, cyc, ns, per)            scheduler_new_cpu_event_ex((s), (ev), (d), (cyc), (ns), (per))
+#define SCHED_EV_ONESHOT(s, ev, d, cyc, ns)                  scheduler_new_cpu_event_ex((s), (ev), (d), (cyc), (ns), false)
+#define scheduler_new_cpu_event(...)                         SCHED_EV_SELECT_6(__VA_ARGS__, SCHED_EV_PERIODIC, SCHED_EV_ONESHOT)(__VA_ARGS__)
 
 // Drop every queued event and the event-type registration held for `source`.
 // One call per destructor, keyed on the object alone, so the cleanup cannot be
 // half-done the way N-callbacks-N-remove_event calls repeatedly was.  Call it
 // from any *_delete that owns a scheduler-visible object, before free().
 //
-// DESTRUCTORS ONLY.  It also removes the event-TYPE registrations, so a device
-// that is still alive and schedules again afterwards trips
-// scheduler_new_cpu_event's "event type not registered" assert.  To cancel one
+// DESTRUCTORS ONLY.  It also frees the event TYPES, so the handles a device
+// still alive keeps would dangle.  To cancel one
 // pending thing on a live device -- scsi_cancel_drq_service, phase_free,
 // sym53c8xx_chip_reset -- use remove_event, which leaves the registration
 // standing.  (Learned the hard way: routing scsi_cancel_drq_service through
@@ -253,21 +257,24 @@ int scheduler_pending_events(const struct scheduler *s);
 int scheduler_pending_device_events(const struct scheduler *s);
 int scheduler_event_type_count(const struct scheduler *s);
 
-// Remove all events matching the given callback (and optionally source) from the queue
-void remove_event(struct scheduler *restrict s, event_callback_t callback, void *source);
+// Cancel every pending event of type `ev`
+void remove_event(struct scheduler *restrict s, sched_event_t ev);
 
-// Remove events matching callback, source, and data value
-void remove_event_by_data(struct scheduler *restrict s, event_callback_t callback, void *source, uint64_t data);
+// Cancel the pending events of type `ev` that carry this data value
+void remove_event_by_data(struct scheduler *restrict s, sched_event_t ev, uint64_t data);
 
-// Register an event type: (source, event name).  A saved event names its
-// source by the path of the object whose state `source` is
-// (scheduler_set_source_key), so no source has a name of its own.
-void scheduler_new_event_type(struct scheduler *s, void *source, const char *event_name, event_callback_t callback);
+// Register an event type: (source, event name), dispatched as
+// callback(source, data).  Returns the handle the owner keeps in its state
+// and schedules through.  A saved event names its source by the path of the
+// object whose state `source` is (scheduler_set_source_key), so no source has
+// a name of its own.  Registered in construct.
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *source, const char *event_name,
+                                       event_callback_t callback);
 // Register an event type a checkpoint never carries: a run's stop, a
 // debugger aid, a host-side timer.  Its pending events are left out of a
 // save, and a checkpoint that holds one is refused.
-void scheduler_new_unsaved_event_type(struct scheduler *s, void *source, const char *event_name,
-                                      event_callback_t callback);
+sched_event_t scheduler_new_unsaved_event_type(struct scheduler *s, void *source, const char *event_name,
+                                               event_callback_t callback);
 
 // Time and cycle queries
 

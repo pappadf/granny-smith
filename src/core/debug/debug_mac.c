@@ -10,6 +10,7 @@
 #include "cpu.h"
 #include "debug.h"
 #include "debug_data.h"
+#include "host_input.h"
 #include "memory.h"
 #include "mmu.h"
 #include "mouse.h"
@@ -484,8 +485,7 @@ void debug_mac_mouse_trace_tick(void *source, uint64_t data) {
     uint64_t sample = mouse_point_pack(h, v) | TRACE_MOUSE_HAVE_LAST;
     if (sample != data)
         out_printf("[trace-mouse] h=%d v=%d\n", h, v);
-    scheduler_new_cpu_event(system_scheduler(), &debug_mac_mouse_trace_tick, source, sample, 0,
-                            TRACE_MOUSE_INTERVAL_NS);
+    scheduler_new_cpu_event(system_scheduler(), host_input_trace_event(source), sample, 0, TRACE_MOUSE_INTERVAL_NS);
 }
 
 // === Public mouse / trace control =====================================
@@ -495,12 +495,13 @@ void debug_mac_mouse_trace_tick(void *source, uint64_t data) {
 
 void debug_mac_set_trace_mouse(struct host_input *hi, bool enabled) {
     scheduler_t *sched = system_scheduler();
-    if (enabled == has_event(sched, &debug_mac_mouse_trace_tick))
+    sched_event_t trace = host_input_trace_event(hi);
+    if (enabled == has_event(sched, trace))
         return;
     if (enabled)
-        scheduler_new_cpu_event(sched, &debug_mac_mouse_trace_tick, hi, 0, 0, TRACE_MOUSE_INTERVAL_NS);
+        scheduler_new_cpu_event(sched, trace, 0, 0, TRACE_MOUSE_INTERVAL_NS);
     else
-        remove_event(sched, &debug_mac_mouse_trace_tick, hi);
+        remove_event(sched, trace);
 }
 
 // ---- mouse-button implementation ----

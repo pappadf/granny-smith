@@ -149,16 +149,14 @@ static void floppy_drive_seek(floppy_t *floppy, unsigned drv, bool outward, int 
     }
 
     drive->step_settle_count = 1;
-    remove_event_by_data(floppy->scheduler, floppy_step_settle_callback, floppy, (uint64_t)drv);
-    scheduler_new_cpu_event(floppy->scheduler, floppy_step_settle_callback, floppy, (uint64_t)drv, 0,
-                            STEP_SETTLE_TIME_NS);
+    remove_event_by_data(floppy->scheduler, floppy->ev_step_settle, (uint64_t)drv);
+    scheduler_new_cpu_event(floppy->scheduler, floppy->ev_step_settle, (uint64_t)drv, 0, STEP_SETTLE_TIME_NS);
 
     // Zone-crossing step: the motor must change RPM, so /READY deasserts.
     if (old_rpm != iwm_track_rpm(drive->track)) {
         drive->speed_settling = true;
-        remove_event_by_data(floppy->scheduler, floppy_speed_settle_callback, floppy, (uint64_t)drv);
-        scheduler_new_cpu_event(floppy->scheduler, floppy_speed_settle_callback, floppy, (uint64_t)drv, 0,
-                                SPEED_SETTLE_TIME_NS);
+        remove_event_by_data(floppy->scheduler, floppy->ev_speed_settle, (uint64_t)drv);
+        scheduler_new_cpu_event(floppy->scheduler, floppy->ev_speed_settle, (uint64_t)drv, 0, SPEED_SETTLE_TIME_NS);
         LOG(1, "Drive %u: Step track %d ZONE CHANGE (%d->%d RPM), speed_settling=1", drv, drive->track, old_rpm,
             iwm_track_rpm(drive->track));
     }
@@ -186,22 +184,21 @@ static void floppy_drive_motor(floppy_t *floppy, unsigned drv, bool on, bool mod
         return;
     }
 
-    event_callback_t spinup_cb =
-        (floppy->type == FLOPPY_TYPE_SWIM) ? floppy_swim_motor_spinup_callback : floppy_motor_spinup_callback;
+    sched_event_t spinup = floppy->ev_motor_spinup;
 
     if (was_off && on) {
         drive->motor_spinning_up = true;
-        // By data, not by (callback, source): remove_event drops EVERY event
-        // with that pair whatever its data, so on a two-drive machine spinning
+        // By data, not by type alone: remove_event drops EVERY event of the
+        // type whatever its data, so on a two-drive machine spinning
         // up drive 1 cancelled drive 0's pending spin-up and left it
         // motor_spinning_up forever -- /READY stuck at 1 for the rest of the
         // run.
-        remove_event_by_data(floppy->scheduler, spinup_cb, floppy, (uint64_t)drv);
-        scheduler_new_cpu_event(floppy->scheduler, spinup_cb, floppy, (uint64_t)drv, 0, MOTOR_SPINUP_TIME_NS);
+        remove_event_by_data(floppy->scheduler, spinup, (uint64_t)drv);
+        scheduler_new_cpu_event(floppy->scheduler, spinup, (uint64_t)drv, 0, MOTOR_SPINUP_TIME_NS);
         LOG(2, "Drive %u: Motor ON (spinning up)", drv);
     } else if (!was_off && !on) {
         drive->motor_spinning_up = false;
-        remove_event_by_data(floppy->scheduler, spinup_cb, floppy, (uint64_t)drv);
+        remove_event_by_data(floppy->scheduler, spinup, (uint64_t)drv);
         LOG(2, "Drive %u: Motor OFF", drv);
     } else {
         LOG(4, "Drive %u: Motor %s (no change)", drv, drive->motoron ? "off" : "on");
@@ -1078,14 +1075,18 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
         // armed.  New Age (the PSC island on the AV) is the same shape: its
         // own model times the /Ready handshake (core/peripherals/new_age.c).
     } else if (type == FLOPPY_TYPE_SWIM) {
-        scheduler_new_event_type(scheduler, floppy, "motor_spinup", &floppy_swim_motor_spinup_callback);
-        scheduler_new_event_type(scheduler, floppy, "ism_service", &floppy_swim_service_callback);
+        floppy->ev_motor_spinup =
+            scheduler_new_event_type(scheduler, floppy, "motor_spinup", &floppy_swim_motor_spinup_callback);
+        floppy->ev_ism_service =
+            scheduler_new_event_type(scheduler, floppy, "ism_service", &floppy_swim_service_callback);
         floppy_swim_setup(floppy);
     } else {
-        scheduler_new_event_type(scheduler, floppy, "motor_spinup", &floppy_motor_spinup_callback);
+        floppy->ev_motor_spinup =
+            scheduler_new_event_type(scheduler, floppy, "motor_spinup", &floppy_motor_spinup_callback);
     }
-    scheduler_new_event_type(scheduler, floppy, "step_settle", &floppy_step_settle_callback);
-    scheduler_new_event_type(scheduler, floppy, "speed_settle", &floppy_speed_settle_callback);
+    floppy->ev_step_settle = scheduler_new_event_type(scheduler, floppy, "step_settle", &floppy_step_settle_callback);
+    floppy->ev_speed_settle =
+        scheduler_new_event_type(scheduler, floppy, "speed_settle", &floppy_speed_settle_callback);
 
     // Object-tree binding — instance_data is the floppy itself; the
     // drives collection child and per-drive entries follow.
@@ -1282,7 +1283,7 @@ void floppy_reset(floppy_t *floppy) {
     if (floppy->type == FLOPPY_TYPE_SWIM) {
         // remove_event and NOT scheduler_forget_source: a live device that
         // arms this again, and the primitive drops event-TYPE registrations.
-        remove_event(floppy->scheduler, &floppy_swim_service_callback, floppy);
+        remove_event(floppy->scheduler, floppy->ev_ism_service);
         floppy->ism_service_armed = false;
         floppy_swim_bus_reset(floppy);
     }

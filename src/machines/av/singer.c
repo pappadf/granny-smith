@@ -112,6 +112,7 @@ struct av_singer {
 
     // --- pointers (not checkpointed) ---
     config_t *cfg;
+    sched_event_t ev_frame; // its event types (scheduler handles)
     av_psc_t *psc; // the PSC whose sound registers it plays (av_singer_set_psc)
     av_dsp_t *dsp; // the DSP the frame ticks (av_singer_set_dsp)
     int16_t *stage; // staging buffer for one half-buffer (stereo)
@@ -671,7 +672,7 @@ static void singer_frame_event(void *source, uint64_t data) {
     double delta = next_ns - now_ns;
     if (delta < 1000.0)
         delta = 1000.0; // guard: never re-arm in the past
-    scheduler_new_cpu_event(s->cfg->scheduler, &singer_frame_event, s, 0, 0, (uint64_t)delta);
+    scheduler_new_cpu_event(s->cfg->scheduler, s->ev_frame, 0, 0, (uint64_t)delta);
 }
 
 // ============================================================
@@ -1143,7 +1144,7 @@ av_singer_t *av_singer_init(config_t *cfg) {
         return NULL;
     }
 
-    scheduler_new_event_type(cfg->scheduler, s, "frame", &singer_frame_event);
+    s->ev_frame = scheduler_new_event_type(cfg->scheduler, s, "frame", &singer_frame_event);
 
     // Sound input's gate is host-observed: the platform pulls it when the
     // machine is booted (`listening`); only a run-time change is pushed.
@@ -1274,8 +1275,8 @@ void av_singer_set_dsp(av_singer_t *s, av_dsp_t *dsp) {
 
 void av_singer_start_frames(av_singer_t *s) {
     // First boundary of the absolute formula
-    if (!has_event(s->cfg->scheduler, &singer_frame_event))
-        scheduler_new_cpu_event(s->cfg->scheduler, &singer_frame_event, s, 0, 0, (uint64_t)(240.0 * 1e9 / 24000.0));
+    if (!has_event(s->cfg->scheduler, s->ev_frame))
+        scheduler_new_cpu_event(s->cfg->scheduler, s->ev_frame, 0, 0, (uint64_t)(240.0 * 1e9 / 24000.0));
 }
 
 const object_build_ops_t av_singer_build_ops = {

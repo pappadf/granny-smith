@@ -15,6 +15,7 @@
 
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -36,8 +37,12 @@ static struct {
     double at_ns;
 } g_ev;
 
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s, (void)cycles, (void)periodic;
     g_ev.armed = true;
     g_ev.cb = cb;
@@ -46,10 +51,15 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback
     g_ev.at_ns = g_now_ns + (double)ns;
     return NULL;
 }
-void scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
     (void)s, (void)src, (void)en, (void)cb;
+    return stub_event_type(src, en, cb);
 }
-void remove_event_by_data(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data) {
+void remove_event_by_data(struct scheduler *restrict s, sched_event_t ev_, uint64_t data) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s, (void)cb, (void)src, (void)data;
 }
 void scheduler_forget_source(struct scheduler *s, void *source) {

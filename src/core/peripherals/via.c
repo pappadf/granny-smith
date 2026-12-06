@@ -131,6 +131,7 @@ struct via {
 
     /* Pointers and interfaces last */
     struct scheduler *scheduler;
+    sched_event_t ev_t1, ev_t2, ev_sr; // its event types (scheduler handles)
 
     // The two ports' pins (line.h): the board's pulls, the level last
     // published (saved after the prefix, via_checkpoint) and the receivers.
@@ -263,10 +264,10 @@ static void t1_set_pb7(via_t *restrict via, bool level) {
 // scheduler unlinks a one-shot event before running it, so there is nothing
 // to cancel and the O(n) remove_event() queue scan can be skipped on the
 // free-run re-arm path.  Every other caller must pass false.
-static void arm_timer(via_t *restrict via, int timer, uint16_t counter, event_callback_t cb, bool dequeued) {
+static void arm_timer(via_t *restrict via, int timer, uint16_t counter, sched_event_t ev, bool dequeued) {
     // Cancel any existing event
     if (!dequeued)
-        remove_event(via->scheduler, cb, via);
+        remove_event(via->scheduler, ev);
 
     LOG(2, "arm_timer: timer=%d counter=0x%04x", timer, counter);
 
@@ -278,7 +279,7 @@ static void arm_timer(via_t *restrict via, int timer, uint16_t counter, event_ca
     // Timer interrupt fires when the counter wraps around, i.e. delay is counter + 1.
     // Promote to uint64_t before the multiply so an exotic int-width host can't
     // sign-overflow the intermediate.
-    scheduler_new_cpu_event(via->scheduler, cb, via, 0, via_cycles_to_cpu(via, (uint64_t)counter + 1), 0);
+    scheduler_new_cpu_event(via->scheduler, ev, 0, via_cycles_to_cpu(via, (uint64_t)counter + 1), 0);
 }
 
 // Shift register completion callback - fires after 8 clock cycles
@@ -334,7 +335,7 @@ static void t1_callback(void *source, uint64_t data) {
         // the datasheet names for the running counter.
         break;
     case 1: // Free‑run
-        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, &t1_callback, true);
+        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true);
         break;
     case 2: // One-shot w/ PB7 output
         // DDRB bit 7 must be set for PB7 to function as a timer output
@@ -343,7 +344,7 @@ static void t1_callback(void *source, uint64_t data) {
         }
         break;
     case 3: // Free‑run w/ PB7 output
-        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, &t1_callback, true);
+        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, true);
         // DDRB bit 7 must be set for PB7 to function as a timer output
         if (via->ports[PORT_B].direction & 0x80) {
             t1_set_pb7(via, !(via->ports[PORT_B].output & 0x80)); // PB7 toggles on each timeout
@@ -395,7 +396,7 @@ static void set_t1c_high(via_t *restrict via, uint8_t value) {
     case 0: // One-shot mode - PB7 disabled
     case 1: // Free-running mode - PB7 disabled
     case 3: // Free‑run w/ PB7 output
-        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, &t1_callback, false);
+        arm_timer(via, TIMER_1, via->timers[TIMER_1].latch, via->ev_t1, false);
         break;
     default:
         GS_ASSERT(0);
@@ -411,12 +412,12 @@ static void set_t2c_high(via_t *restrict via, uint8_t value) {
     update_ifr(via, via->ifr & ~IFR_T2);
 
     if ((via->acr & 0x20) == 0) { // one-shot interval timer
-        arm_timer(via, TIMER_2, counter_value, &t2_callback, false);
+        arm_timer(via, TIMER_2, counter_value, via->ev_t2, false);
     } else { // pulse counting timer
         // Pulse counting is not modelled: hold the loaded count.  Drop any arm
         // left over from interval mode, or read_timer keeps decrementing from
         // that stale start point (and t2_callback would still fire).
-        remove_event(via->scheduler, &t2_callback, via);
+        remove_event(via->scheduler, via->ev_t2);
         via->timers[TIMER_2].started = false;
         via->timers[TIMER_2].counter = counter_value;
     }
@@ -654,7 +655,7 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
             via->sr_shift_data = value;
             via->sr_shift_pending = true;
             // Cancel any existing shift event and schedule new one
-            remove_event(via->scheduler, &sr_shift_complete_callback, via);
+            remove_event(via->scheduler, via->ev_sr);
             // 8 VIA clock cycles (= 80 CPU cycles) for internal clock modes;
             // external-clock modes complete when the device drives CB1.
             //
@@ -675,8 +676,7 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
             if (((via->acr >> 2) & 7) == 7 && !pulse_connected(&via->sr_out))
                 LOG(3, "via SR write: mode 7 with no shift-out device; completion waits for via_input_sr");
             else
-                scheduler_new_cpu_event(via->scheduler, &sr_shift_complete_callback, via, 0, via_cycles_to_cpu(via, 8),
-                                        0);
+                scheduler_new_cpu_event(via->scheduler, via->ev_sr, 0, via_cycles_to_cpu(via, 8), 0);
         } else {
             LOG(3, "via SR write: value=0x%02x (shift in mode, not sent)", value);
         }
@@ -692,7 +692,7 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
         if (old_sr_mode != new_sr_mode && via->sr_shift_pending) {
             LOG(2, "via ACR write: SR mode changed %u->%u, cancelling pending shift", old_sr_mode, new_sr_mode);
             via->sr_shift_pending = false;
-            remove_event(via->scheduler, &sr_shift_complete_callback, via);
+            remove_event(via->scheduler, via->ev_sr);
         }
         break;
     }
@@ -801,9 +801,9 @@ void via_reset(via_t *restrict via) {
     // the trap that function's own header warns about -- and walking into it
     // is what broke suite-iicx, suite-iici and suite-iifx on the first run of
     // this change.
-    remove_event(via->scheduler, &t1_callback, via);
-    remove_event(via->scheduler, &t2_callback, via);
-    remove_event(via->scheduler, &sr_shift_complete_callback, via);
+    remove_event(via->scheduler, via->ev_t1);
+    remove_event(via->scheduler, via->ev_t2);
+    remove_event(via->scheduler, via->ev_sr);
     via->sr_shift_pending = false;
 
     // "Clears all internal registers", except the three named above.
@@ -909,9 +909,9 @@ via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *na
     via->ports[1].ctrl[1] = 1; // CB2
 
     // Its events: a checkpoint names them by the VIA's object (via1, via2)
-    scheduler_new_event_type(scheduler, via, "t1", &t1_callback);
-    scheduler_new_event_type(scheduler, via, "t2", &t2_callback);
-    scheduler_new_event_type(scheduler, via, "sr", &sr_shift_complete_callback);
+    via->ev_t1 = scheduler_new_event_type(scheduler, via, "t1", &t1_callback);
+    via->ev_t2 = scheduler_new_event_type(scheduler, via, "t2", &t2_callback);
+    via->ev_sr = scheduler_new_event_type(scheduler, via, "sr", &sr_shift_complete_callback);
 
     // Object-tree binding — instance_data is the via_t itself; ports are
     // attached as named children of one class (via_port_class) -- the VIA
@@ -1131,7 +1131,7 @@ uint8_t via_read_sr(via_t *via) {
 void via_cancel_pending_shift(via_t *via) {
     if (via->sr_shift_pending) {
         via->sr_shift_pending = false;
-        remove_event(via->scheduler, &sr_shift_complete_callback, via);
+        remove_event(via->scheduler, via->ev_sr);
     }
 }
 
@@ -1171,7 +1171,7 @@ void via_input_sr(via_t *restrict via, uint8_t byte) {
         // desynchronising the transport for the rest of the boot.
         if (via->sr_shift_pending) {
             via->sr_shift_pending = false;
-            remove_event(via->scheduler, &sr_shift_complete_callback, via);
+            remove_event(via->scheduler, via->ev_sr);
             LOG(3, "via_input_sr: mode 7 completes pending shift-out 0x%02x", via->sr_shift_data);
             pulse_fire(&via->sr_out, via->sr_shift_data);
         }

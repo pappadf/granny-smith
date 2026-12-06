@@ -33,6 +33,7 @@
 
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -104,8 +105,12 @@ static struct {
     bool live;
 } s_events[MAX_EVENTS];
 
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)periodic;
     (void)s, (void)cycles, (void)ns;
     for (int i = 0; i < MAX_EVENTS; i++)
@@ -118,13 +123,21 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback
         }
     return NULL;
 }
-void remove_event(struct scheduler *restrict s, event_callback_t cb, void *src) {
+void remove_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s;
     for (int i = 0; i < MAX_EVENTS; i++)
         if (s_events[i].live && s_events[i].cb == cb && s_events[i].src == src)
             s_events[i].live = false;
 }
-int scheduler_count_events(const struct scheduler *s, event_callback_t cb, const void *src) {
+int scheduler_count_events(const struct scheduler *s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    const void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s;
     int n = 0;
     for (int i = 0; i < MAX_EVENTS; i++)
@@ -132,8 +145,9 @@ int scheduler_count_events(const struct scheduler *s, event_callback_t cb, const
             n++;
     return n;
 }
-void scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
     (void)s, (void)src, (void)en, (void)cb;
+    return stub_event_type(src, en, cb);
 }
 // Emulated time, which the clock advances by.  Tests move it by hand.
 static double s_now_ns;

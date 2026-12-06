@@ -170,6 +170,7 @@ struct asc {
 
     // === Pointers / transient state last (not checkpointed) ===
     scheduler_t *scheduler;
+    sched_event_t ev_fifo_drain; // its event types (scheduler handles)
 
     // The interrupt output (asc_irq: a computed line, irq_active), active
     // high: the chip model stays chipset-agnostic.  GLUE machines connect it
@@ -403,14 +404,14 @@ static void asc_schedule_fifo_drain(asc_t *asc) {
         asc->period_frac -= rate;
         period++;
     }
-    scheduler_new_cpu_event(asc->scheduler, &asc_fifo_drain_callback, asc, 0, 0, period);
+    scheduler_new_cpu_event(asc->scheduler, asc->ev_fifo_drain, 0, 0, period);
 }
 
 // Cancels any pending FIFO drain event
 static void asc_cancel_fifo_drain(asc_t *asc) {
     if (!asc->scheduler)
         return;
-    remove_event(asc->scheduler, &asc_fifo_drain_callback, asc);
+    remove_event(asc->scheduler, asc->ev_fifo_drain);
 }
 
 // Writes one byte to a wavetable phase or increment register (big-endian,
@@ -737,7 +738,7 @@ asc_t *asc_init(scheduler_t *scheduler) {
 
     // Register the FIFO drain event type for checkpoint save/restore
     if (scheduler)
-        scheduler_new_event_type(scheduler, asc, "fifo_drain", &asc_fifo_drain_callback);
+        asc->ev_fifo_drain = scheduler_new_event_type(scheduler, asc, "fifo_drain", &asc_fifo_drain_callback);
 
     // No producer event is scheduled here, restore or not.  A fresh chip is
     // off (mode 0).  A restored running chip already has its pending

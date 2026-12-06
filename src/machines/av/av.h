@@ -141,6 +141,7 @@ typedef struct av_board {
 // peers it decodes and wires (Connections), which the family's connect sets.
 typedef struct av_board_state {
     config_t *cfg; // the machine's infrastructure: memory map, scheduler, CPU (log PCs)
+    sched_event_t ev_scsi_pump; // its event types (scheduler handles)
     const av_board_desc_t *desc; // the profile's board
     // Peers (the family's connect)
     m68k_core_t core;

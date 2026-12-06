@@ -1617,9 +1617,9 @@ void scsi_bus_arm_select_timeout(scsi_t *bus, uint64_t ns) {
         select_timed_out(bus);
         return;
     }
-    remove_event(s, &scsi_bus_seltmo_event, bus);
+    remove_event(s, bus->ev_select_timeout);
     if (ns != 0) {
-        scheduler_new_cpu_event(s, &scsi_bus_seltmo_event, bus, 0, 0, ns);
+        scheduler_new_cpu_event(s, bus->ev_select_timeout, 0, 0, ns);
         return;
     }
     // A zero period: the driver selected before programming its time-out
@@ -1633,17 +1633,17 @@ void scsi_bus_arm_select_timeout(scsi_t *bus, uint64_t ns) {
     // What it must NOT do is call back synchronously: that would complete the
     // select-fail-report-retry cycle inside the driver's own register write,
     // which is the whole thing this helper exists to prevent.
-    scheduler_new_cpu_event(s, &scsi_bus_seltmo_event, bus, 0, 1, 0);
+    scheduler_new_cpu_event(s, bus->ev_select_timeout, 0, 1, 0);
 }
 
 void scsi_bus_cancel_select_timeout(scsi_t *bus) {
     if (bus && bus->sched)
-        remove_event(bus->sched, &scsi_bus_seltmo_event, bus);
+        remove_event(bus->sched, bus->ev_select_timeout);
 }
 
 void scsi_bus_register_events(scsi_t *bus) {
     if (bus->sched)
-        scheduler_new_event_type(bus->sched, bus, "select_timeout", &scsi_bus_seltmo_event);
+        bus->ev_select_timeout = scheduler_new_event_type(bus->sched, bus, "select_timeout", &scsi_bus_seltmo_event);
 }
 
 // A SCSI bus reset, as every device on the wire sees it.

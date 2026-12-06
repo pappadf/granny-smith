@@ -15,6 +15,7 @@
 #include "scsi_internal.h"
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -179,19 +180,30 @@ uint64_t scheduler_cpu_cycles(struct scheduler *restrict s) {
     (void)s;
     return 0;
 }
-void scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
     (void)s, (void)src, (void)en, (void)cb;
+    return stub_event_type(src, en, cb);
 }
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)periodic;
     (void)s, (void)cb, (void)src, (void)data, (void)cycles, (void)ns;
     return NULL;
 }
-void remove_event(struct scheduler *restrict s, event_callback_t cb, void *src) {
+void remove_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s, (void)cb, (void)src;
 }
-bool has_event(struct scheduler *restrict s, event_callback_t cb) {
+bool has_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
     (void)s, (void)cb;
     return false;
 }

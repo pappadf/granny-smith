@@ -86,6 +86,7 @@ struct dafb {
     // until the guest programs a complete mode (reconfigure).  Checkpointed.
     bool blanked;
     struct scheduler *sched;
+    sched_event_t ev_swatch_frame; // its event types (scheduler handles)
 
     // Scanout state
     display_t display;
@@ -312,7 +313,7 @@ static void dafb_frame_event(void *source, uint64_t data) {
     dafb->regs[SWATCH_INTR_STATUS >> 2] |= 0x5u; // VBL (bit 0) + cursor (bit 2)
     dafb->display.fb_dirty = true; // guest drew during the frame
     update_irq(dafb);
-    scheduler_new_cpu_event(dafb->sched, dafb_frame_event, dafb, 0, 0,
+    scheduler_new_cpu_event(dafb->sched, dafb->ev_swatch_frame, 0, 0,
                             dafb->timing_valid ? dafb->frame_ns : DAFB_FALLBACK_FRAME_NS);
 }
 
@@ -320,14 +321,14 @@ void dafb_attach_scheduler(dafb_t *dafb, struct scheduler *sched) {
     if (!dafb || !sched)
         return;
     dafb->sched = sched;
-    scheduler_new_event_type(sched, dafb, "swatch_frame", dafb_frame_event);
+    dafb->ev_swatch_frame = scheduler_new_event_type(sched, dafb, "swatch_frame", dafb_frame_event);
 }
 
 // The frame event re-arms itself, so once armed it stays: a power cycle keeps
 // its phase, and a load takes it from the checkpointed queue.
 void dafb_start_frames(dafb_t *dafb) {
-    if (!has_event(dafb->sched, dafb_frame_event))
-        scheduler_new_cpu_event(dafb->sched, dafb_frame_event, dafb, 0, 0, DAFB_FALLBACK_FRAME_NS);
+    if (!has_event(dafb->sched, dafb->ev_swatch_frame))
+        scheduler_new_cpu_event(dafb->sched, dafb->ev_swatch_frame, 0, 0, DAFB_FALLBACK_FRAME_NS);
 }
 
 // ============================================================

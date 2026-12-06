@@ -204,6 +204,7 @@ struct cops {
     cops_host_t host;
     pulse_t power_off;
     struct scheduler *sched;
+    sched_event_t ev_pump, ev_mouse, ev_crdy; // its event types (scheduler handles)
 };
 
 // === Real-time clock ========================================================
@@ -369,7 +370,7 @@ static void cops_crdy_tick(void *source, uint64_t data) {
     (void)data;
     cops_t *c = (cops_t *)source;
     cops_set_crdy(c, !c->crdy);
-    scheduler_new_cpu_event(c->sched, &cops_crdy_tick, c, 0, COPS_CRDY_HALF_CYCLES, 0);
+    scheduler_new_cpu_event(c->sched, c->ev_crdy, 0, COPS_CRDY_HALF_CYCLES, 0);
 }
 
 // Present `byte` on port A (input pins) and pulse CA1 to flag data-available.
@@ -386,13 +387,13 @@ static void cops_pump(void *source, uint64_t data) {
         return;
     if (c->host.ops->unread(c->host.peer)) {
         // Previous byte still unread — try again shortly.
-        scheduler_new_cpu_event(c->sched, &cops_pump, c, PUMP_CHECK, COPS_PUMP_CYCLES, 0);
+        scheduler_new_cpu_event(c->sched, c->ev_pump, PUMP_CHECK, COPS_PUMP_CYCLES, 0);
         c->pump_scheduled = true;
         return;
     }
     if (data != PUMP_SEND) {
         // Read: leave the host its read-then-clear window before the next byte.
-        scheduler_new_cpu_event(c->sched, &cops_pump, c, PUMP_SEND, COPS_BYTE_GAP_CYCLES, 0);
+        scheduler_new_cpu_event(c->sched, c->ev_pump, PUMP_SEND, COPS_BYTE_GAP_CYCLES, 0);
         c->pump_scheduled = true;
         return;
     }
@@ -401,7 +402,7 @@ static void cops_pump(void *source, uint64_t data) {
     cops_present_byte(c, byte);
     LOG(2, "cops delivered 0x%02x", byte);
     if (!fifo_empty(c)) {
-        scheduler_new_cpu_event(c->sched, &cops_pump, c, 0, COPS_PUMP_CYCLES, 0);
+        scheduler_new_cpu_event(c->sched, c->ev_pump, 0, COPS_PUMP_CYCLES, 0);
         c->pump_scheduled = true;
     }
 }
@@ -409,7 +410,7 @@ static void cops_pump(void *source, uint64_t data) {
 static void cops_kick_pump(cops_t *c) {
     if (c->pump_scheduled || fifo_empty(c))
         return;
-    scheduler_new_cpu_event(c->sched, &cops_pump, c, 0, COPS_PUMP_CYCLES, 0);
+    scheduler_new_cpu_event(c->sched, c->ev_pump, 0, COPS_PUMP_CYCLES, 0);
     c->pump_scheduled = true;
 }
 
@@ -484,7 +485,7 @@ static void cops_mouse_tick(void *source, uint64_t data) {
         c->mouse_dy = (int8_t)input_clamp_delta(c->mouse_carry_y, -COPS_DELTA_MAX, COPS_DELTA_MAX, &c->mouse_carry_y);
         cops_kick_pump(c);
     }
-    scheduler_new_cpu_event(c->sched, &cops_mouse_tick, c, 0, c->mouse_interval, 0);
+    scheduler_new_cpu_event(c->sched, c->ev_mouse, 0, c->mouse_interval, 0);
     c->mouse_scheduled = true;
 }
 
@@ -492,11 +493,11 @@ static void cops_set_mouse(cops_t *c, bool enable, int nnn) {
     c->mouse_enabled = enable;
     c->mouse_interval = enable ? (uint64_t)nnn * COPS_MOUSE_4MS_CYCLES : 0;
     if (enable && c->mouse_interval && !c->mouse_scheduled) {
-        scheduler_new_cpu_event(c->sched, &cops_mouse_tick, c, 0, c->mouse_interval, 0);
+        scheduler_new_cpu_event(c->sched, c->ev_mouse, 0, c->mouse_interval, 0);
         c->mouse_scheduled = true;
     }
     if (!enable) {
-        remove_event(c->sched, &cops_mouse_tick, c);
+        remove_event(c->sched, c->ev_mouse);
         c->mouse_scheduled = false;
     }
 }
@@ -695,9 +696,9 @@ cops_t *cops_init(struct scheduler *scheduler) {
     c->host = (cops_host_t){.ops = &host_none}; // unconnected until the board connects it
     c->sched = scheduler;
     cops_clock_reset(c); // a load overwrites it
-    scheduler_new_event_type(scheduler, c, "pump", &cops_pump);
-    scheduler_new_event_type(scheduler, c, "mouse", &cops_mouse_tick);
-    scheduler_new_event_type(scheduler, c, "crdy", &cops_crdy_tick);
+    c->ev_pump = scheduler_new_event_type(scheduler, c, "pump", &cops_pump);
+    c->ev_mouse = scheduler_new_event_type(scheduler, c, "mouse", &cops_mouse_tick);
+    c->ev_crdy = scheduler_new_event_type(scheduler, c, "crdy", &cops_crdy_tick);
     return c;
 }
 
@@ -710,11 +711,11 @@ cops_t *cops_init(struct scheduler *scheduler) {
 // this source's crdy, pump and mouse events, matching the pump_scheduled /
 // mouse_scheduled flags the load reads.
 void cops_power_on(cops_t *c) {
-    if (scheduler_count_events(c->sched, &cops_crdy_tick, c) != 0)
+    if (scheduler_count_events(c->sched, c->ev_crdy) != 0)
         return;
     c->crdy = false;
     line_restore(&c->crdy_line, false);
-    scheduler_new_cpu_event(c->sched, &cops_crdy_tick, c, 0, COPS_CRDY_HALF_CYCLES, 0);
+    scheduler_new_cpu_event(c->sched, c->ev_crdy, 0, COPS_CRDY_HALF_CYCLES, 0);
 }
 
 // The block only: CRDY's level is the COPS's (`crdy`), and VIA1 holds its

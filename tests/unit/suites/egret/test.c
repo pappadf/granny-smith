@@ -29,6 +29,7 @@
 
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -63,16 +64,21 @@ static event_callback_t cb_named(const char *name) {
     return NULL;
 }
 
-void scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
     (void)s, (void)src;
     ASSERT_TRUE(s_type_count < (int)(sizeof s_types / sizeof s_types[0]));
     s_types[s_type_count].name = en;
     s_types[s_type_count].cb = cb;
     s_type_count++;
+    return stub_event_type(src, en, cb);
 }
 
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)periodic;
     (void)s, (void)cycles, (void)ns;
     for (int i = 0; i < MAX_EVENTS; i++)
@@ -87,14 +93,20 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback
     return NULL;
 }
 
-void remove_event(struct scheduler *restrict s, event_callback_t cb, void *src) {
+void remove_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s;
     for (int i = 0; i < MAX_EVENTS; i++)
         if (s_events[i].live && s_events[i].cb == cb && s_events[i].src == src)
             s_events[i].live = false;
 }
 
-bool has_event(struct scheduler *restrict s, event_callback_t cb) {
+bool has_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
     (void)s;
     for (int i = 0; i < MAX_EVENTS; i++)
         if (s_events[i].live && s_events[i].cb == cb)
@@ -112,7 +124,10 @@ void scheduler_forget_source(struct scheduler *s, void *source) {
 static bool armed(const char *name) {
     event_callback_t cb = cb_named(name);
     ASSERT_TRUE(cb != NULL);
-    return has_event(NULL, cb);
+    for (int i = 0; i < MAX_EVENTS; i++)
+        if (s_events[i].live && s_events[i].cb == cb)
+            return true;
+    return false;
 }
 
 // Run the pending event of this type, the way the scheduler does: dequeue

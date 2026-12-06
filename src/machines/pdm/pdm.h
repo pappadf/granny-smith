@@ -172,6 +172,8 @@ typedef struct pdm_amic {
     // The infrastructure it reaches: the scheduler its engines run on, the
     // CPU whose external interrupt it drives, the clock its raster counts.
     struct scheduler *sched;
+    sched_event_t ev_vbl, ev_scsi_pump, ev_scc_tx_a, ev_scc_tx_b, ev_scc_rx_a, ev_scc_rx_b,
+        ev_sndout; // its event types (scheduler handles)
     struct ppc *cpu;
     uint32_t cpu_hz;
     uint8_t slot_irq_bits; // the pseudo-VIA2 slot-bank bits the board's slot lines occupy

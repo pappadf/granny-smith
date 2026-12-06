@@ -293,6 +293,8 @@ struct floppy {
 
     image_t *disk[NUM_DRIVES]; // disk image pointers
     struct scheduler *scheduler; // scheduler for timed events
+    sched_event_t ev_motor_spinup, ev_ism_service, ev_step_settle,
+        ev_speed_settle; // its event types (scheduler handles)
 
     // Object-tree binding — lifetime tied to floppy_init / floppy_delete.
     struct object *object; // top-level floppy node

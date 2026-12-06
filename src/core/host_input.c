@@ -44,6 +44,7 @@ LOG_USE_CATEGORY_NAME("keyboard");
 struct host_input {
     struct config *cfg;
     struct scheduler *sched;
+    sched_event_t ev_typed, ev_trace; // its event types (scheduler handles)
     int budget; // key-transition bytes this machine's queue holds
     struct object *node; // machine.input; its children keyboard and mouse
 };
@@ -214,7 +215,7 @@ static value_t keyboard_method_type(struct object *self, const member_t *m, int 
     // The first transition lands one spacing out, never "now": a zero delay
     // is not a schedulable event.
     uint64_t now = (uint64_t)scheduler_time_ns(hi->sched);
-    uint64_t pending = (uint64_t)scheduler_last_event_ns(hi->sched, &host_typed_key);
+    uint64_t pending = (uint64_t)scheduler_last_event_ns(hi->sched, hi->ev_typed);
     uint64_t at = (pending > now) ? pending + KEY_TYPE_SPACING : now + KEY_TYPE_SPACING;
 
     uint64_t typed = 0;
@@ -223,15 +224,15 @@ static value_t keyboard_method_type(struct object *self, const member_t *m, int 
         int code = host_keymap_ascii_to_adb(*p, &shift);
         // data: bit 0 = down, bits 7:1 = the ADB keycode
         if (shift) {
-            scheduler_new_cpu_event(hi->sched, &host_typed_key, hi, (KEY_SHIFT << 1) | 1u, 0, at - now);
+            scheduler_new_cpu_event(hi->sched, hi->ev_typed, (KEY_SHIFT << 1) | 1u, 0, at - now);
             at += KEY_TYPE_SPACING;
         }
-        scheduler_new_cpu_event(hi->sched, &host_typed_key, hi, ((uint64_t)code << 1) | 1u, 0, at - now);
+        scheduler_new_cpu_event(hi->sched, hi->ev_typed, ((uint64_t)code << 1) | 1u, 0, at - now);
         at += KEY_TYPE_SPACING;
-        scheduler_new_cpu_event(hi->sched, &host_typed_key, hi, (uint64_t)code << 1, 0, at - now);
+        scheduler_new_cpu_event(hi->sched, hi->ev_typed, (uint64_t)code << 1, 0, at - now);
         at += KEY_TYPE_SPACING;
         if (shift) {
-            scheduler_new_cpu_event(hi->sched, &host_typed_key, hi, KEY_SHIFT << 1, 0, at - now);
+            scheduler_new_cpu_event(hi->sched, hi->ev_typed, KEY_SHIFT << 1, 0, at - now);
             at += KEY_TYPE_SPACING;
         }
         typed++;
@@ -247,7 +248,7 @@ static DEF_GETTER(keyboard_attr_pending) {
     host_input_t *hi = hi_from(self);
     if (!hi || !hi->sched)
         return val_err("keyboard.pending: the machine has no keyboard");
-    return val_bool(has_event(hi->sched, &host_typed_key) || system_keyboard_input_pending());
+    return val_bool(has_event(hi->sched, hi->ev_typed) || system_keyboard_input_pending());
 }
 
 static const arg_decl_t keyboard_raw_args[] = {
@@ -362,8 +363,8 @@ host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
     // The mouse trace (debug_mac.c) is this machine's too, for the same
     // reason: a checkpoint with it running restores it.
     if (hi->sched) {
-        scheduler_new_event_type(hi->sched, hi, "typed", &host_typed_key);
-        scheduler_new_unsaved_event_type(hi->sched, hi, "trace", &debug_mac_mouse_trace_tick);
+        hi->ev_typed = scheduler_new_event_type(hi->sched, hi, "typed", &host_typed_key);
+        hi->ev_trace = scheduler_new_unsaved_event_type(hi->sched, hi, "trace", &debug_mac_mouse_trace_tick);
     }
 
     // instance_data is the host_input_t: these nodes are per machine, and
@@ -372,6 +373,10 @@ host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
     input_nodes_new(hi);
     LOG(2, "input object ready (queue budget %d bytes)", hi->budget);
     return hi;
+}
+
+struct event_type *host_input_trace_event(host_input_t *hi) {
+    return hi ? hi->ev_trace : NULL;
 }
 
 void host_input_delete(host_input_t *hi) {

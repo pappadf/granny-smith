@@ -220,6 +220,7 @@ typedef struct sym53c8xx {
     // ---- runtime pointers: set when the machine is built ----------------
     struct pci_device *dev; // the seated PCI device (back-pointer)
     config_t *cfg; // the machine, for host-memory access
+    struct event_type *ev_select_timeout, *ev_script_start; // its event types (scheduler handles)
     struct scsi *bus;
     char label[24]; // what the seated device is called ("53C825A #0", "53C825A (slot 1)")
     memory_interface_t regs_if; // BAR 0 (I/O) and BAR 1 (memory)

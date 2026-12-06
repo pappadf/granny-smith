@@ -84,6 +84,7 @@ typedef struct swim3 {
     // --- pointers / callbacks (not checkpointed; swim3_bind) ---
     struct floppy *fd;
     struct scheduler *sched;
+    struct event_type *ev_timer, *ev_engine; // its event types (scheduler handles)
     swim3_backend_t be;
 } swim3_t;
 

@@ -160,6 +160,7 @@ struct scc {
     scc_channel_t ch[2];
 
     struct scheduler *scheduler;
+    sched_event_t ev_brg, ev_tx, ev_line_in, ev_tx_eom; // its event types (scheduler handles)
 
     // The interrupt output (scc_irq): a computed line, its level the
     // enabled RR3 sources with WR9 MIE
@@ -369,8 +370,7 @@ static void line_in_callback(void *source, uint64_t data) {
     q->len--;
     if (q->len) {
         q->armed = true;
-        scheduler_new_cpu_event(scc->scheduler, line_in_callback, scc, (uint64_t)ch, 0,
-                                async_char_ns(scc, &scc->ch[ch]));
+        scheduler_new_cpu_event(scc->scheduler, scc->ev_line_in, (uint64_t)ch, 0, async_char_ns(scc, &scc->ch[ch]));
     }
 }
 
@@ -393,8 +393,7 @@ size_t scc_line_send(scc_t *scc, unsigned int ch, const uint8_t *bytes, size_t l
         q->buf[(q->head + q->len++) % LINE_IN_SIZE] = bytes[n];
     if (q->len && !q->armed) {
         q->armed = true;
-        scheduler_new_cpu_event(scc->scheduler, line_in_callback, scc, (uint64_t)ch, 0,
-                                async_char_ns(scc, &scc->ch[ch]));
+        scheduler_new_cpu_event(scc->scheduler, scc->ev_line_in, (uint64_t)ch, 0, async_char_ns(scc, &scc->ch[ch]));
     }
     return n;
 }
@@ -421,10 +420,9 @@ static void brg_zero_count_callback(void *source, uint64_t data) {
     if (brg_needs_event(ch) && scc->scheduler) {
         uint64_t ns = brg_period_ns(scc, ch);
         if (ns > 0)
-            scheduler_new_cpu_event(scc->scheduler, brg_zero_count_callback, scc, (uint64_t)ch->index, 0, ns);
+            scheduler_new_cpu_event(scc->scheduler, scc->ev_brg, (uint64_t)ch->index, 0, ns);
         else
-            scheduler_new_cpu_event(scc->scheduler, brg_zero_count_callback, scc, (uint64_t)ch->index,
-                                    (ch->brg.time_constant + 1), 0);
+            scheduler_new_cpu_event(scc->scheduler, scc->ev_brg, (uint64_t)ch->index, (ch->brg.time_constant + 1), 0);
     }
 }
 
@@ -437,7 +435,7 @@ static void brg_start(scc_channel_t *ch) {
     }
 
     // Cancel any existing BRG event for this channel (matched by data=index)
-    remove_event_by_data(ch->scc->scheduler, brg_zero_count_callback, ch->scc, (uint64_t)ch->index);
+    remove_event_by_data(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index);
 
     if (!brg_needs_event(ch)) {
         LOG(4, "brg_start: ch=%d - BRG event not needed (enabled=%d, ZC_IE=%d, EXT_INT=%d)", ch->index, ch->brg.enabled,
@@ -450,10 +448,9 @@ static void brg_start(scc_channel_t *ch) {
     // Schedule BRG zero-count event using nanoseconds if clock is configured
     uint64_t ns = brg_period_ns(ch->scc, ch);
     if (ns > 0)
-        scheduler_new_cpu_event(ch->scc->scheduler, brg_zero_count_callback, ch->scc, (uint64_t)ch->index, 0, ns);
+        scheduler_new_cpu_event(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index, 0, ns);
     else
-        scheduler_new_cpu_event(ch->scc->scheduler, brg_zero_count_callback, ch->scc, (uint64_t)ch->index,
-                                (ch->brg.counter + 1), 0);
+        scheduler_new_cpu_event(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index, (ch->brg.counter + 1), 0);
 }
 
 // Stop the baud rate generator for a channel
@@ -463,7 +460,7 @@ static void brg_stop(scc_channel_t *ch) {
     }
 
     LOG(4, "brg_stop: ch=%d", ch->index);
-    remove_event_by_data(ch->scc->scheduler, brg_zero_count_callback, ch->scc, (uint64_t)ch->index);
+    remove_event_by_data(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index);
 }
 
 // The RR3 pending bits of channel `ch` that its WR1 enables let through to
@@ -885,8 +882,8 @@ static void tx_underrun(scc_channel_t *ch) {
     if ((ch->wr[15] & WR15_TX_UNDERRUN) && scc->scheduler) {
         size_t queued = len < 4 ? len : 4;
         ch->rr[0] &= ~RR0_TX_UNDERRUN_EOM;
-        remove_event_by_data(scc->scheduler, tx_eom_callback, scc, (uint64_t)ch->index);
-        scheduler_new_cpu_event(scc->scheduler, tx_eom_callback, scc, (uint64_t)ch->index, 0,
+        remove_event_by_data(scc->scheduler, scc->ev_tx_eom, (uint64_t)ch->index);
+        scheduler_new_cpu_event(scc->scheduler, scc->ev_tx_eom, (uint64_t)ch->index, 0,
                                 (uint64_t)(queued ? queued : 1) * SDLC_BYTE_NS);
         return;
     }
@@ -1047,9 +1044,8 @@ static void wr8(scc_channel_t *c, uint8_t value) {
     if (paced) {
         c->rr[0] &= ~RR0_TX_BUFFER_EMPTY;
         c->rr[1] &= ~0x01;
-        remove_event_by_data(c->scc->scheduler, tx_paced_callback, c->scc, (uint64_t)c->index);
-        scheduler_new_cpu_event(c->scc->scheduler, tx_paced_callback, c->scc, (uint64_t)c->index, 0,
-                                async_char_ns(c->scc, c));
+        remove_event_by_data(c->scc->scheduler, c->scc->ev_tx, (uint64_t)c->index);
+        scheduler_new_cpu_event(c->scc->scheduler, c->scc->ev_tx, (uint64_t)c->index, 0, async_char_ns(c->scc, c));
     } else {
         c->rr[0] |= RR0_TX_BUFFER_EMPTY;
         c->rr[1] |= 0x01; // RR1 bit 0 = All Sent
@@ -1756,7 +1752,7 @@ static void reset_ch(scc_t *restrict scc, int ch) {
 
     // A frame still draining from the Tx FIFO is gone with the reset
     if (scc->scheduler)
-        remove_event_by_data(scc->scheduler, tx_eom_callback, scc, (uint64_t)ch);
+        remove_event_by_data(scc->scheduler, scc->ev_tx_eom, (uint64_t)ch);
 
     // the transmit buffer is empty upon reset
     scc->ch[ch].rr[0] |= RR0_TX_BUFFER_EMPTY;
@@ -1818,10 +1814,10 @@ scc_t *scc_init(struct scheduler *scheduler) {
 
     // Register BRG event type for checkpoint save/restore
     if (scheduler) {
-        scheduler_new_event_type(scheduler, scc, "brg", &brg_zero_count_callback);
-        scheduler_new_event_type(scheduler, scc, "tx", &tx_paced_callback);
-        scheduler_new_event_type(scheduler, scc, "line_in", &line_in_callback);
-        scheduler_new_event_type(scheduler, scc, "tx_eom", &tx_eom_callback);
+        scc->ev_brg = scheduler_new_event_type(scheduler, scc, "brg", &brg_zero_count_callback);
+        scc->ev_tx = scheduler_new_event_type(scheduler, scc, "tx", &tx_paced_callback);
+        scc->ev_line_in = scheduler_new_event_type(scheduler, scc, "line_in", &line_in_callback);
+        scc->ev_tx_eom = scheduler_new_event_type(scheduler, scc, "tx_eom", &tx_eom_callback);
     }
 
     // Object-tree binding — instance_data is the scc itself.

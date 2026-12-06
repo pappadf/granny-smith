@@ -70,6 +70,7 @@ typedef struct glue_state {
     struct glue_amu *amu;
 
     config_t *cfg; // the machine the board is (its lifecycle's way back)
+    sched_event_t ev_vbl_slot_deassert; // its event types (scheduler handles)
     struct object *board_object, *amu_object; // machine.board and machine.board.amu
 
     // Its peers under the machine (glue_connect): VIA1, VIA2, the SCC and the

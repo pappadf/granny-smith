@@ -29,8 +29,7 @@ struct object;
 struct event {
     event_t *next;
     uint64_t timestamp;
-    event_callback_t callback;
-    void *source;
+    struct event_type *type; // dispatched as type->callback(type->source, data)
     uint64_t data;
     // A repeating event re-arms itself inside the scheduler, at
     // timestamp + interval -- from the time it was SCHEDULED, not from the
@@ -40,14 +39,16 @@ struct event {
     bool periodic;
 };
 
-// A source/callback pair and its event name, for checkpointing (the source's
-// own name is its object's path: scheduler_set_source_key)
-typedef struct {
+// A registered event type (the handle sched_event_t points at): its source,
+// callback and event name, the name for checkpointing (the source's own name
+// is its object's path: scheduler_set_source_key)
+struct event_type {
     void *source;
     char event_name[64];
     event_callback_t callback;
     bool saved; // a checkpoint carries its pending events (false: host-side, never saved)
-} event_type_t;
+};
+typedef struct event_type event_type_t;
 
 // The checkpointed part of the scheduler: guest-visible plain data, saved and
 // restored as one block (scheduler_checkpoint / scheduler_init).  A nested
@@ -140,9 +141,11 @@ struct scheduler {
     uint32_t perf_vbls_max;
     double perf_run_ms, perf_run_ms_max;
 
-    // Event type registry for checkpointing
-    event_type_t event_types[MAX_EVENT_TYPES];
+    // Event type registry for checkpointing: each type is its own allocation,
+    // so a handle stays put while the table is compacted
+    event_type_t *event_types[MAX_EVENT_TYPES];
     int num_event_types;
+    sched_event_t ev_run_stop; // the run's instruction budget (unsaved)
 
     // The host's pacing this machine currently runs under, as last handed to
     // scheduler_apply_pacing by the run step.  Host policy, never machine
@@ -200,9 +203,6 @@ struct scheduler {
     // Object-tree binding — lifetime tied to scheduler_init / scheduler_delete.
     struct object *object;
 };
-
-// Look up the registered names for a (source, callback) pair; NULL if none.
-const event_type_t *scheduler_find_event_type(struct scheduler *s, void *source, event_callback_t cb);
 
 // The accelerated-mode speed multiplier (x256) in force: the pinned setting,
 // else the governor's rung, clamped to the user cap.

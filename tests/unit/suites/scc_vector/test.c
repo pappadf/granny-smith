@@ -34,6 +34,7 @@
 
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -57,19 +58,30 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, 
     (void)tag;
     (void)cp, (void)data, (void)size, (void)file, (void)line;
 }
-void scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
     (void)s, (void)src, (void)en, (void)cb;
+    return stub_event_type(src, en, cb);
 }
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)periodic;
     (void)s, (void)cb, (void)src, (void)data, (void)cycles, (void)ns;
     return NULL;
 }
-void remove_event(struct scheduler *restrict s, event_callback_t cb, void *src) {
+void remove_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s, (void)cb, (void)src;
 }
-bool has_event(struct scheduler *restrict s, event_callback_t cb) {
+bool has_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
     (void)s, (void)cb;
     return false;
 }
@@ -84,7 +96,11 @@ double scheduler_time_ns(struct scheduler *restrict s) {
     (void)s;
     return 0.0;
 }
-void remove_event_by_data(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data) {
+void remove_event_by_data(struct scheduler *restrict s, sched_event_t ev_, uint64_t data) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s, (void)cb, (void)src, (void)data;
 }
 

@@ -21,6 +21,7 @@
 #include "test_assert.h"
 #include "value.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,8 +52,12 @@ void via_cancel_pending_shift(via_t *via) {
     (void)via;
 }
 
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *source, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)periodic;
     (void)s;
     (void)cb;
@@ -62,13 +67,19 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback
     (void)ns;
     return NULL;
 }
-void scheduler_new_event_type(struct scheduler *restrict s, void *source, const char *event_name, event_callback_t cb) {
+sched_event_t scheduler_new_event_type(struct scheduler *restrict s, void *source, const char *event_name,
+                                       event_callback_t cb) {
     (void)s;
     (void)source;
     (void)event_name;
     (void)cb;
+    return stub_event_type(source, event_name, cb);
 }
-void remove_event(struct scheduler *restrict s, event_callback_t cb, void *source) {
+void remove_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)s;
     (void)cb;
     (void)source;

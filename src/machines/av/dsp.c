@@ -66,6 +66,7 @@ struct av_dsp {
 
     // --- pointers (not checkpointed) ---
     config_t *cfg;
+    sched_event_t ev_burst; // its event types (scheduler handles)
     dsp3210_t *core; // heap-allocated (embeds the 64 KB on-chip window)
     struct object *object; // the machine.dsp node
     av_psc_t *psc; // the PSC its doorbell rings (av_dsp_connect)
@@ -156,7 +157,7 @@ static void av_dsp_arm(av_dsp_t *d, uint64_t cycles) {
     if (d->burst_armed)
         return;
     d->burst_armed = 1;
-    scheduler_new_cpu_event(d->cfg->scheduler, &av_dsp_burst_event, d, 0, cycles, 0);
+    scheduler_new_cpu_event(d->cfg->scheduler, d->ev_burst, 0, cycles, 0);
 }
 
 static void av_dsp_burst_event(void *source, uint64_t data) {
@@ -610,7 +611,7 @@ av_dsp_t *av_dsp_init(config_t *cfg) {
 
     av_dsp_wire(d);
 
-    scheduler_new_event_type(cfg->scheduler, d, "burst", &av_dsp_burst_event);
+    d->ev_burst = scheduler_new_event_type(cfg->scheduler, d, "burst", &av_dsp_burst_event);
 
     d->object = object_attach_new(machine_object(), &av_dsp_class, d, "dsp", "DSP3210", OBJ_ORDER_DSP);
 

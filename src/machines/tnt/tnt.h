@@ -346,6 +346,7 @@ typedef struct tnt_platinum {
     tnt_fb_t fb; // its VRAM and the raster it scans
     memory_map_t *map; // the DRAM it decodes
     struct ppc *cpu;
+    sched_event_t ev_vbl; // its event types (scheduler handles)
     struct tnt_gc *gc; // its retrace interrupt lands on Grand Central line 30 (connect)
     memory_interface_t window; // $F8000000, its register file
     memory_interface_t vram_if; // the $F1000000 aperture beyond the fitted VRAM
@@ -501,6 +502,7 @@ typedef struct tnt_control {
     pci_device_t *dev; // its card on the Chaos bus, or NULL
     struct tnt_gc *gc; // its VBL lands on Grand Central line 26 (the board's connect)
     struct ppc *cpu;
+    sched_event_t ev_vbl; // its event types (scheduler handles)
     memory_interface_t regs_if; // BAR $14 (register block)
     memory_interface_t vram_if; // BAR $18 (VRAM aperture)
 } tnt_control_t;

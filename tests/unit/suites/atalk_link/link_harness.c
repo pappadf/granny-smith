@@ -13,6 +13,7 @@
 #include "scheduler.h"
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -97,25 +98,29 @@ typedef struct {
 static reg_t g_reg[REG_MAX];
 static int g_nreg;
 
-void scheduler_new_event_type(struct scheduler *restrict s, void *source, const char *event_name, event_callback_t cb) {
+sched_event_t scheduler_new_event_type(struct scheduler *restrict s, void *source, const char *event_name,
+                                       event_callback_t cb) {
     ASSERT_TRUE(s == &g_sched);
     char name[48];
     snprintf(name, sizeof name, "%s", event_name);
     for (int i = 0; i < g_nreg; i++)
         if (g_reg[i].cb == cb && g_reg[i].src == source) {
             snprintf(g_reg[i].name, sizeof g_reg[i].name, "%s", name);
-            return;
+            return stub_event_type(source, event_name, cb);
         }
     ASSERT_TRUE(g_nreg < REG_MAX);
     snprintf(g_reg[g_nreg].name, sizeof g_reg[g_nreg].name, "%s", name);
     g_reg[g_nreg].cb = cb;
     g_reg[g_nreg].src = source;
     g_nreg++;
+    return stub_event_type(source, event_name, cb);
 }
 
 // AppleTalk's timers are host-side: registered unsaved, recorded the same.
-void scheduler_new_unsaved_event_type(struct scheduler *s, void *source, const char *event_name, event_callback_t cb) {
+sched_event_t scheduler_new_unsaved_event_type(struct scheduler *s, void *source, const char *event_name,
+                                               event_callback_t cb) {
     scheduler_new_event_type(s, source, event_name, cb);
+    return stub_event_type(source, event_name, cb);
 }
 
 // Every AppleTalk timer is the peer's object's (only a listing's name)
@@ -123,10 +128,14 @@ void scheduler_set_source_object(struct scheduler *s, const void *source, struct
     (void)s, (void)source, (void)object;
 }
 
-// The real scheduler asserts that a (callback, source) pair was registered
-// before it is armed; so does this one.
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *source, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+// The real scheduler asserts that an event's type was registered before it
+// is armed; so does this one.
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)cycles, (void)periodic;
     ASSERT_TRUE(s == &g_sched);
     bool registered = false;
@@ -142,14 +151,22 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback
     return NULL;
 }
 
-void remove_event(struct scheduler *restrict s, event_callback_t cb, void *source) {
+void remove_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)s;
     for (int i = 0; i < EV_MAX; i++)
         if (g_ev[i].used && g_ev[i].cb == cb && (source == NULL || g_ev[i].src == source))
             g_ev[i].used = false;
 }
 
-void remove_event_by_data(struct scheduler *restrict s, event_callback_t cb, void *source, uint64_t data) {
+void remove_event_by_data(struct scheduler *restrict s, sched_event_t ev_, uint64_t data) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)s;
     for (int i = 0; i < EV_MAX; i++)
         if (g_ev[i].used && g_ev[i].cb == cb && (source == NULL || g_ev[i].src == source) && g_ev[i].data == data)
@@ -163,7 +180,9 @@ void scheduler_forget_source(struct scheduler *restrict s, void *source) {
             g_ev[i].used = false;
 }
 
-bool has_event(struct scheduler *restrict s, event_callback_t cb) {
+bool has_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
     (void)s;
     for (int i = 0; i < EV_MAX; i++)
         if (g_ev[i].used && g_ev[i].cb == cb)

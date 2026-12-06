@@ -645,14 +645,14 @@ static void pdm_scsi_pump_event(void *source, uint64_t data) {
         }
     }
     if (any_running)
-        scheduler_new_cpu_event(a->sched, pdm_scsi_pump_event, a, 0, 0, (uint64_t)PDM_SCSI_PUMP_NS);
+        scheduler_new_cpu_event(a->sched, a->ev_scsi_pump, 0, 0, (uint64_t)PDM_SCSI_PUMP_NS);
 }
 
 // Arm the pump when a SCSI channel starts running (ctrl-write hook; the
 // event keeps itself alive while any channel has RUN set).
 static void pdm_scsi_pump_arm(pdm_amic_t *a) {
-    remove_event(a->sched, pdm_scsi_pump_event, a);
-    scheduler_new_cpu_event(a->sched, pdm_scsi_pump_event, a, 0, 0, (uint64_t)PDM_SCSI_PUMP_NS);
+    remove_event(a->sched, a->ev_scsi_pump);
+    scheduler_new_cpu_event(a->sched, a->ev_scsi_pump, 0, 0, (uint64_t)PDM_SCSI_PUMP_NS);
 }
 
 // ============================================================
@@ -717,10 +717,10 @@ static void pdm_scc_tx_b_event(void *source, uint64_t data) {
 // cancel it when the channel is stopped or reset.
 static void pdm_scc_tx_arm(pdm_amic_t *a, int idx) {
     pdm_dma_ch_t *ch = &a->scc[idx];
-    event_callback_t fn = (idx == 0) ? pdm_scc_tx_a_event : pdm_scc_tx_b_event;
-    remove_event(a->sched, fn, a);
+    sched_event_t ev = (idx == 0) ? a->ev_scc_tx_a : a->ev_scc_tx_b;
+    remove_event(a->sched, ev);
     if ((ch->ctrl & DMA_RUN) && !(ch->ctrl & (DMA_IF | DMA_PAUSE)) && ch->count > 0)
-        scheduler_new_cpu_event(a->sched, fn, a, 0, 0, (uint64_t)(ch->count * PDM_SCC_TX_BYTE_NS));
+        scheduler_new_cpu_event(a->sched, ev, 0, 0, (uint64_t)(ch->count * PDM_SCC_TX_BYTE_NS));
 }
 
 // Receive channels (register blocks $1090 / $10B0).  The PDM-era .MPP LAP
@@ -763,8 +763,8 @@ static void pdm_scc_rx_complete(pdm_amic_t *a, int idx) {
         pdm_amic_recompute(a);
     } else {
         // Short of the count: look again once more bytes can have arrived.
-        event_callback_t fn = (idx == 1) ? pdm_scc_rx_a_event : pdm_scc_rx_b_event;
-        scheduler_new_cpu_event(a->sched, fn, a, 0, 0, (uint64_t)PDM_SCC_RX_POLL_NS);
+        sched_event_t ev = (idx == 1) ? a->ev_scc_rx_a : a->ev_scc_rx_b;
+        scheduler_new_cpu_event(a->sched, ev, 0, 0, (uint64_t)PDM_SCC_RX_POLL_NS);
     }
 }
 
@@ -791,14 +791,14 @@ static void pdm_scc_rx_b_event(void *source, uint64_t data) {
 // in the blackout desynchronizes the Cuda byte stream (#124).
 static void pdm_scc_rx_arm(pdm_amic_t *a, int idx) {
     pdm_dma_ch_t *ch = &a->scc[idx];
-    event_callback_t fn = (idx == 1) ? pdm_scc_rx_a_event : pdm_scc_rx_b_event;
-    remove_event(a->sched, fn, a);
+    sched_event_t ev = (idx == 1) ? a->ev_scc_rx_a : a->ev_scc_rx_b;
+    remove_event(a->sched, ev);
     if ((ch->ctrl & DMA_RUN) && !(ch->ctrl & (DMA_IF | DMA_PAUSE)) && ch->count > 0) {
         unsigned have = scc_channel_rx_pending(a->core.scc, (idx == 1) ? 0u : 1u);
         uint32_t missing = (ch->count > have) ? (uint32_t)(ch->count - have) : 0u;
         double ns = missing ? missing * PDM_SCC_TX_BYTE_NS : PDM_SCC_RX_READY_NS;
         LOG(4, "scc rx dma ch%d arm cnt=%u in fifo=%u, due in %.0f ns", idx, ch->count, have, ns);
-        scheduler_new_cpu_event(a->sched, fn, a, 0, 0, (uint64_t)ns);
+        scheduler_new_cpu_event(a->sched, ev, 0, 0, (uint64_t)ns);
     }
 }
 
@@ -888,18 +888,18 @@ static void pdm_vbl_event(void *source, uint64_t data) {
     v2->slot_ifr &= (uint8_t)~0x40u;
     pdm_amic_recompute(a);
     pdm_video_vbl(a->video); // guest drawing since the last frame needs re-upload
-    scheduler_new_cpu_event(a->sched, pdm_vbl_event, a, 0, vbl_period_cycles(a), 0);
+    scheduler_new_cpu_event(a->sched, a->ev_vbl, 0, vbl_period_cycles(a), 0);
 }
 
 // Register the event types (at construction, so a checkpoint's queue can
 // name them).
 static void pdm_amic_register_events(pdm_amic_t *a) {
-    scheduler_new_event_type(a->sched, a, "vbl", pdm_vbl_event);
-    scheduler_new_event_type(a->sched, a, "scsi_pump", pdm_scsi_pump_event);
-    scheduler_new_event_type(a->sched, a, "scc_tx_a", pdm_scc_tx_a_event);
-    scheduler_new_event_type(a->sched, a, "scc_tx_b", pdm_scc_tx_b_event);
-    scheduler_new_event_type(a->sched, a, "scc_rx_a", pdm_scc_rx_a_event);
-    scheduler_new_event_type(a->sched, a, "scc_rx_b", pdm_scc_rx_b_event);
+    a->ev_vbl = scheduler_new_event_type(a->sched, a, "vbl", pdm_vbl_event);
+    a->ev_scsi_pump = scheduler_new_event_type(a->sched, a, "scsi_pump", pdm_scsi_pump_event);
+    a->ev_scc_tx_a = scheduler_new_event_type(a->sched, a, "scc_tx_a", pdm_scc_tx_a_event);
+    a->ev_scc_tx_b = scheduler_new_event_type(a->sched, a, "scc_tx_b", pdm_scc_tx_b_event);
+    a->ev_scc_rx_a = scheduler_new_event_type(a->sched, a, "scc_rx_a", pdm_scc_rx_a_event);
+    a->ev_scc_rx_b = scheduler_new_event_type(a->sched, a, "scc_rx_b", pdm_scc_rx_b_event);
 }
 
 // ============================================================
@@ -1178,8 +1178,8 @@ static void amic_power_on(void *self) {
     pdm_amic_reset(a);
     uint64_t period = vbl_period_cycles(a);
     uint64_t now = scheduler_cpu_cycles(a->sched);
-    remove_event(a->sched, pdm_vbl_event, a);
-    scheduler_new_cpu_event(a->sched, pdm_vbl_event, a, 0, period - now % period, 0);
+    remove_event(a->sched, a->ev_vbl);
+    scheduler_new_cpu_event(a->sched, a->ev_vbl, 0, period - now % period, 0);
 }
 static const object_life_t amic_life = {.save = amic_life_save, .load = amic_life_load, .power_on = amic_power_on};
 

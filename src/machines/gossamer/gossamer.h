@@ -302,6 +302,7 @@ typedef struct gos_fdc {
 struct gos_ata;
 typedef struct gos_ata_ctx {
     struct gos_ata *ata;
+    sched_event_t ev_dma_pump; // its event types (scheduler handles)
     int cell;
 } gos_ata_ctx_t;
 

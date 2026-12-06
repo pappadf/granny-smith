@@ -335,14 +335,14 @@ static void control_vbl_event(void *source, uint64_t data) {
     c->vbl_pending = 1;
     control_vbl_sync(c);
     c->vbl_armed = 1;
-    scheduler_new_cpu_event(c->fb.sched, control_vbl_event, c, 0, 0, control_frame_ns(c));
+    scheduler_new_cpu_event(c->fb.sched, c->ev_vbl, 0, 0, control_frame_ns(c));
 }
 
 static void control_vbl_arm(tnt_control_t *c) {
     if (c->vbl_armed || !(c->reg[CR_INTR_ENA] & CONTROL_INT_VBL))
         return;
     c->vbl_armed = 1;
-    scheduler_new_cpu_event(c->fb.sched, control_vbl_event, c, 0, 0, control_frame_ns(c));
+    scheduler_new_cpu_event(c->fb.sched, c->ev_vbl, 0, 0, control_frame_ns(c));
 }
 
 // The pixel-clock synthesiser on Cuda's I2C bus: subaddress i (1..3) takes
@@ -819,7 +819,7 @@ void tnt_control_init_chip(tnt_control_t *c, config_t *cfg) {
 int tnt_control_start(tnt_control_t *c, pci_device_t *dev) {
     c->dev = dev;
     ((control_priv_t *)dev->priv)->chip = c;
-    scheduler_new_event_type(c->fb.sched, c, "vbl", control_vbl_event);
+    c->ev_vbl = scheduler_new_event_type(c->fb.sched, c, "vbl", control_vbl_event);
     // The built-in port's monitor: its slot entry's sense (the build's
     // built-in monitor).  The only place the strap is set: the chip's block
     // leaves it out (tnt_control_save).

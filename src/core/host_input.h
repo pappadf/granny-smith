@@ -42,6 +42,9 @@ host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler);
 // Detach and destroy the nodes, and drop any typing still in flight.
 void host_input_delete(host_input_t *hi);
 
+// The debugger's mouse trace: the host input's (unsaved) event type
+struct event_type *host_input_trace_event(host_input_t *hi);
+
 // The `mouse` child of `input` (mouse_class.c), its data `hi`.
 struct object;
 struct object *host_mouse_attach(struct object *input, host_input_t *hi);

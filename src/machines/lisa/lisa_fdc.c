@@ -98,6 +98,7 @@ LOG_USE_CATEGORY_NAME("floppy");
 
 struct lisa_fdc {
     struct scheduler *sched;
+    sched_event_t ev_complete; // its event types (scheduler handles)
     bool fdir; // current FDIR (VIA1 PB4) state
     line_t fdir_line; // FDIR out (lisa_fdc_fdir): a computed line, `fdir`, its receiver told on every set
 
@@ -261,8 +262,8 @@ static void fdc_command(lisa_fdc_t *fdc, uint8_t cmd) {
         fdc->ram[FDC_CMDREG] = 0; // command taken
         // Signal COMPLETE + FDIR on a scheduler event, not synchronously, so
         // the OS driver's WAIT_INT block is in place before the interrupt fires.
-        remove_event(fdc->sched, &fdc_complete, fdc); // coalesce any prior pending
-        scheduler_new_cpu_event(fdc->sched, &fdc_complete, fdc, 0, FDC_COMPLETE_CYCLES, 0);
+        remove_event(fdc->sched, fdc->ev_complete); // coalesce any prior pending
+        scheduler_new_cpu_event(fdc->sched, fdc->ev_complete, 0, FDC_COMPLETE_CYCLES, 0);
         break;
     case CMD_SEEK:
         fdc->ram[FDC_STATUS] = 0;
@@ -627,7 +628,7 @@ lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler) {
         return NULL;
     fdc->sched = scheduler;
     if (scheduler)
-        scheduler_new_event_type(scheduler, fdc, "complete", &fdc_complete);
+        fdc->ev_complete = scheduler_new_event_type(scheduler, fdc, "complete", &fdc_complete);
     fdc->fdir_line = (line_t){.compute = fdir_level, .drv = fdc}; // unconnected until the board connects it
     fdc->num_sides = 1;
     // Power-up parameter-memory default.  The COPS clock/PM region is battery-backed

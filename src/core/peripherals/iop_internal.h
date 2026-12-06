@@ -186,6 +186,8 @@ struct iop {
     // Used by iop_swim.c to model the firmware's periodic ADB / drive-
     // poll state machine via scheduler_new_cpu_event.  May be NULL.
     struct scheduler *scheduler;
+    struct event_type *ev_main_loop, *ev_drive_poll, *ev_adb_response,
+        *ev_adb_talk; // its event types (scheduler handles)
 
     // SWIM IOP only: the ADB bus it drives (iop_swim_attach_adb).
     struct adb *adb;

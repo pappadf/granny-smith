@@ -64,6 +64,7 @@ struct keyboard {
 
     // Pointers last (not checkpointed)
     struct scheduler *scheduler; // Scheduler for timed events
+    sched_event_t ev_timeout, ev_tx; // its event types (scheduler handles)
     pulse_t data; // each byte it clocks into the host's shift register (keyboard_data)
     struct object *object; // its node in the machine's tree, once attached
 };
@@ -206,7 +207,7 @@ static void keyboard_tx_callback(void *source, uint64_t data) {
         tx_to_via(keyboard, byte);
 
         // remove any pending timeout
-        remove_event(keyboard->scheduler, &keyboard_timeout_callback, (void *)keyboard);
+        remove_event(keyboard->scheduler, keyboard->ev_timeout);
     } else if (keyboard->active_cmd == CMD_INSTANT) {
         LOG(3, "keyboard_tx_callback: INSTANT with empty queue, sending NULL_RESPONSE");
 
@@ -217,9 +218,9 @@ static void keyboard_tx_callback(void *source, uint64_t data) {
         // INSTANT answers now, which is precisely what the INQUIRY's timeout
         // was there to do if nothing else did; leaving it armed would put a
         // second, unsolicited NULL_RESPONSE on the wire 250 ms later.
-        if (has_event(keyboard->scheduler, &keyboard_timeout_callback)) {
+        if (has_event(keyboard->scheduler, keyboard->ev_timeout)) {
             LOG(2, "keyboard_tx_callback: dropping the INQUIRY timeout superseded by this INSTANT");
-            remove_event(keyboard->scheduler, &keyboard_timeout_callback, (void *)keyboard);
+            remove_event(keyboard->scheduler, keyboard->ev_timeout);
         }
 
         tx_to_via(keyboard, NULL_RESPONSE);
@@ -260,7 +261,7 @@ static void add_key_sequence(keyboard_t *keyboard, const uint8_t *seq, unsigned 
         LOG(2, "add_key_sequence: sending immediately to via");
         tx_to_via(keyboard, seq[0]);
         keyboard->tx_pending = false;
-        remove_event(keyboard->scheduler, &keyboard_timeout_callback, (void *)keyboard);
+        remove_event(keyboard->scheduler, keyboard->ev_timeout);
         seq++;
         n--;
     }
@@ -524,8 +525,8 @@ void keyboard_input(keyboard_t *keyboard, uint8_t byte) {
         LOG(2, "keyboard_input: INQUIRY command, scheduling 250ms timeout");
         // A new Inquiry restarts the window: drop a timeout still pending from
         // an earlier one, or both would fire and send two NULL responses.
-        remove_event(keyboard->scheduler, &keyboard_timeout_callback, keyboard);
-        scheduler_new_cpu_event(keyboard->scheduler, &keyboard_timeout_callback, keyboard, 0, 0, NS_PER_SEC / 4);
+        remove_event(keyboard->scheduler, keyboard->ev_timeout);
+        scheduler_new_cpu_event(keyboard->scheduler, keyboard->ev_timeout, 0, 0, NS_PER_SEC / 4);
         // Respond promptly (spec: host polls roughly every 0.25s; keyboard must not wait that long)
         break;
     case CMD_INSTANT:
@@ -549,7 +550,7 @@ void keyboard_input(keyboard_t *keyboard, uint8_t byte) {
 
     if (schedule_tx) {
         LOG(3, "keyboard_input: scheduling tx callback");
-        scheduler_new_cpu_event(keyboard->scheduler, &keyboard_tx_callback, keyboard, 0, 0, RX_TO_TX_DELAY);
+        scheduler_new_cpu_event(keyboard->scheduler, keyboard->ev_tx, 0, 0, RX_TO_TX_DELAY);
     }
 }
 
@@ -568,8 +569,8 @@ keyboard_t *keyboard_init(struct scheduler *scheduler) {
     memset(keyboard->pressed, 0, sizeof(keyboard->pressed));
 
     // Register event types for checkpointing
-    scheduler_new_event_type(scheduler, keyboard, "timeout", &keyboard_timeout_callback);
-    scheduler_new_event_type(scheduler, keyboard, "tx", &keyboard_tx_callback);
+    keyboard->ev_timeout = scheduler_new_event_type(scheduler, keyboard, "timeout", &keyboard_timeout_callback);
+    keyboard->ev_tx = scheduler_new_event_type(scheduler, keyboard, "tx", &keyboard_tx_callback);
 
     // Load from checkpoint if provided
 

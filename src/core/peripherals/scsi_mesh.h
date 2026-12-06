@@ -74,6 +74,7 @@ typedef struct mesh {
     // ---- runtime pointers: set when the machine is built ---------------
     struct scsi *bus;
     struct scheduler *sched;
+    struct event_type *ev_dma_pump; // its event types (scheduler handles)
     line_t irq; // the interrupt output, its level the masked summary (mesh_irq_line)
     // The DMA channel kicks (pulses): `dbdma_kick` when it has room or
     // bytes, `dbdma_status_kick` on every interrupt-register change (the

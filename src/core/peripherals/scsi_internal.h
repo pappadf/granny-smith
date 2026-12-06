@@ -375,6 +375,7 @@ struct scsi {
     // The machine's scheduler (NULL in the unit suites, which have no time):
     // the bus's events are its, registered when the bus is built.
     struct scheduler *sched;
+    sched_event_t ev_drq_service, ev_status_irq, ev_select_timeout; // its event types (scheduler handles)
 
     scsi_5380_t *chip5380;
 

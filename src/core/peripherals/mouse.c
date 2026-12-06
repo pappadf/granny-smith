@@ -55,6 +55,7 @@ struct mouse {
 
     /* Pointers last */
     struct scheduler *scheduler; // Event scheduler (CPU-cycle aligned)
+    sched_event_t ev_train, ev_button; // its event types (scheduler handles)
     // Its outputs (mouse.h): X1 and Y1 (to the SCC's DCD inputs), X2 and Y2
     // (the quadrature bits) and /SW (the button, active low), each driven on
     // every edge
@@ -111,7 +112,7 @@ static void mouse_train_event(void *source, uint64_t data) {
     mouse_edge(m, axis, positive);
     *pending += positive ? -1 : 1;
     if (*pending != 0)
-        scheduler_new_cpu_event(m->scheduler, &mouse_train_event, m, (uint64_t)axis, 0,
+        scheduler_new_cpu_event(m->scheduler, m->ev_train, (uint64_t)axis, 0,
                                 axis == AXIS_X ? m->gap_ns_x : m->gap_ns_y);
 }
 
@@ -120,7 +121,7 @@ static void mouse_train_event(void *source, uint64_t data) {
 // not coincide), the last at the window's end.
 static void mouse_train_start(mouse_t *m, int axis, double now_ns) {
     int32_t pending = axis == AXIS_X ? m->pending_x : m->pending_y;
-    remove_event_by_data(m->scheduler, &mouse_train_event, m, (uint64_t)axis);
+    remove_event_by_data(m->scheduler, m->ev_train, (uint64_t)axis);
     if (pending == 0)
         return;
     uint32_t steps = (uint32_t)(pending < 0 ? -pending : pending);
@@ -134,7 +135,7 @@ static void mouse_train_start(mouse_t *m, int axis, double now_ns) {
         m->gap_ns_y = gap;
     uint64_t first = axis == AXIS_X ? gap : gap / 2;
     LOG(3, "train %s: %+d count(s), %llu ns apart", axis == AXIS_X ? "X" : "Y", pending, (unsigned long long)gap);
-    scheduler_new_cpu_event(m->scheduler, &mouse_train_event, m, (uint64_t)axis, 0, first);
+    scheduler_new_cpu_event(m->scheduler, m->ev_train, (uint64_t)axis, 0, first);
 }
 
 // 2:1 host-pixel-to-count scaling with a carried remainder. Halving each
@@ -200,7 +201,7 @@ static void mouse_button_event(void *source, uint64_t data) {
     mouse_button_apply(m, ring_at(&m->button_queue, 0));
     ring_drop(&m->button_queue);
     if (!ring_empty(&m->button_queue))
-        scheduler_new_cpu_event(m->scheduler, &mouse_button_event, m, 0, 0, MOUSE_BUTTON_HOLD_NS);
+        scheduler_new_cpu_event(m->scheduler, m->ev_button, 0, 0, MOUSE_BUTTON_HOLD_NS);
 }
 
 // Host motion and the button.  A change while the current level is still
@@ -216,7 +217,7 @@ void mouse_update(mouse_t *restrict m, bool button, int dx, int dy) {
             if (ring_empty(&m->button_queue)) {
                 // The first in line waits out what is left of the current hold
                 uint64_t wait = (uint64_t)((double)MOUSE_BUTTON_HOLD_NS - held);
-                scheduler_new_cpu_event(m->scheduler, &mouse_button_event, m, 0, 0, wait ? wait : 1);
+                scheduler_new_cpu_event(m->scheduler, m->ev_button, 0, 0, wait ? wait : 1);
             }
             (void)ring_push(&m->button_queue, button); // room checked above
         }
@@ -241,8 +242,8 @@ mouse_t *mouse_init(struct scheduler *scheduler) {
     mouse->scheduler = scheduler;
 
     // Register event type for checkpointing
-    scheduler_new_event_type(scheduler, mouse, "train", &mouse_train_event);
-    scheduler_new_event_type(scheduler, mouse, "button", &mouse_button_event);
+    mouse->ev_train = scheduler_new_event_type(scheduler, mouse, "train", &mouse_train_event);
+    mouse->ev_button = scheduler_new_event_type(scheduler, mouse, "button", &mouse_button_event);
 
     // Load from checkpoint if provided
 

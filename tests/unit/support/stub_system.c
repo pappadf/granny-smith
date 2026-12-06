@@ -5,6 +5,7 @@
 
 #include "display.h"
 #include "harness.h"
+#include "stub_event_type.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -96,8 +97,12 @@ bool system_is_initialized(void) {
 struct event;
 
 // Scheduler stubs for mouse automation commands
-struct event *scheduler_new_cpu_event_ex(scheduler_t *sched, event_callback_t callback, void *source, uint64_t data,
-                                         uint64_t cpu_cycles, uint64_t ns_delay, bool periodic) {
+struct event *scheduler_new_cpu_event_ex(scheduler_t *sched, sched_event_t ev_, uint64_t data, uint64_t cpu_cycles,
+                                         uint64_t ns_delay, bool periodic) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)periodic;
     (void)sched;
     (void)callback;
@@ -108,20 +113,27 @@ struct event *scheduler_new_cpu_event_ex(scheduler_t *sched, event_callback_t ca
     return 0;
 }
 
-void scheduler_new_event_type(scheduler_t *sched, void *source, const char *name, event_callback_t callback) {
+sched_event_t scheduler_new_event_type(scheduler_t *sched, void *source, const char *name, event_callback_t callback) {
     (void)sched;
     (void)source;
     (void)name;
     (void)callback;
+    return stub_event_type(source, name, callback);
 }
 
-void remove_event(scheduler_t *sched, event_callback_t callback, void *source) {
+void remove_event(scheduler_t *sched, sched_event_t ev_) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)sched;
     (void)callback;
     (void)source;
 }
 
-bool has_event(scheduler_t *sched, event_callback_t callback) {
+bool has_event(scheduler_t *sched, sched_event_t ev_) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
     (void)sched;
     (void)callback;
     return false;
@@ -132,7 +144,11 @@ void scheduler_forget_source(scheduler_t *sched, void *source) {
     (void)source;
 }
 
-void remove_event_by_data(scheduler_t *sched, event_callback_t callback, void *source, uint64_t data) {
+void remove_event_by_data(scheduler_t *sched, sched_event_t ev_, uint64_t data) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)sched;
     (void)callback;
     (void)source;

@@ -68,6 +68,7 @@ struct av_enet {
     // --- pointers (nothing of the glue's own is checkpointed: the core is,
     // and the pending transfers are scheduler events) ---
     config_t *cfg;
+    sched_event_t ev_tx, ev_rx; // its event types (scheduler handles)
     mace_t *mace;
     av_psc_t *psc; // its DMA channels and level-3 source (av_enet_connect)
     atalk_conn_t *atalk; // the AAUI port's cable to the AppleTalk network (av_enet_connect)
@@ -84,13 +85,13 @@ static av_psc_t *psc_of(av_enet_t *e) {
 static void av_enet_tx_event(void *source, uint64_t data);
 static void av_enet_rx_event(void *source, uint64_t data);
 
-// Arm `cb` `ns` from now unless it is already pending: a pending transfer
+// Arm `ev` `ns` from now unless it is already pending: a pending transfer
 // keeps its time.
-static void enet_arm(av_enet_t *e, event_callback_t cb, uint64_t ns) {
+static void enet_arm(av_enet_t *e, sched_event_t ev, uint64_t ns) {
     scheduler_t *s = e->cfg->scheduler;
-    if (!s || has_event(s, cb))
+    if (!s || has_event(s, ev))
         return;
-    scheduler_new_cpu_event(s, cb, e, 0, 0, ns);
+    scheduler_new_cpu_event(s, ev, 0, 0, ns);
 }
 
 // Wire time of a `len`-byte frame.
@@ -144,17 +145,17 @@ static void av_enet_rx_event(void *source, uint64_t data) {
     LOG(3, "ENetRd: %d-byte frame delivered", len);
     int next = mace_rx_pending(e->mace);
     if (next)
-        enet_arm(e, av_enet_rx_event, wire_ns(next));
+        enet_arm(e, e->ev_rx, wire_ns(next));
 }
 
 void av_enet_dma_touch(void *ctx, uint32_t chan) {
     (void)chan;
     av_enet_t *e = ctx;
     if (av_psc_dma_remaining(e->psc, AV_PSC_DMA_MACE_TX) && mace_tx_ready(e->mace))
-        enet_arm(e, av_enet_tx_event, AV_ENET_TX_NS);
+        enet_arm(e, e->ev_tx, AV_ENET_TX_NS);
     int len = mace_rx_pending(e->mace);
     if (len && av_psc_dma_remaining(e->psc, AV_PSC_DMA_MACE_RX))
-        enet_arm(e, av_enet_rx_event, wire_ns(len));
+        enet_arm(e, e->ev_rx, wire_ns(len));
 }
 
 // ============================================================
@@ -178,13 +179,13 @@ static void enet_rx_ready(void *ctx) {
     av_enet_t *e = (av_enet_t *)ctx;
     int len = mace_rx_pending(e->mace);
     if (len && av_psc_dma_remaining(psc_of(e), AV_PSC_DMA_MACE_RX))
-        enet_arm(e, av_enet_rx_event, wire_ns(len));
+        enet_arm(e, e->ev_rx, wire_ns(len));
 }
 
 static void enet_tx_ready(void *ctx) {
     av_enet_t *e = (av_enet_t *)ctx;
     if (av_psc_dma_remaining(psc_of(e), AV_PSC_DMA_MACE_TX))
-        enet_arm(e, av_enet_tx_event, AV_ENET_TX_NS);
+        enet_arm(e, e->ev_tx, AV_ENET_TX_NS);
 }
 
 // The network's frames for this machine come in through the receiver.
@@ -243,8 +244,8 @@ av_enet_t *av_enet_init(config_t *cfg) {
     static const mace_ops_t ops = {.wire_tx = enet_wire_tx, .rx_ready = enet_rx_ready, .tx_ready = enet_tx_ready};
     mace_set_ops(e->mace, &ops, e);
     // Registered at construction, before a checkpoint's event queue replays.
-    scheduler_new_event_type(cfg->scheduler, e, "tx", &av_enet_tx_event);
-    scheduler_new_event_type(cfg->scheduler, e, "rx", &av_enet_rx_event);
+    e->ev_tx = scheduler_new_event_type(cfg->scheduler, e, "tx", &av_enet_tx_event);
+    e->ev_rx = scheduler_new_event_type(cfg->scheduler, e, "rx", &av_enet_rx_event);
     return e;
 }
 
@@ -275,8 +276,8 @@ void av_enet_delete(av_enet_t *e) {
 
 void av_enet_reset(av_enet_t *e) {
     if (e->cfg->scheduler) {
-        remove_event(e->cfg->scheduler, &av_enet_tx_event, e);
-        remove_event(e->cfg->scheduler, &av_enet_rx_event, e);
+        remove_event(e->cfg->scheduler, e->ev_tx);
+        remove_event(e->cfg->scheduler, e->ev_rx);
     }
     mace_reset(e->mace);
 }

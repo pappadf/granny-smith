@@ -195,6 +195,7 @@ struct ppc {
     struct object *fpu_object; // machine.cpu.fpu
     struct object *mmu_object; // machine.cpu.mmu
     struct scheduler *scheduler; // time source (ppc_bind_time; NULL in tests)
+    sched_event_t ev_dec; // its event types (scheduler handles)
     // Identity the machine profile chose (ppc_set_identity): PVR and the
     // 750's HID1 PLL_CFG image.  Construction parameters, outside the saved
     // block: they survive a hard reset (they are pins and mask ROM, not

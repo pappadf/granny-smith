@@ -53,6 +53,7 @@ struct rtc {
     line_t data;
     pulse_t one_hz;
     struct scheduler *scheduler;
+    sched_event_t ev_one_second; // its event types (scheduler handles)
     struct object *object; // object-tree node; lifetime tied to this rtc
     struct object *pram_object; // rtc.pram child node (peek/poke/dump/...)
 
@@ -525,11 +526,11 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_
     LOG(1, "rtc_init: seconds=%u", rtc->seconds);
 
     // Register event type for checkpointing
-    scheduler_new_event_type(scheduler, rtc, "one_second", &one_second_interrupt);
+    rtc->ev_one_second = scheduler_new_event_type(scheduler, rtc, "one_second", &one_second_interrupt);
 
     // Arm the one-second interrupt ONCE, periodically.  A restore's event
     // queue replaces it (scheduler_restore_events) with the saved one.
-    scheduler_new_cpu_event(rtc->scheduler, &one_second_interrupt, rtc, 0, 0, 1000000000ULL, true);
+    scheduler_new_cpu_event(rtc->scheduler, rtc->ev_one_second, 0, 0, 1000000000ULL, true);
     LOG(1, "rtc_init: scheduled one-second interrupt");
 
     // Object-tree binding — instance_data is the rtc itself, so getters

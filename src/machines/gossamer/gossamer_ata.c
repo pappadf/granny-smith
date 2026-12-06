@@ -75,24 +75,24 @@ static void gos_ata_irq(void *ctx, bool level) {
 #define ATA_DMA_BURST   4096
 #define ATA_DMA_PUMP_NS 10000.0
 
-static void ata_pump(gos_ata_ctx_t *c, event_callback_t self) {
+static void ata_pump(gos_ata_ctx_t *c) {
     gos_ata_t *a = c->ata;
     if (!ata_dma_pending(&a->ata[c->cell]))
         return; // the transfer is over: the pump stops with it
     if (dbdma_active(a->dbdma, ata_dma_chan[c->cell]))
         dbdma_kick(a->dbdma, ata_dma_chan[c->cell]);
     if (ata_dma_pending(&a->ata[c->cell]))
-        scheduler_new_cpu_event(c->ata->cfg->scheduler, self, c, 0, 0, (uint64_t)ATA_DMA_PUMP_NS);
+        scheduler_new_cpu_event(c->ata->cfg->scheduler, c->ev_dma_pump, 0, 0, (uint64_t)ATA_DMA_PUMP_NS);
 }
 
 static void ata_pump0(void *source, uint64_t data) {
     (void)data;
-    ata_pump((gos_ata_ctx_t *)source, &ata_pump0);
+    ata_pump((gos_ata_ctx_t *)source);
 }
 
 static void ata_pump1(void *source, uint64_t data) {
     (void)data;
-    ata_pump((gos_ata_ctx_t *)source, &ata_pump1);
+    ata_pump((gos_ata_ctx_t *)source);
 }
 
 static const event_callback_t ata_pump_fn[2] = {ata_pump0, ata_pump1};
@@ -101,10 +101,9 @@ static const event_callback_t ata_pump_fn[2] = {ata_pump0, ata_pump1};
 static void ata_kick(void *ctx, uint32_t word) {
     (void)word;
     gos_ata_ctx_t *c = (gos_ata_ctx_t *)ctx;
-    event_callback_t fn = ata_pump_fn[c->cell];
     struct scheduler *sched = c->ata->cfg->scheduler;
-    if (!has_event(sched, fn))
-        scheduler_new_cpu_event(sched, fn, c, 0, 0, (uint64_t)ATA_DMA_PUMP_NS);
+    if (!has_event(sched, c->ev_dma_pump))
+        scheduler_new_cpu_event(sched, c->ev_dma_pump, 0, 0, (uint64_t)ATA_DMA_PUMP_NS);
 }
 
 // The machine's ATA controller (the substrate's media hooks): Heathrow's
@@ -671,7 +670,7 @@ static void *ata_build_construct(struct object *self, const void *params, config
         // The channel is this cell's own part: its outputs are joined here
         line_connect(ata_irq(ch), gos_ata_irq, ctx, NULL);
         pulse_connect(ata_dma_kick(ch), ata_kick, ctx);
-        scheduler_new_event_type(cfg->scheduler, ctx, "dma_pump", ata_pump_fn[c]);
+        ctx->ev_dma_pump = scheduler_new_event_type(cfg->scheduler, ctx, "dma_pump", ata_pump_fn[c]);
         ata_set_atapi_bus(ch, a->atapi);
     }
 

@@ -188,6 +188,7 @@ typedef struct qd3d {
     // ---- runtime only ----
     pci_device_t *dev;
     config_t *cfg;
+    sched_event_t ev_frame_done; // its event types (scheduler handles)
     qd3d_dma_t dma;
     q3_target_t tgt; // the renderer's own state (qd3d_raster.h)
     q3_raster_t *raster; // where the renderer runs: sw, null or thread
@@ -595,7 +596,7 @@ static void frame_done_event(void *source, uint64_t data) {
 static void frame_cut_short(qd3d_t *q) {
     if (!q->irq_pending)
         return;
-    remove_event(q->cfg->scheduler, frame_done_event, q);
+    remove_event(q->cfg->scheduler, q->ev_frame_done);
     q->irq_pending = 0;
     frame_output(q);
 }
@@ -611,7 +612,7 @@ static void frame_start(qd3d_t *q) {
     frame_walk(q);
     uint64_t ns = 20000 + q->frame_pixels * 50 + q->frame_objects * 100;
     q->irq_pending = 1;
-    scheduler_new_cpu_event(q->cfg->scheduler, frame_done_event, q, 0, 0, ns);
+    scheduler_new_cpu_event(q->cfg->scheduler, q->ev_frame_done, 0, 0, ns);
 }
 
 // ============================================================
@@ -776,7 +777,7 @@ static void qd3d_reset(pci_device_t *dev, config_t *cfg) {
     (void)cfg;
     qd3d_t *q = (qd3d_t *)dev->priv;
     // A frame in flight is dropped with the rest of the machine's state.
-    remove_event(q->cfg->scheduler, frame_done_event, q);
+    remove_event(q->cfg->scheduler, q->ev_frame_done);
     q3_raster_sync(q->raster);
     q->tgt.out_len = 0;
     update_irq(q, false);
@@ -920,7 +921,7 @@ static int qd3d_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
 
     pci_bar_backing_iface(dev, 0, &qd3d_bar_iface, q);
 
-    scheduler_new_event_type(cfg->scheduler, q, "frame-done", frame_done_event);
+    q->ev_frame_done = scheduler_new_event_type(cfg->scheduler, q, "frame-done", frame_done_event);
     q->port_state = PORT_HEADER;
     LOG(1, "seated in slot %d (revision %u, %u texels), raster backend %s", dev->slot_index, QD3D_REVISION,
         QD3D_TEX_TEXELS, q3_raster_name(q->raster));

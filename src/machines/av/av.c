@@ -374,7 +374,7 @@ static void av_scsi_pump_event(void *source, uint64_t data) {
     // transfer exists.  Measured across the AV suite: 129,200,000 firings in
     // 1,292 s of guest time, of which 24,604 moved a byte.  One in 5,251.
     if (running)
-        scheduler_new_cpu_event(st->cfg->scheduler, &av_scsi_pump_event, st, 0, 0, (uint64_t)AV_SCSI_PUMP_NS);
+        scheduler_new_cpu_event(st->cfg->scheduler, st->ev_scsi_pump, 0, 0, (uint64_t)AV_SCSI_PUMP_NS);
 }
 
 // Arm the pump when the PSC's SCSI channel is touched.
@@ -396,9 +396,9 @@ static void av_scsi_pump_event(void *source, uint64_t data) {
 void av_scsi_pump_arm(void *board, uint32_t chan) {
     (void)chan;
     av_board_state_t *st = board;
-    if (has_event(st->cfg->scheduler, &av_scsi_pump_event))
+    if (has_event(st->cfg->scheduler, st->ev_scsi_pump))
         return; // already pumping: leave its cadence where it is
-    scheduler_new_cpu_event(st->cfg->scheduler, &av_scsi_pump_event, st, 0, 0, (uint64_t)AV_SCSI_PUMP_NS);
+    scheduler_new_cpu_event(st->cfg->scheduler, st->ev_scsi_pump, 0, 0, (uint64_t)AV_SCSI_PUMP_NS);
 }
 
 // The PSC's SCC transmit channels.  The ROM's LocalTalk driver (.MPP,
@@ -677,7 +677,7 @@ static void *av_board_construct(struct object *self, const void *params, config_
         return NULL;
     }
     av_bank_image(st);
-    scheduler_new_event_type(cfg->scheduler, st, "scsi_pump", &av_scsi_pump_event);
+    st->ev_scsi_pump = scheduler_new_event_type(cfg->scheduler, st, "scsi_pump", &av_scsi_pump_event);
     m68k_board_io_install(&st->io, cfg, &desc->common);
     board_io_bind_port(&st->io, AV_DEV_MUNI, st, &av_muni_port);
     board_io_bind_port(&st->io, AV_DEV_YMCA, st, &av_ymca_port);

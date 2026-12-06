@@ -96,6 +96,7 @@ struct av_civic {
 
     // --- pointers and construction parameters (not checkpointed) ---
     config_t *cfg;
+    sched_event_t ev_frame; // its event types (scheduler handles)
     // Peers (av_civic_connect): the PSC its slot line (VBL, VDC field) is a
     // source of, and the digitizer its VDCClk gate clocks.
     av_psc_t *psc;
@@ -409,7 +410,7 @@ static void civic_frame_event(void *source, uint64_t data) {
         civic_compose(cv);
     // The framebuffer may have changed; nudge the renderer each frame.
     cv->display.fb_dirty = true;
-    scheduler_new_cpu_event(cv->cfg->scheduler, &civic_frame_event, cv, 0, 0, AV_CIVIC_FRAME_NS);
+    scheduler_new_cpu_event(cv->cfg->scheduler, cv->ev_frame, 0, 0, AV_CIVIC_FRAME_NS);
 }
 
 // ============================================================
@@ -732,7 +733,7 @@ av_civic_t *av_civic_init(config_t *cfg) {
 
     civic_update_display(cv);
 
-    scheduler_new_event_type(cfg->scheduler, cv, "frame", &civic_frame_event);
+    cv->ev_frame = scheduler_new_event_type(cfg->scheduler, cv, "frame", &civic_frame_event);
 
     cv->fb_node = (display_fb_node_t){.owner = cv, .resolve = civic_fb_resolve, .base = civic_fb_base};
     cv->video_node = display_attach_video_node(&cv->fb_node, "Video (CIVIC)");
@@ -765,8 +766,8 @@ void av_civic_power_on(av_civic_t *cv) {
     civic_update_display(cv);
     display_blank_raster(&cv->display);
     cv->display.fb_dirty = true;
-    if (!has_event(cv->cfg->scheduler, &civic_frame_event))
-        scheduler_new_cpu_event(cv->cfg->scheduler, &civic_frame_event, cv, 0, 0, AV_CIVIC_FRAME_NS);
+    if (!has_event(cv->cfg->scheduler, cv->ev_frame))
+        scheduler_new_cpu_event(cv->cfg->scheduler, cv->ev_frame, 0, 0, AV_CIVIC_FRAME_NS);
 }
 
 void av_civic_connect(av_civic_t *cv, av_psc_t *psc, av_vdc_t *vdc) {

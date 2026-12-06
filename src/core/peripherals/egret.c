@@ -161,6 +161,7 @@ struct egret {
     pulse_t power_off;
     struct adb *adb;
     struct scheduler *sched;
+    sched_event_t ev_tick, ev_adb_talk, ev_sendto, ev_resend; // its event types (scheduler handles)
     struct object *object; // machine.egret, once attached
 };
 
@@ -197,7 +198,7 @@ static void egret_send_progress(egret_t *eg) {
     if (!eg->send_timeout_pending)
         return;
     eg->send_timeout_pending = false;
-    remove_event(eg->sched, &egret_send_timeout_event, eg);
+    remove_event(eg->sched, eg->ev_sendto);
 }
 
 // Finish a send: return to idle with xcvrSes released high.
@@ -227,8 +228,8 @@ static void egret_begin_send(egret_t *eg) {
     egret_push_byte(eg, 0);
     // See EGRET_SEND_ABANDON_NS; any transport progress cancels this.
     eg->send_timeout_pending = true;
-    remove_event(eg->sched, &egret_send_timeout_event, eg);
-    scheduler_new_cpu_event(eg->sched, &egret_send_timeout_event, eg, 0, 0, (uint64_t)EGRET_SEND_ABANDON_NS);
+    remove_event(eg->sched, eg->ev_sendto);
+    scheduler_new_cpu_event(eg->sched, eg->ev_sendto, 0, 0, (uint64_t)EGRET_SEND_ABANDON_NS);
 }
 
 // The host never took the attention byte: return the transport to idle, as
@@ -254,8 +255,8 @@ static void egret_send_timeout_event(void *source, uint64_t data) {
     }
     LOG(2, "response unclaimed by host - transport reset to idle, parked for re-presentation");
     eg->resend_pending = true;
-    remove_event(eg->sched, &egret_resend_event, eg);
-    scheduler_new_cpu_event(eg->sched, &egret_resend_event, eg, 0, 0, (uint64_t)EGRET_RESEND_DELAY_NS);
+    remove_event(eg->sched, eg->ev_resend);
+    scheduler_new_cpu_event(eg->sched, eg->ev_resend, 0, 0, (uint64_t)EGRET_RESEND_DELAY_NS);
 }
 
 // Re-present a reaped response once the bus has settled: raise xcvrSes and
@@ -509,7 +510,7 @@ static void egret_tick_event(void *source, uint64_t data) {
         eg->tx_len = 2;
         egret_begin_send(eg);
     }
-    scheduler_new_cpu_event(eg->sched, &egret_tick_event, eg, 0, 0, (uint64_t)EGRET_TICK_NS);
+    scheduler_new_cpu_event(eg->sched, eg->ev_tick, 0, 0, (uint64_t)EGRET_TICK_NS);
 }
 
 // ADB auto-poll, as the host sees it (adb.h, and Cuda's cuda_adb_service):
@@ -534,7 +535,7 @@ static void egret_adb_service(egret_t *eg) {
         }
         return;
     }
-    adb_mcu_autopoll_arm(&eg->ap, eg->autopoll_enabled, eg->adb, eg->sched, eg->autopoll_ms, &egret_adb_talk_event, eg);
+    adb_mcu_autopoll_arm(&eg->ap, eg->autopoll_enabled, eg->adb, eg->sched, eg->autopoll_ms, eg->ev_adb_talk);
 }
 
 // The auto-poll Talk has completed: the reply is Egret's to pass on.
@@ -601,13 +602,13 @@ egret_t *egret_init(struct adb *adb, struct scheduler *sched) {
 
     // Register checkpointable event types, then arm the tick timer.
     if (eg->sched) {
-        scheduler_new_event_type(eg->sched, eg, "tick", &egret_tick_event);
-        scheduler_new_event_type(eg->sched, eg, "adb_talk", &egret_adb_talk_event);
-        scheduler_new_event_type(eg->sched, eg, "sendto", &egret_send_timeout_event);
-        scheduler_new_event_type(eg->sched, eg, "resend", &egret_resend_event);
+        eg->ev_tick = scheduler_new_event_type(eg->sched, eg, "tick", &egret_tick_event);
+        eg->ev_adb_talk = scheduler_new_event_type(eg->sched, eg, "adb_talk", &egret_adb_talk_event);
+        eg->ev_sendto = scheduler_new_event_type(eg->sched, eg, "sendto", &egret_send_timeout_event);
+        eg->ev_resend = scheduler_new_event_type(eg->sched, eg, "resend", &egret_resend_event);
         // The self-re-arming tick.  A restore's event queue replaces it with
         // the saved one (scheduler_restore_events).
-        scheduler_new_cpu_event(eg->sched, &egret_tick_event, eg, 0, 0, (uint64_t)EGRET_TICK_NS);
+        scheduler_new_cpu_event(eg->sched, eg->ev_tick, 0, 0, (uint64_t)EGRET_TICK_NS);
         // An auto-poll, abandonment watchdog or resend pending at checkpoint
         // time is restored with the queue as well; re-arming it here would
         // add a stale duplicate that could fire a later one early.

@@ -11,6 +11,7 @@
 #include "macroman.h"
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -22,8 +23,7 @@ uint64_t atalk_now_ns(void) {
 }
 void atalk_timer_init(struct atalk_conn *conn, atalk_timer_t *t, const char *event_name, atalk_timer_fn cb) {
     (void)conn;
-    (void)event_name;
-    t->cb = cb;
+    t->ev = stub_event_type(t, event_name, cb);
 }
 // The peer's handles of the process-level printer timers: one set here.
 static atalk_timer_t g_peer_timers[ATALK_PEER_TIMERS];

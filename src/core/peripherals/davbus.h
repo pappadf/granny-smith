@@ -60,6 +60,7 @@ typedef struct davbus {
 typedef struct davbus_host {
     davbus_t *regs; // the family's checkpointed register block
     struct scheduler *sched;
+    struct event_type *ev_tick; // its event types (scheduler handles)
     struct dbdma *dbdma;
     int out_chan; // the output DBDMA channel (8 on both controllers)
     // The input channel (9), when the family attaches it: the codec's

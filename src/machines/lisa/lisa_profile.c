@@ -87,6 +87,7 @@ struct lisa_profile {
     // Scheduler for the deferred read-completion event (NULL in the unit tests,
     // which drive the device API directly and want synchronous completion).
     struct scheduler *sched;
+    sched_event_t ev_complete; // its event types (scheduler handles)
 
     // Backing store: the shared base+delta image subsystem, opened with a
     // 532-byte block so each on-disk ProFile block (512 data + 20 inline tag)
@@ -281,8 +282,8 @@ void lisa_profile_portb(lisa_profile_t *pf, uint8_t portb) {
             // already fired during the handshake — without which it spins
             // forever (docs/internals/machines/lisa/profile.md).
             pro_enter(pf, PH_READ); // buffer already filled by pro_parse_command
-            remove_event(pf->sched, &pro_complete, pf); // coalesce any prior pending
-            scheduler_new_cpu_event(pf->sched, &pro_complete, pf, 0, PRO_READ_CYCLES, 0);
+            remove_event(pf->sched, pf->ev_complete); // coalesce any prior pending
+            scheduler_new_cpu_event(pf->sched, pf->ev_complete, 0, PRO_READ_CYCLES, 0);
         } else {
             // Every other handshake (state-$01 ready, write command/done): the
             // controller is ready immediately, so raise BSY synchronously.  The
@@ -368,7 +369,7 @@ void lisa_profile_reset(lisa_profile_t *pf) {
     if (!pf)
         return;
     if (pf->sched)
-        remove_event(pf->sched, &pro_complete, pf); // drop any in-flight read completion
+        remove_event(pf->sched, pf->ev_complete); // drop any in-flight read completion
     pro_reset_state(pf);
     LOG(2, "controller reset");
 }
@@ -390,7 +391,7 @@ image_t *lisa_profile_detach(lisa_profile_t *pf) {
     if (!pf || !pf->image)
         return NULL;
     if (pf->sched)
-        remove_event(pf->sched, &pro_complete, pf); // drop any in-flight read completion
+        remove_event(pf->sched, pf->ev_complete); // drop any in-flight read completion
     image_t *img = pf->image;
     pf->image = NULL;
     pf->nblocks = 0;
@@ -423,7 +424,7 @@ lisa_profile_t *lisa_profile_init(struct scheduler *scheduler) {
     // Register the deferred read-completion event so the scheduler saves/restores
     // a pending completion across checkpoints (mirrors lisa_fdc's "complete").
     if (scheduler)
-        scheduler_new_event_type(scheduler, pf, "complete", &pro_complete);
+        pf->ev_complete = scheduler_new_event_type(scheduler, pf, "complete", &pro_complete);
     return pf;
 }
 

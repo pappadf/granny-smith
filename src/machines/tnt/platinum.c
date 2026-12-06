@@ -331,7 +331,7 @@ static void plat_vbl_event(void *source, uint64_t data) {
         tnt_gc_set_source(p->gc, PLAT_INT_VBL, true);
     }
     p->vbl_armed = 1;
-    scheduler_new_cpu_event(p->fb.sched, plat_vbl_event, p, 0, 0, plat_frame_ns(p));
+    scheduler_new_cpu_event(p->fb.sched, p->ev_vbl, 0, 0, plat_frame_ns(p));
 }
 
 // Start the retrace clock once; it runs for the machine's lifetime (a reset
@@ -340,7 +340,7 @@ static void plat_vbl_arm(tnt_platinum_t *p) {
     if (p->vbl_armed)
         return;
     p->vbl_armed = 1;
-    scheduler_new_cpu_event(p->fb.sched, plat_vbl_event, p, 0, 0, plat_frame_ns(p));
+    scheduler_new_cpu_event(p->fb.sched, p->ev_vbl, 0, 0, plat_frame_ns(p));
 }
 
 // ============================================================
@@ -695,7 +695,7 @@ static void *plat_construct(struct object *self, const void *params, config_t *c
         free(p);
         return NULL;
     }
-    scheduler_new_event_type(p->fb.sched, p, "vbl", plat_vbl_event);
+    p->ev_vbl = scheduler_new_event_type(p->fb.sched, p, "vbl", plat_vbl_event);
     p->window = (memory_interface_t){.read_uint8 = plat_win_read8,
                                      .read_uint16 = plat_win_read16,
                                      .read_uint32 = plat_win_read32,

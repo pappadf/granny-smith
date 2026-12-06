@@ -128,7 +128,7 @@ static void awacs_arm(davbus_host_t *h) {
         return;
     w->tick_armed = 1;
     uint64_t ns = (uint64_t)AWACS_GRANT_FRAMES * 1000000000ull / awacs_rate(w);
-    scheduler_new_cpu_event(h->sched, awacs_tick_event, h, 0, 0, ns);
+    scheduler_new_cpu_event(h->sched, h->ev_tick, 0, 0, ns);
 }
 
 // The channel-8 port: accept up to the granted frame credit.  A short
@@ -385,7 +385,7 @@ static uint64_t davbus_snd_overruns(void *ctx) {
 // ============================================================
 
 void davbus_register_events(davbus_host_t *h) {
-    scheduler_new_event_type(h->sched, h, "tick", awacs_tick_event);
+    h->ev_tick = scheduler_new_event_type(h->sched, h, "tick", awacs_tick_event);
 }
 
 void davbus_reset(davbus_host_t *h) {

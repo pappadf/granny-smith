@@ -337,10 +337,9 @@ void atalk_timer_init(atalk_conn_t *c, atalk_timer_t *t, const char *event_name,
     GS_ASSERT(c && t && cb && c->scheduler);
     if (!c || !t || !cb || !c->scheduler)
         return;
-    t->cb = cb;
     // Host-side: the network's timers are not the guest's (a restore is a
     // server restart, with no transaction in flight)
-    scheduler_new_unsaved_event_type(c->scheduler, t, event_name, cb);
+    t->ev = scheduler_new_unsaved_event_type(c->scheduler, t, event_name, cb);
     for (int i = 0; i < c->num_timers; i++)
         if (c->timers[i] == t)
             return;
@@ -355,23 +354,25 @@ void atalk_timer_arm(atalk_timer_t *t, uint64_t data, uint64_t delay_ns) {
     scheduler_t *s = atalk_scheduler();
     if (!s || !t)
         return;
-    GS_ASSERT(t->cb); // a registration hook missed atalk_timer_init
+    GS_ASSERT(t->ev); // a registration hook missed atalk_timer_init
+    if (!t->ev)
+        return;
     if (delay_ns < ATALK_TIMER_MIN_NS)
         delay_ns = ATALK_TIMER_MIN_NS;
-    remove_event_by_data(s, t->cb, t, data);
-    scheduler_new_cpu_event(s, t->cb, t, data, 0, delay_ns);
+    remove_event_by_data(s, t->ev, data);
+    scheduler_new_cpu_event(s, t->ev, data, 0, delay_ns);
 }
 
 void atalk_timer_cancel(atalk_timer_t *t, uint64_t data) {
     scheduler_t *s = atalk_scheduler();
-    if (s && t && t->cb)
-        remove_event_by_data(s, t->cb, t, data);
+    if (s && t && t->ev)
+        remove_event_by_data(s, t->ev, data);
 }
 
 void atalk_timer_cancel_all(atalk_timer_t *t) {
     scheduler_t *s = atalk_scheduler();
-    if (s && t && t->cb)
-        remove_event(s, t->cb, t);
+    if (s && t && t->ev)
+        remove_event(s, t->ev);
 }
 
 atalk_timer_t *atalk_peer_timer(atalk_conn_t *c, atalk_peer_timer_t which) {
@@ -382,14 +383,15 @@ atalk_timer_t *atalk_plugged_timer(atalk_peer_timer_t which) {
     return atalk_peer_timer(g_net.plugged, which);
 }
 
-// Drop every pending event of the timers the connection registered: it is
-// coming off the cable.  The registrations stay with its scheduler, which
-// goes with its machine.
+// Drop every pending event of the timers the connection registered, and
+// their types: it is coming off the cable.
 static void atalk_timers_forget(atalk_conn_t *c) {
     if (!c->scheduler)
         return;
-    for (int i = 0; i < c->num_timers; i++)
+    for (int i = 0; i < c->num_timers; i++) {
         scheduler_forget_source(c->scheduler, c->timers[i]);
+        c->timers[i]->ev = NULL;
+    }
 }
 
 // The connection's checkpoint block -- all a machine checkpoint carries of

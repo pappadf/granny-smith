@@ -242,7 +242,7 @@ static void se30_trigger_vbl(se30_state_t *se30) {
     // long enough for a second CA1 pulse to deliver into Mac OS's
     // empty-queue panic path during the MAE→A/UX kernel handoff window
     // for some RTC values.
-    scheduler_new_cpu_event(cfg->scheduler, &se30_vbl_slot_deassert, se30, 0, 0, SE30_VBL_SLOT_IRQ_CYCLES);
+    scheduler_new_cpu_event(cfg->scheduler, se30->ev_vbl_slot_deassert, 0, 0, SE30_VBL_SLOT_IRQ_CYCLES);
 
     // The built-in card is slot $E on this machine, and the default GLUE path
     // ticks the bus; overriding trigger_vbl dropped that, so a card with an
@@ -266,7 +266,8 @@ static void se30_vbl_slot_deassert(void *context, uint64_t data) {
 // The board's own event: the end of the slot-$E vSync request
 // (machine.board's vbl_slot_deassert).
 static void se30_events(se30_state_t *se30) {
-    scheduler_new_event_type(se30->cfg->scheduler, se30, "vbl_slot_deassert", &se30_vbl_slot_deassert);
+    se30->ev_vbl_slot_deassert =
+        scheduler_new_event_type(se30->cfg->scheduler, se30, "vbl_slot_deassert", &se30_vbl_slot_deassert);
 }
 
 // Machine-ID straps: PA6 = 1 / PB3 = 0 (SE/30 signature); PB6 reports the

@@ -543,7 +543,7 @@ static void exec_block_move(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
         struct scheduler *sched = s->cfg ? s->cfg->scheduler : NULL;
         if (sched && !s->start_pending) {
             s->start_pending = true;
-            scheduler_new_cpu_event(sched, script_start_event, s, 0, 0, SYM825_YIELD_NS);
+            scheduler_new_cpu_event(sched, s->ev_script_start, 0, 0, SYM825_YIELD_NS);
         }
         LOG(4, "ch%d: DATA OUT armed but target not yet asking — waiting for REQ", s->channel);
         return;
@@ -620,7 +620,7 @@ static void sym53c8xx_arm_select_timeout(sym53c8xx_t *s) {
         select_timeout_event(s, 0);
         return;
     }
-    scheduler_new_cpu_event(sched, select_timeout_event, s, 0, 0, ns);
+    scheduler_new_cpu_event(sched, s->ev_select_timeout, 0, 0, ns);
 }
 
 // ============================================================
@@ -1149,7 +1149,7 @@ static void sym53c8xx_run(sym53c8xx_t *s) {
             s->running = false;
             if (!s->start_pending) {
                 s->start_pending = true;
-                scheduler_new_cpu_event(sched, script_start_event, s, 0, 0, SYM825_YIELD_NS);
+                scheduler_new_cpu_event(sched, s->ev_script_start, 0, 0, SYM825_YIELD_NS);
             }
             return;
         }
@@ -1242,7 +1242,7 @@ void sym53c8xx_start(sym53c8xx_t *s) {
     if (s->start_pending)
         return;
     s->start_pending = true;
-    scheduler_new_cpu_event(sched, script_start_event, s, 0, 0, SYM825_START_LATENCY_NS);
+    scheduler_new_cpu_event(sched, s->ev_script_start, 0, 0, SYM825_START_LATENCY_NS);
 }
 
 // ============================================================
@@ -1263,8 +1263,8 @@ void sym53c8xx_abort(sym53c8xx_t *s) {
     s->sist0_stacked = 0;
     s->sist1_stacked = 0;
     if (s->cfg && s->cfg->scheduler) {
-        remove_event(s->cfg->scheduler, select_timeout_event, s);
-        remove_event(s->cfg->scheduler, script_start_event, s);
+        remove_event(s->cfg->scheduler, s->ev_select_timeout);
+        remove_event(s->cfg->scheduler, s->ev_script_start);
     }
     sym53c8xx_raise_dma(s, SYM825_DSTAT_ABRT);
 }
@@ -1297,8 +1297,8 @@ void sym53c8xx_bus_reset(sym53c8xx_t *s) {
     s->sist0_stacked = 0;
     s->sist1_stacked = 0;
     if (s->cfg && s->cfg->scheduler) {
-        remove_event(s->cfg->scheduler, select_timeout_event, s);
-        remove_event(s->cfg->scheduler, script_start_event, s);
+        remove_event(s->cfg->scheduler, s->ev_select_timeout);
+        remove_event(s->cfg->scheduler, s->ev_script_start);
     }
     sym53c8xx_raise_scsi(s, SYM825_SIST0_RST, 0);
 }
@@ -1327,8 +1327,8 @@ void sym53c8xx_chip_reset(sym53c8xx_t *s) {
     s->select_timeout_armed = false;
     s->start_pending = false;
     if (s->cfg && s->cfg->scheduler) {
-        remove_event(s->cfg->scheduler, select_timeout_event, s);
-        remove_event(s->cfg->scheduler, script_start_event, s);
+        remove_event(s->cfg->scheduler, s->ev_select_timeout);
+        remove_event(s->cfg->scheduler, s->ev_script_start);
     }
     // The chip's own SCSI ID.  7 is the initiator convention on every SCSI
     // bus this repository models, and on this board it is what leaves ids
@@ -1358,8 +1358,8 @@ sym53c8xx_t *sym53c8xx_new(config_t *cfg, int channel) {
     // The selection time-out is a scheduled event: a checkpoint names it by
     // the chip's object and the event's name.
     if (cfg && cfg->scheduler) {
-        scheduler_new_event_type(cfg->scheduler, s, "select-timeout", select_timeout_event);
-        scheduler_new_event_type(cfg->scheduler, s, "script-start", script_start_event);
+        s->ev_select_timeout = scheduler_new_event_type(cfg->scheduler, s, "select-timeout", select_timeout_event);
+        s->ev_script_start = scheduler_new_event_type(cfg->scheduler, s, "script-start", script_start_event);
     }
     sym53c8xx_chip_reset(s);
     return s;
@@ -1391,8 +1391,8 @@ bool sym53c8xx_queue_consistent(void *ctx, char *why, size_t n) {
     const sym53c8xx_t *s = ctx;
     if (!s || !s->cfg || !s->cfg->scheduler)
         return true;
-    int starts = scheduler_count_events(s->cfg->scheduler, script_start_event, s);
-    int timeouts = scheduler_count_events(s->cfg->scheduler, select_timeout_event, s);
+    int starts = scheduler_count_events(s->cfg->scheduler, s->ev_script_start);
+    int timeouts = scheduler_count_events(s->cfg->scheduler, s->ev_select_timeout);
     if (starts == (s->start_pending ? 1 : 0) && timeouts == (s->select_timeout_armed ? 1 : 0))
         return true;
     snprintf(why, n, "%s: start_pending %d with %d script-start events, select_timeout_armed %d with %d select-timeout",

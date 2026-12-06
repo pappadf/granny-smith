@@ -68,31 +68,33 @@ void scsi_reset_pin(struct scsi *bus) {
 // to satisfy the linker and are never reached.
 struct scheduler;
 struct event;
-struct event *scheduler_new_cpu_event_ex(struct scheduler *scheduler, void (*cb)(void *, uint64_t), void *source,
-                                         uint64_t data, uint64_t cycles, uint64_t ns, bool periodic);
-struct event *scheduler_new_cpu_event_ex(struct scheduler *scheduler, void (*cb)(void *, uint64_t), void *source,
-                                         uint64_t data, uint64_t cycles, uint64_t ns, bool periodic) {
-    (void)scheduler, (void)cb, (void)source, (void)data, (void)cycles, (void)ns, (void)periodic;
+struct event_type;
+struct event *scheduler_new_cpu_event_ex(struct scheduler *scheduler, struct event_type *ev, uint64_t data,
+                                         uint64_t cycles, uint64_t ns, bool periodic);
+struct event *scheduler_new_cpu_event_ex(struct scheduler *scheduler, struct event_type *ev, uint64_t data,
+                                         uint64_t cycles, uint64_t ns, bool periodic) {
+    (void)scheduler, (void)ev, (void)data, (void)cycles, (void)ns, (void)periodic;
     return 0;
 }
-int scheduler_count_events(const struct scheduler *s, void (*cb)(void *, uint64_t), const void *source);
-int scheduler_count_events(const struct scheduler *s, void (*cb)(void *, uint64_t), const void *source) {
-    (void)s, (void)cb, (void)source;
+int scheduler_count_events(const struct scheduler *s, struct event_type *ev);
+int scheduler_count_events(const struct scheduler *s, struct event_type *ev) {
+    (void)s, (void)ev;
     return 0;
 }
-void remove_event(struct scheduler *scheduler, void (*cb)(void *, uint64_t), void *source);
-void remove_event(struct scheduler *scheduler, void (*cb)(void *, uint64_t), void *source) {
-    (void)scheduler, (void)cb, (void)source;
+void remove_event(struct scheduler *scheduler, struct event_type *ev);
+void remove_event(struct scheduler *scheduler, struct event_type *ev) {
+    (void)scheduler, (void)ev;
 }
 void scheduler_forget_source(struct scheduler *scheduler, void *source);
 void scheduler_forget_source(struct scheduler *scheduler, void *source) {
     (void)scheduler, (void)source;
 }
-void scheduler_new_event_type(struct scheduler *scheduler, void *source, const char *event_name,
-                              void (*cb)(void *, uint64_t));
-void scheduler_new_event_type(struct scheduler *scheduler, void *source, const char *event_name,
-                              void (*cb)(void *, uint64_t)) {
+struct event_type *scheduler_new_event_type(struct scheduler *scheduler, void *source, const char *event_name,
+                                            void (*cb)(void *, uint64_t));
+struct event_type *scheduler_new_event_type(struct scheduler *scheduler, void *source, const char *event_name,
+                                            void (*cb)(void *, uint64_t)) {
     (void)scheduler, (void)source, (void)event_name, (void)cb;
+    return 0;
 }
 struct object;
 void scheduler_set_source_object(struct scheduler *scheduler, const void *source, struct object *object);

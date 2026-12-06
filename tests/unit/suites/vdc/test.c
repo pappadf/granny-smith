@@ -34,6 +34,7 @@
 
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -65,8 +66,12 @@ static struct {
 } s_events[MAX_EVENTS];
 static int s_event_count;
 
-event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, event_callback_t callback, void *source, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_t data, uint64_t cycles, uint64_t ns,
+                                    bool periodic) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)periodic;
     (void)sch;
     (void)data;
@@ -83,14 +88,20 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, event_callback_t callback,
     }
     return NULL;
 }
-bool has_event(scheduler_t *sch, event_callback_t callback) {
+bool has_event(scheduler_t *sch, sched_event_t ev_) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
     (void)sch;
     for (int i = 0; i < s_event_count; i++)
         if (s_events[i].cb == (void (*)(void *, uint64_t))callback)
             return true;
     return false;
 }
-void remove_event(scheduler_t *sch, event_callback_t callback, void *source) {
+void remove_event(scheduler_t *sch, sched_event_t ev_) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)sch;
     (void)callback;
     (void)source;
@@ -99,11 +110,12 @@ void scheduler_forget_source(scheduler_t *sch, void *source) {
     (void)sch;
     (void)source;
 }
-void scheduler_new_event_type(scheduler_t *sch, void *source, const char *name, event_callback_t callback) {
+sched_event_t scheduler_new_event_type(scheduler_t *sch, void *source, const char *name, event_callback_t callback) {
     (void)sch;
     (void)source;
     (void)name;
     (void)callback;
+    return stub_event_type(source, name, callback);
 }
 
 // Fire every event recorded for `source` once (the vdc field event).
@@ -632,7 +644,9 @@ int main(void) {
     av_civic_connect(s_st.civic, (av_psc_t *)&s_st, s_st.vdc);
     av_civic_power_on(s_st.civic);
     av_videoin_class.life->power_on(s_st.vdc); // the field clock runs
-    s_st.cuda = cuda_init(NULL, NULL, /*mode3_clock=*/false);
+    // Any non-NULL scheduler: Cuda registers its event types with it (the
+    // stubs above), which the tests fire by hand
+    s_st.cuda = cuda_init(NULL, (struct scheduler *)&s_cfg, /*mode3_clock=*/false);
     ASSERT_TRUE(s_st.cuda != NULL);
     line_connect(cuda_treq(s_st.cuda), treq_in, NULL, NULL);
     pulse_connect(cuda_sr_out(s_st.cuda), sr_in, NULL);

@@ -232,7 +232,7 @@ static void ppc_dec_event(void *source, uint64_t data) {
 void ppc_dec_arm(ppc_t *p) {
     if (!p->tick_mul || !p->scheduler)
         return;
-    remove_event(p->scheduler, ppc_dec_event, p);
+    remove_event(p->scheduler, p->ev_dec);
     uint32_t dec = ppc_dec_now(p);
     // Ticks until the sign transition: a non-negative DEC crosses below zero
     // after floor(dec/units_per_tick)+1 ticks; an already-negative DEC
@@ -245,7 +245,7 @@ void ppc_dec_arm(ppc_t *p) {
         ticks_until = (((uint64_t)dec + 0x100000000ull) >> shift) + 1u;
     // ticks→cycles, rounded up so the event never fires early.
     uint64_t cycles = (ticks_until * p->tick_div + p->tick_mul - 1) / p->tick_mul;
-    scheduler_new_cpu_event(p->scheduler, ppc_dec_event, p, 0, cycles, 0);
+    scheduler_new_cpu_event(p->scheduler, p->ev_dec, 0, cycles, 0);
 }
 
 void ppc_bind_time(ppc_t *p, struct scheduler *s, uint32_t freq_hz, uint32_t tick_hz) {
@@ -259,7 +259,7 @@ void ppc_bind_time(ppc_t *p, struct scheduler *s, uint32_t freq_hz, uint32_t tic
     p->scheduler = s;
     p->tick_mul = tick_hz / a;
     p->tick_div = freq_hz / a;
-    scheduler_new_event_type(s, p, "dec", ppc_dec_event);
+    p->ev_dec = scheduler_new_event_type(s, p, "dec", ppc_dec_event);
     // No rebase: the stored base ticks are in the scheduler-cycle-derived
     // tick domain, which checkpoint restore reproduces exactly (cold init
     // starts both at zero).  Only the expiry event needs re-arming.
@@ -760,6 +760,7 @@ void ppc_reset(ppc_t *p) {
     // the timebase freezes, and the first firmware delay loop after the
     // reset spins forever with the machine apparently alive.
     struct scheduler *keep_sched = p->scheduler;
+    sched_event_t keep_ev_dec = p->ev_dec;
     uint32_t keep_tick_mul = p->tick_mul, keep_tick_div = p->tick_div;
     memset(p, 0, sizeof(*p));
     p->cpu_object = keep_cpu;
@@ -769,6 +770,7 @@ void ppc_reset(ppc_t *p) {
     p->reset_pvr = keep_pvr;
     p->reset_hid1 = keep_hid1;
     p->scheduler = keep_sched;
+    p->ev_dec = keep_ev_dec;
     p->tick_mul = keep_tick_mul;
     p->tick_div = keep_tick_div;
     // Both counters restart from NOW rather than from tick zero: they are

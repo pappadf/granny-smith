@@ -266,6 +266,7 @@ struct adb {
     via_sr_link_t host;
     line_t int_line;
     struct scheduler *scheduler;
+    sched_event_t ev_deliver, ev_shift_done, ev_idle_talk; // its event types (scheduler handles)
     // Fired when a device gets new data (adb_data)
     pulse_t data;
     struct object *object, *bus_object; // the transceiver's node and its bus's, once attached
@@ -1206,12 +1207,12 @@ static void xcvr_idle_talk(adb_t *adb) {
     uint64_t wait = adb_poll_wait_ns(now, adb->idle_talk_start_ns, ADB_POLL_PERIOD_NS);
     adb->idle_talk_start_ns = now + (double)wait;
     adb->idle_talk_pending = true;
-    scheduler_new_cpu_event(adb->scheduler, &adb_idle_talk_event, adb, 0, 0, wait + adb_talk_ns(bytes));
+    scheduler_new_cpu_event(adb->scheduler, adb->ev_idle_talk, 0, 0, wait + adb_talk_ns(bytes));
 }
 
 // Cancel a scheduled idle Talk: the ROM started a transaction of its own.
 static void xcvr_cancel_idle_talk(adb_t *adb) {
-    remove_event(adb->scheduler, &adb_idle_talk_event, adb);
+    remove_event(adb->scheduler, adb->ev_idle_talk);
     adb->idle_talk_pending = false;
 }
 
@@ -1338,13 +1339,13 @@ adb_t *adb_init(struct scheduler *scheduler) {
     adb->scheduler = scheduler;
 
     // Register the deferred delivery event type for checkpoint save/restore
-    scheduler_new_event_type(scheduler, adb, "deliver", &adb_deliver_next_byte_deferred);
+    adb->ev_deliver = scheduler_new_event_type(scheduler, adb, "deliver", &adb_deliver_next_byte_deferred);
 
     // Register the shift-complete event type (command/Listen byte completion)
-    scheduler_new_event_type(scheduler, adb, "shift_done", &adb_shift_complete_deferred);
+    adb->ev_shift_done = scheduler_new_event_type(scheduler, adb, "shift_done", &adb_shift_complete_deferred);
 
     // Register the auto-poll event type (IDLE-state Talk R0 repetition)
-    scheduler_new_event_type(scheduler, adb, "idle_talk", &adb_idle_talk_event);
+    adb->ev_idle_talk = scheduler_new_event_type(scheduler, adb, "idle_talk", &adb_idle_talk_event);
 
     // Set device register 3 defaults and clear all queues/deltas
     adb_reset(adb);
@@ -1377,8 +1378,8 @@ void adb_load(adb_t *adb, checkpoint_t *checkpoint) {
 static void adb_transceiver_reset(adb_t *adb) {
     if (!adb)
         return;
-    remove_event(adb->scheduler, &adb_deliver_next_byte_deferred, adb);
-    remove_event(adb->scheduler, &adb_shift_complete_deferred, adb);
+    remove_event(adb->scheduler, adb->ev_deliver);
+    remove_event(adb->scheduler, adb->ev_shift_done);
     xcvr_cancel_idle_talk(adb);
     adb->state = ADB_STATE_IDLE;
     adb->listen_active = false;
@@ -1481,10 +1482,10 @@ void adb_port_b_output(adb_t *adb, uint8_t value) {
         // transaction, then schedule a deferred completion event that fires
         // IFR_SR well after the VBL handler has finished setting up ADB state
         // machine callbacks.
-        remove_event(adb->scheduler, &adb_deliver_next_byte_deferred, adb);
-        remove_event(adb->scheduler, &adb_shift_complete_deferred, adb);
+        remove_event(adb->scheduler, adb->ev_deliver);
+        remove_event(adb->scheduler, adb->ev_shift_done);
         xcvr_cancel_idle_talk(adb);
-        scheduler_new_cpu_event(adb->scheduler, &adb_shift_complete_deferred, adb, 0, 0, ADB_SHIFT_DELAY);
+        scheduler_new_cpu_event(adb->scheduler, adb->ev_shift_done, 0, 0, ADB_SHIFT_DELAY);
         break;
 
     case ADB_STATE_EVEN:
@@ -1500,16 +1501,16 @@ void adb_port_b_output(adb_t *adb, uint8_t value) {
                 adb->listen_active = false;
                 apply_listen_data(adb);
             }
-            remove_event(adb->scheduler, &adb_shift_complete_deferred, adb);
-            scheduler_new_cpu_event(adb->scheduler, &adb_shift_complete_deferred, adb, 0, 0, ADB_SHIFT_DELAY);
+            remove_event(adb->scheduler, adb->ev_shift_done);
+            scheduler_new_cpu_event(adb->scheduler, adb->ev_shift_done, 0, 0, ADB_SHIFT_DELAY);
         } else {
             // Reply phase: schedule delivery of the next reply byte after a
             // realistic ADB bus delay.  The delivery is deferred so the current
             // SR interrupt handler can finish and RTE before the next IFR_SR
             // fires.  Without this delay the ROM's ADB state machine reads
             // uninitialised callback pointers (BUG-003).
-            remove_event(adb->scheduler, &adb_deliver_next_byte_deferred, adb);
-            scheduler_new_cpu_event(adb->scheduler, &adb_deliver_next_byte_deferred, adb, 0, 0, ADB_BYTE_DELAY);
+            remove_event(adb->scheduler, adb->ev_deliver);
+            scheduler_new_cpu_event(adb->scheduler, adb->ev_deliver, 0, 0, ADB_BYTE_DELAY);
         }
         break;
 
@@ -1523,8 +1524,8 @@ void adb_port_b_output(adb_t *adb, uint8_t value) {
         // fetching reply data (aborted Talk during SRQ scan), a pending
         // shift_complete_deferred would fire spuriously and confuse the ROM's
         // ADB state machine, preventing subsequent auto-polls from working.
-        remove_event(adb->scheduler, &adb_shift_complete_deferred, adb);
-        remove_event(adb->scheduler, &adb_deliver_next_byte_deferred, adb);
+        remove_event(adb->scheduler, adb->ev_shift_done);
+        remove_event(adb->scheduler, adb->ev_deliver);
         //
         // Detect aborted Talk: if a reply was prepared (reply_len > 0) but no
         // bytes were fetched by the ROM (reply_index == 0 and no dummy sent),

@@ -100,6 +100,7 @@ typedef struct new_age {
     // --- pointers / callbacks (not checkpointed; new_age_bind) ---
     struct floppy *fd;
     struct scheduler *sched;
+    struct event_type *ev_engine, *ev_poll; // its event types (scheduler handles)
     new_age_backend_t be;
 } new_age_t;
 

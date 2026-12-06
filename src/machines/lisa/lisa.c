@@ -73,6 +73,7 @@ typedef struct lisa_via_port {
 // names.
 typedef struct lisa_state {
     config_t *cfg; // the machine the board is (its lifecycle's way back)
+    sched_event_t ev_vbl_off, ev_nmi_off; // its event types (scheduler handles)
     via_t *via1; // keyboard / COPS / floppy FDIR
     via_t *via2; // parallel port (ProFile) / contrast
     scc_t *scc; // serial ports
@@ -337,7 +338,7 @@ static void lisa_parity_nmi(void *ctx, bool active) {
     config_t *cfg = ls->cfg;
     if (active) {
         lisa_update_ipl(cfg, 7, true);
-        scheduler_new_cpu_event(cfg->scheduler, &lisa_nmi_off, ls, 0, 40, 0);
+        scheduler_new_cpu_event(cfg->scheduler, ls->ev_nmi_off, 0, 40, 0);
     } else {
         lisa_update_ipl(cfg, 7, false);
     }
@@ -1342,8 +1343,8 @@ static void *lisa_board_build_construct(struct object *self, const void *params,
         return NULL;
     }
     ls->cfg = cfg;
-    scheduler_new_event_type(cfg->scheduler, ls, "vbl_off", &lisa_vbl_off);
-    scheduler_new_event_type(cfg->scheduler, ls, "nmi_off", &lisa_nmi_off);
+    ls->ev_vbl_off = scheduler_new_event_type(cfg->scheduler, ls, "vbl_off", &lisa_vbl_off);
+    ls->ev_nmi_off = scheduler_new_event_type(cfg->scheduler, ls, "nmi_off", &lisa_nmi_off);
     return ls;
 }
 static void lisa_board_build_destroy(void *state, config_t *cfg) {

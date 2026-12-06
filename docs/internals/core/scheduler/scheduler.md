@@ -493,10 +493,14 @@ planned.
 ## 5. Scheduling an event
 
 ```c
-event_t *scheduler_new_cpu_event(scheduler, callback, source, data, cycles, ns);
+sched_event_t ev = scheduler_new_event_type(scheduler, source, "name", callback); // in construct
+event_t *scheduler_new_cpu_event(scheduler, ev, data, cycles, ns);
 ```
 
-Exactly one of `cycles` or `ns` must be non-zero
+An event type is registered once, by its owner, as (source, event name,
+callback); registration returns a handle (`sched_event_t`) that the owner keeps
+in its state.  Posting, cancelling and asking whether an event is pending all
+take the handle, so none of them searches the type table.  Exactly one of `cycles` or `ns` must be non-zero
 ([scheduler.c](../../../../src/core/scheduler/scheduler.c)); a delay in `ns` is converted to
 cycles at the machine frequency (§2), a sub-cycle delay rounding up to one cycle. The pipeline
 ([scheduler.c:749-764](../../../../src/core/scheduler/scheduler.c#L749)):
@@ -518,17 +522,17 @@ relative to an accurate baseline — not to the stale `s->cpu_cycles`.
 
 ### 5.1 Event removal
 
-- `remove_event(s, callback, source)` — remove every event matching `callback` and
-  `source` (pass `source = NULL` to match any source).
-- `remove_event_by_data(s, callback, source, data)` — as above but also match `data`.
-- `has_event(s, callback)` — check whether any event with that callback is scheduled.
+- `remove_event(s, ev)` — remove every pending event of type `ev`.
+- `remove_event_by_data(s, ev, data)` — as above but also match `data`.
+- `has_event(s, ev)` — whether an event of type `ev` is pending.  It is asked of a
+  handle, so two instances of one device class never see each other's events.
 
 Both remove variants share one body and walk the full list; removing an event is `O(n)`,
 and so is `has_event` — deliberately, since the queue is a handful of entries deep.
 
 ### 5.2 Periodic events
 
-`scheduler_new_cpu_event` takes an optional seventh argument, `periodic`: the event
+`scheduler_new_cpu_event` takes an optional sixth argument, `periodic`: the event
 then re-arms itself inside the scheduler at `timestamp + interval` (the interval it
 was armed with, in cycles) until something cancels it. Two details are load-bearing
 ([scheduler.c, `process_event_queue`](../../../../src/core/scheduler/scheduler.c)):
@@ -1079,11 +1083,9 @@ Two parts are written:
    checkpoint-format change.
 2. **Event queue** — each event is converted to a checkpoint-friendly form
    (`event_as_checkpoint_t`) with `source_name` and `event_name` strings instead of
-   raw pointers. The strings are looked up in the `event_types` registry, which must
-   have been populated by device code via `scheduler_new_event_type`.
-
-Events with no registered type cause a save-time assertion failure. This is the
-mechanism that forces every device scheduling events to declare them by name.
+   raw pointers. The strings come from the event's type, which device code
+   registered with `scheduler_new_event_type`: an event cannot be posted
+   without a type, so every device scheduling events declares them by name.
 
 Each type carries a **saved** bit, fixed at registration.  A type registered
 with `scheduler_new_unsaved_event_type` is never in a checkpoint: its pending
@@ -1122,8 +1124,8 @@ pending.
 
 - It is matched by `(source path, event_name)` against the live `event_types`
   registry.
-- A live `event_t` is allocated, populated with the resolved `source` and
-  `callback` pointers, and inserted into `cpu_events` via `insert_event_queue`.
+- A live `event_t` is allocated, pointed at the resolved type, and inserted into
+  `cpu_events` via `insert_event_queue`.
 
 An event whose type no source registered, or whose time is already past, fails
 the restore: the checkpoint is flagged and the build is discarded; the running
