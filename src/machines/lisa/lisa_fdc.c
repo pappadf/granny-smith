@@ -682,6 +682,11 @@ lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb,
     return fdc;
 }
 
+void lisa_fdc_set_fdir(lisa_fdc_t *fdc, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx) {
+    fdc->fdir_cb = fdir_cb;
+    fdc->fdir_ctx = fdir_ctx;
+}
+
 // Load a saved FDC over one as built: exactly what lisa_fdc_checkpoint
 // wrote, in the same order.  The diskette that was in the drive is resolved
 // in the restored image list (the FDC does not own images -- the tracked

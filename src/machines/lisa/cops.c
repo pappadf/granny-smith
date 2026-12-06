@@ -689,6 +689,10 @@ cops_t *cops_init(via_t *via1, struct scheduler *scheduler) {
     return c;
 }
 
+void cops_set_via(cops_t *c, via_t *via1) {
+    c->via1 = via1;
+}
+
 // A fresh machine: start the free-running CRDY (PB6) toggle from ready
 // (low).  A restore does not run this: the scheduler's checkpointed queue
 // brings back this source's crdy, pump and mouse events, matching the

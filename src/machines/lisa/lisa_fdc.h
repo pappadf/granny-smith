@@ -47,6 +47,8 @@ typedef void (*lisa_fdc_fdir_fn)(void *ctx, bool asserted);
 // (NULL on a cold build).
 lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx,
                           const struct image_list *images);
+// Connect the FDIR line (lisa_fdc_init's fdir_cb/fdir_ctx) once the board is built.
+void lisa_fdc_set_fdir(lisa_fdc_t *fdc, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx);
 // Load a saved FDC over one as built (lisa_fdc_checkpoint's block).
 void lisa_fdc_load(lisa_fdc_t *fdc, checkpoint_t *cp);
 // Set the disk-controller ROM id ($FCC031) the boot ROM reads to detect the

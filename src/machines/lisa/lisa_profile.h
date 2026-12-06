@@ -43,6 +43,8 @@ typedef void (*lisa_profile_bsy_fn)(void *ctx, bool busy);
 // machine's restored image list).
 lisa_profile_t *lisa_profile_init(struct scheduler *scheduler, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx,
                                   const struct image_list *images);
+// Connect the BSY line (lisa_profile_init's bsy_cb/bsy_ctx) once the board is built.
+void lisa_profile_set_bsy(lisa_profile_t *pf, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx);
 // Load a saved ProFile over one as built (lisa_profile_checkpoint's block).
 void lisa_profile_load(lisa_profile_t *pf, checkpoint_t *cp);
 void lisa_profile_delete(lisa_profile_t *pf);

@@ -515,16 +515,6 @@ void cpu_attach_mmu(cpu_t *cpu, void *mmu) {
         object_attach(cpu->cpu_object, cpu->mmu_object);
 }
 
-// Bind a `cpu.mmu` child of an MMU kind this file does not model (the Lisa's
-// segment MMU), so every MMU is reached at the same path.  Idempotent.
-void cpu_attach_mmu_node(cpu_t *cpu, const class_desc_t *cls, void *data) {
-    if (!cpu || !cpu->cpu_object || !cls || cpu->mmu_object)
-        return;
-    cpu->mmu_object = object_new(cls, data, "mmu");
-    if (cpu->mmu_object)
-        object_attach(cpu->cpu_object, cpu->mmu_object);
-}
-
 // Free resources associated with a CPU instance
 void cpu_delete(cpu_t *cpu) {
     if (!cpu)

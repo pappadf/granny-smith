@@ -84,10 +84,15 @@ bool lisa_mmu_translate(lisa_mmu_t *m, uint32_t addr, bool supervisor, uint32_t 
 void lisa_mmu_debug_translate(lisa_mmu_t *m, uint32_t addr, bool supervisor, int ctx, mmu_xlate_t *x,
                               mmu_trace_t *trace);
 
-// Put this MMU in the object model as `machine.cpu.mmu`, the node every MMU
-// kind has (its translate/peek answer as the 68K and PowerPC ones do).
-struct cpu;
-void lisa_mmu_attach_object(lisa_mmu_t *m, struct cpu *cpu);
+// The MMU as the build engine makes it (machine_build.h): the board's `mmu`
+// (machine.board.mmu), over the machine's memory map, a part of the
+// checkpoint by its path.  Its translate/walk/map/peek answer as every other
+// MMU kind's do.
+typedef struct lisa_mmu_params {
+    bool ram_high; // lisa_mmu_init's ram_high: the Lisa 2's layout, not the Macintosh XL's
+} lisa_mmu_params_t;
+struct class_desc;
+extern const struct class_desc lisa_mmu_class;
 
 // Save / restore descriptor RAM + latches (checkpoint parity).
 void lisa_mmu_checkpoint(lisa_mmu_t *m, checkpoint_t *cp);

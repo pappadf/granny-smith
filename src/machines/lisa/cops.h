@@ -31,8 +31,10 @@ typedef struct cops cops_t;
 
 // === Lifecycle =============================================================
 
-// Create the COPS attached to VIA1.  Drives CRDY (PB6) low (ready) immediately.
+// Create the COPS attached to VIA1 (NULL: connected later, cops_set_via).
 cops_t *cops_init(struct via *via1, struct scheduler *scheduler);
+// Connect the COPS to VIA1, whose port A and B it talks through.
+void cops_set_via(cops_t *c, struct via *via1);
 // A fresh machine's COPS: CRDY ready and toggling.
 void cops_power_on(cops_t *c);
 // Load a saved COPS over one as built (cops_checkpoint's block).

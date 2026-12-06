@@ -422,6 +422,11 @@ lisa_profile_t *lisa_profile_init(struct scheduler *scheduler, lisa_profile_bsy_
     return pf;
 }
 
+void lisa_profile_set_bsy(lisa_profile_t *pf, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx) {
+    pf->bsy_cb = bsy_cb;
+    pf->bsy_ctx = bsy_ctx;
+}
+
 // Load a saved ProFile over one as built: lisa_profile_checkpoint wrote which
 // of the machine's restored images was attached (the images part carries its
 // content, at its 532-byte block: the kind it was saved as).

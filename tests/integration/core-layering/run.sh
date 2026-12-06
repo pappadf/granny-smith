@@ -92,6 +92,7 @@ iosb_class
 irq_router_class
 iw_printer_class
 keyboard_object_class
+lisa_mmu_class
 memory_class
 mouse_object_class
 oss_class

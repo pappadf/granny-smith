@@ -32,6 +32,7 @@
 #include "memory.h"
 #include "object.h"
 #include "scheduler.h"
+#include "system_internal.h" // config_t, the machine a construct builds into
 
 #include "log.h"
 #include <stdlib.h>
@@ -1037,7 +1038,7 @@ bool lisa_mmu_debug_write(uint32_t addr, unsigned size, bool supervisor, uint32_
     return true;
 }
 
-// === Object model: machine.cpu.mmu on the Lisa ==============================
+// === Object model: machine.board.mmu on the Lisa ============================
 //
 // The segment MMU is real hardware with its own translation; before this node
 // it had no object at all and the debugger showed every address as mapped to
@@ -1303,13 +1304,46 @@ static const member_t lisa_mmu_members[] = {
      .method = {.args = lisa_peek_args, .nargs = DEBUG_MMU_PEEK_NARGS + 1, .result = VK_UINT, .fn = lisa_method_peek}},
 };
 
-static const class_desc_t lisa_mmu_class = {
+// The MMU's block: descriptor RAM and latches, saved and loaded over the MMU
+// as built.
+static void lisa_mmu_life_save(void *self, checkpoint_t *cp) {
+    lisa_mmu_checkpoint((lisa_mmu_t *)self, cp);
+}
+static void lisa_mmu_life_load(void *self, checkpoint_t *cp) {
+    lisa_mmu_checkpoint_restore((lisa_mmu_t *)self, cp);
+}
+static const object_life_t lisa_mmu_life = {.save = lisa_mmu_life_save, .load = lisa_mmu_life_load};
+
+// Built by the engine (machine_build.h): the MMU over the flat RAM and ROM
+// the memory map allocated (ROM already in place), installed as the memory
+// map's translation authority and clocked by the scheduler for its retrace
+// bit.  The board connects its I/O devices and its interrupts.
+static void *lisa_mmu_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    const lisa_mmu_params_t *p = params;
+    memory_map_t *mem = cfg->memory_map;
+    lisa_mmu_t *m = lisa_mmu_init(ram_native_pointer(mem, 0), memory_ram_size(mem), (uint8_t *)memory_rom_bytes(mem),
+                                  memory_rom_size(mem), p->ram_high);
+    if (!m)
+        return NULL;
+    memory_map_set_lisa_mmu(mem, m); // the slow path's g_lisa_mmu
+    lisa_mmu_set_clock(m, cfg->scheduler); // cycle source for the retrace status bit
+    return m;
+}
+static void lisa_mmu_build_destroy(void *state, struct config *cfg) {
+    if (cfg->memory_map)
+        memory_map_set_lisa_mmu(cfg->memory_map, NULL);
+    lisa_mmu_delete(state);
+}
+static const object_build_ops_t lisa_mmu_build = {.construct = lisa_mmu_build_construct,
+                                                  .destroy = lisa_mmu_build_destroy};
+
+const class_desc_t lisa_mmu_class = {
+    .build = &lisa_mmu_build,
+    .params_size = sizeof(lisa_mmu_params_t),
+    .life = &lisa_mmu_life,
     .name = "lisa_mmu",
     .doc = "The Lisa's segment MMU: setup latch, context; translate, walk, map, descriptor and peek",
     .members = lisa_mmu_members,
     .n_members = sizeof(lisa_mmu_members) / sizeof(lisa_mmu_members[0]),
 };
-
-void lisa_mmu_attach_object(lisa_mmu_t *m, struct cpu *cpu) {
-    cpu_attach_mmu_node(cpu, &lisa_mmu_class, m);
-}
