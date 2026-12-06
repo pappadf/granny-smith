@@ -153,6 +153,9 @@ static void rbv_video_apply_clut_window(rbv_video_priv_t *p) {
 
 // === Card vtable ============================================================
 
+// Point the card's framebuffer at a window into main RAM (defined below).
+static void rbv_video_take_framebuffer(nubus_card_t *card, uint8_t *aperture, uint32_t screen_offset);
+
 static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts) {
     rbv_video_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
@@ -208,7 +211,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     // RAM block then holds the live one.
     const nubus_slot_decl_t *decl = card->decl;
     if (decl && decl->fb_in_ram)
-        builtin_rbv_video_set_framebuffer(card, ram_native_pointer(cfg->memory_map, 0), 0, /*blank*/ true);
+        rbv_video_take_framebuffer(card, ram_native_pointer(cfg->memory_map, 0), 0);
     return 0;
 }
 
@@ -249,7 +252,7 @@ static display_t *card_display(nubus_card_t *card) {
 }
 
 // The guest physical address of the first displayed byte.  Once the machine
-// has handed over Bank A (builtin_rbv_video_set_framebuffer) the raster is
+// has handed over Bank A (rbv_video_take_framebuffer) the raster is
 // main RAM from physical 0, so Mac OS's screen at the bottom of RAM reads 0
 // here -- the same as before the hand-over, when the private buffer is in no
 // guest memory at all.
@@ -313,9 +316,9 @@ static const nubus_card_ops_t builtin_rbv_video_ops = {
     .checkpoint_restore = card_checkpoint_restore,
 };
 
-// === Machine-facing hooks ===================================================
+// === The frame buffer in main RAM ==========================================
 
-void builtin_rbv_video_set_framebuffer(nubus_card_t *card, uint8_t *aperture, uint32_t screen_offset, bool blank) {
+static void rbv_video_take_framebuffer(nubus_card_t *card, uint8_t *aperture, uint32_t screen_offset) {
     rbv_video_priv_t *p = card ? card->priv : NULL;
     if (!p || !aperture)
         return;
@@ -337,10 +340,11 @@ void builtin_rbv_video_set_framebuffer(nubus_card_t *card, uint8_t *aperture, ui
     // only before the guest has run; the ROM's RAM test writes and reads back
     // its own patterns over this either way.  A restore's RAM block, loaded
     // after the build, holds the live screen.
-    if (blank)
-        display_blank_raster(&p->display);
+    display_blank_raster(&p->display);
     p->display.fb_dirty = true;
 }
+
+// === Machine-facing hooks ===================================================
 
 // RvMonP bit 6 (RvVIDOff).  The RBV decoded this bit, logged it and threw it
 // away, so the descriptor kept scanning out the framebuffer while the guest

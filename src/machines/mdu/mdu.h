@@ -14,7 +14,6 @@
 #ifndef GS_MACHINES_MDU_MDU_H
 #define GS_MACHINES_MDU_MDU_H
 
-#include "checkpoint.h"
 #include "machine_profile.h" // machine_substrate_t
 #include "rbv_board.h"
 #include "system_internal.h"

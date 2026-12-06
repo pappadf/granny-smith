@@ -15,7 +15,6 @@
 #ifndef GS_MACHINES_MDU_RBV_BOARD_H
 #define GS_MACHINES_MDU_RBV_BOARD_H
 
-#include "checkpoint.h"
 #include "rbv.h" // rbv_variant_t
 #include "system_internal.h"
 
