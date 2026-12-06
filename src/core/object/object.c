@@ -83,10 +83,11 @@ void object_set_meta(struct object *o, struct object *meta) {
 }
 
 // Root class until the process creates the root with its own
-// (object_root_create): namespace-only, for the unit suites that build a
-// tree without the process bootstrap.
+// (object_root_create, root.c's `emu`): namespace-only, for the unit suites
+// that build a tree without the process bootstrap.  A class of its own name:
+// one class name is one member set.
 static const class_desc_t emu_root_class_default = {
-    .name = "emu",
+    .name = "emu_bare",
     .members = NULL,
     .n_members = 0,
 };
