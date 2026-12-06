@@ -670,23 +670,14 @@ static DEF_GETTER(lisa_fd_drive_present) {
     return val_bool(fd && fd->fdc && lisa_fdc_disk_present(fd->fdc));
 }
 
-// The diskette's image node (image_class.h).  The image outlives an eject
-// (the controller keeps it for a reinsert), so only a clamped disk has one
-// here.
+// The diskette's image node (image_class.h): only a clamped disk has one.
 static image_t *lisa_fd_node_image(void *dev, unsigned slot) {
     (void)slot;
     lisa_floppy_t *fd = dev;
     return (fd && fd->fdc && lisa_fdc_disk_present(fd->fdc)) ? lisa_fdc_image(fd->fdc) : NULL;
 }
-static int lisa_fd_node_eject(void *dev, unsigned slot) {
-    (void)slot;
-    lisa_floppy_t *fd = dev;
-    if (!lisa_fd_node_image(fd, MEDIA_BUS_FLOPPY))
-        return IMAGE_EJECT_EMPTY;
-    lisa_fdc_eject(fd->fdc);
-    return IMAGE_EJECT_OK;
-}
-static const image_node_ops_t lisa_fd_image_ops = {.image = lisa_fd_node_image, .eject = lisa_fd_node_eject};
+
+static const image_node_ops_t lisa_fd_image_ops = {.image = lisa_fd_node_image};
 
 // `image` child of the drive: present only when loaded.
 static struct object *lisa_fd_image_lookup(struct object *self, const char *name) {
@@ -695,8 +686,24 @@ static struct object *lisa_fd_image_lookup(struct object *self, const char *name
     return (fd && lisa_fd_node_image(fd, MEDIA_BUS_FLOPPY)) ? fd->image_obj : NULL;
 }
 
-static DEF_GETTER(lisa_fd_drive_index) {
+static DEF_GETTER(lisa_fd_drive_unit) {
     return val_int(0);
+}
+
+// The drive's name as the configuration has it: a drive is its own bay, so
+// its label and its position are the same.
+static DEF_GETTER(lisa_fd_drive_label) {
+    char label[64], position[112];
+    machine_bay_label("floppy", 0, label, sizeof label, position, sizeof position);
+    return val_str(label);
+}
+static DEF_GETTER(lisa_fd_drive_position) {
+    char label[64], position[112];
+    machine_bay_label("floppy", 0, label, sizeof label, position, sizeof position);
+    return val_str(position);
+}
+static DEF_GETTER(lisa_fd_drive_type) {
+    return val_str("floppy");
 }
 
 static const value_t lisa_true = {.kind = VK_BOOL, .b = true};
@@ -714,9 +721,21 @@ static const arg_decl_t lisa_fd_insert_args[] = {
 
 static const member_t lisa_fd_drive_members[] = {
     {.kind = MK_ATTR,
-     .name = "index",
+     .name = "unit",
      .doc = "Drive number on the Sony floppy controller (0 = upper, 1 = lower on a Lisa 2/10)",
-     .attr = {.type = VK_INT, .get = lisa_fd_drive_index}},
+     .attr = {.type = VK_INT, .get = lisa_fd_drive_unit}},
+    {.kind = MK_ATTR,
+     .name = "label",
+     .doc = "The drive's name, as the configuration has it",
+     .attr = {.type = VK_STRING, .get = lisa_fd_drive_label}},
+    {.kind = MK_ATTR,
+     .name = "position",
+     .doc = "Where the drive is: its name (a floppy drive is a bay of its own)",
+     .attr = {.type = VK_STRING, .get = lisa_fd_drive_position}},
+    {.kind = MK_ATTR,
+     .name = "type",
+     .doc = "What the bay takes: \"floppy\"",
+     .attr = {.type = VK_STRING, .get = lisa_fd_drive_type}},
     {.kind = MK_ATTR,
      .name = "present",
      .doc = "True when a disk is clamped in this drive",
@@ -898,12 +917,8 @@ static image_t *lisa_hd_node_image(void *dev, unsigned slot) {
     lisa_disk_t *hd = dev;
     return hd ? lisa_profile_image(hd->profile) : NULL;
 }
-static int lisa_hd_node_eject(void *dev, unsigned slot) {
-    (void)slot;
-    lisa_disk_t *hd = dev;
-    return lisa_media_eject(hd->cfg, MEDIA_BUS_PROFILE, 0) == 0 ? IMAGE_EJECT_OK : IMAGE_EJECT_EMPTY;
-}
-static const image_node_ops_t lisa_hd_image_ops = {.image = lisa_hd_node_image, .eject = lisa_hd_node_eject};
+
+static const image_node_ops_t lisa_hd_image_ops = {.image = lisa_hd_node_image};
 
 // `image` child of machine.disk: present only when loaded.
 static struct object *lisa_hd_image_lookup(struct object *self, const char *name) {
@@ -1008,7 +1023,41 @@ static const arg_decl_t lisa_hd_insert_args[] = {
      .doc = "Mount writable"                                                  },
 };
 
+// The ProFile bay: unit 0 of the ProFile port, which takes a hard disk.
+static DEF_GETTER(lisa_hd_unit) {
+    return val_int(0);
+}
+static DEF_GETTER(lisa_hd_label) {
+    char label[64], position[112];
+    machine_bay_label("profile", 0, label, sizeof label, position, sizeof position);
+    return val_str(label);
+}
+static DEF_GETTER(lisa_hd_position) {
+    char label[64], position[112];
+    machine_bay_label("profile", 0, label, sizeof label, position, sizeof position);
+    return val_str(position);
+}
+static DEF_GETTER(lisa_hd_type) {
+    return val_str("hd");
+}
+
 static const member_t lisa_hd_members[] = {
+    {.kind = MK_ATTR,
+     .name = "unit",
+     .doc = "The unit on the ProFile port: 0",
+     .attr = {.type = VK_INT, .get = lisa_hd_unit}},
+    {.kind = MK_ATTR,
+     .name = "label",
+     .doc = "The bay's name on its port, as the configuration has it",
+     .attr = {.type = VK_STRING, .get = lisa_hd_label}},
+    {.kind = MK_ATTR,
+     .name = "position",
+     .doc = "The bay's name with its port's (\"ProFile port · External\")",
+     .attr = {.type = VK_STRING, .get = lisa_hd_position}},
+    {.kind = MK_ATTR,
+     .name = "type",
+     .doc = "What the bay takes: \"hd\"",
+     .attr = {.type = VK_STRING, .get = lisa_hd_type}},
     {.kind = MK_ATTR,
      .name = "present",
      .doc = "True when a ProFile image is attached to the parallel port",

@@ -184,8 +184,7 @@ status_t storage_load_state(storage_t *storage, void *context, storage_read_call
 // No-op (consolidation is not needed with the delta model).
 status_t storage_tick(storage_t *storage);
 
-// The `files` process singleton, created at shell init.  It registers the
-// per-machine `files.images` collection with root_install.
+// The `files` process singleton, created at shell init.
 void files_init(void);
 
 #ifdef __cplusplus

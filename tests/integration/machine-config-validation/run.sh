@@ -141,10 +141,10 @@ fi
 
 # A CD-ROM drive's model is the drive the bus is built with: an AppleCD 600i
 # in a IIci answers INQUIRY as one (the product field is space-padded to its
-# sixteen bytes), and machine.storage names it.
+# sixteen bytes), and the bay names it.
 script="$WORK_DIR/cd-model.lua"
 printf 'machine.boot{model = "iici", rom = "%s", config = "{\\"storage\\":[{\\"bus\\":\\"scsi\\",\\"unit\\":3,\\"type\\":\\"cd\\",\\"model\\":\\"applecd600i\\"}]}"}\n' "$IICI" > "$script"
-printf '%s\n' 'echo(F"CD ${machine.storage[1].model}|${machine.scsi.bus.device[3].vendor}|${machine.scsi.bus.device[3].product}")' 'quit()' >> "$script"
+printf '%s\n' 'echo(F"CD ${machine.scsi.bus.device[3].model}|${machine.scsi.bus.device[3].vendor}|${machine.scsi.bus.device[3].product}")' 'quit()' >> "$script"
 "$HEADLESS_BIN" rom="$IICI" script="$script" --speed=turbo > "$WORK_DIR/cd-model.out" 2>&1 || true
 n=$((n + 1))
 if ! grep -qx 'CD applecd600i|MATSHITA|CD-ROM CR-8005A ' "$WORK_DIR/cd-model.out"; then

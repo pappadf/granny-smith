@@ -336,7 +336,7 @@ local function row_q900_75_hd()
     -- tree entirely.  Both boot -- the ROM probes both 53C96s -- which is
     -- exactly why nothing caught it.  Pin the two buses as distinct and
     -- correctly addressed.
-    assert(machine.scsi[0].bus.device[0].id == 0, "q900-75-hd: boot disk not on machine.scsi[0]")
+    assert(machine.scsi[0].bus.device[0].unit == 0, "q900-75-hd: boot disk not on machine.scsi[0]")
     -- `machine.scsi[1]` must resolve as its own node -- that it is reachable at
     -- all is the proof the second bus no longer shares the first one's name.
     -- (Its device slots are deliberately not asserted: the external chain is

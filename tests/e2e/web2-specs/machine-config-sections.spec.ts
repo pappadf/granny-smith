@@ -73,14 +73,14 @@ test('Storage: a device added and one removed are what the machine is built with
 
   await start(page);
 
-  // The core built the drive where the dialog put it, and none where it was.
-  const storage = (await gsEvalInPage(page, 'machine.storage')) as {
-    bus: string;
-    unit: number;
-    type: string;
-  }[];
-  const cds = storage.filter((d) => d.type === 'cd');
-  expect(cds.map((d) => `${d.bus}:${d.unit}`)).toEqual(['scsi:5']);
+  // The core built the drive where the dialog put it, and none where it was:
+  // the machine's SCSI bays are the hard disk's and the CD-ROM drive at ID 5.
+  const bays = (await gsEvalInPage(page, 'find', { role: 'scsi_device' })) as { path: string }[];
+  const cds: string[] = [];
+  for (const b of bays)
+    if (((await gsEvalInPage(page, `${b.path}.type`)) as { enum?: string }).enum === 'cdrom')
+      cds.push(b.path);
+  expect(cds).toEqual(['machine.scsi.bus.device[5]']);
   expect(await gsEvalInPage(page, 'machine.scsi.bus.device[5].type')).toMatchObject({ enum: 'cdrom' });
 });
 

@@ -40,24 +40,16 @@ assert(machine.floppy.drive[0].image.export(F"${vars.WORK_DIR}/fromraw.dc42"), "
 assert(files.path_size(F"${vars.WORK_DIR}/fromraw.dc42") == 419284, "raw-sourced DiskCopy export has the wrong size")
 -- An ejected diskette can still be saved: the Lisa ejects a diskette itself
 -- once the OS has put it away (Housekeeping > Eject), and that is when its
--- contents are worth saving.  The drive's `image` is gone with the disk, but
--- the image stays in the machine's list (files.images) with what was
--- written to it, and exports from there.
-local function ejected_image(src)
-    local found = -1
-    local i = 0
-    while i < 32 do
-        if gs.try(function() return files.images[i].source end, "") == src then
-            found = i
-        end
-        i = i + 1
-    end
-    return found
-end
+-- contents are worth saving.  The drive's `image` is gone with the disk; one
+-- the guest wrote to is in the machine's ejected list (machine.ejected) with
+-- its writes and exports from there (machine.export_ejected).  This one was
+-- never written, so it is its file: the list keeps no copy, and the same
+-- disk put back exports the same.
 machine.floppy.drive[0].eject()
 assert(machine.floppy.drive[0].present == false, "the drive is not empty")
-local ej = ejected_image(F"${vars.WORK_DIR}/saved.img")
-assert(ej >= 0, "the ejected diskette is not in files.images")
-assert(files.images[ej].export(F"${vars.WORK_DIR}/after-eject.dc42"), "export after eject failed")
+assert(not gs.contains(F"${machine.ejected}", "saved.img"), "an unwritten diskette is listed as ejected")
+assert(gs.try(function() return machine.export_ejected(F"${vars.WORK_DIR}/saved.img", F"${vars.WORK_DIR}/x.dc42") end, "none") == "none", "export_ejected of an unlisted disk")
+machine.floppy.drive[0].insert(F"${vars.WORK_DIR}/saved.img")
+assert(machine.floppy.drive[0].image.export(F"${vars.WORK_DIR}/after-eject.dc42"), "export after eject failed")
 assert(files.path_compare(F"${vars.WORK_DIR}/fromraw.dc42", F"${vars.WORK_DIR}/after-eject.dc42") == -1, "export after eject is not the ejected diskette")
 quit()

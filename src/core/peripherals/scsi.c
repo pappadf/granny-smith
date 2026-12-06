@@ -39,18 +39,8 @@ static const class_desc_t scsi_devices_collection_class;
 static struct image *scsi_node_image(void *dev, unsigned slot) {
     return scsi_device_image((scsi_t *)dev, slot);
 }
-static int scsi_node_eject(void *dev, unsigned slot) {
-    switch (scsi_eject_device((scsi_t *)dev, (int)slot)) {
-    case -2:
-        return IMAGE_EJECT_LOCKED;
-    case -1:
-    case 0:
-        return IMAGE_EJECT_EMPTY;
-    default:
-        return IMAGE_EJECT_OK;
-    }
-}
-static const image_node_ops_t scsi_image_ops = {.image = scsi_node_image, .eject = scsi_node_eject};
+
+static const image_node_ops_t scsi_image_ops = {.image = scsi_node_image};
 static const class_desc_t scsi_device_class;
 
 #include <assert.h>
@@ -1317,6 +1307,15 @@ void scsi_add_cd_drive(scsi_t *bus, int id, const scsi_cd_drive_t *drive) {
     bus->cd_drive[id] = drive; // the model itself, even one not in the catalogue
 }
 
+void scsi_declare_bay(scsi_t *bus, int id, bool cd, const char *label, const char *position) {
+    if (!bus || id < 0 || id > 6)
+        return;
+    bus->bays[id].declared = true;
+    bus->bays[id].cd = cd;
+    snprintf(bus->bays[id].label, sizeof bus->bays[id].label, "%s", label ? label : "");
+    snprintf(bus->bays[id].position, sizeof bus->bays[id].position, "%s", position ? position : "");
+}
+
 const char *scsi_bus_path(const scsi_t *bus) {
     return bus ? bus->path : "";
 }
@@ -1786,7 +1785,7 @@ static scsi_t *scsi_dev_scsi(struct object *self, unsigned *slot_out) {
     return link->scsi;
 }
 
-static DEF_GETTER(scsi_dev_attr_id) {
+static DEF_GETTER(scsi_dev_attr_unit) {
     unsigned slot = 0;
     (void)scsi_dev_scsi(self, &slot);
     return val_int((int)slot);
@@ -1794,13 +1793,45 @@ static DEF_GETTER(scsi_dev_attr_id) {
 
 static const char *const SCSI_DEV_TYPE_NAMES[] = {"none", "hd", "cdrom"};
 
+// What the target is, or for a declared bay with no device in it, what the
+// bay takes.
 static DEF_GETTER(scsi_dev_attr_type) {
     unsigned slot = 0;
     scsi_t *scsi = scsi_dev_scsi(self, &slot);
     int t = scsi_device_type(scsi, slot);
+    if (scsi && slot < 8 && !scsi_device_present(scsi, slot) && scsi->bays[slot].declared)
+        t = scsi->bays[slot].cd ? scsi_dev_cdrom : scsi_dev_hd;
     if (t < 0 || t > 2)
         t = 0;
     return val_enum(t, SCSI_DEV_TYPE_NAMES, 3);
+}
+
+// The bay's name on its bus, and with the bus's ("" for a target no bay of
+// the configuration declares)
+static DEF_GETTER(scsi_dev_attr_label) {
+    unsigned slot = 0;
+    scsi_t *scsi = scsi_dev_scsi(self, &slot);
+    return val_str(scsi && slot < 8 ? scsi->bays[slot].label : "");
+}
+static DEF_GETTER(scsi_dev_attr_position) {
+    unsigned slot = 0;
+    scsi_t *scsi = scsi_dev_scsi(self, &slot);
+    return val_str(scsi && slot < 8 ? scsi->bays[slot].position : "");
+}
+
+// A CD-ROM drive's model: its configuration id and Apple's name ("" for
+// another device)
+static DEF_GETTER(scsi_dev_attr_model) {
+    unsigned slot = 0;
+    scsi_t *scsi = scsi_dev_scsi(self, &slot);
+    const scsi_cd_drive_t *d = scsi && slot < 8 ? scsi->cd_drive[slot] : NULL;
+    return val_str(d && d->id ? d->id : "");
+}
+static DEF_GETTER(scsi_dev_attr_model_name) {
+    unsigned slot = 0;
+    scsi_t *scsi = scsi_dev_scsi(self, &slot);
+    const scsi_cd_drive_t *d = scsi && slot < 8 ? scsi->cd_drive[slot] : NULL;
+    return val_str(d && d->name ? d->name : "");
 }
 
 static DEF_GETTER(scsi_dev_attr_vendor) {
@@ -1936,13 +1967,29 @@ static struct object *scsi_dev_image_lookup(struct object *self, const char *nam
 
 static const member_t scsi_device_members[] = {
     {.kind = MK_ATTR,
-     .name = "id",
+     .name = "unit",
      .doc = "SCSI ID 0-6 this device answers on (7 is the initiator, the Mac itself)",
-     .attr = {.type = VK_INT, .get = scsi_dev_attr_id, .set = NULL}},
+     .attr = {.type = VK_INT, .get = scsi_dev_attr_unit, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "label",
+     .doc = "The bay's name on its bus, as the configuration has it (\"ID 0 · Internal hard disk bay\")",
+     .attr = {.type = VK_STRING, .get = scsi_dev_attr_label, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "position",
+     .doc = "The bay's name with its bus's (\"Internal SCSI · ID 0 · Internal hard disk bay\")",
+     .attr = {.type = VK_STRING, .get = scsi_dev_attr_position, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "type",
-     .doc = "What is attached at this ID: \"hd\", \"cdrom\", or \"none\" for an empty slot",
+     .doc = "What the bay takes, or the target is: \"hd\", \"cdrom\", or \"none\" for a target of no bay",
      .attr = {.type = VK_ENUM, .get = scsi_dev_attr_type, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "model",
+     .doc = "A CD-ROM drive's model, as the configuration names it (\"applecd600i\"); \"\" for another device",
+     .attr = {.type = VK_STRING, .get = scsi_dev_attr_model, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "model_name",
+     .doc = "A CD-ROM drive's product name (\"AppleCD 600i\"); \"\" for another device",
+     .attr = {.type = VK_STRING, .get = scsi_dev_attr_model_name, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "vendor",
      .doc = "Vendor field of the INQUIRY response, as the guest's driver sees it",
@@ -1973,7 +2020,7 @@ static const member_t scsi_device_members[] = {
      .method = {.args = NULL, .nargs = 0, .result = VK_BOOL, .fn = scsi_dev_method_eject}},
     {.kind = MK_METHOD,
      .name = "insert",
-     .doc = "Mount a CD-ROM image into this slot",
+     .doc = "Put an image in this bay: a hard disk's, or a disc in a CD-ROM drive",
      .method = {.args = scsi_dev_insert_args, .nargs = 1, .result = VK_BOOL, .fn = scsi_dev_method_insert}},
     {.kind = MK_METHOD,
      .name = "info",
@@ -2042,7 +2089,8 @@ static struct object *scsi_devices_get(struct object *self, int index) {
     scsi_t *scsi = (scsi_t *)object_data(self);
     if (!scsi || index < 0 || index > 7)
         return NULL;
-    if (!scsi_device_present(scsi, (unsigned)index))
+    // A target, or a bay of the configuration with nothing in it
+    if (!scsi_device_present(scsi, (unsigned)index) && !scsi->bays[index].declared)
         return NULL;
     return scsi->device_objects[index];
 }

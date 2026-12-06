@@ -2,11 +2,12 @@
 //
 // initEmulator, the URL parameters, the drop auto-mount and the Images panel
 // all attach media through here, and every call reports whether it worked.
-// The core owns the positions: machine.attach_media names a device of the
-// configuration by its bus and unit (the storage tree's ids), and
-// machine.attach_hd / attach_cdrom are its shorthand for "the Nth hard disk /
-// the CD-ROM drive of the model's default configuration".  Nothing here
-// knows a bus.
+// The core owns the positions: every device of the configuration is a bay
+// object, found by its role (find role=scsi_device, ata_device, disk,
+// floppy_drive) and kept by its path, with its own insert and eject; and
+// machine.attach_hd / attach_cdrom are shorthand for "the Nth hard disk /
+// the CD-ROM drive of the model's default configuration", answering the bay.
+// Nothing here knows a bus.
 
 import { gsEval, gsEvalWithProgress, gsOk, gsErrorText, isGsObject } from './emulator';
 import {
@@ -17,9 +18,10 @@ import {
   type MediaTypeId,
   type RomIdentity,
 } from '@/lib/media';
-import type { MediaBay } from './profile';
+import { getActiveProfile } from './profile';
 import { images, type MountInfo } from '@/state/images.svelte';
 import { findRole } from '@/lib/objectFind';
+import { isTaggedObject } from '@/lib/taggedValue';
 
 // The running machine's floppy drives, by their paths: the drives it was
 // built with, which is what its configuration asked for (a position left
@@ -47,10 +49,12 @@ export type MediaResult =
   // `full`: nothing was wrong with the image; every drive is occupied.
   | { ok: false; reason: string; full?: boolean };
 
+// The bay an attach verb answered (an object reference, which arrives as
+// its path), as the mount the page records.
 function bayResult(kind: 'hd' | 'cd', r: unknown): MediaResult {
-  if (!isGsObject(r)) return { ok: false, reason: gsErrorText(r) };
-  const bay = r as Partial<MediaBay>;
-  return { ok: true, mount: { kind, bus: bay.bus ?? '', drive: bay.id ?? 0 } };
+  const bay = isTaggedObject(r) ? r.path : undefined;
+  if (!bay) return { ok: false, reason: gsErrorText(r) };
+  return { ok: true, mount: { kind, bay, drive: 0 } };
 }
 
 // Attach a hard disk to the default configuration's `n`-th hard disk (0 is
@@ -59,48 +63,82 @@ export async function attachHardDisk(path: string, n = 0): Promise<MediaResult> 
   return bayResult('hd', await gsEval('machine.attach_hd', [path, n]));
 }
 
-// An image into the configuration's device at (bus, unit): a hard disk's
-// image, or a disc in a CD-ROM drive.
-export async function attachMedia(
-  bus: string,
-  unit: number,
-  type: string,
-  path: string,
-): Promise<MediaResult> {
-  const kind = type === 'cd' ? 'cd' : 'hd';
-  return bayResult(kind, await gsEval('machine.attach_media', [bus, unit, type, path]));
-}
-
-// One storage device of the running machine (machine.storage): a position
-// an image attaches to, as its configuration built it.
+// One storage bay of the running machine: where an image attaches, as its
+// configuration built it, kept by the bay's path.
 export interface MachineDevice {
-  bus: string;
-  busLabel: string;
+  bay: string;
   unit: number;
-  position: string;
+  position: string; // "Internal SCSI · ID 0 · Internal hard disk bay"
   type: 'hd' | 'cd';
   present: boolean;
 }
 
-// The running machine's devices that take `type`.
+// The bay roles that take a hard disk or a disc (floppy drives are their own).
+const STORAGE_ROLES = ['scsi_device', 'ata_device', 'disk'];
+
+// What a bay takes, from its `type` ("hd", a SCSI "cdrom", an ATA "atapi"),
+// or null for an ATA unit no configuration names.
+function bayType(t: unknown): 'hd' | 'cd' | null {
+  if (t === 'hd') return 'hd';
+  if (t === 'cdrom' || t === 'atapi' || t === 'cd') return 'cd';
+  return null;
+}
+
+// Every storage bay of the running machine, in tree order: [] with none.
+export async function machineBays(): Promise<MachineDevice[]> {
+  const out: MachineDevice[] = [];
+  for (const role of STORAGE_ROLES) {
+    for (const bay of await findRole(gsEval, role)) {
+      const type = bayType(await gsEval(`${bay}.type`));
+      if (!type) continue;
+      out.push({
+        bay,
+        unit: Number(await gsEval(`${bay}.unit`)) || 0,
+        position: String((await gsEval(`${bay}.position`)) ?? ''),
+        type,
+        present: (await gsEval(`${bay}.present`)) === true,
+      });
+    }
+  }
+  return out;
+}
+
+// The running machine's bays that take `type`.
 export async function machineDevices(type: 'hd' | 'cd'): Promise<MachineDevice[]> {
-  const r = await gsEval('machine.storage');
-  if (!Array.isArray(r)) return [];
-  return (r as Record<string, unknown>[])
-    .filter((d) => d.type === type)
-    .map((d) => ({
-      bus: String(d.bus ?? ''),
-      busLabel: String(d.bus_label ?? d.bus ?? ''),
-      unit: Number(d.unit ?? 0),
-      position: String(d.position ?? ''),
-      type,
-      present: d.present === true,
-    }));
+  return (await machineBays()).filter((d) => d.type === type);
+}
+
+// The bay of the configuration's device at (bus, unit) -- the boot document
+// names a device by its storage bus and unit -- or null.  A bay's position
+// is its bus's label and its unit's, as catalog.profile writes both.
+export async function bayAt(bus: string, unit: number): Promise<MachineDevice | null> {
+  const profile = await getActiveProfile();
+  const b = profile?.storage.find((s) => s.id === bus);
+  const u = b?.units.find((x) => x.unit === unit);
+  if (!b || !u) return null;
+  const want = `${b.label} \u00b7 ${u.label}`;
+  return (await machineBays()).find((d) => d.position === want) ?? null;
 }
 
 // "Internal SCSI · ID 0 · Internal hard disk bay".
 export function deviceLabel(d: MachineDevice): string {
-  return d.position ? `${d.busLabel} · ${d.position}` : d.busLabel;
+  return d.position;
+}
+
+// An image into `device`, through the bay's own insert.
+async function insertInto(device: MachineDevice, path: string): Promise<MediaResult> {
+  const r = await gsEval(`${device.bay}.insert`, [path]);
+  return gsOk(r) && r !== false
+    ? { ok: true, mount: { kind: device.type, bay: device.bay, drive: device.unit } }
+    : { ok: false, reason: gsErrorText(r) };
+}
+
+// An image into the configuration's device at (bus, unit): a hard disk's
+// image, or a disc in a CD-ROM drive.
+export async function attachMedia(bus: string, unit: number, path: string): Promise<MediaResult> {
+  const device = await bayAt(bus, unit);
+  if (!device) return { ok: false, reason: `this machine has no device at ${bus} ${unit}` };
+  return insertInto(device, path);
 }
 
 // An image into one of the running machine's devices that take `type`:
@@ -111,7 +149,7 @@ export async function mountImage(
   path: string,
   device?: MachineDevice,
 ): Promise<MediaResult> {
-  if (device) return attachMedia(device.bus, device.unit, device.type, path);
+  if (device) return insertInto(device, path);
   const devices = await machineDevices(type);
   if (!devices.length)
     return {
@@ -125,7 +163,7 @@ export async function mountImage(
       full: true,
       reason: type === 'hd' ? 'every hard disk is in use' : 'every CD-ROM drive is full',
     };
-  return attachMedia(free.bus, free.unit, free.type, path);
+  return insertInto(free, path);
 }
 
 // Insert a CD into the default configuration's CD-ROM drive (refused when the
@@ -147,9 +185,10 @@ export async function insertFloppy(
 ): Promise<MediaResult> {
   const insert = async (d: number): Promise<MediaResult> => {
     const args = writable === null ? [path] : [path, writable];
-    const r = await gsEval(`${await fdDrive(d)}.insert`, args);
+    const bay = await fdDrive(d);
+    const r = await gsEval(`${bay}.insert`, args);
     return gsOk(r)
-      ? { ok: true, mount: { kind: 'fd', bus: 'floppy', drive: d } }
+      ? { ok: true, mount: { kind: 'fd', bay, drive: d } }
       : { ok: false, reason: gsErrorText(r) };
   };
   if (drive !== undefined) return insert(drive);
@@ -168,39 +207,31 @@ export async function insertFloppy(
 }
 
 // What the running machine holds, as path → MountInfo: each floppy drive's
-// disk (its source path) and each storage device's image, with the bay
-// machine.storage names for it -- the same MountInfo insertFloppy and
-// attachMedia answer, so the badge and the eject target are the same as if
-// the page had attached it.  For a machine the page attached nothing to (a
-// checkpoint restore).  A query that fails leaves its drive out.
+// disk (its source path) and each storage bay's image, with the bay that
+// holds it -- the same MountInfo insertFloppy and mountImage answer, so the
+// badge and the eject target are the same as if the page had attached it.
+// For a machine the page attached nothing to (a checkpoint restore).  A
+// query that fails leaves its drive out.
 export async function readMounts(): Promise<Record<string, MountInfo>> {
   const out: Record<string, MountInfo> = {};
   const count = await detectFdDriveCount(true);
   for (let d = 0; d < count; d++) {
-    const name = await gsEval(`${await fdDrive(d)}.image.source`);
-    if (gsOk(name) && typeof name === 'string' && name)
-      out[name] = { kind: 'fd', bus: 'floppy', drive: d };
+    const bay = await fdDrive(d);
+    const name = await gsEval(`${bay}.image.source`);
+    if (gsOk(name) && typeof name === 'string' && name) out[name] = { kind: 'fd', bay, drive: d };
   }
-  const devices = await gsEval('machine.storage');
-  if (!Array.isArray(devices)) return out;
-  for (const d of devices as Record<string, unknown>[]) {
-    const bay = d.media as Partial<MediaBay> | undefined;
-    if (d.present !== true || typeof d.source !== 'string' || !d.source || !bay) continue;
-    out[d.source] = {
-      kind: d.type === 'cd' ? 'cd' : 'hd',
-      bus: bay.bus ?? '',
-      drive: bay.id ?? 0,
-    };
+  for (const d of await machineBays()) {
+    if (!d.present) continue;
+    const name = await gsEval(`${d.bay}.image.source`);
+    if (gsOk(name) && typeof name === 'string' && name)
+      out[name] = { kind: d.type, bay: d.bay, drive: d.unit };
   }
   return out;
 }
 
-// Take a medium back out, wherever attach put it.
+// Take a medium back out of the bay that holds it.
 export async function ejectMedia(mount: MountInfo): Promise<{ ok: boolean; reason?: string }> {
-  const r =
-    mount.kind === 'fd'
-      ? await gsEval(`${await fdDrive(mount.drive)}.eject`)
-      : await gsEval('machine.eject_media', [mount.bus ?? '', mount.drive]);
+  const r = await gsEval(`${mount.bay}.eject`);
   return gsOk(r) ? { ok: true } : { ok: false, reason: gsErrorText(r) };
 }
 

@@ -16,17 +16,15 @@
 
 struct image;
 
-// What a drive's eject answers (image_node_ops_t.eject).
+// What a drive's eject answers.
 #define IMAGE_EJECT_OK     0
 #define IMAGE_EJECT_EMPTY  -1 // nothing to eject
 #define IMAGE_EJECT_LOCKED -2 // the guest has locked the drive (PREVENT MEDIUM REMOVAL)
 
-// How a drive's node finds and ejects its image.
+// How a drive's node finds its image.  The image has no eject of its own:
+// the bay's `eject` is the one way to take it out.
 typedef struct image_node_ops {
     struct image *(*image)(void *dev, unsigned slot); // the image held, or NULL
-    // Take it out (the host's eject): IMAGE_EJECT_*.  NULL: the node is not a
-    // drive's (files.images), and eject() says where to eject it instead.
-    int (*eject)(void *dev, unsigned slot);
 } image_node_ops_t;
 
 // One node: the drive (`dev`, `slot`) and its ops; the object's data.

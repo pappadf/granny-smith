@@ -90,7 +90,7 @@ if vars.MODE == "boot" then
     -- checkpoint carries it into MODE=run)
     scheduler.cpi = 2
     machine.rtc.time = "2026-10-01T12:00:00"
-    machine.attach_media("ata0", 0, "hd", F"${vars.TEST_DATA}/systems/mac_os_x_10_0_3_2gb_g3_minimal_aqua.dmg")
+    machine.board.grackle.heathrow.ata.channel[0].device[0].insert(F"${vars.TEST_DATA}/systems/mac_os_x_10_0_3_2gb_g3_minimal_aqua.dmg")
     scheduler.run(10000000000)
     scheduler.run(15000000000)
     assert(machine.screen.source.width == 1024, F"osx-interactive: the desktop is not at 1024 x 768 (${machine.screen.source.width})")

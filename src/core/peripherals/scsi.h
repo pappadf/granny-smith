@@ -106,6 +106,12 @@ const scsi_cd_drive_t *scsi_cd_drive_at(const scsi_t *bus, unsigned which);
 struct scheduler;
 void scsi_add_cd_drive(scsi_t *bus, int id, const scsi_cd_drive_t *drive);
 
+// Declare a bay of the configuration at target `id` of a bus being built: a
+// hard disk's (`cd` false) or a CD-ROM drive's, named `label` on the bus and
+// `position` with the bus's name.  The bay is the device[id] object, with a
+// medium in it or not; a hard disk with none answers no selection.
+void scsi_declare_bay(scsi_t *bus, int id, bool cd, const char *label, const char *position);
+
 // The bus's object path (machine.scsi, machine.scsi2, ...): the name its
 // events, and its controllers', are keyed by.
 const char *scsi_bus_path(const scsi_t *bus);

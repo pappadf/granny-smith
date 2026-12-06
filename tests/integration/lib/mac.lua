@@ -37,6 +37,32 @@ local M = {}
 function M.role(r)
   return find{role = r}[1]
 end
+
+-- Save a disk the drive (or the guest) has ejected, as `dest`: from the
+-- machine's ejected list (machine.ejected) when the guest wrote to it -- an
+-- eject closes the image, and the list keeps its writes -- else the disk is
+-- its file, unchanged, which is copied.  True when written.
+function M.export_ejected(source, dest)
+  for _, e in ipairs(machine.ejected) do
+    if e.source == source then return machine.export_ejected(source, dest) end
+  end
+  return files.cp(source, dest)
+end
+
+-- The running machine's storage bays -- the devices its configuration
+-- declares on a SCSI or ATA bus, and the Lisa's ProFile -- in tree order,
+-- each by its own path.  An ATA unit no configuration names and holding no
+-- device is not a bay (type "none").  Floppy drives are find{role =
+-- "floppy_drive"}.
+function M.storage_bays()
+  local out = {}
+  for _, role in ipairs{"scsi_device", "ata_device", "disk"} do
+    for _, b in ipairs(find{role = role}) do
+      if b.type ~= "none" then out[#out + 1] = b end
+    end
+  end
+  return out
+end
 _G.__gs_mac = M
 
 -- --- run-mode bindings (suites read but don't write these) ------------------

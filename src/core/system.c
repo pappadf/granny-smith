@@ -1243,9 +1243,6 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     else
         adb_bus_describe(substrate ? substrate->input_label : NULL, substrate ? substrate->input_doc : NULL);
 
-    // The nodes subsystems attach for this machine (root_register_install).
-    root_machine_attach(cfg);
-
     // The new machine takes the AppleTalk cable.  The one it replaced came
     // off it when it was destroyed, its sessions closing as a server sees a
     // Mac vanish; the network itself is untouched.
@@ -1286,8 +1283,8 @@ bool system_shut_down(void) {
     checkpoint_quick_wait();
 
     // system_destroy clears the active-machine pointer.  Teardown unplugs it
-    // from the AppleTalk cable and drops its object tree (root_machine_detach,
-    // debug_cleanup, the expansion buses' slot trees).
+    // from the AppleTalk cable and drops its object tree (the build engine,
+    // debug_cleanup).
     system_destroy(old);
     system_forget_machine();
 
@@ -1307,11 +1304,6 @@ void system_destroy(config_t *config) {
     // There is one machine at a time, and this is it (or a build of it that
     // failed).
     GS_ASSERT(global_emulator == config);
-
-    // Free the nodes subsystems attached for this machine before machine
-    // teardown, so their getters cannot dereference half-freed subsystem
-    // state.  (None on a build that failed: it was never installed.)
-    root_machine_detach();
 
     // The machine going with nothing in its place (quit, shut down) ends a
     // recording: the file is finalised while the machine still exists.  A

@@ -22,9 +22,9 @@
     { from: 10, to: 12, cls: 'number' },
     { from: 13, to: 26, cls: 'comment' },
   ]);
-  m.command('files.images', [
-    { from: 0, to: 5, cls: 'object' },
-    { from: 6, to: 12, cls: 'attribute' },
+  m.command('find role=image', [
+    { from: 0, to: 4, cls: 'method' },
+    { from: 5, to: 15, cls: 'string' },
   ]);
   m.push({ kind: 'job_start', job: 2 });
   m.push({ kind: 'value_begin', job: 2 });
@@ -32,7 +32,7 @@
   m.push({
     kind: 'value',
     job: 2,
-    json: [{ object: 'image', name: 'hd0', path: 'files.images[0]' }, 'System.dsk', 42],
+    json: [{ object: 'image', name: 'image', path: 'machine.scsi.bus.device[0].image' }, 'System.dsk', 42],
   });
   m.push({ kind: 'job_end', job: 2 });
   m.command('machine.cpu.frob', [

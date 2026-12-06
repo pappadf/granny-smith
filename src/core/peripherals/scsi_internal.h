@@ -359,6 +359,17 @@ struct scsi {
     // from the restored INQUIRY identity, which is saved.
     const scsi_cd_drive_t *cd_drive[8];
 
+    // The bays the machine's configuration declares on this bus
+    // (scsi_declare_bay): each is a device[n] object whether or not a medium
+    // is in it.  Configuration, so not saved: a restore builds them again
+    // from the description.
+    struct {
+        bool declared;
+        bool cd; // a CD-ROM drive's bay, else a hard disk's
+        char label[64]; // "ID 0 · Internal hard disk bay"
+        char position[112]; // "Internal SCSI · ID 0 · Internal hard disk bay"
+    } bays[8];
+
     // An armed selection time-out, if a controller is waiting on one.
     //
     // Below the plain-data line deliberately: fn is a host function pointer and

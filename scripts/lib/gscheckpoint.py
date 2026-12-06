@@ -67,13 +67,13 @@ def tag_hash(name):
 
 # The media (host-side records of the disks, not guest state): the
 # description's media section, each attached image's storage block (its bay's
-# image node, or a files.images entry for one in no bay), and the ejected
+# image node; machine.media[i] for one found in no bay, which is a defect), and the ejected
 # media's files.
 MEDIA_PART = "(media)"
 
 
 def is_storage_part(part, kind="data"):
-    return (part == MEDIA_PART or part.endswith(".image") or part.startswith("files.images[")
+    return (part == MEDIA_PART or part.endswith(".image") or part.startswith("machine.media[")
             or (part == "(files)" and kind.startswith("file:ejected.")))
 
 # The GSDisk driver's build stamp (__DATE__ __TIME__), as it appears in RAM.

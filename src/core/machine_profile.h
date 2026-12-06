@@ -230,13 +230,6 @@ typedef struct media_bay {
 // Most default hard disks a caller asks for at once.
 #define MEDIA_HD_BAYS_MAX 14
 
-// Wire name of a bus, as the profile and the attach verbs spell it:
-// "floppy", "scsi", "scsi2", "profile".  The SCSI names are the bus objects'
-// own (machine.scsi, machine.scsi2).
-const char *media_bus_name(media_bus_t bus);
-// The reverse; false for an unknown name.
-bool media_bus_parse(const char *name, media_bus_t *out);
-
 // Machine lifecycle + host-input vtable.  The behavior half of a machine:
 // hw_profile_t is pure descriptor DATA and points at one of
 // these.  system.c / nubus.c / pci.c dispatch through it; every hook is
@@ -729,6 +722,20 @@ struct image *system_media_image_scsi_bus(struct scsi *bus, int unit);
 // include) so subsystem *_init code can attach hardware to it instead of the
 // root.  Lazily created; a process-singleton that outlives every cfg.
 struct object *machine_object(void);
+
+// What the running machine's configuration calls one of its bays, for the
+// bay objects' `label` and `position`: `label` is the bay's own name on its
+// bus ("ID 0 · Internal hard disk bay", "Master", "Internal floppy drive"),
+// `position` that with the bus's ("Internal SCSI · ID 0 · Internal hard disk
+// bay").  `bus_id` is the storage bus the bay is on ("scsi", "ata0",
+// "profile", "pci_1"), or "floppy" for floppy drive `unit`.  Empty strings
+// with no machine or no such bay.
+void machine_bay_label(const char *bus_id, int unit, char *label, size_t label_len, char *position,
+                       size_t position_len);
+
+// What the running machine's configuration puts at `unit` of storage bus
+// `bus_id`: STORAGE_DEV_HD or STORAGE_DEV_CD, or 0 for no bay there.
+unsigned machine_bay_type(const char *bus_id, int unit);
 
 // Set the machine node's display label to the active model name
 // ("Macintosh IIcx"), or NULL to clear it back to the bare "machine" segment.

@@ -298,12 +298,11 @@ test('?config= decides which bus ?hd0= lands on', async ({ page }) => {
   });
   await expect(page.locator('.toast .msg').filter({ hasText: 'Booted pmg3dt from URL parameters' }))
     .toBeVisible({ timeout: 60_000 });
-  const storage = (await gsEvalInPage(page, 'machine.storage')) as Array<{
-    bus: string;
-    unit: number;
-    type: string;
-    present: boolean;
-  }>;
-  const disks = storage.filter((d) => d.type === 'hd');
-  expect(disks).toEqual([expect.objectContaining({ bus: 'ata0', unit: 0, present: true })]);
+  // The one hard disk is the configuration's, ata0's master, with the image in.
+  const ata = 'machine.board.grackle.heathrow.ata';
+  expect(await gsEvalInPage(page, `${ata}.channel[0].device[0].type`)).toMatchObject({ enum: 'hd' });
+  expect(await gsEvalInPage(page, `${ata}.channel[0].device[0].present`)).toBe(true);
+  const scsi = (await gsEvalInPage(page, 'find', { role: 'scsi_device' })) as { path: string }[];
+  for (const b of scsi)
+    expect(await gsEvalInPage(page, `${b.path}.type`)).not.toMatchObject({ enum: 'hd' });
 });

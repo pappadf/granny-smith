@@ -410,7 +410,7 @@ static int ata_node_eject(void *dev, unsigned slot) {
     int rc = gos_media_eject((config_t *)dev, MEDIA_BUS_ATA, (int)slot);
     return rc == 0 ? IMAGE_EJECT_OK : rc == -2 ? IMAGE_EJECT_LOCKED : IMAGE_EJECT_EMPTY;
 }
-static const image_node_ops_t ata_image_ops = {.image = ata_node_image, .eject = ata_node_eject};
+static const image_node_ops_t ata_image_ops = {.image = ata_node_image};
 
 static const image_node_t *ata_dev_node(struct object *self) {
     return (const image_node_t *)object_data(self);
@@ -418,6 +418,14 @@ static const image_node_t *ata_dev_node(struct object *self) {
 
 static const char *const ATA_DEV_TYPE_NAMES[3] = {"none", "hd", "atapi"};
 
+// The unit's storage bus, as the configuration names it: the two cells are
+// ata0 and ata1.
+static const char *ata_dev_bus_id(const image_node_t *n) {
+    return n->slot >> 1 ? "ata1" : "ata0";
+}
+
+// What the unit is: the device on the bus, or with none, what the
+// configuration's bay there takes (present says whether a medium is in).
 static DEF_GETTER(ata_dev_attr_type) {
     const image_node_t *n = ata_dev_node(self);
     gos_ata_t *a = ata_of((config_t *)n->dev);
@@ -426,6 +434,10 @@ static DEF_GETTER(ata_dev_attr_type) {
     ata_channel_t *ch = &a->ata[n->slot >> 1];
     ata_refresh_devices(ch);
     ata_dev_kind_t k = ata_device_kind(ch, n->slot & 1);
+    if (k == ATA_DEV_NONE) {
+        unsigned bay = machine_bay_type(ata_dev_bus_id(n), (int)(n->slot & 1));
+        return val_enum(bay == STORAGE_DEV_HD ? 1 : bay == STORAGE_DEV_CD ? 2 : 0, ATA_DEV_TYPE_NAMES, 3);
+    }
     return val_enum(k == ATA_DEV_HD ? 1 : k == ATA_DEV_ATAPI ? 2 : 0, ATA_DEV_TYPE_NAMES, 3);
 }
 
@@ -433,6 +445,56 @@ static DEF_GETTER(ata_dev_attr_present) {
     const image_node_t *n = ata_dev_node(self);
     return val_bool(gos_media_present((config_t *)n->dev, MEDIA_BUS_ATA, (int)n->slot));
 }
+
+// The unit on its channel: 0 master, 1 slave.
+static DEF_GETTER(ata_dev_attr_unit) {
+    const image_node_t *n = ata_dev_node(self);
+    return val_int((int)(n->slot & 1));
+}
+
+// The bay's name, and with its channel's, as the configuration has them
+// (the storage buses ata0 and ata1 are the two cells).
+static void ata_dev_names(const image_node_t *n, char *label, size_t llen, char *position, size_t plen) {
+    machine_bay_label(ata_dev_bus_id(n), (int)(n->slot & 1), label, llen, position, plen);
+}
+static DEF_GETTER(ata_dev_attr_label) {
+    char label[64], position[112];
+    ata_dev_names(ata_dev_node(self), label, sizeof label, position, sizeof position);
+    return val_str(label);
+}
+static DEF_GETTER(ata_dev_attr_position) {
+    char label[64], position[112];
+    ata_dev_names(ata_dev_node(self), label, sizeof label, position, sizeof position);
+    return val_str(position);
+}
+
+// `insert(path)` — an image into this unit: a disc in an ATAPI drive, else
+// a hard disk's image.
+static DEF_METHOD(ata_dev_method_insert) {
+    const image_node_t *n = ata_dev_node(self);
+    config_t *cfg = (config_t *)n->dev;
+    gos_ata_t *a = ata_of(cfg);
+    if (!a)
+        return val_err("ata.device[%u].insert: no ATA controller", n->slot);
+    ata_channel_t *ch = &a->ata[n->slot >> 1];
+    ata_refresh_devices(ch);
+    ata_dev_kind_t k = ata_device_kind(ch, n->slot & 1);
+    bool cd = k == ATA_DEV_ATAPI ||
+              (k == ATA_DEV_NONE && machine_bay_type(ata_dev_bus_id(n), (int)(n->slot & 1)) == STORAGE_DEV_CD);
+    const media_bay_t bay = {.bus = MEDIA_BUS_ATA, .unit = (int)n->slot};
+    char err[256];
+    if (system_media_attach_path(cfg, &bay, cd, argv[0].s, err, sizeof err) != 0)
+        return val_err("ata.device[%u].insert: %s", n->slot, err);
+    return val_bool(true);
+}
+
+static const arg_decl_t ata_dev_insert_args[] = {
+    {.name = "path",
+     .kind = VK_STRING,
+     .presentation_flags = VFLAG_PATH,
+     .validation_flags = OBJ_ARG_NONEMPTY,
+     .doc = "Host path or storage URI of the image"},
+};
 
 static DEF_METHOD(ata_dev_method_eject) {
     const image_node_t *n = ata_dev_node(self);
@@ -456,6 +518,22 @@ static struct object *ata_dev_image_lookup(struct object *self, const char *name
 }
 
 static const member_t ata_device_members[] = {
+    {.kind = MK_ATTR,
+     .name = "unit",
+     .doc = "The unit on its channel: 0 master, 1 slave",
+     .attr = {.type = VK_INT, .get = ata_dev_attr_unit, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "label",
+     .doc = "The bay's name on its channel, as the configuration has it (\"Master\")",
+     .attr = {.type = VK_STRING, .get = ata_dev_attr_label, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "position",
+     .doc = "The bay's name with its channel's (\"Primary ATA bus · Master\")",
+     .attr = {.type = VK_STRING, .get = ata_dev_attr_position, .set = NULL}},
+    {.kind = MK_METHOD,
+     .name = "insert",
+     .doc = "Put an image in this unit: a hard disk's, or a disc in an ATAPI drive",
+     .method = {.args = ata_dev_insert_args, .nargs = 1, .result = VK_BOOL, .fn = ata_dev_method_insert}},
     {.kind = MK_ATTR,
      .name = "type",
      .doc = "What the unit holds: hd (an ATA disk), atapi (a CD-ROM drive) or none",

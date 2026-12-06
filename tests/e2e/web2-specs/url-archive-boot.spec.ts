@@ -143,18 +143,10 @@ test('archive.org ROM-in-zip + bare HD0 image boots the IIci off the wrapped vol
   // The bare volume went in as a hard disk, grown by the wrapper's prefix.
   expect(await gsEvalInPage(page, 'machine.scsi.bus.device[0].type')).toMatchObject({ enum: 'hd' });
   const size = fs.statSync(BARE_753).size;
-  const images = (await gsEvalInPage(page, 'files.images.count')) as number;
-  let wrapped = false;
-  for (let i = 0; i < images; i++) {
-    if ((await gsEvalInPage(page, `files.images[${i}].size`)) === size + 96 * 512)
-      wrapped = true;
-  }
-  expect(wrapped).toBe(true);
+  expect(await gsEvalInPage(page, 'machine.scsi.bus.device[0].image.size')).toBe(size + 96 * 512);
   // Stored under the file's name from the URL (S1018-48).
-  const names: string[] = [];
-  for (let i = 0; i < images; i++)
-    names.push(String(await gsEvalInPage(page, `files.images[${i}].source`)));
-  expect(names.some((n) => /\/System7_5_3(?: \d+)?\.dmg$/.test(n))).toBe(true);
+  const name = String(await gsEvalInPage(page, 'machine.scsi.bus.device[0].image.source'));
+  expect(name).toMatch(/\/System7_5_3(?: \d+)?\.dmg$/);
 
   // And the machine boots System 7.5.3 from it to the Finder: a boot drive,
   // an open System file, and an application heap apart from the system's.

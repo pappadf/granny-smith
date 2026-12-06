@@ -14,6 +14,7 @@
 #include "image_class.h"
 #include "image_kind.h"
 #include "image_wrap.h"
+#include "log.h"
 #include "media_ejected.h"
 #include "object.h"
 #include "source.h"
@@ -30,6 +31,8 @@
 // The most ejected media a description may list: a bound on a count read
 // from the file.
 #define EJECTED_MAX 1024
+
+LOG_USE_CATEGORY_NAME("ckpt")
 
 // The longest string a media entry carries (a path, a source key)
 #define MEDIA_STRING_MAX CHECKPOINT_MAX_PATH
@@ -202,9 +205,9 @@ media_list_t *media_list_parse(const uint8_t *data, size_t len) {
 // === Saving =================================================================
 
 // The path of the object an attached image's storage is the block of: the
-// image node of the bay that holds it, found in the machine's tree.  An image
-// in no bay (a Lisa diskette the drive retains after the OS ejected it) is the
-// block of its files.images entry.
+// image node of the bay that holds it, found in the machine's tree.  Every
+// image is in a bay (an eject closes it); one that is not is a defect, said
+// so and saved under its place in the image list.
 typedef struct {
     const image_t *img;
     char path[CHECKPOINT_PART_NAME_MAX];
@@ -229,10 +232,12 @@ static bool bay_visit(struct object *o, const member_t *via, const char *path, b
 static void image_block_key(const image_t *img, int table_index, char *buf, size_t size) {
     bay_find_t f = {.img = img};
     object_walk(machine_object(), &(object_visitor_t){.object = bay_visit}, &f);
-    if (f.found)
+    if (f.found) {
         snprintf(buf, size, "%s", f.path);
-    else
-        snprintf(buf, size, "files.images[%d]", table_index);
+    } else {
+        LOG(0, "checkpoint: image %d (%s) is in no bay", table_index, image_get_filename(img));
+        snprintf(buf, size, "machine.media[%d]", table_index);
+    }
 }
 
 struct media_save {

@@ -105,17 +105,6 @@ struct lisa_fdc {
     const image_list_t *images; // the machine's image list, a load resolves the diskette in
     int num_sides; // 1 (400 KB) or 2 (800 KB)
 
-    // Faithful disk reinsert: a physical micro-diskette retains the writes made
-    // to it across an eject + reinsert.  The OS overmount protocol relies on this
-    // (it writes an overmount_stamp to the boot diskette when it temporarily
-    // unmounts it, then verifies that stamp when the user reinserts it to finish
-    // the install — LisaOS SOURCE-FSINIT2 rbd / boot_remount).  Our host reinsert
-    // opens a fresh image (a new delta) each time, which would lose the write.  So
-    // we cache every inserted image by base path and re-use it (with its delta)
-    // when the same disk is reinserted.  See docs/notes/2026-06-23-lisa-disk-insertion-los.md §5.
-    image_t *disk_cache[8];
-    int n_cache;
-
     uint8_t ram[FDC_RAM_BYTES];
 };
 
@@ -404,43 +393,16 @@ void lisa_fdc_write32(lisa_fdc_t *fdc, uint32_t offset, uint32_t value) {
 
 // === Media ==================================================================
 
-// Put `image` in the drive (or empty it) without the insertion event: retain
-// it for reinserts, set the geometry and the disk-in bytes.  Shared by a user
-// insertion and a checkpoint restore, where the disk was already in the drive.
+// Put `image` in the drive (or empty it) without the insertion event: set the
+// geometry and the disk-in bytes.  Shared by a user insertion and a
+// checkpoint restore, where the disk was already in the drive.  A diskette
+// ejected with writes and inserted again comes back with them as every
+// drive's does: the eject records it in the machine's ejected list and the
+// open of the same file continues its delta (media_ejected.h) -- which is
+// what the OS overmount protocol needs (it stamps the boot diskette as it
+// unmounts it and checks the stamp when it goes back in, LisaOS
+// SOURCE-FSINIT2 rbd / boot_remount).
 static void fdc_attach(lisa_fdc_t *fdc, image_t *image) {
-    // Faithful reinsert: if this disk was inserted before, re-use the retained
-    // image (it carries any writes — e.g. the boot diskette's overmount_stamp);
-    // the freshly-opened `image` is redundant.  Otherwise retain it for future
-    // reinserts.  Match by CANONICAL path so the same physical image is
-    // recognised whether its path was given absolute or relative.
-    if (image) {
-        const char *fn = image_get_filename(image);
-        char fnreal[PATH_MAX];
-        const char *fnc = (fn && realpath(fn, fnreal)) ? fnreal : fn;
-        image_t *cached = NULL;
-        for (int i = 0; i < fdc->n_cache; i++) {
-            const char *cfn = image_get_filename(fdc->disk_cache[i]);
-            char creal[PATH_MAX];
-            const char *cfnc = (cfn && realpath(cfn, creal)) ? creal : cfn;
-            if (fnc && cfnc && strcmp(fnc, cfnc) == 0) {
-                cached = fdc->disk_cache[i];
-                break;
-            }
-        }
-        if (cached) {
-            // Re-point to the retained image so its writes (the boot
-            // diskette's overmount_stamp) survive the eject+reinsert.  Do
-            // NOT close the redundant fresh `image`: images are owned by the
-            // system's tracked list (config_add_image) and freed exactly once
-            // at shutdown.  The boot disk's absolute fd= path and this
-            // relative reinsert path are tracked as two separate entries, so
-            // closing it here would leave a dangling entry that shutdown
-            // double-frees (segfault on quit).
-            image = cached;
-        } else if (fdc->n_cache < (int)(sizeof(fdc->disk_cache) / sizeof(fdc->disk_cache[0]))) {
-            fdc->disk_cache[fdc->n_cache++] = image;
-        }
-    }
     fdc->image = image;
     // A Lisa diskette exported as DiskCopy 4.2 is labelled the way Lisa
     // disks are (a DiskCopy source keeps its own label).
@@ -471,11 +433,12 @@ void lisa_fdc_update_int(lisa_fdc_t *fdc) {
         fdc_update_int(fdc);
 }
 void lisa_fdc_eject(lisa_fdc_t *fdc) {
-    // The image stays open in the machine's table, unlike other drives':
-    // fdc_attach's reinsert cache hands the same image back when the same
-    // diskette goes in again, so what the OS wrote to it survives the eject
-    // (the boot diskette's overmount stamp).
+    image_t *disk = fdc->image;
     fdc->image = NULL;
+    // Closed now, as every drive's ejected disk is; one with writes is listed
+    // as ejected, so inserting the same file again continues where it left
+    // off (the boot diskette's overmount stamp survives).
+    config_release_image(system_running(), disk);
     fdc_update_disktype(fdc);
     fdc->ram[FDC_DRVSTAT] = 0; // no media → no pending drive events
 }

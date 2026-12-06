@@ -860,10 +860,8 @@ image_t *floppy_drive_image(const floppy_t *floppy, unsigned drive) {
 static image_t *floppy_node_image(void *dev, unsigned slot) {
     return floppy_drive_image((const floppy_t *)dev, slot);
 }
-static int floppy_node_eject(void *dev, unsigned slot) {
-    return floppy_drive_eject((floppy_t *)dev, slot) ? IMAGE_EJECT_OK : IMAGE_EJECT_EMPTY;
-}
-static const image_node_ops_t floppy_image_ops = {.image = floppy_node_image, .eject = floppy_node_eject};
+
+static const image_node_ops_t floppy_image_ops = {.image = floppy_node_image};
 
 // Frees and clears a drive's cached GCR track buffers.  iwm_track_data
 // malloc()s a buffer per (side, track) on first touch; zeroing the array
@@ -1602,10 +1600,34 @@ static floppy_t *floppy_drive_floppy(struct object *self, unsigned *slot_out) {
     return link->floppy;
 }
 
-static DEF_GETTER(floppy_drive_attr_index) {
+static DEF_GETTER(floppy_drive_attr_unit) {
     unsigned slot = 0;
     (void)floppy_drive_floppy(self, &slot);
     return val_int((int)slot);
+}
+
+// The drive's name as the configuration has it ("Internal floppy drive"): a
+// floppy drive is its own bay, so its label and its position are the same.
+static DEF_GETTER(floppy_drive_attr_label) {
+    unsigned slot = 0;
+    (void)floppy_drive_floppy(self, &slot);
+    char label[64], position[112];
+    machine_bay_label("floppy", (int)slot, label, sizeof label, position, sizeof position);
+    return val_str(label);
+}
+static DEF_GETTER(floppy_drive_attr_position) {
+    unsigned slot = 0;
+    (void)floppy_drive_floppy(self, &slot);
+    char label[64], position[112];
+    machine_bay_label("floppy", (int)slot, label, sizeof label, position, sizeof position);
+    return val_str(position);
+}
+
+// What the bay takes.
+static DEF_GETTER(floppy_drive_attr_type) {
+    (void)self;
+    (void)m;
+    return val_str("floppy");
 }
 
 static DEF_GETTER(floppy_drive_attr_present) {
@@ -1737,9 +1759,21 @@ static const arg_decl_t floppy_drive_insert_args[] = {
 
 static const member_t floppy_drive_members[] = {
     {.kind = MK_ATTR,
-     .name = "index",
+     .name = "unit",
      .doc = "Drive number on the controller (0 = internal, 1 = second internal or external)",
-     .attr = {.type = VK_INT, .get = floppy_drive_attr_index, .set = NULL}},
+     .attr = {.type = VK_INT, .get = floppy_drive_attr_unit, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "label",
+     .doc = "The drive's name, as the configuration has it (\"Internal floppy drive\")",
+     .attr = {.type = VK_STRING, .get = floppy_drive_attr_label, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "position",
+     .doc = "Where the drive is: its name (a floppy drive is a bay of its own)",
+     .attr = {.type = VK_STRING, .get = floppy_drive_attr_position, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "type",
+     .doc = "What the bay takes: \"floppy\"",
+     .attr = {.type = VK_STRING, .get = floppy_drive_attr_type, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "present",
      .doc = "True when a disk image is inserted in this drive",

@@ -44,7 +44,8 @@ vi.mock('@/bus/media', () => ({
   })),
   attachHardDisk: vi.fn(async (_p: string, n: number) => ({ ok: true, mount: { bay: n } })),
   attachCdrom: vi.fn(async () => ({ ok: true, mount: {} })),
-  attachMedia: vi.fn(async () => ({ ok: true, mount: {} })),
+  mountImage: vi.fn(async () => ({ ok: true, mount: {} })),
+  bayAt: vi.fn(async () => null),
   machineDevices: vi.fn(async () => []),
 }));
 
@@ -580,7 +581,7 @@ describe("URL media: cd= is the configuration's CD-ROM drive", () => {
     served['disc.iso'] = DISC;
     expect(await processUrlMedia(new URLSearchParams('rom=plus.rom&cd=disc.iso'))).toBe(true);
     expect(media.attachCdrom).toHaveBeenCalledTimes(1);
-    expect(media.attachMedia).not.toHaveBeenCalled();
+    expect(media.mountImage).not.toHaveBeenCalled();
   });
 
   it("with config=, the drive the configuration places (a G3's on ATA)", async () => {
@@ -590,10 +591,9 @@ describe("URL media: cd= is the configuration's CD-ROM drive", () => {
       type === 'cd'
         ? [
             {
-              bus: 'ata1',
-              busLabel: 'Secondary ATA bus',
+              bay: 'machine.board.grackle.heathrow.ata.channel[1].device[0]',
               unit: 0,
-              position: '',
+              position: 'Secondary ATA bus \u00b7 Master',
               type,
               present: false,
             },
@@ -608,11 +608,10 @@ describe("URL media: cd= is the configuration's CD-ROM drive", () => {
       await processUrlMedia(new URLSearchParams(`rom=plus.rom&cd=disc.iso&config=${config}`)),
     ).toBe(true);
     expect(media.attachCdrom).not.toHaveBeenCalled();
-    expect(media.attachMedia).toHaveBeenCalledWith(
-      'ata1',
-      0,
+    expect(media.mountImage).toHaveBeenCalledWith(
       'cd',
       expect.stringMatching(/^\/opfs\//),
+      expect.objectContaining({ bay: 'machine.board.grackle.heathrow.ata.channel[1].device[0]' }),
     );
   });
   it('with storage=, likewise', async () => {
@@ -625,18 +624,25 @@ describe("URL media: cd= is the configuration's CD-ROM drive", () => {
     vi.mocked(profile.getProfile).mockResolvedValueOnce(g3);
     vi.mocked(media.machineDevices).mockImplementation(async (type) =>
       type === 'cd'
-        ? [{ bus: 'ata1', busLabel: '', unit: 0, position: '', type, present: false }]
+        ? [
+            {
+              bay: 'machine.board.grackle.heathrow.ata.channel[1].device[0]',
+              unit: 0,
+              position: '',
+              type,
+              present: false,
+            },
+          ]
         : [],
     );
     expect(
       await processUrlMedia(new URLSearchParams('rom=plus.rom&cd=disc.iso&storage=ata1:0:cd')),
     ).toBe(true);
     expect(media.attachCdrom).not.toHaveBeenCalled();
-    expect(media.attachMedia).toHaveBeenCalledWith(
-      'ata1',
-      0,
+    expect(media.mountImage).toHaveBeenCalledWith(
       'cd',
       expect.stringMatching(/^\/opfs\//),
+      expect.objectContaining({ bay: 'machine.board.grackle.heathrow.ata.channel[1].device[0]' }),
     );
   });
 });

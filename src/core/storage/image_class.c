@@ -105,22 +105,6 @@ static DEF_METHOD(image_method_export) {
     return val_bool(true);
 }
 
-// `eject()` -- the drive's eject: the image goes back to the machine's image
-// list, which closes it.
-static DEF_METHOD(image_method_eject) {
-    const image_node_t *n = node_of(self);
-    if (!n || !n->ops || !n->ops->eject)
-        return val_err("image.eject: eject it from its drive (machine.eject_media)");
-    switch (n->ops->eject(n->dev, n->slot)) {
-    case IMAGE_EJECT_OK:
-        return val_none();
-    case IMAGE_EJECT_LOCKED:
-        return val_err("image.eject: the guest has locked the drive (PREVENT MEDIUM REMOVAL)");
-    default:
-        return val_err("image.eject: no image to eject");
-    }
-}
-
 static const arg_decl_t image_export_args[] = {
     {.name = "path",
      .kind = VK_STRING,
@@ -193,14 +177,6 @@ static const member_t image_members[] = {
                 .fn = image_method_export,
                 .ui_flags = MM_MUTATE | MM_IO,
                 .verb_label = "Save image…"}                                                                  },
-    {.kind = MK_METHOD,
-     .name = "eject",
-     .doc = "Take the image out of its drive",
-     .method = {.args = NULL,
-                .nargs = 0,
-                .result = VK_NONE,
-                .fn = image_method_eject,
-                .ui_flags = MM_DESTRUCTIVE | MM_MUTATE}                                                         },
 };
 
 const class_desc_t image_class = {
@@ -208,5 +184,5 @@ const class_desc_t image_class = {
     .role = "image",
     .members = image_members,
     .n_members = sizeof(image_members) / sizeof(image_members[0]),
-    .doc = "A disk image in a drive: the same node under every drive and in files.images",
+    .doc = "A disk image in a bay: its medium, which the bay's insert and eject change",
 };

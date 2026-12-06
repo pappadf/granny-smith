@@ -28,7 +28,7 @@ local hd = "../../data/systems/mac_os_x_10_0_3_2gb_g3_minimal.dmg"
 
 if mac.have_media(hd) then
     machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
-    machine.attach_media("ata0", 0, "hd", hd)
+    machine.board.grackle.heathrow.ata.channel[0].device[0].insert(hd)
     assert(machine.board.grackle.heathrow.ata.channel[0].device[0].type == "hd", "the disk is not ATA bus 0's master")
     assert(machine.board.grackle.heathrow.ata.channel[0].device[1].type == "none", "the disk is not ATA bus 0's master")
     assert(machine.board.grackle.heathrow.ata.channel[1].device[0].type == "none", "the disk is not ATA bus 0's master")

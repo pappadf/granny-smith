@@ -160,7 +160,8 @@ alongside its saved state. This means:
   name>"` in the Terminal writes the ProFile as it is now (its contents and
   the changes, one self-contained file) and
   `machine.floppy.drive[0].image.export "<new name>"` the diskette (one the
-  Lisa has ejected is still `files.images[N]`, which exports the same way);
+  Lisa has ejected with changes on it is listed by `machine.ejected` and
+  saved with `machine.export_ejected "<its file>" "<new name>"`);
   attach that new image to the new machine.
   Shut the Office System down first (**machine.power.off**) so the disk is
   written in a clean state.

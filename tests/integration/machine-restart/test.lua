@@ -43,7 +43,7 @@ assert(machine.rtc.pram.peek(0x10) == pram0, "restart: PRAM survives a power cyc
 assert(machine.rtc.time >= rtc0, "restart: the clock keeps ticking (no reseed)")
 assert(machine.rtc.time < rtc0 + 5, "restart: the clock keeps ticking (no reseed)")
 assert(machine.memory.peek.b(0x500000) == 0, "restart: RAM is cold")
-machine.floppy.drive[0].image.eject()
+machine.floppy.drive[0].eject()
 machine.scheduler.run(200000000)
 assert(machine.debug.mac.globals.read("BootDrive") ~= 0, "post-restart boot: nothing booted")
 assert(machine.debug.mac.globals.read("SysMap") ~= 0, "post-restart boot: no System file opened")
@@ -54,7 +54,7 @@ assert(machine.floppy.drive[0].present, "floppy re-inserted")
 -- media included.
 assert(checkpoint.save(F"${vars.WORK_DIR}/restart.checkpoint"), "checkpoint save")
 machine.boot{model = "iicx", rom = vars.ROM}
-assert(not gs.ok(function() return machine.scsi.bus.device[0].type end), "fresh boot must start with empty drives")
+assert(not machine.scsi.bus.device[0].present, "fresh boot must start with empty drives")
 assert(checkpoint.load(F"${vars.WORK_DIR}/restart.checkpoint"), "checkpoint load")
 -- The live controller answers directly after the load -- no restart in
 -- between.  (checkpoint.load builds the new machine before it destroys the
@@ -65,8 +65,8 @@ assert(machine.scsi.bus.device[0].image.source == hd_file0, "after restore: same
 assert(gs.ok(function() return machine.scsi.bus.loopback end), "after restore: live controller surface")
 assert(#catalog.hd_models > 0, "after restore: the hard disk models")
 assert(files.create(F"${vars.WORK_DIR}/after-load.img", "hd", "5M"), "create a second disk")
-local bay = machine.attach_media("scsi", 1, "hd", F"${vars.WORK_DIR}/after-load.img")
-assert(machine.scsi.bus.device[bay.id].present, "after restore: attach_media reaches the live controller")
+assert(machine.scsi.bus.attach_hd(F"${vars.WORK_DIR}/after-load.img", 1), "after restore: attach_hd on the bus")
+assert(machine.scsi.bus.device[1].present, "after restore: attach_hd reaches the live controller")
 assert(machine.nubus.slot[9].card.name == "Macintosh Display Card 8•24 GC", "after restore: the saved card")
 
 quit()

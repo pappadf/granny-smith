@@ -445,7 +445,7 @@ The bus is an ordinary one from there on:
 - **object** `machine.pci_1`, with the usual `attach_hd`, `attach_cdrom`
   and `device[N]`;
 - **storage** id `pci_1` in the configuration document, `drive=pci_1:0:hd`,
-  `machine.attach_media("pci_1", ...)`, `machine.eject_media("pci_1", id)`.
+  its `attach_hd` / `attach_cdrom`, and each device's own `eject`.
   `machine_storage_bus()` answers `pci_<slot>` for any socket of the model
   (a narrow bus: IDs 0-6, the card is 7, hard disks and CD-ROM drives), and
   the configuration is refused when a device sits on a card's bus with no

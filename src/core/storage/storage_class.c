@@ -57,43 +57,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// === Object-model class descriptors =========================================
-//
-// `files.images`
-// enumerates the machine's tracked images (config_get_image). Slot index in
-// the collection matches the image's slot; the slots are dense from 0 to
-// config_get_n_images() - 1.  Each entry is the one image node
-// (image_class.h) over its slot, the same class every drive mounts; its
-// eject() is not a drive's, and says where to eject it.
-
-#define FILES_IMAGE_SLOTS 16 // at least the image table's capacity (system.c)
-
-static image_t *files_node_image(void *dev, unsigned slot) {
-    return config_get_image((config_t *)dev, (int)slot);
-}
-static const image_node_ops_t files_image_ops = {.image = files_node_image, .eject = NULL};
-static image_node_t g_image_nodes[FILES_IMAGE_SLOTS];
-
-// The image entry objects, made on first use; freed with the machine.
-static object_cache_t g_images = OBJECT_CACHE(&image_class, NULL);
-
-static struct object *files_images_get(struct object *self, int index) {
-    config_t *cfg = (config_t *)object_data(self);
-    if (index < 0 || index >= FILES_IMAGE_SLOTS || !config_get_image(cfg, index))
-        return NULL;
-    g_image_nodes[index] = (image_node_t){.ops = &files_image_ops, .dev = cfg, .slot = (unsigned)index};
-    return object_cache_at(&g_images, index, &g_image_nodes[index]);
-}
-
-// The next tracked image's slot after `prev` (-1 to start), or -1 at the end.
-static int files_images_next(struct object *self, int prev) {
-    config_t *cfg = (config_t *)object_data(self);
-    for (int i = prev < 0 ? 0 : prev + 1; i < config_get_n_images(cfg); i++)
-        if (config_get_image(cfg, i))
-            return i;
-    return -1;
-}
-
 // `files.import(host_path, dst_path)` — copy `host_path` to `dst_path`
 // through the VFS, e.g. into "/opfs/images/hd/foo.img".  The destination is
 // the caller's to choose: the core does not pick where media lives
@@ -152,13 +115,6 @@ static DEF_METHOD(files_method_import) {
 static const arg_decl_t files_import_args[] = {
     ARG_PATH("host_path", "Host path to read"),
     ARG_PATH("dst_path", "Destination path (e.g. under /opfs/images/<category>/)"),
-};
-
-static const collection_desc_t files_images = {
-    .entry = &image_class,
-    .by_index = {.get = files_images_get, .next = files_images_next},
-    .name = "files_images",
-    .doc = "The machine's configured disk images",
 };
 
 // `files.list_dir(path)` — list directory entries via the VFS as a
@@ -1923,25 +1879,9 @@ static const collection_desc_t files_mounts = {
     .n_verbs = sizeof(files_mounts_verbs) / sizeof(files_mounts_verbs[0]),
 };
 
-// The image entries go with the machine.
-static void files_images_teardown(void) {
-    object_cache_clear(&g_images);
-}
-
-// files.images: the storage view of the machine's tracked images, under the process singleton
-// `files`, installed with every machine.
-static void files_images_install(struct config *cfg) {
-    struct object *images = root_attach_stub(g_files_object, object_collection_new(&files_images, cfg, "images"));
-    if (!images)
-        return;
-    object_set_label(images, "Images");
-    object_set_order(images, 10);
-    object_cache_set_parent(&g_images, images);
-}
-
 // `files` is a process singleton created at shell init: the file methods,
 // the mounts collection and the archive child live as long as the process.
-// `files.images` is the per-machine part, attached by root_install.
+// The images a machine holds are its bays' (find role=image).
 // === files.cache: the chunk cache's budgets and counters ======================
 //
 // Decoded chunks of compressed images and archive members (the chunk cache)
@@ -2093,6 +2033,5 @@ void files_init(void) {
         object_set_order(cache, 40);
         object_attach(g_files_object, cache);
     }
-    root_register_install(files_images_install, files_images_teardown);
     vfs_init(); // namespace formats, and the VFS as the path opener
 }

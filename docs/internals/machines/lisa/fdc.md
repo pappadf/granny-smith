@@ -201,10 +201,12 @@ docs/reference/machines/lisa/lisa.md §13.3); and controller byte 10 reports the
 the loader picks the right block→(track,sector) geometry (see above).
 
 **Saving an ejected diskette.** An eject, the guest's `unclamp` or the
-host's `eject`, empties the drive (its `image` child goes) but leaves the
-image open in the machine's tracked list, for the reinsert cache. It is
-still `files.images[N]` there, with the OS's writes and the sector tags,
-and `files.images[N].export` saves it. This is the moment worth saving:
+host's `eject`, empties the drive (its `image` child goes) and closes the
+image, as every drive's eject does.  A diskette the OS wrote to is closed
+cleanly and listed in the machine's ejected media (`machine.ejected`),
+with the OS's writes and the sector tags; inserting the same file again
+continues it (the overmount stamp the OS checks survives), and
+`machine.export_ejected` saves it. This is the moment worth saving:
 the Lisa ejects a diskette itself once the OS has put it away cleanly
 (Housekeeping > Eject Micro Diskette), whereas a diskette exported while
 still in the drive is one the OS later reports "in use when the Lisa

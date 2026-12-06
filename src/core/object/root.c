@@ -286,73 +286,12 @@ static const class_desc_t emu_root_class = {
     .n_members = sizeof(emu_root_members) / sizeof(emu_root_members[0]),
 };
 
-// === The root and the machine's stubs ======================================
+// === The root =================================================================
 //
 // The root is created once, with its class, by root_init; the process
 // singletons that are not a module's own (the shell, predecode, the JIT)
-// are attached then and never detached.  What a machine brings beside its
-// built tree -- the nodes a subsystem attaches through its registered hook
-// (root_register_install) -- is attached when the machine is installed
-// (root_machine_attach) and freed when it is destroyed
-// (root_machine_detach).  There is one machine at a time, so there is one
-// set of them.
-
-// Grown on demand: a fixed cap made a subtree quietly absent once it filled.
-static struct object **g_stubs = NULL;
-static int g_stub_count = 0;
-static int g_stub_cap = 0;
-
-// The registered subsystem install hooks, run in registration order.
-#define MAX_INSTALL_HOOKS 8
-static struct {
-    root_install_fn install;
-    root_uninstall_fn uninstall;
-} g_hooks[MAX_INSTALL_HOOKS];
-static int g_hook_count = 0;
-
-void root_register_install(root_install_fn install, root_uninstall_fn uninstall) {
-    if (!install)
-        return;
-    for (int i = 0; i < g_hook_count; i++)
-        if (g_hooks[i].install == install)
-            return; // already registered
-    if (g_hook_count >= MAX_INSTALL_HOOKS) {
-        LOG(0, "root: install-hook table full (%d)", MAX_INSTALL_HOOKS);
-        return;
-    }
-    g_hooks[g_hook_count].install = install;
-    g_hooks[g_hook_count].uninstall = uninstall;
-    g_hook_count++;
-}
-
-struct object *root_attach_stub(struct object *parent, struct object *o) {
-    if (!o)
-        return NULL;
-    const class_desc_t *cls = object_class(o);
-    if (g_stub_count == g_stub_cap) {
-        int cap = g_stub_cap ? g_stub_cap * 2 : 32;
-        struct object **t = (struct object **)realloc(g_stubs, (size_t)cap * sizeof(*t));
-        if (!t) {
-            // A discarded result makes a whole subtree quietly absent --
-            // which reads as a missing feature, not a resource limit -- so
-            // say so.
-            LOG(0, "root: out of memory; '%s' not attached", object_name(o) ? object_name(o) : "(unnamed)");
-            object_delete(o);
-            return NULL;
-        }
-        g_stubs = t;
-        g_stub_cap = cap;
-    }
-    char err[200];
-    if (object_validate_class(cls, err, sizeof(err)) != STATUS_OK) {
-        LOG(0, "root: class '%s' invalid: %s", cls && cls->name ? cls->name : "?", err);
-        object_delete(o);
-        return NULL;
-    }
-    object_attach(parent ? parent : object_root(), o);
-    g_stubs[g_stub_count++] = o;
-    return o;
-}
+// are attached then and never detached.  Everything a machine brings is in
+// its own tree under `machine`, built and destroyed by the build engine.
 
 void root_init(void) {
     // The root, with the top-level methods, before anything is attached.
@@ -365,24 +304,4 @@ void root_init(void) {
 
     // The shell namespace with its alias and command children.
     shell_class_register();
-}
-
-void root_machine_attach(struct config *cfg) {
-    GS_ASSERTF(g_stub_count == 0, "root_machine_attach: the previous machine's nodes are still attached");
-    for (int i = 0; i < g_hook_count; i++)
-        g_hooks[i].install(cfg);
-}
-
-void root_machine_detach(void) {
-    // Detach function entry objects before their parent stub goes away.
-    for (int i = g_stub_count - 1; i >= 0; i--) {
-        struct object *o = g_stubs[i];
-        object_destroy(&o);
-        g_stubs[i] = NULL;
-    }
-    g_stub_count = 0;
-    // A hook's own uninstall drops what it kept about its stubs.
-    for (int i = 0; i < g_hook_count; i++)
-        if (g_hooks[i].uninstall)
-            g_hooks[i].uninstall();
 }

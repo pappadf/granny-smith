@@ -55,12 +55,11 @@ machine.board.pci_bridge[0].gc.rtc.time = "2026-04-26T21:30:36"
 assert(machine.board.pci_bridge[0].slot[1].card.name == "53C825A (slot 1)", "the SCSI card is not in A1")
 assert(machine.board.pci_bridge[0].slot[2].card.name == "Cirrus 54M30", "the 54M30 is not in B1")
 machine.board.pci_bridge[0].gc.scsi[1].bus.attach_hd(hd_76, 0)
--- The card's bus takes drives like any other: by its own object, and by
--- storage position through the machine.  Mac OS has no driver for the card,
--- so neither is ever seen by the guest here; NT's symc810.sys would.
+-- The card's bus takes drives like any other, by its own object.  Mac OS
+-- has no driver for the card, so neither is ever seen by the guest here;
+-- NT's symc810.sys would.
 assert(machine.pci_1.attach_hd(hd_76, 0), "the card bus did not take a hard disk")
-local bay = machine.attach_media("pci_1", 3, "cd", hd_76)
-assert(bay.bus == "pci_1" and bay.id == 3, F"attach_media answered ${bay}")
+assert(machine.pci_1.attach_cdrom(hd_76, 3), "the card bus did not take a CD-ROM")
 assert(machine.pci_1.bus.device[0].type == "hd", "no hard disk at ID 0 on the card bus")
 assert(machine.pci_1.bus.device[3].type == "cdrom", "no CD-ROM at ID 3 on the card bus")
 echo("1: both cards seated; pci_1 carries a hard disk at ID 0 and a CD-ROM at ID 3")

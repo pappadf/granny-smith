@@ -1,11 +1,14 @@
 -- Configuration seeding and persistence (see config.mk).
 
+local mac = dofile("../lib/mac.lua")
+
 -- The machine the document built: cards, storage.
 local function assert_built(when)
     assert(machine.board.nubus_bridge.slot[12].card.id == "mdc_8_24", F"${when}: slot C's card")
     assert(machine.board.nubus_bridge.slot[13].card.id == "display_card_24ac", F"${when}: slot D's card")
-    assert(#machine.storage == 3, F"${when}: ${#machine.storage} storage devices")
-    assert(gs.contains(F"${machine.storage}", "\"bus\":\"scsi2\",\"bus_label\":\"External SCSI\",\"unit\":5"), F"${when}: the external disk")
+    local bays = mac.storage_bays()
+    assert(#bays == 3, F"${when}: ${#bays} storage bays")
+    assert(gs.contains(machine.scsi[1].bus.device[5].position, "External SCSI"), F"${when}: the external disk")
 end
 
 -- The three records as the guest left them: AppleTalk active on the printer

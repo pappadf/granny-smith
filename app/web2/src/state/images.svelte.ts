@@ -5,13 +5,13 @@
 
 import type { ImageCategory } from '@/bus/types';
 
-// What a mounted image is sitting in: its media category, the bus it is on
-// ('floppy', 'scsi', 'scsi2', 'profile' — as machine.attach_hd answers it)
-// and the unit on that bus (floppy drive index, or SCSI id).  bus/media.ts
-// ejects it from exactly there.
+// What a mounted image is sitting in: its media category, the bay that holds
+// it (its object path, e.g. machine.scsi.bus.device[3] -- bus/media.ts ejects
+// it with the bay's own eject) and the unit there (the floppy drive's number,
+// which the badge names, or the SCSI id).
 export interface MountInfo {
   kind: ImageCategory;
-  bus?: string;
+  bay: string;
   drive: number;
 }
 

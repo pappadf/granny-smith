@@ -269,8 +269,14 @@ simulated network are its siblings at the root:
   (the input path on every machine; the node is *labelled* ADB only where
   there is an ADB bus — "COPS" on a Lisa, "Keyboard & Mouse" on a Plus),
   `machine.floppy.drive[N].image`, `machine.scsi.bus.device[N].image` (one
-  `image` node under every drive and in `files.images[N]`:
-  `docs/internals/core/storage/image_kind.md` §3),
+  `image` node under every bay, the medium in it:
+  `docs/internals/core/storage/image_kind.md` §3; every bay -- a floppy
+  drive, a SCSI or ATA device, the Lisa's `machine.disk` -- is an object
+  whether or not a medium is in it, with `label`, `position`, `unit`,
+  `type`, `present`, `insert` and `eject`, found by
+  `find role=floppy_drive|scsi_device|ata_device|disk`; the images in
+  them are `find role=image`, and disks ejected with writes are
+  `machine.ejected` / `machine.export_ejected`),
   `machine.sound`, `machine.screen`, `machine.nubus` / `machine.pci` (only
   on a machine with that bus; `slot[N]` collections with a node for every
   declared slot, `empty` true and no `card` child when nothing is seated);
@@ -284,7 +290,7 @@ simulated network are its siblings at the root:
   lossless `.mkv` on the guest's clock: `recorder.start(path)` /
   `recorder.stop()`; `docs/internals/core/record/record.md`), `files`
   (host files, disk images and mounts:
-  `files.ls`/`cp`/`create`/…, `files.images[N]`, `files.mounts[N]`,
+  `files.ls`/`cp`/`create`/…, `files.mounts[N]`,
   `files.archive`), `debug` (+ `.find`, `.mac`, `breakpoints`/`logpoints`/
   `watchpoints`), `log` (`log.set`, `log.levels`, `log.category["scsi"]`),
   `shell`, `catalog` (what the emulator can build or fit: `models`,

@@ -232,7 +232,7 @@ weights named in `src/core/object/object_order.h`), fall in three domains:
 | 22 | `predecode` | emulator | the predecoded executors' switch (`enabled`), tuning (`elide`, `pool_cap`, the thrash rule), counters and `hist` ([predecode.md](../cpu/predecode.md)); advanced |
 | 23 | `jit` | emulator | the PowerPC translation tier's switch (`enabled`), tuning, counters and `trace` ([ppc_jit.md](../cpu/ppc/ppc_jit.md)); `available` is 0 in native builds; advanced |
 | 24 | `recorder` | emulator | the screen and sound to a lossless `.mkv` on the guest's clock: `start`, `stop`, `rate`, `audio`, … ([record.md](../record/record.md)) |
-| 30 | `files` | emulator | host files and disk images (`ls`, `cp`, `create`, …, `download`), `files.images[n]` (the machine's configured images), `files.mounts[n]` (the image-VFS auto-mount cache, indexed by a never-reused mount serial; `find(path)`, `[n].unmount()`), `files.archive` |
+| 30 | `files` | emulator | host files and disk images (`ls`, `cp`, `create`, …, `download`), `files.mounts[n]` (the image-VFS auto-mount cache, indexed by a never-reused mount serial; `find(path)`, `[n].unmount()`), `files.archive` |
 | 40 | `debug` | emulator | breakpoints, logpoints, watchpoints, `machine.debug.find` (memory search), `machine.debug.mac` |
 | 50 | `log` | emulator | `log.set(cat, level=, …)`, `log.levels`, `log.category["<cat>"]` with `level` / `stdout` / `file` / `ts` / `pc` |
 | 60 | `shell` | emulator | `run`, `eval`, `expand`, `script_run`, `vars`, `keywords`, `shell.alias` |
@@ -684,13 +684,8 @@ Objects in the tree fall into two camps:
 
 The root is created once, with its class (the top-level methods), by
 `root_init` at `core_init` time, which also attaches the shell namespace.
-A subsystem whose nodes are not built by the engine registers an **install
-hook** once, `root_register_install(install, uninstall)` (NuBus and PCI,
-from their object build); `system_install` runs every hook
-(`root_machine_attach`) and the install attaches its nodes with
-`root_attach_stub` — the expansion slots, under their bridge or
-`machine.nubus` — so the object layer includes no subsystem header;
-`system_destroy` frees them (`root_machine_detach`).
+Everything a machine brings is in its own tree under `machine`, built and
+destroyed by the build engine; there are no per-machine install hooks.
 
 **One machine at a time.** `machine.boot` and `checkpoint.load` both
 validate, then destroy, then build: once everything that can be checked
@@ -840,7 +835,7 @@ the level contract over every model in the registry.
 | A slot's ROM file (`vrom=`/`prom=`, a slot's `rom=`) | The document's, an argument of that slot's card; never written to the offer registries | Unchanged | Unchanged | From the card's part of the checkpoint, which carries the ROM's bytes (a checkpoint restores without the file) |
 | Each display device's monitor (the document's displays; `monitor=`, `video_sense=`) | The document's, an argument of the device: the built-in port's sense code, each card's monitor row and sense code in its slot entry | Unchanged | Unchanged | From the device's part of the checkpoint (a card's from the bus's slot table) |
 | Each NuBus card's declaration ROM: Apple's or its substitute | Decided as the bus seats the card | Unchanged | Unchanged | From the card's part of the checkpoint (Apple's bytes, or nothing for the substitute, which is regenerated) |
-| Object tree | Machine-scoped nodes rebuilt (the build engine, `root_machine_attach`); process singletons (`machine`, `rom`, `vrom`, `prom`, `pacing`, `appletalk`) stay | Untouched | Untouched | Rebuilt |
+| Object tree | Machine-scoped nodes rebuilt (the build engine); process singletons (`machine`, `rom`, `vrom`, `prom`, `pacing`, `appletalk`) stay | Untouched | Untouched | Rebuilt |
 | AppleTalk network (`appletalk.*`: the AFP server and its shares, the LaserWriter, the program-linking peer, their NBP names) | Host state: untouched, but for the LaserWriter, which restarts (a job in flight and what jobs made permanent go); the new machine plugs into it | Untouched | Untouched | As `machine.boot`: never in a checkpoint. Nor kept across a page reload: the web app saves none of it, and a reloaded page starts with only the default share |
 | The machine's AppleTalk connection (`cfg->atalk`: link state and counters, ATP transactions, its ASP / AFP / ADSP / PPC sessions, forks, Apple events) | New, with no sessions; the old machine's sessions closed | Kept | Kept | Its block restored (enabled flag, link counters, session and ATP transaction numbering), with no sessions: the guest sees a restarted server |
 
@@ -991,18 +986,21 @@ machine with no drives; `"startup": null` is "no default startup device"
 volume's partition number on that disk as attached (`files.identify`'s `volumes`),
 which a family whose firmware boots a partition seeds (the G3's Open
 Firmware `boot-device`, for an ATA disk); the others ignore it.  A `model` member must agree with `model=`.  Images
-are not configuration: they are attached after the boot to the device at a
-position (`machine.attach_media(bus, unit, type, path)`; `attach_hd(path,
-n)` and `attach_cdrom(path)` name the default configuration's Nth hard
-disk and its CD-ROM drive).  `machine.storage` lists the devices the
-running machine was built with -- `{bus, bus_label, unit, position, type,
-present, media, filename}` each, and `model` and `model_name` for a SCSI
-CD-ROM drive, kept with the machine and in its
-checkpoint -- which is what the web app's Images panel offers an image to.
-`media` is the device's bay as `attach_media` answers it (`{bus, id,
-label}`, what `machine.eject_media` takes) and `filename` the source path of
-the image in it (`""` when empty), so after a checkpoint restore the panel
-can tell which image is in which device (the substrate's `media_image`).
+are not configuration: they go after the boot into a bay.  Every device
+the configuration declares is a bay object, whether or not a medium is in
+it -- a floppy drive, a SCSI or ATA device, the Lisa's `machine.disk` --
+found by role (`find role=floppy_drive`, `scsi_device`, `ata_device`,
+`disk`) and named by its own path, with `label` (its name on its bus, "ID
+0 · Internal hard disk bay"), `position` (with the bus's, "Internal SCSI ·
+ID 0 · Internal hard disk bay"), `unit`, `type`, `present`, and a SCSI
+CD-ROM drive's `model` and `model_name`; its `insert(path)` and `eject()`
+change its medium, which is its `image` child.  This is what the web app's
+Images panel offers an image to, and after a checkpoint restore it reads
+`<bay>.image.source` to tell which image is in which bay.
+`machine.attach_hd(path, n)` and `machine.attach_cdrom(path)` are shorthand
+for the default configuration's Nth hard disk and its CD-ROM drive, and
+answer the bay (an object reference); a bus's `attach_hd(path, id)` /
+`attach_cdrom(path, id)` put a device at any ID.
 
 The whole document is validated before anything is built, and a
 rejection names the node at fault: an option value the model does not
@@ -1084,9 +1082,8 @@ singleton or cfg-scoped:
    discrimination on `VK_ANY` / `VK_NONE`-kind slots.
 3. **Attach the object** at the right lifecycle point — for cfg-scoped
    classes, do it inside the existing `*_init` (next to the
-   `cfg->foo = foo_init(...)` call), or register a root install hook
-   (`root_register_install`) when the node belongs under a root stub;
-   for process-singletons, add a small `foo_class_register` and call it
+   `cfg->foo = foo_init(...)` call) or emit it as a child from the
+   family's `children`; for process-singletons, add a small `foo_class_register` and call it
    from `core_init`. A collection is a `collection_desc_t` plus, when
    its entries are objects of their own, an `object_cache_t`.
 4. **Register any built-in aliases** the class wants to expose

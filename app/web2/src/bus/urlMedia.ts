@@ -99,7 +99,8 @@ import {
 import { getProfile, type ConfigDocument, type MachineProfile, type StorageBus } from './profile';
 import {
   attachHardDisk,
-  attachMedia,
+  bayAt,
+  mountImage,
   machineDevices,
   type MachineDevice,
   attachCdrom,
@@ -382,22 +383,14 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
       notAttached(hd.slot, `this machine has no hard disk ${n + 1}`);
       continue;
     }
-    report(
-      hd.slot,
-      p,
-      dev ? await attachMedia(dev.bus, dev.unit, 'hd', p) : await attachHardDisk(p, n),
-    );
+    report(hd.slot, p, dev ? await mountImage('hd', p, dev) : await attachHardDisk(p, n));
   }
   // ?cd= likewise: a configuration's own CD-ROM drive (a G3's on ATA), else
   // the default configuration's.
   const cdPath = paths.get('cd');
   if (cdPath) {
     const cd = ownStorage ? (await machineDevices('cd'))[0] : undefined;
-    report(
-      'cd',
-      cdPath,
-      cd ? await attachMedia(cd.bus, cd.unit, 'cd', cdPath) : await attachCdrom(cdPath),
-    );
+    report('cd', cdPath, cd ? await mountImage('cd', cdPath, cd) : await attachCdrom(cdPath));
   }
 
   await reconcileUiWithMachine('boot');
@@ -426,7 +419,11 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
 async function configuredHardDisks(config: Record<string, unknown>): Promise<MachineDevice[]> {
   const devs = await machineDevices('hd');
   const start = config.startup as { bus?: unknown; unit?: unknown } | null | undefined;
-  const i = start ? devs.findIndex((d) => d.bus === start.bus && d.unit === start.unit) : -1;
+  const startBay =
+    start && typeof start.bus === 'string' && typeof start.unit === 'number'
+      ? await bayAt(start.bus, start.unit)
+      : null;
+  const i = startBay ? devs.findIndex((d) => d.bay === startBay.bay) : -1;
   if (i > 0) devs.unshift(...devs.splice(i, 1));
   return devs;
 }

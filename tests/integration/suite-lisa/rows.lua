@@ -359,15 +359,8 @@ function row_xl_macworks_boot()
     -- The loader disk has ejected itself and the machine is waiting for a system disk.
     assert(machine.floppy.drive[0].present == false, "loader disk should have ejected")
     -- The diskette MacWorks ejected itself can still be saved, from the
-    -- machine's image list.
-    local loader_saved = false
-    local li = 0
-    while li < 32 do
-        if gs.try(function() return files.images[li].source end, "") == "../../data/Lisa/MacWorksXL/MacWorksXL_3.0_May1985.dc42" then
-            loader_saved = files.images[li].export(F"${vars.WORK_DIR}/macworks-loader.dc42")
-        end
-        li = li + 1
-    end
+    -- machine's ejected list.
+    local loader_saved = mac.export_ejected("../../data/Lisa/MacWorksXL/MacWorksXL_3.0_May1985.dc42", F"${vars.WORK_DIR}/macworks-loader.dc42")
     assert(loader_saved, "the loader diskette MacWorks ejected could not be exported")
 
     -- Insert the MacWorks XL system disk, as a user would at the "?" prompt.

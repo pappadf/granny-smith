@@ -10,7 +10,8 @@ local function default_boots(model, rom, n)
     machine.boot{model = model, rom = F"../../data/roms/${rom}"}
     assert(machine.id == model, F"${model}: not built")
     local want = #catalog.default_config(model).storage
-    assert(#machine.storage == want, F"${model}: ${#machine.storage} storage devices, the default document has ${want}")
+    local bays = #mac.storage_bays()
+    assert(bays == want, F"${model}: ${bays} storage bays, the default document has ${want}")
     local step = n // 10
     local spent = 0
     while spent < n do

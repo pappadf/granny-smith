@@ -22,6 +22,8 @@
 #include "prom.h"
 #include "rtc.h"
 #include "scsi.h"
+#include "system.h"
+#include "system_internal.h"
 #include "value.h"
 #include "vrom.h"
 #include "nubus/card.h"
@@ -489,6 +491,47 @@ static void storage_position(const storage_bus_decl_t *b, int unit, char *buf, s
             snprintf(buf, len, "ID %d", unit);
         return;
     }
+}
+
+void machine_bay_label(const char *bus_id, int unit, char *label, size_t label_len, char *position,
+                       size_t position_len) {
+    if (label_len)
+        label[0] = '\0';
+    if (position_len)
+        position[0] = '\0';
+    config_t *cfg = system_running();
+    const hw_profile_t *p = cfg ? cfg->machine : NULL;
+    if (!p || !bus_id)
+        return;
+    if (strcmp(bus_id, "floppy") == 0) {
+        // A floppy drive is named by its position alone: it is its own bay
+        int n = 0;
+        for (const floppy_slot_t *s = p->floppy_slots; s && s->label; s++, n++) {
+            if (n == unit) {
+                snprintf(label, label_len, "%s", s->label);
+                snprintf(position, position_len, "%s", s->label);
+                return;
+            }
+        }
+        return;
+    }
+    const storage_bus_decl_t *b = machine_storage_bus(p, bus_id);
+    if (!b)
+        return;
+    storage_position(b, unit, label, label_len);
+    const char *bus = b->label ? b->label : bus_id;
+    if (label[0])
+        snprintf(position, position_len, "%s \xc2\xb7 %s", bus, label);
+    else
+        snprintf(position, position_len, "%s", bus);
+}
+
+unsigned machine_bay_type(const char *bus_id, int unit) {
+    config_t *cfg = system_running();
+    for (int i = 0; cfg && bus_id && i < cfg->n_storage; i++)
+        if (cfg->storage[i].unit == unit && strcmp(cfg->storage[i].bus, bus_id) == 0)
+            return cfg->storage[i].type;
+    return 0;
 }
 
 static const char *storage_type_id(unsigned type) {

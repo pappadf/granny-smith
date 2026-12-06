@@ -141,7 +141,7 @@ export async function initEmulator(config: MachineConfig): Promise<void> {
   }
   for (const m of config.media ?? []) {
     const what = m.type === 'cd' ? 'CD-ROM' : 'Hard disk';
-    reportMount(m.path, await attachMedia(m.bus, m.unit, m.type, m.path), what);
+    reportMount(m.path, await attachMedia(m.bus, m.unit, m.path), what);
   }
 
   await reconcileUiWithMachine('boot');

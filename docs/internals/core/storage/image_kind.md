@@ -61,9 +61,9 @@ way.
 - Bay addressing: `media_bus_t` / `media_bay_t` / `media_slot_t`
   (`machine_profile.h:173-224`), `system_media_attach_path` and the
   substrate hooks `media_attach/present/image/eject`.
-  `machine.attach_media` / `eject_media` / `attach_hd` / `attach_cdrom`
-  (`machine.c:898-976`) and headless `hd=` / `cdrom=` / `drive=` all go
-  through them.
+  `machine.attach_hd` / `attach_cdrom`, the bays' `insert` (`machine.c`,
+  `scsi.c`, `gossamer_ata.c`) and headless `hd=` / `cdrom=` / `drive=` all
+  go through them.
 - The floppy geometry answer (`floppy_geometry.h`) is shared by every Mac
   floppy controller and by the Lisa FDC.
 
@@ -348,13 +348,14 @@ others.
 ### 3.1 One image node
 
 One class, `image` (`image_class.c`), using the ops shape of C-CKOB-13
-(`{image(dev, slot), eject(dev, slot)}`), is mounted as the `image` child of
-every device node, and it is also each entry of `files.images`. The node
-exists only while an image is loaded.
+(`{image(dev, slot)}`), is mounted as the `image` child of every bay (a
+device node). The node exists only while an image is loaded; `find
+role=image` gives every one the machine holds. There is no list of open
+images: an image exists only as the child of a bay.
 
 | Member | Type | Meaning |
 |---|---|---|
-| `kind` | enum | `floppy` · `hd` · `cd` · `profile` (`none` only in `files.images` for an image no drive holds) |
+| `kind` | enum | `floppy` · `hd` · `cd` · `profile` |
 | `source` | string | the path the image was opened from; `""` for a blank one |
 | `encoding` | string | wrapper layers: `raw`, `dc42`, `bin+ndif`, `moof+dc42`… |
 | `size` | uint | data bytes = `sectors × 512` (tags excluded) |
@@ -365,14 +366,11 @@ exists only while an image is loaded.
 | `delta` | string | instance stem; `""` when read-only |
 | `reads` / `writes` / `read_errors` | uint, volatile | I/O counters |
 | `export(path, [codec])` | → `true` or error | I/O job; §2.8 |
-| `eject()` | → none or error | releases the image to the table; error text when locked or empty |
 
 The node has no `present` member: a node that resolves holds an image.
+It has no `eject` either: the bay's `eject` is the one way to take it out.
 Floppy `density` becomes the drive's `format` (§3.2). A drive hands the
-class its ops (`image_node_t {ops, dev, slot}`, `image_class.h`); a
-`files.images` entry has no eject op, so its `eject()` answers an error that
-names the drive verbs instead. `files.images[i].index` goes: the path holds
-the index.
+class its ops (`image_node_t {ops, dev, slot}`, `image_class.h`).
 
 ### 3.2 Device nodes (device-specific state lives here)
 
@@ -388,11 +386,12 @@ medium records its own write protection -- plus its own state:
 | `machine.board.grackle.heathrow.ata.channel[c].device[d]` (new, U = cell·2 + device) | `type` (`hd`/`atapi`/`none`) |
 | `machine.hd` (Lisa ProFile) | `pram_init/pram_save/pram_load`; `attach` → `insert`, `detach` → `eject`; `save` → `image.export` |
 
-Bus-addressed attach verbs stay, because a bus with empty ids has no device
-node to insert into: `machine.scsi.bus.attach_hd/attach_cdrom`,
-`machine.ata.attach_hd/attach_cdrom`, and
-`machine.attach_media/eject_media/attach_hd/attach_cdrom`. All of them reach
-the image layer through one call, `image_open_kind`.
+Every device the configuration declares is a bay with a node, empty or
+not, so its `insert` is the attach.  Bus-addressed attach verbs stay for
+an id no bay is at: `<scsi>.bus.attach_hd/attach_cdrom`,
+`<ata>.attach_hd/attach_cdrom`, and the default-configuration shorthands
+`machine.attach_hd/attach_cdrom`. All of them reach the image layer
+through one call, `image_open_kind`.
 
 ### 3.3 Resulting paths
 
@@ -402,7 +401,7 @@ the image layer through one call, `image_open_kind`.
 | PDM, TNT (SWIM3) | `machine.board.amic.floppy.drive[0].image`, `machine.board.pci_bridge[0].gc.floppy.drive[0].image` | `<…>.scsi[n].bus.device[N].image` under the AMIC or Grand Central | likewise |
 | Gossamer (pmg3dt/pmg3mt) | `machine.board.grackle.heathrow.floppy.drive[0].image` | `machine.board.grackle.heathrow.ata.channel[c].device[d].image` or `machine.board.grackle.heathrow.scsi.bus.device[N].image` | `machine.board.grackle.heathrow.ata.channel[c].device[d].image` (the ATAPI back end's image, also reachable at `machine.atapi.bus.device[U].image`) |
 | Lisa / XL | `machine.floppy.drive[0].image` | `machine.disk.image` | — |
-| every machine | `files.images[i]`: the same node class over the image table | | |
+| every machine | `find role=image`: the same nodes, in tree order | | |
 
 ### 3.4 Renamed and removed surface (no aliases)
 
