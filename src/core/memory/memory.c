@@ -301,13 +301,6 @@ typedef struct memory {
 
 } memory_map_t;
 
-// The address space the selected map's page table spans, for the paths that
-// register regions in it: the board may have narrowed the CPU's decode
-// (g_address_mask) since, but a region's pages are where its address is.
-static inline uint32_t map_space_mask(void) {
-    return g_installed_map ? g_installed_map->address_mask : g_address_mask;
-}
-
 // ============================================================================
 // Page Table Slow Paths
 // ============================================================================

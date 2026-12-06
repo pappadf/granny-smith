@@ -31,8 +31,6 @@
 #define ATTACHED_MAX 64
 #define EJECTED_MAX  1024
 
-LOG_USE_CATEGORY_NAME("ckpt")
-
 // The longest string a media entry carries (an object path)
 #define MEDIA_STRING_MAX CHECKPOINT_MAX_PATH
 

@@ -54,8 +54,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
-
 // ============================================================
 // The family's NuBus topology (shared by the 7100 and the 8100)
 // ============================================================

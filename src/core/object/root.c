@@ -30,8 +30,6 @@
 #include "usage.h"
 #include "value.h"
 
-LOG_USE_CATEGORY_NAME("object");
-
 // === Introspection root methods =============================================
 // `objects`, `attributes`, `methods`, `help`, `time`. Each accepts an
 // optional path string; empty / missing resolves to the root itself.

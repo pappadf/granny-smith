@@ -15,8 +15,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("mmu");
-
 // Global MMU state pointer (NULL for 68000 machines)
 mmu_state_t *g_mmu = NULL;
 

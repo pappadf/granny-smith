@@ -18,11 +18,12 @@ mac.wait_stable(400000000)
 mac.check(F"${vars.TEST_DIR}/desktop.png")
 
 -- The consolidated one embeds its disk, so it restores without the base:
--- with hd.dmg gone, the restore re-creates it from the embedded blocks.
+-- with hd.dmg gone, the restore builds a blank disk of the recorded geometry
+-- and fills it from the embedded blocks, and writes no file at the base's path.
 files.rm(dmg)
 assert(not gs.truthy(function() return files.path_exists(dmg) end), "the base is still there")
 assert(checkpoint.load(F"${vars.WORK_DIR}/content.checkpoint"), "consolidated checkpoint load failed")
-assert(files.path_exists(dmg), "the consolidated restore did not re-create the base")
+assert(not gs.truthy(function() return files.path_exists(dmg) end), "the restore fabricated a base file")
 mac.check(F"${vars.TEST_DIR}/desktop.png")
 machine.scheduler.run(20000000)
 mac.wait_stable(400000000)

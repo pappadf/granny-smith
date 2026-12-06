@@ -208,7 +208,6 @@ static uint32_t gbus_read32(tnt_gbus_t *g, uint32_t offset, bool peek) {
         // which on this big-endian bus is the MOST significant byte.
         if (!peek)
             eprom_doorbell(g);
-        tnt_gbus_t *g = g;
         uint32_t cell = (offset & 0xFFu) >> 4;
         if (!g || (offset & 0xFu) != 0 || cell >= ANS_EPROM_CELLS)
             return 0;
