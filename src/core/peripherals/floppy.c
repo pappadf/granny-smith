@@ -700,12 +700,9 @@ void floppy_iwm_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
 // Public API
 // ============================================================================
 
-// Steer the drive-enable lines (floppy.h)
-void floppy_set_enbl_route(floppy_t *floppy, int enbl1_drive, int enbl2_drive) {
-    if (!floppy)
-        return;
-    floppy->enbl_route[0] = (int8_t)(enbl1_drive < 0 ? FLOPPY_NO_DRIVE : enbl1_drive);
-    floppy->enbl_route[1] = (int8_t)(enbl2_drive < 0 ? FLOPPY_NO_DRIVE : enbl2_drive);
+// The drive-select input the board connects (floppy.h)
+const line_t **floppy_drive_sel_in(floppy_t *floppy) {
+    return &floppy->drive_sel;
 }
 
 // The spindle speed the board's disk-speed PWM commands (0 = self-regulating)
@@ -1058,8 +1055,6 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
     for (int d = 0; d < NUM_DRIVES; d++)
         floppy->drives[d].write_hdr_start = -1;
     floppy->type = type;
-    floppy->enbl_route[0] = 0; // /ENBL1 -> drive 0, /ENBL2 -> drive 1
-    floppy->enbl_route[1] = 1;
     static const char *const type_name[] = {"IWM", "SWIM", "SWIM3", "New Age"};
     LOG(2, "Floppy: Controller created (type=%s)", type_name[type >= 0 && type <= 3 ? type : 0]);
 

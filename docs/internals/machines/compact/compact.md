@@ -65,8 +65,10 @@ declines its pages, so the board's RAM claim answers at zero again.
    the GLUE family (no shift-out callback; `adb.c` reads SR itself). There
    is no `keyboard.c` or `mouse.c` on these boards.
 3. *PA4 is vDriveSel* (SE, SE FDHD): it steers /ENBL1 to the lower or the
-   upper internal drive through `floppy_set_enbl_route`; /ENBL2 (the
-   external port) reaches no drive on those two models. The Classic has
+   upper internal drive.  The board drives a drive-select line from it,
+   saved in its block, and connects it to the floppy's drive-select input
+   (`floppy_drive_sel_in`), which reads its level on each select; /ENBL2
+   (the external port) reaches no drive on those two models. The Classic has
    one internal drive and leaves PA4 alone: its /ENBL2 is the external
    drive. PA3 is vSync, so there is no alternate sound buffer.
 4. *SCSI interrupt.* The 5380's IRQ joins the VIA on /IPL0 behind the PB6

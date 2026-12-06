@@ -13,6 +13,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "image.h"
+#include "line.h"
 #include "memory.h"
 #include "reg_port.h"
 #include "scheduler.h"
@@ -72,12 +73,13 @@ void floppy_set_sel_signal(floppy_t *floppy, bool sel);
 // self-regulating drive.
 void floppy_set_pwm_rpm(floppy_t *floppy, double rpm);
 
-// Steer the controller's two drive-enable lines (/ENBL1, /ENBL2) to drive
-// positions: the drive index each reaches, or -1 for none.  The default is
-// /ENBL1 -> 0, /ENBL2 -> 1.  A board whose logic gates the enables with a
-// select line of its own (the SE's vDriveSel picks the lower or the upper
-// internal drive for /ENBL1) calls this whenever that line changes.
-void floppy_set_enbl_route(floppy_t *floppy, int enbl1_drive, int enbl2_drive);
+// The drive-select input: a board whose logic gates the drive-enable lines
+// with a select line of its own (the SE's vDriveSel picks the lower or the
+// upper internal drive for /ENBL1) connects its line here, in its connect
+// step, and the controller reads its level on each drive select -- high
+// steers /ENBL1 to drive 1, low to drive 0, and /ENBL2 then reaches no
+// drive.  Unconnected (NULL), /ENBL1 reaches drive 0 and /ENBL2 drive 1.
+const line_t **floppy_drive_sel_in(floppy_t *floppy);
 // The SWIM register file, addressed by INDEX (0-15).  Whoever owns the bus
 // window maps addresses onto the index -- the chip never sees an address.
 // Mirrors swim3_read / swim3_write.

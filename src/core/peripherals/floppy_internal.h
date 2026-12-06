@@ -74,9 +74,10 @@
 #define IWM_Q7(f)     (((f)->iwm_lines & IWM_LINE_Q7) != 0)
 
 // The drive a drive-enable line reaches: `line` 0 is /ENBL1, 1 is /ENBL2.
-// Normally drive 0 and drive 1, but a board may steer a line elsewhere or to
-// no drive at all (floppy_set_enbl_route): FLOPPY_NO_DRIVE, which every
-// caller treats as a drive select the machine does not cable.
+// Normally drive 0 and drive 1, but a board's drive-select line may steer
+// /ENBL1 to the other drive and /ENBL2 to no drive at all
+// (floppy_drive_sel_in): FLOPPY_NO_DRIVE, which every caller treats as a
+// drive select the machine does not cable.
 #define FLOPPY_NO_DRIVE NUM_DRIVES
 static inline int floppy_enbl_drive(const struct floppy *f, int line);
 
@@ -316,16 +317,17 @@ struct floppy {
     // single-sided 400K drive); 0 = the drive regulates itself by track zone.
     // Re-sent by the board every VBL, so not checkpointed.
     double pwm_rpm;
-    // The drive each enable line reaches (floppy_enbl_drive): {0, 1} unless
-    // the board steers them.  Re-driven from the board's VIA on a restore,
-    // so not checkpointed.
-    int8_t enbl_route[2];
+    // The board's drive-select line (floppy_drive_sel_in), NULL when the
+    // board does not steer the enables.  A connection, and the level is the
+    // board's state, so nothing here is checkpointed.
+    const line_t *drive_sel;
 };
 
 // See DRIVE_INDEX above.
 static inline int floppy_enbl_drive(const struct floppy *f, int line) {
-    int d = f->enbl_route[line & 1];
-    return (d < 0 || d >= NUM_DRIVES) ? FLOPPY_NO_DRIVE : d;
+    if (!f->drive_sel)
+        return line & 1;
+    return (line & 1) ? FLOPPY_NO_DRIVE : line_get(f->drive_sel) ? 1 : 0;
 }
 
 // The one "no drive" test for a drive select (DRIVE_INDEX, ISM_DRIVE_INDEX):

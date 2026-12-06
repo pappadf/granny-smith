@@ -141,9 +141,11 @@ typedef struct compact_state {
     board_io_row_dev_t floppy_decode;
     struct object *board_object; // the board's node (machine.board)
     config_t *cfg; // the machine the board is (its lifecycle's way back)
-    // A level the board acts on, latched from VIA1's port A as the board saw
-    // it (saved: a restore does not re-derive it from the VIA)
-    bool upper_drive; // BBU PA4 vDriveSel: /ENBL1 steered to the upper drive
+    // A level the board drives, latched from VIA1's port A as the board saw
+    // it (saved: a restore does not re-derive it from the VIA): BBU PA4
+    // vDriveSel, the floppy's drive select -- high steers /ENBL1 to the
+    // upper internal drive.  The floppy reads it (floppy_drive_sel_in).
+    line_t drive_sel;
     // Its peers under the machine (compact_connect)
     via_t *via1;
     scc_t *scc;
@@ -204,7 +206,6 @@ static void compact_via_shift_out(void *context, uint32_t byte);
 static void compact_via_irq(void *context, bool active);
 static void compact_scc_irq(void *context, bool active);
 static void compact_update_ipl(config_t *cfg, int source, bool active);
-static void compact_route_enbl(compact_state_t *st, bool upper);
 
 // ============================================================
 // Video buffer helper (family address constants)
@@ -402,13 +403,6 @@ static void compact_resolve_ovly_ram(void *owner, uint32_t page, decode_side_t *
     *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
 }
 
-// BBU drive-select boards: steer /ENBL1 to the upper internal drive or, the
-// default, the lower one (/ENBL2, the external port, reaches no drive here).
-static void compact_route_enbl(compact_state_t *st, bool upper) {
-    st->upper_drive = upper;
-    floppy_set_enbl_route(st->floppy, upper ? 1 : 0, -1);
-}
-
 // The PAL boards' Phase Read area -- a STUB.  On hardware the value read tells
 // the ROM whether the video and CPU clocks are in phase (Guide p.122, below);
 // the emulator's clocks always are, so every read answers 0 and the phase
@@ -532,7 +526,7 @@ static void compact_bbu_overlay_init(compact_state_t *st) {
 // no line at all: it drops on an access).
 #define COMPACT_BOARD_CP_FIELDS(OP, cp, st)                                                                            \
     CP_FIELD(OP, cp, (st)->overlay.armed);                                                                             \
-    CP_FIELD(OP, cp, (st)->upper_drive)
+    CP_FIELD(OP, cp, (st)->drive_sel.level)
 
 // Save the board's block (board_life_load reads the same fields).
 static void board_life_save(void *self, checkpoint_t *cp) {
@@ -543,8 +537,8 @@ static void board_life_save(void *self, checkpoint_t *cp) {
 // Load the board's block over the board as built (the overlay armed): the
 // decode that follows the overlay -- its own pages and, on the PAL boards,
 // the overlay map's RAM image at $600000 -- is marked stale, and no change
-// hook runs.  The BBU boards with two internal drives steer /ENBL1 by what
-// it latched.
+// hook runs.  The drive-select level is restored as the board's own; the
+// floppy reads it when it next selects a drive.
 static void board_life_load(void *self, checkpoint_t *cp) {
     compact_state_t *st = self;
     bool armed = true, upper_drive = false;
@@ -554,8 +548,7 @@ static void board_life_load(void *self, checkpoint_t *cp) {
     if (!compact_board(st->cfg)->bbu)
         memory_decode_changed(st->cfg->memory_map, COMPACT_OVLY_RAM_START,
                               COMPACT_OVLY_RAM_END - COMPACT_OVLY_RAM_START);
-    if (compact_board(st->cfg)->drive_select)
-        compact_route_enbl(st, upper_drive);
+    line_restore(&st->drive_sel, upper_drive);
 }
 
 static const object_life_t compact_board_life = {.save = board_life_save, .load = board_life_load};
@@ -775,10 +768,11 @@ static void compact_connect(struct object *self, config_t *cfg) {
     st->scc_decode.chip = st->scc;
     st->scsi_decode.chip = st->scsi;
     st->floppy_decode.chip = st->floppy;
-    // PA4 undriven selects the lower internal drive; a restore's board block
-    // replaces it
+    // The BBU boards with two internal drives gate /ENBL1 with PA4: the
+    // floppy reads the board's drive-select line (low, PA4 undriven, is the
+    // lower drive; a restore's board block replaces the level)
     if (board->bbu && board->drive_select)
-        compact_route_enbl(st, false);
+        *floppy_drive_sel_in(st->floppy) = &st->drive_sel;
 
     port8_connect(via_port(st->via1, 0), compact_via_pa, st, via_port(st->via1, 0)->pull);
     port8_connect(via_port(st->via1, 1), compact_via_pb, st, via_port(st->via1, 1)->pull);
@@ -875,7 +869,7 @@ static void compact_via_pa(void *context, uint8_t output, uint8_t changed) {
     else if (board->drive_select)
         // BBU: PA4 vDriveSel picks the lower (1) or the upper (0) internal
         // drive for /ENBL1; undriven counts as lower.
-        compact_route_enbl(st, pa4_driven && !(output & 0x10));
+        line_set(&st->drive_sel, pa4_driven && !(output & 0x10));
     // PA3: vSndPg2 on the PAL boards (0 = the alternate sound buffer); vSync
     // on the BBU (not modelled), which has no alternate sound buffer, so the
     // main one always plays.
@@ -914,10 +908,10 @@ static void compact_bus_reset(config_t *cfg) {
     compact_state_t *st = compact_board_of(cfg);
     m68k_board_bus_reset(cfg, &st->overlay);
     // PA4 (vDriveSel) floats too, which selects the lower drive: the VIA's
-    // reset drives no output callback, so put the /ENBL1 steering back here
+    // reset drives no output callback, so put the select line back here
     // rather than wait for the ROM to rewrite the pin.
     if (compact_board(cfg)->drive_select)
-        compact_route_enbl(st, false);
+        line_set(&st->drive_sel, false);
 }
 
 // PAL-board VIA shift-out: the keyboard's command byte
