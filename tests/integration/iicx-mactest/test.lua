@@ -17,7 +17,7 @@
 -- video_sense + rtc.pram.poke pair used by iicx-video-modes.
 local mac = dofile("../lib/mac.lua")
 
-machine.boot{model = "iicx", ram = 4096, video_mode = "13in_rgb_8bpp", rom = vars.ROM, config = "{\"floppies\":{\"fd1\":\"hd\"}}"}
+machine.boot{model = "iicx", ram = 4096, video_mode = "13in_rgb_8bpp", rom = vars.ROM, config = "{\"floppies\":{\"machine.floppy.drive[1]\":\"hd\"}}"}
 machine.floppy.drive[0].insert("../../data/apps/MacTest-IIcx-IIci.image", true)
 
 machine.serial.loopback = true

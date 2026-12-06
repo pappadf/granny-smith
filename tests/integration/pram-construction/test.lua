@@ -96,7 +96,7 @@ assert(gs.try(function() return machine.boot{model = "plus", rom = F"${R}/plus-v
 
 -- The startup device the configuration names is the record's: a hard disk at
 -- ID 4 instead of ID 0, and "no default".
-machine.boot{model = "se30", rom = F"${R}/iix-iicx-se30-97221136.rom", config = "{\"storage\":[{\"bus\":\"scsi\",\"unit\":4,\"type\":\"hd\"}]}"}
+machine.boot{model = "se30", rom = F"${R}/iix-iicx-se30-97221136.rom", config = "{\"storage\":[{\"bay\":\"machine.scsi.bus.device[4]\",\"type\":\"hd\"}]}"}
 assert(find{role = 'rtc'}[1].pram.boot_device == 4, "se30: the startup record does not name ID 4")
 machine.boot{model = "se30", rom = F"${R}/iix-iicx-se30-97221136.rom", config = "{\"startup\":null}"}
 assert(find{role = 'rtc'}[1].pram.boot_device == -1, "se30: startup null still names a device")

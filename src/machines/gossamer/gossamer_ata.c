@@ -367,6 +367,13 @@ int gos_media_eject(config_t *cfg, media_bus_t bus, int unit) {
 
 // ---- machine.ata ---------------------------------------------------------------
 
+// Unit U's bay, by its canonical path (channel[U / 2].device[U % 2]).
+static void ata_bay_path(gos_ata_t *a, int unit, char *buf, size_t len) {
+    char ch[OBJ_PATH_MAX];
+    object_compute_path(a->ata_channel_objects[unit >> 1], ch, sizeof ch);
+    snprintf(buf, len, "%s.device[%d]", ch, unit & 1);
+}
+
 static value_t ata_attach(struct object *self, const value_t *argv, bool cdrom) {
     config_t *cfg = ((gos_ata_t *)object_data(self))->cfg;
     int64_t unit = argv[1].i;
@@ -379,6 +386,11 @@ static value_t ata_attach(struct object *self, const value_t *argv, bool cdrom) 
                                          : (unit & 1 ? "Secondary ATA bus, Slave" : "Secondary ATA bus, Master")};
     if (system_media_attach_path(cfg, &bay, cdrom, argv[0].s, err, sizeof err) != 0)
         return val_err("ata.attach_%s: %s", cdrom ? "cdrom" : "hd", err);
+    // The unit is a bay of the description from now on: it stays, empty,
+    // when the medium is ejected, and a checkpoint rebuilds it.
+    char path[OBJ_PATH_MAX + 16];
+    ata_bay_path((gos_ata_t *)object_data(self), (int)unit, path, sizeof path);
+    system_storage_add_bay(cfg, path, cdrom ? STORAGE_DEV_CD : STORAGE_DEV_HD);
     return val_bool(true);
 }
 
@@ -429,7 +441,7 @@ static const image_node_t *ata_dev_node(struct object *self) {
     return (const image_node_t *)object_data(self);
 }
 
-static const char *const ATA_DEV_TYPE_NAMES[3] = {"none", "hd", "atapi"};
+static const char *const ATA_DEV_TYPE_NAMES[3] = {"none", "hd", "cd"};
 
 // The unit's storage bus, as the configuration names it: the two cells are
 // ata0 and ata1.
@@ -437,21 +449,12 @@ static const char *ata_dev_bus_id(const image_node_t *n) {
     return n->slot >> 1 ? "ata1" : "ata0";
 }
 
-// What the unit is: the device on the bus, or with none, what the
-// configuration's bay there takes (present says whether a medium is in).
+// What the bay takes, as the description configures it: "hd" (an ATA disk)
+// or "cd" (an ATAPI CD-ROM drive); present says whether a medium is in.
 static DEF_GETTER(ata_dev_attr_type) {
     const image_node_t *n = ata_dev_node(self);
-    gos_ata_t *a = ata_of((config_t *)n->dev);
-    if (!a)
-        return val_enum(0, ATA_DEV_TYPE_NAMES, 3);
-    ata_channel_t *ch = &a->ata[n->slot >> 1];
-    ata_refresh_devices(ch);
-    ata_dev_kind_t k = ata_device_kind(ch, n->slot & 1);
-    if (k == ATA_DEV_NONE) {
-        unsigned bay = machine_bay_type(ata_dev_bus_id(n), (int)(n->slot & 1));
-        return val_enum(bay == STORAGE_DEV_HD ? 1 : bay == STORAGE_DEV_CD ? 2 : 0, ATA_DEV_TYPE_NAMES, 3);
-    }
-    return val_enum(k == ATA_DEV_HD ? 1 : k == ATA_DEV_ATAPI ? 2 : 0, ATA_DEV_TYPE_NAMES, 3);
+    unsigned bay = machine_bay_type(ata_dev_bus_id(n), (int)(n->slot & 1));
+    return val_enum(bay == STORAGE_DEV_HD ? 1 : bay == STORAGE_DEV_CD ? 2 : 0, ATA_DEV_TYPE_NAMES, 3);
 }
 
 static DEF_GETTER(ata_dev_attr_present) {
@@ -549,7 +552,7 @@ static const member_t ata_device_members[] = {
      .method = {.args = ata_dev_insert_args, .nargs = 1, .result = VK_BOOL, .fn = ata_dev_method_insert}},
     {.kind = MK_ATTR,
      .name = "type",
-     .doc = "What the unit holds: hd (an ATA disk), atapi (a CD-ROM drive) or none",
+     .doc = "What the bay takes: hd (an ATA disk) or cd (an ATAPI CD-ROM drive)",
      .attr = {.type = VK_ENUM, .get = ata_dev_attr_type, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "present",
@@ -573,10 +576,13 @@ static const class_desc_t ata_device_class = {
     .n_members = sizeof(ata_device_members) / sizeof(ata_device_members[0]),
 };
 
-// Device d of one channel: unit U = cell * 2 + d.
+// Device d of one channel: unit U = cell * 2 + d -- a bay the description
+// configures, else nothing.
 static struct object *ata_channel_devices_get(struct object *self, int index) {
     const gos_ata_ctx_t *c = object_data(self);
     if (!c || index < 0 || index > 1)
+        return NULL;
+    if (!machine_bay_type(c->cell ? "ata1" : "ata0", index))
         return NULL;
     return c->ata->ata_device_objects[c->cell * 2 + index];
 }

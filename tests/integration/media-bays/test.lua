@@ -1,13 +1,19 @@
 -- hd= went to the default configuration's hard disk (front bay 2, id 2),
 -- cdrom= to its CD-ROM drive (front bay 0, id 0).
 assert(machine.scsi.bus.device[2].type == "hd", "hd= in the default hard disk's place")
-assert(machine.scsi.bus.device[0].type == "cdrom", "cdrom= in the default CD-ROM drive")
+assert(machine.scsi.bus.device[0].type == "cd", "cdrom= in the default CD-ROM drive")
 
--- The profile's default configuration says the same.
+-- The profile's default configuration says the same, naming each device by
+-- its bay's path: there are no bus ids.
 local d = catalog.default_config("ans500")
-assert(d.storage[1].bus == "scsi" and d.storage[1].unit == 0 and d.storage[1].type == "cd", "default CD-ROM drive")
-assert(d.storage[2].bus == "scsi" and d.storage[2].unit == 2 and d.storage[2].type == "hd", "default hard disk")
-assert(d.startup.bus == "scsi" and d.startup.unit == 2, "the startup device is the default hard disk")
+assert(d.storage[1].bay == "machine.scsi.bus.device[0]" and d.storage[1].type == "cd", "default CD-ROM drive")
+assert(d.storage[2].bay == "machine.scsi.bus.device[2]" and d.storage[2].type == "hd", "default hard disk")
+assert(d.storage[1].bus == nil and d.storage[1].unit == nil, "a device is named by its bay alone")
+assert(d.startup.bay == "machine.scsi.bus.device[2]", "the startup device is the default hard disk")
+-- catalog.profile names each bus by its path, and each unit's bay.
+local bus0 = catalog.profile("ans500").storage[1]
+assert(bus0.path == "machine.scsi.bus" and bus0.id == nil, "a bus is named by its path")
+assert(bus0.units[3].bay == "machine.scsi.bus.device[2]", "each unit names its bay")
 
 -- The bays are objects, found by role: every device of the configuration,
 -- with a medium in it or not -- what the web app rebuilds its mounts from
@@ -19,14 +25,17 @@ assert(machine.scsi.bus.device[2].image.source == F"${vars.WORK_DIR}/hd.img", "t
 assert(machine.scsi.bus.device[2].unit == 2 and machine.scsi.bus.device[2].present, "at unit 2, present")
 assert(machine.scsi.bus.device[0].image.source == F"${vars.WORK_DIR}/cd.iso", "the CD-ROM drive holds the disc")
 assert(machine.scsi.bus.device[0].model ~= "", "a CD-ROM drive names its model")
-assert(catalog.profile("lisa").storage[1].id == "profile", "the Lisa's disk is on the ProFile port")
+assert(catalog.profile("lisa").storage[1].path == "machine.disk", "the Lisa's disk is the ProFile port's one bay")
+assert(catalog.profile("plus").floppies[2].path == "machine.floppy.drive[1]", "a floppy position is its drive's path")
 assert(#catalog.profile("lisa").storage == 1, "no phantom SCSI bus on the Lisa")
 assert(catalog.default_config("plus").storage[2].type == "cd", "the Plus has an external CD-ROM drive")
 
 -- A bus's attach_hd puts a disk at any ID: the second fast/wide channel's
--- front bay 4.
+-- front bay 4.  It adds the bay to the description.
 assert(machine.scsi2.bus.attach_hd(F"${vars.WORK_DIR}/hd2.img", 4), "attach_hd on machine.scsi2")
 assert(machine.scsi2.bus.device[4].type == "hd", "the disk is on machine.scsi2")
+assert(machine.scsi2.bus.device[4].position == "Internal SCSI bus 1 \u{b7} ID 4 \u{b7} Front bay 4",
+       F"the new bay's position: ${machine.scsi2.bus.device[4].position}")
 
 -- An occupied position, a unit the bus does not have, a second CD: refused,
 -- not overwritten.
@@ -36,9 +45,17 @@ assert(not gs.truthy(function() return machine.scsi2.bus.attach_hd(F"${vars.WORK
 assert(not gs.truthy(function() return machine.scsi.bus.attach_hd(F"${vars.WORK_DIR}/hd2.img", 7) end), "the initiator's ID")
 assert(gs.try(function() return machine.attach_cdrom(F"${vars.WORK_DIR}/cd.iso") end, "refused") == "refused", "occupied CD-ROM drive refused")
 
--- The bay's eject takes it back: a hard disk comes off the bus.
+-- The bay's eject takes the disk back; the bay the attach added stays,
+-- empty, and a checkpoint rebuilds it.
 assert(machine.scsi2.bus.device[4].eject(), "the bay's eject")
-assert(gs.try(function() return machine.scsi2.bus.device[4].present end, "gone") ~= true, "nothing left at ID 4")
+assert(not machine.scsi2.bus.device[4].present, "nothing left at ID 4")
+assert(machine.scsi2.bus.device[4].type == "hd", "the bay stays after the eject")
+assert(checkpoint.save(F"${vars.WORK_DIR}/bays.checkpoint"), "checkpoint save")
+assert(checkpoint.load(F"${vars.WORK_DIR}/bays.checkpoint"), "checkpoint load")
+assert(machine.scsi2.bus.device[4].type == "hd" and not machine.scsi2.bus.device[4].present,
+       "the restored machine has the bay the attach added, empty")
+assert(machine.scsi2.bus.device[4].insert(F"${vars.WORK_DIR}/hd2.img"), "the restored bay's insert")
+assert(machine.scsi2.bus.device[4].eject(), "and its eject")
 
 -- A bay is where a drive sits, not which IDs exist: any ID but the
 -- initiator's on either bus, past the bays wired to it (OS/2 PPC's disk
@@ -61,26 +78,26 @@ assert(machine.scsi.bus.device[0].insert(F"${vars.WORK_DIR}/hd.img"), "the bay's
 assert(machine.scsi.bus.device[0].present, "the disk is back in its bay")
 
 -- A configuration without a CD-ROM drive has none to insert into.
-machine.boot{model = "plus", rom = F"${vars.TEST_DATA}/roms/plus-v3-4d1f8172.rom", config = "{\"storage\":[{\"bus\":\"scsi\",\"unit\":0,\"type\":\"hd\"}]}"}
-assert(gs.try(function() return machine.scsi.bus.device[3].type end, "none") ~= "cdrom", "no CD-ROM drive when the configuration has none")
+machine.boot{model = "plus", rom = F"${vars.TEST_DATA}/roms/plus-v3-4d1f8172.rom", config = "{\"storage\":[{\"bay\":\"machine.scsi.bus.device[0]\",\"type\":\"hd\"}]}"}
+assert(gs.try(function() return machine.scsi.bus.device[3].type end, "none") ~= "cd", "no CD-ROM drive when the configuration has none")
 
 -- Only a CD-ROM goes in a CD-ROM drive, even an empty one: a disk at the
 -- IIcx's CD-ROM drive would save a checkpoint no restore of it can rebuild.
 machine.boot{model = "iicx", rom = F"${vars.TEST_DATA}/roms/iix-iicx-se30-97221136.rom"}
-assert(machine.scsi.bus.device[3].type == "cdrom", "the IIcx's CD-ROM drive is id 3")
+assert(machine.scsi.bus.device[3].type == "cd", "the IIcx's CD-ROM drive is id 3")
 assert(machine.scsi.bus.attach_hd(F"${vars.WORK_DIR}/hd2.img", 3) == false, "a disk in the CD-ROM drive refused")
-assert(machine.scsi.bus.device[3].type == "cdrom", "the CD-ROM drive keeps its drive")
+assert(machine.scsi.bus.device[3].type == "cd", "the CD-ROM drive keeps its drive")
 
 -- The configuration places CD-ROM drives anywhere a bus takes one: two here.
-machine.boot{model = "iicx", rom = F"${vars.TEST_DATA}/roms/iix-iicx-se30-97221136.rom", config = "{\"storage\":[{\"bus\":\"scsi\",\"unit\":0,\"type\":\"hd\"},{\"bus\":\"scsi\",\"unit\":4,\"type\":\"cd\"},{\"bus\":\"scsi\",\"unit\":5,\"type\":\"cd\"}]}"}
-assert(machine.scsi.bus.device[4].type == "cdrom", "a CD-ROM drive at id 4")
-assert(machine.scsi.bus.device[5].type == "cdrom", "and one at id 5")
-assert(gs.try(function() return machine.scsi.bus.device[3].type end, "none") ~= "cdrom", "and none at the default id 3")
+machine.boot{model = "iicx", rom = F"${vars.TEST_DATA}/roms/iix-iicx-se30-97221136.rom", config = "{\"storage\":[{\"bay\":\"machine.scsi.bus.device[0]\",\"type\":\"hd\"},{\"bay\":\"machine.scsi.bus.device[4]\",\"type\":\"cd\"},{\"bay\":\"machine.scsi.bus.device[5]\",\"type\":\"cd\"}]}"}
+assert(machine.scsi.bus.device[4].type == "cd", "a CD-ROM drive at id 4")
+assert(machine.scsi.bus.device[5].type == "cd", "and one at id 5")
+assert(gs.try(function() return machine.scsi.bus.device[3].type end, "none") ~= "cd", "and none at the default id 3")
 
 -- A bus id of the configuration is not a bay's name: the G3's second ATA
 -- bus (ata1) is the ATA controller's channel[1], and its master's bay
 -- holds the image.
-machine.boot{model = "pmg3dt", rom = F"${vars.TEST_DATA}/roms/pmg3dt-pmg3mt-78f57389.rom", config = "{\"storage\":[{\"bus\":\"ata0\",\"unit\":0,\"type\":\"hd\"},{\"bus\":\"ata1\",\"unit\":0,\"type\":\"hd\"}]}"}
+machine.boot{model = "pmg3dt", rom = F"${vars.TEST_DATA}/roms/pmg3dt-pmg3mt-78f57389.rom", config = "{\"storage\":[{\"bay\":\"machine.board.grackle.heathrow.ata.channel[0].device[0]\",\"type\":\"hd\"},{\"bay\":\"machine.board.grackle.heathrow.ata.channel[1].device[0]\",\"type\":\"hd\"}]}"}
 local ata = machine.board.grackle.heathrow.ata
 assert(ata.channel[1].device[0].insert(F"${vars.WORK_DIR}/hd2.img"), "the bay's insert")
 assert(ata.channel[1].device[0].image.source == F"${vars.WORK_DIR}/hd2.img", "the ATA disk's image is in ata1's master")
@@ -89,9 +106,9 @@ assert(ata.channel[1].device[0].position == "Secondary ATA bus \u{b7} Master", F
 
 -- An ATA bus takes an ATAPI CD-ROM drive too: the secondary bus's master
 -- (ata1 unit 0), where the Mac OS X 10.0 install CD boots from.
-machine.boot{model = "pmg3dt", rom = F"${vars.TEST_DATA}/roms/pmg3dt-pmg3mt-78f57389.rom", config = "{\"storage\":[{\"bus\":\"ata0\",\"unit\":0,\"type\":\"hd\"},{\"bus\":\"ata1\",\"unit\":0,\"type\":\"cd\"}]}"}
+machine.boot{model = "pmg3dt", rom = F"${vars.TEST_DATA}/roms/pmg3dt-pmg3mt-78f57389.rom", config = "{\"storage\":[{\"bay\":\"machine.board.grackle.heathrow.ata.channel[0].device[0]\",\"type\":\"hd\"},{\"bay\":\"machine.board.grackle.heathrow.ata.channel[1].device[0]\",\"type\":\"cd\"}]}"}
 ata = machine.board.grackle.heathrow.ata
-assert(ata.channel[1].device[0].type == "atapi", "the configuration's ATA CD-ROM drive is ata1's master")
+assert(ata.channel[1].device[0].type == "cd", "the configuration's ATA CD-ROM drive is ata1's master")
 assert(ata.channel[1].device[0].insert(F"${vars.WORK_DIR}/hd2.img"), "a disc into it")
 assert(ata.channel[1].device[0].image.source == F"${vars.WORK_DIR}/hd2.img", "the drive holds the disc's image")
 

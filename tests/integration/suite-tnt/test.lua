@@ -508,7 +508,7 @@ local cd_disc = "../../data/systems/SSW-7.6-1.4M/Disk Tools 1.img"
 local function row_pm7500_76_cd()
     machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM}
     machine.board.pci_bridge[0].gc.rtc.time = "2026-04-26T21:30:36"
-    assert(machine.board.pci_bridge[0].gc.scsi[0].bus.device[3].type == "cdrom", "the default configuration has no CD-ROM drive at machine.board.pci_bridge[0].gc.scsi[0] ID 3")
+    assert(machine.board.pci_bridge[0].gc.scsi[0].bus.device[3].type == "cd", "the default configuration has no CD-ROM drive at machine.board.pci_bridge[0].gc.scsi[0] ID 3")
     machine.board.pci_bridge[0].gc.scsi[1].bus.attach_hd(hd_76, 0)
     machine.attach_cdrom(cd_disc)
     machine.scheduler.run(2500000000)

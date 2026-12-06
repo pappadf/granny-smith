@@ -142,7 +142,7 @@ end
 -- it mounts with no system error (SysErr $AF0 stays 0).
 local function row_iix_71_extfd()
     -- The second internal floppy bay ships empty: this row fits a drive.
-    machine.boot{model = "iix", ram = 16384, video_card = "mdc_8_24", video_sense = 6, rom = vars.ROM, config = "{\"floppies\":{\"fd1\":\"hd\"}}"}
+    machine.boot{model = "iix", ram = 16384, video_card = "mdc_8_24", video_sense = 6, rom = vars.ROM, config = "{\"floppies\":{\"machine.floppy.drive[1]\":\"hd\"}}"}
     machine.rtc.time = 3000000000
     machine.floppy.drive[0].insert(disk_tools_71)
     machine.rtc.pram.validate()

@@ -140,11 +140,6 @@ struct display *card_slots_display(struct config *cfg) {
     return s ? s->ops->display(s) : NULL;
 }
 
-struct object *card_slots_framebuffer(struct config *cfg) {
-    card_slot_t *s = display_slot(cfg);
-    return s ? s->fb : NULL;
-}
-
 void card_slots_power_cycle(struct config *cfg) {
     for (int i = 1; cfg && i < MACHINE_SLOTS_MAX; i++) {
         card_slot_t *s = cfg->card_slot[i];

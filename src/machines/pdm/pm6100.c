@@ -44,7 +44,8 @@ const hw_profile_t machine_pm6100 = {
 
     .ram_options = pm6100_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd,
-    .storage = mac_storage_scsi_cd_bay,
+    .floppy_path = "machine.board.amic.floppy",
+    .storage = pdm_storage_scsi_cd_bay,
     .default_storage = mac_default_storage_hd0_cd3,
     .appletalk = true,
     .cdrom_drive = &scsi_cd_drive_applecd_300i_plus,

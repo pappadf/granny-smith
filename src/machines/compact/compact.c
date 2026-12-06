@@ -1105,7 +1105,7 @@ static const uint32_t compact_ram_options_simm_kb[] = {1024, 2048, 2560, 4096, 0
 // SE and Classic ROMs do (GetDefaultStartup, Inside Macintosh, vol. V,
 // ch. 19), and their bus is mac_storage_scsi_hd_bay's.
 static const storage_bus_decl_t plus_storage[] = {
-    MAC_SCSI_BUS_STARTUP("scsi", "SCSI", MEDIA_BUS_SCSI, NULL, true, false),
+    MAC_SCSI_BUS_STARTUP("scsi", "machine.scsi.bus", "SCSI", MEDIA_BUS_SCSI, NULL, true, false),
     {0},
 };
 

@@ -56,8 +56,8 @@ the command set, the mode pages and Apple's page `30h`, whose
 
 **Choosing a drive.** A profile's `cdrom_drive` names its default. A storage
 entry of type `cd` on a SCSI bus may name another by id:
-`{"bus": "scsi", "unit": 3, "type": "cd", "model": "applecd600i"}`, or
-`drive=scsi:3:cd@applecd600i` on the headless command line. The drive's bay
+`{"bay": "machine.scsi.bus.device[3]", "type": "cd", "model": "applecd600i"}`, or
+`drive=machine.scsi.bus.device[3]:cd@applecd600i` on the headless command line. The drive's bay
 (`machine.scsi.bus.device[3]`) reports its `model` and `model_name`.
 
 **Where the model lives.** `scsi_add_cd_drive` seats the drive and records its

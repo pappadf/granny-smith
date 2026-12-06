@@ -530,6 +530,7 @@ static void gossamer_pci_slot_irq(config_t *cfg, int slot, bool active) {
 // SCSI ID, so only the SCSI bus can hold the startup device.
 const storage_bus_decl_t gossamer_storage[] = {
     {.id = "scsi",
+     .path = "machine.board.grackle.heathrow.scsi.bus",
      .label = "SCSI",
      .detail = "MESH",
      .kind = STORAGE_KIND_SCSI,
@@ -540,6 +541,7 @@ const storage_bus_decl_t gossamer_storage[] = {
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD,
      .startup_ok = true},
     {.id = "ata0",
+     .path = "machine.board.grackle.heathrow.ata.channel[0]",
      .label = "Primary ATA bus",
      .kind = STORAGE_KIND_ATA,
      .media_bus = MEDIA_BUS_ATA,
@@ -548,6 +550,7 @@ const storage_bus_decl_t gossamer_storage[] = {
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD,
      .startup_ok = true},
     {.id = "ata1",
+     .path = "machine.board.grackle.heathrow.ata.channel[1]",
      .label = "Secondary ATA bus",
      .kind = STORAGE_KIND_ATA,
      .media_bus = MEDIA_BUS_ATA,
@@ -728,10 +731,12 @@ static void gossamer_seed(config_t *cfg) {
         // partition has one.  SCSI stays /AAPL,ROM -- the ROM's Mac OS boot
         // reads XPRAM's startup device -- as does a disk with no partition.
         const machine_startup_t *s = &cfg->build_opts.startup;
-        const char *node = !s->none && s->partition > 0 ? gos_ata_of_node(s->bus) : NULL;
+        int unit = 0;
+        const char *bus = s->partition > 0 ? mac_seed_startup_bus(cfg, &unit) : NULL;
+        const char *node = bus ? gos_ata_of_node(bus) : NULL;
         if (node) {
             char dev[96];
-            snprintf(dev, sizeof dev, "%s/@%d:%d", node, s->unit, s->partition);
+            snprintf(dev, sizeof dev, "%s/@%d:%d", node, unit, s->partition);
             const char *err = of_nvram_setenv(st->nvram, "boot-device", dev);
             if (err)
                 LOG(0, "boot-device %s: %s", dev, err);

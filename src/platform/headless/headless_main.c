@@ -190,9 +190,11 @@ static void print_usage(const char *program) {
     printf("  fd1=<file>      Floppy disk image for drive 1 (the second position; it gets a drive)\n");
     printf("  config=<doc>    configuration document: a JSON file, or JSON inline\n");
     printf("                  (see catalog.default_config); the arguments here are shorthand\n");
-    printf("  drive=<spec>    add a drive, bus:unit:type[:image] (type hd or cd; repeatable),\n");
-    printf("                  e.g. drive=scsi:4:hd:data.img drive=scsi2:2:cd\n");
-    printf("                  a CD-ROM drive may name its model: drive=scsi:3:cd@applecd600i\n");
+    printf("  drive=<spec>    add a drive, bay:type[:image] (the bay by its path, as\n");
+    printf("                  catalog.profile lists it; type hd or cd; repeatable), e.g.\n");
+    printf("                  drive=machine.scsi.bus.device[4]:hd:data.img\n");
+    printf("                  a CD-ROM drive may name its model:\n");
+    printf("                  drive=machine.scsi.bus.device[3]:cd@applecd600i\n");
     printf("  video_card=<id> NuBus video card for the configurable slot (e.g. 824gc);\n");
     printf("                  default: the machine's default card\n");
     printf("  slots=<spec>    expansion-slot cards, 'SLOT=CARD[,key=value]*;...'\n");
@@ -930,7 +932,7 @@ int main(int argc, char *argv[]) {
     const char *slots_arg = NULL;
     const char *monitor_arg = NULL;
     const char *config_arg = NULL; // config=: a JSON document, or a file holding one
-    const char *drive_args[HL_MAX_DRIVES] = {NULL}; // drive=bus:unit:type[:image]
+    const char *drive_args[HL_MAX_DRIVES] = {NULL}; // drive=bay:type[:image]
     int drive_count = 0;
     int quiet = 0;
     int script_stdin = 0;
@@ -1348,14 +1350,14 @@ int main(int argc, char *argv[]) {
             goto out;
         }
     }
-    char drives_spec[512] = "";
+    char drives_spec[1024] = "";
     for (int i = 0; i < drive_count; i++) {
-        // bus:unit:type -- the image, a fourth field, is attached below.
-        char one[128];
+        // bay:type -- the image, a third field, is attached below.
+        char one[160];
         snprintf(one, sizeof one, "%s", drive_args[i]);
-        char *c1 = strchr(one, ':'), *c2 = c1 ? strchr(c1 + 1, ':') : NULL, *c3 = c2 ? strchr(c2 + 1, ':') : NULL;
-        if (c3)
-            *c3 = '\0';
+        char *c1 = strchr(one, ':'), *c2 = c1 ? strchr(c1 + 1, ':') : NULL;
+        if (c2)
+            *c2 = '\0';
         size_t at = strlen(drives_spec);
         snprintf(drives_spec + at, sizeof drives_spec - at, "%s%s", at ? ";" : "", one);
     }
@@ -1418,16 +1420,15 @@ int main(int argc, char *argv[]) {
             printf("Attached HD[%d]: %s (%s)\n", i, hd_files[i], bays[i].label);
     }
 
-    // drive=bus:unit:type:image -- the image into the drive the document now
-    // has at that position.
+    // drive=bay:type:image -- the image into the drive the document now has
+    // in that bay.
     for (int i = 0; i < drive_count; i++) {
         char one[512];
         snprintf(one, sizeof one, "%s", drive_args[i]);
-        char *bus = one, *unit = strchr(one, ':'), *type = unit ? strchr(unit + 1, ':') : NULL;
+        char *bay_path = one, *type = strchr(one, ':');
         char *image = type ? strchr(type + 1, ':') : NULL;
         if (!image)
             continue;
-        *unit++ = '\0';
         *type++ = '\0';
         *image++ = '\0';
         char *model = strchr(type, '@'); // "cd@<model>": the drive's model, already built
@@ -1435,13 +1436,14 @@ int main(int argc, char *argv[]) {
             *model = '\0';
         bool cd = strcmp(type, "cd") == 0;
         media_bay_t bay;
-        if (!machine_storage_media_bay(active, bus, (int)strtol(unit, NULL, 10), &bay) ||
+        snprintf(attach_err, sizeof attach_err, "%s has no bay %.160s", active->name, bay_path);
+        if (!machine_storage_media_bay(active, bay_path, &bay) ||
             system_media_attach_path(system_config(), &bay, cd, image, attach_err, sizeof(attach_err)) != 0) {
             fprintf(stderr, "Error: drive=%s: %s\n", drive_args[i], attach_err);
             goto out;
         }
         if (!quiet)
-            printf("Attached %s: %s (%s unit %s)\n", cd ? "CD-ROM" : "HD", image, bus, unit);
+            printf("Attached %s: %s (%s)\n", cd ? "CD-ROM" : "HD", image, bay_path);
     }
 
     // The CD, into the model's CD bay (profile_cdrom_bay: its cdrom_id -- 3 on

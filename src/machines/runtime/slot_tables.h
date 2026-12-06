@@ -45,6 +45,13 @@ extern const storage_bus_decl_t mac_storage_scsi_hd_bay[];
 // 6100 (whose CD-ROM drive sits in the front 5.25" bay).
 extern const storage_bus_decl_t mac_storage_scsi_cd_bay[];
 
+// mac_storage_scsi_hd_bay where the board's decode map has two SCSI positions
+// (machine.scsi[0], the Quadra 700), and mac_storage_scsi_cd_bay on a PDM
+// board, whose SCSI is a cell of the AMIC.  The bus is the same; its path is
+// not.
+extern const storage_bus_decl_t mac_storage_scsi0_hd_bay[];
+extern const storage_bus_decl_t pdm_storage_scsi_cd_bay[];
+
 // The default devices of such a machine: a hard disk at ID 0 and an external
 // CD-ROM drive at ID 3.
 extern const storage_device_decl_t mac_default_storage_hd0_cd3[];
@@ -66,13 +73,14 @@ extern const uint32_t mac_ram_options_4mb_72pin_kb[];
 // CD-ROM drives, able to hold the startup device.
 #define MAC_SCSI_UNITS    0x7Fu
 #define MAC_SCSI_RESERVED 0x80u
-#define MAC_SCSI_BUS(id_, label_, media_bus_, bays_, external_)                                                        \
-    MAC_SCSI_BUS_STARTUP(id_, label_, media_bus_, bays_, external_, true)
+#define MAC_SCSI_BUS(id_, path_, label_, media_bus_, bays_, external_)                                                 \
+    MAC_SCSI_BUS_STARTUP(id_, path_, label_, media_bus_, bays_, external_, true)
 
 // The same, saying whether the bus can hold the startup device: false on a
 // machine whose ROM keeps no startup-device record (the Plus).
-#define MAC_SCSI_BUS_STARTUP(id_, label_, media_bus_, bays_, external_, startup_ok_)                                   \
+#define MAC_SCSI_BUS_STARTUP(id_, path_, label_, media_bus_, bays_, external_, startup_ok_)                            \
     {.id = (id_),                                                                                                      \
+     .path = (path_),                                                                                                  \
      .label = (label_),                                                                                                \
      .kind = STORAGE_KIND_SCSI,                                                                                        \
      .media_bus = (media_bus_),                                                                                        \

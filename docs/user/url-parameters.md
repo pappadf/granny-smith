@@ -96,8 +96,8 @@ spaces.
 | `mode=` | `mode=1152x870x8` | Startup video mode: width × height × bits per pixel; `1152x870` alone picks the deepest mode at that size. |
 | `display=` | `display=nubus_9` | Which display device the monitor is plugged into, on a machine with several. |
 | model options | `keyswitch=service`, `power_supplies=two` | Any other option the model has. |
-| `storage=` | `storage=ata0:0:hd,ata1:0:cd` | The drives, replacing the model's default list: `bus:unit:type` entries (`hd` or `cd`), separated by commas. Bus ids are the ones the New Machine dialog's storage section lists (`scsi`, `ata0`, `ata1`, …). `hd0=`, `hd1=` and `cd=` then go to these drives. A SCSI CD-ROM drive may name which Apple drive it is, `scsi:3:cd@applecd600i`: `applecd` (AppleCD SC Plus), `applecd300i`, `applecd300iplus`, `applecd600i`, `applecd600i-sony`, `applecd1200i`, `applecd1600i` or `applecd24x`. Without one, it is the drive the model shipped with. |
-| `startup=` | `startup=ata0:0`, `startup=ata0:0:3`, `startup=none` | The startup device, as `bus:unit`, and on the Power Mac G3 optionally the startup volume's partition number on that disk, as `bus:unit:partition` (`files.identify` in the terminal lists a disk's volumes and their numbers). Without it, a `storage=` starts up from its first hard disk on a bus the startup record can name. The Plus has no startup device setting, so it ignores `startup=`. |
+| `storage=` | `storage=machine.scsi.bus.device[0]:hd,machine.scsi.bus.device[4]:cd` | The drives, replacing the model's default list: `bay:type` entries (`hd` or `cd`), separated by commas, each drive by its bay's path in the machine (`machine.scsi.bus.device[0]` is SCSI ID 0 on a 68K Mac; on a G3 the primary ATA bus's master is `machine.board.grackle.heathrow.ata.channel[0].device[0]`; `catalog.profile` in the terminal lists every bus's bays). `hd0=`, `hd1=` and `cd=` then go to these drives. A SCSI CD-ROM drive may name which Apple drive it is, `machine.scsi.bus.device[3]:cd@applecd600i`: `applecd` (AppleCD SC Plus), `applecd300i`, `applecd300iplus`, `applecd600i`, `applecd600i-sony`, `applecd1200i`, `applecd1600i` or `applecd24x`. Without one, it is the drive the model shipped with. |
+| `startup=` | `startup=machine.scsi.bus.device[0]`, `startup=machine.scsi.bus.device[0]:3`, `startup=none` | The startup device, as its bay's path, and on the Power Mac G3 optionally the startup volume's partition number on that disk, as `bay:partition` (`files.identify` in the terminal lists a disk's volumes and their numbers). Without it, a `storage=` starts up from its first hard disk on a bus the startup record can name. The Plus has no startup device setting, so it ignores `startup=`. |
 | `nvram.<variable>=` | `nvram.boot-command=0 bootr` | An Open Firmware variable, set before the machine first runs (Power Mac 7500/8500/9500, the G3): any variable `printenv` lists, booleans `true`/`false`, numbers hex, strings as given. `nvram.nvramrc=` may span lines (`%0A`). One the firmware does not have stops the boot with a message naming it. |
 | `config=` | `config=<…>` | A complete configuration, as the dialog holds it (base64url-encoded JSON). The other parameters then edit it. Everything but the expansion cards can be said with the readable parameters above, so links rarely need it. |
 
@@ -119,7 +119,7 @@ a disk with no driver partition); a new G3's NVRAM already carries Apple's
 Mac OS X patch, and the partition becomes Open Firmware's `boot-device`:
 
 ```
-?rom=https://example.com/roms/G3.rom&hd0=https://example.com/disks/MacOSX.img&model=pmg3dt&storage=ata0:0:hd,ata1:0:cd&startup=ata0:0:3
+?rom=https://example.com/roms/G3.rom&hd0=https://example.com/disks/MacOSX.img&model=pmg3dt&storage=machine.board.grackle.heathrow.ata.channel[0].device[0]:hd,machine.board.grackle.heathrow.ata.channel[1].device[0]:cd&startup=machine.board.grackle.heathrow.ata.channel[0].device[0]:3
 ```
 
 ## 4. Page settings

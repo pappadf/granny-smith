@@ -82,7 +82,7 @@ local function phase1_host_desktop()
     -- ...and the disc is a CD, read-only, with the block size a CD-ROM drive
     -- powers on with: 2048, the Mode 1 sector, whatever unit the disc's own
     -- Driver Descriptor Map addresses its partition map in.
-    assert(machine.board.amic.scsi[0].bus.device[3].type == "cdrom", "SCSI 3 is not a CD-ROM")
+    assert(machine.board.amic.scsi[0].bus.device[3].type == "cd", "SCSI 3 is not a CD-ROM")
     assert(machine.board.amic.scsi[0].bus.device[3].read_only, "SCSI 3 CD-ROM is not read-only")
     assert(machine.board.amic.scsi[0].bus.device[3].present, "SCSI 3 has no medium")
     assert(machine.board.amic.scsi[0].bus.device[3].block_size == 2048, F"SCSI 3 block_size ${machine.board.amic.scsi[0].bus.device[3].block_size}, want 2048 (a CD-ROM's Mode 1 sector)")

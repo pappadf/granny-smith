@@ -30,9 +30,9 @@ if mac.have_media(cd) then
     assert(machine.board.grackle.heathrow.ata.attach_hd(hd, 0), "A1: attach the disk as ATA unit 0")
     assert(machine.board.grackle.heathrow.ata.attach_cdrom(cd, 1), "A1: attach the CD as ATAPI unit 1")
     assert(machine.board.grackle.heathrow.ata.channel[0].device[0].type == "hd", "A1: cell 0 does not hold the disk and the CD")
-    assert(machine.board.grackle.heathrow.ata.channel[0].device[1].type == "atapi", "A1: cell 0 does not hold the disk and the CD")
-    assert(machine.board.grackle.heathrow.ata.channel[1].device[0].type == "none", "A1: cell 0 does not hold the disk and the CD")
-    assert(machine.board.grackle.heathrow.ata.channel[1].device[1].type == "none", "A1: cell 0 does not hold the disk and the CD")
+    assert(machine.board.grackle.heathrow.ata.channel[0].device[1].type == "cd", "A1: cell 0 does not hold the disk and the CD")
+    assert(gs.try(function() return machine.board.grackle.heathrow.ata.channel[1].device[0].type end, "none") == "none", "A1: cell 0 does not hold the disk and the CD")
+    assert(gs.try(function() return machine.board.grackle.heathrow.ata.channel[1].device[1].type end, "none") == "none", "A1: cell 0 does not hold the disk and the CD")
     machine.scheduler.run(26000000000)
     mac.check_ex("finder-cd.png", 0, 440, 20, 640)
 

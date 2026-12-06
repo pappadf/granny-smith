@@ -19,7 +19,7 @@ local function assert_guest_records(when)
     assert(machine.rtc.pram.peek(0x48) == 0x82, F"${when}: the guest's video mode was lost")
 end
 
-machine.boot{model = "q900", rom = vars.ROM, config = "{\"options\":{\"appletalk\":\"inactive\"},\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"mdc_8_24\"},{\"slot\":\"nubus_d\",\"card\":\"display_card_24ac\"}],\"displays\":{\"builtin\":{\"monitor\":\"13in_rgb\",\"mode\":\"640x480x8\"}},\"storage\":[{\"bus\":\"scsi\",\"unit\":2,\"type\":\"hd\"},{\"bus\":\"scsi\",\"unit\":3,\"type\":\"cd\"},{\"bus\":\"scsi2\",\"unit\":5,\"type\":\"hd\"}],\"startup\":{\"bus\":\"scsi\",\"unit\":2}}"}
+machine.boot{model = "q900", rom = vars.ROM, config = "{\"options\":{\"appletalk\":\"inactive\"},\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"mdc_8_24\"},{\"slot\":\"nubus_d\",\"card\":\"display_card_24ac\"}],\"displays\":{\"builtin\":{\"monitor\":\"13in_rgb\",\"mode\":\"640x480x8\"}},\"storage\":[{\"bay\":\"machine.scsi[0].bus.device[2]\",\"type\":\"hd\"},{\"bay\":\"machine.scsi[0].bus.device[3]\",\"type\":\"cd\"},{\"bay\":\"machine.scsi[1].bus.device[5]\",\"type\":\"hd\"}],\"startup\":{\"bay\":\"machine.scsi[0].bus.device[2]\"}}"}
 
 -- --- Seeded at construction. ---------------------------------------------------
 assert(machine.scheduler.instr_count == 0, "the machine ran before the read")

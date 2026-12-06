@@ -97,17 +97,18 @@ typedef struct machine_option_value {
     char value[MACHINE_OPTION_ID_MAX];
 } machine_option_value_t;
 
-// One storage device the document configures: a drive of `type`
-// (STORAGE_DEV_HD / STORAGE_DEV_CD, machine_config_decl.h) at `unit` on the
-// bus the profile names `bus`.  CD-ROM drives are built with the bus; a hard
-// disk is a position its image is attached to after the boot.  A SCSI CD-ROM
-// drive may name its drive model (scsi_cd_drive_find); "" is the profile's.
+// One storage device the description configures: a bay, named by its
+// canonical path ("machine.scsi.bus.device[0]",
+// "machine.board.grackle.heathrow.ata.channel[1].device[0]",
+// "machine.disk"), that takes media of `type` (STORAGE_DEV_HD /
+// STORAGE_DEV_CD, machine_config_decl.h).  The bay is an object whether or
+// not a medium is in it.  A SCSI CD-ROM drive may name its drive model
+// (scsi_cd_drive_find); "" is the profile's.
 #define MACHINE_STORAGE_MAX       24
-#define MACHINE_STORAGE_BUS_MAX   12
+#define MACHINE_STORAGE_BAY_MAX   96
 #define MACHINE_STORAGE_MODEL_MAX 24
 typedef struct machine_storage_dev {
-    char bus[MACHINE_STORAGE_BUS_MAX];
-    int unit;
+    char bay[MACHINE_STORAGE_BAY_MAX];
     unsigned type;
     char model[MACHINE_STORAGE_MODEL_MAX]; // CD-ROM drive model id, "" = the profile's
 } machine_storage_dev_t;
@@ -116,8 +117,7 @@ typedef struct machine_storage_dev {
 // step records in its parameter memory before the first instruction.
 typedef struct machine_startup {
     bool none; // "no default -- let the ROM search"
-    char bus[MACHINE_STORAGE_BUS_MAX]; // "" with !none: nothing to seed
-    int unit;
+    char bay[MACHINE_STORAGE_BAY_MAX]; // its bay's path; "" with !none: nothing to seed
     unsigned type;
     // The partition to start up from, as the disk's partition map numbers
     // it once attached (files.identify volumes); 0 names none -- the disk.  Only
@@ -205,7 +205,7 @@ static inline machine_build_opts_t machine_build_opts_default(void) {
     o.n_floppies = -1;
     o.storage_given = false;
     o.n_storage = 0;
-    o.startup = (machine_startup_t){.none = false, .bus = "", .unit = 0, .type = 0};
+    o.startup = (machine_startup_t){.none = false, .bay = "", .type = 0};
     o.builtin_sense = MACHINE_SENSE_NONE;
     o.builtin_monitor[0] = '\0';
     o.builtin_connected = false;

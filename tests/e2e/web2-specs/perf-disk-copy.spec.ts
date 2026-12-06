@@ -91,7 +91,7 @@ test("perf-disk-copy: pm8500 duplicates its System Folder (turbo, tracked number
   await expect(model.locator('option[value="pm8500"]')).toHaveCount(1, { timeout: 30_000 });
   await model.selectOption("pm8500");
   await page.locator("#cfg-opt-memory").selectOption({ label: "32 MB" });
-  await page.locator("#cfg-media-scsi-0").selectOption({ label: path.basename(HD) });
+  await page.locator('[data-device-type="hd"] [id^="cfg-media-"] >> nth=0').selectOption({ label: path.basename(HD) });
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.locator(".toast .msg").filter({ hasText: "Machine started" })).toBeVisible({ timeout: 60_000 });
   await page.locator('button.ptab[data-tab="terminal"]').click();

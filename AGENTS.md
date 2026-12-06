@@ -279,9 +279,12 @@ simulated network are its siblings at the root:
   `find role=floppy_drive|scsi_device|ata_device|disk`; the images in
   them are `find role=image`, and disks ejected with writes are
   `machine.ejected` / `machine.export_ejected`),
-  `machine.sound`, `machine.screen`, `machine.nubus` / `machine.pci` (only
-  on a machine with that bus; `slot[N]` collections with a node for every
-  declared slot, `empty` true and no `card` child when nothing is seated);
+  `machine.sound`, `machine.screen`, the expansion slots under the object
+  that decodes them (`machine.nubus.slot[N]` where the glue decodes slot
+  space, `machine.board.nubus_bridge.slot[N]` behind a NuBus bridge,
+  `machine.board.pci_bridge[n].slot[N]` on PCI; `find role=pci_slot` on any
+  model; a node for every declared slot, `empty` true and no `card` child
+  when nothing is seated; there is no `machine.pci`);
   the AV machines add
   `machine.dsp` (the DSP3210 aux core), `machine.cuda.i2c.digitizer` and
   `machine.board.psc.sound.audioin` (host camera/microphone source surfaces). (Lisa adds

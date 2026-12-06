@@ -295,7 +295,7 @@ end
 local function row_pdm_cd_device()
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
     machine.board.amic.scsi[0].bus.attach_cdrom(cd_disc, 3)
-    assert(machine.board.amic.scsi[0].bus.device[3].type == "cdrom", "cd-device: SCSI 3 is not a CD-ROM")
+    assert(machine.board.amic.scsi[0].bus.device[3].type == "cd", "cd-device: SCSI 3 is not a CD-ROM")
     assert(machine.board.amic.scsi[0].bus.device[3].read_only, "cd-device: CD-ROM is not read-only")
     assert(machine.board.amic.scsi[0].bus.device[3].present, "cd-device: no medium present")
     assert(machine.board.amic.scsi[0].bus.device[3].block_size == 2048, F"cd-device: block_size ${machine.board.amic.scsi[0].bus.device[3].block_size}, want 2048 (a CD-ROM's Mode 1 sector)")

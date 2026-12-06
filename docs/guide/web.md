@@ -891,15 +891,16 @@ typed-dispatch and introspection surface.
   drive model, or a size string); it inserts nothing. **`catalog.hd_models`** →
   drive-size catalog. These drive the New Machine dialog's "Create blank
   image…" option.
-- **`catalog.profile(id)`** → the model's profile: `name`,
-  `ram_options[]`, `ram_default`, `floppy_slots[]`, `hd_bays[]` (each
-  `{bus, id, label}`, the firmware's boot bay first, on whatever bus it
-  is), `cdrom` (the CD bay, or `null`), `video_slots[]`, `capabilities`
-  (MMU kind, FPU, `video_in`, `audio_in`, `aux_cpus`), … — drives the
-  New Machine dialog's rows (RAM from `ram_options`, one floppy row per
-  slot, a Bay selector when there is more than one hard-disk bay, a CD row
-  only with a CD bay), the Debug view's panels and the status bar's
-  drive lights.  `bus/profile.ts` reads it once per model.
+- **`catalog.profile(id)`** → the model's machine-description tree:
+  `name`, `options[]` (memory among them), `floppies[]` (each position by
+  its drive's `path`, `machine.floppy.drive[0]`), `storage[]` (each bus by
+  its `path`, `machine.scsi.bus`, with its `units[]`, each naming its
+  `bay`, `machine.scsi.bus.device[0]`), `slots[]`, `cards[]`, `displays`,
+  `monitors[]`, `capabilities` (MMU kind, FPU, `video_in`, `audio_in`,
+  `aux_cpus`) and `defaults`, the default configuration document, which
+  names every drive by its bay's path -- drives the New Machine dialog,
+  the Debug view's panels and the status bar's drive lights.
+  `bus/profile.ts` reads it once per model.
 - **`machine.cuda.i2c.digitizer.source`** (`none`/`pattern`/`file`/`host`) plus the
   read-only `connected` / `fields` — the AV video digitizer's host source.
   The camera toolbar button sets `host`; the button itself is gated on

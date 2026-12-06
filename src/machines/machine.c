@@ -167,20 +167,8 @@ const char *mmu_kind_to_string(mmu_kind_t kind) {
 // mean -- are the profile's default storage devices, in order.  Derived here
 // once so no caller branches on a bus.
 
-// The default storage devices of `type`, as attach bays, in order.
-static int default_bays(const hw_profile_t *p, unsigned type, media_bay_t *out, int max) {
-    int n = 0;
-    for (const storage_device_decl_t *d = p ? p->default_storage : NULL; d && d->bus && n < max; d++) {
-        if (d->type != type)
-            continue;
-        if (machine_storage_media_bay(p, d->bus, d->unit, &out[n]))
-            n++;
-    }
-    return n;
-}
-
 int profile_hd_bays(const hw_profile_t *p, media_bay_t *out, int max) {
-    return default_bays(p, STORAGE_DEV_HD, out, max);
+    return machine_storage_default_bays(p, STORAGE_DEV_HD, out, max);
 }
 
 bool profile_default_hd_bay(const hw_profile_t *p, media_bay_t *out) {
@@ -188,7 +176,7 @@ bool profile_default_hd_bay(const hw_profile_t *p, media_bay_t *out) {
 }
 
 bool profile_cdrom_bay(const hw_profile_t *p, media_bay_t *out) {
-    return default_bays(p, STORAGE_DEV_CD, out, 1) == 1;
+    return machine_storage_default_bays(p, STORAGE_DEV_CD, out, 1) == 1;
 }
 
 int profile_floppy_count(const hw_profile_t *p) {
@@ -213,18 +201,22 @@ struct scsi *machine_scsi_bus_init(struct config *cfg, const char *bus_id) {
     for (int i = 0; i < cfg->build_opts.n_storage; i++) {
         const machine_storage_dev_t *d = &cfg->build_opts.storage[i];
         const struct scsi_cd_drive *drive = machine_cd_drive_model(cfg->machine, d);
-        if (drive && d->type == STORAGE_DEV_CD && strcmp(d->bus, bus_id) == 0)
-            scsi_add_cd_drive(bus, d->unit, drive);
+        int unit = 0;
+        const char *id = machine_storage_bus_id(cfg->machine, d->bay, &unit);
+        if (drive && d->type == STORAGE_DEV_CD && id && strcmp(id, bus_id) == 0)
+            scsi_add_cd_drive(bus, unit, drive);
     }
     // Every device of the configuration on this bus is a bay, a device[n]
     // object with a medium in it or not.
     for (int i = 0; i < cfg->n_storage; i++) {
         const machine_storage_dev_t *d = &cfg->storage[i];
-        if (strcmp(d->bus, bus_id) != 0)
+        int unit = 0;
+        const char *id = machine_storage_bus_id(cfg->machine, d->bay, &unit);
+        if (!id || strcmp(id, bus_id) != 0)
             continue;
         char label[64], position[112];
-        machine_bay_label(bus_id, d->unit, label, sizeof label, position, sizeof position);
-        scsi_declare_bay(bus, d->unit, d->type == STORAGE_DEV_CD, label, position);
+        machine_bay_label(bus_id, unit, label, sizeof label, position, sizeof position);
+        scsi_declare_bay(bus, unit, d->type == STORAGE_DEV_CD, label, position);
     }
     return bus;
 }

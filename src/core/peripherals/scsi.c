@@ -18,6 +18,7 @@
 #include "image.h"
 #include "io_leaf.h"
 #include "log.h"
+#include "machine_profile.h"
 #include "object.h"
 #include "object_order.h"
 #include "platform.h"
@@ -1784,7 +1785,7 @@ static DEF_GETTER(scsi_dev_attr_unit) {
     return val_int((int)slot);
 }
 
-static const char *const SCSI_DEV_TYPE_NAMES[] = {"none", "hd", "cdrom"};
+static const char *const SCSI_DEV_TYPE_NAMES[] = {"none", "hd", "cd"};
 
 // What the target is, or for a declared bay with no device in it, what the
 // bay takes.
@@ -1973,7 +1974,7 @@ static const member_t scsi_device_members[] = {
      .attr = {.type = VK_STRING, .get = scsi_dev_attr_position, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "type",
-     .doc = "What the bay takes, or the target is: \"hd\", \"cdrom\", or \"none\" for a target of no bay",
+     .doc = "What the bay takes, or the target is: \"hd\" or \"cd\" (\"none\" for a target of no bay)",
      .attr = {.type = VK_ENUM, .get = scsi_dev_attr_type, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "model",
@@ -2115,6 +2116,31 @@ static DEF_SETTER(scsi_attr_loopback_set) {
     return val_none();
 }
 
+// A bus's attach_hd / attach_cdrom configured a device at `id`: its bay
+// (bus.device[id]) joins the description (system_storage_add_bay) and the
+// bus's bays, so it stays, empty, when the medium is ejected, and a
+// checkpoint rebuilds it.
+// Weak: a unit suite of the SCSI layer links no machine, and so no
+// description to add a bay to.
+bool system_storage_add_bay(struct config *cfg, const char *bay, unsigned type) __attribute__((weak));
+void machine_bay_label(const char *bus_id, int unit, char *label, size_t label_len, char *position, size_t position_len)
+    __attribute__((weak));
+
+static void scsi_attach_adds_bay(scsi_t *bus, int id, bool cd) {
+    if (!bus->bus_object || !system_storage_add_bay || !machine_bay_label)
+        return;
+    char path[OBJ_PATH_MAX], bay[OBJ_PATH_MAX + 16];
+    object_compute_path(bus->bus_object, path, sizeof path);
+    snprintf(bay, sizeof bay, "%s.device[%d]", path, id);
+    if (!system_storage_add_bay(system_config(), bay, cd ? STORAGE_DEV_CD : STORAGE_DEV_HD) || bus->bays[id].declared)
+        return;
+    // The bus's name in the profile is its node's ("machine.<name>")
+    const char *name = strncmp(bus->path, "machine.", 8) == 0 ? bus->path + 8 : bus->path;
+    char label[64], position[112];
+    machine_bay_label(name, id, label, sizeof label, position, sizeof position);
+    scsi_declare_bay(bus, id, cd, label, position);
+}
+
 // `scsi.attach_hd(path, id)` — attach a hard-disk image at the given SCSI id.
 // Calls system_hd_attach directly.
 static DEF_METHOD(scsi_method_attach_hd) {
@@ -2123,7 +2149,11 @@ static DEF_METHOD(scsi_method_attach_hd) {
         return val_err("scsi.attach_hd: id must be 0..6");
     // On THIS bus.  `machine.scsi2.attach_hd` has to reach the second
     // fast/wide channel of an Apple Network Server, not the first one.
-    return val_bool(system_hd_attach_on((scsi_t *)object_data(self), argv[0].s, (int)id) == 0);
+    scsi_t *bus = (scsi_t *)object_data(self);
+    bool ok = system_hd_attach_on(bus, argv[0].s, (int)id) == 0;
+    if (ok && bus)
+        scsi_attach_adds_bay(bus, (int)id, false);
+    return val_bool(ok);
 }
 
 // `scsi.attach_cdrom(path, id)` — attach a CD-ROM image at the given SCSI id.
@@ -2135,7 +2165,10 @@ static DEF_METHOD(scsi_method_attach_cdrom) {
     if (!cfg)
         return val_err("scsi.attach_cdrom: emulator not initialised");
     scsi_t *bus = (scsi_t *)object_data(self);
-    return val_bool(system_attach_scsi_cdrom(cfg, bus ? bus : system_scsi_bus("scsi"), argv[0].s, (int)id));
+    bool ok = system_attach_scsi_cdrom(cfg, bus ? bus : system_scsi_bus("scsi"), argv[0].s, (int)id);
+    if (ok && bus)
+        scsi_attach_adds_bay(bus, (int)id, true);
+    return val_bool(ok);
 }
 
 static const arg_decl_t scsi_attach_args[] = {

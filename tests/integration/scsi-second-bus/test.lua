@@ -55,7 +55,7 @@ end
 -- A CD on the second bus at `id`, locked through the chip at `chip`, is
 -- released by /RESET.
 local function second_bus_reset(model, chip, id)
-    assert(bus2().device[id].type == "cdrom", F"${model}: no CD-ROM drive on the second bus at ID ${id}")
+    assert(bus2().device[id].type == "cd", F"${model}: no CD-ROM drive on the second bus at ID ${id}")
     bus2().device[id].insert(F"${vars.WORK_DIR}/cd.iso")
     prevent(model, chip, id)
     machine.reset()
@@ -76,7 +76,7 @@ assert(gs.try(function() return bus2().device[4].present end, "gone") ~= true, "
 chip_reset("q900", 0x50F0F000)
 chip_reset("q900 external", 0x50F0F400)
 assert(bus2().attach_cdrom(F"${vars.WORK_DIR}/cd.iso", 3), "q900: a disc on the second bus at ID 3")
-assert(bus2().device[3].type == "cdrom", "q900: a CD-ROM drive on the second bus at ID 3")
+assert(bus2().device[3].type == "cd", "q900: a CD-ROM drive on the second bus at ID 3")
 prevent("q900", 0x50F0F400, 3)
 machine.reset()
 bus2().device[3].eject()

@@ -498,6 +498,11 @@ typedef struct hw_profile {
     // drive' (ST3 = $FF) -- no floppy slots offered until a real New Age model
     // lands", which an absent field could not say.
     const floppy_slot_t *floppy_slots;
+    // The canonical path of the floppy controller that drives them, whose
+    // drive[n] is position n's bay: NULL is "machine.floppy" (every 68K
+    // machine, the Lisa included); a PowerPC board's is a cell of its I/O
+    // chip.
+    const char *floppy_path;
 
     // The CD-ROM drive this machine takes -- every CD-ROM drive its
     // configuration has, and any CD attach: the identity it answers INQUIRY

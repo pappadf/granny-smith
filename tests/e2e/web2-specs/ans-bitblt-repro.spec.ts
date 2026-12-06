@@ -335,7 +335,7 @@ test('ANS 500: GUI-mode Setup draws in the browser', async ({ page }) => {
   // machine leaves `load` writing into nothing.
   await pick(page, '#cfg-opt-memory', /^64 MB$/);
   await pick(page, '#cfg-fd0', /boot-floppy\.img/);
-  await pick(page, '#cfg-media-scsi-2', /nt-disk\.img/);
+  await pick(page, '#cfg-media-machine-scsi-bus-device-2', /nt-disk\.img/);
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   await expect(page.locator('.toast .msg').filter({ hasText: 'Machine started' })).toBeVisible({
     timeout: 30_000,

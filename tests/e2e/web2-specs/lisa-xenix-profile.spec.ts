@@ -49,12 +49,12 @@ test('configure a Lisa 2 with the Xenix ProFile and boot', async ({ page }) => {
 
   // Lisa's hard disk is on the parallel-port ProFile bus, as the storage
   // tree names it -- not SCSI.
-  await expect(page.locator('[data-bus="profile"]')).toContainText('ProFile port');
+  await expect(page.locator('[data-bus="machine.disk"]')).toContainText('ProFile port');
 
   // --- 3. Upload the installed Xenix ProFile image into the ProFile slot. ----
   // Selecting the "Load image..." sentinel opens a file picker; after the
   // upload the slot resets to (none), so pick the now-listed image by name.
-  const hd = page.locator('#cfg-media-profile-0');
+  const hd = page.locator('#cfg-media-machine-disk');
   const [hdChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     hd.selectOption('Load image...'),
@@ -89,12 +89,12 @@ test('create a blank ProFile from the config dialog', async ({ page }) => {
   const model = page.locator('#cfg-model');
   await expect(model.locator('option[value="lisa"]')).toHaveCount(1, { timeout: 30_000 });
   await model.selectOption('lisa');
-  await expect(page.locator('[data-bus="profile"]')).toContainText('ProFile port');
+  await expect(page.locator('[data-bus="machine.disk"]')).toContainText('ProFile port');
 
   // Selecting the "Create blank image..." sentinel on the ProFile row opens the
   // create dialog with the ProFile port's disks, 5 MB / 10 MB — NOT the SCSI
   // drive catalog.
-  const hd = page.locator('#cfg-media-profile-0');
+  const hd = page.locator('#cfg-media-machine-disk');
   await hd.selectOption('Create blank image...');
   const dlg = page.getByRole('dialog', { name: 'Create Blank Hard Disk' });
   await expect(dlg).toBeVisible();

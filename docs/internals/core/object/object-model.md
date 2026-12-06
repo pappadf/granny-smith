@@ -946,24 +946,30 @@ instead.
 one tree with every label written by the core
 (`src/machines/machine_config.c`): `options` (memory, AppleTalk, the
 Network Server's keyswitch and power supplies), `floppies` (each drive
-position and the drive types it takes, `none` where it may be empty),
-`storage` (each bus: its units with their position labels, reserved IDs,
-the buses it shares an ID space with, its bays, the device types it takes
-and whether the startup record can name a device on it), `slots` and the
+position, named by its drive's canonical `path` -- `machine.floppy.drive[0]`,
+`machine.board.grackle.heathrow.floppy.drive[0]` -- and the drive types it
+takes, `none` where it may be empty), `storage` (each bus, named by its
+canonical `path` -- `machine.scsi.bus`, `machine.scsi[1].bus`,
+`machine.board.grackle.heathrow.ata.channel[0]`; the Lisa's ProFile port,
+which has no bus object, by its one bay's, `machine.disk` -- with its units,
+each with its `bay` path and position labels, its reserved IDs, the paths
+of the buses it shares an ID space with, its bays, the device types it
+takes and whether the startup record can name a device on it), `slots` and the
 `cards` that fit them (with each card's ROM status, monitors, startup
 modes and options), `displays` (built-in video and its monitors) and the
 `monitors` catalogue (`src/core/peripherals/monitor_catalog.c`).
 `catalog.default_config(id)` is the model's default configuration as a
 document, which is also `catalog.profile(id).defaults`.
 
-The document mirrors the tree:
+The document mirrors the tree, and names every drive by its bay's
+canonical path -- there are no bus ids:
 
 ```json
 { "options":  { "memory": "8192", "appletalk": "active" },
-  "floppies": { "fd0": "hd", "fd1": "none" },
-  "storage":  [ { "bus": "scsi", "unit": 0, "type": "hd" },
-                { "bus": "scsi", "unit": 3, "type": "cd" } ],
-  "startup":  { "bus": "scsi", "unit": 0 },
+  "floppies": { "machine.floppy.drive[0]": "hd", "machine.floppy.drive[1]": "none" },
+  "storage":  [ { "bay": "machine.scsi.bus.device[0]", "type": "hd" },
+                { "bay": "machine.scsi.bus.device[3]", "type": "cd" } ],
+  "startup":  { "bay": "machine.scsi.bus.device[0]" },
   "cards":    [ { "slot": "nubus_c", "card": "mdc_8_24", "options": {} } ],
   "displays": { "builtin": { "monitor": "none" },
                 "nubus_c": { "monitor": "13in_rgb", "mode": "640x480x8" } } }
@@ -981,8 +987,11 @@ absent key is the model's default, and within `options`, `floppies` and
 `displays` an absent member takes its default (an absent display device
 is unplugged when another one is connected).  `"storage": []` is a
 machine with no drives; `"startup": null` is "no default startup device"
-(the ROM searches).  A CD-ROM drive on a SCSI bus may name its drive
-`model` -- `{"bus": "scsi", "unit": 3, "type": "cd", "model": "applecd600i"}`
+(the ROM searches).  A document that names a device by a bus id and a
+unit (`{"bus": "scsi", "unit": 0, ...}`, the form before the bays had paths)
+is refused as such: `storage[]: unknown member 'bus'`.  A CD-ROM drive on a
+SCSI bus may name its drive
+`model` -- `{"bay": "machine.scsi.bus.device[3]", "type": "cd", "model": "applecd600i"}`
 -- one of the Apple drives `docs/internals/core/peripherals/scsi_cdrom.md`
 §1.1 lists; absent, it is the profile's (`hw_profile_t.cdrom_drive`).
 `startup` may also name a `partition`: the startup
@@ -1003,7 +1012,10 @@ Images panel offers an image to, and after a checkpoint restore it reads
 `machine.attach_hd(path, n)` and `machine.attach_cdrom(path)` are shorthand
 for the default configuration's Nth hard disk and its CD-ROM drive, and
 answer the bay (an object reference); a bus's `attach_hd(path, id)` /
-`attach_cdrom(path, id)` put a device at any ID.
+`attach_cdrom(path, id)` put a device at any ID, and add its bay to the
+machine's description: the bay stays, empty, when the medium is ejected,
+and a checkpoint rebuilds it.  A bay's `type` is `hd` or `cd` (a floppy
+drive's is `floppy`), what the description says it takes.
 
 The whole document is validated before anything is built, and a
 rejection names the node at fault: an option value the model does not

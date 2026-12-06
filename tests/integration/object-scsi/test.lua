@@ -116,10 +116,10 @@ assert(machine.scsi.bus.device[0].block_size == 512, F"HD came back with ${machi
 -- CD-ROM: the case that always worked, pinned so the type lookup cannot
 -- regress it in the other direction.
 assert(machine.scsi.bus.attach_cdrom("../../data/aux/aux_3.0.1/APPLE_AUX_3-0-1_RETAIL.iso", 3), "attach_cdrom failed")
-assert(machine.scsi.bus.device[3].type == "cdrom", "slot 3 should be a CD-ROM")
+assert(machine.scsi.bus.device[3].type == "cd", "slot 3 should be a CD-ROM")
 assert(machine.scsi.bus.device[3].eject(), "ejecting the CD failed")
 assert(machine.scsi.bus.device[3].insert("../../data/aux/aux_3.0.1/APPLE_AUX_3-0-1_RETAIL.iso"), "re-inserting the CD failed")
-assert(machine.scsi.bus.device[3].type == "cdrom", F"CD came back as ${machine.scsi.bus.device[3].type} after insert")
+assert(machine.scsi.bus.device[3].type == "cd", F"CD came back as ${machine.scsi.bus.device[3].type} after insert")
 assert(machine.scsi.bus.device[3].read_only == true, "CD came back writable after insert")
 assert(machine.scsi.bus.device[3].block_size == 2048, F"CD came back with ${machine.scsi.bus.device[3].block_size}-byte blocks")
 

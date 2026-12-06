@@ -298,6 +298,13 @@ int system_fd_insert(const char *path, int drive, int writable);
 int system_hd_attach(const char *path, int scsi_id);
 int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id);
 
+// A bus's run-time attach_hd / attach_cdrom configured a device in the bay
+// at canonical path `bay`, taking media of `type` (STORAGE_DEV_*): the
+// description gains that bay (machine_build_opts.h), so it stays when the
+// medium is ejected and a checkpoint rebuilds it.  A bay the description
+// already has is left as it is.  False when the description is full.
+bool system_storage_add_bay(struct config *cfg, const char *bay, unsigned type);
+
 // The quick save's publish ended (emulator thread, from checkpoint.c): the
 // checkpoint_saved event goes out here.
 void system_quick_checkpoint_written(bool ok, double ms, const char *error);

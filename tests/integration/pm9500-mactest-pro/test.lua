@@ -45,7 +45,7 @@ local cd = "../../data/apps/mactest_pro_ppc_dec_1998.iso"
 if mac.have_media(cd) then
     machine.boot{model = "pm9500", ram = 32768, slots = "1=mach64_gx;2=rage128;3=voodoo2", rom = vars.ROM}
     machine.board.pci_bridge[0].gc.rtc.time = "2026-10-01T12:00:00"
-    assert(machine.board.pci_bridge[0].gc.scsi[0].bus.device[3].type == "cdrom", "no CD-ROM drive at machine.board.pci_bridge[0].gc.scsi[0] ID 3")
+    assert(machine.board.pci_bridge[0].gc.scsi[0].bus.device[3].type == "cd", "no CD-ROM drive at machine.board.pci_bridge[0].gc.scsi[0] ID 3")
     machine.attach_cdrom(cd)
 
     -- The disc's Finder: ~2 G instructions.

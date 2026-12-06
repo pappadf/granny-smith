@@ -79,7 +79,7 @@ local function aix_boot()
     -- runs, so the firmware's own probe sees it exactly as it would a disc
     -- left in the drive.
     machine.scsi.bus.attach_cdrom(aix_cd, 0)
-    assert(machine.scsi.bus.device[0].type == "cdrom", "the Install CD is not mounted in bay 0")
+    assert(machine.scsi.bus.device[0].type == "cd", "the Install CD is not mounted in bay 0")
 
     -- POST, Open Firmware, the Service-key disc hunt, the configuration
     -- write, the Cuda reset, POST again, the hand-off to `bootapple`, and
@@ -187,7 +187,7 @@ local function aix_boot()
     -- And the adapter answered: the driver's own commands went out over the
     -- SCRIPTS engine and came back.  `machine.scsi.bus.device[0]` is still the
     -- disc it read them from.
-    assert(machine.scsi.bus.device[0].type == "cdrom", "the Install CD went away under AIX")
+    assert(machine.scsi.bus.device[0].type == "cd", "the Install CD went away under AIX")
 
     -- Phase 0 throughput floor of the predecoded-cores proposal (604
     -- interpreter through Open Firmware and the AIX kernel).  A guess, not a

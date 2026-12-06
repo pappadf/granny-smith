@@ -955,20 +955,14 @@ int system_find_media(const char *dir_path, const char *dest) {
     return 0;
 }
 
-// The storage devices a machine is built with: the document's (a restore's
-// description is one), else the model's default configuration.
+// The storage devices a machine is built with: the document's, as the
+// resolver produced it from the boot document (or a restore's description,
+// which is one).  Without one the machine has none.
 static void storage_configure(config_t *cfg) {
+    cfg->n_storage = 0;
     if (cfg->build_opts.storage_given) {
         cfg->n_storage = cfg->build_opts.n_storage;
         memcpy(cfg->storage, cfg->build_opts.storage, sizeof cfg->storage);
-    } else {
-        for (const storage_device_decl_t *s = cfg->machine->default_storage;
-             s && s->bus && cfg->n_storage < MACHINE_STORAGE_MAX; s++) {
-            machine_storage_dev_t *d = &cfg->storage[cfg->n_storage++];
-            snprintf(d->bus, sizeof d->bus, "%s", s->bus);
-            d->unit = s->unit;
-            d->type = s->type;
-        }
     }
 }
 
@@ -1887,7 +1881,7 @@ static const hw_profile_t *read_description(checkpoint_t *cp, const char *filena
     o->n_storage = d->n_storage;
     memcpy(o->storage, d->storage, sizeof o->storage);
     for (int i = 0; i < o->n_storage; i++) {
-        o->storage[i].bus[sizeof o->storage[i].bus - 1] = '\0';
+        o->storage[i].bay[sizeof o->storage[i].bay - 1] = '\0';
         o->storage[i].model[sizeof o->storage[i].model - 1] = '\0';
     }
     o->builtin_sense = d->builtin_sense;
@@ -2066,6 +2060,21 @@ int system_hd_attach(const char *path, int scsi_id) {
 // ...on a NAMED bus (NULL = the machine's primary one).
 int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id) {
     return do_attach_hd_on(bus, path, scsi_id);
+}
+
+bool system_storage_add_bay(struct config *cfg, const char *bay, unsigned type) {
+    if (!cfg || !bay || !*bay)
+        return false;
+    for (int i = 0; i < cfg->n_storage; i++)
+        if (strcmp(cfg->storage[i].bay, bay) == 0)
+            return true;
+    if (cfg->n_storage >= MACHINE_STORAGE_MAX)
+        return false;
+    machine_storage_dev_t *d = &cfg->storage[cfg->n_storage++];
+    memset(d, 0, sizeof *d);
+    snprintf(d->bay, sizeof d->bay, "%s", bay);
+    d->type = type;
+    return true;
 }
 
 // Create a blank SCSI hard-disk image sized per `size_str` (a drive

@@ -115,6 +115,7 @@ const hw_profile_t machine_ans500 = {
     // decode ceiling (tnt.c, ans_ram_options_kb)
     .ram_options = ans_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd,
+    .floppy_path = "machine.board.pci_bridge[0].gc.floppy",
     .storage = ans500_storage,
     .default_storage = ans_default_storage,
     .appletalk = true,

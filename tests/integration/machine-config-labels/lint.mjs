@@ -86,14 +86,14 @@ for (const line of readFileSync(0, 'utf8').split('\n')) {
   for (const o of p.options ?? []) option(m, 'option', o);
   unique(m, 'options', (p.options ?? []).map((o) => o.label));
   for (const f of p.floppies ?? []) {
-    check(m, `floppy ${f.id}`, f.label);
-    for (const t of f.types ?? []) check(m, `floppy ${f.id} type ${t.id}`, t.label);
+    check(m, `floppy ${f.path}`, f.label);
+    for (const t of f.types ?? []) check(m, `floppy ${f.path} type ${t.id}`, t.label);
   }
   for (const b of p.storage ?? []) {
-    check(m, `bus ${b.id}`, b.label);
-    for (const u of b.units ?? []) check(m, `bus ${b.id} unit ${u.unit}`, u.label);
-    for (const a of b.accepts ?? []) check(m, `bus ${b.id} accepts ${a.id}`, a.label);
-    unique(m, `bus ${b.id} units`, (b.units ?? []).map((u) => u.label));
+    check(m, `bus ${b.path}`, b.label);
+    for (const u of b.units ?? []) check(m, `bus ${b.path} unit ${u.unit}`, u.label);
+    for (const a of b.accepts ?? []) check(m, `bus ${b.path} accepts ${a.id}`, a.label);
+    unique(m, `bus ${b.path} units`, (b.units ?? []).map((u) => u.label));
   }
   for (const s of p.slots ?? []) check(m, `slot ${s.id}`, s.label);
   for (const c of p.cards ?? []) {

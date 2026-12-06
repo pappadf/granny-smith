@@ -232,7 +232,7 @@ local function row_iici_71_cd_insert()
     machine.boot{model = "iici", ram = 8192, video_card = "builtin_rbv_video", rom = vars.ROM}
     machine.rtc.time = 3000000000
     machine.scsi.bus.attach_hd(hd_71, 0)
-    assert(machine.scsi.bus.device[3].type == "cdrom", "iici-71-cd-insert: no CD-ROM drive at ID 3")
+    assert(machine.scsi.bus.device[3].type == "cd", "iici-71-cd-insert: no CD-ROM drive at ID 3")
     assert(not machine.scsi.bus.device[3].present, "iici-71-cd-insert: the drive is not empty")
     machine.scheduler.run(300000000)
     mac.wait_stable(1200000000)

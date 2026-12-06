@@ -150,7 +150,7 @@ assert(machine.nubus.slot[9].card.mode.depth == 8, "the slot's video mode did no
 
 -- --- A checkpoint restores the machine it was built as: its RAM, and the card
 -- and declaration ROM in each slot (the board's and the bus's own parts). ---
-machine.boot{model = "iicx", ram = 16384, rom = vars.ROM, slots = "9=824gc,mode=gc_640x480_8bpp,rom=../../data/roms/824gc-v1.0-reva-9e9857e8.vrom;10=display_card_24ac", config = "{\"storage\":[{\"bus\":\"scsi\",\"unit\":2,\"type\":\"hd\"}]}"}
+machine.boot{model = "iicx", ram = 16384, rom = vars.ROM, slots = "9=824gc,mode=gc_640x480_8bpp,rom=../../data/roms/824gc-v1.0-reva-9e9857e8.vrom;10=display_card_24ac", config = "{\"storage\":[{\"bay\":\"machine.scsi.bus.device[2]\",\"type\":\"hd\"}]}"}
 assert(machine.scsi.bus.device[2].type == "hd", "the document's hard disk is a bay")
 assert(#find{role = "scsi_device"} == 1, "a bay the document left out (the CD-ROM drive)")
 machine.scheduler.run(100000)

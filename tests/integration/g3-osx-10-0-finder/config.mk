@@ -17,7 +17,7 @@ TEST_ROM := roms/pmg3dt-pmg3mt-78f57389.rom
 # The configuration comes with the disk.  Test data that predates the disk
 # has neither, so the setup stands in an empty document, the machine boots
 # with its defaults and the script skips the row.
-TEST_SETUP := python3 -c 'import json, sys; c = json.load(open(sys.argv[1])); c.pop("nvram", None); c["startup"] = {"bus": "ata0", "unit": 0, "partition": 3}; json.dump(c, open(sys.argv[2], "w"))' "$(TEST_DATA)/systems/mac_os_x_10_0_3_2gb_g3_minimal.json" "$(TEST_TMPDIR)/config.json" 2>/dev/null || echo '{}' > "$(TEST_TMPDIR)/config.json"
+TEST_SETUP := python3 -c 'import json, sys; c = json.load(open(sys.argv[1])); c.pop("nvram", None); c["startup"] = {"bay":"machine.board.grackle.heathrow.ata.channel[0].device[0]", "partition": 3}; json.dump(c, open(sys.argv[2], "w"))' "$(TEST_DATA)/systems/mac_os_x_10_0_3_2gb_g3_minimal.json" "$(TEST_TMPDIR)/config.json" 2>/dev/null || echo '{}' > "$(TEST_TMPDIR)/config.json"
 
 TEST_ARGS := model=pmg3dt ram=262144 config=$(TEST_TMPDIR)/config.json
 

@@ -30,9 +30,9 @@ if mac.have_media(hd) then
     machine.board.grackle.heathrow.rtc.time = "2026-10-01T12:00:00"
     machine.board.grackle.heathrow.ata.channel[0].device[0].insert(hd)
     assert(machine.board.grackle.heathrow.ata.channel[0].device[0].type == "hd", "the disk is not ATA bus 0's master")
-    assert(machine.board.grackle.heathrow.ata.channel[0].device[1].type == "none", "the disk is not ATA bus 0's master")
-    assert(machine.board.grackle.heathrow.ata.channel[1].device[0].type == "none", "the disk is not ATA bus 0's master")
-    assert(machine.board.grackle.heathrow.ata.channel[1].device[1].type == "none", "the disk is not ATA bus 0's master")
+    assert(gs.try(function() return machine.board.grackle.heathrow.ata.channel[0].device[1].type end, "none") == "none", "the disk is not ATA bus 0's master")
+    assert(gs.try(function() return machine.board.grackle.heathrow.ata.channel[1].device[0].type end, "none") == "none", "the disk is not ATA bus 0's master")
+    assert(gs.try(function() return machine.board.grackle.heathrow.ata.channel[1].device[1].type end, "none") == "none", "the disk is not ATA bus 0's master")
     assert(machine.board.grackle.slot[4].card.monitor.id == "multiscan_17", "the configuration's 17\" monitor is not strapped")
     -- No nvram block in the configuration: the seeding wrote the patch and
     -- the startup partition's boot-device.

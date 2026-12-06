@@ -287,8 +287,8 @@ test('?config= decides which bus ?hd0= lands on', async ({ page }) => {
     JSON.stringify({
       model: 'pmg3dt',
       storage: [
-        { bus: 'ata0', unit: 0, type: 'hd' },
-        { bus: 'scsi', unit: 3, type: 'cd' },
+        { bay: 'machine.board.grackle.heathrow.ata.channel[0].device[0]', type: 'hd' },
+        { bay: 'machine.board.grackle.heathrow.scsi.bus.device[3]', type: 'cd' },
       ],
     }),
   ).toString('base64url');

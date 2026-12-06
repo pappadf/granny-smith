@@ -82,7 +82,7 @@ async function configureAndStart(page: Page): Promise<number> {
   await expect(modelSel).toBeVisible({ timeout: 60_000 });
   await modelSel.selectOption('pm6100');
   await page.locator('#cfg-opt-memory').selectOption({ label: '24 MB' });
-  await page.locator('#cfg-media-scsi-0').selectOption({ label: 'macos81.img' });
+  await page.locator('[data-device-type="hd"] [id^="cfg-media-"] >> nth=0').selectOption({ label: 'macos81.img' });
   const t0 = await page.evaluate(() => performance.now());
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   return t0;

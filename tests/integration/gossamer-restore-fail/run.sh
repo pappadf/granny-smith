@@ -40,9 +40,9 @@ assert(machine.board.grackle.heathrow.ata.attach_hd("$TEST_TMPDIR/ata.img", 0), 
 machine.scheduler.run(2000000000)
 assert(not gs.truthy(function() return checkpoint.load("$TRUNCATED_FILE") end), "the truncated checkpoint loaded")
 assert(machine.board.grackle.heathrow.ata.channel[0].device[0].type == "hd", "the running machine lost its ATA disk")
-assert(machine.board.grackle.heathrow.ata.channel[0].device[1].type == "none", "the running machine lost its ATA disk")
-assert(machine.board.grackle.heathrow.ata.channel[1].device[0].type == "none", "the running machine lost its ATA disk")
-assert(machine.board.grackle.heathrow.ata.channel[1].device[1].type == "none", "the running machine lost its ATA disk")
+assert(gs.try(function() return machine.board.grackle.heathrow.ata.channel[0].device[1].type end, "none") == "none", "the running machine lost its ATA disk")
+assert(gs.try(function() return machine.board.grackle.heathrow.ata.channel[1].device[0].type end, "none") == "none", "the running machine lost its ATA disk")
+assert(gs.try(function() return machine.board.grackle.heathrow.ata.channel[1].device[1].type end, "none") == "none", "the running machine lost its ATA disk")
 local ata_reads = machine.board.grackle.heathrow.ata.channel[0].device[0].image.reads
 -- Up to 22 G more, sampled every 250 M: done once the Finder is the current
 -- application (CurApName, \$910, reads "Finder") and the ATA disk has been

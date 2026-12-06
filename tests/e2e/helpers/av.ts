@@ -83,7 +83,7 @@ export async function startMachine(
   await sel.selectOption(model);
 
   if (disk) {
-    const hd = page.locator("#cfg-media-scsi-0");
+    const hd = page.locator('[data-device-type="hd"] [id^="cfg-media-"] >> nth=0');
     const [hdChooser] = await Promise.all([page.waitForEvent("filechooser"), hd.selectOption("Load image...")]);
     await hdChooser.setFiles(disk.file);
     await expect(hd.locator("option", { hasText: disk.name })).toHaveCount(1, { timeout: 120_000 });

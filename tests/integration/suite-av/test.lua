@@ -241,7 +241,7 @@ local function row_av_hd_device()
     -- The CD bay itself is always there — a machine with a CD drive carries it
     -- from power-on, empty or not, because SCSI is not hot-plug and a drive the
     -- boot scan never saw is one the guest will never poll (system_create).
-    assert(machine.scsi.bus.device[3].type == "cdrom", "av-hd-device: SCSI 3 is not the empty CD bay")
+    assert(machine.scsi.bus.device[3].type == "cd", "av-hd-device: SCSI 3 is not the empty CD bay")
     assert(not machine.scsi.bus.device[3].present, "av-hd-device: a disc is in the CD bay")
 end
 

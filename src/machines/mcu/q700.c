@@ -124,7 +124,7 @@ const hw_profile_t machine_q700 = {
 
     .ram_options = q700_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd,
-    .storage = mac_storage_scsi_hd_bay,
+    .storage = mac_storage_scsi0_hd_bay,
     .default_storage = mac_default_storage_hd0_cd3,
     .appletalk = true,
     .builtin_video = &mcu_builtin_video_q700,

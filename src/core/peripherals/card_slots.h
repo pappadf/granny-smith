@@ -102,10 +102,8 @@ int card_slots_seats(struct config *cfg, slot_opts_t *out, int max);
 bool card_slots_rom(struct config *cfg, int slot, const uint8_t **data, size_t *size, const char **path);
 
 // The display the monitor shows: a card that holds it, else the card the
-// configuration connected it to (its seat's `connected`), else NULL.  And
-// that card's framebuffer node, what `machine.screen.source` names.
+// configuration connected it to (its seat's `connected`), else NULL.
 struct display *card_slots_display(struct config *cfg);
-struct object *card_slots_framebuffer(struct config *cfg);
 
 // A power cycle: every card's power_cycle, in slot order.
 void card_slots_power_cycle(struct config *cfg);

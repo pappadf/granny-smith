@@ -383,7 +383,7 @@ medium records its own write protection -- plus its own state:
 |---|---|
 | `machine.floppy.drive[N]` (Mac and Lisa alike) | `index`, `track`, `side`, `motor_on`, `format` (`gcr400`/`gcr800`/`mfm720`/`mfm1440`, current); the Mac's also `track_data(track, [side])`: a GCR track's disk bytes as the head sees them (the drive's buffer, or what it would build now) |
 | `machine.<scsi bus>.device[N]` | `id`, `type`, `vendor`, `product`, `revision`, `block_size`, `read_only`, `info()`; `medium_present` → `present` |
-| `machine.board.grackle.heathrow.ata.channel[c].device[d]` (new, U = cell·2 + device) | `type` (`hd`/`atapi`/`none`) |
+| `machine.board.grackle.heathrow.ata.channel[c].device[d]` (new, U = cell·2 + device; only a unit the description configures) | `type` (`hd`/`cd`) |
 | `machine.hd` (Lisa ProFile) | `pram_init/pram_save/pram_load`; `attach` → `insert`, `detach` → `eject`; `save` → `image.export` |
 
 Every device the configuration declares is a bay with a node, empty or

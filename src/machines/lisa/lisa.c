@@ -10,6 +10,7 @@
 // Mac architecture.  See docs/reference/machines/lisa/lisa.md for the hardware reference.
 
 #include "board_io.h"
+#include "config_seed.h"
 #include "image_class.h"
 #include "machine.h"
 #include "machine_build.h"
@@ -1675,6 +1676,7 @@ static const storage_bay_decl_t macxl_profile_bay[] = {
 
 #define LISA_PROFILE_PORT(bays_, external_)                                                                            \
     {.id = "profile",                                                                                                  \
+     .path = "machine.disk",                                                                                           \
      .label = "ProFile port",                                                                                          \
      .kind = STORAGE_KIND_PROFILE,                                                                                     \
      .media_bus = MEDIA_BUS_PROFILE,                                                                                   \
@@ -1721,8 +1723,8 @@ static const builtin_video_desc_t lisa_builtin_video = {
 // "No default" leaves the factory content: BootVol = the floppy.
 static void lisa_seed(config_t *cfg) {
     lisa_state_t *ls = lisa_st(cfg);
-    const machine_startup_t *st = &cfg->build_opts.startup;
-    if (!ls || !ls->fdc || !cfg->build_opts.storage_given || st->none || strcmp(st->bus, "profile") != 0)
+    const char *bus = mac_seed_startup_bus(cfg, NULL);
+    if (!ls || !ls->fdc || !bus || strcmp(bus, "profile") != 0)
         return;
     lisa_fdc_pram_init(ls->fdc, 2, false, false);
 }

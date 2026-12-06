@@ -7,6 +7,7 @@
 #include "config_seed.h"
 
 #include "log.h"
+#include "machine_config.h"
 #include "machine_profile.h"
 #include "nubus.h"
 #include "of_nvram.h"
@@ -77,13 +78,21 @@ void mac_seed_xpram_sysparam(uint8_t xpram[256], const struct config *cfg, const
         sysparam_image(xpram, pram->sysparam, appletalk_choice(cfg));
 }
 
-int mac_seed_startup_scsi_id(const struct config *cfg, const char *bus_id) {
+const char *mac_seed_startup_bus(const struct config *cfg, int *unit) {
     const machine_startup_t *s = &cfg->build_opts.startup;
+    if (!cfg->build_opts.storage_given || s->none || !s->bay[0])
+        return NULL;
+    return machine_storage_bus_id(cfg->machine, s->bay, unit);
+}
+
+int mac_seed_startup_scsi_id(const struct config *cfg, const char *bus_id) {
     if (!cfg->build_opts.storage_given)
         return SEED_STARTUP_UNSET;
-    if (s->none || !s->bus[0] || strcmp(s->bus, bus_id) != 0)
+    int unit = 0;
+    const char *bus = mac_seed_startup_bus(cfg, &unit);
+    if (!bus || strcmp(bus, bus_id) != 0)
         return SEED_STARTUP_NONE;
-    return s->unit;
+    return unit;
 }
 
 void mac_seed_of_nvram(uint8_t *nv, const struct config *cfg, const of_nvram_defaults_t *d) {

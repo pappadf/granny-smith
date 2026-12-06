@@ -1266,6 +1266,7 @@ static const storage_bay_decl_t tnt_bays_53c94[] = {
 // business, not a configuration's.
 #define TNT_SCSI_53C94_BUS                                                                                             \
     {.id = "scsi2",                                                                                                    \
+     .path = "machine.board.pci_bridge[0].gc.scsi[0].bus",                                                             \
      .label = "SCSI",                                                                                                  \
      .kind = STORAGE_KIND_SCSI,                                                                                        \
      .media_bus = MEDIA_BUS_SCSI2,                                                                                     \
@@ -1276,13 +1277,15 @@ static const storage_bay_decl_t tnt_bays_53c94[] = {
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD}
 
 const storage_bus_decl_t tnt_storage_7500[] = {
-    MAC_SCSI_BUS("scsi", "Internal fast SCSI", MEDIA_BUS_SCSI, tnt_bays_7500, false),
+    MAC_SCSI_BUS("scsi", "machine.board.pci_bridge[0].gc.scsi[1].bus", "Internal fast SCSI", MEDIA_BUS_SCSI,
+                 tnt_bays_7500, false),
     TNT_SCSI_53C94_BUS,
     {0},
 };
 
 const storage_bus_decl_t tnt_storage_8500[] = {
-    MAC_SCSI_BUS("scsi", "Internal fast SCSI", MEDIA_BUS_SCSI, tnt_bays_8500, false),
+    MAC_SCSI_BUS("scsi", "machine.board.pci_bridge[0].gc.scsi[1].bus", "Internal fast SCSI", MEDIA_BUS_SCSI,
+                 tnt_bays_8500, false),
     TNT_SCSI_53C94_BUS,
     {0},
 };

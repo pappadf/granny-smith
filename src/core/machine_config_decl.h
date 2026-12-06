@@ -63,8 +63,16 @@ typedef struct storage_bay_decl {
 
 // One storage bus.  Devices are not here: the document says which exist, the
 // bus says where they may go.  The array ends at the entry whose id is NULL.
+//
+// A bus is published, and its devices named, by canonical path: `path` is
+// the bus object's ("machine.scsi.bus", "...heathrow.ata.channel[0]"), and a
+// unit's bay is "<path>.device[<unit>]"; the ProFile port has no bus object,
+// so its `path` is its one bay's ("machine.disk").  `id` is the profile's
+// own key for the bus (its default devices and its sharing name it); it is
+// never published, and no document names it.
 typedef struct storage_bus_decl {
-    const char *id; // object name: "scsi", "scsi2", "ata0", "ata1", "profile"
+    const char *id; // the profile's key: "scsi", "scsi2", "ata0", "ata1", "profile"
+    const char *path; // the bus's canonical path (the ProFile port: its bay's)
     const char *label; // "SCSI", "Internal SCSI", "Primary ATA bus", "ProFile port"
     const char *detail; // "Symbios 53C825A", "MESH" (optional)
     storage_kind_t kind;
@@ -76,7 +84,7 @@ typedef struct storage_bus_decl {
     int media_unit_base;
     uint32_t units; // bit n: unit n exists
     uint32_t reserved; // bit n: unit n is the initiator / a controller
-    const char *shares_units_with; // another bus id in the same ID space, or NULL
+    const char *shares_units_with; // another bus (its id) in the same ID space, or NULL
     bool external_connector; // units that are not bays read "External"
     const storage_bay_decl_t *bays; // NULL: none
     unsigned accepts; // STORAGE_DEV_* mask
@@ -85,7 +93,7 @@ typedef struct storage_bus_decl {
     bool startup_ok;
 } storage_bus_decl_t;
 
-// One default storage device: type at (bus, unit).  The array ends at the
+// One default storage device: type at (bus id, unit).  The array ends at the
 // entry whose bus is NULL.  The first hard disk is the default startup device.
 typedef struct storage_device_decl {
     const char *bus;

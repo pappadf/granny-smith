@@ -51,15 +51,12 @@ end
 
 -- The running machine's storage bays -- the devices its configuration
 -- declares on a SCSI or ATA bus, and the Lisa's ProFile -- in tree order,
--- each by its own path.  An ATA unit no configuration names and holding no
--- device is not a bay (type "none").  Floppy drives are find{role =
--- "floppy_drive"}.
+-- each by its own path.  A unit no configuration names is not a bay and is
+-- not found.  Floppy drives are find{role = "floppy_drive"}.
 function M.storage_bays()
   local out = {}
   for _, role in ipairs{"scsi_device", "ata_device", "disk"} do
-    for _, b in ipairs(find{role = role}) do
-      if b.type ~= "none" then out[#out + 1] = b end
-    end
+    for _, b in ipairs(find{role = role}) do out[#out + 1] = b end
   end
   return out
 end

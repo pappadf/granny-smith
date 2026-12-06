@@ -96,7 +96,7 @@ for (const machine of MACHINES) {
     await page.locator("#cfg-opt-memory").selectOption({ label: row.ram });
     if (row.hd)
       await page
-        .locator("#cfg-media-scsi-0")
+        .locator('[data-device-type="hd"] [id^="cfg-media-"] >> nth=0')
         .selectOption({ label: path.basename(row.hd) });
     await page.getByRole("button", { name: "Start", exact: true }).click();
     await expect(

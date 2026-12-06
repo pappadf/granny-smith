@@ -115,7 +115,7 @@ local function nt_install()
     machine.scsi.bus.attach_cdrom(nt_cd, 0)
     machine.scsi2.bus.attach_hd(nt_disk, 0)
     machine.board.pci_bridge[0].gc.floppy.drive[0].insert(nt_floppy)
-    assert(machine.scsi.bus.device[0].type == "cdrom", "the NT CD is not at id 0 on the first controller")
+    assert(machine.scsi.bus.device[0].type == "cd", "the NT CD is not at id 0 on the first controller")
     assert(machine.scsi2.bus.device[0].type == "hd", "the install disk is not at id 0 on the second controller")
     assert(machine.board.pci_bridge[0].gc.floppy.drive[0].present, "the boot floppy is not in the drive")
 

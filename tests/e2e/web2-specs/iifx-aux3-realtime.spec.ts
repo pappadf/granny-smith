@@ -86,7 +86,7 @@ test('IIfx A/UX 3.0.1 free-runs under the real RAF scheduler to the login', asyn
   await videoMode.selectOption('640x480x8');
 
   // The pre-staged A/UX HD shows up in the dialog's OPFS scan.
-  const hd = page.locator('#cfg-media-scsi-0');
+  const hd = page.locator('[data-device-type="hd"] [id^="cfg-media-"] >> nth=0');
   await expect(hd.locator('option', { hasText: 'hd160-with-aux-301.img' })).toHaveCount(1, {
     timeout: 30_000,
   });

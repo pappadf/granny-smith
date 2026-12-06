@@ -647,7 +647,8 @@ extern const uint32_t ans_ram_options_kb[];
 // of_nvram.h and slot_tables.h for the names it expands to.
 #define TNT_MAC_PROFILE_COMMON                                                                                         \
     .address_bits = 32, .rom_size = 0x400000, .appletalk = true, .floppy_slots = mac_floppy_slots_1hd,                 \
-    .substrate = &tnt_substrate, .of_nvram_check = of_nvram_check_tnt
+    .floppy_path = "machine.board.pci_bridge[0].gc.floppy", .substrate = &tnt_substrate,                               \
+    .of_nvram_check = of_nvram_check_tnt
 // The processor cards.  The 1997 boards' 604e cards (7300/7600/8600/9600)
 // run on the 604 core with its default PVR ($0004), not the 604e's
 // ($0009): POST times a 604e through HID1's PLL configuration, which the
@@ -670,6 +671,7 @@ extern const builtin_video_desc_t ans_builtin_video;
 #define ANS_SCSI_DETAIL "Fast and wide SCSI-2 \xc2\xb7 Symbios 53C825A"
 #define ANS_STORAGE_BUS0                                                                                               \
     {.id = "scsi",                                                                                                     \
+     .path = "machine.scsi.bus",                                                                                       \
      .label = "Internal SCSI bus 0",                                                                                   \
      .detail = ANS_SCSI_DETAIL,                                                                                        \
      .kind = STORAGE_KIND_SCSI,                                                                                        \
@@ -684,6 +686,7 @@ extern const builtin_video_desc_t ans_builtin_video;
 // place, not an ID), and not startable from the record (see ans500.c).
 #define ANS_STORAGE_BUS1(bays_)                                                                                        \
     {.id = "scsi2",                                                                                                    \
+     .path = "machine.scsi2.bus",                                                                                      \
      .label = "Internal SCSI bus 1",                                                                                   \
      .detail = ANS_SCSI_DETAIL,                                                                                        \
      .kind = STORAGE_KIND_SCSI,                                                                                        \

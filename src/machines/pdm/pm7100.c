@@ -31,7 +31,7 @@ static const storage_bay_decl_t pm7100_bays[] = {
 };
 
 static const storage_bus_decl_t pm7100_storage[] = {
-    MAC_SCSI_BUS("scsi", "SCSI", MEDIA_BUS_SCSI, pm7100_bays, true),
+    MAC_SCSI_BUS("scsi", "machine.board.amic.scsi[0].bus", "SCSI", MEDIA_BUS_SCSI, pm7100_bays, true),
     {0},
 };
 
@@ -59,6 +59,7 @@ const hw_profile_t machine_pm7100 = {
 
     .ram_options = pm7100_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd,
+    .floppy_path = "machine.board.amic.floppy",
     .storage = pm7100_storage,
     .default_storage = mac_default_storage_hd0_cd3,
     .appletalk = true,

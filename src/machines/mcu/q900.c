@@ -183,6 +183,7 @@ static const storage_bay_decl_t q900_internal_bays[] = {
 
 const storage_bus_decl_t q900_storage[] = {
     {.id = "scsi",
+     .path = "machine.scsi[0].bus",
      .label = "Internal SCSI",
      .kind = STORAGE_KIND_SCSI,
      .media_bus = MEDIA_BUS_SCSI,
@@ -193,6 +194,7 @@ const storage_bus_decl_t q900_storage[] = {
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD,
      .startup_ok = true},
     {.id = "scsi2",
+     .path = "machine.scsi[1].bus",
      .label = "External SCSI",
      .kind = STORAGE_KIND_SCSI,
      .media_bus = MEDIA_BUS_SCSI2,

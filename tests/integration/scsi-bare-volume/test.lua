@@ -147,7 +147,7 @@ local function row_wrap_layout()
     assert(i.size == file_size + PREFIX_BYTES, "wrap-layout: disk is " .. tostring(i.size) .. " bytes, want " .. tostring(file_size) .. " + " .. tostring(PREFIX_BYTES))
     assert(files.path_size(vol753) == file_size, "wrap-layout: the volume file changed size")
     assert(scsi_bus().attach_cdrom(vol753, 3), "wrap-layout: attach_cdrom failed")
-    assert(scsi_bus().device[3].type == "cdrom", "wrap-layout: SCSI 3 is not a CD-ROM")
+    assert(scsi_bus().device[3].type == "cd", "wrap-layout: SCSI 3 is not a CD-ROM")
 end
 
 function scsi_identify_ok()

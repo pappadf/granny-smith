@@ -56,7 +56,7 @@ local disc = "../../data/systems/system_7_1_20mb_24ac_cd_32bit.img"
 local function row_cd_device()
     machine.boot{model = "iici", ram = 8192, rom = vars.ROM}
     machine.scsi.bus.attach_cdrom(disc, 3)
-    assert(machine.scsi.bus.device[3].type == "cdrom", "cd-device: SCSI 3 is not a CD-ROM")
+    assert(machine.scsi.bus.device[3].type == "cd", "cd-device: SCSI 3 is not a CD-ROM")
     assert(machine.scsi.bus.device[3].read_only, "cd-device: CD-ROM is not read-only")
     assert(machine.scsi.bus.device[3].present, "cd-device: no medium present")
     assert(machine.scsi.bus.device[3].vendor == "SONY    ", "cd-device: unexpected vendor")

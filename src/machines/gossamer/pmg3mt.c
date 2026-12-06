@@ -44,6 +44,7 @@ const hw_profile_t machine_pmg3mt = {
     .builtin_video = &gossamer_builtin_video,
     .cdrom_drive = &scsi_cd_drive_applecd_sc_plus,
     .floppy_slots = mac_floppy_slots_1hd,
+    .floppy_path = "machine.board.grackle.heathrow.floppy",
 
     .pci_slots = gossamer_pci_slots,
 
