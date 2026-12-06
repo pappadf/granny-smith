@@ -701,13 +701,19 @@ cops_t *cops_init(struct scheduler *scheduler) {
     return c;
 }
 
-// A fresh machine: start the free-running CRDY (PB6) toggle from ready
-// (low).  A restore does not run this: the scheduler's checkpointed queue
-// brings back this source's crdy, pump and mouse events, matching the
-// pump_scheduled / mouse_scheduled flags the load reads -- arming here too
-// ran TWO free-running CRDY togglers.
+// Power-on: start the free-running CRDY (PB6) toggle from ready (low),
+// driving no line -- VIA1's pin comes up low as its parameter.  The COPS runs
+// on the Lisa's standby supply (it watches the power switch and keeps the
+// clock), so a power cycle of the machine finds its toggler running and
+// leaves it, phase and all; only a machine just built has none to keep.  A
+// restore does not run this: the scheduler's checkpointed queue brings back
+// this source's crdy, pump and mouse events, matching the pump_scheduled /
+// mouse_scheduled flags the load reads.
 void cops_power_on(cops_t *c) {
-    cops_set_crdy(c, false);
+    if (scheduler_count_events(c->sched, &cops_crdy_tick, c) != 0)
+        return;
+    c->crdy = false;
+    line_restore(&c->crdy_line, false);
     scheduler_new_cpu_event(c->sched, &cops_crdy_tick, c, 0, COPS_CRDY_HALF_CYCLES, 0);
 }
 
