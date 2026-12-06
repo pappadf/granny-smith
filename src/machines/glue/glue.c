@@ -404,7 +404,6 @@ static void glue_trigger_vbl(config_t *cfg) {
     // interrupts; only one of them lands on a CA1 pin here.
     mac_vbl_pulse(glue(cfg)->core.via1);
     nubus_tick_vbl(cfg);
-    image_tick_all(cfg);
 }
 
 const machine_substrate_t glue_substrate = {

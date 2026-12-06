@@ -15,6 +15,7 @@
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "machine_irq.h"
+#include "media_ejected.h"
 #include "system_internal.h"
 
 #include "appletalk.h"
@@ -610,19 +611,17 @@ static bool lisa_fd_present(config_t *cfg, int drive) {
 // hw_profile_t.media_attach.  The Lisa has no a floppy object or a SCSI bus, so the
 // std core implementation covers nothing here: the Sony disk lives in the
 // 6504A FDC and the hard disk is the parallel ProFile.  Both images belong to
-// the machine's image table (system.c), like every other drive's.
+// their bays, like every other drive's.
 static int lisa_media_attach(config_t *cfg, const media_slot_t *slot) {
     lisa_state_t *ls = lisa_st(cfg);
     switch (slot->bus) {
     case MEDIA_BUS_FLOPPY:
         if (lisa_fd_insert(cfg, slot->unit, slot->img) != 0)
             return -1;
-        config_add_image(cfg, slot->img);
         return 0;
     case MEDIA_BUS_PROFILE:
         if (!ls || !ls->profile || !lisa_profile_attach_image(ls->profile, slot->img))
             return -1;
-        config_add_image(cfg, slot->img);
         lisa_profile_update_lines(cfg); // drive OCD//BSY so the ROM sees the drive
         return 0;
     default:
@@ -658,8 +657,8 @@ static int lisa_media_eject(config_t *cfg, media_bus_t bus, int unit) {
         lisa_fdc_eject(ls->fdc);
         return 0;
     }
-    // The image goes back to the table, which closes it: the file is free.
-    config_release_image(cfg, lisa_profile_detach(ls->profile));
+    // The image is closed: the file is free (media_ejected.h).
+    ejected_release(cfg, lisa_profile_detach(ls->profile));
     lisa_profile_update_lines(cfg);
     return 0;
 }
@@ -715,7 +714,15 @@ static image_t *lisa_fd_node_image(void *dev, unsigned slot) {
     return (fd && fd->fdc && lisa_fdc_disk_present(fd->fdc)) ? lisa_fdc_image(fd->fdc) : NULL;
 }
 
-static const image_node_ops_t lisa_fd_image_ops = {.image = lisa_fd_node_image};
+// A restore's diskette (image_node_ops_t.hold): the FDC's block holds the rest.
+static void lisa_fd_node_hold(void *dev, unsigned slot, image_t *img) {
+    (void)slot;
+    lisa_floppy_t *fd = dev;
+    if (fd)
+        lisa_fdc_hold(fd->fdc, img);
+}
+
+static const image_node_ops_t lisa_fd_image_ops = {.image = lisa_fd_node_image, .hold = lisa_fd_node_hold};
 
 // `image` child of the drive: present only when loaded.
 static struct object *lisa_fd_image_lookup(struct object *self, const char *name) {
@@ -834,7 +841,7 @@ static void *lisa_fd_build_construct(struct object *self, const void *params, co
     lisa_floppy_t *fd = calloc(1, sizeof *fd);
     if (!fd)
         return NULL;
-    fd->fdc = lisa_fdc_init(cfg->scheduler, NULL, NULL, config_images(cfg));
+    fd->fdc = lisa_fdc_init(cfg->scheduler, NULL, NULL);
     if (!fd->fdc) {
         free(fd);
         return NULL;
@@ -853,7 +860,7 @@ static void *lisa_fd_build_construct(struct object *self, const void *params, co
         object_attach(self, fd->drives_obj);
     fd->drive_obj = object_new(&lisa_fd_drive_class, fd, NULL); // returned by the indexed get
     fd->image_node = (image_node_t){.ops = &lisa_fd_image_ops, .dev = fd, .slot = MEDIA_BUS_FLOPPY};
-    fd->image_obj = object_new(&image_class, &fd->image_node, "image");
+    fd->image_obj = image_object_new(&fd->image_node);
     if (fd->drive_obj && fd->drives_obj)
         object_set_logical_parent(fd->drive_obj, fd->drives_obj, NULL, 0, NULL);
     if (fd->image_obj && fd->drive_obj)
@@ -864,7 +871,7 @@ static void lisa_fd_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
     lisa_floppy_t *fd = state;
     // The drive entry is unattached, like the IWM floppy's: deleted directly
-    object_destroy(&fd->image_obj);
+    image_object_delete(&fd->image_obj);
     object_destroy(&fd->drive_obj);
     object_destroy(&fd->drives_obj);
     lisa_fdc_delete(fd->fdc);
@@ -895,7 +902,7 @@ static const class_desc_t lisa_fd_class = {.build = &lisa_fd_build,
 
 // machine.disk's state: the ProFile and the image node below it.
 typedef struct lisa_disk {
-    config_t *cfg; // the machine whose image table the disk's images belong to
+    config_t *cfg; // the machine the disk belongs to
     lisa_profile_t *profile;
     struct object *image_obj; // machine.disk.image
     image_node_t image_node;
@@ -956,7 +963,15 @@ static image_t *lisa_hd_node_image(void *dev, unsigned slot) {
     return hd ? lisa_profile_image(hd->profile) : NULL;
 }
 
-static const image_node_ops_t lisa_hd_image_ops = {.image = lisa_hd_node_image};
+// A restore's ProFile disk (image_node_ops_t.hold).
+static void lisa_hd_node_hold(void *dev, unsigned slot, image_t *img) {
+    (void)slot;
+    lisa_disk_t *hd = dev;
+    if (hd)
+        lisa_profile_hold(hd->profile, img);
+}
+
+static const image_node_ops_t lisa_hd_image_ops = {.image = lisa_hd_node_image, .hold = lisa_hd_node_hold};
 
 // `image` child of machine.disk: present only when loaded.
 static struct object *lisa_hd_image_lookup(struct object *self, const char *name) {
@@ -1146,7 +1161,7 @@ static void *lisa_hd_build_construct(struct object *self, const void *params, co
     if (!hd)
         return NULL;
     hd->cfg = cfg;
-    hd->profile = lisa_profile_init(cfg->scheduler, NULL, NULL, config_images(cfg));
+    hd->profile = lisa_profile_init(cfg->scheduler, NULL, NULL);
     if (!hd->profile) {
         free(hd);
         return NULL;
@@ -1154,7 +1169,7 @@ static void *lisa_hd_build_construct(struct object *self, const void *params, co
     object_set_label(self, "ProFile");
     object_set_order(self, OBJ_ORDER_PROFILE);
     hd->image_node = (image_node_t){.ops = &lisa_hd_image_ops, .dev = hd, .slot = MEDIA_BUS_PROFILE};
-    hd->image_obj = object_new(&image_class, &hd->image_node, "image");
+    hd->image_obj = image_object_new(&hd->image_node);
     if (hd->image_obj)
         object_set_logical_parent(hd->image_obj, self, "image", -1, NULL);
     return hd;
@@ -1162,7 +1177,7 @@ static void *lisa_hd_build_construct(struct object *self, const void *params, co
 static void lisa_hd_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
     lisa_disk_t *hd = state;
-    object_destroy(&hd->image_obj);
+    image_object_delete(&hd->image_obj);
     lisa_profile_delete(hd->profile);
     free(hd);
 }

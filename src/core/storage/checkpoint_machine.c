@@ -9,8 +9,10 @@
 #include "build_id.h"
 #include "common.h"
 #include "image.h"
+#include "image_class.h"
 #include "image_internal.h"
 #include "log.h"
+#include "machine_profile.h" // machine_object
 #include "storage_util.h"
 #include "system_internal.h"
 
@@ -252,6 +254,33 @@ int checkpoint_machine_sweep_others(void) {
     return failed ? -1 : 0;
 }
 
+// The manifest's image list, one image a bay holds at a time.
+typedef struct {
+    char *buf; // NULL once an append failed
+    bool first;
+    int index;
+} manifest_images_t;
+
+static void manifest_image(struct object *node, image_t *img, void *ud) {
+    (void)node;
+    manifest_images_t *m = ud;
+    if (!m->buf)
+        return;
+    char *base_esc = json_escape_dup(img->filename ? img->filename : "");
+    char *inst_esc = json_escape_dup((img->writable && img->instance_path) ? img->instance_path : "");
+    char *grown = NULL;
+    if (base_esc && inst_esc)
+        grown =
+            str_printf("%s%s\n    { \"index\": %d, \"base_path\": \"%s\", \"size\": %llu, \"instance_path\": \"%s\" }",
+                       m->buf, m->first ? "" : ",", m->index, base_esc, (unsigned long long)img->raw_size, inst_esc);
+    free(base_esc);
+    free(inst_esc);
+    free(m->buf);
+    m->buf = grown;
+    m->first = false;
+    m->index++;
+}
+
 int checkpoint_machine_write_manifest(const config_t *cfg) {
     if (!g_machine_dir)
         return -1;
@@ -305,33 +334,16 @@ int checkpoint_machine_write_manifest(const config_t *cfg) {
         return -1;
     }
 
-    // Image list, built by appending: at most config_max_images() entries, so the
-    // copying costs nothing, and there is no capacity arithmetic to get
+    // Image list, built by appending: the images the machine's bays hold, so
+    // the copying costs nothing, and there is no capacity arithmetic to get
     // wrong -- the hand-grown buffer this replaces overran on a failed
-    // realloc.  A failure writes no manifest rather than
-    // a truncated one.
-    char *img_buf = gs_strdup("  \"images\": [");
-    bool first = true;
-    int n = config_get_n_images(cfg);
-    for (int i = 0; i < n && img_buf; i++) {
-        const image_t *img = config_get_image(cfg, i);
-        if (!img)
-            continue;
-        char *base_esc = json_escape_dup(img->filename ? img->filename : "");
-        char *inst_esc = json_escape_dup((img->writable && img->instance_path) ? img->instance_path : "");
-        char *grown = NULL;
-        if (base_esc && inst_esc)
-            grown = str_printf(
-                "%s%s\n    { \"index\": %d, \"base_path\": \"%s\", \"size\": %llu, \"instance_path\": \"%s\" }",
-                img_buf, first ? "" : ",", i, base_esc, (unsigned long long)img->raw_size, inst_esc);
-        free(base_esc);
-        free(inst_esc);
-        free(img_buf);
-        img_buf = grown;
-        first = false;
-    }
+    // realloc.  A failure writes no manifest rather than a truncated one.
+    manifest_images_t m = {.buf = gs_strdup("  \"images\": ["), .first = true};
+    if (cfg)
+        image_nodes_each(machine_object(), manifest_image, &m);
+    char *img_buf = m.buf;
     if (img_buf) {
-        char *closed = str_printf("%s%s]\n", img_buf, first ? "" : "\n  ");
+        char *closed = str_printf("%s%s]\n", img_buf, m.first ? "" : "\n  ");
         free(img_buf);
         img_buf = closed;
     }

@@ -231,7 +231,6 @@ void mdu_wire_rbv(config_t *cfg) {
 static void mdu_trigger_vbl(config_t *cfg) {
     via_pulse_c(mdu(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
     nubus_tick_vbl(cfg);
-    image_tick_all(cfg);
 }
 
 // The RBV's built-in video as a display device: the BUILTIN pseudo-slot's

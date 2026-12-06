@@ -149,10 +149,11 @@ void image_describe(const image_t *image, image_description_t *out);
 // Write image metadata to checkpoint, then its storage (blocks, tags in-band)
 void image_checkpoint(const image_t *image, checkpoint_t *checkpoint);
 
-// The two halves of image_checkpoint, for a writer that keeps them apart (the
-// image list puts every image's metadata in one part, probed before a
-// restore, and each image's storage in a part of its own): the metadata --
-// path, flags, kind, raw size, instance, source key -- and the storage.
+// The two halves of image_checkpoint, for a writer that keeps them apart (a
+// machine's description lists every medium's metadata, probed before a
+// restore, and each image's storage is its bay's image object's block): the
+// metadata -- path, flags, kind, raw size, instance, source key -- and the
+// storage.
 void image_checkpoint_header(const image_t *image, checkpoint_t *checkpoint);
 void image_checkpoint_storage(const image_t *image, checkpoint_t *checkpoint);
 
@@ -195,36 +196,15 @@ uint64_t disk_size(image_t *disk);
 // GCR floppy, 532 for a ProFile).  disk_read_units moves whole ones.
 uint32_t disk_block_size(image_t *disk);
 
-// Tick all tracked images (drives storage consolidation)
-void image_tick_all(config_t *config);
-
 // Returns the full path+name used to open the image
 const char *image_get_filename(const image_t *image);
 
-// A machine's restored images, handed to the media controllers as a
-// construction argument: each resolves the media it saved by position.
-typedef struct image_list {
-    image_t *const *items;
-    int n;
-} image_list_t;
-
-// What checkpoint_write_image_ref writes for an empty drive.
-#define IMAGE_REF_NONE UINT32_MAX
-
-// Record `img`'s position in the image list a checkpoint is saving (the
-// images part, before any drive refers to it); IMAGE_REF_NONE for an image
-// the list does not hold.
-void image_set_checkpoint_index(image_t *img, uint32_t index);
-
-// Write which image a drive holds (image_ref.c): its position in the
-// checkpoint's image list, or IMAGE_REF_NONE for NULL.
-void checkpoint_write_image_ref(checkpoint_t *cp, const image_t *img);
-
-// Read what checkpoint_write_image_ref wrote and resolve it in `images`.
-// NULL for "no image"; a position the list does not hold logs "<what>: the
-// checkpoint's image N is not among its images" and flags `cp`.  `held` (may
-// be NULL) is set to whether the drive held an image at all.
-image_t *checkpoint_read_image_ref(checkpoint_t *cp, const image_list_t *images, const char *what, bool *held);
+// A restore opens each medium its description names before the machine's
+// blocks load; one that was attached through the bare-volume wrapper is
+// wrapped again once its storage has loaded (the wrapper is built from what
+// the disk holds): this marks it so.
+void image_set_restore_wrap(image_t *img, bool wrap);
+bool image_restore_wrap(const image_t *img);
 
 // Create an empty disk image file of the specified size (for checkpoint restore)
 int image_create_empty(const char *filename, uint64_t size);

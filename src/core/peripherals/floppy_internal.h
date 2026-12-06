@@ -292,7 +292,6 @@ struct floppy {
     // === Pointers (not checkpointed) ===
     image_t *disk[NUM_DRIVES]; // disk image pointers
     struct scheduler *scheduler; // scheduler for timed events
-    const image_list_t *images; // the machine's images, which a load's references name
 
     // Object-tree binding — lifetime tied to floppy_init / floppy_delete.
     struct object *object; // top-level floppy node

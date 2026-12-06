@@ -10,7 +10,9 @@
 // such object reads its own block by its path.
 //
 // The walk is children first (an object after its whole subtree), the order
-// the build makes objects in.  A block the file does not have fails the
+// the build makes objects in.  A restore walks again after its loads, for an
+// object a loaded block shows (a SCSI target its bus's block records), until
+// every object it reaches has read its block.  A block the file does not have fails the
 // restore, naming it; so does one whose load reads less or more than its
 // save wrote.  Once the checkpoint has an error every later read returns
 // zeros (system_read_checkpoint_data) and the walk stops.

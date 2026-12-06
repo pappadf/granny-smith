@@ -567,7 +567,6 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
     }
 
     image->filename = gs_strdup(name);
-    image->checkpoint_index = IMAGE_REF_NONE;
     image->source_key = gs_strdup(source_key(data));
     // The capture behind the sector view, kept for the GCR read path.
     image->capture_src = source_retain(u.capture);
@@ -757,7 +756,6 @@ image_t *image_create_blank(uint64_t block_count, image_geometry_t geom, const c
     if (!image)
         return NULL;
     image->filename = NULL; // no backing base file: unwritten blocks read as zeros
-    image->checkpoint_index = IMAGE_REF_NONE;
     image->raw_size = block_count * STORAGE_BLOCK_SIZE; // the data bytes
     image->block_size = block_size;
     image->tag_bytes = geom.tag_bytes;
@@ -1466,20 +1464,8 @@ int image_create_zeros(const char *filename, uint64_t bytes) {
 }
 
 // ============================================================================
-// Tracking / module lifecycle
+// Identity
 // ============================================================================
-
-void image_tick_all(config_t *config) {
-    if (!config)
-        return;
-    int n = config_get_n_images(config);
-    for (int i = 0; i < n; ++i) {
-        image_t *img = config_get_image(config, i);
-        if (!img || !img->storage)
-            continue;
-        storage_tick(img->storage);
-    }
-}
 
 const char *image_get_filename(const image_t *image) {
     return image ? image->filename : NULL;

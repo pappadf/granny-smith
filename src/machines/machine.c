@@ -203,7 +203,7 @@ int machine_floppy_count(const struct config *cfg) {
 }
 
 struct scsi *machine_scsi_bus_init(struct config *cfg, const char *bus_id) {
-    scsi_t *bus = scsi_init_named(cfg->scheduler, config_images(cfg), bus_id);
+    scsi_t *bus = scsi_init_named(cfg->scheduler, bus_id);
     if (!bus)
         return bus;
     // The configuration's CD-ROM drives on this bus, empty (a load restores

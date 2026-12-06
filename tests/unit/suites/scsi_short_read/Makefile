@@ -44,5 +44,4 @@ EXTRA_SRCS += ../../../../src/core/storage/image_iso9660.c
 EXTRA_SRCS += ../../../../src/core/storage/image_access.c
 EXTRA_SRCS += ../../../../src/core/storage/image_class.c
 # The drive-to-image checkpoint reference the media controllers write
-EXTRA_SRCS += ../../../../src/core/storage/image_ref.c
 include ../../common.mk

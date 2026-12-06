@@ -527,7 +527,6 @@ static void v8_trigger_vbl(config_t *cfg) {
     if (st->devs.rbv && v8_video_display(cfg))
         rbv_assert_slot_irq(st->devs.rbv, 0);
     v8_video_vbl(cfg);
-    image_tick_all(cfg);
 }
 
 // substrate.display: the built-in video, which is no slot device.

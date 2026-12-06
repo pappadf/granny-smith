@@ -1212,7 +1212,6 @@ static void tnt_teardown(config_t *cfg) {
 // CPU writes into VRAM bypass the renderer).
 static void tnt_trigger_vbl(config_t *cfg) {
     via_pulse_c(tnt_st(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
-    image_tick_all(cfg);
     tnt_st(cfg)->video->host_vbl(cfg);
     tnt_bandit_tick_vbl(cfg);
 }

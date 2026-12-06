@@ -120,20 +120,50 @@ void checkpoint_blocks_save(struct object *root, checkpoint_t *cp, checkpoint_bl
     free(v);
 }
 
+// Whether `path` is among the `n` paths in `done`.
+static bool path_done(char (*done)[CHECKPOINT_PART_NAME_MAX], int n, const char *path) {
+    for (int i = 0; i < n; i++)
+        if (strcmp(done[i], path) == 0)
+            return true;
+    return false;
+}
+
 void checkpoint_blocks_load(struct object *root, checkpoint_t *cp, checkpoint_block_life_fn fn, void *ctx) {
-    int n = 0;
-    block_node_t *v = children_first(root, &n);
-    if (n < 0)
-        checkpoint_set_error(cp);
-    for (int i = 0; i < n && !checkpoint_has_error(cp); i++) {
-        void *self;
-        const object_life_t *life = block_life(v[i].o, fn, ctx, &self);
-        if (!life)
-            continue;
-        if (!checkpoint_part_open(cp, v[i].path))
-            break; // the checkpoint has its error, naming the block
-        life->load(self, cp);
-        checkpoint_part_end(cp);
+    // An object a loaded block shows (a SCSI target the bus's block records,
+    // with the medium in it) is reached by walking again: the walk repeats
+    // until it finds no object it has not loaded.
+    char(*done)[CHECKPOINT_PART_NAME_MAX] = NULL;
+    int n_done = 0, cap_done = 0;
+    for (bool more = true; more && !checkpoint_has_error(cp);) {
+        more = false;
+        int n = 0;
+        block_node_t *v = children_first(root, &n);
+        if (n < 0)
+            checkpoint_set_error(cp);
+        for (int i = 0; i < n && !checkpoint_has_error(cp); i++) {
+            void *self;
+            const object_life_t *life = block_life(v[i].o, fn, ctx, &self);
+            if (!life || path_done(done, n_done, v[i].path))
+                continue;
+            if (n_done == cap_done) {
+                int cap = cap_done ? cap_done * 2 : 128;
+                char(*p)[CHECKPOINT_PART_NAME_MAX] = realloc(done, (size_t)cap * sizeof *p);
+                if (!p) {
+                    LOG(0, "Error: out of memory loading the machine's blocks");
+                    checkpoint_set_error(cp);
+                    break;
+                }
+                done = p;
+                cap_done = cap;
+            }
+            memcpy(done[n_done++], v[i].path, CHECKPOINT_PART_NAME_MAX);
+            more = true;
+            if (!checkpoint_part_open(cp, v[i].path))
+                break; // the checkpoint has its error, naming the block
+            life->load(self, cp);
+            checkpoint_part_end(cp);
+        }
+        free(v);
     }
-    free(v);
+    free(done);
 }

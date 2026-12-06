@@ -67,21 +67,6 @@ typedef struct hw_profile hw_profile_t;
 struct config;
 typedef struct config config_t;
 
-// Config field accessors (opaque handle access)
-// The machine's tracked disk images: slot `index` (NULL when out of range),
-// how many slots are in use, and the most a machine tracks.
-image_t *config_get_image(const config_t *cfg, int index);
-int config_get_n_images(const config_t *cfg);
-int config_max_images(void);
-// The tracked images as a list (image_list_t) for a media controller's
-// construction argument -- the controllers a restore builds resolve their
-// saved media in it.  Lives as long as cfg and follows later additions;
-// NULL for a NULL cfg.
-const image_list_t *config_images(config_t *cfg);
-void config_add_image(config_t *cfg, image_t *image);
-// Close a tracked image a drive no longer holds (an ejected floppy) and free
-// its slot; an image the table does not hold is left alone.
-void config_release_image(config_t *cfg, image_t *image);
 // The running machine's SCSI bus built under the storage id `id` (scsi,
 // scsi2, pci_<slot>), found by role (the bus's `scsi_bus` node); NULL when
 // it has none.

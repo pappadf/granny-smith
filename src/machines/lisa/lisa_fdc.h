@@ -33,7 +33,6 @@
 
 struct scheduler;
 struct image;
-struct image_list;
 typedef struct image image_t;
 typedef struct lisa_fdc lisa_fdc_t;
 
@@ -43,12 +42,13 @@ typedef void (*lisa_fdc_fdir_fn)(void *ctx, bool asserted);
 
 // === Lifecycle =============================================================
 
-// `images`: the restored image list a restore resolves the saved diskette in
-// (NULL on a cold build).
-lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx,
-                          const struct image_list *images);
+lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx);
 // Connect the FDIR line (lisa_fdc_init's fdir_cb/fdir_ctx) once the board is built.
 void lisa_fdc_set_fdir(lisa_fdc_t *fdc, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx);
+// A restore, before the blocks load: the diskette the drive held (its image
+// node's, image_node_ops_t.hold), reattached by the load.
+struct image;
+void lisa_fdc_hold(lisa_fdc_t *fdc, struct image *disk);
 // Load a saved FDC over one as built (lisa_fdc_checkpoint's block).
 void lisa_fdc_load(lisa_fdc_t *fdc, checkpoint_t *cp);
 // Set the disk-controller ROM id ($FCC031) the boot ROM reads to detect the

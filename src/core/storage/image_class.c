@@ -6,13 +6,20 @@
 
 #include "image_class.h"
 
+#include "checkpoint.h"
 #include "image.h"
 #include "image_capture.h"
 #include "image_kind.h"
+#include "image_wrap.h"
+#include "out.h"
+#include "status.h"
+#include "storage.h"
 #include "value.h"
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 // The export runs as an I/O job (io_leaf.h): the disk is snapshotted and
 // write-locked here, streamed to the file on the I/O worker, and the answer
@@ -20,6 +27,12 @@
 // leaves, and exports here and now.
 value_t io_leaf_export_image(struct image *img, const char *dest, const char *codec, const char *what)
     __attribute__((weak));
+
+// The block's storage I/O, weak for the same reason: a unit suite of one
+// drive links no storage engine and saves no image node.
+void image_checkpoint_storage(const struct image *image, checkpoint_t *checkpoint) __attribute__((weak));
+status_t storage_restore_from_checkpoint(storage_t *storage, checkpoint_t *checkpoint) __attribute__((weak));
+int image_wrap_volume(struct image *img) __attribute__((weak));
 
 // The node an image-class object is.
 static const image_node_t *node_of(struct object *self) {
@@ -30,6 +43,143 @@ struct image *image_node_image(struct object *self) {
     const image_node_t *n = node_of(self);
     return (n && n->ops && n->ops->image) ? n->ops->image(n->dev, n->slot) : NULL;
 }
+
+// The image the node's bay holds itself (see the header).
+static struct image *node_held(const image_node_t *n) {
+    if (!n || !n->ops)
+        return NULL;
+    if (n->ops->held)
+        return n->ops->held(n->dev, n->slot);
+    return n->ops->image ? n->ops->image(n->dev, n->slot) : NULL;
+}
+
+struct image *image_node_held(struct object *self) {
+    return node_held(node_of(self));
+}
+
+bool image_node_hold(struct object *self, struct image *img) {
+    const image_node_t *n = object_class(self) == &image_class ? node_of(self) : NULL;
+    if (!n || !n->ops || !n->ops->hold)
+        return false;
+    n->ops->hold(n->dev, n->slot, img);
+    return true;
+}
+
+// Every bay's image node, shown or not: what a restore hands a medium to.
+static struct object **s_nodes;
+static int s_n_nodes, s_cap_nodes;
+
+struct object *image_object_new(image_node_t *node) {
+    struct object *o = object_new(&image_class, node, "image");
+    if (!o)
+        return NULL;
+    if (s_n_nodes == s_cap_nodes) {
+        int cap = s_cap_nodes ? s_cap_nodes * 2 : 16;
+        struct object **p = realloc(s_nodes, (size_t)cap * sizeof *p);
+        if (!p) {
+            object_delete(o);
+            return NULL;
+        }
+        s_nodes = p;
+        s_cap_nodes = cap;
+    }
+    s_nodes[s_n_nodes++] = o;
+    return o;
+}
+
+void image_object_delete(struct object **o) {
+    if (!o || !*o)
+        return;
+    for (int i = 0; i < s_n_nodes; i++)
+        if (s_nodes[i] == *o) {
+            s_nodes[i] = s_nodes[--s_n_nodes];
+            break;
+        }
+    object_delete(*o);
+    *o = NULL;
+}
+
+struct object *image_object_at(const char *path) {
+    char p[OBJ_PATH_MAX];
+    for (int i = 0; path && i < s_n_nodes; i++) {
+        object_compute_path(s_nodes[i], p, sizeof p);
+        if (strcmp(p, path) == 0)
+            return s_nodes[i];
+    }
+    return NULL;
+}
+
+void image_objects_each_held(void (*fn)(struct object *node, struct image *img, void *ud), void *ud) {
+    for (int i = 0; fn && i < s_n_nodes; i++) {
+        struct image *img = image_node_held(s_nodes[i]);
+        if (img)
+            fn(s_nodes[i], img, ud);
+    }
+}
+
+struct nodes_each {
+    void (*fn)(struct object *node, struct image *img, void *ud);
+    void *ud;
+};
+
+static bool nodes_each_visit(struct object *o, const member_t *via, const char *path, bool basic, bool first,
+                             void *ud) {
+    (void)via, (void)path, (void)basic, (void)first;
+    struct nodes_each *e = ud;
+    if (object_class(o) == &image_class) {
+        struct image *img = image_node_held(o);
+        if (img)
+            e->fn(o, img, e->ud);
+    }
+    return true;
+}
+
+void image_nodes_each(struct object *root, void (*fn)(struct object *node, struct image *img, void *ud), void *ud) {
+    struct nodes_each e = {.fn = fn, .ud = ud};
+    if (root && fn)
+        object_walk(root, &(object_visitor_t){.object = nodes_each_visit}, &e);
+}
+
+// === The block ===============================================================
+//
+// The storage of the image the bay holds (none when it holds none, or shows
+// another bay's).  A restore opened the image from the description and
+// handed it to the bay before the blocks load (image_node_hold), so a bay
+// holds one here exactly when it held one when saved.
+
+static void image_life_save(void *self, checkpoint_t *cp) {
+    struct image *img = node_held(self);
+    if (img)
+        image_checkpoint_storage(img, cp);
+}
+
+static void image_life_load(void *self, checkpoint_t *cp) {
+    struct image *img = node_held(self);
+    if (!img)
+        return;
+    if (storage_restore_from_checkpoint(image_get_storage(img), cp) != STATUS_OK) {
+        out_printf("Error: storage_restore_from_checkpoint failed for %s\n",
+                   image_get_filename(img) ? image_get_filename(img) : "<unnamed>");
+        checkpoint_set_error(cp);
+        return;
+    }
+    // A volume that was attached through the wrapper is re-wrapped, so the
+    // SCSI device that serves it sees the same disk.  After the blocks are
+    // restored, not before: the wrapper is built from what the disk holds,
+    // and a consolidated checkpoint whose image file was gone restores onto
+    // a zero-filled placeholder, where a sniff finds no volume.  A volume
+    // that was wrapped and cannot be again fails the restore rather than
+    // coming back at the wrong offsets.
+    if (image_restore_wrap(img)) {
+        image_set_restore_wrap(img, false);
+        if (image_wrap_volume(img) <= IMAGE_WRAP_NONE) {
+            out_printf("Error: cannot re-wrap volume %s while restoring checkpoint\n", image_get_filename(img));
+            checkpoint_set_error(cp);
+        }
+    }
+}
+
+static const object_life_t image_life = {.save = image_life_save, .load = image_life_load};
 
 // The kind names, indexed by image_kind_t (image_kind_name spells them).
 static const char *const IMAGE_KIND_NAMES[IMAGE_KIND_COUNT] = {
@@ -180,6 +330,7 @@ static const member_t image_members[] = {
 };
 
 const class_desc_t image_class = {
+    .life = &image_life,
     .name = "image",
     .role = "image",
     .members = image_members,

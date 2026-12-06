@@ -86,13 +86,12 @@ struct lisa_profile {
     // Scheduler for the deferred read-completion event (NULL in the unit tests,
     // which drive the device API directly and want synchronous completion).
     struct scheduler *sched;
-    const image_list_t *images; // the machine's image list, a load resolves the disk in
 
     // Backing store: the shared base+delta image subsystem, opened with a
     // 532-byte block so each on-disk ProFile block (512 data + 20 inline tag)
     // is one storage block.  The base file is never mutated; writes land in a
-    // per-instance delta.  NULL when no disk is attached.  Owned by the
-    // machine's image table, like every drive's image: detach hands it back.
+    // per-instance delta.  NULL when no disk is attached.  Owned by the bay,
+    // like every drive's image: detach hands it back.
     image_t *image;
     uint32_t nblocks; // disk_size(image) / PRO_DATA: its sectors (each a 532-byte block)
 
@@ -410,15 +409,13 @@ bool lisa_profile_attach_image(lisa_profile_t *pf, image_t *img) {
 
 // === Lifecycle =============================================================
 
-lisa_profile_t *lisa_profile_init(struct scheduler *scheduler, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx,
-                                  const image_list_t *images) {
+lisa_profile_t *lisa_profile_init(struct scheduler *scheduler, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx) {
     lisa_profile_t *pf = (lisa_profile_t *)calloc(1, sizeof(*pf));
     if (!pf)
         return NULL;
     pf->bsy_cb = bsy_cb;
     pf->bsy_ctx = bsy_ctx;
     pf->sched = scheduler;
-    pf->images = images;
     pf->phase = PH_IDLE;
     // Register the deferred read-completion event so the scheduler saves/restores
     // a pending completion across checkpoints (mirrors lisa_fdc's "complete").
@@ -432,22 +429,28 @@ void lisa_profile_set_bsy(lisa_profile_t *pf, lisa_profile_bsy_fn bsy_cb, void *
     pf->bsy_ctx = bsy_ctx;
 }
 
-// The handshake as saved: fixed-width fields, in this order, after the
-// image reference (lisa_profile_checkpoint).
+// The handshake as saved: fixed-width fields, in this order
+// (lisa_profile_checkpoint).
 typedef struct {
     uint8_t phase, cmd_asserted, state_byte, after_hs, reply, busy;
     uint8_t cmd[6];
     int32_t cmd_idx, buf_len, buf_idx;
 } pro_saved_t;
 
-// Load a saved ProFile over one as built: which of the machine's restored
-// images was attached (the images part carries its content, at its 532-byte
-// block: the kind it was saved as), then the whole handshake as it was --
-// a strobed read or write resumes at buf_idx, and a pending completion is the
+// A restore, before the blocks load: the disk the bay held (its image node's,
+// image_node_ops_t.hold; its content is that node's block, at its 532-byte
+// block: the kind it was saved as).
+void lisa_profile_hold(lisa_profile_t *pf, image_t *img) {
+    if (pf)
+        pf->image = img;
+}
+
+// Load a saved ProFile over one as built: the disk is the one the restore
+// handed it (lisa_profile_hold), then the whole handshake as it was -- a
+// strobed read or write resumes at buf_idx, and a pending completion is the
 // scheduler's block's.  Nothing is reset and the board is not called.
 void lisa_profile_load(lisa_profile_t *pf, checkpoint_t *cp) {
-    image_t *img = checkpoint_read_image_ref(cp, pf->images, "ProFile", NULL);
-    pf->image = img;
+    image_t *img = pf->image;
     pf->nblocks = img ? (uint32_t)(disk_size(img) / PRO_DATA) : 0;
     pro_saved_t sv;
     memset(&sv, 0, sizeof sv);
@@ -479,15 +482,14 @@ void lisa_profile_delete(lisa_profile_t *pf) {
     if (!pf)
         return;
     scheduler_forget_source(pf->sched, pf);
-    // The image is the machine's image table's: it is closed with the table.
+    // The image is the bay's: the machine closes what its bays hold.
     (void)lisa_profile_detach(pf);
     free(pf);
 }
 
 void lisa_profile_checkpoint(lisa_profile_t *pf, checkpoint_t *cp) {
-    // Save path (lisa_checkpoint_save): which image is attached (the disk
-    // CONTENT is the images part's), then the whole handshake (lisa_profile_load).
-    checkpoint_write_image_ref(cp, pf ? pf->image : NULL);
+    // The whole handshake (lisa_profile_load); the disk is its image node's
+    // block.
     pro_saved_t sv;
     memset(&sv, 0, sizeof sv);
     if (pf) {

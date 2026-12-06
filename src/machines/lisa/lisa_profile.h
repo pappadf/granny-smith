@@ -39,12 +39,12 @@ typedef void (*lisa_profile_bsy_fn)(void *ctx, bool busy);
 
 // === Lifecycle =============================================================
 
-// A restore (`cp`) reattaches the image it saved, resolved in `images` (the
-// machine's restored image list).
-lisa_profile_t *lisa_profile_init(struct scheduler *scheduler, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx,
-                                  const struct image_list *images);
+lisa_profile_t *lisa_profile_init(struct scheduler *scheduler, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx);
 // Connect the BSY line (lisa_profile_init's bsy_cb/bsy_ctx) once the board is built.
 void lisa_profile_set_bsy(lisa_profile_t *pf, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx);
+// A restore, before the blocks load: the disk the bay held (its image node's,
+// image_node_ops_t.hold).
+void lisa_profile_hold(lisa_profile_t *pf, image_t *img);
 // Load a saved ProFile over one as built (lisa_profile_checkpoint's block).
 void lisa_profile_load(lisa_profile_t *pf, checkpoint_t *cp);
 void lisa_profile_delete(lisa_profile_t *pf);
@@ -58,7 +58,7 @@ void lisa_profile_checkpoint(lisa_profile_t *pf, checkpoint_t *cp);
 #define LISA_PROFILE_DEFAULT_BLOCKS 9728u
 
 // Disconnect the attached image and hand it back (NULL when none): its owner,
-// the machine's image table, releases it.
+// the bay's eject (ejected_release), closes it.
 image_t *lisa_profile_detach(lisa_profile_t *pf);
 bool lisa_profile_attached(const lisa_profile_t *pf);
 

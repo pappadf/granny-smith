@@ -101,6 +101,7 @@ keyboard_object_class
 lisa_mmu_class
 mace_class
 memory_class
+mesh_class
 mouse_object_class
 ncr53c96_class
 nubus_class

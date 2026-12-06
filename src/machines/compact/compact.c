@@ -1040,8 +1040,6 @@ static void compact_trigger_vbl(config_t *cfg) {
     // disk-speed PWM sets its spindle, re-read once a frame
     if (compact_board(cfg)->pwm_disk_speed)
         floppy_set_pwm_rpm(compact(cfg)->floppy, compact_pwm_rpm(cfg));
-
-    image_tick_all(cfg);
 }
 
 // ============================================================

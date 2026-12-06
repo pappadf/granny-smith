@@ -25,6 +25,7 @@
 #include "gs_assert.h"
 #include "host_input.h"
 #include "image.h"
+#include "image_class.h"
 #include "image_kind.h"
 #include "image_wrap.h"
 #include "keyboard.h"
@@ -78,95 +79,28 @@ static void machine_nodes_destroy(config_t *cfg);
 // assert this).
 static config_t *global_emulator = NULL;
 
-// The most disk images one machine tracks; also the bound a restored
-// checkpoint's image list is checked against (config_max_images).
-#define MAX_IMAGES 10
+// The images a machine's bays hold, gathered at its teardown (the bays own
+// them; the machine closes them once its objects are gone).
+typedef struct {
+    image_t **img;
+    int n, cap;
+} held_images_t;
 
-// A machine's tracked disk images (config_t.image_table): system.c owns them
-// and closes them at teardown, or when a drive gives one up (an ejected
-// floppy, config_release_image); everyone else goes through the accessors.
-// Slots run from 0 to view.n - 1; a released slot is NULL until an addition
-// reuses it.
-struct image_table {
-    image_t *items[MAX_IMAGES];
-    image_list_t view; // {items, n}: the list config_images hands out
-};
-
-// A new, empty image table, or NULL when out of memory.
-static struct image_table *image_table_new(void) {
-    struct image_table *t = calloc(1, sizeof(*t));
-    if (t)
-        t->view.items = t->items;
-    return t;
-}
-
-// Close every tracked image and free the table.
-static void image_table_free(config_t *cfg) {
-    struct image_table *t = cfg->image_table;
-    if (!t)
-        return;
-    for (int i = 0; i < t->view.n; ++i)
-        if (t->items[i])
-            image_close(t->items[i]);
-    free(t);
-    cfg->image_table = NULL;
-}
-
-// Config field accessors for opaque handle access
-image_t *config_get_image(const config_t *cfg, int index) {
-    if (!cfg || !cfg->image_table || index < 0 || index >= cfg->image_table->view.n)
-        return NULL;
-    return cfg->image_table->items[index];
-}
-int config_get_n_images(const config_t *cfg) {
-    return cfg && cfg->image_table ? cfg->image_table->view.n : 0;
-}
-int config_max_images(void) {
-    return MAX_IMAGES;
-}
-const image_list_t *config_images(config_t *cfg) {
-    return cfg && cfg->image_table ? &cfg->image_table->view : NULL;
-}
-
-// Add an image to the config's tracked image list.  Runtime-checked
-// rather than asserted because asserts compile out under release builds
-// and silent overflow past the table would be a memory-corruption bug.
-void config_add_image(config_t *cfg, image_t *image) {
-    if (!cfg || !cfg->image_table || !image)
-        return;
-    struct image_table *t = cfg->image_table;
-    // A slot an eject released first: a floppy swapped in and out of an
-    // install would otherwise use up the table.
-    for (int i = 0; i < t->view.n; ++i) {
-        if (!t->items[i]) {
-            t->items[i] = image;
+static void held_add(struct object *node, image_t *img, void *ud) {
+    (void)node;
+    held_images_t *h = ud;
+    for (int i = 0; i < h->n; i++)
+        if (h->img[i] == img)
+            return; // two nodes show one image: closed once
+    if (h->n == h->cap) {
+        int cap = h->cap ? h->cap * 2 : 8;
+        image_t **p = realloc(h->img, (size_t)cap * sizeof *p);
+        if (!p)
             return;
-        }
+        h->img = p;
+        h->cap = cap;
     }
-    if (t->view.n >= MAX_IMAGES) {
-        LOG(1, "config_add_image: image table full (max %d), dropping image", MAX_IMAGES);
-        return;
-    }
-    t->items[t->view.n++] = image;
-}
-
-// Close a tracked image its drive gave up (an ejected disk) and free its
-// slot, so the file is released at once: it can then be copied, renamed,
-// deleted or replaced.  A writable disk with writes in its delta is closed
-// cleanly and listed as ejected, so inserting the same file again continues
-// where it left off (media_ejected.h).  An image the table does not hold is
-// left to whoever owns it.
-void config_release_image(config_t *cfg, image_t *image) {
-    struct image_table *t = (cfg && image) ? cfg->image_table : NULL;
-    if (!t)
-        return;
-    for (int i = 0; i < t->view.n; ++i) {
-        if (t->items[i] == image) {
-            t->items[i] = NULL;
-            ejected_release(cfg, image);
-            return;
-        }
-    }
+    h->img[h->n++] = img;
 }
 
 // The running machine's input devices, found by role: its ADB bus, else the
@@ -407,21 +341,29 @@ struct scheduler *system_running_scheduler(void) {
     return global_emulator ? global_emulator->scheduler : NULL;
 }
 
-// Per-kind sums of the tracked images' I/O counters -- the images the
-// machine's drives were given; host-side browsing opens its own handles and
-// never counts.  An ejected image does no I/O, so it never lights.
+// One held image's counters into its kind's sums.
+typedef struct {
+    uint64_t *reads, *writes;
+} io_counts_t;
+
+static void io_count_one(struct object *node, image_t *img, void *ud) {
+    (void)node;
+    io_counts_t *c = ud;
+    image_kind_t kind = image_get_kind(img);
+    int k = kind == IMAGE_KIND_FLOPPY ? DRIVE_KIND_FD : kind == IMAGE_KIND_CD ? DRIVE_KIND_CD : DRIVE_KIND_HD;
+    c->reads[k] += image_get_reads(img);
+    c->writes[k] += image_get_writes(img);
+}
+
+// Per-kind sums of the I/O counters of the images the machine's bays hold;
+// host-side browsing opens its own handles and never counts.  An ejected
+// image does no I/O, so it never lights.
 void system_drive_io_counts(uint64_t reads[DRIVE_KIND_COUNT], uint64_t writes[DRIVE_KIND_COUNT]) {
     for (int k = 0; k < DRIVE_KIND_COUNT; k++)
         reads[k] = writes[k] = 0;
-    config_t *cfg = global_emulator;
-    for (int i = 0; i < config_get_n_images(cfg); i++) {
-        const image_t *img = config_get_image(cfg, i);
-        if (!img)
-            continue;
-        image_kind_t kind = image_get_kind(img);
-        int k = kind == IMAGE_KIND_FLOPPY ? DRIVE_KIND_FD : kind == IMAGE_KIND_CD ? DRIVE_KIND_CD : DRIVE_KIND_HD;
-        reads[k] += image_get_reads(img);
-        writes[k] += image_get_writes(img);
+    if (global_emulator) {
+        io_counts_t c = {reads, writes};
+        image_objects_each_held(io_count_one, &c);
     }
 }
 
@@ -628,7 +570,6 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
         image_close(disk);
         return -1;
     }
-    config_add_image(config, disk);
     // The drive by its object path, 0-based like the path: the page's own
     // messages number drives from 1, and a bare "drive 0" read as another one.
     out_printf("fd insert: inserted %s into machine.floppy.drive[%d].\n", path, target);
@@ -867,17 +808,24 @@ int system_background_checkpoint(const char *reason) {
 // Clear checkpoint files inside the current machine directory: drops
 // True when `path` is the delta or journal of an image the machine holds
 // open: clearing must not pull a live file from under it.
+typedef struct {
+    const char *path;
+    bool hit;
+} in_use_t;
+
+static void in_use_one(struct object *node, image_t *img, void *ud) {
+    (void)node;
+    in_use_t *u = ud;
+    if ((image_get_delta_path(img) && strcmp(image_get_delta_path(img), u->path) == 0) ||
+        (image_get_journal_path(img) && strcmp(image_get_journal_path(img), u->path) == 0))
+        u->hit = true;
+}
+
 static bool image_file_in_use(const char *path) {
-    config_t *cfg = global_emulator;
-    for (int i = 0; i < config_get_n_images(cfg); i++) {
-        const image_t *img = config_get_image(cfg, i);
-        if (!img)
-            continue;
-        if ((image_get_delta_path(img) && strcmp(image_get_delta_path(img), path) == 0) ||
-            (image_get_journal_path(img) && strcmp(image_get_journal_path(img), path) == 0))
-            return true;
-    }
-    return false;
+    in_use_t u = {.path = path};
+    if (global_emulator)
+        image_objects_each_held(in_use_one, &u);
+    return u.hit;
 }
 
 // state.checkpoint, any leftover *.tmp, and (defensive) any legacy
@@ -1079,11 +1027,6 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     if (!cfg)
         return NULL;
     memset(cfg, 0, sizeof(config_t));
-    cfg->image_table = image_table_new();
-    if (!cfg->image_table) {
-        free(cfg);
-        return NULL;
-    }
     cfg->build_opts = *opts;
 
     cfg->machine = profile;
@@ -1159,12 +1102,12 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     // an event (it would land in, or be lost from, the queue the scheduler
     // loads).
     if (checkpoint) {
-        cfg->restore_media = opts->media;
         scheduler_freeze_queue(cfg->scheduler, true);
-        mac_checkpoint_restore_images(cfg, checkpoint);
+        // Each medium its description names, handed to its bay first: the
+        // bays' blocks and their images' load over them
+        media_restore_hold(cfg, checkpoint, opts->media);
         machine_load_blocks(cfg, checkpoint);
         scheduler_freeze_queue(cfg->scheduler, false);
-        cfg->restore_media = NULL;
         // Nothing runs after the loads: every receiver's copy of a line is
         // its own saved state (consistency.h)
         if (!checkpoint_has_error(checkpoint))
@@ -1330,12 +1273,19 @@ void system_destroy(config_t *config) {
     // brought.
     memset(config->card_scsi, 0, sizeof config->card_scsi);
 
+    // The images the bays hold go with the machine: gathered before its
+    // objects are destroyed, closed after
+    held_images_t held = {0};
+    image_objects_each_held(held_add, &held);
+
     // Delegate machine-specific teardown to the profile
     machine_teardown_bracket(config);
 
-    // Free all tracked images (managed at the system level), and the list of
-    // ejected ones: their deltas stay in the machine directory
-    image_table_free(config);
+    // Close the held images, and free the list of ejected ones: their deltas
+    // stay in the machine directory
+    for (int i = 0; i < held.n; i++)
+        image_close(held.img[i]);
+    free(held.img);
     ejected_free(config);
 
     // The process-global pointer dies with the config it names: it is read
@@ -1533,7 +1483,6 @@ int system_media_attach_std(config_t *cfg, const media_slot_t *slot) {
     case MEDIA_BUS_FLOPPY:
         if (sys_fd_insert(cfg, slot->unit, slot->img) != 0)
             return -1;
-        config_add_image(cfg, slot->img);
         return 0;
     case MEDIA_BUS_SCSI:
     case MEDIA_BUS_SCSI2:
@@ -1562,6 +1511,7 @@ struct scsi *system_card_scsi_bus(config_t *cfg, int unit) {
 // one visible bus, and a SCSI id does not identify a device on its own there
 // (the Network Servers' two fast/wide channels).
 int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const media_slot_t *slot) {
+    (void)cfg;
     if (!bus)
         return -1;
     // A CD-ROM drive is construction: a hard disk cannot replace one, or the
@@ -1571,7 +1521,6 @@ int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const media_sl
                    slot->img ? image_get_filename(slot->img) : "the image", slot->unit);
         return -1;
     }
-    config_add_image(cfg, slot->img);
     // A disc goes into the drive that is there: a CD-ROM drive seated at power-on
     // keeps its own model (a storage entry's "model" may differ from the
     // profile's default that media_open filled in).
@@ -1795,7 +1744,6 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
     // one, each under its path (checkpoint_blocks.h).
     write_description(global_emulator, checkpoint);
     machine_save_blocks(global_emulator, checkpoint);
-    mac_checkpoint_save_images(global_emulator, checkpoint);
 
     if (checkpoint_has_error(checkpoint)) {
         LOG_WITH(log_register_category("ckpt"), 0, "Error: failed to write checkpoint");

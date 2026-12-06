@@ -18,6 +18,7 @@
 #include "floppy_geometry.h" // Sony zone geometry (public API, not the controller internals)
 #include "image.h"
 #include "log.h"
+#include "media_ejected.h"
 #include "system.h" // system_cpu — current CPU for the floppy command trace
 
 #include <limits.h>
@@ -102,7 +103,6 @@ struct lisa_fdc {
     bool fdir; // current FDIR (VIA1 PB4) state
 
     image_t *image; // attached floppy (NULL if none)
-    const image_list_t *images; // the machine's image list, a load resolves the diskette in
     int num_sides; // 1 (400 KB) or 2 (800 KB)
 
     uint8_t ram[FDC_RAM_BYTES];
@@ -438,7 +438,7 @@ void lisa_fdc_eject(lisa_fdc_t *fdc) {
     // Closed now, as every drive's ejected disk is; one with writes is listed
     // as ejected, so inserting the same file again continues where it left
     // off (the boot diskette's overmount stamp survives).
-    config_release_image(system_running(), disk);
+    ejected_release(system_running(), disk);
     fdc_update_disktype(fdc);
     fdc->ram[FDC_DRVSTAT] = 0; // no media → no pending drive events
 }
@@ -619,8 +619,7 @@ bool lisa_fdc_pram_load(lisa_fdc_t *fdc, const char *path) {
 
 // === Lifecycle =============================================================
 
-lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx,
-                          const image_list_t *images) {
+lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx) {
     lisa_fdc_t *fdc = (lisa_fdc_t *)calloc(1, sizeof(*fdc));
     if (!fdc)
         return NULL;
@@ -630,7 +629,6 @@ lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb,
     fdc->fdir_cb = fdir_cb;
     fdc->fdir_ctx = fdir_ctx;
     fdc->num_sides = 1;
-    fdc->images = images;
     // Power-up parameter-memory default.  The COPS clock/PM region is battery-backed
     // on real hardware; with no persisted PRAM the boot ROM still needs a boot-device
     // selection.  A factory-fresh parameter memory with BootVol = 1 (built-in
@@ -650,16 +648,19 @@ void lisa_fdc_set_fdir(lisa_fdc_t *fdc, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx
     fdc->fdir_ctx = fdir_ctx;
 }
 
+// A restore's diskette (the drive's image node hands it over before the
+// blocks load): held, and reattached once the FDC's block is read.
+void lisa_fdc_hold(lisa_fdc_t *fdc, image_t *disk) {
+    if (fdc)
+        fdc->image = disk;
+}
+
 // Load a saved FDC over one as built: exactly what lisa_fdc_checkpoint
-// wrote, in the same order.  The diskette that was in the drive is resolved
-// in the restored image list (the FDC does not own images -- the tracked
-// list does) and reattached once the rest of the state is read.
+// wrote, in the same order.  The diskette that was in the drive is the one
+// the restore handed it (lisa_fdc_hold), reattached once the rest of the
+// state is read.
 void lisa_fdc_load(lisa_fdc_t *fdc, checkpoint_t *cp) {
-    image_t *disk = NULL;
-    uint8_t attached = 0;
-    system_read_checkpoint_data(cp, &attached, sizeof(attached));
-    if (attached)
-        disk = checkpoint_read_image_ref(cp, fdc->images, "diskette", NULL);
+    image_t *disk = fdc->image;
     int32_t sides = 1;
     system_read_checkpoint_data(cp, &sides, sizeof(sides));
     fdc->num_sides = (int)sides;
@@ -693,23 +694,9 @@ void lisa_fdc_delete(lisa_fdc_t *fdc) {
     free(fdc);
 }
 
-// SAVE path only (lisa_checkpoint_save).  The matching read lives in
-// lisa_fdc_init — the same init-reads split lisa_profile uses, and the reason
-// this is not one function walked in both directions: checkpoint_t carries no
-// direction, so the old shared stub only "worked" because it did nothing.
-//
-// The diskette itself is recorded by NAME, not by image_checkpoint: the ProFile
-// owns its image and can reopen it, but the FDC's image belongs to
-// the tracked list and is freed exactly once at shutdown, so a second owner here
-// would double-free.  mac_checkpoint_save_images (added to lisa_checkpoint_save
-// immediately above this call) carries the content; this only has to say which
-// entry was in the drive.
+// The FDC's block (lisa_fdc_load reads it).  The diskette is not in it: it
+// is the drive's image node's block, and the description's.
 void lisa_fdc_checkpoint(lisa_fdc_t *fdc, checkpoint_t *cp) {
-    uint8_t attached = (fdc && fdc->image) ? 1u : 0u;
-    system_write_checkpoint_data(cp, &attached, sizeof(attached));
-    if (attached) {
-        checkpoint_write_image_ref(cp, fdc->image);
-    }
     int32_t sides = fdc ? (int32_t)fdc->num_sides : 1;
     system_write_checkpoint_data(cp, &sides, sizeof(sides));
     // Controller RAM carries the battery-backed parameter memory (PRAM: boot

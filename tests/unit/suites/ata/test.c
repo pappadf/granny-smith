@@ -81,9 +81,6 @@ uint32_t disk_block_size(image_t *img) {
 const char *image_get_filename(const image_t *img) {
     return img == &s_hd_img ? "hd.img" : img == &s_cd_img ? "cd.iso" : NULL;
 }
-// The machine's restored image list: the positions a checkpoint names.
-static image_t *const s_items[] = {&s_hd_img, &s_cd_img};
-static const image_list_t s_images = {s_items, 2};
 
 static bool s_cp_error; // a restore flagged the stream
 
@@ -143,12 +140,12 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *d, size_t n, const 
 config_t *system_config(void) {
     return NULL;
 }
-// An eject hands its image back to the running machine's table; this suite
+// An eject closes the image its bay held (ejected_release); this suite
 // has no machine, and its images are its own.
 config_t *system_running(void) {
     return NULL;
 }
-void config_release_image(config_t *cfg, image_t *image) {
+void ejected_release(config_t *cfg, image_t *image) {
     (void)cfg;
     (void)image;
 }
@@ -263,11 +260,9 @@ static void setup(void) {
     for (size_t i = 0; i < sizeof s_cd; i++)
         s_cd[i] = (uint8_t)(i * 13u + (i >> 11));
     s_cd_img.kind = IMAGE_KIND_CD;
-    s_hd_img.checkpoint_index = 0; // their positions in the saved list
-    s_cd_img.checkpoint_index = 1;
     s_cd_img.raw_size = sizeof s_cd; // what the bus model's range check reads
     s_hd_img.raw_size = sizeof s_hd;
-    s_bus = scsi_init_named(NULL, NULL, "atapi");
+    s_bus = scsi_init_named(NULL, "atapi");
     ASSERT_TRUE(s_bus != NULL);
     scsi_add_device(s_bus, CD_ID, "GS", "CD-ROM", "1.0", &s_cd_img, scsi_dev_cdrom, 2048, true);
     ata_channel_init(&s_ch, 0);
@@ -678,45 +673,43 @@ TEST(a_checkpoint_mid_read_resumes_the_stream) {
     ata_channel_init(&s_ch, 0);
     ata_set_irq(&s_ch, on_irq, NULL);
     ata_set_atapi_bus(&s_ch, s_bus);
-    ata_checkpoint_restore(&s_ch, NULL, &s_images);
+    s_ch.img[0] = &s_hd_img; // the disk a restore hands the unit (its image node's)
+    ata_checkpoint_restore(&s_ch, NULL);
     pio_in(b + 256, 1024 - 256);
     ASSERT_TRUE(memcmp(b, s_hd + 30 * 512, sizeof b) == 0);
     teardown();
 }
 
-// Restore the saved stream into a fresh channel, recording what it asked for
-static void restore_fresh(void) {
+// Restore the saved stream into a fresh channel, recording what it asked for.
+// `disk`: the hard disk the restore hands unit 0 (its image node's).
+static void restore_fresh_holding(image_t *disk) {
     ata_channel_free(&s_ch);
     ata_channel_init(&s_ch, 0);
     ata_set_irq(&s_ch, on_irq, NULL);
     ata_set_atapi_bus(&s_ch, s_bus);
+    s_ch.img[0] = disk;
     s_cp_error = false;
     s_cp_max_read = 0;
     s_cp_pos = 0;
-    ata_checkpoint_restore(&s_ch, NULL, &s_images);
+    ata_checkpoint_restore(&s_ch, NULL);
+}
+static void restore_fresh(void) {
+    restore_fresh_holding(&s_hd_img);
 }
 
-// A drive's image is named by its position in the saved image list; a
-// position the restored list does not hold fails the restore rather than
-// reading past the list.
-TEST(an_image_position_the_list_lacks_is_refused) {
+// A unit's disk is not in the cell's block: the restore hands it over (the
+// unit's image node) before the load, and the block holds no reference to
+// it -- the prefix, the sector buffer, the (empty) ATAPI response blob and
+// INTRQ's level, nothing more.
+TEST(a_unit_keeps_the_disk_it_was_handed) {
     setup();
     s_cp_len = s_cp_pos = 0;
     ata_checkpoint_save(&s_ch, NULL);
-    // The first unit's reference follows the prefix, the sector buffer and
-    // the (empty) ATAPI response blob
-    size_t at = offsetof(ata_channel_t, buf) + ATA_BUF_SIZE + sizeof(uint32_t) + s_ch.atapi_resp_len;
-    uint32_t index;
-    memcpy(&index, s_cp + at, sizeof index);
-    ASSERT_EQ_INT(index, 0); // the hard disk: position 0
-    index = 0xFFFFFFF0u;
-    memcpy(s_cp + at, &index, sizeof index);
+    ASSERT_EQ_INT((int)s_cp_len,
+                  (int)(offsetof(ata_channel_t, buf) + ATA_BUF_SIZE + sizeof(uint32_t) + sizeof(uint8_t)));
     restore_fresh();
-    ASSERT_TRUE(s_cp_error);
-    ASSERT_TRUE(s_ch.img[0] == NULL);
-    // Nothing larger than the channel's own buffer was asked for
-    ASSERT_TRUE(s_cp_max_read <= ATA_BUF_SIZE);
-    s_cp_error = false;
+    ASSERT_TRUE(!s_cp_error);
+    ASSERT_TRUE(s_ch.img[0] == &s_hd_img && s_ch.dev[0].kind == ATA_DEV_HD);
     teardown();
 }
 
@@ -755,7 +748,7 @@ int main(void) {
     RUN(atapi_read_by_dma);
     RUN(atapi_check_condition_reports_the_sense_key);
     RUN(a_checkpoint_mid_read_resumes_the_stream);
-    RUN(an_image_position_the_list_lacks_is_refused);
+    RUN(a_unit_keeps_the_disk_it_was_handed);
     RUN(a_hostile_atapi_response_length_drives_no_read);
     free(s_cp);
     printf("All ata tests passed\n");

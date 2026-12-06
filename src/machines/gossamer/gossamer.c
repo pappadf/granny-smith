@@ -507,7 +507,6 @@ static void gossamer_bus_reset(config_t *cfg) {
 // the PCI cards' VBL.
 static void gossamer_trigger_vbl(config_t *cfg) {
     via_pulse_c(gos_st(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
-    image_tick_all(cfg);
     pci_tick_vbl(cfg);
 }
 

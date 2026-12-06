@@ -1034,13 +1034,11 @@ void ata_checkpoint_save(ata_channel_t *ch, checkpoint_t *cp) {
     checkpoint_save_prefix(cp, ch, ata_channel_t);
     system_write_checkpoint_data(cp, ch->buf, ATA_BUF_SIZE);
     checkpoint_write_blob(cp, ch->atapi_resp, ch->atapi_resp ? ch->atapi_resp_len : 0, "ata.resp");
-    for (int u = 0; u < 2; u++)
-        checkpoint_write_image_ref(cp, ch->img[u]);
     uint8_t level = ch->irq.level; // INTRQ: the driver's saved level
     system_write_checkpoint_data(cp, &level, sizeof level);
 }
 
-void ata_checkpoint_restore(ata_channel_t *ch, checkpoint_t *cp, const image_list_t *images) {
+void ata_checkpoint_restore(ata_channel_t *ch, checkpoint_t *cp) {
     free_resp(ch);
     checkpoint_load_prefix(cp, ch, ata_channel_t);
     system_read_checkpoint_data(cp, ch->buf, ATA_BUF_SIZE);
@@ -1052,13 +1050,10 @@ void ata_checkpoint_restore(ata_channel_t *ch, checkpoint_t *cp, const image_lis
         free_resp(ch);
         checkpoint_set_error(cp);
     }
-    for (int u = 0; u < 2; u++) {
-        char what[24];
-        snprintf(what, sizeof what, "ch%d dev%d", ch->index, u);
-        ch->img[u] = checkpoint_read_image_ref(cp, images, what, NULL);
-    }
-    // INTRQ's level as saved, restored without calling the interrupt
-    // controller, which holds its own copy of the source level
+    // Each device's disk is the one the restore handed its unit (the
+    // owner's image node, image_node_ops_t.hold).  INTRQ's level as saved,
+    // restored without calling the interrupt controller, which holds its own
+    // copy of the source level
     uint8_t level = 0;
     system_read_checkpoint_data(cp, &level, sizeof level);
     irq_line_restore(&ch->irq, level != 0);

@@ -40,7 +40,15 @@ static struct image *scsi_node_image(void *dev, unsigned slot) {
     return scsi_device_image((scsi_t *)dev, slot);
 }
 
-static const image_node_ops_t scsi_image_ops = {.image = scsi_node_image};
+// A restore's medium for a slot (image_node_ops_t.hold): the bus's block
+// holds the rest.
+static void scsi_node_hold(void *dev, unsigned slot, struct image *img) {
+    scsi_t *scsi = dev;
+    if (slot < 8)
+        scsi->device_images[slot] = img;
+}
+
+static const image_node_ops_t scsi_image_ops = {.image = scsi_node_image, .hold = scsi_node_hold};
 static const class_desc_t scsi_device_class;
 
 #include <assert.h>
@@ -1320,7 +1328,7 @@ const char *scsi_bus_path(const scsi_t *bus) {
     return bus ? bus->path : "";
 }
 
-scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, const char *name) {
+scsi_t *scsi_init_named(struct scheduler *sched, const char *name) {
     scsi_t *scsi = (scsi_t *)malloc(sizeof(scsi_t));
     if (scsi == NULL)
         return NULL;
@@ -1331,7 +1339,6 @@ scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, con
     // registered as the bus is built: the event queue, restored after every
     // part, may hold one.
     scsi->sched = sched;
-    scsi->images = images; // where a load finds the media its devices name
     snprintf(scsi->path, sizeof scsi->path, "machine.%s", (name && *name) ? name : "scsi");
     scsi_bus_register_events(scsi);
 
@@ -1376,7 +1383,7 @@ scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, con
             // The per-slot image node (image_class.h): returned by the
             // device's `image` child lookup only when a medium is present.
             scsi->image_nodes[i] = (image_node_t){.ops = &scsi_image_ops, .dev = scsi, .slot = (unsigned)i};
-            scsi->image_objects[i] = object_new(&image_class, &scsi->image_nodes[i], "image");
+            scsi->image_objects[i] = image_object_new(&scsi->image_nodes[i]);
             // Callback-backed children: device[i] under the collection,
             // device[i].image under its device (for its path).
             object_set_logical_parent(scsi->device_objects[i], scsi->devices_object, NULL, i, NULL);
@@ -1400,12 +1407,8 @@ void scsi_load(scsi_t *scsi, checkpoint_t *checkpoint) {
     // Nothing is back-filled or re-derived: the device records are as
     // saved, a CD-ROM drive's model is the one the description built
     // (scsi_add_cd_drive), and whether a medium is present is whether its
-    // image is (scsi_device_medium_present).
-    for (int i = 0; i < 8; i++) {
-        char what[24];
-        snprintf(what, sizeof what, "SCSI id %d", i);
-        scsi->device_images[i] = checkpoint_read_image_ref(checkpoint, scsi->images, what, NULL);
-    }
+    // image is (scsi_device_medium_present) -- the one the restore handed
+    // the slot (image_node_ops_t.hold).
 
     // Restore buffer contents (if any). The buf.data has been allocated above. Restore its max/size/pos first.
     uint64_t buf_meta[3] = {0, 0, 0}; // max, size, pos: fixed width (scsi_checkpoint)
@@ -1668,10 +1671,7 @@ void scsi_delete(scsi_t *scsi) {
         // Medium nodes first (children of the entry objects), then the
         // entries. Neither is attached to the tree, so cascade does not reach
         // them — free them explicitly here.
-        if (scsi->image_objects[i]) {
-            object_delete(scsi->image_objects[i]);
-            scsi->image_objects[i] = NULL;
-        }
+        image_object_delete(&scsi->image_objects[i]);
         if (scsi->device_objects[i]) {
             object_delete(scsi->device_objects[i]);
             scsi->device_objects[i] = NULL;
@@ -1714,10 +1714,8 @@ void scsi_checkpoint(scsi_t *restrict scsi, checkpoint_t *checkpoint) {
     // SENSE restored as NO SENSE.
     checkpoint_save_prefix(checkpoint, scsi, scsi_t);
 
-    // The medium in each slot, by name.  The image itself is re-opened on
-    // restore; only the filename is meaningful across processes.
-    for (int i = 0; i < 8; i++)
-        checkpoint_write_image_ref(checkpoint, scsi->device_images[i]);
+    // The medium in each slot is its image node's block, and the
+    // description's (a restore hands it back to the slot before this loads).
 
     // buf is its own case: the metadata is plain data but `data` is a pointer
     // to a variable-length region.  Persist the full staged span

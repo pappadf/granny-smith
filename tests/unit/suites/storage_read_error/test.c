@@ -211,7 +211,7 @@ static void expect_medium_error(scsi_t *scsi) {
 }
 
 static scsi_t *attach(image_t *img) {
-    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, "scsi");
     ASSERT_TRUE(scsi != NULL);
     scsi_add_device(scsi, TARGET, "GS", "SCRATCH", "1.0", img, scsi_dev_hd, BLK, true);
     return scsi;

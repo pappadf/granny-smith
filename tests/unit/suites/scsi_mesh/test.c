@@ -82,12 +82,12 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *d, size_t n, const 
 config_t *system_config(void) {
     return NULL;
 }
-// An eject hands its image back to the running machine's table; this suite
+// An eject closes the image its bay held (ejected_release); this suite
 // has no machine, and its images are its own.
 config_t *system_running(void) {
     return NULL;
 }
-void config_release_image(config_t *cfg, image_t *image) {
+void ejected_release(config_t *cfg, image_t *image) {
     (void)cfg;
     (void)image;
 }
@@ -240,7 +240,7 @@ static void on_kick(void *ctx) {
 static void setup(void) {
     s_irq_level = 0;
     s_dbdma_kicks = 0;
-    s_bus = scsi_init_named(NULL, NULL, "scsi");
+    s_bus = scsi_init_named(NULL, "scsi");
     ASSERT_TRUE(s_bus != NULL);
     scsi_add_device(s_bus, TARGET, "GS", "SCRATCH", "1.0", NULL, scsi_dev_hd, BLK, false);
     s_m = mesh_init(NULL);

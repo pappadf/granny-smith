@@ -25,7 +25,6 @@
 struct image;
 struct scsi;
 struct checkpoint;
-struct image_list;
 
 // Task-file register indices (the register's offset / 16 on Heathrow).
 enum {
@@ -135,8 +134,8 @@ void ata_set_dma_kick(ata_channel_t *ch, ata_dma_kick_fn fn, void *ctx);
 // that device of this channel, picked up on the next register access.
 void ata_set_atapi_bus(ata_channel_t *ch, struct scsi *bus);
 
-// Devices.  An HD takes an open image (the caller owns its lifetime and its
-// place in the machine's image table); an ATAPI device is the CD-ROM at
+// Devices.  An HD takes an open image (the unit holds it: an eject closes it,
+// and the machine closes what its bays hold); an ATAPI device is the CD-ROM at
 // `scsi_id` on the channel's SCSI back end.
 bool ata_attach_hd(ata_channel_t *ch, int unit, struct image *img);
 bool ata_attach_atapi(ata_channel_t *ch, int unit, int scsi_id);
@@ -177,9 +176,10 @@ int ata_dma_in(void *ctx, uint8_t *buf, int len);
 int ata_dma_out(void *ctx, const uint8_t *buf, int len);
 bool ata_dma_pending(const ata_channel_t *ch);
 
-// Checkpoint: the register block, the staged data and the device table; HD
-// media are re-bound by filename through the machine's image table.
+// Checkpoint: the register block, the staged data and the device table.  A
+// device's disk is its unit's image node's (a restore hands it back before
+// this loads).
 void ata_checkpoint_save(ata_channel_t *ch, struct checkpoint *cp);
-void ata_checkpoint_restore(ata_channel_t *ch, struct checkpoint *cp, const struct image_list *images);
+void ata_checkpoint_restore(ata_channel_t *ch, struct checkpoint *cp);
 
 #endif // GS_CORE_PERIPHERALS_ATA_H

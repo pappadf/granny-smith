@@ -132,9 +132,9 @@ const char *scsi_bus_path(const scsi_t *bus);
 // this, and inventing a `machine.scsi.bus[N]` collection would have to
 // rename the existing `machine.scsi.bus` node (the live phase/target view)
 // out from under every consumer of it.
-scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, const char *name);
+scsi_t *scsi_init_named(struct scheduler *sched, const char *name);
 // Load a saved bus over one as built: its block (signals, command block,
-// device records, the media by name, the transfer buffer) and its 5380's,
+// device records, the transfer buffer) and its 5380's,
 // if it has one.
 void scsi_load(scsi_t *scsi, checkpoint_t *checkpoint);
 

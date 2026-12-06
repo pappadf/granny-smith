@@ -362,7 +362,6 @@ void quadra040_bus_reset(config_t *cfg, bool reset_video) {
 void quadra040_trigger_vbl(config_t *cfg) {
     via_pulse_c(quadra040_st(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
     nubus_tick_vbl(cfg);
-    image_tick_all(cfg);
 }
 
 struct display *quadra040_display(config_t *cfg) {

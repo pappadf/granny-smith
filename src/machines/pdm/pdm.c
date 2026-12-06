@@ -562,7 +562,6 @@ static void pdm_bus_reset(config_t *cfg) {
 // The AMIC-internal 60.15 Hz tick: VIA1 CA1 pulse.
 static void pdm_trigger_vbl(config_t *cfg) {
     via_pulse_c(pdm_st(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
-    image_tick_all(cfg);
     nubus_tick_vbl(cfg);
 }
 

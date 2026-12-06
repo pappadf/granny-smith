@@ -95,13 +95,6 @@ struct config {
 
     debug_t *debugger;
 
-    // Disk images tracked for checkpoint/restore: owned by system.c, reached
-    // through config_get_image / config_get_n_images / config_images /
-    // config_add_image (system.h)
-    struct image_table *image_table;
-    // A restore's media, as its description listed them: borrowed from the
-    // restore while the machine's blocks load (mac_checkpoint_restore_images).
-    struct media_list *restore_media;
     // Writable disks ejected with writes in their deltas (media_ejected.h)
     struct ejected_list *ejected;
 

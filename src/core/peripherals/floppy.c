@@ -40,6 +40,7 @@ static const class_desc_t floppy_controller_class;
 
 #include "image.h"
 #include "image_capture.h"
+#include "media_ejected.h"
 
 LOG_USE_CATEGORY_NAME("floppy");
 
@@ -861,7 +862,15 @@ static image_t *floppy_node_image(void *dev, unsigned slot) {
     return floppy_drive_image((const floppy_t *)dev, slot);
 }
 
-static const image_node_ops_t floppy_image_ops = {.image = floppy_node_image};
+// A restore's medium for a drive (image_node_ops_t.hold): its block holds the
+// rest.
+static void floppy_node_hold(void *dev, unsigned slot, image_t *img) {
+    floppy_t *floppy = dev;
+    if (slot < NUM_DRIVES)
+        floppy->disk[slot] = img;
+}
+
+static const image_node_ops_t floppy_image_ops = {.image = floppy_node_image, .hold = floppy_node_hold};
 
 // Frees and clears a drive's cached GCR track buffers.  iwm_track_data
 // malloc()s a buffer per (side, track) on first touch; zeroing the array
@@ -894,12 +903,11 @@ bool floppy_drive_eject(floppy_t *floppy, unsigned drive) {
     iwm_flush_modified_tracks(&floppy->drives[drive], disk, (int)drive);
     floppy_drive_drop_tracks(floppy, drive);
     floppy->disk[drive] = NULL;
-    // The machine's tracked images own the image_t; it is closed now rather
-    // than at teardown, so the ejected file is free at once (copy, rename,
-    // delete, replace) the way a real disk is out of the drive.  Inserting
-    // it again opens it afresh.  A restore of a checkpoint taken while it was
-    // in reopens it from the checkpoint's own image list.
-    config_release_image(system_running(), disk);
+    // The drive owns the image_t; it is closed now, so the ejected file is
+    // free at once (copy, rename, delete, replace) the way a real disk is out
+    // of the drive.  One with writes is listed as ejected, and inserting it
+    // again continues its delta (media_ejected.h).
+    ejected_release(system_running(), disk);
     floppy_notify_present(floppy, (int)drive, false);
     return true;
 }
@@ -1039,7 +1047,7 @@ static void floppy_port_write(void *chip, unsigned reg, uint8_t value) {
 const reg_port8_t floppy_reg_port = {.read = floppy_port_read, .write = floppy_port_write};
 
 // Initializes a floppy controller of the given type (the board maps its window)
-floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives, const image_list_t *images) {
+floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives) {
     floppy_t *floppy = malloc(sizeof(floppy_t));
     if (!floppy) {
         LOG(1, "Floppy: Allocation failed");
@@ -1057,7 +1065,6 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
     LOG(2, "Floppy: Controller created (type=%s)", type_name[type >= 0 && type <= 3 ? type : 0]);
 
     floppy->scheduler = scheduler;
-    floppy->images = images; // where a load finds the disks its drives name
 
     if (type == FLOPPY_TYPE_SWIM3 || type == FLOPPY_TYPE_NEW_AGE) {
         // SWIM3 has no memory-mapped register file of its own: the board
@@ -1101,7 +1108,7 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
             floppy->drive_objects[i] = object_new(&floppy_drive_class, &floppy->drive_links[i], NULL);
             // Per-drive image node: the one image class (image_class.h).
             floppy->image_nodes[i] = (image_node_t){.ops = &floppy_image_ops, .dev = floppy, .slot = (unsigned)i};
-            floppy->image_objects[i] = object_new(&image_class, &floppy->image_nodes[i], "image");
+            floppy->image_objects[i] = image_object_new(&floppy->image_nodes[i]);
             // Callback-backed children: drive[i] under the collection,
             // drive[i].image under its drive (for its path).
             object_set_logical_parent(floppy->drive_objects[i], floppy->drives_object, NULL, i, NULL);
@@ -1126,16 +1133,11 @@ void floppy_load(floppy_t *floppy, checkpoint_t *checkpoint) {
     if (!floppy_restored_state_valid(floppy, built_type))
         checkpoint_set_error(checkpoint);
 
-    // Restore disk images by filename
-    for (int i = 0; i < NUM_DRIVES; i++) {
-        char what[24];
-        snprintf(what, sizeof what, "floppy drive %d", i);
-        bool named = false;
-        floppy->disk[i] = checkpoint_read_image_ref(checkpoint, floppy->images, what, &named);
-        // A drive that held a disk tells the frontend whether it is back
-        if (named)
-            floppy_notify_present(floppy, i, floppy->disk[i] != NULL);
-    }
+    // A drive that held a disk has it again (the restore handed it to the
+    // drive, image_node_ops_t.hold): the frontend is told it is back
+    for (int i = 0; i < NUM_DRIVES; i++)
+        if (floppy->disk[i])
+            floppy_notify_present(floppy, i, true);
 
     // A quick checkpoint's disk is its base plus the saved delta, so a
     // capture behind it must be the one it was taken with: the captured
@@ -1286,10 +1288,7 @@ void floppy_delete(floppy_t *floppy) {
     for (int i = 0; i < NUM_DRIVES; i++) {
         // Medium nodes (children of the entries) first, then the entries.
         // Neither is attached, so cascade does not reach them.
-        if (floppy->image_objects[i]) {
-            object_delete(floppy->image_objects[i]);
-            floppy->image_objects[i] = NULL;
-        }
+        image_object_delete(&floppy->image_objects[i]);
         if (floppy->drive_objects[i]) {
             object_delete(floppy->drive_objects[i]);
             floppy->drive_objects[i] = NULL;
@@ -1344,11 +1343,8 @@ void floppy_checkpoint(floppy_t *restrict floppy, checkpoint_t *checkpoint) {
     system_write_checkpoint_data(checkpoint, prefix, FLOPPY_CHECKPOINT_SIZE, "floppy");
     free(prefix);
 
-    // Write disk filenames for each drive
-    for (int i = 0; i < NUM_DRIVES; i++)
-        checkpoint_write_image_ref(checkpoint, floppy->disk[i]);
-
-    // ...and which capture each was, so a restore knows it reopened it.
+    // Which capture each drive's disk was, so a restore knows it reopened it
+    // (the disk itself is its image node's block).
     for (int i = 0; i < NUM_DRIVES; i++) {
         uint32_t crc = floppy_capture_fingerprint(floppy->disk[i]);
         system_write_checkpoint_data(checkpoint, &crc, sizeof crc, "floppy_capture");
@@ -1440,12 +1436,11 @@ static const object_life_t floppy_class_life = {
 // One class per controller chip, over the same members: the IWM, the SWIM,
 // and (until their families carry their own controller cells) the drives
 // the SWIM III and New Age boards hang off their I/O chips.
-// Built by the engine (machine_build.h): its drives over the machine's image
-// list (config_images).
+// Built by the engine (machine_build.h): the controller and its drives.
 static void *floppy_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
     const floppy_params_t *p = params;
-    return floppy_init(p->type, cfg->scheduler, p->n_drives, config_images(cfg));
+    return floppy_init(p->type, cfg->scheduler, p->n_drives);
 }
 static void floppy_build_destroy(void *state, struct config *cfg) {
     (void)cfg;

@@ -50,7 +50,7 @@ struct image {
     bool writable; // True when the caller requested write access
     bool ghost_instance; // True when delta+journal are ephemeral scratch (read-only mounts)
     image_kind_t kind; // What the opening device presents it as (image_open_kind); IMAGE_KIND_NONE unheld
-    uint32_t checkpoint_index; // position in the image list the last checkpoint saved (image_ref.c)
+    bool restore_wrap; // a restore wraps it again once its storage has loaded (image_set_restore_wrap)
     bool from_diskcopy; // True if a DiskCopy 4.2 layer was peeled
 
     // disk_read_data / disk_write_data calls since open: the drive-activity

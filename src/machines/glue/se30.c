@@ -275,7 +275,6 @@ static void se30_trigger_vbl(config_t *cfg) {
     // ticks the bus; overriding trigger_vbl dropped that, so a card with an
     // on_vbl hook would silently never tick.
     nubus_tick_vbl(cfg);
-    image_tick_all(cfg);
 }
 
 // Deferred callback: deasserts slot $E when the blanking interval ends.

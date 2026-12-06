@@ -21,16 +21,17 @@
 #include "status.h"
 #include "storage.h"
 #include "storage_util.h"
-#include "system.h" // config_max_images -- the real bound on the restored list
+#include "system.h"
 
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-// The most ejected media a description may list: a bound on a count read
-// from the file.
-#define EJECTED_MAX 1024
+// The most attached and ejected media a description may list: bounds on
+// counts read from the file.
+#define ATTACHED_MAX 64
+#define EJECTED_MAX  1024
 
 LOG_USE_CATEGORY_NAME("ckpt")
 
@@ -173,7 +174,7 @@ media_list_t *media_list_parse(const uint8_t *data, size_t len) {
         return NULL;
     uint32_t n = 0;
     rd_get(&r, &n, sizeof n);
-    if (!r.bad && n > (uint32_t)config_max_images())
+    if (!r.bad && n > ATTACHED_MAX)
         r.bad = true;
     if (!r.bad && n) {
         m->images = calloc(n, sizeof *m->images);
@@ -204,40 +205,22 @@ media_list_t *media_list_parse(const uint8_t *data, size_t len) {
 
 // === Saving =================================================================
 
-// The path of the object an attached image's storage is the block of: the
-// image node of the bay that holds it, found in the machine's tree.  Every
-// image is in a bay (an eject closes it); one that is not is a defect, said
-// so and saved under its place in the image list.
+// The attached images, counted or described: each with the path of the image
+// node of the bay that holds it, whose block its storage is.
 typedef struct {
-    const image_t *img;
-    char path[CHECKPOINT_PART_NAME_MAX];
-    bool found;
-} bay_find_t;
+    growbuf_t *b; // NULL: count only
+    uint32_t count;
+} attached_walk_t;
 
-static bool bay_visit(struct object *o, const member_t *via, const char *path, bool basic, bool first, void *ud) {
-    (void)via;
-    (void)basic;
-    (void)first;
-    bay_find_t *f = ud;
-    if (f->found)
-        return false;
-    if (object_class(o) == &image_class && image_node_image(o) == f->img) {
-        snprintf(f->path, sizeof f->path, "%s", path);
-        f->found = path[0] != '\0';
-        return false;
-    }
-    return true;
-}
-
-static void image_block_key(const image_t *img, int table_index, char *buf, size_t size) {
-    bay_find_t f = {.img = img};
-    object_walk(machine_object(), &(object_visitor_t){.object = bay_visit}, &f);
-    if (f.found) {
-        snprintf(buf, size, "%s", f.path);
-    } else {
-        LOG(0, "checkpoint: image %d (%s) is in no bay", table_index, image_get_filename(img));
-        snprintf(buf, size, "machine.media[%d]", table_index);
-    }
+static void attached_one(struct object *node, image_t *img, void *ud) {
+    attached_walk_t *w = ud;
+    w->count++;
+    if (!w->b)
+        return;
+    char key[CHECKPOINT_PART_NAME_MAX];
+    object_compute_path(node, key, sizeof key);
+    gb_entry(w->b, img);
+    gb_string(w->b, key);
 }
 
 struct media_save {
@@ -252,24 +235,14 @@ media_save_t *media_save_begin(config_t *cfg, uint8_t **tail, size_t *tail_len) 
     if (!ms)
         return NULL;
     growbuf_t b = {0};
-    // The attached images, in the table's order: each one's position in this
-    // list is what a drive's reference names (checkpoint_write_image_ref).
-    uint32_t count = 0;
-    int n = config_get_n_images(cfg);
-    for (int i = 0; i < n; ++i)
-        count += config_get_image(cfg, i) != NULL;
-    gb_u32(&b, count);
-    uint32_t index = 0;
-    for (int i = 0; i < n; ++i) {
-        image_t *img = config_get_image(cfg, i);
-        if (!img)
-            continue;
-        image_set_checkpoint_index(img, index++);
-        gb_entry(&b, img);
-        char key[CHECKPOINT_PART_NAME_MAX];
-        image_block_key(img, i, key, sizeof key);
-        gb_string(&b, key);
-    }
+    // The attached images, in the tree's order, each with the bay that holds
+    // it: a restore opens each and hands it to that bay before the blocks
+    // load (media_restore_hold).
+    attached_walk_t w = {0};
+    image_nodes_each(machine_object(), attached_one, &w);
+    gb_u32(&b, w.count);
+    w = (attached_walk_t){.b = &b};
+    image_nodes_each(machine_object(), attached_one, &w);
     // The ejected media, each reopened at its current state to be described
     // and saved as an attached image is (a quick save commits it).
     ms->n_ejected = ejected_count(cfg);
@@ -318,21 +291,6 @@ void media_save_end(media_save_t *ms, checkpoint_t *cp) {
     free(ms);
 }
 
-void mac_checkpoint_save_images(config_t *cfg, checkpoint_t *cp) {
-    // Each attached image's storage (its blocks, tags in-band) is the block of
-    // the object the description names for it.
-    int n = config_get_n_images(cfg);
-    for (int i = 0; i < n && !checkpoint_has_error(cp); ++i) {
-        image_t *img = config_get_image(cfg, i);
-        if (!img)
-            continue;
-        char key[CHECKPOINT_PART_NAME_MAX];
-        image_block_key(img, i, key, sizeof key);
-        checkpoint_part_begin(cp, key);
-        image_checkpoint_storage(img, cp);
-    }
-}
-
 // === Restoring ==============================================================
 
 // Whether the base image at `path` is there to open: through the same path
@@ -350,10 +308,10 @@ static bool base_present(const char *path) {
     return true;
 }
 
-// Open the image an entry names, as the kind it was saved as, and restore
-// its storage from the stream `cp` is positioned at.  NULL (the checkpoint
-// flagged) when it cannot be.
-static image_t *entry_open(checkpoint_t *cp, const media_entry_t *e) {
+// Open the image an entry names, as the kind it was saved as.  NULL (the
+// checkpoint flagged) when it cannot be.  Its storage is restored by the
+// caller.
+static image_t *entry_open_medium(checkpoint_t *cp, const media_entry_t *e) {
     const char *name = e->name;
     uint8_t flags = e->flags;
     bool writable = (flags & IMAGE_CKPT_WRITABLE) != 0;
@@ -418,19 +376,20 @@ static image_t *entry_open(checkpoint_t *cp, const media_entry_t *e) {
             checkpoint_set_error(cp);
         }
     }
-    if (!checkpoint_has_error(cp) && storage_restore_from_checkpoint(image_get_storage(img), cp) != STATUS_OK) {
-        out_printf("Error: storage_restore_from_checkpoint failed for %s\n", name ? name : "<unnamed>");
+    return img;
+}
+
+// entry_open_medium, then its storage from the stream `cp` is positioned at,
+// and the wrapper again (as the image object's load does: image_class.c).
+static image_t *entry_open(checkpoint_t *cp, const media_entry_t *e) {
+    image_t *img = entry_open_medium(cp, e);
+    if (img && !checkpoint_has_error(cp) && storage_restore_from_checkpoint(image_get_storage(img), cp) != STATUS_OK) {
+        out_printf("Error: storage_restore_from_checkpoint failed for %s\n", e->name ? e->name : "<unnamed>");
         checkpoint_set_error(cp);
     }
-    // A volume that was attached through the wrapper is re-wrapped, so the
-    // SCSI device that re-binds to it by name sees the same disk.  After the
-    // blocks are restored, not before: the wrapper is built from what the
-    // disk holds, and a consolidated checkpoint whose image file was gone
-    // restores onto a zero-filled placeholder, where the sniff found no
-    // volume.  A volume that was wrapped and cannot be again fails the
-    // restore rather than coming back at the wrong offsets.
-    if (img && (flags & IMAGE_CKPT_WRAPPED) && !checkpoint_has_error(cp) && image_wrap_volume(img) <= IMAGE_WRAP_NONE) {
-        out_printf("Error: cannot re-wrap volume %s while restoring checkpoint\n", name);
+    if (img && (e->flags & IMAGE_CKPT_WRAPPED) && !checkpoint_has_error(cp) &&
+        image_wrap_volume(img) <= IMAGE_WRAP_NONE) {
+        out_printf("Error: cannot re-wrap volume %s while restoring checkpoint\n", e->name);
         checkpoint_set_error(cp);
     }
     return img;
@@ -456,19 +415,33 @@ image_t *mac_checkpoint_restore_one_image(checkpoint_t *cp) {
     return img;
 }
 
-void mac_checkpoint_restore_images(config_t *cfg, checkpoint_t *cp) {
-    const media_list_t *m = cfg->restore_media;
+void media_restore_hold(config_t *cfg, checkpoint_t *cp, const media_list_t *m) {
     if (!m)
         return;
-    // The attached images, into the table in the description's order (the
-    // drives' references name these positions), each from its block.
+    // The attached images: each opened as the description names it and handed
+    // to the bay whose image node its entry names.  Its storage is that
+    // node's block, loaded with the others (image_class.c).
     for (uint32_t i = 0; i < m->n_images && !checkpoint_has_error(cp); ++i) {
-        if (!checkpoint_part_open(cp, m->images[i].block))
-            break; // flagged, naming the block
-        image_t *img = entry_open(cp, &m->images[i]);
-        checkpoint_part_end(cp);
-        if (img)
-            config_add_image(cfg, img);
+        const media_entry_t *e = &m->images[i];
+        const char *path = e->block;
+        struct object *node = image_object_at(path);
+        if (!node) {
+            out_printf("Error: the checkpoint's medium %s is in %s, which this machine does not have\n",
+                       e->name ? e->name : "(blank)", path);
+            checkpoint_set_error(cp);
+            break;
+        }
+        image_t *img = entry_open_medium(cp, e);
+        if (!img)
+            break;
+        image_set_restore_wrap(img, (e->flags & IMAGE_CKPT_WRAPPED) != 0);
+        if (checkpoint_has_error(cp) || !image_node_hold(node, img)) {
+            if (!checkpoint_has_error(cp))
+                out_printf("Error: %s cannot take the checkpoint's medium %s\n", path, e->name ? e->name : "(blank)");
+            checkpoint_set_error(cp);
+            image_close(img);
+            break;
+        }
     }
     // The ejected media: each opened as an attached image is -- a quick
     // checkpoint's delta reopened and rolled back to the checkpoint's commit,

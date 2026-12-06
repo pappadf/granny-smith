@@ -1269,7 +1269,6 @@ static void iifx_trigger_vbl(config_t *cfg) {
     // (Per-IOP periodic state machines run via scheduler_new_cpu_event
     // from iop_swim.c / iop_scc.c — they don't need VBL ticks here.)
     nubus_tick_vbl(cfg);
-    image_tick_all(cfg);
 }
 
 // Initializes IIfx physical memory, ROM switching, I/O, and NuBus aliases.

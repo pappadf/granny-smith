@@ -903,7 +903,6 @@ static void av_trigger_vbl(config_t *cfg) {
     if (st && st->psc)
         av_psc_tick60(st->psc);
     nubus_tick_vbl(cfg);
-    image_tick_all(cfg);
 }
 
 // Primary display: the CIVIC scanout (substrate .display hook).

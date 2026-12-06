@@ -131,6 +131,18 @@ struct image *image_node_image(struct object *self) {
     (void)self;
     return NULL;
 }
+// No bays in this suite: no image node holds an image
+void image_nodes_each(struct object *root, void (*fn)(struct object *node, struct image *img, void *ud), void *ud) {
+    (void)root, (void)fn, (void)ud;
+}
+struct object *image_object_at(const char *path) {
+    (void)path;
+    return NULL;
+}
+bool image_node_hold(struct object *self, struct image *img) {
+    (void)self, (void)img;
+    return false;
+}
 
 bool checkpoint_part_end(checkpoint_t *cp) {
     (void)cp;

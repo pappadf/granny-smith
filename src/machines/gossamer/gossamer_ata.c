@@ -30,6 +30,7 @@
 #include "image.h"
 #include "log.h"
 #include "machine.h"
+#include "media_ejected.h"
 #include "object.h"
 #include "object_order.h"
 #include "regfile.h"
@@ -318,7 +319,6 @@ int gos_media_attach(config_t *cfg, const media_slot_t *slot) {
     ata_channel_t *ch = &a->ata[slot->unit >> 1];
     if (!ata_attach_hd(ch, slot->unit & 1, slot->img))
         return -1;
-    config_add_image(cfg, slot->img);
     LOG(1, "ATA cell %d device %d: hard disk %s (%llu sectors)", slot->unit >> 1, slot->unit & 1,
         image_get_filename(slot->img) ? image_get_filename(slot->img) : "(unnamed)",
         (unsigned long long)(disk_size(slot->img) / 512u));
@@ -355,11 +355,11 @@ int gos_media_eject(config_t *cfg, media_bus_t bus, int unit) {
         return -1;
     // A hard disk comes off the bus as a SCSI disk does (the host's detach,
     // not the guest's eject); a disc comes out of its ATAPI drive.  Either
-    // way the image goes back to the table, which closes it.
+    // way the image is closed (media_ejected.h).
     image_t *hd = a->ata[unit >> 1].img[unit & 1];
     if (hd) {
         ata_detach(&a->ata[unit >> 1], unit & 1);
-        config_release_image(cfg, hd);
+        ejected_release(cfg, hd);
         return 0;
     }
     return system_media_eject_scsi_bus(a->atapi, unit);
@@ -410,7 +410,20 @@ static int ata_node_eject(void *dev, unsigned slot) {
     int rc = gos_media_eject((config_t *)dev, MEDIA_BUS_ATA, (int)slot);
     return rc == 0 ? IMAGE_EJECT_OK : rc == -2 ? IMAGE_EJECT_LOCKED : IMAGE_EJECT_EMPTY;
 }
-static const image_node_ops_t ata_image_ops = {.image = ata_node_image};
+// What the unit holds itself: a hard disk (a disc is its ATAPI drive's, and
+// saved there).
+static image_t *ata_node_held(void *dev, unsigned slot) {
+    gos_ata_t *a = ata_of((config_t *)dev);
+    return (a && unit_ok((int)slot)) ? a->ata[slot >> 1].img[slot & 1] : NULL;
+}
+// A restore's hard disk for the unit (image_node_ops_t.hold): the cell's
+// block holds the rest.
+static void ata_node_hold(void *dev, unsigned slot, image_t *img) {
+    gos_ata_t *a = ata_of((config_t *)dev);
+    if (a && unit_ok((int)slot))
+        a->ata[slot >> 1].img[slot & 1] = img;
+}
+static const image_node_ops_t ata_image_ops = {.image = ata_node_image, .held = ata_node_held, .hold = ata_node_hold};
 
 static const image_node_t *ata_dev_node(struct object *self) {
     return (const image_node_t *)object_data(self);
@@ -642,7 +655,7 @@ static void ata_life_save(void *self, checkpoint_t *cp) {
 static void ata_life_load(void *self, checkpoint_t *cp) {
     gos_ata_t *a = self;
     for (int c = 0; c < 2; c++)
-        ata_checkpoint_restore(&a->ata[c], cp, config_images(a->cfg));
+        ata_checkpoint_restore(&a->ata[c], cp);
 }
 static const object_life_t ata_life = {.save = ata_life_save, .load = ata_life_load};
 
@@ -655,7 +668,7 @@ static void *ata_build_construct(struct object *self, const void *params, config
     if (!a)
         return NULL;
     a->cfg = cfg;
-    a->atapi = scsi_init_named(cfg->scheduler, config_images(cfg), "atapi");
+    a->atapi = scsi_init_named(cfg->scheduler, "atapi");
     for (int c = 0; c < 2; c++) {
         ata_channel_t *ch = &a->ata[c];
         ata_channel_init(ch, c);
@@ -686,7 +699,7 @@ static void *ata_build_construct(struct object *self, const void *params, config
     for (int u = 0; u < 4; u++) {
         a->ata_nodes[u] = (image_node_t){.ops = &ata_image_ops, .dev = cfg, .slot = (unsigned)u};
         a->ata_device_objects[u] = object_new(&ata_device_class, &a->ata_nodes[u], NULL);
-        a->ata_image_objects[u] = object_new(&image_class, &a->ata_nodes[u], "image");
+        a->ata_image_objects[u] = image_object_new(&a->ata_nodes[u]);
         object_set_logical_parent(a->ata_device_objects[u], a->ata_channel_devices_objects[u / 2], NULL, u % 2, NULL);
         object_set_logical_parent(a->ata_image_objects[u], a->ata_device_objects[u], "image", -1, NULL);
     }
@@ -698,7 +711,7 @@ static void ata_build_destroy(void *state, config_t *cfg) {
     gos_ata_t *a = state;
     a->ata_ready = false;
     for (int u = 0; u < 4; u++) {
-        object_delete(a->ata_image_objects[u]);
+        image_object_delete(&a->ata_image_objects[u]);
         object_delete(a->ata_device_objects[u]);
     }
     for (int c = 0; c < 2; c++) {
