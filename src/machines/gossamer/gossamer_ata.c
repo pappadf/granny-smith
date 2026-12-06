@@ -19,8 +19,9 @@
 // 23 for cell 1.  A disabled cell floats ($FF); RESET- low holds both its
 // devices in reset, and its release posts their signatures.
 //
-// ATAPI devices are CD-ROMs on the "atapi" SCSI bus (machine.atapi), SCSI
-// id = cell * 2 + device: a disc attached there appears on the ATA channel.
+// ATAPI devices are CD-ROMs on the ATA controller's own SCSI back end, its
+// child `atapi` (`machine.board.grackle.heathrow.ata.atapi.bus`), SCSI id = cell * 2 + device: a disc
+// attached there appears on the ATA channel.
 
 #include "gossamer.h"
 
@@ -30,6 +31,7 @@
 #include "image.h"
 #include "log.h"
 #include "machine.h"
+#include "machine_checkpoint.h"
 #include "media_ejected.h"
 #include "object.h"
 #include "object_order.h"
@@ -405,7 +407,7 @@ static value_t ata_method_attach_cdrom(struct object *self, const member_t *m, i
 // One entry per unit (U = cell * 2 + device), whatever it holds: its `type`,
 // `present`, `eject()` and, while loaded, the `image` node (image_class.h).
 // A disc in an ATAPI drive is the same image the ATAPI back end's
-// machine.atapi.device[U].image shows.
+// `atapi.bus.device[U].image` shows.
 
 static image_t *ata_node_image(void *dev, unsigned slot) {
     return ata_unit_image(dev, (int)slot);
@@ -632,8 +634,8 @@ static const member_t ata_members[] = {
 
 // ---- built by the engine (machine_build.h) -------------------------------------
 
-// Its block: both cells.  The ATAPI back end (machine.atapi) is an object
-// with a block of its own.
+// Its block: both cells.  The ATAPI back end (its child `atapi`) is an
+// object with a block of its own.
 static void ata_life_save(void *self, checkpoint_t *cp) {
     gos_ata_t *a = self;
     for (int c = 0; c < 2; c++)
@@ -642,7 +644,7 @@ static void ata_life_save(void *self, checkpoint_t *cp) {
 
 // Load both cells over the ones built: each cell's enable (its saved
 // `enabled`) already follows the feature-control word.  The ATAPI back end
-// (machine.atapi) loads its own block.
+// (`atapi`) loads its own block.
 static void ata_life_load(void *self, checkpoint_t *cp) {
     gos_ata_t *a = self;
     for (int c = 0; c < 2; c++)
@@ -650,7 +652,7 @@ static void ata_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t ata_life = {.save = ata_life_save, .load = ata_life_load};
 
-// The cells, their ATAPI back end (machine.atapi) and the unit nodes:
+// The cells, their ATAPI back end (the child `atapi`) and the unit nodes:
 // ata.channel[c].device[d], unit U = c * 2 + d.  Heathrow's DMA and FCR are
 // the board's to wire (gos_ata_connect).
 static void *ata_build_construct(struct object *self, const void *params, config_t *cfg) {
@@ -659,7 +661,10 @@ static void *ata_build_construct(struct object *self, const void *params, config
     if (!a)
         return NULL;
     a->cfg = cfg;
+    // The back end is the controller's: under it, not under the machine
     a->atapi = scsi_init_named(cfg->scheduler, "atapi");
+    if (a->atapi)
+        machine_node_move(scsi_object(a->atapi), self, NULL);
     for (int c = 0; c < 2; c++) {
         ata_channel_t *ch = &a->ata[c];
         ata_channel_init(ch, c);

@@ -138,7 +138,7 @@ BMAC's on bank-2 sources 32/33 (`gos_dbdma_source`).
 `machine.grackle` (the bridge's registers), `machine.heathrow` (the
 interrupt controller, FCR, MBCR), `machine.board.grackle.heathrow.nvram` (peek/poke/dump/
 snapshot/restore/clear on the 8 KB store), `machine.board`,
-`machine.board.grackle.heathrow.scsi` (MESH), `machine.board.grackle.heathrow.ata` and `machine.atapi`
+`machine.board.grackle.heathrow.scsi` (MESH), `machine.board.grackle.heathrow.ata` and its ATAPI back end `machine.board.grackle.heathrow.ata.atapi`
 ([ata.md](../../core/peripherals/ata.md) §4), `machine.board.grackle.heathrow.ethernet`
 ([bmac.md](../../core/peripherals/bmac.md)), plus the PCI slots under `machine.board.grackle`,
 `machine.cpu`, `machine.input`, `machine.screen`.

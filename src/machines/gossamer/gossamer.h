@@ -307,7 +307,7 @@ typedef struct gos_ata_ctx {
 } gos_ata_ctx_t;
 
 // machine.board.grackle.heathrow.ata: the two ATA cells (+$20000, +$21000)
-// and the SCSI bus that carries their ATAPI CD-ROMs (machine.atapi):
+// and the SCSI bus that carries their ATAPI CD-ROMs (its child `atapi`):
 // gossamer_ata.c.  Its block is the ATAPI bus and both channels.
 typedef struct gos_ata {
     struct config *cfg; // the machine whose media its bays hold

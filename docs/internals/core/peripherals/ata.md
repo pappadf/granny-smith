@@ -37,7 +37,7 @@ ATAPI devices are not attached to the channel directly.  The channel
 holds a pointer to a SCSI bus (the *ATAPI back end*) and treats the
 CD-ROM at SCSI id `index * 2 + device` as its device: every register
 access calls `ata_refresh_devices`, which picks up a drive that appeared
-on the back end (e.g. `machine.atapi.attach_cdrom`) and drops one that
+on the back end (e.g. `machine.board.grackle.heathrow.ata.atapi.bus.attach_cdrom`) and drops one that
 left.  A drive with no disc stays a device — it answers TEST UNIT READY
 with NOT READY, as a real drive does.
 
@@ -127,7 +127,7 @@ capabilities page `$2A`, which the disc's own driver asks for
 The channel has no object of its own; the owning machine publishes one.
 On the G3 that is `machine.ata` (`devices`, `attach_hd(path, unit)`,
 `attach_cdrom(path, unit)`, unit = cell × 2 + device) and the back end's
-`machine.atapi` (the standard `scsi` class).  The `ata` log category
+`machine.board.grackle.heathrow.ata.atapi` (the standard `scsi` class, the controller's child).  The `ata` log category
 traces commands at level 3 and packet contents and completions at level 4.
 
 ## 5. Checkpointing

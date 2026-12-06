@@ -692,7 +692,7 @@ static void exec_command(ata_channel_t *ch, uint8_t cmd) {
 // ---- register access ---------------------------------------------------------
 
 // The ATAPI devices are whatever CD-ROMs sit on the back end at SCSI id
-// cell * 2 + device: a disc attached there (machine.atapi.attach_cdrom)
+// cell * 2 + device: a disc attached there (the controller's `atapi` back end)
 // appears on the channel, and one taken away leaves it.  Checked on every
 // register access, which costs two lookups and needs no attach hook.
 void ata_refresh_devices(ata_channel_t *ch) {
