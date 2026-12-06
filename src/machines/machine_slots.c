@@ -466,6 +466,46 @@ static value_t settle_pci_defaults(const hw_profile_t *p, machine_build_opts_t *
     return val_none();
 }
 
+// Each NuBus slot that seats a card -- the document's, else its built-in or
+// factory card -- runs Apple's declaration ROM or the emulator's substitute:
+// the substitute when the entry asks for it, its custom geometry needs it, or
+// no offered vROM file provides Apple's.  A card that has no substitute and
+// whose ROM is not offered leaves its slot empty, and says so.  Decided here,
+// by the resolver, and written into the entries, so the build never consults
+// the host's offers.
+static value_t settle_nubus_seats(const hw_profile_t *p, machine_build_opts_t *out) {
+    for (const nubus_slot_decl_t *d = p->nubus_slots; d && d->slot; d++) {
+        if (d->kind != NUBUS_SLOT_BUILTIN && d->kind != NUBUS_SLOT_SOCKET)
+            continue;
+        const slot_opts_t *e = machine_build_opts_slot(out, d->slot);
+        if (e && e->empty)
+            continue;
+        const char *card = e && e->card[0]                 ? e->card
+                           : d->kind == NUBUS_SLOT_BUILTIN ? d->builtin_card_id
+                                                           : d->default_card;
+        const nubus_card_kind_t *k = card ? nubus_card_find(card) : NULL;
+        if (!k)
+            continue;
+        slot_opts_t probe = e ? *e : (slot_opts_t){.slot = d->slot};
+        bool substitute = nubus_entry_substitute(k, &probe);
+        bool missing = k->declrom_bus_size && !substitute && !k->declrom_falls_back &&
+                       !vrom_card_resolvable(k->id, probe.rom[0] ? probe.rom : NULL);
+        if (!substitute && !missing)
+            continue;
+        slot_opts_t *w = machine_build_opts_slot_get_or_add(out, d->slot);
+        if (!w)
+            return val_err("machine.boot: slots= names too many slots");
+        if (missing) {
+            out_printf("NuBus slot $%X: %s: the declaration ROM could not be loaded, so the slot is left empty\n",
+                       d->slot, k->display_name ? k->display_name : k->id);
+            *w = (slot_opts_t){.slot = d->slot, .empty = true};
+        } else {
+            w->substitute = true;
+        }
+    }
+    return val_none();
+}
+
 value_t machine_slots_resolve(const hw_profile_t *profile, const boot_config_t *doc, machine_build_opts_t *out) {
     slots_bus_t bus = model_bus(profile);
     out->n_slots = 0;
@@ -491,7 +531,7 @@ value_t machine_slots_resolve(const hw_profile_t *profile, const boot_config_t *
     // (their ROM must provide their card, which it does by construction), and
     // now that every ROM is known, that each named card's ROM resolves.
     err = check_entries(profile, bus, out, true);
-    if (val_is_error(&err) || bus != SLOTS_PCI)
+    if (val_is_error(&err))
         return err;
-    return settle_pci_defaults(profile, out);
+    return bus == SLOTS_PCI ? settle_pci_defaults(profile, out) : settle_nubus_seats(profile, out);
 }

@@ -103,8 +103,9 @@ bool nubus_slot_entry_check(const nubus_slot_decl_t *slots, const char *model, c
 
 // Does a card of kind `k` built from entry `e` run its substitute ROM?  When
 // the entry asks for it, its custom geometry needs it, or Apple's ROM is not
-// offered -- and never for a kind without one.  The bus decides it once, as
-// it seats the card; afterwards the entry's `substitute` says.
+// offered -- and never for a kind without one.  The resolver decides it once
+// (machine_slots_resolve) and writes it into the entry; the build and every
+// later reader take the entry's `substitute` as it stands.
 bool nubus_entry_substitute(const nubus_card_kind_t *k, const slot_opts_t *e);
 
 // The monitors kind `k` drives with the ROM it runs: the substitute ROM's
@@ -176,13 +177,12 @@ static inline uint32_t nubus_super_slot_base(int slot) {
 
 // What one slot that takes a card is built with (nubus_plan_slots): the card
 // it seats (NULL: empty) and the definite seat -- what the card is built from
-// and what the checkpoint's description says.  `rom_missing` names a card
-// whose Apple ROM cannot be loaded and that has no substitute, which leaves
-// the slot empty.
+// and what the checkpoint's description says.  A function of the build
+// options and the profile alone: the resolver (machine_slots_resolve)
+// decided each seat's ROM.
 typedef struct nubus_slot_plan {
     const nubus_slot_decl_t *decl;
     const nubus_card_kind_t *kind;
-    const nubus_card_kind_t *rom_missing;
     slot_opts_t seat;
 } nubus_slot_plan_t;
 

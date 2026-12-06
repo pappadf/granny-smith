@@ -468,9 +468,6 @@ static void *slot_construct(struct object *self, const void *params, config_t *c
         machine_build_fail("a checkpoint's NuBus slot does not hold");
         return NULL;
     }
-    if (p->plan.rom_missing)
-        LOG(0, "slot $%X: %s: the declaration ROM could not be loaded", d->slot,
-            p->plan.rom_missing->display_name ? p->plan.rom_missing->display_name : p->plan.rom_missing->id);
     object_set_label(self, d->label ? d->label : "Slot");
     object_set_order(self, d->slot);
     card_slot_register(cfg, &s->rec);

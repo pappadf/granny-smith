@@ -389,8 +389,9 @@ int nubus_plan_slots(const nubus_slot_decl_t *slots, const struct machine_build_
                 snprintf(seat->card, sizeof seat->card, "%s", declared);
             if (seat->empty || !seat->card[0])
                 continue;
+            // Whether the card runs the substitute ROM is the resolver's
+            // decision, in the entry (machine_slots_resolve)
             const nubus_card_kind_t *kind = nubus_card_find(seat->card);
-            seat->substitute = nubus_entry_substitute(kind, seat);
             if (s->kind == NUBUS_SLOT_BUILTIN) {
                 // The port's own monitor row -- the one whose code the sense
                 // lines read, else its default (a video_sense= override) --
@@ -415,17 +416,9 @@ int nubus_plan_slots(const nubus_slot_decl_t *slots, const struct machine_build_
             seat->empty = true;
             continue;
         }
-        // Apple's declaration ROM, when the card runs it, must be there: the
-        // description's on a restore, else an offered file.  A card whose ROM
-        // cannot be loaded and that has no substitute to fall back on leaves
-        // the slot empty (its slot logs it).
-        if (kind->declrom_bus_size && !seat->substitute && !kind->declrom_falls_back &&
-            !(o->slots_definite && o->slot_rom[s->slot].data) &&
-            !vrom_card_resolvable(kind->id, seat->rom[0] ? seat->rom : NULL)) {
-            p->rom_missing = kind;
-            seat->empty = true;
-            continue;
-        }
+        // Apple's declaration ROM, when the card runs it, is the description's
+        // on a restore, else an offered file; a seat whose ROM no file offers
+        // was emptied by the resolver.  The plan asks no host.
         p->kind = kind;
     }
     return n;
