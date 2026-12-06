@@ -39,6 +39,7 @@
 #include "value.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CATEGORY_NAME("ata");
@@ -74,12 +75,12 @@ static void ata_irq(void *ctx, bool level) {
 #define ATA_DMA_PUMP_NS 10000.0
 
 static void ata_pump(gos_ata_ctx_t *c, event_callback_t self) {
-    gossamer_state_t *st = gos_st(c->cfg);
-    if (!st || !st->ata_ready || !ata_dma_pending(&st->ata[c->cell]))
+    gos_ata_t *a = c->ata;
+    if (!a->ata_ready || !ata_dma_pending(&a->ata[c->cell]))
         return; // the transfer is over: the pump stops with it
-    if (st->dbdma && dbdma_active(st->dbdma, ata_dma_chan[c->cell]))
-        dbdma_kick(st->dbdma, ata_dma_chan[c->cell]);
-    if (ata_dma_pending(&st->ata[c->cell]))
+    if (a->dbdma && dbdma_active(a->dbdma, ata_dma_chan[c->cell]))
+        dbdma_kick(a->dbdma, ata_dma_chan[c->cell]);
+    if (ata_dma_pending(&a->ata[c->cell]))
         scheduler_new_cpu_event(c->cfg->scheduler, self, c, 0, 0, (uint64_t)ATA_DMA_PUMP_NS);
 }
 
@@ -104,30 +105,37 @@ static void ata_kick(void *ctx) {
 }
 
 // The cells follow the feature-control register.
-void gos_ata_fcr_changed(config_t *cfg, uint32_t old, uint32_t fcr) {
+// The machine's cells, once wired (NULL before).
+static gos_ata_t *ata_of(config_t *cfg) {
     gossamer_state_t *st = gos_st(cfg);
-    if (!st || !st->ata_ready)
+    gos_ata_t *a = st ? st->ata : NULL;
+    return a && a->ata_ready ? a : NULL;
+}
+
+void gos_ata_fcr_changed(config_t *cfg, uint32_t old, uint32_t fcr) {
+    gos_ata_t *a = ata_of(cfg);
+    if (!a)
         return;
     static const uint32_t en[2] = {FCR_IDE0_ENABLE, FCR_IDE1_ENABLE};
     static const uint32_t rst[2] = {FCR_IDE0_RESET_N, FCR_IDE1_RESET_N};
     for (int c = 0; c < 2; c++) {
-        ata_set_enabled(&st->ata[c], (fcr & en[c]) && (fcr & rst[c]));
+        ata_set_enabled(&a->ata[c], (fcr & en[c]) && (fcr & rst[c]));
         if (!(old & rst[c]) && (fcr & rst[c]))
-            ata_hard_reset(&st->ata[c]); // RESET- released
+            ata_hard_reset(&a->ata[c]); // RESET- released
     }
 }
 
 // ---- register decode ---------------------------------------------------------
 
 static ata_channel_t *cell_of(config_t *cfg, uint32_t off, uint32_t *rel) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st || !st->ata_ready)
+    gos_ata_t *a = ata_of(cfg);
+    if (!a)
         return NULL;
     int c = (int)((off - GOS_HR_ATA0) / ATA_CELL_SIZE);
     if (c < 0 || c > 1)
         return NULL;
     *rel = (off - GOS_HR_ATA0) % ATA_CELL_SIZE;
-    return &st->ata[c];
+    return &a->ata[c];
 }
 
 // A byte read of a cell: the guest's, or an inspection's (`peek`), which goes
@@ -255,71 +263,39 @@ void gos_ata_write32(config_t *cfg, uint32_t off, uint32_t value) {
 // ---- construction --------------------------------------------------------------
 
 // The cells follow the current feature-control word.
-static void gos_ata_follow_fcr(gossamer_state_t *st) {
-    uint32_t fcr = st->hr.fcr;
+static void gos_ata_follow_fcr(gos_ata_t *a) {
+    if (!a->fcr)
+        return; // not wired yet: the connect follows it
+    uint32_t fcr = *a->fcr;
     for (int c = 0; c < 2; c++) {
         bool en = c == 0 ? (fcr & FCR_IDE0_ENABLE) && (fcr & FCR_IDE0_RESET_N)
                          : (fcr & FCR_IDE1_ENABLE) && (fcr & FCR_IDE1_RESET_N);
-        ata_set_enabled(&st->ata[c], en);
+        ata_set_enabled(&a->ata[c], en);
     }
 }
 
-void gos_ata_init(config_t *cfg) {
+// The cells on Heathrow's DBDMA channels 11 and 12 and its FCR.
+void gos_ata_connect(config_t *cfg) {
     gossamer_state_t *st = gos_st(cfg);
-    st->atapi = scsi_init_named(cfg->scheduler, config_images(cfg), "atapi");
+    gos_ata_t *a = st->ata;
+    a->dbdma = st->dbdma;
+    a->fcr = &st->hr->fcr;
     for (int c = 0; c < 2; c++) {
-        ata_channel_t *ch = &st->ata[c];
-        ata_channel_init(ch, c);
-        gos_ata_ctx_t *ctx = &st->ata_ctx[c];
-        *ctx = (gos_ata_ctx_t){.cfg = cfg, .cell = c};
-        ata_set_irq(ch, ata_irq, ctx);
-        ata_set_dma_kick(ch, ata_kick, ctx);
-        scheduler_new_event_type(cfg->scheduler, c ? "ata1" : "ata0", ctx, "dma_pump", ata_pump_fn[c]);
-        ata_set_atapi_bus(ch, st->atapi);
-        dbdma_port_t port = {.out = ata_dma_out, .in = ata_dma_in, .s_bits = NULL, .ctx = ch, .burst = ATA_DMA_BURST};
-        dbdma_set_port(st->dbdma, ata_dma_chan[c], &port);
+        dbdma_port_t port = {
+            .out = ata_dma_out, .in = ata_dma_in, .s_bits = NULL, .ctx = &a->ata[c], .burst = ATA_DMA_BURST};
+        dbdma_set_port(a->dbdma, ata_dma_chan[c], &port);
     }
-    st->ata_ready = true;
-    gos_ata_follow_fcr(st);
-}
-
-// Load the ATAPI back end and both cells over the ones built, then follow
-// the (restored) feature-control word again.
-void gos_ata_load(config_t *cfg, checkpoint_t *cp) {
-    gossamer_state_t *st = gos_st(cfg);
-    scsi_load(st->atapi, cp);
-    for (int c = 0; c < 2; c++)
-        ata_checkpoint_restore(&st->ata[c], cp, config_images(cfg));
-    gos_ata_follow_fcr(st);
+    a->ata_ready = true;
+    gos_ata_follow_fcr(a);
 }
 
 void gos_ata_reset(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st || !st->ata_ready)
+    gos_ata_t *a = ata_of(cfg);
+    if (!a)
         return;
     for (int c = 0; c < 2; c++)
-        ata_hard_reset(&st->ata[c]);
-    gos_ata_fcr_changed(cfg, 0, st->hr.fcr);
-}
-
-void gos_ata_teardown(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st || !st->ata_ready)
-        return;
-    st->ata_ready = false;
-    for (int c = 0; c < 2; c++)
-        ata_channel_free(&st->ata[c]);
-    if (st->atapi) {
-        scsi_delete(st->atapi);
-        st->atapi = NULL;
-    }
-}
-
-void gos_ata_checkpoint_save(config_t *cfg, checkpoint_t *cp) {
-    gossamer_state_t *st = gos_st(cfg);
-    scsi_checkpoint(st->atapi, cp);
-    for (int c = 0; c < 2; c++)
-        ata_checkpoint_save(&st->ata[c], cp);
+        ata_hard_reset(&a->ata[c]);
+    gos_ata_fcr_changed(cfg, 0, *a->fcr);
 }
 
 // ---- media: attach and the runtime verbs -------------------------------------
@@ -334,12 +310,12 @@ static bool unit_ok(int unit) {
 int gos_media_attach(config_t *cfg, const media_slot_t *slot) {
     if (slot->bus != MEDIA_BUS_ATA)
         return system_media_attach_std(cfg, slot);
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st || !st->ata_ready || !unit_ok(slot->unit))
+    gos_ata_t *a = ata_of(cfg);
+    if (!a || !unit_ok(slot->unit))
         return -1;
     if (slot->scsi_type == 2) // a CD-ROM: on the ATAPI back end
-        return system_media_attach_scsi_bus(cfg, st->atapi, slot);
-    ata_channel_t *ch = &st->ata[slot->unit >> 1];
+        return system_media_attach_scsi_bus(cfg, a->atapi, slot);
+    ata_channel_t *ch = &a->ata[slot->unit >> 1];
     if (!ata_attach_hd(ch, slot->unit & 1, slot->img))
         return -1;
     config_add_image(cfg, slot->img);
@@ -352,47 +328,47 @@ int gos_media_attach(config_t *cfg, const media_slot_t *slot) {
 bool gos_media_present(config_t *cfg, media_bus_t bus, int unit) {
     if (bus != MEDIA_BUS_ATA)
         return system_media_present_std(cfg, bus, unit);
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st || !st->ata_ready || !unit_ok(unit))
+    gos_ata_t *a = ata_of(cfg);
+    if (!a || !unit_ok(unit))
         return false;
-    if (st->ata[unit >> 1].img[unit & 1])
+    if (a->ata[unit >> 1].img[unit & 1])
         return true;
-    return system_media_present_scsi_bus(st->atapi, unit);
+    return system_media_present_scsi_bus(a->atapi, unit);
 }
 
 image_t *gos_media_image(config_t *cfg, media_bus_t bus, int unit) {
     if (bus != MEDIA_BUS_ATA)
         return system_media_image_std(cfg, bus, unit);
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st || !st->ata_ready || !unit_ok(unit))
+    gos_ata_t *a = ata_of(cfg);
+    if (!a || !unit_ok(unit))
         return NULL;
-    if (st->ata[unit >> 1].img[unit & 1])
-        return st->ata[unit >> 1].img[unit & 1];
-    return system_media_image_scsi_bus(st->atapi, unit);
+    if (a->ata[unit >> 1].img[unit & 1])
+        return a->ata[unit >> 1].img[unit & 1];
+    return system_media_image_scsi_bus(a->atapi, unit);
 }
 
 int gos_media_eject(config_t *cfg, media_bus_t bus, int unit) {
     if (bus != MEDIA_BUS_ATA)
         return system_media_eject_std(cfg, bus, unit);
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st || !st->ata_ready || !unit_ok(unit))
+    gos_ata_t *a = ata_of(cfg);
+    if (!a || !unit_ok(unit))
         return -1;
     // A hard disk comes off the bus as a SCSI disk does (the host's detach,
     // not the guest's eject); a disc comes out of its ATAPI drive.  Either
     // way the image goes back to the table, which closes it.
-    image_t *hd = st->ata[unit >> 1].img[unit & 1];
+    image_t *hd = a->ata[unit >> 1].img[unit & 1];
     if (hd) {
-        ata_detach(&st->ata[unit >> 1], unit & 1);
+        ata_detach(&a->ata[unit >> 1], unit & 1);
         config_release_image(cfg, hd);
         return 0;
     }
-    return system_media_eject_scsi_bus(st->atapi, unit);
+    return system_media_eject_scsi_bus(a->atapi, unit);
 }
 
 // ---- machine.ata ---------------------------------------------------------------
 
 static value_t ata_attach(struct object *self, const value_t *argv, bool cdrom) {
-    config_t *cfg = (config_t *)object_data(self);
+    config_t *cfg = ((gos_ata_t *)object_data(self))->cfg;
     int64_t unit = argv[1].i;
     if (!unit_ok((int)unit))
         return val_err("ata.attach_%s: unit must be 0..3 (cell * 2 + device)", cdrom ? "cdrom" : "hd");
@@ -444,10 +420,10 @@ static const char *const ATA_DEV_TYPE_NAMES[3] = {"none", "hd", "atapi"};
 
 static DEF_GETTER(ata_dev_attr_type) {
     const image_node_t *n = ata_dev_node(self);
-    gossamer_state_t *st = gos_st((config_t *)n->dev);
-    if (!st || !st->ata_ready)
+    gos_ata_t *a = ata_of((config_t *)n->dev);
+    if (!a)
         return val_enum(0, ATA_DEV_TYPE_NAMES, 3);
-    ata_channel_t *ch = &st->ata[n->slot >> 1];
+    ata_channel_t *ch = &a->ata[n->slot >> 1];
     ata_refresh_devices(ch);
     ata_dev_kind_t k = ata_device_kind(ch, n->slot & 1);
     return val_enum(k == ATA_DEV_HD ? 1 : k == ATA_DEV_ATAPI ? 2 : 0, ATA_DEV_TYPE_NAMES, 3);
@@ -474,9 +450,9 @@ static struct object *ata_dev_image_lookup(struct object *self, const char *name
     (void)name;
     const image_node_t *n = ata_dev_node(self);
     gossamer_state_t *st = gos_st((config_t *)n->dev);
-    if (!st || n->slot >= 4 || !ata_node_image(n->dev, n->slot))
+    if (!st || !st->ata || n->slot >= 4 || !ata_node_image(n->dev, n->slot))
         return NULL;
-    return st->ata_image_objects[n->slot];
+    return st->ata->ata_image_objects[n->slot];
 }
 
 static const member_t ata_device_members[] = {
@@ -509,10 +485,9 @@ static const class_desc_t ata_device_class = {
 // Device d of one channel: unit U = cell * 2 + d.
 static struct object *ata_channel_devices_get(struct object *self, int index) {
     const gos_ata_ctx_t *c = object_data(self);
-    gossamer_state_t *st = c ? gos_st(c->cfg) : NULL;
-    if (!st || index < 0 || index > 1)
+    if (!c || index < 0 || index > 1)
         return NULL;
-    return st->ata_device_objects[c->cell * 2 + index];
+    return c->ata->ata_device_objects[c->cell * 2 + index];
 }
 
 static const collection_desc_t ata_channel_devices_entries = {
@@ -536,10 +511,10 @@ static const class_desc_t ata_channel_class = {
 };
 
 static struct object *ata_channels_get(struct object *self, int index) {
-    gossamer_state_t *st = gos_st((config_t *)object_data(self));
-    if (!st || index < 0 || index > 1)
+    gos_ata_t *a = object_data(self);
+    if (!a || index < 0 || index > 1)
         return NULL;
-    return st->ata_channel_objects[index];
+    return a->ata_channel_objects[index];
 }
 
 static const collection_desc_t ata_channels_entries = {
@@ -573,62 +548,102 @@ static const member_t ata_members[] = {
      .method = {.args = ata_attach_args, .nargs = 2, .result = VK_BOOL, .fn = ata_method_attach_cdrom}},
 };
 
-static const class_desc_t ata_class = {
+// ---- built by the engine (machine_build.h) -------------------------------------
+
+// Its block: the ATAPI back end and both cells.
+static void ata_life_save(void *self, checkpoint_t *cp) {
+    gos_ata_t *a = self;
+    scsi_checkpoint(a->atapi, cp);
+    for (int c = 0; c < 2; c++)
+        ata_checkpoint_save(&a->ata[c], cp);
+}
+
+// Load the ATAPI back end and both cells over the ones built, then follow
+// the (restored) feature-control word again.
+static void ata_life_load(void *self, checkpoint_t *cp) {
+    gos_ata_t *a = self;
+    scsi_load(a->atapi, cp);
+    for (int c = 0; c < 2; c++)
+        ata_checkpoint_restore(&a->ata[c], cp, config_images(a->cfg));
+    gos_ata_follow_fcr(a);
+}
+static const object_life_t ata_life = {.save = ata_life_save, .load = ata_life_load};
+
+// The cells, their ATAPI back end (machine.atapi) and the unit nodes:
+// ata.channel[c].device[d], unit U = c * 2 + d.  Heathrow's DMA and FCR are
+// the board's to wire (gos_ata_connect).
+static void *ata_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    gos_ata_t *a = calloc(1, sizeof *a);
+    if (!a)
+        return NULL;
+    a->cfg = cfg;
+    a->atapi = scsi_init_named(cfg->scheduler, config_images(cfg), "atapi");
+    for (int c = 0; c < 2; c++) {
+        ata_channel_t *ch = &a->ata[c];
+        ata_channel_init(ch, c);
+        gos_ata_ctx_t *ctx = &a->ata_ctx[c];
+        *ctx = (gos_ata_ctx_t){.cfg = cfg, .ata = a, .cell = c};
+        ata_set_irq(ch, ata_irq, ctx);
+        ata_set_dma_kick(ch, ata_kick, ctx);
+        scheduler_new_event_type(cfg->scheduler, c ? "ata1" : "ata0", ctx, "dma_pump", ata_pump_fn[c]);
+        ata_set_atapi_bus(ch, a->atapi);
+    }
+
+    object_set_label(self, "ATA");
+    object_set_order(self, OBJ_ORDER_ATA);
+    a->ata_channels_object = object_new(&ata_channels_class, a, "channel");
+    if (a->ata_channels_object) {
+        object_set_label(a->ata_channels_object, "Channels");
+        object_attach(self, a->ata_channels_object);
+    }
+    for (int c = 0; c < 2; c++) {
+        a->ata_channel_objects[c] = object_new(&ata_channel_class, &a->ata_ctx[c], NULL);
+        object_set_logical_parent(a->ata_channel_objects[c], a->ata_channels_object, NULL, c, NULL);
+        a->ata_channel_devices_objects[c] = object_new(&ata_channel_devices_class, &a->ata_ctx[c], "device");
+        if (a->ata_channel_objects[c] && a->ata_channel_devices_objects[c]) {
+            object_set_label(a->ata_channel_devices_objects[c], "Devices");
+            object_attach(a->ata_channel_objects[c], a->ata_channel_devices_objects[c]);
+        }
+    }
+    for (int u = 0; u < 4; u++) {
+        a->ata_nodes[u] = (image_node_t){.ops = &ata_image_ops, .dev = cfg, .slot = (unsigned)u};
+        a->ata_device_objects[u] = object_new(&ata_device_class, &a->ata_nodes[u], NULL);
+        a->ata_image_objects[u] = object_new(&image_class, &a->ata_nodes[u], "image");
+        object_set_logical_parent(a->ata_device_objects[u], a->ata_channel_devices_objects[u / 2], NULL, u % 2, NULL);
+        object_set_logical_parent(a->ata_image_objects[u], a->ata_device_objects[u], "image", -1, NULL);
+    }
+    return a;
+}
+
+// The unit nodes, the cells' events, the cells and their back end.
+static void ata_build_destroy(void *state, config_t *cfg) {
+    gos_ata_t *a = state;
+    a->ata_ready = false;
+    for (int u = 0; u < 4; u++) {
+        object_delete(a->ata_image_objects[u]);
+        object_delete(a->ata_device_objects[u]);
+    }
+    for (int c = 0; c < 2; c++) {
+        object_destroy(&a->ata_channel_devices_objects[c]);
+        object_destroy(&a->ata_channel_objects[c]);
+    }
+    object_destroy(&a->ata_channels_object);
+    for (int c = 0; c < 2; c++) {
+        scheduler_forget_source(cfg->scheduler, &a->ata_ctx[c]);
+        ata_channel_free(&a->ata[c]);
+    }
+    if (a->atapi)
+        scsi_delete(a->atapi);
+    free(a);
+}
+static const object_build_ops_t ata_build = {.construct = ata_build_construct, .destroy = ata_build_destroy};
+
+const class_desc_t gos_ata_class = {
+    .build = &ata_build,
+    .life = &ata_life,
     .name = "ata",
     .role = "ata_controller",
     .members = ata_members,
     .n_members = sizeof(ata_members) / sizeof(ata_members[0]),
 };
-
-void gos_ata_attach_objects(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st || st->ata_object)
-        return;
-    st->ata_object = object_attach_new(machine_object(), &ata_class, cfg, "ata", "ATA", OBJ_ORDER_ATA);
-    if (!st->ata_object)
-        return;
-    // machine.ata.channel[c].device[d]: unit U = c * 2 + d.
-    st->ata_channels_object = object_new(&ata_channels_class, cfg, "channel");
-    if (!st->ata_channels_object)
-        return;
-    object_set_label(st->ata_channels_object, "Channels");
-    object_attach(st->ata_object, st->ata_channels_object);
-    for (int c = 0; c < 2; c++) {
-        st->ata_channel_objects[c] = object_new(&ata_channel_class, &st->ata_ctx[c], NULL);
-        object_set_logical_parent(st->ata_channel_objects[c], st->ata_channels_object, NULL, c, NULL);
-        st->ata_channel_devices_objects[c] = object_new(&ata_channel_devices_class, &st->ata_ctx[c], "device");
-        if (st->ata_channel_objects[c] && st->ata_channel_devices_objects[c]) {
-            object_set_label(st->ata_channel_devices_objects[c], "Devices");
-            object_attach(st->ata_channel_objects[c], st->ata_channel_devices_objects[c]);
-        }
-    }
-    for (int u = 0; u < 4; u++) {
-        st->ata_nodes[u] = (image_node_t){.ops = &ata_image_ops, .dev = cfg, .slot = (unsigned)u};
-        st->ata_device_objects[u] = object_new(&ata_device_class, &st->ata_nodes[u], NULL);
-        st->ata_image_objects[u] = object_new(&image_class, &st->ata_nodes[u], "image");
-        object_set_logical_parent(st->ata_device_objects[u], st->ata_channel_devices_objects[u / 2], NULL, u % 2, NULL);
-        object_set_logical_parent(st->ata_image_objects[u], st->ata_device_objects[u], "image", -1, NULL);
-    }
-}
-
-void gos_ata_detach_objects(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (st && st->ata_object) {
-        for (int u = 0; u < 4; u++) {
-            if (st->ata_image_objects[u]) {
-                object_delete(st->ata_image_objects[u]);
-                st->ata_image_objects[u] = NULL;
-            }
-            if (st->ata_device_objects[u]) {
-                object_delete(st->ata_device_objects[u]);
-                st->ata_device_objects[u] = NULL;
-            }
-        }
-        for (int c = 0; c < 2; c++) {
-            object_destroy(&st->ata_channel_devices_objects[c]);
-            object_destroy(&st->ata_channel_objects[c]);
-        }
-        object_destroy(&st->ata_channels_object);
-        object_destroy(&st->ata_object);
-    }
-}

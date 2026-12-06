@@ -680,7 +680,7 @@ typedef struct machine_scsi_params {
     bool ncr5380; // a 5380 is the bus's register file
     uint32_t ncr53c96_hz; // else a 53C96 at this clock drives it (scsi_controller), 0: none
     bool bus_master; // the 53C96 is a bus master (its board's DMA pumps it)
-    bool mesh; // else a MESH cell drives it (scsi_controller); its board wires the IRQ and the DBDMA
+    bool mesh; // else a MESH cell drives it (scsi_controller); its board wires its IRQ and DBDMA
 } machine_scsi_params_t;
 extern const struct object_build_ops machine_scsi_build_ops;
 // The CD-ROM drive model storage entry `d` is built as: the model it names,

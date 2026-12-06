@@ -62,6 +62,7 @@
 #include "irq_controller.h"
 #include "log.h"
 #include "machine.h"
+#include "machine_build.h"
 #include "object.h"
 #include "object_order.h"
 #include "of_nvram.h"
@@ -73,6 +74,8 @@
 #include "swim3.h"
 #include "via.h"
 
+#include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CATEGORY_NAME("heathrow");
@@ -157,7 +160,9 @@ static uint32_t hr_request(const gos_heathrow_t *hr, int b) {
 }
 
 void gos_recompute_irq(config_t *cfg) {
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
+    gos_heathrow_t *hr = gos_st(cfg) ? gos_st(cfg)->hr : NULL;
+    if (!hr)
+        return; // a cell's line moving while the machine is built or taken down
     ppc_set_ext_irq(cfg->ppc, (hr_request(hr, 0) | hr_request(hr, 1)) != 0);
 }
 
@@ -169,9 +174,9 @@ static void hr_edge(gos_heathrow_t *hr, int b, uint32_t bit) {
 }
 
 void gos_set_source(config_t *cfg, int n, bool level) {
-    if (n < 0 || n >= GOS_INT_SOURCES)
+    gos_heathrow_t *hr = gos_st(cfg) ? gos_st(cfg)->hr : NULL;
+    if (n < 0 || n >= GOS_INT_SOURCES || !hr)
         return;
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
     int b = n >> 5;
     uint32_t bit = 1u << (n & 31);
     bool was = (hr->levels[b] & bit) != 0;
@@ -194,7 +199,7 @@ void gos_set_source(config_t *cfg, int n, bool level) {
 }
 
 static uint32_t int_read(config_t *cfg, int b, uint32_t reg) {
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
+    gos_heathrow_t *hr = gos_st(cfg)->hr;
     switch (reg) {
     case INT_EVENTS:
         return hr->events[b];
@@ -209,7 +214,7 @@ static uint32_t int_read(config_t *cfg, int b, uint32_t reg) {
 
 static void int_write(config_t *cfg, int b, uint32_t reg, uint32_t value) {
     gossamer_state_t *st = gos_st(cfg);
-    gos_heathrow_t *hr = &st->hr;
+    gos_heathrow_t *hr = st->hr;
     switch (reg) {
     case INT_EVENTS:
     case INT_CLEAR:
@@ -255,7 +260,7 @@ static void int_write(config_t *cfg, int b, uint32_t reg, uint32_t value) {
 
 // The 32-bit little-endian value of the control longword at `reg`.
 static uint32_t ctrl_read32le(config_t *cfg, uint32_t reg) {
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
+    gos_heathrow_t *hr = gos_st(cfg)->hr;
     switch (reg) {
     case 0x30u:
         // +$30/+$31 unknown on the desktop; +$32 brightness, +$33 contrast.
@@ -272,8 +277,8 @@ static uint32_t ctrl_read32le(config_t *cfg, uint32_t reg) {
 static void fcr_changed(config_t *cfg, uint32_t old, uint32_t fcr) {
     // reset_scc: the cell is held in reset while the bit is set; the
     // falling edge releases it (Apple and Linux pulse it for 15 ms).
-    if ((fcr & FCR_RESET_SCC) && !(old & FCR_RESET_SCC) && cfg->scc)
-        scc_reset(cfg->scc);
+    if ((fcr & FCR_RESET_SCC) && !(old & FCR_RESET_SCC) && gos_st(cfg)->core.scc)
+        scc_reset(gos_st(cfg)->core.scc);
     gos_ata_fcr_changed(cfg, old, fcr); // the ATA cells' enables and RESET- lines
     gos_bmac_fcr_changed(cfg, old, fcr); // the Ethernet cell's enable and reset pulse
     if (old != fcr)
@@ -281,7 +286,7 @@ static void fcr_changed(config_t *cfg, uint32_t old, uint32_t fcr) {
 }
 
 static void ctrl_write32le(config_t *cfg, uint32_t reg, uint32_t v) {
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
+    gos_heathrow_t *hr = gos_st(cfg)->hr;
     switch (reg) {
     case 0x30u:
         hr->reg30 = (uint16_t)v;
@@ -323,7 +328,7 @@ static void ctrl_write8(config_t *cfg, uint32_t off, uint8_t value) {
 // ============================================================
 
 static uint8_t nvram_read(config_t *cfg, uint32_t off) {
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
+    gos_heathrow_t *hr = gos_st(cfg)->hr;
     uint32_t idx = (off >> 4) & (GOS_NVRAM_SIZE - 1u);
     if ((off & 0xFu) != 0)
         LOG(3, "NVRAM read off-centre +$%05X", off);
@@ -331,7 +336,7 @@ static uint8_t nvram_read(config_t *cfg, uint32_t off) {
 }
 
 static void nvram_write(config_t *cfg, uint32_t off, uint8_t value) {
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
+    gos_heathrow_t *hr = gos_st(cfg)->hr;
     uint32_t idx = (off >> 4) & (GOS_NVRAM_SIZE - 1u);
     if ((off & 0xFu) != 0) {
         LOG(2, "NVRAM write off-centre +$%05X = $%02X ignored", off, value);
@@ -388,7 +393,7 @@ static void hr_ints_write8(config_t *cfg, uint32_t off, uint32_t addr, uint8_t v
     int b = (off < HR_INTS1) ? 1 : 0;
     uint32_t base = b ? HR_INTS2 : HR_INTS1;
     uint32_t reg = (off - base) & 0xCu;
-    uint32_t cur = (reg == INT_MASK) ? gos_st(cfg)->hr.mask[b] : 0;
+    uint32_t cur = (reg == INT_MASK) ? gos_st(cfg)->hr->mask[b] : 0;
     le_lane8_set(&cur, off, value);
     int_write(cfg, b, reg, cur);
 }
@@ -433,15 +438,15 @@ BOARD_IO_ROW_WRITE(hr_bmac_write, gos_bmac_write8)
 // cell (runtime/escc_dbdma.c).
 static uint8_t hr_escc_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    return escc_aperture_read(cfg->scc, win_off, false);
+    return escc_aperture_read(gos_st(cfg)->core.scc, win_off, false);
 }
 static uint8_t hr_escc_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    return escc_aperture_read(cfg->scc, win_off, true);
+    return escc_aperture_read(gos_st(cfg)->core.scc, win_off, true);
 }
 static void hr_escc_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)addr;
-    if (!escc_aperture_write(&gos_st(cfg)->escc_dma, cfg->scc, win_off, value))
+    if (!escc_aperture_write(&gos_st(cfg)->escc_dma, gos_st(cfg)->core.scc, win_off, value))
         LOG(3, "ESCC +$%03X = $%02X (not a channel register; ignored)", win_off, value);
 }
 
@@ -449,7 +454,7 @@ static void hr_escc_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_
 // byte stores only as longwords (hr_write32).
 static uint8_t hr_davbus_read8(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    uint32_t v = davbus_read32(&gos_st(cfg)->screamer_host, win_off & ~3u);
+    uint32_t v = davbus_read32(&gos_st(cfg)->screamer->host, win_off & ~3u);
     return le_lane8(v, win_off);
 }
 
@@ -457,15 +462,15 @@ static uint8_t hr_davbus_read8(config_t *cfg, uint32_t win_off, uint32_t addr) {
 // hands over the register number).
 static uint8_t hr_swim3_read(config_t *cfg, uint32_t reg, uint32_t addr) {
     (void)addr;
-    return swim3_read(&gos_st(cfg)->swim3, reg);
+    return swim3_read(gos_st(cfg)->swim3, reg);
 }
 static uint8_t hr_swim3_peek(config_t *cfg, uint32_t reg, uint32_t addr) {
     (void)addr;
-    return swim3_peek(&gos_st(cfg)->swim3, reg);
+    return swim3_peek(gos_st(cfg)->swim3, reg);
 }
 static void hr_swim3_write(config_t *cfg, uint32_t reg, uint32_t addr, uint8_t value) {
     (void)addr;
-    swim3_write(&gos_st(cfg)->swim3, reg, value);
+    swim3_write(gos_st(cfg)->swim3, reg, value);
 }
 
 // The two ATA cells (gossamer_ata.c), which decode by island offset.
@@ -516,8 +521,8 @@ static void hr_io_bind(config_t *cfg) {
     // Undecoded island space reads 0, as it always has here.
     board_io_install_table(io, cfg, hr_io_ranges, GOS_HEATHROW_SIZE - 1u, 0);
     board_io_mark_untimed(io);
-    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
-    board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
+    board_io_bind_port(io, BOARD_DEV_VIA1, gos_st(cfg)->core.via1, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCC, gos_st(cfg)->core.scc, &scc_reg_port);
     board_io_validate(io, cfg->machine->id);
 }
 
@@ -556,7 +561,7 @@ static uint32_t hr_access32(void *ctx, uint32_t off, bool peek) {
         return GOS_LE32(dbdma_reg_read(st->dbdma, chan, off & 0xFFu));
     }
     if ((off & 0xFF000u) == HR_DAVBUS)
-        return GOS_LE32(davbus_read32(&st->screamer_host, off - HR_DAVBUS));
+        return GOS_LE32(davbus_read32(&st->screamer->host, off - HR_DAVBUS));
     if (off >= GOS_HR_ATA0 && off < GOS_HR_ATA_END)
         return peek ? gos_ata_peek32(cfg, off) : gos_ata_read32(cfg, off);
     if ((off & 0xFF000u) == HR_BMAC)
@@ -591,7 +596,7 @@ static void hr_write32(void *ctx, uint32_t off, uint32_t value) {
         return;
     }
     if ((off & 0xFF000u) == HR_DAVBUS) {
-        davbus_write32(&st->screamer_host, off - HR_DAVBUS, GOS_LE32(value));
+        davbus_write32(&st->screamer->host, off - HR_DAVBUS, GOS_LE32(value));
         return;
     }
     if (off >= GOS_HR_ATA0 && off < GOS_HR_ATA_END) {
@@ -676,12 +681,12 @@ void gos_heathrow_pci_attach(config_t *cfg) {
     st->heathrow_if.write_uint8 = hr_write8;
     st->heathrow_if.write_uint16 = hr_write16;
     st->heathrow_if.write_uint32 = hr_write32;
-    st->heathrow_dev.ops = &hr_pci_ops;
-    st->heathrow_dev.decl = &hr_decl;
-    st->heathrow_dev.priv = cfg;
-    pci_cfg_reset(&st->heathrow_dev);
-    pci_bar_backing_iface(&st->heathrow_dev, 0, &st->heathrow_if, cfg);
-    pci_bus_add_device(st->bus, &st->heathrow_dev, GOS_DEV_HEATHROW); // its header: the heathrow node's block
+    st->hr->dev.ops = &hr_pci_ops;
+    st->hr->dev.decl = &hr_decl;
+    st->hr->dev.priv = cfg;
+    pci_cfg_reset(&st->hr->dev);
+    pci_bar_backing_iface(&st->hr->dev, 0, &st->heathrow_if, cfg);
+    pci_bus_add_device(st->bus, &st->hr->dev, GOS_DEV_HEATHROW); // its header: the heathrow node's block
 }
 
 // ============================================================
@@ -689,7 +694,10 @@ void gos_heathrow_pci_attach(config_t *cfg) {
 // ============================================================
 
 void gos_heathrow_init(config_t *cfg) {
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
+    gos_heathrow_reset(gos_st(cfg)->hr);
+}
+
+void gos_heathrow_reset(gos_heathrow_t *hr) {
     // Everything masked, nothing latched, the power-on clear mode.  The
     // NVRAM contents are deliberately untouched: the store is non-volatile.
     memset(hr->events, 0, sizeof(hr->events));
@@ -709,11 +717,12 @@ void gos_heathrow_init(config_t *cfg) {
 }
 
 // ============================================================
-// Object nodes: machine.heathrow (interrupt controller), machine.nvram
+// Object nodes: machine.board.grackle.heathrow (interrupt controller) and
+// its nvram
 // ============================================================
 
 static gos_heathrow_t *hr_obj(void *ctx) {
-    return &gos_st((config_t *)ctx)->hr;
+    return (gos_heathrow_t *)ctx;
 }
 
 static uint32_t hr_obj_pending(void *ctx) {
@@ -795,18 +804,10 @@ static const member_t hr_members[] = {
                                                                                        .attr = {.type = VK_UINT, .get = hr_attr_clear_mode, .set = NULL}                                              },
 };
 
-static const class_desc_t hr_class = {
-    .name = "heathrow",
-    .role = "interrupt_router",
-    .members = hr_members,
-    .n_members = sizeof(hr_members) / sizeof(hr_members[0]),
-};
-
-// machine.nvram: the flat 8 KB store (the tnt shape: peek/poke/dump/
+// heathrow.nvram: the flat 8 KB store (the tnt shape: peek/poke/dump/
 // snapshot/restore/clear).
 static uint8_t *nvram_store(struct object *self) {
-    gossamer_state_t *st = gos_st((config_t *)object_data(self));
-    return st ? st->hr.nvram : NULL;
+    return (uint8_t *)object_data(self);
 }
 
 // peek/poke/dump/snapshot/restore: the shared byte-store methods.
@@ -822,10 +823,12 @@ static value_t nvram_method_clear(struct object *self, const member_t *m, int ar
     (void)m;
     (void)argc;
     (void)argv;
-    config_t *cfg = (config_t *)object_data(self);
-    if (!cfg || !gos_st(cfg))
+    uint8_t *nv = nvram_store(self);
+    if (!nv)
         return val_err("nvram not available");
-    gos_nvram_clear(cfg);
+    // Pulling the battery: the store goes back to what a new board carries.
+    of_nvram_factory(nv, &of_nvram_defaults_g3);
+    LOG(1, "NVRAM cleared (battery removed)");
     return val_bool(true);
 }
 
@@ -946,27 +949,89 @@ static const member_t nvram_members[] = {
      .attr = {.type = VK_INT, .get = nvram_attr_startup_disk, .set = nvram_attr_startup_disk_set}     },
 };
 
+// The store is its block.
+static void nvram_life_save(void *self, checkpoint_t *cp) {
+    system_write_checkpoint_data(cp, self, GOS_NVRAM_SIZE);
+}
+static void nvram_life_load(void *self, checkpoint_t *cp) {
+    system_read_checkpoint_data(cp, self, GOS_NVRAM_SIZE);
+}
+static const object_life_t nvram_life = {.save = nvram_life_save, .load = nvram_life_load};
+
+// A plain allocation freed whole.
+static void hr_free_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
+}
+
+// The NVRAM is non-volatile: its content survives machine.restart (the
+// power switch) because a restart never destroys the machine, and a new
+// machine (machine.boot) gets a new part -- the TNT rule and its reasons
+// (tnt.c).  Nothing carries it across a teardown.  The new part holds what
+// the board's own firmware formats (of_nvram.h): OF 2.4's variables and the
+// ROM's parameter RAM defaults (a restore loads over it).  The Rev A ROM's
+// OF 2.0f1 accepts it as it stands (its own format differs in one default,
+// diag-device).
+static void *nvram_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    (void)cfg;
+    uint8_t *nv = calloc(1, GOS_NVRAM_SIZE);
+    if (nv)
+        of_nvram_factory(nv, &of_nvram_defaults_g3);
+    object_set_label(self, "NVRAM");
+    object_set_order(self, OBJ_ORDER_NVRAM);
+    return nv;
+}
+static const object_build_ops_t nvram_build = {.construct = nvram_build_construct, .destroy = hr_free_destroy};
+
 static const class_desc_t nvram_class = {
+    .build = &nvram_build,
+    .life = &nvram_life,
     .name = "nvram8k",
     .members = nvram_members,
     .n_members = sizeof(nvram_members) / sizeof(nvram_members[0]),
 };
 
-void gos_heathrow_attach_objects(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st || st->hr_object)
-        return;
-    st->hr_object =
-        object_attach_new(machine_object(), &hr_class, cfg, "heathrow", "Heathrow", OBJ_ORDER_IO_CONTROLLER);
-    st->nvram_object = object_attach_new(machine_object(), &nvram_class, cfg, "nvram", "NVRAM", OBJ_ORDER_NVRAM);
+// Heathrow's block: its registers (the store is the nvram node's), and its
+// PCI header.
+static void hr_life_save(void *self, checkpoint_t *cp) {
+    gos_heathrow_t *hr = self;
+    system_write_checkpoint_data(cp, hr, offsetof(gos_heathrow_t, nvram));
+    CP_FIELD(system_write_checkpoint_data, cp, hr->dev.cfg);
 }
+static void hr_life_load(void *self, checkpoint_t *cp) {
+    gos_heathrow_t *hr = self;
+    system_read_checkpoint_data(cp, hr, offsetof(gos_heathrow_t, nvram));
+    CP_FIELD(system_read_checkpoint_data, cp, hr->dev.cfg);
+}
+static const object_life_t hr_life = {.save = hr_life_save, .load = hr_life_load};
 
-void gos_heathrow_detach_objects(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (st && st->nvram_object) {
-        object_destroy(&st->nvram_object);
-    }
-    if (st && st->hr_object) {
-        object_destroy(&st->hr_object);
-    }
+// Its child: the non-volatile store behind +$60000.
+static void hr_build_children(const void *params, struct object_emit *e) {
+    (void)params;
+    object_emit_child(e, "nvram", &nvram_class, NULL);
 }
+// The chip at power-on, over its store; the board puts it on the PCI bus
+// (gos_heathrow_pci_attach).
+static void *hr_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    gos_heathrow_t *hr = calloc(1, sizeof *hr);
+    if (!hr)
+        return NULL;
+    gos_heathrow_reset(hr);
+    hr->nvram = machine_built_child(cfg, self, "nvram");
+    object_set_label(self, "Heathrow");
+    object_set_order(self, OBJ_ORDER_IO_CONTROLLER);
+    return hr;
+}
+static const object_build_ops_t hr_build = {
+    .children = hr_build_children, .construct = hr_build_construct, .destroy = hr_free_destroy};
+
+const class_desc_t gos_heathrow_class = {
+    .build = &hr_build,
+    .life = &hr_life,
+    .name = "heathrow",
+    .role = "interrupt_router",
+    .members = hr_members,
+    .n_members = sizeof(hr_members) / sizeof(hr_members[0]),
+};

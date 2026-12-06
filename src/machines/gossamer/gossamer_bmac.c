@@ -5,7 +5,8 @@
 // Heathrow's Ethernet cell at +$11000 on the core BMAC model (bmac.c):
 // the bus edge (16-bit little-endian registers on 16-byte centres), the
 // feature-control bits that enable and reset it, its interrupt (source
-// $2A, bank 2) and DBDMA channels 2/3, and machine.bmac.
+// $2A, bank 2) and DBDMA channels 2/3, and its object
+// (machine.board.grackle.heathrow.ethernet).
 
 #include "gossamer.h"
 
@@ -33,38 +34,17 @@ static void gos_bmac_irq(void *ctx, bool level) {
     gos_set_source((config_t *)ctx, GOS_INT_BMAC, level);
 }
 
-void gos_bmac_init(config_t *cfg) {
+// Its interrupt (source $2A) and its DBDMA channels 2/3.
+void gos_bmac_connect(config_t *cfg) {
     gossamer_state_t *st = gos_st(cfg);
-    st->bmac = bmac_init(gos_bmac_mac);
-    if (!st->bmac)
-        return;
     bmac_set_irq(st->bmac, gos_bmac_irq, cfg);
     bmac_attach_dbdma(st->bmac, st->dbdma, GOS_DMA_BMAC_TX, GOS_DMA_BMAC_RX);
-}
-
-// Load the cell over one as built.
-void gos_bmac_load(config_t *cfg, checkpoint_t *cp) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (st->bmac)
-        bmac_load(st->bmac, cp);
 }
 
 void gos_bmac_reset(config_t *cfg) {
     gossamer_state_t *st = gos_st(cfg);
     if (st->bmac)
         bmac_reset(st->bmac);
-}
-
-void gos_bmac_teardown(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (st && st->bmac) {
-        bmac_delete(st->bmac);
-        st->bmac = NULL;
-    }
-}
-
-void gos_bmac_checkpoint_save(config_t *cfg, checkpoint_t *cp) {
-    bmac_checkpoint(gos_st(cfg)->bmac, cp);
 }
 
 // The reset pulse (bit 31 rising) returns the cell to its power-on
@@ -137,8 +117,7 @@ uint8_t gos_bmac_peek8(config_t *cfg, uint32_t off) {
 // ---- machine.bmac --------------------------------------------------------------
 
 static bmac_t *obj_bmac(struct object *self) {
-    gossamer_state_t *st = gos_st((config_t *)object_data(self));
-    return st ? st->bmac : NULL;
+    return (bmac_t *)object_data(self);
 }
 
 static value_t bmac_attr_mac(struct object *self, const member_t *m) {
@@ -249,24 +228,35 @@ static const member_t bmac_members[] = {
      .method = {.args = bmac_receive_args, .nargs = 1, .result = VK_BOOL, .fn = bmac_method_receive}},
 };
 
-static const class_desc_t bmac_class = {
+// The cell's block.
+static void bmac_life_save(void *self, checkpoint_t *cp) {
+    bmac_checkpoint((bmac_t *)self, cp);
+}
+static void bmac_life_load(void *self, checkpoint_t *cp) {
+    bmac_load((bmac_t *)self, cp);
+}
+static const object_life_t bmac_life = {.save = bmac_life_save, .load = bmac_life_load};
+
+// The cell with its station address; the board wires its interrupt and
+// DMA (gos_bmac_connect).
+static void *bmac_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    (void)cfg;
+    object_set_label(self, "BMAC Ethernet");
+    object_set_order(self, OBJ_ORDER_ETHERNET);
+    return bmac_init(gos_bmac_mac);
+}
+static void bmac_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    bmac_delete(state);
+}
+static const object_build_ops_t bmac_build = {.construct = bmac_build_construct, .destroy = bmac_build_destroy};
+
+const class_desc_t gos_bmac_class = {
+    .build = &bmac_build,
+    .life = &bmac_life,
     .name = "bmac",
     .role = "ethernet",
     .members = bmac_members,
     .n_members = sizeof(bmac_members) / sizeof(bmac_members[0]),
 };
-
-void gos_bmac_attach_objects(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st || st->bmac_object)
-        return;
-    st->bmac_object =
-        object_attach_new(machine_object(), &bmac_class, cfg, "bmac", "BMAC Ethernet", OBJ_ORDER_ETHERNET);
-}
-
-void gos_bmac_detach_objects(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (st && st->bmac_object) {
-        object_destroy(&st->bmac_object);
-    }
-}

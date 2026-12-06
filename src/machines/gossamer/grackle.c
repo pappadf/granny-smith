@@ -55,6 +55,7 @@
 #include "regfile.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CATEGORY_NAME("grackle");
@@ -132,7 +133,7 @@ static void bank_window(const gos_grackle_t *g, unsigned n, uint32_t *lo, uint32
 // and drops writes (§6), which an empty page gives.
 static void grackle_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
     config_t *cfg = owner;
-    gos_grackle_t *g = &gos_st(cfg)->grackle;
+    gos_grackle_t *g = gos_st(cfg)->grackle;
     *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
     if (!(cfg32(g, G_MCCR1) & MCCR1_MEMGO))
         return;
@@ -152,7 +153,7 @@ static void grackle_resolve(void *owner, uint32_t page, decode_side_t *rd, decod
 }
 
 void gos_grackle_remap(config_t *cfg) {
-    gos_grackle_t *g = &gos_st(cfg)->grackle;
+    gos_grackle_t *g = gos_st(cfg)->grackle;
     if (!(cfg32(g, G_MCCR1) & MCCR1_MEMGO)) {
         LOG(3, "remap: MEMGO clear, no RAM decoded (enables $%02X)", g->cfg[G_BANK_EN]);
     } else {
@@ -180,12 +181,12 @@ void gos_grackle_remap(config_t *cfg) {
 // contiguous array.
 static void bank_inventory(config_t *cfg) {
     gossamer_state_t *st = gos_st(cfg);
-    gos_grackle_t *g = &st->grackle;
+    gos_grackle_t *g = st->grackle;
     uint32_t off = 0;
     memset(g->bank_size, 0, sizeof(g->bank_size));
     memset(g->bank_host_off, 0, sizeof(g->bank_host_off));
     for (unsigned k = 0; k < GOS_DIMMS; k++) {
-        const gos_dimm_t *d = &st->dimm[k];
+        const gos_dimm_t *d = st->dimm[k];
         for (unsigned s = 0; s < d->sides && s < 2; s++) {
             unsigned n = 2 * k + s;
             g->bank_size[n] = d->side_bytes;
@@ -200,7 +201,7 @@ static void bank_inventory(config_t *cfg) {
 // ============================================================
 
 void gos_grackle_reset(config_t *cfg) {
-    gos_grackle_t *g = &gos_st(cfg)->grackle;
+    gos_grackle_t *g = gos_st(cfg)->grackle;
     memset(g->cfg, 0, sizeof(g->cfg));
     g->cfg_addr = 0;
     // Identity, command/status, class (Table 3-10).
@@ -239,13 +240,13 @@ static bool byte_read_only(uint32_t reg) {
 
 static bool grackle_cfg_read(pci_device_t *dev, uint32_t reg, uint32_t *out) {
     config_t *cfg = (config_t *)dev->priv;
-    *out = cfg32(&gos_st(cfg)->grackle, reg & 0xFCu);
+    *out = cfg32(gos_st(cfg)->grackle, reg & 0xFCu);
     return true; // the whole 256-byte file is Grackle's own
 }
 
 static bool grackle_cfg_write(pci_device_t *dev, uint32_t reg, uint32_t byte, uint8_t value) {
     config_t *cfg = (config_t *)dev->priv;
-    gos_grackle_t *g = &gos_st(cfg)->grackle;
+    gos_grackle_t *g = gos_st(cfg)->grackle;
     uint32_t at = (reg & 0xFCu) + (byte & 3u);
     if (byte_read_only(at)) {
         LOG(3, "write to read-only config $%02X = $%02X ignored", at, value);
@@ -346,7 +347,7 @@ static uint8_t data_read8(config_t *cfg, uint32_t offset) {
     gossamer_state_t *st = gos_st(cfg);
     int dev;
     uint32_t fn, reg;
-    if (!cfg_decode(&st->grackle, &dev, &fn, &reg))
+    if (!cfg_decode(st->grackle, &dev, &fn, &reg))
         return 0xFF;
     uint32_t v = pci_bus_cfg_read(st->bus, dev, fn, reg);
     return le_lane8(v, offset);
@@ -356,7 +357,7 @@ static void data_write8(config_t *cfg, uint32_t offset, uint8_t value) {
     gossamer_state_t *st = gos_st(cfg);
     int dev;
     uint32_t fn, reg;
-    if (!cfg_decode(&st->grackle, &dev, &fn, &reg))
+    if (!cfg_decode(st->grackle, &dev, &fn, &reg))
         return;
     LOG(3, "config write dev $%02X reg $%02X+%u = $%02X", dev, reg, offset & 3u, value);
     pci_bus_cfg_write(st->bus, dev, fn, reg, offset & 3u, value);
@@ -364,11 +365,11 @@ static void data_write8(config_t *cfg, uint32_t offset, uint8_t value) {
 
 // CONFIG_ADDR: byte i of the port is byte i of the little-endian latch.
 static uint8_t addr_read8(void *ctx, uint32_t offset) {
-    return le_lane8(gos_st((config_t *)ctx)->grackle.cfg_addr, offset);
+    return le_lane8(gos_st((config_t *)ctx)->grackle->cfg_addr, offset);
 }
 
 static void addr_write8(void *ctx, uint32_t offset, uint8_t value) {
-    gos_grackle_t *g = &gos_st((config_t *)ctx)->grackle;
+    gos_grackle_t *g = gos_st((config_t *)ctx)->grackle;
     le_lane8_set(&g->cfg_addr, offset, value);
 }
 
@@ -378,7 +379,7 @@ static uint16_t addr_read16(void *ctx, uint32_t offset) {
 
 static uint32_t addr_read32(void *ctx, uint32_t offset) {
     (void)offset;
-    return GOS_LE32(gos_st((config_t *)ctx)->grackle.cfg_addr); // the stwbrx/lwbrx view
+    return GOS_LE32(gos_st((config_t *)ctx)->grackle->cfg_addr); // the stwbrx/lwbrx view
 }
 
 static void addr_write16(void *ctx, uint32_t offset, uint16_t value) {
@@ -388,7 +389,7 @@ static void addr_write16(void *ctx, uint32_t offset, uint16_t value) {
 
 static void addr_write32(void *ctx, uint32_t offset, uint32_t value) {
     (void)offset;
-    gos_grackle_t *g = &gos_st((config_t *)ctx)->grackle;
+    gos_grackle_t *g = gos_st((config_t *)ctx)->grackle;
     g->cfg_addr = GOS_LE32(value);
     LOG(4, "CONFIG_ADDR = $%08X", g->cfg_addr);
 }
@@ -492,7 +493,7 @@ static void board_write32(void *ctx, uint32_t o, uint32_t v) {
 static bool grackle_abort_faults(void *ctx, bool write) {
     (void)write;
     config_t *cfg = (config_t *)ctx;
-    return (cfg32(&gos_st(cfg)->grackle, G_PICR1) & (PICR1_TEA_EN | PICR1_MCP_EN)) != 0;
+    return (cfg32(gos_st(cfg)->grackle, G_PICR1) & (PICR1_TEA_EN | PICR1_MCP_EN)) != 0;
 }
 
 // ============================================================
@@ -528,10 +529,10 @@ void gos_grackle_init(config_t *cfg) {
     // The one PCI bus, and Grackle's own header at device 0.
     st->bus = pci_bus_create(cfg->pci, "Grackle", GOS_PCI_BUS);
     pci_bus_set_abort_policy(st->bus, grackle_abort_faults, cfg);
-    st->grackle_dev.ops = &grackle_ops;
-    st->grackle_dev.decl = &grackle_decl;
-    st->grackle_dev.priv = cfg;
-    pci_bus_add_device(st->bus, &st->grackle_dev, GOS_DEV_GRACKLE); // its header: the grackle node's block
+    st->grackle->dev.ops = &grackle_ops;
+    st->grackle->dev.decl = &grackle_decl;
+    st->grackle->dev.priv = cfg;
+    pci_bus_add_device(st->bus, &st->grackle->dev, GOS_DEV_GRACKLE); // its header: the grackle node's block
 
     // Map B's windows.  PCI memory passes through 1:1; the 16 MB ISA-memory
     // alias reaches PCI memory 0; PCI I/O is 8 MB from 0 (the ROM's own
@@ -555,12 +556,11 @@ void gos_grackle_init(config_t *cfg) {
 }
 
 // ============================================================
-// Object node: machine.grackle (read-only register view)
+// Object node: machine.board.grackle (read-only register view, its block)
 // ============================================================
 
 static gos_grackle_t *grk_obj(struct object *self) {
-    gossamer_state_t *st = gos_st((config_t *)object_data(self));
-    return st ? &st->grackle : NULL;
+    return (gos_grackle_t *)object_data(self);
 }
 
 // Bytes of RAM the controller decodes right now: the enabled banks'
@@ -643,23 +643,41 @@ static const member_t grk_members[] = {
                                                             .method = {.args = grk_config_args, .nargs = 1, .result = VK_UINT, .fn = grk_method_config}},
 };
 
-static const class_desc_t grk_class = {
+// Its block: the register file and the CONFIG_ADDR latch, and its device-0
+// header.
+static void grk_life_save(void *self, checkpoint_t *cp) {
+    gos_grackle_t *g = self;
+    CP_FIELD(system_write_checkpoint_data, cp, g->cfg);
+    CP_FIELD(system_write_checkpoint_data, cp, g->cfg_addr);
+    CP_FIELD(system_write_checkpoint_data, cp, g->dev.cfg);
+}
+static void grk_life_load(void *self, checkpoint_t *cp) {
+    gos_grackle_t *g = self;
+    CP_FIELD(system_read_checkpoint_data, cp, g->cfg);
+    CP_FIELD(system_read_checkpoint_data, cp, g->cfg_addr);
+    CP_FIELD(system_read_checkpoint_data, cp, g->dev.cfg);
+}
+static const object_life_t grk_life = {.save = grk_life_save, .load = grk_life_load};
+
+// The chip; the board puts it on the bus and in the memory map with its
+// register file at power-on (gos_grackle_init).
+static void *grk_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    (void)cfg;
+    object_set_label(self, "Grackle");
+    object_set_order(self, OBJ_ORDER_HOST_BRIDGE);
+    return calloc(1, sizeof(gos_grackle_t));
+}
+static void grk_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
+}
+static const object_build_ops_t grk_build = {.construct = grk_build_construct, .destroy = grk_build_destroy};
+
+const class_desc_t gos_grackle_class = {
+    .build = &grk_build,
+    .life = &grk_life,
     .name = "mpc106",
     .members = grk_members,
     .n_members = sizeof(grk_members) / sizeof(grk_members[0]),
 };
-
-void gos_grackle_attach_objects(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st || st->grackle_object)
-        return;
-    st->grackle_object =
-        object_attach_new(machine_object(), &grk_class, cfg, "grackle", "Grackle", OBJ_ORDER_HOST_BRIDGE);
-}
-
-void gos_grackle_detach_objects(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (st && st->grackle_object) {
-        object_destroy(&st->grackle_object);
-    }
-}

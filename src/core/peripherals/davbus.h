@@ -80,10 +80,11 @@ typedef struct davbus_host {
 
 // The event type (registered at construction).
 void davbus_register_events(davbus_host_t *h);
-// Open the host stream and build the sound node (machine.sound, or wherever
-// the board places it).
+// The cell's own half: the staging buffer, the host stream and machine.sound
+// (in a device construct the sound node claims the node being built).
 void davbus_init(davbus_host_t *h);
-// Attach the output (and input) channel's DBDMA port: `h->dbdma` is set.
+// The wiring half, once h->dbdma is reachable: the output (and input)
+// channel's port.
 void davbus_connect(davbus_host_t *h);
 void davbus_reset(davbus_host_t *h); // power-on register state
 void davbus_teardown(davbus_host_t *h);

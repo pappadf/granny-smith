@@ -85,6 +85,11 @@ cuda_object_class
 display_fb_class
 egret_object_class
 find_class
+gos_ata_class
+gos_bmac_class
+gos_grackle_class
+gos_heathrow_class
+gos_i2c_class
 image_class
 iop_scc_class
 iop_swim_class
