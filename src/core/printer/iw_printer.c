@@ -160,6 +160,12 @@ const class_desc_t iw_printer_class;
 static void process_event(void *source, uint64_t data);
 static void idle_event(void *source, uint64_t data);
 static void reply_event(void *source, uint64_t data);
+
+// Whether this printer has `cb` queued.  Asked of the printer, not of the
+// callback: a machine can have two printers (serial and AppleTalk) sharing it.
+static bool pending(const iw_printer_t *p, event_callback_t cb) {
+    return scheduler_count_events(p->scheduler, cb, p) > 0;
+}
 static void update_ready(iw_printer_t *p);
 static void interpret(iw_printer_t *p, const uint8_t *data, size_t len);
 static void flush_input(iw_printer_t *p);
@@ -304,7 +310,7 @@ static void queue_reply(iw_printer_t *p, const uint8_t *data, size_t len) {
     }
     for (size_t i = 0; i < len && j->reply_len < sizeof(j->reply); i++)
         j->reply[j->reply_len++] = data[i];
-    if (p->scheduler && !has_event(p->scheduler, reply_event))
+    if (p->scheduler && !pending(p, reply_event))
         scheduler_new_cpu_event(p->scheduler, reply_event, p, 0, 0, IW_REPLY_BYTE_NS);
 }
 
@@ -539,7 +545,7 @@ static void drain(iw_printer_t *p) {
         interpret(p, &b, 1);
         j->drain_credit_ns -= print_cost_ns(&before, &p->interp.st);
     }
-    if (byteq_len(&p->input) && !paused(p) && !has_event(p->scheduler, process_event))
+    if (byteq_len(&p->input) && !paused(p) && !pending(p, process_event))
         scheduler_new_cpu_event(p->scheduler, process_event, p, 0, 0, IW_DRAIN_TICK_NS);
     check_buffer(p);
 }
@@ -641,9 +647,9 @@ static void port_tx_byte(void *ctx, unsigned int ch, uint8_t byte) {
         p->job.buffer_peak = (uint32_t)byteq_len(&p->input);
     check_buffer(p);
     p->job.last_rx_ns = scheduler_time_ns(p->scheduler);
-    if (!has_event(p->scheduler, process_event))
+    if (!pending(p, process_event))
         scheduler_new_cpu_event(p->scheduler, process_event, p, 0, 0, IW_PROCESS_DELAY_NS);
-    if (!has_event(p->scheduler, idle_event))
+    if (!pending(p, idle_event))
         scheduler_new_cpu_event(p->scheduler, idle_event, p, 0, 0, (uint64_t)p->set.idle_timeout_ms * 1000000ull);
 }
 
@@ -1215,7 +1221,7 @@ static DEF_SETTER(attr_tof_offset_set) {
 static void resume_input(iw_printer_t *p) {
     if (paused(p) || !byteq_len(&p->input) || !p->scheduler)
         return;
-    if (!has_event(p->scheduler, process_event))
+    if (!pending(p, process_event))
         scheduler_new_cpu_event(p->scheduler, process_event, p, 0, 0, IW_PROCESS_DELAY_NS);
 }
 
