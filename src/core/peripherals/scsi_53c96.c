@@ -378,7 +378,11 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
     case 0x10: // Transfer information
     case 0x11: // Initiator command complete sequence
     case 0x12: // Message accepted
-        if (!c->bus) {
+        // An initiator command needs a connected target: issued while the
+        // chip is disconnected (bus free -- always so on an empty bus) it is
+        // an illegal command, which is what a driver probing an empty chain
+        // sees.
+        if (!c->bus || scsi_get_bus_phase(c->bus) == scsi_bus_free) {
             post_interrupt(c, IR_ILL_CMD);
             break;
         }
