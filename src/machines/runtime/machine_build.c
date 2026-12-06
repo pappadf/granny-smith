@@ -57,7 +57,9 @@ static bool child_path(char *out, const char *parent, const char *name, int inde
 }
 
 static const char *s_failed; // why a construct failed, NULL while none has
-static bool s_running; // a build is in progress
+#ifndef GS_FAST
+static bool s_running; // a build is in progress (checked by the asserts)
+#endif
 
 config_t *machine_build_config(void) {
     GS_ASSERTF(s_running, "machine_build_config() outside a build");
@@ -268,7 +270,9 @@ static void consistency_pass(config_t *cfg, const object_build_ops_t *family, co
 
 int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *family, const void *params) {
     GS_ASSERTF(!s_running, "machine_build while another machine is being built");
+#ifndef GS_FAST
     s_running = true;
+#endif
     s_failed = NULL;
     // The root step: the machine node exists.  A family root keeps no state:
     // its children and its connect (board_ready says it has been reached)
@@ -304,7 +308,9 @@ int machine_build(config_t *cfg, bool restoring, const object_build_ops_t *famil
         LOG(0, "Error: the machine could not be built: %s", s_failed);
         rc = -1;
     }
+#ifndef GS_FAST
     s_running = false;
+#endif
     s_failed = NULL;
     return rc;
 }
