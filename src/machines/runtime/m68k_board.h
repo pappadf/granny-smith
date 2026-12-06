@@ -21,7 +21,7 @@
 #include "rtc.h"
 #include "scc.h"
 #include "system_internal.h"
-#include "via.h" // via_output_fn
+#include "via.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -62,22 +62,32 @@ typedef struct m68k_core {
 // sets one.  `machine` is the machine node.
 void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_t *core);
 
-// How a board wires the core: each VIA's handlers, and the SCC's and each
-// VIA's interrupt (NULL: the family default, m68k_board_*_irq).
+// How a board wires the core: the receivers of each VIA's ports and shift
+// register, and of the SCC's and each VIA's interrupt (an interrupt left NULL
+// goes to the family default, m68k_board_*_irq; a port or shift register
+// left NULL stays unconnected, for the family's connect to join to a chip).
+// Every receiver's context is the config.
 typedef struct m68k_board_wiring {
     void (*scc_irq)(void *context, bool active);
-    via_output_fn via1_output;
-    via_shift_out_fn via1_shift_out;
-    via_irq_fn via1_irq;
-    via_output_fn via2_output;
-    via_shift_out_fn via2_shift_out;
-    via_irq_fn via2_irq;
+    void (*via1_pa)(void *context, uint8_t level, uint8_t changed);
+    void (*via1_pb)(void *context, uint8_t level, uint8_t changed);
+    void (*via1_sr)(void *context, uint32_t byte);
+    void (*via1_irq)(void *context, bool active);
+    void (*via2_pa)(void *context, uint8_t level, uint8_t changed);
+    void (*via2_pb)(void *context, uint8_t level, uint8_t changed);
+    void (*via2_sr)(void *context, uint32_t byte);
+    void (*via2_irq)(void *context, bool active);
 } m68k_board_wiring_t;
 
-// The family connect's share: the SCC's and the VIAs' handlers as `w` says.
-// The RTC is the family's to wire: on VIA1's port B (rtc_set_via), or behind a
+// The family connect's share: the SCC's and the VIAs' connections as `w`
+// says.  The RTC is the family's to connect: on VIA1's port B, or behind a
 // companion (Egret, Cuda).
 void m68k_board_core_connect(config_t *cfg, const m68k_core_t *core, const m68k_board_wiring_t *w);
+
+// A receiver for a shift register whose bytes go nowhere on this board: the
+// shift register has a device on its far end that ignores them (so an
+// externally clocked shift-out still completes on the VIA's own timer).
+void m68k_board_sr_ignored(void *context, uint32_t byte);
 
 // Shared IRQ callbacks: route the SCC / VIA1 / VIA2 interrupt line to the
 // CPU IPL via m68k_board_update_ipl.  Identical across se30/iicx/iix, and

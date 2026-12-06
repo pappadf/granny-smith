@@ -96,6 +96,14 @@ static void irq_sink(void *ctx, bool active) {
     (void)ctx, (void)active;
 }
 
+// An SCC with its interrupt connected to irq_sink
+static scc_t *new_scc(struct scheduler *sched) {
+    scc_t *scc = scc_init(sched);
+    if (scc)
+        line_connect(scc_irq(scc), irq_sink, NULL, NULL);
+    return scc;
+}
+
 #define CH_B_CTL 0 // Mac decode: +0 bCtl, +2 aCtl, +4 bData, +6 aData
 #define CH_A_CTL 2
 
@@ -131,7 +139,7 @@ static void raise_tx_pending(scc_t *scc, uint32_t ctl) {
 }
 
 static scc_t *make(void) {
-    scc_t *scc = scc_init(NULL, irq_sink, NULL);
+    scc_t *scc = new_scc(NULL);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_A_CTL, 2, VEC); // WR2 is shared; channel A is where drivers write it
     return scc;
@@ -179,7 +187,7 @@ TEST(test_channel_a_tx_status_differs) {
 // A vector with bits set in D7/D6 used to abort the emulator on the first
 // RR2B read.  Nothing about those bits is special.
 TEST(test_high_vector_is_not_fatal) {
-    scc_t *scc = scc_init(NULL, irq_sink, NULL);
+    scc_t *scc = new_scc(NULL);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_A_CTL, 2, 0xC0);
     ASSERT_EQ_INT(0xC0 | 0x06, rd(scc, CH_B_CTL, 2));

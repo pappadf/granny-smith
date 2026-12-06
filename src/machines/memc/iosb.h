@@ -30,6 +30,7 @@
 #define GS_MACHINES_MEMC_IOSB_H
 
 #include "checkpoint.h"
+#include "line.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -45,20 +46,18 @@ struct via;
 // it by number; its window is register 13's $200 slot of the VIA2 window).
 #define IOSB_VIA2_IFR_REG 13u
 
-typedef bool (*iosb_dreq_fn)(void *context);
-
 typedef struct iosb {
     uint8_t regs[IOSB_REG_COUNT][2]; // two byte lanes per register ($n00, $n01)
-    // The 53C96 DREQ source that VIA2 IFR bit 0 presents.
-    iosb_dreq_fn dreq;
-    void *dreq_ctx;
+    // The 53C96 DREQ that VIA2 IFR bit 0 presents (a pulled line; iosb_dreq).
+    const line_t *dreq;
 } iosb_t;
 
 // Power-on state: `bus_33mhz` selects the bus-clock bit's reset value.
 void iosb_init(iosb_t *iosb, bool bus_33mhz);
 
-// Wire the SCSI DREQ that VIA2 IFR bit 0 shows.
-void iosb_set_dreq(iosb_t *iosb, iosb_dreq_fn fn, void *context);
+// The input VIA2 IFR bit 0 shows: the slot for the 53C96's DREQ line
+// (scsi_53c96_dreq_line); unconnected, it reads low.
+const line_t **iosb_dreq(iosb_t *iosb);
 
 // Configuration registers, as board_io handler rows (window offset 0-$1FFF).
 uint8_t iosb_reg_read(iosb_t *iosb, uint32_t win_off);
@@ -68,7 +67,7 @@ void iosb_reg_write(iosb_t *iosb, uint32_t win_off, uint8_t value);
 uint8_t iosb_via2_ifr(const iosb_t *iosb, uint8_t ifr);
 
 // The IOSB as the build engine makes it (machine_build.h): its node's block
-// is the register file; the board wires the DREQ (iosb_set_dreq).
+// is the register file; the board connects the DREQ (iosb_dreq).
 typedef struct iosb_params {
     bool bus_33mhz; // the bus-clock bit's reset value
 } iosb_params_t;

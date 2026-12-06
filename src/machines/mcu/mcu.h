@@ -109,9 +109,10 @@ typedef struct mcu_board_desc {
 // Per-machine hooks + data, named by hw_profile_t.board.
 typedef struct mcu_board {
     const mcu_board_desc_t *desc;
-    void (*via1_output)(void *context, uint8_t port, uint8_t value);
-    void (*via1_shift_out)(void *context, uint8_t byte);
-    void (*via2_output)(void *context, uint8_t port, uint8_t value);
+    // VIA1's port receivers (NULL: unconnected -- the towers' VIA1 is
+    // Caboose's, connected by their `wire`)
+    void (*via1_pa)(void *context, uint8_t level, uint8_t changed);
+    void (*via1_pb)(void *context, uint8_t level, uint8_t changed);
     // A tower (Q900/Q950): the external SCSI bus with its second 53C96, the
     // Caboose, and the SCC and SWIM behind their IOPs (the SWIM IOP drives
     // ADB); else the Q700's direct chips and VIA ADB transceiver.

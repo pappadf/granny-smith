@@ -25,7 +25,7 @@ typedef struct mouse mouse_t;
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
-mouse_t *mouse_init(struct scheduler *scheduler, scc_t *scc, via_t *restrict via);
+mouse_t *mouse_init(struct scheduler *scheduler);
 // Load a saved mouse over one as built.
 void mouse_load(mouse_t *mouse, checkpoint_t *checkpoint);
 
@@ -101,9 +101,17 @@ struct object;
 struct object *mouse_attach_object(mouse_t *mouse, struct object *parent, const char *name);
 
 // The quadrature mouse as the build engine makes it (machine_build.h); the
-// board connects it to the SCC and the VIA it signals.
+// board connects its outputs.
 struct class_desc;
 extern const struct class_desc mouse_object_class;
-void mouse_set_ports(mouse_t *mouse, scc_t *scc, via_t *via);
+
+// Its outputs, each driven on every edge: X1 and Y1 (on the Plus, the SCC's
+// DCD A and DCD B: scc_dcd_in), the quadrature bits X2 and Y2 (VIA1 PB4 and
+// PB5) and /SW, the button, low while pressed (VIA1 PB3).
+line_t *mouse_x1(mouse_t *m);
+line_t *mouse_y1(mouse_t *m);
+line_t *mouse_x2(mouse_t *m);
+line_t *mouse_y2(mouse_t *m);
+line_t *mouse_sw(mouse_t *m);
 
 #endif // MOUSE_H

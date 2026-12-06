@@ -247,8 +247,9 @@ static void on_irq(void *ctx, bool level) {
     (void)ctx;
     s_line = level ? 1 : 0;
 }
-static void on_kick(void *ctx) {
+static void on_kick(void *ctx, uint32_t word) {
     (void)ctx;
+    (void)word;
     s_kicks++;
 }
 
@@ -266,8 +267,8 @@ static void setup(void) {
     ASSERT_TRUE(s_bus != NULL);
     scsi_add_device(s_bus, CD_ID, "GS", "CD-ROM", "1.0", &s_cd_img, scsi_dev_cdrom, 2048, true);
     ata_channel_init(&s_ch, 0);
-    ata_set_irq(&s_ch, on_irq, NULL);
-    ata_set_dma_kick(&s_ch, on_kick, NULL);
+    line_connect(ata_irq(&s_ch), on_irq, NULL, NULL);
+    pulse_connect(ata_dma_kick(&s_ch), on_kick, NULL);
     ata_set_atapi_bus(&s_ch, s_bus);
     ASSERT_TRUE(ata_attach_hd(&s_ch, 0, &s_hd_img));
     ASSERT_TRUE(ata_attach_atapi(&s_ch, 1, CD_ID));
@@ -671,7 +672,7 @@ TEST(a_checkpoint_mid_read_resumes_the_stream) {
     ata_checkpoint_save(&s_ch, NULL);
     ata_channel_free(&s_ch);
     ata_channel_init(&s_ch, 0);
-    ata_set_irq(&s_ch, on_irq, NULL);
+    line_connect(ata_irq(&s_ch), on_irq, NULL, NULL);
     ata_set_atapi_bus(&s_ch, s_bus);
     s_ch.img[0] = &s_hd_img; // the disk a restore hands the unit (its image node's)
     ata_checkpoint_restore(&s_ch, NULL);
@@ -685,7 +686,7 @@ TEST(a_checkpoint_mid_read_resumes_the_stream) {
 static void restore_fresh_holding(image_t *disk) {
     ata_channel_free(&s_ch);
     ata_channel_init(&s_ch, 0);
-    ata_set_irq(&s_ch, on_irq, NULL);
+    line_connect(ata_irq(&s_ch), on_irq, NULL, NULL);
     ata_set_atapi_bus(&s_ch, s_bus);
     s_ch.img[0] = disk;
     s_cp_error = false;

@@ -155,7 +155,8 @@ static void av_enet_rx_event(void *source, uint64_t data) {
         enet_arm(e, av_enet_rx_event, wire_ns(next));
 }
 
-void av_enet_dma_touch(void *ctx) {
+void av_enet_dma_touch(void *ctx, uint32_t chan) {
+    (void)chan;
     config_t *cfg = (config_t *)ctx;
     av_state_t *st = av_st(cfg);
     av_enet_t *e = st ? st->enet : NULL;
@@ -255,7 +256,8 @@ av_enet_t *av_enet_init(config_t *cfg) {
         free(e);
         return NULL;
     }
-    mace_set_irq(e->mace, enet_irq, e);
+    // The MACE is this object's own part: its interrupt is joined here
+    line_connect(mace_irq(e->mace), enet_irq, e, NULL);
     static const mace_ops_t ops = {.wire_tx = enet_wire_tx, .rx_ready = enet_rx_ready, .tx_ready = enet_tx_ready};
     mace_set_ops(e->mace, &ops, e);
     // Registered at construction, before a checkpoint's event queue replays.
@@ -266,7 +268,7 @@ av_enet_t *av_enet_init(config_t *cfg) {
 
 void av_enet_connect(av_enet_t *e, av_psc_t *psc, atalk_conn_t *atalk) {
     e->psc = psc;
-    av_psc_set_enet_touch_hook(psc, av_enet_dma_touch, e->cfg);
+    pulse_connect(av_psc_enet_touch(psc), av_enet_dma_touch, e->cfg);
     e->atalk = atalk;
     if (atalk)
         atalk_conn_attach_ether(atalk, enet_wire_rx, e);

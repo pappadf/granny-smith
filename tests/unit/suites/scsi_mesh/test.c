@@ -230,8 +230,9 @@ static void on_irq(void *ctx, bool level) {
     (void)ctx;
     s_irq_level = level ? 1 : 0;
 }
-static void on_kick(void *ctx) {
+static void on_kick(void *ctx, uint32_t word) {
     (void)ctx;
+    (void)word;
     s_dbdma_kicks++;
 }
 
@@ -247,7 +248,7 @@ static void setup(void) {
     ASSERT_TRUE(s_m != NULL);
     mesh_attach_bus(s_m, s_bus);
     line_connect(mesh_irq_line(s_m), on_irq, NULL, NULL);
-    mesh_set_dbdma_kick(s_m, on_kick, NULL);
+    pulse_connect(mesh_dbdma_kick(s_m), on_kick, NULL);
     mesh_reset(s_m);
 }
 
@@ -325,7 +326,7 @@ TEST(dataout_without_dma_stops_when_the_target_leaves_data_out) {
 // all.  The buggy form falls through to pump_in and retires the command.
 TEST(datain_with_dma_never_pumps_the_fifo) {
     setup();
-    mesh_set_dbdma_kick(s_m, NULL, NULL); // no channel attached
+    pulse_connect(mesh_dbdma_kick(s_m), NULL, NULL); // no channel attached
     wr(R_DEST_ID, TARGET);
     wr(R_SEQUENCE, SEQ_SELECT);
     ASSERT_TRUE(s_m->connected);
@@ -438,7 +439,7 @@ TEST(reset_clears_state_but_keeps_the_wiring) {
     // Still wired: the bus, the interrupt line and the DMA channel.
     ASSERT_TRUE(s_m->bus == s_bus);
     ASSERT_TRUE(s_m->irq.on_change == on_irq);
-    ASSERT_TRUE(s_m->dbdma_kick == on_kick);
+    ASSERT_TRUE(s_m->dbdma_kick.fn == on_kick);
 
     // ...and it still works afterwards.
     wr(R_DEST_ID, TARGET);

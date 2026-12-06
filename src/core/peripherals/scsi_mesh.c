@@ -144,8 +144,7 @@ static void mesh_update_irq(mesh_t *m) {
     line_set(&m->irq, (m->interrupt & m->intr_mask) != 0);
     // The interrupt bits are also the channel-10 DBDMA s-bits
     // (mesh_dbdma_s_bits): a channel held by a WAIT on them re-evaluates.
-    if (m->dbdma_status_kick)
-        m->dbdma_status_kick(m->dbdma_ctx);
+    pulse_fire(&m->dbdma_status_kick, 0);
 }
 
 // Channel-10 DBDMA device status (s7..s0): s7 = no error, s6 = no
@@ -411,8 +410,7 @@ static void mesh_pump_event(void *source, uint64_t data) {
     mesh_t *m = (mesh_t *)source;
     if (!m->active_dma || m->remaining == 0)
         return; // transfer finished: the pump stops with it
-    if (m->dbdma_kick)
-        m->dbdma_kick(m->dbdma_ctx);
+    pulse_fire(&m->dbdma_kick, 0);
     if (m->active_dma && m->remaining > 0)
         scheduler_new_cpu_event(m->sched, &mesh_pump_event, m, 0, 0, (uint64_t)MESH_DMA_PUMP_NS);
 }
@@ -578,15 +576,14 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
             // Data flows through the channel-10 port; wake a program
             // that stalled waiting for the device to arm, then keep it
             // moving at the bus's pace.
-            if (m->dbdma_kick)
-                m->dbdma_kick(m->dbdma_ctx);
+            pulse_fire(&m->dbdma_kick, 0);
             mesh_pump_arm(m);
         } else {
             pump_out(m); // consume whatever is already in the FIFO
             // A DMA-mode message-out/command takes its bytes from channel
             // 10 (mesh_port_out): wake an OUTPUT already waiting on us.
-            if (dma && m->active && m->dbdma_kick)
-                m->dbdma_kick(m->dbdma_ctx);
+            if (dma && m->active)
+                pulse_fire(&m->dbdma_kick, 0);
         }
         return;
 
@@ -603,8 +600,7 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
         if (dma) {
             // Data flows through the channel-10 port; the machine owns the
             // engine, so ask it to run, then keep it moving at the bus's pace.
-            if (m->dbdma_kick)
-                m->dbdma_kick(m->dbdma_ctx);
+            pulse_fire(&m->dbdma_kick, 0);
             mesh_pump_arm(m);
         } else {
             pump_in(m);
@@ -1078,15 +1074,10 @@ line_t *mesh_irq_line(mesh_t *m) {
     return m ? &m->irq : NULL;
 }
 
-void mesh_set_dbdma_kick(mesh_t *m, mesh_dbdma_kick_cb cb, void *ctx) {
-    if (!m)
-        return;
-    m->dbdma_kick = cb;
-    m->dbdma_ctx = ctx;
+pulse_t *mesh_dbdma_kick(mesh_t *m) {
+    return &m->dbdma_kick;
 }
 
-void mesh_set_dbdma_status_kick(mesh_t *m, mesh_dbdma_kick_cb cb) {
-    if (!m)
-        return;
-    m->dbdma_status_kick = cb;
+pulse_t *mesh_dbdma_status_kick(mesh_t *m) {
+    return &m->dbdma_status_kick;
 }

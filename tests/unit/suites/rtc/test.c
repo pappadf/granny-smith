@@ -42,27 +42,8 @@
 #include <string.h>
 #include <time.h>
 
-// The RTC drives VIA1 for its one-second interrupt (CA2) and the transceiver
-// handshake.  This suite constructs the chip with no VIA (rtc_set_via is never
-// called), so these are never reached with a live object — they exist only to
-// satisfy the link.  Keeping them here rather than linking the real via.c
-// keeps the suite's surface to the one module under test.
-void via_input(struct via *via, int port, int pin, bool value);
-void via_input_c(struct via *via, int port, int c, bool value);
-
-void via_input(struct via *via, int port, int pin, bool value) {
-    (void)via;
-    (void)port;
-    (void)pin;
-    (void)value;
-}
-
-void via_input_c(struct via *via, int port, int c, bool value) {
-    (void)via;
-    (void)port;
-    (void)c;
-    (void)value;
-}
+// The RTC's data pin and 1 Hz output are lines and pulses (rtc_data,
+// rtc_one_hz); this suite leaves them unconnected, a no-op.
 
 // Likewise the scheduler: rtc_init arms a one-second tick and rtc_delete
 // forgets its source.  This suite drives the serial interface directly and

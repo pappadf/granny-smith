@@ -40,7 +40,8 @@ void iicx_set_rom_overlay(struct config *cfg, bool overlay);
 // I/O dispatch is the shared GLUE dispatcher (glue_io.c).
 
 // VIA1 callbacks — identical between IIcx and IIx (no PA6 buffer-select).
-void iicx_via1_output(void *context, uint8_t port, uint8_t output);
+void iicx_via1_pa(void *context, uint8_t output, uint8_t changed);
+void iicx_via1_pb(void *context, uint8_t output, uint8_t changed);
 
 // SCC IRQ (identical).
 

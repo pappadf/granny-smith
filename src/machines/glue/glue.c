@@ -274,34 +274,23 @@ static void glue_connect(struct object *self, config_t *cfg) {
     (void)self;
     const glue_board_t *board = (const glue_board_t *)cfg->machine->board;
     m68k_board_core_connect(cfg, &glue(cfg)->core,
-                            &(m68k_board_wiring_t){.via1_output = board->via1_output,
-                                                   .via1_shift_out = board->via1_shift_out,
-                                                   .via2_output = board->via2_output,
-                                                   .via2_shift_out = board->via2_shift_out});
+                            &(m68k_board_wiring_t){.via1_pa = board->via1_pa,
+                                                   .via1_pb = board->via1_pb,
+                                                   .via2_pa = board->via2_pa,
+                                                   .via2_pb = board->via2_pb,
+                                                   .via2_sr = m68k_board_sr_ignored});
     glue_t *g = glue(cfg);
     // The 5380's /IRQ and /DRQ are VIA2's CB2 and CA2, active low
     line_connect(ncr5380_irq_line(g->scsi), glue_scsi_irq, cfg, NULL);
     line_connect(ncr5380_drq_line(g->scsi), glue_scsi_drq, cfg, NULL);
-    asc_set_via(g->asc, g->core.via2);
-    rtc_set_via(g->core.rtc, g->core.via1);
-    adb_set_via(g->adb, g->core.via1);
+    // The ASC's interrupt is VIA2's CB1, active low
+    line_connect(asc_irq(g->asc), via_ctl_in_low, via_ctl(g->core.via2, 1, 0), NULL);
+    machine_connect_rtc_via1(g->core.rtc, g->core.via1);
+    machine_connect_adb_via1(g->adb, g->core.via1);
     g->board->slot_check = (slot_irq_check_t){.via2 = &g->core.via2, .mask = &g->board->slot_pa_mask};
     consistency_add_check(cfg, slot_irq_consistent, &g->board->slot_check, "GLUE /SLOTIRQ mask vs VIA2 port A");
     // Initialise IRQ/IPL only for cold boot; on restore, devices re-assert
     machine_irq_cold_reset(cfg);
-}
-
-// A VIA output the board does not observe.
-void glue_via_output_ignored(void *context, uint8_t port, uint8_t output) {
-    (void)context;
-    (void)port;
-    (void)output;
-}
-
-// A VIA shift-out the board does not observe.
-void glue_via_shift_out_ignored(void *context, uint8_t byte) {
-    (void)context;
-    (void)byte;
 }
 
 // substrate.nubus_slot_irq (GLUE): each NuBus slot's /NMRQ line maps to a VIA2

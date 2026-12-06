@@ -133,8 +133,6 @@ bool av_ram_banks(const av_board_desc_t *desc, uint32_t ram, uint32_t size[AV_YM
 // Per-machine hooks + data, named by hw_profile_t.board.
 typedef struct av_board {
     const av_board_desc_t *desc;
-    void (*via1_output)(void *context, uint8_t port, uint8_t value);
-    void (*via1_shift_out)(void *context, uint8_t byte);
 } av_board_t;
 
 // Unified AV-family machine state.
@@ -186,11 +184,6 @@ extern const builtin_video_desc_t av_builtin_video_q660av;
 // AV I/O window table (exposed for the address-map unit test).
 extern const board_io_range_t av_io_ranges[];
 
-// Shared VIA1 callbacks (identical wiring on both boards): port-B output and
-// SR shift-out carry the Cuda handshake.
-void av_via1_output(void *context, uint8_t port, uint8_t value);
-void av_via1_shift_out(void *context, uint8_t byte);
-
 // Set/clear an IRQ source bit and re-derive the CPU IPL through the family
 // routing table (highest active source wins).
 void av_update_ipl(config_t *cfg, int source, bool active);
@@ -226,7 +219,7 @@ void av_new_age_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t va
 // Wake the PSC SCSI bus-master pump.  It stops re-arming itself when the
 // channel goes idle, so the guest programming that channel (psc.c) starts it
 // again.
-void av_scsi_pump_arm(void *ctx); // an av_psc_chan_touch_fn
-void av_scc_dma_arm(void *ctx); // an av_psc_chan_touch_fn
+void av_scsi_pump_arm(void *ctx, uint32_t chan); // av_psc_scsi_touch's receiver
+void av_scc_dma_arm(void *ctx, uint32_t chan); // av_psc_scc_touch's receiver
 
 #endif // GS_MACHINES_AV_H

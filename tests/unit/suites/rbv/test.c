@@ -11,7 +11,7 @@
 //     "any enabled interrupt pending", IER bit 7 reading 0, and the
 //     VIA-spaced register aliases (Rv2IFR $1A03 / Rv2IER $1C13).
 //  2. The full ASC→RBV interrupt chain as wired on the IIci/IIsi:
-//     FIFO half-empty crossing → asc_set_irq_handler sink →
+//     FIFO half-empty crossing → the asc_irq line's receiver →
 //     rbv_set_snd_irq (RvIFR bit 4) → combined machine IRQ; reading the
 //     ASC's ascFifoInt clears the flags and releases the chain.
 
@@ -186,7 +186,7 @@ static void fresh_rbv(void) {
     g_irq_state = false;
     g_rbv = rbv_init(RBV_VARIANT_IICI, 6);
     ASSERT_TRUE(g_rbv != NULL);
-    rbv_set_irq_callback(g_rbv, machine_irq, NULL);
+    line_connect(rbv_irq(g_rbv), machine_irq, NULL, NULL);
 }
 
 // ============================================================================
@@ -258,7 +258,7 @@ TEST(test_asc_to_rbv_chain) {
     s_cb = NULL;
     asc_t *asc = asc_init((scheduler_t *)0x1);
     ASSERT_TRUE(asc != NULL);
-    asc_set_irq_handler(asc, asc_to_rbv, g_rbv);
+    line_connect(asc_irq(asc), asc_to_rbv, g_rbv, NULL);
 
     // FIFO mode; fill channel A to the half threshold
     asc_reg_port.write(asc, R_MODE, 1);

@@ -27,6 +27,7 @@
 
 #include "checkpoint.h"
 #include "common.h"
+#include "line.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -38,13 +39,13 @@ typedef struct lisa_fdc lisa_fdc_t;
 
 // Raised/cleared when the controller asserts FDIR (drive interrupt request).
 // The machine wires this to VIA1 PB4 (and, if it chooses, IPL 1).
-typedef void (*lisa_fdc_fdir_fn)(void *ctx, bool asserted);
 
 // === Lifecycle =============================================================
 
-lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx);
-// Connect the FDIR line (lisa_fdc_init's fdir_cb/fdir_ctx) once the board is built.
-void lisa_fdc_set_fdir(lisa_fdc_t *fdc, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx);
+lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler);
+// The FDIR line (VIA1 PB4 and the level-1 interrupt), true = asserted: a
+// computed line whose receiver hears every set; the board connects it.
+line_t *lisa_fdc_fdir(lisa_fdc_t *fdc);
 // A restore, before the blocks load: the diskette the drive held (its image
 // node's, image_node_ops_t.hold), reattached by the load.
 struct image;

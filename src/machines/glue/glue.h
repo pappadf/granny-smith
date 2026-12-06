@@ -110,15 +110,19 @@ void glue_memory_layout(config_t *cfg, const m68k_board_desc_t *desc);
 typedef struct glue_board {
     const m68k_board_desc_t *desc; // hardware data (rom window, io map, slots, bus-error)
 
-    void (*via1_output)(void *context, uint8_t port, uint8_t value);
-    // VIA1 shift-out routing, NULL on every ADB board (here, the MDU's and the
-    // MCU's): adb.c reads the VIA's shift register directly at each port-B ST
-    // transition, because in mode 7 the ADB transceiver clocks the shift, not
-    // the VIA's internal timer, and the ROM's SR writes during interrupt
-    // handling fire the callback spuriously (BUG-004).  via.c tolerates NULL.
-    void (*via1_shift_out)(void *context, uint8_t byte);
-    void (*via2_output)(void *context, uint8_t port, uint8_t value);
-    void (*via2_shift_out)(void *context, uint8_t byte);
+    // The receivers of the VIAs' ports (m68k_board_wiring_t; NULL: a port
+    // the board does not observe).  VIA1's shift register is connected to
+    // nothing on every ADB board (here, the MDU's and the MCU's): adb.c reads
+    // the VIA's shift register directly at each port-B ST transition,
+    // because in mode 7 the ADB transceiver clocks the shift, not the VIA's
+    // internal timer, and the ROM's SR writes during interrupt handling would
+    // fire it spuriously (BUG-004).  VIA2's goes to a receiver that ignores
+    // it (m68k_board_sr_ignored): with nothing on the far end a mode-7
+    // shift-out times differently (via.c).
+    void (*via1_pa)(void *context, uint8_t level, uint8_t changed);
+    void (*via1_pb)(void *context, uint8_t level, uint8_t changed);
+    void (*via2_pa)(void *context, uint8_t level, uint8_t changed);
+    void (*via2_pb)(void *context, uint8_t level, uint8_t changed);
 
     void (*setup_id)(config_t *cfg); // machine-ID strap + VIA2 idle lines
 
@@ -148,12 +152,6 @@ extern const machine_substrate_t glue_substrate;
 // here take (SE/30, IIcx, IIx profiles).
 #define GLUE_RAM_DEFAULT 0x800000u // 8 MB
 #define GLUE_RAM_MAX     0x8000000u // 128 MB
-
-// VIA callbacks for a pin set the board does not observe: VIA2 output on
-// the SE/30 and IIx, VIA2 shift-out on all three (via_init takes a function,
-// and a NULL shift-out changes mode-7 timing -- see via.c).
-void glue_via_output_ignored(void *context, uint8_t port, uint8_t output);
-void glue_via_shift_out_ignored(void *context, uint8_t byte);
 
 // substrate.nubus_slot_irq for the GLUE family: each slot's /NMRQ is a VIA2
 // port-A bit (active-low; slot $9→PA0 .. $E→PA5), and the umbrella OR-line edge

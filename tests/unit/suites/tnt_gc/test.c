@@ -291,8 +291,8 @@ static void mem_write(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len
 }
 
 // Channel completion -> Grand Central event pulse (the tnt.c wiring).
-static void dbdma_irq(void *ctx, int chan) {
-    tnt_gc_pulse_event((config_t *)ctx, chan);
+static void gc_dbdma_irq(void *ctx, uint32_t chan) {
+    tnt_gc_pulse_event((config_t *)ctx, (int)chan);
 }
 
 static void fixture(void) {
@@ -310,8 +310,8 @@ static void fixture(void) {
         dbdma_delete(s_st.dbdma);
     s_st.dbdma = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
     static const dma_mem_port_t port = {.read_block = mem_read, .write_block = mem_write};
-    dbdma_set_memory_port(s_st.dbdma, &port);
-    dbdma_set_irq_hook(s_st.dbdma, dbdma_irq, &s_cfg);
+    *dbdma_mem(s_st.dbdma) = port;
+    pulse_connect(dbdma_irq(s_st.dbdma), gc_dbdma_irq, &s_cfg);
     memset(s_mem, 0, sizeof(s_mem));
     tnt_gc_init(&s_cfg);
     tnt_gc_io_bind(&s_cfg); // the island byte decode (the machine does this once at construction)

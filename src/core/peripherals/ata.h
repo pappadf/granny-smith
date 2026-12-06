@@ -17,7 +17,7 @@
 #ifndef GS_CORE_PERIPHERALS_ATA_H
 #define GS_CORE_PERIPHERALS_ATA_H
 
-#include "irq_line.h"
+#include "line.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -60,9 +60,6 @@ typedef enum ata_dev_kind {
     ATA_DEV_HD, // ATA hard disk (image layer, 512-byte sectors)
     ATA_DEV_ATAPI, // ATAPI CD-ROM (a device on the channel's SCSI back end)
 } ata_dev_kind_t;
-
-typedef irq_fn ata_irq_fn;
-typedef void (*ata_dma_kick_fn)(void *ctx);
 
 // One device on the channel.  Each device holds its own copy of the task
 // file: a host write reaches both, but status, error and the signature
@@ -118,9 +115,8 @@ typedef struct ata_channel {
     uint8_t *atapi_resp; // the whole response of the current PACKET command
     struct image *img[2]; // HD media
     struct scsi *atapi_bus; // the ATAPI devices' back end (shared, may be NULL)
-    irq_line_t irq; // INTRQ out (its level saved after the prefix)
-    ata_dma_kick_fn dma_kick;
-    void *dma_ctx;
+    line_t irq; // INTRQ out (its level saved after the prefix)
+    pulse_t dma_kick; // the DMA channel's kick: the device has room or bytes (ata_dma_kick)
     int index; // channel number, for logs
 } ata_channel_t;
 
@@ -128,8 +124,8 @@ typedef struct ata_channel {
 void ata_channel_init(ata_channel_t *ch, int index);
 void ata_channel_free(ata_channel_t *ch);
 
-void ata_set_irq(ata_channel_t *ch, ata_irq_fn fn, void *ctx);
-void ata_set_dma_kick(ata_channel_t *ch, ata_dma_kick_fn fn, void *ctx);
+line_t *ata_irq(ata_channel_t *ch); // the interrupt output, active high (line.h)
+pulse_t *ata_dma_kick(ata_channel_t *ch); // the DMA channel's kick (line.h)
 // The ATAPI back end: a CD-ROM at SCSI id index * 2 + device on `bus` is
 // that device of this channel, picked up on the next register access.
 void ata_set_atapi_bus(ata_channel_t *ch, struct scsi *bus);

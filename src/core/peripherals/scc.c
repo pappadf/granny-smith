@@ -161,9 +161,9 @@ struct scc {
 
     struct scheduler *scheduler;
 
-    // Per-instance IRQ callback routing
-    scc_irq_fn irq_cb;
-    void *cb_context;
+    // The interrupt output (scc_irq): a computed line, its level the
+    // enabled RR3 sources with WR9 MIE
+    line_t irq;
 
     // Where the guest's LocalTalk frames go (scc_set_frame_sink)
     scc_frame_fn frame_sink;
@@ -493,18 +493,21 @@ unsigned scc_irq_channels(const scc_t *scc) {
            (req & (RR3_CHANNEL_B_EXT | RR3_CHANNEL_B_TX | RR3_CHANNEL_B_RX) ? 2u : 0u);
 }
 
+// The interrupt line's level: an enabled RR3 source with WR9 MIE set
+static bool irq_level(void *drv) {
+    scc_t *scc = drv;
+    uint8_t requesting = (uint8_t)(rr3_enabled(scc, 0) | rr3_enabled(scc, 1));
+    return requesting && (scc->ch[0].wr[9] & WR9_MIE);
+}
+
 // Update the interrupt request lines based on pending SCC interrupts
 static void update_irqs(scc_t *scc) {
-    uint8_t requesting = (uint8_t)(rr3_enabled(scc, 0) | rr3_enabled(scc, 1));
-    bool should_fire = requesting && (scc->ch[0].wr[9] & WR9_MIE);
-    LOG(4, "update_irqs: rr3=0x%02X enabled=0x%02X wr9=0x%02X MIE=%d -> %s", scc->ch[0].rr[3], requesting,
-        scc->ch[0].wr[9], !!(scc->ch[0].wr[9] & WR9_MIE), should_fire ? "FIRE" : "clear");
-    // Called unconditionally, not only on a change: several consumers drop
-    // calls that arrive before their own state exists (tnt/gossamer) or fold
-    // the level into shared IPL bookkeeping, so a repeat call is what keeps
-    // them in step.  Each call is a couple of bit tests on our side.
-    if (scc->irq_cb)
-        scc->irq_cb(scc->cb_context, should_fire); // none until the board connects it
+    LOG(4, "update_irqs: rr3=0x%02X wr9=0x%02X MIE=%d -> %s", scc->ch[0].rr[3], scc->ch[0].wr[9],
+        !!(scc->ch[0].wr[9] & WR9_MIE), irq_level(scc) ? "FIRE" : "clear");
+    // The receiver hears every recompute, not only a change: the boards fold
+    // the level into shared IPL bookkeeping, and a repeat is what keeps them
+    // in step.  Each call is a couple of bit tests on our side.
+    line_notify(&scc->irq);
 }
 
 // Check for incoming SDLC frames and move them to the receive buffer
@@ -1662,6 +1665,11 @@ static void update_loopback_signals(scc_t *scc, int ch) {
     }
 }
 
+void scc_dcd_in(void *rx, bool level) {
+    scc_port_rx_t *r = rx;
+    scc_dcd(r->scc, r->ch, level);
+}
+
 void scc_dcd(scc_t *restrict scc, unsigned int ch, unsigned int dcd) {
     // `ch` indexes scc->ch[2] from machine glue, so it is checked the way
     // scc_dma_tx_complete checks the same parameter, not asserted.  `dcd`
@@ -1790,7 +1798,7 @@ static void scc_port_write(void *chip, unsigned reg, uint8_t value) {
 }
 const reg_port8_t scc_reg_port = {.read = scc_port_read, .write = scc_port_write};
 
-scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context) {
+scc_t *scc_init(struct scheduler *scheduler) {
     scc_t *scc = (scc_t *)malloc(sizeof(scc_t));
 
     if (scc == NULL)
@@ -1799,8 +1807,7 @@ scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context
     memset(scc, 0, sizeof(scc_t));
 
     scc->scheduler = scheduler;
-    scc->irq_cb = irq_cb;
-    scc->cb_context = cb_context;
+    scc->irq = (line_t){.compute = irq_level, .drv = scc}; // unconnected until the board connects it
 
     scc->pclk_hz = 0;
     scc->rtxc_hz = 0;
@@ -2390,11 +2397,11 @@ static const object_life_t scc_class_life = {
     .save = scc_class_life_save, .load = scc_class_life_load, .reset = scc_class_life_reset};
 
 // Built by the engine (machine_build.h): its interrupt is connected by the
-// board (scc_set_irq).
+// board (scc_irq).
 static void *scc_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
     (void)params;
-    return scc_init(cfg->scheduler, NULL, NULL);
+    return scc_init(cfg->scheduler);
 }
 static void scc_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
@@ -2417,9 +2424,6 @@ struct object *scc_object(scc_t *self) {
     return self ? self->object : NULL;
 }
 
-void scc_set_irq(scc_t *scc, scc_irq_fn irq_cb, void *cb_context) {
-    if (!scc)
-        return;
-    scc->irq_cb = irq_cb;
-    scc->cb_context = cb_context;
+line_t *scc_irq(scc_t *scc) {
+    return &scc->irq;
 }

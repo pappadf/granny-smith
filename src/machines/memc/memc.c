@@ -377,30 +377,10 @@ const board_io_range_t memcjr_io_ranges[] = {
 // ============================================================
 // VIA wiring
 // ============================================================
-// The VIA ADB boards take quadra040_via1_output (the Quadra 700 wiring).
-
-// VIA1 outputs of the Cuda boards: PA5 = floppy head select; PB the Cuda
-// handshake (PB3 TREQ in, PB4 BYTEACK, PB5 TIP out).
-static void memc_cuda_via1_output(void *context, uint8_t port, uint8_t output) {
-    memc_state_t *st = memc_st((config_t *)context);
-    if (port == 0) {
-        if (st && st->q.floppy)
-            floppy_set_sel_signal(st->q.floppy, (output & 0x20) != 0);
-    } else if (st) {
-        cuda_via1_port_output(st->cuda, port, output);
-    }
-}
-
-// VIA1 shift register out: a Cuda command byte.
-static void memc_cuda_via1_shift_out(void *context, uint8_t byte) {
-    memc_state_t *st = memc_st((config_t *)context);
-    cuda_via1_shift_input(st ? st->cuda : NULL, byte);
-}
-
-// SCSI DREQ, as VIA2 IFR bit 0 presents it.
-static bool memc_scsi_dreq(void *context) {
-    return scsi_53c96_dreq((scsi_53c96_t *)context);
-}
+// Every board takes quadra040_via1_pa (PA5, the floppy head select).  The
+// VIA ADB boards take quadra040_via1_pb (the Quadra 700 wiring); on the Cuda
+// boards port B is the Cuda handshake (PB3 TREQ in, PB4 BYTEACK, PB5 TIP
+// out) and the shift register its command bytes: the Cuda's.
 
 // ============================================================
 // Video registers through the latch (video_latch)
@@ -629,15 +609,17 @@ static void memc_connect(struct object *self, config_t *cfg) {
     (void)self;
     memc_state_t *st = memc_st(cfg);
     bool cuda = st->cuda != NULL;
-    quadra040_connect(cfg, NULL, cuda ? memc_cuda_via1_output : quadra040_via1_output,
-                      cuda ? memc_cuda_via1_shift_out : NULL, quadra040_via2_output, quadra040_scsi96_irq);
+    quadra040_connect(cfg,
+                      &(m68k_board_wiring_t){.via1_pa = quadra040_via1_pa, .via1_pb = cuda ? NULL : quadra040_via1_pb},
+                      quadra040_scsi96_irq);
     if (cuda) {
-        cuda_connect(st->cuda, st->q.core.via1, st->q.core.rtc);
+        machine_connect_cuda_via1(st->cuda, st->q.core.via1, st->q.core.rtc);
     } else {
-        rtc_set_via(st->q.core.rtc, st->q.core.via1);
-        adb_set_via(st->q.adb, st->q.core.via1);
+        machine_connect_rtc_via1(st->q.core.rtc, st->q.core.via1);
+        machine_connect_adb_via1(st->q.adb, st->q.core.via1);
     }
-    iosb_set_dreq(st->iosb, memc_scsi_dreq, st->q.scsi96);
+    // SCSI DREQ, as VIA2 IFR bit 0 presents it
+    *iosb_dreq(st->iosb) = scsi_53c96_dreq_line(st->q.scsi96);
     machine_irq_cold_reset(cfg);
 }
 

@@ -120,22 +120,16 @@ struct rbv {
     bool irq_active; // last reported combined-interrupt state
     bool power_armed; // soft-power debounce (see RvDataB write handler)
 
-    // --- pointers / callbacks (not checkpointed) ---
-    void (*irq_cb)(void *ctx, bool active);
-    void *irq_ctx;
-    void (*power_cb)(void *ctx);
-    void *power_ctx;
-    void (*mode_cb)(void *ctx, int depth_code);
-    // RvVIDOff (RvMonP bit 6).  A separate seam from mode_cb because blanking
-    // and depth are separate bits the driver sets independently -- it blanks,
-    // reprograms, then unblanks.
-    void (*blank_cb)(void *ctx, bool video_off);
-    void *blank_ctx;
-    void *mode_ctx;
-    void (*exp_cb)(void *ctx, uint8_t value); // RvExp writes (the V8's RAM decode)
-    void *exp_ctx;
-    void (*datab_cb)(void *ctx, uint8_t value); // RvDataB writes (the LC's map select)
-    void *datab_ctx;
+    // --- connections (rbv.h; not checkpointed) ---
+    line_t irq; // the combined interrupt (computed: irq_active)
+    pulse_t power_off; // RvPowerOff's 1 -> 0 edge
+    pulse_t mode; // RvMonP's depth field, on a change (word: the depth code)
+    // RvVIDOff (RvMonP bit 6; computed).  Apart from the depth because
+    // blanking and depth are separate bits the driver sets independently --
+    // it blanks, reprograms, then unblanks.
+    line_t blank;
+    pulse_t exp; // RvExp writes (the V8's RAM decode; word: the value)
+    pulse_t datab; // RvDataB writes (the LC's map select; word: the value)
     struct object *object; // machine.rbv; after the blob, never saved
     rbv_variant_t variant; // a construction parameter, not in the block
 };
@@ -163,8 +157,15 @@ static void rbv_update_irq(rbv_t *rbv) {
     if (active == rbv->irq_active)
         return;
     rbv->irq_active = active;
-    if (rbv->irq_cb)
-        rbv->irq_cb(rbv->irq_ctx, active);
+    line_notify(&rbv->irq);
+}
+
+static bool irq_level(void *drv) {
+    return ((rbv_t *)drv)->irq_active;
+}
+
+static bool blank_level(void *drv) {
+    return (((rbv_t *)drv)->reg_monp & RVMONP_VIDOFF) != 0;
 }
 
 // === Register read ==========================================================
@@ -281,18 +282,15 @@ static void rbv_reg_write(rbv_t *rbv, uint32_t addr, uint8_t value) {
             rbv->power_armed = true;
         } else if (rbv->power_armed && !new_pwr_high) {
             LOG(1, "RBV soft power-off (RvPowerOff = 0)");
-            if (rbv->power_cb)
-                rbv->power_cb(rbv->power_ctx);
+            pulse_fire(&rbv->power_off, 0);
         }
         rbv->reg_datab = value;
-        if (rbv->datab_cb)
-            rbv->datab_cb(rbv->datab_ctx, value);
+        pulse_fire(&rbv->datab, value);
         return;
     }
     case RV_EXP:
         rbv->reg_exp = value;
-        if (rbv->exp_cb)
-            rbv->exp_cb(rbv->exp_ctx, value);
+        pulse_fire(&rbv->exp, value);
         return;
     case RV_SINT:
         // The V8 lineage clears its frame-interrupt latch (bit 6) on a write
@@ -339,11 +337,11 @@ static void rbv_reg_write(rbv_t *rbv, uint32_t addr, uint8_t value) {
         uint8_t new_depth = rbv->reg_monp & RVMONP_DEPTH_MASK;
         LOG(3, "write RvMonP = $%02X (depth=%d vidoff=%d)", rbv->reg_monp, new_depth,
             (rbv->reg_monp & RVMONP_VIDOFF) ? 1 : 0);
-        if (new_depth != old_depth && rbv->mode_cb)
-            rbv->mode_cb(rbv->mode_ctx, new_depth);
+        if (new_depth != old_depth)
+            pulse_fire(&rbv->mode, new_depth);
         bool new_vidoff = (rbv->reg_monp & RVMONP_VIDOFF) != 0;
-        if (new_vidoff != old_vidoff && rbv->blank_cb)
-            rbv->blank_cb(rbv->blank_ctx, new_vidoff);
+        if (new_vidoff != old_vidoff)
+            line_notify(&rbv->blank);
         return;
     }
     case RV_CHPT:
@@ -492,13 +490,16 @@ const class_desc_t rbv_class = {
 };
 
 // The checkpointed plain-data prefix, up to the first host pointer
-CHECKPOINT_PREFIX(rbv_t, irq_cb);
+CHECKPOINT_PREFIX(rbv_t, irq);
 
 rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3) {
     rbv_t *rbv = (rbv_t *)calloc(1, sizeof(*rbv));
     if (!rbv)
         return NULL;
     rbv->variant = variant;
+    // Unconnected until the board connects them (rbv.h)
+    rbv->irq = (line_t){.compute = irq_level, .drv = rbv};
+    rbv->blank = (line_t){.compute = blank_level, .drv = rbv};
     LOG(1, "RBV init (variant=%s)", rbv_variant_name(variant));
 
     // Reset defaults: cache enabled, power on, sound to internal speaker.
@@ -539,10 +540,10 @@ void rbv_reset(rbv_t *rbv) {
     rbv->power_armed = false; // re-arms on the first bit-high, as at power-on
     rbv->slot_pending &= (uint8_t) ~(1u << 6); // RvIRQ0 is a latch inside the RBV
     // The video follows the registers back, the same seams a write drives.
-    if (old_depth != 0 && rbv->mode_cb)
-        rbv->mode_cb(rbv->mode_ctx, 0);
-    if (old_vidoff && rbv->blank_cb)
-        rbv->blank_cb(rbv->blank_ctx, false);
+    if (old_depth != 0)
+        pulse_fire(&rbv->mode, 0);
+    if (old_vidoff)
+        line_notify(&rbv->blank);
     rbv_update_irq(rbv);
     LOG(1, "RBV reset");
 }
@@ -561,38 +562,27 @@ void rbv_checkpoint(rbv_t *rbv, checkpoint_t *cp) {
 
 // === Wiring =================================================================
 
-void rbv_set_irq_callback(rbv_t *rbv, void (*cb)(void *ctx, bool active), void *ctx) {
-    rbv->irq_cb = cb;
-    rbv->irq_ctx = ctx;
+line_t *rbv_irq(rbv_t *rbv) {
+    return &rbv->irq;
 }
-
-void rbv_set_power_off_callback(rbv_t *rbv, void (*cb)(void *ctx), void *ctx) {
-    rbv->power_cb = cb;
-    rbv->power_ctx = ctx;
+pulse_t *rbv_power_off(rbv_t *rbv) {
+    return &rbv->power_off;
 }
-
-void rbv_set_blank_callback(rbv_t *rbv, void (*cb)(void *ctx, bool video_off), void *ctx) {
-    rbv->blank_cb = cb;
-    rbv->blank_ctx = ctx;
+pulse_t *rbv_mode(rbv_t *rbv) {
+    return &rbv->mode;
 }
-
-void rbv_set_mode_callback(rbv_t *rbv, void (*cb)(void *ctx, int depth_code), void *ctx) {
-    rbv->mode_cb = cb;
-    rbv->mode_ctx = ctx;
+line_t *rbv_blank(rbv_t *rbv) {
+    return &rbv->blank;
 }
-
-void rbv_set_exp_callback(rbv_t *rbv, void (*cb)(void *ctx, uint8_t value), void *ctx) {
-    rbv->exp_cb = cb;
-    rbv->exp_ctx = ctx;
+pulse_t *rbv_exp_written(rbv_t *rbv) {
+    return &rbv->exp;
+}
+pulse_t *rbv_datab_written(rbv_t *rbv) {
+    return &rbv->datab;
 }
 
 uint8_t rbv_exp(rbv_t *rbv) {
     return rbv->reg_exp;
-}
-
-void rbv_set_datab_callback(rbv_t *rbv, void (*cb)(void *ctx, uint8_t value), void *ctx) {
-    rbv->datab_cb = cb;
-    rbv->datab_ctx = ctx;
 }
 
 uint8_t rbv_datab(rbv_t *rbv) {

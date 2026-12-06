@@ -28,15 +28,12 @@
 
 #include "checkpoint.h"
 #include "dbdma.h"
-#include "irq_line.h"
+#include "line.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 
 typedef struct bmac bmac_t;
-
-// Cell interrupt (level): STATUS & ~INTDISABLE != 0.
-typedef irq_fn bmac_irq_fn;
 
 // The Rev C beige G3's cell id (its device tree's `cell-id`).
 #define BMAC_CHIPID_HEATHROW 0xB1u
@@ -83,7 +80,8 @@ void bmac_checkpoint(bmac_t *b, checkpoint_t *cp);
 // power-on value; the EEPROM keeps its contents.
 void bmac_reset(bmac_t *b);
 
-void bmac_set_irq(bmac_t *b, bmac_irq_fn fn, void *ctx);
+// The cell interrupt, active high (line.h): STATUS & ~INTDISABLE != 0.
+line_t *bmac_irq(bmac_t *b);
 // Install the transmit and receive ports on `d`'s channels.
 void bmac_attach_dbdma(bmac_t *b, dbdma_t *d, int tx_chan, int rx_chan);
 

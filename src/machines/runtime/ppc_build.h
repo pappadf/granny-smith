@@ -36,13 +36,12 @@ typedef struct ppc_core_opts {
     uint32_t pvr, hid1;
 } ppc_core_opts_t;
 
-// The VIA1 callbacks (Cuda transport) and the SCC IRQ sink of the low-speed
-// step, with the SCC's RTxC clock (PCLK is 15.6672 MHz on every board).
+// The receivers of the SCC's and VIA1's interrupts (their context the
+// config), with the SCC's RTxC clock (PCLK is 15.6672 MHz on every board).
+// VIA1's port B and shift register are Cuda's.
 typedef struct ppc_lowspeed_opts {
     void (*scc_irq)(void *ctx, bool active);
     uint32_t scc_rtxc_hz;
-    void (*via1_output)(void *ctx, uint8_t port, uint8_t value);
-    void (*via1_shift_out)(void *ctx, uint8_t byte);
     void (*via1_irq)(void *ctx, bool active);
 } ppc_lowspeed_opts_t;
 
@@ -80,7 +79,7 @@ void ppc_core_children(struct object_emit *e, const struct machine_build_params 
 void ppc_core_construct(struct config *cfg, struct object *machine, const ppc_core_opts_t *core,
                         const ppc_lowspeed_opts_t *lowspeed, ppc_core_t *out);
 
-// The family connect's share: the SCC's and VIA1's handlers, the Cuda on
+// The family connect's share: the SCC's and VIA1's interrupts, the Cuda on
 // VIA1 keeping the RTC (Mode3Clock tick on: the guest clock lives behind Cuda
 // RdTime/PRAM), and the AppleTalk connection on the SCC's LocalTalk channel
 // with the ImageWriter.

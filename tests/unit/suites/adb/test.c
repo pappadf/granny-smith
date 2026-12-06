@@ -122,11 +122,25 @@ void via_input_sr(via_t *via, uint8_t byte) {
 // The RTC's three lines, which the ROM drives independently of ST.
 #define RTC_BITS 0x07
 
+// The VIA side of the transceiver's link: the mocks above
+static void link_shift_in(void *peer, uint8_t byte) {
+    via_input_sr(peer, byte);
+}
+static uint8_t link_read_sr(void *peer) {
+    return via_read_sr(peer);
+}
+static void link_cancel_shift(void *peer) {
+    via_cancel_pending_shift(peer);
+}
+static const via_sr_link_ops_t test_link = {
+    .shift_in = link_shift_in, .read_sr = link_read_sr, .cancel_shift = link_cancel_shift};
+
 static adb_t *setup(void) {
     s_sr_reads = 0;
     s_sr_value = 0x2C; // Talk R0 to address 2 (the keyboard)
-    adb_t *adb = adb_init((via_t *)1, (struct scheduler *)1);
+    adb_t *adb = adb_init((struct scheduler *)1);
     ASSERT_TRUE(adb != NULL);
+    *adb_host_link(adb) = (via_sr_link_t){.ops = &test_link, .peer = (void *)1};
     return adb;
 }
 
@@ -724,21 +738,22 @@ TEST(test_register_one_needs_the_extended_handler) {
 
 // New data is announced to the transceiver (Cuda, Egret poll on data).
 static int s_hook_calls;
-static void count_hook(void *ctx) {
+static void count_hook(void *ctx, uint32_t word) {
     (void)ctx;
+    (void)word;
     s_hook_calls++;
 }
 
 TEST(test_new_mouse_data_calls_the_data_hook) {
     adb_t *adb = setup();
     s_hook_calls = 0;
-    adb_set_data_hook(adb, count_hook, NULL);
+    pulse_connect(adb_data(adb), count_hook, NULL);
     adb_mouse_move(adb, 0, 0);
     ASSERT_EQ_INT(0, s_hook_calls); // nothing new
     adb_mouse_move(adb, 3, 0);
     ASSERT_EQ_INT(1, s_hook_calls);
     ASSERT_TRUE(adb_has_data(adb));
-    adb_set_data_hook(adb, NULL, NULL);
+    pulse_connect(adb_data(adb), NULL, NULL);
     adb_mouse_move(adb, 3, 0);
     ASSERT_EQ_INT(1, s_hook_calls);
     adb_delete(adb);

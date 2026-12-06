@@ -396,32 +396,19 @@ static uint32_t tnt_dbdma_mem_read1(void *ctx, uint32_t phys, unsigned width) {
 // its completion handler acknowledges again — with a pulse model those
 // acknowledges cleared nothing, the handler never ran after the first
 // program parked, and every sound after the firmware beep was silence.
-static void tnt_dbdma_irq(void *ctx, int chan) {
-    tnt_gc_set_source((config_t *)ctx, chan, true);
+static void tnt_dbdma_irq(void *ctx, uint32_t chan) {
+    tnt_gc_set_source((config_t *)ctx, (int)chan, true);
 }
 
 // ============================================================
 // VIA1 callbacks — Cuda transport (the PDM/AV pattern, third instance)
 // ============================================================
 
-// Port B carries the Cuda handshake (PB3 TREQ in, PB4 BYTEACK out, PB5 TIP
-// out — the classic Cuda bit positions); the SR shift-out is a command byte.
-static void tnt_via1_output(void *context, uint8_t port, uint8_t value) {
-    tnt_state_t *st = tnt_st((config_t *)context);
-    cuda_via1_port_output(st ? st->cuda : NULL, port, value);
-}
-
-static void tnt_via1_shift_out(void *context, uint8_t byte) {
-    tnt_state_t *st = tnt_st((config_t *)context);
-    cuda_via1_shift_input(st ? st->cuda : NULL, byte);
-}
-
 // VIA1 aggregate IRQ -> Grand Central interrupt 18 (level-sensitive; the
 // NanoKernel classifies it to 68k IPL 1).
 static void tnt_via1_irq(void *context, bool active) {
     config_t *cfg = (config_t *)context;
-    if (tnt_st(cfg))
-        tnt_gc_set_source(cfg, TNT_INT_VIA1, active);
+    tnt_gc_set_source(cfg, TNT_INT_VIA1, active);
 }
 
 // SCC chip INT (one line for both channels) -> Grand Central interrupts 15
@@ -429,8 +416,6 @@ static void tnt_via1_irq(void *context, bool active) {
 // RR2B/RR3 exactly as on every other Mac.  Both classify to 68k IPL 4.
 static void tnt_scc_irq(void *context, bool active) {
     config_t *cfg = (config_t *)context;
-    if (!tnt_st(cfg))
-        return;
     tnt_gc_set_source(cfg, TNT_INT_SCCA, active);
     tnt_gc_set_source(cfg, TNT_INT_SCCB, active);
 }
@@ -442,7 +427,8 @@ static void tnt_mesh_irq(void *ctx, bool level) {
     tnt_gc_set_source((config_t *)ctx, TNT_INT_MESH, level);
 }
 
-static void tnt_mesh_dbdma_kick(void *ctx) {
+static void tnt_mesh_dbdma_kick(void *ctx, uint32_t word) {
+    (void)word;
     config_t *cfg = (config_t *)ctx;
     dbdma_kick(tnt_st(cfg)->dbdma, 10);
 }
@@ -450,10 +436,11 @@ static void tnt_mesh_dbdma_kick(void *ctx) {
 // MESH's interrupt bits changed, and with them channel 10's s-bits: a
 // command held by a WAIT on them re-evaluates.  Only a waiting channel is
 // kicked -- a data command's own pacing stays with tnt_mesh_dbdma_kick.
-static void tnt_mesh_dbdma_status(void *ctx) {
+static void tnt_mesh_dbdma_status(void *ctx, uint32_t word) {
+    (void)word;
     config_t *cfg = (config_t *)ctx;
     tnt_state_t *st = tnt_st(cfg);
-    if (st && st->dbdma && dbdma_waiting(st->dbdma, 10))
+    if (dbdma_waiting(st->dbdma, 10))
         dbdma_kick(st->dbdma, 10);
 }
 
@@ -500,7 +487,7 @@ static void tnt_scsi0_port_init(config_t *cfg) {
         .s_bits = tnt_scsi0_port_s_bits,
         .ctx = cfg,
     };
-    dbdma_set_port(tnt_st(cfg)->dbdma, 0, &port);
+    *dbdma_chan_port(tnt_st(cfg)->dbdma, 0) = port;
 }
 
 // Hand each fast/wide controller the bus it drives (the machine's connect).
@@ -864,8 +851,6 @@ static void tnt_place_nodes(config_t *cfg) {
 static const ppc_lowspeed_opts_t tnt_lowspeed = {
     .scc_irq = tnt_scc_irq,
     .scc_rtxc_hz = 3672000,
-    .via1_output = tnt_via1_output,
-    .via1_shift_out = tnt_via1_shift_out,
     .via1_irq = tnt_via1_irq,
 };
 
@@ -1039,16 +1024,7 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
     };
     dma_mem_port_t port = dbdma_port;
     port.ctx = cfg;
-    dbdma_set_memory_port(st->dbdma, &port);
-    dbdma_set_irq_hook(st->dbdma, tnt_dbdma_irq, cfg);
-    tnt_swim3_bind(cfg);
-    tnt_swim3_init(cfg);
-    tnt_scc_dma_init(cfg);
-    if (st->mace)
-        tnt_mace_init(cfg);
-
-    // The AWACS cell's channels 8 and 9
-    tnt_awacs_connect(cfg);
+    *dbdma_mem(st->dbdma) = port;
     if (st->video->register_events)
         st->video->register_events(cfg);
 
@@ -1083,13 +1059,24 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
     // depending on whether the VCI bus seated anything.
     tnt_bandit_claim_memory(cfg);
 
-    // The 53C94's interrupt, and MESH's: its interrupt, its DBDMA kicks and
-    // its channel-10 port.
+    tnt_place_nodes(cfg);
+
+    // Finish: the debugger.
+    cfg->debugger = debug_init();
+    return st;
+}
+
+// The board's connections: the 53C94's and MESH's interrupts, MESH's DBDMA
+// kicks and its channel-10 port, the 53C94's pseudo-DMA port on channel 0,
+// the DBDMA engine's interrupts, the floppy on channel 1, the ESCC's ports,
+// the MACE's and the AWACS cell's channels 8 and 9; the core's.
+static void tnt_connect(struct object *self, config_t *cfg) {
+    tnt_state_t *st = tnt_st(cfg);
     line_connect(scsi_53c96_irq_line(st->scsi96), tnt_scsi96_irq, cfg, NULL);
     if (st->mesh) {
         line_connect(mesh_irq_line(st->mesh), tnt_mesh_irq, cfg, NULL);
-        mesh_set_dbdma_kick(st->mesh, tnt_mesh_dbdma_kick, cfg);
-        mesh_set_dbdma_status_kick(st->mesh, tnt_mesh_dbdma_status);
+        pulse_connect(mesh_dbdma_kick(st->mesh), tnt_mesh_dbdma_kick, cfg);
+        pulse_connect(mesh_dbdma_status_kick(st->mesh), tnt_mesh_dbdma_status, cfg);
         dbdma_port_t mesh_port = {
             .out = mesh_port_out,
             .in = mesh_port_in,
@@ -1101,25 +1088,23 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
             .burst = MESH_DMA_BURST,
             .ctx = st->mesh,
         };
-        dbdma_set_port(st->dbdma, 10, &mesh_port);
+        *dbdma_chan_port(st->dbdma, 10) = mesh_port;
     }
-
     // MESH is a Macintosh-only cell.  The Network Servers deleted it — two
     // 53C825A PCI controllers carry the internal fast/wide buses instead —
     // so the board flag gates construction, the island decode
     // (grand_central.c) and DBDMA channel 10, which simply goes unused
     // there along with TNT_INT_MESH.
     tnt_scsi0_port_init(cfg); // DBDMA ch-0 port (53C94 pdma)
+    pulse_connect(dbdma_irq(st->dbdma), tnt_dbdma_irq, cfg);
+    tnt_swim3_bind(cfg);
+    tnt_swim3_init(cfg);
+    tnt_scc_dma_init(cfg);
+    if (st->mace)
+        tnt_mace_init(cfg);
+    tnt_awacs_connect(cfg);
 
-    tnt_place_nodes(cfg);
-
-    // Finish: the debugger.
-    cfg->debugger = debug_init();
-    return st;
-}
-
-static void tnt_connect(struct object *self, config_t *cfg) {
-    ppc_core_connect(cfg, &tnt_st(cfg)->core, &tnt_lowspeed);
+    ppc_core_connect(cfg, &st->core, &tnt_lowspeed);
     consistency_add_check(cfg, tnt_gc_irq_consistent, cfg, "Grand Central -> CPU external interrupt");
     // Each 53C825A its bus: the Network Servers' two soldered ones the
     // board's, a card in a socket the one declared beside it.

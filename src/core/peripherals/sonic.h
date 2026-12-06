@@ -19,16 +19,12 @@
 
 #include "checkpoint.h"
 #include "dma_mem.h"
-#include "irq_line.h"
+#include "line.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 
 typedef struct sonic sonic_t;
-
-// INT output callback (level; active-high argument — wired active-low to
-// VIA2 PA0 on the Quadras by the machine).
-typedef irq_fn sonic_irq_cb;
 
 // Bus-master memory hooks: SONIC DMAs descriptors and packet data to/from
 // guest-PHYSICAL memory (no IOMMU on this family).  Width is 1, 2, or 4 bytes;
@@ -44,7 +40,9 @@ void sonic_load(sonic_t *s, checkpoint_t *cp);
 void sonic_delete(sonic_t *s);
 void sonic_checkpoint(sonic_t *s, checkpoint_t *cp);
 
-void sonic_set_irq_callback(sonic_t *s, sonic_irq_cb cb, void *context);
+// The INT output, active high (line.h); wired active-low to VIA2 PA0 on the
+// Quadras by the machine.
+line_t *sonic_irq(sonic_t *s);
 void sonic_set_memory_port(sonic_t *s, const dma_mem_port_t *port); // copied; NULL unbinds
 
 // Register file access (reg = RA5..RA0, i.e. the byte offset already

@@ -38,7 +38,7 @@ LOG_USE_CATEGORY_NAME("mace");
 #define MACE_RX_CHAN 3 // channel 3: Ethernet receive
 
 // The core's INTR on Grand Central source 14.
-static void mace_irq(void *ctx, bool level) {
+static void tnt_mace_irq(void *ctx, bool level) {
     tnt_gc_set_source((config_t *)ctx, TNT_INT_MACE, level);
 }
 
@@ -88,11 +88,11 @@ static int rx_port_in(void *ctx, uint8_t *buf, int len) {
 
 void tnt_mace_init(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
-    mace_set_irq(st->mace, mace_irq, cfg);
+    line_connect(mace_irq(st->mace), tnt_mace_irq, cfg, NULL);
     dbdma_port_t tx = {.out = tx_port_out, .out_last = tx_port_out_last, .s_bits = tx_port_s_bits, .ctx = cfg};
     dbdma_port_t rx = {.in = rx_port_in, .ctx = cfg};
-    dbdma_set_port(st->dbdma, MACE_TX_CHAN, &tx);
-    dbdma_set_port(st->dbdma, MACE_RX_CHAN, &rx);
+    *dbdma_chan_port(st->dbdma, MACE_TX_CHAN) = tx;
+    *dbdma_chan_port(st->dbdma, MACE_RX_CHAN) = rx;
 }
 
 // --- the register file ------------------------------------------------------

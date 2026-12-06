@@ -28,8 +28,10 @@ struct m68k_board_desc;
 typedef struct mdu_board {
     const struct m68k_board_desc *desc; // rom window, io map, slots, bus-error
 
-    void (*via1_output)(void *context, uint8_t port, uint8_t value);
-    void (*via1_shift_out)(void *context, uint8_t byte);
+    // VIA1's port A receiver; port B and the shift register are the ADB
+    // transceiver's and the RTC's (the IIci) or Egret's (the IIsi)
+    void (*via1_pa)(void *context, uint8_t level, uint8_t changed);
+    void (*via1_pb)(void *context, uint8_t level, uint8_t changed);
 
     // The devices the board shares with the V8 boards (rbv_board.h): its
     // companion, and the RBV's variant.
@@ -47,10 +49,5 @@ extern const machine_substrate_t mdu_substrate;
 // The RBV built-in video as a display device (IIci and IIsi).
 extern const builtin_video_desc_t mdu_builtin_video_iici;
 extern const builtin_video_desc_t mdu_builtin_video_iisi;
-
-// Wire the RBV to the machine (both MDU boards, once st->rbv is built by
-// rbv_board_build_rbv, which routes its interrupt and the ASC's): its soft
-// power-off and its depth and blank outputs to the built-in video card.
-void mdu_wire_rbv(config_t *cfg);
 
 #endif // GS_MACHINES_MDU_MDU_H

@@ -194,9 +194,29 @@ static void written_sink(void *ctx, uint8_t out, uint8_t ddr) {
     s_written_out = out;
     s_written_ddr = ddr;
 }
-static void shift_sink(void *ctx, uint8_t value) {
+static void shift_sink(void *ctx, uint32_t value) {
     (void)ctx;
     (void)value;
+}
+static void pa_sink(void *ctx, uint8_t level, uint8_t changed) {
+    (void)changed;
+    output_sink(ctx, 0, level);
+}
+static void pb_sink(void *ctx, uint8_t level, uint8_t changed) {
+    (void)changed;
+    output_sink(ctx, 1, level);
+}
+
+// A VIA with its ports, shift register and interrupt connected to the sinks
+static via_t *new_via(const char *name) {
+    via_t *via = via_init(NULL, 1, name);
+    if (!via)
+        return NULL;
+    port8_connect(via_port(via, 0), pa_sink, NULL, 0);
+    port8_connect(via_port(via, 1), pb_sink, NULL, 0);
+    pulse_connect(via_sr_out(via), shift_sink, NULL);
+    line_connect(via_irq(via), irq_sink, NULL, NULL);
+    return via;
 }
 
 // The chip is driven by register number (RS3..RS0); the bus decode is the
@@ -239,7 +259,7 @@ static via_t *make_via(unsigned ca2_mode) {
     // cycle 0 would read as stopped.  Latent in the emulator too.
     s_cycles = 1000;
     s_armed_cb = NULL;
-    via_t *via = via_init(NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL);
+    via_t *via = new_via("via1");
     ASSERT_TRUE(via != NULL);
     wr(via, REG_PCR, (uint8_t)(ca2_mode << 1));
     return via;
@@ -298,7 +318,7 @@ TEST(test_ca2_output_modes_ignore_input_edges) {
 // chip drifted apart once (the dead positive-edge selector was in both), so pin
 // them together.
 TEST(test_cb2_mirrors_ca2_edge_selection) {
-    via_t *via = via_init(NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL);
+    via_t *via = new_via("via1");
     ASSERT_TRUE(via != NULL);
 
     wr(via, REG_PCR, (uint8_t)(CA2_INPUT_POS << 5)); // CB2 = 010, positive edge
@@ -384,7 +404,7 @@ TEST(test_ora_no_handshake_clears_nothing) {
 
 // Port B's ORB access clears CB1/CB2 under the same rule.
 TEST(test_orb_access_respects_cb2_independent_mode) {
-    via_t *via = via_init(NULL, 1, "via1", output_sink, shift_sink, irq_sink, NULL);
+    via_t *via = new_via("via1");
     ASSERT_TRUE(via != NULL);
 
     wr(via, REG_PCR, (uint8_t)(CA2_INPUT_NEG << 5)); // CB2 = 000, clears normally
@@ -712,7 +732,7 @@ TEST(test_port_publishes_level_changes) {
 
     // Pulled up: an undriven pin reads 1; turning a pin driven high into an
     // input leaves the level alone
-    via_set_port_pull(via, 0, 0xF0);
+    via_port(via, 0)->pull = 0xF0;
     wr(via, REG_DDRA, 0x0F); // the pulls now show: F0 | 0A
     ASSERT_EQ_INT(s_pa_calls, 3);
     ASSERT_EQ_INT(s_pa_last, 0xFA);
@@ -727,7 +747,7 @@ TEST(test_port_publishes_level_changes) {
 TEST(test_port_written_pulse) {
     via_t *via = make_via(CA2_INPUT_NEG);
     s_written = 0;
-    via_set_port_written(via, 0, written_sink, NULL);
+    port8_connect_written(via_port(via, 0), written_sink, NULL);
     wr(via, REG_ORA, 0x00);
     wr(via, REG_DDRA, 0xFF);
     wr(via, REG_DDRA, 0xFF);

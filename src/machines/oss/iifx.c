@@ -1117,7 +1117,8 @@ static uint32_t iifx_io_read_uint32(void *ctx, uint32_t addr) {
 }
 
 // Recomputes the CPU IPL from OSS state.
-static void iifx_oss_irq_changed(void *context) {
+static void iifx_oss_irq_changed(void *context, uint32_t word) {
+    (void)word;
     config_t *cfg = (config_t *)context;
     iifx_state_t *st = iifx_st(cfg);
     cfg->rt.irq = oss_pending(st->oss);
@@ -1136,7 +1137,8 @@ static void iifx_oss_irq_changed(void *context) {
 // internal FMC "ROM-mirror invert" flag that makes reads from
 // $40008000-$4000FFFF return the bitwise complement of the corresponding ROM
 // bytes; the next write that clears bit 3 clears it until the next power-on.
-static void iifx_oss_control(void *context, uint8_t value) {
+static void iifx_oss_control(void *context, uint32_t word) {
+    uint8_t value = (uint8_t)word;
     config_t *cfg = (config_t *)context;
     iifx_state_t *st = iifx_st(cfg);
     if (value & 0x80u) {
@@ -1178,34 +1180,26 @@ static void iifx_swim_iop_irq(void *context, bool active) {
 // every VIA2/RBV/OSS machine (MskSound).
 static void iifx_asc_irq(void *context, bool active) {
     config_t *cfg = (config_t *)context;
-    iifx_state_t *st = iifx_st(cfg);
-    if (st && st->oss)
-        oss_set_source(st->oss, IIFX_OSS_SOUND, active);
+    oss_set_source(iifx_st(cfg)->oss, IIFX_OSS_SOUND, active);
 }
 
 // Routes a direct SCC interrupt to the SCC IOP OSS source.
 static void iifx_scc_irq(void *context, bool active) {
     config_t *cfg = (config_t *)context;
-    iifx_state_t *st = iifx_st(cfg);
-    if (st && st->oss)
-        oss_set_source(st->oss, IIFX_OSS_PSCC, active);
+    oss_set_source(iifx_st(cfg)->oss, IIFX_OSS_PSCC, active);
 }
 
-// Handles VIA1 output pins.
-static void iifx_via1_output(void *context, uint8_t port, uint8_t output) {
+// VIA1 port A: the floppy head select
+static void iifx_via1_pa(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
     config_t *cfg = (config_t *)context;
-    if (port == 0) {
-        if (iifx_st(cfg)->floppy)
-            floppy_set_sel_signal(iifx_st(cfg)->floppy, (output & 0x20) != 0);
-        return;
-    }
-    rtc_via1_pb_output(iifx_st(cfg)->core.rtc, output);
+    floppy_set_sel_signal(iifx_st(cfg)->floppy, (output & 0x20) != 0);
 }
 
-// Ignores VIA1 shift-register output because ADB lives behind the ISM IOP.
-static void iifx_via1_shift_out(void *context, uint8_t byte) {
-    (void)context;
-    (void)byte;
+// VIA1 port B: the RTC
+static void iifx_via1_pb(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
+    rtc_via1_pb_output(iifx_st((config_t *)context)->core.rtc, output);
 }
 
 // Routes VIA1 aggregate interrupts through OSS source 11.
@@ -1595,18 +1589,20 @@ static void iifx_connect(struct object *self, config_t *cfg) {
     iifx_state_t *st = iifx_st(cfg);
     m68k_board_core_connect(cfg, &st->core,
                             &(m68k_board_wiring_t){.scc_irq = iifx_scc_irq,
-                                                   .via1_output = iifx_via1_output,
-                                                   .via1_shift_out = iifx_via1_shift_out,
+                                                   .via1_pa = iifx_via1_pa,
+                                                   .via1_pb = iifx_via1_pb,
+                                                   .via1_sr = m68k_board_sr_ignored,
                                                    .via1_irq = iifx_via1_irq});
-    oss_connect(st->oss, iifx_oss_irq_changed, iifx_oss_control, cfg);
-    asc_set_irq_handler(st->asc, iifx_asc_irq, cfg); // sound IRQ → OSS source 8
+    pulse_connect(oss_changed(st->oss), iifx_oss_irq_changed, cfg);
+    pulse_connect(oss_control(st->oss), iifx_oss_control, cfg);
+    line_connect(asc_irq(st->asc), iifx_asc_irq, cfg, NULL); // sound IRQ → OSS source 8
     line_connect(ncr5380_irq_line(st->scsi), iifx_scsi_irq, cfg, NULL);
     line_connect(ncr5380_drq_line(st->scsi), iifx_scsi_irq, cfg, NULL);
-    iop_set_irq(st->scc_iop, iifx_scc_iop_irq, cfg);
+    line_connect(iop_irq(st->scc_iop), iifx_scc_iop_irq, cfg, NULL);
     iop_set_bypass_port(st->scc_iop, &scc_reg_port, st->core.scc);
-    iop_set_irq(st->swim_iop, iifx_swim_iop_irq, cfg);
+    line_connect(iop_irq(st->swim_iop), iifx_swim_iop_irq, cfg, NULL);
     iop_set_bypass_port(st->swim_iop, &floppy_reg_port, st->floppy);
-    rtc_set_via(st->core.rtc, st->core.via1);
+    machine_connect_rtc_via1(st->core.rtc, st->core.via1);
     machine_irq_cold_reset(cfg);
 }
 

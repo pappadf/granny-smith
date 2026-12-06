@@ -116,6 +116,7 @@ struct scsi_53c96 {
     bool bus_master; // a DMA engine, not the CPU, drains the aperture (no FIFO residual)
     struct scsi *bus; // bus/target model (NULL until attached)
     line_t irq; // the INT output (a computed line: int_line), its receiver the board
+    line_t dreq; // DREQ (a computed line: scsi_53c96_dreq), pulled by a DMA engine
 };
 
 // Pseudo-DMA transfer modes
@@ -698,6 +699,15 @@ void scsi_53c96_checkpoint(scsi_53c96_t *c, checkpoint_t *cp) {
 // The INT output's level: the chip's saved int_line.
 static bool int_level(void *drv) {
     return ((scsi_53c96_t *)drv)->int_line;
+}
+
+static bool dreq_level(void *drv) {
+    return scsi_53c96_dreq((scsi_53c96_t *)drv);
+}
+
+const line_t *scsi_53c96_dreq_line(scsi_53c96_t *c) {
+    c->dreq = (line_t){.compute = dreq_level, .drv = c};
+    return &c->dreq;
 }
 
 line_t *scsi_53c96_irq_line(scsi_53c96_t *c) {

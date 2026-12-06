@@ -28,6 +28,8 @@
 #ifndef GS_MACHINES_MCU_YANCC_H
 #define GS_MACHINES_MCU_YANCC_H
 
+#include "line.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -35,22 +37,19 @@
 #define YANCC_BIT_ERR    7 // write-buffer error flag
 #define YANCC_BIT_ERR_EN 10 // its interrupt enable
 
-// The error interrupt's sink: `active` is the level-7 request.
-typedef void (*yancc_irq_fn)(void *context, bool active);
-
 // One controller's register file and its interrupt wire.
 typedef struct yancc {
     uint32_t regs[YANCC_REG_COUNT]; // the latched longwords (checkpointed)
     uint64_t touched; // log-once bitmap, one bit per slot (checkpointed with regs)
     const char *name; // log prefix: "YANCC" or "Kiwi"
-    yancc_irq_fn err_irq; // the level-7 request's sink
-    void *irq_ctx;
+    line_t err; // the level-7 request (a computed line: yancc_err_irq), its receiver the board
     struct nubus_decode *slots; // the bridge's decode of its slots' space
 } yancc_t;
 
-// Wire the controller: its log name and the error interrupt's sink.  The
-// register file keeps its contents (zero in a freshly allocated state).
-void yancc_init(yancc_t *y, const char *name, yancc_irq_fn err_irq, void *context);
+// Name the controller (its log prefix); its error interrupt (`err`) starts
+// unconnected.  The register file keeps its contents (zero in a freshly
+// allocated state).
+void yancc_init(yancc_t *y, const char *name);
 
 // Clear the register file and drop a pending error request (/RESET).
 void yancc_reset(yancc_t *y);

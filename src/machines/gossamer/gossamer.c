@@ -120,8 +120,8 @@ static void gos_dbdma_mem_write(void *ctx, uint32_t phys, const uint8_t *buf, ui
 
 // A channel completion is a held level on the channel's source (the
 // Heathrow table, not the index) until its Clear bit is written.
-static void gos_dbdma_irq(void *ctx, int chan) {
-    int src = gos_dbdma_source(chan);
+static void gos_dbdma_irq(void *ctx, uint32_t chan) {
+    int src = gos_dbdma_source((int)chan);
     if (src >= 0)
         gos_set_source((config_t *)ctx, src, true);
 }
@@ -130,21 +130,10 @@ static void gos_dbdma_irq(void *ctx, int chan) {
 // VIA / Cuda, SCC, MESH wiring
 // ============================================================
 
-static void gos_via1_output(void *context, uint8_t port, uint8_t value) {
-    gossamer_state_t *st = gos_st((config_t *)context);
-    cuda_via1_port_output(st ? st->cuda : NULL, port, value);
-}
-
-static void gos_via1_shift_out(void *context, uint8_t byte) {
-    gossamer_state_t *st = gos_st((config_t *)context);
-    cuda_via1_shift_input(st ? st->cuda : NULL, byte);
-}
-
 // VIA IRQ -> Heathrow source $12 (IPL 1 in the kind-7 classification).
 static void gos_via1_irq(void *context, bool active) {
     config_t *cfg = (config_t *)context;
-    if (gos_st(cfg))
-        gos_set_source(cfg, GOS_INT_VIA, active);
+    gos_set_source(cfg, GOS_INT_VIA, active);
 }
 
 // Each ESCC channel interrupts on its own Heathrow source: ch-a $0F, ch-b
@@ -154,8 +143,6 @@ static void gos_via1_irq(void *context, bool active) {
 // latch, and the LocalTalk driver's handler never ran.
 static void gos_scc_irq(void *context, bool active) {
     config_t *cfg = (config_t *)context;
-    if (!gos_st(cfg))
-        return;
     unsigned chans = active ? scc_irq_channels(gos_st(cfg)->core.scc) : 0;
     gos_set_source(cfg, GOS_INT_SCCA, (chans & 1) != 0);
     gos_set_source(cfg, GOS_INT_SCCB, (chans & 2) != 0);
@@ -165,7 +152,8 @@ static void gos_mesh_irq(void *ctx, bool level) {
     gos_set_source((config_t *)ctx, GOS_INT_MESH, level);
 }
 
-static void gos_mesh_dbdma_kick(void *ctx) {
+static void gos_mesh_dbdma_kick(void *ctx, uint32_t word) {
+    (void)word;
     dbdma_kick(gos_st((config_t *)ctx)->dbdma, GOS_DMA_MESH);
 }
 
@@ -220,7 +208,7 @@ static void *dma_build_construct(struct object *self, const void *params, config
     };
     dma_mem_port_t port = dbdma_port;
     port.ctx = cfg;
-    dbdma_set_memory_port(d, &port);
+    *dbdma_mem(d) = port;
     return d;
 }
 static void dma_build_destroy(void *state, config_t *cfg) {
@@ -321,8 +309,6 @@ static const object_build_ops_t gos_screamer_build = {
 static const ppc_lowspeed_opts_t gos_lowspeed = {
     .scc_irq = gos_scc_irq,
     .scc_rtxc_hz = 3686400,
-    .via1_output = gos_via1_output,
-    .via1_shift_out = gos_via1_shift_out,
     .via1_irq = gos_via1_irq,
 };
 
@@ -431,7 +417,7 @@ static void *gos_construct(struct object *self, const void *params, config_t *cf
 static void gos_connect(struct object *self, config_t *cfg) {
     gossamer_state_t *st = gos_st(cfg);
     cuda_attach_i2c_bus(st->cuda, gos_i2c_read, gos_i2c_write, st->i2c);
-    dbdma_set_irq_hook(st->dbdma, gos_dbdma_irq, cfg);
+    pulse_connect(dbdma_irq(st->dbdma), gos_dbdma_irq, cfg);
 
     // The floppy on DBDMA channel 1, the ESCC on 4-7.
     gos_swim3_bind(cfg);
@@ -448,7 +434,7 @@ static void gos_connect(struct object *self, config_t *cfg) {
 
     // MESH on source $0C and channel 0.
     line_connect(mesh_irq_line(st->mesh), gos_mesh_irq, cfg, NULL);
-    mesh_set_dbdma_kick(st->mesh, gos_mesh_dbdma_kick, cfg);
+    pulse_connect(mesh_dbdma_kick(st->mesh), gos_mesh_dbdma_kick, cfg);
     dbdma_port_t mesh_port = {
         .out = mesh_port_out,
         .in = mesh_port_in,
@@ -456,7 +442,7 @@ static void gos_connect(struct object *self, config_t *cfg) {
         .burst = MESH_DMA_BURST,
         .ctx = st->mesh,
     };
-    dbdma_set_port(st->dbdma, GOS_DMA_MESH, &mesh_port);
+    *dbdma_chan_port(st->dbdma, GOS_DMA_MESH) = mesh_port;
 
     // The ATA cells on channels 11/12 following the FCR, the BMAC on 2/3.
     gos_ata_connect(cfg);

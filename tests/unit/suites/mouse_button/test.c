@@ -59,13 +59,10 @@ double scheduler_time_ns(struct scheduler *restrict s) {
     (void)s;
     return g_now_ns;
 }
-void via_input(via_t *restrict via, int port, int bit, bool value) {
-    (void)via;
-    if (port == 1 && bit == 3)
-        g_pb3 = value;
-}
-void scc_dcd(scc_t *restrict scc, unsigned int ch, unsigned int dcd) {
-    (void)scc, (void)ch, (void)dcd;
+// The button's /SW line, on PB3
+static void sw_in(void *rx, bool level) {
+    (void)rx;
+    g_pb3 = level;
 }
 void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, const char *tag, const char *file,
                                      int line) {
@@ -112,7 +109,8 @@ static mouse_t *make_mouse(void) {
     g_now_ns = 1e9; // long after power-on: the first level is not inside a hold
     g_pb3 = true;
     memset(&g_ev, 0, sizeof g_ev);
-    mouse_t *m = mouse_init((struct scheduler *)&fake_scheduler, NULL, NULL);
+    mouse_t *m = mouse_init((struct scheduler *)&fake_scheduler);
+    line_connect(mouse_sw(m), sw_in, NULL, NULL);
     ASSERT_TRUE(m != NULL);
     return m;
 }

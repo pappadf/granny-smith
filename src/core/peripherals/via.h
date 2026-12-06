@@ -10,7 +10,6 @@
 // === Includes ===
 #include "checkpoint.h"
 #include "common.h"
-#include "irq_line.h"
 #include "line.h"
 #include "reg_port.h"
 #include "scheduler.h"
@@ -22,36 +21,56 @@
 struct via;
 typedef struct via via_t;
 
-// Callback function types for per-instance output routing.
-// Each VIA instance invokes these through stored function pointers,
-// allowing multiple VIA instances (e.g. two in Macintosh IIcx)
-// to route outputs to different destinations.
-typedef void (*via_output_fn)(void *context, uint8_t port, uint8_t value);
-typedef void (*via_shift_out_fn)(void *context, uint8_t byte);
-typedef irq_fn via_irq_fn;
+// Port A as a strobed parallel port (the Lisa's ProFile, whose controller
+// clocks a byte over port A on every access).  `handshake` is true for
+// register 1 (ORA/IRA -- the access pulses CA2/PSTRB, so the device advances
+// its data pointer) and false for register 15 (the no-handshake port -- a
+// plain level read/write of the state/reply byte).
+//  - read: the byte the device drives onto the port-A input pins (`pins`:
+//    what they show now; the unconnected default returns it).
+//  - write: the byte the host drove onto the port-A output pins.
+typedef struct via_strobed_port_ops {
+    uint8_t (*read)(void *peer, bool handshake, uint8_t pins);
+    void (*write)(void *peer, uint8_t value, bool handshake);
+} via_strobed_port_ops_t;
+typedef struct via_strobed_port {
+    const via_strobed_port_ops_t *ops;
+    void *peer;
+} via_strobed_port_t;
 
-// Optional per-instance port-A data hooks (used by the Lisa parallel hard disk,
-// whose ProFile/Widget controller clocks a byte over port A on every access).
-// `handshake` is true for register 1 (ORA/IRA — the access pulses CA2/PSTRB, so
-// the device advances its data pointer) and false for register 15 (the
-// no-handshake port — a plain level read/write of the state/reply byte).
-//  - read hook: returns the byte the device drives onto the port-A input pins.
-//  - write hook: receives the byte the host drove onto the port-A output pins.
-typedef uint8_t (*via_porta_read_fn)(void *context, bool handshake);
-typedef void (*via_porta_write_fn)(void *context, uint8_t value, bool handshake);
+// The shift-register link as a VIA-side transceiver sees it (the ADB
+// transceiver of the II family): bytes clocked into the shift register
+// (with CB1's edges), the shift register read back, and the VIA's own
+// shift-out completion cancelled when the transceiver times it instead.
+// via_sr_link_ops is the VIA's (peer: the via_t); unconnected, the peer is
+// NULL and the holder's own no-op table reads zero.
+typedef struct via_sr_link_ops {
+    void (*shift_in)(void *peer, uint8_t byte);
+    uint8_t (*read_sr)(void *peer);
+    void (*cancel_shift)(void *peer);
+} via_sr_link_ops_t;
+typedef struct via_sr_link {
+    const via_sr_link_ops_t *ops;
+    void *peer;
+} via_sr_link_t;
+extern const via_sr_link_ops_t via_sr_link_ops;
+static inline bool via_sr_link_connected(const via_sr_link_t *l) {
+    return l->peer != NULL;
+}
+
+// An input pin or control line as a line's receiver (via_pin, via_ctl)
+typedef struct via_pin_rx {
+    struct via *via;
+    uint8_t port, pin;
+} via_pin_rx_t;
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
-// Create a VIA instance with per-instance callback routing.
-// freq_factor: CPU-to-VIA clock divisor (e.g. 10 for Plus at 7.8 MHz, 20 for SE/30 at 15.7 MHz)
-// output_cb: called when a port output value changes
-// shift_cb: called when the shift register completes a shift-out; may be NULL
-//           on a VIA whose SR goes nowhere
-// irq_cb: called when the aggregate interrupt line changes state
-// cb_context: opaque pointer passed to all three callbacks
-// `name` ("via1" / "via2") tags scheduler events for checkpointing and is
-// used as the object-tree node name. Must be a string literal or otherwise
-// outlive the via_t.
+// Create a VIA.  freq_factor: CPU-to-VIA clock divisor (e.g. 10 for Plus at
+// 7.8 MHz, 20 for SE/30 at 15.7 MHz).  `name` ("via1" / "via2") tags
+// scheduler events for checkpointing and is used as the object-tree node
+// name; it must be a string literal or otherwise outlive the via_t.  Every
+// connection starts unconnected: the board connects them (Connections).
 // The 6522's φ2 clock on every Macintosh that has one: 783,360 Hz (the Plus's
 // 7.8336 MHz CPU clock divided by 10).  Timer periods are specified in φ2
 // cycles, so a machine's `freq_factor` — the CPU-cycles-per-φ2-cycle divisor
@@ -72,8 +91,7 @@ static inline uint8_t via_freq_factor_for_clock(uint32_t cpu_hz) {
     return (uint8_t)f;
 }
 
-via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *name, via_output_fn output_cb,
-                via_shift_out_fn shift_cb, via_irq_fn irq_cb, void *cb_context);
+via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *name);
 
 // Load a saved VIA over one as built (via_checkpoint's block).
 void via_load(via_t *via, checkpoint_t *checkpoint);
@@ -117,19 +135,40 @@ static inline uint8_t via_setclr(uint8_t reg, uint8_t value, uint8_t mask) {
     return (value & 0x80) ? (uint8_t)(reg | bits) : (uint8_t)(reg & ~bits);
 }
 
-// Re-drive outputs after initialization of dependent devices (e.g., floppy)
+// === Connections (line.h) ===================================================
+//
+// What the VIA offers the board, connected in the board's connect step:
+//   via_port      each port's pins (a port8: the board's pulls, the level
+//                 published on a change, an optional written pulse);
+//   via_irq       the IRQ output (a computed line: IFR bit 7);
+//   via_sr_out    each byte the shift register shifts out (a pulse);
+//   via_sr_ext_out  whether it shifts out under an external clock (ACR
+//                 mode 7; a computed line its peer pulls);
+//   via_strobed_port  port A as a strobed parallel port (an interface);
+// and its inputs as receivers: a line into an input pin (via_pin_in with
+// via_pin) or a control line (via_ctl_in / via_ctl_in_low with via_ctl), a
+// pulse into a control line (one falling-then-rising edge, via_ctl_pulse_in)
+// or into the shift register (via_sr_in, the VIA as rx).
+port8_t *via_port(via_t *via, unsigned port);
+line_t *via_irq(via_t *via);
+pulse_t *via_sr_out(via_t *via);
+const line_t *via_sr_ext_out(via_t *via);
+via_strobed_port_t *via_strobed_port(via_t *via);
+void *via_pin(via_t *via, int port, int pin);
+void *via_ctl(via_t *via, int port, int c);
+void via_pin_in(void *rx, bool level);
+void via_ctl_in(void *rx, bool level);
+void via_ctl_in_low(void *rx, bool level); // an active-high source on an active-low input
+void via_ctl_pulse_in(void *rx, uint32_t word);
+void via_sr_in(void *rx, uint32_t byte);
 
-// The board's pulls on a port's pins: an undriven pin reads its pull, and the
-// level the board hears is (output & direction) | (pull & ~direction).  A
-// port's level reaches the board when it changes (its first write always).
-void via_set_port_pull(via_t *via, unsigned port, uint8_t pull);
-// A pulse on every write of the port's output or direction register, for a
-// receiver that acts on the write itself rather than on a level change.
-void via_set_port_written(via_t *via, unsigned port, void (*fn)(void *ctx, uint8_t out, uint8_t ddr), void *ctx);
-
-// Install optional port-A data hooks (see via_porta_read_fn / via_porta_write_fn).
-// Pass NULL hooks to detach.  `ctx` is passed to both.
-void via_set_porta_hooks(via_t *via, via_porta_read_fn read_fn, via_porta_write_fn write_fn, void *ctx);
+// Connect a line to an input pin / a control line.
+static inline void via_connect_pin(line_t *l, via_t *via, int port, int pin) {
+    line_connect(l, via_pin_in, via_pin(via, port, pin), NULL);
+}
+static inline void via_connect_ctl(line_t *l, via_t *via, int port, int c) {
+    line_connect(l, via_ctl_in, via_ctl(via, port, c), NULL);
+}
 
 // Read the current shift register value (used by ADB to capture command bytes)
 uint8_t via_read_sr(via_t *via);
@@ -185,13 +224,11 @@ struct object *via_object(via_t *self);
 
 // A VIA as the build engine makes it (machine_build.h): its timers' clock
 // divisor; its node's name (via1, via2) names its events.  The board connects
-// its ports, shift register and interrupt (via_set_handlers).
+// its ports, shift register and interrupt (Connections).
 typedef struct via_params {
     uint8_t freq_factor;
 } via_params_t;
 struct class_desc;
 extern const struct class_desc via_class;
-void via_set_handlers(via_t *via, via_output_fn output_cb, via_shift_out_fn shift_cb, via_irq_fn irq_cb,
-                      void *cb_context);
 
 #endif // VIA_H

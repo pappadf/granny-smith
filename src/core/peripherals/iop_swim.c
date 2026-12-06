@@ -1287,16 +1287,14 @@ static void swim_adb_update_autopoll(iop_t *iop, uint8_t flags) {
     iop->ram[SWIM_MODEL_ADB_AUTOPOLL] = (flags & ADBMSG_FLAG_POLL_EN) ? 1 : 0;
 }
 
-// A device has new data (adb_set_data_hook).
-static void swim_adb_data(void *ctx) {
-    swim_adb_service((iop_t *)ctx);
+// A device has new data (adb_data).
+void iop_swim_adb_data_in(void *rx, uint32_t word) {
+    (void)word;
+    swim_adb_service((iop_t *)rx);
 }
 
 void iop_swim_attach_adb(iop_t *iop, struct adb *adb) {
-    if (!iop)
-        return;
     iop->adb = adb;
-    adb_set_data_hook(adb, swim_adb_data, iop);
 }
 
 // The host cleared Int1: for a driver that acknowledges only that way, the
@@ -1304,11 +1302,6 @@ void iop_swim_attach_adb(iop_t *iop, struct adb *adb) {
 static void iop_swim_on_host_int_ack(iop_t *iop, uint8_t cleared) {
     if (cleared & iopInt1ActiveBit)
         swim_adb_service(iop);
-}
-
-static void iop_swim_on_delete(iop_t *iop) {
-    if (iop->adb)
-        adb_set_data_hook(iop->adb, NULL, NULL); // the ADB model outlives the IOP
 }
 
 // ============================================================================
@@ -1435,5 +1428,4 @@ const iop_behavior_t iop_swim_behavior = {
     .on_host_int_ack = iop_swim_on_host_int_ack,
     .register_events = iop_swim_register_event_types,
     .cancel_events = iop_swim_cancel_events,
-    .on_delete = iop_swim_on_delete,
 };

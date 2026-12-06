@@ -42,8 +42,8 @@ void av_dsp_checkpoint(av_dsp_t *dsp, checkpoint_t *cp);
 // (StartProcessorRoutine's 7-word bootstrap); a bit-0 set write re-holds.
 void av_dsp_overrun_write(av_dsp_t *dsp, uint8_t bits, uint8_t written);
 
-// av_psc_dsp_fn adapter (ctx = the av_dsp_t) for av_psc_set_dsp_hook.
-void av_dsp_overrun_hook(void *ctx, uint8_t bits, uint8_t written);
+// The receiver of the PSC's dspOverRun pulse (av_psc_dsp; ctx = the av_dsp_t).
+void av_dsp_overrun_hook(void *ctx, uint32_t word);
 
 // Assert an external interrupt request (DSP3210_VEC_EXT0/EXT1) without a
 // pin pulse; waking a parked core re-arms its burst promptly.

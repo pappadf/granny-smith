@@ -24,13 +24,13 @@ LOG_USE_CATEGORY_NAME("board");
 
 void iosb_init(iosb_t *iosb, bool bus_33mhz) {
     memset(iosb->regs, 0, sizeof iosb->regs);
+    iosb->dreq = line_input_none();
     iosb->regs[IOSB_REG_CONFIG][0] = bus_33mhz ? 0x00u : 0x01u;
     iosb->regs[IOSB_REG_REV][0] = (uint8_t)(IOSB_REVISION << 5);
 }
 
-void iosb_set_dreq(iosb_t *iosb, iosb_dreq_fn fn, void *context) {
-    iosb->dreq = fn;
-    iosb->dreq_ctx = context;
+const line_t **iosb_dreq(iosb_t *iosb) {
+    return &iosb->dreq;
 }
 
 uint8_t iosb_reg_read(iosb_t *iosb, uint32_t win_off) {
@@ -49,7 +49,7 @@ void iosb_reg_write(iosb_t *iosb, uint32_t win_off, uint8_t value) {
 }
 
 uint8_t iosb_via2_ifr(const iosb_t *iosb, uint8_t ifr) {
-    bool dreq = iosb->dreq && iosb->dreq(iosb->dreq_ctx);
+    bool dreq = line_get(iosb->dreq);
     return (uint8_t)((ifr & ~0x01u) | (dreq ? 0x01u : 0x00u));
 }
 

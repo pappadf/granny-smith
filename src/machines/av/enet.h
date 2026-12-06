@@ -53,6 +53,6 @@ void av_enet_prom_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t 
 
 // The PSC's Ethernet-channel touch hook (av_psc_chan_touch_fn): the guest
 // programmed channel 1 or 2, so a waiting frame may move.
-void av_enet_dma_touch(void *ctx);
+void av_enet_dma_touch(void *ctx, uint32_t chan);
 
 #endif // GS_MACHINES_AV_ENET_H

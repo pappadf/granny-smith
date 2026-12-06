@@ -120,10 +120,10 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, 
 static uint8_t s_sr[512];
 static int s_sr_len;
 
-void via_input_sr(via_t *via, uint8_t value) {
-    (void)via;
+static void sr_in(void *rx, uint32_t value) {
+    (void)rx;
     if (s_sr_len < (int)sizeof s_sr)
-        s_sr[s_sr_len++] = value;
+        s_sr[s_sr_len++] = (uint8_t)value;
 }
 
 // ============================================================
@@ -146,7 +146,8 @@ static keyboard_t *setup(void) {
     s_sr_len = 0;
     s_timeout_cb = s_tx_cb = NULL;
 
-    keyboard_t *kbd = keyboard_init(NULL, NULL, NULL);
+    keyboard_t *kbd = keyboard_init(NULL);
+    pulse_connect(keyboard_data(kbd), sr_in, NULL);
     ASSERT_TRUE(kbd != NULL);
 
     // Send an INQUIRY and learn the two callbacks from what it scheduled:

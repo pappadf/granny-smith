@@ -204,9 +204,15 @@ struct cuda {
     adb_mcu_autopoll_t ap;
     uint8_t autopoll_ms;
 
-    // --- pointers / callbacks (not checkpointed) ---
-    struct via *via1;
-    struct rtc *rtc;
+    // --- connections and pointers (not checkpointed) ---
+    // To the host's VIA1: TREQ on PB3 (a computed line: treq_high), each
+    // byte clocked into its shift register, and the host's shift direction
+    // (VIA ACR mode 7, pulled; via_sr_ext_out).  The clock and PRAM it keeps
+    // (the RTC's store).
+    line_t treq;
+    pulse_t sr_out;
+    const line_t *host_sr_ext_out;
+    rtc_store_t rtc;
     struct adb *adb;
     struct scheduler *sched;
     // A fixed set of I2C targets behind pseudo-command $22 (the AV video
@@ -247,7 +253,11 @@ static void cuda_treq_release_event(void *source, uint64_t data);
 // Drive the TREQ (PB3) input level the host sees.  Active-low: high = idle.
 static void cuda_set_treq(cuda_t *cuda, bool high) {
     cuda->treq_high = high;
-    via_input(cuda->via1, 1, 3, high);
+    line_notify(&cuda->treq);
+}
+
+static bool treq_level(void *drv) {
+    return ((cuda_t *)drv)->treq_high;
 }
 
 // Clock a byte into the host's SR after the firmware's ~25 us think time.
@@ -284,7 +294,7 @@ static void cuda_push_event(void *source, uint64_t data) {
     if (cuda->push_last)
         cuda_set_treq(cuda, true); // the last response byte carries TREQ negated
     cuda->push_last = false;
-    via_input_sr(cuda->via1, cuda->push_byte);
+    pulse_fire(&cuda->sr_out, cuda->push_byte);
     // The idle acknowledge has gone out: the link to the host is free.
     if (cuda->state == CUDA_IDLE)
         cuda_adb_service(cuda);
@@ -295,7 +305,7 @@ static void cuda_push_event(void *source, uint64_t data) {
 static void cuda_push_byte(cuda_t *cuda, int idx) {
     bool last = (idx == cuda->tx_len - 1);
     cuda_set_treq(cuda, last);
-    via_input_sr(cuda->via1, cuda->tx_buf[idx]);
+    pulse_fire(&cuda->sr_out, cuda->tx_buf[idx]);
 }
 
 // Advance to the next response byte and clock it one byte time later (see
@@ -472,7 +482,7 @@ static void cuda_process_pseudo(cuda_t *cuda) {
 
     switch (cmd) {
     case CMD_RDTIME: {
-        uint32_t secs = cuda->rtc ? rtc_get_seconds(cuda->rtc) : 0;
+        uint32_t secs = cuda->rtc.ops->get_seconds(cuda->rtc.peer);
         LOG(2, "RdTime -> $%08X", secs);
         cuda->tx_buf[n++] = (uint8_t)(secs >> 24);
         cuda->tx_buf[n++] = (uint8_t)(secs >> 16);
@@ -481,9 +491,9 @@ static void cuda_process_pseudo(cuda_t *cuda) {
         break;
     }
     case CMD_WRTIME:
-        if (data_len >= 4 && cuda->rtc) {
+        if (data_len >= 4) {
             uint32_t secs = RD_BE32(data);
-            rtc_set_seconds(cuda->rtc, secs);
+            cuda->rtc.ops->set_seconds(cuda->rtc.peer, secs);
         }
         break;
     case CMD_RD6805: {
@@ -493,7 +503,7 @@ static void cuda_process_pseudo(cuda_t *cuda) {
         LOG(4, "Rd6805 addr=$%04X", addr);
         for (int i = 0; i < 256 && n < CUDA_TX_MAX; i++) {
             uint16_t a = (uint16_t)(addr + i);
-            cuda->tx_buf[n++] = (a >= 0x100 && a <= 0x1FF && cuda->rtc) ? rtc_pram_read(cuda->rtc, (uint8_t)a) : 0;
+            cuda->tx_buf[n++] = (a >= 0x100 && a <= 0x1FF) ? cuda->rtc.ops->pram_read(cuda->rtc.peer, (uint8_t)a) : 0;
         }
         break;
     }
@@ -507,29 +517,29 @@ static void cuda_process_pseudo(cuda_t *cuda) {
         }
         uint16_t addr = (data_len >= 2) ? RD_BE16(data) : 0;
         for (int i = 0; i < 256 && n < CUDA_TX_MAX; i++)
-            cuda->tx_buf[n++] = cuda->rtc ? rtc_pram_read(cuda->rtc, (uint8_t)(addr + i)) : 0;
+            cuda->tx_buf[n++] = cuda->rtc.ops->pram_read(cuda->rtc.peer, (uint8_t)(addr + i));
         break;
     }
     case CMD_WR6805: {
-        if (data_len >= 2 && cuda->rtc) {
+        if (data_len >= 2) {
             uint16_t addr = RD_BE16(data);
             for (int i = 2; i < data_len; i++) {
                 uint16_t a = (uint16_t)(addr + (i - 2));
                 if (a >= 0x100 && a <= 0x1FF)
-                    rtc_pram_write(cuda->rtc, (uint8_t)a, data[i]);
+                    cuda->rtc.ops->pram_write(cuda->rtc.peer, (uint8_t)a, data[i]);
             }
         }
         break;
     }
     case CMD_WRPRAM: {
-        if (data_len >= 2 && cuda->rtc) {
+        if (data_len >= 2) {
             if (data[0] != 0) {
                 cuda_send_error(cuda, CUDA_ERR_PRAMADDR, ADB_MCU_PKT_PSEUDO, cmd);
                 return;
             }
             uint16_t addr = RD_BE16(data);
             for (int i = 2; i < data_len; i++)
-                rtc_pram_write(cuda->rtc, (uint8_t)(addr + (i - 2)), data[i]);
+                cuda->rtc.ops->pram_write(cuda->rtc.peer, (uint8_t)(addr + (i - 2)), data[i]);
         }
         break;
     }
@@ -719,14 +729,16 @@ static void cuda_process_command(cuda_t *cuda) {
 
 // === VIA1 transport hooks ===================================================
 
-void cuda_via1_port_output(cuda_t *cuda, uint8_t port, uint8_t value) {
-    if (port == 1)
-        cuda_via1_pb_input(cuda, value);
+void cuda_pb_in(void *rx, uint8_t level, uint8_t changed) {
+    (void)changed;
+    cuda_via1_pb_input((cuda_t *)rx, level);
+}
+
+void cuda_sr_in(void *rx, uint32_t byte) {
+    cuda_via1_shift_input((cuda_t *)rx, (uint8_t)byte);
 }
 
 void cuda_via1_shift_input(cuda_t *cuda, uint8_t byte) {
-    if (!cuda)
-        return;
     cuda_cancel_push(cuda); // the host moved on — drop any stale idle-ack
     switch (cuda->state) {
     case CUDA_SENDING:
@@ -777,8 +789,6 @@ void cuda_via1_shift_input(cuda_t *cuda, uint8_t byte) {
 }
 
 void cuda_via1_pb_input(cuda_t *cuda, uint8_t port_b) {
-    if (!cuda)
-        return;
     uint8_t old = cuda->last_pb;
     cuda->last_pb = port_b;
 
@@ -863,7 +873,7 @@ void cuda_via1_pb_input(cuda_t *cuda, uint8_t port_b) {
     case CUDA_SENDING:
         if (tip_rise || tip_fall || ba_toggle)
             cuda_send_progress(cuda); // host engaged: cancel the watchdog
-        if (tip_new && ba_old && !ba_new && ((via_get_acr(cuda->via1) >> 2) & 7) == 7) {
+        if (tip_new && ba_old && !ba_new && line_get(cuda->host_sr_ext_out)) {
             // ByteAck asserted with TIP negated while the host's shift
             // register is in OUTPUT mode: that is CudaInit's sync cycle,
             // not a response-byte acknowledge — the host is not listening
@@ -1023,7 +1033,7 @@ static void cuda_tick_event(void *source, uint64_t data) {
             // Time from the real clock every second instead of merely
             // incrementing a counter that began at zero (always send the
             // RdTime form; the handler accepts both).
-            uint32_t secs = cuda->rtc ? rtc_get_seconds(cuda->rtc) : 0;
+            uint32_t secs = cuda->rtc.ops->get_seconds(cuda->rtc.peer);
             int n = adb_mcu_put_header(cuda->tx_buf, ADB_MCU_PKT_PSEUDO, 0, CMD_RDTIME);
             cuda->tx_buf[n++] = (uint8_t)(secs >> 24);
             cuda->tx_buf[n++] = (uint8_t)(secs >> 16);
@@ -1075,22 +1085,49 @@ static void cuda_adb_talk_event(void *source, uint64_t data) {
         cuda_adb_service(cuda);
 }
 
-// A device has new data (adb_set_data_hook).
-static void cuda_adb_data(void *ctx) {
-    cuda_adb_service((cuda_t *)ctx);
+// A device has new data (adb_data).
+void cuda_adb_data_in(void *rx, uint32_t word) {
+    (void)word;
+    cuda_adb_service((cuda_t *)rx);
 }
 
 // === Lifecycle ==============================================================
 
 // The checkpointed plain-data prefix, up to the first host pointer
-CHECKPOINT_PREFIX(cuda_t, via1);
+CHECKPOINT_PREFIX(cuda_t, treq);
 
-cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched, bool mode3_clock) {
+// The clock store's unconnected default (rtc.h): zero, writes dropped
+static uint32_t none_get_seconds(void *peer) {
+    (void)peer;
+    return 0;
+}
+static void none_set_seconds(void *peer, uint32_t s) {
+    (void)peer;
+    (void)s;
+}
+static uint8_t none_pram_read(void *peer, uint8_t addr) {
+    (void)peer;
+    (void)addr;
+    return 0;
+}
+static void none_pram_write(void *peer, uint8_t addr, uint8_t value) {
+    (void)peer;
+    (void)addr;
+    (void)value;
+}
+static const rtc_store_ops_t rtc_store_none = {.get_seconds = none_get_seconds,
+                                               .set_seconds = none_set_seconds,
+                                               .pram_read = none_pram_read,
+                                               .pram_write = none_pram_write};
+
+cuda_t *cuda_init(struct adb *adb, struct scheduler *sched, bool mode3_clock) {
     cuda_t *cuda = (cuda_t *)calloc(1, sizeof(*cuda));
     if (!cuda)
         return NULL;
-    cuda->via1 = via1;
-    cuda->rtc = rtc;
+    // Unconnected until the board connects it (cuda.h, Connections)
+    cuda->treq = (line_t){.compute = treq_level, .drv = cuda};
+    cuda->host_sr_ext_out = line_input_none();
+    cuda->rtc = (rtc_store_t){.ops = &rtc_store_none};
     cuda->adb = adb;
     cuda->sched = sched;
     cuda->mode3_clock = mode3_clock; // config; lives outside the checkpointed region
@@ -1104,9 +1141,6 @@ cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct sch
     cuda->onesec_enabled = false;
     cuda->onesec_mode = 0;
 
-    if (cuda->via1)
-        via_input(cuda->via1, 1, 3, cuda->treq_high);
-
     if (cuda->sched) {
         scheduler_new_event_type(cuda->sched, cuda, "tick", &cuda_tick_event);
         scheduler_new_event_type(cuda->sched, cuda, "adb_talk", &cuda_adb_talk_event);
@@ -1118,7 +1152,6 @@ cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct sch
         // The self-re-arming tick.  A restore's event queue replaces it with
         // the saved one (scheduler_restore_events).
         scheduler_new_cpu_event(cuda->sched, &cuda_tick_event, cuda, 0, 0, (uint64_t)CUDA_TICK_NS);
-        adb_set_data_hook(cuda->adb, cuda_adb_data, cuda); // auto-poll runs on data
         // An auto-poll, push, abandonment watchdog or TREQ release pending at
         // checkpoint time is restored with the queue as well; re-arming it
         // here would add a stale duplicate that could fire a later one early.
@@ -1128,8 +1161,7 @@ cuda_t *cuda_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct sch
     return cuda;
 }
 
-// Load a saved Cuda over one as built, and drive its restored TREQ level
-// onto the VIA's PB3.
+// Load a saved Cuda over one as built.
 // The block only: TREQ's level is Cuda's (`treq_high`), and VIA1 holds its
 // own copy of the pin in its block.
 void cuda_load(cuda_t *cuda, checkpoint_t *cp) {
@@ -1171,7 +1203,6 @@ void cuda_delete(cuda_t *cuda) {
     // Thirteen scheduling sites, three callbacks removed here: one call
     // covers whatever is actually queued.
     scheduler_forget_source(cuda->sched, cuda);
-    adb_set_data_hook(cuda->adb, NULL, NULL); // teardown frees Cuda before the ADB it was handed
     adb_detach_bus(cuda->adb); // its node is a child of this one's
     object_destroy(&cuda->object);
     free(cuda);
@@ -1227,15 +1258,18 @@ const class_desc_t cuda_object_class = {
     .life = &cuda_life,
 };
 
-// Attach the node (see the header).
-void cuda_connect(cuda_t *cuda, struct via *via1, struct rtc *rtc) {
-    if (!cuda)
-        return;
-    cuda->via1 = via1;
-    cuda->rtc = rtc;
-    // Drive the idle TREQ level onto PB3
-    if (via1)
-        via_input(via1, 1, 3, cuda->treq_high);
+// Its connections (see the header).
+line_t *cuda_treq(cuda_t *cuda) {
+    return &cuda->treq;
+}
+pulse_t *cuda_sr_out(cuda_t *cuda) {
+    return &cuda->sr_out;
+}
+const line_t **cuda_host_sr_ext_out(cuda_t *cuda) {
+    return &cuda->host_sr_ext_out;
+}
+rtc_store_t *cuda_rtc_store(cuda_t *cuda) {
+    return &cuda->rtc;
 }
 
 struct adb *cuda_adb(cuda_t *cuda) {

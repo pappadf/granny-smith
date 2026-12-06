@@ -56,7 +56,7 @@ LOG_USE_CATEGORY_NAME("ata");
 static const int ata_irq_source[2] = {GOS_INT_ATA0, GOS_INT_ATA1};
 static const int ata_dma_chan[2] = {GOS_DMA_ATA0, GOS_DMA_ATA1};
 
-static void ata_irq(void *ctx, bool level) {
+static void gos_ata_irq(void *ctx, bool level) {
     gos_ata_ctx_t *c = (gos_ata_ctx_t *)ctx;
     gos_set_source(c->cfg, ata_irq_source[c->cell], level);
 }
@@ -98,7 +98,8 @@ static void ata_pump1(void *source, uint64_t data) {
 static const event_callback_t ata_pump_fn[2] = {ata_pump0, ata_pump1};
 
 // The device has data (or room) for a DMA command: arm the cell's pump.
-static void ata_kick(void *ctx) {
+static void ata_kick(void *ctx, uint32_t word) {
+    (void)word;
     gos_ata_ctx_t *c = (gos_ata_ctx_t *)ctx;
     event_callback_t fn = ata_pump_fn[c->cell];
     if (c->cfg->scheduler && !has_event(c->cfg->scheduler, fn))
@@ -284,7 +285,7 @@ void gos_ata_connect(config_t *cfg) {
     for (int c = 0; c < 2; c++) {
         dbdma_port_t port = {
             .out = ata_dma_out, .in = ata_dma_in, .s_bits = NULL, .ctx = &a->ata[c], .burst = ATA_DMA_BURST};
-        dbdma_set_port(a->dbdma, ata_dma_chan[c], &port);
+        *dbdma_chan_port(a->dbdma, ata_dma_chan[c]) = port;
     }
     a->ata_ready = true;
     gos_ata_follow_fcr(a);
@@ -680,8 +681,9 @@ static void *ata_build_construct(struct object *self, const void *params, config
         ata_channel_init(ch, c);
         gos_ata_ctx_t *ctx = &a->ata_ctx[c];
         *ctx = (gos_ata_ctx_t){.cfg = cfg, .ata = a, .cell = c};
-        ata_set_irq(ch, ata_irq, ctx);
-        ata_set_dma_kick(ch, ata_kick, ctx);
+        // The channel is this cell's own part: its outputs are joined here
+        line_connect(ata_irq(ch), gos_ata_irq, ctx, NULL);
+        pulse_connect(ata_dma_kick(ch), ata_kick, ctx);
         scheduler_new_event_type(cfg->scheduler, ctx, "dma_pump", ata_pump_fn[c]);
         ata_set_atapi_bus(ch, a->atapi);
     }

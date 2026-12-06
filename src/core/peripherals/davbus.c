@@ -408,10 +408,10 @@ void davbus_reset(davbus_host_t *h) {
 void davbus_connect(davbus_host_t *h) {
     // The output channel's device port (replaces nothing: attached at build).
     dbdma_port_t port = {.out = awacs_port_out, .ctx = h};
-    dbdma_set_port(h->dbdma, h->out_chan, &port);
+    *dbdma_chan_port(h->dbdma, h->out_chan) = port;
     if (h->input) {
         dbdma_port_t in = {.in = awacs_port_in, .ctx = h};
-        dbdma_set_port(h->dbdma, h->in_chan, &in);
+        *dbdma_chan_port(h->dbdma, h->in_chan) = in;
     }
 }
 

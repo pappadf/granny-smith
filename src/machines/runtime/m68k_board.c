@@ -79,14 +79,30 @@ void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_
     g_uncached_read_cycles = 0; // a board that prices uncached reads sets it after this
 }
 
+// Connect one VIA's ports, shift register and interrupt as the wiring says
+static void connect_via(config_t *cfg, via_t *via, void (*pa)(void *, uint8_t, uint8_t),
+                        void (*pb)(void *, uint8_t, uint8_t), void (*sr)(void *, uint32_t), void (*irq)(void *, bool)) {
+    if (pa)
+        port8_connect(via_port(via, 0), pa, cfg, via_port(via, 0)->pull);
+    if (pb)
+        port8_connect(via_port(via, 1), pb, cfg, via_port(via, 1)->pull);
+    if (sr)
+        pulse_connect(via_sr_out(via), sr, cfg);
+    line_connect(via_irq(via), irq, cfg, NULL);
+}
+
 void m68k_board_core_connect(config_t *cfg, const m68k_core_t *core, const m68k_board_wiring_t *w) {
-    scc_set_irq(core->scc, w->scc_irq ? w->scc_irq : m68k_board_scc_irq, cfg);
-    via_set_handlers(core->via1, w->via1_output, w->via1_shift_out, w->via1_irq ? w->via1_irq : m68k_board_via1_irq,
-                     cfg);
+    line_connect(scc_irq(core->scc), w->scc_irq ? w->scc_irq : m68k_board_scc_irq, cfg, NULL);
+    connect_via(cfg, core->via1, w->via1_pa, w->via1_pb, w->via1_sr, w->via1_irq ? w->via1_irq : m68k_board_via1_irq);
     if (core->via2)
-        via_set_handlers(core->via2, w->via2_output, w->via2_shift_out, w->via2_irq ? w->via2_irq : m68k_board_via2_irq,
-                         cfg);
+        connect_via(cfg, core->via2, w->via2_pa, w->via2_pb, w->via2_sr,
+                    w->via2_irq ? w->via2_irq : m68k_board_via2_irq);
     machine_serial_connect(cfg, machine_object(), core->scc, false);
+}
+
+void m68k_board_sr_ignored(void *context, uint32_t byte) {
+    (void)context;
+    (void)byte;
 }
 
 void m68k_board_map_mirrored(uint32_t start_page, uint32_t window_pages, uint8_t *host, uint32_t size_pages,

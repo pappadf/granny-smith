@@ -137,17 +137,21 @@ struct via {
     port8_t out[2];
     // The IRQ output: a computed line (IFR bit 7), its receiver the board.
     line_t irq;
+    // Whether the shift register shifts out under an external clock (ACR
+    // mode 7): a computed line a shift-register peer pulls (via_sr_ext_out).
+    line_t sr_ext_out;
 
-    // Per-instance callback routing for output signals and interrupts
-    via_output_fn output_cb;
-    via_shift_out_fn shift_cb;
-    via_irq_fn irq_cb;
-    void *cb_context;
+    // The shift register's output: each byte shifted out, to the device on
+    // the far end of CB2 (the keyboard, Egret, Cuda).
+    pulse_t sr_out;
 
-    // Optional port-A data hooks (Lisa parallel hard disk); NULL when unused.
-    via_porta_read_fn porta_read;
-    via_porta_write_fn porta_write;
-    void *porta_ctx;
+    // Port A as a strobed parallel port (the Lisa's ProFile): the device on
+    // it supplies the input byte and latches the output on each access.
+    via_strobed_port_t strobed;
+
+    // The input pins and control lines as line receivers (via_pin_rx)
+    via_pin_rx_t pin_rx[2][8];
+    via_pin_rx_t ctl_rx[2][2];
 
     // CPU-to-VIA clock divisor: CPU_clock / freq_factor ≈ 783 kHz VIA φ2 clock
     uint8_t freq_factor;
@@ -194,18 +198,9 @@ static void publish(via_t *restrict via, int port) {
     port8_publish(&via->out[port], via->ports[port].output, via->ports[port].direction);
 }
 
-// The port receivers' trampolines: the board's handler takes the port.
-static void port_a_changed(void *ctx, uint8_t level, uint8_t changed) {
-    via_t *via = (via_t *)ctx;
-    (void)changed;
-    if (via->output_cb) // none until the board connects it
-        via->output_cb(via->cb_context, PORT_A, level);
-}
-static void port_b_changed(void *ctx, uint8_t level, uint8_t changed) {
-    via_t *via = (via_t *)ctx;
-    (void)changed;
-    if (via->output_cb)
-        via->output_cb(via->cb_context, PORT_B, level);
+// The external-clock shift-out line's level: ACR mode 7.
+static bool sr_ext_out_level(void *drv) {
+    return ((((via_t *)drv)->acr >> 2) & 7) == 7;
 }
 
 // The IRQ line's level: IFR bit 7.
@@ -224,8 +219,8 @@ static void update_ifr(via_t *restrict via, uint8_t new_ifr) {
 
     bool changed = ((via->ifr ^ new_ifr) & 0x80) != 0;
     via->ifr = new_ifr;
-    if (changed && via->irq.on_change)
-        via->irq.on_change(via->irq.rx, line_get(&via->irq));
+    if (changed)
+        line_notify(&via->irq);
 }
 
 // Read the current value of a VIA timer counter (accounting for elapsed time)
@@ -299,11 +294,8 @@ static void sr_shift_complete_callback(void *source, uint64_t data) {
 
     via->sr_shift_pending = false;
 
-    // Deliver the byte via the per-instance shift-out callback.  A machine
-    // with nothing to route it to registers NULL -- mcu.c already does for
-    // VIA2 -- so this is a live NULL, not a hypothetical one.
-    if (via->shift_cb)
-        via->shift_cb(via->cb_context, via->sr_shift_data);
+    // Deliver the byte to the device on the shift-out side (none: a no-op)
+    pulse_fire(&via->sr_out, via->sr_shift_data);
 
     // Signal shift completion to the ROM.  On the Mac Plus the ROM relies
     // on IFR_SR from this callback (the 80-cycle timer IS the shift
@@ -496,8 +488,8 @@ uint8_t via_reg_read(via_t *via, unsigned rs, bool peek) {
         // The handshaked access pulses CA2/PSTRB, so a hooked device advances to
         // the next byte and drives it onto the input pins.
         // An inspection shows the pins as they stand, without the pulse.
-        if (via->porta_read && !peek)
-            via->ports[PORT_A].input = via->porta_read(via->porta_ctx, true);
+        if (!peek)
+            via->ports[PORT_A].input = via->strobed.ops->read(via->strobed.peer, true, via->ports[PORT_A].input);
         ret = read_port(via, PORT_A, peek);
         break;
 
@@ -572,8 +564,8 @@ uint8_t via_reg_read(via_t *via, unsigned rs, bool peek) {
         // Register 15: Read Port A WITHOUT handshake — no flag clearing.  No
         // CA2/PSTRB pulse, so a hooked device presents a level byte (e.g. the
         // ProFile state byte) without advancing.
-        if (via->porta_read && !peek)
-            via->ports[PORT_A].input = via->porta_read(via->porta_ctx, false);
+        if (!peek)
+            via->ports[PORT_A].input = via->strobed.ops->read(via->strobed.peer, false, via->ports[PORT_A].input);
         ret = (via->ports[PORT_A].output & via->ports[PORT_A].direction) |
               (via->ports[PORT_A].input & ~via->ports[PORT_A].direction);
         break;
@@ -680,7 +672,7 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
             // a $3C "Talk R0" byte read as button-down).  A machine with a
             // device on the shift-out side (the Plus keyboard, Egret, Cuda)
             // keeps the timer: for those the timer IS the external clock.
-            if (((via->acr >> 2) & 7) == 7 && !via->shift_cb)
+            if (((via->acr >> 2) & 7) == 7 && !pulse_connected(&via->sr_out))
                 LOG(3, "via SR write: mode 7 with no shift-out device; completion waits for via_input_sr");
             else
                 scheduler_new_cpu_event(via->scheduler, &sr_shift_complete_callback, via, 0, via_cycles_to_cpu(via, 8),
@@ -738,8 +730,7 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
         // Handshaked access pulses CA2/PSTRB → a hooked device latches the byte.
         via->ports[PORT_A].output = value;
         publish(via, PORT_A);
-        if (via->porta_write)
-            via->porta_write(via->porta_ctx, value, true);
+        via->strobed.ops->write(via->strobed.peer, value, true);
         update_ifr(via, via->ifr & (uint8_t)~port_access_ifr_clear_mask(via, PORT_A));
         break;
 
@@ -747,8 +738,7 @@ void via_reg_write(via_t *via, unsigned rs, uint8_t value) {
         // Register 15: Write Port A WITHOUT handshake — no flag clearing, no PSTRB.
         via->ports[PORT_A].output = value;
         publish(via, PORT_A);
-        if (via->porta_write)
-            via->porta_write(via->porta_ctx, value, false);
+        via->strobed.ops->write(via->strobed.peer, value, false);
         break;
 
     default:
@@ -831,7 +821,7 @@ void via_reset(via_t *restrict via) {
     // the IRQ line is dropped if it was asserted.
     update_ifr(via, 0);
 
-    // DELIBERATELY NOT re-driving output_cb here.  With every direction bit
+    // DELIBERATELY NOT re-publishing the ports here.  With every direction bit
     // clear the VIA drives nothing, but the callback's contract is
     // `output & direction` -- a value, with no way to say "not driving".
     // Publishing 0 would tell the board every line went LOW, and most of
@@ -853,8 +843,21 @@ void via_reset(via_t *restrict via) {
 CHECKPOINT_PREFIX(via_t, scheduler);
 
 // Initialize a new VIA instance with callbacks and optional checkpoint restoration
-via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *name, via_output_fn output_cb,
-                via_shift_out_fn shift_cb, via_irq_fn irq_cb, void *cb_context) {
+// The strobed port's unconnected default: the pins read as they stand and a
+// write goes nowhere.
+static uint8_t strobed_none_read(void *peer, bool handshake, uint8_t pins) {
+    (void)peer;
+    (void)handshake;
+    return pins;
+}
+static void strobed_none_write(void *peer, uint8_t value, bool handshake) {
+    (void)peer;
+    (void)value;
+    (void)handshake;
+}
+static const via_strobed_port_ops_t strobed_none = {.read = strobed_none_read, .write = strobed_none_write};
+
+via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *name) {
     via_t *via = (via_t *)malloc(sizeof(via_t));
     if (via == NULL)
         return NULL;
@@ -866,14 +869,16 @@ via_t *via_init(struct scheduler *scheduler, uint8_t freq_factor, const char *na
     via->ff_num = 1; // legacy integer-divisor arithmetic unless
     via->ff_den = via->freq_factor; // via_set_exact_clock() installs a rational
 
-    // Store per-instance callback routing
-    via->output_cb = output_cb;
-    via->shift_cb = shift_cb;
-    via->irq_cb = irq_cb;
-    via->cb_context = cb_context;
-    via->out[PORT_A] = (port8_t){.fn = port_a_changed, .ctx = via};
-    via->out[PORT_B] = (port8_t){.fn = port_b_changed, .ctx = via};
-    via->irq = (line_t){.compute = irq_level, .drv = via, .on_change = irq_cb, .rx = cb_context};
+    // Every connection starts unconnected (a no-op); the board connects them
+    via->irq = (line_t){.compute = irq_level, .drv = via};
+    via->sr_ext_out = (line_t){.compute = sr_ext_out_level, .drv = via};
+    via->strobed = (via_strobed_port_t){.ops = &strobed_none};
+    for (int p = 0; p < 2; p++) {
+        for (int b = 0; b < 8; b++)
+            via->pin_rx[p][b] = (via_pin_rx_t){.via = via, .port = (uint8_t)p, .pin = (uint8_t)b};
+        for (int c = 0; c < 2; c++)
+            via->ctl_rx[p][c] = (via_pin_rx_t){.via = via, .port = (uint8_t)p, .pin = (uint8_t)c};
+    }
 
     // Both ports idle high, and so do all four control lines.  This is the
     // 6522 at power-on with the pull-ups every Macintosh board fits: nothing
@@ -1044,27 +1049,76 @@ void via_checkpoint(via_t *restrict via, checkpoint_t *checkpoint) {
 // Operations (Public API)
 // ============================================================================
 
-// The board's pulls on a port's pins (line.h): what an undriven pin reads.
-void via_set_port_pull(via_t *via, unsigned port, uint8_t pull) {
-    if (via && port < 2)
-        via->out[port].pull = pull;
+// === Connections (line.h) ===================================================
+
+port8_t *via_port(via_t *via, unsigned port) {
+    GS_ASSERT(port < 2);
+    return &via->out[port];
 }
 
-// A pulse on every write of a port's output or direction register.
-void via_set_port_written(via_t *via, unsigned port, void (*fn)(void *ctx, uint8_t out, uint8_t ddr), void *ctx) {
-    if (via && port < 2) {
-        via->out[port].written = fn;
-        via->out[port].written_ctx = ctx;
-    }
+line_t *via_irq(via_t *via) {
+    return &via->irq;
 }
 
-void via_set_porta_hooks(via_t *via, via_porta_read_fn read_fn, via_porta_write_fn write_fn, void *ctx) {
-    if (!via)
-        return;
-    via->porta_read = read_fn;
-    via->porta_write = write_fn;
-    via->porta_ctx = ctx;
+const line_t *via_sr_ext_out(via_t *via) {
+    return &via->sr_ext_out;
 }
+
+pulse_t *via_sr_out(via_t *via) {
+    return &via->sr_out;
+}
+
+via_strobed_port_t *via_strobed_port(via_t *via) {
+    return &via->strobed;
+}
+
+void *via_pin(via_t *via, int port, int pin) {
+    GS_ASSERT(port >= 0 && port < 2 && pin >= 0 && pin < 8);
+    return &via->pin_rx[port][pin];
+}
+
+void *via_ctl(via_t *via, int port, int c) {
+    GS_ASSERT(port >= 0 && port < 2 && (c == 0 || c == 1));
+    return &via->ctl_rx[port][c];
+}
+
+void via_pin_in(void *rx, bool level) {
+    via_pin_rx_t *r = rx;
+    via_input(r->via, r->port, r->pin, level);
+}
+
+void via_ctl_in(void *rx, bool level) {
+    via_pin_rx_t *r = rx;
+    via_input_c(r->via, r->port, r->pin, level);
+}
+
+void via_ctl_in_low(void *rx, bool level) {
+    via_pin_rx_t *r = rx;
+    via_input_c(r->via, r->port, r->pin, !level);
+}
+
+void via_ctl_pulse_in(void *rx, uint32_t word) {
+    via_pin_rx_t *r = rx;
+    (void)word;
+    via_pulse_c(r->via, r->port, r->pin);
+}
+
+void via_sr_in(void *rx, uint32_t byte) {
+    via_input_sr((via_t *)rx, (uint8_t)byte);
+}
+
+// The shift-register link (via.h): the VIA's side
+static void link_shift_in(void *peer, uint8_t byte) {
+    via_input_sr(peer, byte);
+}
+static uint8_t link_read_sr(void *peer) {
+    return via_read_sr(peer);
+}
+static void link_cancel_shift(void *peer) {
+    via_cancel_pending_shift(peer);
+}
+const via_sr_link_ops_t via_sr_link_ops = {
+    .shift_in = link_shift_in, .read_sr = link_read_sr, .cancel_shift = link_cancel_shift};
 
 // Read the current shift register value
 uint8_t via_read_sr(via_t *via) {
@@ -1119,8 +1173,7 @@ void via_input_sr(via_t *restrict via, uint8_t byte) {
             via->sr_shift_pending = false;
             remove_event(via->scheduler, &sr_shift_complete_callback, via);
             LOG(3, "via_input_sr: mode 7 completes pending shift-out 0x%02x", via->sr_shift_data);
-            if (via->shift_cb)
-                via->shift_cb(via->cb_context, via->sr_shift_data);
+            pulse_fire(&via->sr_out, via->sr_shift_data);
         }
         LOG(3, "via_input_sr: mode 7 -> setting IFR_SR (byte=0x%02x, sr=0x%02x)", byte, via->sr);
         update_ifr(via, via->ifr | IFR_SR);
@@ -1333,11 +1386,11 @@ static const object_life_t via_class_life = {
     .save = via_class_life_save, .load = via_class_life_load, .reset = via_class_life_reset};
 
 // Built by the engine (machine_build.h): named by its node (via1, via2),
-// which names its events; the board connects its ports and interrupt
-// (via_set_handlers).
+// which names its events; the board connects its ports, shift register and
+// interrupt (via_port, via_sr_out, via_irq).
 static void *via_build_construct(struct object *self, const void *params, struct config *cfg) {
     const via_params_t *p = params;
-    return via_init(cfg->scheduler, p->freq_factor, object_name(self), NULL, NULL, NULL, NULL);
+    return via_init(cfg->scheduler, p->freq_factor, object_name(self));
 }
 static void via_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
@@ -1359,16 +1412,4 @@ const class_desc_t via_class = {
 // The node in the machine's tree (see the header).
 struct object *via_object(via_t *self) {
     return self ? self->object : NULL;
-}
-
-void via_set_handlers(via_t *via, via_output_fn output_cb, via_shift_out_fn shift_cb, via_irq_fn irq_cb,
-                      void *cb_context) {
-    if (!via)
-        return;
-    via->output_cb = output_cb;
-    via->shift_cb = shift_cb;
-    via->irq_cb = irq_cb;
-    via->cb_context = cb_context;
-    via->irq.on_change = irq_cb;
-    via->irq.rx = cb_context;
 }

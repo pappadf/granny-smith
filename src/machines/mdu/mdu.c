@@ -132,13 +132,15 @@ static void *mdu_construct(struct object *self, const void *params, config_t *cf
     // 0.27%.  via_set_exact_clock installs ticks = cycles x 783360/cpu_hz
     // reduced, which is what the PowerPC families already do.
     via_set_exact_clock(m->core.via1, cfg->machine->freq);
-    mdu_wire_rbv(cfg);
     if (board->build_devices(cfg) != 0)
         return NULL;
     board_io_validate(&st->mdu_io, cfg->machine->id);
     cfg->debugger = debug_init();
     return m;
 }
+
+static void mdu_rbv_blank(void *context, bool video_off);
+static void mdu_rbv_mode(void *context, uint32_t depth_code);
 
 // The 68k core's wiring with the board's VIA1 handlers, the devices the RBV
 // boards share (the RTC is the machine's to wire: the IIci bit-bangs it on
@@ -148,10 +150,15 @@ static void mdu_connect(struct object *self, config_t *cfg) {
     (void)self;
     const mdu_board_t *board = mdu_board(cfg);
     mdu_t *m = mdu(cfg);
-    m68k_board_core_connect(
-        cfg, &m->core,
-        &(m68k_board_wiring_t){.via1_output = board->via1_output, .via1_shift_out = board->via1_shift_out});
+    m68k_board_core_connect(cfg, &m->core,
+                            &(m68k_board_wiring_t){.via1_pa = board->via1_pa, .via1_pb = board->via1_pb});
     rbv_board_connect(cfg, &m->devs, m->core.via1, m->core.rtc);
+    // The RBV's soft power-off, and its depth and blank outputs to the
+    // built-in video card
+    rbv_t *rbv = m->devs.rbv;
+    pulse_connect(rbv_power_off(rbv), rbv_board_power_off, cfg);
+    pulse_connect(rbv_mode(rbv), mdu_rbv_mode, cfg);
+    line_connect(rbv_blank(rbv), mdu_rbv_blank, cfg, NULL);
     machine_irq_cold_reset(cfg);
 }
 
@@ -217,15 +224,8 @@ static void mdu_rbv_blank(void *context, bool video_off) {
 }
 
 // RBV depth change (RvMonP bits 0-2) -> reshape the built-in video display.
-static void mdu_rbv_mode(void *context, int depth_code) {
-    builtin_rbv_video_set_depth(mdu_st((config_t *)context)->video_card, depth_code);
-}
-
-void mdu_wire_rbv(config_t *cfg) {
-    rbv_t *rbv = mdu(cfg)->devs.rbv;
-    rbv_set_power_off_callback(rbv, rbv_board_power_off, cfg);
-    rbv_set_mode_callback(rbv, mdu_rbv_mode, cfg);
-    rbv_set_blank_callback(rbv, mdu_rbv_blank, cfg);
+static void mdu_rbv_mode(void *context, uint32_t depth_code) {
+    builtin_rbv_video_set_depth(mdu_st((config_t *)context)->video_card, (int)depth_code);
 }
 
 // MDU VBL: single VIA1 CA1 pulse (no VIA2), then fan out to NuBus.

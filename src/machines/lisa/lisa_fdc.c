@@ -98,9 +98,8 @@ LOG_USE_CATEGORY_NAME("floppy");
 
 struct lisa_fdc {
     struct scheduler *sched;
-    lisa_fdc_fdir_fn fdir_cb;
-    void *fdir_ctx;
     bool fdir; // current FDIR (VIA1 PB4) state
+    line_t fdir_line; // FDIR out (lisa_fdc_fdir): a computed line, `fdir`, its receiver told on every set
 
     image_t *image; // attached floppy (NULL if none)
     int num_sides; // 1 (400 KB) or 2 (800 KB)
@@ -121,8 +120,11 @@ __attribute__((unused)) static uint32_t fdc_guest_pc(void) {
 // Set FDIR (VIA1 PB4) and notify the machine.
 static void fdc_set_fdir(lisa_fdc_t *fdc, bool asserted) {
     fdc->fdir = asserted;
-    if (fdc->fdir_cb)
-        fdc->fdir_cb(fdc->fdir_ctx, asserted);
+    line_notify(&fdc->fdir_line);
+}
+
+static bool fdir_level(void *drv) {
+    return ((lisa_fdc_t *)drv)->fdir;
 }
 
 // Recompute FDIR from the latched events and the interrupt mask, as the
@@ -619,15 +621,14 @@ bool lisa_fdc_pram_load(lisa_fdc_t *fdc, const char *path) {
 
 // === Lifecycle =============================================================
 
-lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx) {
+lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler) {
     lisa_fdc_t *fdc = (lisa_fdc_t *)calloc(1, sizeof(*fdc));
     if (!fdc)
         return NULL;
     fdc->sched = scheduler;
     if (scheduler)
         scheduler_new_event_type(scheduler, fdc, "complete", &fdc_complete);
-    fdc->fdir_cb = fdir_cb;
-    fdc->fdir_ctx = fdir_ctx;
+    fdc->fdir_line = (line_t){.compute = fdir_level, .drv = fdc}; // unconnected until the board connects it
     fdc->num_sides = 1;
     // Power-up parameter-memory default.  The COPS clock/PM region is battery-backed
     // on real hardware; with no persisted PRAM the boot ROM still needs a boot-device
@@ -643,9 +644,8 @@ lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb,
     return fdc;
 }
 
-void lisa_fdc_set_fdir(lisa_fdc_t *fdc, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx) {
-    fdc->fdir_cb = fdir_cb;
-    fdc->fdir_ctx = fdir_ctx;
+line_t *lisa_fdc_fdir(lisa_fdc_t *fdc) {
+    return &fdc->fdir_line;
 }
 
 // A restore's diskette (the drive's image node hands it over before the

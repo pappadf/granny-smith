@@ -99,6 +99,14 @@ static void irq_sink(void *ctx, bool active) {
     (void)ctx, (void)active;
 }
 
+// An SCC with its interrupt connected to irq_sink
+static scc_t *new_scc(struct scheduler *sched) {
+    scc_t *scc = scc_init(sched);
+    if (scc)
+        line_connect(scc_irq(scc), irq_sink, NULL, NULL);
+    return scc;
+}
+
 #define CH_B_CTL              0 // Mac decode: +0 bCtl, +2 aCtl, +4 bData, +6 aData
 #define CH_A_CTL              2
 #define SDLC_MAX_FRAME_PINNED 1024
@@ -130,7 +138,7 @@ static uint8_t rd(scc_t *scc, uint32_t off, uint8_t reg) {
 #define RR1_END_OF_FRAME 0x80
 
 static scc_t *make(void) {
-    scc_t *scc = scc_init(NULL, irq_sink, NULL);
+    scc_t *scc = new_scc(NULL);
     ASSERT_TRUE(scc != NULL);
     return scc;
 }

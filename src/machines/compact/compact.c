@@ -203,8 +203,9 @@ static inline compact_state_t *compact_st(config_t *cfg) {
 // Forward declarations for the family callbacks
 // ============================================================
 
-static void compact_via_output(void *context, uint8_t port, uint8_t output);
-static void compact_via_shift_out(void *context, uint8_t byte);
+static void compact_via_pa(void *context, uint8_t output, uint8_t changed);
+static void compact_via_pb(void *context, uint8_t output, uint8_t changed);
+static void compact_via_shift_out(void *context, uint32_t byte);
 static void compact_via_irq(void *context, bool active);
 static void compact_scc_irq(void *context, bool active);
 static void compact_update_ipl(config_t *cfg, int source, bool active);
@@ -797,21 +798,30 @@ static void compact_connect(struct object *self, config_t *cfg) {
     compact_t *m = compact(cfg);
     compact_state_t *st = m->board;
 
-    // The BBU boards take no shift-out callback: adb.c reads the shift
-    // register itself at each port-B ST transition (glue.h, BUG-004).
-    via_set_handlers(m->via1, compact_via_output, board->bbu ? NULL : compact_via_shift_out, compact_via_irq, cfg);
-    scc_set_irq(m->scc, compact_scc_irq, cfg);
-    // The RTC's data line rides VIA PB0
-    rtc_set_via(m->rtc, m->via1);
+    port8_connect(via_port(m->via1, 0), compact_via_pa, cfg, via_port(m->via1, 0)->pull);
+    port8_connect(via_port(m->via1, 1), compact_via_pb, cfg, via_port(m->via1, 1)->pull);
+    line_connect(via_irq(m->via1), compact_via_irq, cfg, NULL);
+    line_connect(scc_irq(m->scc), compact_scc_irq, cfg, NULL);
+    // The RTC's data line rides VIA PB0, its 1 Hz output CA2
+    machine_connect_rtc_via1(m->rtc, m->via1);
     // VIA PA3's input level is held LOW at boot.  (PA3 is an output here:
     // vSndPg2 on the PAL boards, vSync on the BBU; the SCC's W/REQ is PA7,
     // vSCCWrReq -- Guide 2e, Table 4-2.)
     via_input(m->via1, /*port A*/ 0, /*PA3*/ 3, 0);
+    // The BBU boards connect nothing to the shift register's output: adb.c
+    // reads the shift register itself at each port-B ST transition (glue.h,
+    // BUG-004).  The PAL boards' keyboard is on both ends of it; the mouse's
+    // X1/Y1 are the SCC's DCD inputs, X2/Y2 and the button VIA PB4/PB5/PB3.
     if (board->bbu)
-        adb_set_via(m->adb, m->via1);
+        machine_connect_adb_via1(m->adb, m->via1);
     else {
-        mouse_set_ports(st->mouse, m->scc, m->via1);
-        keyboard_set_ports(st->keyboard, m->scc, m->via1);
+        pulse_connect(via_sr_out(m->via1), compact_via_shift_out, cfg);
+        pulse_connect(keyboard_data(st->keyboard), via_sr_in, m->via1);
+        line_connect(mouse_x1(st->mouse), scc_dcd_in, scc_port_rx(m->scc, 0), NULL);
+        line_connect(mouse_y1(st->mouse), scc_dcd_in, scc_port_rx(m->scc, 1), NULL);
+        via_connect_pin(mouse_x2(st->mouse), m->via1, 1, 4);
+        via_connect_pin(mouse_y2(st->mouse), m->via1, 1, 5);
+        via_connect_pin(mouse_sw(st->mouse), m->via1, 1, 3);
     }
     // The BBU boards route the 5380's IRQ to /IPL0 behind the PB6 mask; the
     // Plus leaves it unconnected (polled, interrupt-less).
@@ -876,59 +886,57 @@ static void compact_update_ipl(config_t *cfg, int source, bool active) {
         cfg->rt.irq, old_ipl, new_ipl);
 }
 
-// VIA output callback: routes port changes to the floppy, video, sound, RTC
-// and, by board generation, the overlay or drive select, ADB and the SCSI
-// mask (Guide 2e, Tables 4-2, 4-3 and 4-12).
-static void compact_via_output(void *context, uint8_t port, uint8_t output) {
+// VIA port A: the screen and sound buffers, the drives' SEL line, the
+// volume and, by board generation, the overlay or drive select (Guide 2e,
+// Tables 4-2, 4-3 and 4-12).
+static void compact_via_pa(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
     config_t *cfg = (config_t *)context;
     compact_state_t *st = compact_st(cfg);
     bool bbu = compact_board(cfg)->bbu;
-
-    // A port write can reach this before the family's state exists (the
-    // build's own power-on writes), and the sound_* entry points do not guard
-    // against NULL; compact(cfg)->via1 is still NULL then too.
-    sound_t *snd = st ? st->sound : NULL;
-
-    if (port == 0) {
-        // PA6 vPage2: 0 = alternate screen buffer, 1 = main
-        if (st)
-            compact_video_select(st->video, (output >> 6) & 1);
-        // PA5 vHeadSel: the drives' SEL line
-        floppy_set_sel_signal(compact(cfg)->floppy, (output & 0x20) != 0);
-        if (st && compact(cfg)->via1) {
-            // `output` is `ORA & DDRA`, so an undriven pin reads 0 here
-            bool pa4_driven = (via_port_direction(compact(cfg)->via1, 0) & 0x10) != 0;
-            if (!bbu)
-                // PAL: PA4 is vOverlay, pulled up, so undriven means overlay ON
-                m68k_board_overlay_set_line(&st->overlay, !pa4_driven || (output & 0x10) != 0);
-            else if (compact_board(cfg)->drive_select)
-                // BBU: PA4 vDriveSel picks the lower (1) or the upper (0)
-                // internal drive for /ENBL1; undriven counts as lower.
-                compact_route_enbl(cfg, pa4_driven && !(output & 0x10));
-        }
-        if (snd) {
-            // PA3: vSndPg2 on the PAL boards (0 = the alternate sound
-            // buffer); vSync on the BBU (not modelled), which has no
-            // alternate sound buffer, so the main one always plays.
-            if (!bbu)
-                sound_use_buffer(snd, (output >> 3) & 1);
-            // PA0-PA2: the sound volume
-            sound_volume(snd, output & 7);
-        }
-    } else {
-        // BBU PB4/PB5: the ADB state lines ST0/ST1 -> the transceiver.  (PB3,
-        // vFDBInt, is its interrupt input.)
-        if (bbu && compact(cfg)->adb)
-            adb_port_b_output(compact(cfg)->adb, output);
-        // PB0-PB2: RTC enable, clock and data
-        rtc_via1_pb_output(compact(cfg)->rtc, output);
-        // BBU PB6 vH4: the SCSI interrupt mask
-        if (bbu && st && compact(cfg)->via1)
-            compact_scsi_irq_update(cfg);
-        // PB7 vSndEnb: 0 = sound enabled
-        if (snd)
-            sound_enable(snd, (output & 0x80) == 0);
+    // PA6 vPage2: 0 = alternate screen buffer, 1 = main
+    compact_video_select(st->video, (output >> 6) & 1);
+    // PA5 vHeadSel: the drives' SEL line
+    floppy_set_sel_signal(compact(cfg)->floppy, (output & 0x20) != 0);
+    // `output` is `ORA & DDRA`, so an undriven pin reads 0 here
+    bool pa4_driven = (via_port_direction(compact(cfg)->via1, 0) & 0x10) != 0;
+    if (!bbu)
+        // PAL: PA4 is vOverlay, pulled up, so undriven means overlay ON
+        m68k_board_overlay_set_line(&st->overlay, !pa4_driven || (output & 0x10) != 0);
+    else if (compact_board(cfg)->drive_select)
+        // BBU: PA4 vDriveSel picks the lower (1) or the upper (0) internal
+        // drive for /ENBL1; undriven counts as lower.
+        compact_route_enbl(cfg, pa4_driven && !(output & 0x10));
+    if (st->sound) {
+        // PA3: vSndPg2 on the PAL boards (0 = the alternate sound buffer);
+        // vSync on the BBU (not modelled), which has no alternate sound
+        // buffer, so the main one always plays.
+        if (!bbu)
+            sound_use_buffer(st->sound, (output >> 3) & 1);
+        // PA0-PA2: the sound volume
+        sound_volume(st->sound, output & 7);
     }
+}
+
+// VIA port B: the RTC, the sound enable and, on the BBU, the ADB state lines
+// and the SCSI interrupt mask.
+static void compact_via_pb(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
+    config_t *cfg = (config_t *)context;
+    compact_state_t *st = compact_st(cfg);
+    bool bbu = compact_board(cfg)->bbu;
+    // BBU PB4/PB5: the ADB state lines ST0/ST1 -> the transceiver.  (PB3,
+    // vFDBInt, is its interrupt input.)
+    if (bbu)
+        adb_port_b_output(compact(cfg)->adb, output);
+    // PB0-PB2: RTC enable, clock and data
+    rtc_via1_pb_output(compact(cfg)->rtc, output);
+    // BBU PB6 vH4: the SCSI interrupt mask
+    if (bbu)
+        compact_scsi_irq_update(cfg);
+    // PB7 vSndEnb: 0 = sound enabled
+    if (st->sound)
+        sound_enable(st->sound, (output & 0x80) == 0);
 }
 
 // The board's /RESET net: "MC68000, VIA, SWIM, SCC, SCSI, BBU" (Guide 2e,
@@ -946,10 +954,10 @@ static void compact_bus_reset(config_t *cfg) {
         compact_route_enbl(cfg, false);
 }
 
-// PAL-board VIA shift-out callback: routes keyboard data to keyboard device
-static void compact_via_shift_out(void *context, uint8_t byte) {
+// PAL-board VIA shift-out: the keyboard's command byte
+static void compact_via_shift_out(void *context, uint32_t byte) {
     config_t *cfg = (config_t *)context;
-    keyboard_input(compact_st(cfg)->keyboard, byte);
+    keyboard_input(compact_st(cfg)->keyboard, (uint8_t)byte);
 }
 
 // VIA IRQ callback: the VIA drives cfg->rt.irq bit 0

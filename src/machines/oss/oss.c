@@ -53,17 +53,18 @@ struct oss {
     uint64_t counter_base;
     uint64_t counter_base_ns;
 
-    oss_irq_fn irq_cb;
-    oss_control_fn control_cb;
-    void *cb_context;
+    // Its outputs (oss.h): a pulse when the pending-source or level map
+    // changes, and each write of the ROM-control register (word: the value)
+    pulse_t changed;
+    pulse_t control;
+    struct config *cfg; // the machine whose interrupt state it routes (its block carries it)
     struct scheduler *scheduler; // counter time base; not checkpointed
     struct object *object; // machine.oss; after the blob, never saved
 };
 
 // Notifies the owning machine that CPU IPL may need recomputing.
 static void oss_notify(oss_t *oss) {
-    if (oss && oss->irq_cb)
-        oss->irq_cb(oss->cb_context);
+    pulse_fire(&oss->changed, 0);
 }
 
 // Reads one big-endian byte from a 32-bit register value.
@@ -183,8 +184,7 @@ static void oss_reg_write(oss_t *oss, unsigned reg, uint8_t value) {
 
     if (offset == OSS_ROM_CTRL) {
         oss->rom_ctrl = value;
-        if (oss->control_cb)
-            oss->control_cb(oss->cb_context, value);
+        pulse_fire(&oss->control, value);
         oss_notify(oss);
         return;
     }
@@ -323,23 +323,26 @@ static const member_t oss_members[] = {
 static void oss_life_save(void *self, checkpoint_t *cp) {
     oss_t *oss = self;
     oss_checkpoint(oss, cp);
-    config_t *cfg = oss->cb_context;
+    config_t *cfg = oss->cfg;
     system_write_checkpoint_data(cp, &cfg->rt.irq, sizeof(cfg->rt.irq));
 }
 static void oss_life_load(void *self, checkpoint_t *cp) {
     oss_t *oss = self;
     oss_load(oss, cp);
-    config_t *cfg = oss->cb_context;
+    config_t *cfg = oss->cfg;
     system_read_checkpoint_data(cp, &cfg->rt.irq, sizeof(cfg->rt.irq));
 }
 static const object_life_t oss_life = {.save = oss_life_save, .load = oss_life_load};
 
 // Built by the engine (machine_build.h): the chip, its interrupt and control
-// outputs connected by its board (oss_connect).
+// outputs connected by its board (oss_changed, oss_control).
 static void *oss_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
     (void)params;
-    return oss_init(NULL, NULL, NULL, cfg->scheduler);
+    oss_t *oss = oss_init(cfg->scheduler);
+    if (oss)
+        oss->cfg = cfg;
+    return oss;
 }
 static void oss_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
@@ -404,24 +407,21 @@ static void oss_set_power_on_defaults(oss_t *oss) {
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
-CHECKPOINT_PREFIX(oss_t, irq_cb);
+CHECKPOINT_PREFIX(oss_t, changed);
 
-void oss_connect(oss_t *oss, oss_irq_fn irq_cb, oss_control_fn control_cb, void *context) {
-    if (!oss)
-        return;
-    oss->irq_cb = irq_cb;
-    oss->control_cb = control_cb;
-    oss->cb_context = context;
+pulse_t *oss_changed(oss_t *oss) {
+    return &oss->changed;
 }
 
-oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, struct scheduler *scheduler) {
+pulse_t *oss_control(oss_t *oss) {
+    return &oss->control;
+}
+
+oss_t *oss_init(struct scheduler *scheduler) {
     oss_t *oss = calloc(1, sizeof(*oss));
     if (!oss)
         return NULL;
 
-    oss->irq_cb = irq_cb;
-    oss->control_cb = control_cb;
-    oss->cb_context = context;
     oss->scheduler = scheduler;
     oss_set_power_on_defaults(oss);
 
@@ -436,11 +436,11 @@ void oss_load(oss_t *oss, checkpoint_t *checkpoint) {
 }
 
 // Frees an OSS instance.
-// See oss.h.  The prefix up to irq_cb is the chip's own state.
+// See oss.h.  The prefix up to its connections is the chip's own state.
 void oss_power_on(oss_t *oss) {
     if (!oss)
         return;
-    memset(oss, 0, offsetof(oss_t, irq_cb));
+    memset(oss, 0, offsetof(oss_t, changed));
     oss_set_power_on_defaults(oss);
     // The counter is running (counter_ctl 0) from zero NOW.  oss_init's
     // base_ns of 0 is right only because a new machine's clock is at 0; left

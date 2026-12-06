@@ -122,6 +122,14 @@ static void irq_sink(void *ctx, bool active) {
     s_irq_calls++;
 }
 
+// An SCC with its interrupt connected to irq_sink
+static scc_t *new_scc(struct scheduler *sched) {
+    scc_t *scc = scc_init(sched);
+    if (scc)
+        line_connect(scc_irq(scc), irq_sink, NULL, NULL);
+    return scc;
+}
+
 #define CH_B_CTL 0 // Mac decode: +0 bCtl, +2 aCtl, +4 bData, +6 aData
 #define CH_A_CTL 2
 
@@ -159,7 +167,7 @@ TEST(test_save_restore_save_is_byte_identical) {
     s_w[0] = s_w[1] = s_r = 0;
 
     s_slot = 0;
-    scc_t *a = scc_init(NULL, irq_sink, NULL);
+    scc_t *a = new_scc(NULL);
     ASSERT_TRUE(a != NULL);
     scc_set_clocks(a, 7833600, 3686400);
     stage_brg(a, CH_B_CTL, 0x1234); // channel B, the LocalTalk one
@@ -169,7 +177,7 @@ TEST(test_save_restore_save_is_byte_identical) {
     // Restore into a second instance, then save that one.
     s_r = 0;
     s_slot = 1;
-    scc_t *b = scc_init(NULL, irq_sink, NULL);
+    scc_t *b = new_scc(NULL);
     scc_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     scc_checkpoint(b, (checkpoint_t *)1);
@@ -195,7 +203,7 @@ TEST(test_both_channels_registers_survive) {
     s_w[0] = s_w[1] = s_r = 0;
 
     s_slot = 0;
-    scc_t *a = scc_init(NULL, irq_sink, NULL);
+    scc_t *a = new_scc(NULL);
     ASSERT_TRUE(a != NULL);
     stage_brg(a, CH_B_CTL, 0x1234);
     stage_brg(a, CH_A_CTL, 0x5678);
@@ -203,7 +211,7 @@ TEST(test_both_channels_registers_survive) {
 
     s_r = 0;
     s_slot = 1;
-    scc_t *b = scc_init(NULL, irq_sink, NULL);
+    scc_t *b = new_scc(NULL);
     scc_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
 
@@ -228,7 +236,7 @@ TEST(test_the_loopback_cable_survives) {
     s_w[0] = s_w[1] = s_r = 0;
 
     s_slot = 0;
-    scc_t *a = scc_init(NULL, irq_sink, NULL);
+    scc_t *a = new_scc(NULL);
     ASSERT_TRUE(a != NULL);
     scc_set_external_loopback(a, true);
     ASSERT_TRUE(scc_get_external_loopback(a));
@@ -236,7 +244,7 @@ TEST(test_the_loopback_cable_survives) {
 
     s_r = 0;
     s_slot = 1;
-    scc_t *b = scc_init(NULL, irq_sink, NULL);
+    scc_t *b = new_scc(NULL);
     scc_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     ASSERT_TRUE(scc_get_external_loopback(b));

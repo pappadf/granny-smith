@@ -162,11 +162,11 @@ const class_desc_t irq_router_class = {
 };
 
 // Built by the engine (machine_build.h): the transceiver and its bus, whose
-// block is the bus node's (its class's).  The board connects its VIA
-// (adb_set_via).
+// block is the bus node's (its class's).  The board connects it to VIA1
+// (machine_connect_adb_via1).
 static void *adb_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)params;
-    adb_t *adb = adb_init(NULL, cfg->scheduler);
+    adb_t *adb = adb_init(cfg->scheduler);
     struct object *bus = adb ? adb_attach_object(adb, object_parent(self), object_name(self)) : NULL;
     if (!bus) {
         adb_delete(adb);
@@ -212,14 +212,16 @@ const object_build_ops_t machine_asc_build_ops = {
 
 // Built by the engine (machine_build.h): the companion, with the ADB bus it
 // services as its child (its block keyed under the companion's node).  Its
-// board connects it to VIA1 and the RTC (egret_connect, cuda_connect).
+// board connects it to VIA1 and the RTC (machine_connect_cuda_via1,
+// machine_connect_egret_via1); its own connect joins it to its bus's data
+// pulse.
 static void *companion_build_construct(struct object *self, const void *params, struct config *cfg) {
     const machine_companion_params_t *p = params;
-    adb_t *adb = p->adb ? adb_init(NULL, cfg->scheduler) : NULL;
+    adb_t *adb = p->adb ? adb_init(cfg->scheduler) : NULL;
     if (p->adb && !adb)
         return NULL;
-    void *chip = p->cuda ? (void *)cuda_init(NULL, NULL, adb, cfg->scheduler, p->mode3_clock)
-                         : (void *)egret_init(NULL, NULL, adb, cfg->scheduler);
+    void *chip =
+        p->cuda ? (void *)cuda_init(adb, cfg->scheduler, p->mode3_clock) : (void *)egret_init(adb, cfg->scheduler);
     if (!chip) {
         adb_delete(adb);
         return NULL;
@@ -245,22 +247,34 @@ static void egret_build_destroy(void *state, struct config *cfg) {
     egret_delete(state);
     adb_delete(adb);
 }
-const object_build_ops_t machine_cuda_build_ops = {.construct = companion_build_construct,
-                                                   .destroy = cuda_build_destroy};
-const object_build_ops_t machine_egret_build_ops = {.construct = companion_build_construct,
-                                                    .destroy = egret_build_destroy};
+// The companion and its bus: new data on the bus starts its auto-poll Talk
+static void cuda_build_connect(struct object *self, struct config *cfg) {
+    cuda_t *cuda = machine_built_state(cfg, self);
+    if (cuda_adb(cuda))
+        pulse_connect(adb_data(cuda_adb(cuda)), cuda_adb_data_in, cuda);
+}
+static void egret_build_connect(struct object *self, struct config *cfg) {
+    egret_t *eg = machine_built_state(cfg, self);
+    if (egret_adb(eg))
+        pulse_connect(adb_data(egret_adb(eg)), egret_adb_data_in, eg);
+}
+const object_build_ops_t machine_cuda_build_ops = {
+    .construct = companion_build_construct, .connect = cuda_build_connect, .destroy = cuda_build_destroy};
+const object_build_ops_t machine_egret_build_ops = {
+    .construct = companion_build_construct, .connect = egret_build_connect, .destroy = egret_build_destroy};
 
 // Built by the engine (machine_build.h): an IOP, the SWIM IOP with the ADB
-// bus it services as its child.  Its board connects its interrupt
-// (iop_set_irq) and the chip behind its bypass window.
+// bus it services as its child.  Its board connects its interrupt (iop_irq)
+// and the chip behind its bypass window; its own connect joins it to its
+// bus's data pulse.
 static void *iop_build_construct(struct object *self, const void *params, struct config *cfg) {
     const machine_iop_params_t *p = params;
-    iop_t *iop = iop_init(p->kind, NULL, NULL, cfg->scheduler);
+    iop_t *iop = iop_init(p->kind, cfg->scheduler);
     if (!iop)
         return NULL;
     iop_attach_object(iop, object_parent(self));
     if (p->adb) {
-        adb_t *adb = adb_init(NULL, cfg->scheduler);
+        adb_t *adb = adb_init(cfg->scheduler);
         if (!adb) {
             iop_delete(iop);
             return NULL;
@@ -277,7 +291,43 @@ static void iop_build_destroy(void *state, struct config *cfg) {
     iop_delete(state);
     adb_delete(adb);
 }
-const object_build_ops_t machine_iop_build_ops = {.construct = iop_build_construct, .destroy = iop_build_destroy};
+// The SWIM IOP and its bus: new data on the bus starts its auto-poll
+static void iop_build_connect(struct object *self, struct config *cfg) {
+    iop_t *iop = machine_built_state(cfg, self);
+    if (iop_adb(iop))
+        pulse_connect(adb_data(iop_adb(iop)), iop_swim_adb_data_in, iop);
+}
+const object_build_ops_t machine_iop_build_ops = {
+    .construct = iop_build_construct, .connect = iop_build_connect, .destroy = iop_build_destroy};
+
+// --- Connection recipes (see the header) -------------------------------------
+
+void machine_connect_rtc_via1(rtc_t *rtc, via_t *via1) {
+    via_connect_pin(rtc_data(rtc), via1, 1, 0);
+    pulse_connect(rtc_one_hz(rtc), via_ctl_pulse_in, via_ctl(via1, 0, 1));
+}
+
+void machine_connect_adb_via1(adb_t *adb, via_t *via1) {
+    *adb_host_link(adb) = (via_sr_link_t){.ops = &via_sr_link_ops, .peer = via1};
+    via_connect_pin(adb_int_line(adb), via1, 1, 3);
+}
+
+void machine_connect_cuda_via1(cuda_t *cuda, via_t *via1, rtc_t *rtc) {
+    port8_connect(via_port(via1, 1), cuda_pb_in, cuda, via_port(via1, 1)->pull);
+    pulse_connect(via_sr_out(via1), cuda_sr_in, cuda);
+    via_connect_pin(cuda_treq(cuda), via1, 1, 3);
+    pulse_connect(cuda_sr_out(cuda), via_sr_in, via1);
+    *cuda_host_sr_ext_out(cuda) = via_sr_ext_out(via1);
+    *cuda_rtc_store(cuda) = (rtc_store_t){.ops = &rtc_store_ops, .peer = rtc};
+}
+
+void machine_connect_egret_via1(egret_t *eg, via_t *via1, rtc_t *rtc) {
+    port8_connect(via_port(via1, 1), egret_pb_in, eg, via_port(via1, 1)->pull);
+    pulse_connect(via_sr_out(via1), egret_sr_in, eg);
+    via_connect_pin(egret_xcvr(eg), via1, 1, 3);
+    pulse_connect(egret_sr_out(eg), via_sr_in, via1);
+    *egret_rtc_store(eg) = (rtc_store_t){.ops = &rtc_store_ops, .peer = rtc};
+}
 
 // machine.board as the engine builds it (see the header): its data the
 // machine's configuration.

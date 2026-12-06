@@ -40,7 +40,8 @@ static void rbv_board_asc_irq(void *context, bool active) {
     rbv_set_snd_irq((rbv_t *)context, active);
 }
 
-void rbv_board_power_off(void *context) {
+void rbv_board_power_off(void *context, uint32_t word) {
+    (void)word;
     config_t *cfg = (config_t *)context;
     LOG(1, "%s soft power-off", cfg->machine->name);
     if (cfg->scheduler)
@@ -91,15 +92,18 @@ void rbv_board_connect(config_t *cfg, const rbv_board_devs_t *d, via_t *via1, rt
     // Through the RBV, not a VIA2
     line_connect(ncr5380_irq_line(d->scsi), rbv_board_scsi_irq, d->rbv, NULL);
     line_connect(ncr5380_drq_line(d->scsi), rbv_board_scsi_drq, d->rbv, NULL);
-    rbv_set_irq_callback(d->rbv, m68k_board_via2_irq, cfg); // the combined interrupt -> IPL 2, VIA2's level
-    asc_set_irq_handler(d->asc, rbv_board_asc_irq, d->rbv); // sound IRQ -> RvIFR bit 4
+    line_connect(rbv_irq(d->rbv), m68k_board_via2_irq, cfg, NULL); // the combined interrupt -> IPL 2, VIA2's level
+    line_connect(asc_irq(d->asc), rbv_board_asc_irq, d->rbv, NULL); // sound IRQ -> RvIFR bit 4
     // The companion owns ADB / RTC / PRAM / the 1-second tick / soft power-off
-    // over VIA1's shift register
+    // over VIA1's shift register; with none, the ADB transceiver is on VIA1
+    // and the board bit-bangs the RTC there (the IIci)
     if (d->egret) {
-        egret_connect(d->egret, via1, rtc);
-        egret_set_power_off_callback(d->egret, rbv_board_power_off, cfg);
+        machine_connect_egret_via1(d->egret, via1, rtc);
+        pulse_connect(egret_power_off(d->egret), rbv_board_power_off, cfg);
     } else if (d->cuda)
-        cuda_connect(d->cuda, via1, rtc);
-    else
-        adb_set_via(d->adb, via1);
+        machine_connect_cuda_via1(d->cuda, via1, rtc);
+    else {
+        machine_connect_adb_via1(d->adb, via1);
+        machine_connect_rtc_via1(rtc, via1);
+    }
 }

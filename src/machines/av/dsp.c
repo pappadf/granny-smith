@@ -225,8 +225,8 @@ void av_dsp_overrun_write(av_dsp_t *d, uint8_t bits, uint8_t written) {
     }
 }
 
-void av_dsp_overrun_hook(void *ctx, uint8_t bits, uint8_t written) {
-    av_dsp_overrun_write((av_dsp_t *)ctx, bits, written);
+void av_dsp_overrun_hook(void *ctx, uint32_t word) {
+    av_dsp_overrun_write((av_dsp_t *)ctx, (uint8_t)word, (uint8_t)(word >> 8));
 }
 
 void av_dsp_irq(av_dsp_t *d, int vector) {

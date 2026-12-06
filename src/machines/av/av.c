@@ -386,10 +386,9 @@ static void av_scsi_pump_event(void *source, uint64_t data) {
 // pump's phase is an emulation artifact, so nothing may depend on it -- but
 // things downstream of sprint boundaries evidently do, and the cheapest way to
 // owe them nothing is never to move it.
-void av_scsi_pump_arm(void *ctx) {
+void av_scsi_pump_arm(void *ctx, uint32_t chan) {
+    (void)chan;
     config_t *cfg = (config_t *)ctx;
-    if (!cfg || !cfg->scheduler)
-        return;
     if (has_event(cfg->scheduler, &av_scsi_pump_event))
         return; // already pumping: leave its cadence where it is
     scheduler_new_cpu_event(cfg->scheduler, &av_scsi_pump_event, cfg, 0, 0, (uint64_t)AV_SCSI_PUMP_NS);
@@ -424,13 +423,11 @@ static void av_scc_tx_deliver(config_t *cfg, int chan, unsigned scc_ch) {
     }
 }
 
-// The PSC's SCC-channel touch hook (av_psc_chan_touch_fn): a transmit
-// channel whose set is now ready memory -> device sends it.
-void av_scc_dma_arm(void *ctx) {
+// The PSC's SCC-channel touch (av_psc_scc_touch): a transmit channel whose
+// set is now ready memory -> device sends it.
+void av_scc_dma_arm(void *ctx, uint32_t chan) {
+    (void)chan;
     config_t *cfg = (config_t *)ctx;
-    av_state_t *st = av_st(cfg);
-    if (!cfg || !st || !st->psc || !st->core.scc)
-        return;
     av_scc_tx_deliver(cfg, AV_PSC_DMA_SCCB, 1);
     av_scc_tx_deliver(cfg, AV_PSC_DMA_SCCA_TX, 0);
 }
@@ -440,13 +437,10 @@ void av_scc_dma_arm(void *ctx) {
 // path).
 // SCC chip INT → PSC level-4 SCCA/SCCB bits.  The chip has one INT line;
 // the ROM's SccDecode handler reads SCC RR3 to find the channel, so both
-// bits track the line.  (Guarded: scc_init fires this before the PSC is
-// built.)
+// bits track the line.
 static void av_scc_irq(void *context, bool active) {
     config_t *cfg = (config_t *)context;
     av_state_t *st = av_st(cfg);
-    if (!st || !st->psc)
-        return;
     av_psc_level_source(st->psc, AV_PSC_L4, 1, active);
     av_psc_level_source(st->psc, AV_PSC_L4, 2, active);
 }
@@ -594,22 +588,6 @@ static void av_memory_layout(config_t *cfg) {
     m68k_board_overlay_claim(&st->overlay);
 
     m68k_board_overlay_arm(&av_st(cfg)->overlay);
-}
-
-// ============================================================
-// VIA1 callbacks (shared by both leaves)
-// ============================================================
-// Port B carries the Cuda handshake (PB3 TREQ in, PB4 BYTEACK out, PB5 TIP
-// out); the SR shift-out is a Cuda command byte.
-
-void av_via1_output(void *context, uint8_t port, uint8_t value) {
-    av_state_t *st = av_st((config_t *)context);
-    cuda_via1_port_output(st ? st->cuda : NULL, port, value);
-}
-
-void av_via1_shift_out(void *context, uint8_t byte) {
-    av_state_t *st = av_st((config_t *)context);
-    cuda_via1_shift_input(st ? st->cuda : NULL, byte);
 }
 
 // ============================================================
@@ -838,20 +816,17 @@ static void *av_construct(struct object *self, const void *params, config_t *cfg
 // cold-boot IRQ state.
 static void av_connect(struct object *self, config_t *cfg) {
     (void)self;
-    const av_board_t *board = av_board(cfg);
     av_state_t *st = av_st(cfg);
-    m68k_board_core_connect(cfg, &st->core,
-                            &(m68k_board_wiring_t){.scc_irq = av_scc_irq,
-                                                   .via1_output = board->via1_output,
-                                                   .via1_shift_out = board->via1_shift_out,
-                                                   .via1_irq = av_via1_irq});
-    cuda_connect(st->cuda, st->core.via1, st->core.rtc);
-    av_psc_set_dsp_hook(st->psc, av_dsp_overrun_hook, st->dsp);
+    // VIA1's port B carries the Cuda handshake (PB3 TREQ in, PB4 BYTEACK
+    // out, PB5 TIP out) and its shift register Cuda's command bytes
+    m68k_board_core_connect(cfg, &st->core, &(m68k_board_wiring_t){.scc_irq = av_scc_irq, .via1_irq = av_via1_irq});
+    machine_connect_cuda_via1(st->cuda, st->core.via1, st->core.rtc);
+    pulse_connect(av_psc_dsp(st->psc), av_dsp_overrun_hook, st->dsp);
     line_connect(scsi_53c96_irq_line(st->scsi96), av_scsi96_irq, cfg, NULL);
     // The HAL polls PSC-VIA2 IFR bit 0 for the chip's DREQ (see psc.c).
-    av_psc_set_dreq_query(st->psc, (av_psc_dreq_fn)scsi_53c96_dreq, st->scsi96);
-    av_psc_set_scsi_touch_hook(st->psc, av_scsi_pump_arm, cfg);
-    av_psc_set_scc_touch_hook(st->psc, av_scc_dma_arm, cfg);
+    *av_psc_dreq(st->psc) = scsi_53c96_dreq_line(st->scsi96);
+    pulse_connect(av_psc_scsi_touch(st->psc), av_scsi_pump_arm, cfg);
+    pulse_connect(av_psc_scc_touch(st->psc), av_scc_dma_arm, cfg);
     av_enet_connect(st->enet, st->psc, machine_find_role("appletalk", 0));
     av_vdc_attach_cuda(st->vdc, st->cuda);
     av_new_age_attach(st->fdc, st->floppy);

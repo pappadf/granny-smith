@@ -98,7 +98,7 @@ struct bmac {
     int last_tx_len;
 
     // === Pointers last (not checkpointed) ===
-    irq_line_t irq; // INT out; its level is checkpointed after the prefix
+    line_t irq; // INT out; its level is checkpointed after the prefix
     dbdma_t *dbdma;
 };
 
@@ -114,7 +114,7 @@ static uint8_t bitrev8(uint8_t v) {
 
 // Drives INT from the unmasked status bits; the consumer hears edges only
 static void update_irq(bmac_t *b) {
-    irq_line_set(&b->irq, (b->reg[R(BMAC_STATUS)] & ~b->reg[R(BMAC_INTDISABLE)]) != 0);
+    line_set(&b->irq, (b->reg[R(BMAC_STATUS)] & ~b->reg[R(BMAC_INTDISABLE)]) != 0);
 }
 
 static void station(const bmac_t *b, uint8_t mac[6]) {
@@ -498,8 +498,8 @@ void bmac_checkpoint(bmac_t *b, checkpoint_t *cp) {
     CP_FIELD(system_write_checkpoint_data, cp, b->irq.level);
 }
 
-void bmac_set_irq(bmac_t *b, bmac_irq_fn fn, void *ctx) {
-    irq_line_bind(&b->irq, fn, ctx);
+line_t *bmac_irq(bmac_t *b) {
+    return &b->irq;
 }
 
 void bmac_attach_dbdma(bmac_t *b, dbdma_t *d, int tx_chan, int rx_chan) {
@@ -508,8 +508,8 @@ void bmac_attach_dbdma(bmac_t *b, dbdma_t *d, int tx_chan, int rx_chan) {
     b->rx_chan = rx_chan;
     dbdma_port_t tx = {.out = tx_port_out, .s_bits = tx_port_sbits, .ctx = b, .out_last = tx_port_last};
     dbdma_port_t rx = {.in = rx_port_in, .s_bits = rx_port_sbits, .ctx = b, .in_end = rx_port_end};
-    dbdma_set_port(d, tx_chan, &tx);
-    dbdma_set_port(d, rx_chan, &rx);
+    *dbdma_chan_port(d, tx_chan) = tx;
+    *dbdma_chan_port(d, rx_chan) = rx;
 }
 
 void bmac_set_link(bmac_t *b, bool up) {

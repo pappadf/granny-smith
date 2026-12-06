@@ -55,8 +55,10 @@ struct mouse {
 
     /* Pointers last */
     struct scheduler *scheduler; // Event scheduler (CPU-cycle aligned)
-    scc_t *scc; // SCC for DCD (X1/Y1) updates
-    via_t *via; // VIA for quadrature + button inputs
+    // Its outputs (mouse.h): X1 and Y1 (to the SCC's DCD inputs), X2 and Y2
+    // (the quadrature bits) and /SW (the button, active low), each driven on
+    // every edge
+    line_t x1_line, y1_line, x2_line, y2_line, sw_line;
     struct object *object; // its node in the machine's tree, once attached
 };
 
@@ -72,12 +74,6 @@ struct mouse {
 #define AXIS_X 0
 #define AXIS_Y 1
 
-// VIA port B pins the Plus mouse drives (port index 1)
-#define MOUSE_VIA_PORT_B 1
-#define MOUSE_PB_BUTTON  3 // /SW: button, active low (0 = pressed)
-#define MOUSE_PB_X2      4 // X2 quadrature
-#define MOUSE_PB_Y2      5 // Y2 quadrature
-
 // The shortest a button level lasts.  The ROM samples PB3 once per VBL and
 // commits a change only once it has held for 3 ticks (its debounce against
 // MBTicks, mouse_control.md §13), so a level is held 4 VBL periods and a
@@ -92,15 +88,15 @@ static void mouse_edge(mouse_t *m, int axis, bool positive) {
         m->x1 = !m->x1;
         // For right motion X2 follows X1; for left motion X2 is inverted relative to X1
         bool x2 = positive ? m->x1 : !m->x1;
-        scc_dcd(m->scc, 0, m->x1); // Update SCC DCD A (X1)
-        via_input(m->via, MOUSE_VIA_PORT_B, MOUSE_PB_X2, x2);
+        line_drive(&m->x1_line, m->x1); // SCC DCD A
+        line_drive(&m->x2_line, x2);
     } else {
         // Toggle Y1 edge
         m->y1 = !m->y1;
         // For down motion Y2 is opposite Y1; for up motion Y2 equals Y1 (see table)
         bool y2 = positive ? !m->y1 : m->y1;
-        scc_dcd(m->scc, 1, m->y1); // Update SCC DCD B (Y1)
-        via_input(m->via, MOUSE_VIA_PORT_B, MOUSE_PB_Y2, y2);
+        line_drive(&m->y1_line, m->y1); // SCC DCD B
+        line_drive(&m->y2_line, y2);
     }
 }
 
@@ -191,7 +187,7 @@ static void mouse_motion(mouse_t *restrict m, int dx, int dy) {
 static void mouse_button_apply(mouse_t *m, bool button) {
     m->button = button;
     m->button_since_ns = scheduler_time_ns(m->scheduler);
-    via_input(m->via, MOUSE_VIA_PORT_B, MOUSE_PB_BUTTON, !button);
+    line_drive(&m->sw_line, !button);
 }
 
 // A held level has lasted its hold: the next queued level applies, and the
@@ -237,14 +233,12 @@ void mouse_move(mouse_t *restrict m, int dx, int dy) {
 CHECKPOINT_PREFIX(mouse_t, scheduler);
 
 // Allocates and initializes a mouse instance with default timing state
-mouse_t *mouse_init(struct scheduler *scheduler, scc_t *scc, via_t *restrict via) {
+mouse_t *mouse_init(struct scheduler *scheduler) {
     mouse_t *mouse = (mouse_t *)malloc(sizeof(mouse_t));
     if (!mouse)
         return NULL;
     memset(mouse, 0, sizeof(mouse_t));
     mouse->scheduler = scheduler;
-    mouse->scc = scc;
-    mouse->via = via;
 
     // Register event type for checkpointing
     scheduler_new_event_type(scheduler, mouse, "train", &mouse_train_event);
@@ -309,7 +303,7 @@ static const object_life_t mouse_life = {.save = mouse_life_save, .load = mouse_
 // and the VIA it signals (mouse_set_ports).
 static void *mouse_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)params;
-    mouse_t *mouse = mouse_init(cfg->scheduler, NULL, NULL);
+    mouse_t *mouse = mouse_init(cfg->scheduler);
     if (mouse)
         mouse_attach_object(mouse, object_parent(self), object_name(self));
     return mouse;
@@ -336,9 +330,18 @@ struct object *mouse_attach_object(mouse_t *mouse, struct object *parent, const 
     return mouse->object;
 }
 
-void mouse_set_ports(mouse_t *mouse, scc_t *scc, via_t *via) {
-    if (!mouse)
-        return;
-    mouse->scc = scc;
-    mouse->via = via;
+line_t *mouse_x1(mouse_t *m) {
+    return &m->x1_line;
+}
+line_t *mouse_y1(mouse_t *m) {
+    return &m->y1_line;
+}
+line_t *mouse_x2(mouse_t *m) {
+    return &m->x2_line;
+}
+line_t *mouse_y2(mouse_t *m) {
+    return &m->y2_line;
+}
+line_t *mouse_sw(mouse_t *m) {
+    return &m->sw_line;
 }

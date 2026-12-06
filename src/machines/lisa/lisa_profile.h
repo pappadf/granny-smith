@@ -21,6 +21,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "image.h"
+#include "line.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -35,13 +36,13 @@ typedef struct lisa_profile lisa_profile_t;
 // polled by the boot ROM) and CA1 (edge, used by the OS interrupt path):
 //   busy = true  -> line low  (controller acknowledged CMD//processing)
 //   busy = false -> line high (controller ready / not busy)
-typedef void (*lisa_profile_bsy_fn)(void *ctx, bool busy);
 
 // === Lifecycle =============================================================
 
-lisa_profile_t *lisa_profile_init(struct scheduler *scheduler, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx);
-// Connect the BSY line (lisa_profile_init's bsy_cb/bsy_ctx) once the board is built.
-void lisa_profile_set_bsy(lisa_profile_t *pf, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx);
+lisa_profile_t *lisa_profile_init(struct scheduler *scheduler);
+// The BSY line, true = busy: a computed line whose receiver hears every set;
+// the board connects it (VIA2 PB1 and CA1, active low).
+line_t *lisa_profile_bsy(lisa_profile_t *pf);
 // A restore, before the blocks load: the disk the bay held (its image node's,
 // image_node_ops_t.hold).
 void lisa_profile_hold(lisa_profile_t *pf, image_t *img);

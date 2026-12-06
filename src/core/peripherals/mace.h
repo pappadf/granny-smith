@@ -30,7 +30,7 @@
 #define GS_CORE_PERIPHERALS_MACE_H
 
 #include "checkpoint.h"
-#include "irq_line.h"
+#include "line.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -120,7 +120,7 @@ void mace_restore(mace_t *m, checkpoint_t *cp);
 void mace_reset(mace_t *m);
 
 // INTR (level): IR & ~IMR != 0.
-void mace_set_irq(mace_t *m, irq_fn fn, void *ctx);
+line_t *mace_irq(mace_t *m); // the interrupt output, active high (line.h)
 void mace_set_ops(mace_t *m, const mace_ops_t *ops, void *ctx); // copied
 
 // Register file: `reg` is the register number (offset >> 4 on Curio).

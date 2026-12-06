@@ -92,17 +92,15 @@ struct av_psc {
 
     // --- pointers (not checkpointed) ---
     config_t *cfg;
-    av_psc_dreq_fn dreq_fn; // live SCSI DREQ, published in the VIA2 IFR
-    av_psc_chan_touch_fn scsi_touch_fn; // "the guest programmed the SCSI channel"
-    void *scsi_touch_ctx;
-    av_psc_chan_touch_fn scc_touch_fn; // "the guest programmed an SCC channel"
-    void *scc_touch_ctx;
-    av_psc_chan_touch_fn enet_touch_fn; // "the guest programmed an Ethernet channel"
-    void *enet_touch_ctx;
-    void *dreq_ctx;
+    // Connections (psc.h): the live SCSI DREQ it publishes in the VIA2 IFR
+    // (pulled), the channel touches ("the guest programmed the SCSI / an SCC
+    // / an Ethernet channel"), the dspOverRun latch's observer (the DSP glue)
+    const line_t *dreq;
+    pulse_t scsi_touch;
+    pulse_t scc_touch;
+    pulse_t enet_touch;
+    pulse_t dsp;
     dma_mem_port_t mem; // guest-physical port for DMA (dma_mem.h)
-    av_psc_dsp_fn dsp_fn; // dspOverRun latch observer (the DSP glue)
-    void *dsp_ctx;
     struct object *object; // machine.psc; after the blob, never saved
 };
 
@@ -176,9 +174,8 @@ void av_psc_tick60(av_psc_t *psc) {
     av_psc_level_latch(psc, AV_PSC_L6, 0); // L660HZ
 }
 
-void av_psc_set_dsp_hook(av_psc_t *psc, av_psc_dsp_fn fn, void *ctx) {
-    psc->dsp_fn = fn;
-    psc->dsp_ctx = ctx;
+pulse_t *av_psc_dsp(av_psc_t *psc) {
+    return &psc->dsp;
 }
 
 uint16_t av_psc_snd_read16(av_psc_t *psc, uint32_t off) {
@@ -220,7 +217,7 @@ uint8_t av_psc_via2_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
         // interrupt instead, concludes the target went to an unexpected
         // phase, and retries the select forever.  It contributes to neither
         // the pending-summary bit nor the IPL.
-        if (psc->dreq_fn && psc->dreq_fn(psc->dreq_ctx))
+        if (line_get(psc->dreq))
             ifr |= 1u;
         return ifr;
     }
@@ -311,25 +308,14 @@ static void psc_dma_complete(av_psc_t *psc, int n) {
     psc_update_dma_ipl(psc);
 }
 
-void av_psc_set_scsi_touch_hook(av_psc_t *psc, av_psc_chan_touch_fn fn, void *ctx) {
-    if (!psc)
-        return;
-    psc->scsi_touch_fn = fn;
-    psc->scsi_touch_ctx = ctx;
+pulse_t *av_psc_scsi_touch(av_psc_t *psc) {
+    return &psc->scsi_touch;
 }
-
-void av_psc_set_scc_touch_hook(av_psc_t *psc, av_psc_chan_touch_fn fn, void *ctx) {
-    if (!psc)
-        return;
-    psc->scc_touch_fn = fn;
-    psc->scc_touch_ctx = ctx;
+pulse_t *av_psc_scc_touch(av_psc_t *psc) {
+    return &psc->scc_touch;
 }
-
-void av_psc_set_enet_touch_hook(av_psc_t *psc, av_psc_chan_touch_fn fn, void *ctx) {
-    if (!psc)
-        return;
-    psc->enet_touch_fn = fn;
-    psc->enet_touch_ctx = ctx;
+pulse_t *av_psc_enet_touch(av_psc_t *psc) {
+    return &psc->enet_touch;
 }
 
 // True for the Ethernet channels (1 ENetRd, 2 ENetWr).
@@ -342,13 +328,12 @@ static bool psc_is_scc_chan(int n) {
     return n == AV_PSC_DMA_SCCA_RX || n == AV_PSC_DMA_SCCB || n == AV_PSC_DMA_SCCA_TX;
 }
 
-void av_psc_set_dreq_query(av_psc_t *psc, av_psc_dreq_fn fn, void *ctx) {
-    psc->dreq_fn = fn;
-    psc->dreq_ctx = ctx;
+const line_t **av_psc_dreq(av_psc_t *psc) {
+    return &psc->dreq;
 }
 
-void av_psc_set_memory_port(av_psc_t *psc, const dma_mem_port_t *port) {
-    psc->mem = port ? *port : (dma_mem_port_t){0};
+dma_mem_port_t *av_psc_mem(av_psc_t *psc) {
+    return &psc->mem;
 }
 
 bool av_psc_dma_ready(av_psc_t *psc, int chan) {
@@ -669,24 +654,24 @@ void av_psc_reg_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t va
         uint32_t sub = off & 0xF;
         if (sub < 2)
             psc_ctrl_write(psc, n, sub, value);
-        if (n == AV_PSC_DMA_SCSI && psc->scsi_touch_fn)
-            psc->scsi_touch_fn(psc->scsi_touch_ctx);
-        if (psc_is_scc_chan(n) && psc->scc_touch_fn)
-            psc->scc_touch_fn(psc->scc_touch_ctx);
-        if (psc_is_enet_chan(n) && psc->enet_touch_fn)
-            psc->enet_touch_fn(psc->enet_touch_ctx);
+        if (n == AV_PSC_DMA_SCSI)
+            pulse_fire(&psc->scsi_touch, (uint32_t)n);
+        if (psc_is_scc_chan(n))
+            pulse_fire(&psc->scc_touch, (uint32_t)n);
+        if (psc_is_enet_chan(n))
+            pulse_fire(&psc->enet_touch, (uint32_t)n);
         return;
     }
     if (off >= 0x1000 && off < 0x1000 + 0x20 * AV_PSC_DMA_CHANNELS) {
         int n = (int)((off - 0x1000) >> 5);
         int s = (int)((off >> 4) & 1);
         psc_set_write(psc, n, s, off & 0xF, value);
-        if (n == AV_PSC_DMA_SCSI && psc->scsi_touch_fn)
-            psc->scsi_touch_fn(psc->scsi_touch_ctx);
-        if (psc_is_scc_chan(n) && psc->scc_touch_fn)
-            psc->scc_touch_fn(psc->scc_touch_ctx);
-        if (psc_is_enet_chan(n) && psc->enet_touch_fn)
-            psc->enet_touch_fn(psc->enet_touch_ctx);
+        if (n == AV_PSC_DMA_SCSI)
+            pulse_fire(&psc->scsi_touch, (uint32_t)n);
+        if (psc_is_scc_chan(n))
+            pulse_fire(&psc->scc_touch, (uint32_t)n);
+        if (psc_is_enet_chan(n))
+            pulse_fire(&psc->enet_touch, (uint32_t)n);
         return;
     }
 
@@ -712,8 +697,7 @@ void av_psc_reg_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t va
             // FRMOVRN (L5 bit 1) is a level view of the sticky bit: it
             // re-latches until the host clears pdspFrameOvr itself.
             av_psc_level_source(psc, AV_PSC_L5, 1, (psc->dsp_overrun & 0x04) != 0);
-            if (psc->dsp_fn)
-                psc->dsp_fn(psc->dsp_ctx, psc->dsp_overrun, value);
+            pulse_fire(&psc->dsp, (uint32_t)psc->dsp_overrun | ((uint32_t)value << 8));
         }
         return;
     case 0x400:
@@ -856,7 +840,7 @@ static void *psc_build_construct(struct object *self, const void *params, config
     (void)params;
     av_psc_t *psc = av_psc_init(cfg);
     if (psc)
-        av_psc_set_memory_port(psc, &dma_mem_port_physical);
+        *av_psc_mem(psc) = dma_mem_port_physical;
     return psc;
 }
 // The sound engine plays the PSC's sound registers.
@@ -917,6 +901,7 @@ av_psc_t *av_psc_init(config_t *cfg) {
     if (!psc)
         return NULL;
     psc->cfg = cfg;
+    psc->dreq = line_input_none(); // unconnected until the board connects it
     psc->object = object_attach_new(machine_object(), &av_psc_class, psc, "psc", NULL, OBJ_ORDER_IO_CONTROLLER);
     return psc;
 }

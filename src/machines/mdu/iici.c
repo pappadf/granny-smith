@@ -160,25 +160,25 @@ static void iici_memory_layout_init(config_t *cfg) {
 }
 
 // ============================================================
-// VIA1 callbacks (the RBV / SCSI / sound wiring is shared: rbv_board.c, mdu_wire_rbv)
+// VIA1 callbacks (the RBV / SCSI / sound wiring is shared: rbv_board.c, mdu_connect)
 // ============================================================
 
 // VIA1 outputs.  Identical to the IIcx: floppy head-select + ROM overlay on
 // port A; ADB shift-state filtering + classic RTC on port B.
-static void iici_via1_output(void *context, uint8_t port, uint8_t output) {
+static void iici_via1_pa(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
     config_t *cfg = (config_t *)context;
+    floppy_set_sel_signal(mdu(cfg)->devs.floppy, (output & 0x20) != 0);
+    iici_set_rom_overlay(cfg, (output & 0x10) != 0);
+}
 
-    if (port == 0) {
-        if (mdu(cfg)->devs.floppy)
-            floppy_set_sel_signal(mdu(cfg)->devs.floppy, (output & 0x20) != 0);
-        iici_set_rom_overlay(cfg, (output & 0x10) != 0);
-    } else {
-        // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
-        // ST-transition filter and its port-B shadow live in adb.c now.
-        if (mdu(cfg)->devs.adb)
-            adb_port_b_output(mdu(cfg)->devs.adb, output);
-        rtc_via1_pb_output(mdu(cfg)->core.rtc, output);
-    }
+static void iici_via1_pb(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
+    config_t *cfg = (config_t *)context;
+    // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
+    // ST-transition filter and its port-B shadow live in adb.c now.
+    adb_port_b_output(mdu(cfg)->devs.adb, output);
+    rtc_via1_pb_output(mdu(cfg)->core.rtc, output);
 }
 
 // ============================================================
@@ -233,8 +233,8 @@ static const m68k_board_desc_t iici_board_desc = {
 // the shared core/RTC/SCC/VIA1 prefix (mdu_construct).
 static int iici_build_devices(config_t *cfg) {
     iici_state_t *st = iici_st(cfg);
-    // The IIci bit-bangs the RTC on VIA1 (classic transceiver path).
-    rtc_set_via(mdu(cfg)->core.rtc, mdu(cfg)->core.via1);
+    // The IIci bit-bangs the RTC on VIA1 (classic transceiver path; connected
+    // in rbv_board_connect).
 
     // Machine-ID readback on VIA1 port A: PA6/PA4/PA2/PA1 = 1/0/1/1 for the
     // production (no Parity Generator Card) IIci — mask $56, value $46 per
@@ -246,8 +246,6 @@ static int iici_build_devices(config_t *cfg) {
     // CA1 / CB1 idle high (VBL heartbeat + ADB clock reference edges).
     via_input_c(mdu(cfg)->core.via1, 0, 0, 1);
     via_input_c(mdu(cfg)->core.via1, 1, 0, 1);
-
-    mdu_wire_rbv(cfg);
 
     m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iici_board_desc.rom_base, 0);
     // No TT1 preset (the GLUE machines identity-map NuBus $F0-$FF with one).
@@ -290,8 +288,8 @@ static const uint32_t iici_ram_options_kb[] = {1024,  2048,  4096,  5120,  8192,
 // + the device-construction body.
 static const mdu_board_t iici_board = {
     .desc = &iici_board_desc,
-    .via1_output = iici_via1_output,
-    .via1_shift_out = NULL, // ADB reads SR itself (BUG-004, glue.h)
+    .via1_pa = iici_via1_pa, // VIA1's shift register: ADB reads it itself (BUG-004, glue.h)
+    .via1_pb = iici_via1_pb,
     // ADB on the VIA1 transceiver; the 5380 through the RBV, not a VIA2
     .spec = {.companion = RBV_BOARD_NO_COMPANION},
     .rbv_variant = RBV_VARIANT_IICI,

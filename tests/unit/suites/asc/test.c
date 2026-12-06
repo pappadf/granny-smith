@@ -115,6 +115,12 @@ void via_input_c(via_t *via, int port, int c, bool value) {
     s_cb1 = value;
 }
 
+// The board's receiver: the active-high interrupt onto active-low CB1
+static void asc_to_cb1(void *ctx, bool active) {
+    (void)ctx;
+    via_input_c((via_t *)0x1, 1, 0, !active);
+}
+
 // --- audio_out: record everything the producer pushes ---
 static int16_t s_frames[65536];
 static size_t s_nframes;
@@ -293,7 +299,9 @@ static void fresh(void) {
     s_set_rate = 0;
     g_asc = asc_init((scheduler_t *)0x1);
     ASSERT_TRUE(g_asc != NULL);
-    asc_set_via(g_asc, (via_t *)0x1); // drives CB1 to its idle-HIGH state
+    // The interrupt on VIA2 CB1, active low; CB1 idles high
+    via_input_c((via_t *)0x1, 1, 0, true);
+    line_connect(asc_irq(g_asc), asc_to_cb1, NULL, NULL);
 }
 
 // ============================================================================

@@ -82,7 +82,8 @@ static inline se30_state_t *se30_st(config_t *cfg) {
 // Forward declarations for SE/30 callbacks
 // ============================================================
 
-static void se30_via1_output(void *context, uint8_t port, uint8_t output);
+static void se30_via1_pa(void *context, uint8_t output, uint8_t changed);
+static void se30_via1_pb(void *context, uint8_t output, uint8_t changed);
 
 // ============================================================
 // SoA page helper
@@ -149,37 +150,37 @@ static void se30_memory_layout_tail(config_t *cfg) {
 // ============================================================
 
 // VIA1 output callback: routes port A/B changes to peripherals
-static void se30_via1_output(void *context, uint8_t port, uint8_t output) {
+static void se30_via1_pa(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
     config_t *cfg = (config_t *)context;
     se30_state_t *se30 = se30_st(cfg);
+    // Port A outputs:
+    // Bit 6: screen buffer select (1 = primary at VRAM+$8040, 0 = alternate at VRAM+$0040)
+    bool main_buf = (output & 0x40) != 0;
+    builtin_se30_video_select_buffer(se30->video_card, main_buf);
+    // Bit 5: floppy head select → SWIM
+    floppy_set_sel_signal(glue(cfg)->floppy, (output & 0x20) != 0);
+    // Bit 4: ROM overlay control (1 = ROM at $00000000, 0 = RAM)
+    se30_set_rom_overlay(cfg, (output & 0x10) != 0);
+    // Bit 3: alternate sound buffer (legacy, ignored for ASC)
+    // Bits 0-2: sound volume (legacy, ignored for ASC)
+}
 
-    if (port == 0) {
-        // Port A outputs:
-        // Bit 6: screen buffer select (1 = primary at VRAM+$8040, 0 = alternate at VRAM+$0040)
-        bool main_buf = (output & 0x40) != 0;
-        builtin_se30_video_select_buffer(se30->video_card, main_buf);
-        // Bit 5: floppy head select → SWIM
-        if (glue(cfg)->floppy)
-            floppy_set_sel_signal(glue(cfg)->floppy, (output & 0x20) != 0);
-        // Bit 4: ROM overlay control (1 = ROM at $00000000, 0 = RAM)
-        se30_set_rom_overlay(cfg, (output & 0x10) != 0);
-        // Bit 3: alternate sound buffer (legacy, ignored for ASC)
-        // Bits 0-2: sound volume (legacy, ignored for ASC)
-    } else {
-        // Port B outputs:
-        // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
-        // ST-transition filter and its port-B shadow live in adb.c now.
-        if (glue(cfg)->adb)
-            adb_port_b_output(glue(cfg)->adb, output);
-        // Bit 3: vADBInt (input — read-only, driven by ADB module)
-        // Bits 0-2: RTC chip select/clock/data
-        rtc_via1_pb_output(glue(cfg)->core.rtc, output);
-        // Bit 6: vSyncEnA (active low).  Raising it withdraws the slot-$E
-        // vSync request: the video driver's interrupt handler acks each
-        // VBL by pulsing it high, and a driver that closes leaves it high.
-        if (output & 0x40)
-            glue_slot_irq_source(cfg, /*PA5 = slot $E*/ 5, false);
-    }
+static void se30_via1_pb(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
+    config_t *cfg = (config_t *)context;
+    // Port B outputs:
+    // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
+    // ST-transition filter and its port-B shadow live in adb.c now.
+    adb_port_b_output(glue(cfg)->adb, output);
+    // Bit 3: vADBInt (input — read-only, driven by ADB module)
+    // Bits 0-2: RTC chip select/clock/data
+    rtc_via1_pb_output(glue(cfg)->core.rtc, output);
+    // Bit 6: vSyncEnA (active low).  Raising it withdraws the slot-$E
+    // vSync request: the video driver's interrupt handler acks each
+    // VBL by pulsing it high, and a driver that closes leaves it high.
+    if (output & 0x40)
+        glue_slot_irq_source(cfg, /*PA5 = slot $E*/ 5, false);
 }
 
 // True when VIA1 PB6 (vSyncEnA) drives low: the slot-$E vSync request is
@@ -346,10 +347,8 @@ static const m68k_board_desc_t se30_board_desc = {
 
 static const glue_board_t se30_board = {
     .desc = &se30_board_desc,
-    .via1_output = se30_via1_output,
-    .via1_shift_out = NULL, // ADB reads SR itself (BUG-004, glue.h)
-    .via2_output = glue_via_output_ignored,
-    .via2_shift_out = glue_via_shift_out_ignored,
+    .via1_pa = se30_via1_pa,
+    .via1_pb = se30_via1_pb,
     .setup_id = se30_setup_id,
     .memory_layout_tail = se30_memory_layout_tail,
     .pre_devices = se30_pre_devices,

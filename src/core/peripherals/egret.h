@@ -32,12 +32,12 @@
 
 #include "checkpoint.h"
 #include "common.h"
+#include "line.h"
+#include "rtc.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 
-struct via;
-struct rtc;
 struct adb;
 struct scheduler;
 
@@ -46,50 +46,39 @@ typedef struct egret egret_t;
 
 // === Lifecycle ==============================================================
 
-// Create an Egret instance.  `via1` is the host VIA whose shift register and
-// PB3/PB4/PB5 carry the Egret transport; `rtc` backs the clock + PRAM
-// pseudo-commands; `adb` backs ADB packet transactions; `sched` drives the
-// autonomous 1-second tick and ADB autopoll timers.  Restores plain-data
-// state from `cp` when non-NULL.
-egret_t *egret_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched);
+// Create an Egret instance.  `adb` backs ADB packet transactions; `sched`
+// drives the autonomous 1-second tick and ADB autopoll timers.  Its VIA1
+// transport, the RTC's store and the power-off request start unconnected
+// (Connections, below).
+egret_t *egret_init(struct adb *adb, struct scheduler *sched);
 // Load a saved Egret over one as built (egret_checkpoint's block).
 void egret_load(egret_t *eg, checkpoint_t *cp);
 void egret_delete(egret_t *eg);
 void egret_checkpoint(egret_t *eg, checkpoint_t *cp);
 
-// === VIA1 transport hooks ===================================================
-
-// The host shifted a byte OUT to Egret (VIA SR in output mode, mode 7).  Wired
-// from the machine's VIA1 shift-out callback.
-// The VIA1 glue is the same on every machine that wires this transport to
-// VIA1: port B is the handshake, the shift register is a command byte, and
-// only the port test and a NULL check stand between the VIA callback and
-// the transport.  Five machines each carried their own copy of that,
-// and they had already drifted -- two tested the machine-state pointer for
-// NULL and two did not.  Both entry points below are NULL-tolerant, and
-// egret_via1_port_output takes the port number, so a machine's callback is one
-// line and cannot get the port wrong.
+// === Connections (line.h) ===================================================
 //
-// Registering the transport pointer as the VIA callback context, which
-// would remove the shim entirely, is NOT available: via_init takes one
-// cb_context for all three callbacks, and the IRQ callback needs cfg on
-// every one of these machines (av_via1_irq -> av_update_ipl((config_t *)
-// context), same shape on PDM and TNT), as does the IIsi's port-A output
-// for the ROM overlay.  A vtable returning the pair runs into the same
-// wall.  This is the available consolidation, not the preferred one.
-void egret_via1_port_output(egret_t *eg, uint8_t port, uint8_t output);
+// The VIA1 transport, connected by the board: the host's port B (sysSes and
+// viaFull edges) into egret_pb_in (a port8 receiver), its shift register's
+// output into egret_sr_in (a pulse receiver), and back xcvrSes
+// (egret_xcvr, PB3: a computed line whose receiver hears every drive) and
+// each byte Egret clocks into the host's shift register (egret_sr_out, a
+// pulse).  The clock and PRAM are the RTC's store (egret_rtc_store, rtc.h);
+// the PwrDown ($0A) pseudo-command fires egret_power_off.  New data on its
+// ADB bus arrives as adb_data's pulse (egret_adb_data_in).
+void egret_pb_in(void *rx, uint8_t level, uint8_t changed);
+void egret_sr_in(void *rx, uint32_t byte);
+void egret_adb_data_in(void *rx, uint32_t word);
+line_t *egret_xcvr(egret_t *eg);
+pulse_t *egret_sr_out(egret_t *eg);
+rtc_store_t *egret_rtc_store(egret_t *eg);
+pulse_t *egret_power_off(egret_t *eg);
 
+// The host shifted a byte OUT to Egret; the host's port B changed (the
+// masked output: only output pins are meaningful).  The receivers above,
+// typed.
 void egret_via1_shift_input(egret_t *eg, uint8_t byte);
-
-// The host's VIA1 port-B output changed.  `port_b` is the VIA's masked port-B
-// output (only output pins are meaningful).  Egret tracks PB4/PB5 edges to pace
-// the transfer.  Wired from the machine's VIA1 port-B output callback.
 void egret_via1_pb_input(egret_t *eg, uint8_t port_b);
-
-// === Configuration ==========================================================
-
-// Soft-power-off callback — fires on the Egret PwrDown ($0A) pseudo-command.
-void egret_set_power_off_callback(egret_t *eg, void (*cb)(void *ctx), void *ctx);
 
 // === Object-model / test helpers ============================================
 
@@ -97,21 +86,17 @@ void egret_set_power_off_callback(egret_t *eg, void (*cb)(void *ctx), void *ctx)
 
 // Force a 1-second tick packet now (test helper; normally autonomous).
 
-// Put the companion in the machine's tree as `egret` under `parent`; its
-// checkpoint part is keyed by the node's path.
 struct object;
-// Connect the companion to the VIA1 it talks over and the RTC it keeps the
-// clock and PRAM in (an engine-built one is constructed without them).
 // The companion as the build engine makes it (machine_build.h): a node of
 // this class, built by machine_companion_build_ops (machine_checkpoint.h).
 struct class_desc;
 extern const struct class_desc egret_object_class;
 
-void egret_connect(egret_t *eg, struct via *via1, struct rtc *rtc);
-
 // The ADB bus the companion services (NULL: none).
 struct adb *egret_adb(egret_t *eg);
 
+// Put the companion in the machine's tree as `egret` under `parent`; its
+// checkpoint part is keyed by the node's path.
 struct object *egret_attach_object(egret_t *self, struct object *parent);
 
 #endif // EGRET_H

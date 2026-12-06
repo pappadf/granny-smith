@@ -62,7 +62,7 @@ LOG_USE_CATEGORY_NAME("board");
 // Forward declarations
 // ============================================================
 
-static void iicx_via2_output(void *context, uint8_t port, uint8_t output);
+static void iicx_via2_pb(void *context, uint8_t output, uint8_t changed);
 
 // ============================================================
 // ROM overlay
@@ -111,33 +111,32 @@ void iicx_memory_layout_tail(config_t *cfg) {
 
 // VIA1 outputs.  Mostly identical to SE/30 except for PA6 — IIcx has no
 // built-in framebuffer, so PA6 is a free port pin we ignore.
-void iicx_via1_output(void *context, uint8_t port, uint8_t output) {
+void iicx_via1_pa(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
     config_t *cfg = (config_t *)context;
+    // Bit 5: floppy head select → SWIM
+    floppy_set_sel_signal(glue(cfg)->floppy, (output & 0x20) != 0);
+    // Bit 4: ROM overlay control (1 = ROM at $00000000, 0 = RAM) -- the
+    // same vOverlay pin as the SE/30's
+    iicx_set_rom_overlay(cfg, (output & 0x10) != 0);
+}
 
-    if (port == 0) {
-        // Bit 5: floppy head select → SWIM
-        if (glue(cfg)->floppy)
-            floppy_set_sel_signal(glue(cfg)->floppy, (output & 0x20) != 0);
-        // Bit 4: ROM overlay control (1 = ROM at $00000000, 0 = RAM) -- the
-        // same vOverlay pin as the SE/30's
-        iicx_set_rom_overlay(cfg, (output & 0x10) != 0);
-    } else {
-        // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
-        // ST-transition filter and its port-B shadow live in adb.c now.
-        if (glue(cfg)->adb)
-            adb_port_b_output(glue(cfg)->adb, output);
-        rtc_via1_pb_output(glue(cfg)->core.rtc, output);
-    }
+void iicx_via1_pb(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
+    config_t *cfg = (config_t *)context;
+    // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
+    // ST-transition filter and its port-B shadow live in adb.c now.
+    adb_port_b_output(glue(cfg)->adb, output);
+    rtc_via1_pb_output(glue(cfg)->core.rtc, output);
 }
 
 // VIA2 outputs.  Adds the IIcx-specific soft-power-off on PB2.  When the
 // OS pulls v2PowerOff low the PSU shuts down — v1 emulator equivalent:
 // stop the scheduler so the headless run exits cleanly.
-static void iicx_via2_output(void *context, uint8_t port, uint8_t output) {
+static void iicx_via2_pb(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
     config_t *cfg = (config_t *)context;
     iicx_state_t *st = iicx_st(cfg);
-    if (port != 1)
-        return;
 
     // Two independent transitions: PB2 driven high arms the detector (the
     // OS has taken the line), and PB2 low while armed is the power-off
@@ -209,10 +208,9 @@ const m68k_board_desc_t iicx_iix_board_desc = {
 // IIcx board: GLUE family, three NuBus slots, VIA2 PB2 soft-power.
 static const glue_board_t iicx_board = {
     .desc = &iicx_iix_board_desc,
-    .via1_output = iicx_via1_output,
-    .via1_shift_out = NULL, // ADB reads SR itself (BUG-004, glue.h)
-    .via2_output = iicx_via2_output,
-    .via2_shift_out = glue_via_shift_out_ignored,
+    .via1_pa = iicx_via1_pa,
+    .via1_pb = iicx_via1_pb,
+    .via2_pb = iicx_via2_pb,
     .setup_id = iicx_setup_id,
     .memory_layout_tail = iicx_memory_layout_tail,
 };

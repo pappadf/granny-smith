@@ -139,9 +139,29 @@ static void output_sink(void *ctx, uint8_t port, uint8_t value) {
     (void)port;
     (void)value;
 }
-static void shift_sink(void *ctx, uint8_t value) {
+static void shift_sink(void *ctx, uint32_t value) {
     (void)ctx;
     (void)value;
+}
+static void pa_sink(void *ctx, uint8_t level, uint8_t changed) {
+    (void)changed;
+    output_sink(ctx, 0, level);
+}
+static void pb_sink(void *ctx, uint8_t level, uint8_t changed) {
+    (void)changed;
+    output_sink(ctx, 1, level);
+}
+
+// A VIA with its ports, shift register and interrupt connected to the sinks
+static via_t *new_via(const char *name) {
+    via_t *via = via_init(NULL, 1, name);
+    if (!via)
+        return NULL;
+    port8_connect(via_port(via, 0), pa_sink, NULL, 0);
+    port8_connect(via_port(via, 1), pb_sink, NULL, 0);
+    pulse_connect(via_sr_out(via), shift_sink, NULL);
+    line_connect(via_irq(via), irq_sink, NULL, NULL);
+    return via;
 }
 
 // A register by its number (RS3..RS0).
@@ -156,7 +176,7 @@ static void wr(int rs, uint8_t value) {
 // (CA1 negative edge, as the ROMs program it).
 static via_t *make_via2(void) {
     s_cycles = 1000;
-    via_t *via = via_init(NULL, 1, "via2", output_sink, shift_sink, irq_sink, NULL);
+    via_t *via = new_via("via2");
     ASSERT_TRUE(via != NULL);
     s_via = via;
     return via;

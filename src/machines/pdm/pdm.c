@@ -208,39 +208,24 @@ static void pdm_memory_layout(config_t *cfg) {
 }
 
 // ============================================================
-// VIA1 (the AMIC pseudo-VIA) callbacks — Cuda transport
+// VIA1 (the AMIC pseudo-VIA) and the chips' interrupt receivers
 // ============================================================
-
-// Port B carries the Cuda handshake (PB3 TREQ in, PB4 BYTEACK out, PB5 TIP
-// out — the classic Cuda bit positions); the SR shift-out is a command byte.
-static void pdm_via1_output(void *context, uint8_t port, uint8_t value) {
-    pdm_state_t *st = pdm_st((config_t *)context);
-    cuda_via1_port_output(st ? st->cuda : NULL, port, value);
-}
-
-static void pdm_via1_shift_out(void *context, uint8_t byte) {
-    pdm_state_t *st = pdm_st((config_t *)context);
-    cuda_via1_shift_input(st ? st->cuda : NULL, byte);
-}
 
 // VIA1 aggregate IRQ → ICR bit 0.
 static void pdm_via1_irq(void *context, bool active) {
     config_t *cfg = (config_t *)context;
-    if (pdm_st(cfg))
-        pdm_amic_set_source(cfg, PDM_ICR_VIA1, active);
+    pdm_amic_set_source(cfg, PDM_ICR_VIA1, active);
 }
 
 // 53C9x INT pins → the pseudo-VIA2 device bank (level-sensitive).
 static void pdm_scsi96a_irq(void *context, bool active) {
     config_t *cfg = (config_t *)context;
-    if (pdm_st(cfg))
-        pdm_amic_set_scsi_irq(cfg, 0, active);
+    pdm_amic_set_scsi_irq(cfg, 0, active);
 }
 
 static void pdm_scsi96b_irq(void *context, bool active) {
     config_t *cfg = (config_t *)context;
-    if (pdm_st(cfg))
-        pdm_amic_set_scsi_irq(cfg, 1, active);
+    pdm_amic_set_scsi_irq(cfg, 1, active);
 }
 
 // SCC chip INT (one line for both channels) → AMIC ICR source bit 2, 68k
@@ -248,8 +233,7 @@ static void pdm_scsi96b_irq(void *context, bool active) {
 // job via RR2B/RR3.
 static void pdm_scc_irq(void *context, bool active) {
     config_t *cfg = (config_t *)context;
-    if (pdm_st(cfg))
-        pdm_amic_set_source(cfg, PDM_ICR_SCC, active);
+    pdm_amic_set_source(cfg, PDM_ICR_SCC, active);
 }
 
 // ============================================================
@@ -416,8 +400,6 @@ static const ppc_core_opts_t pdm_core = {.cpi = 1, .tb_hz = 7833600u};
 static const ppc_lowspeed_opts_t pdm_lowspeed = {
     .scc_irq = pdm_scc_irq,
     .scc_rtxc_hz = 3672000,
-    .via1_output = pdm_via1_output,
-    .via1_shift_out = pdm_via1_shift_out,
     .via1_irq = pdm_via1_irq,
 };
 

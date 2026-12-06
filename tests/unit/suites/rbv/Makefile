@@ -2,7 +2,7 @@
 # Links the real rbv.c + asc.c against recording stubs: pins the RvIFR/RvIER
 # set/clr-via-bit-7 semantics ($90/$10 writes), the RvSndIRQ (bit 4) source,
 # the VIA-spaced register aliases, and the full ASC→RBV interrupt chain
-# (FIFO half-empty → asc_set_irq_handler → rbv_set_snd_irq → machine IRQ).
+# (FIFO half-empty → the asc_irq line → rbv_set_snd_irq → machine IRQ).
 
 TEST_NAME    := rbv
 TEST_SRCS    := test.c

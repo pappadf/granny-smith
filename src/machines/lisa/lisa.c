@@ -416,20 +416,35 @@ static void lisa_via2_irq(void *ctx, bool active) {
     lisa_st(cfg)->l1_via2 = active;
     lisa_update_l1(cfg);
 }
-// VIA1 port output → COPS (port A command jam / port B reset line).  VIA1 PB7
-// (CRES/, active low) also resets the ProFile controller (boot ROM DOCRES pulses
-// it low on handshake-retry); act on the falling edge.
-static void lisa_via1_output(void *ctx, uint8_t port, uint8_t value) {
+// VIA1 port B → COPS (PB0 reset line).  PB7 (CRES/, active low) also resets
+// the ProFile controller (boot ROM DOCRES pulses it low on handshake-retry);
+// act on the falling edge.  (Port A's command jam is its written pulse,
+// cops_via_written.)
+static void lisa_via1_pb(void *ctx, uint8_t value, uint8_t changed) {
+    (void)changed;
     config_t *cfg = (config_t *)ctx;
     lisa_state_t *ls = lisa_st(cfg);
-    cops_via_output(ls->cops, port, value);
-    if (port == 1) { // port B
-        bool pb7 = (value & 0x80) != 0;
-        if (ls->via1_pb7 && !pb7) // 1→0: CRES/ asserted
-            lisa_profile_reset(ls->profile);
-        ls->via1_pb7 = pb7;
-    }
+    cops_via_output(ls->cops, 1, value);
+    bool pb7 = (value & 0x80) != 0;
+    if (ls->via1_pb7 && !pb7) // 1→0: CRES/ asserted
+        lisa_profile_reset(ls->profile);
+    ls->via1_pb7 = pb7;
 }
+
+// The host side of VIA1 port A as the COPS sees it: a response byte on the
+// input pins with a rising CA1 edge, and whether the host has taken it yet
+// (IFR CA1)
+static void lisa_cops_present(void *peer, uint8_t byte) {
+    via_t *via1 = peer;
+    for (int pin = 0; pin < 8; pin++)
+        via_input(via1, 0, pin, (byte >> pin) & 1);
+    via_input_c(via1, 0, 0, false); // ensure CA1 low …
+    via_input_c(via1, 0, 0, true); // … then rising edge → IFR CA1
+}
+static bool lisa_cops_unread(void *peer) {
+    return (via_get_ifr((via_t *)peer) & 0x02) != 0; // IFR CA1
+}
+static const cops_host_ops_t lisa_cops_host = {.present = lisa_cops_present, .unread = lisa_cops_unread};
 // VIA2 port output → ProFile control lines (port B: CMD//DRW) / contrast DAC.
 // Port-A data bytes go through the dedicated port-A hooks (lisa_profile_porta_*).
 //
@@ -438,39 +453,40 @@ static void lisa_via1_output(void *ctx, uint8_t port, uint8_t value) {
 // Recompute the true levels — driven pins reflect the output latch, undriven
 // pins read high — so CMD/ is only "asserted" when actively driven low (i.e.
 // after PROINIT makes PB4 an output), not during early VIA2 setup.
-static void lisa_via2_output(void *ctx, uint8_t port, uint8_t value) {
+static void lisa_via2_pb(void *ctx, uint8_t value, uint8_t changed) {
     (void)value;
-    if (port != 1)
-        return;
+    (void)changed;
     lisa_state_t *ls = lisa_st((config_t *)ctx);
     uint8_t dir = via_port_direction(ls->via2, 1);
     uint8_t out = via_port_output(ls->via2, 1);
     uint8_t level = (uint8_t)((out & dir) | ~dir); // undriven pins pull high
     lisa_profile_portb(ls->profile, level);
 }
-static void lisa_via_shift_out(void *ctx, uint8_t byte) {
+static void lisa_via_shift_out(void *ctx, uint32_t byte) {
     (void)ctx;
     (void)byte;
 }
 
 // ProFile BSY line → VIA2 PB1 (level, polled by the boot ROM) and CA1 (edge,
 // used by the OS interrupt path).  BSY is active-low: busy → line low.
-static void lisa_profile_bsy(void *ctx, bool busy) {
+static void lisa_profile_bsy_in(void *ctx, bool busy) {
     lisa_state_t *ls = lisa_st((config_t *)ctx);
     bool level = !busy; // 0 = busy, 1 = not busy
-    if (ls && ls->via2) {
-        via_input(ls->via2, 1, 1, level); // PB1
-        via_input_c(ls->via2, 0, 0, level); // CA1 (port A control line 0)
-    }
+    via_input(ls->via2, 1, 1, level); // PB1
+    via_input_c(ls->via2, 0, 0, level); // CA1 (port A control line 0)
 }
 
-// VIA2 port-A data hooks → ProFile (handshake = the CA2/PSTRB-strobed register).
-static uint8_t lisa_profile_porta_read_cb(void *ctx, bool handshake) {
+// VIA2 port A as the ProFile's strobed port (handshake = the CA2/PSTRB-strobed
+// register)
+static uint8_t lisa_profile_porta_read_cb(void *ctx, bool handshake, uint8_t pins) {
+    (void)pins;
     return lisa_profile_porta_read(lisa_st((config_t *)ctx)->profile, handshake);
 }
 static void lisa_profile_porta_write_cb(void *ctx, uint8_t value, bool handshake) {
     lisa_profile_porta_write(lisa_st((config_t *)ctx)->profile, value, handshake);
 }
+static const via_strobed_port_ops_t lisa_profile_port = {.read = lisa_profile_porta_read_cb,
+                                                         .write = lisa_profile_porta_write_cb};
 
 // Drive the controller's static input lines: OCD/ (PB0, 0 = a disk is connected)
 // and the idle BSY level.  Called at init and after any attach/detach.
@@ -479,7 +495,7 @@ static void lisa_profile_update_lines(config_t *cfg) {
     bool connected = lisa_profile_connected(ls->profile);
     if (ls->via2)
         via_input(ls->via2, 1, 0, !connected); // PB0 = OCD/ (0 = connected)
-    lisa_profile_bsy(cfg, false); // idle: not busy
+    lisa_profile_bsy_in(cfg, false); // idle: not busy
 }
 // keyboard.press / down / up -> the Lisa COPS, by ADB keycode.
 //
@@ -585,11 +601,10 @@ static const memory_interface_t lisa_fdc_iface = {
 // ROM masks IPL 1 and polls PB4; the OS Sony driver (SOURCE-SONYASM, WAIT_INT)
 // blocks and is woken by this interrupt — without it the OS reader hangs forever
 // after its first interrupt-driven read.  The level-1 handler reads $00C05F.
-static void lisa_fdc_fdir(void *ctx, bool asserted) {
+static void lisa_fdir_in(void *ctx, bool asserted) {
     config_t *cfg = (config_t *)ctx;
     lisa_state_t *ls = lisa_st(cfg);
-    if (ls->via1)
-        via_input(ls->via1, 1, 4, asserted); // PB4 = FDIR (polled by the ROM)
+    via_input(ls->via1, 1, 4, asserted); // PB4 = FDIR (polled by the ROM)
     ls->l1_floppy = asserted;
     lisa_update_l1(cfg); // floppy aggregates to IPL 1 (used by the OS driver)
 }
@@ -842,7 +857,7 @@ static void *lisa_fd_build_construct(struct object *self, const void *params, co
     lisa_floppy_t *fd = calloc(1, sizeof *fd);
     if (!fd)
         return NULL;
-    fd->fdc = lisa_fdc_init(cfg->scheduler, NULL, NULL);
+    fd->fdc = lisa_fdc_init(cfg->scheduler);
     if (!fd->fdc) {
         free(fd);
         return NULL;
@@ -1163,7 +1178,7 @@ static void *lisa_hd_build_construct(struct object *self, const void *params, co
     if (!hd)
         return NULL;
     hd->cfg = cfg;
-    hd->profile = lisa_profile_init(cfg->scheduler, NULL, NULL);
+    hd->profile = lisa_profile_init(cfg->scheduler);
     if (!hd->profile) {
         free(hd);
         return NULL;
@@ -1216,7 +1231,8 @@ static DEF_METHOD(lisa_power_off) {
 // off.  The CPU executes nothing more, the run in progress ends, and the page
 // hears of it (a `power` state event), as a real Lisa goes dark and silent.
 // RAM, parameter memory and media stay as they are, for the next power-on.
-static void lisa_power_down(void *ctx) {
+static void lisa_power_down(void *ctx, uint32_t word) {
+    (void)word;
     config_t *cfg = (config_t *)ctx;
     lisa_state_t *ls = lisa_st(cfg);
     if (!ls)
@@ -1337,7 +1353,7 @@ static void lisa_cops_build_children(const void *params, struct object_emit *e) 
 static void *lisa_cops_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
-    return cops_init(NULL, cfg->scheduler);
+    return cops_init(cfg->scheduler);
 }
 static void lisa_cops_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
@@ -1441,10 +1457,6 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
     lisa_mmu_set_nmi(ls->mmu, lisa_parity_nmi, cfg); // level-7 parity NMI (PARTST)
     lisa_mmu_set_vbl_ack(ls->mmu, lisa_vbl_ack, cfg); // Status-Register read acks the latched VBL
 
-    // Port B's lines to the ProFile are open-collector and pulled up: an
-    // undriven pin reads high (CMD/ is asserted only when driven low).
-    via_set_port_pull(ls->via2, 1, 0xFF);
-
     // Register each VIA at its Lisa physical I/O base through the stride
     // adapter.  16 registers: VIA1 spans 16*2=32 bytes from $DD81, VIA2 uses an
     // 8-byte register stride.  The canonical VIA2 base is $D901 (docs/reference/machines/lisa/lisa.md
@@ -1464,20 +1476,15 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
 
     // COPS keyboard/mouse/clock/power microcontroller on VIA1 port A,
     // starting with CRDY ready and toggling (a restore's comes back with its
-    // block and the scheduler's queue, which replaces the build's).
-    cops_set_via(ls->cops, ls->via1);
+    // block and the scheduler's queue, which replaces the build's).  Its
+    // connections are the board's connect's (lisa_connect).
     cops_power_on(ls->cops);
-    // The COPS latches a command on every write that drives port A whole,
-    // the same byte twice included: a written pulse, not a level.
-    via_set_port_written(ls->via1, 0, cops_via_written, ls->cops);
-    cops_set_power_off_handler(ls->cops, lisa_power_down, cfg); // the OS switching the supply off
 
     // Intelligent floppy controller: 6504 + 1 KB shared RAM on the ODD bus
     // bytes of physical $00C000-$00C7FF (docs/reference/machines/lisa/lisa.md §13).  Mapped from the
     // even base $00C000 so word/long accesses at the even base (used by Xenix's
     // boot loader) reach the controller; the iface models the odd-byte RAM.
-    // FDIR completion is signalled on VIA1 PB4.
-    lisa_fdc_set_fdir(ls->fdc, lisa_fdc_fdir, cfg);
+    // FDIR completion is signalled on VIA1 PB4 (connected in lisa_connect).
     lisa_mmu_map_io(ls->mmu, 0xC000, 0x800, &lisa_fdc_iface, ls->fdc);
     // PB4 carries the FDC's FDIR (drive interrupt request) line.  The 6504A drives
     // it — it is not a floating/pulled-up input — and at reset there is no pending
@@ -1501,11 +1508,9 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
     // 0: its loader-disk eject sequence only matches with SYSTYPE 0 (revisit
     // when MacWorks's own machine-id handling is investigated).
 
-    // ProFile parallel hard disk on VIA2: control lines via the port-B output
-    // callback (lisa_via2_output), data via the port-A hooks, BSY back to PB1/CA1.
-    lisa_profile_set_bsy(ls->profile, lisa_profile_bsy, cfg);
-    via_set_porta_hooks(ls->via2, lisa_profile_porta_read_cb, lisa_profile_porta_write_cb, cfg);
-    // OCD/ and BSY at a machine's levels with no disk yet (a restore's are in
+    // ProFile parallel hard disk on VIA2: control lines from port B, data
+    // over port A as a strobed port, BSY back to PB1/CA1 (connected in
+    // lisa_connect).  OCD/ and BSY at a machine's levels with no disk yet (a restore's are in
     // VIA2's block, loaded after the build)
     lisa_profile_update_lines(cfg);
 
@@ -1554,9 +1559,31 @@ static void *lisa_construct(struct object *self, const void *params, config_t *c
 // cold-boot IRQ state.
 static void lisa_connect(struct object *self, config_t *cfg) {
     lisa_state_t *ls = lisa_st(cfg);
-    via_set_handlers(ls->via1, lisa_via1_output, lisa_via_shift_out, lisa_via1_irq, cfg);
-    via_set_handlers(ls->via2, lisa_via2_output, lisa_via_shift_out, lisa_via2_irq, cfg);
-    scc_set_irq(ls->scc, lisa_scc_irq, cfg);
+    port8_connect(via_port(ls->via1, 1), lisa_via1_pb, cfg, via_port(ls->via1, 1)->pull);
+    pulse_connect(via_sr_out(ls->via1), lisa_via_shift_out, cfg);
+    line_connect(via_irq(ls->via1), lisa_via1_irq, cfg, NULL);
+    // Port B's lines to the ProFile are open-collector and pulled up: an
+    // undriven pin reads high (CMD/ is asserted only when driven low).
+    port8_connect(via_port(ls->via2, 1), lisa_via2_pb, cfg, 0xFF);
+    pulse_connect(via_sr_out(ls->via2), lisa_via_shift_out, cfg);
+    line_connect(via_irq(ls->via2), lisa_via2_irq, cfg, NULL);
+    line_connect(scc_irq(ls->scc), lisa_scc_irq, cfg, NULL);
+
+    // The COPS on VIA1: CRDY on PB6 (the pin takes the level its power-on
+    // drove), the response bytes on port A with CA1, and the command jam --
+    // a written pulse, not a level: the COPS latches a command on every
+    // write that drives port A whole, the same byte twice included.  The OS
+    // switching the supply off powers the machine down.
+    via_connect_pin(cops_crdy(ls->cops), ls->via1, 1, 6);
+    via_input(ls->via1, 1, 6, line_get(cops_crdy(ls->cops)));
+    *cops_host(ls->cops) = (cops_host_t){.ops = &lisa_cops_host, .peer = ls->via1};
+    port8_connect_written(via_port(ls->via1, 0), cops_via_written, ls->cops);
+    pulse_connect(cops_power_off(ls->cops), lisa_power_down, cfg);
+    // The floppy controller's FDIR: VIA1 PB4 and the level-1 interrupt
+    line_connect(lisa_fdc_fdir(ls->fdc), lisa_fdir_in, cfg, NULL);
+    // The ProFile on VIA2: port A its strobed data port, BSY back to PB1/CA1
+    *via_strobed_port(ls->via2) = (via_strobed_port_t){.ops = &lisa_profile_port, .peer = cfg};
+    line_connect(lisa_profile_bsy(ls->profile), lisa_profile_bsy_in, cfg, NULL);
     // The SCC hands channel B's SDLC frames to the network.  The Lisa has no
     // parameter memory to seed AppleTalk's on/off state into, so the profile
     // has no AppleTalk option: the cable is always in.

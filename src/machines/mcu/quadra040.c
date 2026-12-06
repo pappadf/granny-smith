@@ -63,7 +63,7 @@ static void *yancc_build_construct(struct object *self, const void *params, conf
     yancc_t *y = calloc(1, sizeof *y);
     if (!y)
         return NULL;
-    yancc_init(y, *(const char *const *)params, NULL, NULL);
+    yancc_init(y, *(const char *const *)params);
     y->slots = nubus_decode_claim(cfg);
     return y;
 }
@@ -224,33 +224,25 @@ static void quadra040_dafb_irq(void *context, bool active) {
     quadra040_slot_irq_source((config_t *)context, 6, active);
 }
 
-void quadra040_connect(config_t *cfg, void (*scc_irq)(void *, bool), void (*via1_output)(void *, uint8_t, uint8_t),
-                       void (*via1_shift_out)(void *, uint8_t), void (*via2_output)(void *, uint8_t, uint8_t),
-                       void (*scsi96_irq)(void *, bool)) {
+void quadra040_connect(config_t *cfg, const m68k_board_wiring_t *w, void (*scsi96_irq)(void *, bool)) {
     quadra040_t *q = quadra040_st(cfg);
-    m68k_board_core_connect(cfg, &q->core,
-                            &(m68k_board_wiring_t){.scc_irq = scc_irq,
-                                                   .via1_output = via1_output,
-                                                   .via1_shift_out = via1_shift_out,
-                                                   .via2_output = via2_output});
+    m68k_board_core_connect(cfg, &q->core, w);
     line_connect(scsi_53c96_irq_line(q->scsi96), scsi96_irq, cfg, NULL);
     if (q->sonic)
-        sonic_set_irq_callback(q->sonic, quadra040_sonic_irq, cfg);
-    asc_set_irq_handler(q->asc, quadra040_asc_irq, cfg);
-    dafb_set_irq_callback(q->dafb, quadra040_dafb_irq, cfg);
-    if (q->yancc) {
-        q->yancc->err_irq = quadra040_yancc_irq;
-        q->yancc->irq_ctx = cfg;
-    }
+        line_connect(sonic_irq(q->sonic), quadra040_sonic_irq, cfg, NULL);
+    line_connect(asc_irq(q->asc), quadra040_asc_irq, cfg, NULL);
+    line_connect(dafb_irq(q->dafb), quadra040_dafb_irq, cfg, NULL);
+    if (q->yancc)
+        line_connect(&q->yancc->err, quadra040_yancc_irq, cfg, NULL);
     q->slot_check = (slot_irq_check_t){.via2 = &q->core.via2, .mask = &q->slot_pa_mask};
     consistency_add_check(cfg, slot_irq_consistent, &q->slot_check, "/SLOTIRQ mask vs VIA2 port A");
 }
 
 void quadra040_turbo_scsi(config_t *cfg, struct scsi_53c96 *scsi96_ext) {
     quadra040_t *q = quadra040_st(cfg);
-    dafb_set_scsi_drq_query(q->dafb, 0, (dafb_drq_query_fn)scsi_53c96_dreq, q->scsi96);
+    *dafb_scsi_drq(q->dafb, 0) = scsi_53c96_dreq_line(q->scsi96);
     if (scsi96_ext)
-        dafb_set_scsi_drq_query(q->dafb, 1, (dafb_drq_query_fn)scsi_53c96_dreq, scsi96_ext);
+        *dafb_scsi_drq(q->dafb, 1) = scsi_53c96_dreq_line(scsi96_ext);
 }
 
 void quadra040_build_finish(config_t *cfg) {
@@ -390,25 +382,20 @@ void quadra040_nubus_slot_irq(config_t *cfg, int slot, bool active) {
     quadra040_slot_irq_source(cfg, pa_bit, active);
 }
 
-void quadra040_via1_output(void *context, uint8_t port, uint8_t output) {
+void quadra040_via1_pa(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
     quadra040_t *q = quadra040_st((config_t *)context);
-    if (port == 0) {
-        if (q->floppy)
-            floppy_set_sel_signal(q->floppy, (output & 0x20) != 0);
-        // No overlay bit here: the overlay is access-triggered.
-    } else {
-        // Bits 4-5: ADB state lines (ST0/ST1) -> the ADB controller; the
-        // ST-transition filter and its port-B shadow live in adb.c.
-        if (q->adb)
-            adb_port_b_output(q->adb, output);
-        rtc_via1_pb_output(q->core.rtc, output);
-    }
+    floppy_set_sel_signal(q->floppy, (output & 0x20) != 0);
+    // No overlay bit here: the overlay is access-triggered.
 }
 
-void quadra040_via2_output(void *context, uint8_t port, uint8_t output) {
-    (void)context;
-    (void)port;
-    (void)output;
+void quadra040_via1_pb(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
+    quadra040_t *q = quadra040_st((config_t *)context);
+    // Bits 4-5: ADB state lines (ST0/ST1) -> the ADB controller; the
+    // ST-transition filter and its port-B shadow live in adb.c.
+    adb_port_b_output(q->adb, output);
+    rtc_via1_pb_output(q->core.rtc, output);
 }
 
 void quadra040_asc_irq(void *context, bool active) {

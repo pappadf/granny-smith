@@ -64,7 +64,7 @@ bool ata_intrq(const ata_channel_t *ch) {
 
 // Drives INTRQ from the selected device; the consumer hears edges only
 static void update_line(ata_channel_t *ch) {
-    irq_line_set(&ch->irq, ata_intrq(ch));
+    line_set(&ch->irq, ata_intrq(ch));
 }
 
 static void post_intrq(ata_channel_t *ch, ata_dev_t *d) {
@@ -127,13 +127,12 @@ void ata_channel_free(ata_channel_t *ch) {
     free_resp(ch);
 }
 
-void ata_set_irq(ata_channel_t *ch, ata_irq_fn fn, void *ctx) {
-    irq_line_bind(&ch->irq, fn, ctx);
+line_t *ata_irq(ata_channel_t *ch) {
+    return &ch->irq;
 }
 
-void ata_set_dma_kick(ata_channel_t *ch, ata_dma_kick_fn fn, void *ctx) {
-    ch->dma_kick = fn;
-    ch->dma_ctx = ctx;
+pulse_t *ata_dma_kick(ata_channel_t *ch) {
+    return &ch->dma_kick;
 }
 
 void ata_set_atapi_bus(ata_channel_t *ch, struct scsi *bus) {
@@ -390,8 +389,7 @@ static void start_rw(ata_channel_t *ch, ata_dev_t *d, bool write, bool dma, uint
             return;
         }
         d->status = ATA_ST_DRDY | ATA_ST_DSC | ATA_ST_DRQ;
-        if (ch->dma_kick)
-            ch->dma_kick(ch->dma_ctx);
+        pulse_fire(&ch->dma_kick, 0);
         return;
     }
     if (write)
@@ -474,8 +472,7 @@ static void atapi_exec(ata_channel_t *ch, ata_dev_t *d) {
         d->status = ATA_ST_DRDY | ATA_ST_DRQ;
         if (ch->packet_dma) {
             ch->xfer = ATA_XFER_DMA_OUT;
-            if (ch->dma_kick)
-                ch->dma_kick(ch->dma_ctx);
+            pulse_fire(&ch->dma_kick, 0);
         } else {
             ch->xfer = ATA_XFER_PIO_OUT;
             post_intrq(ch, d);
@@ -512,8 +509,7 @@ static void atapi_exec(ata_channel_t *ch, ata_dev_t *d) {
         ch->xfer = ATA_XFER_DMA_IN;
         d->nsect = IR_IO;
         d->status = ATA_ST_DRDY | ATA_ST_DRQ;
-        if (ch->dma_kick)
-            ch->dma_kick(ch->dma_ctx);
+        pulse_fire(&ch->dma_kick, 0);
     } else {
         atapi_pio_chunk(ch, d);
     }
@@ -1056,5 +1052,5 @@ void ata_checkpoint_restore(ata_channel_t *ch, checkpoint_t *cp) {
     // copy of the source level
     uint8_t level = 0;
     system_read_checkpoint_data(cp, &level, sizeof level);
-    irq_line_restore(&ch->irq, level != 0);
+    line_restore(&ch->irq, level != 0);
 }

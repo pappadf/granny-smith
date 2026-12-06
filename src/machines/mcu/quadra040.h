@@ -126,13 +126,10 @@ void quadra040_children(struct object_emit *e, const struct machine_build_params
 // board, the bridge holding the NuBus slots.
 void quadra040_construct(config_t *cfg, struct object *machine, const m68k_board_desc_t *common);
 
-// The family connect's share: the 68k core's (the SCC's interrupt,
-// `scc_irq` NULL for the family default, and the board's VIA hooks), the
-// 53C96's interrupt on `scsi96_irq`, the SONIC's, the EASC's, the video's
-// and the bridge's interrupts.
-void quadra040_connect(config_t *cfg, void (*scc_irq)(void *, bool), void (*via1_output)(void *, uint8_t, uint8_t),
-                       void (*via1_shift_out)(void *, uint8_t), void (*via2_output)(void *, uint8_t, uint8_t),
-                       void (*scsi96_irq)(void *, bool));
+// The family connect's share: the 68k core's as `w` says (m68k_board.h),
+// the 53C96's interrupt on `scsi96_irq`, the SONIC's, the EASC's, the
+// video's and the bridge's interrupts.
+void quadra040_connect(config_t *cfg, const m68k_board_wiring_t *w, void (*scsi96_irq)(void *, bool));
 
 // TurboSCSI (the MCU boards): the video's control readback carries the
 // 53C96s' DRQ -- channel 0 the internal chip, channel 1 `scsi96_ext` (the
@@ -196,13 +193,12 @@ void quadra040_slot_irq_source(config_t *cfg, int pa_bit, bool active);
 // (slot $A -> PA1 .. $E -> PA5).
 void quadra040_nubus_slot_irq(config_t *cfg, int slot, bool active);
 
-// VIA1 outputs of the boards with the classic RTC and the VIA ADB
-// transceiver: PA5 floppy head select; PB the RTC serial (bits 0-2) and
-// the ADB state lines (bits 4-5).
-void quadra040_via1_output(void *context, uint8_t port, uint8_t output);
-
-// VIA2 outputs: nothing the model consumes (DFAC selects, soft power).
-void quadra040_via2_output(void *context, uint8_t port, uint8_t output);
+// VIA1's ports on the boards with the classic RTC and the VIA ADB
+// transceiver: PA5 floppy head select; PB the RTC serial (bits 0-2) and the
+// ADB state lines (bits 4-5).  (VIA2's ports carry nothing the model
+// consumes -- DFAC selects, soft power -- and stay unconnected.)
+void quadra040_via1_pa(void *context, uint8_t output, uint8_t changed);
+void quadra040_via1_pb(void *context, uint8_t output, uint8_t changed);
 
 // EASC interrupt -> VIA2 CB1 (active low).
 void quadra040_asc_irq(void *context, bool active);

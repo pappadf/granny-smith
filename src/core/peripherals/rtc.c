@@ -47,7 +47,11 @@ struct rtc {
     unsigned char pram[256];
 
     /* Pointers and non-POD members last */
-    via_t *via;
+    // The serial data pin as the RTC drives it (rtc_data: VIA1 PB0 on the
+    // transceiver-RTC machines), and its 1 Hz output (rtc_one_hz: VIA1 CA2
+    // there; unconnected on the Egret/Cuda machines, which tick themselves).
+    line_t data;
+    pulse_t one_hz;
     struct scheduler *scheduler;
     struct object *object; // object-tree node; lifetime tied to this rtc
     struct object *pram_object; // rtc.pram child node (peek/poke/dump/...)
@@ -342,7 +346,7 @@ void rtc_input(rtc_t *restrict rtc, bool disable, bool clock, bool data) {
         }
     } else {
 
-        via_input(rtc->via, 1, 0, rtc->shift >> 7 & 1);
+        line_drive(&rtc->data, rtc->shift >> 7 & 1);
 
         if (!--rtc->tx_bits) {
             rtc->command = 0;
@@ -364,12 +368,9 @@ static void one_second_interrupt(void *source, uint64_t data) {
 
     // The RTC crystal increments `seconds` independently every second.  Its
     // 1 Hz output pin drives VIA1 CA2 only on the classic transceiver-RTC
-    // machines; Egret-class machines (IIsi) leave it unwired (rtc->via NULL)
-    // and source their 1-second tick from Egret instead.
-    if (rtc->via) {
-        via_input_c(rtc->via, 0, 1, 0);
-        via_input_c(rtc->via, 0, 1, 1);
-    }
+    // machines; Egret-class machines (IIsi) leave it unconnected and source
+    // their 1-second tick from Egret instead.
+    pulse_fire(&rtc->one_hz, 0);
 
     // No self re-arm: the event is periodic, so the scheduler re-arms it at
     // the SCHEDULED deadline rather than at this handler's dispatch time.
@@ -399,8 +400,30 @@ static uint32_t wall_clock_seconds(void) {
     return (uint32_t)unix_to_mac64((int64_t)now + offset);
 }
 
-void rtc_set_via(rtc_t *restrict rtc, via_t *via) {
-    rtc->via = via;
+// The store as a companion keeps it (rtc.h): the RTC's own
+static uint32_t store_get_seconds(void *peer) {
+    return rtc_get_seconds(peer);
+}
+static void store_set_seconds(void *peer, uint32_t s) {
+    rtc_set_seconds(peer, s);
+}
+static uint8_t store_pram_read(void *peer, uint8_t addr) {
+    return rtc_pram_read(peer, addr);
+}
+static void store_pram_write(void *peer, uint8_t addr, uint8_t value) {
+    rtc_pram_write(peer, addr, value);
+}
+const rtc_store_ops_t rtc_store_ops = {.get_seconds = store_get_seconds,
+                                       .set_seconds = store_set_seconds,
+                                       .pram_read = store_pram_read,
+                                       .pram_write = store_pram_write};
+
+line_t *rtc_data(rtc_t *rtc) {
+    return &rtc->data;
+}
+
+pulse_t *rtc_one_hz(rtc_t *rtc) {
+    return &rtc->one_hz;
 }
 
 // See rtc.h.  The same serial-state reset rtc_input performs on a clocked
@@ -418,8 +441,7 @@ void rtc_deselect(rtc_t *rtc) {
     // every later bit one place off -- which is how a restarted IIci failed
     // its own RTC test ($8A) and took the diagnostic path into a crash.
     rtc->clock = false;
-    if (rtc->via)
-        via_input(rtc->via, 1, 0, 1); // the data line released: PB0 reads its pull-up
+    line_drive(&rtc->data, true); // the data line released: PB0 reads its pull-up
 }
 
 void rtc_via1_pb_output(rtc_t *restrict rtc, uint8_t port_b) {
@@ -474,7 +496,7 @@ void rtc_pram_reset(rtc_t *rtc) {
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
-CHECKPOINT_PREFIX(rtc_t, via);
+CHECKPOINT_PREFIX(rtc_t, data);
 
 rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_defaults_t *defaults) {
     rtc_t *rtc = (rtc_t *)malloc(sizeof(rtc_t));

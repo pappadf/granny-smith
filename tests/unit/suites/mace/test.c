@@ -86,7 +86,7 @@ static mace_t *fresh(void) {
         mace_delete(s_m);
     s_m = mace_init();
     ASSERT_TRUE(s_m != NULL);
-    mace_set_irq(s_m, on_irq, NULL);
+    line_connect(mace_irq(s_m), on_irq, NULL, NULL);
     static const mace_ops_t ops = {.wire_tx = on_wire, .rx_ready = on_rx_ready, .tx_ready = on_tx_ready};
     mace_set_ops(s_m, &ops, NULL);
     s_irq = false;
@@ -399,7 +399,7 @@ TEST(test_checkpoint_roundtrip) {
     bool level = false;
     mace_restore(r, NULL);
     ASSERT_EQ_INT((int)s_cp_r, (int)s_cp_w);
-    mace_set_irq(r, on_irq, &level);
+    line_connect(mace_irq(r), on_irq, &level, NULL);
     ASSERT_TRUE(s_irq); // the restored XMTINT drives the pin
     ASSERT_EQ_HEX(mace_read(r, MACE_MACCC), 0x03);
     ASSERT_EQ_HEX(mace_read(r, MACE_IMR), 0x02);

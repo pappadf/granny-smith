@@ -80,8 +80,9 @@ typedef enum {
 } pro_phase_t;
 
 struct lisa_profile {
-    lisa_profile_bsy_fn bsy_cb;
-    void *bsy_ctx;
+    // BSY out (lisa_profile_bsy): a computed line, `busy`, its receiver told
+    // on every set
+    line_t bsy;
 
     // Scheduler for the deferred read-completion event (NULL in the unit tests,
     // which drive the device API directly and want synchronous completion).
@@ -118,8 +119,11 @@ struct lisa_profile {
 
 static void pro_set_busy(lisa_profile_t *pf, bool busy) {
     pf->busy = busy;
-    if (pf->bsy_cb)
-        pf->bsy_cb(pf->bsy_ctx, busy);
+    line_notify(&pf->bsy);
+}
+
+static bool bsy_level(void *drv) {
+    return ((lisa_profile_t *)drv)->busy;
 }
 
 // Deferred read-completion event: the controller has finished fetching the
@@ -409,12 +413,11 @@ bool lisa_profile_attach_image(lisa_profile_t *pf, image_t *img) {
 
 // === Lifecycle =============================================================
 
-lisa_profile_t *lisa_profile_init(struct scheduler *scheduler, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx) {
+lisa_profile_t *lisa_profile_init(struct scheduler *scheduler) {
     lisa_profile_t *pf = (lisa_profile_t *)calloc(1, sizeof(*pf));
     if (!pf)
         return NULL;
-    pf->bsy_cb = bsy_cb;
-    pf->bsy_ctx = bsy_ctx;
+    pf->bsy = (line_t){.compute = bsy_level, .drv = pf}; // unconnected until the board connects it
     pf->sched = scheduler;
     pf->phase = PH_IDLE;
     // Register the deferred read-completion event so the scheduler saves/restores
@@ -424,9 +427,8 @@ lisa_profile_t *lisa_profile_init(struct scheduler *scheduler, lisa_profile_bsy_
     return pf;
 }
 
-void lisa_profile_set_bsy(lisa_profile_t *pf, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx) {
-    pf->bsy_cb = bsy_cb;
-    pf->bsy_ctx = bsy_ctx;
+line_t *lisa_profile_bsy(lisa_profile_t *pf) {
+    return &pf->bsy;
 }
 
 // The handshake as saved: fixed-width fields, in this order

@@ -95,10 +95,8 @@ static void iix_setup_id(config_t *cfg) {
 // IIx board: GLUE family, six NuBus slots, no soft-power / sound-jack.
 static const glue_board_t iix_board = {
     .desc = &iicx_iix_board_desc, // shared with the IIcx (iicx.c)
-    .via1_output = iicx_via1_output,
-    .via1_shift_out = NULL, // ADB reads SR itself (BUG-004, glue.h)
-    .via2_output = glue_via_output_ignored,
-    .via2_shift_out = glue_via_shift_out_ignored,
+    .via1_pa = iicx_via1_pa,
+    .via1_pb = iicx_via1_pb,
     .setup_id = iix_setup_id,
     .memory_layout_tail = iicx_memory_layout_tail,
 };
@@ -112,11 +110,12 @@ static const glue_board_t iix_board = {
 // (Guide to the Macintosh Family Hardware, 2nd ed., Table 4-15).  While the
 // pin is an input (power-on, and always with an MC68851 fitted, which drives
 // it during its table searches) the line is pulled high: 32-bit mode.
-static void macii_via2_output(void *context, uint8_t port, uint8_t output) {
+static void macii_via2_pb(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
     config_t *cfg = (config_t *)context;
     glue_state_t *st = glue_st(cfg);
-    if (port != 1 || !st || !st->amu || !glue(cfg)->core.via2)
-        return; // no AMU (an 851 fitted), or not built yet
+    if (!st->amu)
+        return; // no AMU (an 851 fitted)
     bool driven = (via_port_direction(glue(cfg)->core.via2, 1) & 0x08) != 0;
     amu_set_line(st->amu, !driven || (output & 0x08) != 0);
 }
@@ -139,10 +138,9 @@ static void macii_setup_id(config_t *cfg) {
 // with the AMU's mode line on VIA2 and an IWM.
 static const glue_board_t macii_board = {
     .desc = &iicx_iix_board_desc,
-    .via1_output = iicx_via1_output,
-    .via1_shift_out = NULL, // ADB reads SR itself (BUG-004, glue.h)
-    .via2_output = macii_via2_output,
-    .via2_shift_out = glue_via_shift_out_ignored,
+    .via1_pa = iicx_via1_pa,
+    .via1_pb = iicx_via1_pb,
+    .via2_pb = macii_via2_pb,
     .setup_id = macii_setup_id,
     .memory_layout_tail = iicx_memory_layout_tail,
     .iwm = true,
@@ -152,10 +150,9 @@ static const glue_board_t macii_board = {
 // same board.
 static const glue_board_t maciifdhd_board = {
     .desc = &iicx_iix_board_desc,
-    .via1_output = iicx_via1_output,
-    .via1_shift_out = NULL, // ADB reads SR itself (BUG-004, glue.h)
-    .via2_output = macii_via2_output,
-    .via2_shift_out = glue_via_shift_out_ignored,
+    .via1_pa = iicx_via1_pa,
+    .via1_pb = iicx_via1_pb,
+    .via2_pb = macii_via2_pb,
     .setup_id = macii_setup_id,
     .memory_layout_tail = iicx_memory_layout_tail,
 };

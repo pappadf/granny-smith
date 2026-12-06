@@ -10,14 +10,13 @@
 // === Includes ===
 #include "checkpoint.h"
 #include "common.h"
+#include "line.h"
 #include "scheduler.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 
 // === Forward Declarations ===
-struct via;
-typedef struct via via_t;
 
 // === Type Definitions ===
 struct rtc;
@@ -124,7 +123,28 @@ void rtc_checkpoint(rtc_t *restrict rtc, checkpoint_t *checkpoint);
 
 void rtc_input(rtc_t *restrict rtc, bool disable, bool clock, bool data);
 
-void rtc_set_via(rtc_t *restrict rtc, via_t *via);
+// The clock and parameter RAM as a companion microcontroller keeps them
+// (Egret, Cuda): an interface; rtc_store_ops is the RTC's own, its peer the
+// rtc_t.  A holder's unconnected default (its own table) reads zero and
+// drops writes.
+typedef struct rtc_store_ops {
+    uint32_t (*get_seconds)(void *peer);
+    void (*set_seconds)(void *peer, uint32_t mac_seconds);
+    uint8_t (*pram_read)(void *peer, uint8_t addr);
+    void (*pram_write)(void *peer, uint8_t addr, uint8_t value);
+} rtc_store_ops_t;
+typedef struct rtc_store {
+    const rtc_store_ops_t *ops;
+    void *peer;
+} rtc_store_t;
+extern const rtc_store_ops_t rtc_store_ops;
+
+// The RTC's outputs, connected by the board: the serial data pin it drives
+// (VIA1 PB0 on the transceiver-RTC machines; every bit it shifts out is
+// driven, rtc_deselect releases it high) and its 1 Hz output (one pulse a
+// second; VIA1 CA2 there).  Unconnected on the Egret and Cuda machines.
+line_t *rtc_data(rtc_t *rtc);
+pulse_t *rtc_one_hz(rtc_t *rtc);
 
 // /CE went high without a clock edge: the VIA driving it was reset, so the
 // line floats to its pull-up.  The serial interface drops whatever transfer
@@ -166,8 +186,8 @@ void rtc_pram_reset(rtc_t *rtc);
 struct object *rtc_object(rtc_t *self);
 
 // The RTC as the build engine makes it (machine_build.h): extended (the
-// 256-byte PRAM) or not, and its factory defaults.  Its VIA is connected by
-// the board (rtc_set_via).
+// 256-byte PRAM) or not, and its factory defaults.  The board connects its
+// outputs (rtc_data, rtc_one_hz).
 typedef struct rtc_params {
     bool extended;
     const pram_defaults_t *defaults;

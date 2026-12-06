@@ -79,6 +79,19 @@ void via_output(via_t *via, int port, uint8_t value) {
     (void)via, (void)port, (void)value;
 }
 
+// The host side of port A the COPS is connected to: the byte on the pins,
+// then CA1's rising edge
+static void host_present(void *peer, uint8_t byte) {
+    for (int pin = 0; pin < 8; pin++)
+        via_input(peer, 0, pin, (byte >> pin) & 1);
+    via_input_c(peer, 0, 0, false);
+    via_input_c(peer, 0, 0, true);
+}
+static bool host_unread(void *peer) {
+    return (via_get_ifr(peer) & 0x02) != 0;
+}
+static const cops_host_ops_t test_host = {.present = host_present, .unread = host_unread};
+
 // ============================================================
 // A scheduler that fires on demand
 // ============================================================
@@ -183,8 +196,9 @@ static cops_t *setup(void) {
     s_now_ns = 0;
     s_delivered_len = 0;
     s_pending_byte = 0;
-    cops_t *c = cops_init((via_t *)1, (struct scheduler *)1);
+    cops_t *c = cops_init((struct scheduler *)1);
     ASSERT_TRUE(c != NULL);
+    *cops_host(c) = (cops_host_t){.ops = &test_host, .peer = (void *)1};
     cops_power_on(c);
     return c;
 }

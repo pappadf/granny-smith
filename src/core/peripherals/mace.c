@@ -77,7 +77,7 @@ struct mace {
     uint32_t tx_frames, rx_frames;
 
     // === Pointers last (not checkpointed) ===
-    irq_line_t irq; // INTR; its level is checkpointed after the list
+    line_t irq; // INTR; its level is checkpointed after the list
     mace_ops_t ops;
     void *ops_ctx;
 };
@@ -124,7 +124,7 @@ struct mace {
 
 // INTR follows the unmasked interrupt bits (IMR: one = masked).
 static void update_irq(mace_t *m) {
-    irq_line_set(&m->irq, (m->ir & (uint8_t)~m->imr) != 0);
+    line_set(&m->irq, (m->ir & (uint8_t)~m->imr) != 0);
 }
 
 // Raise IR bits.
@@ -571,7 +571,7 @@ void mace_reset(mace_t *m) {
     m->tx_len = 0;
     m->tx_held = false;
     rx_flush(m);
-    irq_line_set(&m->irq, false);
+    line_set(&m->irq, false);
 }
 
 mace_t *mace_init(void) {
@@ -584,7 +584,7 @@ mace_t *mace_init(void) {
 
 void mace_restore(mace_t *m, checkpoint_t *cp) {
     MACE_CP_FIELDS(system_read_checkpoint_data, cp, m);
-    irq_line_restore(&m->irq, (m->ir & (uint8_t)~m->imr) != 0); // the level follows the registers
+    line_restore(&m->irq, (m->ir & (uint8_t)~m->imr) != 0); // the level follows the registers
 }
 
 void mace_delete(mace_t *m) {
@@ -595,8 +595,8 @@ void mace_checkpoint(const mace_t *m, checkpoint_t *cp) {
     MACE_CP_FIELDS(system_write_checkpoint_data, cp, m);
 }
 
-void mace_set_irq(mace_t *m, irq_fn fn, void *ctx) {
-    irq_line_bind(&m->irq, fn, ctx);
+line_t *mace_irq(mace_t *m) {
+    return &m->irq;
 }
 
 void mace_set_ops(mace_t *m, const mace_ops_t *ops, void *ctx) {

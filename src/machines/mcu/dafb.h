@@ -13,7 +13,7 @@
 
 #include "checkpoint.h"
 #include "display.h"
-#include "irq_line.h"
+#include "line.h"
 #include "memory.h"
 
 #include <stdbool.h>
@@ -34,9 +34,6 @@ struct scheduler;
 
 typedef struct dafb dafb_t;
 
-// Video interrupt output (level; VIA2 PA6 + the /SLOTIRQ aggregate).
-typedef irq_fn dafb_irq_cb;
-
 // Create the DAFB with `vram_size` bytes of installed VRAM (512 KiB / 1 MiB /
 // 2 MiB; the CPU aperture is fixed at 2 MiB regardless) and the monitor
 // `monitor` strapped to its port, an indexed sense code (below): what the
@@ -53,8 +50,9 @@ void dafb_checkpoint(dafb_t *dafb, checkpoint_t *cp);
 // restore (`cp` non-NULL) the frame event comes back with the event queue.
 void dafb_attach_scheduler(dafb_t *dafb, struct scheduler *sched);
 
-// Video interrupt output — level-sensitive.
-void dafb_set_irq_callback(dafb_t *dafb, dafb_irq_cb cb, void *context);
+// The video interrupt output, active high (line.h): VIA2 PA6 and the
+// /SLOTIRQ aggregate.
+line_t *dafb_irq(dafb_t *dafb);
 
 // Monitor on the sense lines, in Apple's INDEXED numbering
 // (DepVideoEqu.a's indexedSense* equates): 0..7 is the passive 3-bit code
@@ -88,10 +86,10 @@ void dafb_set_ac842a(dafb_t *dafb, bool ac842a);
 // linear 16 bpp CLUT.
 void dafb_set_antelope(dafb_t *dafb, bool antelope);
 
-// TurboSCSI DRQ observation: channel `chan` (0/1) control
-// register reads present the controller's live DRQ in bit 9.
-typedef bool (*dafb_drq_query_fn)(void *context);
-void dafb_set_scsi_drq_query(dafb_t *dafb, int chan, dafb_drq_query_fn fn, void *context);
+// TurboSCSI DRQ observation: channel `chan` (0/1) control register reads
+// present the controller's live DRQ in bit 9.  The slot for that
+// controller's DREQ line (scsi_53c96_dreq_line); unconnected, it reads low.
+const line_t **dafb_scsi_drq(dafb_t *dafb, int chan);
 
 // Host pointer to the VRAM buffer (for page-table mapping).
 // A power cycle: VRAM cleared, the power-on raster blanked.

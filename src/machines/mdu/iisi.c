@@ -112,39 +112,29 @@ static void iisi_memory_layout_init(config_t *cfg) {
 }
 
 // ============================================================
-// VIA1 callbacks (the RBV / SCSI / sound wiring is shared: rbv_board.c, mdu_wire_rbv)
+// VIA1 callbacks (the RBV / SCSI / sound wiring is shared: rbv_board.c, mdu_connect)
 // ============================================================
 
 // VIA1 outputs.  Port A: floppy head-select (PA5) + ROM overlay (PA4 — an
 // input on the IIsi, so it reads 0 and the first port-A write disables the
 // overlay, matching the IIci).  Port B carries the Egret handshake pins
 // (PB3 xcvrSes / PB4 viaFull / PB5 sysSes), routed wholesale to the Egret chip.
-static void iisi_via1_output(void *context, uint8_t port, uint8_t output) {
+static void iisi_via1_pa(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
     config_t *cfg = (config_t *)context;
     iisi_state_t *st = iisi_st(cfg);
-
-    if (port == 0) {
-        if (mdu(cfg)->devs.floppy)
-            floppy_set_sel_signal(mdu(cfg)->devs.floppy, (output & 0x20) != 0);
-        // ROM overlay.  Unlike the IIci (reset PC in high ROM) the IIsi reset
-        // vector is $0000002A: the ROM runs its early POST from the $0 overlay
-        // and PA4 here is a machine-ID *input* (not the SE/30's overlay output).
-        // The overlay must therefore stay mapped until the ROM relocates itself
-        // to high ROM ($40800000) — disabling it while the PC is still in the
-        // overlay would pull the executing ROM out from under the CPU.  We
-        // model the MDU's "first high-ROM access turns the overlay off" by
-        // disabling it on the first VIA port-A write issued from high ROM (the
-        // ROM's INITVIAS, which runs only after the relocation jump).
-        if (st->overlay.armed && cpu_get_pc(cfg->cpu) >= IISI_ROM_START)
-            iisi_set_rom_overlay(cfg, false);
-        return;
-    }
-    egret_via1_port_output(mdu(cfg)->devs.egret, port, output);
-}
-
-// VIA1 shift-out: bytes the host shifts to Egret (command packets).
-static void iisi_via1_shift_out(void *context, uint8_t byte) {
-    egret_via1_shift_input(mdu((config_t *)context)->devs.egret, byte);
+    floppy_set_sel_signal(mdu(cfg)->devs.floppy, (output & 0x20) != 0);
+    // ROM overlay.  Unlike the IIci (reset PC in high ROM) the IIsi reset
+    // vector is $0000002A: the ROM runs its early POST from the $0 overlay
+    // and PA4 here is a machine-ID *input* (not the SE/30's overlay output).
+    // The overlay must therefore stay mapped until the ROM relocates itself
+    // to high ROM ($40800000) — disabling it while the PC is still in the
+    // overlay would pull the executing ROM out from under the CPU.  We
+    // model the MDU's "first high-ROM access turns the overlay off" by
+    // disabling it on the first VIA port-A write issued from high ROM (the
+    // ROM's INITVIAS, which runs only after the relocation jump).
+    if (st->overlay.armed && cpu_get_pc(cfg->cpu) >= IISI_ROM_START)
+        iisi_set_rom_overlay(cfg, false);
 }
 
 // ============================================================
@@ -184,8 +174,8 @@ static const m68k_board_desc_t iisi_board_desc = {
 // ============================================================
 
 // IIsi device construction (mdu_board_t.build_devices): everything after
-// the shared core/RTC/SCC/VIA1 prefix (mdu_construct).  No
-// rtc_set_via — the IIsi drives the RTC through Egret, not the VIA1 transceiver.
+// the shared core/RTC/SCC/VIA1 prefix (mdu_construct).  The IIsi drives the
+// RTC through Egret, not the VIA1 transceiver.
 static int iisi_build_devices(config_t *cfg) {
     iisi_state_t *st = iisi_st(cfg);
 
@@ -198,8 +188,6 @@ static int iisi_build_devices(config_t *cfg) {
     // CA1 / CB1 idle high (VBL heartbeat + shift-register clock reference).
     via_input_c(mdu(cfg)->core.via1, 0, 0, 1);
     via_input_c(mdu(cfg)->core.via1, 1, 0, 1);
-
-    mdu_wire_rbv(cfg);
 
     // TT1 identity-maps NuBus space $F0-$FF for supervisor FCs from power-on
     m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iisi_board_desc.rom_base, M68K_BOARD_TT1_NUBUS_SUPER);
@@ -240,8 +228,7 @@ static const uint32_t iisi_ram_options_kb[] = {1024, 2048, 3072, 5120, 9216, 174
 // + the device-construction body (Egret + 2-bank RAM live inside build_devices).
 static const mdu_board_t iisi_board = {
     .desc = &iisi_board_desc,
-    .via1_output = iisi_via1_output,
-    .via1_shift_out = iisi_via1_shift_out,
+    .via1_pa = iisi_via1_pa, // port B and the shift register: Egret's
     // The Egret owns ADB / RTC / PRAM / the 1-second tick / soft power-off
     // over the VIA1 shift register; the RBV in its V8/VISA variant
     .spec = {.companion = RBV_BOARD_EGRET},

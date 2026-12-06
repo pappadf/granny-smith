@@ -67,8 +67,8 @@ static void q700_straps(config_t *cfg) {
 // off VIA1's shift register and PB4-5.
 static void q700_wire(config_t *cfg) {
     quadra040_t *q = quadra040_st(cfg);
-    rtc_set_via(q->core.rtc, q->core.via1);
-    adb_set_via(q->adb, q->core.via1);
+    machine_connect_rtc_via1(q->core.rtc, q->core.via1);
+    machine_connect_adb_via1(q->adb, q->core.via1);
 }
 
 // ============================================================
@@ -102,9 +102,8 @@ static const mcu_board_desc_t q700_board_desc = {
 
 static const mcu_board_t q700_board = {
     .desc = &q700_board_desc,
-    .via1_output = quadra040_via1_output,
-    .via1_shift_out = NULL, // ADB reads SR itself (BUG-004, glue.h)
-    .via2_output = quadra040_via2_output,
+    .via1_pa = quadra040_via1_pa, // VIA1's SR: ADB reads it itself (BUG-004, glue.h)
+    .via1_pb = quadra040_via1_pb,
     .straps = q700_straps,
     .wire = q700_wire,
 };

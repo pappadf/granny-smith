@@ -109,6 +109,14 @@ static void irq_sink(void *ctx, bool active) {
     g_irq = active;
 }
 
+// An SCC with its interrupt connected to irq_sink
+static scc_t *new_scc(struct scheduler *sched) {
+    scc_t *scc = scc_init(sched);
+    if (scc)
+        line_connect(scc_irq(scc), irq_sink, NULL, NULL);
+    return scc;
+}
+
 #define CH_B_CTL  0 // Mac decode: +0 bCtl, +2 aCtl, +4 bData, +6 aData
 #define CH_A_CTL  2
 #define CH_A_DATA 6
@@ -145,7 +153,7 @@ static void send_a(scc_t *scc, uint8_t byte) {
 // (WR4 $44: x16 clock, one stop bit), as the Lisa driver programs it.
 static scc_t *make_async(void) {
     g_irq = false;
-    scc_t *scc = scc_init(NULL, irq_sink, NULL);
+    scc_t *scc = new_scc(NULL);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_A_CTL, 9, 0x08); // MIE
     wr(scc, CH_A_CTL, 4, 0x44);
@@ -399,7 +407,7 @@ TEST(test_line_send_is_paced) {
     static int fake_scheduler;
     g_irq = false;
     memset(&g_ev, 0, sizeof g_ev);
-    scc_t *scc = scc_init((struct scheduler *)&fake_scheduler, irq_sink, NULL);
+    scc_t *scc = new_scc((struct scheduler *)&fake_scheduler);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_A_CTL, 9, 0x08); // MIE
     wr(scc, CH_A_CTL, 4, 0x44);
@@ -448,7 +456,7 @@ TEST(test_line_send_is_paced) {
 static scc_t *make_sdlc(struct scheduler *s) {
     g_irq = false;
     memset(&g_ev, 0, sizeof g_ev);
-    scc_t *scc = scc_init(s, irq_sink, NULL);
+    scc_t *scc = new_scc(s);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_B_CTL, 4, 0x20); // SDLC
     wr(scc, CH_B_CTL, 9, 0x0A);

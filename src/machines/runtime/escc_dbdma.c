@@ -75,8 +75,8 @@ void escc_dbdma_init(escc_dbdma_t *e, struct scc *scc, struct dbdma *dbdma, int 
         // Each SCC channel: a transmit port and a receive port, two apart per channel
         dbdma_port_t tx = {.out = scc_port_out, .in = NULL, .s_bits = NULL, .ctx = &e->port[ch]};
         dbdma_port_t rx = {.out = NULL, .in = scc_port_in, .s_bits = NULL, .ctx = &e->port[ch]};
-        dbdma_set_port(dbdma, tx_base + 2 * (int)ch, &tx);
-        dbdma_set_port(dbdma, rx_base + 2 * (int)ch, &rx);
+        *dbdma_chan_port(dbdma, tx_base + 2 * (int)ch) = tx;
+        *dbdma_chan_port(dbdma, rx_base + 2 * (int)ch) = rx;
     }
 }
 

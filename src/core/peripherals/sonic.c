@@ -132,7 +132,7 @@ struct sonic {
     uint8_t rba_seq, pkt_seq; // RSC halves (datasheet 3.4.3.2)
 
     // === Pointers last (not checkpointed; see sonic_checkpoint) ===
-    irq_line_t irq; // INT out; its level is checkpointed after the prefix
+    line_t irq; // INT out; its level is checkpointed after the prefix
     dma_mem_port_t mem; // guest-physical port (dma_mem.h)
 };
 
@@ -185,7 +185,7 @@ static void field_write(sonic_t *s, uint32_t addr, uint16_t value) {
 // ============================================================
 
 static void update_irq(sonic_t *s) {
-    irq_line_set(&s->irq, (s->reg[R_ISR] & s->reg[R_IMR]) != 0);
+    line_set(&s->irq, (s->reg[R_ISR] & s->reg[R_IMR]) != 0);
 }
 
 static void raise_isr(sonic_t *s, uint16_t bits) {
@@ -529,7 +529,7 @@ void sonic_hard_reset(sonic_t *s) {
     // rx_place is `rbwc < 0`, which is never true, so a driver that never
     // programs EOBC would fill the RBA past its end instead of switching.
     s->reg[R_EOBC] = 0x02F8;
-    irq_line_set(&s->irq, false);
+    line_set(&s->irq, false);
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
@@ -562,8 +562,8 @@ void sonic_checkpoint(sonic_t *s, checkpoint_t *cp) {
     CP_FIELD(system_write_checkpoint_data, cp, s->irq.level);
 }
 
-void sonic_set_irq_callback(sonic_t *s, sonic_irq_cb cb, void *context) {
-    irq_line_bind(&s->irq, cb, context);
+line_t *sonic_irq(sonic_t *s) {
+    return &s->irq;
 }
 
 void sonic_set_memory_port(sonic_t *s, const dma_mem_port_t *port) {

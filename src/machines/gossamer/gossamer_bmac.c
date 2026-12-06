@@ -37,7 +37,7 @@ static void gos_bmac_irq(void *ctx, bool level) {
 // Its interrupt (source $2A) and its DBDMA channels 2/3.
 void gos_bmac_connect(config_t *cfg) {
     gossamer_state_t *st = gos_st(cfg);
-    bmac_set_irq(st->bmac, gos_bmac_irq, cfg);
+    line_connect(bmac_irq(st->bmac), gos_bmac_irq, cfg, NULL);
     bmac_attach_dbdma(st->bmac, st->dbdma, GOS_DMA_BMAC_TX, GOS_DMA_BMAC_RX);
 }
 

@@ -64,8 +64,7 @@ struct keyboard {
 
     // Pointers last (not checkpointed)
     struct scheduler *scheduler; // Scheduler for timed events
-    scc_t *scc; // SCC peripheral (unused here, kept for API symmetry)
-    via_t *via; // VIA for shift register communication
+    pulse_t data; // each byte it clocks into the host's shift register (keyboard_data)
     struct object *object; // its node in the machine's tree, once attached
 };
 
@@ -174,7 +173,7 @@ static void queue_reset(keyboard_t *keyboard) {
 static void tx_to_via(keyboard_t *keyboard, uint8_t byte) {
     LOG(3, "tx_to_via: 0x%02X", (int)byte);
 
-    via_input_sr(keyboard->via, byte);
+    pulse_fire(&keyboard->data, byte);
 }
 
 // Called when inquiry command times out with no key events
@@ -558,15 +557,13 @@ void keyboard_input(keyboard_t *keyboard, uint8_t byte) {
 CHECKPOINT_PREFIX(keyboard_t, scheduler);
 
 // Creates and initializes a keyboard instance
-keyboard_t *keyboard_init(struct scheduler *scheduler, scc_t *scc, via_t *via) {
+keyboard_t *keyboard_init(struct scheduler *scheduler) {
     keyboard_t *keyboard = (keyboard_t *)malloc(sizeof(keyboard_t));
     if (!keyboard)
         return NULL;
 
     memset(keyboard, 0, sizeof(keyboard_t));
     keyboard->scheduler = scheduler;
-    keyboard->scc = scc;
-    keyboard->via = via;
     queue_reset(keyboard);
     memset(keyboard->pressed, 0, sizeof(keyboard->pressed));
 
@@ -619,7 +616,7 @@ static const object_life_t keyboard_life = {.save = keyboard_life_save, .load = 
 // and the VIA it signals (keyboard_set_ports).
 static void *keyboard_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)params;
-    keyboard_t *keyboard = keyboard_init(cfg->scheduler, NULL, NULL);
+    keyboard_t *keyboard = keyboard_init(cfg->scheduler);
     if (keyboard)
         keyboard_attach_object(keyboard, object_parent(self), object_name(self));
     return keyboard;
@@ -647,9 +644,6 @@ struct object *keyboard_attach_object(keyboard_t *keyboard, struct object *paren
     return keyboard->object;
 }
 
-void keyboard_set_ports(keyboard_t *keyboard, scc_t *scc, via_t *via) {
-    if (!keyboard)
-        return;
-    keyboard->scc = scc;
-    keyboard->via = via;
+pulse_t *keyboard_data(keyboard_t *keyboard) {
+    return &keyboard->data;
 }

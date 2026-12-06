@@ -15,7 +15,7 @@
 //     bus before card_init (declrom_seat) and read here as card->declrom
 //   * the display_t exposed via system_display() — 512×342×1bpp, with
 //     `bits` toggled between primary and alternate VRAM offsets when
-//     se30_via1_output reports a VIA1 PA6 change
+//     se30_via1_pa reports a VIA1 PA6 change
 
 #include "builtin_se30_video.h"
 #include "card.h"

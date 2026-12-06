@@ -62,23 +62,15 @@ LOG_USE_CATEGORY_NAME("board");
 // VIA callbacks (tower wiring: Caboose on VIA1, IOP IRQs on VIA2)
 // ============================================================
 
-// VIA1 outputs: PB carries the Egret/Caboose handshake (PB4 viaFull, PB5
-// sysSes; PB3 xcvrSes is our input to the host) — VIA1InitQuadra900.  Port A
-// is all model-sense inputs on the tower (no head select: floppy is behind
-// the SWIM IOP).
-void q900_via1_output(void *context, uint8_t port, uint8_t output) {
-    egret_via1_port_output(mcu_st((config_t *)context)->caboose, port, output);
-}
-
-// VIA1 SR shift-out: a command byte for Caboose (Egret byte pump).
-void q900_via1_shift_out(void *context, uint8_t byte) {
-    egret_via1_shift_input(mcu_st((config_t *)context)->caboose, byte);
-}
+// VIA1: PB carries the Egret/Caboose handshake (PB4 viaFull, PB5 sysSes;
+// PB3 xcvrSes is our input to the host) and the SR its command bytes --
+// VIA1InitQuadra900; both Caboose's (q900_wire).  Port A is all model-sense
+// inputs on the tower (no head select: floppy is behind the SWIM IOP).
 
 // VIA2 outputs: PB3/PB6 select the sound input source on the towers; DFAC
 // programming itself lives behind Caboose (WrDFAC, accept-and-log there).
-// Nothing the model consumes (quadra040_via2_output).  The EASC interrupt is
-// quadra040's (VIA2 CB1).
+// Nothing the model consumes (VIA2's ports stay unconnected).  The EASC
+// interrupt is quadra040's (VIA2 CB1).
 
 // The two 53C96 INT outputs wire-OR (active-low) onto VIA2 CB2:
 // don't drop the line while the other controller still requests.
@@ -152,10 +144,10 @@ void q900_straps(config_t *cfg) {
 void q900_wire(config_t *cfg) {
     mcu_state_t *st = mcu_st(cfg);
     line_connect(scsi_53c96_irq_line(st->scsi96_ext), q900_scsi96_ext_irq, cfg, NULL);
-    egret_connect(st->caboose, st->q.core.via1, st->q.core.rtc);
-    iop_set_irq(st->scc_iop, q900_scc_iop_irq, cfg);
+    machine_connect_egret_via1(st->caboose, st->q.core.via1, st->q.core.rtc);
+    line_connect(iop_irq(st->scc_iop), q900_scc_iop_irq, cfg, NULL);
     iop_set_bypass_port(st->scc_iop, &scc_reg_port, st->q.core.scc);
-    iop_set_irq(st->swim_iop, q900_swim_iop_irq, cfg);
+    line_connect(iop_irq(st->swim_iop), q900_swim_iop_irq, cfg, NULL);
     iop_set_bypass_port(st->swim_iop, &floppy_reg_port, st->q.floppy);
 }
 
@@ -232,9 +224,6 @@ static const mcu_board_desc_t q900_board_desc = {
 
 static const mcu_board_t q900_board = {
     .desc = &q900_board_desc,
-    .via1_output = q900_via1_output,
-    .via1_shift_out = q900_via1_shift_out,
-    .via2_output = quadra040_via2_output,
     .tower = true,
     .straps = q900_straps,
     .wire = q900_wire,

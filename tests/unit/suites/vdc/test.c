@@ -130,25 +130,21 @@ void memory_map_add(memory_map_t *m, uint32_t base, uint32_t size, const char *n
 
 // --- VIA1 transport: record TREQ level + every byte Cuda clocks to the SR ---
 static int s_treq = 1;
-void via_input(via_t *via, int port, int pin, bool value) {
-    (void)via;
-    if (port == 1 && pin == 3)
-        s_treq = value ? 1 : 0;
+static void treq_in(void *rx, bool value) {
+    (void)rx;
+    s_treq = value ? 1 : 0;
 }
 #define SR_MAX 512
 static uint8_t s_sr_bytes[SR_MAX];
 static int s_sr_count;
-void via_input_sr(via_t *via, uint8_t byte) {
-    (void)via;
+static void sr_in(void *rx, uint32_t byte) {
+    (void)rx;
     if (s_sr_count < SR_MAX)
-        s_sr_bytes[s_sr_count++] = byte;
+        s_sr_bytes[s_sr_count++] = (uint8_t)byte;
 }
-// Cuda's sync-vs-byte-ack discriminator reads the host SR mode; input
-// mode (3) keeps the byte-ack reading for every existing test flow.
-uint8_t via_get_acr(const via_t *via) {
-    (void)via;
-    return 0x0C;
-}
+// Cuda's sync-vs-byte-ack discriminator pulls the host SR direction; left
+// unconnected it reads input mode, which keeps the byte-ack reading for every
+// existing test flow.
 
 // --- RTC / ADB (unused by the I2C paths) ---
 uint32_t rtc_get_seconds(const rtc_t *rtc) {
@@ -214,9 +210,6 @@ bool adb_has_data(const adb_t *adb) {
 uint64_t adb_autopoll_talk_ns(const adb_t *adb, uint16_t enable_mask) {
     (void)adb, (void)enable_mask;
     return 0;
-}
-void adb_set_data_hook(adb_t *adb, void (*hook)(void *ctx), void *ctx) {
-    (void)adb, (void)hook, (void)ctx;
 }
 bool adb_autopoll_next(adb_t *adb, uint16_t enable_mask, uint8_t *cmd_out, uint8_t *out_data, int *len_out) {
     (void)adb, (void)enable_mask, (void)cmd_out, (void)out_data, (void)len_out;
@@ -628,8 +621,10 @@ int main(void) {
     ASSERT_TRUE(s_st.civic != NULL);
     s_st.vdc = av_vdc_init(&s_cfg);
     ASSERT_TRUE(s_st.vdc != NULL);
-    s_st.cuda = cuda_init((struct via *)&s_st, NULL, NULL, NULL, /*mode3_clock=*/false);
+    s_st.cuda = cuda_init(NULL, NULL, /*mode3_clock=*/false);
     ASSERT_TRUE(s_st.cuda != NULL);
+    line_connect(cuda_treq(s_st.cuda), treq_in, NULL, NULL);
+    pulse_connect(cuda_sr_out(s_st.cuda), sr_in, NULL);
     av_vdc_attach_cuda(s_st.vdc, s_st.cuda);
 
     RUN(test_golden_open_sequence);

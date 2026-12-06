@@ -128,7 +128,7 @@ static void fixture(void) {
         dbdma_delete(s_d);
     s_d = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
     static const dma_mem_port_t mem_port = {.read_block = mem_read, .write_block = mem_write};
-    dbdma_set_memory_port(s_d, &mem_port);
+    *dbdma_mem(s_d) = mem_port;
     memset(s_mem, 0, sizeof(s_mem));
     memset(&s_chip, 0, sizeof(s_chip));
     swim3_dbdma_init(&s_port, s_d, FD_CHAN, irq_sink, &s_irq_level);

@@ -123,16 +123,15 @@ struct dafb {
     bool sense_ext_on; // monitor answers the tie-matrix probe
     uint8_t monitor; // the strap these three came from: an indexed sense code (dafb.h)
 
-    // TurboSCSI DRQ observation (per channel; bit 9)
-    dafb_drq_query_fn drq_fn[2];
-    void *drq_ctx[2];
+    // TurboSCSI DRQ observation (per channel; bit 9): pulled lines
+    const line_t *drq_in[2];
 
     // Derived timing
     uint64_t frame_ns; // full frame period (fallback until valid)
     bool timing_valid;
 
     // Video IRQ output
-    irq_line_t irq;
+    line_t irq;
 };
 
 // ============================================================
@@ -146,7 +145,7 @@ static bool irq_active(const dafb_t *dafb) {
 }
 
 static void update_irq(dafb_t *dafb) {
-    irq_line_set(&dafb->irq, irq_active(dafb));
+    line_set(&dafb->irq, irq_active(dafb));
 }
 
 // ============================================================
@@ -549,7 +548,7 @@ static bool reg_read_special(dafb_t *dafb, uint32_t off, uint32_t *out, bool pee
         // TurboSCSI control readback: stored control bits + live DRQ in
         // bit 9.
         int chan = (off == 0x028u) ? 1 : 0;
-        bool drq = dafb->drq_fn[chan] && dafb->drq_fn[chan](dafb->drq_ctx[chan]);
+        bool drq = line_get(dafb->drq_in[chan]);
         *out = (dafb->regs[off >> 2] & 0x1FFu) | (drq ? 0x200u : 0u);
         return true;
     }
@@ -737,6 +736,7 @@ dafb_t *dafb_init(uint32_t vram_size, uint8_t monitor) {
     dafb_t *dafb = (dafb_t *)calloc(1, sizeof(dafb_t));
     if (!dafb)
         return NULL;
+    dafb->drq_in[0] = dafb->drq_in[1] = line_input_none(); // unconnected until the board connects them
     dafb->vram_size = vram_size;
     dafb->vram = (uint8_t *)calloc(1, vram_size);
     dafb->blank = (uint8_t *)calloc(1, DAFB_BLANK_STRIDE * DAFB_BLANK_HEIGHT);
@@ -770,10 +770,10 @@ void dafb_load(dafb_t *dafb, checkpoint_t *cp) {
     // ...and the INTERRUPT LEVEL, which is derived from the register file
     // exactly as the descriptor is: put back, not driven -- the board's
     // /SLOTIRQ aggregate takes its copy from the VIA2 pins it drives, which
-    // are VIA2's saved state.  Without it irq_line_set's edge filter would
+    // are VIA2's saved state.  Without it line_set's edge filter would
     // miss the next status change.  The Quadra's whole VBL chain hangs off
     // this level.
-    irq_line_restore(&dafb->irq, irq_active(dafb));
+    line_restore(&dafb->irq, irq_active(dafb));
 }
 
 static display_t *dafb_fb_resolve(void *owner) {
@@ -811,10 +811,8 @@ void dafb_checkpoint(dafb_t *dafb, checkpoint_t *cp) {
     DAFB_CP_FIELDS(system_write_checkpoint_data, cp, dafb);
 }
 
-void dafb_set_irq_callback(dafb_t *dafb, dafb_irq_cb cb, void *context) {
-    if (!dafb)
-        return;
-    irq_line_bind(&dafb->irq, cb, context);
+line_t *dafb_irq(dafb_t *dafb) {
+    return &dafb->irq;
 }
 
 // Apple maps the extended-sense monitors into the bottom of the normal sense
@@ -871,11 +869,8 @@ void dafb_set_antelope(dafb_t *dafb, bool antelope) {
         dafb->pcbr1_rev = antelope ? DAFB_ANTELOPE_REV : 0;
 }
 
-void dafb_set_scsi_drq_query(dafb_t *dafb, int chan, dafb_drq_query_fn fn, void *context) {
-    if (!dafb || chan < 0 || chan > 1)
-        return;
-    dafb->drq_fn[chan] = fn;
-    dafb->drq_ctx[chan] = context;
+const line_t **dafb_scsi_drq(dafb_t *dafb, int chan) {
+    return &dafb->drq_in[chan & 1]; // channel 0 or 1
 }
 
 uint8_t *dafb_vram(dafb_t *dafb) {
@@ -902,7 +897,7 @@ void dafb_reset(dafb_t *dafb) {
     ramdac_seq_init(&dafb->dac, 0);
     dafb->clock_hz = 0;
     dafb->timing_valid = false;
-    irq_line_set(&dafb->irq, false); // reset drops the line
+    line_set(&dafb->irq, false); // reset drops the line
     // ...and the presentation state that is DERIVED from those registers.
     // Zeroing the register file is not a reset of the chip if the descriptor
     // it produced survives.  The Swatch comes out of /RESET with sync off,

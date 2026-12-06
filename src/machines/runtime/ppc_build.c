@@ -83,8 +83,8 @@ void ppc_core_construct(config_t *cfg, struct object *machine, const ppc_core_op
 }
 
 void ppc_core_connect(config_t *cfg, const ppc_core_t *core, const ppc_lowspeed_opts_t *l) {
-    scc_set_irq(core->scc, l->scc_irq, cfg);
-    via_set_handlers(core->via1, l->via1_output, l->via1_shift_out, l->via1_irq, cfg);
+    line_connect(scc_irq(core->scc), l->scc_irq, cfg, NULL);
+    line_connect(via_irq(core->via1), l->via1_irq, cfg, NULL);
     machine_serial_connect(cfg, machine_object(), core->scc, false);
-    cuda_connect(core->cuda, core->via1, core->rtc);
+    machine_connect_cuda_via1(core->cuda, core->via1, core->rtc);
 }

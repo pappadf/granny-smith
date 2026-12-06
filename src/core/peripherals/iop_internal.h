@@ -180,8 +180,7 @@ struct iop {
 
     const reg_port8_t *bypass_port; // the front-side chip (iop_set_bypass_port)
     void *bypass_device;
-    iop_irq_fn irq_cb;
-    void *cb_context;
+    line_t irq; // the `hint` line to the host (iop_irq): a computed line, host_irq
 
     // Scheduler for autonomous events (firmware-replacement timers).
     // Used by iop_swim.c to model the firmware's periodic ADB / drive-
@@ -198,7 +197,7 @@ struct iop {
 //  Helpers for behaviour callbacks
 //
 // Each models the firmware-side effect of a specific event.  All update
-// iop->stat_ctl and call iop->irq_cb as needed (so the OSS source-6/7
+// iop->stat_ctl and drive iop->irq as needed (so the OSS source-6/7
 // pending state stays consistent).
 // ============================================================================
 

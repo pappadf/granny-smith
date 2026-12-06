@@ -472,8 +472,9 @@ static void *mcu_construct(struct object *self, const void *params, config_t *cf
 static void mcu_connect(struct object *self, config_t *cfg) {
     (void)self;
     const mcu_board_t *board = mcu_board(cfg);
-    quadra040_connect(cfg, board->scc_irq, board->via1_output, board->via1_shift_out, board->via2_output,
-                      board->scsi96_irq ? board->scsi96_irq : quadra040_scsi96_irq);
+    quadra040_connect(
+        cfg, &(m68k_board_wiring_t){.scc_irq = board->scc_irq, .via1_pa = board->via1_pa, .via1_pb = board->via1_pb},
+        board->scsi96_irq ? board->scsi96_irq : quadra040_scsi96_irq);
     quadra040_turbo_scsi(cfg, mcu_st(cfg)->scsi96_ext);
     board->wire(cfg);
     machine_irq_cold_reset(cfg);

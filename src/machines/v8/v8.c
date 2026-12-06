@@ -165,7 +165,8 @@ static void v8_overlay_changed(config_t *cfg, bool armed) {
 // The RAM-decode register written (the V8's expansion register, Sonora's RAM
 // configuration register; both the RBV's register 1): re-decode the RAM space
 // (unless the ROM overlay still owns the bottom of it; the drop decodes then).
-static void v8_ram_reg_written(void *ctx, uint8_t value) {
+static void v8_ram_reg_written(void *ctx, uint32_t word) {
+    uint8_t value = (uint8_t)word;
     config_t *cfg = (config_t *)ctx;
     v8_state_t *st = v8_st(cfg);
     LOG(2, "%s RAM decode register = $%02X (pc=%08X)", v8_ops(cfg)->desc.chipset, value, cpu_get_pc(cfg->cpu));
@@ -191,7 +192,8 @@ static void v8_apply_map_select(config_t *cfg) {
 }
 
 // RvDataB written: the board latches the map select and decodes by it.
-static void v8_datab_written(void *ctx, uint8_t value) {
+static void v8_datab_written(void *ctx, uint32_t word) {
+    uint8_t value = (uint8_t)word;
     config_t *cfg = ctx;
     v8_st(cfg)->map32 = (value & V8_DATAB_MAP32) != 0;
     v8_apply_map_select(cfg);
@@ -298,34 +300,17 @@ const v8_chip_ops_t v8_chip_ops = {
 // VIA1 / RBV / Egret wiring
 // ============================================================
 
-// VIA1 outputs: port A PA5 is the floppy head select; port B carries the
-// Egret handshake (PB3 xcvrSes in, PB4 viaFull and PB5 sysSes out).
-static void v8_via1_output(void *context, uint8_t port, uint8_t output) {
+// VIA1 port A: PA5 is the floppy head select.  (Port B carries the Egret or
+// Cuda handshake and the shift register its bytes: the companion's.)
+static void v8_via1_pa(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
     config_t *cfg = (config_t *)context;
-    if (port == 0) {
-        if (v8_st(cfg)->devs.floppy)
-            floppy_set_sel_signal(v8_st(cfg)->devs.floppy, (output & 0x20) != 0);
-        return;
-    }
-    v8_state_t *st = v8_st(cfg);
-    if (st->devs.cuda)
-        cuda_via1_port_output(st->devs.cuda, port, output);
-    else
-        egret_via1_port_output(st->devs.egret, port, output);
-}
-
-// VIA1 shift-out: a byte for Egret.
-static void v8_via1_shift_out(void *context, uint8_t byte) {
-    v8_state_t *st = v8_st((config_t *)context);
-    if (st->devs.cuda)
-        cuda_via1_shift_input(st->devs.cuda, byte);
-    else
-        egret_via1_shift_input(st->devs.egret, byte);
+    floppy_set_sel_signal(v8_st(cfg)->devs.floppy, (output & 0x20) != 0);
 }
 
 // MonP depth field -> the built-in video.
-static void v8_rbv_mode(void *context, int depth_code) {
-    v8_video_set_depth((config_t *)context, depth_code);
+static void v8_rbv_mode(void *context, uint32_t depth_code) {
+    v8_video_set_depth((config_t *)context, (int)depth_code);
 }
 
 // MonP RvVIDOff -> the built-in video switched off or on.
@@ -446,19 +431,6 @@ static void *v8_construct(struct object *self, const void *params, config_t *cfg
         LOG(0, "Error: out of memory constructing the %s video", v8_ops(cfg)->desc.chipset);
         return NULL;
     }
-    // The V8's video follows MonP; Sonora's has its own depth and mode
-    // registers at $50F28000 (sonora.c), so a MonP write must not reach it.
-    // RvVIDOff switches off the VRAM video (the LC II's and the Color
-    // Classic's); the Classic II's screen is scanned from DRAM by other logic,
-    // and its ROM leaves the bit set.
-    if (!ops->video_ctl) {
-        rbv_set_mode_callback(st->devs.rbv, v8_rbv_mode, cfg);
-        if (b->fb_source == V8_FB_VRAM)
-            rbv_set_blank_callback(st->devs.rbv, v8_rbv_blank, cfg);
-    }
-    rbv_set_exp_callback(st->devs.rbv, v8_ram_reg_written, cfg);
-    if (b->map_select)
-        rbv_set_datab_callback(st->devs.rbv, v8_datab_written, cfg);
 
     // The CPU's MMU (none on the LC's 68020), strapped by the board: how far
     // the decoder answers the PMMU's physical space (v8_chip_ops_t), and the
@@ -480,14 +452,28 @@ static void *v8_construct(struct object *self, const void *params, config_t *cfg
     return st;
 }
 
-// The 68k core's wiring with the decoder's VIA1 handlers; the cold-boot
-// IRQ/IPL state.
+// The 68k core's wiring with the decoder's VIA1 port A, the devices the RBV
+// boards share, the pseudo-VIA2's outputs; the cold-boot IRQ/IPL state.
 static void v8_connect(struct object *self, config_t *cfg) {
     (void)self;
-    m68k_board_core_connect(cfg, &v8_st(cfg)->core,
-                            &(m68k_board_wiring_t){.via1_output = v8_via1_output, .via1_shift_out = v8_via1_shift_out});
+    const v8_chip_ops_t *ops = v8_ops(cfg);
+    const v8_board_t *b = v8_board(cfg);
+    m68k_board_core_connect(cfg, &v8_st(cfg)->core, &(m68k_board_wiring_t){.via1_pa = v8_via1_pa});
     v8_state_t *st = v8_st(cfg);
     rbv_board_connect(cfg, &st->devs, st->core.via1, st->core.rtc);
+    // The V8's video follows MonP; Sonora's has its own depth and mode
+    // registers at $50F28000 (sonora.c), so a MonP write must not reach it.
+    // RvVIDOff switches off the VRAM video (the LC II's and the Color
+    // Classic's); the Classic II's screen is scanned from DRAM by other logic,
+    // and its ROM leaves the bit set.
+    if (!ops->video_ctl) {
+        pulse_connect(rbv_mode(st->devs.rbv), v8_rbv_mode, cfg);
+        if (b->fb_source == V8_FB_VRAM)
+            line_connect(rbv_blank(st->devs.rbv), v8_rbv_blank, cfg, NULL);
+    }
+    pulse_connect(rbv_exp_written(st->devs.rbv), v8_ram_reg_written, cfg);
+    if (b->map_select)
+        pulse_connect(rbv_datab_written(st->devs.rbv), v8_datab_written, cfg);
     machine_irq_cold_reset(cfg);
 }
 

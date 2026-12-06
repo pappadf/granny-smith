@@ -97,4 +97,30 @@ typedef struct machine_iop_params {
 } machine_iop_params_t;
 extern const struct object_build_ops machine_iop_build_ops;
 
+// --- Connection recipes, for a family's connect (line.h) -------------------
+//
+// The same few connections between shared chips recur on every board that
+// has them; each recipe makes them all for one pair.  Called only from a
+// connect step.
+struct rtc;
+struct adb;
+struct cuda;
+struct egret;
+
+// The RTC on VIA1 (the transceiver-RTC boards): its data pin on PB0 and its
+// 1 Hz output on CA2.  (Its clock, enable and data inputs come from VIA1's
+// port B through the board's receiver: rtc_via1_pb_output.)
+void machine_connect_rtc_via1(struct rtc *rtc, struct via *via1);
+
+// The ADB transceiver on VIA1 (the II family): its shift-register link and
+// its vADBInt line on PB3.  (Its state lines come from VIA1's port B through
+// the board's receiver: adb_port_b_output.)
+void machine_connect_adb_via1(struct adb *adb, struct via *via1);
+
+// A Cuda or an Egret on VIA1: VIA1's port B and shift register into it,
+// TREQ (xcvrSes) onto PB3 and its bytes into the shift register; the Cuda
+// also pulls VIA1's shift direction.  It keeps the clock and PRAM in `rtc`.
+void machine_connect_cuda_via1(struct cuda *cuda, struct via *via1, struct rtc *rtc);
+void machine_connect_egret_via1(struct egret *eg, struct via *via1, struct rtc *rtc);
+
 #endif // GS_MACHINES_RUNTIME_MACHINE_CHECKPOINT_H

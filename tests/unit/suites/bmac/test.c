@@ -126,7 +126,7 @@ static void cell_irq(void *ctx, bool level) {
     s_irq_level = level;
 }
 
-static void dma_irq(void *ctx, int chan) {
+static void dma_irq(void *ctx, uint32_t chan) {
     (void)ctx;
     s_dma_irqs[chan]++;
 }
@@ -141,10 +141,10 @@ static void fixture(void) {
     memset(s_dma_irqs, 0, sizeof s_dma_irqs);
     s_d = dbdma_init(DBDMA_CHANNELS_HEATHROW);
     static const dma_mem_port_t mem_port = {.read_block = mem_read, .write_block = mem_write};
-    dbdma_set_memory_port(s_d, &mem_port);
-    dbdma_set_irq_hook(s_d, dma_irq, NULL);
+    *dbdma_mem(s_d) = mem_port;
+    pulse_connect(dbdma_irq(s_d), dma_irq, NULL);
     s_b = bmac_init(k_mac);
-    bmac_set_irq(s_b, cell_irq, NULL);
+    line_connect(bmac_irq(s_b), cell_irq, NULL, NULL);
     bmac_attach_dbdma(s_b, s_d, TX, RX);
 }
 

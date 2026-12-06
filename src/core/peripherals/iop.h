@@ -18,7 +18,7 @@
 #define IOP_H
 
 #include "checkpoint.h"
-#include "irq_line.h"
+#include "line.h"
 #include "memory.h"
 #include "reg_port.h"
 
@@ -75,23 +75,16 @@ typedef enum iop_msg_state {
 
 typedef struct iop iop_t;
 
-// Called when an IOP's `hint` line to OSS changes state.  The callback's
-// job is to translate this into an OSS source-pending change.
-typedef irq_fn iop_irq_fn;
-
 // Creates an IOP bridge for one of the two IIfx IOPs.
 //
 //   kind          - SccIopNum or SwimIopNum.  Selects the behavioural model
 //                   (iop_scc.c vs iop_swim.c).
-//   irq_cb        - called whenever the IOP raises or drops its `hint` line.
-//                   Must NOT be called with the same state twice.
-//   context       - first argument to irq_cb.
 //   scheduler     - emulator scheduler.  Used by the per-IOP behavioural
 //                   model to schedule autonomous events (e.g. the SWIM
 //                   IOP's periodic ADB-poll Int1 notifications).  May
 //                   be NULL for tests; periodic behaviour is then off.
-//   checkpoint    - optional; restore state from a checkpoint stream.
-iop_t *iop_init(iop_kind_t kind, iop_irq_fn irq_cb, void *context, struct scheduler *scheduler);
+// Its `hint` line to the host starts unconnected (iop_irq).
+iop_t *iop_init(iop_kind_t kind, struct scheduler *scheduler);
 // Load a saved IOP over one as built (iop_checkpoint's block).
 void iop_load(iop_t *iop, checkpoint_t *checkpoint);
 
@@ -118,10 +111,13 @@ void iop_reset(iop_t *iop);
 // Saves IOP state to a checkpoint stream.
 void iop_checkpoint(iop_t *iop, checkpoint_t *checkpoint);
 
-// Give the SWIM IOP the ADB bus it drives: it runs the bus's auto-poll and
-// is told when a device has data.  The ADB model must outlive the IOP.
+// Give the SWIM IOP the ADB bus it drives (its child, made in its
+// construct): it runs the bus's auto-poll.  The ADB model must outlive the
+// IOP.  It is told when a device has data by the bus's adb_data pulse,
+// whose receiver is iop_swim_adb_data_in.
 struct adb;
 void iop_swim_attach_adb(iop_t *iop, struct adb *adb);
+void iop_swim_adb_data_in(void *rx, uint32_t word);
 
 // The PIC's host side as a register port: `reg` is its five register-select
 // pins ($10-$1F the front-side device map).  The board decodes the aperture
@@ -131,9 +127,10 @@ extern const reg_port8_t iop_host_port;
 // Put the IOP in the machine's tree under `parent`: scc_iop (class iop_scc)
 // or swim_iop (iop_swim); its checkpoint part is keyed by the node's path.
 struct object;
-// The IOP's interrupt to the host (an engine-built IOP is constructed with
-// none; its board connects it).
-void iop_set_irq(iop_t *iop, iop_irq_fn irq_cb, void *context);
+// The IOP's `hint` line to the host (OSS source 6/7 on the IIfx): a computed
+// line whose receiver hears each change and the drop at a reset or a power
+// cycle; its board connects it.
+line_t *iop_irq(iop_t *iop);
 
 // The ADB bus the SWIM IOP services (NULL: none).
 struct adb *iop_adb(iop_t *iop);

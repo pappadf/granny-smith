@@ -10,7 +10,7 @@
 // === Includes ===
 #include "checkpoint.h"
 #include "common.h"
-#include "irq_line.h"
+#include "line.h"
 #include "reg_port.h"
 
 // === Forward Declarations ===
@@ -19,9 +19,6 @@ struct scheduler;
 // === Type Definitions ===
 struct scc;
 typedef struct scc scc_t;
-
-// Callback for SCC interrupt line changes (per-instance routing)
-typedef irq_fn scc_irq_fn;
 
 // Callback for a frame the guest finished transmitting in SDLC mode on
 // channel B, the LocalTalk port: the LLAP header and payload, no CRC.
@@ -37,10 +34,8 @@ typedef enum {
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
-// Create an SCC instance with per-instance IRQ callback routing.
-// irq_cb: called when the SCC interrupt line changes state
-// cb_context: opaque pointer passed to the callback
-scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context);
+// Create an SCC; its interrupt starts unconnected (scc_irq).
+scc_t *scc_init(struct scheduler *scheduler);
 // Load a saved scc over one as built.
 void scc_load(scc_t *scc, checkpoint_t *checkpoint);
 
@@ -63,6 +58,10 @@ void scc_set_dcd_a(scc_t *restrict scc, unsigned char val);
 void scc_set_dcd_b(scc_t *restrict scc, unsigned char val);
 
 void scc_dcd(scc_t *restrict scc, unsigned int ch, unsigned int dcd);
+
+// A line into channel `ch`'s DCD input (the Plus mouse's X1 and Y1): its
+// receiver, with scc_port_rx(scc, ch) as the context.
+void scc_dcd_in(void *rx, bool level);
 
 int scc_sdlc_send(scc_t *restrict scc, uint8_t *buf, size_t len);
 
@@ -168,7 +167,7 @@ void scc_dma_tx_complete(scc_t *restrict scc, unsigned int ch);
 // Which channels are requesting an interrupt now (bit 0 = channel A, bit 1
 // = channel B): an enabled RR3 source of that channel with WR9 MIE set.
 // For a host that routes each channel's interrupt to its own source, as
-// Heathrow does (ESCC ch-a $0F, ch-b $10); irq_cb still reports the OR.
+// Heathrow does (ESCC ch-a $0F, ch-b $10); scc_irq still carries the OR.
 unsigned scc_irq_channels(const scc_t *scc);
 
 // A DMA engine drains up to `n` received bytes from channel `ch`'s FIFO
@@ -223,6 +222,10 @@ struct object *scc_object(scc_t *self);
 // the board connects its interrupt.
 struct class_desc;
 extern const struct class_desc scc_class;
-void scc_set_irq(scc_t *scc, scc_irq_fn irq_cb, void *cb_context);
+
+// The interrupt output (/INT, active high here): a computed line whose
+// receiver hears every recompute (line_notify), as the boards' IPL
+// bookkeeping expects.
+line_t *scc_irq(scc_t *scc);
 
 #endif // SCC_H
