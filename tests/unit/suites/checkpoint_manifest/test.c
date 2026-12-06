@@ -21,6 +21,12 @@ static config_t g_cfg; // zeroed: no machine profile, so no model/RAM fields
 static image_t *g_images[8];
 static int g_n_images;
 
+// The machine's RAM: no memory map here (nothing reads RAM in this suite)
+uint32_t memory_ram_size(memory_map_t *mem) {
+    (void)mem;
+    return 0;
+}
+
 void image_nodes_each(struct object *root, void (*fn)(struct object *node, struct image *img, void *ud), void *ud) {
     (void)root;
     for (int i = 0; i < g_n_images; i++)

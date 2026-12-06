@@ -16,7 +16,7 @@ LOG_USE_CATEGORY_NAME("board");
 
 // Base of the ROM image inside the RAM+ROM allocation.
 static uint8_t *overlay_rom_data(const m68k_board_overlay_t *ov) {
-    return ram_native_pointer(ov->cfg->memory_map, ov->cfg->ram_size);
+    return ram_native_pointer(ov->cfg->memory_map, memory_ram_size(ov->cfg->memory_map));
 }
 
 // The overlay's pages changed with `armed`: report it for every range it

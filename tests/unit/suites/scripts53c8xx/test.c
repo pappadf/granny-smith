@@ -107,6 +107,11 @@ void memory_write_uint8_slow(uint32_t addr, uint8_t value) {
         s_mem[addr] = value;
 }
 
+// The machine's RAM: no memory map here (nothing reads RAM in this suite)
+uint32_t memory_ram_size(memory_map_t *mem) {
+    (void)mem;
+    return 0;
+}
 uint8_t *ram_native_pointer(memory_map_t *map, uint32_t offset) {
     (void)map;
     (void)offset;

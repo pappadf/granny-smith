@@ -174,6 +174,10 @@ uint8_t *ram_native_pointer(memory_map_t *ram, uint32_t addr) {
     (void)ram;
     return g_dma_ram + addr;
 }
+// The stand-in memory map is the DMA RAM (the test hands it as cfg->memory_map)
+uint32_t memory_ram_size(memory_map_t *ram) {
+    return ram ? DMA_RAM_SIZE : 0;
+}
 uint8_t memory_read_uint8_slow(uint32_t addr) {
     g_slow_reads++;
     g_slow_last_addr = addr;
@@ -1118,7 +1122,6 @@ TEST(test_large_prefetchable_bar) {
 // host memory.
 TEST(test_bus_master_dma) {
     config_t *cfg = test_cfg();
-    cfg->ram_size = DMA_RAM_SIZE;
     cfg->memory_map = (memory_map_t *)g_dma_ram; // only ever handed back to the stub
     pci_bus_t *bus = pci_bus_create(cfg, "test", 0);
     device_reset();
@@ -1181,7 +1184,6 @@ TEST(test_bus_master_dma) {
     ASSERT_EQ_INT((int)pci_dma_read(&g_dev, 0x123u, buf, 1), 0);
 
     cfg->memory_map = NULL;
-    cfg->ram_size = 0;
     pci_bus_delete(bus);
 }
 

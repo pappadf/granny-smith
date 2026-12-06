@@ -48,7 +48,7 @@ LOG_USE_CATEGORY_NAME("hmc");
 #define HMC_MB_4MB    0x80000000u // bit 31: motherboard bank is 4 MB
 
 // ============================================================
-// Bank inventory: carve cfg->ram_size into motherboard + SIMM banks
+// Bank inventory: carve the machine's RAM into motherboard + SIMM banks
 // ============================================================
 // 8 MB soldered on every model; the remainder splits into banks of the
 // sizes the ROM accepts ({2, 8, 32} MB — 128 MB configs are beyond every
@@ -377,7 +377,7 @@ static void *hmc_construct(struct object *self, const void *params, config_t *cf
         return NULL;
     h->desc = pdm_board(cfg);
     h->map = cfg->memory_map;
-    hmc_init(h, cfg->ram_size);
+    hmc_init(h, memory_ram_size(cfg->memory_map));
     hmc_claim(h);
     hmc_remap(h);
     return h;

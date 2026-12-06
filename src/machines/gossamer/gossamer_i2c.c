@@ -83,7 +83,7 @@ static void carve_dimms(gos_i2c_t *bus, config_t *cfg) {
         dimm[k]->side_bytes = 0;
         dimm[k]->sides = dimm[k]->rows = dimm[k]->cols = 0;
     }
-    uint32_t left_mb = cfg->ram_size >> 20;
+    uint32_t left_mb = memory_ram_size(cfg->memory_map) >> 20;
     for (unsigned k = 0; k < GOS_DIMMS && left_mb; k++) {
         for (size_t t = 0; t < sizeof(k_dimm_types) / sizeof(k_dimm_types[0]); t++) {
             const dimm_type_t *d = &k_dimm_types[t];
@@ -101,8 +101,8 @@ static void carve_dimms(gos_i2c_t *bus, config_t *cfg) {
         }
     }
     if (left_mb)
-        LOG(0, "RAM size %u MB does not decompose into three SDRAM DIMMs; %u MB is not presented", cfg->ram_size >> 20,
-            left_mb);
+        LOG(0, "RAM size %u MB does not decompose into three SDRAM DIMMs; %u MB is not presented",
+            memory_ram_size(cfg->memory_map) >> 20, left_mb);
 }
 
 // The JEDEC SDRAM SPD bytes for one DIMM.

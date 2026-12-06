@@ -82,7 +82,7 @@ typedef struct pdm_hmc {
     // Derived placement state (recomputed on config writes)
     uint32_t active_code; // SIMM_BANK_SIZE code currently mapped (0-3)
     bool wait_state; // config bit 8 — the bus-ratio measurement wait state
-    // Bank inventory carved from cfg->ram_size at init (host offsets into
+    // Bank inventory carved from the machine's RAM at init (host offsets into
     // the RAM allocation; motherboard bank is host offset 0)
     uint32_t mb_size; // soldered bank size (8 MB, or 4 MB small configs)
     uint32_t bank_size[PDM_MAX_BANKS];

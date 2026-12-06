@@ -1045,7 +1045,7 @@ static void *hr_build_construct(struct object *self, const void *params, config_
     gos_heathrow_reset(hr);
     hr->cpu = cfg->ppc;
     hr->map = cfg->memory_map;
-    hr->ram_size = cfg->ram_size;
+    hr->ram_size = memory_ram_size(cfg->memory_map);
     hr->nvram = ((nvram8k_t *)machine_built_child(cfg, self, "nvram"))->bytes;
     hr->dbdma = machine_built_child(cfg, self, "dma");
     hr->i2c = machine_built_child(cfg, self, "i2c");

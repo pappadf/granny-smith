@@ -407,7 +407,7 @@ static void iifx_apply_fmc_rom_invert(iifx_state_t *st, bool enable) {
     uint32_t rom_size = cfg->machine->rom_size;
     if (rom_size == 0)
         return;
-    uint8_t *rom_data = ram_native_pointer(cfg->memory_map, cfg->ram_size);
+    uint8_t *rom_data = ram_native_pointer(cfg->memory_map, memory_ram_size(cfg->memory_map));
     if (!st->fmc_inverted_rom) {
         st->fmc_inverted_rom = malloc(rom_size);
         if (!st->fmc_inverted_rom) {
@@ -1243,7 +1243,7 @@ static void iifx_trigger_vbl(config_t *cfg) {
 // Initializes IIfx physical memory, ROM switching, I/O, and NuBus aliases.
 static void iifx_memory_layout_init(iifx_state_t *st, struct nubus_decode *slots) {
     config_t *cfg = st->cfg;
-    uint32_t ram_size = cfg->ram_size;
+    uint32_t ram_size = memory_ram_size(cfg->memory_map);
     uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
 
     // Installed RAM is one contiguous region at physical 0 that mirrors
@@ -1284,7 +1284,7 @@ static void iifx_memory_layout_init(iifx_state_t *st, struct nubus_decode *slots
 
     // The Mode-24 slot windows above installed RAM, which machine.nubus
     // decodes (as on the IIcx: iicx.c).
-    nubus_decode_claim_mode24(slots, cfg->ram_size);
+    nubus_decode_claim_mode24(slots, memory_ram_size(cfg->memory_map));
 
     m68k_board_overlay_arm(&st->overlay);
 }

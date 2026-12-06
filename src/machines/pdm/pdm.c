@@ -154,7 +154,7 @@ static void pdm_io_write32(void *ctx, uint32_t offset, uint32_t value) {
 // pages (offset = addr & $3FFFFF — the wrap HWInit's self-rebase, the
 // $40800000 OS view, and the $FFF00100 reset fetch all rely on).
 static void pdm_map_rom_window(config_t *cfg, uint32_t base, uint32_t window) {
-    uint8_t *rom = ram_native_pointer(cfg->memory_map, cfg->ram_size);
+    uint8_t *rom = ram_native_pointer(cfg->memory_map, memory_ram_size(cfg->memory_map));
     memory_claim_host(cfg->memory_map, base, window, rom, cfg->machine->rom_size, false, 1, "ROM");
 }
 

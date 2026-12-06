@@ -227,7 +227,7 @@ static int sonora_ram_layout(v8_state_t *st) {
     const v8_board_t *b = v8_board(cfg);
     uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
     st->pcb_size = b->pcb_ram;
-    st->simm_size = cfg->ram_size > b->pcb_ram ? cfg->ram_size - b->pcb_ram : 0;
+    st->simm_size = memory_ram_size(cfg->memory_map) > b->pcb_ram ? memory_ram_size(cfg->memory_map) - b->pcb_ram : 0;
     st->pcb_host = ram;
     st->simm_host = ram + st->pcb_size;
     st->sonora.vd_sense = 7; // the sense lines come up tri-stated

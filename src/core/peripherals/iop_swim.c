@@ -811,7 +811,7 @@ static uint8_t *swim_host_dma_ptr(uint32_t host_addr, size_t byte_count) {
     // (Mac OS 7.6's Installer hits this reading its source floppies.)
     if (swim_addressing_is_24bit())
         host_addr &= 0x00FFFFFFu;
-    if ((uint64_t)host_addr + byte_count > (uint64_t)cfg->ram_size)
+    if ((uint64_t)host_addr + byte_count > (uint64_t)memory_ram_size(cfg->memory_map))
         return NULL;
     return ram_native_pointer(cfg->memory_map, host_addr);
 }

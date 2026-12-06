@@ -60,6 +60,11 @@ const pci_card_kind_t qd3d_kind = {
 
 // pci.c's bus-master DMA helpers reach guest memory; the cirrus card never
 // masters the bus, so these are never called.
+// The machine's RAM: no memory map here (nothing reads RAM in this suite)
+uint32_t memory_ram_size(memory_map_t *mem) {
+    (void)mem;
+    return 0;
+}
 uint8_t *ram_native_pointer(memory_map_t *ram, uint32_t addr) {
     (void)ram, (void)addr;
     return NULL;

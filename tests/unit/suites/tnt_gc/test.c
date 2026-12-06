@@ -326,6 +326,11 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
                     void *device) {
     (void)mem, (void)addr, (void)size, (void)name, (void)iface, (void)device;
 }
+// The machine's RAM: no memory map here (nothing reads RAM in this suite)
+uint32_t memory_ram_size(memory_map_t *mem) {
+    (void)mem;
+    return 0;
+}
 uint8_t *ram_native_pointer(memory_map_t *ram, uint32_t addr) {
     (void)ram, (void)addr;
     return NULL;

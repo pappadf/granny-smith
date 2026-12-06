@@ -345,7 +345,7 @@ static void *compact_video_construct(struct object *self, const void *params, co
     v->display = (display_t){.width = 512, .height = 342, .stride = 512 / 8, .format = PIXEL_1BPP_MSB};
     v->display.shape_dirty = true;
     v->ram = ram_native_pointer(cfg->memory_map, 0);
-    v->ram_size = cfg->ram_size;
+    v->ram_size = memory_ram_size(cfg->memory_map);
     // Both screen buffers start black (a restore's RAM block, loaded after
     // the build, holds the live ones)
     size_t screen_bytes = (size_t)v->display.stride * v->display.height;
@@ -399,7 +399,8 @@ static void compact_resolve_ovly_ram(void *owner, uint32_t page, decode_side_t *
     if (!st->overlay.armed)
         return;
     uint32_t a = page << MEM_PAGE_SHIFT;
-    uint8_t *host = ram_native_pointer(cfg->memory_map, 0) + (a - COMPACT_OVLY_RAM_START) % cfg->ram_size;
+    uint8_t *host =
+        ram_native_pointer(cfg->memory_map, 0) + (a - COMPACT_OVLY_RAM_START) % memory_ram_size(cfg->memory_map);
     *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
 }
 
@@ -442,12 +443,12 @@ static uint32_t compact_phase_read_uint32(void *dev, uint32_t addr) {
 static void compact_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
     config_t *cfg = ((compact_state_t *)owner)->cfg;
     uint32_t a = page << MEM_PAGE_SHIFT, off;
-    if (a < cfg->ram_size)
+    if (a < memory_ram_size(cfg->memory_map))
         off = a;
-    else if (cfg->ram_size == COMPACT_RAM_2_5MB)
+    else if (memory_ram_size(cfg->memory_map) == COMPACT_RAM_2_5MB)
         off = COMPACT_RAM_ROW_2MB + ((a - COMPACT_RAM_ROW_2MB) % (COMPACT_RAM_2_5MB - COMPACT_RAM_ROW_2MB));
     else
-        off = a % cfg->ram_size;
+        off = a % memory_ram_size(cfg->memory_map);
     *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = ram_native_pointer(cfg->memory_map, 0) + off};
 }
 
@@ -462,7 +463,8 @@ static void compact_resolve_rom(void *owner, uint32_t page, decode_side_t *rd, d
     if (in_cycle >= rom_pages)
         return; // the I/O half: nothing decodes here
     *rd = (decode_side_t){.kind = DECODE_HOST,
-                          .host = ram_native_pointer(cfg->memory_map, cfg->ram_size) + (in_cycle << MEM_PAGE_SHIFT)};
+                          .host = ram_native_pointer(cfg->memory_map, memory_ram_size(cfg->memory_map)) +
+                                  (in_cycle << MEM_PAGE_SHIFT)};
     *wr = (decode_side_t){.kind = DECODE_EMPTY};
 }
 

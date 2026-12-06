@@ -55,7 +55,6 @@ struct config {
     // storage and the ROM's content are filled in at each save
     // (machine_build_opts.h).
     machine_description_t description;
-    uint32_t ram_size; // actual RAM size in bytes
     // The debug-build consistency pass's lines and invariants (consistency.h)
     struct consistency *consistency;
     // The main CPU's scheduling interface, which its construct publishes for

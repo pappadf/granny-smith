@@ -88,9 +88,9 @@ void iicx_memory_layout_tail(glue_state_t *st, struct nubus_decode *slots) {
     // AMU decodes the window's addresses itself, and answers the window's
     // pages from the slots' decode in 32-bit mode (amu.c).
     if (st->amu)
-        amu_claim(st->amu, slots, cfg->ram_size);
+        amu_claim(st->amu, slots, memory_ram_size(cfg->memory_map));
     else
-        nubus_decode_claim_mode24(slots, cfg->ram_size);
+        nubus_decode_claim_mode24(slots, memory_ram_size(cfg->memory_map));
 
     m68k_board_overlay_init_line(&st->overlay, cfg, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);

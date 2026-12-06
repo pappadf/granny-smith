@@ -116,7 +116,7 @@ static void *gos_board_construct(struct object *self, const void *params, config
     b->desc = gos_board(cfg);
     b->grackle = machine_built_child(cfg, self, "grackle");
     b->hr = machine_built_child(cfg, machine_built_node(cfg, self, "grackle"), "heathrow");
-    uint8_t *rom = ram_native_pointer(cfg->memory_map, cfg->ram_size);
+    uint8_t *rom = ram_native_pointer(cfg->memory_map, memory_ram_size(cfg->memory_map));
     uint32_t rom_size = cfg->machine->rom_size;
     memory_claim_host(cfg->memory_map, GOS_ROM_BASE, rom_size, rom, rom_size, false, 1, "ROM");
     memory_claim_host(cfg->memory_map, GOS_ROM_BANK0, rom_size, rom, rom_size, false, 1, "ROM alias");

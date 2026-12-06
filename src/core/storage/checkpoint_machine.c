@@ -13,6 +13,7 @@
 #include "image_internal.h"
 #include "log.h"
 #include "machine_profile.h" // machine_object
+#include "memory.h"
 #include "storage_util.h"
 #include "system_internal.h"
 
@@ -318,7 +319,7 @@ int checkpoint_machine_write_manifest(const config_t *cfg) {
     uint32_t ram_bytes = 0;
     if (cfg && cfg->machine && cfg->machine->id) {
         model_id = cfg->machine->id;
-        ram_bytes = cfg->ram_size;
+        ram_bytes = memory_ram_size(cfg->memory_map);
     }
     char *model_esc = json_escape_dup(model_id);
     if (!model_esc) {

@@ -1090,7 +1090,7 @@ static bool dma_permitted(const pci_device_t *dev, const char *dir, uint32_t phy
 
 // Does [phys, phys+len) lie wholly inside the machine's RAM?
 static bool dma_in_ram(const config_t *cfg, uint32_t phys, uint32_t len) {
-    return cfg->memory_map && phys < cfg->ram_size && len <= cfg->ram_size - phys;
+    return cfg->memory_map && phys < memory_ram_size(cfg->memory_map) && len <= memory_ram_size(cfg->memory_map) - phys;
 }
 
 uint32_t pci_dma_read(pci_device_t *dev, uint32_t phys, void *buf, uint32_t len) {

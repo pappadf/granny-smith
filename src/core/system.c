@@ -959,7 +959,7 @@ static void describe_construction(config_t *cfg) {
     const machine_build_opts_t *o = &cfg->build_opts;
     memset(d, 0, sizeof *d); // the padding too: the description is written whole
     snprintf(d->model, sizeof d->model, "%s", cfg->machine->id);
-    d->ram_kb = cfg->ram_size / 1024u; // exact: ram_size = ram_kb * 1024
+    d->ram_kb = o->ram_kb; // validated and defaulted by the caller
     d->n_floppies = machine_floppy_count(cfg);
     snprintf(d->rom_path, sizeof d->rom_path, "%s", o->rom.path ? o->rom.path : "");
     snprintf(d->rom_path2, sizeof d->rom_path2, "%s", o->rom.path2 ? o->rom.path2 : "");
@@ -1009,9 +1009,6 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
     cfg->build_opts = *opts;
 
     cfg->machine = profile;
-
-    // The RAM size is a build option: the caller validated and defaulted it.
-    cfg->ram_size = cfg->build_opts.ram_kb * 1024u;
 
     // What the machine is -- the model, the RAM, the storage -- comes from
     // the build options on a restore as on a boot: the restore read them

@@ -1339,7 +1339,7 @@ static void *gc_build_construct(struct object *self, const void *params, config_
     gc->machine = cfg;
     gc->cpu = cfg->ppc;
     gc->map = cfg->memory_map;
-    gc->ram_size = cfg->ram_size;
+    gc->ram_size = memory_ram_size(cfg->memory_map);
     gc->nvram_object = machine_built_node(cfg, self, "nvram");
     gc->nvram = ((nvram8k_t *)machine_built_child(cfg, self, "nvram"))->bytes;
     gc->dbdma = machine_built_child(cfg, self, "dma");

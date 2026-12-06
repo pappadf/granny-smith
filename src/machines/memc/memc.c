@@ -189,11 +189,12 @@ bool memc_ram_banks(const memc_board_desc_t *desc, uint32_t ram, uint32_t size[M
 // board is presented as one bank, for the ROM to judge.
 static void memc_bank_layout(memc_board_state_t *st) {
     config_t *cfg = st->q.cfg;
-    if (!memc_ram_banks(st->desc, cfg->ram_size, st->bank_size)) {
-        LOG(1, "%s: %u KB is no SIMM population of this board; one bank", memc_ops(st)->name, cfg->ram_size >> 10);
+    if (!memc_ram_banks(st->desc, memory_ram_size(cfg->memory_map), st->bank_size)) {
+        LOG(1, "%s: %u KB is no SIMM population of this board; one bank", memc_ops(st)->name,
+            memory_ram_size(cfg->memory_map) >> 10);
         for (int b = 0; b < MEMC_MAX_BANKS; b++)
             st->bank_size[b] = 0;
-        st->bank_size[0] = cfg->ram_size;
+        st->bank_size[0] = memory_ram_size(cfg->memory_map);
     }
     uint32_t off = 0;
     for (int b = 0; b < MEMC_MAX_BANKS; b++) {

@@ -210,7 +210,7 @@ static void *tnt_board_construct(struct object *self, const void *params, config
     }
 
     // ROM: 4 MB at $FFC00000 (a host claim, read-only).
-    uint8_t *rom = ram_native_pointer(cfg->memory_map, cfg->ram_size);
+    uint8_t *rom = ram_native_pointer(cfg->memory_map, memory_ram_size(cfg->memory_map));
     memory_claim_host(cfg->memory_map, TNT_ROM_BASE, cfg->machine->rom_size, rom, cfg->machine->rom_size, false, 1,
                       "ROM");
 

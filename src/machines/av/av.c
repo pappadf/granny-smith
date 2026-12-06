@@ -671,8 +671,9 @@ static void *av_board_construct(struct object *self, const void *params, config_
     st->cfg = cfg;
     st->desc = desc;
     // The installed RAM as the board's banks
-    if (!av_ram_banks(desc, cfg->ram_size, st->bank_size)) {
-        LOG(0, "Error: %u MB is no SIMM population of the %s", cfg->ram_size >> 20, cfg->machine->name);
+    if (!av_ram_banks(desc, memory_ram_size(cfg->memory_map), st->bank_size)) {
+        LOG(0, "Error: %u MB is no SIMM population of the %s", memory_ram_size(cfg->memory_map) >> 20,
+            cfg->machine->name);
         free(st);
         return NULL;
     }

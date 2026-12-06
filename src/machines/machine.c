@@ -398,7 +398,7 @@ static DEF_GETTER(attr_machine_ram) {
     config_t *cfg = active_cfg_or_error("ram", &err);
     if (!cfg)
         return err;
-    return val_uint(4, cfg->ram_size / 1024u); // exact: ram_size is built as ram_kb * 1024
+    return val_uint(4, memory_ram_size(cfg->memory_map) / 1024u); // exact: the RAM is ram_kb * 1024 bytes
 }
 
 // `machine.ipl` — the level the CPU is actually seeing.  The sources it is
@@ -686,8 +686,8 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
 
     // 4. The new machine becomes the active one.
     system_install(cfg, false, platform_pacing());
-    // ram_size is ram_kb * 1024 (system_create), so the division is exact.
-    LOG(1, "Machine booted: %s (%s), RAM: %u KB", profile->name, profile->id, cfg->ram_size / 1024u);
+    // The RAM is ram_kb * 1024 bytes (the memory map's), so the division is exact.
+    LOG(1, "Machine booted: %s (%s), RAM: %u KB", profile->name, profile->id, memory_ram_size(cfg->memory_map) / 1024u);
 out:
     value_free(&config);
     return result;

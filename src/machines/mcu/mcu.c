@@ -73,7 +73,7 @@ static void mcu_bank_layout(mcu_board_state_t *st) {
     const mcu_board_desc_t *desc = st->board->desc;
     uint32_t onboard = desc->ram_onboard_size;
     int max_banks = desc->ram_bank_count ? desc->ram_bank_count : ORWELL_MAX_BANKS;
-    uint32_t ram_size = st->q.cfg->ram_size;
+    uint32_t ram_size = memory_ram_size(st->q.cfg->memory_map);
     uint32_t left = ram_size;
     uint32_t off = 0;
 

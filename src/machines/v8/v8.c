@@ -212,7 +212,7 @@ static int v8_ram_layout(v8_state_t *st) {
     config_t *cfg = st->cfg;
     const v8_board_t *b = v8_board(cfg);
     uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
-    uint32_t total = cfg->ram_size;
+    uint32_t total = memory_ram_size(cfg->memory_map);
     st->pcb_size = b->pcb_ram;
     if (total >= V8_RAM_SPACE && b->pcb_ram + 8 * MB > V8_RAM_SPACE) {
         // 8 MB of SIMMs over more soldered RAM than the space has room for.

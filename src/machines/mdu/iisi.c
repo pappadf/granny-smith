@@ -70,7 +70,7 @@
 static void iisi_memory_layout_init(iisi_state_t *st) {
     config_t *cfg = st->cfg;
 
-    uint32_t ram_size = cfg->ram_size;
+    uint32_t ram_size = memory_ram_size(cfg->memory_map);
     uint32_t rom_size = cfg->machine->rom_size;
     uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
     uint8_t *rom_data = ram_native_pointer(cfg->memory_map, ram_size);
