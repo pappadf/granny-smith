@@ -132,9 +132,12 @@ typedef struct tnt_lcd {
 
 // === gbus.c =================================================================
 
-void tnt_gbus_init(config_t *cfg); // power-on state + machine.board node
+void tnt_gbus_init(config_t *cfg); // power-on state, the keyswitch and supplies from the configuration
 void tnt_gbus_reset(config_t *cfg); // power-on register state (keyswitch survives)
-void tnt_gbus_teardown(config_t *cfg);
+// The island as the build engine makes it (machine_build.h):
+// machine.board.pci_bridge[0].gc.gbus.
+struct class_desc;
+extern const struct class_desc tnt_gbus_class;
 
 // The ANS bits Board Register 1 adds on top of the Macintosh BoxID straps:
 // the keyswitch pair and TwoSuppliesH.  grand_central.c ORs this in.
@@ -152,9 +155,9 @@ void tnt_gbus_write32(config_t *cfg, uint32_t offset, uint32_t value);
 
 // === lcd.c ==================================================================
 
-void tnt_lcd_init(config_t *cfg); // power-on state + machine.lcd node
-void tnt_lcd_reset(config_t *cfg);
-void tnt_lcd_teardown(config_t *cfg);
+void tnt_lcd_reset(config_t *cfg); // power-on state
+// The panel as the build engine makes it: machine.board.pci_bridge[0].gc.lcd.
+extern const struct class_desc tnt_lcd_class;
 // GBUS device 3, offsets $00 (command) / $10 (data) / $20 / $30.
 uint8_t tnt_lcd_read8(config_t *cfg, uint32_t offset);
 void tnt_lcd_write8(config_t *cfg, uint32_t offset, uint8_t value);

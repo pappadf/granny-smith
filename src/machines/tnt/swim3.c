@@ -33,26 +33,28 @@ static void fd_set_irq(void *ctx, bool level) {
 
 void tnt_swim3_bind(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
-    swim3_dbdma_bind(&st->fdport, &st->swim3, cfg->floppy, cfg->scheduler);
+    swim3_dbdma_bind(&st->fdc->fdport, &st->fdc->swim3, st->floppy, cfg->scheduler);
 }
 
 void tnt_swim3_init(config_t *cfg) {
-    swim3_dbdma_init(&tnt_st(cfg)->fdport, tnt_st(cfg)->dbdma, FD_CHAN, fd_set_irq, cfg);
+    swim3_dbdma_init(&tnt_st(cfg)->fdc->fdport, tnt_st(cfg)->dbdma, FD_CHAN, fd_set_irq, cfg);
 }
 
-void tnt_swim3_register_events(config_t *cfg) {
-    swim3_register_events(&tnt_st(cfg)->swim3);
-    swim3_xfer_register_events(&tnt_st(cfg)->swim3);
+void tnt_swim3_register_events(tnt_fdc_t *fdc, struct scheduler *sched) {
+    // The scheduler is bound now; the drive and the movers in tnt_swim3_bind
+    swim3_dbdma_bind(&fdc->fdport, &fdc->swim3, NULL, sched);
+    swim3_register_events(&fdc->swim3);
+    swim3_xfer_register_events(&fdc->swim3);
 }
 
 uint8_t tnt_swim3_read(config_t *cfg, uint32_t off) {
-    return swim3_read(&tnt_st(cfg)->swim3, (off >> 4) & 15u);
+    return swim3_read(&tnt_st(cfg)->fdc->swim3, (off >> 4) & 15u);
 }
 
 uint8_t tnt_swim3_peek(config_t *cfg, uint32_t off) {
-    return swim3_peek(&tnt_st(cfg)->swim3, (off >> 4) & 15u);
+    return swim3_peek(&tnt_st(cfg)->fdc->swim3, (off >> 4) & 15u);
 }
 
 void tnt_swim3_write(config_t *cfg, uint32_t off, uint8_t value) {
-    swim3_write(&tnt_st(cfg)->swim3, (off >> 4) & 15u, value);
+    swim3_write(&tnt_st(cfg)->fdc->swim3, (off >> 4) & 15u, value);
 }

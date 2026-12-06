@@ -419,8 +419,10 @@ void object_delete(struct object *o);
 // else a new one attached under `parent` (NULL: unattached).  So a device's
 // constructor serves both an engine build and a caller that builds it alone.
 struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent);
-// The engine's: the node the running construct may claim (NULL: none).
+// The engine's: the node the running construct may claim (NULL: none), and
+// whether it still may (a construct that claimed its node consumed it).
 void object_set_claimable(struct object *node);
+struct object *object_claimable(void);
 
 // The engine's setters (machine_build.c): an object built before its state exists
 // gets its instance data once its class's construct has made it; its

@@ -515,6 +515,10 @@ void object_set_order(struct object *o, int order) {
 // until that construct claims it (object_claim).
 static struct object *g_claimable;
 
+struct object *object_claimable(void) {
+    return g_claimable;
+}
+
 void object_set_claimable(struct object *node) {
     g_claimable = node;
 }

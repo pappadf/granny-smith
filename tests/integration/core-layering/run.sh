@@ -104,6 +104,10 @@ scsi_class
 shell_alias_class
 shell_class
 shell_command_class
+tnt_gbus_class
+tnt_gc_class
+tnt_lcd_class
+tnt_nvram_class
 via_class
 "
 

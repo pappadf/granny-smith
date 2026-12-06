@@ -138,7 +138,7 @@ static uint8_t hh_l2cfg_strap(config_t *cfg) {
 // the remainder, up to 64 MB, per pair -- 64 MB is 32+32 in slot pair 1,
 // 48 MB is 16+16 then 8+8, 512 MB fills all four pairs with 64+64.
 static void hh_bank_inventory(config_t *cfg) {
-    tnt_hammerhead_t *hh = &tnt_st(cfg)->hh;
+    tnt_hammerhead_t *hh = tnt_st(cfg)->hh;
     uint32_t rest = cfg->ram_size;
     uint32_t off = 0;
     for (unsigned pair = 0; pair < HH_DIMM_PAIRS && rest >= 0x200000u; pair++) {
@@ -171,7 +171,7 @@ static uint32_t hh_bank_base(const tnt_hammerhead_t *hh, unsigned k) {
 // banks must not echo" requirement the sizing loop depends on).
 static void hh_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
     config_t *cfg = owner;
-    tnt_hammerhead_t *hh = &tnt_st(cfg)->hh;
+    tnt_hammerhead_t *hh = tnt_st(cfg)->hh;
     uint32_t a = page << MEM_PAGE_SHIFT;
     uint8_t *host = NULL;
     for (unsigned k = 0; k < TNT_HH_BANKS; k++) {
@@ -216,7 +216,7 @@ static void tnt_hh_decode_changed(config_t *cfg) {
 }
 
 void tnt_hh_init(config_t *cfg) {
-    tnt_hammerhead_t *hh = &tnt_st(cfg)->hh;
+    tnt_hammerhead_t *hh = tnt_st(cfg)->hh;
     memset(hh, 0, sizeof(*hh));
     hh_bank_inventory(cfg);
     // Power-on values for the registers software reads before writing.
@@ -253,7 +253,7 @@ void tnt_hh_init(config_t *cfg) {
 // big-endian), and the attested byte registers are read at lane 0.  Bytes
 // beyond +3 of a centre read zero.
 static uint8_t tnt_hh_read(config_t *cfg, uint32_t offset) {
-    tnt_hammerhead_t *hh = &tnt_st(cfg)->hh;
+    tnt_hammerhead_t *hh = tnt_st(cfg)->hh;
     if (offset >= TNT_HH_REGS * 0x10u) {
         LOG(2, "read beyond the register file: +$%03X", offset);
         return 0;
@@ -268,7 +268,7 @@ static uint8_t tnt_hh_read(config_t *cfg, uint32_t offset) {
 }
 
 static void tnt_hh_write(config_t *cfg, uint32_t offset, uint8_t value) {
-    tnt_hammerhead_t *hh = &tnt_st(cfg)->hh;
+    tnt_hammerhead_t *hh = tnt_st(cfg)->hh;
     if (offset >= TNT_HH_REGS * 0x10u) {
         LOG(2, "write beyond the register file: +$%03X = $%02X", offset, value);
         return;

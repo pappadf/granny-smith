@@ -86,23 +86,13 @@ static int rx_port_in(void *ctx, uint8_t *buf, int len) {
     return 0;
 }
 
-int tnt_mace_init(config_t *cfg) {
+void tnt_mace_init(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
-    st->mace = mace_init();
-    if (!st->mace)
-        return -1;
     mace_set_irq(st->mace, mace_irq, cfg);
     dbdma_port_t tx = {.out = tx_port_out, .out_last = tx_port_out_last, .s_bits = tx_port_s_bits, .ctx = cfg};
     dbdma_port_t rx = {.in = rx_port_in, .ctx = cfg};
     dbdma_set_port(st->dbdma, MACE_TX_CHAN, &tx);
     dbdma_set_port(st->dbdma, MACE_RX_CHAN, &rx);
-    return 0;
-}
-
-void tnt_mace_teardown(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    mace_delete(st->mace);
-    st->mace = NULL;
 }
 
 // --- the register file ------------------------------------------------------

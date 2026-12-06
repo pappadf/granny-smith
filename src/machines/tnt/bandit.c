@@ -393,7 +393,7 @@ static void data_write32(void *ctx, uint32_t offset, uint32_t value) {
 // seated on that bus.
 static tnt_bandit_t *bridge_add(config_t *cfg, uint32_t base, bool is_chaos, int bus_index, const char *name) {
     tnt_state_t *st = tnt_st(cfg);
-    tnt_bandit_t *b = &st->bridge[st->bridge_count++];
+    tnt_bandit_t *b = st->bridge[st->bridge_count++];
     memset(b, 0, sizeof(*b));
     b->base = base;
     b->is_chaos = is_chaos;
@@ -493,9 +493,9 @@ void tnt_bandit_init(config_t *cfg) {
 void tnt_bandit_reset(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
     for (int i = 0; i < st->bridge_count; i++) {
-        st->bridge[i].cfg_addr = 0;
-        st->bridge[i].mode_select = BANDIT_BIG_ENDIAN;
-        bandit_apply_mode(&st->bridge[i]);
+        st->bridge[i]->cfg_addr = 0;
+        st->bridge[i]->mode_select = BANDIT_BIG_ENDIAN;
+        bandit_apply_mode(st->bridge[i]);
     }
 }
 
@@ -504,7 +504,7 @@ void tnt_bandit_reset(config_t *cfg) {
 void tnt_bandit_modes_restored(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
     for (int i = 0; i < st->bridge_count; i++)
-        bandit_apply_mode(&st->bridge[i]);
+        bandit_apply_mode(st->bridge[i]);
 }
 
 // The PCI MEMORY windows, claimed after the slot walk.
@@ -531,10 +531,10 @@ void tnt_bandit_claim_memory(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
     tnt_bandit_t *bandit1 = NULL, *bandit2 = NULL;
     for (int i = 0; i < st->bridge_count; i++) {
-        if (st->bridge[i].base == TNT_BANDIT1_BASE)
-            bandit1 = &st->bridge[i];
-        else if (st->bridge[i].base == TNT_BANDIT2_BASE)
-            bandit2 = &st->bridge[i];
+        if (st->bridge[i]->base == TNT_BANDIT1_BASE)
+            bandit1 = st->bridge[i];
+        else if (st->bridge[i]->base == TNT_BANDIT2_BASE)
+            bandit2 = st->bridge[i];
     }
     if (bandit1)
         pci_bus_add_window(bandit1->bus, PCI_SPACE_MEM, TNT_PCI_MEM1, 0x10000000u, TNT_PCI_MEM1, 0xFFFFFFFFu,

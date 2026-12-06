@@ -483,14 +483,34 @@ extern const builtin_video_desc_t tnt_builtin_video;
 #include "mace.h"
 
 // === Family state ===========================================================
-typedef struct tnt_state {
+// The memory controller's object (machine.board.hammerhead or .platinum):
+// Hammerhead's register file, powered on on every board, and the 7200's
+// Platinum beside it.
+typedef struct tnt_mc_state {
     tnt_hammerhead_t hh;
     tnt_platinum_t plat; // the 7200's Platinum (zeroed and unread elsewhere)
+} tnt_mc_state_t;
+
+// The floppy controller's object: the shared SWIM3 model behind Grand
+// Central +$15000, fed by DBDMA channel 1 through the shared byte ring and
+// port (runtime/swim3_dbdma.c).  The chip's prefix and the ring are plain
+// data, checkpointed; the chip's pointer tail is re-bound after a restore
+// (tnt_swim3_bind), the port's wiring at init.
+typedef struct tnt_fdc {
+    swim3_t swim3;
+    swim3_dbdma_t fdport;
+} tnt_fdc_t;
+
+typedef struct tnt_state {
+    // Typed pointers to the board's chips, each its own object
+    // (machine_build.h).
+    tnt_hammerhead_t *hh;
+    tnt_platinum_t *plat;
     // The board's chip ops (tnt_board_desc_t.mc/.video, defaults resolved).
     const tnt_mc_ops_t *mc;
     const tnt_video_ops_t *video;
-    tnt_gc_t gc;
-    tnt_bandit_t bridge[TNT_MAX_BRIDGES];
+    tnt_gc_t *gc;
+    tnt_bandit_t *bridge[TNT_MAX_BRIDGES]; // Chaos first where there is one, then the Bandits
     int bridge_count;
     struct pci_bus *gc_bus; // Bandit 1's bus: the island's direct mapping follows its lane mode
     pci_device_t gc_dev; // Grand Central's config presence (device 16)
@@ -511,13 +531,8 @@ typedef struct tnt_state {
     pci_device_t *control_dev; // Control as a device on the Chaos bus (owned
                                // by the bus: its factory allocated it)
     mesh_t *mesh; // internal fast SCSI (core/peripherals/scsi_mesh.c)
-    // The internal SuperDrive: the shared SWIM3 model behind Grand Central
-    // +$15000, fed by DBDMA channel 1 through the shared byte ring and port
-    // (runtime/swim3_dbdma.c).  The chip's prefix and the ring are plain
-    // data, checkpointed in the tail; the chip's pointer tail is re-bound
-    // after a restore (tnt_swim3_bind), the port's wiring at init.
-    swim3_t swim3;
-    swim3_dbdma_t fdport;
+    struct floppy *floppy; // the internal SuperDrive
+    tnt_fdc_t *fdc; // its controller (machine.board.pci_bridge[0].gc.floppy.fdc)
     // The on-board MACE Ethernet at +$11000 (tnt_mace.c), Macintosh boards
     // only (NULL on the Network Servers); checkpointed in the tnt.io part
     // after the floppy ring.
@@ -528,8 +543,8 @@ typedef struct tnt_state {
     escc_dbdma_t escc_dma;
     // The Network Server's GBUS island (gbus.c / lcd.c).  Built only for
     // TNT_BOARD_SHINER; inert and unread on the Macintosh boards.
-    tnt_gbus_t gbus;
-    tnt_lcd_t lcd;
+    tnt_gbus_t *gbus;
+    tnt_lcd_t *lcd;
     struct object *gc_object; // machine.gc node (grand_central.c)
     struct object *nvram_object; // machine.nvram node (grand_central.c)
     struct object *board_object; // machine.board node (gbus.c)
@@ -717,7 +732,7 @@ void tnt_swim3_init(config_t *cfg);
 
 void tnt_scc_dma_init(config_t *cfg); // attach the ESCC's four DBDMA ports (after dbdma_init)
 void tnt_swim3_bind(config_t *cfg);
-void tnt_swim3_register_events(config_t *cfg);
+void tnt_swim3_register_events(tnt_fdc_t *fdc, struct scheduler *sched); // at construction
 uint8_t tnt_swim3_read(config_t *cfg, uint32_t off); // off from +$15000
 // The same register without the read's side effects (an inspection).
 uint8_t tnt_swim3_peek(config_t *cfg, uint32_t off);
@@ -727,11 +742,10 @@ void tnt_swim3_write(config_t *cfg, uint32_t off, uint8_t value);
 // The MACE Ethernet: Grand Central +$11000 on $10 centres, interrupt 14,
 // transmit on DBDMA channel 2 and receive on channel 3, no wire behind it
 // (transmitted frames complete and vanish; nothing is received).  init
-// builds the core and attaches the two channel ports (after dbdma_init);
-// -1 when out of memory.  teardown frees the core.
-int tnt_mace_init(config_t *cfg);
+// wires the core (an object of its own) to its interrupt and attaches the
+// two channel ports (after dbdma_init).
+void tnt_mace_init(config_t *cfg);
 void tnt_mace_reset(config_t *cfg);
-void tnt_mace_teardown(config_t *cfg);
 uint8_t tnt_mace_read(config_t *cfg, uint32_t off); // off from +$11000
 uint8_t tnt_mace_peek(config_t *cfg, uint32_t off); // no read-to-clear
 void tnt_mace_write(config_t *cfg, uint32_t off, uint8_t value);
@@ -828,10 +842,12 @@ void tnt_gc_write32(config_t *cfg, uint32_t offset, uint32_t value);
 // Events on assertion, recomputes the CPU line.
 void tnt_gc_set_source(config_t *cfg, int n, bool level);
 
-// machine.gc — the interrupt-controller node.
-// Attached once at machine construction, not from tnt_gc_init (which also
-// runs on a reset).
-void tnt_gc_attach_object(config_t *cfg);
+// Grand Central and its store as the build engine makes them
+// (machine_build.h): machine.board.pci_bridge[0].gc and its child nvram.
+// tnt_gc_init (also the /RESET) powers the registers on.
+struct class_desc;
+extern const struct class_desc tnt_gc_class;
+extern const struct class_desc tnt_nvram_class;
 
 // Control's display node's `depth`: the depth its driver saved in the NVRAM
 // (8/16/32; 0 before the first save), read at boot (grand_central.c).
@@ -839,7 +855,6 @@ struct object;
 struct member;
 value_t tnt_control_attr_depth(struct object *self, const struct member *m);
 value_t tnt_control_attr_depth_set(struct object *self, const struct member *m, value_t in);
-void tnt_gc_detach_object(config_t *cfg);
 // Momentary event on line n (edge-latch only; Levels untouched).
 void tnt_gc_pulse_event(config_t *cfg, int n);
 // Recompute ((events | levels) & mask) and drive the CPU external line.

@@ -43,7 +43,7 @@
 LOG_USE_CATEGORY_NAME("gbus");
 
 static inline tnt_gbus_t *gb(config_t *cfg) {
-    return cfg && cfg->machine_context ? &tnt_st(cfg)->gbus : NULL;
+    return cfg && cfg->machine_context ? tnt_st(cfg)->gbus : NULL;
 }
 
 // ============================================================
@@ -450,7 +450,7 @@ static DEF_METHOD(board_method_reset_button) {
     config_t *cfg = (config_t *)object_data(self);
     if (!cfg)
         return val_err("reset_button: no machine");
-    rtc_pram_reset(cfg->rtc);
+    rtc_pram_reset(tnt_st(cfg)->core.rtc);
     system_machine_reset();
     return val_bool(true);
 }
@@ -523,7 +523,32 @@ static const member_t tnt_board_members[] = {
      .attr = {.type = VK_UINT, .get = board_attr_doorbell, .set = NULL}                      },
 };
 
-static const class_desc_t tnt_board_class = {
+// The GBUS island's block.
+static void gbus_life_save(void *obj, checkpoint_t *cp) {
+    CP_FIELD(system_write_checkpoint_data, cp, *tnt_st((config_t *)obj)->gbus);
+}
+static void gbus_life_load(void *obj, checkpoint_t *cp) {
+    CP_FIELD(system_read_checkpoint_data, cp, *tnt_st((config_t *)obj)->gbus);
+}
+static const object_life_t gbus_life = {.save = gbus_life_save, .load = gbus_life_load};
+// Built by the engine (machine_build.h): the island's registers, the
+// node's data the machine; the board powers them on (tnt_gbus_init).
+static void *gbus_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    object_set_data(self, cfg);
+    object_set_label(self, "GBUS");
+    object_set_order(self, OBJ_ORDER_BOARD);
+    return calloc(1, sizeof(tnt_gbus_t));
+}
+static void gbus_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
+}
+static const object_build_ops_t gbus_build = {.construct = gbus_build_construct, .destroy = gbus_build_destroy};
+
+const class_desc_t tnt_gbus_class = {
+    .build = &gbus_build,
+    .life = &gbus_life,
     .name = "ans_gbus",
     .doc = "The logic board's system registers: keyswitch, bus clock, NVRAM clear",
     .members = tnt_board_members,
@@ -550,7 +575,7 @@ void tnt_gbus_reset(config_t *cfg) {
 
 void tnt_gbus_init(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
-    tnt_gbus_t *g = &st->gbus;
+    tnt_gbus_t *g = st->gbus;
     // The rear key is locked: a power-on precondition (Theory of Operations).
     // The front keyswitch and the supply count are the configuration's
     // (machine_config.h): the "keyswitch" and "power_supplies" options, the
@@ -563,15 +588,4 @@ void tnt_gbus_init(config_t *cfg) {
     g->two_supplies = psu && strcmp(psu, "two") == 0;
     g->rear_locked = 1;
     tnt_gbus_reset(cfg);
-
-    st->board_object = object_attach_new(st->gc_object, &tnt_board_class, cfg, "gbus", "GBUS", OBJ_ORDER_BOARD);
-    if (st->board_object)
-        object_set_owned_elsewhere(st->board_object); // tnt_gbus_teardown deletes it, not Grand Central
-}
-
-void tnt_gbus_teardown(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    if (st && st->board_object) {
-        object_destroy(&st->board_object);
-    }
 }

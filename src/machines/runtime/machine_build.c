@@ -100,9 +100,11 @@ static void *build_at(config_t *cfg, int at, struct object *self, const object_b
     if (s_failed)
         return NULL;
     void *state = NULL;
+    bool claimed = false;
     if (ops->construct) {
         object_set_claimable(self); // the device's constructor finds its node (object_claim)
         state = ops->construct(self, params, cfg);
+        claimed = object_claimable() != self;
         object_set_claimable(NULL);
         if (!state) {
             char why[96];
@@ -113,9 +115,10 @@ static void *build_at(config_t *cfg, int at, struct object *self, const object_b
     }
     if (at >= 0 && state) {
         cfg->built[at].state = state;
-        // The device claimed its node (object_claim) and gave it its own
-        // data; otherwise the node's data is what the construct made
-        cfg->built[at].claimed = object_data(self) != NULL;
+        // The device claimed its node (object_claim): its delete frees it.
+        // The node's data is what the construct made unless the construct
+        // gave it other data (object_set_data: a block that spans the board)
+        cfg->built[at].claimed = claimed;
         if (!object_data(self))
             object_set_data(self, state);
     }
@@ -184,6 +187,10 @@ static void emit(struct object_emit *e, const char *place, const char *name, con
         node_t at = object_resolve(machine_object(), place);
         if (node_valid(at) && !at.member)
             parent = at.obj;
+        else if (node_valid(at) && at.member->kind == MK_CHILD && at.member->child.collection && at.index >= 0)
+            parent = object_entry_at(at.obj, at.member, at.index); // an entry: pci_bridge[0]
+        if (!parent)
+            parent = e->parent;
     }
     build_object(e->cfg, parent, e->parent, name, collection, index, cls, ops, params_size, params);
 }

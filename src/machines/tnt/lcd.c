@@ -72,7 +72,7 @@
 LOG_USE_CATEGORY_NAME("lcd");
 
 static inline tnt_lcd_t *lcd(config_t *cfg) {
-    return cfg && cfg->machine_context ? &tnt_st(cfg)->lcd : NULL;
+    return cfg && cfg->machine_context ? tnt_st(cfg)->lcd : NULL;
 }
 
 // The HD44780's 4x20 DDRAM map: line 0 at $00, line 1 at $40, line 2 at
@@ -282,7 +282,32 @@ static const member_t tnt_lcd_members[] = {
      .method = {.args = lcd_line_args, .nargs = 1, .result = VK_STRING, .fn = lcd_method_line}},
 };
 
-static const class_desc_t tnt_lcd_class = {
+// The panel's block.
+static void lcd_life_save(void *obj, checkpoint_t *cp) {
+    CP_FIELD(system_write_checkpoint_data, cp, *tnt_st((config_t *)obj)->lcd);
+}
+static void lcd_life_load(void *obj, checkpoint_t *cp) {
+    CP_FIELD(system_read_checkpoint_data, cp, *tnt_st((config_t *)obj)->lcd);
+}
+static const object_life_t lcd_life = {.save = lcd_life_save, .load = lcd_life_load};
+// Built by the engine (machine_build.h): the panel, the node's data the
+// machine; the board powers it on (tnt_lcd_reset).
+static void *lcd_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    object_set_data(self, cfg);
+    object_set_label(self, "Front Panel LCD");
+    object_set_order(self, OBJ_ORDER_LCD);
+    return calloc(1, sizeof(tnt_lcd_t));
+}
+static void lcd_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
+}
+static const object_build_ops_t lcd_build = {.construct = lcd_build_construct, .destroy = lcd_build_destroy};
+
+const class_desc_t tnt_lcd_class = {
+    .build = &lcd_build,
+    .life = &lcd_life,
     .name = "ans_lcd",
     .doc = "The front-panel LCD of the Network Server: text and cursor",
     .members = tnt_lcd_members,
@@ -308,17 +333,4 @@ void tnt_lcd_reset(config_t *cfg) {
     l->last_cmd = 0;
     l->writes = 0;
     l->commands = 0;
-}
-
-void tnt_lcd_init(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    tnt_lcd_reset(cfg);
-    st->lcd_object = object_attach_new(machine_object(), &tnt_lcd_class, cfg, "lcd", "Front Panel LCD", OBJ_ORDER_LCD);
-}
-
-void tnt_lcd_teardown(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    if (st && st->lcd_object) {
-        object_destroy(&st->lcd_object);
-    }
 }

@@ -129,7 +129,7 @@ uint32_t tnt_gc_boxid(config_t *cfg) {
 
 void tnt_gc_recompute(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
-    tnt_gc_t *gc = &st->gc;
+    tnt_gc_t *gc = st->gc;
     // Clear-mode 1 (the NanoKernel's scheme, selected by the $80000000
     // acknowledge): the CPU line is an OUTPUT LATCH, held PER SOURCE — a
     // source's bit is set by any CHANGE of it while enabled (assertion or
@@ -168,7 +168,7 @@ static void gc_edge(tnt_gc_t *gc, uint32_t bit) {
 }
 
 void tnt_gc_set_source(config_t *cfg, int n, bool level) {
-    tnt_gc_t *gc = &tnt_st(cfg)->gc;
+    tnt_gc_t *gc = tnt_st(cfg)->gc;
     uint32_t bit = 1u << n;
     bool was = (gc->int_levels & bit) != 0;
     if (level) {
@@ -199,7 +199,7 @@ void tnt_gc_set_source(config_t *cfg, int n, bool level) {
 }
 
 void tnt_gc_pulse_event(config_t *cfg, int n) {
-    tnt_gc_t *gc = &tnt_st(cfg)->gc;
+    tnt_gc_t *gc = tnt_st(cfg)->gc;
     gc_edge(gc, 1u << n);
     tnt_gc_recompute(cfg);
 }
@@ -207,7 +207,7 @@ void tnt_gc_pulse_event(config_t *cfg, int n) {
 // The interrupt block is 32-bit little-endian; `value` here is the
 // little-endian register value (the dispatcher swaps at the bus edge).
 static uint32_t int_read(config_t *cfg, uint32_t offset) {
-    tnt_gc_t *gc = &tnt_st(cfg)->gc;
+    tnt_gc_t *gc = tnt_st(cfg)->gc;
     LOG(4, "int read +$%02X (events=$%08X levels=$%08X mask=$%08X latch=$%08X)", offset, gc->int_events, gc->int_levels,
         gc->int_mask, gc->int_latch);
     switch (offset) {
@@ -226,7 +226,7 @@ static uint32_t int_read(config_t *cfg, uint32_t offset) {
 }
 
 static void int_write(config_t *cfg, uint32_t offset, uint32_t value) {
-    tnt_gc_t *gc = &tnt_st(cfg)->gc;
+    tnt_gc_t *gc = tnt_st(cfg)->gc;
     switch (offset) {
     case INT_EVENTS:
     case INT_CLEAR:
@@ -293,7 +293,7 @@ static uint32_t nvram_cell(uint32_t offset) {
 }
 
 static uint8_t nvram_read(config_t *cfg, uint32_t offset) {
-    tnt_gc_t *gc = &tnt_st(cfg)->gc;
+    tnt_gc_t *gc = tnt_st(cfg)->gc;
     if ((offset & 0xFu) != 0) {
         LOG(2, "NVRAM data read off-centre +$%03X", offset);
         return 0xFF;
@@ -305,7 +305,7 @@ static uint8_t nvram_read(config_t *cfg, uint32_t offset) {
 }
 
 static void nvram_write(config_t *cfg, uint32_t offset, uint8_t value) {
-    tnt_gc_t *gc = &tnt_st(cfg)->gc;
+    tnt_gc_t *gc = tnt_st(cfg)->gc;
     if ((offset & 0xFu) != 0) {
         LOG(2, "NVRAM data write off-centre +$%03X = $%02X", offset, value);
         return;
@@ -334,7 +334,7 @@ static void nvram_write(config_t *cfg, uint32_t offset, uint8_t value) {
 // selected.
 
 static tnt_gc_t *gc_obj(void *ctx) {
-    return &tnt_st((config_t *)ctx)->gc;
+    return tnt_st((config_t *)ctx)->gc;
 }
 
 static uint32_t gc_obj_pending(void *ctx) {
@@ -405,7 +405,38 @@ static const member_t gc_members[] = {
                                         .attr = {.type = VK_UINT, .get = gc_attr_clear_mode, .set = NULL}                                              },
 };
 
-static const class_desc_t gc_class = {
+// Grand Central's interrupt block and NVRAM bank port, with its PCI header;
+// its store is the nvram node's.
+#define TNT_GC_REG_BYTES offsetof(tnt_gc_t, nvram)
+static void gc_life_save(void *obj, checkpoint_t *cp) {
+    tnt_state_t *st = tnt_st((config_t *)obj);
+    system_write_checkpoint_data(cp, st->gc, TNT_GC_REG_BYTES);
+    CP_FIELD(system_write_checkpoint_data, cp, st->gc_dev.cfg); // its PCI header
+}
+static void gc_life_load(void *obj, checkpoint_t *cp) {
+    tnt_state_t *st = tnt_st((config_t *)obj);
+    system_read_checkpoint_data(cp, st->gc, TNT_GC_REG_BYTES);
+    CP_FIELD(system_read_checkpoint_data, cp, st->gc_dev.cfg);
+}
+static const object_life_t gc_life = {.save = gc_life_save, .load = gc_life_load};
+
+// Built by the engine (machine_build.h): the register file and the store,
+// the node's data the machine (its members and block span the board).
+static void *gc_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    object_set_data(self, cfg);
+    object_set_order(self, OBJ_ORDER_IO_CONTROLLER);
+    return calloc(1, sizeof(tnt_gc_t));
+}
+static void gc_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
+}
+static const object_build_ops_t gc_build = {.construct = gc_build_construct, .destroy = gc_build_destroy};
+
+const class_desc_t tnt_gc_class = {
+    .build = &gc_build,
+    .life = &gc_life,
     .name = "grand_central",
     .role = "interrupt_router",
     .doc = "Grand Central, the PCI Power Mac I/O controller: interrupt state",
@@ -423,7 +454,7 @@ static const class_desc_t gc_class = {
 // environment in the top bank — without driving a control panel.
 static uint8_t *nvram_store(struct object *self) {
     tnt_state_t *st = tnt_st((config_t *)object_data(self));
-    return st ? st->gc.nvram : NULL;
+    return st ? st->gc->nvram : NULL;
 }
 
 // peek/poke/dump/snapshot/restore: the shared byte-store methods.
@@ -552,7 +583,7 @@ DEF_SETTER(tnt_control_attr_depth_set) {
     uint8_t idx = bpp == 8 ? 0 : bpp == 16 ? 1 : bpp == 32 ? 2 : 0xFF;
     if (!ok || idx == 0xFF)
         return val_err("depth: 8, 16 or 32");
-    uint8_t *d = gprf_data(st->gc.nvram);
+    uint8_t *d = gprf_data(st->gc->nvram);
     if (d) {
         d[2] = idx;
         return val_none();
@@ -564,7 +595,7 @@ DEF_SETTER(tnt_control_attr_depth_set) {
     uint8_t mode = 0, code = 0;
     gprf_mode_for_sense((uint8_t)(~st->control.mon_grounded & 7u), &mode, &code);
     const uint8_t data[OF_NVRAM_NR_DATA] = {0, mode, idx, code, 0, 0, 0, 0};
-    if (!of_nvram_nr_add(st->gc.nvram, control_location, "gprf", data))
+    if (!of_nvram_nr_add(st->gc->nvram, control_location, "gprf", data))
         return val_err("nvram.depth: the Name Registry area is full");
     return val_none();
 }
@@ -631,36 +662,35 @@ static const member_t nvram_members[] = {
      .attr = {.type = VK_INT, .get = nvram_attr_startup_disk, .set = nvram_attr_startup_disk_set}     },
 };
 
-static const class_desc_t nvram_class = {
+// The 8 KB non-volatile store (machine.board.pci_bridge[0].gc.nvram), Grand
+// Central's own.
+static void nvram_life_save(void *obj, checkpoint_t *cp) {
+    CP_FIELD(system_write_checkpoint_data, cp, tnt_st((config_t *)obj)->gc->nvram);
+}
+static void nvram_life_load(void *obj, checkpoint_t *cp) {
+    CP_FIELD(system_read_checkpoint_data, cp, tnt_st((config_t *)obj)->gc->nvram);
+}
+static const object_life_t nvram_life = {.save = nvram_life_save, .load = nvram_life_load};
+static void *nvram_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    object_set_data(self, cfg);
+    object_set_label(self, "NVRAM");
+    object_set_order(self, OBJ_ORDER_NVRAM);
+    return self; // the store is Grand Central's
+}
+static const object_build_ops_t nvram_build = {.construct = nvram_build_construct};
+
+const class_desc_t tnt_nvram_class = {
+    .build = &nvram_build,
+    .life = &nvram_life,
     .name = "nvram8k",
     .doc = "Grand Central's NVRAM: read, write, snapshot, clear",
     .members = nvram_members,
     .n_members = sizeof(nvram_members) / sizeof(nvram_members[0]),
 };
 
-void tnt_gc_attach_object(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    if (!st || st->gc_object)
-        return;
-    st->gc_object = object_attach_new(machine_object(), &gc_class, cfg, "gc", NULL, OBJ_ORDER_IO_CONTROLLER);
-    if (!st->gc_object)
-        return;
-    // The non-volatile store beside it: machine.nvram.
-    st->nvram_object = object_attach_new(machine_object(), &nvram_class, cfg, "nvram", "NVRAM", OBJ_ORDER_NVRAM);
-}
-
-void tnt_gc_detach_object(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    if (st && st->nvram_object) {
-        object_destroy(&st->nvram_object);
-    }
-    if (st && st->gc_object) {
-        object_destroy(&st->gc_object);
-    }
-}
-
 void tnt_gc_init(config_t *cfg) {
-    tnt_gc_t *gc = &tnt_st(cfg)->gc;
+    tnt_gc_t *gc = tnt_st(cfg)->gc;
     // Power-on: everything masked, nothing latched.  NVRAM contents are
     // deliberately NOT touched — the store is non-volatile (tnt.c zeroes
     // it once at machine construction).
@@ -807,15 +837,15 @@ BOARD_IO_ROW_WRITE(gc_mace_write, tnt_mace_write)
 // cell (runtime/escc_dbdma.c).
 static uint8_t gc_escc_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    return escc_aperture_read(cfg->scc, win_off, false);
+    return escc_aperture_read(tnt_st(cfg)->core.scc, win_off, false);
 }
 static uint8_t gc_escc_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    return escc_aperture_read(cfg->scc, win_off, true);
+    return escc_aperture_read(tnt_st(cfg)->core.scc, win_off, true);
 }
 static void gc_escc_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)addr;
-    if (!escc_aperture_write(&tnt_st(cfg)->escc_dma, cfg->scc, win_off, value))
+    if (!escc_aperture_write(&tnt_st(cfg)->escc_dma, tnt_st(cfg)->core.scc, win_off, value))
         LOG(3, "ESCC +$%03X = $%02X (not a channel register; ignored)", win_off, value);
 }
 
@@ -885,7 +915,7 @@ BOARD_IO_ROW_WRITE(gc_lcd_write, tnt_lcd_write8)
 // The NVRAM bank-select port reads back the selected bank.
 static uint8_t gc_nvport_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)win_off, (void)addr;
-    return tnt_st(cfg)->gc.nvram_bank;
+    return tnt_st(cfg)->gc->nvram_bank;
 }
 
 // The bank-select port is ONE byte-wide cell on the $10 centre.
@@ -898,7 +928,7 @@ static uint8_t gc_nvport_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
 static void gc_nvport_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)addr;
     if ((win_off & 0xFu) == 0)
-        tnt_st(cfg)->gc.nvram_bank = value;
+        tnt_st(cfg)->gc->nvram_bank = value;
     else
         LOG(3, "NVRAM bank-port off-centre byte +$%03X = $%02X ignored", win_off, value);
 }
@@ -949,8 +979,8 @@ void tnt_gc_io_bind(config_t *cfg) {
     // Undecoded island space reads 0, as it always has here.
     board_io_install_table(io, cfg, gc_io_ranges, TNT_GC_ISLAND_SIZE - 1u, 0);
     board_io_mark_untimed(io);
-    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
-    board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
+    board_io_bind_port(io, BOARD_DEV_VIA1, tnt_st(cfg)->core.via1, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCC, tnt_st(cfg)->core.scc, &scc_reg_port);
     board_io_validate(io, cfg->machine->id);
 }
 
@@ -1024,7 +1054,7 @@ void tnt_gc_write32(config_t *cfg, uint32_t offset, uint32_t value) {
     if ((offset & 0x1F000u) == OFF_NVPORT) {
         // POST selects the NVRAM bank with a 32-bit stwbrx of the bank
         // number (the shipping ROM's logging helper does exactly this).
-        tnt_st(cfg)->gc.nvram_bank = (uint8_t)TNT_LE32(value);
+        tnt_st(cfg)->gc->nvram_bank = (uint8_t)TNT_LE32(value);
         return;
     }
     LOG(1, "long write of unwired island offset +$%05X = $%08X", offset, value);

@@ -97,7 +97,7 @@ LOG_USE_CATEGORY_NAME("platinum");
 #define DAC_CLOCK_REF 15000000u
 
 static tnt_platinum_t *plat(config_t *cfg) {
-    return &tnt_st(cfg)->plat;
+    return tnt_st(cfg)->plat;
 }
 
 static uint32_t plat_vram_size(config_t *cfg) {
@@ -221,7 +221,7 @@ static uint32_t plat_hunit(const tnt_platinum_t *p) {
 // The DACula table, materialized for the depth (tnt_fb.c).
 static void plat_refresh_clut(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
-    tnt_fb_refresh_clut(st, &st->plat.pal, st->plat.dac_reg[DAC_CTRL]);
+    tnt_fb_refresh_clut(st, &st->plat->pal, st->plat->dac_reg[DAC_CTRL]);
 }
 
 // The DACula hardware cursor (control register bit 1): the same scheme as
@@ -230,7 +230,7 @@ static void plat_refresh_clut(config_t *cfg) {
 // (high) / $11 (low).
 static void plat_compose(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
-    tnt_platinum_t *p = &st->plat;
+    tnt_platinum_t *p = st->plat;
     tnt_fb_compose(st, &p->pal, p->dac_reg[DAC_CTRL], (uint32_t)p->dac_reg[0x10] << 8 | p->dac_reg[0x11],
                    plat_scan_base(p), plat_vram_size(cfg));
 }
@@ -238,7 +238,7 @@ static void plat_compose(config_t *cfg) {
 // Re-derive the display descriptor from the timing set and the DACula.
 static void tnt_plat_update(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
-    tnt_platinum_t *p = &st->plat;
+    tnt_platinum_t *p = st->plat;
     if (!st->blank)
         return;
     uint32_t bpp = plat_bpp(p);
@@ -285,7 +285,7 @@ static void tnt_plat_host_vbl(config_t *cfg) {
     // Back to live VRAM, then the cursor composite over it (a frame's worth
     // of guest drawing bypasses the renderer either way).
     if (st->display.bits == st->compose)
-        st->display.bits = st->vram + plat_scan_base(&st->plat);
+        st->display.bits = st->vram + plat_scan_base(st->plat);
     plat_compose(cfg);
     st->display.fb_dirty = true;
 }
@@ -638,7 +638,7 @@ static uint64_t plat_fb_base(void *owner) {
 static int tnt_plat_init(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
     plat_bank_inventory(cfg);
-    st->plat.mon_grounded = (uint8_t)(~cfg->build_opts.builtin_sense & 7u);
+    st->plat->mon_grounded = (uint8_t)(~cfg->build_opts.builtin_sense & 7u);
     if (tnt_fb_alloc(cfg, "Platinum") != 0)
         return -1;
     // The fitted VRAM on the page table (plat_vram_map, from the reset);
@@ -684,25 +684,25 @@ static int plat_map(config_t *cfg, checkpoint_t *cp) {
     // (scheduler_restore_events), and the reset arming it here too ran
     // two chains.  Marked armed, the reset leaves it to the queue.
     if (cp)
-        tnt_st(cfg)->plat.vbl_armed = 1;
+        tnt_st(cfg)->plat->vbl_armed = 1;
     tnt_plat_reset(cfg);
     return 0;
 }
 
 // Platinum's chip state rides the "tnt.av" part after Control's block.
 static void plat_save(tnt_state_t *st, checkpoint_t *cp) {
-    CP_FIELD(system_write_checkpoint_data, cp, st->plat);
+    CP_FIELD(system_write_checkpoint_data, cp, *st->plat);
 }
 
 // Restore the chip state, keeping what is construction data: the DIMM
 // inventory (the remap points page entries at ram + bank_host_off) and the
 // monitor strap, both kept from the build like Hammerhead's and Control's.
 static void plat_load(tnt_state_t *st, checkpoint_t *cp) {
-    tnt_platinum_t built = st->plat;
-    CP_FIELD(system_read_checkpoint_data, cp, st->plat);
-    memcpy(st->plat.bank_size, built.bank_size, sizeof st->plat.bank_size);
-    memcpy(st->plat.bank_host_off, built.bank_host_off, sizeof st->plat.bank_host_off);
-    st->plat.mon_grounded = built.mon_grounded;
+    tnt_platinum_t built = *st->plat;
+    CP_FIELD(system_read_checkpoint_data, cp, *st->plat);
+    memcpy(st->plat->bank_size, built.bank_size, sizeof st->plat->bank_size);
+    memcpy(st->plat->bank_host_off, built.bank_host_off, sizeof st->plat->bank_host_off);
+    st->plat->mon_grounded = built.mon_grounded;
 }
 
 // After the "tnt.av" part: the restored bank bases and display registers.
