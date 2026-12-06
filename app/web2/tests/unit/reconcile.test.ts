@@ -81,7 +81,7 @@ describe('one post-boot reconciliation, every path', () => {
     bridge.reply('machine.boot', { error: 'machine.boot: unknown model' });
     await initEmulator({
       ...BOOT,
-      media: [{ bus: 'scsi', unit: 0, type: 'hd', path: '/opfs/images/hd/a.img' }],
+      media: [{ bay: 'machine.scsi.bus.device[0]', type: 'hd', path: '/opfs/images/hd/a.img' }],
     });
     expect(bridge.paths()).toEqual(['machine.boot']);
   });
@@ -112,15 +112,15 @@ describe('one post-boot reconciliation, every path', () => {
       model: 'se30',
       options: {},
       floppies: {},
-      storage: [{ bus: 'scsi', unit: 4, type: 'hd' }],
-      startup: { bus: 'scsi', unit: 4 },
+      storage: [{ bay: 'machine.scsi.bus.device[4]', type: 'hd' }],
+      startup: { bay: 'machine.scsi.bus.device[4]' },
       cards: [],
       displays: {},
     };
     await initEmulator({
       ...BOOT,
       config,
-      media: [{ bus: 'scsi', unit: 4, type: 'hd', path: '/opfs/images/hd/a.img' }],
+      media: [{ bay: 'machine.scsi.bus.device[4]', type: 'hd', path: '/opfs/images/hd/a.img' }],
     });
     const boot = bridge.calls.find((c) => c.path === 'machine.boot');
     expect(JSON.parse((boot?.args as unknown as { config: string }).config)).toEqual(config);
@@ -180,7 +180,7 @@ describe('one post-boot reconciliation, every path', () => {
     };
     await initEmulator({
       ...BOOT,
-      media: [{ bus: 'scsi', unit: 4, type: 'hd', path: '/opfs/images/hd/a.img' }],
+      media: [{ bay: 'machine.scsi.bus.device[4]', type: 'hd', path: '/opfs/images/hd/a.img' }],
     });
     expect(Object.keys(images.mounted)).toEqual(['/opfs/images/hd/a.img']);
     await reconcileUiWithMachine('restore');
@@ -202,8 +202,8 @@ describe('one post-boot reconciliation, every path', () => {
     bridge.reply('machine.floppy.drive[0].image.source', '/opfs/images/fd/sys.img');
     const bays: Array<[string, string, string, number, boolean, string]> = [
       ['scsi_device', 'machine.scsi.bus.device[0]', 'hd', 0, true, '/opfs/images/hd/a.img'],
-      ['scsi_device', 'machine.scsi.bus.device[3]', 'cdrom', 3, true, '/opfs/images/cd/c.iso'],
-      ['scsi_device', 'machine.scsi.bus.device[4]', 'cdrom', 4, false, ''],
+      ['scsi_device', 'machine.scsi.bus.device[3]', 'cd', 3, true, '/opfs/images/cd/c.iso'],
+      ['scsi_device', 'machine.scsi.bus.device[4]', 'cd', 4, false, ''],
       [
         'ata_device',
         'machine.board.grackle.heathrow.ata.channel[1].device[0]',

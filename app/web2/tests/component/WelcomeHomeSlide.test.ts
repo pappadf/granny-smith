@@ -64,7 +64,9 @@ describe('WelcomeHomeSlide', () => {
         config: {
           model: 'iicx',
           rom: '/opfs/images/rom/iix-iicx-se30-97221136.rom',
-          media: [{ bus: 'scsi', unit: 0, type: 'hd', path: '/opfs/images/hd/gone.img' }],
+          media: [
+            { bay: 'machine.scsi.bus.device[0]', type: 'hd', path: '/opfs/images/hd/gone.img' },
+          ],
         },
         label: 'Macintosh IIcx · 8 MB · gone.img',
         lastUsed: Date.now(),

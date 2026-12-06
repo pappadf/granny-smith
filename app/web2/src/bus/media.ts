@@ -18,7 +18,6 @@ import {
   type MediaTypeId,
   type RomIdentity,
 } from '@/lib/media';
-import { getActiveProfile } from './profile';
 import { images, type MountInfo } from '@/state/images.svelte';
 import { findRole } from '@/lib/objectFind';
 import { isTaggedObject } from '@/lib/taggedValue';
@@ -76,12 +75,10 @@ export interface MachineDevice {
 // The bay roles that take a hard disk or a disc (floppy drives are their own).
 const STORAGE_ROLES = ['scsi_device', 'ata_device', 'disk'];
 
-// What a bay takes, from its `type` ("hd", a SCSI "cdrom", an ATA "atapi"),
-// or null for an ATA unit no configuration names.
+// What a bay takes, from its `type` ("hd" or "cd"), or null for anything
+// else.
 function bayType(t: unknown): 'hd' | 'cd' | null {
-  if (t === 'hd') return 'hd';
-  if (t === 'cdrom' || t === 'atapi' || t === 'cd') return 'cd';
-  return null;
+  return t === 'hd' || t === 'cd' ? t : null;
 }
 
 // Every storage bay of the running machine, in tree order: [] with none.
@@ -108,16 +105,10 @@ export async function machineDevices(type: 'hd' | 'cd'): Promise<MachineDevice[]
   return (await machineBays()).filter((d) => d.type === type);
 }
 
-// The bay of the configuration's device at (bus, unit) -- the boot document
-// names a device by its storage bus and unit -- or null.  A bay's position
-// is its bus's label and its unit's, as catalog.profile writes both.
-export async function bayAt(bus: string, unit: number): Promise<MachineDevice | null> {
-  const profile = await getActiveProfile();
-  const b = profile?.storage.find((s) => s.id === bus);
-  const u = b?.units.find((x) => x.unit === unit);
-  if (!b || !u) return null;
-  const want = `${b.label} \u00b7 ${u.label}`;
-  return (await machineBays()).find((d) => d.position === want) ?? null;
+// The running machine's bay at path `bay` -- the boot document names a
+// device by its bay's path -- or null.
+export async function bayAt(bay: string): Promise<MachineDevice | null> {
+  return (await machineBays()).find((d) => d.bay === bay) ?? null;
 }
 
 // "Internal SCSI · ID 0 · Internal hard disk bay".
@@ -133,11 +124,11 @@ async function insertInto(device: MachineDevice, path: string): Promise<MediaRes
     : { ok: false, reason: gsErrorText(r) };
 }
 
-// An image into the configuration's device at (bus, unit): a hard disk's
+// An image into the configuration's device in bay `bay`: a hard disk's
 // image, or a disc in a CD-ROM drive.
-export async function attachMedia(bus: string, unit: number, path: string): Promise<MediaResult> {
-  const device = await bayAt(bus, unit);
-  if (!device) return { ok: false, reason: `this machine has no device at ${bus} ${unit}` };
+export async function attachMedia(bay: string, path: string): Promise<MediaResult> {
+  const device = await bayAt(bay);
+  if (!device) return { ok: false, reason: `this machine has no device in ${bay}` };
   return insertInto(device, path);
 }
 

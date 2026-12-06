@@ -67,7 +67,7 @@
   ],
   "floppies": [
     {
-      "id": "fd0",
+      "path": "machine.floppy.drive[0]",
       "label": "Internal floppy drive",
       "types": [
         {
@@ -80,12 +80,13 @@
   ],
   "storage": [
     {
-      "id": "profile",
+      "path": "machine.disk",
       "label": "ProFile port",
       "kind": "profile",
       "units": [
         {
           "unit": 0,
+          "bay": "machine.disk",
           "label": "External",
           "short": "External"
         }
@@ -148,18 +149,16 @@
       "imagewriter": "none"
     },
     "floppies": {
-      "fd0": "800k"
+      "machine.floppy.drive[0]": "800k"
     },
     "storage": [
       {
-        "bus": "profile",
-        "unit": 0,
+        "bay": "machine.disk",
         "type": "hd"
       }
     ],
     "startup": {
-      "bus": "profile",
-      "unit": 0
+      "bay": "machine.disk"
     },
     "cards": [],
     "displays": {

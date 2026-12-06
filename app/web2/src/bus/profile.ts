@@ -1,7 +1,8 @@
 // The one reader of `catalog.profile(id)` and `catalog.default_config(id)`.
 //
 // The core publishes each model's configuration space as one tree -- options,
-// floppy positions, storage buses, expansion slots, the cards that fit them,
+// floppy drives and storage buses (each named by its canonical object path,
+// as is every bay a document names), expansion slots, the cards that fit them,
 // the display devices and the monitors they take -- with every label
 // already written, and the default configuration as a document that
 // mirrors the tree node by node (src/machines/machine_config.c).  This file
@@ -10,14 +11,6 @@
 // stored ROM set changes (clearProfileCache).
 
 import { gsEval, isGsObject } from './emulator';
-
-// A place a medium goes, as the attach verbs answer it: the bus it is on
-// and the unit there.
-export interface MediaBay {
-  bus: string;
-  id: number;
-  label: string;
-}
 
 // One choice: an id the document carries and the label the core wrote.
 export interface Choice {
@@ -38,34 +31,43 @@ export interface ConfigOption {
 }
 
 // A floppy drive position: the drive types it takes ("none" where the
-// position can be empty).
+// position can be empty).  It is named by its drive's path, the key the
+// document's `floppies` uses.
 export interface FloppyPosition {
-  id: string; // "fd0"
+  path: string; // "machine.floppy.drive[0]"
   label: string;
   types: Choice[];
   default: string;
 }
 
-// A unit a storage device may use, with the position text the core composed
-// ("ID 0 · Internal hard disk bay", "Master") and its short form without the
-// bay ("ID 0"), for a narrow unit menu.
+// A unit a storage device may use: its bay's path (what the document names a
+// device by), with the position text the core composed ("ID 0 · Internal
+// hard disk bay", "Master") and its short form without the bay ("ID 0"), for
+// a narrow unit menu.
 export interface StorageUnit {
   unit: number;
+  bay: string; // "machine.scsi.bus.device[0]"
   label: string;
   short?: string;
 }
 
+// A physical bay of a bus, by unit and its name ("Internal hard disk bay").
+export interface StorageBay {
+  unit: number;
+  label: string;
+}
+
 export interface StorageBus {
-  id: string;
+  path: string; // the bus's canonical path ("machine.scsi.bus"; the ProFile port's: its bay's)
   label: string;
   detail?: string;
   kind: string;
   width?: string;
   units: StorageUnit[];
   reserved: number[];
-  shares_units_with: string[];
+  shares_units_with: string[]; // the paths of buses in the same ID space
   external_connector: boolean;
-  bays: StorageUnit[];
+  bays: StorageBay[];
   accepts: Choice[]; // device types: hd, cd
   startup: boolean; // the startup record can name a device here
   // The blank hard disks its drives take: the files.* method that creates
@@ -110,7 +112,8 @@ export interface Card {
   // Startup video modes per monitor ("WxHxD" ids, labels from the core).
   modes: Record<string, Choice[]>;
   options: ConfigOption[];
-  // The card brings a SCSI bus of its own, the storage bus named for its slot.
+  // The card brings a SCSI bus of its own (the storage bus whose card_slot
+  // is its slot).
   scsi_bus: boolean;
 }
 
@@ -131,10 +134,10 @@ export interface Monitor {
   height: number;
 }
 
-// The configuration document machine.boot's config= takes.
+// The configuration document machine.boot's config= takes.  A device is
+// named by its bay's path, as the tree's units list it.
 export interface StorageDevice {
-  bus: string;
-  unit: number;
+  bay: string; // "machine.scsi.bus.device[0]"
   type: string; // "hd" | "cd"
   model?: string; // a SCSI CD-ROM drive's model id ("applecd600i"); absent = the profile's
 }
@@ -150,14 +153,19 @@ export interface DisplayEntry {
   mode?: string;
 }
 
+// The startup device: a device's bay, and the startup volume's partition
+// number on that disk (files.identify's volumes), when one is chosen.
+export interface StartupDevice {
+  bay: string;
+  partition?: number;
+}
+
 export interface ConfigDocument {
   model: string;
   options: Record<string, string>;
-  floppies: Record<string, string>;
+  floppies: Record<string, string>; // drive type by floppy drive path
   storage: StorageDevice[];
-  // partition: the startup volume's partition number on that disk
-  // (files.identify's volumes), when one is chosen.
-  startup: { bus: string; unit: number; partition?: number } | null;
+  startup: StartupDevice | null;
   cards: CardEntry[];
   displays: Record<string, DisplayEntry>;
 }

@@ -13,6 +13,7 @@ import type {
   ConfigDocument,
   ConfigOption,
   MachineProfile,
+  StartupDevice,
   StorageBus,
   StorageDevice,
   StorageUnit,
@@ -53,16 +54,46 @@ export function setOption(doc: ConfigDocument, id: string, value: string): Confi
 
 // --- Floppies -------------------------------------------------------------
 
-export function setFloppy(doc: ConfigDocument, id: string, type: string): ConfigDocument {
+// The drive type of floppy position `path` (its drive's path).
+export function setFloppy(doc: ConfigDocument, path: string, type: string): ConfigDocument {
   const next = cloneDocument(doc);
-  next.floppies[id] = type;
+  next.floppies[path] = type;
   return next;
 }
 
 // --- Storage --------------------------------------------------------------
+//
+// The document names a device by its bay's path; the tree lists every unit
+// of every bus with its bay, so a bay is a (bus, unit) of the tree.  The
+// dialog works by bus (a bus's path) and unit.
 
-export function storageBus(profile: MachineProfile, id: string): StorageBus | undefined {
-  return profile.storage.find((b) => b.id === id);
+export function storageBus(profile: MachineProfile, path: string): StorageBus | undefined {
+  return profile.storage.find((b) => b.path === path);
+}
+
+// The bus and unit whose bay is `bay`, or undefined for no bay of the tree.
+export function locateBay(
+  profile: MachineProfile,
+  bay: string,
+): { bus: StorageBus; unit: StorageUnit } | undefined {
+  for (const bus of profile.storage) {
+    const unit = bus.units.find((u) => u.bay === bay);
+    if (unit) return { bus, unit };
+  }
+  return undefined;
+}
+
+// The bay of unit `unit` of the bus at `bus`, or undefined.
+export function bayOf(profile: MachineProfile, bus: string, unit: number): string | undefined {
+  return storageBus(profile, bus)?.units.find((u) => u.unit === unit)?.bay;
+}
+
+// The bus a device is on (its path), and its unit there.
+export function deviceBus(profile: MachineProfile, d: { bay: string }): string | undefined {
+  return locateBay(profile, d.bay)?.bus.path;
+}
+export function deviceUnit(profile: MachineProfile, d: { bay: string }): number {
+  return locateBay(profile, d.bay)?.unit.unit ?? -1;
 }
 
 // Whether the card in slot `slot` brings a SCSI bus of its own.
@@ -89,12 +120,17 @@ export function deviceTypeLabel(profile: MachineProfile, bus: string, type: stri
   return storageBus(profile, bus)?.accepts.find((a) => a.id === type)?.label ?? type;
 }
 
+// A device's type label, as its bus names it.
+export function deviceLabel(profile: MachineProfile, d: StorageDevice): string {
+  return deviceTypeLabel(profile, deviceBus(profile, d) ?? '', d.type);
+}
+
 // The buses that share one ID space with `bus` (itself included).
 function idSpace(profile: MachineProfile, bus: string): string[] {
   const out = new Set([bus]);
   for (const b of profile.storage) {
-    if (b.id === bus) b.shares_units_with.forEach((s) => out.add(s));
-    if (b.shares_units_with.includes(bus)) out.add(b.id);
+    if (b.path === bus) b.shares_units_with.forEach((s) => out.add(s));
+    if (b.shares_units_with.includes(bus)) out.add(b.path);
   }
   return [...out];
 }
@@ -111,9 +147,11 @@ export function freeUnits(
   const b = storageBus(profile, bus);
   if (!b) return [];
   const space = idSpace(profile, bus);
-  const used = new Set(
-    doc.storage.filter((d, i) => i !== except && space.includes(d.bus)).map((d) => d.unit),
-  );
+  const used = new Set<number>();
+  doc.storage.forEach((d, i) => {
+    const at = locateBay(profile, d.bay);
+    if (i !== except && at && space.includes(at.bus.path)) used.add(at.unit.unit);
+  });
   return b.units.filter((u) => !used.has(u.unit));
 }
 
@@ -128,8 +166,11 @@ export function defaultUnit(
 ): number | null {
   const free = freeUnits(profile, doc, bus);
   if (!free.length) return null;
-  const preferred = profile.defaults.storage.find((d) => d.bus === bus && d.type === type);
-  if (preferred && free.some((u) => u.unit === preferred.unit)) return preferred.unit;
+  const preferred = profile.defaults.storage.find(
+    (d) => deviceBus(profile, d) === bus && d.type === type,
+  );
+  const unit = preferred ? deviceUnit(profile, preferred) : -1;
+  if (preferred && free.some((u) => u.unit === unit)) return unit;
   const bays = storageBus(profile, bus)?.bays ?? [];
   const bay = free.find((u) => bays.some((y) => y.unit === u.unit));
   return (bay ?? free[0]).unit;
@@ -145,9 +186,10 @@ export function addDevice(
   unit?: number,
 ): ConfigDocument {
   const at = unit ?? defaultUnit(profile, doc, bus, type);
-  if (at === null) return doc;
+  const bay = at === null ? undefined : bayOf(profile, bus, at);
+  if (!bay) return doc;
   const next = cloneDocument(doc);
-  next.storage.push({ bus, unit: at, type });
+  next.storage.push({ bay, type });
   if (!next.startup) next.startup = firstStartupDevice(profile, next);
   return next;
 }
@@ -161,19 +203,26 @@ export function removeDevice(
 ): ConfigDocument {
   const next = cloneDocument(doc);
   const [gone] = next.storage.splice(index, 1);
-  if (gone && next.startup && next.startup.bus === gone.bus && next.startup.unit === gone.unit)
+  if (gone && next.startup && next.startup.bay === gone.bay)
     next.startup = firstStartupDevice(profile, next);
   return next;
 }
 
 // Move device `index` to another unit of its bus.
-export function setDeviceUnit(doc: ConfigDocument, index: number, unit: number): ConfigDocument {
+export function setDeviceUnit(
+  profile: MachineProfile,
+  doc: ConfigDocument,
+  index: number,
+  unit: number,
+): ConfigDocument {
+  const d = doc.storage[index];
+  const bus = d ? deviceBus(profile, d) : undefined;
+  const bay = bus ? bayOf(profile, bus, unit) : undefined;
+  if (!d || !bay) return doc;
   const next = cloneDocument(doc);
-  const d = next.storage[index];
-  if (!d) return doc;
-  const wasStartup = !!next.startup && next.startup.bus === d.bus && next.startup.unit === d.unit;
-  d.unit = unit;
-  if (wasStartup && next.startup) next.startup = { ...next.startup, bus: d.bus, unit };
+  const wasStartup = !!next.startup && next.startup.bay === d.bay;
+  next.storage[index].bay = bay;
+  if (wasStartup && next.startup) next.startup = { ...next.startup, bay };
   return next;
 }
 
@@ -187,39 +236,35 @@ export interface DiskPartition {
   powerpc_booter: boolean;
 }
 
-export interface StartupChoice {
-  bus: string;
-  unit: number;
-  partition?: number;
+export interface StartupChoice extends StartupDevice {
   label: string;
 }
 
 // The devices the startup record can name: hard disks and CD-ROM drives on
 // a bus whose record can name them.  A hard disk whose volumes are known
-// (`partitions`, by storage position) is one choice per volume, by name.
+// (`partitions`, by bay) is one choice per volume, by name.
 export function startupChoices(
   profile: MachineProfile,
   doc: ConfigDocument,
   partitions: Record<string, DiskPartition[]> = {},
 ): StartupChoice[] {
   return doc.storage
-    .filter((d) => storageBus(profile, d.bus)?.startup)
+    .filter((d) => locateBay(profile, d.bay)?.bus.startup)
     .flatMap((d) => {
-      const label = `${deviceTypeLabel(profile, d.bus, d.type)} · ${storageLabel(profile, d)}`;
+      const label = `${deviceLabel(profile, d)} · ${storageLabel(profile, d)}`;
       const parts = d.type === 'hd' ? (partitions[positionKey(d)] ?? []) : [];
-      if (parts.length === 0) return [{ bus: d.bus, unit: d.unit, label }];
+      if (parts.length === 0) return [{ bay: d.bay, label }];
       return parts.map((p) => ({
-        bus: d.bus,
-        unit: d.unit,
+        bay: d.bay,
         partition: p.partition,
         label: `${label} · ${p.name}`,
       }));
     });
 }
 
-// The key a startup choice is selected under: its position, and its
-// partition when it names one ("ata0:0:3").
-export function startupKey(s: { bus: string; unit: number; partition?: number }): string {
+// The key a startup choice is selected under: its bay, and its partition
+// when it names one ("<bay>:3").
+export function startupKey(s: StartupDevice): string {
   return s.partition ? `${positionKey(s)}:${s.partition}` : positionKey(s);
 }
 
@@ -246,33 +291,27 @@ export function settleStartupPartition(
     : defaultStartupPartition(parts);
   if (want === s.partition) return doc;
   const next = cloneDocument(doc);
-  next.startup = want
-    ? { bus: s.bus, unit: s.unit, partition: want }
-    : { bus: s.bus, unit: s.unit };
+  next.startup = want ? { bay: s.bay, partition: want } : { bay: s.bay };
   return next;
 }
 
 // A device's place as a sentence fragment: "SCSI ID 0", the bus named only
 // when the machine has several.
 export function storageLabel(profile: MachineProfile, d: StorageDevice): string {
-  const pos = positionLabel(profile, d.bus, d.unit);
+  const at = locateBay(profile, d.bay);
+  if (!at) return d.bay;
+  const pos = at.unit.short ?? at.unit.label;
   if (profile.storage.length < 2) return pos;
-  return `${storageBus(profile, d.bus)?.label ?? d.bus} ${pos}`;
+  return `${at.bus.label} ${pos}`;
 }
 
 // The first hard disk the startup record can name, else null ("no default").
-function firstStartupDevice(
-  profile: MachineProfile,
-  doc: ConfigDocument,
-): { bus: string; unit: number } | null {
-  const hd = doc.storage.find((d) => d.type === 'hd' && storageBus(profile, d.bus)?.startup);
-  return hd ? { bus: hd.bus, unit: hd.unit } : null;
+function firstStartupDevice(profile: MachineProfile, doc: ConfigDocument): StartupDevice | null {
+  const hd = doc.storage.find((d) => d.type === 'hd' && locateBay(profile, d.bay)?.bus.startup);
+  return hd ? { bay: hd.bay } : null;
 }
 
-export function setStartup(
-  doc: ConfigDocument,
-  startup: { bus: string; unit: number; partition?: number } | null,
-): ConfigDocument {
+export function setStartup(doc: ConfigDocument, startup: StartupDevice | null): ConfigDocument {
   const next = cloneDocument(doc);
   next.startup = startup;
   return next;
@@ -350,9 +389,10 @@ export function removeCard(
   next.cards = next.cards.filter((c) => c.slot !== slot);
   delete next.displays[slot];
   // A card's bus goes with the card, and the devices on it.
+  const onCard = (bay: string) => locateBay(profile, bay)?.bus.card_slot === slot;
   if (profile.storage.some((b) => b.card_slot === slot)) {
-    next.storage = next.storage.filter((d) => d.bus !== slot);
-    if (next.startup?.bus === slot) next.startup = firstStartupDevice(profile, next);
+    next.storage = next.storage.filter((d) => !onCard(d.bay));
+    if (next.startup && onCard(next.startup.bay)) next.startup = firstStartupDevice(profile, next);
   }
   if (wasConnected) {
     const first = displayDevices(profile, next)[0];
@@ -457,9 +497,16 @@ export function setMode(doc: ConfigDocument, device: string, mode: string): Conf
 
 // --- Before a boot -------------------------------------------------------
 
-// The key an image is chosen under: a storage position.
-export function positionKey(d: { bus: string; unit: number }): string {
-  return `${d.bus}:${d.unit}`;
+// A path as a piece of a DOM id: its runs of punctuation as one hyphen
+// ("machine.scsi.bus.device[0]" -> "machine-scsi-bus-device-0").
+export function domId(path: string): string {
+  return path.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+// The key an image is chosen under: a storage position, by its bay's path
+// (a floppy position's is its drive's path).
+export function positionKey(d: { bay: string }): string {
+  return d.bay;
 }
 
 // A hard disk with no image is dropped before the boot (D15) -- never a

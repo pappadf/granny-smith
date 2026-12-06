@@ -113,46 +113,67 @@ describe('URL configuration parameters', () => {
   });
 
   it('storage= replaces the list; the core picks the startup disk', () => {
-    const { config, warnings } = apply('pmg3dt', 'storage=ata0:0:hd,SCSI:3:cd');
+    const { config, warnings } = apply(
+      'pmg3dt',
+      'storage=machine.board.grackle.heathrow.ata.channel[0].device[0]:hd,machine.board.grackle.heathrow.scsi.bus.device[3]:CD',
+    );
     expect(warnings).toEqual([]);
     expect(config).toMatchObject({
       storage: [
-        { bus: 'ata0', unit: 0, type: 'hd' },
-        { bus: 'scsi', unit: 3, type: 'cd' },
+        { bay: 'machine.board.grackle.heathrow.ata.channel[0].device[0]', type: 'hd' },
+        { bay: 'machine.board.grackle.heathrow.scsi.bus.device[3]', type: 'cd' },
       ],
     });
     expect(config).not.toHaveProperty('startup');
   });
 
   it("storage= carries a CD-ROM drive's model on its type", () => {
-    const { config, warnings } = apply('pm9500', 'storage=scsi:3:cd@AppleCD1200i');
+    const { config, warnings } = apply(
+      'pm9500',
+      'storage=machine.board.pci_bridge[0].gc.scsi[1].bus.device[3]:cd@AppleCD1200i',
+    );
     expect(warnings).toEqual([]);
     expect(config).toMatchObject({
-      storage: [{ bus: 'scsi', unit: 3, type: 'cd', model: 'applecd1200i' }],
+      storage: [
+        {
+          bay: 'machine.board.pci_bridge[0].gc.scsi[1].bus.device[3]',
+          type: 'cd',
+          model: 'applecd1200i',
+        },
+      ],
     });
   });
 
   it('storage= takes the headless drive= separator too, and startup=', () => {
-    const { config } = apply('pmg3dt', 'storage=scsi:0:hd;scsi:1:hd&startup=scsi:1');
+    const { config } = apply(
+      'pmg3dt',
+      'storage=machine.board.grackle.heathrow.scsi.bus.device[0]:hd;machine.board.grackle.heathrow.scsi.bus.device[1]:hd&startup=machine.board.grackle.heathrow.scsi.bus.device[1]',
+    );
     expect(config).toMatchObject({
       storage: [
-        { bus: 'scsi', unit: 0, type: 'hd' },
-        { bus: 'scsi', unit: 1, type: 'hd' },
+        { bay: 'machine.board.grackle.heathrow.scsi.bus.device[0]', type: 'hd' },
+        { bay: 'machine.board.grackle.heathrow.scsi.bus.device[1]', type: 'hd' },
       ],
-      startup: { bus: 'scsi', unit: 1 },
+      startup: { bay: 'machine.board.grackle.heathrow.scsi.bus.device[1]' },
     });
     expect((apply('pmg3dt', 'startup=none').config as { startup: unknown }).startup).toBeNull();
     expect(
-      (apply('pmg3dt', 'storage=ata0:0:hd&startup=ata0:0:3').config as { startup: unknown })
-        .startup,
-    ).toEqual({ bus: 'ata0', unit: 0, partition: 3 });
+      (
+        apply(
+          'pmg3dt',
+          'storage=machine.board.grackle.heathrow.ata.channel[0].device[0]:hd&startup=machine.board.grackle.heathrow.ata.channel[0].device[0]:3',
+        ).config as { startup: unknown }
+      ).startup,
+    ).toEqual({ bay: 'machine.board.grackle.heathrow.ata.channel[0].device[0]', partition: 3 });
   });
 
   // S1018-56: the Plus's ROM boots the highest SCSI ID; it has no setting.
   it('startup= on a model with no startup device setting is reported and left out', () => {
-    expect(apply('plus', 'startup=scsi:0')).toEqual({
+    expect(apply('plus', 'startup=machine.scsi.bus.device[0]')).toEqual({
       config: null,
-      warnings: ['startup=scsi:0: Macintosh Plus has no startup device setting'],
+      warnings: [
+        'startup=machine.scsi.bus.device[0]: Macintosh Plus has no startup device setting',
+      ],
     });
     expect(apply('plus', 'startup=none')).toEqual({ config: null, warnings: [] });
   });
@@ -161,29 +182,38 @@ describe('URL configuration parameters', () => {
     const p = profile('pm9500');
     p.storage.push({
       ...p.storage[0],
-      id: 'pci_2',
+      path: 'machine.pci_2.bus',
       label: 'SCSI card in PCI slot 2',
+      units: [{ unit: 0, bay: 'machine.pci_2.bus.device[0]', label: 'ID 0' }],
       card_slot: 'pci_2',
     });
-    const settings = parseUrlMediaParams(new URLSearchParams('storage=pci_2:0:hd')).settings;
+    const settings = parseUrlMediaParams(
+      new URLSearchParams('storage=machine.pci_2.bus.device[0]:hd'),
+    ).settings;
     const { config, warnings } = applyUrlConfig(p, null, settings);
     expect(warnings).toEqual([]);
-    expect(config).toMatchObject({ storage: [{ bus: 'pci_2', unit: 0, type: 'hd' }] });
+    expect(config).toMatchObject({ storage: [{ bay: 'machine.pci_2.bus.device[0]', type: 'hd' }] });
   });
 
   it('a storage= the model cannot take is reported and left out', () => {
-    expect(apply('pmg3dt', 'storage=ide9:0:hd')).toEqual({
+    // A bus id and a unit name no bay: the old spelling is refused.
+    expect(apply('pmg3dt', 'storage=scsi:0:hd')).toEqual({
       config: null,
-      warnings: ["storage=ide9:0:hd: Power Macintosh G3 Desktop's buses are scsi, ata0, ata1"],
+      warnings: ['storage=scsi:0:hd: scsi:0:hd is not <bay>:<type>'],
     });
-    expect(apply('pmg3dt', 'storage=scsi:0:tape').warnings).toEqual([
-      'storage=scsi:0:tape: scsi takes hd, cd',
-    ]);
-    expect(apply('pmg3dt', 'storage=scsi-0-hd').warnings).toEqual([
-      'storage=scsi-0-hd: scsi-0-hd is not <bus>:<unit>:<type>',
+    expect(apply('pmg3dt', 'storage=machine.ide9.device[0]:hd')).toEqual({
+      config: null,
+      warnings: [
+        'storage=machine.ide9.device[0]:hd: Power Macintosh G3 Desktop has no bay machine.ide9.device[0]',
+      ],
+    });
+    expect(
+      apply('pmg3dt', 'storage=machine.board.grackle.heathrow.scsi.bus.device[0]:tape').warnings,
+    ).toEqual([
+      'storage=machine.board.grackle.heathrow.scsi.bus.device[0]:tape: SCSI takes hd, cd',
     ]);
     expect(apply('pmg3dt', 'startup=scsi').warnings).toEqual([
-      'startup=scsi: a startup device is <bus>:<unit>[:<partition>], or none',
+      'startup=scsi: a startup device is <bay>[:<partition>], or none',
     ]);
   });
 

@@ -23,8 +23,17 @@ function q700(): void {
   bridge.reply('catalog.profile', {
     id: 'q700',
     name: 'Macintosh Quadra 700',
-    floppies: [{ id: 'fd0', label: 'Internal floppy drive', types: [], default: 'hd' }],
-    storage: [{ id: 'scsi', label: 'SCSI', kind: 'scsi', units: [{ unit: 0, label: 'ID 0' }] }],
+    floppies: [
+      { path: 'machine.floppy.drive[0]', label: 'Internal floppy drive', types: [], default: 'hd' },
+    ],
+    storage: [
+      {
+        path: 'machine.scsi.bus',
+        label: 'SCSI',
+        kind: 'scsi',
+        units: [{ unit: 0, bay: 'machine.scsi.bus.device[0]', label: 'ID 0' }],
+      },
+    ],
   });
 }
 
@@ -69,7 +78,7 @@ describe('bus/media: one attach helper over the core verbs', () => {
       },
     ]);
     bridge.reply('machine.scsi.bus.device[0].insert', true);
-    const r = await attachMedia('scsi', 0, '/opfs/images/hd/a.img');
+    const r = await attachMedia('machine.scsi.bus.device[0]', '/opfs/images/hd/a.img');
     expect(bridge.calls.at(-1)).toEqual({
       path: 'machine.scsi.bus.device[0].insert',
       args: ['/opfs/images/hd/a.img'],
@@ -109,7 +118,7 @@ describe('bus/media: one attach helper over the core verbs', () => {
       {
         bay: 'machine.scsi[0].bus.device[3]',
         role: 'scsi_device',
-        type: 'cdrom',
+        type: 'cd',
         unit: 3,
         position: 'SCSI · ID 3',
         present: false,

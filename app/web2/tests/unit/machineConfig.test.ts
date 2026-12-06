@@ -8,14 +8,34 @@ import { urlConfig } from '@/bus/urlMedia';
 
 const profile = (id: string) => tree(id) as unknown as MachineProfile;
 
+// The buses the trees name, by their paths, and a unit's bay on one.
+const SCSI = 'machine.scsi.bus';
+const ATA0 = 'machine.board.grackle.heathrow.ata.channel[0]';
+const bay = (bus: string, unit: number) => `${bus}.device[${unit}]`;
+
 // The Quadra 900's two SCSI connectors are one bus: one ID space.
+const Q900_INT = 'machine.scsi[0].bus';
+const Q900_EXT = 'machine.scsi[1].bus';
 function q900(): MachineProfile {
   const p = profile('iix');
-  const units = [0, 1, 2, 3, 4, 5, 6].map((u) => ({ unit: u, label: `ID ${u}` }));
+  const units = (bus: string) =>
+    [0, 1, 2, 3, 4, 5, 6].map((u) => ({ unit: u, bay: bay(bus, u), label: `ID ${u}` }));
   p.storage = [
-    { ...p.storage[0], id: 'scsi', shares_units_with: ['scsi2'] },
-    { ...p.storage[0], id: 'scsi2', label: 'External SCSI', units, startup: false, bays: [] },
+    { ...p.storage[0], path: Q900_INT, units: units(Q900_INT), shares_units_with: [Q900_EXT] },
+    {
+      ...p.storage[0],
+      path: Q900_EXT,
+      label: 'External SCSI',
+      units: units(Q900_EXT),
+      startup: false,
+      bays: [],
+    },
   ];
+  p.defaults.storage = [
+    { bay: bay(Q900_INT, 0), type: 'hd' },
+    { bay: bay(Q900_INT, 3), type: 'cd' },
+  ];
+  p.defaults.startup = { bay: bay(Q900_INT, 0) };
   return p;
 }
 
@@ -23,28 +43,28 @@ describe('storage', () => {
   it('a unit taken on one connector is taken on the other', () => {
     const p = q900();
     const doc = mc.defaultDocument(p); // scsi 0 hd, scsi 3 cd
-    expect(mc.freeUnits(p, doc, 'scsi2').map((u) => u.unit)).toEqual([1, 2, 4, 5, 6]);
+    expect(mc.freeUnits(p, doc, Q900_EXT).map((u) => u.unit)).toEqual([1, 2, 4, 5, 6]);
   });
 
   it('a new device goes where the default configuration puts its type, else a bay, else the lowest', () => {
     const p = profile('plus');
     let doc = mc.defaultDocument(p);
-    expect(mc.defaultUnit(p, doc, 'scsi', 'hd')).toBe(1);
+    expect(mc.defaultUnit(p, doc, SCSI, 'hd')).toBe(1);
     doc = mc.removeDevice(p, doc, 0);
-    expect(mc.defaultUnit(p, doc, 'scsi', 'hd')).toBe(0);
+    expect(mc.defaultUnit(p, doc, SCSI, 'hd')).toBe(0);
   });
 
   it('removing or moving the startup device carries the startup choice', () => {
     const p = profile('iix');
-    let doc = mc.addDevice(p, mc.defaultDocument(p), 'scsi', 'hd', 4);
-    doc = mc.setDeviceUnit(doc, 0, 2);
-    expect(doc.startup).toEqual({ bus: 'scsi', unit: 2 });
+    let doc = mc.addDevice(p, mc.defaultDocument(p), SCSI, 'hd', 4);
+    doc = mc.setDeviceUnit(p, doc, 0, 2);
+    expect(doc.startup).toEqual({ bay: bay(SCSI, 2) });
     doc = mc.removeDevice(p, doc, 0);
-    expect(doc.startup).toEqual({ bus: 'scsi', unit: 4 });
+    expect(doc.startup).toEqual({ bay: bay(SCSI, 4) });
     doc = mc.removeDevice(
       p,
       doc,
-      doc.storage.findIndex((d) => d.unit === 4),
+      doc.storage.findIndex((d) => d.bay === bay(SCSI, 4)),
     );
     expect(doc.startup).toBeNull();
   });
@@ -52,37 +72,40 @@ describe('storage', () => {
   // S1018-56: the Plus's ROM boots the highest SCSI ID.
   it('a model with no startup record has no startup device or choices', () => {
     const p = profile('plus');
-    const doc = mc.addDevice(p, mc.defaultDocument(p), 'scsi', 'hd', 4);
+    const doc = mc.addDevice(p, mc.defaultDocument(p), SCSI, 'hd', 4);
     expect(doc.startup).toBeNull();
     expect(mc.startupChoices(p, doc)).toEqual([]);
   });
 
   it('the startup list holds only devices on a bus whose record can name them', () => {
     const p = q900();
-    const doc = mc.addDevice(p, mc.defaultDocument(p), 'scsi2', 'hd');
-    expect(mc.startupChoices(p, doc).map((s) => s.bus)).toEqual(['scsi', 'scsi']);
+    const doc = mc.addDevice(p, mc.defaultDocument(p), Q900_EXT, 'hd');
+    expect(mc.startupChoices(p, doc).map((s) => mc.deviceBus(p, s))).toEqual([Q900_INT, Q900_INT]);
   });
 
   it('a disk whose volumes are known is one startup choice per volume, by name', () => {
     const p = profile('pmg3dt');
-    const doc = mc.addDevice(p, mc.defaultDocument(p), 'ata0', 'hd');
+    const doc = mc.addDevice(p, mc.defaultDocument(p), ATA0, 'hd');
     const volumes = {
-      'ata0:0': [
+      [bay(ATA0, 0)]: [
         { partition: 3, name: 'Macintosh HD', filesystem: 'HFS+', powerpc_booter: true },
         { partition: 4, name: 'Data', filesystem: 'HFS', powerpc_booter: false },
       ],
     };
-    const choices = mc.startupChoices(p, doc, volumes).filter((s) => s.bus === 'ata0');
-    expect(choices.map((s) => mc.startupKey(s))).toEqual(['ata0:0:3', 'ata0:0:4']);
+    const choices = mc.startupChoices(p, doc, volumes).filter((s) => mc.deviceBus(p, s) === ATA0);
+    expect(choices.map((s) => mc.startupKey(s))).toEqual([
+      `${bay(ATA0, 0)}:3`,
+      `${bay(ATA0, 0)}:4`,
+    ]);
     expect(choices[0].label).toMatch(/· Macintosh HD$/);
   });
 
   it('the startup partition follows the disk: its Mac OS X volume, else its first', () => {
     const p = profile('pmg3dt');
-    let doc = mc.addDevice(p, mc.defaultDocument(p), 'ata0', 'hd');
-    doc = mc.setStartup(doc, { bus: 'ata0', unit: 0 });
+    let doc = mc.addDevice(p, mc.defaultDocument(p), ATA0, 'hd');
+    doc = mc.setStartup(doc, { bay: bay(ATA0, 0) });
     const vols = (booter: number) => ({
-      'ata0:0': [3, 4].map((n) => ({
+      [bay(ATA0, 0)]: [3, 4].map((n) => ({
         partition: n,
         name: `V${n}`,
         filesystem: 'HFS+',
@@ -92,17 +115,16 @@ describe('storage', () => {
     // Not looked at yet: the document stands.
     expect(mc.settleStartupPartition(doc, {})).toBe(doc);
     doc = mc.settleStartupPartition(doc, vols(4));
-    expect(doc.startup).toEqual({ bus: 'ata0', unit: 0, partition: 4 });
+    expect(doc.startup).toEqual({ bay: bay(ATA0, 0), partition: 4 });
     // A chosen volume the disk has stays chosen.
-    doc = mc.setStartup(doc, { bus: 'ata0', unit: 0, partition: 3 });
+    doc = mc.setStartup(doc, { bay: bay(ATA0, 0), partition: 3 });
     expect(mc.settleStartupPartition(doc, vols(4))).toBe(doc);
     // Another image, with no volume there: the disk's default again.
-    doc = mc.setStartup(doc, { bus: 'ata0', unit: 0, partition: 9 });
+    doc = mc.setStartup(doc, { bay: bay(ATA0, 0), partition: 9 });
     expect(mc.settleStartupPartition(doc, vols(0)).startup?.partition).toBe(3);
     // A disk with no volumes names none.
-    expect(mc.settleStartupPartition(doc, { 'ata0:0': [] }).startup).toEqual({
-      bus: 'ata0',
-      unit: 0,
+    expect(mc.settleStartupPartition(doc, { [bay(ATA0, 0)]: [] }).startup).toEqual({
+      bay: bay(ATA0, 0),
     });
   });
 
@@ -117,8 +139,8 @@ describe('storage', () => {
   it('hard disks with no image are dropped; a CD-ROM drive stays', () => {
     const p = profile('plus');
     const { doc, dropped } = mc.dropImagelessDisks(p, mc.defaultDocument(p), {});
-    expect(dropped).toEqual([{ bus: 'scsi', unit: 0, type: 'hd' }]);
-    expect(doc.storage).toEqual([{ bus: 'scsi', unit: 3, type: 'cd' }]);
+    expect(dropped).toEqual([{ bay: bay(SCSI, 0), type: 'hd' }]);
+    expect(doc.storage).toEqual([{ bay: bay(SCSI, 3), type: 'cd' }]);
     expect(doc.startup).toBeNull();
   });
 });
@@ -152,7 +174,7 @@ describe('cards and displays', () => {
 
 describe('the URL’s config=', () => {
   it('round-trips a document as base64url', () => {
-    const doc = { model: 'iix', storage: [{ bus: 'scsi', unit: 0, type: 'hd' }], note: 'é+/' };
+    const doc = { model: 'iix', storage: [{ bay: bay(SCSI, 0), type: 'hd' }], note: 'é+/' };
     const enc = encodeConfigParam(doc);
     expect(enc).not.toMatch(/[+/=]/);
     expect(decodeConfigParam(enc)).toEqual(doc);
@@ -165,7 +187,10 @@ describe('the URL’s config=', () => {
     const doc = urlConfig(p, { config: null, floppies: [{ slot: 'fd1', url: 'a' }] }) as {
       floppies: Record<string, string>;
     };
-    expect(doc.floppies).toEqual({ fd0: 'hd', fd1: 'hd' });
+    expect(doc.floppies).toEqual({
+      'machine.floppy.drive[0]': 'hd',
+      'machine.floppy.drive[1]': 'hd',
+    });
     const given = { model: 'iix' };
     expect(urlConfig(p, { config: given, floppies: [{ slot: 'fd1', url: 'a' }] })).toBe(given);
   });
@@ -174,12 +199,19 @@ describe('the URL’s config=', () => {
 // A 9500 with the Symbios SCSI card on offer and the bus it brings in slot
 // pci_2, as catalog.profile describes a PCI card's bus: a storage bus whose
 // card_slot names the slot, and a card with scsi_bus.
+const CARD_BUS = 'machine.pci_2.bus';
+const MESH = 'machine.board.pci_bridge[0].gc.scsi[1].bus';
 function pm9500WithScsiCard(): MachineProfile {
   const p = profile('pm9500');
-  const units = [0, 1, 2, 3, 4, 5, 6].map((u) => ({ unit: u, label: `ID ${u}`, short: `ID ${u}` }));
+  const units = [0, 1, 2, 3, 4, 5, 6].map((u) => ({
+    unit: u,
+    bay: bay(CARD_BUS, u),
+    label: `ID ${u}`,
+    short: `ID ${u}`,
+  }));
   p.storage.push({
     ...p.storage[0],
-    id: 'pci_2',
+    path: CARD_BUS,
     label: 'SCSI card in PCI slot 2',
     units,
     reserved: [7],
@@ -206,22 +238,22 @@ describe('a PCI card that brings its own SCSI bus', () => {
   it('its bus is offered only while the card is in that slot', () => {
     const p = pm9500WithScsiCard();
     let doc = mc.defaultDocument(p);
-    expect(mc.visibleBuses(p, doc).map((b) => b.id)).toEqual(['scsi']);
+    expect(mc.visibleBuses(p, doc).map((b) => b.path)).toEqual([MESH]);
     doc = mc.addCard(p, doc, 'sym53c825', 'pci_1');
-    expect(mc.visibleBuses(p, doc).map((b) => b.id)).toEqual(['scsi']);
+    expect(mc.visibleBuses(p, doc).map((b) => b.path)).toEqual([MESH]);
     doc = mc.addCard(p, doc, 'sym53c825', 'pci_2');
-    expect(mc.visibleBuses(p, doc).map((b) => b.id)).toEqual(['scsi', 'pci_2']);
+    expect(mc.visibleBuses(p, doc).map((b) => b.path)).toEqual([MESH, CARD_BUS]);
   });
 
   it('removing the card takes its bus and the devices on it', () => {
     const p = pm9500WithScsiCard();
     let doc = mc.addCard(p, mc.defaultDocument(p), 'sym53c825', 'pci_2');
-    doc = mc.addDevice(p, doc, 'pci_2', 'hd', 0);
-    doc = mc.addDevice(p, doc, 'pci_2', 'cd', 3);
-    expect(doc.storage.filter((d) => d.bus === 'pci_2')).toHaveLength(2);
+    doc = mc.addDevice(p, doc, CARD_BUS, 'hd', 0);
+    doc = mc.addDevice(p, doc, CARD_BUS, 'cd', 3);
+    expect(doc.storage.filter((d) => mc.deviceBus(p, d) === CARD_BUS)).toHaveLength(2);
     doc = mc.removeCard(p, doc, 'pci_2');
-    expect(doc.storage.filter((d) => d.bus === 'pci_2')).toEqual([]);
-    expect(mc.visibleBuses(p, doc).map((b) => b.id)).toEqual(['scsi']);
+    expect(doc.storage.filter((d) => mc.deviceBus(p, d) === CARD_BUS)).toEqual([]);
+    expect(mc.visibleBuses(p, doc).map((b) => b.path)).toEqual([MESH]);
   });
 
   it('a card without a bus leaves the storage alone when it goes', () => {

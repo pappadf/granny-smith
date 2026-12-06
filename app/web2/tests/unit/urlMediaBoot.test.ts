@@ -26,13 +26,29 @@ vi.mock('@/bus/boot', () => ({
 vi.mock('@/bus/profile', () => ({
   getProfile: vi.fn(async () => ({
     floppies: [
-      { id: 'fd0', label: 'Internal floppy drive', types: [{ id: '800k' }], default: '800k' },
-      { id: 'fd1', label: 'External floppy drive', types: [{ id: '800k' }], default: '800k' },
+      {
+        path: 'machine.floppy.drive[0]',
+        label: 'Internal floppy drive',
+        types: [{ id: '800k' }],
+        default: '800k',
+      },
+      {
+        path: 'machine.floppy.drive[1]',
+        label: 'External floppy drive',
+        types: [{ id: '800k' }],
+        default: '800k',
+      },
     ],
-    storage: [{ id: 'scsi', blank_disks: [] }],
+    storage: [
+      {
+        path: 'machine.scsi.bus',
+        blank_disks: [],
+        units: [{ unit: 0, bay: 'machine.scsi.bus.device[0]', label: 'ID 0' }],
+      },
+    ],
     defaults: {
-      floppies: { fd0: '800k', fd1: '800k' },
-      storage: [{ bus: 'scsi', unit: 0, type: 'hd' }],
+      floppies: { 'machine.floppy.drive[0]': '800k', 'machine.floppy.drive[1]': '800k' },
+      storage: [{ bay: 'machine.scsi.bus.device[0]', type: 'hd' }],
     },
   })),
 }));
@@ -470,10 +486,18 @@ describe('URL media: blank: creates a blank disk, reused on reload', () => {
   async function scsiProfile(): Promise<void> {
     const profile = await import('@/bus/profile');
     vi.mocked(profile.getProfile).mockResolvedValueOnce({
-      floppies: [{ id: 'fd0', label: 'Internal', types: [{ id: '800k' }], default: '800k' }],
+      floppies: [
+        {
+          path: 'machine.floppy.drive[0]',
+          label: 'Internal',
+          types: [{ id: '800k' }],
+          default: '800k',
+        },
+      ],
       storage: [
         {
-          id: 'scsi',
+          path: 'machine.scsi.bus',
+          units: [{ unit: 0, bay: 'machine.scsi.bus.device[0]', label: 'ID 0' }],
           blank_disks: [
             {
               label: '20 MB',
@@ -485,7 +509,10 @@ describe('URL media: blank: creates a blank disk, reused on reload', () => {
           ],
         },
       ],
-      defaults: { floppies: { fd0: '800k' }, storage: [{ bus: 'scsi', unit: 0, type: 'hd' }] },
+      defaults: {
+        floppies: { 'machine.floppy.drive[0]': '800k' },
+        storage: [{ bay: 'machine.scsi.bus.device[0]', type: 'hd' }],
+      },
     } as never);
   }
   // files.create: a small file, or the core's refusal of a hard disk's spec.
@@ -600,7 +627,11 @@ describe("URL media: cd= is the configuration's CD-ROM drive", () => {
           ]
         : [],
     );
-    const config = btoa(JSON.stringify({ storage: [{ bus: 'ata1', unit: 0, type: 'cd' }] }))
+    const config = btoa(
+      JSON.stringify({
+        storage: [{ bay: 'machine.board.grackle.heathrow.ata.channel[1].device[0]', type: 'cd' }],
+      }),
+    )
       .replace(/\+/g, '-')
       .replace(/\//g, '_')
       .replace(/=+$/, '');
@@ -619,7 +650,9 @@ describe("URL media: cd= is the configuration's CD-ROM drive", () => {
     served['disc.iso'] = DISC;
     // The G3's tree, its secondary ATA bus taking a CD-ROM drive.
     const g3 = tree('pmg3dt') as unknown as MachineProfile;
-    g3.storage.find((b) => b.id === 'ata1')!.accepts.push({ id: 'cd', label: 'CD-ROM drive' });
+    g3.storage
+      .find((b) => b.path === 'machine.board.grackle.heathrow.ata.channel[1]')!
+      .accepts.push({ id: 'cd', label: 'CD-ROM drive' });
     const profile = await import('@/bus/profile');
     vi.mocked(profile.getProfile).mockResolvedValueOnce(g3);
     vi.mocked(media.machineDevices).mockImplementation(async (type) =>
@@ -636,7 +669,11 @@ describe("URL media: cd= is the configuration's CD-ROM drive", () => {
         : [],
     );
     expect(
-      await processUrlMedia(new URLSearchParams('rom=plus.rom&cd=disc.iso&storage=ata1:0:cd')),
+      await processUrlMedia(
+        new URLSearchParams(
+          'rom=plus.rom&cd=disc.iso&storage=machine.board.grackle.heathrow.ata.channel[1].device[0]:cd',
+        ),
+      ),
     ).toBe(true);
     expect(media.attachCdrom).not.toHaveBeenCalled();
     expect(media.mountImage).toHaveBeenCalledWith(

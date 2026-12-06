@@ -23,10 +23,12 @@
 // - mode=<W>x<H>x<D> (or <W>x<H>, the deepest mode at that size): the
 //   startup video mode.  Without monitor=, the device's monitors are searched
 //   for it, the plugged-in one first.
-// - storage=<bus>:<unit>:<type>[,…]: the whole storage list, as the
-//   headless drive= spells an entry (`storage=ata0:0:hd,ata1:0:cd`); a SCSI
-//   CD-ROM drive may name its model (`scsi:3:cd@applecd600i`).
-// - startup=<bus>:<unit>[:<partition>] (or `none`): the startup device, and
+// - storage=<bay>:<type>[,…]: the whole storage list, each device by its
+//   bay's path, as the headless drive= spells an entry
+//   (`storage=machine.board.grackle.heathrow.ata.channel[0].device[0]:hd`);
+//   a SCSI CD-ROM drive may name its model
+//   (`machine.scsi.bus.device[3]:cd@applecd600i`).
+// - startup=<bay>[:<partition>] (or `none`): the startup device, and
 //   on a machine whose firmware boots a partition (the G3) the volume's
 //   partition number on that disk (files.identify's volumes).  Without it, a
 //   storage= boots from its first hard disk, as the core picks.  A model
@@ -40,7 +42,13 @@
 // A parameter that names nothing in the tree, or a value it does not offer,
 // is reported and left out: the machine boots without that edit.
 
-import type { ConfigDocument, ConfigOption, MachineProfile, StorageDevice } from '@/bus/profile';
+import type {
+  ConfigDocument,
+  ConfigOption,
+  MachineProfile,
+  StartupDevice,
+  StorageDevice,
+} from '@/bus/profile';
 import * as mc from './machineConfig';
 
 // Names the page reads for something else: the media and boot parameters
@@ -146,39 +154,36 @@ function optionValueId(option: ConfigOption, value: string): string | null {
   return byLabel ? byLabel.id : null;
 }
 
-// storage=: "<bus>:<unit>:<type>" entries, separated by commas (or by
-// semicolons, as the headless drive= separates them); a type "cd@<model>"
-// names a CD-ROM drive's model.  Returns the list, or why it is not one; the
-// core checks the units, their sharing and the model.
+// storage=: "<bay>:<type>" entries, the bay by its path as the tree's units
+// list it, separated by commas (or by semicolons, as the headless drive=
+// separates them); a type "cd@<model>" names a CD-ROM drive's model.
+// Returns the list, or why it is not one; the core checks the units, their
+// sharing and the model.
 function parseStorage(profile: MachineProfile, s: string): StorageDevice[] | string {
   const out: StorageDevice[] = [];
   for (const raw of s.split(/[,;]/)) {
     const e = raw.trim();
     if (!e) continue;
-    const m = /^([^:\s]+):(\d+):([^:@\s]+)(?:@([^:\s]+))?$/.exec(e);
-    if (!m) return `${e} is not <bus>:<unit>:<type>`;
-    const bus = profile.storage.find((b) => b.id.toLowerCase() === m[1].toLowerCase());
-    if (!bus) return `${profile.name}'s buses are ${profile.storage.map((b) => b.id).join(', ')}`;
-    const type = bus.accepts.find((a) => a.id.toLowerCase() === m[3].toLowerCase());
-    if (!type) return `${bus.id} takes ${bus.accepts.map((a) => a.id).join(', ')}`;
-    const device: StorageDevice = { bus: bus.id, unit: Number(m[2]), type: type.id };
-    if (m[4]) device.model = m[4].toLowerCase(); // the core checks the drive model exists
+    const m = /^([^:\s]+):([^:@\s]+)(?:@([^:\s]+))?$/.exec(e);
+    if (!m) return `${e} is not <bay>:<type>`;
+    const at = mc.locateBay(profile, m[1]);
+    if (!at) return `${profile.name} has no bay ${m[1]}`;
+    const type = at.bus.accepts.find((a) => a.id.toLowerCase() === m[2].toLowerCase());
+    if (!type) return `${at.bus.label} takes ${at.bus.accepts.map((a) => a.id).join(', ')}`;
+    const device: StorageDevice = { bay: at.unit.bay, type: type.id };
+    if (m[3]) device.model = m[3].toLowerCase(); // the core checks the drive model exists
     out.push(device);
   }
   return out;
 }
 
-// startup=: "<bus>:<unit>[:<partition>]", or "none" for no startup device;
-// undefined when it is neither.
-function parseStartup(
-  s: string,
-): { bus: string; unit: number; partition?: number } | null | undefined {
+// startup=: "<bay>[:<partition>]", a bay of the tree, or "none" for no
+// startup device; undefined when it is neither.
+function parseStartup(profile: MachineProfile, s: string): StartupDevice | null | undefined {
   if (s.trim().toLowerCase() === 'none') return null;
-  const m = /^\s*([^:\s]+):(\d+)(?::(\d+))?\s*$/.exec(s);
-  if (!m) return undefined;
-  return m[3] === undefined
-    ? { bus: m[1], unit: Number(m[2]) }
-    : { bus: m[1], unit: Number(m[2]), partition: Number(m[3]) };
+  const m = /^\s*([^:\s]+)(?::(\d+))?\s*$/.exec(s);
+  if (!m || !mc.locateBay(profile, m[1])) return undefined;
+  return m[2] === undefined ? { bay: m[1] } : { bay: m[1], partition: Number(m[2]) };
 }
 
 // "1152x870x8" → [1152, 870, 8]; "1152x870" → [1152, 870, null]; else null.
@@ -272,11 +277,9 @@ export function applyUrlConfig(
     }
   }
   if (params.startup !== null) {
-    const parsed = parseStartup(params.startup);
+    const parsed = parseStartup(profile, params.startup);
     if (parsed === undefined)
-      warnings.push(
-        `startup=${params.startup}: a startup device is <bus>:<unit>[:<partition>], or none`,
-      );
+      warnings.push(`startup=${params.startup}: a startup device is <bay>[:<partition>], or none`);
     else if (!profile.storage.some((b) => b.startup)) {
       // No startup-device setting (the Plus's ROM boots the highest SCSI
       // ID): nothing to set, and the core would ignore it.
