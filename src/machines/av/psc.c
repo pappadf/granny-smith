@@ -26,12 +26,15 @@
 
 #include "checkpoint.h"
 #include "cpu.h"
+#include "dma_mem.h" // dma_mem_port_physical
 #include "irq_controller.h"
 #include "log.h"
 #include "machine.h"
+#include "machine_build.h"
 #include "object.h"
 #include "object_order.h"
 #include "scheduler.h"
+#include "sound_surface.h"
 #include "system.h"
 #include "via.h" // via_setclr
 
@@ -832,7 +835,46 @@ static const member_t psc_members[] = {
          {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = psc_attr_sint_active, .set = NULL}                              },
 };
 
-static const class_desc_t psc_class = {
+// The PSC's block: interrupt state and the seven DMA channels.
+static void psc_life_save(void *self, checkpoint_t *cp) {
+    av_psc_checkpoint(self, cp);
+}
+static void psc_life_load(void *self, checkpoint_t *cp) {
+    av_psc_load(self, cp);
+}
+static const object_life_t psc_life = {.save = psc_life_save, .load = psc_life_load};
+
+// Built by the engine (machine_build.h): the PSC with its sound engine, the
+// Singer codec's frame engine, as its child `sound`.  Its DMA reaches guest
+// memory through the shared physical-memory pair.
+static void psc_build_children(const void *params, struct object_emit *e) {
+    (void)params;
+    object_emit_with(e, "sound", sound_class_named("psc_sound"), &av_singer_build_ops, 0, NULL);
+}
+static void *psc_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    av_psc_t *psc = av_psc_init(cfg);
+    if (psc)
+        av_psc_set_memory_port(psc, &dma_mem_port_physical);
+    return psc;
+}
+// The sound engine plays the PSC's sound registers.
+static void psc_build_connect(struct object *self, config_t *cfg) {
+    av_singer_set_psc(machine_built_child(cfg, self, "sound"), machine_built_state(cfg, self));
+}
+static void psc_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    av_psc_delete(state);
+}
+static const object_build_ops_t psc_build = {.children = psc_build_children,
+                                             .construct = psc_build_construct,
+                                             .connect = psc_build_connect,
+                                             .destroy = psc_build_destroy};
+
+const class_desc_t av_psc_class = {
+    .build = &psc_build,
+    .life = &psc_life,
     .name = "psc",
     .doc = "PSC, the Quadra AV DMA and interrupt controller: interrupt state",
     .members = psc_members,
@@ -875,7 +917,7 @@ av_psc_t *av_psc_init(config_t *cfg) {
     if (!psc)
         return NULL;
     psc->cfg = cfg;
-    psc->object = object_attach_new(machine_object(), &psc_class, psc, "psc", NULL, OBJ_ORDER_IO_CONTROLLER);
+    psc->object = object_attach_new(machine_object(), &av_psc_class, psc, "psc", NULL, OBJ_ORDER_IO_CONTROLLER);
     return psc;
 }
 

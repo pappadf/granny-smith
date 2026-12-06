@@ -36,6 +36,17 @@ typedef struct av_singer av_singer_t;
 // === Lifecycle ==============================================================
 
 av_singer_t *av_singer_init(config_t *cfg);
+
+// The Singer frame engine as the build engine makes it (machine_build.h): the
+// PSC's child `sound`, a node of sound_class_named("psc_sound"), with the
+// audio input under it.
+struct object_build_ops;
+extern const struct object_build_ops av_singer_build_ops;
+
+// Connect the frame engine to the PSC whose sound registers it plays (the
+// PSC's connect: it is the PSC's child).
+struct av_psc;
+void av_singer_set_psc(av_singer_t *s, struct av_psc *psc);
 // Load a saved Singer over one as built (av_singer_checkpoint's block).
 void av_singer_load(av_singer_t *s, checkpoint_t *cp);
 void av_singer_delete(av_singer_t *s);

@@ -87,7 +87,7 @@ struct av_vdc {
     struct object *object; // the machine.videoin node
 };
 
-static const class_desc_t videoin_class;
+const class_desc_t av_videoin_class;
 
 static void vdc_field_event(void *source, uint64_t data);
 
@@ -514,7 +514,28 @@ static const member_t videoin_members[] = {
      .method = {.args = videoin_load_args, .nargs = 1, .result = VK_NONE, .fn = videoin_method_load}},
 };
 
-static const class_desc_t videoin_class = {
+// The digitizer's block, and the build engine's construction of it (machine_build.h).
+static void vdc_life_save(void *self, checkpoint_t *cp) {
+    av_vdc_checkpoint(self, cp);
+}
+static void vdc_life_load(void *self, checkpoint_t *cp) {
+    av_vdc_load(self, cp);
+}
+static const object_life_t vdc_life = {.save = vdc_life_save, .load = vdc_life_load};
+static void *vdc_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    return av_vdc_init(cfg);
+}
+static void vdc_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    av_vdc_delete(state);
+}
+static const object_build_ops_t vdc_build = {.construct = vdc_build_construct, .destroy = vdc_build_destroy};
+
+const class_desc_t av_videoin_class = {
+    .build = &vdc_build,
+    .life = &vdc_life,
     .name = "av_digitizer",
     .doc = "The video input: a source image or pattern, and captured fields",
     .members = videoin_members,
@@ -544,11 +565,10 @@ av_vdc_t *av_vdc_init(config_t *cfg) {
     // the checkpointed queue's.
     scheduler_new_cpu_event(cfg->scheduler, &vdc_field_event, vdc, 0, 0, (uint64_t)AV_VDC_FIELD_NS);
 
-    vdc->object = object_new(&videoin_class, vdc, "videoin");
+    vdc->object = object_claim(&av_videoin_class, vdc, "videoin", machine_object());
     if (vdc->object) {
         object_set_label(vdc->object, "Video In");
         object_set_order(vdc->object, OBJ_ORDER_VIDEO_IN);
-        object_attach(machine_object(), vdc->object);
     }
 
     platform_video_in_state(vdc->clock_on);

@@ -69,6 +69,8 @@ struct av_enet {
     // and the pending transfers are scheduler events) ---
     config_t *cfg;
     mace_t *mace;
+    av_psc_t *psc; // its DMA channels and level-3 source (av_enet_connect)
+    atalk_conn_t *atalk; // the AAUI port's cable to the AppleTalk network (av_enet_connect)
 };
 
 static inline av_state_t *av_st(config_t *cfg) {
@@ -80,7 +82,7 @@ static inline av_enet_t *enet_of(config_t *cfg) {
 }
 
 static av_psc_t *psc_of(av_enet_t *e) {
-    return av_st(e->cfg)->psc;
+    return e->psc;
 }
 
 // ============================================================
@@ -182,8 +184,8 @@ static void enet_irq(void *ctx, bool level) {
 // Ethernet port.
 static void enet_wire_tx(void *ctx, const uint8_t *frame, int len) {
     av_enet_t *e = (av_enet_t *)ctx;
-    if (e->cfg->atalk)
-        atalk_conn_ether_input(e->cfg->atalk, frame, (size_t)len);
+    if (e->atalk)
+        atalk_conn_ether_input(e->atalk, frame, (size_t)len);
 }
 
 static void enet_rx_ready(void *ctx) {
@@ -259,10 +261,15 @@ av_enet_t *av_enet_init(config_t *cfg) {
     // Registered at construction, before a checkpoint's event queue replays.
     scheduler_new_event_type(cfg->scheduler, "enet", e, "tx", &av_enet_tx_event);
     scheduler_new_event_type(cfg->scheduler, "enet", e, "rx", &av_enet_rx_event);
-    av_psc_set_enet_touch_hook(av_st(cfg)->psc, av_enet_dma_touch, cfg);
-    if (cfg->atalk)
-        atalk_conn_attach_ether(cfg->atalk, enet_wire_rx, e);
     return e;
+}
+
+void av_enet_connect(av_enet_t *e, av_psc_t *psc, atalk_conn_t *atalk) {
+    e->psc = psc;
+    av_psc_set_enet_touch_hook(psc, av_enet_dma_touch, e->cfg);
+    e->atalk = atalk;
+    if (atalk)
+        atalk_conn_attach_ether(atalk, enet_wire_rx, e);
 }
 
 // Load a saved MACE over one as built; its INT is re-driven to the PSC.
@@ -273,8 +280,8 @@ void av_enet_load(av_enet_t *e, checkpoint_t *cp) {
 void av_enet_delete(av_enet_t *e) {
     if (!e)
         return;
-    if (e->cfg->atalk)
-        atalk_conn_attach_ether(e->cfg->atalk, NULL, NULL);
+    if (e->atalk)
+        atalk_conn_attach_ether(e->atalk, NULL, NULL);
     if (e->cfg->scheduler)
         scheduler_forget_source(e->cfg->scheduler, e);
     mace_delete(e->mace);

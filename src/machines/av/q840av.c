@@ -37,7 +37,6 @@ static const av_board_t q840av_board = {
     .desc = &q840av_board_desc,
     .via1_output = av_via1_output,
     .via1_shift_out = av_via1_shift_out,
-    .build_devices = av_build_devices,
 };
 
 // The DSP3210 aux core (66.6667 MHz).

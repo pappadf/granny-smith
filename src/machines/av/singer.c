@@ -25,6 +25,8 @@
 #include "audio_out.h"
 #include "checkpoint.h"
 #include "log.h"
+#include "machine_build.h"
+#include "machine_checkpoint.h"
 #include "machine_profile.h"
 #include "mmu.h"
 #include "object.h"
@@ -110,6 +112,7 @@ struct av_singer {
 
     // --- pointers (not checkpointed) ---
     config_t *cfg;
+    av_psc_t *psc; // the PSC whose sound registers it plays (av_singer_set_psc)
     int16_t *stage; // staging buffer for one half-buffer (stereo)
     int16_t *wav; // loaded WAV, interleaved stereo at the codec rate
     struct object *object; // the machine.sound node
@@ -159,20 +162,17 @@ static const class_desc_t av_audioin_capture_class;
 
 static void singer_frame_event(void *source, uint64_t data);
 
-static inline av_state_t *singer_st(av_singer_t *s) {
-    return (av_state_t *)s->cfg->machine_context;
-}
-
 // Codec rate from sndComCtl bits 9-10 (24/32/48 kHz; 3 reserved → 48).
 static uint32_t singer_rate(av_singer_t *s) {
     static const uint32_t rates[4] = {24000, 32000, 48000, 48000};
-    return rates[(av_psc_snd_read16(singer_st(s)->psc, 0x00) >> 9) & 3];
+    // Before the PSC connects it, sndComCtl's power-on zero
+    return rates[s->psc ? (av_psc_snd_read16(s->psc, 0x00) >> 9) & 3 : 0];
 }
 
 // Half-buffer size in sample frames; the power-on default cadence is the
 // 240-frame (10 ms) value the shipped driver always programs.
 static uint32_t singer_size(av_singer_t *s) {
-    uint32_t n = av_psc_snd_read16(singer_st(s)->psc, 0x18);
+    uint32_t n = av_psc_snd_read16(s->psc, 0x18);
     if (n == 0)
         n = 240;
     if (n > SINGER_MAX_FRAMES)
@@ -196,7 +196,7 @@ static const uint32_t singer_adgain_x65536[16] = {
 // Stage the guest's output half-buffer with singerCtl attenuation/mute
 // applied — the capture sink then records exactly what the codec drives.
 static void singer_stage_output(av_singer_t *s, uint32_t base, uint32_t nframes) {
-    uint32_t ctl = av_psc_snd_read32(singer_st(s)->psc, 0x04); // singerCtl
+    uint32_t ctl = av_psc_snd_read32(s->psc, 0x04); // singerCtl
     uint32_t gl = audio_atten_1p5db_x65536[(ctl >> 8) & 15]; // pLeftAtten
     uint32_t gr = audio_atten_1p5db_x65536[(ctl >> 4) & 15]; // pRightAtten
     bool mute = (ctl & (1u << 22)) != 0;
@@ -571,7 +571,7 @@ static void singer_fill_input(av_singer_t *s, uint32_t base, uint32_t nframes) {
     // the source taps below: both of them report on the pre-gain signal, and
     // the advisory needs the ladder setting to predict clipping at the
     // converter.
-    uint32_t ctl = av_psc_snd_read32(singer_st(s)->psc, 0x04); // singerCtl
+    uint32_t ctl = av_psc_snd_read32(s->psc, 0x04); // singerCtl
     uint32_t agl = singer_adgain_x65536[(ctl >> 16) & 15]; // pLeftGain
     s->ain_adgain = agl;
     uint32_t agr = singer_adgain_x65536[(ctl >> 12) & 15]; // pRightGain
@@ -597,7 +597,7 @@ static void singer_fill_input(av_singer_t *s, uint32_t base, uint32_t nframes) {
         s->dbg_in_rate = singer_rate(s);
         s->dbg_in_ctl = ctl;
         LOG(2, "input engine: base $%08X %u frames @%u Hz singerCtl $%08X (adgain %.2fx) sndComCtl $%04X", base,
-            nframes, singer_rate(s), ctl, (double)agl / 65536.0, av_psc_snd_read16(singer_st(s)->psc, 0x00));
+            nframes, singer_rate(s), ctl, (double)agl / 65536.0, av_psc_snd_read16(s->psc, 0x00));
     }
     singer_ain_meter(s, nframes, singer_rate(s));
     for (uint32_t i = 0; i < nframes; i++) {
@@ -609,10 +609,10 @@ static void singer_fill_input(av_singer_t *s, uint32_t base, uint32_t nframes) {
 static void singer_frame_event(void *source, uint64_t data) {
     (void)data;
     av_singer_t *s = (av_singer_t *)source;
-    av_state_t *st = singer_st(s);
+    av_state_t *st = (av_state_t *)s->cfg->machine_context; // the DSP the frame ticks
     uint32_t rate = singer_rate(s);
     uint32_t size = singer_size(s);
-    uint16_t com = av_psc_snd_read16(st->psc, 0x00);
+    uint16_t com = av_psc_snd_read16(s->psc, 0x00);
 
     // The frame index this boundary begins (phase-locked to sndPhase).
     double now_ns = scheduler_time_ns(s->cfg->scheduler);
@@ -626,14 +626,14 @@ static void singer_frame_event(void *source, uint64_t data) {
     uint32_t half = (uint32_t)((frame + 1) & 1);
 
     if (com & SND_OUT_EN) {
-        uint32_t base = av_psc_snd_read32(st->psc, 0x14) + half * size * 4; // sndOutBase
+        uint32_t base = av_psc_snd_read32(s->psc, 0x14) + half * size * 4; // sndOutBase
         audio_out_ensure_rate(rate);
         singer_stage_output(s, base, size);
         audio_out_push(s->stage, (int)size, 7);
         s->frames += size; // sample frames, the unit machine.sound.frames is in
     }
     if (com & SND_IN_EN) {
-        uint32_t base = av_psc_snd_read32(st->psc, 0x10) + half * size * 4; // sndInBase
+        uint32_t base = av_psc_snd_read32(s->psc, 0x10) + half * size * 4; // sndInBase
         singer_fill_input(s, base, size);
     }
 
@@ -658,10 +658,10 @@ static void singer_frame_event(void *source, uint64_t data) {
         if (st->dsp && av_dsp_running(st->dsp) && av_dsp_ext1_pending(st->dsp)) {
             s->overruns++;
             LOG(1, "frame overrun (frame %llu)", (unsigned long long)frame);
-            av_psc_dsp_frame_overrun(st->psc);
+            av_psc_dsp_frame_overrun(s->psc);
         }
         // The host IFR bit and the DSP tick are the SAME gated tick.
-        av_psc_via2_latch(st->psc, AV_PSC_VIA2_SNDFRM);
+        av_psc_via2_latch(s->psc, AV_PSC_VIA2_SNDFRM);
         if (st->dsp)
             av_dsp_ext1_tick(st->dsp);
     }
@@ -1085,22 +1085,22 @@ static uint32_t av_snd_volume(void *ctx) {
     av_singer_t *s = (av_singer_t *)ctx;
     if (!s)
         return 0;
-    uint32_t ctl = av_psc_snd_read32(singer_st(s)->psc, 0x04);
+    uint32_t ctl = av_psc_snd_read32(s->psc, 0x04);
     return sound_volume_from_atten((ctl >> 8) & 15u); // pLeftAtten
 }
 static bool av_snd_muted(void *ctx) {
     av_singer_t *s = (av_singer_t *)ctx;
     if (!s)
         return true;
-    return (av_psc_snd_read32(singer_st(s)->psc, 0x04) & (1u << 22)) != 0; // pMute
+    return (av_psc_snd_read32(s->psc, 0x04) & (1u << 22)) != 0; // pMute
 }
 static bool av_snd_out_enabled(void *ctx) {
     av_singer_t *s = (av_singer_t *)ctx;
-    return s && (av_psc_snd_read16(singer_st(s)->psc, 0x00) & SND_OUT_EN);
+    return s && (av_psc_snd_read16(s->psc, 0x00) & SND_OUT_EN);
 }
 static bool av_snd_in_enabled(void *ctx) {
     av_singer_t *s = (av_singer_t *)ctx;
-    return s && (av_psc_snd_read16(singer_st(s)->psc, 0x00) & SND_IN_EN);
+    return s && (av_psc_snd_read16(s->psc, 0x00) & SND_IN_EN);
 }
 static uint64_t av_snd_frames(void *ctx) {
     av_singer_t *s = (av_singer_t *)ctx;
@@ -1163,7 +1163,7 @@ av_singer_t *av_singer_init(config_t *cfg) {
     if (s->ain_object) {
         object_set_label(s->ain_object, "Audio In");
         object_set_order(s->ain_object, OBJ_ORDER_AUDIO_IN);
-        object_attach(machine_object(), s->ain_object);
+        object_attach(s->object, s->ain_object); // machine.board.psc.sound.audioin
         s->ain_cap_object = object_new(&av_audioin_capture_class, s, "capture");
         if (s->ain_cap_object) {
             object_set_label(s->ain_cap_object, "Capture");
@@ -1237,3 +1237,25 @@ struct object *av_singer_object(av_singer_t *self) {
 struct object *av_singer_audioin_object(av_singer_t *self) {
     return self ? self->ain_object : NULL;
 }
+
+// Built by the engine (machine_build.h): the frame engine, its block keyed
+// by its node.
+MACHINE_PART_SAVE(av_singer_checkpoint, av_singer_t)
+MACHINE_PART_LOAD_EXTERN(av_singer, av_singer_load, av_singer_t)
+static void *singer_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    av_singer_t *s = av_singer_init(cfg);
+    if (s)
+        machine_part_node(cfg, machine_build_checkpoint(), self, av_singer_checkpoint_part, part_load_av_singer, s);
+    return s;
+}
+static void singer_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    av_singer_delete(state);
+}
+void av_singer_set_psc(av_singer_t *s, av_psc_t *psc) {
+    if (s)
+        s->psc = psc;
+}
+
+const object_build_ops_t av_singer_build_ops = {.construct = singer_build_construct, .destroy = singer_build_destroy};

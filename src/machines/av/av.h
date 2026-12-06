@@ -44,6 +44,8 @@
 #include <stdint.h>
 
 struct adb;
+struct floppy;
+struct scsi;
 struct av_civic;
 struct cuda;
 struct av_dsp;
@@ -133,18 +135,23 @@ typedef struct av_board {
     const av_board_desc_t *desc;
     void (*via1_output)(void *context, uint8_t port, uint8_t value);
     void (*via1_shift_out)(void *context, uint8_t byte);
-    int (*build_devices)(config_t *cfg, checkpoint_t *cp); // machine tail
 } av_board_t;
 
 // Unified AV-family machine state.
 typedef struct av_state {
+    // Typed pointers to the machine's devices (machine_build.h): the 68k core
+    // (VIA1 alone -- the PSC is the VIA2), the SCSI bus (its 53C96 is
+    // scsi96) and the floppy drive the New Age runs.
+    m68k_core_t core;
+    struct scsi *scsi;
+    struct floppy *floppy;
     struct cuda *cuda; // behavioral Cuda 2.37 model on VIA1's SR
     struct av_psc *psc; // DMA + interrupt controller (the platform's heart)
     struct av_dsp *dsp; // the DSP3210 aux core on the PSC reset latch
     struct av_singer *singer; // Singer codec + PSC sound frame engine
     struct av_civic *civic; // CIVIC frame buffer + Sebastian RAMDAC
     struct av_vdc *vdc; // video digitizer: DMSD + VDC models + frame engine
-    struct av_new_age *fdc; // New Age floppy controller (the drive is cfg->floppy)
+    struct av_new_age *fdc; // New Age floppy controller (machine.floppy.fdc; the drive is floppy)
     struct av_enet *enet; // built-in Ethernet: MACE + PSC channels 1/2 (enet.c)
     struct scsi_53c96 *scsi96; // NCR 53C96 inside Curio
 
@@ -180,10 +187,6 @@ extern const builtin_video_desc_t av_builtin_video_q660av;
 // AV I/O window table (exposed for the address-map unit test).
 extern const board_io_range_t av_io_ranges[];
 
-// Shared device construction for both leaves (the boards differ only in
-// their descriptor data).  Referenced from each leaf's av_board_t.
-int av_build_devices(config_t *cfg, checkpoint_t *cp);
-
 // Shared VIA1 callbacks (identical wiring on both boards): port-B output and
 // SR shift-out carry the Cuda handshake.
 void av_via1_output(void *context, uint8_t port, uint8_t value);
@@ -211,6 +214,11 @@ void av_new_age_load(av_new_age_t *fdc, checkpoint_t *cp);
 void av_new_age_delete(av_new_age_t *fdc);
 void av_new_age_checkpoint(av_new_age_t *fdc, checkpoint_t *cp);
 void av_new_age_reset(av_new_age_t *fdc); // the board's /RESET net
+// Connect the controller to the drive it runs.
+struct floppy;
+void av_new_age_attach(av_new_age_t *fdc, struct floppy *drive);
+// The FDC as the build engine makes it (machine_build.h): machine.floppy.fdc.
+extern const class_desc_t av_new_age_class;
 uint8_t av_new_age_read(config_t *cfg, uint32_t win_off, uint32_t addr);
 // The same register without popping the result FIFO (board_io_range_t.peek_fn).
 uint8_t av_new_age_peek(config_t *cfg, uint32_t win_off, uint32_t addr);

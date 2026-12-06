@@ -26,6 +26,10 @@ typedef struct av_dsp av_dsp_t;
 av_dsp_t *av_dsp_init(config_t *cfg);
 // Load a saved DSP over one as built (av_dsp_checkpoint's block).
 void av_dsp_load(av_dsp_t *d, checkpoint_t *cp);
+
+// The DSP3210 as the build engine makes it (machine_build.h): machine.dsp.
+struct class_desc;
+extern const struct class_desc av_dsp_class;
 void av_dsp_delete(av_dsp_t *dsp);
 void av_dsp_checkpoint(av_dsp_t *dsp, checkpoint_t *cp);
 

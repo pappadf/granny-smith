@@ -22,9 +22,14 @@ typedef struct av_enet av_enet_t;
 
 // === Lifecycle ==============================================================
 
-// Builds the core and its wiring (after the PSC); with `cp` the core's state
-// is read back.
+// Builds the core and its own wiring; the board connects it (av_enet_connect).
 av_enet_t *av_enet_init(config_t *cfg);
+
+// Connect the MACE: the PSC's DMA touch hook and the AAUI port's cable
+// (`atalk`, NULL: none).
+struct av_psc;
+struct atalk_conn;
+void av_enet_connect(av_enet_t *e, struct av_psc *psc, struct atalk_conn *atalk);
 // Load a saved MACE over one as built (av_enet_checkpoint's block).
 void av_enet_load(av_enet_t *e, checkpoint_t *cp);
 void av_enet_delete(av_enet_t *enet);

@@ -49,6 +49,12 @@ typedef struct av_vdc av_vdc_t;
 av_vdc_t *av_vdc_init(config_t *cfg);
 // Load a saved digitizer over one as built (av_vdc_checkpoint's block).
 void av_vdc_load(av_vdc_t *vdc, checkpoint_t *cp);
+
+// The digitizer as the build engine makes it (machine_build.h): an I2C
+// target of Cuda, machine.cuda.i2c.digitizer; the board attaches it to the
+// Cuda (av_vdc_attach_cuda).
+struct class_desc;
+extern const struct class_desc av_videoin_class;
 void av_vdc_delete(av_vdc_t *vdc);
 void av_vdc_checkpoint(av_vdc_t *vdc, checkpoint_t *cp);
 

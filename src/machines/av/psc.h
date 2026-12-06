@@ -47,6 +47,11 @@ typedef struct av_psc av_psc_t;
 // === Lifecycle ==============================================================
 
 av_psc_t *av_psc_init(config_t *cfg);
+
+// The PSC as the build engine makes it (machine_build.h), with the Singer
+// sound engine as its child `sound`; the board places it at machine.board.psc.
+struct class_desc;
+extern const struct class_desc av_psc_class;
 // Load a saved PSC over one as built (av_psc_checkpoint's block).
 void av_psc_load(av_psc_t *psc, checkpoint_t *cp);
 void av_psc_delete(av_psc_t *psc);

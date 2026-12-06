@@ -16,6 +16,7 @@
 #include "checkpoint.h"
 #include "floppy.h"
 #include "new_age.h"
+#include "object.h"
 #include "system.h"
 
 #include <stddef.h>
@@ -68,14 +69,14 @@ static void av_fd_set_irq(void *ctx, bool level) {
         av_psc_via2_source(psc, AV_PSC_VIA2_FDC, level);
 }
 
-static void av_new_age_bind(av_new_age_t *fdc) {
+static void av_new_age_bind(av_new_age_t *fdc, struct floppy *drive) {
     const new_age_backend_t be = {
         .dma_put = av_fd_dma_put,
         .dma_get = av_fd_dma_get,
         .set_irq = av_fd_set_irq,
         .ctx = fdc->cfg,
     };
-    new_age_bind(&fdc->chip, fdc->cfg->floppy, fdc->cfg->scheduler, &be);
+    new_age_bind(&fdc->chip, drive, fdc->cfg->scheduler, &be);
 }
 
 // ============================================================
@@ -123,7 +124,7 @@ av_new_age_t *av_new_age_init(config_t *cfg) {
     if (!fdc)
         return NULL;
     fdc->cfg = cfg;
-    av_new_age_bind(fdc);
+    av_new_age_bind(fdc, NULL); // the drive is the board's to connect (av_new_age_attach)
     // The poller is armed; a restore replaces it with the checkpointed queue.
     new_age_register_events(&fdc->chip, false);
     return fdc;
@@ -147,8 +148,44 @@ void av_new_age_delete(av_new_age_t *fdc) {
     free(fdc);
 }
 
+void av_new_age_attach(av_new_age_t *fdc, struct floppy *drive) {
+    if (fdc)
+        av_new_age_bind(fdc, drive);
+}
+
 void av_new_age_checkpoint(av_new_age_t *fdc, checkpoint_t *cp) {
     if (!fdc || !cp)
         return;
     checkpoint_save_prefix(cp, &fdc->chip, new_age_t);
 }
+
+// The FDC's block, and the build engine's construction of it
+// (machine_build.h).  A fresh FDC is at its power-on state, INT driven low.
+static void fdc_life_save(void *self, checkpoint_t *cp) {
+    av_new_age_checkpoint(self, cp);
+}
+static void fdc_life_load(void *self, checkpoint_t *cp) {
+    av_new_age_load(self, cp);
+}
+static void fdc_life_power_on(void *self) {
+    av_new_age_reset(self);
+}
+static const object_life_t fdc_life = {.save = fdc_life_save, .load = fdc_life_load, .power_on = fdc_life_power_on};
+static void *fdc_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    return av_new_age_init(cfg);
+}
+static void fdc_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    av_new_age_delete(state);
+}
+static const object_build_ops_t fdc_build = {.construct = fdc_build_construct, .destroy = fdc_build_destroy};
+
+const class_desc_t av_new_age_class = {
+    .build = &fdc_build,
+    .life = &fdc_life,
+    .name = "new_age_fdc",
+    .role = "floppy_fdc",
+    .doc = "The New Age (uPD72070) floppy controller: its command engine, on PSC DMA channel 3",
+};

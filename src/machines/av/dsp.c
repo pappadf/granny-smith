@@ -70,7 +70,7 @@ struct av_dsp {
     struct object *object; // the machine.dsp node
 };
 
-static const class_desc_t av_dsp_class;
+const class_desc_t av_dsp_class;
 
 static void av_dsp_burst_event(void *source, uint64_t data);
 
@@ -551,16 +551,33 @@ static const member_t av_dsp_members[] = {
      .method = {.args = debug_frame_args, .nargs = DEBUG_FRAME_NARGS, .result = VK_MAP, .fn = dsp_method_frame}},
 };
 
-static const class_desc_t av_dsp_class = {
+// The DSP3210's block, and the build engine's construction of it (machine_build.h).
+static void dsp_life_save(void *self, checkpoint_t *cp) {
+    av_dsp_checkpoint(self, cp);
+}
+static void dsp_life_load(void *self, checkpoint_t *cp) {
+    av_dsp_load(self, cp);
+}
+static const object_life_t dsp_life = {.save = dsp_life_save, .load = dsp_life_load};
+static void *dsp_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    return av_dsp_init(cfg);
+}
+static void dsp_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    av_dsp_delete(state);
+}
+static const object_build_ops_t dsp_build = {.construct = dsp_build_construct, .destroy = dsp_build_destroy};
+
+const class_desc_t av_dsp_class = {
+    .build = &dsp_build,
+    .life = &dsp_life,
     .name = "dsp3210",
     .doc = "The AT&T DSP3210 on the AV Macs: registers, step, disassembly",
     .members = av_dsp_members,
     .n_members = sizeof(av_dsp_members) / sizeof(av_dsp_members[0]),
 };
-
-// ============================================================
-// Lifecycle
-// ============================================================
 
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(av_dsp_t, cfg);
