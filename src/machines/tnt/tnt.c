@@ -917,13 +917,11 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
         .cpi = TNT_CPI,
         .tb_hz = (cpu_model == CPU_MODEL_PPC601) ? 7833600u : tnt_board(cfg)->bus_hz / 4u,
     };
-    ppc_core_construct(cfg, self, &core, &tnt_lowspeed);
+    ppc_core_construct(cfg, self, &core, &tnt_lowspeed, &st->core);
 
     // ADB, and the behavioral Cuda (firmware 2.37 — the same 341S0788 part
     // as the AV and PDM machines) on the VIA1 shift register + PB3/4/5.
-    st->cuda = ppc_build_cuda(cfg, cp);
-    if (!st->cuda)
-        return NULL;
+    st->cuda = st->core.cuda;
     // Control's pixel-clock synthesiser hangs off Cuda's I2C bus (device
     // $50): the video driver programs it with three RdWrIIC packets per
     // mode-set, and the retrace period derives from what it wrote.
@@ -1254,10 +1252,6 @@ static void tnt_teardown(config_t *cfg) {
     if (st && st->dbdma) {
         dbdma_delete(st->dbdma);
         st->dbdma = NULL;
-    }
-    if (st && st->cuda) {
-        cuda_delete(st->cuda);
-        st->cuda = NULL;
     }
     ppc_core_teardown(cfg);
     machine_teardown_config_devices(cfg); // the adb after the Cuda above, then the rest

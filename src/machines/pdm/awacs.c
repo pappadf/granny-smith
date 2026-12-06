@@ -105,8 +105,8 @@ static uint16_t awacs_phys_read16(uint32_t phys) {
 // connected, so the speaker is the audible output), into the host stream.
 static void awacs_render_half(config_t *cfg, uint32_t half) {
     pdm_state_t *st = pdm_st(cfg);
-    pdm_amic_t *a = &st->amic;
-    if (!st->snd_stage)
+    pdm_amic_t *a = st->amic;
+    if (!st->awacs->stage)
         return;
     uint32_t frames = awacs_frames(a);
     uint32_t base = awacs_window_base(a) + (half ? AWACS_OUT_HALF1 : AWACS_OUT_HALF0);
@@ -123,8 +123,8 @@ static void awacs_render_half(config_t *cfg, uint32_t half) {
             l = (int16_t)(((int32_t)l * (int32_t)gl) >> 16);
             r = (int16_t)(((int32_t)r * (int32_t)gr) >> 16);
         }
-        st->snd_stage[i * 2] = l;
-        st->snd_stage[i * 2 + 1] = r;
+        st->awacs->stage[i * 2] = l;
+        st->awacs->stage[i * 2 + 1] = r;
         int32_t al = l < 0 ? -l : l;
         int32_t ar = r < 0 ? -r : r;
         if (al > a->snd_peak)
@@ -134,7 +134,7 @@ static void awacs_render_half(config_t *cfg, uint32_t half) {
     }
     uint32_t rate = awacs_rate(a);
     audio_out_ensure_rate(rate);
-    audio_out_push(st->snd_stage, (int)frames, 7); // attenuation already applied
+    audio_out_push(st->awacs->stage, (int)frames, 7); // attenuation already applied
     a->snd_frames += frames; // sample frames, the unit machine.sound.frames is in
 }
 
@@ -144,7 +144,7 @@ static void awacs_render_half(config_t *cfg, uint32_t half) {
 static void pdm_awacs_out_event(void *source, uint64_t data) {
     (void)data;
     config_t *cfg = (config_t *)source;
-    pdm_amic_t *a = &pdm_st(cfg)->amic;
+    pdm_amic_t *a = pdm_st(cfg)->amic;
     if (!(a->snd[0x10] & 0x01u))
         return; // stopped since scheduling
     LOG(2, "sndout half %d complete (snd18=$%02X)", a->snd_out_buf, a->snd[0x18]);
@@ -194,7 +194,7 @@ static uint32_t awacs_out_position(config_t *cfg, pdm_amic_t *a) {
 }
 
 uint8_t pdm_awacs_read(config_t *cfg, uint32_t off) {
-    pdm_amic_t *a = &pdm_st(cfg)->amic;
+    pdm_amic_t *a = pdm_st(cfg)->amic;
     if (off >= 0x20)
         return 0;
     switch (off) {
@@ -221,7 +221,7 @@ uint8_t pdm_awacs_read(config_t *cfg, uint32_t off) {
 }
 
 void pdm_awacs_write(config_t *cfg, uint32_t off, uint8_t value) {
-    pdm_amic_t *a = &pdm_st(cfg)->amic;
+    pdm_amic_t *a = pdm_st(cfg)->amic;
     if (off >= 0x20)
         return;
     switch (off) {
@@ -288,7 +288,7 @@ void pdm_awacs_write(config_t *cfg, uint32_t off, uint8_t value) {
 
 static pdm_amic_t *snd_amic_ctx(void *ctx) {
     config_t *cfg = (config_t *)ctx;
-    return cfg && cfg->machine_context ? &pdm_st(cfg)->amic : NULL;
+    return cfg && cfg->machine_context ? pdm_st(cfg)->amic : NULL;
 }
 
 static uint32_t pdm_snd_sample_rate(void *ctx) {
@@ -346,18 +346,19 @@ void pdm_awacs_register_events(config_t *cfg) {
     scheduler_new_event_type(cfg->scheduler, "amic", cfg, "sndout", pdm_awacs_out_event);
 }
 
-void pdm_awacs_init(config_t *cfg) {
-    pdm_state_t *st = pdm_st(cfg);
-    st->snd_stage = calloc(AWACS_MAX_FRAMES, 2 * sizeof(int16_t));
-    if (!st->snd_stage)
+// Built by the engine (machine_build.h): the staging buffer and the sound
+// node, whose surface reads the AMIC's registers.
+static void *awacs_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    pdm_awacs_t *w = calloc(1, sizeof *w);
+    if (!w)
+        return NULL;
+    w->stage = calloc(AWACS_MAX_FRAMES, 2 * sizeof(int16_t));
+    if (!w->stage)
         LOG(0, "Error: out of memory allocating the AWACS staging buffer; this machine plays no sound");
-
-    // The shared host stream, opened at the AWACS master-clock family rate
-    // (45.1584 MHz / 1024): everything the boot plays is 44.1 kHz, and
-    // opening there keeps a capture started before the chime valid (a
-    // mid-capture rate switch invalidates golden matching).
+    // The shared host stream + capture sink: stereo at the codec's power-on rate
     audio_out_open(44100, 2);
-
     const sound_surface_t surface = {
         .sample_rate = pdm_snd_sample_rate,
         .volume = pdm_snd_volume,
@@ -369,20 +370,15 @@ void pdm_awacs_init(config_t *cfg) {
         .overruns = pdm_snd_overruns,
         .ctx = cfg,
     };
-    st->snd_object = sound_object_new_as(&surface, "amic_sound");
+    w->object = sound_object_new_as(&surface, "amic_sound");
+    return w;
 }
-
-void pdm_awacs_teardown(config_t *cfg) {
-    pdm_state_t *st = pdm_st(cfg);
-    if (st->snd_object) {
-        // sound_object_delete(), not a hand-rolled detach-and-delete: the node
-        // owns a malloc'd sound_surface_t copy AND an attached detail child,
-        // and plain object_delete() frees neither -- it is not recursive.
-        // Same three lines asc.c grew and leaked on (fdeaed5); this file had
-        // them too.
-        sound_object_delete(st->snd_object);
-        st->snd_object = NULL;
-    }
-    free(st->snd_stage);
-    st->snd_stage = NULL;
+static void awacs_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    pdm_awacs_t *w = state;
+    if (w->object)
+        sound_object_delete(w->object); // the sound node with its surface copy and detail child
+    free(w->stage);
+    free(w);
 }
+const object_build_ops_t pdm_awacs_build_ops = {.construct = awacs_build_construct, .destroy = awacs_build_destroy};

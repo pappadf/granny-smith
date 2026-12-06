@@ -45,6 +45,7 @@
 #include "scheduler.h"
 #include "scsi.h"
 #include "scsi_53c96.h"
+#include "sound_surface.h"
 #include "swim3.h"
 #include "via.h"
 
@@ -253,38 +254,138 @@ static void pdm_scc_irq(void *context, bool active) {
 // Substrate lifecycle
 // ============================================================
 
-// The board's chips, each a node with its own block: machine.board.memory_controller
-// (the HMC config), machine.board.amic (the AMIC register file and the ICR
-// sources), the SWIM3's plain-data prefix on the floppy controller, and BART
-// (machine.board.nubus_bridge, or the board itself on the pm6100).
-#define PDM_HMC_CP_FIELDS(OP, cp, st) CP_FIELD(OP, cp, (st)->hmc)
-#define PDM_AMIC_CP_FIELDS(OP, cp, st)                                                                                 \
-    CP_FIELD(OP, cp, (st)->amic);                                                                                      \
-    CP_FIELD(OP, cp, (st)->icr_sources)
-#define PDM_SWIM3_CP_FIELDS(OP, cp, st) SWIM3_CP(OP, cp, &(st)->swim3) /* the prefix; the bind wires the tail */
-#define PDM_BART_CP_FIELDS(OP, cp, st)  CP_FIELD(OP, cp, (st)->bart)
+// ============================================================
+// The board's chips (machine_build.h)
+// ============================================================
+// Each a node with its own block: machine.board.memory_controller (the HMC
+// config), machine.board.amic (the AMIC register file and the ICR sources),
+// the SWIM3's plain-data prefix (machine.board.amic.floppy.fdc), BART
+// (machine.board.nubus_bridge; none on the pm6100) and the 8100's fast
+// 53CF96 (machine.board.amic.scsi[1]).
 
-// Saves and loads one of the board's chip blocks (the four above).
-#define PDM_CHIP_PART(NAME, FIELDS)                                                                                    \
-    static void part_save_pdm_##NAME(void *obj, checkpoint_t *cp) {                                                    \
-        FIELDS(system_write_checkpoint_data, cp, pdm_st((config_t *)obj));                                             \
+// Saves and loads a chip whose block is its whole register struct.
+#define PDM_RAW_LIFE(NAME, TYPE)                                                                                       \
+    static void NAME##_life_save(void *self, checkpoint_t *cp) {                                                       \
+        system_write_checkpoint_data(cp, self, sizeof(TYPE), #NAME);                                                   \
     }                                                                                                                  \
-    static void part_load_pdm_##NAME(void *obj, checkpoint_t *cp) {                                                    \
-        FIELDS(system_read_checkpoint_data, cp, pdm_st((config_t *)obj));                                              \
-    }
-PDM_CHIP_PART(hmc, PDM_HMC_CP_FIELDS)
-PDM_CHIP_PART(amic, PDM_AMIC_CP_FIELDS)
-PDM_CHIP_PART(swim3, PDM_SWIM3_CP_FIELDS)
-PDM_CHIP_PART(bart, PDM_BART_CP_FIELDS)
+    static void NAME##_life_load(void *self, checkpoint_t *cp) {                                                       \
+        system_read_checkpoint_data(cp, self, sizeof(TYPE), #NAME);                                                    \
+    }                                                                                                                  \
+    static const object_life_t NAME##_life = {.save = NAME##_life_save, .load = NAME##_life_load};
+PDM_RAW_LIFE(hmc, pdm_hmc_t)
+PDM_RAW_LIFE(bart, pdm_bart_t)
 
-// A restore: what the board derives from its chips' loaded registers.
-static void pdm_board_restored(void *ctx) {
-    config_t *cfg = ctx;
-    pdm_swim3_bind(cfg);
-    pdm_hmc_remap(cfg);
-    via_redrive_outputs(cfg->via1);
-    pdm_amic_recompute(cfg);
+// A plain allocation freed whole.
+static void pdm_free_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
 }
+
+// The HMC: its banks from the installed RAM, at power-on.
+static void *hmc_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    pdm_hmc_t *h = calloc(1, sizeof *h);
+    if (h)
+        pdm_hmc_init(h, cfg);
+    return h;
+}
+static const object_build_ops_t hmc_build = {.construct = hmc_construct, .destroy = pdm_free_destroy};
+static const class_desc_t pdm_hmc_class = {
+    .build = &hmc_build,
+    .life = &hmc_life,
+    .name = "hmc",
+    .doc = "HMC, the memory controller: the bank configuration shift register and the wait state",
+};
+
+// BART's register file at power-on (its windows are the board's memory layout).
+static void *bart_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    (void)cfg;
+    return calloc(1, sizeof(pdm_bart_t));
+}
+static const object_build_ops_t bart_build = {.construct = bart_construct, .destroy = pdm_free_destroy};
+static const class_desc_t pdm_bart_class = {
+    .build = &bart_build,
+    .life = &bart_life,
+    .name = "bart",
+    .doc = "BART, the NuBus bridge: decodes slot space",
+};
+
+// The SWIM3's plain-data prefix (the bind wires the tail).
+static void swim3_life_save(void *self, checkpoint_t *cp) {
+    swim3_checkpoint(self, cp);
+}
+static void swim3_life_load(void *self, checkpoint_t *cp) {
+    swim3_restore(self, cp);
+}
+static const object_life_t swim3_life = {.save = swim3_life_save, .load = swim3_life_load};
+// The SWIM3 with its events; the board binds it to the drive and the AMIC's
+// floppy DMA (pdm_swim3_bind).
+static void *swim3_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    swim3_t *sw = calloc(1, sizeof *sw);
+    if (sw)
+        pdm_swim3_register_events(sw, cfg->scheduler);
+    return sw;
+}
+static void swim3_destroy(void *state, config_t *cfg) {
+    scheduler_forget_source(cfg->scheduler, state);
+    free(state);
+}
+static const object_build_ops_t swim3_build = {.construct = swim3_construct, .destroy = swim3_destroy};
+static const class_desc_t pdm_swim3_class = {
+    .build = &swim3_build,
+    .life = &swim3_life,
+    .name = "swim3_fdc",
+    .role = "floppy_fdc",
+    .doc = "The SWIM3 floppy controller, on the AMIC's floppy DMA channel",
+};
+
+// machine.board.amic.display: Ariel's scanout, for the monitor strapped to
+// the built-in port -- a parameter of the build: the document's on a boot,
+// the description's on a restore.  PDM_SENSE_NONE (nothing connected) is
+// what lets a NuBus card be the only screen.
+static void *video_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)cfg;
+    return pdm_video_new(*(const uint8_t *)params);
+}
+static void video_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    pdm_video_delete(state);
+}
+static const object_build_ops_t video_build = {.construct = video_construct, .destroy = video_destroy};
+static const class_desc_t pdm_video_class = {
+    .build = &video_build,
+    .params_size = sizeof(uint8_t),
+    .name = "pdm_video",
+    .role = "display",
+    .doc = "The built-in video: Ariel's palette and the AMIC's scanout",
+};
+
+// machine.board.amic.scsi[1]: the 8100's discrete 53CF96 (40 MHz), with no
+// bus: every select times out, the empty-bus presentation.
+static const object_life_t scsi_fast_life = {.save = part_save_scsi96, .load = part_load_scsi96};
+static void *scsi_fast_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    return scsi_53c96_init(cfg->scheduler, 40000000);
+}
+static void scsi_fast_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    scsi_53c96_delete(state);
+}
+static const object_build_ops_t scsi_fast_build = {.construct = scsi_fast_construct, .destroy = scsi_fast_destroy};
+static const class_desc_t pdm_scsi_fast_class = {
+    .build = &scsi_fast_build,
+    .life = &scsi_fast_life,
+    .name = "ncr53c96",
+    .role = "scsi_controller",
+    .doc = "The 53CF96 on the fast internal SCSI bus (no bus attached: every select times out)",
+};
 
 // machine.board: the I/O island dispatch, the ROM windows and the CPU-ID page.
 static const class_desc_t pdm_board_class = {
@@ -292,51 +393,20 @@ static const class_desc_t pdm_board_class = {
     .doc = "The PDM board: the I/O island dispatch, the ROM windows and the CPU-ID page",
 };
 
-// machine.board.memory_controller: the HMC.
-static const class_desc_t pdm_hmc_class = {
-    .name = "hmc",
-    .doc = "HMC, the memory controller: the bank configuration shift register and the wait state",
-};
-
-// machine.board.nubus_bridge: BART.
-static const class_desc_t pdm_bart_class = {
-    .name = "bart",
-    .doc = "BART, the NuBus bridge: decodes slot space",
-};
-
-// machine.board.amic.display: Ariel's scanout.
-static const class_desc_t pdm_video_class = {
-    .name = "pdm_video",
-    .role = "display",
-    .doc = "The built-in video: Ariel's palette and the AMIC's scanout",
-};
-
-// machine.board.amic.scsi[1]: the 8100's discrete 53CF96, with no bus.
-static const class_desc_t pdm_scsi_fast_class = {
-    .name = "ncr53c96",
-    .role = "scsi_controller",
-    .doc = "The 53CF96 on the fast internal SCSI bus (no bus attached: every select times out)",
-};
-
-// Place the chips the shared code made under the AMIC, in the tree's order.
-static void pdm_place_nodes(config_t *cfg) {
-    pdm_state_t *st = pdm_st(cfg);
-    struct object *amic = st->amic_object;
-    machine_node_move(via_object(cfg->via1), amic, NULL);
-    machine_node_move(scc_object(cfg->scc), amic, NULL);
-    machine_node_move(cuda_object(st->cuda), amic, NULL);
-    machine_node_move(rtc_object(cfg->rtc), amic, NULL);
-    machine_chip_node(cfg, amic, &pdm_video_class, cfg, "display");
-    machine_node_move(st->snd_object, amic, NULL);
-    machine_node_move(floppy_object(cfg->floppy), amic, NULL);
-    machine_indexed_put(cfg, amic, "scsi", 0, scsi_object(cfg->scsi));
+// A restore: what the board derives from its chips' loaded registers.
+static void pdm_board_restored(void *ctx) {
+    config_t *cfg = ctx;
+    pdm_swim3_bind(cfg);
+    pdm_hmc_remap(cfg);
+    via_redrive_outputs(pdm_st(cfg)->core.via1);
+    pdm_amic_recompute(cfg);
 }
 
 // A restore: Ariel's scanout from the loaded register file.
 static void pdm_video_restored(void *ctx) {
     config_t *cfg = ctx;
     pdm_video_update(cfg);
-    pdm_st(cfg)->video.display.response_dirty = true;
+    pdm_st(cfg)->video->display.response_dirty = true;
 }
 
 // Core: memory map, the 601, the scheduler on the PPC seam.  CPI is 1.0 --
@@ -362,12 +432,41 @@ static const ppc_lowspeed_opts_t pdm_lowspeed = {
 };
 
 // The machine's objects, in the order they are built (machine_build.h): the
-// PowerPC core.  The chipset's cells (AMIC, Curio, HMC, BART) and the
-// devices behind them are the family construct's.
+// PowerPC core (its low-speed cells and Cuda end up under the AMIC), the
+// board with the HMC and the AMIC, and under the AMIC the video, the sound
+// engine, the SuperDrive with its SWIM3, the Curio SCSI bus with its 53C94
+// cell (20 MHz SCSI clock -- the divided "Ethernet" oscillator; a bus
+// master, the AMIC's pump) and on the 8100 the fast 53CF96; then BART.
 static void pdm_children(const void *params, struct object_emit *e) {
-    ppc_core_children(e, params, pdm_core.cpi, "board.amic");
+    const machine_build_params_t *p = params;
+    const pdm_board_desc_t *bd = (const pdm_board_desc_t *)p->profile->board;
+    ppc_core_children(e, p, pdm_core.cpi, "board.amic");
+    object_emit_with(e, "board", &pdm_board_class, &machine_board_build_ops, 0, NULL);
+    object_emit_child_at(e, "board", "memory_controller", &pdm_hmc_class, NULL);
+    object_emit_child_at(e, "board", "amic", &pdm_amic_class, NULL);
+    object_emit_child_at(e, "board.amic", "display", &pdm_video_class, &p->opts->builtin_sense);
+    object_emit_with_at(e, "board.amic", "sound", sound_class_named("amic_sound"), &pdm_awacs_build_ops, 0, NULL);
+    // The internal SuperDrive behind SWIM3.  No memory map: PDM decodes the
+    // controller through the AMIC island, not through a floppy region of its
+    // own, so the shared module only carries the drive and media.
+    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
+    object_emit_with_at(e, "board.amic", "floppy", floppy_class_for(FLOPPY_TYPE_SWIM3),
+                        floppy_class_for(FLOPPY_TYPE_SWIM3)->build, sizeof(floppy_params_t),
+                        &(floppy_params_t){.type = FLOPPY_TYPE_SWIM3, .n_drives = drives});
+    object_emit_child_at(e, "board.amic.floppy", "fdc", &pdm_swim3_class, NULL);
+    // hd=/cd= media land on the Curio bus on all models
+    object_emit_entry_at(e, "board.amic", "scsi", 0, &scsi_class, &machine_scsi_build_ops,
+                         sizeof(machine_scsi_params_t),
+                         &(machine_scsi_params_t){.bus_id = "scsi", .ncr53c96_hz = 20000000, .bus_master = true});
+    if (bd->has_fast_scsi)
+        object_emit_entry_at(e, "board.amic", "scsi", 1, &pdm_scsi_fast_class, NULL, 0, NULL);
+    if (p->profile->nubus_slots)
+        object_emit_child_at(e, "board", "nubus_bridge", &pdm_bart_class, NULL);
 }
 
+// The board's own work once its devices exist: the typed pointers, the core
+// cells moved under the AMIC, the island decode and the events, the memory
+// map, NuBus, and the scanout started.
 static void *pdm_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     checkpoint_t *cp = machine_build_checkpoint();
@@ -377,89 +476,42 @@ static void *pdm_construct(struct object *self, const void *params, config_t *cf
         return NULL;
     }
     cfg->machine_context = st;
-    ppc_core_construct(cfg, self, &pdm_core, &pdm_lowspeed);
+    ppc_core_construct(cfg, self, &pdm_core, &pdm_lowspeed, &st->core);
+    st->cuda = st->core.cuda;
+    st->hmc = machine_built_child(cfg, self, "memory_controller");
+    st->amic = machine_built_child(cfg, self, "amic");
+    st->video = machine_built_child(cfg, self, "display");
+    st->awacs = machine_built_child(cfg, self, "sound");
+    st->floppy = machine_built_child(cfg, self, "floppy");
+    st->swim3 = machine_built_child(cfg, self, "fdc");
+    st->bart = machine_built_child(cfg, self, "nubus_bridge");
+    struct object *amic = machine_built_node(cfg, self, "amic");
+    st->scsi = machine_built_state(cfg, machine_indexed_entry(cfg, amic, "scsi", 0));
+    st->scsi96[0] = scsi_controller(st->scsi);
+    st->scsi96[1] = machine_built_state(cfg, machine_indexed_entry(cfg, amic, "scsi", 1));
+    // The core's low-speed cells are the AMIC's (Curio's ESCC, the pseudo-VIA1)
+    machine_node_move(via_object(st->core.via1), amic, NULL);
+    machine_node_move(scc_object(st->core.scc), amic, NULL);
+    machine_node_move(cuda_object(st->cuda), amic, NULL);
+    machine_node_move(rtc_object(st->core.rtc), amic, NULL);
 
-    // ADB, and the behavioral Cuda (firmware 2.37 — the same 341S0788 part
-    // as the AV machines) on the pseudo-VIA1 shift register + PB3/4/5.
-    st->cuda = ppc_build_cuda(cfg, cp);
-    if (!st->cuda)
-        return NULL;
-
-    // SCSI: the shared bus/target model on the Curio 53C94 cell (20 MHz
-    // SCSI clock — the divided "Ethernet" oscillator).  The 8100 adds the
-    // discrete 53CF96 on its fast internal bus (40 MHz), instantiated with
-    // no bus attached: every select times out, the empty-bus presentation.
-    // hd=/cd= media land on cfg->scsi, i.e. the Curio bus, on all models.
-    cfg->scsi = machine_scsi_bus_init(cfg, "scsi");
-    machine_part_object(cfg, cp, scsi_object(cfg->scsi));
-    st->scsi96[0] = scsi_53c96_init(cfg->scheduler, 20000000);
-    machine_part_scsi_chip(cfg, cp, cfg->scsi, "ncr53c96", part_save_scsi96, part_load_scsi96, st->scsi96[0]);
-    line_connect(scsi_53c96_irq_line(st->scsi96[0]), pdm_scsi96a_irq, cfg, NULL);
-    scsi_53c96_attach_bus(st->scsi96[0], cfg->scsi);
-    scsi_53c96_set_bus_master(st->scsi96[0], true); // the AMIC pump
-    if (pdm_board(cfg)->has_fast_scsi) {
-        st->scsi96[1] = scsi_53c96_init(cfg->scheduler, 40000000);
-        line_connect(scsi_53c96_irq_line(st->scsi96[1]), pdm_scsi96b_irq, cfg, NULL);
-    }
-
-    // The internal SuperDrive behind SWIM3.  No memory map: PDM decodes
-    // the controller through the AMIC island, not through a floppy region
-    // of its own, so the shared module only carries the drive and media.
-    cfg->floppy = floppy_init(FLOPPY_TYPE_SWIM3, cfg->scheduler, machine_floppy_count(cfg), config_images(cfg));
-    machine_part_object(cfg, cp, floppy_object(cfg->floppy));
-
-    // Board state + memory map.
-    pdm_hmc_init(cfg);
-    pdm_amic_init(cfg);
     pdm_amic_io_bind(cfg); // the island decode; construction only, not on reset
-    pdm_amic_attach_object(cfg); // machine.amic; construction only, not on reset
     pdm_amic_register_events(cfg);
     pdm_awacs_register_events(cfg);
-    pdm_swim3_bind(cfg);
-    pdm_swim3_register_events(cfg);
-    pdm_swim3_xfer_register_events(cfg);
     pdm_memory_layout(cfg);
-
-    // The board and its chips: the HMC config, the AMIC register file, the
-    // SWIM3 and BART are plain data; derived mappings are rebuilt below.
-    struct object *board = machine_board_node(cfg, &pdm_board_class);
-    machine_part_node(cfg, cp, machine_chip_node(cfg, board, &pdm_hmc_class, cfg, "memory_controller"),
-                      part_save_pdm_hmc, part_load_pdm_hmc, cfg);
-    machine_node_move(st->amic_object, board, NULL);
-    machine_part_node(cfg, cp, st->amic_object, part_save_pdm_amic, part_load_pdm_amic, cfg);
-    if (st->scsi96[1]) {
-        struct object *fast =
-            machine_indexed_chip(cfg, st->amic_object, "scsi", 1, &pdm_scsi_fast_class, st->scsi96[1]);
-        machine_part_node(cfg, cp, fast, part_save_scsi96, part_load_scsi96, st->scsi96[1]);
-    }
-    machine_part_node(cfg, cp, floppy_controller_object(cfg->floppy), part_save_pdm_swim3, part_load_pdm_swim3, cfg);
-    struct object *bart =
-        cfg->machine->nubus_slots ? machine_chip_node(cfg, board, &pdm_bart_class, cfg, "nubus_bridge") : board;
-    machine_part_node(cfg, cp, bart, part_save_pdm_bart, part_load_pdm_bart, cfg);
-    if (bart != board)
+    struct object *bart = machine_built_node(cfg, self, "nubus_bridge");
+    if (bart)
         machine_set_slot_holder(cfg, MACHINE_SLOTS_NUBUS, -1, bart);
-    machine_part_restored(cfg, cp, pdm_board_restored, cfg);
 
     // NuBus: the bus controller seats whatever cards the slots carry, and
     // each card registers its own regions over the empty windows BART
-    // claimed above.
+    // claimed in the layout.
     cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, cp);
-
-    // The monitor strapped to Ariel's built-in port, a parameter of the
-    // build: the document's on a boot, the description's on a restore.
-    // PDM_SENSE_NONE (nothing connected) is what lets a NuBus card be the
-    // only screen.
-    uint8_t monitor = cfg->build_opts.builtin_sense;
 
     // Presentation state, derived from the register file (a restore derives
     // it again once the file is loaded): the scanout descriptor over
-    // physical DRAM 0 and the AWACS staging buffer + machine.sound node.
-    pdm_video_init(cfg, monitor);
-    machine_part_restored(cfg, cp, pdm_video_restored, cfg);
-    pdm_awacs_init(cfg);
-    pdm_place_nodes(cfg);
-
-    // Finish: the debugger.
+    // physical DRAM 0.
+    pdm_video_start(cfg);
     cfg->debugger = debug_init();
 
     // Fresh boot: start the free-running VBL raster (a restore rebinds
@@ -469,9 +521,20 @@ static void *pdm_construct(struct object *self, const void *params, config_t *cf
     return st;
 }
 
+// The core's wiring (the Cuda on the pseudo-VIA1), the 53C9x INT pins into
+// the pseudo-VIA2 device bank, the SWIM3 on its drive and the AMIC's floppy
+// DMA, and what a restore derives.
 static void pdm_connect(struct object *self, config_t *cfg) {
     (void)self;
+    pdm_state_t *st = pdm_st(cfg);
+    checkpoint_t *cp = machine_build_checkpoint();
     ppc_core_connect(cfg, &pdm_lowspeed);
+    line_connect(scsi_53c96_irq_line(st->scsi96[0]), pdm_scsi96a_irq, cfg, NULL);
+    if (st->scsi96[1])
+        line_connect(scsi_53c96_irq_line(st->scsi96[1]), pdm_scsi96b_irq, cfg, NULL);
+    pdm_swim3_bind(cfg);
+    machine_part_restored(cfg, cp, pdm_board_restored, cfg);
+    machine_part_restored(cfg, cp, pdm_video_restored, cfg);
 }
 
 // The family's state goes after its teardown (pdm_teardown)
@@ -498,68 +561,39 @@ static void pdm_bus_reset(config_t *cfg) {
     // why the Cuda path happened to work on PDM and TNT while leaving the AV
     // families' 68040 running.  (The 68k-RESET warm path re-enters HWInit
     // with MSR[IR] on and AMIC state SURVIVING — that path is guest-driven.)
-    // Note pdm_amic_init memsets the whole AMIC.  The SWIM3 model is
-    // deliberately NOT inside pdm_amic_t (pdm.h), so this cannot clear the
-    // chip's bound fd/sched/backend pointers the way it once did.
+    // pdm_amic_init clears the whole AMIC, its ICR sources with it.  The
+    // SWIM3 is its own object, not inside the AMIC, so its bound
+    // fd/sched/backend pointers survive.
     pdm_amic_init(cfg);
     // BART's latches go back to power-on with it; the NuBus /RESET fan-out
     // to the cards themselves is the bus controller's (system_reset_devices).
-    memset(&st->bart, 0, sizeof(st->bart));
-    scc_reset(cfg->scc);
-    // The floppy CONTROLLER.  cfg->floppy (the drive and its media) is reset
-    // by the shared chain; the SWIM3 is this family's controller and was the
-    // one in the tree that survived a reset.
-    swim3_reset(&st->swim3);
+    if (st->bart)
+        memset(st->bart, 0, sizeof *st->bart);
+    scc_reset(st->core.scc);
+    // The floppy CONTROLLER: the drive and its media are reset by the shared
+    // chain; the SWIM3 is this family's controller.
+    swim3_reset(st->swim3);
     for (int i = 0; i < 2; i++)
         if (st->scsi96[i])
             scsi_53c96_reset(st->scsi96[i]);
-    st->hmc.cfg_lo = 0;
-    st->hmc.cfg_hi = 0;
-    st->hmc.bit_ptr = 0;
-    st->hmc.wait_state = false;
-    st->icr_sources = 0;
+    st->hmc->cfg_lo = 0;
+    st->hmc->cfg_hi = 0;
+    st->hmc->bit_ptr = 0;
+    st->hmc->wait_state = false;
     pdm_hmc_remap(cfg);
     pdm_video_update(cfg); // blanked power-on raster follows the reset regs
     system_reset_common_devices(cfg); // scsi, NuBus, PCI -- the same net
 }
 
+// What the engine did not build, before it destroys what it did.
 static void pdm_teardown(config_t *cfg) {
-    pdm_state_t *st = pdm_st(cfg);
-    if (st) {
-        pdm_amic_detach_object(cfg);
-        pdm_awacs_teardown(cfg);
-        pdm_video_teardown(cfg);
-        for (int i = 0; i < 2; i++) {
-            if (st->scsi96[i]) {
-                scsi_53c96_delete(st->scsi96[i]);
-                st->scsi96[i] = NULL;
-            }
-        }
-    }
-    // The three devices that used to sit between cfg->scsi and cfg->via1 in
-    // this family's own copy of the chain.  They move above the shared chain
-    // (machine_teardown.h) rather than into it, because only PDM and TNT have
-    // them; the single ordering change is that cfg->scsi is now freed after
-    // these three instead of before.  That is safe: none of floppy_delete,
-    // cuda_delete or adb_delete reads a SCSI handle, the 53C96 controllers
-    // that DO hold the bus are already freed above, and scheduler_stop() ran
-    // first so nothing can fire in between.  Cuda still goes before the via1,
-    // rtc and adb it was handed at init, which is the ordering that matters.
-    if (cfg->floppy) {
-        floppy_delete(cfg->floppy);
-        cfg->floppy = NULL;
-    }
-    if (st && st->cuda) {
-        cuda_delete(st->cuda);
-        st->cuda = NULL;
-    }
     ppc_core_teardown(cfg);
-    machine_teardown_config_devices(cfg); // the adb after the Cuda above, then the rest
+    machine_teardown_config_devices(cfg); // the debugger
 }
 
 // The AMIC-internal 60.15 Hz tick: VIA1 CA1 pulse.
 static void pdm_trigger_vbl(config_t *cfg) {
-    via_pulse_c(cfg->via1, 0, 0); // VBL: CA1 low then high
+    via_pulse_c(pdm_st(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
     image_tick_all(cfg);
     if (cfg->nubus)
         nubus_tick_vbl(cfg->nubus);

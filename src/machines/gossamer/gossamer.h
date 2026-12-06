@@ -49,6 +49,7 @@
 #include "machine_profile.h"
 #include "memory.h"
 #include "pci.h"
+#include "ppc_build.h"
 #include "swim3.h"
 #include "swim3_dbdma.h"
 #include "system_internal.h"
@@ -240,6 +241,7 @@ typedef struct gossamer_state {
     struct pci_bus *bus; // the one Grackle PCI bus
     pci_device_t grackle_dev; // Grackle's own header at device 0
     pci_device_t heathrow_dev; // Heathrow's header at device $10
+    ppc_core_t core; // the PowerPC core's low-speed chips and Cuda (ppc_build.h)
     struct cuda *cuda;
     struct dbdma *dbdma; // 13 channel blocks (Heathrow +$8000)
     struct mesh *mesh; // internal SCSI (core/peripherals/scsi_mesh.c)

@@ -174,7 +174,7 @@ static int burst_slot_for_offset(uint32_t offset) {
 // inspection (`peek`) sees the floating bus.
 static uint8_t bart_reg_access(void *ctx, uint32_t offset, bool peek) {
     config_t *cfg = (config_t *)ctx;
-    pdm_bart_t *b = &pdm_st(cfg)->bart;
+    pdm_bart_t *b = pdm_st(cfg)->bart;
     if (offset >= BART_REG_LIMIT) {
         // Beyond the register file the chip answers nothing (decode
         // granularity above $87 is unknown; keep the window minimal and
@@ -233,7 +233,7 @@ static uint16_t bart_reg_read16(void *ctx, uint32_t offset) {
 
 static void bart_reg_write8(void *ctx, uint32_t offset, uint8_t value) {
     config_t *cfg = (config_t *)ctx;
-    pdm_bart_t *b = &pdm_st(cfg)->bart;
+    pdm_bart_t *b = pdm_st(cfg)->bart;
     if (offset >= BART_REG_LIMIT) {
         LOG(4, "bart: write above the register file: $%08X = $%02X", PDM_BART_BASE + offset, value);
         memory_signal_bus_error(PDM_BART_BASE + offset, true);
@@ -298,7 +298,6 @@ static void bart_reg_write32(void *ctx, uint32_t offset, uint32_t value) {
 // own regions then overlay the pages it answers.
 void pdm_bart_init(config_t *cfg) {
     pdm_state_t *st = pdm_st(cfg);
-    memset(&st->bart, 0, sizeof(st->bart));
     st->bart_window_count = 0;
 
     st->bart_reg_interface.read_uint8 = bart_reg_read8;

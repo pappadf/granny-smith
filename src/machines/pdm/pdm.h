@@ -29,6 +29,7 @@
 #include "machine.h"
 #include "memory.h"
 #include "nubus.h" // struct nubus_slot_decl, for the shared slot table below
+#include "ppc_build.h" // ppc_core_t
 #include "swim3.h"
 #include "system_internal.h"
 
@@ -159,6 +160,8 @@ typedef struct pdm_amic {
     uint64_t snd_frames; // output sample frames rendered since power-on (machine.sound.frames)
     int32_t snd_peak; // loudest |sample| pushed to the host since power-on
     uint64_t snd_underruns; // half-buffers the guest never consumed (machine.sound.overruns)
+    // ICR source levels (bits 0-5), recomputed by pdm_amic_recompute
+    uint8_t icr_sources;
 } pdm_amic_t;
 
 // === Monitor sense strap (ariel.c) ==========================================
@@ -264,24 +267,34 @@ typedef struct pdm_bart {
 
 // === Family state ===========================================================
 
+// The AWACS sound engine's host side (awacs.c): the staging buffer and the
+// machine.board.amic.sound node.  Its registers are the AMIC's.
+typedef struct pdm_awacs {
+    int16_t *stage; // one half-buffer of staged stereo samples
+    struct object *object; // the sound node
+} pdm_awacs_t;
+
 typedef struct pdm_state {
-    pdm_hmc_t hmc;
-    pdm_amic_t amic;
-    swim3_t swim3; // floppy controller (see above; NOT inside pdm_amic_t)
+    // Typed pointers to the machine's devices (machine_build.h): the
+    // PowerPC core's low-speed chips and Cuda, the Curio SCSI bus (its
+    // 53C94 cell is scsi96[0]), the SuperDrive, and the chipset's cells.
+    ppc_core_t core;
+    struct scsi *scsi;
+    struct floppy *floppy;
+    pdm_hmc_t *hmc; // machine.board.memory_controller
+    pdm_amic_t *amic; // machine.board.amic
+    swim3_t *swim3; // the floppy controller (machine.board.amic.floppy.fdc; NOT inside the AMIC)
+    pdm_bart_t *bart; // machine.board.nubus_bridge; NULL on a 6100 (no bridge)
+    pdm_video_t *video; // Ariel's scanout (machine.board.amic.display)
+    pdm_awacs_t *awacs; // the sound engine's host side (machine.board.amic.sound)
     struct cuda *cuda;
     // SCSI: [0] = the Curio 53C94 cell (all models, island +$10000, AMIC
-    // DMA channel A, bus = cfg->scsi); [1] = the 8100's discrete 53CF96
-    // (island +$11000, channel B) — instantiated with no bus attached, so
+    // DMA channel A, the `scsi` bus); [1] = the 8100's discrete 53CF96
+    // (island +$11000, channel B) -- instantiated with no bus attached, so
     // every select on the fast bus times out like an empty bus.
     struct scsi_53c96 *scsi96[2];
 
-    // ICR source levels (bits 0-5), recomputed by pdm_amic_recompute
-    uint8_t icr_sources;
-
-    // BART, the NuBus bridge: register file + the windows it claims with
-    // nothing behind them (bart.c).  Absent on a 6100, whose bridge lives
-    // on an adapter card we do not model.
-    pdm_bart_t bart;
+    // BART's windows: the slot space it claims with nothing behind it (bart.c).
     pdm_bart_window_t bart_window[PDM_BART_WINDOWS];
     int bart_window_count;
 
@@ -293,12 +306,6 @@ typedef struct pdm_state {
     // AMIC's island decode (amic.c): its range table bound to this machine's
     // VIA and SCC.  Host pointers, rebuilt at init, never checkpointed.
     board_io_t amic_io;
-
-    // Derived presentation state, never checkpointed
-    pdm_video_t video; // scanout descriptor (ariel.c)
-    int16_t *snd_stage; // one half-buffer of staged stereo samples (awacs.c)
-    struct object *snd_object; // the machine.sound node (awacs.c)
-    struct object *amic_object; // the machine.amic node (amic.c)
 } pdm_state_t;
 
 static inline pdm_state_t *pdm_st(config_t *cfg) {
@@ -325,7 +332,7 @@ extern const machine_substrate_t pdm_substrate;
 
 // === hmc.c ==================================================================
 
-void pdm_hmc_init(config_t *cfg);
+void pdm_hmc_init(pdm_hmc_t *h, config_t *cfg); // power-on: the banks from the installed RAM
 uint8_t pdm_hmc_read(config_t *cfg, uint32_t offset); // island offset $40000+
 uint8_t pdm_hmc_peek(config_t *cfg, uint32_t offset); // the same, bit pointer left alone
 void pdm_hmc_write(config_t *cfg, uint32_t offset, uint8_t value);
@@ -342,7 +349,8 @@ void pdm_hmc_claim(config_t *cfg);
 // AMIC answers the first 256 KB of the $50F00000 island; HMC the rest.
 #define PDM_AMIC_ISLAND_SIZE 0x40000u
 
-void pdm_amic_init(config_t *cfg);
+void pdm_amic_init(config_t *cfg); // the /RESET values (pdm_amic_reset)
+void pdm_amic_reset(pdm_amic_t *a);
 void pdm_amic_register_events(config_t *cfg); // at construction
 void pdm_amic_start_vbl(config_t *cfg); // fresh boot: free-running raster
 // Install AMIC's island decode table and bind its VIA and SCC rows; once, at
@@ -366,8 +374,9 @@ void pdm_amic_set_source(config_t *cfg, int bit, bool level);
 // machine.amic — the interrupt-controller node.
 // Attached from machine construction, not from pdm_amic_init: that memsets
 // the whole AMIC and also runs on a reset.
-void pdm_amic_attach_object(config_t *cfg);
-void pdm_amic_detach_object(config_t *cfg);
+// The AMIC as the build engine makes it (machine_build.h): machine.board.amic,
+// its block the register file and the ICR sources.
+extern const class_desc_t pdm_amic_class;
 // 53C9x INT pin levels into the pseudo-VIA2 device bank (chip 0 = Curio →
 // bit 3, chip 1 = 53CF96 → bit 6; the DRQ bits 0/2 are read live from the
 // chips' DREQ outputs, never latched).
@@ -399,8 +408,9 @@ void pdm_bart_slot_irq(config_t *cfg, int slot, bool active);
 // the host audio stream).  State lives in pdm_amic_t; these are the
 // behavior.
 void pdm_awacs_register_events(config_t *cfg); // at construction
-void pdm_awacs_init(config_t *cfg); // staging buffer + machine.sound node
-void pdm_awacs_teardown(config_t *cfg);
+// The AWACS host side as the build engine makes it: machine.board.amic.sound,
+// a node of sound_class_named("amic_sound").
+extern const struct object_build_ops pdm_awacs_build_ops;
 uint8_t pdm_awacs_read(config_t *cfg, uint32_t offset); // block offsets 0..$1F
 void pdm_awacs_write(config_t *cfg, uint32_t offset, uint8_t value);
 // Combinational ICR mirror bytes ($50F2A008/$50F2A00A): per-channel flag
@@ -415,17 +425,20 @@ uint8_t pdm_swim3_read(config_t *cfg, uint32_t off);
 // The same register without the read's side effects (an inspection).
 uint8_t pdm_swim3_peek(config_t *cfg, uint32_t off);
 void pdm_swim3_write(config_t *cfg, uint32_t off, uint8_t value);
-void pdm_swim3_bind(config_t *cfg); // after floppy_init and after a restore
-void pdm_swim3_register_events(config_t *cfg); // at construction
-void pdm_swim3_xfer_register_events(config_t *cfg); // at construction
+void pdm_swim3_bind(config_t *cfg); // in connect and after a restore
+void pdm_swim3_register_events(swim3_t *chip, struct scheduler *sched); // at construction
 
 // === ariel.c ================================================================
 // Onboard video: the Sonora-model control registers ($50F28000), the Ariel II
 // CLUT/DAC ($50F24000), and the scanout descriptor over physical DRAM 0.
 // After the memory layout exists; `monitor` is the strap (a sense code, or
 // PDM_SENSE_NONE), a construction argument of the built-in video.
-void pdm_video_init(config_t *cfg, uint8_t monitor);
-void pdm_video_teardown(config_t *cfg);
+// The scanout as the build engine makes it (machine.board.amic.display), for
+// the monitor `sense` strapped to the port; the board starts it once the AMIC
+// is reachable (pdm_video_start).
+pdm_video_t *pdm_video_new(uint8_t sense);
+void pdm_video_delete(pdm_video_t *v);
+void pdm_video_start(config_t *cfg);
 void pdm_video_update(config_t *cfg); // re-derive the descriptor from the regs
 void pdm_video_vbl(config_t *cfg); // per-VBL framebuffer re-upload mark
 display_t *pdm_video_display(config_t *cfg);

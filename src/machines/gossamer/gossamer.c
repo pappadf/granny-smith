@@ -389,13 +389,11 @@ static void *gos_construct(struct object *self, const void *params, config_t *cf
         .pvr = board->pvr,
         .hid1 = board->hid1,
     };
-    ppc_core_construct(cfg, self, &core, &gos_lowspeed);
+    ppc_core_construct(cfg, self, &core, &gos_lowspeed, &st->core);
 
     // Cuda: the 341S0060 part with firmware 2.40, the RTC seed in the
     // Mode3Clock tick (the PDM/TNT choice), and the board's I2C bus.
-    st->cuda = ppc_build_cuda(cfg, cp);
-    if (!st->cuda)
-        return NULL;
+    st->cuda = st->core.cuda;
     cuda_set_firmware_240(st->cuda);
     cuda_attach_i2c_bus(st->cuda, gos_i2c_read, gos_i2c_write, cfg);
 
@@ -573,10 +571,6 @@ static void gossamer_teardown(config_t *cfg) {
     if (st && st->dbdma) {
         dbdma_delete(st->dbdma);
         st->dbdma = NULL;
-    }
-    if (st && st->cuda) {
-        cuda_delete(st->cuda);
-        st->cuda = NULL;
     }
     ppc_core_teardown(cfg);
     machine_teardown_config_devices(cfg); // the adb after the Cuda above, then the rest

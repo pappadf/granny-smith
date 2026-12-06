@@ -46,6 +46,7 @@
 #include "machine_profile.h"
 #include "memory.h"
 #include "pci.h" // the generic PCI core: bus, device, config header
+#include "ppc_build.h"
 #include "system_internal.h"
 
 #include <stdbool.h>
@@ -493,6 +494,7 @@ typedef struct tnt_state {
     int bridge_count;
     struct pci_bus *gc_bus; // Bandit 1's bus: the island's direct mapping follows its lane mode
     pci_device_t gc_dev; // Grand Central's config presence (device 16)
+    ppc_core_t core; // the PowerPC core's low-speed chips and Cuda (ppc_build.h)
     struct cuda *cuda;
     struct dbdma *dbdma; // the 11-channel DMA engine (island +$8000)
     tnt_awacs_t awacs;

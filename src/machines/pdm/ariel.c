@@ -132,7 +132,7 @@ static pixel_format_t pdm_depth_format(uint8_t code) {
 // picture is blue as luminance, not the RGB triple (which drew pure blue,
 // S1018-58).
 static void pdm_video_refresh_clut(pdm_state_t *st) {
-    pdm_video_t *v = &st->video;
+    pdm_video_t *v = st->video;
     bool mono = false;
     for (const pdm_monitor_kind_t *m = pdm_monitors; m->id; m++) {
         if (m->sense == v->sense) {
@@ -141,7 +141,7 @@ static void pdm_video_refresh_clut(pdm_state_t *st) {
             break;
         }
     }
-    ariel_refresh_view(&st->amic.ariel, &v->display, v->clut_view, mono ? 2 : ARIEL_COLOUR);
+    ariel_refresh_view(&st->amic->ariel, &v->display, v->clut_view, mono ? 2 : ARIEL_COLOUR);
 }
 
 // Re-derive the whole descriptor from the register file.  Called on init,
@@ -149,10 +149,10 @@ static void pdm_video_refresh_clut(pdm_state_t *st) {
 // so this recomputes coarsely and marks everything dirty.
 void pdm_video_update(config_t *cfg) {
     pdm_state_t *st = pdm_st(cfg);
-    pdm_video_t *v = &st->video;
+    pdm_video_t *v = st->video;
     if (!v->blank)
         return; // registers poked before pdm_video_init (machine bring-up)
-    pdm_amic_t *a = &st->amic;
+    pdm_amic_t *a = st->amic;
 
     uint32_t w = 640, h = 480;
     bool timed = pdm_mode_geometry(a->vid_mode, &w, &h);
@@ -177,7 +177,7 @@ void pdm_video_update(config_t *cfg) {
     // needs has nothing to scan, so the geometry is decided against the
     // store rather than asserted over it.
     bool blanked = (a->vid_mode & 0x80u) || !timed;
-    uint32_t base = (st->hmc.cfg_hi & 0x2u) ? 0u : 0x100000u;
+    uint32_t base = (st->hmc->cfg_hi & 0x2u) ? 0u : 0x100000u;
     display_set_scanout(&v->display, blanked ? NULL : ram_native_pointer(cfg->memory_map, 0),
                         memory_ram_size(cfg->memory_map), base, stride, w, h, v->blank, PDM_VIDEO_MAX_BYTES);
 
@@ -199,50 +199,57 @@ static uint64_t ariel_fb_base(void *owner) {
     pdm_state_t *st = cfg ? pdm_st(cfg) : NULL;
     if (!st)
         return 0;
-    return display_guest_addr(&st->video.display, ram_native_pointer(cfg->memory_map, 0),
+    return display_guest_addr(&st->video->display, ram_native_pointer(cfg->memory_map, 0),
                               memory_ram_size(cfg->memory_map), 0);
 }
 
-void pdm_video_init(config_t *cfg, uint8_t monitor) {
-    pdm_state_t *st = pdm_st(cfg);
-    st->video.sense = monitor;
-    st->video.blank = calloc(1, PDM_VIDEO_MAX_BYTES);
-    if (!st->video.blank)
+pdm_video_t *pdm_video_new(uint8_t sense) {
+    pdm_video_t *v = calloc(1, sizeof *v);
+    if (!v)
+        return NULL;
+    v->sense = sense;
+    v->blank = calloc(1, PDM_VIDEO_MAX_BYTES);
+    if (!v->blank)
         LOG(0, "Ariel: Error: out of memory allocating the blanked raster; the screen stays live while blanked");
-    pdm_video_update(cfg);
-    st->video.display.response_dirty = true;
-    st->video.fb_node = (display_fb_node_t){.owner = cfg, .resolve = ariel_fb_resolve, .base = ariel_fb_base};
-    st->video.video_node = display_attach_video_node(&st->video.fb_node, "Video (Ariel)");
+    return v;
 }
 
-void pdm_video_teardown(config_t *cfg) {
-    pdm_state_t *st = pdm_st(cfg);
-    display_detach_video_node(st->video.video_node);
-    st->video.video_node = NULL;
-    free(st->video.blank);
-    st->video.blank = NULL;
+void pdm_video_start(config_t *cfg) {
+    pdm_video_t *v = pdm_st(cfg)->video;
+    pdm_video_update(cfg);
+    v->display.response_dirty = true;
+    v->fb_node = (display_fb_node_t){.owner = cfg, .resolve = ariel_fb_resolve, .base = ariel_fb_base};
+    v->video_node = display_attach_video_node(&v->fb_node, "Video (Ariel)");
+}
+
+void pdm_video_delete(pdm_video_t *v) {
+    if (!v)
+        return;
+    display_detach_video_node(v->video_node);
+    free(v->blank);
+    free(v);
 }
 
 display_t *pdm_video_display(config_t *cfg) {
     pdm_state_t *st = pdm_st(cfg);
-    if (!st || !st->video.blank)
+    if (!st || !st->video || !st->video->blank)
         return NULL;
     // Nothing plugged into the HDI-45: the machine has no built-in screen
     // to present.  Returning NULL is what lets system_display() fall
     // through to the NuBus primary display, so a seated card becomes the
     // only screen — matching the ROM, which on this strap prunes its own
     // video sResources and never allocates the DRAM framebuffer.
-    if (st->video.sense == PDM_SENSE_NONE)
+    if (st->video->sense == PDM_SENSE_NONE)
         return NULL;
-    return &st->video.display;
+    return &st->video->display;
 }
 
 // Every VBL the framebuffer may have been drawn into by the guest (CPU
 // writes bypass the renderer), so mark it for re-upload.
 void pdm_video_vbl(config_t *cfg) {
     pdm_state_t *st = pdm_st(cfg);
-    if (st && st->video.blank)
-        st->video.display.fb_dirty = true;
+    if (st && st->video && st->video->blank)
+        st->video->display.fb_dirty = true;
 }
 
 // ============================================================
@@ -250,7 +257,7 @@ void pdm_video_vbl(config_t *cfg) {
 // ============================================================
 
 uint8_t pdm_video_ctl_read(config_t *cfg, uint32_t off) {
-    pdm_amic_t *a = &pdm_st(cfg)->amic;
+    pdm_amic_t *a = pdm_st(cfg)->amic;
     switch (off) {
     case 0:
         return a->vid_mode;
@@ -259,7 +266,7 @@ uint8_t pdm_video_ctl_read(config_t *cfg, uint32_t off) {
     case 2: {
         // Open-collector wired-AND: a line reads low when the host drives
         // it low OR the monitor straps it to ground; high otherwise.
-        uint8_t lines = (uint8_t)(a->vid_sense & 0x07u & pdm_st(cfg)->video.sense);
+        uint8_t lines = (uint8_t)(a->vid_sense & 0x07u & pdm_st(cfg)->video->sense);
         return (uint8_t)((a->vid_sense & 0x0Fu) | (lines << 4));
     }
     case 3:
@@ -275,7 +282,7 @@ uint8_t pdm_video_ctl_read(config_t *cfg, uint32_t off) {
 }
 
 void pdm_video_ctl_write(config_t *cfg, uint32_t off, uint8_t value) {
-    pdm_amic_t *a = &pdm_st(cfg)->amic;
+    pdm_amic_t *a = pdm_st(cfg)->amic;
     switch (off) {
     case 0:
         a->vid_mode = value;
@@ -304,11 +311,11 @@ void pdm_video_ctl_write(config_t *cfg, uint32_t off, uint8_t value) {
 
 // The control register reads back its low seven bits.
 uint8_t pdm_ariel_read(config_t *cfg, uint32_t off) {
-    return ariel_read(&pdm_st(cfg)->amic.ariel, off, false, 0x7Fu);
+    return ariel_read(&pdm_st(cfg)->amic->ariel, off, false, 0x7Fu);
 }
 
 uint8_t pdm_ariel_peek(config_t *cfg, uint32_t off) {
-    return ariel_read(&pdm_st(cfg)->amic.ariel, off, true, 0x7Fu);
+    return ariel_read(&pdm_st(cfg)->amic->ariel, off, true, 0x7Fu);
 }
 
 // Control: the low 3 bits mirror the depth code; the driver always programs
@@ -316,6 +323,6 @@ uint8_t pdm_ariel_peek(config_t *cfg, uint32_t off) {
 // follows the depth from.  Bit 3 = "master mode".
 void pdm_ariel_write(config_t *cfg, uint32_t off, uint8_t value) {
     pdm_state_t *st = pdm_st(cfg);
-    if (ariel_write(&st->amic.ariel, off, value) && st->video.blank)
+    if (ariel_write(&st->amic->ariel, off, value) && st->video->blank)
         pdm_video_refresh_clut(st);
 }

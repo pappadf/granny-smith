@@ -52,10 +52,16 @@ void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, u
     // (via_set_exact_clock) and guest-measured timer rates stay exact
     object_emit_child_at(e, place, "via1", &via_class,
                          &(via_params_t){.freq_factor = via_freq_factor_for_clock(m->freq)});
+    // The behavioral Cuda on VIA1, servicing the ADB in packets; the
+    // Mode3Clock tick carries the guest clock
+    object_emit_with_at(e, place, "cuda", &cuda_object_class, &machine_cuda_build_ops,
+                        sizeof(machine_companion_params_t),
+                        &(machine_companion_params_t){.cuda = true, .adb = true, .mode3_clock = true});
     machine_serial_children(e, false);
 }
 
-void ppc_core_construct(config_t *cfg, struct object *machine, const ppc_core_opts_t *o, const ppc_lowspeed_opts_t *l) {
+void ppc_core_construct(config_t *cfg, struct object *machine, const ppc_core_opts_t *o, const ppc_lowspeed_opts_t *l,
+                        ppc_core_t *out) {
     // No 68k MMU owns this machine's page table: host-backed regions are
     // filled through the family's own page filler
     memory_map_set_host_fill(cfg->memory_map, o->fill_page);
@@ -67,6 +73,8 @@ void ppc_core_construct(config_t *cfg, struct object *machine, const ppc_core_op
     cfg->rtc = machine_built_child(cfg, machine, "rtc");
     cfg->scc = machine_built_child(cfg, machine, "serial");
     cfg->via1 = machine_built_child(cfg, machine, "via1");
+    *out = (ppc_core_t){
+        .via1 = cfg->via1, .scc = cfg->scc, .rtc = cfg->rtc, .cuda = machine_built_child(cfg, machine, "cuda")};
     scc_set_clocks(cfg->scc, PPC_SCC_PCLK_HZ, l->scc_rtxc_hz);
     via_set_exact_clock(cfg->via1, cfg->machine->freq);
     // VIA1 idle input levels: PB3 is Cuda TREQ (active-low, idle high);
@@ -81,24 +89,11 @@ void ppc_core_connect(config_t *cfg, const ppc_lowspeed_opts_t *l) {
     scc_set_irq(cfg->scc, l->scc_irq, cfg);
     via_set_handlers(cfg->via1, l->via1_output, l->via1_shift_out, l->via1_irq, cfg);
     machine_serial_connect(cfg, machine_object(), cfg->scc, false);
+    cuda_connect(machine_built_child(cfg, machine_object(), "cuda"), cfg->via1, cfg->rtc);
 }
 
 void ppc_core_teardown(config_t *cfg) {
     cfg->via1 = NULL;
     cfg->scc = NULL;
     cfg->rtc = NULL;
-}
-
-struct cuda *ppc_build_cuda(config_t *cfg, checkpoint_t *cp) {
-    // ADB device state, serviced through Cuda packets
-    cfg->adb = adb_init(NULL, cfg->scheduler); // registered with the Cuda, below
-
-    // The Mode3Clock tick is on: the guest clock lives behind Cuda RdTime/PRAM
-    cuda_t *cuda = cuda_init(cfg->via1, cfg->rtc, cfg->adb, cfg->scheduler, /*mode3_clock=*/true);
-    if (!cuda) {
-        LOG(0, "Error: out of memory constructing the Cuda");
-        return NULL;
-    }
-    machine_part_companion(cfg, cp, cuda_attach_object(cuda, machine_object()));
-    return cuda;
 }

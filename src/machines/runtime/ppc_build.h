@@ -55,35 +55,43 @@ typedef struct ppc_lowspeed_opts {
 
 // --- Built by the engine (machine_build.h) ----------------------------------
 
-// The objects every PowerPC board has, in the order they are built: memory
-// (no bus-error watchdog: unanswered reads float to $FF), cpu (the profile's
-// core), scheduler (`cpi`), rtc, serial (the SCC) and via1 -- the last three
-// cells of the board's I/O chip, which the family moves under it: `place`,
-// that chip's path under the machine node (object_emit_child_at).
+// The PowerPC core's devices a family keeps typed pointers to (its root's
+// own children; ppc_core_construct fills them).
+struct via;
+struct scc;
+struct rtc;
+typedef struct ppc_core {
+    struct via *via1;
+    struct scc *scc;
+    struct rtc *rtc;
+    struct cuda *cuda; // the behavioral Cuda on VIA1, its ADB bus its child
+} ppc_core_t;
+
+// The machine's core objects, in the order they are built: memory, cpu (the
+// core), scheduler (`cpi`), rtc, serial (the SCC), via1 and the Cuda -- the
+// low-speed cells of the board's I/O chip, which end up under it: `place`,
+// that chip's path under the machine node (object_emit_child_at) -- and the
+// AppleTalk link with its printers.
 struct object;
 struct object_emit;
 struct machine_build_params;
 void ppc_core_children(struct object_emit *e, const struct machine_build_params *p, uint32_t cpi, const char *place);
 
-// The family construct's first step: the machine's view of those objects
-// (cfg->rtc, scc, via1), the page filler for host-backed regions, the board's
-// identity straps and the timebase (`core`), the SCC's clocks and VIA1's
-// exact clock and idle input levels (PB3 Cuda TREQ and the CA1/CB1/CB2 lines
-// high), and the AppleTalk connection on the SCC's LocalTalk channel with
-// the ImageWriter -- before the board's devices, which may bind to it.
-// `machine` is the machine node.
+// The family construct's first step: the typed pointers (`out`), the page
+// filler for host-backed regions, the board's identity straps and the
+// timebase (`core`), the SCC's clocks and VIA1's exact clock and idle input
+// levels (PB3 Cuda TREQ and the CA1/CB1/CB2 lines high).  `machine` is the
+// machine node.
 void ppc_core_construct(struct config *cfg, struct object *machine, const ppc_core_opts_t *core,
-                        const ppc_lowspeed_opts_t *lowspeed);
+                        const ppc_lowspeed_opts_t *lowspeed, ppc_core_t *out);
 
-// The family connect's share: the SCC's and VIA1's handlers.
+// The family connect's share: the SCC's and VIA1's handlers, the Cuda on
+// VIA1 keeping the RTC (Mode3Clock tick on: the guest clock lives behind Cuda
+// RdTime/PRAM), and the AppleTalk connection on the SCC's LocalTalk channel
+// with the ImageWriter.
 void ppc_core_connect(struct config *cfg, const ppc_lowspeed_opts_t *lowspeed);
 
-// Before the engine destroys them: the AppleTalk connection and the printers
-// go before the SCC, and the machine's view of the core objects goes.
+// Before the engine destroys them: the machine's view of the core objects goes.
 void ppc_core_teardown(struct config *cfg);
-
-// ADB and the behavioral Cuda on VIA1 (Mode3Clock tick on).  Returns the
-// Cuda, or NULL (logged) when it cannot be built.
-struct cuda *ppc_build_cuda(struct config *cfg, checkpoint_t *cp);
 
 #endif // GS_MACHINES_RUNTIME_PPC_BUILD_H

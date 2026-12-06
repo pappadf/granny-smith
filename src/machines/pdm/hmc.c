@@ -56,8 +56,7 @@ LOG_USE_CATEGORY_NAME("hmc");
 
 static void pdm_hmc_wait_state(config_t *cfg, bool on);
 
-void pdm_hmc_init(config_t *cfg) {
-    pdm_hmc_t *h = &pdm_st(cfg)->hmc;
+void pdm_hmc_init(pdm_hmc_t *h, config_t *cfg) {
     const pdm_board_desc_t *bd = pdm_board(cfg);
 
     memset(h, 0, sizeof(*h));
@@ -102,7 +101,7 @@ typedef struct {
 // The windows the configuration places, in decode priority (a later window
 // wins where two meet), at most HMC_WINDOWS_MAX.  Returns how many.
 static int hmc_windows(config_t *cfg, hmc_window_t *w) {
-    pdm_hmc_t *h = &pdm_st(cfg)->hmc;
+    pdm_hmc_t *h = pdm_st(cfg)->hmc;
     const pdm_board_desc_t *bd = pdm_board(cfg);
     int n = 0;
     // Motherboard bank at 0: 8 MB window, 4 MB parts alias twice.
@@ -149,7 +148,7 @@ static int hmc_windows(config_t *cfg, hmc_window_t *w) {
 static void hmc_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
     config_t *cfg = owner;
     pdm_state_t *st = pdm_st(cfg);
-    if (page == 0 && st->hmc.wait_state) {
+    if (page == 0 && st->hmc->wait_state) {
         *rd = *wr = (decode_side_t){.kind = DECODE_DEVICE, .dev = &st->wait_interface, .dev_context = cfg};
         return;
     }
@@ -169,7 +168,7 @@ static void hmc_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_si
 // The DRAM decode follows the configuration: at power-on, after a config
 // write changes the placement-relevant fields, and after a restore.
 void pdm_hmc_remap(config_t *cfg) {
-    pdm_hmc_t *h = &pdm_st(cfg)->hmc;
+    pdm_hmc_t *h = pdm_st(cfg)->hmc;
     if (pdm_board(cfg)->bank_layout != PDM_BANKS_FIXED)
         h->active_code = (h->cfg_lo & HMC_SIMM_SIZE) >> 29;
     memory_decode_changed(cfg->memory_map, 0, HMC_DECODE_TOP);
@@ -269,7 +268,7 @@ void pdm_hmc_claim(config_t *cfg) {
 // latch-on-35th, and its failure path does read-modify-write of the whole
 // register, so a partial write must leave the untouched bits intact.
 static void hmc_shift_in(config_t *cfg, uint32_t bit) {
-    pdm_hmc_t *h = &pdm_st(cfg)->hmc;
+    pdm_hmc_t *h = pdm_st(cfg)->hmc;
     uint32_t n = h->bit_ptr;
     if (n >= 35)
         return; // extra accesses past the register fall off the end
@@ -305,7 +304,7 @@ static void hmc_shift_in(config_t *cfg, uint32_t bit) {
 // The next configuration bit; the guest's read advances the bit pointer, an
 // inspection (`peek`) does not.
 static uint32_t hmc_shift_out(config_t *cfg, bool peek) {
-    pdm_hmc_t *h = &pdm_st(cfg)->hmc;
+    pdm_hmc_t *h = pdm_st(cfg)->hmc;
     uint32_t n = h->bit_ptr;
     if (n >= 35)
         return 0;
@@ -333,7 +332,7 @@ uint8_t pdm_hmc_peek(config_t *cfg, uint32_t offset) {
 }
 
 void pdm_hmc_write(config_t *cfg, uint32_t offset, uint8_t value) {
-    pdm_hmc_t *h = &pdm_st(cfg)->hmc;
+    pdm_hmc_t *h = pdm_st(cfg)->hmc;
     if (offset & 0x8) {
         h->bit_ptr = 0; // any byte write to +8 resets the pointer
         LOG(3, "bit pointer reset");
