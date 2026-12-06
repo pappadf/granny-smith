@@ -2,7 +2,8 @@
 // Copyright (c) pappadf
 
 // host_input.h
-// The `machine.input.keyboard` object and the paced typing behind it.
+// The `machine.input` object (with its `keyboard` and `mouse`) and the paced
+// typing behind it.
 //
 // This is a PER-MACHINE object, unlike the process-lifetime facade it
 // replaces.  It has to be: keyboard.type paces its key transitions as
@@ -33,12 +34,16 @@ struct scheduler;
 
 typedef struct host_input host_input_t;
 
-// Build the keyboard object for this machine and attach it under
-// `machine.input`.  Called once per machine from system_create, after the
-// substrate has built the scheduler.
+// Build this machine's `machine.input` node, with its `keyboard` and `mouse`
+// children; the data of all three is the host_input_t.  Called once per
+// machine from system_create, after the substrate has built the scheduler.
 host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler);
 
-// Detach and destroy it, and drop any typing still in flight.
+// Detach and destroy the nodes, and drop any typing still in flight.
 void host_input_delete(host_input_t *hi);
+
+// The `mouse` child of `input` (mouse_class.c), its data `hi`.
+struct object;
+struct object *host_mouse_attach(struct object *input, host_input_t *hi);
 
 #endif // HOST_INPUT_H

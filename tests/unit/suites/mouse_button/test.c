@@ -86,9 +86,6 @@ bool system_mouse_input_pending(void) {
 void debug_mac_set_trace_mouse(host_input_t *hi, bool enabled) {
     (void)hi, (void)enabled;
 }
-struct object *adb_bus_object(void) {
-    return NULL;
-}
 
 // Advance the guest clock by `ns`, firing the pending event if it falls due.
 static void advance(double ns) {

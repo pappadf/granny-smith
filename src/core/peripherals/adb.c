@@ -1768,58 +1768,6 @@ bool adb_iop_transact(adb_t *adb, uint8_t cmd, const uint8_t *in_data, int in_da
     return true;
 }
 
-// === ADB bus container ======================================================
-//
-// `machine.input` is the host-input node: it injects the host's keys and
-// mouse movement into whatever carries them on this machine, and groups the
-// two as named children.  It is a namespace-only process-singleton (like the
-// keyboard/mouse facades it parents), created lazily under machine_object().
-// `keyboard.press` and `mouse.move` route through the machine substrate, so
-// on a Mac Plus they reach the VIA shift-register keyboard and the
-// quadrature mouse, and on a Lisa the COPS.  The emulated devices are
-// elsewhere: an ADB bus under its transceiver or companion, the Plus's under
-// machine.board.
-//
-// What the node SHOWS is another matter: its label and doc are what a device
-// list prints, and a device list is read as what the machine contains.  So
-// they follow the active machine (adb_bus_describe, from the install step): "ADB"
-// only where there is an ADB transceiver, the substrate's own name for its
-// keyboard-and-mouse hardware where it gives one (the Lisa's COPS), and the
-// neutral default below everywhere else -- including with no machine at all.
-#define INPUT_NODE_LABEL "Keyboard & Mouse"
-#define INPUT_NODE_DOC   "Keyboard and mouse: the host's input, injected into whatever carries them on this machine"
-
-static const class_desc_t adb_class = {
-    .name = "host_input",
-    .members = NULL,
-    .n_members = 0,
-    .doc = INPUT_NODE_DOC,
-};
-
-static struct object *s_adb_object = NULL;
-
-struct object *adb_bus_object(void) {
-    if (!s_adb_object) {
-        s_adb_object = object_new(&adb_class, NULL, "input");
-        if (s_adb_object) {
-            object_set_label(s_adb_object, INPUT_NODE_LABEL);
-            object_set_order(s_adb_object, OBJ_ORDER_ADB);
-            object_attach(machine_object(), s_adb_object);
-        }
-    }
-    return s_adb_object;
-}
-
-// Label and describe the node for the active machine (see above).  NULL takes
-// the neutral default; the strings are borrowed and must be static.
-void adb_bus_describe(const char *label, const char *doc) {
-    struct object *node = adb_bus_object();
-    if (!node)
-        return;
-    object_set_label(node, label ? label : INPUT_NODE_LABEL);
-    object_set_doc(node, doc ? doc : INPUT_NODE_DOC);
-}
-
 // === The transceiver as an object ============================================
 
 // The transceiver's lifecycle: its block, and a fresh machine's devices.

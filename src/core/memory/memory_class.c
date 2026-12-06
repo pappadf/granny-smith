@@ -583,12 +583,13 @@ struct object *memory_object_new(memory_map_t *mem, struct object **peek_out, st
         return NULL;
     object_set_label(obj, "Memory");
     object_set_order(obj, OBJ_ORDER_MEMORY);
-    // memory.peek's accessors call into the global memory_read_* helpers
-    // directly, so its instance_data is unused (likewise poke).
-    *peek_out = object_new(&mem_peek_class, NULL, "peek");
+    // peek and poke are the memory's: their data is its map, the one their
+    // accessors reach through the memory_debug_* helpers (the machine's
+    // active map).
+    *peek_out = object_new(&mem_peek_class, mem, "peek");
     if (*peek_out)
         object_attach(obj, *peek_out);
-    *poke_out = object_new(&mem_poke_class, NULL, "poke");
+    *poke_out = object_new(&mem_poke_class, mem, "poke");
     if (*poke_out)
         object_attach(obj, *poke_out);
     return obj;

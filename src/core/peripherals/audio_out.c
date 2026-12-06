@@ -34,9 +34,10 @@ static const class_desc_t audio_capture_class;
 // Module State
 // ============================================================================
 
-// Stream + capture state; a process singleton like the screen facade (one
-// host audio pipeline exists regardless of which machine is booted).
-static struct {
+// Stream + capture state; a process singleton (one host audio pipeline
+// exists regardless of which machine is booted).  It is the data of every
+// `capture` node: what a capture node records is this stream.
+typedef struct audio_stream {
     // Current stream parameters (set by audio_out_open / set_rate)
     uint32_t rate;
     int channels;
@@ -51,7 +52,8 @@ static struct {
     int16_t *samples; // interleaved samples (frames * channels)
     size_t nsamples; // samples recorded so far
     size_t max_samples; // allocated capacity
-} s;
+} audio_stream_t;
+static audio_stream_t s;
 
 // The recorder's sink (audio_out_set_record_sink), NULL when none.
 static audio_out_sink_t s_record_sink = NULL;
@@ -435,12 +437,13 @@ static DEF_GETTER(capture_attr_frames) {
 // non-zero level; peak-vs-first isolates actual signal).  Diagnostic: lets a
 // live session answer "is there audio IN the stream?" without exporting a WAV.
 static DEF_GETTER(capture_attr_peak) {
-    if (!s.samples || s.nsamples == 0)
+    const audio_stream_t *st = object_data(self);
+    if (!st->samples || st->nsamples == 0)
         return val_uint(4, 0);
-    int16_t base = s.samples[0];
+    int16_t base = st->samples[0];
     int32_t peak = 0;
-    for (size_t i = 0; i < s.nsamples; i++) {
-        int32_t d = (int32_t)s.samples[i] - base;
+    for (size_t i = 0; i < st->nsamples; i++) {
+        int32_t d = (int32_t)st->samples[i] - base;
         if (d < 0)
             d = -d;
         if (d > peak)
@@ -492,7 +495,7 @@ static const class_desc_t audio_capture_class = {
 struct object *audio_out_capture_attach(struct object *parent) {
     if (!parent)
         return NULL;
-    struct object *node = object_new(&audio_capture_class, NULL, "capture");
+    struct object *node = object_new(&audio_capture_class, &s, "capture");
     if (node) {
         object_set_label(node, "Capture");
         object_attach(parent, node);

@@ -5,12 +5,12 @@
 
 #include "host_input.h"
 
-#include "adb.h"
 #include "debug_mac.h"
 #include "host_keys.h"
 #include "log.h"
 #include "machine_profile.h"
 #include "object.h"
+#include "object_order.h"
 #include "scheduler.h"
 #include "system.h"
 #include "system_internal.h"
@@ -45,7 +45,7 @@ struct host_input {
     struct config *cfg;
     struct scheduler *sched;
     int budget; // key-transition bytes this machine's queue holds
-    struct object *node; // machine.input.keyboard
+    struct object *node; // machine.input; its children keyboard and mouse
 };
 
 // A keyboard.type() key transition coming due.  The payload is an ADB
@@ -301,6 +301,47 @@ static const class_desc_t keyboard_class = {
     .n_members = sizeof(keyboard_members) / sizeof(keyboard_members[0]),
 };
 
+// === The `machine.input` node ================================================
+//
+// It injects the host's keys and mouse movement into whatever carries them on
+// this machine, and groups the two as named children.  `keyboard.press` and
+// `mouse.move` route through the machine substrate, so on a Mac Plus they
+// reach the VIA shift-register keyboard and the quadrature mouse, and on a
+// Lisa the COPS.  The emulated devices are elsewhere: an ADB bus under its
+// transceiver or companion, the Plus's under machine.board.
+//
+// What the node SHOWS is another matter: its label and doc are what a device
+// list prints, and a device list is read as what the machine contains.  So
+// they follow the machine: "ADB" only where there is an ADB bus, the
+// substrate's own name for its keyboard-and-mouse hardware where it gives one
+// (the Lisa's COPS), and the neutral default below everywhere else.
+#define INPUT_NODE_LABEL "Keyboard & Mouse"
+#define INPUT_NODE_DOC   "Keyboard and mouse: the host's input, injected into whatever carries them on this machine"
+
+static const class_desc_t host_input_class = {
+    .name = "host_input",
+    .doc = INPUT_NODE_DOC,
+};
+
+// Build the node and its two children (the caller has set hi->cfg).
+static void input_nodes_new(host_input_t *hi) {
+    const machine_substrate_t *substrate = hi->cfg->machine ? hi->cfg->machine->substrate : NULL;
+    const char *label = INPUT_NODE_LABEL, *doc = INPUT_NODE_DOC;
+    if (machine_find_role_node("adb", 0)) {
+        label = "ADB";
+        doc = "Apple Desktop Bus: keyboard and mouse";
+    } else if (substrate && substrate->input_label) {
+        label = substrate->input_label;
+        doc = substrate->input_doc ? substrate->input_doc : doc;
+    }
+    hi->node = object_attach_new(machine_object(), &host_input_class, hi, "input", label, OBJ_ORDER_ADB);
+    if (!hi->node)
+        return;
+    object_set_doc(hi->node, doc);
+    object_attach_new(hi->node, &keyboard_class, hi, "keyboard", "Keyboard", 10);
+    host_mouse_attach(hi->node, hi);
+}
+
 // === Per-machine lifecycle ==================================================
 
 host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
@@ -325,15 +366,11 @@ host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
         scheduler_new_unsaved_event_type(hi->sched, hi, "trace", &debug_mac_mouse_trace_tick);
     }
 
-    // instance_data is the host_input_t: this node is per machine, and that
-    // is what makes the scheduler source above legitimate.
-    hi->node = object_new(&keyboard_class, hi, "keyboard");
-    if (hi->node) {
-        object_set_label(hi->node, "Keyboard");
-        object_set_order(hi->node, 10);
-        object_attach(adb_bus_object(), hi->node);
-    }
-    LOG(2, "keyboard object ready (queue budget %d bytes)", hi->budget);
+    // instance_data is the host_input_t: these nodes are per machine, and
+    // that is what makes the scheduler source above legitimate (a saved
+    // event names it by the `input` node's path).
+    input_nodes_new(hi);
+    LOG(2, "input object ready (queue budget %d bytes)", hi->budget);
     return hi;
 }
 

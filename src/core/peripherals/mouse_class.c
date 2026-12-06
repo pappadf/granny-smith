@@ -2,13 +2,14 @@
 // Copyright (c) pappadf
 
 // mouse_class.c
-// The `mouse` object-model class: a process-singleton facade whose methods
-// forward to the current machine's input substrate (Mac Toolbox cursor,
-// Lisa COPS).  It holds no mouse_t -- the Plus quadrature model itself is
-// in mouse.c.
+// The `mouse` object-model class: the host mouse of one machine, a child of
+// its `machine.input` node (data: the machine's host_input_t).  Its methods
+// inject through the machine's input substrate (Mac Toolbox cursor, Lisa
+// COPS).  It holds no mouse_t -- the Plus quadrature model itself is in
+// mouse.c.
 
-#include "adb.h"
 #include "debug_mac.h"
+#include "host_input.h"
 #include "mouse.h"
 #include "object.h"
 #include "system.h"
@@ -20,8 +21,7 @@
 // === Object-model class descriptor =========================================
 //
 // `mouse`. Methods move(x, y), click(down), trace(enabled).  Each acts on the
-// current machine's input (cfg->host_input) and answers "no machine" when
-// none is booted.
+// machine whose input node it is.
 
 // Mode-string → mouse_route_t for debug_mac_*_mode().
 // The single mode parser, declared in mouse.h and also used by the machine
@@ -90,10 +90,7 @@ static DEF_GETTER(mouse_attr_pending) {
 }
 
 static DEF_METHOD(mouse_method_trace) {
-    config_t *cfg = system_config();
-    if (!cfg)
-        return val_err("mouse.trace: no machine");
-    debug_mac_set_trace_mouse(cfg->host_input, argv[0].b);
+    debug_mac_set_trace_mouse((host_input_t *)object_data(self), argv[0].b);
     return val_none();
 }
 
@@ -156,21 +153,11 @@ static const class_desc_t mouse_class = {
     .n_members = sizeof(mouse_members) / sizeof(mouse_members[0]),
 };
 
-// === Process-singleton lifecycle ============================================
+// === Per-machine node ========================================================
 //
-// `mouse` is a stateless facade: every method forwards to whatever machine
-// is current, so the node itself outlives machines.  Register once from
-// core_init (idempotent).
+// `machine.input.mouse`: its data is the machine's host input (host_input.c),
+// which builds it with the machine and destroys it with the `input` node.
 
-static struct object *s_mouse_object = NULL;
-
-void mouse_class_register(void) {
-    if (s_mouse_object)
-        return;
-    s_mouse_object = object_new(&mouse_class, NULL, "mouse");
-    if (s_mouse_object) {
-        object_set_label(s_mouse_object, "Mouse");
-        object_set_order(s_mouse_object, 20);
-        object_attach(adb_bus_object(), s_mouse_object);
-    }
+struct object *host_mouse_attach(struct object *input, host_input_t *hi) {
+    return object_attach_new(input, &mouse_class, hi, "mouse", "Mouse", 20);
 }

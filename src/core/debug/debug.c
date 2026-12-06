@@ -1813,7 +1813,7 @@ debug_t *debug_init(void) {
         debug->wp_collection_object = object_new(&wp_collection_class, debug, "watchpoints");
         if (debug->wp_collection_object)
             object_attach(debug->object, debug->wp_collection_object);
-        debug->find_object = object_new(&find_class, NULL, "find");
+        debug->find_object = object_new(&find_class, debug, "find");
         if (debug->find_object) {
             object_set_label(debug->find_object, "Find");
             object_attach(debug->object, debug->find_object);

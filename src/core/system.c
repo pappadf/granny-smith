@@ -1087,8 +1087,9 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
         break;
     }
 
-    // The `machine.input` object, per machine.  After the substrate
-    // because it wants the scheduler.
+    // The `machine.input` object (keyboard and mouse), per machine.  After
+    // the substrate because it wants the scheduler, and says whether the
+    // machine has an ADB bus.
     cfg->host_input = host_input_init(cfg, cfg->scheduler);
 
     // A restore: the machine is built; load every part over it.  The event
@@ -1132,7 +1133,6 @@ static void system_forget_machine(void) {
     memory_map_select(NULL);
     // The machine container shows the bare "machine" segment again.
     machine_set_active_label(NULL);
-    adb_bus_describe(NULL, NULL); // and the input node names no machine's wire
 }
 
 // One machine at a time: a boot or a load that has validated everything it
@@ -1191,15 +1191,6 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     // SYSTEM tab shows "Macintosh IIcx" rather than the bare "machine"
     // segment.
     machine_set_active_label(cfg->machine->name);
-    // The keyboard-and-mouse node says what this machine has: ADB only where
-    // there is an ADB bus, else the substrate's own name for it (the Lisa's
-    // COPS) or the neutral default (a Plus).
-    const machine_substrate_t *substrate = cfg->machine->substrate;
-    if (machine_find_role_node("adb", 0))
-        adb_bus_describe("ADB", "Apple Desktop Bus: keyboard and mouse");
-    else
-        adb_bus_describe(substrate ? substrate->input_label : NULL, substrate ? substrate->input_doc : NULL);
-
     // The new machine takes the AppleTalk cable.  The one it replaced came
     // off it when it was destroyed, its sessions closing as a server sees a
     // Mac vanish; the network itself is untouched.
