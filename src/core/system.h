@@ -259,9 +259,6 @@ int system_input_key_raw(uint8_t byte);
 int system_input_mouse_move(int x, int y, const char *mode);
 int system_input_mouse_button(bool down, const char *mode);
 
-// System-level RTC accessor: returns the current RTC object (or NULL)
-rtc_t *system_rtc(void);
-
 // System-level framebuffer accessor: returns pointer to video RAM buffer.
 // Equivalent to system_display()->bits.
 uint8_t *system_framebuffer(void);

@@ -89,9 +89,6 @@ void ppc_core_construct(struct config *cfg, struct object *machine, const ppc_co
 // VIA1 keeping the RTC (Mode3Clock tick on: the guest clock lives behind Cuda
 // RdTime/PRAM), and the AppleTalk connection on the SCC's LocalTalk channel
 // with the ImageWriter.
-void ppc_core_connect(struct config *cfg, const ppc_lowspeed_opts_t *lowspeed);
-
-// Before the engine destroys them: the machine's view of the core objects goes.
-void ppc_core_teardown(struct config *cfg);
+void ppc_core_connect(struct config *cfg, const ppc_core_t *core, const ppc_lowspeed_opts_t *lowspeed);
 
 #endif // GS_MACHINES_RUNTIME_PPC_BUILD_H

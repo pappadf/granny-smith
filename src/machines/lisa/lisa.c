@@ -15,7 +15,6 @@
 #include "machine_build.h"
 #include "machine_checkpoint.h"
 #include "machine_irq.h"
-#include "machine_teardown.h"
 #include "system_internal.h"
 
 #include "appletalk.h"
@@ -547,7 +546,7 @@ static void lisa_fdc_fdir(void *ctx, bool asserted) {
     lisa_update_l1(cfg); // floppy aggregates to IPL 1 (used by the OS driver)
 }
 
-// hw_profile_t.fd_insert / fd_present — the Lisa uses lisa_fdc, not cfg->floppy.
+// hw_profile_t.fd_insert / fd_present — the Lisa uses lisa_fdc, not the floppy object.
 static int lisa_fd_insert(config_t *cfg, int drive, struct image *disk) {
     lisa_state_t *ls = lisa_st(cfg);
     if (drive != 0 || !ls || !ls->fdc)
@@ -562,7 +561,7 @@ static bool lisa_fd_present(config_t *cfg, int drive) {
     return ls && ls->fdc && lisa_fdc_disk_present(ls->fdc);
 }
 
-// hw_profile_t.media_attach.  The Lisa has no cfg->floppy/cfg->scsi, so the
+// hw_profile_t.media_attach.  The Lisa has no a floppy object or a SCSI bus, so the
 // std core implementation covers nothing here: the Sony disk lives in the
 // 6504A FDC and the hard disk is the parallel ProFile.  Both images belong to
 // the machine's image table (system.c), like every other drive's.
@@ -1448,15 +1447,6 @@ static void lisa_destroy(void *state, config_t *cfg) {
     free(state);
 }
 
-// Before the engine's destroy: what the engine did not build.  The chips
-// (the MMU, the COPS, the floppy controller, the ProFile) and their nodes are
-// the engine's.
-static void lisa_teardown(config_t *cfg) {
-    // The Lisa builds no scsi and no rtc; the chain NULL-checks its way past
-    // both, and past every device the engine owns.
-    machine_teardown_config_devices(cfg);
-}
-
 static const object_build_ops_t lisa_build = {
     .children = lisa_children, .construct = lisa_construct, .connect = lisa_connect, .destroy = lisa_destroy};
 
@@ -1632,7 +1622,6 @@ static void lisa_power_on(config_t *cfg) {
 static const machine_substrate_t lisa_substrate = {
     .build = &lisa_build,
     .power_on = lisa_power_on,
-    .teardown = lisa_teardown,
     .seed = lisa_seed,
     .trigger_vbl = lisa_trigger_vbl,
     .display = lisa_display,

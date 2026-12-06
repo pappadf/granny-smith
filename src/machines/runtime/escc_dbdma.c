@@ -43,7 +43,7 @@ static void scc_dma_kick_rx(escc_dbdma_t *e) {
 // OUTPUT_*: memory -> the channel's data register, a byte at a time
 static int scc_port_out(void *ctx, const uint8_t *buf, int len) {
     escc_dbdma_port_t *c = (escc_dbdma_port_t *)ctx;
-    struct scc *scc = c->owner->cfg->scc;
+    struct scc *scc = c->owner->scc;
     for (int n = 0; n < len; n++)
         scc_reg_write(scc, c->ch, true, buf[n]);
     scc_dma_kick_rx(c->owner);
@@ -53,7 +53,7 @@ static int scc_port_out(void *ctx, const uint8_t *buf, int len) {
 // INPUT_*: what the channel has received -> memory
 static int scc_port_in(void *ctx, uint8_t *buf, int len) {
     escc_dbdma_port_t *c = (escc_dbdma_port_t *)ctx;
-    struct scc *scc = c->owner->cfg->scc;
+    struct scc *scc = c->owner->scc;
     int n = 0;
     while (n < len && scc_channel_rx_pending(scc, c->ch) > 0)
         buf[n++] = scc_reg_read(scc, c->ch, true, false);
@@ -64,8 +64,8 @@ static int scc_port_in(void *ctx, uint8_t *buf, int len) {
 // Lifecycle
 // ============================================================================
 
-void escc_dbdma_init(escc_dbdma_t *e, struct config *cfg, struct dbdma *dbdma, int tx_base, int rx_base) {
-    e->cfg = cfg;
+void escc_dbdma_init(escc_dbdma_t *e, struct scc *scc, struct dbdma *dbdma, int tx_base, int rx_base) {
+    e->scc = scc;
     e->dbdma = dbdma;
     e->tx_base = tx_base;
     e->rx_base = rx_base;

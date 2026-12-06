@@ -70,30 +70,23 @@ void ppc_core_construct(config_t *cfg, struct object *machine, const ppc_core_op
         ppc_set_identity(cfg->ppc, o->pvr, o->hid1);
     ppc_bind_time(cfg->ppc, cfg->scheduler, cfg->machine->freq, o->tb_hz);
 
-    cfg->rtc = machine_built_child(cfg, machine, "rtc");
-    cfg->scc = machine_built_child(cfg, machine, "serial");
-    cfg->via1 = machine_built_child(cfg, machine, "via1");
-    *out = (ppc_core_t){
-        .via1 = cfg->via1, .scc = cfg->scc, .rtc = cfg->rtc, .cuda = machine_built_child(cfg, machine, "cuda")};
-    scc_set_clocks(cfg->scc, PPC_SCC_PCLK_HZ, l->scc_rtxc_hz);
-    via_set_exact_clock(cfg->via1, cfg->machine->freq);
+    *out = (ppc_core_t){.via1 = machine_built_child(cfg, machine, "via1"),
+                        .scc = machine_built_child(cfg, machine, "serial"),
+                        .rtc = machine_built_child(cfg, machine, "rtc"),
+                        .cuda = machine_built_child(cfg, machine, "cuda")};
+    scc_set_clocks(out->scc, PPC_SCC_PCLK_HZ, l->scc_rtxc_hz);
+    via_set_exact_clock(out->via1, cfg->machine->freq);
     // VIA1 idle input levels: PB3 is Cuda TREQ (active-low, idle high);
     // CA1 and the Cuda CB1/CB2 lines idle high
-    via_input(cfg->via1, 1, 3, 1);
-    via_input_c(cfg->via1, 0, 0, 1);
-    via_input_c(cfg->via1, 1, 0, 1);
-    via_input_c(cfg->via1, 1, 1, 1);
+    via_input(out->via1, 1, 3, 1);
+    via_input_c(out->via1, 0, 0, 1);
+    via_input_c(out->via1, 1, 0, 1);
+    via_input_c(out->via1, 1, 1, 1);
 }
 
-void ppc_core_connect(config_t *cfg, const ppc_lowspeed_opts_t *l) {
-    scc_set_irq(cfg->scc, l->scc_irq, cfg);
-    via_set_handlers(cfg->via1, l->via1_output, l->via1_shift_out, l->via1_irq, cfg);
-    machine_serial_connect(cfg, machine_object(), cfg->scc, false);
-    cuda_connect(machine_built_child(cfg, machine_object(), "cuda"), cfg->via1, cfg->rtc);
-}
-
-void ppc_core_teardown(config_t *cfg) {
-    cfg->via1 = NULL;
-    cfg->scc = NULL;
-    cfg->rtc = NULL;
+void ppc_core_connect(config_t *cfg, const ppc_core_t *core, const ppc_lowspeed_opts_t *l) {
+    scc_set_irq(core->scc, l->scc_irq, cfg);
+    via_set_handlers(core->via1, l->via1_output, l->via1_shift_out, l->via1_irq, cfg);
+    machine_serial_connect(cfg, machine_object(), core->scc, false);
+    cuda_connect(core->cuda, core->via1, core->rtc);
 }

@@ -68,9 +68,6 @@ struct config {
     struct machine_part_entry *parts;
     int n_parts, cap_parts;
     void *machine_context; // machine-specific state (e.g., plus_state_t)
-    struct object *irq_router_object; // machine.interrupt_router, where the board has no router chip
-    struct object *board_object; // machine.board, for a family whose board block takes the config (machine_board_node)
-    struct object *node_owned[16]; // chip nodes a family made beside the shared code's (machine_chip_node)
     // The main CPU's scheduling interface, which its construct publishes for
     // the scheduler's (machine_build.h)
     sched_cpu_if_t main_cpu_if;
@@ -78,6 +75,7 @@ struct config {
     struct machine_built *built;
     int n_built, cap_built;
     struct machine_indexed {
+        struct object *node;
         struct object *entry[4];
     } indexed[4]; // the entries of indexed nodes, scsi[n] say (machine_indexed_node)
     int n_indexed;
@@ -93,33 +91,6 @@ struct config {
     memory_map_t *memory_map;
 
     // VIA chips (via1 = primary; via2 = NULL on Plus)
-    via_t *via1;
-    via_t *via2; // secondary VIA (SE/30, IIcx); NULL for Plus
-
-    // Other peripherals
-    scc_t *scc;
-    // The machine's connection to the AppleTalk network (appletalk.h),
-    // plugged into the SCC's LocalTalk channel; NULL on a machine without one.
-    struct atalk_conn *atalk;
-    // The machine's ImageWriter (iw_printer.h), on a serial port or LocalTalk;
-    // NULL on a machine without an SCC.
-    struct iw_printer *imagewriter;
-    struct iw_printer *atalk_imagewriter; // the AppleTalk ImageWriter (machines with AppleTalk)
-    scsi_t *scsi;
-    // The second visible SCSI bus, `machine.scsi2` (MEDIA_BUS_SCSI2): the
-    // TNT boards' 53C94 bus or the Network Servers' fast/wide channel 1, the
-    // Quadra 900/950's external bus.  NULL on a one-bus machine.  The shared
-    // media path and the shared /RESET (system_reset_common_devices) reach it
-    // here, as they reach `scsi`.
-    scsi_t *scsi2;
-    rtc_t *rtc;
-    floppy_t *floppy; // floppy controller: IWM (Plus) or SWIM (SE/30)
-    sound_t *sound; // PWM sound (Plus); NULL on SE/30 / IIcx (which use ASC)
-    mouse_t *mouse;
-    keyboard_t *keyboard;
-    adb_t *adb; // ADB controller (SE/30, IIcx); NULL for Plus
-    // The machine.adb.keyboard object and its paced typing (host_input.h).
-    // Per machine on every family, including the ones with no adb_t.
     struct host_input *host_input;
 
     debug_t *debugger;

@@ -315,8 +315,7 @@ static void *mouse_build_construct(struct object *self, const void *params, stru
     return mouse;
 }
 static void mouse_build_destroy(void *state, struct config *cfg) {
-    if (cfg->mouse == state)
-        cfg->mouse = NULL;
+    (void)cfg;
     mouse_delete(state);
 }
 static const object_build_ops_t mouse_build = {.construct = mouse_build_construct, .destroy = mouse_build_destroy};

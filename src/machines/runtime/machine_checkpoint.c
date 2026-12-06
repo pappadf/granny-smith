@@ -106,8 +106,6 @@ void machine_serial_connect(config_t *cfg, struct object *machine, scc_t *scc, b
     iw_printer_t *net_printer =
         link ? machine_built_child(cfg, atalk_conn_attach_object(link, machine), "printer") : NULL;
     atalk_conn_set_scc(link, scc);
-    cfg->imagewriter = printer;
-    cfg->atalk_imagewriter = net_printer;
     if (!lisa) {
         iw_printer_set_title_source(printer, mac_print_title);
         iw_printer_set_title_source(net_printer, mac_print_title);
@@ -140,18 +138,13 @@ static void part_load_irq(void *obj, checkpoint_t *cp) {
 static const object_life_t irq_router_life = {.save = part_save_irq, .load = part_load_irq};
 
 // Built by the engine (machine_build.h): the board's router (its state is
-// the config's, cfg->rt); system_destroy deletes the node.
+// the config's, cfg->rt); the engine deletes the node.
 static void *irq_router_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
     (void)params;
-    cfg->irq_router_object = self;
     return cfg;
 }
-static void irq_router_build_destroy(void *state, struct config *cfg) {
-    (void)state;
-    cfg->irq_router_object = NULL; // the engine deletes the node
-}
-static const object_build_ops_t irq_router_build = {.construct = irq_router_build_construct,
-                                                    .destroy = irq_router_build_destroy};
+static const object_build_ops_t irq_router_build = {.construct = irq_router_build_construct};
 
 const class_desc_t irq_router_class = {
     .build = &irq_router_build,
@@ -205,14 +198,6 @@ void machine_part_images(config_t *cfg, checkpoint_t *cp) {
     machine_part_blocks(cfg, cp, mac_checkpoint_save_images_part, part_load_images, cfg);
 }
 
-// Register cfg->adb (see the header).
-void machine_part_adb(config_t *cfg, checkpoint_t *cp, bool transceiver) {
-    // A companion's bus (Egret, Cuda) is registered with the companion
-    // (machine_part_companion)
-    if (transceiver)
-        machine_part_object(cfg, cp, adb_attach_object(cfg->adb, machine_object(), "adb_transceiver"));
-}
-
 // Built by the engine (machine_build.h): the transceiver and its bus, whose
 // block is the bus node's.  The board connects its VIA (adb_set_via).
 static void *adb_build_construct(struct object *self, const void *params, struct config *cfg) {
@@ -227,8 +212,7 @@ static void *adb_build_construct(struct object *self, const void *params, struct
     return adb;
 }
 static void adb_build_destroy(void *state, struct config *cfg) {
-    if (cfg->adb == state)
-        cfg->adb = NULL;
+    (void)cfg;
     adb_delete(state);
 }
 const object_build_ops_t machine_adb_build_ops = {.construct = adb_build_construct, .destroy = adb_build_destroy};
@@ -323,13 +307,6 @@ static void iop_build_destroy(void *state, struct config *cfg) {
 }
 const object_build_ops_t machine_iop_build_ops = {.construct = iop_build_construct, .destroy = iop_build_destroy};
 
-// Register a companion's node, and the machine's ADB bus under it (see the header).
-void machine_part_companion(config_t *cfg, checkpoint_t *cp, struct object *node) {
-    machine_part_object(cfg, cp, node);
-    if (cfg->adb)
-        machine_part_object(cfg, cp, adb_attach_bus(cfg->adb, node));
-}
-
 // Register a SCSI controller chip on its bus (see the header).
 void machine_part_scsi_chip(config_t *cfg, checkpoint_t *cp, scsi_t *bus, const char *chip, machine_part_save_fn save,
                             machine_part_load_fn load, void *obj) {
@@ -340,42 +317,14 @@ void machine_part_scsi_chip(config_t *cfg, checkpoint_t *cp, scsi_t *bus, const 
     machine_part_node(cfg, cp, ctl, save, load, obj);
 }
 
-// machine.board for a family whose board block takes the config (see the header).
-struct object *machine_board_node(config_t *cfg, const class_desc_t *cls) {
-    if (!cfg->board_object)
-        cfg->board_object = object_attach_new(machine_object(), cls, cfg, "board", NULL, 0);
-    return cfg->board_object;
-}
-
-// machine.board as the engine builds it (see the header).
+// machine.board as the engine builds it (see the header): its data the
+// machine's configuration.
 static void *board_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
     (void)params;
-    cfg->board_object = self;
     return cfg;
 }
-static void board_build_destroy(void *state, struct config *cfg) {
-    (void)state;
-    cfg->board_object = NULL; // the engine deletes the node
-}
-const object_build_ops_t machine_board_build_ops = {.construct = board_build_construct, .destroy = board_build_destroy};
-
-// A chip node the shared code does not make (see the header).
-struct object *machine_chip_node(config_t *cfg, struct object *parent, const class_desc_t *cls, void *chip,
-                                 const char *name) {
-    if (!parent)
-        return NULL;
-    for (int i = 0; i < (int)(sizeof cfg->node_owned / sizeof cfg->node_owned[0]); i++)
-        if (!cfg->node_owned[i]) {
-            cfg->node_owned[i] = object_new(cls, chip, name);
-            if (cfg->node_owned[i]) {
-                object_set_owned_elsewhere(cfg->node_owned[i]); // the machine deletes it
-                object_attach(parent, cfg->node_owned[i]);
-            }
-            return cfg->node_owned[i];
-        }
-    GS_ASSERTF(false, "machine_chip_node: too many nodes");
-    return NULL;
-}
+const object_build_ops_t machine_board_build_ops = {.construct = board_build_construct};
 
 // Entry `index` of an indexed node.
 static struct object *machine_indexed_get(struct object *self, int index) {
@@ -411,14 +360,19 @@ static const class_desc_t machine_indexed_class = {
 struct object *machine_indexed_node(config_t *cfg, struct object *parent, const char *name) {
     if (!parent)
         return NULL;
-    for (int i = 0; i < (int)(sizeof cfg->node_owned / sizeof cfg->node_owned[0]); i++) {
-        struct object *o = cfg->node_owned[i];
-        if (o && object_class(o) == &machine_indexed_class && object_parent(o) == parent &&
-            strcmp(object_name(o), name) == 0)
+    for (int i = 0; i < cfg->n_indexed; i++) {
+        struct object *o = cfg->indexed[i].node;
+        if (o && object_parent(o) == parent && strcmp(object_name(o), name) == 0)
             return o;
     }
     GS_ASSERTF(cfg->n_indexed < (int)(sizeof cfg->indexed / sizeof cfg->indexed[0]), "too many indexed nodes");
-    return machine_chip_node(cfg, parent, &machine_indexed_class, &cfg->indexed[cfg->n_indexed++], name);
+    struct machine_indexed *x = &cfg->indexed[cfg->n_indexed++];
+    x->node = object_new(&machine_indexed_class, x, name);
+    if (x->node) {
+        object_set_owned_elsewhere(x->node); // the machine deletes it (machine_indexed_destroy)
+        object_attach(parent, x->node);
+    }
+    return x->node;
 }
 
 // Move a node to an entry of an indexed node (see the header).
@@ -438,21 +392,6 @@ void machine_indexed_put(config_t *cfg, struct object *parent, const char *name,
 struct object *machine_indexed_entry(config_t *cfg, struct object *parent, const char *name, int index) {
     struct object *coll = machine_indexed_node(cfg, parent, name);
     return coll ? machine_indexed_get(coll, index) : NULL;
-}
-
-// A chip node made as an indexed entry (see the header).
-struct object *machine_indexed_chip(config_t *cfg, struct object *parent, const char *name, int index,
-                                    const class_desc_t *cls, void *chip) {
-    if (!parent)
-        return NULL;
-    for (int i = 0; i < (int)(sizeof cfg->node_owned / sizeof cfg->node_owned[0]); i++)
-        if (!cfg->node_owned[i]) {
-            cfg->node_owned[i] = object_new(cls, chip, name);
-            machine_indexed_put(cfg, parent, name, index, cfg->node_owned[i]);
-            return cfg->node_owned[i];
-        }
-    GS_ASSERTF(false, "machine_indexed_chip: too many nodes");
-    return NULL;
 }
 
 // Move a node the shared code made to its canonical place (see the header).

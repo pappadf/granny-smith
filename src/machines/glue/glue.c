@@ -11,7 +11,6 @@
 
 #include "config_seed.h"
 #include "machine_build.h"
-#include "machine_teardown.h"
 
 #include "mac_host_io.h" // mac_fd_*/mac_input_* substrate methods (shared by all Macs)
 #include "machine_profile.h" // machine_substrate_t

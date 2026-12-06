@@ -56,7 +56,7 @@ typedef struct escc_dbdma_port {
 // not checkpointed.  Its address is the ports' context, so it lives in the
 // family state for the machine's lifetime.
 typedef struct escc_dbdma {
-    struct config *cfg; // the SCC cell is cfg->scc
+    struct scc *scc; // the ESCC cell
     struct dbdma *dbdma; // NULL until init: the aperture then kicks nothing
     int tx_base; // channel A transmit; B is tx_base + 2
     int rx_base; // channel A receive; B is rx_base + 2
@@ -66,7 +66,8 @@ typedef struct escc_dbdma {
 // === Lifecycle ==============================================================
 
 // Attach the four DBDMA ports (after dbdma_init and the SCC).
-void escc_dbdma_init(escc_dbdma_t *e, struct config *cfg, struct dbdma *dbdma, int tx_base, int rx_base);
+struct scc;
+void escc_dbdma_init(escc_dbdma_t *e, struct scc *scc, struct dbdma *dbdma, int tx_base, int rx_base);
 
 // === Operations =============================================================
 

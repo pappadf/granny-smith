@@ -16,7 +16,6 @@
 #include "mac_host_io.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
-#include "machine_teardown.h"
 #include "regfile.h"
 
 #include "adb.h"
@@ -677,7 +676,6 @@ static void memc_teardown(config_t *cfg) {
     memc_state_t *st = memc_st(cfg);
     if (st)
         quadra040_teardown(&st->q);
-    machine_teardown_config_devices(cfg); // the debugger
 }
 
 // Power cycle: the video's VRAM and registers go with main RAM; the Cuda

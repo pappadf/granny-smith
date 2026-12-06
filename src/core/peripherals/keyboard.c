@@ -625,8 +625,7 @@ static void *keyboard_build_construct(struct object *self, const void *params, s
     return keyboard;
 }
 static void keyboard_build_destroy(void *state, struct config *cfg) {
-    if (cfg->keyboard == state)
-        cfg->keyboard = NULL;
+    (void)cfg;
     keyboard_delete(state);
 }
 static const object_build_ops_t keyboard_build = {.construct = keyboard_build_construct,

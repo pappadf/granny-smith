@@ -35,7 +35,6 @@
 #include "mac_host_io.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
-#include "machine_teardown.h" // the shared config_t-owned delete chain
 #include "nubus.h"
 #include "page_fill.h"
 #include "ppc.h"
@@ -528,7 +527,7 @@ static void pdm_connect(struct object *self, config_t *cfg) {
     (void)self;
     pdm_state_t *st = pdm_st(cfg);
     checkpoint_t *cp = machine_build_checkpoint();
-    ppc_core_connect(cfg, &pdm_lowspeed);
+    ppc_core_connect(cfg, &pdm_st(cfg)->core, &pdm_lowspeed);
     line_connect(scsi_53c96_irq_line(st->scsi96[0]), pdm_scsi96a_irq, cfg, NULL);
     if (st->scsi96[1])
         line_connect(scsi_53c96_irq_line(st->scsi96[1]), pdm_scsi96b_irq, cfg, NULL);
@@ -585,12 +584,6 @@ static void pdm_bus_reset(config_t *cfg) {
     system_reset_common_devices(cfg); // scsi, NuBus, PCI -- the same net
 }
 
-// What the engine did not build, before it destroys what it did.
-static void pdm_teardown(config_t *cfg) {
-    ppc_core_teardown(cfg);
-    machine_teardown_config_devices(cfg); // the debugger
-}
-
 // The AMIC-internal 60.15 Hz tick: VIA1 CA1 pulse.
 static void pdm_trigger_vbl(config_t *cfg) {
     via_pulse_c(pdm_st(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
@@ -619,7 +612,6 @@ const machine_substrate_t pdm_substrate = {
     .build = &pdm_build,
     .bus_reset = pdm_bus_reset,
     .power_on = pdm_power_on,
-    .teardown = pdm_teardown,
     .seed = mac_seed_rtc_pram,
     .nubus_slot_irq = pdm_nubus_slot_irq,
     .trigger_vbl = pdm_trigger_vbl,

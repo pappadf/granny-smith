@@ -339,8 +339,7 @@ static void *sound_build_construct(struct object *self, const void *params, stru
     return sound_init(cfg->memory_map, cfg->scheduler);
 }
 static void sound_build_destroy(void *state, struct config *cfg) {
-    if (cfg->sound == state)
-        cfg->sound = NULL;
+    (void)cfg;
     sound_delete(state);
 }
 const object_build_ops_t sound_build_ops = {.construct = sound_build_construct, .destroy = sound_build_destroy};

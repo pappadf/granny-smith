@@ -42,7 +42,6 @@
 #include "mac_host_io.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
-#include "machine_teardown.h" // the shared config_t-owned delete chain
 #include "of_nvram.h"
 #include "page_fill.h"
 #include "pci.h"
@@ -1192,7 +1191,7 @@ static void *tnt_construct(struct object *self, const void *params, config_t *cf
 
 static void tnt_connect(struct object *self, config_t *cfg) {
     (void)self;
-    ppc_core_connect(cfg, &tnt_lowspeed);
+    ppc_core_connect(cfg, &tnt_st(cfg)->core, &tnt_lowspeed);
 }
 
 // The family's state goes after its teardown (tnt_teardown)
@@ -1224,7 +1223,7 @@ static void tnt_bus_reset(config_t *cfg) {
         st->mc->reset(cfg);
     tnt_gc_init(cfg);
     dbdma_reset(st->dbdma);
-    // The floppy CONTROLLER behind Grand Central +$15000.  cfg->floppy (the
+    // The floppy CONTROLLER behind Grand Central +$15000.  the floppy object (the
     // drive and its media) is reset by the shared chain; the SWIM3 was the
     // one controller in the tree that survived a reset.
     swim3_reset(&st->fdc->swim3);
@@ -1265,8 +1264,6 @@ static void tnt_teardown(config_t *cfg) {
     // the 53C825As in their graves before the buses they borrow.
     if (st && st->video->teardown)
         st->video->teardown(cfg);
-    ppc_core_teardown(cfg);
-    machine_teardown_config_devices(cfg); // the SCSI bus, the debugger
 }
 
 // Frame tick (scheduler-paced, one per VBL frame-unit): the 60.15 Hz

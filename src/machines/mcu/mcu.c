@@ -13,7 +13,6 @@
 #include "regfile.h"
 
 #include "mac_host_io.h" // mac_fd_*/mac_input_*
-#include "machine_teardown.h" // the shared config_t-owned delete chain
 #include "mmu040.h"
 
 #include "adb.h"
@@ -529,7 +528,6 @@ static void mcu_teardown(config_t *cfg) {
     mcu_state_t *st = mcu_st(cfg);
     if (st)
         quadra040_teardown(&st->q);
-    machine_teardown_config_devices(cfg); // the debugger
 }
 
 // Power cycle: the DAFB's VRAM goes with main RAM (system_machine_power_cycle).

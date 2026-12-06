@@ -16,7 +16,6 @@
 
 #include "config_seed.h"
 #include "cpuid_page.h"
-#include "machine_teardown.h" // the shared config_t-owned delete chain
 
 #include "civic.h"
 #include "cuda.h"
@@ -932,7 +931,6 @@ static void av_teardown(config_t *cfg) {
         mmu_delete(st->bus_mmu);
         st->bus_mmu = NULL;
     }
-    machine_teardown_config_devices(cfg); // the debugger
 }
 
 // VBL tick: VIA1 CA1 pulse (60 Hz reference) + the PSC's own 60.15 Hz

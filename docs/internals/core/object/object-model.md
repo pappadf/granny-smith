@@ -146,7 +146,7 @@ table. Each `member_t` is one of three kinds:
   and the mouse" and is `adb` on every model; a Plus and a Lisa have no ADB
   bus, and a device list is read as what the machine contains. So the swap
   step labels the node for the active machine (`adb_bus_describe`): "ADB"
-  where there is an ADB transceiver (`cfg->adb`), the substrate's
+  where there is an ADB transceiver (role `adb`), the substrate's
   `input_label` where it gives one (the Lisa's "COPS"), and "Keyboard &
   Mouse" otherwise — a Plus, or no machine at all. Its doc follows the same
   rule.
@@ -754,8 +754,10 @@ a checkpoint part keyed by its path as soon as it is built; a new
 machine's objects power on (`object_life_t.power_on`) once the whole
 machine is built and connected.  The objects are destroyed in the reverse
 of the order they were built, after the family's `teardown` (what its
-construct made beside the engine); `machine_teardown_config_devices`
-leaves what the engine built (`machine_build_owns`) to it.
+construct made beside the engine, such as a bus-side MMU).  `config_t`
+holds the machine's infrastructure (memory map, CPU, scheduler, images)
+and the family's state; it holds no device: core code finds a device by
+its role (`machine_find_role`).
 
 Because `children` is pure, running it without building
 (`machine_describe`) lists exactly the objects a build makes, with their

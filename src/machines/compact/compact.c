@@ -27,7 +27,6 @@
 #include "mac_host_io.h"
 #include "machine.h"
 #include "machine_build.h"
-#include "machine_teardown.h"
 #include "slot_tables.h"
 #include "system_internal.h" // full config_t definition
 

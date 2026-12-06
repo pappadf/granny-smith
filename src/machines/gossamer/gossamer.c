@@ -40,7 +40,6 @@
 #include "mac_host_io.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
-#include "machine_teardown.h"
 #include "of_nvram.h"
 #include "page_fill.h"
 #include "pci.h"
@@ -486,7 +485,7 @@ static void gos_connect(struct object *self, config_t *cfg) {
     gos_ata_connect(cfg);
     gos_bmac_connect(cfg);
 
-    ppc_core_connect(cfg, &gos_lowspeed);
+    ppc_core_connect(cfg, &gos_st(cfg)->core, &gos_lowspeed);
     machine_part_restored(cfg, cp, gos_board_restored, cfg);
 }
 
@@ -520,12 +519,6 @@ static void gossamer_bus_reset(config_t *cfg) {
     scc_reset(st->core.scc);
     system_reset_common_devices(cfg);
     gos_recompute_irq(cfg);
-}
-
-// What the engine did not build, before it destroys what it did.
-static void gossamer_teardown(config_t *cfg) {
-    ppc_core_teardown(cfg);
-    machine_teardown_config_devices(cfg); // the debugger
 }
 
 // Frame tick: the 60.15 Hz reference into VIA1 CA1 (the Cuda driver waits
@@ -772,7 +765,6 @@ const machine_substrate_t gossamer_substrate = {
     .build = &gos_build,
     .bus_reset = gossamer_bus_reset,
     .power_on = gossamer_power_on,
-    .teardown = gossamer_teardown,
     .seed = gossamer_seed,
     .pci_slot_irq = gossamer_pci_slot_irq,
     .trigger_vbl = gossamer_trigger_vbl,

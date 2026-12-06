@@ -142,7 +142,7 @@ void tnt_gbus_write32(config_t *cfg, uint32_t offset, uint32_t value) {
 void tnt_nvram_clear(config_t *cfg) {
     tnt_state_t *st = tnt_st(cfg);
     if (st)
-        memset(st->gc.nvram, 0, TNT_NVRAM_SIZE); // what a battery pull does to the store
+        memset(st->gc->nvram, 0, TNT_NVRAM_SIZE); // what a battery pull does to the store
 }
 // SWIM3 window: the floppy is not part of this suite's fixture.
 // grand_central.c's ESCC DBDMA ports ask the SCC how much it has received;
@@ -275,6 +275,7 @@ const reg_port8_t scc_reg_port = {.read = scc_rec_port_read, .write = scc_rec_po
 static tnt_board_desc_t s_board = {.boxid = TEST_BOXID, .bus_hz = 50000000u, .bandit_count = 1};
 static hw_profile_t s_prof;
 static tnt_state_t s_st;
+static tnt_gc_t s_gc; // Grand Central's state (its own object on a built machine)
 static config_t s_cfg;
 
 // DBDMA guest memory for the island-routing test.
@@ -297,6 +298,8 @@ static void dbdma_irq(void *ctx, int chan) {
 
 static void fixture(void) {
     memset(&s_st, 0, sizeof(s_st));
+    memset(&s_gc, 0, sizeof(s_gc));
+    s_st.gc = &s_gc;
     memset(&s_cfg, 0, sizeof(s_cfg));
     memset(&s_prof, 0, sizeof(s_prof));
     s_prof.board = &s_board;

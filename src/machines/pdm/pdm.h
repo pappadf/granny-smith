@@ -116,7 +116,7 @@ typedef struct pdm_dma_ch {
 // SWIM3 floppy controller ($50F16000, 16 byte-wide registers at stride
 // $200): the shared model (core/peripherals/swim3.h), bound to the AMIC
 // floppy DMA channel and the pseudo-VIA2 interrupt bank in pdm/swim3.c.
-// Drive and media state lives in the shared floppy module (cfg->floppy);
+// Drive and media state lives in the shared floppy module (the floppy object);
 // the struct is checkpointed as its own block and re-bound with
 // pdm_swim3_bind() after a restore.
 //
@@ -354,7 +354,7 @@ void pdm_amic_reset(pdm_amic_t *a);
 void pdm_amic_register_events(config_t *cfg); // at construction
 void pdm_amic_start_vbl(config_t *cfg); // fresh boot: free-running raster
 // Install AMIC's island decode table and bind its VIA and SCC rows; once, at
-// construction, after cfg->via1 and cfg->scc exist.
+// construction, after the VIA1 and the SCC exist.
 void pdm_amic_io_bind(config_t *cfg);
 uint8_t pdm_amic_read(config_t *cfg, uint32_t offset); // island offsets < PDM_AMIC_ISLAND_SIZE
 uint8_t pdm_amic_peek(config_t *cfg, uint32_t offset); // the same, side-effect-free

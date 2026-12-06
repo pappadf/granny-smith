@@ -765,7 +765,7 @@ void tnt_gc_pci_attach(config_t *cfg, pci_bus_t *bus) {
 #define SCC_DMA_RX_A 5 // channel A receive (B receive is 7)
 
 void tnt_scc_dma_init(config_t *cfg) {
-    escc_dbdma_init(&tnt_st(cfg)->escc_dma, cfg, tnt_st(cfg)->dbdma, SCC_DMA_TX_A, SCC_DMA_RX_A);
+    escc_dbdma_init(&tnt_st(cfg)->escc_dma, tnt_st(cfg)->core.scc, tnt_st(cfg)->dbdma, SCC_DMA_TX_A, SCC_DMA_RX_A);
 }
 
 // --- Island byte decode ------------------------------------------------------

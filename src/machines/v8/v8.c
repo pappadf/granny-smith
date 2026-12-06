@@ -34,7 +34,6 @@
 #include "mac_host_io.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
-#include "machine_teardown.h"
 #include "mdu_io.h" // mdu_io_ranges_tbl: the island
 #include "slot_tables.h"
 
@@ -538,7 +537,6 @@ static void v8_teardown(config_t *cfg) {
         mmu_delete(st->mmu);
         st->mmu = NULL;
     }
-    machine_teardown_config_devices(cfg); // the debugger
 }
 
 // VBL: the 60.15 Hz tick on VIA1 CA1 and the built-in video's frame

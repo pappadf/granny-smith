@@ -328,6 +328,11 @@ Both patterns are in use, each where it fits:
 This design keeps the `config_t` struct mostly opaque to external code while
 providing controlled access to subsystems. The platform layer and core modules
 can access what they need without depending on internal struct layout.
+`config_t` holds the machine's infrastructure (memory map, CPU, scheduler,
+images, the build engine's record) and the family's state; it holds no
+device.  Every device is an object the build engine made, and core code
+finds one by its role (`machine_find_role`: `scsi_bus`, `floppy_controller`,
+`adb`, ...).
 
 ## Scheduler and Timing Model
 
@@ -529,7 +534,7 @@ registry.)
   I/O islands). The 68040
   families reuse the spine for its lifecycle, I/O engine and IRQ resolver,
   and bring their own MMU (`mmu040`) and interrupt map — the AV family
-  notably has **no VIA2 chip at all**, so `config_t.via2` stays NULL and the
+  notably has **no VIA2 chip at all**, so its 68k core has no `via2` and the
   IPL-2 path belongs to the PSC's pseudo-VIA2 window (see
   [av.md](../reference/machines/av/av.md) §1).
 

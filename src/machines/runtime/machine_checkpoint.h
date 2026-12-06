@@ -67,37 +67,17 @@ void machine_part_pmmu(struct config *cfg, checkpoint_t *cp, struct mmu_state *m
 // before the devices that reference it, and register it.
 void machine_part_images(struct config *cfg, checkpoint_t *cp);
 
-// Register the machine's ADB (cfg->adb): a discrete transceiver driven
-// through VIA1 is machine.adb_transceiver with its bus, a part keyed by that
-// path; a companion's bus (Egret, Cuda, the SWIM IOP) is the part "adb".
-void machine_part_adb(struct config *cfg, checkpoint_t *cp, bool transceiver);
-
-// Register a companion chip's node (Egret, Cuda: machine.egret, machine.cuda)
-// and the machine's ADB bus under it (machine.<companion>.adb), each a part
-// keyed by its path.
 struct object;
-void machine_part_companion(struct config *cfg, checkpoint_t *cp, struct object *node);
-
-// machine.board of class `cls` with the config as its instance (the family's
-// board block takes the config); made on the first call, destroyed with the
-// machine.  Its part registers where the family registers it.
 struct class_desc;
-struct object *machine_board_node(struct config *cfg, const struct class_desc *cls);
 
 // machine.board built by the engine (machine_build.h): emitted with these
-// operations under the family's board class, it is the node
-// machine_board_node returns, with the config as its instance.  The engine
-// deletes it, as it deletes every node it made.
+// operations under the family's board class, with the config as its
+// instance (the board's block spans the family's decode state).
 struct object_build_ops;
 extern const struct object_build_ops machine_board_build_ops;
 
-// A node `name` of class `cls` for `chip` under `parent`, for a chip whose
-// shared code makes no node of its own; destroyed with the machine.
-struct object *machine_chip_node(struct config *cfg, struct object *parent, const struct class_desc *cls, void *chip,
-                                 const char *name);
-
-// Move `node` (made by the shared code) under `parent`, renamed `name` (NULL
-// keeps its name).
+// Move `node` under `parent`, renamed `name` (NULL keeps its name): a node
+// a family places once its own nodes exist.
 void machine_node_move(struct object *node, struct object *parent, const char *name);
 
 // The indexed node `name` under `parent`, made on first use: its entries
@@ -109,10 +89,6 @@ void machine_indexed_put(struct config *cfg, struct object *parent, const char *
 
 // Entry `index` of the indexed node `name` under `parent` (NULL when none).
 struct object *machine_indexed_entry(struct config *cfg, struct object *parent, const char *name, int index);
-
-// machine_chip_node made as entry `index` of the indexed node `name` under `parent`.
-struct object *machine_indexed_chip(struct config *cfg, struct object *parent, const char *name, int index,
-                                    const struct class_desc *cls, void *chip);
 
 // Register a SCSI controller chip (`chip`: "ncr53c96", "mesh") on the bus it
 // drives: the controller node <bus's node> takes the chip's class and block,

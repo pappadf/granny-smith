@@ -26,7 +26,6 @@
 #include "image.h"
 #include "machine_build.h"
 #include "machine_checkpoint.h"
-#include "machine_teardown.h"
 #include "memory.h"
 #include "mmu.h"
 #include "mmu_checkpoint.h"
@@ -181,12 +180,6 @@ static void mdu_power_on(config_t *cfg) {
     asc_power_on(mdu(cfg)->devs.asc);
 }
 
-// What the engine does not destroy: the connections the core made on the
-// SCC.  The board's destroy frees the PMMU; the engine destroys the devices.
-static void mdu_teardown(config_t *cfg) {
-    machine_teardown_config_devices(cfg); // the debugger
-}
-
 // substrate.nubus_slot_irq — the RBV aggregates NuBus slot interrupts itself
 // (RvSInt & RvSEnb -> RvAnySlot -> the chip's combined interrupt -> IPL 2), so a
 // slot source has to go to the chip, not to a generic IPL setter.
@@ -285,7 +278,6 @@ const machine_substrate_t mdu_substrate = {
     .build = &mdu_build,
     .bus_reset = mdu_bus_reset,
     .power_on = mdu_power_on,
-    .teardown = mdu_teardown,
     .seed = mac_seed_rtc_pram,
     .trigger_vbl = mdu_trigger_vbl,
     .nubus_slot_irq = mdu_nubus_slot_irq, // straight to the RBV's slot-interrupt register

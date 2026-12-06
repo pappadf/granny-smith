@@ -798,9 +798,9 @@ The two channels are separate namespaces in the object model:
 and `machine.scsi2` is channel 1 (bays 4-6, plus the 700's two rear
 drives). This is the first machine here where a SCSI id does not identify a
 device on its own, and `scsi_init_named` exists for it.  The second bus is
-`cfg->scsi2` (as on the Quadra 900/950), so the shared media path
+`machine.scsi2` (as on the Quadra 900/950), so the shared media path
 (`system_media_*_std`, `MEDIA_BUS_SCSI2`) and the shared /RESET
-(`system_reset_common_devices`) reach it as they reach `cfg->scsi`: a
+(`system_reset_common_devices`) reach it as they reach `machine.scsi`: a
 restart clears a PREVENT lock on the 53C94's CD-ROM drive.
 
 The bays say where a drive physically sits, not which IDs a channel has:

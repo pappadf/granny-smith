@@ -1398,7 +1398,7 @@ void floppy_checkpoint(floppy_t *restrict floppy, checkpoint_t *checkpoint) {
 //
 // `floppy` is the unified IWM/SWIM controller. Both Plus (IWM-only)
 // and SE/30 (SWIM dual-mode) attach a floppy_t at machine init, so
-// the object is always present when cfg->floppy is non-NULL.
+// the object is always present when the floppy object is non-NULL.
 //
 // Drive layout: `floppy.drives[0]` is the internal drive,
 // `floppy.drives[1]` is external. Indexed children are dense (always
@@ -1463,8 +1463,7 @@ static void *floppy_build_construct(struct object *self, const void *params, str
     return floppy_init(p->type, cfg->scheduler, p->n_drives, config_images(cfg));
 }
 static void floppy_build_destroy(void *state, struct config *cfg) {
-    if (cfg->floppy == state)
-        cfg->floppy = NULL;
+    (void)cfg;
     floppy_delete(state);
 }
 static const object_build_ops_t floppy_build = {.construct = floppy_build_construct, .destroy = floppy_build_destroy};

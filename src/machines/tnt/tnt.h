@@ -832,7 +832,7 @@ void tnt_gc_init(config_t *cfg); // power-on state (NVRAM contents survive)
 // Seat Grand Central's config presence at device 16 on Bandit 1's bus.
 void tnt_gc_pci_attach(config_t *cfg, pci_bus_t *bus);
 // Install Grand Central's byte decode table and bind its VIA and SCC rows;
-// once, at construction, after cfg->via1 and cfg->scc exist.
+// once, at construction, after the VIA1 and the SCC exist.
 void tnt_gc_io_bind(config_t *cfg);
 // Island dispatch ($F3000000, offsets 0..$1FFFF).  Byte-wide cells decode
 // bytes only; the 32-bit LE registers (interrupt block, BoxID) decode

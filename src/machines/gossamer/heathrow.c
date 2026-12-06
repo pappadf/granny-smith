@@ -357,7 +357,7 @@ static void nvram_write(config_t *cfg, uint32_t off, uint8_t value) {
 
 void gos_scc_dma_init(config_t *cfg) {
     gossamer_state_t *st = gos_st(cfg);
-    escc_dbdma_init(&st->escc_dma, cfg, st->dbdma, (int)GOS_DMA_SCCA_TX, (int)GOS_DMA_SCCA_RX);
+    escc_dbdma_init(&st->escc_dma, st->core.scc, st->dbdma, (int)GOS_DMA_SCCA_TX, (int)GOS_DMA_SCCA_RX);
 }
 
 // ============================================================

@@ -31,7 +31,7 @@ bytes of the 68000 bus; the ROM accesses it with `MOVEP`). Command block:
 geometry helpers (`iwm_disk_image_offset` / `iwm_sectors_per_track`), and the
 data is served with `disk_read_data` / `disk_write_data`. The per-machine
 `hw_profile_t.fd_insert` / `fd_present` hooks route floppy insertion here
-instead of the IWM/SWIM `cfg->floppy`.
+instead of the IWM/SWIM `the floppy object`.
 
 ### Completion — interrupt-driven (IPL 1) and deferred
 

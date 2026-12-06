@@ -205,7 +205,7 @@ void av_set_overlay(config_t *cfg, bool on);
 // The New Age floppy controller's AV face (new_age.c): the shared chip
 // model (core/peripherals/new_age.h) decoded at $50F2A000 — $101 = STR read
 // / DRR write, $141 = the data register — with its DMA on PSC channel 3 and
-// its INT a level into PSC-VIA2 bit 5.  Construct after cfg->floppy and the
+// its INT a level into PSC-VIA2 bit 5.  Construct after the floppy object and the
 // PSC exist; a restore rebinds as it reads.
 typedef struct av_new_age av_new_age_t;
 av_new_age_t *av_new_age_init(config_t *cfg);

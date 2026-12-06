@@ -418,7 +418,6 @@ DEFINE_SUBSYSTEM_ACCESSOR(scheduler_t, system_scheduler, scheduler) // the sched
 DEFINE_SUBSYSTEM_ACCESSOR(memory_map_t, system_memory, memory_map) // the memory map
 DEFINE_SUBSYSTEM_ACCESSOR(debug_t, system_debug, debugger) // the debugger
 DEFINE_SUBSYSTEM_ACCESSOR(cpu_t, system_cpu, cpu) // the 68K main CPU (NULL on PowerPC)
-DEFINE_SUBSYSTEM_ACCESSOR(rtc_t, system_rtc, rtc) // the RTC / PRAM chip
 
 // Main-CPU debug interface accessor.  Returns NULL until
 // a machine with a main CPU has been built (ctx doubles as the "populated"
@@ -546,8 +545,8 @@ const char *system_machine_model_id(void) {
 
 // Floppy insertion through the machine substrate: every
 // substrate implements fd_present/fd_insert — Macs route to mac_fd_* (their
-// IWM/SWIM via cfg->floppy), the Lisa to its parallel FDC — so there is one
-// uniform path and no cfg->floppy special-case here.
+// IWM/SWIM via the floppy object), the Lisa to its parallel FDC — so there is one
+// uniform path and no the floppy object special-case here.
 //
 // A substrate without the hooks (none today) has no drive a disk can go in,
 // and both helpers say so the same way: sys_fd_is_inserted answers
@@ -1104,6 +1103,10 @@ static void machine_teardown_bracket(config_t *cfg) {
         scheduler_stop(cfg->scheduler);
     if (cfg->machine && cfg->machine->substrate->teardown)
         cfg->machine->substrate->teardown(cfg);
+    if (cfg->debugger) {
+        debug_cleanup(cfg->debugger);
+        cfg->debugger = NULL;
+    }
     // What the build engine made, after the family's own teardown; the
     // family's state is the engine's then (its objects' destroy frees it)
     if (cfg->machine)
@@ -1170,7 +1173,6 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
         machine_teardown_bracket(cfg);
         image_table_free(cfg);
         ejected_free(cfg);
-        object_destroy(&cfg->irq_router_object);
         machine_nodes_destroy(cfg);
         machine_parts_free(cfg);
         free(cfg);
@@ -1240,12 +1242,12 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
 
 // Set while a replace destroys the running machine (system_replace_begin):
 // what outlives a replace -- a recording -- is kept through the destroy.
-// The nodes a family made through machine_board_node and machine_chip_node,
-// children before the board.
+// The indexed nodes the build made (scsi[n], pci_bridge[n]), the last made
+// first; their entries are the engine's.
 static void machine_nodes_destroy(config_t *cfg) {
-    for (int i = (int)(sizeof cfg->node_owned / sizeof cfg->node_owned[0]) - 1; i >= 0; i--)
-        object_destroy(&cfg->node_owned[i]);
-    object_destroy(&cfg->board_object);
+    for (int i = cfg->n_indexed - 1; i >= 0; i--)
+        object_destroy(&cfg->indexed[i].node);
+    cfg->n_indexed = 0;
 }
 
 static bool s_replacing;
@@ -1414,7 +1416,7 @@ void system_destroy(config_t *config) {
     // Tear down the expansion buses before the peripherals, so cards --
     // which hold pointers to devices the substrate owns -- free cleanly
     // first.  NuBus cards hold cfg->via2 and friends; the Network
-    // Servers' two 53C825As borrow cfg->scsi and machine.scsi2, so a card
+    // Servers' two 53C825As borrow machine.scsi and machine.scsi2, so a card
     // outliving its bus is a use-after-free either way.  Both are no-ops
     // when the machine has no such bus.
     //
@@ -1458,7 +1460,6 @@ void system_destroy(config_t *config) {
     if (global_emulator == config)
         global_emulator = NULL;
 
-    object_destroy(&config->irq_router_object);
     machine_nodes_destroy(config);
     machine_parts_free(config);
     free(config);

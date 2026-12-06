@@ -45,9 +45,8 @@ static scheduler_t *sched_self_from(struct object *self) {
 // Replaces cmd_events(int argc, char *argv[]), which had ZERO callers: the
 // exact argc/argv shape docs/internals/core/object/object-model.md says was retired, so
 // the event queue was the one piece of scheduler state nothing could inspect.
-// That mattered more than it sounds -- the teardown warning in
-// machine_teardown.c reports a COUNT of leaked events and nothing could then
-// say which.
+// That mattered more than it sounds -- a teardown that leaks events can only
+// be diagnosed by listing them.
 static DEF_GETTER(sched_attr_events) {
     struct scheduler *s = sched_self_from(self);
     if (!s)

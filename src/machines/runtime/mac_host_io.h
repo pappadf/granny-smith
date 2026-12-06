@@ -24,7 +24,7 @@
 struct config;
 struct image;
 
-// Floppy: route to the machine's IWM/SWIM/SWIM3 controller (cfg->floppy),
+// Floppy: route to the machine's IWM/SWIM/SWIM3 controller (the floppy object),
 // bounded by the configuration's drive count (machine_floppy_count): a drive
 // the machine does not have refuses a disk and holds none.
 int mac_fd_insert(struct config *cfg, int drive, struct image *disk);
@@ -44,7 +44,7 @@ int mac_input_mouse_button(struct config *cfg, bool down, const char *mode);
     .fd_insert = mac_fd_insert, .fd_present = mac_fd_present, .input_key = mac_input_key,                              \
     .input_mouse_move = mac_input_mouse_move, .input_mouse_button = mac_input_mouse_button
 
-// The standard media slots over cfg->floppy and the SCSI buses (system.h),
+// The standard media slots over the floppy object and the SCSI buses (system.h),
 // for a family that has no media of its own (Gossamer's ATA does).
 #define MAC_SUBSTRATE_MEDIA_STD                                                                                        \
     .media_attach = system_media_attach_std, .media_present = system_media_present_std,                                \

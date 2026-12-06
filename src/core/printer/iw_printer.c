@@ -1533,10 +1533,7 @@ static void *iw_printer_build_construct(struct object *self, const void *params,
     return printer_build(cfg->scheduler, NULL, pp->network ? NULL : pp->wiring, pp->network);
 }
 static void iw_printer_build_destroy(void *state, struct config *cfg) {
-    if (cfg->imagewriter == state)
-        cfg->imagewriter = NULL;
-    if (cfg->atalk_imagewriter == state)
-        cfg->atalk_imagewriter = NULL;
+    (void)cfg;
     iw_printer_delete(state);
 }
 static const object_build_ops_t iw_printer_build = {.construct = iw_printer_build_construct,

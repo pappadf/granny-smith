@@ -2860,12 +2860,10 @@ static void *atalk_link_construct(struct object *self, const void *params, struc
     atalk_conn_t *c = atalk_conn_new(appletalk_network(), cfg->scheduler, NULL);
     if (c)
         atalk_conn_attach_object(c, object_parent(self));
-    cfg->atalk = c;
     return c;
 }
 static void atalk_link_destroy(void *state, struct config *cfg) {
-    if (cfg->atalk == state)
-        cfg->atalk = NULL;
+    (void)cfg;
     atalk_conn_delete(state);
 }
 static const object_build_ops_t atalk_link_build = {

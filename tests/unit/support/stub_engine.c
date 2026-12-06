@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) pappadf
+
+// stub_engine.c
+// Weak fallbacks for the build engine's and the machine's lookups, linked
+// into every suite: a suite that builds a device on its own (its class's
+// build operations and its constructor's object_claim are compiled in, never
+// run by an engine) links without the engine, the role lookups or the
+// classes a device's children() names.  A suite that links the real module
+// gets the real symbol; these never shadow one.
+
+// A suite built without the emulator core's include paths (the codecs, the
+// archive peeler) links none of the modules these serve.
+#if __has_include("object.h") && __has_include("dma_mem.h")
+#include "dma_mem.h"
+#include "object.h"
+
+#include <stddef.h>
+
+struct config;
+struct scsi;
+struct av_singer;
+struct av_psc;
+
+// Without the engine a device's node is a plain new one (when the suite has
+// object_new at all).
+extern struct object *object_new(const class_desc_t *cls, void *instance_data, const char *name) __attribute__((weak));
+__attribute__((weak)) struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name,
+                                                  struct object *parent) {
+    (void)parent;
+    return object_new ? object_new(cls, instance_data, name) : NULL;
+}
+
+__attribute__((weak)) void object_emit_child(struct object_emit *e, const char *name, const class_desc_t *cls,
+                                             const void *params) {
+    (void)e, (void)name, (void)cls, (void)params;
+}
+__attribute__((weak)) void object_emit_with(struct object_emit *e, const char *name, const class_desc_t *cls,
+                                            const object_build_ops_t *ops, size_t params_size, const void *params) {
+    (void)e, (void)name, (void)cls, (void)ops, (void)params_size, (void)params;
+}
+
+__attribute__((weak)) void *machine_built_state(struct config *cfg, struct object *node) {
+    (void)cfg, (void)node;
+    return NULL;
+}
+__attribute__((weak)) void *machine_built_child(struct config *cfg, struct object *parent, const char *name) {
+    (void)cfg, (void)parent, (void)name;
+    return NULL;
+}
+
+__attribute__((weak)) struct scsi *system_scsi_bus(const char *id) {
+    (void)id;
+    return NULL;
+}
+
+__attribute__((weak)) const class_desc_t *sound_class_named(const char *class_name) {
+    (void)class_name;
+    return NULL;
+}
+
+__attribute__((weak)) const dma_mem_port_t dma_mem_port_physical = {0};
+__attribute__((weak)) const class_desc_t iw_printer_class = {.name = "iw_printer"};
+
+// The AV PSC's sound engine, for a suite that builds the PSC alone.
+__attribute__((weak)) const object_build_ops_t av_singer_build_ops = {0};
+__attribute__((weak)) void av_singer_set_psc(struct av_singer *s, struct av_psc *psc) {
+    (void)s, (void)psc;
+}
+#endif

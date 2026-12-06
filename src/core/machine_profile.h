@@ -258,7 +258,7 @@ typedef struct machine_substrate {
     // /RESET is ONE bidirectional net with one destination list (MC68030 UM
     // 3rd ed. §5.10.1; Guide to the Macintosh Family Hardware 2e, the 68000
     // PDS signal table: "Master reset for entire board").  The emulator used
-    // to hold two lists -- system_reset_devices() reset cfg->scsi and
+    // to hold two lists -- system_reset_devices() reset machine.scsi and
     // cfg->nubus and nothing else, while substrate->reset re-armed the ROM
     // overlay and disabled the MMU -- and they reset DISJOINT sets, which is
     // how two lists always end up.  They are one list now, and both entry
@@ -372,7 +372,7 @@ typedef struct machine_substrate {
     // media_attach hands one opened image handle (plus its attachment
     // coordinates) to the running machine (0 = attached, the callee now owns
     // the handle; <0 = the caller must close it).  Macs bind the shared
-    // cfg->floppy/cfg->scsi implementation in system.c
+    // floppy/SCSI implementation in system.c (by role)
     // (system_media_attach_std); the Lisa implements its own (parallel FDC +
     // ProFile).
     int (*media_attach)(struct config *cfg, const media_slot_t *slot);
@@ -386,7 +386,7 @@ typedef struct machine_substrate {
     int (*media_eject)(struct config *cfg, media_bus_t bus, int unit);
     // The image in the hard-disk or CD bay (bus, unit) now, or NULL: what
     // machine.storage names as the device's medium.  NULL hook = the standard
-    // cfg->scsi (system_media_image_std); a second SCSI bus, the ATA buses or
+    // machine.scsi (system_media_image_std); a second SCSI bus, the ATA buses or
     // a ProFile add their own.
     struct image *(*media_image)(struct config *cfg, media_bus_t bus, int unit);
 
@@ -593,7 +593,7 @@ typedef struct hw_profile {
     // "Bespoke substrate" is not "bespoke machine": every II-class 68k family,
     // the IIfx included, builds its core through m68k_board_core_children /
     // _construct / _connect (the Plus and the Lisa emit their own), and
-    // every family tears down through machine_teardown_config_devices.  What a family keeps for itself is what
+    // every family's devices are the build engine's to destroy.  What a family keeps for itself is what
     // its hardware actually does differently -- for the IIfx, the OSS
     // interrupt controller, the FMC ROM-invert POST window, the SCSI DMA
     // engine, and a ROM overlay that doubles as a trip-wire.
@@ -701,14 +701,14 @@ int system_media_attach_path(struct config *cfg, const media_bay_t *bay, bool cd
 // Take the medium out of (bus, unit) through the substrate's media_eject:
 // 0 ejected, -1 no such bay or nothing there, -2 the guest has locked it.
 int system_media_eject(struct config *cfg, media_bus_t bus, int unit);
-// The standard media_present / media_eject over cfg->floppy and cfg->scsi,
+// The standard media_present / media_eject over the floppy and the SCSI buses (by role),
 // and the per-bus halves a substrate with a second SCSI bus reuses.
 bool system_media_present_std(struct config *cfg, media_bus_t bus, int unit);
 int system_media_eject_std(struct config *cfg, media_bus_t bus, int unit);
 bool system_media_present_scsi_bus(struct scsi *bus, int unit);
 int system_media_eject_scsi_bus(struct scsi *bus, int unit);
 // The image in the hard-disk or CD bay (bus, unit), through the substrate's
-// media_image (the standard cfg->scsi when it has none); NULL when empty.
+// media_image (the standard machine.scsi when it has none); NULL when empty.
 struct image *system_media_image(struct config *cfg, media_bus_t bus, int unit);
 struct image *system_media_image_std(struct config *cfg, media_bus_t bus, int unit);
 struct image *system_media_image_scsi_bus(struct scsi *bus, int unit);
