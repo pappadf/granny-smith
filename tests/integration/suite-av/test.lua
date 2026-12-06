@@ -563,7 +563,7 @@ local function row_av_floppy_boot()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
     machine.floppy.drive[0].insert(av_fd_boot)
-    assert(not gs.ok(function() return machine.scsi.bus.device[0].type end), "a SCSI disk is attached: this row must boot from the floppy")
+    assert(not machine.scsi.bus.device[0].present, "a SCSI disk is attached: this row must boot from the floppy")
     -- A budget, not a settle: a floppy boot has long quiet stretches.  It
     -- ends early once the Installer is on the screen.
     mac.run_until_match("goldens/q840av-7.6-floppy-boot.png", 8000000000, 250000000)

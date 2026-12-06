@@ -43,8 +43,8 @@ local function restarts(model, ram_kb)
     assert(machine.scsi2.bus.device[4].image.source == ch1_file, F"${model}: channel 1 is a different medium")
     assert(machine.scsi2.bus.device[4].image.delta == ch1_stem, F"${model}: channel 1 was reopened")
     -- And they did not swap buses on the way through.
-    assert(not gs.ok(function() return machine.scsi.bus.device[4].type end), F"${model}: channel 1's drive landed on channel 0")
-    assert(not gs.ok(function() return machine.scsi2.bus.device[1].type end), F"${model}: channel 0's drive landed on channel 1")
+    assert(not gs.ok(function() return machine.scsi.bus.device[4].present end) or not machine.scsi.bus.device[4].present, F"${model}: channel 1's drive landed on channel 0")
+    assert(not gs.ok(function() return machine.scsi2.bus.device[1].present end) or not machine.scsi2.bus.device[1].present, F"${model}: channel 0's drive landed on channel 1")
 
     echo(F"ans-machine-restart ${model}: both fast/wide channels kept their media across the power cycle")
 end

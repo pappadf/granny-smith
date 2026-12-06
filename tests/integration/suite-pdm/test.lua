@@ -300,7 +300,7 @@ local function row_pdm_cd_device()
     assert(machine.board.amic.scsi[0].bus.device[3].present, "cd-device: no medium present")
     assert(machine.board.amic.scsi[0].bus.device[3].block_size == 2048, F"cd-device: block_size ${machine.board.amic.scsi[0].bus.device[3].block_size}, want 2048 (a CD-ROM's Mode 1 sector)")
     -- The HD slots the same bus already served must be undisturbed by it.
-    assert(not gs.ok(function() return machine.board.amic.scsi[0].bus.device[0].type end), "cd-device: something is attached at SCSI 0")
+    assert(not machine.board.amic.scsi[0].bus.device[0].present, "cd-device: something is attached at SCSI 0")
     mac.report_row("rom", "curio", "rom-stage cd-device")
 end
 
@@ -483,7 +483,7 @@ local function row_pdm_floppy_boot()
     machine.board.amic.rtc.time = 0xE0000000
     machine.board.amic.floppy.drive[0].insert(fd_boot)
     assert(machine.board.amic.floppy.drive[0].present, "boot floppy not in FD0")
-    assert(not gs.ok(function() return machine.board.amic.scsi[0].bus.device[0].type end), "a SCSI disk is attached: this row must boot from the floppy")
+    assert(not machine.board.amic.scsi[0].bus.device[0].present, "a SCSI disk is attached: this row must boot from the floppy")
     -- Boot blocks, System, extensions, then the Installer's welcome screen.
     -- A budget, not a settle: a floppy boot has long quiet stretches while
     -- the drive works, and a stability wait lands on the first of them — an

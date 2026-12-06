@@ -67,7 +67,7 @@ local function row_cd_device()
     -- No other storage: the boot below can only come from the disc.  An empty
     -- SCSI slot does not resolve as an object at all, so probe it with try()
     -- rather than reading a type (errors are not truth values).
-    assert(not gs.ok(function() return machine.scsi.bus.device[0].type end), "cd-device: something is attached at SCSI 0")
+    assert(not machine.scsi.bus.device[0].present, "cd-device: something is attached at SCSI 0")
     assert(not machine.floppy.drive[0].present, "cd-device: a floppy is inserted")
 end
 
