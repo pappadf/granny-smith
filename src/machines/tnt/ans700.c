@@ -94,6 +94,7 @@ const hw_profile_t machine_ans700 = {
     .cdrom_drive = &scsi_cd_drive_applecd_600i,
 
     .pci_slots = ans_pci_slots,
+    .pci_bus_places = tnt_pci_bus_places,
 
     .substrate = &tnt_substrate,
     .board = &ans700_board,

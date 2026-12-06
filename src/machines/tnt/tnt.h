@@ -587,6 +587,9 @@ extern const pci_slot_decl_t ans_pci_slots[];
 // two-Bandit topology of the 9500 (and 9600), the Power Macintosh DIMM
 // totals and the Network Servers' DIMM totals.
 extern const pci_slot_decl_t tnt_pci_slots_1bandit[];
+// The object that decodes each of the family's PCI buses, by bus index
+// (hw_profile_t.pci_bus_places): Bandit 1, Bandit 2, Chaos.
+extern const char *const tnt_pci_bus_places[];
 extern const pci_slot_decl_t tnt_pci_slots_9500[];
 extern const uint32_t tnt_ram_options_kb[];
 extern const uint32_t ans_ram_options_kb[];
@@ -658,7 +661,7 @@ extern const config_option_decl_t ans700_options[];
 extern const builtin_video_desc_t ans_builtin_video;
 #define ANS_SCSI_DETAIL "Fast and wide SCSI-2 \xc2\xb7 Symbios 53C825A"
 #define ANS_STORAGE_BUS0                                                                                               \
-    {.path = "machine.scsi.bus",                                                                                       \
+    {.path = "machine.board.pci_bridge[0].scsi[0].bus",                                                                \
      .label = "Internal SCSI bus 0",                                                                                   \
      .detail = ANS_SCSI_DETAIL,                                                                                        \
      .kind = STORAGE_KIND_SCSI,                                                                                        \
@@ -671,7 +674,7 @@ extern const builtin_video_desc_t ans_builtin_video;
 // Fast/wide 1 over the model's `bays_`: any ID 0-6 (a bay is a physical
 // place, not an ID), and not startable from the record (see ans500.c).
 #define ANS_STORAGE_BUS1(bays_)                                                                                        \
-    {.path = "machine.scsi2.bus",                                                                                      \
+    {.path = "machine.board.pci_bridge[0].scsi[1].bus",                                                                \
      .label = "Internal SCSI bus 1",                                                                                   \
      .detail = ANS_SCSI_DETAIL,                                                                                        \
      .kind = STORAGE_KIND_SCSI,                                                                                        \

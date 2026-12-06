@@ -142,7 +142,8 @@ local function tree(model, ram_kb, bus_clock, l2_label)
     assert(gs.contains(aliases, "lcd                 /bandit/gc/lcd"), F"S7: ${model} lcd alias")
     assert(gs.contains(aliases, "screen              /bandit/54m30@F"), F"S7: ${model} screen alias")
     -- Bus @11 carries bays 0-3 and bus @12 carries 4-6 — the backplane's
-    -- own split, and the reason `machine.scsi` needs a bus index here.
+    -- own split, and the reason the Network Server has two fast/wide
+    -- controllers, `machine.board.pci_bridge[0].scsi[0]` and `scsi[1]`.
     assert(gs.contains(aliases, "disk0               /bandit/53c825@11/sd@0,0"), F"S7: ${model} disk0 alias")
     assert(gs.contains(aliases, "disk3               /bandit/53c825@11/sd@3,0"), F"S7: ${model} disk3 alias")
     assert(gs.contains(aliases, "disk4               /bandit/53c825@12/sd@4,0"), F"S7: ${model} disk4 alias")

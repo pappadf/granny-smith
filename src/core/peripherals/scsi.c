@@ -33,7 +33,6 @@
 // scsi_init / scsi_delete reference them.
 extern const class_desc_t scsi_class;
 static const class_desc_t ncr5380_class;
-static const class_desc_t scsi_bus_class;
 static const class_desc_t scsi_devices_collection_class;
 
 // The image node's view of a slot (image_class.h).
@@ -1333,7 +1332,8 @@ void scsi_declare_bay(scsi_t *bus, int id, bool cd, const char *label, const cha
     snprintf(bus->bays[id].position, sizeof bus->bays[id].position, "%s", position ? position : "");
 }
 
-scsi_t *scsi_init_named(struct scheduler *sched, const char *name) {
+// A bus being built: its state, its own event, and nothing in the tree yet.
+static scsi_t *scsi_new(struct scheduler *sched) {
     scsi_t *scsi = (scsi_t *)malloc(sizeof(scsi_t));
     if (scsi == NULL)
         return NULL;
@@ -1358,12 +1358,39 @@ scsi_t *scsi_init_named(struct scheduler *sched, const char *name) {
     scsi->buf.pos = 0;
     scsi->buf.max = MAX_CMD_SIZE;
     scsi->bus.initiator = INT_MAX;
+    return scsi;
+}
 
-    // If checkpoint provided, restore plain-data portion first
+// The bus's device collection and per-target entries under its bus node:
+// the device entries the indexed-child get() returns on demand.
+static void scsi_bind_devices(scsi_t *scsi) {
+    scsi->devices_object = object_new(&scsi_devices_collection_class, scsi, "device");
+    if (scsi->devices_object) {
+        object_set_label(scsi->devices_object, "Devices");
+        // The targets are the bus's: <controller>.bus.device[n].
+        object_attach(scsi->bus_object ? scsi->bus_object : scsi->object, scsi->devices_object);
+    }
+    for (int i = 0; i < 8; i++) {
+        scsi->device_links[i].scsi = scsi;
+        scsi->device_links[i].slot = i;
+        scsi->device_objects[i] = object_new(&scsi_device_class, &scsi->device_links[i], NULL);
+        // The per-slot image node (image_class.h): returned by the
+        // device's `image` child lookup only when a medium is present.
+        scsi->image_nodes[i] = (image_node_t){.ops = &scsi_image_ops, .dev = scsi, .slot = (unsigned)i};
+        scsi->image_objects[i] = image_object_new(&scsi->image_nodes[i]);
+        // Callback-backed children: device[i] under the collection,
+        // device[i].image under its device (for its path).
+        object_set_logical_parent(scsi->device_objects[i], scsi->devices_object, NULL, i, NULL);
+        object_set_logical_parent(scsi->image_objects[i], scsi->device_objects[i], "image", -1, NULL);
+    }
+}
 
-    // Object-tree binding — instance_data is the scsi itself, with bus
-    // and devices children plus the per-slot device entries that the
-    // indexed-child get() returns on demand.
+scsi_t *scsi_init_named(struct scheduler *sched, const char *name) {
+    scsi_t *scsi = scsi_new(sched);
+    if (!scsi)
+        return NULL;
+    // Object-tree binding: the controller node (instance_data is the scsi
+    // itself) with its bus and the bus's devices
     bool primary = (name == NULL) || strcmp(name, "scsi") == 0;
     scsi->object = object_claim(&scsi_class, scsi, primary ? "scsi" : name, machine_object());
     if (scsi->object) {
@@ -1374,27 +1401,23 @@ scsi_t *scsi_init_named(struct scheduler *sched, const char *name) {
             object_set_category(scsi->bus_object, M_CAT_ADVANCED);
             object_attach(scsi->object, scsi->bus_object);
         }
-        scsi->devices_object = object_new(&scsi_devices_collection_class, scsi, "device");
-        if (scsi->devices_object) {
-            object_set_label(scsi->devices_object, "Devices");
-            // The targets are the bus's: <controller>.bus.device[n].
-            object_attach(scsi->bus_object ? scsi->bus_object : scsi->object, scsi->devices_object);
-        }
-        for (int i = 0; i < 8; i++) {
-            scsi->device_links[i].scsi = scsi;
-            scsi->device_links[i].slot = i;
-            scsi->device_objects[i] = object_new(&scsi_device_class, &scsi->device_links[i], NULL);
-            // The per-slot image node (image_class.h): returned by the
-            // device's `image` child lookup only when a medium is present.
-            scsi->image_nodes[i] = (image_node_t){.ops = &scsi_image_ops, .dev = scsi, .slot = (unsigned)i};
-            scsi->image_objects[i] = image_object_new(&scsi->image_nodes[i]);
-            // Callback-backed children: device[i] under the collection,
-            // device[i].image under its device (for its path).
-            object_set_logical_parent(scsi->device_objects[i], scsi->devices_object, NULL, i, NULL);
-            object_set_logical_parent(scsi->image_objects[i], scsi->device_objects[i], "image", -1, NULL);
-        }
+        scsi_bind_devices(scsi);
     }
+    return scsi;
+}
 
+scsi_t *scsi_init_bus(struct scheduler *sched) {
+    scsi_t *scsi = scsi_new(sched);
+    if (!scsi)
+        return NULL;
+    // The bus is its own node, `<controller>.bus`, which it claims
+    scsi->object = object_claim(&scsi_bus_class, scsi, "bus", machine_object());
+    scsi->bus_object = scsi->object;
+    if (scsi->object) {
+        object_set_label(scsi->object, "SCSI bus");
+        object_set_category(scsi->object, M_CAT_ADVANCED);
+        scsi_bind_devices(scsi);
+    }
     return scsi;
 }
 
@@ -1682,6 +1705,8 @@ void scsi_delete(scsi_t *scsi) {
         }
     }
     object_destroy(&scsi->devices_object);
+    if (scsi->bus_object == scsi->object)
+        scsi->bus_object = NULL; // a bus that is its own node (scsi_init_bus)
     object_destroy(&scsi->bus_object);
     object_destroy(&scsi->object);
     if (scsi->buf.data) {
@@ -2139,8 +2164,8 @@ static DEF_METHOD(scsi_method_attach_hd) {
     int64_t id = argv[1].i;
     if (id < 0 || id > 6)
         return val_err("scsi.attach_hd: id must be 0..6");
-    // On THIS bus.  `machine.scsi2.attach_hd` has to reach the second
-    // fast/wide channel of an Apple Network Server, not the first one.
+    // On THIS bus.  `pci_bridge[0].scsi[1].bus.attach_hd` has to reach the
+    // second fast/wide channel of an Apple Network Server, not the first one.
     scsi_t *bus = (scsi_t *)object_data(self);
     bool ok = system_hd_attach_on(bus, argv[0].s, (int)id) == 0;
     if (ok && bus)
@@ -2244,12 +2269,31 @@ struct object *scsi_bus_object(scsi_t *bus) {
 // The bus's members: its signals, the terminator, and the verbs that put a
 // disk or a CD-ROM on it.
 static const member_t scsi_bus_all_members[] = {SCSI_BUS_SIGNAL_MEMBERS, SCSI_ATTACH_MEMBERS};
-static const class_desc_t scsi_bus_class = {
+
+// A bus that is its own node (scsi_init_bus: a card's, the card its
+// controller) carries the bus's block and takes the board's /RESET; under a
+// controller node the bus node presents the controller's data, and the
+// controller carries them.
+static bool scsi_bus_life_has_block(void *self) {
+    const scsi_t *scsi = self;
+    return scsi && scsi->object == scsi->bus_object;
+}
+static void scsi_bus_life_reset(void *self) {
+    if (scsi_bus_life_has_block(self))
+        scsi_reset_pin((scsi_t *)self);
+}
+static const object_life_t scsi_bus_life = {.save = scsi_class_life_save,
+                                            .load = scsi_class_life_load,
+                                            .reset = scsi_bus_life_reset,
+                                            .has_block = scsi_bus_life_has_block};
+
+const class_desc_t scsi_bus_class = {
     .name = "scsi_bus",
     .role = "scsi_bus",
     .doc = "A SCSI bus: its signals and the targets on it, by ID",
     .members = scsi_bus_all_members,
     .n_members = sizeof(scsi_bus_all_members) / sizeof(scsi_bus_all_members[0]),
+    .life = &scsi_bus_life,
 };
 
 // The node in the machine's tree (see the header).

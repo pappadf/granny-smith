@@ -14,7 +14,7 @@
 // nothing knows the sugar exists, and the buses seat each slot from its entry.
 //
 // Grammar of slots=: entries separated by ';', each `SLOT=CARD[,key=value]*`.
-// SLOT is the slot number as machine.nubus.slot[N] / machine.pci.slot[N]
+// SLOT is the slot number as `<bus holder>.slot[N]` would
 // index it (decimal -- a leading zero is still decimal -- or hex as $A /
 // 0xA).  CARD is a card-kind id, `none` for an empty socket (which takes no
 // settings), or empty for the slot's own card.  `mode=`, `custom=` and

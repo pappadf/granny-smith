@@ -147,7 +147,7 @@ typedef struct v2_draw_state {
     v2_tmu_state_t tmu[V2_RASTER_TMUS];
 } v2_draw_state_t;
 
-// One pixel of the pixel-provenance watch (machine.pci.slot[N].card.watch):
+// One pixel of the pixel-provenance watch (<bridge>.slot[N].card.watch):
 // the screen pixel, the entry's id, and the colour-buffer stores it saw.
 #define V2_WATCH_MAX 8
 typedef struct v2_watch_px {

@@ -1505,7 +1505,7 @@ static bool r128_accepts_option(const char *key, const char *value) {
 }
 
 // ============================================================
-// The object model — machine.pci.slot[N].card.*
+// The object model — <bridge>.slot[N].card.*
 // ============================================================
 
 static rage128_t *node_card(struct object *self) {

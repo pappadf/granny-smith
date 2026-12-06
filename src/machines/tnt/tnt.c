@@ -37,7 +37,6 @@
 #include "card_slots.h"
 #include "checkpoint.h"
 #include "chip_classes.h"
-#include "consistency.h"
 #include "debug.h"
 #include "floppy.h"
 #include "image.h"
@@ -58,7 +57,6 @@
 #include "slot_tables.h"
 #include "sound_surface.h"
 #include "swim3.h"
-#include "sym53c8xx.h" // the fast/wide controllers the ANS slot table seats
 #include "via.h"
 
 #include <assert.h>
@@ -173,11 +171,10 @@ static void tnt_board_children(const void *params, struct object_emit *e) {
     for (int k = 0; k < bd->bandit_count; k++)
         object_emit_entry_with(e, "pci_bridge", k, &tnt_bandit_class, tnt_bandit_class.build, 0, NULL);
     if (bd->has_chaos)
-        pci_emit_slots(e, "board.display_bridge", TNT_PCI_BUS_VCI, p->profile->pci_slots, p->opts);
+        pci_emit_slots(e, tnt_pci_bus_places[TNT_PCI_BUS_VCI], TNT_PCI_BUS_VCI, p->profile->pci_slots, p->opts);
     for (int k = 0; k < bd->bandit_count; k++) {
-        char place[32];
-        snprintf(place, sizeof place, "board.pci_bridge[%d]", k);
-        pci_emit_slots(e, place, k == 0 ? TNT_PCI_BUS_1 : TNT_PCI_BUS_2, p->profile->pci_slots, p->opts);
+        int bus = k == 0 ? TNT_PCI_BUS_1 : TNT_PCI_BUS_2;
+        pci_emit_slots(e, tnt_pci_bus_places[bus], bus, p->profile->pci_slots, p->opts);
     }
     object_emit_with_at(e, "board.pci_bridge[0]", "gc", &tnt_gc_class, tnt_gc_class.build,
                         sizeof(machine_build_params_t), p);
@@ -331,12 +328,11 @@ static const ppc_lowspeed_opts_t tnt_lowspeed = {
 
 // The machine's objects, in the order they are built (machine_build.h): the
 // PowerPC core (its I/O cells end up under Grand Central), the board with its
-// chips, the SCSI bus a card in a socket brings, and the Network Servers'
-// two fast/wide buses, driven by the 53C825A PCI controllers
-// (tnt_fwscsi_attach): `scsi` is channel 0 (Open Firmware's `scsi-int`, bays
-// 0-3, the `disk0`..`disk3` aliases), so hd= / cd= and every consumer of
-// machine.scsi land where the boot disk goes; channel 1 (`scsi-int2`, bays
-// 4-6 plus the 700's two rear drives) is `scsi2`.
+// chips.  A 53C825A's bus is its own child (a card in a socket, and the
+// Network Servers' two fast/wide controllers): `pci_bridge[0].scsi[0].bus` is
+// channel 0 (Open Firmware's `scsi-int`, bays 0-3, the `disk0`..`disk3`
+// aliases), where hd= / cd= and the boot disk go; channel 1 (`scsi-int2`, bays
+// 4-6 plus the 700's two rear drives) is `pci_bridge[0].scsi[1].bus`.
 static void tnt_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const tnt_board_desc_t *bd = (const tnt_board_desc_t *)p->profile->board;
@@ -351,13 +347,6 @@ static void tnt_children(const void *params, struct object_emit *e) {
     bool control_node = bd->has_chaos && bd->kind == TNT_BOARD_MAC;
     object_emit_with(e, "board", control_node ? &tnt_board_class : &tnt_board_control_class, &tnt_board_build,
                      sizeof(machine_build_params_t), p);
-    machine_card_scsi_bus_children(e, p);
-    if (bd->kind != TNT_BOARD_MAC) {
-        object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                         &(machine_scsi_params_t){0});
-        object_emit_with(e, "scsi2", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                         &(machine_scsi_params_t){0});
-    }
 }
 
 // The core's time base (no 68k MMU owns this machine's page table), and its
@@ -376,30 +365,6 @@ static void tnt_setup(struct object *self, config_t *cfg) {
     cfg->debugger = debug_init();
 }
 
-// Hand each fast/wide controller the bus it drives.  The two 53C825As are the
-// cards of built-in slots (8 and 9 in the Network Server profiles).  Channel
-// 0 gets machine.scsi -- the bus every existing consumer knows -- and channel
-// 1 gets machine.scsi2.  A Macintosh board seats neither card and this does
-// nothing.
-static void tnt_fwscsi_attach(config_t *cfg, struct object *self) {
-    struct scsi *bus[2] = {machine_built_child(cfg, self, "scsi"), machine_built_child(cfg, self, "scsi2")};
-    for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
-        // A 53C825A card in a socket brings its own bus (machine_card_scsi_buses).
-        if (d->kind == PCI_SLOT_SOCKET)
-            continue;
-        sym53c8xx_t *chip = sym53c8xx_from_device(pci_slot_device(cfg, d->slot));
-        if (!chip)
-            continue;
-        if (chip->channel < 0 || chip->channel > 1) {
-            LOG(0, "53C825A in slot %d declares channel %d, which no bus serves", d->slot, chip->channel);
-            continue;
-        }
-        sym53c8xx_attach_bus(chip, bus[chip->channel]);
-        consistency_add_check(cfg, sym53c8xx_queue_consistent, chip, "53C825A start/select-timeout vs the queue");
-        LOG(1, "fast/wide channel %d bound to %s", chip->channel, chip->channel ? "machine.scsi2" : "machine.scsi");
-    }
-}
-
 static void tnt_pci_slot_irq(void *rx, int slot, bool active);
 
 // The core's cells into Grand Central (its island rows, the ESCC's DBDMA
@@ -416,10 +381,6 @@ static void tnt_connect(struct object *self, config_t *cfg) {
     cuda_connect_i2c(core.cuda, &control_i2c, b->control);
     tnt_gc_take_core(b->gc, &core, cfg->machine->id);
     ppc_core_connect(cfg, &core, &tnt_lowspeed, b->gc);
-    // Each 53C825A its bus: the Network Servers' two soldered ones the
-    // board's, a card in a socket the one declared beside it.
-    tnt_fwscsi_attach(cfg, self);
-    machine_card_scsi_buses_connect(cfg, self);
     card_slots_connect_irq(cfg, tnt_pci_slot_irq, cfg); // the slots' INTA-D lines into Grand Central
 }
 
@@ -528,7 +489,7 @@ static void tnt_pci_slot_irq(void *rx, int slot, bool active) {
 // The Power Macintosh boards' internal bus, MESH: the hard disk bay at ID 0
 // and the 3.5" bay at ID 1 (the 8500 and 9500 add a second 3.5" bay at ID 2).
 // The external connector and the CD-ROM bay are on the board's other bus, the
-// 53C94 in Curio (`machine.scsi2`): the factory CD-ROM drive is at ID 3.
+// 53C94 in Curio (`gc.scsi[0]`): the factory CD-ROM drive is at ID 3.
 static const storage_bay_decl_t tnt_bays_7500[] = {
     {.unit = 0, .label = "Internal hard disk bay"},
     {.unit = 1, .label = "3.5\xe2\x80\xb3 bay"},
@@ -670,6 +631,12 @@ const uint32_t tnt_ram_options_kb[] = {TNT_RAM_TOTALS_KB, 0};
 // externals 23/24/25 (Apple's 9500 external-interrupt table, §1.4).
 // Control is the soldered-down video device the machine names, on the
 // Chaos display bus.
+const char *const tnt_pci_bus_places[] = {
+    [TNT_PCI_BUS_1] = "board.pci_bridge[0]",
+    [TNT_PCI_BUS_2] = "board.pci_bridge[1]",
+    [TNT_PCI_BUS_VCI] = "board.display_bridge",
+};
+
 const pci_slot_decl_t tnt_pci_slots_1bandit[] = {
     TNT_BANDIT1_SOCKETS(NULL),
     TNT_VCI_CONTROL(4, PCI_SLOT_BUILTIN),
@@ -828,6 +795,9 @@ const pci_slot_decl_t ans_pci_slots[] = {
      .device = 15,
      .int_line = 0,
      .builtin_card_id = "cirrus_54m30"},
+    // The two 53C825As are SCSI controllers soldered to Bandit 1: by their
+    // role's name under it, `scsi[0]` and `scsi[1]` in device order, each
+    // with its bus.
     {.slot = 8,
      .kind = PCI_SLOT_BUILTIN,
      .label = "Fast and wide SCSI-2 controller (channel 0)",
@@ -835,7 +805,9 @@ const pci_slot_decl_t ans_pci_slots[] = {
      .bus = TNT_PCI_BUS_1,
      .device = 17,
      .int_line = ANS_INT_FW0,
-     .builtin_card_id = "sym53c825_0"},
+     .builtin_card_id = "sym53c825_0",
+     .function = "scsi",
+     .function_index = 0},
     {.slot = 9,
      .kind = PCI_SLOT_BUILTIN,
      .label = "Fast and wide SCSI-2 controller (channel 1)",
@@ -843,7 +815,9 @@ const pci_slot_decl_t ans_pci_slots[] = {
      .bus = TNT_PCI_BUS_1,
      .device = 18,
      .int_line = ANS_INT_FW1,
-     .builtin_card_id = "sym53c825_1"},
+     .builtin_card_id = "sym53c825_1",
+     .function = "scsi",
+     .function_index = 1},
     {0},
 };
 

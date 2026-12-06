@@ -278,11 +278,12 @@ typedef struct pci_card_kind {
     // options against the base.
     const struct pci_option_default *variant_defaults;
 
-    // A card that brings its own SCSI bus (a 53C825A in a socket): the
-    // machine declares the bus, "pci_<slot>", beside the card and its connect
-    // gives the card the bus.  A soldered controller wired to the board's own
-    // bus brings none, and the board binds it instead.
+    // A SCSI controller whose bus is its own child, `<card>.bus` (a 53C825A,
+    // in a socket or soldered): the card object's children() declares the
+    // bus, and its connect hands the bus to the device through
+    // connect_scsi_bus.
     bool brings_scsi_bus;
+    void (*connect_scsi_bus)(pci_device_t *dev, struct scsi *bus, struct config *cfg);
 } pci_card_kind_t;
 
 // The card whose expansion ROM a kind uses: a variant runs the ROM of the

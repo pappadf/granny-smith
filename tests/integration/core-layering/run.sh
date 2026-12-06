@@ -116,6 +116,7 @@ rbv_class
 rtc_class
 scc_class
 scheduler_class
+scsi_bus_class
 scsi_class
 shell_alias_class
 shell_class

@@ -47,6 +47,7 @@ const hw_profile_t machine_pmg3mt = {
     .floppy_path = "machine.board.grackle.heathrow.floppy",
 
     .pci_slots = gossamer_pci_slots,
+    .pci_bus_places = gossamer_pci_bus_places,
 
     .substrate = &gossamer_substrate,
     .of_nvram_check = of_nvram_check_g3,

@@ -353,6 +353,8 @@ extern const storage_bus_decl_t gossamer_storage[];
 extern const storage_device_decl_t gossamer_default_storage[];
 extern const builtin_video_desc_t gossamer_builtin_video;
 extern const pci_slot_decl_t gossamer_pci_slots[];
+// The object that decodes the family's one PCI bus (hw_profile_t.pci_bus_places).
+extern const char *const gossamer_pci_bus_places[];
 // Shared by pmg3dt and pmg3mt (gossamer.c): the DIMM totals and the
 // Whisper card's ID EEPROM.
 extern const uint32_t gossamer_ram_options_kb[];

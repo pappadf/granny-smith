@@ -148,7 +148,7 @@ const uint32_t q900_ram_options_kb[] = {4096,  8192,  12288, 16384, 20480,  2457
 
 // The towers' two 53C96 buses: the internal cable (the hard disk bay and the
 // lower front bay, where the CD-ROM drive goes) and the external chain
-// (machine.scsi2), one SCSI ID space between them.  The startup record names
+// (machine.scsi[1]), one SCSI ID space between them.  The startup record names
 // a SCSI ID alone, so only the internal bus can hold the startup device.
 static const storage_bay_decl_t q900_internal_bays[] = {
     {.unit = 0, .label = "Internal hard disk bay"},

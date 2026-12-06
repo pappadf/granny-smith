@@ -3,7 +3,7 @@
 # Two PCI devices this repository first modelled as the Apple Network
 # Server's soldered parts -- the Symbios 53C825A and the Cirrus 54M30 -- in
 # the sockets of a Power Macintosh 8500, as PC cards: the SCSI card with
-# the bus it brings ("pci_1", machine.pci_1), the Cirrus beside it.  See
+# the bus it brings (machine.board.pci_bridge[0].slot[1].card.bus), the Cirrus beside it.  See
 # test.lua.
 
 TEST_NAME := TNT PCI SCSI and display cards

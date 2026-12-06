@@ -88,6 +88,7 @@ const hw_profile_t machine_pm7200 = {
     .cdrom_drive = &scsi_cd_drive_applecd_600i,
 
     .pci_slots = pm7200_pci_slots,
+    .pci_bus_places = tnt_pci_bus_places,
 
     .builtin_video = &tnt_platinum_video,
 

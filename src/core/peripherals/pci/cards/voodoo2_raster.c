@@ -68,7 +68,7 @@ typedef struct v2_pix {
 // The pixel-provenance watch and the walker cross-check
 // ============================================================
 // Both are the card's own, in its target (tgt->watch[], tgt->xcheck):
-// the watch's pixels come and go through machine.pci.slot[N].card.watch
+// the watch's pixels come and go through <bridge>.slot[N].card.watch
 // (voodoo2.c), the cross-check is pci_option xcheck=on, read at create.
 //
 // NEITHER COSTS THE NORMAL WALK ANYTHING.  Every walker function that

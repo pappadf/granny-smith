@@ -10,9 +10,9 @@
 -- no driver for MESH, the 53C94 or Control.
 --
 -- THE SCSI CARD BRINGS ITS OWN BUS.  A card in a socket is not wired to the
--- board's buses, so the machine builds one for it after the slot walk:
--- a SCSI bus at machine.pci_1.bus, a checkpoint
--- part of its own (machine_card_scsi_buses).  The configuration names
+-- board's buses: its bus is its own child, the SCSI bus at
+-- machine.board.pci_bridge[0].slot[1].card.bus, with a checkpoint block of
+-- its own (the card's children).  The configuration names
 -- devices on it like any bus, and refuses them when the slot holds no card
 -- that brings one.
 --
@@ -58,10 +58,10 @@ machine.board.pci_bridge[0].gc.scsi[1].bus.attach_hd(hd_76, 0)
 -- The card's bus takes drives like any other, by its own object.  Mac OS
 -- has no driver for the card, so neither is ever seen by the guest here;
 -- NT's symc810.sys would.
-assert(machine.pci_1.attach_hd(hd_76, 0), "the card bus did not take a hard disk")
-assert(machine.pci_1.attach_cdrom(hd_76, 3), "the card bus did not take a CD-ROM")
-assert(machine.pci_1.bus.device[0].type == "hd", "no hard disk at ID 0 on the card bus")
-assert(machine.pci_1.bus.device[3].type == "cd", "no CD-ROM at ID 3 on the card bus")
+assert(machine.board.pci_bridge[0].slot[1].card.bus.attach_hd(hd_76, 0), "the card bus did not take a hard disk")
+assert(machine.board.pci_bridge[0].slot[1].card.bus.attach_cdrom(hd_76, 3), "the card bus did not take a CD-ROM")
+assert(machine.board.pci_bridge[0].slot[1].card.bus.device[0].type == "hd", "no hard disk at ID 0 on the card bus")
+assert(machine.board.pci_bridge[0].slot[1].card.bus.device[3].type == "cd", "no CD-ROM at ID 3 on the card bus")
 echo("1: both cards seated; pci_1 carries a hard disk at ID 0 and a CD-ROM at ID 3")
 
 -- 2 (suite-tnt's tnt_hd_boot budget and assertions)
@@ -81,13 +81,13 @@ checkpoint.save(ck)
 checkpoint.load(ck)
 assert(machine.board.pci_bridge[0].slot[1].card.name == "53C825A (slot 1)", "the restored machine lost the SCSI card")
 assert(machine.board.pci_bridge[0].slot[2].card.name == "Cirrus 54M30", "the restored machine lost the 54M30")
-assert(machine.pci_1.bus.device[0].type == "hd" and machine.pci_1.bus.device[3].type == "cd", "the restored card bus lost its drives")
+assert(machine.board.pci_bridge[0].slot[1].card.bus.device[0].type == "hd" and machine.board.pci_bridge[0].slot[1].card.bus.device[3].type == "cd", "the restored card bus lost its drives")
 machine.screen.match(finder, 0, 500, 20, 640)
 echo("4: a checkpoint restores both cards, the card bus with its drives, and the desktop")
 mac.report_perf("tnt-pci-scsi-card/finder", machine.scheduler.instr_count)
 
 -- 5
-assert(not gs.truthy(function() return machine.boot{model = "pm8500", rom = vars.ROM, config = "{\"model\":\"pm8500\",\"storage\":[{\"bay\":\"machine.pci_1.bus.device[0]\",\"type\":\"hd\"}]}"} end), "a device on pci_1 with no card there must be refused")
+assert(not gs.truthy(function() return machine.boot{model = "pm8500", rom = vars.ROM, config = "{\"model\":\"pm8500\",\"storage\":[{\"bay\":\"machine.board.pci_bridge[0].slot[1].card.bus.device[0]\",\"type\":\"hd\"}]}"} end), "a device on pci_1 with no card there must be refused")
 echo("5: a device on pci_1 without a card there is refused")
 
 -- 6

@@ -1398,8 +1398,9 @@ bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) 
 // passes `config->scsi`.  The Apple Network Servers are the first machines
 // with more than one:
 // two fast/wide 53C825A channels carrying the backplane's bays between
-// them, reachable as `machine.scsi` and `machine.scsi2`.  Passing the bus
-// explicitly is what lets `machine.scsi2.attach_hd` mean what it says.
+// them, `machine.board.pci_bridge[0].scsi[0].bus` and `scsi[1].bus`.  Passing
+// the bus explicitly is what lets the second bus's `attach_hd` mean what it
+// says.
 //
 // A NULL bus is refused: the Lisa has no SCSI at all, and `hd=` on a Lisa
 // used to hand NULL to scsi_add_device and crash the harness.

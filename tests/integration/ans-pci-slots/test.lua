@@ -90,14 +90,15 @@ local function topology(model)
     -- external would corrupt the map, so it declares none.
     assert(machine.board.pci_bridge[0].slot[7].irq == 0, F"${model} the 54M30 must claim no interrupt line")
     assert(machine.board.pci_bridge[0].slot[7].card.name == "Cirrus 54M30", F"${model} 54M30 not seated")
-    assert(machine.board.pci_bridge[0].slot[8].bus == 0, F"${model} 53C825A #0 is on Bandit 1")
-    assert(machine.board.pci_bridge[0].slot[8].device == 17, F"${model} 53C825A #0 IDSEL")
-    assert(machine.board.pci_bridge[0].slot[8].irq == 22, F"${model} 53C825A #0 on EXT2 (FW0_Int)")
-    assert(machine.board.pci_bridge[0].slot[8].card.name == "53C825A #0", F"${model} 53C825A #0 not seated")
-    assert(machine.board.pci_bridge[0].slot[9].bus == 0, F"${model} 53C825A #1 is on Bandit 1")
-    assert(machine.board.pci_bridge[0].slot[9].device == 18, F"${model} 53C825A #1 IDSEL")
-    assert(machine.board.pci_bridge[0].slot[9].irq == 26, F"${model} 53C825A #1 on EXT6 (FW1_Int)")
-    assert(machine.board.pci_bridge[0].slot[9].card.name == "53C825A #1", F"${model} 53C825A #1 not seated")
+    -- The 53C825As are SCSI controllers soldered to Bandit 1, so they are
+    -- not slots: `scsi[0]` and `scsi[1]` under it, in device order (their
+    -- IDSELs are the config cycles below), each with its strapped Grand
+    -- Central external in its interrupt LINE register.
+    assert(machine.board.pci_bridge[0].scsi[0].name == "53C825A #0", F"${model} 53C825A #0 not seated")
+    assert(machine.board.pci_bridge[0].scsi[0].config.interrupt_line == 22, F"${model} 53C825A #0 on EXT2 (FW0_Int)")
+    assert(machine.board.pci_bridge[0].scsi[1].name == "53C825A #1", F"${model} 53C825A #1 not seated")
+    assert(machine.board.pci_bridge[0].scsi[1].config.interrupt_line == 26, F"${model} 53C825A #1 on EXT6 (FW1_Int)")
+    assert(not gs.ok(function() return machine.board.pci_bridge[0].slot[8].number end), F"${model} a soldered controller is no slot")
 
     -- --- Raw config cycles, before a single instruction runs -----------------
     -- The 54M30: Cirrus Logic $1013 / $00A0, class $030000 (VGA display).
@@ -153,7 +154,7 @@ local function topology(model)
     -- board in the family where the buffer is absent.
     assert(checkpoint.save(F"${vars.WORK_DIR}/${model}-slots.checkpoint"), F"${model} checkpoint save")
     assert(checkpoint.load(F"${vars.WORK_DIR}/${model}-slots.checkpoint"), F"${model} checkpoint load")
-    assert(machine.board.pci_bridge[0].slot[8].card.name == "53C825A #0", F"${model} the restored machine kept its fast/wide channels")
+    assert(machine.board.pci_bridge[0].scsi[0].name == "53C825A #0", F"${model} the restored machine kept its fast/wide channels")
     assert(machine.board.pci_bridge[0].slot[7].card.name == "Cirrus 54M30", F"${model} the restored machine kept its video")
 
     echo(F"ans-pci-slots ${model}: six sockets + three builtins, interrupt map and identities verified")

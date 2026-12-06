@@ -7,7 +7,10 @@
 //
 // A slot is `<bridge>.slot[N]` (class pci_slot), an entry of the host bridge
 // that decodes it, which the family's children() declares (pci_emit_slots)
-// for every slot the machine declares.  It describes the board: its
+// for every slot the machine declares.  A soldered function the machine
+// declares as one (pci_slot_decl_t.function) has no slot: it is the card
+// object itself, under the bridge by its role's name (`scsi[n]`), and keeps
+// its slot record for the machine-wide questions.  It describes the board: its
 // declaration (number, label, bus, device, irq) and whether it is `empty`.
 // The card in it is its `card` child, an object of the card's own class (the
 // kind's class_name, or its id), which the slot's children() declares; its
@@ -28,6 +31,7 @@
 #include "machine_profile.h"
 #include "object.h"
 #include "pci.h"
+#include "scsi.h"
 #include "system_internal.h"
 #include "value.h"
 
@@ -437,7 +441,29 @@ static void card_destroy(void *state, config_t *cfg) {
     free(c);
 }
 
-static const object_build_ops_t pci_card_build = {.construct = card_construct, .destroy = card_destroy};
+// A SCSI controller's bus is its child, `<card>.bus` (pci_card_kind_t.brings_scsi_bus).
+static void card_emit_bus(const pci_card_kind_t *kind, struct object_emit *e) {
+    if (kind && kind->brings_scsi_bus)
+        object_emit_with(e, "bus", &scsi_bus_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                         &(machine_scsi_params_t){.own_node = true});
+}
+
+static void card_children(const void *params, struct object_emit *e) {
+    card_emit_bus(((const pci_card_params_t *)params)->kind, e);
+}
+
+// The card's device and its child bus are joined (a SCSI controller's).
+static void card_connect(struct object *self, config_t *cfg) {
+    pci_card_obj_t *c = object_data(self);
+    if (!c || !c->kind || !c->kind->connect_scsi_bus)
+        return;
+    struct scsi *bus = machine_built_child(cfg, self, "bus");
+    if (bus)
+        c->kind->connect_scsi_bus(c->dev, bus, cfg);
+}
+
+static const object_build_ops_t pci_card_build = {
+    .children = card_children, .construct = card_construct, .connect = card_connect, .destroy = card_destroy};
 
 // The class every card's is named after (card_slot_class_named).
 static const class_desc_t pci_card_class = {.name = "pci_card",
@@ -613,6 +639,69 @@ static void slot_destroy(void *state, config_t *cfg) {
 static const object_build_ops_t pci_slot_build = {
     .children = slot_children, .construct = slot_construct, .destroy = slot_destroy};
 
+// --- soldered function -------------------------------------------------------
+//
+// A function soldered to the board (pci_slot_decl_t.function): the card
+// object at `<bridge>.<function>[n]`, built from its slot's plan, with the
+// slot's record but no slot node.  Its node's data is the card's, so its
+// members and its block are a card's.
+
+static void function_destroy(void *state, config_t *cfg);
+
+static void *function_construct(struct object *self, const void *params, config_t *cfg) {
+    const pci_slot_params_t *p = params;
+    const pci_slot_plan_t *plan = &p->plan;
+    if (!plan->kind)
+        return NULL;
+    pci_card_params_t card = {.kind = plan->kind, .decl = plan->decl, .seat = plan->seat, .rom = p->rom};
+    pci_card_obj_t *c = card_construct(self, &card, cfg);
+    if (!c)
+        return NULL;
+    pci_slot_obj_t *s = calloc(1, sizeof *s);
+    if (!s) {
+        card_destroy(c, cfg);
+        return NULL;
+    }
+    s->decl = plan->decl;
+    s->cfg = cfg;
+    s->card = c;
+    s->rec = (card_slot_t){.number = plan->decl->slot,
+                           .bus = plan->decl->bus,
+                           .described = plan->entry.slot == plan->decl->slot,
+                           .seat = plan->entry,
+                           .card = c->dev,
+                           .node = self,
+                           .fb = c->fb,
+                           .ops = &pci_slot_ops};
+    // A restore's seat holds as a boot's entry would (slot_construct)
+    if (p->definite && s->rec.described &&
+        !pci_slot_seat_valid(cfg->machine->pci_slots, cfg->machine->id, &s->rec.seat)) {
+        function_destroy(s, cfg);
+        machine_build_fail("a checkpoint's PCI function does not hold");
+        return NULL;
+    }
+    object_set_data(self, c); // the node is the card's
+    object_set_order(self, plan->decl->slot);
+    card_slot_register(cfg, &s->rec);
+    return s;
+}
+
+static void function_destroy(void *state, config_t *cfg) {
+    pci_slot_obj_t *s = state;
+    card_slot_unregister(cfg, &s->rec); // a no-op before it is registered
+    card_destroy(s->card, cfg);
+    free(s);
+}
+
+static void function_children(const void *params, struct object_emit *e) {
+    card_emit_bus(((const pci_slot_params_t *)params)->plan.kind, e);
+}
+
+static const object_build_ops_t pci_function_build = {.children = function_children,
+                                                      .construct = function_construct,
+                                                      .connect = card_connect,
+                                                      .destroy = function_destroy};
+
 static const class_desc_t pci_slot_class = {.name = "pci_slot",
                                             .role = "pci_slot",
                                             .doc = "A PCI slot: its declaration, and the card in it",
@@ -630,6 +719,16 @@ void pci_emit_slots(struct object_emit *e, const char *place, int bus_index, con
         if (d->bus != bus_index)
             continue;
         pci_slot_params_t sp = {.plan = plan[i], .rom = o->slot_rom[d->slot], .definite = o->slots_definite};
+        if (d->function && d->kind == PCI_SLOT_BUILTIN) {
+            // A soldered function: the card itself, by its role's name
+            if (!plan[i].kind)
+                continue;
+            const char *name = plan[i].kind->class_name ? plan[i].kind->class_name : plan[i].kind->id;
+            object_emit_entry_at(e, place, d->function, d->function_index,
+                                 card_slot_class_named(&pci_card_class, name, pci_card_role(plan[i].kind)),
+                                 &pci_function_build, sizeof sp, &sp);
+            continue;
+        }
         object_emit_entry_at(e, place, "slot", d->slot, &pci_slot_class, NULL, 0, &sp);
     }
 }

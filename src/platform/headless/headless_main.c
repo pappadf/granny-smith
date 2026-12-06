@@ -1393,7 +1393,7 @@ int main(int argc, char *argv[]) {
 
     // Hard disks, one per hd=, into the model's hard-disk bays in attach
     // order -- the boot bay first, then the rest as declared -- on whatever
-    // bus each bay is on (machine.scsi, machine.scsi2, or the Lisa's ProFile).
+    // bus each bay is on (a SCSI bus, an ATA channel, or the Lisa's ProFile).
     // The web frontend attaches through the same bays (machine.attach_hd), so
     // the two front ends put a disk in the same place.  This used to put hd=N
     // at SCSI id N on the first bus whatever the model: on a Lisa that handed

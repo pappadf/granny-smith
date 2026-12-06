@@ -1,30 +1,30 @@
 -- hd= went to the default configuration's hard disk (front bay 2, id 2),
 -- cdrom= to its CD-ROM drive (front bay 0, id 0).
-assert(machine.scsi.bus.device[2].type == "hd", "hd= in the default hard disk's place")
-assert(machine.scsi.bus.device[0].type == "cd", "cdrom= in the default CD-ROM drive")
+assert(machine.board.pci_bridge[0].scsi[0].bus.device[2].type == "hd", "hd= in the default hard disk's place")
+assert(machine.board.pci_bridge[0].scsi[0].bus.device[0].type == "cd", "cdrom= in the default CD-ROM drive")
 
 -- The profile's default configuration says the same, naming each device by
 -- its bay's path: there are no bus ids.
 local d = catalog.default_config("ans500")
-assert(d.storage[1].bay == "machine.scsi.bus.device[0]" and d.storage[1].type == "cd", "default CD-ROM drive")
-assert(d.storage[2].bay == "machine.scsi.bus.device[2]" and d.storage[2].type == "hd", "default hard disk")
+assert(d.storage[1].bay == "machine.board.pci_bridge[0].scsi[0].bus.device[0]" and d.storage[1].type == "cd", "default CD-ROM drive")
+assert(d.storage[2].bay == "machine.board.pci_bridge[0].scsi[0].bus.device[2]" and d.storage[2].type == "hd", "default hard disk")
 assert(d.storage[1].bus == nil and d.storage[1].unit == nil, "a device is named by its bay alone")
-assert(d.startup.bay == "machine.scsi.bus.device[2]", "the startup device is the default hard disk")
+assert(d.startup.bay == "machine.board.pci_bridge[0].scsi[0].bus.device[2]", "the startup device is the default hard disk")
 -- catalog.profile names each bus by its path, and each unit's bay.
 local bus0 = catalog.profile("ans500").storage[1]
-assert(bus0.path == "machine.scsi.bus" and bus0.id == nil, "a bus is named by its path")
-assert(bus0.units[3].bay == "machine.scsi.bus.device[2]", "each unit names its bay")
+assert(bus0.path == "machine.board.pci_bridge[0].scsi[0].bus" and bus0.id == nil, "a bus is named by its path")
+assert(bus0.units[3].bay == "machine.board.pci_bridge[0].scsi[0].bus.device[2]", "each unit names its bay")
 
 -- The bays are objects, found by role: every device of the configuration,
 -- with a medium in it or not -- what the web app rebuilds its mounts from
 -- after a checkpoint restore, which attached nothing through it.
 local bays = find{role = "scsi_device"}
 assert(#bays == 2, F"${#bays} SCSI bays")
-assert(tostring(bays[1]) == "machine.scsi.bus.device[0]" and tostring(bays[2]) == "machine.scsi.bus.device[2]", "in tree order")
-assert(machine.scsi.bus.device[2].image.source == F"${vars.WORK_DIR}/hd.img", "the hard disk's bay holds its image")
-assert(machine.scsi.bus.device[2].unit == 2 and machine.scsi.bus.device[2].present, "at unit 2, present")
-assert(machine.scsi.bus.device[0].image.source == F"${vars.WORK_DIR}/cd.iso", "the CD-ROM drive holds the disc")
-assert(machine.scsi.bus.device[0].model ~= "", "a CD-ROM drive names its model")
+assert(tostring(bays[1]) == "machine.board.pci_bridge[0].scsi[0].bus.device[0]" and tostring(bays[2]) == "machine.board.pci_bridge[0].scsi[0].bus.device[2]", "in tree order")
+assert(machine.board.pci_bridge[0].scsi[0].bus.device[2].image.source == F"${vars.WORK_DIR}/hd.img", "the hard disk's bay holds its image")
+assert(machine.board.pci_bridge[0].scsi[0].bus.device[2].unit == 2 and machine.board.pci_bridge[0].scsi[0].bus.device[2].present, "at unit 2, present")
+assert(machine.board.pci_bridge[0].scsi[0].bus.device[0].image.source == F"${vars.WORK_DIR}/cd.iso", "the CD-ROM drive holds the disc")
+assert(machine.board.pci_bridge[0].scsi[0].bus.device[0].model ~= "", "a CD-ROM drive names its model")
 assert(catalog.profile("lisa").storage[1].path == "machine.disk", "the Lisa's disk is the ProFile port's one bay")
 assert(catalog.profile("plus").floppies[2].path == "machine.floppy.drive[1]", "a floppy position is its drive's path")
 assert(#catalog.profile("lisa").storage == 1, "no phantom SCSI bus on the Lisa")
@@ -32,37 +32,37 @@ assert(catalog.default_config("plus").storage[2].type == "cd", "the Plus has an 
 
 -- A bus's attach_hd puts a disk at any ID: the second fast/wide channel's
 -- front bay 4.  It adds the bay to the description.
-assert(machine.scsi2.bus.attach_hd(F"${vars.WORK_DIR}/hd2.img", 4), "attach_hd on machine.scsi2")
-assert(machine.scsi2.bus.device[4].type == "hd", "the disk is on machine.scsi2")
-assert(machine.scsi2.bus.device[4].position == "Internal SCSI bus 1 \u{b7} ID 4 \u{b7} Front bay 4",
-       F"the new bay's position: ${machine.scsi2.bus.device[4].position}")
+assert(machine.board.pci_bridge[0].scsi[1].bus.attach_hd(F"${vars.WORK_DIR}/hd2.img", 4), "attach_hd on machine.board.pci_bridge[0].scsi[1]")
+assert(machine.board.pci_bridge[0].scsi[1].bus.device[4].type == "hd", "the disk is on machine.board.pci_bridge[0].scsi[1]")
+assert(machine.board.pci_bridge[0].scsi[1].bus.device[4].position == "Internal SCSI bus 1 \u{b7} ID 4 \u{b7} Front bay 4",
+       F"the new bay's position: ${machine.board.pci_bridge[0].scsi[1].bus.device[4].position}")
 
 -- An occupied position, a unit the bus does not have, a second CD: refused,
 -- not overwritten.
 assert(gs.try(function() return machine.attach_hd(F"${vars.WORK_DIR}/hd2.img") end, "refused") == "refused", "occupied hard disk refused")
 assert(gs.try(function() return machine.attach_hd(F"${vars.WORK_DIR}/hd2.img", 1) end, "refused") == "refused", "a second default hard disk does not exist")
-assert(not gs.truthy(function() return machine.scsi2.bus.attach_hd(F"${vars.WORK_DIR}/hd2.img", 8) end), "no ID 8 on the emulated bus")
-assert(not gs.truthy(function() return machine.scsi.bus.attach_hd(F"${vars.WORK_DIR}/hd2.img", 7) end), "the initiator's ID")
+assert(not gs.truthy(function() return machine.board.pci_bridge[0].scsi[1].bus.attach_hd(F"${vars.WORK_DIR}/hd2.img", 8) end), "no ID 8 on the emulated bus")
+assert(not gs.truthy(function() return machine.board.pci_bridge[0].scsi[0].bus.attach_hd(F"${vars.WORK_DIR}/hd2.img", 7) end), "the initiator's ID")
 assert(gs.try(function() return machine.attach_cdrom(F"${vars.WORK_DIR}/cd.iso") end, "refused") == "refused", "occupied CD-ROM drive refused")
 
 -- The bay's eject takes the disk back; the bay the attach added stays,
 -- empty, and a checkpoint rebuilds it.
-assert(machine.scsi2.bus.device[4].eject(), "the bay's eject")
-assert(not machine.scsi2.bus.device[4].present, "nothing left at ID 4")
-assert(machine.scsi2.bus.device[4].type == "hd", "the bay stays after the eject")
+assert(machine.board.pci_bridge[0].scsi[1].bus.device[4].eject(), "the bay's eject")
+assert(not machine.board.pci_bridge[0].scsi[1].bus.device[4].present, "nothing left at ID 4")
+assert(machine.board.pci_bridge[0].scsi[1].bus.device[4].type == "hd", "the bay stays after the eject")
 assert(checkpoint.save(F"${vars.WORK_DIR}/bays.checkpoint"), "checkpoint save")
 assert(checkpoint.load(F"${vars.WORK_DIR}/bays.checkpoint"), "checkpoint load")
-assert(machine.scsi2.bus.device[4].type == "hd" and not machine.scsi2.bus.device[4].present,
+assert(machine.board.pci_bridge[0].scsi[1].bus.device[4].type == "hd" and not machine.board.pci_bridge[0].scsi[1].bus.device[4].present,
        "the restored machine has the bay the attach added, empty")
-assert(machine.scsi2.bus.device[4].insert(F"${vars.WORK_DIR}/hd2.img"), "the restored bay's insert")
-assert(machine.scsi2.bus.device[4].eject(), "and its eject")
+assert(machine.board.pci_bridge[0].scsi[1].bus.device[4].insert(F"${vars.WORK_DIR}/hd2.img"), "the restored bay's insert")
+assert(machine.board.pci_bridge[0].scsi[1].bus.device[4].eject(), "and its eject")
 
 -- A bay is where a drive sits, not which IDs exist: any ID but the
 -- initiator's on either bus, past the bays wired to it (OS/2 PPC's disk
 -- loader wants its disk at ID 6 on bus 0, whose bays are 0-3).
-assert(machine.scsi.bus.attach_hd(F"${vars.WORK_DIR}/hd2.img", 6), "ID 6 on bus 0")
-assert(machine.scsi.bus.device[6].type == "hd", "the disk is on machine.scsi")
-machine.scsi.bus.device[6].eject()
+assert(machine.board.pci_bridge[0].scsi[0].bus.attach_hd(F"${vars.WORK_DIR}/hd2.img", 6), "ID 6 on bus 0")
+assert(machine.board.pci_bridge[0].scsi[0].bus.device[6].type == "hd", "the disk is on machine.board.pci_bridge[0].scsi[0]")
+machine.board.pci_bridge[0].scsi[0].bus.device[6].eject()
 
 -- The Plus's external CD-ROM drive is at ID 3, its hard disk at ID 0; both
 -- bays exist before anything is in them, and attach answers the bay.

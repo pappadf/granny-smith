@@ -441,7 +441,7 @@ void machine_node_move(struct object *node, struct object *parent, const char *n
 // the bus and the chip).
 static void *scsi_bus_build_construct(struct object *self, const void *params, struct config *cfg) {
     const machine_scsi_params_t *p = params;
-    scsi_t *bus = machine_scsi_bus_init(cfg, object_name(self));
+    scsi_t *bus = machine_scsi_bus_init(cfg, object_name(self), p->own_node);
     if (!bus)
         return NULL;
     if (p->ncr5380)

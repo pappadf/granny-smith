@@ -330,18 +330,18 @@ for m in ans500 ans700; do
     # is Apple's expected CD-ROM position, front bay 2 Open Firmware's
     # default boot disk (disk2:aix).  Both fast/wide channels are declared:
     # the second controller is live (tnt_fwscsi_attach binds channel 1 to
-    # machine.scsi2, and ans-scsi drives a CD-ROM on it).
-    assert_contains "$m" '{"path":"machine.scsi.bus","label":"Internal SCSI bus 0","detail":"Fast and wide SCSI-2 · Symbios 53C825A","kind":"scsi","width":"wide","units":[{"unit":0,"bay":"machine.scsi.bus.device[0]","label":"ID 0 · Front bay 0","short":"ID 0"},{"unit":1,"bay":"machine.scsi.bus.device[1]","label":"ID 1 · Front bay 1","short":"ID 1"},{"unit":2,"bay":"machine.scsi.bus.device[2]","label":"ID 2 · Front bay 2","short":"ID 2"},{"unit":3,"bay":"machine.scsi.bus.device[3]","label":"ID 3 · Front bay 3","short":"ID 3"},{"unit":4,"bay":"machine.scsi.bus.device[4]","label":"ID 4","short":"ID 4"},{"unit":5,"bay":"machine.scsi.bus.device[5]","label":"ID 5","short":"ID 5"},{"unit":6,"bay":"machine.scsi.bus.device[6]","label":"ID 6","short":"ID 6"}]' "$m offers the front bays 0-3 and the free IDs 4-6 on bus 0"
-    assert_contains "$m" '{"path":"machine.scsi2.bus","label":"Internal SCSI bus 1"' "$m offers the second fast/wide bus"
-    assert_contains "$m" '"storage":[{"bay":"machine.scsi.bus.device[0]","type":"cd"},{"bay":"machine.scsi.bus.device[2]","type":"hd"}],"startup":{"bay":"machine.scsi.bus.device[2]"}' "$m opens with the CD in front bay 0 and starts up from front bay 2"
+    # machine.board.pci_bridge[0].scsi[1], and ans-scsi drives a CD-ROM on it).
+    assert_contains "$m" '{"path":"machine.board.pci_bridge[0].scsi[0].bus","label":"Internal SCSI bus 0","detail":"Fast and wide SCSI-2 · Symbios 53C825A","kind":"scsi","width":"wide","units":[{"unit":0,"bay":"machine.board.pci_bridge[0].scsi[0].bus.device[0]","label":"ID 0 · Front bay 0","short":"ID 0"},{"unit":1,"bay":"machine.board.pci_bridge[0].scsi[0].bus.device[1]","label":"ID 1 · Front bay 1","short":"ID 1"},{"unit":2,"bay":"machine.board.pci_bridge[0].scsi[0].bus.device[2]","label":"ID 2 · Front bay 2","short":"ID 2"},{"unit":3,"bay":"machine.board.pci_bridge[0].scsi[0].bus.device[3]","label":"ID 3 · Front bay 3","short":"ID 3"},{"unit":4,"bay":"machine.board.pci_bridge[0].scsi[0].bus.device[4]","label":"ID 4","short":"ID 4"},{"unit":5,"bay":"machine.board.pci_bridge[0].scsi[0].bus.device[5]","label":"ID 5","short":"ID 5"},{"unit":6,"bay":"machine.board.pci_bridge[0].scsi[0].bus.device[6]","label":"ID 6","short":"ID 6"}]' "$m offers the front bays 0-3 and the free IDs 4-6 on bus 0"
+    assert_contains "$m" '{"path":"machine.board.pci_bridge[0].scsi[1].bus","label":"Internal SCSI bus 1"' "$m offers the second fast/wide bus"
+    assert_contains "$m" '"storage":[{"bay":"machine.board.pci_bridge[0].scsi[0].bus.device[0]","type":"cd"},{"bay":"machine.board.pci_bridge[0].scsi[0].bus.device[2]","type":"hd"}],"startup":{"bay":"machine.board.pci_bridge[0].scsi[0].bus.device[2]"}' "$m opens with the CD in front bay 0 and starts up from front bay 2"
     assert_contains "$m" '{"id":"keyswitch","label":"Keyswitch","kind":"choice","values":[{"id":"unlocked","label":"Unlocked"},{"id":"service","label":"Service"},{"id":"locked","label":"Locked"}],"default":"unlocked"}' "$m's keyswitch is Unlocked by default (D18)"
 done
 # The 700's two REAR bays cable to fast/wide 1 -- the topology its comment
 # described long before the table expressed it.
-assert_contains ans700 '{"unit":0,"bay":"machine.scsi2.bus.device[0]","label":"ID 0 · Rear bracket, top","short":"ID 0"}' "ans700 declares its upper rear bracket"
-assert_contains ans700 '{"unit":1,"bay":"machine.scsi2.bus.device[1]","label":"ID 1 · Rear bracket, bottom","short":"ID 1"}' "ans700 declares its lower rear bracket"
+assert_contains ans700 '{"unit":0,"bay":"machine.board.pci_bridge[0].scsi[1].bus.device[0]","label":"ID 0 · Rear bracket, top","short":"ID 0"}' "ans700 declares its upper rear bracket"
+assert_contains ans700 '{"unit":1,"bay":"machine.board.pci_bridge[0].scsi[1].bus.device[1]","label":"ID 1 · Rear bracket, bottom","short":"ID 1"}' "ans700 declares its lower rear bracket"
 assert_not_contains ans500 'Rear bracket' "ans500 has no rear brackets"
-assert_contains ans500 '{"unit":0,"bay":"machine.scsi2.bus.device[0]","label":"ID 0","short":"ID 0"}' "ans500's bus 1 offers ID 0 (the Windows NT boot disk)"
+assert_contains ans500 '{"unit":0,"bay":"machine.board.pci_bridge[0].scsi[1].bus.device[0]","label":"ID 0","short":"ID 0"}' "ans500's bus 1 offers ID 0 (the Windows NT boot disk)"
 assert_contains ans700 '{"id":"power_supplies","label":"Power supplies","kind":"choice","values":[{"id":"one","label":"One"},{"id":"two","label":"Two"}],"default":"one"}' "ans700 takes a second supply, shipping with one"
 assert_absent ans500 '"id":"power_supplies"' "ans500 has one supply, no option"
 assert_contains ans500 '"freq":132000000' "ans500 runs a 132 MHz 604 card"
@@ -408,7 +408,7 @@ for m in q700 q900 q950; do
     assert_contains "$m" '"builtin":{"id":"builtin","label":"Built-in video","detail":"DAFB"' "$m's DAFB is its built-in video"
 done
 # The 700 has one 53C96; the 900/950 towers have two -- the internal cable
-# and the external chain (machine.scsi2) -- in one SCSI ID space (#185).
+# and the external chain (machine.scsi[1]) -- in one SCSI ID space (#185).
 assert_contains q700 '"storage":[{"path":"machine.scsi[0].bus","label":"SCSI","kind":"scsi"' "q700 offers one SCSI bus"
 assert_absent q700 '"path":"machine.scsi[1].bus"' "q700 has no second bus"
 for m in q900 q950; do

@@ -36,7 +36,6 @@
 #include "checkpoint.h"
 #include "checkpoint_images.h"
 #include "chip_classes.h"
-#include "consistency.h"
 #include "debug.h"
 #include "floppy.h"
 #include "image.h"
@@ -180,7 +179,6 @@ static void gos_children(const void *params, struct object_emit *e) {
     };
     ppc_core_children(e, p, &core_opts, &gos_lowspeed, "board.grackle.heathrow");
     object_emit_with(e, "board", &gos_board_class, &gos_board_build, sizeof(machine_build_params_t), p);
-    machine_card_scsi_bus_children(e, p);
 }
 
 // The core's time base, and its low-speed cells and the I2C bus moved under
@@ -214,7 +212,6 @@ static void gos_connect(struct object *self, config_t *cfg) {
     cuda_connect_i2c(core.cuda, &i2c, hr->i2c);
     gos_heathrow_take_core(hr, &core, cfg->machine->id);
     ppc_core_connect(cfg, &core, &gos_lowspeed, hr);
-    machine_card_scsi_buses_connect(cfg, self);
     card_slots_connect_irq(cfg, gossamer_pci_slot_irq, cfg); // the slots' INTA lines into Heathrow
 }
 
@@ -335,6 +332,8 @@ const uint8_t gossamer_whisper_eeprom[16] = {0x0F, 0xAA, 0x55, 0xAA, 'W',  'h', 
 // strapped lines $17/$18/$19 (the ROM's device -> source pairs).  Grackle
 // and Heathrow are the family's own devices, attached by grackle.c /
 // heathrow.c, not slot entries.
+const char *const gossamer_pci_bus_places[] = {[GOS_PCI_BUS] = "board.grackle"};
+
 const pci_slot_decl_t gossamer_pci_slots[] = {
     {.slot = 1,
      .kind = PCI_SLOT_SOCKET,

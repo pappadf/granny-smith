@@ -1,6 +1,6 @@
 -- machine.restart on a machine with two SCSI buses.
 --
--- What the row is for: a Network Server's rear bays are on `machine.scsi2`,
+-- What the row is for: a Network Server's rear bays are on `machine.board.pci_bridge[0].scsi[1]`,
 -- and nothing else in the repository has a second bus.  A power cycle tears
 -- nothing down, so both channels' media must be the same open instances on
 -- the same buses afterwards.
@@ -16,35 +16,35 @@ local function restarts(model, ram_kb)
     -- bay 1: bay 0 is the CD bay, which takes only the CD-ROM drive.
     assert(files.create(F"${vars.WORK_DIR}/${model}-bay1.img", "hd", "80M"), "could not create the channel 0 disk")
     assert(files.create(F"${vars.WORK_DIR}/${model}-bay4.img", "hd", "80M"), "could not create the channel 1 disk")
-    machine.scsi.bus.attach_hd(F"${vars.WORK_DIR}/${model}-bay1.img", 1)
-    machine.scsi2.bus.attach_hd(F"${vars.WORK_DIR}/${model}-bay4.img", 4)
-    assert(machine.scsi.bus.device[1].type == "hd", F"${model}: channel 0 bay 1 not mounted")
-    assert(machine.scsi2.bus.device[4].type == "hd", F"${model}: channel 1 bay 4 not mounted")
+    machine.board.pci_bridge[0].scsi[0].bus.attach_hd(F"${vars.WORK_DIR}/${model}-bay1.img", 1)
+    machine.board.pci_bridge[0].scsi[1].bus.attach_hd(F"${vars.WORK_DIR}/${model}-bay4.img", 4)
+    assert(machine.board.pci_bridge[0].scsi[0].bus.device[1].type == "hd", F"${model}: channel 0 bay 1 not mounted")
+    assert(machine.board.pci_bridge[0].scsi[1].bus.device[4].type == "hd", F"${model}: channel 1 bay 4 not mounted")
 
     -- Everything that must survive the power cycle.
-    local ch0_stem = machine.scsi.bus.device[1].image.delta
-    local ch0_file = machine.scsi.bus.device[1].image.source
-    local ch1_stem = machine.scsi2.bus.device[4].image.delta
-    local ch1_file = machine.scsi2.bus.device[4].image.source
+    local ch0_stem = machine.board.pci_bridge[0].scsi[0].bus.device[1].image.delta
+    local ch0_file = machine.board.pci_bridge[0].scsi[0].bus.device[1].image.source
+    local ch1_stem = machine.board.pci_bridge[0].scsi[1].bus.device[4].image.delta
+    local ch1_file = machine.board.pci_bridge[0].scsi[1].bus.device[4].image.source
 
     machine.restart()
 
     assert(machine.id == model, F"${model}: same model")
     assert(machine.ram == ram_kb, F"${model}: same RAM")
-    assert(machine.board.pci_bridge[0].slot[8].card.name == "53C825A #0", F"${model}: fast/wide channel 0 gone")
-    assert(machine.board.pci_bridge[0].slot[9].card.name == "53C825A #1", F"${model}: fast/wide channel 1 gone")
+    assert(machine.board.pci_bridge[0].scsi[0].name == "53C825A #0", F"${model}: fast/wide channel 0 gone")
+    assert(machine.board.pci_bridge[0].scsi[1].name == "53C825A #1", F"${model}: fast/wide channel 1 gone")
 
     -- Both media still attached, on the SAME buses, as the SAME open
     -- instances: nothing was torn down, so nothing was reopened.
-    assert(machine.scsi.bus.device[1].present, F"${model}: channel 0 medium gone")
-    assert(machine.scsi.bus.device[1].image.source == ch0_file, F"${model}: channel 0 is a different medium")
-    assert(machine.scsi.bus.device[1].image.delta == ch0_stem, F"${model}: channel 0 was reopened")
-    assert(machine.scsi2.bus.device[4].present, F"${model}: channel 1 medium gone")
-    assert(machine.scsi2.bus.device[4].image.source == ch1_file, F"${model}: channel 1 is a different medium")
-    assert(machine.scsi2.bus.device[4].image.delta == ch1_stem, F"${model}: channel 1 was reopened")
+    assert(machine.board.pci_bridge[0].scsi[0].bus.device[1].present, F"${model}: channel 0 medium gone")
+    assert(machine.board.pci_bridge[0].scsi[0].bus.device[1].image.source == ch0_file, F"${model}: channel 0 is a different medium")
+    assert(machine.board.pci_bridge[0].scsi[0].bus.device[1].image.delta == ch0_stem, F"${model}: channel 0 was reopened")
+    assert(machine.board.pci_bridge[0].scsi[1].bus.device[4].present, F"${model}: channel 1 medium gone")
+    assert(machine.board.pci_bridge[0].scsi[1].bus.device[4].image.source == ch1_file, F"${model}: channel 1 is a different medium")
+    assert(machine.board.pci_bridge[0].scsi[1].bus.device[4].image.delta == ch1_stem, F"${model}: channel 1 was reopened")
     -- And they did not swap buses on the way through.
-    assert(not gs.ok(function() return machine.scsi.bus.device[4].present end) or not machine.scsi.bus.device[4].present, F"${model}: channel 1's drive landed on channel 0")
-    assert(not gs.ok(function() return machine.scsi2.bus.device[1].present end) or not machine.scsi2.bus.device[1].present, F"${model}: channel 0's drive landed on channel 1")
+    assert(not gs.ok(function() return machine.board.pci_bridge[0].scsi[0].bus.device[4].present end) or not machine.board.pci_bridge[0].scsi[0].bus.device[4].present, F"${model}: channel 1's drive landed on channel 0")
+    assert(not gs.ok(function() return machine.board.pci_bridge[0].scsi[1].bus.device[1].present end) or not machine.board.pci_bridge[0].scsi[1].bus.device[1].present, F"${model}: channel 0's drive landed on channel 1")
 
     echo(F"ans-machine-restart ${model}: both fast/wide channels kept their media across the power cycle")
 end

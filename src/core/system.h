@@ -281,8 +281,8 @@ bool system_cpu_is_ppc(void);
 // registers it as a SCSI device and prints the "Attaching CD-ROM" line.  The
 // bus is explicit because a machine can have more than one -- the Apple
 // Network Servers' two fast/wide 53C825A channels, where
-// `machine.scsi2.attach_cdrom` lands on the second.  NULL bus: refused (no
-// SCSI).
+// `machine.board.pci_bridge[0].scsi[1].bus.attach_cdrom` lands on the second.
+// NULL bus: refused (no SCSI).
 bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, const char *filename, int scsi_id);
 // Attach a writable SCSI hard disk image (base + delta) on `bus` at `scsi_id`,
 // presented as the closest catalog drive.  NULL bus: refused (no SCSI).

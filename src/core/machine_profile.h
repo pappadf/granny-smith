@@ -376,9 +376,10 @@ bool machine_validate(checkpoint_t *cp, const struct object_build_ops *family, c
 struct object *machine_find_role_node(const char *role, int nth);
 
 // For a class in core built by the engine (machine_build.h has the rest):
-// what the construct of its child `name` made, and saying that its own
-// construct failed.
+// what the construct of its child `name` made, that child's node, and saying
+// that its own construct failed.
 void *machine_built_child(struct config *cfg, struct object *parent, const char *name);
+struct object *machine_built_node(struct config *cfg, struct object *parent, const char *name);
 void machine_build_fail(const char *why);
 void *machine_find_role(const char *role, int nth);
 
@@ -493,6 +494,10 @@ typedef struct hw_profile {
     // catalog.profile view and the runtime view are identical by
     // construction.  NULL for non-PCI machines.
     const struct pci_slot_decl *pci_slots;
+    // The object that decodes each PCI bus, by the slot declarations' bus
+    // index: a path under the machine node ("board.pci_bridge[0]"), where
+    // the bus's slots and soldered functions are.  NULL for non-PCI machines.
+    const char *const *pci_bus_places;
 
     // The machine's built-in video as a display device (see
     // builtin_video_desc_t): what catalog.profile publishes as
@@ -617,27 +622,26 @@ int machine_floppy_count(const struct config *cfg);
 // Build a SCSI bus on the node being constructed (`name` is that node's)
 // with the configuration's bays on it: each device the configuration puts on
 // it, by the bay's path, and its CD-ROM drives (empty; a load restores the
-// device records over them, scsi_load).
-struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name);
+// device records over them, scsi_load).  `own_node`: the bus is its own node,
+// `<controller>.bus` (scsi_init_bus), else a controller node with the bus
+// under it.
+struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name, bool own_node);
 
 // A SCSI bus as the build engine makes it (machine_build.h): emitted with
-// these operations as a scsi_class node; `ncr5380` seats a 5380 on it.
+// these operations as a scsi_class node; `ncr5380` seats a 5380 on it.  With
+// `own_node` it is emitted as the scsi_bus node `bus` of a controller whose
+// node is not the bus's (a 53C825A), which drives it.
 typedef struct machine_scsi_params {
     bool ncr5380; // a 5380 is the bus's register file
     uint32_t ncr53c96_hz; // else a 53C96 at this clock drives it (scsi_controller), 0: none
     bool bus_master; // the 53C96 is a bus master (its board's DMA pumps it)
     bool mesh; // else a MESH cell drives it (scsi_controller); its board wires its IRQ and DBDMA
+    bool own_node; // the bus is its own node, `<controller>.bus` (scsi_bus_class): a 53C825A's
 } machine_scsi_params_t;
 extern const struct object_build_ops machine_scsi_build_ops;
 // The CD-ROM drive model storage entry `d` is built as: the model it names,
 // else the profile's (NULL when the machine takes no CD-ROM drive).
 const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const machine_storage_dev_t *d);
-// The SCSI bus every card in a PCI socket that brings one (a 53C825A) comes
-// with: machine.pci_<slot>, declared by a PCI family's children() beside the
-// card, and given to the card by the family's connect.
-struct object_emit;
-void machine_card_scsi_bus_children(struct object_emit *e, const machine_build_params_t *p);
-void machine_card_scsi_buses_connect(struct config *cfg, struct object *machine);
 
 // === Machine-level insert (system.c) =======================================
 // Put the image at `path` into the bay object at `bay->path`, through the

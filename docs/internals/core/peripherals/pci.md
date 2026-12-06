@@ -430,22 +430,23 @@ pick and the card uses the mode its driver programs.
 
 ## A card that brings its own SCSI bus
 
-A SCSI host adapter in a socket is wired to no bus of the board's, so it
-brings one. A kind that does says so (`pci_card_kind_t.brings_scsi_bus`);
-a PCI family's `children()` declares, for every such card in a **socket**, a
-SCSI bus named for the slot's id (`pci_1`, `pci_2`, ...;
-`machine_card_scsi_bus_children`), an object with its own block, and the
-family's `connect` gives it to the card (`machine_card_scsi_buses_connect`). A soldered controller wired
-to the board's own bus (the Network Server's two 53C825A channels, bound by
-`tnt_fwscsi_attach` in the board's connect) is not in a socket and is left
-alone.
+A SCSI host adapter is wired to no bus of the board's, so it brings one. A
+kind that does says so (`pci_card_kind_t.brings_scsi_bus`): the card
+object's `children()` declares the bus as its own child `bus`, an object
+with its own block, and the card's `connect` hands it to the device
+(`pci_card_kind_t.connect_scsi_bus`).  The Network Server's two 53C825A
+channels are no different, except that they are soldered functions of
+Bandit 1, `machine.board.pci_bridge[0].scsi[0]` and `scsi[1]`
+(`pci_slot_decl_t.function`), not cards in sockets.
 
 The bus is an ordinary one from there on:
 
-- **object** `machine.pci_1`, with the usual `attach_hd`, `attach_cdrom`
-  and `device[N]`;
-- **storage** bus `machine.pci_1.bus` in the configuration document (its
-  bays `machine.pci_1.bus.device[N]`), `drive=machine.pci_1.bus.device[0]:hd`,
+- **object** `machine.board.pci_bridge[0].slot[1].card.bus` (the bridge
+  that decodes the slot, `hw_profile_t.pci_bus_places`), with the usual
+  `attach_hd`, `attach_cdrom` and `device[N]`;
+- **storage** bus `machine.board.pci_bridge[0].slot[1].card.bus` in the
+  configuration document (its bays `….card.bus.device[N]`),
+  `drive=machine.board.pci_bridge[0].slot[1].card.bus.device[0]:hd`,
   its `attach_hd` / `attach_cdrom`, and each device's own `eject`.
   `machine_storage_bay_find()` answers the card's bus for any socket of the model
   (a narrow bus: IDs 0-6, the card is 7, hard disks and CD-ROM drives), and

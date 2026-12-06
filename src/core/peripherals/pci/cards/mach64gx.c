@@ -3441,7 +3441,7 @@ static const pci_card_option_t mach64_options[] = {
 };
 
 // ============================================================
-// The object model — machine.pci.slot[N].card.*
+// The object model — <bridge>.slot[N].card.*
 // ============================================================
 
 static mach64_t *node_card(struct object *self) {

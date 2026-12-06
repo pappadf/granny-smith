@@ -113,11 +113,17 @@ void scsi_add_cd_drive(scsi_t *bus, int id, const scsi_cd_drive_t *drive);
 void scsi_declare_bay(scsi_t *bus, int id, bool cd, const char *label, const char *position);
 
 // A SCSI bus.  Built by the engine it takes the node being constructed
-// (object_claim), wherever its family put it (machine.scsi, machine.scsi2,
-// ...gc.scsi[1]); otherwise it mounts at `machine.<name>` (the G3's ATAPI
-// back end, a unit suite's bus).  The bus's bays are its
+// (object_claim), wherever its family put it (machine.scsi, machine.scsi[1],
+// ...gc.scsi[1]); otherwise it mounts at `machine.<name>` (a unit suite's
+// bus).  The bus's bays are its
 // `bus.device[n]` entries, named by that path.
 scsi_t *scsi_init_named(struct scheduler *sched, const char *name);
+// A bus that is its own node, `<controller>.bus` (class scsi_bus), for a
+// controller whose node is not the bus's -- a 53C825A.  Built by the engine
+// it takes the node being constructed.  The bus's node carries its block and
+// takes /RESET.
+scsi_t *scsi_init_bus(struct scheduler *sched);
+extern const struct class_desc scsi_bus_class;
 // Load a saved bus over one as built: its block (signals, command block,
 // device records, the transfer buffer) and its 5380's,
 // if it has one.

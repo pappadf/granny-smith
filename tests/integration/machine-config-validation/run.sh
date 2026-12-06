@@ -116,7 +116,7 @@ boot_case v7-builtin-depth iici "$IICI" '{"displays":{"builtin":{"monitor":"13in
 boot_case v9-absent iici "$IICI" '{"startup":{"bay":"machine.scsi.bus.device[5]"}}' \
     'startup: no device in bay machine.scsi.bus.device[5] in storage'
 boot_case v9-bus ans500 "$ANS" \
-    '{"storage":[{"bay":"machine.scsi2.bus.device[4]","type":"hd"}],"startup":{"bay":"machine.scsi2.bus.device[4]"}}' \
+    '{"storage":[{"bay":"machine.board.pci_bridge[0].scsi[1].bus.device[4]","type":"hd"}],"startup":{"bay":"machine.board.pci_bridge[0].scsi[1].bus.device[4]"}}' \
     'startup: ID 4 · Front bay 4 on "Internal SCSI bus 1" — this machine'"'"'s startup record cannot name that bus'
 # A model with no startup-device record (the Plus boots the highest SCSI ID)
 # ignores the member rather than refusing a saved document that names one.

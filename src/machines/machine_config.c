@@ -342,20 +342,22 @@ static void floppy_drive_path(const hw_profile_t *p, int i, char *buf, size_t le
 // Storage
 // ============================================================================
 
-// The bus a card in PCI socket `slot` brings, as a storage bus: a narrow
-// SCSI bus (the card is ID 7), hard disks and CD-ROM drives, at the path the
-// card's bus has.  Built on first use, one per slot number; whether the
+// The bus a card in PCI socket `slot` (declared by `d`) brings, as a storage
+// bus: a narrow SCSI bus (the card is ID 7), hard disks and CD-ROM drives, at
+// the path the card's bus has, `<bridge>.slot[N].card.bus`.  One per slot
+// number, its path that of the machine asked about last; whether the
 // configuration actually seats a card with a bus there is check_card_buses'
 // business.
 static storage_bus_decl_t card_bus_decls[CARD_SCSI_SLOTS];
 
-static const storage_bus_decl_t *card_bus_decl(int slot) {
-    static char paths[CARD_SCSI_SLOTS][24], labels[CARD_SCSI_SLOTS][32];
-    if (slot <= 0 || slot >= CARD_SCSI_SLOTS)
+static const storage_bus_decl_t *card_bus_decl(const hw_profile_t *p, const pci_slot_decl_t *d) {
+    static char paths[CARD_SCSI_SLOTS][80], labels[CARD_SCSI_SLOTS][32];
+    int slot = d->slot;
+    if (slot <= 0 || slot >= CARD_SCSI_SLOTS || !p->pci_bus_places)
         return NULL;
     storage_bus_decl_t *b = &card_bus_decls[slot];
+    snprintf(paths[slot], sizeof paths[slot], "machine.%s.slot[%d].card.bus", p->pci_bus_places[d->bus], slot);
     if (!b->path) {
-        snprintf(paths[slot], sizeof paths[slot], "machine.pci_%d.bus", slot);
         snprintf(labels[slot], sizeof labels[slot], "SCSI card in PCI slot %d", slot);
         *b = (storage_bus_decl_t){.path = paths[slot],
                                   .label = labels[slot],
@@ -374,25 +376,18 @@ static int card_bus_slot(const storage_bus_decl_t *b) {
     return (int)(b - card_bus_decls);
 }
 
-// The bus a card in socket `slot` brings, for a PCI socket the model has,
-// else NULL.
-static const storage_bus_decl_t *card_bus_at(const hw_profile_t *p, int slot) {
-    for (const pci_slot_decl_t *d = p->pci_slots; d && d->slot; d++)
-        if (d->slot == slot && d->kind == PCI_SLOT_SOCKET)
-            return card_bus_decl(slot);
-    return NULL;
-}
-
 // The bus at `path` (a board's, or a PCI card's), or NULL.
 static const storage_bus_decl_t *bus_by_path(const hw_profile_t *p, const char *path) {
     for (const storage_bus_decl_t *b = p->storage; path && b && b->path; b++) {
         if (strcmp(b->path, path) == 0)
             return b;
     }
-    int slot = 0, len = 0;
-    if (!path || sscanf(path, "machine.pci_%d.bus%n", &slot, &len) != 1 || path[len] != '\0')
-        return NULL;
-    return card_bus_at(p, slot);
+    for (const pci_slot_decl_t *d = p->pci_slots; path && d && d->slot; d++) {
+        const storage_bus_decl_t *b = d->kind == PCI_SLOT_SOCKET ? card_bus_decl(p, d) : NULL;
+        if (b && strcmp(b->path, path) == 0)
+            return b;
+    }
+    return NULL;
 }
 
 // The profile's storage bus number `i`, or NULL.
@@ -437,7 +432,7 @@ const storage_bus_decl_t *machine_storage_bay_find(const hw_profile_t *p, const 
         if (bay_on_bus(b, bay, &u))
             return (*unit = u), b;
     for (const pci_slot_decl_t *d = p->pci_slots; bay && d && d->slot; d++) {
-        const storage_bus_decl_t *b = d->kind == PCI_SLOT_SOCKET ? card_bus_decl(d->slot) : NULL;
+        const storage_bus_decl_t *b = d->kind == PCI_SLOT_SOCKET ? card_bus_decl(p, d) : NULL;
         if (b && bay_on_bus(b, bay, &u))
             return (*unit = u), b;
     }
@@ -447,8 +442,8 @@ const storage_bus_decl_t *machine_storage_bay_find(const hw_profile_t *p, const 
 static value_t bad(const char *fmt, ...) __attribute__((format(printf, 1, 2))); // defined below
 
 // Every storage device on a card's bus needs a card there that brings one:
-// "machine.pci_1.bus" is the SCSI bus of the 53C825A in PCI slot 1, and
-// nothing without it.
+// "machine.board.pci_bridge[0].slot[1].card.bus" is the SCSI bus of the
+// 53C825A in PCI slot 1, and nothing without it.
 static value_t check_card_buses(const hw_profile_t *p, const machine_build_opts_t *o, int n_storage,
                                 const machine_storage_dev_t *storage) {
     for (int i = 0; i < n_storage; i++) {
@@ -1509,8 +1504,8 @@ void machine_config_put_tree(const hw_profile_t *p, value_map_builder_t *b) {
         vl_push(&buses, storage_bus_value(p, s, false));
     // Then the bus each PCI socket's card may bring.
     for (const pci_slot_decl_t *d = p->pci_slots; d && d->slot; d++)
-        if (d->kind == PCI_SLOT_SOCKET && card_bus_decl(d->slot))
-            vl_push(&buses, storage_bus_value(p, card_bus_decl(d->slot), true));
+        if (d->kind == PCI_SLOT_SOCKET && card_bus_decl(p, d))
+            vl_push(&buses, storage_bus_value(p, card_bus_decl(p, d), true));
     val_map_put(b, "storage", vl_finish(&buses));
 
     socket_t socks[SOCKETS_MAX];

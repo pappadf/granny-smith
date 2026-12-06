@@ -78,8 +78,8 @@ local function aix_boot()
     -- which is Open Firmware's `disk0`.  Attached BEFORE any instruction
     -- runs, so the firmware's own probe sees it exactly as it would a disc
     -- left in the drive.
-    machine.scsi.bus.attach_cdrom(aix_cd, 0)
-    assert(machine.scsi.bus.device[0].type == "cd", "the Install CD is not mounted in bay 0")
+    machine.board.pci_bridge[0].scsi[0].bus.attach_cdrom(aix_cd, 0)
+    assert(machine.board.pci_bridge[0].scsi[0].bus.device[0].type == "cd", "the Install CD is not mounted in bay 0")
 
     -- POST, Open Firmware, the Service-key disc hunt, the configuration
     -- write, the Cuda reset, POST again, the hand-off to `bootapple`, and
@@ -185,9 +185,9 @@ local function aix_boot()
     assert(saw_console == 1, "the LCD never showed c31 (the BOS install asking for the system console)")
 
     -- And the adapter answered: the driver's own commands went out over the
-    -- SCRIPTS engine and came back.  `machine.scsi.bus.device[0]` is still the
+    -- SCRIPTS engine and came back.  `machine.board.pci_bridge[0].scsi[0].bus.device[0]` is still the
     -- disc it read them from.
-    assert(machine.scsi.bus.device[0].type == "cd", "the Install CD went away under AIX")
+    assert(machine.board.pci_bridge[0].scsi[0].bus.device[0].type == "cd", "the Install CD went away under AIX")
 
     -- Phase 0 throughput floor of the predecoded-cores proposal (604
     -- interpreter through Open Firmware and the AIX kernel).  A guess, not a

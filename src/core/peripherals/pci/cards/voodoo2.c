@@ -3531,7 +3531,7 @@ static const collection_desc_t v2_watch_entries = {
 static const member_t watch_members[] = {
     {.kind = MK_METHOD,
      .name = "add",
-     .examples = EXAMPLES("machine.pci.slot[1].card.watch.add x=320 y=240"),
+     .examples = EXAMPLES("machine.board.pci_bridge[0].slot[1].card.watch.add x=320 y=240"),
      .doc = "Watch a screen pixel: log every colour-buffer store to it, the texels that shaded it and the pipe's "
             "stages, under voodoo2 at level 1; adding a watched pixel returns its entry", .method = {.result_doc = "the watch entry",
                 .args = watch_add_args,
@@ -3540,7 +3540,7 @@ static const member_t watch_members[] = {
                 .fn = watch_method_add}},
     {.kind = MK_METHOD,
      .name = "clear",
-     .examples = EXAMPLES("machine.pci.slot[1].card.watch.clear"),
+     .examples = EXAMPLES("machine.board.pci_bridge[0].slot[1].card.watch.clear"),
      .doc = "Stop watching every pixel",
      .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = watch_method_clear}                                          },
     OBJ_ENTRIES(&v2_watch_entries, NULL),

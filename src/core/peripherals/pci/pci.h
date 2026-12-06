@@ -92,6 +92,13 @@ typedef struct pci_slot_decl {
     // SOCKET: Apple's recommended order for an added card (lowest first);
     // 0 = after every slot that has one, in table order.
     int fill_order;
+    // BUILTIN: a soldered function, not a slot -- the name the device has
+    // under the bridge that decodes it (the role's: `scsi`), as entry
+    // `function_index` of that indexed name, and no `slot[N]` object.  The
+    // declaration still numbers it, for the description and catalog.profile.
+    // NULL: a slot.
+    const char *function;
+    int function_index;
 } pci_slot_decl_t;
 
 // True iff card kind `kind` may be seated in slot `s`.  COMPUTED, and the
@@ -232,7 +239,9 @@ int pci_plan_slots(const pci_slot_decl_t *slots, const struct machine_build_opts
 
 // Declare, as children of the bridge at `place` (a path under the machine
 // node), the slots of bus `bus_index`, each with the card its plan seats:
-// `<place>.slot[N]` and `<place>.slot[N].card`.  For a family's children().
+// `<place>.slot[N]` and `<place>.slot[N].card`; and its soldered functions
+// (pci_slot_decl_t.function), each the device itself: `<place>.scsi[n]`.
+// For a family's children().
 void pci_emit_slots(struct object_emit *e, const char *place, int bus_index, const pci_slot_decl_t *slots,
                     const struct machine_build_opts *o);
 

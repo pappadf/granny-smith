@@ -182,17 +182,17 @@ describe('URL configuration parameters', () => {
     const p = profile('pm9500');
     p.storage.push({
       ...p.storage[0],
-      path: 'machine.pci_2.bus',
+      path: 'machine.board.pci_bridge[0].slot[2].card.bus',
       label: 'SCSI card in PCI slot 2',
-      units: [{ unit: 0, bay: 'machine.pci_2.bus.device[0]', label: 'ID 0' }],
+      units: [{ unit: 0, bay: 'machine.board.pci_bridge[0].slot[2].card.bus.device[0]', label: 'ID 0' }],
       card_slot: 'pci_2',
     });
     const settings = parseUrlMediaParams(
-      new URLSearchParams('storage=machine.pci_2.bus.device[0]:hd'),
+      new URLSearchParams('storage=machine.board.pci_bridge[0].slot[2].card.bus.device[0]:hd'),
     ).settings;
     const { config, warnings } = applyUrlConfig(p, null, settings);
     expect(warnings).toEqual([]);
-    expect(config).toMatchObject({ storage: [{ bay: 'machine.pci_2.bus.device[0]', type: 'hd' }] });
+    expect(config).toMatchObject({ storage: [{ bay: 'machine.board.pci_bridge[0].slot[2].card.bus.device[0]', type: 'hd' }] });
   });
 
   it('a storage= the model cannot take is reported and left out', () => {

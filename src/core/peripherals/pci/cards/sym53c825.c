@@ -77,6 +77,7 @@
 // `-flip` words are compensating for, seen from the other side.
 
 #include "checkpoint.h"
+#include "consistency.h"
 #include "log.h"
 #include "pci.h"
 #include "sym53c8xx.h"
@@ -645,6 +646,17 @@ static int sym825_ch1_init(pci_device_t *dev, config_t *cfg, const rom_image_t *
     return sym825_init_for(dev, cfg, 1);
 }
 
+// The chip's bus is the card object's child (`<card>.bus`): the card's
+// connect hands it over.  The start and select-timeout flags are checked
+// against the queue at every load.
+static void sym825_connect_scsi_bus(pci_device_t *dev, struct scsi *bus, config_t *cfg) {
+    sym53c8xx_t *s = sym53c8xx_from_device(dev);
+    if (!s)
+        return;
+    sym53c8xx_attach_bus(s, bus);
+    consistency_add_check(cfg, sym53c8xx_queue_consistent, s, "53C825A start/select-timeout vs the queue");
+}
+
 // Two kinds rather than one, because a card kind's init takes no channel
 // argument and the two controllers are genuinely distinct devices on the
 // board — different IDSELs, different Grand Central lines, different drive
@@ -660,6 +672,8 @@ const pci_card_kind_t sym53c825_ch0_kind = {
     .ops = &sym825_ops,
     .decl = &sym825_decl,
     .init = sym825_ch0_init,
+    .brings_scsi_bus = true,
+    .connect_scsi_bus = sym825_connect_scsi_bus,
 };
 
 const pci_card_kind_t sym53c825_ch1_kind = {
@@ -671,14 +685,15 @@ const pci_card_kind_t sym53c825_ch1_kind = {
     .ops = &sym825_ops,
     .decl = &sym825_decl,
     .init = sym825_ch1_init,
+    .brings_scsi_bus = true,
+    .connect_scsi_bus = sym825_connect_scsi_bus,
 };
 
 // The same chip on a PCI card, for any machine's socket: a SCSI host
 // adapter of the PC kind, with no FCode PROM, so Open Firmware and the Mac
 // OS leave it alone and an operating system with its own 53C8xx driver --
-// Windows NT's symc810.sys -- drives it.  It brings its own SCSI bus, which
-// the machine declares as "pci_<slot>" beside the card and gives it in its
-// connect (machine_card_scsi_buses_connect).
+// Windows NT's symc810.sys -- drives it.  It brings its own SCSI bus, its
+// child `<card>.bus`, as the soldered ones do.
 static int sym825_socket_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts) {
     (void)opts;
     (void)rom;
@@ -694,4 +709,5 @@ const pci_card_kind_t sym53c825_kind = {
     .decl = &sym825_decl,
     .init = sym825_socket_init,
     .brings_scsi_bus = true,
+    .connect_scsi_bus = sym825_connect_scsi_bus,
 };

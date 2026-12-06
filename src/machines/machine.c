@@ -10,7 +10,6 @@
 
 #include "adb.h"
 #include "checkpoint.h"
-#include "consistency.h"
 #include "cpu.h"
 #include "image.h"
 #include "image_class.h"
@@ -31,7 +30,6 @@
 #include "value.h"
 #include "vrom.h"
 #include "nubus/card.h"
-#include "pci/cards/sym53c8xx.h"
 #include "pci/pci.h"
 
 LOG_USE_CATEGORY_NAME("system");
@@ -200,8 +198,8 @@ static int bay_unit_on(const char *bay, const char *bus_path) {
     return unit;
 }
 
-struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name) {
-    scsi_t *bus = scsi_init_named(cfg->scheduler, name);
+struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name, bool own_node) {
+    scsi_t *bus = own_node ? scsi_init_bus(cfg->scheduler) : scsi_init_named(cfg->scheduler, name);
     if (!bus || !scsi_bus_object(bus))
         return bus;
     // The bus is named by its path: a bay of the configuration on it is
@@ -237,46 +235,6 @@ const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const 
     if (d && d->model[0])
         return scsi_cd_drive_find(d->model); // validated when the document was read
     return p ? p->cdrom_drive : NULL;
-}
-
-// The object name of the bus a card in slot N brings.
-static const char *const card_bus_names[CARD_SCSI_SLOTS] = {
-    "pci_0", "pci_1", "pci_2",  "pci_3",  "pci_4",  "pci_5",  "pci_6",  "pci_7",
-    "pci_8", "pci_9", "pci_10", "pci_11", "pci_12", "pci_13", "pci_14", "pci_15",
-};
-_Static_assert(CARD_SCSI_SLOTS <= 16, "card_bus_names names every card SCSI slot");
-
-// The sockets whose card brings a SCSI bus (a 53C825A), from the slots' plan.
-// Only a socket: a soldered controller is wired to the board's own bus.
-static bool card_brings_bus(const pci_slot_plan_t *plan) {
-    const pci_slot_decl_t *d = plan->decl;
-    return d->kind == PCI_SLOT_SOCKET && d->slot > 0 && d->slot < CARD_SCSI_SLOTS && plan->kind &&
-           plan->kind->brings_scsi_bus;
-}
-
-void machine_card_scsi_bus_children(struct object_emit *e, const machine_build_params_t *p) {
-    pci_slot_plan_t plan[MACHINE_SLOTS_MAX];
-    int n = pci_plan_slots(p->profile->pci_slots, p->opts, plan, MACHINE_SLOTS_MAX);
-    for (int i = 0; i < n; i++) {
-        if (!card_brings_bus(&plan[i]))
-            continue;
-        object_emit_with(e, card_bus_names[plan[i].decl->slot], &scsi_class, &machine_scsi_build_ops,
-                         sizeof(machine_scsi_params_t), &(machine_scsi_params_t){0});
-    }
-}
-
-void machine_card_scsi_buses_connect(struct config *cfg, struct object *machine) {
-    for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
-        if (d->kind != PCI_SLOT_SOCKET || d->slot <= 0 || d->slot >= CARD_SCSI_SLOTS)
-            continue;
-        scsi_t *bus = machine_built_child(cfg, machine, card_bus_names[d->slot]);
-        sym53c8xx_t *chip = sym53c8xx_from_device(pci_slot_device(cfg, d->slot));
-        if (!bus || !chip)
-            continue;
-        sym53c8xx_attach_bus(chip, bus);
-        consistency_add_check(cfg, sym53c8xx_queue_consistent, chip, "53C825A start/select-timeout vs the queue");
-        LOG(1, "%s: SCSI bus of the card in %s", card_bus_names[d->slot], d->label ? d->label : "the slot");
-    }
 }
 
 // Find a machine profile by its id string

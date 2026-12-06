@@ -15,8 +15,8 @@
 # row that typed those would prove nothing.
 #
 # THE MACHINE HAS THREE SCSI BUSES and the two fast/wide ones are separate
-# namespaces: `machine.scsi` is channel 0 (bays 0-3, the `disk0`..`disk3`
-# aliases) and `machine.scsi2` is channel 1 (bays 4-6, plus the 700's two
+# namespaces: `machine.board.pci_bridge[0].scsi[0]` is channel 0 (bays 0-3, the `disk0`..`disk3`
+# aliases) and `machine.board.pci_bridge[0].scsi[1]` is channel 1 (bays 4-6, plus the 700's two
 # rear drives).  This is the first machine in the repository where a SCSI
 # id does not identify a device on its own.
 

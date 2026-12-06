@@ -36,6 +36,7 @@
 // something" is not the same claim as "the engine rejected what it should".
 
 #include "checkpoint.h"
+#include "consistency.h"
 #include "sym53c8xx.h"
 #include "test_assert.h"
 
@@ -102,6 +103,11 @@ void scheduler_set_source_object(struct scheduler *scheduler, const void *source
     (void)scheduler, (void)source, (void)object;
 }
 
+// The card's connect registers its queue invariant with the consistency pass
+// (consistency.h), which this rig does not run.
+void consistency_add_check(config_t *cfg, consistency_fn fn, void *ctx, const char *name) {
+    (void)cfg, (void)fn, (void)ctx, (void)name;
+}
 void memory_write_uint8_slow(uint32_t addr, uint8_t value) {
     if (addr < MEM_SIZE)
         s_mem[addr] = value;

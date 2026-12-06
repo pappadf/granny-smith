@@ -25,7 +25,7 @@
 #include "tnt.h"
 
 // The internal fast-SCSI (MESH) bus carries the boot disks; the
-// 53C94 carries the CD-ROM drive and the external chain (machine.scsi2).
+// 53C94 carries the CD-ROM drive and the external chain (gc.scsi[0]).
 // The six-slot PCI topology, slot 7's Control stand-in included, is
 // tnt_pci_slots_9500 (tnt.c), which the 9600 shares.
 
@@ -60,6 +60,7 @@ const hw_profile_t machine_pm9500 = {
     .cdrom_drive = &scsi_cd_drive_applecd_600i,
 
     .pci_slots = tnt_pci_slots_9500,
+    .pci_bus_places = tnt_pci_bus_places,
 
     .board = &pm9500_board,
 };

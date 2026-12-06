@@ -55,7 +55,7 @@ typedef struct slot_option {
 #define SLOT_ROM_PATH_MAX    512
 #define NUBUS_MONITOR_ID_MAX 24
 typedef struct slot_opts {
-    int slot; // the slot number, as machine.nubus.slot[N] / machine.pci.slot[N]
+    int slot; // the slot number, as `<bus holder>.slot[N]`
     char card[32]; // card-kind id; "" = the slot's declared card
     bool empty; // the document leaves this socket empty
     char video_mode[40]; // "monitor_Nbpp" mode id; "" = the card's default

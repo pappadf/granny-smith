@@ -199,7 +199,7 @@ describe('the URL’s config=', () => {
 // A 9500 with the Symbios SCSI card on offer and the bus it brings in slot
 // pci_2, as catalog.profile describes a PCI card's bus: a storage bus whose
 // card_slot names the slot, and a card with scsi_bus.
-const CARD_BUS = 'machine.pci_2.bus';
+const CARD_BUS = 'machine.board.pci_bridge[0].slot[2].card.bus';
 const MESH = 'machine.board.pci_bridge[0].gc.scsi[1].bus';
 function pm9500WithScsiCard(): MachineProfile {
   const p = profile('pm9500');
