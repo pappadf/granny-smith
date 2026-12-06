@@ -28,11 +28,17 @@
 #include "tnt.h"
 
 #include "checkpoint.h"
+#include "chip_classes.h"
+#include "consistency.h"
 #include "dbdma.h"
 #include "escc_dbdma.h"
+#include "floppy.h"
 #include "irq_controller.h"
 #include "log.h"
 #include "machine.h"
+#include "machine_build.h"
+#include "machine_checkpoint.h"
+#include "nvram8k.h"
 #include "object.h"
 #include "object_order.h"
 #include "of_nvram.h"
@@ -40,7 +46,10 @@
 #include "ppc.h"
 #include "regfile.h"
 #include "scc.h"
+#include "scsi.h"
 #include "scsi_53c96.h"
+#include "scsi_mesh.h"
+#include "sound_surface.h"
 #include "via.h"
 
 #include <stdio.h>
@@ -105,20 +114,20 @@ LOG_USE_CATEGORY_NAME("gc");
 // The BoxID as software sees it: the board's straps plus one presence bit
 // per POPULATED socket (bit n-1 for slot n, in the machine's declared slot
 // order).  The builtin VCI entry is not a socket and contributes nothing.
-uint32_t tnt_gc_boxid(config_t *cfg) {
-    uint32_t id = tnt_board(cfg)->boxid;
-    for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
+uint32_t tnt_gc_boxid(tnt_gc_t *gc) {
+    uint32_t id = gc->desc->boxid;
+    for (const pci_slot_decl_t *d = gc->machine->machine->pci_slots; d && d->slot; d++) {
         if (d->kind != PCI_SLOT_SOCKET || d->slot < 1 || d->slot > 6)
             continue;
-        if (pci_slot_device(cfg, d->slot))
+        if (pci_slot_device(gc->machine, d->slot))
             id |= 1u << (d->slot - 1);
     }
     // On a Network Server this same register is Board Register 1, and its
     // top byte is live board state rather than straps: the two active-low
     // keyswitch lines and TwoSuppliesH (gbus.c).  Bits 14 and 15 are NOT
     // the Macintosh boards' "MESH present" / idle-high pair there.
-    if (tnt_board(cfg)->has_gbus)
-        id |= tnt_gbus_boxid_bits(cfg);
+    if (gc->desc->has_gbus)
+        id |= tnt_gbus_boxid_bits(gc->gbus);
     return id;
 }
 
@@ -126,9 +135,7 @@ uint32_t tnt_gc_boxid(config_t *cfg) {
 // Interrupt fabric
 // ============================================================
 
-void tnt_gc_recompute(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    tnt_gc_t *gc = st->gc;
+void tnt_gc_recompute(tnt_gc_t *gc) {
     // Clear-mode 1 (the NanoKernel's scheme, selected by the $80000000
     // acknowledge): the CPU line is an OUTPUT LATCH, held PER SOURCE — a
     // source's bit is set by any CHANGE of it while enabled (assertion or
@@ -156,19 +163,15 @@ void tnt_gc_recompute(config_t *cfg) {
         line = (gc->int_latch & gc->int_mask) != 0;
     else
         line = (gc->int_events & gc->int_mask) != 0;
-    ppc_set_ext_irq(cfg->ppc, line);
+    ppc_set_ext_irq(gc->cpu, line);
 }
 
 // The consistency pass's invariant (consistency.h): the CPU's latched
 // external-interrupt level is the one the saved interrupt block drives.
-bool tnt_gc_irq_consistent(void *ctx, char *why, size_t n) {
-    config_t *cfg = ctx;
-    tnt_state_t *st = tnt_st(cfg);
-    if (!st || !st->gc || !cfg->ppc)
-        return true;
-    tnt_gc_t *gc = st->gc;
+static bool tnt_gc_irq_consistent(void *ctx, char *why, size_t n) {
+    const tnt_gc_t *gc = ctx;
     bool want = gc->int_mode1 ? (gc->int_latch & gc->int_mask) != 0 : (gc->int_events & gc->int_mask) != 0;
-    if (ppc_ext_irq(cfg->ppc) == want)
+    if (ppc_ext_irq(gc->cpu) == want)
         return true;
     snprintf(why, n, "Grand Central drives %d, the CPU's input is %d", want, !want);
     return false;
@@ -181,8 +184,7 @@ static void gc_edge(tnt_gc_t *gc, uint32_t bit) {
         gc->int_latch |= bit;
 }
 
-void tnt_gc_set_source(config_t *cfg, int n, bool level) {
-    tnt_gc_t *gc = tnt_st(cfg)->gc;
+void tnt_gc_set_source(tnt_gc_t *gc, int n, bool level) {
     uint32_t bit = 1u << n;
     bool was = (gc->int_levels & bit) != 0;
     if (level) {
@@ -209,19 +211,17 @@ void tnt_gc_set_source(config_t *cfg, int n, bool level) {
     if (was != level)
         LOG(3, "source %d %s (events=$%08X levels=$%08X mask=$%08X latch=$%08X)", n, level ? "asserted" : "cleared",
             gc->int_events, gc->int_levels, gc->int_mask, gc->int_latch);
-    tnt_gc_recompute(cfg);
+    tnt_gc_recompute(gc);
 }
 
-void tnt_gc_pulse_event(config_t *cfg, int n) {
-    tnt_gc_t *gc = tnt_st(cfg)->gc;
+void tnt_gc_pulse_event(tnt_gc_t *gc, int n) {
     gc_edge(gc, 1u << n);
-    tnt_gc_recompute(cfg);
+    tnt_gc_recompute(gc);
 }
 
 // The interrupt block is 32-bit little-endian; `value` here is the
 // little-endian register value (the dispatcher swaps at the bus edge).
-static uint32_t int_read(config_t *cfg, uint32_t offset) {
-    tnt_gc_t *gc = tnt_st(cfg)->gc;
+static uint32_t int_read(tnt_gc_t *gc, uint32_t offset) {
     LOG(4, "int read +$%02X (events=$%08X levels=$%08X mask=$%08X latch=$%08X)", offset, gc->int_events, gc->int_levels,
         gc->int_mask, gc->int_latch);
     switch (offset) {
@@ -239,8 +239,7 @@ static uint32_t int_read(config_t *cfg, uint32_t offset) {
     }
 }
 
-static void int_write(config_t *cfg, uint32_t offset, uint32_t value) {
-    tnt_gc_t *gc = tnt_st(cfg)->gc;
+static void int_write(tnt_gc_t *gc, uint32_t offset, uint32_t value) {
     switch (offset) {
     case INT_EVENTS:
     case INT_CLEAR:
@@ -263,7 +262,7 @@ static void int_write(config_t *cfg, uint32_t offset, uint32_t value) {
         for (int n = 0; n < DBDMA_CHANNELS_GRAND_CENTRAL; n++) {
             uint32_t bit = 1u << n;
             if ((value & bit) && (gc->int_levels & bit))
-                tnt_gc_set_source(cfg, n, false);
+                tnt_gc_set_source(gc, n, false);
         }
         break;
     case INT_MASK: {
@@ -273,7 +272,7 @@ static void int_write(config_t *cfg, uint32_t offset, uint32_t value) {
         uint32_t newly = value & ~gc->int_mask;
         gc->int_mask = value;
         gc->int_latch |= (gc->int_events | gc->int_levels) & newly;
-        LOG(3, "mask = $%08X (pc=%08X)", value, ppc_get_pc(cfg->ppc));
+        LOG(3, "mask = $%08X (pc=%08X)", value, ppc_get_pc(gc->cpu));
         break;
     }
     case INT_LEVELS:
@@ -283,7 +282,7 @@ static void int_write(config_t *cfg, uint32_t offset, uint32_t value) {
         LOG(2, "interrupt-block write of unwired +$%02X = $%08X", offset, value);
         break;
     }
-    tnt_gc_recompute(cfg);
+    tnt_gc_recompute(gc);
 }
 
 // ============================================================
@@ -306,8 +305,7 @@ static uint32_t nvram_cell(uint32_t offset) {
     return (offset >> 4) & 0x1Fu;
 }
 
-static uint8_t nvram_read(config_t *cfg, uint32_t offset) {
-    tnt_gc_t *gc = tnt_st(cfg)->gc;
+static uint8_t nvram_read(tnt_gc_t *gc, uint32_t offset) {
     if ((offset & 0xFu) != 0) {
         LOG(2, "NVRAM data read off-centre +$%03X", offset);
         return 0xFF;
@@ -318,17 +316,16 @@ static uint8_t nvram_read(config_t *cfg, uint32_t offset) {
     return gc->nvram[idx];
 }
 
-static void nvram_write(config_t *cfg, uint32_t offset, uint8_t value) {
-    tnt_gc_t *gc = tnt_st(cfg)->gc;
+static void nvram_write(tnt_gc_t *gc, uint32_t offset, uint8_t value) {
     if ((offset & 0xFu) != 0) {
         LOG(2, "NVRAM data write off-centre +$%03X = $%02X", offset, value);
         return;
     }
     uint32_t idx = ((uint32_t)gc->nvram_bank * 32u + nvram_cell(offset)) % TNT_NVRAM_SIZE;
     if (idx >= 0x1300u && idx < 0x1400u)
-        LOG(4, "XPRAM write nv[$%04X] = $%02X (pc=%08X)", idx, value, ppc_get_pc(cfg->ppc));
+        LOG(4, "XPRAM write nv[$%04X] = $%02X (pc=%08X)", idx, value, ppc_get_pc(gc->cpu));
     else
-        LOG(3, "NVRAM write nv[$%04X] = $%02X (pc=%08X)", idx, value, ppc_get_pc(cfg->ppc));
+        LOG(3, "NVRAM write nv[$%04X] = $%02X (pc=%08X)", idx, value, ppc_get_pc(gc->cpu));
     gc->nvram[idx] = value;
 }
 
@@ -348,7 +345,7 @@ static void nvram_write(config_t *cfg, uint32_t offset, uint8_t value) {
 // selected.
 
 static tnt_gc_t *gc_obj(void *ctx) {
-    return tnt_st((config_t *)ctx)->gc;
+    return ctx;
 }
 
 static uint32_t gc_obj_pending(void *ctx) {
@@ -423,30 +420,19 @@ static const member_t gc_members[] = {
 // its store is the nvram node's.
 #define TNT_GC_REG_BYTES offsetof(tnt_gc_t, nvram)
 static void gc_life_save(void *obj, checkpoint_t *cp) {
-    tnt_state_t *st = tnt_st((config_t *)obj);
-    system_write_checkpoint_data(cp, st->gc, TNT_GC_REG_BYTES);
-    CP_FIELD(system_write_checkpoint_data, cp, st->gc_dev.cfg); // its PCI header
+    tnt_gc_t *gc = obj;
+    system_write_checkpoint_data(cp, gc, TNT_GC_REG_BYTES);
+    CP_FIELD(system_write_checkpoint_data, cp, gc->dev.cfg); // its PCI header
 }
 static void gc_life_load(void *obj, checkpoint_t *cp) {
-    tnt_state_t *st = tnt_st((config_t *)obj);
-    system_read_checkpoint_data(cp, st->gc, TNT_GC_REG_BYTES);
-    CP_FIELD(system_read_checkpoint_data, cp, st->gc_dev.cfg);
+    tnt_gc_t *gc = obj;
+    system_read_checkpoint_data(cp, gc, TNT_GC_REG_BYTES);
+    CP_FIELD(system_read_checkpoint_data, cp, gc->dev.cfg);
 }
 static const object_life_t gc_life = {.save = gc_life_save, .load = gc_life_load};
 
-// Built by the engine (machine_build.h): the register file and the store,
-// the node's data the machine (its members and block span the board).
-static void *gc_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
-    object_set_data(self, cfg);
-    object_set_order(self, OBJ_ORDER_IO_CONTROLLER);
-    return calloc(1, sizeof(tnt_gc_t));
-}
-static void gc_build_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
-static const object_build_ops_t gc_build = {.construct = gc_build_construct, .destroy = gc_build_destroy};
+// (gc_build: its children, construct and connect are with the island below)
+static const object_build_ops_t gc_build;
 
 const class_desc_t tnt_gc_class = {
     .build = &gc_build,
@@ -461,8 +447,7 @@ const class_desc_t tnt_gc_class = {
 // The store behind Grand Central (machine.board.pci_bridge[0].gc.nvram, an
 // nvram8k), as Control's depth attribute reaches it from its own node.
 static uint8_t *nvram_store(struct object *self) {
-    tnt_state_t *st = tnt_st((config_t *)object_data(self));
-    return st ? st->gc->nvram : NULL;
+    return ((tnt_control_t *)object_data(self))->gc->nvram;
 }
 
 // depth: the built-in Control video's saved depth, in bits per pixel.  The
@@ -508,19 +493,17 @@ static void gprf_mode_for_sense(uint8_t sense, uint8_t *mode, uint8_t *code) {
 }
 
 DEF_SETTER(tnt_control_attr_depth_set) {
-    config_t *cfg = (config_t *)object_data(self);
-    tnt_state_t *st = tnt_st(cfg);
+    tnt_control_t *c = object_data(self);
+    tnt_gc_t *gc = c->gc;
     bool ok = true;
     uint64_t bpp = val_as_u64(&in, &ok);
     value_free(&in);
-    if (!st)
-        return val_err("nvram not available");
-    if (tnt_board(cfg)->kind != TNT_BOARD_MAC)
+    if (gc->desc->kind != TNT_BOARD_MAC)
         return val_err("depth: this board has no built-in Control video");
     uint8_t idx = bpp == 8 ? 0 : bpp == 16 ? 1 : bpp == 32 ? 2 : 0xFF;
     if (!ok || idx == 0xFF)
         return val_err("depth: 8, 16 or 32");
-    uint8_t *d = gprf_data(st->gc->nvram);
+    uint8_t *d = gprf_data(gc->nvram);
     if (d) {
         d[2] = idx;
         return val_none();
@@ -530,15 +513,14 @@ DEF_SETTER(tnt_control_attr_depth_set) {
     // device $0B -- the Control node's path.
     static const uint8_t control_location[6] = {0x11, 0x40, 0x00, 0x00, 0x10, 0x0B};
     uint8_t mode = 0, code = 0;
-    gprf_mode_for_sense((uint8_t)(~st->control.mon_grounded & 7u), &mode, &code);
+    gprf_mode_for_sense((uint8_t)(~c->mon_grounded & 7u), &mode, &code);
     const uint8_t data[OF_NVRAM_NR_DATA] = {0, mode, idx, code, 0, 0, 0, 0};
-    if (!of_nvram_nr_add(st->gc->nvram, control_location, "gprf", data))
+    if (!of_nvram_nr_add(gc->nvram, control_location, "gprf", data))
         return val_err("nvram.depth: the Name Registry area is full");
     return val_none();
 }
 
-void tnt_gc_init(config_t *cfg) {
-    tnt_gc_t *gc = tnt_st(cfg)->gc;
+void tnt_gc_reset(tnt_gc_t *gc) {
     // Power-on: everything masked, nothing latched.  NVRAM contents are
     // deliberately NOT touched — the store is non-volatile (tnt.c zeroes
     // it once at machine construction).
@@ -594,13 +576,12 @@ static const pci_device_ops_t gc_pci_ops = {
     .name = gc_pci_name,
 };
 
-void tnt_gc_pci_attach(config_t *cfg, pci_bus_t *bus) {
-    tnt_state_t *st = tnt_st(cfg);
-    st->gc_dev.ops = &gc_pci_ops;
-    st->gc_dev.decl = &gc_decl;
-    st->gc_dev.priv = cfg;
-    pci_cfg_reset(&st->gc_dev);
-    pci_bus_add_device(bus, &st->gc_dev, 16); // its header: the gc node's block
+void tnt_gc_pci_attach(tnt_gc_t *gc, pci_bus_t *bus) {
+    gc->dev.ops = &gc_pci_ops;
+    gc->dev.decl = &gc_decl;
+    gc->dev.priv = gc;
+    pci_cfg_reset(&gc->dev);
+    pci_bus_add_device(bus, &gc->dev, 16); // its header: the gc node's block
 }
 
 // --- The ESCC aperture and its four DBDMA channels --------------------------
@@ -612,8 +593,24 @@ void tnt_gc_pci_attach(config_t *cfg, pci_bus_t *bus) {
 #define SCC_DMA_TX_A 4 // channel A transmit (B transmit is 6)
 #define SCC_DMA_RX_A 5 // channel A receive (B receive is 7)
 
-void tnt_scc_dma_init(config_t *cfg) {
-    escc_dbdma_init(&tnt_st(cfg)->escc_dma, tnt_st(cfg)->core.scc, tnt_st(cfg)->dbdma, SCC_DMA_TX_A, SCC_DMA_RX_A);
+void tnt_gc_take_core(tnt_gc_t *gc, const ppc_core_t *core, const char *model) {
+    gc->core = *core;
+    escc_dbdma_init(&gc->escc_dma, core->scc, gc->dbdma, SCC_DMA_TX_A, SCC_DMA_RX_A);
+    board_io_bind_port(&gc->io, BOARD_DEV_VIA1, core->via1, &via_reg_port);
+    board_io_bind_port(&gc->io, BOARD_DEV_SCC, core->scc, &scc_reg_port);
+    board_io_validate(&gc->io, model);
+}
+
+// The interrupt lines into Grand Central: VIA1's aggregate IRQ -> 18 (level;
+// the NanoKernel classifies it to 68k IPL 1); the SCC's one INT line ->
+// 15 (ch A) and 16 (ch B) together, the guest discriminating channels via
+// RR2B/RR3 exactly as on every other Mac (both IPL 4).
+void tnt_gc_via1_irq(void *gc, bool active) {
+    tnt_gc_set_source(gc, TNT_INT_VIA1, active);
+}
+void tnt_gc_scc_irq(void *gc, bool active) {
+    tnt_gc_set_source(gc, TNT_INT_SCCA, active);
+    tnt_gc_set_source(gc, TNT_INT_SCCB, active);
 }
 
 // --- Island byte decode ------------------------------------------------------
@@ -643,127 +640,156 @@ static bool gc_has_mesh(config_t *cfg) {
 
 // A byte store to a block that only answers reads (or only longwords):
 // nothing latches it.
-static void gc_open_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)cfg, (void)win_off;
+static void gc_open_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    (void)owner, (void)win_off;
     LOG(1, "byte write of unwired island offset +$%05X = $%02X", addr, value);
 }
 
 // Byte j of a DBDMA channel's little-endian register: the SCSI Manager reads
 // channel 0's device status bits (s0-s7) this way.
-static uint8_t gc_dbdma_read8(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t gc_dbdma_read8(void *owner, uint32_t win_off, uint32_t addr) {
+    tnt_gc_t *gc = owner;
     (void)addr;
-    uint32_t reg = dbdma_reg_read(tnt_st(cfg)->dbdma, (int)(win_off >> 8), win_off & 0xFCu);
+    uint32_t reg = dbdma_reg_read(gc->dbdma, (int)(win_off >> 8), win_off & 0xFCu);
     return le_lane8(reg, win_off);
 }
 
 // 53C94: sixteen byte-wide registers on $10 centres (the row's STRIDE_16
 // hands over the register number).
-static uint8_t gc_scsi_read(config_t *cfg, uint32_t reg, uint32_t addr) {
+static uint8_t gc_scsi_read(void *owner, uint32_t reg, uint32_t addr) {
+    tnt_gc_t *gc = owner;
     (void)addr;
-    return scsi_53c96_read(tnt_st(cfg)->scsi96, reg);
+    return scsi_53c96_read(gc->scsi96, reg);
 }
-static uint8_t gc_scsi_peek(config_t *cfg, uint32_t reg, uint32_t addr) {
+static uint8_t gc_scsi_peek(void *owner, uint32_t reg, uint32_t addr) {
+    tnt_gc_t *gc = owner;
     (void)addr;
-    return scsi_53c96_peek(tnt_st(cfg)->scsi96, reg);
+    return scsi_53c96_peek(gc->scsi96, reg);
 }
-static void gc_scsi_write(config_t *cfg, uint32_t reg, uint32_t addr, uint8_t value) {
+static void gc_scsi_write(void *owner, uint32_t reg, uint32_t addr, uint8_t value) {
+    tnt_gc_t *gc = owner;
     (void)addr;
-    tnt_state_t *st = tnt_st(cfg);
-    scsi_53c96_write(st->scsi96, reg, value);
+    scsi_53c96_write(gc->scsi96, reg, value);
     // A command that raised DREQ (a DMA select's CDB, a DMA data phase)
     // restarts DBDMA channel 0, which may have stalled waiting for it
-    if (st->dbdma && scsi_53c96_dreq(st->scsi96) && dbdma_active(st->dbdma, 0))
-        dbdma_kick(st->dbdma, 0);
+    if (gc->dbdma && scsi_53c96_dreq(gc->scsi96) && dbdma_active(gc->dbdma, 0))
+        dbdma_kick(gc->dbdma, 0);
 }
 
 // MACE: thirty-two byte-wide registers on $10 centres (tnt_mace.c).
-BOARD_IO_ROW_READ(gc_mace_read, tnt_mace_read)
-BOARD_IO_ROW_READ(gc_mace_peek, tnt_mace_peek)
-BOARD_IO_ROW_WRITE(gc_mace_write, tnt_mace_write)
+BOARD_IO_AT_READ(gc_mace_read, tnt_gc_t, tnt_mace_read)
+BOARD_IO_AT_READ(gc_mace_peek, tnt_gc_t, tnt_mace_peek)
+BOARD_IO_AT_WRITE(gc_mace_write, tnt_gc_t, tnt_mace_write)
 
 // The ESCC aperture: only the four channel registers (+$00..+$3F) reach the
 // cell (runtime/escc_dbdma.c).
-static uint8_t gc_escc_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t gc_escc_read(void *owner, uint32_t win_off, uint32_t addr) {
+    tnt_gc_t *gc = owner;
     (void)addr;
-    return escc_aperture_read(tnt_st(cfg)->core.scc, win_off, false);
+    return escc_aperture_read(gc->core.scc, win_off, false);
 }
-static uint8_t gc_escc_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t gc_escc_peek(void *owner, uint32_t win_off, uint32_t addr) {
+    tnt_gc_t *gc = owner;
     (void)addr;
-    return escc_aperture_read(tnt_st(cfg)->core.scc, win_off, true);
+    return escc_aperture_read(gc->core.scc, win_off, true);
 }
-static void gc_escc_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
+static void gc_escc_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    tnt_gc_t *gc = owner;
     (void)addr;
-    if (!escc_aperture_write(&tnt_st(cfg)->escc_dma, tnt_st(cfg)->core.scc, win_off, value))
+    if (!escc_aperture_write(&gc->escc_dma, gc->core.scc, win_off, value))
         LOG(3, "ESCC +$%03X = $%02X (not a channel register; ignored)", win_off, value);
 }
 
 // SWIM3: sixteen byte-wide registers on $10 centres (swim3.c).
-BOARD_IO_ROW_READ(gc_swim3_read, tnt_swim3_read)
-BOARD_IO_ROW_READ(gc_swim3_peek, tnt_swim3_peek)
-BOARD_IO_ROW_WRITE(gc_swim3_write, tnt_swim3_write)
+static uint8_t gc_swim3_read(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)addr;
+    return tnt_swim3_read(((tnt_gc_t *)owner)->fdc, win_off);
+}
+static uint8_t gc_swim3_peek(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)addr;
+    return tnt_swim3_peek(((tnt_gc_t *)owner)->fdc, win_off);
+}
+static void gc_swim3_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    (void)addr;
+    tnt_swim3_write(((tnt_gc_t *)owner)->fdc, win_off, value);
+}
 
 // MESH, the internal-bus SCSI controller.
-static uint8_t gc_mesh_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t gc_mesh_read(void *owner, uint32_t win_off, uint32_t addr) {
+    tnt_gc_t *gc = owner;
     (void)addr;
-    return mesh_read(tnt_st(cfg)->mesh, win_off);
+    return mesh_read(gc->mesh, win_off);
 }
-static uint8_t gc_mesh_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t gc_mesh_peek(void *owner, uint32_t win_off, uint32_t addr) {
+    tnt_gc_t *gc = owner;
     (void)addr;
-    return mesh_peek(tnt_st(cfg)->mesh, win_off);
+    return mesh_peek(gc->mesh, win_off);
 }
-static void gc_mesh_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
+static void gc_mesh_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    tnt_gc_t *gc = owner;
     (void)addr;
-    mesh_write(tnt_st(cfg)->mesh, win_off, value);
+    mesh_write(gc->mesh, win_off, value);
 }
 
 // The GBUS blocks (the Ethernet address PROM + MP doorbell, Board Register
 // 2): gbus.c decodes them by island offset, which is the bus address here.
-static uint8_t gc_gbus_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t gc_gbus_read(void *owner, uint32_t win_off, uint32_t addr) {
+    tnt_gc_t *gc = owner;
     (void)win_off;
-    return tnt_gbus_read8(cfg, addr);
+    return tnt_gbus_read8(gc->gbus, addr);
 }
-static uint8_t gc_gbus_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t gc_gbus_peek(void *owner, uint32_t win_off, uint32_t addr) {
+    tnt_gc_t *gc = owner;
     (void)win_off;
-    return tnt_gbus_peek8(cfg, addr);
+    return tnt_gbus_peek8(gc->gbus, addr);
 }
-static void gc_gbus_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
+static void gc_gbus_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    tnt_gc_t *gc = owner;
     (void)win_off;
-    tnt_gbus_write8(cfg, addr, value);
+    tnt_gbus_write8(gc->gbus, addr, value);
 }
 
 // Byte j of the little-endian BoxID register (the ROM reads it both as lwbrx
 // and byte-wise).  On the Network Servers this is Board Register 1 and the
 // ROM reads bytes +0 and +1 only.
-static uint8_t gc_boxid_read8(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t gc_boxid_read8(void *owner, uint32_t win_off, uint32_t addr) {
+    tnt_gc_t *gc = owner;
     (void)addr;
-    uint8_t b = le_lane8(tnt_gc_boxid(cfg), win_off);
+    uint8_t b = le_lane8(tnt_gc_boxid(gc), win_off);
     LOG(3, "BoxID byte read +%u -> $%02X", win_off & 3u, b);
     return b;
 }
 
 // The RAMDAC cells: RaDACal behind Control, or the Catalyst board's DACula
-// (the board's tnt_video_ops_t).
-static uint8_t gc_ramdac_read(config_t *cfg, uint32_t off) {
-    return tnt_st(cfg)->video->dac_read(cfg, off);
+// (the video chip's tnt_dac_ops_t, joined by the board's connect).
+static uint8_t gc_ramdac_read(tnt_gc_t *gc, uint32_t off) {
+    return gc->dac->read(gc->dac_chip, off);
 }
-static uint8_t gc_ramdac_peek(config_t *cfg, uint32_t off) {
-    return tnt_st(cfg)->video->dac_peek(cfg, off);
+static uint8_t gc_ramdac_peek(tnt_gc_t *gc, uint32_t off) {
+    return gc->dac->peek(gc->dac_chip, off);
 }
-static void gc_ramdac_write(config_t *cfg, uint32_t off, uint8_t value) {
-    tnt_st(cfg)->video->dac_write(cfg, off, value);
+static void gc_ramdac_write(tnt_gc_t *gc, uint32_t off, uint8_t value) {
+    gc->dac->write(gc->dac_chip, off, value);
 }
-BOARD_IO_ROW_READ(gc_rad_read, gc_ramdac_read)
-BOARD_IO_ROW_READ(gc_rad_peek, gc_ramdac_peek)
-BOARD_IO_ROW_WRITE(gc_rad_write, gc_ramdac_write)
+BOARD_IO_AT_READ(gc_rad_read, tnt_gc_t, gc_ramdac_read)
+BOARD_IO_AT_READ(gc_rad_peek, tnt_gc_t, gc_ramdac_peek)
+BOARD_IO_AT_WRITE(gc_rad_write, tnt_gc_t, gc_ramdac_write)
 
 // GBUS device 3: the ANS front-panel LCD and timebase enable (lcd.c).
-BOARD_IO_ROW_READ(gc_lcd_read, tnt_lcd_read8)
-BOARD_IO_ROW_WRITE(gc_lcd_write, tnt_lcd_write8)
+static uint8_t gc_lcd_read(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)addr;
+    return tnt_lcd_read8(((tnt_gc_t *)owner)->lcd, win_off);
+}
+static void gc_lcd_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    (void)addr;
+    tnt_lcd_write8(((tnt_gc_t *)owner)->lcd, win_off, value);
+}
 
 // The NVRAM bank-select port reads back the selected bank.
-static uint8_t gc_nvport_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t gc_nvport_read(void *owner, uint32_t win_off, uint32_t addr) {
+    tnt_gc_t *gc = owner;
     (void)win_off, (void)addr;
-    return tnt_st(cfg)->gc->nvram_bank;
+    return gc->nvram_bank;
 }
 
 // The bank-select port is ONE byte-wide cell on the $10 centre.
@@ -773,17 +799,18 @@ static uint8_t gc_nvport_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
 // +$1D001 byte ($00) that lands on NO cell.  A model that latches the
 // off-centre byte clobbers the bank back to 0 and every trap-path PRAM read
 // serves bank 0 — the T12 "XPRAM $77 reads 0" wall.
-static void gc_nvport_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
+static void gc_nvport_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    tnt_gc_t *gc = owner;
     (void)addr;
     if ((win_off & 0xFu) == 0)
-        tnt_st(cfg)->gc->nvram_bank = value;
+        gc->nvram_bank = value;
     else
         LOG(3, "NVRAM bank-port off-centre byte +$%03X = $%02X ignored", win_off, value);
 }
 
 // The NVRAM data window: byte j at +j*$10 of the selected bank.
-BOARD_IO_ROW_READ(gc_nvdata_read, nvram_read)
-BOARD_IO_ROW_WRITE(gc_nvdata_write, nvram_write)
+BOARD_IO_AT_READ(gc_nvdata_read, tnt_gc_t, nvram_read)
+BOARD_IO_AT_WRITE(gc_nvdata_write, tnt_gc_t, nvram_write)
 
 // Grand Central's byte-wide island map.  The little-endian longword blocks
 // (the interrupt registers, AWACS) answer 32-bit cycles only (gc_access32);
@@ -794,116 +821,610 @@ BOARD_IO_ROW_WRITE(gc_nvdata_write, nvram_write)
 //
 //   base         end                  device           pen xform  rd wr  read_fn  write_fn  name
 static const board_io_range_t gc_io_ranges[] = {
-    {OFF_DBDMA, OFF_DBDMA_END, 0, 0, BOARD_IO_NORMAL, gc_dbdma_read8, gc_open_write, "dbdma"},
-    {OFF_SCSI0, OFF_SCSI0 + 0x1000u, 0, 0, BOARD_IO_STRIDE_16, gc_scsi_read, gc_scsi_write, "scsi0",
-     .peek_fn = gc_scsi_peek},
-    {OFF_MACE, OFF_MACE + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_mace_read, gc_mace_write, "mace", .peek_fn = gc_mace_peek,
-     .present = gc_no_gbus},
+    {OFF_DBDMA, OFF_DBDMA_END, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "dbdma", .read_at = gc_dbdma_read8,
+     .write_at = gc_open_write},
+    {OFF_SCSI0, OFF_SCSI0 + 0x1000u, 0, 0, BOARD_IO_STRIDE_16, NULL, NULL, "scsi0", .read_at = gc_scsi_read,
+     .write_at = gc_scsi_write, .peek_at = gc_scsi_peek},
+    {OFF_MACE, OFF_MACE + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "mace", .read_at = gc_mace_read,
+     .write_at = gc_mace_write, .peek_at = gc_mace_peek, .present = gc_no_gbus},
     {OFF_SCCLEG, OFF_SCCLEG + 0x1000u, BOARD_DEV_SCC, 0, BOARD_IO_REG, NULL, NULL, "scc_legacy", .reg_shift = 1,
      .reg_mask = 3},
-    {OFF_ESCC, OFF_ESCC + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_escc_read, gc_escc_write, "escc", .peek_fn = gc_escc_peek},
-    {OFF_SWIM3, OFF_SWIM3 + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_swim3_read, gc_swim3_write, "swim3",
-     .peek_fn = gc_swim3_peek},
+    {OFF_ESCC, OFF_ESCC + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "escc", .read_at = gc_escc_read,
+     .write_at = gc_escc_write, .peek_at = gc_escc_peek},
+    {OFF_SWIM3, OFF_SWIM3 + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "swim3", .read_at = gc_swim3_read,
+     .write_at = gc_swim3_write, .peek_at = gc_swim3_peek},
     // VIA1/Cuda: 16 regs at stride $200 span the 8 KB window
     {OFF_VIA, OFF_VIA + 0x2000u, BOARD_DEV_VIA1, 0, BOARD_IO_REG, NULL, NULL, "via1", .reg_shift = 9, .reg_mask = 15,
      .lane_mask = 1, .lane_sel = 0, .lane_idle = 0},
-    {OFF_MESH, OFF_MESH + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_mesh_read, gc_mesh_write, "mesh", .peek_fn = gc_mesh_peek,
-     .present = gc_has_mesh},
-    {OFF_EPROM, OFF_EPROM + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_gbus_read, gc_gbus_write, "eprom",
-     .peek_fn = gc_gbus_peek, .present = gc_has_gbus},
-    {OFF_BOXID, OFF_BOXID + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_boxid_read8, gc_open_write, "boxid"},
-    {OFF_RADACAL, OFF_RADACAL + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_rad_read, gc_rad_write, "radacal",
-     .peek_fn = gc_rad_peek},
-    {OFF_LCDGB, OFF_LCDGB + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_lcd_read, gc_lcd_write, "lcd", .present = gc_has_gbus},
-    {OFF_NVPORT, OFF_NVPORT + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_nvport_read, gc_nvport_write, "nvram_port"},
-    {OFF_BREG2, OFF_BREG2 + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_gbus_read, gc_gbus_write, "breg2",
-     .peek_fn = gc_gbus_peek, .present = gc_has_gbus},
-    {OFF_NVDATA, OFF_NVDATA + 0x1000u, 0, 0, BOARD_IO_NORMAL, gc_nvdata_read, gc_nvdata_write, "nvram_data"},
+    {OFF_MESH, OFF_MESH + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "mesh", .read_at = gc_mesh_read,
+     .write_at = gc_mesh_write, .peek_at = gc_mesh_peek, .present = gc_has_mesh},
+    {OFF_EPROM, OFF_EPROM + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "eprom", .read_at = gc_gbus_read,
+     .write_at = gc_gbus_write, .peek_at = gc_gbus_peek, .present = gc_has_gbus},
+    {OFF_BOXID, OFF_BOXID + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "boxid", .read_at = gc_boxid_read8,
+     .write_at = gc_open_write},
+    {OFF_RADACAL, OFF_RADACAL + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "radacal", .read_at = gc_rad_read,
+     .write_at = gc_rad_write, .peek_at = gc_rad_peek},
+    {OFF_LCDGB, OFF_LCDGB + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "lcd", .read_at = gc_lcd_read,
+     .write_at = gc_lcd_write, .present = gc_has_gbus},
+    {OFF_NVPORT, OFF_NVPORT + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "nvram_port", .read_at = gc_nvport_read,
+     .write_at = gc_nvport_write},
+    {OFF_BREG2, OFF_BREG2 + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "breg2", .read_at = gc_gbus_read,
+     .write_at = gc_gbus_write, .peek_at = gc_gbus_peek, .present = gc_has_gbus},
+    {OFF_NVDATA, OFF_NVDATA + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "nvram_data", .read_at = gc_nvdata_read,
+     .write_at = gc_nvdata_write},
     {0}, // sentinel: end == 0
 };
 
-void tnt_gc_io_bind(config_t *cfg) {
-    board_io_t *io = &tnt_st(cfg)->gc_io;
-    // Undecoded island space reads 0, as it always has here.
-    board_io_install_table(io, cfg, gc_io_ranges, TNT_GC_ISLAND_SIZE - 1u, 0);
-    board_io_mark_untimed(io);
-    board_io_bind_port(io, BOARD_DEV_VIA1, tnt_st(cfg)->core.via1, &via_reg_port);
-    board_io_bind_port(io, BOARD_DEV_SCC, tnt_st(cfg)->core.scc, &scc_reg_port);
-    board_io_validate(io, cfg->machine->id);
+static void gc_io_install(tnt_gc_t *gc, config_t *cfg) {
+    board_io_install_table(&gc->io, cfg, gc_io_ranges, TNT_GC_ISLAND_SIZE - 1u, 0);
+    board_io_set_owner(&gc->io, gc);
+    board_io_mark_untimed(&gc->io);
 }
 
-uint8_t tnt_gc_read8(config_t *cfg, uint32_t offset) {
-    return board_io_direct_read_uint8(&tnt_st(cfg)->gc_io, offset);
+static uint8_t tnt_gc_read8(tnt_gc_t *gc, uint32_t offset) {
+    return board_io_direct_read_uint8(&gc->io, offset);
 }
 
-uint8_t tnt_gc_peek8(config_t *cfg, uint32_t offset) {
-    return board_io_direct_peek_uint8(&tnt_st(cfg)->gc_io, offset);
+static uint8_t tnt_gc_peek8(tnt_gc_t *gc, uint32_t offset) {
+    return board_io_direct_peek_uint8(&gc->io, offset);
 }
 
-void tnt_gc_write8(config_t *cfg, uint32_t offset, uint8_t value) {
-    board_io_direct_write_uint8(&tnt_st(cfg)->gc_io, offset, value);
+static void tnt_gc_write8(tnt_gc_t *gc, uint32_t offset, uint8_t value) {
+    board_io_direct_write_uint8(&gc->io, offset, value);
 }
 
 // 32-bit access: the LE register blocks.  `value` at this boundary is the
 // big-endian bus view; TNT_LE32 recovers the little-endian register value
 // the guest composed with stwbrx (and vice versa on reads).
-static uint32_t gc_access32(config_t *cfg, uint32_t offset, bool peek) {
+static uint32_t gc_access32(tnt_gc_t *gc, uint32_t offset, bool peek) {
     if (offset >= OFF_INTS && offset < OFF_INTS + 0x10u)
-        return TNT_LE32(int_read(cfg, offset));
+        return TNT_LE32(int_read(gc, offset));
     if (offset >= OFF_DBDMA && offset < OFF_DBDMA_END) {
         // DBDMA channel n at +$8000+n*$100; registers are LE longwords.
         int chan = (int)((offset - OFF_DBDMA) >> 8);
-        return TNT_LE32(dbdma_reg_read(tnt_st(cfg)->dbdma, chan, offset & 0xFFu));
+        return TNT_LE32(dbdma_reg_read(gc->dbdma, chan, offset & 0xFFu));
     }
     if ((offset & 0x1F000u) == OFF_AWACS)
-        return TNT_LE32(tnt_awacs_read32(cfg, offset - OFF_AWACS));
+        return TNT_LE32(tnt_awacs_read32(gc->snd, offset - OFF_AWACS));
     if ((offset & 0x1F000u) == OFF_BOXID) {
-        LOG(3, "BoxID read -> $%08X", tnt_gc_boxid(cfg));
-        return TNT_LE32(tnt_gc_boxid(cfg));
+        LOG(3, "BoxID read -> $%08X", tnt_gc_boxid(gc));
+        return TNT_LE32(tnt_gc_boxid(gc));
     }
     // The Network Server's GBUS blocks: Board Register 2 (a little-endian
     // halfword like BoxID) and the Ethernet PROM's byte cells.
-    if (tnt_board(cfg)->has_gbus && ((offset & 0x1F000u) == OFF_BREG2 || (offset & 0x1F000u) == OFF_EPROM))
-        return peek ? tnt_gbus_peek32(cfg, offset) : tnt_gbus_read32(cfg, offset);
+    if (gc->desc->has_gbus && ((offset & 0x1F000u) == OFF_BREG2 || (offset & 0x1F000u) == OFF_EPROM))
+        return peek ? tnt_gbus_peek32(gc->gbus, offset) : tnt_gbus_read32(gc->gbus, offset);
     // The NVRAM data window's byte cells answering a longword cycle.  The
     // production ANS ROM reads them this way; a byte-wide cell on this
     // big-endian bus drives lane 0, which is the MOST significant byte of
     // the longword.  Gated on the board because no Macintosh TNT ROM has
     // ever been observed issuing the cycle, and widening their decode
     // without a TNT ladder run to prove it would be a blind change.
-    if (tnt_board(cfg)->has_gbus && (offset & 0x1F000u) == OFF_NVDATA)
-        return (uint32_t)nvram_read(cfg, offset - OFF_NVDATA) << 24;
+    if (gc->desc->has_gbus && (offset & 0x1F000u) == OFF_NVDATA)
+        return (uint32_t)nvram_read(gc, offset - OFF_NVDATA) << 24;
     LOG(1, "long read of unwired island offset +$%05X", offset);
     return 0;
 }
 
-uint32_t tnt_gc_read32(config_t *cfg, uint32_t offset) {
-    return gc_access32(cfg, offset, false);
+static uint32_t tnt_gc_read32(tnt_gc_t *gc, uint32_t offset) {
+    return gc_access32(gc, offset, false);
 }
 
-uint32_t tnt_gc_peek32(config_t *cfg, uint32_t offset) {
-    return gc_access32(cfg, offset, true);
+static uint32_t tnt_gc_peek32(tnt_gc_t *gc, uint32_t offset) {
+    return gc_access32(gc, offset, true);
 }
 
-void tnt_gc_write32(config_t *cfg, uint32_t offset, uint32_t value) {
+static void tnt_gc_write32(tnt_gc_t *gc, uint32_t offset, uint32_t value) {
     if (offset >= OFF_INTS && offset < OFF_INTS + 0x10u) {
-        int_write(cfg, offset, TNT_LE32(value));
+        int_write(gc, offset, TNT_LE32(value));
         return;
     }
     if (offset >= OFF_DBDMA && offset < OFF_DBDMA_END) {
         int chan = (int)((offset - OFF_DBDMA) >> 8);
-        dbdma_reg_write(tnt_st(cfg)->dbdma, chan, offset & 0xFFu, TNT_LE32(value));
+        dbdma_reg_write(gc->dbdma, chan, offset & 0xFFu, TNT_LE32(value));
         return;
     }
     if ((offset & 0x1F000u) == OFF_AWACS) {
-        tnt_awacs_write32(cfg, offset - OFF_AWACS, TNT_LE32(value));
+        tnt_awacs_write32(gc->snd, offset - OFF_AWACS, TNT_LE32(value));
         return;
     }
     if ((offset & 0x1F000u) == OFF_NVPORT) {
         // POST selects the NVRAM bank with a 32-bit stwbrx of the bank
         // number (the shipping ROM's logging helper does exactly this).
-        tnt_st(cfg)->gc->nvram_bank = (uint8_t)TNT_LE32(value);
+        gc->nvram_bank = (uint8_t)TNT_LE32(value);
         return;
     }
     LOG(1, "long write of unwired island offset +$%05X = $%08X", offset, value);
 }
+// ============================================================
+// Grand Central island interface ($F3000000, 128 KB)
+// ============================================================
+// The island mixes byte-wide cells ($10/$200 centres) with 32-bit
+// little-endian registers; grand_central.c dispatches by block.  16-bit
+// access is not a natural size for anything in the chip — decompose into
+// bytes, big-endian, matching what the bus would deliver.
+
+//
+// The island is PCI pass-through memory behind Bandit 1, mapped directly
+// here for speed — so Bandit 1's byte-lane mode (bandit.c, pci.h) has to
+// be applied at this edge exactly as the bus windows apply it: with the
+// lanes reversed an N-byte access at offset o is the straight access at
+// o ^ (8-N) with its bytes reversed.
+
+// Is Bandit 1 reversing its lanes right now?
+static inline bool gc_lanes_reversed(const tnt_gc_t *gc) {
+    return pci_bus_lane_reverse(gc->bus);
+}
+
+static uint8_t gc_read8(void *ctx, uint32_t offset) {
+    tnt_gc_t *gc = ctx;
+    if (gc_lanes_reversed(gc))
+        offset ^= 7u;
+    return tnt_gc_read8(gc, offset);
+}
+
+static uint8_t gc_peek8(void *ctx, uint32_t offset) {
+    tnt_gc_t *gc = ctx;
+    if (gc_lanes_reversed(gc))
+        offset ^= 7u;
+    return tnt_gc_peek8(gc, offset);
+}
+
+static uint16_t gc_peek16(void *ctx, uint32_t offset) {
+    tnt_gc_t *gc = ctx;
+    bool rev = gc_lanes_reversed(gc);
+    if (rev)
+        offset ^= 6u;
+    uint16_t v = (uint16_t)((tnt_gc_peek8(gc, offset) << 8) | tnt_gc_peek8(gc, offset + 1));
+    return rev ? __builtin_bswap16(v) : v;
+}
+
+static uint32_t gc_peek32(void *ctx, uint32_t offset) {
+    tnt_gc_t *gc = ctx;
+    if (!gc_lanes_reversed(gc))
+        return tnt_gc_peek32(gc, offset);
+    return __builtin_bswap32(tnt_gc_peek32(gc, offset ^ 4u));
+}
+
+static void gc_write8(void *ctx, uint32_t offset, uint8_t value) {
+    tnt_gc_t *gc = ctx;
+    if (gc_lanes_reversed(gc))
+        offset ^= 7u;
+    tnt_gc_write8(gc, offset, value);
+}
+
+static uint16_t gc_read16(void *ctx, uint32_t offset) {
+    tnt_gc_t *gc = ctx;
+    bool rev = gc_lanes_reversed(gc);
+    if (rev)
+        offset ^= 6u;
+    uint16_t v = (uint16_t)((tnt_gc_read8(gc, offset) << 8) | tnt_gc_read8(gc, offset + 1));
+    return rev ? __builtin_bswap16(v) : v;
+}
+
+static void gc_write16(void *ctx, uint32_t offset, uint16_t value) {
+    tnt_gc_t *gc = ctx;
+    if (gc_lanes_reversed(gc)) {
+        offset ^= 6u;
+        value = __builtin_bswap16(value);
+    }
+    tnt_gc_write8(gc, offset, (uint8_t)(value >> 8));
+    tnt_gc_write8(gc, offset + 1, (uint8_t)value);
+}
+
+static uint32_t gc_read32(void *ctx, uint32_t offset) {
+    tnt_gc_t *gc = ctx;
+    if (!gc_lanes_reversed(gc))
+        return tnt_gc_read32(gc, offset);
+    return __builtin_bswap32(tnt_gc_read32(gc, offset ^ 4u));
+}
+
+static void gc_write32(void *ctx, uint32_t offset, uint32_t value) {
+    tnt_gc_t *gc = ctx;
+    if (!gc_lanes_reversed(gc))
+        tnt_gc_write32(gc, offset, value);
+    else
+        tnt_gc_write32(gc, offset ^ 4u, __builtin_bswap32(value));
+}
+
+// ============================================================
+// DBDMA hooks — guest-physical movers + the channel interrupt line
+// ============================================================
+// Bus-master DMA: RAM is moved through the host backing store directly
+// (descriptors and data buffers live there); anything outside RAM (a
+// STORE_QUAD/LOAD_QUAD aimed at a device register) goes through the
+// bus's slow path byte by byte.  The CPU MMU is deliberately not in the
+// path (the sonic/psc memory-hook precedent).
+
+// The DBDMA port: RAM by memcpy, everything else through the bus.  NOT
+// dma_mem_port_physical, which resolves host memory only and reads device
+// space as zero (dma_mem.h).
+//
+// The engine is a bus master behind Bandit 1, so its traffic crosses the
+// same reversed lanes as the CPU's when the bridge is in little-endian
+// mode: PCI byte n of the transfer is host byte n^7.  The RAM fast path
+// stays a memcpy in the straight case; the reversed case walks bytes (the
+// XOR never leaves the aligned 8-byte group, so a block inside RAM stays
+// inside RAM).
+static void tnt_dbdma_mem_read(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
+    tnt_gc_t *gc = ctx;
+    bool rev = gc_lanes_reversed(gc);
+    if (phys < gc->ram_size && len <= gc->ram_size - phys) {
+        const uint8_t *ram = ram_native_pointer(gc->map, 0);
+        if (!rev)
+            memcpy(buf, ram + phys, len);
+        else
+            for (uint32_t i = 0; i < len; i++)
+                buf[i] = ram[(phys + i) ^ 7u];
+        return;
+    }
+    for (uint32_t i = 0; i < len; i++)
+        buf[i] = memory_read_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i));
+}
+
+static void tnt_dbdma_mem_write(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len) {
+    tnt_gc_t *gc = ctx;
+    bool rev = gc_lanes_reversed(gc);
+    if (phys < gc->ram_size && len <= gc->ram_size - phys) {
+        uint8_t *ram = ram_native_pointer(gc->map, 0);
+        if (!rev) {
+            memory_host_written(ram + phys, len); // bus-master DMA over cached code
+            memcpy(ram + phys, buf, len);
+        } else {
+            // Reversed lanes keep each byte within its aligned doubleword.
+            uint32_t lo = phys & ~7u;
+            memory_host_written(ram + lo, ((phys + len + 7u) & ~7u) - lo);
+            for (uint32_t i = 0; i < len; i++)
+                ram[(phys + i) ^ 7u] = buf[i];
+        }
+        return;
+    }
+    for (uint32_t i = 0; i < len; i++)
+        memory_write_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i), buf[i]);
+}
+
+// Scalar access (STORE_QUAD/LOAD_QUAD): RAM as the block path; a device
+// register as ONE access of the command's width through the bus, the way
+// the bridge presents it.  Reversed lanes move an aligned 2- or 4-byte
+// unit to the mirrored slot of its doubleword with its bytes reversed.
+static void tnt_dbdma_mem_write1(void *ctx, uint32_t phys, uint32_t value, unsigned width) {
+    tnt_gc_t *gc = ctx;
+    if (phys < gc->ram_size || width == 1 || (phys & (width - 1u))) {
+        uint8_t buf[4];
+        for (unsigned i = 0; i < width; i++)
+            buf[i] = (uint8_t)(value >> ((width - 1 - i) * 8));
+        tnt_dbdma_mem_write(ctx, phys, buf, width);
+        return;
+    }
+    bool rev = gc_lanes_reversed(gc);
+    if (width == 2)
+        memory_write_uint16_slow(rev ? phys ^ 6u : phys, rev ? __builtin_bswap16((uint16_t)value) : (uint16_t)value);
+    else
+        memory_write_uint32_slow(rev ? phys ^ 4u : phys, rev ? __builtin_bswap32(value) : value);
+}
+
+static uint32_t tnt_dbdma_mem_read1(void *ctx, uint32_t phys, unsigned width) {
+    tnt_gc_t *gc = ctx;
+    if (phys < gc->ram_size || width == 1 || (phys & (width - 1u))) {
+        uint8_t buf[4] = {0, 0, 0, 0};
+        tnt_dbdma_mem_read(ctx, phys, buf, width);
+        uint32_t v = 0;
+        for (unsigned i = 0; i < width; i++)
+            v = (v << 8) | buf[i];
+        return v;
+    }
+    bool rev = gc_lanes_reversed(gc);
+    if (width == 2) {
+        uint16_t v = memory_read_uint16_slow(rev ? phys ^ 6u : phys);
+        return rev ? __builtin_bswap16(v) : v;
+    }
+    uint32_t v = memory_read_uint32_slow(rev ? phys ^ 4u : phys);
+    return rev ? __builtin_bswap32(v) : v;
+}
+
+// Channel completion -> Grand Central interrupt n (== channel n), an
+// edge event into the fabric.
+// A DBDMA channel interrupt is a LEVEL, not a pulse: the channel holds
+// its request asserted — visible in Grand Central's Levels register —
+// until the host acknowledges it through the interrupt-clear register.
+// That is the only way Mac OS can see one at all: the NanoKernel's
+// ExtIntHandlerTNT classifies from Levels & Mask and never reads Events,
+// so a completion raised as a one-shot event reached the 68k side never.
+// The shipping sound driver shows the contract from the other end: it
+// acknowledges channel 8 (clear $100) before it starts a program, and
+// its completion handler acknowledges again — with a pulse model those
+// acknowledges cleared nothing, the handler never ran after the first
+// program parked, and every sound after the firmware beep was silence.
+static void tnt_dbdma_irq(void *ctx, uint32_t chan) {
+    tnt_gc_set_source(ctx, (int)chan, true);
+}
+
+// 53C94 /IRQ -> Grand Central interrupt 12 (level; 68k IPL 2).
+// MESH's interrupt line goes to Grand Central's MESH source; its DBDMA data
+// phases go to channel 10.  Both used to be reached from inside the model.
+static void tnt_mesh_irq(void *ctx, bool level) {
+    tnt_gc_set_source(ctx, TNT_INT_MESH, level);
+}
+
+static void tnt_mesh_dbdma_kick(void *ctx, uint32_t word) {
+    (void)word;
+    tnt_gc_t *gc = ctx;
+    dbdma_kick(gc->dbdma, 10);
+}
+
+// MESH's interrupt bits changed, and with them channel 10's s-bits: a
+// command held by a WAIT on them re-evaluates.  Only a waiting channel is
+// kicked -- a data command's own pacing stays with tnt_mesh_dbdma_kick.
+static void tnt_mesh_dbdma_status(void *ctx, uint32_t word) {
+    (void)word;
+    tnt_gc_t *gc = ctx;
+    if (dbdma_waiting(gc->dbdma, 10))
+        dbdma_kick(gc->dbdma, 10);
+}
+
+static void tnt_scsi96_irq(void *context, bool active) {
+    tnt_gc_t *gc = context;
+    tnt_gc_set_source(gc, TNT_INT_SCSI0, active);
+}
+
+// DBDMA channel-0 device port for the 53C94: the classic DREQ-gated
+// pseudo-DMA byte stream.  A channel that ran before the chip raised DREQ
+// stalls; the 53C94's register write that raises it kicks the channel
+// again (grand_central.c).
+static int tnt_scsi0_port_in(void *ctx, uint8_t *buf, int len) {
+    tnt_gc_t *gc = ctx;
+    int n = 0;
+    while (n < len && scsi_53c96_dreq(gc->scsi96))
+        buf[n++] = scsi_53c96_pdma_read8(gc->scsi96);
+    return n;
+}
+
+static int tnt_scsi0_port_out(void *ctx, const uint8_t *buf, int len) {
+    tnt_gc_t *gc = ctx;
+    int n = 0;
+    while (n < len && scsi_53c96_dreq(gc->scsi96))
+        scsi_53c96_pdma_write8(gc->scsi96, buf[n++]);
+    return n;
+}
+
+// The 53C94's DREQ, wired to channel 0's device status bit s5: the SCSI
+// Manager's HAL polls it (a byte read of channelStatus) to learn that a DMA
+// select has reached the command phase and wants the CDB.
+#define TNT_SCSI0_SBIT_DREQ 0x20u
+
+static uint8_t tnt_scsi0_port_s_bits(void *ctx) {
+    tnt_gc_t *gc = ctx;
+    return scsi_53c96_dreq(gc->scsi96) ? TNT_SCSI0_SBIT_DREQ : 0;
+}
+
+static void tnt_scsi0_port_init(tnt_gc_t *gc) {
+    dbdma_port_t port = {
+        .out = tnt_scsi0_port_out,
+        .in = tnt_scsi0_port_in,
+        .s_bits = tnt_scsi0_port_s_bits,
+        .ctx = gc,
+    };
+    *dbdma_chan_port(gc->dbdma, 0) = port;
+}
+
+// The NVRAM part is NON-VOLATILE: an 8 KB store whose content survives
+// power cycles, and it does so here for the hardware's own reason --
+// machine.restart (the power switch) and machine.reset never destroy the
+// machine, so the part is simply never touched.  A new machine
+// (machine.boot) gets a new part; nothing carries a store
+// across a teardown.  That rule is the fix for #112: the store used to ride
+// a process-lifetime holder across every teardown, and a run stopped part-
+// way through Open Firmware's format of a blank store left it torn.
+//
+// A new Macintosh board's part is not blank: it holds the store its own
+// firmware formats (of_nvram.h) -- a valid Open Firmware partition and the
+// ROM's parameter RAM defaults -- so the firmware skips its format pass and
+// the FIRST boot can match a boot driver (XPRAM $77 "Default OS" = 1) and
+// reach the startup volume.  On a blank store it could not: the format
+// clears the PRAM partition, and only the second boot found a disk.
+//
+// The Network Server still starts blank.  Its firmware versions and their
+// defaults are not characterised, and its POST caches the DIMM sizing in
+// the store; rows that need the second boot (suite-ans's ans500-diag-floppy)
+// take it with machine.restart.  The store is an nvram8k object
+// (gc.nvram) built in that state; a checkpoint restore loads over it.
+
+// Clear the non-volatile store -- what pulling the battery does: the store
+// goes back to what a new board carries (above).
+//
+// Apple, Network Server Hardware Developer Notes, §2.7: "Removal of a
+// battery from the Main Logic Board will reset all parameter and NVRAM to
+// default values."  It is the machine's own documented way back to a virgin
+// configuration, and it is a real need rather than a test convenience: the
+// ROM caches its DIMM sizing and its Open Firmware environment in there, so
+// a store written by one model is not necessarily meaningful to another.
+void tnt_nvram_clear(tnt_gc_t *gc) {
+    nvram8k_clear(object_data(gc->nvram_object));
+    LOG(1, "NVRAM cleared (battery removed)");
+}
+
+// ============================================================
+// The object (machine_build.h)
+// ============================================================
+
+// Grand Central's DBDMA engine; Grand Central attaches its memory port and its
+// interrupt.  No device ports yet: each datapath registers its port as it
+// lands; until then a channel's data commands stall honestly.
+static void *tnt_dbdma_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    (void)cfg;
+    return dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
+}
+static void tnt_dbdma_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    dbdma_delete(state);
+}
+static const object_build_ops_t tnt_dbdma_build = {.construct = tnt_dbdma_construct, .destroy = tnt_dbdma_destroy};
+
+// The on-board MACE (a mace_class object); Grand Central wires its interrupt and
+// its channels.
+static void *tnt_mace_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    (void)cfg;
+    return mace_init();
+}
+static void tnt_mace_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    mace_delete(state);
+}
+static const object_build_ops_t tnt_mace_build = {.construct = tnt_mace_construct, .destroy = tnt_mace_destroy};
+
+// Its cells, in the order they are built: the store, the DBDMA engine (eleven
+// channels), the internal SuperDrive behind SWIM3 (the shared floppy module
+// owns the drive and media, the shared SWIM3 model the chip; no memory map of
+// its own: the island decodes it), the Network Server's GBUS island and
+// front-panel LCD or the Macintosh boards' MACE, the AWACS sound face on
+// channel 8 (Open Firmware's beep is the first exerciser, long before the
+// 68k chime), and SCSI: the 53C94 in Curio (25 MHz, the OF clock-frequency;
+// DBDMA channel 0 is its bus master) and, on the Macintosh boards with one,
+// MESH.  hd= media land on `scsi`: the MESH internal bus where there is one
+// (boot disks are internal on the real machines), and the 53C94 drives
+// `scsi2`, the internal CD-ROM drive and the external DB-25 chain ("a SCSI
+// bus for external SCSI devices and for the internal CD-ROM drive", Power
+// Macintosh 7500/8500 Developer Note, S3).  The Catalyst board (7200) has no
+// MESH and so one bus: the 53C94 drives `scsi` itself ("One bus, 5 MB per
+// sec. transfer rates for internal and external SCSI devices", Power
+// Macintosh 7200 Developer Note, Table 1-1).  The Network Servers' 53C94
+// drives an empty bus of its own (`curio`, no bays): every select times
+// out, the empty-chain presentation.
+static void gc_build_children(const void *params, struct object_emit *e) {
+    const machine_build_params_t *p = params;
+    const tnt_board_desc_t *bd = (const tnt_board_desc_t *)p->profile->board;
+    // A new Macintosh board's store holds its firmware's format; the Network
+    // Server's starts blank (tnt_nvram_clear)
+    object_emit_child(e, "nvram", &nvram8k_class,
+                      &(nvram8k_params_t){.defaults = &of_nvram_defaults_tnt, .blank = bd->kind != TNT_BOARD_MAC});
+    object_emit_with(e, "dma", &dbdma_class, &tnt_dbdma_build, 0, NULL);
+    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
+    object_emit_with(e, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM3), floppy_class_for(FLOPPY_TYPE_SWIM3)->build,
+                     sizeof(floppy_params_t), &(floppy_params_t){.type = FLOPPY_TYPE_SWIM3, .n_drives = drives});
+    object_emit_child_at(e, "board.pci_bridge[0].gc.floppy", "fdc", &tnt_fdc_class, NULL);
+    if (bd->has_gbus) {
+        object_emit_child(e, "gbus", &tnt_gbus_class, NULL);
+        object_emit_child(e, "lcd", &tnt_lcd_class, NULL);
+    } else {
+        object_emit_with(e, "ethernet", &mace_class, &tnt_mace_build, 0, NULL);
+    }
+    object_emit_with(e, "sound", sound_class_named("davbus"), &tnt_awacs_build_ops, 0, NULL);
+    if (bd->kind == TNT_BOARD_MAC) {
+        object_emit_entry_with(e, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                               &(machine_scsi_params_t){.bus_id = bd->has_mesh ? "scsi2" : "scsi",
+                                                        .ncr53c96_hz = 25000000,
+                                                        .bus_master = true});
+        if (bd->has_mesh)
+            object_emit_entry_with(e, "scsi", 1, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                                   &(machine_scsi_params_t){.bus_id = "scsi", .mesh = true});
+        return;
+    }
+    object_emit_entry_with(
+        e, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+        &(machine_scsi_params_t){.bus_id = "curio", .ncr53c96_hz = 25000000, .bus_master = true}); // DBDMA channel 0
+}
+
+// The register file at power-on over its store, the typed pointers to its
+// cells, its island decode (the VIA and SCC rows once the root hands them
+// over) and the island's window at $F3000000.
+static void *gc_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    tnt_gc_t *gc = calloc(1, sizeof *gc);
+    if (!gc)
+        return NULL;
+    gc->desc = tnt_board(cfg);
+    gc->machine = cfg;
+    gc->cpu = cfg->ppc;
+    gc->map = cfg->memory_map;
+    gc->ram_size = cfg->ram_size;
+    gc->nvram_object = machine_built_node(cfg, self, "nvram");
+    gc->nvram = ((nvram8k_t *)machine_built_child(cfg, self, "nvram"))->bytes;
+    gc->dbdma = machine_built_child(cfg, self, "dma");
+    gc->floppy = machine_built_child(cfg, self, "floppy");
+    gc->fdc = machine_built_child(cfg, self, "fdc");
+    gc->mace = machine_built_child(cfg, self, "ethernet");
+    gc->gbus = machine_built_child(cfg, self, "gbus");
+    gc->lcd = machine_built_child(cfg, self, "lcd");
+    gc->snd = machine_built_child(cfg, self, "sound");
+    gc->scsi96 = scsi_controller(machine_built_state(cfg, machine_indexed_entry(cfg, self, "scsi", 0)));
+    if (gc->desc->kind == TNT_BOARD_MAC)
+        gc->mesh = scsi_controller(machine_built_state(cfg, machine_indexed_entry(cfg, self, "scsi", 1)));
+    tnt_gc_reset(gc);
+    gc_io_install(gc, cfg);
+    gc->interface.read_uint8 = gc_read8;
+    gc->interface.read_uint16 = gc_read16;
+    gc->interface.read_uint32 = gc_read32;
+    gc->interface.write_uint8 = gc_write8;
+    gc->interface.write_uint16 = gc_write16;
+    gc->interface.write_uint32 = gc_write32;
+    gc->interface.peek_uint8 = gc_peek8;
+    gc->interface.peek_uint16 = gc_peek16;
+    gc->interface.peek_uint32 = gc_peek32;
+    memory_map_add(cfg->memory_map, TNT_GC_BASE, TNT_GC_ISLAND_SIZE, "Grand Central", &gc->interface, gc);
+    object_set_order(self, OBJ_ORDER_IO_CONTROLLER);
+    return gc;
+}
+
+// Its cells' wiring: the 53C94's and MESH's interrupts, MESH's DBDMA kicks
+// and its channel-10 port, the 53C94's pseudo-DMA port on channel 0, the
+// DBDMA engine's memory port and interrupts, the floppy on channel 1, the
+// MACE's and the AWACS cell's channels, and the GBUS island's registers.
+static void gc_build_connect(struct object *self, config_t *cfg) {
+    tnt_gc_t *gc = machine_built_state(cfg, self);
+    line_connect(scsi_53c96_irq_line(gc->scsi96), tnt_scsi96_irq, gc, NULL);
+    // MESH is a Macintosh-only cell.  The Network Servers deleted it — two
+    // 53C825A PCI controllers carry the internal fast/wide buses instead —
+    // so the board flag gates construction, the island decode and DBDMA
+    // channel 10, which simply goes unused there along with TNT_INT_MESH.
+    if (gc->mesh) {
+        line_connect(mesh_irq_line(gc->mesh), tnt_mesh_irq, gc, NULL);
+        pulse_connect(mesh_dbdma_kick(gc->mesh), tnt_mesh_dbdma_kick, gc);
+        pulse_connect(mesh_dbdma_status_kick(gc->mesh), tnt_mesh_dbdma_status, gc);
+        dbdma_port_t mesh_port = {
+            .out = mesh_port_out,
+            .in = mesh_port_in,
+            .s_bits = mesh_dbdma_s_bits,
+            // MESH pops straight off the SCSI bus, so it never returns
+            // short and the channel would run a whole transfer inside one
+            // register store; the burst makes it yield and MESH's own pump
+            // kicks it back on the bus's cadence.
+            .burst = MESH_DMA_BURST,
+            .ctx = gc->mesh,
+        };
+        *dbdma_chan_port(gc->dbdma, 10) = mesh_port;
+    }
+    tnt_scsi0_port_init(gc); // DBDMA ch-0 port (53C94 pdma)
+    static const dma_mem_port_t dbdma_port = {
+        .read = tnt_dbdma_mem_read1,
+        .write = tnt_dbdma_mem_write1,
+        .read_block = tnt_dbdma_mem_read,
+        .write_block = tnt_dbdma_mem_write,
+    };
+    dma_mem_port_t port = dbdma_port;
+    port.ctx = gc;
+    *dbdma_mem(gc->dbdma) = port;
+    pulse_connect(dbdma_irq(gc->dbdma), tnt_dbdma_irq, gc);
+    tnt_swim3_connect(gc);
+    if (gc->mace)
+        tnt_mace_connect(gc);
+    tnt_awacs_connect(gc);
+    if (gc->gbus) {
+        gc->gbus->gc = gc;
+        gc->lcd->gbus = gc->gbus;
+    }
+    consistency_add_check(cfg, tnt_gc_irq_consistent, gc, "Grand Central -> CPU external interrupt");
+}
+
+static void gc_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
+}
+
+static const object_build_ops_t gc_build = {.children = gc_build_children,
+                                            .construct = gc_build_construct,
+                                            .connect = gc_build_connect,
+                                            .destroy = gc_build_destroy};

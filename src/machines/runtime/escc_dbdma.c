@@ -33,8 +33,6 @@ static bool escc_data(uint32_t off) {
 
 // Re-run whichever receive program is waiting for bytes
 static void scc_dma_kick_rx(escc_dbdma_t *e) {
-    if (!e->dbdma)
-        return;
     for (unsigned ch = 0; ch < 2; ch++)
         if (dbdma_active(e->dbdma, e->rx_base + 2 * (int)ch))
             dbdma_kick(e->dbdma, e->rx_base + 2 * (int)ch);

@@ -42,10 +42,6 @@
 
 LOG_USE_CATEGORY_NAME("gbus");
 
-static inline tnt_gbus_t *gb(config_t *cfg) {
-    return cfg && cfg->machine_context ? tnt_st(cfg)->gbus : NULL;
-}
-
 // ============================================================
 // Board Register 1 — the ANS top byte
 // ============================================================
@@ -64,10 +60,7 @@ static inline tnt_gbus_t *gb(config_t *cfg) {
 //   Locked   ServiceL=1 LockedL=0  ->  0b01 = 1
 //   Service  ServiceL=0 LockedL=1  ->  0b10 = 2
 //   Normal   both high             ->  0b11 = 3
-uint32_t tnt_gbus_boxid_bits(config_t *cfg) {
-    const tnt_gbus_t *g = gb(cfg);
-    if (!g)
-        return 0;
+uint32_t tnt_gbus_boxid_bits(const tnt_gbus_t *g) {
     uint32_t bits = 0;
     switch (g->keyswitch) {
     case ANS_KEY_LOCKED:
@@ -92,8 +85,7 @@ uint32_t tnt_gbus_boxid_bits(config_t *cfg) {
 // complement of the INJECTED fault set.  The low byte is the Macintosh
 // boards' and nothing on this machine is documented to drive it, so it
 // idles high like every other undriven line on the register.
-static uint16_t breg2_value(config_t *cfg) {
-    const tnt_gbus_t *g = gb(cfg);
+static uint16_t breg2_value(const tnt_gbus_t *g) {
     return (uint16_t)(0xFFFFu & ~(g ? g->env_faults : 0u));
 }
 
@@ -139,11 +131,8 @@ static void eprom_fill(tnt_gbus_t *g) {
 // enter a spin-wait for an interprocessor interrupt") — raising it would
 // interrupt the only CPU with a message from nobody.  So it is counted and
 // left unraised.  Building MP turns this into
-// one tnt_gc_pulse_event(cfg, ANS_INT_SECTOPRI) call.
-static void eprom_doorbell(config_t *cfg) {
-    tnt_gbus_t *g = gb(cfg);
-    if (!g)
-        return;
+// one tnt_gc_pulse_event(g->gc, ANS_INT_SECTOPRI) call.
+static void eprom_doorbell(tnt_gbus_t *g) {
     g->doorbell++;
     LOG(4, "Ethernet-PROM access #%u (the SecToPri doorbell; single-CPU: not raised)", g->doorbell);
 }
@@ -154,14 +143,11 @@ static void eprom_doorbell(config_t *cfg) {
 
 // A byte read; any Ethernet PROM access rings the MP doorbell except an
 // inspection's (`peek`).
-static uint8_t gbus_read8(config_t *cfg, uint32_t offset, bool peek) {
-    tnt_gbus_t *g = gb(cfg);
-    if (!g)
-        return 0;
+static uint8_t gbus_read8(tnt_gbus_t *g, uint32_t offset, bool peek) {
     switch (offset & 0x1F000u) {
     case ANS_OFF_EPROM: {
         if (!peek)
-            eprom_doorbell(cfg);
+            eprom_doorbell(g);
         // Cells on $10 centres; anything off-centre lands on no cell.
         if ((offset & 0xFu) != 0 || ((offset & 0xFFFu) >> 4) >= ANS_EPROM_CELLS) {
             LOG(2, "Ethernet PROM read off-centre +$%05X", offset);
@@ -173,7 +159,7 @@ static uint8_t gbus_read8(config_t *cfg, uint32_t offset, bool peek) {
     }
     case ANS_OFF_BREG2: {
         // Byte j of the little-endian halfword (the ROM reads +0 and +1).
-        uint8_t b = (uint8_t)(breg2_value(cfg) >> (8 * (offset & 1u)));
+        uint8_t b = (uint8_t)(breg2_value(g) >> (8 * (offset & 1u)));
         LOG(3, "Board Register 2 byte read +%u -> $%02X", offset & 1u, b);
         return b;
     }
@@ -183,19 +169,19 @@ static uint8_t gbus_read8(config_t *cfg, uint32_t offset, bool peek) {
     }
 }
 
-uint8_t tnt_gbus_read8(config_t *cfg, uint32_t offset) {
-    return gbus_read8(cfg, offset, false);
+uint8_t tnt_gbus_read8(tnt_gbus_t *g, uint32_t offset) {
+    return gbus_read8(g, offset, false);
 }
 
-uint8_t tnt_gbus_peek8(config_t *cfg, uint32_t offset) {
-    return gbus_read8(cfg, offset, true);
+uint8_t tnt_gbus_peek8(tnt_gbus_t *g, uint32_t offset) {
+    return gbus_read8(g, offset, true);
 }
 
-void tnt_gbus_write8(config_t *cfg, uint32_t offset, uint8_t value) {
+void tnt_gbus_write8(tnt_gbus_t *g, uint32_t offset, uint8_t value) {
     switch (offset & 0x1F000u) {
     case ANS_OFF_EPROM:
         // The PROM is read-only silicon; the write still rings the doorbell.
-        eprom_doorbell(cfg);
+        eprom_doorbell(g);
         LOG(2, "write to the read-only Ethernet PROM +$%05X = $%02X ignored", offset, value);
         return;
     case ANS_OFF_BREG2:
@@ -212,17 +198,17 @@ void tnt_gbus_write8(config_t *cfg, uint32_t offset, uint8_t value) {
 // 32-bit access.  `value` at this boundary is the big-endian bus view, so
 // the little-endian register value is recovered with TNT_LE32 exactly as
 // grand_central.c does for BoxID and the interrupt block.
-static uint32_t gbus_read32(config_t *cfg, uint32_t offset, bool peek) {
+static uint32_t gbus_read32(tnt_gbus_t *g, uint32_t offset, bool peek) {
     switch (offset & 0x1F000u) {
     case ANS_OFF_BREG2:
-        LOG(3, "Board Register 2 read -> $%04X", breg2_value(cfg));
-        return TNT_LE32(breg2_value(cfg));
+        LOG(3, "Board Register 2 read -> $%04X", breg2_value(g));
+        return TNT_LE32(breg2_value(g));
     case ANS_OFF_EPROM: {
         // A byte-wide cell answering a longword cycle drives lane 0 only,
         // which on this big-endian bus is the MOST significant byte.
         if (!peek)
-            eprom_doorbell(cfg);
-        tnt_gbus_t *g = gb(cfg);
+            eprom_doorbell(g);
+        tnt_gbus_t *g = g;
         uint32_t cell = (offset & 0xFFu) >> 4;
         if (!g || (offset & 0xFu) != 0 || cell >= ANS_EPROM_CELLS)
             return 0;
@@ -234,16 +220,16 @@ static uint32_t gbus_read32(config_t *cfg, uint32_t offset, bool peek) {
     }
 }
 
-uint32_t tnt_gbus_read32(config_t *cfg, uint32_t offset) {
-    return gbus_read32(cfg, offset, false);
+uint32_t tnt_gbus_read32(tnt_gbus_t *g, uint32_t offset) {
+    return gbus_read32(g, offset, false);
 }
 
-uint32_t tnt_gbus_peek32(config_t *cfg, uint32_t offset) {
-    return gbus_read32(cfg, offset, true);
+uint32_t tnt_gbus_peek32(tnt_gbus_t *g, uint32_t offset) {
+    return gbus_read32(g, offset, true);
 }
 
-void tnt_gbus_write32(config_t *cfg, uint32_t offset, uint32_t value) {
-    (void)cfg; // every GBUS register this file owns is an input pin
+void tnt_gbus_write32(tnt_gbus_t *g, uint32_t offset, uint32_t value) {
+    (void)g; // every GBUS register this file owns is an input pin
     LOG(1, "long write of unwired GBUS offset +$%05X = $%08X", offset, TNT_LE32(value));
 }
 
@@ -266,17 +252,13 @@ void tnt_gbus_write32(config_t *cfg, uint32_t offset, uint32_t value) {
 // is therefore store-and-readback, with the disable logged so that a guest
 // which really does drive the sequence shows up in the ladder rather than
 // silently diverging.  Freezing for real is part of the MP follow-up.
-void tnt_gbus_tben_write(config_t *cfg, uint16_t value) {
-    tnt_gbus_t *g = gb(cfg);
-    if (!g)
-        return;
+void tnt_gbus_tben_write(tnt_gbus_t *g, uint16_t value) {
     if ((g->tb_enable & 0x8000u) && !(value & 0x8000u))
         LOG(1, "timebase enable cleared ($1C020 = $%04X); single-CPU: the counter keeps running", value);
     g->tb_enable = value;
 }
 
-uint16_t tnt_gbus_tben_read(config_t *cfg) {
-    tnt_gbus_t *g = gb(cfg);
+uint16_t tnt_gbus_tben_read(tnt_gbus_t *g) {
     return g ? g->tb_enable : 0;
 }
 
@@ -286,16 +268,12 @@ uint16_t tnt_gbus_tben_read(config_t *cfg) {
 // parity-error latch the obvious reading; Apple documents neither the
 // register nor its bits.  Store-and-readback, logged, and left as an open
 // question for a boot test to settle.
-void tnt_gbus_misc_write(config_t *cfg, uint16_t value) {
-    tnt_gbus_t *g = gb(cfg);
-    if (!g)
-        return;
+void tnt_gbus_misc_write(tnt_gbus_t *g, uint16_t value) {
     LOG(1, "GBUS device 3 +$30 (undocumented) = $%04X", value);
     g->misc = value;
 }
 
-uint16_t tnt_gbus_misc_read(config_t *cfg) {
-    tnt_gbus_t *g = gb(cfg);
+uint16_t tnt_gbus_misc_read(tnt_gbus_t *g) {
     return g ? g->misc : 0;
 }
 
@@ -313,16 +291,14 @@ uint16_t tnt_gbus_misc_read(config_t *cfg) {
 static const char *const keyswitch_names[] = {"locked", "service", "normal", NULL};
 
 static DEF_GETTER(board_attr_keyswitch) {
-    tnt_gbus_t *g = gb((config_t *)object_data(self));
+    tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));
     int k = g ? g->keyswitch : ANS_KEY_LOCKED;
     return val_enum(k, keyswitch_names, 3);
 }
 
 static value_t board_attr_keyswitch_set(struct object *self, const member_t *m, value_t v) {
     (void)m;
-    tnt_gbus_t *g = gb((config_t *)object_data(self));
-    if (!g)
-        return val_err("keyswitch: no machine");
+    tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));
     // The shell resolves a name against the declared table and hands back
     // a VK_ENUM, so the index is the answer; a raw string is accepted too,
     // which is what a caller building the value itself passes.
@@ -344,15 +320,13 @@ static value_t board_attr_keyswitch_set(struct object *self, const member_t *m, 
 }
 
 static DEF_GETTER(board_attr_rear_key) {
-    tnt_gbus_t *g = gb((config_t *)object_data(self));
+    tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));
     return val_bool(g ? g->rear_locked != 0 : true);
 }
 
 static value_t board_attr_rear_key_set(struct object *self, const member_t *m, value_t v) {
     (void)m;
-    tnt_gbus_t *g = gb((config_t *)object_data(self));
-    if (!g)
-        return val_err("rear_key_locked: no machine");
+    tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));
     g->rear_locked = val_as_bool(&v) ? 1u : 0u;
     // The rear key is a POWER-ON PRECONDITION, not something software reads:
     // "the rear keyswitch is in the locked position" is one of the states
@@ -369,20 +343,18 @@ static value_t board_attr_rear_key_set(struct object *self, const member_t *m, v
 #define BOARD_ENV_ATTR(fn, MASK, NAME)                                                                                 \
     static value_t fn##_get(struct object *self, const member_t *m) {                                                  \
         (void)m;                                                                                                       \
-        tnt_gbus_t *g = gb((config_t *)object_data(self));                                                             \
+        tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));                                                             \
         return val_bool(g && (g->env_faults & (MASK)));                                                                \
     }                                                                                                                  \
     static value_t fn##_set(struct object *self, const member_t *m, value_t v) {                                       \
         (void)m;                                                                                                       \
-        tnt_gbus_t *g = gb((config_t *)object_data(self));                                                             \
-        if (!g)                                                                                                        \
-            return val_err(NAME ": no machine");                                                                       \
+        tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));                                                             \
         bool on = val_as_bool(&v);                                                                                     \
         if (on)                                                                                                        \
             g->env_faults |= (MASK);                                                                                   \
         else                                                                                                           \
             g->env_faults &= (uint16_t) ~(MASK);                                                                       \
-        LOG(1, NAME " = %d (Board Register 2 now $%04X)", on ? 1 : 0, breg2_value((config_t *)object_data(self)));     \
+        LOG(1, NAME " = %d (Board Register 2 now $%04X)", on ? 1 : 0, breg2_value((tnt_gbus_t *)object_data(self)));   \
         return val_none();                                                                                             \
     }
 
@@ -396,37 +368,32 @@ BOARD_ENV_ATTR(env_hot_left, ANS_ENV_HOT_LEFT, "psu_left_hot")
 BOARD_ENV_ATTR(env_hot_right, ANS_ENV_HOT_RIGHT, "psu_right_hot")
 
 static DEF_GETTER(board_attr_breg1) {
-    config_t *cfg = (config_t *)object_data(self);
-    return val_uint(4, cfg ? tnt_gc_boxid(cfg) : 0u);
+    return val_uint(4, tnt_gc_boxid(((tnt_gbus_t *)object_data(self))->gc));
 }
 
 static DEF_GETTER(board_attr_breg2) {
-    return val_uint(2, breg2_value((config_t *)object_data(self)));
+    return val_uint(2, breg2_value((tnt_gbus_t *)object_data(self)));
 }
 
 static DEF_GETTER(board_attr_two_supplies) {
-    config_t *cfg = (config_t *)object_data(self);
-    const tnt_gbus_t *g = cfg ? gb(cfg) : NULL;
+    const tnt_gbus_t *g = object_data(self);
     return val_bool(g && g->two_supplies);
 }
 
 static DEF_GETTER(board_attr_parity) {
-    config_t *cfg = (config_t *)object_data(self);
-    return val_bool(cfg && tnt_board(cfg)->has_parity);
+    return val_bool(((const tnt_gbus_t *)object_data(self))->desc->has_parity);
 }
 
 static DEF_GETTER(board_attr_l2_kb) {
-    config_t *cfg = (config_t *)object_data(self);
-    return val_uint(4, cfg ? tnt_board(cfg)->l2_kb : 0);
+    return val_uint(4, ((const tnt_gbus_t *)object_data(self))->desc->l2_kb);
 }
 
 static DEF_GETTER(board_attr_bus_hz) {
-    config_t *cfg = (config_t *)object_data(self);
-    return val_uint(4, cfg ? tnt_board(cfg)->bus_hz : 0);
+    return val_uint(4, ((const tnt_gbus_t *)object_data(self))->desc->bus_hz);
 }
 
 static DEF_GETTER(board_attr_doorbell) {
-    tnt_gbus_t *g = gb((config_t *)object_data(self));
+    tnt_gbus_t *g = ((tnt_gbus_t *)object_data(self));
     return val_uint(4, g ? g->doorbell : 0);
 }
 
@@ -447,10 +414,7 @@ static DEF_GETTER(board_attr_doorbell) {
 // parameter RAM back to its defaults, then a machine reset (level 2), with
 // the 8 KB NVRAM -- and everything else machine.reset keeps -- untouched.
 static DEF_METHOD(board_method_reset_button) {
-    config_t *cfg = (config_t *)object_data(self);
-    if (!cfg)
-        return val_err("reset_button: no machine");
-    rtc_pram_reset(tnt_st(cfg)->core.rtc);
+    rtc_pram_reset(((tnt_gbus_t *)object_data(self))->gc->core.rtc);
     system_machine_reset();
     return val_bool(true);
 }
@@ -458,10 +422,7 @@ static DEF_METHOD(board_method_reset_button) {
 // `machine.board.clear_nvram()` — pull the battery.  Deprecated: the same
 // call as `machine.nvram.clear()`, which every TNT board has.
 static DEF_METHOD(board_method_clear_nvram) {
-    config_t *cfg = (config_t *)object_data(self);
-    if (!cfg)
-        return val_err("clear_nvram: no machine");
-    tnt_nvram_clear(cfg);
+    tnt_nvram_clear(((tnt_gbus_t *)object_data(self))->gc);
     return val_bool(true);
 }
 
@@ -525,20 +486,35 @@ static const member_t tnt_board_members[] = {
 
 // The GBUS island's block.
 static void gbus_life_save(void *obj, checkpoint_t *cp) {
-    CP_FIELD(system_write_checkpoint_data, cp, *tnt_st((config_t *)obj)->gbus);
+    system_write_checkpoint_data(cp, obj, TNT_GBUS_SAVED);
 }
 static void gbus_life_load(void *obj, checkpoint_t *cp) {
-    CP_FIELD(system_read_checkpoint_data, cp, *tnt_st((config_t *)obj)->gbus);
+    system_read_checkpoint_data(cp, obj, TNT_GBUS_SAVED);
 }
 static const object_life_t gbus_life = {.save = gbus_life_save, .load = gbus_life_load};
-// Built by the engine (machine_build.h): the island's registers, the
-// node's data the machine; the board powers them on (tnt_gbus_init).
+
+// Built by the engine (machine_build.h): the island's registers at power-on,
+// the switches from the configuration.  The rear key is locked: a power-on
+// precondition (Theory of Operations).  The front keyswitch and the supply
+// count are the configuration's (machine_config.h): the "keyswitch" and
+// "power_supplies" options, the switch Unlocked unless the document turns it.
 static void *gbus_build_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
-    object_set_data(self, cfg);
+    tnt_gbus_t *g = calloc(1, sizeof *g);
+    if (!g)
+        return NULL;
+    g->desc = tnt_board(cfg);
+    const char *key = machine_build_opts_option(&cfg->build_opts, "keyswitch");
+    g->keyswitch = (key && strcmp(key, "locked") == 0)    ? ANS_KEY_LOCKED
+                   : (key && strcmp(key, "service") == 0) ? ANS_KEY_SERVICE
+                                                          : ANS_KEY_NORMAL;
+    const char *psu = machine_build_opts_option(&cfg->build_opts, "power_supplies");
+    g->two_supplies = psu && strcmp(psu, "two") == 0;
+    g->rear_locked = 1;
+    tnt_gbus_reset(g);
     object_set_label(self, "GBUS");
     object_set_order(self, OBJ_ORDER_BOARD);
-    return calloc(1, sizeof(tnt_gbus_t));
+    return g;
 }
 static void gbus_build_destroy(void *state, config_t *cfg) {
     (void)cfg;
@@ -559,10 +535,7 @@ const class_desc_t tnt_gbus_class = {
 // Lifecycle
 // ============================================================
 
-void tnt_gbus_reset(config_t *cfg) {
-    tnt_gbus_t *g = gb(cfg);
-    if (!g)
-        return;
+void tnt_gbus_reset(tnt_gbus_t *g) {
     // Power-on: timebases running, no injected faults, PROM re-derived.
     // The KEYSWITCHES survive — they are physical switch positions, not
     // register state, and a reset does not turn a key.
@@ -571,21 +544,4 @@ void tnt_gbus_reset(config_t *cfg) {
     g->env_faults = 0;
     g->doorbell = 0;
     eprom_fill(g);
-}
-
-void tnt_gbus_init(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    tnt_gbus_t *g = st->gbus;
-    // The rear key is locked: a power-on precondition (Theory of Operations).
-    // The front keyswitch and the supply count are the configuration's
-    // (machine_config.h): the "keyswitch" and "power_supplies" options, the
-    // switch Unlocked unless the document turns it.
-    const char *key = machine_build_opts_option(&cfg->build_opts, "keyswitch");
-    g->keyswitch = (key && strcmp(key, "locked") == 0)    ? ANS_KEY_LOCKED
-                   : (key && strcmp(key, "service") == 0) ? ANS_KEY_SERVICE
-                                                          : ANS_KEY_NORMAL;
-    const char *psu = machine_build_opts_option(&cfg->build_opts, "power_supplies");
-    g->two_supplies = psu && strcmp(psu, "two") == 0;
-    g->rear_locked = 1;
-    tnt_gbus_reset(cfg);
 }

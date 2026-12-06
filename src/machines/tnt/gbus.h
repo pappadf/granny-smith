@@ -40,6 +40,8 @@
 
 struct config;
 struct object;
+struct tnt_board_desc;
+struct tnt_gc;
 typedef struct config config_t;
 
 // === GBUS island offsets (relative to $F3000000) ============================
@@ -104,7 +106,13 @@ typedef struct tnt_gbus {
     uint16_t misc; // $1C030 store-and-readback (undocumented; see gbus.c)
     uint8_t eprom[ANS_EPROM_CELLS]; // the sixteen PROM cells, in cell order
     uint32_t doorbell; // accesses to $19000 space (the SecToPri_Int doorbell)
+
+    // --- As built: outside the block (TNT_GBUS_SAVED) ----------------------
+    const struct tnt_board_desc *desc; // the board's parity, L2 and bus-clock facts
+    struct tnt_gc *gc; // Board Register 1 is Grand Central's BoxID; the RTC and the store behind it (connect)
 } tnt_gbus_t;
+
+#define TNT_GBUS_SAVED offsetof(tnt_gbus_t, desc)
 
 // === LCD state (lcd.c) ======================================================
 // A Hitachi HD44780-class character controller behind two WRITE-ONLY
@@ -128,12 +136,16 @@ typedef struct tnt_lcd {
     uint8_t last_cmd; // most recent command byte (diagnostics)
     uint32_t writes; // data writes since power-on
     uint32_t commands; // command writes since power-on
+
+    // --- As built: outside the block (TNT_LCD_SAVED) -----------------------
+    tnt_gbus_t *gbus; // GBUS device 3's other registers (connect)
 } tnt_lcd_t;
+
+#define TNT_LCD_SAVED offsetof(tnt_lcd_t, gbus)
 
 // === gbus.c =================================================================
 
-void tnt_gbus_init(config_t *cfg); // power-on state, the keyswitch and supplies from the configuration
-void tnt_gbus_reset(config_t *cfg); // power-on register state (keyswitch survives)
+void tnt_gbus_reset(tnt_gbus_t *g); // power-on register state (keyswitch survives)
 // The island as the build engine makes it (machine_build.h):
 // machine.board.pci_bridge[0].gc.gbus.
 struct class_desc;
@@ -141,28 +153,28 @@ extern const struct class_desc tnt_gbus_class;
 
 // The ANS bits Board Register 1 adds on top of the Macintosh BoxID straps:
 // the keyswitch pair and TwoSuppliesH.  grand_central.c ORs this in.
-uint32_t tnt_gbus_boxid_bits(config_t *cfg);
+uint32_t tnt_gbus_boxid_bits(const tnt_gbus_t *g);
 
 // Island access for the ANS GBUS blocks.  Byte-wide cells decode bytes;
 // the 32-bit forms follow the family's little-endian register convention
 // (the guest reads them with lwbrx, so the model swaps at the bus edge).
-uint8_t tnt_gbus_read8(config_t *cfg, uint32_t offset);
-uint8_t tnt_gbus_peek8(config_t *cfg, uint32_t offset); // without ringing the doorbell
-void tnt_gbus_write8(config_t *cfg, uint32_t offset, uint8_t value);
-uint32_t tnt_gbus_read32(config_t *cfg, uint32_t offset);
-uint32_t tnt_gbus_peek32(config_t *cfg, uint32_t offset); // without ringing the doorbell
-void tnt_gbus_write32(config_t *cfg, uint32_t offset, uint32_t value);
+uint8_t tnt_gbus_read8(tnt_gbus_t *g, uint32_t offset);
+uint8_t tnt_gbus_peek8(tnt_gbus_t *g, uint32_t offset); // without ringing the doorbell
+void tnt_gbus_write8(tnt_gbus_t *g, uint32_t offset, uint8_t value);
+uint32_t tnt_gbus_read32(tnt_gbus_t *g, uint32_t offset);
+uint32_t tnt_gbus_peek32(tnt_gbus_t *g, uint32_t offset); // without ringing the doorbell
+void tnt_gbus_write32(tnt_gbus_t *g, uint32_t offset, uint32_t value);
 
 // === lcd.c ==================================================================
 
-void tnt_lcd_reset(config_t *cfg); // power-on state
+void tnt_lcd_reset(tnt_lcd_t *l); // power-on state
 // The panel as the build engine makes it: machine.board.pci_bridge[0].gc.lcd.
 extern const struct class_desc tnt_lcd_class;
 // GBUS device 3, offsets $00 (command) / $10 (data) / $20 / $30.
-uint8_t tnt_lcd_read8(config_t *cfg, uint32_t offset);
-void tnt_lcd_write8(config_t *cfg, uint32_t offset, uint8_t value);
+uint8_t tnt_lcd_read8(tnt_lcd_t *l, uint32_t offset);
+void tnt_lcd_write8(tnt_lcd_t *l, uint32_t offset, uint8_t value);
 // One display line as a NUL-terminated 20-character string (trailing
 // spaces trimmed).  `line` is 0..3; out of range yields an empty string.
-void tnt_lcd_line(config_t *cfg, int line, char *out, size_t out_size);
+void tnt_lcd_line(const tnt_lcd_t *l, int line, char *out, size_t out_size);
 
 #endif // GS_MACHINES_TNT_GBUS_H

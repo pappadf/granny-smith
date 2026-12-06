@@ -67,8 +67,7 @@ static const tnt_board_desc_t pm7200_board = {
     .kind = TNT_BOARD_MAC,
     .has_mesh = false, // the 53C94 is the one bus (tnt.c)
     .has_chaos = false, // the video is Platinum's, on the processor bus
-    .mc = &tnt_platinum_mc,
-    .video = &tnt_platinum_video_ops,
+    .platinum = true,
     .vram_kb = 1024u, // the soldered 1 MB
 };
 

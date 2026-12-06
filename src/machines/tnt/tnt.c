@@ -68,135 +68,11 @@
 LOG_USE_CATEGORY_NAME("board");
 
 // ============================================================
-// Grand Central island interface ($F3000000, 128 KB)
+// Chaos window probe ($F0000000 / $F1000000, unclaimed space)
 // ============================================================
-// The island mixes byte-wide cells ($10/$200 centres) with 32-bit
-// little-endian registers; grand_central.c dispatches by block.  16-bit
-// access is not a natural size for anything in the chip — decompose into
-// bytes, big-endian, matching what the bus would deliver.
-
-//
-// The island is PCI pass-through memory behind Bandit 1, mapped directly
-// here for speed — so Bandit 1's byte-lane mode (bandit.c, pci.h) has to
-// be applied at this edge exactly as the bus windows apply it: with the
-// lanes reversed an N-byte access at offset o is the straight access at
-// o ^ (8-N) with its bytes reversed.
-
-// Is Bandit 1 reversing its lanes right now?
-static inline bool gc_lanes_reversed(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    return st && st->gc_bus && pci_bus_lane_reverse(st->gc_bus);
-}
-
-static uint8_t gc_read8(void *ctx, uint32_t offset) {
-    config_t *cfg = (config_t *)ctx;
-    if (gc_lanes_reversed(cfg))
-        offset ^= 7u;
-    return tnt_gc_read8(cfg, offset);
-}
-
-static uint8_t gc_peek8(void *ctx, uint32_t offset) {
-    config_t *cfg = (config_t *)ctx;
-    if (gc_lanes_reversed(cfg))
-        offset ^= 7u;
-    return tnt_gc_peek8(cfg, offset);
-}
-
-static uint16_t gc_peek16(void *ctx, uint32_t offset) {
-    config_t *cfg = (config_t *)ctx;
-    bool rev = gc_lanes_reversed(cfg);
-    if (rev)
-        offset ^= 6u;
-    uint16_t v = (uint16_t)((tnt_gc_peek8(cfg, offset) << 8) | tnt_gc_peek8(cfg, offset + 1));
-    return rev ? __builtin_bswap16(v) : v;
-}
-
-static uint32_t gc_peek32(void *ctx, uint32_t offset) {
-    config_t *cfg = (config_t *)ctx;
-    if (!gc_lanes_reversed(cfg))
-        return tnt_gc_peek32(cfg, offset);
-    return __builtin_bswap32(tnt_gc_peek32(cfg, offset ^ 4u));
-}
-
-static void gc_write8(void *ctx, uint32_t offset, uint8_t value) {
-    config_t *cfg = (config_t *)ctx;
-    if (gc_lanes_reversed(cfg))
-        offset ^= 7u;
-    tnt_gc_write8(cfg, offset, value);
-}
-
-static uint16_t gc_read16(void *ctx, uint32_t offset) {
-    config_t *cfg = (config_t *)ctx;
-    bool rev = gc_lanes_reversed(cfg);
-    if (rev)
-        offset ^= 6u;
-    uint16_t v = (uint16_t)((tnt_gc_read8(cfg, offset) << 8) | tnt_gc_read8(cfg, offset + 1));
-    return rev ? __builtin_bswap16(v) : v;
-}
-
-static void gc_write16(void *ctx, uint32_t offset, uint16_t value) {
-    config_t *cfg = (config_t *)ctx;
-    if (gc_lanes_reversed(cfg)) {
-        offset ^= 6u;
-        value = __builtin_bswap16(value);
-    }
-    tnt_gc_write8(cfg, offset, (uint8_t)(value >> 8));
-    tnt_gc_write8(cfg, offset + 1, (uint8_t)value);
-}
-
-static uint32_t gc_read32(void *ctx, uint32_t offset) {
-    config_t *cfg = (config_t *)ctx;
-    if (!gc_lanes_reversed(cfg))
-        return tnt_gc_read32(cfg, offset);
-    return __builtin_bswap32(tnt_gc_read32(cfg, offset ^ 4u));
-}
-
-static void gc_write32(void *ctx, uint32_t offset, uint32_t value) {
-    config_t *cfg = (config_t *)ctx;
-    if (!gc_lanes_reversed(cfg))
-        tnt_gc_write32(cfg, offset, value);
-    else
-        tnt_gc_write32(cfg, offset ^ 4u, __builtin_bswap32(value));
-}
-
-// ============================================================
-// Hammerhead window interface ($F8000000)
-// ============================================================
-// Byte-wide model with big-endian decomposition for wider access — the
-// one block on the machine that is NOT little-endian (processor bus).
-// Whichever controller the board has answers it (tnt_mc_ops_t).
-
-static uint8_t hh_read8(void *ctx, uint32_t offset) {
-    config_t *cfg = (config_t *)ctx;
-    return tnt_st(cfg)->mc->read(cfg, offset);
-}
-
-static void hh_write8(void *ctx, uint32_t offset, uint8_t value) {
-    config_t *cfg = (config_t *)ctx;
-    tnt_st(cfg)->mc->write(cfg, offset, value);
-}
-
-static uint16_t hh_read16(void *ctx, uint32_t offset) {
-    return (uint16_t)((hh_read8(ctx, offset) << 8) | hh_read8(ctx, offset + 1));
-}
-
-static uint32_t hh_read32(void *ctx, uint32_t offset) {
-    return ((uint32_t)hh_read16(ctx, offset) << 16) | hh_read16(ctx, offset + 2);
-}
-
-static void hh_write16(void *ctx, uint32_t offset, uint16_t value) {
-    hh_write8(ctx, offset, (uint8_t)(value >> 8));
-    hh_write8(ctx, offset + 1, (uint8_t)value);
-}
-
-static void hh_write32(void *ctx, uint32_t offset, uint32_t value) {
-    hh_write16(ctx, offset, (uint16_t)(value >> 16));
-    hh_write16(ctx, offset + 2, (uint16_t)value);
-}
-
-// ============================================================
-// Chaos-window probe logging (see tnt_memory_layout)
-// ============================================================
+// The rest of the Chaos display-bus window, logged open bus: reads 0, and
+// every access is recorded so the firmware's probe sequence can be fitted
+// (the R1 Hammerhead method).
 
 static uint32_t chaos_probe(void *ctx, uint32_t offset, bool write, unsigned width, uint32_t value) {
     (void)ctx;
@@ -225,494 +101,27 @@ static void chaos_probe_write32(void *ctx, uint32_t offset, uint32_t value) {
 }
 
 // ============================================================
-// Memory layout
+// The board (machine_build.h)
 // ============================================================
 
-static int tnt_memory_layout(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-
-    // ROM: 4 MB at $FFC00000 (direct read-only pages).
-    uint8_t *rom = ram_native_pointer(cfg->memory_map, cfg->ram_size);
-    memory_claim_host(cfg->memory_map, TNT_ROM_BASE, cfg->machine->rom_size, rom, cfg->machine->rom_size, false, 1,
-                      "ROM");
-
-    // Grand Central: the 128 KB island.
-    st->gc_interface.read_uint8 = gc_read8;
-    st->gc_interface.read_uint16 = gc_read16;
-    st->gc_interface.read_uint32 = gc_read32;
-    st->gc_interface.write_uint8 = gc_write8;
-    st->gc_interface.write_uint16 = gc_write16;
-    st->gc_interface.write_uint32 = gc_write32;
-    st->gc_interface.peek_uint8 = gc_peek8;
-    st->gc_interface.peek_uint16 = gc_peek16;
-    st->gc_interface.peek_uint32 = gc_peek32;
-    memory_map_add(cfg->memory_map, TNT_GC_BASE, TNT_GC_ISLAND_SIZE, "Grand Central", &st->gc_interface, cfg);
-
-    // Hammerhead: the register window (page granularity is ours; the file
-    // answers $000..$7FF and logs above it).
-    st->hh_interface.read_uint8 = hh_read8;
-    st->hh_interface.read_uint16 = hh_read16;
-    st->hh_interface.read_uint32 = hh_read32;
-    st->hh_interface.write_uint8 = hh_write8;
-    st->hh_interface.write_uint16 = hh_write16;
-    st->hh_interface.write_uint32 = hh_write32;
-    memory_map_add(cfg->memory_map, TNT_HH_BASE, MEM_PAGE_SIZE, st->mc->name, &st->hh_interface, cfg);
-
-    // PCI: the bridges -- config ports, per-bridge bus with the cards its
-    // slots were built with, each bridge's own device-11 header and the PCI
-    // I/O windows.
-    tnt_bandit_init(cfg);
-
-    // The rest of the Chaos display-bus window, logged open bus until the
-    // Control model claims its apertures: reads 0, and every access is
-    // recorded so the firmware's probe sequence can be fitted (the R1
-    // Hammerhead method).
-    st->chaos_probe_interface.read_uint8 = chaos_probe_read8;
-    st->chaos_probe_interface.read_uint16 = chaos_probe_read16;
-    st->chaos_probe_interface.read_uint32 = chaos_probe_read32;
-    st->chaos_probe_interface.write_uint8 = chaos_probe_write8;
-    st->chaos_probe_interface.write_uint16 = chaos_probe_write16;
-    st->chaos_probe_interface.write_uint32 = chaos_probe_write32;
-    memory_map_add(cfg->memory_map, TNT_CHAOS_BASE, TNT_PCI_CFG_ADDR, "Chaos window", &st->chaos_probe_interface, cfg);
-    // Without Chaos (the Catalyst board) $F1000000 is Platinum's frame-buffer
-    // aperture instead, which its map claims below.
-    if (tnt_board(cfg)->has_chaos)
-        memory_map_add(cfg->memory_map, TNT_CHAOS_BASE + 0x01000000u, 0x01000000u, "Chaos window hi",
-                       &st->chaos_probe_interface, cfg);
-
-    // RAM: wherever the memory controller's bank base registers put the
-    // DIMMs (hammerhead.c, platinum.c).  POST sizes them and re-bases them
-    // contiguously from 0; Open Firmware then publishes /memory's reg -- the
-    // tree is the contract.
-    return st->mc->map(cfg);
-}
-
-// ============================================================
-// DBDMA hooks — guest-physical movers + the channel interrupt line
-// ============================================================
-// Bus-master DMA: RAM is moved through the host backing store directly
-// (descriptors and data buffers live there); anything outside RAM (a
-// STORE_QUAD/LOAD_QUAD aimed at a device register) goes through the
-// bus's slow path byte by byte.  The CPU MMU is deliberately not in the
-// path (the sonic/psc memory-hook precedent).
-
-// The DBDMA port: RAM by memcpy, everything else through the bus.  NOT
-// dma_mem_port_physical, which resolves host memory only and reads device
-// space as zero (dma_mem.h).
-//
-// The engine is a bus master behind Bandit 1, so its traffic crosses the
-// same reversed lanes as the CPU's when the bridge is in little-endian
-// mode: PCI byte n of the transfer is host byte n^7.  The RAM fast path
-// stays a memcpy in the straight case; the reversed case walks bytes (the
-// XOR never leaves the aligned 8-byte group, so a block inside RAM stays
-// inside RAM).
-static void tnt_dbdma_mem_read(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
-    config_t *cfg = (config_t *)ctx;
-    bool rev = gc_lanes_reversed(cfg);
-    if (phys < cfg->ram_size && len <= cfg->ram_size - phys) {
-        const uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
-        if (!rev)
-            memcpy(buf, ram + phys, len);
-        else
-            for (uint32_t i = 0; i < len; i++)
-                buf[i] = ram[(phys + i) ^ 7u];
-        return;
-    }
-    for (uint32_t i = 0; i < len; i++)
-        buf[i] = memory_read_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i));
-}
-
-static void tnt_dbdma_mem_write(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len) {
-    config_t *cfg = (config_t *)ctx;
-    bool rev = gc_lanes_reversed(cfg);
-    if (phys < cfg->ram_size && len <= cfg->ram_size - phys) {
-        uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
-        if (!rev) {
-            memory_host_written(ram + phys, len); // bus-master DMA over cached code
-            memcpy(ram + phys, buf, len);
-        } else {
-            // Reversed lanes keep each byte within its aligned doubleword.
-            uint32_t lo = phys & ~7u;
-            memory_host_written(ram + lo, ((phys + len + 7u) & ~7u) - lo);
-            for (uint32_t i = 0; i < len; i++)
-                ram[(phys + i) ^ 7u] = buf[i];
-        }
-        return;
-    }
-    for (uint32_t i = 0; i < len; i++)
-        memory_write_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i), buf[i]);
-}
-
-// Scalar access (STORE_QUAD/LOAD_QUAD): RAM as the block path; a device
-// register as ONE access of the command's width through the bus, the way
-// the bridge presents it.  Reversed lanes move an aligned 2- or 4-byte
-// unit to the mirrored slot of its doubleword with its bytes reversed.
-static void tnt_dbdma_mem_write1(void *ctx, uint32_t phys, uint32_t value, unsigned width) {
-    config_t *cfg = (config_t *)ctx;
-    if (phys < cfg->ram_size || width == 1 || (phys & (width - 1u))) {
-        uint8_t buf[4];
-        for (unsigned i = 0; i < width; i++)
-            buf[i] = (uint8_t)(value >> ((width - 1 - i) * 8));
-        tnt_dbdma_mem_write(ctx, phys, buf, width);
-        return;
-    }
-    bool rev = gc_lanes_reversed(cfg);
-    if (width == 2)
-        memory_write_uint16_slow(rev ? phys ^ 6u : phys, rev ? __builtin_bswap16((uint16_t)value) : (uint16_t)value);
-    else
-        memory_write_uint32_slow(rev ? phys ^ 4u : phys, rev ? __builtin_bswap32(value) : value);
-}
-
-static uint32_t tnt_dbdma_mem_read1(void *ctx, uint32_t phys, unsigned width) {
-    config_t *cfg = (config_t *)ctx;
-    if (phys < cfg->ram_size || width == 1 || (phys & (width - 1u))) {
-        uint8_t buf[4] = {0, 0, 0, 0};
-        tnt_dbdma_mem_read(ctx, phys, buf, width);
-        uint32_t v = 0;
-        for (unsigned i = 0; i < width; i++)
-            v = (v << 8) | buf[i];
-        return v;
-    }
-    bool rev = gc_lanes_reversed(cfg);
-    if (width == 2) {
-        uint16_t v = memory_read_uint16_slow(rev ? phys ^ 6u : phys);
-        return rev ? __builtin_bswap16(v) : v;
-    }
-    uint32_t v = memory_read_uint32_slow(rev ? phys ^ 4u : phys);
-    return rev ? __builtin_bswap32(v) : v;
-}
-
-// Channel completion -> Grand Central interrupt n (== channel n), an
-// edge event into the fabric.
-// A DBDMA channel interrupt is a LEVEL, not a pulse: the channel holds
-// its request asserted — visible in Grand Central's Levels register —
-// until the host acknowledges it through the interrupt-clear register.
-// That is the only way Mac OS can see one at all: the NanoKernel's
-// ExtIntHandlerTNT classifies from Levels & Mask and never reads Events,
-// so a completion raised as a one-shot event reached the 68k side never.
-// The shipping sound driver shows the contract from the other end: it
-// acknowledges channel 8 (clear $100) before it starts a program, and
-// its completion handler acknowledges again — with a pulse model those
-// acknowledges cleared nothing, the handler never ran after the first
-// program parked, and every sound after the firmware beep was silence.
-static void tnt_dbdma_irq(void *ctx, uint32_t chan) {
-    tnt_gc_set_source((config_t *)ctx, (int)chan, true);
-}
-
-// ============================================================
-// VIA1 callbacks — Cuda transport (the PDM/AV pattern, third instance)
-// ============================================================
-
-// VIA1 aggregate IRQ -> Grand Central interrupt 18 (level-sensitive; the
-// NanoKernel classifies it to 68k IPL 1).
-static void tnt_via1_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    tnt_gc_set_source(cfg, TNT_INT_VIA1, active);
-}
-
-// SCC chip INT (one line for both channels) -> Grand Central interrupts 15
-// (ch A) and 16 (ch B) together; the guest discriminates channels via
-// RR2B/RR3 exactly as on every other Mac.  Both classify to 68k IPL 4.
-static void tnt_scc_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    tnt_gc_set_source(cfg, TNT_INT_SCCA, active);
-    tnt_gc_set_source(cfg, TNT_INT_SCCB, active);
-}
-
-// 53C94 /IRQ -> Grand Central interrupt 12 (level; 68k IPL 2).
-// MESH's interrupt line goes to Grand Central's MESH source; its DBDMA data
-// phases go to channel 10.  Both used to be reached from inside the model.
-static void tnt_mesh_irq(void *ctx, bool level) {
-    tnt_gc_set_source((config_t *)ctx, TNT_INT_MESH, level);
-}
-
-static void tnt_mesh_dbdma_kick(void *ctx, uint32_t word) {
-    (void)word;
-    config_t *cfg = (config_t *)ctx;
-    dbdma_kick(tnt_st(cfg)->dbdma, 10);
-}
-
-// MESH's interrupt bits changed, and with them channel 10's s-bits: a
-// command held by a WAIT on them re-evaluates.  Only a waiting channel is
-// kicked -- a data command's own pacing stays with tnt_mesh_dbdma_kick.
-static void tnt_mesh_dbdma_status(void *ctx, uint32_t word) {
-    (void)word;
-    config_t *cfg = (config_t *)ctx;
-    tnt_state_t *st = tnt_st(cfg);
-    if (dbdma_waiting(st->dbdma, 10))
-        dbdma_kick(st->dbdma, 10);
-}
-
-static void tnt_scsi96_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    if (tnt_st(cfg))
-        tnt_gc_set_source(cfg, TNT_INT_SCSI0, active);
-}
-
-// DBDMA channel-0 device port for the 53C94: the classic DREQ-gated
-// pseudo-DMA byte stream.  A channel that ran before the chip raised DREQ
-// stalls; the 53C94's register write that raises it kicks the channel
-// again (grand_central.c).
-static int tnt_scsi0_port_in(void *ctx, uint8_t *buf, int len) {
-    tnt_state_t *st = tnt_st((config_t *)ctx);
-    int n = 0;
-    while (n < len && scsi_53c96_dreq(st->scsi96))
-        buf[n++] = scsi_53c96_pdma_read8(st->scsi96);
-    return n;
-}
-
-static int tnt_scsi0_port_out(void *ctx, const uint8_t *buf, int len) {
-    tnt_state_t *st = tnt_st((config_t *)ctx);
-    int n = 0;
-    while (n < len && scsi_53c96_dreq(st->scsi96))
-        scsi_53c96_pdma_write8(st->scsi96, buf[n++]);
-    return n;
-}
-
-// The 53C94's DREQ, wired to channel 0's device status bit s5: the SCSI
-// Manager's HAL polls it (a byte read of channelStatus) to learn that a DMA
-// select has reached the command phase and wants the CDB.
-#define TNT_SCSI0_SBIT_DREQ 0x20u
-
-static uint8_t tnt_scsi0_port_s_bits(void *ctx) {
-    tnt_state_t *st = tnt_st((config_t *)ctx);
-    return scsi_53c96_dreq(st->scsi96) ? TNT_SCSI0_SBIT_DREQ : 0;
-}
-
-static void tnt_scsi0_port_init(config_t *cfg) {
-    dbdma_port_t port = {
-        .out = tnt_scsi0_port_out,
-        .in = tnt_scsi0_port_in,
-        .s_bits = tnt_scsi0_port_s_bits,
-        .ctx = cfg,
-    };
-    *dbdma_chan_port(tnt_st(cfg)->dbdma, 0) = port;
-}
-
-// Hand each fast/wide controller the bus it drives (the machine's connect).
-// The two 53C825As are the cards of built-in slots (8 and 9 in the Network
-// Server profiles).  Channel 0 gets machine.scsi -- the bus every existing
-// consumer knows -- and channel 1 gets machine.scsi2.  A Macintosh board
-// seats neither card and this does nothing.
-static void tnt_fwscsi_attach(config_t *cfg) {
-    struct scsi **bus = tnt_st(cfg)->fw_bus;
-    for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
-        // A 53C825A card in a socket brings its own bus (machine_card_scsi_buses).
-        if (d->kind == PCI_SLOT_SOCKET)
-            continue;
-        sym53c8xx_t *chip = sym53c8xx_from_device(pci_slot_device(cfg, d->slot));
-        if (!chip)
-            continue;
-        if (chip->channel < 0 || chip->channel > 1) {
-            LOG(0, "53C825A in slot %d declares channel %d, which no bus serves", d->slot, chip->channel);
-            continue;
-        }
-        sym53c8xx_attach_bus(chip, bus[chip->channel]);
-        consistency_add_check(cfg, sym53c8xx_queue_consistent, chip, "53C825A start/select-timeout vs the queue");
-        LOG(1, "fast/wide channel %d bound to %s", chip->channel, chip->channel ? "machine.scsi2" : "machine.scsi");
-    }
-}
-
-// ============================================================
-// Substrate lifecycle
-// ============================================================
-
-// The NVRAM part is NON-VOLATILE: an 8 KB store whose content survives
-// power cycles, and it does so here for the hardware's own reason --
-// machine.restart (the power switch) and machine.reset never destroy the
-// machine, so the part is simply never touched.  A new machine
-// (machine.boot) gets a new part; nothing carries a store
-// across a teardown.  That rule is the fix for #112: the store used to ride
-// a process-lifetime holder across every teardown, and a run stopped part-
-// way through Open Firmware's format of a blank store left it torn.
-//
-// A new Macintosh board's part is not blank: it holds the store its own
-// firmware formats (of_nvram.h) -- a valid Open Firmware partition and the
-// ROM's parameter RAM defaults -- so the firmware skips its format pass and
-// the FIRST boot can match a boot driver (XPRAM $77 "Default OS" = 1) and
-// reach the startup volume.  On a blank store it could not: the format
-// clears the PRAM partition, and only the second boot found a disk.
-//
-// The Network Server still starts blank.  Its firmware versions and their
-// defaults are not characterised, and its POST caches the DIMM sizing in
-// the store; rows that need the second boot (suite-ans's ans500-diag-floppy)
-// take it with machine.restart.  The store is an nvram8k object
-// (gc.nvram) built in that state; a checkpoint restore loads over it.
-
-// Clear the non-volatile store -- what pulling the battery does: the store
-// goes back to what a new board carries (above).
-//
-// Apple, Network Server Hardware Developer Notes, §2.7: "Removal of a
-// battery from the Main Logic Board will reset all parameter and NVRAM to
-// default values."  It is the machine's own documented way back to a virgin
-// configuration, and it is a real need rather than a test convenience: the
-// ROM caches its DIMM sizing and its Open Firmware environment in there, so
-// a store written by one model is not necessarily meaningful to another.
-void tnt_nvram_clear(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    if (!st || !st->nvram_object)
-        return;
-    nvram8k_clear(object_data(st->nvram_object));
-    LOG(1, "NVRAM cleared (battery removed)");
-}
-
-// Checkpoint blocks of the TNT board's own objects (checkpoint_blocks.h), each the block of
-// one node in machine.board.
-
-// Hammerhead's register file, powered on on every board (machine.board.hammerhead,
-// or machine.board.platinum with Platinum's own state after it).  The DIMM
-// inventory (bank sizes and host-RAM offsets) is construction data, carved
-// from the profile's RAM size by tnt_hh_init, and not in the block.
-static void part_save_tnt_mc(void *obj, checkpoint_t *cp) {
-    tnt_state_t *st = tnt_st((config_t *)obj);
-    CP_FIELD(system_write_checkpoint_data, cp, st->hh->reg);
-    if (st->video->save)
-        st->video->save(st, cp);
-}
-
-// Load the memory controller over the board as built.  The DRAM decode it
-// owns follows the bank registers just read, so its resolved pages are
-// marked stale (one-machine-model §6.3); the board video's own block keeps
-// its construction data out the same way (Platinum's DIMM inventory and
-// strap).
-static void part_load_tnt_mc(void *obj, checkpoint_t *cp) {
-    config_t *cfg = obj;
-    tnt_state_t *st = tnt_st(cfg);
-    CP_FIELD(system_read_checkpoint_data, cp, st->hh->reg);
-    if (st->mc->loaded)
-        st->mc->loaded(cfg);
-    if (st->video->load)
-        st->video->load(st, cp);
-}
-
-// A bridge's mode registers (Bandit, or Chaos), and a Bandit's own PCI header.
-static void part_save_tnt_bridge(void *obj, checkpoint_t *cp) {
+// A bridge: its mode registers (Bandit, or Chaos), and a Bandit's own PCI
+// header (the board wires its ports and bus as it lays out the memory map,
+// tnt_bandit_*).
+static void bridge_life_save(void *obj, checkpoint_t *cp) {
     tnt_bandit_t *b = obj;
     CP_FIELD(system_write_checkpoint_data, cp, b->cfg_addr);
     CP_FIELD(system_write_checkpoint_data, cp, b->mode_select);
     if (!b->is_chaos)
         CP_FIELD(system_write_checkpoint_data, cp, b->self_dev.cfg);
 }
-
-// Loads a bridge's mode registers.
-static void part_load_tnt_bridge(void *obj, checkpoint_t *cp) {
+static void bridge_life_load(void *obj, checkpoint_t *cp) {
     tnt_bandit_t *b = obj;
     CP_FIELD(system_read_checkpoint_data, cp, b->cfg_addr);
     CP_FIELD(system_read_checkpoint_data, cp, b->mode_select);
     if (!b->is_chaos)
         CP_FIELD(system_read_checkpoint_data, cp, b->self_dev.cfg);
 }
-
-// Control and the on-board VRAM where the board has any.  A Network
-// Server's video is a PCI card in a socket, so `vram` is NULL and the block
-// is absent on both sides.
-#define TNT_CONTROL_CP_FIELDS(OP, cp, st)                                                                              \
-    OP((cp), &(st)->control, offsetof(tnt_control_t, mon_grounded));                                                   \
-    if ((st)->vram)                                                                                                    \
-    OP((cp), (st)->vram, TNT_VRAM_SIZE)
-
-// Saves Control and its VRAM.
-static void part_save_tnt_control(void *obj, checkpoint_t *cp) {
-    tnt_state_t *st = tnt_st((config_t *)obj);
-    TNT_CONTROL_CP_FIELDS(system_write_checkpoint_data, cp, st);
-}
-
-// Load Control over the board as built.  The monitor strap is not chip
-// state: it was set at construction from the slot entry
-// (tnt_control_init), and is not in the block (TNT_CONTROL_CP_FIELDS).  The
-// display descriptor derived from the registers is stale now.
-static void part_load_tnt_control(void *obj, checkpoint_t *cp) {
-    tnt_state_t *st = tnt_st((config_t *)obj);
-    TNT_CONTROL_CP_FIELDS(system_read_checkpoint_data, cp, st);
-    st->display_stale = true;
-}
-
-// The floppy controller (its plain-data prefix) with its DBDMA byte ring.
-#define TNT_SWIM3_CP_FIELDS(OP, cp, st)                                                                                \
-    SWIM3_CP(OP, cp, &(st)->fdc->swim3);                                                                               \
-    CP_FIELD(OP, cp, (st)->fdc->fdport.ring)
-
-// Saves the SWIM3 and its ring.
-static void part_save_tnt_swim3(void *obj, checkpoint_t *cp) {
-    tnt_state_t *st = tnt_st((config_t *)obj);
-    TNT_SWIM3_CP_FIELDS(system_write_checkpoint_data, cp, st);
-}
-
-// Loads the SWIM3 and its ring.
-static void part_load_tnt_swim3(void *obj, checkpoint_t *cp) {
-    tnt_state_t *st = tnt_st((config_t *)obj);
-    TNT_SWIM3_CP_FIELDS(system_read_checkpoint_data, cp, st);
-}
-
-// A load marked the display descriptor stale: derive it from the registers.
-void tnt_display_fresh(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    if (!st || !st->display_stale)
-        return;
-    st->display_stale = false;
-    if (st->video && st->video->refresh)
-        st->video->refresh(cfg);
-}
-
-// === The board's nodes =======================================================
-
-static const class_desc_t tnt_board_class = {
-    .name = "tnt_board",
-    .doc = "The TNT board: its memory controller, its bridges and the I/O controller behind the first",
-};
-
-// Control and the on-board VRAM where the board has any: the display node on
-// the Macintosh boards with Chaos (machine.board.display_bridge.display);
-// elsewhere only its clock synthesiser is live (Cuda hands it every I2C
-// write), and the board's block carries that.
-static const object_life_t tnt_control_life = {.save = part_save_tnt_control, .load = part_load_tnt_control};
-static const class_desc_t tnt_board_control_class = {
-    .life = &tnt_control_life,
-    .name = "tnt_board_control",
-    .doc = "The TNT board: its memory controller, its bridges, the I/O controller behind the first, and Control's "
-           "clock synthesiser",
-};
-static void *tnt_control_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
-    object_set_data(self, cfg);
-    return self; // Control is a device on the Chaos bus (its factory made it)
-}
-static const object_build_ops_t tnt_control_build = {.construct = tnt_control_construct};
-
-// A plain allocation freed whole.
-static void tnt_free_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    free(state);
-}
-
-// The memory controller: Hammerhead's register file (and the 7200's
-// Platinum beside it), the node's data the machine (its block spans the
-// board video's construction data).
-static const object_life_t tnt_mc_life = {.save = part_save_tnt_mc, .load = part_load_tnt_mc};
-static void *tnt_mc_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
-    object_set_data(self, cfg);
-    return calloc(1, sizeof(tnt_mc_state_t));
-}
-static const object_build_ops_t tnt_mc_build = {.construct = tnt_mc_construct, .destroy = tnt_free_destroy};
-
-static const class_desc_t tnt_hammerhead_class = {
-    .build = &tnt_mc_build,
-    .life = &tnt_mc_life,
-    .name = "hammerhead",
-    .doc = "Hammerhead: the memory and L2 cache controller, the bus arbiter and the IPI register",
-};
-
-static const class_desc_t tnt_platinum_class = {
-    .build = &tnt_mc_build,
-    .life = &tnt_mc_life,
-    .name = "platinum",
-    .doc = "Platinum: the Catalyst board's memory controller and video",
-};
-
-// A bridge: its mode registers (the board wires its ports and bus as it
-// lays out the memory map, tnt_bandit_*).
-static const object_life_t tnt_bridge_life = {.save = part_save_tnt_bridge, .load = part_load_tnt_bridge};
+static const object_life_t tnt_bridge_life = {.save = bridge_life_save, .load = bridge_life_load};
 static void *tnt_bridge_construct(struct object *self, const void *params, config_t *cfg) {
     (void)self;
     (void)params;
@@ -741,87 +150,156 @@ static const class_desc_t tnt_chaos_class = {
     .doc = "Chaos, the display-bus bridge Control sits behind",
 };
 
-static const member_t tnt_control_members[] = {
-    {.kind = MK_ATTR,
-     .name = "depth",
-     .doc = "The depth Control's driver saved in the NVRAM, in bpp (8/16/32; 0 = not saved yet), read at boot",
-     .attr = {.type = VK_UINT, .get = tnt_control_attr_depth, .set = tnt_control_attr_depth_set}},
-};
+// The board's chips, in the order they are built: the memory controller
+// (Platinum on the 7200, Hammerhead elsewhere), the bridges (Chaos where
+// there is one, machine.board.display_bridge, with Control as its display on
+// the Macintosh boards; the Bandits, machine.board.pci_bridge[k]), the PCI
+// slots under the bridges that decode them, each with the card its seat
+// names (pci_bridge[k] for Bandit k+1, the display bridge the VCI bus), and
+// Grand Central behind the first Bandit.
+static void tnt_board_children(const void *params, struct object_emit *e) {
+    const machine_build_params_t *p = params;
+    const tnt_board_desc_t *bd = (const tnt_board_desc_t *)p->profile->board;
+    bool control_node = bd->has_chaos && bd->kind == TNT_BOARD_MAC;
+    if (bd->platinum)
+        object_emit_child(e, "platinum", &tnt_platinum_class, NULL);
+    else
+        object_emit_child(e, "hammerhead", &tnt_hammerhead_class, NULL);
+    if (bd->has_chaos)
+        object_emit_child(e, "display_bridge", &tnt_chaos_class, NULL);
+    if (control_node)
+        object_emit_child_at(e, "board.display_bridge", "display", &tnt_control_class, NULL);
+    for (int k = 0; k < bd->bandit_count; k++)
+        object_emit_entry_with(e, "pci_bridge", k, &tnt_bandit_class, tnt_bandit_class.build, 0, NULL);
+    if (bd->has_chaos)
+        pci_emit_slots(e, "board.display_bridge", TNT_PCI_BUS_VCI, p->profile->pci_slots, p->opts);
+    for (int k = 0; k < bd->bandit_count; k++) {
+        char place[32];
+        snprintf(place, sizeof place, "board.pci_bridge[%d]", k);
+        pci_emit_slots(e, place, k == 0 ? TNT_PCI_BUS_1 : TNT_PCI_BUS_2, p->profile->pci_slots, p->opts);
+    }
+    object_emit_with_at(e, "board.pci_bridge[0]", "gc", &tnt_gc_class, tnt_gc_class.build,
+                        sizeof(machine_build_params_t), p);
+}
 
-static const class_desc_t tnt_control_class = {
-    .build = &tnt_control_build,
-    .life = &tnt_control_life,
-    .name = "control",
-    .members = tnt_control_members,
-    .n_members = sizeof tnt_control_members / sizeof tnt_control_members[0],
-    .role = "display",
-    .doc = "Control, the on-board video, with its VRAM and the clock synthesiser on Cuda's I2C bus",
-};
-
-// Grand Central's DBDMA engine; the board attaches its memory port and its
-// interrupt.  No device ports yet: each datapath registers its port as it
-// lands; until then a channel's data commands stall honestly.
-static void *tnt_dbdma_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
+// The board's typed pointers to its chips, and its own decode: the ROM, the
+// bridges (config ports, buses with the cards of their slots, Grand
+// Central's config presence on Bandit 1's), and the rest of the Chaos
+// window, logged open bus.
+static void *tnt_board_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
-    (void)cfg;
-    return dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
-}
-static void tnt_dbdma_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    dbdma_delete(state);
-}
-static const object_build_ops_t tnt_dbdma_build = {.construct = tnt_dbdma_construct, .destroy = tnt_dbdma_destroy};
-
-// The on-board MACE (a mace_class object); the board wires its interrupt and
-// its channels.
-static void *tnt_mace_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
-    (void)params;
-    (void)cfg;
-    return mace_init();
-}
-static void tnt_mace_destroy(void *state, config_t *cfg) {
-    (void)cfg;
-    mace_delete(state);
-}
-static const object_build_ops_t tnt_mace_build = {.construct = tnt_mace_construct, .destroy = tnt_mace_destroy};
-
-// The SWIM3 with its DBDMA byte ring, the node's data the machine; the
-// board binds it to the drive and channel 1 (tnt_swim3_bind, tnt_swim3_init).
-static const object_life_t tnt_fdc_life = {.save = part_save_tnt_swim3, .load = part_load_tnt_swim3};
-static void *tnt_fdc_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
-    tnt_fdc_t *fdc = calloc(1, sizeof *fdc);
-    if (!fdc)
+    tnt_board_t *b = calloc(1, sizeof *b);
+    if (!b)
         return NULL;
-    object_set_data(self, cfg);
-    tnt_swim3_register_events(fdc, cfg->scheduler);
-    return fdc;
+    const tnt_board_desc_t *bd = tnt_board(cfg);
+    b->desc = bd;
+    b->hh = machine_built_child(cfg, self, "hammerhead");
+    b->plat = machine_built_child(cfg, self, "platinum");
+    int nb = 0;
+    if (bd->has_chaos)
+        b->bridge[nb++] = machine_built_child(cfg, self, "display_bridge");
+    for (int k = 0; k < bd->bandit_count; k++)
+        b->bridge[nb++] = machine_built_state(cfg, machine_indexed_entry(cfg, self, "pci_bridge", k));
+    b->gc = machine_built_child(cfg, self, "gc");
+    // Control: the node's where the board has one, else the clock synthesiser
+    // the board's own block carries
+    b->control = machine_built_child(cfg, machine_built_node(cfg, self, "display_bridge"), "display");
+    if (!b->control) {
+        b->control = &b->synth;
+        tnt_control_init_chip(&b->synth, cfg);
+    }
+
+    // ROM: 4 MB at $FFC00000 (a host claim, read-only).
+    uint8_t *rom = ram_native_pointer(cfg->memory_map, cfg->ram_size);
+    memory_claim_host(cfg->memory_map, TNT_ROM_BASE, cfg->machine->rom_size, rom, cfg->machine->rom_size, false, 1,
+                      "ROM");
+
+    // PCI: the bridges -- config ports, per-bridge bus with the cards its
+    // slots were built with, each bridge's own device-11 header and the PCI
+    // I/O windows.
+    tnt_bandit_init(b, cfg);
+
+    // The rest of the Chaos display-bus window, logged open bus until the
+    // Control model claims its apertures.
+    b->chaos_probe_interface.read_uint8 = chaos_probe_read8;
+    b->chaos_probe_interface.read_uint16 = chaos_probe_read16;
+    b->chaos_probe_interface.read_uint32 = chaos_probe_read32;
+    b->chaos_probe_interface.write_uint8 = chaos_probe_write8;
+    b->chaos_probe_interface.write_uint16 = chaos_probe_write16;
+    b->chaos_probe_interface.write_uint32 = chaos_probe_write32;
+    memory_map_add(cfg->memory_map, TNT_CHAOS_BASE, TNT_PCI_CFG_ADDR, "Chaos window", &b->chaos_probe_interface, b);
+    // Without Chaos (the Catalyst board) $F1000000 is Platinum's frame-buffer
+    // aperture instead, which it claims itself.
+    if (bd->has_chaos)
+        memory_map_add(cfg->memory_map, TNT_CHAOS_BASE + 0x01000000u, 0x01000000u, "Chaos window hi",
+                       &b->chaos_probe_interface, b);
+    return b;
 }
-static void tnt_fdc_destroy(void *state, config_t *cfg) {
-    scheduler_forget_source(cfg->scheduler, &((tnt_fdc_t *)state)->swim3);
+
+// The board's connections: the video chip's RAMDAC behind Grand Central and
+// its retrace line into it; Control on the card the VCI slot seats (the
+// BUILTIN video entry, or the 9500's stand-in) -- VRAM, display and the BAR
+// backings; then the PCI memory windows, $90000000 going to Chaos or to
+// Bandit 2 depending on whether the VCI bus seated anything.
+static void tnt_board_connect(struct object *self, config_t *cfg) {
+    tnt_board_t *b = machine_built_state(cfg, self);
+    b->control->gc = b->gc;
+    b->gc->control = b->control;
+    if (b->plat) {
+        b->plat->gc = b->gc;
+        b->gc->dac = &tnt_platinum_dac;
+        b->gc->dac_chip = b->plat;
+    } else {
+        b->gc->dac = &tnt_control_dac;
+        b->gc->dac_chip = b->control;
+    }
+    pci_device_t *card = tnt_control_card(cfg);
+    if (card && tnt_control_start(b->control, card) != 0) {
+        machine_build_fail("Control's VRAM could not be allocated");
+        return;
+    }
+    tnt_bandit_claim_memory(b);
+}
+
+static void tnt_board_destroy(void *state, config_t *cfg) {
+    (void)cfg;
     free(state);
 }
-static const object_build_ops_t tnt_fdc_build = {.construct = tnt_fdc_construct, .destroy = tnt_fdc_destroy};
-static const class_desc_t tnt_fdc_class = {
-    .build = &tnt_fdc_build,
-    .life = &tnt_fdc_life,
-    .name = "grand_central_swim3",
-    .role = "floppy_fdc",
-    .doc = "The SWIM3 floppy controller, on Grand Central's DBDMA channel 1",
+
+static const object_build_ops_t tnt_board_build = {.children = tnt_board_children,
+                                                   .construct = tnt_board_construct,
+                                                   .connect = tnt_board_connect,
+                                                   .destroy = tnt_board_destroy};
+
+static const class_desc_t tnt_board_class = {
+    .name = "tnt_board",
+    .doc = "The TNT board: its memory controller, its bridges and the I/O controller behind the first",
 };
 
-// Place the chips the shared code made under Grand Central, in the tree's order.
-static void tnt_place_nodes(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    struct object *gc = st->gc_object;
-    machine_node_move(via_object(st->core.via1), gc, NULL);
-    machine_node_move(cuda_object(st->cuda), gc, NULL);
-    machine_node_move(rtc_object(st->core.rtc), gc, NULL);
-    machine_node_move(scc_object(st->core.scc), gc, NULL);
-    machine_node_move(floppy_object(st->floppy), gc, NULL);
+// The boards with no Control node (the Network Servers, the 7200): only
+// Control's clock synthesiser is live there (Cuda hands it every I2C write),
+// and the board's block carries it.
+static void board_synth_save(void *self, checkpoint_t *cp) {
+    tnt_control_save(&((tnt_board_t *)self)->synth, cp);
 }
+static void board_synth_load(void *self, checkpoint_t *cp) {
+    tnt_control_load(&((tnt_board_t *)self)->synth, cp);
+}
+static const object_life_t tnt_board_synth_life = {.save = board_synth_save, .load = board_synth_load};
+static const class_desc_t tnt_board_control_class = {
+    .life = &tnt_board_synth_life,
+    .name = "tnt_board_control",
+    .doc = "The TNT board: its memory controller, its bridges, the I/O controller behind the first, and Control's "
+           "clock synthesiser",
+};
+
+tnt_board_t *tnt_board_of(config_t *cfg) {
+    return machine_built_child(cfg, machine_object(), "board");
+}
+
+// ============================================================
+// The family
+// ============================================================
 
 // CPI 2: a real 601/604 under Mac OS sustains well under one instruction per
 // clock (cache misses, the 68k emulator's dispatch); CPI 1 over-modeled the
@@ -839,348 +317,163 @@ static void tnt_place_nodes(config_t *cfg) {
 //
 // AppleTalk rides the SCC's LocalTalk channel.  LocalTalk is the only
 // AppleTalk path these machines have here: the MACE (tnt_mace.c) has no cable
-// bound, so there is no EtherTalk to prefer.  NOTE: the stack has only ever
-// been exercised against a Mac Plus guest (tests/integration/appletalk-*), so
-// this wires the family up rather than proving it.
+// bound, so there is no EtherTalk to prefer.
 //
 // VIA1: one real 6522 behind the Grand Central decode, byte-wide on $200
-// centres.  Timer clock: 783.36 kHz is the classic rate and the starting
-// assumption -- the actual TNT VIA input clock is pinned at the ladder's
-// tick-rate rung (T8).
+// centres.  Timer clock: 783.36 kHz is the classic rate (the ladder's
+// tick-rate rung T8).
 static const ppc_lowspeed_opts_t tnt_lowspeed = {
-    .scc_irq = tnt_scc_irq,
+    .scc_irq = tnt_gc_scc_irq,
     .scc_rtxc_hz = 3672000,
-    .via1_irq = tnt_via1_irq,
+    .via1_irq = tnt_gc_via1_irq,
 };
 
 // The machine's objects, in the order they are built (machine_build.h): the
-// PowerPC core (its I/O cells end up under Grand Central), the board with
-// its bridges (Chaos where there is one, machine.board.display_bridge; the
-// Bandits, machine.board.pci_bridge[k]) and its memory controller, Grand
-// Central behind the first Bandit with its store, its DBDMA engine, the
-// SuperDrive and its SWIM3, the MACE on the Macintosh boards, and the
-// Network Servers' GBUS island and front-panel LCD.
+// PowerPC core (its I/O cells end up under Grand Central), the board with its
+// chips, the SCSI bus a card in a socket brings, and the Network Servers'
+// two fast/wide buses, driven by the 53C825A PCI controllers
+// (tnt_fwscsi_attach): `scsi` is channel 0 (Open Firmware's `scsi-int`, bays
+// 0-3, the `disk0`..`disk3` aliases), so hd= / cd= and every consumer of
+// machine.scsi land where the boot disk goes; channel 1 (`scsi-int2`, bays
+// 4-6 plus the 700's two rear drives) is `scsi2`.
 static void tnt_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const tnt_board_desc_t *bd = (const tnt_board_desc_t *)p->profile->board;
     ppc_core_children(e, p, TNT_CPI, "board.pci_bridge[0].gc");
     bool control_node = bd->has_chaos && bd->kind == TNT_BOARD_MAC;
-    object_emit_with(e, "board", control_node ? &tnt_board_class : &tnt_board_control_class, &machine_board_build_ops,
-                     0, NULL);
-    bool plat = bd->mc == &tnt_platinum_mc;
-    object_emit_child_at(e, "board", plat ? "platinum" : "hammerhead",
-                         plat ? &tnt_platinum_class : &tnt_hammerhead_class, NULL);
-    if (bd->has_chaos)
-        object_emit_child_at(e, "board", "display_bridge", &tnt_chaos_class, NULL);
-    if (control_node)
-        object_emit_child_at(e, "board.display_bridge", "display", &tnt_control_class, NULL);
-    for (int k = 0; k < bd->bandit_count; k++)
-        object_emit_entry_at(e, "board", "pci_bridge", k, &tnt_bandit_class, NULL, 0, NULL);
-    // The PCI slots, under the bridges that decode them, each with the card
-    // its seat names: pci_bridge[k] for Bandit k+1, the display bridge the VCI
-    // bus
-    if (bd->has_chaos)
-        pci_emit_slots(e, "board.display_bridge", TNT_PCI_BUS_VCI, p->profile->pci_slots, p->opts);
-    for (int k = 0; k < bd->bandit_count; k++) {
-        char place[32];
-        snprintf(place, sizeof place, "board.pci_bridge[%d]", k);
-        pci_emit_slots(e, place, k == 0 ? TNT_PCI_BUS_1 : TNT_PCI_BUS_2, p->profile->pci_slots, p->opts);
-    }
-    // The SCSI bus a card in a socket brings
+    object_emit_with(e, "board", control_node ? &tnt_board_class : &tnt_board_control_class, &tnt_board_build,
+                     sizeof(machine_build_params_t), p);
     machine_card_scsi_bus_children(e, p);
-    const char *gc = "board.pci_bridge[0].gc";
-    object_emit_child_at(e, "board.pci_bridge[0]", "gc", &tnt_gc_class, NULL);
-    // A new Macintosh board's store holds its firmware's format; the Network
-    // Server's starts blank (tnt_nvram_clear)
-    object_emit_child_at(e, gc, "nvram", &nvram8k_class,
-                         &(nvram8k_params_t){.defaults = &of_nvram_defaults_tnt, .blank = bd->kind != TNT_BOARD_MAC});
-    object_emit_with_at(e, gc, "dma", &dbdma_class, &tnt_dbdma_build, 0, NULL); // eleven channels
-    // The internal SuperDrive behind SWIM3: the shared floppy module owns the
-    // drive and media, the shared SWIM3 model the chip.  No memory map of its
-    // own: the island decodes it.
-    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
-    object_emit_with_at(e, gc, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM3),
-                        floppy_class_for(FLOPPY_TYPE_SWIM3)->build, sizeof(floppy_params_t),
-                        &(floppy_params_t){.type = FLOPPY_TYPE_SWIM3, .n_drives = drives});
-    object_emit_child_at(e, "board.pci_bridge[0].gc.floppy", "fdc", &tnt_fdc_class, NULL);
-    if (bd->has_gbus) {
-        object_emit_child_at(e, gc, "gbus", &tnt_gbus_class, NULL);
-        object_emit_child_at(e, gc, "lcd", &tnt_lcd_class, NULL);
-    } else {
-        object_emit_with_at(e, gc, "ethernet", &mace_class, &tnt_mace_build, 0, NULL);
+    if (bd->kind != TNT_BOARD_MAC) {
+        object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                         &(machine_scsi_params_t){0});
+        object_emit_with(e, "scsi2", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                         &(machine_scsi_params_t){0});
     }
-    // The AWACS sound face on channel 8 (Open Firmware's beep is the first
-    // exerciser, long before the 68k chime)
-    object_emit_with_at(e, gc, "sound", sound_class_named("davbus"), &tnt_awacs_build_ops, 0, NULL);
-    // SCSI.  The 53C94 in Curio (25 MHz, the OF clock-frequency; Grand
-    // Central DBDMA channel 0 is its bus master) and, on the Macintosh boards
-    // with one, MESH.  hd= media land on `scsi`: the MESH internal bus where
-    // there is one (boot disks are internal on the real machines), and the
-    // 53C94 drives `scsi2`, the internal CD-ROM drive and the external DB-25
-    // chain ("a SCSI bus for external SCSI devices and for the internal
-    // CD-ROM drive", Power Macintosh 7500/8500 Developer Note, S3).  The
-    // Catalyst board (7200) has no MESH and so one bus: the 53C94 drives
-    // `scsi` itself ("One bus, 5 MB per sec. transfer rates for internal and
-    // external SCSI devices", Power Macintosh 7200 Developer Note, Table
-    // 1-1).
-    if (bd->kind == TNT_BOARD_MAC) {
-        object_emit_entry_at(e, gc, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                             &(machine_scsi_params_t){.bus_id = bd->has_mesh ? "scsi2" : "scsi",
-                                                      .ncr53c96_hz = 25000000,
-                                                      .bus_master = true});
-        if (bd->has_mesh)
-            object_emit_entry_at(e, gc, "scsi", 1, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                                 &(machine_scsi_params_t){.bus_id = "scsi", .mesh = true});
-        return;
-    }
-    // The Network Servers carry TWO fast/wide buses, driven by the 53C825A
-    // PCI controllers (tnt_fwscsi_attach): `scsi` is channel 0 (Open
-    // Firmware's `scsi-int`, bays 0-3, the `disk0`..`disk3` aliases), so
-    // hd= / cd= and every consumer of machine.scsi land where the boot disk
-    // goes; channel 1 (`scsi-int2`, bays 4-6 plus the 700's two rear drives)
-    // is `scsi2`.  Their 53C94 drives an empty bus of its own (`curio`, no
-    // bays): every select times out, the empty-chain presentation.
-    object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                     &(machine_scsi_params_t){0});
-    object_emit_with(e, "scsi2", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                     &(machine_scsi_params_t){0});
-    object_emit_entry_at(
-        e, gc, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-        &(machine_scsi_params_t){.bus_id = "curio", .ncr53c96_hz = 25000000, .bus_master = true}); // DBDMA channel 0
 }
 
+// The core's straps (no 68k MMU owns this machine's page table; the 601's
+// RTC input keeps the PDM 7.8336 MHz, the 604's timebase/DEC tick at a
+// quarter of the bus clock, Motorola MPC604UM/AD S1.3.2.2), and its
+// low-speed cells and the floppy placed under Grand Central in the tree's
+// order.  The family's state is its board.
 static void *tnt_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
-    tnt_state_t *st = calloc(1, sizeof(*st));
-    if (!st) {
-        LOG(0, "Error: out of memory allocating the machine state for %s", cfg->machine->name);
-        return NULL;
-    }
-    cfg->machine_context = st;
     const tnt_board_desc_t *bd = tnt_board(cfg);
-    // The board's chips (tnt.h): Hammerhead and Control unless it names others.
-    st->mc = bd->mc ? bd->mc : &tnt_hammerhead_mc;
-    st->video = bd->video ? bd->video : &tnt_control_video;
-    struct object *board = machine_built_node(cfg, self, "board");
-    tnt_mc_state_t *mcs = machine_built_child(cfg, self, st->mc == &tnt_platinum_mc ? "platinum" : "hammerhead");
-    st->hh = &mcs->hh;
-    st->plat = &mcs->plat;
-    int nb = 0;
-    if (bd->has_chaos)
-        st->bridge[nb++] = machine_built_child(cfg, self, "display_bridge");
-    for (int k = 0; k < bd->bandit_count; k++)
-        st->bridge[nb++] = machine_built_state(cfg, machine_indexed_entry(cfg, board, "pci_bridge", k));
-    st->gc = machine_built_child(cfg, self, "gc");
-    st->gc_object = machine_built_node(cfg, self, "gc");
-    // Grand Central sits behind the first Bandit
-    machine_node_move(st->gc_object, machine_indexed_entry(cfg, board, "pci_bridge", 0), NULL);
-    st->nvram_object = machine_built_node(cfg, self, "nvram");
-    st->gc->nvram = ((nvram8k_t *)machine_built_child(cfg, self, "nvram"))->bytes;
-    st->dbdma = machine_built_child(cfg, self, "dma");
-    st->floppy = machine_built_child(cfg, self, "floppy");
-    st->fdc = machine_built_child(cfg, self, "fdc");
-    st->mace = machine_built_child(cfg, self, "ethernet");
-    st->gbus = machine_built_child(cfg, self, "gbus");
-    st->lcd = machine_built_child(cfg, self, "lcd");
-    st->board_object = machine_built_node(cfg, self, "gbus");
-    st->lcd_object = machine_built_node(cfg, self, "lcd");
-    st->snd = machine_built_child(cfg, self, "sound");
-    struct object *gc_node = st->gc_object;
-    st->scsi96 = scsi_controller(machine_built_state(cfg, machine_indexed_entry(cfg, gc_node, "scsi", 0)));
-    if (bd->kind == TNT_BOARD_MAC) {
-        st->mesh = scsi_controller(machine_built_state(cfg, machine_indexed_entry(cfg, gc_node, "scsi", 1)));
-    } else {
-        st->fw_bus[0] = machine_built_child(cfg, self, "scsi");
-        st->fw_bus[1] = machine_built_child(cfg, self, "scsi2");
-    }
-    // No 68k MMU owns this machine's page table, so host-backed regions
-    // that core code registers on the bus map are filled through our filler.
-    // Time: the 601's RTC input keeps the PDM 7.8336 MHz assumption until
-    // ladder rung T2 proves otherwise; the 604's timebase/DEC tick at a
-    // quarter of the bus clock (Motorola, MPC604UM/AD, S1.3.2.2).
-    const int cpu_model = cfg->machine->cpu_model;
-    const ppc_core_opts_t core = {
+    const ppc_core_opts_t core_opts = {
         .cpi = TNT_CPI,
-        .tb_hz = (cpu_model == CPU_MODEL_PPC601) ? 7833600u : bd->bus_hz / 4u,
+        .tb_hz = (cfg->machine->cpu_model == CPU_MODEL_PPC601) ? 7833600u : bd->bus_hz / 4u,
     };
-    ppc_core_construct(cfg, self, &core, &tnt_lowspeed, &st->core);
-
-    // The behavioral Cuda (firmware 2.37 -- the same 341S0788 part as the AV
-    // and PDM machines) on the VIA1 shift register + PB3/4/5.  Control's
-    // pixel-clock synthesiser hangs off its I2C bus (device $50): the video
-    // driver programs it with three RdWrIIC packets per mode-set, and the
-    // retrace period derives from what it wrote.
-    st->cuda = st->core.cuda;
-    cuda_attach_i2c_write(st->cuda, tnt_control_i2c_write, cfg);
-
-    // The DBDMA engine behind the island's +$8000 channel windows, the
-    // floppy on channel 1, the ESCC's ports and the MACE's.
-    static const dma_mem_port_t dbdma_port = {
-        .read = tnt_dbdma_mem_read1,
-        .write = tnt_dbdma_mem_write1,
-        .read_block = tnt_dbdma_mem_read,
-        .write_block = tnt_dbdma_mem_write,
-    };
-    dma_mem_port_t port = dbdma_port;
-    port.ctx = cfg;
-    *dbdma_mem(st->dbdma) = port;
-    if (st->video->register_events)
-        st->video->register_events(cfg);
-
-    // Board state + memory map.  Hammerhead's register file is powered on
-    // on every board: it is in the memory controller's block whatever the
-    // controller.
-    tnt_hh_init(cfg);
-    tnt_gc_init(cfg);
-    tnt_gc_io_bind(cfg); // the island byte decode; construction only, not on reset
-    // The Network Server's GBUS island -- powered on before the memory
-    // layout so the LCD is answering from the very first POST write.  That
-    // ordering is the whole point of it: POST establishes its LCD path
-    // before it sizes DRAM, so the panel is the only narrator during the
-    // phase most likely to break.
-    if (bd->has_gbus) {
-        tnt_gbus_init(cfg);
-        tnt_lcd_reset(cfg);
-    }
-    if (tnt_memory_layout(cfg) != 0)
-        return NULL;
-
-    // Control, where the VCI slot seats it (the BUILTIN video entry, or the
-    // 9500's stand-in): its card joins the board's state -- VRAM, display
-    // and the BAR backings.
-    pci_device_t *control = tnt_control_card(cfg);
-    if (control && tnt_control_start(cfg, control) != 0) {
-        machine_build_fail("Control's VRAM could not be allocated");
-        return NULL;
-    }
-
-    // The PCI memory windows: $90000000 goes to Chaos or to Bandit 2
-    // depending on whether the VCI bus seated anything.
-    tnt_bandit_claim_memory(cfg);
-
-    tnt_place_nodes(cfg);
-
-    // Finish: the debugger.
+    ppc_core_t core;
+    ppc_core_construct(cfg, self, &core_opts, &tnt_lowspeed, &core);
+    tnt_board_t *b = machine_built_child(cfg, self, "board");
+    struct object *gc = machine_built_node(cfg, machine_built_node(cfg, self, "board"), "gc");
+    machine_node_move(via_object(core.via1), gc, NULL);
+    machine_node_move(cuda_object(core.cuda), gc, NULL);
+    machine_node_move(rtc_object(core.rtc), gc, NULL);
+    machine_node_move(scc_object(core.scc), gc, NULL);
+    machine_node_move(floppy_object(b->gc->floppy), gc, NULL);
     cfg->debugger = debug_init();
-    return st;
+    return b;
 }
 
-// The board's connections: the 53C94's and MESH's interrupts, MESH's DBDMA
-// kicks and its channel-10 port, the 53C94's pseudo-DMA port on channel 0,
-// the DBDMA engine's interrupts, the floppy on channel 1, the ESCC's ports,
-// the MACE's and the AWACS cell's channels 8 and 9; the core's.
-static void tnt_connect(struct object *self, config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    line_connect(scsi_53c96_irq_line(st->scsi96), tnt_scsi96_irq, cfg, NULL);
-    if (st->mesh) {
-        line_connect(mesh_irq_line(st->mesh), tnt_mesh_irq, cfg, NULL);
-        pulse_connect(mesh_dbdma_kick(st->mesh), tnt_mesh_dbdma_kick, cfg);
-        pulse_connect(mesh_dbdma_status_kick(st->mesh), tnt_mesh_dbdma_status, cfg);
-        dbdma_port_t mesh_port = {
-            .out = mesh_port_out,
-            .in = mesh_port_in,
-            .s_bits = mesh_dbdma_s_bits,
-            // MESH pops straight off the SCSI bus, so it never returns
-            // short and the channel would run a whole transfer inside one
-            // register store; the burst makes it yield and MESH's own pump
-            // kicks it back on the bus's cadence.
-            .burst = MESH_DMA_BURST,
-            .ctx = st->mesh,
-        };
-        *dbdma_chan_port(st->dbdma, 10) = mesh_port;
+// Hand each fast/wide controller the bus it drives.  The two 53C825As are the
+// cards of built-in slots (8 and 9 in the Network Server profiles).  Channel
+// 0 gets machine.scsi -- the bus every existing consumer knows -- and channel
+// 1 gets machine.scsi2.  A Macintosh board seats neither card and this does
+// nothing.
+static void tnt_fwscsi_attach(config_t *cfg, struct object *self) {
+    struct scsi *bus[2] = {machine_built_child(cfg, self, "scsi"), machine_built_child(cfg, self, "scsi2")};
+    for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
+        // A 53C825A card in a socket brings its own bus (machine_card_scsi_buses).
+        if (d->kind == PCI_SLOT_SOCKET)
+            continue;
+        sym53c8xx_t *chip = sym53c8xx_from_device(pci_slot_device(cfg, d->slot));
+        if (!chip)
+            continue;
+        if (chip->channel < 0 || chip->channel > 1) {
+            LOG(0, "53C825A in slot %d declares channel %d, which no bus serves", d->slot, chip->channel);
+            continue;
+        }
+        sym53c8xx_attach_bus(chip, bus[chip->channel]);
+        consistency_add_check(cfg, sym53c8xx_queue_consistent, chip, "53C825A start/select-timeout vs the queue");
+        LOG(1, "fast/wide channel %d bound to %s", chip->channel, chip->channel ? "machine.scsi2" : "machine.scsi");
     }
-    // MESH is a Macintosh-only cell.  The Network Servers deleted it — two
-    // 53C825A PCI controllers carry the internal fast/wide buses instead —
-    // so the board flag gates construction, the island decode
-    // (grand_central.c) and DBDMA channel 10, which simply goes unused
-    // there along with TNT_INT_MESH.
-    tnt_scsi0_port_init(cfg); // DBDMA ch-0 port (53C94 pdma)
-    pulse_connect(dbdma_irq(st->dbdma), tnt_dbdma_irq, cfg);
-    tnt_swim3_bind(cfg);
-    tnt_swim3_init(cfg);
-    tnt_scc_dma_init(cfg);
-    if (st->mace)
-        tnt_mace_init(cfg);
-    tnt_awacs_connect(cfg);
+}
 
-    ppc_core_connect(cfg, &st->core, &tnt_lowspeed, cfg);
-    consistency_add_check(cfg, tnt_gc_irq_consistent, cfg, "Grand Central -> CPU external interrupt");
+// The core's cells into Grand Central (its island rows, the ESCC's DBDMA
+// ports, the interrupts), the Cuda on VIA1 with Control's pixel-clock
+// synthesiser on its I2C bus (device $50: the video driver programs it with
+// three RdWrIIC packets per mode-set, and the retrace period derives from
+// what it wrote), the serial side, and the SCSI buses of the 53C825As.
+static void tnt_connect(struct object *self, config_t *cfg) {
+    tnt_board_t *b = tnt_board_of(cfg);
+    ppc_core_t core;
+    ppc_core_cells(cfg, self, &core);
+    cuda_attach_i2c_write(core.cuda, tnt_control_i2c_write, b->control);
+    tnt_gc_take_core(b->gc, &core, cfg->machine->id);
+    ppc_core_connect(cfg, &core, &tnt_lowspeed, b->gc);
     // Each 53C825A its bus: the Network Servers' two soldered ones the
     // board's, a card in a socket the one declared beside it.
-    tnt_fwscsi_attach(cfg);
+    tnt_fwscsi_attach(cfg, self);
     machine_card_scsi_buses_connect(cfg, self);
 }
 
-// The family's state goes after its teardown (tnt_teardown)
-static void tnt_destroy(void *state, config_t *cfg) {
-    if (cfg->machine_context == state)
-        cfg->machine_context = NULL;
-    free(state);
-}
-
 static const object_build_ops_t tnt_build = {
-    .children = tnt_children, .construct = tnt_construct, .connect = tnt_connect, .destroy = tnt_destroy};
+    .children = tnt_children, .construct = tnt_construct, .connect = tnt_connect};
 
 // A power cycle's power-on-only half (machine_profile.h): Cuda stays
 // powered, but the host side of its VIA1 handshake went down under it.
 static void tnt_power_on(config_t *cfg) {
-    cuda_host_power_cycle(tnt_st(cfg)->cuda);
+    cuda_host_power_cycle(tnt_board_of(cfg)->gc->core.cuda);
 }
 
 static void tnt_bus_reset(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
+    tnt_board_t *b = tnt_board_of(cfg);
+    tnt_gc_t *gc = b->gc;
     // Chipset registers to their power-on state.  The CPU going back to
     // $FFF00100 is the CPU half and belongs to level 2
     // (system_machine_reset); see the PDM twin.  NVRAM survives — it is
     // non-volatile, and POST's log plus the Open Firmware environment must
     // persist across restarts (warm-restart semantics proper are observed at
     // the ladder).
-    tnt_hh_init(cfg);
-    if (st->mc->reset)
-        st->mc->reset(cfg);
-    tnt_gc_init(cfg);
-    dbdma_reset(st->dbdma);
+    if (b->hh)
+        tnt_hh_reset(b->hh);
+    else
+        tnt_plat_reset(b->plat);
+    tnt_gc_reset(gc);
+    dbdma_reset(gc->dbdma);
     // The floppy CONTROLLER behind Grand Central +$15000.  the floppy object (the
     // drive and its media) is reset by the shared chain; the SWIM3 was the
     // one controller in the tree that survived a reset.
-    swim3_reset(&st->fdc->swim3);
-    if (!tnt_board(cfg)->has_gbus)
-        tnt_mace_reset(cfg);
-    tnt_awacs_reset(cfg);
-    if (st->video->reset)
-        st->video->reset(cfg);
-    if (tnt_board(cfg)->has_mesh)
-        mesh_reset(st->mesh);
-    if (tnt_board(cfg)->has_gbus) {
-        tnt_gbus_reset(cfg);
-        tnt_lcd_reset(cfg);
+    swim3_reset(&gc->fdc->swim3);
+    if (gc->mace)
+        tnt_mace_reset(gc);
+    tnt_awacs_reset(gc->snd);
+    if (!b->plat)
+        tnt_control_reset(b->control);
+    if (gc->mesh)
+        mesh_reset(gc->mesh);
+    if (gc->gbus) {
+        tnt_gbus_reset(gc->gbus);
+        tnt_lcd_reset(gc->lcd);
     }
-    if (st->scsi96)
-        scsi_53c96_reset(st->scsi96);
-    scc_reset(st->core.scc);
+    scsi_53c96_reset(gc->scsi96);
+    scc_reset(gc->core.scc);
     // The bridges first, and not by zeroing mode_select: BANDIT_BIG_ENDIAN
     // SET is big-endian, so a zeroed register is one with its byte lanes
     // REVERSED (little-endian, for Windows NT), and every reset would leave
     // the Mac OS half of the machine talking to its PCI devices backwards.
     // tnt_bandit_reset puts each bridge back to big-endian and re-applies the
     // lane mapping to its bus.
-    tnt_bandit_reset(cfg);
+    tnt_bandit_reset(b);
     // PCI RST# (every seated device's header back to power-on, dropping the
     // assigned BARs and with them the decode), NuBus and SCSI -- the shared
     // fan-out, since they are all on the one net -- and the bridges' own
     // devices.
     system_reset_common_devices(cfg);
-    tnt_bandit_bus_reset(cfg);
-    tnt_gc_recompute(cfg);
-}
-
-// What the engine did not build, before it destroys what it did.
-static void tnt_teardown(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    // The slots and their cards are the engine's; Control's VRAM and display
-    // buffers are the board's (its video teardown).
-    if (st && st->video->teardown)
-        st->video->teardown(cfg);
+    tnt_bandit_bus_reset(b);
+    tnt_gc_recompute(gc);
 }
 
 // Frame tick (scheduler-paced, one per VBL frame-unit): the 60.15 Hz
@@ -1194,8 +487,12 @@ static void tnt_teardown(config_t *cfg) {
 // Also: media insertion polling and the display's re-upload mark (guest
 // CPU writes into VRAM bypass the renderer).
 static void tnt_trigger_vbl(config_t *cfg) {
-    via_pulse_c(tnt_st(cfg)->core.via1, 0, 0); // VBL: CA1 low then high
-    tnt_st(cfg)->video->host_vbl(cfg);
+    tnt_board_t *b = tnt_board_of(cfg);
+    via_pulse_c(b->gc->core.via1, 0, 0); // VBL: CA1 low then high
+    if (b->plat)
+        tnt_plat_host_vbl(b->plat);
+    else
+        tnt_control_host_vbl(b->control);
     tnt_bandit_tick_vbl(cfg);
 }
 
@@ -1210,7 +507,7 @@ static void tnt_pci_slot_irq(config_t *cfg, int slot, bool active) {
         LOG(1, "PCI slot %d asserted an interrupt but declares no line", slot);
         return;
     }
-    tnt_gc_set_source(cfg, d->int_line, active);
+    tnt_gc_set_source(tnt_board_of(cfg)->gc, d->int_line, active);
 }
 
 // Floppy: the one internal SuperDrive behind SWIM3 (swim3.c).  Drive 1 is
@@ -1552,25 +849,22 @@ const pci_slot_decl_t ans_pci_slots[] = {
 // The seeding step: Mac OS keeps its PRAM in the NVRAM's XPRAM partition
 // here, not in Cuda, so the SysParam and startup-device records go there.
 static void tnt_seed(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    if (!st)
-        return;
-    mac_seed_of_nvram(st->gc->nvram, cfg, &of_nvram_defaults_tnt);
-    mac_seed_of_config_vars(st->gc->nvram, cfg); // last: its boot-device wins
+    tnt_gc_t *gc = tnt_board_of(cfg)->gc;
+    mac_seed_of_nvram(gc->nvram, cfg, &of_nvram_defaults_tnt);
+    mac_seed_of_config_vars(gc->nvram, cfg); // last: its boot-device wins
 }
 
 // substrate.display: Platinum's raster on the Catalyst board, which is no
 // slot device; every other board's built-in video is a PCI device (Control).
 static display_t *tnt_display(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    return (st && st->video->display) ? st->video->display(cfg) : NULL;
+    tnt_platinum_t *p = tnt_board_of(cfg)->plat;
+    return p ? tnt_plat_display(p) : NULL;
 }
 
 const machine_substrate_t tnt_substrate = {
     .build = &tnt_build,
     .bus_reset = tnt_bus_reset,
     .power_on = tnt_power_on,
-    .teardown = tnt_teardown,
     .seed = tnt_seed,
     .pci_slot_irq = tnt_pci_slot_irq,
     .trigger_vbl = tnt_trigger_vbl,

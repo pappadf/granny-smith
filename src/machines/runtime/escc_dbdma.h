@@ -52,12 +52,13 @@ typedef struct escc_dbdma_port {
     unsigned ch; // 0 = A, 1 = B
 } escc_dbdma_port_t;
 
-// The ESCC's DBDMA wiring.  Rebuilt by escc_dbdma_init at construction;
-// not checkpointed.  Its address is the ports' context, so it lives in the
-// family state for the machine's lifetime.
+// The ESCC's DBDMA wiring.  Made by escc_dbdma_init when the I/O controller
+// is handed the ESCC (connect); not checkpointed.  Its address is the
+// ports' context, so it lives in the I/O controller's object for the
+// machine's lifetime.
 typedef struct escc_dbdma {
     struct scc *scc; // the ESCC cell
-    struct dbdma *dbdma; // NULL until init: the aperture then kicks nothing
+    struct dbdma *dbdma; // the I/O controller's DBDMA engine
     int tx_base; // channel A transmit; B is tx_base + 2
     int rx_base; // channel A receive; B is rx_base + 2
     escc_dbdma_port_t port[2];

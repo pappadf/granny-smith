@@ -121,7 +121,7 @@ pixel_format_t tnt_fb_format(uint8_t ctrl) {
 // one lookup per channel (display_t.dac_lut) -- MkLinux's console draws
 // palette indexes into 32 bpp pixels and relies on that expansion, and
 // dropping the table there rendered it near-black (#147).
-void tnt_fb_refresh_clut(tnt_state_t *st, const tnt_dac_pal_t *pal, uint8_t ctrl) {
+void tnt_fb_refresh_clut(tnt_fb_t *fb, const tnt_dac_pal_t *pal, uint8_t ctrl) {
     uint32_t bpp = tnt_fb_bpp(ctrl);
     if (bpp > 8) {
         // At 16 bpp the RAMDAC indexes its table with each channel's 5-bit
@@ -132,26 +132,26 @@ void tnt_fb_refresh_clut(tnt_state_t *st, const tnt_dac_pal_t *pal, uint8_t ctrl
         uint32_t shift = bpp == 16 ? 3u : 0u;
         for (uint32_t i = 0; i < 256; i++)
             for (int c = 0; c < 3; c++)
-                st->dac_view[c][i] = pal->clut[i >> shift][c];
-        st->display.clut = NULL;
-        st->display.clut_len = 0;
-        st->display.dac_lut = st->dac_view;
-        st->display.response_dirty = true;
+                fb->dac_view[c][i] = pal->clut[i >> shift][c];
+        fb->display.clut = NULL;
+        fb->display.clut_len = 0;
+        fb->display.dac_lut = fb->dac_view;
+        fb->display.response_dirty = true;
         return;
     }
-    if (st->display.dac_lut) {
-        st->display.dac_lut = NULL;
-        st->display.response_dirty = true;
+    if (fb->display.dac_lut) {
+        fb->display.dac_lut = NULL;
+        fb->display.response_dirty = true;
     }
     for (uint32_t i = 0; i < 256; i++) {
-        st->clut_view[i].r = pal->clut[i][0];
-        st->clut_view[i].g = pal->clut[i][1];
-        st->clut_view[i].b = pal->clut[i][2];
-        st->clut_view[i].a = 255;
+        fb->clut_view[i].r = pal->clut[i][0];
+        fb->clut_view[i].g = pal->clut[i][1];
+        fb->clut_view[i].b = pal->clut[i][2];
+        fb->clut_view[i].a = 255;
     }
-    st->display.clut = st->clut_view;
-    st->display.clut_len = 256;
-    st->display.clut_dirty = true;
+    fb->display.clut = fb->clut_view;
+    fb->display.clut_len = 256;
+    fb->display.clut_dirty = true;
 }
 
 // ============================================================
@@ -173,18 +173,18 @@ static uint8_t clut_match(const tnt_dac_pal_t *pal, const uint8_t *rgb) {
     return (uint8_t)best;
 }
 
-void tnt_fb_compose(tnt_state_t *st, const tnt_dac_pal_t *pal, uint8_t ctrl, uint32_t cursor_x, uint64_t base,
+void tnt_fb_compose(tnt_fb_t *fb, const tnt_dac_pal_t *pal, uint8_t ctrl, uint32_t cursor_x, uint64_t base,
                     uint32_t vram_size) {
-    if (!st->blank || !st->compose || !st->display.bits || st->display.bits == st->blank)
+    if (!fb->blank || !fb->compose || !fb->display.bits || fb->display.bits == fb->blank)
         return; // not built yet, or blanked: nothing to composite
     if (!(ctrl & TNT_DAC_CURSOR_ON))
         return; // cursor off: update() already points at live VRAM
     uint32_t bpx = tnt_fb_bpp(ctrl) / 8u;
-    uint32_t stride = st->display.stride, w = st->display.width, h = st->display.height;
+    uint32_t stride = fb->display.stride, w = fb->display.width, h = fb->display.height;
     uint64_t span = (uint64_t)stride * h;
     if (base + span > vram_size)
         return;
-    memcpy(st->compose, st->vram + base, (size_t)span);
+    memcpy(fb->compose, fb->vram + base, (size_t)span);
     // The plane's row stride is the CURRENT pitch: every depth's mode line
     // programs a 32-byte row margin (640-wide: 2592/1312/672 at 32/16/8
     // bpp), and the plane rides in the 16 bytes before each row's pixel 0.
@@ -197,8 +197,8 @@ void tnt_fb_compose(tnt_state_t *st, const tnt_dac_pal_t *pal, uint8_t ctrl, uin
         uint64_t poff = base + (uint64_t)y * stride;
         if (poff < 16u || poff + 8u > vram_size)
             continue;
-        const uint8_t *row = st->vram + poff - 16u;
-        uint8_t *line = st->compose + (size_t)y * stride;
+        const uint8_t *row = fb->vram + poff - 16u;
+        uint8_t *line = fb->compose + (size_t)y * stride;
         for (uint32_t i = 0; i < 16u; i++) {
             uint8_t nib = (i & 1u) ? (row[i >> 1] & 0x0Fu) : (row[i >> 1] >> 4);
             if (!(nib & 0x8u))
@@ -229,7 +229,7 @@ void tnt_fb_compose(tnt_state_t *st, const tnt_dac_pal_t *pal, uint8_t ctrl, uin
             }
         }
     }
-    st->display.bits = st->compose;
+    fb->display.bits = fb->compose;
 }
 
 // ============================================================
@@ -243,11 +243,11 @@ uint64_t tnt_fb_period_ns(uint64_t htotal, uint64_t vtotal, uint64_t dot_hz) {
     return ns;
 }
 
-bool tnt_fb_scan_line(config_t *cfg, uint64_t frame_ns, uint32_t vtotal, uint32_t *line) {
-    uint64_t frame = cfg->machine->freq * frame_ns / 1000000000ull; // cycles per frame
+bool tnt_fb_scan_line(const tnt_fb_t *fb, uint64_t frame_ns, uint32_t vtotal, uint32_t *line) {
+    uint64_t frame = fb->cpu_hz * frame_ns / 1000000000ull; // cycles per frame
     if (!frame)
         return false; // a machine with no clock yet -- % 0 is undefined
-    *line = (uint32_t)((scheduler_cpu_cycles(cfg->scheduler) % frame) * vtotal / frame);
+    *line = (uint32_t)((scheduler_cpu_cycles(fb->sched) % frame) * vtotal / frame);
     return true;
 }
 
@@ -255,34 +255,33 @@ bool tnt_fb_scan_line(config_t *cfg, uint64_t frame_ns, uint32_t vtotal, uint32_
 // The host buffers and machine.video
 // ============================================================
 
-int tnt_fb_alloc(config_t *cfg, const char *chip) {
-    tnt_state_t *st = tnt_st(cfg);
-    st->vram = calloc(1, TNT_VRAM_SIZE);
-    st->blank = calloc(1, TNT_VRAM_SIZE);
-    st->compose = calloc(1, TNT_VRAM_SIZE);
-    if (!st->vram || !st->blank || !st->compose) {
+int tnt_fb_alloc(tnt_fb_t *fb, config_t *cfg, const char *chip) {
+    fb->sched = cfg->scheduler;
+    fb->cpu_hz = cfg->machine->freq;
+    fb->vram = calloc(1, TNT_VRAM_SIZE);
+    fb->blank = calloc(1, TNT_VRAM_SIZE);
+    fb->compose = calloc(1, TNT_VRAM_SIZE);
+    if (!fb->vram || !fb->blank || !fb->compose) {
         LOG(0, "Error: out of memory allocating %s's three %u-byte framebuffers", chip, (unsigned)TNT_VRAM_SIZE);
-        tnt_fb_free(cfg);
+        tnt_fb_free(fb);
         return -1;
     }
     return 0;
 }
 
-void tnt_fb_attach_node(config_t *cfg, display_t *(*resolve)(void *owner), uint64_t (*base)(void *owner),
+void tnt_fb_attach_node(tnt_fb_t *fb, display_t *(*resolve)(void *owner), uint64_t (*base)(void *owner), void *owner,
                         const char *label) {
-    tnt_state_t *st = tnt_st(cfg);
-    st->fb_node = (display_fb_node_t){.owner = cfg, .resolve = resolve, .base = base};
-    st->video_node = display_attach_video_node(&st->fb_node, label);
+    fb->fb_node = (display_fb_node_t){.owner = owner, .resolve = resolve, .base = base};
+    fb->video_node = display_attach_video_node(&fb->fb_node, label);
 }
 
-void tnt_fb_free(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    display_detach_video_node(st->video_node);
-    st->video_node = NULL;
-    free(st->vram);
-    st->vram = NULL;
-    free(st->blank);
-    st->blank = NULL;
-    free(st->compose);
-    st->compose = NULL;
+void tnt_fb_free(tnt_fb_t *fb) {
+    display_detach_video_node(fb->video_node);
+    fb->video_node = NULL;
+    free(fb->vram);
+    fb->vram = NULL;
+    free(fb->blank);
+    fb->blank = NULL;
+    free(fb->compose);
+    fb->compose = NULL;
 }

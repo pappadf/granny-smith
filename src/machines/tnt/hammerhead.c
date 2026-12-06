@@ -66,9 +66,12 @@
 #include "regfile.h"
 #include "tnt.h"
 
+#include "checkpoint.h"
 #include "log.h"
+#include "machine_build.h"
 #include "ppc.h" // r24 (the 68k PC) annotates the R1 access log
 
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -114,8 +117,8 @@ LOG_USE_CATEGORY_NAME("hammerhead");
 // decoded above.  A board with no L2 reads $00, which is what makes the
 // ROM's .L2DataCacheTest skip the whole test — the Macintosh boards' answer
 // and, until the Network Servers, the only one this model ever gave.
-static uint8_t hh_l2cfg_strap(config_t *cfg) {
-    switch (tnt_board(cfg)->l2_kb) {
+static uint8_t hh_l2cfg_strap(tnt_hammerhead_t *hh) {
+    switch (hh->desc->l2_kb) {
     case 256u:
         return 0x81u;
     case 512u:
@@ -127,8 +130,7 @@ static uint8_t hh_l2cfg_strap(config_t *cfg) {
     case 0u:
         return 0x00u; // no cache DIMM fitted
     default:
-        LOG(0, "board declares an L2 size of %u KB, which has no +$E0 size code; reporting no cache",
-            tnt_board(cfg)->l2_kb);
+        LOG(0, "board declares an L2 size of %u KB, which has no +$E0 size code; reporting no cache", hh->desc->l2_kb);
         return 0x00u;
     }
 }
@@ -137,9 +139,8 @@ static uint8_t hh_l2cfg_strap(config_t *cfg) {
 // slots in matched pairs): the largest power-of-two DIMM that fits half
 // the remainder, up to 64 MB, per pair -- 64 MB is 32+32 in slot pair 1,
 // 48 MB is 16+16 then 8+8, 512 MB fills all four pairs with 64+64.
-static void hh_bank_inventory(config_t *cfg) {
-    tnt_hammerhead_t *hh = tnt_st(cfg)->hh;
-    uint32_t rest = cfg->ram_size;
+static void hh_bank_inventory(tnt_hammerhead_t *hh) {
+    uint32_t ram = memory_ram_size(hh->map), rest = ram;
     uint32_t off = 0;
     for (unsigned pair = 0; pair < HH_DIMM_PAIRS && rest >= 0x200000u; pair++) {
         uint32_t half = rest / 2;
@@ -154,7 +155,7 @@ static void hh_bank_inventory(config_t *cfg) {
         rest -= 2 * dimm;
     }
     if (rest)
-        LOG(0, "RAM size $%X does not decompose into DIMM pairs; $%X unmapped", cfg->ram_size, rest);
+        LOG(0, "RAM size $%X does not decompose into DIMM pairs; $%X unmapped", ram, rest);
 }
 
 static uint32_t hh_bank_base(const tnt_hammerhead_t *hh, unsigned k) {
@@ -170,8 +171,7 @@ static uint32_t hh_bank_base(const tnt_hammerhead_t *hh, unsigned k) {
 // space reads nothing (0, which fails POST's pattern compare -- the "empty
 // banks must not echo" requirement the sizing loop depends on).
 static void hh_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    config_t *cfg = owner;
-    tnt_hammerhead_t *hh = tnt_st(cfg)->hh;
+    const tnt_hammerhead_t *hh = owner;
     uint32_t a = page << MEM_PAGE_SHIFT;
     uint8_t *host = NULL;
     for (unsigned k = 0; k < TNT_HH_BANKS; k++) {
@@ -201,7 +201,7 @@ static void hh_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_sid
         if (base + window > HH_DECODE_TOP)
             window = HH_DECODE_TOP - base;
         if (a - base < window)
-            host = ram_native_pointer(cfg->memory_map, 0) + hh->bank_host_off[k] + ((a - base) % size);
+            host = ram_native_pointer(hh->map, 0) + hh->bank_host_off[k] + ((a - base) % size);
     }
     if (host)
         *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
@@ -211,14 +211,13 @@ static void hh_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_sid
 
 // A bank base moved (or the registers came back from a checkpoint): the
 // DRAM decode follows.
-static void tnt_hh_decode_changed(config_t *cfg) {
-    memory_decode_changed(cfg->memory_map, 0, HH_DECODE_TOP);
+static void tnt_hh_decode_changed(tnt_hammerhead_t *hh) {
+    memory_decode_changed(hh->map, 0, HH_DECODE_TOP);
 }
 
-void tnt_hh_init(config_t *cfg) {
-    tnt_hammerhead_t *hh = tnt_st(cfg)->hh;
-    memset(hh, 0, sizeof(*hh));
-    hh_bank_inventory(cfg);
+void tnt_hh_reset(tnt_hammerhead_t *hh) {
+    memset(hh, 0, offsetof(tnt_hammerhead_t, desc));
+    hh_bank_inventory(hh);
     // Power-on values for the registers software reads before writing.
     // Byte-wide registers live in LANE 0 of their $10-centre longword
     // (bits 31-24 — the byte a lbz of the register address returns).
@@ -226,11 +225,11 @@ void tnt_hh_init(config_t *cfg) {
     // the shipping ROM dispatches on ($39 = TNT, $3001xxxx = the 7200 /
     // Catalyst — decoded from the identification routine at $FFC14844;
     // an earlier "$3001 required" reading was the Catalyst branch).
-    hh->reg[HH_REG_ID >> 4] = tnt_board(cfg)->hh_id;
-    hh->reg[HH_REG_MACHID >> 4] = tnt_board(cfg)->hh_r20;
+    hh->reg[HH_REG_ID >> 4] = hh->desc->hh_id;
+    hh->reg[HH_REG_MACHID >> 4] = hh->desc->hh_r20;
     hh->reg[HH_REG_ARBCONFIG >> 4] = 0x00u; // TwoCPU clear: uniprocessor
     hh->reg[HH_REG_WHOAMI >> 4] = 0x10u << 24; // primary CPU
-    hh->reg[HH_REG_L2CFG >> 4] = (uint32_t)hh_l2cfg_strap(cfg) << 24;
+    hh->reg[HH_REG_L2CFG >> 4] = (uint32_t)hh_l2cfg_strap(hh) << 24;
     // The strap above is the whole story: +$E0 reports what the cache DIMM
     // socket is wired for, derived from the board's declared l2_kb.
     //
@@ -252,8 +251,7 @@ void tnt_hh_init(config_t *cfg) {
 // centre the register occupies the FIRST longword (byte lanes 0-3,
 // big-endian), and the attested byte registers are read at lane 0.  Bytes
 // beyond +3 of a centre read zero.
-static uint8_t tnt_hh_read(config_t *cfg, uint32_t offset) {
-    tnt_hammerhead_t *hh = tnt_st(cfg)->hh;
+static uint8_t tnt_hh_read(tnt_hammerhead_t *hh, uint32_t offset) {
     if (offset >= TNT_HH_REGS * 0x10u) {
         LOG(2, "read beyond the register file: +$%03X", offset);
         return 0;
@@ -263,12 +261,11 @@ static uint8_t tnt_hh_read(config_t *cfg, uint32_t offset) {
     uint8_t b = (lane < 4) ? be_lane8(value, lane) : 0;
     // R1 instrumentation: every Hammerhead access is loggable so the T5
     // memory-sizing sequence can be recorded and the model fitted to it.
-    LOG(2, "read  +$%03X -> $%02X (reg $%08X) r24=$%08X", offset, b, value, ppc_get_gpr(cfg->ppc, 24));
+    LOG(2, "read  +$%03X -> $%02X (reg $%08X) r24=$%08X", offset, b, value, ppc_get_gpr(hh->cpu, 24));
     return b;
 }
 
-static void tnt_hh_write(config_t *cfg, uint32_t offset, uint8_t value) {
-    tnt_hammerhead_t *hh = tnt_st(cfg)->hh;
+static void tnt_hh_write(tnt_hammerhead_t *hh, uint32_t offset, uint8_t value) {
     if (offset >= TNT_HH_REGS * 0x10u) {
         LOG(2, "write beyond the register file: +$%03X = $%02X", offset, value);
         return;
@@ -285,7 +282,7 @@ static void tnt_hh_write(config_t *cfg, uint32_t offset, uint8_t value) {
     // and the size report would come out as `0000KB`.  The strapped bits
     // therefore survive every write; the rest latch normally.
     if (lane == 0 && (offset >> 4) == (HH_REG_L2CFG >> 4)) {
-        uint8_t strap = hh_l2cfg_strap(cfg);
+        uint8_t strap = hh_l2cfg_strap(hh);
         value = (uint8_t)((value & (uint8_t)~HH_L2CFG_STRAP_MASK) | (strap & HH_L2CFG_STRAP_MASK));
     }
     uint32_t *reg = &hh->reg[offset >> 4];
@@ -294,30 +291,89 @@ static void tnt_hh_write(config_t *cfg, uint32_t offset, uint8_t value) {
     // The identifier keeps its identity upper halfword whatever is
     // written (accept-and-readback everywhere else).
     if ((offset >> 4) == (HH_REG_ID >> 4))
-        hh->reg[HH_REG_ID >> 4] = (hh->reg[HH_REG_ID >> 4] & 0x0000FFFFu) | (tnt_board(cfg)->hh_id & 0xFFFF0000u);
+        hh->reg[HH_REG_ID >> 4] = (hh->reg[HH_REG_ID >> 4] & 0x0000FFFFu) | (hh->desc->hh_id & 0xFFFF0000u);
     // A bank base moved: the DRAM decode follows it.
     if (offset >= HH_BANK_A(0) && offset < HH_BANK_REGS_END && lane == 0)
-        tnt_hh_decode_changed(cfg);
+        tnt_hh_decode_changed(hh);
 }
 
-// Claim the DRAM decode space at construction; what it decodes follows the
-// bank registers, the power-on ones or (loaded) the file's.
-static int hh_map(config_t *cfg) {
-    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+// The register window at $F8000000: byte cycles, wider ones big-endian.
+static uint8_t hh_read8(void *ctx, uint32_t offset) {
+    return tnt_hh_read(ctx, offset);
+}
+static void hh_write8(void *ctx, uint32_t offset, uint8_t value) {
+    tnt_hh_write(ctx, offset, value);
+}
+static uint16_t hh_read16(void *ctx, uint32_t offset) {
+    return (uint16_t)((hh_read8(ctx, offset) << 8) | hh_read8(ctx, offset + 1));
+}
+static uint32_t hh_read32(void *ctx, uint32_t offset) {
+    return ((uint32_t)hh_read16(ctx, offset) << 16) | hh_read16(ctx, offset + 2);
+}
+static void hh_write16(void *ctx, uint32_t offset, uint16_t value) {
+    hh_write8(ctx, offset, (uint8_t)(value >> 8));
+    hh_write8(ctx, offset + 1, (uint8_t)value);
+}
+static void hh_write32(void *ctx, uint32_t offset, uint32_t value) {
+    hh_write16(ctx, offset, (uint16_t)(value >> 16));
+    hh_write16(ctx, offset + 2, (uint16_t)value);
+}
+
+// ============================================================
+// The object (machine_build.h)
+// ============================================================
+
+// Its block: the register file.  The DIMM inventory (bank sizes and host-RAM
+// offsets) is construction data, carved from the profile's RAM size, and not
+// in the block.  The DRAM decode it owns follows the bank registers just
+// read, so its resolved pages are marked stale (one-machine-model §6.3).
+static void hh_life_save(void *self, checkpoint_t *cp) {
+    CP_FIELD(system_write_checkpoint_data, cp, ((tnt_hammerhead_t *)self)->reg);
+}
+static void hh_life_load(void *self, checkpoint_t *cp) {
+    tnt_hammerhead_t *hh = self;
+    CP_FIELD(system_read_checkpoint_data, cp, hh->reg);
+    tnt_hh_decode_changed(hh);
+}
+static const object_life_t hh_life = {.save = hh_life_save, .load = hh_life_load};
+
+// The register file at power-on, its window (page granularity is ours; the
+// file answers $000..$7FF and logs above it) and its claim on the DRAM
+// decode space, whose decode follows the bank registers.
+static void *hh_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    tnt_hammerhead_t *hh = calloc(1, sizeof *hh);
+    if (!hh)
+        return NULL;
+    hh->desc = tnt_board(cfg);
+    hh->map = cfg->memory_map;
+    hh->cpu = cfg->ppc;
+    tnt_hh_reset(hh);
+    hh->window = (memory_interface_t){.read_uint8 = hh_read8,
+                                      .read_uint16 = hh_read16,
+                                      .read_uint32 = hh_read32,
+                                      .write_uint8 = hh_write8,
+                                      .write_uint16 = hh_write16,
+                                      .write_uint32 = hh_write32};
+    memory_map_add(cfg->memory_map, TNT_HH_BASE, MEM_PAGE_SIZE, "Hammerhead", &hh->window, hh);
+    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = hh,
                                                     .base = 0,
                                                     .size = HH_DECODE_TOP,
                                                     .level = 1,
                                                     .resolve = hh_resolve,
                                                     .name = "Hammerhead DRAM"});
-    return 0;
+    return hh;
 }
+static void hh_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
+}
+static const object_build_ops_t hh_build = {.construct = hh_construct, .destroy = hh_destroy};
 
-// The family's memory controller (tnt.h).  Its power-on state is
-// tnt_hh_init, which every board runs, so a bus reset needs nothing more.
-const tnt_mc_ops_t tnt_hammerhead_mc = {
-    .name = "Hammerhead",
-    .read = tnt_hh_read,
-    .write = tnt_hh_write,
-    .map = hh_map,
-    .loaded = tnt_hh_decode_changed,
+const class_desc_t tnt_hammerhead_class = {
+    .build = &hh_build,
+    .life = &hh_life,
+    .name = "hammerhead",
+    .doc = "Hammerhead: the memory and L2 cache controller, the bus arbiter and the IPI register",
 };

@@ -60,20 +60,19 @@ static const object_life_t awacs_life = {.save = awacs_life_save, .load = awacs_
 const object_build_ops_t tnt_awacs_build_ops = {
     .construct = awacs_build_construct, .destroy = awacs_build_destroy, .life = &awacs_life};
 
-void tnt_awacs_connect(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    st->snd->host.dbdma = st->dbdma;
-    davbus_connect(&st->snd->host);
+void tnt_awacs_connect(tnt_gc_t *gc) {
+    gc->snd->host.dbdma = gc->dbdma;
+    davbus_connect(&gc->snd->host);
 }
 
-void tnt_awacs_reset(config_t *cfg) {
-    davbus_reset(&tnt_st(cfg)->snd->host);
+void tnt_awacs_reset(tnt_sound_t *snd) {
+    davbus_reset(&snd->host);
 }
 
-uint32_t tnt_awacs_read32(config_t *cfg, uint32_t offset) {
-    return davbus_read32(&tnt_st(cfg)->snd->host, offset);
+uint32_t tnt_awacs_read32(tnt_sound_t *snd, uint32_t offset) {
+    return davbus_read32(&snd->host, offset);
 }
 
-void tnt_awacs_write32(config_t *cfg, uint32_t offset, uint32_t value) {
-    davbus_write32(&tnt_st(cfg)->snd->host, offset, value);
+void tnt_awacs_write32(tnt_sound_t *snd, uint32_t offset, uint32_t value) {
+    davbus_write32(&snd->host, offset, value);
 }

@@ -396,9 +396,9 @@ static void data_write32(void *ctx, uint32_t offset, uint32_t value) {
 
 // One bridge: its two config ports, its bus, and its own device-11 header
 // seated on that bus.
-static tnt_bandit_t *bridge_add(config_t *cfg, uint32_t base, bool is_chaos, int bus_index, const char *name) {
-    tnt_state_t *st = tnt_st(cfg);
-    tnt_bandit_t *b = st->bridge[st->bridge_count++];
+static tnt_bandit_t *bridge_add(tnt_board_t *board, config_t *cfg, uint32_t base, bool is_chaos, int bus_index,
+                                const char *name) {
+    tnt_bandit_t *b = board->bridge[board->bridge_count++];
     memset(b, 0, sizeof(*b));
     b->base = base;
     b->is_chaos = is_chaos;
@@ -449,8 +449,7 @@ void tnt_bandit_delete_bus(tnt_bandit_t *b) {
     b->bus = NULL;
 }
 
-void tnt_bandit_bus_reset(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
+void tnt_bandit_bus_reset(tnt_board_t *st) {
     for (int i = 0; i < st->bridge_count; i++)
         pci_bus_reset(st->bridge[i]->bus);
 }
@@ -459,18 +458,17 @@ void tnt_bandit_tick_vbl(config_t *cfg) {
     pci_tick_vbl(cfg);
 }
 
-void tnt_bandit_init(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
+void tnt_bandit_init(tnt_board_t *st, config_t *cfg) {
     st->bridge_count = 0;
 
     // The Catalyst board (7200) has no Chaos: its video is Platinum, on the
     // processor bus.
-    if (tnt_board(cfg)->has_chaos)
-        bridge_add(cfg, TNT_CHAOS_BASE, true, TNT_PCI_BUS_VCI, "Chaos");
-    tnt_bandit_t *bandit1 = bridge_add(cfg, TNT_BANDIT1_BASE, false, TNT_PCI_BUS_1, "Bandit 1");
+    if (st->desc->has_chaos)
+        bridge_add(st, cfg, TNT_CHAOS_BASE, true, TNT_PCI_BUS_VCI, "Chaos");
+    tnt_bandit_t *bandit1 = bridge_add(st, cfg, TNT_BANDIT1_BASE, false, TNT_PCI_BUS_1, "Bandit 1");
     tnt_bandit_t *bandit2 = NULL;
-    if (tnt_board(cfg)->bandit_count >= 2)
-        bandit2 = bridge_add(cfg, TNT_BANDIT2_BASE, false, TNT_PCI_BUS_2, "Bandit 2");
+    if (st->desc->bandit_count >= 2)
+        bandit2 = bridge_add(st, cfg, TNT_BANDIT2_BASE, false, TNT_PCI_BUS_2, "Bandit 2");
 
     // Each Bandit's PCI I/O window.  The bridge's own `ranges` property,
     // dumped from a real 9500 under Open Firmware 1.0.5 (Apple Technote
@@ -507,16 +505,15 @@ void tnt_bandit_init(config_t *cfg) {
                            "PCI I/O (Bandit 2)");
 
     // Grand Central's config presence at device 16 (grand_central.c).
-    tnt_gc_pci_attach(cfg, bandit1->bus);
+    tnt_gc_pci_attach(st->gc, bandit1->bus);
     // The island and its DBDMA engine sit behind Bandit 1: the board's
     // direct mapping of them follows this bus's lane mode (tnt.c).
-    st->gc_bus = bandit1->bus;
+    st->gc->bus = bandit1->bus;
 }
 
 // Power-on reset of every bridge's software-visible state: idle address
 // latch, straight lanes — and the bus told so.
-void tnt_bandit_reset(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
+void tnt_bandit_reset(tnt_board_t *st) {
     for (int i = 0; i < st->bridge_count; i++) {
         st->bridge[i]->cfg_addr = 0;
         st->bridge[i]->mode_select = BANDIT_BIG_ENDIAN;
@@ -544,8 +541,7 @@ void tnt_bandit_reset(config_t *cfg) {
 //
 // When Chaos leaves pm9500 for good, the condition collapses to "Bandit 2
 // always claims it" with no other change.
-void tnt_bandit_claim_memory(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
+void tnt_bandit_claim_memory(tnt_board_t *st) {
     tnt_bandit_t *bandit1 = NULL, *bandit2 = NULL;
     for (int i = 0; i < st->bridge_count; i++) {
         if (st->bridge[i]->base == TNT_BANDIT1_BASE)
@@ -581,7 +577,7 @@ void tnt_bandit_claim_memory(config_t *cfg) {
     // error on a boot-critical bridge, which is not a change to make
     // without a Macintosh ROM ladder run to prove it.  Widening it is a
     // separate piece of work with its own evidence.
-    if (tnt_board(cfg)->kind == TNT_BOARD_SHINER) {
+    if (st->desc->kind == TNT_BOARD_SHINER) {
         // Above the Grand Central island only: tnt.c has already claimed
         // the bottom 128 KB, and the two claims must not overlap.
         if (bandit1)

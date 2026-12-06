@@ -39,31 +39,30 @@ LOG_USE_CATEGORY_NAME("mace");
 
 // The core's INTR on Grand Central source 14.
 static void tnt_mace_irq(void *ctx, bool level) {
-    tnt_gc_set_source((config_t *)ctx, TNT_INT_MACE, level);
+    tnt_gc_set_source(ctx, TNT_INT_MACE, level);
 }
 
-void tnt_mace_reset(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    st->mace_tx_bytes = 0;
-    mace_reset(st->mace);
+void tnt_mace_reset(tnt_gc_t *gc) {
+    gc->mace_tx_bytes = 0;
+    mace_reset(gc->mace);
 }
 
 // --- the DBDMA ports --------------------------------------------------------
 
 // Transmit: every byte the channel offers goes into the transmit FIFO.
 static int tx_port_out(void *ctx, const uint8_t *buf, int len) {
-    tnt_state_t *st = tnt_st((config_t *)ctx);
-    st->mace_tx_bytes += (uint32_t)len;
-    mace_tx_write(st->mace, buf, len);
+    tnt_gc_t *gc = ctx;
+    gc->mace_tx_bytes += (uint32_t)len;
+    mace_tx_write(gc->mace, buf, len);
     return len;
 }
 
 // The OUTPUT_LAST that ends a frame is the FIFO's EOF: the frame goes.
 static void tx_port_out_last(void *ctx) {
-    tnt_state_t *st = tnt_st((config_t *)ctx);
-    LOG(3, "frame of %u bytes transmitted (no wire)", st->mace_tx_bytes);
-    st->mace_tx_bytes = 0;
-    mace_tx_eof(st->mace);
+    tnt_gc_t *gc = ctx;
+    LOG(3, "frame of %u bytes transmitted (no wire)", gc->mace_tx_bytes);
+    gc->mace_tx_bytes = 0;
+    mace_tx_eof(gc->mace);
 }
 
 // The transmit channel's device status: s5 is MACE's "transmit status
@@ -74,8 +73,8 @@ static void tx_port_out_last(void *ctx) {
 // watchdog).  The status is valid from the frame's completion until the
 // guest reads XMTFS.
 static uint8_t tx_port_s_bits(void *ctx) {
-    tnt_state_t *st = tnt_st((config_t *)ctx);
-    return (mace_peek(st->mace, MACE_XMTFS) & MACE_XMTFS_XMTSV) ? 0x20u : 0x00u;
+    tnt_gc_t *gc = ctx;
+    return (mace_peek(gc->mace, MACE_XMTFS) & MACE_XMTFS_XMTSV) ? 0x20u : 0x00u;
 }
 
 // Receive: nothing ever arrives; the channel waits on its INPUT.
@@ -86,25 +85,24 @@ static int rx_port_in(void *ctx, uint8_t *buf, int len) {
     return 0;
 }
 
-void tnt_mace_init(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    line_connect(mace_irq(st->mace), tnt_mace_irq, cfg, NULL);
-    dbdma_port_t tx = {.out = tx_port_out, .out_last = tx_port_out_last, .s_bits = tx_port_s_bits, .ctx = cfg};
-    dbdma_port_t rx = {.in = rx_port_in, .ctx = cfg};
-    *dbdma_chan_port(st->dbdma, MACE_TX_CHAN) = tx;
-    *dbdma_chan_port(st->dbdma, MACE_RX_CHAN) = rx;
+void tnt_mace_connect(tnt_gc_t *gc) {
+    line_connect(mace_irq(gc->mace), tnt_mace_irq, gc, NULL);
+    dbdma_port_t tx = {.out = tx_port_out, .out_last = tx_port_out_last, .s_bits = tx_port_s_bits, .ctx = gc};
+    dbdma_port_t rx = {.in = rx_port_in, .ctx = gc};
+    *dbdma_chan_port(gc->dbdma, MACE_TX_CHAN) = tx;
+    *dbdma_chan_port(gc->dbdma, MACE_RX_CHAN) = rx;
 }
 
 // --- the register file ------------------------------------------------------
 
-uint8_t tnt_mace_read(config_t *cfg, uint32_t off) {
-    return mace_read(tnt_st(cfg)->mace, (off >> 4) & 0x1Fu);
+uint8_t tnt_mace_read(tnt_gc_t *gc, uint32_t off) {
+    return mace_read(gc->mace, (off >> 4) & 0x1Fu);
 }
 
-uint8_t tnt_mace_peek(config_t *cfg, uint32_t off) {
-    return mace_peek(tnt_st(cfg)->mace, (off >> 4) & 0x1Fu);
+uint8_t tnt_mace_peek(tnt_gc_t *gc, uint32_t off) {
+    return mace_peek(gc->mace, (off >> 4) & 0x1Fu);
 }
 
-void tnt_mace_write(config_t *cfg, uint32_t off, uint8_t value) {
-    mace_write(tnt_st(cfg)->mace, (off >> 4) & 0x1Fu, value);
+void tnt_mace_write(tnt_gc_t *gc, uint32_t off, uint8_t value) {
+    mace_write(gc->mace, (off >> 4) & 0x1Fu, value);
 }

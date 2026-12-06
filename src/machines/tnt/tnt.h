@@ -142,57 +142,18 @@ typedef enum tnt_board_kind {
     TNT_BOARD_SHINER, // Apple Network Server 500/700 ("Shiner")
 } tnt_board_kind_t;
 
-// === Per-board chip ops =====================================================
-// The two places the Catalyst board (7200) departs from the rest of the
-// family, as two tables a board names instead of a flag tnt.c tests: the
-// memory controller at $F8000000 (Hammerhead, or Platinum) and the on-board
-// video with the RAMDAC behind Grand Central +$1B000 (Control's RaDACal, or
-// Platinum's DACula).  A NULL hook is a step that board has nothing for.
-struct tnt_state;
-
-// The memory controller at $F8000000 (hammerhead.c, platinum.c).
-typedef struct tnt_mc_ops {
-    const char *name; // the window's memory-map label
-    uint8_t (*read)(config_t *cfg, uint32_t offset); // window offsets 0..$7FF
-    void (*write)(config_t *cfg, uint32_t offset, uint8_t value);
-    // Claim the DRAM decode, and any aperture the part owns, once the fixed
-    // map is in place (construction).  0 on success.
-    int (*map)(config_t *cfg);
-    // Its block was just loaded: mark what it derives stale (the decode)
-    void (*loaded)(config_t *cfg);
-    // Bus reset: power-on registers, right after Hammerhead's.
-    void (*reset)(config_t *cfg);
-} tnt_mc_ops_t;
-
-// The on-board video and its RAMDAC (control.c, platinum.c).
-typedef struct tnt_video_ops {
-    void (*register_events)(config_t *cfg); // event types, before the scheduler starts
-    // The RAMDAC's byte cells at Grand Central +$1B000; peek is the read
-    // without its RGB-phase step.
-    uint8_t (*dac_read)(config_t *cfg, uint32_t offset);
-    uint8_t (*dac_peek)(config_t *cfg, uint32_t offset);
-    void (*dac_write)(config_t *cfg, uint32_t offset, uint8_t value);
-    // Bus reset: power-on registers, after AWACS's (VRAM survives).
-    void (*reset)(config_t *cfg);
-    // Chip state the "tnt.av" part carries after Control's block and VRAM
-    // (NULL: none), written and read in that order.
-    void (*save)(struct tnt_state *st, checkpoint_t *cp);
-    void (*load)(struct tnt_state *st, checkpoint_t *cp);
-    void (*refresh)(config_t *cfg); // derive the display descriptor from the registers (after a load)
-    void (*teardown)(config_t *cfg);
-    void (*host_vbl)(config_t *cfg); // the host frame: re-composite, mark the frame dirty
-    // substrate.display: the board's own raster, for video that is no slot
-    // device (NULL: Control is a PCI device and presents through the bus).
-    display_t *(*display)(config_t *cfg);
-} tnt_video_ops_t;
-
-// The family's usual pair: Hammerhead with Control (on the Network Servers,
-// whose video is a card, Control's block simply stays unbuilt).
-extern const tnt_mc_ops_t tnt_hammerhead_mc;
-extern const tnt_video_ops_t tnt_control_video;
-// The Catalyst board's one part that is both (platinum.c).
-extern const tnt_mc_ops_t tnt_platinum_mc;
-extern const tnt_video_ops_t tnt_platinum_video_ops;
+// === The on-board RAMDAC behind Grand Central +$1B000 =======================
+// Control's RaDACal on the Hammerhead boards, Platinum's DACula on the
+// Catalyst board (7200): the byte cells Grand Central decodes and hands to
+// whichever video chip the board has (the board's connect).  `peek` is the
+// read without its RGB-phase step.
+typedef struct tnt_dac_ops {
+    uint8_t (*read)(void *chip, uint32_t offset);
+    uint8_t (*peek)(void *chip, uint32_t offset);
+    void (*write)(void *chip, uint32_t offset, uint8_t value);
+} tnt_dac_ops_t;
+extern const tnt_dac_ops_t tnt_control_dac;
+extern const tnt_dac_ops_t tnt_platinum_dac;
 
 // === Per-model board descriptor =============================================
 typedef struct tnt_board_desc {
@@ -239,12 +200,11 @@ typedef struct tnt_board_desc {
     bool has_chaos;
 
     // === The Catalyst delta (Power Macintosh 7200) ===========================
-    // The memory controller and the on-board video (NULL: Hammerhead and
-    // Control).  The 7200 names Platinum (343S1184) for both: the memory
-    // controller and the video in one part, its VRAM aperture at $F1000000
-    // and the DACula RAMDAC behind Grand Central +$1B000 (platinum.c).
-    const tnt_mc_ops_t *mc;
-    const tnt_video_ops_t *video;
+    // Platinum (343S1184) for the memory controller and the on-board video
+    // (false: Hammerhead and Control): both in one part, its VRAM aperture at
+    // $F1000000 and the DACula RAMDAC behind Grand Central +$1B000
+    // (platinum.c).
+    bool platinum;
     uint32_t vram_kb; // Platinum VRAM fitted: 1024 (soldered), 2048 or 4096
 } tnt_board_desc_t;
 
@@ -313,6 +273,12 @@ typedef struct tnt_hammerhead {
     // Carved from the profile's RAM size at init (hammerhead.c).
     uint32_t bank_size[TNT_HH_BANKS];
     uint32_t bank_host_off[TNT_HH_BANKS];
+
+    // --- As built ----------------------------------------------------------
+    const struct tnt_board_desc *desc; // its identity and L2 straps
+    memory_map_t *map; // the DRAM it decodes
+    struct ppc *cpu; // the processor on its bus (log annotations)
+    memory_interface_t window; // $F8000000, its register file
 } tnt_hammerhead_t;
 
 // === The on-board RAMDAC's palette (tnt_fb.c) ===============================
@@ -327,6 +293,28 @@ typedef struct tnt_dac_pal {
     uint8_t crsr[8][3];
     ramdac_seq_t crsr_seq;
 } tnt_dac_pal_t;
+
+// === An on-board video chip's scanout (tnt_fb.c) =============================
+// What Control and Platinum each own beside their registers: their VRAM, the
+// display descriptor derived from the registers, the views the renderer
+// reads, and the machine.video node.  The descriptor is derived from the
+// registers: a load of them marks it stale, and the next reader derives it.
+typedef struct tnt_fb {
+    uint8_t *vram; // TNT_VRAM_SIZE host buffer (bank 2 at +$200000)
+    uint8_t *blank; // black stub presented while the raster is blanked
+    uint8_t *compose; // hardware-cursor composite (derived, not checkpointed)
+    struct display display; // scanout descriptor (display.h)
+    bool stale;
+    rgba8_t clut_view[256]; // materialized CLUT for the renderer
+    uint8_t dac_view[3][256]; // the RAMDAC table per channel, for the direct-colour modes
+    // machine.video -- the framebuffer node every display source exposes
+    // (display_class.h).
+    display_fb_node_t fb_node;
+    struct object *video_node;
+    // The clock the scan line is counted against (tnt_fb_scan_line).
+    struct scheduler *sched;
+    uint32_t cpu_hz;
+} tnt_fb_t;
 
 // === Platinum state (platinum.c) ============================================
 // 128 x 32-bit registers on $10 centres, big-endian on the processor bus
@@ -352,6 +340,16 @@ typedef struct tnt_platinum {
     uint32_t bank_host_off[TNT_PLAT_BANKS];
     // The monitor on the sense lines, as the lines it straps to ground.
     uint8_t mon_grounded;
+
+    // --- As built ----------------------------------------------------------
+    uint32_t vram_size; // VRAM fitted (the board's vram_kb)
+    tnt_fb_t fb; // its VRAM and the raster it scans
+    memory_map_t *map; // the DRAM it decodes
+    struct ppc *cpu;
+    struct tnt_gc *gc; // its retrace interrupt lands on Grand Central line 30 (connect)
+    memory_interface_t window; // $F8000000, its register file
+    memory_interface_t vram_if; // the $F1000000 aperture beyond the fitted VRAM
+    memory_interface_t vhalf_if; // the 1 MB half bank seen through the 64-bit organisation
 } tnt_platinum_t;
 
 // === Bandit / Chaos state (bandit.c) ========================================
@@ -398,6 +396,43 @@ typedef struct tnt_gc {
     uint8_t int_mode1; // Clear-mode 1 selected (see above)
     uint8_t nvram_bank; // +$1D000 bank-select port (bank = offset / 32)
     uint8_t *nvram; // the store: gc.nvram's bytes (an nvram8k), past the saved registers
+
+    // --- As built: outside the block ---------------------------------------
+    pci_device_t dev; // its config presence (device 16 on Bandit 1); its header is in the block
+    const struct tnt_board_desc *desc;
+    struct config *machine; // the machine whose slots BoxID reports (pci_slot_device)
+    struct ppc *cpu; // whose external interrupt it drives
+    memory_map_t *map; // the RAM its DMA masters reach
+    uint32_t ram_size;
+    struct pci_bus *bus; // Bandit 1's: the island's mapping follows its lane mode
+    // Its cells (typed pointers to its children): the PowerPC core's
+    // low-speed chips the root moves under it, the DBDMA engine, the
+    // SuperDrive and its controller, the MACE (Macintosh boards), the 53C94
+    // and MESH, the DAVbus cell, and the Network Server's GBUS and LCD.
+    ppc_core_t core;
+    struct dbdma *dbdma;
+    struct floppy *floppy;
+    struct tnt_fdc *fdc;
+    struct mace *mace; // NULL on the Network Servers
+    uint32_t mace_tx_bytes; // bytes of the frame in flight on channel 2 (diagnostic, not saved)
+    struct scsi_53c96 *scsi96;
+    struct mesh *mesh; // NULL where the board has none
+    struct tnt_sound *snd;
+    tnt_gbus_t *gbus; // NULL on the Macintosh boards
+    tnt_lcd_t *lcd;
+    struct object *nvram_object; // its store's node (gc.nvram)
+    // The RAMDAC at +$1B000: the board's video chip (the board's connect),
+    // and Control, whose port the NVRAM's saved depth is for.
+    const tnt_dac_ops_t *dac;
+    void *dac_chip;
+    struct tnt_control *control;
+    // The ESCC's DBDMA ports (4/5 = A tx/rx, 6/7 = B tx/rx; runtime/
+    // escc_dbdma.c), wired in connect.
+    escc_dbdma_t escc_dma;
+    // Its byte decode: the range table bound to its VIA and SCC.  Host
+    // pointers, never checkpointed.
+    board_io_t io;
+    memory_interface_t interface; // $F3000000 island (128 KB)
 } tnt_gc_t;
 
 // Grand Central interrupt numbers (little-endian bit positions; the same
@@ -438,7 +473,7 @@ typedef davbus_t tnt_awacs_t;
 
 typedef struct tnt_control {
     // The BAR latches ($14 = registers, $18 = VRAM aperture) live in the
-    // generic config header now (tnt_state_t.control_dev.cfg), which also
+    // generic config header now (its card's, tnt_control_t.dev), which also
     // owns the sizing mask and the decode.  What stays here is the chip.
     // The register file (index = offset/$10)
     uint32_t reg[TNT_CONTROL_REGS];
@@ -457,6 +492,17 @@ typedef struct tnt_control {
     // The monitor on the sense lines, as the lines it straps to ground
     // (bits {A,B,C} = {2,1,0}): the built-in port's `monitor=` pick.
     uint8_t mon_grounded;
+
+    // --- As built: outside the block ---------------------------------------
+    // Its VRAM and the raster it scans, where the board seats its card (the
+    // VCI slot's BUILTIN entry, or the 9500's stand-in); none where Control
+    // stands down or is only the clock synthesiser (tnt_control_start).
+    tnt_fb_t fb;
+    pci_device_t *dev; // its card on the Chaos bus, or NULL
+    struct tnt_gc *gc; // its VBL lands on Grand Central line 26 (the board's connect)
+    struct ppc *cpu;
+    memory_interface_t regs_if; // BAR $14 (register block)
+    memory_interface_t vram_if; // BAR $18 (VRAM aperture)
 } tnt_control_t;
 
 // hw_profile_t.builtin_video for the machines with Control (control.c): the
@@ -480,105 +526,45 @@ extern const builtin_video_desc_t tnt_builtin_video;
 // mace.c); tnt_mace.c wires it to Grand Central.
 #include "mace.h"
 
-// === Family state ===========================================================
-// The memory controller's object (machine.board.hammerhead or .platinum):
-// Hammerhead's register file, powered on on every board, and the 7200's
-// Platinum beside it.
-typedef struct tnt_mc_state {
-    tnt_hammerhead_t hh;
-    tnt_platinum_t plat; // the 7200's Platinum (zeroed and unread elsewhere)
-} tnt_mc_state_t;
+// === The board ==============================================================
 
 // The floppy controller's object: the shared SWIM3 model behind Grand
 // Central +$15000, fed by DBDMA channel 1 through the shared byte ring and
 // port (runtime/swim3_dbdma.c).  The chip's prefix and the ring are plain
-// data, checkpointed; the chip's pointer tail is bound once when the
-// machine is built (tnt_swim3_bind), the port's wiring at init.
+// data, checkpointed; the chip's pointer tail and the port are bound once,
+// in Grand Central's connect.
 typedef struct tnt_fdc {
     swim3_t swim3;
     swim3_dbdma_t fdport;
 } tnt_fdc_t;
 
-typedef struct tnt_state {
-    // Typed pointers to the board's chips, each its own object
-    // (machine_build.h).
-    tnt_hammerhead_t *hh;
-    tnt_platinum_t *plat;
-    // The board's chip ops (tnt_board_desc_t.mc/.video, defaults resolved).
-    const tnt_mc_ops_t *mc;
-    const tnt_video_ops_t *video;
-    tnt_gc_t *gc;
-    tnt_bandit_t *bridge[TNT_MAX_BRIDGES]; // Chaos first where there is one, then the Bandits
+// machine.board: the glue that decodes the CPU bus -- the ROM, the rest of
+// the Chaos window -- with typed pointers to its chips (its children): the
+// memory controller (Hammerhead, or the 7200's Platinum), the bridges (Chaos
+// first where there is one, then the Bandits), Grand Central behind the
+// first Bandit, and Control where the board has its node.
+typedef struct tnt_board {
+    const struct tnt_board_desc *desc;
+    tnt_hammerhead_t *hh; // NULL on the 7200
+    tnt_platinum_t *plat; // the 7200's; NULL elsewhere
+    tnt_bandit_t *bridge[TNT_MAX_BRIDGES];
     int bridge_count;
-    struct pci_bus *gc_bus; // Bandit 1's bus: the island's direct mapping follows its lane mode
-    pci_device_t gc_dev; // Grand Central's config presence (device 16)
-    ppc_core_t core; // the PowerPC core's low-speed chips and Cuda (ppc_build.h)
-    struct cuda *cuda;
-    struct dbdma *dbdma; // the 11-channel DMA engine (island +$8000)
-    struct tnt_sound *snd; // the AWACS cell (machine.board.pci_bridge[0].gc.sound)
-
-    // Control video (control.c): register/RaDACal state is checkpointed;
-    // the VRAM blob follows it in the tail; the display descriptor and its
-    // derived views are rebuilt from the registers on restore.
-    tnt_control_t control;
-    // machine.video -- the framebuffer node every display source exposes
-    // (display_class.h), for whichever chip drives the on-board video.
-    display_fb_node_t fb_node;
-    struct object *video_node;
-    pci_device_t *control_dev; // Control as a device on the Chaos bus (owned
-                               // by the bus: its factory allocated it)
-    mesh_t *mesh; // internal fast SCSI (core/peripherals/scsi_mesh.c)
-    struct floppy *floppy; // the internal SuperDrive
-    tnt_fdc_t *fdc; // its controller (machine.board.pci_bridge[0].gc.floppy.fdc)
-    // The on-board MACE Ethernet at +$11000 (tnt_mace.c), Macintosh boards
-    // only (NULL on the Network Servers); checkpointed in the tnt.io part
-    // after the floppy ring.
-    mace_t *mace;
-    uint32_t mace_tx_bytes; // bytes of the frame in flight on channel 2 (diagnostic, not saved)
-    // The ESCC's DBDMA ports (4/5 = A tx/rx, 6/7 = B tx/rx; runtime/
-    // escc_dbdma.c): rebuilt at init, not checkpointed.
-    escc_dbdma_t escc_dma;
-    // The Network Server's GBUS island (gbus.c / lcd.c).  Built only for
-    // TNT_BOARD_SHINER; inert and unread on the Macintosh boards.
-    tnt_gbus_t *gbus;
-    tnt_lcd_t *lcd;
-    struct object *gc_object; // machine.gc node (grand_central.c)
-    struct object *nvram_object; // machine.nvram node (grand_central.c)
-    struct object *board_object; // machine.board node (gbus.c)
-    struct object *lcd_object; // machine.lcd node (lcd.c)
-    struct scsi_53c96 *scsi96; // the 53C94 (no bus attached on the Network Servers)
-    struct scsi *fw_bus[2]; // the Network Servers' fast/wide buses, machine.scsi and .scsi2 (NULL elsewhere)
-    uint8_t *vram; // TNT_VRAM_SIZE host buffer (bank 2 at +$200000)
-    struct display display; // scanout descriptor (display.h)
-    // The descriptor is derived from the video's registers: a load of them
-    // marks it stale, and the next reader derives it (tnt_display_fresh)
-    bool display_stale;
-    rgba8_t clut_view[256]; // materialized CLUT for the renderer
-    uint8_t dac_view[3][256]; // the RaDACal table per channel, for the direct-colour modes
-    uint8_t *blank; // black stub presented while the raster is blanked
-    uint8_t *compose; // hardware-cursor composite (derived, not checkpointed)
-
-    // Memory interfaces registered with the map
-    memory_interface_t gc_interface; // $F3000000 island (128 KB)
-    // Grand Central's byte decode (grand_central.c): its range table bound
-    // to this machine's VIA and SCC.  Host pointers, rebuilt at init, never
-    // checkpointed.
-    board_io_t gc_io;
-    memory_interface_t hh_interface; // $F8000000 register window
+    tnt_gc_t *gc;
+    // Control: machine.board.display_bridge.display's where the board has
+    // the node; else the synthesiser behind Cuda's I2C address $50, which the
+    // board's own block carries (a Network Server, the 7200).
+    tnt_control_t *control;
+    tnt_control_t synth;
     memory_interface_t chaos_probe_interface; // unclaimed Chaos window (logged)
-    memory_interface_t control_regs_if; // Control BAR $14 (register block)
-    memory_interface_t control_vram_if; // Control BAR $18 (VRAM aperture)
-    memory_interface_t plat_vram_if; // Platinum's $F1000000 aperture beyond the fitted VRAM
-    memory_interface_t plat_vhalf_if; // the 1 MB half bank seen through the 64-bit organisation
-} tnt_state_t;
-
-static inline tnt_state_t *tnt_st(config_t *cfg) {
-    return (tnt_state_t *)cfg->machine_context;
-}
+} tnt_board_t;
 
 static inline const tnt_board_desc_t *tnt_board(config_t *cfg) {
     return (const tnt_board_desc_t *)cfg->machine->board;
 }
+
+// The board, from the family's hooks (machine_profile.h): the machine's
+// `board` child.
+tnt_board_t *tnt_board_of(config_t *cfg);
 
 // === tnt.c ==================================================================
 
@@ -699,24 +685,26 @@ extern const builtin_video_desc_t ans_builtin_video;
 
 // === hammerhead.c ===========================================================
 
-// Power-on register state and the DIMM inventory.  Run on every board: the
-// register file is in the "tnt" checkpoint part whatever the controller.
-void tnt_hh_init(config_t *cfg);
+// machine.board.hammerhead: the register file and the DIMM inventory, its
+// window at $F8000000 and its claim on the DRAM decode space.
+extern const struct class_desc tnt_hammerhead_class;
+// Power-on register state (and the DIMM inventory, carved again).
+void tnt_hh_reset(tnt_hammerhead_t *hh);
 
 // === bandit.c ===============================================================
 
 // Build all bridge instances (per the board's bandit_count): the config
-// ports, one generic PCI bus per bridge, each bridge's own device-11
-// header and the PCI memory windows the buses claim, each bus with the cards
-// of the slots behind its bridge.
-void tnt_bandit_init(config_t *cfg);
-void tnt_bandit_reset(config_t *cfg); // power-on: idle latches, straight lanes
+// ports, one generic PCI bus per bridge, each bridge's own device-11 header
+// and the PCI I/O windows, each bus with the cards of the slots behind its
+// bridge, and Grand Central's config presence on Bandit 1's.
+void tnt_bandit_init(tnt_board_t *b, config_t *cfg);
+void tnt_bandit_reset(tnt_board_t *b); // power-on: idle latches, straight lanes
 void tnt_bandit_delete_bus(tnt_bandit_t *b); // the bridge object's destroy
-void tnt_bandit_bus_reset(config_t *cfg); // PCI RST# for the bridges' own devices
+void tnt_bandit_bus_reset(tnt_board_t *b); // PCI RST# for the bridges' own devices
 void tnt_bandit_tick_vbl(config_t *cfg); // VBL to the slot cards
 // The PCI memory windows, claimed once the buses hold their cards: which bridge
 // owns $90000000 depends on whether the VCI bus seated anything.
-void tnt_bandit_claim_memory(config_t *cfg);
+void tnt_bandit_claim_memory(tnt_board_t *b);
 
 // === awacs.c ================================================================
 
@@ -727,74 +715,81 @@ typedef struct tnt_sound {
     tnt_awacs_t regs;
 } tnt_sound_t;
 extern const struct object_build_ops tnt_awacs_build_ops;
-void tnt_awacs_connect(config_t *cfg); // the DBDMA ch-8/9 ports
-void tnt_awacs_reset(config_t *cfg); // power-on register state
+void tnt_awacs_connect(tnt_gc_t *gc); // the DBDMA ch-8/9 ports
+void tnt_awacs_reset(tnt_sound_t *snd); // power-on register state
 // Island access for the +$14000 block (little-endian register domain).
-uint32_t tnt_awacs_read32(config_t *cfg, uint32_t offset);
-void tnt_awacs_write32(config_t *cfg, uint32_t offset, uint32_t value);
-
-// === mesh.c =================================================================
+uint32_t tnt_awacs_read32(tnt_sound_t *snd, uint32_t offset);
+void tnt_awacs_write32(tnt_sound_t *snd, uint32_t offset, uint32_t value);
 
 // === swim3.c (tnt) ==========================================================
 // The floppy: Grand Central +$15000 on $10 centres, interrupt 19, DBDMA
-// channel 1.  init attaches the channel port; bind (in connect) points the
-// shared model at the drive, the scheduler and the DBDMA movers;
-// register_events at construction.
-void tnt_swim3_init(config_t *cfg);
-
-void tnt_scc_dma_init(config_t *cfg); // attach the ESCC's four DBDMA ports (after dbdma_init)
-void tnt_swim3_bind(config_t *cfg);
-void tnt_swim3_register_events(tnt_fdc_t *fdc, struct scheduler *sched); // at construction
-uint8_t tnt_swim3_read(config_t *cfg, uint32_t off); // off from +$15000
+// channel 1.  The controller's object (machine.board.pci_bridge[0].gc.floppy.fdc)
+// registers its events at construction; Grand Central's connect binds it to
+// the drive and channel 1.
+extern const struct class_desc tnt_fdc_class;
+void tnt_swim3_connect(tnt_gc_t *gc);
+uint8_t tnt_swim3_read(tnt_fdc_t *fdc, uint32_t off); // off from +$15000
 // The same register without the read's side effects (an inspection).
-uint8_t tnt_swim3_peek(config_t *cfg, uint32_t off);
-void tnt_swim3_write(config_t *cfg, uint32_t off, uint8_t value);
+uint8_t tnt_swim3_peek(tnt_fdc_t *fdc, uint32_t off);
+void tnt_swim3_write(tnt_fdc_t *fdc, uint32_t off, uint8_t value);
 
 // === tnt_mace.c =============================================================
 // The MACE Ethernet: Grand Central +$11000 on $10 centres, interrupt 14,
 // transmit on DBDMA channel 2 and receive on channel 3, no wire behind it
-// (transmitted frames complete and vanish; nothing is received).  init
+// (transmitted frames complete and vanish; nothing is received).  connect
 // wires the core (an object of its own) to its interrupt and attaches the
-// two channel ports (after dbdma_init).
-void tnt_mace_init(config_t *cfg);
-void tnt_mace_reset(config_t *cfg);
-uint8_t tnt_mace_read(config_t *cfg, uint32_t off); // off from +$11000
-uint8_t tnt_mace_peek(config_t *cfg, uint32_t off); // no read-to-clear
-void tnt_mace_write(config_t *cfg, uint32_t off, uint8_t value);
-// Island access for the +$18000 block (byte registers on $10 centres).
+// two channel ports.
+void tnt_mace_connect(tnt_gc_t *gc);
+void tnt_mace_reset(tnt_gc_t *gc);
+uint8_t tnt_mace_read(tnt_gc_t *gc, uint32_t off); // off from +$11000
+uint8_t tnt_mace_peek(tnt_gc_t *gc, uint32_t off); // no read-to-clear
+void tnt_mace_write(tnt_gc_t *gc, uint32_t off, uint8_t value);
 
 // === platinum.c =============================================================
 
-// The Catalyst board's Platinum: register window, DRAM decode, VRAM
-// aperture, DACula and the display it scans -- reached through
-// tnt_platinum_mc / tnt_platinum_video_ops (above).
+// The Catalyst board's Platinum (machine.board.platinum): register window,
+// DRAM decode, VRAM aperture, DACula and the display it scans.
+extern const struct class_desc tnt_platinum_class;
 // The built-in port of a Platinum board (monitor= choices).
 extern const builtin_video_desc_t tnt_platinum_video;
+// Bus reset: power-on registers (VRAM survives).
+void tnt_plat_reset(tnt_platinum_t *p);
+// The host frame: re-composite, mark the frame dirty.
+void tnt_plat_host_vbl(tnt_platinum_t *p);
+// substrate.display: its raster (it is no slot device).
+display_t *tnt_plat_display(tnt_platinum_t *p);
 
 // === control.c ==============================================================
 
 // Control is a registered PCI card kind ("tnt_control", BUILTIN attach):
 // the machine's slot table names it, the VCI slot is built with its card, and
-// the board starts it (tnt_control_start), which calls the three functions
-// below.
-void tnt_control_register_events(config_t *cfg); // event type (pre-start)
-int tnt_control_init(config_t *cfg, uint8_t sense); // VRAM, display, BAR backings; 0 on success
-// Control's card (built with the VCI slot) joins the board's state: VRAM,
-// display and BAR backings, at the sense its seat gave it.  0 on success.
-int tnt_control_start(config_t *cfg, pci_device_t *dev);
-pci_device_t *tnt_control_card(config_t *cfg); // Control's card, or NULL
-void tnt_control_reset(config_t *cfg); // power-on registers (VRAM survives)
-void tnt_control_update(config_t *cfg); // re-derive the display descriptor
-void tnt_control_teardown(config_t *cfg);
-// The pixel-clock synthesiser on Cuda's I2C bus (cuda_attach_i2c_write).
+// the board's connect starts the chip on it (tnt_control_start): VRAM,
+// display and BAR backings, at the sense its seat gave it.
+// machine.board.display_bridge.display: the chip, as the build engine makes it.
+extern const struct class_desc tnt_control_class;
+// Its registers at power-on, with no card (the state the board's own
+// synthesiser instance starts in, and the node's).
+void tnt_control_init_chip(tnt_control_t *c, config_t *cfg);
+// The card the VCI slot seats as Control, or NULL (a Network Server, a 7200,
+// or a 9500 whose sockets supply the display).
+pci_device_t *tnt_control_card(config_t *cfg);
+// Start the chip on its card: 0 on success, -1 when the VRAM could not be had.
+int tnt_control_start(tnt_control_t *c, pci_device_t *dev);
+void tnt_control_reset(tnt_control_t *c); // power-on registers (VRAM survives)
+void tnt_control_host_vbl(tnt_control_t *c); // the host frame: re-composite, mark the frame dirty
+// The pixel-clock synthesiser on Cuda's I2C bus (cuda_attach_i2c_write; its
+// context the chip).
 bool tnt_control_i2c_write(void *ctx, uint8_t slave, const uint8_t *data, int len);
-// Presentation: the primary display descriptor (NULL before init).
-struct display *tnt_control_display(config_t *cfg);
-// Guest physical address of the first byte Control scans (its VRAM BAR), 0 while blanked.
-uint64_t tnt_control_fb_base(config_t *cfg);
+// The chip's block: its registers (the strap excluded) and its VRAM where it
+// has a card -- also what the board saves for its synthesiser instance.
+void tnt_control_save(tnt_control_t *c, checkpoint_t *cp);
+void tnt_control_load(tnt_control_t *c, checkpoint_t *cp);
+// The chip's teardown: its VRAM and display buffers, and machine.video.
+void tnt_control_free(tnt_control_t *c);
 
 // === tnt_fb.c ===============================================================
-// The half of the on-board video Control and Platinum share (tnt_fb.c).
+// The half of the on-board video Control and Platinum share (tnt_fb.c): each
+// chip owns its tnt_fb_t.
 
 // The RAMDAC control register's hardware-cursor enable (RaDACal misc $20,
 // DACula index $20; bits 3:2 there are the depth).
@@ -816,54 +811,51 @@ uint32_t tnt_fb_bpp(uint8_t ctrl);
 pixel_format_t tnt_fb_format(uint8_t ctrl);
 // Point the display descriptor at the CLUT (8 bpp) or the per-channel DAC
 // table (direct colour) for the depth `ctrl` selects.
-void tnt_fb_refresh_clut(tnt_state_t *st, const tnt_dac_pal_t *pal, uint8_t ctrl);
+void tnt_fb_refresh_clut(tnt_fb_t *fb, const tnt_dac_pal_t *pal, uint8_t ctrl);
 // Composite the hardware cursor (when `ctrl` enables it) over the scan that
 // starts `base` bytes into VRAM, of which `vram_size` bytes are fitted;
 // display.bits moves to the composite when it is drawn.  `cursor_x` is the
 // raw X register pair.
-void tnt_fb_compose(tnt_state_t *st, const tnt_dac_pal_t *pal, uint8_t ctrl, uint32_t cursor_x, uint64_t base,
+void tnt_fb_compose(tnt_fb_t *fb, const tnt_dac_pal_t *pal, uint8_t ctrl, uint32_t cursor_x, uint64_t base,
                     uint32_t vram_size);
 // The retrace period of an htotal x vtotal raster at `dot_hz` (nonzero), or
 // the nominal fallback when that falls outside the plausible band.
 uint64_t tnt_fb_period_ns(uint64_t htotal, uint64_t vtotal, uint64_t dot_hz);
 // The scan line (0..vtotal-1) the CPU clock puts a `frame_ns` raster at;
 // false while the machine has no clock.
-bool tnt_fb_scan_line(config_t *cfg, uint64_t frame_ns, uint32_t vtotal, uint32_t *line);
-// VRAM, the blank stub and the composite buffer (TNT_VRAM_SIZE each); -1,
-// logged and with nothing held, when out of memory.
-int tnt_fb_alloc(config_t *cfg, const char *chip);
-// machine.video over the chip's descriptor and scan-base reporters.
-void tnt_fb_attach_node(config_t *cfg, display_t *(*resolve)(void *owner), uint64_t (*base)(void *owner),
+bool tnt_fb_scan_line(const tnt_fb_t *fb, uint64_t frame_ns, uint32_t vtotal, uint32_t *line);
+// VRAM, the blank stub and the composite buffer (TNT_VRAM_SIZE each), and the
+// clock the scan line counts against; -1, logged and with nothing held, when
+// out of memory.
+int tnt_fb_alloc(tnt_fb_t *fb, config_t *cfg, const char *chip);
+// machine.video over the chip's descriptor and scan-base reporters (their
+// owner the chip).
+void tnt_fb_attach_node(tnt_fb_t *fb, display_t *(*resolve)(void *owner), uint64_t (*base)(void *owner), void *owner,
                         const char *label);
 // Detach machine.video and free the three buffers.
-void tnt_fb_free(config_t *cfg);
+void tnt_fb_free(tnt_fb_t *fb);
 
 // === grand_central.c ========================================================
 
-void tnt_gc_init(config_t *cfg); // power-on state (NVRAM contents survive)
-// Seat Grand Central's config presence at device 16 on Bandit 1's bus.
-void tnt_gc_pci_attach(config_t *cfg, pci_bus_t *bus);
-// Install Grand Central's byte decode table and bind its VIA and SCC rows;
-// once, at construction, after the VIA1 and the SCC exist.
-void tnt_gc_io_bind(config_t *cfg);
-// Island dispatch ($F3000000, offsets 0..$1FFFF).  Byte-wide cells decode
-// bytes only; the 32-bit LE registers (interrupt block, BoxID) decode
-// longwords only.
-uint8_t tnt_gc_read8(config_t *cfg, uint32_t offset);
-uint8_t tnt_gc_peek8(config_t *cfg, uint32_t offset); // side-effect-free (memory_interface_t.peek_*)
-void tnt_gc_write8(config_t *cfg, uint32_t offset, uint8_t value);
-uint32_t tnt_gc_read32(config_t *cfg, uint32_t offset);
-uint32_t tnt_gc_peek32(config_t *cfg, uint32_t offset); // side-effect-free
-void tnt_gc_write32(config_t *cfg, uint32_t offset, uint32_t value);
-// Level-sensitive source line n (0..30): updates Levels, edge-latches into
-// Events on assertion, recomputes the CPU line.
-void tnt_gc_set_source(config_t *cfg, int n, bool level);
-
 // Grand Central as the build engine makes it (machine_build.h):
-// machine.board.pci_bridge[0].gc (its store, gc.nvram, is an nvram8k).
-// tnt_gc_init (also the /RESET) powers the registers on.
+// machine.board.pci_bridge[0].gc (its store, gc.nvram, is an nvram8k), with
+// its cells as its children.
 struct class_desc;
 extern const struct class_desc tnt_gc_class;
+void tnt_gc_reset(tnt_gc_t *gc); // power-on state (NVRAM contents survive)
+// Seat Grand Central's config presence at device 16 on Bandit 1's bus.
+void tnt_gc_pci_attach(tnt_gc_t *gc, pci_bus_t *bus);
+// Hand Grand Central the PowerPC core's low-speed cells the root moved under
+// it: its VIA and SCC island rows and the ESCC's DBDMA ports (the root's
+// connect).
+void tnt_gc_take_core(tnt_gc_t *gc, const ppc_core_t *core, const char *model);
+// Level-sensitive source line n (0..30): updates Levels, edge-latches into
+// Events on assertion, recomputes the CPU line.
+void tnt_gc_set_source(tnt_gc_t *gc, int n, bool level);
+// The receivers of VIA1's and the SCC's interrupt lines (their context Grand
+// Central).
+void tnt_gc_via1_irq(void *gc, bool active);
+void tnt_gc_scc_irq(void *gc, bool active);
 
 // Control's display node's `depth`: the depth its driver saved in the NVRAM
 // (8/16/32; 0 before the first save), read at boot (grand_central.c).
@@ -872,26 +864,22 @@ struct member;
 value_t tnt_control_attr_depth(struct object *self, const struct member *m);
 value_t tnt_control_attr_depth_set(struct object *self, const struct member *m, value_t in);
 // Momentary event on line n (edge-latch only; Levels untouched).
-void tnt_gc_pulse_event(config_t *cfg, int n);
+void tnt_gc_pulse_event(tnt_gc_t *gc, int n);
 // Recompute ((events | levels) & mask) and drive the CPU external line.
-void tnt_gc_recompute(config_t *cfg);
-// The consistency pass's check of the CPU's interrupt input (consistency.h).
-bool tnt_gc_irq_consistent(void *ctx, char *why, size_t n);
-// Derive the display descriptor if a load marked it stale.
-void tnt_display_fresh(config_t *cfg);
+void tnt_gc_recompute(tnt_gc_t *gc);
 // Pull the battery: the store goes back to what a new board carries
-// (tnt.c; blank on the Network Server).
-void tnt_nvram_clear(config_t *cfg);
+// (blank on the Network Server).
+void tnt_nvram_clear(tnt_gc_t *gc);
 
 // Board Register 1 / BoxID as software reads it: the board straps, the live
 // PCI slot-presence pins, and (on a Network Server) the GBUS top byte.
-uint32_t tnt_gc_boxid(config_t *cfg);
+uint32_t tnt_gc_boxid(tnt_gc_t *gc);
 
 // === gbus.c (GBUS device 3's non-LCD registers; lcd.c routes them here) ====
 
-void tnt_gbus_tben_write(config_t *cfg, uint16_t value);
-uint16_t tnt_gbus_tben_read(config_t *cfg);
-void tnt_gbus_misc_write(config_t *cfg, uint16_t value);
-uint16_t tnt_gbus_misc_read(config_t *cfg);
+void tnt_gbus_tben_write(tnt_gbus_t *g, uint16_t value);
+uint16_t tnt_gbus_tben_read(tnt_gbus_t *g);
+void tnt_gbus_misc_write(tnt_gbus_t *g, uint16_t value);
+uint16_t tnt_gbus_misc_read(tnt_gbus_t *g);
 
 #endif // GS_MACHINES_TNT_H
