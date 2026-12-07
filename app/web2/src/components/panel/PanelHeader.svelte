@@ -3,6 +3,8 @@
   import Tabs from '../ui/Tabs.svelte';
   import CreateCheckpointButton from '../panel-views/checkpoints/CreateCheckpointButton.svelte';
   import DebugToolbar from '../panel-views/debug/DebugToolbar.svelte';
+  import LogsHeaderActions from '../panel-views/logs/LogsHeaderActions.svelte';
+  import { logsActionItems } from '../panel-views/logs/logPanel.svelte';
   import IconButton from '../ui/IconButton.svelte';
   import { createCheckpoint } from '../panel-views/checkpoints/CreateCheckpointButton.svelte';
   import { openContextMenu, type ContextMenuItem } from '../common/ContextMenu.svelte';
@@ -37,7 +39,11 @@
   // What the header spends on neither the tabs nor the actions (padding,
   // gaps), learnt while the actions show inline.
   let overhead = $state(0);
-  const hasActions = $derived(layout.activeTab === 'checkpoints' || layout.activeTab === 'debug');
+  const hasActions = $derived(
+    layout.activeTab === 'checkpoints' ||
+      layout.activeTab === 'debug' ||
+      layout.activeTab === 'logs',
+  );
   const folded = $derived.by(() => {
     const w = actionWidths[layout.activeTab];
     if (!hasActions || w === undefined) return false;
@@ -74,6 +80,7 @@
     return () => ro.disconnect();
   });
 
+  // The active view's actions as menu items, for the folded "⋯" menu
   function actionItems(): ContextMenuItem[] {
     switch (layout.activeTab) {
       case 'checkpoints':
@@ -92,11 +99,14 @@
           { label: 'Stop', icon: 'stop', action: () => void confirmThen('shutdown', stopMachine) },
           { label: 'Restart', icon: 'restart', action: () => void confirmThen('restart', restart) },
         ];
+      case 'logs':
+        return logsActionItems();
       default:
         return [];
     }
   }
 
+  // Opens the folded actions under the "⋯" button
   function openActions(ev: MouseEvent) {
     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
     openContextMenu(actionItems(), r.left, r.bottom);
@@ -131,6 +141,8 @@
         <CreateCheckpointButton />
       {:else if layout.activeTab === 'debug'}
         <DebugToolbar />
+      {:else if layout.activeTab === 'logs'}
+        <LogsHeaderActions />
       {/if}
     </div>
   {/if}

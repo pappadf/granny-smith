@@ -1,38 +1,37 @@
 <script lang="ts">
-  // The Logs panel: one record store (state/logStore) and four views of it
-  // (the Table, the Timeline, the Sequence view and the Pivot), the loaded
-  // profile, the levels, the exports and the store.  The views share the
-  // Timeline's window and the selection (state/logViews); the bar shows
-  // which stretch of time they cover (Live, or the window) and, outside the
-  // Table, the Table's filters that the exports (and the Pivot) follow.
+  // The Logs panel's body: one record store (state/logStore) and four views
+  // of it (the Table, the Timeline, the Sequence view and the Pivot).  On
+  // top, the view switcher, the loaded profile and Levels…; under it the
+  // filters every view follows (LogFilterBar); the view; and the status
+  // line (LogStatusLine).  The Levels drawer docks on the right.  The
+  // panel-wide actions (the scope, Export, ⋯) are in the panel's tab strip
+  // (LogsHeaderActions).  Narrow, the switcher becomes a select, the
+  // pickers go behind Filter ▾ and the drawer covers the views.
   import Button from '@/components/ui/Button.svelte';
-  import IconButton from '@/components/ui/IconButton.svelte';
   import Badge from '@/components/ui/Badge.svelte';
-  import Separator from '@/components/ui/Separator.svelte';
   import SegmentedControl from '@/components/ui/SegmentedControl.svelte';
+  import Select from '@/components/ui/Select.svelte';
   import Toolbar from '@/components/ui/Toolbar.svelte';
   import { openContextMenu, type ContextMenuItem } from '@/components/common/ContextMenu.svelte';
-  import { logStore, clearLogStore } from '@/state/logStore.svelte';
   import { logSettings, refreshLogSettings } from '@/state/logSettings.svelte';
   import { machine } from '@/state/machine.svelte';
-  import { logViews, followLive, type LogViewName } from '@/state/logViews.svelte';
-  import { askConfirm } from '@/state/dialogs.svelte';
+  import { logViews, type LogViewName } from '@/state/logViews.svelte';
   import {
     dropProfile,
     saveProfile,
     useBuiltinProfile,
     useProfileFile,
   } from '@/state/logProfiles.svelte';
-  import { exportLogs } from '@/state/logExport.svelte';
   import { builtinProfiles } from '@/logstore/profile';
-  import { formatTime } from '@/logstore/render';
-  import { filteredStreams, filterParts, formatCount, resetLogFilter } from './logFilter.svelte';
   import LogTable from './LogTable.svelte';
   import LogTimeline from './LogTimeline.svelte';
   import LogSequence from './LogSequence.svelte';
   import LogPivot from './LogPivot.svelte';
-  import LogLevelsPopover from './LogLevelsPopover.svelte';
+  import LogFilterBar from './LogFilterBar.svelte';
+  import LogStatusLine from './LogStatusLine.svelte';
+  import LogLevelsDrawer from './LogLevelsDrawer.svelte';
   import LogStorageDialog from './LogStorageDialog.svelte';
+  import { logPanel } from './logPanel.svelte';
 
   const VIEWS = [
     { value: 'table' as const, label: 'Table' },
@@ -40,10 +39,34 @@
     { value: 'sequence' as const, label: 'Sequence' },
     { value: 'pivot' as const, label: 'Pivot' },
   ];
+  // Below this width (px) of the views' column, the switcher is a select
+  // and the pickers go behind Filter ▾
+  const COMPACT_BELOW = 520;
+  // Below this width (px) of the body, the drawer covers the views
+  const OVERLAY_BELOW = 700;
 
   let fileInput = $state<HTMLInputElement | null>(null);
   let levelsBtn = $state<HTMLElement | null>(null);
-  let storageOpen = $state(false);
+  let bodyEl = $state<HTMLElement | null>(null);
+  let mainEl = $state<HTMLElement | null>(null);
+  let bodyW = $state(Infinity);
+  let mainW = $state(Infinity);
+  const overlay = $derived(bodyW < OVERLAY_BELOW);
+  const compact = $derived(mainW < COMPACT_BELOW);
+
+  // The body's and the views' column's widths
+  $effect(() => {
+    if (!bodyEl || !mainEl || typeof ResizeObserver === 'undefined') return;
+    const body = bodyEl;
+    const main = mainEl;
+    const ro = new ResizeObserver(() => {
+      bodyW = body.getBoundingClientRect().width;
+      mainW = main.getBoundingClientRect().width;
+    });
+    ro.observe(body);
+    ro.observe(main);
+    return () => ro.disconnect();
+  });
 
   // The core's settings, re-read when the machine changes and every few
   // seconds while the panel shows (a profile, a profile's unload or the
@@ -62,17 +85,14 @@
   const raised = $derived(
     logSettings.gates.filter((g) => g.present && g.level > 0 && g.from !== 'default').length,
   );
-  const filters = $derived(filterParts());
   const profileName = $derived(logViews.loaded?.profile.name ?? null);
-  // What follows the Table's filters outside the Table: the exports always,
-  // the Pivot unless a profile chooses its records (the Timeline and the
-  // Sequence view do not)
-  const filteredFor = $derived(profileName ? 'Exports' : 'Exports & Pivot');
-  const filteredTitle = $derived(
-    `The Table's filters (${filters.join(' · ')}) select what ${
-      profileName ? 'the exports save' : 'the exports save and the Pivot counts'
-    }${logViews.view === 'pivot' && !profileName ? '' : '; this view does not follow them'}`,
-  );
+
+  // Shows another view: what it holds is unknown until it says
+  function setView(v: LogViewName): void {
+    if (v === logViews.view) return;
+    logViews.inView = null;
+    logViews.view = v;
+  }
 
   // Opens a menu under the button that was clicked
   function menuAt(ev: MouseEvent, items: ContextMenuItem[]): void {
@@ -97,48 +117,10 @@
     menuAt(ev, items);
   }
 
-  // The Export menu: the Table's selection in each format
-  function exportMenu(ev: MouseEvent): void {
-    const streams = logStore.meta ? filteredStreams(logStore.meta) : [];
-    const what = filters.length ? ' (filtered)' : '';
-    menuAt(ev, [
-      { label: `CSV${what}`, icon: 'download', action: () => void exportLogs('csv', streams) },
-      {
-        label: `JSON lines${what}`,
-        icon: 'download',
-        action: () => void exportLogs('jsonl', streams),
-      },
-      {
-        label: `Perfetto trace${what}`,
-        icon: 'download',
-        action: () => void exportLogs('perfetto', streams),
-      },
-    ]);
-  }
-
-  // The ⋯ menu: storage and clearing
-  function moreMenu(ev: MouseEvent): void {
-    menuAt(ev, [
-      { label: 'Storage…', action: () => (storageOpen = true) },
-      { sep: true },
-      { label: 'Clear records…', action: () => void clearRecords() },
-    ]);
-  }
-
-  // Empties the store once the user agrees: the run's records cannot come back
-  async function clearRecords(): Promise<void> {
-    const n = logStore.meta?.records ?? 0;
-    if (
-      n > 0 &&
-      !(await askConfirm({
-        title: 'Clear Records',
-        message: `Throw away the ${formatCount(n)} records collected so far? They cannot be brought back.`,
-        confirmText: 'Clear',
-        danger: true,
-      }))
-    )
-      return;
-    clearLogStore();
+  // Closes the Levels drawer, the focus back on its button
+  function closeLevels(): void {
+    logViews.settingsOpen = false;
+    levelsBtn?.querySelector('button')?.focus();
   }
 
   // Loads the profile file the user picked
@@ -150,116 +132,103 @@
   }
 </script>
 
-<div class="logs-view">
-  <Toolbar label="Logs" variant="inline" class="logs-bar">
-    <SegmentedControl
-      options={VIEWS}
-      value={logViews.view}
-      onChange={(v: LogViewName) => (logViews.view = v)}
-      label="Logs view"
-      size="sm"
-    />
-    <Separator />
-    <Button
-      size="sm"
-      onclick={profileMenu}
-      aria-haspopup="menu"
-      aria-label={`Profile: ${profileName ?? 'none'}`}
-      title="Load a ready-made setup for one question: levels, logpoints and view rules"
-    >
-      Profile: {profileName ?? 'none'}<span class="caret" aria-hidden="true">▾</span>
-    </Button>
-    <span class="anchor" bind:this={levelsBtn}>
+<div class="logs-view" bind:this={bodyEl}>
+  <div class="logs-main" bind:this={mainEl}>
+    <Toolbar label="Logs" variant="inline" class="logs-bar">
+      {#if compact}
+        <Select
+          size="sm"
+          value={logViews.view}
+          onchange={(e) => setView((e.currentTarget as HTMLSelectElement).value as LogViewName)}
+          aria-label="Logs view"
+        >
+          {#each VIEWS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+        </Select>
+      {:else}
+        <SegmentedControl
+          options={VIEWS}
+          value={logViews.view}
+          onChange={setView}
+          label="Logs view"
+          size="sm"
+        />
+      {/if}
       <Button
         size="sm"
-        onclick={() => (logViews.settingsOpen = !logViews.settingsOpen)}
-        aria-haspopup="dialog"
-        aria-expanded={logViews.settingsOpen}
-        aria-label={raised ? `Levels, ${raised} raised` : 'Levels'}
-        title="How much each part of the machine records"
+        onclick={profileMenu}
+        aria-haspopup="menu"
+        aria-label={`Profile: ${profileName ?? 'none'}`}
+        title="Load a ready-made setup for one question: levels, logpoints and view rules"
       >
-        Levels…{#if raised}<Badge variant="count" intent="info">{raised}</Badge>{/if}
+        Profile: {profileName ?? 'none'}<span class="caret" aria-hidden="true">▾</span>
       </Button>
-    </span>
-    <span class="grow"></span>
-    {#if filters.length && logViews.view !== 'table'}
-      <span class="chip filtered" title={filteredTitle}>
-        <span class="chip-text">{filteredFor}: {filters.join(' · ')}</span>
-        <IconButton
+      <span class="anchor" bind:this={levelsBtn}>
+        <Button
           size="sm"
-          tone="panel"
-          icon="close"
-          label="Clear the filters"
-          onclick={resetLogFilter}
-        />
+          class={logViews.settingsOpen ? 'on' : ''}
+          onclick={() => (logViews.settingsOpen = !logViews.settingsOpen)}
+          aria-expanded={logViews.settingsOpen}
+          aria-controls="logs-levels"
+          aria-label={raised ? `Levels, ${raised} raised` : 'Levels'}
+          title="How much each part of the machine records"
+        >
+          Levels…{#if raised}<Badge variant="count" intent="info">{raised}</Badge>{/if}
+        </Button>
       </span>
-    {/if}
-    {#if logViews.window}
-      <span class="chip" title="Every view shows this stretch of guest time">
-        {formatTime(logViews.window.t0)}–{formatTime(logViews.window.t1)} s
-        <IconButton
-          size="sm"
-          tone="panel"
-          icon="close"
-          label="Follow the newest records"
-          onclick={followLive}
-        />
-      </span>
-    {:else}
-      <span class="chip live" title="Every view follows the newest records">
-        <span class="dot" aria-hidden="true"></span>Live
-      </span>
-    {/if}
-    <Button
-      size="sm"
-      onclick={exportMenu}
-      aria-haspopup="menu"
-      aria-label="Export"
-      title="Save the records the Table's filters select, over the time shown"
-    >
-      Export<span class="caret" aria-hidden="true">▾</span>
-    </Button>
-    <IconButton
-      size="sm"
-      tone="panel"
-      icon="ellipsis"
-      label="More"
-      aria-haspopup="menu"
-      onclick={moreMenu}
-    />
-    <input
-      type="file"
-      accept=".json,application/json"
-      hidden
-      bind:this={fileInput}
-      onchange={onFile}
-    />
-  </Toolbar>
-  <div class="logs-body">
-    {#if logViews.view === 'table'}<LogTable onstorage={() => (storageOpen = true)} />
-    {:else if logViews.view === 'timeline'}<LogTimeline />
-    {:else if logViews.view === 'sequence'}<LogSequence />
-    {:else}<LogPivot />
-    {/if}
+      <input
+        type="file"
+        accept=".json,application/json"
+        hidden
+        bind:this={fileInput}
+        onchange={onFile}
+      />
+    </Toolbar>
+    <LogFilterBar {compact} />
+    <div class="logs-body">
+      {#if logViews.view === 'table'}<LogTable />
+      {:else if logViews.view === 'timeline'}<LogTimeline />
+      {:else if logViews.view === 'sequence'}<LogSequence />
+      {:else}<LogPivot />
+      {/if}
+    </div>
+    <LogStatusLine />
   </div>
+  {#if logViews.settingsOpen}
+    <div id="logs-levels" class="drawer-slot" class:overlay>
+      <LogLevelsDrawer {overlay} onClose={closeLevels} />
+    </div>
+  {/if}
 </div>
 
-<LogLevelsPopover
-  open={logViews.settingsOpen}
-  anchor={levelsBtn}
-  onClose={() => (logViews.settingsOpen = false)}
-/>
-<LogStorageDialog open={storageOpen} onClose={() => (storageOpen = false)} />
+<LogStorageDialog open={logPanel.storageOpen} onClose={() => (logPanel.storageOpen = false)} />
 
 <style>
   .logs-view {
     width: 100%;
     height: 100%;
     display: flex;
+    min-height: 0;
+    position: relative;
+  }
+  .logs-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
     flex-direction: column;
     min-height: 0;
   }
-  .logs-view :global(.logs-bar) {
+  .drawer-slot {
+    flex: 0 0 auto;
+    display: flex;
+    min-height: 0;
+  }
+  .drawer-slot.overlay {
+    position: absolute;
+    inset: 0 0 0 auto;
+    max-width: 100%;
+    z-index: 2;
+  }
+  .logs-main :global(.logs-bar) {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -274,47 +243,12 @@
   .anchor :global(.gs-badge) {
     margin-left: var(--gs-space-1);
   }
-  .caret {
-    margin-left: var(--gs-space-1);
-  }
-  .grow {
-    flex: 1 1 auto;
-  }
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--gs-space-1);
-    min-height: var(--gs-chip-height);
-    padding: 0 var(--gs-space-0-5) 0 var(--gs-chip-padding-x);
-    border: var(--gs-border-width) solid var(--gs-border);
-    border-radius: var(--gs-radius-pill);
-    color: var(--gs-text);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  /* Only the text is cut: the ✕ stays in view */
-  .chip.filtered :global(button) {
-    flex: 0 0 auto;
-  }
-  .chip.filtered {
-    max-width: 40ch;
-    min-width: 0;
-  }
-  .chip-text {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .chip.live {
-    padding-right: var(--gs-chip-padding-x);
+  .anchor :global(button.on) {
     color: var(--gs-accent);
     border-color: var(--gs-accent);
   }
-  .dot {
-    width: 0.5em;
-    height: 0.5em;
-    border-radius: var(--gs-radius-round);
-    background: var(--gs-accent);
+  .caret {
+    margin-left: var(--gs-space-1);
   }
   .logs-body {
     flex: 1 1 auto;

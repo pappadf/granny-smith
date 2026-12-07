@@ -152,3 +152,12 @@ export function roleLevels(
     })
     .sort((a, b) => a.role.localeCompare(b.role));
 }
+
+// Puts every class and role back to its default (log.reset), then re-reads
+export async function resetLogLevels(): Promise<boolean> {
+  const { gsEval, gsOk, isModuleReady } = await import('@/bus/emulator');
+  if (!isModuleReady()) return false;
+  const ok = gsOk(await gsEval('log.reset'));
+  await refreshLogSettings();
+  return ok;
+}

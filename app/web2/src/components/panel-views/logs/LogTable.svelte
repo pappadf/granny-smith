@@ -1,8 +1,8 @@
 <script lang="ts">
-  // The Logs table: the store's records, newest last, filtered by class,
-  // source, event, level and text.  With one event chosen its fields are
-  // the columns; otherwise each record shows as its rendered text.  Rows
-  // are drawn only where the list is scrolled to (fixed height), so a
+  // The Logs table: the store's records, newest last, filtered by the
+  // panel's filters (LogFilterBar: class, source, event, level and text).
+  // With one event chosen its fields are the columns; otherwise each
+  // record shows as its rendered text.  Rows are drawn only where the list is scrolled to (fixed height), so a
   // query of many thousands of records stays cheap to show.
   //
   // Live, it holds the newest LIMIT records and follows them while it is
@@ -12,29 +12,19 @@
   import { untrack } from 'svelte';
   import Hint from '@/components/ui/Hint.svelte';
   import Button from '@/components/ui/Button.svelte';
-  import { logSettings, levelLabel } from '@/state/logSettings.svelte';
-  import Select from '@/components/ui/Select.svelte';
-  import TextInput from '@/components/ui/TextInput.svelte';
+  import { logSettings } from '@/state/logSettings.svelte';
   import { logStore, logQuery } from '@/state/logStore.svelte';
-  import { logViews, selectRecord } from '@/state/logViews.svelte';
+  import { logViews, selectRecord, setInView } from '@/state/logViews.svelte';
   import {
     logFilter,
     filteredStreams,
-    filterChoices,
-    pruneLogFilter,
-    followEpoch,
     rowFilter,
     formatCount,
     type TableRow,
   } from './logFilter.svelte';
+  import { logPanel } from './logPanel.svelte';
   import { formatValue, renderText, formatTime } from '@/logstore/render';
   import { kindName, type Row, type SiteInfo, type SourceInfo } from '@/logstore/types';
-
-  interface Props {
-    // Opens the Storage dialog (the footer's "held" figure)
-    onstorage?: () => void;
-  }
-  let { onstorage }: Props = $props();
 
   // The most records the table holds at once
   const LIMIT = 20000;
@@ -43,29 +33,6 @@
   const meta = $derived(logStore.meta);
   const siteById = $derived(new Map((meta?.sites ?? []).map((s) => [s.id, s])));
   const sourceById = $derived(new Map((meta?.sources ?? []).map((s) => [s.id, s])));
-
-  // The choices of the pickers, from what the store holds; a record's class
-  // is its site's (the event's)
-  const choices = $derived(filterChoices(meta));
-  const classes = $derived(choices.classes);
-  const sources = $derived(choices.sources);
-  const events = $derived(choices.events);
-
-  // A new class drops a chosen source or event it does not offer, which
-  // would otherwise filter on unseen (the picker showing it blank)
-  let prevCls = logFilter.cls;
-  $effect(() => {
-    const cls = logFilter.cls;
-    if (cls === prevCls) return;
-    prevCls = cls;
-    untrack(() => pruneLogFilter(meta));
-  });
-  // Another machine's records: the old filters go
-  $effect(() => {
-    void meta?.epoch;
-    untrack(() => followEpoch(meta));
-  });
-  const LEVELS = ['all', ...Array.from({ length: 10 }, (_, i) => String(i))];
 
   const streams = $derived(meta ? filteredStreams(meta) : []);
 
@@ -310,10 +277,19 @@
     if (!logViews.window) holding = true;
   }
 
-  // Records the store holds now, over every stream: never fewer than the
-  // table shows (the store's figures arrive after its query answers)
-  const stored = $derived((meta?.streams ?? []).reduce((n, st) => n + st.stored, 0));
-  const held = $derived(logViews.window ? stored : Math.max(stored, rows.length));
+  // The panel's status line: the rows shown, and why the table holds still
+  $effect(() => {
+    if (answered) setInView(rows.length, 'records', truncated);
+  });
+  $effect(() => {
+    logPanel.note =
+      heldAt !== null || holding
+        ? `holding still ${holding ? 'on the selected row' : 'while scrolled up'}`
+        : '';
+  });
+  $effect(() => () => {
+    logPanel.note = '';
+  });
 
   // The classes of the running machine set above 0, for the waiting hint
   const raisedGates = $derived(
@@ -322,41 +298,6 @@
 </script>
 
 <div class="log-table" style:--log-cols={grid.cols} style:--log-row-min={grid.min}>
-  <div class="filters" role="toolbar" aria-label="Log filters">
-    <Select size="inline" bind:value={logFilter.cls} aria-label="Class">
-      <option value="">All classes</option>
-      {#each classes as c (c)}<option value={c}>{c}</option>{/each}
-    </Select>
-    <Select size="inline" bind:value={logFilter.source} aria-label="Source">
-      <option value="">All sources</option>
-      {#each sources as s (s)}<option value={s}>{s}</option>{/each}
-    </Select>
-    <Select size="inline" bind:value={logFilter.event} aria-label="Event">
-      <option value="">All events</option>
-      {#each events as e (e)}<option value={e}>{e}</option>{/each}
-    </Select>
-    <Select
-      size="inline"
-      value={logFilter.maxLevel === null ? 'all' : String(logFilter.maxLevel)}
-      onchange={(e) => {
-        const v = (e.currentTarget as HTMLSelectElement).value;
-        logFilter.maxLevel = v === 'all' ? null : Number(v);
-      }}
-      aria-label="Show levels up to"
-    >
-      {#each LEVELS as l (l)}<option value={l}>
-          {l === 'all' ? 'All levels' : `Up to ${levelLabel(Number(l))}`}
-        </option>{/each}
-    </Select>
-    <TextInput
-      size="sm"
-      class="text-filter"
-      placeholder="Filter text"
-      aria-label="Filter by text"
-      bind:value={logFilter.text}
-    />
-  </div>
-
   <div class="head-box" bind:this={headEl}>
     <div class="head" role="row">
       <span class="c-time">Time (s)</span>
@@ -454,17 +395,6 @@
       </Button>
     </div>
   {/if}
-
-  <Hint as="div" inset="statusline" class="logs-status">
-    {formatCount(rows.length)}{truncated ? '+' : ''} shown{logViews.window ? ' in the window' : ''}
-    of {formatCount(held)} held ·
-    <button type="button" class="link" onclick={() => onstorage?.()} title="Storage…">
-      {((meta?.rawBytes ?? 0) / 1048576).toFixed(1)} MB
-    </button>
-    {#if heldAt !== null || holding}· holding still{holding
-        ? ' on the selected row'
-        : ' while scrolled up'}{/if}
-  </Hint>
 </div>
 
 <style>
@@ -473,19 +403,6 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
-  }
-  .filters {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--gs-space-1-5);
-    padding: var(--gs-space-1) var(--gs-space-2);
-    border-bottom: var(--gs-border-width) solid var(--gs-border);
-    font-size: var(--gs-font-size-xs);
-  }
-  .filters :global(.text-filter) {
-    flex: 1 1 8em;
-    min-width: 6em;
   }
   /* The header and every row share one grid (--log-cols), so the columns
      line up in a narrow panel too; both are at least --log-row-min wide,
@@ -578,20 +495,11 @@
   .jump {
     position: absolute;
     left: 50%;
-    bottom: calc(var(--gs-space-6) + var(--gs-space-2));
+    bottom: var(--gs-space-2);
     transform: translateX(-50%);
     z-index: 1;
     box-shadow: var(--gs-shadow-modal);
     border-radius: var(--gs-radius-pill);
-  }
-  .link {
-    background: none;
-    border: none;
-    padding: 0;
-    color: inherit;
-    font: inherit;
-    text-decoration: underline;
-    cursor: pointer;
   }
   .c-time,
   .c-lvl {

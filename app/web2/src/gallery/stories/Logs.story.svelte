@@ -44,7 +44,7 @@
   ];
   logSettings.roles = [{ role: 'floppy_controller', level: 2, stdout: null }];
   logSettings.loaded = true;
-  // A machine running, as when records arrive (the Levels popover lists
+  // A machine running, as when records arrive (the Levels drawer lists
   // the running machine's parts)
   machine.status = 'running';
 </script>

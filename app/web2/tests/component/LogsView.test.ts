@@ -39,7 +39,9 @@ describe('LogsView (table)', () => {
     const { container } = render(LogsView);
     await feed();
     await waitFor(() => expect(container.querySelectorAll('.row').length).toBeGreaterThan(0));
-    expect(container.querySelector('.logs-status')?.textContent).toMatch(/\d+ shown/);
+    await waitFor(() =>
+      expect(container.querySelector('.logs-status')?.textContent).toMatch(/\d+ records shown/),
+    );
     // The rows are drawn only where the list is scrolled to, so look for a
     // source the first rows hold
     const text = container.textContent ?? '';
@@ -73,31 +75,41 @@ describe('LogsView (table)', () => {
     });
   });
 
-  it('opens the Levels popover from its button', async () => {
-    const { getByRole } = render(LogsView);
+  it('opens the Levels drawer from its button, and closes it with Esc', async () => {
+    const { getByRole, queryByRole } = render(LogsView);
     getByRole('button', { name: 'Levels' }).click();
     await waitFor(() => expect(logViews.settingsOpen).toBe(true));
-    await waitFor(() => expect(getByRole('dialog', { name: 'Levels' })).toBeTruthy());
-    logViews.settingsOpen = false;
+    const drawer = await waitFor(() => getByRole('complementary', { name: 'Levels' }));
+    drawer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await waitFor(() => expect(logViews.settingsOpen).toBe(false));
+    expect(queryByRole('complementary', { name: 'Levels' })).toBeNull();
   });
 
-  it('says Live while following, and the window with a way back when not', async () => {
-    const { container, getByRole } = render(LogsView);
-    expect(container.querySelector('.chip.live')?.textContent).toContain('Live');
-    logViews.window = { t0: 1e9, t1: 2e9 };
-    logViews.live = false;
-    await waitFor(() => expect(container.textContent).toMatch(/1\.0+–2\.0+ s/));
-    getByRole('button', { name: 'Follow the newest records' }).click();
-    await waitFor(() => expect(logViews.window).toBeNull());
-  });
-
-  it('shows the Table’s filters in the other views, with a way to clear them', async () => {
-    const { container, getByRole } = render(LogsView);
-    logFilter.cls = 'scsi_bus';
+  it('shows the filters above every view, with Clear while one is set', async () => {
+    const { container, getByLabelText, getByText } = render(LogsView);
     logViews.view = 'sequence';
-    await waitFor(() => expect(container.textContent).toContain('Exports & Pivot: class scsi_bus'));
-    getByRole('button', { name: 'Clear the filters' }).click();
+    expect(getByLabelText('Filter by text')).toBeTruthy();
+    expect(container.textContent).not.toContain('Clear');
+    logFilter.cls = 'scsi_bus';
+    await waitFor(() => expect(getByText('Clear')).toBeTruthy());
+    getByText('Clear').click();
     await waitFor(() => expect(logFilter.cls).toBe(''));
+    expect(container.textContent).not.toContain('Exports & Pivot');
+  });
+
+  it('puts what the view holds and what the store holds in the status line', async () => {
+    const { container } = render(LogsView);
+    await feed();
+    await waitFor(() =>
+      expect(container.querySelector('.logs-status')?.textContent).toMatch(
+        /[\d,]+ records shown · [\d,]+ held · [\d.]+ MB/,
+      ),
+    );
+    logViews.window = { t0: 0, t1: 1e9 };
+    logViews.live = false;
+    await waitFor(() =>
+      expect(container.querySelector('.logs-status')?.textContent).toContain('in window'),
+    );
   });
 
   it('names the loaded profile on its button', () => {

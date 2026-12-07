@@ -1,4 +1,4 @@
-// The Levels popover's labels and the parts' levels: every level has a
+// The Levels drawer's labels and the parts' levels: every level has a
 // readable name, a part's level is known from its classes when the core
 // lists no setting for it, and counts read the same everywhere.
 import { describe, it, expect } from 'vitest';
