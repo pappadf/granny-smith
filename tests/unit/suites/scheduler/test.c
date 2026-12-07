@@ -726,7 +726,7 @@ TEST(test_single_timeline_across_modes) {
     // (c) headless-style: exactly `frames` back-to-back frame-units
     s = fresh_scheduler(true);
     for (uint64_t f = 0; f < frames; f++)
-        scheduler_run_frame(s, TEST_CFG, platform_pacing());
+        scheduler_run_frame(s, platform_pacing());
     uint64_t headless_cycles = scheduler_cpu_cycles(s);
     uint64_t headless_instr = cpu_instr_count();
     uint64_t headless_pings = g_host.pings;
@@ -779,7 +779,7 @@ TEST(test_short_runs_dont_multiply_vbls) {
     // Reference: whole frame-units back to back — one VBL each, by definition.
     scheduler_t *s = fresh_scheduler(false);
     for (int f = 0; f < frames; f++)
-        scheduler_run_frame(s, TEST_CFG, platform_pacing());
+        scheduler_run_frame(s, platform_pacing());
     uint64_t whole_cycles = scheduler_cpu_cycles(s);
     uint64_t whole_vbls = g_host.vbls;
     teardown(s);
@@ -796,7 +796,7 @@ TEST(test_short_runs_dont_multiply_vbls) {
     uint64_t calls = 0;
     while (scheduler_cpu_cycles(s) < whole_cycles) {
         scheduler_new_cpu_event(s, stop, 0, slice, 0);
-        scheduler_run_frame(s, TEST_CFG, platform_pacing());
+        scheduler_run_frame(s, platform_pacing());
         calls++;
     }
     uint64_t chopped_vbls = g_host.vbls;
@@ -823,7 +823,7 @@ TEST(test_accelerated_timebase_invariant) {
     // Reference: authentic paced run
     scheduler_t *s = fresh_scheduler(true);
     for (int f = 0; f < frames; f++)
-        scheduler_run_frame(s, TEST_CFG, platform_pacing());
+        scheduler_run_frame(s, platform_pacing());
     uint64_t ref_cycles = scheduler_cpu_cycles(s);
     uint64_t ref_instr = cpu_instr_count();
     uint64_t ref_pings = g_host.pings;
@@ -835,7 +835,7 @@ TEST(test_accelerated_timebase_invariant) {
         test_set_mode(s, schedule_accelerated);
         test_set_speed(s, speeds[i]);
         for (int f = 0; f < frames; f++)
-            scheduler_run_frame(s, TEST_CFG, platform_pacing());
+            scheduler_run_frame(s, platform_pacing());
 
         // Timebase: total cycles within one instruction's truncation per frame
         int64_t drift = (int64_t)scheduler_cpu_cycles(s) - (int64_t)ref_cycles;
@@ -882,13 +882,13 @@ TEST(test_accelerated_mode_switch_hygiene) {
     // Authentic per-frame instruction count (paced, speed setting present)
     test_set_speed(s, 8.0); // must be inert outside accelerated
     uint64_t i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     uint64_t paced_instr = cpu_instr_count() - i0;
 
     // Accelerated at 8x: ~8x the instructions per frame
     test_set_mode(s, schedule_accelerated);
     i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     uint64_t accel_instr = cpu_instr_count() - i0;
     ASSERT_TRUE(accel_instr > paced_instr * 7 && accel_instr < paced_instr * 9);
 
@@ -897,7 +897,7 @@ TEST(test_accelerated_mode_switch_hygiene) {
     test_set_mode(s, schedule_paced);
     i0 = cpu_instr_count();
     uint64_t c0 = scheduler_cpu_cycles(s);
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     uint64_t di = cpu_instr_count() - i0;
     ASSERT_TRUE(di == paced_instr);
     ASSERT_TRUE(scheduler_cpu_cycles(s) - c0 == di * DEFAULT_CPI);
@@ -910,7 +910,7 @@ TEST(test_accelerated_speed_clamp) {
     // Authentic reference frame
     scheduler_t *s = fresh_scheduler(false);
     uint64_t i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     uint64_t ref = cpu_instr_count() - i0;
     teardown(s);
 
@@ -919,7 +919,7 @@ TEST(test_accelerated_speed_clamp) {
     test_set_mode(s, schedule_accelerated);
     test_set_speed(s, 0.25);
     i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     ASSERT_TRUE(cpu_instr_count() - i0 == ref);
     teardown(s);
 
@@ -928,7 +928,7 @@ TEST(test_accelerated_speed_clamp) {
     test_set_mode(s, schedule_accelerated);
     test_set_speed(s, 100.0);
     i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     double ratio = (double)(cpu_instr_count() - i0) / (double)ref;
     ASSERT_TRUE(ratio > 8.0 * 0.99 && ratio < 8.0 * 1.01);
     teardown(s);
@@ -958,7 +958,7 @@ TEST(test_accelerated_paced_pacing) {
 static uint64_t authentic_per_frame(void) {
     scheduler_t *s = fresh_scheduler(false);
     uint64_t i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     uint64_t pf = cpu_instr_count() - i0;
     teardown(s);
     return pf;
@@ -1024,7 +1024,7 @@ static void gov_drive_until(double *now, double until) {
 // is untouched -- usable while the host is behind and no tick is clean).
 static double speed_now(scheduler_t *s, uint64_t pf1) {
     uint64_t i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     return (double)(cpu_instr_count() - i0) / (double)pf1;
 }
 
@@ -1289,7 +1289,7 @@ TEST(test_governor_max_speed_cap) {
     // A pinned speed is clamped to the cap as well
     test_set_speed(s, 8.0);
     uint64_t i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     double pinned = (double)(cpu_instr_count() - i0) / (double)pf1;
     ASSERT_TRUE(pinned > 2.9 && pinned < 3.1);
     teardown(s);
@@ -1306,20 +1306,20 @@ TEST(test_governor_pin_unpin) {
 
     // Auto, no main-loop ticks yet: the governor rests at the authentic speed
     uint64_t i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     ASSERT_TRUE(cpu_instr_count() - i0 == pf1);
 
     // Pin 4x: takes effect immediately, no governor involved
     test_set_speed(s, 4.0);
     i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     double pinned = (double)(cpu_instr_count() - i0) / (double)pf1;
     ASSERT_TRUE(pinned > 3.9 && pinned < 4.1);
 
     // Unpin (0 = auto): back to the resting speed until the main loop ticks
     test_set_speed(s, 0.0);
     i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     ASSERT_TRUE(cpu_instr_count() - i0 == pf1);
     teardown(s);
 }
@@ -1883,7 +1883,7 @@ TEST(test_a_mode_reports_its_owner_and_its_reason) {
     ASSERT_TRUE(strstr(g_last_event, "\"budget\":1000") != NULL);
     ASSERT_EQ_INT(scheduler_run_owner(s), 7);
     while (scheduler_is_running(s))
-        scheduler_run_frame(s, TEST_CFG, platform_pacing());
+        scheduler_run_frame(s, platform_pacing());
     ASSERT_EQ_INT(g_events, 2);
     ASSERT_TRUE(strstr(g_last_event, "\"event\":\"mode_ended\"") != NULL);
     ASSERT_TRUE(strstr(g_last_event, "\"reason\":\"budget\"") != NULL);
@@ -1896,7 +1896,7 @@ TEST(test_a_mode_reports_its_owner_and_its_reason) {
     ASSERT_TRUE(scheduler_run_with_budget(s, 0));
     ASSERT_EQ_INT(g_events, 3);
     ASSERT_TRUE(strstr(g_last_event, "\"owner\":0") != NULL);
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     ASSERT_TRUE(scheduler_is_running(s));
     ASSERT_EQ_INT(g_events, 3);
     // A client's stop does not end a mode it does not own; any-owner does.
@@ -1963,11 +1963,11 @@ TEST(test_a_stop_with_an_empty_queue_still_sees_the_next_vbl) {
     g_host.cpu_mode = FAKE_STOP;
     g_host.cpu_k = 10;
     uint64_t c0 = scheduler_cpu_cycles(s);
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     uint64_t frame_cycles = scheduler_cpu_cycles(s) - c0;
     ASSERT_TRUE(frame_cycles > 0);
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     ASSERT_EQ_INT((long long)g_host.vbls, 3); // one VBL per frame, the sleeping frames included
     ASSERT_EQ_INT((long long)(scheduler_cpu_cycles(s) - c0), (long long)(3 * frame_cycles)); // time passed
     ASSERT_EQ_INT((long long)g_host.cpu_executed, 10); // the CPU ran only until its STOP

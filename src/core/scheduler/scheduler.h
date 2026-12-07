@@ -333,7 +333,7 @@ struct pulse *scheduler_frame(struct scheduler *s);
 // resumed by the next call rather than restarted, so the VBL line is pulsed
 // once per VBL period of emulated time however finely the caller steps.
 // `pacing` is the host's setting the frame runs under (scheduler_apply_pacing).
-void scheduler_run_frame(struct scheduler *restrict s, config_t *config, const host_pacing_t *pacing);
+void scheduler_run_frame(struct scheduler *restrict s, const host_pacing_t *pacing);
 
 // Called at the end of scheduler_run_frame when it completed a frame-unit
 // (its whole cycle budget ran: a frame cut short calls nothing, the call

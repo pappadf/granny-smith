@@ -1718,9 +1718,8 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
 // steps used to run guest time ~600x fast, which perturbs exactly the timing-
 // sensitive guest code an instruction-stepped debug session is trying to
 // observe.  frame_cycles_left carries the unfinished remainder.
-void scheduler_run_frame(struct scheduler *restrict s, config_t *config, const host_pacing_t *pacing) {
+void scheduler_run_frame(struct scheduler *restrict s, const host_pacing_t *pacing) {
     GS_ASSERT(s != NULL);
-    GS_ASSERT(config != NULL);
     scheduler_apply_pacing(s, pacing);
 
     if (s->saved.frame_cycles_left == 0) {
@@ -1858,7 +1857,7 @@ void scheduler_main_loop(config_t *restrict config, double now_msecs, const host
 
     now = host_time_ms() / 1000.0; // seconds
 
-    // Execute the VBL frame-units the host clock earned this tick.  Each is a
+    // Execute the VBL frame-units the host clock earned this tick.  Each is
     // the frame tick + one-VBL-period run (scheduler_run_frame) — the same unit the
     // headless pump runs, so the guest execution sequence is identical across
     // targets; only how many units a single host tick batches differs.
@@ -1866,7 +1865,7 @@ void scheduler_main_loop(config_t *restrict config, double now_msecs, const host
                      (uint32_t)s->pacing.mode);
     int executed_vbls = 0;
     for (int i = 0; i < budget.vbls; i++) {
-        scheduler_run_frame(s, config, pacing);
+        scheduler_run_frame(s, pacing);
         executed_vbls++;
         crumb_after_vbl(config, scheduler_instr_count(s));
         if (!s->running)

@@ -384,7 +384,7 @@ static bool hl_run_frame(void) {
     scheduler_t *sched = system_scheduler();
     config_t *cfg = system_config();
     if (sched && cfg && scheduler_is_running(sched)) {
-        scheduler_run_frame(sched, cfg, &s_pacing);
+        scheduler_run_frame(sched, &s_pacing);
         return true;
     }
     return false;
