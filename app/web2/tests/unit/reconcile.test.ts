@@ -349,7 +349,11 @@ describe('one post-boot reconciliation, every path', () => {
     await shutdownEmulator();
     // The log settings go with the machine: the core's back to the
     // defaults, the panel's copy re-read
-    expect(bridge.paths().slice(0, 3)).toEqual(['machine.shutdown', 'checkpoint.clear', 'log.reset']);
+    expect(bridge.paths().slice(0, 3)).toEqual([
+      'machine.shutdown',
+      'checkpoint.clear',
+      'log.reset',
+    ]);
     expect(machine.status).toBe('no-machine');
     expect(machine.model).toBeNull();
     expect(machine.ram).toBeNull();
