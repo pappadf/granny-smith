@@ -135,8 +135,10 @@ suite can add one with `STUBS` or drop one with `OMIT_STUBS`.
 The other support files: `harness.h`, `harness_common.c`,
 `harness_isolated.c`, `harness_cpu.c` (the harness), `test_assert.h` (the
 macros), `platform.h`, `platform_clock.h` and `log.h` (header shims
-force-included into every compile), and `hfsplus_builder.[ch]` (builds HFS+
-volumes for the storage suites).
+force-included into every compile), `stub_event_type.h` (the event-type
+handle a suite that stubs the scheduler's event registration returns and
+reads back), and `hfsplus_builder.[ch]` (builds HFS+ volumes for the storage
+suites).
 
 ## Assertions
 

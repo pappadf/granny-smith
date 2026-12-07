@@ -148,6 +148,7 @@ host names, and `files.archive.import`'s `member` is one of these names.
 | Path | Result | Description |
 |------|--------|-------------|
 | `files.archive.extract(path, [out_dir])` | `VK_BOOL` — `true` on success | Copy every file in the archive to `out_dir` (defaults to the current working directory) |
+| `files.archive.import(path, dst, [member], [origin])` | `{member, bytes_in, stored_bytes, sectors}` | Decode one member (by default the largest file) straight into a compact UDIF `dst`, extracting nothing |
 
 Which archive a file is comes from `files.identify(path)`: its `archive` is
 `"sit"` / `"cpt"` / `"zip"` / `"tar"` / `"hqx"` / `"bin"` / `"gz"`, or `""`

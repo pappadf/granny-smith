@@ -12,7 +12,7 @@ emulator), and browser-based end-to-end tests (Playwright).
 | Integration, unit tier | `make integration-test TIER=unit -j$(nproc)` | 1 min | Yes |
 | Integration, matrix tier | `make integration-test TIER=matrix -j$(nproc)` | 17 min | Yes |
 | Integration, extended tier | `make integration-test TIER=extended -j$(nproc)` | 31 min of CPU (8 min at -j4) | Yes |
-| Integration, all tiers as CI runs them | `make integration-test TIER="unit matrix extended" SHARD=1/3 -j$(nproc)` | one third of the work per shard | Yes |
+| Integration, all tiers as CI runs them | `make integration-test TIER="unit matrix extended" SHARD=1/4 -j$(nproc)` | one quarter of the work per shard | Yes |
 | E2E | `make e2e-test` | 21 min, one worker (CI splits it over three runners) | Yes |
 | Unit + every integration tier | `make test` | the sum of the rows above | Yes, for the integration part |
 | CPU benchmarks, head vs base | `python3 scripts/bench/run.py --head … --base …` ([BENCHMARKS.md](BENCHMARKS.md)) | its own workflow, beside CI | Yes, and Valgrind |
@@ -147,10 +147,10 @@ the ANS through the unit tier's `ans-pci-slots` and
 ### Suites and the shared script library
 
 Machine families are covered by *suite* directories (`suite-plus`,
-`suite-se30`, `suite-iix`, `suite-iicx`, `suite-iici`, `suite-iisi`,
-`suite-iifx`, `suite-quadra`, `suite-av`, `suite-lisa`, `suite-pdm`,
-`suite-tnt`, `suite-ans`, `suite-gossamer`): one daemon run, one row per (system, media, RAM,
-video) cell, re-instantiating via `machine.boot` between rows. A boot
+`suite-compact`, `suite-se30`, `suite-iicx`, `suite-iici`, `suite-v8`,
+`suite-memc`, `suite-quadra`, `suite-av`, `suite-lisa`, `suite-pdm`,
+`suite-tnt`, `suite-gossamer`, …; `ls -d tests/integration/suite-*` lists
+them): one daemon run, one row per (system, media, RAM, video) cell, re-instantiating via `machine.boot` between rows. A boot
 assertion belongs as a row in its machine's suite.
 
 Two rules suite rows must follow, both learned from real failures:

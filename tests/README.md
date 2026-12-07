@@ -28,6 +28,7 @@ tests/
     ├── playwright.web2.config.ts  #   Main config (testDir → web2-specs/)
     ├── playwright.prod-smoke.config.ts # Production-bundle boot smoke
     ├── playwright.webkit-local.config.ts # upload.spec.ts on WebKit (macOS)
+    ├── playwright.gallery.config.ts # Component-gallery screenshots
     ├── web2-specs/                #   Functional suite (checkpoint, drop, url-boot, …)
     ├── ui-prod-smoke/             #   Production-bundle smoke test
     └── helpers/web2-fs.ts         #   OPFS staging + drag helpers
@@ -95,8 +96,9 @@ Fetch them with:
 
 Files are placed under `tests/data/` (`.gitignored`). Most integration and e2e
 tests will be skipped if test data is not available. The unit tests do not
-read `tests/data/`, but the CPU suites need the `third-party/single-step-tests`
-and `third-party/powerpc-test` submodules (`git submodule update --init`).
+read `tests/data/`, but the CPU suites need the `third-party/single-step-tests`,
+`third-party/m68k-test` and `third-party/powerpc-test` submodules
+(`git submodule update --init`).
 
 Adding New Tests
 ----------------
@@ -121,8 +123,10 @@ Adding New Tests
 ### New e2e test
 
 1. Add `tests/e2e/web2-specs/foo.spec.ts`.
-2. Import `@playwright/test` and `../helpers/web2-fs`; drive through the shipped
-   web2 UI (web2 has no `window.gsEval` — use the Terminal panel).
+2. Import `test` from `../helpers/test` (Playwright's, at max speed) and the
+   web2 helpers (`../helpers/web2-fs`); drive through the shipped web2 UI, and
+   read or call the object model with `gsEvalInPage` / `gsCallInPage`
+   (`helpers/web2-eval.ts`; see [e2e/README.md](e2e/README.md)).
 3. Run: `npx --prefix tests/e2e playwright test --config=tests/e2e/playwright.web2.config.ts foo`
 
 Baselines & Snapshots

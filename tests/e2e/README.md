@@ -205,7 +205,7 @@ docker run --rm -v "$PWD":"$PWD" -w "$PWD/tests/e2e" <ci-image-with-chromium-dep
 `GS_GALLERY_SNAPSHOTS=<dir>` points the gallery's baselines at a scratch
 directory: record a set before a change and compare against it after.
 
-Framebuffer-level pixel oracles (raw `screen.save` PNGs, monitor × depth
+Framebuffer-level pixel oracles (raw `machine.screen.save` PNGs, monitor × depth
 matrices, boot baselines) live in the headless integration tests
 (`tests/integration/`); the web2 specs pin the *post-shader canvas* and UI
 behaviour that only a browser exercises.
@@ -248,13 +248,17 @@ synthesised; the handlers, worker, and OPFS run for real).
 
 ## Notes
 
-- CI runs the functional suite in the `ui-e2e` jobs, split three ways with
-  Playwright's `--shard` (gated on test data), each shard in the two passes
-  above; `GS_E2E_WORKERS=3 npx playwright test
-  --config=playwright.web2.config.ts --project=parallel --shard=K/3` and then
-  `--project=serial` reproduce one shard.  Each shard uploads a JSON report
-  (`web2-e2e-report-shard-K`) with every test's duration.  The always-on prod-smoke runs in the `ui` job and
-  the gallery in `ui-gallery`; see `.github/workflows/tests.yml`.
+- CI runs the functional suite in the `ui-e2e` jobs, split three ways by
+  spec file (gated on test data): `scripts/e2e-shard.py K/3 <project>` picks
+  each shard's specs from their measured durations
+  (`tests/e2e/e2e-weights.json`), and each shard runs the two passes above.
+  From `tests/e2e`, `GS_E2E_WORKERS=3 npx playwright test
+  --config=playwright.web2.config.ts --project=parallel
+  $(python3 ../../scripts/e2e-shard.py K/3 parallel)` and then the same with
+  `serial` reproduce one shard.  Each shard uploads a JSON report
+  (`web2-e2e-report-shard-K`) with every test's duration.  The always-on
+  prod-smoke runs in the `ui` job and the gallery in `ui-gallery`; see
+  `.github/workflows/tests.yml`.
 - Devcontainers mount a small `/dev/shm`; the web2 config passes
   `--disable-dev-shm-usage` so the renderer doesn't crash under memory-heavy
   specs.
