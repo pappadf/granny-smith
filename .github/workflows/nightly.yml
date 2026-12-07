@@ -1,7 +1,7 @@
 name: Nightly
 
 # The long half of the integration suite, split out of the PR gate (tiers:
-# docs/guide/TESTING.md). PR/push runs the unit and matrix tiers (see
+# docs/guide/TESTING.md). PR/push runs the unit, matrix and extended tiers (see
 # tests.yml); this workflow runs:
 #
 #   * the extended tier — MacTest diagnostics, the installers and their

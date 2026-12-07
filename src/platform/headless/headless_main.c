@@ -201,7 +201,7 @@ static void print_usage(const char *program) {
     printf("                  (e.g. slots='$A=824gc,mode=gc_640x480_8bpp;$B=mdc_8_24,rom=substitute')\n");
     printf("  monitor=<id>    monitor on the built-in video port ('none' = unconnected,\n");
     printf("                  which hands the screen to a NuBus card)\n");
-    printf("  script=<file>   Shell script file to execute at startup (optional)\n");
+    printf("  script=<file>   Lua script file to run at startup (optional)\n");
     printf("\n");
     printf("  Startup order: script= first, then --script-stdin, then the daemon or the\n");
     printf("  interactive prompt.  A `quit` in a script, or a script= that fails, ends the\n");
@@ -1395,7 +1395,7 @@ int main(int argc, char *argv[]) {
     // Hard disks, one per hd=, into the model's hard-disk bays in attach
     // order -- the boot bay first, then the rest as declared -- on whatever
     // bus each bay is on (a SCSI bus, an ATA channel, or the Lisa's ProFile).
-    // The web frontend attaches through the same bays (machine.attach_hd), so
+    // The web frontend attaches through the same bays (each bay's insert), so
     // the two front ends put a disk in the same place.  This used to put hd=N
     // at SCSI id N on the first bus whatever the model: on a Lisa that handed
     // a NULL bus to the SCSI layer and crashed, on a Network Server it put the

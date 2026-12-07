@@ -203,7 +203,7 @@ void atalk_asp_close_all_sessions(void);
 
 // === The ImageWriter's LocalTalk Option card (appletalk_imagewriter.c) ======
 //
-// The AppleTalk ImageWriter (iw_printer.h, `appletalk.imagewriter`), a part
+// The AppleTalk ImageWriter (iw_printer.h, `machine.appletalk.printer`), a part
 // of every machine with AppleTalk, publishes itself on the network: NBP
 // `<name>:ImageWriter@*`, a PAP server feeding each job to the printer.
 
