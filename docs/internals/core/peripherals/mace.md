@@ -28,7 +28,7 @@ needs the AMIC's Ethernet DMA first. The hardware page is
   (p. 74). The family decodes the stride and calls
   `mace_read/peek/write(m, reg, …)`.
   - CHIPID reads `$0940`, the "B0" Curio.
-  - IR is read-to-clear; INTR (`mace_set_irq`) is `IR & ~IMR`, one = masked.
+  - IR is read-to-clear; INTR (`mace_irq`) is `IR & ~IMR`, one = masked.
   - MPC, RNTPC and RCVCC are read-to-clear and wrap (MPC raising MPCO).
   - BIUCC.SWRST resets the core and reads back clear; FIFOCC.XMTFWU /
     RCVFWU reset their FIFO and clear themselves (data manual p. 66);

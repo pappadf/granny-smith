@@ -15,9 +15,12 @@ covers how the emulator seeds, keeps and resets it.
 The clock is a **simulated-time counter**. It advances once per second of
 emulated time (the `one_second` scheduler event), never by host time.
 
-1. **Created → the host wall clock, in local time.** `rtc_init` seeds
-   `seconds` from `time(NULL)` plus the host's current UTC offset
-   (`localtime_r`'s `tm_gmtoff`, DST included) plus the 1904 epoch offset.
+1. **Created → the host wall clock, in local time.** The clock's power-on
+   value is the description's `clock`, which `machine.boot` reads from the
+   host — `rtc_host_local_seconds`: `time(NULL)` plus the host's current
+   UTC offset (`localtime_r`'s `tm_gmtoff`, DST included) plus the 1904
+   epoch offset — and nowhere in the build; the RTC's construct takes it as
+   its `seconds` parameter (`rtc_init`).
    The Mac RTC counts *local* seconds — the OS displays the counter as-is
    and keeps the zone separately — so a UTC seed showed a clock hours off
    (#351). A machine nobody gives a time boots at the real current local
@@ -67,7 +70,8 @@ hardware's own reason, because nothing destroys the chip. What a reset does
 reach is the **serial interface**: when VIA1 is reset it stops driving
 port B, the RTC's `/CE` line floats to its pull-up, and the chip abandons
 any transfer the guest left half-done. `rtc_deselect` models that edge
-(the /RESET walk, `object_reset_tree`, reaches it after `via_reset`): the
+(it is the RTC's `reset` operation, which the /RESET walk,
+`object_reset_tree`, reaches): the
 command and shift state go back to waiting for a command byte, the data
 line is released, and the chip's idea of the clock line goes back to low.
 That last part matters — `rtc_input` acts only on a rising clock edge, so a
@@ -79,12 +83,15 @@ ROM's own RTC test fails.
 
 PRAM is initialised at construction from the family's `pram_defaults_t`
 (`src/machines/runtime/pram_defaults.c`): the XPRAM validity token, the
-Start Manager table, the measured cold MMFlags.  SysParam is left invalid at
-construction, so the ROM runs its own `PRAMInit`; the configuration's
-seeding step then writes it whole and valid -- the ROM's own values
-(`pram_defaults_t.sysparam`, measured per ROM) with AppleTalk's on/off
-state in `$03` -- and the default startup device, once, when a new machine
-is built (`src/machines/runtime/config_seed.c`). The Open Firmware machines
+Start Manager table, the measured cold MMFlags.  SysParam is left invalid by
+that table, so the ROM would run its own `PRAMInit`; the configuration's
+records then go over it in the same construct: they are the RTC's
+construction parameters (`rtc_params_t.seed`, built by `mac_pram_seed` in
+`src/machines/runtime/config_seed.c` from the profile and the
+description), and they write SysParam whole and valid -- the ROM's own
+values (`pram_defaults_t.sysparam`, measured per ROM) with AppleTalk's
+on/off state in `$03` -- and the default startup device. A load replaces
+them; a reset or power cycle never sees them. The Open Firmware machines
 (TNT, the beige G3) are the exception: Mac OS keeps its PRAM in their 8 KB
 NVRAM, not in Cuda, so the same defaults are applied to the NVRAM's PRAM
 partition instead (`of_nvram.c`) and the RTC's own PRAM starts zero. `rtc_pram_reset` returns
@@ -95,7 +102,10 @@ NVRAM.
 
 The object surface is `machine.rtc` (`time`, `read_only`) and
 `machine.rtc.pram` (`peek`, `poke`, `dump`, `snapshot`, `restore`,
-`validate`, `boot_device`). A `poke` honours the guest's write-protect bit
+`validate`, `boot_device`) on the 68k machines; on the PowerPC ones the
+RTC is a child of the I/O controller that carries it
+(`machine.board.amic.rtc` on the PDM, `machine.board.pci_bridge[0].gc.rtc`
+on TNT, `machine.board.grackle.heathrow.rtc` on the beige G3). A `poke` honours the guest's write-protect bit
 the way the chip's command stream does; `rtc.pram.restore` on a running
 machine is refused while the guest has protected the store.
 

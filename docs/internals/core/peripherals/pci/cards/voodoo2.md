@@ -62,7 +62,7 @@ Delivered in steps; this document grows as each one lands.
   identity-scanout simplification); each swapbufferCMD flips the
   front/back mapping at issue.  Checkpoint
   restore of a socketed card fixed in the GENERIC layer
-  (`system_checkpoint_load` builds the slots from the restored record's slot
+  (the restore's build makes the slots from the saved description's slot
   entries, NuBus and PCI alike).  web2's
   Expansion Slots section gains the one non-display socket picker.
   Gate: `suite-tnt`'s `tnt-voodoo2-display` row — take/release against a
@@ -257,11 +257,11 @@ divergences, each deliberate and localised:
 | # | Divergence | Where | Why |
 |---|---|---|---|
 | 1 | Idle is inverted: work completes at issue, busy reads 0 | `v2_status` | the faithful failure mode is an unbounded guest spin |
-| 2 | The fill rule above | `v2_sw_triangle` (`voodoo2_raster.c`) | not specified at any price |
+| 2 | The fill rule above | `v2_sw_triangle_t` (`voodoo2_raster.c`) | not specified at any price |
 | 3 | Dither thresholds (classic Bayer 4×4/2×2, remainder-threshold rule) | `v2_pack565` (`voodoo2_raster.c`) | the spec names the modes but not the matrices |
 | 4 | Per-pixel LOD from analytic texel-space steps | `v2_texture_chain_full` (`voodoo2_raster.c`) | the LOD arithmetic is Bruce-spec material nobody holds |
 | 5 | 1/W→4.12 float-depth normalisation | `v2_depth_float` | the exact normalisation is not in our material |
-| 6 | Fog table indexing (4-bit exponent + 2 mantissa bits, no inter-entry interpolation) | `v2_pixel_pipe` | normalisation unspecified; no held client uses fog |
+| 6 | Fog table indexing (4-bit exponent + 2 mantissa bits, no inter-entry interpolation) | `v2_pixel_pipe_t` | normalisation unspecified; no held client uses fog |
 | 7 | Float-mirror→fixed conversion truncates toward zero | `v2_float_to_latch` | conversion rounding unspecified |
 | 8 | DAC power-on PLL N/P bytes (M bytes are the detection signature and exact) | `v2_dac_reset` | only the M values are documented |
 | 9 | trexInit0/1 opaque except the second-RAS size gate | `v2_tmu_addressable` | V2 p.85: "FIXME. See Bruce spec" |
@@ -531,8 +531,8 @@ backend: the takeover cannot be swapped at run time, so a watch on a
 
 **Availability.**  web2 starts the GPU worker at page load with the
 overlay canvas and writes whether a device exists into the bridge
-(`gpu_available`) before the page reports ready: startup awaits the
-adapter's answer (`whenVoodooGpuReady`, `bus/emulator.ts`; one not in
+(`mailbox.setGpuAvailable`, read by `platform_gpu_available`) before
+the page reports ready: startup awaits the adapter's answer (`whenVoodooGpuReady`, `bus/emulator.ts`; one not in
 within 2 s counts as no adapter, and is logged), so no boot and no
 `catalog.profile` read can come before it and see a stale "no";
 `raster=webgpu` without a
