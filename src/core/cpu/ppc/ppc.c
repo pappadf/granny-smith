@@ -1254,6 +1254,8 @@ static DEF_SETTER(attr_ppc_set) {
     ppc_t *p = ppc_from(self);
     if (!p)
         return val_err("cpu not initialised");
+    if (p->reset_pending)
+        ppc_reset(p); // a write to a machine not yet run: take its reset first
     int id = (int)(uintptr_t)m->attr.user_data;
     uint32_t *slot = ppc_attr_slot(p, id);
     if (!slot)
@@ -1666,6 +1668,8 @@ static DEF_SETTER(attr_fpr_set) {
     ppc_t *p = ppc_from(self);
     if (!p)
         return val_err("cpu not initialised");
+    if (p->reset_pending)
+        ppc_reset(p); // a write to a machine not yet run: take its reset first
     int idx = (int)(uintptr_t)m->attr.user_data;
     if (idx == 32)
         p->fpscr = ppc_fpscr_derive((uint32_t)in.u); // FEX/VX stay derived

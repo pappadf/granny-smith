@@ -765,6 +765,15 @@ static cpu_t *cpu_from(struct object *self) {
     return cpu;
 }
 
+// The CPU as a debugger write finds it: a power-on's pending reset is taken
+// first, so a register written to a machine that has not yet run is not
+// then overwritten by the reset it was still owed.
+static cpu_t *cpu_for_write(struct object *self) {
+    cpu_t *cpu = cpu_from(self);
+    cpu_take_reset(cpu);
+    return cpu;
+}
+
 // === CPU class ==============================================================
 
 static DEF_GETTER(attr_cpu_pc) {
@@ -816,7 +825,7 @@ static DEF_GETTER(attr_cpu_reg) {
 }
 
 static DEF_SETTER(set_cpu_reg) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_for_write(self);
     int n = (int)(uintptr_t)m->attr.user_data;
     if (n < 8)
         cpu_set_dn(cpu, n, (uint32_t)in.u);
@@ -828,20 +837,20 @@ static DEF_SETTER(set_cpu_reg) {
 // === Setters for the named registers and CCR-bit attributes ===
 
 static DEF_SETTER(set_cpu_pc) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_for_write(self);
     cpu_set_pc(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 // The member's width (2) makes the object layer reject a value wider than SR.
 static DEF_SETTER(set_cpu_sr) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_for_write(self);
     cpu_set_sr(cpu, (uint16_t)in.u);
     return val_none();
 }
 
 static DEF_SETTER(set_cpu_ccr) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_for_write(self);
     uint16_t sr = cpu_get_sr(cpu);
     // Bits 5-7 of the CCR byte are unimplemented and read as zero
     sr = (sr & (uint16_t)~CPU_CCR_MASK) | (uint16_t)(in.u & CPU_CCR_MASK);
@@ -850,32 +859,32 @@ static DEF_SETTER(set_cpu_ccr) {
 }
 
 static DEF_SETTER(set_cpu_ssp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_for_write(self);
     cpu_set_ssp(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 static DEF_SETTER(set_cpu_usp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_for_write(self);
     cpu_set_usp(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 static DEF_SETTER(set_cpu_msp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_for_write(self);
     cpu_set_msp(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 static DEF_SETTER(set_cpu_vbr) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_for_write(self);
     cpu_set_vbr(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 // `cpu.sp` aliases A7 (the active stack pointer).
 static DEF_SETTER(set_cpu_sp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_for_write(self);
     cpu_set_an(cpu, 7, (uint32_t)in.u);
     return val_none();
 }
@@ -926,7 +935,7 @@ static DEF_GETTER(attr_cpu_cc_bit) {
 }
 
 static DEF_SETTER(set_cpu_cc_bit) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_for_write(self);
     uint16_t mask = (uint16_t)(uintptr_t)m->attr.user_data;
     uint16_t sr = cpu_get_sr(cpu);
     if (in.u & 1u)
