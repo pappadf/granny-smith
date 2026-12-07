@@ -32,7 +32,7 @@
 #include "dbdma.h"
 #include "log.h"
 
-LOG_USE_CATEGORY_NAME("mace");
+LOG_USE_CLASS(mace);
 
 #define MACE_TX_CHAN 2 // Grand Central DBDMA channel 2: Ethernet transmit
 #define MACE_RX_CHAN 3 // channel 3: Ethernet receive

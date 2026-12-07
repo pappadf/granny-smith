@@ -19,7 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("image")
+LOG_USE_CLASS(image);
 
 #define CM_SECTOR 512u
 

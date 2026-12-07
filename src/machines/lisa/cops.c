@@ -23,7 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("cops");
+LOG_CLASS(cops, .role = "input_controller");
 
 // VIA1 line assignments (docs/reference/machines/lisa/lisa.md §10.1, §11).
 #define COPS_CRDY_PIN  6 // VIA1 PB6: COPS-driven ready line

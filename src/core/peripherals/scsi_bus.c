@@ -44,7 +44,7 @@
 #include "value.h"
 #include "event/event.h"
 
-LOG_USE_CATEGORY_NAME("scsi");
+LOG_CLASS(scsi_bus, .role = "scsi_bus");
 
 #include <assert.h>
 #include <stdio.h>

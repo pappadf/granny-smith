@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("bmac");
+LOG_CLASS(bmac, .role = "ethernet");
 
 // One register per 16-byte centre, $000..$770.
 #define BMAC_NREGS (0x770u / 16u + 1u)

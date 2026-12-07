@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("image")
+LOG_USE_CLASS(image);
 
 // How many wrapper layers are peeled before giving up (a file that detects
 // as a wrapper of itself, forever): peeler's one cap.

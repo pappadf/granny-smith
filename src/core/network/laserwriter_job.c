@@ -24,7 +24,7 @@
 
 #if GS_PLATEN
 
-LOG_USE_CATEGORY_NAME("laserwriter");
+LOG_USE_CLASS(atalk_printer);
 
 #include "laserwriter_prelude.h"
 
@@ -343,7 +343,8 @@ static void lw_on_finished(uint32_t job_id, const laserwriter_finish_result_t *r
     const char *error_name = res->error_name ? res->error_name : "";
     const char *offending = res->offending ? res->offending : "";
     bool budget_exceeded = res->outcome == LASERWRITER_OUTCOME_BUDGET;
-    printer_document_t doc = {.printer = "LaserWriter",
+    printer_document_t doc = {.log_gate = &log_gate_atalk_printer,
+                              .printer = "LaserWriter",
                               .slug = NULL, // its files carry no printer prefix
                               .job_id = job_id,
                               .title = g_lw.title,

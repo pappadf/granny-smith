@@ -47,7 +47,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("vdc");
+LOG_CLASS(av_digitizer, .role = "video_in");
 
 // NTSC field cadence: 59.94 Hz.
 #define AV_VDC_FIELD_NS 16683350.0

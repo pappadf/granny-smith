@@ -36,7 +36,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("imagewriter");
+LOG_CLASS(imagewriter, .role = "printer");
 
 // Input waiting for the interpreter: far more than any serial stream
 // accumulates in a millisecond, bounded so a runaway guest cannot exhaust
@@ -353,7 +353,8 @@ static void job_end(iw_printer_t *p) {
         remove_event(p->scheduler, p->ev_idle);
 
     if (p->set.capture && byteq_len(&p->capture)) {
-        printer_capture_t cap = {.printer = iw_printer_name(p),
+        printer_capture_t cap = {.log_gate = &log_gate_imagewriter,
+                                 .printer = iw_printer_name(p),
                                  .slug = printer_slug(p),
                                  .job_id = j->job_id,
                                  .ext = "iw",
@@ -393,7 +394,8 @@ static void job_end(iw_printer_t *p) {
     j->last_pdf_len = (uint32_t)pdf_len;
     snprintf(j->last_outcome, sizeof(j->last_outcome), "%s",
              p->interp.st.placeholder_used ? "ok (placeholder font)" : "ok");
-    printer_document_t doc = {.printer = iw_printer_name(p),
+    printer_document_t doc = {.log_gate = &log_gate_imagewriter,
+                              .printer = iw_printer_name(p),
                               .slug = printer_slug(p),
                               .job_id = j->job_id,
                               .title = j->title[0] ? j->title : "Print",

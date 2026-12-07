@@ -146,6 +146,8 @@ void ppc_mmu_invalidate_all(ppc_t *p);
 
 uint32_t ppc_get_pc(ppc_t *restrict p);
 uint32_t ppc_get_gpr(ppc_t *restrict p, int n);
+// The link register (a logpoint's call span reads the return address there)
+uint32_t ppc_get_lr(ppc_t *restrict p);
 void ppc_set_msr(ppc_t *restrict p, uint32_t value);
 
 #endif // GS_CPU_PPC_H

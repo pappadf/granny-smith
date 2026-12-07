@@ -37,25 +37,30 @@ assert(second > first, F"a remount gets a new serial (${first} -> ${second})")
 assert(gs.try(function() return files.mounts[first].format end, "gone") == "gone", "the old serial does not resolve")
 files.mounts[second].unmount()
 
--- === log: categories as objects, numeric levels ============================
-assert(log.category["scsi"].meta.path == "log.category[\"scsi\"]", "keyed entry path")
-assert(log.category["scsi"].level == 0, "scsi starts silent")
-log.category["scsi"].level = 5
-assert(log.category["scsi"].level == 5, "level set through the entry")
-assert(log.levels["scsi"] == 5, "log.levels sees the entry's level")
-log.set("scsi", {level = 0})
-assert(log.category["scsi"].level == 0, "log.set sets the same level")
-log.category["scsi"].file = F"${vars.WORK_DIR}/scsi.log"
-assert(gs.contains(log.category["scsi"].file, "scsi.log"), "file sink set")
-log.category["scsi"].file = "off"
-assert(log.category["scsi"].file == "off", "file sink closed")
-local nlevels = 0
-for k, level in pairs(log.levels) do
-    nlevels = nlevels + 1
-    assert(log.category[k].level == level, F"log.levels agrees with log.category[${k}]")
+-- === log: gates on classes, settings by class ==============================
+-- The gate a class logs through, as log.levels{all=true} lists it
+local function gate_of(cls)
+    for _, g in ipairs(log.levels{all = true}.gates) do
+        for _, c in ipairs(g.classes) do
+            if c == cls then return g end
+        end
+    end
 end
-assert(log.category.count == nlevels, "one entry per registered category")
-assert(gs.try(function() return log.category["no_such_cat"].level end, "none") == "none", "unknown category does not resolve")
+assert(gate_of("scsi_bus").level == 0, "scsi_bus starts silent")
+assert(gate_of("scsi_bus").from == "default", "an unset gate's level is the default")
+log.set{class = "scsi_bus", level = 5}
+assert(gate_of("scsi_bus").level == 5, "level set by class")
+assert(gate_of("scsi_bus").from == "class", "the level comes from the class setting")
+log.set{class = "scsi_bus", level = "inherit"}
+assert(gate_of("scsi_bus").level == 0, "inherit drops the class level")
+log.set{class = "scsi_bus", file = F"${vars.WORK_DIR}/scsi.log"}
+assert(gs.contains(gate_of("scsi_bus").file, "scsi.log"), "file sink set")
+log.set{class = "scsi_bus", file = "off"}
+assert(gate_of("scsi_bus").file == "off", "file sink closed")
+assert(not gs.ok(function() return log.set{class = "no_such_cls", level = 1} end), "an unknown class is an error")
+assert(not gs.ok(function() return log.set{class = "scsi_bus", role = "scsi_controller", level = 1} end),
+       "class= and role= together are an error")
+assert(gs.try(function() return log.category end, "none") == "none", "log.category is gone")
 
 -- === catalog: what the emulator can build or fit ===========================
 assert(#catalog.models > 10, "catalog.models lists the roster")

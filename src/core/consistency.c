@@ -26,7 +26,7 @@ struct consistency {
 };
 
 #ifndef GS_FAST
-LOG_USE_CATEGORY_NAME("ckpt");
+LOG_USE_CLASS(checkpoint);
 
 static void add(struct config *cfg, struct consistency_entry entry) {
     if (!cfg)

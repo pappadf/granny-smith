@@ -9,6 +9,7 @@
 
 #define CPU_DECODER_IS_68000 1 // this unit is the 68000 core: odd-address checks compile unconditionally
 #include "cpu_internal.h"
+#include "log.h"
 
 #include "system.h"
 
@@ -101,6 +102,9 @@
 #define PD_TREE_NAME     cpu_pd_tree_68000
 #define PD_CLASSIFY_NAME cpu_pd_classify_68000
 #include "cpu_pd_run.h"
+
+// The 68000 core's class gate: its exception records (debug.c) and any site here
+LOG_CLASS(m68000);
 
 // The core's entry point: the predecoded executor when enabled, else the
 // switch core (kept for A/B from the shell: machine.cpu.predecode = 0).

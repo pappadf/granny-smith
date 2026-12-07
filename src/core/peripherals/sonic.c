@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("sonic");
+LOG_CLASS(sonic, .role = "ethernet");
 
 // === Register indices (RA5..RA0; datasheet Table 4-1 + SonicEqu.a) [D][A] ===
 #define R_CR    0x00 // command

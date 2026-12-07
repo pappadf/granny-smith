@@ -35,7 +35,7 @@
 
 #include <stdlib.h>
 
-LOG_USE_CATEGORY_NAME("system");
+LOG_CLASS(glue_board);
 
 // The 5380's IRQ and DRQ: VIA2's CB2 and CA2, active low.  Context: VIA2.
 static void glue_scsi_irq(void *rx, bool level) {

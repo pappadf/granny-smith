@@ -53,7 +53,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_CLASS(display_card_24ac, .role = "display");
 
 // === Per-card private state =================================================
 

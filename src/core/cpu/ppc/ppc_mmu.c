@@ -75,7 +75,7 @@
 
 #include "log.h"
 
-LOG_USE_CATEGORY_NAME("ppcmmu");
+LOG_CLASS(ppc_mmu);
 
 // ============================================================
 // Cache state (file statics; see header comment for why)

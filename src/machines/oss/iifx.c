@@ -48,7 +48,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(iifx_board);
+LOG_GATE(iifx_scsi_dma); // the SCSI DMA wrapper's register sites
 
 // Top-level IIfx address-space constants.
 #define IIFX_RAM_WINDOW 0x04000000UL // 64 MB RAM decode window (mirrors installed RAM)
@@ -734,28 +735,31 @@ static void iifx_scsidma_write_uint8(iifx_state_t *st, uint32_t offset, uint8_t 
     // issue time.  $0C0/$100 emit only on the final byte so the assembled
     // 32-bit value appears; $020/$050/$070 are byte-wide registers.
     //
-    // Gated on the `board` log category at level 9, not on GS_IIFX_SHIM_TRACE.
-    // `log.set board 9` turns it on, `file=` can redirect it, and it is
+    // Gated on the `iifx_scsi_dma` class at level 4, not on GS_IIFX_SHIM_TRACE.
+    // `log.set class=iifx_scsi_dma level=4` turns it on, `file=` can redirect it, and it is
     // visible in the object model -- none of which an env var offered.  Unlike
     // the other env-var overrides this replaced, this one only ever produced
     // output and never changed emulated behaviour.
-    if (log_would_log(log_local_category(), 9)) {
+    if (LOG_GATE_ENABLED(&log_gate_iifx_scsi_dma, 4)) {
         unsigned long long ic = (unsigned long long)cpu_instr_count();
         if (off == 0x020 || off == 0x050 || off == 0x070) {
-            LOG(9, "REG W i=%llu $%03x = $%02x  pc=$%08x  ctrl=$%08x cur=$%08x", ic, off, value, cpu_get_pc(cfg->cpu),
-                st->dma->ctrl, st->dma->addr);
+            LOG_CLASS_OBJ(iifx_scsi_dma, NULL, 4, "REG W i=%llu $%03x = $%02x  pc=$%08x  ctrl=$%08x cur=$%08x", ic, off,
+                          value, cpu_get_pc(cfg->cpu), st->dma->ctrl, st->dma->addr);
         } else if ((off & 0xff0) == SCSIDMA_DCTRL && (off & 3) == 3) {
             uint32_t composed = st->dma->ctrl;
             be_lane8_set(&composed, off, value);
-            LOG(9, "REG W i=%llu $080 = $%08x  pc=$%08x", ic, composed, cpu_get_pc(cfg->cpu));
+            LOG_CLASS_OBJ(iifx_scsi_dma, NULL, 4, "REG W i=%llu $080 = $%08x  pc=$%08x", ic, composed,
+                          cpu_get_pc(cfg->cpu));
         } else if ((off & 0xff0) == SCSIDMA_DCNT && (off & 3) == 3) {
             uint32_t composed = st->dma->count;
             be_lane8_set(&composed, off, value);
-            LOG(9, "REG W i=%llu $0c0 = $%08x  pc=$%08x", ic, composed, cpu_get_pc(cfg->cpu));
+            LOG_CLASS_OBJ(iifx_scsi_dma, NULL, 4, "REG W i=%llu $0c0 = $%08x  pc=$%08x", ic, composed,
+                          cpu_get_pc(cfg->cpu));
         } else if ((off & 0xff0) == SCSIDMA_DADDR && (off & 3) == 3) {
             uint32_t composed = st->dma->addr_latch;
             be_lane8_set(&composed, off, value);
-            LOG(9, "REG W i=%llu $100 = $%08x  pc=$%08x", ic, composed, cpu_get_pc(cfg->cpu));
+            LOG_CLASS_OBJ(iifx_scsi_dma, NULL, 4, "REG W i=%llu $100 = $%08x  pc=$%08x", ic, composed,
+                          cpu_get_pc(cfg->cpu));
         }
     }
 

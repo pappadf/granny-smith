@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("mmu");
+LOG_CLASS(mmu040);
 
 // === Descriptor field constants (MC68040UM Figures 3-11/3-12) ===
 #define DESC040_UDT_MASK 3u // upper-level descriptor type (2/3 = resident)

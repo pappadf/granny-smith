@@ -58,7 +58,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_USE_CLASS(rage128);
 
 // ============================================================
 // Registers

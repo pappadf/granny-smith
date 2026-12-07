@@ -42,7 +42,7 @@
 #include <direct.h>
 #endif
 
-LOG_USE_CATEGORY_NAME("image")
+LOG_CLASS(image, .role = "image");
 
 // ============================================================================
 // Image lifecycle

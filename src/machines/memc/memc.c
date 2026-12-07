@@ -31,7 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(memc_board);
 
 // ============================================================
 // RAM banks

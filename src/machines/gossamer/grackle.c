@@ -59,7 +59,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("grackle");
+LOG_CLASS(mpc106);
 
 // Identity (MPC106UM Table 3-10; revision $40 = Rev 4.0, the lspci of a
 // real Rev A/B board).

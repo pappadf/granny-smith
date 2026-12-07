@@ -32,7 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("asp");
+LOG_CLASS(atalk_asp);
 
 // SPFunction, ATP user byte 0 (Inside AppleTalk 11-26)
 #define ASP_CLOSE_SESS     1

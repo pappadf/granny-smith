@@ -29,7 +29,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-LOG_USE_CATEGORY_NAME("vrom");
+LOG_CLASS(vrom);
 
 // ============================================================================
 // File-level helpers

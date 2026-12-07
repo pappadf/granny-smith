@@ -22,7 +22,7 @@
 #include "sound_surface.h"
 #include "via.h"
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_USE_CLASS(rbv);
 
 // The 5380's IRQ/DRQ, routed through the RBV flags (RvSCSIRQ / RvSCSIDRQ)
 // rather than a VIA2.  Context: the RBV.

@@ -668,7 +668,8 @@ done:
     if (__builtin_expect(g_bus_error_pending, 0)) {
         g_bus_error_pending = false;
         p->dar = g_bus_error_address;
-        LOG(3, "machine check: addr $%08X pc $%08X r24 $%08X", g_bus_error_address, p->instruction_pc, p->gpr[24]);
+        LOG_OBJ(p->cpu_object, 3, "machine check: addr $%08X pc $%08X r24 $%08X", g_bus_error_address,
+                p->instruction_pc, p->gpr[24]);
         if (ppc_is_604(p)) {
             ppc_exception(p, PPC_VEC_MCHECK, 0x00040000u, p->instruction_pc);
             p->srr1 &= ~PPC_MSR_RI;

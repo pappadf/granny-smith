@@ -123,7 +123,7 @@ static bool scsi_phase_match(scsi_t *scsi, bool peek) {
 // Constants and Macros
 // ============================================================================
 
-LOG_USE_CATEGORY_NAME("scsi");
+LOG_USE_CLASS(scsi_bus);
 
 // ============================================================================
 // Static Helpers

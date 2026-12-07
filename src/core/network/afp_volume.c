@@ -43,7 +43,7 @@
 #include <time.h>
 #include <unistd.h>
 
-LOG_USE_CATEGORY_NAME("afp");
+LOG_USE_CLASS(atalk_afp);
 
 // The status block's Machine Type: what a real server reports (the hardware
 // it runs on), not the emulator's name, which it used to put on the wire.

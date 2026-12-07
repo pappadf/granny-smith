@@ -30,7 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("ata");
+LOG_CLASS(ata_channel);
 
 #define SECTOR 512u
 

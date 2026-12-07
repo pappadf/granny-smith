@@ -19,7 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("build");
+LOG_USE_CLASS(machine);
 
 // The most an object path may be (as a checkpoint's index holds them)
 #define BUILD_PATH_MAX 128

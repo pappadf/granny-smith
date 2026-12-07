@@ -46,7 +46,7 @@ static const class_desc_t asc_detail_class;
 // Constants and Macros
 // ============================================================================
 
-LOG_USE_CATEGORY_NAME("asc");
+LOG_CLASS(asc, .role = "sound");
 
 // Total internal SRAM size (2 KB = four 512-byte banks)
 #define ASC_RAM_SIZE 2048

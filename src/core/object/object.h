@@ -595,6 +595,13 @@ const char *object_logical_name(struct object *o); // named-child segment, or NU
 int object_logical_index(struct object *o); // entry index, or -1
 const char *object_logical_key(struct object *o); // entry key, or NULL
 
+// The logger's per-object state (log.h, log_context.c): two words, the
+// object's source id and the epoch it was given in; and the instance
+// filter's mark (log.filter).
+uint32_t *object_log_slot(struct object *o);
+bool object_log_marked(const struct object *o);
+void object_set_log_mark(struct object *o, bool on);
+
 // Room for any canonical path (object_compute_path truncates past it).
 #define OBJ_PATH_MAX 512
 

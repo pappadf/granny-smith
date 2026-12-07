@@ -52,7 +52,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(av_board);
 
 // The island's register-port rows (board_io.h: BOARD_DEV_FAMILY + n), each
 // bound to the chip it decodes -- the board's own for YMCA and MUNI.

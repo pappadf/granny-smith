@@ -20,7 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-LOG_USE_CATEGORY_NAME("keyboard");
+LOG_CLASS(host_input);
 
 // Spacing between the key events keyboard.type() queues, in nanoseconds.
 // A real keyboard reports two key transitions in one Talk R0 only when both

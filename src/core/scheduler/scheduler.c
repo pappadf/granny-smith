@@ -25,7 +25,7 @@
 #include "value.h"
 #include "event/event.h"
 
-LOG_USE_CATEGORY_NAME("scheduler");
+LOG_CLASS(scheduler);
 
 #include <math.h>
 #include <stddef.h>

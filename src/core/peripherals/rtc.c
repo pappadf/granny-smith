@@ -27,7 +27,7 @@
 #include <string.h>
 #include <time.h>
 
-LOG_USE_CATEGORY_NAME("rtc");
+LOG_CLASS(rtc, .role = "rtc");
 
 // Forward declaration — class descriptor is defined at the bottom of the
 // file but rtc_init / rtc_delete reference it.

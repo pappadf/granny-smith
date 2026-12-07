@@ -35,7 +35,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("pci");
+LOG_USE_CLASS(pci_slot);
 
 #define PCI_MAX_BUSES     4
 #define PCI_MAX_DEVICES   32 // IDSEL AD11..AD31 (0..10 never exist)

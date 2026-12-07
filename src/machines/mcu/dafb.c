@@ -35,7 +35,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_CLASS(dafb, .role = "display");
 
 // === Register offsets ===
 // DAFB core

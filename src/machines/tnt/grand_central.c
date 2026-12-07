@@ -55,7 +55,7 @@
 #include <stdio.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("gc");
+LOG_CLASS(grand_central, .role = "interrupt_router");
 
 // Island offsets (relative to $F3000000)
 #define OFF_INTS      0x00020u // +$20 Events / +$24 Mask / +$28 Clear / +$2C Levels

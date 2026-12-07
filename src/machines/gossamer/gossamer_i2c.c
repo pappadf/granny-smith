@@ -38,7 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("i2c");
+LOG_CLASS(i2c_bus);
 
 #define SPD_ADDR0    0xA0u // 8-bit address of DIMM 0's SPD; DIMM k at +2k
 #define PERCH_ADDR   0xA6u

@@ -57,7 +57,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(v8_board, .role = "display");
 
 #define MB (1024u * 1024u)
 

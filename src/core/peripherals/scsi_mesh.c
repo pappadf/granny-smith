@@ -51,7 +51,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("mesh");
+LOG_CLASS(mesh, .role = "scsi_controller");
 
 // Register indices (offset / $10).
 #define MR_COUNT_LO    0x0

@@ -76,7 +76,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_CLASS(rage128, .role = "display");
 
 static const int depths_8_16_32[] = {8, 16, 32, 0};
 

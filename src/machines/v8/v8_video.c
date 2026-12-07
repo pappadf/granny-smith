@@ -26,7 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_USE_CLASS(v8_board);
 
 // The largest raster any member scans: 640 x 480 at 16 bpp (600 KB) fits
 // Sonora's 1 MB VRAM window, which is also what the blank stub must back.

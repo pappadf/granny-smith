@@ -11,18 +11,16 @@
 
 #include <stdio.h>
 
-LOG_USE_CATEGORY_NAME("printer");
-
 // Fallback when no platform sink is linked: the document is lost, loudly.
 __attribute__((weak)) void printer_sink_document(const printer_document_t *doc) {
-    LOG(1, "%s: job %u '%s' (%u pages, %zu bytes) dropped: no document sink on this platform", doc->printer,
-        (unsigned)doc->job_id, doc->title, (unsigned)doc->pages, doc->pdf_len);
+    LOG_WITH(doc->log_gate, 1, "%s: job %u '%s' (%u pages, %zu bytes) dropped: no document sink on this platform",
+             doc->printer, (unsigned)doc->job_id, doc->title, (unsigned)doc->pages, doc->pdf_len);
 }
 
 // Fallback for a capture: the same.
 __attribute__((weak)) void printer_sink_capture(const printer_capture_t *cap) {
-    LOG(1, "%s: job %u input (%zu bytes) dropped: no capture sink on this platform", cap->printer,
-        (unsigned)cap->job_id, cap->len);
+    LOG_WITH(cap->log_gate, 1, "%s: job %u input (%zu bytes) dropped: no capture sink on this platform", cap->printer,
+             (unsigned)cap->job_id, cap->len);
 }
 
 // Fallback for a status change: nobody is listening.

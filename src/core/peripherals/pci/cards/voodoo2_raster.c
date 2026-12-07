@@ -46,7 +46,7 @@
 // (raster_queue.h).
 #include "raster_queue.h"
 
-LOG_USE_CATEGORY_NAME("voodoo2");
+LOG_USE_CLASS(voodoo2);
 
 // V2_FB_MASK and the always_inline leaf helpers (the precedent is the
 // PPC decoder's +34% from the same attribute: -O2 across a TU this size

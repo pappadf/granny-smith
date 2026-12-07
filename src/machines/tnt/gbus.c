@@ -40,7 +40,7 @@
 #include <stdio.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("gbus");
+LOG_CLASS(ans_gbus);
 
 // ============================================================
 // Board Register 1 — the ANS top byte

@@ -10,7 +10,7 @@
 
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("imagewriter");
+LOG_USE_CLASS(imagewriter);
 
 // Control characters
 #define BEL 0x07

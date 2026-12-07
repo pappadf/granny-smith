@@ -32,7 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_CLASS(pdm_video, .role = "display");
 
 // Monitor sense lines (the HDI-45 carries three open-collector lines A/B/C
 // with 10k pull-ups; a dumb monitor hard-wires a subset to ground and the

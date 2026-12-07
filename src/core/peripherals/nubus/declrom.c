@@ -23,7 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("nubus");
+LOG_CLASS(nubus_declrom);
 
 // sResource / list-entry ids used by the serialiser (the byte contract
 // in docs/reference/hardware/nubus/declaration-rom.md; clean-room values, mirroring

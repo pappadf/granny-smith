@@ -46,7 +46,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("cuda");
+LOG_CLASS(cuda);
 
 // === VIA1 port-B handshake pins =============================================
 

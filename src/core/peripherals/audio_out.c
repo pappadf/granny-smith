@@ -20,7 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("audio");
+LOG_CLASS(capture);
 
 // The 1.5 dB D/A attenuation ladder the codec engines share (audio_out.h).
 const uint32_t audio_atten_1p5db_x65536[16] = {

@@ -46,7 +46,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("mace");
+LOG_USE_CLASS(mace);
 
 #define AV_ENET_TX_NS      20000u // arm-to-transfer delay of a transmit set
 #define AV_ENET_NS_PER_BYT 800u // 10 Mb/s

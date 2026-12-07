@@ -292,7 +292,7 @@ test("Quake III demo four on the host GPU, timed", async ({ page }) => {
   await call("machine.board.grackle.heathrow.scsi.bus.attach_cdrom", [OPFS_CD, 3]);
   // A backing-store failure shows as a SCSI MEDIUM ERROR to the guest ("a
   // disk error occurred"); the image log names it on the terminal
-  await call("log.set", ["image", 1]);
+  await call("log.set", { class: "image", level: 1 });
 
   // The guest's own pace for the boot and Quake's start: turbo
   await call("machine.scheduler.mode", ["turbo"]);

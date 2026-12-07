@@ -31,7 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("profile")
+LOG_CLASS(lisa_profile, .role = "disk");
 
 // On-the-wire block geometry (docs/reference/machines/lisa/lisa.md §14): 20-byte tag/header + 512 data.
 #define PRO_TAG    20

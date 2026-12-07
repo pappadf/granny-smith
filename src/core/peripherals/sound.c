@@ -18,7 +18,7 @@
 #include "system_internal.h"
 #include "value.h"
 
-LOG_USE_CATEGORY_NAME("sound");
+LOG_CLASS(pwm_sound, .role = "sound");
 
 // Forward declaration — class descriptor is at the bottom of the file but
 // sound_init / sound_delete reference it.

@@ -153,6 +153,7 @@ struct pci_card_kind;
 
 struct pci_device {
     const pci_device_ops_t *ops;
+    struct object *object; // the card's node when it is a card (the source of its log records), else NULL
     const pci_config_decl_t *decl;
     const struct pci_card_kind *kind; // the card kind it was built as (NULL: a family device)
     pci_bus_t *bus; // owning bus (back-pointer, set by pci_bus_add_device)

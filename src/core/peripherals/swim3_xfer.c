@@ -54,7 +54,7 @@
 // because those live in floppy.c under a different name; the same split hid the
 // DBDMA ring from `log.set swim3 10` on a 7500.  Level convention: 1-2 state
 // changes, 3-5 per-operation, 6+ per-register/per-byte.
-LOG_USE_CATEGORY_NAME("floppy");
+LOG_USE_SHARED(floppy);
 
 // The internal drive is always drive 1; PDM has no second drive.
 #define FD 0u
@@ -243,12 +243,13 @@ static void stream_note(swim3_parse_t *p, uint8_t b) {
 // Deposit one parsed data field.
 static void swim3_deposit(swim3_t *sw, swim3_parse_t *p, int sector, uint8_t *data, const uint8_t *tag) {
     if (sector < 0 || sector >= swim3_spt(p->m, p->track)) {
-        LOG(2, "stream: data field for out-of-range sector %d on track %d", sector, p->track);
+        LOG_OBJ(floppy_object(sw->fd), 2, "stream: data field for out-of-range sector %d on track %d", sector,
+                p->track);
         return;
     }
     if (!swim3_write_sector(p->m, p->track, p->side, sector, data, tag)) {
         sw->error |= SWIM3_E_UNDERRUN; // write-protected or off the end
-        LOG(2, "stream: sector %d/%d side %d not written", p->track, sector, p->side);
+        LOG_OBJ(floppy_object(sw->fd), 2, "stream: sector %d/%d side %d not written", p->track, sector, p->side);
         return;
     }
     p->sectors_written++;
@@ -301,7 +302,7 @@ static bool swim3_parse_mfm(swim3_t *sw, swim3_parse_t *p) {
             break;
         }
     }
-    LOG(2, "stream: no end-of-data command within %u bytes", STREAM_LIMIT);
+    LOG_OBJ(floppy_object(sw->fd), 2, "stream: no end-of-data command within %u bytes", STREAM_LIMIT);
     return false;
 }
 
@@ -366,7 +367,7 @@ static bool swim3_parse_gcr(swim3_t *sw, swim3_parse_t *p) {
         prev2 = prev;
         prev = b;
     }
-    LOG(2, "stream: no end-of-data command within %u bytes", STREAM_LIMIT);
+    LOG_OBJ(floppy_object(sw->fd), 2, "stream: no end-of-data command within %u bytes", STREAM_LIMIT);
     return false;
 }
 
@@ -374,8 +375,8 @@ static bool swim3_parse_stream(swim3_t *sw, swim3_parse_t *p) {
     p->bytes = 0;
     p->head[0] = 0;
     bool ok = p->m->mfm ? swim3_parse_mfm(sw, p) : swim3_parse_gcr(sw, p);
-    LOG(6, "%s stream: %u bytes, %d field(s), %s | %s", p->m->mfm ? "mfm" : "gcr", p->bytes, p->sectors_written,
-        ok ? "ended on 99 08" : "channel closed first", p->head);
+    LOG_OBJ(floppy_object(sw->fd), 6, "%s stream: %u bytes, %d field(s), %s | %s", p->m->mfm ? "mfm" : "gcr", p->bytes,
+            p->sectors_written, ok ? "ended on 99 08" : "channel closed first", p->head);
     return ok;
 }
 
@@ -528,7 +529,8 @@ static bool encoding_matches(const swim3_t *sw, const swim3_media_t *m) {
 // last_id_valid false, and suppresses any transaction that mark would have
 // started.
 static void swim3_fail_transfer(swim3_t *sw) {
-    LOG(3, "transfer terminated by error $%02X, %u sector(s) untransferred", sw->error, sw->nsect);
+    LOG_OBJ(floppy_object(sw->fd), 3, "transfer terminated by error $%02X, %u sector(s) untransferred", sw->error,
+            sw->nsect);
     swim3_raise(sw, SWIM3_INT_DONE);
     swim3_stop(sw);
 }
@@ -556,7 +558,7 @@ static void swim3_read_slot(swim3_t *sw, const swim3_media_t *m) {
     // = spt - n + 1); the Mac OS driver's one-sector transfers never see
     // the difference.
     if (sw->nsect > 0 && (sw->xfer_any || sector_match(sw->sector, hdr_sect)) && sw->be.dma_running(sw->be.ctx)) {
-        LOG(4, "read track %d side %d sector %d", track, side, idx);
+        LOG_OBJ(floppy_object(sw->fd), 4, "read track %d side %d sector %d", track, side, idx);
         if (!swim3_stream_read(sw, m, track, side, idx)) {
             swim3_fail_transfer(sw);
             return;
@@ -586,7 +588,7 @@ static void swim3_write_slot(swim3_t *sw, const swim3_media_t *m) {
         swim3_arm(sw, delay);
         return;
     }
-    LOG(4, "write track %d side %d sector %d", track, side, idx);
+    LOG_OBJ(floppy_object(sw->fd), 4, "write track %d side %d sector %d", track, side, idx);
     swim3_parse_t p = {.m = m, .track = track, .side = side, .sector = idx, .format = false};
     if (!swim3_parse_stream(sw, &p)) {
         // The channel closed before the stream's terminating "99 08": the
@@ -610,7 +612,7 @@ static void swim3_format_slot(swim3_t *sw, const swim3_media_t *m) {
     swim3_parse_t p = {.m = m, .track = track, .side = side, .sector = -1, .format = true};
     swim3_parse_stream(sw, &p);
     sw->fmt_sectors = (uint32_t)p.sectors_written;
-    LOG(3, "format track %d side %d: %d sectors", track, side, p.sectors_written);
+    LOG_OBJ(floppy_object(sw->fd), 3, "format track %d side %d: %d sectors", track, side, p.sectors_written);
     swim3_raise(sw, SWIM3_INT_DONE);
     swim3_stop(sw);
 }
@@ -620,7 +622,7 @@ static void swim3_format_slot(swim3_t *sw, const swim3_media_t *m) {
 static void swim3_raw_slot(swim3_t *sw, const swim3_media_t *m) {
     int track = floppy_drive_track(sw->fd, FD);
     int side = sw->xfer_side;
-    LOG(3, "raw capture track %d side %d", track, side);
+    LOG_OBJ(floppy_object(sw->fd), 3, "raw capture track %d side %d", track, side);
     swim3_raw_track(sw, m, track, side);
     swim3_stop(sw);
 }

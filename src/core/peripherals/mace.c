@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("mace");
+LOG_CLASS(mace, .role = "ethernet");
 
 // XMTFC
 #define XMTFC_APADXMT 0x01u

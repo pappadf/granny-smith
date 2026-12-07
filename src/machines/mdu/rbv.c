@@ -49,7 +49,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("rbv");
+LOG_CLASS(rbv);
 
 // === Register offsets (native RBV byte offsets) =============================
 

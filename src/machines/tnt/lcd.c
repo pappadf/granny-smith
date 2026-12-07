@@ -69,7 +69,7 @@
 #include <stdio.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("lcd");
+LOG_CLASS(ans_lcd);
 
 // The HD44780's 4x20 DDRAM map: line 0 at $00, line 1 at $40, line 2 at
 // $14, line 3 at $54.  Returns the DDRAM base of a display line.

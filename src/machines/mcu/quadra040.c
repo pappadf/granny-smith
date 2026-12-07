@@ -39,7 +39,7 @@
 
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_USE_CLASS(mcu_board);
 
 // ============================================================
 // Construction

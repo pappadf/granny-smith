@@ -26,7 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("floppy");
+LOG_CLASS(lisa_fdc, .role = "floppy_controller");
 
 #define FDC_RAM_BYTES 1024 // controller RAM addressable by the 68000 (odd bytes)
 

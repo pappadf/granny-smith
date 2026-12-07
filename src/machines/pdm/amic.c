@@ -38,7 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("amic");
+LOG_CLASS(amic, .role = "interrupt_router");
 
 // Island offsets (relative to $50F00000)
 #define OFF_VIA1  0x00000u // ..$01FFF: 6522 map, reg n at n*$200

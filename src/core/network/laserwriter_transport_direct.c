@@ -29,7 +29,7 @@
 
 // Inside the conditional: without the platen nothing here logs, and clang
 // warns about the category's unused helper.
-LOG_USE_CATEGORY_NAME("laserwriter");
+LOG_USE_CLASS(atalk_printer);
 
 #include "platen.h"
 

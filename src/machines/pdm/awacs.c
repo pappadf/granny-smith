@@ -39,7 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("awacs");
+LOG_CLASS(amic_sound, .role = "sound");
 
 // The engine's half-buffer regions are 8 KB fixed windows (2048 frames);
 // system software always programs 1024-frame halves.

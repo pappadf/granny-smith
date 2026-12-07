@@ -48,7 +48,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("scripts");
+LOG_USE_CLASS(sym53c825);
 
 // ============================================================
 // Host-memory access as a bus master

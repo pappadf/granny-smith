@@ -32,7 +32,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-LOG_USE_CATEGORY_NAME("prom");
+LOG_CLASS(prom);
 
 // ============================================================================
 // Expansion-ROM structure

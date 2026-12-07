@@ -38,7 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("hmc");
+LOG_CLASS(hmc);
 
 // Config bit assignments (bit N = Nth bit shifted, LSB first; masks on the
 // low 32-bit word)

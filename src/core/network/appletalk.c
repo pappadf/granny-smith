@@ -426,12 +426,17 @@ static void nbp_in(atalk_conn_t *c, ddp_header_t *ddp, const uint8_t *buf, size_
 static void atp_in(atalk_conn_t *c, const ddp_header_t *ddp, const uint8_t *buf, int len);
 static void atp_timers_init(atalk_conn_t *c);
 static void atp_reset(atalk_conn_t *c, bool teardown);
-// Logging category function used by LOG() macro; provided by LOG_USE_CATEGORY_NAME later
-static log_category_t *log_local_category(void);
-static log_category_t *llap_log_category(void);
-static log_category_t *atp_log_category(void);
-#define LOG_LLAP(level, fmt, ...) LOG_WITH(llap_log_category(), (level), (fmt), ##__VA_ARGS__)
-#define LOG_ATP(level, fmt, ...)  LOG_WITH(atp_log_category(), (level), (fmt), ##__VA_ARGS__)
+// Logging: DDP and the stack's own business log as the `appletalk` class;
+// the link layer (LLAP, ELAP, AARP), ATP and NBP through their own objects'
+// gates (appletalk.llap, appletalk.atp, appletalk.nbp), so one protocol can
+// be turned up alone.
+LOG_CLASS(appletalk);
+LOG_GATE(atalk_llap);
+LOG_GATE(atalk_atp);
+LOG_GATE(atalk_nbp);
+#define LOG_LLAP(level, fmt, ...) LOG_CLASS_OBJ(atalk_llap, atalk_llap_object(), (level), fmt, ##__VA_ARGS__)
+#define LOG_ATP(level, fmt, ...)  LOG_CLASS_OBJ(atalk_atp, atalk_atp_object(), (level), fmt, ##__VA_ARGS__)
+#define LOG_NBP(level, fmt, ...)  LOG_CLASS_OBJ(atalk_nbp, NULL, (level), fmt, ##__VA_ARGS__)
 
 // Every frame the stack discards goes through here, counted by why, so
 // `appletalk.stats` says what was thrown away.  There is no
@@ -601,7 +606,7 @@ static void llap_wire_send(atalk_conn_t *c, const uint8_t *buf, size_t total) {
     // the RTS timer, which does not pass through llap_send again.
     if (!c->enabled)
         return;
-    log_hex(llap_log_category(), 11, "LLAP tx dump", buf, total, 0);
+    log_hex(&log_gate_atalk_llap, atalk_llap_object(), 11, "LLAP tx dump", buf, total, 0);
     c->stats.llap_tx++;
     if (c->scc)
         scc_sdlc_send(c->scc, (uint8_t *)buf, total);
@@ -703,7 +708,7 @@ static void llap_in(atalk_conn_t *c, const uint8_t *buf, size_t len) {
     llap_wire_note_peer_frame(c, len);
 
     // LLAP rx hexdump at high verbosity
-    log_hex(llap_log_category(), 11, "LLAP rx dump", buf, len, 0);
+    log_hex(&log_gate_atalk_llap, atalk_llap_object(), 11, "LLAP rx dump", buf, len, 0);
 
     switch (header.type) {
 
@@ -1145,7 +1150,7 @@ static int ddp_send(atalk_conn_t *c, const ddp_header_t *header, const uint8_t *
     memcpy(&buffer[5], data, (size_t)size);
 
     LOG_INDENT(4);
-    log_hex(log_local_category(), 9, "DDP tx dump", buffer, length, 0);
+    log_hex(&log_gate_appletalk, NULL, 9, "DDP tx dump", buffer, length, 0);
     LOG_INDENT(-4);
 
     c->stats.ddp_out++;
@@ -1279,7 +1284,7 @@ static void ddp_short_in(atalk_conn_t *c, llap_header_t *llap, const uint8_t *bu
 
     LOG_INDENT(4);
     // Full DDP hexdump at high verbosity (includes 5-byte header + payload)
-    log_hex(log_local_category(), 9, "DDP rx dump", buf, len, 0);
+    log_hex(&log_gate_appletalk, NULL, 9, "DDP rx dump", buf, len, 0);
     ddp_in(c, &ddp, buf + 5, len - 5);
     LOG_INDENT(-4);
 }
@@ -1365,7 +1370,7 @@ static int elap_wire_send(atalk_conn_t *c, const uint8_t dst[6], const uint8_t *
     frame[13] = (uint8_t)field;
     memcpy(frame + 14, snap, ELAP_LLC_SIZE);
     memcpy(frame + ELAP_HEADER_SIZE, payload, (size_t)len);
-    log_hex(llap_log_category(), 11, "ELAP tx dump", frame, (size_t)(ELAP_HEADER_SIZE + len), 0);
+    log_hex(&log_gate_atalk_llap, atalk_llap_object(), 11, "ELAP tx dump", frame, (size_t)(ELAP_HEADER_SIZE + len), 0);
     c->stats.elap_tx++;
     c->ether.send(c->ether.ctx, frame, (size_t)(ELAP_HEADER_SIZE + len));
     return 0;
@@ -1499,7 +1504,7 @@ static void elap_ddp_in(atalk_conn_t *c, const uint8_t *buf, size_t len) {
     size_t payload = (size_t)ddp.len - DDP_EXTENDED_HEADER_SIZE;
     ddp_log_summary(4, "<- Mac (EtherTalk)", &ddp, ddp.len, payload);
     LOG_INDENT(4);
-    log_hex(log_local_category(), 9, "DDP rx dump", buf, ddp.len, 0);
+    log_hex(&log_gate_appletalk, NULL, 9, "DDP rx dump", buf, ddp.len, 0);
     ddp_in(c, &ddp, buf + DDP_EXTENDED_HEADER_SIZE, payload);
     LOG_INDENT(-4);
 }
@@ -1527,7 +1532,7 @@ void atalk_conn_ether_input(atalk_conn_t *c, const uint8_t *frame, size_t len) {
         return;
     }
     const uint8_t *llc = frame + 14;
-    log_hex(llap_log_category(), 11, "ELAP rx dump", frame, len, 0);
+    log_hex(&log_gate_atalk_llap, atalk_llap_object(), 11, "ELAP rx dump", frame, len, 0);
     if (memcmp(llc, k_elap_snap_ddp, ELAP_LLC_SIZE) == 0) {
         c->stats.elap_rx++;
         const uint8_t *d = llc + ELAP_LLC_SIZE;
@@ -1610,25 +1615,6 @@ static bool nbp_parse_pstr32(const uint8_t **p, int *len, uint8_t *dst, size_t d
 }
 
 // ATP layer wrappers (parallel to DDP): parse, setup reply, and send
-
-// Logging: implicit category for this file -- DDP, NBP and the stack's own
-// business.  LLAP and ATP log under their own categories, the names their
-// scheduler sources carry, so one layer can be turned up alone: the whole
-// stack logged as "appletalk".
-LOG_USE_CATEGORY_NAME("appletalk");
-
-static log_category_t *llap_log_category(void) {
-    static log_category_t *cat;
-    if (!cat)
-        cat = log_register_category("llap");
-    return cat;
-}
-static log_category_t *atp_log_category(void) {
-    static log_category_t *cat;
-    if (!cat)
-        cat = log_register_category("atp");
-    return cat;
-}
 
 // =============================== NBP (Name Binding Protocol) ===============================
 

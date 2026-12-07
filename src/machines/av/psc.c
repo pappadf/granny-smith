@@ -42,7 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("psc");
+LOG_CLASS(psc);
 
 // VIA2-window latched bits (write-1-to-clear); the rest are level-derived.
 // The FDC bit is a LEVEL: the New Age deasserts its INT when the host reads

@@ -31,7 +31,7 @@
 #include <string.h>
 #include <time.h>
 
-LOG_USE_CATEGORY_NAME("recorder");
+LOG_CLASS(recorder);
 
 // The pixel formats record_pixels.c numbers are display.h's
 _Static_assert(PIXEL_1BPP_MSB == REC_PIX_1BPP && PIXEL_8BPP == REC_PIX_8BPP && PIXEL_16BPP_555 == REC_PIX_16BPP555 &&

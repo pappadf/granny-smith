@@ -38,7 +38,7 @@
 // goes onto the line one character time apart, as a terminal would send it.
 #define LINE_IN_SIZE 4096
 
-LOG_USE_CATEGORY_NAME("scc");
+LOG_CLASS(z8530, .role = "serial");
 
 // Forward declarations — class descriptors are at the bottom of the file but
 // scc_init / scc_delete reference them.
@@ -46,7 +46,7 @@ extern const class_desc_t scc_class;
 static const class_desc_t scc_channel_class;
 
 static inline bool scc_should_log(int level) {
-    return log_would_log(log_local_category(), level);
+    return LOG_ENABLED(level);
 }
 
 // Emit a short hexdump preview for SDLC frames so AppleTalk traces stay readable

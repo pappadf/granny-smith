@@ -75,7 +75,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("hammerhead");
+LOG_CLASS(hammerhead);
 
 // Attested offsets (from the Hammerhead window base $F8000000)
 #define HH_REG_ID        0x00u // part identifier (32-bit)

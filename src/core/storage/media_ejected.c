@@ -18,7 +18,7 @@
 #include <string.h>
 #include <unistd.h>
 
-LOG_USE_CATEGORY_NAME("image");
+LOG_USE_CLASS(image);
 
 // The root's `ejected` list, made when absent (NULL: out of memory, or no
 // description).

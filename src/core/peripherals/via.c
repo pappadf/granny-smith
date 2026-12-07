@@ -36,7 +36,7 @@ static const class_desc_t via_port_class;
 // Constants and Macros
 // ============================================================================
 
-LOG_USE_CATEGORY_NAME("via");
+LOG_CLASS(via6522, .role = "via");
 
 #define PORT_A 0
 #define PORT_B 1

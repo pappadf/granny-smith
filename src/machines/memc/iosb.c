@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(iosb);
 
 // The revision the chip reports in bits 7-5 of $300.  The ROM's own uses of
 // the field only distinguish revision 0 from later parts; a shipping board

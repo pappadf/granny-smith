@@ -17,7 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("nvram");
+LOG_CLASS(nvram8k);
 
 void nvram8k_clear(nvram8k_t *nv) {
     if (nv->p.blank || !nv->p.defaults)

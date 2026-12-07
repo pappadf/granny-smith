@@ -58,7 +58,7 @@
 #include <string.h>
 #include <strings.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(lisa_board);
 
 // The two 6522 VIAs' decode: the Lisa wires RS3..RS0 to A4..A1 for VIA1
 // (stride 2) and A6..A3 for VIA2 (stride 8).  The board decodes the register

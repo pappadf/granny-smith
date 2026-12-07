@@ -66,7 +66,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(compact_board);
 
 // One compact model's board: the data the shared family branches on.
 typedef struct compact_board {

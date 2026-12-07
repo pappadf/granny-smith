@@ -45,7 +45,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("egret");
+LOG_CLASS(egret);
 
 // === VIA1 port-B handshake pins (EgretEqu.h) ================================
 

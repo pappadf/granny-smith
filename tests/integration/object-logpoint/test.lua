@@ -12,14 +12,15 @@
 -- After running long enough for at least one VBL, the harness
 -- captures the formatted line and the run continues to `quit`.
 
-log.set("memory", 5)
-log.set("logpoint", 5)
+log.set{class = "memory", level = 5}
+log.set{class = "logpoint", level = 5}
 
 machine.debug.logpoints.add{addr = 0x16A, width = "l", mode = "write", level = 5, message = "Ticks bumped pc=${machine.cpu.pc} addr=${$addr:08x} val=${$value:08x} size=${$size}"}
 
--- Bad input is an error, never an entry: a category outside the manifest
--- (it used to trip the manifest assert and halt) and an inverted range.
-assert(not gs.ok(function() return machine.debug.logpoints.add{addr = 0x400, category = "nosuchcat"} end), "an unknown category was accepted")
+-- Bad input is an error, never an entry: an unknown kind, a value field
+-- that is not one of the logpoint's fields, and an inverted range.
+assert(not gs.ok(function() return machine.debug.logpoints.add{addr = 0x400, kind = "nosuchkind"} end), "an unknown kind was accepted")
+assert(not gs.ok(function() return machine.debug.logpoints.add{addr = 0x400, kind = "counter", field = "nosuchfield"} end), "an unknown value field was accepted")
 assert(not gs.ok(function() return machine.debug.logpoints.add{addr = 0x400, ["end"] = 0x3FF} end), "end below addr was accepted")
 
 -- Call form keeps a whole "..." message as its template, as argument mode

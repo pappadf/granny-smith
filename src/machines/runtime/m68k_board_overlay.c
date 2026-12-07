@@ -12,7 +12,7 @@
 #include "system.h"
 #include "system_internal.h"
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_USE_CLASS(machine);
 
 // Base of the ROM image inside the RAM+ROM allocation.
 static uint8_t *overlay_rom_data(const m68k_board_overlay_t *ov) {

@@ -46,7 +46,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("awacs");
+LOG_CLASS(davbus, .role = "sound");
 
 // Register offsets inside the +$14000 block ($10 centres).
 #define AWACS_SOUND_CTRL 0x00u

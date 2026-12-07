@@ -25,7 +25,7 @@
 #include "scheduler.h"
 #include "via.h"
 
-LOG_USE_CATEGORY_NAME("system");
+LOG_USE_CLASS(machine);
 
 // Strap the CPU's MMU -- see header.
 struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32_t rom_base, uint32_t tt1) {

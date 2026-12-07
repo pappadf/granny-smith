@@ -19,7 +19,7 @@
 
 #include <stdio.h>
 
-LOG_USE_CATEGORY_NAME("heathrow");
+LOG_USE_CLASS(bmac);
 
 // FCR bits 29-31 (Apple's kEnetEnabledBits / kResetEnetCell; Linux
 // HRW_BMAC_IO_ENABLE / HRW_BMAC_RESET).

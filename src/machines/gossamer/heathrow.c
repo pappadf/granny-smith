@@ -86,7 +86,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("heathrow");
+LOG_CLASS(heathrow, .role = "interrupt_router");
 
 // Window offsets
 #define HR_INTS2     0x00010u // bank 2: +$10 Events2 .. +$1C Levels2

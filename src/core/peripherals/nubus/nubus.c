@@ -26,7 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("nubus");
+LOG_USE_CLASS(nubus_slot);
 
 #define NUBUS_MAX_SLOTS 16 // slots are numbered $0..$F; we only populate $9..$E
 

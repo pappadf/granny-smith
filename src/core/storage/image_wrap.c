@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("image")
+LOG_USE_CLASS(image);
 
 // pmPartStatus bits.
 #define PM_VALID     0x01u

@@ -38,7 +38,7 @@
 #include <stdlib.h>
 
 // The machine-level category every family logs under (915a7ea).
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(mdu_board);
 
 static inline const mdu_board_t *mdu_board(config_t *cfg) {
     return (const mdu_board_t *)cfg->machine->board;

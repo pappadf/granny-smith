@@ -43,7 +43,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_CLASS(civic, .role = "display");
 
 // CIVIC longword-slot indices (hardware byte offset >> 2).
 #define SLOT_VBLINT    (0x000u >> 2)

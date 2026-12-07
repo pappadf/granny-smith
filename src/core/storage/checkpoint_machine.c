@@ -31,7 +31,7 @@
 // while checkpoint.c uses "ckpt" and system.c reached for "ckpt" inline, so
 // `log.set checkpoint 2` turned up a third of the subsystem and the other
 // two thirds stayed silent.
-LOG_USE_CATEGORY_NAME("ckpt")
+LOG_USE_CLASS(checkpoint);
 
 static char *g_machine_id = NULL;
 static char *g_machine_created = NULL;

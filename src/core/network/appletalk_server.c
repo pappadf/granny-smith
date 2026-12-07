@@ -53,13 +53,13 @@
 #include <unistd.h>
 
 // Logging for this module uses the same category as appletalk.c
-LOG_USE_CATEGORY_NAME("afp");
+LOG_CLASS(atalk_afp);
 
 // Emit a short hex dump at LOG level 2 for AFP request/response payloads
 void afp_log_hex(const char *label, const uint8_t *buf, int len) {
     // Gated: formatted only when level 2 prints (FPEnumerate calls this on
     // every request and reply)
-    log_hex(log_local_category(), 2, label ? label : "AFP hex", buf, len > 0 ? (size_t)len : 0, AFP_LOG_HEX_MAX);
+    log_hex(log_local_gate(), NULL, 2, label ? label : "AFP hex", buf, len > 0 ? (size_t)len : 0, AFP_LOG_HEX_MAX);
 }
 
 // ============================================================================

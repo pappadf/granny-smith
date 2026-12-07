@@ -57,6 +57,47 @@ struct object *atalk_object(void) {
     return g_atalk_object;
 }
 
+// The protocol objects that log (log.h): process-level like nbp and afp,
+// holding no state of their own -- what they log is the plugged connection's
+static struct object *g_llap_object, *g_atp_object, *g_asp_object;
+
+static const class_desc_t atalk_llap_class = {
+    .name = "atalk_llap",
+    .doc = "The AppleTalk link layer: LLAP, and EtherTalk's ELAP and AARP (frames, RTS/CTS, drops)",
+};
+static const class_desc_t atalk_atp_class = {
+    .name = "atalk_atp",
+    .doc = "AppleTalk ATP transactions: requests, responses, retries and the XO cache",
+};
+static const class_desc_t atalk_asp_class = {
+    .name = "atalk_asp",
+    .doc = "The file server's ASP sessions: opens, commands, tickles and attentions",
+};
+
+struct object *atalk_llap_object(void) {
+    return g_llap_object;
+}
+
+struct object *atalk_atp_object(void) {
+    return g_atp_object;
+}
+
+struct object *atalk_asp_object(void) {
+    return g_asp_object;
+}
+
+// Makes one of the protocol objects under `atalk`
+static struct object *install_protocol(struct object *atalk, const class_desc_t *cls, const char *name,
+                                       const char *label) {
+    struct object *o = object_new(cls, NULL, name);
+    if (o) {
+        object_set_label(o, label);
+        object_set_category(o, M_CAT_ADVANCED);
+        object_attach(atalk, o);
+    }
+    return o;
+}
+
 void atalk_install_objects(void) {
     struct object *atalk = object_new(&atalk_class, NULL, "appletalk");
     if (!atalk)
@@ -76,6 +117,9 @@ void atalk_install_objects(void) {
         object_set_category(nbp, M_CAT_ADVANCED);
         object_attach(atalk, nbp);
     }
+    g_llap_object = install_protocol(atalk, &atalk_llap_class, "llap", "Link (LLAP/ELAP)");
+    g_atp_object = install_protocol(atalk, &atalk_atp_class, "atp", "Transactions (ATP)");
+    g_asp_object = install_protocol(atalk, &atalk_asp_class, "asp", "Sessions (ASP)");
     struct object *volumes = NULL, *sessions = NULL;
     struct object *afp = object_new(&atalk_afp_class, NULL, "afp");
     if (afp) {

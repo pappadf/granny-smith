@@ -44,7 +44,7 @@
 #include <unistd.h>
 #include <utime.h>
 
-LOG_USE_CATEGORY_NAME("afp");
+LOG_CLASS(atalk_remote);
 
 // A request that has not completed in this long fails (host time): the page
 // that was to answer it went away, or the provider hangs.

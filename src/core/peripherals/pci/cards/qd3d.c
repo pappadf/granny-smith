@@ -91,7 +91,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("qd3d");
+LOG_CLASS(qd3d);
 
 // === PCI identity ==========================================================
 #define QD3D_VENDOR_ID 0x106Bu // Apple
@@ -380,7 +380,7 @@ static bool obj_decode(qd3d_t *q, uint32_t w, uint32_t header, q3_obj_t *o) {
     pci_dma_read(q->dev, w, rec, sizeof(rec));
     memset(o, 0, sizeof(*o));
     o->header = header;
-    if (log_would_log(log_local_category(), 6)) {
+    if (LOG_ENABLED(6)) {
         char hex[68 * 3 + 1];
         for (int i = 0; i < 68; i += 4)
             snprintf(hex + i * 2 + i / 4, 10, "%08X ", RD_BE32(rec + i));
@@ -572,7 +572,7 @@ static void frame_output(qd3d_t *q) {
     // The list should be at its STOP now.
     if (dma_load(q))
         LOG(1, "frame %u: control program ended with output descriptors left ($%08X)", q->frames, q->dma.next - 16);
-    if (log_would_log(log_local_category(), 3)) {
+    if (LOG_ENABLED(3)) {
         // FNV-1a over the frame's pixels: a cheap identity for comparisons
         uint32_t hash = fnv1a32(FNV1A32_INIT, t->out, t->out_len);
         LOG(3, "frame %u: %u records, %llu objects, %llu pixels, hash %08X", q->frames, q->frame_records,

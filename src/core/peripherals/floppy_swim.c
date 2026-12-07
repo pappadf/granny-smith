@@ -28,7 +28,7 @@
 // because those live in floppy.c under a different name; the same split hid the
 // DBDMA ring from `log.set swim3 10` on a 7500.  Level convention: 1-2 state
 // changes, 3-5 per-operation, 6+ per-register/per-byte.
-LOG_USE_CATEGORY_NAME("floppy");
+LOG_USE_SHARED(floppy);
 
 // IWM->ISM mode switch pattern
 const uint8_t ISM_SWITCH_PATTERN[4] = {1, 0, 1, 1};
@@ -163,8 +163,9 @@ static void mfm_build_sector(floppy_t *floppy) {
     // image's byte size can only ever say what KIND of disk it is.
     if (!ism_encoding_matches(floppy, drv)) {
         floppy->mfm_buf_len = 0;
-        LOG(4, "ISM: framing (setup=0x%02X) does not match the medium's format; no fields under the head",
-            floppy->ism_setup);
+        LOG_OBJ(floppy->object, 4,
+                "ISM: framing (setup=0x%02X) does not match the medium's format; no fields under the head",
+                floppy->ism_setup);
         return;
     }
 
@@ -192,7 +193,8 @@ static void mfm_build_sector(floppy_t *floppy) {
     bool unreadable = disk_read_data(img, offset, sector_data, 512) != 512;
     if (unreadable) {
         memset(sector_data, 0, sizeof sector_data);
-        LOG(1, "SWIM ISM: T=%d S=%d Sec=%d unreadable in the image; bad data CRC", track, side, sector);
+        LOG_OBJ(floppy->object, 1, "SWIM ISM: T=%d S=%d Sec=%d unreadable in the image; bad data CRC", track, side,
+                sector);
     }
 
     // Fill the sector buffer from the one MFM layout (floppy_geometry.h).
@@ -216,7 +218,7 @@ static void mfm_build_sector(floppy_t *floppy) {
     // it back was a self-assignment that made the data flow unreadable.
     floppy->mfm_cur_track = (uint8_t)track;
 
-    LOG(4, "SWIM ISM: Built MFM sector T=%d S=%d Sec=%d (%d bytes)", track, side, sector, pos);
+    LOG_OBJ(floppy->object, 4, "SWIM ISM: Built MFM sector T=%d S=%d Sec=%d (%d bytes)", track, side, sector, pos);
 }
 
 // Advances to the next MFM sector and builds its buffer
@@ -373,9 +375,9 @@ static void mfm_skip_to_mark(floppy_t *floppy) {
             break;
         floppy->mfm_buf_pos++;
     }
-    LOG(5, "ISM: mark search skipped %d bytes (pos %d -> %d, byte=0x%02X)", floppy->mfm_buf_pos - start, start,
-        floppy->mfm_buf_pos,
-        (floppy->mfm_buf_pos < floppy->mfm_buf_len) ? floppy->mfm_sector_buf[floppy->mfm_buf_pos] : 0);
+    LOG_OBJ(floppy->object, 5, "ISM: mark search skipped %d bytes (pos %d -> %d, byte=0x%02X)",
+            floppy->mfm_buf_pos - start, start, floppy->mfm_buf_pos,
+            (floppy->mfm_buf_pos < floppy->mfm_buf_len) ? floppy->mfm_sector_buf[floppy->mfm_buf_pos] : 0);
 }
 
 // ============================================================================
@@ -394,14 +396,14 @@ static void ism_write_capture_reset(floppy_t *floppy) {
 // Flushes captured sector data to the disk image
 static void ism_write_capture_flush(floppy_t *floppy) {
     if (floppy->ism_write_pos != 512) {
-        LOG(2, "ISM write: incomplete sector (%d bytes), not flushing", floppy->ism_write_pos);
+        LOG_OBJ(floppy->object, 2, "ISM write: incomplete sector (%d bytes), not flushing", floppy->ism_write_pos);
         return;
     }
 
     int drv = ISM_DRIVE_INDEX(floppy);
     image_t *img = floppy_cabled_disk(floppy, drv);
     if (!img) {
-        LOG(2, "ISM write: no disk in drive %d", drv);
+        LOG_OBJ(floppy->object, 2, "ISM write: no disk in drive %d", drv);
         return;
     }
 
@@ -428,25 +430,27 @@ static void ism_write_capture_flush(floppy_t *floppy) {
         // header check, a field naming anything else is dropped, never folded
         // onto some other block.
         if (id[0] >= NUM_TRACKS || id[1] >= m.sides || id[2] < 1 || id[2] > sectors_per_track) {
-            LOG(2, "ISM write: ID field C=%d H=%d R=%d N=%d outside the medium; data field dropped", id[0], id[1],
-                id[2], id[3]);
+            LOG_OBJ(floppy->object, 2, "ISM write: ID field C=%d H=%d R=%d N=%d outside the medium; data field dropped",
+                    id[0], id[1], id[2], id[3]);
             return;
         }
         if (id[0] != track || id[1] != side)
-            LOG(3, "ISM write: ID field C=%d H=%d written with the head at T=%d S=%d", id[0], id[1], track, side);
+            LOG_OBJ(floppy->object, 3, "ISM write: ID field C=%d H=%d written with the head at T=%d S=%d", id[0], id[1],
+                    track, side);
         track = id[0];
         side = id[1];
         sector = id[2];
     }
 
     if (sector < 1 || sector > sectors_per_track) {
-        LOG(2, "ISM write: invalid sector %d (max %d)", sector, sectors_per_track);
+        LOG_OBJ(floppy->object, 2, "ISM write: invalid sector %d (max %d)", sector, sectors_per_track);
         return;
     }
     // A write-protected disk takes no data field (the drive's sense says so;
     // a guest that writes anyway lays nothing down).
     if (!image_is_writable(img)) {
-        LOG(2, "ISM write: T=%d S=%d Sec=%d refused, the disk is write-protected", track, side, sector);
+        LOG_OBJ(floppy->object, 2, "ISM write: T=%d S=%d Sec=%d refused, the disk is write-protected", track, side,
+                sector);
         return;
     }
 
@@ -454,7 +458,8 @@ static void ism_write_capture_flush(floppy_t *floppy) {
     size_t block = (size_t)(track * 2 + side) * sectors_per_track + (sector - 1);
     size_t offset = block * 512;
     if (offset + 512 > disk_size(img)) {
-        LOG(2, "ISM write: offset %zu + 512 > disk size %llu", offset, (unsigned long long)disk_size(img));
+        LOG_OBJ(floppy->object, 2, "ISM write: offset %zu + 512 > disk size %llu", offset,
+                (unsigned long long)disk_size(img));
         return;
     }
 
@@ -466,7 +471,7 @@ static void ism_write_capture_flush(floppy_t *floppy) {
     floppy_media_set_format(floppy, (unsigned)drv, m.hd ? FLOPPY_FMT_MFM_1440K : FLOPPY_FMT_MFM_720K);
 
     size_t written = disk_write_data(img, offset, floppy->ism_write_buf, 512);
-    LOG(3, "ISM write: flushed T=%d S=%d Sec=%d (%zu bytes written)", track, side, sector, written);
+    LOG_OBJ(floppy->object, 3, "ISM write: flushed T=%d S=%d Sec=%d (%zu bytes written)", track, side, sector, written);
 
     // The head has passed this sector: a following data field written in the
     // same ACTION with no ID field of its own belongs to the next one, in the
@@ -490,13 +495,13 @@ bool floppy_swim_mode_write_hook(floppy_t *floppy, uint8_t byte) {
 
     if (bit6 == ISM_SWITCH_PATTERN[floppy->mode_switch_count]) {
         floppy->mode_switch_count++;
-        LOG(5, "SWIM: Mode switch sequence %d/4 (bit6=%d)", floppy->mode_switch_count, bit6);
+        LOG_OBJ(floppy->object, 5, "SWIM: Mode switch sequence %d/4 (bit6=%d)", floppy->mode_switch_count, bit6);
 
         if (floppy->mode_switch_count == 4) {
             floppy->in_ism_mode = true;
             floppy->mode_switch_count = 0;
             swim_ism_reset(floppy);
-            LOG(2, "SWIM: Switched to ISM mode");
+            LOG_OBJ(floppy->object, 2, "SWIM: Switched to ISM mode");
             return true;
         }
     } else {
@@ -545,7 +550,7 @@ static void swim_ism_reset(floppy_t *floppy) {
                         (IWM_CA0(floppy) ? 0x01 : 0) | (IWM_CA1(floppy) ? 0x02 : 0) | (IWM_CA2(floppy) ? 0x04 : 0) |
                         (IWM_LSTRB(floppy) ? 0x08 : 0);
 
-    LOG(3, "SWIM: ISM registers reset (phase=0x%02X)", floppy->ism_phase);
+    LOG_OBJ(floppy->object, 3, "SWIM: ISM registers reset (phase=0x%02X)", floppy->ism_phase);
 }
 
 // ============================================================================
@@ -617,10 +622,10 @@ static uint8_t swim_ism_read(floppy_t *floppy, uint32_t offset, bool peek) {
         uint8_t byte = ism_fifo_pop(floppy, &is_mark);
         if (is_mark && !floppy->ism_error)
             floppy->ism_error |= ISM_ERR_MARK_IN_DATA;
-        LOG(7, "ISM rData: 0x%02X (mark=%d, fifo=%d)", byte, is_mark, floppy->ism_fifo_count);
+        LOG_OBJ(floppy->object, 7, "ISM rData: 0x%02X (mark=%d, fifo=%d)", byte, is_mark, floppy->ism_fifo_count);
         if (floppy->ism_mode & ISM_MODE_ACTION)
-            LOG(6, "ISM rData: 0x%02X mark=%d crc=0x%04X err=0x%02X", byte, is_mark, floppy->ism_crc,
-                floppy->ism_error);
+            LOG_OBJ(floppy->object, 6, "ISM rData: 0x%02X mark=%d crc=0x%04X err=0x%02X", byte, is_mark,
+                    floppy->ism_crc, floppy->ism_error);
         return byte;
     }
     case 9: { // rMark: pop mark byte from FIFO (no error)
@@ -635,10 +640,10 @@ static uint8_t swim_ism_read(floppy_t *floppy, uint32_t offset, bool peek) {
 
         bool is_mark = false;
         uint8_t byte = ism_fifo_pop(floppy, &is_mark);
-        LOG(7, "ISM rMark: 0x%02X (mark=%d, fifo=%d)", byte, is_mark, floppy->ism_fifo_count);
+        LOG_OBJ(floppy->object, 7, "ISM rMark: 0x%02X (mark=%d, fifo=%d)", byte, is_mark, floppy->ism_fifo_count);
         if (floppy->ism_mode & ISM_MODE_ACTION)
-            LOG(6, "ISM rMark: 0x%02X mark=%d crc=0x%04X err=0x%02X", byte, is_mark, floppy->ism_crc,
-                floppy->ism_error);
+            LOG_OBJ(floppy->object, 6, "ISM rMark: 0x%02X mark=%d crc=0x%04X err=0x%02X", byte, is_mark,
+                    floppy->ism_crc, floppy->ism_error);
         return byte;
     }
     case 10: { // rError: return error register, then clear
@@ -646,7 +651,7 @@ static uint8_t swim_ism_read(floppy_t *floppy, uint32_t offset, bool peek) {
         if (peek)
             return err;
         floppy->ism_error = 0;
-        LOG(6, "ISM rError: 0x%02X (cleared)", err);
+        LOG_OBJ(floppy->object, 6, "ISM rError: 0x%02X (cleared)", err);
         return err;
     }
     case 11: { // rParam: read parameter RAM (auto-increment)
@@ -654,19 +659,19 @@ static uint8_t swim_ism_read(floppy_t *floppy, uint32_t offset, bool peek) {
         if (peek)
             return val;
         floppy->ism_param_idx = (floppy->ism_param_idx + 1) & 0x0F;
-        LOG(7, "ISM rParam[%d]: 0x%02X", (floppy->ism_param_idx - 1) & 0x0F, val);
+        LOG_OBJ(floppy->object, 7, "ISM rParam[%d]: 0x%02X", (floppy->ism_param_idx - 1) & 0x0F, val);
         return val;
     }
     case 12: // rPhase
-        LOG(7, "ISM rPhase: 0x%02X", floppy->ism_phase);
+        LOG_OBJ(floppy->object, 7, "ISM rPhase: 0x%02X", floppy->ism_phase);
         return floppy->ism_phase;
 
     case 13: // rSetup
-        LOG(7, "ISM rSetup: 0x%02X", floppy->ism_setup);
+        LOG_OBJ(floppy->object, 7, "ISM rSetup: 0x%02X", floppy->ism_setup);
         return floppy->ism_setup;
 
     case 14: // rStatus: return current mode register
-        LOG(7, "ISM rStatus: 0x%02X", floppy->ism_mode);
+        LOG_OBJ(floppy->object, 7, "ISM rStatus: 0x%02X", floppy->ism_mode);
         return floppy->ism_mode;
 
     case 15: { // rHandshake: derive from current state
@@ -773,15 +778,16 @@ static uint8_t swim_ism_read(floppy_t *floppy, uint32_t offset, bool peek) {
 
         if (peek)
             return hdshk;
-        LOG(7, "ISM rHandshake: 0x%02X (fifo=%d, err=0x%02X)", hdshk, floppy->ism_fifo_count, floppy->ism_error);
+        LOG_OBJ(floppy->object, 7, "ISM rHandshake: 0x%02X (fifo=%d, err=0x%02X)", hdshk, floppy->ism_fifo_count,
+                floppy->ism_error);
         if (floppy->ism_mode & ISM_MODE_ACTION)
-            LOG(6, "ISM rHdshk: 0x%02X mark=%d crc_nz=%d err=%d fifo=%d pos=%d/%d", hdshk,
-                !!(hdshk & ISM_HDSHK_MARK_BYTE), !!(hdshk & ISM_HDSHK_CRC_NZ), !!(hdshk & ISM_HDSHK_ERROR),
-                floppy->ism_fifo_count, floppy->mfm_buf_pos, floppy->mfm_buf_len);
+            LOG_OBJ(floppy->object, 6, "ISM rHdshk: 0x%02X mark=%d crc_nz=%d err=%d fifo=%d pos=%d/%d", hdshk,
+                    !!(hdshk & ISM_HDSHK_MARK_BYTE), !!(hdshk & ISM_HDSHK_CRC_NZ), !!(hdshk & ISM_HDSHK_ERROR),
+                    floppy->ism_fifo_count, floppy->mfm_buf_pos, floppy->mfm_buf_len);
         return hdshk;
     }
     default:
-        LOG(2, "ISM: Unknown read register %d", offset);
+        LOG_OBJ(floppy->object, 2, "ISM: Unknown read register %d", offset);
         return 0;
     }
 }
@@ -811,8 +817,8 @@ static void swim_handle_action_set(floppy_t *floppy, uint8_t old_mode) {
         // The read buffer describes the old position; drop it if that moved.
         if (floppy->mfm_cur_side != buf_side || floppy->mfm_cur_track != buf_track)
             floppy->mfm_buf_len = 0;
-        LOG(3, "ISM: ACTION set for write, track=%d side=%d sector=%d", floppy->mfm_cur_track, floppy->mfm_cur_side,
-            floppy->mfm_cur_sector);
+        LOG_OBJ(floppy->object, 3, "ISM: ACTION set for write, track=%d side=%d sector=%d", floppy->mfm_cur_track,
+                floppy->mfm_cur_side, floppy->mfm_cur_sector);
     }
     if ((floppy->ism_mode & ISM_MODE_ACTION) && !(floppy->ism_mode & ISM_MODE_WRITE)) {
         if (!(old_mode & ISM_MODE_ACTION)) {
@@ -820,8 +826,8 @@ static void swim_handle_action_set(floppy_t *floppy, uint8_t old_mode) {
             uint8_t buf_side = floppy->mfm_cur_side;
             uint8_t buf_track = floppy->mfm_cur_track;
             ism_latch_head(floppy);
-            LOG(3, "ISM: ACTION set, side=%d (sel=%d setup=0x%02X)", floppy->mfm_cur_side, floppy->sel,
-                floppy->ism_setup);
+            LOG_OBJ(floppy->object, 3, "ISM: ACTION set, side=%d (sel=%d setup=0x%02X)", floppy->mfm_cur_side,
+                    floppy->sel, floppy->ism_setup);
             const floppy_drive_t *d = floppy_cabled_drive(floppy, ISM_DRIVE_INDEX(floppy));
             int cur_trk = d ? d->track : 0;
             // Invalidate buffer only when side or track changed
@@ -839,7 +845,8 @@ static void swim_handle_action_set(floppy_t *floppy, uint8_t old_mode) {
             // Skip sync/gap bytes to next mark (SWIM auto mark search)
             mfm_skip_to_mark(floppy);
             mfm_fill_fifo(floppy); // prime; the service slot takes it from here
-            LOG(5, "ISM: ACTION set for read (pos=%d/%d)", floppy->mfm_buf_pos, floppy->mfm_buf_len);
+            LOG_OBJ(floppy->object, 5, "ISM: ACTION set for read (pos=%d/%d)", floppy->mfm_buf_pos,
+                    floppy->mfm_buf_len);
         }
     }
 }
@@ -852,7 +859,7 @@ static void swim_handle_fifo_clear(floppy_t *floppy, uint8_t old_mode) {
         memset(floppy->ism_fifo_mark, 0, sizeof(floppy->ism_fifo_mark));
         floppy->ism_crc = FLOPPY_MFM_CRC_INIT;
         floppy->ism_error = 0;
-        LOG(6, "ISM: FIFO cleared, CRC reset to 0x%04X", FLOPPY_MFM_CRC_INIT);
+        LOG_OBJ(floppy->object, 6, "ISM: FIFO cleared, CRC reset to 0x%04X", FLOPPY_MFM_CRC_INIT);
     }
 }
 
@@ -875,13 +882,13 @@ static void swim_ism_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
                 if (floppy->ism_write_a1_count >= 3 && byte == 0xFB) {
                     floppy->ism_write_state = 1;
                     floppy->ism_write_pos = 0;
-                    LOG(4, "ISM write: data mark found, capturing sector data");
+                    LOG_OBJ(floppy->object, 4, "ISM write: data mark found, capturing sector data");
                 } else if (floppy->ism_write_a1_count >= 3 && byte == 0xFE) {
                     // A new ID field supersedes any earlier one not yet used
                     floppy->ism_write_state = 2;
                     floppy->ism_write_id_pos = 0;
                     floppy->ism_write_id_valid = false;
-                    LOG(4, "ISM write: ID mark found, capturing ID field");
+                    LOG_OBJ(floppy->object, 4, "ISM write: ID mark found, capturing ID field");
                 }
                 floppy->ism_write_a1_count = 0; // non-mark byte resets count
             } else if (floppy->ism_write_state == 2) {
@@ -890,8 +897,8 @@ static void swim_ism_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
                 if (floppy->ism_write_id_pos == sizeof floppy->ism_write_id) {
                     floppy->ism_write_id_valid = true;
                     floppy->ism_write_state = 0; // its CRC follows; scan for the data mark
-                    LOG(4, "ISM write: ID field C=%d H=%d R=%d N=%d", floppy->ism_write_id[0], floppy->ism_write_id[1],
-                        floppy->ism_write_id[2], floppy->ism_write_id[3]);
+                    LOG_OBJ(floppy->object, 4, "ISM write: ID field C=%d H=%d R=%d N=%d", floppy->ism_write_id[0],
+                            floppy->ism_write_id[1], floppy->ism_write_id[2], floppy->ism_write_id[3]);
                 }
             } else if (floppy->ism_write_state == 1) {
                 // Capturing: store data bytes
@@ -904,7 +911,7 @@ static void swim_ism_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
                 }
             }
         }
-        LOG(7, "ISM wData: 0x%02X (fifo=%d)", byte, floppy->ism_fifo_count);
+        LOG_OBJ(floppy->object, 7, "ISM wData: 0x%02X (fifo=%d)", byte, floppy->ism_fifo_count);
         break;
 
     case 1: // wMark: push mark byte into FIFO
@@ -921,7 +928,7 @@ static void swim_ism_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
             else
                 floppy->ism_write_a1_count = 0;
         }
-        LOG(7, "ISM wMark: 0x%02X (fifo=%d)", byte, floppy->ism_fifo_count);
+        LOG_OBJ(floppy->object, 7, "ISM wMark: 0x%02X (fifo=%d)", byte, floppy->ism_fifo_count);
         break;
 
     case 2: // wCRC (ACTION=1) or wIWMConfig (ACTION=0)
@@ -944,17 +951,17 @@ static void swim_ism_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
             // immediate emission are indistinguishable, so what is modelled is
             // the observable part: the field closes here and the next one
             // starts a fresh CRC.
-            LOG(6, "ISM wCRC: CRC 0x%04X emitted, field closed", floppy->ism_crc);
+            LOG_OBJ(floppy->object, 6, "ISM wCRC: CRC 0x%04X emitted, field closed", floppy->ism_crc);
             floppy->ism_crc = FLOPPY_MFM_CRC_INIT;
         } else {
             floppy->ism_iwm_config = byte;
-            LOG(6, "ISM wIWMConfig: 0x%02X", byte);
+            LOG_OBJ(floppy->object, 6, "ISM wIWMConfig: 0x%02X", byte);
         }
         break;
 
     case 3: // wParam: write to parameter RAM (auto-increment)
         floppy->ism_param[floppy->ism_param_idx & 0x0F] = byte;
-        LOG(7, "ISM wParam[%d]: 0x%02X", floppy->ism_param_idx & 0x0F, byte);
+        LOG_OBJ(floppy->object, 7, "ISM wParam[%d]: 0x%02X", floppy->ism_param_idx & 0x0F, byte);
         floppy->ism_param_idx = (floppy->ism_param_idx + 1) & 0x0F;
         break;
 
@@ -962,12 +969,12 @@ static void swim_ism_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
         uint8_t old_phase = floppy->ism_phase;
         floppy->ism_phase = byte;
         swim_ism_phase_control(floppy, old_phase);
-        LOG(7, "ISM wPhase: 0x%02X (was 0x%02X)", byte, old_phase);
+        LOG_OBJ(floppy->object, 7, "ISM wPhase: 0x%02X (was 0x%02X)", byte, old_phase);
         break;
     }
     case 5: // wSetup
         floppy->ism_setup = byte;
-        LOG(6, "ISM wSetup: 0x%02X", byte);
+        LOG_OBJ(floppy->object, 6, "ISM wSetup: 0x%02X", byte);
         break;
 
     case 6: { // wZeros: clear specified bits in mode register
@@ -978,8 +985,8 @@ static void swim_ism_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
         // Zeroes ($6) location occurs or a /Reset occurs."  wOnes ($7)
         // deliberately does NOT -- do not symmetrise these two cases.
         floppy->ism_param_idx = 0;
-        LOG(5, "ISM wZeros: 0x%02X (mode: 0x%02X -> 0x%02X) pos=%d/%d", byte, old_mode, floppy->ism_mode,
-            floppy->mfm_buf_pos, floppy->mfm_buf_len);
+        LOG_OBJ(floppy->object, 5, "ISM wZeros: 0x%02X (mode: 0x%02X -> 0x%02X) pos=%d/%d", byte, old_mode,
+                floppy->ism_mode, floppy->mfm_buf_pos, floppy->mfm_buf_len);
 
         // Reset write capture when WRITE or ACTION is cleared
         if ((old_mode & (ISM_MODE_WRITE | ISM_MODE_ACTION)) &&
@@ -988,8 +995,8 @@ static void swim_ism_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
 
         // Log when ACTION is cleared
         if ((old_mode & ISM_MODE_ACTION) && !(floppy->ism_mode & ISM_MODE_ACTION))
-            LOG(3, "ISM: ACTION cleared, buf consumed %d/%d sec=%d", floppy->mfm_buf_pos, floppy->mfm_buf_len,
-                floppy->mfm_cur_sector);
+            LOG_OBJ(floppy->object, 3, "ISM: ACTION cleared, buf consumed %d/%d sec=%d", floppy->mfm_buf_pos,
+                    floppy->mfm_buf_len, floppy->mfm_cur_sector);
 
         // If bit 6 was cleared: switch back to IWM mode
         if ((old_mode & ISM_MODE_ISM_IWM) && !(floppy->ism_mode & ISM_MODE_ISM_IWM)) {
@@ -1003,7 +1010,7 @@ static void swim_ism_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
                 ((floppy->ism_phase & 0x01) ? IWM_LINE_CA0 : 0) | ((floppy->ism_phase & 0x02) ? IWM_LINE_CA1 : 0) |
                 ((floppy->ism_phase & 0x04) ? IWM_LINE_CA2 : 0) | ((floppy->ism_phase & 0x08) ? IWM_LINE_LSTRB : 0);
 
-            LOG(2, "SWIM: Switched back to IWM mode (iwm_lines=0x%02X)", floppy->iwm_lines);
+            LOG_OBJ(floppy->object, 2, "SWIM: Switched back to IWM mode (iwm_lines=0x%02X)", floppy->iwm_lines);
         }
 
         swim_handle_fifo_clear(floppy, old_mode);
@@ -1017,8 +1024,8 @@ static void swim_ism_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
     case 7: { // wOnes: set specified bits in mode register
         uint8_t old_mode = floppy->ism_mode;
         floppy->ism_mode |= byte;
-        LOG(5, "ISM wOnes: 0x%02X (mode: 0x%02X -> 0x%02X) pos=%d/%d", byte, old_mode, floppy->ism_mode,
-            floppy->mfm_buf_pos, floppy->mfm_buf_len);
+        LOG_OBJ(floppy->object, 5, "ISM wOnes: 0x%02X (mode: 0x%02X -> 0x%02X) pos=%d/%d", byte, old_mode,
+                floppy->ism_mode, floppy->mfm_buf_pos, floppy->mfm_buf_len);
 
         // Reset write capture when WRITE transitions on
         if (!(old_mode & ISM_MODE_WRITE) && (floppy->ism_mode & ISM_MODE_WRITE))
@@ -1033,7 +1040,7 @@ static void swim_ism_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
         break;
     }
     default:
-        LOG(2, "ISM: Unknown write register %d = 0x%02X", offset, byte);
+        LOG_OBJ(floppy->object, 2, "ISM: Unknown write register %d = 0x%02X", offset, byte);
         break;
     }
 }
@@ -1078,7 +1085,7 @@ static uint8_t swim_reg_read(floppy_t *floppy, unsigned reg, bool peek) {
         }
         if (offset < 8) {
             if (!peek)
-                LOG(7, "ISM: Read from write-only address %d", offset);
+                LOG_OBJ(floppy->object, 7, "ISM: Read from write-only address %d", offset);
             return 0;
         }
         return swim_ism_read(floppy, offset, peek);
@@ -1103,7 +1110,7 @@ void floppy_swim_write(floppy_t *floppy, unsigned reg, uint8_t byte) {
 
     if (floppy->in_ism_mode) {
         if (offset >= 8) {
-            LOG(7, "ISM: Write to read-only address %d = 0x%02X", offset, byte);
+            LOG_OBJ(floppy->object, 7, "ISM: Write to read-only address %d = 0x%02X", offset, byte);
             return;
         }
         swim_ism_write(floppy, offset, byte);
@@ -1122,12 +1129,12 @@ void floppy_swim_motor_spinup_callback(void *source, uint64_t data) {
     int drive_index = (int)data;
 
     if (drive_index < 0 || drive_index >= NUM_DRIVES) {
-        LOG(1, "Drive %d: Invalid drive in spin-up callback", drive_index);
+        LOG_OBJ(floppy->object, 1, "Drive %d: Invalid drive in spin-up callback", drive_index);
         return;
     }
 
     floppy->drives[drive_index].motor_spinning_up = false;
-    LOG(3, "Drive %d: Motor spin-up complete, now ready", drive_index);
+    LOG_OBJ(floppy->object, 3, "Drive %d: Motor spin-up complete, now ready", drive_index);
 }
 
 // Sets up the SWIM's ISM initial state.  Every SWIM machine decodes its own

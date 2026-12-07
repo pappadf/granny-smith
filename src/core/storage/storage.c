@@ -39,7 +39,7 @@
 #include "log.h"
 #include "system.h"
 
-LOG_USE_CATEGORY_NAME("storage");
+LOG_USE_CLASS(image);
 
 #include <assert.h>
 #include <errno.h>

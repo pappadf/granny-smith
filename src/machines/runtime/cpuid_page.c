@@ -9,7 +9,7 @@
 #include "log.h"
 #include "regfile.h"
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_USE_CLASS(machine);
 
 // One byte of the page: the register's lane in its last longword, `fill`
 // everywhere else.

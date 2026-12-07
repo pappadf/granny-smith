@@ -34,6 +34,7 @@ typedef struct {
     uint32_t pages; // pages in the document
     bool ok; // the job finished normally
     const char *detail; // what went wrong, "" when ok: "error: <name> in <offending>", "execution budget spent"
+    struct log_gate *log_gate; // the printer's log gate: the sink logs as its caller's class (log.h)
 } printer_document_t;
 
 // A job's raw input, as the printer received it (the printer's `capture`
@@ -46,6 +47,7 @@ typedef struct {
     const uint8_t *data;
     size_t len;
     bool complete; // the job ended normally; false for one cut off
+    struct log_gate *log_gate; // as in printer_document_t
 } printer_capture_t;
 
 // Platform sink for a document.  The weak default in printer_sink.c logs

@@ -24,7 +24,7 @@
 #define PATH_MAX 4096
 #endif
 
-LOG_USE_CATEGORY_NAME("afp");
+LOG_USE_CLASS(atalk_afp);
 
 #define GSC_MAGIC 0x47534332u // 'GSC2': afp_applog framing
 

@@ -43,7 +43,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("singer");
+LOG_CLASS(av_audio_in, .role = "audio_in");
 
 // sndComCtl fields.
 #define SND_FRM_INT_EN (1u << 6)

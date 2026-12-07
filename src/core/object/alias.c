@@ -21,7 +21,7 @@
 #include "object.h" // object_validate_name
 #include "status.h"
 
-LOG_USE_CATEGORY_NAME("alias");
+LOG_CLASS(alias);
 
 typedef struct {
     char *name;

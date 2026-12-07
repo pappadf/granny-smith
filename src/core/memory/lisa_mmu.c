@@ -39,7 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("memory");
+LOG_CLASS(lisa_mmu);
 
 // Lisa video timing (docs/reference/machines/lisa/lisa.md §8): the state machine scans 379 lines of 720
 // pixels at the 5.09375 MHz CPU clock, ~60 Hz vertical.  The Status Register

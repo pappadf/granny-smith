@@ -48,7 +48,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("dsp3210");
+LOG_CLASS(dsp3210);
 
 // Burst quantum in main-CPU cycles (~102 us at 40 MHz): three orders of
 // magnitude of margin against the tightest boot-protocol deadline.

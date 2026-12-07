@@ -18,7 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-LOG_USE_CATEGORY_NAME("keyboard");
+LOG_CLASS(m0110_keyboard, .role = "keyboard");
 
 // Increased queue size to reduce risk of dropping key-up events under bursty host repeats
 #define QUEUE_SIZE 128

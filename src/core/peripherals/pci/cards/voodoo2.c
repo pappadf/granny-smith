@@ -85,7 +85,7 @@
 #include <x86intrin.h>
 #endif
 
-LOG_USE_CATEGORY_NAME("voodoo2");
+LOG_CLASS(voodoo2);
 
 // The card's little-endian PCI domain.  The ONE sanctioned swap point in
 // this file; see the endianness note above.
@@ -3614,7 +3614,7 @@ static int v2_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, con
     const char *xcheck = slot_opts_option(opts, "xcheck");
     v->tgt.xcheck = xcheck && strcmp(xcheck, "on") == 0;
     v->watch.entries = (object_cache_t)OBJECT_CACHE(&v2_watch_entry_class, NULL);
-    v->stats.on = log_would_log(log_local_category(), V2_LOG_STATS);
+    v->stats.on = LOG_ENABLED(V2_LOG_STATS);
     v->stats.run0 = v2_tsc();
     const char *raster = slot_opts_option(opts, "raster");
     v->raster = v2_raster_create(raster ? raster : V2_DEFAULT_RASTER, &v->tgt, v2_build_state, v);

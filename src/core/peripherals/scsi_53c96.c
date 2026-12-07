@@ -20,7 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("53c96");
+LOG_CLASS(ncr53c96, .role = "scsi_controller");
 
 // Register addresses (A3..A0)
 #define R_XFER_LO   0x0 // r: transfer counter / w: transfer count

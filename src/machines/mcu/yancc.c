@@ -11,7 +11,7 @@
 
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_CLASS(yancc);
 
 static bool err_level(void *drv) {
     return yancc_err_irq(drv);

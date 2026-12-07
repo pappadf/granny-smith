@@ -59,7 +59,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("platinum");
+LOG_USE_SHARED(control);
 
 #define PLAT_VRAM_BASE     0xF1000000u // the frame-buffer aperture
 #define PLAT_VRAM_APERTURE 0x01000000u // 16 MB decoded
@@ -119,7 +119,7 @@ static void plat_bank_inventory(tnt_platinum_t *p, uint32_t ram) {
         rest -= size;
     }
     if (rest)
-        LOG(0, "RAM size $%X does not decompose into banks; $%X unmapped", ram, rest);
+        LOG_OBJ(p->object, 0, "RAM size $%X does not decompose into banks; $%X unmapped", ram, rest);
 }
 
 // A bank base register holds the bank's base address itself, on a 4 MB
@@ -175,7 +175,7 @@ static void tnt_plat_remap(tnt_platinum_t *p) {
     plat_vram_map(p);
     for (unsigned k = 0; k < TNT_PLAT_BANKS; k++)
         if (p->bank_size[k])
-            LOG(3, "bank %u: $%X bytes at $%08X", k, p->bank_size[k], plat_bank_base(p, k));
+            LOG_OBJ(p->object, 3, "bank %u: $%X bytes at $%08X", k, p->bank_size[k], plat_bank_base(p, k));
     memory_decode_changed(p->map, 0, PLAT_DECODE_TOP);
 }
 
@@ -250,8 +250,8 @@ static void tnt_plat_update(tnt_platinum_t *p) {
     p->fb.display.fb_dirty = true;
     p->fb.display.clut_dirty = true;
     plat_compose(p);
-    LOG(2, "mode: %ux%u %ubpp stride=%u base=+$%X dac_ctrl=$%02X%s", width, height, bpp, stride, base,
-        p->dac_reg[DAC_CTRL], p->fb.display.bits == p->fb.blank ? " BLANKED" : "");
+    LOG_OBJ(p->object, 2, "mode: %ux%u %ubpp stride=%u base=+$%X dac_ctrl=$%02X%s", width, height, bpp, stride, base,
+            p->dac_reg[DAC_CTRL], p->fb.display.bits == p->fb.blank ? " BLANKED" : "");
 }
 
 // The raster's descriptor (the platinum class's display), NULL before init.
@@ -405,27 +405,28 @@ static void plat_reg_written(tnt_platinum_t *p, unsigned idx) {
 // Byte read of the register window (offsets 0..$7FF), big-endian lanes.
 static uint8_t tnt_plat_read(tnt_platinum_t *p, uint32_t offset) {
     if (offset >= TNT_PLAT_REGS * 0x10u) {
-        LOG(2, "read beyond the register file: +$%03X", offset);
+        LOG_OBJ(p->object, 2, "read beyond the register file: +$%03X", offset);
         return 0;
     }
     uint32_t lane = offset & 0xFu;
     uint32_t value = plat_reg_read(p, offset >> 4);
     uint8_t b = (lane < 4) ? be_lane8(value, lane) : 0;
-    LOG(4, "read  +$%03X -> $%02X (reg $%08X) pc=$%08X", offset, b, value, ppc_get_pc(p->cpu));
+    LOG_OBJ(p->object, 4, "read  +$%03X -> $%02X (reg $%08X) pc=$%08X", offset, b, value, ppc_get_pc(p->cpu));
     return b;
 }
 
 // Byte write of the register window; a register acts once its last lane lands.
 static void tnt_plat_write(tnt_platinum_t *p, uint32_t offset, uint8_t value) {
     if (offset >= TNT_PLAT_REGS * 0x10u || (offset & 0xFu) >= 4) {
-        LOG(2, "write outside the register lanes: +$%03X = $%02X", offset, value);
+        LOG_OBJ(p->object, 2, "write outside the register lanes: +$%03X = $%02X", offset, value);
         return;
     }
     unsigned idx = offset >> 4;
     be_lane8_set(&p->reg[idx], offset & 3u, value);
     if (idx == PR_ID)
         p->reg[PR_ID] = PLAT_ID;
-    LOG(3, "write +$%03X = $%02X (reg now $%08X) pc=$%08X", offset, value, p->reg[idx], ppc_get_pc(p->cpu));
+    LOG_OBJ(p->object, 3, "write +$%03X = $%02X (reg now $%08X) pc=$%08X", offset, value, p->reg[idx],
+            ppc_get_pc(p->cpu));
     // Act once the register's last lane lands (the bus writes longwords as
     // four byte lanes through the window's byte path).
     if ((offset & 3u) == 3u)
@@ -461,13 +462,13 @@ static uint8_t tnt_plat_dac_peek(tnt_platinum_t *p, uint32_t offset) {
 static void tnt_plat_dac_write(tnt_platinum_t *p, uint32_t offset, uint8_t value) {
     uint8_t idx, a = ramdac_seq_addr(&p->dac);
     if ((offset & 0x30u) == 0x20u) {
-        LOG(2, "DACula reg[$%02X] = $%02X", a, value);
+        LOG_OBJ(p->object, 2, "DACula reg[$%02X] = $%02X", a, value);
         p->dac_reg[a] = value;
         if (a == DAC_CTRL || a == 0x10u || a == 0x11u)
             tnt_plat_update(p);
     } else if (tnt_dac_port_write(&p->dac, &p->pal, offset, value, &idx)) {
-        LOG(3, "CLUT[$%02X] = %02X %02X %02X pc=$%08X", idx, p->pal.clut[idx][0], p->pal.clut[idx][1],
-            p->pal.clut[idx][2], ppc_get_pc(p->cpu));
+        LOG_OBJ(p->object, 3, "CLUT[$%02X] = %02X %02X %02X pc=$%08X", idx, p->pal.clut[idx][0], p->pal.clut[idx][1],
+                p->pal.clut[idx][2], ppc_get_pc(p->cpu));
         plat_refresh_clut(p);
     }
 }
@@ -478,8 +479,8 @@ static void tnt_plat_dac_write(tnt_platinum_t *p, uint32_t offset, uint8_t value
 
 static void vhole_log(void *ctx, uint32_t offset, bool write, uint32_t value) {
     tnt_platinum_t *p = ctx;
-    LOG(2, "VRAM aperture +$%06X past the fitted VRAM: %s $%X pc=$%08X", offset + p->vram_size,
-        write ? "write" : "read", value, ppc_get_pc(p->cpu));
+    LOG_OBJ(p->object, 2, "VRAM aperture +$%06X past the fitted VRAM: %s $%X pc=$%08X", offset + p->vram_size,
+            write ? "write" : "read", value, ppc_get_pc(p->cpu));
 }
 static uint8_t vhole_read8(void *ctx, uint32_t offset) {
     vhole_log(ctx, offset, false, 0);
@@ -686,11 +687,11 @@ static const object_life_t plat_life = {
 // The DIMM inventory, the strap, the buffers, the register window, the empty
 // aperture, machine.video, the DRAM claim, and the power-on registers.
 static void *plat_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)self;
     (void)params;
     tnt_platinum_t *p = calloc(1, sizeof *p);
     if (!p)
         return NULL;
+    p->object = self;
     uint32_t kb = tnt_board(cfg)->vram_kb;
     if (kb == 0 || kb * 1024u > TNT_VRAM_SIZE)
         kb = 1024u;
@@ -699,7 +700,7 @@ static void *plat_construct(struct object *self, const void *params, config_t *c
     p->cpu = cfg->ppc;
     plat_bank_inventory(p, memory_ram_size(cfg->memory_map));
     p->mon_grounded = (uint8_t)(~(uint8_t)desc_int(desc_root(cfg->desc), "builtin_sense", MACHINE_SENSE_NONE) & 7u);
-    if (tnt_fb_alloc(&p->fb, cfg, "Platinum") != 0) {
+    if (tnt_fb_alloc(&p->fb, cfg, "Platinum", p->object) != 0) {
         free(p);
         return NULL;
     }

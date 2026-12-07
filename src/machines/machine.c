@@ -33,7 +33,7 @@
 #include "nubus/card.h"
 #include "pci/pci.h"
 
-LOG_USE_CATEGORY_NAME("system");
+LOG_CLASS(machine);
 
 #include <stdbool.h>
 #include <stdint.h>

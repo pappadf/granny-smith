@@ -27,7 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_SHARED(builtin_rbv_video, .role = "display", .classes = {"builtin_rbv_video", "builtin_rbv_iisi_video"});
 
 // The raster presented while video is halted (an unsupported or absent
 // monitor): a black stub at the 13" RGB size, so consumers keep a canvas.
@@ -172,9 +172,9 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     p->height = t->height;
     p->blank_size = (size_t)p->width * p->height; // the deepest depth, 8 bpp
     if (p->halted)
-        LOG(1, "RBV video: sense %u decodes to no monitor; video halted", sense);
+        LOG_OBJ(card->object, 1, "RBV video: sense %u decodes to no monitor; video halted", sense);
     else
-        LOG(1, "RBV video: sense %u -> %s, %ux%u", sense, t->name, p->width, p->height);
+        LOG_OBJ(card->object, 1, "RBV video: sense %u -> %s, %ux%u", sense, t->name, p->width, p->height);
 
     p->fb = calloc(1, BUILTIN_RBV_VRAM_SIZE);
     p->blank = calloc(1, p->blank_size);
@@ -372,7 +372,7 @@ void builtin_rbv_video_set_blank(nubus_card_t *card, bool video_off) {
     rbv_video_apply_scanout(p);
     p->display.shape_dirty = true;
     p->display.fb_dirty = true;
-    LOG(2, "RBV video: video %s", video_off ? "off (blanked)" : "on");
+    LOG_OBJ(card->object, 2, "RBV video: video %s", video_off ? "off (blanked)" : "on");
 }
 
 void builtin_rbv_video_set_rbv(nubus_card_t *card, rbv_t *rbv) {
@@ -398,7 +398,7 @@ void builtin_rbv_video_set_depth(nubus_card_t *card, int depth_code) {
     rbv_video_apply_clut_window(p);
     p->display.shape_dirty = true;
     p->display.fb_dirty = true;
-    LOG(2, "RBV video: depth -> %u bpp (stride %u)", display_bpp(f), p->display.stride);
+    LOG_OBJ(card->object, 2, "RBV video: depth -> %u bpp (stride %u)", display_bpp(f), p->display.stride);
 }
 
 void builtin_rbv_video_vdac_write(nubus_card_t *card, uint32_t off, uint8_t val) {
@@ -430,7 +430,7 @@ void builtin_rbv_video_vdac_write(nubus_card_t *card, uint32_t off, uint8_t val)
         ramdac_seq_set_raddr(&p->vdac, val);
         return;
     default:
-        LOG(2, "RBV video: VDAC write at +%X = $%02X (unmodeled)", off, val);
+        LOG_OBJ(card->object, 2, "RBV video: VDAC write at +%X = $%02X (unmodeled)", off, val);
         return;
     }
 }

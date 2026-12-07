@@ -23,7 +23,7 @@
 #include <string.h>
 #include <unistd.h>
 
-LOG_USE_CATEGORY_NAME("image");
+LOG_USE_CLASS(image);
 
 // One row per kind: everything a kind decides about the media it opens.
 typedef struct image_kind_desc {

@@ -62,7 +62,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_CLASS(cirrus54m30, .role = "display");
 
 // === PCI identity (Alpine TRM §4.14-§4.17) ==================================
 #define C54M30_VENDOR_ID 0x1013u // Cirrus Logic

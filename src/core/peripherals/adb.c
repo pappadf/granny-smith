@@ -40,7 +40,8 @@
 // Constants and Macros
 // ============================================================================
 
-LOG_USE_CATEGORY_NAME("adb");
+LOG_CLASS(adb_bus, .role = "adb");
+LOG_GATE(adb_transceiver); // the discrete VIA-side transceiver's sites
 
 // Delay (nanoseconds) before signalling shift-register completion after the OS
 // writes a command or Listen byte.  On real hardware the ADB transceiver clocks

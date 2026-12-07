@@ -51,7 +51,7 @@
 #include <string.h>
 #include <time.h>
 
-LOG_USE_CATEGORY_NAME("voodoo2");
+LOG_USE_CLASS(voodoo2);
 
 #define V2GPU_MAX_TARGETS     8
 #define V2GPU_MAX_TEX         1024

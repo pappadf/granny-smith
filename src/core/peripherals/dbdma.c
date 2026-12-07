@@ -48,7 +48,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("dbdma");
+LOG_CLASS(dbdma);
 
 // Command nibble values (descriptor word 0, bits 31:28).
 #define CMD_OUTPUT_MORE 0

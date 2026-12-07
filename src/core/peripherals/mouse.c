@@ -16,7 +16,7 @@
 #include <stddef.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("mouse");
+LOG_CLASS(quadrature_mouse, .role = "mouse");
 
 // The Plus mouse is a ball turning two slotted wheels, one per axis; each
 // wheel's photo-interrupters give a quadrature pair, X1/X2 and Y1/Y2, and

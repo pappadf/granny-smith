@@ -45,7 +45,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("ata");
+LOG_CLASS(ata, .role = "ata_controller");
 
 #define ATA_CELL_SIZE    0x1000u
 #define ATA_ALTSTATUS    0x160u

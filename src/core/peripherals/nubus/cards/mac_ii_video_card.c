@@ -42,7 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_CLASS(mac_ii_video_card, .role = "display");
 
 // === Per-card state =========================================================
 

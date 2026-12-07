@@ -41,7 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("pci");
+LOG_CLASS(pci_slot, .role = "pci_slot");
 
 #define PCI_OBJ_SLOTS 16 // slot numbers are 1-based
 
@@ -446,6 +446,7 @@ static void *card_construct(struct object *self, const void *params, config_t *c
         return NULL;
     }
     c->dev->kind = p->kind;
+    c->dev->object = self;
     // A declared ROM BAR the device backs with nothing: the default face
     if (c->dev->decl && c->dev->decl->rom_size && c->dev->backing[PCI_ROM_BAR_INDEX].kind == PCI_BACKING_NONE)
         pci_bar_backing_iface(c->dev, PCI_ROM_BAR_INDEX, &pci_rom_bar_iface, c->dev);

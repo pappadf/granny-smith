@@ -23,7 +23,7 @@
 #define PATH_MAX 4096
 #endif
 
-LOG_USE_CATEGORY_NAME("afp");
+LOG_USE_CLASS(atalk_afp);
 
 // One byte range held by a handle.
 typedef struct {

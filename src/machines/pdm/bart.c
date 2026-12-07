@@ -48,7 +48,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("bart");
+LOG_CLASS(bart);
 
 // Register-file offsets from $F0000000 (byte-wide unless noted).
 #define BART_REG_RESET  0x00u // write $80 = pulse NuBus /RESET (~1 ms)

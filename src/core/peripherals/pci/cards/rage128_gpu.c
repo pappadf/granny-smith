@@ -48,7 +48,7 @@
 #include <string.h>
 #include <time.h>
 
-LOG_USE_CATEGORY_NAME("video");
+LOG_USE_CLASS(rage128);
 
 #define R128GPU_MAX_SURF      8
 #define R128GPU_MAX_ROWS      2048

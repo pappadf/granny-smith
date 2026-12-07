@@ -48,7 +48,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("board");
+LOG_USE_CLASS(glue_board);
 
 // ============================================================
 // Constants

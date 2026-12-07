@@ -86,7 +86,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-LOG_USE_CATEGORY_NAME("53c825");
+LOG_CLASS(sym53c825, .role = "scsi_controller");
 
 // === PCI identity ===========================================================
 // Vendor/device are attested three ways: Apple's Software Developer Notes

@@ -26,7 +26,7 @@
 // the shared raster queue's -- raster_queue.h.
 #include "raster_queue.h"
 
-LOG_USE_CATEGORY_NAME("qd3d");
+LOG_USE_CLASS(qd3d);
 
 // Object header bits the renderer reads.
 #define HDR_BACKFACING 0x04000000u

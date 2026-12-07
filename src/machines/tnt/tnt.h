@@ -351,6 +351,8 @@ typedef struct tnt_platinum {
     memory_interface_t window; // $F8000000, its register file
     memory_interface_t vram_if; // the $F1000000 aperture beyond the fitted VRAM
     memory_interface_t vhalf_if; // the 1 MB half bank seen through the 64-bit organisation
+    // its node (the source of its log records)
+    struct object *object;
 } tnt_platinum_t;
 
 // === Bandit / Chaos state (bandit.c) ========================================
@@ -367,6 +369,8 @@ typedef struct tnt_bandit {
     pci_device_t self_dev; // the bridge's own device-11 header
     memory_interface_t addr_if; // +$800000 port
     memory_interface_t data_if; // +$C00000 port
+    // its node, bandit or chaos (the source of its log records)
+    struct object *object;
 } tnt_bandit_t;
 
 #define TNT_MAX_BRIDGES 3 // Bandit 1, Bandit 2, Chaos
@@ -558,6 +562,8 @@ typedef struct tnt_board {
     tnt_control_t *control;
     tnt_control_t synth;
     memory_interface_t chaos_probe_interface; // unclaimed Chaos window (logged)
+    // its node, machine.board (the source of its log records)
+    struct object *object;
 } tnt_board_t;
 
 static inline const tnt_board_desc_t *tnt_board(config_t *cfg) {
@@ -841,8 +847,8 @@ uint64_t tnt_fb_period_ns(uint64_t htotal, uint64_t vtotal, uint64_t dot_hz);
 bool tnt_fb_scan_line(const tnt_fb_t *fb, uint64_t frame_ns, uint32_t vtotal, uint32_t *line);
 // VRAM, the blank stub and the composite buffer (TNT_VRAM_SIZE each), and the
 // clock the scan line counts against; -1, logged and with nothing held, when
-// out of memory.
-int tnt_fb_alloc(tnt_fb_t *fb, config_t *cfg, const char *chip);
+// out of memory (its record from `owner`, the chip's node, or NULL).
+int tnt_fb_alloc(tnt_fb_t *fb, config_t *cfg, const char *chip, struct object *owner);
 // machine.video over the chip's descriptor and scan-base reporters (their
 // owner the chip).
 void tnt_fb_attach_node(tnt_fb_t *fb, display_t *(*resolve)(void *owner), uint64_t (*base)(void *owner), void *owner,
