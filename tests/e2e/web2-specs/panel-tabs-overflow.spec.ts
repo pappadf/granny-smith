@@ -84,20 +84,20 @@ for (const m of MANIFESTS) {
   }) => {
     await open(page, m.id);
     if (
-      !(await strip(page).locator('button.ptab[data-tab="logs"]').isVisible())
+      !(await strip(page).locator('button.ptab[data-tab="checkpoints"]').isVisible())
     ) {
       await more(page).click();
       await page
-        .locator(".gs-menu .gs-menu__item", { hasText: "Logs" })
+        .locator(".gs-menu .gs-menu__item", { hasText: "Checkpoints" })
         .click();
     }
     await expect(
-      strip(page).locator('button.ptab[data-tab="logs"]'),
+      strip(page).locator('button.ptab[data-tab="checkpoints"]'),
     ).toHaveAttribute("aria-selected", "true");
     // The selected tab is never squeezed: it shows whole, whether the
     // actions folded or a skin gave them a row of their own.
     const tab = (await strip(page)
-      .locator('button.ptab[data-tab="logs"]')
+      .locator('button.ptab[data-tab="checkpoints"]')
       .boundingBox())!;
     const box = (await strip(page).boundingBox())!;
     expect(tab.x + tab.width).toBeLessThanOrEqual(box.x + box.width + 1);
@@ -105,12 +105,12 @@ for (const m of MANIFESTS) {
     if (await folded.isVisible()) {
       await folded.click();
       await expect(
-        page.locator(".gs-menu .gs-menu__item", { hasText: "Clear" }),
+        page.locator(".gs-menu .gs-menu__item", { hasText: "Create Checkpoint" }),
       ).toBeVisible();
     } else {
       await expect(
         page.locator(".gs-panel-header .panel-actions button", {
-          hasText: "Clear",
+          hasText: "Create Checkpoint",
         }),
       ).toBeVisible();
     }
