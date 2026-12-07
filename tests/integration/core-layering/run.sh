@@ -73,7 +73,8 @@ echo "core-layering: OK — no path fabrication in the ROM/vROM loader areas"
 # The build engine (machine_build.h) adds a kind of consumer: a family's
 # children() names the class of each object it emits, so a device's class is
 # imported by every family that builds one (adb_transceiver_class through
-# via_class below).
+# via_class below), and a dry run (machine_describe) names the nodes a
+# construct or the machine makes itself (host_input_class, scsi_device_class).
 ALLOWED_EXTERNAL_CLASSES="
 adb_transceiver_class
 atalk_link_class
@@ -90,6 +91,7 @@ gos_ata_class
 gos_bmac_class
 gos_grackle_class
 gos_heathrow_class
+host_input_class
 i2c_bus_class
 image_class
 iop_scc_class
@@ -118,6 +120,7 @@ scc_class
 scheduler_class
 scsi_bus_class
 scsi_class
+scsi_device_class
 shell_alias_class
 shell_class
 shell_command_class
