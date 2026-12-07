@@ -234,6 +234,13 @@ void scsi_bus_reset(struct scsi *bus, const char *cause) {
     s_bus_resets++;
 }
 
+// The bus's record of the controller operation in flight, for the log's
+// parent links; the mock target has no log, so there is nothing to keep
+void scsi_bus_set_op_span(struct scsi *bus, uint32_t span) {
+    (void)bus;
+    (void)span;
+}
+
 // ============================================================================
 // Mock SCSI target
 // ============================================================================

@@ -57,9 +57,27 @@ typedef struct log_event {
    declarations need no semicolon between them */
 #define LOG_EVENT_EX(var, gate_id, lvl, evname, evkind, opts, tmpl_, ...)                                              \
     static log_event_t var __attribute__((unused));                                                                    \
-    static inline __attribute__((unused)) void log_event_decl_##var(void) {}
+    static inline __attribute__((unused)) void log_event_decl_##var(void) {                                            \
+        (void)(const void *const[]){NULL, ##__VA_ARGS__};                                                              \
+    }
+/* A field is a null pointer, but an enum's name table counts as used, as it
+   does in the real declaration */
+#define F_U8(n)        NULL
+#define F_U16(n)       NULL
+#define F_U32(n)       NULL
+#define F_X8(n)        NULL
+#define F_X16(n)       NULL
+#define F_X32(n)       NULL
+#define F_I32(n)       NULL
+#define F_U64(n)       NULL
+#define F_I64(n)       NULL
+#define F_F64(n)       NULL
+#define F_BOOL(n)      NULL
+#define F_ENUM(n, tbl) ((const void *)(tbl))
+#define F_STR(n)       NULL
+#define F_BYTES(n)     NULL
 #define LOG_EVENT(var, gate_id, lvl, evname, evkind, tmpl_, ...)                                                       \
-    LOG_EVENT_EX(var, gate_id, lvl, evname, evkind, (), tmpl_)
+    LOG_EVENT_EX(var, gate_id, lvl, evname, evkind, (), tmpl_, ##__VA_ARGS__)
 /* Emission type-checks the values and evaluates none of them (a dead
    branch: a helper named only in a log call need not link) */
 static inline uint32_t log_event_stub_(const void *ev, const void *src, ...) {

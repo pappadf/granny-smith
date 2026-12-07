@@ -132,7 +132,6 @@ export const STORIES: readonly StoryDef[] = [
     variants: ['terminal', 'logs', 'checkpoints', 'debug'],
     width: 1000,
     height: 50,
-    hover: { logs: '.action-btn' },
     focus: { terminal: 'button.ptab[data-tab="machine"]' },
     load: () => import('./stories/PanelHeader.story.svelte'),
   },
