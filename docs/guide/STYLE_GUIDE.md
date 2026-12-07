@@ -280,6 +280,17 @@ in `src/core/core_singletons.h`.
 
 ---
 
+**5. Logging: one class per gate, levels on one scale, events for what is drawn.**
+A logging file names the class it logs for (`LOG_CLASS(name, .role = "...")`,
+or `LOG_USE_CLASS` / `LOG_SHARED` when another file defines it); the class is
+the object-model class, so `log.set class=` and `role=` name it on any model.
+A device with several instances logs with `LOG_OBJ(obj, ...)`. Levels follow
+one scale: 0 error, 1 warning, 2 state change, 3 one record per transaction,
+4 and up per byte or register. Something a view should draw or count (a
+command, a frame, a state) is a declared event (`LOG_EVENT`) with typed
+fields, its kind, and `from`/`to` when it is a message between two parties;
+prose stays `LOG`. See `docs/internals/core/debug/log.md`.
+
 ## Markdown Documentation
 
 ### <a name="md-general-formatting"></a>General Formatting

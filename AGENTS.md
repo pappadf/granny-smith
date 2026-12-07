@@ -205,25 +205,26 @@ to not break this rule in the first place.
 - In E2E tests, artifacts (traces, screenshots) land in `tests/e2e/test-results/<test-name>-<project>/`
 - Test specs live in `tests/e2e/web2-specs/`, shared helper in `tests/e2e/helpers/web2-fs.ts`
 
-**Log categories and levels:**
-- Each module has its own log category (e.g., `cpu`, `floppy`, `scsi`, `logpoint`)
-- Categories have a level threshold (0 = off); a `LOG(level, ...)` call only emits if `level <= category_level`
-- Enable via shell: `log.set <category> <level>` (e.g., `log.set cpu 10`)
-- Redirect to file: `log.set cpu level=10 file=tmp/cpu.log`
+**Logging (`docs/internals/core/debug/log.md`):**
+- Every logging file names the class it logs for: `LOG_CLASS(scsi_bus, .role = "scsi_bus")`, `LOG_USE_CLASS(...)`, or `LOG_SHARED(...)` for code serving several classes; there are no log categories
+- Levels: 0 error, 1 warning, 2 state change, 3 one record per transaction, 4+ detail; a site emits when its level is at or below its class's
+- Set by class, role or path: `log.set class=scsi_bus level=3`, `log.set role=scsi_controller level=3`, `log.set path=machine.scsi level=3`; `level=inherit` clears a class setting; `log.levels` lists the settings, `log.levels all=true` every class, `log.events` every declared event
+- Multi-instance devices log with `LOG_OBJ(obj, level, ...)`; `log.filter machine.via1` keeps only that subtree's records
+- Records worth drawing are declared events (`LOG_EVENT`, `log_event`, spans with `log_event_end`); free-text `LOG` sites stay text
+- Redirect to a file: `log.set class=scsi_bus level=3 file=tmp/scsi.log` (text) or `format=jsonl` (one JSON object per record)
+- The class-and-role test (`tests/integration/log-class-role`, matrix tier) checks every gate against every model's object tree
 
 **Logpoints (`src/core/debug/debug.c`):**
-- PC logpoints emit a log message when the CPU executes a specific address or range, without stopping
-- Set via shell (named arguments): `machine.debug.logpoints.add addr=<addr> [message="…"] [category=<name>] [level=<n>]`
-- The default category is `logpoint` for PC logpoints; enable it with `log.set logpoint 10`
-- Memory logpoints fire on **read** or **write** accesses without halting:
-  - `machine.debug.logpoints.add addr=<addr> mode=write width=l message="…"` — log every write (`mode=read` / `mode=rw` likewise; `width` is `b`/`w`/`l`)
-  - Default category is `memory` (enable with `log.set memory 1`)
-  - `message=` is a fire-time template (see `docs/internals/core/lua/lua.md`, "Conditions and templates"): `${machine.cpu.pc}` splices any expression, `${value:08x}` formats; `$value`, `$addr`, `$size` are per-fire bindings
-  - A breakpoint condition (`machine.debug.breakpoints.add addr condition='…'`) is a Lua expression; `$pc`, `&&`, `||`, `!=` are accepted too
-  - Implemented without slowing the fast path: covered pages are zeroed in the
-    SoA arrays so only logged pages take the slow-path penalty (see `docs/internals/core/memory/memory.md`)
+- A logpoint emits a record of class `logpoint` (an event named by its `name=`, default `logpoint`) when the CPU executes an address or range, or on a memory access, without stopping; each logpoint is its own source
+- `machine.debug.logpoints.add addr=<addr> [mode=pc|read|write|rw] [width=b|w|l] [message="…"] [name=…] [level=<n>] [kind=instant|state|counter field=…] [fields={k="template"}] [sample=n] [call=true]`; enable with `log.set class=logpoint level=3`
+- `message=` and `fields=` are fire-time templates (see `docs/internals/core/lua/lua.md`, "Conditions and templates"): `${machine.cpu.pc}` splices any expression, `${value:08x}` formats; `$value`, `$addr`, `$size` are per-fire bindings; `gs.fourcc`, `gs.pstr`, `gs.cstr`, `gs.mem` read guest structures
+- `call=true` on a pc logpoint makes the call a span (a `begin` at the address, an `end` at the return)
+- Entries are addressed by id: `machine.debug.logpoints.entries[<id>].remove`, ids from `machine.debug.logpoints.meta.indices('entries')`
+- A breakpoint condition (`machine.debug.breakpoints.add addr condition='…'`) is a Lua expression; `$pc`, `&&`, `||`, `!=` are accepted too
+- Memory logpoints are implemented without slowing the fast path: covered pages are zeroed in the
+  SoA arrays so only logged pages take the slow-path penalty (see `docs/internals/core/memory/memory.md`)
 - Bus-error / exception trace ring is always on; dump with `machine.debug.exceptions [filter]`,
-  stream live with `log.set exceptions 1`
+  stream live as `exception` events with `log.set class=<cpu class> level=3` (`m68000` … `m68040`, `ppc_cpu`)
 
 **Watchpoints (`machine.debug.watchpoints`):** a memory logpoint that **stops** the machine
 after the instruction that makes the access, instead of logging:
@@ -234,7 +235,7 @@ after the instruction that makes the access, instead of logging:
 - Same page machinery as memory logpoints, and the same semantics on 68K and PowerPC; a
   watchpoint is never listed under `machine.debug.logpoints`
 
-**In Playwright E2E tests:** Use `await runCommand(page, 'log.set <category> <level>')` or `await runCommand(page, 'machine.debug.logpoints.add ...')` to enable logging or set logpoints programmatically.
+**In Playwright E2E tests:** Use `await runCommand(page, 'log.set class=<class> level=<n>')` or `await runCommand(page, 'machine.debug.logpoints.add ...')` to enable logging or set logpoints programmatically.
 
 ## Coding Guidelines
 
@@ -296,7 +297,7 @@ simulated network are its siblings at the root:
   `recorder.stop()`; `docs/internals/core/record/record.md`), `files`
   (host files, disk images and mounts:
   `files.ls`/`cp`/`create`/…, `files.mounts[N]`,
-  `files.archive`), `log` (`log.set`, `log.levels`, `log.category["scsi"]`),
+  `files.archive`), `log` (`log.set`, `log.filter`, `log.levels`, `log.events`),
   `shell`, `catalog` (what the emulator can build or fit: `models`,
   `profile(model)`, `nubus_cards`, `pci_cards`, `vroms`, `proms`).
 - **network**: `appletalk` (+ `stats`, `nbp`, `afp` with its `volumes` /

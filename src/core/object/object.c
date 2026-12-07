@@ -1904,8 +1904,8 @@ static void coerce_int_sign(value_t *out, value_kind_t target_kind, uint8_t widt
 //
 // It stayed latent while the longest enum table in the tree totalled about 45
 // characters against a 120-byte buffer.  Typed `log.set` arguments armed
-// it: the category slot is an enum over all 62 log categories, so
-// a mistyped category now formats a ~400-character list.  The first thing
+// it: the category slot was an enum over all 62 log categories, so
+// a mistyped category formatted a ~400-character list.  The first thing
 // the typed method did on a bad name was overflow this.
 static void format_enum_list(char *buf, size_t buf_size, const char *const *values) {
     if (!buf || buf_size == 0)

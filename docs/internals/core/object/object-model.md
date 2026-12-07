@@ -177,7 +177,7 @@ maintained at runtime.
 ### Collections and entries
 
 Every collection has one shape: a **container node** (`machine.floppy.drive`,
-`machine.debug.breakpoints`, `files.mounts`, `log.category`) whose class has one
+`machine.debug.breakpoints`, `files.mounts`, `machine.debug.logpoints`) whose class has one
 member naming a **collection descriptor**, `collection_desc_t`
 (`OBJ_ENTRIES(&desc, doc)`, the member called `entries`). The descriptor
 says how entries are handed out: its `entry` class, and `by_index`
@@ -194,7 +194,7 @@ entries unless it declares a `count` of its own. Collection verbs (`add`,
 entries (and perhaps a verb or two) is built from the descriptor alone by
 `object_collection_new`, which reads its `name`, `doc`, `entries_doc` and
 `verbs`. Paths address entries as `drive[0]`, `slot[9]` or
-`category["scsi"]`; keys are short identifiers, `[A-Za-z0-9_.-]{1,63}`
+`events["version"]`; keys are short identifiers, `[A-Za-z0-9_.-]{1,63}`
 (`object_valid_key`).
 
 Entries, and lookup-backed named children such as `drive[n].image` and
@@ -233,7 +233,7 @@ weights named in `src/core/object/object_order.h`), fall in three domains:
 | 23 | `jit` | emulator | the PowerPC translation tier's switch (`enabled`), tuning, counters and `trace` ([ppc_jit.md](../cpu/ppc/ppc_jit.md)); `available` is 0 in native builds; advanced |
 | 24 | `recorder` | emulator | the screen and sound to a lossless `.mkv` on the guest's clock: `start`, `stop`, `rate`, `audio`, … ([record.md](../record/record.md)) |
 | 30 | `files` | emulator | host files and disk images (`ls`, `cp`, `create`, …, `download`), `files.mounts[n]` (the image-VFS auto-mount cache, indexed by a never-reused mount serial; `find(path)`, `[n].unmount()`), `files.archive` |
-| 50 | `log` | emulator | `log.set(cat, level=, …)`, `log.levels`, `log.category["<cat>"]` with `level` / `stdout` / `file` / `ts` / `pc` |
+| 50 | `log` | emulator | `log.set(class=\|role=\|path=, level=, stdout=, file=, format=, ts=, pc=)`, `log.filter(path)`, `log.levels(all)`, `log.events`, `log.classes`, `log.roles`, `log.epoch` |
 | 60 | `shell` | emulator | `run`, `eval`, `expand`, `script_run`, `vars`, `keywords`, `shell.alias` |
 | 70 | `catalog` | emulator | what the emulator can build or fit: `models`, `profile(model)`, `nubus_cards`, `pci_cards`, `vroms`, `proms` |
 | 100 | `appletalk` | network | the simulated network |

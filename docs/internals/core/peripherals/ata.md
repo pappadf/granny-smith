@@ -127,7 +127,7 @@ capabilities page `$2A`, which the disc's own driver asks for
 The channel has no object of its own; the owning machine publishes one.
 On the G3 that is `machine.ata` (`devices`, `attach_hd(path, unit)`,
 `attach_cdrom(path, unit)`, unit = cell × 2 + device) and the back end's
-`machine.board.grackle.heathrow.ata.atapi` (the standard `scsi` class, the controller's child).  The `ata` log category
+`machine.board.grackle.heathrow.ata.atapi` (the standard `scsi` class, the controller's child).  The `ata` class's log
 traces commands at level 3 and packet contents and completions at level 4.
 
 ## 5. Checkpointing

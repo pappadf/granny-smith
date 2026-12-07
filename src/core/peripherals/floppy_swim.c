@@ -22,12 +22,12 @@
 
 #include "image.h"
 
-// One log category for the whole subsystem -- drive mechanics AND every
-// controller.  `log.set swim 10` on an SE/30 used to turn on the ISM register
-// trace but NOT stepping, motor, /TKO, /TACH, GCR encode/flush or eject,
-// because those live in floppy.c under a different name; the same split hid the
-// DBDMA ring from `log.set swim3 10` on a 7500.  Level convention: 1-2 state
-// changes, 3-5 per-operation, 6+ per-register/per-byte.
+// One shared gate for the whole subsystem -- drive mechanics AND every
+// controller -- so `log.set role=floppy_controller level=4` turns on the
+// register trace, stepping, motor, /TKO, /TACH, GCR encode/flush, eject and
+// the SWIM3's DBDMA ring alike.  Each record is of its controller's class
+// (LOG_OBJ).  Levels: 2 state changes, 3 per operation, 4+ per register or
+// byte.
 LOG_USE_SHARED(floppy);
 
 // IWM->ISM mode switch pattern

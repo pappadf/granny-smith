@@ -1482,7 +1482,7 @@ const class_desc_t *floppy_class_for(int type) {
 // --- Controller node: the live register file, per variant -------------------
 //
 // Without this the object model exposed nothing variant-specific at all, so a
-// floppy problem could only be inspected by raising a log category and reading
+// floppy problem could only be inspected by raising a class's log level and reading
 // a trace -- while AGENTS.md positions the object tree as THE debugging surface
 // and the headless shell as the primary tool.  The register files are plain
 // data and trivially exposable.

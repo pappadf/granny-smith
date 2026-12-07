@@ -492,7 +492,7 @@ static inline uint32_t reg_off(uint32_t offset) {
 static void log_touch(dafb_t *dafb, uint32_t offset, bool write, uint32_t value) {
     uint32_t idx = reg_off(offset) >> 2;
     if (dafb->touched[idx] && !write) {
-        LOG(5, "DAFB read  $%03X -> $%08X", reg_off(offset), value); // full trace at level 3
+        LOG(5, "DAFB read  $%03X -> $%08X", reg_off(offset), value); // the first read of each is at level 4
         return;
     }
     dafb->touched[idx] = 1;

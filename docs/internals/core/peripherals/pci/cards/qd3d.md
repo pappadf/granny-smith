@@ -149,7 +149,7 @@ re-deciding the route per byte, which is most of what streaming a frame into VRA
 | `raster` | the backend: `thread`, `sw` or `null`; assigning one swaps it in place |
 | `read(offset)` | a renderer register by byte address |
 
-Log category `qd3d`: level 1 errors (a bad descriptor, a runaway program), 2 oddities, 3 one line per frame
+Log class `qd3d`: level 1 errors (a bad descriptor, a runaway program), 2 oddities, 3 one line per frame
 when it completes (with an FNV-1a hash of its pixels, a cheap identity for comparing runs), 4 every
 register write, 5 every descriptor and triangle, 6 every object record in hex. The renderer itself never
 logs: it may be running on the worker.

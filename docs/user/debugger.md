@@ -54,31 +54,44 @@ is reached, without stopping), watchpoints and memory search.
 ## 4. The Logs panel
 
 The emulator can report in detail what each part of the emulated hardware
-is doing — the SCSI bus, the floppy controller, the video, the network,
-and so on. All categories are quiet until you turn one up.
+is doing: the SCSI bus, the floppy controller, the video, the network,
+and so on. Each part is quiet until you turn it up.
 
-1. Click **Levels** and set a level for the category you are interested in
-   (0 is off; higher numbers report more detail). Or type
-   `log.set <category> <level>` in the terminal, for example
-   `log.set scsi 2`.
-2. Messages appear in the panel as they happen, each with the time, its
-   category and level. The footer counts lines and categories. The panel
-   keeps the last 10,000 lines.
-3. **autoscroll** keeps the newest line in view; **Clear** empties the
-   panel; **Download** saves the log as a text file.
-4. The bar above the lines filters what is shown without discarding
-   anything: **Levels** shows only lines up to a level, **Categories**
-   shows or hides each category, **pause** holds the view still while
-   lines go on collecting, and **Copy** puts the lines shown on the
-   clipboard.
-5. Logpoint output appears here too: each line shows the logpoint's
-   message first and, muted after it, where it fired (the address, or the
-   memory access and its value).
+1. Click **Levels** and set a level for a part. **Classes** lists each
+   kind of chip or device (`scsi_bus`, `via6522`, `swim`); **Roles** sets
+   the same part on any model at once (`scsi_controller` is the 5380 on a
+   Plus and the 53C96 on a Quadra); **Path** sets everything under a place
+   in the machine (`machine.scsi`). Level 0 reports only errors, 1
+   warnings, 2 state changes, 3 one record per command or transaction,
+   4 and up every byte. From the terminal:
+   `log.set class=scsi_bus level=3`, `log.set role=scsi_controller level=3`.
+2. Records appear in the **Table** as they happen, with the guest time,
+   the part that sent them and their level. Filter by class, source, event,
+   level or text; choose one event (`cmd`) and its fields become columns.
+   **pause** holds the table still while records go on collecting.
+3. The **Timeline** draws the records as lanes over guest time: one lane
+   per part, commands as bars, states as runs, counters as graphs, and
+   your clicks and key presses as markers; zoom with the wheel, drag to
+   pan, and click **Live** to follow the newest again. The **Sequence**
+   view draws who sent what to whom (a SCSI initiator and its targets,
+   AppleTalk nodes) as a ladder, and the **Pivot** counts and sums records
+   in a table or chart.
+4. **Profile** loads a ready-made set of levels, logpoints and view rules
+   for a question: `scsi-stack` shows each SCSI command under the guest
+   call that issued it, `appletalk-stack` the AppleTalk layers. Load your
+   own from a JSON file, and save the loaded one to edit it.
+5. **Export** saves the records shown as CSV, JSON lines, or a Perfetto
+   trace to open in <https://ui.perfetto.dev>. The Timeline, Sequence and
+   Pivot export their charts as SVG or PNG.
+6. **Clear** empties the store. The panel keeps up to 256 MB of records
+   (change it under **Levels**, **Store**); beyond that it drops the
+   oldest, but counts over the whole run stay in the Timeline and Pivot.
 
-Every log line reaches this panel. A category's lines are also printed in
-the Terminal while its **Terminal** box in **Levels** is ticked (the
-default; the same as `log.set <category> stdout=on`); untick it — for
-example for the `logpoint` category — to keep the Terminal for commands.
+Logpoint records appear here too, each as an event named after the
+logpoint. A part's records are also printed in the Terminal while its
+**Terminal** box in **Levels** is ticked (the default; the same as
+`log.set class=<name> stdout=true`); untick it to keep the Terminal for
+commands.
 
-High levels on busy categories (the processor, memory) produce a great
-deal of output and slow the machine down; turn them off again with level 0.
+High levels on busy parts (the processor, memory) produce a great deal of
+output and slow the machine down; set them back to 0 when done.

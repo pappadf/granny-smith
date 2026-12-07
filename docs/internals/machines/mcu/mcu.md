@@ -130,13 +130,14 @@ in a fresh process, must finish booting to the pixel-exact desktop.
 
 ## Debug surfaces
 
-- `log.set board` — the machine/board glue (model-independent, so the same
-  spec works on every model); `log.set video` (the DAFB) / `log.set 53c96` /
-  `log.set sonic` — per-chip categories; level 3 logs every register access.
+- `log.set class=mcu_board level=3` — the machine/board glue;
+  `log.set class=dafb`, `class=ncr53c96`, `class=sonic` — per chip, or by
+  role (`role=display`, `role=scsi_controller`, `role=ethernet`) to name the
+  same part on any model; level 4 logs every register access.
 - `machine.cpu.mmu` — the 040 MMU inspector
   ([mmu040.md](../../core/memory/mmu040.md)).
 - RE artifacts from bring-up (boot-time MCU and DAFB access logs) are
-  archived outside the repo tree; regenerate with the log categories
+  archived outside the repo tree; regenerate with the log settings
   above.
 
 ## Known debts

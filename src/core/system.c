@@ -597,7 +597,6 @@ static int do_attach_hd_on(struct scsi *bus, const char *path, int scsi_id) {
     return system_attach_scsi_hd(config, bus, path, scsi_id) ? 0 : -1;
 }
 
-// One-time, machine-independent process setup: log categories, the image
 // The parameters of object `o`: its entry in the running machine's
 // description, by its canonical path (object_set_params_provider).
 static const value_t *described_params(struct object *o) {

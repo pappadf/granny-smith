@@ -1506,7 +1506,7 @@ static uint32_t v2_float_to_latch(int fixed_idx, uint32_t bits) {
 // and the 16-bit bltColor is replicated across the span [Glide-src
 // incsrc/cvgdefs.h SSTG_*; the V2 spec's 2D chapter is not in our
 // material].  The general blit commands stay unimplemented — nothing
-// we hold issues them; the LOG(2) records the gap if a client ever
+// we hold issues them; a level-1 warning records the gap if a client ever
 // does.  A memory fill, not the pixel pipeline: no stats counters.
 static void v2_blt_go(voodoo2_t *v) {
     uint32_t op = v->reg[R_BLT_COMMAND] & 7u;
@@ -3354,7 +3354,7 @@ static const class_desc_t v2_video_class = {
 // returns the entry, `entries` lists them by id, `clear` and each entry's
 // `remove` take them away.  While any is armed every colour-buffer store to
 // a watched pixel, the texels that shaded it and the pipe's stages are
-// logged under `voodoo2` at level 1 (V2_LOG_WATCH; `log.set voodoo2 1`).
+// logged under `voodoo2` at level 1 (V2_LOG_WATCH; `log.set class=voodoo2 level=1`).
 // The instrument runs inside the executor, so it needs the synchronous
 // walker: the first add swaps a thread backend for it at a fence (as
 // regs.raster does) and the last removal swaps the thread back; the WebGPU

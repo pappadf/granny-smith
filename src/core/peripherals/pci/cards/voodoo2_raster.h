@@ -253,7 +253,7 @@ typedef struct v2_cmd {
 // Execute one command against the target with the given snapshot.
 void v2_raster_execute(const v2_draw_state_t *st, v2_target_t *tgt, const v2_cmd_t *cmd);
 
-// The `voodoo2` log category's levels the debug instruments report at:
+// The `voodoo2` class's log levels the debug instruments report at:
 //   V2_LOG_STATS   the producer and raster=thread decompositions at teardown
 //                  (the level when the card is created turns them on)
 //   V2_LOG_WATCH   the pixel-provenance watch's lines (card.watch), gated

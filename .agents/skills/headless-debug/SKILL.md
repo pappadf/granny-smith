@@ -192,12 +192,16 @@ machine.debug.logpoints.clear
 
 - Args: `addr` (required), `mode` = `pc` (default) / `read` / `write` / `rw`,
   `width` = `b`/`w`/`l`, `end`, `value` (fire only on this value), `space`
-  = `logical`/`physical`, `message`, `level`, `category`.
+  = `logical`/`physical`, `message`, `level`, `name` (the event name),
+  `kind` = `instant`/`state`/`counter` with `field`, `fields={k="template"}`,
+  `sample` (every n-th hit), `call=true` (a pc logpoint becomes a span to
+  the return).
 - `message` is evaluated each time the logpoint fires; `$value`, `$addr` and
   `$size` are bound for memory modes.
 - **Level gating:** the default `level=0` always prints. A `level=N` logpoint
-  prints only when its category (`logpoint` for pc, `memory` otherwise) is at N or
-  more: `log.set memory 5`.
+  prints only when class `logpoint` is at N or more:
+  `log.set class=logpoint level=5`. Each record is an event of class
+  `logpoint` whose source is the logpoint's entry.
 - Memory logpoints see CPU accesses only (including device registers), not DMA.
 
 ## Memory, disassembly, search
@@ -298,11 +302,21 @@ print(machine.screen.source.width)          # its width height depth stride form
 ## Logging
 
 ```
-log.set cpu 5                                   # category, level
-log.set cpu level=5 file=/tmp/cpu.log stdout=off ts=on
-log.set cpu 0
-log.levels                                  # every category and its level
+log.set class=scsi_bus level=3                  # one class
+log.set role=scsi_controller level=3            # that part on any model
+log.set path=machine.scsi level=3               # every class under a path
+log.set class=via6522 level=4 file=tmp/via.jsonl format=jsonl stdout=false
+log.set class=via6522 level=inherit             # back to its role's level
+log.filter machine.via1                         # only that VIA's records
+log.levels                                      # the gates with a setting
+log.levels true                                 # every gate: classes, role, level
+log.events                                      # every declared event and its fields
 ```
+
+Levels: 0 error, 1 warning, 2 state change, 3 one record per transaction,
+4+ detail. Console lines read `[class path] level text`; a JSON-lines file
+has one object per record (`t`, `i`, `pc`, `src`, `cls`, `ev`, `lv`, `span`,
+`parent`, and `f` fields or `msg`).
 
 ## Checkpoints
 

@@ -8,7 +8,7 @@
 // used only by the level-1 floppy command trace (cpu.c).  None are reached on
 // the empty-drive command paths these tests exercise — the geometry helpers are
 // only used once media is attached, and the trace evaluates cpu_get_pc() only
-// when the "floppy" log category is raised — so trivial stubs satisfy the linker
+// when the lisa_fdc class's log level is raised — so trivial stubs satisfy the linker
 // without pulling in the CPU or the IWM.
 
 #include "cpu.h"

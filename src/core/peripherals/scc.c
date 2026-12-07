@@ -2251,7 +2251,7 @@ static DEF_METHOD(scc_ch_method_receive) {
 // Drain this channel's transmit capture and return it as text — the mirror of
 // `receive`, and the reason it exists: a guest serial console (MkLinux's
 // `console=ttya`, Copland's loader) could previously only be read by turning on
-// the `scc` log category and reassembling hex bytes by eye.  A drain hands the
+// the `z8530` class's log and reassembling hex bytes by eye.  A drain hands the
 // same text to the script, so serial output becomes an assertion.
 //
 // Printable ASCII, tab, CR and LF pass through; a literal backslash is doubled
