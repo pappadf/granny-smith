@@ -9,7 +9,7 @@
 // matches nothing draws nothing, so a wrong profile is harmless.
 
 import type { PivotConfig } from '@granny-smith/pivot';
-import type { SiteInfo, SourceInfo } from './types';
+import { recordClass, type SiteInfo, type SourceInfo } from './types';
 
 export const PROFILE_VERSION = 1;
 
@@ -174,10 +174,10 @@ function glob(pattern: string): RegExp {
   return re;
 }
 
-// Whether a stream's site and source match; a record's class is its
-// site's (event's), whatever the source object's class
+// Whether a stream's site and source match, by the record's class
+// (recordClass)
 export function matches(m: Match, site: SiteInfo, source: SourceInfo | undefined): boolean {
-  if (m.cls && m.cls !== site.cls) return false;
+  if (m.cls && m.cls !== recordClass(site, source)) return false;
   if (m.event && m.event !== site.event) return false;
   if (m.source && !glob(m.source).test(source?.path ?? '')) return false;
   return true;
@@ -212,6 +212,9 @@ export interface LoadedProfile {
   levels: LevelSpec[]; // the settings it made
   stdout: boolean[]; // per setting, its console copy before (restored on unload)
   deferred: LevelSpec[]; // path settings waiting for a machine
+  // The logpoint class's console copy before, when its logpoints turned it
+  // off (null: untouched)
+  logpointStdout: boolean | null;
   epoch: number | null; // the log epoch (machine) its logpoints are on
   todo: number[]; // indices of the logpoints still to install on it
   warnings: string[];
@@ -329,12 +332,18 @@ export async function loadProfile(host: ProfileHost, profile: Profile): Promise<
     levels: [],
     stdout: [],
     deferred: [],
+    logpointStdout: null,
     epoch: null,
     todo: [],
     warnings: [],
   };
   const up = (await machineModel(host)) !== null;
-  const before = profile.levels?.length ? await stdoutNow(host) : null;
+  const before = profile.levels?.length || profile.logpoints?.length ? await stdoutNow(host) : null;
+  // Its logpoints' records go to the Logs panel, not the Terminal too
+  if (profile.logpoints?.length) {
+    const r = await host.eval('log.set', { class: 'logpoint', stdout: false });
+    if (host.ok(r)) loaded.logpointStdout = before?.classes.get('logpoint') ?? true;
+  }
   for (const l of profile.levels ?? []) {
     const r = await setLevel(host, l);
     if (host.ok(r)) {
@@ -467,6 +476,8 @@ export async function unloadProfile(host: ProfileHost, loaded: LoadedProfile): P
     for (const id of loaded.logpoints)
       await host.eval(`machine.debug.logpoints.entries[${id}].remove`);
   loaded.logpoints = [];
+  if (loaded.logpointStdout !== null)
+    await host.eval('log.set', { class: 'logpoint', stdout: loaded.logpointStdout });
   for (const [i, l] of loaded.levels.entries())
     await host.eval('log.set', {
       ...levelKey(l),

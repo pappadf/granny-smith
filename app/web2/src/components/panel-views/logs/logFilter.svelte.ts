@@ -1,7 +1,13 @@
 // The Logs table's filters, shared with the exports and the Pivot (which
 // read what the table selects) and kept across tab switches.
 
-import type { Row, SiteInfo, SourceInfo, StoreMeta } from '@/logstore/types';
+import {
+  recordClass,
+  type Row,
+  type SiteInfo,
+  type SourceInfo,
+  type StoreMeta,
+} from '@/logstore/types';
 import type { RowQuery } from '@/logstore/store';
 
 interface LogFilterState {
@@ -41,7 +47,7 @@ export function filteredStreams(meta: StoreMeta): number[] {
     const site = sites.get(st.site);
     const src = sources.get(st.source);
     if (!site) continue;
-    if (logFilter.cls && site.cls !== logFilter.cls) continue;
+    if (logFilter.cls && recordClass(site, src) !== logFilter.cls) continue;
     if (logFilter.source && (src?.path ?? '') !== logFilter.source) continue;
     if (logFilter.event && site.event !== logFilter.event) continue;
     out.push(st.id);
@@ -79,9 +85,11 @@ export function filterChoices(meta: StoreMeta | null): FilterChoices {
   for (const st of meta?.streams ?? []) {
     const site = sites.get(st.site);
     if (!site) continue;
-    if (site.cls) classes.add(site.cls);
-    if (logFilter.cls && site.cls !== logFilter.cls) continue;
-    const path = sources.get(st.source)?.path;
+    const src = sources.get(st.source);
+    const cls = recordClass(site, src);
+    if (cls) classes.add(cls);
+    if (logFilter.cls && cls !== logFilter.cls) continue;
+    const path = src?.path;
     if (path) paths.add(path);
     if (site.event) events.add(site.event);
   }

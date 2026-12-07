@@ -111,14 +111,14 @@
               <th>Sent</th>
               <th>Held</th>
               <th title="Dropped when the store was full">Dropped</th>
-              <th title="Counted, not kept (Count only)">Counted only</th>
+              <th title="Counted, not kept (Count only)">Counted</th>
               <th>Count only</th>
             </tr>
           </thead>
           <tbody>
             {#each streamRows as s (s.st.id)}
               <tr>
-                <td class="st-name" title={s.source}>{s.source}</td>
+                <td class="st-name st-src" title={s.source}><bdi>{s.source}</bdi></td>
                 <td class="st-name" title={s.event}>{s.event}</td>
                 <td>{s.st.emitted}</td>
                 <td>{s.st.stored}</td>
@@ -188,9 +188,14 @@
   }
   .st-name {
     font-family: var(--gs-font-mono);
-    max-width: 18em;
+    max-width: 11em;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* A source is cut at its start, so its distinguishing end shows */
+  .st-src {
+    direction: rtl;
+    text-align: left;
   }
   :global(.st-hint) {
     font-size: var(--gs-font-size-sm);

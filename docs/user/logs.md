@@ -196,7 +196,7 @@ show. In the headless emulator the path is a file on disk.
 The Table lists the records, oldest at the top and newest at the bottom,
 with the guest time in seconds, the source, the level, the event and the
 record's text. Errors show in red and warnings have their level marked;
-everything else is plain. A long source is shortened in the middle, so
+everything else is plain. A long source is cut at its start, so
 its end (`device[3]`) stays visible; hover it for the whole path.
 
 The Table follows the newest records as they arrive while it is scrolled
@@ -392,7 +392,7 @@ machine.debug.logpoints.add addr=0x0910 mode=write width=l name=task kind=state 
 - `call=true` on an address logpoint turns a guest call into a bar: it
   begins at the address and ends when the call returns.
 - `sample=n` records only every n-th hit (n from 1); `level=` sets its
-  level (0 to 99).
+  level (0 to 99; 3 by default).
 
 A logpoint records as soon as it is added, and prints its line in the
 Terminal too; `log.set class=logpoint level=2` silences every logpoint

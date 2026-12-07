@@ -20,6 +20,7 @@ import {
   KIND_STATE,
   KIND_TEXT,
   kindName,
+  recordClass,
 } from './types';
 import type { SpanRow } from './store';
 import { formatValue, renderText } from './render';
@@ -139,7 +140,7 @@ export function csvRows(
     const out = [
       String(r.instr),
       (r.time / 1e9).toFixed(9),
-      site?.cls ?? '',
+      site ? recordClass(site, src) : '',
       src?.path ?? '',
       site?.event ?? '',
       site ? kindName(site.kind) : '',
@@ -220,7 +221,7 @@ export function toJsonLines(rows: readonly Row[], look: StreamLookup): string {
     let o = `{"t":${r.time.toFixed(1)},"i":${r.instr}`;
     if (r.pc) o += `,"pc":"0x${(r.pc >>> 0).toString(16).padStart(8, '0')}"`;
     if (src) o += `,"src":${jsonStr(src.path)}`;
-    o += `,"cls":${jsonStr(site?.cls ?? '')}`;
+    o += `,"cls":${jsonStr(site ? recordClass(site, src) : '')}`;
     if (site) o += `,"site":"${site.file}:${site.line}"`;
     if (site?.event && site.kind !== KIND_TEXT) o += `,"ev":${jsonStr(site.event)}`;
     o += `,"lv":${r.level}`;

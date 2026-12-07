@@ -251,17 +251,6 @@
       scrollEl.scrollTop = y + ROW_H - scrollEl.clientHeight;
   }
 
-  // A long object path shortened in the middle, so its distinguishing end
-  // (device[3]) stays visible
-  function shortPath(p: string, max = 26): string {
-    if (p.length <= max) return p;
-    const parts = p.split('.');
-    const tail = parts.slice(-2).join('.');
-    if (tail.length + 2 >= max) return `…${p.slice(-(max - 1))}`;
-    const head = parts[0];
-    return head.length + tail.length + 1 <= max ? `${head}…${tail}` : `…${tail}`;
-  }
-
   // Records the store holds now, over every stream
   const held = $derived((meta?.streams ?? []).reduce((n, st) => n + st.stored, 0));
 
@@ -365,8 +354,9 @@
               : ''}
           >
             <span class="c-time">{formatTime(r.row.time)}</span>
+            <!-- cut at the start, so the distinguishing end (device[3]) shows -->
             <span class="c-src" title={r.source?.path || ''}>
-              {shortPath(r.source?.path || r.site?.cls || '')}
+              <bdi>{r.source?.path || r.site?.cls || ''}</bdi>
             </span>
             <span class="c-lvl">{r.row.level}</span>
             {#if columnSite}
@@ -483,6 +473,9 @@
   .log-table {
     position: relative;
   }
+  .jump :global(button) {
+    background: var(--gs-modal-bg);
+  }
   .jump {
     position: absolute;
     left: 50%;
@@ -504,6 +497,10 @@
   .c-time {
     flex: 0 0 7.5em;
     text-align: right;
+  }
+  .row .c-src {
+    direction: rtl;
+    text-align: left;
   }
   .c-src {
     flex: 0 1 14em;

@@ -128,7 +128,7 @@ describe('wire decoder', () => {
     const d = new WireDecoder();
     expect(d.decode(w.epoch(3))).toEqual({ type: 'epoch', epoch: 3 });
     const site = d.decode(w.site(CMD));
-    expect(site?.type === 'site' && site.site).toEqual(CMD);
+    expect(site?.type === 'site' && site.site).toEqual({ ...CMD, classes: [CMD.cls] });
     const src = d.decode(w.source({ id: 7, path: 'machine.cpu', cls: 'm68030' }));
     expect(src).toEqual({ type: 'source', source: { id: 7, path: 'machine.cpu', cls: 'm68030' } });
     const r = d.decode(rec(CMD, 7, 5e9, [1, 0x1234, 7, 0], 9, 3));

@@ -70,7 +70,8 @@ export interface SiteInfo {
   kind: number; // KIND_*
   line: number;
   file: string;
-  cls: string; // the class of a record without an instance
+  cls: string; // the gate's first class: a record's class without an instance
+  classes?: string[]; // every class of the gate (see recordClass)
   event: string; // the event name; '' for free text
   tmpl: string; // the event's text template, or the printf format
   value: string; // STATE / COUNTER: the field holding the value
@@ -165,3 +166,10 @@ export interface Row {
 
 // Rollup resolutions, in guest ns: 1 ms, 100 ms, 10 s
 export const ROLLUP_RES = [1e6, 1e8, 1e10];
+
+// A record's class: its source object's class when the event's gate carries
+// it (a ppc604 CPU on the shared ppc601/ppc604/ppc750 gate), else the
+// gate's (a SCSI command on a bay is scsi_bus) -- the core's rule
+export function recordClass(site: SiteInfo, source: SourceInfo | undefined): string {
+  return source?.cls && site.classes?.includes(source.cls) ? source.cls : site.cls;
+}

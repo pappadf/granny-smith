@@ -23,6 +23,7 @@ import {
   FT_ENUM,
   KIND_STATE,
   KIND_TEXT,
+  recordClass,
   type FieldInfo,
   type SiteInfo,
   type SourceInfo,
@@ -359,9 +360,10 @@ export class LogPivotSource implements PivotSource {
     return { type: 'number', values: c.values };
   }
 
-  // A stream's class: its site's (the event's), else its source's
+  // A stream's class: the record's (recordClass)
   private classOf(k: number): string {
-    return this.sites[k]?.cls || this.sources[k]?.cls || NONE;
+    const site = this.sites[k];
+    return (site ? recordClass(site, this.sources[k]) : this.sources[k]?.cls) || NONE;
   }
 
   // A stream's event name; free text as "(text)"

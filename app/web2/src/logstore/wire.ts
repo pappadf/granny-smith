@@ -160,6 +160,12 @@ export class WireDecoder {
             names,
           });
         }
+        // The gate's classes (a record's class: recordClass)
+        if (r.pos + 4 <= u8.byteLength) {
+          const n = r.u32();
+          site.classes = [];
+          for (let k = 0; k < n; k++) site.classes.push(r.str());
+        }
         if (kind === KIND_TEXT) site.fields = [TEXT_FIELD];
         this.sites.set(id, site);
         return { type: 'site', site };
@@ -274,6 +280,9 @@ export class WireWriter {
       this.str(f.name);
       for (const n of f.names) this.str(n);
     }
+    const classes = s.classes ?? [s.cls];
+    this.u32(classes.length);
+    for (const c of classes) this.str(c);
     return this.finish();
   }
 

@@ -2907,7 +2907,8 @@ static DEF_METHOD(lp_method_add) {
 
     const char *message = (argc > 4 && argv[4].kind == VK_STRING && argv[4].s && argv[4].s[0]) ? argv[4].s : NULL;
 
-    int level = 0;
+    // A hit is one record per event: level 3 unless given (0 would read as an error)
+    int level = 3;
     if (argc > 5) {
         bool ok = false;
         int64_t lv = val_as_i64(&argv[5], &ok);
@@ -3031,7 +3032,7 @@ static const arg_decl_t bp_add_args[] = {
 static const char *const lp_kind_values[4] = {"instant", "state", "counter", NULL};
 
 static const value_t lp_def_mode = {.kind = VK_STRING, .s = (char *)"pc"};
-static const value_t lp_def_level = {.kind = VK_INT, .i = 0};
+static const value_t lp_def_level = {.kind = VK_INT, .i = 3};
 
 static const arg_decl_t lp_add_args[] = {
     {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "address (or range start)"},
@@ -3059,7 +3060,7 @@ static const arg_decl_t lp_add_args[] = {
      .kind = VK_INT,
      .validation_flags = OBJ_ARG_OPTIONAL,
      .default_value = &lp_def_level,
-     .doc = "log level"},
+     .doc = "the level of its records (default 3)"},
     {.name = "name",
      .kind = VK_STRING,
      .validation_flags = OBJ_ARG_OPTIONAL,
