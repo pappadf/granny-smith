@@ -36,7 +36,7 @@ assert(machine.nubus.slot[12].card.sense == 6, "the card's sense code")
 machine.scheduler.run(300000000)
 assert(screens() == 1, F"card connected: the System sees ${screens()} screens")
 assert(main_slot() == 12, F"card connected: the main screen is not the card's (slot ${main_slot()})")
-assert(machine.screen.width == 640, "card connected: no picture from the card")
+assert(machine.screen.source.width == 640, "card connected: no picture from the card")
 
 -- --- The built-in video connected, the card's connector unplugged. ----------
 boot(F"${card}}")

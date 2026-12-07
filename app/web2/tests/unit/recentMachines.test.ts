@@ -23,14 +23,16 @@ function iicx(ram = '8192'): MachineConfig {
     config: {
       model: 'iicx',
       options: { ram },
-      floppies: { fd0: '800k' },
-      storage: [{ bus: 'scsi', unit: 0, type: 'hd' }],
-      startup: { bus: 'scsi', unit: 0 },
+      floppies: { 'machine.floppy.drive[0]': '800k' },
+      storage: [{ bay: 'machine.scsi.bus.device[0]', type: 'hd' }],
+      startup: { bay: 'machine.scsi.bus.device[0]' },
       cards: [{ slot: '9', card: 'gc824', options: {} }],
       displays: {},
     },
     floppies: {},
-    media: [{ bus: 'scsi', unit: 0, type: 'hd', path: '/opfs/images/hd/System_7_1.img' }],
+    media: [
+      { bay: 'machine.scsi.bus.device[0]', type: 'hd', path: '/opfs/images/hd/System_7_1.img' },
+    ],
   };
 }
 
@@ -84,8 +86,18 @@ describe('recent machines', () => {
     expect(parseRecent(Array(RECENT_MAX + 2).fill(good))).toHaveLength(RECENT_MAX);
   });
 
+  it('drops entries that name drives the old way, not by bay path', () => {
+    const good = entry(iicx(), 5, 'IIcx');
+    const oldMedia = entry({
+      model: 'iicx',
+      media: [{ bus: 'scsi', unit: 0, type: 'hd', path: 'x' }],
+    } as never);
+    const oldFloppy = entry({ model: 'plus', floppies: { fd0: '/opfs/images/fd/a.dsk' } });
+    expect(parseRecent([oldMedia, good, oldFloppy])).toEqual([good]);
+  });
+
   it('lists every referenced file, ROM first', () => {
-    const c = { ...iicx(), floppies: { fd0: '/opfs/images/fd/Tools.dsk' } };
+    const c = { ...iicx(), floppies: { 'machine.floppy.drive[0]': '/opfs/images/fd/Tools.dsk' } };
     expect(referencedFiles(c)).toEqual([
       ROM,
       '/opfs/images/fd/Tools.dsk',

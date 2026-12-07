@@ -35,16 +35,34 @@ uint64_t atalk_now_ns(void);
 // its own address as `source`.
 typedef void (*atalk_timer_fn)(void *source, uint64_t data);
 typedef struct atalk_timer {
-    atalk_timer_fn cb; // set by the first registration
+    struct event_type *ev; // its event type with the plugged-in machine's scheduler (atalk_timer_init)
 } atalk_timer_t;
 
 struct atalk_conn;
 
-// Register `t` as "source_name.event_name" with `conn`'s machine's
+// Register `t` as `event_name` ("llap.rts_timeout") with `conn`'s machine's
 // scheduler.  Call from the owning module's registration hook while the
 // connection is being built; repeat calls are harmless.
-void atalk_timer_init(struct atalk_conn *conn, atalk_timer_t *t, const char *source_name, const char *event_name,
-                      atalk_timer_fn cb);
+void atalk_timer_init(struct atalk_conn *conn, atalk_timer_t *t, const char *event_name, atalk_timer_fn cb);
+
+// The timers of the process-level printer services (the AppleTalk
+// ImageWriter's PAP session, the LaserWriter's job and direct transport):
+// their session and job state is process state, but their handles are the
+// peer's (machine.appletalk.peer, the network's end of this machine's
+// cable), registered with the connection's other timers and gone with it.
+typedef enum {
+    ATALK_PEER_IWPAP_GAP, // iwpap.senddata_gap
+    ATALK_PEER_IWPAP_IDLE, // iwpap.idle
+    ATALK_PEER_LW_POLL, // laserwriter.transport_poll
+    ATALK_PEER_LW_DIRECT, // laserwriter.direct_reply
+    ATALK_PEER_TIMERS
+} atalk_peer_timer_t;
+
+// `conn`'s handle of one (for its registration hook).
+atalk_timer_t *atalk_peer_timer(struct atalk_conn *conn, atalk_peer_timer_t which);
+// The plugged-in connection's handle of one; NULL when nothing is plugged in
+// (arming or cancelling NULL does nothing, as for an unplugged timer).
+atalk_timer_t *atalk_plugged_timer(atalk_peer_timer_t which);
 // One-shot `delay_ns` from now, carrying `data`; replaces a pending event of
 // this timer with the same `data`, so distinct data (one per ATP transaction)
 // can be pending together.  Delays under ATALK_TIMER_MIN_NS are raised to it:

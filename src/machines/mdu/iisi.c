@@ -22,15 +22,13 @@
 
 #include "m68k_board.h"
 #include "machine.h"
-#include "machine_checkpoint.h"
-#include "mdu.h" // mdu_substrate + mdu_board_t
+#include "mdu.h" // mdu_family + mdu_board_t
 #include "slot_tables.h"
 #include "system_internal.h"
 
 #include "adb.h"
 #include "asc.h"
 #include "builtin_rbv_video.h"
-#include "checkpoint.h"
 #include "cpu.h"
 #include "egret.h"
 #include "floppy.h"
@@ -56,14 +54,6 @@
 #include <string.h>
 
 // ============================================================
-// ROM overlay
-// ============================================================
-
-static void iisi_set_rom_overlay(config_t *cfg, bool overlay) {
-    m68k_board_overlay_set_line(&iisi_st(cfg)->overlay, overlay);
-}
-
-// ============================================================
 // I/O dispatcher (MDU island — IIci map: VIA1/SCC/SCSI/ASC/SWIM/VDAC/RBV)
 // ============================================================
 
@@ -75,10 +65,10 @@ static void iisi_set_rom_overlay(config_t *cfg, bool overlay) {
 // Memory layout
 // ============================================================
 
-static void iisi_memory_layout_init(config_t *cfg) {
-    iisi_state_t *st = iisi_st(cfg);
+static void iisi_memory_layout_init(iisi_state_t *st) {
+    config_t *cfg = st->cfg;
 
-    uint32_t ram_size = cfg->ram_size;
+    uint32_t ram_size = memory_ram_size(cfg->memory_map);
     uint32_t rom_size = cfg->machine->rom_size;
     uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
     uint8_t *rom_data = ram_native_pointer(cfg->memory_map, ram_size);
@@ -106,45 +96,34 @@ static void iisi_memory_layout_init(config_t *cfg) {
     // (slot-$E base $FEE08000 / $00E08000 -> physical 0 -> Bank A), and the card
     // renders straight out of Bank A — both resolve via the normal RAM path.
 
-    m68k_board_overlay_init_line(&st->overlay, cfg, cfg->machine->name);
+    m68k_board_overlay_init_line(&st->overlay, cfg, st, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
 
 // ============================================================
-// VIA1 callbacks (the RBV / SCSI / sound wiring is shared: rbv_board.c, mdu_wire_rbv)
+// VIA1 callbacks (the RBV / SCSI / sound wiring is shared: rbv_board.c, mdu_connect)
 // ============================================================
 
 // VIA1 outputs.  Port A: floppy head-select (PA5) + ROM overlay (PA4 — an
 // input on the IIsi, so it reads 0 and the first port-A write disables the
 // overlay, matching the IIci).  Port B carries the Egret handshake pins
 // (PB3 xcvrSes / PB4 viaFull / PB5 sysSes), routed wholesale to the Egret chip.
-static void iisi_via1_output(void *context, uint8_t port, uint8_t output) {
-    config_t *cfg = (config_t *)context;
-    iisi_state_t *st = iisi_st(cfg);
-
-    if (port == 0) {
-        if (cfg->floppy)
-            floppy_set_sel_signal(cfg->floppy, (output & 0x20) != 0);
-        // ROM overlay.  Unlike the IIci (reset PC in high ROM) the IIsi reset
-        // vector is $0000002A: the ROM runs its early POST from the $0 overlay
-        // and PA4 here is a machine-ID *input* (not the SE/30's overlay output).
-        // The overlay must therefore stay mapped until the ROM relocates itself
-        // to high ROM ($40800000) — disabling it while the PC is still in the
-        // overlay would pull the executing ROM out from under the CPU.  We
-        // model the MDU's "first high-ROM access turns the overlay off" by
-        // disabling it on the first VIA port-A write issued from high ROM (the
-        // ROM's INITVIAS, which runs only after the relocation jump).
-        if (st->overlay.armed && cpu_get_pc(cfg->cpu) >= IISI_ROM_START)
-            iisi_set_rom_overlay(cfg, false);
-        return;
-    }
-    egret_via1_port_output(st->egret, port, output);
-}
-
-// VIA1 shift-out: bytes the host shifts to Egret (command packets).
-static void iisi_via1_shift_out(void *context, uint8_t byte) {
-    egret_via1_shift_input(iisi_st((config_t *)context)->egret, byte);
+static void iisi_via1_pa(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
+    iisi_state_t *st = context;
+    floppy_set_sel_signal(st->devs.floppy, (output & 0x20) != 0);
+    // ROM overlay.  Unlike the IIci (reset PC in high ROM) the IIsi reset
+    // vector is $0000002A: the ROM runs its early POST from the $0 overlay
+    // and PA4 here is a machine-ID *input* (not the SE/30's overlay output).
+    // The overlay must therefore stay mapped until the ROM relocates itself
+    // to high ROM ($40800000) — disabling it while the PC is still in the
+    // overlay would pull the executing ROM out from under the CPU.  We
+    // model the MDU's "first high-ROM access turns the overlay off" by
+    // disabling it on the first VIA port-A write issued from high ROM (the
+    // ROM's INITVIAS, which runs only after the relocation jump).
+    if (st->overlay.armed && cpu_get_pc(st->cfg->cpu) >= IISI_ROM_START)
+        m68k_board_overlay_set_line(&st->overlay, false);
 }
 
 // ============================================================
@@ -164,8 +143,8 @@ static const nubus_slot_decl_t iisi_slots[] = {
 
 // The IIsi board descriptor: MDU+RBV hardware data, consumed
 // at init by the shared helpers.  Shares the MDU window table + 18-bit mirror
-// with the IIci; ROM repeating through $4xxxxxxx (ROMBase $40800000).  (The IIsi's two-bank RAM layout is set up
-// in iisi_init after m68k_board_build_mmu — it isn't board-descriptor data.)
+// with the IIci; ROM repeating through $4xxxxxxx (ROMBase $40800000).  (The
+// IIsi's two-bank RAM layout is its own claims -- it isn't board-descriptor data.)
 static const m68k_board_desc_t iisi_board_desc = {
     .chipset = "MDU+RBV",
     .rom_base = IISI_ROM_START,
@@ -183,75 +162,24 @@ static const m68k_board_desc_t iisi_board_desc = {
 // Init / Teardown
 // ============================================================
 
-// IIsi device construction (mdu_board_t.build_devices): everything after
-// the shared core/RTC/SCC/VIA1 prefix (mdu_construct).  No
-// rtc_set_via — the IIsi drives the RTC through Egret, not the VIA1 transceiver.
-static int iisi_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
-    iisi_state_t *st = iisi_st(cfg);
+// The IIsi's address decode (mdu_board_t.memory_layout).  The IIsi drives
+// the RTC through Egret, not the VIA1 transceiver.
+static void iisi_memory_layout(iisi_state_t *st, struct nubus_decode *slots) {
+    (void)slots; // no socket: no Mode-24 slot window
+    config_t *cfg = st->cfg;
+    // TT1 identity-maps NuBus space $F0-$FF for supervisor FCs from power-on
+    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iisi_board_desc.rom_base, M68K_BOARD_TT1_NUBUS_SUPER);
 
-    // Machine-ID readback on VIA1 port A: PA6/PA4/PA2/PA1 = 0/1/1/1 for the
-    // IIsi ("Erickson") — mask $56, value $16 per InfoMacIIsi.
-    via_input(cfg->via1, 0, 6, 0);
-    via_input(cfg->via1, 0, 4, 1);
-    via_input(cfg->via1, 0, 2, 1);
-    via_input(cfg->via1, 0, 1, 1);
-    // CA1 / CB1 idle high (VBL heartbeat + shift-register clock reference).
-    via_input_c(cfg->via1, 0, 0, 1);
-    via_input_c(cfg->via1, 1, 0, 1);
-
-    // ADB, the images, the 5380 (through the RBV, as on the IIci), the ASC,
-    // SWIM, and the Egret companion: it owns ADB / RTC / PRAM / the 1-second
-    // tick / soft power-off over the VIA1 shift register.
-    static const rbv_board_spec_t spec = {.companion = RBV_BOARD_EGRET};
-    const rbv_board_slots_t slots = {.rbv = &st->rbv, .asc = &st->asc, .egret = &st->egret};
-    if (rbv_board_build_devices(cfg, checkpoint, &spec, &slots) != 0)
-        return -1;
-
-    // RBV chip in the V8/VISA variant, the built-in port's monitor strapped
-    // on its sense lines (7, nothing connected, turns built-in video off).
-    if (rbv_board_build_rbv(cfg, checkpoint, RBV_VARIANT_V8_IISI, cfg->build_opts.builtin_sense, &slots) != 0)
-        return -1;
-    mdu_wire_rbv(cfg);
-
-    uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
-    uint32_t ram_size = cfg->ram_size;
-    st->mmu = m68k_board_build_mmu(cfg, iisi_board_desc.rom_base, iisi_board_desc.rom_end);
-    if (!st->mmu)
-        return -1; // m68k_board_build_mmu reported the reason
-    // TT1 identity-maps NuBus space $F0-$FF for supervisor FCs (same as IIci).
-    st->mmu->tt1 = st->mmu->tt1_board = M68K_BOARD_TT1_NUBUS_SUPER; // from power-on
-
-    // Two physical RAM banks (Developer Note §3.2/§3.3): Bank A is the soldered
-    // 1 MB at physical 0 (its bottom is the video frame buffer); Bank B is the
-    // SIMM expansion at physical $04000000, which the OS makes system "low
-    // memory."  Bank B is backed by the host RAM image above Bank A.  Teaching
-    // the MMU about the second bank lets PMMU table walks resolve Bank B (where
-    // the OS puts its page tables and globals) and Bank A's video frame buffer.
-    mmu_set_ram_bank_b(st->mmu, IISI_BANK_A_SIZE, ram_base + IISI_BANK_A_SIZE, IISI_BANK_B_PHYS,
-                       (ram_size > IISI_BANK_A_SIZE) ? (ram_size - IISI_BANK_A_SIZE) : 0, IISI_BANK_WINDOW);
-
-    cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, checkpoint);
-    st->video_card = nubus_card(cfg->nubus, 0xE);
-    assert(st->video_card != NULL);
-    builtin_rbv_video_set_rbv(st->video_card, st->rbv);
-
-    // Bind device handles + the board's I/O window table for the shared engine.
-    mdu_io_bind(&st->mdu_io, cfg, &iisi_board_desc, st->asc, cfg->floppy, st->rbv, st->video_card);
-
-    // On-board video reads its frame buffer from the BOTTOM of Bank A — physical
-    // 0 (Developer Note §8.2; VideoInfoMacIIsi screen physical base = 0), and
-    // the active screen is at the frame-buffer start (offset 0), as on the
-    // IIci.  The card points there when it is built (the slot's fb_in_ram).
-    // The OS reaches the screen through its PMMU tree (slot-$E base $FEE08000 /
-    // $00E08000 -> physical 0), so the guest's writes and the renderer share
-    // Bank A directly — no separate VRAM aperture and no $E00000 offset.
-
-    iisi_memory_layout_init(cfg);
-
-    // VIA1 is re-driven before the PMMU restore, as on the IIci: the frame
-    // buffer is the bottom of Bank A, past which the guest's tables start
-    machine_part_pmmu(cfg, checkpoint, st->mmu, cfg->via1, NULL);
-    return 0;
+    // Slot space is machine.nubus's claim; the built-in video is slot $E's
+    // card (mdu_connect).  On-board video reads its frame buffer from the
+    // BOTTOM of Bank A -- physical 0 (Developer Note §8.2; VideoInfoMacIIsi
+    // screen physical base = 0), and the active screen is at the frame-buffer
+    // start (offset 0), as on the IIci.  The card points there when it is
+    // built (the slot's fb_in_ram).  The OS reaches the screen through its
+    // PMMU tree (slot-$E base $FEE08000 / $00E08000 -> physical 0), so the
+    // guest's writes and the renderer share Bank A directly -- no separate
+    // VRAM aperture and no $E00000 offset.
+    iisi_memory_layout_init(st);
 }
 
 // ============================================================
@@ -265,13 +193,21 @@ static int iisi_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
 // soldered alone included.
 static const uint32_t iisi_ram_options_kb[] = {1024, 2048, 3072, 5120, 9216, 17408, 66560, 0};
 
-// IIsi board: the shared mdu_substrate reads its data descriptor + VIA1 hooks
-// + the device-construction body (Egret + 2-bank RAM live inside build_devices).
+// IIsi board: the shared mdu_family reads its data descriptor + VIA1 hooks
+// + the address decode (the 2-bank RAM lives in memory_layout; Egret is the
+// spec's companion).
+// Machine-ID readback on VIA1 port A: PA6/PA4/PA2/PA1 = 0/1/1/1 for the IIsi
+// ("Erickson") -- mask $56, value $16 per InfoMacIIsi: PA6 is tied low.
 static const mdu_board_t iisi_board = {
     .desc = &iisi_board_desc,
-    .via1_output = iisi_via1_output,
-    .via1_shift_out = iisi_via1_shift_out,
-    .build_devices = iisi_build_devices,
+    .via1_pa = iisi_via1_pa, // port B and the shift register: Egret's
+    .via1_strap_low = 0x40,
+    .video_slot = 0xE,
+    // The Egret owns ADB / RTC / PRAM / the 1-second tick / soft power-off
+    // over the VIA1 shift register; the RBV in its V8/VISA variant
+    .spec = {.companion = RBV_BOARD_EGRET},
+    .rbv_variant = RBV_VARIANT_V8_IISI,
+    .memory_layout = iisi_memory_layout,
 };
 
 const hw_profile_t machine_iisi = {
@@ -300,6 +236,6 @@ const hw_profile_t machine_iisi = {
     .nubus_slots = iisi_slots,
 
     .pram = &pram_defaults_iici,
-    .substrate = &mdu_substrate, // shared MDU+RBV-family substrate
+    .family = &mdu_family, // the MDU+RBV family
     .board = &iisi_board,
 };

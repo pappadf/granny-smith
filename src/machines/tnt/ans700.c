@@ -85,6 +85,7 @@ const hw_profile_t machine_ans700 = {
     // shipping default.
     .ram_options = ans_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd,
+    .floppy_path = "machine.board.pci_bridge[0].gc.floppy",
     .storage = ans700_storage,
     .default_storage = ans_default_storage,
     .appletalk = true,
@@ -93,7 +94,8 @@ const hw_profile_t machine_ans700 = {
     .cdrom_drive = &scsi_cd_drive_applecd_600i,
 
     .pci_slots = ans_pci_slots,
+    .pci_bus_places = tnt_pci_bus_places,
 
-    .substrate = &tnt_substrate,
+    .family = &tnt_family,
     .board = &ans700_board,
 };

@@ -55,8 +55,11 @@ struct mouse {
 
     /* Pointers last */
     struct scheduler *scheduler; // Event scheduler (CPU-cycle aligned)
-    scc_t *scc; // SCC for DCD (X1/Y1) updates
-    via_t *via; // VIA for quadrature + button inputs
+    sched_event_t ev_train, ev_button; // its event types (scheduler handles)
+    // Its outputs (mouse.h): X1 and Y1 (to the SCC's DCD inputs), X2 and Y2
+    // (the quadrature bits) and /SW (the button, active low), each driven on
+    // every edge
+    line_t x1_line, y1_line, x2_line, y2_line, sw_line;
     struct object *object; // its node in the machine's tree, once attached
 };
 
@@ -72,12 +75,6 @@ struct mouse {
 #define AXIS_X 0
 #define AXIS_Y 1
 
-// VIA port B pins the Plus mouse drives (port index 1)
-#define MOUSE_VIA_PORT_B 1
-#define MOUSE_PB_BUTTON  3 // /SW: button, active low (0 = pressed)
-#define MOUSE_PB_X2      4 // X2 quadrature
-#define MOUSE_PB_Y2      5 // Y2 quadrature
-
 // The shortest a button level lasts.  The ROM samples PB3 once per VBL and
 // commits a change only once it has held for 3 ticks (its debounce against
 // MBTicks, mouse_control.md §13), so a level is held 4 VBL periods and a
@@ -92,15 +89,15 @@ static void mouse_edge(mouse_t *m, int axis, bool positive) {
         m->x1 = !m->x1;
         // For right motion X2 follows X1; for left motion X2 is inverted relative to X1
         bool x2 = positive ? m->x1 : !m->x1;
-        scc_dcd(m->scc, 0, m->x1); // Update SCC DCD A (X1)
-        via_input(m->via, MOUSE_VIA_PORT_B, MOUSE_PB_X2, x2);
+        line_drive(&m->x1_line, m->x1); // SCC DCD A
+        line_drive(&m->x2_line, x2);
     } else {
         // Toggle Y1 edge
         m->y1 = !m->y1;
         // For down motion Y2 is opposite Y1; for up motion Y2 equals Y1 (see table)
         bool y2 = positive ? !m->y1 : m->y1;
-        scc_dcd(m->scc, 1, m->y1); // Update SCC DCD B (Y1)
-        via_input(m->via, MOUSE_VIA_PORT_B, MOUSE_PB_Y2, y2);
+        line_drive(&m->y1_line, m->y1); // SCC DCD B
+        line_drive(&m->y2_line, y2);
     }
 }
 
@@ -115,7 +112,7 @@ static void mouse_train_event(void *source, uint64_t data) {
     mouse_edge(m, axis, positive);
     *pending += positive ? -1 : 1;
     if (*pending != 0)
-        scheduler_new_cpu_event(m->scheduler, &mouse_train_event, m, (uint64_t)axis, 0,
+        scheduler_new_cpu_event(m->scheduler, m->ev_train, (uint64_t)axis, 0,
                                 axis == AXIS_X ? m->gap_ns_x : m->gap_ns_y);
 }
 
@@ -124,7 +121,7 @@ static void mouse_train_event(void *source, uint64_t data) {
 // not coincide), the last at the window's end.
 static void mouse_train_start(mouse_t *m, int axis, double now_ns) {
     int32_t pending = axis == AXIS_X ? m->pending_x : m->pending_y;
-    remove_event_by_data(m->scheduler, &mouse_train_event, m, (uint64_t)axis);
+    remove_event_by_data(m->scheduler, m->ev_train, (uint64_t)axis);
     if (pending == 0)
         return;
     uint32_t steps = (uint32_t)(pending < 0 ? -pending : pending);
@@ -138,7 +135,7 @@ static void mouse_train_start(mouse_t *m, int axis, double now_ns) {
         m->gap_ns_y = gap;
     uint64_t first = axis == AXIS_X ? gap : gap / 2;
     LOG(3, "train %s: %+d count(s), %llu ns apart", axis == AXIS_X ? "X" : "Y", pending, (unsigned long long)gap);
-    scheduler_new_cpu_event(m->scheduler, &mouse_train_event, m, (uint64_t)axis, 0, first);
+    scheduler_new_cpu_event(m->scheduler, m->ev_train, (uint64_t)axis, 0, first);
 }
 
 // 2:1 host-pixel-to-count scaling with a carried remainder. Halving each
@@ -191,7 +188,7 @@ static void mouse_motion(mouse_t *restrict m, int dx, int dy) {
 static void mouse_button_apply(mouse_t *m, bool button) {
     m->button = button;
     m->button_since_ns = scheduler_time_ns(m->scheduler);
-    via_input(m->via, MOUSE_VIA_PORT_B, MOUSE_PB_BUTTON, !button);
+    line_drive(&m->sw_line, !button);
 }
 
 // A held level has lasted its hold: the next queued level applies, and the
@@ -204,7 +201,7 @@ static void mouse_button_event(void *source, uint64_t data) {
     mouse_button_apply(m, ring_at(&m->button_queue, 0));
     ring_drop(&m->button_queue);
     if (!ring_empty(&m->button_queue))
-        scheduler_new_cpu_event(m->scheduler, &mouse_button_event, m, 0, 0, MOUSE_BUTTON_HOLD_NS);
+        scheduler_new_cpu_event(m->scheduler, m->ev_button, 0, 0, MOUSE_BUTTON_HOLD_NS);
 }
 
 // Host motion and the button.  A change while the current level is still
@@ -220,7 +217,7 @@ void mouse_update(mouse_t *restrict m, bool button, int dx, int dy) {
             if (ring_empty(&m->button_queue)) {
                 // The first in line waits out what is left of the current hold
                 uint64_t wait = (uint64_t)((double)MOUSE_BUTTON_HOLD_NS - held);
-                scheduler_new_cpu_event(m->scheduler, &mouse_button_event, m, 0, 0, wait ? wait : 1);
+                scheduler_new_cpu_event(m->scheduler, m->ev_button, 0, 0, wait ? wait : 1);
             }
             (void)ring_push(&m->button_queue, button); // room checked above
         }
@@ -237,18 +234,16 @@ void mouse_move(mouse_t *restrict m, int dx, int dy) {
 CHECKPOINT_PREFIX(mouse_t, scheduler);
 
 // Allocates and initializes a mouse instance with default timing state
-mouse_t *mouse_init(struct scheduler *scheduler, scc_t *scc, via_t *restrict via) {
+mouse_t *mouse_init(struct scheduler *scheduler) {
     mouse_t *mouse = (mouse_t *)malloc(sizeof(mouse_t));
     if (!mouse)
         return NULL;
     memset(mouse, 0, sizeof(mouse_t));
     mouse->scheduler = scheduler;
-    mouse->scc = scc;
-    mouse->via = via;
 
     // Register event type for checkpointing
-    scheduler_new_event_type(scheduler, "mouse", mouse, "train", &mouse_train_event);
-    scheduler_new_event_type(scheduler, "mouse", mouse, "button", &mouse_button_event);
+    mouse->ev_train = scheduler_new_event_type(scheduler, mouse, "train", &mouse_train_event);
+    mouse->ev_button = scheduler_new_event_type(scheduler, mouse, "button", &mouse_button_event);
 
     // Load from checkpoint if provided
 
@@ -309,21 +304,29 @@ static const object_life_t mouse_life = {.save = mouse_life_save, .load = mouse_
 // and the VIA it signals (mouse_set_ports).
 static void *mouse_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)params;
-    mouse_t *mouse = mouse_init(cfg->scheduler, NULL, NULL);
+    mouse_t *mouse = mouse_init(cfg->scheduler);
     if (mouse)
         mouse_attach_object(mouse, object_parent(self), object_name(self));
     return mouse;
 }
 static void mouse_build_destroy(void *state, struct config *cfg) {
-    if (cfg->mouse == state)
-        cfg->mouse = NULL;
+    (void)cfg;
     mouse_delete(state);
 }
 static const object_build_ops_t mouse_build = {.construct = mouse_build_construct, .destroy = mouse_build_destroy};
 
+// The button's edge and the quadrature pulse train (each saved)
+static const event_decl_t mouse_events[] = {
+    {"button", true },
+    {"train",  true },
+    {NULL,     false}
+};
+
 const class_desc_t mouse_object_class = {
+    .events = mouse_events,
     .build = &mouse_build,
     .name = "quadrature_mouse",
+    .role = "mouse",
     .doc = "The quadrature mouse: motion counts and the button, on the SCC and the VIA",
     .life = &mouse_life,
 };
@@ -336,9 +339,18 @@ struct object *mouse_attach_object(mouse_t *mouse, struct object *parent, const 
     return mouse->object;
 }
 
-void mouse_set_ports(mouse_t *mouse, scc_t *scc, via_t *via) {
-    if (!mouse)
-        return;
-    mouse->scc = scc;
-    mouse->via = via;
+line_t *mouse_x1(mouse_t *m) {
+    return &m->x1_line;
+}
+line_t *mouse_y1(mouse_t *m) {
+    return &m->y1_line;
+}
+line_t *mouse_x2(mouse_t *m) {
+    return &m->x2_line;
+}
+line_t *mouse_y2(mouse_t *m) {
+    return &m->y2_line;
+}
+line_t *mouse_sw(mouse_t *m) {
+    return &m->sw_line;
 }

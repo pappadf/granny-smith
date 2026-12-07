@@ -9,8 +9,11 @@
 #include "build_id.h"
 #include "common.h"
 #include "image.h"
+#include "image_class.h"
 #include "image_internal.h"
 #include "log.h"
+#include "machine_profile.h" // machine_object
+#include "memory.h"
 #include "storage_util.h"
 #include "system_internal.h"
 
@@ -131,125 +134,31 @@ int checkpoint_machine_set_dir(const char *dir) {
     return mkdir_p(g_machine_dir);
 }
 
-const char *checkpoint_machine_id(void) {
-    return g_machine_id;
-}
+// The manifest's image list, one image a bay holds at a time.
+typedef struct {
+    char *buf; // NULL once an append failed
+    bool first;
+    int index;
+} manifest_images_t;
 
-const char *checkpoint_machine_created(void) {
-    return g_machine_created;
-}
-
-// A machine directory is `<16 hex>-<ISO-ish stamp>`, the shape
-// checkpoint_machine_set builds.  Anything else in the root belongs to
-// someone else.
-static bool is_machine_dir_name(const char *name) {
-    // 16 hex digits
-    size_t i = 0;
-    for (; i < 16; i++)
-        if (!isxdigit((unsigned char)name[i]))
-            return false;
-    if (name[i++] != '-')
-        return false;
-    // 8 digits, 'T', 6 digits, 'Z'
-    for (size_t k = 0; k < 8; k++, i++)
-        if (!isdigit((unsigned char)name[i]))
-            return false;
-    if (name[i++] != 'T')
-        return false;
-    for (size_t k = 0; k < 6; k++, i++)
-        if (!isdigit((unsigned char)name[i]))
-            return false;
-    if (name[i++] != 'Z')
-        return false;
-    return name[i] == '\0';
-}
-
-int checkpoint_machine_sweep_others(void) {
-    if (!g_machine_dir)
-        return -1;
-    // `want` is built from id+created; if the caller used _set_dir only
-    // those are NULL and the sweep has nothing meaningful to compare
-    // against.  Skip rather than dereference NULL via snprintf.
-    if (!g_machine_id || !g_machine_created)
-        return 0;
-
-    const char *root = machine_root();
-    DIR *dir = opendir(root);
-    if (!dir) {
-        // Nothing to sweep — root may not exist yet.
-        return 0;
-    }
-    char want[512];
-    int wn = snprintf(want, sizeof(want), "%s-%s", g_machine_id, g_machine_created);
-    if (wn < 0 || (size_t)wn >= sizeof(want)) {
-        // Truncated comparison key would mis-match against current dir name
-        // and sweep our own state.  Bail out rather than risk that.
-        closedir(dir);
-        return -1;
-    }
-
-    // Best effort: every entry is tried, and a failure is reported at the end.
-    bool failed = false;
-    struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL) {
-        const char *name = entry->d_name;
-        if (!name || strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
-            continue;
-        if (strcmp(name, want) == 0)
-            continue; // current machine dir; keep
-        // Only entries that LOOK like a machine directory are swept.
-        //
-        // This used to rm_tree or unlink every entry whose name was not
-        // exactly `want`, including plain files at the top level.  The root is
-        // configurable (checkpoint_machine_set_root, a headless
-        // --checkpoint-dir, a shared test directory), so pointing it at a
-        // directory containing anything else lost all of it, silently, behind
-        // one level-2 log line per entry.  The code already recognised the
-        // danger -- it bails above rather than risk sweeping its own dir on a
-        // truncated key -- and this extends that caution to everything else.
-        if (!is_machine_dir_name(name)) {
-            LOG(2, "checkpoint_machine: leaving unrecognised entry %s alone", name);
-            continue;
-        }
-        char *child = str_printf("%s/%s", root, name);
-        if (!child)
-            continue;
-        struct stat st;
-        if (lstat(child, &st) == 0 && S_ISDIR(st.st_mode)) {
-            LOG(2, "checkpoint_machine: sweeping orphan dir %s", child);
-            if (rm_tree(child) != 0) {
-                LOG(1, "checkpoint_machine: could not remove all of %s", child);
-                failed = true;
-            }
-        } else if (unlink(child) != 0 && errno != ENOENT) {
-            LOG(1, "checkpoint_machine: could not remove %s (errno=%d)", child, errno);
-            failed = true;
-        }
-        free(child);
-    }
-    closedir(dir);
-
-    // Tmp-file cleanup inside our own dir: any *.tmp left over from a
-    // crashed write is never valid state.
-    DIR *me = opendir(g_machine_dir);
-    if (me) {
-        struct dirent *me_entry;
-        while ((me_entry = readdir(me)) != NULL) {
-            const char *name = me_entry->d_name;
-            if (!name)
-                continue;
-            if (path_has_suffix(name, ".tmp")) {
-                char *p = str_printf("%s/%s", g_machine_dir, name);
-                if (p) {
-                    if (unlink(p) != 0 && errno != ENOENT)
-                        failed = true;
-                    free(p);
-                }
-            }
-        }
-        closedir(me);
-    }
-    return failed ? -1 : 0;
+static void manifest_image(struct object *node, image_t *img, void *ud) {
+    (void)node;
+    manifest_images_t *m = ud;
+    if (!m->buf)
+        return;
+    char *base_esc = json_escape_dup(img->filename ? img->filename : "");
+    char *inst_esc = json_escape_dup((img->writable && img->instance_path) ? img->instance_path : "");
+    char *grown = NULL;
+    if (base_esc && inst_esc)
+        grown =
+            str_printf("%s%s\n    { \"index\": %d, \"base_path\": \"%s\", \"size\": %llu, \"instance_path\": \"%s\" }",
+                       m->buf, m->first ? "" : ",", m->index, base_esc, (unsigned long long)img->raw_size, inst_esc);
+    free(base_esc);
+    free(inst_esc);
+    free(m->buf);
+    m->buf = grown;
+    m->first = false;
+    m->index++;
 }
 
 int checkpoint_machine_write_manifest(const config_t *cfg) {
@@ -289,7 +198,7 @@ int checkpoint_machine_write_manifest(const config_t *cfg) {
     uint32_t ram_bytes = 0;
     if (cfg && cfg->machine && cfg->machine->id) {
         model_id = cfg->machine->id;
-        ram_bytes = cfg->ram_size;
+        ram_bytes = memory_ram_size(cfg->memory_map);
     }
     char *model_esc = json_escape_dup(model_id);
     if (!model_esc) {
@@ -305,33 +214,16 @@ int checkpoint_machine_write_manifest(const config_t *cfg) {
         return -1;
     }
 
-    // Image list, built by appending: at most config_max_images() entries, so the
-    // copying costs nothing, and there is no capacity arithmetic to get
+    // Image list, built by appending: the images the machine's bays hold, so
+    // the copying costs nothing, and there is no capacity arithmetic to get
     // wrong -- the hand-grown buffer this replaces overran on a failed
-    // realloc.  A failure writes no manifest rather than
-    // a truncated one.
-    char *img_buf = gs_strdup("  \"images\": [");
-    bool first = true;
-    int n = config_get_n_images(cfg);
-    for (int i = 0; i < n && img_buf; i++) {
-        const image_t *img = config_get_image(cfg, i);
-        if (!img)
-            continue;
-        char *base_esc = json_escape_dup(img->filename ? img->filename : "");
-        char *inst_esc = json_escape_dup((img->writable && img->instance_path) ? img->instance_path : "");
-        char *grown = NULL;
-        if (base_esc && inst_esc)
-            grown = str_printf(
-                "%s%s\n    { \"index\": %d, \"base_path\": \"%s\", \"size\": %llu, \"instance_path\": \"%s\" }",
-                img_buf, first ? "" : ",", i, base_esc, (unsigned long long)img->raw_size, inst_esc);
-        free(base_esc);
-        free(inst_esc);
-        free(img_buf);
-        img_buf = grown;
-        first = false;
-    }
+    // realloc.  A failure writes no manifest rather than a truncated one.
+    manifest_images_t m = {.buf = gs_strdup("  \"images\": ["), .first = true};
+    if (cfg)
+        image_nodes_each(machine_object(), manifest_image, &m);
+    char *img_buf = m.buf;
     if (img_buf) {
-        char *closed = str_printf("%s%s]\n", img_buf, first ? "" : "\n  ");
+        char *closed = str_printf("%s%s]\n", img_buf, m.first ? "" : "\n  ");
         free(img_buf);
         img_buf = closed;
     }

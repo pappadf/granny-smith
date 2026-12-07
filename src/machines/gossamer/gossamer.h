@@ -49,6 +49,7 @@
 #include "machine_profile.h"
 #include "memory.h"
 #include "pci.h"
+#include "ppc_build.h"
 #include "swim3.h"
 #include "swim3_dbdma.h"
 #include "system_internal.h"
@@ -169,6 +170,8 @@ typedef struct gossamer_board_desc {
 #define GOS_DIMMS       3 // three 168-pin SDRAM DIMM slots
 #define GOS_MEM_BANKS   8 // Grackle's eight chip-select banks
 
+// machine.board.grackle (grackle.c): its block is the register file, the
+// CONFIG_ADDR latch and its device-0 header's configuration bytes.
 typedef struct gos_grackle {
     uint8_t cfg[GOS_GRACKLE_CFG];
     uint32_t cfg_addr; // CONFIG_ADDR latch (little-endian value)
@@ -178,11 +181,23 @@ typedef struct gos_grackle {
     // SPD bytes, and the decode follows the registers (grackle.c).
     uint32_t bank_size[GOS_MEM_BANKS];
     uint32_t bank_host_off[GOS_MEM_BANKS];
+    pci_device_t dev; // Grackle's own header at device 0
+    pci_bus_t *bus; // the PCI bus it bridges to (its slots' cards on it)
+
+    // --- As built ----------------------------------------------------------
+    memory_map_t *map; // the DRAM it decodes
+    struct ppc *cpu; // the processor on its 60x bus (log annotations)
+    memory_interface_t cfg_addr_if; // $FEC00000
+    memory_interface_t cfg_data_if; // $FEE00000
+    memory_interface_t intack_if; // $FEF00000
 } gos_grackle_t;
 
-// One DIMM as its SPD EEPROM describes it (gossamer_i2c.c builds the
-// bytes from this).
+// One DIMM: its SPD EEPROM (machine.board.grackle.heathrow.cuda.i2c.spd[k],
+// whose block is the bytes) and the geometry gossamer_i2c.c builds them
+// from.
+#define GOS_SPD_SIZE 256
 typedef struct gos_dimm {
+    uint8_t spd[GOS_SPD_SIZE]; // first: the node's block (7-bit $50-$52)
     uint32_t side_bytes; // bytes per side (0 = slot empty)
     uint8_t sides; // 1 or 2 module banks
     uint8_t rows, cols; // address bits
@@ -191,6 +206,8 @@ typedef struct gos_dimm {
 // === Heathrow state (heathrow.c) ============================================
 #define GOS_NVRAM_SIZE 0x2000u // 8 KB, byte n at +$60000 + 16n
 
+// machine.board.grackle.heathrow: its block is the registers up to `nvram`
+// and its PCI header's configuration bytes.
 typedef struct gos_heathrow {
     // Interrupt controller, two banks (index 0 = sources 0-31 at +$20..
     // +$2C, index 1 = sources 32-63 at +$10..+$1C).  Per bank: Events
@@ -209,96 +226,140 @@ typedef struct gos_heathrow {
     uint32_t mbcr; // +$34 media-bay control / ID register
     uint32_t fcr; // +$38 Feature Control Register
     uint32_t aux; // +$3C aux control register
-    uint8_t nvram[GOS_NVRAM_SIZE];
+    // The 8 KB store behind +$60000: its nvram child's (heathrow.nvram), a
+    // block of its own.
+    uint8_t *nvram;
+    pci_device_t dev; // Heathrow's header at device $10
+
+    // --- As built: outside the block ---------------------------------------
+    struct ppc *cpu; // whose external interrupt it drives
+    memory_map_t *map; // the RAM its DMA masters reach
+    uint32_t ram_size;
+    // Its cells (typed pointers to its children): the PowerPC core's
+    // low-speed chips the root moves under it, the DBDMA engine, the
+    // SuperDrive and its SWIM3 with its channel-1 port, the MESH bus, the
+    // Screamer cell, the ATA cells, the BMAC, and the I2C bus behind Cuda.
+    ppc_core_t core;
+    struct dbdma *dbdma;
+    struct floppy *floppy;
+    struct gos_fdc *fdc;
+    struct scsi *scsi;
+    struct mesh *mesh;
+    struct gos_screamer *screamer;
+    struct gos_ata *ata;
+    struct bmac *bmac;
+    struct gos_i2c *i2c;
+    escc_dbdma_t escc_dma; // the ESCC's four DBDMA ports (runtime/escc_dbdma.c; wired in connect)
+    // Its byte decode: the range table bound to its VIA and SCC.  Host
+    // pointers, never checkpointed.
+    board_io_t io;
+    memory_interface_t interface; // BAR0 backing
 } gos_heathrow_t;
 
 // === I2C devices behind Cuda (gossamer_i2c.c) ===============================
-#define GOS_SPD_SIZE   256
 #define GOS_PERCH_SIZE 256
+// i2c.personality_id: the PERCH card's ID EEPROM (7-bit $53).
+typedef struct gos_perch {
+    uint8_t rom[GOS_PERCH_SIZE];
+    bool present;
+} gos_perch_t;
+// i2c.audio_processor: the TDA7433's registers (8-bit $8A), see
+// gos_tda7433_gains.
+typedef struct gos_tda7433 {
+    uint8_t reg[8];
+} gos_tda7433_t;
+// machine.board.grackle.heathrow.cuda.i2c: the bus's byte pointer (its
+// block) and the devices on it (its children).
 typedef struct gos_i2c {
-    uint8_t spd[GOS_DIMMS][GOS_SPD_SIZE]; // 7-bit $50-$52
-    uint8_t perch[GOS_PERCH_SIZE]; // 7-bit $53
-    bool perch_present;
-    uint8_t tda7433[8]; // the TDA7433 audio processor's registers (8-bit $8A): see gos_tda7433_gains
     uint8_t ptr; // current EEPROM byte pointer (last subaddress)
+    gos_dimm_t *dimm[GOS_DIMMS];
+    gos_perch_t *perch;
+    gos_tda7433_t *tda7433;
 } gos_i2c_t;
+// The bus as the build engine makes it (machine_build.h), with its devices.
+extern const struct object_build_ops gos_i2c_build_ops; // an i2c_bus_class object
 
-// === Family state ===========================================================
+// === The cells behind Heathrow ===============================================
+
+// machine.board.grackle.heathrow.sound: the DAVbus sound cell at +$14000,
+// Screamer variant, output on DBDMA channel 8: the register block is the
+// node's block, the host is wiring.
+typedef struct gos_screamer {
+    davbus_host_t host; // first: its events' source is the cell's object
+    davbus_t regs;
+} gos_screamer_t;
+
+// machine.board.grackle.heathrow.floppy.fdc: the shared SWIM3 model and its
+// DBDMA channel-1 port (runtime/swim3_dbdma.c; the ring is checkpointed, the
+// wiring is not).
+typedef struct gos_fdc {
+    swim3_t chip;
+    swim3_dbdma_t port;
+} gos_fdc_t;
+
 // Callback context of one ATA cell (IRQ, DMA kick, the dma_pump event's
-// source): names its machine and cell.  Owned by the machine's state, so two
-// Gossamer machines alive at once (a restore) each wire their own.
+// source): names its ATA object and its cell.
+struct gos_ata;
 typedef struct gos_ata_ctx {
-    struct config *cfg;
+    struct gos_ata *ata;
+    sched_event_t ev_dma_pump; // its event types (scheduler handles)
     int cell;
 } gos_ata_ctx_t;
 
-typedef struct gossamer_state {
-    gos_grackle_t grackle;
-    gos_heathrow_t hr;
-    gos_i2c_t i2c;
-    gos_dimm_t dimm[GOS_DIMMS];
-    struct pci_bus *bus; // the one Grackle PCI bus
-    pci_device_t grackle_dev; // Grackle's own header at device 0
-    pci_device_t heathrow_dev; // Heathrow's header at device $10
-    struct cuda *cuda;
-    struct dbdma *dbdma; // 13 channel blocks (Heathrow +$8000)
-    struct mesh *mesh; // internal SCSI (core/peripherals/scsi_mesh.c)
-    // The DAVbus sound cell at +$14000, Screamer variant, output on DBDMA
-    // channel 8: the register block is checkpointed, the host is wiring.
-    davbus_t screamer;
-    davbus_host_t screamer_host;
-    // The floppy: the shared SWIM3 model and its DBDMA channel-1 port
-    // (runtime/swim3_dbdma.c; the ring is checkpointed, the wiring is not).
-    swim3_t swim3;
-    swim3_dbdma_t fdport;
-    escc_dbdma_t escc_dma; // the ESCC's four DBDMA ports (runtime/escc_dbdma.c; rebuilt at init)
-    // The two ATA cells (+$20000, +$21000) and the SCSI bus that carries
-    // their ATAPI CD-ROMs (machine.atapi): gossamer_ata.c.
+// machine.board.grackle.heathrow.ata: the two ATA cells (+$20000, +$21000)
+// and the SCSI bus that carries their ATAPI CD-ROMs (its child `atapi`):
+// gossamer_ata.c.  Its block is the ATAPI bus and both channels.
+typedef struct gos_ata {
+    struct config *cfg; // the machine whose media its bays hold
     ata_channel_t ata[2];
     gos_ata_ctx_t ata_ctx[2];
     struct scsi *atapi;
-    bool ata_ready;
-    struct object *ata_object; // machine.ata
-    struct object *ata_channels_object; // machine.ata.channel
-    struct object *ata_channel_objects[2]; // machine.ata.channel[c]
-    struct object *ata_channel_devices_objects[2]; // machine.ata.channel[c].device
+    gos_heathrow_t *hr; // where its interrupts land: wired in connect
+    struct dbdma *dbdma; // Heathrow's DBDMA engine (channels 11 and 12): wired in connect
+    const uint32_t *fcr; // Heathrow's Feature Control Register: wired in connect
+    struct object *ata_channels_object; // ata.channel
+    struct object *ata_channel_objects[2]; // ata.channel[c]
+    struct object *ata_channel_devices_objects[2]; // ata.channel[c].device
     struct object *ata_device_objects[4]; // ata.channel[c].device[d], by U = c * 2 + d
-    struct object *ata_image_objects[4]; // ata.channel[c].device[d].image, by U
     image_node_t ata_nodes[4]; // both nodes' data: the config and U (image_class.h)
-    // The Ethernet cell at +$11000 (gossamer_bmac.c).
-    struct bmac *bmac;
-    struct object *bmac_object; // machine.bmac
-    struct object *grackle_object; // machine.grackle
-    struct object *hr_object; // machine.heathrow (the interrupt controller)
-    struct object *nvram_object; // machine.nvram
-    struct object *board_object; // machine.board (Grackle + board register)
+} gos_ata_t;
+// The cells as the build engine makes them (machine_build.h).
+extern const class_desc_t gos_ata_class;
 
-    memory_interface_t cfg_addr_if; // $FEC00000
-    memory_interface_t cfg_data_if; // $FEE00000
-    memory_interface_t intack_if; // $FEF00000
+// === The board ==============================================================
+
+// machine.board: the $FF000000 board-register page (the board-ID halfword),
+// the ROM windows, and typed pointers to its chips.
+typedef struct gos_board {
+    const gossamer_board_desc_t *desc;
+    config_t *cfg; // the machine the board is (its frame tick's way back)
+    gos_grackle_t *grackle; // machine.board.grackle
+    gos_heathrow_t *hr; // machine.board.grackle.heathrow
     memory_interface_t board_if; // $FF000000 bank-1 page
-    memory_interface_t heathrow_if; // BAR0 backing
-    // Heathrow's byte decode (heathrow.c): its range table bound to this
-    // machine's VIA and SCC.  Host pointers, rebuilt at init, never
-    // checkpointed.
-    board_io_t hr_io;
-} gossamer_state_t;
-
-static inline gossamer_state_t *gos_st(config_t *cfg) {
-    return (gossamer_state_t *)cfg->machine_context;
-}
+} gos_board_t;
 
 static inline const gossamer_board_desc_t *gos_board(config_t *cfg) {
     return (const gossamer_board_desc_t *)cfg->machine->board;
 }
 
+// The board, for what is handed the machine (the island's rows): the machine's
+// `board` child.
+gos_board_t *gos_board_of(config_t *cfg);
+
 // === gossamer.c =============================================================
 
-extern const machine_substrate_t gossamer_substrate;
+extern const struct object_build_ops gossamer_family;
+
+// The configuration's records in Heathrow's NVRAM, written by its construct
+// over the factory store `nv` (config_seed.h).
+struct machine_build_params;
+void gos_nvram_seed(uint8_t *nv, const struct machine_build_params *p);
 extern const storage_bus_decl_t gossamer_storage[];
 extern const storage_device_decl_t gossamer_default_storage[];
 extern const builtin_video_desc_t gossamer_builtin_video;
 extern const pci_slot_decl_t gossamer_pci_slots[];
+// The object that decodes the family's one PCI bus (hw_profile_t.pci_bus_places).
+extern const char *const gossamer_pci_bus_places[];
 // Shared by pmg3dt and pmg3mt (gossamer.c): the DIMM totals and the
 // Whisper card's ID EEPROM.
 extern const uint32_t gossamer_ram_options_kb[];
@@ -311,39 +372,44 @@ int gos_dbdma_source(int chan);
 
 // === grackle.c ==============================================================
 
-// Build the bridge: config ports, the PCI bus, Grackle's own header at
-// device 0, the PCI memory/I/O windows, the board-register page.  Requires
-// cfg->pci.
-void gos_grackle_init(config_t *cfg);
-void gos_grackle_reset(config_t *cfg); // power-on register file (DIMM inventory survives)
-void gos_grackle_remap(config_t *cfg); // rebuild the RAM decode from the bank registers
-uint16_t gos_board_id(config_t *cfg); // the $FF000004 halfword
+// Grackle as the build engine makes it (machine_build.h): machine.board.grackle,
+// with Heathrow and its slots as its children.  Its construct builds the
+// bridge: config ports, the PCI bus, Grackle's own header at device 0, the
+// PCI memory/I/O windows and the bank inventory from the DIMMs, with the
+// cards of its slots on its bus; its connect seats Heathrow there.
+extern const class_desc_t gos_grackle_class;
+void gos_grackle_reset(gos_grackle_t *g); // power-on register file (DIMM inventory survives)
 
 // === heathrow.c =============================================================
 
-void gos_heathrow_init(config_t *cfg); // power-on registers (NVRAM survives)
-void gos_heathrow_pci_attach(config_t *cfg); // header + BAR0 backing at device $10
-void gos_grackle_attach_objects(config_t *cfg);
-void gos_grackle_detach_objects(config_t *cfg);
-void gos_heathrow_attach_objects(config_t *cfg);
-void gos_heathrow_detach_objects(config_t *cfg);
+// Heathrow as the build engine makes it (machine_build.h), with its NVRAM and
+// its cells.
+extern const class_desc_t gos_heathrow_class;
+void gos_heathrow_reset(gos_heathrow_t *hr); // power-on registers (NVRAM survives)
+// Seat its header and BAR0 backing at device $10 on Grackle's bus (Grackle's
+// connect).
+void gos_heathrow_pci_attach(gos_heathrow_t *hr, struct pci_bus *bus);
+// Hand Heathrow the PowerPC core's low-speed cells the root moved under it:
+// its VIA and SCC island rows, the ESCC's DBDMA ports (the root's connect).
+void gos_heathrow_take_core(gos_heathrow_t *hr, const ppc_core_t *core, const char *model);
 // Level of interrupt source n (0-63): updates Levels, edge-latches into
 // Events, recomputes the CPU line.
-void gos_set_source(config_t *cfg, int n, bool level);
-void gos_recompute_irq(config_t *cfg);
-void gos_scc_dma_init(config_t *cfg); // the ESCC's four DBDMA ports
-void gos_nvram_clear(config_t *cfg);
+void gos_set_source(gos_heathrow_t *hr, int n, bool level);
+void gos_recompute_irq(gos_heathrow_t *hr);
+// The receivers of VIA1's and the SCC's interrupt lines (their context
+// Heathrow).
+void gos_heathrow_via1_irq(void *hr, bool active);
+void gos_heathrow_scc_irq(void *hr, bool active);
 
 // === gossamer_i2c.c =========================================================
 
-// Carve the profile's RAM size into DIMMs and build their SPD bytes, and
-// the PERCH EEPROM image.
-void gos_i2c_init(config_t *cfg);
-// The Cuda I2C transaction hooks (cuda_attach_i2c).
+// The Cuda I2C transaction hooks (cuda_connect_i2c), on the bus (a
+// gos_i2c_t).
 int gos_i2c_read(void *ctx, uint8_t addr8, bool has_sub, uint8_t sub, uint8_t *out, int max);
 bool gos_i2c_write(void *ctx, uint8_t addr8, const uint8_t *data, int len);
 // The TDA7433's volume and front attenuators as the stage after the codec
-// (davbus_host_t.post_gains): applied to the codec's output gains and mute.
+// (davbus_host_t.post_gains, on a gos_tda7433_t): applied to the codec's
+// output gains and mute.
 void gos_tda7433_gains(void *ctx, uint32_t *gl_x65536, uint32_t *gr_x65536, bool *mute);
 
 // === gossamer_ata.c =========================================================
@@ -351,53 +417,38 @@ void gos_tda7433_gains(void *ctx, uint32_t *gl_x65536, uint32_t *gr_x65536, bool
 #define GOS_HR_ATA0    0x20000u // cell 0; cell 1 follows at +$1000
 #define GOS_HR_ATA_END 0x22000u
 
-// gossamer_bmac.c — the Ethernet cell
-void gos_bmac_init(config_t *cfg);
-// Load the cell over one as built (gos_bmac_checkpoint_save's block).
-void gos_bmac_load(config_t *cfg, checkpoint_t *cp); // the cell, its IRQ and DBDMA ports 2/3
-void gos_bmac_reset(config_t *cfg);
-void gos_bmac_teardown(config_t *cfg);
-void gos_bmac_checkpoint_save(config_t *cfg, checkpoint_t *cp);
-void gos_bmac_fcr_changed(config_t *cfg, uint32_t old, uint32_t fcr);
-void gos_bmac_attach_objects(config_t *cfg);
-void gos_bmac_detach_objects(config_t *cfg);
-uint8_t gos_bmac_read8(config_t *cfg, uint32_t off);
-void gos_bmac_write8(config_t *cfg, uint32_t off, uint8_t value);
-uint16_t gos_bmac_read16(config_t *cfg, uint32_t off);
-void gos_bmac_write16(config_t *cfg, uint32_t off, uint16_t value);
-uint32_t gos_bmac_read32(config_t *cfg, uint32_t off);
+// gossamer_bmac.c — the Ethernet cell, as the build engine makes it
+// (machine.board.grackle.heathrow.ethernet; its block is the cell's).
+struct bmac;
+extern const class_desc_t gos_bmac_class;
+// Its IRQ into Heathrow and DBDMA ports 2/3 (Heathrow's connect).
+void gos_bmac_connect(gos_heathrow_t *hr);
+void gos_bmac_fcr_changed(struct bmac *b, uint32_t old, uint32_t fcr);
+uint8_t gos_bmac_read8(struct bmac *b, uint32_t off);
+void gos_bmac_write8(struct bmac *b, uint32_t off, uint8_t value);
+uint16_t gos_bmac_read16(struct bmac *b, uint32_t off);
+void gos_bmac_write16(struct bmac *b, uint32_t off, uint16_t value);
+uint32_t gos_bmac_read32(struct bmac *b, uint32_t off);
 // The BMAC cycles as inspections (memory_interface_t.peek_*): no read-to-clear.
-uint8_t gos_bmac_peek8(config_t *cfg, uint32_t off);
-uint16_t gos_bmac_peek16(config_t *cfg, uint32_t off);
-uint32_t gos_bmac_peek32(config_t *cfg, uint32_t off);
-void gos_bmac_write32(config_t *cfg, uint32_t off, uint32_t value);
+uint8_t gos_bmac_peek8(struct bmac *b, uint32_t off);
+uint16_t gos_bmac_peek16(struct bmac *b, uint32_t off);
+uint32_t gos_bmac_peek32(struct bmac *b, uint32_t off);
+void gos_bmac_write32(struct bmac *b, uint32_t off, uint32_t value);
 
-void gos_ata_init(config_t *cfg);
-// Load the cells over the ones built (gos_ata_checkpoint_save's block).
-void gos_ata_load(config_t *cfg, checkpoint_t *cp); // channels, ATAPI bus, DBDMA ports
-void gos_ata_reset(config_t *cfg);
-void gos_ata_teardown(config_t *cfg);
-void gos_ata_checkpoint_save(config_t *cfg, checkpoint_t *cp);
-void gos_ata_fcr_changed(config_t *cfg, uint32_t old, uint32_t fcr);
-void gos_ata_attach_objects(config_t *cfg);
-void gos_ata_detach_objects(config_t *cfg);
-uint8_t gos_ata_read8(config_t *cfg, uint32_t off);
-void gos_ata_write8(config_t *cfg, uint32_t off, uint8_t value);
-uint16_t gos_ata_read16(config_t *cfg, uint32_t off);
-void gos_ata_write16(config_t *cfg, uint32_t off, uint16_t value);
-uint32_t gos_ata_read32(config_t *cfg, uint32_t off);
-void gos_ata_write32(config_t *cfg, uint32_t off, uint32_t value);
+// The cells' DBDMA ports, Heathrow's interrupts and its FCR, then the cells
+// follow it (Heathrow's connect).
+void gos_ata_connect(gos_heathrow_t *hr);
+void gos_ata_reset(gos_ata_t *a);
+void gos_ata_fcr_changed(gos_ata_t *a, uint32_t old, uint32_t fcr);
+uint8_t gos_ata_read8(gos_ata_t *a, uint32_t off);
+void gos_ata_write8(gos_ata_t *a, uint32_t off, uint8_t value);
+uint16_t gos_ata_read16(gos_ata_t *a, uint32_t off);
+void gos_ata_write16(gos_ata_t *a, uint32_t off, uint16_t value);
+uint32_t gos_ata_read32(gos_ata_t *a, uint32_t off);
+void gos_ata_write32(gos_ata_t *a, uint32_t off, uint32_t value);
 // The same reads without their side effects (an inspection; see ata_peek).
-uint8_t gos_ata_peek8(config_t *cfg, uint32_t off);
-uint16_t gos_ata_peek16(config_t *cfg, uint32_t off);
-uint32_t gos_ata_peek32(config_t *cfg, uint32_t off);
-// The substrate's media hooks: the standard floppy/SCSI set plus the ATA units.
-int gos_media_attach(config_t *cfg, const media_slot_t *slot);
-bool gos_media_present(config_t *cfg, media_bus_t bus, int unit);
-int gos_media_eject(config_t *cfg, media_bus_t bus, int unit);
-struct image *gos_media_image(config_t *cfg, media_bus_t bus, int unit);
-
-// === swim3 glue (gossamer.c) ================================================
-void gos_swim3_bind(config_t *cfg);
+uint8_t gos_ata_peek8(gos_ata_t *a, uint32_t off);
+uint16_t gos_ata_peek16(gos_ata_t *a, uint32_t off);
+uint32_t gos_ata_peek32(gos_ata_t *a, uint32_t off);
 
 #endif // GS_MACHINES_GOSSAMER_H

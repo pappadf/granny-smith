@@ -112,11 +112,11 @@ local function nt_install()
     -- fast/wide controller (boot.of's /bandit/53c825@11/sd@0,0), the disk at
     -- id 0 on the second (bootdisk.of's /bandit/53c825@12/sd@0,0), the
     -- floppy write-locked in the internal drive.
-    machine.scsi.bus.attach_cdrom(nt_cd, 0)
-    machine.scsi2.bus.attach_hd(nt_disk, 0)
+    machine.board.pci_bridge[0].scsi[0].bus.attach_cdrom(nt_cd, 0)
+    machine.board.pci_bridge[0].scsi[1].bus.attach_hd(nt_disk, 0)
     machine.board.pci_bridge[0].gc.floppy.drive[0].insert(nt_floppy)
-    assert(machine.scsi.bus.device[0].type == "cdrom", "the NT CD is not at id 0 on the first controller")
-    assert(machine.scsi2.bus.device[0].type == "hd", "the install disk is not at id 0 on the second controller")
+    assert(machine.board.pci_bridge[0].scsi[0].bus.device[0].type == "cd", "the NT CD is not at id 0 on the first controller")
+    assert(machine.board.pci_bridge[0].scsi[1].bus.device[0].type == "hd", "the install disk is not at id 0 on the second controller")
     assert(machine.board.pci_bridge[0].gc.floppy.drive[0].present, "the boot floppy is not in the drive")
 
     -- N2 — the firmware as the factory left it: nothing to configure.
@@ -276,7 +276,7 @@ local function nt_install()
     -- NT_EXPORT=<path> keeps the installed disk: base image plus this row's
     -- delta, flattened to a new file (export refuses to overwrite one).
     if nt_export ~= "" then
-        machine.scsi2.bus.device[0].image.export(nt_export)
+        machine.board.pci_bridge[0].scsi[1].bus.device[0].image.export(nt_export)
         echo("the installed disk is at " .. tostring(nt_export))
     end
     return 1

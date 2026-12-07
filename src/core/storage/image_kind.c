@@ -10,14 +10,18 @@
 #include "checkpoint_machine.h"
 #include "image.h"
 #include "image_internal.h"
+#include "image_wrap.h"
 #include "log.h"
 #include "platform_hooks.h"
 #include "source.h"
+#include "status.h"
+#include "storage.h"
 #include "storage_util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 LOG_USE_CATEGORY_NAME("image");
 
@@ -141,31 +145,6 @@ static void set_err(char *err, size_t cap, const char *fmt, const char *path) {
         snprintf(err, cap, fmt, path ? path : "");
 }
 
-static image_ejected_lookup_fn g_ejected_lookup;
-
-void image_kind_set_ejected_lookup(image_ejected_lookup_fn fn) {
-    g_ejected_lookup = fn;
-}
-
-// An ejected disk of the source `path` opens, held as `kind`, continued at
-// its current state; NULL when there is none (or it will not reopen).
-static image_t *open_ejected(const char *path, image_kind_t kind, image_geometry_t geom) {
-    if (!g_ejected_lookup)
-        return NULL;
-    source_t *s = source_open_path(path, GS_FORK_DATA, NULL);
-    if (!s)
-        return NULL;
-    char *instance = g_ejected_lookup(source_key(s), kind);
-    source_release(s);
-    if (!instance)
-        return NULL;
-    image_t *img = image_resume_with_geometry(path, instance, geom);
-    if (!img)
-        LOG(0, "'%s': the delta it was ejected with (%s) will not reopen; opening it afresh", path, instance);
-    free(instance);
-    return img;
-}
-
 image_t *image_open_kind(const char *path, const image_open_opts_t *o, char *err, size_t err_cap) {
     set_err(err, err_cap, "%s", "");
     if (!o || !path || !*path) {
@@ -180,10 +159,7 @@ image_t *image_open_kind(const char *path, const image_open_opts_t *o, char *err
     if (!writable)
         img = image_open_readonly_with_geometry(path, geom);
     else if (o->instance && *o->instance)
-        img = o->resume ? image_resume_with_geometry(path, o->instance, geom)
-                        : image_open_with_geometry(path, o->instance, geom);
-    else if (!o->delta_dir && (img = open_ejected(path, o->kind, geom)) != NULL)
-        ; // the disk as it was ejected
+        img = image_open_with_geometry(path, o->instance, geom);
     else
         img = image_create_with_geometry(path, o->delta_dir ? o->delta_dir : image_delta_dir(path), geom);
     if (!img) {
@@ -210,5 +186,152 @@ image_t *image_create_blank_kind(image_kind_t kind, uint64_t blocks, const char 
     image_t *img = image_create_blank(blocks, kind_desc(kind)->geom, image_delta_dir(NULL), instance);
     if (img)
         img->kind = kind;
+    return img;
+}
+
+// === A medium from its parameters ==========================================
+
+// An image with no base, of the medium's geometry: over its existing
+// `instance`, or a fresh one in `delta_dir`.  It keeps the medium's name as
+// a hint (what it is shown as) and whether it is writable.
+static image_t *blank_of(const image_medium_t *m, const char *instance, const char *delta_dir) {
+    image_t *img = image_create_blank(m->sectors, (image_geometry_t){.tag_bytes = m->tag_bytes}, delta_dir, instance);
+    if (!img)
+        return NULL;
+    img->units_in_file = m->units_in_file;
+    img->writable = m->writable; // a blank is never on the open-writable list
+    // Rebuilt without its base, it continues that source: its delta is the
+    // whole disk (image_medium_t.whole)
+    if (m->key && *m->key) {
+        img->source_key = strdup(m->key);
+        if (!img->source_key) {
+            image_close(img);
+            return NULL;
+        }
+        img->whole_in_delta = true;
+    }
+    if (m->name && *m->name) {
+        img->filename = strdup(m->name);
+        if (!img->filename) {
+            image_close(img);
+            return NULL;
+        }
+    }
+    return img;
+}
+
+// Close an image just made and remove its fresh delta and journal.
+static void discard(image_t *img) {
+    char *delta = img->writable && img->delta_path ? strdup(img->delta_path) : NULL;
+    char *journal = img->writable && img->journal_path ? strdup(img->journal_path) : NULL;
+    image_close(img);
+    if (delta)
+        unlink(delta);
+    if (journal)
+        unlink(journal);
+    free(delta);
+    free(journal);
+}
+
+// Whether an opened image has the geometry the medium records.
+static bool same_geometry(const image_t *img, const image_medium_t *m) {
+    return img->raw_size / STORAGE_BLOCK_SIZE == m->sectors && img->tag_bytes == m->tag_bytes;
+}
+
+image_t *image_medium_open(const image_medium_t *m, image_medium_how_t how, const char *delta_dir, bool *from_base,
+                           char *err, size_t err_cap) {
+    set_err(err, err_cap, "%s", "");
+    if (from_base)
+        *from_base = false;
+    const char *what = m->name && *m->name ? m->name : "a blank disk";
+    if (m->kind >= IMAGE_KIND_COUNT || m->sectors == 0) {
+        set_err(err, err_cap, "%s is not a medium this build knows", what);
+        return NULL;
+    }
+    image_geometry_t geom = kind_desc((image_kind_t)m->kind)->geom;
+    // A disk whose delta is all of it never asks for its base
+    bool has_base = m->key && *m->key && m->name && *m->name && !m->whole;
+    image_t *img = NULL;
+    if (how == IMAGE_MEDIUM_FRESH) {
+        // The base when it is still the same source and geometry (its blocks
+        // then stay out of the new delta), else no base at all: the caller
+        // fills the image, so the file is never needed.
+        if (has_base) {
+            img = m->writable ? image_create_with_geometry(m->name, delta_dir, geom)
+                              : image_open_readonly_with_geometry(m->name, geom);
+            if (img && (!img->source_key || !source_key_same_source(m->key, img->source_key) || img->wrap_prefix ||
+                        !same_geometry(img, m))) {
+                LOG(1, "'%s' is no longer the disk the checkpoint was saved from; rebuilding it from the checkpoint",
+                    m->name);
+                discard(img);
+                img = NULL;
+            }
+            if (img && from_base)
+                *from_base = true;
+        }
+        if (!img)
+            img = blank_of(m, NULL, delta_dir);
+        if (!img) {
+            set_err(err, err_cap, "cannot build %s again", what);
+            return NULL;
+        }
+    } else if (has_base) {
+        if (!m->writable)
+            img = image_open_readonly_with_geometry(m->name, geom);
+        else if (m->instance && *m->instance)
+            img = how == IMAGE_MEDIUM_RESUME ? image_resume_with_geometry(m->name, m->instance, geom)
+                                             : image_open_with_geometry(m->name, m->instance, geom);
+        if (!img) {
+            set_err(err, err_cap, "cannot open '%s' again", m->name);
+            return NULL;
+        }
+        if (!img->source_key || !source_key_same_source(m->key, img->source_key)) {
+            if (err && err_cap)
+                snprintf(err, err_cap, "%s is not the image it was (it was %s, it is now %s)", m->name, m->key,
+                         img->source_key ? img->source_key : "?");
+            image_close(img);
+            return NULL;
+        }
+    } else if (m->instance && *m->instance) {
+        img = blank_of(m, m->instance, NULL);
+        if (!img) {
+            set_err(err, err_cap, "cannot open the delta of %s again", what);
+            return NULL;
+        }
+    } else {
+        set_err(err, err_cap, "%s has neither a base nor a delta to open", what);
+        return NULL;
+    }
+    if (!same_geometry(img, m)) {
+        if (err && err_cap)
+            snprintf(err, err_cap, "%s is %llu sectors of %u tag bytes, not the %llu of %u it was", what,
+                     (unsigned long long)(img->raw_size / STORAGE_BLOCK_SIZE), img->tag_bytes,
+                     (unsigned long long)m->sectors, m->tag_bytes);
+        image_close(img);
+        return NULL;
+    }
+    // A quick checkpoint's disk is the delta at the commit it recorded: back
+    // to the last commit, which must be that one.
+    if (how == IMAGE_MEDIUM_AT_COMMIT && m->writable) {
+        status_t rc = storage_rollback_to_commit(img->storage);
+        if (rc != STATUS_OK || storage_generation(img->storage) != m->generation) {
+            if (err && err_cap) {
+                if (rc != STATUS_OK)
+                    snprintf(err, err_cap, "the delta of %s cannot be rolled back (%d)", what, rc);
+                else
+                    snprintf(err, err_cap, "the delta of %s is at commit %llu, not the %llu it was saved at", what,
+                             (unsigned long long)storage_generation(img->storage), (unsigned long long)m->generation);
+            }
+            image_close(img);
+            return NULL;
+        }
+    }
+    img->kind = (image_kind_t)m->kind;
+    // The wrapper again, from what the attach found: the disk is not read.
+    if (m->wrap.kind != IMAGE_WRAP_NONE && image_wrap_apply(img, &m->wrap) != 0) {
+        set_err(err, err_cap, "cannot wrap %s again", what);
+        image_close(img);
+        return NULL;
+    }
     return img;
 }

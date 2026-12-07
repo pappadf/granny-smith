@@ -23,16 +23,6 @@
 struct adb;
 struct object;
 
-// The `machine.adb` bus container node (see docs/internals/core/object/object-model.md).
-// Lazily created under machine_object(); keyboard and mouse attach to it as
-// named children. Process-singleton, shared by adb.c (keyboard) and mouse.c.
-struct object *adb_bus_object(void);
-
-// What the node shows in a device list: its label and one-line doc, which
-// follow the active machine because the path does not ("ADB" only on a machine
-// with an ADB bus).  NULL takes the neutral default; the strings are borrowed.
-void adb_bus_describe(const char *label, const char *doc);
-
 // === Type Definitions ===
 
 // Opaque handle for the ADB transceiver + device state machine
@@ -40,8 +30,9 @@ typedef struct adb adb_t;
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
-// Creates and initialises an ADB controller instance, wiring it to VIA1
-adb_t *adb_init(via_t *via, struct scheduler *scheduler);
+// Creates and initialises an ADB controller instance; its connections start
+// unconnected (adb_host_link, adb_int_line, adb_data)
+adb_t *adb_init(struct scheduler *scheduler);
 // Load a saved ADB over one as built (adb_checkpoint's block).
 void adb_load(adb_t *adb, checkpoint_t *checkpoint);
 
@@ -99,7 +90,7 @@ bool adb_keyboard_input_pending(const adb_t *adb);
 //   - data arriving, no earlier than one Talk after the device had it.  A
 //     poll that finds nothing is invisible, and so is the poll's phase, so a
 //     transceiver runs no poll clock: it starts a Talk when a device HAS data
-//     (adb_set_data_hook) and the data arrives when that Talk would have
+//     (adb_data) and the data arrives when that Talk would have
 //     finished on the bus (adb_talk_ns).
 //   - the poll period, as the most often a busy device can report.  While a
 //     device keeps having data, a report reaches the host once a period, and
@@ -138,10 +129,17 @@ static inline uint64_t adb_talk_ns(int data_bytes) {
     return command + ADB_STOP_TO_START_NS + ADB_BIT_NS + (uint64_t)data_bytes * 8 * ADB_BIT_NS + ADB_STOP_BIT_NS;
 }
 
-// Called whenever a device gets new data (a key transition, mouse motion or a
-// button change).  A transceiver outside this file (Egret, Cuda, the IOP)
-// starts its Talk from here.  One hook; NULL removes it.
-void adb_set_data_hook(adb_t *adb, void (*hook)(void *ctx), void *ctx);
+// Fired whenever a device gets new data (a key transition, mouse motion or a
+// button change): a pulse whose receiver, a transceiver outside this file
+// (Egret, Cuda, the IOP), starts its Talk from it.
+pulse_t *adb_data(adb_t *adb);
+
+// The VIA-side transceiver's connections (the II family's ADB transceiver):
+// its link to VIA1's shift register (via_sr_link_t; connected means the
+// transceiver runs the bus itself, unconnected that Egret, Cuda or an IOP
+// does) and its vADBInt output (VIA1 PB3, driven on every phase).
+via_sr_link_t *adb_host_link(adb_t *adb);
+line_t *adb_int_line(adb_t *adb);
 
 // Whether any device has data a Talk R0 would return -- what an auto-poll
 // would find (adb_autopoll_next answers exactly when this is true).
@@ -200,6 +198,11 @@ uint16_t adb_device_mask(const adb_t *adb);
 // out_data must hold 8 bytes, the same contract as adb_iop_transact's.
 bool adb_autopoll_next(adb_t *adb, uint16_t enable_mask, uint8_t *cmd_out, uint8_t *out_data, int *len_out);
 
+// For a dry run (object_build_ops_t.made): the bus node, `adb`, that
+// adb_attach_bus makes under its parent (the emitter).
+struct object_emit;
+void adb_bus_made(struct object_emit *e);
+
 // Put a discrete transceiver in the machine's tree as `name` under `parent`
 // (class adb_transceiver), with its bus `adb` (adb_bus) under it.  Returns
 // the bus: it carries the block, a part keyed by its path.
@@ -209,14 +212,11 @@ struct object *adb_attach_object(adb_t *adb, struct object *parent, const char *
 struct object *adb_attach_bus(adb_t *adb, struct object *parent);
 // Take the bus off its parent before the parent's node goes.
 void adb_detach_bus(adb_t *adb);
-// The bus's node, or NULL when it has none (yet).
-struct object *adb_object(adb_t *adb);
 
 // The ADB transceiver's class (the BBU boards' and the SE/30's
 // machine.adb_transceiver), what a family emits it as
-// (machine_adb_build_ops); the board connects its VIA.
+// (machine_adb_build_ops); the board connects it to VIA1.
 struct class_desc;
 extern const struct class_desc adb_transceiver_class;
-void adb_set_via(adb_t *adb, via_t *via);
 
 #endif // ADB_H

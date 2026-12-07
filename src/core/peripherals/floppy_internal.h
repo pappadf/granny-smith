@@ -13,6 +13,7 @@
 #ifndef FLOPPY_INTERNAL_H
 #define FLOPPY_INTERNAL_H
 
+#include "checkpoint.h"
 #include "floppy.h" // FLOPPY_NUM_DRIVES, FLOPPY_TYPE_*
 #include "floppy_geometry.h" // zone helpers + floppy_media_t (public API)
 #include "image.h"
@@ -73,9 +74,10 @@
 #define IWM_Q7(f)     (((f)->iwm_lines & IWM_LINE_Q7) != 0)
 
 // The drive a drive-enable line reaches: `line` 0 is /ENBL1, 1 is /ENBL2.
-// Normally drive 0 and drive 1, but a board may steer a line elsewhere or to
-// no drive at all (floppy_set_enbl_route): FLOPPY_NO_DRIVE, which every
-// caller treats as a drive select the machine does not cable.
+// Normally drive 0 and drive 1, but a board's drive-select line may steer
+// /ENBL1 to the other drive and /ENBL2 to no drive at all
+// (floppy_drive_sel_in): FLOPPY_NO_DRIVE, which every caller treats as a
+// drive select the machine does not cable.
 #define FLOPPY_NO_DRIVE NUM_DRIVES
 static inline int floppy_enbl_drive(const struct floppy *f, int line);
 
@@ -187,13 +189,14 @@ typedef struct floppy_track {
                // (iwm_track_index); false once the guest writes into it.
                // Plain data: a restore rebuilds draw `draw` from it.
     uint32_t draw; // the weak track's draw: the drive's revolution when it was made
-    uint8_t *data; // pointer to encoded GCR data.  NOT excluded from the
-                   // checkpoint: this field sits inside FLOPPY_CHECKPOINT_SIZE,
-                   // so 320 host pointers are written to every save file and
-                   // replaced on restore from the per-track has_data byte.
+    uint8_t *data; // the encoded GCR bytes, or NULL until the track is touched.
+                   // Never saved: the drive's block carries each track's plain
+                   // fields one by one, and a residue's bytes
 } floppy_track_t;
 
-// Represents a physical floppy drive with head position and motor state
+// Represents a physical floppy drive with head position and motor state.
+// Its object (<floppy>.drive[N]) saves it as its own block: the plain data
+// before `tracks`, then each track's fields (floppy.c).
 typedef struct floppy_drive {
     bool dirtn; // step direction: 0=inward (higher tracks), 1=outward
     bool motoron; // motor signal (active low: true=off, false=on)
@@ -216,6 +219,7 @@ typedef struct floppy_drive {
                          // the draw counter behind weak bits (iwm_track_index)
     floppy_track_t tracks[NUM_SIDES][NUM_TRACKS]; // GCR encoded track data
 } floppy_drive_t;
+CHECKPOINT_PREFIX(floppy_drive_t, tracks);
 
 // ============================================================================
 // Unified Floppy Controller Struct
@@ -231,7 +235,7 @@ typedef struct {
 // Unified floppy disk controller state (IWM or SWIM)
 typedef struct floppy floppy_t;
 struct floppy {
-    // === Plain data (checkpointed via single memcpy) ===
+    // === Plain data: the controller's block (its prefix, up to `drives`) ===
 
     // Controller type (FLOPPY_TYPE_IWM or FLOPPY_TYPE_SWIM)
     floppy_type_t type;
@@ -240,12 +244,6 @@ struct floppy {
     uint8_t iwm_lines; // packed IWM state lines (CA0-Q7)
     uint8_t mode; // IWM mode register
     bool sel; // VIA-driven SEL signal (head select)
-    floppy_drive_t drives[NUM_DRIVES]; // drive state machines
-
-    // SWIM-only fields (unused when type == FLOPPY_TYPE_IWM)
-    int cstin_delay[NUM_DRIVES]; // UNUSED: no insertion delay is modelled.
-                                 // Kept so the checkpoint layout is unchanged;
-                                 // see the /CSTIN case in floppy_disk_status.
 
     // SWIM mode tracking
     bool in_ism_mode; // true = ISM mode active
@@ -289,18 +287,22 @@ struct floppy {
     uint8_t ism_write_id_pos; // ID field bytes captured so far (0-4)
     bool ism_write_id_valid; // ism_write_id is complete and addresses the next data field
 
-    // === Pointers (not checkpointed) ===
+    // === Not the controller's block ===
+
+    // The drive state machines: each is its drive object's block
+    floppy_drive_t drives[NUM_DRIVES];
+
     image_t *disk[NUM_DRIVES]; // disk image pointers
     struct scheduler *scheduler; // scheduler for timed events
-    const image_list_t *images; // the machine's images, which a load's references name
+    sched_event_t ev_motor_spinup, ev_ism_service, ev_step_settle,
+        ev_speed_settle; // its event types (scheduler handles)
 
     // Object-tree binding — lifetime tied to floppy_init / floppy_delete.
     struct object *object; // top-level floppy node
     struct object *controller_object; // floppy.controller node (the register file)
     struct object *drives_object; // floppy.drive collection child
     struct object *drive_objects[NUM_DRIVES]; // per-drive entry objects
-    struct object *image_objects[NUM_DRIVES]; // per-drive image nodes — drive[N].image
-    image_node_t image_nodes[NUM_DRIVES]; // their data: this floppy and the drive (image_class.h)
+    image_node_t image_nodes[NUM_DRIVES]; // each drive as a bay: this floppy and the drive (image_class.h)
     // Per-drive back-link used as instance_data for each drive entry.
     floppy_drive_link_t drive_links[NUM_DRIVES];
     // How many of the controller's NUM_DRIVES the machine has cabled
@@ -314,16 +316,17 @@ struct floppy {
     // single-sided 400K drive); 0 = the drive regulates itself by track zone.
     // Re-sent by the board every VBL, so not checkpointed.
     double pwm_rpm;
-    // The drive each enable line reaches (floppy_enbl_drive): {0, 1} unless
-    // the board steers them.  Re-driven from the board's VIA on a restore,
-    // so not checkpointed.
-    int8_t enbl_route[2];
+    // The board's drive-select line (floppy_drive_sel_in), NULL when the
+    // board does not steer the enables.  A connection, and the level is the
+    // board's state, so nothing here is checkpointed.
+    const line_t *drive_sel;
 };
 
 // See DRIVE_INDEX above.
 static inline int floppy_enbl_drive(const struct floppy *f, int line) {
-    int d = f->enbl_route[line & 1];
-    return (d < 0 || d >= NUM_DRIVES) ? FLOPPY_NO_DRIVE : d;
+    if (!f->drive_sel)
+        return line & 1;
+    return (line & 1) ? FLOPPY_NO_DRIVE : line_get(f->drive_sel) ? 1 : 0;
 }
 
 // The one "no drive" test for a drive select (DRIVE_INDEX, ISM_DRIVE_INDEX):
@@ -340,8 +343,8 @@ static inline image_t *floppy_cabled_disk(const struct floppy *f, int drv) {
     return (drv >= 0 && drv < f->n_drives) ? f->disk[drv] : NULL;
 }
 
-// Size of plain-data portion for checkpointing (excludes pointers at end)
-#define FLOPPY_CHECKPOINT_SIZE offsetof(floppy_t, disk)
+// The controller's block: its plain data, before the drives
+CHECKPOINT_PREFIX(floppy_t, drives);
 
 // ============================================================================
 // Shared Utility Functions (parameterized, no struct dependency)

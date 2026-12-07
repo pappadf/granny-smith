@@ -138,10 +138,6 @@ static bool placeholder_glyph(const iw_font_sel_t *sel, uint8_t code, iw_glyph_t
     return true;
 }
 
-bool iw_font_has_tables(const iw_font_sel_t *sel) {
-    return iw_font_data_lookup(sel, ' ', NULL);
-}
-
 bool iw_font_glyph(const iw_font_sel_t *sel, uint8_t code, iw_glyph_t *out) {
     if (iw_font_data_lookup(sel, code, out))
         return true;

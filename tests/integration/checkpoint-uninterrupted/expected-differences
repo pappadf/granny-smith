@@ -1,25 +1,2 @@
 # Models whose restored run differs from the uninterrupted one on today's
 # structure (see config.mk).  This list must shrink to nothing.
-plus 5000000
-plus 40000000
-se30 5000000
-se30 40000000
-iici 5000000
-iici 40000000
-lcii 5000000
-lcii 40000000
-iifx 5000000
-iifx 40000000
-q700 5000000
-q700 40000000
-q605 5000000
-q605 40000000
-q840av 5000000
-q840av 40000000
-pm7100 5000000
-pm7100 40000000
-pm7500 5000000
-pm7500 40000000
-pmg3dt 5000000
-pmg3dt 40000000
-lisa 40000000

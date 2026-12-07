@@ -58,9 +58,9 @@ typedef struct mmu040_state {
     uint32_t mmusr; // MMU status register (PTEST result)
     bool enabled; // TC.E — translation active
 
-    // Backlink to the bus-side MMU state (physical resolver + SoA fill in
-    // mmu.c).  Set by mmu_attach_mmu040 at machine init; NULL in bare CPU
-    // unit tests and re-established after checkpoint restore.
+    // Backlink to the MMU state the memory map uses (g_mmu: the SoA fill and
+    // TLB tracking in mmu.c), the CPU's as this register file is.  Set by
+    // mmu_attach_mmu040 when the CPU is built; NULL in bare CPU unit tests.
     struct mmu_state *bus;
 } mmu040_state_t;
 

@@ -80,19 +80,20 @@ typedef enum {
 } pro_phase_t;
 
 struct lisa_profile {
-    lisa_profile_bsy_fn bsy_cb;
-    void *bsy_ctx;
+    // BSY out (lisa_profile_bsy): a computed line, `busy`, its receiver told
+    // on every set
+    line_t bsy;
 
     // Scheduler for the deferred read-completion event (NULL in the unit tests,
     // which drive the device API directly and want synchronous completion).
     struct scheduler *sched;
-    const image_list_t *images; // the machine's image list, a load resolves the disk in
+    sched_event_t ev_complete; // its event types (scheduler handles)
 
     // Backing store: the shared base+delta image subsystem, opened with a
     // 532-byte block so each on-disk ProFile block (512 data + 20 inline tag)
     // is one storage block.  The base file is never mutated; writes land in a
-    // per-instance delta.  NULL when no disk is attached.  Owned by the
-    // machine's image table, like every drive's image: detach hands it back.
+    // per-instance delta.  NULL when no disk is attached.  Owned by the bay,
+    // like every drive's image: detach hands it back.
     image_t *image;
     uint32_t nblocks; // disk_size(image) / PRO_DATA: its sectors (each a 532-byte block)
 
@@ -109,13 +110,21 @@ struct lisa_profile {
     uint8_t buf[PRO_RDLEN]; // current transfer buffer (status+block / block / status)
     int buf_len;
     int buf_idx;
+
+    // The BSY line's level, the controller's own (true = busy): saved, and
+    // restored without calling the board
+    bool busy;
 };
 
 // === BSY line ===============================================================
 
 static void pro_set_busy(lisa_profile_t *pf, bool busy) {
-    if (pf->bsy_cb)
-        pf->bsy_cb(pf->bsy_ctx, busy);
+    pf->busy = busy;
+    line_notify(&pf->bsy);
+}
+
+static bool bsy_level(void *drv) {
+    return ((lisa_profile_t *)drv)->busy;
 }
 
 // Deferred read-completion event: the controller has finished fetching the
@@ -273,8 +282,8 @@ void lisa_profile_portb(lisa_profile_t *pf, uint8_t portb) {
             // already fired during the handshake — without which it spins
             // forever (docs/internals/machines/lisa/profile.md).
             pro_enter(pf, PH_READ); // buffer already filled by pro_parse_command
-            remove_event(pf->sched, &pro_complete, pf); // coalesce any prior pending
-            scheduler_new_cpu_event(pf->sched, &pro_complete, pf, 0, PRO_READ_CYCLES, 0);
+            remove_event(pf->sched, pf->ev_complete); // coalesce any prior pending
+            scheduler_new_cpu_event(pf->sched, pf->ev_complete, 0, PRO_READ_CYCLES, 0);
         } else {
             // Every other handshake (state-$01 ready, write command/done): the
             // controller is ready immediately, so raise BSY synchronously.  The
@@ -360,7 +369,7 @@ void lisa_profile_reset(lisa_profile_t *pf) {
     if (!pf)
         return;
     if (pf->sched)
-        remove_event(pf->sched, &pro_complete, pf); // drop any in-flight read completion
+        remove_event(pf->sched, pf->ev_complete); // drop any in-flight read completion
     pro_reset_state(pf);
     LOG(2, "controller reset");
 }
@@ -382,7 +391,7 @@ image_t *lisa_profile_detach(lisa_profile_t *pf) {
     if (!pf || !pf->image)
         return NULL;
     if (pf->sched)
-        remove_event(pf->sched, &pro_complete, pf); // drop any in-flight read completion
+        remove_event(pf->sched, pf->ev_complete); // drop any in-flight read completion
     image_t *img = pf->image;
     pf->image = NULL;
     pf->nblocks = 0;
@@ -390,7 +399,7 @@ image_t *lisa_profile_detach(lisa_profile_t *pf) {
     return img;
 }
 
-// Attach an already-open 532-bytes/block handle (media_attach).  No open-by-path step — geometry is re-derived
+// Attach an already-open 532-bytes/block handle (machine.disk.insert).  No open-by-path step — geometry is re-derived
 // from the handle, so nothing is re-probed (the checkpoint-restore caveat
 // about the ProFile's block size does not apply here).
 bool lisa_profile_attach_image(lisa_profile_t *pf, image_t *img) {
@@ -405,50 +414,96 @@ bool lisa_profile_attach_image(lisa_profile_t *pf, image_t *img) {
 
 // === Lifecycle =============================================================
 
-lisa_profile_t *lisa_profile_init(struct scheduler *scheduler, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx,
-                                  const image_list_t *images) {
+lisa_profile_t *lisa_profile_init(struct scheduler *scheduler) {
     lisa_profile_t *pf = (lisa_profile_t *)calloc(1, sizeof(*pf));
     if (!pf)
         return NULL;
-    pf->bsy_cb = bsy_cb;
-    pf->bsy_ctx = bsy_ctx;
+    pf->bsy = (line_t){.compute = bsy_level, .drv = pf}; // unconnected until the board connects it
     pf->sched = scheduler;
-    pf->images = images;
     pf->phase = PH_IDLE;
     // Register the deferred read-completion event so the scheduler saves/restores
     // a pending completion across checkpoints (mirrors lisa_fdc's "complete").
     if (scheduler)
-        scheduler_new_event_type(scheduler, "lisa_profile", pf, "complete", &pro_complete);
+        pf->ev_complete = scheduler_new_event_type(scheduler, pf, "complete", &pro_complete);
     return pf;
 }
 
-// Load a saved ProFile over one as built: lisa_profile_checkpoint wrote which
-// of the machine's restored images was attached (the images part carries its
-// content, at its 532-byte block: the kind it was saved as).
-void lisa_profile_load(lisa_profile_t *pf, checkpoint_t *cp) {
-    image_t *img = checkpoint_read_image_ref(cp, pf->images, "ProFile", NULL);
-    if (img) {
+line_t *lisa_profile_bsy(lisa_profile_t *pf) {
+    return &pf->bsy;
+}
+
+// The handshake as saved: fixed-width fields, in this order
+// (lisa_profile_checkpoint).
+typedef struct {
+    uint8_t phase, cmd_asserted, state_byte, after_hs, reply, busy;
+    uint8_t cmd[6];
+    int32_t cmd_idx, buf_len, buf_idx;
+} pro_saved_t;
+
+// A restore, before the blocks load: the disk the bay held (its image node's,
+// image_node_ops_t.hold; its content is that node's block, at its 532-byte
+// block: the kind it was saved as).
+void lisa_profile_hold(lisa_profile_t *pf, image_t *img) {
+    if (pf)
         pf->image = img;
-        pf->nblocks = (uint32_t)(disk_size(img) / PRO_DATA);
-        // The handshake is not saved: it starts idle.  A pending completion is
-        // the scheduler's block's, so a load leaves the queue alone.
-        pro_reset_state(pf);
+}
+
+// Load a saved ProFile over one as built: the disk is the one the restore
+// handed it (lisa_profile_hold), then the whole handshake as it was -- a
+// strobed read or write resumes at buf_idx, and a pending completion is the
+// scheduler's block's.  Nothing is reset and the board is not called.
+void lisa_profile_load(lisa_profile_t *pf, checkpoint_t *cp) {
+    image_t *img = pf->image;
+    pf->nblocks = img ? (uint32_t)(disk_size(img) / PRO_DATA) : 0;
+    pro_saved_t sv;
+    memset(&sv, 0, sizeof sv);
+    system_read_checkpoint_data(cp, &sv, sizeof sv);
+    system_read_checkpoint_data(cp, pf->buf, sizeof pf->buf);
+    if (sv.phase > PH_RD_STATUS || sv.after_hs > PH_RD_STATUS || sv.cmd_idx < 0 || sv.cmd_idx > (int)sizeof pf->cmd ||
+        sv.buf_len < 0 || sv.buf_len > PRO_RDLEN || sv.buf_idx < 0 || sv.buf_idx > sv.buf_len) {
+        LOG(0, "ProFile restore: the saved handshake is not valid");
+        checkpoint_set_error(cp);
+        return;
     }
+    pf->phase = (pro_phase_t)sv.phase;
+    pf->cmd_asserted = sv.cmd_asserted != 0;
+    pf->state_byte = sv.state_byte;
+    pf->after_hs = sv.after_hs;
+    pf->reply = sv.reply;
+    pf->busy = sv.busy != 0;
+    memcpy(pf->cmd, sv.cmd, sizeof pf->cmd);
+    pf->cmd_idx = sv.cmd_idx;
+    pf->buf_len = sv.buf_len;
+    pf->buf_idx = sv.buf_idx;
 }
 
 void lisa_profile_delete(lisa_profile_t *pf) {
     if (!pf)
         return;
     scheduler_forget_source(pf->sched, pf);
-    // The image is the machine's image table's: it is closed with the table.
+    // The image is the bay's: the machine closes what its bays hold.
     (void)lisa_profile_detach(pf);
     free(pf);
 }
 
 void lisa_profile_checkpoint(lisa_profile_t *pf, checkpoint_t *cp) {
-    // Save path (lisa_checkpoint_save).  The handshake state is transient (it
-    // re-derives on the next transaction); the disk CONTENT is the images
-    // part's, so this only says which image is attached.  The matching restore
-    // read is lisa_profile_load.
-    checkpoint_write_image_ref(cp, pf ? pf->image : NULL);
+    // The whole handshake (lisa_profile_load); the disk is its image node's
+    // block.
+    pro_saved_t sv;
+    memset(&sv, 0, sizeof sv);
+    if (pf) {
+        sv.phase = (uint8_t)pf->phase;
+        sv.cmd_asserted = pf->cmd_asserted;
+        sv.state_byte = pf->state_byte;
+        sv.after_hs = pf->after_hs;
+        sv.reply = pf->reply;
+        sv.busy = pf->busy;
+        memcpy(sv.cmd, pf->cmd, sizeof sv.cmd);
+        sv.cmd_idx = pf->cmd_idx;
+        sv.buf_len = pf->buf_len;
+        sv.buf_idx = pf->buf_idx;
+    }
+    system_write_checkpoint_data(cp, &sv, sizeof sv);
+    static const uint8_t none[PRO_RDLEN];
+    system_write_checkpoint_data(cp, pf ? pf->buf : none, PRO_RDLEN);
 }

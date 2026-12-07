@@ -27,6 +27,14 @@
 
 #include <stdint.h>
 
+// A display controller's operations (class_desc_t.role_ops of a class with
+// role "display" that is built-in video, no slot's card): its raster, NULL
+// while it has none.  system_display shows the first built-in display that
+// has a raster when no card has the monitor.
+typedef struct display_role_ops {
+    display_t *(*display)(void *self);
+} display_role_ops_t;
+
 // How one source's framebuffer node reaches its state.  The struct must
 // outlive the node; sources keep it beside the rest of their node storage.
 typedef struct display_fb_node {
@@ -46,6 +54,16 @@ typedef struct display_fb_node {
 
 // The shared class.  instance_data must be a display_fb_node_t *.
 extern const class_desc_t display_fb_class;
+
+// The live descriptor behind a `framebuffer` node (NULL when it has none
+// now, or `fb` is not one): what machine.screen.source matches against the
+// selected display.
+display_t *display_fb_object_display(struct object *fb);
+
+// Attach a `framebuffer` view under `parent` (a built-in display object),
+// reading `node` (which must outlive it).  Returns the node, or NULL; it goes
+// with `parent`.
+struct object *display_attach_framebuffer(struct object *parent, display_fb_node_t *node);
 
 // Attach `machine.video` with a `framebuffer` child, for a machine whose
 // display comes from a soldered-down chip rather than from a card -- DAFB,

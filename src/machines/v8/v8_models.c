@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // v8_models.c
-// The V8 family's model profiles, each a hw_profile_t over v8_substrate and a
+// The V8 family's model profiles, each a hw_profile_t over v8_family and a
 // v8_board_t of its hardware deltas (see v8.h).  Every member is a 68030 (the
 // LC a 68020 with no PMMU) with no FPU fitted (none on board, or an empty
 // 68882 socket), a SCSI hard-disk bay, LocalTalk and the IIci's PRAM
@@ -204,7 +204,7 @@ static const v8_board_t colorclassicii_board =
 #define V8_PROFILE_BASE                                                                                                \
     .fpu_absent = true, .address_bits = 32, .storage = mac_storage_scsi_hd_bay,                                        \
     .default_storage = mac_default_storage_hd0_cd3, .appletalk = true, .cdrom_drive = &scsi_cd_drive_applecd_sc_plus,  \
-    .pram = &pram_defaults_iici, .substrate = &v8_substrate
+    .pram = &pram_defaults_iici, .family = &v8_family
 
 // ...and with the 68030 every member but the LC has.
 #define V8_PROFILE_COMMON .cpu_model = 68030, .mmu_kind = MMU_68030_PMMU, V8_PROFILE_BASE

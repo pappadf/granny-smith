@@ -263,12 +263,6 @@ typedef struct member {
             // A collection's entries (the container's `entries` member):
             // the descriptor that hands them out.  A class has at most one.
             const struct collection_desc *collection;
-            // A non-owning reference edge: the child is a
-            // cross-reference the parent points at but does not own. It does
-            // not cascade-delete and renders as a clickable link, not an
-            // expandable child. Reference children are always callback-backed
-            // (never in the attached/owning list) so cascade never frees them.
-            bool reference;
         } child;
     };
 } member_t;
@@ -278,9 +272,53 @@ typedef struct member {
 // Static description shared by all instances of a class.
 // What a class's objects do over their life in a machine.  Each operation
 // takes the object's instance data; a NULL operation is one the class does
-// not have.  An object whose class has `save` and `load` is a checkpoint
-// part keyed by its path (machine_part_object).
+// not have.  An object whose class has `save` and `load` has a checkpoint
+// block keyed by its path (checkpoint_blocks.h).
 struct checkpoint;
+
+// --- Facts and invariants across blocks --------------------------------------
+//
+// A block's `check` sees one block.  Some conditions span two: a 53C8xx's
+// "start pending" flag holds only if exactly one script-start event of that
+// chip is in the scheduler's queue.  So a check may emit named facts about
+// what it read -- a number, keyed by an object's path and a name -- and a
+// class may list invariants: pure functions over every fact the checks of a
+// restore emitted, run after the per-block checks and before the running
+// machine is touched (machine_validate).  A file that violates one is
+// refused there; a load never tidies.
+typedef struct check_facts check_facts_t;
+
+// Add `delta` to the fact (`path`, `name`) (absent: 0), or set it.
+void check_fact_add(check_facts_t *f, const char *path, const char *name, int64_t delta);
+void check_fact_set(check_facts_t *f, const char *path, const char *name, int64_t value);
+// The fact's value (0: no check emitted it), and whether one did.
+int64_t check_fact_get(const check_facts_t *f, const char *path, const char *name);
+// Every fact, in the order first emitted.
+int check_facts_count(const check_facts_t *f);
+const char *check_fact_path_at(const check_facts_t *f, int i);
+const char *check_fact_name_at(const check_facts_t *f, int i);
+int64_t check_fact_value_at(const check_facts_t *f, int i);
+// The store a validation fills (check_facts_new), and its end.
+check_facts_t *check_facts_new(void);
+void check_facts_free(check_facts_t *f);
+
+// An invariant across blocks: true when it holds over `facts`, else false
+// with the reason in `why`.
+typedef struct check_invariant {
+    const char *name;
+    bool (*holds)(const check_facts_t *facts, char *why, size_t why_size);
+} check_invariant_t;
+
+// An event type a class's objects register (scheduler_new_event_type), by
+// name, with its saved bit: what a restore's validation checks a saved
+// event against before anything is built.  `name` "*": every name (the
+// class's names are its caller's, all unsaved).  A table ends with a NULL
+// name.
+typedef struct event_decl {
+    const char *name;
+    bool saved;
+} event_decl_t;
+
 typedef struct object_life {
     void (*save)(void *self, struct checkpoint *cp); // write this object's block
     void (*load)(void *self, struct checkpoint *cp); // read it over the object as built
@@ -291,8 +329,19 @@ typedef struct object_life {
     // Pure: whether a saved block is one `load` can read, without an object
     // -- sizes, ranges, counts, everything load would otherwise reject.  The
     // reader is positioned at the block; `params` are the object's as the
-    // description builds it.  NULL: the block's framing is all there is.
-    bool (*check)(const void *params, struct checkpoint *cp);
+    // description builds it, `path` the block's.  It may emit facts about
+    // the block into `facts` for the invariants below.  NULL: the block's
+    // framing is all there is.
+    bool (*check)(const void *params, struct checkpoint *cp, const char *path, check_facts_t *facts);
+    // The invariants across blocks this class's objects take part in, ended
+    // by an entry whose `holds` is NULL (NULL: none).  Run once per restore
+    // however many objects of the class it builds.
+    const check_invariant_t *invariants;
+    // Whether the object has a block now: one whose block depends on what it
+    // holds (a bay's image node has one only for a writable medium).  Asked
+    // on save and on load alike, so a restore that built what was saved
+    // reads exactly the blocks that were written.  NULL: always.
+    bool (*has_block)(void *self);
 } object_life_t;
 
 // How an object of the class is built (machine_build.h): its children for its
@@ -313,11 +362,69 @@ typedef struct object_build_ops {
     // Joins the lines and ports among the object's descendants whose lowest
     // common ancestor it is.  The only place connections are made.
     void (*connect)(struct object *self, struct config *cfg);
-    // Frees what construct made (`state`), the object's node with it (a
-    // device's delete frees the node it claimed); cancels the object's own
-    // events.  NULL: the engine deletes the node.
+    // Frees what construct made (`state`) and cancels the object's own
+    // events.  A device's delete also frees the node it claimed
+    // (object_claim); the engine deletes any other node.
     void (*destroy)(void *state, struct config *cfg);
+    // Pure, like children(): the objects the construct makes itself -- its
+    // own entries and sub-nodes (a SCSI bus's device[n] bays, a floppy
+    // controller's drive[n], an ADB bus node) -- named for the dry run so it
+    // lists every object of the machine, as a checkpoint's index does.  The
+    // engine builds none of them.  NULL: it makes none.
+    void (*made)(const void *params, struct object_emit *emit);
+    // How the parameters (the struct children() hands the object) are its
+    // description entry's: a field table (description.h).  The build writes
+    // them to the entry; a restore refuses a description whose entry differs
+    // from what the object's parent gives it.  A member that points at a
+    // static table of the model (a PRAM defaults table, the ROM's bytes) is in
+    // no table: the model says it.  A key is never the name of a child the
+    // object may lack (a slot's `card`, a companion's `adb`): parameters read
+    // back as attributes where the object has no member of that name.
+    // NULL: the object has no parameters.
+    const struct param_field *fields;
+    size_t n_fields;
+    // The block of an object these operations build, where its class is one
+    // several devices share and does not carry it (a sound surface, an I2C
+    // bus): called with what construct returned.  NULL: the class's own.
+    const struct object_life *life;
 } object_build_ops_t;
+
+// --- Emitting children (what a class's children() is handed) ----------------
+
+// A child object named `name` of class `cls` with parameters `params` (the
+// class's params_size bytes, copied).
+void object_emit_child(struct object_emit *e, const char *name, const struct class_desc *cls, const void *params);
+
+// Entry `index` of the indexed collection `collection` (scsi[0], pci_bridge[1]).
+void object_emit_entry(struct object_emit *e, const char *collection, int index, const struct class_desc *cls,
+                       const void *params);
+
+// object_emit_entry built by `ops` (object_emit_with).
+void object_emit_entry_with(struct object_emit *e, const char *collection, int index, const struct class_desc *cls,
+                            const struct object_build_ops *ops, size_t params_size, const void *params);
+
+// A child built by `ops` rather than its class's own: for a class several
+// devices share (a sound surface, a chip node), each device builds its object.
+void object_emit_with(struct object_emit *e, const char *name, const struct class_desc *cls,
+                      const struct object_build_ops *ops, size_t params_size, const void *params);
+
+// object_emit_child for a child that ends up under `place` -- a path under
+// the machine node, such as "board.amic".  It is built there when that node
+// exists already (the family emitted it first), else where it is emitted,
+// for its family to move once its own nodes exist (machine_node_move).  The
+// dry run, and with it a restore's validation and the debug consistency
+// pass, name it where it ends up.  Its emitter still finds it by name
+// (machine_built_child).
+void object_emit_child_at(struct object_emit *e, const char *place, const char *name, const struct class_desc *cls,
+                          const void *params);
+
+// The same with `ops` (object_emit_with), and as an entry of `collection`
+// under `place` (ops NULL: the class's own).
+void object_emit_with_at(struct object_emit *e, const char *place, const char *name, const struct class_desc *cls,
+                         const struct object_build_ops *ops, size_t params_size, const void *params);
+void object_emit_entry_at(struct object_emit *e, const char *place, const char *collection, int index,
+                          const struct class_desc *cls, const struct object_build_ops *ops, size_t params_size,
+                          const void *params);
 
 typedef struct class_desc {
     const char *name;
@@ -329,11 +436,24 @@ typedef struct class_desc {
     // What an object of the class is for, on any model (floppy_drive,
     // scsi_device, display, ...): the tag `find role=` matches.  NULL: none.
     const char *role;
+    // What core asks of an object of the class in its role, called with the
+    // object's data (NULL: nothing): for a display controller its raster
+    // (display_role_ops_t, display_class.h), for a floppy controller its
+    // drives (floppy_role_ops_t, floppy.h), for a keyboard-and-mouse
+    // controller the host's input (host_input_ops_t, host_input.h).  The
+    // methods on the object that owns the behaviour, found by its role.
+    const void *role_ops;
     // How an object of the class is built, and the size of its parameter
     // struct (NULL / 0: the class is not built by the engine -- a view, a
     // namespace, or an object its owner makes).
     const object_build_ops_t *build;
     size_t params_size;
+    // The event types the class's objects register, each with its saved bit
+    // (event_decl_t).  A restore refuses a pending event its source's class
+    // declares unsaved or does not declare (NULL: a class whose objects
+    // register no event type); a debug build asserts that every type it
+    // registers is in its source's table, saved bit included.
+    const event_decl_t *events;
 } class_desc_t;
 
 // === Root object =============================================================
@@ -351,17 +471,10 @@ struct object *object_root(void);
 // a fresh, empty root on the next call.
 void object_root_reset(void);
 
-// Swap the root's class descriptor. Used by root_install to
-// register the top-level root methods while keeping
-// the substrate's lazy-creation contract for object_root() — the
-// initial namespace-only class lives in object.c so early callers
-// don't depend on root install order. After this call the
-// resolver finds members declared on `cls` directly on the root, in
-// addition to any runtime-attached children.
-//
-// Pass NULL to revert to the namespace-only default (used by
-// object_root_reset paths in tests).
-void object_root_set_class(const class_desc_t *cls);
+// Create the root with its class (the process's top-level methods), once,
+// at process start before anything reads object_root().  The root's class
+// is fixed from then on.
+struct object *object_root_create(const class_desc_t *cls);
 
 // === Object lifetime =========================================================
 
@@ -382,8 +495,10 @@ void object_delete(struct object *o);
 // else a new one attached under `parent` (NULL: unattached).  So a device's
 // constructor serves both an engine build and a caller that builds it alone.
 struct object *object_claim(const class_desc_t *cls, void *instance_data, const char *name, struct object *parent);
-// The engine's: the node the running construct may claim (NULL: none).
+// The engine's: the node the running construct may claim (NULL: none), and
+// whether it still may (a construct that claimed its node consumed it).
 void object_set_claimable(struct object *node);
+struct object *object_claimable(void);
 
 // The engine's setters (machine_build.c): an object built before its state exists
 // gets its instance data once its class's construct has made it; its
@@ -393,11 +508,25 @@ void object_set_params(struct object *o, const void *params, size_t size);
 const void *object_params(const struct object *o);
 void object_set_owned_name(struct object *o, const char *name);
 
+// --- Construction parameters, as attributes ----------------------------------
+//
+// An object's construction parameters are its entry in the machine's
+// description (description.h), and they read back as read-only attributes
+// of the object: `machine.ram_kb`, `<bay>.image.writable`.  A name the
+// object's class already has as a member, or as a child, is the member's;
+// the parameter of that name is still in `meta.params`.  The provider is the
+// system's (it knows the running machine's description); NULL: none.
+typedef const value_t *(*object_params_provider_fn)(struct object *o);
+void object_set_params_provider(object_params_provider_fn fn);
+// The object's parameters: a VK_MAP (borrowed until the description next
+// changes), or NULL when it has no entry.
+const value_t *object_described_params(struct object *o);
+
 // Cascade-delete: free `o` and its entire owned subtree in post-order
 // (deepest children first, then `o`). "Owned" means the attached-child
 // (object_attach) edges, which form the spanning tree and the canonical
-// path. Reference edges (member_t.child.reference, always
-// callback-backed and never attached) are not followed. Collection entries
+// path. A reference to another object is an attribute's value, not an
+// edge, so it is never followed. Collection entries
 // are likewise not attached, so they are not freed here — their owning
 // module (or its object_cache) frees them. Each object's destructor (object_set_destructor)
 // runs before its wrapper memory is freed.
@@ -430,6 +559,7 @@ void object_attach(struct object *parent, struct object *child);
 // delete of the parent's subtree only detaches it (a node moved under
 // another device's, a companion's bus under the companion).
 void object_set_owned_elsewhere(struct object *o);
+bool object_owned_elsewhere(const struct object *o);
 
 // Rename an object (the name is borrowed, as object_new's).
 void object_set_name(struct object *o, const char *name);
@@ -700,10 +830,23 @@ typedef struct object_visitor {
 
 void object_walk(struct object *start, const object_visitor_t *v, void *ud);
 
-// Run every class's power_on (object_life_t) over the subtree at `root`, the
-// root first, then its attached children depth first.  A power_on writes only
-// its own object's state and drives no line, so the order is not load-bearing.
-void object_power_on_tree(struct object *root);
+// The lifecycle of object `o` and what it is called with (*self): its class's
+// with its data unless the resolver knows better (the build engine's: the
+// build operations' life of an object of a shared class, called with what its
+// construct made).  NULL: none.
+typedef const object_life_t *(*object_life_resolve_fn)(void *ctx, struct object *o, void **self);
+
+// Run every object's power_on (object_life_t) over the subtree at `root`, the
+// root first, then its attached children depth first, each object's life as
+// `resolve` gives it (NULL: its class's, with its data).  A power_on writes
+// only its own object's state and drives no line, so the order is not
+// load-bearing.
+void object_power_on_tree(struct object *root, object_life_resolve_fn resolve, void *ctx);
+
+// Run every object's reset (object_life_t) over the subtree at `root`: the
+// machine's /RESET line reaching each object on it.  A reset drives no
+// output, so the order is not load-bearing.
+void object_reset_tree(struct object *root, object_life_resolve_fn resolve, void *ctx);
 
 // === Node and resolution =====================================================
 

@@ -2,17 +2,21 @@
 // Copyright (c) pappadf
 
 // pci.h
-// PCI subsystem — the bus controller, the per-machine slot table, the
-// card-kind registry and the lifecycle
-// hooks every PCI family uses.  See docs/internals/core/peripherals/pci.md.
+// PCI subsystem — the bus controller, the slot tables, the card-kind
+// registry, and the slots and cards the build engine makes.  See
+// docs/internals/core/peripherals/pci.md.
 //
 // The shape is deliberately the proven NuBus one (nubus.h), upgraded
 // where PCI is genuinely different:
 //
-//   * A machine has ONE pci_root_t and one pci_bus_t per HOST BRIDGE.
-//     Bridges are chipset, so the FAMILY creates the buses (tnt/bandit.c)
-//     and registers its own builtin devices; the core never includes a
-//     machine header.
+//   * A machine has one pci_bus_t per HOST BRIDGE, which the bridge's
+//     object owns.  Bridges are chipset, so the FAMILY creates the buses
+//     (tnt/bandit.c) and registers its own builtin devices; the core never
+//     includes a machine header.
+//   * A slot is an object under the bridge that decodes it
+//     (`<bridge>.slot[N]`), and the card in it is the slot's `card` child,
+//     both declared by children() (pci_emit_slots).  The bridge's family
+//     puts each card's device on the bridge's bus (pci_bus_seat_cards).
 //   * A device answers config cycles.  Registered device → the generic
 //     type-0 header (config_space.c) plus whatever quirks its ops claim;
 //     unregistered IDSEL → all-ones, which is the whole "empty slot"
@@ -46,8 +50,8 @@ typedef struct config config_t;
 typedef struct checkpoint checkpoint_t;
 typedef struct display display_t;
 
-struct pci_root;
-typedef struct pci_root pci_root_t;
+struct object_emit;
+struct machine_slots;
 
 // === Machine topology =======================================================
 
@@ -88,23 +92,32 @@ typedef struct pci_slot_decl {
     // SOCKET: Apple's recommended order for an added card (lowest first);
     // 0 = after every slot that has one, in table order.
     int fill_order;
+    // BUILTIN or BUILTIN_FALLBACK: a soldered function, not a slot -- the
+    // name the device has (none while a fallback stands down)
+    // under the bridge that decodes it (the role's: `scsi`, `display`), as
+    // entry `function_index` of that indexed name (`scsi[1]`), or as a plain
+    // child with -1 (`display`); and no `slot[N]` object.  The declaration
+    // still numbers it, for the description and catalog.profile.  NULL: a
+    // slot.
+    const char *function;
+    int function_index;
 } pci_slot_decl_t;
 
 // True iff card kind `kind` may be seated in slot `s`.  COMPUTED, and the
 // one predicate shared by the catalog.profile encoder and boot validation.
 bool pci_card_fits_socket(const pci_slot_decl_t *s, const pci_card_kind_t *kind);
 
-// === Root + buses ===========================================================
+// The declaration of `slot` in `slots`, or NULL.
+const pci_slot_decl_t *pci_slot_decl_find(const pci_slot_decl_t *slots, int slot);
 
-// Create the machine's PCI subsystem.  Called by the family BEFORE it
-// builds its host bridges (the bridges create the buses).
-pci_root_t *pci_root_create(config_t *cfg);
-void pci_root_delete(pci_root_t *root);
+// === Buses ==================================================================
 
-// One bus per host bridge.  `index` is the family's own bus numbering and
-// is what a slot declaration's `.bus` field names.
-pci_bus_t *pci_bus_create(pci_root_t *root, const char *name, int index);
-pci_bus_t *pci_bus_by_index(pci_root_t *root, int index);
+// One bus per host bridge, owned by the bridge's object.  `index` is the
+// family's own bus numbering and is what a slot declaration's `.bus` field
+// names.  pci_bus_delete takes the bus's devices off it (their owners free
+// them: a slot card its object, a family device its family).
+pci_bus_t *pci_bus_create(config_t *cfg, const char *name, int index);
+void pci_bus_delete(pci_bus_t *bus);
 
 // pci_space_t — which address space a window forwards / a region decodes —
 // is declared in card.h, beside the region types that use it.
@@ -131,11 +144,15 @@ void *pci_bus_window_ctx(pci_bus_t *bus, int window);
 // wants PCI to look byte-address-invariant to such a client undoes that by
 // reversing its eight byte lanes: processor-bus byte n is PCI byte n^7.
 // The bridge adapter flips it from the chipset register the firmware
-// writes (Bandit mode-select, bandit.c); the window dispatch applies it —
-// an N-byte access at window offset o reaches PCI offset o^(8-N) with its
-// bytes reversed — and a bus master consults it (pci_bus_lane_reverse) so
-// the same reversal is applied on its way to host memory.
-void pci_bus_set_lane_reverse(pci_bus_t *bus, bool on);
+// writes (Bandit mode-select, bandit.c), which the bridge names as the bus's
+// lane source; the window dispatch applies it -- an N-byte access at window
+// offset o reaches PCI offset o^(8-N) with its bytes reversed -- and a bus
+// master consults it (pci_bus_lane_reverse) so the same reversal is applied
+// on its way to host memory.  The bus keeps no copy of the register: the
+// bridge says when it changed (pci_bus_lane_changed), and a restore needs
+// nothing.
+void pci_bus_set_lane_source(pci_bus_t *bus, bool (*reversed)(void *ctx), void *ctx);
+void pci_bus_lane_changed(pci_bus_t *bus);
 bool pci_bus_lane_reverse(const pci_bus_t *bus);
 
 // A window access no seated device claims is a master abort.  By default
@@ -146,16 +163,19 @@ bool pci_bus_lane_reverse(const pci_bus_t *bus);
 // dropped — Grackle with PICR1 TEA_EN/MCP_EN clear, MPC106UM §9.3.3.3).
 void pci_bus_set_abort_policy(pci_bus_t *bus, bool (*faults)(void *ctx, bool write), void *ctx);
 
-// Seat a device at `device_num` (its IDSEL AD line).  The bus does NOT
-// take ownership of devices registered this way by the family — only of
-// the ones its own slot walk created through a card factory.
+// Seat a device at `device_num` (its IDSEL AD line).  The bus never owns a
+// device: a slot card belongs to its object, a family device to its family.
 void pci_bus_add_device(pci_bus_t *bus, pci_device_t *dev, int device_num);
+void pci_bus_remove_device(pci_bus_t *bus, pci_device_t *dev);
 pci_device_t *pci_bus_device(pci_bus_t *bus, int device_num);
 
-// Does this bus have anything seated on it at all?  A family asks after
-// pci_seat_slots() has run, when a decode decision depends on whether a
-// conditional device actually materialised.
+// Does this bus have anything seated on it at all?
 bool pci_bus_is_populated(const pci_bus_t *bus);
+
+// PCI RST# for the devices the family seated itself (the bridges' own
+// headers, Grand Central's, Grackle's): each header returns to power-on and
+// its ops->reset runs.  A slot card is reset by its own object.
+void pci_bus_reset(pci_bus_t *bus);
 
 // The whole config protocol, from a bridge adapter's point of view.
 // Absent (device, function) reads all-ones; writes vanish.
@@ -165,13 +185,13 @@ void pci_bus_cfg_write(pci_bus_t *bus, int dev, uint32_t fn, uint32_t reg, uint3
 // === Region backing =========================================================
 //
 // A device declares WHAT backs each BAR; the bus decides WHERE and WHEN it
-// appears.  v1 offers the dispatcher backing only: the region answers through
-// the owning bridge window, which costs one linear probe per access and buys
-// correct fault semantics, no memory-map churn (so goldens and determinism
-// are safe) and support for non-linear apertures like Control's banked VRAM
-// view.  A host-overlay fast path for a framebuffer needs a memory-map
-// primitive that does not exist yet (there is no removal counterpart to
-// memory_map_host_region), so it lands with the first card that wants it.
+// appears, from the device's configuration header alone: whether a region
+// decodes and where are functions of the header (the BAR latches and the
+// command register's space gates), never a stored copy.  v1 offers the
+// dispatcher backing only: the region answers through the owning bridge
+// window, which costs one linear probe per access and buys correct fault
+// semantics, no memory-map churn (so goldens and determinism are safe) and
+// support for non-linear apertures like Control's banked VRAM view.
 void pci_bar_backing_iface(pci_device_t *dev, int bar, const memory_interface_t *iface, void *ctx);
 
 // Declare a region this device decodes WITHOUT a BAR — a legacy or
@@ -190,29 +210,51 @@ void pci_bar_backing_iface(pci_device_t *dev, int bar, const memory_interface_t 
 void pci_device_add_fixed_region(pci_device_t *dev, pci_space_t space, uint32_t base, uint32_t span,
                                  uint32_t match_mask, uint32_t match_value, const memory_interface_t *iface, void *ctx);
 
-// A device's decoded regions may have moved: re-derive them from the
-// header state.  Called by config_space.c on every BAR / command write and
-// by the bus after a checkpoint restore.
+// A device's header changed where its decode may have moved: what was
+// resolved from the old header is dropped, and the next access decodes from
+// the new one.  Called by config_space.c on every BAR / command write, and
+// when a header is loaded or reset.
 void pci_device_regions_changed(pci_device_t *dev);
 
-// === Lifecycle ==============================================================
+// === Slots ==================================================================
 
-// Adopt the machine's slot table.  Called by the family right after
-// pci_root_create, before the bridges exist, so the topology is available
-// to everything the bridge/device construction touches.
-void pci_init(pci_root_t *root, const pci_slot_decl_t *slots);
+// What one declared slot is built with, decided from the build options alone
+// (pci_plan_slots): the card it seats and what the card is built from.
+typedef struct pci_slot_plan {
+    const pci_slot_decl_t *decl;
+    // The card the slot seats; NULL leaves it empty.
+    const pci_card_kind_t *kind;
+    // What the checkpoint's description says about the slot (entry.slot 0:
+    // nothing), and what the card is built from: the entry with a definite
+    // monitor.
+    slot_opts_t entry;
+    slot_opts_t seat;
+} pci_slot_plan_t;
 
-// Walk the slot table, resolve each entry's card (the boot document's entry
-// for the slot in cfg->build_opts, else the declared default_card), run the
-// factories with the slot's entry and seat the results, each card's header
-// and state the block of its node.  A restore takes the description's
-// definite seats and card ROMs instead (cfg->build_opts.slots_definite).
-// Called by the family AFTER its bridges and builtin devices exist.
-void pci_seat_slots(pci_root_t *root, checkpoint_t *cp);
+// Plan every slot `slots` declares from the build options: a boot takes the
+// document's entry for a slot (validated by machine_slots_resolve), else the
+// declared default card; a built-in video's entry carries the build's
+// monitor; a BUILTIN_FALLBACK stands down when a socket supplies a card of
+// its class.  A restore (o->slots_definite) takes the description's seats as
+// they stand.  At most `max`, the count returned.  Pure.
+int pci_plan_slots(const pci_slot_decl_t *slots, const struct machine_slots *o, pci_slot_plan_t *out, int max);
 
-// The slot declaration for `slot`, or NULL when the machine doesn't
-// declare it.
-const pci_slot_decl_t *pci_slot_decl_get(pci_root_t *root, int slot);
+// Declare, as children of the bridge at `place` (a path under the machine
+// node), the slots of bus `bus_index`, each with the card its plan seats:
+// `<place>.slot[N]` and `<place>.slot[N].card`; and its soldered functions
+// (pci_slot_decl_t.function), each the device itself: `<place>.scsi[n]`.
+// For a family's children().
+void pci_emit_slots(struct object_emit *e, const char *place, int bus_index, const pci_slot_decl_t *slots,
+                    const struct machine_slots *o);
+
+// The device of the card in `slot`, or NULL for an empty or undeclared slot;
+// a slot card's kind.
+pci_device_t *pci_slot_device(config_t *cfg, int slot);
+
+// Put every slot card of bus `bus_index` on `bus` at its slot's IDSEL, with
+// its slot's interrupt line seeded into its header.  The bridge's family,
+// once the bus exists (the bridge and its slots' cards are built).
+void pci_bus_seat_cards(config_t *cfg, pci_bus_t *bus, int bus_index);
 
 // Check one slot entry against the machine's slot table: the slot takes a
 // card, the card exists and fits, it takes the options given and no video
@@ -222,39 +264,27 @@ const pci_slot_decl_t *pci_slot_decl_get(pci_root_t *root, int slot);
 // says what is wrong (`model` names the machine in it).
 bool pci_slot_entry_check(const pci_slot_decl_t *slots, const char *model, const slot_opts_t *e, bool roms_final,
                           char *why, size_t why_len);
-// The device seated in `slot`, or NULL, and the card kind that made it.
-pci_device_t *pci_slot_device(pci_root_t *root, int slot);
-const pci_card_kind_t *pci_seated_kind(pci_root_t *root, int slot);
 
-// The seat of every declared slot as the root seated it (its definite entry),
-// for the machine's description: at most `max`, the count returned.
-int pci_seats(const pci_root_t *root, slot_opts_t *out, int max);
+// VBL fan-out over the machine's slot cards, for video cards' VSync.
+void pci_tick_vbl(config_t *cfg);
 
-// The expansion ROM the card in `slot` runs, for the checkpoint to carry;
-// false for no card or no ROM.
-bool pci_slot_rom(const pci_root_t *root, int slot, const uint8_t **data, size_t *size);
-
-// Rebuild every device's decode from its config header -- after a restore,
-// once the board's bus windows exist.  Reads nothing from the checkpoint.
-void pci_replay_decode(pci_root_t *root);
-
-// PCI RST#: every seated device's header returns to power-on (command
-// clear ⇒ regions undecoded) and its ops->reset runs.
-void pci_reset(pci_root_t *root);
-
-// Power-cycle fan-out (system_machine_power_cycle, ahead of the RST#): each
-// device's ops->power_on, or the default over its ops->vram (pci_card.h) --
-// VRAM is lost with the power, and the raster comes up black.
-void pci_power_on(pci_root_t *root);
-// VBL fan-out, for video cards' VSync (the NuBus shape, verbatim).
-void pci_tick_vbl(pci_root_t *root);
+// For the card and slot classes (pci_class.c): the expansion ROM a
+// requires_prom kind runs, into *out (malloc'd, the caller's) -- the image
+// the description names (the resolver read it), false when it names none;
+// the default face of a ROM BAR a device
+// backs with nothing of its own (dev->rom as big-endian bytes, $FF past it);
+// and whether a restore's seat holds (logged when it does not).
+bool pci_card_rom_resolve(const pci_card_kind_t *kind, const slot_opts_t *opts, const rom_image_t *restored,
+                          rom_image_t *out);
+extern const memory_interface_t pci_rom_bar_iface;
+bool pci_slot_seat_valid(const pci_slot_decl_t *slots, const char *model, slot_opts_t *entry);
 
 // === Interrupts =============================================================
 //
 // One line per slot: INTA-D are strapped together on these machines, so a
 // multi-function card collapses onto one line.  The bus keeps the
 // aggregate and calls the family's delivery hook
-// (machine_substrate_t.pci_slot_irq); pci.c never learns what a Grand
+// (card_slots_connect_irq); pci.c never learns what a Grand
 // Central is.
 void pci_assert_irq(pci_device_t *dev);
 void pci_deassert_irq(pci_device_t *dev);
@@ -283,28 +313,9 @@ uint32_t pci_dma_write(pci_device_t *dev, uint32_t phys, const void *buf, uint32
 
 // === Object model ===========================================================
 
-// The `machine.pci` node and its slot collection live in pci_class.c, which
-// installs them with every PCI machine (root_register_install); core files
-// that only drive hardware need not pull in the object model.
+// The slot and card classes live in pci_class.c.
 
-void pci_objects_build(pci_root_t *root);
-void pci_objects_teardown(void);
 // Every registered card-driver id (catalog.pci_cards).
 value_t pci_cards_list(void);
-// Teardown only if the trees describe `root` (checkpoint-restore ordering:
-// the new machine's tree is built before the old machine is destroyed).
-void pci_objects_teardown_owned(pci_root_t *root);
-
-// The display the monitor shows: a pass-through 3D card while it holds the
-// output, else the device the configuration connected the monitor to (its
-// slot entry's `connected`), or NULL when none has it -- and the device.
-display_t *pci_connected_display(pci_root_t *root);
-pci_device_t *pci_connected_display_card(pci_root_t *root);
-
-// The `framebuffer` node of the current primary display -- what
-// `machine.screen.source` resolves to.  pci_objects_build attaches one under
-// every seated device that has a `display` op (its `base` from the op's
-// optional `fb_base`), so the generic layer never tests a card's identity.
-struct object *pci_active_framebuffer_object(void);
 
 #endif // PCI_H

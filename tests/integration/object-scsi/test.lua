@@ -22,7 +22,7 @@ local _ = machine.scsi.bus.initiator
 local _ = machine.scsi.bus.device
 -- Boot HD lands on SCSI id 0; assert the populated-slot attributes
 -- match the expected catalog entry for the test image.
-assert(machine.scsi.bus.device[0].id == 0)
+assert(machine.scsi.bus.device[0].unit == 0)
 assert(machine.scsi.bus.device[0].type == "hd")
 assert(machine.scsi.bus.device[0].block_size == 512)
 assert(machine.scsi.bus.device[0].present == true)
@@ -100,13 +100,14 @@ assert(files.identify(F"${vars.WORK_DIR}/ident-fd.img").kind == "floppy", "the f
 
 -- Hard disk: out and back in as a hard disk.
 assert(machine.scsi.bus.device[0].type == "hd", "slot 0 should start as a hard disk")
-local tracked = files.images.count
+local tracked = #find{role = "image"}
 assert(machine.scsi.bus.device[0].eject(), "ejecting the boot HD failed")
 assert(machine.scsi.bus.device[0].present == false, "HD still reports a medium after eject")
--- The eject hands the image back: it is closed and its slot in the machine's
--- image list freed, so the file is free at once.  It used to stay open until
--- the machine went away.
-assert(files.images.count == tracked - 1, "the ejected HD's image is still open")
+-- The eject hands the image back: it is closed and leaves its bay, so the
+-- file is free at once.  It used to stay open until the machine went away.
+-- The bay stays: the configuration declares it.
+assert(#find{role = "image"} == tracked - 1, "the ejected HD's image is still open")
+assert(machine.scsi.bus.device[0].type == "hd", "the empty bay is still the hard disk's")
 assert(machine.scsi.bus.device[0].insert(F"${vars.WORK_DIR}/ident-hd.img"), "re-inserting the HD failed")
 assert(machine.scsi.bus.device[0].type == "hd", F"HD came back as ${machine.scsi.bus.device[0].type} after insert")
 assert(machine.scsi.bus.device[0].read_only == false, "HD came back read-only after insert")
@@ -115,10 +116,10 @@ assert(machine.scsi.bus.device[0].block_size == 512, F"HD came back with ${machi
 -- CD-ROM: the case that always worked, pinned so the type lookup cannot
 -- regress it in the other direction.
 assert(machine.scsi.bus.attach_cdrom("../../data/aux/aux_3.0.1/APPLE_AUX_3-0-1_RETAIL.iso", 3), "attach_cdrom failed")
-assert(machine.scsi.bus.device[3].type == "cdrom", "slot 3 should be a CD-ROM")
+assert(machine.scsi.bus.device[3].type == "cd", "slot 3 should be a CD-ROM")
 assert(machine.scsi.bus.device[3].eject(), "ejecting the CD failed")
 assert(machine.scsi.bus.device[3].insert("../../data/aux/aux_3.0.1/APPLE_AUX_3-0-1_RETAIL.iso"), "re-inserting the CD failed")
-assert(machine.scsi.bus.device[3].type == "cdrom", F"CD came back as ${machine.scsi.bus.device[3].type} after insert")
+assert(machine.scsi.bus.device[3].type == "cd", F"CD came back as ${machine.scsi.bus.device[3].type} after insert")
 assert(machine.scsi.bus.device[3].read_only == true, "CD came back writable after insert")
 assert(machine.scsi.bus.device[3].block_size == 2048, F"CD came back with ${machine.scsi.bus.device[3].block_size}-byte blocks")
 

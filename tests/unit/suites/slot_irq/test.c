@@ -19,6 +19,7 @@
 #include "value.h"
 #include "via.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -39,16 +40,20 @@ static uint64_t s_cycles;
 static event_callback_t s_armed_cb;
 static void *s_armed_src;
 
-void scheduler_new_event_type(scheduler_t *sch, const char *source_name, void *source, const char *event_name,
-                              event_callback_t callback) {
+sched_event_t scheduler_new_event_type(scheduler_t *sch, void *source, const char *event_name,
+                                       event_callback_t callback) {
     (void)sch;
-    (void)source_name;
     (void)source;
     (void)event_name;
     (void)callback;
+    return stub_event_type(source, event_name, callback);
 }
-event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, event_callback_t callback, void *source, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_t data, uint64_t cycles, uint64_t ns,
+                                    bool periodic) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)periodic;
     (void)sch;
     (void)data;
@@ -58,7 +63,11 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, event_callback_t callback,
     s_armed_src = source;
     return NULL;
 }
-void remove_event(scheduler_t *sch, event_callback_t callback, void *source) {
+void remove_event(scheduler_t *sch, sched_event_t ev_) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)sch;
     (void)callback;
     (void)source;
@@ -141,9 +150,29 @@ static void output_sink(void *ctx, uint8_t port, uint8_t value) {
     (void)port;
     (void)value;
 }
-static void shift_sink(void *ctx, uint8_t value) {
+static void shift_sink(void *ctx, uint32_t value) {
     (void)ctx;
     (void)value;
+}
+static void pa_sink(void *ctx, uint8_t level, uint8_t changed) {
+    (void)changed;
+    output_sink(ctx, 0, level);
+}
+static void pb_sink(void *ctx, uint8_t level, uint8_t changed) {
+    (void)changed;
+    output_sink(ctx, 1, level);
+}
+
+// A VIA with its ports, shift register and interrupt connected to the sinks
+static via_t *new_via(const char *name) {
+    via_t *via = via_init(NULL, 1, name);
+    if (!via)
+        return NULL;
+    port8_connect(via_port(via, 0), pa_sink, NULL, 0);
+    port8_connect(via_port(via, 1), pb_sink, NULL, 0);
+    pulse_connect(via_sr_out(via), shift_sink, NULL);
+    line_connect(via_irq(via), irq_sink, NULL, NULL);
+    return via;
 }
 
 // A register by its number (RS3..RS0).
@@ -158,7 +187,7 @@ static void wr(int rs, uint8_t value) {
 // (CA1 negative edge, as the ROMs program it).
 static via_t *make_via2(void) {
     s_cycles = 1000;
-    via_t *via = via_init(NULL, 1, "via2", output_sink, shift_sink, irq_sink, NULL);
+    via_t *via = new_via("via2");
     ASSERT_TRUE(via != NULL);
     s_via = via;
     return via;
@@ -213,43 +242,33 @@ TEST(test_out_of_range_source_is_ignored) {
     via_delete(via);
 }
 
-// A restore re-derives the mask from the VIA2 pins (the GLUE family saves
-// none): with slot $9 (PA0) requesting at save time, a built-in video VBL
-// pulse on PA5 after the restore must not raise CA1 under it.
-TEST(test_restore_derives_the_mask_from_via2) {
+// The family's saved mask and VIA2's pins agree after every change, which is
+// what the consistency pass asserts after a load: a load re-drives nothing.
+TEST(test_mask_matches_the_via2_pins) {
     via_t *via = make_via2();
     uint8_t mask = 0;
-    slot_irq_source(via, &mask, 0, true); // card in slot $9 requesting at save
-    // The restore: VIA2 comes back with its pins, the family state does not
-    uint8_t restored = slot_irq_mask_from_via(via);
-    ASSERT_EQ_INT(restored, 0x01);
-    clear_ifr();
-    slot_irq_source(via, &restored, 5, true); // VBL asserts ...
-    slot_irq_source(via, &restored, 5, false); // ... and withdraws
-    slot_irq_source(via, &restored, 5, true); // the next frame
-    ASSERT_TRUE(!ca1_flagged()); // PA0 kept /SLOTIRQ low: no forged edge
-    ASSERT_EQ_INT(restored, 0x21);
-    via_delete(via);
-}
-
-// The MCU saves its mask: re-driving from it restores the lines and CA1.
-TEST(test_redrive_from_saved_mask) {
-    via_t *via = make_via2();
-    slot_irq_redrive(via, 0x41); // SONIC (PA0) and DAFB (PA6) requesting
-    ASSERT_EQ_INT(via_port_input(via, 0) & 0x7F, 0x3E);
-    ASSERT_TRUE(ca1_flagged()); // CA1 went low from its idle-high power-on level
+    slot_irq_check_t check = {.via2 = &via, .mask = &mask};
+    char why[128];
+    ASSERT_TRUE(slot_irq_consistent(&check, why, sizeof why));
+    slot_irq_source(via, &mask, 0, true); // SONIC (PA0)
+    slot_irq_source(via, &mask, 6, true); // DAFB (PA6)
     ASSERT_EQ_INT(slot_irq_mask_from_via(via), 0x41);
-    slot_irq_redrive(via, 0);
-    ASSERT_EQ_INT(via_port_input(via, 0) & 0x7F, 0x7F);
+    ASSERT_TRUE(slot_irq_consistent(&check, why, sizeof why));
+    uint8_t stale = 0; // a mask that missed a source
+    check.mask = &stale;
+    ASSERT_TRUE(!slot_irq_consistent(&check, why, sizeof why));
+    slot_irq_source(via, &mask, 0, false);
+    slot_irq_source(via, &mask, 6, false);
+    check.mask = &mask;
     ASSERT_EQ_INT(slot_irq_mask_from_via(via), 0);
+    ASSERT_TRUE(slot_irq_consistent(&check, why, sizeof why));
     via_delete(via);
 }
 
 int main(void) {
     RUN(test_aggregate_is_the_or_of_every_source);
     RUN(test_out_of_range_source_is_ignored);
-    RUN(test_restore_derives_the_mask_from_via2);
-    RUN(test_redrive_from_saved_mask);
+    RUN(test_mask_matches_the_via2_pins);
     fprintf(stderr, "All /SLOTIRQ aggregate tests passed\n");
     return 0;
 }

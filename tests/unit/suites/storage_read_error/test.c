@@ -15,7 +15,6 @@
 #include "cpu.h"
 #include "image.h"
 #include "image_internal.h"
-#include "machine_parts.h"
 #include "memory.h"
 #include "scsi.h"
 #include "scsi_internal.h"
@@ -49,10 +48,6 @@ uint32_t cpu_get_pc(cpu_t *restrict cpu) {
 void via_input_c(via_t *via, int port, int c, bool value) {
     (void)via, (void)port, (void)c, (void)value;
 }
-int system_hd_attach(const char *path, int scsi_id) {
-    (void)path, (void)scsi_id;
-    return -1;
-}
 int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id) {
     (void)bus, (void)path, (void)scsi_id;
     return -1;
@@ -60,6 +55,16 @@ int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id) {
 bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, const char *filename, int scsi_id) {
     (void)config, (void)bus, (void)filename, (void)scsi_id;
     return false;
+}
+// The image's own stream names its kind (image_medium.c); this suite's
+// medium is a hard disk
+const char *image_kind_name(image_kind_t kind) {
+    (void)kind;
+    return "hd";
+}
+image_kind_t image_kind_by_name(const char *name) {
+    (void)name;
+    return IMAGE_KIND_HD;
 }
 
 // ---- An in-memory checkpoint stream (support/stub_checkpoint.c omitted) ----
@@ -212,7 +217,7 @@ static void expect_medium_error(scsi_t *scsi) {
 }
 
 static scsi_t *attach(image_t *img) {
-    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, "scsi");
     ASSERT_TRUE(scsi != NULL);
     scsi_add_device(scsi, TARGET, "GS", "SCRATCH", "1.0", img, scsi_dev_hd, BLK, true);
     return scsi;

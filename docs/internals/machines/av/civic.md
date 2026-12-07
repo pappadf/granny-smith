@@ -91,10 +91,10 @@ doc §2.10 for the VRAM.)
 2 MB at `$50100000`, installed both as direct page-table entries (so CPU
 accesses are fast) and as a bus-resolver host region (so the 040 table walker
 and any DMA reach it by physical address). The `'Nano'` probe at
-`base + 2 MB − 8` sizes it. `av_substrate.display` exposes the scanout;
+`base + 2 MB − 8` sizes it. The civic class's display operation (`display_role_ops_t`) exposes the scanout;
 geometry is the Hi-Res mode's 640×480 with the depth from PCBR.
 
-A /RESET (`av_civic_reset`, from the substrate's bus reset) keeps the registers
+A /RESET (`av_civic_reset`, the civic class's reset) keeps the registers
 and VRAM but holds the scanout **blanked** — a black 1 bpp raster served from
 the idle overlay buffer, so the guest's CLUT cannot tint it — until the ROM
 writes Enable (`$004`) = 1, which it does just before its gray fill. The

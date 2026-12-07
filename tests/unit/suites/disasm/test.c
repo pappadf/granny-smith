@@ -13,6 +13,14 @@
 #include <string.h>
 
 // Forward from original monolithic test (trimmed & adapted):
+// debug_mac.c's mouse trace is the host input's event type; no host input here
+struct host_input;
+struct event_type *host_input_trace_event(struct host_input *hi);
+struct event_type *host_input_trace_event(struct host_input *hi) {
+    (void)hi;
+    return NULL;
+}
+
 static void trim_line_end(char *s) {
     if (!s)
         return;

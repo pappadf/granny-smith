@@ -28,7 +28,7 @@ typedef struct keyboard keyboard_t;
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
 // Creates and initializes a keyboard instance
-keyboard_t *keyboard_init(struct scheduler *scheduler, scc_t *scc, via_t *via);
+keyboard_t *keyboard_init(struct scheduler *scheduler);
 // Load a saved keyboard over one as built.
 void keyboard_load(keyboard_t *keyboard, checkpoint_t *checkpoint);
 
@@ -55,9 +55,12 @@ struct object;
 struct object *keyboard_attach_object(keyboard_t *keyboard, struct object *parent, const char *name);
 
 // The keyboard as the build engine makes it (machine_build.h); the board
-// connects it to the SCC and the VIA it signals.
+// connects its output.
 struct class_desc;
 extern const struct class_desc keyboard_object_class;
-void keyboard_set_ports(keyboard_t *keyboard, scc_t *scc, via_t *via);
+
+// Each byte it clocks into the host's shift register (a pulse; on the Plus,
+// into VIA1's: via_sr_in).
+pulse_t *keyboard_data(keyboard_t *keyboard);
 
 #endif // KEYBOARD_H

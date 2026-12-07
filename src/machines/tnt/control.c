@@ -56,11 +56,14 @@
 #include "config_space.h"
 #include "display.h"
 #include "log.h"
+#include "machine_build.h"
 #include "pci.h"
 #include "ppc.h"
 #include "scheduler.h"
 
 #include <assert.h>
+#include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CATEGORY_NAME("video");
@@ -141,11 +144,9 @@ const builtin_video_desc_t tnt_builtin_video = {
     .slot_monitors = true,
 };
 
-static tnt_control_t *ctl(config_t *cfg) {
-    return &tnt_st(cfg)->control;
-}
-
-static void control_compose(config_t *cfg);
+static void control_compose(tnt_control_t *c);
+static void tnt_control_update(tnt_control_t *c);
+static void control_fresh(tnt_control_t *c);
 
 // ============================================================
 // Presentation — rebuild the display descriptor from the registers
@@ -157,9 +158,8 @@ static uint32_t depth_bpp(const tnt_control_t *c) {
 }
 
 // The RaDACal table, materialized for the depth (tnt_fb.c).
-static void control_refresh_clut(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    tnt_fb_refresh_clut(st, &st->control.pal, st->control.rad_ctrl);
+static void control_refresh_clut(tnt_control_t *c) {
+    tnt_fb_refresh_clut(&c->fb, &c->pal, c->rad_ctrl);
 }
 
 // Scan base inside the 4 MB store: the bank the attribute selects (the 2 MB
@@ -174,10 +174,8 @@ static uint32_t control_scan_base(const tnt_control_t *c) {
 
 // Re-derive the whole descriptor from the register file.  Called on init,
 // reset, restore and every geometry-relevant register write — all rare.
-void tnt_control_update(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    tnt_control_t *c = &st->control;
-    if (!st->blank)
+static void tnt_control_update(tnt_control_t *c) {
+    if (!c->fb.blank)
         return; // registers poked before init (machine bring-up)
 
     uint32_t bpp = depth_bpp(c);
@@ -196,10 +194,10 @@ void tnt_control_update(config_t *cfg) {
     if (height == 0 || height > 1536u)
         height = 480u;
 
-    st->display.format = tnt_fb_format(c->rad_ctrl);
-    st->display.par_w = 0;
-    st->display.par_h = 0;
-    st->display.crt_response = NULL;
+    c->fb.display.format = tnt_fb_format(c->rad_ctrl);
+    c->fb.display.par_w = 0;
+    c->fb.display.par_h = 0;
+    c->fb.display.crt_response = NULL;
     uint32_t stride = (pitch != 0) ? pitch : width * (bpp / 8u);
     uint32_t base = control_scan_base(c);
 
@@ -211,22 +209,22 @@ void tnt_control_update(config_t *cfg) {
     // with a height the blank buffer can actually serve, instead of keeping
     // the large geometry over a clamped fill.
     bool blanked = (c->reg[CR_CTRL] & 0x400u) || pitch == 0;
-    display_set_scanout(&st->display, blanked ? NULL : st->vram, TNT_VRAM_SIZE, base, stride, width, height, st->blank,
-                        TNT_VRAM_SIZE);
-    blanked = st->display.bits == st->blank;
+    display_set_scanout(&c->fb.display, blanked ? NULL : c->fb.vram, TNT_VRAM_SIZE, base, stride, width, height,
+                        c->fb.blank, TNT_VRAM_SIZE);
+    blanked = c->fb.display.bits == c->fb.blank;
 
-    control_refresh_clut(cfg);
-    control_compose(cfg);
-    st->display.shape_dirty = true;
-    st->display.fb_dirty = true;
-    st->display.clut_dirty = true;
+    control_refresh_clut(c);
+    control_compose(c);
+    c->fb.display.shape_dirty = true;
+    c->fb.display.fb_dirty = true;
+    c->fb.display.clut_dirty = true;
     // Control derives its raster from the CRTC, which is right for a
     // programmable timing generator -- but naming the standard timing it
     // landed on makes a misprogrammed mode line obvious in the log.
     const char *timing = display_timing_name(width, height);
     LOG(2, "Control: mode: %ux%u%s%s %ubpp stride=%u mode_reg=%u rad_ctrl=$%02X clut=%s%s", width, height,
-        timing ? " " : "", timing ? timing : "", bpp, st->display.stride, c->reg[CR_MODE], c->rad_ctrl,
-        st->display.clut ? "yes" : "no", blanked ? " BLANKED" : "");
+        timing ? " " : "", timing ? timing : "", bpp, c->fb.display.stride, c->reg[CR_MODE], c->rad_ctrl,
+        c->fb.display.clut ? "yes" : "no", blanked ? " BLANKED" : "");
 }
 
 // The RaDACal hardware cursor (misc $20 bit 1).  Decoded live from the
@@ -247,25 +245,22 @@ void tnt_control_update(config_t *cfg) {
 //
 // The composite itself is the shared one (tnt_fb.c), over the scan base
 // update() programmed and the misc $10/$11 X pair.
-static void control_compose(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    tnt_control_t *c = &st->control;
-    tnt_fb_compose(st, &c->pal, c->rad_ctrl, RD_BE16(c->rad_misc), control_scan_base(c), TNT_VRAM_SIZE);
+static void control_compose(tnt_control_t *c) {
+    tnt_fb_compose(&c->fb, &c->pal, c->rad_ctrl, RD_BE16(c->rad_misc), control_scan_base(c), TNT_VRAM_SIZE);
 }
 
-struct display *tnt_control_display(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    if (!st || !st->blank)
+static struct display *tnt_control_display(tnt_control_t *c) {
+    if (!c->fb.blank)
         return NULL;
-    return &st->display;
+    control_fresh(c);
+    return &c->fb.display;
 }
 
 // The host frame: refresh the cursor composite and mark the frame dirty.
-static void tnt_control_host_vbl(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    if (st && st->blank) {
-        control_compose(cfg); // refresh the hardware-cursor composite
-        st->display.fb_dirty = true; // guest drawing bypasses the renderer
+void tnt_control_host_vbl(tnt_control_t *c) {
+    if (c->fb.blank) {
+        control_compose(c); // refresh the hardware-cursor composite
+        c->fb.display.fb_dirty = true; // guest drawing bypasses the renderer
     }
 }
 
@@ -279,15 +274,14 @@ static void tnt_control_host_vbl(config_t *cfg) {
 // kernel's dispatch (which samples the live Levels) never sees the
 // source and the driver's SlotVBL chain (cursor tasks!) starves.  The
 // ROM ndrv's polled use (T11) is indifferent to the line.
-static void control_vbl_sync(config_t *cfg) {
-    tnt_control_t *c = ctl(cfg);
-    tnt_gc_set_source(cfg, TNT_INT_VBL, c->vbl_pending && (c->reg[CR_INTR_ENA] & CONTROL_INT_VBL));
+static void control_vbl_sync(tnt_control_t *c) {
+    tnt_gc_set_source(c->gc, TNT_INT_VBL, c->vbl_pending && (c->reg[CR_INTR_ENA] & CONTROL_INT_VBL));
 }
 
 // Control's own vertical retrace, and NOT the Macintosh 60.15 Hz tick.
 //
 // Worth saying explicitly because the two look like the same number badly
-// typed.  tnt_trigger_vbl() feeds VIA1 CA1 once per scheduler frame-unit --
+// typed.  tnt_vbl() (the frame tick) feeds VIA1 CA1 once per scheduler frame-unit --
 // that is MAC_VBL_PERIOD, 60.15 Hz, and it is what paces Ticks, the Time
 // Manager and cursor blink (tnt.md "the 60.15 Hz reference into VIA1 CA1").
 // This event is a different wire: Grand Central interrupt 26, the retrace the
@@ -311,8 +305,7 @@ static uint64_t control_dot_clock_hz(const tnt_control_t *c) {
 
 // The retrace period in ns: the programmed raster against the programmed
 // dot clock, or the nominal fallback until both are in place.
-static uint64_t control_frame_ns(config_t *cfg) {
-    tnt_control_t *c = ctl(cfg);
+static uint64_t control_frame_ns(tnt_control_t *c) {
     uint64_t dot_hz = control_dot_clock_hz(c);
     uint64_t htotal = ((uint64_t)c->reg[CR_HPERIOD] + 2u) * 2u; // pixels per line
     uint64_t vtotal = c->reg[CR_VPERIOD] / 2u; // lines per frame
@@ -323,9 +316,8 @@ static uint64_t control_frame_ns(config_t *cfg) {
 
 // Log the retrace the registers currently give, whenever a write could
 // have moved it (mode-line, control and clock writes — all rare).
-static void control_log_frame(config_t *cfg) {
-    tnt_control_t *c = ctl(cfg);
-    uint64_t ns = control_frame_ns(cfg);
+static void control_log_frame(tnt_control_t *c) {
+    uint64_t ns = control_frame_ns(c);
     uint64_t dot_hz = control_dot_clock_hz(c);
     LOG(2, "Control: retrace %llu ns (%llu.%02llu Hz)%s: dot %llu Hz (p0=%u p1=%u p2=%u) htotal=%u vtotal=%u",
         (unsigned long long)ns, (unsigned long long)(1000000000ull / ns),
@@ -336,30 +328,27 @@ static void control_log_frame(config_t *cfg) {
 
 static void control_vbl_event(void *source, uint64_t data) {
     (void)data;
-    config_t *cfg = (config_t *)source;
-    tnt_control_t *c = ctl(cfg);
+    tnt_control_t *c = source;
     c->vbl_armed = 0;
     if (!(c->reg[CR_INTR_ENA] & CONTROL_INT_VBL))
         return; // disabled while the event was in flight: go quiet
     c->vbl_pending = 1;
-    control_vbl_sync(cfg);
+    control_vbl_sync(c);
     c->vbl_armed = 1;
-    scheduler_new_cpu_event(cfg->scheduler, control_vbl_event, cfg, 0, 0, control_frame_ns(cfg));
+    scheduler_new_cpu_event(c->fb.sched, c->ev_vbl, 0, 0, control_frame_ns(c));
 }
 
-static void control_vbl_arm(config_t *cfg) {
-    tnt_control_t *c = ctl(cfg);
+static void control_vbl_arm(tnt_control_t *c) {
     if (c->vbl_armed || !(c->reg[CR_INTR_ENA] & CONTROL_INT_VBL))
         return;
     c->vbl_armed = 1;
-    scheduler_new_cpu_event(cfg->scheduler, control_vbl_event, cfg, 0, 0, control_frame_ns(cfg));
+    scheduler_new_cpu_event(c->fb.sched, c->ev_vbl, 0, 0, control_frame_ns(c));
 }
 
 // The pixel-clock synthesiser on Cuda's I2C bus: subaddress i (1..3) takes
 // clock parameter i-1.  Anything else on the bus is not ours.
 bool tnt_control_i2c_write(void *ctx, uint8_t slave, const uint8_t *data, int len) {
-    config_t *cfg = (config_t *)ctx;
-    tnt_control_t *c = ctl(cfg);
+    tnt_control_t *c = ctx;
     if (slave != CONTROL_I2C_CLOCK)
         return false;
     if (len < 2 || data[0] < 1u || data[0] > 3u) {
@@ -369,7 +358,7 @@ bool tnt_control_i2c_write(void *ctx, uint8_t slave, const uint8_t *data, int le
     c->clk[data[0] - 1u] = data[1];
     LOG(2, "Control: clock synthesiser p%u = %u", data[0] - 1u, data[1]);
     if (data[0] == 3u)
-        control_log_frame(cfg); // the third write completes the triple
+        control_log_frame(c); // the third write completes the triple
     return true;
 }
 
@@ -380,20 +369,18 @@ bool tnt_control_i2c_write(void *ctx, uint8_t slave, const uint8_t *data, int le
 // Live vertical counter: the frame phase off the CPU clock against the
 // derived retrace period, scaled to the programmed vertical period.  Guests
 // poll it for vertical-blank waits; only monotonic-within-frame matters.
-static uint32_t control_vcount(config_t *cfg) {
-    tnt_control_t *c = ctl(cfg);
+static uint32_t control_vcount(tnt_control_t *c) {
     uint32_t vtotal = c->reg[CR_VPERIOD] / 2u;
     if (vtotal == 0 || vtotal > 4096u)
         vtotal = 525u;
     uint32_t line;
-    return tnt_fb_scan_line(cfg, control_frame_ns(cfg), vtotal, &line) ? line : 0;
+    return tnt_fb_scan_line(&c->fb, control_frame_ns(c), vtotal, &line) ? line : 0;
 }
 
 // Monitor sense readback: bits 5:3 tristate line A/B/C (1 = driver off),
 // bits 2:0 the driven levels; lines read back at bits 8:6 (A/B/C), each
 // low when driven low or strapped to ground (wired-AND).
-static uint32_t control_sense_read(config_t *cfg) {
-    tnt_control_t *c = ctl(cfg);
+static uint32_t control_sense_read(tnt_control_t *c) {
     uint32_t v = c->reg[CR_MON_SENSE] & 0x3Fu;
     uint32_t lines = 0;
     for (int i = 0; i < 3; i++) { // i: 0=A, 1=B, 2=C
@@ -407,8 +394,7 @@ static uint32_t control_sense_read(config_t *cfg) {
     return v | lines;
 }
 
-static uint32_t control_reg_read(config_t *cfg, uint32_t offset) {
-    tnt_control_t *c = ctl(cfg);
+static uint32_t control_reg_read(tnt_control_t *c, uint32_t offset) {
     uint32_t idx = offset >> 4;
     if ((offset & 0xFu) != 0 || idx >= TNT_CONTROL_REGS) {
         LOG(1, "Control: register read off-centre +$%03X", offset);
@@ -416,9 +402,9 @@ static uint32_t control_reg_read(config_t *cfg, uint32_t offset) {
     }
     switch (idx) {
     case CR_VCOUNT:
-        return control_vcount(cfg);
+        return control_vcount(c);
     case CR_MON_SENSE:
-        return control_sense_read(cfg);
+        return control_sense_read(c);
     case CR_INTR_STAT:
         return c->vbl_pending ? CONTROL_INT_VBL : 0;
     default:
@@ -426,8 +412,7 @@ static uint32_t control_reg_read(config_t *cfg, uint32_t offset) {
     }
 }
 
-static void control_reg_write(config_t *cfg, uint32_t offset, uint32_t value) {
-    tnt_control_t *c = ctl(cfg);
+static void control_reg_write(tnt_control_t *c, uint32_t offset, uint32_t value) {
     uint32_t idx = offset >> 4;
     if ((offset & 0xFu) != 0 || idx >= TNT_CONTROL_REGS) {
         LOG(1, "Control: register write off-centre +$%03X = $%08X", offset, value);
@@ -444,26 +429,26 @@ static void control_reg_write(config_t *cfg, uint32_t offset, uint32_t value) {
     case CR_VEBLANK:
     case CR_HSBLANK:
     case CR_HEBLANK:
-        tnt_control_update(cfg);
+        tnt_control_update(c);
         break;
     case CR_VPERIOD:
     case CR_HPERIOD:
-        control_log_frame(cfg); // the raster totals: the retrace period moved
+        control_log_frame(c); // the raster totals: the retrace period moved
         break;
     case CR_CTRL:
-        tnt_control_update(cfg);
-        control_log_frame(cfg); // blank/unblank switches the fallback in or out
+        tnt_control_update(c);
+        control_log_frame(c); // blank/unblank switches the fallback in or out
         break;
     case CR_INTR_ENA:
         if (!(value & CONTROL_INT_VBL) || !(value & CONTROL_INT_GATE))
             c->vbl_pending = 0; // gate dropped: the acknowledge
         if (value & CONTROL_INT_VBL)
-            control_vbl_arm(cfg);
-        control_vbl_sync(cfg);
+            control_vbl_arm(c);
+        control_vbl_sync(c);
         break;
     case CR_INTR_STAT:
         c->vbl_pending = 0; // any status write acknowledges
-        control_vbl_sync(cfg);
+        control_vbl_sync(c);
         break;
     default:
         break;
@@ -494,17 +479,16 @@ static int64_t vram_map(tnt_control_t *c, uint32_t offset) {
 }
 
 static uint8_t vram_read8(void *ctx, uint32_t offset) {
-    config_t *cfg = (config_t *)ctx;
-    int64_t m = vram_map(ctl(cfg), offset);
-    return (m >= 0) ? tnt_st(cfg)->vram[m] : 0u;
+    tnt_control_t *c = ctx;
+    int64_t m = vram_map(c, offset);
+    return (m >= 0) ? c->fb.vram[m] : 0u;
 }
 
 static void vram_write8(void *ctx, uint32_t offset, uint8_t value) {
-    config_t *cfg = (config_t *)ctx;
-    tnt_control_t *c = ctl(cfg);
+    tnt_control_t *c = ctx;
     int64_t m = vram_map(c, offset);
     if (m >= 0)
-        tnt_st(cfg)->vram[m] = value;
+        c->fb.vram[m] = value;
 }
 
 // ============================================================
@@ -548,14 +532,19 @@ static const pci_config_decl_t control_decl = {
               },
 };
 
-static display_t *control_pci_display(pci_device_t *dev) {
-    return tnt_control_display((config_t *)dev->priv);
+// The device's own data is the chip: Control is one object, its PCI header
+// and its registers, VRAM and RaDACal.
+static tnt_control_t *control_chip(const pci_device_t *dev) {
+    return dev->priv;
 }
 
-// The VRAM a power cycle loses (the bus default, pci_power_on).
+static display_t *control_pci_display(pci_device_t *dev) {
+    return tnt_control_display(control_chip(dev));
+}
+
+// The VRAM a power cycle loses (the slot's default power cycle).
 static size_t control_pci_vram(pci_device_t *dev, uint8_t **base) {
-    tnt_state_t *st = tnt_st((config_t *)dev->priv);
-    *base = st->vram;
+    *base = control_chip(dev)->fb.vram;
     return TNT_VRAM_SIZE;
 }
 
@@ -564,61 +553,77 @@ static const char *control_pci_name(const pci_device_t *dev) {
     return "Control";
 }
 
-static void control_pci_teardown(pci_device_t *dev, config_t *cfg) {
-    (void)dev;
-    tnt_control_teardown(cfg);
-}
-
 // The guest physical address of the first displayed byte: the VRAM BAR's
 // base, plus the +$800000 half the usable framebuffer is in, plus the scan
 // start's place in the bank view vram_map decodes (the inverse of that map:
 // the 4 MB linear layout is the store itself; in the 2 MB modes bank 2 shows
 // through at +$600000).  Taken from the registers, not from `bits`, which
 // points at the composite while the hardware cursor is up.  0 while blanked.
-uint64_t tnt_control_fb_base(config_t *cfg) {
-    tnt_state_t *st = cfg ? tnt_st(cfg) : NULL;
-    if (!st || !st->vram || !st->display.bits || st->display.bits == st->blank || !st->control_dev ||
-        !pci_cfg_bar_enabled(st->control_dev, CONTROL_BAR_VRAM))
+static uint64_t tnt_control_fb_base(tnt_control_t *c) {
+    if (c->fb.blank)
+        control_fresh(c);
+    if (!c->fb.vram || !c->fb.display.bits || c->fb.display.bits == c->fb.blank || !c->dev ||
+        !pci_cfg_bar_enabled(c->dev, CONTROL_BAR_VRAM))
         return 0;
-    const tnt_control_t *c = &st->control;
     uint32_t store = control_scan_base(c);
     uint32_t view = store; // bank 1, or the 4 MB linear layout
     if (!(c->reg[CR_VRAM_ATTR] & 0x40u) && store >= 0x200000u)
         view = 0x600000u + (store - 0x200000u); // bank 2 shows through
-    return (uint64_t)pci_cfg_bar_base(st->control_dev, CONTROL_BAR_VRAM) + 0x800000u + view;
+    return (uint64_t)pci_cfg_bar_base(c->dev, CONTROL_BAR_VRAM) + 0x800000u + view;
 }
 
 static uint64_t control_pci_fb_base(pci_device_t *dev) {
-    return tnt_control_fb_base((config_t *)dev->priv);
+    return tnt_control_fb_base(control_chip(dev));
+}
+
+static void control_pci_teardown(pci_device_t *dev, config_t *cfg) {
+    tnt_control_t *c = control_chip(dev);
+    scheduler_forget_source(cfg->scheduler, c);
+    tnt_control_free(c);
+}
+
+// PCI RST#: the chip's registers to power-on (VRAM survives).
+static void control_pci_reset(pci_device_t *dev, config_t *cfg) {
+    (void)cfg;
+    tnt_control_reset(control_chip(dev));
+}
+
+// The card's block after its header: the chip's registers and VRAM.
+static void control_pci_save(pci_device_t *dev, checkpoint_t *cp) {
+    tnt_control_save(control_chip(dev), cp);
+}
+static void control_pci_load(pci_device_t *dev, checkpoint_t *cp) {
+    tnt_control_load(control_chip(dev), cp);
+}
+
+// The card's records after its header: the registers and the VRAM.
+static bool control_pci_check(checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)facts;
+    return tnt_control_check(cp, path, true);
 }
 
 static const pci_device_ops_t control_pci_ops = {
     .teardown = control_pci_teardown,
+    .reset = control_pci_reset,
     .display = control_pci_display,
     .fb_base = control_pci_fb_base,
     .vram = control_pci_vram,
+    .checkpoint_save = control_pci_save,
+    .checkpoint_restore = control_pci_load,
+    .checkpoint_check = control_pci_check,
     .name = control_pci_name,
 };
 
-// The card kind.  Control is soldered down, so it attaches BUILTIN and is
-// instantiable only where a machine's slot table names it — it can never
-// be offered on a socket (pci_card_fits_socket).
-// The device's state is the machine's own (priv_size 0: `priv` is cfg).
+// The card kind.  Control is soldered down, so it attaches BUILTIN (the 9500's
+// stand-in BUILTIN_FALLBACK) and is instantiable only where a machine's slot
+// table names it — it can never be offered on a socket
+// (pci_card_fits_socket).  The slot table makes it the display bridge's
+// soldered function, machine.board.display_bridge.display: one object, its
+// PCI header the generic layer's and its registers, VRAM and RaDACal the
+// device's own data (tnt_control_t).
 static int control_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts) {
     (void)rom;
-    tnt_state_t *st = tnt_st(cfg);
-    dev->priv = cfg;
-    st->control_dev = dev;
-    tnt_control_register_events(cfg);
-    if (tnt_control_init(cfg, opts->sense) != 0) {
-        // The PCI layer logs and skips a failed build, so the machine
-        // comes up without built-in video rather than dereferencing NULL
-        // framebuffers on the first scanout.
-        st->control_dev = NULL;
-        return -1;
-    }
-    tnt_control_reset(cfg);
-    return 0;
+    return tnt_control_start(dev->priv, dev, cfg, opts->sense);
 }
 
 // The monitors the built-in port can present, by the 3-bit passive sense
@@ -641,8 +646,15 @@ static const nubus_monitor_t control_monitors[] = {
     {0},
 };
 
+// The retrace clock (saved)
+static const event_decl_t control_events[] = {
+    {"vbl", true },
+    {NULL,  false}
+};
+
 const pci_card_kind_t tnt_control_kind = {
     .id = "tnt_control",
+    .events = control_events,
     .class_name = "control",
     .display_name = "Built-in video",
     .attach = PCI_ATTACH_BUILTIN,
@@ -650,6 +662,7 @@ const pci_card_kind_t tnt_control_kind = {
     .monitors = control_monitors,
     .ops = &control_pci_ops,
     .decl = &control_decl,
+    .priv_size = sizeof(tnt_control_t),
     .init = control_init,
 };
 
@@ -660,8 +673,7 @@ const pci_card_kind_t tnt_control_kind = {
 // A cell read; the cursor and CLUT data ports step their RGB phase (and the
 // entry) unless it is an inspection (`peek`).  The misc port (+$20) is
 // RaDACal's own register file; the rest are the shared ports (tnt_fb.c).
-static uint8_t rad_read(config_t *cfg, uint32_t offset, bool peek) {
-    tnt_control_t *c = ctl(cfg);
+static uint8_t rad_read(tnt_control_t *c, uint32_t offset, bool peek) {
     if ((offset & 0x30u) != 0x20u)
         return tnt_dac_port_read(&c->rad, &c->pal, offset, peek);
     switch (ramdac_seq_addr(&c->rad)) {
@@ -677,16 +689,15 @@ static uint8_t rad_read(config_t *cfg, uint32_t offset, bool peek) {
     }
 }
 
-static uint8_t tnt_control_rad_read(config_t *cfg, uint32_t offset) {
-    return rad_read(cfg, offset, false);
+static uint8_t tnt_control_rad_read(tnt_control_t *c, uint32_t offset) {
+    return rad_read(c, offset, false);
 }
 
-static uint8_t tnt_control_rad_peek(config_t *cfg, uint32_t offset) {
-    return rad_read(cfg, offset, true);
+static uint8_t tnt_control_rad_peek(tnt_control_t *c, uint32_t offset) {
+    return rad_read(c, offset, true);
 }
 
-static void tnt_control_rad_write(config_t *cfg, uint32_t offset, uint8_t value) {
-    tnt_control_t *c = ctl(cfg);
+static void tnt_control_rad_write(tnt_control_t *c, uint32_t offset, uint8_t value) {
     uint8_t addr = ramdac_seq_addr(&c->rad);
     uint8_t idx;
     switch (offset & 0x30u) {
@@ -695,7 +706,7 @@ static void tnt_control_rad_write(config_t *cfg, uint32_t offset, uint8_t value)
         switch (addr) {
         case 0x20:
             c->rad_ctrl = value; // depth control — geometry follows
-            tnt_control_update(cfg);
+            tnt_control_update(c);
             break;
         case 0x21:
             c->rad_bank = value;
@@ -714,14 +725,14 @@ static void tnt_control_rad_write(config_t *cfg, uint32_t offset, uint8_t value)
         break;
     case 0x10:
         LOG(4, "Control: cursor data [%u.%u] = $%02X (pc=%08X)", addr, c->pal.crsr_seq.phase, value,
-            ppc_get_pc(cfg->ppc));
+            ppc_get_pc(c->cpu));
         tnt_dac_port_write(&c->rad, &c->pal, offset, value, &idx);
         break;
     default: // the address port, and the CLUT data port (+$30)
         if (tnt_dac_port_write(&c->rad, &c->pal, offset, value, &idx)) {
             LOG(3, "Control: CLUT[$%02X] = %02X %02X %02X", idx, c->pal.clut[idx][0], c->pal.clut[idx][1],
                 c->pal.clut[idx][2]);
-            control_refresh_clut(cfg);
+            control_refresh_clut(c);
         }
         break;
     }
@@ -740,8 +751,8 @@ static void tnt_control_rad_write(config_t *cfg, uint32_t offset, uint8_t value)
 // --- BAR $14: the register block ---
 static uint8_t regs_read8(void *ctx, uint32_t offset) {
     // Byte lane of the LE register (lane j = value bits 8j+7:8j).
-    config_t *cfg = (config_t *)ctx;
-    return le_lane8(control_reg_read(cfg, offset & ~3u), offset);
+    tnt_control_t *c = ctx;
+    return le_lane8(control_reg_read(c, offset & ~3u), offset);
 }
 
 static uint16_t regs_read16(void *ctx, uint32_t offset) {
@@ -749,16 +760,16 @@ static uint16_t regs_read16(void *ctx, uint32_t offset) {
 }
 
 static uint32_t regs_read32(void *ctx, uint32_t offset) {
-    return TNT_LE32(control_reg_read((config_t *)ctx, offset));
+    return TNT_LE32(control_reg_read(ctx, offset));
 }
 
 static void regs_write8(void *ctx, uint32_t offset, uint8_t value) {
     // Read-modify-write the byte lane so byte pokes of a register work.
-    config_t *cfg = (config_t *)ctx;
+    tnt_control_t *c = ctx;
     uint32_t reg = offset & ~3u;
-    uint32_t v = control_reg_read(cfg, reg);
+    uint32_t v = control_reg_read(c, reg);
     le_lane8_set(&v, offset, value);
-    control_reg_write(cfg, reg, v);
+    control_reg_write(c, reg, v);
 }
 
 static void regs_write16(void *ctx, uint32_t offset, uint16_t value) {
@@ -767,7 +778,7 @@ static void regs_write16(void *ctx, uint32_t offset, uint16_t value) {
 }
 
 static void regs_write32(void *ctx, uint32_t offset, uint32_t value) {
-    control_reg_write((config_t *)ctx, offset, TNT_LE32(value));
+    control_reg_write(ctx, offset, TNT_LE32(value));
 }
 
 // --- BAR $18: the VRAM aperture ---
@@ -796,12 +807,7 @@ static void vram_write32(void *ctx, uint32_t offset, uint32_t value) {
 // Lifecycle
 // ============================================================
 
-void tnt_control_register_events(config_t *cfg) {
-    scheduler_new_event_type(cfg->scheduler, "control", cfg, "vbl", control_vbl_event);
-}
-
-void tnt_control_reset(config_t *cfg) {
-    tnt_control_t *c = ctl(cfg);
+void tnt_control_reset(tnt_control_t *c) {
     // Power-on registers.  VRAM contents survive reset (real DRAM decays
     // over seconds; a warm restart sees the old frame).  The armed flag
     // mirrors the scheduler's pending event, which reset does not cancel —
@@ -816,72 +822,123 @@ void tnt_control_reset(config_t *cfg) {
     memset(c->pal.clut, 0, sizeof(c->pal.clut));
     memset(c->pal.crsr, 0, sizeof(c->pal.crsr));
     memset(c->clk, 0, sizeof(c->clk)); // synthesiser unprogrammed: nominal retrace
-    tnt_gc_set_source(cfg, TNT_INT_VBL, false);
-    tnt_control_update(cfg);
+    tnt_gc_set_source(c->gc, TNT_INT_VBL, false);
+    tnt_control_update(c);
+}
+
+// A load marked the descriptor stale: derive it from the registers.
+static void control_fresh(tnt_control_t *c) {
+    if (!c->fb.stale)
+        return;
+    c->fb.stale = false;
+    tnt_control_update(c);
 }
 
 static display_t *control_fb_resolve(void *owner) {
-    return tnt_control_display((config_t *)owner);
+    return tnt_control_display(owner);
 }
 static uint64_t control_fb_base(void *owner) {
-    return tnt_control_fb_base((config_t *)owner);
+    return tnt_control_fb_base(owner);
 }
 
-int tnt_control_init(config_t *cfg, uint8_t sense) {
-    tnt_state_t *st = tnt_st(cfg);
+void tnt_control_init_chip(tnt_control_t *c, config_t *cfg) {
+    c->cpu = cfg->ppc;
+    c->fb.sched = cfg->scheduler;
+    c->fb.cpu_hz = cfg->machine->freq;
+}
+
+int tnt_control_start(tnt_control_t *c, pci_device_t *dev, config_t *cfg, uint8_t sense) {
+    tnt_control_init_chip(c, cfg);
+    c->dev = dev;
+    c->ev_vbl = scheduler_new_event_type(c->fb.sched, c, "vbl", control_vbl_event);
     // The built-in port's monitor: its slot entry's sense (the build's
-    // built-in monitor; on a restore, the PCI table's block).  The only place
-    // the strap is set: the chip's restore keeps it (tnt.c).
-    st->control.mon_grounded = (uint8_t)(~sense & 7u);
-    if (tnt_fb_alloc(cfg, "Control") != 0)
+    // built-in monitor).  The only place the strap is set: the chip's block
+    // leaves it out (tnt_control_save).
+    c->mon_grounded = (uint8_t)(~sense & 7u);
+    if (tnt_fb_alloc(&c->fb, cfg, "Control") != 0) {
+        c->dev = NULL;
         return -1;
+    }
 
     // The two BAR-backed regions, handed to the bus: it maps them wherever
     // Open Firmware assigns the BARs and faults on everything else in the
     // Chaos memory window.
-    st->control_regs_if.read_uint8 = regs_read8;
-    st->control_regs_if.read_uint16 = regs_read16;
-    st->control_regs_if.read_uint32 = regs_read32;
-    st->control_regs_if.write_uint8 = regs_write8;
-    st->control_regs_if.write_uint16 = regs_write16;
-    st->control_regs_if.write_uint32 = regs_write32;
-    st->control_vram_if.read_uint8 = vram_read8;
-    st->control_vram_if.read_uint16 = vram_read16;
-    st->control_vram_if.read_uint32 = vram_read32;
-    st->control_vram_if.write_uint8 = vram_write8;
-    st->control_vram_if.write_uint16 = vram_write16;
-    st->control_vram_if.write_uint32 = vram_write32;
+    c->regs_if.read_uint8 = regs_read8;
+    c->regs_if.read_uint16 = regs_read16;
+    c->regs_if.read_uint32 = regs_read32;
+    c->regs_if.write_uint8 = regs_write8;
+    c->regs_if.write_uint16 = regs_write16;
+    c->regs_if.write_uint32 = regs_write32;
+    c->vram_if.read_uint8 = vram_read8;
+    c->vram_if.read_uint16 = vram_read16;
+    c->vram_if.read_uint32 = vram_read32;
+    c->vram_if.write_uint8 = vram_write8;
+    c->vram_if.write_uint16 = vram_write16;
+    c->vram_if.write_uint32 = vram_write32;
 
     // The two regions back Control's BARs; the bus seats the device on the
     // Chaos bus at the IDSEL the machine's slot table declares.
-    pci_bar_backing_iface(st->control_dev, CONTROL_BAR_REGS, &st->control_regs_if, cfg);
-    pci_bar_backing_iface(st->control_dev, CONTROL_BAR_VRAM, &st->control_vram_if, cfg);
+    pci_bar_backing_iface(c->dev, CONTROL_BAR_REGS, &c->regs_if, c);
+    pci_bar_backing_iface(c->dev, CONTROL_BAR_VRAM, &c->vram_if, c);
 
-    tnt_control_update(cfg);
-    st->display.response_dirty = true;
-    tnt_fb_attach_node(cfg, control_fb_resolve, control_fb_base, "Video (Control)");
+    tnt_control_update(c);
+    c->fb.display.response_dirty = true;
+    tnt_fb_attach_node(&c->fb, control_fb_resolve, control_fb_base, c, "Video (Control)");
     return 0;
 }
 
-void tnt_control_teardown(config_t *cfg) {
-    tnt_fb_free(cfg);
+// The chip's block: its registers (the monitor strap is construction data,
+// not in the block) and, where it has a card, its VRAM.
+void tnt_control_save(tnt_control_t *c, checkpoint_t *cp) {
+    system_write_checkpoint_data(cp, c, offsetof(tnt_control_t, mon_grounded));
+    if (c->fb.vram)
+        system_write_checkpoint_data(cp, c->fb.vram, TNT_VRAM_SIZE);
 }
 
-// After the "tnt.av" part: rebuild the descriptor from the restored
-// registers, where the board built Control (a Network Server did not).
-static void control_restored(config_t *cfg) {
-    if (tnt_st(cfg)->vram)
-        tnt_control_update(cfg);
+// Load Control over the chip as built: the display descriptor derived from
+// the registers is stale now.
+void tnt_control_load(tnt_control_t *c, checkpoint_t *cp) {
+    system_read_checkpoint_data(cp, c, offsetof(tnt_control_t, mon_grounded));
+    if (c->fb.vram)
+        system_read_checkpoint_data(cp, c->fb.vram, TNT_VRAM_SIZE);
+    c->fb.stale = true;
 }
 
-// The Hammerhead boards' video (tnt.h).  Control registers its event type
-// from its card factory and is freed by its PCI device's teardown, and it
-// presents through the bus rather than substrate.display.
-const tnt_video_ops_t tnt_control_video = {
-    .dac_read = tnt_control_rad_read,
-    .dac_peek = tnt_control_rad_peek,
-    .dac_write = tnt_control_rad_write,
-    .reset = tnt_control_reset,
-    .restored = control_restored,
-    .host_vbl = tnt_control_host_vbl,
-};
+bool tnt_control_check(checkpoint_t *cp, const char *path, bool vram) {
+    const uint64_t sizes[] = {offsetof(tnt_control_t, mon_grounded), TNT_VRAM_SIZE};
+    uint64_t left = 0;
+    if (!checkpoint_check_record_sizes(cp, path, sizes, vram ? 2 : 1))
+        return false;
+    if (checkpoint_peek_record_size(cp, &left)) {
+        LOG(0, "Error: the checkpoint's block '%s' runs past Control's records", path);
+        return false;
+    }
+    return true;
+}
+
+void tnt_control_free(tnt_control_t *c) {
+    tnt_fb_free(&c->fb);
+}
+
+// RaDACal behind Grand Central +$1B000 (tnt.h).
+static uint8_t control_dac_read(void *chip, uint32_t offset) {
+    return tnt_control_rad_read(chip, offset);
+}
+static uint8_t control_dac_peek(void *chip, uint32_t offset) {
+    return tnt_control_rad_peek(chip, offset);
+}
+static void control_dac_write(void *chip, uint32_t offset, uint8_t value) {
+    tnt_control_rad_write(chip, offset, value);
+}
+const tnt_dac_ops_t tnt_control_dac = {.read = control_dac_read, .peek = control_dac_peek, .write = control_dac_write};
+
+// The card the VCI slot seats as Control, or NULL (a Network Server, a 7200,
+// or a 9500 whose sockets supply the display).
+pci_device_t *tnt_control_card(config_t *cfg) {
+    for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
+        pci_device_t *dev = pci_slot_device(cfg, d->slot);
+        if (dev && dev->kind == &tnt_control_kind)
+            return dev;
+    }
+    return NULL;
+}

@@ -111,12 +111,16 @@ seat cards (the `iici-24ac-dual` row boots a dual-display desktop with a
 
 ## Construction
 
-`iici_build_devices` hands the device run after VIA1 -- ADB on the VIA1
-transceiver, the images, the 5380 (its IRQ/DRQ into the RBV flags), the ASC
-(its interrupt into `RvSndIRQ`), SWIM, then the RBV -- to `rbv_board.c`,
-which the IIsi (with Egret) and the V8 family (with Egret or Cuda) build
-through as well; `mdu_wire_rbv` adds the RBV's soft power-off and its depth
-and blank outputs to the built-in video card.  The I/O island is
+The device run after VIA1 -- ADB on the VIA1 transceiver, the 5380 (its
+IRQ/DRQ into the RBV flags), the ASC (its interrupt into `RvSndIRQ`), SWIM,
+then the RBV under the board -- is `rbv_board.c`'s, which the IIsi (with
+Egret) and the V8 family (with Egret or Cuda) build through as well.  The
+board object (`machine.board`, `mdu_state_t`) holds the MDU's own state --
+the overlay and the I/O island -- and its peers, which the family's
+construct and connect name; `iici_memory_layout` is the IIci's address
+decode (its two RAM banks), and `mdu_connect` binds the island's chips and
+adds the RBV's soft power-off and its depth and blank outputs to the
+built-in video card.  The machine-ID strap is VIA1's parameter.  The I/O island is
 `mdu_io_ranges_tbl` (`mdu_io.c`), whose rows `mdu_io.h` exposes as macros
 for the V8 family's Sonora island.
 

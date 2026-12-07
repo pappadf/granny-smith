@@ -13,10 +13,13 @@
 
 LOG_USE_CATEGORY_NAME("board");
 
-void yancc_init(yancc_t *y, const char *name, yancc_irq_fn err_irq, void *context) {
+static bool err_level(void *drv) {
+    return yancc_err_irq(drv);
+}
+
+void yancc_init(yancc_t *y, const char *name) {
     y->name = name;
-    y->err_irq = err_irq;
-    y->irq_ctx = context;
+    y->err = (line_t){.compute = err_level, .drv = y}; // unconnected until the board connects it
 }
 
 void yancc_reset(yancc_t *y) {
@@ -24,8 +27,8 @@ void yancc_reset(yancc_t *y) {
     memset(y->regs, 0, sizeof y->regs);
     y->touched = 0;
     // A request pending at /RESET goes away with the flag.
-    if (was && y->err_irq)
-        y->err_irq(y->irq_ctx, false);
+    if (was)
+        line_notify(&y->err);
 }
 
 bool yancc_err_irq(const yancc_t *y) {
@@ -52,6 +55,6 @@ void yancc_write(yancc_t *y, uint32_t off, uint8_t value, uint32_t pc) {
     y->touched |= 1ull << idx;
     bool now = yancc_err_irq(y);
     // The level-7 request follows the AND of the flag and its enable.
-    if (now != was && y->err_irq)
-        y->err_irq(y->irq_ctx, now);
+    if (now != was)
+        line_notify(&y->err);
 }

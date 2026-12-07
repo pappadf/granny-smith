@@ -97,9 +97,11 @@ import {
   type BlankSpec,
 } from '@/lib/blankMedia';
 import { getProfile, type ConfigDocument, type MachineProfile, type StorageBus } from './profile';
+import { locateBay } from '@/lib/machineConfig';
 import {
   attachHardDisk,
-  attachMedia,
+  bayAt,
+  mountImage,
   machineDevices,
   type MachineDevice,
   attachCdrom,
@@ -382,22 +384,14 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
       notAttached(hd.slot, `this machine has no hard disk ${n + 1}`);
       continue;
     }
-    report(
-      hd.slot,
-      p,
-      dev ? await attachMedia(dev.bus, dev.unit, 'hd', p) : await attachHardDisk(p, n),
-    );
+    report(hd.slot, p, dev ? await mountImage('hd', p, dev) : await attachHardDisk(p, n));
   }
   // ?cd= likewise: a configuration's own CD-ROM drive (a G3's on ATA), else
   // the default configuration's.
   const cdPath = paths.get('cd');
   if (cdPath) {
     const cd = ownStorage ? (await machineDevices('cd'))[0] : undefined;
-    report(
-      'cd',
-      cdPath,
-      cd ? await attachMedia(cd.bus, cd.unit, 'cd', cdPath) : await attachCdrom(cdPath),
-    );
+    report('cd', cdPath, cd ? await mountImage('cd', cdPath, cd) : await attachCdrom(cdPath));
   }
 
   await reconcileUiWithMachine('boot');
@@ -425,8 +419,9 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
 // mean for a URL that brought its own configuration.
 async function configuredHardDisks(config: Record<string, unknown>): Promise<MachineDevice[]> {
   const devs = await machineDevices('hd');
-  const start = config.startup as { bus?: unknown; unit?: unknown } | null | undefined;
-  const i = start ? devs.findIndex((d) => d.bus === start.bus && d.unit === start.unit) : -1;
+  const start = config.startup as { bay?: unknown } | null | undefined;
+  const startBay = start && typeof start.bay === 'string' ? await bayAt(start.bay) : null;
+  const i = startBay ? devs.findIndex((d) => d.bay === startBay.bay) : -1;
   if (i > 0) devs.unshift(...devs.splice(i, 1));
   return devs;
 }
@@ -451,7 +446,7 @@ function urlMediaEntries(params: UrlMediaParams): Array<[string, string]> {
 // machine.attach_hd(path, n) attaches to -- or null when there is none.
 function hardDiskBus(profile: MachineProfile, n: number): StorageBus | null {
   const dev = profile.defaults.storage.filter((d) => d.type === 'hd')[n];
-  return dev ? (profile.storage.find((b) => b.id === dev.bus) ?? null) : null;
+  return dev ? (locateBay(profile, dev.bay)?.bus ?? null) : null;
 }
 
 // `slot`'s blank disk, in `dir`, by `plan`: the one an earlier load of this
@@ -514,21 +509,22 @@ export function urlConfig(
   if (!profile) return null;
   let doc: ConfigDocument | null = null;
   for (const fd of params.floppies) {
-    const pos = profile.floppies.find((f) => f.id === fd.slot);
-    if (!pos || (profile.defaults.floppies[pos.id] ?? pos.default) !== 'none') continue;
+    // ?fdN= is the N-th floppy position (page syntax for its drive's path).
+    const pos = profile.floppies[parseInt(fd.slot.replace('fd', ''), 10)];
+    if (!pos || (profile.defaults.floppies[pos.path] ?? pos.default) !== 'none') continue;
     const type = pos.types.find((t) => t.id !== 'none');
     if (!type) continue;
     doc ??= JSON.parse(JSON.stringify(profile.defaults)) as ConfigDocument;
-    doc.floppies[pos.id] = type.id;
+    doc.floppies[pos.path] = type.id;
   }
   // A drive at a later position needs the ones before it.
   if (doc) {
     for (const pos of profile.floppies) {
-      if (doc.floppies[pos.id] !== 'none') continue;
+      if (doc.floppies[pos.path] !== 'none') continue;
       const later = profile.floppies.slice(profile.floppies.indexOf(pos) + 1);
       const type = pos.types.find((t) => t.id !== 'none');
-      if (type && later.some((l) => doc!.floppies[l.id] && doc!.floppies[l.id] !== 'none'))
-        doc.floppies[pos.id] = type.id;
+      if (type && later.some((l) => doc!.floppies[l.path] && doc!.floppies[l.path] !== 'none'))
+        doc.floppies[pos.path] = type.id;
     }
   }
   return doc as Record<string, unknown> | null;

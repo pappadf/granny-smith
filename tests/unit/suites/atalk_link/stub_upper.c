@@ -166,6 +166,7 @@ void atalk_imagewriter_register_timers(struct atalk_conn *conn) {
     (void)conn;
 }
 void atalk_imagewriter_unplug(void) {}
+void iw_printer_network_plug(void) {}
 void atalk_printer_link_down(void) {}
 const char *atalk_printer_get_status(void) {
     return "";

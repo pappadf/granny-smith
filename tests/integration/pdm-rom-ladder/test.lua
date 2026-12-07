@@ -172,9 +172,9 @@ assert(machine.board.amic.sound.sample_rate == 22050, "L19: post-chime rate != 2
 -- selects), the $00/$FF checker dither through the driver's gamma-corrected
 -- CLUT, plus the arrow cursor the 68k boot draws before parking — matched
 -- as a screen golden (REGEN=1 regenerates).
-assert(machine.screen.width == 640, "L20: screen width != 640")
-assert(machine.screen.height == 480, "L20: screen height != 480")
-assert(machine.screen.depth == 8, "L20: screen depth != 8 bpp")
+assert(machine.screen.source.width == 640, "L20: screen width != 640")
+assert(machine.screen.source.height == 480, "L20: screen height != 480")
+assert(machine.screen.source.depth == 8, "L20: screen depth != 8 bpp")
 mac.check("gray-desktop.png")
 
 -- The L10 "Lisa" POST marker stays deferred (POST does not run pre-kernel

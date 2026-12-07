@@ -1004,7 +1004,7 @@ void scsi_cdrom_prevent_allow(scsi_t *scsi) {
     // ALLOW is not covered by that sentence and is not refused: unlocking a
     // drive that has nothing in it is harmless, and a driver tidying up after
     // an eject has every reason to send it.
-    if (prevent && !scsi->devices[target].medium_present) {
+    if (prevent && !scsi_device_medium_present(scsi, (unsigned)target)) {
         scsi_check_no_medium(scsi, target);
         return;
     }

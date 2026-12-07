@@ -299,10 +299,13 @@ void cpu_reset_to_vector_68040(cpu_t *restrict cpu) {
         mmu->tc = 0;
         mmu->itt0 = mmu->itt1 = mmu->dtt0 = mmu->dtt1 = 0;
         mmu->enabled = false;
+        if (mmu->bus)
+            mmu->bus->enabled = false; // the memory map's view of the enable
         mmu040_invalidate_tlb(mmu);
     }
     // As on the 030: only an external reset restarts a halted processor, and a
     // reset ends a STOP (the mask is 7, so a stopped CPU would never resume).
+    cpu->reset_pending = 0; // the reset a power-on left pending is this one
     cpu->halted = 0;
     cpu->stopped = 0;
     cpu->ipl = 0;

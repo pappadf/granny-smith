@@ -985,6 +985,7 @@ int main(void) {
     // ppc-suite context shape).
     test_context_t *ctx = calloc(1, sizeof(test_context_t));
     ctx->memory = memory_map_init(32, 0x800000, 0x20000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(ctx->memory); // RAM comes up uncleared
     if (!ctx->memory) {
         printf("FAIL: memory_map_init\n");
         return 1;
@@ -997,11 +998,15 @@ int main(void) {
         const char *pd_env = getenv("CPU_TEST_PREDECODE");
         predecode_set_enabled(pd_env && pd_env[0] == '1');
     }
-    P = ppc_init(CPU_MODEL_PPC601); // reserves the user SoA arrays and wipes them
+    P = ppc_init(CPU_MODEL_PPC601);
     if (!P) {
         printf("FAIL: ppc_init\n");
         return 1;
     }
+    // Bound to the map as a machine's core is (ppc_build_construct): the user
+    // SoA arrays are the MMU's, never filled from the identity view
+    memory_cpu_hooks_t hooks = ppc_memory_hooks(P);
+    memory_map_set_cpu_hooks(ctx->memory, &hooks);
 
     test_htab_walk_rc();
     test_htab_secondary();

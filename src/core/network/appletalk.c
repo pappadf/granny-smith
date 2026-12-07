@@ -9,6 +9,8 @@
 // ============================================================================
 
 #include "appletalk.h"
+#include "iw_printer.h"
+#include "system_internal.h"
 
 #include "afp_server.h"
 #include "appletalk_adsp.h"
@@ -241,6 +243,8 @@ struct atalk_conn {
 
     atalk_timer_t *timers[ATALK_MAX_TIMERS];
     int num_timers;
+    // The process-level printer services' timers (atalk_peer_timer)
+    atalk_timer_t peer_timers[ATALK_PEER_TIMERS];
 
     // LLAP
     llap_rts_queue_t llap_rts;
@@ -329,54 +333,65 @@ uint64_t atalk_now_ns(void) {
 
 // === Timers (appletalk_internal.h) ===========================================
 
-void atalk_timer_init(atalk_conn_t *c, atalk_timer_t *t, const char *source_name, const char *event_name,
-                      atalk_timer_fn cb) {
+void atalk_timer_init(atalk_conn_t *c, atalk_timer_t *t, const char *event_name, atalk_timer_fn cb) {
     GS_ASSERT(c && t && cb && c->scheduler);
     if (!c || !t || !cb || !c->scheduler)
         return;
-    t->cb = cb;
     // Host-side: the network's timers are not the guest's (a restore is a
     // server restart, with no transaction in flight)
-    scheduler_new_unsaved_event_type(c->scheduler, source_name, t, event_name, cb);
+    t->ev = scheduler_new_unsaved_event_type(c->scheduler, t, event_name, cb);
     for (int i = 0; i < c->num_timers; i++)
         if (c->timers[i] == t)
             return;
     GS_ASSERT(c->num_timers < ATALK_MAX_TIMERS);
     if (c->num_timers < ATALK_MAX_TIMERS)
         c->timers[c->num_timers++] = t;
+    if (c->peer_object)
+        scheduler_set_source_object(c->scheduler, t, c->peer_object);
 }
 
 void atalk_timer_arm(atalk_timer_t *t, uint64_t data, uint64_t delay_ns) {
     scheduler_t *s = atalk_scheduler();
-    if (!s)
+    if (!s || !t)
         return;
-    GS_ASSERT(t->cb); // a registration hook missed atalk_timer_init
+    GS_ASSERT(t->ev); // a registration hook missed atalk_timer_init
+    if (!t->ev)
+        return;
     if (delay_ns < ATALK_TIMER_MIN_NS)
         delay_ns = ATALK_TIMER_MIN_NS;
-    remove_event_by_data(s, t->cb, t, data);
-    scheduler_new_cpu_event(s, t->cb, t, data, 0, delay_ns);
+    remove_event_by_data(s, t->ev, data);
+    scheduler_new_cpu_event(s, t->ev, data, 0, delay_ns);
 }
 
 void atalk_timer_cancel(atalk_timer_t *t, uint64_t data) {
     scheduler_t *s = atalk_scheduler();
-    if (s && t->cb)
-        remove_event_by_data(s, t->cb, t, data);
+    if (s && t && t->ev)
+        remove_event_by_data(s, t->ev, data);
 }
 
 void atalk_timer_cancel_all(atalk_timer_t *t) {
     scheduler_t *s = atalk_scheduler();
-    if (s && t->cb)
-        remove_event(s, t->cb, t);
+    if (s && t && t->ev)
+        remove_event(s, t->ev);
 }
 
-// Drop every pending event of the timers the connection registered: it is
-// coming off the cable.  The registrations stay with its scheduler, which
-// goes with its machine.
+atalk_timer_t *atalk_peer_timer(atalk_conn_t *c, atalk_peer_timer_t which) {
+    return (c && which < ATALK_PEER_TIMERS) ? &c->peer_timers[which] : NULL;
+}
+
+atalk_timer_t *atalk_plugged_timer(atalk_peer_timer_t which) {
+    return atalk_peer_timer(g_net.plugged, which);
+}
+
+// Drop every pending event of the timers the connection registered, and
+// their types: it is coming off the cable.
 static void atalk_timers_forget(atalk_conn_t *c) {
     if (!c->scheduler)
         return;
-    for (int i = 0; i < c->num_timers; i++)
+    for (int i = 0; i < c->num_timers; i++) {
         scheduler_forget_source(c->scheduler, c->timers[i]);
+        c->timers[i]->ev = NULL;
+    }
 }
 
 // The connection's checkpoint block -- all a machine checkpoint carries of
@@ -390,15 +405,12 @@ static void atalk_timers_forget(atalk_conn_t *c) {
 // restarted at 0x2000 would reuse TIDs the guest's responder may still hold
 // in its exactly-once cache, and take a new request for a retransmission --
 // and a replay from the checkpoint numbers its requests as the original did.
-#define ATALK_PERSIST_MAGIC 0x41544B32u // 'ATK2'
-
 typedef struct {
-    uint32_t magic;
     bool enabled;
     uint8_t next_sess_id;
     uint16_t next_sess_ref;
     uint32_t next_tid; // ATP TID cursor (atalk_conn.next_tid)
-    uint32_t reserved; // zero; keeps stats 8-byte aligned
+    uint32_t reserved[2]; // zero; keeps stats 8-byte aligned
     atalk_stats_t stats;
 } atalk_persist_t;
 
@@ -479,8 +491,8 @@ static void llap_rts_kick_cb(void *source, uint64_t data);
 static void llap_wire_send(atalk_conn_t *c, const uint8_t *buf, size_t total);
 
 static void llap_timers_init(atalk_conn_t *c) {
-    atalk_timer_init(c, &c->llap_rts_timer, "llap", "rts_timeout", &llap_rts_timeout_cb);
-    atalk_timer_init(c, &c->llap_kick_timer, "llap", "rts_kick", &llap_rts_kick_cb);
+    atalk_timer_init(c, &c->llap_rts_timer, "llap.rts_timeout", &llap_rts_timeout_cb);
+    atalk_timer_init(c, &c->llap_kick_timer, "llap.rts_kick", &llap_rts_kick_cb);
 }
 
 static void llap_rts_reset(atalk_conn_t *c) {
@@ -899,7 +911,7 @@ atalk_network_t *appletalk_network_init(void) {
         return NULL;
     }
     // The AppleTalk ImageWriter's PAP server: published by the printer, which
-    // each machine with AppleTalk builds (iw_printer_new_network)
+    // each machine with AppleTalk builds (machine.appletalk.printer)
     atalk_imagewriter_register();
     g_net.up = true;
     atalk_install_objects();
@@ -925,12 +937,14 @@ static void atalk_conn_plug_in(atalk_conn_t *c) {
     atalk_ppc_plug(c->ppc);
     atalk_aevt_plug(c->aevt);
     atalk_printer_plug(c->pap);
+    // The machine's AppleTalk ImageWriter: its name is pulled now
+    iw_printer_network_plug();
 }
 
 // Register every timer the connection and the layers above use with its
-// machine's scheduler, while the machine is being built: before a checkpoint
-// restore replays the saved queue, and before the machine is plugged in
-// (atalk_timer_t).
+// machine's scheduler, while the machine is being built and before it is
+// plugged in (atalk_timer_t).  Each is an unsaved type: a checkpoint carries
+// none of them.
 static void atalk_conn_register_timers(atalk_conn_t *c) {
     if (!c->scheduler)
         return;
@@ -1005,7 +1019,7 @@ atalk_conn_t *atalk_conn_new(atalk_network_t *network, scheduler_t *scheduler, s
 void atalk_conn_load(atalk_conn_t *c, checkpoint_t *checkpoint) {
     atalk_persist_t saved;
     system_read_checkpoint_data(checkpoint, &saved, sizeof(saved), "appletalk");
-    if (!checkpoint_has_error(checkpoint) && saved.magic == ATALK_PERSIST_MAGIC) {
+    if (!checkpoint_has_error(checkpoint)) {
         // A bool read off disk may hold any byte; take it as a byte.
         uint8_t enabled_byte;
         memcpy(&enabled_byte, &saved.enabled, 1);
@@ -1015,6 +1029,11 @@ void atalk_conn_load(atalk_conn_t *c, checkpoint_t *checkpoint) {
         asp_link_set_numbering(c->asp, saved.next_sess_ref, saved.next_sess_id);
         LOG(1, "atalk: connection restored from checkpoint (%s)", c->enabled ? "enabled" : "disabled");
     }
+}
+
+void atalk_conn_set_scc(atalk_conn_t *c, scc_t *scc) {
+    if (c)
+        c->scc = scc;
 }
 
 void atalk_conn_plug(atalk_conn_t *c) {
@@ -1030,7 +1049,6 @@ void atalk_conn_checkpoint(const atalk_conn_t *c, checkpoint_t *checkpoint) {
         return;
     atalk_persist_t out;
     memset(&out, 0, sizeof(out));
-    out.magic = ATALK_PERSIST_MAGIC;
     out.enabled = c->enabled;
     out.next_tid = c->next_tid;
     asp_link_numbering(c->asp, &out.next_sess_ref, &out.next_sess_id);
@@ -2268,12 +2286,12 @@ static bool atp_decode_event_data(uint64_t data, uint16_t *index, uint32_t *gene
     return true;
 }
 
-// Called when the connection is plugged in, never lazily at first arm: a
-// checkpoint taken with an ATP transaction in flight -- any AFP command, any
-// print job -- replays its events into the restored machine's scheduler.
+// Registered as the connection is built (atalk_conn_register_timers), never
+// lazily at first arm: an event type is registered in construct.  The timers
+// are host-side and never saved.
 static void atp_timers_init(atalk_conn_t *c) {
-    atalk_timer_init(c, &c->atp_retry_timer, "atp", "retry_timeout", &atp_retry_timeout_cb);
-    atalk_timer_init(c, &c->atp_release_timer, "atp", "xo_release", &atp_release_timeout_cb);
+    atalk_timer_init(c, &c->atp_retry_timer, "atp.retry_timeout", &atp_retry_timeout_cb);
+    atalk_timer_init(c, &c->atp_release_timer, "atp.xo_release", &atp_release_timeout_cb);
 }
 
 // Handler registry ---------------------------------------------------------
@@ -2841,13 +2859,43 @@ static void atalk_link_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t atalk_link_life = {.save = atalk_link_life_save, .load = atalk_link_life_load};
 
-static const class_desc_t atalk_link_class = {
+// Built by the engine (machine_build.h): the link, with its AppleTalk
+// ImageWriter beside the network's LaserWriter on every machine with
+// AppleTalk (#345); the machine connects it to its SCC (atalk_conn_set_scc).
+static void atalk_link_children(const void *params, struct object_emit *e) {
+    (void)params;
+    object_emit_child(e, "printer", &iw_printer_class, &(iw_printer_params_t){.network = true});
+}
+static void *atalk_link_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)params;
+    atalk_conn_t *c = atalk_conn_new(appletalk_network(), cfg->scheduler, NULL);
+    if (c)
+        atalk_conn_attach_object(c, object_parent(self));
+    return c;
+}
+static void atalk_link_destroy(void *state, struct config *cfg) {
+    (void)cfg;
+    atalk_conn_delete(state);
+}
+static const object_build_ops_t atalk_link_build = {
+    .children = atalk_link_children, .construct = atalk_link_construct, .destroy = atalk_link_destroy};
+
+const class_desc_t atalk_link_class = {
+    .build = &atalk_link_build,
     .name = "atalk_link",
+    .role = "appletalk",
     .doc = "This machine's AppleTalk link: its end of the network cable, on the serial controller or Ethernet",
     .life = &atalk_link_life,
 };
 
+// The protocols' timers, named by their callers: host-side, none saved
+static const event_decl_t atalk_peer_events[] = {
+    {"*",  false},
+    {NULL, false}
+};
+
 static const class_desc_t atalk_peer_class = {
+    .events = atalk_peer_events,
     .name = "atalk_peer",
     .doc = "The network's end of this machine's cable: external, never saved (a restore is a server restart)",
 };
@@ -2856,12 +2904,15 @@ static const class_desc_t atalk_peer_class = {
 struct object *atalk_conn_attach_object(atalk_conn_t *c, struct object *parent) {
     if (!c || !parent || c->object)
         return c ? c->object : NULL;
-    c->object = object_new(&atalk_link_class, c, "appletalk");
+    c->object = object_claim(&atalk_link_class, c, "appletalk", parent);
     if (c->object) {
-        object_attach(parent, c->object);
         c->peer_object = object_new(&atalk_peer_class, c, "peer");
         if (c->peer_object)
             object_attach(c->object, c->peer_object);
+        // Every AppleTalk timer is the peer's: its events name it as their
+        // source (they are unsaved; the name is for whoever lists the queue)
+        for (int i = 0; c->peer_object && i < c->num_timers; i++)
+            scheduler_set_source_object(c->scheduler, c->timers[i], c->peer_object);
     }
     return c->object;
 }

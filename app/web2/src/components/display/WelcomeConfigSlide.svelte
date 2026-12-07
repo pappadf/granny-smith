@@ -107,7 +107,8 @@
   // follows the model's defaults when they change under it (a card ROM
   // uploaded while the dialog is open seats the factory card).
   let docSeed = '';
-  // Images, by floppy position ("fd0") and by storage position ("scsi:0").
+  // Images, by floppy position and by storage position, each by its bay's
+  // path ("machine.floppy.drive[0]", "machine.scsi.bus.device[0]").
   let floppyImages = $state<Record<string, string>>({});
   let mediaImages = $state<Record<string, string>>({});
 
@@ -398,21 +399,22 @@
     if (!d) return;
     const oldKey = mc.positionKey(d);
     const image = mediaImages[oldKey];
-    edit((_, cur) => mc.setDeviceUnit(cur, index, unit));
+    const bus = profile ? mc.deviceBus(profile, d) : undefined;
+    const bay = profile && bus ? mc.bayOf(profile, bus, unit) : undefined;
+    if (!bay) return;
+    edit((p, cur) => mc.setDeviceUnit(p, cur, index, unit));
     const rest = without(mediaImages, oldKey);
-    mediaImages = image ? { ...rest, [mc.positionKey({ bus: d.bus, unit })]: image } : rest;
+    mediaImages = image ? { ...rest, [mc.positionKey({ bay })]: image } : rest;
   }
   function startupValue(): string {
     return booting?.startup ? mc.startupKey(booting.startup) : '';
   }
   function setStartupFrom(value: string): void {
-    const [bus, unit, partition] = value.split(':');
+    const [bay, partition] = value.split(':');
     edit((_, d) =>
       mc.setStartup(
         d,
-        value
-          ? { bus, unit: Number(unit), ...(partition ? { partition: Number(partition) } : {}) }
-          : null,
+        value ? { bay, ...(partition ? { partition: Number(partition) } : {}) } : null,
       ),
     );
   }
@@ -475,7 +477,7 @@
   let createOpen = $state(false);
   let createKind = $state<'hd' | 'fd'>('hd');
   let createDisks = $state<BlankDisk[]>([]);
-  let createTarget = $state(''); // "fd0" or "scsi:0"
+  let createTarget = $state(''); // the bay's path: a floppy drive's or a device's
   let createHighDensity = $state(true); // the floppy drive reads 1.4 MB disks
   // The picker the dialog was opened from, and the value it showed: the
   // dialog's every close puts both back (the picker showed "Create blank
@@ -511,7 +513,7 @@
       createKind = 'fd';
       createTarget = id;
       // The 400K / 800K drives (FLOPPY_MAX) read no high-density disk.
-      const pos = profile?.floppies.find((p) => p.id === id);
+      const pos = profile?.floppies.find((p) => p.path === id);
       createHighDensity = !((doc?.floppies[id] ?? pos?.default ?? '') in FLOPPY_MAX);
       createOpen = true;
       return;
@@ -832,18 +834,18 @@
 
         {#if profile.floppies.length > 0}
           <SectionHeading class="config-section" rule>Floppy drives</SectionHeading>
-          {#each profile.floppies as pos, i (pos.id)}
-            {@const type = doc.floppies[pos.id] ?? pos.default}
+          {#each profile.floppies as pos, i (pos.path)}
+            {@const type = doc.floppies[pos.path] ?? pos.default}
             <Field class="form-row" label={pos.label} for={`cfg-fd${i}`}>
               <div class="pair">
                 {#if pos.types.length > 1}
                   <Select
-                    id={`cfg-fd-type-${pos.id}`}
+                    id={`cfg-fd-type-${mc.domId(pos.path)}`}
                     aria-label={`${pos.label} type`}
                     value={type}
                     onchange={(e) =>
                       edit((_, d) =>
-                        mc.setFloppy(d, pos.id, (e.target as HTMLSelectElement).value),
+                        mc.setFloppy(d, pos.path, (e.target as HTMLSelectElement).value),
                       )}
                   >
                     {#each pos.types as t (t.id)}
@@ -854,8 +856,8 @@
                 {#if type !== 'none'}
                   <Select
                     id={`cfg-fd${i}`}
-                    value={floppyImages[pos.id] || NO_DISK}
-                    onchange={(e) => onFloppyImage(e, pos.id)}
+                    value={floppyImages[pos.path] || NO_DISK}
+                    onchange={(e) => onFloppyImage(e, pos.path)}
                   >
                     <option>{NO_DISK}</option>
                     {#each floppyChoices(type) as n (n)}
@@ -872,18 +874,18 @@
 
         {#if profile.storage.length > 0}
           <SectionHeading class="config-section" rule>Storage</SectionHeading>
-          {#each mc.visibleBuses(profile, doc) as bus (bus.id)}
+          {#each mc.visibleBuses(profile, doc) as bus (bus.path)}
             {@const onBus = doc.storage
               .map((d, index) => ({ d, index }))
-              .filter((x) => x.d.bus === bus.id)}
-            <div class="section-head bus-head" data-bus={bus.id}>
+              .filter((x) => mc.deviceBus(profile, x.d) === bus.path)}
+            <div class="section-head bus-head" data-bus={bus.path}>
               <span class="bus-label">{bus.label}</span>
-              {#if addingDeviceOn !== bus.id && mc.freeUnits(profile, doc, bus.id).length > 0}
+              {#if addingDeviceOn !== bus.path && mc.freeUnits(profile, doc, bus.path).length > 0}
                 <Button
                   size="sm"
                   icon="plus"
-                  onclick={() => openAddDevice(bus.id)}
-                  data-testid={`cfg-add-device-${bus.id}`}
+                  onclick={() => openAddDevice(bus.path)}
+                  data-testid={`cfg-add-device-${mc.domId(bus.path)}`}
                 >
                   Add device
                 </Button>
@@ -893,23 +895,23 @@
               {@const key = mc.positionKey(d)}
               {@const empty = d.type === 'cd' ? NO_DISC : CHOOSE_IMAGE}
               <div class="item-row device-row" data-device-type={d.type} data-position={key}>
-                <span class="item-name">{mc.deviceTypeLabel(profile, d.bus, d.type)}</span>
+                <span class="item-name">{mc.deviceLabel(profile, d)}</span>
                 <Select
-                  id={`cfg-unit-${bus.id}-${d.unit}`}
+                  id={`cfg-unit-${mc.domId(d.bay)}`}
                   class="unit-select"
                   aria-label="Position"
-                  value={d.unit}
+                  value={mc.deviceUnit(profile, d)}
                   onchange={(e) => moveDevice(index, Number((e.target as HTMLSelectElement).value))}
                 >
-                  {#each mc.freeUnits(profile, doc, bus.id, index) as u (u.unit)}
+                  {#each mc.freeUnits(profile, doc, bus.path, index) as u (u.unit)}
                     <option value={u.unit}>{u.short ?? u.label}</option>
                   {/each}
                 </Select>
                 <Select
-                  id={`cfg-media-${bus.id}-${d.unit}`}
+                  id={`cfg-media-${mc.domId(d.bay)}`}
                   class="media-select"
                   title={mediaImages[key] || undefined}
-                  aria-label={`${mc.deviceTypeLabel(profile, d.bus, d.type)} image`}
+                  aria-label={`${mc.deviceLabel(profile, d)} image`}
                   value={mediaImages[key] || empty}
                   onchange={(e) => onDeviceImage(e, key, d.type, bus.blank_disks)}
                 >
@@ -924,15 +926,19 @@
                   icon="close"
                   size="sm"
                   tone="panel"
-                  label={`Remove ${mc.deviceTypeLabel(profile, d.bus, d.type)}`}
+                  label={`Remove ${mc.deviceLabel(profile, d)}`}
                   onclick={() => removeDeviceAt(index)}
                 />
               </div>
             {/each}
-            {#if addingDeviceOn === bus.id}
+            {#if addingDeviceOn === bus.path}
               <div class="add-form">
                 {#if bus.accepts.length > 1}
-                  <Select id={`cfg-add-type-${bus.id}`} bind:value={addType} aria-label="Device">
+                  <Select
+                    id={`cfg-add-type-${mc.domId(bus.path)}`}
+                    bind:value={addType}
+                    aria-label="Device"
+                  >
                     {#each bus.accepts as a (a.id)}
                       <option value={a.id}>{a.label}</option>
                     {/each}
@@ -940,8 +946,12 @@
                 {:else}
                   <span class="item-name">{bus.accepts[0]?.label}</span>
                 {/if}
-                <Select id={`cfg-add-unit-${bus.id}`} bind:value={addUnit} aria-label="Position">
-                  {#each mc.freeUnits(profile, doc, bus.id) as u (u.unit)}
+                <Select
+                  id={`cfg-add-unit-${mc.domId(bus.path)}`}
+                  bind:value={addUnit}
+                  aria-label="Position"
+                >
+                  {#each mc.freeUnits(profile, doc, bus.path) as u (u.unit)}
                     <option value={u.unit}>{u.short ?? u.label}</option>
                   {/each}
                 </Select>

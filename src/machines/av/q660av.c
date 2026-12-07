@@ -39,9 +39,6 @@ static const av_board_desc_t q660av_board_desc = {
 
 static const av_board_t q660av_board = {
     .desc = &q660av_board_desc,
-    .via1_output = av_via1_output,
-    .via1_shift_out = av_via1_shift_out,
-    .build_devices = av_build_devices,
 };
 
 // The DSP3210 aux core (55.5 MHz).
@@ -77,6 +74,6 @@ const hw_profile_t machine_q660av = {
     .nubus_slots = NULL,
 
     .pram = &pram_defaults_av,
-    .substrate = &av_substrate,
+    .family = &av_family,
     .board = &q660av_board,
 };

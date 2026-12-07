@@ -5,6 +5,7 @@
 // Zilog SCC (Serial Communications Controller) emulation for Mac Plus.
 
 #include "scc.h"
+#include "description.h"
 
 #include "checkpoint.h"
 #include "cpu.h"
@@ -160,10 +161,11 @@ struct scc {
     scc_channel_t ch[2];
 
     struct scheduler *scheduler;
+    sched_event_t ev_brg, ev_tx, ev_line_in, ev_tx_eom; // its event types (scheduler handles)
 
-    // Per-instance IRQ callback routing
-    scc_irq_fn irq_cb;
-    void *cb_context;
+    // The interrupt output (scc_irq): a computed line, its level the
+    // enabled RR3 sources with WR9 MIE
+    line_t irq;
 
     // Where the guest's LocalTalk frames go (scc_set_frame_sink)
     scc_frame_fn frame_sink;
@@ -180,30 +182,41 @@ struct scc {
     // External loopback: port A TX → port B RX, port B TX → port A RX
     bool external_loopback;
 
-    // The far end of each port's cable: the host file its transmitted bytes
-    // go to (scc_set_output), the input pins a device drives
-    // (scc_set_input_pin), and how the machine wires a ready device's
-    // handshake (scc_set_port_ready_line).  Outside scc_channel_t so a channel reset
-    // keeps them -- they are the cable's, not the chip's -- and not
-    // checkpointed: a host file is not machine state.  `pins_driven` is a
-    // mask of (1 << scc_pin_t); `pins_level` the asserted ones.
+    // The far end of each port's cable.  Outside scc_channel_t so a channel
+    // reset keeps it -- it is the cable's, not the chip's.
+    //   - The host file its transmitted bytes go to (scc_set_output): host
+    //     state, not checkpointed.
+    //   - The input pins the cable drives (scc_set_input_pin): the chip's
+    //     saved copy of its inputs.  `pins_driven` is a mask of
+    //     (1 << scc_pin_t); `pins_level` the asserted ones.
+    //   - The port peer's two lines into this port, present and ready
+    //     (scc_port_present_in, scc_port_ready_in): the chip's saved copies.
+    //   - How the board wires the port's ready input (scc_wire_port_ready):
+    //     static wiring, set when the machine is built.
     struct {
         FILE *out;
         char *out_path;
         uint8_t pins_driven;
         uint8_t pins_level;
-        bool ready_wired;
-        scc_pin_t ready_pin;
-        bool ready_level;
-        // A device on the cable (scc_attach_port_device) and its ready state
-        const scc_port_device_t *dev;
-        void *dev_ctx;
-        bool dev_ready;
+        bool peer_present;
+        bool peer_ready;
+        struct {
+            bool wired;
+            scc_pin_t pin;
+            bool level; // the pin's level when the port's device is ready
+            bool driven_empty; // driven (not ready) with nothing on the cable
+        } ready_in;
+        scc_port_rx_t rx; // the receiver context of the peer's lines
         // The far end's sender (`receive`).  Checkpointed with the chip
         // (scc_checkpoint): a restore mid-line goes on sending where the save
         // left off.
         line_in_t line_in;
     } port[2];
+
+    // The device at the far end of both ports' cables (scc_set_port_peer):
+    // static wiring; which port it is on is its own state, told by its lines.
+    const scc_port_peer_t *peer;
+    void *peer_ctx;
 
     // Host-side transmit capture, one per channel: every byte the guest hands
     // to WR8, kept until a driving script drains it with `scc.<ch>.sent()`.
@@ -358,8 +371,7 @@ static void line_in_callback(void *source, uint64_t data) {
     q->len--;
     if (q->len) {
         q->armed = true;
-        scheduler_new_cpu_event(scc->scheduler, line_in_callback, scc, (uint64_t)ch, 0,
-                                async_char_ns(scc, &scc->ch[ch]));
+        scheduler_new_cpu_event(scc->scheduler, scc->ev_line_in, (uint64_t)ch, 0, async_char_ns(scc, &scc->ch[ch]));
     }
 }
 
@@ -382,8 +394,7 @@ size_t scc_line_send(scc_t *scc, unsigned int ch, const uint8_t *bytes, size_t l
         q->buf[(q->head + q->len++) % LINE_IN_SIZE] = bytes[n];
     if (q->len && !q->armed) {
         q->armed = true;
-        scheduler_new_cpu_event(scc->scheduler, line_in_callback, scc, (uint64_t)ch, 0,
-                                async_char_ns(scc, &scc->ch[ch]));
+        scheduler_new_cpu_event(scc->scheduler, scc->ev_line_in, (uint64_t)ch, 0, async_char_ns(scc, &scc->ch[ch]));
     }
     return n;
 }
@@ -410,10 +421,9 @@ static void brg_zero_count_callback(void *source, uint64_t data) {
     if (brg_needs_event(ch) && scc->scheduler) {
         uint64_t ns = brg_period_ns(scc, ch);
         if (ns > 0)
-            scheduler_new_cpu_event(scc->scheduler, brg_zero_count_callback, scc, (uint64_t)ch->index, 0, ns);
+            scheduler_new_cpu_event(scc->scheduler, scc->ev_brg, (uint64_t)ch->index, 0, ns);
         else
-            scheduler_new_cpu_event(scc->scheduler, brg_zero_count_callback, scc, (uint64_t)ch->index,
-                                    (ch->brg.time_constant + 1), 0);
+            scheduler_new_cpu_event(scc->scheduler, scc->ev_brg, (uint64_t)ch->index, (ch->brg.time_constant + 1), 0);
     }
 }
 
@@ -426,7 +436,7 @@ static void brg_start(scc_channel_t *ch) {
     }
 
     // Cancel any existing BRG event for this channel (matched by data=index)
-    remove_event_by_data(ch->scc->scheduler, brg_zero_count_callback, ch->scc, (uint64_t)ch->index);
+    remove_event_by_data(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index);
 
     if (!brg_needs_event(ch)) {
         LOG(4, "brg_start: ch=%d - BRG event not needed (enabled=%d, ZC_IE=%d, EXT_INT=%d)", ch->index, ch->brg.enabled,
@@ -439,10 +449,9 @@ static void brg_start(scc_channel_t *ch) {
     // Schedule BRG zero-count event using nanoseconds if clock is configured
     uint64_t ns = brg_period_ns(ch->scc, ch);
     if (ns > 0)
-        scheduler_new_cpu_event(ch->scc->scheduler, brg_zero_count_callback, ch->scc, (uint64_t)ch->index, 0, ns);
+        scheduler_new_cpu_event(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index, 0, ns);
     else
-        scheduler_new_cpu_event(ch->scc->scheduler, brg_zero_count_callback, ch->scc, (uint64_t)ch->index,
-                                (ch->brg.counter + 1), 0);
+        scheduler_new_cpu_event(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index, (ch->brg.counter + 1), 0);
 }
 
 // Stop the baud rate generator for a channel
@@ -452,7 +461,7 @@ static void brg_stop(scc_channel_t *ch) {
     }
 
     LOG(4, "brg_stop: ch=%d", ch->index);
-    remove_event_by_data(ch->scc->scheduler, brg_zero_count_callback, ch->scc, (uint64_t)ch->index);
+    remove_event_by_data(ch->scc->scheduler, ch->scc->ev_brg, (uint64_t)ch->index);
 }
 
 // The RR3 pending bits of channel `ch` that its WR1 enables let through to
@@ -482,18 +491,21 @@ unsigned scc_irq_channels(const scc_t *scc) {
            (req & (RR3_CHANNEL_B_EXT | RR3_CHANNEL_B_TX | RR3_CHANNEL_B_RX) ? 2u : 0u);
 }
 
+// The interrupt line's level: an enabled RR3 source with WR9 MIE set
+static bool irq_level(void *drv) {
+    scc_t *scc = drv;
+    uint8_t requesting = (uint8_t)(rr3_enabled(scc, 0) | rr3_enabled(scc, 1));
+    return requesting && (scc->ch[0].wr[9] & WR9_MIE);
+}
+
 // Update the interrupt request lines based on pending SCC interrupts
 static void update_irqs(scc_t *scc) {
-    uint8_t requesting = (uint8_t)(rr3_enabled(scc, 0) | rr3_enabled(scc, 1));
-    bool should_fire = requesting && (scc->ch[0].wr[9] & WR9_MIE);
-    LOG(4, "update_irqs: rr3=0x%02X enabled=0x%02X wr9=0x%02X MIE=%d -> %s", scc->ch[0].rr[3], requesting,
-        scc->ch[0].wr[9], !!(scc->ch[0].wr[9] & WR9_MIE), should_fire ? "FIRE" : "clear");
-    // Called unconditionally, not only on a change: several consumers drop
-    // calls that arrive before their own state exists (tnt/gossamer) or fold
-    // the level into shared IPL bookkeeping, so a repeat call is what keeps
-    // them in step.  Each call is a couple of bit tests on our side.
-    if (scc->irq_cb)
-        scc->irq_cb(scc->cb_context, should_fire); // none until the board connects it
+    LOG(4, "update_irqs: rr3=0x%02X wr9=0x%02X MIE=%d -> %s", scc->ch[0].rr[3], scc->ch[0].wr[9],
+        !!(scc->ch[0].wr[9] & WR9_MIE), irq_level(scc) ? "FIRE" : "clear");
+    // The receiver hears every recompute, not only a change: the boards fold
+    // the level into shared IPL bookkeeping, and a repeat is what keeps them
+    // in step.  Each call is a couple of bit tests on our side.
+    line_notify(&scc->irq);
 }
 
 // Check for incoming SDLC frames and move them to the receive buffer
@@ -822,8 +834,8 @@ static void port_tx_byte(scc_t *scc, unsigned int ch, uint8_t value) {
         fputc(value, scc->port[ch].out);
         fflush(scc->port[ch].out);
     }
-    if (scc->port[ch].dev)
-        scc->port[ch].dev->tx_byte(scc->port[ch].dev_ctx, value);
+    if (scc->peer && scc->port[ch].peer_present)
+        scc->peer->tx_byte(scc->peer_ctx, ch, value);
 }
 
 // One SDLC byte on a LocalTalk line (230.4 kbit/s)
@@ -871,8 +883,8 @@ static void tx_underrun(scc_channel_t *ch) {
     if ((ch->wr[15] & WR15_TX_UNDERRUN) && scc->scheduler) {
         size_t queued = len < 4 ? len : 4;
         ch->rr[0] &= ~RR0_TX_UNDERRUN_EOM;
-        remove_event_by_data(scc->scheduler, tx_eom_callback, scc, (uint64_t)ch->index);
-        scheduler_new_cpu_event(scc->scheduler, tx_eom_callback, scc, (uint64_t)ch->index, 0,
+        remove_event_by_data(scc->scheduler, scc->ev_tx_eom, (uint64_t)ch->index);
+        scheduler_new_cpu_event(scc->scheduler, scc->ev_tx_eom, (uint64_t)ch->index, 0,
                                 (uint64_t)(queued ? queued : 1) * SDLC_BYTE_NS);
         return;
     }
@@ -1029,13 +1041,12 @@ static void wr8(scc_channel_t *c, uint8_t value) {
     // the host's handshake (CTS, an external/status interrupt) is seen
     // between characters as on the real line; anywhere else the character
     // is transmitted instantly and the buffer is empty at once
-    bool paced = c->scc->port[c->index].dev && ASYNC_MODE(c) && c->scc->scheduler && !(c->wr[14] & 0x10);
+    bool paced = c->scc->port[c->index].peer_present && ASYNC_MODE(c) && c->scc->scheduler && !(c->wr[14] & 0x10);
     if (paced) {
         c->rr[0] &= ~RR0_TX_BUFFER_EMPTY;
         c->rr[1] &= ~0x01;
-        remove_event_by_data(c->scc->scheduler, tx_paced_callback, c->scc, (uint64_t)c->index);
-        scheduler_new_cpu_event(c->scc->scheduler, tx_paced_callback, c->scc, (uint64_t)c->index, 0,
-                                async_char_ns(c->scc, c));
+        remove_event_by_data(c->scc->scheduler, c->scc->ev_tx, (uint64_t)c->index);
+        scheduler_new_cpu_event(c->scc->scheduler, c->scc->ev_tx, (uint64_t)c->index, 0, async_char_ns(c->scc, c));
     } else {
         c->rr[0] |= RR0_TX_BUFFER_EMPTY;
         c->rr[1] |= 0x01; // RR1 bit 0 = All Sent
@@ -1368,6 +1379,11 @@ void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
     }
 }
 
+// A front end runs channel B's link now (scc_set_sdlc_divert).
+static bool diverted(const scc_t *scc) {
+    return scc->divert && (!scc->divert->active || scc->divert->active(scc->divert_ctx));
+}
+
 // True once the guest has put channel B into SDLC mode, i.e. once its
 // AppleTalk driver is listening.  Callers that originate traffic rather than
 // answering it (the ADSP endpoint's open dialog, NBP lookups) must check
@@ -1375,7 +1391,7 @@ void scc_reg_write(scc_t *scc, unsigned channel, bool data, uint8_t value) {
 bool scc_sdlc_ready(const scc_t *restrict scc) {
     if (!scc)
         return false;
-    if (scc->divert)
+    if (diverted(scc))
         return scc->divert->ready(scc->divert_ctx);
     const scc_channel_t *ch = &scc->ch[1];
     return SDLC_MODE(ch);
@@ -1407,38 +1423,65 @@ void scc_set_frame_sink(scc_t *scc, scc_frame_fn fn, void *context) {
     scc->frame_ctx = fn ? context : NULL;
 }
 
-// Drive channel `ch`'s wired ready line: ready while an output file is open
-// or an attached device says it is ready.
+// Drive channel `ch`'s wired ready input from what is on the cable: ready
+// while an output file is open or the peer on the port is ready.  With
+// nothing on the cable the input is not driven (reads as not asserted),
+// unless the board drives it not-ready then (the Lisa's DSR).
 static void update_ready_line(scc_t *scc, unsigned int ch) {
-    if (!scc->port[ch].ready_wired)
+    static const uint8_t rr0_bit[3] = {
+        [SCC_PIN_DCD] = RR0_DCD, [SCC_PIN_SYNC] = RR0_SYNC_HUNT, [SCC_PIN_CTS] = RR0_CTS};
+    typeof(scc->port[ch].ready_in) *w = &scc->port[ch].ready_in;
+    if (!w->wired)
         return;
-    bool ready = scc->port[ch].out != NULL || (scc->port[ch].dev && scc->port[ch].dev_ready);
-    scc_set_input_pin(scc, ch, scc->port[ch].ready_pin, ready ? scc->port[ch].ready_level : !scc->port[ch].ready_level);
+    bool there = scc->port[ch].out != NULL || scc->port[ch].peer_present;
+    bool ready = scc->port[ch].out != NULL || (scc->port[ch].peer_present && scc->port[ch].peer_ready);
+    scc_pin_t pin = w->pin;
+    if (there || w->driven_empty) {
+        scc_set_input_pin(scc, ch, pin, ready ? w->level : !w->level);
+        return;
+    }
+    if (!(scc->port[ch].pins_driven & (1u << pin)))
+        return; // not driven already
+    // The device left: the line goes not-ready, then nothing drives it
+    scc_set_input_pin(scc, ch, pin, !w->level);
+    scc->port[ch].pins_driven &= (uint8_t) ~(1u << pin);
+    scc->port[ch].pins_level &= (uint8_t) ~(1u << pin);
+    // An undriven input reads as not asserted (SYNC only means that in async mode)
+    if (pin != SCC_PIN_SYNC || ASYNC_MODE(&scc->ch[ch]))
+        scc->ch[ch].rr[0] &= (uint8_t)~rr0_bit[pin];
 }
 
-void scc_attach_port_device(scc_t *scc, unsigned int ch, const scc_port_device_t *dev, void *ctx) {
-    if (!scc || ch > 1)
+void scc_set_port_peer(scc_t *scc, const scc_port_peer_t *peer, void *ctx) {
+    if (!scc)
         return;
-    scc->port[ch].dev = dev;
-    scc->port[ch].dev_ctx = dev ? ctx : NULL;
-    scc->port[ch].dev_ready = false;
-    LOG(2, "scc: channel %c device %s", ch ? 'B' : 'A', dev ? dev->name : "unplugged");
-    update_ready_line(scc, ch);
+    scc->peer = peer;
+    scc->peer_ctx = peer ? ctx : NULL;
 }
 
-const scc_port_device_t *scc_port_device(const scc_t *scc, unsigned int ch) {
-    if (!scc || ch > 1)
-        return NULL;
-    return scc->port[ch].dev;
+void *scc_port_rx(scc_t *scc, unsigned int ch) {
+    return scc && ch < 2 ? &scc->port[ch].rx : NULL;
 }
 
-void scc_port_device_ready(scc_t *scc, unsigned int ch, bool ready) {
-    if (!scc || ch > 1 || !scc->port[ch].dev)
-        return;
-    if (scc->port[ch].dev_ready == ready)
-        return;
-    scc->port[ch].dev_ready = ready;
-    update_ready_line(scc, ch);
+const bool *scc_port_present_copy(const scc_t *scc, unsigned int ch) {
+    return scc && ch < 2 ? &scc->port[ch].peer_present : NULL;
+}
+
+const bool *scc_port_ready_copy(const scc_t *scc, unsigned int ch) {
+    return scc && ch < 2 ? &scc->port[ch].peer_ready : NULL;
+}
+
+void scc_port_present_in(void *rx, bool present) {
+    scc_port_rx_t *r = rx;
+    scc_t *scc = r->scc;
+    scc->port[r->ch].peer_present = present;
+    LOG(2, "scc: channel %c device %s", r->ch ? 'B' : 'A', present ? "plugged" : "unplugged");
+    update_ready_line(scc, r->ch);
+}
+
+void scc_port_ready_in(void *rx, bool ready) {
+    scc_port_rx_t *r = rx;
+    r->scc->port[r->ch].peer_ready = ready;
+    update_ready_line(r->scc, r->ch);
 }
 
 bool scc_port_rx_byte(scc_t *scc, unsigned int ch, uint8_t byte) {
@@ -1494,27 +1537,14 @@ const char *scc_get_output(const scc_t *scc, unsigned int ch) {
     return scc->port[ch].out_path;
 }
 
-void scc_set_port_ready_line(scc_t *scc, unsigned int ch, scc_pin_t pin, bool ready_level) {
+void scc_wire_port_ready(scc_t *scc, unsigned int ch, scc_pin_t pin, bool ready_level, bool driven_empty) {
     if (!scc || ch > 1 || pin > SCC_PIN_CTS)
         return;
-    scc->port[ch].ready_wired = true;
-    scc->port[ch].ready_pin = pin;
-    scc->port[ch].ready_level = ready_level;
+    scc->port[ch].ready_in.wired = true;
+    scc->port[ch].ready_in.pin = pin;
+    scc->port[ch].ready_in.level = ready_level;
+    scc->port[ch].ready_in.driven_empty = driven_empty;
     update_ready_line(scc, ch);
-}
-
-void scc_unwire_port_ready_line(scc_t *scc, unsigned int ch) {
-    static const uint8_t rr0_bit[3] = {
-        [SCC_PIN_DCD] = RR0_DCD, [SCC_PIN_SYNC] = RR0_SYNC_HUNT, [SCC_PIN_CTS] = RR0_CTS};
-    if (!scc || ch > 1 || !scc->port[ch].ready_wired)
-        return;
-    scc_pin_t pin = scc->port[ch].ready_pin;
-    scc->port[ch].ready_wired = false;
-    scc->port[ch].pins_driven &= (uint8_t) ~(1u << pin);
-    scc->port[ch].pins_level &= (uint8_t) ~(1u << pin);
-    // An undriven input reads as not asserted (SYNC only means that in async mode)
-    if (pin != SCC_PIN_SYNC || ASYNC_MODE(&scc->ch[ch]))
-        scc->ch[ch].rr[0] &= (uint8_t)~rr0_bit[pin];
 }
 
 void scc_set_input_pin(scc_t *scc, unsigned int ch, scc_pin_t pin, bool asserted) {
@@ -1532,7 +1562,7 @@ int scc_sdlc_send(scc_t *restrict scc, uint8_t *buf, size_t len) {
     scc_channel_t *ch = &scc->ch[1];
 
     // An I/O processor runs the link: the frame is its to receive.
-    if (scc->divert) {
+    if (diverted(scc)) {
         if (len < 3 || len > SDLC_MAX_FRAME) {
             LOG(1, "scc_sdlc_send: frame length %zu outside [3, %d]; dropping", len, SDLC_MAX_FRAME);
             return -1;
@@ -1632,6 +1662,11 @@ static void update_loopback_signals(scc_t *scc, int ch) {
     }
 }
 
+void scc_dcd_in(void *rx, bool level) {
+    scc_port_rx_t *r = rx;
+    scc_dcd(r->scc, r->ch, level);
+}
+
 void scc_dcd(scc_t *restrict scc, unsigned int ch, unsigned int dcd) {
     // `ch` indexes scc->ch[2] from machine glue, so it is checked the way
     // scc_dma_tx_complete checks the same parameter, not asserted.  `dcd`
@@ -1718,7 +1753,7 @@ static void reset_ch(scc_t *restrict scc, int ch) {
 
     // A frame still draining from the Tx FIFO is gone with the reset
     if (scc->scheduler)
-        remove_event_by_data(scc->scheduler, tx_eom_callback, scc, (uint64_t)ch);
+        remove_event_by_data(scc->scheduler, scc->ev_tx_eom, (uint64_t)ch);
 
     // the transmit buffer is empty upon reset
     scc->ch[ch].rr[0] |= RR0_TX_BUFFER_EMPTY;
@@ -1760,7 +1795,7 @@ static void scc_port_write(void *chip, unsigned reg, uint8_t value) {
 }
 const reg_port8_t scc_reg_port = {.read = scc_port_read, .write = scc_port_write};
 
-scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context) {
+scc_t *scc_init(struct scheduler *scheduler, uint32_t pclk_hz, uint32_t rtxc_hz) {
     scc_t *scc = (scc_t *)malloc(sizeof(scc_t));
 
     if (scc == NULL)
@@ -1769,20 +1804,21 @@ scc_t *scc_init(struct scheduler *scheduler, scc_irq_fn irq_cb, void *cb_context
     memset(scc, 0, sizeof(scc_t));
 
     scc->scheduler = scheduler;
-    scc->irq_cb = irq_cb;
-    scc->cb_context = cb_context;
+    scc->irq = (line_t){.compute = irq_level, .drv = scc}; // unconnected until the board connects it
 
-    scc->pclk_hz = 0;
-    scc->rtxc_hz = 0;
+    scc->pclk_hz = pclk_hz;
+    scc->rtxc_hz = rtxc_hz;
+    for (unsigned i = 0; i < 2; i++)
+        scc->port[i].rx = (scc_port_rx_t){.scc = scc, .ch = i};
 
     scc_reset(scc);
 
     // Register BRG event type for checkpoint save/restore
     if (scheduler) {
-        scheduler_new_event_type(scheduler, "scc", scc, "brg", &brg_zero_count_callback);
-        scheduler_new_event_type(scheduler, "scc", scc, "tx", &tx_paced_callback);
-        scheduler_new_event_type(scheduler, "scc", scc, "line_in", &line_in_callback);
-        scheduler_new_event_type(scheduler, "scc", scc, "tx_eom", &tx_eom_callback);
+        scc->ev_brg = scheduler_new_event_type(scheduler, scc, "brg", &brg_zero_count_callback);
+        scc->ev_tx = scheduler_new_event_type(scheduler, scc, "tx", &tx_paced_callback);
+        scc->ev_line_in = scheduler_new_event_type(scheduler, scc, "line_in", &line_in_callback);
+        scc->ev_tx_eom = scheduler_new_event_type(scheduler, scc, "tx_eom", &tx_eom_callback);
     }
 
     // Object-tree binding — instance_data is the scc itself.
@@ -1822,8 +1858,25 @@ void scc_load(scc_t *scc, checkpoint_t *checkpoint) {
     for (int i = 0; i < 2; i++) {
         line_in_t *q = &scc->port[i].line_in;
         system_read_checkpoint_data(checkpoint, q, sizeof(*q));
-        if (q->head >= LINE_IN_SIZE || q->len > LINE_IN_SIZE)
-            q->head = q->len = 0;
+        if (q->head >= LINE_IN_SIZE || q->len > LINE_IN_SIZE) {
+            LOG(0, "SCC restore: channel %c's line-in queue (head %u, %u bytes) is not valid", i ? 'B' : 'A', q->head,
+                q->len);
+            checkpoint_set_error(checkpoint);
+            q->head = q->len = 0; // never index past the ring, though the restore fails
+        }
+    }
+
+    // The chip's copies of its inputs: the pins the cable drives and the
+    // port peer's lines (scc_checkpoint).  Nothing is re-driven or recomputed:
+    // RR0 is in the channel blocks, and the IRQ output's receiver holds its
+    // own copy.
+    for (int i = 0; i < 2; i++) {
+        uint8_t in[4] = {0};
+        system_read_checkpoint_data(checkpoint, in, sizeof in);
+        scc->port[i].pins_driven = in[0];
+        scc->port[i].pins_level = in[1];
+        scc->port[i].peer_present = in[2] != 0;
+        scc->port[i].peer_ready = in[3] != 0;
     }
 
     // Re-link channel back-pointers and ensure index is correct
@@ -1831,16 +1884,6 @@ void scc_load(scc_t *scc, checkpoint_t *checkpoint) {
         scc->ch[i].scc = scc;
         scc->ch[i].index = i;
     }
-
-    // Update IRQ state after restoring registers
-    update_irqs(scc);
-}
-
-// Set BRG source clock frequencies
-void scc_set_clocks(scc_t *restrict scc, uint32_t pclk_hz, uint32_t rtxc_hz) {
-    GS_ASSERT(scc != NULL);
-    scc->pclk_hz = pclk_hz;
-    scc->rtxc_hz = rtxc_hz;
 }
 
 // Enable or disable external loopback (cable between port A and port B)
@@ -1985,6 +2028,13 @@ void scc_checkpoint(scc_t *restrict scc, checkpoint_t *checkpoint) {
     // blocks.
     for (int i = 0; i < 2; i++)
         system_write_checkpoint_data(checkpoint, &scc->port[i].line_in, sizeof(scc->port[i].line_in));
+
+    // The chip's copies of its inputs (scc_load)
+    for (int i = 0; i < 2; i++) {
+        uint8_t in[4] = {scc->port[i].pins_driven, scc->port[i].pins_level, scc->port[i].peer_present,
+                         scc->port[i].peer_ready};
+        system_write_checkpoint_data(checkpoint, in, sizeof in);
+    }
 
     // Note: we intentionally do not save the scc back-pointer, nor the memory_interface
     // function pointers or the mapping pointer. Those are runtime-specific and re-initialized
@@ -2140,8 +2190,11 @@ static DEF_GETTER(scc_ch_attr_device) {
     scc_channel_t *c = ch_from(self);
     if (!c)
         return val_err("scc not available");
-    const scc_port_device_t *dev = scc_port_device(c->scc, (unsigned)c->index);
-    return dev ? val_str(dev->name) : val_none();
+    // Asked of the peer, not stored
+    scc_t *scc = c->scc;
+    if (!scc->peer || !scc->port[c->index].peer_present || !scc->peer->name)
+        return val_none();
+    return val_str(scc->peer->name(scc->peer_ctx, (unsigned)c->index));
 }
 
 // Send bytes to a channel's receiver from the far end of the cable, the way
@@ -2334,20 +2387,40 @@ static const object_life_t scc_class_life = {
     .save = scc_class_life_save, .load = scc_class_life_load, .reset = scc_class_life_reset};
 
 // Built by the engine (machine_build.h): its interrupt is connected by the
-// board (scc_set_irq).
+// board (scc_irq).
 static void *scc_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
-    (void)params;
-    return scc_init(cfg->scheduler, NULL, NULL);
+    const scc_params_t *p = params;
+    return scc_init(cfg->scheduler, p->pclk_hz, p->rtxc_hz);
 }
 static void scc_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
     scc_delete(state);
 }
-static const object_build_ops_t scc_build = {.construct = scc_build_construct, .destroy = scc_build_destroy};
+// The SCC's entry: its clocks
+static const param_field_t scc_fields[] = {
+    PARAM_FIELD(scc_params_t, pclk_hz, PARAM_UINT, "pclk_hz"),
+    PARAM_FIELD(scc_params_t, rtxc_hz, PARAM_UINT, "rtxc_hz"),
+};
+static const object_build_ops_t scc_build = {.fields = scc_fields,
+                                             .n_fields = sizeof scc_fields / sizeof scc_fields[0],
+                                             .construct = scc_build_construct,
+                                             .destroy = scc_build_destroy};
+
+// The baud generators, paced transmit, the line input and the end of a
+// message (each saved)
+static const event_decl_t scc_events[] = {
+    {"brg",     true },
+    {"tx",      true },
+    {"line_in", true },
+    {"tx_eom",  true },
+    {NULL,      false}
+};
 
 const class_desc_t scc_class = {
+    .events = scc_events,
     .build = &scc_build,
+    .params_size = sizeof(scc_params_t),
     .life = &scc_class_life,
     .name = "z8530",
     .role = "serial",
@@ -2361,9 +2434,6 @@ struct object *scc_object(scc_t *self) {
     return self ? self->object : NULL;
 }
 
-void scc_set_irq(scc_t *scc, scc_irq_fn irq_cb, void *cb_context) {
-    if (!scc)
-        return;
-    scc->irq_cb = irq_cb;
-    scc->cb_context = cb_context;
+line_t *scc_irq(scc_t *scc) {
+    return &scc->irq;
 }

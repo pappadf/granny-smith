@@ -64,14 +64,14 @@ const board_io_range_t *mdu_io_ranges(void) {
     return mdu_io_ranges_tbl;
 }
 
-void mdu_io_bind(mdu_io_t *io, config_t *cfg, const struct m68k_board_desc *desc, void *asc, void *floppy, void *rbv,
-                 struct nubus_card *video_card) {
+void mdu_io_bind(mdu_io_t *io, config_t *cfg, const struct m68k_board_desc *desc, const m68k_core_t *core,
+                 const rbv_board_devs_t *devs, struct nubus_card *video_card) {
     m68k_board_io_install(io, cfg, desc);
-    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
-    board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
-    board_io_bind_port(io, BOARD_DEV_SCSI, cfg->scsi, &ncr5380_reg_port);
-    board_io_bind_port(io, BOARD_DEV_ASC, asc, &asc_reg_port);
-    board_io_bind_port(io, BOARD_DEV_FLOPPY, floppy, &floppy_reg_port);
-    board_io_bind_port(io, BOARD_DEV_RBV, rbv, &rbv_reg_port);
+    board_io_bind_port(io, BOARD_DEV_VIA1, core->via1, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCC, core->scc, &scc_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCSI, devs->scsi, &ncr5380_reg_port);
+    board_io_bind_port(io, BOARD_DEV_ASC, devs->asc, &asc_reg_port);
+    board_io_bind_port(io, BOARD_DEV_FLOPPY, devs->floppy, &floppy_reg_port);
+    board_io_bind_port(io, BOARD_DEV_RBV, devs->rbv, &rbv_reg_port);
     board_io_bind_dev(io, BOARD_DEV_VDAC, video_card, &mdu_vdac_iface);
 }

@@ -18,11 +18,11 @@ local function probe(model, ram_kb)
     -- per controller, so a probe that answered on the wrong bus would show
     -- up as the wrong device rather than as silence.  The disk goes in bay 1:
     -- bay 0 is the CD bay, which takes only the CD-ROM drive.
-    machine.scsi.bus.attach_hd(F"${vars.WORK_DIR}/ansdisk.img", 1)
+    machine.board.pci_bridge[0].scsi[0].bus.attach_hd(F"${vars.WORK_DIR}/ansdisk.img", 1)
     -- Any ISO answers INQUIRY as a removable read-only device, so this one
     -- is borrowed from the shared corpus rather than manufactured: what the
     -- row is proving is the bus the answer came back on, not the contents.
-    machine.scsi2.bus.attach_cdrom("../../data/aux/aux_3.0.1/APPLE_AUX_3-0-1_RETAIL.iso", 4)
+    machine.board.pci_bridge[0].scsi[1].bus.attach_cdrom("../../data/aux/aux_3.0.1/APPLE_AUX_3-0-1_RETAIL.iso", 4)
 
     -- --- S8: channel 0 --------------------------------------------------------
     ans_send("probe-scsi1")

@@ -33,8 +33,8 @@ machine.scheduler.run(1500000000)
 
 assert(machine.id == "iifx", "machine.id != iifx")
 assert(machine.rom.id == "4147dd77", "rom.id != 4147dd77")
-assert(machine.screen.width == 640, "screen.width != 640")
-assert(machine.screen.height == 480, "screen.height != 480")
+assert(machine.screen.source.width == 640, "screen.width != 640")
+assert(machine.screen.source.height == 480, "screen.height != 480")
 
 -- Sanity: we are at the same login window iifx-aux3-boot pins (compare the
 -- blinking-cursor-free Name-field region).

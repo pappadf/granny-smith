@@ -7,7 +7,7 @@ local function until_screen(w, h)
     while spent < 720000000 do
         machine.scheduler.run(40000000)
         spent = spent + 40000000
-        if machine.screen.width == w and machine.screen.height == h then return spent end
+        if machine.screen.source.width == w and machine.screen.source.height == h then return spent end
     end
     return spent
 end
@@ -24,27 +24,27 @@ assert(#catalog.profile("pm8500").displays.builtin.monitors == 4, "so does the 8
 -- instructions.
 machine.boot{model = "pm7500", ram = 32768, monitor = "twopage", rom = vars.ROM}
 until_screen(1152, 870)
-assert(machine.screen.width == 1152, F"twopage: 1152 pixels across (got ${machine.screen.width})")
-assert(machine.screen.height == 870, F"twopage: 870 lines (got ${machine.screen.height})")
+assert(machine.screen.source.width == 1152, F"twopage: 1152 pixels across (got ${machine.screen.source.width})")
+assert(machine.screen.source.height == 870, F"twopage: 870 lines (got ${machine.screen.source.height})")
 
 -- A power cycle keeps the strap: the monitor stays plugged in.  (A fixed
 -- budget: the screen is already 1152 x 870 before the restart, so a poll
 -- would prove nothing.)
 machine.restart()
 machine.scheduler.run(720000000)
-assert(machine.screen.width == 1152, "after restart: still 1152 across")
-assert(machine.screen.height == 870, "after restart: still 870 lines")
+assert(machine.screen.source.width == 1152, "after restart: still 1152 across")
+assert(machine.screen.source.height == 870, "after restart: still 870 lines")
 
 machine.boot{model = "pm7500", ram = 32768, monitor = "portrait", rom = vars.ROM}
 until_screen(640, 870)
-assert(machine.screen.width == 640, F"portrait: 640 pixels across (got ${machine.screen.width})")
-assert(machine.screen.height == 870, F"portrait: 870 lines (got ${machine.screen.height})")
+assert(machine.screen.source.width == 640, F"portrait: 640 pixels across (got ${machine.screen.source.width})")
+assert(machine.screen.source.height == 870, F"portrait: 870 lines (got ${machine.screen.source.height})")
 
 -- The default is still the 13"/14" strap.
 machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM}
 until_screen(640, 480)
-assert(machine.screen.width == 640, "default: 640 pixels across")
-assert(machine.screen.height == 480, "default: 480 lines")
+assert(machine.screen.source.width == 640, "default: 640 pixels across")
+assert(machine.screen.source.height == 480, "default: 480 lines")
 
 echo("tnt-monitor-ok")
 quit()

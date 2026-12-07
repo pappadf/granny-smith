@@ -28,14 +28,6 @@ int checkpoint_machine_set(const char *machine_id, const char *created);
 // machine has been set.
 const char *checkpoint_machine_dir(void);
 
-// Returns the machine id (the first half of the directory name).  NULL when
-// unset.
-const char *checkpoint_machine_id(void);
-
-// Returns the creation timestamp (the second half of the directory name).
-// NULL when unset.
-const char *checkpoint_machine_created(void);
-
 // Override the parent directory used to host machine subdirectories.  Default
 // is "/opfs/checkpoints".  Test harnesses use this to redirect the entire
 // tree to a temp location.  Only before checkpoint_machine_set: once the
@@ -47,15 +39,6 @@ int checkpoint_machine_set_root(const char *root);
 // suffix).  Used by headless callers that pass --checkpoint-dir directly.
 // Creates the directory if it does not exist.  Returns 0 on success.
 int checkpoint_machine_set_dir(const char *dir);
-
-// Sweep the parent /opfs/checkpoints/ directory, deleting every entry shaped
-// like a machine directory (<16 hex>-<YYYYMMDDTHHMMSSZ>) other than the
-// current one.  Also deletes any *.tmp files left in the current machine
-// directory by a crashed previous write.  Best effort: every entry is
-// tried; returns non-zero when anything could not be removed (or on bad
-// state), 0 otherwise.  Idempotent; safe to call before any images are
-// opened.
-int checkpoint_machine_sweep_others(void);
 
 // Write manifest.json in the current machine directory, describing `cfg`
 // (its model, RAM and images).  Called exactly once, at the end of machine

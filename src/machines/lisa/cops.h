@@ -22,6 +22,8 @@
 #include "checkpoint.h"
 #include "common.h"
 
+#include "line.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -31,8 +33,8 @@ typedef struct cops cops_t;
 
 // === Lifecycle =============================================================
 
-// Create the COPS attached to VIA1.  Drives CRDY (PB6) low (ready) immediately.
-cops_t *cops_init(struct via *via1, struct scheduler *scheduler);
+// Create the COPS; its connections start unconnected (below).
+cops_t *cops_init(struct scheduler *scheduler);
 // A fresh machine's COPS: CRDY ready and toggling.
 void cops_power_on(cops_t *c);
 // Load a saved COPS over one as built (cops_checkpoint's block).
@@ -40,13 +42,34 @@ void cops_load(cops_t *c, checkpoint_t *cp);
 void cops_delete(cops_t *cops);
 void cops_checkpoint(cops_t *cops, checkpoint_t *cp);
 
-// === VIA1 hookup ============================================================
+// === Connections (line.h), connected by the board ==========================
+//
+// The COPS talks through VIA1: CRDY on PB6 (cops_crdy, a line driven on
+// every toggle), and each response byte presented on port A's input pins
+// with a CA1 edge (cops_host: the host side of port A, an interface whose
+// `unread` says the host has not yet taken the last byte -- IFR CA1).  The
+// host's power-off request -- a `0010 spmm` command with p = 0 ($20, $21,
+// $23: what the OS's PowerDown and the boot ROM's PowerOff send), on which
+// the COPS drops the ON line -- fires cops_power_off.
+typedef struct cops_host_ops {
+    void (*present)(void *peer, uint8_t byte);
+    bool (*unread)(void *peer);
+} cops_host_ops_t;
+typedef struct cops_host {
+    const cops_host_ops_t *ops;
+    void *peer;
+} cops_host_t;
+line_t *cops_crdy(cops_t *c);
+cops_host_t *cops_host(cops_t *c);
+pulse_t *cops_power_off(cops_t *c);
+
+// === VIA1's ports into it ===================================================
 
 // Called from VIA1's output callback on a port change: port 1 = B (PB0 reset
 // line); value is the port's level.  Port A's command jam is a write, not a
 // level change (cops_via_written).
 void cops_via_output(cops_t *cops, uint8_t port, uint8_t value);
-// VIA1 port A's written pulse (via_set_port_written): the command jam.
+// VIA1 port A's written pulse (port8_connect_written): the command jam.
 void cops_via_written(void *cops, uint8_t out, uint8_t ddr);
 
 // === Host input injection ===================================================
@@ -55,6 +78,11 @@ void cops_via_written(void *cops, uint8_t out, uint8_t ddr);
 // keycode).  Queued and delivered through the normal response path (CA1 + port
 // A), exactly like a key the COPS itself would report.
 void cops_inject_key(cops_t *cops, uint8_t code);
+
+// A host key transition, ADB raw keycode `adb_code` that is the COPS's
+// `code`: injected only when it is one (a repeat, or an up without its
+// down, sends nothing).  0, or -1 for a code out of range.
+int cops_host_key(cops_t *c, int adb_code, uint8_t code, bool down);
 
 // Inject host mouse movement: accumulate `dx`/`dy` (reported on the next mouse
 // tick, like the real COPS counting pulse edges) and, if `button` (-1 = no
@@ -74,11 +102,6 @@ void cops_set_warp(cops_t *cops, int x, int y);
 // catches $FB and runs its orderly shutdown (FS_Shutdown → the boot volume's
 // MDDF mountinfo := unmounted), so a saved image boots clean afterwards.
 void cops_soft_power_off(cops_t *cops);
-
-// The machine's handler for the host's power-off request: a `0010 spmm`
-// command with p = 0 ($20, $21, $23 -- what the OS's PowerDown and the boot
-// ROM's PowerOff send), on which the COPS drops the ON line.
-void cops_set_power_off_handler(cops_t *cops, void (*fn)(void *ctx), void *ctx);
 
 // True once the host has asked for power off (checkpointed with the COPS);
 // cops_power_restored clears it when the machine is power-cycled.

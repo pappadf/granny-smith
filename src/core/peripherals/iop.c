@@ -41,8 +41,11 @@ static void iop_update_host_irq(iop_t *iop) {
     if (active == iop->host_irq)
         return;
     iop->host_irq = active;
-    if (iop->irq_cb)
-        iop->irq_cb(iop->cb_context, active);
+    line_notify(&iop->irq);
+}
+
+static bool irq_level(void *drv) {
+    return ((iop_t *)drv)->host_irq;
 }
 
 void iop_raise_int0(iop_t *iop) {
@@ -350,18 +353,19 @@ void iop_set_bypass_port(iop_t *iop, const reg_port8_t *port, void *chip) {
         return;
     iop->bypass_port = port;
     iop->bypass_device = chip;
+    if (chip && iop->behavior->on_bind)
+        iop->behavior->on_bind(iop);
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(iop_t, behavior);
 
-iop_t *iop_init(iop_kind_t kind, iop_irq_fn irq_cb, void *context, struct scheduler *scheduler) {
+iop_t *iop_init(iop_kind_t kind, struct scheduler *scheduler) {
     iop_t *iop = calloc(1, sizeof(*iop));
     if (!iop)
         return NULL;
 
-    iop->irq_cb = irq_cb;
-    iop->cb_context = context;
+    iop->irq = (line_t){.compute = irq_level, .drv = iop}; // unconnected until the board connects it
     iop->scheduler = scheduler;
     iop->behavior = (kind == SccIopNum) ? &iop_scc_behavior : &iop_swim_behavior;
     iop->stat_ctl = 0; // 65C02 held in reset (iopRun = 0)
@@ -377,12 +381,10 @@ iop_t *iop_init(iop_kind_t kind, iop_irq_fn irq_cb, void *context, struct schedu
 }
 
 // Load a saved IOP over one as built (and bound to its front-side chip):
-// one blob mirroring iop_checkpoint, host_irq included, then the behaviour's
-// own fix-ups (the SCC IOP's LocalTalk divert on the chip).
+// one blob mirroring iop_checkpoint, host_irq included.  What the behaviour
+// hangs off the chip is static wiring (on_bind), whose state is the blob's.
 void iop_load(iop_t *iop, checkpoint_t *checkpoint) {
     checkpoint_load_prefix(checkpoint, iop, iop_t);
-    if (iop->behavior->on_restore)
-        iop->behavior->on_restore(iop);
 }
 
 // See iop.h.
@@ -395,8 +397,8 @@ void iop_reset(iop_t *iop) {
     iop->stat_ctl = 0; // 65C02 held in reset (iopRun = 0), as at power-on
     iop->ram_addr = 0;
     iop->host_irq = false;
-    if (was_irq && iop->irq_cb)
-        iop->irq_cb(iop->cb_context, false);
+    if (was_irq)
+        line_notify(&iop->irq);
 }
 
 // See iop.h.  The prefix before `behavior` is the PIC's own state.
@@ -409,8 +411,8 @@ void iop_power_on(iop_t *iop) {
     memset(iop, 0, offsetof(iop_t, behavior));
     iop->stat_ctl = 0; // 65C02 held in reset (iopRun = 0), as iop_init
     iop_init_mailbox(iop);
-    if (was_irq && iop->irq_cb)
-        iop->irq_cb(iop->cb_context, false); // the host interrupt line drops with it
+    if (was_irq)
+        line_notify(&iop->irq); // the host interrupt line drops with it
 }
 
 void iop_delete(iop_t *iop) {
@@ -457,25 +459,41 @@ static void iop_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t iop_life = {.save = iop_life_save, .load = iop_life_load};
 
-static const class_desc_t iop_scc_class = {
+const class_desc_t iop_scc_class = {
     .name = "iop_scc",
     .doc = "The SCC IOP: a 6502 with its own RAM in front of the serial controller",
     .life = &iop_life,
 };
 
-static const class_desc_t iop_swim_class = {
+// The SWIM IOP's firmware timers (each saved)
+static const event_decl_t iop_swim_events[] = {
+    {"adb_response", true },
+    {"adb_talk",     true },
+    {"drive_poll",   true },
+    {"main_loop",    true },
+    {NULL,           false}
+};
+
+const class_desc_t iop_swim_class = {
+    .events = iop_swim_events,
     .name = "iop_swim",
     .doc = "The SWIM IOP: a 6502 with its own RAM in front of the floppy controller, and the ADB master",
     .life = &iop_life,
 };
 
 // Attach the node (see the header).
+line_t *iop_irq(iop_t *iop) {
+    return &iop->irq;
+}
+
+struct adb *iop_adb(iop_t *iop) {
+    return iop ? iop->adb : NULL;
+}
+
 struct object *iop_attach_object(iop_t *iop, struct object *parent) {
     if (!iop || !parent || iop->object)
         return iop ? iop->object : NULL;
     bool scc = iop->behavior == &iop_scc_behavior;
-    iop->object = object_new(scc ? &iop_scc_class : &iop_swim_class, iop, scc ? "scc_iop" : "swim_iop");
-    if (iop->object)
-        object_attach(parent, iop->object);
+    iop->object = object_claim(scc ? &iop_scc_class : &iop_swim_class, iop, scc ? "scc_iop" : "swim_iop", parent);
     return iop->object;
 }

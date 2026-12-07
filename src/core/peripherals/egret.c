@@ -151,13 +151,17 @@ struct egret {
     adb_mcu_autopoll_t ap;
     uint8_t autopoll_ms;
 
-    // --- pointers / callbacks (not checkpointed) ---
-    struct via *via1;
-    struct rtc *rtc;
+    // --- connections and pointers (not checkpointed) ---
+    // To the host's VIA1: xcvrSes on PB3 (a computed line: xcvr_high) and
+    // each byte clocked into its shift register.  The clock and PRAM it keeps
+    // (the RTC's store), and the soft-power-off request (a pulse).
+    line_t xcvr;
+    pulse_t sr_out;
+    rtc_store_t rtc;
+    pulse_t power_off;
     struct adb *adb;
     struct scheduler *sched;
-    void (*power_cb)(void *ctx);
-    void *power_ctx;
+    sched_event_t ev_tick, ev_adb_talk, ev_sendto, ev_resend; // its event types (scheduler handles)
     struct object *object; // machine.egret, once attached
 };
 
@@ -173,7 +177,11 @@ static void egret_resend_event(void *source, uint64_t data);
 // Drive the xcvrSes (PB3) input level the host sees.  Active-low: high = idle.
 static void egret_set_xcvr(egret_t *eg, bool high) {
     eg->xcvr_high = high;
-    via_input(eg->via1, 1, 3, high); // port B, pin 3
+    line_notify(&eg->xcvr); // port B, pin 3
+}
+
+static bool xcvr_level(void *drv) {
+    return ((egret_t *)drv)->xcvr_high;
 }
 
 // Push the tx_buf byte at `idx` into the host's SR, dropping xcvrSes low while
@@ -182,7 +190,7 @@ static void egret_set_xcvr(egret_t *eg, bool high) {
 static void egret_push_byte(egret_t *eg, int idx) {
     bool last = (idx == eg->tx_len - 1);
     egret_set_xcvr(eg, last); // high on the last byte, low otherwise
-    via_input_sr(eg->via1, eg->tx_buf[idx]);
+    pulse_fire(&eg->sr_out, eg->tx_buf[idx]);
 }
 
 // Cancel the abandonment watchdog: the host engaged with the response.
@@ -190,7 +198,7 @@ static void egret_send_progress(egret_t *eg) {
     if (!eg->send_timeout_pending)
         return;
     eg->send_timeout_pending = false;
-    remove_event(eg->sched, &egret_send_timeout_event, eg);
+    remove_event(eg->sched, eg->ev_sendto);
 }
 
 // Finish a send: return to idle with xcvrSes released high.
@@ -220,8 +228,8 @@ static void egret_begin_send(egret_t *eg) {
     egret_push_byte(eg, 0);
     // See EGRET_SEND_ABANDON_NS; any transport progress cancels this.
     eg->send_timeout_pending = true;
-    remove_event(eg->sched, &egret_send_timeout_event, eg);
-    scheduler_new_cpu_event(eg->sched, &egret_send_timeout_event, eg, 0, 0, (uint64_t)EGRET_SEND_ABANDON_NS);
+    remove_event(eg->sched, eg->ev_sendto);
+    scheduler_new_cpu_event(eg->sched, eg->ev_sendto, 0, 0, (uint64_t)EGRET_SEND_ABANDON_NS);
 }
 
 // The host never took the attention byte: return the transport to idle, as
@@ -247,8 +255,8 @@ static void egret_send_timeout_event(void *source, uint64_t data) {
     }
     LOG(2, "response unclaimed by host - transport reset to idle, parked for re-presentation");
     eg->resend_pending = true;
-    remove_event(eg->sched, &egret_resend_event, eg);
-    scheduler_new_cpu_event(eg->sched, &egret_resend_event, eg, 0, 0, (uint64_t)EGRET_RESEND_DELAY_NS);
+    remove_event(eg->sched, eg->ev_resend);
+    scheduler_new_cpu_event(eg->sched, eg->ev_resend, 0, 0, (uint64_t)EGRET_RESEND_DELAY_NS);
 }
 
 // Re-present a reaped response once the bus has settled: raise xcvrSes and
@@ -297,7 +305,7 @@ static void egret_process_pseudo(egret_t *eg) {
 
     switch (cmd) {
     case CMD_RDTIME: {
-        uint32_t secs = eg->rtc ? rtc_get_seconds(eg->rtc) : 0;
+        uint32_t secs = eg->rtc.ops->get_seconds(eg->rtc.peer);
         eg->tx_buf[n++] = (uint8_t)(secs >> 24);
         eg->tx_buf[n++] = (uint8_t)(secs >> 16);
         eg->tx_buf[n++] = (uint8_t)(secs >> 8);
@@ -305,9 +313,9 @@ static void egret_process_pseudo(egret_t *eg) {
         break;
     }
     case CMD_WRTIME:
-        if (data_len >= 4 && eg->rtc) {
+        if (data_len >= 4) {
             uint32_t secs = RD_BE32(data);
-            rtc_set_seconds(eg->rtc, secs);
+            eg->rtc.ops->set_seconds(eg->rtc.peer, secs);
         }
         break;
     case CMD_RD6805: {
@@ -320,7 +328,7 @@ static void egret_process_pseudo(egret_t *eg) {
         uint16_t addr = (data_len >= 2) ? RD_BE16(data) : 0;
         for (int i = 0; i < 256 && n < EG_TX_MAX; i++) {
             uint16_t a = (uint16_t)(addr + i);
-            eg->tx_buf[n++] = (a >= 0x100 && a <= 0x1FF && eg->rtc) ? rtc_pram_read(eg->rtc, (uint8_t)a) : 0;
+            eg->tx_buf[n++] = (a >= 0x100 && a <= 0x1FF) ? eg->rtc.ops->pram_read(eg->rtc.peer, (uint8_t)a) : 0;
         }
         break;
     }
@@ -329,28 +337,28 @@ static void egret_process_pseudo(egret_t *eg) {
         // the open-ended handshake (sysSes falling) once it has enough.
         uint16_t addr = (data_len >= 2) ? RD_BE16(data) : 0;
         for (int i = 0; i < 256 && n < EG_TX_MAX; i++)
-            eg->tx_buf[n++] = eg->rtc ? rtc_pram_read(eg->rtc, (uint8_t)(addr + i)) : 0;
+            eg->tx_buf[n++] = eg->rtc.ops->pram_read(eg->rtc.peer, (uint8_t)(addr + i));
         break;
     }
     case CMD_WR6805: {
         // Wr6805Addr addr.W data...: write the 65C02 address space; only the
         // PRAM window ($100-$1FF) is backed by storage (see CMD_RD6805).
-        if (data_len >= 2 && eg->rtc) {
+        if (data_len >= 2) {
             uint16_t addr = RD_BE16(data);
             for (int i = 2; i < data_len; i++) {
                 uint16_t a = (uint16_t)(addr + (i - 2));
                 if (a >= 0x100 && a <= 0x1FF)
-                    rtc_pram_write(eg->rtc, (uint8_t)a, data[i]);
+                    eg->rtc.ops->pram_write(eg->rtc.peer, (uint8_t)a, data[i]);
             }
         }
         break;
     }
     case CMD_WRPRAM: {
         // WrPram addr.W data...: write the supplied bytes into PRAM.
-        if (data_len >= 2 && eg->rtc) {
+        if (data_len >= 2) {
             uint16_t addr = RD_BE16(data);
             for (int i = 2; i < data_len; i++)
-                rtc_pram_write(eg->rtc, (uint8_t)(addr + (i - 2)), data[i]);
+                eg->rtc.ops->pram_write(eg->rtc.peer, (uint8_t)(addr + (i - 2)), data[i]);
         }
         break;
     }
@@ -375,8 +383,7 @@ static void egret_process_pseudo(egret_t *eg) {
         break;
     case CMD_PWRDOWN:
         LOG(1, "Egret PwrDown");
-        if (eg->power_cb)
-            eg->power_cb(eg->power_ctx);
+        pulse_fire(&eg->power_off, 0);
         break;
     case CMD_EGRETDIAGS:
         eg->tx_buf[n++] = 0x00; // diagnostics: success
@@ -420,14 +427,16 @@ static void egret_process_command(egret_t *eg) {
 
 // === VIA1 transport hooks ===================================================
 
-void egret_via1_port_output(egret_t *eg, uint8_t port, uint8_t output) {
-    if (port == 1)
-        egret_via1_pb_input(eg, output);
+void egret_pb_in(void *rx, uint8_t level, uint8_t changed) {
+    (void)changed;
+    egret_via1_pb_input((egret_t *)rx, level);
+}
+
+void egret_sr_in(void *rx, uint32_t byte) {
+    egret_via1_shift_input((egret_t *)rx, (uint8_t)byte);
 }
 
 void egret_via1_shift_input(egret_t *eg, uint8_t byte) {
-    if (!eg)
-        return;
     if (eg->state != EG_RECEIVING) {
         // A shift-out while we believe the bus is idle means the host has begun
         // a command without our seeing the sysSes edge yet (early boot, before
@@ -440,8 +449,6 @@ void egret_via1_shift_input(egret_t *eg, uint8_t byte) {
 }
 
 void egret_via1_pb_input(egret_t *eg, uint8_t port_b) {
-    if (!eg)
-        return;
     uint8_t old = eg->last_pb;
     eg->last_pb = port_b;
 
@@ -503,7 +510,7 @@ static void egret_tick_event(void *source, uint64_t data) {
         eg->tx_len = 2;
         egret_begin_send(eg);
     }
-    scheduler_new_cpu_event(eg->sched, &egret_tick_event, eg, 0, 0, (uint64_t)EGRET_TICK_NS);
+    scheduler_new_cpu_event(eg->sched, eg->ev_tick, 0, 0, (uint64_t)EGRET_TICK_NS);
 }
 
 // ADB auto-poll, as the host sees it (adb.h, and Cuda's cuda_adb_service):
@@ -528,7 +535,7 @@ static void egret_adb_service(egret_t *eg) {
         }
         return;
     }
-    adb_mcu_autopoll_arm(&eg->ap, eg->autopoll_enabled, eg->adb, eg->sched, eg->autopoll_ms, &egret_adb_talk_event, eg);
+    adb_mcu_autopoll_arm(&eg->ap, eg->autopoll_enabled, eg->adb, eg->sched, eg->autopoll_ms, eg->ev_adb_talk);
 }
 
 // The auto-poll Talk has completed: the reply is Egret's to pass on.
@@ -539,22 +546,48 @@ static void egret_adb_talk_event(void *source, uint64_t data) {
         egret_adb_service(eg);
 }
 
-// A device has new data (adb_set_data_hook).
-static void egret_adb_data(void *ctx) {
-    egret_adb_service((egret_t *)ctx);
+// A device has new data (adb_data).
+void egret_adb_data_in(void *rx, uint32_t word) {
+    (void)word;
+    egret_adb_service((egret_t *)rx);
 }
 
 // === Lifecycle ==============================================================
 
 // The checkpointed plain-data prefix, up to the first host pointer
-CHECKPOINT_PREFIX(egret_t, via1);
+CHECKPOINT_PREFIX(egret_t, xcvr);
 
-egret_t *egret_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct scheduler *sched) {
+// The clock store's unconnected default (rtc.h): zero, writes dropped
+static uint32_t none_get_seconds(void *peer) {
+    (void)peer;
+    return 0;
+}
+static void none_set_seconds(void *peer, uint32_t s) {
+    (void)peer;
+    (void)s;
+}
+static uint8_t none_pram_read(void *peer, uint8_t addr) {
+    (void)peer;
+    (void)addr;
+    return 0;
+}
+static void none_pram_write(void *peer, uint8_t addr, uint8_t value) {
+    (void)peer;
+    (void)addr;
+    (void)value;
+}
+static const rtc_store_ops_t rtc_store_none = {.get_seconds = none_get_seconds,
+                                               .set_seconds = none_set_seconds,
+                                               .pram_read = none_pram_read,
+                                               .pram_write = none_pram_write};
+
+egret_t *egret_init(struct adb *adb, struct scheduler *sched) {
     egret_t *eg = (egret_t *)calloc(1, sizeof(*eg));
     if (!eg)
         return NULL;
-    eg->via1 = via1;
-    eg->rtc = rtc;
+    // Unconnected until the board connects it (egret.h, Connections)
+    eg->xcvr = (line_t){.compute = xcvr_level, .drv = eg};
+    eg->rtc = (rtc_store_t){.ops = &rtc_store_none};
     eg->adb = adb;
     eg->sched = sched;
     eg->state = EG_IDLE;
@@ -567,42 +600,30 @@ egret_t *egret_init(struct via *via1, struct rtc *rtc, struct adb *adb, struct s
     // table — would derail the CPU through a corrupted Level-1 vector.
     eg->autopoll_enabled = false;
 
-    // Drive the idle xcvrSes level onto PB3 and prime the port-B shadow.
-    if (eg->via1)
-        via_input(eg->via1, 1, 3, eg->xcvr_high);
-
     // Register checkpointable event types, then arm the tick timer.
     if (eg->sched) {
-        scheduler_new_event_type(eg->sched, "egret", eg, "tick", &egret_tick_event);
-        scheduler_new_event_type(eg->sched, "egret", eg, "adb_talk", &egret_adb_talk_event);
-        scheduler_new_event_type(eg->sched, "egret", eg, "sendto", &egret_send_timeout_event);
-        scheduler_new_event_type(eg->sched, "egret", eg, "resend", &egret_resend_event);
-        // The self-re-arming tick.  A restore's event queue replaces it with
-        // the saved one (scheduler_restore_events).
-        scheduler_new_cpu_event(eg->sched, &egret_tick_event, eg, 0, 0, (uint64_t)EGRET_TICK_NS);
-        adb_set_data_hook(eg->adb, egret_adb_data, eg); // auto-poll runs on data
-        // An auto-poll, abandonment watchdog or resend pending at checkpoint
-        // time is restored with the queue as well; re-arming it here would
-        // add a stale duplicate that could fire a later one early.
+        eg->ev_tick = scheduler_new_event_type(eg->sched, eg, "tick", &egret_tick_event);
+        eg->ev_adb_talk = scheduler_new_event_type(eg->sched, eg, "adb_talk", &egret_adb_talk_event);
+        eg->ev_sendto = scheduler_new_event_type(eg->sched, eg, "sendto", &egret_send_timeout_event);
+        eg->ev_resend = scheduler_new_event_type(eg->sched, eg, "resend", &egret_resend_event);
+        // The self-re-arming tick runs from power-on (egret_life_power_on)
     }
 
     LOG(1, "Egret init (firmware Egret8)");
     return eg;
 }
 
-// Load a saved Egret over one as built, and drive its restored xcvrSes
-// level onto the VIA's PB3.
+// Load a saved Egret over one as built.
+// The block only: the transceiver-session level is Egret's (`xcvr_high`),
+// and VIA1 holds its own copy of the pin in its block.
 void egret_load(egret_t *eg, checkpoint_t *cp) {
     checkpoint_load_prefix(cp, eg, egret_t);
-    if (eg->via1)
-        via_input(eg->via1, 1, 3, eg->xcvr_high);
 }
 
 void egret_delete(egret_t *eg) {
     if (!eg)
         return;
     scheduler_forget_source(eg->sched, eg);
-    adb_set_data_hook(eg->adb, NULL, NULL); // teardown frees Egret before the ADB it was handed
     adb_detach_bus(eg->adb); // its node is a child of this one's
     object_destroy(&eg->object);
     free(eg);
@@ -616,9 +637,17 @@ void egret_checkpoint(egret_t *eg, checkpoint_t *cp) {
 
 // === Configuration / object-model helpers ===================================
 
-void egret_set_power_off_callback(egret_t *eg, void (*cb)(void *ctx), void *ctx) {
-    eg->power_cb = cb;
-    eg->power_ctx = ctx;
+line_t *egret_xcvr(egret_t *eg) {
+    return &eg->xcvr;
+}
+pulse_t *egret_sr_out(egret_t *eg) {
+    return &eg->sr_out;
+}
+rtc_store_t *egret_rtc_store(egret_t *eg) {
+    return &eg->rtc;
+}
+pulse_t *egret_power_off(egret_t *eg) {
+    return &eg->power_off;
 }
 
 // === The companion as an object ================================================
@@ -630,20 +659,39 @@ static void egret_life_save(void *self, checkpoint_t *cp) {
 static void egret_life_load(void *self, checkpoint_t *cp) {
     egret_load((egret_t *)self, cp);
 }
-static const object_life_t egret_life = {.save = egret_life_save, .load = egret_life_load};
+// The self-re-arming tick runs from power-on; a power cycle leaves the
+// running one alone (a restored machine's is the checkpoint's)
+static void egret_life_power_on(void *self) {
+    egret_t *eg = self;
+    if (eg->sched && !has_event(eg->sched, eg->ev_tick))
+        scheduler_new_cpu_event(eg->sched, eg->ev_tick, 0, 0, (uint64_t)EGRET_TICK_NS);
+}
+static const object_life_t egret_life = {
+    .save = egret_life_save, .load = egret_life_load, .power_on = egret_life_power_on};
 
-static const class_desc_t egret_object_class = {
+// The microcontroller's timers (each saved)
+static const event_decl_t egret_events[] = {
+    {"adb_talk", true },
+    {"resend",   true },
+    {"sendto",   true },
+    {"tick",     true },
+    {NULL,       false}
+};
+
+const class_desc_t egret_object_class = {
+    .events = egret_events,
     .name = "egret",
     .doc = "Egret (and the towers' Caboose): ADB, the clock, PRAM and soft power over VIA1's shift register",
     .life = &egret_life,
 };
 
-// Attach the node (see the header).
+struct adb *egret_adb(egret_t *eg) {
+    return eg ? eg->adb : NULL;
+}
+
 struct object *egret_attach_object(egret_t *self, struct object *parent) {
     if (!self || !parent || self->object)
         return self ? self->object : NULL;
-    self->object = object_new(&egret_object_class, self, "egret");
-    if (self->object)
-        object_attach(parent, self->object);
+    self->object = object_claim(&egret_object_class, self, "egret", parent);
     return self->object;
 }

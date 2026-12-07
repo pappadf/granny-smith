@@ -81,7 +81,7 @@ describe('one post-boot reconciliation, every path', () => {
     bridge.reply('machine.boot', { error: 'machine.boot: unknown model' });
     await initEmulator({
       ...BOOT,
-      media: [{ bus: 'scsi', unit: 0, type: 'hd', path: '/opfs/images/hd/a.img' }],
+      media: [{ bay: 'machine.scsi.bus.device[0]', type: 'hd', path: '/opfs/images/hd/a.img' }],
     });
     expect(bridge.paths()).toEqual(['machine.boot']);
   });
@@ -91,25 +91,41 @@ describe('one post-boot reconciliation, every path', () => {
   // its device -- it writes no PRAM or NVRAM of its own.
   it('a boot sends the document and attaches each image by position, writing no PRAM', async () => {
     se30();
-    bridge.reply('machine.attach_media', { bus: 'scsi', id: 4, label: 'ID 4' });
+    bridge.reply(
+      'find',
+      findReply({
+        floppy_drive: ['machine.floppy.drive[0]', 'machine.floppy.drive[1]'],
+        scsi_device: ['machine.scsi.bus.device[4]'],
+      }),
+    );
+    bridge.reply('catalog.profile', {
+      id: 'se30',
+      capabilities: { mmu: { kind: '68030_pmmu' }, realtime_default: false },
+      storage: [{ id: 'scsi', label: 'SCSI', kind: 'scsi', units: [{ unit: 4, label: 'ID 4' }] }],
+    });
+    bridge.reply('machine.scsi.bus.device[4].type', 'hd');
+    bridge.reply('machine.scsi.bus.device[4].unit', 4);
+    bridge.reply('machine.scsi.bus.device[4].position', 'SCSI \u00b7 ID 4');
+    bridge.reply('machine.scsi.bus.device[4].present', false);
+    bridge.reply('machine.scsi.bus.device[4].insert', true);
     const config = {
       model: 'se30',
       options: {},
       floppies: {},
-      storage: [{ bus: 'scsi', unit: 4, type: 'hd' }],
-      startup: { bus: 'scsi', unit: 4 },
+      storage: [{ bay: 'machine.scsi.bus.device[4]', type: 'hd' }],
+      startup: { bay: 'machine.scsi.bus.device[4]' },
       cards: [],
       displays: {},
     };
     await initEmulator({
       ...BOOT,
       config,
-      media: [{ bus: 'scsi', unit: 4, type: 'hd', path: '/opfs/images/hd/a.img' }],
+      media: [{ bay: 'machine.scsi.bus.device[4]', type: 'hd', path: '/opfs/images/hd/a.img' }],
     });
     const boot = bridge.calls.find((c) => c.path === 'machine.boot');
     expect(JSON.parse((boot?.args as unknown as { config: string }).config)).toEqual(config);
-    const attach = bridge.calls.find((c) => c.path === 'machine.attach_media');
-    expect(attach?.args).toEqual(['scsi', 4, 'hd', '/opfs/images/hd/a.img']);
+    const attach = bridge.calls.find((c) => c.path === 'machine.scsi.bus.device[4].insert');
+    expect(attach?.args).toEqual(['/opfs/images/hd/a.img']);
     const paths = bridge.paths();
     expect(paths.some((p) => p.includes('pram') || p.includes('nvram'))).toBe(false);
   });
@@ -126,7 +142,11 @@ describe('one post-boot reconciliation, every path', () => {
   // nothing and reconciles nothing -- it only runs it.
   it('a restart re-asserts nothing, then runs', async () => {
     se30();
-    images.mounted['/opfs/images/hd/a.img'] = { kind: 'hd', bus: 'scsi', drive: 2 };
+    images.mounted['/opfs/images/hd/a.img'] = {
+      kind: 'hd',
+      bay: 'machine.scsi.bus.device[2]',
+      drive: 2,
+    };
     await restartEmulator();
     expect(bridge.paths()).toEqual(['machine.restart', 'machine.scheduler.run']);
     delete images.mounted['/opfs/images/hd/a.img'];
@@ -136,11 +156,31 @@ describe('one post-boot reconciliation, every path', () => {
   // from a drive the new (or restored) machine does not have.
   it("a boot or a restore forgets the previous machine's mounts", async () => {
     se30();
-    bridge.reply('machine.attach_media', { bus: 'scsi', id: 4, label: 'ID 4' });
-    images.mounted['/opfs/images/fd/old.img'] = { kind: 'fd', drive: 1 };
+    bridge.reply(
+      'find',
+      findReply({
+        floppy_drive: ['machine.floppy.drive[0]', 'machine.floppy.drive[1]'],
+        scsi_device: ['machine.scsi.bus.device[4]'],
+      }),
+    );
+    bridge.reply('catalog.profile', {
+      id: 'se30',
+      capabilities: { mmu: { kind: '68030_pmmu' }, realtime_default: false },
+      storage: [{ id: 'scsi', label: 'SCSI', kind: 'scsi', units: [{ unit: 4, label: 'ID 4' }] }],
+    });
+    bridge.reply('machine.scsi.bus.device[4].type', 'hd');
+    bridge.reply('machine.scsi.bus.device[4].unit', 4);
+    bridge.reply('machine.scsi.bus.device[4].position', 'SCSI \u00b7 ID 4');
+    bridge.reply('machine.scsi.bus.device[4].present', false);
+    bridge.reply('machine.scsi.bus.device[4].insert', true);
+    images.mounted['/opfs/images/fd/old.img'] = {
+      kind: 'fd',
+      bay: 'machine.floppy.drive[1]',
+      drive: 1,
+    };
     await initEmulator({
       ...BOOT,
-      media: [{ bus: 'scsi', unit: 4, type: 'hd', path: '/opfs/images/hd/a.img' }],
+      media: [{ bay: 'machine.scsi.bus.device[4]', type: 'hd', path: '/opfs/images/hd/a.img' }],
     });
     expect(Object.keys(images.mounted)).toEqual(['/opfs/images/hd/a.img']);
     await reconcileUiWithMachine('restore');
@@ -152,54 +192,53 @@ describe('one post-boot reconciliation, every path', () => {
   // and eject target an attach would have recorded.
   it("a restore marks the checkpoint's media mounted, where the machine holds them", async () => {
     se30();
-    images.mounted['/opfs/images/fd/old.img'] = { kind: 'fd', drive: 1 };
+    images.mounted['/opfs/images/fd/old.img'] = {
+      kind: 'fd',
+      bay: 'machine.floppy.drive[1]',
+      drive: 1,
+    };
     bridge.reply('machine.floppy.drive[0].present', true);
     bridge.reply('machine.floppy.drive[1].present', false);
     bridge.reply('machine.floppy.drive[0].image.source', '/opfs/images/fd/sys.img');
-    bridge.reply('machine.storage', [
-      {
-        bus: 'scsi',
-        unit: 0,
-        type: 'hd',
-        present: true,
-        media: { bus: 'scsi', id: 0, label: 'SCSI' },
-        source: '/opfs/images/hd/a.img',
-      },
-      {
-        bus: 'ata1',
-        unit: 0,
-        type: 'hd',
-        present: true,
-        media: { bus: 'ata', id: 2, label: 'Secondary ATA bus' },
-        source: '/opfs/images/hd/b.img',
-      },
-      {
-        bus: 'scsi',
-        unit: 3,
-        type: 'cd',
-        present: true,
-        media: { bus: 'scsi', id: 3, label: 'SCSI' },
-        source: '/opfs/images/cd/c.iso',
-      },
-      {
-        bus: 'scsi',
-        unit: 4,
-        type: 'cd',
-        present: false,
-        media: { bus: 'scsi', id: 4 },
-        source: '',
-      },
-    ]);
+    const bays: Array<[string, string, string, number, boolean, string]> = [
+      ['scsi_device', 'machine.scsi.bus.device[0]', 'hd', 0, true, '/opfs/images/hd/a.img'],
+      ['scsi_device', 'machine.scsi.bus.device[3]', 'cd', 3, true, '/opfs/images/cd/c.iso'],
+      ['scsi_device', 'machine.scsi.bus.device[4]', 'cd', 4, false, ''],
+      [
+        'ata_device',
+        'machine.board.grackle.heathrow.ata.channel[1].device[0]',
+        'hd',
+        0,
+        true,
+        '/opfs/images/hd/b.img',
+      ],
+    ];
+    const byRole: Record<string, string[]> = {
+      floppy_drive: ['machine.floppy.drive[0]', 'machine.floppy.drive[1]'],
+    };
+    for (const [role, bay, type, unit, present, source] of bays) {
+      (byRole[role] ??= []).push(bay);
+      bridge.reply(`${bay}.type`, type);
+      bridge.reply(`${bay}.unit`, unit);
+      bridge.reply(`${bay}.position`, '');
+      bridge.reply(`${bay}.present`, present);
+      bridge.reply(`${bay}.image.source`, source || { error: 'no image' });
+    }
+    bridge.reply('find', findReply(byRole));
     await reconcileUiWithMachine('restore');
     expect(images.mounted).toEqual({
-      '/opfs/images/fd/sys.img': { kind: 'fd', bus: 'floppy', drive: 0 },
-      '/opfs/images/hd/a.img': { kind: 'hd', bus: 'scsi', drive: 0 },
-      '/opfs/images/hd/b.img': { kind: 'hd', bus: 'ata', drive: 2 },
-      '/opfs/images/cd/c.iso': { kind: 'cd', bus: 'scsi', drive: 3 },
+      '/opfs/images/fd/sys.img': { kind: 'fd', bay: 'machine.floppy.drive[0]', drive: 0 },
+      '/opfs/images/hd/a.img': { kind: 'hd', bay: 'machine.scsi.bus.device[0]', drive: 0 },
+      '/opfs/images/cd/c.iso': { kind: 'cd', bay: 'machine.scsi.bus.device[3]', drive: 3 },
+      '/opfs/images/hd/b.img': {
+        kind: 'hd',
+        bay: 'machine.board.grackle.heathrow.ata.channel[1].device[0]',
+        drive: 0,
+      },
     });
     expect(images.fdDriveCount).toBe(2);
     // A machine that cannot say what it holds shows nothing mounted.
-    bridge.reply('machine.storage', { error: 'machine.storage: no machine is running' });
+    bridge.reply('find', findReply({ floppy_drive: ['machine.floppy.drive[0]'] }));
     bridge.reply('machine.floppy.drive[0].image.source', { error: 'no disk' });
     await reconcileUiWithMachine('restore');
     expect(images.mounted).toEqual({});
@@ -257,10 +296,22 @@ describe('one post-boot reconciliation, every path', () => {
     se30();
     machine.status = 'no-machine';
     bridge.reply('machine.scheduler.running', true);
+    bridge.reply('checkpoint.was_running', true);
     await reconcileUiWithMachine('restore');
+    // The checkpoint was saved running: the page runs the restored machine
+    expect(bridge.paths()).toContain('machine.scheduler.run');
     expect(machine.status).toBe('running');
     bridge.reply('machine.scheduler.running', false);
     await reconcileUiWithMachine('restore');
+    expect(machine.status).toBe('paused');
+  });
+
+  it('a checkpoint saved paused restores paused: the page does not run it', async () => {
+    se30();
+    bridge.reply('checkpoint.was_running', false);
+    bridge.reply('machine.scheduler.running', false);
+    await reconcileUiWithMachine('restore');
+    expect(bridge.paths()).not.toContain('machine.scheduler.run');
     expect(machine.status).toBe('paused');
   });
 
@@ -284,7 +335,11 @@ describe('one post-boot reconciliation, every path', () => {
     se30();
     await initEmulator(BOOT);
     machine.status = 'running';
-    images.mounted['/opfs/images/fd/a.img'] = { kind: 'fd', drive: 0 };
+    images.mounted['/opfs/images/fd/a.img'] = {
+      kind: 'fd',
+      bay: 'machine.floppy.drive[0]',
+      drive: 0,
+    };
     bridge.reset();
     bridge.reply('machine.shutdown', true);
     bridge.reply('checkpoint.clear', true);

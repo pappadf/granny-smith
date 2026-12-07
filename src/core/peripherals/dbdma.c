@@ -100,8 +100,7 @@ struct dbdma {
     dbdma_chan_t chan[DBDMA_MAX_CHANNELS];
     dbdma_port_t port[DBDMA_MAX_CHANNELS]; // device ports (out==in==NULL when absent)
     dma_mem_port_t mem; // guest-physical port (dma_mem.h)
-    dbdma_irq_fn irq;
-    void *irq_ctx;
+    pulse_t irq; // channel completion interrupts (dbdma_irq); the word is the channel
     // run_channel is executing channel n.  A device kick raised from inside
     // the channel's own command -- a quad store to a MESH register that
     // changes its interrupt status -- must not re-enter and re-run the
@@ -146,21 +145,17 @@ void dbdma_reset(dbdma_t *d) {
     memset(d->chan, 0, sizeof(d->chan));
 }
 
-void dbdma_set_memory_port(dbdma_t *d, const dma_mem_port_t *port) {
-    d->mem = port ? *port : (dma_mem_port_t){0};
+dma_mem_port_t *dbdma_mem(dbdma_t *d) {
+    return &d->mem;
 }
 
-void dbdma_set_irq_hook(dbdma_t *d, dbdma_irq_fn fn, void *ctx) {
-    d->irq = fn;
-    d->irq_ctx = ctx;
+pulse_t *dbdma_irq(dbdma_t *d) {
+    return &d->irq;
 }
 
-void dbdma_set_port(dbdma_t *d, int chan, const dbdma_port_t *port) {
+dbdma_port_t *dbdma_chan_port(dbdma_t *d, int chan) {
     assert(chan >= 0 && chan < d->nchan);
-    if (port)
-        d->port[chan] = *port;
-    else
-        memset(&d->port[chan], 0, sizeof(d->port[chan]));
+    return &d->port[chan];
 }
 
 // ============================================================
@@ -448,8 +443,7 @@ static void run_channel_loop(dbdma_t *d, int n) {
         // handler reading commandPtrLo sees the post-command position).
         if (cond_eval(i_mod, c->intr_sel, devstat(d, n))) {
             LOG(3, "ch%d interrupt at $%08X", n, desc_addr);
-            if (d->irq)
-                d->irq(d->irq_ctx, n);
+            pulse_fire(&d->irq, (uint32_t)n);
         }
     }
 }

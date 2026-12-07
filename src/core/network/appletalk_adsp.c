@@ -1065,9 +1065,6 @@ int adsp_conn_id(const adsp_conn_t *c) {
 adsp_state_t adsp_conn_state(const adsp_conn_t *c) {
     return c ? c->state : ADSP_STATE_CLOSED;
 }
-bool adsp_conn_is_open(const adsp_conn_t *c) {
-    return c && c->in_use && c->state == ADSP_STATE_OPEN;
-}
 const atalk_socket_addr_t *adsp_conn_remote(const adsp_conn_t *c) {
     return c ? &c->remote : NULL;
 }
@@ -1217,7 +1214,7 @@ void atalk_adsp_plug(adsp_link_t *link) {
 }
 
 void atalk_adsp_link_register_timers(struct atalk_conn *conn, adsp_link_t *link) {
-    atalk_timer_init(conn, &link->timer, "adsp", "timer", &adsp_host_timer_cb);
+    atalk_timer_init(conn, &link->timer, "adsp.timer", &adsp_host_timer_cb);
 }
 
 adsp_stack_t *atalk_adsp_stack(void) {

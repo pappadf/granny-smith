@@ -33,9 +33,6 @@ bool pdf_writer_add_mono_page(pdf_writer_t *w, double width_pt, double height_pt
 bool pdf_writer_add_indexed4_page(pdf_writer_t *w, double width_pt, double height_pt, uint32_t px_w, uint32_t px_h,
                                   const uint8_t *nibbles, size_t stride, const uint8_t palette_rgb[16][3]);
 
-// Replace the title given to pdf_writer_new.
-void pdf_writer_set_title(pdf_writer_t *w, const char *title);
-
 // The writer's state as one buffer (a document in progress, for a
 // checkpoint).  *out is malloc'd.  False when memory runs out.
 bool pdf_writer_serialise(const pdf_writer_t *w, uint8_t **out, size_t *out_len);

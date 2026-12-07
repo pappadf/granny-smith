@@ -22,7 +22,7 @@ tick, timer`) re-arm at +1 cycle and `cpu_reschedule()`.
 §3.1 for the bus mastering, §2.5 for the DSP-side addresses, §3.2–§3.5 for
 reset and the interrupt wiring.)
 
-- **Bus hooks** — guest-physical through the bus resolver (`g_mmu`), the
+- **Bus hooks** — guest-physical through the page table (`memory_phys_*`), the
   PSC-DMA pattern; the CPU MMU is deliberately not in the path.  The
   host decoder never maps the on-chip `$5003xxxx` window (the core
   decodes it internally).  One IO alias: DSP `$F0000000-$F07FFFFF` →
@@ -131,7 +131,8 @@ Debug view renders it from `capabilities.aux_cpus`.  No `$` aliases.
 
 ## Checkpointing
 
-Glue POD + the core's plain-data blob (`DSP3210_CHECKPOINT_SIZE`,
-including the 64 KB on-chip window) at the family slot after the PSC;
-the burst event restores through the named type `"dsp"/"burst"`.  Hook
-pointers are re-planted on restore.
+The DSP object's block (`machine.dsp`): the glue's plain-data prefix and
+the core's plain-data blob (`DSP3210_CHECKPOINT_SIZE`, including the 64 KB
+on-chip window); the burst event is in the scheduler's queue, keyed by the
+DSP's path and `"burst"`.  The load plants the core's host pointers again
+(`av_dsp_wire`), which are its own.

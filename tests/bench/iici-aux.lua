@@ -12,9 +12,9 @@ function bench_boot()
     -- waiting on the disk): from 186 M the kernel computes with translation on
     -- for 40 M instructions (0.2-1 % slow-path accesses).  Counted in retired
     -- instructions, which a STOP does not advance.
-    scheduler.run(180000000)
-    while scheduler.instr_count < 186000000 do
-        scheduler.run(1000000)
+    machine.scheduler.run(180000000)
+    while machine.scheduler.instr_count < 186000000 do
+        machine.scheduler.run(1000000)
     end
     bench_guard()
 end

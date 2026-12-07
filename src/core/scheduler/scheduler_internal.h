@@ -13,6 +13,7 @@
 #define SCHEDULER_INTERNAL_H
 
 #include "governor.h"
+#include "line.h"
 #include "scheduler.h"
 #include "value.h"
 
@@ -22,14 +23,14 @@
 struct object;
 
 // Capacity of the event-type registry (names for checkpointing)
-#define MAX_EVENT_TYPES 64
+#define MAX_EVENT_TYPES          64
+#define SCHED_SOURCE_OBJECTS_MAX 32
 
 // A single scheduled event in the priority queue
 struct event {
     event_t *next;
     uint64_t timestamp;
-    event_callback_t callback;
-    void *source;
+    struct event_type *type; // dispatched as type->callback(type->source, data)
     uint64_t data;
     // A repeating event re-arms itself inside the scheduler, at
     // timestamp + interval -- from the time it was SCHEDULED, not from the
@@ -39,14 +40,16 @@ struct event {
     bool periodic;
 };
 
-// Maps a source/callback pair to human-readable names for checkpointing
-typedef struct {
-    char source_name[64];
+// A registered event type (the handle sched_event_t points at): its source,
+// callback and event name, the name for checkpointing (the source's own name
+// is its object's path: scheduler_set_source_key)
+struct event_type {
     void *source;
     char event_name[64];
     event_callback_t callback;
     bool saved; // a checkpoint carries its pending events (false: host-side, never saved)
-} event_type_t;
+};
+typedef struct event_type event_type_t;
 
 // The checkpointed part of the scheduler: guest-visible plain data, saved and
 // restored as one block (scheduler_checkpoint / scheduler_init).  A nested
@@ -54,7 +57,6 @@ typedef struct {
 // through a longer struct -- adding a field here changes the checkpoint
 // format, and the static assert below makes that a deliberate act.
 struct scheduler_saved {
-    bool running;
     uint64_t cpu_cycles; // authoritative cycle counter, updated at sprint boundaries
 
     // Per-machine cycles-per-instruction constant — guest-visible, identical
@@ -86,11 +88,11 @@ struct scheduler_saved {
     uint64_t total_instructions;
 };
 
-// The on-disk size of the block above (48 bytes on every target: bool and
-// uint64_t align the same on x86-64, aarch64 and wasm32).  Changing it breaks
+// The on-disk size of the block above (40 bytes on every target: uint64_t
+// aligns the same on x86-64, aarch64 and wasm32).  Changing it breaks
 // every existing checkpoint, so it is a conscious edit here, not a side
 // effect of a new field.
-_Static_assert(sizeof(struct scheduler_saved) == 48, "scheduler checkpoint block changed size");
+_Static_assert(sizeof(struct scheduler_saved) == 40, "scheduler checkpoint block changed size");
 
 // Core scheduler state
 struct scheduler {
@@ -98,9 +100,19 @@ struct scheduler {
     // host-relative or re-derivable stays out of it, the same reason
     // cpi_eff_x256 is not in it.
     struct scheduler_saved saved;
+    // Whether the scheduler is running.  Not machine state: a restore leaves
+    // the scheduler stopped, and the caller of checkpoint.load decides.
+    bool running;
     // What saved events name their sources by (scheduler_set_source_key).
     scheduler_source_key_fn source_key;
     void *source_key_ctx;
+    // Sources that are no object's data, each with the object whose events
+    // they are (scheduler_set_source_object)
+    struct {
+        const void *source;
+        struct object *object;
+    } source_objects[SCHED_SOURCE_OBJECTS_MAX];
+    int n_source_objects;
 
     // These four are the pacing governor's wall-clock smoothing.  They used
     // to be inside the checkpointed block, so every checkpoint carried one
@@ -110,14 +122,9 @@ struct scheduler {
     // produced files differing in the mantissa of these doubles: host state
     // leaking into a save file.
     double previous_time; // previous time in seconds
-    // On a restore, the CPI the checkpoint carries -- a scheduler.cpi
-    // override included -- until scheduler_restore_events puts it back over
-    // the machine's own, which its build sets after the scheduler (0: none).
-    // Not checkpointed: outside the saved block.
-    uint32_t restored_cpi;
     // While the machine's blocks load (scheduler_freeze_queue): no load and no
     // restore step may post or cancel an event, because the queue is the
-    // scheduler's own block and replaces whatever is pending when it loads.
+    // scheduler's own block, loaded into the empty queue the build left.
     bool queue_frozen;
 
     double vbl_acc_error; // accumulated VBL timing error (seconds)
@@ -135,9 +142,15 @@ struct scheduler {
     uint32_t perf_vbls_max;
     double perf_run_ms, perf_run_ms_max;
 
-    // Event type registry for checkpointing
-    event_type_t event_types[MAX_EVENT_TYPES];
+    // Event type registry for checkpointing: each type is its own allocation,
+    // so a handle stays put while the table is compacted
+    event_type_t *event_types[MAX_EVENT_TYPES];
     int num_event_types;
+    sched_event_t ev_run_stop; // the run's instruction budget (unsaved)
+    // The frame tick: fired once per VBL frame-unit (scheduler_run_frame),
+    // received by the board that turns it into its 60.15 Hz interrupt and
+    // its cards' VBLs (connected in the family's connect).
+    pulse_t frame;
 
     // The host's pacing this machine currently runs under, as last handed to
     // scheduler_apply_pacing by the run step.  Host policy, never machine
@@ -166,8 +179,7 @@ struct scheduler {
 
     // The mode: who started the current run and why it stopped.  Live
     // run-loop state, so never checkpointed; a
-    // restored machine starts with no mode open -- unless it was saved
-    // running, when scheduler_init opens an unbounded one.  `mode_open` is
+    // restored machine starts stopped, with no mode open.  `mode_open` is
     // set by scheduler_run_with_budget and cleared by scheduler_run_frame when it
     // sees `running` down, which is where the mode_ended event goes out --
     // once per mode, whichever path dropped `running`.
@@ -196,9 +208,6 @@ struct scheduler {
     // Object-tree binding — lifetime tied to scheduler_init / scheduler_delete.
     struct object *object;
 };
-
-// Look up the registered names for a (source, callback) pair; NULL if none.
-const event_type_t *scheduler_find_event_type(struct scheduler *s, void *source, event_callback_t cb);
 
 // The accelerated-mode speed multiplier (x256) in force: the pinned setting,
 // else the governor's rung, clamped to the user cap.

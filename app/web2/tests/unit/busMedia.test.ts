@@ -23,9 +23,41 @@ function q700(): void {
   bridge.reply('catalog.profile', {
     id: 'q700',
     name: 'Macintosh Quadra 700',
-    floppies: [{ id: 'fd0', label: 'Internal floppy drive', types: [], default: 'hd' }],
-    storage: [{ id: 'scsi', label: 'SCSI', kind: 'scsi', units: [{ unit: 0, label: 'ID 0' }] }],
+    floppies: [
+      { path: 'machine.floppy.drive[0]', label: 'Internal floppy drive', types: [], default: 'hd' },
+    ],
+    storage: [
+      {
+        path: 'machine.scsi.bus',
+        label: 'SCSI',
+        kind: 'scsi',
+        units: [{ unit: 0, bay: 'machine.scsi.bus.device[0]', label: 'ID 0' }],
+      },
+    ],
   });
+}
+
+// The running machine's storage bays, by role, each with its members.
+function bays(
+  list: Array<{
+    bay: string;
+    role: string;
+    type: string;
+    unit: number;
+    position: string;
+    present: boolean;
+  }>,
+): void {
+  const byRole: Record<string, string[]> = {};
+  for (const b of list) {
+    (byRole[b.role] ??= []).push(b.bay);
+    // An enum attribute: the bridge answers {enum, index}, as the core does.
+    bridge.reply(`${b.bay}.type`, { enum: b.type, index: b.type === 'cd' ? 2 : 1 });
+    bridge.reply(`${b.bay}.unit`, b.unit);
+    bridge.reply(`${b.bay}.position`, b.position);
+    bridge.reply(`${b.bay}.present`, b.present);
+  }
+  bridge.reply('find', findReply(byRole));
 }
 
 describe('bus/media: one attach helper over the core verbs', () => {
@@ -34,69 +66,104 @@ describe('bus/media: one attach helper over the core verbs', () => {
     clearProfileCache();
   });
 
-  it('attaches an image to a device by its position', async () => {
-    bridge.reply('machine.attach_media', { bus: 'ata0', id: 1, label: 'Slave' });
-    const r = await attachMedia('ata0', 1, 'hd', '/opfs/images/hd/a.img');
-    expect(bridge.calls).toEqual([
-      { path: 'machine.attach_media', args: ['ata0', 1, 'hd', '/opfs/images/hd/a.img'] },
+  it("attaches an image to the configuration's device at a position, through its bay", async () => {
+    q700();
+    bays([
+      {
+        bay: 'machine.scsi.bus.device[0]',
+        role: 'scsi_device',
+        type: 'hd',
+        unit: 0,
+        position: 'SCSI · ID 0',
+        present: false,
+      },
     ]);
-    expect(r).toEqual({ ok: true, mount: { kind: 'hd', bus: 'ata0', drive: 1 } });
+    bridge.reply('machine.scsi.bus.device[0].insert', true);
+    const r = await attachMedia('machine.scsi.bus.device[0]', '/opfs/images/hd/a.img');
+    expect(bridge.calls.at(-1)).toEqual({
+      path: 'machine.scsi.bus.device[0].insert',
+      args: ['/opfs/images/hd/a.img'],
+    });
+    expect(r).toEqual({
+      ok: true,
+      mount: { kind: 'hd', bay: 'machine.scsi.bus.device[0]', drive: 0 },
+    });
   });
 
   it("attaches a hard disk to the default configuration's Nth disk and answers where it went", async () => {
-    bridge.reply('machine.attach_hd', { bus: 'scsi2', id: 4, label: 'Bay 5' });
+    bridge.reply('machine.attach_hd', {
+      object: 'scsi_device',
+      name: '',
+      path: 'machine.scsi[1].bus.device[4]',
+    });
     const r = await attachHardDisk('/opfs/images/hd/a.img', 3);
     expect(bridge.calls).toEqual([
       { path: 'machine.attach_hd', args: ['/opfs/images/hd/a.img', 3] },
     ]);
-    expect(r).toEqual({ ok: true, mount: { kind: 'hd', bus: 'scsi2', drive: 4 } });
+    expect(r).toEqual({
+      ok: true,
+      mount: { kind: 'hd', bay: 'machine.scsi[1].bus.device[4]', drive: 0 },
+    });
   });
 
   it("mounts into the running machine's first empty device that takes the image", async () => {
-    bridge.reply('machine.storage', [
+    bays([
       {
-        bus: 'scsi',
-        bus_label: 'SCSI',
-        unit: 0,
-        position: 'ID 0 · Bay',
+        bay: 'machine.scsi[0].bus.device[0]',
+        role: 'scsi_device',
         type: 'hd',
+        unit: 0,
+        position: 'SCSI · ID 0 · Bay',
         present: true,
       },
-      { bus: 'scsi', bus_label: 'SCSI', unit: 3, position: 'ID 3', type: 'cd', present: false },
       {
-        bus: 'scsi2',
-        bus_label: 'External SCSI',
-        unit: 5,
-        position: 'ID 5',
+        bay: 'machine.scsi[0].bus.device[3]',
+        role: 'scsi_device',
+        type: 'cd',
+        unit: 3,
+        position: 'SCSI · ID 3',
+        present: false,
+      },
+      {
+        bay: 'machine.scsi[1].bus.device[5]',
+        role: 'scsi_device',
         type: 'hd',
+        unit: 5,
+        position: 'External SCSI · ID 5',
         present: false,
       },
     ]);
-    bridge.reply('machine.attach_media', { bus: 'scsi2', id: 5, label: 'External SCSI' });
+    bridge.reply('machine.scsi[1].bus.device[5].insert', true);
     const r = await mountImage('hd', '/opfs/images/hd/b.img');
     expect(bridge.calls.at(-1)).toEqual({
-      path: 'machine.attach_media',
-      args: ['scsi2', 5, 'hd', '/opfs/images/hd/b.img'],
+      path: 'machine.scsi[1].bus.device[5].insert',
+      args: ['/opfs/images/hd/b.img'],
     });
     expect(r.ok).toBe(true);
   });
 
   it('says every device is in use rather than trying an occupied one', async () => {
-    bridge.reply('machine.storage', [
-      { bus: 'scsi', bus_label: 'SCSI', unit: 0, position: 'ID 0', type: 'hd', present: true },
+    bays([
+      {
+        bay: 'machine.scsi.bus.device[0]',
+        role: 'scsi_device',
+        type: 'hd',
+        unit: 0,
+        position: 'SCSI · ID 0',
+        present: true,
+      },
     ]);
     const r = await mountImage('hd', '/opfs/images/hd/b.img');
     expect(r).toEqual({ ok: false, full: true, reason: 'every hard disk is in use' });
-    expect(bridge.calls.some((c) => c.path === 'machine.attach_media')).toBe(false);
+    expect(bridge.calls.some((c) => c.path.endsWith('.insert'))).toBe(false);
   });
 
-  it('labels a device by its bus and position', () => {
+  it('labels a device by its position, bus included', () => {
     expect(
       deviceLabel({
-        bus: 'scsi',
-        busLabel: 'Internal SCSI',
+        bay: 'machine.scsi.bus.device[0]',
         unit: 0,
-        position: 'ID 0 · Internal hard disk bay',
+        position: 'Internal SCSI · ID 0 · Internal hard disk bay',
         type: 'hd',
         present: false,
       }),
@@ -151,14 +218,19 @@ describe('bus/media: one attach helper over the core verbs', () => {
     if (!r.ok) expect(r.full).toBeUndefined();
   });
 
-  it('ejects from where the mount put it', async () => {
-    bridge.reply('machine.eject_media', null);
-    bridge.reply('find', findReply({ floppy_drive: ['machine.floppy.drive[0]'] }));
+  it("ejects with the bay's own eject, wherever the mount put it", async () => {
+    bridge.reply('machine.scsi[1].bus.device[4].eject', true);
     bridge.reply('machine.floppy.drive[0].eject', true);
-    expect(await ejectMedia({ kind: 'hd', bus: 'scsi2', drive: 4 })).toEqual({ ok: true });
-    expect(await ejectMedia({ kind: 'fd', bus: 'floppy', drive: 0 })).toEqual({ ok: true });
-    expect(bridge.calls.filter((c) => c.path !== 'find')).toEqual([
-      { path: 'machine.eject_media', args: ['scsi2', 4] },
+    expect(
+      await ejectMedia({ kind: 'hd', bay: 'machine.scsi[1].bus.device[4]', drive: 4 }),
+    ).toEqual({
+      ok: true,
+    });
+    expect(await ejectMedia({ kind: 'fd', bay: 'machine.floppy.drive[0]', drive: 0 })).toEqual({
+      ok: true,
+    });
+    expect(bridge.calls).toEqual([
+      { path: 'machine.scsi[1].bus.device[4].eject', args: undefined },
       { path: 'machine.floppy.drive[0].eject', args: undefined },
     ]);
   });

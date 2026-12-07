@@ -90,6 +90,13 @@ static DEF_SETTER(checkpoint_attr_auto_set) {
     return val_none();
 }
 
+// `checkpoint.was_running` (VK_BOOL, RO): whether the machine was running
+// when the last restored checkpoint was saved.  A restored machine is
+// stopped; this is what its caller runs it by.
+static DEF_GETTER(checkpoint_attr_was_running_get) {
+    return val_bool(system_checkpoint_loaded_was_running());
+}
+
 static const arg_decl_t checkpoint_load_args[] = {
     {.name = "path",
      .kind = VK_STRING,
@@ -112,6 +119,10 @@ static const member_t checkpoint_members[] = {
      .doc = "Automatic background checkpoints enabled: the periodic save and the tab-hidden save (WASM only)",
      .flags = 0,
      .attr = {.type = VK_BOOL, .get = checkpoint_attr_auto_get, .set = checkpoint_attr_auto_set}},
+    {.kind = MK_ATTR,
+     .name = "was_running",
+     .doc = "Whether the machine was running when the last restored checkpoint was saved (the caller runs it by this)",
+     .attr = {.type = VK_BOOL, .get = checkpoint_attr_was_running_get, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "probe",
      .examples = EXAMPLES("checkpoint.probe"),

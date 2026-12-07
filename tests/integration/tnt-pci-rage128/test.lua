@@ -234,10 +234,10 @@ assert(gs.contains(p, "AAPL,slot-name          A1"), "socket A1")
 -- disk.  Every pixel on screen is the card's.
 machine.boot{model = "pm9500", ram = 32768, rom = vars.ROM, pci_card = "rage128"}
 machine.scheduler.run(600000000)
-assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)", "the fake Control stands down for a display card")
-assert(machine.screen.width == 640, "640 pixels across")
-assert(machine.screen.height == 480, "480 lines")
-assert(machine.screen.depth == 16, "the ndrv runs the desktop in thousands of colours")
+assert(gs.try(function() return machine.board.display_bridge.display.name end, "(empty)") == "(empty)", "the fake Control stands down for a display card")
+assert(machine.screen.source.width == 640, "640 pixels across")
+assert(machine.screen.source.height == 480, "480 lines")
+assert(machine.screen.source.depth == 16, "the ndrv runs the desktop in thousands of colours")
 assert(machine.board.pci_bridge[0].slot[1].card.framebuffer.depth == 16, "machine.screen.source resolves to the card's framebuffer")
 assert((machine.board.pci_bridge[0].slot[1].card.regs.crtc_gen_cntl & 0x03000000) == 0x03000000, "CRTC_EN and CRTC_EXT_DISP_EN")
 -- The ndrv sets linear aperture 1 to 16 bpp swapping for QuickDraw.

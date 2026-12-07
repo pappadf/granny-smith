@@ -234,7 +234,7 @@ f = machine.debug.frame()                      # regs + 32 disasm rows + MMU tra
 machine.dsp.frame{count = 8}           # the same map for the AV DSP3210 (any aux core)
 f.regs.pc
 machine.cpu.mmu                        # tc crp srp tt0 tt1 mmusr enabled (68030)
-machine.irq
+machine.interrupt_router.pending          # the raw source bitmap (OSS/AMIC/GC/Heathrow boards: the chip routes)
 machine.ipl
 ```
 
@@ -291,7 +291,8 @@ machine.screen.checksum 0 0 100 100         # top left bottom right
 machine.screen.matches "ref.png"            # true/false, silent: use this in loops
 machine.screen.match "ref.png"              # prints MATCH OK/FAILED
 machine.screen.match_or_save "ref.png" "/tmp/actual.png"   # writes actual on mismatch
-machine.screen                              # width height depth format ...
+print(machine.screen.source)                # the selected display's framebuffer, e.g. machine.board.display.framebuffer
+print(machine.screen.source.width)          # its width height depth stride format par_w par_h (Lua reads through)
 ```
 
 ## Logging
@@ -330,7 +331,7 @@ machine.scsi.bus.device[0]                      # vendor product image ...
 machine.scsi.bus.phase
 machine.via1                                # ifr ier acr pcr sr, .port_a/.port_b
 machine.rtc.pram.peek 0x10                  # peek poke dump snapshot restore
-# machine.adb is the keyboard-and-mouse path on EVERY machine (a Plus's VIA
+# machine.input is the keyboard-and-mouse path on EVERY machine (a Plus's VIA
 # keyboard, a Lisa's COPS); only its label says what the machine has
 # (machine.input.meta.label: "ADB" | "COPS" | "Keyboard & Mouse").
 machine.input.mouse.move 100 100

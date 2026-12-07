@@ -8,6 +8,7 @@
 #define OSS_H
 
 #include "checkpoint.h"
+#include "line.h"
 #include "memory.h"
 #include "reg_port.h"
 
@@ -19,16 +20,21 @@ typedef struct oss oss_t;
 
 struct scheduler;
 
-// Called whenever the OSS pending-source or level map changes.
-typedef void (*oss_irq_fn)(void *context);
+// Creates an OSS instance.  `scheduler` drives the free-running counter
+// ($208-$20F), which is derived from emulated time rather than counted per
+// access.  Its outputs start unconnected.
+oss_t *oss_init(struct scheduler *scheduler);
 
-// Called whenever the OSS ROM-control register is written.
-typedef void (*oss_control_fn)(void *context, uint8_t value);
+// The OSS as the build engine makes it (machine_build.h): `oss`, a node of
+// oss_class; its board connects its interrupt and control outputs.
+struct class_desc;
+extern const struct class_desc oss_class;
 
-// Creates an OSS instance with optional checkpoint restoration.
-// `scheduler` drives the free-running counter ($208-$20F), which is derived
-// from emulated time rather than counted per access.
-oss_t *oss_init(oss_irq_fn irq_cb, oss_control_fn control_cb, void *context, struct scheduler *scheduler);
+// Its outputs (line.h), connected by the board: a pulse whenever the
+// pending-source or level map changes (the board recomputes the CPU's IPL),
+// and one on each write of the ROM-control register, its word the value.
+pulse_t *oss_changed(oss_t *oss);
+pulse_t *oss_control(oss_t *oss);
 // Load a saved OSS over one as built (oss_checkpoint's block).
 void oss_load(oss_t *oss, checkpoint_t *checkpoint);
 // The OSS's node in the machine's tree.
@@ -57,9 +63,6 @@ void oss_set_source_mask(oss_t *oss, uint16_t mask, bool active);
 
 // Returns the currently pending OSS source bit mask.
 uint16_t oss_pending(const oss_t *oss);
-
-// Returns the programmed CPU interrupt level for one source.
-uint8_t oss_level(const oss_t *oss, int source);
 
 // Returns the highest active CPU interrupt level after source masking.
 uint8_t oss_highest_ipl(const oss_t *oss);

@@ -159,13 +159,13 @@ local function row_pm9500_76_mach64()
     -- The Control/Chaos entry is a BUILTIN_FALLBACK: with a display card in a
     -- socket it stands down, and the machine is the single-display machine
     -- the hardware is.
-    assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)", "no onboard video when a display card is seated")
+    assert(gs.try(function() return machine.board.display_bridge.display.name end, "(empty)") == "(empty)", "no onboard video when a display card is seated")
 
     -- The screen is the CARD's, derived from the CRTC registers the card's
     -- own driver programmed — not a machine framebuffer.
-    assert(machine.screen.width == 640, "640 pixels across")
-    assert(machine.screen.height == 480, "480 lines")
-    assert(machine.screen.depth == 8, "8 bpp")
+    assert(machine.screen.source.width == 640, "640 pixels across")
+    assert(machine.screen.source.height == 480, "480 lines")
+    assert(machine.screen.source.depth == 8, "8 bpp")
     assert(machine.board.pci_bridge[0].slot[1].card.framebuffer.depth == 8, "machine.screen.source resolves to the card's framebuffer")
 
     -- Menu bar, "Macintosh HD", Trash, the control strip and the Energy Saver
@@ -217,10 +217,10 @@ end
 
 local function row_pm9500_76_rage128()
     tnt_hd_boot("pm9500", "rage128", 4000000000)
-    assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)", "no onboard video when a display card is seated")
-    assert(machine.screen.width == 640, "640 pixels across")
-    assert(machine.screen.height == 480, "480 lines")
-    assert(machine.screen.depth == 16, "the ndrv's own choice: thousands of colours")
+    assert(gs.try(function() return machine.board.display_bridge.display.name end, "(empty)") == "(empty)", "no onboard video when a display card is seated")
+    assert(machine.screen.source.width == 640, "640 pixels across")
+    assert(machine.screen.source.height == 480, "480 lines")
+    assert(machine.screen.source.depth == 16, "the ndrv's own choice: thousands of colours")
     assert(machine.board.pci_bridge[0].slot[1].card.framebuffer.depth == 16, "machine.screen.source resolves to the card's framebuffer")
     assert((machine.board.pci_bridge[0].slot[1].card.regs.crtc_gen_cntl & 0x00010000) ~= 0, "the arrow is the card's hardware cursor")
     -- The ndrv sets linear aperture 1's byte-order swapper to match the
@@ -232,12 +232,12 @@ local function row_pm9500_76_rage128()
     machine.input.keyboard.press("Return")
     mac.run_ticks(60)
     pick_depth(424)
-    assert(machine.screen.depth == 8, "Control Strip: 256 colours")
-    assert(machine.screen.format == "8bpp_clut", "indexed through the card's palette")
+    assert(machine.screen.source.depth == 8, "Control Strip: 256 colours")
+    assert(machine.screen.source.format == "8bpp_clut", "indexed through the card's palette")
     assert((machine.board.pci_bridge[0].slot[1].card.regs.config_cntl & 0xF) == 0x0, "aperture 1: no swapping at 8 bpp")
     mac.check_ex("goldens/pm9500-rage128-7.6-640x480x8-desktop.png", 0, 500, 20, 640)
     pick_depth(451)
-    assert(machine.screen.depth == 32, "Control Strip: millions of colours")
+    assert(machine.screen.source.depth == 32, "Control Strip: millions of colours")
     assert((machine.board.pci_bridge[0].slot[1].card.regs.config_cntl & 0xF) == 0x8, "aperture 1: 32 bpp swapping at millions")
     mac.check_ex("goldens/pm9500-rage128-7.6-640x480x32-desktop.png", 0, 500, 20, 640)
     mac.report_row("7.6", "rage128", "hd-boot mesh chime pci-display depths hw-cursor")
@@ -277,25 +277,25 @@ local function row_pm9500_mach64_depths()
     machine.board.pci_bridge[0].gc.scsi[1].bus.attach_hd(hd_76, 0)
     machine.scheduler.run(4000000000)
     assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x} during startup")
-    assert(machine.screen.width == 832, "the 17-inch Multiple Scan starts at 832 x 624")
+    assert(machine.screen.source.width == 832, "the 17-inch Multiple Scan starts at 832 x 624")
 
     -- Close the Energy Saver message; then the resolution module (third
     -- item, "1024 x 768, 75Hz").
     machine.input.keyboard.press("Return")
     mac.run_ticks(30)
     mach64_strip(130, 611, 180, 594)
-    assert(machine.screen.width == 1024 and machine.screen.height == 768, "1024 x 768 was not taken")
+    assert(machine.screen.source.width == 1024 and machine.screen.source.height == 768, "1024 x 768 was not taken")
 
     -- The depth module: "Thousands of Colors", then open the startup disk.
     mach64_strip(100, 755, 150, 726)
-    assert(machine.screen.depth == 16, "thousands is 16 bpp")
+    assert(machine.screen.source.depth == 16, "thousands is 16 bpp")
     mac.double_click(984, 52)
     mac.run_ticks(300)
     mac.check_ex("goldens/pm9500-mach64-1024x768x16-window.png", 0, 860, 20, 940)
 
     -- "Millions of Colors": the window redraws over a 3 MB frame.
     mach64_strip(100, 755, 150, 739)
-    assert(machine.screen.depth == 32, "millions is 32 bpp")
+    assert(machine.screen.source.depth == 32, "millions is 32 bpp")
     mac.check_ex("goldens/pm9500-mach64-1024x768x32-window.png", 0, 860, 20, 940)
     mac.report_row("7.6", "mach64_gx", "1024x768 thousands millions")
 end
@@ -351,8 +351,8 @@ local function row_tnt_voodoo2_display()
 
     -- --- The idle card yields: Control draws the desktop. -----------------
     assert(not machine.board.pci_bridge[0].slot[1].card.video.drives_monitor, "the card powers up passing through")
-    assert(machine.screen.depth == 32, "the desktop is Control's millions-of-colours mode")
-    assert(machine.screen.width == 640, "Control's 640x480")
+    assert(machine.screen.source.depth == 32, "the desktop is Control's millions-of-colours mode")
+    assert(machine.screen.source.width == 640, "Control's 640x480")
     mac.check_ex("goldens/pm8500-7.6-640x480x32-finder.png", 0, 500, 20, 640)
     mac.report_row("7.6", "control+voodoo2", "hd-boot pci-passthrough take-release checkpoint")
 
@@ -405,9 +405,9 @@ local function row_tnt_voodoo2_display()
     assert(machine.board.pci_bridge[0].slot[1].card.video.drives_monitor, "the predicate reads true once everything is driven")
     -- Let a frame pass so every consumer re-resolves the display chain.
     machine.scheduler.run(20000000)
-    assert(machine.screen.depth == 32, "the screen is the Voodoo2's DAC output: 5-6-5 expanded to 8-8-8 through the gamma CLUT")
-    assert(machine.screen.width == 640, "..at the card's programmed videoDimensions")
-    assert(machine.screen.height == 480, "..both axes")
+    assert(machine.screen.source.depth == 32, "the screen is the Voodoo2's DAC output: 5-6-5 expanded to 8-8-8 through the gamma CLUT")
+    assert(machine.screen.source.width == 640, "..at the card's programmed videoDimensions")
+    assert(machine.screen.source.height == 480, "..both axes")
     assert(machine.board.pci_bridge[0].slot[1].card.video.displayed_buffer == 0, "the card scans colour buffer 0")
     -- screen.source resolves to the CARD's framebuffer node: its geometry,
     -- and base 0 -- the gamma-converted XRGB the monitor shows is in no
@@ -421,7 +421,7 @@ local function row_tnt_voodoo2_display()
     local csum = machine.screen.checksum(0, 0, 480, 640)
     assert(checkpoint.save(F"${vars.WORK_DIR}/voodoo2-mid-frame.checkpoint"), "checkpoint save")
     assert(checkpoint.load(F"${vars.WORK_DIR}/voodoo2-mid-frame.checkpoint"), "checkpoint load")
-    assert(machine.screen.depth == 32, "restored with the card still driving")
+    assert(machine.screen.source.depth == 32, "restored with the card still driving")
     assert(machine.screen.checksum(0, 0, 480, 640) == csum, "the framebuffer checksum survives the round trip")
 
     -- --- Release: the desktop comes back byte-identically. ----------------
@@ -433,7 +433,7 @@ local function row_tnt_voodoo2_display()
     vreg_wr(0x210, vreg_rd(0x210) & 0xFFFFFFFE)
     assert(not machine.board.pci_bridge[0].slot[1].card.video.drives_monitor, "released")
     machine.scheduler.run(20000000)
-    assert(machine.screen.depth == 32, "Control is the screen again")
+    assert(machine.screen.source.depth == 32, "Control is the screen again")
     -- THE strongest statement in the row: the same golden as before the
     -- takeover, byte for byte — the takeover was non-destructive.
     mac.check_ex("goldens/pm8500-7.6-640x480x32-finder.png", 0, 500, 20, 640)
@@ -465,7 +465,7 @@ local GPRF_TAG = 0x1409 -- the 4-byte property name "gprf"
 local GPRF_DEPTH = 0x1410 -- depth index inside the record: 0 = 256 colours, 2 = millions
 local function row_pm7500_76_8bpp_restart()
     tnt_hd_boot("pm7500", "", 2500000000)
-    assert(machine.screen.depth == 32, "the first boot is the default millions-of-colours desktop")
+    assert(machine.screen.source.depth == 32, "the first boot is the default millions-of-colours desktop")
 
     -- The record the ndrv saved on this first boot, where this ROM's Name
     -- Registry put it — a layout shift fails here, not as a silent no-op.
@@ -483,10 +483,10 @@ local function row_pm7500_76_8bpp_restart()
     assert(machine.debug.mac.globals.read("DSErrCode") == 0, F"second boot: system error ${machine.debug.mac.globals.read(\"DSErrCode\"):04x}")
     -- Control came up: the BARs were assigned (the raster is not the blank
     -- buffer) and the ndrv's 8 bpp mode is what the screen shows.
-    assert(machine.screen.width == 640, "640 pixels across")
-    assert(machine.screen.height == 480, "480 lines")
-    assert(machine.screen.depth == 8, "8 bpp — the pinned 256 colours")
-    assert(machine.screen.format == "8bpp_clut", "indexed through the RaDACal CLUT")
+    assert(machine.screen.source.width == 640, "640 pixels across")
+    assert(machine.screen.source.height == 480, "480 lines")
+    assert(machine.screen.source.depth == 8, "8 bpp — the pinned 256 colours")
+    assert(machine.screen.source.format == "8bpp_clut", "indexed through the RaDACal CLUT")
     -- The golden carries the "not shut down properly" alert over the 8 bpp
     -- desktop: the power switch was thrown on a running desktop, so the
     -- Finder says so — deterministic, and itself proof the first boot was
@@ -508,7 +508,7 @@ local cd_disc = "../../data/systems/SSW-7.6-1.4M/Disk Tools 1.img"
 local function row_pm7500_76_cd()
     machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM}
     machine.board.pci_bridge[0].gc.rtc.time = "2026-04-26T21:30:36"
-    assert(machine.board.pci_bridge[0].gc.scsi[0].bus.device[3].type == "cdrom", "the default configuration has no CD-ROM drive at machine.board.pci_bridge[0].gc.scsi[0] ID 3")
+    assert(machine.board.pci_bridge[0].gc.scsi[0].bus.device[3].type == "cd", "the default configuration has no CD-ROM drive at machine.board.pci_bridge[0].gc.scsi[0] ID 3")
     machine.board.pci_bridge[0].gc.scsi[1].bus.attach_hd(hd_76, 0)
     machine.attach_cdrom(cd_disc)
     machine.scheduler.run(2500000000)

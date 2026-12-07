@@ -147,8 +147,8 @@ assert(machine.screen.source.depth == 8, "object model: screen.source → frameb
 machine.boot{model = "iicx", ram = 8192, video_card = "display_card_24ac", video_mode = "rgb_640x480_8bpp", rom = vars.ROM}
 machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
 machine.scheduler.run(121500000)
-assert(machine.screen.width == 640, "boot: screen width != 640")
-assert(machine.screen.height == 480, "boot: screen height != 480")
+assert(machine.screen.source.width == 640, "boot: screen width != 640")
+assert(machine.screen.source.height == 480, "boot: screen height != 480")
 -- The OS selected 8 bpp: MODE depth bits 7-5 == 0x40 (vrom RE depth ladder).
 assert((machine.memory.peek.b(0xF9D80001) & 0xE0) == 0x40, "boot: MODE depth latch != 8 bpp")
 assert(machine.rtc.pram.peek(0x48) == 0x82, "boot: savedMode (8bpp) rewritten by ROM")

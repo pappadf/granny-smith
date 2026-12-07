@@ -6,7 +6,8 @@
 //
 // Layout of a delta file (version 2, what every new delta is):
 //   [0..63]                      Header (magic, version, block_count, block_size,
-//                                cluster_blocks, cluster_count, slots_committed)
+//                                cluster_blocks, cluster_count, slots_committed,
+//                                clean mark, slots_used, commit generation)
 //   [64 .. +bm]                  Current bitmap (1 bit per block)
 //   [.. +bm]                     Committed bitmap
 //   [.. +4*C]                    Current cluster table (u32 per cluster: 0 = no slot, k = slot k-1)
@@ -64,7 +65,7 @@ LOG_USE_CATEGORY_NAME("storage");
 #define STORAGE_DELTA_HEADER_V1  24 // magic(4) + version(4) + block_count(8) + block_size(4) + reserved(4)
 #define STORAGE_DELTA_HEADER_SIZE                                                                                      \
     64 // v1's fields + cluster_blocks(4) + cluster_count(8) + slots_committed(8) + clean(4) + reserved(4) +
-       // slots_used(8) + reserved
+       // slots_used(8) + generation(8)
 
 // The clean-close mark (header offset 40): the current tables and the slot
 // count at offset 48 were written by storage_close_clean, so a resuming
@@ -79,7 +80,7 @@ LOG_USE_CATEGORY_NAME("storage");
 // (storage->block_size), so the stride is computed at runtime, not fixed.
 #define STORAGE_JOURNAL_ENTRY_SIZE(s) (4 + (size_t)(s)->block_size)
 
-#define STORAGE_SNAPSHOT_VERSION 3 // 3: a quick payload carries the cluster table
+#define STORAGE_SNAPSHOT_VERSION 4 // 4: a quick payload is the commit generation
 
 // Staging-buffer size for storage_save_state.  Streaming a disk one block at a
 // time costs a seek plus a read per 512-byte block — over 130 000 filesystem
@@ -101,7 +102,7 @@ LOG_USE_CATEGORY_NAME("storage");
 // so existing checkpoints still read).
 typedef struct {
     uint32_t version;
-    uint8_t has_data; // 1 = consolidated (all blocks), 0 = quick (bitmap only)
+    uint8_t has_data; // 1 = consolidated (all blocks), 0 = quick (the commit generation)
     uint64_t block_count;
     uint32_t block_size;
 } storage_snapshot_header_t;
@@ -141,6 +142,10 @@ struct storage_t {
     size_t table_bytes; // 4 * cluster_count
     uint64_t slots_used; // slots allocated (the data area's high-water mark)
     uint64_t slots_committed; // slots_used at the last commit
+    // Commits made to this delta since it was created: the header's, bumped by
+    // every commit.  A quick checkpoint names the generation it committed, and
+    // its restore refuses a delta at any other (storage_restore_from_checkpoint).
+    uint64_t generation;
 
     uint8_t *journaled; // In-memory index: 1 bit per block with a preimage in the journal
     size_t journal_count; // entries in the journal
@@ -462,6 +467,7 @@ static status_t delta_write_header(storage_t *s) {
         WR_LE64(h + 32, s->slots_committed);
         WR_LE32(h + 40, s->clean);
         WR_LE64(h + 48, s->slots_used);
+        WR_LE64(h + 56, s->generation);
         len = STORAGE_DELTA_HEADER_SIZE;
     }
     if (delta_seek(s, 0, SEEK_SET) != 0 || fwrite(h, len, 1, s->delta_fp) != 1)
@@ -520,6 +526,7 @@ static status_t delta_read_header(storage_t *s) {
         s->slots_committed = RD_LE64(h + 32);
         s->clean = RD_LE32(h + 40) == STORAGE_DELTA_CLEAN ? STORAGE_DELTA_CLEAN : 0;
         s->slots_saved = RD_LE64(h + 48);
+        s->generation = RD_LE64(h + 56);
     }
     return delta_layout_init(s);
 }
@@ -1058,8 +1065,10 @@ status_t storage_apply_rollback(storage_t *storage) {
     return journal_clear(storage);
 }
 
-// Make the current state the committed one, in memory and on disk.
+// Make the current state the committed one, in memory and on disk: a new
+// commit generation.
 static status_t commit_state(storage_t *storage) {
+    storage->generation++;
     memcpy(storage->committed_bitmap, storage->bitmap, storage->bitmap_bytes);
     if (storage->version == STORAGE_DELTA_VERSION) {
         memcpy(storage->committed_table, storage->table, storage->table_bytes);
@@ -1080,6 +1089,47 @@ status_t storage_clear_rollback(storage_t *storage) {
     if (!uncommitted(storage))
         return STATUS_OK;
     return commit_state(storage);
+}
+
+status_t storage_rollback_to_commit(storage_t *storage) {
+    status_t rc = storage_apply_rollback(storage);
+    if (rc != STATUS_OK)
+        return rc;
+    // A reopened delta may still name blocks written after the commit into
+    // clusters the commit had already placed (no preimage: they were never
+    // committed), which the rollback above does not see: the committed
+    // tables are the state.
+    bool v2 = storage->version == STORAGE_DELTA_VERSION;
+    if (memcmp(storage->bitmap, storage->committed_bitmap, storage->bitmap_bytes) == 0 &&
+        (!v2 || memcmp(storage->table, storage->committed_table, storage->table_bytes) == 0))
+        return STATUS_OK;
+    memcpy(storage->bitmap, storage->committed_bitmap, storage->bitmap_bytes);
+    if (v2)
+        memcpy(storage->table, storage->committed_table, storage->table_bytes);
+    rc = delta_flush_bitmaps(storage);
+    if (rc == STATUS_OK)
+        storage->bitmap_dirty = false;
+    return rc;
+}
+
+uint64_t storage_generation(const storage_t *storage) {
+    return storage ? storage->generation : 0;
+}
+
+status_t storage_peek_generation(const char *delta_path, uint64_t *generation) {
+    *generation = 0;
+    FILE *f = delta_path ? fopen(delta_path, "rb") : NULL;
+    if (!f)
+        return STATUS_E_IO;
+    uint8_t h[STORAGE_DELTA_HEADER_SIZE];
+    size_t got = fread(h, 1, sizeof h, f);
+    fclose(f);
+    if (got < STORAGE_DELTA_HEADER_V1 || memcmp(h, STORAGE_DELTA_MAGIC, STORAGE_DELTA_MAGIC_SIZE) != 0)
+        return STATUS_E_INVAL;
+    if (RD_LE32(h + 4) != STORAGE_DELTA_VERSION || got < sizeof h)
+        return STATUS_OK; // a version-1 delta records no generation: 0
+    *generation = RD_LE64(h + 56);
+    return STATUS_OK;
 }
 
 // ============================================================================
@@ -1112,53 +1162,18 @@ status_t storage_checkpoint(storage_t *storage, checkpoint_t *checkpoint) {
     if (header.has_data) {
         // Consolidated: stream all blocks
         checkpoint_stream_ctx_t ctx = {checkpoint};
-        status_t rc = storage_save_state(storage, &ctx, checkpoint_storage_write_cb);
-        if (rc != STATUS_OK)
-            return rc;
-    } else {
-        // Quick: the current bitmap, then where the delta keeps those blocks
-        // -- blocks per cluster (0 for a v1 delta), slots in use and the
-        // cluster table -- which the commit below makes the delta's own.
-        system_write_checkpoint_data(checkpoint, storage->bitmap, storage->bitmap_bytes);
-        uint32_t cb = storage->version == STORAGE_DELTA_VERSION ? storage->cluster_blocks : 0;
-        uint8_t le[8];
-        WR_LE32(le, cb);
-        system_write_checkpoint_data(checkpoint, le, 4);
-        WR_LE64(le, storage->slots_used);
-        system_write_checkpoint_data(checkpoint, le, 8);
-        if (cb)
-            system_write_checkpoint_data(checkpoint, storage->table, storage->table_bytes);
-        if (checkpoint_has_error(checkpoint))
-            return STATUS_ERROR;
+        // A consolidated save touches no storage
+        return storage_save_state(storage, &ctx, checkpoint_storage_write_cb);
     }
-
-    return storage_clear_rollback(storage);
-}
-
-// Read a quick payload's layout fields after its bitmap.  The table goes to
-// `table` (table_bytes of it) when non-NULL, else is skipped.
-static status_t read_quick_layout(checkpoint_t *checkpoint, uint64_t block_count, uint32_t *cb, uint64_t *slots,
-                                  uint32_t *table, size_t table_bytes) {
+    // Quick: commit, and name the commit.  The delta at that commit is the
+    // checkpoint's disk; a restore rolls back to it, and refuses a delta that
+    // has been committed since (or never reached it).
+    status_t rc = storage_clear_rollback(storage);
+    if (rc != STATUS_OK)
+        return rc;
     uint8_t le[8];
-    system_read_checkpoint_data(checkpoint, le, 4);
-    *cb = RD_LE32(le);
-    system_read_checkpoint_data(checkpoint, le, 8);
-    *slots = RD_LE64(le);
-    if (checkpoint_has_error(checkpoint))
-        return STATUS_ERROR;
-    if (!*cb)
-        return STATUS_OK;
-    if (*cb > (1u << 20))
-        return STATUS_E_INVAL;
-    size_t n = (size_t)((block_count + *cb - 1) / *cb) * sizeof(uint32_t);
-    if (table && n != table_bytes)
-        return STATUS_E_INVAL;
-    uint32_t *buf = table ? table : malloc(n ? n : 1);
-    if (!buf)
-        return STATUS_E_NOMEM;
-    system_read_checkpoint_data(checkpoint, buf, n);
-    if (!table)
-        free(buf);
+    WR_LE64(le, storage->generation);
+    system_write_checkpoint_data(checkpoint, le, sizeof le, "storage_generation");
     return checkpoint_has_error(checkpoint) ? STATUS_ERROR : STATUS_OK;
 }
 
@@ -1183,20 +1198,38 @@ static status_t storage_skip_snapshot(checkpoint_t *checkpoint, const storage_sn
                 return STATUS_ERROR;
         }
     } else {
-        // Skip bitmap
-        size_t bm = (size_t)((header->block_count + 7) / 8);
-        uint8_t *discard = malloc(bm);
-        if (!discard)
-            return STATUS_E_NOMEM;
-        system_read_checkpoint_data(checkpoint, discard, bm);
-        free(discard);
+        uint8_t le[8];
+        system_read_checkpoint_data(checkpoint, le, sizeof le, "storage_generation");
         if (checkpoint_has_error(checkpoint))
             return STATUS_ERROR;
-        uint32_t cb;
-        uint64_t slots;
-        return read_quick_layout(checkpoint, header->block_count, &cb, &slots, NULL, 0);
     }
     return STATUS_OK;
+}
+
+bool storage_check_snapshot(checkpoint_t *checkpoint, uint64_t block_count) {
+    uint8_t h[STORAGE_SNAPSHOT_HEADER_BYTES];
+    system_read_checkpoint_data(checkpoint, h, sizeof(h));
+    if (checkpoint_has_error(checkpoint))
+        return false;
+    storage_snapshot_header_t header = {
+        .version = RD_LE32(h), .has_data = h[4], .block_count = RD_LE64(h + 8), .block_size = RD_LE32(h + 16)};
+    const char *bad = NULL;
+    bool consolidated = checkpoint_get_kind(checkpoint) == CHECKPOINT_KIND_CONSOLIDATED;
+    if (header.version != STORAGE_SNAPSHOT_VERSION)
+        bad = "its version is not this build's";
+    else if (header.block_size < STORAGE_BLOCK_SIZE || header.block_size > STORAGE_MAX_BLOCK_SIZE ||
+             header.block_size % 4 || header.block_count == 0 || header.block_count > UINT32_MAX)
+        bad = "its geometry is out of range";
+    else if (block_count && header.block_count != block_count)
+        bad = "its block count is not the medium's";
+    else if ((header.has_data != 0) != consolidated)
+        bad = consolidated ? "a consolidated checkpoint's disk carries no blocks"
+                           : "a quick checkpoint's disk carries blocks";
+    if (bad) {
+        LOG(0, "Error: the checkpoint's disk snapshot is unreadable (%s)", bad);
+        return false;
+    }
+    return true;
 }
 
 status_t storage_restore_from_checkpoint(storage_t *storage, checkpoint_t *checkpoint) {
@@ -1232,52 +1265,26 @@ status_t storage_restore_from_checkpoint(storage_t *storage, checkpoint_t *check
         return storage_load_state(storage, &ctx, checkpoint_storage_read_cb);
     }
 
-    // Quick checkpoint: the delta may have been modified AFTER the checkpoint
-    // was saved (the emulator kept running).  The journal has preimages for
-    // those post-checkpoint overwrites, and the slots allocated since are
-    // past the committed high-water mark.  Roll back first to restore the
-    // delta to its committed (= checkpoint-time) state before applying the
-    // checkpoint's bitmap and table.
-    status_t rc = storage_apply_rollback(storage);
-    if (rc != STATUS_OK)
-        return rc;
-
-    // Now read the checkpoint bitmap and layout and set them as current
-    system_read_checkpoint_data(checkpoint, storage->bitmap, storage->bitmap_bytes);
+    // Quick: the checkpoint's disk is the delta at the commit it names.  The
+    // delta may have been written since (the emulator kept running): roll it
+    // back to its last commit, which is that one exactly when the generations
+    // agree.  A delta committed since -- a later quick save -- or one that
+    // never reached it -- a save whose file was not published -- is not the
+    // checkpoint's disk, and the restore is refused.
+    uint8_t le[8];
+    system_read_checkpoint_data(checkpoint, le, sizeof le, "storage_generation");
     if (checkpoint_has_error(checkpoint))
         return STATUS_ERROR;
-    uint32_t cb = 0;
-    uint64_t slots = 0;
-    bool v2 = storage->version == STORAGE_DELTA_VERSION;
-    rc = read_quick_layout(checkpoint, header.block_count, &cb, &slots, v2 ? storage->table : NULL,
-                           storage->table_bytes);
+    uint64_t generation = RD_LE64(le);
+    status_t rc = storage_rollback_to_commit(storage);
     if (rc != STATUS_OK)
         return rc;
-    if (cb != (v2 ? storage->cluster_blocks : 0) || (v2 && slots > storage->slots_committed)) {
-        LOG(0,
-            "storage: checkpoint's delta layout does not match the delta (clusters %u/%u, slots %" PRIu64 "/%" PRIu64
-            ")",
-            cb, v2 ? storage->cluster_blocks : 0, slots, storage->slots_committed);
-        memcpy(storage->bitmap, storage->committed_bitmap, storage->bitmap_bytes);
-        if (v2)
-            memcpy(storage->table, storage->committed_table, storage->table_bytes);
+    if (generation != storage->generation) {
+        LOG(0, "storage: the delta is at commit %" PRIu64 ", the checkpoint was saved at commit %" PRIu64,
+            storage->generation, generation);
         return STATUS_E_INVAL;
     }
-    if (v2) {
-        for (uint64_t c = 0; c < storage->cluster_count; c++)
-            if (storage->table[c] > slots) {
-                memcpy(storage->table, storage->committed_table, storage->table_bytes);
-                memcpy(storage->bitmap, storage->committed_bitmap, storage->bitmap_bytes);
-                return STATUS_E_INVAL;
-            }
-        storage->slots_used = slots;
-        rc = delta_truncate_slots(storage);
-        if (rc != STATUS_OK)
-            return rc;
-    }
-
-    // Commit: the delta data now matches this bitmap
-    return commit_state(storage);
+    return STATUS_OK;
 }
 
 // ============================================================================
@@ -1431,10 +1438,6 @@ struct storage_export_view {
     uint32_t *table_copy; // v2: the cluster table, as the bitmap
     storage_t *storage; // locked; checked against the live registry at end
 };
-
-bool storage_export_locked(const storage_t *storage) {
-    return storage && storage->export_locks > 0;
-}
 
 storage_export_view_t *storage_export_view_begin(storage_t *storage) {
     if (!storage)
@@ -1631,13 +1634,4 @@ status_t storage_load_state(storage_t *storage, void *context, storage_read_call
 
     // Commit: bitmaps → delta, clear journal
     return commit_state(storage);
-}
-
-// ============================================================================
-// Public API: Maintenance
-// ============================================================================
-
-status_t storage_tick(storage_t *storage) {
-    (void)storage;
-    return STATUS_OK;
 }

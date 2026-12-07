@@ -19,6 +19,7 @@
 
 #include "checkpoint.h"
 #include "common.h"
+#include "line.h"
 #include "memory.h"
 #include "reg_port.h"
 
@@ -54,6 +55,15 @@ typedef enum rbv_variant {
 // checkpoint.  Does not register itself in the memory map — the machine's
 // I/O island decodes the $50F26000 window and calls rbv_reg_port.
 rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3);
+
+// The chip as the build engine makes it (machine_build.h): `rbv`, a node of
+// rbv_class with these parameters.
+typedef struct rbv_params {
+    rbv_variant_t variant;
+    uint8_t sense; // the monitor strapped on its sense lines (7: nothing connected)
+} rbv_params_t;
+struct class_desc;
+extern const struct class_desc rbv_class;
 // Load a saved RBV over one as built (rbv_checkpoint's block).
 void rbv_load(rbv_t *rbv, checkpoint_t *cp);
 // The RBV's node in the machine's tree.
@@ -64,11 +74,6 @@ void rbv_delete(rbv_t *rbv);
 // the monitor-sense strap and the live interrupt sources driven by other chips.
 void rbv_reset(rbv_t *rbv);
 void rbv_checkpoint(rbv_t *rbv, checkpoint_t *cp);
-// The RBV's checkpoint part-save function (machine_parts.h), defined in
-// rbv_board.c and shared by the V8 family.
-void part_save_rbv(void *obj, checkpoint_t *cp);
-// Its part-load function, beside it.
-void part_load_rbv(void *obj, checkpoint_t *cp);
 
 // === Wiring =================================================================
 
@@ -76,32 +81,32 @@ void part_load_rbv(void *obj, checkpoint_t *cp);
 // (the MDU and V8 islands decode the window).
 extern const reg_port8_t rbv_reg_port;
 
-// Combined-interrupt callback — fires whenever RBV's aggregated interrupt
-// state changes.  The machine routes this to its IPL-2 source.
-void rbv_set_irq_callback(rbv_t *rbv, void (*cb)(void *ctx, bool active), void *ctx);
-
-// Soft-power-off callback — fires on the RvPowerOff (RvDataB bit 2) 1→0 edge.
-void rbv_set_power_off_callback(rbv_t *rbv, void (*cb)(void *ctx), void *ctx);
-
-// Video depth-change callback — fires when the RvMonP depth field (bits 0-2)
-// changes.  `depth_code`: 0 = 1 bpp, 1 = 2 bpp, 2 = 4 bpp, 3 = 8 bpp.
-// RvMonP's RvVIDOff bit, reported when it CHANGES.  Separate from the mode
-// callback because the driver sets the two bits independently: it blanks,
-// reprograms the depth, then unblanks.
-void rbv_set_blank_callback(rbv_t *rbv, void (*cb)(void *ctx, bool video_off), void *ctx);
-
-void rbv_set_mode_callback(rbv_t *rbv, void (*cb)(void *ctx, int depth_code), void *ctx);
-
-// Expansion-register (register 1, $50F26001) write callback: fires on every write with
-// the new value.  The V8 family decodes its RAM bank sizes from it.
-void rbv_set_exp_callback(rbv_t *rbv, void (*cb)(void *ctx, uint8_t value), void *ctx);
+// === Connections (line.h), connected by the board ==========================
+//
+// rbv_irq        the combined interrupt (the machine's IPL-2 source): a
+//                computed line, its receiver told of each change;
+// rbv_power_off  RvPowerOff's (RvDataB bit 2) 1 -> 0 edge: soft power-off;
+// rbv_mode       RvMonP's depth field (bits 0-2) when it changes, the word
+//                the depth code (0 = 1 bpp, 1 = 2 bpp, 2 = 4 bpp, 3 = 8 bpp);
+// rbv_blank      RvMonP's RvVIDOff bit, a computed line whose receiver hears
+//                each change -- apart from the depth because the driver sets
+//                the two bits independently: it blanks, reprograms the
+//                depth, then unblanks;
+// rbv_exp_written    every write of the expansion register (register 1,
+//                $50F26001), the word the value: the V8 family decodes its
+//                RAM bank sizes from it;
+// rbv_datab_written  every write of RvDataB (register 0, $50F26000), the
+//                word the value: the Macintosh LC's V8 selects its address
+//                map with bit 3.
+line_t *rbv_irq(rbv_t *rbv);
+pulse_t *rbv_power_off(rbv_t *rbv);
+pulse_t *rbv_mode(rbv_t *rbv);
+line_t *rbv_blank(rbv_t *rbv);
+pulse_t *rbv_exp_written(rbv_t *rbv);
+pulse_t *rbv_datab_written(rbv_t *rbv);
 
 // The expansion register's current value.
 uint8_t rbv_exp(rbv_t *rbv);
-
-// RvDataB (register 0, $50F26000) write callback: fires on every write with
-// the new value.  The Macintosh LC's V8 selects its address map with bit 3.
-void rbv_set_datab_callback(rbv_t *rbv, void (*cb)(void *ctx, uint8_t value), void *ctx);
 
 // RvDataB's current value.
 uint8_t rbv_datab(rbv_t *rbv);
@@ -120,10 +125,5 @@ void rbv_set_scsi_drq(rbv_t *rbv, bool active);
 // Apple Sound Chip IRQ (RvSndIRQ) level input.  Unwired on the IIci in v1
 // (matches the IIfx, whose ASC has no IRQ callback), kept for completeness.
 void rbv_set_snd_irq(rbv_t *rbv, bool active);
-
-// === Configuration ==========================================================
-
-// Current video depth code (0..3) latched in RvMonP bits 0-2.
-int rbv_current_depth(rbv_t *rbv);
 
 #endif // RBV_H

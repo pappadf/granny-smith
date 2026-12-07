@@ -5,7 +5,7 @@
 // The compact Macintosh family: the PAL boards (Macintosh 128K, 512K, 512K
 // enhanced and Plus) and the BBU boards (Macintosh SE, SE FDHD and Classic).
 //
-// One substrate serves all seven: they are the same 7.8336 MHz MC68000 with
+// One family serves all seven: they are the same 7.8336 MHz MC68000 with
 // RAM at zero, the ROM at $400000, the SCC, the floppy controller, the one VIA
 // and the 512 x 342 screen buffer fetched from the top of RAM.  What a model
 // changes is data in its compact_board_t (hw_profile_t.board): whether it has
@@ -22,12 +22,12 @@
 
 #include "board_io.h"
 #include "config_seed.h"
-#include "m68k_board.h" // m68k_board_bus_reset
+#include "description.h"
+#include "m68k_board.h"
 #include "m68k_board_overlay.h"
-#include "mac_host_io.h"
+
 #include "machine.h"
 #include "machine_build.h"
-#include "machine_teardown.h"
 #include "slot_tables.h"
 #include "system_internal.h" // full config_t definition
 
@@ -35,9 +35,11 @@
 #include "appletalk.h"
 #include "checkpoint.h"
 #include "checkpoint_machine.h"
+#include "consistency.h"
 #include "cpu.h"
 #include "debug.h"
 #include "display.h"
+#include "display_class.h"
 #include "floppy.h"
 #include "image.h"
 #include "iw_printer.h"
@@ -48,7 +50,6 @@
 #include "memory.h"
 #include "memory_class.h"
 #include "mouse.h"
-#include "page_fill.h"
 #include "pram_defaults.h"
 #include "rtc.h"
 #include "scc.h"
@@ -67,7 +68,7 @@
 
 LOG_USE_CATEGORY_NAME("board");
 
-// One compact model's board: the data the shared substrate branches on.
+// One compact model's board: the data the shared family branches on.
 typedef struct compact_board {
     // The BBU generation (SE, SE FDHD, Classic): ADB, the access-dropped
     // overlay, PA4 drive select and the PB6 SCSI-interrupt mask.  False on
@@ -93,15 +94,31 @@ static inline const compact_board_t *compact_board(config_t *cfg) {
     return (const compact_board_t *)cfg->machine->board;
 }
 
-// Family peripheral state not shared with other machines.
-// Accessed through config_t.machine_context.
+// The built-in video (machine.board.display): the 512 x 342 screen fetched
+// from one of two buffers near the top of RAM.  Its state is which buffer it
+// scans, which the board's VIA PA6 selects.
+typedef struct compact_video {
+    // The display descriptor: `bits` flips between the main and alternate
+    // buffers each time PA6 toggles; fb_dirty is set on every change so the
+    // renderer re-uploads.
+    display_t display;
+    bool main; // PA6 vPage2: the main screen buffer, else the alternate
+    uint8_t *ram; // the RAM it fetches from, and how much there is
+    uint32_t ram_size;
+    display_fb_node_t fb_node; // how its framebuffer view reads it
+    struct object *fb; // machine.board.display.framebuffer
+} compact_video_t;
+
+// The board (machine.board): the glue logic's own state -- the overlay, the
+// decode of each chip's aperture, the levels it latched -- its own children,
+// the PWM sound, the PAL boards' keyboard and mouse and the video, and the
+// chips beside it under the machine that it decodes and drives (its peers,
+// named by the family's connect).
 typedef struct compact_state {
     sound_t *sound; // PWM sound (VIA-driven)
-    // The display descriptor, owned directly -- no NuBus involved.
-    // bits flips between the main and alternate framebuffer addresses
-    // each time VIA PA6 toggles; fb_dirty is set on every change so
-    // the renderer re-uploads.
-    display_t display;
+    mouse_t *mouse; // the PAL boards' quadrature mouse and M0110 keyboard
+    keyboard_t *keyboard;
+    compact_video_t *video;
     // The ROM overlay.  PAL boards: it follows VIA PA4 (vOverlay) as the
     // address decoder sees it, armed while the ROM answers reads at $000000
     // (Guide 2e, ch. 3); the line is pulled up, so it is high whenever PA4 is
@@ -123,13 +140,20 @@ typedef struct compact_state {
     board_io_row_dev_t scsi_decode;
     // The floppy controller's aperture ($D80000, 512 KB)
     board_io_row_dev_t floppy_decode;
-    // The board's node (machine.board) and its built-in video's
-    struct object *board_object, *display_object;
+    struct object *board_object; // the board's node (machine.board)
     config_t *cfg; // the machine the board is (its lifecycle's way back)
-    // Levels the board acts on, latched from VIA1's port A as the board saw
-    // them (saved: a restore does not re-derive them from the VIA)
-    bool video_main; // PA6 vPage2: the main screen buffer, else the alternate
-    bool upper_drive; // BBU PA4 vDriveSel: /ENBL1 steered to the upper drive
+    // A level the board drives, latched from VIA1's port A as the board saw
+    // it (saved: a restore does not re-derive it from the VIA): BBU PA4
+    // vDriveSel, the floppy's drive select -- high steers /ENBL1 to the
+    // upper internal drive.  The floppy reads it (floppy_drive_sel_in).
+    line_t drive_sel;
+    // Its peers under the machine (compact_connect)
+    via_t *via1;
+    scc_t *scc;
+    rtc_t *rtc;
+    adb_t *adb; // the BBU boards' ADB transceiver; NULL on the PAL boards
+    scsi_t *scsi; // NULL on the 128K and 512K
+    floppy_t *floppy;
 } compact_state_t;
 
 // The VIA's aperture: the 6522's register select on A12..A9 (16 registers
@@ -167,17 +191,13 @@ static const board_io_range_t compact_scc_rows[] = {
     {0}
 };
 
-// Helper: return the family state from a config handle
-static inline compact_state_t *compact_st(config_t *cfg) {
-    return (compact_state_t *)cfg->machine_context;
-}
-
 // ============================================================
 // Forward declarations for the family callbacks
 // ============================================================
 
-static void compact_via_output(void *context, uint8_t port, uint8_t output);
-static void compact_via_shift_out(void *context, uint8_t byte);
+static void compact_via_pa(void *context, uint8_t output, uint8_t changed);
+static void compact_via_pb(void *context, uint8_t output, uint8_t changed);
+static void compact_via_shift_out(void *context, uint32_t byte);
 static void compact_via_irq(void *context, bool active);
 static void compact_scc_irq(void *context, bool active);
 static void compact_update_ipl(config_t *cfg, int source, bool active);
@@ -186,7 +206,7 @@ static void compact_update_ipl(config_t *cfg, int source, bool active);
 // Video buffer helper (family address constants)
 // ============================================================
 
-// Interrupt source bits in cfg->rt.irq, matching the M68K_BOARD_IRQ_* /
+// Interrupt source bits in the router's irq, matching the M68K_BOARD_IRQ_* /
 // AV_IRQ_* convention.  These are a source MASK, not an IPL level: the PALs
 // (or the BBU) derive the level from the set of asserted sources
 // (compact_update_ipl).  The Lisa's identically-named lisa_update_ipl()
@@ -266,35 +286,83 @@ static const board_io_range_t compact_floppy_rows[] = {
 // has its framebuffer at $FA700, not $3FA700, and a 128K at $1A700.  Updates
 // the descriptor's `bits` field and marks the framebuffer dirty so the
 // renderer re-uploads on the next frame.
-static void compact_use_video_buffer(config_t *cfg, bool main) {
-    compact_state_t *st = compact_st(cfg);
-    st->video_main = main;
-    uint32_t top = cfg->ram_size;
-    uint32_t addr = main ? (top - COMPACT_SCREEN_FROM_TOP) : (top - COMPACT_SCREEN_FROM_TOP - COMPACT_ALT_SCREEN_BELOW);
-    st->display.bits = ram_native_pointer(cfg->memory_map, addr);
-    st->display.fb_dirty = true;
+static void compact_video_select(compact_video_t *v, bool main) {
+    v->main = main;
+    uint32_t addr = v->ram_size - COMPACT_SCREEN_FROM_TOP - (main ? 0 : COMPACT_ALT_SCREEN_BELOW);
+    v->display.bits = v->ram + addr;
+    v->display.fb_dirty = true;
 }
 
-// Initialise the display descriptor.  Called once during compact_construct,
-// before compact_use_video_buffer fills in `bits`.
-static void compact_display_init(config_t *cfg) {
-    compact_state_t *st = compact_st(cfg);
-    st->display.width = 512;
-    st->display.height = 342;
-    st->display.stride = 512 / 8;
-    st->display.format = PIXEL_1BPP_MSB;
-    st->display.bits = NULL;
-    st->display.clut = NULL;
-    st->display.clut_len = 0;
-    st->display.shape_dirty = true;
+// The built-in video's raster as the machine's display (display_role_ops_t):
+// NULL before a buffer is selected.
+static display_t *compact_video_display(void *self) {
+    compact_video_t *v = self;
+    return v->display.bits ? &v->display : NULL;
+}
+static const display_role_ops_t compact_video_role = {.display = compact_video_display};
+
+// The video's block: which buffer it scans.
+static void video_life_save(void *self, checkpoint_t *cp) {
+    compact_video_t *v = self;
+    CP_FIELD(system_write_checkpoint_data, cp, v->main);
+}
+static void video_life_load(void *self, checkpoint_t *cp) {
+    compact_video_t *v = self;
+    bool main = true;
+    CP_FIELD(system_read_checkpoint_data, cp, main);
+    compact_video_select(v, main);
+}
+static const object_life_t compact_video_life = {.save = video_life_save, .load = video_life_load};
+
+// Built by the engine (machine_build.h): the descriptor over the main buffer,
+// which is what an undriven PA6 selects; a restore's block replaces it.  A
+// cold boot blanks both buffers, so it scans out black rather than the white
+// that zeroed DRAM gives at 1 bpp.  The framebuffer IS main RAM, so this only
+// touches the two visible windows, and only before the guest runs -- the
+// ROM's RAM test writes and reads back its own patterns over them regardless.
+// The framebuffer view's descriptor (NULL before a buffer is selected).
+static display_t *compact_fb_resolve(void *owner) {
+    compact_video_t *v = owner;
+    return v->display.bits ? &v->display : NULL;
 }
 
-// hw_profile_t.display callback -- surface the framebuffer to
-// system_display() on the non-NuBus path.
-static display_t *compact_display(config_t *cfg) {
-    compact_state_t *st = compact_st(cfg);
-    return st && st->display.bits ? &st->display : NULL;
+// The scanned buffer's guest physical address: an offset into main RAM,
+// which sits at 0 once the ROM overlay is off.
+static uint64_t compact_fb_base(void *owner) {
+    compact_video_t *v = owner;
+    return v->display.bits ? (uint64_t)(v->display.bits - v->ram) : 0;
 }
+
+static void *compact_video_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    compact_video_t *v = calloc(1, sizeof *v);
+    if (!v)
+        return NULL;
+    v->display = (display_t){.width = 512, .height = 342, .stride = 512 / 8, .format = PIXEL_1BPP_MSB};
+    v->display.shape_dirty = true;
+    v->ram = ram_native_pointer(cfg->memory_map, 0);
+    v->ram_size = memory_ram_size(cfg->memory_map);
+    // Both screen buffers start black (a restore's RAM block, loaded after
+    // the build, holds the live ones)
+    size_t screen_bytes = (size_t)v->display.stride * v->display.height;
+    uint8_t fill = display_black_fill(v->display.format);
+    for (int main_buf = 0; main_buf <= 1; main_buf++)
+        memset(v->ram + v->ram_size - COMPACT_SCREEN_FROM_TOP - (main_buf ? 0 : COMPACT_ALT_SCREEN_BELOW), fill,
+               screen_bytes);
+    compact_video_select(v, true);
+    // The view machine.screen.source refers to
+    v->fb_node = (display_fb_node_t){.owner = v, .resolve = compact_fb_resolve, .base = compact_fb_base};
+    v->fb = display_attach_framebuffer(self, &v->fb_node);
+    return v;
+}
+static void compact_video_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    compact_video_t *v = state;
+    object_destroy(&v->fb); // before the engine deletes the display node
+    free(state);
+}
+static const object_build_ops_t compact_video_build = {.construct = compact_video_construct,
+                                                       .destroy = compact_video_destroy};
 
 // ============================================================
 // Memory layout
@@ -314,27 +382,23 @@ static display_t *compact_display(config_t *cfg) {
 // there before it clears vOverlay.  The image is RAM from offset 0 (the 2 MB
 // window never reaches a 2.5 MB board's second row), wrapping on a smaller
 // board; it goes away with the overlay, leaving the range empty.
-static void compact_pal_overlay_changed(config_t *cfg, bool on) {
-    memory_decode_changed(cfg->memory_map, COMPACT_OVLY_RAM_START, COMPACT_OVLY_RAM_END - COMPACT_OVLY_RAM_START);
+static void compact_pal_overlay_changed(void *owner, bool on) {
+    memory_decode_changed(((compact_state_t *)owner)->cfg->memory_map, COMPACT_OVLY_RAM_START,
+                          COMPACT_OVLY_RAM_END - COMPACT_OVLY_RAM_START);
     LOG(1, "ROM overlay %s", on ? "on: ROM at $000000" : "off: RAM at $000000");
 }
 
 // The PAL overlay map's RAM image at $600000: RAM from offset 0 while the
 // overlay is on, wrapping on a smaller board; nothing once it is off.
 static void compact_resolve_ovly_ram(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    config_t *cfg = owner;
-    if (!compact_st(cfg)->overlay.armed)
+    compact_state_t *st = owner;
+    config_t *cfg = st->cfg;
+    if (!st->overlay.armed)
         return;
     uint32_t a = page << MEM_PAGE_SHIFT;
-    uint8_t *host = ram_native_pointer(cfg->memory_map, 0) + (a - COMPACT_OVLY_RAM_START) % cfg->ram_size;
+    uint8_t *host =
+        ram_native_pointer(cfg->memory_map, 0) + (a - COMPACT_OVLY_RAM_START) % memory_ram_size(cfg->memory_map);
     *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
-}
-
-// BBU drive-select boards: steer /ENBL1 to the upper internal drive or, the
-// default, the lower one (/ENBL2, the external port, reaches no drive here).
-static void compact_route_enbl(config_t *cfg, bool upper) {
-    compact_st(cfg)->upper_drive = upper;
-    floppy_set_enbl_route(cfg->floppy, upper ? 1 : 0, -1);
 }
 
 // The PAL boards' Phase Read area -- a STUB.  On hardware the value read tells
@@ -374,14 +438,14 @@ static uint32_t compact_phase_read_uint32(void *dev, uint32_t addr) {
 // $280000 onto $000000.  The SE ROM's memory sizing depends on it (Guide 2e,
 // ch. 5, Figures 5-2 to 5-4).
 static void compact_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    config_t *cfg = owner;
+    config_t *cfg = ((compact_state_t *)owner)->cfg;
     uint32_t a = page << MEM_PAGE_SHIFT, off;
-    if (a < cfg->ram_size)
+    if (a < memory_ram_size(cfg->memory_map))
         off = a;
-    else if (cfg->ram_size == COMPACT_RAM_2_5MB)
+    else if (memory_ram_size(cfg->memory_map) == COMPACT_RAM_2_5MB)
         off = COMPACT_RAM_ROW_2MB + ((a - COMPACT_RAM_ROW_2MB) % (COMPACT_RAM_2_5MB - COMPACT_RAM_ROW_2MB));
     else
-        off = a % cfg->ram_size;
+        off = a % memory_ram_size(cfg->memory_map);
     *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = ram_native_pointer(cfg->memory_map, 0) + off};
 }
 
@@ -390,31 +454,33 @@ static void compact_resolve_ram(void *owner, uint32_t page, decode_side_t *rd, d
 // every 2 x ROM-size stride the first half is the ROM, the second nothing
 // (256 KB mirrors for the 128 KB Plus ROM).
 static void compact_resolve_rom(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    config_t *cfg = owner;
+    config_t *cfg = ((compact_state_t *)owner)->cfg;
     uint32_t rom_pages = cfg->machine->rom_size >> MEM_PAGE_SHIFT;
     uint32_t in_cycle = (page - (COMPACT_ROM_START >> MEM_PAGE_SHIFT)) % (rom_pages * 2);
     if (in_cycle >= rom_pages)
         return; // the I/O half: nothing decodes here
     *rd = (decode_side_t){.kind = DECODE_HOST,
-                          .host = ram_native_pointer(cfg->memory_map, cfg->ram_size) + (in_cycle << MEM_PAGE_SHIFT)};
+                          .host = ram_native_pointer(cfg->memory_map, memory_ram_size(cfg->memory_map)) +
+                                  (in_cycle << MEM_PAGE_SHIFT)};
     *wr = (decode_side_t){.kind = DECODE_EMPTY};
 }
 
 // The family memory layout: the board's claims on the address space
-// (memory.h), and the Phase Read device.  Called from compact_init() after
-// memory_map_init() and cpu_init().  Guide to the Macintosh Family Hardware,
+// (memory.h), and the Phase Read device.  Called from the board's construct,
+// once the memory map exists.  Guide to the Macintosh Family Hardware,
 // 2nd edition, page 122: at system startup, the OS reads an address in
 // $F00000-$F7FFFF ("Phase Read") to verify that high-frequency timing
 // signals are in phase (PAL boards).
-static void compact_memory_layout_init(config_t *cfg) {
+static void compact_memory_layout_init(compact_state_t *st) {
+    config_t *cfg = st->cfg;
     const compact_board_t *board = compact_board(cfg);
-    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = st,
                                                     .base = 0,
                                                     .size = COMPACT_ROM_START,
                                                     .level = 1,
                                                     .resolve = compact_resolve_ram,
                                                     .name = "RAM"});
-    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = st,
                                                     .base = COMPACT_ROM_START,
                                                     .size = COMPACT_ROM_END - COMPACT_ROM_START,
                                                     .level = 1,
@@ -425,7 +491,7 @@ static void compact_memory_layout_init(config_t *cfg) {
     if (!board->bbu) {
         // The overlay map's RAM image at $600000 comes and goes with the
         // overlay (compact_pal_overlay_changed)
-        memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+        memory_claim(cfg->memory_map, &(decode_claim_t){.owner = st,
                                                         .base = COMPACT_OVLY_RAM_START,
                                                         .size = COMPACT_OVLY_RAM_END - COMPACT_OVLY_RAM_START,
                                                         .level = 2,
@@ -442,10 +508,9 @@ static void compact_memory_layout_init(config_t *cfg) {
 
 // BBU boards: register the overlay's ROM aperture as its trigger device and
 // arm it.  Called once the RAM and ROM pages are in place.
-static void compact_bbu_overlay_init(config_t *cfg) {
-    compact_state_t *st = compact_st(cfg);
-    m68k_board_overlay_init(&st->overlay, cfg, COMPACT_ROM_START, COMPACT_ROM_END, m68k_board_overlay_map_ram_identity,
-                            cfg->machine->name);
+static void compact_bbu_overlay_init(compact_state_t *st) {
+    config_t *cfg = st->cfg;
+    m68k_board_overlay_init(&st->overlay, cfg, st, COMPACT_ROM_START, COMPACT_ROM_END, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
@@ -460,8 +525,7 @@ static void compact_bbu_overlay_init(config_t *cfg) {
 // no line at all: it drops on an access).
 #define COMPACT_BOARD_CP_FIELDS(OP, cp, st)                                                                            \
     CP_FIELD(OP, cp, (st)->overlay.armed);                                                                             \
-    CP_FIELD(OP, cp, (st)->video_main);                                                                                \
-    CP_FIELD(OP, cp, (st)->upper_drive)
+    CP_FIELD(OP, cp, (st)->drive_sel.level)
 
 // Save the board's block (board_life_load reads the same fields).
 static void board_life_save(void *self, checkpoint_t *cp) {
@@ -469,35 +533,58 @@ static void board_life_save(void *self, checkpoint_t *cp) {
     COMPACT_BOARD_CP_FIELDS(system_write_checkpoint_data, cp, st);
 }
 
-// Load the board's block over the board as built (the overlay armed), and
-// apply what it latched to its own regions: the overlay, the screen buffer
-// it scans and, on the BBU boards with two internal drives, the steering.
+// Load the board's block over the board as built (the overlay armed): the
+// decode that follows the overlay -- its own pages and, on the PAL boards,
+// the overlay map's RAM image at $600000 -- is marked stale, and no change
+// hook runs.  The drive-select level is restored as the board's own; the
+// floppy reads it when it next selects a drive.
 static void board_life_load(void *self, checkpoint_t *cp) {
     compact_state_t *st = self;
-    bool armed = true, video_main = true, upper_drive = false;
+    bool armed = true, upper_drive = false;
     CP_FIELD(system_read_checkpoint_data, cp, armed);
-    CP_FIELD(system_read_checkpoint_data, cp, video_main);
     CP_FIELD(system_read_checkpoint_data, cp, upper_drive);
-    if (armed)
-        m68k_board_overlay_arm(&st->overlay);
-    else
-        m68k_board_overlay_drop(&st->overlay);
-    compact_use_video_buffer(st->cfg, video_main);
-    if (compact_board(st->cfg)->drive_select)
-        compact_route_enbl(st->cfg, upper_drive);
+    m68k_board_overlay_loaded(&st->overlay, armed);
+    if (!compact_board(st->cfg)->bbu)
+        memory_decode_changed(st->cfg->memory_map, COMPACT_OVLY_RAM_START,
+                              COMPACT_OVLY_RAM_END - COMPACT_OVLY_RAM_START);
+    line_restore(&st->drive_sel, upper_drive);
 }
 
-static const object_life_t compact_board_life = {.save = board_life_save, .load = board_life_load};
+// The board's share of its /RESET net: "MC68000, VIA, SWIM, SCC, SCSI, BBU"
+// (Guide 2e, Table 14-2; the PAL boards have the IWM where that list says
+// SWIM), each of the others reset by its own class.  The overlay is re-armed
+// -- on a PAL board the VIA comes back with every pin an input, so PA4
+// floats high and the overlay is on again; the BBU re-arms its own -- which
+// is what lets machine.reset fetch the reset vectors from $0/$4.  PA4
+// (vDriveSel) floats too, which selects the lower drive: the VIA's reset
+// drives no output callback, so the board puts its select line back rather
+// than wait for the ROM to rewrite the pin.
+static void board_life_reset(void *self) {
+    compact_state_t *st = self;
+    m68k_board_overlay_arm(&st->overlay); // unconditionally: the pages may have changed since
+    if (compact_board(st->cfg)->drive_select)
+        line_set(&st->drive_sel, false);
+}
 
-static const class_desc_t compact_video_class;
+static const object_life_t compact_board_life = {
+    .save = board_life_save, .load = board_life_load, .reset = board_life_reset};
+
+static const class_desc_t compact_video_class = {
+    .build = &compact_video_build,
+    .name = "compact_video",
+    .role = "display",
+    .role_ops = &compact_video_role,
+    .doc = "The compact Macintosh's built-in video: the main or alternate screen buffer out of main RAM",
+    .life = &compact_video_life,
+};
 
 // The board's parameters: its generation.
 typedef struct compact_board_params {
     bool bbu;
 } compact_board_params_t;
 
-// The board's own children: the PWM sound and, on the PAL boards, the
-// keyboard and mouse it decodes (the BBU's are on ADB).
+// The board's own children: the PWM sound, on the PAL boards the keyboard
+// and mouse it decodes (the BBU's are on ADB), and the built-in video.
 static void compact_board_children(const void *params, struct object_emit *e) {
     const compact_board_params_t *p = params;
     object_emit_with(e, "sound", sound_class_named("pwm_sound"), &sound_build_ops, 0, NULL);
@@ -505,35 +592,92 @@ static void compact_board_children(const void *params, struct object_emit *e) {
         object_emit_child(e, "mouse", &mouse_object_class, NULL);
         object_emit_child(e, "keyboard", &keyboard_object_class, NULL);
     }
+    object_emit_child(e, "display", &compact_video_class, NULL);
 }
 
-// The board's state is the family's (config_t.machine_context), and its
-// display is its own node.
+// The board's own state, with typed pointers to its children, and its
+// decode: RAM, ROM, the overlay and each chip's aperture, whose chip the
+// family's connect names (compact_connect).
 static void *compact_board_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
+    const compact_board_t *board = compact_board(cfg);
     compact_state_t *st = calloc(1, sizeof *st);
     if (!st)
         return NULL;
     st->cfg = cfg;
     st->board_object = self;
-    st->display_object = object_new(&compact_video_class, st, "display");
-    if (st->display_object)
-        object_attach(self, st->display_object);
-    cfg->machine_context = st;
+    st->sound = machine_built_child(cfg, self, "sound");
+    st->mouse = machine_built_child(cfg, self, "mouse");
+    st->keyboard = machine_built_child(cfg, self, "keyboard");
+    st->video = machine_built_child(cfg, self, "display");
+
+    // The family memory layout (RAM/ROM page table + Phase Read).  Power-on:
+    // nothing drives PA4 yet, so the pull-up holds the overlay on; the BBU
+    // arms its own access-dropped overlay.  A restore loads whether it is
+    // armed with the board's block.
+    compact_memory_layout_init(st);
+    if (board->bbu)
+        compact_bbu_overlay_init(st);
+    else {
+        m68k_board_overlay_init_line_reads(&st->overlay, cfg, st, cfg->machine->name, compact_pal_overlay_changed);
+        m68k_board_overlay_claim(&st->overlay);
+        m68k_board_overlay_arm(&st->overlay);
+    }
+
+    // The SCC's and the VIA's apertures
+    st->scc_decode = (board_io_row_dev_t){
+        .rows = compact_scc_rows, .mirror = ~0u, .port = &scc_reg_port, .unmapped_read = 0xFF, .wide_open_bus = true};
+    memory_map_add(cfg->memory_map, COMPACT_SCC_BASE, COMPACT_SCC_SIZE, "SCC", &board_io_row_iface, &st->scc_decode);
+    st->via_decode =
+        (board_io_row_dev_t){.rows = compact_via_rows, .mirror = ~0u, .port = &via_reg_port, .unmapped_read = 0};
+    memory_map_add(cfg->memory_map, COMPACT_VIA_BASE, COMPACT_VIA_SIZE, "via", &board_io_row_iface, &st->via_decode);
+
+    if (board->has_scsi) {
+        // Where the 5380 answers is this machine's decode, not the chip
+        // model's.  Guide to the Macintosh Family Hardware, 2nd ed., ch. 3:
+        // the SCSI controller's eight registers are selected by A6 through A4,
+        // while "A18 through A10, A8, A7, and A3 through A1 have no
+        // significance for the SCSI in the Macintosh Plus computer, so there
+        // are thousands of possible addresses that will access the same
+        // register" -- which is why a whole half-megabyte answers rather than
+        // the 128 bytes the register file occupies.  The SE's BBU keeps the
+        // same decode.
+        st->scsi_decode = (board_io_row_dev_t){.rows = compact_scsi_rows,
+                                               .mirror = 0x3FF,
+                                               .port = &ncr5380_reg_port,
+                                               .unmapped_read = 0xFF,
+                                               .wide_open_bus = true};
+        memory_map_add(cfg->memory_map, COMPACT_SCSI_BASE, COMPACT_SCSI_SIZE, "scsi", &board_io_row_iface,
+                       &st->scsi_decode);
+    }
+
+    // Either floppy chip answers in the same window, through the same A12..A9
+    // decode
+    st->floppy_decode = (board_io_row_dev_t){.rows = compact_floppy_rows,
+                                             .mirror = ~0u,
+                                             .port = &floppy_reg_port,
+                                             .unmapped_read = 0xFF,
+                                             .wide_open_bus = true};
+    memory_map_add(cfg->memory_map, COMPACT_FLOPPY_BASE, COMPACT_FLOPPY_SIZE, "floppy", &board_io_row_iface,
+                   &st->floppy_decode);
     return st;
 }
 
 static void compact_board_destroy(void *state, config_t *cfg) {
-    compact_state_t *st = state;
-    object_destroy(&st->display_object);
-    object_destroy(&st->board_object);
-    if (cfg->machine_context == st)
-        cfg->machine_context = NULL;
-    free(st);
+    (void)cfg;
+    free(state);
 }
 
-static const object_build_ops_t compact_board_build = {
-    .children = compact_board_children, .construct = compact_board_construct, .destroy = compact_board_destroy};
+// The board's entry
+static const param_field_t compact_board_fields[] = {
+    PARAM_FIELD(compact_board_params_t, bbu, PARAM_BOOL, "bbu"),
+};
+static const object_build_ops_t compact_board_build = {.fields = compact_board_fields,
+                                                       .n_fields =
+                                                           sizeof compact_board_fields / sizeof compact_board_fields[0],
+                                                       .children = compact_board_children,
+                                                       .construct = compact_board_construct,
+                                                       .destroy = compact_board_destroy};
 
 static const class_desc_t compact_board_class = {
     .build = &compact_board_build,
@@ -544,12 +688,6 @@ static const class_desc_t compact_board_class = {
     .life = &compact_board_life,
 };
 
-static const class_desc_t compact_video_class = {
-    .name = "compact_video",
-    .role = "display",
-    .doc = "The compact Macintosh's built-in video: the main or alternate screen buffer out of main RAM",
-};
-
 // ============================================================
 // SCSI interrupt (BBU boards)
 // ============================================================
@@ -557,26 +695,22 @@ static const class_desc_t compact_video_class = {
 // True when VIA PB6 (vH4) drives low: the SCSI IRQ reaches /IPL0.  "When this
 // bit is set high, interrupts on the SCSI controller's IRQ line are disabled"
 // (Guide 2e, Table 4-12); an undriven pin counts as high.
-static bool compact_scsi_irq_enabled(config_t *cfg) {
-    return cfg->via1 && (via_port_direction(cfg->via1, 1) & 0x40) && !(via_port_output(cfg->via1, 1) & 0x40);
+static bool compact_scsi_irq_enabled(compact_state_t *st) {
+    return (via_port_direction(st->via1, 1) & 0x40) && !(via_port_output(st->via1, 1) & 0x40);
 }
 
 // Re-derive the SCSI source from the chip's line and the PB6 mask.
-static void compact_scsi_irq_update(config_t *cfg) {
-    compact_state_t *st = compact_st(cfg);
-    compact_update_ipl(cfg, COMPACT_IRQ_SCSI, st->scsi_irq && compact_scsi_irq_enabled(cfg));
+static void compact_scsi_irq_update(compact_state_t *st) {
+    compact_update_ipl(st->cfg, COMPACT_IRQ_SCSI, st->scsi_irq && compact_scsi_irq_enabled(st));
 }
 
 // The 5380's IRQ output changed.  DRQ raises no interrupt on these boards:
 // "The DRQ interrupt signal ... does not generate an MC68000 interrupt in the
 // Macintosh SE" (Guide 2e, ch. 3).
 static void compact_scsi_irq(void *context, bool irq) {
-    config_t *cfg = (config_t *)context;
-    compact_state_t *st = compact_st(cfg);
-    if (!st)
-        return;
+    compact_state_t *st = context;
     st->scsi_irq = irq;
-    compact_scsi_irq_update(cfg);
+    compact_scsi_irq_update(st);
 }
 
 // ============================================================
@@ -592,14 +726,10 @@ static void compact_children(const void *params, struct object_emit *e) {
     const compact_board_t *board = (const compact_board_t *)m->board;
     object_emit_child(e, "memory", &memory_class,
                       &(memory_params_t){.address_bits = m->address_bits,
-                                         .ram_size = p->opts->ram_kb * 1024u,
+                                         .ram_size = p->ram_kb * 1024u,
                                          .rom_size = m->rom_size,
                                          .bus_err = MEMORY_BUS_ERR_NONE, // no bus-error watchdog
-                                         .rom = &p->opts->rom});
-    // The profile is the source of truth for the CPU model, as it is for the
-    // clock: every compact profile declares a 68000.
-    object_emit_child(e, "cpu", cpu_class_for(m->cpu_model),
-                      &(cpu_params_t){.model = m->cpu_model, .fpu = cpu_has_fpu(m->cpu_model)});
+                                         .rom = &p->rom});
     // Average CPI for the 7.8336 MHz 68000: the Plus retires ~783k
     // instructions per emulated second (~0.78 MIPS, slightly above the ~0.7
     // MIPS of real hardware).  Calibrated against MusicWorks 0.42: its
@@ -608,11 +738,25 @@ static void compact_children(const void *params, struct object_emit *e) {
     // buffer content glitches, at CPI <= 11 it locks cleanly.  CPI 10 rather
     // than the threshold-exact 11 buys margin for CPU-hungrier guests.
     object_emit_child(e, "scheduler", &scheduler_class, &(scheduler_params_t){.frequency = m->freq, .cpi = 10});
+    // The CPU after the scheduler, which it attaches itself to.  The profile is the source of truth for the CPU model,
+    // as it is for the clock: every compact profile declares a 68000.
+    object_emit_child(e, "cpu", cpu_class_for(m->cpu_model),
+                      &(cpu_params_t){.model = m->cpu_model, .fpu = cpu_has_fpu(m->cpu_model)});
     object_emit_child(e, "interrupt_router", &irq_router_class, NULL);
-    object_emit_child(e, "rtc", &rtc_class, &(rtc_params_t){.extended = true, .defaults = m->pram});
-    object_emit_child(e, "serial", &scc_class, NULL);
-    // 7.8336 MHz / 783.36 kHz = exactly 10
-    object_emit_child(e, "via1", &via_class, &(via_params_t){.freq_factor = via_freq_factor_for_clock(m->freq)});
+    // The RTC with the configuration's parameter-memory records over its
+    // factory content (config_seed.h)
+    rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = true, .seconds = machine_desc_clock(p->desc)};
+    mac_pram_seed(m, p->desc, p->slots, &rtc.seed);
+    object_emit_child(e, "rtc", &rtc_class, &rtc);
+    // SCC PCLK = C8M (7.8336 MHz = CPU clock), RTxC = 3.6864 MHz
+    object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = 7833600, .rtxc_hz = 3686400});
+    // 7.8336 MHz / 783.36 kHz = exactly 10.  VIA PA3's input is held LOW.
+    // (PA3 is an output here: vSndPg2 on the PAL boards, vSync on the BBU;
+    // the SCC's W/REQ is PA7, vSCCWrReq -- Guide 2e, Table 4-2.)
+    object_emit_child(e, "via1", &via_class,
+                      &(via_params_t){
+                          .freq_factor = via_freq_factor_for_clock(m->freq), .strap_low = {0x08, 0}
+    });
     object_emit_child(e, "board", &compact_board_class, &(compact_board_params_t){.bbu = board->bbu});
     // The BBU boards' ADB transceiver behind the VIA shift register and
     // PB3-PB5, as on the SE/30 (Guide 2e, ch. 8): keyboard and mouse are its
@@ -625,193 +769,83 @@ static void compact_children(const void *params, struct object_emit *e) {
     // board->floppy_chip is the board's controller chip; the slot table's
     // kinds are the drive in each position.  They are different facts: the
     // IWM drives 400K/800K GCR drives, the SWIM the 1.4 MB SuperDrive too.
-    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(m);
+    int drives = p->floppies;
     object_emit_child(e, "floppy", floppy_class_for(board->floppy_chip),
                       &(floppy_params_t){.type = board->floppy_chip, .n_drives = drives});
+    machine_serial_children(e, false);
 }
 
-// The board's own work once its devices exist: the address decode (RAM,
-// ROM, the overlay, each chip's aperture), the display, and the machine's
-// view of its devices (config_t's typed pointers).
-static void *compact_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
-    const compact_board_t *board = compact_board(cfg);
-    compact_state_t *st = compact_st(cfg);
-    checkpoint_t *checkpoint = machine_build_checkpoint();
-    if (!st)
-        return NULL;
+// The board's wiring among its devices: the board's peers and the chip each
+// aperture decodes, the VIA's ports and interrupt, the SCC's interrupt, the
+// RTC on PB0-PB2, the keyboard and mouse (or the ADB transceiver) on the VIA
+// and SCC, the BBU's SCSI interrupt, and the machine's AppleTalk connection
+// and ImageWriter on the SCC.
+static void compact_vbl(void *rx, uint32_t word);
 
-    cfg->rtc = machine_built_child(cfg, self, "rtc");
-    cfg->scc = machine_built_child(cfg, self, "serial");
-    cfg->via1 = machine_built_child(cfg, self, "via1");
-    cfg->adb = machine_built_child(cfg, self, "adb_transceiver");
-    cfg->scsi = machine_built_child(cfg, self, "scsi");
-    cfg->floppy = machine_built_child(cfg, self, "floppy");
-    st->sound = machine_built_child(cfg, st->board_object, "sound");
-    cfg->sound = st->sound; // the object-model `sound` class finds it here
-    cfg->mouse = machine_built_child(cfg, st->board_object, "mouse");
-    cfg->keyboard = machine_built_child(cfg, st->board_object, "keyboard");
-
-    // The family memory layout (RAM/ROM page table + Phase Read).  Power-on:
-    // nothing drives PA4 yet, so the pull-up holds the overlay on; the BBU
-    // arms its own access-dropped overlay.  A restore loads whether it is
-    // armed with the board's block.
-    compact_memory_layout_init(cfg);
-    if (board->bbu)
-        compact_bbu_overlay_init(cfg);
-    else {
-        m68k_board_overlay_init_line_reads(&st->overlay, cfg, cfg->machine->name, compact_pal_overlay_changed);
-        m68k_board_overlay_claim(&st->overlay);
-        m68k_board_overlay_arm(&st->overlay);
-    }
-
-    // SCC PCLK = C8M (7.8336 MHz = CPU clock), RTxC = 3.6864 MHz
-    scc_set_clocks(cfg->scc, 7833600, 3686400);
-    st->scc_decode = (board_io_row_dev_t){.rows = compact_scc_rows,
-                                          .mirror = ~0u,
-                                          .port = &scc_reg_port,
-                                          .chip = cfg->scc,
-                                          .unmapped_read = 0xFF,
-                                          .wide_open_bus = true};
-    memory_map_add(cfg->memory_map, COMPACT_SCC_BASE, COMPACT_SCC_SIZE, "SCC", &board_io_row_iface, &st->scc_decode);
-    st->via_decode = (board_io_row_dev_t){
-        .rows = compact_via_rows, .mirror = ~0u, .port = &via_reg_port, .chip = cfg->via1, .unmapped_read = 0};
-    memory_map_add(cfg->memory_map, COMPACT_VIA_BASE, COMPACT_VIA_SIZE, "via", &board_io_row_iface, &st->via_decode);
-
-    // The PWM's block: its surface node's class is shared, so the board
-    // registers it
-    machine_part_node(cfg, checkpoint, sound_object(st->sound), part_save_sound, part_load_sound, st->sound);
-
-    if (board->has_scsi) {
-        // Where the 5380 answers is this machine's decode, not the chip
-        // model's.  Guide to the Macintosh Family Hardware, 2nd ed., ch. 3:
-        // the SCSI controller's eight registers are selected by A6 through A4,
-        // while "A18 through A10, A8, A7, and A3 through A1 have no
-        // significance for the SCSI in the Macintosh Plus computer, so there
-        // are thousands of possible addresses that will access the same
-        // register" -- which is why a whole half-megabyte answers rather than
-        // the 128 bytes the register file occupies.  The SE's BBU keeps the
-        // same decode.
-        st->scsi_decode = (board_io_row_dev_t){.rows = compact_scsi_rows,
-                                               .mirror = 0x3FF,
-                                               .port = &ncr5380_reg_port,
-                                               .chip = cfg->scsi,
-                                               .unmapped_read = 0xFF,
-                                               .wide_open_bus = true};
-        memory_map_add(cfg->memory_map, COMPACT_SCSI_BASE, COMPACT_SCSI_SIZE, "scsi", &board_io_row_iface,
-                       &st->scsi_decode);
-    }
-
-    // Either floppy chip answers in the same window, through the same A12..A9
-    // decode
-    st->floppy_decode = (board_io_row_dev_t){.rows = compact_floppy_rows,
-                                             .mirror = ~0u,
-                                             .port = &floppy_reg_port,
-                                             .chip = cfg->floppy,
-                                             .unmapped_read = 0xFF,
-                                             .wide_open_bus = true};
-    memory_map_add(cfg->memory_map, COMPACT_FLOPPY_BASE, COMPACT_FLOPPY_SIZE, "floppy", &board_io_row_iface,
-                   &st->floppy_decode);
-
-    // The display descriptor, scanning the main buffer; PA4 undriven selects
-    // the lower internal drive.  A restore's board block replaces both.
-    compact_display_init(cfg);
-    compact_use_video_buffer(cfg, true);
-    if (board->bbu && board->drive_select)
-        compact_route_enbl(cfg, false);
-
-    if (!checkpoint) {
-        // Blank both screen buffers so a cold boot scans out black rather than
-        // the white that zeroed DRAM gives at 1 bpp.  The framebuffer IS main
-        // RAM, so this only touches the two visible windows, and only before
-        // the guest runs -- the ROM's RAM test writes and reads back its own
-        // patterns over them regardless.
-        size_t screen_bytes = (size_t)st->display.stride * st->display.height;
-        uint8_t fill = display_black_fill(st->display.format);
-        for (int main_buf = 0; main_buf <= 1; main_buf++) {
-            uint32_t addr = cfg->ram_size - COMPACT_SCREEN_FROM_TOP - (main_buf ? 0 : COMPACT_ALT_SCREEN_BELOW);
-            uint8_t *ptr = ram_native_pointer(cfg->memory_map, addr);
-            if (ptr)
-                memset(ptr, fill, screen_bytes);
-        }
-    }
-
-    cfg->debugger = debug_init();
-    return st;
-}
-
-// The board's wiring among its devices: the VIA's ports and interrupt, the
-// SCC's interrupt, the RTC on PB0-PB2, the keyboard and mouse (or the ADB
-// transceiver) on the VIA and SCC, the BBU's SCSI interrupt, and the
-// machine's AppleTalk connection and ImageWriter on the SCC.
 static void compact_connect(struct object *self, config_t *cfg) {
-    (void)self;
+    // The family keeps no state of its own -- the board's is the board
+    // object's, and what the board drives it reaches through the peers named
+    // here
+    cfg->debugger = debug_init();
     const compact_board_t *board = compact_board(cfg);
-    compact_state_t *st = compact_st(cfg);
-    checkpoint_t *checkpoint = machine_build_checkpoint();
+    compact_state_t *st = machine_built_child(cfg, self, "board");
+    st->via1 = machine_built_child(cfg, self, "via1");
+    st->scc = machine_built_child(cfg, self, "serial");
+    st->rtc = machine_built_child(cfg, self, "rtc");
+    st->adb = machine_built_child(cfg, self, "adb_transceiver");
+    st->scsi = machine_built_child(cfg, self, "scsi");
+    st->floppy = machine_built_child(cfg, self, "floppy");
+    st->via_decode.chip = st->via1;
+    st->scc_decode.chip = st->scc;
+    st->scsi_decode.chip = st->scsi;
+    st->floppy_decode.chip = st->floppy;
+    // The BBU boards with two internal drives gate /ENBL1 with PA4: the
+    // floppy reads the board's drive-select line (low, PA4 undriven, is the
+    // lower drive; a restore's board block replaces the level)
+    if (board->bbu && board->drive_select)
+        *floppy_drive_sel_in(st->floppy) = &st->drive_sel;
 
-    // The BBU boards take no shift-out callback: adb.c reads the shift
-    // register itself at each port-B ST transition (glue.h, BUG-004).
-    via_set_handlers(cfg->via1, compact_via_output, board->bbu ? NULL : compact_via_shift_out, compact_via_irq, cfg);
-    scc_set_irq(cfg->scc, compact_scc_irq, cfg);
-    // The RTC's data line rides VIA PB0
-    rtc_set_via(cfg->rtc, cfg->via1);
-    // VIA PA3's input level is held LOW at boot.  (PA3 is an output here:
-    // vSndPg2 on the PAL boards, vSync on the BBU; the SCC's W/REQ is PA7,
-    // vSCCWrReq -- Guide 2e, Table 4-2.)
-    via_input(cfg->via1, /*port A*/ 0, /*PA3*/ 3, 0);
+    port8_connect(via_port(st->via1, 0), compact_via_pa, st, via_port(st->via1, 0)->pull);
+    port8_connect(via_port(st->via1, 1), compact_via_pb, st, via_port(st->via1, 1)->pull);
+    line_connect(via_irq(st->via1), compact_via_irq, cfg, NULL);
+    line_connect(scc_irq(st->scc), compact_scc_irq, cfg, NULL);
+    // The RTC's data line rides VIA PB0, its 1 Hz output CA2
+    machine_connect_rtc_via1(st->rtc, st->via1);
+    // The BBU boards connect nothing to the shift register's output: adb.c
+    // reads the shift register itself at each port-B ST transition (glue.h,
+    // BUG-004).  The PAL boards' keyboard is on both ends of it; the mouse's
+    // X1/Y1 are the SCC's DCD inputs, X2/Y2 and the button VIA PB4/PB5/PB3.
     if (board->bbu)
-        adb_set_via(cfg->adb, cfg->via1);
+        machine_connect_adb_via1(st->adb, st->via1);
     else {
-        mouse_set_ports(cfg->mouse, cfg->scc, cfg->via1);
-        keyboard_set_ports(cfg->keyboard, cfg->scc, cfg->via1);
+        pulse_connect(via_sr_out(st->via1), compact_via_shift_out, st);
+        pulse_connect(keyboard_data(st->keyboard), via_sr_in, st->via1);
+        line_connect(mouse_x1(st->mouse), scc_dcd_in, scc_port_rx(st->scc, 0), NULL);
+        line_connect(mouse_y1(st->mouse), scc_dcd_in, scc_port_rx(st->scc, 1), NULL);
+        via_connect_pin(mouse_x2(st->mouse), st->via1, 1, 4);
+        via_connect_pin(mouse_y2(st->mouse), st->via1, 1, 5);
+        via_connect_pin(mouse_sw(st->mouse), st->via1, 1, 3);
     }
     // The BBU boards route the 5380's IRQ to /IPL0 behind the PB6 mask; the
     // Plus leaves it unconnected (polled, interrupt-less).
     if (board->bbu && board->has_scsi) {
-        line_connect(ncr5380_irq_line(cfg->scsi), compact_scsi_irq, cfg, &st->scsi_irq);
-        st->scsi_irq = line_get(ncr5380_irq_line(cfg->scsi)); // the board's copy
+        line_connect_watched(cfg, ncr5380_irq_line(st->scsi), compact_scsi_irq, st, &st->scsi_irq,
+                             "5380 /IRQ -> the board's copy");
+        st->scsi_irq = line_get(ncr5380_irq_line(st->scsi)); // the board's copy
     }
 
-    // The machine's connection to the AppleTalk network, through the SCC,
-    // and the ImageWriter on its other port
-    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
-    machine_part_object(cfg, checkpoint, atalk_conn_attach_object(cfg->atalk, machine_object()));
-    machine_part_imagewriter(cfg, checkpoint, false);
+    // The frame tick: the VBL, the sound DMA phase and the disk-speed PWM
+    pulse_connect(scheduler_frame(cfg->scheduler), compact_vbl, st);
+
+    // The AppleTalk link and the ImageWriter on the SCC
+    machine_serial_connect(cfg, self, st->scc, false);
 
     // Initialise IRQ/IPL only for cold boot; on restore, devices already
     // re-assert.
-    machine_irq_cold_reset(cfg, checkpoint);
+    machine_irq_cold_reset(cfg);
 }
 
-// What the engine does not destroy: the connections made in connect (the
-// AppleTalk connection and the printers on the SCC go before it does) and
-// the debugger.  The engine then destroys the devices.
-static void compact_teardown(config_t *cfg) {
-    iw_printer_delete(cfg->imagewriter);
-    cfg->imagewriter = NULL;
-    iw_printer_delete(cfg->atalk_imagewriter);
-    cfg->atalk_imagewriter = NULL;
-    atalk_conn_delete(cfg->atalk);
-    cfg->atalk = NULL;
-    if (cfg->debugger) {
-        debug_cleanup(cfg->debugger);
-        cfg->debugger = NULL;
-    }
-}
-
-// Before the engine destroys the devices: the machine's view of them goes
-static void compact_destroy(void *state, config_t *cfg) {
-    (void)state;
-    cfg->via1 = NULL;
-    cfg->scc = NULL;
-    cfg->rtc = NULL;
-}
-
-static const object_build_ops_t compact_build = {.children = compact_children,
-                                                 .construct = compact_construct,
-                                                 .connect = compact_connect,
-                                                 .destroy = compact_destroy};
+static const object_build_ops_t compact_family = {.children = compact_children, .connect = compact_connect};
 
 // ============================================================
 // VIA / SCC callbacks
@@ -821,7 +855,7 @@ static const object_build_ops_t compact_build = {.children = compact_children,
 // re-derive the CPU IPL -- the same (cfg, source, active) shape as
 // m68k_board_update_ipl.
 static void compact_update_ipl(config_t *cfg, int source, bool active) {
-    int old_irq = cfg->rt.irq;
+    uint32_t old_irq = cfg->irq_router->irq;
     int old_ipl = cfg->cpu ? cpu_get_ipl(cfg->cpu) : 0;
 
     // Guide to the Macintosh Family Hardware, chapter 3:
@@ -835,101 +869,71 @@ static void compact_update_ipl(config_t *cfg, int source, bool active) {
     // above describes (compact_irq_routes).
     int new_ipl = machine_irq_update(cfg, compact_irq_routes, source, active);
 
-    LOG(2, "compact_update_ipl: source=%d active=%d irq:%d->%d ipl:%d->%d", source, active ? 1 : 0, old_irq,
-        cfg->rt.irq, old_ipl, new_ipl);
+    LOG(2, "compact_update_ipl: source=%d active=%d irq:%u->%u ipl:%d->%d", source, active ? 1 : 0, old_irq,
+        cfg->irq_router->irq, old_ipl, new_ipl);
 }
 
-// VIA output callback: routes port changes to the floppy, video, sound, RTC
-// and, by board generation, the overlay or drive select, ADB and the SCSI
-// mask (Guide 2e, Tables 4-2, 4-3 and 4-12).
-static void compact_via_output(void *context, uint8_t port, uint8_t output) {
-    config_t *cfg = (config_t *)context;
-    compact_state_t *st = compact_st(cfg);
-    bool bbu = compact_board(cfg)->bbu;
-
-    // via_init re-drives this callback while it restores a checkpoint, and
-    // the VIA is now built before the sound chip (compact_children), so the
-    // half-built case is real and the sound_* entry points do not guard
-    // against NULL.  Same shape as av.c's "scc_init fires this before the
-    // PSC is built" guard.  cfg->via1 is still NULL then too;
-    // via_redrive_outputs runs again once it is set.
-    sound_t *snd = st ? st->sound : NULL;
-
-    if (port == 0) {
-        // PA6 vPage2: 0 = alternate screen buffer, 1 = main
-        if (st)
-            compact_use_video_buffer(cfg, (output >> 6) & 1);
-        // PA5 vHeadSel: the drives' SEL line
-        floppy_set_sel_signal(cfg->floppy, (output & 0x20) != 0);
-        if (st && cfg->via1) {
-            // `output` is `ORA & DDRA`, so an undriven pin reads 0 here
-            bool pa4_driven = (via_port_direction(cfg->via1, 0) & 0x10) != 0;
-            if (!bbu)
-                // PAL: PA4 is vOverlay, pulled up, so undriven means overlay ON
-                m68k_board_overlay_set_line(&st->overlay, !pa4_driven || (output & 0x10) != 0);
-            else if (compact_board(cfg)->drive_select)
-                // BBU: PA4 vDriveSel picks the lower (1) or the upper (0)
-                // internal drive for /ENBL1; undriven counts as lower.
-                compact_route_enbl(cfg, pa4_driven && !(output & 0x10));
-        }
-        if (snd) {
-            // PA3: vSndPg2 on the PAL boards (0 = the alternate sound
-            // buffer); vSync on the BBU (not modelled), which has no
-            // alternate sound buffer, so the main one always plays.
-            if (!bbu)
-                sound_use_buffer(snd, (output >> 3) & 1);
-            // PA0-PA2: the sound volume
-            sound_volume(snd, output & 7);
-        }
-    } else {
-        // BBU PB4/PB5: the ADB state lines ST0/ST1 -> the transceiver.  (PB3,
-        // vFDBInt, is its interrupt input.)
-        if (bbu && cfg->adb)
-            adb_port_b_output(cfg->adb, output);
-        // PB0-PB2: RTC enable, clock and data
-        rtc_via1_pb_output(cfg->rtc, output);
-        // BBU PB6 vH4: the SCSI interrupt mask
-        if (bbu && st && cfg->via1)
-            compact_scsi_irq_update(cfg);
-        // PB7 vSndEnb: 0 = sound enabled
-        if (snd)
-            sound_enable(snd, (output & 0x80) == 0);
-    }
+// VIA port A: the screen and sound buffers, the drives' SEL line, the
+// volume and, by board generation, the overlay or drive select (Guide 2e,
+// Tables 4-2, 4-3 and 4-12).
+static void compact_via_pa(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
+    compact_state_t *st = context;
+    const compact_board_t *board = compact_board(st->cfg);
+    bool bbu = board->bbu;
+    // PA6 vPage2: 0 = alternate screen buffer, 1 = main
+    compact_video_select(st->video, (output >> 6) & 1);
+    // PA5 vHeadSel: the drives' SEL line
+    floppy_set_sel_signal(st->floppy, (output & 0x20) != 0);
+    // `output` is `ORA & DDRA`, so an undriven pin reads 0 here
+    bool pa4_driven = (via_port_direction(st->via1, 0) & 0x10) != 0;
+    if (!bbu)
+        // PAL: PA4 is vOverlay, pulled up, so undriven means overlay ON
+        m68k_board_overlay_set_line(&st->overlay, !pa4_driven || (output & 0x10) != 0);
+    else if (board->drive_select)
+        // BBU: PA4 vDriveSel picks the lower (1) or the upper (0) internal
+        // drive for /ENBL1; undriven counts as lower.
+        line_set(&st->drive_sel, pa4_driven && !(output & 0x10));
+    // PA3: vSndPg2 on the PAL boards (0 = the alternate sound buffer); vSync
+    // on the BBU (not modelled), which has no alternate sound buffer, so the
+    // main one always plays.
+    if (!bbu)
+        sound_use_buffer(st->sound, (output >> 3) & 1);
+    // PA0-PA2: the sound volume
+    sound_volume(st->sound, output & 7);
 }
 
-// The board's /RESET net: "MC68000, VIA, SWIM, SCC, SCSI, BBU" (Guide 2e,
-// Table 14-2; the PAL boards have the IWM where that list says SWIM): each
-// is reset by its class (machine_reset_net).  The overlay is re-armed -- on
-// a PAL board the VIA comes back with every pin an input, so PA4 floats high
-// and the overlay is on again; the BBU re-arms its own -- which is what lets
-// machine.reset fetch the reset vectors from $0/$4.
-static void compact_bus_reset(config_t *cfg) {
-    static const char *const net[] = {"scsi", "via1", "serial", "floppy", NULL};
-    m68k_board_overlay_arm(&compact_st(cfg)->overlay); // unconditionally: the pages may have changed since
-    machine_reset_net(cfg, machine_object(), net);
-    // With VIA1 no longer driving PB2, the RTC's /CE floats high: the clock
-    // chip (battery-backed, not on the net itself) abandons any transfer the
-    // guest left half-done and lets go of its data line.
-    rtc_deselect(cfg->rtc);
-    // PA4 (vDriveSel) floats too, which selects the lower drive: the VIA's
-    // reset drives no output callback, so put the /ENBL1 steering back here
-    // rather than wait for the ROM to rewrite the pin.
-    if (compact_board(cfg)->drive_select)
-        compact_route_enbl(cfg, false);
+// VIA port B: the RTC, the sound enable and, on the BBU, the ADB state lines
+// and the SCSI interrupt mask.
+static void compact_via_pb(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
+    compact_state_t *st = context;
+    bool bbu = compact_board(st->cfg)->bbu;
+    // BBU PB4/PB5: the ADB state lines ST0/ST1 -> the transceiver.  (PB3,
+    // vFDBInt, is its interrupt input.)
+    if (bbu)
+        adb_port_b_output(st->adb, output);
+    // PB0-PB2: RTC enable, clock and data
+    rtc_via1_pb_output(st->rtc, output);
+    // BBU PB6 vH4: the SCSI interrupt mask
+    if (bbu)
+        compact_scsi_irq_update(st);
+    // PB7 vSndEnb: 0 = sound enabled
+    sound_enable(st->sound, (output & 0x80) == 0);
 }
 
-// PAL-board VIA shift-out callback: routes keyboard data to keyboard device
-static void compact_via_shift_out(void *context, uint8_t byte) {
-    config_t *cfg = (config_t *)context;
-    keyboard_input(cfg->keyboard, byte);
+// PAL-board VIA shift-out: the keyboard's command byte
+static void compact_via_shift_out(void *context, uint32_t byte) {
+    compact_state_t *st = context;
+    keyboard_input(st->keyboard, (uint8_t)byte);
 }
 
-// VIA IRQ callback: the VIA drives cfg->rt.irq bit 0
+// VIA IRQ callback: the VIA drives the router's bit 0
 static void compact_via_irq(void *context, bool active) {
     compact_update_ipl((config_t *)context, COMPACT_IRQ_VIA, active);
 }
 
-// SCC IRQ callback: the SCC drives cfg->rt.irq bit 1
+// SCC IRQ callback: the SCC drives the router's bit 1
 static void compact_scc_irq(void *context, bool active) {
     compact_update_ipl((config_t *)context, COMPACT_IRQ_SCC, active);
 }
@@ -974,9 +978,9 @@ static int compact_pwm_position(uint8_t sample) {
 // mean duty position over the buffer, through the drive's speed law.  The
 // low byte of each sound-buffer word is the disk-speed sample (Guide 2e,
 // ch. 2); this reads the main buffer whichever one vSndPg2 selects.
-static double compact_pwm_rpm(config_t *cfg) {
+static double compact_pwm_rpm(compact_state_t *st) {
     unsigned words;
-    const uint8_t *buf = sound_main_buffer(compact_st(cfg)->sound, &words);
+    const uint8_t *buf = sound_main_buffer(st->sound, &words);
     if (!buf)
         return 0;
     int sum = 0, n = 0;
@@ -996,41 +1000,27 @@ static double compact_pwm_rpm(config_t *cfg) {
 // VBL trigger
 // ============================================================
 
-// Trigger the vertical blanking interval.
-static void compact_trigger_vbl(config_t *cfg) {
-    compact_state_t *st = compact_st(cfg);
+// The frame tick (scheduler_frame), connected to the board: the vertical
+// blanking interval.
+static void compact_vbl(void *rx, uint32_t word) {
+    (void)word;
+    compact_state_t *st = rx;
 
     // Assert then deassert VIA CA1 to signal VBL to the CPU
-    via_pulse_c(cfg->via1, 0, 0); // VBL: CA1 low then high
+    via_pulse_c(st->via1, 0, 0); // VBL: CA1 low then high
 
     // Advance the sound DMA phase
-    if (st && st->sound) {
-        sound_vbl(st->sound);
-    }
+    sound_vbl(st->sound);
 
     // A 400K single-sided drive has no speed control of its own: the board's
     // disk-speed PWM sets its spindle, re-read once a frame
-    if (compact_board(cfg)->pwm_disk_speed)
-        floppy_set_pwm_rpm(cfg->floppy, compact_pwm_rpm(cfg));
-
-    image_tick_all(cfg);
+    if (compact_board(st->cfg)->pwm_disk_speed)
+        floppy_set_pwm_rpm(st->floppy, compact_pwm_rpm(st));
 }
 
 // ============================================================
 // Machine descriptors
 // ============================================================
-
-// The family substrate: every compact model binds it
-static const machine_substrate_t compact_substrate = {
-    .build = &compact_build,
-    .bus_reset = compact_bus_reset,
-    .teardown = compact_teardown,
-    .seed = mac_seed_rtc_pram,
-    .trigger_vbl = compact_trigger_vbl,
-    MAC_SUBSTRATE_HOST_IO,
-    MAC_SUBSTRATE_MEDIA_STD,
-    .display = compact_display,
-};
 
 // The built-in 9" screen: one monitor, nothing to choose.
 static bool compact_monitor_at(size_t i, const char **id, const char **monitor) {
@@ -1079,7 +1069,7 @@ static const uint32_t compact_ram_options_simm_kb[] = {1024, 2048, 2560, 4096, 0
 // SE and Classic ROMs do (GetDefaultStartup, Inside Macintosh, vol. V,
 // ch. 19), and their bus is mac_storage_scsi_hd_bay's.
 static const storage_bus_decl_t plus_storage[] = {
-    MAC_SCSI_BUS_STARTUP("scsi", "SCSI", MEDIA_BUS_SCSI, NULL, true, false),
+    MAC_SCSI_BUS_STARTUP("machine.scsi.bus", "SCSI", NULL, true, false),
     {0},
 };
 
@@ -1087,11 +1077,11 @@ static const storage_bus_decl_t plus_storage[] = {
 
 // The 7.8336 MHz MC68000 (the Plus's actual clock), no MMU, a 24-bit address
 // space, the SCC's AppleTalk port, the built-in 9" screen, the Plus's PRAM
-// defaults and this substrate.  Only fields no model overrides belong here
+// defaults and this family.  Only fields no model overrides belong here
 // (an override would trip -Woverride-init).
 #define COMPACT_PROFILE_COMMON                                                                                         \
     .cpu_model = 68000, .freq = 7833600, .mmu_kind = MMU_NONE, .address_bits = 24, .appletalk = true,                  \
-    .builtin_video = &compact_builtin_video, .pram = &pram_defaults_plus, .substrate = &compact_substrate
+    .builtin_video = &compact_builtin_video, .pram = &pram_defaults_plus, .family = &compact_family
 
 // The SCSI models' default devices: a hard disk at ID 0 and an external
 // CD-ROM drive at ID 3 -- Apple's CD-ROM driver runs on the Plus.  The bus

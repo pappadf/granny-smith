@@ -304,22 +304,6 @@ int source_read_path(const char *path, size_t max, uint8_t **out, size_t *out_le
     return rc;
 }
 
-const char *source_tier_name(source_tier_t t) {
-    switch (t) {
-    case GS_TIER_RANDOM:
-        return "random";
-    case GS_TIER_INDEXED:
-        return "indexed";
-    case GS_TIER_EARNED:
-        return "earned";
-    case GS_TIER_STREAM:
-        return "stream";
-    case GS_TIER_WHOLE:
-        return "whole";
-    }
-    return "?";
-}
-
 // ============================================================================
 // Opening a path
 // ============================================================================

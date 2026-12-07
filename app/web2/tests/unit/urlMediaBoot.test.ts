@@ -26,13 +26,29 @@ vi.mock('@/bus/boot', () => ({
 vi.mock('@/bus/profile', () => ({
   getProfile: vi.fn(async () => ({
     floppies: [
-      { id: 'fd0', label: 'Internal floppy drive', types: [{ id: '800k' }], default: '800k' },
-      { id: 'fd1', label: 'External floppy drive', types: [{ id: '800k' }], default: '800k' },
+      {
+        path: 'machine.floppy.drive[0]',
+        label: 'Internal floppy drive',
+        types: [{ id: '800k' }],
+        default: '800k',
+      },
+      {
+        path: 'machine.floppy.drive[1]',
+        label: 'External floppy drive',
+        types: [{ id: '800k' }],
+        default: '800k',
+      },
     ],
-    storage: [{ id: 'scsi', blank_disks: [] }],
+    storage: [
+      {
+        path: 'machine.scsi.bus',
+        blank_disks: [],
+        units: [{ unit: 0, bay: 'machine.scsi.bus.device[0]', label: 'ID 0' }],
+      },
+    ],
     defaults: {
-      floppies: { fd0: '800k', fd1: '800k' },
-      storage: [{ bus: 'scsi', unit: 0, type: 'hd' }],
+      floppies: { 'machine.floppy.drive[0]': '800k', 'machine.floppy.drive[1]': '800k' },
+      storage: [{ bay: 'machine.scsi.bus.device[0]', type: 'hd' }],
     },
   })),
 }));
@@ -44,7 +60,8 @@ vi.mock('@/bus/media', () => ({
   })),
   attachHardDisk: vi.fn(async (_p: string, n: number) => ({ ok: true, mount: { bay: n } })),
   attachCdrom: vi.fn(async () => ({ ok: true, mount: {} })),
-  attachMedia: vi.fn(async () => ({ ok: true, mount: {} })),
+  mountImage: vi.fn(async () => ({ ok: true, mount: {} })),
+  bayAt: vi.fn(async () => null),
   machineDevices: vi.fn(async () => []),
 }));
 
@@ -469,10 +486,18 @@ describe('URL media: blank: creates a blank disk, reused on reload', () => {
   async function scsiProfile(): Promise<void> {
     const profile = await import('@/bus/profile');
     vi.mocked(profile.getProfile).mockResolvedValueOnce({
-      floppies: [{ id: 'fd0', label: 'Internal', types: [{ id: '800k' }], default: '800k' }],
+      floppies: [
+        {
+          path: 'machine.floppy.drive[0]',
+          label: 'Internal',
+          types: [{ id: '800k' }],
+          default: '800k',
+        },
+      ],
       storage: [
         {
-          id: 'scsi',
+          path: 'machine.scsi.bus',
+          units: [{ unit: 0, bay: 'machine.scsi.bus.device[0]', label: 'ID 0' }],
           blank_disks: [
             {
               label: '20 MB',
@@ -484,7 +509,10 @@ describe('URL media: blank: creates a blank disk, reused on reload', () => {
           ],
         },
       ],
-      defaults: { floppies: { fd0: '800k' }, storage: [{ bus: 'scsi', unit: 0, type: 'hd' }] },
+      defaults: {
+        floppies: { 'machine.floppy.drive[0]': '800k' },
+        storage: [{ bay: 'machine.scsi.bus.device[0]', type: 'hd' }],
+      },
     } as never);
   }
   // files.create: a small file, or the core's refusal of a hard disk's spec.
@@ -580,7 +608,7 @@ describe("URL media: cd= is the configuration's CD-ROM drive", () => {
     served['disc.iso'] = DISC;
     expect(await processUrlMedia(new URLSearchParams('rom=plus.rom&cd=disc.iso'))).toBe(true);
     expect(media.attachCdrom).toHaveBeenCalledTimes(1);
-    expect(media.attachMedia).not.toHaveBeenCalled();
+    expect(media.mountImage).not.toHaveBeenCalled();
   });
 
   it("with config=, the drive the configuration places (a G3's on ATA)", async () => {
@@ -590,8 +618,48 @@ describe("URL media: cd= is the configuration's CD-ROM drive", () => {
       type === 'cd'
         ? [
             {
-              bus: 'ata1',
-              busLabel: 'Secondary ATA bus',
+              bay: 'machine.board.grackle.heathrow.ata.channel[1].device[0]',
+              unit: 0,
+              position: 'Secondary ATA bus \u00b7 Master',
+              type,
+              present: false,
+            },
+          ]
+        : [],
+    );
+    const config = btoa(
+      JSON.stringify({
+        storage: [{ bay: 'machine.board.grackle.heathrow.ata.channel[1].device[0]', type: 'cd' }],
+      }),
+    )
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    expect(
+      await processUrlMedia(new URLSearchParams(`rom=plus.rom&cd=disc.iso&config=${config}`)),
+    ).toBe(true);
+    expect(media.attachCdrom).not.toHaveBeenCalled();
+    expect(media.mountImage).toHaveBeenCalledWith(
+      'cd',
+      expect.stringMatching(/^\/opfs\//),
+      expect.objectContaining({ bay: 'machine.board.grackle.heathrow.ata.channel[1].device[0]' }),
+    );
+  });
+  it('with storage=, likewise', async () => {
+    served['plus.rom'] = PLUS_ROM;
+    served['disc.iso'] = DISC;
+    // The G3's tree, its secondary ATA bus taking a CD-ROM drive.
+    const g3 = tree('pmg3dt') as unknown as MachineProfile;
+    g3.storage
+      .find((b) => b.path === 'machine.board.grackle.heathrow.ata.channel[1]')!
+      .accepts.push({ id: 'cd', label: 'CD-ROM drive' });
+    const profile = await import('@/bus/profile');
+    vi.mocked(profile.getProfile).mockResolvedValueOnce(g3);
+    vi.mocked(media.machineDevices).mockImplementation(async (type) =>
+      type === 'cd'
+        ? [
+            {
+              bay: 'machine.board.grackle.heathrow.ata.channel[1].device[0]',
               unit: 0,
               position: '',
               type,
@@ -600,43 +668,18 @@ describe("URL media: cd= is the configuration's CD-ROM drive", () => {
           ]
         : [],
     );
-    const config = btoa(JSON.stringify({ storage: [{ bus: 'ata1', unit: 0, type: 'cd' }] }))
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '');
     expect(
-      await processUrlMedia(new URLSearchParams(`rom=plus.rom&cd=disc.iso&config=${config}`)),
+      await processUrlMedia(
+        new URLSearchParams(
+          'rom=plus.rom&cd=disc.iso&storage=machine.board.grackle.heathrow.ata.channel[1].device[0]:cd',
+        ),
+      ),
     ).toBe(true);
     expect(media.attachCdrom).not.toHaveBeenCalled();
-    expect(media.attachMedia).toHaveBeenCalledWith(
-      'ata1',
-      0,
+    expect(media.mountImage).toHaveBeenCalledWith(
       'cd',
       expect.stringMatching(/^\/opfs\//),
-    );
-  });
-  it('with storage=, likewise', async () => {
-    served['plus.rom'] = PLUS_ROM;
-    served['disc.iso'] = DISC;
-    // The G3's tree, its secondary ATA bus taking a CD-ROM drive.
-    const g3 = tree('pmg3dt') as unknown as MachineProfile;
-    g3.storage.find((b) => b.id === 'ata1')!.accepts.push({ id: 'cd', label: 'CD-ROM drive' });
-    const profile = await import('@/bus/profile');
-    vi.mocked(profile.getProfile).mockResolvedValueOnce(g3);
-    vi.mocked(media.machineDevices).mockImplementation(async (type) =>
-      type === 'cd'
-        ? [{ bus: 'ata1', busLabel: '', unit: 0, position: '', type, present: false }]
-        : [],
-    );
-    expect(
-      await processUrlMedia(new URLSearchParams('rom=plus.rom&cd=disc.iso&storage=ata1:0:cd')),
-    ).toBe(true);
-    expect(media.attachCdrom).not.toHaveBeenCalled();
-    expect(media.attachMedia).toHaveBeenCalledWith(
-      'ata1',
-      0,
-      'cd',
-      expect.stringMatching(/^\/opfs\//),
+      expect.objectContaining({ bay: 'machine.board.grackle.heathrow.ata.channel[1].device[0]' }),
     );
   });
 });

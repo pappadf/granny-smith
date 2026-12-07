@@ -66,19 +66,12 @@ void offer_registry_add(offer_registry_t *r, const char *path);
 // *.vrom / *.prom, the browser its persistent vROM and PROM stores.
 void offer_registry_add_dir(offer_registry_t *r, const char *dir, const char *ext);
 
-// Drop every entry and free the registry's storage.
-void offer_registry_clear(offer_registry_t *r);
-
 // The idx'th candidate path for `card_id`, or NULL past the end.  Pick order:
 // catalog rows with the `preferred` bit, then the remaining rows in catalog
 // order.  All content-based -- no filename ever enters the comparison.
 // `out_size` / `out_key` (optional) receive the identified size and key.
 const char *offer_registry_find(const offer_registry_t *r, const char *card_id, int idx, size_t *out_size,
                                 uint64_t *out_key);
-
-// Does the catalog have a row for this card at all (independent of whether any
-// file has been offered for it)?
-bool offer_registry_catalogued(const offer_registry_t *r, const char *card_id);
 
 // Is there at least one offered file for this card?
 bool offer_registry_resolvable(const offer_registry_t *r, const char *card_id);

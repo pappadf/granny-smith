@@ -234,12 +234,6 @@ image_capture_t *image_capture(image_t *img) {
     return img->capture;
 }
 
-bool image_track_bits(image_t *img, int track, int side, const uint8_t **bits, uint32_t *nbits) {
-    *bits = NULL;
-    *nbits = 0;
-    return image_capture_bits(image_capture(img), track, side, bits, nbits);
-}
-
 image_sector_status_t image_capture_sector_status(const image_capture_t *cap, uint64_t block) {
     if (!cap || block >= cap->sectors)
         return IMAGE_SECTOR_OK;

@@ -82,9 +82,9 @@ local function row_ans500_of_console()
     -- --- The mode, derived from the CRTC and the sequencer ----------------
     -- CR01 = $4F -> (79 + 1) * 8 = 640; CR12 = $DF with CR07 bit 1 as VDE
     -- bit 8 -> 479 + 1 = 480; SR07 = $F1 -> Cirrus extended mode, 8 bpp.
-    assert(machine.screen.width == 640, F"the 54M30 mode is ${machine.screen.width} pixels wide")
-    assert(machine.screen.height == 480, F"the 54M30 mode is ${machine.screen.height} lines tall")
-    assert(machine.screen.depth == 8, "Big-endian hosts are limited to 8 bpp on this part")
+    assert(machine.screen.source.width == 640, F"the 54M30 mode is ${machine.screen.source.width} pixels wide")
+    assert(machine.screen.source.height == 480, F"the 54M30 mode is ${machine.screen.source.height} lines tall")
+    assert(machine.screen.source.depth == 8, "Big-endian hosts are limited to 8 bpp on this part")
 
     -- --- What a monitor would show ----------------------------------------
     -- The firmware's banner, its boot attempt against the NVRAM default
@@ -132,9 +132,9 @@ local function row_ans500_proto20_macos()
     -- completely different driver: this ROM's own native video code rather
     -- than Open Firmware's console.  A mode derivation that only worked for
     -- one of them would show up right here.
-    assert(machine.screen.width == 640, F"mode is ${machine.screen.width} pixels wide")
-    assert(machine.screen.height == 480, F"mode is ${machine.screen.height} lines tall")
-    assert(machine.screen.depth == 8, F"mode is ${machine.screen.depth} bpp")
+    assert(machine.screen.source.width == 640, F"mode is ${machine.screen.source.width} pixels wide")
+    assert(machine.screen.source.height == 480, F"mode is ${machine.screen.source.height} lines tall")
+    assert(machine.screen.source.depth == 8, F"mode is ${machine.screen.source.depth} bpp")
 
     -- The gray desktop with the boot arrow cursor — QuickDraw painting
     -- through the framebuffer this model derives from the VGA registers.

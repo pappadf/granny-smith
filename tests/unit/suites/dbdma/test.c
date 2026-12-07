@@ -178,7 +178,7 @@ static int s_irq_chan;
 static uint32_t s_irq_watch_addr; // descriptor whose result we snapshot
 static uint32_t s_irq_result; // result field content at irq delivery
 
-static void irq_hook(void *ctx, int chan) {
+static void irq_hook(void *ctx, uint32_t chan) {
     (void)ctx;
     s_irq_count++;
     s_irq_chan = chan;
@@ -206,13 +206,13 @@ static void fixture(void) {
         dbdma_delete(s_d);
     s_d = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
     static const dma_mem_port_t mem_port = {.read_block = mem_read, .write_block = mem_write};
-    dbdma_set_memory_port(s_d, &mem_port);
-    dbdma_set_irq_hook(s_d, irq_hook, NULL);
+    *dbdma_mem(s_d) = mem_port;
+    pulse_connect(dbdma_irq(s_d), irq_hook, NULL);
     port.out = dev_out;
     port.in = dev_in;
     port.s_bits = dev_s_bits;
     port.ctx = NULL;
-    dbdma_set_port(s_d, 0, &port);
+    *dbdma_chan_port(s_d, 0) = port;
     memset(s_mem, 0, sizeof(s_mem));
     dev_reset();
     irq_reset();
@@ -379,7 +379,7 @@ TEST(test_frame_boundaries) {
                       .ctx = NULL,
                       .out_last = dev_out_last,
                       .in_end = dev_in_end};
-    dbdma_set_port(s_d, 0, &p);
+    *dbdma_chan_port(s_d, 0) = p;
     s_frame_end = false;
     s_in_end_calls = 0;
     // A 5-byte frame into a 16-byte INPUT_LAST: completes at 5, residual 11.
@@ -406,7 +406,7 @@ TEST(test_frame_boundaries) {
     // OUTPUT_MORE then OUTPUT_LAST: one out_last, after the last byte and
     // before the last descriptor's result is written.
     fixture();
-    dbdma_set_port(s_d, 0, &p);
+    *dbdma_chan_port(s_d, 0) = p;
     s_out_last_calls = 0;
     s_out_last_result = 0xFFFFFFFFu;
     desc(0x1000, op(OUTPUT_MORE, NEVER, NEVER, NEVER, 3), 0x2000, 0);
@@ -431,7 +431,7 @@ TEST(test_frame_boundaries) {
 TEST(test_port_burst_yields_mid_command_and_resumes) {
     fixture();
     dbdma_port_t p = {.out = dev_out, .in = dev_in, .s_bits = dev_s_bits, .burst = 4, .ctx = NULL};
-    dbdma_set_port(s_d, 0, &p);
+    *dbdma_chan_port(s_d, 0) = p;
 
     // Ten bytes available up front: the device never stalls, only the burst
     // does.
@@ -572,7 +572,7 @@ static void mem_write1(void *ctx, uint32_t phys, uint32_t value, unsigned width)
 TEST(test_quad_is_one_access) {
     fixture();
     static const dma_mem_port_t scalar_port = {.write = mem_write1, .read_block = mem_read, .write_block = mem_write};
-    dbdma_set_memory_port(s_d, &scalar_port);
+    *dbdma_mem(s_d) = scalar_port;
     s_scalar_writes = 0;
     desc(0x1000, op(STORE_QUAD, NEVER, NEVER, NEVER, 4), 0x3000, 0x00004145);
     desc(0x1010, op(STOP_CMD, NEVER, NEVER, NEVER, 0), 0, 0);
@@ -597,7 +597,7 @@ TEST(test_port_stop_hook) {
     port.out = dev_out;
     port.in = dev_in;
     port.stop = dev_stop;
-    dbdma_set_port(s_d, 0, &port);
+    *dbdma_chan_port(s_d, 0) = port;
     s_stop_calls = 0;
     desc(0x1000, op(STOP_CMD, NEVER, NEVER, NEVER, 0), 0, 0);
     start(0, 0x1000);
@@ -700,10 +700,10 @@ TEST(test_checkpoint_roundtrip) {
     s_d = dbdma_init(DBDMA_CHANNELS_GRAND_CENTRAL);
     dbdma_load(s_d, (checkpoint_t *)1);
     static const dma_mem_port_t mem_port = {.read_block = mem_read, .write_block = mem_write};
-    dbdma_set_memory_port(s_d, &mem_port);
-    dbdma_set_irq_hook(s_d, irq_hook, NULL);
+    *dbdma_mem(s_d) = mem_port;
+    pulse_connect(dbdma_irq(s_d), irq_hook, NULL);
     static dbdma_port_t port = {.out = dev_out, .in = dev_in, .s_bits = dev_s_bits, .ctx = NULL};
-    dbdma_set_port(s_d, 0, &port);
+    *dbdma_chan_port(s_d, 0) = port;
     ASSERT_TRUE(status(0) & DBDMA_ACTIVE); // still mid-program
     // The rest of the data arrives; the transfer completes from byte 1.
     memcpy(s_dev_data + 1, "\x78\x79\x7A\x7B\x7C\x7D\x7E", 7);

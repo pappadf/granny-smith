@@ -150,9 +150,9 @@ assert(machine.nubus.slot[9].card.mode.depth == 8, "the slot's video mode did no
 
 -- --- A checkpoint restores the machine it was built as: its RAM, and the card
 -- and declaration ROM in each slot (the board's and the bus's own parts). ---
-machine.boot{model = "iicx", ram = 16384, rom = vars.ROM, slots = "9=824gc,mode=gc_640x480_8bpp,rom=../../data/roms/824gc-v1.0-reva-9e9857e8.vrom;10=display_card_24ac", config = "{\"storage\":[{\"bus\":\"scsi\",\"unit\":2,\"type\":\"hd\"}]}"}
-assert(gs.contains(F"${machine.storage}", "\"unit\":2"), "machine.storage lists the document's hard disk")
-assert(not gs.truthy(function() return gs.contains(F"${machine.storage}", "\"type\":\"cd\"") end), "machine.storage lists a CD drive the document left out")
+machine.boot{model = "iicx", ram = 16384, rom = vars.ROM, slots = "9=824gc,mode=gc_640x480_8bpp,rom=../../data/roms/824gc-v1.0-reva-9e9857e8.vrom;10=display_card_24ac", config = "{\"storage\":[{\"bay\":\"machine.scsi.bus.device[2]\",\"type\":\"hd\"}]}"}
+assert(machine.scsi.bus.device[2].type == "hd", "the document's hard disk is a bay")
+assert(#find{role = "scsi_device"} == 1, "a bay the document left out (the CD-ROM drive)")
 machine.scheduler.run(100000)
 assert(checkpoint.save(F"${vars.WORK_DIR}/bootcfg.checkpoint"), "checkpoint save")
 machine.boot{model = "iicx", rom = vars.ROM, video_card = "display_card_24ac"}
@@ -163,7 +163,7 @@ assert(machine.ram == 16384, "restored ram")
 assert(machine.nubus.slot[9].card.name == "Macintosh Display Card 8•24 GC", "restored machine: slot $9's card")
 assert(machine.nubus.slot[9].card.declrom.crc == 0x9e9857e8, "restored machine: slot $9's pinned declaration ROM")
 assert(machine.nubus.slot[10].card.name == "Macintosh Display Card 24AC", "restored machine: slot $A's card")
-assert(gs.contains(F"${machine.storage}", "\"unit\":2"), "restored machine: its storage devices")
+assert(machine.scsi.bus.device[2].type == "hd" and #find{role = "scsi_device"} == 1, "restored machine: its bays")
 -- Under a non-inheriting boot a bare machine.boot after restore is an error.
 assert(not gs.truthy(function() return machine.boot() end), "bare machine.boot after restore must be rejected")
 
@@ -190,12 +190,12 @@ assert(machine.nubus.slot[10].card.declrom.crc == 0x9e9857e8, "vrom= reaches slo
 -- port unconnected, so the machine has no screen until a card provides one. ---
 local pdm_rom = "../../data/roms/pm6100-pm7100-pm8100-9feb69b3.rom"
 machine.boot{model = "pm7100", rom = pdm_rom, monitor = "none"}
-assert(machine.screen.width == 0, "monitor=none: no built-in screen")
+assert(machine.screen.source == nil, "monitor=none: no built-in screen")
 assert(checkpoint.save(F"${vars.WORK_DIR}/monitor.checkpoint"), "checkpoint save (pm7100)")
 machine.boot{model = "pm7100", rom = pdm_rom}
-assert(machine.screen.width == 640, "default strap: the built-in 640x480")
+assert(machine.screen.source.width == 640, "default strap: the built-in 640x480")
 assert(checkpoint.load(F"${vars.WORK_DIR}/monitor.checkpoint"), "checkpoint load (pm7100)")
-assert(machine.screen.width == 0, "restored machine has no built-in screen")
+assert(machine.screen.source == nil, "restored machine has no built-in screen")
 
 -- --- A model change carries nothing (the v0.8.0 staging regression). ---
 -- video_card / video_mode / video_sense / vrom name a card in a slot, so

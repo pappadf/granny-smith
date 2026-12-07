@@ -12,6 +12,7 @@
 #include "common.h"
 #include "image_kind.h"
 #include "storage.h"
+#include "value.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -126,33 +127,90 @@ bool image_path_is_open_writable(const char *path);
 // The VFS asks this of every mount, whatever path reached it.
 bool image_key_is_open_writable(const char *key);
 
-// Bits of the per-image flags byte image_checkpoint writes.
-#define IMAGE_CKPT_WRITABLE 0x01
-#define IMAGE_CKPT_WRAPPED  0x02 // re-wrap on restore (image_wrap.h)
+// The bare-volume wrapper's parameters (image_wrap.h): what the attach
+// found by sniffing the disk, kept with the image so a checkpoint records
+// them and a restore wraps the disk again without looking at it.
+typedef struct image_wrap_params {
+    uint8_t kind; // IMAGE_WRAP_NONE, _BARE or _DRIVERLESS (image_wrap.h)
+    bool has_entry; // hfs_entry holds the volume's own map entry
+    uint64_t base; // where the volume starts in the storage, in bytes
+    uint64_t volume_blocks; // the volume's 512-byte blocks
+    uint8_t hfs_entry[512]; // the volume's own 'PM' entry (its boot fields)
+} image_wrap_params_t;
 
-// What a checkpoint's description says of an image (its medium's parameters):
-// the base's path, the flags above, the kind the drive presents it as, the
-// storage's raw size, the delta instance ("" for none: read-only), the base's
-// source key (source.h) and the fingerprint of its bit-level capture (0 for
-// none).  The strings are the image's own; valid while it is open.
-typedef struct image_description {
-    const char *filename;
-    uint8_t flags;
-    uint8_t kind;
-    uint64_t raw_size;
-    const char *instance;
-    const char *source_key;
+// A medium's parameters: what a checkpoint's description records of an
+// image, and what a disk ejected with its writes is kept as
+// (media_ejected.h).  Enough to build the image again: its source (the
+// base's source key, and the path it was opened from as a hint; no key for
+// a medium with no base), whether its delta holds the whole disk (so it
+// opens without its base, though the key still names the source it
+// continues), the kind its drive presents it as, whether it is
+// writable, its geometry (so it can be built with no base at all), the
+// wrapper's parameters, its delta instance and that delta's commit
+// generation (storage.h), and the fingerprint of a bit-level capture (0 for
+// none).  The strings are owned (image_medium_clear frees them).
+typedef struct image_medium {
+    char *name; // the path it was opened from, a hint (NULL for a blank)
+    char *key; // the base's source key (source.h); NULL: no base
+    // The delta holds every block: the disk opens from its delta alone, never
+    // from its base (a consolidated restore rebuilt it without the file).
+    // `key` still names the source it continues, so an insert of that file
+    // continues it.
+    bool whole;
+    uint8_t kind; // image_kind_t
+    bool writable;
+    uint64_t sectors; // the storage's 512-byte sectors (a wrapper's prefix not counted)
+    uint32_t tag_bytes; // tag bytes stored beside each sector (image_get_tag_bytes)
+    bool units_in_file; // the base holds whole blocks, tags in-band (a ProFile)
+    image_wrap_params_t wrap;
+    char *instance; // the delta+journal stem (NULL: none, a read-only base)
+    uint64_t generation; // the delta's commit generation when recorded
     uint32_t capture_crc;
-} image_description_t;
-void image_describe(const image_t *image, image_description_t *out);
+} image_medium_t;
 
-// Write image metadata to checkpoint, then its storage (blocks, tags in-band)
+// The parameters of an open image (strings copied).  False out of memory.
+bool image_medium_of(const image_t *image, image_medium_t *out);
+void image_medium_clear(image_medium_t *m);
+
+// The parameters as a description holds them (a VK_MAP: source, key, kind,
+// writable, sectors, tag_bytes, units_in_file, wrap, instance, generation,
+// capture_crc), and back.  image_medium_from_value is false (*m empty) for a
+// value that is not one: a field missing or out of range.
+value_t image_medium_value(const image_medium_t *m);
+bool image_medium_from_value(const value_t *v, image_medium_t *m);
+
+// How image_medium_open builds an image from its parameters.
+typedef enum image_medium_how {
+    // A quick checkpoint's restore: the base the key names and the same
+    // delta, rolled back to its last commit, which must be the recorded
+    // generation; a medium with no base is a blank over the same delta.
+    IMAGE_MEDIUM_AT_COMMIT,
+    // A disk ejected with its writes, continued where it was ejected
+    // (image_close_clean).
+    IMAGE_MEDIUM_RESUME,
+    // A consolidated checkpoint's restore: a fresh delta in `delta_dir` over
+    // the base when it is still the same source, else over no base at all --
+    // a blank of the recorded geometry; the caller fills it.  A read-only
+    // medium so built keeps its delta (it is the disk) and is never written
+    // by the guest.  *from_base (may be NULL) says which.
+    IMAGE_MEDIUM_FRESH,
+} image_medium_how_t;
+
+// Build the image `m` describes, wrapped again from its wrapper's parameters
+// when it was wrapped.  NULL (the reason in `err`, may be NULL) when it
+// cannot be.
+image_t *image_medium_open(const image_medium_t *m, image_medium_how_t how, const char *delta_dir, bool *from_base,
+                           char *err, size_t err_cap);
+
+// Write an image's parameters to a checkpoint, then its storage (blocks, tags
+// in-band); mac_checkpoint_restore_one_image reads it back.
 void image_checkpoint(const image_t *image, checkpoint_t *checkpoint);
 
-// The two halves of image_checkpoint, for a writer that keeps them apart (the
-// image list puts every image's metadata in one part, probed before a
-// restore, and each image's storage in a part of its own): the metadata --
-// path, flags, kind, raw size, instance, source key -- and the storage.
+// The two halves of image_checkpoint, for a writer that keeps them apart (a
+// machine's description lists every medium's parameters, probed before a
+// restore, and each writable image's storage is its bay's image object's
+// block): the parameters (image_medium_value, as one JSON blob) and the
+// storage.  image_checkpoint and its header are image_medium.c's.
 void image_checkpoint_header(const image_t *image, checkpoint_t *checkpoint);
 void image_checkpoint_storage(const image_t *image, checkpoint_t *checkpoint);
 
@@ -195,39 +253,8 @@ uint64_t disk_size(image_t *disk);
 // GCR floppy, 532 for a ProFile).  disk_read_units moves whole ones.
 uint32_t disk_block_size(image_t *disk);
 
-// Tick all tracked images (drives storage consolidation)
-void image_tick_all(config_t *config);
-
 // Returns the full path+name used to open the image
 const char *image_get_filename(const image_t *image);
-
-// A machine's restored images, handed to the media controllers as a
-// construction argument: each resolves the media it saved by position.
-typedef struct image_list {
-    image_t *const *items;
-    int n;
-} image_list_t;
-
-// What checkpoint_write_image_ref writes for an empty drive.
-#define IMAGE_REF_NONE UINT32_MAX
-
-// Record `img`'s position in the image list a checkpoint is saving (the
-// images part, before any drive refers to it); IMAGE_REF_NONE for an image
-// the list does not hold.
-void image_set_checkpoint_index(image_t *img, uint32_t index);
-
-// Write which image a drive holds (image_ref.c): its position in the
-// checkpoint's image list, or IMAGE_REF_NONE for NULL.
-void checkpoint_write_image_ref(checkpoint_t *cp, const image_t *img);
-
-// Read what checkpoint_write_image_ref wrote and resolve it in `images`.
-// NULL for "no image"; a position the list does not hold logs "<what>: the
-// checkpoint's image N is not among its images" and flags `cp`.  `held` (may
-// be NULL) is set to whether the drive held an image at all.
-image_t *checkpoint_read_image_ref(checkpoint_t *cp, const image_list_t *images, const char *what, bool *held);
-
-// Create an empty disk image file of the specified size (for checkpoint restore)
-int image_create_empty(const char *filename, uint64_t size);
 
 // Write a blank image of `size` zero bytes as UDIF (udif_writer.h): one zero
 // run, a couple of KB whatever the size.  0, or -1 on failure (including an

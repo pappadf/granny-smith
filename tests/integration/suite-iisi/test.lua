@@ -63,8 +63,8 @@ local function row_iisi_701_fd()
     assert(machine.id == "iisi", "iisi-701-fd: machine.id != iisi")
     assert(machine.rom.id == "36b7fb6c", "iisi-701-fd: rom.id != 36b7fb6c")
     assert(machine.ram == 17408, "iisi-701-fd: machine.ram != 17408")
-    assert(machine.screen.width == 640, "iisi-701-fd: screen.width != 640")
-    assert(machine.screen.height == 480, "iisi-701-fd: screen.height != 480")
+    assert(machine.screen.source.width == 640, "iisi-701-fd: screen.width != 640")
+    assert(machine.screen.source.height == 480, "iisi-701-fd: screen.height != 480")
     mac.assert_addr(false)
     mac.report_row("7.0.1", "v8", "fd-boot")
     -- Total row spend, not $spent: with the 200 M pre-run above the wait matches
@@ -80,7 +80,7 @@ local function row_iisi_608_hd()
     machine.scsi.bus.attach_hd(hd_608, 0)
     local spent = mac.wait_match("goldens/iisi-6.0.8-640x480x1-finder.png", 900000000, 20000000)
     assert(machine.ram == 5120, "iisi-608-hd: machine.ram != 5120")
-    assert(machine.screen.width == 640, "iisi-608-hd: screen.width != 640")
+    assert(machine.screen.source.width == 640, "iisi-608-hd: screen.width != 640")
     mac.assert_addr(false)
     mac.report_row("6.0.8", "v8", "hd-boot scsi")
     mac.report_perf("suite-iisi/iisi-608-hd", spent)
@@ -99,7 +99,7 @@ local function row_iisi_71_kbd()
     machine.scheduler.run(60000000)
     mac.wait_stable(900000000)
     assert(machine.ram == 9216, "iisi-71-kbd: machine.ram != 9216")
-    assert(machine.screen.width == 640, "iisi-71-kbd: screen.width != 640")
+    assert(machine.screen.source.width == 640, "iisi-71-kbd: screen.width != 640")
     -- golden-collision-ok: iisi-7.1-640x480x1-desktop.png iisi-7.0.1-640x480x1-finder.png
     -- - System_7_0_1.image and the 7.1 Disk Tools disk are both volumes named
     -- "Disk Tools", so at 640x480x1 the two Finders draw an identical desktop
@@ -150,7 +150,7 @@ local function row_iisi_75_hd()
     machine.scheduler.run(300000000)
     mac.wait_stable(1500000000)
     assert(machine.id == "iisi", "iisi-75-hd: machine.id != iisi")
-    assert(machine.screen.width == 640, "iisi-75-hd: screen.width != 640")
+    assert(machine.screen.source.width == 640, "iisi-75-hd: screen.width != 640")
     mac.assert_addr(false)
     mac.check_ex("goldens/iisi-7.5-640x480x1-finder.png", 0, 440, 20, 640)
     mac.report_row("7.5", "v8", "hd-boot scsi")
@@ -179,22 +179,22 @@ local function boot_iisi_701_at_depth(spid)
     machine.scheduler.run(300000000)
     mac.wait_stable(900000000)
     assert(machine.rtc.pram.peek(0x70) == spid, F"iisi-701-depths: savedMode rewritten by the ROM (wanted ${spid:02x})")
-    assert(machine.screen.width == 640, "iisi-701-depths: width != 640")
-    assert(machine.screen.height == 480, "iisi-701-depths: height != 480")
+    assert(machine.screen.source.width == 640, "iisi-701-depths: width != 640")
+    assert(machine.screen.source.height == 480, "iisi-701-depths: height != 480")
 end
 local function row_iisi_701_depths()
     boot_iisi_701_at_depth(0x81)
-    assert(machine.screen.depth == 2, F"iisi-701-depths: savedMode $81 gave depth ${machine.screen.depth}, want 2")
+    assert(machine.screen.source.depth == 2, F"iisi-701-depths: savedMode $81 gave depth ${machine.screen.source.depth}, want 2")
     mac.check("goldens/iisi-7.0.1-640x480x2-finder.png")
     mac.report_row("7.0.1", "v8", "fd-boot 2bpp")
 
     boot_iisi_701_at_depth(0x82)
-    assert(machine.screen.depth == 4, F"iisi-701-depths: savedMode $82 gave depth ${machine.screen.depth}, want 4")
+    assert(machine.screen.source.depth == 4, F"iisi-701-depths: savedMode $82 gave depth ${machine.screen.source.depth}, want 4")
     mac.check("goldens/iisi-7.0.1-640x480x4-finder.png")
     mac.report_row("7.0.1", "v8", "fd-boot 4bpp")
 
     boot_iisi_701_at_depth(0x83)
-    assert(machine.screen.depth == 8, F"iisi-701-depths: savedMode $83 gave depth ${machine.screen.depth}, want 8")
+    assert(machine.screen.source.depth == 8, F"iisi-701-depths: savedMode $83 gave depth ${machine.screen.source.depth}, want 8")
     mac.check("goldens/iisi-7.0.1-640x480x8-finder.png")
     mac.report_row("7.0.1", "v8", "fd-boot 8bpp")
     mac.report_perf("suite-iisi/iisi-701-depths", machine.scheduler.instr_count)
@@ -209,8 +209,8 @@ local function row_iisi_12in_rgb()
     assert(machine.nubus.slot[14].card.monitor == "12in_rgb", "iisi-12in-rgb: the built-in port's monitor")
     assert(machine.nubus.slot[14].card.sense == 2, "iisi-12in-rgb: the built-in port's sense code")
     assert(((machine.board.rbv.monp >> 3) & 7) == 2, "iisi-12in-rgb: RvMonP does not latch sense 2")
-    assert(machine.screen.width == 512, "iisi-12in-rgb: screen.width != 512")
-    assert(machine.screen.height == 384, "iisi-12in-rgb: screen.height != 384")
+    assert(machine.screen.source.width == 512, "iisi-12in-rgb: screen.width != 512")
+    assert(machine.screen.source.height == 384, "iisi-12in-rgb: screen.height != 384")
     machine.scheduler.run(150000000)
     -- The "?" disk blinks, so the screen never settles for wait_match's REGEN
     -- path: capture a fixed frame, and match by polling.
@@ -220,7 +220,7 @@ local function row_iisi_12in_rgb()
     else
         mac.wait_match("goldens/iisi-512x384x1-no-disk.png", 400000000, 10000000)
     end
-    assert(machine.screen.height == 384, "iisi-12in-rgb: screen.height != 384 after boot")
+    assert(machine.screen.source.height == 384, "iisi-12in-rgb: screen.height != 384 after boot")
     assert(machine.cpu.mmu.peek(0x106, 2) == 64, "iisi-12in-rgb: ScreenRow != 64")
     mac.report_perf("suite-iisi/iisi-12in-rgb", machine.scheduler.instr_count)
 end
@@ -231,11 +231,11 @@ end
 -- past it: boot to the Finder, save, reboot at a different RAM size, load, and
 -- re-match the pre-save golden.
 --
--- Guards the restore order (machine_part_pmmu): VIA1 is re-driven while the
--- PMMU is still the fresh, disabled one.  Re-driving it after the PMMU restore
--- left the overlay's identity entries for the low pages in the SoA arrays, so
--- the restored guest's low-memory writes (Ticks, the cursor globals) landed in
--- the top of the screen -- the IIci had the fix, the IIsi did not.
+-- Guards the PMMU's restore: a load re-drives nothing, so the overlay's
+-- identity entries for the low pages must not survive in the SoA arrays.
+-- When they did, the restored guest's low-memory writes (Ticks, the cursor
+-- globals) landed in the top of the screen -- the IIci had the fix, the IIsi
+-- did not.
 local function row_iisi_checkpoint()
     machine.boot{model = "iisi", ram = 17408, rom = vars.ROM}
     machine.floppy.drive[0].insert(sys_701)

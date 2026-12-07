@@ -170,12 +170,13 @@ struct asc {
 
     // === Pointers / transient state last (not checkpointed) ===
     scheduler_t *scheduler;
+    sched_event_t ev_fifo_drain; // its event types (scheduler handles)
 
-    // Chipset IRQ sink: the chip model stays chipset-agnostic. GLUE machines
-    // install the VIA2-CB1 adapter via asc_set_via(); RBV machines wire
-    // rbv_set_snd_irq (flag bit 4); OSS routes to its own mask model.
-    void (*irq_fn)(void *ctx, bool active);
-    void *irq_ctx;
+    // The interrupt output (asc_irq: a computed line, irq_active), active
+    // high: the chip model stays chipset-agnostic.  GLUE machines connect it
+    // to VIA2 CB1 (active low); RBV machines to RvIFR bit 4; OSS to its own
+    // mask model.
+    line_t irq;
 
     // Board speaker mix (re-set by the machine after every asc_init)
     asc_mix_t mix;
@@ -214,8 +215,11 @@ static void asc_update_irq(asc_t *asc) {
     if (should_assert == asc->irq_active)
         return; // no change
     asc->irq_active = should_assert;
-    if (asc->irq_fn)
-        asc->irq_fn(asc->irq_ctx, should_assert);
+    line_notify(&asc->irq);
+}
+
+static bool irq_level(void *drv) {
+    return ((asc_t *)drv)->irq_active;
 }
 
 // Resets both FIFO channels to empty state (triggered by fifo_control bit 7 toggle)
@@ -400,14 +404,14 @@ static void asc_schedule_fifo_drain(asc_t *asc) {
         asc->period_frac -= rate;
         period++;
     }
-    scheduler_new_cpu_event(asc->scheduler, &asc_fifo_drain_callback, asc, 0, 0, period);
+    scheduler_new_cpu_event(asc->scheduler, asc->ev_fifo_drain, 0, 0, period);
 }
 
 // Cancels any pending FIFO drain event
 static void asc_cancel_fifo_drain(asc_t *asc) {
     if (!asc->scheduler)
         return;
-    remove_event(asc->scheduler, &asc_fifo_drain_callback, asc);
+    remove_event(asc->scheduler, asc->ev_fifo_drain);
 }
 
 // Writes one byte to a wavetable phase or increment register (big-endian,
@@ -708,9 +712,8 @@ void asc_power_on(asc_t *asc) {
         asc_schedule_fifo_drain(asc);
     }
     // The interrupt output follows the cleared status.  irq_active was cleared
-    // with the rest, so drive the sink inactive explicitly.
-    if (asc->irq_fn)
-        asc->irq_fn(asc->irq_ctx, false);
+    // with the rest, so tell the receiver explicitly.
+    line_notify(&asc->irq);
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
@@ -723,6 +726,7 @@ asc_t *asc_init(scheduler_t *scheduler) {
     memset(asc, 0, sizeof(asc_t));
 
     asc->scheduler = scheduler;
+    asc->irq = (line_t){.compute = irq_level, .drv = asc}; // unconnected until the board connects it
     asc->mix = ASC_MIX_CH_A; // machines override via asc_set_mix
 
     // Original ASC silicon identifier (SE/30 uses 344S0053)
@@ -734,7 +738,7 @@ asc_t *asc_init(scheduler_t *scheduler) {
 
     // Register the FIFO drain event type for checkpoint save/restore
     if (scheduler)
-        scheduler_new_event_type(scheduler, "asc", asc, "fifo_drain", &asc_fifo_drain_callback);
+        asc->ev_fifo_drain = scheduler_new_event_type(scheduler, asc, "fifo_drain", &asc_fifo_drain_callback);
 
     // No producer event is scheduled here, restore or not.  A fresh chip is
     // off (mode 0).  A restored running chip already has its pending
@@ -824,29 +828,9 @@ void asc_checkpoint(asc_t *restrict asc, checkpoint_t *checkpoint) {
 // Wiring
 // ============================================================================
 
-// Connects the ASC interrupt output to VIA2 CB1 for interrupt delivery.
-// The IRQ output is active-low and idles HIGH at power-on; drive CB1 to its
-// idle state immediately so the VIA's edge detector has a known reference
-// edge before the first asc_update_irq() asserts the line LOW.  Without this,
-// the first overflow (e.g. MacTest sub-test 3 phase 1) calls
-// via_input_c(.., false) on a CB1 line that was zero-initialised to LOW —
-// no edge is observed and IFR_CB1 never latches.
-// Adapts the generic IRQ output to a VIA2 CB1 line (active-low)
-static void asc_via_cb1_adapter(void *ctx, bool active) {
-    via_input_c((via_t *)ctx, /*port B*/ 1, /*c index 0 = CB1*/ 0, !active);
-}
-
-void asc_set_via(asc_t *asc, via_t *via) {
-    asc_set_irq_handler(asc, via ? asc_via_cb1_adapter : NULL, via);
-    if (via)
-        via_input_c(via, /*port B*/ 1, /*c index 0 = CB1*/ 0, /*idle HIGH*/ true);
-}
-
-// Installs the chipset-specific interrupt sink (see the struct field docs).
-// `fn` receives the logical IRQ level: true = interrupt asserted.
-void asc_set_irq_handler(asc_t *asc, void (*fn)(void *ctx, bool active), void *ctx) {
-    asc->irq_fn = fn;
-    asc->irq_ctx = ctx;
+// The interrupt output (see the header).
+line_t *asc_irq(asc_t *asc) {
+    return &asc->irq;
 }
 
 // Selects the board's speaker mix (SE/30 sums L+R; IIx/IIcx take left).
@@ -861,10 +845,7 @@ void asc_set_version(asc_t *asc, uint8_t version) {
 
 void asc_set_fifo_only(asc_t *asc) {
     asc->fifo_only = true;
-    if (asc->mode != MODE_FIFO) {
-        asc->mode = MODE_FIFO;
-        asc_schedule_fifo_drain(asc);
-    }
+    asc->mode = MODE_FIFO; // running from power-on (asc_power_on)
 }
 
 // ============================================================================
@@ -937,7 +918,18 @@ static const member_t asc_detail_members[] = {
      .attr = {.type = VK_BOOL, .get = asc_attr_fifo_armed_b, .set = NULL}   },
 };
 
+// The FIFOs' drain (saved)
+static const event_decl_t asc_events[] = {
+    {"fifo_drain", true },
+    {NULL,         false}
+};
+
+void asc_made(struct object_emit *e) {
+    object_emit_child(e, "asc", &asc_detail_class, NULL);
+}
+
 static const class_desc_t asc_detail_class = {
+    .events = asc_events,
     .name = "asc_registers",
     .members = asc_detail_members,
     .n_members = sizeof asc_detail_members / sizeof asc_detail_members[0],

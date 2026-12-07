@@ -149,8 +149,11 @@ the data bytes to it. Only the two Philips slaves (`$8A`/`$8B` DMSD,
 `$B8`/`$B9` VDC) are on the bus — anything else gets an error packet and a
 warning, since the firmware's behavior for other addresses was never analysed.
 The chips themselves are [vdc.md](../../machines/av/vdc.md); the AV family puts
-them on the bus through `cuda_attach_i2c_targets` (`av_vdc_attach_cuda`), so
-the model includes no family header.
+them on the bus through `cuda_connect_i2c` (`av_vdc_connect`), so
+the model includes no family header.  The bus is one typed interface
+(`cuda_i2c_ops_t`: a read that returns a count or -1, a write that returns
+whether a slave answered) that the board connects; unconnected, every slave
+NAKs.
 
 The same model serves the Power Macs' Cuda. There the bus carries what the
 board attaches: TNT's Control pixel-clock synthesiser (`$50`, write-only),

@@ -37,40 +37,26 @@
 
 #include "rtc.h"
 
+#include "stub_event_type.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-// The RTC drives VIA1 for its one-second interrupt (CA2) and the transceiver
-// handshake.  This suite constructs the chip with no VIA (rtc_set_via is never
-// called), so these are never reached with a live object — they exist only to
-// satisfy the link.  Keeping them here rather than linking the real via.c
-// keeps the suite's surface to the one module under test.
-void via_input(struct via *via, int port, int pin, bool value);
-void via_input_c(struct via *via, int port, int c, bool value);
-
-void via_input(struct via *via, int port, int pin, bool value) {
-    (void)via;
-    (void)port;
-    (void)pin;
-    (void)value;
-}
-
-void via_input_c(struct via *via, int port, int c, bool value) {
-    (void)via;
-    (void)port;
-    (void)c;
-    (void)value;
-}
+// The RTC's data pin and 1 Hz output are lines and pulses (rtc_data,
+// rtc_one_hz); this suite leaves them unconnected, a no-op.
 
 // Likewise the scheduler: rtc_init arms a one-second tick and rtc_delete
 // forgets its source.  This suite drives the serial interface directly and
 // never advances time, so the events are inert.  Stubbed here rather than via
 // support/stub_system.c, which pulls in the display/framebuffer harness this
 // suite has no use for.
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict scheduler, event_callback_t callback, void *source,
-                                    uint64_t data, uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict scheduler, sched_event_t ev_, uint64_t data,
+                                    uint64_t cycles, uint64_t ns, bool periodic) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)periodic;
     (void)scheduler;
     (void)callback;
@@ -81,13 +67,19 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict scheduler, event_
     return NULL;
 }
 
-void scheduler_new_event_type(struct scheduler *restrict scheduler, const char *source_name, void *source,
-                              const char *event_name, event_callback_t callback) {
+sched_event_t scheduler_new_event_type(struct scheduler *restrict scheduler, void *source, const char *event_name,
+                                       event_callback_t callback) {
     (void)scheduler;
-    (void)source_name;
     (void)source;
     (void)event_name;
     (void)callback;
+    return stub_event_type(source, event_name, callback);
+}
+
+bool has_event(struct scheduler *restrict scheduler, sched_event_t ev) {
+    (void)scheduler;
+    (void)ev;
+    return false;
 }
 
 void scheduler_forget_source(struct scheduler *restrict scheduler, void *source) {
@@ -157,7 +149,7 @@ static void set_protect(rtc_t *rtc, bool on) {
 
 // The headline: the same physical byte, reached both ways, obeys the same law.
 static void test_protect_covers_both_windows(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL);
+    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
     CHECK(rtc != NULL, "rtc_init returned NULL");
     if (!rtc)
         return;
@@ -193,7 +185,7 @@ static void test_protect_covers_both_windows(void) {
 // 8 sectors x 32 bytes: walk one address in each sector and confirm it lands
 // where the decode says, with no aliasing between sectors.
 static void test_extended_address_decode(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL);
+    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
     if (!rtc)
         return;
     set_protect(rtc, false);
@@ -217,7 +209,7 @@ static void test_extended_address_decode(void) {
 // The extended layout leaves $0C..$0F free for the XPRAM 'NuMc' signature,
 // which is the whole point of the split.
 static void test_legacy_group_mapping(void) {
-    rtc_t *ext = rtc_init(NULL, true, NULL);
+    rtc_t *ext = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
     if (!ext)
         return;
     set_protect(ext, false);
@@ -233,7 +225,7 @@ static void test_legacy_group_mapping(void) {
         CHECK(rtc_pram_read(ext, a) == 0x00, "extended chip: legacy write touched $%02X (the 'NuMc' slot)", a);
     rtc_delete(ext);
 
-    rtc_t *legacy = rtc_init(NULL, false, NULL);
+    rtc_t *legacy = rtc_init(NULL, false, NULL, rtc_host_local_seconds());
     if (!legacy)
         return;
     set_protect(legacy, false);
@@ -263,7 +255,7 @@ static void test_legacy_group_mapping(void) {
 // It runs first: reintroducing the defect aborts here, at rtc.c's invariant,
 // before the rest of the suite has run.
 static void test_fresh_chip_accepts_a_command(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL);
+    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
     CHECK(rtc != NULL, "rtc_init returned NULL");
     if (!rtc)
         return;
@@ -285,7 +277,7 @@ static void test_fresh_chip_accepts_a_command(void) {
 // deliberate policy choice (a test that protects PRAM should see writes
 // refused), which is separate from the chip law above.
 static void test_host_path_honours_protect(void) {
-    rtc_t *rtc = rtc_init(NULL, true, NULL);
+    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
     if (!rtc)
         return;
 
@@ -306,7 +298,7 @@ static void test_host_path_honours_protect(void) {
 static void test_construction_defaults(void) {
     static const uint8_t tbl[PRAM_STARTMGR_LEN] = {0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xDF};
     const pram_defaults_t d = {.xpram_token = 0x4E754D63u, .startmgr = tbl, .mmflags = 0x05, .mmflags_booted = 0x20};
-    rtc_t *rtc = rtc_init(NULL, true, &d);
+    rtc_t *rtc = rtc_init(NULL, true, &d, rtc_host_local_seconds());
     if (!rtc)
         return;
     CHECK(rtc_pram_read(rtc, 0x0C) == 'N' && rtc_pram_read(rtc, 0x0F) == 'c', "XPRAM token not stamped");
@@ -318,14 +310,14 @@ static void test_construction_defaults(void) {
     rtc_delete(rtc);
 
     // No defaults: all zero (the Open Firmware machines).
-    rtc = rtc_init(NULL, true, NULL);
+    rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
     if (!rtc)
         return;
     CHECK(rtc_pram_read(rtc, 0x0C) == 0 && rtc_pram_read(rtc, 0x01) == 0, "PRAM not zero without defaults");
     rtc_delete(rtc);
 }
 
-// A fresh chip holds the host's LOCAL time (#351): the Mac RTC counts local
+// A chip seeded from the host holds the host's LOCAL time (#351): the Mac RTC counts local
 // seconds since 1904, so a seed from UTC put the guest's clock hours off.
 // Fixed POSIX zones (no DST) make the expected offset exact; the seed and the
 // bracketing time() calls may straddle a second, hence the [before, after].
@@ -333,7 +325,7 @@ static void check_seed_in_zone(const char *tz, int64_t offset) {
     setenv("TZ", tz, 1);
     tzset();
     int64_t before = (int64_t)time(NULL);
-    rtc_t *rtc = rtc_init(NULL, true, NULL);
+    rtc_t *rtc = rtc_init(NULL, true, NULL, rtc_host_local_seconds());
     int64_t after = (int64_t)time(NULL);
     if (!rtc)
         return;

@@ -8,7 +8,7 @@
 #define SYSTEM_H
 
 // === Includes ===
-#include "machine_build_opts.h"
+#include "machine_params.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -17,8 +17,9 @@
 #include "debug.h"
 #include "drive_activity.h"
 #include "image.h"
+#include "image_kind.h"
 #include "keyboard.h"
-#include "machine_profile.h" // enum media_bus, media_slot_t
+#include "machine_profile.h" // media_slot_t
 #include "platform.h"
 #include "scheduler.h"
 #include "status.h"
@@ -67,31 +68,25 @@ typedef struct hw_profile hw_profile_t;
 struct config;
 typedef struct config config_t;
 
-// Config field accessors (opaque handle access)
-// The machine's tracked disk images: slot `index` (NULL when out of range),
-// how many slots are in use, and the most a machine tracks.
-image_t *config_get_image(const config_t *cfg, int index);
-int config_get_n_images(const config_t *cfg);
-int config_max_images(void);
-// The tracked images as a list (image_list_t) for a media controller's
-// construction argument -- the controllers a restore builds resolve their
-// saved media in it.  Lives as long as cfg and follows later additions;
-// NULL for a NULL cfg.
-const image_list_t *config_images(config_t *cfg);
-void config_add_image(config_t *cfg, image_t *image);
-// Close a tracked image a drive no longer holds (an ejected floppy) and free
-// its slot; an image the table does not hold is left alone.
-void config_release_image(config_t *cfg, image_t *image);
-// Standard substrate implementation of media attach (cfg->floppy +
-// cfg->scsi); Mac substrates bind it into their vtables, the Lisa provides
-// its own.  See machine_profile.h media_slot_t.
+struct scsi;
+
+// The running machine's floppy module (its IWM, SWIM, SWIM III or New Age),
+// found by role; NULL on a machine with none or with its own (the Lisa's FDC).
+struct floppy;
+struct floppy *system_floppy(void);
+
+// Open `path` as a medium of `kind` (IMAGE_KIND_HD, _CD or _PROFILE) for a
+// bay and fill in `slot`: the image handle plus, for a SCSI or ATAPI target,
+// the identity the device presents -- a hard disk as the closest catalog
+// drive over a base+delta image (wrapped when it is a bare volume), a CD-ROM
+// read-only at 2048-byte blocks in the profile's drive, a ProFile at its
+// 532-byte block.  slot->unit is left 0 for the caller.  False (and says
+// why) when the file cannot be opened.
 struct media_slot;
-int system_media_attach_std(config_t *cfg, const struct media_slot *slot);
-// One SCSI bus's worth of the same, for a machine with more than one.
+bool system_media_open(image_kind_t kind, const char *path, struct media_slot *slot);
+// Attach one opened medium to a SCSI bus at slot->unit.  0 attached (the
+// bus owns the handle); <0 refused (the caller closes it).
 int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const struct media_slot *slot);
-// The SCSI bus of the PCI slot card a MEDIA_BUS_CARD unit (slot * 8 + id)
-// names, or NULL when that slot holds no card with a bus.
-struct scsi *system_card_scsi_bus(config_t *cfg, int unit);
 
 // === Generic Machine Lifecycle ===
 
@@ -106,14 +101,20 @@ void system_set_default_share(const char *path);
 
 // Create an emulator instance for the given machine profile.
 // If checkpoint is non-NULL, device state is restored from that checkpoint.
-// Returns the new config handle, NOT yet the active machine: construction
-// touches nothing outside it (the active-machine pointer, the object root,
-// the machine label).  system_install makes it the active machine.  A boot or
-// a load destroys the running machine first (system_replace_begin): there is
-// one machine at a time.  `opts` carries the construction arguments (see
-// machine_build_opts.h); machine_boot_apply and the checkpoint restore both
-// fill it.
-config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t *opts, checkpoint_t *checkpoint);
+// There is one machine at a time: a boot or a load destroys the running
+// machine first (system_replace_begin), and the new one is built in place as
+// the running machine.  Returns it, or NULL -- with nothing left of it, and
+// no machine -- when it could not be built.  system_install then announces
+// it.  `desc` is the machine's description (description.h, machine_params.h),
+// which the machine takes (freed with it, or here on a failure); `res` the
+// bytes it names by content, which the build copies.  machine_boot_apply's
+// resolver and the checkpoint restore's both produce them.
+config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const machine_resources_t *res,
+                        checkpoint_t *checkpoint);
+
+// Name `rom` by its content in the description's root (`rom`: its content
+// id, size, CRC-64, checksum id, and the file(s) it came from as a hint).
+void system_describe_rom(machine_desc_t *d, const rom_image_t *rom);
 
 // Replacing the machine: announce machine_replacing, stop the running
 // machine and destroy it (no-op with none).  Called once everything that can
@@ -124,10 +125,9 @@ void system_replace_begin(void);
 // and emits machine_shut_down.
 void system_replace_failed(void);
 
-// Make a constructed machine the active one -- the active-machine pointer,
-// the object root, the machine label, the machine_booted event.  There must
-// be no active machine (system_replace_begin).  `restored`: the machine came
-// from a checkpoint.  `pacing`: the host's pacing setting, which the machine
+// Announce the machine system_create built -- the machine label, the
+// subsystems' per-machine nodes, the AppleTalk cable, the machine_booted
+// event.  `restored`: the machine came from a checkpoint.  `pacing`: the host's pacing setting, which the machine
 // runs under from its first frame.
 struct host_pacing;
 void system_install(config_t *cfg, bool restored, const struct host_pacing *pacing);
@@ -141,14 +141,14 @@ void system_destroy(config_t *config);
 // False when no machine is active.
 bool system_shut_down(void);
 
-// Pulse the machine's vertical-blanking line: the scheduler's per-frame tick,
-// dispatched to the substrate's trigger_vbl (defined in machines/machine.c).
-void trigger_vbl(config_t *restrict config);
-
 // Save current machine state to a checkpoint file.
 // STATUS_OK on success; STATUS_E_NOENT with no machine, STATUS_E_IO when the
 // file cannot be opened, written or finished.
 status_t system_checkpoint(const char *filename, checkpoint_kind_t kind);
+// Whether the machine was running when the last restored checkpoint was
+// saved (the file's annotation, not machine state; a restored machine is
+// stopped and its caller decides).
+bool system_checkpoint_loaded_was_running(void);
 
 // Command handlers for checkpoint operations
 // Checkpoint load / probe.  These replace the retired
@@ -185,15 +185,12 @@ void system_machine_reset(void);
 // survive for the hardware's own reason: nothing destroyed them.
 void system_machine_power_cycle(void);
 
-// Level 1 -- the bus /RESET line asserted by the 68k RESET instruction: reset
-// the external peripheral chips (SCSI, NuBus cards) to power-on state,
-// leaving the CPU core (registers / caches / MMU) untouched.  Called from
-// OP_RESET; the boot ROM relies on this during a warm restart.
+// Level 1 -- the bus /RESET line asserted by the 68k RESET instruction: each
+// object of the machine's tree on the net reset by its own lifecycle
+// (object_life_t.reset), leaving the CPU core (registers / caches / MMU)
+// untouched.  Called from OP_RESET; the boot ROM relies on this during a warm
+// restart.
 void system_reset_devices(void);
-
-// The devices every Macintosh board wires to /RESET.  A family's bus_reset
-// calls this, then resets its own chipset.
-void system_reset_common_devices(struct config *cfg);
 
 // Accessors for the ACTIVE machine's subsystems.  Naming convention: an
 // accessor is the bare noun (system_scheduler, system_cpu, system_display),
@@ -235,12 +232,10 @@ struct scheduler *system_running_scheduler(void);
 // counters, for the drive-activity lights (storage/drive_activity.h).
 void system_drive_io_counts(uint64_t reads[DRIVE_KIND_COUNT], uint64_t writes[DRIVE_KIND_COUNT]);
 
-// Host-input dispatch through the machine's substrate (a Mac's ADB or M0110A,
-// the Lisa's COPS).  Each returns 0 when the machine took the request and -1
-// when it refused it (a key its keyboard has not got, a bad mouse mode) or no
-// machine is running.
-// `adb_code` is an ADB raw keycode (0x00-0x7F) -- the model's universal
-// key identity, see machine_profile.h.  Resolve names with
+// Host-input dispatch to what carries it on the machine (a Mac's ADB or
+// M0110A by their roles, the Lisa's COPS as its input controller).  Each returns 0 when the machine took the request
+// and -1 when it refused it (a key its keyboard has not got, a bad mouse mode) or no machine is running. `adb_code` is
+// an ADB raw keycode (0x00-0x7F) -- the model's universal key identity, see machine_profile.h.  Resolve names with
 // host_keymap_name_to_adb (host_keys.h) before calling.
 int system_input_key(int adb_code, bool down);
 // This machine's own keyboard wire byte; -1 if the machine has no raw form.
@@ -248,12 +243,6 @@ int system_input_key_raw(uint8_t byte);
 int system_input_mouse_move(int x, int y, const char *mode);
 int system_input_mouse_button(bool down, const char *mode);
 
-// System-level RTC accessor: returns the current RTC object (or NULL)
-rtc_t *system_rtc(void);
-
-// System-level framebuffer accessor: returns pointer to video RAM buffer.
-// Equivalent to system_display()->bits.
-uint8_t *system_framebuffer(void);
 // The active display after its pixels were made current: a card whose
 // frame lives elsewhere (the Voodoo2 under the WebGPU takeover) reads
 // it back first.  Use this, not system_display(), before READING bits.
@@ -270,6 +259,9 @@ typedef struct display display_t;
 // what to re-upload.  Pointer identity is stable across the machine's
 // lifetime; the pointed-to fields are live-mutable.
 display_t *system_display(void);
+// The same for machine `cfg` (NULL: none), and with its pixels made current.
+display_t *system_display_of(config_t *cfg);
+display_t *system_display_synced_of(config_t *cfg);
 
 // Check if emulator is initialized and running
 bool system_is_initialized(void);
@@ -284,17 +276,12 @@ bool system_cpu_is_ppc(void);
 // registers it as a SCSI device and prints the "Attaching CD-ROM" line.  The
 // bus is explicit because a machine can have more than one -- the Apple
 // Network Servers' two fast/wide 53C825A channels, where
-// `machine.scsi2.attach_cdrom` lands on the second.  NULL bus: refused (no
-// SCSI).
+// `machine.board.pci_bridge[0].scsi[1].bus.attach_cdrom` lands on the second.
+// NULL bus: refused (no SCSI).
 bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, const char *filename, int scsi_id);
 // Attach a writable SCSI hard disk image (base + delta) on `bus` at `scsi_id`,
 // presented as the closest catalog drive.  NULL bus: refused (no SCSI).
 bool system_attach_scsi_hd(struct config *restrict config, struct scsi *bus, const char *filename, int scsi_id);
-
-// Whether a disk is in floppy drive `drive` (routes through the machine
-// substrate's fd_present hook — Mac IWM/SWIM or the Lisa FDC).  Used by the
-// platform tick to push drive-present changes to the UI.
-bool system_fd_present(int drive);
 
 // Typed object-model entry points for disk operations. The typed
 // methods (floppy.drives[N].insert, scsi.attach_hd)
@@ -304,8 +291,14 @@ bool system_fd_present(int drive);
 // INFO flag); 0 and 1 are the user's explicit choice and override it.
 #define FD_WRITABLE_DEFAULT (-1)
 int system_fd_insert(const char *path, int drive, int writable);
-int system_hd_attach(const char *path, int scsi_id);
 int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id);
+
+// A bus's run-time attach_hd / attach_cdrom configured a device in the bay
+// at canonical path `bay`, taking media of `type` (STORAGE_DEV_*): the
+// description gains that bay (machine_params.h), so it stays when the
+// medium is ejected and a checkpoint rebuilds it.  A bay the description
+// already has is left as it is.  False when the description is full.
+bool system_storage_add_bay(struct config *cfg, const char *bay, unsigned type);
 
 // The quick save's publish ended (emulator thread, from checkpoint.c): the
 // checkpoint_saved event goes out here.

@@ -10,14 +10,13 @@
 // === Includes ===
 #include "checkpoint.h"
 #include "common.h"
+#include "line.h"
 #include "scheduler.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 
 // === Forward Declarations ===
-struct via;
-typedef struct via via_t;
 
 // === Type Definitions ===
 struct rtc;
@@ -112,7 +111,15 @@ void pram_defaults_apply(uint8_t pram[256], const pram_defaults_t *d);
 // `defaults` is the PRAM the machine powers up with (NULL: all zero -- the
 // Open Firmware machines, whose Mac OS keeps its PRAM in their NVRAM
 // instead, of_nvram.h); a checkpoint restores over it.
-rtc_t *rtc_init(struct scheduler *scheduler, bool extended, const pram_defaults_t *defaults);
+// `seconds` is the clock's power-on value, a parameter: the description's
+// `clock`, which the resolver took from the host (rtc_host_local_seconds).
+rtc_t *rtc_init(struct scheduler *scheduler, bool extended, const pram_defaults_t *defaults, uint32_t seconds);
+
+// The host's current local time as Mac seconds: what a resolver seeds a new
+// machine's clock with.  The Mac RTC holds local time, not UTC: the OS shows
+// the counter as-is and keeps the zone separately (the Map control panel's
+// offset in extended PRAM).
+uint32_t rtc_host_local_seconds(void);
 // Load a saved RTC over one as built (rtc_checkpoint's block).
 void rtc_load(rtc_t *rtc, checkpoint_t *checkpoint);
 
@@ -124,7 +131,28 @@ void rtc_checkpoint(rtc_t *restrict rtc, checkpoint_t *checkpoint);
 
 void rtc_input(rtc_t *restrict rtc, bool disable, bool clock, bool data);
 
-void rtc_set_via(rtc_t *restrict rtc, via_t *via);
+// The clock and parameter RAM as a companion microcontroller keeps them
+// (Egret, Cuda): an interface; rtc_store_ops is the RTC's own, its peer the
+// rtc_t.  A holder's unconnected default (its own table) reads zero and
+// drops writes.
+typedef struct rtc_store_ops {
+    uint32_t (*get_seconds)(void *peer);
+    void (*set_seconds)(void *peer, uint32_t mac_seconds);
+    uint8_t (*pram_read)(void *peer, uint8_t addr);
+    void (*pram_write)(void *peer, uint8_t addr, uint8_t value);
+} rtc_store_ops_t;
+typedef struct rtc_store {
+    const rtc_store_ops_t *ops;
+    void *peer;
+} rtc_store_t;
+extern const rtc_store_ops_t rtc_store_ops;
+
+// The RTC's outputs, connected by the board: the serial data pin it drives
+// (VIA1 PB0 on the transceiver-RTC machines; every bit it shifts out is
+// driven, rtc_deselect releases it high) and its 1 Hz output (one pulse a
+// second; VIA1 CA2 there).  Unconnected on the Egret and Cuda machines.
+line_t *rtc_data(rtc_t *rtc);
+pulse_t *rtc_one_hz(rtc_t *rtc);
 
 // /CE went high without a clock edge: the VIA driving it was reset, so the
 // line floats to its pull-up.  The serial interface drops whatever transfer
@@ -161,16 +189,30 @@ bool rtc_pram_write(rtc_t *rtc, uint8_t addr, uint8_t value);
 // not gate it; the clock counter is not touched.
 void rtc_pram_reset(rtc_t *rtc);
 
-// The RTC's node in the machine's tree (its checkpoint part is keyed by
-// the node's path, machine_part_object).
+// The RTC's node in the machine's tree (its checkpoint block is keyed by
+// the node's path, checkpoint_blocks.h).
 struct object *rtc_object(rtc_t *self);
 
+// What a configuration writes into parameter memory when the machine is built
+// (config_seed.h): each byte becomes (byte & keep) | set over the factory
+// defaults.  A construction parameter, so non-volatile state is set by
+// construct from the description: a load replaces it, and a power cycle or a
+// reset never sees it.
+typedef struct rtc_pram_seed {
+    uint8_t keep[256];
+    uint8_t set[256];
+} rtc_pram_seed_t;
+
 // The RTC as the build engine makes it (machine_build.h): extended (the
-// 256-byte PRAM) or not, and its factory defaults.  Its VIA is connected by
-// the board (rtc_set_via).
+// 256-byte PRAM) or not, its factory defaults and, when `seeded`, the
+// configuration's records over them.  The board connects its outputs
+// (rtc_data, rtc_one_hz).
 typedef struct rtc_params {
     bool extended;
     const pram_defaults_t *defaults;
+    bool seeded;
+    rtc_pram_seed_t seed;
+    uint32_t seconds; // the clock's power-on value (the description's `clock`)
 } rtc_params_t;
 struct class_desc;
 extern const struct class_desc rtc_class;

@@ -45,10 +45,6 @@
 LOG_USE_CATEGORY_NAME("image")
 
 // ============================================================================
-// Format detection
-// ============================================================================
-
-// ============================================================================
 // Image lifecycle
 // ============================================================================
 
@@ -567,7 +563,6 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
     }
 
     image->filename = gs_strdup(name);
-    image->checkpoint_index = IMAGE_REF_NONE;
     image->source_key = gs_strdup(source_key(data));
     // The capture behind the sector view, kept for the GCR read path.
     image->capture_src = source_retain(u.capture);
@@ -591,8 +586,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
         // A read-only mount's delta+journal are ghosts in the scratch root,
         // so they never land beside the media (a NULL path is caught below),
         // and lazy: nothing writes to a read-only image (disk_write_data
-        // refuses), so a probe or a mount never creates them.  Only a
-        // consolidated checkpoint's restore over a missing base does.
+        // refuses), so a probe or a mount never creates them.
         ghost_paths(image);
     }
     if (image->instance_path) {
@@ -757,7 +751,6 @@ image_t *image_create_blank(uint64_t block_count, image_geometry_t geom, const c
     if (!image)
         return NULL;
     image->filename = NULL; // no backing base file: unwritten blocks read as zeros
-    image->checkpoint_index = IMAGE_REF_NONE;
     image->raw_size = block_count * STORAGE_BLOCK_SIZE; // the data bytes
     image->block_size = block_size;
     image->tag_bytes = geom.tag_bytes;
@@ -1420,26 +1413,6 @@ int image_export_to(image_t *image, const char *dest_path) {
 // Image creation
 // ============================================================================
 
-int image_create_empty(const char *filename, uint64_t size) {
-    if (!filename || !*filename || size == 0)
-        return -1;
-    mkdir_parents(filename);
-    FILE *f = fopen(filename, "wb");
-    if (!f)
-        return -1;
-    // Use ftruncate to extend the file — POSIX guarantees the new bytes read
-    // as zero. Skips the 40 000+ iteration chunked-fwrite loop a 160 MB HD
-    // would otherwise take.
-    int fd = fileno(f);
-    if (fd < 0 || ftruncate(fd, (off_t)size) != 0) {
-        fclose(f);
-        remove(filename);
-        return -1;
-    }
-    fclose(f);
-    return 0;
-}
-
 int image_create_empty_udif(const char *filename, uint64_t size) {
     if (!filename || !*filename || size == 0)
         return -1;
@@ -1466,77 +1439,71 @@ int image_create_zeros(const char *filename, uint64_t bytes) {
 }
 
 // ============================================================================
-// Tracking / module lifecycle
+// Identity
 // ============================================================================
-
-void image_tick_all(config_t *config) {
-    if (!config)
-        return;
-    int n = config_get_n_images(config);
-    for (int i = 0; i < n; ++i) {
-        image_t *img = config_get_image(config, i);
-        if (!img || !img->storage)
-            continue;
-        storage_tick(img->storage);
-    }
-}
 
 const char *image_get_filename(const image_t *image) {
     return image ? image->filename : NULL;
 }
 
 // ============================================================================
-// Checkpointing
+// The medium's parameters
 // ============================================================================
 
-void image_checkpoint(const image_t *image, checkpoint_t *checkpoint) {
-    image_checkpoint_header(image, checkpoint);
-    image_checkpoint_storage(image, checkpoint);
+void image_medium_clear(image_medium_t *m) {
+    if (!m)
+        return;
+    free(m->name);
+    free(m->key);
+    free(m->instance);
+    memset(m, 0, sizeof *m);
 }
 
-void image_describe(const image_t *image, image_description_t *out) {
+// strdup of a string that may be NULL; *ok goes false when it cannot be.
+static char *dup_or_null(const char *s, bool *ok) {
+    if (!s)
+        return NULL;
+    char *d = gs_strdup(s);
+    if (!d)
+        *ok = false;
+    return d;
+}
+
+bool image_medium_of(const image_t *image, image_medium_t *out) {
     memset(out, 0, sizeof *out);
     if (!image)
-        return;
-    out->filename = image->filename;
-    // Bit 0: writable.  Bit 1: wrapped by the bare-volume wrapper — the
-    // restore re-wraps rather than trusting the file to say so (the prefix
-    // is never in the file).  raw_size is the storage's own size, which is
-    // what the restore's geometry check and base materialisation expect.
-    out->flags = (uint8_t)((image->writable ? IMAGE_CKPT_WRITABLE : 0) | (image->wrap_prefix ? IMAGE_CKPT_WRAPPED : 0));
-    // The kind the drive presents it as: the restore reopens it as the same
-    // (a ProFile at its 532-byte block, a CD read-only).
+        return false;
+    bool ok = true;
+    out->name = dup_or_null(image->filename, &ok);
+    // The base's source: a restore that reuses it checks it is still the
+    // same bytes.  A blank has none; one a consolidated restore rebuilt
+    // without its file keeps the key of the source it continues, its delta
+    // the whole disk.
+    out->key = dup_or_null(image->source_key, &ok);
+    out->whole = image->whole_in_delta;
     out->kind = (uint8_t)image->kind;
-    out->raw_size = (uint64_t)(image->wrap_prefix ? image->wrap_storage_size : image->raw_size);
-    // The instance, so a restore reopens the same delta files; none for a
-    // read-only or ghost mount.
-    out->instance = (image->writable && image->instance_path) ? image->instance_path : "";
-    // The key of the source the path opened: a restore that reuses the base
-    // checks it is still the same bytes.
-    out->source_key = image->source_key;
+    out->writable = image->writable;
+    // The geometry: the storage's own (a wrapper's prefix is not stored), so
+    // the image can be built again with no base at all.
+    out->sectors = (image->wrap_prefix ? image->wrap_storage_size : image->raw_size) / STORAGE_BLOCK_SIZE;
+    out->tag_bytes = image->tag_bytes;
+    out->units_in_file = image->units_in_file;
+    // The wrapper as the attach built it: a restore wraps the disk the same
+    // way without sniffing it (the prefix is never in the file).
+    if (image->wrap_prefix)
+        out->wrap = image->wrap_params;
+    // The instance, so a restore reopens the same delta files: a writable
+    // image's, or a read-only one's that is the disk itself (rebuilt with no
+    // base); none for a read-only base's ghost scratch.
+    if (image->instance_path && !image->ghost_instance)
+        out->instance = dup_or_null(image->instance_path, &ok);
+    out->generation = storage_generation(image->storage);
     // Two captures can share a size and a time stamp; a quick restore's probe
     // refuses another one before anything is torn down.
     out->capture_crc = image_capture_crc(image_capture((image_t *)image));
-}
-
-void image_checkpoint_header(const image_t *image, checkpoint_t *checkpoint) {
-    if (!image || !checkpoint)
-        return;
-    image_description_t d;
-    image_describe(image, &d);
-    checkpoint_write_string(checkpoint, d.filename);
-    system_write_checkpoint_data(checkpoint, &d.flags, sizeof(d.flags));
-    system_write_checkpoint_data(checkpoint, &d.kind, sizeof(d.kind));
-    system_write_checkpoint_data(checkpoint, &d.raw_size, sizeof(d.raw_size));
-    // Written here rather than through checkpoint_write_string: the path names
-    // this run's own storage cache, and the checkpoint decoders skip it as host
-    // bookkeeping by its writer's file.
-    uint32_t instance_len = *d.instance ? (uint32_t)(strlen(d.instance) + 1) : 0;
-    system_write_checkpoint_data(checkpoint, &instance_len, sizeof(instance_len));
-    if (instance_len)
-        system_write_checkpoint_data(checkpoint, d.instance, instance_len);
-    checkpoint_write_string(checkpoint, d.source_key);
-    system_write_checkpoint_data(checkpoint, &d.capture_crc, sizeof(d.capture_crc));
+    if (!ok)
+        image_medium_clear(out);
+    return ok;
 }
 
 void image_checkpoint_storage(const image_t *image, checkpoint_t *checkpoint) {

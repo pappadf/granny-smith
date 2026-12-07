@@ -9,6 +9,7 @@
 // API and the fast-path aliases.
 
 #include "memory_class.h"
+#include "description.h"
 
 #include "addr_format.h"
 #include "cpu.h"
@@ -245,6 +246,25 @@ static const arg_decl_t mem_translate_args[] = {
     {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "logical guest address"},
 };
 
+// `memory.decode_dump(path)` -- write what every physical page decodes to
+// (memory_decode_dump), for comparing two builds' decode of one machine.
+static DEF_METHOD(method_mem_decode_dump) {
+    memory_map_t *mem = (memory_map_t *)object_data(self);
+    const char *path = argv[0].s;
+    if (!path || !*path)
+        return val_err("memory.decode_dump: a file path is required");
+    FILE *f = fopen(path, "w");
+    if (!f)
+        return val_err("memory.decode_dump: cannot write '%s'", path);
+    memory_decode_dump(mem, f);
+    fclose(f);
+    return val_bool(true);
+}
+
+static const arg_decl_t mem_decode_dump_args[] = {
+    {.name = "path", .kind = VK_STRING, .doc = "file the dump is written to"},
+};
+
 static DEF_GETTER(attr_mem_slowpath_count) {
     return val_uint(8, g_mem_slowpath_count);
 }
@@ -301,6 +321,16 @@ static const member_t memory_members[] = {
                 .nargs = 1,
                 .result = VK_STRING,
                 .fn = method_mem_translate}},
+    {.kind = MK_METHOD,
+     .name = "decode_dump",
+     .flags = M_CAT_ADVANCED,
+     .examples = EXAMPLES("machine.memory.decode_dump /tmp/decode.txt"),
+     .doc = "Write what every physical page decodes to, as text two builds can compare",
+     .method = {.result_doc = "true once the file is written",
+                .args = mem_decode_dump_args,
+                .nargs = 1,
+                .result = VK_BOOL,
+                .fn = method_mem_decode_dump}},
 };
 
 // The memory map's lifecycle: RAM, saved and loaded over the map as built.
@@ -310,21 +340,17 @@ static void memory_life_save(void *self, checkpoint_t *cp) {
 static void memory_life_load(void *self, checkpoint_t *cp) {
     memory_map_load((memory_map_t *)self, cp);
 }
-// DRAM loses its contents at power-off: a power-on reads zeros (a fresh map
-// is calloc'd, so a new machine's power-on changes nothing).
+// DRAM loses its contents at power-off: a power-on reads zeros.  The map is
+// built with its RAM uncleared, so this is the one clear a new machine's RAM
+// gets (a restore's is its load).
 static void memory_life_power_on(void *self) {
-    memory_map_t *mem = self;
-    uint8_t *ram = ram_native_pointer(mem, 0);
-    uint32_t size = memory_ram_size(mem);
-    if (ram && size) {
-        memory_host_written(ram, size); // cached code goes with it
-        memset(ram, 0, size);
-    }
+    memory_map_power_on((memory_map_t *)self);
 }
 
 // A block a memory map of `params` can load: its RAM record is the RAM the
 // description builds, byte for byte.
-static bool memory_life_check(const void *params, checkpoint_t *cp) {
+static bool memory_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)path, (void)facts;
     const memory_params_t *p = params;
     uint64_t size = 0;
     if (!checkpoint_peek_record_size(cp, &size) || size != p->ram_size) {
@@ -354,7 +380,18 @@ static void memory_build_destroy(void *state, struct config *cfg) {
     memory_map_delete(state);
 }
 
-static const object_build_ops_t memory_build = {.construct = memory_build_construct, .destroy = memory_build_destroy};
+// The memory map's entry (the ROM's bytes are the description's root `rom`)
+static const param_field_t memory_fields[] = {
+    PARAM_FIELD(memory_params_t, address_bits, PARAM_INT, "address_bits"),
+    PARAM_FIELD(memory_params_t, ram_size, PARAM_UINT, "ram_size"),
+    PARAM_FIELD(memory_params_t, rom_size, PARAM_UINT, "rom_size"),
+    PARAM_FIELD(memory_params_t, bus_err.lo, PARAM_UINT, "bus_err_lo"),
+    PARAM_FIELD(memory_params_t, bus_err.hi, PARAM_UINT, "bus_err_hi"),
+};
+static const object_build_ops_t memory_build = {.fields = memory_fields,
+                                                .n_fields = sizeof memory_fields / sizeof memory_fields[0],
+                                                .construct = memory_build_construct,
+                                                .destroy = memory_build_destroy};
 
 const class_desc_t memory_class = {
     .build = &memory_build,
@@ -554,12 +591,13 @@ struct object *memory_object_new(memory_map_t *mem, struct object **peek_out, st
         return NULL;
     object_set_label(obj, "Memory");
     object_set_order(obj, OBJ_ORDER_MEMORY);
-    // memory.peek's accessors call into the global memory_read_* helpers
-    // directly, so its instance_data is unused (likewise poke).
-    *peek_out = object_new(&mem_peek_class, NULL, "peek");
+    // peek and poke are the memory's: their data is its map, the one their
+    // accessors reach through the memory_debug_* helpers (the machine's
+    // active map).
+    *peek_out = object_new(&mem_peek_class, mem, "peek");
     if (*peek_out)
         object_attach(obj, *peek_out);
-    *poke_out = object_new(&mem_poke_class, NULL, "poke");
+    *poke_out = object_new(&mem_poke_class, mem, "poke");
     if (*poke_out)
         object_attach(obj, *poke_out);
     return obj;

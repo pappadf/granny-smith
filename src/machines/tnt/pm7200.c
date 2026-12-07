@@ -39,13 +39,13 @@ static const storage_bay_decl_t pm7200_bays[] = {
 };
 
 static const storage_bus_decl_t pm7200_storage[] = {
-    MAC_SCSI_BUS("scsi", "SCSI", MEDIA_BUS_SCSI, pm7200_bays, true),
+    MAC_SCSI_BUS("machine.board.pci_bridge[0].gc.scsi[0].bus", "SCSI", pm7200_bays, true),
     {0},
 };
 
 static const storage_device_decl_t pm7200_default_storage[] = {
-    {.bus = "scsi", .unit = 0, .type = STORAGE_DEV_HD},
-    {.bus = "scsi", .unit = 3, .type = STORAGE_DEV_CD},
+    {.bus = 0, .unit = 0, .type = STORAGE_DEV_HD},
+    {.bus = 0, .unit = 3, .type = STORAGE_DEV_CD},
     {0},
 };
 
@@ -67,8 +67,7 @@ static const tnt_board_desc_t pm7200_board = {
     .kind = TNT_BOARD_MAC,
     .has_mesh = false, // the 53C94 is the one bus (tnt.c)
     .has_chaos = false, // the video is Platinum's, on the processor bus
-    .mc = &tnt_platinum_mc,
-    .video = &tnt_platinum_video_ops,
+    .platinum = true,
     .vram_kb = 1024u, // the soldered 1 MB
 };
 
@@ -89,6 +88,7 @@ const hw_profile_t machine_pm7200 = {
     .cdrom_drive = &scsi_cd_drive_applecd_600i,
 
     .pci_slots = pm7200_pci_slots,
+    .pci_bus_places = tnt_pci_bus_places,
 
     .builtin_video = &tnt_platinum_video,
 

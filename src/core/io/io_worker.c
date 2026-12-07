@@ -63,8 +63,6 @@ static void io_run(work_queue_t *q, wq_item_t *item);
 // jobs' progress, notes and acks (g_cv_ack) and g_reports.
 static work_queue_t g_wq = WORK_QUEUE_INIT(io_run, NULL);
 static uint32_t g_next_id = 1;
-static uint32_t g_jobs_done;
-static double g_last_ms;
 static void (*g_waker)(void);
 
 int io_write_publish(const uint8_t *buf, size_t len, const char *tmp_path, const char *final_path, char *err,
@@ -149,10 +147,6 @@ static void io_run(work_queue_t *q, wq_item_t *item) {
 
 bool io_worker_start(size_t stack_bytes) {
     return wq_start(&g_wq, stack_bytes);
-}
-
-bool io_worker_running(void) {
-    return g_wq.running;
 }
 
 void io_worker_set_waker(void (*wake)(void)) {
@@ -413,13 +407,6 @@ bool io_worker_has_work(void) {
     return __atomic_load_n(&g_wq.done, __ATOMIC_ACQUIRE) != NULL || __atomic_load_n(&g_reports, __ATOMIC_ACQUIRE);
 }
 
-bool io_worker_busy(void) {
-    wq_lock(&g_wq);
-    bool busy = g_wq.head || g_wq.active || g_wq.done;
-    wq_unlock(&g_wq);
-    return busy;
-}
-
 int io_worker_service(void) {
     int n = 0;
     service_reports();
@@ -427,8 +414,6 @@ int io_worker_service(void) {
         io_job_t *j = (io_job_t *)wq_done_pop(&g_wq);
         if (!j)
             break;
-        g_jobs_done++;
-        g_last_ms = j->ms;
         service_job_reports(j);
         if (j->done)
             j->done(j->ok, j->ms, j->ok ? NULL : j->error, j->ud);
@@ -448,12 +433,4 @@ void io_worker_wait_idle(void) {
             return;
         usleep(500);
     }
-}
-
-uint32_t io_worker_jobs_done(void) {
-    return g_jobs_done;
-}
-
-double io_worker_last_ms(void) {
-    return g_last_ms;
 }

@@ -123,7 +123,11 @@ describe('ImageCategorySection — rename and delete', () => {
   // S1018-02: a rename or delete under a running machine made every later
   // checkpoint, Save State and Resume fail.
   it.each(['Rename', 'Delete'])('refuses %s of a mounted image', async (label) => {
-    images.mounted['/opfs/images/fd/Disk_Tools.dsk'] = { kind: 'fd', bus: 'floppy', drive: 0 };
+    images.mounted['/opfs/images/fd/Disk_Tools.dsk'] = {
+      kind: 'fd',
+      bay: 'machine.floppy.drive[0]',
+      drive: 0,
+    };
     await click(await menuFor('Disk_Tools.dsk'), label);
     await waitFor(() =>
       expect(toasts.active.some((t) => /while the machine is using it/.test(t.msg))).toBe(true),
@@ -145,7 +149,7 @@ describe('ImageCategorySection — rename and delete', () => {
 // S1018-03: Eject of a floppy the Mac is using lost its unsaved writes
 // without a word.  It asks first, and ejects only when confirmed.
 describe('ImageCategorySection — eject of a floppy in use', () => {
-  const where = { kind: 'fd', bus: 'floppy', drive: 0 } as const;
+  const where = { kind: 'fd', bay: 'machine.floppy.drive[0]', drive: 0 } as const;
   beforeEach(() => {
     images.mounted['/opfs/images/fd/Disk_Tools.dsk'] = where;
     vi.mocked(ejectMedia).mockReset();

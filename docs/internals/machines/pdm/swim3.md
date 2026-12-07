@@ -118,21 +118,20 @@ the presence gates, §4.4–§4.8 for the read/write/format driver paths.)
 
 ## Machine seams
 
-`pdm_construct` creates the drive with `floppy_init(FLOPPY_TYPE_SWIM3, …)`,
+The family's build creates the drive with `floppy_init(FLOPPY_TYPE_SWIM3, …)`,
 cabling the profile's one drive — it maps nothing: PDM decodes SWIM3 through the AMIC
 island, not through a memory-mapped floppy region, so the shared module
-carries only the drive and the media.  The shared `mac_fd_insert` /
-`mac_fd_present` (`runtime/mac_host_io.c`, bounded by the profile's
-floppy slots) forward to it for drive 0 and refuse drive 1, which does not
-exist on this family.
+carries only the drive and the media.  The floppy controller's role
+operations (`floppy_role_ops_t`, asked by `system.c`, bounded by the
+profile's floppy slots) forward to it for drive 0 and refuse drive 1, which
+does not exist on this family.
 
-The chip state is the `swim3` member of `pdm_amic_t`, checkpointed
-positionally with the island; `pdm_swim3_bind` re-attaches the drive,
-scheduler and backend after a restore.  The floppy block is appended
-after the SCSI blocks and before the HMC/AMIC tail, and PDM also saves
-the image list (`mac_checkpoint_save_images`) — without it a restore had
-nothing to resolve media filenames against, and the SCSI restore
-dereferenced a null image.
+The chip is its own object, `machine.board.amic.floppy.fdc` (`pdm_swim3_class`
+in `pdm.c`), whose checkpoint block is the chip's plain-data prefix
+(`swim3_checkpoint` / `swim3_restore`).  The board's connect binds it to the
+drive, the scheduler and the AMIC's floppy DMA once (`pdm_swim3_bind`); a
+restore loads the block over the chip as built and binds nothing.  The
+disk in the drive is the drive's image node's block ([checkpointing.md](../../core/checkpointing.md)).
 
 ## Known gaps
 

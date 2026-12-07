@@ -48,7 +48,7 @@ help files.create            usage, arguments and an example
 Reading and changing a value:
 
 ```
-machine.screen.width                     → 640
+print(machine.screen.source.width)       → 640 (Lua: the framebuffer the screen shows)
 machine.printer.paper = "a4"         change a setting
 ```
 
@@ -91,7 +91,7 @@ The browser storage is `/opfs`; your images are in `/opfs/images/<kind>/`.
 | `machine.floppy.drive[0].eject` | Eject it |
 | `machine.attach_hd "<image>" [n]` | Attach a hard disk to the machine's n-th hard-disk position (0 is the startup disk) |
 | `machine.attach_cdrom "<image>"` | Put a CD into the CD-ROM drive |
-| `machine.eject_media <bus> [id]` | Take a medium out (`floppy`, `scsi`, `profile`; for example `machine.eject_media scsi 3`) |
+| `<bay>.eject` | Take a medium out of a bay, e.g. `machine.scsi.bus.device[3].eject` or `machine.floppy.drive[0].eject`; `find role=scsi_device` (or `floppy_drive`, `ata_device`, `disk`) lists the bays |
 | `machine.ejected` | The writable disks ejected with their writes: inserting the same file again continues it |
 | `machine.export_ejected <source> <dest>` | Save an ejected disk to a file, as it was ejected |
 

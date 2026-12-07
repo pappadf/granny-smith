@@ -106,29 +106,29 @@ const scsi_cd_drive_t *scsi_cd_drive_at(const scsi_t *bus, unsigned which);
 struct scheduler;
 void scsi_add_cd_drive(scsi_t *bus, int id, const scsi_cd_drive_t *drive);
 
-// The bus's object path (machine.scsi, machine.scsi2, ...): the name its
-// events, and its controllers', are keyed by.
-const char *scsi_bus_path(const scsi_t *bus);
+// Declare a bay of the configuration at target `id` of a bus being built: a
+// hard disk's (`cd` false) or a CD-ROM drive's, named `label` on the bus and
+// `position` with the bus's name.  The bay is the device[id] object, with a
+// medium in it or not; a hard disk with none answers no selection.
+void scsi_declare_bay(scsi_t *bus, int id, bool cd, const char *label, const char *position);
 
-// A SECOND (third, …) bus on the same machine, mounted under its own name.
-//
-// Every Macintosh this emulator models has exactly one SCSI bus a guest can
-// see, so `scsi_init` mounts itself at `machine.scsi` and everything —
-// `hd=`, `cd=`, the configuration dialog, every existing row — resolves
-// there.  The Apple Network Servers are the first machines with more than
-// one: two fast/wide 53C825A channels carrying seven hot-swap bays between
-// them, plus the narrow 53C94 external chain, and Open Firmware gives each
-// its own probe word (`probe-scsi1` / `probe-scsi2`).
-//
-// So a second instance mounts at `machine.<name>` instead; the first is
-// simply the one named "scsi".  Nothing about the first bus
-// changes, which is the point: a name is the smallest thing that can carry
-// this, and inventing a `machine.scsi.bus[N]` collection would have to
-// rename the existing `machine.scsi.bus` node (the live phase/target view)
-// out from under every consumer of it.
-scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, const char *name);
+// A SCSI bus.  Built by the engine it takes the node being constructed
+// (object_claim), wherever its family put it (machine.scsi, machine.scsi[1],
+// ...gc.scsi[1]); otherwise it mounts at `machine.<name>` (a unit suite's
+// bus).  The bus's bays are its
+// `bus.device[n]` entries, named by that path.
+scsi_t *scsi_init_named(struct scheduler *sched, const char *name);
+// A bus that is its own node, `<controller>.bus` (class scsi_bus), for a
+// controller whose node is not the bus's -- a 53C825A.  Built by the engine
+// it takes the node being constructed.  The bus's node carries its block and
+// takes /RESET.
+scsi_t *scsi_init_bus(struct scheduler *sched);
+extern const struct class_desc scsi_bus_class;
+
+// A bus's bays, `device[n]` (the nodes scsi_init_bus makes).
+extern const struct class_desc scsi_device_class;
 // Load a saved bus over one as built: its block (signals, command block,
-// device records, the media by name, the transfer buffer) and its 5380's,
+// device records, the transfer buffer) and its 5380's,
 // if it has one.
 void scsi_load(scsi_t *scsi, checkpoint_t *checkpoint);
 
@@ -142,11 +142,22 @@ void scsi_delete(scsi_t *scsi);
 // Servers -- drives the bus with a 53C96, a 53C825 or MESH and needs no 5380.
 typedef struct scsi_5380 scsi_5380_t;
 scsi_5380_t *scsi_5380_attach(scsi_t *bus); // its state loads with the bus (scsi_load)
-// The controller node's class, for a bus a 53C96 ("ncr53c96") or MESH
-// ("mesh") drives (the 5380's says so itself, scsi_5380_attach).
-void scsi_set_controller_class(scsi_t *bus, const char *chip);
 // The bus's own node, <controller>.bus.
+// The chip that drives the bus when it is not the 5380 (a 53C96, MESH): the
+// bus's parent, which the bus calls through its class operations (`ops`,
+// static wiring set when the two are built together; NULL for a chip whose
+// bus never times out a select for it).
+typedef struct scsi_controller_ops {
+    // The bus's selection time-out fired (scsi_bus_arm_select_timeout):
+    // nobody answered the select the controller's own registers name.
+    void (*select_timed_out)(void *chip);
+} scsi_controller_ops_t;
+void scsi_set_controller(scsi_t *bus, void *chip, const scsi_controller_ops_t *ops);
+void *scsi_controller(const scsi_t *bus);
+
 struct object *scsi_bus_object(scsi_t *bus);
+// Device `unit`'s node (a bay: <bus>.device[unit]), or NULL.
+struct object *scsi_device_object(scsi_t *bus, unsigned unit);
 
 void scsi_reset_pin(scsi_t *scsi);
 
@@ -182,24 +193,14 @@ void scsi_bus_reset(scsi_t *bus);
 // the error case."
 //
 // With no scheduler underneath (the unit suites drive the models directly)
-// there is no time to pass, so the callback fires immediately.
+// there is no time to pass, so the controller is told at once.
 //
-// ACROSS A CHECKPOINT: a restore lands the bus with NO selection in flight.
-//
-// The armed callback is a host function pointer and its context a host
-// address; neither can cross a checkpoint, so they sit below the bus's
-// plain-data line and are not written.  A controller that was waiting on a
-// time-out therefore comes back as though the wait had been abandoned, and it
-// is the driver's own timer that recovers -- which is the same thing that
-// happens on real hardware when a machine is reset out of an arbitration.
-//
-// This is stated here, once, because the wait is shared: every controller that
-// arms one inherits this answer rather than deciding its own.  The 53C825 is
-// the exception that proves it -- it keeps a private timer for the stacked
-// STO/UDC ordering AIX depends on, and so has to normalise itself
-// (sym53c8xx_checkpoint_restore).
-typedef void (*scsi_select_timeout_fn)(void *ctx);
-void scsi_bus_arm_select_timeout(scsi_t *bus, uint64_t ns, scsi_select_timeout_fn fn, void *ctx);
+// The wait is one event of the bus, keyed by the bus's path.  When it fires
+// the bus calls its controller's select_timed_out (scsi_set_controller).
+// Across a checkpoint the pending event in the scheduler's block IS the armed
+// state: the bus saves nothing for it, and the controller's own registers say
+// which select is waiting.
+void scsi_bus_arm_select_timeout(scsi_t *bus, uint64_t ns);
 void scsi_bus_cancel_select_timeout(scsi_t *bus);
 
 void scsi_checkpoint(scsi_t *restrict scsi, checkpoint_t *checkpoint);
@@ -283,23 +284,6 @@ void scsi_push_data_out_byte(scsi_t *scsi, uint8_t byte);
 // and re-evaluates /IRQ.  Idempotent — calling when end_of_dma is
 // already set just re-evaluates the IRQ.
 void scsi_signal_eop(scsi_t *scsi);
-
-// Read-only accessors for the most recent SCSI command's LBA / TL /
-// target / block size.  Used by machine-specific wrappers that need to
-// reason about overlap patterns across consecutive SCSI commands (e.g.
-// IIfx's A/UX-driver kernel-credit shim — doc-105/107).  Returns the
-// `scsi->cmd.*` fields set by run_cmd() on CMD_READ / CMD_READ_10 /
-// CMD_WRITE / CMD_WRITE_10.  Returns 0 / opcode 0 before any command
-// has been issued.
-//
-// The 5380 chip layer does NOT use these — they're a window for an
-// external party (the machine-specific bus-master wrapper) to read
-// chip-observed command state without reaching into the struct.
-uint8_t scsi_get_cmd_opcode(const scsi_t *scsi);
-int scsi_get_cmd_target(const scsi_t *scsi);
-uint32_t scsi_get_cmd_lba(const scsi_t *scsi);
-uint16_t scsi_get_cmd_tl(const scsi_t *scsi);
-uint16_t scsi_get_cmd_blk_sz(const scsi_t *scsi);
 
 // SCSI opcodes exposed for external wrappers that need to distinguish
 // READ vs other commands.  The full opcode table lives in
@@ -483,8 +467,8 @@ const char *scsi_device_revision(const scsi_t *scsi, unsigned which);
 // is empty or the device has no medium loaded.
 struct image *scsi_device_image(const scsi_t *scsi, unsigned which);
 
-// The SCSI bus's node in the machine's tree (its checkpoint part is keyed by
-// the node's path, machine_part_object).
+// The SCSI bus's node in the machine's tree (its checkpoint block is keyed by
+// the node's path, checkpoint_blocks.h).
 struct object *scsi_object(scsi_t *self);
 
 // A SCSI controller node's class (machine.scsi): what a family emits a bus as

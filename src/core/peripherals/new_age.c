@@ -314,7 +314,7 @@ static void na_poll_event(void *source, uint64_t data);
 static void na_arm(new_age_t *na, int kind, int drive, double delay_ns) {
     if (delay_ns < 1000.0)
         delay_ns = 1000.0;
-    scheduler_new_cpu_event(na->sched, na_event, na, (uint64_t)((kind << 8) | (drive & 0xFF)), 0,
+    scheduler_new_cpu_event(na->sched, na->ev_engine, (uint64_t)((kind << 8) | (drive & 0xFF)), 0,
                             (uint64_t)ceil(delay_ns));
 }
 
@@ -813,7 +813,7 @@ static void na_execute(new_age_t *na) {
         }
         na->seeking[dd] = 1;
         LOG(3, "drive %d %s to %d (%d steps)", dd, op == 0x07 ? "recalibrate" : "seek", target, steps);
-        remove_event_by_data(na->sched, na_event, na, (uint64_t)((NA_EV_SEEK << 8) | dd));
+        remove_event_by_data(na->sched, na->ev_engine, (uint64_t)((NA_EV_SEEK << 8) | dd));
         na_arm(na, NA_EV_SEEK, dd, steps ? (double)steps * NA_STEP_NS + NA_SETTLE_NS : NA_SHORT_NS);
         return;
     }
@@ -831,7 +831,7 @@ static void na_execute(new_age_t *na) {
         na->phase = NA_IDLE;
         if (na_drive_exists(na, dd))
             floppy_mech_set_motor(na->fd, (unsigned)dd, true);
-        remove_event_by_data(na->sched, na_event, na, (uint64_t)((NA_EV_MOTOR << 8) | dd));
+        remove_event_by_data(na->sched, na->ev_engine, (uint64_t)((NA_EV_MOTOR << 8) | dd));
         na_arm(na, NA_EV_MOTOR, dd, na->motor_ready[dd] ? NA_SHORT_NS : NA_MOTOR_ON_NS);
         return;
     case 0x1A: // ... off
@@ -839,14 +839,14 @@ static void na_execute(new_age_t *na) {
         if (na_drive_exists(na, dd))
             floppy_mech_set_motor(na->fd, (unsigned)dd, false);
         na->motor_ready[dd] = 0;
-        remove_event_by_data(na->sched, na_event, na, (uint64_t)((NA_EV_MOTOR << 8) | dd));
+        remove_event_by_data(na->sched, na->ev_engine, (uint64_t)((NA_EV_MOTOR << 8) | dd));
         na_interrupt(na, (uint8_t)d, false, 0);
         return;
     case 0x1C: // Set Drive Mode GCR
     case 0x5C: // ... MFM — reconfigures the DRIVE [§4.4.1]
         na->phase = NA_IDLE;
         na->drive_mfm[dd] = op == 0x5C;
-        remove_event_by_data(na->sched, na_event, na, (uint64_t)((NA_EV_MODE << 8) | dd));
+        remove_event_by_data(na->sched, na->ev_engine, (uint64_t)((NA_EV_MODE << 8) | dd));
         na_arm(na, NA_EV_MODE, dd, NA_MODE_NS);
         return;
     case 0x52: // Eject: an immediate normal termination, the medium later
@@ -979,18 +979,21 @@ void new_age_bind(new_age_t *na, struct floppy *fd, struct scheduler *sched, con
         memset(&na->be, 0, sizeof(na->be));
 }
 
-void new_age_register_events(new_age_t *na, bool restoring) {
-    scheduler_new_event_type(na->sched, "new_age", na, "engine", na_event);
-    scheduler_new_event_type(na->sched, "new_age", na, "poll", na_poll_event);
-    if (!restoring)
-        scheduler_new_cpu_event(na->sched, na_poll_event, na, 0, 0, (uint64_t)NA_POLL_NS, true);
+void new_age_register_events(new_age_t *na) {
+    na->ev_engine = scheduler_new_event_type(na->sched, na, "engine", na_event);
+    na->ev_poll = scheduler_new_event_type(na->sched, na, "poll", na_poll_event);
+}
+
+void new_age_start_poll(new_age_t *na) {
+    if (!has_event(na->sched, na->ev_poll))
+        scheduler_new_cpu_event(na->sched, na->ev_poll, 0, 0, (uint64_t)NA_POLL_NS, true);
 }
 
 void new_age_reset(new_age_t *na) {
     // A command in flight dies with the reset; the drive's own timers
     // (spin-up, mode change, an eject already strobed) keep running.
     if (na->sched)
-        remove_event_by_data(na->sched, na_event, na, (uint64_t)(NA_EV_XFER << 8) | na->x_drive);
+        remove_event_by_data(na->sched, na->ev_engine, (uint64_t)(NA_EV_XFER << 8) | na->x_drive);
     na->phase = NA_IDLE;
     na->cmd_len = na->cmd_expect = 0;
     na->result_len = na->result_idx = 0;

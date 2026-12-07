@@ -65,10 +65,28 @@ variant() {
         { echo "assert(checkpoint.load(\"$W/$v.gs\"), \"consolidated load failed\")"
           epilogue; } | sed "s/\\\$V/$v/g" > "$W/$v-2.lua"
         run "$W/$v-2.lua" ;;
+    rebuilt)
+        # Restored while its base is away: the ejected disk is rebuilt from
+        # the checkpoint alone, its delta the whole disk.  It keeps its
+        # source, so once the base is back an insert of it continues it.
+        { prologue
+          echo "assert(checkpoint.save(\"$W/$v.gs\"), \"save failed\")"
+          echo 'quit()'; } | sed "s/\\\$V/$v/g" > "$W/$v-1.lua"
+        run "$W/$v-1.lua" hd="$W/$v.img"
+        mv "$W/$v.img" "$W/$v.away"
+        { echo "assert(checkpoint.load(\"$W/$v.gs\"), \"load without the base failed\")"
+          echo 'assert(#machine.ejected == 1, "the rebuilt disk is not listed")'
+          echo "assert(checkpoint.save(\"$W/$v-2.gs\"), \"second save failed\")"
+          echo 'quit()'; } > "$W/$v-2.lua"
+        run "$W/$v-2.lua"
+        mv "$W/$v.away" "$W/$v.img"
+        { echo "assert(checkpoint.load(\"$W/$v-2.gs\"), \"second load failed\")"
+          epilogue; } | sed "s/\\\$V/$v/g" > "$W/$v-3.lua"
+        run "$W/$v-3.lua" ;;
     esac
 }
 
-for v in plain quick consolidated; do
+for v in plain quick consolidated rebuilt; do
     variant "$v" > "$W/$v.log" 2>&1 || true
     cat "$W/$v.log"
     grep -q "^RESULT $v kept" "$W/$v.log" || { echo "ERROR: $v: the reinserted disk lost the guest's writes"; fails=1; }

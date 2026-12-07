@@ -51,6 +51,7 @@
 
 #include "card.h"
 #include "card_registry.h"
+#include "card_view.h"
 #include "checkpoint.h"
 #include "config_space.h"
 #include "display.h"
@@ -1428,14 +1429,20 @@ static void r128_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     system_read_checkpoint_data(cp, &r->cce, sizeof(r->cce));
     if (r->gpu)
         r128_gpu_disengage(r->gpu, true); // the restored VRAM is the truth
-    if (c.vram_size != r->vram_size)
-        // The card was built from the staged memory option; a stream from a
-        // card of another size fails the size-tagged read below, loudly.
+    if (c.vram_size != r->vram_size) {
+        // The card was built from the staged memory option, a construction
+        // parameter: a block from a card of another size is not this card's.
         LOG(0, "Rage 128: restore: checkpoint VRAM is %u bytes, this card has %u", c.vram_size, r->vram_size);
+        checkpoint_set_error(cp);
+        return;
+    }
     system_read_checkpoint_data(cp, r->vram, r->vram_size);
+    // The card's own derived views, from what was just read
     r128_refresh_clut(r);
     r128_update(r);
-    r128_irq_sync(r);
+    // Its interrupt line's level, restored silently from the registers that
+    // drive it: the interrupt controller holds its own copy of the source
+    r->irq_active = (r->reg[R_GEN_INT_STATUS / 4] & r->reg[R_GEN_INT_CNTL / 4] & INT_STATUS_MASK) != 0;
 }
 
 static const pci_device_ops_t r128_ops = {
@@ -1498,7 +1505,7 @@ static bool r128_accepts_option(const char *key, const char *value) {
 }
 
 // ============================================================
-// The object model — machine.pci.slot[N].card.*
+// The object model — <bridge>.slot[N].card.*
 // ============================================================
 
 static rage128_t *node_card(struct object *self) {
@@ -1529,8 +1536,9 @@ static const member_t monitor_members[] = {
      .doc = "An Apple-sense cable: VSYNC loopback and tied sense lines",
      .attr = {.type = VK_BOOL, .get = mon_attr_apple_sense}                                                             },
 };
-static const class_desc_t r128_monitor_class = {
-    .name = "monitor", .members = monitor_members, .n_members = sizeof(monitor_members) / sizeof(monitor_members[0])};
+static const class_desc_t r128_monitor_class = {.name = "rage128_monitor",
+                                                .members = monitor_members,
+                                                .n_members = sizeof(monitor_members) / sizeof(monitor_members[0])};
 
 static DEF_METHOD(regs_method_read) {
     rage128_t *c = node_card(self);
@@ -1656,18 +1664,15 @@ static const member_t regs_members[] = {
      .method = {.args = regs_pll_arg, .nargs = 1, .result = VK_UINT, .fn = regs_method_pll}  },
 };
 static const class_desc_t r128_regs_class = {
-    .name = "regs", .members = regs_members, .n_members = sizeof(regs_members) / sizeof(regs_members[0])};
+    .name = "rage128_regs", .members = regs_members, .n_members = sizeof(regs_members) / sizeof(regs_members[0])};
 
-static void r128_attach_objects(pci_device_t *dev, struct object *card_node) {
-    rage128_t *r = (rage128_t *)dev->priv;
-    if (!r || !card_node)
-        return;
-    // The framebuffer node is the generic layer's (pci_objects_build), with
-    // its base from r128_fb_base.
-    object_attach_new(card_node, &r128_monitor_class, r, "monitor", "Monitor", 20);
-    struct object *regs = object_attach_new(card_node, &r128_regs_class, r, "regs", "Registers", 30);
-    object_set_category(regs, M_CAT_ADVANCED);
-}
+// The card's views (card_view.h).  The framebuffer node is the generic
+// layer's (the card's object, pci_class.c), with its base from r128_fb_base.
+static const card_view_t r128_views[] = {
+    {.name = "monitor", .cls = &r128_monitor_class, .label = "Monitor", .order = 20},
+    {.name = "regs", .cls = &r128_regs_class, .label = "Registers", .order = 30, .advanced = true},
+    {0},
+};
 
 // ============================================================
 // The factory and the card kind
@@ -1767,7 +1772,7 @@ const pci_card_kind_t rage128_kind = {
     .init = r128_init,
     .options = r128_options,
     .accepts_option = r128_accepts_option,
-    .attach_objects = r128_attach_objects,
+    .views = r128_views,
 };
 
 const pci_card_kind_t rage128_webgpu_kind = {
@@ -1777,7 +1782,7 @@ const pci_card_kind_t rage128_webgpu_kind = {
     .attach = PCI_ATTACH_PCI,
     .requires_prom = true,
     .card_class = "display",
-    .attach_objects = r128_attach_objects,
+    .views = r128_views,
     .offered = platform_gpu_available,
     .variant_of = "rage128", // its "Rendering: WebGPU" option
     .variant_defaults = r128_webgpu_defaults,

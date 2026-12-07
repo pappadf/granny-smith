@@ -39,16 +39,6 @@ extern const nubus_card_kind_t builtin_rbv_iisi_video_kind;
 
 // === Machine-facing hooks (outside the nubus_card_ops_t vtable) =============
 
-// Point the card's framebuffer at a machine-owned aperture (a window into main
-// RAM) rather than the card's private buffer.  Used by the IIci and the IIsi,
-// whose RBV / V8 read the framebuffer directly out of main DRAM.  `aperture` is
-// the base of the framebuffer in host memory; `screen_offset` is where the
-// active screen begins within it (both put the screen at the very start of
-// Bank A — physical 0 — so their offset is 0).  The machine owns the memory
-// (not freed by the card).  `blank` clears the visible window: true on a cold
-// boot, false on a checkpoint restore, whose RAM image already holds the screen.
-void builtin_rbv_video_set_framebuffer(nubus_card_t *card, uint8_t *aperture, uint32_t screen_offset, bool blank);
-
 // Wire the RBV chip to the card so the card can assert the slot-0 video
 // VBL interrupt and read the current depth.  Called from iici_init after
 // both the card and the RBV exist.

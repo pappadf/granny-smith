@@ -82,7 +82,7 @@ local function phase1_host_desktop()
     -- ...and the disc is a CD, read-only, with the block size a CD-ROM drive
     -- powers on with: 2048, the Mode 1 sector, whatever unit the disc's own
     -- Driver Descriptor Map addresses its partition map in.
-    assert(machine.board.amic.scsi[0].bus.device[3].type == "cdrom", "SCSI 3 is not a CD-ROM")
+    assert(machine.board.amic.scsi[0].bus.device[3].type == "cd", "SCSI 3 is not a CD-ROM")
     assert(machine.board.amic.scsi[0].bus.device[3].read_only, "SCSI 3 CD-ROM is not read-only")
     assert(machine.board.amic.scsi[0].bus.device[3].present, "SCSI 3 has no medium")
     assert(machine.board.amic.scsi[0].bus.device[3].block_size == 2048, F"SCSI 3 block_size ${machine.board.amic.scsi[0].bus.device[3].block_size}, want 2048 (a CD-ROM's Mode 1 sector)")
@@ -96,9 +96,9 @@ local function phase1_host_desktop()
     -- The machine Copland's rule 200 gates on, and the video it wants.
     assert(machine.id == "pm7100", "machine.id != pm7100")
     assert(machine.ram == 24576, "machine.ram != 24576")
-    assert(machine.screen.width == 640, "screen.width != 640")
-    assert(machine.screen.height == 480, "screen.height != 480")
-    assert(machine.screen.depth == 8, "screen.depth != 8")
+    assert(machine.screen.source.width == 640, "screen.width != 640")
+    assert(machine.screen.source.height == 480, "screen.height != 480")
+    assert(machine.screen.source.depth == 8, "screen.depth != 8")
     -- DynamicBoxFlag identity, read through the user-context window (so park in
     -- USER mode first) — 106 is the 7100, the value suite-pdm pins.
     while (machine.cpu.msr & 0x4000) == 0 do machine.scheduler.run(1000) end

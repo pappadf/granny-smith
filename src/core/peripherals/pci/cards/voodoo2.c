@@ -61,6 +61,7 @@
 // Guide nobody has.  See voodoo2.md for the convention and the
 // divergence list.
 
+#include "card_view.h"
 #include "checkpoint.h"
 #include "config_space.h"
 #include "display.h"
@@ -2950,30 +2951,13 @@ static void v2_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     v->tgt.pal_gen[0]++;
     v->tgt.pal_gen[1]++;
     v2_raster_state_dirty(v->raster);
-    // A checkpoint from a 12 MB board must not restore into 8 MB
-    // buffers: resize rather than truncate (the mach64gx.c pattern).
-    // All TMUs resize or none do, and tex_size moves only with them: setting
-    // it after a failed calloc made the read below overflow the old, smaller
-    // buffer.  On failure (or a size no board has) the card stays as it was
-    // and the size-tagged read below fails the restore, as in mach64gx.c.
+    // The texture memory is a construction parameter (the board's size, from
+    // the description): a block from a board of another size is not this
+    // board's, and the restore fails -- nothing is resized to fit it.
     if (c.tex_size != v->tex_size) {
-        uint8_t *grown[V2_NUM_TMUS] = {0};
-        bool ok = c.tex_size == V2_TMU_2MB || c.tex_size == V2_TMU_4MB;
-        for (int t = 0; ok && t < V2_NUM_TMUS; t++)
-            ok = (grown[t] = (uint8_t *)calloc(1, c.tex_size)) != NULL;
-        if (ok) {
-            for (int t = 0; t < V2_NUM_TMUS; t++) {
-                free(v->tex_ram[t]);
-                v->tex_ram[t] = grown[t];
-                v->tgt.tex[t] = grown[t];
-            }
-            v->tex_size = c.tex_size;
-        } else {
-            for (int t = 0; t < V2_NUM_TMUS; t++)
-                free(grown[t]);
-            LOG(0, "Voodoo2: restore: cannot resize texture RAM %u -> %u bytes; the restore will fail", v->tex_size,
-                c.tex_size);
-        }
+        LOG(0, "Voodoo2: restore: checkpoint texture RAM is %u bytes, this board has %u", c.tex_size, v->tex_size);
+        checkpoint_set_error(cp);
+        return;
     }
     v->clut_dirty = true; // gamma_lut is derived state
     system_read_checkpoint_data(cp, v->fb_ram, V2_FB_SIZE);
@@ -3320,7 +3304,7 @@ static const class_desc_t v2_dac_class = {
 };
 
 // The displayed buffer: the video node's, beside the pass-through predicate.
-// The `framebuffer` node is the generic layer's (pci_objects_build): it
+// The `framebuffer` node is the generic layer's (the card's object, pci_class.c): it
 // reads v2_display, which answers only while the card drives the monitor.
 static DEF_GETTER(video_attr_displayed) {
     voodoo2_t *v = node_card(self);
@@ -3405,6 +3389,16 @@ static voodoo2_t *watch_card(struct object *self) {
     return (voodoo2_t *)object_data(self);
 }
 
+// The card behind the `watch` view, whose entries are that view's children:
+// the entry cache is parented to the view as it is reached (the view is the
+// kind's declared view, card_view.h).
+static voodoo2_t *watch_view(struct object *self) {
+    voodoo2_t *v = watch_card(self);
+    if (v)
+        object_cache_set_parent(&v->watch.entries, self);
+    return v;
+}
+
 static DEF_GETTER(watch_entry_attr_x) {
     v2_watch_px_t *w = watch_card(self) ? v2_watch_by_id(watch_card(self), object_entry_index(self)) : NULL;
     return w ? val_int(w->x) : val_err("watch entry removed");
@@ -3466,7 +3460,7 @@ static const class_desc_t v2_watch_entry_class = {
 };
 
 static struct object *watch_entries_get(struct object *self, int index) {
-    voodoo2_t *v = watch_card(self);
+    voodoo2_t *v = watch_view(self);
     if (!v || !v2_watch_by_id(v, index))
         return NULL;
     return object_cache_at(&v->watch.entries, index, v);
@@ -3483,7 +3477,7 @@ static int watch_entries_next(struct object *self, int prev_index) {
 // `card.watch.add x=320 y=240` -- watch one screen pixel; adding a pixel
 // already watched returns its entry.
 static DEF_METHOD(watch_method_add) {
-    voodoo2_t *v = watch_card(self);
+    voodoo2_t *v = watch_view(self);
     if (!v)
         return val_err("watch.add: no card");
     int64_t x = argv[0].i, y = argv[1].i;
@@ -3516,7 +3510,7 @@ static DEF_METHOD(watch_method_add) {
 }
 
 static DEF_METHOD(watch_method_clear) {
-    voodoo2_t *v = watch_card(self);
+    voodoo2_t *v = watch_view(self);
     if (!v)
         return val_err("watch.clear: no card");
     v2_raster_sync(v->raster);
@@ -3537,7 +3531,7 @@ static const collection_desc_t v2_watch_entries = {
 static const member_t watch_members[] = {
     {.kind = MK_METHOD,
      .name = "add",
-     .examples = EXAMPLES("machine.pci.slot[1].card.watch.add x=320 y=240"),
+     .examples = EXAMPLES("machine.board.pci_bridge[0].slot[1].card.watch.add x=320 y=240"),
      .doc = "Watch a screen pixel: log every colour-buffer store to it, the texels that shaded it and the pipe's "
             "stages, under voodoo2 at level 1; adding a watched pixel returns its entry", .method = {.result_doc = "the watch entry",
                 .args = watch_add_args,
@@ -3546,7 +3540,7 @@ static const member_t watch_members[] = {
                 .fn = watch_method_add}},
     {.kind = MK_METHOD,
      .name = "clear",
-     .examples = EXAMPLES("machine.pci.slot[1].card.watch.clear"),
+     .examples = EXAMPLES("machine.board.pci_bridge[0].slot[1].card.watch.clear"),
      .doc = "Stop watching every pixel",
      .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = watch_method_clear}                                          },
     OBJ_ENTRIES(&v2_watch_entries, NULL),
@@ -3558,19 +3552,14 @@ static const class_desc_t v2_watch_class = {
     .n_members = sizeof(watch_members) / sizeof(watch_members[0]),
 };
 
-static void v2_attach_objects(pci_device_t *dev, struct object *card_node) {
-    voodoo2_t *v = (voodoo2_t *)dev->priv;
-    if (!v || !card_node)
-        return;
-    object_attach_new(card_node, &v2_video_class, v, "video", "Video / Pass-through", 20);
-    struct object *regs = object_attach_new(card_node, &v2_regs_class, v, "regs", "Registers", 30);
-    object_set_category(regs, M_CAT_ADVANCED);
-    struct object *dac = object_attach_new(card_node, &v2_dac_class, v, "dac", "DAC (ICS5342)", 40);
-    object_set_category(dac, M_CAT_ADVANCED);
-    struct object *watch = object_attach_new(card_node, &v2_watch_class, v, "watch", "Pixel watch", 50);
-    object_set_category(watch, M_CAT_ADVANCED);
-    object_cache_set_parent(&v->watch.entries, watch);
-}
+// The card's views (card_view.h).
+static const card_view_t v2_views[] = {
+    {.name = "video", .cls = &v2_video_class, .label = "Video / Pass-through", .order = 20},
+    {.name = "regs", .cls = &v2_regs_class, .label = "Registers", .order = 30, .advanced = true},
+    {.name = "dac", .cls = &v2_dac_class, .label = "DAC (ICS5342)", .order = 40, .advanced = true},
+    {.name = "watch", .cls = &v2_watch_class, .label = "Pixel watch", .order = 50, .advanced = true},
+    {0},
+};
 
 // ============================================================
 // Options, factory, and the card kind
@@ -3695,7 +3684,7 @@ const pci_card_kind_t voodoo2_kind = {
     .init = v2_init,
     .options = v2_options,
     .accepts_option = v2_accepts_option,
-    .attach_objects = v2_attach_objects,
+    .views = v2_views,
 };
 
 const pci_card_kind_t voodoo2_webgpu_kind = {
@@ -3706,7 +3695,7 @@ const pci_card_kind_t voodoo2_webgpu_kind = {
     .requires_prom = false,
     .card_class = "3d",
     .monitors = NULL,
-    .attach_objects = v2_attach_objects,
+    .views = v2_views,
     .offered = platform_gpu_available,
     .variant_of = "voodoo2", // its "Rendering: WebGPU" option
     .variant_defaults = v2_webgpu_defaults,

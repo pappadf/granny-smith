@@ -37,6 +37,5 @@ int archive_extract_file(const char *path, const char *out_dir);
 
 struct object;
 void archive_init(struct object *parent);
-void archive_delete(void);
 
 #endif // ARCHIVE_H

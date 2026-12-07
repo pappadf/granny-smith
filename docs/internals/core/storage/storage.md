@@ -40,7 +40,7 @@ The browser charges a file's logical length against the origin's quota, holes in
   [40..43] clean: uint32_t ("CLEN" after storage_close_clean, else 0)
   [44..47] reserved
   [48..55] slots_used: uint64_t (slots in use when the header was last written)
-  [56..63] reserved
+  [56..63] generation: uint64_t (commits since the delta was created)
 
 [64 .. +bm]                  Current bitmap (1 bit per block)
 [.. +bm]                     Committed bitmap
@@ -83,7 +83,6 @@ int storage_new(const storage_config_t*, storage_t**);
 int storage_delete(storage_t*);
 int storage_read_block(storage_t*, uint64_t byte_offset, void* out_block);  // block_size bytes
 int storage_write_block(storage_t*, uint64_t byte_offset, const void* in_block);
-int storage_tick(storage_t*);          // no-op
 int storage_checkpoint(storage_t*, checkpoint_t*);
 int storage_restore_from_checkpoint(storage_t*, checkpoint_t*);
 int storage_apply_rollback(storage_t*);
@@ -123,15 +122,17 @@ Measured in the browser (`perf-disk-copy`: an 8500, booted from an xz UDIF of it
 
 ## 7. Checkpoint Integration
 
-Every storage snapshot in a checkpoint starts with a 24-byte little-endian header, written field by field: `version` (u32), `has_data` (u8, 1 for consolidated), 3 reserved bytes, `block_count` (u64), `block_size` (u32), 4 reserved bytes. The quick payload's `cluster_blocks` (u32) and slot count (u64) are little-endian too.
+Every storage snapshot in a checkpoint starts with a 24-byte little-endian header, written field by field: `version` (u32, 4), `has_data` (u8, 1 for consolidated), 3 reserved bytes, `block_count` (u64), `block_size` (u32), 4 reserved bytes.
 
-**Quick checkpoints:** `storage_checkpoint()` writes the current bitmap to the checkpoint stream (in-memory, fast), then the delta's layout: `cluster_blocks` (0 for a v1 delta), the slots in use, and the cluster table. Then `storage_clear_rollback()` copies the current bitmap and table to committed, records the slot high-water mark, flushes the metadata to the delta, and truncates the journal. If no blocks were modified since the last checkpoint, the flush is skipped entirely (zero OPFS I/O).
+**Commit generation.** Every commit (`commit_state`: `storage_clear_rollback`, a consolidated load) bumps the delta's generation, kept in its header (`storage_generation`; `storage_peek_generation` reads it from the file without opening the delta). A version-1 delta records none and reads 0.
+
+**Quick checkpoints:** `storage_checkpoint()` commits (`storage_clear_rollback()` copies the current bitmap and table to committed, records the slot high-water mark, bumps the generation, flushes the metadata to the delta, and truncates the journal) and writes the generation (u64) as the payload: the checkpoint's disk is the delta at that commit. If no blocks were modified since the last commit, nothing is flushed and the generation stays (zero OPFS I/O): the disk is the same.
 
 **Consolidated checkpoints:** `storage_save_state()` streams every block (from delta where bitmap is set, from base otherwise) into the checkpoint. The stream reads as `storage_read_block` does: a block past the end of a short base streams as zeros, and a block the base holds and cannot read fails the stream with `STATUS_E_IO` — an export or a consolidated checkpoint never embeds zeros in its place. `image_checkpoint` then marks the checkpoint failed, so its `.tmp` is never renamed over a good one.
 
 A restore that has no disk to load a snapshot into skips it. It checks the snapshot's geometry first, as `storage_new` would: a block size outside `[512, STORAGE_MAX_BLOCK_SIZE]` or a block count past `UINT32_MAX` is refused (`STATUS_E_INVAL`), so a crafted checkpoint cannot overrun the skip's stack buffer.
 
-**Restore from quick checkpoint:** Roll back first (journal replay, post-commit slots truncated away), then read the bitmap and layout from the checkpoint stream, check the layout matches the delta's, set them as current and committed, truncate the journal. The rollback comes first because the emulator may have kept running after the checkpoint was saved: the blocks it overwrote since are restored from their preimages and the slots it allocated are cut away, which leaves the delta's data exactly as it was at the commit the checkpoint made. The checkpoint's bitmap and table then name that data.
+**Restore from quick checkpoint:** Roll back to the last commit (`storage_rollback_to_commit`: journal replay, post-commit slots truncated away, and the current bitmap and table set to the committed ones whatever they hold), then compare the delta's generation with the payload's: any other generation is refused (`STATUS_E_INVAL`). The emulator may have kept running after the checkpoint was saved: the blocks it overwrote since are restored from their preimages and the slots it allocated are cut away, which leaves the delta's data exactly as it was at its last commit. That is the checkpoint's disk exactly when the generations agree: a delta committed since (a later quick save) or one that never reached the commit (a save whose file was not published) is not, and a checkpoint whose disk it is not is never restored onto it.
 
 **Restore from consolidated checkpoint:** `storage_load_state()` reads every block from the stream and writes into the delta only those that differ from the base (zeros where there is no base), setting their bitmap bits and clearing the others, then commits. It used to write every block, so restoring a Save State cost the whole disk's size in storage, and a second restore of a large machine ran out of the browser's quota. The stream yields a block at a time, but the delta is written a run at a time (blocks whose delta positions are contiguous, up to the 4 MB streaming chunk): a seek and write per block was a filesystem call per 512 bytes, which under WasmFS/OPFS made opening a Save State with a hard disk take minutes. The base it compares against is read the same way, a 4 MB run at a time: a read per block was 20,480 calls to the browser's storage thread for a 10 MB disk, and loading a saved checkpoint took half a minute.
 
@@ -148,7 +149,7 @@ If the browser closes between checkpoints, the delta may contain uncommitted mod
 
 This restores the delta to its last committed state. The operation is idempotent.
 
-**When to call:** If no checkpoint will be loaded (fresh boot with existing delta), call `storage_apply_rollback()` before normal operation. If a quick checkpoint will be loaded, there is no need: `storage_restore_from_checkpoint()` rolls back itself before applying the checkpoint's bitmap.
+**When to call:** If no checkpoint will be loaded (fresh boot with existing delta), call `storage_apply_rollback()` before normal operation. If a quick checkpoint will be loaded, there is no need: `storage_restore_from_checkpoint()` rolls back itself before checking the commit generation.
 
 ## 9. Recovery
 

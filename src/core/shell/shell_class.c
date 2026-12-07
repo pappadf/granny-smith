@@ -417,7 +417,7 @@ static const member_t shell_members[] = {
      .doc = "Stop the running scheduler and cancel the caller's running script (Ctrl-C path)",
      .method = {.ui_flags = MM_HIDDEN, .args = NULL, .nargs = 0, .result = VK_NONE, .fn = shell_method_interrupt}},
     // `shell.alias` and `shell.command` are attached at runtime by
-    // root_install (root.c); the resolver finds them through
+    // shell_class_register; the resolver finds them through
     // find_attached_child, without a declaration here.
 };
 
@@ -428,11 +428,16 @@ const class_desc_t shell_class = {
     .doc = "The shell: the terminal's lines, scripts, aliases and commands",
 };
 
-void shell_class_register(struct config *cfg) {
-    struct object *shell_obj = root_attach_stub(NULL, object_new(&shell_class, cfg, "shell"));
+void shell_class_register(void) {
+    struct object *shell_obj = object_new(&shell_class, NULL, "shell");
     if (!shell_obj)
         return;
     object_set_order(shell_obj, OBJ_ORDER_SHELL);
-    root_attach_stub(shell_obj, object_new(&shell_alias_class, cfg, "alias"));
-    root_attach_stub(shell_obj, object_new(&shell_command_class, cfg, "command"));
+    object_attach(object_root(), shell_obj);
+    struct object *alias = object_new(&shell_alias_class, NULL, "alias");
+    if (alias)
+        object_attach(shell_obj, alias);
+    struct object *command = object_new(&shell_command_class, NULL, "command");
+    if (command)
+        object_attach(shell_obj, command);
 }

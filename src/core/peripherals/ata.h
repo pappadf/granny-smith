@@ -17,7 +17,7 @@
 #ifndef GS_CORE_PERIPHERALS_ATA_H
 #define GS_CORE_PERIPHERALS_ATA_H
 
-#include "irq_line.h"
+#include "line.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -25,7 +25,6 @@
 struct image;
 struct scsi;
 struct checkpoint;
-struct image_list;
 
 // Task-file register indices (the register's offset / 16 on Heathrow).
 enum {
@@ -61,9 +60,6 @@ typedef enum ata_dev_kind {
     ATA_DEV_HD, // ATA hard disk (image layer, 512-byte sectors)
     ATA_DEV_ATAPI, // ATAPI CD-ROM (a device on the channel's SCSI back end)
 } ata_dev_kind_t;
-
-typedef irq_fn ata_irq_fn;
-typedef void (*ata_dma_kick_fn)(void *ctx);
 
 // One device on the channel.  Each device holds its own copy of the task
 // file: a host write reaches both, but status, error and the signature
@@ -114,14 +110,13 @@ typedef struct ata_channel {
     uint32_t atapi_out_len; // ATAPI: DATA OUT bytes the command wants
     ata_dev_t dev[2];
 
-    // ---- runtime (re-bound after a restore) --------------------------------
+    // ---- runtime (set when the machine is built) ---------------------------
     uint8_t *buf; // ATA_BUF_SIZE staging buffer
     uint8_t *atapi_resp; // the whole response of the current PACKET command
     struct image *img[2]; // HD media
     struct scsi *atapi_bus; // the ATAPI devices' back end (shared, may be NULL)
-    irq_line_t irq; // INTRQ out (its level is recomputed on a restore)
-    ata_dma_kick_fn dma_kick;
-    void *dma_ctx;
+    line_t irq; // INTRQ out (its level saved after the prefix)
+    pulse_t dma_kick; // the DMA channel's kick: the device has room or bytes (ata_dma_kick)
     int index; // channel number, for logs
 } ata_channel_t;
 
@@ -129,14 +124,14 @@ typedef struct ata_channel {
 void ata_channel_init(ata_channel_t *ch, int index);
 void ata_channel_free(ata_channel_t *ch);
 
-void ata_set_irq(ata_channel_t *ch, ata_irq_fn fn, void *ctx);
-void ata_set_dma_kick(ata_channel_t *ch, ata_dma_kick_fn fn, void *ctx);
+line_t *ata_irq(ata_channel_t *ch); // the interrupt output, active high (line.h)
+pulse_t *ata_dma_kick(ata_channel_t *ch); // the DMA channel's kick (line.h)
 // The ATAPI back end: a CD-ROM at SCSI id index * 2 + device on `bus` is
 // that device of this channel, picked up on the next register access.
 void ata_set_atapi_bus(ata_channel_t *ch, struct scsi *bus);
 
-// Devices.  An HD takes an open image (the caller owns its lifetime and its
-// place in the machine's image table); an ATAPI device is the CD-ROM at
+// Devices.  An HD takes an open image (the unit holds it: an eject closes it,
+// and the machine closes what its bays hold); an ATAPI device is the CD-ROM at
 // `scsi_id` on the channel's SCSI back end.
 bool ata_attach_hd(ata_channel_t *ch, int unit, struct image *img);
 bool ata_attach_atapi(ata_channel_t *ch, int unit, int scsi_id);
@@ -177,9 +172,10 @@ int ata_dma_in(void *ctx, uint8_t *buf, int len);
 int ata_dma_out(void *ctx, const uint8_t *buf, int len);
 bool ata_dma_pending(const ata_channel_t *ch);
 
-// Checkpoint: the register block, the staged data and the device table; HD
-// media are re-bound by filename through the machine's image table.
+// Checkpoint: the register block, the staged data and the device table.  A
+// device's disk is its unit's image node's (a restore hands it back before
+// this loads).
 void ata_checkpoint_save(ata_channel_t *ch, struct checkpoint *cp);
-void ata_checkpoint_restore(ata_channel_t *ch, struct checkpoint *cp, const struct image_list *images);
+void ata_checkpoint_restore(ata_channel_t *ch, struct checkpoint *cp);
 
 #endif // GS_CORE_PERIPHERALS_ATA_H

@@ -36,6 +36,7 @@
 // something" is not the same claim as "the engine rejected what it should".
 
 #include "checkpoint.h"
+#include "consistency.h"
 #include "sym53c8xx.h"
 #include "test_assert.h"
 
@@ -68,33 +69,55 @@ void scsi_reset_pin(struct scsi *bus) {
 // to satisfy the linker and are never reached.
 struct scheduler;
 struct event;
-struct event *scheduler_new_cpu_event_ex(struct scheduler *scheduler, void (*cb)(void *, uint64_t), void *source,
-                                         uint64_t data, uint64_t cycles, uint64_t ns, bool periodic);
-struct event *scheduler_new_cpu_event_ex(struct scheduler *scheduler, void (*cb)(void *, uint64_t), void *source,
-                                         uint64_t data, uint64_t cycles, uint64_t ns, bool periodic) {
-    (void)scheduler, (void)cb, (void)source, (void)data, (void)cycles, (void)ns, (void)periodic;
+struct event_type;
+struct event *scheduler_new_cpu_event_ex(struct scheduler *scheduler, struct event_type *ev, uint64_t data,
+                                         uint64_t cycles, uint64_t ns, bool periodic);
+struct event *scheduler_new_cpu_event_ex(struct scheduler *scheduler, struct event_type *ev, uint64_t data,
+                                         uint64_t cycles, uint64_t ns, bool periodic) {
+    (void)scheduler, (void)ev, (void)data, (void)cycles, (void)ns, (void)periodic;
     return 0;
 }
-void remove_event(struct scheduler *scheduler, void (*cb)(void *, uint64_t), void *source);
-void remove_event(struct scheduler *scheduler, void (*cb)(void *, uint64_t), void *source) {
-    (void)scheduler, (void)cb, (void)source;
+int scheduler_count_events(const struct scheduler *s, struct event_type *ev);
+int scheduler_count_events(const struct scheduler *s, struct event_type *ev) {
+    (void)s, (void)ev;
+    return 0;
+}
+void remove_event(struct scheduler *scheduler, struct event_type *ev);
+void remove_event(struct scheduler *scheduler, struct event_type *ev) {
+    (void)scheduler, (void)ev;
 }
 void scheduler_forget_source(struct scheduler *scheduler, void *source);
 void scheduler_forget_source(struct scheduler *scheduler, void *source) {
     (void)scheduler, (void)source;
 }
-void scheduler_new_event_type(struct scheduler *scheduler, const char *source_name, void *source,
-                              const char *event_name, void (*cb)(void *, uint64_t));
-void scheduler_new_event_type(struct scheduler *scheduler, const char *source_name, void *source,
-                              const char *event_name, void (*cb)(void *, uint64_t)) {
-    (void)scheduler, (void)source_name, (void)source, (void)event_name, (void)cb;
+struct event_type *scheduler_new_event_type(struct scheduler *scheduler, void *source, const char *event_name,
+                                            void (*cb)(void *, uint64_t));
+struct event_type *scheduler_new_event_type(struct scheduler *scheduler, void *source, const char *event_name,
+                                            void (*cb)(void *, uint64_t)) {
+    (void)scheduler, (void)source, (void)event_name, (void)cb;
+    return 0;
+}
+struct object;
+void scheduler_set_source_object(struct scheduler *scheduler, const void *source, struct object *object);
+void scheduler_set_source_object(struct scheduler *scheduler, const void *source, struct object *object) {
+    (void)scheduler, (void)source, (void)object;
 }
 
+// The card's connect registers its queue invariant with the consistency pass
+// (consistency.h), which this rig does not run.
+void consistency_add_check(config_t *cfg, consistency_fn fn, void *ctx, const char *name) {
+    (void)cfg, (void)fn, (void)ctx, (void)name;
+}
 void memory_write_uint8_slow(uint32_t addr, uint8_t value) {
     if (addr < MEM_SIZE)
         s_mem[addr] = value;
 }
 
+// The machine's RAM: no memory map here (nothing reads RAM in this suite)
+uint32_t memory_ram_size(memory_map_t *mem) {
+    (void)mem;
+    return 0;
+}
 uint8_t *ram_native_pointer(memory_map_t *map, uint32_t offset) {
     (void)map;
     (void)offset;
@@ -135,6 +158,17 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, 
     ASSERT_TRUE(s_cp_r + size <= s_cp_w);
     memcpy(data, s_cp_buf + s_cp_r, size);
     s_cp_r += size;
+}
+
+// The block's one record, as a check reads it: what was written and not read
+bool checkpoint_has_error(checkpoint_t *cp) {
+    (void)cp;
+    return false;
+}
+bool checkpoint_peek_record_size(checkpoint_t *cp, uint64_t *size) {
+    (void)cp;
+    *size = s_cp_w - s_cp_r;
+    return true;
 }
 
 // ============================================================================
@@ -1442,37 +1476,58 @@ TEST(test_checkpoint_keeps_the_whole_engine) {
     ASSERT_TRUE(s_c->waiting_reselect);
 }
 
-// ...and the scheduler-linked flags must NOT come back.
-//
-// start_pending and select_timeout_armed each say "an event is coming", and a
-// restored process has none queued.  Restoring either as true makes
-// sym53c8xx_start() return early forever, so the engine could never run again.
-// The restore normalises to halted with DSP intact -- where every interrupt
-// already leaves the chip, and a state the driver knows how to leave.
-TEST(test_checkpoint_lands_the_engine_halted) {
+// ...and the scheduler-linked flags come back exactly as saved, and the
+// construction parameters stay as built (exact restore).  start_pending and select_timeout_armed each say "an event is
+// coming": the event is in the scheduler's block, the same snapshot, so a
+// restored machine resumes the yielded start or the selection in flight.
+// The restore used to normalise both to false (N9) and flip the IRQ pin to
+// re-derive it (N10): a selection in flight then never reported STO/UDC.
+TEST(test_checkpoint_keeps_a_start_and_a_selection_in_flight) {
     setup();
     s_cp_w = s_cp_r = 0;
     set_reg32(SYM825_DSP, 0x00001000u);
     s_c->start_pending = true;
     s_c->select_timeout_armed = true;
+    s_c->irq = true;
 
     sym53c8xx_checkpoint_save(s_c, (checkpoint_t *)1);
     sym53c8xx_delete(s_c);
-    s_c = sym53c8xx_new(NULL, 0);
+    s_c = sym53c8xx_new(NULL, 1); // channel 1: a parameter, not in the block
     sym53c8xx_checkpoint_restore(s_c, (checkpoint_t *)1);
 
     ASSERT_TRUE(!s_c->running);
-    ASSERT_TRUE(!s_c->start_pending);
-    ASSERT_TRUE(!s_c->select_timeout_armed);
+    ASSERT_TRUE(s_c->start_pending);
+    ASSERT_TRUE(s_c->select_timeout_armed);
+    ASSERT_TRUE(s_c->irq); // as saved: not flipped, not re-derived
+    ASSERT_EQ_INT(s_c->channel, 1);
     ASSERT_EQ_INT((int)reg32(SYM825_DSP), 0x00001000); // DSP intact
+}
 
-    // And the engine is startable: with no scheduler under it, start runs it
-    // directly, which is exactly what a driver's DSP write would do.
-    sym53c8xx_start(s_c);
-    ASSERT_TRUE(s_c->insn_count > 0);
+// A saved block's check emits the chip's pending start, and the invariant
+// across blocks holds it against the scheduler's saved queue: a start pending
+// with no script-start event queued is a file a restore refuses.
+TEST(test_check_facts_and_queue_invariant) {
+    setup();
+    s_cp_w = s_cp_r = 0;
+    s_c->start_pending = true;
+    sym53c8xx_checkpoint_save(s_c, (checkpoint_t *)1);
+    check_facts_t *f = check_facts_new();
+    ASSERT_TRUE(f != NULL);
+    ASSERT_TRUE(sym53c8xx_checkpoint_check((checkpoint_t *)1, "machine.card", f));
+    ASSERT_EQ_INT(check_fact_get(f, "machine.card", "53c8xx.start_pending"), 1);
+    ASSERT_EQ_INT(check_fact_get(f, "machine.card", "53c8xx.select_timeout_armed"), 0);
+    char why[160];
+    ASSERT_TRUE(!sym53c8xx_queue_invariant(f, why, sizeof why)); // no script-start event queued
+    check_fact_add(f, "machine.card", "event:script-start", 1);
+    ASSERT_TRUE(sym53c8xx_queue_invariant(f, why, sizeof why));
+    check_fact_add(f, "machine.card", "event:script-start", 1); // two: still not one
+    ASSERT_TRUE(!sym53c8xx_queue_invariant(f, why, sizeof why));
+    check_facts_free(f);
+    s_c->start_pending = false;
 }
 
 int main(void) {
+    RUN(test_check_facts_and_queue_invariant);
     RUN(test_block_move_full_command);
     RUN(test_io_wait_disconnect_is_not_unexpected);
     RUN(test_block_move_sfbr);
@@ -1504,7 +1559,7 @@ int main(void) {
     RUN(test_runaway_watchdog);
     RUN(test_checkpoint_roundtrip);
     RUN(test_checkpoint_keeps_the_whole_engine);
-    RUN(test_checkpoint_lands_the_engine_halted);
+    RUN(test_checkpoint_keeps_a_start_and_a_selection_in_flight);
     RUN(test_script_read_of_a_status_register_sees_the_latch);
     RUN(test_script_read_of_ctest2_consumes_sigp);
     RUN(test_store_of_sist0_reads_it_to_clear);

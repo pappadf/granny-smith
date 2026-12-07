@@ -74,12 +74,10 @@ local voltrim753 = F"${vars.WORK_DIR}/trimmed753.img"
 -- driver partition (IMAGE_WRAP_PREFIX_BLOCKS).
 local PREFIX_BYTES = 96 * 512
 
--- The files.images entry whose file is `path` (by its base name).
-local function image_index(path)
-    local i = 0
-    while i < files.images.count do
-        if files.images[i].source == path then return i end
-        i = i + 1
+-- The image in a bay whose file is `path`.
+local function image_of(path)
+    for _, img in ipairs(find{role = "image"}) do
+        if img.source == path then return img end
     end
     error(F"no attached image ${path}")
 end
@@ -145,11 +143,11 @@ local function row_wrap_layout()
     assert(scsi_identify_ok(), "wrap-layout: files.identify did not fit hd for the bare volume")
     assert(scsi_bus().attach_hd(vol753, 0), "wrap-layout: attach_hd failed")
     assert(scsi_bus().device[0].type == "hd", "wrap-layout: SCSI 0 is not a hard disk")
-    local i = image_index(vol753)
-    assert(files.images[i].size == file_size + PREFIX_BYTES, "wrap-layout: disk is " .. tostring(files.images[i].size) .. " bytes, want " .. tostring(file_size) .. " + " .. tostring(PREFIX_BYTES))
+    local i = image_of(vol753)
+    assert(i.size == file_size + PREFIX_BYTES, "wrap-layout: disk is " .. tostring(i.size) .. " bytes, want " .. tostring(file_size) .. " + " .. tostring(PREFIX_BYTES))
     assert(files.path_size(vol753) == file_size, "wrap-layout: the volume file changed size")
     assert(scsi_bus().attach_cdrom(vol753, 3), "wrap-layout: attach_cdrom failed")
-    assert(scsi_bus().device[3].type == "cdrom", "wrap-layout: SCSI 3 is not a CD-ROM")
+    assert(scsi_bus().device[3].type == "cd", "wrap-layout: SCSI 3 is not a CD-ROM")
 end
 
 function scsi_identify_ok()
@@ -160,7 +158,7 @@ end
 -- Match the Finder desktop in `golden`, excluding the right-hand end of the
 -- menu bar (System 7.5's clock) on whatever width the screen has.
 local function check_desktop(golden)
-    local w = machine.screen.width
+    local w = machine.screen.source.width
     mac.check_ex(golden, 0, w - 240, 20, w)
 end
 
@@ -180,11 +178,11 @@ local function boot_desktop(label, model, rom, ram, vol, golden, warm)
     machine.scheduler.run(warm)
     mac.wait_stable(1600000000)
     assert_desktop(label)
-    local i = image_index(vol)
+    local i = image_of(vol)
     -- The volume was read through the driver; the Finder also writes to it
     -- (desktop database, volume info) — through the driver into the delta.
-    assert(files.images[i].reads > 0, F"${label}: nothing read from the disk")
-    assert(files.images[i].writes > 0, F"${label}: nothing written to the disk")
+    assert(i.reads > 0, F"${label}: nothing read from the disk")
+    assert(i.writes > 0, F"${label}: nothing written to the disk")
     assert_gsdisk_api(label, model)
     check_desktop(golden)
     mac.report_perf(F"scsi-bare-volume/${label}", machine.scheduler.instr_count)
@@ -272,7 +270,7 @@ local function row_two_volumes()
     machine.scheduler.run(150000000)
     mac.wait_stable(1600000000)
     assert_desktop("two-volumes")
-    assert(files.images[image_index(vol701)].reads > 0, "two-volumes: the second volume was never read")
+    assert(image_of(vol701).reads > 0, "two-volumes: the second volume was never read")
     check_desktop("goldens/iici-7.5.3-640x480x1-bare-two-volumes.png")
 end
 
@@ -291,14 +289,15 @@ local function row_plus_608_fd()
     machine.scheduler.run(150000000)
     mac.wait_stable(1600000000)
     assert_desktop("plus-608-fd")
-    assert(files.images[image_index(vol701)].reads > 0, "plus-608-fd: the volume was never read")
+    assert(image_of(vol701).reads > 0, "plus-608-fd: the volume was never read")
     check_desktop("goldens/plus-6.0.8-512x342x1-fd-bare-701-mounted.png")
 end
 
 -- ---- checkpoint -------------------------------------------------------------------
--- The prefix is not in the file, so a restore has to re-wrap the image
--- (IMAGE_CKPT_WRAPPED); a restored machine that lost it would read the bare
--- volume at the wrong offset and crash.
+-- The prefix is not in the file, so a restore has to wrap the image again
+-- (from the wrapper's parameters recorded with the medium); a restored
+-- machine that lost it would read the bare volume at the wrong offset and
+-- crash.
 local function row_checkpoint()
     machine.boot{model = "iici", ram = 8192, rom = vars.ROM}
     assert(scsi_bus().attach_hd(vol753, 0), "checkpoint: attach_hd failed")
@@ -306,8 +305,8 @@ local function row_checkpoint()
     mac.wait_stable(1600000000)
     assert(checkpoint.save(F"${vars.WORK_DIR}/bare-volume.checkpoint"), "checkpoint: save failed")
     assert(checkpoint.load(F"${vars.WORK_DIR}/bare-volume.checkpoint"), "checkpoint: load failed")
-    local i = image_index(vol753)
-    assert(files.images[i].size == files.path_size(vol753) + PREFIX_BYTES, "checkpoint: restored disk is not wrapped")
+    local i = image_of(vol753)
+    assert(i.size == files.path_size(vol753) + PREFIX_BYTES, "checkpoint: restored disk is not wrapped")
     -- Keep running off the restored disk: the Finder must still be there.
     machine.scheduler.run(200000000)
     assert_desktop("checkpoint")
@@ -324,18 +323,18 @@ local function row_driverless()
     find{role = 'rtc'}[1].time = "2026-04-26T21:30:00" -- a fixed clock, as boot_desktop
     local file_size = files.path_size(voldl753)
     assert(scsi_bus().attach_hd(voldl753, 0), "driverless: attach_hd failed")
-    local i = image_index(voldl753)
-    assert(files.images[i].size == files.path_size(vol753) + PREFIX_BYTES, "driverless: disk is " .. tostring(files.images[i].size) .. " bytes, want the HFS partition + " .. tostring(PREFIX_BYTES))
+    local i = image_of(voldl753)
+    assert(i.size == files.path_size(vol753) + PREFIX_BYTES, "driverless: disk is " .. tostring(i.size) .. " bytes, want the HFS partition + " .. tostring(PREFIX_BYTES))
     machine.scheduler.run(150000000)
     mac.wait_stable(1600000000)
     assert_desktop("driverless")
-    assert(files.images[i].writes > 0, "driverless: nothing written to the disk")
+    assert(i.writes > 0, "driverless: nothing written to the disk")
     check_desktop("goldens/iici-7.5.3-640x480x1-bare-finder.png")
     mac.report_perf("scsi-bare-volume/driverless", machine.scheduler.instr_count)
     assert(checkpoint.save(F"${vars.WORK_DIR}/driverless.checkpoint"), "driverless: checkpoint save failed")
     assert(checkpoint.load(F"${vars.WORK_DIR}/driverless.checkpoint"), "driverless: checkpoint load failed")
-    local j = image_index(voldl753)
-    assert(files.images[j].size == files.path_size(vol753) + PREFIX_BYTES, "driverless: restored disk is not wrapped")
+    local j = image_of(voldl753)
+    assert(j.size == files.path_size(vol753) + PREFIX_BYTES, "driverless: restored disk is not wrapped")
     machine.scheduler.run(200000000)
     assert_desktop("driverless (restored)")
     check_desktop("goldens/iici-7.5.3-640x480x1-bare-finder.png")
@@ -351,12 +350,12 @@ local function row_trimmed()
     local file_size = files.path_size(voltrim753)
     assert(file_size < files.path_size(vol753), "trimmed: the volume was not trimmed")
     assert(scsi_bus().attach_hd(voltrim753, 0), "trimmed: attach_hd failed")
-    local i = image_index(voltrim753)
-    assert(files.images[i].size == files.path_size(vol753) + PREFIX_BYTES, "trimmed: disk is " .. tostring(files.images[i].size) .. " bytes, want the whole volume + " .. tostring(PREFIX_BYTES))
+    local i = image_of(voltrim753)
+    assert(i.size == files.path_size(vol753) + PREFIX_BYTES, "trimmed: disk is " .. tostring(i.size) .. " bytes, want the whole volume + " .. tostring(PREFIX_BYTES))
     machine.scheduler.run(150000000)
     mac.wait_stable(1600000000)
     assert_desktop("trimmed")
-    assert(files.images[i].writes > 0, "trimmed: nothing written to the disk")
+    assert(i.writes > 0, "trimmed: nothing written to the disk")
     check_desktop("goldens/iici-7.5.3-640x480x1-bare-finder.png")
     assert(files.path_size(voltrim753) == file_size, "trimmed: the disk file changed size")
 end

@@ -60,6 +60,7 @@ typedef struct davbus {
 typedef struct davbus_host {
     davbus_t *regs; // the family's checkpointed register block
     struct scheduler *sched;
+    struct event_type *ev_tick; // its event types (scheduler handles)
     struct dbdma *dbdma;
     int out_chan; // the output DBDMA channel (8 on both controllers)
     // The input channel (9), when the family attaches it: the codec's
@@ -80,9 +81,12 @@ typedef struct davbus_host {
 
 // The event type (registered at construction).
 void davbus_register_events(davbus_host_t *h);
-// Open the host stream, attach the output channel's port, build
-// machine.sound.
+// The cell's own half: the staging buffer, the host stream and machine.sound
+// (in a device construct the sound node claims the node being built).
 void davbus_init(davbus_host_t *h);
+// The wiring half, once h->dbdma is reachable: the output (and input)
+// channel's port.
+void davbus_connect(davbus_host_t *h);
 void davbus_reset(davbus_host_t *h); // power-on register state
 void davbus_teardown(davbus_host_t *h);
 

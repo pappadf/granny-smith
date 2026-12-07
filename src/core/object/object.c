@@ -82,11 +82,12 @@ void object_set_meta(struct object *o, struct object *meta) {
         o->meta_node = meta;
 }
 
-// Root class: namespace-only by default. root_install swaps in a
-// richer class via object_root_set_class() to register the top-level
-// methods.
+// Root class until the process creates the root with its own
+// (object_root_create, root.c's `emu`): namespace-only, for the unit suites
+// that build a tree without the process bootstrap.  A class of its own name:
+// one class name is one member set.
 static const class_desc_t emu_root_class_default = {
-    .name = "emu",
+    .name = "emu_bare",
     .members = NULL,
     .n_members = 0,
 };
@@ -99,11 +100,10 @@ struct object *object_root(void) {
     return g_root;
 }
 
-void object_root_set_class(const class_desc_t *cls) {
-    struct object *root = object_root();
-    if (!root)
-        return;
-    root->cls = cls ? cls : &emu_root_class_default;
+struct object *object_root_create(const class_desc_t *cls) {
+    GS_ASSERTF(!g_root, "object_root_create: the root already exists");
+    g_root = object_new(cls ? cls : &emu_root_class_default, NULL, "emu");
+    return g_root;
 }
 
 void object_root_reset(void) {
@@ -192,6 +192,10 @@ void object_set_class(struct object *o, const class_desc_t *cls) {
 void object_set_owned_elsewhere(struct object *o) {
     if (o)
         o->owned_elsewhere = true;
+}
+
+bool object_owned_elsewhere(const struct object *o) {
+    return o && o->owned_elsewhere;
 }
 
 void object_set_name(struct object *o, const char *name) {
@@ -514,6 +518,10 @@ void object_set_order(struct object *o, int order) {
 // The node the build engine made for the object whose construct is running,
 // until that construct claims it (object_claim).
 static struct object *g_claimable;
+
+struct object *object_claimable(void) {
+    return g_claimable;
+}
 
 void object_set_claimable(struct object *node) {
     g_claimable = node;
@@ -1098,7 +1106,7 @@ static void walk_object(walk_t *w, struct object *o, const member_t *via, const 
             continue;
         if (w->v->member)
             w->v->member(o, m, mpath, first, w->ud);
-        if (m->kind != MK_CHILD || m->child.reference)
+        if (m->kind != MK_CHILD)
             continue;
         if (!m->child.collection) {
             if (m->child.lookup)
@@ -1245,13 +1253,64 @@ static const member_t k_synth_count = {
     .attr = {.type = VK_UINT, .width = 4, .get = synth_count_get}
 };
 
+// --- Construction parameters as attributes (object.h) ------------------------
+
+static object_params_provider_fn s_params_provider;
+
+void object_set_params_provider(object_params_provider_fn fn) {
+    s_params_provider = fn;
+}
+
+const value_t *object_described_params(struct object *o) {
+    const value_t *p = (o && s_params_provider) ? s_params_provider(o) : NULL;
+    return p && p->kind == VK_MAP ? p : NULL;
+}
+
+static DEF_GETTER(param_attr_get) {
+    const value_t *v = value_map_get(object_described_params(self), m->name);
+    return v ? value_dup(v) : val_err("%s: no such parameter", m->name);
+}
+
+// One synthetic attribute member per (parameter name, kind): what a path
+// segment naming a parameter resolves to.  Interned for the process.
+static const member_t *param_member(const char *name, value_kind_t kind) {
+    static member_t **s_members;
+    static size_t s_n, s_cap;
+    for (size_t i = 0; i < s_n; i++)
+        if (s_members[i]->attr.type == kind && strcmp(s_members[i]->name, name) == 0)
+            return s_members[i];
+    if (s_n == s_cap) {
+        size_t cap = s_cap ? s_cap * 2 : 32;
+        member_t **p = realloc(s_members, cap * sizeof *p);
+        if (!p)
+            return NULL;
+        s_members = p;
+        s_cap = cap;
+    }
+    member_t *m = calloc(1, sizeof *m);
+    char *n = strdup(name);
+    if (!m || !n) {
+        free(m);
+        free(n);
+        return NULL;
+    }
+    m->kind = MK_ATTR;
+    m->name = n;
+    m->doc = "A construction parameter (the object's entry in the machine's description)";
+    m->attr.type = kind;
+    m->attr.get = param_attr_get;
+    s_members[s_n++] = m;
+    return m;
+}
+
 // Safety net for object_set_logical_parent: a callback-backed child whose
 // creator did not register its logical parent gets one the first time the
 // resolver hands it out, so it still has a path.  Owning (attached) children
-// and reference edges are left alone.
+// are left alone.
 static void adopt_logical(struct object *child, const member_t *m, struct object *parent, const char *name, int index,
                           const char *key) {
-    if (!child || child->parent || child->lparent || m->child.reference)
+    (void)m;
+    if (!child || child->parent || child->lparent)
         return;
     if (key && !object_valid_key(key))
         return;
@@ -1547,6 +1606,11 @@ static node_t node_child_at(node_t n, const char *segment, long long ival) {
     struct object *child = find_attached_child(here, segment);
     if (child)
         return (node_t){.obj = child, .member = NULL, .index = -1};
+    // Last, a construction parameter of the object (object_set_params_provider)
+    const value_t *pv = value_map_get(object_described_params(here), segment);
+    const member_t *pm = pv ? param_member(segment, pv->kind) : NULL;
+    if (pm)
+        return (node_t){.obj = here, .member = pm, .index = -1};
     return bad;
 }
 
@@ -2466,18 +2530,71 @@ value_t node_bind_args(node_t n, int pos_argc, const value_t *pos_argv, int name
 
 // === The lifecycle over a tree =================================================
 
+struct life_walk {
+    object_life_resolve_fn resolve;
+    void *ctx;
+};
+
+// The life of `o` the walk calls, and its argument.
+static const object_life_t *walk_life(const struct life_walk *w, struct object *o, void **self) {
+    if (w->resolve)
+        return w->resolve(w->ctx, o, self);
+    *self = o->instance_data;
+    return o->cls ? o->cls->life : NULL;
+}
+
+static void power_on_walk(struct object *root, const struct life_walk *w);
+
 // Power one object on, then its attached children in attach order.
 static void power_on_visit(struct object *parent, struct object *child, void *ud) {
     (void)parent;
-    object_power_on_tree(child);
-    (void)ud;
+    power_on_walk(child, ud);
 }
 
-void object_power_on_tree(struct object *root) {
+static void power_on_walk(struct object *root, const struct life_walk *w) {
+    if (!root)
+        return;
+    void *self = NULL;
+    const object_life_t *life = walk_life(w, root, &self);
+    if (life && life->power_on && self)
+        life->power_on(self);
+    object_each_attached_ordered(root, power_on_visit, (void *)w);
+}
+
+void object_power_on_tree(struct object *root, object_life_resolve_fn resolve, void *ctx) {
+    struct life_walk w = {.resolve = resolve, .ctx = ctx};
+    power_on_walk(root, &w);
+}
+
+static void reset_walk(struct object *root, const struct life_walk *w);
+
+// Reset one object, then its attached children in attach order.
+static void reset_visit(struct object *parent, struct object *child, void *ud) {
+    (void)parent;
+    reset_walk(child, ud);
+}
+
+static void reset_walk(struct object *root, const struct life_walk *w) {
     if (!root)
         return;
     const class_desc_t *cls = root->cls;
-    if (cls && cls->life && cls->life->power_on)
-        cls->life->power_on(root->instance_data);
-    object_each_attached_ordered(root, power_on_visit, NULL);
+    void *self = NULL;
+    const object_life_t *life = walk_life(w, root, &self);
+    if (life && life->reset && self)
+        life->reset(self);
+    // The entries of its indexed collections (machine.scsi[1]) are on the
+    // net as its attached children are
+    for (size_t i = 0; cls && i < cls->n_members; i++) {
+        const member_t *m = &cls->members[i];
+        if (m->kind != MK_CHILD || !m->child.collection)
+            continue;
+        for (int k = object_child_next(root, m, -1); k >= 0; k = object_child_next(root, m, k))
+            reset_walk(object_entry_at(root, m, k), w);
+    }
+    object_each_attached_ordered(root, reset_visit, (void *)w);
+}
+
+void object_reset_tree(struct object *root, object_life_resolve_fn resolve, void *ctx) {
+    struct life_walk w = {.resolve = resolve, .ctx = ctx};
+    reset_walk(root, &w);
 }

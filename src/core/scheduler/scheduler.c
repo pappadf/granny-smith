@@ -114,7 +114,7 @@ static void host_timing_reset(struct scheduler *s);
 // Checkpoint-friendly representation of an event (names instead of pointers)
 typedef struct {
     uint64_t timestamp;
-    char source_name[96]; // the source's object path, else its type's source name
+    char source_name[96]; // the path of the object whose state the source is
     char event_name[64];
     uint64_t data;
     // Without these a restored periodic fires once and stops -- the machine
@@ -300,7 +300,7 @@ static void scheduler_check_invariants(struct scheduler *s, const char *context)
         int idx = 0;
         for (event_t *e = s->cpu_events; e != NULL; e = e->next) {
             GS_ASSERTF(e->timestamp >= prev_ts, "[%s] event queue not sorted at index %d", context, idx);
-            GS_ASSERTF(e->callback != NULL, "[%s] NULL callback at index %d", context, idx);
+            GS_ASSERTF(e->type != NULL, "[%s] NULL event type at index %d", context, idx);
             prev_ts = e->timestamp;
             idx++;
             // Guard against corrupted list
@@ -375,24 +375,13 @@ static void validate_cpu_events(struct scheduler *s) {
     for (event_t *e = s->cpu_events; e != NULL; e = e->next) {
         count++;
         GS_ASSERTF(count <= MAX_SANE_EVENTS, "event queue too long or infinite loop (count=%d)", count);
-        GS_ASSERT(e->callback != NULL);
+        GS_ASSERT(e->type != NULL);
         GS_ASSERTF(e->timestamp >= prev_ts, "timestamp not increasing (%llu < %llu)", (unsigned long long)e->timestamp,
                    (unsigned long long)prev_ts);
         prev_ts = e->timestamp;
     }
 }
 #endif // GS_FAST
-
-// Look up registered event type names for a given source+callback pair
-const event_type_t *scheduler_find_event_type(struct scheduler *s, void *source, event_callback_t cb) {
-    if (!s)
-        return NULL;
-    for (int i = 0; i < s->num_event_types; i++) {
-        if (s->event_types[i].source == source && s->event_types[i].callback == cb)
-            return &s->event_types[i];
-    }
-    return NULL;
-}
 
 // ============================================================================
 // Event allocation pool
@@ -434,7 +423,7 @@ static void event_free(event_t *e) {
 // Insert an event into the queue, maintaining timestamp order
 static event_t *insert_event_queue(event_t *queue, event_t *new_event) {
     GS_ASSERT(new_event != NULL);
-    GS_ASSERT(new_event->callback != NULL);
+    GS_ASSERT(new_event->type != NULL);
     GS_ASSERT(new_event->next == NULL);
 
     // Insert at head if queue is empty or new event fires first
@@ -454,8 +443,8 @@ static event_t *insert_event_queue(event_t *queue, event_t *new_event) {
 }
 
 // Create and insert a new event into the scheduler queue
-static event_t *add_event_internal(struct scheduler *restrict s, event_callback_t callback, void *source, uint64_t data,
-                                   uint64_t cycles, uint64_t ns, bool periodic) {
+static event_t *add_event_internal(struct scheduler *restrict s, event_type_t *type, uint64_t data, uint64_t cycles,
+                                   uint64_t ns, bool periodic) {
     // Exactly one of cycles/ns must be non-zero
     GS_ASSERTF(cycles != 0 || ns != 0, "both cycles and ns are 0");
     GS_ASSERTF(!(cycles != 0 && ns != 0), "both cycles and ns are set");
@@ -479,8 +468,7 @@ static event_t *add_event_internal(struct scheduler *restrict s, event_callback_
     if (event == NULL)
         return NULL;
 
-    event->callback = callback;
-    event->source = source;
+    event->type = type;
     event->data = data;
     event->periodic = periodic;
     event->interval_cycles = periodic ? cycles : 0;
@@ -530,7 +518,7 @@ static void process_event_queue(event_t **queue, uint64_t current_time) {
             }
         }
 
-        (e->callback)(e->source, e->data);
+        (e->type->callback)(e->type->source, e->data);
         event_free(e);
     }
 }
@@ -558,7 +546,7 @@ static void open_mode(struct scheduler *s, uint64_t instructions) {
     s->mode_seq++;
     s->mode_open = true;
     s->mode_bounded = instructions != 0;
-    s->saved.running = true;
+    s->running = true;
     event_emitf(GS_EVENT_STATE, "{\"event\":\"mode_started\",\"mode\":%u,\"owner\":%u,\"budget\":%llu}",
                 (unsigned)s->mode_seq, (unsigned)s->run_owner, (unsigned long long)instructions);
 }
@@ -571,7 +559,7 @@ static uint32_t mode_pc(void) {
 
 // Reports the end of an open mode once `running` has dropped.
 static void close_mode_if_stopped(struct scheduler *s) {
-    if (!s->mode_open || s->saved.running)
+    if (!s->mode_open || s->running)
         return;
     s->mode_open = false;
     event_emitf(GS_EVENT_STATE,
@@ -588,7 +576,7 @@ bool scheduler_run_with_budget(scheduler_t *s, uint64_t instructions) {
     uint32_t eff_x256 = s->cpi_eff_x256;
 
     // Cancel any pending stop events from previous limited runs
-    remove_event(s, run_stop_event, NULL);
+    remove_event(s, s->ev_run_stop);
 
     if (instructions == 0) {
         // Run indefinitely (caller wants to step until externally stopped).
@@ -603,7 +591,7 @@ bool scheduler_run_with_budget(scheduler_t *s, uint64_t instructions) {
     uint64_t cycles = (instructions * eff_x256) >> 8;
     if (cycles == 0)
         cycles = 1; // sub-cycle budget (accelerated, tiny N) still needs a nonzero delay
-    scheduler_new_cpu_event(s, run_stop_event, s, 0, cycles, 0);
+    scheduler_new_cpu_event(s, s->ev_run_stop, 0, cycles, 0);
     open_mode(s, instructions);
     return true;
 }
@@ -658,18 +646,28 @@ static bool scheduler_restore_saved_ok(const struct scheduler *s, checkpoint_t *
     return false;
 }
 
-struct scheduler *scheduler_init(const sched_cpu_if_t *cpu) {
-    GS_ASSERT(cpu != NULL);
-    GS_ASSERT(cpu->run_sprint != NULL && cpu->is_stopped != NULL && cpu->poll_interrupt != NULL);
+pulse_t *scheduler_frame(struct scheduler *s) {
+    return s ? &s->frame : NULL;
+}
 
+void scheduler_attach_cpu(struct scheduler *s, const sched_cpu_if_t *cpu) {
+    GS_ASSERT(s != NULL);
+    if (!cpu) {
+        s->cpu = (sched_cpu_if_t){0};
+        return;
+    }
+    GS_ASSERT(cpu->run_sprint != NULL && cpu->is_stopped != NULL && cpu->poll_interrupt != NULL);
+    s->cpu = *cpu;
+}
+
+struct scheduler *scheduler_init(void) {
     // Zero-initialize to avoid uninitialized padding bytes
     struct scheduler *s = (struct scheduler *)calloc(1, sizeof(struct scheduler));
     if (s == NULL)
         return NULL;
 
-    s->cpu = *cpu;
     s->cpu_events = NULL;
-    s->saved.running = false;
+    s->running = false;
     s->previous_time = host_time_ms() / 1000.0; // seconds
     host_timing_reset(s);
     s->frequency = (uint32_t)MAC_CPU_FREQUENCY;
@@ -679,7 +677,6 @@ struct scheduler *scheduler_init(const sched_cpu_if_t *cpu) {
     // the default.
     s->pacing = HOST_PACING_DEFAULT;
     s->num_event_types = 0;
-    memset(s->event_types, 0, sizeof(s->event_types));
 
     // Initialize sprint counters
     s->saved.total_instructions = 0;
@@ -694,7 +691,7 @@ struct scheduler *scheduler_init(const sched_cpu_if_t *cpu) {
     scheduler_update_cpi_eff(s);
 
     // Source = the scheduler itself; run_stop_event depends on it.
-    scheduler_new_unsaved_event_type(s, "scheduler", s, "run_stop", run_stop_event);
+    s->ev_run_stop = scheduler_new_unsaved_event_type(s, s, "run_stop", run_stop_event);
     // VBL is no longer a scheduler event: every target injects it imperatively
     // via scheduler_run_frame() (see scheduler_main_loop / the headless pump),
     // so no 'vbl_tick' event type is registered and none is ever checkpointed.
@@ -707,7 +704,7 @@ struct scheduler *scheduler_init(const sched_cpu_if_t *cpu) {
 
 // Load a saved scheduler over one as built: the saved block, the transient
 // state derived from it (the governor, the effective CPI), then the event
-// queue, which replaces whatever the build armed.  The machine is built before
+// queue, into the empty queue the build left.  The machine is built before
 // any block loads, so every event type is registered.
 void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint) {
     // Restore the saved block from the checkpoint
@@ -726,22 +723,10 @@ void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint) {
         s->saved.io_stall_slots = 0;
         s->saved.frame_cycles_left = 0;
         s->saved.total_instructions = 0;
-    } else {
-        s->restored_cpi = s->saved.cpi;
     }
 
-    // A machine saved while running comes back running, yet the mode is
-    // not checkpointed: open one (unbounded, owned by nobody) so the
-    // stop that ends this run reports mode_ended like any other.  No
-    // mode_started goes out -- the restore may still be refused, and the
-    // page reads the run state after every restore.
-    if (s->saved.running) {
-        s->run_owner = 0;
-        s->stop_reason = SCHED_STOP_NONE;
-        s->mode_seq++;
-        s->mode_open = true;
-        s->mode_bounded = false;
-    }
+    // Whether the scheduler was running is not in the block: a restored
+    // machine stays stopped, as built, until its caller runs it.
     s->sprint_total = 0;
     s->sprint_burndown = 0;
     governor_reset(&s->governor);
@@ -756,12 +741,10 @@ void scheduler_freeze_queue(struct scheduler *s, bool frozen) {
 }
 
 // A post or a cancel while the queue is frozen (scheduler_freeze_queue).
-static void queue_frozen_violation(struct scheduler *s, const char *what, void *source, event_callback_t cb) {
-    const event_type_t *t = scheduler_find_event_type(s, source, cb);
-    LOG(0, "Error: %s of event '%s.%s' while a restored machine's blocks load (the queue is the scheduler's block)",
-        what, t ? t->source_name : "?", t ? t->event_name : "?");
-    GS_ASSERTF(false, "event %s while the queue is frozen: %s.%s", what, t ? t->source_name : "?",
-               t ? t->event_name : "?");
+static void queue_frozen_violation(const char *what, const event_type_t *t) {
+    LOG(0, "Error: %s of event '%s' while a restored machine's blocks load (the queue is the scheduler's block)", what,
+        t ? t->event_name : "?");
+    GS_ASSERTF(false, "event %s while the queue is frozen: %s", what, t ? t->event_name : "?");
 }
 
 // ============================================================================
@@ -785,6 +768,8 @@ void scheduler_delete(struct scheduler *s) {
         event_free(e);
         e = next;
     }
+    for (int i = 0; i < s->num_event_types; i++)
+        free(s->event_types[i]);
 
     free(s);
 }
@@ -818,10 +803,38 @@ void scheduler_set_source_key(struct scheduler *s, scheduler_source_key_fn fn, v
 }
 
 // What a saved event of type `t` names its source by: the path of the object
-// whose state the source is, else the type's source name.
-static void event_source_key(const struct scheduler *s, const event_type_t *t, char *buf, size_t size) {
-    if (!s->source_key || !s->source_key(s->source_key_ctx, t->source, buf, size))
-        snprintf(buf, size, "%s", t->source_name);
+// whose state the source is.  False (buf "") when the source is no object's.
+static bool event_source_key(const struct scheduler *s, const event_type_t *t, char *buf, size_t size) {
+    buf[0] = '\0';
+    for (int i = 0; i < s->n_source_objects; i++)
+        if (s->source_objects[i].source == t->source) {
+            object_compute_path(s->source_objects[i].object, buf, size);
+            return buf[0] != '\0';
+        }
+    return s->source_key && s->source_key(s->source_key_ctx, t->source, buf, size) && buf[0];
+}
+
+void scheduler_set_source_object(struct scheduler *s, const void *source, struct object *object) {
+    if (!s || !source || !object)
+        return;
+    for (int i = 0; i < s->n_source_objects; i++)
+        if (s->source_objects[i].source == source) {
+            s->source_objects[i].object = object;
+            return;
+        }
+    GS_ASSERTF(s->n_source_objects < SCHED_SOURCE_OBJECTS_MAX, "too many event sources named by object");
+    if (s->n_source_objects < SCHED_SOURCE_OBJECTS_MAX)
+        s->source_objects[s->n_source_objects++] = (typeof(s->source_objects[0])){.source = source, .object = object};
+}
+
+bool scheduler_event_source(struct scheduler *s, sched_event_t ev, char *buf, size_t size) {
+    const event_type_t *t = s ? ev : NULL;
+    if (!t || size == 0) {
+        if (size)
+            buf[0] = '\0';
+        return false;
+    }
+    return event_source_key(s, t, buf, size);
 }
 
 void scheduler_checkpoint_events(struct scheduler *restrict s, checkpoint_t *checkpoint) {
@@ -834,9 +847,7 @@ void scheduler_checkpoint_events(struct scheduler *restrict s, checkpoint_t *che
     // timers) stay queued in the running machine and are not the guest's.
     unsigned int num_events = 0;
     for (event_t *q = s->cpu_events; q; q = q->next) {
-        const event_type_t *t = scheduler_find_event_type(s, q->source, q->callback);
-        GS_ASSERTF(t != NULL, "event at timestamp %llu has no registered type", (unsigned long long)q->timestamp);
-        if (!t || t->saved)
+        if (q->type->saved)
             num_events++;
     }
     system_write_checkpoint_data(checkpoint, &num_events, sizeof(num_events));
@@ -855,11 +866,8 @@ void scheduler_checkpoint_events(struct scheduler *restrict s, checkpoint_t *che
 
     event_t *e = s->cpu_events;
     for (unsigned int i = 0; i < num_events; i++, e = e->next) {
-        // Look up names by source+callback pair.  A linear scan per event
-        // (O(events x types)); both are a few dozen at most and this is the
-        // cold save path, so no index is kept.
-        const event_type_t *t;
-        while (e && (t = scheduler_find_event_type(s, e->source, e->callback)) && !t->saved)
+        // The events of unsaved types are skipped
+        while (e && !e->type->saved)
             e = e->next;
         GS_ASSERT(e != NULL);
         if (!e)
@@ -869,8 +877,14 @@ void scheduler_checkpoint_events(struct scheduler *restrict s, checkpoint_t *che
         events_to_save[i].interval_cycles = e->interval_cycles;
         events_to_save[i].periodic = e->periodic ? 1u : 0u;
         memset(events_to_save[i].pad, 0, sizeof(events_to_save[i].pad));
-        if (t) {
-            event_source_key(s, t, events_to_save[i].source_name, sizeof(events_to_save[i].source_name));
+        const event_type_t *t = e->type;
+        {
+            // A saved event names its source by the object's path: a source
+            // that is no object's cannot be restored, so the save fails
+            if (!event_source_key(s, t, events_to_save[i].source_name, sizeof(events_to_save[i].source_name))) {
+                LOG(0, "Error: a pending '%s' event's source is not an object of the machine", t->event_name);
+                checkpoint_set_error(checkpoint);
+            }
             memcpy(events_to_save[i].event_name, t->event_name, sizeof(events_to_save[i].event_name));
         }
     }
@@ -885,20 +899,54 @@ void scheduler_checkpoint_events(struct scheduler *restrict s, checkpoint_t *che
 // Operations
 // ============================================================================
 
+bool scheduler_check_block(checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)path;
+    struct scheduler_saved saved;
+    system_read_checkpoint_data(cp, &saved, sizeof(saved));
+    unsigned int num_events = 0;
+    system_read_checkpoint_data(cp, &num_events, sizeof(num_events));
+    if (checkpoint_has_error(cp))
+        return false;
+    const char *bad = NULL;
+    if (saved.cpi == 0 || saved.cpi > MAX_SANE_CPI)
+        bad = "cycles-per-instruction out of range";
+    else if (saved.cpu_cycles >= MAX_SANE_CPU_CYCLES)
+        bad = "cycle counter out of range";
+    else if (num_events > MAX_SANE_EVENTS)
+        bad = "too many pending events";
+    if (bad) {
+        LOG(0, "Error: corrupt scheduler state in checkpoint (%s)", bad);
+        return false;
+    }
+    if (num_events == 0)
+        return true;
+    event_as_checkpoint_t *all = (event_as_checkpoint_t *)malloc((size_t)num_events * sizeof(event_as_checkpoint_t));
+    if (!all)
+        return false;
+    system_read_checkpoint_data(cp, all, (size_t)num_events * sizeof(event_as_checkpoint_t));
+    // Each pending event is a fact about its source: "event:<name>", counted
+    // per source object (the invariants of the sources' classes read them)
+    for (unsigned int i = 0; i < num_events && !checkpoint_has_error(cp); i++) {
+        all[i].source_name[sizeof(all[i].source_name) - 1] = '\0';
+        all[i].event_name[sizeof(all[i].event_name) - 1] = '\0';
+        char name[sizeof all[i].event_name + 8];
+        snprintf(name, sizeof name, "event:%s", all[i].event_name);
+        check_fact_add(facts, all[i].source_name, name, 1);
+    }
+    free(all);
+    return !checkpoint_has_error(cp);
+}
+
 // Restore the event queue saved by scheduler_checkpoint_events.  The caller
 // reads it after constructing the whole machine, so every event source has
 // registered its types: each saved event binds as it is read.
 void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkpoint) {
     GS_ASSERT(s != NULL && checkpoint != NULL);
 
-    // The build is done: the machine has set its clock and CPI.  The CPI the
-    // checkpoint carries wins (an override is part of the guest's timeline),
-    // and the remainders are checked against the clock the machine runs.
-    if (s->restored_cpi) {
-        s->saved.cpi = s->restored_cpi;
-        s->restored_cpi = 0;
-        scheduler_update_cpi_eff(s);
-    }
+    // The build is done: the machine has set its clock.  The remainders are
+    // checked against the clock it runs and the CPI the block carries (the
+    // build's CPI is the power-on value, a parameter; the block's is the
+    // current one, an override included).
     const char *bad = NULL;
     if (s->saved.io_penalty_remainder >= (s->saved.cpi << 8))
         bad = "I/O penalty remainder out of range"; // always under one CPI
@@ -928,15 +976,13 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
         return;
     }
 
-    // The saved queue is the whole of what is pending: an event the build
-    // armed (a timer a device starts at power-on) is not the checkpoint's,
-    // so the queue is emptied before the saved events go in.
-    for (event_t *e = s->cpu_events; e;) {
-        event_t *next = e->next;
-        event_free(e);
-        e = next;
+    // The saved queue is the whole of what is pending, and it goes into an
+    // empty one: a build arms no event (a device's timers are armed by its
+    // power_on, which a restored machine does not run), and no load posts.
+    if (!scheduler_queue_idle(s, "the event queue loads")) {
+        checkpoint_set_error(checkpoint);
+        return;
     }
-    s->cpu_events = NULL;
 
     // Everything below comes off disk, so it is checked, not asserted: a
     // release build compiles GS_ASSERT out.  A saved event whose type nothing
@@ -957,14 +1003,24 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
         saved.source_name[sizeof(saved.source_name) - 1] = '\0';
         saved.event_name[sizeof(saved.event_name) - 1] = '\0';
 
-        int found = -1;
-        for (int j = 0; j < s->num_event_types && found < 0; j++) {
-            if (strcmp(s->event_types[j].event_name, saved.event_name) != 0)
+        // The type of that name whose source is the object the path names:
+        // exactly one, or the event cannot be bound
+        int found = -1, matches = 0;
+        for (int j = 0; j < s->num_event_types; j++) {
+            if (strcmp(s->event_types[j]->event_name, saved.event_name) != 0)
                 continue;
             char key[sizeof saved.source_name];
-            event_source_key(s, &s->event_types[j], key, sizeof key);
-            if (strcmp(key, saved.source_name) == 0)
-                found = j;
+            if (event_source_key(s, s->event_types[j], key, sizeof key) && strcmp(key, saved.source_name) == 0) {
+                if (found < 0)
+                    found = j;
+                matches++;
+            }
+        }
+        if (matches > 1) {
+            LOG(0, "Error: checkpoint's pending '%s.%s' event names %d event types", saved.source_name,
+                saved.event_name, matches);
+            checkpoint_set_error(checkpoint);
+            break;
         }
         if (found < 0) {
             LOG(0, "Error: checkpoint holds a pending '%s.%s' event, and no such event type is registered",
@@ -972,7 +1028,7 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
             checkpoint_set_error(checkpoint);
             break;
         }
-        if (!s->event_types[found].saved) {
+        if (!s->event_types[found]->saved) {
             LOG(0, "Error: checkpoint holds a pending '%s.%s' event, a type no checkpoint carries", saved.source_name,
                 saved.event_name);
             checkpoint_set_error(checkpoint);
@@ -994,8 +1050,7 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
         event_t *e = event_alloc();
         GS_ASSERT(e != NULL);
         e->timestamp = saved.timestamp;
-        e->callback = s->event_types[found].callback;
-        e->source = s->event_types[found].source;
+        e->type = s->event_types[found];
         e->data = saved.data;
         // A periodic with a zero interval would spin, so refuse it rather
         // than restore it -- this value came off disk like the rest.
@@ -1008,157 +1063,125 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
     CHECK_INVARIANTS(s);
 }
 
-// Register a new event type for checkpoint save/restore
 // Register a type, saved or not (scheduler_new_event_type / _unsaved_).
-static void new_event_type(struct scheduler *s, const char *source_name, void *source, const char *event_name,
-                           event_callback_t callback, bool saved) {
+static sched_event_t new_event_type(struct scheduler *s, void *source, const char *event_name,
+                                    event_callback_t callback, bool saved) {
     GS_ASSERT(s != NULL);
-    GS_ASSERT(source_name != NULL && source_name[0] != '\0');
     GS_ASSERT(event_name != NULL && event_name[0] != '\0');
     GS_ASSERT(callback != NULL);
-    GS_ASSERT(s->num_event_types < MAX_EVENT_TYPES);
 
-    // Update names if already registered (match on both callback AND source to allow
-    // the same callback with different source pointers, e.g. VIA1 vs VIA2)
+    // Registering the same (callback, source) again returns its handle, with
+    // the name updated.  strncpy doesn't null-terminate on full fill; do it
+    // explicitly so a shorter previous name doesn't leak past a longer one.
     for (int i = 0; i < s->num_event_types; i++) {
-        if (s->event_types[i].callback == callback && s->event_types[i].source == source) {
-            // Update names (allows via_set_instance_name to relabel entries).
-            // strncpy doesn't null-terminate on full fill; do it explicitly so a
-            // shorter previous name doesn't leak past a longer new name.
-            strncpy(s->event_types[i].source_name, source_name, sizeof(s->event_types[i].source_name) - 1);
-            s->event_types[i].source_name[sizeof(s->event_types[i].source_name) - 1] = '\0';
-            strncpy(s->event_types[i].event_name, event_name, sizeof(s->event_types[i].event_name) - 1);
-            s->event_types[i].event_name[sizeof(s->event_types[i].event_name) - 1] = '\0';
-            GS_ASSERTF(s->event_types[i].saved == saved, "event type %s.%s registered both saved and unsaved",
-                       source_name, event_name);
-            return;
+        event_type_t *t = s->event_types[i];
+        if (t->callback == callback && t->source == source) {
+            strncpy(t->event_name, event_name, sizeof(t->event_name) - 1);
+            t->event_name[sizeof(t->event_name) - 1] = '\0';
+            GS_ASSERTF(t->saved == saved, "event type %s registered both saved and unsaved", event_name);
+            return t;
         }
     }
 
-    // Saved events are bound back by name: two types of one name would bind
-    // a restored event to whichever registered first (two SCSI buses once
-    // shared one select time-out name).
+    // Saved events are bound back by their source's object and their name:
+    // one source's two types of one name would bind a restored event to
+    // whichever registered first.  (Two sources that are one object's are
+    // caught when a restore binds: scheduler_restore_events.)
     for (int i = 0; i < s->num_event_types; i++)
-        GS_ASSERTF(strcmp(s->event_types[i].source_name, source_name) != 0 ||
-                       strcmp(s->event_types[i].event_name, event_name) != 0,
-                   "two event types are named %s.%s", source_name, event_name);
-    event_type_t *et = &s->event_types[s->num_event_types];
-    strncpy(et->source_name, source_name, sizeof(et->source_name) - 1);
-    et->source_name[sizeof(et->source_name) - 1] = '\0';
+        GS_ASSERTF(s->event_types[i]->source != source || strcmp(s->event_types[i]->event_name, event_name) != 0,
+                   "one source has two event types named %s", event_name);
+    GS_ASSERTF(s->num_event_types < MAX_EVENT_TYPES, "too many event types (registering %s)", event_name);
+    if (s->num_event_types >= MAX_EVENT_TYPES)
+        return NULL;
+    event_type_t *et = (event_type_t *)calloc(1, sizeof(*et));
+    if (!et)
+        return NULL;
     et->source = source;
     strncpy(et->event_name, event_name, sizeof(et->event_name) - 1);
     et->event_name[sizeof(et->event_name) - 1] = '\0';
     et->callback = callback;
     et->saved = saved;
-    s->num_event_types++;
+    s->event_types[s->num_event_types++] = et;
+    return et;
 }
 
-void scheduler_new_event_type(struct scheduler *s, const char *source_name, void *source, const char *event_name,
-                              event_callback_t callback) {
-    new_event_type(s, source_name, source, event_name, callback, true);
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *source, const char *event_name,
+                                       event_callback_t callback) {
+    return new_event_type(s, source, event_name, callback, true);
 }
 
-void scheduler_new_unsaved_event_type(struct scheduler *s, const char *source_name, void *source,
-                                      const char *event_name, event_callback_t callback) {
-    new_event_type(s, source_name, source, event_name, callback, false);
+sched_event_t scheduler_new_unsaved_event_type(struct scheduler *s, void *source, const char *event_name,
+                                               event_callback_t callback) {
+    return new_event_type(s, source, event_name, callback, false);
 }
 
 // Schedule a new CPU event to fire after the specified number of cycles or nanoseconds
-event_t *scheduler_new_cpu_event_ex(struct scheduler *s, event_callback_t callback, void *source, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *s, sched_event_t ev, uint64_t data, uint64_t cycles, uint64_t ns,
+                                    bool periodic) {
     GS_ASSERT(s != NULL);
     GS_ASSERT(s->cpu.run_sprint != NULL);
-    GS_ASSERT(callback != NULL);
+    // The handle comes from scheduler_new_event_type: a NULL one is a type
+    // nobody registered (or a registration that failed).
+    GS_ASSERTF(ev != NULL, "scheduler_new_cpu_event: no event type (register it with scheduler_new_event_type)");
+    if (!ev)
+        return NULL;
 
-    // The (callback, source) pair MUST have been registered with
-    // scheduler_new_event_type beforehand. Without this, the gap only
-    // surfaces ~30s later at the next checkpoint save when
-    // scheduler_checkpoint walks the event queue and fails to name the
-    // pending entry — by which time the original call site is lost.
-    // Asserting here fingers the offending caller directly. Cost is
-    // O(num_event_types), typically <30 entries; trivial vs. the bug
-    // class it prevents.
-    //
-    // Looked up BEFORE the cycles/ns checks so those can name the culprit
-    // too: a bare "both cycles and ns are 0" identifies the scheduler, which
-    // is never the buggy component, and leaves you grepping ~30 call sites
-    // for the one whose delay computed to zero.
-    //
-    // Only the asserts read the result, so GS_FAST (which compiles them out)
-    // skips the lookup too.
-#ifndef GS_FAST
-    const char *event_name = "<unregistered>";
-    bool registered = false;
-    for (int i = 0; i < s->num_event_types; i++) {
-        if (s->event_types[i].callback == callback && s->event_types[i].source == source) {
-            registered = true;
-            event_name = s->event_types[i].event_name;
-            break;
-        }
-    }
-    GS_ASSERTF(registered, "scheduler_new_cpu_event: event type not registered "
-                           "(call scheduler_new_event_type first for this (callback, source) pair)");
-
-    GS_ASSERTF(cycles != 0 || ns != 0, "scheduler_new_cpu_event(%s): both cycles and ns are 0", event_name);
+    // The cycles/ns checks name the culprit: a bare "both cycles and ns are
+    // 0" identifies the scheduler, which is never the buggy component.
+    GS_ASSERTF(cycles != 0 || ns != 0, "scheduler_new_cpu_event(%s): both cycles and ns are 0", ev->event_name);
     GS_ASSERTF(!(cycles != 0 && ns != 0), "scheduler_new_cpu_event(%s): both cycles and ns are set (%llu, %llu)",
-               event_name, (unsigned long long)cycles, (unsigned long long)ns);
-#endif
+               ev->event_name, (unsigned long long)cycles, (unsigned long long)ns);
 
     if (s->queue_frozen)
-        queue_frozen_violation(s, "post", source, callback);
+        queue_frozen_violation("post", ev);
     CHECK_INVARIANTS(s);
     validate_cpu_events(s);
     reconcile_sprint(s);
 
-    event_t *result = add_event_internal(s, callback, source, data, cycles, ns, periodic);
+    event_t *result = add_event_internal(s, ev, data, cycles, ns, periodic);
     CHECK_INVARIANTS(s);
     return result;
 }
 
-// Unlink and free every queued event with this callback and source (NULL:
-// any source) -- and, when match_data is set, this data value.  The shared
-// body of remove_event and remove_event_by_data.
-static void remove_matching_events(struct scheduler *restrict s, event_callback_t callback, void *source,
-                                   bool match_data, uint64_t data) {
+// Unlink and free every queued event of type `ev` -- and, when match_data is
+// set, with this data value.  The shared body of remove_event and
+// remove_event_by_data.
+static void remove_matching_events(struct scheduler *restrict s, sched_event_t ev, bool match_data, uint64_t data) {
     GS_ASSERT(s != NULL);
-    GS_ASSERT(callback != NULL);
+    if (!ev)
+        return;
     if (s->queue_frozen)
-        queue_frozen_violation(s, "cancel", source, callback);
+        queue_frozen_violation("cancel", ev);
 
-    event_t **ev = &s->cpu_events;
-    while (*ev != NULL) {
-        event_t *e = *ev;
-        if (e->callback == callback && (e->source == source || source == NULL) && (!match_data || e->data == data)) {
-            *ev = e->next;
+    event_t **q = &s->cpu_events;
+    while (*q != NULL) {
+        event_t *e = *q;
+        if (e->type == ev && (!match_data || e->data == data)) {
+            *q = e->next;
             event_free(e);
         } else {
-            ev = &e->next;
+            q = &e->next;
         }
     }
     CHECK_INVARIANTS(s);
 }
 
-// Remove all events matching the given callback (and optionally source) from the queue
-void remove_event(struct scheduler *restrict s, event_callback_t callback, void *source) {
-    remove_matching_events(s, callback, source, false, 0);
+// Cancel every pending event of type `ev`
+void remove_event(struct scheduler *restrict s, sched_event_t ev) {
+    remove_matching_events(s, ev, false, 0);
 }
 
-// Remove events matching callback, source, AND data value
-void remove_event_by_data(struct scheduler *restrict s, event_callback_t callback, void *source, uint64_t data) {
-    remove_matching_events(s, callback, source, true, data);
+// Cancel the pending events of type `ev` with this data value
+void remove_event_by_data(struct scheduler *restrict s, sched_event_t ev, uint64_t data) {
+    remove_matching_events(s, ev, true, data);
 }
 
 // Drop everything the scheduler still holds for `source`: every queued event
-// whatever its callback, and the event-type registration row.
+// of its types, and the types themselves (their handles die with them).
 //
-// This exists because remove_event() matches on callback AND source, so a
-// device with N callbacks needs N calls to clean up, and the convention could
-// not be kept even by people trying: a survey found 27 of 38 device destructors
-// leaking at least one queued event -- appletalk.c schedules 5 and removes 2,
-// adb.c 4 and 3, floppy.c 3 and 0, via.c 2 and 0.  Keyed on the source alone,
-// the call is one line per destructor and cannot be half-done, which makes
-// "every *_delete that owns a scheduler-visible object calls
-// scheduler_forget_source before free" a rule a reviewer or a lint can check.
+// One call per destructor, keyed on the object alone, so the cleanup cannot
+// be half-done the way N-types-N-remove_event calls repeatedly was (a survey
+// found 27 of 38 device destructors leaking at least one queued event).
 //
 // remove_event() stays: cancelling ONE pending thing on a live device is a
 // different operation from "this object is going away".
@@ -1171,33 +1194,40 @@ void remove_event_by_data(struct scheduler *restrict s, event_callback_t callbac
 void scheduler_forget_source(struct scheduler *restrict s, void *source) {
     GS_ASSERT(s != NULL);
     if (source == NULL)
-        return; // NULL means "any source" to remove_event; refuse it here
+        return;
 
     // Queued events first -- these are the dangling pointers that matter.
-    event_t **ev = &s->cpu_events;
-    while (*ev != NULL) {
-        if ((*ev)->source == source) {
-            event_t *to_remove = *ev;
-            *ev = to_remove->next;
+    event_t **q = &s->cpu_events;
+    while (*q != NULL) {
+        if ((*q)->type->source == source) {
+            event_t *to_remove = *q;
+            *q = to_remove->next;
             event_free(to_remove);
         } else {
-            ev = &(*ev)->next;
+            q = &(*q)->next;
         }
     }
 
-    // Then the registration rows, which no per-callback remove_event can
-    // reach.  Compact rather than tombstone: the table is scanned linearly by
-    // find_event_type and by both checkpoint paths, and a hole would have to
-    // be skipped in all three.
+    // Then the types.  Compact rather than tombstone: the table is scanned
+    // linearly by both checkpoint paths, and a hole would have to be skipped.
     int out = 0;
     for (int i = 0; i < s->num_event_types; i++) {
-        if (s->event_types[i].source == source)
+        if (s->event_types[i]->source == source) {
+            free(s->event_types[i]);
             continue;
-        if (out != i)
-            s->event_types[out] = s->event_types[i];
-        out++;
+        }
+        s->event_types[out++] = s->event_types[i];
     }
     s->num_event_types = out;
+}
+
+bool scheduler_queue_idle(const struct scheduler *s, const char *when) {
+    if (!s || !s->cpu_events)
+        return true;
+    for (const event_t *e = s->cpu_events; e; e = e->next)
+        LOG(0, "Error: %s with a '%s' event pending (a build arms no event)", when, e->type->event_name);
+    GS_ASSERTF(false, "the event queue is not empty when %s", when);
+    return false;
 }
 
 // Number of events currently queued.
@@ -1215,7 +1245,7 @@ int scheduler_pending_device_events(const struct scheduler *s) {
     GS_ASSERT(s != NULL);
     int n = 0;
     for (const event_t *e = s->cpu_events; e != NULL; e = e->next)
-        if (e->source != NULL)
+        if (e->type->source != NULL)
             n++;
     return n;
 }
@@ -1226,19 +1256,37 @@ int scheduler_event_type_count(const struct scheduler *s) {
     return s->num_event_types;
 }
 
-// Check if an event with the given callback is currently scheduled
-bool has_event(struct scheduler *restrict s, event_callback_t callback) {
-    GS_ASSERT(s != NULL);
-    GS_ASSERT(callback != NULL);
+sched_event_t scheduler_event_type_at(const struct scheduler *s, int i) {
+    return s && i >= 0 && i < s->num_event_types ? s->event_types[i] : NULL;
+}
 
-    for (event_t *e = s->cpu_events; e != NULL; e = e->next) {
-        if (e->callback == callback)
+const char *scheduler_event_type_name(sched_event_t ev) {
+    return ev ? ev->event_name : NULL;
+}
+
+bool scheduler_event_type_saved(sched_event_t ev) {
+    return ev && ev->saved;
+}
+
+// Whether an event of type `ev` is pending
+bool has_event(struct scheduler *restrict s, sched_event_t ev) {
+    GS_ASSERT(s != NULL);
+    for (event_t *e = ev ? s->cpu_events : NULL; e != NULL; e = e->next) {
+        if (e->type == ev)
             return true;
     }
     return false;
 }
 
-// When the LAST event still queued for this callback is due, in emulated
+int scheduler_count_events(const struct scheduler *s, sched_event_t ev) {
+    int n = 0;
+    for (const event_t *e = s && ev ? s->cpu_events : NULL; e != NULL; e = e->next)
+        if (e->type == ev)
+            n++;
+    return n;
+}
+
+// When the LAST event of type `ev` still queued is due, in emulated
 // nanoseconds on the same clock as scheduler_time_ns; 0 if none is queued.
 // Read-only, and the same walk has_event does.
 //
@@ -1248,13 +1296,12 @@ bool has_event(struct scheduler *restrict s, event_callback_t callback) {
 // two places and only one of them was per-machine.  Asking the queue cannot
 // drift, and it survives a checkpoint restore for free -- the events are
 // restored, so the answer is too.
-double scheduler_last_event_ns(struct scheduler *restrict s, event_callback_t callback) {
+double scheduler_last_event_ns(struct scheduler *restrict s, sched_event_t ev) {
     GS_ASSERT(s != NULL);
-    GS_ASSERT(callback != NULL);
 
     uint64_t last = 0;
-    for (event_t *e = s->cpu_events; e != NULL; e = e->next)
-        if (e->callback == callback && e->timestamp > last)
+    for (event_t *e = ev ? s->cpu_events : NULL; e != NULL; e = e->next)
+        if (e->type == ev && e->timestamp > last)
             last = e->timestamp;
     return (double)last * (1e9 / (double)s->frequency);
 }
@@ -1315,9 +1362,9 @@ const char *sched_stop_reason_name(sched_stop_reason_t reason) {
 // Stop the scheduler immediately, halting CPU execution
 void scheduler_stop_reason(struct scheduler *restrict s, sched_stop_reason_t reason) {
     GS_ASSERT(s != NULL);
-    if (s->saved.running)
+    if (s->running)
         s->stop_reason = reason;
-    s->saved.running = false;
+    s->running = false;
     reconcile_sprint(s);
     // A stop from outside a frame (a scheduler.stop leaf between ticks, a
     // signal) is reported here; one from inside (budget, breakpoint) at the
@@ -1332,7 +1379,7 @@ void scheduler_stop(struct scheduler *restrict s) {
 
 bool scheduler_stop_owned(struct scheduler *restrict s, uint32_t owner) {
     GS_ASSERT(s != NULL);
-    if (!s->saved.running || (owner != 0 && s->run_owner != owner))
+    if (!s->running || (owner != 0 && s->run_owner != owner))
         return false;
     scheduler_stop_reason(s, SCHED_STOP_REQUEST);
     return true;
@@ -1380,7 +1427,7 @@ bool scheduler_mode_bounded(struct scheduler *restrict s) {
 bool scheduler_is_running(struct scheduler *restrict s) {
     if (!s)
         return false;
-    return s->saved.running;
+    return s->running;
 }
 
 // Run under the host's pacing from now on.  Nothing to do when it is what
@@ -1476,7 +1523,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         GS_ASSERT(s->cpu_events->timestamp >= s->saved.cpu_cycles);
 
     const sched_cpu_if_t *cpu = &s->cpu;
-    s->saved.running = true;
+    s->running = true;
 
     // Check once at loop entry whether debugger is engaged
     debug_t *debugger = system_debug();
@@ -1507,7 +1554,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // scheduled event so its interrupt can wake the CPU.  Idle time consumes
         // the cycle budget but executes no instructions (the correct behaviour).
         if (cpu->is_stopped(cpu->ctx)) { // Take any interrupt already pending at entry FIRST — e.g. the VBL,
-            // which trigger_vbl asserts just before this loop for only a short
+            // which the frame tick asserts just before this loop for only a short
             // retrace window.  Advancing to the next event before checking could
             // skip past (and clear) that window, dropping the heartbeat.
             cpu->poll_interrupt(cpu->ctx);
@@ -1569,9 +1616,9 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
             cpu->poll_interrupt(cpu->ctx);
             if (dif && dif->get_pc(dif->ctx) != pc_before && (debug_note_pc(), debug_break_and_trace())) {
                 remaining_cycles = 0;
-                if (s->saved.running)
+                if (s->running)
                     s->stop_reason = SCHED_STOP_BREAKPOINT;
-                s->saved.running = false;
+                s->running = false;
                 break;
             }
         }
@@ -1683,14 +1730,14 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         if (debugger_active) {
             if (debug_break_and_trace()) {
                 remaining_cycles = 0;
-                if (s->saved.running)
+                if (s->running)
                     s->stop_reason = SCHED_STOP_BREAKPOINT;
-                s->saved.running = false;
+                s->running = false;
                 break;
             }
         }
 
-        if (!s->saved.running) {
+        if (!s->running) {
             reconcile_sprint(s);
             break;
         }
@@ -1721,13 +1768,12 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
 // steps used to run guest time ~600x fast, which perturbs exactly the timing-
 // sensitive guest code an instruction-stepped debug session is trying to
 // observe.  frame_cycles_left carries the unfinished remainder.
-void scheduler_run_frame(struct scheduler *restrict s, config_t *config, const host_pacing_t *pacing) {
+void scheduler_run_frame(struct scheduler *restrict s, const host_pacing_t *pacing) {
     GS_ASSERT(s != NULL);
-    GS_ASSERT(config != NULL);
     scheduler_apply_pacing(s, pacing);
 
     if (s->saved.frame_cycles_left == 0) {
-        trigger_vbl(config);
+        pulse_fire(&s->frame, 0);
         // Open a new frame: one VBL period's worth of whole instructions at
         // the effective CPI, converted back to cycles, so a frame that runs
         // to completion consumes exactly that instruction budget's cycles.
@@ -1861,18 +1907,18 @@ void scheduler_main_loop(config_t *restrict config, double now_msecs, const host
 
     now = host_time_ms() / 1000.0; // seconds
 
-    // Execute the VBL frame-units the host clock earned this tick.  Each is a
-    // trigger_vbl + one-VBL-period run (scheduler_run_frame) — the same unit the
+    // Execute the VBL frame-units the host clock earned this tick.  Each is
+    // the frame tick + one-VBL-period run (scheduler_run_frame) — the same unit the
     // headless pump runs, so the guest execution sequence is identical across
     // targets; only how many units a single host tick batches differs.
     crumb_tick_begin((uint32_t)budget.vbls, s->host_secs_per_vbl * 1e6, s->host_secs_per_loop * 1e6,
                      (uint32_t)s->pacing.mode);
     int executed_vbls = 0;
     for (int i = 0; i < budget.vbls; i++) {
-        scheduler_run_frame(s, config, pacing);
+        scheduler_run_frame(s, pacing);
         executed_vbls++;
         crumb_after_vbl(config, scheduler_instr_count(s));
-        if (!s->saved.running)
+        if (!s->running)
             break;
     }
 

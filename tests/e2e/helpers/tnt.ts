@@ -176,7 +176,7 @@ vreg_wr(0x210, vreg_rd(0x210) | 0x1)
 assert(machine.board.pci_bridge[0].slot[1].card.video.drives_monitor, "the card drives the monitor")
 -- Reading the screen re-resolves the display chain, which is where the
 -- card sees the edge (the scheduler is halted, so no frame would).
-local W = machine.screen.width
+local W = machine.screen.source.width
 assert(W == 640, "the screen is the card's")
 `;
   const drawGpu = fs.readFileSync(path.join(ROW, "draw-webgpu.lua"), "utf8");

@@ -32,7 +32,7 @@ end
 local function prevent(model, chip, id)
     prevent_once(chip, id)
     assert(prevent_once(chip, id) == 0, F"${model}: PREVENT to ID ${id} did not complete GOOD")
-    assert(gs.try(function() return machine.eject_media("scsi2", id) end, "locked") == "locked", F"${model}: the PREVENT did not lock the drive")
+    assert(gs.try(function() return bus2().device[id].eject() end, "locked") == "locked", F"${model}: the PREVENT did not lock the drive")
 end
 
 -- A 53C96's configuration is cleared by /RESET (CONFIG1 keeps its bus ID).
@@ -55,11 +55,11 @@ end
 -- A CD on the second bus at `id`, locked through the chip at `chip`, is
 -- released by /RESET.
 local function second_bus_reset(model, chip, id)
-    assert(bus2().device[id].type == "cdrom", F"${model}: no CD-ROM drive on the second bus at ID ${id}")
+    assert(bus2().device[id].type == "cd", F"${model}: no CD-ROM drive on the second bus at ID ${id}")
     bus2().device[id].insert(F"${vars.WORK_DIR}/cd.iso")
     prevent(model, chip, id)
     machine.reset()
-    machine.eject_media("scsi2", id)
+    bus2().device[id].eject()
     assert(bus2().device[id].present == false, F"${model}: /RESET did not release the lock on the second bus")
 end
 
@@ -69,18 +69,17 @@ chip_reset("q700", 0x50F0F000)
 -- --- Quadra 900: media at run time on the external bus, both chips reset,
 -- and the external bus released by /RESET.
 machine.boot{model = "q900", ram = 8192, rom = F"${vars.TEST_DATA}/roms/q700-q900-420dbff3.rom"}
-local b = machine.attach_media("scsi2", 4, "hd", F"${vars.WORK_DIR}/hd.img")
-assert(b.bus == "scsi2" and b.id == 4, "q900: attach_media answers scsi2 ID 4")
+assert(bus2().attach_hd(F"${vars.WORK_DIR}/hd.img", 4), "q900: attach_hd on the second bus at ID 4")
 assert(bus2().device[4].type == "hd", "q900: the disk is on the second bus")
-machine.eject_media("scsi2", 4)
-assert(gs.try(function() return machine.eject_media("scsi2", 4) end, "empty") == "empty", "q900: eject_media took the disk back")
+assert(bus2().device[4].eject(), "q900: the bay's eject")
+assert(gs.try(function() return bus2().device[4].present end, "gone") ~= true, "q900: the eject took the disk back")
 chip_reset("q900", 0x50F0F000)
 chip_reset("q900 external", 0x50F0F400)
-machine.attach_media("scsi2", 3, "cd", F"${vars.WORK_DIR}/cd.iso")
-assert(bus2().device[3].type == "cdrom", "q900: a CD-ROM drive on the second bus at ID 3")
+assert(bus2().attach_cdrom(F"${vars.WORK_DIR}/cd.iso", 3), "q900: a disc on the second bus at ID 3")
+assert(bus2().device[3].type == "cd", "q900: a CD-ROM drive on the second bus at ID 3")
 prevent("q900", 0x50F0F400, 3)
 machine.reset()
-machine.eject_media("scsi2", 3)
+bus2().device[3].eject()
 assert(bus2().device[3].present == false, "q900: /RESET did not release the lock on the second bus")
 
 -- --- Quadra 840AV: the one 53C96 at $50F18000.

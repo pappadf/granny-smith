@@ -214,8 +214,8 @@ local function row_av_video()
     -- screen nothing ever drew to.  Compare against the actual blank instead.
     local blank = machine.screen.checksum()
     machine.scheduler.run(400000000)
-    assert(machine.screen.width == 640, F"av-video: width ${machine.screen.width}, want 640")
-    assert(machine.screen.height == 480, F"av-video: height ${machine.screen.height}, want 480")
+    assert(machine.screen.source.width == 640, F"av-video: width ${machine.screen.source.width}, want 640")
+    assert(machine.screen.source.height == 480, F"av-video: height ${machine.screen.source.height}, want 480")
     local scrn = machine.debug.mac.globals.read("ScrnBase")
     assert(scrn >= 0x50100000, F"av-video: ScrnBase ${scrn:08x} below the CIVIC VRAM aperture")
     assert(scrn < 0x50300000, F"av-video: ScrnBase ${scrn:08x} above the CIVIC VRAM aperture")
@@ -241,7 +241,7 @@ local function row_av_hd_device()
     -- The CD bay itself is always there — a machine with a CD drive carries it
     -- from power-on, empty or not, because SCSI is not hot-plug and a drive the
     -- boot scan never saw is one the guest will never poll (system_create).
-    assert(machine.scsi.bus.device[3].type == "cdrom", "av-hd-device: SCSI 3 is not the empty CD bay")
+    assert(machine.scsi.bus.device[3].type == "cd", "av-hd-device: SCSI 3 is not the empty CD bay")
     assert(not machine.scsi.bus.device[3].present, "av-hd-device: a disc is in the CD bay")
 end
 
@@ -261,7 +261,7 @@ end
 -- idle the pump must have stopped.
 local function pump_stopped()
     for _, e in ipairs(machine.scheduler.events) do
-        if e.source == "av" and e.event == "scsi_pump" then return false end
+        if e.source == "machine.board" and e.event == "scsi_pump" then return false end
     end
     return true
 end
@@ -415,7 +415,7 @@ local function row_video_in(model, golden)
     -- No report_row() here, deliberately.  The coverage matrix is keyed on the
     -- raster (machine x system x card x WxHxD), and these rows add none: the
     -- -hd-desktop rows above already claim 640x480x8 for both models.  Worse,
-    -- report_row reads machine.screen.depth live, and while the video overlay
+    -- report_row reads machine.screen.source.depth live, and while the video overlay
     -- is composited the scanout descriptor is a 32-bpp XRGB buffer — so a claim
     -- from here would register a phantom 640x480x32 cell for a guest whose
     -- graphics mode is 8 bpp.  What this row covers is a feature, not a raster.
@@ -563,7 +563,7 @@ local function row_av_floppy_boot()
     machine.boot{model = "q840av", ram = 16384, rom = av_rom}
     machine.rtc.time = 3000000000
     machine.floppy.drive[0].insert(av_fd_boot)
-    assert(not gs.ok(function() return machine.scsi.bus.device[0].type end), "a SCSI disk is attached: this row must boot from the floppy")
+    assert(not machine.scsi.bus.device[0].present, "a SCSI disk is attached: this row must boot from the floppy")
     -- A budget, not a settle: a floppy boot has long quiet stretches.  It
     -- ends early once the Installer is on the screen.
     mac.run_until_match("goldens/q840av-7.6-floppy-boot.png", 8000000000, 250000000)

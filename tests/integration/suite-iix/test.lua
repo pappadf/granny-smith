@@ -52,8 +52,8 @@ local function row_iix_nomedia()
     machine.scheduler.run(100000000)
     assert(machine.id == "iix", "iix-nomedia: machine.id != iix")
     assert(machine.ram == 1024, "iix-nomedia: machine.ram != 1024")
-    assert(machine.screen.width == 640, "iix-nomedia: screen.width != 640")
-    assert(machine.screen.height == 480, "iix-nomedia: screen.height != 480")
+    assert(machine.screen.source.width == 640, "iix-nomedia: screen.width != 640")
+    assert(machine.screen.source.height == 480, "iix-nomedia: screen.height != 480")
     assert(machine.screen.checksum() ~= blank, "iix-nomedia: JMFB never painted")
     mac.report_perf("suite-iix/iix-nomedia", machine.scheduler.instr_count)
 end
@@ -71,7 +71,7 @@ local function row_iix_824gc_seat()
     assert(machine.nubus.slot[9].card.name == "Macintosh Display Card 8•24 GC", "iix-824gc-seat: slot $9 card != 8•24 GC")
     assert(machine.nubus.slot[9].card.declrom.present, "iix-824gc-seat: declaration ROM not present")
     assert(machine.nubus.slot[9].card.gc.state == "reset", "iix-824gc-seat: gc.state != reset in ROM-only boot")
-    assert(machine.screen.width == 640, "iix-824gc-seat: screen.width != 640")
+    assert(machine.screen.source.width == 640, "iix-824gc-seat: screen.width != 640")
     assert(machine.screen.checksum() ~= blank, "iix-824gc-seat: 8•24 GC never painted")
     mac.report_perf("suite-iix/iix-824gc-seat", machine.scheduler.instr_count)
 end
@@ -90,8 +90,8 @@ local function row_iix_701_fd()
     local spent = mac.wait_match("goldens/iix-7.0.1-640x480x1-finder.png", 900000000, 20000000)
     assert(machine.id == "iix", "iix-701-fd: machine.id != iix")
     assert(machine.ram == 8192, "iix-701-fd: machine.ram != 8192")
-    assert(machine.screen.width == 640, "iix-701-fd: screen.width != 640")
-    assert(machine.screen.height == 480, "iix-701-fd: screen.height != 480")
+    assert(machine.screen.source.width == 640, "iix-701-fd: screen.width != 640")
+    assert(machine.screen.source.height == 480, "iix-701-fd: screen.height != 480")
     mac.assert_addr(false)
     mac.report_row("7.0.1", "jmfb", "fd-boot 640x480x1")
     mac.report_perf("suite-iix/iix-701-fd", spent)
@@ -121,16 +121,16 @@ local function row_iix_portrait_603()
     machine.scheduler.run(45000000)
     assert(machine.id == "iix", "iix-portrait-603: machine.id != iix")
     assert(machine.ram == 4096, "iix-portrait-603: machine.ram != 4096")
-    assert(machine.screen.width == 640, "iix-portrait-603: screen.width != 640")
-    assert(machine.screen.height == 870, "iix-portrait-603: ROM did not program the portrait raster")
+    assert(machine.screen.source.width == 640, "iix-portrait-603: screen.width != 640")
+    assert(machine.screen.source.height == 870, "iix-portrait-603: ROM did not program the portrait raster")
     assert(machine.rtc.pram.peek(0x48) == 0x80, "iix-portrait-603: savedMode rewritten by ROM")
     mac.check("goldens/iix-6.0.3-640x870x1-welcome.png")
     mac.report_row("6.0.3", "jmfb", "rom-stage 640x870x1 portrait")
 
     -- ...and 6.0.3 keeps the portrait raster through to the desktop.
     mac.wait_stable(900000000)
-    assert(machine.screen.width == 640, "iix-portrait-603: desktop width != 640")
-    assert(machine.screen.height == 870, "iix-portrait-603: desktop lost the portrait raster")
+    assert(machine.screen.source.width == 640, "iix-portrait-603: desktop width != 640")
+    assert(machine.screen.source.height == 870, "iix-portrait-603: desktop lost the portrait raster")
     mac.check("goldens/iix-6.0.3-640x870x1-finder.png")
     mac.report_row("6.0.3", "jmfb", "fd-boot 640x870x1 portrait-desktop")
     mac.report_perf("suite-iix/iix-portrait-603", machine.scheduler.instr_count)
@@ -142,7 +142,7 @@ end
 -- it mounts with no system error (SysErr $AF0 stays 0).
 local function row_iix_71_extfd()
     -- The second internal floppy bay ships empty: this row fits a drive.
-    machine.boot{model = "iix", ram = 16384, video_card = "mdc_8_24", video_sense = 6, rom = vars.ROM, config = "{\"floppies\":{\"fd1\":\"hd\"}}"}
+    machine.boot{model = "iix", ram = 16384, video_card = "mdc_8_24", video_sense = 6, rom = vars.ROM, config = "{\"floppies\":{\"machine.floppy.drive[1]\":\"hd\"}}"}
     machine.rtc.time = 3000000000
     machine.floppy.drive[0].insert(disk_tools_71)
     machine.rtc.pram.validate()
@@ -151,7 +151,7 @@ local function row_iix_71_extfd()
     mac.wait_stable(600000000)
     assert(machine.id == "iix", "iix-71-extfd: machine.id != iix")
     assert(machine.ram == 16384, "iix-71-extfd: machine.ram != 16384")
-    assert(machine.screen.width == 640, "iix-71-extfd: screen.width != 640 (JMFB not seated?)")
+    assert(machine.screen.source.width == 640, "iix-71-extfd: screen.width != 640 (JMFB not seated?)")
     mac.check("goldens/iix-7.1-640x480x2-desktop.png")
 
     machine.floppy.drive[1].insert(install_71)
@@ -198,8 +198,8 @@ local function row_iix_gc_accel1()
     assert(machine.nubus.slot[9].card.gc.state == "gc-on", "iix-gc-accel1: accelerator state != gc-on")
     assert(machine.nubus.slot[9].card.gc.error == 0, "iix-gc-accel1: accelerator posted an error")
     assert(machine.nubus.slot[9].card.gc.rpc_count > 0, "iix-gc-accel1: no RPCs serviced (bring-up never engaged)")
-    assert(machine.screen.width == 640, "iix-gc-accel1: screen width != 640")
-    assert(machine.screen.height == 480, "iix-gc-accel1: screen height != 480")
+    assert(machine.screen.source.width == 640, "iix-gc-accel1: screen width != 640")
+    assert(machine.screen.source.height == 480, "iix-gc-accel1: screen height != 480")
     mac.check("goldens/iix-6.0.8-640x480x1-gc-finder.png")
     mac.report_row("6.0.8", "824gc", "hd-boot gc-accel-on rpc-counted")
     mac.report_perf("suite-iix/iix-gc-accel1", machine.scheduler.instr_count)
@@ -216,7 +216,7 @@ local function row_iix_gc_decline1()
     assert(machine.nubus.slot[9].card.gc.state == "gc-on", "iix-gc-decline1: accelerator state != gc-on")
     assert(machine.nubus.slot[9].card.gc.error == 0, "iix-gc-decline1: accelerator posted an error")
     assert(machine.nubus.slot[9].card.gc.rpc_count > 0, "iix-gc-decline1: no RPCs serviced (bring-up never engaged)")
-    assert(machine.screen.width == 640, "iix-gc-decline1: screen width != 640")
+    assert(machine.screen.source.width == 640, "iix-gc-decline1: screen width != 640")
     -- The oracle: the SAME golden as the accel row above.
     mac.check("goldens/iix-6.0.8-640x480x1-gc-finder.png")
     mac.report_perf("suite-iix/iix-gc-decline1", machine.scheduler.instr_count)
@@ -252,8 +252,8 @@ local function sweep_cell(sense, sister, spid, w, h, settle, golden)
     -- later than their siblings. Runs are bit-reproducible, so a fixed instant
     -- is exact; re-measure every cell whenever boot timing changes.
     machine.scheduler.run(settle)
-    assert(machine.screen.width == w, F"jmfb-sweep ${golden}: width != ${w}")
-    assert(machine.screen.height == h, F"jmfb-sweep ${golden}: height != ${h}")
+    assert(machine.screen.source.width == w, F"jmfb-sweep ${golden}: width != ${w}")
+    assert(machine.screen.source.height == h, F"jmfb-sweep ${golden}: height != ${h}")
     assert(machine.rtc.pram.peek(0x48) == spid, F"jmfb-sweep ${golden}: savedMode rewritten by ROM")
     mac.check(golden)
     -- The splash comes while the 24-bit System still brackets some accesses
@@ -269,7 +269,7 @@ local function sweep_cell(sense, sister, spid, w, h, settle, golden)
     -- Claim the cell so the contract protects it: these are (card x geometry x
     -- depth) cells, taken at ROM stage — the same shape iix-portrait-603
     -- already declares.
-    mac.report_row("7.0.1", "jmfb", F"rom-stage ${w}x${h}x${machine.screen.depth}")
+    mac.report_row("7.0.1", "jmfb", F"rom-stage ${w}x${h}x${machine.screen.source.depth}")
 end
 
 local function row_iix_jmfb_sweep()
@@ -325,7 +325,7 @@ local function row_iix_75_hd()
     mac.wait_stable(1500000000)
     assert(machine.id == "iix", "iix-75-hd: machine.id != iix")
     assert(machine.ram == 8192, "iix-75-hd: machine.ram != 8192")
-    assert(machine.screen.width == 640, "iix-75-hd: screen.width != 640")
+    assert(machine.screen.source.width == 640, "iix-75-hd: screen.width != 640")
     mac.assert_addr(false)
     mac.check_ex("goldens/iix-7.5-640x480x1-finder.png", 0, 440, 20, 640)
     mac.report_row("7.5", "jmfb", "hd-boot 5380")
@@ -352,8 +352,8 @@ end
 local function row_iix_jmfb_refuse()
     machine.boot{model = "iix", ram = 8192, rom = vars.ROM}
     machine.scheduler.run(80000000)
-    assert(machine.screen.width == 640, "iix-jmfb-refuse: screen.width != 640")
-    assert(machine.screen.height == 480, "iix-jmfb-refuse: screen.height != 480")
+    assert(machine.screen.source.width == 640, "iix-jmfb-refuse: screen.width != 640")
+    assert(machine.screen.source.height == 480, "iix-jmfb-refuse: screen.height != 480")
     local good = machine.screen.checksum()
 
     -- JMFB registers live at slot $9 + $200000; the low half of each long is
@@ -364,21 +364,21 @@ local function row_iix_jmfb_refuse()
     -- VideoBase = $FFFF -> byte offset 2,097,120, one row-word short of the
     -- 2 MB end: the 640x480 raster cannot fit behind it.
     machine.memory.poke.w(reg_base, 0xFFFF)
-    assert(machine.screen.height == 0, "iix-jmfb-refuse: out-of-VRAM VideoBase was accepted")
+    assert(machine.screen.source.height == 0, "iix-jmfb-refuse: out-of-VRAM VideoBase was accepted")
     assert(gs.try(function() return machine.screen.checksum() end, "refused") == "refused", "iix-jmfb-refuse: refused descriptor still scanned")
 
     -- ...and the next sane write brings the same picture back.
     machine.memory.poke.w(reg_base, 0x0050)
-    assert(machine.screen.height == 480, "iix-jmfb-refuse: descriptor did not recover after VideoBase")
+    assert(machine.screen.source.height == 480, "iix-jmfb-refuse: descriptor did not recover after VideoBase")
     assert(machine.screen.checksum() == good, "iix-jmfb-refuse: recovered picture differs after VideoBase")
 
     -- RowWords = $0FFF -> stride 16,380 at 1 bpp, a 7.8 MB raster.
     machine.memory.poke.w(reg_rw, 0x0FFF)
-    assert(machine.screen.height == 0, "iix-jmfb-refuse: out-of-VRAM RowWords was accepted")
+    assert(machine.screen.source.height == 0, "iix-jmfb-refuse: out-of-VRAM RowWords was accepted")
     assert(gs.try(function() return machine.screen.checksum() end, "refused") == "refused", "iix-jmfb-refuse: refused stride still scanned")
 
     machine.memory.poke.w(reg_rw, 0x0014)
-    assert(machine.screen.height == 480, "iix-jmfb-refuse: descriptor did not recover after RowWords")
+    assert(machine.screen.source.height == 480, "iix-jmfb-refuse: descriptor did not recover after RowWords")
     assert(machine.screen.checksum() == good, "iix-jmfb-refuse: recovered picture differs after RowWords")
     mac.report_perf("suite-iix/iix-jmfb-refuse", machine.scheduler.instr_count)
 end

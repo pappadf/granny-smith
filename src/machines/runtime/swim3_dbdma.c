@@ -138,7 +138,7 @@ void swim3_dbdma_init(swim3_dbdma_t *p, struct dbdma *dbdma, int chan, void (*se
         .ctx = p,
         .stop = fd_port_stop,
     };
-    dbdma_set_port(dbdma, chan, &port);
+    *dbdma_chan_port(dbdma, chan) = port;
 }
 
 void swim3_dbdma_bind(swim3_dbdma_t *p, swim3_t *chip, struct floppy *fd, struct scheduler *sched) {

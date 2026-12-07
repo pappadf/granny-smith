@@ -15,7 +15,7 @@ assert(verbs == " find objects attributes methods help time quit echo", "root me
 -- === files: one node for host files, images, mounts, archives ==============
 assert(files.path_exists("../../data/systems/System_6_0_8.dsk"), "files.path_exists")
 assert(files.identify("../../data/systems/System_6_0_8.dsk").archive == "", "files.identify: no archive")
-assert(files.images.meta.path == "files.images", "files.images path")
+assert(gs.try(function() return files.images.meta.path end, "absent") == "absent", "no files.images: images are their bays'")
 
 -- files.mounts: indexed by a never-reused serial.  Descend into the floppy to
 -- mount it, unmount it, mount it again: the second mount gets a new index.

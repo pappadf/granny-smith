@@ -18,6 +18,7 @@
 
 #include "alias.h"
 #include "commands.h"
+#include "gs_assert.h"
 #include "log.h"
 #include "object.h"
 #include "platform_hooks.h"
@@ -28,8 +29,6 @@
 #include "system.h"
 #include "usage.h"
 #include "value.h"
-
-LOG_USE_CATEGORY_NAME("object");
 
 // === Introspection root methods =============================================
 // `objects`, `attributes`, `methods`, `help`, `time`. Each accepts an
@@ -285,159 +284,22 @@ static const class_desc_t emu_root_class = {
     .n_members = sizeof(emu_root_members) / sizeof(emu_root_members[0]),
 };
 
-// === Install / uninstall ====================================================
+// === The root =================================================================
 //
-// Stubs are tied to a specific `cfg` pointer. Two lifecycle patterns
-// have to work:
-//
-//   1. Cold boot:        system_create(new) → install(new); later
-//                        system_destroy(new) → uninstall_if(new).
-//   2. checkpoint --load: system_create(new) → install(new) runs
-//                        BEFORE system_destroy(old) → uninstall_if(old).
-//
-// Pattern 2 needs the install on the new cfg to tear down the old
-// stubs first (otherwise destroy(old) would wipe the freshly attached
-// new stubs); and the destroy on the old cfg must be a no-op when
-// install has already swapped to the new cfg. The g_installed_cfg
-// pointer guards both directions.
+// The root is created once, with its class, by root_init; the process
+// singletons that are not a module's own (the shell, predecode, the JIT)
+// are attached then and never detached.  Everything a machine brings is in
+// its own tree under `machine`, built and destroyed by the build engine.
 
-// Grown on demand: a fixed cap made a subtree quietly absent once it filled.
-static struct object **g_stubs = NULL;
-static int g_stub_count = 0;
-static int g_stub_cap = 0;
-static struct config *g_installed_cfg = NULL;
+void root_init(void) {
+    // The root, with the top-level methods, before anything is attached.
+    object_root_create(&emu_root_class);
 
-// The registered subsystem install hooks, run in registration order.
-#define MAX_INSTALL_HOOKS 8
-static struct {
-    root_install_fn install;
-    root_uninstall_fn uninstall;
-} g_hooks[MAX_INSTALL_HOOKS];
-static int g_hook_count = 0;
-
-void root_register_install(root_install_fn install, root_uninstall_fn uninstall) {
-    if (!install)
-        return;
-    for (int i = 0; i < g_hook_count; i++)
-        if (g_hooks[i].install == install)
-            return; // already registered
-    if (g_hook_count >= MAX_INSTALL_HOOKS) {
-        LOG(0, "root: install-hook table full (%d)", MAX_INSTALL_HOOKS);
-        return;
-    }
-    g_hooks[g_hook_count].install = install;
-    g_hooks[g_hook_count].uninstall = uninstall;
-    g_hook_count++;
-}
-
-struct object *root_attach_stub(struct object *parent, struct object *o) {
-    if (!o)
-        return NULL;
-    const class_desc_t *cls = object_class(o);
-    if (g_stub_count == g_stub_cap) {
-        int cap = g_stub_cap ? g_stub_cap * 2 : 32;
-        struct object **t = (struct object **)realloc(g_stubs, (size_t)cap * sizeof(*t));
-        if (!t) {
-            // A discarded result makes a whole subtree quietly absent --
-            // which reads as a missing feature, not a resource limit -- so
-            // say so.
-            LOG(0, "root: out of memory; '%s' not attached", object_name(o) ? object_name(o) : "(unnamed)");
-            object_delete(o);
-            return NULL;
-        }
-        g_stubs = t;
-        g_stub_cap = cap;
-    }
-    char err[200];
-    if (object_validate_class(cls, err, sizeof(err)) != STATUS_OK) {
-        LOG(0, "root: class '%s' invalid: %s", cls && cls->name ? cls->name : "?", err);
-        object_delete(o);
-        return NULL;
-    }
-    object_attach(parent ? parent : object_root(), o);
-    g_stubs[g_stub_count++] = o;
-    return o;
-}
-
-void root_install_class(void) {
-    // Registers the top-level method table on the object root. Safe to
-    // call repeatedly — object_root_set_class is idempotent for the
-    // same class pointer.
-    object_root_set_class(&emu_root_class);
-}
-
-void root_install(struct config *cfg) {
-    // Idempotent for the SAME cfg — second-call from a redundant init
-    // path keeps the existing stubs.
-    if (g_stub_count > 0 && g_installed_cfg == cfg)
-        return;
-    // Different cfg (typically: checkpoint --load just produced a new
-    // config). Tear down the old stubs before attaching new ones, so
-    // child objects don't dangle pointers into freed config state and
-    // the eventual `system_destroy(old_cfg)` call below doesn't end up
-    // wiping the freshly installed root.
-    if (g_stub_count > 0)
-        root_uninstall();
-    g_installed_cfg = cfg;
-
-    // Top-level methods. Already installed by core_init via
-    // root_install_class; the call is repeated here so paths that skip
-    // core_init still get the methods.
-    root_install_class();
-
-    // `predecode`: the predecoded-core pool's switches and counters, a
-    // process singleton beside `scheduler`.
+    // `predecode` and `jit`: the predecoded-core pool's and the PowerPC
+    // JIT's switches and counters, process singletons beside `pacing`.
     predecode_object_install();
     ppc_jit_object_install();
 
-    // Subsystem-scoped objects are registered by their owners (cpu_init,
-    // memory_map_init, scc_init, rtc_init, via_init, scsi_init,
-    // floppy_init, sound_init, debug_init). The platform-level facades
-    // (mouse, screen, files, log, catalog) are process-singletons attached
-    // from core_init, and the AppleTalk network's `appletalk` tree is
-    // attached once by appletalk_network_init.
-    //
-    // What remains here is the Shell class instance with its children, and
-    // then each registered subsystem hook (files.images, machine.nubus,
-    // machine.pci).
-    shell_class_register(cfg);
-    for (int i = 0; i < g_hook_count; i++)
-        g_hooks[i].install(cfg);
-}
-
-void root_uninstall(void) {
-    // Detach function entry objects before their parent stub goes away.
-    for (int i = g_stub_count - 1; i >= 0; i--) {
-        struct object *o = g_stubs[i];
-        object_destroy(&o);
-        g_stubs[i] = NULL;
-    }
-    g_stub_count = 0;
-    // Subsystem-scoped entries (scsi/floppy/atalk-share/cpu/etc) are
-    // torn down by their owning *_delete functions during machine
-    // teardown; a hook's own uninstall drops what it kept about its stubs.
-    for (int i = 0; i < g_hook_count; i++)
-        if (g_hooks[i].uninstall)
-            g_hooks[i].uninstall();
-    // The root method table is NOT reverted here, deliberately.
-    //
-    // It used to be, and that was a process-scoped global being undone by a
-    // cfg-scoped teardown: after system_destroy -- a headless quit,
-    // machine.boot's teardown, or a failed restore -- `echo`, `objects`,
-    // `attributes`, `methods`, `help`, `time` and `quit` all stopped
-    // resolving until a new machine existed.  The comment that stood here
-    // feared "stale members", but the stale things are the STUBS, and the loop
-    // above already detached them.  emu_root_class is a static descriptor
-    // whose members take a path and walk the tree; not one of them holds or
-    // dereferences a cfg, so there is nothing about it to go stale.
-    // Aliases (built-in and user) survive machine teardown: they store
-    // path text and re-resolve per access, so a
-    // reference like `shell.alias.add d machine.floppy.drive[0]` tracks the
-    // *new* drive object after a reboot instead of being wiped.
-    g_installed_cfg = NULL;
-}
-
-void root_uninstall_if(struct config *cfg) {
-    if (g_installed_cfg == cfg)
-        root_uninstall();
+    // The shell namespace with its alias and command children.
+    shell_class_register();
 }

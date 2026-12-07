@@ -1,0 +1,2 @@
+-- A checkpoint's media are their parameters (see config.mk).
+-- This test uses a custom runner (run.sh) - this file exists for auto-discovery

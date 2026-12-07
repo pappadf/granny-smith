@@ -26,6 +26,10 @@ typedef struct av_dsp av_dsp_t;
 av_dsp_t *av_dsp_init(config_t *cfg);
 // Load a saved DSP over one as built (av_dsp_checkpoint's block).
 void av_dsp_load(av_dsp_t *d, checkpoint_t *cp);
+
+// The DSP3210 as the build engine makes it (machine_build.h): machine.dsp.
+struct class_desc;
+extern const struct class_desc av_dsp_class;
 void av_dsp_delete(av_dsp_t *dsp);
 void av_dsp_checkpoint(av_dsp_t *dsp, checkpoint_t *cp);
 
@@ -38,12 +42,13 @@ void av_dsp_checkpoint(av_dsp_t *dsp, checkpoint_t *cp);
 // (StartProcessorRoutine's 7-word bootstrap); a bit-0 set write re-holds.
 void av_dsp_overrun_write(av_dsp_t *dsp, uint8_t bits, uint8_t written);
 
-// av_psc_dsp_fn adapter (ctx = the av_dsp_t) for av_psc_set_dsp_hook.
-void av_dsp_overrun_hook(void *ctx, uint8_t bits, uint8_t written);
+// The PSC whose level 5 its BIO0 doorbell latches: the board's connect sets
+// it (a peer of one known class, Connections).
+struct av_psc;
+void av_dsp_connect(av_dsp_t *dsp, struct av_psc *psc);
 
-// Assert an external interrupt request (DSP3210_VEC_EXT0/EXT1) without a
-// pin pulse; waking a parked core re-arms its burst promptly.
-void av_dsp_irq(av_dsp_t *dsp, int vector);
+// The receiver of the PSC's dspOverRun pulse (av_psc_dsp; ctx = the av_dsp_t).
+void av_dsp_overrun_hook(void *ctx, uint32_t word);
 
 // The Singer frame tick: a short active-low EXT1 (IR1N) pin pulse, once
 // per sound frame while `pFrmIntEn` is set.  Latches the interrupt request
@@ -58,9 +63,5 @@ bool av_dsp_ext1_pending(av_dsp_t *dsp);
 
 // True once the RTM has started the DSP and it has not been re-held.
 bool av_dsp_running(av_dsp_t *dsp);
-
-// Its node in the machine's tree.
-struct object;
-struct object *av_dsp_object(av_dsp_t *self);
 
 #endif // GS_MACHINES_AV_DSP_H

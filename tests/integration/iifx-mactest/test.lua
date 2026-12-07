@@ -36,8 +36,8 @@ assert(machine.rom.id == "4147dd77", "rom.id != 4147dd77")
 
 -- JMFB seated for 13" RGB 8 bpp: 640x480, savedMode $83, and the slot-9 JMFB
 -- CLUTPBCR / RowWords registers match the iicx-video-modes 8 bpp baseline.
-assert(machine.screen.width == 640, "screen.width != 640")
-assert(machine.screen.height == 480, "screen.height != 480")
+assert(machine.screen.source.width == 640, "screen.width != 640")
+assert(machine.screen.source.height == 480, "screen.height != 480")
 assert(machine.rtc.pram.peek(0x48) == 0x83, "savedMode != 0x83 (8bpp)")
 assert(machine.memory.peek.l(0xf9200208) == 0x98, "JMFB CLUTPBCR != 0x98 (8bpp)")
 assert(machine.memory.peek.l(0xf920000c) == 0xa0, "JMFB RowWords != 0xa0 (640*8/8/8)")

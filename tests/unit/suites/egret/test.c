@@ -24,11 +24,13 @@
 
 #include "adb.h"
 #include "checkpoint.h"
+#include "object.h"
 #include "rtc.h"
 #include "via.h"
 
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -63,16 +65,21 @@ static event_callback_t cb_named(const char *name) {
     return NULL;
 }
 
-void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
-    (void)s, (void)sn, (void)src;
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+    (void)s, (void)src;
     ASSERT_TRUE(s_type_count < (int)(sizeof s_types / sizeof s_types[0]));
     s_types[s_type_count].name = en;
     s_types[s_type_count].cb = cb;
     s_type_count++;
+    return stub_event_type(src, en, cb);
 }
 
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)periodic;
     (void)s, (void)cycles, (void)ns;
     for (int i = 0; i < MAX_EVENTS; i++)
@@ -87,14 +94,20 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback
     return NULL;
 }
 
-void remove_event(struct scheduler *restrict s, event_callback_t cb, void *src) {
+void remove_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s;
     for (int i = 0; i < MAX_EVENTS; i++)
         if (s_events[i].live && s_events[i].cb == cb && s_events[i].src == src)
             s_events[i].live = false;
 }
 
-bool has_event(struct scheduler *restrict s, event_callback_t cb) {
+bool has_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
     (void)s;
     for (int i = 0; i < MAX_EVENTS; i++)
         if (s_events[i].live && s_events[i].cb == cb)
@@ -112,7 +125,10 @@ void scheduler_forget_source(struct scheduler *s, void *source) {
 static bool armed(const char *name) {
     event_callback_t cb = cb_named(name);
     ASSERT_TRUE(cb != NULL);
-    return has_event(NULL, cb);
+    for (int i = 0; i < MAX_EVENTS; i++)
+        if (s_events[i].live && s_events[i].cb == cb)
+            return true;
+    return false;
 }
 
 // Run the pending event of this type, the way the scheduler does: dequeue
@@ -197,15 +213,9 @@ uint64_t adb_autopoll_talk_ns(const adb_t *adb, uint16_t enable_mask) {
     (void)adb, (void)enable_mask;
     return s_adb_has_data ? 3705000 : 0;
 }
-// The hook egret.c registers: the test calls it to announce new data, as
-// adb.c does when a device gets some.
-static void (*s_data_hook)(void *ctx);
-static void *s_data_hook_ctx;
-void adb_set_data_hook(adb_t *adb, void (*hook)(void *ctx), void *ctx) {
-    (void)adb;
-    s_data_hook = hook;
-    s_data_hook_ctx = ctx;
-}
+// The bus's data pulse's receiver: the test fires it to announce new data,
+// as adb.c does when a device gets some.
+static egret_t *s_data_rx;
 // Device selection is adb.c's business and has its own suite; here it only
 // has to answer, so that the autopoll path produces a packet.
 bool adb_autopoll_next(adb_t *adb, uint16_t enable_mask, uint8_t *cmd_out, uint8_t *out_data, int *len_out) {
@@ -235,15 +245,15 @@ void adb_detach_bus(adb_t *adb) {
     (void)adb;
 }
 
-void via_input_sr(via_t *via, uint8_t byte) {
-    (void)via;
+// Egret's outputs, connected to the mock VIA's SR and PB3
+static void sr_in(void *rx, uint32_t byte) {
+    (void)rx;
     if (s_sr_len < (int)sizeof s_sr)
-        s_sr[s_sr_len++] = byte;
+        s_sr[s_sr_len++] = (uint8_t)byte;
 }
-void via_input(struct via *via, int port, int pin, bool value) {
-    (void)via;
-    if (port == 1 && pin == 3)
-        s_xcvr_high = value;
+static void xcvr_in(void *rx, bool level) {
+    (void)rx;
+    s_xcvr_high = level;
 }
 
 // ============================================================
@@ -278,8 +288,12 @@ static egret_t *setup(void) {
 
     // Non-NULL adb: egret_adb_service gates on the pointer, and the
     // stubs above never dereference it.
-    egret_t *eg = egret_init(NULL, NULL, (struct adb *)1, (struct scheduler *)1);
+    egret_t *eg = egret_init((struct adb *)1, (struct scheduler *)1);
     ASSERT_TRUE(eg != NULL);
+    egret_object_class.life->power_on(eg); // the tick runs from power-on
+    line_connect(egret_xcvr(eg), xcvr_in, NULL, NULL);
+    pulse_connect(egret_sr_out(eg), sr_in, NULL);
+    s_data_rx = eg;
     return eg;
 }
 
@@ -343,7 +357,7 @@ TEST(test_an_unclaimed_response_does_not_wedge_the_transport) {
     // waits behind the reaped reply, which is re-presented first and would
     // otherwise be overwritten in tx_buf.
     s_adb_has_data = true;
-    s_data_hook(s_data_hook_ctx);
+    egret_adb_data_in(s_data_rx, 0);
     int before = s_sr_len;
     fire("adb_talk");
     ASSERT_EQ_INT(before, s_sr_len); // waits for the reaped reply
@@ -367,7 +381,7 @@ TEST(test_auto_poll_runs_on_data_not_on_a_clock) {
     ASSERT_TRUE(!armed("adb_talk")); // quiet bus: nothing runs
 
     s_adb_has_data = true;
-    s_data_hook(s_data_hook_ctx);
+    egret_adb_data_in(s_data_rx, 0);
     ASSERT_TRUE(armed("adb_talk"));
     int before = s_sr_len;
     fire("adb_talk");
@@ -452,17 +466,18 @@ TEST(test_a_new_command_supersedes_a_parked_reply) {
     egret_delete(eg);
 }
 
-// A load arms nothing: the construction armed the self-re-arming tick, and a
-// restore's event queue replaces whatever the build armed with the saved one
+// Neither the construction nor a load arms anything: the self-re-arming tick
+// is power_on's, and a restore's event queue is the saved one
 // (scheduler_restore_events), so a load adding its own would run two chains.
 TEST(test_restore_arms_no_events) {
     memset(s_events, 0, sizeof s_events);
     s_type_count = 0;
-    egret_t *eg = egret_init(NULL, NULL, (struct adb *)1, (struct scheduler *)1);
+    egret_t *eg = egret_init((struct adb *)1, (struct scheduler *)1);
     ASSERT_TRUE(eg != NULL);
     int built = 0;
     for (int i = 0; i < MAX_EVENTS; i++)
         built += s_events[i].live;
+    ASSERT_EQ_INT(0, built); // a construct arms nothing: the tick is power_on's
     egret_load(eg, (checkpoint_t *)1);
     int loaded = 0;
     for (int i = 0; i < MAX_EVENTS; i++)

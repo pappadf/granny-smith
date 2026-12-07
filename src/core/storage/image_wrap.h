@@ -103,4 +103,10 @@ uint64_t image_wrap_extended_blocks(image_wrap_read_fn read, void *ctx, uint64_t
 // prefix plus the volume; image->storage is unchanged.
 int image_wrap_volume(image_t *image);
 
+// Wrap an open image from parameters image_wrap_volume found (recorded with
+// the medium: image_medium_t.wrap), without reading the disk: a restore's
+// way, whatever the disk holds by then.  0, or -1 when the parameters do not
+// fit the image (or out of memory).
+int image_wrap_apply(image_t *image, const image_wrap_params_t *params);
+
 #endif // IMAGE_WRAP_H

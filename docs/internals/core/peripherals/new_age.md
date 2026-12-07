@@ -38,9 +38,10 @@ before it launches the first of two Read Data commands — the first set
 must deliver TC at the end of the first command while the second set is
 already armed for the next.
 
-`new_age_t` is plain data first — the board checkpoints it positionally up
-to `fd` — followed by the drive, scheduler and backend pointers, re-bound
-with `new_age_bind()` after a restore.
+`new_age_t` is plain data first — the controller's checkpoint block is that
+prefix, up to `fd` — followed by the drive, scheduler and backend pointers,
+bound with `new_age_bind()` when the machine is built (the drive when the
+board connects it).  A restore binds nothing.
 
 ## The host protocol
 

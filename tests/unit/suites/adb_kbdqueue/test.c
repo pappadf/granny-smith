@@ -21,6 +21,7 @@
 #include "test_assert.h"
 #include "value.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +31,7 @@
 //
 // None of it is needed to exercise the queue: no VIA (the transport is the IOP
 // path here), no scheduler (nothing in this suite waits), and no object model.
-// adb_init takes a NULL VIA and a NULL scheduler, and the guards in adb.c mean
+// adb_init takes a NULL scheduler (and no VIA is connected), and the guards in adb.c mean
 // these are never called on the paths below -- they exist for the linker.
 
 void via_input(via_t *via, int port, int pin, bool value) {
@@ -51,8 +52,12 @@ void via_cancel_pending_shift(via_t *via) {
     (void)via;
 }
 
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *source, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)periodic;
     (void)s;
     (void)cb;
@@ -62,15 +67,19 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback
     (void)ns;
     return NULL;
 }
-void scheduler_new_event_type(struct scheduler *restrict s, const char *source_name, void *source,
-                              const char *event_name, event_callback_t cb) {
+sched_event_t scheduler_new_event_type(struct scheduler *restrict s, void *source, const char *event_name,
+                                       event_callback_t cb) {
     (void)s;
-    (void)source_name;
     (void)source;
     (void)event_name;
     (void)cb;
+    return stub_event_type(source, event_name, cb);
 }
-void remove_event(struct scheduler *restrict s, event_callback_t cb, void *source) {
+void remove_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)s;
     (void)cb;
     (void)source;
@@ -200,7 +209,7 @@ TEST(release_survives_overflow) {
     // Enqueueing everything and draining at the end does not reproduce it --
     // both the old policy and the new one keep the newest bytes, so the press
     // and the release go together. The press has to be delivered first.
-    adb_t *adb = adb_init(NULL, NULL);
+    adb_t *adb = adb_init(NULL);
     ASSERT_TRUE(adb != NULL);
 
     uint8_t bytes[2048];
@@ -240,7 +249,7 @@ TEST(release_survives_overflow) {
 TEST(a_quiet_queue_keeps_everything) {
     // The policy must not disturb the ordinary case: well inside the queue's
     // capacity, every transition arrives, in order.
-    adb_t *adb = adb_init(NULL, NULL);
+    adb_t *adb = adb_init(NULL);
     ASSERT_TRUE(adb != NULL);
     adb_keyboard_event(adb, key_down, (int)KEY_SHIFT);
     adb_keyboard_event(adb, key_down, (int)KEY_A);
@@ -264,7 +273,7 @@ TEST(held_keys_are_re_reported_after_a_reset_and_a_flush) {
     // The switches are still closed, so the keyboard re-reports them — in
     // the order they went down, F last (Open Firmware tests the combination
     // on F's key-down).
-    adb_t *adb = adb_init(NULL, NULL);
+    adb_t *adb = adb_init(NULL);
     ASSERT_TRUE(adb != NULL);
     const uint8_t held[4] = {0x37u, 0x3Au, 0x1Fu, 0x03u}; // Command, Option, O, F
     for (int i = 0; i < 4; i++)

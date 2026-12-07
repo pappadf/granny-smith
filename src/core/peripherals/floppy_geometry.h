@@ -38,8 +38,6 @@
 int floppy_zone_sectors_per_track(int track);
 // Spindle speed for a GCR track, in RPM.
 int floppy_zone_rpm(int track);
-// Approximate encoded length of a GCR track, in bytes.
-size_t floppy_zone_track_length(int track);
 // Byte offset of a (track, side) in a GCR image laid out by zone.
 size_t floppy_zone_image_offset(int track, int side, int num_sides);
 

@@ -24,6 +24,7 @@
 //    source is authoritative.)
 
 #include "lisa_mmu.h"
+#include "description.h"
 
 #include "checkpoint.h" // system_{read,write}_checkpoint_data are macros
 #include "cpu.h"
@@ -32,6 +33,7 @@
 #include "memory.h"
 #include "object.h"
 #include "scheduler.h"
+#include "system_internal.h" // config_t, the machine a construct builds into
 
 #include "log.h"
 #include <stdlib.h>
@@ -100,7 +102,7 @@ struct lisa_mmu {
     bool vtir_enabled; // vertical-retrace interrupt enable (VTMSK)
     bool sfmsk; // soft memory-error detect enable
     bool hdmsk; // hard memory-error detect enable
-    bool vbl_active; // legacy: forced retrace bit (still set by trigger_vbl; unused by status read)
+    bool vbl_active; // legacy: forced retrace bit (still set by the frame tick; unused by status read)
     uint8_t status_toggle; // unused (retrace bit is cycle-derived); kept for checkpoint layout
     struct scheduler *sched; // clock source for the cycle-accurate retrace bit
     bool vertical; // vertical-retrace latch: 1 while in retrace (Status Register bit 2 reads 0)
@@ -112,10 +114,8 @@ struct lisa_mmu {
     bool parity_detect; // parity-error detection enabled (PARON/PAROFF)
     uint32_t bad_par_gran; // 32-byte granule written with bad parity (~0 = none)
     uint32_t mealtch; // Memory Error Address latch (physical addr >> 5)
-    void (*nmi_cb)(void *ctx, bool active); // assert/clear the level-7 parity NMI
-    void *nmi_ctx;
-    void (*vbl_ack_cb)(void *ctx); // OS read of the Status Register acks the latched VBL IRQ
-    void *vbl_ack_ctx;
+    line_t nmi; // the level-7 parity NMI (lisa_mmu_nmi), driven on every assertion
+    pulse_t vbl_ack; // OS read of the Status Register acks the latched VBL IRQ (lisa_mmu_vbl_ack)
 
     lisa_io_dev_t io[LISA_MAX_IO_DEVS];
     int io_count;
@@ -270,15 +270,8 @@ void lisa_mmu_set_vbl_active(lisa_mmu_t *m, bool active) {
         m->vbl_active = active;
 }
 
-bool lisa_mmu_vbl_active(const lisa_mmu_t *m) {
-    return m && m->vbl_active;
-}
-
-void lisa_mmu_set_vbl_ack(lisa_mmu_t *m, void (*cb)(void *), void *ctx) {
-    if (m) {
-        m->vbl_ack_cb = cb;
-        m->vbl_ack_ctx = ctx;
-    }
+pulse_t *lisa_mmu_vbl_ack(lisa_mmu_t *m) {
+    return &m->vbl_ack;
 }
 
 void lisa_mmu_set_clock(lisa_mmu_t *m, struct scheduler *sched) {
@@ -331,8 +324,7 @@ static void lisa_strobe(lisa_mmu_t *m, uint32_t phys) {
         break; // DG2ON  $E006 (write-wrong-parity on)
     case 0x1C: // PAROFF $E01C: disable parity detect + clear any latched error
         m->parity_detect = false;
-        if (m->nmi_cb)
-            m->nmi_cb(m->nmi_ctx, false);
+        line_drive(&m->nmi, false);
         break;
     case 0x1E:
         m->parity_detect = true;
@@ -342,12 +334,9 @@ static void lisa_strobe(lisa_mmu_t *m, uint32_t phys) {
     }
 }
 
-// Set the level-7 parity-NMI callback (machine routes it to cpu_set_ipl).
-void lisa_mmu_set_nmi(lisa_mmu_t *m, void (*cb)(void *, bool), void *ctx) {
-    if (!m)
-        return;
-    m->nmi_cb = cb;
-    m->nmi_ctx = ctx;
+// The level-7 parity NMI (the machine routes it to the CPU's IPL).
+line_t *lisa_mmu_nmi(lisa_mmu_t *m) {
+    return &m->nmi;
 }
 
 // Read the Status Register byte.  Bit 2 is the vertical-retrace signal.  We
@@ -391,8 +380,7 @@ static uint8_t lisa_status_byte(lisa_mmu_t *m) {
     bool in_retrace = m->vertical || m->vbl_active;
     if (m->vbl_active) {
         m->vbl_active = false;
-        if (m->vbl_ack_cb)
-            m->vbl_ack_cb(m->vbl_ack_ctx);
+        pulse_fire(&m->vbl_ack, 0);
     }
     return in_retrace ? 0u : (uint8_t)(1u << 2); // active-low: 0 in retrace, bit-2 set otherwise
 }
@@ -765,8 +753,7 @@ static uint32_t lisa_rom_read(const lisa_mmu_t *m, uint32_t off, unsigned size) 
 static uint32_t lisa_ram_read(lisa_mmu_t *m, uint32_t phys, unsigned size) {
     if (m->parity_detect && (phys >> 5) == m->bad_par_gran) {
         m->mealtch = phys >> 5; // Memory Error Address latch (64-byte resolution)
-        if (m->nmi_cb)
-            m->nmi_cb(m->nmi_ctx, true); // parity NMI (level 7)
+        line_drive(&m->nmi, true); // parity NMI (level 7)
     }
     if (phys < m->ram_min || phys + size > m->ram_max) {
         return 0xFFFFFFFFu >> ((4 - size) * 8);
@@ -1037,7 +1024,7 @@ bool lisa_mmu_debug_write(uint32_t addr, unsigned size, bool supervisor, uint32_
     return true;
 }
 
-// === Object model: machine.cpu.mmu on the Lisa ==============================
+// === Object model: machine.board.mmu on the Lisa ============================
 //
 // The segment MMU is real hardware with its own translation; before this node
 // it had no object at all and the debugger showed every address as mapped to
@@ -1303,13 +1290,61 @@ static const member_t lisa_mmu_members[] = {
      .method = {.args = lisa_peek_args, .nargs = DEBUG_MMU_PEEK_NARGS + 1, .result = VK_UINT, .fn = lisa_method_peek}},
 };
 
-static const class_desc_t lisa_mmu_class = {
+// The MMU's block: descriptor RAM and latches, saved and loaded over the MMU
+// as built.
+static void lisa_mmu_life_save(void *self, checkpoint_t *cp) {
+    lisa_mmu_checkpoint((lisa_mmu_t *)self, cp);
+}
+static void lisa_mmu_life_load(void *self, checkpoint_t *cp) {
+    lisa_mmu_checkpoint_restore((lisa_mmu_t *)self, cp);
+}
+// Power-on: the START latch comes back set, which is how the 68000's vector
+// fetch reaches the boot ROM, and the descriptor RAM loses its contents --
+// without that the ROM's warm-start check (segment 126 still reading $x901)
+// would take the reset path into the ROM monitor instead of a cold start.  A
+// reset touches neither (Lisa Hardware Reference Manual §2.3.3, §4.7.2).
+static void lisa_mmu_life_power_on(void *self) {
+    lisa_mmu_power_on((lisa_mmu_t *)self);
+}
+static const object_life_t lisa_mmu_life = {
+    .save = lisa_mmu_life_save, .load = lisa_mmu_life_load, .power_on = lisa_mmu_life_power_on};
+
+// Built by the engine (machine_build.h): the MMU over the flat RAM and ROM
+// the memory map allocated (ROM already in place), installed as the memory
+// map's translation authority and clocked by the scheduler for its retrace
+// bit.  The board connects its I/O devices and its interrupts.
+static void *lisa_mmu_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    const lisa_mmu_params_t *p = params;
+    memory_map_t *mem = cfg->memory_map;
+    lisa_mmu_t *m = lisa_mmu_init(ram_native_pointer(mem, 0), memory_ram_size(mem), (uint8_t *)memory_rom_bytes(mem),
+                                  memory_rom_size(mem), p->ram_high);
+    if (!m)
+        return NULL;
+    memory_map_set_lisa_mmu(mem, m); // the slow path's g_lisa_mmu
+    lisa_mmu_set_clock(m, cfg->scheduler); // cycle source for the retrace status bit
+    return m;
+}
+static void lisa_mmu_build_destroy(void *state, struct config *cfg) {
+    if (cfg->memory_map)
+        memory_map_set_lisa_mmu(cfg->memory_map, NULL);
+    lisa_mmu_delete(state);
+}
+// The Lisa MMU's entry
+static const param_field_t lisa_mmu_fields[] = {
+    PARAM_FIELD(lisa_mmu_params_t, ram_high, PARAM_BOOL, "ram_high"),
+};
+static const object_build_ops_t lisa_mmu_build = {.fields = lisa_mmu_fields,
+                                                  .n_fields = sizeof lisa_mmu_fields / sizeof lisa_mmu_fields[0],
+                                                  .construct = lisa_mmu_build_construct,
+                                                  .destroy = lisa_mmu_build_destroy};
+
+const class_desc_t lisa_mmu_class = {
+    .build = &lisa_mmu_build,
+    .params_size = sizeof(lisa_mmu_params_t),
+    .life = &lisa_mmu_life,
     .name = "lisa_mmu",
     .doc = "The Lisa's segment MMU: setup latch, context; translate, walk, map, descriptor and peek",
     .members = lisa_mmu_members,
     .n_members = sizeof(lisa_mmu_members) / sizeof(lisa_mmu_members[0]),
 };
-
-void lisa_mmu_attach_object(lisa_mmu_t *m, struct cpu *cpu) {
-    cpu_attach_mmu_node(cpu, &lisa_mmu_class, m);
-}

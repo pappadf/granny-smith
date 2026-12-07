@@ -314,7 +314,7 @@ checkpoint writes and reads as a unit (§11). The fields that matter for timing:
 
 ```c
 struct scheduler {
-    struct scheduler_saved saved;    // checkpointed: running, cpu_cycles, cpi,
+    struct scheduler_saved saved;    // checkpointed: cpu_cycles, cpi,
                                      //   io_penalty_remainder, io_stall_slots,
                                      //   frame_cycles_left, total_instructions
     uint32_t frequency;              // CPU clock in Hz
@@ -493,10 +493,14 @@ planned.
 ## 5. Scheduling an event
 
 ```c
-event_t *scheduler_new_cpu_event(scheduler, callback, source, data, cycles, ns);
+sched_event_t ev = scheduler_new_event_type(scheduler, source, "name", callback); // in construct
+event_t *scheduler_new_cpu_event(scheduler, ev, data, cycles, ns);
 ```
 
-Exactly one of `cycles` or `ns` must be non-zero
+An event type is registered once, by its owner, as (source, event name,
+callback); registration returns a handle (`sched_event_t`) that the owner keeps
+in its state.  Posting, cancelling and asking whether an event is pending all
+take the handle, so none of them searches the type table.  Exactly one of `cycles` or `ns` must be non-zero
 ([scheduler.c](../../../../src/core/scheduler/scheduler.c)); a delay in `ns` is converted to
 cycles at the machine frequency (§2), a sub-cycle delay rounding up to one cycle. The pipeline
 ([scheduler.c:749-764](../../../../src/core/scheduler/scheduler.c#L749)):
@@ -518,17 +522,17 @@ relative to an accurate baseline — not to the stale `s->cpu_cycles`.
 
 ### 5.1 Event removal
 
-- `remove_event(s, callback, source)` — remove every event matching `callback` and
-  `source` (pass `source = NULL` to match any source).
-- `remove_event_by_data(s, callback, source, data)` — as above but also match `data`.
-- `has_event(s, callback)` — check whether any event with that callback is scheduled.
+- `remove_event(s, ev)` — remove every pending event of type `ev`.
+- `remove_event_by_data(s, ev, data)` — as above but also match `data`.
+- `has_event(s, ev)` — whether an event of type `ev` is pending.  It is asked of a
+  handle, so two instances of one device class never see each other's events.
 
 Both remove variants share one body and walk the full list; removing an event is `O(n)`,
 and so is `has_event` — deliberately, since the queue is a handful of entries deep.
 
 ### 5.2 Periodic events
 
-`scheduler_new_cpu_event` takes an optional seventh argument, `periodic`: the event
+`scheduler_new_cpu_event` takes an optional sixth argument, `periodic`: the event
 then re-arms itself inside the scheduler at `timestamp + interval` (the interval it
 was armed with, in cycles) until something cancels it. Two details are load-bearing
 ([scheduler.c, `process_event_queue`](../../../../src/core/scheduler/scheduler.c)):
@@ -839,7 +843,7 @@ frame-unit*. They differ only in **pacing**: how fast the run loop issues frame-
 `scheduler_run_frame(s, config)`
 ([scheduler.c](../../../../src/core/scheduler/scheduler.c)) is the atomic step:
 
-1. `trigger_vbl(config)` — pulse the machine's VBL line (VIA CA1, `image_tick_all`, …).
+1. `pulse_fire(&s->frame)` — the frame tick the board connected (`scheduler_frame`): the machine's VBL line (VIA CA1, `image_tick_all`, …).
 2. `scheduler_run_instructions` for one VBL period's worth of instructions — exactly one VBL
    period of emulated time.
 
@@ -1075,15 +1079,13 @@ Two parts are written:
 
 1. **Plain-data fields** — the nested `struct scheduler_saved` block, written whole via
    `system_write_checkpoint_data` ([scheduler.c](../../../../src/core/scheduler/scheduler.c)).
-   A static assert pins its size (48 bytes), so a new field there is a deliberate
+   A static assert pins its size (40 bytes), so a new field there is a deliberate
    checkpoint-format change.
 2. **Event queue** — each event is converted to a checkpoint-friendly form
    (`event_as_checkpoint_t`) with `source_name` and `event_name` strings instead of
-   raw pointers. The strings are looked up in the `event_types` registry, which must
-   have been populated by device code via `scheduler_new_event_type`.
-
-Events with no registered type cause a save-time assertion failure. This is the
-mechanism that forces every device scheduling events to declare them by name.
+   raw pointers. The strings come from the event's type, which device code
+   registered with `scheduler_new_event_type`: an event cannot be posted
+   without a type, so every device scheduling events declares them by name.
 
 Each type carries a **saved** bit, fixed at registration.  A type registered
 with `scheduler_new_unsaved_event_type` is never in a checkpoint: its pending
@@ -1093,35 +1095,66 @@ not the guest's: the scheduler's own `run_stop`, the debugger's mouse trace,
 and AppleTalk's timers (the network is host-side; a restore is a server
 restart, with no transaction in flight).
 
+A class also declares its event types statically, with their saved bits
+(`class_desc_t.events`, an `event_decl_t` table): every class whose objects
+register an event type has one (the scheduler's `run_stop` and the host
+input's `trace` unsaved; the AppleTalk peer's `"*"`, every name unsaved; the
+devices' saved).  A class shared by several devices takes its table from what
+builds it: the floppy controllers' per type, the PowerPC cores', the sound
+cells' (`SOUND_CLASS`), a PCI card kind's (`pci_card_kind_t.events`, given to
+the class `card_slot_class_named` makes for it) and the SWIM III cells'
+(`swim3_events`, the core's).  The scheduler's `check` turns each pending
+event of a file into a fact `event:<name>` on its source's path, and a
+restore's validation (`machine_validate`) finds the source's class in the dry
+run: an event whose source is no object of the machine, one its class does
+not declare (a class without a table declares none), or one its class
+declares unsaved is refused there, before the running machine is touched.
+A debug build checks the tables against the registrations on every build
+(`consistency_events`, beside the dry run's own consistency pass): each type
+is in its source's class's table with the same saved bit, and a saved type's
+source is an object the dry run lists -- a construct's own nodes through its
+build's `made` hook (the ASC's register view, the AV's audio input).
+
 ### 11.2 Restore
 
-The scheduler's state and its event queue are separate blocks of a machine
-checkpoint, and the queue is the **last** block of the stream:
+The scheduler's state and its event queue are the scheduler object's block
+(`machine.scheduler`), loaded over the scheduler as built once the whole
+machine exists, in any order with the other blocks:
 
 **The scheduler (`scheduler_load`, over the scheduler as built):**
 
 - Plain-data fields are read back into the struct, `total_instructions` and
-  `frame_cycles_left` included.
+  `frame_cycles_left` included.  The CPI the block carries is the current one
+  (a `scheduler.cpi` override included); the model's CPI is only the power-on
+  value the build sets.
+- Whether the scheduler was running is not machine state and not in the
+  block: a restored machine is stopped, as a built one is, and the caller of
+  `checkpoint.load` decides whether it runs.
 - Host-timing fields (`previous_time`, `vbl_acc_error`, `host_secs_per_vbl`,
   `host_secs_per_loop`) are re-initialized from the *current* host clock — they do not
   survive a restore.
 
-**The event queue (`scheduler_restore_events`, the last part
-`machine_parts_load` loads once the whole machine is built):** every event
-source has been constructed and has registered its types by then, so each
-saved event binds as it is read.  The queue the build armed (a device's first
-periodic event) is emptied first: the saved queue is the whole of what is
-pending.
+**The event queue:** every event source has been constructed and has
+registered its types by then, so each saved event binds as it is read, by
+its source's object path (`machine_source_key`) and event name.  No load
+posts or cancels an event: the queue is frozen around the loads
+(`scheduler_freeze_queue`).  The queue it loads into is empty: no construct,
+connect or load posts an event, and the timers a device runs from power-on
+(its first periodic event) are armed by its `power_on`, which a restored
+machine does not run.  A non-empty queue at that point is asserted
+(`scheduler_queue_idle`) and refuses the restore, so the saved queue is the
+whole of what is pending.  The same check runs when a machine is built,
+before it powers on.
 
-- It is matched by `(source_name, event_name)` against the live `event_types`
+- It is matched by `(source path, event_name)` against the live `event_types`
   registry.
-- A live `event_t` is allocated, populated with the resolved `source` and
-  `callback` pointers, and inserted into `cpu_events` via `insert_event_queue`.
+- A live `event_t` is allocated, pointed at the resolved type, and inserted into
+  `cpu_events` via `insert_event_queue`.
 
 An event whose type no source registered, or whose time is already past, fails
-the restore: the checkpoint is flagged, the build is discarded, and the machine
-that was running stays. Event types are registered at construction, never on
-first use.
+the restore: the checkpoint is flagged and the build is discarded; the running
+machine was destroyed before the build, so none is left (`machine_shut_down`).
+Event types are registered at construction, never on first use.
 
 ### 11.3 Cross-target checkpoints (headless ↔ WASM)
 

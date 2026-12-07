@@ -64,8 +64,8 @@ struct keyboard {
 
     // Pointers last (not checkpointed)
     struct scheduler *scheduler; // Scheduler for timed events
-    scc_t *scc; // SCC peripheral (unused here, kept for API symmetry)
-    via_t *via; // VIA for shift register communication
+    sched_event_t ev_timeout, ev_tx; // its event types (scheduler handles)
+    pulse_t data; // each byte it clocks into the host's shift register (keyboard_data)
     struct object *object; // its node in the machine's tree, once attached
 };
 
@@ -174,7 +174,7 @@ static void queue_reset(keyboard_t *keyboard) {
 static void tx_to_via(keyboard_t *keyboard, uint8_t byte) {
     LOG(3, "tx_to_via: 0x%02X", (int)byte);
 
-    via_input_sr(keyboard->via, byte);
+    pulse_fire(&keyboard->data, byte);
 }
 
 // Called when inquiry command times out with no key events
@@ -207,7 +207,7 @@ static void keyboard_tx_callback(void *source, uint64_t data) {
         tx_to_via(keyboard, byte);
 
         // remove any pending timeout
-        remove_event(keyboard->scheduler, &keyboard_timeout_callback, (void *)keyboard);
+        remove_event(keyboard->scheduler, keyboard->ev_timeout);
     } else if (keyboard->active_cmd == CMD_INSTANT) {
         LOG(3, "keyboard_tx_callback: INSTANT with empty queue, sending NULL_RESPONSE");
 
@@ -218,9 +218,9 @@ static void keyboard_tx_callback(void *source, uint64_t data) {
         // INSTANT answers now, which is precisely what the INQUIRY's timeout
         // was there to do if nothing else did; leaving it armed would put a
         // second, unsolicited NULL_RESPONSE on the wire 250 ms later.
-        if (has_event(keyboard->scheduler, &keyboard_timeout_callback)) {
+        if (has_event(keyboard->scheduler, keyboard->ev_timeout)) {
             LOG(2, "keyboard_tx_callback: dropping the INQUIRY timeout superseded by this INSTANT");
-            remove_event(keyboard->scheduler, &keyboard_timeout_callback, (void *)keyboard);
+            remove_event(keyboard->scheduler, keyboard->ev_timeout);
         }
 
         tx_to_via(keyboard, NULL_RESPONSE);
@@ -261,7 +261,7 @@ static void add_key_sequence(keyboard_t *keyboard, const uint8_t *seq, unsigned 
         LOG(2, "add_key_sequence: sending immediately to via");
         tx_to_via(keyboard, seq[0]);
         keyboard->tx_pending = false;
-        remove_event(keyboard->scheduler, &keyboard_timeout_callback, (void *)keyboard);
+        remove_event(keyboard->scheduler, keyboard->ev_timeout);
         seq++;
         n--;
     }
@@ -525,8 +525,8 @@ void keyboard_input(keyboard_t *keyboard, uint8_t byte) {
         LOG(2, "keyboard_input: INQUIRY command, scheduling 250ms timeout");
         // A new Inquiry restarts the window: drop a timeout still pending from
         // an earlier one, or both would fire and send two NULL responses.
-        remove_event(keyboard->scheduler, &keyboard_timeout_callback, keyboard);
-        scheduler_new_cpu_event(keyboard->scheduler, &keyboard_timeout_callback, keyboard, 0, 0, NS_PER_SEC / 4);
+        remove_event(keyboard->scheduler, keyboard->ev_timeout);
+        scheduler_new_cpu_event(keyboard->scheduler, keyboard->ev_timeout, 0, 0, NS_PER_SEC / 4);
         // Respond promptly (spec: host polls roughly every 0.25s; keyboard must not wait that long)
         break;
     case CMD_INSTANT:
@@ -550,7 +550,7 @@ void keyboard_input(keyboard_t *keyboard, uint8_t byte) {
 
     if (schedule_tx) {
         LOG(3, "keyboard_input: scheduling tx callback");
-        scheduler_new_cpu_event(keyboard->scheduler, &keyboard_tx_callback, keyboard, 0, 0, RX_TO_TX_DELAY);
+        scheduler_new_cpu_event(keyboard->scheduler, keyboard->ev_tx, 0, 0, RX_TO_TX_DELAY);
     }
 }
 
@@ -558,21 +558,19 @@ void keyboard_input(keyboard_t *keyboard, uint8_t byte) {
 CHECKPOINT_PREFIX(keyboard_t, scheduler);
 
 // Creates and initializes a keyboard instance
-keyboard_t *keyboard_init(struct scheduler *scheduler, scc_t *scc, via_t *via) {
+keyboard_t *keyboard_init(struct scheduler *scheduler) {
     keyboard_t *keyboard = (keyboard_t *)malloc(sizeof(keyboard_t));
     if (!keyboard)
         return NULL;
 
     memset(keyboard, 0, sizeof(keyboard_t));
     keyboard->scheduler = scheduler;
-    keyboard->scc = scc;
-    keyboard->via = via;
     queue_reset(keyboard);
     memset(keyboard->pressed, 0, sizeof(keyboard->pressed));
 
     // Register event types for checkpointing
-    scheduler_new_event_type(scheduler, "keyboard", keyboard, "timeout", &keyboard_timeout_callback);
-    scheduler_new_event_type(scheduler, "keyboard", keyboard, "tx", &keyboard_tx_callback);
+    keyboard->ev_timeout = scheduler_new_event_type(scheduler, keyboard, "timeout", &keyboard_timeout_callback);
+    keyboard->ev_tx = scheduler_new_event_type(scheduler, keyboard, "tx", &keyboard_tx_callback);
 
     // Load from checkpoint if provided
 
@@ -619,22 +617,30 @@ static const object_life_t keyboard_life = {.save = keyboard_life_save, .load = 
 // and the VIA it signals (keyboard_set_ports).
 static void *keyboard_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)params;
-    keyboard_t *keyboard = keyboard_init(cfg->scheduler, NULL, NULL);
+    keyboard_t *keyboard = keyboard_init(cfg->scheduler);
     if (keyboard)
         keyboard_attach_object(keyboard, object_parent(self), object_name(self));
     return keyboard;
 }
 static void keyboard_build_destroy(void *state, struct config *cfg) {
-    if (cfg->keyboard == state)
-        cfg->keyboard = NULL;
+    (void)cfg;
     keyboard_delete(state);
 }
 static const object_build_ops_t keyboard_build = {.construct = keyboard_build_construct,
                                                   .destroy = keyboard_build_destroy};
 
+// The keyboard's reply and its time-out (each saved)
+static const event_decl_t keyboard_events[] = {
+    {"timeout", true },
+    {"tx",      true },
+    {NULL,      false}
+};
+
 const class_desc_t keyboard_object_class = {
+    .events = keyboard_events,
     .build = &keyboard_build,
     .name = "m0110_keyboard",
+    .role = "keyboard",
     .doc = "The M0110 keyboard on the front-panel cable: its key matrix and the VIA handshake",
     .life = &keyboard_life,
 };
@@ -647,9 +653,6 @@ struct object *keyboard_attach_object(keyboard_t *keyboard, struct object *paren
     return keyboard->object;
 }
 
-void keyboard_set_ports(keyboard_t *keyboard, scc_t *scc, via_t *via) {
-    if (!keyboard)
-        return;
-    keyboard->scc = scc;
-    keyboard->via = via;
+pulse_t *keyboard_data(keyboard_t *keyboard) {
+    return &keyboard->data;
 }

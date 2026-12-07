@@ -264,29 +264,39 @@ simulated network are its siblings at the root:
   runs), `mmu.descriptor` (raw table entries decoded) and
   `mmu.peek(addr, [size], [space])` the same way —
   `docs/internals/core/debug/debug_mmu.md`),
+  `machine.scheduler` (running the machine) and `machine.debug` (+ `.find`,
+  `.mac`, `breakpoints`/`logpoints`/`watchpoints`) -- the root has neither,
   `machine.memory`, `machine.rom`, `machine.via1`/`via2`,
   `machine.serial`, `machine.rtc`, `machine.input.keyboard` / `machine.input.mouse`
   (the input path on every machine; the node is *labelled* ADB only where
   there is an ADB bus — "COPS" on a Lisa, "Keyboard & Mouse" on a Plus),
   `machine.floppy.drive[N].image`, `machine.scsi.bus.device[N].image` (one
-  `image` node under every drive and in `files.images[N]`:
-  `docs/internals/core/storage/image_kind.md` §3),
-  `machine.sound`, `machine.screen`, `machine.nubus` / `machine.pci` (only
-  on a machine with that bus; `slot[N]` collections with a node for every
-  declared slot, `empty` true and no `card` child when nothing is seated);
+  `image` node under every bay, the medium in it:
+  `docs/internals/core/storage/image_kind.md` §3; every bay -- a floppy
+  drive, a SCSI or ATA device, the Lisa's `machine.disk` -- is an object
+  whether or not a medium is in it, with `label`, `position`, `unit`,
+  `type`, `present`, `insert` and `eject`, found by
+  `find role=floppy_drive|scsi_device|ata_device|disk`; the images in
+  them are `find role=image`, and disks ejected with writes are
+  `machine.ejected` / `machine.export_ejected`),
+  `machine.sound`, `machine.screen`, the expansion slots under the object
+  that decodes them (`machine.nubus.slot[N]` where the glue decodes slot
+  space, `machine.board.nubus_bridge.slot[N]` behind a NuBus bridge,
+  `machine.board.pci_bridge[n].slot[N]` on PCI; `find role=pci_slot` on any
+  model; a node for every declared slot, `empty` true and no `card` child
+  when nothing is seated; there is no `machine.pci`);
   the AV machines add
   `machine.dsp` (the DSP3210 aux core), `machine.cuda.i2c.digitizer` and
   `machine.board.psc.sound.audioin` (host camera/microphone source surfaces). (Lisa adds
   `machine.hd` (ProFile, `machine.disk.image`) and `machine.power`; the G3
   desktop adds `machine.board.grackle.heathrow.ata.channel[c].device[d].image`.)
 - **emulator services** (siblings of `machine`, in this fixed root order):
-  `scheduler`, `checkpoint`, `recorder` (the screen and sound to a
-  lossless `.mkv` on the guest's clock: `recorder.start(path)` /
+  `checkpoint`, `pacing`, `predecode`, `jit`, `recorder` (the screen and
+  sound to a lossless `.mkv` on the guest's clock: `recorder.start(path)` /
   `recorder.stop()`; `docs/internals/core/record/record.md`), `files`
   (host files, disk images and mounts:
-  `files.ls`/`cp`/`create`/…, `files.images[N]`, `files.mounts[N]`,
-  `files.archive`), `debug` (+ `.find`, `.mac`, `breakpoints`/`logpoints`/
-  `watchpoints`), `log` (`log.set`, `log.levels`, `log.category["scsi"]`),
+  `files.ls`/`cp`/`create`/…, `files.mounts[N]`,
+  `files.archive`), `log` (`log.set`, `log.levels`, `log.category["scsi"]`),
   `shell`, `catalog` (what the emulator can build or fit: `models`,
   `profile(model)`, `nubus_cards`, `pci_cards`, `vroms`, `proms`).
 - **network**: `appletalk` (+ `stats`, `nbp`, `afp` with its `volumes` /

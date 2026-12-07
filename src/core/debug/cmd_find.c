@@ -282,8 +282,8 @@ static const member_t find_members[] = {
                 .fn = find_method_word}},
 };
 
-// `debug.find` -- stateless: its methods scan whichever memory map is
-// currently active.  Each `debug` object creates its own `find` child
+// `debug.find` -- its data is its `debug` object; its methods scan whichever
+// memory map is currently active (the machine's).  Each `debug` object creates its own `find` child
 // (debug_init) and frees it with itself, so a checkpoint restore, which
 // builds the new machine's `debug` before destroying the old one, never
 // needs one node in two places.

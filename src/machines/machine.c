@@ -12,9 +12,9 @@
 #include "checkpoint.h"
 #include "cpu.h"
 #include "image.h"
+#include "image_class.h"
 #include "json_value.h"
 #include "log.h"
-#include "machine_parts.h"
 #include "media_ejected.h"
 #include "nubus.h"
 #include "object.h"
@@ -23,6 +23,7 @@
 #include "platform.h"
 #include "prom.h"
 #include "rom.h"
+#include "rtc.h"
 #include "scheduler.h"
 #include "scsi.h"
 #include "system.h"
@@ -165,58 +166,12 @@ const char *mmu_kind_to_string(mmu_kind_t kind) {
 // mean -- are the profile's default storage devices, in order.  Derived here
 // once so no caller branches on a bus.
 
-const char *media_bus_name(media_bus_t bus) {
-    switch (bus) {
-    case MEDIA_BUS_FLOPPY:
-        return "floppy";
-    case MEDIA_BUS_SCSI:
-        return "scsi";
-    case MEDIA_BUS_SCSI2:
-        return "scsi2";
-    case MEDIA_BUS_PROFILE:
-        return "profile";
-    case MEDIA_BUS_ATA:
-        return "ata";
-    case MEDIA_BUS_CARD:
-        return "card"; // each card's bus is "pci_<slot>": media_bay_value names it
-    }
-    return "scsi";
-}
-
-bool media_bus_parse(const char *name, media_bus_t *out) {
-    static const media_bus_t all[] = {MEDIA_BUS_FLOPPY, MEDIA_BUS_SCSI, MEDIA_BUS_SCSI2, MEDIA_BUS_PROFILE,
-                                      MEDIA_BUS_ATA};
-    for (size_t i = 0; name && i < sizeof(all) / sizeof(all[0]); i++) {
-        if (strcmp(name, media_bus_name(all[i])) == 0) {
-            *out = all[i];
-            return true;
-        }
-    }
-    return false;
-}
-
-// The default storage devices of `type`, as attach bays, in order.
-static int default_bays(const hw_profile_t *p, unsigned type, media_bay_t *out, int max) {
-    int n = 0;
-    for (const storage_device_decl_t *d = p ? p->default_storage : NULL; d && d->bus && n < max; d++) {
-        if (d->type != type)
-            continue;
-        if (machine_storage_media_bay(p, d->bus, d->unit, &out[n]))
-            n++;
-    }
-    return n;
-}
-
 int profile_hd_bays(const hw_profile_t *p, media_bay_t *out, int max) {
-    return default_bays(p, STORAGE_DEV_HD, out, max);
-}
-
-bool profile_default_hd_bay(const hw_profile_t *p, media_bay_t *out) {
-    return profile_hd_bays(p, out, 1) == 1;
+    return machine_storage_default_bays(p, STORAGE_DEV_HD, out, max);
 }
 
 bool profile_cdrom_bay(const hw_profile_t *p, media_bay_t *out) {
-    return default_bays(p, STORAGE_DEV_CD, out, 1) == 1;
+    return machine_storage_default_bays(p, STORAGE_DEV_CD, out, 1) == 1;
 }
 
 int profile_floppy_count(const hw_profile_t *p) {
@@ -227,95 +182,53 @@ int profile_floppy_count(const hw_profile_t *p) {
 }
 
 int machine_floppy_count(const struct config *cfg) {
-    return cfg->build_opts.n_floppies >= 0 ? cfg->build_opts.n_floppies : profile_floppy_count(cfg->machine);
+    return (int)desc_int(desc_root(cfg->desc), "floppies", 0);
 }
 
-struct scsi *machine_scsi_bus_init(struct config *cfg, const char *bus_id) {
-    scsi_t *bus = scsi_init_named(cfg->scheduler, config_images(cfg), bus_id);
-    if (!bus)
+// The unit of `bay` when it is a device of the bus at `bus_path`
+// ("<bus_path>.device[<unit>]"), else -1.
+static int bay_unit_on(const char *bay, const char *bus_path) {
+    size_t n = strlen(bus_path);
+    int unit = -1, len = 0;
+    if (strncmp(bay, bus_path, n) != 0 || sscanf(bay + n, ".device[%d]%n", &unit, &len) != 1 || bay[n + len])
+        return -1;
+    return unit;
+}
+
+struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name, bool own_node) {
+    scsi_t *bus = own_node ? scsi_init_bus(cfg->scheduler) : scsi_init_named(cfg->scheduler, name);
+    if (!bus || !scsi_bus_object(bus))
         return bus;
-    // The configuration's CD-ROM drives on this bus, empty (a load restores
-    // the device records over them).  SCSI is not hot-plug -- the guest's CD
-    // driver claims its targets at the boot-time bus scan -- so a drive must
-    // exist from power-on, disc or no disc.
-    for (int i = 0; i < cfg->build_opts.n_storage; i++) {
-        const machine_storage_dev_t *d = &cfg->build_opts.storage[i];
+    // The bus is named by its path: a bay of the configuration on it is
+    // "<path>.device[<unit>]"
+    char path[OBJ_PATH_MAX];
+    object_compute_path(scsi_bus_object(bus), path, sizeof path);
+    // Every bay the description configures on this bus is a device[n]
+    // object with a medium in it or not.  A CD-ROM drive is there empty (a
+    // load restores the device record over it): SCSI is not hot-plug -- the
+    // guest's CD driver claims its targets at the boot-time bus scan -- so a
+    // drive must exist from power-on, disc or no disc.
+    machine_storage_dev_t bays[MACHINE_STORAGE_MAX];
+    int n = machine_desc_bays(cfg->desc, bays, MACHINE_STORAGE_MAX);
+    for (int i = 0; i < n; i++) {
+        const machine_storage_dev_t *d = &bays[i];
+        int unit = bay_unit_on(d->bay, path);
+        if (unit < 0)
+            continue;
         const struct scsi_cd_drive *drive = machine_cd_drive_model(cfg->machine, d);
-        if (drive && d->type == STORAGE_DEV_CD && strcmp(d->bus, bus_id) == 0)
-            scsi_add_cd_drive(bus, d->unit, drive);
+        if (drive && d->type == STORAGE_DEV_CD)
+            scsi_add_cd_drive(bus, unit, drive);
+        char label[64], position[112];
+        machine_bay_label(d->bay, label, sizeof label, position, sizeof position);
+        scsi_declare_bay(bus, unit, d->type == STORAGE_DEV_CD, label, position);
     }
     return bus;
 }
-
-// Built by the engine (machine_build.h): a bus named by its node, with its
-// configured CD-ROM drives, and its 5380 when the board has one.
-static void *scsi_bus_build_construct(struct object *self, const void *params, struct config *cfg) {
-    const machine_scsi_params_t *p = params;
-    scsi_t *bus = machine_scsi_bus_init(cfg, object_name(self));
-    if (bus && p->ncr5380)
-        scsi_5380_attach(bus);
-    return bus;
-}
-static void scsi_bus_build_destroy(void *state, struct config *cfg) {
-    if (cfg->scsi == state)
-        cfg->scsi = NULL;
-    if (cfg->scsi2 == state)
-        cfg->scsi2 = NULL;
-    scsi_delete(state);
-}
-const object_build_ops_t machine_scsi_build_ops = {.construct = scsi_bus_build_construct,
-                                                   .destroy = scsi_bus_build_destroy};
 
 const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const machine_storage_dev_t *d) {
     if (d && d->model[0])
         return scsi_cd_drive_find(d->model); // validated when the document was read
     return p ? p->cdrom_drive : NULL;
-}
-
-// A card bus's checkpoint part: the bus and its drives.
-MACHINE_PART_SAVE(scsi_checkpoint, scsi_t)
-static void scsi_load_part(void *obj, checkpoint_t *cp) {
-    scsi_load((scsi_t *)obj, cp);
-}
-
-void machine_card_scsi_buses(struct config *cfg, checkpoint_t *cp) {
-    for (const pci_slot_decl_t *d = cfg->machine->pci_slots; d && d->slot; d++) {
-        // Only a socket: a soldered controller is wired to the board's own bus.
-        if (d->kind != PCI_SLOT_SOCKET || d->slot >= CARD_SCSI_SLOTS)
-            continue;
-        const pci_card_kind_t *kind = pci_seated_kind(cfg->pci, d->slot);
-        pci_device_t *dev = pci_slot_device(cfg->pci, d->slot);
-        if (!kind || !dev || !kind->attach_scsi_bus)
-            continue;
-        // The storage id and the object name.  Static: the bus object keeps
-        // the pointer, not a copy.
-        static char names[CARD_SCSI_SLOTS][8];
-        char *name = names[d->slot];
-        snprintf(name, sizeof names[0], "pci_%d", d->slot);
-        scsi_t *bus = machine_scsi_bus_init(cfg, name);
-        machine_part_obj(cfg, cp, name, scsi_checkpoint_part, scsi_load_part, bus);
-        cfg->card_scsi[d->slot] = bus;
-        kind->attach_scsi_bus(dev, bus);
-        LOG(1, "%s: SCSI bus of the card in %s", name, d->label ? d->label : "the slot");
-    }
-}
-
-// A bay as the attach verbs answer it: {bus, id, label}.
-static value_t media_bay_value(const media_bay_t *bay) {
-    value_map_builder_t *b = val_map_new();
-    if (bay->bus == MEDIA_BUS_CARD) {
-        // A slot card's bus, by the id eject_media and the configuration use.
-        char id[16];
-        snprintf(id, sizeof id, "pci_%d", bay->unit / CARD_SCSI_IDS);
-        val_map_put(b, "bus", val_str(id));
-        val_map_put(b, "id", val_int((int64_t)(bay->unit % CARD_SCSI_IDS)));
-        val_map_put(b, "label", val_str(bay->label ? bay->label : ""));
-        return val_map_finish(b);
-    }
-    val_map_put(b, "bus", val_str(media_bus_name(bay->bus)));
-    val_map_put(b, "id", val_int((int64_t)bay->unit));
-    val_map_put(b, "label", val_str(bay->label ? bay->label : ""));
-    return val_map_finish(b);
 }
 
 // Find a machine profile by its id string
@@ -334,15 +247,6 @@ const hw_profile_t *const *machine_list(size_t *out_count) {
     if (out_count)
         *out_count = builtin_machine_count;
     return builtin_machines;
-}
-
-// Pulse the machine's vertical-blanking line (system.h): the scheduler's
-// per-frame tick, dispatched to the substrate.  Here rather than in system.c
-// so the scheduler need not know hw_profile_t and system.c carries no
-// per-machine dispatch wrappers.
-void trigger_vbl(struct config *restrict config) {
-    if (config && config->machine && config->machine->substrate->trigger_vbl)
-        config->machine->substrate->trigger_vbl(config);
 }
 
 // === Object-model class descriptor =========================================
@@ -396,73 +300,36 @@ static DEF_GETTER(attr_catalog_models) {
     return val_list(items, n);
 }
 
-// The storage devices the running machine was built with, the positions an
-// image can be attached to: {bus, bus_label, unit, position, type, present,
-// media, source}, type hd or cd as machine.attach_media takes them,
-// present when an image is in it, media the bay as machine.attach_media
-// answers it ({bus, id, label}: what machine.eject_media takes) and source
-// the source path of the image in it ("" when empty) -- so a page that did
-// not attach the media (a checkpoint restore) can tell what is where.
-static DEF_GETTER(attr_machine_storage) {
+// The ejected media (media_ejected.h): {source, kind} for each, oldest first.
+// `machine.config` -- the machine's description as it is now: every
+// object's construction parameters, nested as the objects are
+// (description.h).  It follows the machine: a run-time attach or eject is in
+// it, and it is what a checkpoint writes.
+static DEF_GETTER(attr_machine_config) {
     value_t err;
-    config_t *cfg = active_cfg_or_error("storage", &err);
+    config_t *cfg = active_cfg_or_error("config", &err);
     if (!cfg)
         return err;
-    size_t n = (size_t)cfg->n_storage;
-    value_t *items = n ? (value_t *)calloc(n, sizeof(value_t)) : NULL;
-    if (n && !items)
-        return val_err("machine.storage: out of memory");
-    for (size_t i = 0; i < n; i++) {
-        const machine_storage_dev_t *d = &cfg->storage[i];
-        const storage_bus_decl_t *b = machine_storage_bus(cfg->machine, d->bus);
-        char position[64] = "";
-        machine_storage_position(cfg->machine, d->bus, d->unit, position, sizeof position);
-        value_map_builder_t *m = val_map_new();
-        val_map_put(m, "bus", val_str(d->bus));
-        val_map_put(m, "bus_label", val_str(b && b->label ? b->label : d->bus));
-        val_map_put(m, "unit", val_int(d->unit));
-        val_map_put(m, "position", val_str(position));
-        val_map_put(m, "type", val_str(d->type == STORAGE_DEV_CD ? "cd" : "hd"));
-        // A CD-ROM drive's model: the one the configuration named, else the
-        // profile's.  (An ATAPI drive is its own device, not one of these.)
-        const struct scsi_cd_drive *cd = d->type == STORAGE_DEV_CD && b && b->kind == STORAGE_KIND_SCSI
-                                             ? machine_cd_drive_model(cfg->machine, d)
-                                             : NULL;
-        if (cd) {
-            val_map_put(m, "model", val_str(cd->id));
-            val_map_put(m, "model_name", val_str(cd->name));
-        }
-        media_bay_t bay;
-        const machine_substrate_t *sub = cfg->machine->substrate;
-        bool have_bay = machine_storage_media_bay(cfg->machine, d->bus, d->unit, &bay);
-        bool present = have_bay && sub->media_present && sub->media_present(cfg, bay.bus, bay.unit);
-        val_map_put(m, "present", val_bool(present));
-        image_t *img = present ? system_media_image(cfg, bay.bus, bay.unit) : NULL;
-        const char *source = img ? image_get_filename(img) : NULL;
-        if (have_bay)
-            val_map_put(m, "media", media_bay_value(&bay));
-        val_map_put(m, "source", val_str(source ? source : ""));
-        items[i] = val_map_finish(m);
-    }
-    return val_list(items, n);
+    return desc_value(cfg->desc);
 }
 
-// The ejected media (media_ejected.h): {source, kind} for each, oldest first.
 static DEF_GETTER(attr_machine_ejected) {
     value_t err;
     config_t *cfg = active_cfg_or_error("ejected", &err);
     if (!cfg)
         return err;
-    size_t n = (size_t)ejected_count(cfg);
+    size_t n = (size_t)ejected_count(cfg->desc);
     value_t *items = n ? (value_t *)calloc(n, sizeof(value_t)) : NULL;
     if (n && !items)
         return val_err("machine.ejected: out of memory");
     for (size_t i = 0; i < n; i++) {
-        const ejected_entry_t *e = ejected_at(cfg, (int)i);
+        image_medium_t e;
+        bool ok = ejected_get(cfg->desc, (int)i, &e);
         value_map_builder_t *m = val_map_new();
-        val_map_put(m, "source", val_str(e->name));
-        val_map_put(m, "kind", val_str(image_kind_name(e->kind)));
+        val_map_put(m, "source", val_str(ok && e.name ? e.name : ""));
+        val_map_put(m, "kind", val_str(image_kind_name(ok ? (image_kind_t)e.kind : IMAGE_KIND_NONE)));
         items[i] = val_map_finish(m);
+        image_medium_clear(&e);
     }
     return val_list(items, n);
 }
@@ -488,27 +355,11 @@ static DEF_GETTER(attr_machine_ram) {
     config_t *cfg = active_cfg_or_error("ram", &err);
     if (!cfg)
         return err;
-    return val_uint(4, cfg->ram_size / 1024u); // exact: ram_size is built as ram_kb * 1024
+    return val_uint(4, memory_ram_size(cfg->memory_map) / 1024u); // exact: the RAM is ram_kb * 1024 bytes
 }
 
-// `machine.irq` and `machine.ipl` — the family's raw interrupt-source
-// bitmap and the level the CPU is actually seeing.
-//
-// Every family aggregates its controllers into cfg->rt.irq and resolves one
-// IPL from it, and neither was readable from anywhere: an investigation
-// could see a controller's own view through machine.<chip> and the CPU's
-// behaviour, with the step between them invisible.  The bit meanings are
-// per family (M68K_BOARD_IRQ_* and the family equivalents), which is why
-// this is a bitmap and not an enum.
-static DEF_GETTER(attr_machine_irq) {
-    config_t *cfg = system_running();
-    if (!cfg || !cfg->machine)
-        return val_err("machine.irq: no machine");
-    value_t v = val_uint(4, (uint64_t)(uint32_t)cfg->rt.irq);
-    v.flags |= VFLAG_HEX;
-    return v;
-}
-
+// `machine.ipl` — the level the CPU is actually seeing.  The sources it is
+// resolved from are the interrupt router's `pending` (machine_checkpoint.c).
 static DEF_GETTER(attr_machine_ipl) {
     config_t *cfg = system_running();
     if (!cfg || !cfg->machine)
@@ -726,6 +577,8 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
     if (val_is_error(&cerr))
         return cerr;
     value_t result = val_none();
+    machine_desc_t *desc = NULL;
+    machine_resources_t res = {0};
 
     // 1. Validation — all of it before anything is built.  The document is
     // the whole specification: nothing is filled in from the previous
@@ -761,10 +614,17 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
     // Everything but the ROM: memory, options, floppies, storage, the startup
     // device, the cards and the displays, from the document and the named
     // arguments it was given as (machine_config.c).
-    machine_build_opts_t build_opts = machine_build_opts_default();
-    result = machine_config_resolve(profile, config.kind == VK_MAP ? &config : NULL, &doc, &build_opts);
+    desc = desc_new();
+    if (!desc) {
+        result = val_err("machine.boot: out of memory");
+        goto out;
+    }
+    result = machine_config_resolve(profile, config.kind == VK_MAP ? &config : NULL, &doc, desc, &res);
     if (val_is_error(&result))
         goto out;
+    // The clock's power-on value: the host's, read here and nowhere in the
+    // build, so a machine is what its description says
+    desc_set(desc_root(desc), "clock", val_int(rtc_host_local_seconds()));
 
     // The ROM, read now: the machine is built with it, so a ROM that cannot
     // be read, is unknown, belongs to another model or has the wrong size is
@@ -775,14 +635,18 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
     result = boot_rom_read(&doc, profile, &rom_bytes, &build_rom, &rom_identity);
     if (val_is_error(&result))
         goto out;
-    build_opts.rom = build_rom;
+    // The description names the ROM by its content; the build reads the
+    // bytes the resolver read (machine_resources_t)
+    system_describe_rom(desc, &build_rom);
+    res.rom = build_rom;
 
     // 2. Destroy the running machine, 3. build the new one from the document
     // alone.  Everything that can be checked without a machine was checked
     // above, so what fails from here (the host out of memory) leaves no
     // machine.
     system_replace_begin();
-    config_t *cfg = system_create(profile, &build_opts, NULL);
+    config_t *cfg = system_create(profile, desc, &res, NULL);
+    desc = NULL; // the machine's now (or freed with the failed one)
     free(rom_bytes); // copied into the ROM region
     if (!cfg) {
         system_replace_failed();
@@ -792,9 +656,11 @@ value_t machine_boot_apply(const boot_config_t *doc_in) {
 
     // 4. The new machine becomes the active one.
     system_install(cfg, false, platform_pacing());
-    // ram_size is ram_kb * 1024 (system_create), so the division is exact.
-    LOG(1, "Machine booted: %s (%s), RAM: %u KB", profile->name, profile->id, cfg->ram_size / 1024u);
+    // The RAM is ram_kb * 1024 bytes (the memory map's), so the division is exact.
+    LOG(1, "Machine booted: %s (%s), RAM: %u KB", profile->name, profile->id, memory_ram_size(cfg->memory_map) / 1024u);
 out:
+    desc_free(desc);
+    machine_resources_free_cards(&res); // the cards copied theirs
     value_free(&config);
     return result;
 }
@@ -887,10 +753,13 @@ static DEF_METHOD(machine_method_export_ejected) {
     if (!cfg)
         return err;
     const char *codec = (argc > 2 && argv[2].kind == VK_STRING) ? argv[2].s : NULL;
-    for (int i = ejected_count(cfg) - 1; i >= 0; i--) {
-        if (strcmp(ejected_at(cfg, i)->name, argv[0].s) != 0)
+    for (int i = ejected_count(cfg->desc) - 1; i >= 0; i--) {
+        image_medium_t e;
+        bool match = ejected_get(cfg->desc, i, &e) && e.name && strcmp(e.name, argv[0].s) == 0;
+        image_medium_clear(&e);
+        if (!match)
             continue;
-        image_t *img = ejected_open(cfg, i);
+        image_t *img = ejected_open(cfg->desc, i);
         if (!img)
             return val_err("machine.export_ejected: '%s' will not reopen", argv[0].s);
         int rc = image_export_to_codec(img, argv[1].s, codec);
@@ -1016,14 +885,13 @@ static const arg_decl_t catalog_profile_args[] = {
     {.name = "id", .kind = VK_STRING, .validation_flags = OBJ_ARG_NONEMPTY, .doc = "Machine model id (plus / se30)"},
 };
 
-// === machine.attach_hd / attach_cdrom / attach_media / eject_media =====
-// Media by position, not by bus.  attach_hd and attach_cdrom are shorthand
-// for "the Nth hard disk / the CD-ROM drive of the model's default
-// configuration" (profile_hd_bays / profile_cdrom_bay); attach_media names a
-// position as the configuration does, a storage bus id and a unit.  The
-// substrate attaches there, on whatever bus that is -- machine.scsi,
-// machine.scsi2, the ATA buses or the Lisa's ProFile.  Each answers the place
-// it used, {bus, id, label}, which is what eject_media takes back.
+// === machine.attach_hd / attach_cdrom ======================================
+// Shorthand for "the Nth hard disk / the CD-ROM drive of the model's default
+// configuration" (profile_hd_bays / profile_cdrom_bay), on whatever bus that
+// is: the bay's own insert.  Each answers the bay it used, an object
+// reference that prints as its path; every other bay is reached by its own
+// path (find role=scsi_device, ata_device, disk, floppy_drive) and its own
+// insert and eject.
 
 static DEF_METHOD(machine_method_attach_hd) {
     config_t *cfg = system_running();
@@ -1035,13 +903,12 @@ static DEF_METHOD(machine_method_attach_hd) {
     if (n == 0)
         return val_err("machine.attach_hd: %s has no hard disk in its default configuration", cfg->machine->name);
     if (which < 0 || which >= n)
-        return val_err("machine.attach_hd: hard disk %lld does not exist (%s has %d; machine.attach_media names "
-                       "any position)",
+        return val_err("machine.attach_hd: hard disk %lld does not exist (%s has %d; a bay's insert takes any "
+                       "position)",
                        (long long)which, cfg->machine->name, n);
     char err[256];
-    if (system_media_attach_path(cfg, &bays[which], false, argv[0].s, err, sizeof(err)) != 0)
-        return val_err("machine.attach_hd: %s", err);
-    return media_bay_value(&bays[which]);
+    struct object *bay = system_bay_insert(cfg, &bays[which], false, argv[0].s, err, sizeof(err));
+    return bay ? val_obj(bay) : val_err("machine.attach_hd: %s", err);
 }
 
 static DEF_METHOD(machine_method_attach_cdrom) {
@@ -1052,61 +919,8 @@ static DEF_METHOD(machine_method_attach_cdrom) {
     if (!profile_cdrom_bay(cfg->machine, &bay))
         return val_err("machine.attach_cdrom: %s has no CD-ROM drive in its default configuration", cfg->machine->name);
     char err[256];
-    if (system_media_attach_path(cfg, &bay, true, argv[0].s, err, sizeof(err)) != 0)
-        return val_err("machine.attach_cdrom: %s", err);
-    return media_bay_value(&bay);
-}
-
-// machine.attach_media(bus, unit, type, path) -- an image into the device at
-// a storage position, named as the configuration names it: the bus's id in
-// catalog.profile's storage tree, the unit on it, hd or cd.  The one attach
-// a frontend needs, whatever bus the position is on.
-static DEF_METHOD(machine_method_attach_media) {
-    config_t *cfg = system_running();
-    if (!cfg || !cfg->machine)
-        return val_err("machine.attach_media: no machine is running");
-    const char *bus_id = argv[0].s, *type = argv[2].s;
-    const storage_bus_decl_t *b = machine_storage_bus(cfg->machine, bus_id);
-    if (!b)
-        return val_err("machine.attach_media: %s has no storage bus '%s'", cfg->machine->name, bus_id);
-    int64_t unit = argv[1].i;
-    if (unit < 0 || unit > 31 || !(b->units & (1u << unit)) || (b->reserved & (1u << unit)))
-        return val_err("machine.attach_media: \"%s\" has no unit %lld", b->label, (long long)unit);
-    bool cd = strcmp(type, "cd") == 0;
-    if (!cd && strcmp(type, "hd") != 0)
-        return val_err("machine.attach_media: type must be hd or cd");
-    if (!(b->accepts & (cd ? STORAGE_DEV_CD : STORAGE_DEV_HD)))
-        return val_err("machine.attach_media: \"%s\" takes no %s", b->label, cd ? "CD-ROM drive" : "hard disk");
-    media_bay_t bay;
-    machine_storage_media_bay(cfg->machine, bus_id, (int)unit, &bay);
-    char err[256];
-    if (system_media_attach_path(cfg, &bay, cd, argv[3].s, err, sizeof(err)) != 0)
-        return val_err("machine.attach_media: %s", err);
-    return media_bay_value(&bay);
-}
-
-static DEF_METHOD(machine_method_eject_media) {
-    config_t *cfg = system_running();
-    if (!cfg || !cfg->machine)
-        return val_err("machine.eject_media: no machine is running");
-    media_bus_t bus;
-    int unit = (argc >= 2 && argv[1].kind == VK_INT) ? (int)argv[1].i : 0;
-    int at = unit; // the unit on the media bus
-    const storage_bus_decl_t *card = machine_storage_bus(cfg->machine, argv[0].s);
-    if (card && card->media_bus == MEDIA_BUS_CARD) {
-        // A slot card's bus ("pci_1"): its SCSI id, offset to that card.
-        if (unit < 0 || unit > 6)
-            return val_err("machine.eject_media: \"%s\" has no SCSI id %d", card->label, unit);
-        bus = MEDIA_BUS_CARD;
-        at += card->media_unit_base;
-    } else if (!media_bus_parse(argv[0].s, &bus))
-        return val_err("machine.eject_media: unknown bus '%s' (floppy, scsi, scsi2, profile or pci_<slot>)", argv[0].s);
-    int rc = system_media_eject(cfg, bus, at);
-    if (rc == -2)
-        return val_err("machine.eject_media: the guest has locked %s %d", argv[0].s, unit);
-    if (rc != 0)
-        return val_err("machine.eject_media: nothing to eject at %s %d", argv[0].s, unit);
-    return val_none();
+    struct object *o = system_bay_insert(cfg, &bay, true, argv[0].s, err, sizeof(err));
+    return o ? val_obj(o) : val_err("machine.attach_cdrom: %s", err);
 }
 
 // The bay index's default: a named argument after it must stay reachable.
@@ -1133,32 +947,6 @@ static const arg_decl_t machine_attach_cdrom_args[] = {
      .doc = "CD-ROM image path"},
 };
 
-static const arg_decl_t machine_attach_media_args[] = {
-    {.name = "bus",
-     .kind = VK_STRING,
-     .validation_flags = OBJ_ARG_NONEMPTY,
-     .doc = "Storage bus id (catalog.profile storage)"},
-    {.name = "unit", .kind = VK_INT, .doc = "Unit on that bus (SCSI ID; ATA 0 master, 1 slave)"},
-    {.name = "type", .kind = VK_STRING, .validation_flags = OBJ_ARG_NONEMPTY, .doc = "hd or cd"},
-    {.name = "path",
-     .kind = VK_STRING,
-     .presentation_flags = VFLAG_PATH,
-     .validation_flags = OBJ_ARG_NONEMPTY,
-     .doc = "Image path"},
-};
-
-static const arg_decl_t machine_eject_media_args[] = {
-    {.name = "bus",
-     .kind = VK_STRING,
-     .validation_flags = OBJ_ARG_NONEMPTY,
-     .doc = "floppy, scsi, scsi2, profile or pci_<slot>"},
-    {.name = "id",
-     .kind = VK_INT,
-     .validation_flags = OBJ_ARG_OPTIONAL,
-     .default_value = &k_bay0,
-     .doc = "Drive index or SCSI id"},
-};
-
 static const member_t machine_members[] = {
     {.kind = MK_ATTR,
      .name = "id",
@@ -1177,17 +965,14 @@ static const member_t machine_members[] = {
      .doc = "Active RAM size in KB",
      .attr = {.type = VK_UINT, .get = attr_machine_ram, .set = NULL}},
     {.kind = MK_ATTR,
-     .name = "storage",
-     .doc = "The storage devices the machine was built with: {bus, bus_label, unit, position, type, present, media, "
-            "source}", .attr = {.type = VK_LIST, .get = attr_machine_storage, .set = NULL}},
+     .name = "config",
+     .doc = "The machine's description: each object's construction parameters, nested as the objects are",
+     .attr = {.type = VK_MAP, .get = attr_machine_config, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "ejected",
      .doc = "Writable disks ejected with their writes, which an insert of the same file continues: {source, kind}",
      .attr = {.type = VK_LIST, .get = attr_machine_ejected, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "irq",
-     .doc = "Raw interrupt-source bitmap the family aggregates (bit meanings are per family)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = attr_machine_irq, .set = NULL}},
+
     {.kind = MK_ATTR,
      .name = "ipl",
      .doc = "CPU interrupt level asserted now (0 on a PowerPC machine, which has a single pin)",
@@ -1229,34 +1014,20 @@ static const member_t machine_members[] = {
      .name = "attach_hd",
      .examples = EXAMPLES("machine.attach_hd \"images/system.img\"", "machine.attach_hd \"images/data.img\" 1"),
      .doc = "Attach a hard-disk image to the Nth hard disk of the model's default configuration",
-     .method = {.result_doc = "{bus, id, label}: the bay, as eject_media names it",
+     .method = {.result_doc = "the bay, which prints as its path",
                 .args = machine_attach_hd_args,
                 .nargs = 2,
-                .result = VK_MAP,
+                .result = VK_OBJECT,
                 .fn = machine_method_attach_hd}},
     {.kind = MK_METHOD,
      .name = "attach_cdrom",
      .examples = EXAMPLES("machine.attach_cdrom \"images/install.iso\""),
      .doc = "Insert a CD-ROM image into the default configuration's CD-ROM drive",
-     .method = {.result_doc = "{bus, id, label}: the bay, as eject_media names it",
+     .method = {.result_doc = "the bay, which prints as its path",
                 .args = machine_attach_cdrom_args,
                 .nargs = 1,
-                .result = VK_MAP,
+                .result = VK_OBJECT,
                 .fn = machine_method_attach_cdrom}},
-    {.kind = MK_METHOD,
-     .name = "attach_media",
-     .examples = EXAMPLES("machine.attach_media scsi 4 hd \"images/data.img\""),
-     .doc = "Attach an image to the device at a storage position (bus, unit), as the configuration names it",
-     .method = {.result_doc = "{bus, id, label}: the medium's place, as eject_media names it",
-                .args = machine_attach_media_args,
-                .nargs = 4,
-                .result = VK_MAP,
-                .fn = machine_method_attach_media}},
-    {.kind = MK_METHOD,
-     .name = "eject_media",
-     .examples = EXAMPLES("machine.eject_media floppy", "machine.eject_media scsi 3"),
-     .doc = "Take the medium out of a bay, named as attach_hd/attach_cdrom answer it (bus, id)",
-     .method = {.args = machine_eject_media_args, .nargs = 2, .result = VK_NONE, .fn = machine_method_eject_media}},
     {.kind = MK_METHOD,
      .name = "export_ejected",
      .examples = EXAMPLES("machine.export_ejected \"images/disk.img\" \"out/disk.img\""),
@@ -1398,16 +1169,4 @@ void machine_set_active_label(const char *name) {
 
 void machine_init(void) {
     (void)machine_object();
-}
-
-void machine_delete(void) {
-    if (s_machine_object) {
-        // Never cascade here: the hardware children are per-cfg and owned by
-        // their modules (freed in system_destroy). This only drops the
-        // persistent container wrapper. In practice machine_delete is never
-        // called — the container outlives every cfg.
-        object_detach(s_machine_object);
-        object_delete(s_machine_object);
-        s_machine_object = NULL;
-    }
 }

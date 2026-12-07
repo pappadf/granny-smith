@@ -153,7 +153,10 @@ static void rbv_video_apply_clut_window(rbv_video_priv_t *p) {
 
 // === Card vtable ============================================================
 
-static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const slot_opts_t *opts) {
+// Point the card's framebuffer at a window into main RAM (defined below).
+static void rbv_video_take_framebuffer(nubus_card_t *card, uint8_t *aperture, uint32_t screen_offset);
+
+static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts) {
     rbv_video_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
         return -1;
@@ -161,7 +164,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const 
     // The raster follows the monitor strapped on the sense lines -- the code
     // the RBV latches in RvMonP (the bus seats the same code the chip gets).
     uint8_t sense = opts ? opts->sense : MACHINE_SENSE_NONE;
-    const display_timing_t *t = rbv_decode_sense(nubus_seated_kind(card->bus, card->slot), sense);
+    const display_timing_t *t = rbv_decode_sense(card->kind, sense);
     p->halted = (t == NULL);
     if (!t)
         t = display_timing_for_sense(RBV_HALTED_SENSE);
@@ -203,12 +206,12 @@ static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const 
     card->priv = p;
 
     // The IIci and IIsi scan out of main RAM: a board fact, so it is taken
-    // here, before the card's checkpoint part is read -- a card that does not
-    // own its buffer has no VRAM in its block.  A cold boot blanks the screen;
-    // a restore's RAM image already holds it.
-    const nubus_slot_decl_t *decl = nubus_slot_decl_get(card->bus, card->slot);
+    // here, before the card's block is read -- a card that does not own its
+    // buffer has no VRAM in its block.  The screen starts blank; a restore's
+    // RAM block then holds the live one.
+    const nubus_slot_decl_t *decl = card->decl;
     if (decl && decl->fb_in_ram)
-        builtin_rbv_video_set_framebuffer(card, ram_native_pointer(cfg->memory_map, 0), 0, /*blank*/ cp == NULL);
+        rbv_video_take_framebuffer(card, ram_native_pointer(cfg->memory_map, 0), 0);
     return 0;
 }
 
@@ -249,7 +252,7 @@ static display_t *card_display(nubus_card_t *card) {
 }
 
 // The guest physical address of the first displayed byte.  Once the machine
-// has handed over Bank A (builtin_rbv_video_set_framebuffer) the raster is
+// has handed over Bank A (rbv_video_take_framebuffer) the raster is
 // main RAM from physical 0, so Mac OS's screen at the bottom of RAM reads 0
 // here -- the same as before the hand-over, when the private buffer is in no
 // guest memory at all.
@@ -303,6 +306,15 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     display_mark_all_dirty(&p->display);
 }
 
+// The block: the card's own VRAM where it has one (a buffer in main RAM is
+// the RAM's), the registers and the display head, each its size in this build.
+static bool card_checkpoint_check(checkpoint_t *cp, const char *path) {
+    const uint64_t sizes[] = {BUILTIN_RBV_VRAM_SIZE, rbv_video_priv_t_cp_prefix, sizeof(display_head_t)};
+    uint64_t first = 0;
+    bool vram = checkpoint_peek_record_size(cp, &first) && first == BUILTIN_RBV_VRAM_SIZE;
+    return checkpoint_check_record_sizes(cp, path, vram ? sizes : sizes + 1, vram ? 3 : 2);
+}
+
 static const nubus_card_ops_t builtin_rbv_video_ops = {
     .init = card_init,
     .teardown = card_teardown,
@@ -311,11 +323,12 @@ static const nubus_card_ops_t builtin_rbv_video_ops = {
     .fb_base = card_fb_base,
     .checkpoint_save = card_checkpoint_save,
     .checkpoint_restore = card_checkpoint_restore,
+    .checkpoint_check = card_checkpoint_check,
 };
 
-// === Machine-facing hooks ===================================================
+// === The frame buffer in main RAM ==========================================
 
-void builtin_rbv_video_set_framebuffer(nubus_card_t *card, uint8_t *aperture, uint32_t screen_offset, bool blank) {
+static void rbv_video_take_framebuffer(nubus_card_t *card, uint8_t *aperture, uint32_t screen_offset) {
     rbv_video_priv_t *p = card ? card->priv : NULL;
     if (!p || !aperture)
         return;
@@ -335,12 +348,13 @@ void builtin_rbv_video_set_framebuffer(nubus_card_t *card, uint8_t *aperture, ui
     // a white screen (zeroed DRAM is white at 1 bpp) while every other machine
     // comes up black.  Only the screen the renderer scans out is touched, and
     // only before the guest has run; the ROM's RAM test writes and reads back
-    // its own patterns over this either way.  A checkpoint restore skips it:
-    // the RAM image it has loaded (or is about to) holds the live screen.
-    if (blank)
-        display_blank_raster(&p->display);
+    // its own patterns over this either way.  A restore's RAM block, loaded
+    // after the build, holds the live screen.
+    display_blank_raster(&p->display);
     p->display.fb_dirty = true;
 }
+
+// === Machine-facing hooks ===================================================
 
 // RvMonP bit 6 (RvVIDOff).  The RBV decoded this bit, logged it and threw it
 // away, so the descriptor kept scanning out the framebuffer while the guest

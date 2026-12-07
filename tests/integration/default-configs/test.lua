@@ -10,18 +10,19 @@ local function default_boots(model, rom, n)
     machine.boot{model = model, rom = F"../../data/roms/${rom}"}
     assert(machine.id == model, F"${model}: not built")
     local want = #catalog.default_config(model).storage
-    assert(#machine.storage == want, F"${model}: ${#machine.storage} storage devices, the default document has ${want}")
+    local bays = #mac.storage_bays()
+    assert(bays == want, F"${model}: ${bays} storage bays, the default document has ${want}")
     local step = n // 10
     local spent = 0
     while spent < n do
         machine.scheduler.run(step)
         spent = spent + step
         -- (try(): a machine early in its bring-up may not have a screen yet.)
-        local w = gs.try(function() return machine.screen.width end, 0)
+        local w = gs.try(function() return machine.screen.source.width end, 0)
         local sum = gs.try(function() return machine.screen.checksum() end, 0)
         if w > 0 and sum ~= 0 then break end
     end
-    assert(machine.screen.width > 0, F"${model}: no screen")
+    assert(machine.screen.source.width > 0, F"${model}: no screen")
     assert(machine.screen.checksum() ~= 0, F"${model}: nothing drawn after ${n} instructions")
     mac.report_perf(F"default-configs/${model}", spent)
 end

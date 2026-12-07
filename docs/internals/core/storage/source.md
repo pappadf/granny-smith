@@ -221,7 +221,7 @@ hits wait behind the export's reads.
   `image_hits`, `image_misses`, `image_evictions` (units read from it; read
   or decoded from the image; dropped for room), and `image_direct_bytes`
   (bytes bulk reads took past it).
-- `files.images[n].encoding` reports each image's wrapper chain (`raw`,
+- `<bay>.image.encoding` reports each image's wrapper chain (`raw`,
   `dc42`, `bin+ndif`, …); the VFS listing's `expandable` flag comes from
   `format_is_namespace`.
 
@@ -257,7 +257,7 @@ its base is not compared.
 
 ## 7. Known debts
 
-- A source's key is not length-bounded (the proposal suggested 128 bytes);
+- A source's key is not length-bounded (a 128-byte bound was considered);
   deep nesting makes long keys.
 - The UDIF per-table checksum is not verified (§3.5).
 

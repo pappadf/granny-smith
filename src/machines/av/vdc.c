@@ -82,19 +82,16 @@ struct av_vdc {
 
     // --- pointers (not checkpointed) ---
     config_t *cfg;
+    sched_event_t ev_field; // its event types (scheduler handles)
     uint8_t *frame; // 640x480 RGBA staging buffer for the current field
     uint8_t *file_frame; // the loaded PNG frame (VDC_SRC_FILE); checkpointed when active
     struct object *object; // the machine.videoin node
+    av_civic_t *civic; // the frame buffer it captures into (av_vdc_connect)
 };
 
-static const class_desc_t videoin_class;
+const class_desc_t av_videoin_class;
 
 static void vdc_field_event(void *source, uint64_t data);
-
-static inline av_civic_t *vdc_civic(av_vdc_t *vdc) {
-    av_state_t *st = (av_state_t *)vdc->cfg->machine_context;
-    return st ? st->civic : NULL;
-}
 
 // ============================================================
 // I2C register files + status bytes
@@ -184,24 +181,26 @@ int av_vdc_i2c_read(av_vdc_t *vdc, uint8_t slave, bool has_sub, uint8_t sub, uin
     return n;
 }
 
-// The digitizer's face on Cuda's pseudo-command $22 (cuda_i2c_targets_t):
-// the context is the av_vdc_t.
+// The digitizer on Cuda's I2C bus (cuda_i2c_ops_t): the context is the
+// av_vdc_t.  Only the DMSD and VDC are on the bus; any other slave NAKs.
 static int vdc_cuda_i2c_read(void *ctx, uint8_t slave, bool has_sub, uint8_t sub, uint8_t *out, int max) {
+    if (!av_vdc_i2c_slave_known(slave))
+        return -1;
     return av_vdc_i2c_read((av_vdc_t *)ctx, slave, has_sub, sub, out, max);
 }
 
-static void vdc_cuda_i2c_write(void *ctx, uint8_t slave, const uint8_t *data, int len) {
+static bool vdc_cuda_i2c_write(void *ctx, uint8_t slave, const uint8_t *data, int len) {
+    if (!av_vdc_i2c_slave_known(slave))
+        return false;
     av_vdc_i2c_write((av_vdc_t *)ctx, slave, data, len);
+    return true;
 }
 
-static const cuda_i2c_targets_t vdc_cuda_i2c_targets = {
-    .slave_known = av_vdc_i2c_slave_known,
-    .read = vdc_cuda_i2c_read,
-    .write = vdc_cuda_i2c_write,
-};
+static const cuda_i2c_ops_t vdc_cuda_i2c = {.read = vdc_cuda_i2c_read, .write = vdc_cuda_i2c_write};
 
-void av_vdc_attach_cuda(av_vdc_t *vdc, struct cuda *cuda) {
-    cuda_attach_i2c_targets(cuda, vdc ? &vdc_cuda_i2c_targets : NULL, vdc);
+void av_vdc_connect(av_vdc_t *vdc, struct cuda *cuda, av_civic_t *civic) {
+    cuda_connect_i2c(cuda, &vdc_cuda_i2c, vdc);
+    vdc->civic = civic;
 }
 
 // ============================================================
@@ -369,12 +368,12 @@ static void vdc_write_field(av_vdc_t *vdc, av_civic_t *cv, int parity) {
 static void vdc_field_event(void *source, uint64_t data) {
     (void)data;
     av_vdc_t *vdc = (av_vdc_t *)source;
-    av_civic_t *cv = vdc_civic(vdc);
+    av_civic_t *cv = vdc->civic;
 
     vdc->src_seq++; // the source's own frame clock keeps running
 
     bool vpe = (vdc->vdc[0x00] & 0x10) != 0;
-    if (cv && vpe && !av_civic_vidin_clock_off(cv) && !av_civic_bus64(cv)) {
+    if (vpe && !av_civic_vidin_clock_off(cv) && !av_civic_bus64(cv)) {
         uint8_t of = (uint8_t)((vdc->vdc[0x00] >> 5) & 0x03);
         // Field parity: alternating for both-fields modes, pinned for the
         // single-field modes (10 = odd only, 11 = even only).
@@ -392,12 +391,10 @@ static void vdc_field_event(void *source, uint64_t data) {
         av_civic_vdc_field(cv); // one interrupt per field
     }
 
-    scheduler_new_cpu_event(vdc->cfg->scheduler, &vdc_field_event, vdc, 0, 0, (uint64_t)AV_VDC_FIELD_NS);
+    scheduler_new_cpu_event(vdc->cfg->scheduler, vdc->ev_field, 0, 0, (uint64_t)AV_VDC_FIELD_NS);
 }
 
 void av_vdc_clock_gate(av_vdc_t *vdc, bool clock_off) {
-    if (!vdc)
-        return;
     bool on = !clock_off;
     if (on == vdc->clock_on)
         return;
@@ -453,6 +450,11 @@ static DEF_GETTER(videoin_attr_connected) {
     return val_bool(vdc ? av_vdc_connected(vdc) : false);
 }
 
+static DEF_GETTER(videoin_attr_capturing) {
+    av_vdc_t *vdc = vdc_self(self);
+    return val_bool(vdc && vdc->clock_on);
+}
+
 static DEF_GETTER(videoin_attr_fields) {
     av_vdc_t *vdc = vdc_self(self);
     return val_uint(8, vdc ? vdc->fields : 0);
@@ -495,27 +497,69 @@ static const member_t videoin_members[] = {
     {.kind = MK_ATTR,
      .name = "source",
      .doc = "Host video source: none | pattern | file | host (webcam)",
-     .attr = {.type = VK_STRING, .get = videoin_attr_source_get, .set = videoin_attr_source_set}    },
+     .attr = {.type = VK_STRING, .get = videoin_attr_source_get, .set = videoin_attr_source_set}},
     {.kind = MK_ATTR,
      .name = "connected",
      .doc = "True when the source reports a signal (drives the DMSD lock status)",
-     .attr = {.type = VK_BOOL, .get = videoin_attr_connected, .set = NULL}                          },
+     .attr = {.type = VK_BOOL, .get = videoin_attr_connected, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "capturing",
+     .flags = M_CAT_ADVANCED,
+     .doc = "True while the guest runs the capture clock: the host camera is attached only then",
+     .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = videoin_attr_capturing, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "fields",
      .doc = "Fields the capture engine has written since power-on",
-     .attr = {.type = VK_UINT, .get = videoin_attr_fields, .set = NULL}                             },
+     .attr = {.type = VK_UINT, .get = videoin_attr_fields, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "pattern",
      .doc = "Select the built-in deterministic test pattern as the source",
-     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = videoin_method_pattern}          },
+     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = videoin_method_pattern}},
     {.kind = MK_METHOD,
      .name = "load",
      .doc = "Load a 640x480 PNG and select it as the source frame",
      .method = {.args = videoin_load_args, .nargs = 1, .result = VK_NONE, .fn = videoin_method_load}},
 };
 
-static const class_desc_t videoin_class = {
+// The digitizer's block, and the build engine's construction of it (machine_build.h).
+static void vdc_life_save(void *self, checkpoint_t *cp) {
+    av_vdc_checkpoint(self, cp);
+}
+static void vdc_life_load(void *self, checkpoint_t *cp) {
+    av_vdc_load(self, cp);
+}
+// Power-on: the field clock runs at NTSC cadence for the machine's lifetime
+// (it re-arms itself, so a power cycle keeps its phase; a load brings it back
+// with the event queue).
+static void vdc_life_power_on(void *self) {
+    av_vdc_t *vdc = self;
+    if (!has_event(vdc->cfg->scheduler, vdc->ev_field))
+        scheduler_new_cpu_event(vdc->cfg->scheduler, vdc->ev_field, 0, 0, (uint64_t)AV_VDC_FIELD_NS);
+}
+static const object_life_t vdc_life = {.save = vdc_life_save, .load = vdc_life_load, .power_on = vdc_life_power_on};
+static void *vdc_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    return av_vdc_init(cfg);
+}
+static void vdc_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    av_vdc_delete(state);
+}
+static const object_build_ops_t vdc_build = {.construct = vdc_build_construct, .destroy = vdc_build_destroy};
+
+// The field clock (saved)
+static const event_decl_t av_videoin_events[] = {
+    {"field", true },
+    {NULL,    false}
+};
+
+const class_desc_t av_videoin_class = {
+    .events = av_videoin_events,
+    .build = &vdc_build,
+    .life = &vdc_life,
     .name = "av_digitizer",
+    .role = "video_in",
     .doc = "The video input: a source image or pattern, and captured fields",
     .members = videoin_members,
     .n_members = sizeof(videoin_members) / sizeof(videoin_members[0]),
@@ -539,19 +583,16 @@ av_vdc_t *av_vdc_init(config_t *cfg) {
         return NULL;
     }
 
-    scheduler_new_event_type(cfg->scheduler, "vdc", vdc, "field", &vdc_field_event);
-    // The field event re-arms itself, so a restore replaces this one with
-    // the checkpointed queue's.
-    scheduler_new_cpu_event(cfg->scheduler, &vdc_field_event, vdc, 0, 0, (uint64_t)AV_VDC_FIELD_NS);
+    vdc->ev_field = scheduler_new_event_type(cfg->scheduler, vdc, "field", &vdc_field_event);
 
-    vdc->object = object_new(&videoin_class, vdc, "videoin");
+    vdc->object = object_claim(&av_videoin_class, vdc, "videoin", machine_object());
     if (vdc->object) {
         object_set_label(vdc->object, "Video In");
         object_set_order(vdc->object, OBJ_ORDER_VIDEO_IN);
-        object_attach(machine_object(), vdc->object);
     }
 
-    platform_video_in_state(vdc->clock_on);
+    // The capture clock's state is host-observed: the platform pulls it when
+    // the machine is booted (`capturing`); only a run-time change is pushed.
 
     LOG(1, "VDC init (SAA7191B + SAA7186, source %s)", vdc_src_name(vdc->src_mode));
     return vdc;
@@ -568,10 +609,8 @@ void av_vdc_load(av_vdc_t *vdc, checkpoint_t *cp) {
         else
             checkpoint_set_error(cp); // the unread block would misalign every later read
     }
-    // Say where the capture clock stands: a restore brings it back running
-    // without a gate transition, and a page reloaded since (or one that ran
-    // another machine) would otherwise keep the wrong camera state.
-    platform_video_in_state(vdc->clock_on);
+    // Where the capture clock stands is pulled by the platform once the
+    // machine is booted (`capturing`): a load tells the host nothing.
 }
 
 void av_vdc_delete(av_vdc_t *vdc) {
@@ -593,9 +632,4 @@ void av_vdc_checkpoint(av_vdc_t *vdc, checkpoint_t *cp) {
     // same pixels); the webcam is host-ephemeral and outside scope.
     if (vdc->src_mode == VDC_SRC_FILE && vdc->file_frame)
         system_write_checkpoint_data(cp, vdc->file_frame, (size_t)AV_VDC_SRC_W * AV_VDC_SRC_H * 4);
-}
-
-// The node (see the header).
-struct object *av_vdc_object(av_vdc_t *self) {
-    return self ? self->object : NULL;
 }

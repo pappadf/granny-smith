@@ -3,10 +3,10 @@
 
 import type { ConfigDocument } from './profile';
 
-// One image for one storage position of the configuration.
+// One image for one storage position of the configuration: the bay it goes
+// in, by its path as the tree's units name it.
 export interface MediaImage {
-  bus: string; // a storage bus id of the tree ("scsi", "ata0", "profile")
-  unit: number;
+  bay: string; // "machine.scsi.bus.device[0]", "machine.disk"
   type: string; // "hd" | "cd"
   path: string;
 }
@@ -22,10 +22,10 @@ export interface MachineConfig {
    *  Card ROMs are not configuration: the core resolves each card's ROM
    *  from the files the platform offers, or boots its substitute. */
   config?: ConfigDocument;
-  /** Floppy images by drive position id ("fd0", "fd1"). */
+  /** Floppy images by drive, the drive's path ("machine.floppy.drive[0]"). */
   floppies?: Record<string, string>;
   /** Images for the configuration's hard disks and CD-ROM drives, each by
-   *  its position (machine.attach_media). */
+   *  its bay (which takes it: bus/media.ts attachMedia). */
   media?: MediaImage[];
 }
 

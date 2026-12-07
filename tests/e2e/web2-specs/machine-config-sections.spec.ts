@@ -51,37 +51,37 @@ test('Storage: a device added and one removed are what the machine is built with
   // The IIcx's default storage: a hard disk at ID 0 and a CD-ROM drive at 3.
   const rows = page.locator('.device-row');
   await expect(rows).toHaveCount(2, { timeout: 30_000 });
-  await expect(page.locator('.device-row[data-position="scsi:3"]')).toHaveAttribute(
+  await expect(page.locator('.device-row[data-position="machine.scsi.bus.device[3]"]')).toHaveAttribute(
     'data-device-type',
     'cd',
   );
 
   // Move the CD-ROM drive's place: remove it, add one at ID 5.
   await page
-    .locator('.device-row[data-position="scsi:3"]')
+    .locator('.device-row[data-position="machine.scsi.bus.device[3]"]')
     .getByRole('button', { name: /^Remove/ })
     .click();
   await expect(rows).toHaveCount(1);
-  await page.getByTestId('cfg-add-device-scsi').click();
-  await page.locator('#cfg-add-type-scsi').selectOption('cd');
-  await page.locator('#cfg-add-unit-scsi').selectOption('5');
+  await page.getByTestId('cfg-add-device-machine-scsi-bus').click();
+  await page.locator('#cfg-add-type-machine-scsi-bus').selectOption('cd');
+  await page.locator('#cfg-add-unit-machine-scsi-bus').selectOption('5');
   await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(page.locator('.device-row[data-position="scsi:5"]')).toHaveAttribute(
+  await expect(page.locator('.device-row[data-position="machine.scsi.bus.device[5]"]')).toHaveAttribute(
     'data-device-type',
     'cd',
   );
 
   await start(page);
 
-  // The core built the drive where the dialog put it, and none where it was.
-  const storage = (await gsEvalInPage(page, 'machine.storage')) as {
-    bus: string;
-    unit: number;
-    type: string;
-  }[];
-  const cds = storage.filter((d) => d.type === 'cd');
-  expect(cds.map((d) => `${d.bus}:${d.unit}`)).toEqual(['scsi:5']);
-  expect(await gsEvalInPage(page, 'machine.scsi.bus.device[5].type')).toMatchObject({ enum: 'cdrom' });
+  // The core built the drive where the dialog put it, and none where it was:
+  // the machine's SCSI bays are the hard disk's and the CD-ROM drive at ID 5.
+  const bays = (await gsEvalInPage(page, 'find', { role: 'scsi_device' })) as { path: string }[];
+  const cds: string[] = [];
+  for (const b of bays)
+    if (((await gsEvalInPage(page, `${b.path}.type`)) as { enum?: string }).enum === 'cd')
+      cds.push(b.path);
+  expect(cds).toEqual(['machine.scsi.bus.device[5]']);
+  expect(await gsEvalInPage(page, 'machine.scsi.bus.device[5].type')).toMatchObject({ enum: 'cd' });
 });
 
 test('Monitor: the connected card gets the monitor and startup mode; built-in video none', async ({
@@ -135,17 +135,17 @@ test('Start up from: a G3 disk by volume name, written to Open Firmware', async 
 
   // The default SCSI hard disk out, a hard disk on the primary ATA bus in.
   await page
-    .locator('.device-row[data-position="scsi:0"]')
+    .locator('.device-row[data-position="machine.board.grackle.heathrow.scsi.bus.device[0]"]')
     .getByRole('button', { name: /^Remove/ })
     .click({ timeout: 30_000 });
-  await page.getByTestId('cfg-add-device-ata0').click();
-  await page.locator('#cfg-add-type-ata0').selectOption('hd');
-  await page.locator('#cfg-add-unit-ata0').selectOption('0');
+  await page.getByTestId('cfg-add-device-machine-board-grackle-heathrow-ata-channel-0').click();
+  await page.locator('#cfg-add-type-machine-board-grackle-heathrow-ata-channel-0').selectOption('hd');
+  await page.locator('#cfg-add-unit-machine-board-grackle-heathrow-ata-channel-0').selectOption('0');
   await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await page.locator('#cfg-media-ata0-0').selectOption('osx.dmg');
+  await page.locator('#cfg-media-machine-board-grackle-heathrow-ata-channel-0-device-0').selectOption('osx.dmg');
 
   const startup = page.locator('#cfg-startup');
-  await expect(startup).toHaveValue('ata0:0:3', { timeout: 30_000 });
+  await expect(startup).toHaveValue('machine.board.grackle.heathrow.ata.channel[0].device[0]:3', { timeout: 30_000 });
   await expect(startup.locator('option:checked')).toHaveText(/Macintosh HD$/);
 
   await start(page);

@@ -32,6 +32,7 @@
 
 #include "checkpoint.h"
 #include "dma_mem.h"
+#include "line.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -74,18 +75,14 @@ typedef struct dbdma dbdma_t;
 // implementation as dma_mem_port_physical (that one resolves host memory
 // only; this one falls through to the whole bus).
 
-// Channel-completion interrupt; the family maps `chan` to its interrupt
-// source.  Fired AFTER the descriptor's result write-back, per the house
-// gotcha.
-typedef void (*dbdma_irq_fn)(void *ctx, int chan);
-
 // Per-channel device port.  OUTPUT_* commands offer bytes to `out`,
 // INPUT_* commands request bytes from `in`; each returns the count
 // actually moved — returning less than `len` stalls the channel (still
 // ACTIVE) until the device calls dbdma_kick().  `s_bits` (optional)
 // is the device's live s0-s7 status byte, consulted by the branch/wait/
 // interrupt condition selectors.  A channel with no port stalls on its
-// first data command (and logs) — the honest "device not modeled yet".
+// first data command (and logs) — the honest "device not modeled yet" --
+// which is the unconnected default (dbdma_chan_port).
 typedef struct dbdma_port {
     int (*out)(void *ctx, const uint8_t *buf, int len); // memory -> device
     int (*in)(void *ctx, uint8_t *buf, int len); // device -> memory
@@ -144,9 +141,18 @@ void dbdma_delete(dbdma_t *d);
 void dbdma_checkpoint(dbdma_t *d, checkpoint_t *cp);
 void dbdma_reset(dbdma_t *d); // power-on: all channels idle
 
-void dbdma_set_memory_port(dbdma_t *d, const dma_mem_port_t *port); // copied; NULL unbinds
-void dbdma_set_irq_hook(dbdma_t *d, dbdma_irq_fn fn, void *ctx);
-void dbdma_set_port(dbdma_t *d, int chan, const dbdma_port_t *port); // port copied; NULL detaches
+// === Connections (line.h) ===================================================
+//
+// What the engine offers its family, connected in the family's connect: the
+// guest-physical memory it masters (a dma_mem_port_t slot; unbound, every
+// program stalls), each channel's device port (a dbdma_port_t slot; zeroed,
+// the channel stalls on its first data command), and its channel-completion
+// interrupts (a pulse whose word is the channel; the family maps it to its
+// interrupt source; fired AFTER the descriptor's result write-back).  The
+// slots are assigned whole.
+dma_mem_port_t *dbdma_mem(dbdma_t *d);
+dbdma_port_t *dbdma_chan_port(dbdma_t *d, int chan);
+pulse_t *dbdma_irq(dbdma_t *d);
 
 // === Register file (values in little-endian register domain) ===============
 

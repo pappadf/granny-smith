@@ -34,6 +34,7 @@
 
 #include "checkpoint.h"
 #include "memory.h" // memory_interface_t (the BAR backings)
+#include "object.h" // check_facts_t
 #include "scsi_msgsession.h"
 
 #include <stdbool.h>
@@ -176,9 +177,6 @@ typedef struct sym53c8xx {
     // members by hand and lost the rest: the stacked interrupt causes, the
     // whole message session, the synchronous/wide agreement, the DMA FIFO
     // lanes, the parked-on-reselect flag and the instruction counter.
-    int channel; // 0 or 1 — which of the board's two controllers; -1 for a slot card on its own bus
-    bool big_endian;
-    uint8_t gpio_strap;
     uint8_t reg[SYM825_REGS];
     uint8_t sist0_stacked, sist1_stacked;
     uint8_t reg_access_depth;
@@ -203,25 +201,27 @@ typedef struct sym53c8xx {
     uint8_t dfifo_n[4]; // bytes held per lane
     uint8_t dfifo_rd[4]; // bottom (next byte out) index per lane
 
-    // ---- NOT saved: a restore lands the engine halted, DSP intact ---------
-    // Below the line deliberately, because each of these names a scheduler
-    // event, and a restored process has no such event queued.
-    //
-    // start_pending and select_timeout_armed both make sym53c8xx_start()
-    // return early.  Restoring either as true would leave the engine
-    // permanently unstartable: the flag says "an event is coming" and none is.
-    //
-    // running is never true here at all -- it is set only inside
-    // sym53c8xx_run() and cleared on every exit from it -- so a checkpoint
-    // cannot observe a script mid-execution.  It sits below the line to record
-    // that invariant rather than to preserve a value.
-    bool running; // SCRIPTS are executing
+    // A start or a selection time-out in flight: each names exactly one
+    // queued scheduler event (script-start, select-timeout), and the event
+    // queue is in the same snapshot, so both are saved and a restore resumes
+    // them as they were (the debug-build consistency pass checks the pairing).
     bool select_timeout_armed;
     bool start_pending; // the engine has been asked to run and has not yet
 
-    // ---- runtime pointers: re-bound by the machine after a restore --------
+    // ---- NOT saved -------------------------------------------------------
+    // running is never true at a save -- it is set only inside sym53c8xx_run()
+    // and cleared on every exit from it -- so a checkpoint cannot observe a
+    // script mid-execution (sym53c8xx_checkpoint_save asserts it).
+    bool running; // SCRIPTS are executing
+    // Construction parameters, not state
+    int channel; // 0 or 1 — which of the board's two controllers; -1 for a slot card on its own bus
+    bool big_endian;
+    uint8_t gpio_strap;
+
+    // ---- runtime pointers: set when the machine is built ----------------
     struct pci_device *dev; // the seated PCI device (back-pointer)
     config_t *cfg; // the machine, for host-memory access
+    struct event_type *ev_select_timeout, *ev_script_start; // its event types (scheduler handles)
     struct scsi *bus;
     char label[24]; // what the seated device is called ("53C825A #0", "53C825A (slot 1)")
     memory_interface_t regs_if; // BAR 0 (I/O) and BAR 1 (memory)
@@ -231,10 +231,10 @@ typedef struct sym53c8xx {
 // === Lifecycle ==============================================================
 
 sym53c8xx_t *sym53c8xx_new(config_t *cfg, int channel);
-// The same with the name its scheduler events are registered under, which
-// must be unique per chip: a slot card is named for its slot.
-sym53c8xx_t *sym53c8xx_new_named(config_t *cfg, int channel, const char *owner);
 void sym53c8xx_delete(sym53c8xx_t *s);
+// The consistency pass's invariants against the scheduler's queue
+// (consistency.h): register with the chip as the context.
+bool sym53c8xx_queue_consistent(void *ctx, char *why, size_t n);
 // Power-on / SRST state.  Clears the register file and the engine but NOT
 // the SCRIPTS RAM, which is memory the host owns.
 void sym53c8xx_chip_reset(sym53c8xx_t *s);
@@ -246,9 +246,18 @@ void sym53c8xx_abort(sym53c8xx_t *s);
 void sym53c8xx_checkpoint_save(sym53c8xx_t *s, checkpoint_t *cp);
 void sym53c8xx_checkpoint_restore(sym53c8xx_t *s, checkpoint_t *cp);
 
-// Attach the SCSI bus this channel drives (the machine does this after
-// pci_seat_slots; a unit suite leaves it NULL and drives the engine
-// against a mock).
+// Pure: whether a saved block is one sym53c8xx_checkpoint_restore reads, and
+// two facts about it, keyed by `path` (the chip's events are its card's):
+// "53c8xx.start_pending" and "53c8xx.select_timeout_armed".
+bool sym53c8xx_checkpoint_check(checkpoint_t *cp, const char *path, check_facts_t *facts);
+
+// The invariant across blocks those facts take part in: a start pending (a
+// select time-out armed) is exactly one script-start (select-timeout) event
+// of that chip in the scheduler's saved queue.
+bool sym53c8xx_queue_invariant(const check_facts_t *facts, char *why, size_t why_size);
+
+// Attach the SCSI bus this channel drives (the machine's connect does this;
+// a unit suite leaves it NULL and drives the engine against a mock).
 void sym53c8xx_attach_bus(sym53c8xx_t *s, struct scsi *bus);
 
 // The chip behind a seated PCI device, or NULL when that device is not a
@@ -306,10 +315,6 @@ void sym53c8xx_update_irq(sym53c8xx_t *s);
 void sym53c8xx_raise_dma(sym53c8xx_t *s, uint8_t dstat_bits);
 void sym53c8xx_raise_scsi(sym53c8xx_t *s, uint8_t sist0_bits, uint8_t sist1_bits);
 
-// Host-memory access, as a bus master.  RAM is moved through the backing
-// store directly; anything else goes through the slow path.  Exposed so
-// the unit suite can substitute a mock.
-uint32_t sym53c8xx_read32(sym53c8xx_t *s, uint32_t phys);
 // The register file's guest-visible semantics, in one place (sym53c825.c).
 //
 // Every guest-facing access goes through these -- host MMIO through the BAR

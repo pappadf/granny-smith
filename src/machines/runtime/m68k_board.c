@@ -7,21 +7,19 @@
 #include "m68k_board.h"
 
 #include "appletalk.h"
+#include "config_seed.h"
 #include "iw_printer.h"
 #include "machine_build.h"
 #include "memory_class.h"
 
 #include "checkpoint.h"
 #include "cpu.h"
-#include "cpu_internal.h" // cpu->mmu, the CPU-owned 040 register file
 #include "debug.h"
 #include "gs_assert.h"
 #include "log.h"
 #include "machine_checkpoint.h"
 #include "memory.h"
 #include "mmu.h"
-#include "mmu040.h"
-#include "mmu851.h"
 #include "rtc.h"
 #include "scc.h"
 #include "scheduler.h"
@@ -29,65 +27,30 @@
 
 LOG_USE_CATEGORY_NAME("system");
 
-// Create + attach the 68030 PMMU (or a 68020's MC68851 / empty socket) over a
-// board's ROM window — see header.
-struct mmu_state *m68k_board_build_mmu(config_t *cfg, uint32_t rom_base, uint32_t rom_end) {
-    uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
-    uint32_t ram_size = cfg->ram_size;
-    uint8_t *rom_data = ram_native_pointer(cfg->memory_map, ram_size);
-    uint32_t rom_size = cfg->machine->rom_size;
-    mmu_state_t *mmu = mmu_init(ram_base, ram_size, cfg->machine->ram_max, rom_data, rom_size, rom_base, rom_end);
-    if (!mmu) {
-        LOG(0, "Error: out of memory constructing the PMMU");
-        return NULL; // m68k_board_build_mmu returns the MMU, not a status
-    }
-    // Which paged MMU the state models: a 68020 board has an MC68851 in its
-    // PMMU socket (mmu_kind MMU_68851) or nothing there -- an empty socket, or
-    // board logic such as the Macintosh II's AMU -- and then the state is only
-    // the bus map (mmu.h, mmu_pmmu_model_t).  Before cpu_attach_mmu, which
-    // picks the inspector by it.
-    if (cfg->machine->mmu_kind == MMU_68851)
-        mmu_set_pmmu_model(mmu, MMU_PMMU_68851);
-    else if (cfg->machine->cpu_model == CPU_MODEL_68020)
-        mmu_set_pmmu_model(mmu, MMU_PMMU_ABSENT);
-    // Set both, always together: the fault hook runs on the map's PMMU and
-    // the 68030 bus-error path reads cpu->mmu (asserted equal there).
-    memory_map_set_pmmu(cfg->memory_map, mmu);
-    cpu_attach_mmu(cfg->cpu, mmu);
-    return mmu;
-}
-
-struct mmu_state *m68k_board_build_bus_mmu040(config_t *cfg, uint32_t ram_aperture, uint32_t rom_base,
-                                              uint32_t rom_end) {
-    uint32_t ram_size = cfg->ram_size;
-    uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
-    uint8_t *rom_data = ram_native_pointer(cfg->memory_map, ram_size); // the ROM follows RAM
-    mmu_state_t *mmu = mmu_init(ram_base, ram_size, ram_aperture, rom_data, cfg->machine->rom_size, rom_base, rom_end);
-    if (!mmu) {
-        LOG(0, "Error: out of memory constructing the 040 bus MMU");
-        return NULL;
-    }
-    memory_map_set_pmmu(cfg->memory_map, mmu);
-    // The cpu.mmu debug object is bound by cpu_init itself (the 040-shaped
-    // mmu040_class in cpu.c); this only points the walker at the bus.
-    mmu_attach_mmu040(mmu, (mmu040_state_t *)cfg->cpu->mmu);
+// Strap the CPU's MMU -- see header.
+struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32_t rom_base, uint32_t tt1) {
+    mmu_state_t *mmu = cpu_mmu(cfg->cpu);
+    mmu_set_board_strap(mmu, &(mmu_board_strap_t){.tt1 = tt1, .fault_lo = ram_reach, .fault_hi = rom_base});
     return mmu;
 }
 
 // The core prefix, as the engine builds it (see the header).
 void m68k_board_core_children(struct object_emit *e, const machine_build_params_t *p, const m68k_board_desc_t *desc,
                               unsigned flags) {
+    m68k_board_core_children_vias(e, p, desc, flags, NULL);
+}
+
+void m68k_board_core_children_vias(struct object_emit *e, const machine_build_params_t *p,
+                                   const m68k_board_desc_t *desc, unsigned flags, const m68k_core_vias_t *vias) {
     const hw_profile_t *m = p->profile;
     object_emit_child(e, "memory", &memory_class,
                       &(memory_params_t){
                           .address_bits = m->address_bits,
-                          .ram_size = p->opts->ram_kb * 1024u,
+                          .ram_size = p->ram_kb * 1024u,
                           .rom_size = m->rom_size,
                           .bus_err = {.lo = desc->bus_err_lo, .hi = desc->bus_err_hi},
-                          .rom = &p->opts->rom
+                          .rom = &p->rom
     });
-    object_emit_child(e, "cpu", cpu_class_for(m->cpu_model),
-                      &(cpu_params_t){.model = m->cpu_model, .fpu = profile_has_fpu(m)});
     // CPI by CPU, both from Apple's "Macintosh Family: MIPS Ratings" (Tech
     // Info Library, Oct 1996) read as MHz / MIPS, which folds in the memory
     // system's wait states as this one constant must.  The 68030 machines sit
@@ -97,61 +60,78 @@ void m68k_board_core_children(struct object_emit *e, const machine_build_params_
     // integer.
     object_emit_child(e, "scheduler", &scheduler_class,
                       &(scheduler_params_t){.frequency = m->freq, .cpi = m->cpu_model == CPU_MODEL_68040 ? 1 : 4});
+    // The CPU after the scheduler, which it attaches itself to
+    object_emit_child(
+        e, "cpu", cpu_class_for(m->cpu_model),
+        &(cpu_params_t){.model = m->cpu_model, .fpu = profile_has_fpu(m), .mmu851 = m->mmu_kind == MMU_68851});
     if (!(flags & M68K_CORE_NO_IRQ_ROUTER))
         object_emit_child(e, "interrupt_router", &irq_router_class, NULL);
-    object_emit_child(e, "rtc", &rtc_class, &(rtc_params_t){.extended = true, .defaults = m->pram});
-    object_emit_child(e, "serial", &scc_class, NULL);
+    // The RTC with the configuration's parameter-memory records over its
+    // factory content (config_seed.h)
+    rtc_params_t rtc = {.extended = true, .defaults = m->pram, .seeded = true, .seconds = machine_desc_clock(p->desc)};
+    mac_pram_seed(m, p->desc, p->slots, &rtc.seed);
+    object_emit_child(e, "rtc", &rtc_class, &rtc);
+    // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac
+    object_emit_child(e, "serial", &scc_class, &(scc_params_t){.pclk_hz = 7833600, .rtxc_hz = 3686400});
     // The VIA clock is derived from the CPU's, never a literal divisor
-    const via_params_t vp = {.freq_factor = via_freq_factor_for_clock(m->freq)};
+    const m68k_core_vias_t none = {0};
+    if (!vias)
+        vias = &none;
+    via_params_t vp = {
+        .freq_factor = via_freq_factor_for_clock(m->freq),
+        .strap_low = {vias->via1_strap_low[0], vias->via1_strap_low[1]},
+        .exact_clock_hz = vias->exact_clock ? m->freq : 0
+    };
     object_emit_child(e, "via1", &via_class, &vp);
-    if (flags & M68K_CORE_VIA2)
+    if (flags & M68K_CORE_VIA2) {
+        vp.strap_low[0] = vias->via2_strap_low[0];
+        vp.strap_low[1] = vias->via2_strap_low[1];
         object_emit_child(e, "via2", &via_class, &vp);
+    }
+    machine_serial_children(e, false);
 }
 
-void m68k_board_core_construct(config_t *cfg, struct object *machine) {
-    cfg->rtc = machine_built_child(cfg, machine, "rtc");
-    cfg->scc = machine_built_child(cfg, machine, "serial");
-    cfg->via1 = machine_built_child(cfg, machine, "via1");
-    cfg->via2 = machine_built_child(cfg, machine, "via2");
-    // 7.8336 MHz PCLK (C8M) / 3.6864 MHz RTxC -- the same pair on every 68k Mac.
-    scc_set_clocks(cfg->scc, 7833600, 3686400);
+void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_t *core) {
+    *core = (m68k_core_t){.via1 = machine_built_child(cfg, machine, "via1"),
+                          .via2 = machine_built_child(cfg, machine, "via2"),
+                          .scc = machine_built_child(cfg, machine, "serial"),
+                          .rtc = machine_built_child(cfg, machine, "rtc")};
     g_uncached_read_cycles = 0; // a board that prices uncached reads sets it after this
-    // The machine's connection to the AppleTalk network on the SCC's
-    // LocalTalk channel, before the board's devices: an Ethernet controller
-    // binds EtherTalk to it as it is built (the AV's MACE)
-    checkpoint_t *cp = machine_build_checkpoint();
-    cfg->atalk = atalk_conn_new(appletalk_network(), cfg->scheduler, cfg->scc);
-    machine_part_object(cfg, cp, atalk_conn_attach_object(cfg->atalk, machine_object()));
-    machine_part_imagewriter(cfg, cp, false);
 }
 
-void m68k_board_core_connect(config_t *cfg, const m68k_board_wiring_t *w) {
-    scc_set_irq(cfg->scc, w->scc_irq ? w->scc_irq : m68k_board_scc_irq, cfg);
-    via_set_handlers(cfg->via1, w->via1_output, w->via1_shift_out, w->via1_irq ? w->via1_irq : m68k_board_via1_irq,
-                     cfg);
-    if (cfg->via2)
-        via_set_handlers(cfg->via2, w->via2_output, w->via2_shift_out, w->via2_irq ? w->via2_irq : m68k_board_via2_irq,
-                         cfg);
+// Connect one VIA's ports, shift register and interrupt as the wiring says:
+// the board's receivers with `ctx`, the family default interrupt (`irq`
+// NULL) with the config
+static void connect_via(config_t *cfg, void *ctx, via_t *via, void (*pa)(void *, uint8_t, uint8_t),
+                        void (*pb)(void *, uint8_t, uint8_t), void (*sr)(void *, uint32_t), void (*irq)(void *, bool),
+                        void (*irq_default)(void *, bool)) {
+    if (pa)
+        port8_connect(via_port(via, 0), pa, ctx, via_port(via, 0)->pull);
+    if (pb)
+        port8_connect(via_port(via, 1), pb, ctx, via_port(via, 1)->pull);
+    if (sr)
+        pulse_connect(via_sr_out(via), sr, ctx);
+    if (irq)
+        line_connect(via_irq(via), irq, ctx, NULL);
+    else
+        line_connect(via_irq(via), irq_default, cfg, NULL);
 }
 
-void m68k_board_core_teardown(config_t *cfg) {
-    iw_printer_delete(cfg->imagewriter);
-    cfg->imagewriter = NULL;
-    iw_printer_delete(cfg->atalk_imagewriter);
-    cfg->atalk_imagewriter = NULL;
-    atalk_conn_delete(cfg->atalk);
-    cfg->atalk = NULL;
-    cfg->via1 = cfg->via2 = NULL;
-    cfg->scc = NULL;
-    cfg->rtc = NULL;
+void m68k_board_core_connect(config_t *cfg, const m68k_core_t *core, const m68k_board_wiring_t *w) {
+    void *ctx = w->board ? w->board : cfg;
+    if (w->scc_irq)
+        line_connect(scc_irq(core->scc), w->scc_irq, ctx, NULL);
+    else
+        line_connect(scc_irq(core->scc), m68k_board_scc_irq, cfg, NULL);
+    connect_via(cfg, ctx, core->via1, w->via1_pa, w->via1_pb, w->via1_sr, w->via1_irq, m68k_board_via1_irq);
+    if (core->via2)
+        connect_via(cfg, ctx, core->via2, w->via2_pa, w->via2_pb, w->via2_sr, w->via2_irq, m68k_board_via2_irq);
+    machine_serial_connect(cfg, machine_object(), core->scc, false);
 }
 
-void m68k_board_map_mirrored(uint32_t start_page, uint32_t window_pages, uint8_t *host, uint32_t size_pages,
-                             m68k_board_fill_fn fill, bool writable) {
-    if (size_pages == 0)
-        return; // a bank smaller than one page decodes nothing
-    for (uint32_t i = 0; i < window_pages && start_page + i < g_page_count; i++)
-        fill(start_page + i, host + ((i % size_pages) << MEM_PAGE_SHIFT), writable);
+void m68k_board_sr_ignored(void *context, uint32_t byte) {
+    (void)context;
+    (void)byte;
 }
 
 // The claim's resolve: the last window of the last decode that covers the
@@ -182,18 +162,18 @@ void m68k_board_ram_claim(config_t *cfg, m68k_board_ram_t *ram, uint32_t reach, 
                      .owner = ram, .base = 0, .size = reach, .level = 1, .resolve = board_ram_resolve, .name = name});
 }
 
-void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t *w, int n, struct mmu_state *bus_mmu) {
+void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t *w, int n, struct mmu_state *mmu) {
     GS_ASSERT(n <= M68K_BOARD_RAM_WINDOWS);
     ram->n = n;
     memcpy(ram->w, w, (size_t)n * sizeof *w);
     ram->decoded = true;
     memory_decode_changed(ram->cfg->memory_map, 0, ram->reach);
-    if (bus_mmu)
-        mmu_invalidate_tlb(bus_mmu);
+    if (mmu)
+        mmu_invalidate_tlb(mmu);
 }
 
 void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
-                          m68k_board_ram_t *ram, struct mmu_state *bus_mmu) {
+                          m68k_board_ram_t *ram, struct mmu_state *mmu) {
     (void)cfg;
     m68k_board_ram_window_t w[M68K_BOARD_RAM_WINDOWS];
     int n = 0;
@@ -214,21 +194,7 @@ void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int cou
             continue;
         w[n++] = (m68k_board_ram_window_t){start, end - start, banks[b].image_off, size};
     }
-    m68k_board_ram_decode(ram, w, n, bus_mmu);
-}
-
-// Hardware RESET: ROM overlay back on, shared devices reset.
-// The GLUE/MDU half of the board's /RESET net: VIA1 goes back to power-on and
-// pulls Overlay high, so the memory controller uses the ROM overlay map
-// again (Guide p.256), plus the devices every board shares.
-//
-// The 68030 PMMU used to be cleared here.  It is INSIDE THE CPU and not on
-// the net, so an external chip reset must not touch it; that moved to
-// cpu_hardware_reset.  The `mmu` parameter is gone
-// with it.
-void m68k_board_bus_reset(config_t *cfg, m68k_board_overlay_t *overlay) {
-    m68k_board_overlay_arm(overlay); // unconditionally: the pages may have changed since
-    system_reset_common_devices(cfg);
+    m68k_board_ram_decode(ram, w, n, mmu);
 }
 
 // Shared IRQ callbacks — route a device's interrupt line to the CPU IPL.
@@ -246,8 +212,8 @@ void m68k_board_via2_irq(void *context, bool active) {
 // is the data-driven board_irq_routes table (m68k_board_io.c) run by the
 // shared engine (machine_irq.h).
 void m68k_board_update_ipl(config_t *cfg, int source, bool active) {
-    int old_irq = cfg->rt.irq;
+    uint32_t old_irq = cfg->irq_router->irq;
     int new_ipl = machine_irq_update(cfg, m68k_board_irq_routes(), source, active);
-    LOG(2, "m68k_board_update_ipl: source=%d active=%d irq:%d->%d ipl->%d", source, active ? 1 : 0, old_irq,
-        cfg->rt.irq, new_ipl);
+    LOG(2, "m68k_board_update_ipl: source=%d active=%d irq:%u->%u ipl->%d", source, active ? 1 : 0, old_irq,
+        cfg->irq_router->irq, new_ipl);
 }

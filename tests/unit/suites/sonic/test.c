@@ -114,7 +114,7 @@ static sonic_t *fresh(void) {
     ASSERT_TRUE(s != NULL);
     static const dma_mem_port_t port = {.read = mock_read, .write = mock_write};
     sonic_set_memory_port(s, &port);
-    sonic_set_irq_callback(s, irq_cb, NULL);
+    line_connect(sonic_irq(s), irq_cb, NULL, NULL);
     memset(mem, 0, sizeof(mem));
     irq_edges = 0;
     irq_level = false;

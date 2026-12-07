@@ -34,16 +34,6 @@ static bool single_eq(const char *p, const char *end) {
     return p < end && *p == '=' && !(p + 1 < end && p[1] == '=');
 }
 
-const char *script_find_unquoted(const char *p, const char *end, char c) {
-    script_quote_t q = {0};
-    for (; p < end; p++) {
-        if (!q.quote && !q.esc && *p == c)
-            return p;
-        script_quote_step(&q, *p);
-    }
-    return NULL;
-}
-
 // === Lexers ===================================================================
 
 const char *script_bracket_close(const char *open, const char *end) {

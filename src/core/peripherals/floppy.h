@@ -13,6 +13,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "image.h"
+#include "line.h"
 #include "memory.h"
 #include "reg_port.h"
 #include "scheduler.h"
@@ -44,9 +45,7 @@ typedef struct floppy floppy_t;
 // cables (its profile's floppy_slots): the chip always has two drive
 // selects, but drives past n_drives are not in the object model and refuse an
 // insert.
-floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives, const image_list_t *images);
-// Load a saved floppy over one as built.
-void floppy_load(floppy_t *floppy, checkpoint_t *checkpoint);
+floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives);
 
 // How many drives the controller was built with (or restored with).
 int floppy_drive_count(const floppy_t *floppy);
@@ -56,8 +55,9 @@ int floppy_drive_count(const floppy_t *floppy);
 void floppy_reset(floppy_t *floppy);
 
 void floppy_delete(floppy_t *floppy);
-// Saves the floppy controller state to a checkpoint
-void floppy_checkpoint(floppy_t *restrict floppy, checkpoint_t *checkpoint);
+// The controller's checkpoint block is its node's, and each drive's is its
+// drive object's (<floppy>.drive[N]): the object model's lifecycle saves
+// and loads them.
 
 // === Operations ===
 // Inserts a disk image into the specified drive
@@ -73,12 +73,13 @@ void floppy_set_sel_signal(floppy_t *floppy, bool sel);
 // self-regulating drive.
 void floppy_set_pwm_rpm(floppy_t *floppy, double rpm);
 
-// Steer the controller's two drive-enable lines (/ENBL1, /ENBL2) to drive
-// positions: the drive index each reaches, or -1 for none.  The default is
-// /ENBL1 -> 0, /ENBL2 -> 1.  A board whose logic gates the enables with a
-// select line of its own (the SE's vDriveSel picks the lower or the upper
-// internal drive for /ENBL1) calls this whenever that line changes.
-void floppy_set_enbl_route(floppy_t *floppy, int enbl1_drive, int enbl2_drive);
+// The drive-select input: a board whose logic gates the drive-enable lines
+// with a select line of its own (the SE's vDriveSel picks the lower or the
+// upper internal drive for /ENBL1) connects its line here, in its connect
+// step, and the controller reads its level on each drive select -- high
+// steers /ENBL1 to drive 1, low to drive 0, and /ENBL2 then reaches no
+// drive.  Unconnected (NULL), /ENBL1 reaches drive 0 and /ENBL2 drive 1.
+const line_t **floppy_drive_sel_in(floppy_t *floppy);
 // The SWIM register file, addressed by INDEX (0-15).  Whoever owns the bus
 // window maps addresses onto the index -- the chip never sees an address.
 // Mirrors swim3_read / swim3_write.
@@ -115,7 +116,6 @@ int floppy_drive_track(const floppy_t *floppy, unsigned drive);
 int floppy_drive_format(const floppy_t *floppy, unsigned drive);
 int floppy_drive_side(const floppy_t *floppy, unsigned drive);
 bool floppy_drive_motor_on(const floppy_t *floppy, unsigned drive);
-const char *floppy_drive_disk_path(const floppy_t *floppy, unsigned drive);
 // Eject the disk in the given drive — clears the controller's image
 // pointer, drops the cached track buffers. Returns true if a disk was
 // removed, false if the drive was already empty / index invalid.
@@ -150,11 +150,9 @@ void floppy_swim3_step(floppy_t *floppy, unsigned drive, bool outward, int count
 void floppy_swim3_set_motor(floppy_t *floppy, unsigned drive, bool on);
 void floppy_swim3_set_side(floppy_t *floppy, unsigned drive, int side);
 
-// The floppy controller's node in the machine's tree (its checkpoint part is keyed by
-// the node's path, machine_part_object).
+// The floppy controller's node in the machine's tree (its checkpoint block is keyed by
+// the node's path, checkpoint_blocks.h).
 struct object *floppy_object(floppy_t *self);
-// The controller's register view, <floppy>.controller.
-struct object *floppy_controller_object(floppy_t *floppy);
 
 // The floppy controller as the build engine makes it (machine_build.h): the
 // class of a controller of `type`, its chip and drive count.
@@ -164,5 +162,20 @@ typedef struct floppy_params {
 } floppy_params_t;
 struct class_desc;
 const struct class_desc *floppy_class_for(int type);
+// The floppy module an object is the node of (one of floppy_class_for's
+// classes), or NULL: how code that works on any model finds the machine's
+// drives (machine_find_role_node("floppy_controller", n)).
+struct object;
+floppy_t *floppy_from_object(struct object *o);
+
+// A floppy controller's operations as core asks them (class_desc_t.role_ops
+// of a class with the role "floppy_controller"): put a disk in drive `drive`
+// (0, or <0 when it cannot take one), and whether a disk is in it.  The
+// caller has bounded `drive` by the machine's drive count.
+struct image;
+typedef struct floppy_role_ops {
+    int (*insert)(void *self, int drive, struct image *disk);
+    bool (*present)(void *self, int drive);
+} floppy_role_ops_t;
 
 #endif // FLOPPY_H

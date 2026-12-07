@@ -90,6 +90,7 @@ static long s_bad_sector = -1;
 // The capture store (image_capture.c) is the storage layer's: these suites'
 // media have none.
 #include "image_capture.h"
+#include "stub_event_type.h"
 
 bool image_has_capture(const image_t *img) {
     (void)img;
@@ -210,12 +211,16 @@ double scheduler_time_ns(struct scheduler *s) {
     (void)s;
     return s_now;
 }
-void scheduler_new_event_type(struct scheduler *s, const char *source_name, void *source, const char *name,
-                              event_callback_t cb) {
-    (void)s, (void)source_name, (void)source, (void)name, (void)cb;
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *source, const char *name, event_callback_t cb) {
+    (void)s, (void)source, (void)name, (void)cb;
+    return stub_event_type(source, name, cb);
 }
-event_t *scheduler_new_cpu_event_ex(struct scheduler *s, event_callback_t cb, void *src, uint64_t data, uint64_t cycles,
-                                    uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *s, sched_event_t ev_, uint64_t data, uint64_t cycles, uint64_t ns,
+                                    bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s;
     (void)cycles;
     for (int i = 0; i < 16; i++) {
@@ -227,7 +232,20 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *s, event_callback_t cb, vo
     ASSERT_TRUE(!"fake scheduler full");
     return NULL;
 }
-void remove_event_by_data(struct scheduler *s, event_callback_t cb, void *src, uint64_t data) {
+bool has_event(struct scheduler *s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    (void)s;
+    for (int i = 0; i < 16; i++)
+        if (s_ev[i].live && s_ev[i].cb == cb)
+            return true;
+    return false;
+}
+void remove_event_by_data(struct scheduler *s, sched_event_t ev_, uint64_t data) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s;
     for (int i = 0; i < 16; i++)
         if (s_ev[i].live && s_ev[i].cb == cb && s_ev[i].src == src && s_ev[i].data == data)
@@ -321,7 +339,8 @@ static void fresh(void) {
     const new_age_backend_t be = {.dma_put = dma_put, .dma_get = dma_get, .set_irq = set_irq};
     new_age_bind(&s_na, (floppy_t *)&s_img /* any non-NULL handle */, (struct scheduler *)1, &be);
     new_age_reset(&s_na);
-    new_age_register_events(&s_na, false);
+    new_age_register_events(&s_na);
+    new_age_start_poll(&s_na);
     reset_fdc();
 }
 

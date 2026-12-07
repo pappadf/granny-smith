@@ -17,9 +17,10 @@
 #include "m68k_board_overlay.h"
 #include "machine_irq.h" // machine_irq_route_t
 #include "memory.h" // memory_interface_t
-#include "page_fill.h" // page_fill_68k / page_clear, the family's page fills
+#include "rtc.h"
+#include "scc.h"
 #include "system_internal.h"
-#include "via.h" // via_output_fn
+#include "via.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -46,34 +47,61 @@ struct machine_build_params;
 void m68k_board_core_children(struct object_emit *e, const struct machine_build_params *p,
                               const struct m68k_board_desc *desc, unsigned flags);
 
-// The family construct's first step: the machine's view of those objects
-// (cfg->rtc, scc, via1, via2), the SCC's clocks, no uncached-read price
-// until the board sets one, and the machine's AppleTalk connection and
-// ImageWriter on the SCC -- before the board's devices, which may bind to
-// the connection (an Ethernet controller's EtherTalk).  `machine` is the
-// machine node.
-void m68k_board_core_construct(config_t *cfg, struct object *machine);
+// What a board straps onto its VIAs (their parameters, via_params_t): the
+// input pins it ties low -- the machine-ID bits -- and whether their timers
+// run from the CPU clock exactly (via_set_exact_clock) rather than through
+// the rounded integer divisor.
+typedef struct m68k_core_vias {
+    uint8_t via1_strap_low[2], via2_strap_low[2]; // port A, port B
+    bool exact_clock;
+} m68k_core_vias_t;
 
-// How a board wires the core: each VIA's handlers, and the SCC's and each
-// VIA's interrupt (NULL: the family default, m68k_board_*_irq).
+// m68k_board_core_children with the board's VIA straps (NULL: none).
+void m68k_board_core_children_vias(struct object_emit *e, const struct machine_build_params *p,
+                                   const struct m68k_board_desc *desc, unsigned flags, const m68k_core_vias_t *vias);
+
+// Typed pointers to those objects, kept by the family's part of the machine
+// node (machine_build.h: a parent keeps typed pointers to its own children).
+typedef struct m68k_core {
+    via_t *via1;
+    via_t *via2; // NULL on a board without one
+    scc_t *scc;
+    rtc_t *rtc;
+} m68k_core_t;
+
+// The family construct's first step: `core` filled from the machine node's
+// children, the SCC's clocks, and no uncached-read price until the board
+// sets one.  `machine` is the machine node.
+void m68k_board_core_construct(config_t *cfg, struct object *machine, m68k_core_t *core);
+
+// How a board wires the core: the receivers of each VIA's ports and shift
+// register, and of the SCC's and each VIA's interrupt (an interrupt left NULL
+// goes to the family default, m68k_board_*_irq; a port or shift register
+// left NULL stays unconnected, for the family's connect to join to a chip).
+// The board's receivers' context is `board` (NULL: the config); the
+// family defaults' is the config, whose interrupt router they drive.
 typedef struct m68k_board_wiring {
+    void *board;
     void (*scc_irq)(void *context, bool active);
-    via_output_fn via1_output;
-    via_shift_out_fn via1_shift_out;
-    via_irq_fn via1_irq;
-    via_output_fn via2_output;
-    via_shift_out_fn via2_shift_out;
-    via_irq_fn via2_irq;
+    void (*via1_pa)(void *context, uint8_t level, uint8_t changed);
+    void (*via1_pb)(void *context, uint8_t level, uint8_t changed);
+    void (*via1_sr)(void *context, uint32_t byte);
+    void (*via1_irq)(void *context, bool active);
+    void (*via2_pa)(void *context, uint8_t level, uint8_t changed);
+    void (*via2_pb)(void *context, uint8_t level, uint8_t changed);
+    void (*via2_sr)(void *context, uint32_t byte);
+    void (*via2_irq)(void *context, bool active);
 } m68k_board_wiring_t;
 
-// The family connect's share: the SCC's and the VIAs' handlers as `w` says.
-// The RTC is the family's to wire: on VIA1's port B (rtc_set_via), or behind a
+// The family connect's share: the SCC's and the VIAs' connections as `w`
+// says.  The RTC is the family's to connect: on VIA1's port B, or behind a
 // companion (Egret, Cuda).
-void m68k_board_core_connect(config_t *cfg, const m68k_board_wiring_t *w);
+void m68k_board_core_connect(config_t *cfg, const m68k_core_t *core, const m68k_board_wiring_t *w);
 
-// Before the engine destroys them: the machine's view of the core objects
-// goes, and the AppleTalk connection and printers on the SCC go first.
-void m68k_board_core_teardown(config_t *cfg);
+// A receiver for a shift register whose bytes go nowhere on this board: the
+// shift register has a device on its far end that ignores them (so an
+// externally clocked shift-out still completes on the VIA's own timer).
+void m68k_board_sr_ignored(void *context, uint32_t byte);
 
 // Shared IRQ callbacks: route the SCC / VIA1 / VIA2 interrupt line to the
 // CPU IPL via m68k_board_update_ipl.  Identical across se30/iicx/iix, and
@@ -81,24 +109,6 @@ void m68k_board_core_teardown(config_t *cfg);
 void m68k_board_scc_irq(void *context, bool active);
 void m68k_board_via1_irq(void *context, bool active);
 void m68k_board_via2_irq(void *context, bool active);
-
-// A page-filler for the mirroring helper below (page_fill_68k, page_fill.h).
-typedef void (*m68k_board_fill_fn)(uint32_t page_index, uint8_t *host_ptr, bool writable);
-
-// Map `window_pages` pages from `start_page`, mirroring `size_pages` pages of
-// host memory throughout — the shape every family's RAM-bank decode has: a
-// bank smaller than its decode window repeats, which is how the boot ROMs size
-// memory (they probe down from the window top and read where the address
-// wraps).
-//
-// The guard is the point.  Each family computed `size >> MEM_PAGE_SHIFT` and took
-// `p % that` with nothing checking it was non-zero, so a bank under 4 KB would
-// divide by zero.  Unreachable through machine.boot today, which validates
-// against ram_options, but iici_split_ram_banks' fallback is written to accept
-// arbitrary totals ("let the ROM's own sizing decide what it thinks of that"),
-// and a bank of zero pages decodes nothing rather than being undefined.
-void m68k_board_map_mirrored(uint32_t start_page, uint32_t window_pages, uint8_t *host, uint32_t size_pages,
-                             m68k_board_fill_fn fill, bool writable);
 
 // One DRAM bank as a memory controller places it.
 typedef struct m68k_board_bank {
@@ -132,9 +142,9 @@ typedef struct m68k_board_ram {
 // Register the claim over [0, reach), once, at construction.
 void m68k_board_ram_claim(config_t *cfg, m68k_board_ram_t *ram, uint32_t reach, const char *name);
 
-// Decode: the RAM shows these windows from now on.  `bus_mmu` (NULL: none)
-// has its TLB flushed.
-void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t *w, int n, struct mmu_state *bus_mmu);
+// Decode: the RAM shows these windows from now on.  `mmu` (NULL: none) has
+// its TLB flushed (the 040 boards pass the CPU's MMU, cpu_mmu).
+void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t *w, int n, struct mmu_state *mmu);
 
 // Decode a memory controller's bank placement.  A populated bank decodes
 // from its start up to whichever populated bank starts next above it, or
@@ -143,28 +153,19 @@ void m68k_board_ram_decode(m68k_board_ram_t *ram, const m68k_board_ram_window_t 
 // where its image repeats.  `span` (0: none) caps every bank's decode at the
 // controller's reach.
 void m68k_board_map_banks(config_t *cfg, const m68k_board_bank_t *banks, int count, uint32_t window, uint32_t span,
-                          m68k_board_ram_t *ram, struct mmu_state *bus_mmu);
-
-// Hardware RESET (the board's /RESET net): re-enable the ROM overlay and reset
-// the devices every board shares.  The 68030 PMMU is inside the CPU, not on the
-// net, so it is left to cpu_hardware_reset.  `overlay` is the machine's
-// line-following ROM overlay.
-void m68k_board_bus_reset(config_t *cfg, m68k_board_overlay_t *overlay);
-
-// (m68k_board_build_mmu — the board-parameterised PMMU builder — is declared below,
-// next to m68k_board_desc_t which carries the ROM window it uses.)
+                          m68k_board_ram_t *ram, struct mmu_state *mmu);
 
 struct nubus_slot_decl;
 
 // The 68k board descriptor: the per-machine HARDWARE DATA,
 // chipset-neutral, instantiated by EVERY II-family machine (GLUE se30/iicx/iix,
 // MDU+RBV iici/iisi, OSS+FMC iifx) and consumed at init time by the shared
-// helpers — m68k_board_build_mmu (ROM window), the family I/O bind (io_ranges +
-// mirror + unmapped), nubus_init (slots) and the bus-error range.  Pure data;
+// helpers — m68k_board_strap_mmu (ROM window), the family I/O bind (io_ranges +
+// mirror + unmapped), the slot cards' mapping and the bus-error range.  Pure data;
 // the family-specific device construction stays a code path (see each init).
 // The field set every 68k board descriptor shares, and that the shared code
 // reads: m68k_board_io_install takes io_ranges / io_mirror_mask / io_unmapped_read,
-// m68k_board_build_mmu takes rom_base / rom_end, and m68k_board_core_children passes the
+// m68k_board_strap_mmu takes rom_base, and m68k_board_core_children passes the
 // bus-error pair to the memory map.  The MCU and AV descriptors EMBED this rather
 // than redeclaring the fields -- which is what lets
 // mcu_io_bind and av_io_bind hand &desc->common to m68k_board_io_install
@@ -205,19 +206,16 @@ typedef struct m68k_board_desc {
     asc_mix_t asc_mix; // speaker fold of the ASC stereo pair (SE/30 sums; IIx/IIcx take A)
 } m68k_board_desc_t;
 
-// Create the 68030 PMMU over a board's ROM window, make it the global MMU and
-// attach it to the CPU.  Returns the MMU; the caller sets any TT registers.
-struct mmu_state *m68k_board_build_mmu(config_t *cfg, uint32_t rom_base, uint32_t rom_end);
+// Strap the CPU's MMU (machine.cpu.mmu, the CPU makes it) with what the board
+// decides about it: a translated access with nothing behind it in
+// [ram_reach, rom_base) times out (`ram_reach` is how far the memory
+// controller decodes RAM: the profile's ram_max on the 030 boards, the 1 GiB
+// RAM aperture on the 040's), and TT1 from power-on (`tt1`, 0: none; a
+// 68030's only).  No-op on a machine whose CPU has no MMU.  Returns the MMU
+// (NULL: none).
+struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32_t rom_base, uint32_t tt1);
 
-// The 68040 boards' (MCU, AV) bus-side physical resolver: RAM at 0 decoded up
-// to `ram_aperture` (probes above installed memory read $FF rather than
-// bus-erroring), the ROM mirrored through [rom_base, rom_end).  Makes it the
-// map's PMMU and attaches the CPU-owned 040 register file, so translation
-// dispatches to the mmu040 walker.  NULL (logged) when out of memory.
-struct mmu_state *m68k_board_build_bus_mmu040(config_t *cfg, uint32_t ram_aperture, uint32_t rom_base,
-                                              uint32_t rom_end);
-
-// IRQ source bits driven into cfg->rt.irq.  GLUE routes them to fixed IPLs:
+// IRQ source bits driven into the interrupt router.  GLUE routes them to fixed IPLs:
 // VIA1→1, VIA2→2, SCC→4, NMI→7.  The one set for the whole family (the
 // per-machine SE30_IRQ_* / IICX_IRQ_* aliases are gone).
 #define M68K_BOARD_IRQ_VIA1 (1 << 0)
@@ -237,7 +235,7 @@ void m68k_board_update_ipl(config_t *cfg, int source, bool active);
 // only transparent translation of $F0000000-$FFFFFFFF (NuBus slot space), so
 // slot accesses bypass the page tables.  The ROMs never write TT1
 // themselves; the chipset routes $F0-$FF to NuBus and this identity map lets
-// phys_to_host resolve card memory.
+// a translated access reach card memory.
 #define M68K_BOARD_TT1_NUBUS_SUPER 0xF00F8043u
 
 #endif // GS_MACHINES_RUNTIME_M68K_BOARD_H

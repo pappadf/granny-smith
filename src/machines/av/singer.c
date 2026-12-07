@@ -25,6 +25,8 @@
 #include "audio_out.h"
 #include "checkpoint.h"
 #include "log.h"
+#include "machine_build.h"
+#include "machine_checkpoint.h"
 #include "machine_profile.h"
 #include "mmu.h"
 #include "object.h"
@@ -110,6 +112,9 @@ struct av_singer {
 
     // --- pointers (not checkpointed) ---
     config_t *cfg;
+    sched_event_t ev_frame; // its event types (scheduler handles)
+    av_psc_t *psc; // the PSC whose sound registers it plays (av_singer_set_psc)
+    av_dsp_t *dsp; // the DSP the frame ticks (av_singer_set_dsp)
     int16_t *stage; // staging buffer for one half-buffer (stereo)
     int16_t *wav; // loaded WAV, interleaved stereo at the codec rate
     struct object *object; // the machine.sound node
@@ -159,20 +164,17 @@ static const class_desc_t av_audioin_capture_class;
 
 static void singer_frame_event(void *source, uint64_t data);
 
-static inline av_state_t *singer_st(av_singer_t *s) {
-    return (av_state_t *)s->cfg->machine_context;
-}
-
 // Codec rate from sndComCtl bits 9-10 (24/32/48 kHz; 3 reserved → 48).
 static uint32_t singer_rate(av_singer_t *s) {
     static const uint32_t rates[4] = {24000, 32000, 48000, 48000};
-    return rates[(av_psc_snd_read16(singer_st(s)->psc, 0x00) >> 9) & 3];
+    // Before the PSC connects it, sndComCtl's power-on zero
+    return rates[s->psc ? (av_psc_snd_read16(s->psc, 0x00) >> 9) & 3 : 0];
 }
 
 // Half-buffer size in sample frames; the power-on default cadence is the
 // 240-frame (10 ms) value the shipped driver always programs.
 static uint32_t singer_size(av_singer_t *s) {
-    uint32_t n = av_psc_snd_read16(singer_st(s)->psc, 0x18);
+    uint32_t n = av_psc_snd_read16(s->psc, 0x18);
     if (n == 0)
         n = 240;
     if (n > SINGER_MAX_FRAMES)
@@ -196,7 +198,7 @@ static const uint32_t singer_adgain_x65536[16] = {
 // Stage the guest's output half-buffer with singerCtl attenuation/mute
 // applied — the capture sink then records exactly what the codec drives.
 static void singer_stage_output(av_singer_t *s, uint32_t base, uint32_t nframes) {
-    uint32_t ctl = av_psc_snd_read32(singer_st(s)->psc, 0x04); // singerCtl
+    uint32_t ctl = av_psc_snd_read32(s->psc, 0x04); // singerCtl
     uint32_t gl = audio_atten_1p5db_x65536[(ctl >> 8) & 15]; // pLeftAtten
     uint32_t gr = audio_atten_1p5db_x65536[(ctl >> 4) & 15]; // pRightAtten
     bool mute = (ctl & (1u << 22)) != 0;
@@ -206,8 +208,8 @@ static void singer_stage_output(av_singer_t *s, uint32_t base, uint32_t nframes)
         if (!mute) {
             // Reads may address ROM: CycloneBeep plays the chime PCM
             // straight out of the ROM image at $408C5D24.
-            l = (int16_t)mmu_read_physical_uint16(g_mmu, addr);
-            r = (int16_t)mmu_read_physical_uint16(g_mmu, addr + 2);
+            l = (int16_t)memory_phys_read16(addr);
+            r = (int16_t)memory_phys_read16(addr + 2);
             l = (int16_t)(((int32_t)l * (int32_t)gl) >> 16);
             r = (int16_t)(((int32_t)r * (int32_t)gr) >> 16);
             int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
@@ -571,7 +573,7 @@ static void singer_fill_input(av_singer_t *s, uint32_t base, uint32_t nframes) {
     // the source taps below: both of them report on the pre-gain signal, and
     // the advisory needs the ladder setting to predict clipping at the
     // converter.
-    uint32_t ctl = av_psc_snd_read32(singer_st(s)->psc, 0x04); // singerCtl
+    uint32_t ctl = av_psc_snd_read32(s->psc, 0x04); // singerCtl
     uint32_t agl = singer_adgain_x65536[(ctl >> 16) & 15]; // pLeftGain
     s->ain_adgain = agl;
     uint32_t agr = singer_adgain_x65536[(ctl >> 12) & 15]; // pRightGain
@@ -597,22 +599,21 @@ static void singer_fill_input(av_singer_t *s, uint32_t base, uint32_t nframes) {
         s->dbg_in_rate = singer_rate(s);
         s->dbg_in_ctl = ctl;
         LOG(2, "input engine: base $%08X %u frames @%u Hz singerCtl $%08X (adgain %.2fx) sndComCtl $%04X", base,
-            nframes, singer_rate(s), ctl, (double)agl / 65536.0, av_psc_snd_read16(singer_st(s)->psc, 0x00));
+            nframes, singer_rate(s), ctl, (double)agl / 65536.0, av_psc_snd_read16(s->psc, 0x00));
     }
     singer_ain_meter(s, nframes, singer_rate(s));
     for (uint32_t i = 0; i < nframes; i++) {
-        mmu_write_physical_uint16(g_mmu, base + i * 4, (uint16_t)s->stage[i * 2]);
-        mmu_write_physical_uint16(g_mmu, base + i * 4 + 2, (uint16_t)s->stage[i * 2 + 1]);
+        memory_phys_write16(base + i * 4, (uint16_t)s->stage[i * 2]);
+        memory_phys_write16(base + i * 4 + 2, (uint16_t)s->stage[i * 2 + 1]);
     }
 }
 
 static void singer_frame_event(void *source, uint64_t data) {
     (void)data;
     av_singer_t *s = (av_singer_t *)source;
-    av_state_t *st = singer_st(s);
     uint32_t rate = singer_rate(s);
     uint32_t size = singer_size(s);
-    uint16_t com = av_psc_snd_read16(st->psc, 0x00);
+    uint16_t com = av_psc_snd_read16(s->psc, 0x00);
 
     // The frame index this boundary begins (phase-locked to sndPhase).
     double now_ns = scheduler_time_ns(s->cfg->scheduler);
@@ -626,14 +627,14 @@ static void singer_frame_event(void *source, uint64_t data) {
     uint32_t half = (uint32_t)((frame + 1) & 1);
 
     if (com & SND_OUT_EN) {
-        uint32_t base = av_psc_snd_read32(st->psc, 0x14) + half * size * 4; // sndOutBase
+        uint32_t base = av_psc_snd_read32(s->psc, 0x14) + half * size * 4; // sndOutBase
         audio_out_ensure_rate(rate);
         singer_stage_output(s, base, size);
         audio_out_push(s->stage, (int)size, 7);
         s->frames += size; // sample frames, the unit machine.sound.frames is in
     }
     if (com & SND_IN_EN) {
-        uint32_t base = av_psc_snd_read32(st->psc, 0x10) + half * size * 4; // sndInBase
+        uint32_t base = av_psc_snd_read32(s->psc, 0x10) + half * size * 4; // sndInBase
         singer_fill_input(s, base, size);
     }
 
@@ -655,15 +656,14 @@ static void singer_frame_event(void *source, uint64_t data) {
         // Frame overrun: the previous tick's EXT1 is still latched — the
         // kernel never serviced it.  Sticky $21C bit 2 + L5 bit 1; the
         // host's FRMOVRNhndlr kills the DSP, no restart.
-        if (st->dsp && av_dsp_running(st->dsp) && av_dsp_ext1_pending(st->dsp)) {
+        if (av_dsp_running(s->dsp) && av_dsp_ext1_pending(s->dsp)) {
             s->overruns++;
             LOG(1, "frame overrun (frame %llu)", (unsigned long long)frame);
-            av_psc_dsp_frame_overrun(st->psc);
+            av_psc_dsp_frame_overrun(s->psc);
         }
         // The host IFR bit and the DSP tick are the SAME gated tick.
-        av_psc_via2_latch(st->psc, AV_PSC_VIA2_SNDFRM);
-        if (st->dsp)
-            av_dsp_ext1_tick(st->dsp);
+        av_psc_via2_latch(s->psc, AV_PSC_VIA2_SNDFRM);
+        av_dsp_ext1_tick(s->dsp);
     }
 
     // Next boundary of the absolute formula (re-reads rate/size next tick
@@ -672,7 +672,7 @@ static void singer_frame_event(void *source, uint64_t data) {
     double delta = next_ns - now_ns;
     if (delta < 1000.0)
         delta = 1000.0; // guard: never re-arm in the past
-    scheduler_new_cpu_event(s->cfg->scheduler, &singer_frame_event, s, 0, 0, (uint64_t)delta);
+    scheduler_new_cpu_event(s->cfg->scheduler, s->ev_frame, 0, 0, (uint64_t)delta);
 }
 
 // ============================================================
@@ -808,6 +808,11 @@ static DEF_GETTER(ain_attr_connected) {
     return val_bool(s && singer_ain_connected(s));
 }
 
+static DEF_GETTER(ain_attr_listening) {
+    av_singer_t *s = singer_self(self);
+    return val_bool(s && (s->last_com & SND_IN_EN) != 0);
+}
+
 static DEF_GETTER(ain_attr_gain_get) {
     av_singer_t *s = singer_self(self);
     return val_uint(2, s ? s->ain_gain : 100);
@@ -923,55 +928,68 @@ static const member_t av_audioin_members[] = {
     {.kind = MK_ATTR,
      .name = "source",
      .doc = "Host audio source: none | tone | wav | host (microphone)",
-     .attr = {.type = VK_STRING, .get = ain_attr_source_get, .set = ain_attr_source_set}                                                                                                        },
+     .attr = {.type = VK_STRING, .get = ain_attr_source_get, .set = ain_attr_source_set}},
     {.kind = MK_ATTR,
      .name = "connected",
      .doc = "True when the source reports a signal (the mic-present sense)",
-     .attr = {.type = VK_BOOL, .get = ain_attr_connected, .set = NULL}                                                                                                                          },
+     .attr = {.type = VK_BOOL, .get = ain_attr_connected, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "gain",
      .doc = "Input gain in percent (100 = unity; bring-up level sweeps)",
-     .attr = {.type = VK_UINT, .get = ain_attr_gain_get, .set = ain_attr_gain_set}                                                                                                              },
+     .attr = {.type = VK_UINT, .get = ain_attr_gain_get, .set = ain_attr_gain_set}},
     {.kind = MK_ATTR,
      .name = "advise",
      .doc = "Judge the incoming audio ~1/s (level, clipping, spectrum); needs log.set singer level=1",
-     .attr = {.type = VK_BOOL, .get = ain_attr_advise_get, .set = ain_attr_advise_set}                                                                                                          },
+     .attr = {.type = VK_BOOL, .get = ain_attr_advise_get, .set = ain_attr_advise_set}},
     {.kind = MK_ATTR,
      .name = "monitor",
      .doc = "Log the input level ~1/s; needs the singer category on: log.set singer level=1",
-     .attr = {.type = VK_BOOL, .get = ain_attr_monitor_get, .set = ain_attr_monitor_set}                                                                                                        },
+     .attr = {.type = VK_BOOL, .get = ain_attr_monitor_get, .set = ain_attr_monitor_set}},
+    {.kind = MK_ATTR,
+     .name = "listening",
+     .flags = M_CAT_ADVANCED,
+     .doc = "True while the guest has sound input enabled: the host microphone is attached only then",
+     .attr = {.type = VK_BOOL, .presentation_flags = VFLAG_VOLATILE, .get = ain_attr_listening, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "level",
      .doc = "RMS of the last second of input, in int16 counts (the codec's dither floor is ~1)",
-     .attr = {.type = VK_INT, .get = ain_attr_level, .set = NULL}                                                                                                                               },
+     .attr = {.type = VK_INT, .get = ain_attr_level, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "peak",
      .doc = "Peak |sample| of the last second of input, in int16 counts",
-     .attr = {.type = VK_INT, .get = ain_attr_peak, .set = NULL}                                                                                                                                },
+     .attr = {.type = VK_INT, .get = ain_attr_peak, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "samples",
      .doc = "Sample frames pulled from the source since power-on",
-     .attr = {.type = VK_UINT, .get = ain_attr_samples, .set = NULL}                                                                                                                            },
+     .attr = {.type = VK_UINT, .get = ain_attr_samples, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "position",
      .doc = "Playback position in the loaded WAV (frames)",
-     .attr = {.type = VK_UINT, .get = ain_attr_position, .set = NULL}                                                                                                                           },
+     .attr = {.type = VK_UINT, .get = ain_attr_position, .set = NULL}},
     {.kind = MK_METHOD,
      .name = "load",
      .doc = "Inject a PCM16 WAV as the microphone: selects the wav source and feeds it "
-            "from the top to whatever is listening; returns its length in frames",                     .method = {.args = ain_load_args, .nargs = 1, .result = VK_UINT, .fn = ain_method_load}  },
+            "from the top to whatever is listening; returns its length in frames", .method = {.args = ain_load_args, .nargs = 1, .result = VK_UINT, .fn = ain_method_load}},
     {.kind = MK_METHOD,
      .name = "rewind",
      .doc = "Replay the loaded WAV from its start (no reload)",
-     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = ain_method_rewind}                                                                                                           },
+     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = ain_method_rewind}},
     {.kind = MK_METHOD,
      .name = "inject",
      .doc = "Like load, and additionally monitors the file through the host "
-            "speakers (browser) so an audience hears what the guest was fed",                          .method = {.args = ain_load_args, .nargs = 1, .result = VK_UINT, .fn = ain_method_inject}},
+            "speakers (browser) so an audience hears what the guest was fed", .method = {.args = ain_load_args, .nargs = 1, .result = VK_UINT, .fn = ain_method_inject}},
+};
+
+// The capture frame (saved)
+static const event_decl_t av_audioin_events[] = {
+    {"frame", true },
+    {NULL,    false}
 };
 
 static const class_desc_t av_audioin_class = {
+    .events = av_audioin_events,
     .name = "av_audio_in",
+    .role = "audio_in",
     .doc = "The audio input: a WAV source, gain, level and injection into the guest",
     .members = av_audioin_members,
     .n_members = sizeof(av_audioin_members) / sizeof(av_audioin_members[0]),
@@ -1063,10 +1081,6 @@ static const class_desc_t av_audioin_capture_class = {
     .n_members = sizeof(ain_capture_members) / sizeof(ain_capture_members[0]),
 };
 
-// ============================================================
-// machine.sound — the object node
-// ============================================================
-
 // === machine.sound surface (sound_surface.h) =================================
 //
 // The Singer is the one engine that already modelled sound INPUT, which is why
@@ -1085,22 +1099,22 @@ static uint32_t av_snd_volume(void *ctx) {
     av_singer_t *s = (av_singer_t *)ctx;
     if (!s)
         return 0;
-    uint32_t ctl = av_psc_snd_read32(singer_st(s)->psc, 0x04);
+    uint32_t ctl = av_psc_snd_read32(s->psc, 0x04);
     return sound_volume_from_atten((ctl >> 8) & 15u); // pLeftAtten
 }
 static bool av_snd_muted(void *ctx) {
     av_singer_t *s = (av_singer_t *)ctx;
     if (!s)
         return true;
-    return (av_psc_snd_read32(singer_st(s)->psc, 0x04) & (1u << 22)) != 0; // pMute
+    return (av_psc_snd_read32(s->psc, 0x04) & (1u << 22)) != 0; // pMute
 }
 static bool av_snd_out_enabled(void *ctx) {
     av_singer_t *s = (av_singer_t *)ctx;
-    return s && (av_psc_snd_read16(singer_st(s)->psc, 0x00) & SND_OUT_EN);
+    return s && (av_psc_snd_read16(s->psc, 0x00) & SND_OUT_EN);
 }
 static bool av_snd_in_enabled(void *ctx) {
     av_singer_t *s = (av_singer_t *)ctx;
-    return s && (av_psc_snd_read16(singer_st(s)->psc, 0x00) & SND_IN_EN);
+    return s && (av_psc_snd_read16(s->psc, 0x00) & SND_IN_EN);
 }
 static uint64_t av_snd_frames(void *ctx) {
     av_singer_t *s = (av_singer_t *)ctx;
@@ -1133,12 +1147,10 @@ av_singer_t *av_singer_init(config_t *cfg) {
         return NULL;
     }
 
-    scheduler_new_event_type(cfg->scheduler, "singer", s, "frame", &singer_frame_event);
-    // First boundary of the absolute formula; a restore replaces the queue
-    // with the checkpointed one.
-    scheduler_new_cpu_event(cfg->scheduler, &singer_frame_event, s, 0, 0, (uint64_t)(240.0 * 1e9 / 24000.0));
+    s->ev_frame = scheduler_new_event_type(cfg->scheduler, s, "frame", &singer_frame_event);
 
-    platform_audio_in_state((s->last_com & SND_IN_EN) != 0);
+    // Sound input's gate is host-observed: the platform pulls it when the
+    // machine is booted (`listening`); only a run-time change is pushed.
 
     // The shared host stream + capture sink (stereo at the codec rate).
     s->open_rate = singer_rate(s);
@@ -1163,7 +1175,7 @@ av_singer_t *av_singer_init(config_t *cfg) {
     if (s->ain_object) {
         object_set_label(s->ain_object, "Audio In");
         object_set_order(s->ain_object, OBJ_ORDER_AUDIO_IN);
-        object_attach(machine_object(), s->ain_object);
+        object_attach(s->object, s->ain_object); // machine.board.psc.sound.audioin
         s->ain_cap_object = object_new(&av_audioin_capture_class, s, "capture");
         if (s->ain_cap_object) {
             object_set_label(s->ain_cap_object, "Capture");
@@ -1194,7 +1206,6 @@ void av_singer_load(av_singer_t *s, checkpoint_t *cp) {
     }
     if (!s->ain_gain)
         s->ain_gain = 100;
-    platform_audio_in_state((s->last_com & SND_IN_EN) != 0);
     s->open_rate = singer_rate(s);
     audio_out_open(s->open_rate, 2);
 }
@@ -1228,12 +1239,47 @@ void av_singer_checkpoint(av_singer_t *s, checkpoint_t *cp) {
     checkpoint_write_blob(cp, s->wav, s->wav ? s->wav_frames * SINGER_WAV_FRAME_BYTES : 0, "singer.wav");
 }
 
-// The node (see the header).
-struct object *av_singer_object(av_singer_t *self) {
-    return self ? self->object : NULL;
+// Built by the engine (machine_build.h): the frame engine.  Its node's class
+// is the shared sound surface's, so its block is these operations' (keyed by
+// its node).
+static void *singer_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    (void)self;
+    return av_singer_init(cfg);
+}
+static void singer_life_save(void *self, checkpoint_t *cp) {
+    av_singer_checkpoint((av_singer_t *)self, cp);
+}
+static void singer_life_load(void *self, checkpoint_t *cp) {
+    av_singer_load((av_singer_t *)self, cp);
+}
+static const object_life_t singer_life = {.save = singer_life_save, .load = singer_life_load};
+static void singer_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    av_singer_delete(state);
+}
+void av_singer_set_psc(av_singer_t *s, av_psc_t *psc) {
+    s->psc = psc;
 }
 
-// The node (see the header).
-struct object *av_singer_audioin_object(av_singer_t *self) {
-    return self ? self->ain_object : NULL;
+void av_singer_set_dsp(av_singer_t *s, av_dsp_t *dsp) {
+    s->dsp = dsp;
 }
+
+void av_singer_start_frames(av_singer_t *s) {
+    // First boundary of the absolute formula
+    if (!has_event(s->cfg->scheduler, s->ev_frame))
+        scheduler_new_cpu_event(s->cfg->scheduler, s->ev_frame, 0, 0, (uint64_t)(240.0 * 1e9 / 24000.0));
+}
+
+// The audio input the construct makes under the sound node: the source of
+// the capture frame's events
+static void singer_build_made(const void *params, struct object_emit *e) {
+    (void)params;
+    object_emit_child(e, "audioin", &av_audioin_class, NULL);
+}
+
+const object_build_ops_t av_singer_build_ops = {.construct = singer_build_construct,
+                                                .destroy = singer_build_destroy,
+                                                .made = singer_build_made,
+                                                .life = &singer_life};

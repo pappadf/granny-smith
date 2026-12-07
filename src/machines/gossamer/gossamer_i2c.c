@@ -29,9 +29,13 @@
 
 #include "gossamer.h"
 
+#include "checkpoint.h"
 #include "log.h"
+#include "machine_build.h"
+#include "machine_checkpoint.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CATEGORY_NAME("i2c");
@@ -73,10 +77,13 @@ static uint32_t side_bytes(uint8_t rows, uint8_t cols) {
 }
 
 // Decompose the RAM size into at most three DIMMs, largest first.
-static void carve_dimms(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    memset(st->dimm, 0, sizeof(st->dimm));
-    uint32_t left_mb = cfg->ram_size >> 20;
+static void carve_dimms(gos_i2c_t *bus, config_t *cfg) {
+    gos_dimm_t *const *dimm = bus->dimm;
+    for (unsigned k = 0; k < GOS_DIMMS; k++) {
+        dimm[k]->side_bytes = 0;
+        dimm[k]->sides = dimm[k]->rows = dimm[k]->cols = 0;
+    }
+    uint32_t left_mb = memory_ram_size(cfg->memory_map) >> 20;
     for (unsigned k = 0; k < GOS_DIMMS && left_mb; k++) {
         for (size_t t = 0; t < sizeof(k_dimm_types) / sizeof(k_dimm_types[0]); t++) {
             const dimm_type_t *d = &k_dimm_types[t];
@@ -85,17 +92,17 @@ static void carve_dimms(config_t *cfg) {
             unsigned slots_after = GOS_DIMMS - k - 1;
             if (d->mb > left_mb || left_mb - d->mb > slots_after * 256u)
                 continue;
-            st->dimm[k].sides = d->sides;
-            st->dimm[k].rows = d->rows;
-            st->dimm[k].cols = d->cols;
-            st->dimm[k].side_bytes = side_bytes(d->rows, d->cols);
+            dimm[k]->sides = d->sides;
+            dimm[k]->rows = d->rows;
+            dimm[k]->cols = d->cols;
+            dimm[k]->side_bytes = side_bytes(d->rows, d->cols);
             left_mb -= d->mb;
             break;
         }
     }
     if (left_mb)
-        LOG(0, "RAM size %u MB does not decompose into three SDRAM DIMMs; %u MB is not presented", cfg->ram_size >> 20,
-            left_mb);
+        LOG(0, "RAM size %u MB does not decompose into three SDRAM DIMMs; %u MB is not presented",
+            memory_ram_size(cfg->memory_map) >> 20, left_mb);
 }
 
 // The JEDEC SDRAM SPD bytes for one DIMM.
@@ -150,33 +157,37 @@ static void build_spd(uint8_t *spd, const gos_dimm_t *d) {
     memcpy(&spd[73], "GS-SDRAM-PC66", 13); // module part number (ASCII)
 }
 
-void gos_i2c_init(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    gos_i2c_t *bus = &st->i2c;
-    carve_dimms(cfg);
-    memset(bus, 0, sizeof(*bus));
+// The bus at power-on: the DIMMs carved from the profile's RAM size and
+// their SPD bytes, the TDA7433 at unity, the PERCH EEPROM image.
+static void gos_i2c_init(gos_i2c_t *bus, config_t *cfg) {
+    carve_dimms(bus, cfg);
+    bus->ptr = 0;
     for (unsigned k = 0; k < GOS_DIMMS; k++) {
-        if (st->dimm[k].side_bytes)
-            build_spd(bus->spd[k], &st->dimm[k]);
-        LOG(2, "DIMM %u: %u side(s) of %u MB (rows %u cols %u)", k, st->dimm[k].sides, st->dimm[k].side_bytes >> 20,
-            st->dimm[k].rows, st->dimm[k].cols);
+        gos_dimm_t *d = bus->dimm[k];
+        memset(d->spd, 0, sizeof(d->spd));
+        if (d->side_bytes)
+            build_spd(d->spd, d);
+        LOG(2, "DIMM %u: %u side(s) of %u MB (rows %u cols %u)", k, d->sides, d->side_bytes >> 20, d->rows, d->cols);
     }
     // The TDA7433 at unity until a driver programs it: volume 0 dB (code
     // $20), tone flat, every attenuator at 0 dB and unmuted.
-    bus->tda7433[TDA7433_VOLUME] = 0x20;
-    bus->tda7433[TDA7433_TONE] = 0xFF;
+    gos_tda7433_t *tda = bus->tda7433;
+    memset(tda->reg, 0, sizeof(tda->reg));
+    tda->reg[TDA7433_VOLUME] = 0x20;
+    tda->reg[TDA7433_TONE] = 0xFF;
     const uint8_t *id = gos_board(cfg)->perch_eeprom;
-    memset(bus->perch, 0xFF, sizeof(bus->perch));
+    gos_perch_t *perch = bus->perch;
+    memset(perch->rom, 0xFF, sizeof(perch->rom));
+    perch->present = false;
     if (id) {
-        memset(bus->perch, 0, 32);
-        memcpy(bus->perch, id, 16);
-        bus->perch_present = true;
+        memset(perch->rom, 0, 32);
+        memcpy(perch->rom, id, 16);
+        perch->present = true;
     }
 }
 
 void gos_tda7433_gains(void *ctx, uint32_t *gl_x65536, uint32_t *gr_x65536, bool *mute) {
-    config_t *cfg = (config_t *)ctx;
-    const uint8_t *r = gos_st(cfg)->i2c.tda7433;
+    const uint8_t *r = ((const gos_tda7433_t *)ctx)->reg;
     // Input code 3 selects no input: the driver's mute (it ORs 2 into its
     // input 1); both fronts muted is one too.
     if ((r[TDA7433_INPUT] & 3u) == 3u ||
@@ -194,27 +205,26 @@ void gos_tda7433_gains(void *ctx, uint32_t *gl_x65536, uint32_t *gr_x65536, bool
 }
 
 // Which EEPROM an 8-bit address names (NULL = nobody answers).
-static const uint8_t *eeprom_at(gossamer_state_t *st, uint8_t addr8) {
+static const uint8_t *eeprom_at(const gos_i2c_t *bus, uint8_t addr8) {
     uint8_t a = addr8 & 0xFEu;
     if (a >= SPD_ADDR0 && a < SPD_ADDR0 + 2u * GOS_DIMMS) {
-        unsigned k = (a - SPD_ADDR0) >> 1;
-        return st->dimm[k].side_bytes ? st->i2c.spd[k] : NULL;
+        const gos_dimm_t *d = bus->dimm[(a - SPD_ADDR0) >> 1];
+        return d->side_bytes ? d->spd : NULL;
     }
-    if (a == PERCH_ADDR && st->i2c.perch_present)
-        return st->i2c.perch;
+    if (a == PERCH_ADDR && bus->perch->present)
+        return bus->perch->rom;
     return NULL;
 }
 
 int gos_i2c_read(void *ctx, uint8_t addr8, bool has_sub, uint8_t sub, uint8_t *out, int max) {
-    config_t *cfg = (config_t *)ctx;
-    gossamer_state_t *st = gos_st(cfg);
-    const uint8_t *rom = eeprom_at(st, addr8);
+    gos_i2c_t *bus = (gos_i2c_t *)ctx;
+    const uint8_t *rom = eeprom_at(bus, addr8);
     if (!rom) {
         LOG(3, "read $%02X: no device (NAK)", addr8);
         return -1;
     }
     if (has_sub)
-        st->i2c.ptr = sub;
+        bus->ptr = sub;
     // An EEPROM streams sequentially from its pointer (wrapping at 256)
     // for as long as the master keeps clocking; the host stops the Cuda
     // transfer once it has its count.  Serve as much as the reply buffer
@@ -222,25 +232,24 @@ int gos_i2c_read(void *ctx, uint8_t addr8, bool has_sub, uint8_t sub, uint8_t *o
     // treats a short reply as a missing card.
     int n = max < GOS_SPD_SIZE ? max : GOS_SPD_SIZE;
     for (int i = 0; i < n; i++)
-        out[i] = rom[(uint8_t)(st->i2c.ptr + i)];
-    LOG(3, "read $%02X sub $%02X -> $%02X $%02X $%02X $%02X", addr8, st->i2c.ptr, out[0], n > 1 ? out[1] : 0,
+        out[i] = rom[(uint8_t)(bus->ptr + i)];
+    LOG(3, "read $%02X sub $%02X -> $%02X $%02X $%02X $%02X", addr8, bus->ptr, out[0], n > 1 ? out[1] : 0,
         n > 2 ? out[2] : 0, n > 3 ? out[3] : 0);
     return n;
 }
 
 bool gos_i2c_write(void *ctx, uint8_t addr8, const uint8_t *data, int len) {
-    config_t *cfg = (config_t *)ctx;
-    gossamer_state_t *st = gos_st(cfg);
+    gos_i2c_t *bus = (gos_i2c_t *)ctx;
     if ((addr8 & 0xFEu) == TDA7433_ADDR) {
-        if (len >= 2 && (data[0] & 7u) < sizeof(st->i2c.tda7433))
-            st->i2c.tda7433[data[0] & 7u] = data[1];
+        if (len >= 2 && (data[0] & 7u) < sizeof(bus->tda7433->reg))
+            bus->tda7433->reg[data[0] & 7u] = data[1];
         if (len >= 2)
             LOG(3, "TDA7433 reg %u = $%02X%s", data[0] & 7u, data[1], len > 2 ? " (+more)" : "");
         else
             LOG(3, "TDA7433 write (%d bytes)", len);
         return true;
     }
-    if (!eeprom_at(st, addr8)) {
+    if (!eeprom_at(bus, addr8)) {
         LOG(3, "write $%02X: no device (NAK)", addr8);
         return false;
     }
@@ -249,8 +258,128 @@ bool gos_i2c_write(void *ctx, uint8_t addr8, const uint8_t *data, int len) {
     // boot program's lone write — $E2 into register 3 of device $A0 at ROM
     // $FFF03334 — lands here and changes nothing.
     if (len >= 1)
-        st->i2c.ptr = data[0];
+        bus->ptr = data[0];
     LOG(2, "write $%02X sub $%02X (%d data bytes ignored: write-protected)", addr8, len >= 1 ? data[0] : 0,
         len > 1 ? len - 1 : 0);
     return true;
 }
+
+// ============================================================
+// The bus and its devices as the build engine makes them (machine_build.h):
+// machine.board.grackle.heathrow.cuda.i2c with spd[0..2], personality_id
+// and audio_processor, each a block of its own.
+// ============================================================
+
+// A plain allocation freed whole.
+static void i2c_free_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
+}
+
+// An SPD EEPROM's 256 bytes.
+static void spd_life_save(void *self, checkpoint_t *cp) {
+    system_write_checkpoint_data(cp, ((gos_dimm_t *)self)->spd, GOS_SPD_SIZE);
+}
+static void spd_life_load(void *self, checkpoint_t *cp) {
+    system_read_checkpoint_data(cp, ((gos_dimm_t *)self)->spd, GOS_SPD_SIZE);
+}
+static const object_life_t spd_life = {.save = spd_life_save, .load = spd_life_load};
+static void *dimm_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    (void)cfg;
+    return calloc(1, sizeof(gos_dimm_t)); // the bus fills it in (gos_i2c_init)
+}
+static const object_build_ops_t dimm_build = {.construct = dimm_build_construct, .destroy = i2c_free_destroy};
+static const class_desc_t gos_spd_class = {
+    .build = &dimm_build,
+    .life = &spd_life,
+    .name = "spd_eeprom",
+    .doc = "A DIMM's serial presence detect EEPROM",
+};
+
+// The personality card's ID bytes and whether a card is fitted.
+static void perch_life_save(void *self, checkpoint_t *cp) {
+    gos_perch_t *p = self;
+    CP_FIELD(system_write_checkpoint_data, cp, p->rom);
+    CP_FIELD(system_write_checkpoint_data, cp, p->present);
+}
+static void perch_life_load(void *self, checkpoint_t *cp) {
+    gos_perch_t *p = self;
+    CP_FIELD(system_read_checkpoint_data, cp, p->rom);
+    CP_FIELD(system_read_checkpoint_data, cp, p->present);
+}
+static const object_life_t perch_life = {.save = perch_life_save, .load = perch_life_load};
+static void *perch_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    (void)cfg;
+    return calloc(1, sizeof(gos_perch_t));
+}
+static const object_build_ops_t perch_build = {.construct = perch_build_construct, .destroy = i2c_free_destroy};
+static const class_desc_t gos_perch_class = {
+    .build = &perch_build,
+    .life = &perch_life,
+    .name = "perch_eeprom",
+    .doc = "The personality card's ID EEPROM (Open Firmware's /perch)",
+};
+
+// The audio processor's registers.
+static void tda_life_save(void *self, checkpoint_t *cp) {
+    CP_FIELD(system_write_checkpoint_data, cp, ((gos_tda7433_t *)self)->reg);
+}
+static void tda_life_load(void *self, checkpoint_t *cp) {
+    CP_FIELD(system_read_checkpoint_data, cp, ((gos_tda7433_t *)self)->reg);
+}
+static const object_life_t tda_life = {.save = tda_life_save, .load = tda_life_load};
+static void *tda_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    (void)cfg;
+    return calloc(1, sizeof(gos_tda7433_t));
+}
+static const object_build_ops_t tda_build = {.construct = tda_build_construct, .destroy = i2c_free_destroy};
+static const class_desc_t gos_tda7433_class = {
+    .build = &tda_build,
+    .life = &tda_life,
+    .name = "tda7433",
+    .doc = "The TDA7433 audio processor between the codec and the speaker",
+};
+
+// The bus's byte pointer.
+static void i2c_life_save(void *self, checkpoint_t *cp) {
+    CP_FIELD(system_write_checkpoint_data, cp, ((gos_i2c_t *)self)->ptr);
+}
+static void i2c_life_load(void *self, checkpoint_t *cp) {
+    CP_FIELD(system_read_checkpoint_data, cp, ((gos_i2c_t *)self)->ptr);
+}
+
+// The devices on the bus: the three DIMMs' SPD EEPROMs, the PERCH card's
+// ID EEPROM and the audio processor.
+static void i2c_build_children(const void *params, struct object_emit *e) {
+    (void)params;
+    for (int k = 0; k < GOS_DIMMS; k++)
+        object_emit_entry(e, "spd", k, &gos_spd_class, NULL);
+    object_emit_child(e, "personality_id", &gos_perch_class, NULL);
+    object_emit_child(e, "audio_processor", &gos_tda7433_class, NULL);
+}
+
+// The bus over its devices, all at power-on; its block is the byte pointer.
+static void *i2c_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    gos_i2c_t *bus = calloc(1, sizeof *bus);
+    if (!bus)
+        return NULL;
+    for (int k = 0; k < GOS_DIMMS; k++)
+        bus->dimm[k] = machine_built_state(cfg, machine_indexed_entry(cfg, self, "spd", k));
+    bus->perch = machine_built_child(cfg, self, "personality_id");
+    bus->tda7433 = machine_built_child(cfg, self, "audio_processor");
+    gos_i2c_init(bus, cfg);
+    return bus;
+}
+// Cuda's I2C bus on Gossamer: the DIMMs' SPD EEPROMs, the personality card's
+// ID EEPROM and the audio processor.
+// The bus's class is the shared i2c_bus: its block is these operations'.
+static const object_life_t i2c_life = {.save = i2c_life_save, .load = i2c_life_load};
+const object_build_ops_t gos_i2c_build_ops = {
+    .children = i2c_build_children, .construct = i2c_build_construct, .destroy = i2c_free_destroy, .life = &i2c_life};

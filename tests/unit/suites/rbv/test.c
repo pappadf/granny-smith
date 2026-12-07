@@ -11,7 +11,7 @@
 //     "any enabled interrupt pending", IER bit 7 reading 0, and the
 //     VIA-spaced register aliases (Rv2IFR $1A03 / Rv2IER $1C13).
 //  2. The full ASC→RBV interrupt chain as wired on the IIci/IIsi:
-//     FIFO half-empty crossing → asc_set_irq_handler sink →
+//     FIFO half-empty crossing → the asc_irq line's receiver →
 //     rbv_set_snd_irq (RvIFR bit 4) → combined machine IRQ; reading the
 //     ASC's ascFifoInt clears the flags and releases the chain.
 
@@ -23,6 +23,7 @@
 #include "test_assert.h"
 #include "value.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -47,8 +48,12 @@
 static void (*s_cb)(void *, uint64_t);
 static void *s_cb_src;
 
-event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, event_callback_t callback, void *source, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_t data, uint64_t cycles, uint64_t ns,
+                                    bool periodic) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)periodic;
     (void)sch;
     (void)data;
@@ -58,7 +63,16 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, event_callback_t callback,
     s_cb_src = source;
     return NULL;
 }
-void remove_event(scheduler_t *sch, event_callback_t callback, void *source) {
+bool has_event(scheduler_t *sch, sched_event_t ev) {
+    (void)sch;
+    (void)ev;
+    return false;
+}
+void remove_event(scheduler_t *sch, sched_event_t ev_) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)sch;
     (void)callback;
     (void)source;
@@ -68,13 +82,13 @@ void scheduler_forget_source(scheduler_t *sch, void *source) {
     (void)sch;
     (void)source;
 }
-void scheduler_new_event_type(scheduler_t *sch, const char *source_name, void *source, const char *event_name,
-                              event_callback_t callback) {
+sched_event_t scheduler_new_event_type(scheduler_t *sch, void *source, const char *event_name,
+                                       event_callback_t callback) {
     (void)sch;
-    (void)source_name;
     (void)source;
     (void)event_name;
     (void)callback;
+    return stub_event_type(source, event_name, callback);
 }
 
 static void tick(int n) {
@@ -149,11 +163,6 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
     (void)iface;
     (void)device;
 }
-void memory_map_remove(memory_map_t *mem, uint32_t addr, void *device) {
-    (void)mem;
-    (void)addr;
-    (void)device;
-}
 
 // ============================================================================
 // Harness
@@ -188,7 +197,7 @@ static void fresh_rbv(void) {
     g_irq_state = false;
     g_rbv = rbv_init(RBV_VARIANT_IICI, 6);
     ASSERT_TRUE(g_rbv != NULL);
-    rbv_set_irq_callback(g_rbv, machine_irq, NULL);
+    line_connect(rbv_irq(g_rbv), machine_irq, NULL, NULL);
 }
 
 // ============================================================================
@@ -260,7 +269,7 @@ TEST(test_asc_to_rbv_chain) {
     s_cb = NULL;
     asc_t *asc = asc_init((scheduler_t *)0x1);
     ASSERT_TRUE(asc != NULL);
-    asc_set_irq_handler(asc, asc_to_rbv, g_rbv);
+    line_connect(asc_irq(asc), asc_to_rbv, g_rbv, NULL);
 
     // FIFO mode; fill channel A to the half threshold
     asc_reg_port.write(asc, R_MODE, 1);

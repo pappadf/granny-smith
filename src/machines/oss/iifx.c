@@ -5,18 +5,17 @@
 // Macintosh IIfx machine implementation.
 
 #include "appletalk.h"
-#include "config_seed.h"
 #include "m68k_board.h"
 #include "m68k_board_overlay.h"
-#include "mac_host_io.h"
 #include "machine.h"
 #include "machine_build.h"
-#include "machine_teardown.h"
 #include "slot_tables.h"
+#include "sound_surface.h"
 #include "system_internal.h"
 
 #include "adb.h"
 #include "asc.h"
+#include "card_slots.h"
 #include "checkpoint.h"
 #include "checkpoint_machine.h"
 #include "cpu.h"
@@ -56,8 +55,12 @@ LOG_USE_CATEGORY_NAME("board");
 
 #define IIFX_ROM_START 0x40000000UL
 #define IIFX_ROM_END   0x50000000UL
-#define IIFX_IO_BASE   0x50000000UL
-#define IIFX_IO_SIZE   0x10000000UL
+
+// The FMC's ROM-invert test window (iifx_apply_fmc_rom_invert)
+#define IIFX_FMC_INVERT_BASE 0x40008000u
+#define IIFX_FMC_INVERT_SIZE 0x00008000u
+#define IIFX_IO_BASE         0x50000000UL
+#define IIFX_IO_SIZE         0x10000000UL
 
 // IIfx I/O devices mirror through the canonical 0x50Fxxxxx island.
 #define IIFX_IO_MIRROR 0x0003ffffUL
@@ -167,14 +170,40 @@ LOG_USE_CATEGORY_NAME("board");
     (SCSIDMA_DMAEN | SCSIDMA_INTREN | SCSIDMA_TIMEEN | SCSIDMA_HSKEN | SCSIDMA_TEST | SCSIDMA_ID_MASK | SCSIDMA_ARBEN)
 
 // Per-machine IIfx runtime state.
+// The SCSI DMA wrapper around the 5380 (machine.scsi_dma): its address
+// counter, FIFO, watchdog and latches.
+typedef struct iifx_scsi_dma {
+    uint32_t ctrl;
+    uint32_t count;
+    uint32_t addr; // internal DMA Address Counter
+    uint32_t addr_latch; // $100 CPU latch
+    bool prev_mr_dma; // last-observed MR_DMA, for edge detect
+    uint32_t watchdog_reload;
+    uint32_t fifo_word;
+    bool fifo_valid[4];
+    unsigned fifo_count;
+    bool active;
+    bool done_latch;
+    bool bus_error_latch;
+    bool watchdog_irq_latch;
+    bool wonarb_latch;
+    bool tri_state_test;
+    bool fifo_loopback_test;
+} iifx_scsi_dma_t;
+
 typedef struct iifx_state {
-    struct asc *asc; // (the floppy and the adb, driven via SWIM IOP slot 3, are cfg->'s)
+    // Typed pointers to the machine's devices (machine_build.h): the 68k
+    // core, the 5380's bus, the SWIM, the sound block, the OSS (the board's
+    // child) and the two IOPs -- the SWIM IOP services the ADB
+    m68k_core_t core;
+    scsi_t *scsi;
+    floppy_t *floppy;
+    struct asc *asc;
     oss_t *oss;
     iop_t *scc_iop;
     iop_t *swim_iop;
 
     m68k_board_overlay_t overlay; // ROM at $00000000 until the first ROM-window access
-    mmu_state_t *mmu;
 
     // OSS-extension R/W backing store covering $50F1C000-$50F1FFFF
     // (16 KB).  Populated/probed by the IIfx ROM during POST.
@@ -192,6 +221,7 @@ typedef struct iifx_state {
     bool fmc_rom_invert; // current state of the FMC's invert flip-flop
     uint8_t *fmc_inverted_rom; // pre-computed ~ROM image; lazy-alloc'd in iifx_apply_fmc_rom_invert
     bool fmc_prev_bit3; // last observed OSS_ROM_CTRL bit 3 (for edge detection)
+    bool fmc_invert_spent; // the test mode has run its course since the last power-on
 
     // ── IIfx SCSI DMA controller state (Apple 343S0064-A spec) ──────
     //
@@ -259,41 +289,25 @@ typedef struct iifx_state {
     //   with no CDB inspection.  The temporary shim the audit
     //   spawned was verified inert and removed; see the note above
     //   iifx_scsidma_pump().
-    uint32_t scsi_dma_ctrl;
-    uint32_t scsi_dma_count;
-    uint32_t scsi_dma_addr; // internal DMA Address Counter
-    uint32_t scsi_dma_addr_latch; // $100 CPU latch
-    bool scsi_dma_prev_mr_dma; // last-observed MR_DMA, for edge detect
-    uint32_t scsi_dma_watchdog_reload;
-    uint32_t scsi_dma_fifo_word;
-    bool scsi_dma_fifo_valid[4];
-    unsigned scsi_dma_fifo_count;
-    bool scsi_dma_active;
-    bool scsi_dma_done_latch;
-    bool scsi_dma_bus_error_latch;
-    bool scsi_dma_watchdog_irq_latch;
-    bool scsi_dma_wonarb_latch;
-    bool scsi_dma_tri_state_test;
-    bool scsi_dma_fifo_loopback_test;
+    struct iifx_scsi_dma *dma; // the SCSI DMA wrapper (machine.scsi_dma), its own object
 
     memory_interface_t io_interface;
     board_io_t iifx_io; // device context for the shared board_io engine
 
     config_t *cfg; // the machine the board is (its lifecycle's way back)
-    struct object *board_object, *scsi_dma_object; // machine.board, machine.scsi_dma
+    struct object *board_object; // machine.board
 } iifx_state_t;
 
-// Returns the IIfx state for a config.
-static inline iifx_state_t *iifx_st(config_t *cfg) {
-    return (iifx_state_t *)cfg->machine_context;
+// The machine's board (machine.board), for what is handed the machine -- the
+// island's handler rows; NULL before it is built.
+static iifx_state_t *iifx_board_of(config_t *cfg) {
+    return machine_built_child(cfg, machine_object(), "board");
 }
 
 // Forward declarations for profile callbacks.
-static void iifx_teardown(config_t *cfg);
-static void iifx_bus_reset(config_t *cfg);
-static void iifx_memory_layout_init(config_t *cfg);
-static void iifx_nubus_slot_irq(config_t *cfg, int slot, bool active);
-static void iifx_trigger_vbl(config_t *cfg);
+static void iifx_memory_layout_init(iifx_state_t *st, struct nubus_decode *slots);
+static void iifx_nubus_slot_irq(void *board, int slot, bool active);
+static void iifx_vbl(void *rx, uint32_t word);
 
 // Repoints the page-table entries for $40008000-$4000FFFF to either
 // the ROM image or a pre-computed bitwise-inverted ROM image,
@@ -329,9 +343,11 @@ static void iifx_trigger_vbl(config_t *cfg);
 //
 // ── MODEL ──────────────────────────────────────────────────────────
 //
-// State:  fmc_rom_invert  (bool, initially false at reset)
-// Toggle: each time OSS_ROM_CTRL bit 3 transitions 0→1, flip
-//         fmc_rom_invert.
+// State:  fmc_rom_invert, fmc_invert_spent  (both false at power-on)
+// Set:    the first 0→1 transition of OSS_ROM_CTRL bit 3 since power-on
+//         sets fmc_rom_invert.
+// Clear:  the next write with bit 3 clear clears it and sets
+//         fmc_invert_spent: no later transition sets it again.
 // Effect: when fmc_rom_invert is true, reads from
 //         $40008000-$4000FFFF (32 KB ROM-mirror page 1) return the
 //         BITWISE COMPLEMENT of the corresponding ROM bytes.
@@ -339,28 +355,33 @@ static void iifx_trigger_vbl(config_t *cfg);
 //
 // ── WALK-THROUGH FOR PHASE $90 ─────────────────────────────────────
 //
-//   $40802E50 (init): write $0D, bit 3 = 1.  Edge 0→1 → toggle.
+//   $40802E50 (init): write $0D, bit 3 = 1.  First edge 0→1 → set.
 //                     invert = true.  A3 reads = ~ROM.
 //   Loop 2:           A3 = ~ROM, NOT = ROM, write to A2.  RAM = ROM.
-//   $40842F04 BCLR:   bit 3 = 0.  NO toggle.  invert still true.
+//   $40842F04 BCLR:   bit 3 = 0.  Clear: invert = false, spent.
 //   Loop 3:           reads A2 = RAM = ROM.  No state change.
-//   $40842F2E BSET:   bit 3 = 1.  Edge 0→1 → toggle.  invert = false.
+//   $40842F2E BSET:   bit 3 = 1.  Spent: invert stays false.
 //                     A3 reads = ROM (normal).
 //   Loop 4:           A3 = ROM, A2 = RAM = ROM.  EQUAL.  PASS ✓
 //   Loop 5:           A3 = ROM, NOT = NOT(ROM), write to A2.
 //                     RAM = NOT(ROM).
-//   $40842F62 BCLR:   bit 3 = 0.  NO toggle.  invert still false.
+//   $40842F62 BCLR:   bit 3 = 0.  invert still false.
 //   Loop 6:           A3 = ROM, NOT(A3) = NOT(ROM), A2 = RAM
 //                     = NOT(ROM).  EQUAL.  PASS ✓
-//   $40842F96 BSET:   cleanup; toggle → invert = true again.
+//   $40842F96 BSET:   cleanup; invert stays false.
 //
-// Both comparisons hold.  D6 = 0.  Phase $90 succeeds.
+// Both comparisons hold.  D6 = 0.  Phase $90 succeeds, and the mirror
+// reads plain ROM from then on -- which A/UX, mapping the ROM through this
+// mirror, depends on.  (The earlier model toggled on every rising edge,
+// which left the invert on after the cleanup BSET; translated reads saw
+// plain ROM only because the PMMU kept a private copy of the ROM, which
+// is gone: the PMMU reads the page table.)
 //
 // ── CONSTRAINT (why this can't be observed except in the test) ─────
 //
 // The boot writes $0D to OSS_ROM_CTRL at $40802E50 very early in
-// POST init (bit 3 = 1 → first toggle, invert becomes true).
-// From that point, reads at $40008000-$4000FFFF return ~ROM.
+// POST init (bit 3 = 1 → invert becomes true).  From that point until
+// phase $90's first BCLR, reads at $40008000-$4000FFFF return ~ROM.
 //
 // This region is ROM-mirror page 1 (= ROM bytes at file offset
 // $8000-$FFFF).  The boot's instruction fetches happen at
@@ -371,21 +392,19 @@ static void iifx_trigger_vbl(config_t *cfg);
 //
 // ── PHYSICAL HYPOTHESIS (why Apple built it this way) ──────────────
 //
-// Likely an FMC manufacturing/diagnostic feature: a flip-flop on
-// the bit-3 line, toggled on the rising edge, drives a bank of
-// XOR gates between the ROM data path and the CPU data bus for
-// the $40008000-$4000FFFF window.  Apple's ROM POST then runs
-// phase $90 once per boot as a self-check that the FMC's flip-
-// flop and inverter logic are functional.
+// Likely an FMC manufacturing/diagnostic feature: a latch on the bit-3
+// line drives a bank of XOR gates between the ROM data path and the CPU
+// data bus for the $40008000-$4000FFFF window.  Apple's ROM POST then
+// runs phase $90 once per boot as a self-check that the FMC's latch and
+// inverter logic are functional.
 //
-// Used by the phase-$90 invert mechanism (toggled on each 0→1
-// transition of OSS_ROM_CTRL bit 3 in `iifx_oss_control()`).
-static void iifx_apply_fmc_rom_invert(config_t *cfg, bool enable) {
-    iifx_state_t *st = iifx_st(cfg);
+// Used by the phase-$90 invert mechanism (`iifx_oss_control()`).
+static void iifx_apply_fmc_rom_invert(iifx_state_t *st, bool enable) {
+    config_t *cfg = st->cfg;
     uint32_t rom_size = cfg->machine->rom_size;
     if (rom_size == 0)
         return;
-    uint8_t *rom_data = ram_native_pointer(cfg->memory_map, cfg->ram_size);
+    uint8_t *rom_data = ram_native_pointer(cfg->memory_map, memory_ram_size(cfg->memory_map));
     if (!st->fmc_inverted_rom) {
         st->fmc_inverted_rom = malloc(rom_size);
         if (!st->fmc_inverted_rom) {
@@ -404,39 +423,33 @@ static void iifx_apply_fmc_rom_invert(config_t *cfg, bool enable) {
         for (uint32_t i = 0; i < rom_size; i++)
             st->fmc_inverted_rom[i] = (uint8_t)~rom_data[i];
     }
-    uint8_t *src = enable ? st->fmc_inverted_rom : rom_data;
-    // Pages $40008000-$4000FFFF (8 pages × 4 KB = 32 KB) get repointed.
-    uint32_t start_page = 0x40008000u >> MEM_PAGE_SHIFT;
-    uint32_t end_page = 0x40010000u >> MEM_PAGE_SHIFT;
-    for (uint32_t p = start_page; p < end_page; p++) {
-        uint32_t guest = p << MEM_PAGE_SHIFT;
-        uint8_t *host_ptr = src + ((guest - 0x40000000u) % rom_size);
-        page_fill_68k(p, host_ptr, false);
-    }
+    (void)enable; // the flag is the caller's; the overlay's claim reads it (iifx_fmc_image)
+    // Pages $40008000-$4000FFFF (8 pages × 4 KB = 32 KB) decode afresh.
+    memory_decode_changed(cfg->memory_map, IIFX_FMC_INVERT_BASE, IIFX_FMC_INVERT_SIZE);
 }
 
-// RAM back at zero once the overlay drops: the same wrapped RAM mapping
-// iifx_memory_layout_init installs (identical to a linear one while
-// rom_size <= ram_size, but keep the two expressions in lock-step).
-//
-// The overlay itself is the shared trip-wire (m68k_board_overlay.h): while
-// armed the $40000000 ROM window sits on its trigger device, so the first
-// genuine ROM access clears the overlay (real OSS behaviour); once cleared
-// the whole window becomes host-backed read-only pages (the ROM image
-// mirrored every rom_size) so the SoA fast path serves ROM fetches.  Leaving
-// the device in place taxed EVERY ROM access with a per-byte function-call
-// dispatch, and Mac OS runs QuickDraw out of ROM: measured on Marathon
-// gameplay, 45% of all accesses were ROM-bound slow-path, costing ~3.6x
-// whole-machine throughput vs the IIcx.  RESET re-arms the trap.  The FMC
-// ROM-invert POST window ($40008000-$4000FFFF) re-points its 8 pages after
-// the drop through page_fill_68k.
-static void iifx_overlay_map_ram(config_t *cfg) {
-    uint32_t rom_pages = cfg->machine->rom_size >> MEM_PAGE_SHIFT;
-    uint32_t ram_pages = cfg->ram_size >> MEM_PAGE_SHIFT;
-    uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
-    for (uint32_t p = 0; p < rom_pages && p < g_page_count; p++)
-        page_fill_68k(p, ram_base + ((p % ram_pages) << MEM_PAGE_SHIFT), true);
+// The dropped ROM aperture's image for one page (m68k_board_overlay_t's
+// aperture_image): the inverted copy over the FMC test window while the
+// invert is on, else the ROM itself.
+static uint8_t *iifx_fmc_image(void *owner, uint32_t page) {
+    iifx_state_t *st = owner;
+    uint32_t a = page << MEM_PAGE_SHIFT;
+    if (st->fmc_rom_invert && st->fmc_inverted_rom && a - IIFX_FMC_INVERT_BASE < IIFX_FMC_INVERT_SIZE)
+        return st->fmc_inverted_rom;
+    return NULL;
 }
+
+// The overlay itself is the shared trip-wire (m68k_board_overlay.h): while
+// armed the $40000000 ROM window is its trigger device, so the first genuine
+// ROM access clears the overlay (real OSS behaviour); once cleared the whole
+// window is host-backed read-only pages (the ROM image mirrored every
+// rom_size) so the SoA fast path serves ROM fetches.  Leaving the device in
+// place taxed EVERY ROM access with a per-byte function-call dispatch, and
+// Mac OS runs QuickDraw out of ROM: measured on Marathon gameplay, 45% of all
+// accesses were ROM-bound slow-path, costing ~3.6x whole-machine throughput
+// vs the IIcx.  RESET re-arms the trap.  The FMC ROM-invert POST window
+// ($40008000-$4000FFFF) shows the inverted image through the same claim
+// (iifx_fmc_image).
 
 // ============================================================================
 // IIfx SCSI DMA controller — Apple 343S0064-A spec-compliant model
@@ -506,8 +519,8 @@ static void iifx_overlay_map_ram(config_t *cfg) {
 // value stored there is a physical address.
 
 // Forward declarations.
-static void iifx_scsidma_pump(config_t *cfg);
-static void iifx_scsidma_update_int(config_t *cfg);
+static void iifx_scsidma_pump(iifx_state_t *st);
+static void iifx_scsidma_update_int(iifx_state_t *st);
 
 // (Removed: the A/UX "kernel-credit shim".  It decoded the SCSI READ/WRITE
 // CDB LBA — which the real 343S0064-A DMA engine cannot see — to add a credit
@@ -531,16 +544,16 @@ static void iifx_scsidma_update_int(config_t *cfg);
 // address here — no CDB inspection needed.
 static inline void iifx_scsidma_observe_mr_dma(iifx_state_t *st, scsi_t *scsi) {
     bool now = scsi_get_mr_dma(scsi);
-    if (now && !st->scsi_dma_prev_mr_dma && (st->scsi_dma_ctrl & SCSIDMA_DMAEN))
-        st->scsi_dma_addr = st->scsi_dma_addr_latch;
-    st->scsi_dma_prev_mr_dma = now;
+    if (now && !st->dma->prev_mr_dma && (st->dma->ctrl & SCSIDMA_DMAEN))
+        st->dma->addr = st->dma->addr_latch;
+    st->dma->prev_mr_dma = now;
 }
 
 // ── FIFO state (spec §13) ──────────────────────────────────────────
 static void scsidma_fifo_clear(iifx_state_t *st) {
-    st->scsi_dma_fifo_count = 0;
+    st->dma->fifo_count = 0;
     for (int i = 0; i < 4; i++)
-        st->scsi_dma_fifo_valid[i] = false;
+        st->dma->fifo_valid[i] = false;
 }
 
 // ── Reset & completion ────────────────────────────────────────────
@@ -550,55 +563,52 @@ static void scsidma_fifo_clear(iifx_state_t *st) {
 // engine state — the kernel's reset path issues this before re-arming
 // from scratch, and not clearing the engine state would leave a
 // stale active flag and FIFO content.
-static void iifx_scsidma_reset_chip_only(config_t *cfg) {
-    iifx_state_t *st = iifx_st(cfg);
-    st->scsi_dma_active = false;
-    st->scsi_dma_done_latch = false;
-    st->scsi_dma_bus_error_latch = false;
+static void iifx_scsidma_reset_chip_only(iifx_state_t *st) {
+    st->dma->active = false;
+    st->dma->done_latch = false;
+    st->dma->bus_error_latch = false;
     scsidma_fifo_clear(st);
 }
 
 // The SCSI DMA wrapper as construction leaves it: no transfer, no latches,
 // every register zero.  A power cycle's half (iifx_power_on).
-static void iifx_scsidma_power_on(config_t *cfg) {
-    iifx_state_t *st = iifx_st(cfg);
-    iifx_scsidma_reset_chip_only(cfg);
-    st->scsi_dma_ctrl = 0;
-    st->scsi_dma_count = 0;
-    st->scsi_dma_addr = 0;
-    st->scsi_dma_addr_latch = 0;
-    st->scsi_dma_prev_mr_dma = false;
-    st->scsi_dma_watchdog_reload = 0;
-    st->scsi_dma_watchdog_irq_latch = false;
-    st->scsi_dma_wonarb_latch = false;
-    st->scsi_dma_tri_state_test = false;
-    st->scsi_dma_fifo_loopback_test = false;
-    iifx_scsidma_update_int(cfg);
+static void iifx_scsidma_power_on(iifx_state_t *st) {
+    iifx_scsidma_reset_chip_only(st);
+    st->dma->ctrl = 0;
+    st->dma->count = 0;
+    st->dma->addr = 0;
+    st->dma->addr_latch = 0;
+    st->dma->prev_mr_dma = false;
+    st->dma->watchdog_reload = 0;
+    st->dma->watchdog_irq_latch = false;
+    st->dma->wonarb_latch = false;
+    st->dma->tri_state_test = false;
+    st->dma->fifo_loopback_test = false;
+    iifx_scsidma_update_int(st);
 }
 
 // Successful Apple DMA completion (spec §17).
-static void iifx_scsidma_finish_success(config_t *cfg) {
-    iifx_state_t *st = iifx_st(cfg);
-    st->scsi_dma_active = false;
-    st->scsi_dma_done_latch = true;
-    scsi_signal_eop(cfg->scsi);
-    iifx_scsidma_update_int(cfg);
+static void iifx_scsidma_finish_success(iifx_state_t *st) {
+    st->dma->active = false;
+    st->dma->done_latch = true;
+    scsi_signal_eop(st->scsi);
+    iifx_scsidma_update_int(st);
 }
 
 // ── $080 read composition (spec §4.1) ─────────────────────────────
 // Compose the read-side value of $080 from the sticky writable bits
 // plus the read-only status latches and live status bits.
 static uint32_t iifx_scsidma_read_ctrl_status(const iifx_state_t *st, scsi_t *scsi) {
-    uint32_t v = st->scsi_dma_ctrl & SCSIDMA_CTRL_WRITABLE;
-    if (st->scsi_dma_fifo_count != 0)
+    uint32_t v = st->dma->ctrl & SCSIDMA_CTRL_WRITABLE;
+    if (st->dma->fifo_count != 0)
         v |= SCSIDMA_FIFONE;
-    if (st->scsi_dma_done_latch || scsi_get_irq_active(scsi))
+    if (st->dma->done_latch || scsi_get_irq_active(scsi))
         v |= SCSIDMA_SCSIP;
-    if (st->scsi_dma_watchdog_irq_latch)
+    if (st->dma->watchdog_irq_latch)
         v |= SCSIDMA_TIMEP;
-    if (st->scsi_dma_bus_error_latch)
+    if (st->dma->bus_error_latch)
         v |= SCSIDMA_DMABERR;
-    if (st->scsi_dma_wonarb_latch)
+    if (st->dma->wonarb_latch)
         v |= SCSIDMA_WONARB;
     return v;
 }
@@ -607,23 +617,22 @@ static uint32_t iifx_scsidma_read_ctrl_status(const iifx_state_t *st, scsi_t *sc
 // Store writable bits; if bit 4 strobed, reset embedded 53C80 only;
 // if DMAEN cleared, abort active DMA; if ARBEN cleared, clear
 // WONARB latch.
-static void iifx_scsidma_write_ctrl(config_t *cfg, uint32_t data) {
-    iifx_state_t *st = iifx_st(cfg);
-    uint32_t prev = st->scsi_dma_ctrl;
+static void iifx_scsidma_write_ctrl(iifx_state_t *st, uint32_t data) {
+    uint32_t prev = st->dma->ctrl;
 
     if (data & SCSIDMA_RESET)
-        iifx_scsidma_reset_chip_only(cfg);
+        iifx_scsidma_reset_chip_only(st);
 
-    st->scsi_dma_ctrl = data & SCSIDMA_CTRL_WRITABLE;
-    st->scsi_dma_fifo_loopback_test = (st->scsi_dma_ctrl & SCSIDMA_TEST) != 0;
+    st->dma->ctrl = data & SCSIDMA_CTRL_WRITABLE;
+    st->dma->fifo_loopback_test = (st->dma->ctrl & SCSIDMA_TEST) != 0;
 
-    if (!(st->scsi_dma_ctrl & SCSIDMA_DMAEN)) {
-        st->scsi_dma_active = false;
-        st->scsi_dma_done_latch = false;
-        st->scsi_dma_bus_error_latch = false;
+    if (!(st->dma->ctrl & SCSIDMA_DMAEN)) {
+        st->dma->active = false;
+        st->dma->done_latch = false;
+        st->dma->bus_error_latch = false;
     }
-    if (!(st->scsi_dma_ctrl & SCSIDMA_ARBEN))
-        st->scsi_dma_wonarb_latch = false;
+    if (!(st->dma->ctrl & SCSIDMA_ARBEN))
+        st->dma->wonarb_latch = false;
 
     // Auto-arbitration model (spec §21): the embedded 53C80 already
     // handles bus-free / BSY / ID-assertion mechanics under software
@@ -631,21 +640,21 @@ static void iifx_scsidma_write_ctrl(config_t *cfg, uint32_t data) {
     // immediately — this matches the kernel's expectation of
     // "ARBEN=1 -> WONARB will be true on next read" without requiring
     // a separate state machine.
-    if (st->scsi_dma_ctrl & SCSIDMA_ARBEN)
-        st->scsi_dma_wonarb_latch = true;
+    if (st->dma->ctrl & SCSIDMA_ARBEN)
+        st->dma->wonarb_latch = true;
 
     // INTREN rising edge with chip /IRQ already asserted: the wrapper's
     // IRQ output is level-sensitive through the enable gate. If the
     // chip /IRQ is high when the gate transitions 0->1, propagate.
     // (A/UX arms SDMA with INTREN=0, waits for chip EOP, then enables
     //  INTREN once the request is fully recorded.)
-    bool intren_rising = !(prev & SCSIDMA_INTREN) && (st->scsi_dma_ctrl & SCSIDMA_INTREN);
-    bool timeen_rising = !(prev & SCSIDMA_TIMEEN) && (st->scsi_dma_ctrl & SCSIDMA_TIMEEN);
+    bool intren_rising = !(prev & SCSIDMA_INTREN) && (st->dma->ctrl & SCSIDMA_INTREN);
+    bool timeen_rising = !(prev & SCSIDMA_TIMEEN) && (st->dma->ctrl & SCSIDMA_TIMEEN);
     (void)intren_rising;
     (void)timeen_rising;
 
-    iifx_scsidma_update_int(cfg);
-    iifx_scsidma_pump(cfg);
+    iifx_scsidma_update_int(st);
+    iifx_scsidma_pump(st);
 }
 
 // ── IRQ aggregation (spec §20, A/UX-compatible) ───────────────────
@@ -670,14 +679,11 @@ static void iifx_scsidma_write_ctrl(config_t *cfg, uint32_t data) {
 // pre-rewrite heuristic model already did; the latches give the spec
 // model its register-visible behaviour without driving a redundant
 // IRQ source.
-static void iifx_scsidma_update_int(config_t *cfg) {
-    iifx_state_t *st = iifx_st(cfg);
-    bool scsi_side = scsi_get_irq_active(cfg->scsi);
-    bool wd_side = st->scsi_dma_watchdog_irq_latch;
-    bool asserted =
-        ((st->scsi_dma_ctrl & SCSIDMA_INTREN) && scsi_side) || ((st->scsi_dma_ctrl & SCSIDMA_TIMEEN) && wd_side);
-    if (st->oss)
-        oss_set_source(st->oss, IIFX_OSS_SCSI, asserted);
+static void iifx_scsidma_update_int(iifx_state_t *st) {
+    bool scsi_side = scsi_get_irq_active(st->scsi);
+    bool wd_side = st->dma->watchdog_irq_latch;
+    bool asserted = ((st->dma->ctrl & SCSIDMA_INTREN) && scsi_side) || ((st->dma->ctrl & SCSIDMA_TIMEEN) && wd_side);
+    oss_set_source(st->oss, IIFX_OSS_SCSI, asserted);
 }
 
 // ── Register access ───────────────────────────────────────────────
@@ -685,43 +691,42 @@ static void iifx_scsidma_update_int(config_t *cfg) {
 // Reads one SCSI DMA register byte. Offsets $000..$070 forward to
 // the embedded 53C80; $080..$1FF are wrapper-local.  An inspection (`peek`)
 // reads the same value and clears no latch.
-static uint8_t iifx_scsidma_read_uint8(config_t *cfg, uint32_t offset, bool peek) {
-    iifx_state_t *st = iifx_st(cfg);
+static uint8_t iifx_scsidma_read_uint8(iifx_state_t *st, uint32_t offset, bool peek) {
     uint32_t off = offset & 0x1fff;
 
     if (off < 0x80) {
-        uint8_t v = ncr5380_reg_read(cfg->scsi, off >> 4, peek);
+        uint8_t v = ncr5380_reg_read(st->scsi, off >> 4, peek);
         // Reading $070 clears the 53C80 IRQ latch (spec §6.4 / §20).
         // Re-evaluate the wrapper's gated /INT output.
         if ((off & 0xf0) == 0x70 && !peek)
-            iifx_scsidma_update_int(cfg);
+            iifx_scsidma_update_int(st);
         return v;
     }
     if (off >= SCSIDMA_DCTRL && off < SCSIDMA_DCTRL + 4) {
-        uint32_t v = iifx_scsidma_read_ctrl_status(st, cfg->scsi);
+        uint32_t v = iifx_scsidma_read_ctrl_status(st, st->scsi);
         return be_lane8(v, off);
     }
     if (off >= SCSIDMA_DCNT && off < SCSIDMA_DCNT + 4)
-        return be_lane8(st->scsi_dma_count, off);
+        return be_lane8(st->dma->count, off);
     if (off >= SCSIDMA_DADDR && off < SCSIDMA_DADDR + 4)
-        return be_lane8(st->scsi_dma_addr, off);
+        return be_lane8(st->dma->addr, off);
     if (off >= SCSIDMA_DTIME && off < SCSIDMA_DTIME + 4) {
         // Reading $140 clears the watchdog IRQ latch (spec §19.3).
-        uint8_t v = be_lane8(st->scsi_dma_watchdog_reload, off);
-        if ((off & 3) == 3 && st->scsi_dma_watchdog_irq_latch && !peek) {
-            st->scsi_dma_watchdog_irq_latch = false;
-            iifx_scsidma_update_int(cfg);
+        uint8_t v = be_lane8(st->dma->watchdog_reload, off);
+        if ((off & 3) == 3 && st->dma->watchdog_irq_latch && !peek) {
+            st->dma->watchdog_irq_latch = false;
+            iifx_scsidma_update_int(st);
         }
         return v;
     }
     if (off >= SCSIDMA_FIFO && off < SCSIDMA_FIFO + 4)
-        return be_lane8(st->scsi_dma_fifo_word, off);
+        return be_lane8(st->dma->fifo_word, off);
     return 0;
 }
 
 // Writes one SCSI DMA register byte.
-static void iifx_scsidma_write_uint8(config_t *cfg, uint32_t offset, uint8_t value) {
-    iifx_state_t *st = iifx_st(cfg);
+static void iifx_scsidma_write_uint8(iifx_state_t *st, uint32_t offset, uint8_t value) {
+    config_t *cfg = st->cfg;
     uint32_t off = offset & 0x1fff;
 
     // Per-register PC trace for the SCSI-DMA discriminator investigation.
@@ -738,17 +743,17 @@ static void iifx_scsidma_write_uint8(config_t *cfg, uint32_t offset, uint8_t val
         unsigned long long ic = (unsigned long long)cpu_instr_count();
         if (off == 0x020 || off == 0x050 || off == 0x070) {
             LOG(9, "REG W i=%llu $%03x = $%02x  pc=$%08x  ctrl=$%08x cur=$%08x", ic, off, value, cpu_get_pc(cfg->cpu),
-                st->scsi_dma_ctrl, st->scsi_dma_addr);
+                st->dma->ctrl, st->dma->addr);
         } else if ((off & 0xff0) == SCSIDMA_DCTRL && (off & 3) == 3) {
-            uint32_t composed = st->scsi_dma_ctrl;
+            uint32_t composed = st->dma->ctrl;
             be_lane8_set(&composed, off, value);
             LOG(9, "REG W i=%llu $080 = $%08x  pc=$%08x", ic, composed, cpu_get_pc(cfg->cpu));
         } else if ((off & 0xff0) == SCSIDMA_DCNT && (off & 3) == 3) {
-            uint32_t composed = st->scsi_dma_count;
+            uint32_t composed = st->dma->count;
             be_lane8_set(&composed, off, value);
             LOG(9, "REG W i=%llu $0c0 = $%08x  pc=$%08x", ic, composed, cpu_get_pc(cfg->cpu));
         } else if ((off & 0xff0) == SCSIDMA_DADDR && (off & 3) == 3) {
-            uint32_t composed = st->scsi_dma_addr_latch;
+            uint32_t composed = st->dma->addr_latch;
             be_lane8_set(&composed, off, value);
             LOG(9, "REG W i=%llu $100 = $%08x  pc=$%08x", ic, composed, cpu_get_pc(cfg->cpu));
         }
@@ -762,13 +767,13 @@ static void iifx_scsidma_write_uint8(config_t *cfg, uint32_t offset, uint8_t val
         // leading $00 byte). 5380 decodes (addr >> 4) & 7, so $00..$0F
         // all map to ODR; MOVE.L (A2)+,(scsi_data) decomposes into
         // four byte writes at offsets 0..3.
-        if (off < 0x10 && (st->scsi_dma_ctrl & SCSIDMA_HSKEN)) {
-            scsi_hsken_data_out_byte(cfg->scsi, value);
+        if (off < 0x10 && (st->dma->ctrl & SCSIDMA_HSKEN)) {
+            scsi_hsken_data_out_byte(st->scsi, value);
             return;
         }
         // Track $010 bit 6 (TRI_STATE_TEST, spec §3.2 / §7.2).
         if ((off & 0xf0) == 0x10)
-            st->scsi_dma_tri_state_test = (value & 0x40) != 0;
+            st->dma->tri_state_test = (value & 0x40) != 0;
         // MR_DMA edge-load (ERS §6.5.1 / §6.7.2.3) MUST happen BEFORE
         // the write reaches scsi.c.  Reason: scsi.c's write_mr fires
         // a DRQ callback (via scsi_update_drq) when MR_DMA goes 0→1,
@@ -778,27 +783,27 @@ static void iifx_scsidma_write_uint8(config_t *cfg, uint32_t offset, uint8_t val
         // the previous arm.  Predict the new MR_DMA value from the
         // write target + value before forwarding.
         if ((off & 0xf0) == 0x20) {
-            bool prev = scsi_get_mr_dma(cfg->scsi);
+            bool prev = scsi_get_mr_dma(st->scsi);
             bool now = (value & 0x02) != 0;
-            if (now && !prev && (st->scsi_dma_ctrl & SCSIDMA_DMAEN))
-                st->scsi_dma_addr = st->scsi_dma_addr_latch;
-            st->scsi_dma_prev_mr_dma = now;
+            if (now && !prev && (st->dma->ctrl & SCSIDMA_DMAEN))
+                st->dma->addr = st->dma->addr_latch;
+            st->dma->prev_mr_dma = now;
         }
-        ncr5380_reg_write(cfg->scsi, off >> 4, value);
+        ncr5380_reg_write(st->scsi, off >> 4, value);
         // Writing $050 / $070 (Start DMA Send / Initiator Receive)
         // arms the chip's DMA mode; if Apple bus-master DMA is also
         // enabled, mark the engine active so the pump can run.
-        if (((off & 0xf0) == 0x50 || (off & 0xf0) == 0x70) && (st->scsi_dma_ctrl & SCSIDMA_DMAEN))
-            st->scsi_dma_active = true;
+        if (((off & 0xf0) == 0x50 || (off & 0xf0) == 0x70) && (st->dma->ctrl & SCSIDMA_DMAEN))
+            st->dma->active = true;
         // Re-sample MR_DMA for non-MR writes (e.g. RESET via $010
         // can clear MR_DMA chip-side).
         if ((off & 0xf0) != 0x20)
-            iifx_scsidma_observe_mr_dma(st, cfg->scsi);
+            iifx_scsidma_observe_mr_dma(st, st->scsi);
         // Re-evaluate /INT (reset bit may have raised chip IRQ;
         // mode/start writes can also change chip state) and pump
         // any pending bytes.
-        iifx_scsidma_update_int(cfg);
-        iifx_scsidma_pump(cfg);
+        iifx_scsidma_update_int(st);
+        iifx_scsidma_pump(st);
         return;
     }
     if (off >= SCSIDMA_DCTRL && off < SCSIDMA_DCTRL + 4) {
@@ -808,21 +813,21 @@ static void iifx_scsidma_write_uint8(config_t *cfg, uint32_t offset, uint8_t val
         // The kernel typically does a full MOVE.L; byte decomposition
         // is an artifact of our I/O dispatch, so we treat the cumulative
         // byte writes as overlays on the stored value.
-        uint32_t composed = st->scsi_dma_ctrl;
+        uint32_t composed = st->dma->ctrl;
         be_lane8_set(&composed, off, value);
-        iifx_scsidma_write_ctrl(cfg, composed);
+        iifx_scsidma_write_ctrl(st, composed);
         return;
     }
     if (off >= SCSIDMA_DCNT && off < SCSIDMA_DCNT + 4) {
         // sDCNT — direct-access counter (ERS §6.6.3): CPU writes
         // load the counter, per-byte transfer decrements it.
-        be_lane8_set(&st->scsi_dma_count, off, value);
+        be_lane8_set(&st->dma->count, off, value);
         if ((off & 3) == 3) {
             scsidma_fifo_clear(st);
-            if (st->scsi_dma_count != 0 && (st->scsi_dma_ctrl & SCSIDMA_DMAEN))
-                st->scsi_dma_active = true;
+            if (st->dma->count != 0 && (st->dma->ctrl & SCSIDMA_DMAEN))
+                st->dma->active = true;
         }
-        iifx_scsidma_pump(cfg);
+        iifx_scsidma_pump(st);
         return;
     }
     if (off >= SCSIDMA_DADDR && off < SCSIDMA_DADDR + 4) {
@@ -832,30 +837,30 @@ static void iifx_scsidma_write_uint8(config_t *cfg, uint32_t offset, uint8_t val
         // byte during the transfer.  Reads of $100 return the live counter
         // (scsi_dma_addr).  The driver writes a fresh address per scatter-
         // gather segment, so each segment loads its own destination.
-        be_lane8_set(&st->scsi_dma_addr_latch, off, value);
+        be_lane8_set(&st->dma->addr_latch, off, value);
         if ((off & 3) == 3)
             scsidma_fifo_clear(st);
-        iifx_scsidma_pump(cfg);
+        iifx_scsidma_pump(st);
         return;
     }
     if (off >= SCSIDMA_DTIME && off < SCSIDMA_DTIME + 4) {
-        be_lane8_set(&st->scsi_dma_watchdog_reload, off, value);
+        be_lane8_set(&st->dma->watchdog_reload, off, value);
         // Writing $140 loads the watchdog counter and clears its IRQ
         // latch (spec §19.3). We don't actively tick the counter
         // (DMA bytes complete synchronously here, so the watchdog
         // would only matter across a true stall), but the latch
         // semantics matter for the kernel.
-        if ((off & 3) == 3 && st->scsi_dma_watchdog_irq_latch) {
-            st->scsi_dma_watchdog_irq_latch = false;
-            iifx_scsidma_update_int(cfg);
+        if ((off & 3) == 3 && st->dma->watchdog_irq_latch) {
+            st->dma->watchdog_irq_latch = false;
+            iifx_scsidma_update_int(st);
         }
         return;
     }
     if (off >= SCSIDMA_FIFO && off < SCSIDMA_FIFO + 4) {
         // $180 writes are ignored unless FIFO loopback test mode is
         // active (spec §5.4 / §7.3).
-        if (st->scsi_dma_fifo_loopback_test)
-            be_lane8_set(&st->scsi_dma_fifo_word, off, value);
+        if (st->dma->fifo_loopback_test)
+            be_lane8_set(&st->dma->fifo_word, off, value);
         return;
     }
 }
@@ -885,9 +890,8 @@ static inline uint32_t iifx_scsidma_bus_addr(uint32_t addr) {
 // work, returns immediately. The chip-side helpers (push/pop) drive
 // REQ/ACK / EOP / phase transitions internally; we re-check phase
 // on each iteration so a phase change mid-burst cleanly exits.
-static void iifx_scsidma_pump(config_t *cfg) {
-    iifx_state_t *st = iifx_st(cfg);
-    scsi_t *scsi = cfg->scsi;
+static void iifx_scsidma_pump(iifx_state_t *st) {
+    scsi_t *scsi = st->scsi;
 
     // Engine runs whenever:
     //   - Apple DMA is enabled in $080
@@ -896,9 +900,9 @@ static void iifx_scsidma_pump(config_t *cfg) {
     // The kernel may write the register set in different orders;
     // the spec doesn't require a strict "Start-DMA" trigger to arm
     // the byte-router beyond these preconditions.
-    if (!(st->scsi_dma_ctrl & SCSIDMA_DMAEN))
+    if (!(st->dma->ctrl & SCSIDMA_DMAEN))
         return;
-    if (st->scsi_dma_count == 0 && st->scsi_dma_fifo_count == 0)
+    if (st->dma->count == 0 && st->dma->fifo_count == 0)
         return;
     if (!scsi_get_mr_dma(scsi))
         return;
@@ -912,7 +916,7 @@ static void iifx_scsidma_pump(config_t *cfg) {
     // is written with DMAEN already enabled (see SCSI register
     // write path) and cleared on RESET, DMAEN-clear, or EOP
     // completion.
-    if (!st->scsi_dma_active)
+    if (!st->dma->active)
         return;
 
     int phase = scsi_get_bus_phase(scsi);
@@ -927,18 +931,18 @@ static void iifx_scsidma_pump(config_t *cfg) {
         // them). The byte-router is therefore behaviourally
         // equivalent to a direct byte path for this caller.
         uint8_t byte;
-        while (st->scsi_dma_count > 0 && scsi_pop_data_in_byte(scsi, &byte)) {
-            mmu_write_physical_uint8(st->mmu, iifx_scsidma_bus_addr(st->scsi_dma_addr), byte);
-            st->scsi_dma_addr++;
-            st->scsi_dma_count--;
+        while (st->dma->count > 0 && scsi_pop_data_in_byte(scsi, &byte)) {
+            memory_phys_write8(iifx_scsidma_bus_addr(st->dma->addr), byte);
+            st->dma->addr++;
+            st->dma->count--;
         }
     } else if (phase == scsi_data_out) {
         // mem -> SCSI. Direct byte path, same reasoning as data-in.
-        while (st->scsi_dma_count > 0) {
-            uint8_t byte = mmu_read_physical_uint8(st->mmu, iifx_scsidma_bus_addr(st->scsi_dma_addr));
+        while (st->dma->count > 0) {
+            uint8_t byte = memory_phys_read8(iifx_scsidma_bus_addr(st->dma->addr));
             scsi_push_data_out_byte(scsi, byte);
-            st->scsi_dma_addr++;
-            st->scsi_dma_count--;
+            st->dma->addr++;
+            st->dma->count--;
             if (scsi_get_bus_phase(scsi) != scsi_data_out)
                 break;
         }
@@ -950,8 +954,8 @@ static void iifx_scsidma_pump(config_t *cfg) {
 
     // Completion: count exhausted and FIFO drained. Signal EOP and
     // latch the done bit.
-    if (st->scsi_dma_count == 0 && st->scsi_dma_fifo_count == 0)
-        iifx_scsidma_finish_success(cfg);
+    if (st->dma->count == 0 && st->dma->fifo_count == 0)
+        iifx_scsidma_finish_success(st);
 }
 
 // ============================================================
@@ -972,15 +976,15 @@ static void iifx_scsidma_pump(config_t *cfg) {
 // SCSI-DMA engine ($08000).
 static uint8_t iifx_io_scsidma_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)win_off; // this window's handler decodes from addr itself
-    return iifx_scsidma_read_uint8(cfg, (addr & IIFX_IO_MIRROR) - IO_SCSI_DMA, false);
+    return iifx_scsidma_read_uint8(iifx_board_of(cfg), (addr & IIFX_IO_MIRROR) - IO_SCSI_DMA, false);
 }
 static uint8_t iifx_io_scsidma_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)win_off;
-    return iifx_scsidma_read_uint8(cfg, (addr & IIFX_IO_MIRROR) - IO_SCSI_DMA, true);
+    return iifx_scsidma_read_uint8(iifx_board_of(cfg), (addr & IIFX_IO_MIRROR) - IO_SCSI_DMA, true);
 }
 static void iifx_io_scsidma_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)win_off; // this window's handler decodes from addr itself
-    iifx_scsidma_write_uint8(cfg, (addr & IIFX_IO_MIRROR) - IO_SCSI_DMA, value);
+    iifx_scsidma_write_uint8(iifx_board_of(cfg), (addr & IIFX_IO_MIRROR) - IO_SCSI_DMA, value);
 }
 
 // BIU ($18000): reads 0, writes ignored.
@@ -1000,8 +1004,7 @@ static void iifx_io_biu_write(config_t *cfg, uint32_t win_off, uint32_t addr, ui
 // OSS extension / serial-shift register ($1c000-$1ffff).  Offset 0 is a 16-bit
 // right-shifting serial register (POST phase $8F: writes insert at bit 15,
 // reads take bit 0 and shift right); the rest is a plain R/W backing array.
-static uint8_t ossext_read(config_t *cfg, uint32_t addr, bool peek) {
-    iifx_state_t *st = iifx_st(cfg);
+static uint8_t ossext_read(iifx_state_t *st, uint32_t addr, bool peek) {
     uint32_t offset = addr & IIFX_IO_MIRROR;
     if (offset == IO_OSS_EXT_SHIFT) {
         uint8_t v = (uint8_t)(st->oss_ext_shift & 1u);
@@ -1013,15 +1016,15 @@ static uint8_t ossext_read(config_t *cfg, uint32_t addr, bool peek) {
 }
 static uint8_t iifx_io_ossext_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)win_off; // this window's handler decodes from addr itself
-    return ossext_read(cfg, addr, false);
+    return ossext_read(iifx_board_of(cfg), addr, false);
 }
 static uint8_t iifx_io_ossext_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
     (void)win_off;
-    return ossext_read(cfg, addr, true);
+    return ossext_read(iifx_board_of(cfg), addr, true);
 }
 static void iifx_io_ossext_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)win_off; // this window's handler decodes from addr itself
-    iifx_state_t *st = iifx_st(cfg);
+    iifx_state_t *st = iifx_board_of(cfg);
     uint32_t offset = addr & IIFX_IO_MIRROR;
     if (offset == IO_OSS_EXT_SHIFT) {
         st->oss_ext_shift = (uint16_t)((st->oss_ext_shift >> 1) | ((value & 1u) << 15));
@@ -1068,13 +1071,13 @@ static const board_io_range_t iifx_io_ranges_tbl[] = {
     {0}, // sentinel
 };
 
-// Cache device handles/interfaces and install the IIfx table.  Call after the
-// devices + their cached interfaces (st->*_iface) are up.
+// Bind the chips the island decodes, the board's peers, and install the IIfx
+// table.
 static void iifx_io_bind(board_io_t *io, config_t *cfg, iifx_state_t *st, const m68k_board_desc_t *desc) {
     m68k_board_io_install(io, cfg, desc);
-    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
+    board_io_bind_port(io, BOARD_DEV_VIA1, st->core.via1, &via_reg_port);
     board_io_bind_port(io, BOARD_DEV_SCC_IOP, st->scc_iop, &iop_host_port);
-    board_io_bind_port(io, BOARD_DEV_SCSI, cfg->scsi, &ncr5380_reg_port);
+    board_io_bind_port(io, BOARD_DEV_SCSI, st->scsi, &ncr5380_reg_port);
     board_io_bind_port(io, BOARD_DEV_ASC, st->asc, &asc_reg_port);
     board_io_bind_port(io, BOARD_DEV_SWIM_IOP, st->swim_iop, &iop_host_port);
     board_io_bind_port(io, BOARD_DEV_OSS, st->oss, &oss_reg_port);
@@ -1082,7 +1085,7 @@ static void iifx_io_bind(board_io_t *io, config_t *cfg, iifx_state_t *st, const 
 
 // Read entry-points: the machine-ID register sits above the I/O mirror, so it
 // is resolved here before delegating to the shared engine.  Writes have no such
-// special case and use the engine directly (see the substrate registration).
+// special case and use the engine directly (see the family registration).
 static uint8_t iifx_io_read_uint8(void *ctx, uint32_t addr) {
     if (addr >= 0x0ffffffc) // machine-ID register at the top of the I/O space
         return be_lane8(0xa55a000d, addr);
@@ -1100,11 +1103,12 @@ static uint32_t iifx_io_read_uint32(void *ctx, uint32_t addr) {
     return ((uint32_t)iifx_io_read_uint16(ctx, addr) << 16) | iifx_io_read_uint16(ctx, addr + 2);
 }
 
-// Recomputes the CPU IPL from OSS state.
-static void iifx_oss_irq_changed(void *context) {
-    config_t *cfg = (config_t *)context;
-    iifx_state_t *st = iifx_st(cfg);
-    cfg->rt.irq = oss_pending(st->oss);
+// Recomputes the CPU IPL from OSS state.  This and the receivers below are
+// the board's: their context is the board.
+static void iifx_oss_irq_changed(void *context, uint32_t word) {
+    (void)word;
+    iifx_state_t *st = context;
+    config_t *cfg = st->cfg;
     cpu_set_ipl(cfg->cpu, oss_highest_ipl(st->oss));
     cpu_reschedule(cfg->scheduler);
 }
@@ -1116,38 +1120,40 @@ static void iifx_oss_irq_changed(void *context) {
 //
 // Bit 3 of OSS_ROM_CTRL drives an FMC test mode used by phase $90 of
 // POST.  See the model + algebraic walk above iifx_apply_fmc_rom_invert().
-// Briefly: each 0 → 1 transition of bit 3 (BSETs that change the bit,
-// not BCLRs or no-change writes) toggles an internal FMC "ROM-mirror
-// invert" flag that makes reads from $40008000-$4000FFFF return the
-// bitwise complement of the corresponding ROM bytes.
-static void iifx_oss_control(void *context, uint8_t value) {
-    config_t *cfg = (config_t *)context;
-    iifx_state_t *st = iifx_st(cfg);
+// Briefly: the first 0 → 1 transition of bit 3 after power-on sets an
+// internal FMC "ROM-mirror invert" flag that makes reads from
+// $40008000-$4000FFFF return the bitwise complement of the corresponding ROM
+// bytes; the next write that clears bit 3 clears it until the next power-on.
+static void iifx_oss_control(void *context, uint32_t word) {
+    uint8_t value = (uint8_t)word;
+    iifx_state_t *st = context;
     if (value & 0x80u) {
         LOG(0, "IIfx soft power-off (OSS ROM control bit 7)");
-        if (cfg->scheduler)
-            scheduler_stop(cfg->scheduler);
+        scheduler_stop(st->cfg->scheduler);
     }
     bool new_bit3 = (value & 0x08u) != 0;
-    if (new_bit3 && !st->fmc_prev_bit3) {
-        // 0 → 1 transition: toggle the FMC ROM-invert state.
-        st->fmc_rom_invert = !st->fmc_rom_invert;
-        iifx_apply_fmc_rom_invert(cfg, st->fmc_rom_invert);
+    if (new_bit3 && !st->fmc_prev_bit3 && !st->fmc_invert_spent && !st->fmc_rom_invert) {
+        // The first 0 → 1 transition since power-on: the invert comes on
+        st->fmc_rom_invert = true;
+        iifx_apply_fmc_rom_invert(st, true);
+    } else if (!new_bit3 && st->fmc_rom_invert) {
+        // Bit 3 cleared: the invert goes off, for good
+        st->fmc_rom_invert = false;
+        st->fmc_invert_spent = true;
+        iifx_apply_fmc_rom_invert(st, false);
     }
     st->fmc_prev_bit3 = new_bit3;
 }
 
 // Routes an IOP host interrupt line to its OSS source.
 static void iifx_scc_iop_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    iifx_state_t *st = iifx_st(cfg);
+    iifx_state_t *st = context;
     oss_set_source(st->oss, IIFX_OSS_PSCC, active);
 }
 
 // Routes the ISM/SWIM IOP host interrupt line to OSS.
 static void iifx_swim_iop_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    iifx_state_t *st = iifx_st(cfg);
+    iifx_state_t *st = context;
     oss_set_source(st->oss, IIFX_OSS_PSWM, active);
 }
 
@@ -1156,41 +1162,29 @@ static void iifx_swim_iop_irq(void *context, bool active) {
 // programs the source's level register to 2 — sound is CPU level 2 on
 // every VIA2/RBV/OSS machine (MskSound).
 static void iifx_asc_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    iifx_state_t *st = iifx_st(cfg);
-    if (st && st->oss)
-        oss_set_source(st->oss, IIFX_OSS_SOUND, active);
+    oss_set_source(((iifx_state_t *)context)->oss, IIFX_OSS_SOUND, active);
 }
 
 // Routes a direct SCC interrupt to the SCC IOP OSS source.
 static void iifx_scc_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    iifx_state_t *st = iifx_st(cfg);
-    if (st && st->oss)
-        oss_set_source(st->oss, IIFX_OSS_PSCC, active);
+    oss_set_source(((iifx_state_t *)context)->oss, IIFX_OSS_PSCC, active);
 }
 
-// Handles VIA1 output pins.
-static void iifx_via1_output(void *context, uint8_t port, uint8_t output) {
-    config_t *cfg = (config_t *)context;
-    if (port == 0) {
-        if (cfg->floppy)
-            floppy_set_sel_signal(cfg->floppy, (output & 0x20) != 0);
-        return;
-    }
-    rtc_via1_pb_output(cfg->rtc, output);
+// VIA1 port A: the floppy head select
+static void iifx_via1_pa(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
+    floppy_set_sel_signal(((iifx_state_t *)context)->floppy, (output & 0x20) != 0);
 }
 
-// Ignores VIA1 shift-register output because ADB lives behind the ISM IOP.
-static void iifx_via1_shift_out(void *context, uint8_t byte) {
-    (void)context;
-    (void)byte;
+// VIA1 port B: the RTC
+static void iifx_via1_pb(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
+    rtc_via1_pb_output(((iifx_state_t *)context)->core.rtc, output);
 }
 
 // Routes VIA1 aggregate interrupts through OSS source 11.
 static void iifx_via1_irq(void *context, bool active) {
-    config_t *cfg = (config_t *)context;
-    iifx_state_t *st = iifx_st(cfg);
+    iifx_state_t *st = context;
     oss_set_source(st->oss, IIFX_OSS_VIA1, active);
 }
 
@@ -1209,52 +1203,45 @@ static void iifx_via1_irq(void *context, bool active) {
 //          contents in bulk, not one byte per REQ).
 static void iifx_scsi_irq(void *context, bool level) {
     (void)level;
-    config_t *cfg = (config_t *)context;
-    iifx_state_t *st = iifx_st(cfg);
-    if (!st || !st->oss)
-        return;
-    iifx_scsidma_update_int(cfg);
-    if (line_get(ncr5380_drq_line(cfg->scsi)))
-        iifx_scsidma_pump(cfg);
+    iifx_state_t *st = context;
+    iifx_scsidma_update_int(st);
+    if (line_get(ncr5380_drq_line(st->scsi)))
+        iifx_scsidma_pump(st);
 }
 
 // Handles external machine IRQ requests such as NuBus slots.
-// substrate.nubus_slot_irq — the OSS is its own interrupt controller and
+// The NuBus slots' /NMRQ lines (card_slots_connect_irq) — the OSS is its own interrupt controller and
 // aggregates the slots internally, so the umbrella edge is the chip's
 // business (the MDU/RBV shape).  Slots $9..$E are OSS source bits 0..5.
 //
 // This used to go the long way round: nubus.c dispatched to the shared
 // mac030_nubus_slot_irq_via_ipl, which converted the slot to a source mask
-// and called back out through substrate.update_ipl into a three-line
+// and called back out through a family update_ipl hook into a three-line
 // adapter here.  That indirection was the last survivor of nubus.c's old
 // "non-VIA2 path"; the IIfx was the only machine still using it, so both
 // hops and the vtable slot behind them are gone.
-static void iifx_nubus_slot_irq(config_t *cfg, int slot, bool active) {
+static void iifx_nubus_slot_irq(void *board, int slot, bool active) {
     int source = slot - 0x9;
     if (source < 0 || source > 5)
         return;
-    iifx_state_t *st = iifx_st(cfg);
-    if (!st || !st->oss)
-        return;
-    oss_set_source_mask(st->oss, (uint16_t)(1u << source), active);
+    oss_set_source_mask(((iifx_state_t *)board)->oss, (uint16_t)(1u << source), active);
 }
 
-// Pulses the IIfx 60 Hz sources.
-static void iifx_trigger_vbl(config_t *cfg) {
-    iifx_state_t *st = iifx_st(cfg);
-    via_pulse_c(cfg->via1, 0, 0); // VBL: CA1 low then high
-    if (st && st->oss)
-        oss_set_source(st->oss, IIFX_OSS_60HZ, true);
+// The frame tick (scheduler_frame): pulses the IIfx 60 Hz sources.
+static void iifx_vbl(void *rx, uint32_t word) {
+    (void)word;
+    iifx_state_t *st = rx;
+    via_pulse_c(st->core.via1, 0, 0); // VBL: CA1 low then high
+    oss_set_source(st->oss, IIFX_OSS_60HZ, true);
     // (Per-IOP periodic state machines run via scheduler_new_cpu_event
     // from iop_swim.c / iop_scc.c — they don't need VBL ticks here.)
-    nubus_tick_vbl(cfg->nubus);
-    image_tick_all(cfg);
+    nubus_tick_vbl(st->cfg);
 }
 
 // Initializes IIfx physical memory, ROM switching, I/O, and NuBus aliases.
-static void iifx_memory_layout_init(config_t *cfg) {
-    iifx_state_t *st = iifx_st(cfg);
-    uint32_t ram_size = cfg->ram_size;
+static void iifx_memory_layout_init(iifx_state_t *st, struct nubus_decode *slots) {
+    config_t *cfg = st->cfg;
+    uint32_t ram_size = memory_ram_size(cfg->memory_map);
     uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
 
     // Installed RAM is one contiguous region at physical 0 that mirrors
@@ -1275,7 +1262,8 @@ static void iifx_memory_layout_init(config_t *cfg) {
     // The overlay and its trip-wire over the ROM window ("ROM switch"):
     // while armed the window is the trigger device, once dropped the ROM
     // image mirrored every rom_size (m68k_board_overlay_claim).
-    m68k_board_overlay_init(&st->overlay, cfg, IIFX_ROM_START, IIFX_ROM_END, iifx_overlay_map_ram, "IIfx");
+    m68k_board_overlay_init(&st->overlay, cfg, st, IIFX_ROM_START, IIFX_ROM_END, "IIfx");
+    st->overlay.aperture_image = iifx_fmc_image;
     m68k_board_overlay_claim(&st->overlay);
 
     // Reads keep the machID pre-check (above the mirror) then delegate to the
@@ -1292,41 +1280,40 @@ static void iifx_memory_layout_init(config_t *cfg) {
     };
     memory_map_add(cfg->memory_map, IIFX_IO_BASE, IIFX_IO_SIZE, "I/O", &st->io_interface, &st->iifx_io);
 
-    // Project card host regions (VRAM/declaration ROMs) plus their Mode-24
-    // slot aliases into the page table (shared helper; see iicx.c).
-    mmu_host_regions_fill_pages(st->mmu, page_set_68k_lazy, /*mode24_alias*/ true);
+    // The Mode-24 slot windows above installed RAM, which machine.nubus
+    // decodes (as on the IIcx: iicx.c).
+    nubus_decode_claim_mode24(slots, memory_ram_size(cfg->memory_map));
 
     m68k_board_overlay_arm(&st->overlay);
 }
 
-// Reasserts reset-time IIfx hardware state.
-static void iifx_bus_reset(config_t *cfg) {
-    iifx_state_t *st = iifx_st(cfg);
+// The board's share of its /RESET net: the overlay re-arms, and both IOPs
+// are on the net (iop_reset cites the F19 theory of operation); the other
+// devices on it are reset by their own classes.  The 68030 PMMU is inside
+// the CPU, not on the net.
+static void iifx_board_reset(void *self) {
+    iifx_state_t *st = self;
     m68k_board_overlay_arm(&st->overlay);
-    system_reset_common_devices(cfg);
-    // Both IOPs are on the net (iop_reset cites the F19 theory of operation).
     iop_reset(st->scc_iop);
     iop_reset(st->swim_iop);
-    // The 68030 PMMU is inside the CPU and moved to cpu_hardware_reset.
 }
 
-// A power cycle's power-on-only half (machine_profile.h): the chips this
-// board has no /RESET source for are powered up again into the state their
-// constructors give them -- the OSS, both IOPs (65C02 in reset, RAM blank;
-// the ROM downloads their firmware again), the ASC's Power On Clear and the
-// FMC's ROM-invert flip-flop.
-static void iifx_power_on(config_t *cfg) {
-    iifx_state_t *st = iifx_st(cfg);
+// The board's power-on: the chips it has no /RESET source for are powered up
+// into the state their constructors give them -- both IOPs (65C02 in reset,
+// RAM blank; the ROM downloads their firmware again), the SCSI DMA wrapper
+// and the FMC's ROM-invert flip-flop.  The OSS and the ASC are powered on by
+// their own classes.
+static void iifx_board_power_on(void *self) {
+    iifx_state_t *st = self;
     iop_power_on(st->scc_iop);
     iop_power_on(st->swim_iop);
-    oss_power_on(st->oss);
-    asc_power_on(st->asc);
-    iifx_scsidma_power_on(cfg);
+    iifx_scsidma_power_on(st);
     if (st->fmc_rom_invert) {
         st->fmc_rom_invert = false; // "initially false at reset"
-        iifx_apply_fmc_rom_invert(cfg, false);
+        iifx_apply_fmc_rom_invert(st, false);
     }
     st->fmc_prev_bit3 = false;
+    st->fmc_invert_spent = false;
 }
 
 // Slot table for the six-slot IIfx NuBus cage.
@@ -1355,43 +1342,58 @@ static const m68k_board_desc_t iifx_board_desc = {
     .bus_err_hi = NUBUS_BERR_HI,
 };
 
-// Checkpoint parts of the IIfx's own (machine_parts.h).
+// Checkpoint blocks of the IIfx's own objects (checkpoint_blocks.h).
 
 // The SCSI DMA engine's registers, which live in the machine state: one
 // list for the save and the restore (checkpoint.h, "Field lists").
 #define IIFX_SCSI_DMA_CP_FIELDS(OP, cp, st)                                                                            \
-    CP_FIELD(OP, cp, (st)->scsi_dma_ctrl);                                                                             \
-    CP_FIELD(OP, cp, (st)->scsi_dma_count);                                                                            \
-    CP_FIELD(OP, cp, (st)->scsi_dma_addr);                                                                             \
-    CP_FIELD(OP, cp, (st)->scsi_dma_watchdog_reload);                                                                  \
-    CP_FIELD(OP, cp, (st)->scsi_dma_fifo_word);                                                                        \
-    CP_FIELD(OP, cp, (st)->scsi_dma_addr_latch);                                                                       \
-    CP_FIELD(OP, cp, (st)->scsi_dma_prev_mr_dma);                                                                      \
-    CP_ARRAY(OP, cp, (st)->scsi_dma_fifo_valid);                                                                       \
-    CP_FIELD(OP, cp, (st)->scsi_dma_fifo_count);                                                                       \
-    CP_FIELD(OP, cp, (st)->scsi_dma_active);                                                                           \
-    CP_FIELD(OP, cp, (st)->scsi_dma_done_latch);                                                                       \
-    CP_FIELD(OP, cp, (st)->scsi_dma_bus_error_latch);                                                                  \
-    CP_FIELD(OP, cp, (st)->scsi_dma_watchdog_irq_latch);                                                               \
-    CP_FIELD(OP, cp, (st)->scsi_dma_wonarb_latch);                                                                     \
-    CP_FIELD(OP, cp, (st)->scsi_dma_tri_state_test);                                                                   \
-    CP_FIELD(OP, cp, (st)->scsi_dma_fifo_loopback_test)
+    CP_FIELD(OP, cp, (st)->ctrl);                                                                                      \
+    CP_FIELD(OP, cp, (st)->count);                                                                                     \
+    CP_FIELD(OP, cp, (st)->addr);                                                                                      \
+    CP_FIELD(OP, cp, (st)->watchdog_reload);                                                                           \
+    CP_FIELD(OP, cp, (st)->fifo_word);                                                                                 \
+    CP_FIELD(OP, cp, (st)->addr_latch);                                                                                \
+    CP_FIELD(OP, cp, (st)->prev_mr_dma);                                                                               \
+    CP_ARRAY(OP, cp, (st)->fifo_valid);                                                                                \
+    CP_FIELD(OP, cp, (st)->fifo_count);                                                                                \
+    CP_FIELD(OP, cp, (st)->active);                                                                                    \
+    CP_FIELD(OP, cp, (st)->done_latch);                                                                                \
+    CP_FIELD(OP, cp, (st)->bus_error_latch);                                                                           \
+    CP_FIELD(OP, cp, (st)->watchdog_irq_latch);                                                                        \
+    CP_FIELD(OP, cp, (st)->wonarb_latch);                                                                              \
+    CP_FIELD(OP, cp, (st)->tri_state_test);                                                                            \
+    CP_FIELD(OP, cp, (st)->fifo_loopback_test)
 
 // Save the SCSI DMA engine's registers.
 static void part_save_scsi_dma(void *obj, checkpoint_t *cp) {
-    iifx_state_t *st = obj;
+    iifx_scsi_dma_t *st = obj;
     IIFX_SCSI_DMA_CP_FIELDS(system_write_checkpoint_data, cp, st);
 }
 
 // Load the SCSI DMA engine's registers.
 static void part_load_scsi_dma(void *obj, checkpoint_t *cp) {
-    iifx_state_t *st = obj;
+    iifx_scsi_dma_t *st = obj;
     IIFX_SCSI_DMA_CP_FIELDS(system_read_checkpoint_data, cp, st);
 }
 
 static const object_life_t iifx_scsi_dma_life = {.save = part_save_scsi_dma, .load = part_load_scsi_dma};
 
+// Built by the engine (machine_build.h): the wrapper's registers at reset.
+static void *iifx_scsi_dma_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    (void)cfg;
+    return calloc(1, sizeof(iifx_scsi_dma_t));
+}
+static void iifx_scsi_dma_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
+}
+static const object_build_ops_t iifx_scsi_dma_build = {.construct = iifx_scsi_dma_construct,
+                                                       .destroy = iifx_scsi_dma_destroy};
+
 static const class_desc_t iifx_scsi_dma_class = {
+    .build = &iifx_scsi_dma_build,
     .name = "iifx_scsi_dma",
     .doc = "The IIfx's SCSI DMA wrapper around the 5380: the address counter, the FIFO and the watchdog",
     .life = &iifx_scsi_dma_life,
@@ -1403,7 +1405,8 @@ static const class_desc_t iifx_scsi_dma_class = {
 #define IIFX_BOARD_CP_FIELDS(OP, cp, st)                                                                               \
     CP_ARRAY(OP, cp, (st)->oss_ext);                                                                                   \
     CP_FIELD(OP, cp, (st)->oss_ext_shift);                                                                             \
-    CP_FIELD(OP, cp, (st)->fmc_prev_bit3)
+    CP_FIELD(OP, cp, (st)->fmc_prev_bit3);                                                                             \
+    CP_FIELD(OP, cp, (st)->fmc_invert_spent)
 
 // Save the board's block (iifx_board_load reads the same fields).
 static void iifx_board_save(void *self, checkpoint_t *cp) {
@@ -1421,20 +1424,18 @@ static void iifx_board_load(void *self, checkpoint_t *cp) {
     CP_FIELD(system_read_checkpoint_data, cp, armed);
     CP_FIELD(system_read_checkpoint_data, cp, invert);
     IIFX_BOARD_CP_FIELDS(system_read_checkpoint_data, cp, st);
-    if (armed)
-        m68k_board_overlay_arm(&st->overlay);
-    else
-        m68k_board_overlay_drop(&st->overlay);
+    m68k_board_overlay_loaded(&st->overlay, armed);
     if (invert != st->fmc_rom_invert) {
         st->fmc_rom_invert = invert;
-        iifx_apply_fmc_rom_invert(st->cfg, invert);
+        iifx_apply_fmc_rom_invert(st, invert);
     }
 }
 
-static const object_life_t iifx_board_life = {.save = iifx_board_save, .load = iifx_board_load};
+static const object_life_t iifx_board_life = {
+    .save = iifx_board_save, .load = iifx_board_load, .power_on = iifx_board_power_on, .reset = iifx_board_reset};
 
-// The board's state is the family's (config_t.machine_context): made with
-// its node, freed with it once the devices it holds are gone (iifx_teardown).
+// The board's state: made with its node, freed with it (the FMC's inverted
+// ROM image with it).
 static void *iifx_board_construct(struct object *self, const void *params, config_t *cfg) {
     (void)params;
     iifx_state_t *st = calloc(1, sizeof(*st));
@@ -1444,15 +1445,14 @@ static void *iifx_board_construct(struct object *self, const void *params, confi
     }
     st->cfg = cfg;
     st->board_object = self;
-    cfg->machine_context = st;
     return st;
 }
 
 static void iifx_board_destroy(void *state, config_t *cfg) {
     iifx_state_t *st = state;
-    object_destroy(&st->board_object);
-    if (cfg->machine_context == st)
-        cfg->machine_context = NULL;
+    (void)cfg;
+    st->board_object = NULL; // the engine deletes the node
+    free(st->fmc_inverted_rom);
     free(st);
 }
 
@@ -1471,164 +1471,102 @@ static const class_desc_t iifx_board_class = {
 // SWIM behind its IOP.
 static void iifx_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
-    m68k_board_core_children(e, p, &iifx_board_desc, M68K_CORE_NO_IRQ_ROUTER);
+    // VIA1's machine-ID straps: PA7/PA6/PA5/PA4/PA2/PA1/PA0 = 1/1/0/1/0/1/1,
+    // PA5 and PA2 tied low; its timers from the CPU clock exactly (the integer
+    // divisor rounds, and on this family that is not negligible: 40 MHz
+    // lands 0.12% fast)
+    m68k_board_core_children_vias(e, p, &iifx_board_desc, M68K_CORE_NO_IRQ_ROUTER,
+                                  &(m68k_core_vias_t){
+                                      .via1_strap_low = {0x24, 0},
+                                        .exact_clock = true
+    });
     object_emit_child(e, "board", &iifx_board_class, NULL);
+    // A board chip: machine.board.oss
+    object_emit_child_at(e, "board", "oss", &oss_class, NULL);
     object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
                      &(machine_scsi_params_t){.ncr5380 = true});
-    int drives = p->opts->n_floppies >= 0 ? p->opts->n_floppies : profile_floppy_count(p->profile);
+    object_emit_child(e, "scsi_dma", &iifx_scsi_dma_class, NULL);
+    int drives = p->floppies;
     object_emit_child(e, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM),
                       &(floppy_params_t){.type = FLOPPY_TYPE_SWIM, .n_drives = drives});
+    // The internal speaker takes the left channel
+    object_emit_with(e, "sound", sound_class_named("asc"), &machine_asc_build_ops, sizeof(asc_params_t),
+                     &(asc_params_t){.mix = ASC_MIX_CH_A});
+    // The IIfx's ADB bus is bit-banged by the SWIM IOP firmware ($F032 in
+    // iop-swim.bin), not by VIA1's shift register: slot-3 traffic on the SWIM
+    // IOP calls adb_iop_transact() directly
+    object_emit_with(e, "scc_iop", &iop_scc_class, &machine_iop_build_ops, sizeof(machine_iop_params_t),
+                     &(machine_iop_params_t){.kind = SccIopNum});
+    object_emit_with(e, "swim_iop", &iop_swim_class, &machine_iop_build_ops, sizeof(machine_iop_params_t),
+                     &(machine_iop_params_t){.kind = SwimIopNum, .adb = true});
+    // The OSS board decodes slot space: machine.nubus holds the slots and
+    // their cards
+    object_emit_child(e, "nubus", &nubus_class, &(nubus_params_t){.slots = p->profile->nubus_slots, .opts = p->slots});
 }
 
-// The board's own work once its devices exist: VIA1's straps, the ASC, the
-// OSS, the two IOPs (the SWIM IOP drives ADB), the PMMU, NuBus and the
-// memory layout.
-static void *iifx_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
-    iifx_state_t *st = iifx_st(cfg);
-    checkpoint_t *checkpoint = machine_build_checkpoint();
-    if (!st)
-        return NULL;
-    m68k_board_core_construct(cfg, self);
-    cfg->scsi = machine_built_child(cfg, self, "scsi");
-    cfg->floppy = machine_built_child(cfg, self, "floppy");
-    // Exact-rational phi2: the integer divisor rounds, and on this substrate
-    // that rounding is not negligible -- 40 MHz lands 0.12% fast.
-    // via_set_exact_clock installs ticks = cycles x 783360/cpu_hz reduced,
-    // which is what the PowerPC families already do.
-    via_set_exact_clock(cfg->via1, cfg->machine->freq);
-
-    via_input(cfg->via1, 0, 7, 1);
-    via_input(cfg->via1, 0, 6, 1);
-    via_input(cfg->via1, 0, 5, 0);
-    via_input(cfg->via1, 0, 4, 1);
-    via_input(cfg->via1, 0, 2, 0);
-    via_input(cfg->via1, 0, 1, 1);
-    via_input(cfg->via1, 0, 0, 1);
-    via_input_c(cfg->via1, 0, 0, 1);
-    via_input_c(cfg->via1, 0, 1, 1);
-    via_input_c(cfg->via1, 1, 0, 1);
-    via_input_c(cfg->via1, 1, 1, 1);
-
-    st->asc = asc_init(cfg->scheduler);
-    machine_part_obj(cfg, checkpoint, "machine.sound", part_save_asc, part_load_asc, st->asc);
-    asc_set_mix(st->asc, ASC_MIX_CH_A); // internal speaker takes the left channel
-
-    // ADB device state: the IIfx's ADB bus is bit-banged by the SWIM IOP
-    // firmware ($F032 in iop-swim.bin), not by VIA1's shift register, so
-    // pass NULL for the VIA argument — slot-3 traffic on the SWIM IOP
-    // calls adb_iop_transact() directly without going through
-    // via_input_sr() / via_input(pb3).  cfg->adb exposes this instance
-    // to system_mouse_update / adb_keyboard_event so host-side mouse +
-    // keyboard input routes here transparently.
-    cfg->adb = adb_init(NULL, cfg->scheduler); // registered with the SWIM IOP, below
-
-    st->oss = oss_init(iifx_oss_irq_changed, iifx_oss_control, cfg, cfg->scheduler);
-    // A board chip: machine.board.oss (it was machine.oss)
+// The board's address decode once the machine's devices exist: the board's
+// typed pointers to its peers -- the 68k core, the 5380 and its DMA wrapper,
+// the SWIM, the ASC, the OSS (moved under the board) and the two IOPs -- the
+// PMMU's strap, NuBus and the memory layout; the first step of the root's
+// connect: the family keeps no state of its own.
+static void iifx_setup(struct object *self, config_t *cfg) {
+    iifx_state_t *st = machine_built_child(cfg, self, "board");
+    m68k_board_core_construct(cfg, self, &st->core);
+    st->scsi = machine_built_child(cfg, self, "scsi");
+    st->floppy = machine_built_child(cfg, self, "floppy");
+    st->asc = machine_built_child(cfg, self, "sound");
+    st->oss = machine_built_child(cfg, self, "oss");
+    st->scc_iop = machine_built_child(cfg, self, "scc_iop");
+    st->swim_iop = machine_built_child(cfg, self, "swim_iop");
+    st->dma = machine_built_child(cfg, self, "scsi_dma");
+    // A board chip: machine.board.oss
     machine_node_move(oss_object(st->oss), st->board_object, NULL);
-    machine_part_object(cfg, checkpoint, oss_object(st->oss));
-    asc_set_irq_handler(st->asc, iifx_asc_irq, cfg); // sound IRQ → OSS source 8
-    // Both outputs reach the SCSI DMA wrapper, which gates them onto OSS
-    // source 9
-    line_connect(ncr5380_irq_line(cfg->scsi), iifx_scsi_irq, cfg, NULL);
-    line_connect(ncr5380_drq_line(cfg->scsi), iifx_scsi_irq, cfg, NULL);
-    st->scc_iop = iop_init(SccIopNum, iifx_scc_iop_irq, cfg, cfg->scheduler);
-    iop_set_bypass_port(st->scc_iop, &scc_reg_port, cfg->scc);
-    machine_part_object(cfg, checkpoint, iop_attach_object(st->scc_iop, machine_object()));
-    st->swim_iop = iop_init(SwimIopNum, iifx_swim_iop_irq, cfg, cfg->scheduler);
-    iop_set_bypass_port(st->swim_iop, &floppy_reg_port, cfg->floppy);
-    machine_part_companion(cfg, checkpoint, iop_attach_object(st->swim_iop, machine_object())); // and its ADB bus
-    iop_swim_attach_adb(st->swim_iop, cfg->adb); // ADB is driven through IOP slot 3
 
-    // All device interfaces are cached — install the board's I/O window table
-    // into the shared-engine context registered above.
-    iifx_io_bind(&st->iifx_io, cfg, st, &iifx_board_desc);
+    // TT1 identity-maps NuBus space $F0-$FF for supervisor FCs from power-on
+    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iifx_board_desc.rom_base, M68K_BOARD_TT1_NUBUS_SUPER);
 
-    st->mmu = m68k_board_build_mmu(cfg, iifx_board_desc.rom_base, iifx_board_desc.rom_end);
-    if (!st->mmu)
-        return NULL; // m68k_board_build_mmu reported the reason
-    st->mmu->tt1 = st->mmu->tt1_board = M68K_BOARD_TT1_NUBUS_SUPER; // from power-on
-
-    cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, checkpoint);
-
-    iifx_memory_layout_init(cfg);
-
-    st->scsi_dma_object = object_attach_new(machine_object(), &iifx_scsi_dma_class, st, "scsi_dma", NULL, 0);
-    if (st->scsi_dma_object)
-        machine_part_object(cfg, checkpoint, st->scsi_dma_object);
-    board_io_validate(&st->iifx_io, cfg->machine->id);
+    // Slot space is machine.nubus's claim
+    iifx_memory_layout_init(st, machine_built_child(cfg, self, "nubus"));
     cfg->debugger = debug_init();
-    return st;
 }
 
-// The 68k core's wiring -- the SCC and VIA1 interrupts reach the OSS -- the
-// RTC on VIA1, the PMMU bound and VIA1 re-driven once a restore has loaded
-// them, and the cold-boot IRQ/IPL state.
+// The island's chips, the 68k core's wiring -- the SCC and VIA1 interrupts
+// reach the OSS -- the OSS's own outputs, the sound block's and the 5380's
+// interrupts (both 5380 outputs reach the SCSI DMA wrapper, which gates them
+// onto OSS source 9), the IOPs' interrupts and the chips behind their bypass
+// windows, the RTC on VIA1, and the cold-boot IRQ/IPL state.  Every receiver
+// is the board's.
 static void iifx_connect(struct object *self, config_t *cfg) {
-    (void)self;
-    checkpoint_t *checkpoint = machine_build_checkpoint();
-    m68k_board_core_connect(cfg, &(m68k_board_wiring_t){.scc_irq = iifx_scc_irq,
-                                                        .via1_output = iifx_via1_output,
-                                                        .via1_shift_out = iifx_via1_shift_out,
-                                                        .via1_irq = iifx_via1_irq});
-    rtc_set_via(cfg->rtc, cfg->via1);
-    machine_part_pmmu(cfg, checkpoint, iifx_st(cfg)->mmu, cfg->via1, NULL);
-    machine_irq_cold_reset(cfg, checkpoint);
+    iifx_setup(self, cfg); // the family root keeps no state of its own
+    iifx_state_t *st = machine_built_child(cfg, self, "board");
+    iifx_io_bind(&st->iifx_io, cfg, st, &iifx_board_desc);
+    board_io_validate(&st->iifx_io, cfg->machine->id);
+    m68k_board_core_connect(cfg, &st->core,
+                            &(m68k_board_wiring_t){.board = st,
+                                                   .scc_irq = iifx_scc_irq,
+                                                   .via1_pa = iifx_via1_pa,
+                                                   .via1_pb = iifx_via1_pb,
+                                                   .via1_sr = m68k_board_sr_ignored,
+                                                   .via1_irq = iifx_via1_irq});
+    pulse_connect(oss_changed(st->oss), iifx_oss_irq_changed, st);
+    pulse_connect(oss_control(st->oss), iifx_oss_control, st);
+    line_connect(asc_irq(st->asc), iifx_asc_irq, st, NULL); // sound IRQ → OSS source 8
+    line_connect(ncr5380_irq_line(st->scsi), iifx_scsi_irq, st, NULL);
+    line_connect(ncr5380_drq_line(st->scsi), iifx_scsi_irq, st, NULL);
+    line_connect(iop_irq(st->scc_iop), iifx_scc_iop_irq, st, NULL);
+    iop_set_bypass_port(st->scc_iop, &scc_reg_port, st->core.scc);
+    line_connect(iop_irq(st->swim_iop), iifx_swim_iop_irq, st, NULL);
+    iop_set_bypass_port(st->swim_iop, &floppy_reg_port, st->floppy);
+    machine_connect_rtc_via1(st->core.rtc, st->core.via1);
+    card_slots_connect_irq(cfg, iifx_nubus_slot_irq, st); // slots $9-$E → OSS source bits 0-5
+    pulse_connect(scheduler_frame(cfg->scheduler), iifx_vbl, st); // the frame tick
+    machine_irq_cold_reset(cfg);
 }
 
-// What the engine did not build, before it destroys what it did.
-static void iifx_teardown(config_t *cfg) {
-    iifx_state_t *st = iifx_st(cfg);
-    if (st) {
-        if (st->scc_iop) {
-            iop_delete(st->scc_iop);
-            st->scc_iop = NULL;
-        }
-        if (st->swim_iop) {
-            iop_delete(st->swim_iop);
-            st->swim_iop = NULL;
-        }
-        if (st->oss) {
-            oss_delete(st->oss);
-            st->oss = NULL;
-        }
-        if (st->mmu) {
-            mmu_delete(st->mmu);
-            st->mmu = NULL;
-        }
-        if (st->fmc_inverted_rom) {
-            free(st->fmc_inverted_rom);
-            st->fmc_inverted_rom = NULL;
-        }
-        if (st->asc) {
-            asc_delete(st->asc);
-            st->asc = NULL;
-        }
-        object_destroy(&st->scsi_dma_object);
-    }
-    m68k_board_core_teardown(cfg);
-    // The config_t-owned devices the engine did not build (the ADB), in the
-    // family-shared canonical order (machine_teardown.h)
-    machine_teardown_config_devices(cfg);
-}
-
-static const object_build_ops_t iifx_build = {
-    .children = iifx_children, .construct = iifx_construct, .connect = iifx_connect};
+static const object_build_ops_t iifx_family = {.children = iifx_children, .connect = iifx_connect};
 
 // Machine descriptor data.
 static const uint32_t iifx_ram_options_kb[] = {4096, 8192, 16384, 32768, 65536, 131072, 0};
-
-static const machine_substrate_t iifx_substrate = {
-    .build = &iifx_build,
-    .bus_reset = iifx_bus_reset,
-    .power_on = iifx_power_on,
-    .teardown = iifx_teardown,
-    .seed = mac_seed_rtc_pram,
-    .trigger_vbl = iifx_trigger_vbl,
-    .nubus_slot_irq = iifx_nubus_slot_irq, // slots $9-$E → OSS source bits 0-5
-    MAC_SUBSTRATE_HOST_IO,
-    MAC_SUBSTRATE_MEDIA_STD,
-};
 
 const hw_profile_t machine_iifx = {
     .name = "Macintosh IIfx",
@@ -1653,5 +1591,5 @@ const hw_profile_t machine_iifx = {
     .nubus_slots = iifx_slots,
 
     .pram = &pram_defaults_iifx,
-    .substrate = &iifx_substrate,
+    .family = &iifx_family,
 };

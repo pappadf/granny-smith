@@ -9,7 +9,6 @@
 
 // The API stubbed here (checkpoint_t, checkpoint_kind_t and the prototypes)
 #include "checkpoint.h"
-#include "machine_parts.h"
 
 // Checkpoint read/write helpers referenced via x_system_* from cpu.c when
 // checkpoint instrumentation is compiled in. Provide no-op versions.
@@ -69,6 +68,12 @@ bool checkpoint_peek_record_size(checkpoint_t *checkpoint, uint64_t *size) {
     return false;
 }
 
+// A card's restore check reads its records' sizes: no file here, so none.
+bool checkpoint_check_record_sizes(checkpoint_t *checkpoint, const char *path, const uint64_t *sizes, int n) {
+    (void)checkpoint, (void)path, (void)sizes;
+    return n == 0;
+}
+
 checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint) {
     (void)checkpoint;
     return CHECKPOINT_KIND_QUICK;
@@ -93,26 +98,4 @@ size_t checkpoint_read_file_loc(checkpoint_t *checkpoint, uint8_t *dest, size_t 
         *out_path = NULL;
     }
     return 0;
-}
-
-// A unit test builds no machine checkpoint: parts register into nothing.
-void machine_part_obj(struct config *cfg, checkpoint_t *cp, const char *name, machine_part_save_fn save,
-                      machine_part_load_fn load, void *obj) {
-    (void)cfg;
-    (void)cp;
-    (void)name;
-    (void)save;
-    (void)load;
-    (void)obj;
-}
-
-void machine_part_keyed(struct config *cfg, checkpoint_t *cp, machine_part_key_fn key, void *key_ctx,
-                        machine_part_save_fn save, machine_part_load_fn load, void *obj) {
-    (void)cfg;
-    (void)cp;
-    (void)key;
-    (void)key_ctx;
-    (void)save;
-    (void)load;
-    (void)obj;
 }

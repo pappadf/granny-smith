@@ -320,7 +320,9 @@ the running machine is touched, the file — or, in the two-chip Lisa form
 `rom_table`, must boot at least one emulated model, must list the
 requested model as compatible, and must be exactly the model's ROM size;
 anything else rejects the boot (`boot_rom_read`, `src/machines/machine.c`).
-The bytes travel in `machine_build_opts_t.rom`, `memory_map_init` creates
+The machine's description names the ROM by its content (`rom-<size>-<crc64>`,
+with the file as a hint); the bytes travel beside it
+(`machine_resources_t.rom`), `memory_map_init` creates
 the ROM region filled, and the CPU starts from its reset vector by the
 same path every reset takes. A damaged ROM (not `intact`) still boots,
 with a warning naming the part that does not verify: research on damaged
@@ -372,10 +374,10 @@ has two instances, `vrom.c` and `prom.c`, with the same behaviour:
   (`src/machines/glue/builtin_se30_video.c`). See
   [object-model.md, Boot arguments](../../internals/core/object/object-model.md#boot-arguments).
 - **Lifetime.** The registries are process-global. Offers survive
-  `machine.boot`, `machine.restart` and `checkpoint.load`, and are dropped
-  only by `vrom_delete`/`prom_delete`. The card ROMs themselves are not
-  checkpointed; on restore each slot's is resolved again from the record's
-  slot entry (its named file) or the registry (`system_checkpoint_load`).
+  `machine.boot`, `machine.restart` and `checkpoint.load`, and live for the
+  process. The card ROMs themselves are not checkpointed; on restore each
+  slot's is resolved again from the record's slot entry (its named file) or
+  the registry (`system_checkpoint_load`).
 - **Hooks.** `catalog.vroms.offer(path)` and `catalog.proms.offer(path)`
   register one file and return `true` only if it was recognised.
 

@@ -20,7 +20,6 @@
 #include "byte_fifo.h"
 #include "checkpoint.h"
 #include "common.h"
-#include "irq_line.h"
 #include "line.h"
 #include "scsi_msgsession.h"
 
@@ -31,14 +30,6 @@ struct scsi;
 struct scheduler;
 
 #define MESH_FIFO 16
-
-// Interrupt delivery: the machine says where the line goes.  On a Power
-// Macintosh that is Grand Central's MESH source.
-typedef irq_fn mesh_irq_cb;
-
-// The data phases move through a DBDMA channel the machine owns; MESH pokes it
-// when it has room or bytes.
-typedef void (*mesh_dbdma_kick_cb)(void *ctx);
 
 typedef struct mesh {
     // ---- plain data, saved as one block ----------------------------------
@@ -80,16 +71,17 @@ typedef struct mesh {
                       // it took: the target cannot raise REQ for MESSAGE IN
                       // until the next sequence command (scsi_mesh.c)
 
-    // ---- runtime pointers: re-bound by the machine after a restore --------
+    // ---- runtime pointers: set when the machine is built ---------------
     struct scsi *bus;
     struct scheduler *sched;
+    struct event_type *ev_dma_pump; // its event types (scheduler handles)
     line_t irq; // the interrupt output, its level the masked summary (mesh_irq_line)
-    mesh_dbdma_kick_cb dbdma_kick;
-    void *dbdma_ctx;
-    // Called (with dbdma_ctx) on every interrupt-register change: the
-    // interrupt bits are the channel's s-bits (mesh_dbdma_s_bits), so a
-    // channel held by a WAIT on them must re-evaluate.
-    mesh_dbdma_kick_cb dbdma_status_kick;
+    // The DMA channel kicks (pulses): `dbdma_kick` when it has room or
+    // bytes, `dbdma_status_kick` on every interrupt-register change (the
+    // interrupt bits are the channel's s-bits, mesh_dbdma_s_bits, so a
+    // channel held by a WAIT on them must re-evaluate)
+    pulse_t dbdma_kick;
+    pulse_t dbdma_status_kick;
 } mesh_t;
 
 mesh_t *mesh_init(struct scheduler *sched);
@@ -102,7 +94,10 @@ void mesh_attach_bus(mesh_t *m, struct scsi *bus);
 // The interrupt output (line.h): the board connects its receiver.  Its level
 // is the masked interrupt summary; it reaches the receiver when it changes.
 line_t *mesh_irq_line(mesh_t *m);
-void mesh_set_dbdma_kick(mesh_t *m, mesh_dbdma_kick_cb cb, void *ctx);
+// The DMA channel's kicks (pulses): the data kick when MESH has room or
+// bytes, the status kick on every interrupt-register change.
+pulse_t *mesh_dbdma_kick(mesh_t *m);
+pulse_t *mesh_dbdma_status_kick(mesh_t *m);
 
 uint8_t mesh_read(mesh_t *m, uint32_t offset);
 // The same register without the read's side effects (FIFO pop, DATA IN pump).
@@ -124,9 +119,5 @@ int mesh_port_out(void *ctx, const uint8_t *buf, int len);
 // Channel-10 DBDMA s-bits (dbdma_port_t.s_bits): s7/s6/s5 are the
 // interrupt register's error/exception/command-done bits, inverted.
 uint8_t mesh_dbdma_s_bits(void *ctx);
-
-// Install the s-bit change hook (see mesh_t.dbdma_status_kick); uses the
-// context given to mesh_set_dbdma_kick.
-void mesh_set_dbdma_status_kick(mesh_t *m, mesh_dbdma_kick_cb cb);
 
 #endif // SCSI_MESH_H

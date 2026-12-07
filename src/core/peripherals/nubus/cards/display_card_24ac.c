@@ -32,6 +32,7 @@
 #include "display_card_24ac.h"
 
 #include "card.h"
+#include "card_view.h"
 #include "checkpoint.h"
 #include "declrom.h"
 #include "display.h"
@@ -795,8 +796,62 @@ static void set_poweron_defaults(display_card_24ac_priv_t *p, bool cold) {
 static bool video_mode_lookup(const char *id, const nubus_monitor_t **out_monitor, int *out_depth_bpp);
 static bool startup_record(const slot_opts_t *e, uint8_t rec[8]);
 
-static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const slot_opts_t *opts) {
-    (void)cp;
+// What the card answers in slot space, which the slot holder maps.
+static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
+    display_card_24ac_priv_t *p = card->priv;
+    // Host-backed regions: VRAM (writable), declaration ROM (read-only).
+    //
+    // The VRAM host region covers only DISPLAY_CARD_24AC_VRAM_VISIBLE (the
+    // framebuffer area).  Two reasons it stops short of the full 4 MB:
+    //   * the MMU models VRAM as one contiguous range whose translation is
+    //     re-filled on every _SwapMMUMode TLB flush (PrimaryInit does
+    //     thousands), which would SHADOW the operand-aperture device page if
+    //     that page were inside the host range (the JMFB sidesteps this by
+    //     putting its registers above its VRAM; the 24AC's aperture is inside
+    //     the bank); and
+    //   * the 24-bit framebuffer alias below mirrors this same extent at
+    //     slot+0x900000, and it must end at/below the first register page
+    //     (0xC80000) so it never shadows a card register.
+    // The board-config scratch at 0xFFFD8 and the operand aperture both sit
+    // above DISPLAY_CARD_24AC_VRAM_VISIBLE and are served by the operand device
+    // region's passive fall-through (reg_read/reg_write), so the whole bank
+    // remains addressable.
+    nubus_region_host(rs, "display_card_24ac_vram", p->vram, p->slot_base, DISPLAY_CARD_24AC_VRAM_VISIBLE,
+                      /*writable*/ true);
+    // The declaration ROM the bus seated (declrom_seat)
+    nubus_region_host(rs, "display_card_24ac_declrom", card->declrom,
+                      p->slot_base + DISPLAY_CARD_24AC_DECLROM_BUS_OFFSET, DISPLAY_CARD_24AC_DECLROM_BUS_SIZE,
+                      /*writable*/ false);
+    // 24-bit Memory Manager mode framebuffer alias (mirrors VRAM at
+    // slot+0x900000 = ScrnBase).  Same mechanism the 8•24 uses.  Sized by the
+    // host region above (DISPLAY_CARD_24AC_VRAM_VISIBLE), so it ends at 0xC80000.
+    nubus_region_alias(rs, p->slot_base + DISPLAY_CARD_24AC_FB_ALIAS_OFFSET, p->slot_base);
+
+    nubus_region_device(rs, p->slot_base + DISPLAY_CARD_24AC_CLUT_PAGE, MEM_PAGE_SIZE, "display_card_24ac_clut",
+                        &s_display_card_24ac_mem_iface, &p->ctx_clut);
+    nubus_region_device(rs, p->slot_base + DISPLAY_CARD_24AC_D00_PAGE, MEM_PAGE_SIZE, "display_card_24ac_d00",
+                        &s_display_card_24ac_mem_iface, &p->ctx_d00);
+    nubus_region_device(rs, p->slot_base + DISPLAY_CARD_24AC_D40_PAGE, MEM_PAGE_SIZE, "display_card_24ac_d40",
+                        &s_display_card_24ac_mem_iface, &p->ctx_d40);
+    nubus_region_device(rs, p->slot_base + DISPLAY_CARD_24AC_D80_PAGE, MEM_PAGE_SIZE, "display_card_24ac_d80",
+                        &s_display_card_24ac_mem_iface, &p->ctx_d80);
+    // Carved-off top of the passive bank [DISPLAY_CARD_24AC_VRAM_VISIBLE,
+    // 0x400000): the VRAM host region stops at DISPLAY_CARD_24AC_VRAM_VISIBLE so the
+    // framebuffer alias clears the register pages.  This device region covers
+    // the rest of the bank up to the active alias — it intercepts the operand
+    // longword (0x3FE000) and serves every other byte as plain passive VRAM
+    // (reg_read/reg_write fall through to p->vram), leaving no unmapped hole.
+    nubus_region_device(rs, p->slot_base + DISPLAY_CARD_24AC_VRAM_VISIBLE,
+                        DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET - DISPLAY_CARD_24AC_VRAM_VISIBLE,
+                        "display_card_24ac_operand", &s_display_card_24ac_mem_iface, &p->ctx_operand);
+    // Active-bank alias: the engine-transforming mirror of the passive bank
+    // (covers the operand commit window at +0x400000 too).
+    nubus_region_device(rs, p->slot_base + DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET, DISPLAY_CARD_24AC_VRAM_SIZE,
+                        "display_card_24ac_engine", &s_display_card_24ac_mem_iface, &p->ctx_active);
+}
+
+static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts) {
+    (void)cfg;
     display_card_24ac_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
         return -1;
@@ -851,35 +906,6 @@ static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const 
 
     card->priv = p;
 
-    // Host-backed regions: VRAM (writable), declaration ROM (read-only).
-    //
-    // The VRAM host region covers only DISPLAY_CARD_24AC_VRAM_VISIBLE (the
-    // framebuffer area).  Two reasons it stops short of the full 4 MB:
-    //   * the MMU models VRAM as one contiguous range whose translation is
-    //     re-filled on every _SwapMMUMode TLB flush (PrimaryInit does
-    //     thousands), which would SHADOW the operand-aperture device page if
-    //     that page were inside the host range (the JMFB sidesteps this by
-    //     putting its registers above its VRAM; the 24AC's aperture is inside
-    //     the bank); and
-    //   * the 24-bit framebuffer alias below mirrors this same extent at
-    //     slot+0x900000, and it must end at/below the first register page
-    //     (0xC80000) so it never shadows a card register.
-    // The board-config scratch at 0xFFFD8 and the operand aperture both sit
-    // above DISPLAY_CARD_24AC_VRAM_VISIBLE and are served by the operand device
-    // region's passive fall-through (reg_read/reg_write), so the whole bank
-    // remains addressable.
-    memory_map_host_region(cfg->memory_map, "display_card_24ac_vram", p->vram, p->slot_base,
-                           DISPLAY_CARD_24AC_VRAM_VISIBLE,
-                           /*writable*/ true);
-    // The declaration ROM the bus seated (declrom_seat)
-    memory_map_host_region(cfg->memory_map, "display_card_24ac_declrom", card->declrom,
-                           p->slot_base + DISPLAY_CARD_24AC_DECLROM_BUS_OFFSET, DISPLAY_CARD_24AC_DECLROM_BUS_SIZE,
-                           /*writable*/ false);
-    // 24-bit Memory Manager mode framebuffer alias (mirrors VRAM at
-    // slot+0x900000 = ScrnBase).  Same mechanism the 8•24 uses.  Sized by the
-    // host region above (DISPLAY_CARD_24AC_VRAM_VISIBLE), so it ends at 0xC80000.
-    memory_map_host_region_alias(cfg->memory_map, p->slot_base + DISPLAY_CARD_24AC_FB_ALIAS_OFFSET, p->slot_base);
-
     // Register/engine regions share the one dispatcher; each region's
     // reg_ctx carries its slot-relative base so reg_read/reg_write see full
     // slot offsets.  Registered AFTER the VRAM host region so the
@@ -890,28 +916,6 @@ static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const 
     p->ctx_d80 = (reg_ctx_t){.p = p, .region_off = DISPLAY_CARD_24AC_D80_PAGE};
     p->ctx_operand = (reg_ctx_t){.p = p, .region_off = DISPLAY_CARD_24AC_VRAM_VISIBLE};
     p->ctx_active = (reg_ctx_t){.p = p, .region_off = DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET};
-
-    memory_map_add(cfg->memory_map, p->slot_base + DISPLAY_CARD_24AC_CLUT_PAGE, MEM_PAGE_SIZE, "display_card_24ac_clut",
-                   &s_display_card_24ac_mem_iface, &p->ctx_clut);
-    memory_map_add(cfg->memory_map, p->slot_base + DISPLAY_CARD_24AC_D00_PAGE, MEM_PAGE_SIZE, "display_card_24ac_d00",
-                   &s_display_card_24ac_mem_iface, &p->ctx_d00);
-    memory_map_add(cfg->memory_map, p->slot_base + DISPLAY_CARD_24AC_D40_PAGE, MEM_PAGE_SIZE, "display_card_24ac_d40",
-                   &s_display_card_24ac_mem_iface, &p->ctx_d40);
-    memory_map_add(cfg->memory_map, p->slot_base + DISPLAY_CARD_24AC_D80_PAGE, MEM_PAGE_SIZE, "display_card_24ac_d80",
-                   &s_display_card_24ac_mem_iface, &p->ctx_d80);
-    // Carved-off top of the passive bank [DISPLAY_CARD_24AC_VRAM_VISIBLE,
-    // 0x400000): the VRAM host region stops at DISPLAY_CARD_24AC_VRAM_VISIBLE so the
-    // framebuffer alias clears the register pages.  This device region covers
-    // the rest of the bank up to the active alias — it intercepts the operand
-    // longword (0x3FE000) and serves every other byte as plain passive VRAM
-    // (reg_read/reg_write fall through to p->vram), leaving no unmapped hole.
-    memory_map_add(cfg->memory_map, p->slot_base + DISPLAY_CARD_24AC_VRAM_VISIBLE,
-                   DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET - DISPLAY_CARD_24AC_VRAM_VISIBLE, "display_card_24ac_operand",
-                   &s_display_card_24ac_mem_iface, &p->ctx_operand);
-    // Active-bank alias: the engine-transforming mirror of the passive bank
-    // (covers the operand commit window at +0x400000 too).
-    memory_map_add(cfg->memory_map, p->slot_base + DISPLAY_CARD_24AC_ENGINE_ALIAS_OFFSET, DISPLAY_CARD_24AC_VRAM_SIZE,
-                   "display_card_24ac_engine", &s_display_card_24ac_mem_iface, &p->ctx_active);
 
     return 0;
 }
@@ -1012,8 +1016,16 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     display_mark_all_dirty(&p->display);
 }
 
+// The block: the VRAM, the registers and the display head, each its size in
+// this build.
+static bool card_checkpoint_check(checkpoint_t *cp, const char *path) {
+    const uint64_t sizes[] = {DISPLAY_CARD_24AC_VRAM_SIZE, display_card_24ac_priv_t_cp_prefix, sizeof(display_head_t)};
+    return checkpoint_check_record_sizes(cp, path, sizes, 3);
+}
+
 static const nubus_card_ops_t display_card_24ac_ops = {
     .init = card_init,
+    .regions = card_regions,
     .teardown = card_teardown,
     .reset = card_reset,
     .on_vbl = card_on_vbl,
@@ -1022,6 +1034,7 @@ static const nubus_card_ops_t display_card_24ac_ops = {
     .vram = card_vram,
     .checkpoint_save = card_checkpoint_save,
     .checkpoint_restore = card_checkpoint_restore,
+    .checkpoint_check = card_checkpoint_check,
 };
 
 // === Factory + kind descriptor ==============================================
@@ -1077,8 +1090,8 @@ static nubus_card_t *node_card(struct object *self) {
 }
 
 // --- machine.nubus.slot[N].card.engine ---------------------------------------
-// This card's own object children, attached through the KIND's attach_objects
-// hook.  They used to live in nubus_class.c behind an is_card() test, which
+// This card's own views, which its KIND declares (card_view.h).  They used
+// to live in nubus_class.c behind an is_card() test, which
 // meant a core file knew this card existed.
 static DEF_GETTER(eng_attr_enabled_get) {
     return val_bool(display_card_24ac_engine_enabled(node_card(self)));
@@ -1143,17 +1156,12 @@ static const member_t engine_members[] = {
 static const class_desc_t display_card_24ac_engine_class = {
     .name = "engine", .members = engine_members, .n_members = sizeof(engine_members) / sizeof(engine_members[0])};
 
-static void display_card_24ac_attach_objects(nubus_card_t *card, struct object *card_node) {
-    if (!card || !card_node)
-        return;
-    struct object *o = object_new(&display_card_24ac_engine_class, card, "engine");
-    if (!o)
-        return;
-    object_set_label(o, "Accelerator");
-    object_set_order(o, 50);
-    object_set_category(o, M_CAT_ADVANCED); // keep it out of the default SYSTEM tree
-    object_attach(card_node, o);
-}
+// The card's views (card_view.h): the accelerator, kept out of the default
+// SYSTEM tree.
+static const card_view_t display_card_24ac_views[] = {
+    {.name = "engine", .cls = &display_card_24ac_engine_class, .label = "Accelerator", .order = 50, .advanced = true},
+    {0},
+};
 
 const nubus_card_kind_t display_card_24ac_kind = {
     .id = "display_card_24ac",
@@ -1168,7 +1176,7 @@ const nubus_card_kind_t display_card_24ac_kind = {
     .gsvrom = GSVROM_BOOGIE,
     .ops = &display_card_24ac_ops,
     .startup_record = startup_record,
-    .attach_objects = display_card_24ac_attach_objects,
+    .views = display_card_24ac_views,
 };
 
 // === Video-mode selection ===================================================

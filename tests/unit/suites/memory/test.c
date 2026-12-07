@@ -29,6 +29,7 @@ static void cleanup(memory_map_t *mem) {
 // Verify 24-bit init produces correct address mask and page count
 TEST(test_24bit_init) {
     memory_map_t *mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
     ASSERT_EQ_INT((int)0x00FFFFFFUL, (int)g_address_mask);
     ASSERT_EQ_INT(1 << (24 - 12), g_page_count); // 4096 pages
@@ -39,6 +40,7 @@ TEST(test_24bit_init) {
 // Verify 32-bit init produces correct address mask and page count
 TEST(test_32bit_init) {
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
     ASSERT_EQ_INT((int)0xFFFFFFFFUL, (int)g_address_mask);
     // 1M pages for 32-bit space (2^20)
@@ -50,6 +52,7 @@ TEST(test_32bit_init) {
 // Verify RAM pages are writable and point into the flat buffer
 TEST(test_24bit_ram_pages) {
     memory_map_t *mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
 
     // Populate the Plus memory layout
@@ -76,6 +79,7 @@ TEST(test_24bit_ram_pages) {
 // Verify ROM pages are read-only and correctly mirrored in the page table
 TEST(test_24bit_rom_pages) {
     memory_map_t *mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
 
     memory_populate_pages(mem, 0x400000, 0x580000);
@@ -107,6 +111,7 @@ TEST(test_24bit_rom_pages) {
 // Verify delete clears globals
 TEST(test_delete_clears_globals) {
     memory_map_t *mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
     ASSERT_TRUE(memory_phys_page(0) != NULL);
 
@@ -121,6 +126,7 @@ TEST(test_delete_clears_globals) {
 TEST(test_bus_err_window_is_the_maps) {
     const memory_bus_err_window_t nubus = {.lo = 0xF1000000u, .hi = 0xFFFFFFFFu};
     memory_map_t *mem = memory_map_init(32, 0x400000, 0x020000, nubus, NULL);
+    memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
     ASSERT_TRUE(memory_addr_faults_when_unmapped(0xF9000000u));
     ASSERT_TRUE(!memory_addr_faults_when_unmapped(0x50000000u));
@@ -128,6 +134,7 @@ TEST(test_bus_err_window_is_the_maps) {
     ASSERT_TRUE(!memory_addr_faults_when_unmapped(0xF9000000u));
 
     mem = memory_map_init(32, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(mem); // RAM comes up uncleared
     ASSERT_TRUE(mem != NULL);
     ASSERT_TRUE(!memory_addr_faults_when_unmapped(0xF9000000u));
     cleanup(mem);
@@ -186,6 +193,7 @@ static void toy_resolve_dev(void *owner, uint32_t page, decode_side_t *rd, decod
 static void toy_build(toy_board_t *b) {
     memset(b, 0, sizeof *b);
     b->mem = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(b->mem); // RAM comes up uncleared
     ASSERT_TRUE(b->mem != NULL);
     memory_claim(b->mem,
                  &(decode_claim_t){
@@ -248,6 +256,46 @@ TEST(claims_resolve_devices) {
     cleanup(b.mem);
 }
 
+// An owner's cpu_decode: the CPU's address mask and bus-error window follow
+// the owner's state, read when the claim is registered and on a change
+static bool s_narrow;
+static void toy_cpu_decode(void *owner, uint32_t *addr_mask, memory_bus_err_window_t *win) {
+    (void)owner;
+    if (!s_narrow)
+        return; // the board's
+    *addr_mask = 0x000FFFFFu;
+    *win = (memory_bus_err_window_t){.lo = 0x00090000u, .hi = 0x000EFFFFu};
+}
+static void toy_resolve_none(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    (void)owner, (void)page, (void)rd, (void)wr; // declines both sides
+}
+TEST(claims_cpu_decode) {
+    memory_map_t *mem =
+        memory_map_init(24, 0x400000, 0x020000, (memory_bus_err_window_t){.lo = 0xF00000, .hi = 0xFFFFFF}, NULL);
+    memory_map_power_on(mem); // RAM comes up uncleared
+    ASSERT_TRUE(mem != NULL);
+    s_narrow = true;
+    memory_claim(mem, &(decode_claim_t){.owner = mem,
+                                        .base = 0x800000,
+                                        .size = 0x10000,
+                                        .level = 1,
+                                        .resolve = toy_resolve_none,
+                                        .cpu_decode = toy_cpu_decode,
+                                        .name = "mode"});
+    ASSERT_EQ_INT(0x000FFFFF, (int)g_address_mask); // read at registration
+    ASSERT_TRUE(memory_addr_faults_when_unmapped(0x00090000u));
+    ASSERT_TRUE(!memory_addr_faults_when_unmapped(0x00F00000u));
+    s_narrow = false;
+    memory_cpu_decode_changed(mem);
+    ASSERT_EQ_INT(0x00FFFFFF, (int)g_address_mask); // the board's span and window again
+    ASSERT_TRUE(!memory_addr_faults_when_unmapped(0x00090000u));
+    ASSERT_TRUE(memory_addr_faults_when_unmapped(0x00F00000u));
+    s_narrow = true;
+    memory_decode_changed(mem, 0x800000, 0x1000); // a decode change reads it too
+    ASSERT_EQ_INT(0x000FFFFF, (int)g_address_mask);
+    cleanup(mem);
+}
+
 // A change marks only its range: the rest stays resolved
 TEST(claims_change_marks_only_its_range) {
     toy_board_t b;
@@ -263,6 +311,39 @@ TEST(claims_change_marks_only_its_range) {
     cleanup(b.mem);
 }
 
+// memory_map_add is a claim: a decode change over a range wider than the
+// mapping (a board marking its whole space stale after a load, as the V8 did
+// over its 24-bit I/O window) leaves the mapping decoding its device, and
+// the claims beside it what they decode
+static uint8_t map_dev_read8(void *ctx, uint32_t addr) {
+    (void)ctx;
+    return (uint8_t)(addr ^ 0x5A);
+}
+static const memory_interface_t map_dev = {.read_uint8 = map_dev_read8};
+TEST(map_add_survives_a_decode_change) {
+    toy_board_t b;
+    toy_build(&b);
+    int ctx;
+    memory_map_add(b.mem, 0xF00000, 0x20000, "I/O", &map_dev, &ctx);
+    page_entry_t *pe = memory_phys_page(0xF01);
+    ASSERT_TRUE(pe->dev != NULL && pe->dev->read_uint8 == map_dev_read8 && pe->dev_context == &ctx);
+    ASSERT_EQ_INT(pe->base_addr, 0xF00000);
+    // Over the whole space, then over a range straddling the mapping's edge
+    memory_decode_changed(b.mem, 0, 0);
+    memory_decode_changed(b.mem, 0xE00000, 0x110000);
+    for (uint32_t p = 0xF00; p < 0xF20; p++) {
+        pe = memory_phys_page(p);
+        ASSERT_TRUE(pe->dev != NULL && pe->dev->read_uint8 == map_dev_read8 && pe->dev_context == &ctx);
+        ASSERT_EQ_INT(pe->base_addr, 0xF00000);
+    }
+    ASSERT_EQ_INT(memory_debug_read_uint8(0xF01234), (0x01234 ^ 0x5A) & 0xFF);
+    pe = memory_phys_page(0xF20); // past it: nothing
+    ASSERT_TRUE(!pe->host_rd && !pe->dev);
+    pe = memory_phys_page(0x200); // the RAM claim, resolved again
+    ASSERT_TRUE(pe->host_rd == ram_native_pointer(b.mem, 0) + 0x200000);
+    cleanup(b.mem);
+}
+
 int main(void) {
     RUN(test_24bit_init);
     RUN(test_32bit_init);
@@ -274,6 +355,8 @@ int main(void) {
     RUN(claims_levels_fold_into_a_split_page);
     RUN(claims_resolve_devices);
     RUN(claims_change_marks_only_its_range);
+    RUN(claims_cpu_decode);
+    RUN(map_add_survives_a_decode_change);
     printf("[PASS] All memory tests passed\n");
     return 0;
 }

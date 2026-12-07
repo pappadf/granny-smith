@@ -18,6 +18,8 @@
 
 #include "checkpoint.h"
 #include "dma_mem.h"
+#include "line.h"
+#include "reg_port.h"
 #include "system_internal.h"
 
 #include <stdbool.h>
@@ -47,42 +49,50 @@ typedef struct av_psc av_psc_t;
 // === Lifecycle ==============================================================
 
 av_psc_t *av_psc_init(config_t *cfg);
+
+// The PSC as the build engine makes it (machine_build.h), with the Singer
+// sound engine as its child `sound`; the board places it at machine.board.psc.
+struct class_desc;
+extern const struct class_desc av_psc_class;
 // Load a saved PSC over one as built (av_psc_checkpoint's block).
 void av_psc_load(av_psc_t *psc, checkpoint_t *cp);
 void av_psc_delete(av_psc_t *psc);
 void av_psc_checkpoint(av_psc_t *psc, checkpoint_t *cp);
 
-// === I/O island handlers (board_io engine rows) ===============================
+// === Register ports (the board's island rows, board_io.h) ======================
 
 // The 3-register VIA2 window at island $02000 ($1A00 IFR / $1C00 IER /
-// $1E00 SInt).
-uint8_t av_psc_via2_read(config_t *cfg, uint32_t win_off, uint32_t addr);
-void av_psc_via2_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value);
+// $1E00 SInt), `off` its window offset.
+uint8_t av_psc_via2_read(av_psc_t *psc, uint32_t off);
+void av_psc_via2_write(av_psc_t *psc, uint32_t off, uint8_t value);
 
 // The PSC register block at island $31000-$32FFF (level regs, UTSC, ISR,
-// sound block, DMA control + register sets).
-uint8_t av_psc_reg_read(config_t *cfg, uint32_t win_off, uint32_t addr);
-void av_psc_reg_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value);
+// sound block, DMA control + register sets), `off` its window offset.
+uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off);
+void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value);
+
+// The two as register ports, the register the window offset (reg_port.h).
+extern const reg_port8_t av_psc_via2_port;
+extern const reg_port8_t av_psc_reg_port;
 
 // === Interrupt sources ======================================================
 
-// Query the SCSI chip's live DREQ, surfaced in PSC-VIA2 IFR bit 0.
-typedef bool (*av_psc_dreq_fn)(void *ctx);
-void av_psc_set_dreq_query(av_psc_t *psc, av_psc_dreq_fn fn, void *ctx);
+// The SCSI chip's live DREQ, surfaced in PSC-VIA2 IFR bit 0: the slot for
+// its line (scsi_53c96_dreq_line); unconnected, it reads low.
+const line_t **av_psc_dreq(av_psc_t *psc);
 
-// Called when the guest touches the SCSI DMA channel's registers, so the
-// machine can wake its bus-master pump (av.c).  A hook rather than a direct
-// call because the dependency only runs one way: psc.c is built and unit
-// tested on its own, and knows nothing about what is on the other end of a
-// channel.
-typedef void (*av_psc_chan_touch_fn)(void *ctx);
-void av_psc_set_scsi_touch_hook(av_psc_t *psc, av_psc_chan_touch_fn fn, void *ctx);
+// Fired when the guest touches the SCSI DMA channel's registers, so the
+// machine can wake its bus-master pump (av.c); the word is the channel.  A
+// pulse rather than a direct call because the dependency only runs one way:
+// psc.c is built and unit tested on its own, and knows nothing about what is
+// on the other end of a channel.
+pulse_t *av_psc_scsi_touch(av_psc_t *psc);
 // The same for the three SCC channels (SCC A rx, SCC B, SCC A tx): their
 // transmit engine lives with the SCC in av.c.
-void av_psc_set_scc_touch_hook(av_psc_t *psc, av_psc_chan_touch_fn fn, void *ctx);
+pulse_t *av_psc_scc_touch(av_psc_t *psc);
 // The same for the two Ethernet channels (ENetRd 1, ENetWr 2): their pump
 // lives with the MACE in enet.c.
-void av_psc_set_enet_touch_hook(av_psc_t *psc, av_psc_chan_touch_fn fn, void *ctx);
+pulse_t *av_psc_enet_touch(av_psc_t *psc);
 
 // Drive a level-sensitive VIA2-window source (SCSI interrupt, bit 3).
 void av_psc_via2_source(av_psc_t *psc, int bit, bool active);
@@ -101,18 +111,18 @@ void av_psc_level_source(av_psc_t *psc, int level, int bit, bool active);
 // Latch a pulse source on L3-L6 (60.15 Hz → L6 b0); cleared by IR write.
 void av_psc_level_latch(av_psc_t *psc, int level, int bit);
 
-// The 60.15 Hz tick (wired from the substrate VBL callback).
+// The 60.15 Hz tick (from the board's frame tick, av_vbl).
 void av_psc_tick60(av_psc_t *psc);
 
 // === DSP + Singer wiring ====================================================
 
-// Observe dspOverRun ($21C) writes (the DSP glue's reset lifecycle: bit 0
-// pdspReset, bit 1 pdspResetEn, bit 2 pdspFrameOvr).  `bits` is the latch
-// after the write, `written` the raw sense-byte — the glue needs the
-// written value because the power-on release is a bit-0 CLEAR write with
-// the latch already reading 0 (hardware reset held the chip until then).
-typedef void (*av_psc_dsp_fn)(void *ctx, uint8_t bits, uint8_t written);
-void av_psc_set_dsp_hook(av_psc_t *psc, av_psc_dsp_fn fn, void *ctx);
+// Fired on dspOverRun ($21C) writes (the DSP glue's reset lifecycle: bit 0
+// pdspReset, bit 1 pdspResetEn, bit 2 pdspFrameOvr).  The word's low byte
+// is the latch after the write, its next the raw sense-byte written — the
+// glue needs the written value because the power-on release is a bit-0
+// CLEAR write with the latch already reading 0 (hardware reset held the
+// chip until then).
+pulse_t *av_psc_dsp(av_psc_t *psc);
 
 // Sound-block latch readback for the Singer engine (big-endian lanes of
 // the $200-$21B byte latches; `off` is the block offset, e.g. 0x00 for
@@ -139,8 +149,8 @@ void av_psc_dsp_frame_overrun(av_psc_t *psc);
 
 // The guest-physical port the engine transfers through -- the shared
 // dma_mem_port_t (the CPU MMU is deliberately not in the path; unit tests
-// install an array-backed port instead).
-void av_psc_set_memory_port(av_psc_t *psc, const dma_mem_port_t *port); // copied; NULL unbinds
+// install an array-backed port instead): the slot, assigned whole.
+dma_mem_port_t *av_psc_mem(av_psc_t *psc);
 
 // Device-side DMA ports: move up to `len` bytes between the channel's
 // ACTIVE register set and the device.  `device_in` is device→memory (needs
@@ -179,9 +189,5 @@ bool av_psc_dma_chain_in(av_psc_t *psc, int chan, const uint8_t *head, int head_
 // set), 0 = memory→device, -1 = not armed/paused.  A device pump reads
 // this before touching its FIFO so probing has no side effects.
 int av_psc_dma_dir(av_psc_t *psc, int chan);
-
-// Its node in the machine's tree.
-struct object;
-struct object *av_psc_object(av_psc_t *self);
 
 #endif // GS_MACHINES_AV_PSC_H

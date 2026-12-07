@@ -153,11 +153,6 @@ static void block_detach(pd_block_t *blk) {
         g_pd_blocks_live--;
 }
 
-void predecode_release(pd_block_t *blk) {
-    if (blk)
-        block_detach(blk);
-}
-
 void (*g_pd_tier_written_hook)(const uint8_t *host, uint32_t len);
 void (*g_pd_tier_reset_hook)(void);
 

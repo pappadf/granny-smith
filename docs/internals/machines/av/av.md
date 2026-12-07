@@ -1,7 +1,7 @@
-# The AV family substrate (Quadra 840AV / Centris 660AV)
+# The AV family (Quadra 840AV / Centris 660AV)
 
 The **Cyclone/Tempest generation** — Apple's "AV" Quadras — is one platform on
-two boards. The shared substrate lives in
+two boards. The shared family lives in
 [src/machines/av/av.c](../../../../src/machines/av/av.c) /
 [av.h](../../../../src/machines/av/av.h); the machines bind it through an
 `av_board_t` (per-machine hooks) + `av_board_desc_t` (per-machine data), the
@@ -89,15 +89,15 @@ through it when it is smaller. The ROM sizes memory against exactly that:
   size is not a power of two has no code and is switched off.
 
 A bank's ten bits are written boundary first, `Sz2` last, so the decode is
-rebuilt on each bank's `Sz2` write; windows it leaves are cleared
-(`page_clear`, `src/machines/runtime/page_fill.h`) so they do not echo.
+rebuilt on each bank's `Sz2` write; windows it leaves decode nothing, so
+they do not echo.
 
 The installed RAM is the board's banks (`av_ram_banks`): the soldered bank
 (660AV: 4 MB as bank 0) and SIMMs of 4/8/16/32 MB, slot `k` on banks
 `simm_first_bank + 2k`/`+1` (a 32 MB SIMM is two 16 MB banks). Which banks
 the slots are wired to is undocumented; it only decides the order of equal
 banks. The flat RAM image holds the banks in merged order, so after
-`YMCAMerge` the decode is the image at 0 — what the 040 bus resolver, DMA and
+`YMCAMerge` the decode is the image at 0 — what the 040 walker, DMA and
 checkpoints address. A total that is no SIMM population of the board is not
 in the profile's list, and the build refuses it. This is why RAM presented as
 one flat block failed on the 660AV: 28 MB flat is banks of 16 + 12, and the

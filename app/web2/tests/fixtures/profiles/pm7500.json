@@ -255,7 +255,7 @@
   ],
   "floppies": [
     {
-      "id": "fd0",
+      "path": "machine.board.pci_bridge[0].gc.floppy.drive[0]",
       "label": "Internal floppy drive",
       "types": [
         {
@@ -268,43 +268,50 @@
   ],
   "storage": [
     {
-      "id": "scsi",
+      "path": "machine.board.pci_bridge[0].gc.scsi[1].bus",
       "label": "Internal fast SCSI",
       "kind": "scsi",
       "width": "narrow",
       "units": [
         {
           "unit": 0,
+          "bay": "machine.board.pci_bridge[0].gc.scsi[1].bus.device[0]",
           "label": "ID 0 \u00b7 Internal hard disk bay",
           "short": "ID 0"
         },
         {
           "unit": 1,
+          "bay": "machine.board.pci_bridge[0].gc.scsi[1].bus.device[1]",
           "label": "ID 1 \u00b7 3.5\u2033 bay",
           "short": "ID 1"
         },
         {
           "unit": 2,
+          "bay": "machine.board.pci_bridge[0].gc.scsi[1].bus.device[2]",
           "label": "ID 2",
           "short": "ID 2"
         },
         {
           "unit": 3,
+          "bay": "machine.board.pci_bridge[0].gc.scsi[1].bus.device[3]",
           "label": "ID 3",
           "short": "ID 3"
         },
         {
           "unit": 4,
+          "bay": "machine.board.pci_bridge[0].gc.scsi[1].bus.device[4]",
           "label": "ID 4",
           "short": "ID 4"
         },
         {
           "unit": 5,
+          "bay": "machine.board.pci_bridge[0].gc.scsi[1].bus.device[5]",
           "label": "ID 5",
           "short": "ID 5"
         },
         {
           "unit": 6,
+          "bay": "machine.board.pci_bridge[0].gc.scsi[1].bus.device[6]",
           "label": "ID 6",
           "short": "ID 6"
         }
@@ -537,18 +544,20 @@
       "imagewriter": "none"
     },
     "floppies": {
-      "fd0": "hd"
+      "machine.board.pci_bridge[0].gc.floppy.drive[0]": "hd"
     },
     "storage": [
       {
-        "bus": "scsi",
-        "unit": 0,
+        "bay": "machine.board.pci_bridge[0].gc.scsi[1].bus.device[0]",
         "type": "hd"
+      },
+      {
+        "bay": "machine.board.pci_bridge[0].gc.scsi[0].bus.device[3]",
+        "type": "cd"
       }
     ],
     "startup": {
-      "bus": "scsi",
-      "unit": 0
+      "bay": "machine.board.pci_bridge[0].gc.scsi[1].bus.device[0]"
     },
     "cards": [],
     "displays": {

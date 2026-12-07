@@ -23,7 +23,7 @@
 // timer is gone.
 //
 // The scheduler here is a recording stub with real add/find/remove
-// semantics keyed on (callback, source), which is exactly the surface
+// semantics keyed on the event type's (callback, source), which is exactly the surface
 // keyboard.c uses.  Nothing fires on its own; fire_event() runs a pending
 // event the way the scheduler would.
 
@@ -32,6 +32,7 @@
 
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -56,8 +57,12 @@ static int find_event(event_callback_t cb) {
     return -1;
 }
 
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)periodic;
     (void)s, (void)cycles, (void)ns;
     for (int i = 0; i < MAX_EVENTS; i++)
@@ -69,20 +74,27 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback
     return NULL;
 }
 
-void remove_event(struct scheduler *restrict s, event_callback_t cb, void *src) {
+void remove_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s;
     for (int i = 0; i < MAX_EVENTS; i++)
         if (s_events[i].live && s_events[i].cb == cb && s_events[i].src == src)
             s_events[i].live = false;
 }
 
-bool has_event(struct scheduler *restrict s, event_callback_t cb) {
+bool has_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
     (void)s;
     return find_event(cb) >= 0;
 }
 
-void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
-    (void)s, (void)sn, (void)src, (void)en, (void)cb;
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+    (void)s, (void)src, (void)en, (void)cb;
+    return stub_event_type(src, en, cb);
 }
 
 void scheduler_forget_source(struct scheduler *s, void *source) {
@@ -120,10 +132,10 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, 
 static uint8_t s_sr[512];
 static int s_sr_len;
 
-void via_input_sr(via_t *via, uint8_t value) {
-    (void)via;
+static void sr_in(void *rx, uint32_t value) {
+    (void)rx;
     if (s_sr_len < (int)sizeof s_sr)
-        s_sr[s_sr_len++] = value;
+        s_sr[s_sr_len++] = (uint8_t)value;
 }
 
 // ============================================================
@@ -146,7 +158,8 @@ static keyboard_t *setup(void) {
     s_sr_len = 0;
     s_timeout_cb = s_tx_cb = NULL;
 
-    keyboard_t *kbd = keyboard_init(NULL, NULL, NULL);
+    keyboard_t *kbd = keyboard_init(NULL);
+    pulse_connect(keyboard_data(kbd), sr_in, NULL);
     ASSERT_TRUE(kbd != NULL);
 
     // Send an INQUIRY and learn the two callbacks from what it scheduled:
@@ -172,7 +185,7 @@ TEST(test_instant_after_inquiry_cancels_the_stale_timeout) {
     // timeout stays armed -- that is correct, it is what will answer the
     // INQUIRY if no key arrives.
     fire_event(s_tx_cb);
-    ASSERT_TRUE(has_event(NULL, s_timeout_cb));
+    ASSERT_TRUE((find_event(s_timeout_cb) >= 0));
     ASSERT_EQ_INT(0, s_sr_len);
 
     // Now the Mac asks for an answer immediately.
@@ -185,7 +198,7 @@ TEST(test_instant_after_inquiry_cancels_the_stale_timeout) {
 
     // ...and the INQUIRY's timeout is gone, so there is no second,
     // unsolicited reply 250 ms from now.
-    ASSERT_TRUE(!has_event(NULL, s_timeout_cb));
+    ASSERT_TRUE(!(find_event(s_timeout_cb) >= 0));
 
     keyboard_delete(kbd);
 }
@@ -197,7 +210,7 @@ TEST(test_a_waiting_inquiry_keeps_its_timeout) {
     keyboard_t *kbd = setup();
 
     fire_event(s_tx_cb);
-    ASSERT_TRUE(has_event(NULL, s_timeout_cb));
+    ASSERT_TRUE((find_event(s_timeout_cb) >= 0));
 
     // Left to run, it answers the INQUIRY.
     fire_event(s_timeout_cb);
@@ -217,7 +230,7 @@ TEST(test_a_key_answers_the_inquiry_and_cancels_the_timeout) {
     keyboard_update(kbd, key_down, 0x00); // 'A' on a Plus keyboard
 
     ASSERT_EQ_INT(1, s_sr_len);
-    ASSERT_TRUE(!has_event(NULL, s_timeout_cb));
+    ASSERT_TRUE(!(find_event(s_timeout_cb) >= 0));
 
     keyboard_delete(kbd);
 }

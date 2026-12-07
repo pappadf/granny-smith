@@ -253,7 +253,6 @@ void iw_interp_top_of_form(iw_interp_t *in);
 void iw_interp_begin_job(iw_interp_t *in);
 
 // Read-outs
-uint32_t iw_interp_dot_pitch_units(const iw_interp_t *in); // current graphics dot pitch
 const char *iw_pitch_name(unsigned pitch);
 
 #endif // IW_INTERP_H

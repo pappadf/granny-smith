@@ -30,7 +30,7 @@
 #define GS_CORE_PERIPHERALS_MACE_H
 
 #include "checkpoint.h"
-#include "irq_line.h"
+#include "line.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -88,7 +88,8 @@ typedef struct mace mace_t;
 #define MACE_FRAME_MAX 1536
 #define MACE_RXQ_DEPTH 8 // frames the receive side holds before MPC counts
 
-// What the machine puts around the core.  Every hook may be NULL.
+// The host side of the core, a typed interface its parent connects
+// (mace_connect).  An unconnected core, or a hook left NULL, does nothing.
 typedef struct mace_ops {
     // A frame the transmitter put on the cable (no FCS); not called for the
     // internal loopback modes.
@@ -100,7 +101,7 @@ typedef struct mace_ops {
     void (*tx_ready)(void *ctx);
 } mace_ops_t;
 
-// A core in its reset state, hooks unbound.
+// A core in its reset state, its host side unconnected.
 mace_t *mace_init(void);
 void mace_delete(mace_t *m);
 // Save / restore the core's state (its MACE_CP_FIELDS list in mace.c).  The
@@ -120,8 +121,10 @@ void mace_restore(mace_t *m, checkpoint_t *cp);
 void mace_reset(mace_t *m);
 
 // INTR (level): IR & ~IMR != 0.
-void mace_set_irq(mace_t *m, irq_fn fn, void *ctx);
-void mace_set_ops(mace_t *m, const mace_ops_t *ops, void *ctx); // copied
+line_t *mace_irq(mace_t *m); // the interrupt output, active high (line.h)
+// Connect the host side (connect time; `ops` is copied, a NULL hook becoming
+// a no-op).
+void mace_connect(mace_t *m, const mace_ops_t *ops, void *ctx);
 
 // Register file: `reg` is the register number (offset >> 4 on Curio).
 uint8_t mace_read(mace_t *m, unsigned reg);

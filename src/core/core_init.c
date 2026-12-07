@@ -32,19 +32,18 @@ int core_init(void) {
     // 3. shell_init (the script error reporter, the completion provider)
     //    before the root is populated, so a completion landing during init
     //    sees a live provider.
-    // 4. root_install_class before the singletons, so the root has its real
-    //    class (the top-level methods) before anything is attached to it.
+    // 4. root_init before the singletons: it creates the root with its
+    //    class (the top-level methods: help, echo, time, quit, ...) before
+    //    anything is attached to it, and attaches the shell, predecode and
+    //    jit nodes.
     // 5. The singletons in any order among themselves (each attaches only
-    //    its own node), but before root_install, whose cfg-scoped stubs and
-    //    install hooks (files.images, ...) hang off nodes they create.
+    //    its own node).
     job_layer_init();
     log_context_install();
     if (shell_init() != 0)
         return -1;
 
-    // Install the top-level object-root methods (help, echo, time, quit,
-    // …) so scripts, the terminal and JS callers (`gsEval`) can reach them.
-    root_install_class();
+    root_init();
 
     // Register process-singleton namespace objects that exist
     // independently of any machine instance: rom, machine and catalog
@@ -53,9 +52,6 @@ int core_init(void) {
     // a machine has been created. The WASM URL-media boot path is the
     // canonical case — drag-drop a Plus ROM, ask rom.identify for the
     // compatible models, then call machine.boot with the answer.
-    // Hooking these up in system_create was wrong: the WASM platform
-    // doesn't run system_create at startup, so the path-form would
-    // fail to resolve until a machine had already booted.
     rom_init();
     machine_init();
     checkpoint_init();
@@ -64,20 +60,9 @@ int core_init(void) {
     files_init();
     log_class_init();
     catalog_init();
-    mouse_class_register();
-    // `keyboard` is NOT registered here: it is per machine now, built by
-    // system_create (host_input.h).  It needs a scheduler source that lives
-    // and dies with the machine, which a process-lifetime facade cannot have.
-    screen_class_register();
-
-    // Install the cfg-scoped namespace stubs (shell, files, ...) with a NULL
-    // cfg so their pre-boot surfaces resolve — particularly files.cp and
-    // files.find_media, which the URL-media auto-boot path uses *before*
-    // machine.boot to copy the downloaded ROM into OPFS and to scan
-    // extracted archives for floppy images. system_create will later
-    // re-install with the real cfg (root_install handles the cfg-change
-    // uninstall + reinstall internally).
-    root_install(NULL);
+    // `machine.input` (keyboard and mouse) and `machine.screen` are NOT
+    // registered here: they are per machine, made by system_create
+    // (host_input.h, debug.h).
 
     done = true;
     return 0;

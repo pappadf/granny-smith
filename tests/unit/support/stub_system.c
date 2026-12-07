@@ -5,6 +5,7 @@
 
 #include "display.h"
 #include "harness.h"
+#include "stub_event_type.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -56,11 +57,6 @@ rtc_t *system_rtc(void) {
     return NULL;
 }
 
-uint8_t *system_framebuffer(void) {
-    test_context_t *ctx = test_get_active_context();
-    return ctx ? test_get_framebuffer(ctx) : NULL;
-}
-
 // Stub display descriptor — unit tests don't render but a few code paths
 // (debug.c screen.* methods) reach for system_display(); return a 1bpp
 // 512x342 descriptor pointing at the harness framebuffer when present.
@@ -96,8 +92,12 @@ bool system_is_initialized(void) {
 struct event;
 
 // Scheduler stubs for mouse automation commands
-struct event *scheduler_new_cpu_event_ex(scheduler_t *sched, event_callback_t callback, void *source, uint64_t data,
-                                         uint64_t cpu_cycles, uint64_t ns_delay, bool periodic) {
+struct event *scheduler_new_cpu_event_ex(scheduler_t *sched, sched_event_t ev_, uint64_t data, uint64_t cpu_cycles,
+                                         uint64_t ns_delay, bool periodic) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)periodic;
     (void)sched;
     (void)callback;
@@ -108,22 +108,27 @@ struct event *scheduler_new_cpu_event_ex(scheduler_t *sched, event_callback_t ca
     return 0;
 }
 
-void scheduler_new_event_type(scheduler_t *sched, const char *module, void *source, const char *name,
-                              event_callback_t callback) {
+sched_event_t scheduler_new_event_type(scheduler_t *sched, void *source, const char *name, event_callback_t callback) {
     (void)sched;
-    (void)module;
     (void)source;
     (void)name;
     (void)callback;
+    return stub_event_type(source, name, callback);
 }
 
-void remove_event(scheduler_t *sched, event_callback_t callback, void *source) {
+void remove_event(scheduler_t *sched, sched_event_t ev_) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)sched;
     (void)callback;
     (void)source;
 }
 
-bool has_event(scheduler_t *sched, event_callback_t callback) {
+bool has_event(scheduler_t *sched, sched_event_t ev_) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
     (void)sched;
     (void)callback;
     return false;
@@ -134,7 +139,11 @@ void scheduler_forget_source(scheduler_t *sched, void *source) {
     (void)source;
 }
 
-void remove_event_by_data(scheduler_t *sched, event_callback_t callback, void *source, uint64_t data) {
+void remove_event_by_data(scheduler_t *sched, sched_event_t ev_, uint64_t data) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)sched;
     (void)callback;
     (void)source;
@@ -205,36 +214,14 @@ const rom_info_t *rom_identify_data(const uint8_t *data, size_t size, struct rom
     return NULL;
 }
 
-// Image-tracking stubs: tests that link image.c (but not system.c) need these
-// to resolve config_add_image()/image_tick_all().  No real image list in the
-// harness; the getters are weak so a suite can supply a list of its own.
+// An eject closes the image the bay held (ejected_release, media_ejected.c).
+// The harness has no machine: the suite that made the image closes it.
 struct config;
 struct image;
-void config_add_image(struct config *cfg, struct image *image) {
-    (void)cfg;
-    (void)image;
-}
-__attribute__((weak)) int config_get_n_images(const struct config *cfg) {
-    (void)cfg;
-    return 0;
-}
-__attribute__((weak)) struct image *config_get_image(const struct config *cfg, int index) {
-    (void)cfg;
-    (void)index;
-    return NULL;
-}
-// An eject hands its image back to the running machine's table
-// (config_release_image).  The harness has no machine and no table: the
-// suite that made the image closes it.
 __attribute__((weak)) struct config *system_running(void) {
     return NULL;
 }
-__attribute__((weak)) void config_release_image(struct config *cfg, struct image *image) {
+__attribute__((weak)) void ejected_release(struct config *cfg, struct image *image) {
     (void)cfg;
     (void)image;
-}
-// The bound on a machine's image list (system.c's MAX_IMAGES), for suites
-// that link checkpoint_images.c.
-__attribute__((weak)) int config_max_images(void) {
-    return 10;
 }

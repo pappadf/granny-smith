@@ -40,15 +40,16 @@ static pixel_format_t v8_depth_format(uint8_t code) {
 // Rebuild the palette the current depth addresses.  A one-gun CRT shows
 // luminance; the drivers load equal R/G/B for it, and the green gun is the
 // one presented.
-static void v8_video_refresh_clut(config_t *cfg) {
-    v8_video_t *v = &v8_st(cfg)->video;
+static void v8_video_refresh_clut(v8_state_t *st) {
+    config_t *cfg = st->cfg;
+    v8_video_t *v = &st->video;
     ariel_refresh_view(&v->ariel, &v->display, v->clut_view, v8_board(cfg)->crt_mono ? 1 : ARIEL_COLOUR);
 }
 
 // Re-derive the descriptor from the depth and the frame-buffer source.
-static void v8_video_update(config_t *cfg) {
+static void v8_video_update(v8_state_t *st) {
+    config_t *cfg = st->cfg;
     const v8_board_t *b = v8_board(cfg);
-    v8_state_t *st = v8_st(cfg);
     v8_video_t *v = &st->video;
     if (!v->blank)
         return;
@@ -86,22 +87,20 @@ static void v8_video_update(config_t *cfg) {
     bool live = !v->blanked && (b->crt_width || v->sense != 7) && v->width && v->height;
     display_set_scanout(&v->display, live ? store : NULL, store_size, offset, stride, v->width, v->height, v->blank,
                         v->blank_size);
-    v8_video_refresh_clut(cfg);
+    v8_video_refresh_clut(st);
     v->display.shape_dirty = true;
     v->display.fb_dirty = true;
 }
 
-// framebuffer node: the live descriptor
+// framebuffer node: the live descriptor.  Its owner is the board.
 static display_t *v8_fb_resolve(void *owner) {
-    return v8_video_display((config_t *)owner);
+    return v8_video_display((v8_state_t *)owner);
 }
 
 // framebuffer node: the guest physical address of the first displayed byte
 static uint64_t v8_fb_base(void *owner) {
-    config_t *cfg = (config_t *)owner;
-    v8_state_t *st = cfg ? v8_st(cfg) : NULL;
-    if (!st)
-        return 0;
+    v8_state_t *st = owner;
+    config_t *cfg = st->cfg;
     const v8_board_t *b = v8_board(cfg);
     if (b->fb_source == V8_FB_DRAM)
         return b->dram_fb;
@@ -109,9 +108,10 @@ static uint64_t v8_fb_base(void *owner) {
 }
 
 // Latch the monitor strap: the raster the port's sense code selects.
-static void v8_video_set_sense(config_t *cfg, uint8_t sense) {
+static void v8_video_set_sense(v8_state_t *st, uint8_t sense) {
+    config_t *cfg = st->cfg;
     const v8_board_t *b = v8_board(cfg);
-    v8_video_t *v = &v8_st(cfg)->video;
+    v8_video_t *v = &st->video;
     if (b->crt_width) {
         // A built-in CRT: one raster, one strap.
         v->sense = b->crt_sense;
@@ -129,11 +129,12 @@ static void v8_video_set_sense(config_t *cfg, uint8_t sense) {
     v->height = t ? t->height : 384;
 }
 
-int v8_video_init(config_t *cfg, uint8_t sense) {
+int v8_video_init(v8_state_t *st, uint8_t sense) {
+    config_t *cfg = st->cfg;
     const v8_board_t *b = v8_board(cfg);
-    v8_video_t *v = &v8_st(cfg)->video;
+    v8_video_t *v = &st->video;
 
-    v8_video_set_sense(cfg, sense);
+    v8_video_set_sense(st, sense);
     if (b->fb_source == V8_FB_VRAM) {
         v->vram = calloc(1, b->vram_size);
         if (!v->vram)
@@ -147,18 +148,18 @@ int v8_video_init(config_t *cfg, uint8_t sense) {
     display_seed_gray_ramp((rgba8_t *)v->clut_view); // replaced on the first update
     for (int i = 0; i < 256; i++)
         v->ariel.clut[i][0] = v->ariel.clut[i][1] = v->ariel.clut[i][2] = (uint8_t)(255 - i);
-    v8_video_update(cfg);
+    v8_video_update(st);
     display_blank_raster(&v->display);
     v->display.response_dirty = true;
     LOG(1, "%s video: %ux%u, sense %u, %s", v8_ops(cfg)->desc.chipset, v->width, v->height, v->sense,
         b->fb_source == V8_FB_VRAM ? "VRAM" : "DRAM");
-    v->fb_node = (display_fb_node_t){.owner = cfg, .resolve = v8_fb_resolve, .base = v8_fb_base};
+    v->fb_node = (display_fb_node_t){.owner = st, .resolve = v8_fb_resolve, .base = v8_fb_base};
     v->video_node = display_attach_video_node(&v->fb_node, "Video (built-in)");
     return 0;
 }
 
-void v8_video_teardown(config_t *cfg) {
-    v8_video_t *v = &v8_st(cfg)->video;
+void v8_video_teardown(v8_state_t *st) {
+    v8_video_t *v = &st->video;
     display_detach_video_node(v->video_node);
     v->video_node = NULL;
     free(v->vram);
@@ -167,69 +168,67 @@ void v8_video_teardown(config_t *cfg) {
     v->blank = NULL;
 }
 
-display_t *v8_video_display(config_t *cfg) {
-    v8_state_t *st = v8_st(cfg);
-    if (!st || !st->video.blank || (!v8_board(cfg)->crt_width && st->video.sense == 7))
+display_t *v8_video_display(v8_state_t *st) {
+    if (!st->video.blank || (!v8_board(st->cfg)->crt_width && st->video.sense == 7))
         return NULL;
     return &st->video.display;
 }
 
-void v8_video_vbl(config_t *cfg) {
-    v8_state_t *st = v8_st(cfg);
-    if (st && st->video.blank)
+void v8_video_vbl(v8_state_t *st) {
+    if (st->video.blank)
         st->video.display.fb_dirty = true;
 }
 
-void v8_video_set_depth(config_t *cfg, int depth_code) {
-    v8_video_t *v = &v8_st(cfg)->video;
+void v8_video_set_depth(v8_state_t *st, int depth_code) {
+    v8_video_t *v = &st->video;
     v->depth_code = (uint8_t)depth_code;
     LOG(2, "V8 video: depth code %d", depth_code);
-    v8_video_update(cfg);
+    v8_video_update(st);
 }
 
-void v8_video_set_blank(config_t *cfg, bool blanked) {
-    v8_video_t *v = &v8_st(cfg)->video;
+void v8_video_set_blank(v8_state_t *st, bool blanked) {
+    v8_video_t *v = &st->video;
     if (v->blanked == blanked)
         return;
     v->blanked = blanked;
     LOG(2, "V8 video: %s", blanked ? "off (blanked)" : "on");
-    v8_video_update(cfg);
+    v8_video_update(st);
 }
 
-void v8_video_reset(config_t *cfg) {
-    v8_video_t *v = &v8_st(cfg)->video;
+void v8_video_reset(v8_state_t *st) {
+    v8_video_t *v = &st->video;
     v->depth_code = 0;
     v->mode_code = 0;
     v->blanked = false;
-    v8_video_set_sense(cfg, v->sense); // the raster the strap selects again
-    v8_video_update(cfg);
+    v8_video_set_sense(st, v->sense); // the raster the strap selects again
+    v8_video_update(st);
 }
 
-void v8_video_set_mode(config_t *cfg, uint8_t mode_code) {
-    v8_video_t *v = &v8_st(cfg)->video;
+void v8_video_set_mode(v8_state_t *st, uint8_t mode_code) {
+    v8_video_t *v = &st->video;
     // 0 = none written (the sense decides); a code with no timing set is ignored
     if (mode_code == v->mode_code || !ariel_mode_geometry(mode_code, &v->width, &v->height))
         return;
     v->mode_code = mode_code;
     LOG(2, "Sonora video: monitor code %u, %ux%u", mode_code, v->width, v->height);
-    v8_video_update(cfg);
+    v8_video_update(st);
 }
 
-uint8_t v8_video_sense(config_t *cfg) {
-    return v8_st(cfg)->video.sense;
+uint8_t v8_video_sense(v8_state_t *st) {
+    return st->video.sense;
 }
 
-uint8_t v8_ariel_read(config_t *cfg, uint32_t off) {
-    return ariel_read(&v8_st(cfg)->video.ariel, off, false, 0xFF);
+uint8_t v8_ariel_read(v8_state_t *st, uint32_t off) {
+    return ariel_read(&st->video.ariel, off, false, 0xFF);
 }
 
-uint8_t v8_ariel_peek(config_t *cfg, uint32_t off) {
-    return ariel_read(&v8_st(cfg)->video.ariel, off, true, 0xFF);
+uint8_t v8_ariel_peek(v8_state_t *st, uint32_t off) {
+    return ariel_read(&st->video.ariel, off, true, 0xFF);
 }
 
-void v8_ariel_write(config_t *cfg, uint32_t off, uint8_t value) {
-    if (ariel_write(&v8_st(cfg)->video.ariel, off, value))
-        v8_video_refresh_clut(cfg);
+void v8_ariel_write(v8_state_t *st, uint32_t off, uint8_t value) {
+    if (ariel_write(&st->video.ariel, off, value))
+        v8_video_refresh_clut(st);
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer.  It is
@@ -249,9 +248,10 @@ _Static_assert(sizeof(ariel_t) + 3 <= v8_video_t_cp_prefix, "the V8 video prefix
 #define V8_CP_PACK(buf, src, n)   (memcpy((buf), (src), (n)), (buf) += (n))
 #define V8_CP_UNPACK(buf, dst, n) (memcpy((dst), (buf), (n)), (buf) += (n))
 
-void v8_video_checkpoint(config_t *cfg, checkpoint_t *cp) {
+void v8_video_checkpoint(v8_state_t *st, checkpoint_t *cp) {
+    config_t *cfg = st->cfg;
     const v8_board_t *b = v8_board(cfg);
-    v8_video_t *v = &v8_st(cfg)->video;
+    v8_video_t *v = &st->video;
     uint8_t block[v8_video_t_cp_prefix] = {0};
     uint8_t *p = block;
     V8_VIDEO_CP_FIELDS(V8_CP_PACK, p, v);
@@ -261,22 +261,35 @@ void v8_video_checkpoint(config_t *cfg, checkpoint_t *cp) {
         system_write_checkpoint_data(cp, v->vram, b->vram_size);
 }
 
-void v8_video_restore(config_t *cfg, checkpoint_t *cp) {
+bool v8_video_check(const v8_board_t *b, checkpoint_t *cp, const char *path) {
+    const uint64_t sizes[] = {v8_video_t_cp_prefix, 1, b->vram_size};
+    uint64_t left = 0;
+    if (!checkpoint_check_record_sizes(cp, path, sizes, b->fb_source == V8_FB_VRAM ? 3 : 2))
+        return false;
+    if (checkpoint_peek_record_size(cp, &left)) {
+        LOG(0, "Error: the checkpoint's block '%s' runs past the video's records", path);
+        return false;
+    }
+    return true;
+}
+
+void v8_video_restore(v8_state_t *st, checkpoint_t *cp) {
+    config_t *cfg = st->cfg;
     const v8_board_t *b = v8_board(cfg);
-    v8_video_t *v = &v8_st(cfg)->video;
+    v8_video_t *v = &st->video;
     uint8_t block[v8_video_t_cp_prefix];
     system_read_checkpoint_data(cp, block, sizeof block, "v8_video_t");
     const uint8_t *p = block;
     V8_VIDEO_CP_FIELDS(V8_CP_UNPACK, p, v);
     uint8_t sense = v->sense;
     system_read_checkpoint_data(cp, &sense, 1);
-    v8_video_set_sense(cfg, sense);
+    v8_video_set_sense(st, sense);
     uint8_t mode = v->mode_code; // Sonora: the raster the monitor code selected
     v->mode_code = 0;
     if (mode)
-        v8_video_set_mode(cfg, mode);
+        v8_video_set_mode(st, mode);
     if (v->vram)
         system_read_checkpoint_data(cp, v->vram, b->vram_size);
-    v8_video_update(cfg);
+    v8_video_update(st);
     display_mark_all_dirty(&v->display);
 }

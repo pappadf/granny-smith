@@ -87,10 +87,10 @@ typedef struct iop_behavior {
     // if the behaviour schedules nothing.
     void (*cancel_events)(iop_t *iop);
 
-    // Called from iop_init after a checkpoint has been read into the
-    // PIC's state, to re-establish what the behaviour hangs off other
-    // devices (the SCC IOP's LocalTalk link).  NULL if nothing.
-    void (*on_restore)(iop_t *iop);
+    // Called when the board binds the chip behind the IOP's bypass window
+    // (iop_set_bypass_port, in connect): the static wiring the behaviour
+    // hangs off that chip (the SCC IOP's LocalTalk divert).  NULL if nothing.
+    void (*on_bind)(iop_t *iop);
 
     // Called from iop_delete before the IOP is freed, while the devices it
     // fronts still exist.  NULL if nothing.
@@ -180,13 +180,14 @@ struct iop {
 
     const reg_port8_t *bypass_port; // the front-side chip (iop_set_bypass_port)
     void *bypass_device;
-    iop_irq_fn irq_cb;
-    void *cb_context;
+    line_t irq; // the `hint` line to the host (iop_irq): a computed line, host_irq
 
     // Scheduler for autonomous events (firmware-replacement timers).
     // Used by iop_swim.c to model the firmware's periodic ADB / drive-
     // poll state machine via scheduler_new_cpu_event.  May be NULL.
     struct scheduler *scheduler;
+    struct event_type *ev_main_loop, *ev_drive_poll, *ev_adb_response,
+        *ev_adb_talk; // its event types (scheduler handles)
 
     // SWIM IOP only: the ADB bus it drives (iop_swim_attach_adb).
     struct adb *adb;
@@ -198,7 +199,7 @@ struct iop {
 //  Helpers for behaviour callbacks
 //
 // Each models the firmware-side effect of a specific event.  All update
-// iop->stat_ctl and call iop->irq_cb as needed (so the OSS source-6/7
+// iop->stat_ctl and drive iop->irq as needed (so the OSS source-6/7
 // pending state stays consistent).
 // ============================================================================
 

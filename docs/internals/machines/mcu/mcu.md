@@ -1,7 +1,7 @@
-# The MCU family substrate (Quadra 700 / 900 / 950)
+# The MCU family (Quadra 700 / 900 / 950)
 
 The **MCU/Orwell generation** — the 68040 Quadras — is Granny Smith's first
-68040 family. The shared substrate lives in
+68040 family. The shared family lives in
 [src/machines/mcu/mcu.c](../../../../src/machines/mcu/mcu.c) /
 [mcu.h](../../../../src/machines/mcu/mcu.h); the machines bind it through an
 `mcu_board_t` (per-machine hooks) + `mcu_board_desc_t` (per-machine data),
@@ -74,25 +74,36 @@ VIA2 port A carries the slot-level interrupt requests, all active-low:
 PA0 Ethernet (SONIC), PA1–PA5 NuBus slots $A–$E, PA6 built-in video
 (DAFB). `quadra040_slot_irq_source` maintains the `slot_pa_mask` aggregate:
 each source drives its PA input line, and CA1 (/SLOTIRQ) follows the OR
-of all sources. NuBus card /NMRQ lines route in via the substrate's
-`nubus_slot_irq` hook (slot $A → PA1 … $E → PA5).
+of all sources. The board drives those eight lines (`slot_pin[]`,
+`slot_irq`), joined to VIA2 in the family's connect; a load takes their
+levels from the loaded mask. A NuBus card's /NMRQ is its slot's `irq` line,
+which the family's connect joins to the aggregate (`card_slots_connect_irq`;
+slot $A → PA1 … $E → PA5).
 
 ## Shared 040 Quadra block
 
-`quadra040_t` is the first member of `mcu_state_t` (and of the MEMC
-family's `memc_state_t`), so `quadra040_st(cfg)` reaches it whichever
-family runs. It holds the devices both generations carry — EASC, DAFB,
-the first 53C96, SONIC and the MAC-PROM bytes, the `/SLOTIRQ` mask, the
-YANCC/Kiwi `yancc_t`, the ROM overlay, the bus MMU and the I/O engine —
-and `quadra040.c` the code over them: the init prefix
-(`quadra040_build_core`: core, IRQ part, low-speed spine, VIAs) and suffix
-(`quadra040_build_finish`: NuBus, host regions, finish), the idle VIA
-lines, the SCSI / SONIC-EASC-SWIM / DAFB / bus-MMU builders, the island
-bind and the island, video (VRAM repeating through the 2 MB aperture) and
-overlay mappings, the shared half of `/RESET`, teardown, restore
-re-drives, the VBL and display hooks, the IRQ callbacks, the PROM / SONIC /
-YANCC island handler rows and the DAFB monitor table
-(`quadra040_monitor_*`). `M68K040_BOARD_COMMON(chipset, io)` is the
+`quadra040_t` is the first member of the board object's state
+(`machine.board`: `mcu_board_state_t`, and the MEMC family's
+`memc_board_state_t`), so the shared code takes it whichever family runs:
+the board's lifecycle operations (its /RESET share,
+`quadra040_board_reset`), the overlay's change hook and the frame tick
+(`quadra040_vbl`) are called with it. It holds the board's own decode —
+the island and its I/O engine, the ROM overlay, the `/SLOTIRQ` mask and
+its lines, the SONIC write latch, the MAC-PROM bytes — and the board's
+pointers to the devices both generations carry (EASC, DAFB, the first
+53C96, SONIC, the YANCC/Kiwi `yancc_t`, the VIAs), which the family's
+connect sets. `quadra040.c` holds the code over them: the shared
+children (`quadra040_children`: the 68k core with the VIAs strapped by
+their parameters, SCSI, SONIC, EASC, SWIM, DAFB, bridge), the board's
+construct (`quadra040_board_init`: the island's table and claim, the armed
+overlay) and the family connect's share (`quadra040_connect`: the peers,
+the CPU MMU's strap, the island's devices, the interrupts), the video
+mapping (VRAM repeating through the 2 MB aperture), the shared half of
+`/RESET`, the board's load, the VBL and display hooks, the IRQ receivers,
+the PROM / SONIC / YANCC island rows (register ports bound to the board)
+and the DAFB monitor table (`quadra040_monitor_*`). The family's root
+keeps no state of its own: the board is an object of its own class
+(`mcu_board`, `memc_board`) built by the engine. `M68K040_BOARD_COMMON(chipset, io)` is the
 descriptor `.common` block both families use (`MCU_BOARD_COMMON(io)` is
 it with `"MCU+DAFB"`).
 
@@ -105,25 +116,15 @@ while sizing leaves no stale image, and the bus MMU's TLB is flushed.
 
 ## Checkpoint / save-state
 
-`mcu_checkpoint_save` writes the device stream **in the exact order each
-board's `build_devices` constructs (= restores) them** — q900's superset
-order with the tower entries guarded, so one save set serves all three
-machines:
-
-```
-memory_map, cpu (incl. 040 MMU regs), scheduler, irq,
-rtc, scc, via1, via2, adb, images,
-scsi, 53c96, [scsi_ext, 53c96_ext], sonic, asc, floppy,
-[caboose, scc_iop, swim_iop], dafb,
-private tail: overlay flag, MCU regs, YANCC regs, slot_pa_mask,
-              sonic write latch, tower wire-OR IRQ masks
-```
-
-`mcu_restore_private` (called at the end of each board's restore path)
-reads the private tail and **re-drives the derived interrupt lines**: the
-/SLOTIRQ PA lines + CA1 from the restored mask, and on the towers the
-VIA2 CB2 (dual-53C96 wire-OR) and level-4 SCC (chip INT | SCC IOP host
-INT) sources. The `q900-checkpoint` integration test pins the whole set:
+Each object the build makes has its own block, keyed by its path
+([checkpointing.md](../../core/checkpointing.md)): the CPU (with the 040
+MMU's registers), the VIAs, the 53C96s, SONIC, the EASC, the floppy, the
+Caboose and the IOPs, DAFB, YANCC, and so on.  The board's own block
+(`mcu_board_class`, `part_save_mcu_private`) is the overlay flag, the
+Orwell configuration and bank starts, the /SLOTIRQ mask, the SONIC write
+latch and the towers' wire-OR interrupt masks.  Its load re-applies the
+overlay (a post-overlay snapshot drops it) and drives no interrupt line:
+each receiver's level is in its own block.  The `q900-checkpoint` integration test pins the whole set:
 a mid-boot save (IOP mailboxes, Caboose, and both 53C96s live), restored
 in a fresh process, must finish booting to the pixel-exact desktop.
 

@@ -29,9 +29,20 @@ local function rebooted(budget, before)
     return lowest < before and t >= 0x10 and t < 0x10000
 end
 
+-- The reset vector: the PowerPC's fixed one, else the 68k's long at $4,
+-- read while the ROM overlay is armed (a new machine's, before it runs).
+local function reset_vector()
+    if gs.try(function() return machine.cpu.msr end, nil) ~= nil then return 0xFFF00100 end
+    return machine.memory.peek.l(4)
+end
+
 local function levels(model, ram_kb, rom, budget, check_ticks)
     machine.boot{model = model, ram = ram_kb, rom = F"../../data/roms/${rom}"}
-    local pc0 = machine.cpu.pc
+    -- A new machine's CPU takes its reset when it first runs: power_on
+    -- leaves it pending (machine.cpu.reset_pending) and fetches nothing.
+    -- (Asked first: reading a register settles a pending reset.)
+    assert(machine.cpu.reset_pending, F"${model}: a new machine's CPU has no reset pending")
+    local pc0 = reset_vector()
     local pram_fresh = pram()
     local nv_fresh = nvram()
     machine.scheduler.run(budget)
@@ -65,7 +76,7 @@ local function levels(model, ram_kb, rom, budget, check_ticks)
     local t_before2 = 0
     if check_ticks then t_before2 = ticks() end
     machine.restart()
-    assert(machine.cpu.pc == pc0, F"${model}: machine.restart did not land on the reset vector")
+    assert(machine.cpu.reset_pending, F"${model}: machine.restart left no reset pending")
     assert(pram() == pram2, F"${model}: I2: PRAM lost on machine.restart")
     assert(nvram() == nv2, F"${model}: I2: NVRAM lost on machine.restart")
     if check_ticks then
@@ -77,7 +88,7 @@ local function levels(model, ram_kb, rom, budget, check_ticks)
     -- --- A new machine, from the same document, inherits no store (R1).
     machine.boot{model = model, ram = ram_kb, rom = F"../../data/roms/${rom}"}
     assert(machine.id == model, F"${model}: machine.boot built another model")
-    assert(machine.cpu.pc == pc0, F"${model}: a new machine is not at its reset vector")
+    assert(machine.cpu.reset_pending, F"${model}: a new machine's CPU has no reset pending")
     assert(pram() == pram_fresh, F"${model}: R1: a new machine inherited PRAM")
     assert(nvram() == nv_fresh, F"${model}: R1: a new machine inherited NVRAM")
     echo(F"reset-levels ${model}: ok")

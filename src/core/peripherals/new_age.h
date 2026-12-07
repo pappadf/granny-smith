@@ -58,7 +58,8 @@ typedef struct new_age_backend {
 // === Chip state ==============================================================
 
 // Plain data first — the board checkpoints the struct positionally up to
-// `fd` and re-binds the pointer tail with new_age_bind() after a restore.
+// `fd`; the pointer tail is bound once when the machine is built
+// (new_age_bind).
 typedef struct new_age {
     // --- host interface (command / execution / result phases) ---
     uint8_t phase; // na_phase_t (new_age.c)
@@ -99,6 +100,7 @@ typedef struct new_age {
     // --- pointers / callbacks (not checkpointed; new_age_bind) ---
     struct floppy *fd;
     struct scheduler *sched;
+    struct event_type *ev_engine, *ev_poll; // its event types (scheduler handles)
     new_age_backend_t be;
 } new_age_t;
 
@@ -109,10 +111,12 @@ typedef struct new_age {
 // plain-data part.  Does not touch the register state.
 void new_age_bind(new_age_t *na, struct floppy *fd, struct scheduler *sched, const new_age_backend_t *be);
 
-// Register the chip's scheduler event types and start the /CSTIN poller
-// (`restoring` = the poller's periodic event comes back with the
-// checkpoint, so it is not armed again).  Once, at construction.
-void new_age_register_events(new_age_t *na, bool restoring);
+// Register the chip's scheduler event types.  Once, at construction.
+void new_age_register_events(new_age_t *na);
+
+// Start the /CSTIN poller (power-on): a periodic event, so one already
+// pending keeps its phase; a load brings it back with the event queue.
+void new_age_start_poll(new_age_t *na);
 
 // Hardware /RESET (and the DRR's self-clearing software reset): idle, the
 // configuration latches back to their defaults, INT low, every drive

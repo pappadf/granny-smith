@@ -1,7 +1,7 @@
 # PSC — Peripheral Subsystem Controller (343S1100)
 
 The heart of the AV platform, and the reason this family cannot reuse the
-Quadra substrate: the PSC absorbs VIA2, the whole system interrupt controller,
+Quadra family: the PSC absorbs VIA2, the whole system interrupt controller,
 seven DMA channels, the Singer sound engine's register block and the DSP
 reset latch. Implementation:
 [src/machines/av/psc.c](../../../../src/machines/av/psc.c) /

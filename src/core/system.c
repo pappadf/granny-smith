@@ -12,29 +12,32 @@
 #include "adb.h"
 #include "appletalk.h"
 #include "build_id.h"
+#include "card_slots.h"
 #include "checkpoint.h"
 #include "checkpoint_images.h"
 #include "checkpoint_machine.h"
 #include "codec.h"
+#include "consistency.h"
 #include "cpu.h"
+#include "debug_mac.h" // the Toolbox cursor, a Macintosh's host mouse
+#include "description.h"
 #include "display.h"
+#include "display_class.h" // display_role_ops_t
 #include "drive_catalog.h"
 #include "floppy.h"
 #include "gs_assert.h"
 #include "host_input.h"
 #include "image.h"
+#include "image_class.h"
 #include "image_kind.h"
 #include "image_wrap.h"
 #include "keyboard.h"
 #include "log.h"
-#include "machine_parts.h"
 #include "machine_profile.h"
 #include "media_ejected.h"
 #include "memory.h"
 #include "mouse.h"
-#include "nubus.h"
 #include "out.h"
-#include "pci.h"
 #include "platform_hooks.h"
 #include "ppc.h" // ppc_debug_if (the PPC main-CPU debug seam)
 #include "rom.h"
@@ -79,145 +82,37 @@ static void machine_nodes_destroy(config_t *cfg);
 // assert this).
 static config_t *global_emulator = NULL;
 
-// The most disk images one machine tracks; also the bound a restored
-// checkpoint's image list is checked against (config_max_images).
-#define MAX_IMAGES 10
-
-// A machine's tracked disk images (config_t.image_table): system.c owns them
-// and closes them at teardown, or when a drive gives one up (an ejected
-// floppy, config_release_image); everyone else goes through the accessors.
-// Slots run from 0 to view.n - 1; a released slot is NULL until an addition
-// reuses it.
-struct image_table {
-    image_t *items[MAX_IMAGES];
-    image_list_t view; // {items, n}: the list config_images hands out
-};
-
-// A new, empty image table, or NULL when out of memory.
-static struct image_table *image_table_new(void) {
-    struct image_table *t = calloc(1, sizeof(*t));
-    if (t)
-        t->view.items = t->items;
-    return t;
+// The running machine's input devices, found by role: its ADB bus, else the
+// quadrature mouse and the M0110 keyboard of a compact PAL board.  None on a
+// Lisa (its COPS takes host input itself: system_input_controller).
+static adb_t *input_adb(void) {
+    return global_emulator ? machine_find_role("adb", 0) : NULL;
 }
-
-// Close every tracked image and free the table.
-static void image_table_free(config_t *cfg) {
-    struct image_table *t = cfg->image_table;
-    if (!t)
-        return;
-    for (int i = 0; i < t->view.n; ++i)
-        if (t->items[i])
-            image_close(t->items[i]);
-    free(t);
-    cfg->image_table = NULL;
+static mouse_t *input_mouse(void) {
+    return global_emulator ? machine_find_role("mouse", 0) : NULL;
 }
-
-// Config field accessors for opaque handle access
-image_t *config_get_image(const config_t *cfg, int index) {
-    if (!cfg || !cfg->image_table || index < 0 || index >= cfg->image_table->view.n)
-        return NULL;
-    return cfg->image_table->items[index];
-}
-int config_get_n_images(const config_t *cfg) {
-    return cfg && cfg->image_table ? cfg->image_table->view.n : 0;
-}
-int config_max_images(void) {
-    return MAX_IMAGES;
-}
-const image_list_t *config_images(config_t *cfg) {
-    return cfg && cfg->image_table ? &cfg->image_table->view : NULL;
-}
-
-// Add an image to the config's tracked image list.  Runtime-checked
-// rather than asserted because asserts compile out under release builds
-// and silent overflow past the table would be a memory-corruption bug.
-void config_add_image(config_t *cfg, image_t *image) {
-    if (!cfg || !cfg->image_table || !image)
-        return;
-    struct image_table *t = cfg->image_table;
-    // A slot an eject released first: a floppy swapped in and out of an
-    // install would otherwise use up the table.
-    for (int i = 0; i < t->view.n; ++i) {
-        if (!t->items[i]) {
-            t->items[i] = image;
-            return;
-        }
-    }
-    if (t->view.n >= MAX_IMAGES) {
-        LOG(1, "config_add_image: image table full (max %d), dropping image", MAX_IMAGES);
-        return;
-    }
-    t->items[t->view.n++] = image;
-}
-
-// Close a tracked image its drive gave up (an ejected disk) and free its
-// slot, so the file is released at once: it can then be copied, renamed,
-// deleted or replaced.  A writable disk with writes in its delta is closed
-// cleanly and listed as ejected, so inserting the same file again continues
-// where it left off (media_ejected.h).  An image the table does not hold is
-// left to whoever owns it.
-void config_release_image(config_t *cfg, image_t *image) {
-    struct image_table *t = (cfg && image) ? cfg->image_table : NULL;
-    if (!t)
-        return;
-    for (int i = 0; i < t->view.n; ++i) {
-        if (t->items[i] == image) {
-            t->items[i] = NULL;
-            ejected_release(cfg, image);
-            return;
-        }
-    }
-}
-
-// Set while system_create builds a machine.  The machine under construction
-// is not the active machine -- it may be built while another one runs -- so a
-// constructor reaches its devices through the cfg it was given, never through
-// the accessors below, which name the ACTIVE machine.  They assert it.
-static bool s_constructing;
-// The machine system_create is building (NULL between builds): what a
-// class's construct reaches the machine's infrastructure through.
-static config_t *s_building;
-
-config_t *system_building(void) {
-    GS_ASSERTF(s_building, "system_building() outside a build");
-    return s_building;
-}
-#define NOT_DURING_CONSTRUCTION()                                                                                      \
-    do {                                                                                                               \
-        if (s_constructing)                                                                                            \
-            construction_misuse(__func__);                                                                             \
-    } while (0)
-
-// The assert handler itself reads the active machine (its backtrace), so the
-// flag is cleared before it runs.
-static void construction_misuse(const char *accessor) {
-    (void)accessor; // unused when asserts compile out
-    s_constructing = false;
-    event_hold(0);
-    GS_ASSERTF(false, "%s() names the active machine; a constructor uses its own cfg", accessor);
+static keyboard_t *input_keyboard(void) {
+    return global_emulator ? machine_find_role("keyboard", 0) : NULL;
 }
 
 // System-level mouse input wrapper: routes input to appropriate mouse device model
 void system_mouse_update(bool button, int dx, int dy) {
-    if (!global_emulator)
-        return;
-    if (global_emulator->adb)
-        adb_mouse_event(global_emulator->adb, button, dx, dy);
-    else if (global_emulator->mouse)
-        mouse_update(global_emulator->mouse, button, dx, dy);
+    adb_t *adb = input_adb();
+    mouse_t *mouse = adb ? NULL : input_mouse();
+    if (adb)
+        adb_mouse_event(adb, button, dx, dy);
+    else if (mouse)
+        mouse_update(mouse, button, dx, dy);
 }
 
 // True while key transitions still wait in the machine's keyboard queue (ADB
 // keyboard or the Plus's M0110A); the Lisa's COPS FIFO is not covered.
 bool system_keyboard_input_pending(void) {
-    if (!global_emulator)
-        return false;
-    if (global_emulator->adb)
-        return adb_keyboard_input_pending(global_emulator->adb);
-    if (global_emulator->keyboard)
-        return keyboard_input_pending(global_emulator->keyboard);
-    return false;
+    adb_t *adb = input_adb();
+    if (adb)
+        return adb_keyboard_input_pending(adb);
+    keyboard_t *keyboard = input_keyboard();
+    return keyboard && keyboard_input_pending(keyboard);
 }
 
 // True while host mouse input still waits for the guest to take it (ADB:
@@ -225,27 +120,25 @@ bool system_keyboard_input_pending(void) {
 // quadrature: motion counts still to play out).  Lisa and machines without
 // either path answer false.
 bool system_mouse_input_pending(void) {
-    if (!global_emulator)
-        return false;
-    if (global_emulator->adb)
-        return adb_mouse_input_pending(global_emulator->adb);
-    if (global_emulator->mouse)
-        return mouse_input_pending(global_emulator->mouse);
-    return false;
+    adb_t *adb = input_adb();
+    if (adb)
+        return adb_mouse_input_pending(adb);
+    mouse_t *mouse = input_mouse();
+    return mouse && mouse_input_pending(mouse);
 }
 
 // Injects mouse movement deltas without changing button state.
 // Routes to the appropriate hardware path (ADB or quadrature).
 // Returns true if deltas were injected, false if no mouse device is available.
 bool system_mouse_move(int dx, int dy) {
-    if (!global_emulator)
-        return false;
-    if (global_emulator->adb) {
-        adb_mouse_move(global_emulator->adb, dx, dy);
+    adb_t *adb = input_adb();
+    if (adb) {
+        adb_mouse_move(adb, dx, dy);
         return true;
     }
-    if (global_emulator->mouse) {
-        mouse_move(global_emulator->mouse, dx, dy);
+    mouse_t *mouse = input_mouse();
+    if (mouse) {
+        mouse_move(mouse, dx, dy);
         return true;
     }
     return false;
@@ -258,20 +151,21 @@ bool system_mouse_pending_adb(int *dx, int *dy) {
         *dx = 0;
     if (dy)
         *dy = 0;
-    if (!global_emulator || !global_emulator->adb)
+    adb_t *adb = input_adb();
+    if (!adb)
         return false;
-    adb_mouse_pending(global_emulator->adb, dx, dy);
+    adb_mouse_pending(adb, dx, dy);
     return true;
 }
 
 // System-level keyboard input wrapper: routes input to appropriate keyboard device model
 void system_keyboard_update(key_event_t event, int key) {
-    if (!global_emulator)
-        return;
-    if (global_emulator->adb)
-        adb_keyboard_event(global_emulator->adb, event, key);
-    else if (global_emulator->keyboard)
-        keyboard_update(global_emulator->keyboard, event, key);
+    adb_t *adb = input_adb();
+    keyboard_t *keyboard = adb ? NULL : input_keyboard();
+    if (adb)
+        adb_keyboard_event(adb, event, key);
+    else if (keyboard)
+        keyboard_update(keyboard, event, key);
 }
 
 // Hardware RESET line: calls the machine's reset handler to reinitialize
@@ -283,7 +177,7 @@ void system_keyboard_update(key_event_t event, int key) {
 // The two callers of the old
 // system_hardware_reset() had incompatible expectations: cpu_hardware_reset()
 // called it and then reset the CPU itself, while cuda_reset_event() called it
-// ALONE.  That was survivable on PDM and TNT only because their substrate
+// ALONE.  That was survivable on PDM and TNT only because their board reset
 // handlers happened to call ppc_reset() from inside the bus half.  On the AV
 // families nothing reset the 68040 at all, so a guest Cuda CMD_RESET -- which
 // is how System 7.5 restarts an AV machine -- re-armed the ROM overlay and
@@ -293,8 +187,8 @@ void system_keyboard_update(key_event_t event, int key) {
 // One entry point now does both halves, in the order the hardware imposes:
 // the overlay must be back before the vectors at $0/$4 are read.
 // The CPU to its reset vector: the 68k cores fetch SSP and PC from the ROM,
-// the PowerPC goes to its reset state.  The CPU half of every reset level,
-// and the one CPU reset a new machine gets at construction.
+// the PowerPC goes to its reset state.  The CPU half of a warm reset (level
+// 2); a power-on's is the CPU's own, taken when it next runs.
 static void system_cpu_reset(config_t *cfg) {
     if (cfg->cpu) {
         if (cfg->machine && cfg->machine->cpu_model == CPU_MODEL_68040)
@@ -321,108 +215,52 @@ __attribute__((weak)) void system_machine_reset(void) {
 // does not replace its chips: the CPU goes to its vector, the chipset to
 // power-on and DRAM loses its contents, while the battery-backed store, the
 // disks in the drives and the latched switches stay exactly where they were.
-// So this is level 2 with the RAM image cleared to the state a freshly
-// constructed machine has (memory_map_init calloc's it) -- deterministic,
-// where real DRAM would come up indeterminate.  The clear is what makes the
-// ROM's warm-start check take the cold path.  It runs BEFORE the reset so
-// the vector fetch reads a cold machine.
+// So this is power_on over the tree, as a new machine's is (the RAM cleared --
+// deterministic, where real DRAM would come up indeterminate; the clear is
+// what makes the ROM's warm-start check take the cold path), then the board's
+// /RESET net.  The CPU's power_on leaves its reset pending: it is taken when
+// the CPU next runs, so the vector fetch reads a cold machine with the
+// overlay armed.
 void system_machine_power_cycle(void) {
     config_t *cfg = global_emulator;
     if (!cfg || !cfg->memory_map)
         return;
-    // power_on over the machine's tree: each class's own (DRAM loses its
-    // contents, the ADB devices lose power, ...)
-    object_power_on_tree(machine_object());
-    // What the tree does not reach yet: an ADB transceiver with no node of
-    // its own (the families that have not taken theirs)
-    if (!adb_object(cfg->adb))
-        adb_power_on(cfg->adb); // the ADB bus is powered by the machine
-    // State a power-up initialises and /RESET does not (machine_profile.h).
-    if (cfg->machine && cfg->machine->substrate->power_on)
-        cfg->machine->substrate->power_on(cfg);
-    // NuBus cards lose their VRAM as main RAM does (a board's built-in video
-    // is its substrate's power_on).
-    if (cfg->nubus)
-        nubus_power_on(cfg->nubus);
-    if (cfg->pci)
-        pci_power_on(cfg->pci); // and PCI display devices theirs
-    system_machine_reset();
+    // power_on over the machine's tree: each object's own (DRAM loses its
+    // contents, the ADB devices lose power, a board's power-on-only latches
+    // come back, ...)
+    object_power_on_tree(machine_object(), machine_object_life, cfg);
+    // Expansion cards lose their VRAM as main RAM does
+    card_slots_power_cycle(cfg);
+    system_reset_devices();
+    consistency_check(cfg, "power_on");
 }
 
-// The 68k RESET instruction asserts the bus /RESET line, which resets the
-// external peripheral chips (SCSI, NuBus cards, …) to their power-on state.
-// It does NOT reset the CPU core (registers / caches / MMU) — that is why the
-// boot ROM reconfigures the MMU itself (PMOVE) right after executing RESET.
-// A Mac warm restart (Finder ▸ Restart) runs exactly this: mask interrupts →
-// RESET → set up the MMU → jump to the boot entry.  Without this, the SCSI
-// controller and the video card would carry stale OS-session state into the
-// reboot (a garbage-video hang + a write_mr phase assertion).
-// The devices every Macintosh board wires to /RESET, whatever its chipset.
-// A family's bus_reset calls this and then adds its own.
+// Level 1 -- the board's /RESET net: the 68k RESET instruction asserts it,
+// and every warmer level starts with it.  It resets the external chips (the
+// SCSI buses, the VIAs -- VIA1's Overlay output going high is why the ROM
+// overlay comes back --, the RTC, the SCC, the floppy chip, the expansion
+// cards ...) and not the CPU core (registers / caches / MMU), which is why
+// the boot ROM reconfigures the MMU itself (PMOVE) right after executing
+// RESET.  A Mac warm restart (Finder > Restart) runs exactly this: mask
+// interrupts, RESET, set up the MMU, jump to the boot entry.
 //
-// This used to BE system_reset_devices() -- a core-owned list of two devices
-// that no board could extend, which is why it never grew a PCI arm and why
-// adding one there would have been dead code.
-void system_reset_common_devices(config_t *cfg) {
-    if (!cfg)
-        return;
-    if (cfg->scsi)
-        // A reset condition on the wire: the bus goes free and every target
-        // returns to its power-on state (scsi_bus_reset, called from
-        // scsi_reset); on a 5380 machine the chip's registers clear too.
-        scsi_reset_pin(cfg->scsi);
-    // The second bus is on the same net: a CD the OS locked with PREVENT
-    // ALLOW MEDIUM REMOVAL on the 7500/8500/9500's 53C94 bus is released by
-    // a restart, as on the first.
-    if (cfg->scsi2)
-        scsi_reset_pin(cfg->scsi2);
-    // Both VIAs: on the net per the Guide's destination list, and the reason
-    // the ROM overlay comes back (VIA1's Overlay output goes high when the
-    // chip resets).  via2 is NULL on the single-VIA machines.
-    if (cfg->via1)
-        via_reset(cfg->via1);
-    // ...and with VIA1 no longer driving PB2, the RTC's /CE floats high: the
-    // clock chip (battery-backed, not on the net itself) abandons any transfer
-    // the guest left half-done and lets go of its data line.
-    rtc_deselect(cfg->rtc);
-    if (cfg->via2)
-        via_reset(cfg->via2);
-    if (cfg->scc)
-        scc_reset(cfg->scc); // "MC68000, VIA, SWIM, SCC, SCSI, BBU"
-    if (cfg->floppy)
-        floppy_reset(cfg->floppy); // the SWIM of that list; media survive
-    if (cfg->nubus)
-        nubus_reset(cfg->nubus); // each populated card → power-on state
-    if (cfg->pci)
-        pci_reset(cfg->pci); // PCI RST#, on the same net
-}
-
-// Level 1 -- the 68k RESET opcode asserts the peripheral reset line.
-//
-// It now delegates to the board's own /RESET destination list instead of
-// resetting a fixed pair of devices.  Two consequences, both intended and
-// both per the sources in machine_profile.h: a guest RESET re-arms the ROM
-// overlay (it did not before, and the boot ROM executes RESET while the
-// overlay is already on), and the PPC families' chipsets are reached for the
-// first time from this path.  Weak so the single-step CPU suite, which
-// executes the RESET opcode without system.c, links its stub instead.
+// The net is the machine's tree: each object on it is reset by its own
+// lifecycle's reset (object_life_t.reset) -- a board's the decode state it
+// holds (the ROM overlay) and the chips whose reset it fans out, a card's its
+// bus's RST#.  Weak so the single-step CPU suite, which executes the RESET
+// opcode without system.c, links its stub instead.
 __attribute__((weak)) void system_reset_devices(void) {
     config_t *cfg = global_emulator;
-    if (!cfg || !cfg->machine || !cfg->machine->substrate->bus_reset) {
-        // No bus_reset bound (the Lisa -- a gap, not hardware).  Fall back
-        // to the common set so it keeps the behaviour it had.
-        system_reset_common_devices(cfg);
+    if (!cfg)
         return;
-    }
-    cfg->machine->substrate->bus_reset(cfg);
+    object_reset_tree(machine_object(), machine_object_life, cfg);
 }
 
 // One accessor for the active machine's subsystem `field`: NULL with no
-// machine, an assert during construction.  Adding a subsystem accessor is
+// machine (the machine being built is the running one).  Adding a subsystem accessor is
 // this one line plus its declaration in system.h.
 #define DEFINE_SUBSYSTEM_ACCESSOR(type, name, field)                                                                   \
     type *name(void) {                                                                                                 \
-        NOT_DURING_CONSTRUCTION();                                                                                     \
         return global_emulator ? global_emulator->field : NULL;                                                        \
     }
 
@@ -430,13 +268,11 @@ DEFINE_SUBSYSTEM_ACCESSOR(scheduler_t, system_scheduler, scheduler) // the sched
 DEFINE_SUBSYSTEM_ACCESSOR(memory_map_t, system_memory, memory_map) // the memory map
 DEFINE_SUBSYSTEM_ACCESSOR(debug_t, system_debug, debugger) // the debugger
 DEFINE_SUBSYSTEM_ACCESSOR(cpu_t, system_cpu, cpu) // the 68K main CPU (NULL on PowerPC)
-DEFINE_SUBSYSTEM_ACCESSOR(rtc_t, system_rtc, rtc) // the RTC / PRAM chip
 
 // Main-CPU debug interface accessor.  Returns NULL until
 // a machine with a main CPU has been built (ctx doubles as the "populated"
-// flag — system_create fills the vtable right after substrate init).
+// flag — system_create fills the vtable right after the build).
 const struct cpu_debug_if *system_cpu_debug_if(void) {
-    NOT_DURING_CONSTRUCTION();
     if (!global_emulator || !global_emulator->cpu_dbg.ctx)
         return NULL;
     return &global_emulator->cpu_dbg;
@@ -444,7 +280,6 @@ const struct cpu_debug_if *system_cpu_debug_if(void) {
 
 // The active machine configuration (what host-input/object methods act on).
 config_t *system_config(void) {
-    NOT_DURING_CONSTRUCTION();
     return global_emulator;
 }
 
@@ -456,87 +291,139 @@ struct scheduler *system_running_scheduler(void) {
     return global_emulator ? global_emulator->scheduler : NULL;
 }
 
-// Per-kind sums of the tracked images' I/O counters -- the images the
-// machine's drives were given; host-side browsing opens its own handles and
-// never counts.  An ejected image does no I/O, so it never lights.
+// One held image's counters into its kind's sums.
+typedef struct {
+    uint64_t *reads, *writes;
+} io_counts_t;
+
+static void io_count_one(struct object *node, image_t *img, void *ud) {
+    (void)node;
+    io_counts_t *c = ud;
+    image_kind_t kind = image_get_kind(img);
+    int k = kind == IMAGE_KIND_FLOPPY ? DRIVE_KIND_FD : kind == IMAGE_KIND_CD ? DRIVE_KIND_CD : DRIVE_KIND_HD;
+    c->reads[k] += image_get_reads(img);
+    c->writes[k] += image_get_writes(img);
+}
+
+// Per-kind sums of the I/O counters of the images the machine's bays hold;
+// host-side browsing opens its own handles and never counts.  An ejected
+// image does no I/O, so it never lights.
 void system_drive_io_counts(uint64_t reads[DRIVE_KIND_COUNT], uint64_t writes[DRIVE_KIND_COUNT]) {
     for (int k = 0; k < DRIVE_KIND_COUNT; k++)
         reads[k] = writes[k] = 0;
-    config_t *cfg = global_emulator;
-    for (int i = 0; i < config_get_n_images(cfg); i++) {
-        const image_t *img = config_get_image(cfg, i);
-        if (!img)
-            continue;
-        image_kind_t kind = image_get_kind(img);
-        int k = kind == IMAGE_KIND_FLOPPY ? DRIVE_KIND_FD : kind == IMAGE_KIND_CD ? DRIVE_KIND_CD : DRIVE_KIND_HD;
-        reads[k] += image_get_reads(img);
-        writes[k] += image_get_writes(img);
+    if (global_emulator) {
+        io_counts_t c = {reads, writes};
+        image_objects_each_held(io_count_one, &c);
     }
 }
 
-// Host-input dispatch through the machine substrate.  Every
-// substrate implements these — Macs route to the shared mac_input_* helpers
-// (keyboard / Toolbox cursor), the Lisa to its COPS — so there is one uniform
-// path and no caller-side fallback.  Each returns 0 on success, <0 on failure
-// (unknown key/mode, uninitialised memory, no machine).
-int system_input_key(int adb_code, bool down) {
-    config_t *cfg = global_emulator;
-    if (!cfg || !cfg->machine || !cfg->machine->substrate->input_key)
-        return -1;
-    if (adb_code < 0 || adb_code > 0x7F)
-        return -1;
-    return cfg->machine->substrate->input_key(cfg, adb_code, down);
-}
-int system_input_key_raw(uint8_t byte) {
-    config_t *cfg = global_emulator;
-    if (!cfg || !cfg->machine || !cfg->machine->substrate->input_key_raw)
-        return -1;
-    return cfg->machine->substrate->input_key_raw(cfg, byte);
-}
-int system_input_mouse_move(int x, int y, const char *mode) {
-    config_t *cfg = global_emulator;
-    if (!cfg || !cfg->machine || !cfg->machine->substrate->input_mouse_move)
-        return -1;
-    return cfg->machine->substrate->input_mouse_move(cfg, x, y, mode);
-}
-int system_input_mouse_button(bool down, const char *mode) {
-    config_t *cfg = global_emulator;
-    if (!cfg || !cfg->machine || !cfg->machine->substrate->input_mouse_button)
-        return -1;
-    return cfg->machine->substrate->input_mouse_button(cfg, down, mode);
+// The machine's keyboard-and-mouse controller that takes the host's input
+// itself (the Lisa's COPS): the first object with the role
+// "input_controller" whose class carries host_input_ops_t, and its data.
+// NULL on a Macintosh, whose keyboard and mouse are reached by their own
+// roles (the ADB bus, or the Plus's keyboard and mouse).
+static const host_input_ops_t *input_controller(void **self) {
+    struct object *o = global_emulator ? machine_find_role_node("input_controller", 0) : NULL;
+    const class_desc_t *cls = o ? object_class(o) : NULL;
+    if (!cls || !cls->role_ops)
+        return NULL;
+    *self = object_data(o);
+    return cls->role_ops;
 }
 
-// System-level framebuffer accessor: thin wrapper over system_display()
-// for renderer call sites that want just the raw bits pointer.
-uint8_t *system_framebuffer(void) {
-    display_t *d = system_display();
-    return d ? (uint8_t *)d->bits : NULL;
+const host_input_ops_t *system_input_controller(void **self) {
+    return input_controller(self);
+}
+
+// Host-input dispatch: to the machine's input controller where it has one,
+// else to the Macintosh keyboard (system_keyboard_update) and the Toolbox
+// cursor (debug_mac).  Each returns 0 on success, <0 on failure (unknown
+// key/mode, uninitialised memory, no machine).
+int system_input_key(int adb_code, bool down) {
+    if (!global_emulator || adb_code < 0 || adb_code > 0x7F)
+        return -1;
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    if (ops)
+        return ops->key ? ops->key(self, adb_code, down) : -1;
+    system_keyboard_update(down ? key_down : key_up, adb_code);
+    return 0;
+}
+int system_input_key_raw(uint8_t byte) {
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    return ops && ops->key_raw ? ops->key_raw(self, byte) : -1;
+}
+int system_input_mouse_move(int x, int y, const char *mode) {
+    if (!global_emulator)
+        return -1;
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    if (ops)
+        return ops->mouse_move ? ops->mouse_move(self, x, y, mode) : -1;
+    mouse_route_t route = input_mouse_mode_parse(mode);
+    if (route == MOUSE_ROUTE_INVALID)
+        return -1; // unknown mode
+    return debug_mac_set_mouse_mode((long)x, (long)y, route) < 0 ? -1 : 0;
+}
+int system_input_mouse_button(bool down, const char *mode) {
+    if (!global_emulator)
+        return -1;
+    void *self = NULL;
+    const host_input_ops_t *ops = input_controller(&self);
+    if (ops)
+        return ops->mouse_button ? ops->mouse_button(self, down, mode) : -1;
+    mouse_route_t route = input_mouse_mode_parse(mode);
+    if (route == MOUSE_ROUTE_INVALID)
+        return -1; // unknown mode
+    debug_mac_mouse_button_mode(down, route);
+    return 0;
 }
 
 display_t *system_display_synced(void) {
-    display_t *d = system_display();
+    return system_display_synced_of(global_emulator);
+}
+
+display_t *system_display_synced_of(config_t *cfg) {
+    display_t *d = system_display_of(cfg);
     display_sync_pixels(d);
     return d;
+}
+
+// The machine's built-in display: the first object with the role "display"
+// whose class says how to reach its raster (display_role_ops_t) and that has
+// one now.  NULL with none.
+static display_t *builtin_display(void) {
+    struct object *o;
+    for (int n = 0; (o = machine_find_role_node("display", n)) != NULL; n++) {
+        const class_desc_t *cls = object_class(o);
+        const display_role_ops_t *ops = cls ? cls->role_ops : NULL;
+        display_t *d = ops && ops->display ? ops->display(object_data(o)) : NULL;
+        if (d)
+            return d;
+    }
+    return NULL;
 }
 
 // System-level display accessor: the display device the monitor is plugged
 // into.  A card (or a built-in video that is a slot device -- the SE/30's,
 // the IIci's RBV, the TNT's Control, Gossamer's Rage Pro) marked connected
-// by the configuration wins; otherwise the machine's own built-in video
-// (substrate .display -- Plus, Lisa, the DAFB, CIVIC, Ariel).  Returns NULL
-// when no machine is booted or the booted machine has no screen (a IIcx with
-// no card seated, or a configuration that plugs no monitor in).
+// by the configuration wins; otherwise the machine's own built-in video, its
+// display controller (the Plus's, the Lisa's, the DAFB, CIVIC, Ariel, the
+// V8's, Platinum).  Returns NULL when no machine is booted or the booted
+// machine has no screen (a IIcx with no card seated, or a configuration that
+// plugs no monitor in).
 display_t *system_display(void) {
-    NOT_DURING_CONSTRUCTION();
-    config_t *cfg = global_emulator;
+    return system_display_of(global_emulator);
+}
+
+display_t *system_display_of(config_t *cfg) {
     if (!cfg || !cfg->machine)
         return NULL;
-    display_t *connected = cfg->nubus ? nubus_connected_display(cfg->nubus) : NULL;
-    if (!connected && cfg->pci)
-        connected = pci_connected_display(cfg->pci);
+    display_t *connected = card_slots_display(cfg);
     if (connected)
         return connected;
-    return cfg->machine->substrate->display ? cfg->machine->substrate->display(cfg) : NULL;
+    return builtin_display();
 }
 
 // Check if emulator is initialized and running
@@ -546,7 +433,7 @@ bool system_is_initialized(void) {
 
 // Whether the current machine's main CPU is a PowerPC (false with none)
 bool system_cpu_is_ppc(void) {
-    return global_emulator && global_emulator->cpu_arch == CPU_ARCH_PPC;
+    return global_emulator && cpu_arch_for_model(global_emulator->machine->cpu_model) == CPU_ARCH_PPC;
 }
 
 // Return the id of the current machine, or NULL if none is active
@@ -556,31 +443,38 @@ const char *system_machine_model_id(void) {
     return global_emulator->machine->id;
 }
 
-// Floppy insertion through the machine substrate: every
-// substrate implements fd_present/fd_insert — Macs route to mac_fd_* (their
-// IWM/SWIM via cfg->floppy), the Lisa to its parallel FDC — so there is one
-// uniform path and no cfg->floppy special-case here.
-//
-// A substrate without the hooks (none today) has no drive a disk can go in,
-// and both helpers say so the same way: sys_fd_is_inserted answers
-// "occupied" so no drive is ever picked for it, and sys_fd_insert refuses.
-// Callers pick before they insert (sys_fd_pick), so the refusal is the
-// backstop, never the first answer.
+// Floppy insertion through the machine's floppy controller: the first object
+// with the role "floppy_controller" whose class carries floppy_role_ops_t (a
+// Mac's IWM, SWIM, SWIM3 or New Age; the Lisa's parallel FDC), bounded by the
+// configuration's drive count (machine_floppy_count): a drive the machine
+// does not have refuses a disk and holds none.  With no controller nothing
+// can be inserted, and every drive answers "occupied" so none is picked.
+static const floppy_role_ops_t *fd_controller(void **self) {
+    struct object *o;
+    for (int n = 0; (o = machine_find_role_node("floppy_controller", n)) != NULL; n++) {
+        const class_desc_t *cls = object_class(o);
+        if (cls && cls->role_ops) {
+            *self = object_data(o);
+            return cls->role_ops;
+        }
+    }
+    return NULL;
+}
+
 static bool sys_fd_is_inserted(config_t *cfg, int drive) {
-    if (cfg->machine && cfg->machine->substrate->fd_present)
-        return cfg->machine->substrate->fd_present(cfg, drive);
-    return true; // no controller: nothing can be inserted, so never pickable
+    if (drive < 0 || drive >= machine_floppy_count(cfg))
+        return false;
+    void *self = NULL;
+    const floppy_role_ops_t *ops = fd_controller(&self);
+    return ops ? ops->present(self, drive) : true;
 }
 
 static int sys_fd_insert(config_t *cfg, int drive, image_t *disk) {
-    if (cfg->machine && cfg->machine->substrate->fd_insert)
-        return cfg->machine->substrate->fd_insert(cfg, drive, disk);
-    return -1;
-}
-
-// Public present-state accessor for the active machine's floppy drive `drive`.
-bool system_fd_present(int drive) {
-    return global_emulator ? sys_fd_is_inserted(global_emulator, drive) : false;
+    if (drive < 0 || drive >= machine_floppy_count(cfg))
+        return -1;
+    void *self = NULL;
+    const floppy_role_ops_t *ops = fd_controller(&self);
+    return ops ? ops->insert(self, drive, disk) : -1;
 }
 
 // ============================================================================
@@ -594,8 +488,20 @@ bool system_fd_present(int drive) {
 // position the configuration left empty has none), never more than the
 // controller's two.  Drive selection is bounded by this, not by
 // FLOPPY_NUM_DRIVES -- a one-drive Mac has no drive 1 to pick.
+// The running machine's floppy module (see the header).
+floppy_t *system_floppy(void) {
+    struct object *o;
+    for (int n = 0; (o = machine_find_role_node("floppy_controller", n)) != NULL; n++) {
+        floppy_t *f = floppy_from_object(o);
+        if (f)
+            return f;
+    }
+    return NULL;
+}
+
 static int sys_fd_count(config_t *cfg) {
-    int n = cfg->floppy ? floppy_drive_count(cfg->floppy) : profile_floppy_count(cfg->machine);
+    floppy_t *floppy = system_floppy();
+    int n = floppy ? floppy_drive_count(floppy) : profile_floppy_count(cfg->machine);
     return n > FLOPPY_NUM_DRIVES ? FLOPPY_NUM_DRIVES : n;
 }
 
@@ -643,9 +549,12 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
         return -1;
 
     char err[256];
-    image_t *disk = image_open_kind(
-        path, &(image_open_opts_t){.kind = IMAGE_KIND_FLOPPY, .writable = writable, .honour_media_lock = honour_lock},
-        err, sizeof err);
+    // The drive's insert: a disk this machine ejected with its writes
+    // continues where it was (media_ejected.h).
+    image_t *disk = media_insert_open(
+        config, path,
+        &(image_open_opts_t){.kind = IMAGE_KIND_FLOPPY, .writable = writable, .honour_media_lock = honour_lock}, err,
+        sizeof err);
     if (!disk) {
         out_printf("fd insert: %s\n", err);
         return -1;
@@ -659,7 +568,6 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
         image_close(disk);
         return -1;
     }
-    config_add_image(config, disk);
     // The drive by its object path, 0-based like the path: the page's own
     // messages number drives from 1, and a bare "drive 0" read as another one.
     out_printf("fd insert: inserted %s into machine.floppy.drive[%d].\n", path, target);
@@ -682,14 +590,22 @@ static int do_attach_hd_on(struct scsi *bus, const char *path, int scsi_id) {
     // `attach_hd` on an unopenable file printed "Failed to open image" and then
     // answered true -- and once insert() started reporting its attach result,
     // a test could assert on a lie.
-    return system_attach_scsi_hd(config, bus ? bus : config->scsi, path, scsi_id) ? 0 : -1;
-}
-
-static int do_attach_hd(const char *path, int scsi_id) {
-    return do_attach_hd_on(NULL, path, scsi_id);
+    return system_attach_scsi_hd(config, bus, path, scsi_id) ? 0 : -1;
 }
 
 // One-time, machine-independent process setup: log categories, the image
+// The parameters of object `o`: its entry in the running machine's
+// description, by its canonical path (object_set_params_provider).
+static const value_t *described_params(struct object *o) {
+    config_t *cfg = global_emulator;
+    if (!cfg || !cfg->desc)
+        return NULL;
+    char path[DESC_PATH_MAX];
+    object_compute_path(o, path, sizeof path);
+    desc_node_t *n = path[0] ? desc_find(cfg->desc, path) : NULL;
+    return n ? desc_params(n) : NULL;
+}
+
 // system, the AppleTalk network.
 void system_init(void) {
     out_printf("Granny Smith build %s\n", build_id_get());
@@ -704,13 +620,13 @@ void system_init(void) {
     // was the tell that a manifest was missing.
     log_register_manifest();
 
-    // An insert of a disk the running machine ejected with writes continues
-    // its delta (media_ejected.h).
-    ejected_install_lookup();
-
     // The AppleTalk network: host state, one per process.  Machines plug into
     // it as they are built (atalk_conn_new) and never tear it down.
     appletalk_network_init();
+
+    // An object's construction parameters read back as its attributes: its
+    // entry in the running machine's description
+    object_set_params_provider(described_params);
 }
 
 // The default AppleShare volume.  The platform names its path once, at
@@ -843,11 +759,9 @@ status_t system_quick_checkpoint(const char *reason, bool verbose, bool rate_lim
 
     // The previous save's write is still in flight on the I/O worker: the
     // buffer is its, and a save now would have nothing to save into.  Skip
-    // (the rate limit already says "not yet") and count.
-    if (checkpoint_quick_in_flight()) {
-        checkpoint_quick_note_skipped();
+    // (the rate limit already says "not yet").
+    if (checkpoint_quick_in_flight())
         return STATUS_OK;
-    }
 
     // Serialise here (the guest state is this thread's); the write and the
     // rename over final_path run on the I/O worker, which reports through
@@ -898,17 +812,24 @@ int system_background_checkpoint(const char *reason) {
 // Clear checkpoint files inside the current machine directory: drops
 // True when `path` is the delta or journal of an image the machine holds
 // open: clearing must not pull a live file from under it.
+typedef struct {
+    const char *path;
+    bool hit;
+} in_use_t;
+
+static void in_use_one(struct object *node, image_t *img, void *ud) {
+    (void)node;
+    in_use_t *u = ud;
+    if ((image_get_delta_path(img) && strcmp(image_get_delta_path(img), u->path) == 0) ||
+        (image_get_journal_path(img) && strcmp(image_get_journal_path(img), u->path) == 0))
+        u->hit = true;
+}
+
 static bool image_file_in_use(const char *path) {
-    config_t *cfg = global_emulator;
-    for (int i = 0; i < config_get_n_images(cfg); i++) {
-        const image_t *img = config_get_image(cfg, i);
-        if (!img)
-            continue;
-        if ((image_get_delta_path(img) && strcmp(image_get_delta_path(img), path) == 0) ||
-            (image_get_journal_path(img) && strcmp(image_get_journal_path(img), path) == 0))
-            return true;
-    }
-    return false;
+    in_use_t u = {.path = path};
+    if (global_emulator)
+        image_objects_each_held(in_use_one, &u);
+    return u.hit;
 }
 
 // state.checkpoint, any leftover *.tmp, and (defensive) any legacy
@@ -1038,161 +959,134 @@ int system_find_media(const char *dir_path, const char *dest) {
     return 0;
 }
 
-// The storage devices a machine is built with: the document's (a restore's
-// description is one), else the model's default configuration.
-static void storage_configure(config_t *cfg) {
-    if (cfg->build_opts.storage_given) {
-        cfg->n_storage = cfg->build_opts.n_storage;
-        memcpy(cfg->storage, cfg->build_opts.storage, sizeof cfg->storage);
-    } else {
-        for (const storage_device_decl_t *s = cfg->machine->default_storage;
-             s && s->bus && cfg->n_storage < MACHINE_STORAGE_MAX; s++) {
-            machine_storage_dev_t *d = &cfg->storage[cfg->n_storage++];
-            snprintf(d->bus, sizeof d->bus, "%s", s->bus);
-            d->unit = s->unit;
-            d->type = s->type;
+// The description follows the machine once it is built: each object the
+// build made is its entry, by its path, with its class and parameters, and
+// each bay's entry names the class of the object it is.
+static bool describe_built(config_t *cfg) {
+    if (!machine_build_describe(cfg))
+        return false;
+    // The bays: entries of the objects they are
+    machine_storage_dev_t bays[MACHINE_STORAGE_MAX];
+    int nb = machine_desc_bays(cfg->desc, bays, MACHINE_STORAGE_MAX);
+    for (int i = 0; i < nb; i++) {
+        node_t at = object_resolve(object_root(), bays[i].bay);
+        struct object *o = !node_valid(at) ? NULL : !at.member ? at.obj : NULL;
+        if (node_valid(at) && at.member && at.member->kind == MK_CHILD) {
+            value_t v = node_get(at);
+            o = v.kind == VK_OBJECT ? v.obj : NULL;
+            value_free(&v);
         }
+        const class_desc_t *cls = o ? object_class(o) : NULL;
+        if (cls && cls->name)
+            desc_set_class(desc_find(cfg->desc, bays[i].bay), cls->name);
     }
+    return true;
 }
 
-// What the machine under construction is, from the build options as the
-// build resolved them: kept in cfg->description once build_opts is cleared.
-static void describe_construction(config_t *cfg) {
-    machine_description_t *d = &cfg->description;
-    const machine_build_opts_t *o = &cfg->build_opts;
-    memset(d, 0, sizeof *d); // the padding too: the description is written whole
-    snprintf(d->model, sizeof d->model, "%s", cfg->machine->id);
-    d->ram_kb = cfg->ram_size / 1024u; // exact: ram_size = ram_kb * 1024
-    d->n_floppies = machine_floppy_count(cfg);
-    snprintf(d->rom_path, sizeof d->rom_path, "%s", o->rom.path ? o->rom.path : "");
-    snprintf(d->rom_path2, sizeof d->rom_path2, "%s", o->rom.path2 ? o->rom.path2 : "");
-    d->n_options = o->n_options;
-    memcpy(d->options, o->options, sizeof d->options);
-    d->builtin_sense = o->builtin_sense;
-    d->builtin_connected = o->builtin_connected ? 1 : 0;
-    snprintf(d->builtin_monitor, sizeof d->builtin_monitor, "%s", o->builtin_monitor);
+void system_describe_rom(machine_desc_t *d, const rom_image_t *rom) {
+    uint64_t crc = codec_crc64(0, rom->data, rom->size);
+    char cid[ROM_CONTENT_ID_MAX], hex[17];
+    rom_content_id(cid, sizeof cid, rom->size, crc);
+    snprintf(hex, sizeof hex, "%016llx", (unsigned long long)crc);
+    rom_identity_t id;
+    rom_identify_data(rom->data, (uint32_t)rom->size, &id);
+    value_map_builder_t *b = val_map_new();
+    val_map_put(b, "id", val_str(cid));
+    val_map_put(b, "size", val_int((int64_t)rom->size));
+    val_map_put(b, "crc64", val_str(hex));
+    val_map_put(b, "checksum", val_str(id.id));
+    val_map_put(b, "path", val_str(rom->path ? rom->path : ""));
+    val_map_put(b, "path2", val_str(rom->path2 ? rom->path2 : ""));
+    desc_set(desc_root(d), "rom", val_map_finish(b));
 }
 
-// Put the running machine's memory map back after a build selected its own:
-// the aliases memory_map_select derives, plus the access pair the CPU had
-// chosen, which selection resets to supervisor (a 68000 re-picks it only on a
-// mode change).
-static void reselect_active_map(uintptr_t *active_read, uintptr_t *active_write) {
-    memory_map_select(global_emulator ? global_emulator->memory_map : NULL);
-    if (global_emulator) {
-        g_active_read = active_read;
-        g_active_write = active_write;
-    }
-}
-
-// The bracket around every substrate teardown: stop the scheduler so no
-// device callback fires mid-teardown, let the family delete what its
-// construct made beside the engine, then the engine destroys what it built
-// (the family's private state with it).  Tolerates a partially-constructed
+// The bracket around every machine teardown: stop the scheduler so no device
+// callback fires mid-teardown, drop the debugger, then the engine destroys
+// what it built, each object's destroy freeing what its construct made (the
+// family's private state with it).  Tolerates a partially-constructed
 // machine.
 static void machine_teardown_bracket(config_t *cfg) {
     if (cfg->scheduler)
         scheduler_stop(cfg->scheduler);
-    if (cfg->machine && cfg->machine->substrate->teardown)
-        cfg->machine->substrate->teardown(cfg);
+    if (cfg->debugger) {
+        debug_cleanup(cfg->debugger);
+        cfg->debugger = NULL;
+    }
     // What the build engine made, after the family's own teardown; the
     // family's state is the engine's then (its objects' destroy frees it)
     if (cfg->machine)
-        machine_build_destroy(cfg, cfg->machine->substrate->build);
-    cfg->machine_context = NULL;
+        machine_build_destroy(cfg);
 }
 
 // Create an emulator instance for the given machine profile: allocate the
 // config_t, wire the machine descriptor, and build it (machine_build).
-config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t *opts, checkpoint_t *checkpoint) {
+config_t *system_create(const hw_profile_t *profile, machine_desc_t *desc, const machine_resources_t *res,
+                        checkpoint_t *checkpoint) {
 
     assert(profile != NULL);
-    assert(profile->substrate != NULL && profile->substrate->build != NULL);
-    assert(opts != NULL && opts->ram_kb != 0);
-    assert(checkpoint != NULL || (opts->rom.data != NULL && opts->rom.size != 0)); // a machine has its ROM
+    assert(profile->family != NULL);
+    assert(desc != NULL && res != NULL);
+    assert(res->rom.data != NULL && res->rom.size != 0); // a machine has its ROM
+    // One machine at a time: the running one was destroyed first
+    // (system_replace_begin), and this one is built as the running machine.
+    GS_ASSERTF(global_emulator == NULL, "system_create: a machine is running");
 
     config_t *cfg = malloc(sizeof(config_t));
-    if (!cfg)
+    machine_slots_t *slots = malloc(sizeof *slots);
+    if (!cfg || !slots) {
+        free(cfg);
+        free(slots);
+        desc_free(desc);
         return NULL;
+    }
     memset(cfg, 0, sizeof(config_t));
-    cfg->image_table = image_table_new();
-    if (!cfg->image_table) {
+    cfg->machine = profile;
+    // What the machine is -- the model, the RAM, the storage, the slots --
+    // is its description, on a restore as on a boot
+    cfg->desc = desc;
+    const desc_node_t *root = desc_root(desc);
+    machine_build_params_t params = {.profile = profile,
+                                     .desc = desc,
+                                     .ram_kb = (uint32_t)desc_int(root, "ram_kb", 0),
+                                     .floppies = (int)desc_int(root, "floppies", 0),
+                                     .rom = res->rom,
+                                     .slots = slots};
+    assert(params.ram_kb != 0);
+    if (!machine_desc_slots(desc, res, slots)) {
+        LOG(0, "Error: the description's slot table is malformed");
+        free(slots);
+        desc_free(desc);
         free(cfg);
         return NULL;
     }
-    cfg->build_opts = *opts;
 
-    // The build selects its own memory map (memory_map_init); afterwards the
-    // running machine's goes back exactly as it was, down to the access mode
-    // its CPU had the fast path in.
-    uintptr_t *const active_read = g_active_read, *const active_write = g_active_write;
-
-    cfg->machine = profile;
-    // Main-CPU architecture tag: derived from the
-    // profile's cpu_model; the substrate init below builds the matching core.
-    cfg->cpu_arch = cpu_arch_for_model(profile->cpu_model);
-
-    // The RAM size is a build option: the caller validated and defaulted it.
-    cfg->ram_size = cfg->build_opts.ram_kb * 1024u;
-
-    // What the machine is -- the model, the RAM, the storage -- comes from
-    // the build options on a restore as on a boot: the restore read them
-    // from the checkpoint's description (system_checkpoint_load).
-    storage_configure(cfg);
+    // The machine being built is the running machine: there is no other.
+    global_emulator = cfg;
 
     // Build the machine (machine_build.h): the family's objects and its own
-    // construct register their object nodes against cfg; the object-model
-    // root that wraps them is installed later, by system_install
-    // (root_install), so the build never touches the root.  A non-zero return
-    // means the machine could not be built (an allocation failure, a resource
-    // gone); tear down whatever was made and report the failure rather than
-    // handing back a half-built config.  Every teardown tolerates a
-    // partially-constructed machine, which is what makes this safe here.
-    s_constructing = true;
-    s_building = cfg;
-    event_hold(1);
-    int built = machine_build(cfg, checkpoint, profile->substrate->build,
-                              &(machine_build_params_t){.profile = profile, .opts = &cfg->build_opts});
+    // construct, in place under `machine`.  A non-zero return means the
+    // machine could not be built (an allocation failure, a resource gone);
+    // tear down whatever was made and report the failure, leaving no
+    // machine.  Every teardown tolerates a partially-constructed machine,
+    // which is what makes this safe here.
+    // A restore's media are built with the machine, from the description;
+    // a consolidated checkpoint fills a read-only one from its files
+    image_build_restore_from(checkpoint);
+    int built = machine_build(cfg, checkpoint != NULL, profile->family, &params);
+    image_build_restore_from(NULL);
+    free(slots); // the buses copied their seats, the cards their ROMs
+    if (built == 0 && !describe_built(cfg)) {
+        LOG(0, "Error: out of memory describing %s", profile->name);
+        built = -1;
+    }
     if (built != 0) {
-        s_constructing = false;
-        s_building = NULL;
-        event_hold(0);
         LOG(0, "Error: failed to construct %s", profile->name);
-        machine_teardown_bracket(cfg);
-        image_table_free(cfg);
-        ejected_free(cfg);
-        object_destroy(&cfg->irq_router_object);
-        machine_nodes_destroy(cfg);
-        machine_parts_free(cfg);
-        free(cfg);
-        reselect_active_map(active_read, active_write);
+        system_destroy(cfg);
         return NULL;
     }
 
-    // The seeding step: a NEW machine's parameter memory gets the records that
-    // follow from its configuration -- the startup device, AppleTalk -- after
-    // every device and its factory content exist and before the first
-    // instruction.  Never on a restore: the store came back from the
-    // checkpoint, and whatever the guest chose since is state.
-    if (!checkpoint && profile->substrate->seed)
-        profile->substrate->seed(cfg);
-
-    // The build options are construction's arguments, and construction is
-    // over: every device took what it needed (the memory map copied the ROM,
-    // the buses their slot entries, the video its monitor strap).  Nothing
-    // reads them again; the machine keeps only its description of them.
-    describe_construction(cfg);
-    cfg->build_opts = machine_build_opts_default();
-
-    // A new machine powers on: the CPU starts from its reset vector, with the
-    // ROM already in place, by the same path every reset takes.  Every device
-    // was constructed in its power-on state, so the board's /RESET net has
-    // nothing to do.  A restored CPU carries its own state.
-    if (!checkpoint)
-        system_cpu_reset(cfg);
-
-    // Bind the main-CPU debug seam to whichever core the substrate built.
-    switch (cfg->cpu_arch) {
+    // Bind the main-CPU debug seam to whichever core the family built.
+    switch (cpu_arch_for_model(profile->cpu_model)) {
     case CPU_ARCH_M68K:
         if (cfg->cpu)
             cfg->cpu_dbg = cpu_debug_if(cfg->cpu);
@@ -1203,43 +1097,52 @@ config_t *system_create(const hw_profile_t *profile, const machine_build_opts_t 
         break;
     }
 
-    // The `machine.adb.keyboard` object, per machine.  After the substrate
-    // because it wants the scheduler.
+    // The `machine.input` object (keyboard and mouse), per machine.  After
+    // the build because it wants the scheduler, and says whether the
+    // machine has an ADB bus.
     cfg->host_input = host_input_init(cfg, cfg->scheduler);
+    // `machine.screen`, per machine: the display the user sees.
+    cfg->screen = screen_init(cfg);
 
     // A restore: the machine is built; load every part over it.  The event
     // queue is the scheduler's block, so nothing that loads may post or cancel
     // an event (it would land in, or be lost from, the queue the scheduler
     // loads).
     if (checkpoint) {
-        cfg->restore_media = opts->media;
         scheduler_freeze_queue(cfg->scheduler, true);
-        machine_parts_load(cfg, checkpoint);
+        machine_load_blocks(cfg, checkpoint);
         scheduler_freeze_queue(cfg->scheduler, false);
-        cfg->restore_media = NULL;
-    }
-    s_constructing = false;
-    s_building = NULL;
-    event_hold(0);
-
-    // The fast-path aliases go back to the active machine's (none: a boot or
-    // a load destroyed it first) until the install step.
-    reselect_active_map(active_read, active_write);
+        // Nothing runs after the loads: every receiver's copy of a line is
+        // its own saved state (consistency.h)
+        if (!checkpoint_has_error(checkpoint))
+            consistency_check(cfg, "load");
+    } else
+        consistency_check(cfg, "power_on");
 
     return cfg;
 }
 
-// Set while a replace destroys the running machine (system_replace_begin):
-// what outlives a replace -- a recording -- is kept through the destroy.
-// The nodes a family made through machine_board_node and machine_chip_node,
-// children before the board.
+// The indexed nodes the build made (scsi[n], pci_bridge[n]), the last made
+// first; their entries are the engine's.
 static void machine_nodes_destroy(config_t *cfg) {
-    for (int i = (int)(sizeof cfg->node_owned / sizeof cfg->node_owned[0]) - 1; i >= 0; i--)
-        object_destroy(&cfg->node_owned[i]);
-    object_destroy(&cfg->board_object);
+    for (int i = cfg->n_indexed - 1; i >= 0; i--)
+        object_destroy(&cfg->indexed[i].node);
+    cfg->n_indexed = 0;
 }
 
+// Set from the start of a replace (system_replace_begin) until it ends in
+// an install or a failure: what outlives a replace -- a recording -- is kept
+// through the destroy of the old machine and of a new one that failed.
 static bool s_replacing;
+
+// Point everything that names the machine at nothing: after a destroy with
+// no machine in its place.
+static void system_forget_machine(void) {
+    GS_ASSERT(global_emulator == NULL);
+    memory_map_select(NULL);
+    // The machine container shows the bare "machine" segment again.
+    machine_set_active_label(NULL);
+}
 
 // One machine at a time: a boot or a load that has validated everything it
 // can without a machine announces the replace, then destroys the running
@@ -1247,6 +1150,7 @@ static bool s_replacing;
 // machine, so nothing it holds -- its disks' deltas, its AppleTalk names --
 // can be touched by a build that then fails.
 void system_replace_begin(void) {
+    s_replacing = true;
     config_t *old = global_emulator;
     if (!old)
         return;
@@ -1257,66 +1161,49 @@ void system_replace_begin(void) {
     if (old->scheduler)
         scheduler_stop(old->scheduler);
     checkpoint_quick_wait();
-    s_replacing = true;
     system_destroy(old);
-    s_replacing = false;
-    GS_ASSERT(global_emulator == NULL);
-    memory_map_select(NULL);
-    machine_set_active_label(NULL);
-    adb_bus_describe(NULL, NULL);
+    system_forget_machine();
 }
 
 // A replace whose build failed after the running machine was destroyed:
 // there is no machine, as after a shut-down, and the services that kept
 // their state across the replace release it.
 void system_replace_failed(void) {
+    s_replacing = false;
+    system_forget_machine();
     recorder_machine_gone();
     LOG(0, "No machine: the replacement could not be built");
     event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_shut_down\"}");
 }
 
-// Make a constructed machine the active one.  Everything that names "the
-// active machine" changes here and nowhere else.
+// Announce a built machine: the running machine was built in place
+// (system_create); what names it from outside the tree changes here.
+// A host-observed boolean of the machine's device with `role`: its `attr`
+// (false when the machine has no such device).
+static bool host_observed(const char *role, const char *attr) {
+    struct object *o = machine_find_role_node(role, 0);
+    const member_t *m = o ? class_find_member(object_class(o), attr) : NULL;
+    if (!m)
+        return false;
+    value_t v = object_attr_get(o, m);
+    bool on = v.kind == VK_BOOL && v.b;
+    value_free(&v);
+    return on;
+}
+
 void system_install(config_t *cfg, bool restored, const struct host_pacing *pacing) {
-    GS_ASSERT(global_emulator == NULL);
-    global_emulator = cfg;
+    GS_ASSERT(global_emulator == cfg);
+    s_replacing = false;
     memory_map_select(cfg->memory_map);
 
     // Label the machine container node with the active model name so the
     // SYSTEM tab shows "Macintosh IIcx" rather than the bare "machine"
     // segment.
     machine_set_active_label(cfg->machine->name);
-    // The keyboard-and-mouse node says what this machine has: ADB only where
-    // there is an ADB bus, else the substrate's own name for it (the Lisa's
-    // COPS) or the neutral default (a Plus).
-    const machine_substrate_t *substrate = cfg->machine->substrate;
-    if (cfg->adb)
-        adb_bus_describe("ADB", "Apple Desktop Bus: keyboard and mouse");
-    else
-        adb_bus_describe(substrate ? substrate->input_label : NULL, substrate ? substrate->input_doc : NULL);
-
-    // The expansion buses' slot trees (machine.nubus.slot[N], machine.pci.
-    // slot[N]) -- and with them machine.screen.source -- project this
-    // machine's cards.  They are process state, so they change here, never
-    // while a machine is being built.  Before root_install, which attaches the
-    // bus nodes they register.
-    if (cfg->nubus)
-        nubus_objects_build(cfg->nubus);
-    if (cfg->pci)
-        pci_objects_build(cfg->pci);
-
-    // Stand up the object-model root: attaches stub classes for
-    // cpu/memory/scheduler/machine/shell/storage so `eval` can read
-    // runtime state.
-    root_install(cfg);
-
-    // The debugger's node and the memory-logpoint hook it owns.
-    debug_activate(cfg->debugger);
-
     // The new machine takes the AppleTalk cable.  The one it replaced came
     // off it when it was destroyed, its sessions closing as a server sees a
     // Mac vanish; the network itself is untouched.
-    atalk_conn_plug(cfg->atalk);
+    atalk_conn_plug(machine_find_role("appletalk", 0));
 
     // Cold boot: stamp out a manifest documenting what was set up.  Skipped
     // on checkpoint restore — the manifest is fixed at original creation
@@ -1324,7 +1211,7 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     if (!restored && checkpoint_machine_dir())
         checkpoint_machine_write_manifest(cfg);
 
-    // A new machine is active: machine.boot and checkpoint.load both end here
+    // A new machine is running: machine.boot and checkpoint.load both end here
     // (machine.restart builds nothing).  The page reloads its object trees on this.
     // The machine runs as the host says from its first frame: a machine is
     // built at the default pacing and given the host's here.
@@ -1333,6 +1220,11 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_booted\",\"model\":\"%s\",\"restored\":%s}",
                 cfg->machine->id ? cfg->machine->id : "", restored ? "true" : "false");
     platform_machine_attached();
+    // Host-observed state is pulled now, from the new machine's objects: its
+    // devices push only a run-time change, never from a constructor or a
+    // load.  A machine without the device states it off.
+    platform_video_in_state(host_observed("video_in", "capturing"));
+    platform_audio_in_state(host_observed("audio_in", "listening"));
     // A recording carries on over the new machine: a cut, or its next segment
     recorder_machine_attached(restored);
 }
@@ -1352,16 +1244,11 @@ bool system_shut_down(void) {
     // A background checkpoint's write in flight lands before the machine goes.
     checkpoint_quick_wait();
 
-    // Destroyed while still the active machine, as a headless quit does;
     // system_destroy clears the active-machine pointer.  Teardown unplugs it
-    // from the AppleTalk cable and drops its object tree (root_uninstall_if,
-    // debug_cleanup, the expansion buses' slot trees).
+    // from the AppleTalk cable and drops its object tree (the build engine,
+    // debug_cleanup).
     system_destroy(old);
-    GS_ASSERT(global_emulator == NULL);
-    memory_map_select(NULL);
-    // The machine container shows the bare "machine" segment again.
-    machine_set_active_label(NULL);
-    adb_bus_describe(NULL, NULL); // and the input node names no machine's wire
+    system_forget_machine();
 
     LOG(1, "Machine shut down");
     event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_shut_down\"}");
@@ -1376,24 +1263,15 @@ void system_destroy(config_t *config) {
     // without one is corrupt: its teardown cannot be found.
     GS_ASSERTF(config->machine != NULL, "system_destroy: config has no machine");
 
-    // Tear down the object-model root before machine teardown so stub
-    // getters cannot dereference half-freed subsystem state.  Use the
-    // _if variant so the destroy of an already-replaced config (e.g.,
-    // after `checkpoint --load` ran system_create(new) before us) does
-    // NOT wipe the just-installed new-cfg stubs.
-    //
-    // Note: rom and vrom are deliberately NOT torn down here. They are
-    // process-scoped singletons (no per-config state); their object nodes
-    // outlive any specific emulator instance and are reclaimed at process
-    // exit. Calling rom_delete here would break checkpoint reload, where
-    // system_destroy(old) runs *after* system_create(new) has already
-    // pinned a fresh emulator that still references the rom object.
-    root_uninstall_if(config);
+    // There is one machine at a time, and this is it (or a build of it that
+    // failed).
+    GS_ASSERT(global_emulator == config);
 
-    // The active machine going with nothing in its place (quit, shut down)
-    // ends a recording: the file is finalised while the machine still exists.
-    // A replace keeps it: the recording carries on over the next machine.
-    if (global_emulator == config && !s_replacing)
+    // The machine going with nothing in its place (quit, shut down) ends a
+    // recording: the file is finalised while the machine still exists.  A
+    // replace keeps it: the recording carries on over the next machine, or
+    // ends when the replace fails (system_replace_failed).
+    if (!s_replacing)
         recorder_machine_gone();
 
     // The keyboard object goes with the root teardown: it is per machine, and
@@ -1401,82 +1279,45 @@ void system_destroy(config_t *config) {
     // is about to stop existing.
     host_input_delete(config->host_input);
     config->host_input = NULL;
-
-    // Tear down the expansion buses before the peripherals, so cards --
-    // which hold pointers to devices the substrate owns -- free cleanly
-    // first.  NuBus cards hold cfg->via2 and friends; the Network
-    // Servers' two 53C825As borrow cfg->scsi and machine.scsi2, so a card
-    // outliving its bus is a use-after-free either way.  Both are no-ops
-    // when the machine has no such bus.
-    //
-    // The order BETWEEN the two is not load-bearing: no profile declares
-    // both nubus_slots and pci_slots, so a machine has at most one of
-    // these.  Do not read a dependency into it.
-    if (config->pci) {
-        pci_root_delete(config->pci);
-        config->pci = NULL;
-    }
-    // The buses PCI slot cards brought: their cards are gone, now them.
-    for (int i = 0; i < CARD_SCSI_SLOTS; i++) {
-        scsi_delete(config->card_scsi[i]);
-        config->card_scsi[i] = NULL;
-    }
-    if (config->nubus) {
-        nubus_delete(config->nubus);
-        config->nubus = NULL;
-    }
+    screen_delete(config->screen);
+    config->screen = NULL;
 
     // Delegate machine-specific teardown to the profile
     machine_teardown_bracket(config);
 
-    // Free all tracked images (managed at the system level), and the list of
-    // ejected ones: their deltas stay in the machine directory
-    image_table_free(config);
-    ejected_free(config);
+    // The images the bays held go with the machine: their objects released
+    // them, and they close now that nothing else of it is left.  The ejected
+    // media's deltas stay in the machine directory.
+    image_objects_close_released();
 
-    // The process-global pointer dies with the config it names.  This used to
-    // be every caller's job: five sites remembered and one -- system_checkpoint_load's
-    // failure path, which deliberately restores a DIFFERENT config -- did not,
-    // which is what made the pattern look load-bearing rather than fragile.
-    // `global_emulator` is read from roughly sixty places (system_scheduler,
-    // system_cpu, system_memory, system_is_initialized, machine.c's attribute
-    // getters, checkpoint_machine.c, iop_swim.c), so a caller that forgot left
-    // all of them pointing at freed memory -- and system_is_initialized()
-    // answering true for it.
-    //
-    // The guard matters for a build that failed: it was never installed, so
-    // the global does not name it and must not be cleared.
-    if (global_emulator == config)
-        global_emulator = NULL;
+    // The process-global pointer dies with the config it names: it is read
+    // from roughly sixty places (system_scheduler, system_cpu, system_memory,
+    // system_is_initialized, machine.c's attribute getters), which must not
+    // be left pointing at freed memory.
+    global_emulator = NULL;
 
-    object_destroy(&config->irq_router_object);
     machine_nodes_destroy(config);
-    machine_parts_free(config);
+    consistency_free(config);
+    desc_free(config->desc);
     free(config);
 }
 
-// Open `path` as the medium a bay on `bus` takes and fill in `slot` -- the
-// image handle plus, on SCSI, the identity the device presents -- ready for
-// a substrate's media_attach.  One open for every attach path: a hard disk
-// as the closest catalog drive over a base+delta image, a CD-ROM read-only
-// at 2048-byte blocks, a ProFile at its 532-byte block.  slot->unit is left
-// 0 for the caller.  Returns false (and says why) when the file cannot be
-// opened.
-static bool media_open(media_bus_t bus, bool cdrom, const char *path, media_slot_t *slot) {
-    *slot = (media_slot_t){.bus = bus};
+// Open `path` as a medium of `kind` and fill in `slot` (see the header).
+bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) {
+    *slot = (media_slot_t){0};
     if (!path || !*path) {
         out_printf("Cannot attach: no image path\n");
         return false;
     }
     char err[256];
-    if (bus == MEDIA_BUS_PROFILE) {
-        slot->img =
-            image_open_kind(path, &(image_open_opts_t){.kind = IMAGE_KIND_PROFILE, .writable = true}, err, sizeof err);
+    if (kind == IMAGE_KIND_PROFILE) {
+        slot->img = media_insert_open(
+            global_emulator, path, &(image_open_opts_t){.kind = IMAGE_KIND_PROFILE, .writable = true}, err, sizeof err);
         if (!slot->img)
             out_printf("Failed to open ProFile image: %s\n", err);
         return slot->img != NULL;
     }
-    if (cdrom) {
+    if (kind == IMAGE_KIND_CD) {
         // The drive is the one the machine's profile declares for its CD bay.
         const struct scsi_cd_drive *drive = global_emulator ? global_emulator->machine->cdrom_drive : NULL;
         if (!drive) {
@@ -1522,7 +1363,10 @@ static bool media_open(media_bus_t bus, bool cdrom, const char *path, media_slot
                    (unsigned long long)disk_size(slot->img), slot->block_size);
         return true;
     }
-    slot->img = image_open_kind(path, &(image_open_opts_t){.kind = IMAGE_KIND_HD, .writable = true}, err, sizeof err);
+    // The bay's insert: a disk this machine ejected with its writes continues
+    // where it was (media_ejected.h), wrapped as it was.
+    slot->img = media_insert_open(global_emulator, path, &(image_open_opts_t){.kind = IMAGE_KIND_HD, .writable = true},
+                                  err, sizeof err);
     if (!slot->img) {
         out_printf("Failed to open image: %s\n", err);
         return false;
@@ -1548,7 +1392,7 @@ static bool media_open(media_bus_t bus, bool cdrom, const char *path, media_slot
     // Find the closest drive model from the catalog
     const struct drive_model *best = drive_catalog_find_closest(sz);
     if (!best) {
-        LOG(1, "media_open: drive catalog is empty; cannot attach %s", path);
+        LOG(1, "system_media_open: drive catalog is empty; cannot attach %s", path);
         image_close(slot->img);
         slot->img = NULL;
         return false;
@@ -1569,8 +1413,9 @@ static bool media_open(media_bus_t bus, bool cdrom, const char *path, media_slot
 // passes `config->scsi`.  The Apple Network Servers are the first machines
 // with more than one:
 // two fast/wide 53C825A channels carrying the backplane's bays between
-// them, reachable as `machine.scsi` and `machine.scsi2`.  Passing the bus
-// explicitly is what lets `machine.scsi2.attach_hd` mean what it says.
+// them, `machine.board.pci_bridge[0].scsi[0].bus` and `scsi[1].bus`.  Passing
+// the bus explicitly is what lets the second bus's `attach_hd` mean what it
+// says.
 //
 // A NULL bus is refused: the Lisa has no SCSI at all, and `hd=` on a Lisa
 // used to hand NULL to scsi_add_device and crash the harness.
@@ -1580,7 +1425,7 @@ bool system_attach_scsi_hd(struct config *restrict config, struct scsi *bus, con
         return false;
     }
     media_slot_t slot;
-    if (!media_open(MEDIA_BUS_SCSI, false, filename, &slot))
+    if (!system_media_open(IMAGE_KIND_HD, filename, &slot))
         return false;
     slot.unit = scsi_id;
     if (system_media_attach_scsi_bus(config, bus, &slot) != 0) {
@@ -1599,7 +1444,7 @@ bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, 
         return false;
     }
     media_slot_t slot;
-    if (!media_open(MEDIA_BUS_SCSI, true, filename, &slot))
+    if (!system_media_open(IMAGE_KIND_CD, filename, &slot))
         return false;
     slot.unit = scsi_id;
     if (system_media_attach_scsi_bus(config, bus, &slot) != 0) {
@@ -1610,58 +1455,12 @@ bool system_attach_scsi_cdrom(struct config *restrict config, struct scsi *bus, 
 }
 
 // === Media attach ===========================================================
-//
-// The standard substrate implementation over cfg->floppy + cfg->scsi/scsi2, bound
-// into every Mac substrate's vtable (the Lisa implements its own: parallel
-// FDC + ProFile).  It hands an opened image to the same device paths a fresh
-// mount uses, minus the open-by-path step.
 
-// Attach one opened medium to the running machine.  Returns 0 on success
-// (the machine owns the handle), <0 when the medium cannot be attached (the
-// caller must close the handle).
-// The machine-level SCSI bus a media bus names (machine.scsi, machine.scsi2),
-// or NULL for any other bus kind or a machine without it.
-static scsi_t *media_scsi_bus(config_t *cfg, media_bus_t bus) {
-    switch (bus) {
-    case MEDIA_BUS_SCSI:
-        return cfg->scsi;
-    case MEDIA_BUS_SCSI2:
-        return cfg->scsi2;
-    default:
-        return NULL;
-    }
-}
-
-int system_media_attach_std(config_t *cfg, const media_slot_t *slot) {
-    switch (slot->bus) {
-    case MEDIA_BUS_FLOPPY:
-        if (sys_fd_insert(cfg, slot->unit, slot->img) != 0)
-            return -1;
-        config_add_image(cfg, slot->img);
-        return 0;
-    case MEDIA_BUS_SCSI:
-    case MEDIA_BUS_SCSI2:
-        return system_media_attach_scsi_bus(cfg, media_scsi_bus(cfg, slot->bus), slot);
-    case MEDIA_BUS_CARD: {
-        media_slot_t on_card = *slot;
-        on_card.unit = slot->unit % CARD_SCSI_IDS; // the SCSI id on that card's bus
-        return system_media_attach_scsi_bus(cfg, system_card_scsi_bus(cfg, slot->unit), &on_card);
-    }
-    default:
-        return -1;
-    }
-}
-
-// The SCSI bus of the PCI slot card a MEDIA_BUS_CARD unit names, or NULL.
-struct scsi *system_card_scsi_bus(config_t *cfg, int unit) {
-    int slot = unit / CARD_SCSI_IDS;
-    return (cfg && unit >= 0 && slot < CARD_SCSI_SLOTS) ? cfg->card_scsi[slot] : NULL;
-}
-
-// Attach one opened medium to a named SCSI bus: a machine may have more than
-// one visible bus, and a SCSI id does not identify a device on its own there
-// (the Network Servers' two fast/wide channels).
+// Attach one opened medium to a SCSI bus (see the header): a machine may
+// have more than one visible bus, and a SCSI id does not identify a device
+// on its own there (the Network Servers' two fast/wide channels).
 int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const media_slot_t *slot) {
+    (void)cfg;
     if (!bus)
         return -1;
     // A CD-ROM drive is construction: a hard disk cannot replace one, or the
@@ -1671,10 +1470,9 @@ int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const media_sl
                    slot->img ? image_get_filename(slot->img) : "the image", slot->unit);
         return -1;
     }
-    config_add_image(cfg, slot->img);
     // A disc goes into the drive that is there: a CD-ROM drive seated at power-on
     // keeps its own model (a storage entry's "model" may differ from the
-    // profile's default that media_open filled in).
+    // profile's default that system_media_open filled in).
     const scsi_cd_drive_t *seated = NULL;
     if (slot->scsi_type == scsi_dev_cdrom && slot->unit >= 0)
         seated = scsi_cd_drive_at(bus, (unsigned)slot->unit);
@@ -1688,12 +1486,10 @@ int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const media_sl
     return 0;
 }
 
-// === Machine-level attach and eject ===========================
+// === Machine-level insert ===================================================
 //
 // One verb for "put this disk in that bay", whatever bus the bay is on: the
-// one substrate dispatch (media_attach), fed by media_open.  Before,
-// every caller branched on hd_bus itself and chose between scsi.attach_hd,
-// scsi2.attach_hd and hd.attach (now hd.insert) -- and several chose wrong.
+// bay object's own insert, found by the bay's path.
 
 image_t *system_media_image_scsi_bus(struct scsi *bus, int unit) {
     return (bus && unit >= 0 && unit <= 6) ? scsi_device_image(bus, (unsigned)unit) : NULL;
@@ -1710,83 +1506,112 @@ int system_media_eject_scsi_bus(struct scsi *bus, int unit) {
     return rc == 1 ? 0 : rc == -2 ? -2 : -1;
 }
 
-bool system_media_present_std(config_t *cfg, media_bus_t bus, int unit) {
-    switch (bus) {
-    case MEDIA_BUS_FLOPPY:
-        return sys_fd_is_inserted(cfg, unit);
-    case MEDIA_BUS_SCSI:
-    case MEDIA_BUS_SCSI2:
-        return system_media_present_scsi_bus(media_scsi_bus(cfg, bus), unit);
-    case MEDIA_BUS_CARD:
-        return system_media_present_scsi_bus(system_card_scsi_bus(cfg, unit), unit % CARD_SCSI_IDS);
-    default:
-        return false;
-    }
-}
-
-int system_media_eject_std(config_t *cfg, media_bus_t bus, int unit) {
-    switch (bus) {
-    case MEDIA_BUS_FLOPPY:
-        return (cfg->floppy && unit >= 0 && floppy_drive_eject(cfg->floppy, (unsigned)unit)) ? 0 : -1;
-    case MEDIA_BUS_SCSI:
-    case MEDIA_BUS_SCSI2:
-        return system_media_eject_scsi_bus(media_scsi_bus(cfg, bus), unit);
-    case MEDIA_BUS_CARD:
-        return system_media_eject_scsi_bus(system_card_scsi_bus(cfg, unit), unit % CARD_SCSI_IDS);
-    default:
-        return -1;
-    }
-}
-
-image_t *system_media_image_std(config_t *cfg, media_bus_t bus, int unit) {
-    if (bus == MEDIA_BUS_CARD)
-        return system_media_image_scsi_bus(system_card_scsi_bus(cfg, unit), unit % CARD_SCSI_IDS);
-    return system_media_image_scsi_bus(media_scsi_bus(cfg, bus), unit);
-}
-
-image_t *system_media_image(config_t *cfg, media_bus_t bus, int unit) {
-    const machine_substrate_t *sub = (cfg && cfg->machine) ? cfg->machine->substrate : NULL;
-    if (!sub)
+// The object at `path` (an entry of a collection included), or NULL.
+static struct object *path_object(const char *path) {
+    node_t n = object_resolve(object_root(), path);
+    if (!node_valid(n))
         return NULL;
-    return sub->media_image ? sub->media_image(cfg, bus, unit) : system_media_image_std(cfg, bus, unit);
+    if (!n.member)
+        return n.obj;
+    if (n.member->kind != MK_CHILD)
+        return NULL;
+    value_t v = node_get(n);
+    struct object *o = v.kind == VK_OBJECT ? v.obj : NULL;
+    value_free(&v);
+    return o;
 }
 
-int system_media_attach_path(config_t *cfg, const media_bay_t *bay, bool cdrom, const char *path, char *err,
-                             size_t errlen) {
-    const machine_substrate_t *sub = (cfg && cfg->machine) ? cfg->machine->substrate : NULL;
-    if (!sub || !sub->media_attach) {
+// Call method `name` of the object at `path` with `argc` arguments; the
+// result is the method's (an error value when there is no such method).
+static value_t bay_call(const char *path, const char *name, int argc, const value_t *argv) {
+    char at[MACHINE_STORAGE_BAY_MAX + 32];
+    snprintf(at, sizeof at, "%s.%s", path, name);
+    node_t n = object_resolve(object_root(), at);
+    if (!node_valid(n) || !n.member || n.member->kind != MK_METHOD)
+        return val_err("%s has no %s", path, name);
+    return node_call(n, argc, argv);
+}
+
+// Attribute `name` of the object at `path` (VK_NONE when it has none).
+static value_t bay_attr(const char *path, const char *name) {
+    char at[MACHINE_STORAGE_BAY_MAX + 32];
+    snprintf(at, sizeof at, "%s.%s", path, name);
+    node_t n = object_resolve(object_root(), at);
+    if (!node_valid(n) || !n.member || n.member->kind != MK_ATTR)
+        return val_none();
+    return node_get(n);
+}
+
+// Whether a call's result says it did what it was asked: an error, or a
+// false, is a refusal (a method with no result reports through its error).
+static bool bay_call_ok(value_t r, char *err, size_t errlen, const char *who) {
+    bool ok = r.kind != VK_ERROR && !(r.kind == VK_BOOL && !r.b);
+    if (!ok)
+        snprintf(err, errlen, "%s", r.kind == VK_ERROR && r.err ? r.err : who);
+    value_free(&r);
+    return ok;
+}
+
+struct object *system_bay_insert(config_t *cfg, const media_bay_t *bay, bool cdrom, const char *path, char *err,
+                                 size_t errlen) {
+    const char *who = bay->label ? bay->label : bay->path;
+    if (!cfg || !cfg->machine) {
         snprintf(err, errlen, "no machine is running");
-        return -1;
+        return NULL;
     }
-    if (sub->media_present && sub->media_present(cfg, bay->bus, bay->unit)) {
-        snprintf(err, errlen, "%s is occupied; eject it first", bay->label ? bay->label : "the bay");
-        return -1;
+    if (!path || !*path) {
+        snprintf(err, errlen, "cannot open '': no image path");
+        return NULL;
     }
-    media_slot_t slot;
-    if (!media_open(bay->bus, cdrom, path, &slot)) {
-        snprintf(err, errlen, "cannot open '%s'", path ? path : "");
-        return -1;
+    struct object *o = path_object(bay->path);
+    if (!o) {
+        // No device in that bay yet: a SCSI bus adds one with its attach
+        // verb, which makes the bay a bay of the description
+        const char *dev = strstr(bay->path, ".device[");
+        int unit = -1;
+        if (!dev || sscanf(dev, ".device[%d]", &unit) != 1) {
+            snprintf(err, errlen, "%s: no such bay", bay->path);
+            return NULL;
+        }
+        char bus[MACHINE_STORAGE_BAY_MAX];
+        snprintf(bus, sizeof bus, "%.*s", (int)(dev - bay->path), bay->path);
+        value_t args[2] = {val_str(path), val_int(unit)};
+        value_t r = bay_call(bus, cdrom ? "attach_cdrom" : "attach_hd", 2, args);
+        value_free(&args[0]);
+        char why[160];
+        snprintf(why, sizeof why, "%s cannot take '%s'", who, path);
+        if (!bay_call_ok(r, err, errlen, why))
+            return NULL;
+        o = path_object(bay->path);
+        if (!o)
+            snprintf(err, errlen, "%s: attached, but no bay holds the image", bay->path);
+        return o;
     }
-    slot.unit = bay->unit;
-    if (sub->media_attach(cfg, &slot) != 0) {
-        image_close(slot.img);
-        snprintf(err, errlen, "%s cannot take '%s'", bay->label ? bay->label : "the bay", path);
-        return -1;
+    value_t present = bay_attr(bay->path, "present");
+    bool occupied = present.kind == VK_BOOL && present.b;
+    value_free(&present);
+    if (occupied) {
+        snprintf(err, errlen, "%s is occupied; eject it first", who);
+        return NULL;
     }
-    return 0;
-}
-
-int system_media_eject(config_t *cfg, media_bus_t bus, int unit) {
-    const machine_substrate_t *sub = (cfg && cfg->machine) ? cfg->machine->substrate : NULL;
-    if (!sub || !sub->media_eject)
-        return -1;
-    return sub->media_eject(cfg, bus, unit);
-}
-
-// The content id a checkpoint names a ROM by: its size and a CRC-64 of its
-// bytes.
-static void rom_content_id(char *out, size_t n, uint64_t size, uint64_t crc) {
-    snprintf(out, n, "rom-%llu-%016llx", (unsigned long long)size, (unsigned long long)crc);
+    // The bay takes what its configuration says: a hard disk or a CD-ROM
+    value_t type = bay_attr(bay->path, "type");
+    const char *t = type.kind == VK_STRING ? type.s
+                    : type.kind == VK_ENUM && type.enm.idx >= 0 && (size_t)type.enm.idx < type.enm.n_table
+                        ? type.enm.table[type.enm.idx]
+                        : NULL;
+    bool mismatch = t && ((cdrom && strcmp(t, "hd") == 0) || (!cdrom && strcmp(t, "cd") == 0));
+    value_free(&type);
+    if (mismatch) {
+        snprintf(err, errlen, "%s takes %s", who, cdrom ? "a hard disk, not a CD-ROM" : "a CD-ROM, not a hard disk");
+        return NULL;
+    }
+    value_t arg = val_str(path);
+    value_t r = bay_call(bay->path, "insert", 1, &arg);
+    value_free(&arg);
+    char why[160];
+    snprintf(why, sizeof why, "%s cannot take '%s'", who, path);
+    return bay_call_ok(r, err, errlen, why) ? o : NULL;
 }
 
 // Whether a file at `path` outlives the session (the browser's OPFS): a
@@ -1795,87 +1620,60 @@ static bool path_persists(const char *path) {
     return path && strncmp(path, "/opfs/", 6) == 0;
 }
 
-// Write the running machine's description, and the ROM it ran -- its bytes
-// as they are in the machine's memory, never re-read from the file -- when
-// the checkpoint must carry it: always in a consolidated checkpoint, and in
-// a quick one unless the file it was booted from persists.
+// Write the running machine's description, then the files the checkpoint
+// carries: each card's ROM, the main ROM -- its bytes as they are in the
+// machine's memory, never re-read from the file -- when this kind carries it
+// (always in a consolidated checkpoint, in a quick one unless the file it was
+// booted from persists), and the disks a consolidated checkpoint carries.
 static void write_description(config_t *cfg, checkpoint_t *cp) {
-    machine_description_t d;
-    memcpy(&d, &cfg->description, sizeof d); // padding included: the description is written whole
-    d.n_storage = cfg->n_storage;
-    memcpy(d.storage, cfg->storage, sizeof d.storage);
-    const uint8_t *rom = memory_rom_bytes(cfg->memory_map);
-    uint32_t rom_size = memory_rom_size(cfg->memory_map);
-    d.rom_size = rom_size;
-    d.rom_crc64 = rom ? codec_crc64(0, rom, rom_size) : 0;
-    rom_identity_t id;
-    rom_identify_data(rom, rom_size, &id);
-    snprintf(d.rom_id, sizeof d.rom_id, "%s", id.id);
-    // The expansion slots as the machine was built, and the ROM each card
-    // runs: always carried, since a card's ROM is small and the offers it was
-    // found among are the host's, not the checkpoint's.
-    const uint8_t *card_rom[MACHINE_SLOTS_MAX] = {0};
-    memset(d.slots, 0, sizeof d.slots);
-    memset(d.slot_roms, 0, sizeof d.slot_roms);
-    d.n_slots = cfg->nubus ? nubus_seats(cfg->nubus, d.slots, MACHINE_SLOTS_MAX)
-                : cfg->pci ? pci_seats(cfg->pci, d.slots, MACHINE_SLOTS_MAX)
-                           : 0;
-    for (int slot = 1, r = 0; slot < MACHINE_SLOTS_MAX; slot++) {
-        const uint8_t *data = NULL;
-        size_t size = 0;
-        const char *path = NULL;
-        bool has = cfg->nubus ? nubus_card_rom(cfg->nubus, slot, &data, &size, &path)
-                   : cfg->pci ? pci_slot_rom(cfg->pci, slot, &data, &size)
-                              : false;
-        if (!has)
-            continue;
-        slot_rom_desc_t *e = &d.slot_roms[r];
-        e->slot = slot;
-        e->size = size;
-        e->crc64 = codec_crc64(0, data, size);
-        snprintf(e->path, sizeof e->path, "%s", path ? path : "");
-        card_rom[r++] = data;
-    }
-    // The media: the description's section after the fixed part
-    // (checkpoint_images.h), which reopens the ejected ones to describe them
-    uint8_t *media = NULL;
-    size_t media_len = 0;
-    media_save_t *ms = media_save_begin(cfg, &media, &media_len);
-    // The description: the media section's length, the media, the fixed part
-    // (so a reader can tell the media -- host bookkeeping, paths and delta
-    // instances -- from the machine's construction facts)
-    uint32_t ml = (uint32_t)media_len;
-    uint8_t *desc = ms ? malloc(sizeof ml + media_len + sizeof d) : NULL;
-    if (!desc) {
-        LOG(0, "Error: cannot describe the machine's media for the checkpoint");
-        free(media);
+    // The media up to the moment: a quick save commits each writable disk
+    // here, so the description records the commit the checkpoint's disk is at
+    media_save_t *ms = media_save_begin(cfg, cp);
+    size_t len = 0;
+    char *text = ms ? desc_encode(cfg->desc, &len) : NULL;
+    if (!text) {
+        LOG(0, "Error: cannot describe the machine for the checkpoint");
         media_save_end(ms, NULL);
         checkpoint_set_error(cp);
         return;
     }
-    memcpy(desc, &ml, sizeof ml);
-    memcpy(desc + sizeof ml, media, media_len);
-    memcpy(desc + sizeof ml + media_len, &d, sizeof d);
-    checkpoint_write_description(cp, desc, sizeof ml + media_len + sizeof d);
-    free(desc);
-    free(media);
-    for (int r = 0; r < MACHINE_SLOTS_MAX && d.slot_roms[r].slot; r++) {
-        bool seen = false; // two cards running one ROM carry it once
-        for (int q = 0; q < r && !seen; q++)
-            seen = d.slot_roms[q].size == d.slot_roms[r].size && d.slot_roms[q].crc64 == d.slot_roms[r].crc64;
-        if (seen)
+    checkpoint_write_description(cp, text, len);
+    free(text);
+    // Each card's ROM, by its content id: always carried, since a card's ROM
+    // is small and the offers it was found among are the host's
+    const value_t *slots = desc_get(desc_root(cfg->desc), "slots");
+    for (size_t i = 0; slots && slots->kind == VK_LIST && i < slots->list.len; i++) {
+        const value_t *seat = &slots->list.items[i];
+        const value_t *num = value_map_get(seat, "slot");
+        const value_t *cid = value_map_get(seat, "rom_content");
+        if (!num || num->kind != VK_INT || !cid || cid->kind != VK_STRING)
             continue;
-        char cid[64];
-        rom_content_id(cid, sizeof cid, d.slot_roms[r].size, d.slot_roms[r].crc64);
-        checkpoint_write_embedded(cp, cid, card_rom[r], (size_t)d.slot_roms[r].size);
+        bool seen = false; // two cards running one ROM carry it once
+        for (size_t k = 0; k < i && !seen; k++) {
+            const value_t *other = value_map_get(&slots->list.items[k], "rom_content");
+            seen = other && other->kind == VK_STRING && strcmp(other->s, cid->s) == 0;
+        }
+        const uint8_t *data = NULL;
+        size_t size = 0;
+        const char *hint = NULL;
+        if (!seen && card_slots_rom(cfg, (int)num->i, &data, &size, &hint))
+            checkpoint_write_embedded(cp, cid->s, data, size);
     }
-    bool hint_persists = path_persists(d.rom_path) && (!d.rom_path2[0] || path_persists(d.rom_path2));
-    if (rom && (checkpoint_get_kind(cp) == CHECKPOINT_KIND_CONSOLIDATED || !hint_persists)) {
-        char cid[64];
-        rom_content_id(cid, sizeof cid, d.rom_size, d.rom_crc64);
-        checkpoint_write_embedded(cp, cid, rom, rom_size);
-    }
-    // Each ejected medium's storage, a file of the checkpoint's own
+    const desc_node_t *root = desc_root(cfg->desc);
+    const value_t *rom_desc = desc_get(root, "rom");
+    const value_t *rom_id = value_map_get(rom_desc, "id");
+    const value_t *p1 = value_map_get(rom_desc, "path");
+    const value_t *p2 = value_map_get(rom_desc, "path2");
+    const char *path = p1 && p1->kind == VK_STRING ? p1->s : "";
+    const char *path2 = p2 && p2->kind == VK_STRING ? p2->s : "";
+    const uint8_t *rom = memory_rom_bytes(cfg->memory_map);
+    uint32_t rom_size = memory_rom_size(cfg->memory_map);
+    bool hint_persists = path_persists(path) && (!path2[0] || path_persists(path2));
+    if (rom && rom_id && rom_id->kind == VK_STRING &&
+        (checkpoint_get_kind(cp) == CHECKPOINT_KIND_CONSOLIDATED || !hint_persists))
+        checkpoint_write_embedded(cp, rom_id->s, rom, rom_size);
+    // The disks a consolidated checkpoint carries as files of its own: each
+    // read-only one once, and each ejected one
     media_save_end(ms, cp);
 }
 
@@ -1895,10 +1693,13 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
         return STATUS_E_IO;
     }
 
-    // What the machine is, then every part of it, each under its name
-    // (machine_parts.h).
+    // What the machine is, then the block of every object of it that has
+    // one, each under its path (checkpoint_blocks.h).
+    // Whether it was running is the caller's annotation, not machine state.
+    checkpoint_set_was_running(checkpoint,
+                               global_emulator->scheduler && scheduler_is_running(global_emulator->scheduler));
     write_description(global_emulator, checkpoint);
-    machine_parts_save(global_emulator, checkpoint);
+    machine_save_blocks(global_emulator, checkpoint);
 
     if (checkpoint_has_error(checkpoint)) {
         LOG_WITH(log_register_category("ckpt"), 0, "Error: failed to write checkpoint");
@@ -1924,190 +1725,141 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
 // 256 KB; a NuBus declaration ROM chip less).
 #define SLOT_CARD_ROM_MAX (256u * 1024u)
 
-// Free the card ROMs read_description gave a restore's build options.
-static void machine_build_opts_free_slot_roms(machine_build_opts_t *o) {
-    for (int i = 0; i < MACHINE_SLOTS_MAX; i++) {
-        free((void *)o->slot_rom[i].data);
-        free((void *)o->slot_rom[i].path);
-        o->slot_rom[i] = (rom_image_t){0};
-    }
-    media_list_free(o->media);
-    o->media = NULL;
+// A string member of the map `v`, or "".
+static const char *map_str(const value_t *v, const char *key) {
+    const value_t *x = value_map_get(v, key);
+    return x && x->kind == VK_STRING && x->s ? x->s : "";
 }
 
-// Read a checkpoint's description into build options: the model to build,
-// its RAM, its floppy drives, options, storage and built-in monitor, and
-// its ROM -- the bytes the checkpoint carries, else the file the machine was
-// booted from, if that still holds the same bytes.  Everything is checked as
-// a boot checks it.  Returns the profile, or NULL (having said why); *rom is
-// the caller's to free.
-static const hw_profile_t *read_description(checkpoint_t *cp, const char *filename, machine_build_opts_t *o,
-                                            uint8_t **rom) {
+// The resolver of a restore: read a checkpoint's description and resolve
+// what it names by content -- the ROM (the bytes the checkpoint carries,
+// else the file the machine was booted from, if that still holds the same
+// bytes) and each card's ROM (always carried) -- into `res`.  The
+// description is checked as a boot checks a document: a model this build
+// has, a RAM size and floppy count the model offers, the model's ROM size,
+// a well-formed slot table.  Returns the description and *profile, or NULL
+// (having said why); res->rom's bytes and the card ROMs are the caller's.
+static machine_desc_t *read_description(checkpoint_t *cp, const char *filename, const hw_profile_t **profile,
+                                        machine_resources_t *res) {
     log_category_t *cat = log_register_category("ckpt");
-    *o = machine_build_opts_default();
-    *rom = NULL;
+    *profile = NULL;
+    memset(res, 0, sizeof *res);
     size_t len = 0;
-    uint8_t *raw = checkpoint_read_description(cp, &len);
-    // [media length][media][the fixed part] (write_description)
-    uint32_t media_len = 0;
-    if (raw && len >= sizeof media_len)
-        memcpy(&media_len, raw, sizeof media_len);
-    if (!raw || len < sizeof media_len || media_len > len - sizeof media_len ||
-        len - sizeof media_len - media_len != sizeof(machine_description_t)) {
-        LOG_WITH(cat, 0, "Error: checkpoint %s has no machine description this build reads", filename);
-        free(raw);
-        return NULL;
-    }
-    machine_description_t *d = malloc(sizeof *d);
-    if (!d) {
-        free(raw);
-        return NULL;
-    }
-    memcpy(d, raw + sizeof media_len + media_len, sizeof *d);
-    o->media = media_list_parse(raw + sizeof media_len, media_len);
+    char *raw = checkpoint_read_description(cp, &len);
+    char why_desc[160] = "";
+    machine_desc_t *d = raw ? desc_decode(raw, len, why_desc, sizeof why_desc) : NULL;
     free(raw);
-    if (!o->media) {
-        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: its list of media is corrupt", filename);
-        free(d);
+    if (!d) {
+        LOG_WITH(cat, 0, "Error: checkpoint %s has no machine description this build reads%s%s", filename,
+                 why_desc[0] ? ": " : "", why_desc);
         return NULL;
     }
-    // Every string terminated, every count in range: the description is a
-    // value off disk
-    d->model[sizeof d->model - 1] = '\0';
-    d->rom_id[sizeof d->rom_id - 1] = '\0';
-    d->rom_path[sizeof d->rom_path - 1] = '\0';
-    d->rom_path2[sizeof d->rom_path2 - 1] = '\0';
-    d->builtin_monitor[sizeof d->builtin_monitor - 1] = '\0';
-    const hw_profile_t *profile = machine_find(d->model);
+    const desc_node_t *root = desc_root(d);
+    const value_t *rom = desc_get(root, "rom");
+    const value_t *rsize = value_map_get(rom, "size");
+    const char *model = desc_str(root, "model", "");
+    uint64_t rom_size = rsize && rsize->kind == VK_INT && rsize->i > 0 ? (uint64_t)rsize->i : 0;
+    unsigned long long rom_crc = 0;
+    const char *crc_text = map_str(rom, "crc64");
+    bool crc_ok = strlen(crc_text) == 16 && sscanf(crc_text, "%16llx", &rom_crc) == 1;
+    char cid[ROM_CONTENT_ID_MAX];
+    rom_content_id(cid, sizeof cid, rom_size, rom_crc);
+    const hw_profile_t *p = machine_find(model);
+    int64_t floppies = desc_int(root, "floppies", -1);
+    int64_t sense = desc_int(root, "builtin_sense", -1);
+    machine_slots_t *slots = malloc(sizeof *slots);
     const char *why = NULL;
-    if (!profile)
+    if (!slots)
+        why = "out of memory";
+    else if (!p)
         why = "it names no model this build has";
-    else if (!hw_profile_ram_option_allowed(profile, d->ram_kb))
+    else if (!hw_profile_ram_option_allowed(p, (uint32_t)desc_int(root, "ram_kb", 0)))
         why = "its RAM size is not one the model offers";
-    else if (d->n_floppies < 0 || d->n_floppies > profile_floppy_count(profile))
+    else if (floppies < 0 || floppies > profile_floppy_count(p))
         why = "its floppy drive count is not one the model has";
-    else if (d->n_options < 0 || d->n_options > MACHINE_OPTIONS_MAX || d->n_storage < 0 ||
-             d->n_storage > MACHINE_STORAGE_MAX || d->builtin_sense > MACHINE_SENSE_NONE)
+    else if (sense < 0 || sense > 14 || !crc_ok || strcmp(map_str(rom, "id"), cid) != 0)
         why = "it is corrupt";
-    else if (d->rom_size != profile->rom_size)
+    else if (rom_size != p->rom_size)
         why = "its ROM is not the model's ROM size";
     if (why) {
-        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: %s ('%s')", filename, why, d->model);
-        machine_build_opts_free_slot_roms(o);
-        free(d);
+        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: %s ('%s')", filename, why, model);
+        free(slots);
+        desc_free(d);
         return NULL;
     }
     // The ROM: carried, or found where the machine was booted from it
-    char cid[64];
-    rom_content_id(cid, sizeof cid, d->rom_size, d->rom_crc64);
-    uint8_t *bytes = malloc((size_t)d->rom_size);
-    bool have = bytes && checkpoint_read_embedded(cp, cid, bytes, (size_t)d->rom_size);
-    if (bytes && !have && !checkpoint_has_error(cp) && d->rom_path[0]) {
+    const char *path = map_str(rom, "path"), *path2 = map_str(rom, "path2");
+    uint8_t *bytes = malloc((size_t)rom_size);
+    bool have = bytes && checkpoint_read_embedded(cp, cid, bytes, (size_t)rom_size);
+    if (bytes && !have && !checkpoint_has_error(cp) && path[0]) {
         size_t n = 0;
-        uint8_t *f =
-            d->rom_path2[0] ? rom_load_lisa_pair(d->rom_path, d->rom_path2, &n) : rom_read_file(d->rom_path, &n, true);
-        if (f && n == d->rom_size && codec_crc64(0, f, n) == d->rom_crc64) {
+        uint8_t *f = path2[0] ? rom_load_lisa_pair(path, path2, &n) : rom_read_file(path, &n, true);
+        if (f && n == rom_size && codec_crc64(0, f, n) == rom_crc) {
             memcpy(bytes, f, n);
             have = true;
         }
         free(f);
     }
     if (!have) {
+        const char *checksum = map_str(rom, "checksum");
         LOG_WITH(cat, 0,
                  "Error: checkpoint %s needs the ROM it was saved with (id %s, %llu bytes), which it does not carry "
                  "and %s%s no longer holds",
-                 filename, d->rom_id[0] ? d->rom_id : "unknown", (unsigned long long)d->rom_size,
-                 d->rom_path[0] ? d->rom_path : "(no file)", d->rom_path2[0] ? " (with its pair)" : "");
-        machine_build_opts_free_slot_roms(o);
+                 filename, checksum[0] ? checksum : "unknown", (unsigned long long)rom_size,
+                 path[0] ? path : "(no file)", path2[0] ? " (with its pair)" : "");
         free(bytes);
-        free(d);
+        free(slots);
+        desc_free(d);
         return NULL;
     }
-    // The build options, as the saved machine's build resolved them.  The
-    // paths are copied into the ROM image's own storage: the description is
-    // freed below, and system_create keeps the path as the ROM's file.
-    static char path[MACHINE_DESC_PATH_MAX], path2[MACHINE_DESC_PATH_MAX];
-    snprintf(path, sizeof path, "%s", d->rom_path);
-    snprintf(path2, sizeof path2, "%s", d->rom_path2);
-    o->ram_kb = d->ram_kb;
-    o->rom = (rom_image_t){.data = bytes, .size = (size_t)d->rom_size, .path = path, .path2 = path2[0] ? path2 : NULL};
-    o->n_floppies = d->n_floppies;
-    o->n_options = d->n_options;
-    memcpy(o->options, d->options, sizeof o->options);
-    for (int i = 0; i < o->n_options; i++) {
-        o->options[i].id[sizeof o->options[i].id - 1] = '\0';
-        o->options[i].value[sizeof o->options[i].value - 1] = '\0';
-    }
-    o->storage_given = true;
-    o->n_storage = d->n_storage;
-    memcpy(o->storage, d->storage, sizeof o->storage);
-    for (int i = 0; i < o->n_storage; i++) {
-        o->storage[i].bus[sizeof o->storage[i].bus - 1] = '\0';
-        o->storage[i].model[sizeof o->storage[i].model - 1] = '\0';
-    }
-    o->builtin_sense = d->builtin_sense;
-    o->builtin_connected = d->builtin_connected != 0;
-    snprintf(o->builtin_monitor, sizeof o->builtin_monitor, "%s", d->builtin_monitor);
-    // The slots as the saved machine was built: its definite seats, which the
-    // buses take as they stand, and the ROM each card ran.
-    if (d->n_slots < 0 || d->n_slots > MACHINE_SLOTS_MAX) {
-        LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: its slot table is corrupt", filename);
-        machine_build_opts_free_slot_roms(o);
-        free(bytes);
-        free(d);
-        return NULL;
-    }
-    o->slots_definite = true;
-    o->n_slots = d->n_slots;
-    memcpy(o->slots, d->slots, sizeof o->slots);
-    for (int i = 0; i < o->n_slots; i++) {
-        slot_opts_t *e = &o->slots[i];
-        e->card[sizeof e->card - 1] = '\0';
-        e->video_mode[sizeof e->video_mode - 1] = '\0';
-        e->custom_mode[sizeof e->custom_mode - 1] = '\0';
-        e->rom[sizeof e->rom - 1] = '\0';
-        e->monitor[sizeof e->monitor - 1] = '\0';
-        if (e->n_options < 0 || e->n_options > SLOT_OPTIONS_MAX)
-            e->n_options = 0;
-        for (int k = 0; k < e->n_options; k++) {
-            e->options[k].key[sizeof e->options[k].key - 1] = '\0';
-            e->options[k].value[sizeof e->options[k].value - 1] = '\0';
-        }
-    }
-    for (int r = 0; r < MACHINE_SLOTS_MAX && d->slot_roms[r].slot; r++) {
-        slot_rom_desc_t *e = &d->slot_roms[r];
-        e->path[sizeof e->path - 1] = '\0';
-        char cid[64];
-        rom_content_id(cid, sizeof cid, e->size, e->crc64);
-        uint8_t *card = (e->slot > 0 && e->slot < MACHINE_SLOTS_MAX && e->size && e->size <= SLOT_CARD_ROM_MAX &&
-                         !o->slot_rom[e->slot].data)
-                            ? malloc((size_t)e->size)
-                            : NULL;
-        if (!card || !checkpoint_read_embedded(cp, cid, card, (size_t)e->size) ||
-            codec_crc64(0, card, (size_t)e->size) != e->crc64) {
-            LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored: it does not carry slot %d's card ROM", filename,
-                     e->slot);
+    // The paths live in the description, which the machine keeps
+    res->rom = (rom_image_t){.data = bytes, .size = (size_t)rom_size, .path = path, .path2 = path2[0] ? path2 : NULL};
+    // Each card's ROM, which the checkpoint carries by its content
+    const value_t *list = desc_get(root, "slots");
+    bool ok = list && list->kind == VK_LIST && list->list.len <= MACHINE_SLOTS_MAX;
+    for (size_t i = 0; ok && i < list->list.len; i++) {
+        const value_t *seat = &list->list.items[i];
+        const char *id = map_str(seat, "rom_content");
+        if (!id[0])
+            continue;
+        unsigned long long size = 0, crc = 0;
+        ok = sscanf(id, "rom-%llu-%16llx", &size, &crc) == 2 && size && size <= SLOT_CARD_ROM_MAX;
+        if (!ok || machine_resources_card(res, id))
+            continue;
+        uint8_t *card = malloc((size_t)size);
+        ok = card && checkpoint_read_embedded(cp, id, card, (size_t)size) && codec_crc64(0, card, (size_t)size) == crc;
+        if (ok)
+            ok = machine_resources_add_card(res, id, card, (size_t)size, map_str(seat, "rom_hint"));
+        else
             free(card);
-            machine_build_opts_free_slot_roms(o);
-            free(bytes);
-            free(d);
-            return NULL;
-        }
-        o->slot_rom[e->slot] =
-            (rom_image_t){.data = card, .size = (size_t)e->size, .path = e->path[0] ? strdup(e->path) : NULL};
     }
-    *rom = bytes;
-    free(d);
-    return profile;
+    // The slot table must read as a bus would build it
+    if (!ok || !machine_desc_slots(d, res, slots)) {
+        LOG_WITH(cat, 0,
+                 "Error: checkpoint %s cannot be restored: its slot table is corrupt or a card's ROM is missing",
+                 filename);
+        machine_resources_free_cards(res);
+        free(bytes);
+        res->rom = (rom_image_t){0};
+        free(slots);
+        desc_free(d);
+        return NULL;
+    }
+    free(slots);
+    *profile = p;
+    return d;
+}
+
+// The last restored checkpoint's annotation (checkpoint_was_running), for
+// the caller of checkpoint.load to decide whether to run the machine.
+static bool s_loaded_was_running;
+
+bool system_checkpoint_loaded_was_running(void) {
+    return s_loaded_was_running;
 }
 
 // Load a saved checkpoint.  `filename` NULL or empty auto-loads the latest
 // valid background checkpoint.
-//
-// The "probe" subcommand this used to carry is now system_checkpoint_probe():
-// it was reached by string-matching argv[1], and since the typed method passed
-// the USER'S PATH as argv[1], `checkpoint.load("probe")` ran a probe instead
-// of loading a file called probe.  That collision goes with the argv[] layer.
 int system_checkpoint_load(const char *filename) {
     char auto_buf[1024];
     if (!filename || !*filename) {
@@ -2122,39 +1874,56 @@ int system_checkpoint_load(const char *filename) {
     }
 
     // 1. Validate, with the running machine untouched: the file's header,
-    // build and index (checkpoint_open_read), the description and the ROM it
-    // names (read_description), the framing of every part, and every image
-    // the checkpoint names (opened read-only), and -- for a family the build
-    // engine builds -- a block for every object the description makes, each
-    // one its class can read (machine_validate).  A failure here is the common
-    // one -- a file damaged, an image gone or changed -- and changes nothing.
+    // build and index (checkpoint_open_read), the description and what it
+    // names by content (read_description), the framing of every part, every
+    // medium it names (media_probe), and -- from the dry run of the build --
+    // a block for every object the description makes, each one its class
+    // can read, and every invariant across blocks (machine_validate).  A
+    // failure here is the common one -- a file damaged, an image gone or
+    // changed -- and changes nothing.
     log_category_t *cat = log_register_category("ckpt");
     checkpoint_t *checkpoint = checkpoint_open_read(filename);
     if (!checkpoint) {
         LOG_WITH(cat, 0, "Error: failed to open checkpoint file for reading: %s", filename);
         return -1;
     }
-    machine_build_opts_t build_opts;
-    uint8_t *rom = NULL;
-    const hw_profile_t *profile = read_description(checkpoint, filename, &build_opts, &rom);
-    if (!profile || !checkpoint_validate_records(checkpoint) ||
-        !mac_checkpoint_probe_images(checkpoint, build_opts.media) ||
-        !machine_validate(checkpoint, profile->substrate->build,
-                          &(machine_build_params_t){.profile = profile, .opts = &build_opts})) {
+    const hw_profile_t *profile = NULL;
+    machine_resources_t res;
+    machine_desc_t *desc = read_description(checkpoint, filename, &profile, &res);
+    machine_slots_t *slots = desc ? malloc(sizeof *slots) : NULL;
+    bool valid = slots && machine_desc_slots(desc, &res, slots) && checkpoint_validate_records(checkpoint) &&
+                 media_probe(checkpoint, desc);
+    if (valid) {
+        const desc_node_t *root = desc_root(desc);
+        machine_build_params_t params = {.profile = profile,
+                                         .desc = desc,
+                                         .ram_kb = (uint32_t)desc_int(root, "ram_kb", 0),
+                                         .floppies = (int)desc_int(root, "floppies", 0),
+                                         .rom = res.rom,
+                                         .slots = slots};
+        valid = machine_validate(checkpoint, profile->family, &params, desc);
+    }
+    free(slots);
+    if (!valid) {
         LOG_WITH(cat, 0, "Error: checkpoint %s cannot be restored; the running machine is untouched", filename);
-        free(rom);
-        machine_build_opts_free_slot_roms(&build_opts);
+        free((void *)res.rom.data);
+        machine_resources_free_cards(&res);
+        desc_free(desc);
         checkpoint_close(checkpoint);
         return -1;
     }
 
-    // 2. Destroy the running machine, 3. build the saved one.  A failure from
-    // here on (the host out of memory, a file gone between the probe and the
-    // open) leaves no machine.
+    // 2. Destroy the running machine, then bring each ejected medium to the
+    // checkpoint's state (no object holds those), 3. build the saved one.  A
+    // failure from here on (the host out of memory, a file gone between the
+    // probe and the open) leaves no machine.
     system_replace_begin();
-    config_t *new_config = system_create(profile, &build_opts, checkpoint);
-    free(rom); // copied into the ROM region
-    machine_build_opts_free_slot_roms(&build_opts); // the cards copied theirs; the media are open
+    media_restore_ejected(desc, checkpoint);
+    config_t *new_config = checkpoint_has_error(checkpoint) ? NULL : system_create(profile, desc, &res, checkpoint);
+    if (checkpoint_has_error(checkpoint) && !new_config)
+        desc_free(desc);
+    free((void *)res.rom.data); // copied into the ROM region
+    machine_resources_free_cards(&res); // the cards copied theirs
     // A part no constructor read belongs to a machine other than the one
     // built.
     const char *unread = new_config ? checkpoint_unread_part(checkpoint) : NULL;
@@ -2171,6 +1940,7 @@ int system_checkpoint_load(const char *filename) {
         system_replace_failed();
         return -1;
     }
+    s_loaded_was_running = checkpoint_was_running(checkpoint);
     checkpoint_close(checkpoint);
     LOG_WITH(cat, 1, "Checkpoint restored from %s", filename);
 
@@ -2180,7 +1950,7 @@ int system_checkpoint_load(const char *filename) {
     // keeps a config pointer across this call.
     system_install(new_config, true, platform_pacing());
 
-    // The swap selected the memory map's supervisor view; a CPU saved in
+    // Installing the machine selected the memory map's supervisor view; a CPU saved in
     // user mode re-picks its own only when it next runs, so until then every
     // debugger read (debug.disasm, the memory views) went through the wrong
     // privilege -- on a Lisa, the wrong MMU context, reading $FFFF.
@@ -2190,10 +1960,8 @@ int system_checkpoint_load(const char *filename) {
     // Force a one-shot screen redraw so the restored framebuffer appears
     platform_force_redraw();
 
-    // The scheduler came back in the run state it was saved in: a machine
-    // checkpointed while running runs again on the platform's next frame.
-    if (scheduler_is_running(new_config->scheduler))
-        LOG(1, "Checkpoint was saved while running - the scheduler is restored running");
+    // Whether the machine was running is not in the checkpoint: the restored
+    // machine is stopped, as a built one is, until the caller runs it.
     return 0;
 }
 
@@ -2213,31 +1981,34 @@ int system_fd_insert(const char *path, int drive, int writable) {
     return do_insert_fd(path, drive, writable);
 }
 
-// Attach a SCSI hard-disk image at `scsi_id`. Returns 0 / negative.
-int system_hd_attach(const char *path, int scsi_id) {
-    return do_attach_hd(path, scsi_id);
-}
-
-// ...on a NAMED bus (NULL = the machine's primary one).
+// Attach a SCSI hard-disk image at `scsi_id` on `bus` (NULL: refused).
 int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id) {
     return do_attach_hd_on(bus, path, scsi_id);
 }
 
+bool system_storage_add_bay(struct config *cfg, const char *bay, unsigned type) {
+    if (!cfg || !bay || !*bay || strlen(bay) >= MACHINE_STORAGE_BAY_MAX)
+        return false;
+    machine_storage_dev_t d = {.type = type};
+    snprintf(d.bay, sizeof d.bay, "%s", bay);
+    char label[64], position[112];
+    machine_bay_label(bay, label, sizeof label, position, sizeof position);
+    if (!machine_desc_add_bay(cfg->desc, &d, label))
+        return false;
+    // The bay is an object: its entry names its class
+    node_t at = object_resolve(object_root(), bay);
+    const class_desc_t *cls = NULL;
+    if (node_valid(at) && at.member && at.member->kind == MK_CHILD) {
+        value_t v = node_get(at);
+        cls = v.kind == VK_OBJECT ? object_class(v.obj) : NULL;
+        value_free(&v);
+    } else if (node_valid(at)) {
+        cls = object_class(at.obj);
+    }
+    if (cls && cls->name)
+        desc_set_class(desc_find(cfg->desc, bay), cls->name);
+    return true;
+}
+
 // Create a blank SCSI hard-disk image sized per `size_str` (a drive
 // model, human size, or byte count). Returns 0 / negative.
-
-// The node that decodes a bus's slots (see machine_profile.h).
-struct object *machine_slot_holder(config_t *cfg, int kind, int bus) {
-    if (!cfg || kind < 0 || kind >= MACHINE_SLOTS_KINDS || bus < 0 || bus >= MACHINE_SLOT_BUSES)
-        return NULL;
-    return cfg->slot_holder[kind][bus];
-}
-
-// Name the node that decodes a bus's slots (see machine_profile.h).
-void machine_set_slot_holder(config_t *cfg, int kind, int bus, struct object *node) {
-    if (!cfg || kind < 0 || kind >= MACHINE_SLOTS_KINDS || bus >= MACHINE_SLOT_BUSES)
-        return;
-    for (int b = 0; b < MACHINE_SLOT_BUSES; b++)
-        if (bus < 0 || b == bus)
-            cfg->slot_holder[kind][b] = node;
-}

@@ -102,7 +102,7 @@ static bool machine_running(void) {
 static host_keys_t g_host_keys;
 
 // Where host key transitions go: the machine's own keyboard, through its
-// substrate (a Mac's ADB or M0110A, a Lisa's COPS).  0 = taken, <0 = refused.
+// machine (a Mac's ADB or M0110A, a Lisa's COPS).  0 = taken, <0 = refused.
 static int host_key_sink(int adb_code, bool down) {
     return system_input_key(adb_code, down) < 0 ? -1 : 0;
 }
@@ -127,7 +127,7 @@ static EM_BOOL mouse_move_cb(int, const EmscriptenMouseEvent *, void *);
 static EM_BOOL key_down_cb(int, const EmscriptenKeyboardEvent *, void *);
 static EM_BOOL key_up_cb(int, const EmscriptenKeyboardEvent *, void *);
 
-// Pointer-lock deltas, on every machine through the substrate's relative
+// Pointer-lock deltas, on every machine through the machine's relative
 // operation (the Mac's hardware deltas, the Lisa's COPS reports).  This used
 // to call the Mac-only system_mouse_update and special-case the Lisa by model
 // id.
@@ -200,7 +200,7 @@ static EM_BOOL mouse_move_cb(int type, const EmscriptenMouseEvent *e, void *ud) 
 // Keyboard: one path for every machine
 // ============================================================================
 //
-// DOM code -> ADB raw keycode (host_keys.c) -> the machine's substrate.  There
+// DOM code -> ADB raw keycode (host_keys.c) -> the machine's keyboard.  There
 // used to be a second table, DOM -> Lisa COPS bytes, chosen by model id, and
 // only that path kept a held-key set, so a Mac whose key-up the browser kept
 // (an accelerator, a focus change) was left with the key down.

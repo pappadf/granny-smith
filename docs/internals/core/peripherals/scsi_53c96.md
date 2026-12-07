@@ -27,8 +27,9 @@ document covers the emulator's model.
 - Selection time-outs scale from the register value ×8192 ×
   clock-conversion / clock (a scheduler event).
 - INT is a level output (VIA2 CB2 on the Quadras; the towers wire-OR two
-  controllers). `scsi_53c96_set_irq_callback` re-drives the current level
-  on (re)bind so checkpoint restore re-establishes the VIA input.
+  controllers), a line the board connects once (`scsi_53c96_irq_line`)
+  whose level is computed from the chip's saved `int_line`: loading the
+  chip's block restores it, and nothing is re-driven.
 
 ## TurboSCSI pseudo-DMA
 

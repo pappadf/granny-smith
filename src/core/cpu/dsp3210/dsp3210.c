@@ -2294,18 +2294,6 @@ void dsp3210_ext_pulse(dsp3210_t *s, int vector, uint32_t slots) {
     update_irq_ps(s); /* pin asserted for the window */
 }
 
-int dsp3210_load(dsp3210_t *s, uint32_t addr, const void *buf, size_t len) {
-    const uint8_t *b = (const uint8_t *)buf;
-    size_t i;
-    for (i = 0; i < len; i++) {
-        uint8_t *p = mem_ptr(s, addr + (uint32_t)i);
-        if (!p)
-            return -1;
-        *p = b[i];
-    }
-    return 0;
-}
-
 int dsp3210_peek(dsp3210_t *s, uint32_t addr, int size, uint32_t *out) {
     return raw_access(s, addr, size, out, 0);
 }
@@ -2337,19 +2325,4 @@ void dsp3210_acc_raw(const dsp3210_t *s, int n, int64_t *mant_guard, int *exp) {
     }
     if (exp)
         *exp = a.e;
-}
-
-const char *dsp3210_step_name(int status) {
-    switch (status) {
-    case DSP3210_STEP_OK:
-        return "ok";
-    case DSP3210_STEP_WAITI:
-        return "waiti";
-    case DSP3210_STEP_BKPT:
-        return "bkpt";
-    case DSP3210_STEP_DERROR:
-        return "double-error";
-    default:
-        return "?";
-    }
 }

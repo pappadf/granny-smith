@@ -537,7 +537,7 @@ The Svelte app is organised under
   — machine state, the recording indicator, drive activity, in-flight
   upload progress. The HD /
   FD / CD lights are real: the core counts every drive read and write on
-  the image (`files.images[i].reads` / `.writes`), the worker tick sums
+  the image (`<bay>.image.reads` / `.writes`), the worker tick sums
   them per kind and emits a `drive_activity` event only when
   a light changes, holding each on at least 100 ms
   ([`drive_activity.c`](../../src/core/storage/drive_activity.c)). A model
@@ -891,15 +891,16 @@ typed-dispatch and introspection surface.
   drive model, or a size string); it inserts nothing. **`catalog.hd_models`** →
   drive-size catalog. These drive the New Machine dialog's "Create blank
   image…" option.
-- **`catalog.profile(id)`** → the model's profile: `name`,
-  `ram_options[]`, `ram_default`, `floppy_slots[]`, `hd_bays[]` (each
-  `{bus, id, label}`, the firmware's boot bay first, on whatever bus it
-  is), `cdrom` (the CD bay, or `null`), `video_slots[]`, `capabilities`
-  (MMU kind, FPU, `video_in`, `audio_in`, `aux_cpus`), … — drives the
-  New Machine dialog's rows (RAM from `ram_options`, one floppy row per
-  slot, a Bay selector when there is more than one hard-disk bay, a CD row
-  only with a CD bay), the Debug view's panels and the status bar's
-  drive lights.  `bus/profile.ts` reads it once per model.
+- **`catalog.profile(id)`** → the model's machine-description tree:
+  `name`, `options[]` (memory among them), `floppies[]` (each position by
+  its drive's `path`, `machine.floppy.drive[0]`), `storage[]` (each bus by
+  its `path`, `machine.scsi.bus`, with its `units[]`, each naming its
+  `bay`, `machine.scsi.bus.device[0]`), `slots[]`, `cards[]`, `displays`,
+  `monitors[]`, `capabilities` (MMU kind, FPU, `video_in`, `audio_in`,
+  `aux_cpus`) and `defaults`, the default configuration document, which
+  names every drive by its bay's path -- drives the New Machine dialog,
+  the Debug view's panels and the status bar's drive lights.
+  `bus/profile.ts` reads it once per model.
 - **`machine.cuda.i2c.digitizer.source`** (`none`/`pattern`/`file`/`host`) plus the
   read-only `connected` / `fields` — the AV video digitizer's host source.
   The camera toolbar button sets `host`; the button itself is gated on
@@ -944,18 +945,20 @@ typed-dispatch and introspection surface.
   call: `{name, kind, category, label, doc}` plus, per kind, `readonly`
   and `value`, `indexed` and `indices`, or the method's UI metadata. The
   Machine tree, its context menu and the command browser read it.
-- **`files.images[i].reads` / `.writes`** — the drive I/O counters
+- **`<bay>.image.reads` / `.writes`** — the drive I/O counters
   behind the activity lights.
-- **`machine.attach_hd(path, [bay])` / `machine.attach_cdrom(path)` /
-  `machine.eject_media(bus, [id])`** — media by bay, on whatever bus the
-  bay is (`machine.scsi`, `machine.scsi2`, the Lisa's ProFile).  `bay`
-  indexes `catalog.profile(id).hd_bays` (0, the default, is the boot bay);
-  the CD goes to `profile.cdrom`.  Each attach answers the bay it used,
-  `{bus, id, label}`, which is what `eject_media` takes; an occupied bay,
-  a bay the model does not have, and a CD on a model with no CD bay are
-  refused.  The per-bus `machine.scsi.bus.attach_hd(path, id)` /
-  `attach_cdrom(path, id)` and `machine.scsi.bus.device[id].eject()` remain
-  for scripts that mean one SCSI id on one bus.
+- **The bays** — every device the configuration declares is an object
+  whether or not a medium is in it (`find role=floppy_drive`,
+  `scsi_device`, `ata_device`, `disk`), kept by its path, with `label`,
+  `position`, `unit`, `type`, `present`, `insert(path)` and `eject()`
+  (`bus/media.ts`).  `machine.attach_hd(path, [n])` /
+  `machine.attach_cdrom(path)` are shorthand for the default
+  configuration's Nth hard disk (0, the default, is the boot disk) and its
+  CD-ROM drive, and answer the bay they used (an object reference, which
+  arrives as `{object, name, path}`); an occupied bay, a bay the model does
+  not have, and a CD on a model with no CD bay are refused.  The per-bus
+  `machine.scsi.bus.attach_hd(path, id)` / `attach_cdrom(path, id)` put a
+  device at any SCSI id on one bus.
 - **`checkpoint.save(path)` / `checkpoint.load(path)`**
 
 ## Filesystem Layout
@@ -1041,8 +1044,8 @@ view; errors still toast.
   model's N-th hard-disk bay (`machine.attach_hd(path, N)`; `hd0` is the
   boot bay, on whatever bus it is — SCSI, a Network Server's second
   channel, the Lisa's ProFile).  With a `config=`, the N-th hard disk is
-  that configuration's instead (`machine.storage`, its startup device
-  first, attached with `machine.attach_media`), so a link that moves the
+  that configuration's instead (its hard-disk bays, its startup device
+  first, each attached with the bay's `insert`), so a link that moves the
   disk to another bus — a G3's ATA, not its default SCSI ID 0 — gets it
   there.  `hd0` is also named the startup device, as
   the New Machine dialog and Restart do (`bus/boot.ts::setStartupDisk`): on

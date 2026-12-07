@@ -12,7 +12,7 @@
 // are typed through the terminal: Return (the Energy Saver message), "m"
 // and Cmd-O (open Macintosh HD), "sy" (select System Folder), Cmd-D.  The
 // result is the wall time from Cmd-D to the guest's last write to the disk
-// (files.images[0].writes), the copy counted done once the guest has run
+// (the hard disk's image's writes), the copy counted done once the guest has run
 // 100 M instructions without one.  `PERFCOPY ...` lines on stdout -- a
 // trace, not a gate -- with the image cache's counters.
 // Opt-in: PERF_DISK_COPY=1.  PERF_LABEL names the run.
@@ -56,7 +56,7 @@ async function sample(page: Page): Promise<{ instr: number; wallNs: number; writ
   for (let attempt = 0; attempt < 30; attempt++) {
     const m = await terminalEcho(
       page,
-      "${machine.cpu.instr_count},${machine.scheduler.host_wall_ns},${files.images[0].writes}",
+      "${machine.cpu.instr_count},${machine.scheduler.host_wall_ns},${(function() for _, i in ipairs(find{role = 'image'}) do if i.kind == 'hd' then return i.writes end end end)()}",
       "(\\d+),(\\d+),(\\d+)",
     );
     if (m) return { instr: Number(m[1]), wallNs: Number(m[2]), writes: Number(m[3]) };
@@ -91,7 +91,7 @@ test("perf-disk-copy: pm8500 duplicates its System Folder (turbo, tracked number
   await expect(model.locator('option[value="pm8500"]')).toHaveCount(1, { timeout: 30_000 });
   await model.selectOption("pm8500");
   await page.locator("#cfg-opt-memory").selectOption({ label: "32 MB" });
-  await page.locator("#cfg-media-scsi-0").selectOption({ label: path.basename(HD) });
+  await page.locator('[data-device-type="hd"] [id^="cfg-media-"] >> nth=0').selectOption({ label: path.basename(HD) });
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.locator(".toast .msg").filter({ hasText: "Machine started" })).toBeVisible({ timeout: 60_000 });
   await page.locator('button.ptab[data-tab="terminal"]').click();

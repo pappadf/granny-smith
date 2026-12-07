@@ -138,7 +138,7 @@ test("the takeover engages when the card takes the monitor, and the GPU covers e
   // Release the monitor: GPU mode disengages, reading the frame back,
   // and the overlay hides.  (The script's global functions persist.)
   await terminalRun(page, "vreg_wr(0x210, vreg_rd(0x210) & 0xFFFFFFFE)");
-  await terminalRun(page, 'print(F"w=${machine.screen.width}")');
+  await terminalRun(page, 'print(F"w=${machine.screen.source.width}")');
   expect(
     await terminalEval(page, "machine.board.pci_bridge[0].slot[1].card.video.drives_monitor"),
   ).toBe("false");

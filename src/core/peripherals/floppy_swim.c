@@ -354,13 +354,13 @@ void floppy_swim_service_arm(floppy_t *floppy) {
     if (floppy->ism_service_armed)
         return;
     floppy->ism_service_armed = true;
-    scheduler_new_cpu_event(floppy->scheduler, floppy_swim_service_callback, floppy, 0, 0, (uint64_t)ISM_BYTE_NS);
+    scheduler_new_cpu_event(floppy->scheduler, floppy->ev_ism_service, 0, 0, (uint64_t)ISM_BYTE_NS);
 }
 
 static void floppy_swim_service_stop(floppy_t *floppy) {
     if (!floppy->scheduler)
         return;
-    remove_event(floppy->scheduler, floppy_swim_service_callback, floppy);
+    remove_event(floppy->scheduler, floppy->ev_ism_service);
     floppy->ism_service_armed = false;
 }
 

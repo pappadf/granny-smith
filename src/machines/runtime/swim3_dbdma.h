@@ -50,7 +50,8 @@ typedef struct swim3_dbdma_ring {
 
 // One SWIM3's DBDMA port: the ring (checkpointed) and its wiring (rebuilt by
 // swim3_dbdma_init; not checkpointed).  Its address is the callbacks'
-// context, so it lives in the family state for the machine's lifetime.
+// context, so it lives in the floppy controller's object for the machine's
+// lifetime.
 typedef struct swim3_dbdma {
     swim3_dbdma_ring_t ring;
     // --- wiring: not checkpointed ---
@@ -63,15 +64,14 @@ typedef struct swim3_dbdma {
 // === Lifecycle ==============================================================
 
 // Wire the port to its channel and IRQ sink, empty the ring and register the
-// DBDMA device port {out, in, stop}.  Once, at construction (a restore then
-// overwrites the ring).
+// DBDMA device port {out, in, stop}.  Once, in the I/O controller's connect
+// (a restore then overwrites the ring).
 void swim3_dbdma_init(swim3_dbdma_t *p, struct dbdma *dbdma, int chan, void (*set_irq)(void *ctx, bool level),
                       void *irq_ctx);
 
 // Bind the shared SWIM3 model to this port (its DMA backend) and to the
-// floppy and scheduler.  At construction and again after a restore (which
-// reads only the chip's plain-data prefix; the bind is what a fresh chip
-// needs).
+// floppy and scheduler: wiring, made when the machine is built (a load reads
+// only the chip's plain-data prefix and never touches it).
 void swim3_dbdma_bind(swim3_dbdma_t *p, swim3_t *chip, struct floppy *fd, struct scheduler *sched);
 
 #endif // GS_MACHINES_RUNTIME_SWIM3_DBDMA_H

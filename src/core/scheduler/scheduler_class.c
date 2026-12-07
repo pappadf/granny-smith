@@ -8,6 +8,7 @@
 // their own.  The pacing attributes are mirrors of the host's setting, whose
 // reads, validation and writes live in pacing.c with the root `pacing` node.
 
+#include "description.h"
 #include "scheduler.h"
 #include "scheduler_internal.h"
 
@@ -19,6 +20,7 @@
 #include "system_internal.h" // config_t: the machine a build constructs into
 #include "value.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 
@@ -45,9 +47,8 @@ static scheduler_t *sched_self_from(struct object *self) {
 // Replaces cmd_events(int argc, char *argv[]), which had ZERO callers: the
 // exact argc/argv shape docs/internals/core/object/object-model.md says was retired, so
 // the event queue was the one piece of scheduler state nothing could inspect.
-// That mattered more than it sounds -- the teardown warning in
-// machine_teardown.c reports a COUNT of leaked events and nothing could then
-// say which.
+// That mattered more than it sounds -- a teardown that leaks events can only
+// be diagnosed by listing them.
 static DEF_GETTER(sched_attr_events) {
     struct scheduler *s = sched_self_from(self);
     if (!s)
@@ -56,11 +57,14 @@ static DEF_GETTER(sched_attr_events) {
     value_t *items = NULL;
     size_t len = 0, cap = 0;
     for (event_t *e = s->cpu_events; e; e = e->next) {
-        const event_type_t *t = scheduler_find_event_type(s, e->source, e->callback);
+        const event_type_t *t = e->type;
         int64_t delta = (int64_t)e->timestamp - (int64_t)s->saved.cpu_cycles;
 
+        char source[96];
+        if (!scheduler_event_source(s, e->type, source, sizeof source))
+            snprintf(source, sizeof source, "unknown");
         value_map_builder_t *b = val_map_new();
-        val_map_put(b, "source", val_str(t ? t->source_name : "unknown"));
+        val_map_put(b, "source", val_str(source));
         val_map_put(b, "event", val_str(t ? t->event_name : "unknown"));
         val_map_put(b, "when", val_uint(8, e->timestamp));
         val_map_put(b, "delta", val_int(delta));
@@ -287,26 +291,32 @@ static const member_t scheduler_members[] = {
 };
 
 // The scheduler's lifecycle: its block, the counters and then the event
-// queue, which replaces whatever the build armed.
+// queue, loaded into the empty queue the build left.
 static void scheduler_life_save(void *self, checkpoint_t *cp) {
     scheduler_checkpoint((struct scheduler *)self, cp);
 }
 static void scheduler_life_load(void *self, checkpoint_t *cp) {
     scheduler_load((struct scheduler *)self, cp);
 }
-static const object_life_t scheduler_life = {.save = scheduler_life_save, .load = scheduler_life_load};
+static bool scheduler_life_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params;
+    return scheduler_check_block(cp, path, facts);
+}
+static const object_life_t scheduler_life = {
+    .save = scheduler_life_save, .load = scheduler_life_load, .check = scheduler_life_check};
 
-// Built by the engine (machine_build.h): the scheduler over the machine's
-// main CPU (cfg->cpu, built before it), at the model's clock and CPI.  Its
-// construct sets cfg->scheduler, which every later construct reaches.
+// Built by the engine (machine_build.h): the scheduler, at the model's clock
+// and CPI, before the main CPU, which attaches itself to it.  Its construct
+// sets cfg->scheduler, which every later construct reaches.
 static void *scheduler_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
     const scheduler_params_t *p = params;
-    if (!cfg->main_cpu_if.run_sprint)
-        return NULL; // no CPU was built before it
-    struct scheduler *s = scheduler_init(&cfg->main_cpu_if);
+    struct scheduler *s = scheduler_init();
     if (!s)
         return NULL;
+    // A saved event names its source by the path of the object it is an
+    // event of
+    scheduler_set_source_key(s, machine_source_key, cfg);
     scheduler_set_frequency(s, p->frequency);
     if (p->cpi)
         scheduler_set_cpi(s, p->cpi);
@@ -323,10 +333,24 @@ static void scheduler_build_destroy(void *state, struct config *cfg) {
     scheduler_delete(state);
 }
 
-static const object_build_ops_t scheduler_build = {.construct = scheduler_build_construct,
+// The scheduler's entry
+static const param_field_t scheduler_fields[] = {
+    PARAM_FIELD(scheduler_params_t, frequency, PARAM_UINT, "frequency"),
+    PARAM_FIELD(scheduler_params_t, cpi, PARAM_UINT, "cpi"),
+};
+static const object_build_ops_t scheduler_build = {.fields = scheduler_fields,
+                                                   .n_fields = sizeof scheduler_fields / sizeof scheduler_fields[0],
+                                                   .construct = scheduler_build_construct,
                                                    .destroy = scheduler_build_destroy};
 
+// The scheduler's own event: a run's stop, which no checkpoint carries
+static const event_decl_t scheduler_events[] = {
+    {"run_stop", false},
+    {NULL,       false}
+};
+
 const class_desc_t scheduler_class = {
+    .events = scheduler_events,
     .build = &scheduler_build,
     .params_size = sizeof(scheduler_params_t),
     .name = "scheduler",

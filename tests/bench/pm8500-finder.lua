@@ -10,8 +10,8 @@ function bench_boot()
     machine.boot{model = "pm8500", ram = 32768, rom = F"${vars.TEST_DATA}/roms/pm7500-pm8500-pm9500-96cd923d.rom"}
     machine.rtc.time = 3000000000
     machine.scsi.attach_hd(F"${vars.TEST_DATA}/systems/system_7_6_170mb_24ac.img", 0)
-    scheduler.run(4000000000)
-    assert(debug.mac.globals.read("DSErrCode") == 0, "pm8500-finder: system error during startup")
+    machine.scheduler.run(4000000000)
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, "pm8500-finder: system error during startup")
     bench_guard()
 end
 

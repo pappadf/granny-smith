@@ -44,6 +44,7 @@ const hw_profile_t machine_pm7600 = {
     .cdrom_drive = &scsi_cd_drive_applecd_1600i, // "a built-in 12X-speed CD-ROM drive, an AppleCD 1600i"
 
     .pci_slots = tnt_pci_slots_1bandit,
+    .pci_bus_places = tnt_pci_bus_places,
 
     .builtin_video = &tnt_builtin_video,
 

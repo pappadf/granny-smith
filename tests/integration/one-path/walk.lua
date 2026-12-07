@@ -26,7 +26,7 @@ local function walk(o, reached)
   count = count + 1
   check_class(o)
   for _, m in ipairs(o.meta.members()) do
-    if m.kind == "child" and not m.reference then
+    if m.kind == "child" then
       if m.indexed then
         for _, i in ipairs(o.meta.indices(m.name) or {}) do
           local ok, c = pcall(function() return o[m.name][i] end)

@@ -501,7 +501,3 @@ void archive_init(struct object *parent) {
         object_attach(parent ? parent : object_root(), s_archive_object);
     }
 }
-
-void archive_delete(void) {
-    object_destroy(&s_archive_object);
-}

@@ -49,12 +49,14 @@ struct image {
     uint32_t file_tag_bytes;
     bool writable; // True when the caller requested write access
     bool ghost_instance; // True when delta+journal are ephemeral scratch (read-only mounts)
+    // Built with no base, its delta the whole disk, yet continuing the
+    // source `source_key` names (image_medium_t.whole)
+    bool whole_in_delta;
     image_kind_t kind; // What the opening device presents it as (image_open_kind); IMAGE_KIND_NONE unheld
-    uint32_t checkpoint_index; // position in the image list the last checkpoint saved (image_ref.c)
     bool from_diskcopy; // True if a DiskCopy 4.2 layer was peeled
 
     // disk_read_data / disk_write_data calls since open: the drive-activity
-    // lights (drive_activity.h) and files.images[i].reads / .writes.
+    // lights (drive_activity.h) and <bay>.image.reads / .writes.
     uint64_t reads;
     uint64_t writes;
     // Reads the backing store failed (a corrupt compressed chunk, a bad
@@ -79,6 +81,9 @@ struct image {
     uint32_t wrap_blocks;
     uint64_t wrap_base;
     uint64_t wrap_storage_size;
+    // What the wrapper was built from (image_wrap_apply): recorded with the
+    // medium, so a restore wraps it again without sniffing the disk.
+    image_wrap_params_t wrap_params;
 
     // A bit-level capture behind the sector view (image_capture.h): the
     // MOOF source the format registry peeled (a reference), and the store

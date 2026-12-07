@@ -59,16 +59,21 @@ ppc_t *ppc_init(int cpu_model);
 
 // The core as the build engine makes it (machine_build.h): a node of
 // ppc_class_for(model), named "cpu", with these parameters.
+// The core's parameters: its model; the board's straps -- with
+// `set_identity`, the PVR (0: the model's default part) and the 750's HID1
+// (PLL_CFG), applied as ppc_set_identity does -- and the timebase/decrementer
+// tick (ppc_bind_time's `tick_hz`, bound by the board once its scheduler
+// exists).
 typedef struct ppc_params {
     int model;
+    bool set_identity;
+    uint32_t pvr, hid1;
+    uint32_t tb_hz;
 } ppc_params_t;
 struct class_desc;
 const struct class_desc *ppc_class_for(int model);
 // Load a saved core over one as built (ppc_checkpoint's block).
 void ppc_load(ppc_t *p, checkpoint_t *checkpoint);
-// The core's node, machine.cpu (its checkpoint part is keyed by its path).
-struct object;
-struct object *ppc_object(ppc_t *p);
 
 // The hooks this CPU hangs on its machine's memory map
 // (memory_map_set_cpu_hooks): logical fills in the user SoA arrays, the
@@ -122,6 +127,8 @@ cpu_debug_if_t ppc_debug_if(ppc_t *p);
 // including immediately after rfi/mtmsr re-enable (the family recomputes and
 // re-asserts after every flag/enable write).
 void ppc_set_ext_irq(ppc_t *p, bool level);
+// The external-interrupt input's level, as the CPU last latched it (saved).
+bool ppc_ext_irq(const ppc_t *p);
 
 // Re-evaluate pending interrupts now (the sched-if poll hook): takes the
 // external or decrementer exception if one is pending and MSR[EE] allows.
@@ -138,11 +145,7 @@ void ppc_mmu_invalidate_all(ppc_t *p);
 // === Register access (tests / glue; the shell reads via machine.cpu.*) ===
 
 uint32_t ppc_get_pc(ppc_t *restrict p);
-void ppc_set_pc(ppc_t *restrict p, uint32_t pc);
 uint32_t ppc_get_gpr(ppc_t *restrict p, int n);
-void ppc_set_gpr(ppc_t *restrict p, int n, uint32_t value);
-uint32_t ppc_get_msr(ppc_t *restrict p);
 void ppc_set_msr(ppc_t *restrict p, uint32_t value);
-bool ppc_is_supervisor(ppc_t *restrict p);
 
 #endif // GS_CPU_PPC_H

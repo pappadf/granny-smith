@@ -77,6 +77,10 @@ status_t system_checkpoint(const char *filename, checkpoint_kind_t kind) {
     (void)kind;
     return STATUS_ERROR;
 }
+bool system_checkpoint_loaded_was_running(void) {
+    return false;
+}
+
 bool system_checkpoint_probe(void) {
     return false;
 }

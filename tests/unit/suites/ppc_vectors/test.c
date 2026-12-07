@@ -83,6 +83,7 @@ static int custom_open(ppc_backend *self, char *err, size_t errlen) {
         return -1;
     }
     CTX->memory = memory_map_init(32, TEST_RAM_SIZE, TEST_ROM_SIZE, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(CTX->memory); // RAM comes up uncleared
     if (!CTX->memory) {
         snprintf(err, errlen, "memory_map_init failed");
         return -1;

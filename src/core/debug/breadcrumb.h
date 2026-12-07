@@ -70,9 +70,6 @@ volatile uint32_t *crumb_block(void);
 crumb_phase_t crumb_enter(crumb_phase_t phase);
 void crumb_leave(crumb_phase_t previous);
 
-// The phase's name ("run", "gpu-ack", ...)
-const char *crumb_phase_name(crumb_phase_t phase);
-
 // The scheduler: a tick begins with `vbls` frame-units, one has run
 void crumb_tick_begin(uint32_t vbls, double host_us_per_vbl, double host_us_per_loop, uint32_t mode);
 void crumb_vbl_done(uint64_t instr, uint32_t pc, uint32_t r24);

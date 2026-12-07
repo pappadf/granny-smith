@@ -4,7 +4,7 @@
 //
 //   - cascade delete over owning (attached) edges, post-order
 //   - per-object destructor (frees the C struct behind instance_data)
-//   - reference edges do NOT cascade (callback-backed, never attached)
+//   - an object-valued attribute (a reference) does NOT cascade
 //   - display label, ordering weight, visibility category accessors
 //   - ordered attached-child iteration honours (order, attach_seq)
 //   - member-level metadata (visibility category, method UI flags) is
@@ -61,20 +61,20 @@ static struct object *toy(const char *name) {
     return o;
 }
 
-// A class with a single reference child resolved via a lookup callback. The
-// target lives outside this object's owned subtree, so cascade must not free
-// it.
+// A class with an attribute whose value is a reference to another object.
+// The target lives outside this object's owned subtree, so cascade must not
+// free it.
 static struct object *g_ref_target;
-static struct object *ref_lookup(struct object *self, const char *name) {
+static value_t ref_get(struct object *self, const member_t *m) {
     (void)self;
-    (void)name;
-    return g_ref_target;
+    (void)m;
+    return g_ref_target ? val_obj(g_ref_target) : val_none();
 }
 static const member_t reftoy_members[] = {
-    {.kind = MK_CHILD,
+    {.kind = MK_ATTR,
      .name = "source",
      .doc = "Reference to a node this object points at but does not own",
-     .child = {.reference = true, .lookup = ref_lookup}},
+     .attr = {.type = VK_OBJECT, .validation_flags = OBJ_ARG_NONE_OK, .get = ref_get}},
 };
 static const class_desc_t reftoy_class = {
     .name = "reftoy",
@@ -167,8 +167,8 @@ TEST(test_cascade_post_order) {
     ASSERT_TRUE(log_index("b") < log_index("root"));
 }
 
-// Reference edges are callback-backed and never attached, so cascade leaves
-// the referenced target alive.
+// A reference is a value, not an edge of the tree, so cascade leaves the
+// referenced target alive.
 TEST(test_reference_not_cascaded) {
     reset_log();
     object_root_reset();
@@ -180,7 +180,7 @@ TEST(test_reference_not_cascaded) {
     object_attach(object_root(), target); // a sibling, not owned by `owner`
     g_ref_target = target;
 
-    // The reference resolves to the target through the lookup callback.
+    // The attribute's value is the target.
     node_t n = object_resolve(object_root(), "owner.source");
     ASSERT_TRUE(node_valid(n));
     value_t v = node_get(n);

@@ -169,6 +169,9 @@ else
   $(error Invalid TEST_HARNESS '$(TEST_HARNESS)'. Use: isolated, cpu or none)
 endif
 
+# Weak fallbacks for the build engine's symbols, in every suite (stub_engine.c)
+COMMON_SRCS += $(UNIT_ROOT)/support/stub_engine.c
+
 # Harness stubs a suite replaces with the real module (e.g. memory), and
 # support stubs it adds by name.  The checkpoint stub brings the bounded
 # count/string readers built over it (stub_checkpoint_strings.c).

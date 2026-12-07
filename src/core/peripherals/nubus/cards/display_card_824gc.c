@@ -28,6 +28,7 @@
 #include "display_card_824gc.h"
 
 #include "card.h"
+#include "card_view.h"
 #include "checkpoint.h"
 #include "declrom.h"
 #include "display.h"
@@ -906,8 +907,35 @@ static void set_poweron_defaults(display_card_824gc_priv_t *p) {
 
 static bool video_mode_lookup(const char *id, const nubus_monitor_t **out_monitor, int *out_depth_bpp);
 
-static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const slot_opts_t *opts) {
-    (void)cp;
+// What the card answers in slot space, which the slot holder maps.
+static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
+    display_card_824gc_priv_t *p = card->priv;
+    // --- Standard slot space: VRAM, framebuffer alias, declrom, display regs.
+    nubus_region_host(rs, "gc824_vram", p->vram, p->slot_base, GC824_VRAM_SIZE, /*writable*/ true);
+    nubus_region_alias(rs, p->slot_base + GC824_FB_ALIAS_OFFSET, p->slot_base);
+    nubus_region_host(rs, "gc824_declrom", card->declrom, p->slot_base + GC824_DECLROM_BUS_OFFSET,
+                      GC824_DECLROM_BUS_SIZE, /*writable*/ false);
+    nubus_region_device(rs, p->slot_base + GC824_JMFB_BLOCK_OFFSET, GC824_REGISTER_SIZE, "gc824_jmfb_regs",
+                        &s_gc824_mem_iface, &p->ctx_jmfb);
+    // GCQD command-block window (standard slot, card+$16C+$8C00) — a device
+    // region so CB writes fire the trigger engine; added after the FB alias so
+    // its page-table entries win over the alias for the (unused) pages it spans.
+    nubus_region_device(rs, p->gcp_base, GC824_GCP_WINDOW, "gc824_gcp", &s_gc824_mem_iface, &p->ctx_gcp);
+
+    // --- Super-slot space: one catch-all device region over the whole
+    // 256 MB slot super-space.  The driver reaches the accelerator (SRAM,
+    // DRAM+comm regions, control registers) here in 32-bit mode; the single
+    // dispatcher (gc_read/gc_write) decodes SRAM (+ instruction alias), the
+    // control-register page, the config register, and DRAM (bank 0 + mirror)
+    // from the card-local offset, and drives the bring-up/RPC state machine
+    // on comm-region writes.  A device region (not host) is required so those
+    // writes are observed; SRAM/DRAM are backed by real buffers so the guest
+    // dereferences card addresses faithfully.
+    nubus_region_device(rs, p->super_base, 0x10000000u, "gc824_super", &s_gc824_mem_iface, &p->ctx_super);
+}
+
+static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts) {
+    (void)cfg;
     display_card_824gc_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
         return -1;
@@ -977,31 +1005,10 @@ static int card_init(nubus_card_t *card, config_t *cfg, checkpoint_t *cp, const 
 
     card->priv = p;
 
-    // --- Standard slot space: VRAM, framebuffer alias, declrom, display regs.
-    memory_map_host_region(cfg->memory_map, "gc824_vram", p->vram, p->slot_base, GC824_VRAM_SIZE, /*writable*/ true);
-    memory_map_host_region_alias(cfg->memory_map, p->slot_base + GC824_FB_ALIAS_OFFSET, p->slot_base);
-    memory_map_host_region(cfg->memory_map, "gc824_declrom", card->declrom, p->slot_base + GC824_DECLROM_BUS_OFFSET,
-                           GC824_DECLROM_BUS_SIZE, /*writable*/ false);
+    // The register windows' contexts (card_regions maps them)
     p->ctx_jmfb = (gc_reg_ctx_t){.p = p, .region_base = p->slot_base + GC824_JMFB_BLOCK_OFFSET};
-    memory_map_add(cfg->memory_map, p->slot_base + GC824_JMFB_BLOCK_OFFSET, GC824_REGISTER_SIZE, "gc824_jmfb_regs",
-                   &s_gc824_mem_iface, &p->ctx_jmfb);
-    // GCQD command-block window (standard slot, card+$16C+$8C00) — a device
-    // region so CB writes fire the trigger engine; added after the FB alias so
-    // its page-table entries win over the alias for the (unused) pages it spans.
     p->ctx_gcp = (gc_reg_ctx_t){.p = p, .region_base = p->gcp_base};
-    memory_map_add(cfg->memory_map, p->gcp_base, GC824_GCP_WINDOW, "gc824_gcp", &s_gc824_mem_iface, &p->ctx_gcp);
-
-    // --- Super-slot space: one catch-all device region over the whole
-    // 256 MB slot super-space.  The driver reaches the accelerator (SRAM,
-    // DRAM+comm regions, control registers) here in 32-bit mode; the single
-    // dispatcher (gc_read/gc_write) decodes SRAM (+ instruction alias), the
-    // control-register page, the config register, and DRAM (bank 0 + mirror)
-    // from the card-local offset, and drives the bring-up/RPC state machine
-    // on comm-region writes.  A device region (not host) is required so those
-    // writes are observed; SRAM/DRAM are backed by real buffers so the guest
-    // dereferences card addresses faithfully.
     p->ctx_super = (gc_reg_ctx_t){.p = p, .region_base = p->super_base};
-    memory_map_add(cfg->memory_map, p->super_base, 0x10000000u, "gc824_super", &s_gc824_mem_iface, &p->ctx_super);
 
     return 0;
 }
@@ -1191,10 +1198,21 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     display_mark_all_dirty(&p->display);
 }
 
+// The block's fixed records: the registers, the display head and the three
+// memories, each its size in this build (the sparse register window and the
+// caches after them are as long as what they hold).
+static bool card_checkpoint_check(checkpoint_t *cp, const char *path) {
+    const uint64_t sizes[] = {display_card_824gc_priv_t_cp_prefix, sizeof(display_head_t), GC824_VRAM_SIZE,
+                              GC824_SRAM_SIZE, GC824_DRAM_SIZE};
+    return checkpoint_check_record_sizes(cp, path, sizes, 5);
+}
+
 static const nubus_card_ops_t display_card_824gc_ops = {
     .init = card_init,
+    .regions = card_regions,
     .checkpoint_save = card_checkpoint_save,
     .checkpoint_restore = card_checkpoint_restore,
+    .checkpoint_check = card_checkpoint_check,
     .teardown = card_teardown,
     .reset = card_reset,
     .on_vbl = card_on_vbl,
@@ -1240,8 +1258,8 @@ static nubus_card_t *node_card(struct object *self) {
 }
 
 // --- machine.nubus.slot[N].card.gc -------------------------------------------
-// This card's own object children, attached through the KIND's attach_objects
-// hook.  They used to live in nubus_class.c behind an is_card() test, which
+// This card's own views, which its KIND declares (card_view.h).  They used
+// to live in nubus_class.c behind an is_card() test, which
 // meant a core file knew this card existed.
 static DEF_GETTER(gc_attr_state) {
     return val_str(display_card_824gc_state(node_card(self)));
@@ -1322,17 +1340,12 @@ static const class_desc_t display_card_824gc_gc_class = {.name = "gc",
                                                          .members = gc_members,
                                                          .n_members = sizeof(gc_members) / sizeof(gc_members[0])};
 
-static void display_card_824gc_attach_objects(nubus_card_t *card, struct object *card_node) {
-    if (!card || !card_node)
-        return;
-    struct object *o = object_new(&display_card_824gc_gc_class, card, "gc");
-    if (!o)
-        return;
-    object_set_label(o, "GC Accelerator");
-    object_set_order(o, 50);
-    object_set_category(o, M_CAT_ADVANCED); // keep it out of the default SYSTEM tree
-    object_attach(card_node, o);
-}
+// The card's views (card_view.h): the accelerator, kept out of the default
+// SYSTEM tree.
+static const card_view_t display_card_824gc_views[] = {
+    {.name = "gc", .cls = &display_card_824gc_gc_class, .label = "GC Accelerator", .order = 50, .advanced = true},
+    {0},
+};
 
 // The rows the substitute ROM carries: config 0 (640×480) only for now --
 // the 16" config rides the GC-OS VidComm channel and lands with the
@@ -1366,7 +1379,7 @@ const nubus_card_kind_t display_card_824gc_kind = {
     .gsvrom = GSVROM_MDCGC,
     .ops = &display_card_824gc_ops,
     .startup_record = startup_record,
-    .attach_objects = display_card_824gc_attach_objects,
+    .views = display_card_824gc_views,
 };
 
 // === Video-mode selection ===================================================

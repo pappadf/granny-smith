@@ -57,10 +57,6 @@ uint32_t cpu_get_pc(cpu_t *restrict cpu) {
 void via_input_c(via_t *via, int port, int c, bool value) {
     (void)via, (void)port, (void)c, (void)value;
 }
-int system_hd_attach(const char *path, int scsi_id) {
-    (void)path, (void)scsi_id;
-    return -1;
-}
 // The bus-explicit forms, which `scsi.attach_hd` / `scsi.attach_cdrom` call
 // so a machine with more than one visible SCSI bus (the Apple Network
 // Servers' two fast/wide channels) can attach to the one it was asked for.
@@ -113,7 +109,7 @@ static int issue_cdb6(scsi_t *scsi, const uint8_t cdb[6]) {
 }
 
 static scsi_t *attach_disc(void) {
-    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, "scsi");
     ASSERT_TRUE(scsi != NULL);
     image_t *img = image_open_readonly(g_path);
     ASSERT_TRUE(img != NULL);
@@ -164,12 +160,12 @@ static size_t read6(scsi_t *scsi, uint32_t lba, uint8_t tl, uint8_t first[4]) {
 TEST(cd_drive_is_built_with_the_bus) {
     static const scsi_cd_drive_t drive = {
         .vendor = "SONY", .product = "CD-ROM CDU-8002", .revision = "1.8g", .block_size = CD_BLOCK};
-    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, "scsi");
     scsi_add_cd_drive(scsi, 3, &drive);
     ASSERT_TRUE(scsi != NULL);
     ASSERT_TRUE(scsi_device_present(scsi, 3));
     ASSERT_TRUE(scsi->devices[3].type == scsi_dev_cdrom);
-    ASSERT_TRUE(!scsi->devices[3].medium_present);
+    ASSERT_TRUE(!scsi_device_medium_present(scsi, 3));
     ASSERT_TRUE(memcmp(scsi->devices[3].vendor_id, "SONY    ", 8) == 0);
     ASSERT_TRUE(!scsi_device_present(scsi, 0));
     scsi_delete(scsi);
@@ -324,7 +320,7 @@ static int start_stop(scsi_t *scsi, uint8_t flags) {
 // A freshly inserted disc reports 0x28 "caddy inserted" -- not a hardcoded
 // constant, but the cause staged at the point of insertion.
 TEST(unit_attention_on_insert_reports_caddy_inserted) {
-    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, "scsi");
     ASSERT_TRUE(scsi != NULL);
     image_t *img = image_open_readonly(g_path);
     ASSERT_TRUE(img != NULL);
@@ -383,7 +379,7 @@ TEST(empty_bay_keeps_failing_not_just_once) {
 // ejecting a disc that was only just inserted fails, swallowed by the insert's
 // own still-pending attention.
 TEST(eject_is_exempt_from_pending_unit_attention) {
-    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, "scsi");
     ASSERT_TRUE(scsi != NULL);
     image_t *img = image_open_readonly(g_path);
     ASSERT_TRUE(img != NULL);
@@ -416,7 +412,7 @@ TEST(eject_is_exempt_from_pending_unit_attention) {
 // INQUIRY is exempt in both the ANSI text and Sony's, and must NOT clear the
 // condition -- the attention still has to be reported to the next real command.
 TEST(inquiry_does_not_clear_unit_attention) {
-    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, "scsi");
     ASSERT_TRUE(scsi != NULL);
     image_t *img = image_open_readonly(g_path);
     ASSERT_TRUE(img != NULL);
@@ -1255,7 +1251,7 @@ TEST(mode_select_with_no_block_length_leaves_the_size_alone) {
 // Seat `drive` empty at TARGET, the way a machine builds its bus, then insert
 // the scratch disc the way an attach does: by the identity the drive has.
 static scsi_t *seat_model(const scsi_cd_drive_t *drive, bool with_disc) {
-    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, "scsi");
     ASSERT_TRUE(scsi != NULL);
     scsi_add_cd_drive(scsi, TARGET, drive);
     if (with_disc) {
@@ -1444,7 +1440,7 @@ TEST(drive_model_survives_eject_and_reinsert) {
 // A hard disk is not a CD-ROM drive and has no model; its empty answer is the
 // standard 3Ah whatever drives share the bus.
 TEST(a_hard_disk_has_no_drive_model) {
-    scsi_t *scsi = scsi_init_named(NULL, NULL, "scsi");
+    scsi_t *scsi = scsi_init_named(NULL, "scsi");
     ASSERT_TRUE(scsi != NULL);
     scsi_add_device(scsi, 0, "QUANTUM", "P80S 980-80-94xx", "A.2", NULL, scsi_dev_hd, 512, false);
     ASSERT_TRUE(scsi_cd_drive_at(scsi, 0) == NULL);

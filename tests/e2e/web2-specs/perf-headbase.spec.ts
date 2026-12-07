@@ -149,7 +149,7 @@ async function bootRow(page: Page, url: string, machine: string, row: Row): Prom
     if (row.monitor) await page.locator('#cfg-monitor').selectOption(row.monitor);
     if (row.mode) await page.locator('#cfg-video-mode').selectOption(row.mode);
   }
-  if (row.hd) await page.locator('#cfg-media-scsi-0').selectOption({ label: path.basename(row.hd) });
+  if (row.hd) await page.locator('[data-device-type="hd"] [id^="cfg-media-"] >> nth=0').selectOption({ label: path.basename(row.hd) });
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   await expect(page.locator('.toast .msg').filter({ hasText: 'Machine started' })).toBeVisible({ timeout: 60_000 });
 

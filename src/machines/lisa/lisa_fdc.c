@@ -18,6 +18,7 @@
 #include "floppy_geometry.h" // Sony zone geometry (public API, not the controller internals)
 #include "image.h"
 #include "log.h"
+#include "media_ejected.h"
 #include "system.h" // system_cpu — current CPU for the floppy command trace
 
 #include <limits.h>
@@ -97,24 +98,12 @@ LOG_USE_CATEGORY_NAME("floppy");
 
 struct lisa_fdc {
     struct scheduler *sched;
-    lisa_fdc_fdir_fn fdir_cb;
-    void *fdir_ctx;
+    sched_event_t ev_complete; // its event types (scheduler handles)
     bool fdir; // current FDIR (VIA1 PB4) state
+    line_t fdir_line; // FDIR out (lisa_fdc_fdir): a computed line, `fdir`, its receiver told on every set
 
     image_t *image; // attached floppy (NULL if none)
-    const image_list_t *images; // the machine's image list, a load resolves the diskette in
     int num_sides; // 1 (400 KB) or 2 (800 KB)
-
-    // Faithful disk reinsert: a physical micro-diskette retains the writes made
-    // to it across an eject + reinsert.  The OS overmount protocol relies on this
-    // (it writes an overmount_stamp to the boot diskette when it temporarily
-    // unmounts it, then verifies that stamp when the user reinserts it to finish
-    // the install — LisaOS SOURCE-FSINIT2 rbd / boot_remount).  Our host reinsert
-    // opens a fresh image (a new delta) each time, which would lose the write.  So
-    // we cache every inserted image by base path and re-use it (with its delta)
-    // when the same disk is reinserted.  See docs/notes/2026-06-23-lisa-disk-insertion-los.md §5.
-    image_t *disk_cache[8];
-    int n_cache;
 
     uint8_t ram[FDC_RAM_BYTES];
 };
@@ -132,8 +121,11 @@ __attribute__((unused)) static uint32_t fdc_guest_pc(void) {
 // Set FDIR (VIA1 PB4) and notify the machine.
 static void fdc_set_fdir(lisa_fdc_t *fdc, bool asserted) {
     fdc->fdir = asserted;
-    if (fdc->fdir_cb)
-        fdc->fdir_cb(fdc->fdir_ctx, asserted);
+    line_notify(&fdc->fdir_line);
+}
+
+static bool fdir_level(void *drv) {
+    return ((lisa_fdc_t *)drv)->fdir;
 }
 
 // Recompute FDIR from the latched events and the interrupt mask, as the
@@ -270,8 +262,8 @@ static void fdc_command(lisa_fdc_t *fdc, uint8_t cmd) {
         fdc->ram[FDC_CMDREG] = 0; // command taken
         // Signal COMPLETE + FDIR on a scheduler event, not synchronously, so
         // the OS driver's WAIT_INT block is in place before the interrupt fires.
-        remove_event(fdc->sched, &fdc_complete, fdc); // coalesce any prior pending
-        scheduler_new_cpu_event(fdc->sched, &fdc_complete, fdc, 0, FDC_COMPLETE_CYCLES, 0);
+        remove_event(fdc->sched, fdc->ev_complete); // coalesce any prior pending
+        scheduler_new_cpu_event(fdc->sched, fdc->ev_complete, 0, FDC_COMPLETE_CYCLES, 0);
         break;
     case CMD_SEEK:
         fdc->ram[FDC_STATUS] = 0;
@@ -404,43 +396,16 @@ void lisa_fdc_write32(lisa_fdc_t *fdc, uint32_t offset, uint32_t value) {
 
 // === Media ==================================================================
 
-// Put `image` in the drive (or empty it) without the insertion event: retain
-// it for reinserts, set the geometry and the disk-in bytes.  Shared by a user
-// insertion and a checkpoint restore, where the disk was already in the drive.
+// Put `image` in the drive (or empty it) without the insertion event: set the
+// geometry and the disk-in bytes.  Shared by a user insertion and a
+// checkpoint restore, where the disk was already in the drive.  A diskette
+// ejected with writes and inserted again comes back with them as every
+// drive's does: the eject records it in the machine's ejected list and the
+// open of the same file continues its delta (media_ejected.h) -- which is
+// what the OS overmount protocol needs (it stamps the boot diskette as it
+// unmounts it and checks the stamp when it goes back in, LisaOS
+// SOURCE-FSINIT2 rbd / boot_remount).
 static void fdc_attach(lisa_fdc_t *fdc, image_t *image) {
-    // Faithful reinsert: if this disk was inserted before, re-use the retained
-    // image (it carries any writes — e.g. the boot diskette's overmount_stamp);
-    // the freshly-opened `image` is redundant.  Otherwise retain it for future
-    // reinserts.  Match by CANONICAL path so the same physical image is
-    // recognised whether its path was given absolute or relative.
-    if (image) {
-        const char *fn = image_get_filename(image);
-        char fnreal[PATH_MAX];
-        const char *fnc = (fn && realpath(fn, fnreal)) ? fnreal : fn;
-        image_t *cached = NULL;
-        for (int i = 0; i < fdc->n_cache; i++) {
-            const char *cfn = image_get_filename(fdc->disk_cache[i]);
-            char creal[PATH_MAX];
-            const char *cfnc = (cfn && realpath(cfn, creal)) ? creal : cfn;
-            if (fnc && cfnc && strcmp(fnc, cfnc) == 0) {
-                cached = fdc->disk_cache[i];
-                break;
-            }
-        }
-        if (cached) {
-            // Re-point to the retained image so its writes (the boot
-            // diskette's overmount_stamp) survive the eject+reinsert.  Do
-            // NOT close the redundant fresh `image`: images are owned by the
-            // system's tracked list (config_add_image) and freed exactly once
-            // at shutdown.  The boot disk's absolute fd= path and this
-            // relative reinsert path are tracked as two separate entries, so
-            // closing it here would leave a dangling entry that shutdown
-            // double-frees (segfault on quit).
-            image = cached;
-        } else if (fdc->n_cache < (int)(sizeof(fdc->disk_cache) / sizeof(fdc->disk_cache[0]))) {
-            fdc->disk_cache[fdc->n_cache++] = image;
-        }
-    }
     fdc->image = image;
     // A Lisa diskette exported as DiskCopy 4.2 is labelled the way Lisa
     // disks are (a DiskCopy source keeps its own label).
@@ -465,17 +430,13 @@ void lisa_fdc_insert(lisa_fdc_t *fdc, image_t *image) {
         fdc_update_int(fdc);
     }
 }
-// Re-derive FDIR from shared RAM and drive it through the callback.
-void lisa_fdc_update_int(lisa_fdc_t *fdc) {
-    if (fdc)
-        fdc_update_int(fdc);
-}
 void lisa_fdc_eject(lisa_fdc_t *fdc) {
-    // The image stays open in the machine's table, unlike other drives':
-    // fdc_attach's reinsert cache hands the same image back when the same
-    // diskette goes in again, so what the OS wrote to it survives the eject
-    // (the boot diskette's overmount stamp).
+    image_t *disk = fdc->image;
     fdc->image = NULL;
+    // Closed now, as every drive's ejected disk is; one with writes is listed
+    // as ejected, so inserting the same file again continues where it left
+    // off (the boot diskette's overmount stamp survives).
+    ejected_release(system_running(), disk);
     fdc_update_disktype(fdc);
     fdc->ram[FDC_DRVSTAT] = 0; // no media → no pending drive events
 }
@@ -656,18 +617,15 @@ bool lisa_fdc_pram_load(lisa_fdc_t *fdc, const char *path) {
 
 // === Lifecycle =============================================================
 
-lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx,
-                          const image_list_t *images) {
+lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler) {
     lisa_fdc_t *fdc = (lisa_fdc_t *)calloc(1, sizeof(*fdc));
     if (!fdc)
         return NULL;
     fdc->sched = scheduler;
     if (scheduler)
-        scheduler_new_event_type(scheduler, "lisa_fdc", fdc, "complete", &fdc_complete);
-    fdc->fdir_cb = fdir_cb;
-    fdc->fdir_ctx = fdir_ctx;
+        fdc->ev_complete = scheduler_new_event_type(scheduler, fdc, "complete", &fdc_complete);
+    fdc->fdir_line = (line_t){.compute = fdir_level, .drv = fdc}; // unconnected until the board connects it
     fdc->num_sides = 1;
-    fdc->images = images;
     // Power-up parameter-memory default.  The COPS clock/PM region is battery-backed
     // on real hardware; with no persisted PRAM the boot ROM still needs a boot-device
     // selection.  A factory-fresh parameter memory with BootVol = 1 (built-in
@@ -682,30 +640,37 @@ lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb,
     return fdc;
 }
 
+line_t *lisa_fdc_fdir(lisa_fdc_t *fdc) {
+    return &fdc->fdir_line;
+}
+
+// A restore's diskette (the drive's image node hands it over before the
+// blocks load): held, and reattached once the FDC's block is read.
+void lisa_fdc_hold(lisa_fdc_t *fdc, image_t *disk) {
+    if (fdc)
+        fdc->image = disk;
+}
+
 // Load a saved FDC over one as built: exactly what lisa_fdc_checkpoint
-// wrote, in the same order.  The diskette that was in the drive is resolved
-// in the restored image list (the FDC does not own images -- the tracked
-// list does) and reattached once the rest of the state is read.
+// wrote, in the same order.  The diskette that was in the drive is the one
+// the restore handed it (lisa_fdc_hold), reattached once the rest of the
+// state is read.
 void lisa_fdc_load(lisa_fdc_t *fdc, checkpoint_t *cp) {
-    image_t *disk = NULL;
-    uint8_t attached = 0;
-    system_read_checkpoint_data(cp, &attached, sizeof(attached));
-    if (attached)
-        disk = checkpoint_read_image_ref(cp, fdc->images, "diskette", NULL);
+    image_t *disk = fdc->image;
     int32_t sides = 1;
     system_read_checkpoint_data(cp, &sides, sizeof(sides));
     fdc->num_sides = (int)sides;
     system_read_checkpoint_data(cp, fdc->ram, FDC_RAM_BYTES);
-    // A checkpoint from before the mask was modelled holds 0 there, which
-    // would silence the floppy for good: those ran with both enabled.
-    if (fdc->ram[FDC_IMSK] == 0)
-        fdc->ram[FDC_IMSK] = IMSK_BOTH;
-    // Reattach, not insert: the disk was already in the drive, and the restored
-    // RAM holds the true event/mask state, so latching a disk-in event here
-    // would be a phantom insertion nothing acknowledges (#325).  FDIR follows
-    // from that RAM once the machine is built (lisa_fdc_update_int).
-    if (disk)
-        fdc_attach(fdc, disk);
+    // FDIR as the controller drove it, restored without calling the board
+    uint8_t fdir = 0;
+    system_read_checkpoint_data(cp, &fdir, sizeof fdir);
+    fdc->fdir = fdir != 0;
+    // Reattach, not insert: the disk was already in the drive, and the
+    // restored RAM holds the true event, mask and disk-type state, so nothing
+    // is latched or rewritten here (#325).
+    fdc->image = disk;
+    if (disk) // the export's label, a property of the image (fdc_attach)
+        image_set_diskcopy_identity(disk, LISA_DC42_NAME, disk_size(disk) <= 400 * 1024 ? LISA_DC42_FORMAT_400K : 0);
 }
 
 // Set the disk-controller ROM id byte at $FCC031 (= ram[24]).  The boot ROM's
@@ -725,23 +690,9 @@ void lisa_fdc_delete(lisa_fdc_t *fdc) {
     free(fdc);
 }
 
-// SAVE path only (lisa_checkpoint_save).  The matching read lives in
-// lisa_fdc_init — the same init-reads split lisa_profile uses, and the reason
-// this is not one function walked in both directions: checkpoint_t carries no
-// direction, so the old shared stub only "worked" because it did nothing.
-//
-// The diskette itself is recorded by NAME, not by image_checkpoint: the ProFile
-// owns its image and can reopen it, but the FDC's image belongs to
-// the tracked list and is freed exactly once at shutdown, so a second owner here
-// would double-free.  mac_checkpoint_save_images (added to lisa_checkpoint_save
-// immediately above this call) carries the content; this only has to say which
-// entry was in the drive.
+// The FDC's block (lisa_fdc_load reads it).  The diskette is not in it: it
+// is the drive's image node's block, and the description's.
 void lisa_fdc_checkpoint(lisa_fdc_t *fdc, checkpoint_t *cp) {
-    uint8_t attached = (fdc && fdc->image) ? 1u : 0u;
-    system_write_checkpoint_data(cp, &attached, sizeof(attached));
-    if (attached) {
-        checkpoint_write_image_ref(cp, fdc->image);
-    }
     int32_t sides = fdc ? (int32_t)fdc->num_sides : 1;
     system_write_checkpoint_data(cp, &sides, sizeof(sides));
     // Controller RAM carries the battery-backed parameter memory (PRAM: boot
@@ -752,4 +703,6 @@ void lisa_fdc_checkpoint(lisa_fdc_t *fdc, checkpoint_t *cp) {
     uint8_t empty[FDC_RAM_BYTES];
     memset(empty, 0, sizeof(empty));
     system_write_checkpoint_data(cp, fdc ? fdc->ram : empty, FDC_RAM_BYTES);
+    uint8_t fdir = fdc && fdc->fdir ? 1u : 0u;
+    system_write_checkpoint_data(cp, &fdir, sizeof fdir);
 }

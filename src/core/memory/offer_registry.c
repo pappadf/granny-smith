@@ -62,17 +62,6 @@ void offer_registry_add(offer_registry_t *r, const char *path) {
     LOG(2, "%s: '%s' provides card '%s' (key $%012llX)", r->tag, path, e->card_id, (unsigned long long)e->key);
 }
 
-void offer_registry_clear(offer_registry_t *r) {
-    if (!r)
-        return;
-    for (size_t i = 0; i < r->count; i++)
-        free(r->entries[i].path);
-    free(r->entries);
-    r->entries = NULL;
-    r->count = 0;
-    r->cap = 0;
-}
-
 const char *offer_registry_find(const offer_registry_t *r, const char *card_id, int idx, size_t *out_size,
                                 uint64_t *out_key) {
     if (!r || !card_id)
@@ -103,20 +92,6 @@ const char *offer_registry_find(const offer_registry_t *r, const char *card_id, 
         }
     }
     return NULL;
-}
-
-bool offer_registry_catalogued(const offer_registry_t *r, const char *card_id) {
-    if (!r || !r->catalog.row || !card_id || !*card_id)
-        return false;
-    for (size_t row = 0; row < r->catalog.count; row++) {
-        const char *row_card = NULL;
-        uint64_t key = 0;
-        bool preferred = false;
-        r->catalog.row(row, &row_card, &key, &preferred);
-        if (row_card && strcmp(row_card, card_id) == 0)
-            return true;
-    }
-    return false;
 }
 
 bool offer_registry_resolvable(const offer_registry_t *r, const char *card_id) {

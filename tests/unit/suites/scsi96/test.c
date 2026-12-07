@@ -11,6 +11,7 @@
 // deterministically without the real scsi.c / image.c stack.
 
 #include "memory.h"
+#include "scsi.h"
 #include "scsi_53c96.h"
 #include "test_assert.h"
 
@@ -200,10 +201,19 @@ void scsi_bus_reset(struct scsi *bus) {
 // and the reporting.  This suite has no bus and no scheduler, so there is no
 // time for a wait to pass in -- report straight away, which is what the real
 // helper does when it finds no scheduler underneath.
-void scsi_bus_arm_select_timeout(struct scsi *bus, uint64_t ns, void (*fn)(void *), void *ctx) {
+// The bus's parent and its class operation (scsi_set_controller), which the
+// mock bus calls when its (instant) time-out fires.
+static void *s_ctl;
+static const scsi_controller_ops_t *s_ctl_ops;
+void scsi_set_controller(struct scsi *bus, void *chip, const scsi_controller_ops_t *ops) {
+    (void)bus;
+    s_ctl = chip;
+    s_ctl_ops = ops;
+}
+void scsi_bus_arm_select_timeout(struct scsi *bus, uint64_t ns) {
     (void)bus, (void)ns;
-    if (fn)
-        fn(ctx);
+    if (s_ctl_ops && s_ctl_ops->select_timed_out)
+        s_ctl_ops->select_timed_out(s_ctl);
 }
 
 // The bus's path names the chip's event type (scsi_53c96_attach_bus)

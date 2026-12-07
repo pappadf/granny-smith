@@ -21,6 +21,7 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "image.h"
+#include "line.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -35,14 +36,16 @@ typedef struct lisa_profile lisa_profile_t;
 // polled by the boot ROM) and CA1 (edge, used by the OS interrupt path):
 //   busy = true  -> line low  (controller acknowledged CMD//processing)
 //   busy = false -> line high (controller ready / not busy)
-typedef void (*lisa_profile_bsy_fn)(void *ctx, bool busy);
 
 // === Lifecycle =============================================================
 
-// A restore (`cp`) reattaches the image it saved, resolved in `images` (the
-// machine's restored image list).
-lisa_profile_t *lisa_profile_init(struct scheduler *scheduler, lisa_profile_bsy_fn bsy_cb, void *bsy_ctx,
-                                  const struct image_list *images);
+lisa_profile_t *lisa_profile_init(struct scheduler *scheduler);
+// The BSY line, true = busy: a computed line whose receiver hears every set;
+// the board connects it (VIA2 PB1 and CA1, active low).
+line_t *lisa_profile_bsy(lisa_profile_t *pf);
+// A restore, before the blocks load: the disk the bay held (its image node's,
+// image_node_ops_t.hold).
+void lisa_profile_hold(lisa_profile_t *pf, image_t *img);
 // Load a saved ProFile over one as built (lisa_profile_checkpoint's block).
 void lisa_profile_load(lisa_profile_t *pf, checkpoint_t *cp);
 void lisa_profile_delete(lisa_profile_t *pf);
@@ -56,7 +59,7 @@ void lisa_profile_checkpoint(lisa_profile_t *pf, checkpoint_t *cp);
 #define LISA_PROFILE_DEFAULT_BLOCKS 9728u
 
 // Disconnect the attached image and hand it back (NULL when none): its owner,
-// the machine's image table, releases it.
+// the bay's eject (ejected_release), closes it.
 image_t *lisa_profile_detach(lisa_profile_t *pf);
 bool lisa_profile_attached(const lisa_profile_t *pf);
 

@@ -18,6 +18,7 @@
 #define GS_MACHINES_RUNTIME_SLOT_IRQ_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 struct via;
@@ -30,13 +31,17 @@ struct via;
 // A `pa_bit` outside PA0-PA6 is ignored.
 void slot_irq_source(struct via *via2, uint8_t *mask, int pa_bit, bool active);
 
-// Drive every source line and CA1 from `mask` -- a restore that read the
-// mask back re-drives the VIA2 lines from it.
-void slot_irq_redrive(struct via *via2, uint8_t mask);
-
-// The aggregate mask the restored VIA2 port-A input levels imply: a source is
-// active while its line is low.  A family that does not save its mask
-// derives it on a restore (the pins are part of the VIA2 checkpoint).
+// The aggregate mask the VIA2 port-A input levels imply: a source is active
+// while its line is low.  The family saves its mask; the two agree at every
+// load (the consistency pass's check, slot_irq_consistent).
 uint8_t slot_irq_mask_from_via(const struct via *via2);
+
+// The consistency pass's invariant (consistency.h) over a family's mask and
+// VIA2's pins: register it with the address of a slot_irq_check_t.
+typedef struct slot_irq_check {
+    struct via **via2;
+    const uint8_t *mask;
+} slot_irq_check_t;
+bool slot_irq_consistent(void *ctx, char *why, size_t n);
 
 #endif // GS_MACHINES_RUNTIME_SLOT_IRQ_H

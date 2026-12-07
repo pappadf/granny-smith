@@ -2,27 +2,46 @@
 // Copyright (c) pappadf
 
 // nubus_class.c
-// `machine.nubus.*` object-model surface: the per-slot
-// `machine.nubus.slot[N].card.*` node trees, and nubus_cards_list() behind
-// catalog.nubus_cards, which walks nubus_card_registry().
+// The NuBus slots and cards as objects of the machine, the `nubus` object
+// that holds them where the board's glue decodes slot space, and
+// nubus_cards_list() behind catalog.nubus_cards.
+//
+// A slot is an entry `slot[N]` (class nubus_slot) of the object that decodes
+// slot space -- `machine.nubus`, or the board's NuBus bridge -- one per slot
+// that takes a card (a socket or a built-in), `empty` with no `card` child
+// when nothing is seated.  The card is the slot's `card` child, an object of
+// its kind's class (the kind's class_name, or its id), which the slot's
+// children() declares from its seat.  The card's construct seats its
+// declaration ROM and builds the card; its views are the shared `framebuffer`
+// node, `declrom`, `clut`, `mode`, and those its kind declares (views).  Its
+// block is the card's state; its reset is NuBus /RESET.
 
 #include "card.h"
 #include "card_registry.h"
 #include "card_slots.h"
+#include "card_view.h"
+#include "declrom.h"
+#include "description.h"
 #include "display.h"
 #include "display_class.h"
+#include "log.h"
 #include "machine_profile.h"
 #include "nubus.h"
 #include "object.h"
 #include "object_order.h"
-#include "root.h"
+#include "out.h"
 #include "system_internal.h"
 #include "value.h"
+#include "vrom.h"
 
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+LOG_USE_CATEGORY_NAME("nubus");
+
+#define NUBUS_OBJ_SLOTS 16 // slot index space ($0..$F); cards seat in $9..$E
 
 // Every registered card-driver id, as VK_LIST<VK_STRING> (catalog.nubus_cards).
 // The config dialog populates the per-slot card-type dropdown from it
@@ -48,53 +67,40 @@ bool nubus_video_mode_known(const char *id) {
     return video_mode_id_known(id);
 }
 
-// === Per-card object-model surface ==========================================
-//
-// machine.nubus.slot[N].card.{framebuffer,declrom,clut,mode[,engine]}.  The
-// node objects are created by nubus_objects_build() (called from nubus_init,
-// once the cards exist) and live here keyed by slot; nubus_objects_teardown()
-// (from nubus_delete) frees the trees before the cards they read go away.
-// The slot nodes are the shared slot collection's (card_slots.h, the same
-// as PCI's): one per slot the machine declares (socket or built in),
-// `empty` with no `card` child when nothing is seated.  The card node and
-// its resource children carry the nubus_card_t as instance_data, so their
-// accessors read live card state (the display_t, the declrom, the card
-// engine) and copy nothing; the slot node carries only its card_slot_t.
-// Resolution and SYSTEM-tab enumeration both work through object_attach: the
-// `slot` indexed member returns the slot node, whose attached `card` child
-// (and its attached resource children) the resolver/meta-walker discover.
-
-#define NUBUS_OBJ_SLOTS 16 // slot index space ($0..$F); cards seat in $9..$E
-#define NUBUS_OBJ_FIRST 9
-#define NUBUS_OBJ_LAST  14
-
-typedef struct {
-    card_slot_t rec; // the slot node's instance data
-    struct object *slot; // slot node (returned by the indexed `slot` member)
-    struct object *card; // the seated card
+// A card object's state.  The card comes first, so the card node's data and
+// its views' (the kinds' own included) read as the nubus_card_t.
+typedef struct nubus_card_obj {
+    nubus_card_t card;
+    slot_opts_t seat; // what it was built from
+    struct object *node;
     struct object *fb; // framebuffer
-    struct object *declrom; // declaration ROM
-    struct object *clut; // palette
-    struct object *mode; // current monitor / depth
-    char card_label[96]; // the card node's label (borrowed by the object)
     display_fb_node_t fb_node; // instance data for the shared framebuffer class
-} nubus_slot_nodes_t;
+    char label[96]; // the card node's label (borrowed by the object)
+} nubus_card_obj_t;
 
-static nubus_slot_nodes_t g_slot_nodes[NUBUS_OBJ_SLOTS];
-// The slot collection (machine.nubus and its slot nodes), the shared shape.
-static const class_desc_t nubus_class, nubus_slot_class;
-static const collection_desc_t nubus_slots;
-static struct object *nubus_slot_holder(struct config *cfg, int bus);
+// A slot object's state: its record (card_slots.h) and its declaration.
+typedef struct nubus_slot_obj {
+    card_slot_t rec;
+    const nubus_slot_decl_t *decl;
+    nubus_card_obj_t *card;
+    config_t *cfg;
+} nubus_slot_obj_t;
 
-static card_slot_bus_t g_slots = {
-    .name = "nubus",
-    .label = "NuBus",
-    .order = OBJ_ORDER_NUBUS,
-    .bus_class = &nubus_class,
-    .slots_desc = &nubus_slots,
-    .holder = nubus_slot_holder,
-    .nodes = CARD_SLOT_NODES(&nubus_slot_class),
-};
+// What a slot is built from: its plan (nubus_plan_slots), and on a restore
+// the ROM its card ran, as the description carried it.
+typedef struct nubus_slot_params {
+    nubus_slot_plan_t plan;
+    rom_image_t rom;
+    bool definite;
+} nubus_slot_params_t;
+
+// What a card is built from.
+typedef struct nubus_card_params {
+    const nubus_card_kind_t *kind;
+    const nubus_slot_decl_t *decl;
+    slot_opts_t seat;
+    rom_image_t rom;
+} nubus_card_params_t;
 
 static nubus_card_t *node_card(struct object *self) {
     return (nubus_card_t *)object_data(self);
@@ -213,9 +219,12 @@ static const class_desc_t nubus_mode_class = {
     .name = "mode", .members = mode_members, .n_members = sizeof(mode_members) / sizeof(mode_members[0])};
 
 // --- card node --------------------------------------------------------------
+static nubus_card_obj_t *node_obj(struct object *self) {
+    return (nubus_card_obj_t *)object_data(self);
+}
 // The card's display name, and which declaration ROM it runs.
 static void card_label(const nubus_card_t *c, char *buf, size_t len) {
-    const nubus_card_kind_t *k = c ? nubus_seated_kind(c->bus, c->slot) : NULL;
+    const nubus_card_kind_t *k = c ? c->kind : NULL;
     snprintf(buf, len, "%s%s", k && k->display_name ? k->display_name : "Card",
              c && c->substitute ? " (substitute ROM)" : "");
 }
@@ -229,14 +238,12 @@ static DEF_GETTER(card_attr_substitute) {
     return val_bool(c && c->substitute);
 }
 static DEF_GETTER(card_attr_monitor) {
-    nubus_card_t *c = node_card(self);
-    const slot_opts_t *e = c ? nubus_seat(c->bus, c->slot) : NULL;
-    return val_str(e ? e->monitor : "");
+    nubus_card_obj_t *o = node_obj(self);
+    return val_str(o ? o->seat.monitor : "");
 }
 static DEF_GETTER(card_attr_sense) {
-    nubus_card_t *c = node_card(self);
-    const slot_opts_t *e = c ? nubus_seat(c->bus, c->slot) : NULL;
-    return val_uint(1, e ? e->sense : MACHINE_SENSE_NONE);
+    nubus_card_obj_t *o = node_obj(self);
+    return val_uint(1, o ? o->seat.sense : MACHINE_SENSE_NONE);
 }
 static DEF_GETTER(card_attr_slot) {
     nubus_card_t *c = node_card(self);
@@ -244,8 +251,7 @@ static DEF_GETTER(card_attr_slot) {
 }
 static DEF_GETTER(card_attr_id) {
     nubus_card_t *c = node_card(self);
-    const nubus_card_kind_t *k = c ? nubus_seated_kind(c->bus, c->slot) : NULL;
-    return val_str(k && k->id ? k->id : "");
+    return val_str(c && c->kind && c->kind->id ? c->kind->id : "");
 }
 static const member_t card_members[] = {
     {.kind = MK_ATTR,
@@ -270,13 +276,124 @@ static const member_t card_members[] = {
      .doc = "NuBus slot number ($9..$E)",
      .attr = {.type = VK_INT, .presentation_flags = VFLAG_HEX, .get = card_attr_slot}                                                      },
 };
-static const class_desc_t nubus_card_class = {
-    .name = "card", .members = card_members, .n_members = sizeof(card_members) / sizeof(card_members[0])};
+
+// The card's block: its own state, loaded over the card as built.
+static void card_save(void *self, checkpoint_t *cp) {
+    nubus_card_t *card = self;
+    if (card->ops->checkpoint_save)
+        card->ops->checkpoint_save(card, cp);
+}
+static void card_load(void *self, checkpoint_t *cp) {
+    nubus_card_t *card = self;
+    if (card->ops->checkpoint_restore)
+        card->ops->checkpoint_restore(card, cp);
+}
+
+// NuBus /RESET: the card's externally-visible registers to power-on.
+static void card_reset(void *self) {
+    nubus_card_t *card = self;
+    if (card->ops->reset)
+        card->ops->reset(card, card->cfg);
+}
+
+// Pure: a card's block, of the kind its entry seats: what its own check reads.
+static bool card_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)facts;
+    const nubus_card_params_t *p = params;
+    const nubus_card_ops_t *ops = p && p->kind ? p->kind->ops : NULL;
+    if (ops && ops->checkpoint_check)
+        return ops->checkpoint_check(cp, path);
+    return !checkpoint_has_error(cp);
+}
+
+static const object_life_t nubus_card_life = {
+    .save = card_save, .load = card_load, .reset = card_reset, .check = card_check};
+
+static void *card_construct(struct object *self, const void *params, config_t *cfg) {
+    const nubus_card_params_t *p = params;
+    const nubus_card_kind_t *kind = p->kind;
+    nubus_card_obj_t *o = calloc(1, sizeof *o);
+    if (!o)
+        return NULL;
+    nubus_card_t *card = &o->card;
+    o->seat = p->seat;
+    o->node = self;
+    card->ops = kind->ops;
+    card->cfg = cfg;
+    card->kind = kind;
+    card->decl = p->decl;
+    card->slot = p->decl->slot;
+    card->substitute = o->seat.substitute;
+    // Say so when the card runs the substitute declaration ROM: it can offer
+    // fewer modes and depths than Apple's (S1018-62)
+    if (card->substitute)
+        out_printf("NuBus slot $%X: %s runs Granny Smith's substitute declaration ROM%s\n", card->slot,
+                   kind->display_name ? kind->display_name : kind->id, o->seat.custom_mode[0] ? " (custom mode)" : "");
+    // The declaration ROM the card's init reads: on a restore, the one the
+    // description carried
+    int rc = -1;
+    if (!kind->declrom_bus_size || declrom_seat(card, kind, &o->seat, &p->rom))
+        rc = card->ops->init(card, cfg, &o->seat);
+    if (rc != 0) {
+        LOG(0, "Error: slot $%X card '%s' could not be built", card->slot, kind->id ? kind->id : "?");
+        free(card->declrom);
+        free(card->rom_path);
+        free(card->rom_chip);
+        free(o);
+        return NULL;
+    }
+    // The card's views
+    card_label(card, o->label, sizeof o->label);
+    object_set_label(self, o->label);
+    o->fb_node = (display_fb_node_t){.owner = card, .resolve = nubus_fb_resolve, .base = nubus_fb_base};
+    o->fb = object_attach_new(self, &display_fb_class, &o->fb_node, "framebuffer", "Framebuffer", 10);
+    object_attach_new(self, &nubus_declrom_class, card, "declrom", "Declaration ROM", 20);
+    object_attach_new(self, &nubus_clut_class, card, "clut", "CLUT", 30);
+    object_attach_new(self, &nubus_mode_class, card, "mode", "Mode", 40);
+    // The views its kind declares -- never found by identity tests
+    card_views_attach(self, kind->views, card);
+    return o;
+}
+
+static void card_destroy(void *state, config_t *cfg) {
+    nubus_card_obj_t *o = state;
+    nubus_card_t *card = &o->card;
+    card_slot_delete_views(o->node);
+    if (card->ops && card->ops->teardown)
+        card->ops->teardown(card, cfg);
+    free(card->declrom);
+    free(card->rom_path);
+    free(card->rom_chip);
+    free(o);
+}
+
+// A card's entry: its seat
+static const param_field_t nubus_card_fields[] = {
+    PARAM_FIELD(nubus_card_params_t, seat.slot, PARAM_INT, "seat_slot"),
+    PARAM_FIELD(nubus_card_params_t, seat.card, PARAM_STR, "seat_card"),
+    PARAM_FIELD(nubus_card_params_t, seat.video_mode, PARAM_STR, "seat_video_mode"),
+    PARAM_FIELD(nubus_card_params_t, seat.rom, PARAM_STR, "seat_rom"),
+    PARAM_FIELD(nubus_card_params_t, seat.monitor, PARAM_STR, "seat_monitor"),
+    PARAM_FIELD(nubus_card_params_t, seat.sense, PARAM_UINT, "seat_sense"),
+    PARAM_FIELD(nubus_card_params_t, seat.connected, PARAM_BOOL, "seat_connected"),
+};
+static const object_build_ops_t nubus_card_build = {.fields = nubus_card_fields,
+                                                    .n_fields = sizeof nubus_card_fields / sizeof nubus_card_fields[0],
+                                                    .construct = card_construct,
+                                                    .destroy = card_destroy};
+
+// The class every card's is named after (card_slot_class_named).
+static const class_desc_t nubus_card_class = {.name = "nubus_card",
+                                              .members = card_members,
+                                              .n_members = sizeof(card_members) / sizeof(card_members[0]),
+                                              .life = &nubus_card_life,
+                                              .build = &nubus_card_build,
+                                              .params_size = sizeof(nubus_card_params_t)};
 
 // --- slot node ----------------------------------------------------------------
 //
-// One per declared slot (card_slots.h): its number, whether it is empty, and
-// the card child when it is not.
+// One per slot that takes a card: its number, whether it is empty, and the
+// card child when it is not.
 
 static const member_t slot_members[] = {
     {.kind = MK_ATTR,
@@ -288,104 +405,163 @@ static const member_t slot_members[] = {
      .doc = "True when no card is seated in the slot (it then has no `card` child)",
      .attr = {.type = VK_BOOL, .get = card_slot_attr_empty}                                 },
 };
+
+// What the machine-wide questions ask of a slot (card_slots.h).
+static display_t *slot_display(card_slot_t *s) {
+    nubus_card_t *card = s->card;
+    return card->ops && card->ops->display ? card->ops->display(card) : NULL;
+}
+
+// The declaration ROM file the card runs (bytes, size, the file it came
+// from), for the checkpoint to carry; false for a generated ROM.
+static bool slot_rom(const card_slot_t *s, const uint8_t **data, size_t *size, const char **path) {
+    const nubus_card_t *card = s->card;
+    if (!card->rom_chip || !card->rom_chip_size)
+        return false; // a generated ROM the build makes again
+    *data = card->rom_chip;
+    *size = card->rom_chip_size;
+    *path = card->rom_path;
+    return true;
+}
+
+// A power cycle: the card's power_on hook, or the default -- a card with
+// VRAM comes up as a cold one does (power-on registers, VRAM lost, the
+// raster black) rather than showing the last session's picture until its
+// ROM redraws.
+static void slot_power_cycle(card_slot_t *s) {
+    nubus_card_t *card = s->card;
+    config_t *cfg = card->cfg;
+    if (!card->ops)
+        return;
+    if (card->ops->power_on) {
+        card->ops->power_on(card, cfg);
+        return;
+    }
+    uint8_t *vram = NULL;
+    size_t size = card->ops->vram ? card->ops->vram(card, &vram) : 0;
+    if (!size || !vram)
+        return; // nothing the power held
+    // Registers first: the blank below paints the power-on raster
+    if (card->ops->reset)
+        card->ops->reset(card, cfg);
+    memset(vram, 0, size);
+    if (card->ops->display)
+        display_blank_raster(card->ops->display(card));
+}
+
+static const card_slot_ops_t nubus_slot_ops = {
+    .display = slot_display,
+    .rom = slot_rom,
+    .power_cycle = slot_power_cycle,
+};
+
+// The card the slot's plan seats, as its `card` child.
+static void slot_children(const void *params, struct object_emit *e) {
+    const nubus_slot_params_t *p = params;
+    const nubus_card_kind_t *kind = p->plan.kind;
+    if (!kind)
+        return;
+    nubus_card_params_t card = {.kind = kind, .decl = p->plan.decl, .seat = p->plan.seat, .rom = p->rom};
+    object_emit_child(
+        e, "card",
+        card_slot_class_named(&nubus_card_class, kind->class_name ? kind->class_name : kind->id, "display", NULL),
+        &card);
+}
+
+static void *slot_construct(struct object *self, const void *params, config_t *cfg) {
+    const nubus_slot_params_t *p = params;
+    const nubus_slot_decl_t *d = p->plan.decl;
+    nubus_slot_obj_t *s = calloc(1, sizeof *s);
+    if (!s)
+        return NULL;
+    s->decl = d;
+    s->cfg = cfg;
+    s->card = machine_built_child(cfg, self, "card");
+    s->rec = (card_slot_t){.number = d->slot,
+                           .described = true,
+                           .seat = p->plan.seat,
+                           .card = s->card ? &s->card->card : NULL,
+                           .node = self,
+                           .fb = s->card ? s->card->fb : NULL,
+                           .ops = &nubus_slot_ops};
+    // A restore's seat is a file the user supplied: it holds as a boot's
+    // entry would, bar the ROM file (the card's comes with the description)
+    if (p->definite && !nubus_slot_seat_valid(cfg->machine->nubus_slots, cfg->machine->id, &s->rec.seat)) {
+        free(s);
+        machine_build_fail("a checkpoint's NuBus slot does not hold");
+        return NULL;
+    }
+    object_set_label(self, d->label ? d->label : "Slot");
+    object_set_order(self, d->slot);
+    card_slot_register(cfg, &s->rec);
+    return s;
+}
+
+static void slot_destroy(void *state, config_t *cfg) {
+    nubus_slot_obj_t *s = state;
+    card_slot_unregister(cfg, &s->rec);
+    free(s);
+}
+
+// A slot's entry: what it seats
+static const param_field_t nubus_slot_fields[] = {
+    PARAM_FIELD(nubus_slot_params_t, plan.seat.card, PARAM_STR, "seat_card"),
+    PARAM_FIELD(nubus_slot_params_t, plan.seat.empty, PARAM_BOOL, "seat_empty"),
+    PARAM_FIELD(nubus_slot_params_t, definite, PARAM_BOOL, "definite"),
+};
+static const object_build_ops_t nubus_slot_build = {.fields = nubus_slot_fields,
+                                                    .n_fields = sizeof nubus_slot_fields / sizeof nubus_slot_fields[0],
+                                                    .children = slot_children,
+                                                    .construct = slot_construct,
+                                                    .destroy = slot_destroy};
+
 static const class_desc_t nubus_slot_class = {.name = "nubus_slot",
                                               .role = "nubus_slot",
+                                              .doc = "A NuBus slot, and the card in it",
                                               .members = slot_members,
-                                              .n_members = sizeof(slot_members) / sizeof(slot_members[0])};
+                                              .n_members = sizeof(slot_members) / sizeof(slot_members[0]),
+                                              .build = &nubus_slot_build,
+                                              .params_size = sizeof(nubus_slot_params_t)};
 
-// `machine.nubus.slot` -- the slot collection: a container (attached under
-// `machine.nubus` by the install hook below) whose entries are the declared
-// slots.
-static const collection_desc_t nubus_slots = {
-    .entry = &nubus_slot_class,
-    .by_index = {.get = card_slots_entry, .slots = NUBUS_OBJ_LAST + 1},
-    .name = "nubus_slots",
-    .doc = "NuBus slots, by slot number",
-    .entries_doc = "Declared NuBus slots ($9..$E), populated or empty; index by slot number, e.g. "
-                   "slot[9].card.framebuffer",
-};
-
-// `machine.nubus` itself carries no members of its own: its `slot` child is
-// the container above.
-static const class_desc_t nubus_class = {
-    .name = "nubus",
-    .doc = "The NuBus expansion bus: slots and their cards",
-    .members = NULL,
-    .n_members = 0,
-};
-
-// `machine.nubus` and its slot collection, on a machine with that bus.
-// The node that decodes slot space, as the board said (machine_profile.h).
-static struct object *nubus_slot_holder(struct config *cfg, int bus) {
-    return machine_slot_holder(cfg, MACHINE_SLOTS_NUBUS, bus);
-}
-
-static void nubus_root_install(struct config *cfg) {
-    card_slots_install(&g_slots, cfg, cfg && cfg->nubus);
-}
-
-// === Object-tree build / teardown ===========================================
-
-void nubus_objects_build(nubus_bus_t *bus) {
-    nubus_objects_teardown(); // idempotent — drop any prior trees first
-    if (!bus)
-        return;
-    root_register_install(nubus_root_install, NULL); // idempotent
-    card_slots_begin(&g_slots, bus);
-    for (int i = NUBUS_OBJ_FIRST; i <= NUBUS_OBJ_LAST; i++) {
-        const nubus_slot_decl_t *decl = nubus_slot_decl_get(bus, i);
-        if (!decl || (decl->kind != NUBUS_SLOT_SOCKET && decl->kind != NUBUS_SLOT_BUILTIN))
-            continue; // a node exists for every slot that takes a card
-        nubus_slot_nodes_t *n = &g_slot_nodes[i];
-        n->rec.number = i;
-        n->slot = card_slot_open(&g_slots, &n->rec, decl->label);
-        nubus_card_t *card = nubus_card(bus, i);
-        if (!n->slot || !card)
-            continue; // empty: the slot node only
-
-        // The label is the node's own: object_set_label borrows the string
-        card_label(card, n->card_label, sizeof n->card_label);
-        const nubus_card_kind_t *seated = nubus_seated_kind(bus, i);
-        const char *cls = seated ? (seated->class_name ? seated->class_name : seated->id) : NULL;
-        n->card = card_slot_seat(n->slot, &n->rec, card_slot_class_named(&nubus_card_class, cls, "display"), card,
-                                 n->card_label);
-        if (n->card) {
-            n->fb_node = (display_fb_node_t){.owner = card, .resolve = nubus_fb_resolve, .base = nubus_fb_base};
-            n->fb = object_attach_new(n->card, &display_fb_class, &n->fb_node, "framebuffer", "Framebuffer", 10);
-            n->declrom = object_attach_new(n->card, &nubus_declrom_class, card, "declrom", "Declaration ROM", 20);
-            n->clut = object_attach_new(n->card, &nubus_clut_class, card, "clut", "CLUT", 30);
-            n->mode = object_attach_new(n->card, &nubus_mode_class, card, "mode", "Mode", 40);
-            // Card-specific children, through the KIND that seated this slot.
-            // This file never tests a card's identity -- the accelerator nodes
-            // that used to live here behind is_card() belong to the cards,
-            // the same way pci_class.c has always done it.
-            const nubus_card_kind_t *kind = nubus_seated_kind(bus, i);
-            if (kind && kind->attach_objects)
-                kind->attach_objects(card, n->card);
-        }
+void nubus_emit_slots(struct object_emit *e, const char *place, const nubus_slot_decl_t *slots,
+                      const machine_slots_t *o) {
+    nubus_slot_plan_t plan[NUBUS_OBJ_SLOTS];
+    int n = nubus_plan_slots(slots, o, plan, NUBUS_OBJ_SLOTS);
+    for (int i = 0; i < n; i++) {
+        int slot = plan[i].decl->slot;
+        nubus_slot_params_t sp = {.plan = plan[i], .rom = o->slot_rom[slot], .definite = o->slots_definite};
+        object_emit_entry_at(e, place, "slot", slot, &nubus_slot_class, NULL, 0, &sp);
     }
 }
 
-void nubus_objects_teardown(void) {
-    card_slots_clear(&g_slots); // frees each slot + attached subtree
-    memset(g_slot_nodes, 0, sizeof(g_slot_nodes));
+// --- the nubus node -------------------------------------------------------------
+//
+// `machine.nubus`, where the board's glue decodes slot space: its slots are
+// its entries, and it claims their space (nubus_decode_claim).
+
+static void nubus_children(const void *params, struct object_emit *e) {
+    const nubus_params_t *p = params;
+    nubus_emit_slots(e, NULL, p->slots, p->opts);
 }
 
-void nubus_objects_teardown_owned(nubus_bus_t *bus) {
-    // Only when the trees describe THIS bus (card_slots_owned_by)
-    if (card_slots_owned_by(&g_slots, bus))
-        nubus_objects_teardown();
+static void *nubus_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    object_set_label(self, "NuBus");
+    object_set_order(self, OBJ_ORDER_NUBUS);
+    return nubus_decode_claim(cfg);
 }
 
-struct object *nubus_active_framebuffer_object(void) {
-    nubus_bus_t *bus = (nubus_bus_t *)g_slots.owner;
-    if (!bus)
-        return NULL;
-    nubus_card_t *card = nubus_connected_display_card(bus);
-    if (!card)
-        return NULL;
-    for (int i = 0; i < NUBUS_OBJ_SLOTS; i++)
-        if (g_slot_nodes[i].card && nubus_card(bus, i) == card)
-            return g_slot_nodes[i].fb;
-    return NULL;
+static void nubus_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    nubus_decode_free(state);
 }
+
+static const object_build_ops_t nubus_build = {
+    .children = nubus_children, .construct = nubus_construct, .destroy = nubus_destroy};
+
+const class_desc_t nubus_class = {
+    .name = "nubus",
+    .doc = "The NuBus expansion bus: slots and their cards",
+    .build = &nubus_build,
+    .params_size = sizeof(nubus_params_t),
+};

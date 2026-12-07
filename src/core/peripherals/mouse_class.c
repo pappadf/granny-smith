@@ -2,13 +2,14 @@
 // Copyright (c) pappadf
 
 // mouse_class.c
-// The `mouse` object-model class: a process-singleton facade whose methods
-// forward to the current machine's input substrate (Mac Toolbox cursor,
-// Lisa COPS).  It holds no mouse_t -- the Plus quadrature model itself is
-// in mouse.c.
+// The `mouse` object-model class: the host mouse of one machine, a child of
+// its `machine.input` node (data: the machine's host_input_t).  Its methods
+// inject through the machine's input path (Mac Toolbox cursor, Lisa
+// COPS).  It holds no mouse_t -- the Plus quadrature model itself is in
+// mouse.c.
 
-#include "adb.h"
 #include "debug_mac.h"
+#include "host_input.h"
 #include "mouse.h"
 #include "object.h"
 #include "system.h"
@@ -20,12 +21,11 @@
 // === Object-model class descriptor =========================================
 //
 // `mouse`. Methods move(x, y), click(down), trace(enabled).  Each acts on the
-// current machine's input (cfg->host_input) and answers "no machine" when
-// none is booted.
+// machine whose input node it is.
 
 // Mode-string → mouse_route_t for debug_mac_*_mode().
 // The single mode parser, declared in mouse.h and also used by the machine
-// side (mac_host_io.c).  See the header for the mapping.
+// side (system.c).  See the header for the mapping.
 mouse_route_t input_mouse_mode_parse(const char *mode) {
     if (!mode || !*mode || strcmp(mode, "default") == 0)
         return MOUSE_ROUTE_DEFAULT;
@@ -52,7 +52,7 @@ static DEF_METHOD(mouse_method_move) {
         return val_err("mouse.move: no machine");
     int64_t x = argv[0].i;
     int64_t y = argv[1].i;
-    // The substrate takes int: reject rather than truncate (0x100000004 would
+    // The machine takes int: reject rather than truncate (0x100000004 would
     // otherwise move 4 pixels).  1e6 is far beyond any screen or useful delta.
     if (x < -MOUSE_MOVE_ARG_MAX || x > MOUSE_MOVE_ARG_MAX || y < -MOUSE_MOVE_ARG_MAX || y > MOUSE_MOVE_ARG_MAX)
         return val_err("mouse.move: x/y out of range");
@@ -60,7 +60,7 @@ static DEF_METHOD(mouse_method_move) {
     // Validate the cursor mode up front so a bad mode gives a clear error.
     if ((argc >= 3) && mouse_mode_route(&argv[2]) == MOUSE_ROUTE_INVALID)
         return val_err("mouse.move: mode must be one of \"default\"/\"relative\"/\"global\"/\"hw\"/\"aux\"");
-    // Inject through the machine substrate: Mac Toolbox cursor / Lisa COPS —
+    // Inject through the machine: Mac Toolbox cursor / Lisa COPS —
     // one uniform path.
     if (system_input_mouse_move((int)x, (int)y, modestr) < 0)
         return val_err("mouse.move: machine rejected request");
@@ -75,7 +75,7 @@ static DEF_METHOD(mouse_method_click) {
     // Validate the cursor mode up front so a bad mode gives a clear error.
     if ((argc >= 2) && mouse_mode_route(&argv[1]) == MOUSE_ROUTE_INVALID)
         return val_err("mouse.click: mode must be one of \"default\"/\"relative\"/\"global\"/\"hw\"/\"aux\"");
-    // Inject through the machine substrate (Mac Toolbox cursor / Lisa COPS).
+    // Inject through the machine (Mac Toolbox cursor / Lisa COPS).
     if (system_input_mouse_button(down, modestr) < 0)
         return val_err("mouse.click: machine rejected request");
     return val_none();
@@ -90,10 +90,7 @@ static DEF_GETTER(mouse_attr_pending) {
 }
 
 static DEF_METHOD(mouse_method_trace) {
-    config_t *cfg = system_config();
-    if (!cfg)
-        return val_err("mouse.trace: no machine");
-    debug_mac_set_trace_mouse(cfg->host_input, argv[0].b);
+    debug_mac_set_trace_mouse((host_input_t *)object_data(self), argv[0].b);
     return val_none();
 }
 
@@ -156,21 +153,11 @@ static const class_desc_t mouse_class = {
     .n_members = sizeof(mouse_members) / sizeof(mouse_members[0]),
 };
 
-// === Process-singleton lifecycle ============================================
+// === Per-machine node ========================================================
 //
-// `mouse` is a stateless facade: every method forwards to whatever machine
-// is current, so the node itself outlives machines.  Register once from
-// core_init (idempotent).
+// `machine.input.mouse`: its data is the machine's host input (host_input.c),
+// which builds it with the machine and destroys it with the `input` node.
 
-static struct object *s_mouse_object = NULL;
-
-void mouse_class_register(void) {
-    if (s_mouse_object)
-        return;
-    s_mouse_object = object_new(&mouse_class, NULL, "mouse");
-    if (s_mouse_object) {
-        object_set_label(s_mouse_object, "Mouse");
-        object_set_order(s_mouse_object, 20);
-        object_attach(adb_bus_object(), s_mouse_object);
-    }
+struct object *host_mouse_attach(struct object *input, host_input_t *hi) {
+    return object_attach_new(input, &mouse_class, hi, "mouse", "Mouse", 20);
 }

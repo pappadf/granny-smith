@@ -144,8 +144,7 @@ static void mesh_update_irq(mesh_t *m) {
     line_set(&m->irq, (m->interrupt & m->intr_mask) != 0);
     // The interrupt bits are also the channel-10 DBDMA s-bits
     // (mesh_dbdma_s_bits): a channel held by a WAIT on them re-evaluates.
-    if (m->dbdma_status_kick)
-        m->dbdma_status_kick(m->dbdma_ctx);
+    pulse_fire(&m->dbdma_status_kick, 0);
 }
 
 // Channel-10 DBDMA device status (s7..s0): s7 = no error, s6 = no
@@ -216,6 +215,9 @@ static void mesh_select_timed_out(void *ctx) {
     m->connected = 0;
     raise_exception(m, EXC_SELTO);
 }
+
+// The class operation the bus calls when its select_timeout event fires.
+static const scsi_controller_ops_t mesh_controller_ops = {.select_timed_out = mesh_select_timed_out};
 
 // The ring is byte_fifo.h's; only the ends are MESH's.  Unlike the 53C96 --
 // whose overflow and empty-read are both spelled out in the NCR manual -- what
@@ -398,9 +400,9 @@ static void mesh_pump_event(void *source, uint64_t data);
 // Armed when a DMA sequence command starts; it stops itself when the
 // transfer ends, exactly like av_scsi_pump_arm's cadence rule.
 static void mesh_pump_arm(mesh_t *m) {
-    if (!m->sched || has_event(m->sched, &mesh_pump_event))
+    if (!m->sched || has_event(m->sched, m->ev_dma_pump))
         return; // already pumping: leave its cadence where it is
-    scheduler_new_cpu_event(m->sched, &mesh_pump_event, m, 0, 0, (uint64_t)MESH_DMA_PUMP_NS);
+    scheduler_new_cpu_event(m->sched, m->ev_dma_pump, 0, 0, (uint64_t)MESH_DMA_PUMP_NS);
 }
 
 static void mesh_pump_event(void *source, uint64_t data) {
@@ -408,10 +410,9 @@ static void mesh_pump_event(void *source, uint64_t data) {
     mesh_t *m = (mesh_t *)source;
     if (!m->active_dma || m->remaining == 0)
         return; // transfer finished: the pump stops with it
-    if (m->dbdma_kick)
-        m->dbdma_kick(m->dbdma_ctx);
+    pulse_fire(&m->dbdma_kick, 0);
     if (m->active_dma && m->remaining > 0)
-        scheduler_new_cpu_event(m->sched, &mesh_pump_event, m, 0, 0, (uint64_t)MESH_DMA_PUMP_NS);
+        scheduler_new_cpu_event(m->sched, m->ev_dma_pump, 0, 0, (uint64_t)MESH_DMA_PUMP_NS);
 }
 
 int mesh_port_in(void *ctx, uint8_t *buf, int len) {
@@ -537,7 +538,7 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
             // NOT inside this register write -- see mesh_select_timed_out.
             LOG(2, "select %d: nobody answered, waiting out the period", target);
             m->connected = 0;
-            scsi_bus_arm_select_timeout(m->bus, mesh_select_timeout_ns(m), mesh_select_timed_out, m);
+            scsi_bus_arm_select_timeout(m->bus, mesh_select_timeout_ns(m));
             return;
         }
         // A target answered, so any wait from a previous attempt is moot.
@@ -575,15 +576,14 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
             // Data flows through the channel-10 port; wake a program
             // that stalled waiting for the device to arm, then keep it
             // moving at the bus's pace.
-            if (m->dbdma_kick)
-                m->dbdma_kick(m->dbdma_ctx);
+            pulse_fire(&m->dbdma_kick, 0);
             mesh_pump_arm(m);
         } else {
             pump_out(m); // consume whatever is already in the FIFO
             // A DMA-mode message-out/command takes its bytes from channel
             // 10 (mesh_port_out): wake an OUTPUT already waiting on us.
-            if (dma && m->active && m->dbdma_kick)
-                m->dbdma_kick(m->dbdma_ctx);
+            if (dma && m->active)
+                pulse_fire(&m->dbdma_kick, 0);
         }
         return;
 
@@ -600,8 +600,7 @@ static void do_sequence(mesh_t *m, uint8_t value, uint32_t count) {
         if (dma) {
             // Data flows through the channel-10 port; the machine owns the
             // engine, so ask it to run, then keep it moving at the bus's pace.
-            if (m->dbdma_kick)
-                m->dbdma_kick(m->dbdma_ctx);
+            pulse_fire(&m->dbdma_kick, 0);
             mesh_pump_arm(m);
         } else {
             pump_in(m);
@@ -1032,7 +1031,7 @@ mesh_t *mesh_init(struct scheduler *sched) {
         return NULL;
     m->sched = sched;
     if (sched)
-        scheduler_new_event_type(sched, "mesh", m, "dma_pump", &mesh_pump_event);
+        m->ev_dma_pump = scheduler_new_event_type(sched, m, "dma_pump", &mesh_pump_event);
     return m;
 }
 
@@ -1054,7 +1053,7 @@ void mesh_delete(mesh_t *m) {
     // (remove_event, not scheduler_forget_source: that primitive drops the
     // event-TYPE registration too and is for destructors of the whole
     // scheduler -- scheduler.h, DESTRUCTORS ONLY.)
-    remove_event(m->sched, &mesh_pump_event, m);
+    remove_event(m->sched, m->ev_dma_pump);
     free(m);
 }
 
@@ -1065,23 +1064,20 @@ void mesh_checkpoint(mesh_t *m, checkpoint_t *cp) {
 }
 
 void mesh_attach_bus(mesh_t *m, struct scsi *bus) {
-    if (m)
-        m->bus = bus;
+    if (!m)
+        return;
+    m->bus = bus;
+    scsi_set_controller(bus, m, &mesh_controller_ops); // the bus's parent
 }
 
 line_t *mesh_irq_line(mesh_t *m) {
     return m ? &m->irq : NULL;
 }
 
-void mesh_set_dbdma_kick(mesh_t *m, mesh_dbdma_kick_cb cb, void *ctx) {
-    if (!m)
-        return;
-    m->dbdma_kick = cb;
-    m->dbdma_ctx = ctx;
+pulse_t *mesh_dbdma_kick(mesh_t *m) {
+    return &m->dbdma_kick;
 }
 
-void mesh_set_dbdma_status_kick(mesh_t *m, mesh_dbdma_kick_cb cb) {
-    if (!m)
-        return;
-    m->dbdma_status_kick = cb;
+pulse_t *mesh_dbdma_status_kick(mesh_t *m) {
+    return &m->dbdma_status_kick;
 }

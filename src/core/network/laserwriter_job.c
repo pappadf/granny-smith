@@ -96,7 +96,6 @@ typedef struct {
     size_t ack_fill;
     bool ack_seen; // this job's replies carried it
     uint32_t printer_counter; // the last printer id handed out; ids never repeat
-    atalk_timer_t poll_timer; // drains the transport while an answer is owed
 } laserwriter_state_t;
 
 static laserwriter_state_t g_lw;
@@ -125,12 +124,12 @@ static void lw_notify(laserwriter_event_t event, const char *detail) {
 // Arms the transport poll tick for one period; re-armed from the tick
 // while a request is outstanding.
 static void lw_poll_arm(void) {
-    atalk_timer_arm(&g_lw.poll_timer, 0, LASERWRITER_POLL_NS);
+    atalk_timer_arm(atalk_plugged_timer(ATALK_PEER_LW_POLL), 0, LASERWRITER_POLL_NS);
 }
 
 // Cancels the poll tick.
 static void lw_poll_disarm(void) {
-    atalk_timer_cancel_all(&g_lw.poll_timer);
+    atalk_timer_cancel_all(atalk_plugged_timer(ATALK_PEER_LW_POLL));
 }
 
 // The current printer's id, taking a new one when there is none (the
@@ -402,7 +401,7 @@ bool laserwriter_job_available(void) {
 }
 
 void laserwriter_job_register_timers(struct atalk_conn *conn) {
-    atalk_timer_init(conn, &g_lw.poll_timer, "laserwriter", "transport_poll", &lw_poll_cb);
+    atalk_timer_init(conn, atalk_peer_timer(conn, ATALK_PEER_LW_POLL), "laserwriter.transport_poll", &lw_poll_cb);
     laserwriter_transport_register_timers(conn);
 }
 

@@ -1,7 +1,7 @@
 # MEMC family — Centris 610/650, Quadra 610/650/800, LC 475/575, Quadra 605
 
 `src/machines/memc/memc.c` implements the five MEMC machines and the
-three MEMCjr machines as one substrate (`memc_substrate`) with a per-model
+three MEMCjr machines as one family (`memc_family`) with a per-model
 board descriptor (`memc_board_desc_t`, reached through
 `hw_profile_t.board`); `src/machines/memc/wombat.c` holds the MEMC
 descriptors and profiles, `src/machines/memc/memcjr.c` the MEMCjr ones,
@@ -38,13 +38,13 @@ on every member) and the VIA1 port-A straps PA6/PA4/PA2/PA1
 (`memc_board_desc_t.via1_id`). Both ROMs (`F1A6F343`, `F1ACAD13`) boot all
 five models; the BoxFlag column is what each derives.
 
-The substrate reuses the Quadra 700's pieces where the hardware is
+The family reuses the Quadra 700's pieces where the hardware is
 software-compatible, through the MCU family's shared 040 Quadra block
 (`mcu/quadra040.c`, [../mcu/mcu.md](../mcu/mcu.md) "Shared 040 Quadra
-block"): `memc_state_t` opens with a `quadra040_t`, and the init prefix
-and suffix, the device builders, island bind and mappings, `/RESET`,
-teardown, IRQ wiring, the SONIC / MAC PROM / Kiwi handler rows and the
-monitor table are that file's. The DAFB model (`mcu/dafb.c`) serves the
+block"): the board object's state, `memc_board_state_t`, opens with a
+`quadra040_t`, and the shared children, the board's construct and the
+family connect's share, the video mapping, `/RESET`, IRQ wiring, the
+SONIC / MAC PROM / Kiwi island rows and the monitor table are that file's. The DAFB model (`mcu/dafb.c`) serves the
 built-in video, with `quadra040_video_t.ac842a` and `.antelope` making it
 the Wombat DAFB plus the Antelope CLUT/DAC (PCBR1's mfg/rev nibble reads
 non-zero); the Kiwi is a `yancc_t` (`mcu/yancc.c`) logging as "Kiwi". The
@@ -114,7 +114,7 @@ MEMCjr and PrimeTime timing. A MEMCjr board differs from a MEMC one in:
 | Type / function | File | Purpose |
 |---|---|---|
 | `memc_board_desc_t` | `memc.h` | per-model data: chip, board features, identity straps, soldered RAM, sockets, VRAM |
-| `memc_state_t` | `memc.h` | the shared `quadra040_t` first, then the register files, IOSB, Cuda, CPU-ID page |
+| `memc_board_state_t` | `memc.h` | `machine.board`'s state: the shared `quadra040_t` first, then the register files, the CPU-ID page, the video latch, and the board's pointers to the IOSB and Cuda |
 | `memc_chip_ops_t` | `memc.c` | what the MEMC and the MEMCjr do differently |
 | `memc_ram_banks` | `memc.c` | decomposes a RAM total into the chip's banks |
 | `memc_map_ram` | `memc.c` | applies the bank registers to the page table (`m68k_board_map_banks`) |

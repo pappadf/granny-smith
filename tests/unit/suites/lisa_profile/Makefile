@@ -11,7 +11,6 @@ TEST_HARNESS := isolated
 EXTRA_SRCS   := ../../../../src/machines/lisa/lisa_profile.c \
                 ../../../../src/core/storage/image.c \
                 ../../../../src/core/storage/image_kind.c \
-                ../../../../src/core/storage/image_ref.c \
                 ../../../../src/core/platform_hooks.c \
                 ../../../../src/core/storage/image_wrap_sniff.c \
                 ../../../../src/core/storage/image_iso9660.c \

@@ -128,7 +128,7 @@ static void awacs_arm(davbus_host_t *h) {
         return;
     w->tick_armed = 1;
     uint64_t ns = (uint64_t)AWACS_GRANT_FRAMES * 1000000000ull / awacs_rate(w);
-    scheduler_new_cpu_event(h->sched, awacs_tick_event, h, 0, 0, ns);
+    scheduler_new_cpu_event(h->sched, h->ev_tick, 0, 0, ns);
 }
 
 // The channel-8 port: accept up to the granted frame credit.  A short
@@ -385,7 +385,7 @@ static uint64_t davbus_snd_overruns(void *ctx) {
 // ============================================================
 
 void davbus_register_events(davbus_host_t *h) {
-    scheduler_new_event_type(h->sched, "awacs", h, "tick", awacs_tick_event);
+    h->ev_tick = scheduler_new_event_type(h->sched, h, "tick", awacs_tick_event);
 }
 
 void davbus_reset(davbus_host_t *h) {
@@ -405,6 +405,16 @@ void davbus_reset(davbus_host_t *h) {
     w->tick_cycles = scheduler_cpu_cycles(h->sched);
 }
 
+void davbus_connect(davbus_host_t *h) {
+    // The output channel's device port (replaces nothing: attached at build).
+    dbdma_port_t port = {.out = awacs_port_out, .ctx = h};
+    *dbdma_chan_port(h->dbdma, h->out_chan) = port;
+    if (h->input) {
+        dbdma_port_t in = {.in = awacs_port_in, .ctx = h};
+        *dbdma_chan_port(h->dbdma, h->in_chan) = in;
+    }
+}
+
 void davbus_init(davbus_host_t *h) {
     h->stage = calloc(AWACS_CREDIT_CAP(44100) + 1, 2 * sizeof(int16_t));
     if (!h->stage)
@@ -417,14 +427,6 @@ void davbus_init(davbus_host_t *h) {
     // rate switch that invalidates golden matching.  Revisit when the
     // 68k chime first plays.
     audio_out_open(22050, 2);
-
-    // The output channel's device port (replaces nothing: attached at build).
-    dbdma_port_t port = {.out = awacs_port_out, .ctx = h};
-    dbdma_set_port(h->dbdma, h->out_chan, &port);
-    if (h->input) {
-        dbdma_port_t in = {.in = awacs_port_in, .ctx = h};
-        dbdma_set_port(h->dbdma, h->in_chan, &in);
-    }
 
     const sound_surface_t surface = {
         .sample_rate = davbus_snd_sample_rate,

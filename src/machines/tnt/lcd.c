@@ -71,10 +71,6 @@
 
 LOG_USE_CATEGORY_NAME("lcd");
 
-static inline tnt_lcd_t *lcd(config_t *cfg) {
-    return cfg && cfg->machine_context ? &tnt_st(cfg)->lcd : NULL;
-}
-
 // The HD44780's 4x20 DDRAM map: line 0 at $00, line 1 at $40, line 2 at
 // $14, line 3 at $54.  Returns the DDRAM base of a display line.
 static const uint8_t lcd_line_base[ANS_LCD_LINES] = {0x00u, 0x40u, 0x14u, 0x54u};
@@ -83,10 +79,7 @@ static const uint8_t lcd_line_base[ANS_LCD_LINES] = {0x00u, 0x40u, 0x14u, 0x54u}
 // Command decode
 // ============================================================
 // The HD44780 command set is a priority encoding on the highest set bit.
-static void lcd_command(config_t *cfg, uint8_t cmd) {
-    tnt_lcd_t *l = lcd(cfg);
-    if (!l)
-        return;
+static void lcd_command(tnt_lcd_t *l, uint8_t cmd) {
     l->commands++;
     l->last_cmd = cmd;
     if (cmd & 0x80u) { // Set DDRAM address
@@ -121,10 +114,7 @@ static void lcd_command(config_t *cfg, uint8_t cmd) {
 // A character write lands at the address counter, which then steps.  CGRAM
 // writes are accepted and discarded — no custom glyph the ROM defines could
 // change what a text assertion reads.
-static void lcd_data(config_t *cfg, uint8_t ch) {
-    tnt_lcd_t *l = lcd(cfg);
-    if (!l)
-        return;
+static void lcd_data(tnt_lcd_t *l, uint8_t ch) {
     l->writes++;
     if (!l->cgram)
         l->ddram[l->addr & (ANS_LCD_DDRAM - 1u)] = ch;
@@ -135,33 +125,33 @@ static void lcd_data(config_t *cfg, uint8_t ch) {
 // Register interface (GBUS device 3)
 // ============================================================
 
-void tnt_lcd_write8(config_t *cfg, uint32_t offset, uint8_t value) {
+void tnt_lcd_write8(tnt_lcd_t *l, uint32_t offset, uint8_t value) {
     switch (offset & 0x30u) {
     case ANS_LCD_CMD:
-        lcd_command(cfg, value);
+        lcd_command(l, value);
         return;
     case ANS_LCD_DATA:
-        lcd_data(cfg, value);
+        lcd_data(l, value);
         return;
     case ANS_LCD_TBEN:
         // The register is a halfword; the guest may reach it a byte at a
         // time, so merge into the shadow rather than replacing it.
-        tnt_gbus_tben_write(cfg, (uint16_t)((tnt_gbus_tben_read(cfg) & (offset & 1u ? 0xFF00u : 0x00FFu)) |
-                                            ((uint16_t)value << (offset & 1u ? 0 : 8))));
+        tnt_gbus_tben_write(l->gbus, (uint16_t)((tnt_gbus_tben_read(l->gbus) & (offset & 1u ? 0xFF00u : 0x00FFu)) |
+                                                ((uint16_t)value << (offset & 1u ? 0 : 8))));
         return;
     default: // ANS_LCD_MISC
-        tnt_gbus_misc_write(cfg, (uint16_t)((tnt_gbus_misc_read(cfg) & (offset & 1u ? 0xFF00u : 0x00FFu)) |
-                                            ((uint16_t)value << (offset & 1u ? 0 : 8))));
+        tnt_gbus_misc_write(l->gbus, (uint16_t)((tnt_gbus_misc_read(l->gbus) & (offset & 1u ? 0xFF00u : 0x00FFu)) |
+                                                ((uint16_t)value << (offset & 1u ? 0 : 8))));
         return;
     }
 }
 
-uint8_t tnt_lcd_read8(config_t *cfg, uint32_t offset) {
+uint8_t tnt_lcd_read8(tnt_lcd_t *l, uint32_t offset) {
     switch (offset & 0x30u) {
     case ANS_LCD_TBEN:
-        return (uint8_t)(tnt_gbus_tben_read(cfg) >> (offset & 1u ? 0 : 8));
+        return (uint8_t)(tnt_gbus_tben_read(l->gbus) >> (offset & 1u ? 0 : 8));
     case ANS_LCD_MISC:
-        return (uint8_t)(tnt_gbus_misc_read(cfg) >> (offset & 1u ? 0 : 8));
+        return (uint8_t)(tnt_gbus_misc_read(l->gbus) >> (offset & 1u ? 0 : 8));
     default:
         // WRITE ONLY (§4.2.3).  Expecting readback would invent state the
         // hardware does not have, so this reads zero and says so.
@@ -174,12 +164,11 @@ uint8_t tnt_lcd_read8(config_t *cfg, uint32_t offset) {
 // Text extraction
 // ============================================================
 
-void tnt_lcd_line(config_t *cfg, int line, char *out, size_t out_size) {
+void tnt_lcd_line(const tnt_lcd_t *l, int line, char *out, size_t out_size) {
     if (!out || out_size == 0)
         return;
     out[0] = '\0';
-    tnt_lcd_t *l = lcd(cfg);
-    if (!l || line < 0 || line >= ANS_LCD_LINES)
+    if (line < 0 || line >= ANS_LCD_LINES)
         return;
     size_t n = ANS_LCD_COLS;
     if (n > out_size - 1)
@@ -204,13 +193,13 @@ void tnt_lcd_line(config_t *cfg, int line, char *out, size_t out_size) {
 // would, without four child objects to own and tear down.
 
 static DEF_GETTER(lcd_attr_text) {
-    config_t *cfg = (config_t *)object_data(self);
+    const tnt_lcd_t *l = object_data(self);
     char buf[ANS_LCD_LINES * (ANS_LCD_COLS + 1) + 1];
     size_t used = 0;
     buf[0] = '\0';
     for (int i = 0; i < ANS_LCD_LINES; i++) {
         char line[ANS_LCD_COLS + 1];
-        tnt_lcd_line(cfg, i, line, sizeof(line));
+        tnt_lcd_line(l, i, line, sizeof(line));
         int n = snprintf(buf + used, sizeof(buf) - used, "%s%s", i ? "\n" : "", line);
         if (n > 0)
             used += (size_t)n;
@@ -219,27 +208,27 @@ static DEF_GETTER(lcd_attr_text) {
 }
 
 static DEF_GETTER(lcd_attr_cursor) {
-    tnt_lcd_t *l = lcd((config_t *)object_data(self));
+    tnt_lcd_t *l = ((tnt_lcd_t *)object_data(self));
     return val_uint(1, l ? l->addr : 0);
 }
 
 static DEF_GETTER(lcd_attr_writes) {
-    tnt_lcd_t *l = lcd((config_t *)object_data(self));
+    tnt_lcd_t *l = ((tnt_lcd_t *)object_data(self));
     return val_uint(4, l ? l->writes : 0);
 }
 
 static DEF_GETTER(lcd_attr_commands) {
-    tnt_lcd_t *l = lcd((config_t *)object_data(self));
+    tnt_lcd_t *l = ((tnt_lcd_t *)object_data(self));
     return val_uint(4, l ? l->commands : 0);
 }
 
 static DEF_GETTER(lcd_attr_on) {
-    tnt_lcd_t *l = lcd((config_t *)object_data(self));
+    tnt_lcd_t *l = ((tnt_lcd_t *)object_data(self));
     return val_bool(l && l->display_on);
 }
 
 static DEF_METHOD(lcd_method_line) {
-    config_t *cfg = (config_t *)object_data(self);
+    const tnt_lcd_t *l = object_data(self);
     if (argc < 1)
         return val_err("line: want a line number 0..%d", ANS_LCD_LINES - 1);
     bool ok = false;
@@ -247,7 +236,7 @@ static DEF_METHOD(lcd_method_line) {
     if (!ok || n < 0 || n >= ANS_LCD_LINES)
         return val_err("line: %lld is outside 0..%d", (long long)n, ANS_LCD_LINES - 1);
     char buf[ANS_LCD_COLS + 1];
-    tnt_lcd_line(cfg, (int)n, buf, sizeof(buf));
+    tnt_lcd_line(l, (int)n, buf, sizeof(buf));
     return val_str(buf);
 }
 
@@ -282,7 +271,36 @@ static const member_t tnt_lcd_members[] = {
      .method = {.args = lcd_line_args, .nargs = 1, .result = VK_STRING, .fn = lcd_method_line}},
 };
 
-static const class_desc_t tnt_lcd_class = {
+// The panel's block.
+static void lcd_life_save(void *obj, checkpoint_t *cp) {
+    system_write_checkpoint_data(cp, obj, TNT_LCD_SAVED);
+}
+static void lcd_life_load(void *obj, checkpoint_t *cp) {
+    system_read_checkpoint_data(cp, obj, TNT_LCD_SAVED);
+}
+static const object_life_t lcd_life = {.save = lcd_life_save, .load = lcd_life_load};
+// Built by the engine (machine_build.h): the panel, the node's data the
+// machine; the board powers it on (tnt_lcd_reset).
+static void *lcd_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    (void)cfg;
+    tnt_lcd_t *l = calloc(1, sizeof *l);
+    if (!l)
+        return NULL;
+    tnt_lcd_reset(l);
+    object_set_label(self, "Front Panel LCD");
+    object_set_order(self, OBJ_ORDER_LCD);
+    return l;
+}
+static void lcd_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
+}
+static const object_build_ops_t lcd_build = {.construct = lcd_build_construct, .destroy = lcd_build_destroy};
+
+const class_desc_t tnt_lcd_class = {
+    .build = &lcd_build,
+    .life = &lcd_life,
     .name = "ans_lcd",
     .doc = "The front-panel LCD of the Network Server: text and cursor",
     .members = tnt_lcd_members,
@@ -293,10 +311,7 @@ static const class_desc_t tnt_lcd_class = {
 // Lifecycle
 // ============================================================
 
-void tnt_lcd_reset(config_t *cfg) {
-    tnt_lcd_t *l = lcd(cfg);
-    if (!l)
-        return;
+void tnt_lcd_reset(tnt_lcd_t *l) {
     // Power-on: blank panel, display off, counter at home, incrementing.
     // POST's own init sequence sets all of this again; the state here is
     // what a panel that has never been written looks like.
@@ -308,17 +323,4 @@ void tnt_lcd_reset(config_t *cfg) {
     l->last_cmd = 0;
     l->writes = 0;
     l->commands = 0;
-}
-
-void tnt_lcd_init(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    tnt_lcd_reset(cfg);
-    st->lcd_object = object_attach_new(machine_object(), &tnt_lcd_class, cfg, "lcd", "Front Panel LCD", OBJ_ORDER_LCD);
-}
-
-void tnt_lcd_teardown(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    if (st && st->lcd_object) {
-        object_destroy(&st->lcd_object);
-    }
 }

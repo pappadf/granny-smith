@@ -190,7 +190,7 @@ real specimen · 5. Open questions · Appendix A (optional) · References.
 facts are cited from `reference/`, not restated.
 
 **Machine-family docs** (`internals/machines/`) come in three shapes — family
-substrate, machine leaf, chip model — see the existing pages under
+family, machine leaf, chip model — see the existing pages under
 [internals/machines/](internals/machines) for the pattern.
 
 **User guide** (`user/`): task-oriented, numbered steps over prose,

@@ -21,6 +21,7 @@ EXTRA_SRCS   := $(S)/job/seam.c \
                 $(S)/event/event.c \
                 $(S)/peripherals/scsi_cdrom.c \
                 $(S)/storage/image.c \
+                $(S)/storage/image_medium.c \
                 $(S)/storage/image_wrap_sniff.c \
                 $(S)/storage/image_apm.c \
                 $(S)/storage/image_scratch.c \
@@ -45,5 +46,4 @@ EXTRA_CFLAGS := $(SANITIZE)
 LDFLAGS += $(SANITIZE)
 
 # The drive-to-image checkpoint reference the media controllers write
-EXTRA_SRCS += ../../../../src/core/storage/image_ref.c
 include ../../common.mk

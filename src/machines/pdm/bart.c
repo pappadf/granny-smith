@@ -28,7 +28,7 @@
 // Everything else about a slot interrupt is AMIC's: each connector's /NMRQ
 // runs straight to an AMIC pin, and the Slot Manager reads the flags from
 // the pseudo-VIA2 slot bank (amic.c).  BART is not in that path — see
-// pdm_bart_slot_irq below, which routes through AMIC for exactly that
+// pdm_bart_slot_irq below, which forwards to AMIC for exactly that
 // reason.
 //
 // Register truth: the shipping 1994-03 ROM (NuBusReset, SlotBlockXferCtl),
@@ -39,10 +39,13 @@
 
 #include "pdm.h"
 
+#include "checkpoint.h"
 #include "log.h"
+#include "machine_build.h"
 #include "nubus.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CATEGORY_NAME("bart");
@@ -71,9 +74,9 @@ LOG_USE_CATEGORY_NAME("bart");
 // ============================================================
 // Fault windows
 // ============================================================
-// Address ranges BART claims but that no card answers.  Registered as
-// device regions so that a card's own regions, registered later by
-// nubus_init, take over the pages they occupy — what is left faults.
+// Address ranges BART decodes but that no card answers: level-0 claims, the
+// level beneath the slots' claims (nubus_decode_claim), so a card's regions
+// answer the pages they occupy and what is left faults.
 
 // One access, one fault — the width does not matter: the bridge times the
 // whole transaction out and reports it once.  The data the CPU never
@@ -140,18 +143,39 @@ static const memory_interface_t bart_fault_iface = {
     .peek_uint32 = bart_fault_peek32,
 };
 
-// Claim one address window for BART with nothing behind it: every access
-// that survives to here (no card region overlays the page) faults.
-static void bart_claim_empty(config_t *cfg, uint32_t base, uint32_t size, const char *what) {
-    pdm_state_t *st = pdm_st(cfg);
-    if (st->bart_window_count >= PDM_BART_WINDOWS) {
+// A window's page: the fault handlers, at the window's offset
+static void bart_window_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    pdm_bart_window_t *w = owner;
+    (void)page;
+    *rd = *wr =
+        (decode_side_t){.kind = DECODE_DEVICE, .dev = &bart_fault_iface, .dev_context = w, .base_addr = w->base};
+}
+
+// Claim one address window `w` with nothing behind it: every access that
+// reaches it (no card's region answers the page) faults.
+static void bart_claim_window(pdm_bart_window_t *w, memory_map_t *map, uint32_t base, uint32_t size, const char *what) {
+    w->base = base;
+    snprintf(w->what, sizeof(w->what), "%s", what);
+    memory_claim(
+        map, &(decode_claim_t){
+                 .owner = w, .base = base, .size = size, .level = 0, .resolve = bart_window_resolve, .name = w->what});
+}
+
+// One of BART's empty windows.
+static void bart_claim_empty(pdm_bart_t *b, memory_map_t *map, uint32_t base, uint32_t size, const char *what) {
+    if (b->window_count >= PDM_BART_WINDOWS) {
         LOG(0, "bart: window table full; $%08X+$%X (%s) left undecoded", base, size, what);
         return;
     }
-    pdm_bart_window_t *w = &st->bart_window[st->bart_window_count++];
-    w->base = base;
-    snprintf(w->what, sizeof(w->what), "%s", what);
-    memory_map_add(cfg->memory_map, base, size, w->what, &bart_fault_iface, w);
+    bart_claim_window(&b->window[b->window_count++], map, base, size, what);
+}
+
+// No BART on this board (a 6100 without the NuBus adapter): the presence
+// probe must fault.  `tst.b $F0000000` bus-errors, the ROM clears BARTExists,
+// and the machine boots with zero NuBus slots.  The slot windows stay
+// undecoded — with no bridge, nothing on the board claims them at all.
+void pdm_bart_claim_absent(pdm_bart_window_t *w, memory_map_t *map) {
+    bart_claim_window(w, map, PDM_BART_BASE, MEM_PAGE_SIZE, "BART absent");
 }
 
 // ============================================================
@@ -173,8 +197,7 @@ static int burst_slot_for_offset(uint32_t offset) {
 // A register read; above the register file the guest's read faults and an
 // inspection (`peek`) sees the floating bus.
 static uint8_t bart_reg_access(void *ctx, uint32_t offset, bool peek) {
-    config_t *cfg = (config_t *)ctx;
-    pdm_bart_t *b = &pdm_st(cfg)->bart;
+    pdm_bart_t *b = ctx;
     if (offset >= BART_REG_LIMIT) {
         // Beyond the register file the chip answers nothing (decode
         // granularity above $87 is unknown; keep the window minimal and
@@ -232,8 +255,7 @@ static uint16_t bart_reg_read16(void *ctx, uint32_t offset) {
 }
 
 static void bart_reg_write8(void *ctx, uint32_t offset, uint8_t value) {
-    config_t *cfg = (config_t *)ctx;
-    pdm_bart_t *b = &pdm_st(cfg)->bart;
+    pdm_bart_t *b = ctx;
     if (offset >= BART_REG_LIMIT) {
         LOG(4, "bart: write above the register file: $%08X = $%02X", PDM_BART_BASE + offset, value);
         memory_signal_bus_error(PDM_BART_BASE + offset, true);
@@ -257,8 +279,7 @@ static void bart_reg_write8(void *ctx, uint32_t offset, uint8_t value) {
             // the pin does.
             b->reset_pulses++;
             LOG(2, "bart: NuBus /RESET pulse (%u)", b->reset_pulses);
-            if (cfg->nubus)
-                nubus_reset(cfg->nubus);
+            nubus_reset_cards(b->machine);
         }
         break;
     case BART_REG_SLOW:
@@ -293,38 +314,22 @@ static void bart_reg_write32(void *ctx, uint32_t offset, uint32_t value) {
 // Wiring
 // ============================================================
 
-// Build the bridge's address decode.  Called from the family memory layout,
-// BEFORE nubus_init: every window is claimed empty here, and each card's
-// own regions then overlay the pages it answers.
-void pdm_bart_init(config_t *cfg) {
-    pdm_state_t *st = pdm_st(cfg);
-    memset(&st->bart, 0, sizeof(st->bart));
-    st->bart_window_count = 0;
-
-    st->bart_reg_interface.read_uint8 = bart_reg_read8;
-    st->bart_reg_interface.read_uint16 = bart_reg_read16;
-    st->bart_reg_interface.read_uint32 = bart_reg_read32;
-    st->bart_reg_interface.write_uint8 = bart_reg_write8;
-    st->bart_reg_interface.write_uint16 = bart_reg_write16;
-    st->bart_reg_interface.write_uint32 = bart_reg_write32;
-    st->bart_reg_interface.peek_uint8 = bart_reg_peek8; // wider peeks compose
-    st->bart_reg_interface.peek_uint16 = NULL;
-    st->bart_reg_interface.peek_uint32 = NULL;
-
-    const nubus_slot_decl_t *slots = cfg->machine->nubus_slots;
-    if (!slots) {
-        // No BART on this board (a 6100 without the NuBus adapter): the
-        // presence probe must fault.  `tst.b $F0000000` bus-errors, the ROM
-        // clears BARTExists, and the machine boots with zero NuBus slots.
-        // The slot windows stay undecoded — with no bridge, nothing on the
-        // board claims them at all.
-        bart_claim_empty(cfg, PDM_BART_BASE, MEM_PAGE_SIZE, "BART absent");
-        return;
-    }
+// Build the bridge's address decode: every window is claimed empty, beneath
+// the slots' claims, so each card's own regions answer the pages they occupy.
+static void bart_decode(pdm_bart_t *b, memory_map_t *map) {
+    b->reg_interface.read_uint8 = bart_reg_read8;
+    b->reg_interface.read_uint16 = bart_reg_read16;
+    b->reg_interface.read_uint32 = bart_reg_read32;
+    b->reg_interface.write_uint8 = bart_reg_write8;
+    b->reg_interface.write_uint16 = bart_reg_write16;
+    b->reg_interface.write_uint32 = bart_reg_write32;
+    b->reg_interface.peek_uint8 = bart_reg_peek8; // wider peeks compose
+    b->reg_interface.peek_uint16 = NULL;
+    b->reg_interface.peek_uint32 = NULL;
 
     // The register file.  Page granularity is ours, not the chip's; inside
     // the page the file answers $00..$87 and faults above it.
-    memory_map_add(cfg->memory_map, PDM_BART_BASE, MEM_PAGE_SIZE, "BART registers", &st->bart_reg_interface, cfg);
+    memory_map_add(map, PDM_BART_BASE, MEM_PAGE_SIZE, "BART registers", &b->reg_interface, b);
 
     // Standard slot space (16 MB per slot) and super slot space (256 MB per
     // slot) for every declared connector, named per slot so a fault log and
@@ -347,28 +352,76 @@ void pdm_bart_init(config_t *cfg) {
     // runs, and whose super slot space the PDS claims on the CPU bus.
     // The Workgroup Server 9150's fourth connector adds slot $A to both
     // windows (wgs9150.c).
-    for (uint32_t slot = pdm_board(cfg)->first_nubus_slot; slot <= PDM_LAST_NUBUS_SLOT; slot++) {
+    for (uint32_t slot = b->first_slot; slot <= PDM_LAST_NUBUS_SLOT; slot++) {
         char name[24];
         snprintf(name, sizeof(name), "NuBus slot $%X", slot);
-        bart_claim_empty(cfg, nubus_slot_base(slot), 0x01000000u, name);
+        bart_claim_empty(b, map, nubus_slot_base(slot), 0x01000000u, name);
         if (slot == PDM_LAST_NUBUS_SLOT)
             continue;
         snprintf(name, sizeof(name), "NuBus super slot $%X", slot);
-        bart_claim_empty(cfg, nubus_super_slot_base(slot), 0x10000000u, name);
+        bart_claim_empty(b, map, nubus_super_slot_base(slot), 0x10000000u, name);
     }
 }
 
 // Drive one slot's /NMRQ.  The line does not pass through BART at all: it
 // runs from the connector to an AMIC pin, and the Slot Manager reads it
-// from the pseudo-VIA2 slot bank.  This is the bus controller's entry point
-// (machine_substrate_t.nubus_slot_irq), so it lives with the bridge and
-// forwards to AMIC.
-void pdm_bart_slot_irq(config_t *cfg, int slot, bool active) {
+// from the pseudo-VIA2 slot bank.  The receiver of the bridge's slots' lines
+// (card_slots_connect_irq), so it lives with the bridge and forwards to AMIC.
+void pdm_bart_slot_irq(void *bart, int slot, bool active) {
+    pdm_bart_t *b = bart;
     // The 9150's FAT AMIC adds slot $A's line at bit 1 (wgs9150.c).
-    if (slot < pdm_board(cfg)->first_nubus_slot || slot > PDM_LAST_NUBUS_SLOT) {
+    if (slot < b->first_slot || slot > PDM_LAST_NUBUS_SLOT) {
         LOG(1, "bart: slot $%X has no interrupt line on this board", slot);
         return;
     }
     LOG(3, "bart: slot $%X /NMRQ %s", slot, active ? "asserted" : "released");
-    pdm_amic_set_slot_irq(cfg, slot, active);
+    pdm_amic_set_slot_irq(b->amic, slot, active);
 }
+
+// ============================================================
+// The object (machine_build.h)
+// ============================================================
+
+// BART's block: its register latches.
+static void bart_life_save(void *self, checkpoint_t *cp) {
+    system_write_checkpoint_data(cp, self, PDM_BART_SAVED, "bart");
+}
+static void bart_life_load(void *self, checkpoint_t *cp) {
+    system_read_checkpoint_data(cp, self, PDM_BART_SAVED, "bart");
+}
+static const object_life_t bart_life = {.save = bart_life_save, .load = bart_life_load};
+
+// The /RESET values of its latches (the board's /RESET net reaches them);
+// the NuBus /RESET fan-out to the cards themselves is the bus controller's
+// (system_reset_devices).
+void pdm_bart_reset(pdm_bart_t *b) {
+    memset(b, 0, PDM_BART_SAVED);
+}
+
+// BART's register file at power-on, its decode of its slots' space, and its
+// empty windows beneath the cards.
+static void *bart_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    pdm_bart_t *b = calloc(1, sizeof *b);
+    if (!b)
+        return NULL;
+    b->machine = cfg;
+    b->first_slot = pdm_board(cfg)->first_nubus_slot;
+    b->slots = nubus_decode_claim(cfg);
+    bart_decode(b, cfg->memory_map);
+    return b;
+}
+static void bart_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    pdm_bart_t *b = state;
+    nubus_decode_free(b->slots);
+    free(b);
+}
+static const object_build_ops_t bart_build = {.construct = bart_construct, .destroy = bart_destroy};
+const class_desc_t pdm_bart_class = {
+    .build = &bart_build,
+    .life = &bart_life,
+    .name = "bart",
+    .doc = "BART, the NuBus bridge: decodes slot space",
+};

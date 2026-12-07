@@ -37,7 +37,7 @@
 // Bays 4-6 cable to the SECOND fast/wide controller, which the production
 // ROM's own device aliases settle: `disk0`..`disk3` resolve through
 // `/bandit/53c825@11`, `disk4` onward through `@12`.  That controller is
-// live -- tnt_fwscsi_attach binds channel 1 to machine.scsi2, and
+// live -- channel 1, pci_bridge[0].scsi[1], drives its own bus, and
 // ans-scsi drives a CD-ROM on it through Open Firmware's probe-scsi2.
 //
 // ID 0 on the second controller is not a bay but a free address on the 500
@@ -115,6 +115,7 @@ const hw_profile_t machine_ans500 = {
     // decode ceiling (tnt.c, ans_ram_options_kb)
     .ram_options = ans_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd,
+    .floppy_path = "machine.board.pci_bridge[0].gc.floppy",
     .storage = ans500_storage,
     .default_storage = ans_default_storage,
     .appletalk = true,
@@ -123,7 +124,8 @@ const hw_profile_t machine_ans500 = {
     .cdrom_drive = &scsi_cd_drive_applecd_600i,
 
     .pci_slots = ans_pci_slots,
+    .pci_bus_places = tnt_pci_bus_places,
 
-    .substrate = &tnt_substrate,
+    .family = &tnt_family,
     .board = &ans500_board,
 };

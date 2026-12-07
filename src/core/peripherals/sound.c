@@ -81,6 +81,7 @@ struct sound {
     uint16_t *buffer;
     memory_map_t *mem; // Memory map for buffer access
     scheduler_t *scheduler; // drives the sub-frame scan events
+    sched_event_t ev_pwm_scan; // its event types (scheduler handles)
     struct object *object; // object-tree node; lifetime tied to this sound
     // Producer push batch (transient — not checkpointed; a restore only
     // loses <64 frames of host-side audio, never guest state)
@@ -205,7 +206,7 @@ static void sound_scan_batch(sound_t *sound) {
             uint64_t slot = sound->scan_anchor + (uint64_t)SCAN_BATCH_CYCLES * (SCAN_BATCHES - sound->scan_left);
             uint64_t now = scheduler_cpu_cycles(sound->scheduler);
             uint64_t delay = (slot > now) ? slot - now : 1;
-            scheduler_new_cpu_event(sound->scheduler, &sound_scan_batch_event, sound, 0, delay, 0);
+            scheduler_new_cpu_event(sound->scheduler, sound->ev_pwm_scan, 0, delay, 0);
         }
     } else {
         // Frame's last batch: deliver the partial push batch at the frame
@@ -228,7 +229,7 @@ static void sound_scan_batch_event(void *source, uint64_t data) {
 // instead of being quantized to the frame.
 void sound_vbl(sound_t *restrict sound) {
     if (sound->scheduler)
-        remove_event(sound->scheduler, &sound_scan_batch_event, sound);
+        remove_event(sound->scheduler, sound->ev_pwm_scan);
 
     // sound_init calls sound_use_buffer unconditionally, and
     // ram_native_pointer is mem->image + addr -- it cannot be NULL for a
@@ -298,7 +299,7 @@ sound_t *sound_init(memory_map_t *map, scheduler_t *scheduler) {
     sound->mem = map;
     sound->scheduler = scheduler;
     if (scheduler)
-        scheduler_new_event_type(scheduler, "sound", sound, "pwm_scan", &sound_scan_batch_event);
+        sound->ev_pwm_scan = scheduler_new_event_type(scheduler, sound, "pwm_scan", &sound_scan_batch_event);
 
     // Default to a reasonable audible volume unless/until the guest sets it via VIA.
     // This avoids a confusing "no sound" experience at cold boot if the ROM hasn't
@@ -339,11 +340,20 @@ static void *sound_build_construct(struct object *self, const void *params, stru
     return sound_init(cfg->memory_map, cfg->scheduler);
 }
 static void sound_build_destroy(void *state, struct config *cfg) {
-    if (cfg->sound == state)
-        cfg->sound = NULL;
+    (void)cfg;
     sound_delete(state);
 }
-const object_build_ops_t sound_build_ops = {.construct = sound_build_construct, .destroy = sound_build_destroy};
+// The block of the PWM's node: these operations', since its class is the
+// shared sound surface's.
+static void sound_life_save(void *self, checkpoint_t *cp) {
+    sound_checkpoint((sound_t *)self, cp);
+}
+static void sound_life_load(void *self, checkpoint_t *cp) {
+    sound_load((sound_t *)self, cp);
+}
+static const object_life_t sound_life = {.save = sound_life_save, .load = sound_life_load};
+const object_build_ops_t sound_build_ops = {
+    .construct = sound_build_construct, .destroy = sound_build_destroy, .life = &sound_life};
 
 // Load a saved sound over one as built (sound_init without its checkpoint).
 void sound_load(sound_t *sound, checkpoint_t *checkpoint) {

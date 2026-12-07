@@ -9,6 +9,7 @@
 #include "laserwriter_job.h"
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -35,12 +36,18 @@ static struct {
     uint64_t due;
 } g_armed[MAX_ARMED];
 static int g_n_armed;
-void atalk_timer_init(struct atalk_conn *conn, atalk_timer_t *t, const char *source_name, const char *event_name,
-                      atalk_timer_fn cb) {
+void atalk_timer_init(struct atalk_conn *conn, atalk_timer_t *t, const char *event_name, atalk_timer_fn cb) {
     (void)conn;
-    (void)source_name;
-    (void)event_name;
-    t->cb = cb;
+    t->ev = stub_event_type(t, event_name, cb);
+}
+// The peer's handles of the process-level printer timers: one set here.
+static atalk_timer_t g_peer_timers[ATALK_PEER_TIMERS];
+atalk_timer_t *atalk_peer_timer(struct atalk_conn *conn, atalk_peer_timer_t which) {
+    (void)conn;
+    return &g_peer_timers[which];
+}
+atalk_timer_t *atalk_plugged_timer(atalk_peer_timer_t which) {
+    return &g_peer_timers[which];
 }
 void atalk_timer_arm(atalk_timer_t *t, uint64_t data, uint64_t delay_ns) {
     int i = 0;
@@ -73,7 +80,7 @@ static void fire_timers(void) {
         atalk_timer_t *t = g_armed[i].t;
         uint64_t data = g_armed[i].data;
         g_armed[i] = g_armed[--g_n_armed];
-        t->cb(t, data);
+        stub_ev_callback(t->ev)(t, data);
         i = 0; // the callback may have armed or cancelled others
     }
 }

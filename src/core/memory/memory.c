@@ -131,12 +131,6 @@ static inline void bus_fault_snapshot_regs(unsigned size) {
     }
 }
 uint32_t *g_bus_error_instr_ptr = NULL;
-// Physical page-fill hook for machines whose page table is NOT owned by a
-// 68k mmu_state_t (the PowerPC families).  memory_map_host_region() routes
-// card-registered host regions through it so their pages land in the
-// machine's own physical view.  NULL on 68k machines, where g_mmu owns the
-// host-region list and its fill walk.
-void (*g_mem_host_fill)(uint32_t page_index, uint8_t *host_ptr, bool writable) = NULL;
 
 // The running sprint's state shared with the slow paths (memory.h).  The
 // scheduler sets it up at each sprint's start and harvests it at its end;
@@ -219,18 +213,6 @@ typedef struct mapping {
     memory_interface_t memory_interface;
 } mapping_t;
 
-// Host regions on a machine with no 68k MMU (the PowerPC families): the
-// page-fill hook is the machine's own physical view, so memory_map_host_region
-// fills straight into it and remembers the window here -- the alias call is
-// the only thing that needs to look one up again.
-#define MEM_HOST_FILL_MAX 16
-typedef struct mem_host_fill_region {
-    uint8_t *host;
-    uint32_t phys_base;
-    uint32_t size;
-    bool writable;
-} mem_host_fill_region_t;
-
 // One installed device entry (memory.h, mem_dev_desc_t): the table and slot.
 typedef struct mem_dev_install {
     uintptr_t *table;
@@ -249,7 +231,7 @@ typedef struct memory {
     int page_count;
     uint32_t address_mask; // the address space the page table spans (fixed)
     // The CPU's address decode, aliased by g_address_mask while selected:
-    // address_mask unless the board narrowed it (memory_map_set_cpu_decode).
+    // address_mask unless an owner's cpu_decode narrowed it.
     uint32_t cpu_address_mask;
     uintptr_t *supervisor_read, *supervisor_write, *user_read, *user_write;
     uint16_t *logpoint_page_count, *logpoint_phys_page_count;
@@ -272,14 +254,13 @@ typedef struct memory {
 
     // What the machine hangs on its map (aliased while selected).
     memory_cpu_hooks_t cpu_hooks;
-    void (*host_fill)(uint32_t page_index, uint8_t *host_ptr, bool writable);
     struct mmu_state *pmmu;
     struct lisa_mmu *lisa_mmu;
-    // Host windows filled through host_fill (memory_map_host_region)
-    mem_host_fill_region_t host_fill_regions[MEM_HOST_FILL_MAX];
-    int host_fill_count;
 
-    // The board's bus-error window (aliased by g_bus_err_lo/hi while installed)
+    // The board's bus-error window as built, and the one the CPU decodes now
+    // (an owner's cpu_decode may change it; aliased by g_bus_err_lo/hi while
+    // installed)
+    memory_bus_err_window_t board_bus_err;
     memory_bus_err_window_t bus_err;
 
     // Armed memory logpoints on this map (aliased by g_mem_logpoints_active)
@@ -295,10 +276,9 @@ typedef struct memory {
     // identity is computed from the bytes on demand (rom.c), not stored.
     char *rom_filename;
 
-    // Device pages in the fast tables: the resolver of the bus windows on the
-    // map (pci.c), one descriptor per physical page (allocated on first
-    // resolve), the generation a flush bumps, and every installed entry.
-    memory_dev_resolver_t dev_resolve;
+    // Device pages in the fast tables: one descriptor per physical page
+    // (allocated on first resolve), the generation a flush bumps, and every
+    // installed entry.
     mem_dev_desc_t **dev_desc;
     uint32_t dev_gen;
     mem_dev_install_t *dev_inst;
@@ -310,6 +290,7 @@ typedef struct memory {
     // yet (so marking 2 GB is 2,048 byte writes).
     decode_claim_t *claims;
     int n_claims, cap_claims;
+    int n_cpu_decode; // claims with a cpu_decode
     uint8_t *unres_chunk;
     struct host_window *host_windows; // memory_claim_host's owners
 
@@ -319,13 +300,6 @@ typedef struct memory {
     struct object *poke_object;
 
 } memory_map_t;
-
-// The address space the selected map's page table spans, for the paths that
-// register regions in it: the board may have narrowed the CPU's decode
-// (g_address_mask) since, but a region's pages are where its address is.
-static inline uint32_t map_space_mask(void) {
-    return g_installed_map ? g_installed_map->address_mask : g_address_mask;
-}
 
 // ============================================================================
 // Page Table Slow Paths
@@ -338,6 +312,12 @@ static inline uint32_t map_space_mask(void) {
 // Forward declaration: lazy-install identity SoA for a host-backed page when
 // the MMU is disabled.  Defined further down in this file.
 static void rebuild_soa_page(uint32_t p);
+
+// Whether a store to physical `phys` may go to the host byte it reads
+static bool memory_phys_writable(uint32_t phys) {
+    bool writable;
+    return memory_phys_host(phys, &writable) && writable;
+}
 
 // Returns true iff the page can take a direct identity host mapping under
 // the current state (MMU disabled, host-backed, not a device, no logpoint).
@@ -393,9 +373,9 @@ static bool logpoint_lookup_armed(uint32_t addr, bool write, uint8_t **host_out,
     if (g_mmu && g_mmu->enabled) {
         // Route through the real physical address so writes land in the page
         // the guest actually sees, not the g_page_table identity alias.
-        uint8_t *base = mmu_phys_to_host(g_mmu, phys_addr & ~(uint32_t)MEM_PAGE_MASK);
+        uint8_t *base = memory_phys_host(phys_addr & ~(uint32_t)MEM_PAGE_MASK, NULL);
         *host_out = base ? base + (phys_addr & MEM_PAGE_MASK) : NULL;
-        *writable_out = base ? mmu_phys_is_writable(g_mmu, phys_addr) : false;
+        *writable_out = base ? memory_phys_writable(phys_addr) : false;
     } else if ((phys_addr >> MEM_PAGE_SHIFT) < (uint32_t)g_page_count) {
         // No 68K MMU: phys_addr is the identity address or the PPC
         // translation from above — dispatch on ITS page entry.
@@ -631,7 +611,7 @@ static inline bool dispatch_device_at_logical(uint32_t addr, bool supervisor) {
     if ((phys & ~(uint32_t)MEM_PAGE_MASK) == (addr & ~(uint32_t)MEM_PAGE_MASK))
         return true; // identity mapping — dispatch as usual
     // Non-identity: only divert to the table walk when the target is real RAM.
-    return mmu_phys_to_host(g_mmu, phys & ~(uint32_t)MEM_PAGE_MASK) == NULL;
+    return memory_phys_host(phys & ~(uint32_t)MEM_PAGE_MASK, NULL) == NULL;
 }
 
 // Latch a deferred bus error on behalf of a DEVICE that terminates an
@@ -708,14 +688,14 @@ bool g_mem_dev_entries_phys;
 
 // The descriptor for `ppage` resolved afresh into `d`; false when the page
 // stays on the per-access path.
-static bool dev_desc_resolve(memory_map_t *m, uint32_t ppage, mem_dev_desc_t *d) {
+static bool dev_desc_resolve(uint32_t ppage, mem_dev_desc_t *d) {
     const page_entry_t *pe = pt(ppage);
     if (!pe->dev)
         return false;
     uint32_t off = (ppage << MEM_PAGE_SHIFT) - pe->base_addr;
-    if (m->dev_resolve && m->dev_resolve(pe->dev, pe->dev_context, ~0u, NULL)) {
+    if (pe->dev->resolve_page) {
         // A bus window: resolved only when one handler decodes the whole page.
-        if (!m->dev_resolve(pe->dev, pe->dev_context, off, d))
+        if (!pe->dev->resolve_page(pe->dev_context, off, d))
             return false;
     } else {
         d->iface = pe->dev;
@@ -747,7 +727,7 @@ const mem_dev_desc_t *memory_dev_desc_for_page(uint32_t ppage) {
     // No table holds `d` now: a stale generation's entries were zeroed by the
     // flush or memory_dev_page_changed, so it can be rewritten in place.
     mem_dev_desc_t fresh = {0};
-    fresh.valid = dev_desc_resolve(m, ppage, &fresh) ? 1 : 0;
+    fresh.valid = dev_desc_resolve(ppage, &fresh) ? 1 : 0;
     fresh.ppage = ppage;
     fresh.gen = m->dev_gen;
     *d = fresh;
@@ -839,14 +819,6 @@ void memory_dev_entries_flush(void) {
     }
     m->dev_inst_n = 0;
     m->dev_gen++; // every descriptor resolves afresh on its next fill
-}
-
-void memory_map_set_dev_resolver(memory_map_t *mem, memory_dev_resolver_t fn) {
-    if (!mem)
-        return;
-    mem->dev_resolve = fn;
-    if (g_installed_map == mem)
-        memory_dev_entries_flush();
 }
 
 // Free the map's descriptors and install records (memory_map_delete).
@@ -966,35 +938,52 @@ static uint32_t claim_end_page(const memory_map_t *m, uint32_t base, uint32_t si
 }
 
 // A claimed host window (memory_claim_host): `host_size` bytes from `host`,
-// mirrored across the window
+// repeating every `period` bytes across the window, nothing in the rest of
+// each period
 typedef struct host_window {
     struct host_window *next;
     uint32_t base;
     uint8_t *host;
     uint32_t host_size;
+    uint32_t period;
     bool writable;
 } host_window_t;
 
 // The window's page: its offset into the mirrored host bytes
 static void host_window_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
     host_window_t *w = owner;
-    uint32_t off = ((page << MEM_PAGE_SHIFT) - w->base) % w->host_size;
+    uint32_t off = ((page << MEM_PAGE_SHIFT) - w->base) % w->period;
+    if (off >= w->host_size) {
+        *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
+        return;
+    }
     *rd = (decode_side_t){.kind = DECODE_HOST, .host = w->host + off};
     *wr = w->writable ? *rd : (decode_side_t){.kind = DECODE_EMPTY};
 }
 
-void memory_claim_host(memory_map_t *m, uint32_t base, uint32_t size, uint8_t *host, uint32_t host_size, bool writable,
-                       uint8_t level, const char *name) {
-    GS_ASSERTF(host && host_size && (host_size & MEM_PAGE_MASK) == 0, "host claim '%s' needs whole host pages",
-               name ? name : "?");
+// A host window repeating every `period` bytes (memory_claim_host's, and the
+// interleaved ROM mirrors of memory_populate_pages)
+static void claim_host_period(memory_map_t *m, uint32_t base, uint32_t size, uint8_t *host, uint32_t host_size,
+                              uint32_t period, bool writable, uint8_t level, const char *name) {
+    GS_ASSERTF(host && host_size && (host_size & MEM_PAGE_MASK) == 0 && period >= host_size,
+               "host claim '%s' needs whole host pages", name ? name : "?");
     host_window_t *w = calloc(1, sizeof *w);
     GS_ASSERTF(w != NULL, "out of memory for host claim '%s'", name ? name : "?");
-    *w = (host_window_t){
-        .next = m->host_windows, .base = base, .host = host, .host_size = host_size, .writable = writable};
+    *w = (host_window_t){.next = m->host_windows,
+                         .base = base,
+                         .host = host,
+                         .host_size = host_size,
+                         .period = period,
+                         .writable = writable};
     m->host_windows = w;
     memory_claim(
         m, &(decode_claim_t){
                .owner = w, .base = base, .size = size, .level = level, .resolve = host_window_resolve, .name = name});
+}
+
+void memory_claim_host(memory_map_t *m, uint32_t base, uint32_t size, uint8_t *host, uint32_t host_size, bool writable,
+                       uint8_t level, const char *name) {
+    claim_host_period(m, base, size, host, host_size, host_size, writable, level, name);
 }
 
 void memory_claim(memory_map_t *m, const decode_claim_t *claim) {
@@ -1018,6 +1007,10 @@ void memory_claim(memory_map_t *m, const decode_claim_t *claim) {
         m->cap_claims = cap;
     }
     m->claims[m->n_claims++] = *claim;
+    if (claim->cpu_decode) {
+        m->n_cpu_decode++;
+        memory_cpu_decode_changed(m);
+    }
     if (!m->unres_chunk) {
         m->unres_chunk = calloc(((size_t)m->page_count + 255) >> UNRES_CHUNK_SHIFT, 1);
         GS_ASSERTF(m->unres_chunk != NULL, "out of memory for the decode summary");
@@ -1030,6 +1023,8 @@ void memory_claim(memory_map_t *m, const decode_claim_t *claim) {
 void memory_decode_changed(memory_map_t *m, uint32_t base, uint32_t size) {
     if (!m || !m->unres_chunk)
         return;
+    if (m->n_cpu_decode)
+        memory_cpu_decode_changed(m);
     uint32_t first = base >> MEM_PAGE_SHIFT, end = claim_end_page(m, base & ~(uint32_t)MEM_PAGE_MASK, size);
     mark_unresolved(m, first, end);
     if (g_installed_map != m)
@@ -1069,51 +1064,78 @@ page_entry_t *memory_phys_page(uint32_t page) {
     return (g_page_table && page < g_page_count) ? pt(page) : NULL;
 }
 
-void memory_page_set_host(uint32_t p, uint8_t *host, bool writable) {
-    memory_page_set_split(p, host, writable ? host : NULL);
+// === Physical host memory through the page table =============================
+
+uint8_t *memory_phys_host(uint32_t phys, bool *writable) {
+    const page_entry_t *pe = memory_phys_page(phys >> MEM_PAGE_SHIFT);
+    uint8_t *host = NULL;
+    bool w = false;
+    if (pe && pe->host_rd) {
+        host = pe->host_rd + (phys & MEM_PAGE_MASK);
+        w = pe->host_wr == pe->host_rd;
+    }
+    if (writable)
+        *writable = w;
+    return host;
 }
 
-void memory_page_set_split(uint32_t p, uint8_t *rd, uint8_t *wr) {
-    if (p >= g_page_count)
-        return;
-    // A push over a claimed page holds until the next decode change there;
-    // the chunk is marked entry by entry first, so its expansion keeps it
-    chunk_expand(p >> UNRES_CHUNK_SHIFT);
-    memory_dev_page_changed(p);
-    g_page_table[p].host_rd = rd;
-    g_page_table[p].host_wr = wr;
-    g_page_table[p].dev = NULL;
-    g_page_table[p].dev_context = NULL;
-    g_page_table[p].unresolved = 0;
+uint8_t memory_phys_read8(uint32_t phys) {
+    const uint8_t *host = memory_phys_host(phys, NULL);
+    return host ? *host : 0;
 }
 
-void memory_page_set_device(uint32_t p, const memory_interface_t *iface, void *ctx, uint32_t base_addr) {
-    if (p >= g_page_count)
-        return;
-    // A push over a claimed page holds until the next decode change there;
-    // the chunk is marked entry by entry first, so its expansion keeps it
-    chunk_expand(p >> UNRES_CHUNK_SHIFT);
-    memory_dev_page_changed(p);
-    g_page_table[p].host_rd = NULL;
-    g_page_table[p].host_wr = NULL;
-    g_page_table[p].dev = iface;
-    g_page_table[p].dev_context = ctx;
-    g_page_table[p].base_addr = base_addr;
-    g_page_table[p].unresolved = 0;
+uint16_t memory_phys_read16(uint32_t phys) {
+    // Byte by byte: the two bytes may sit in different regions (or the
+    // second past the end of the first), and each is resolved on its own.
+    return (uint16_t)(((uint16_t)memory_phys_read8(phys) << 8) | memory_phys_read8(phys + 1));
 }
 
-void memory_page_clear(uint32_t p) {
-    if (p >= g_page_count)
-        return;
-    // A push over a claimed page holds until the next decode change there;
-    // the chunk is marked entry by entry first, so its expansion keeps it
-    chunk_expand(p >> UNRES_CHUNK_SHIFT);
-    memory_dev_page_changed(p);
-    g_page_table[p].host_rd = NULL;
-    g_page_table[p].host_wr = NULL;
-    g_page_table[p].dev = NULL;
-    g_page_table[p].dev_context = NULL;
-    g_page_table[p].unresolved = 0;
+uint32_t memory_phys_read32(uint32_t phys) {
+    const page_entry_t *pe = memory_phys_page(phys >> MEM_PAGE_SHIFT);
+    if (pe && pe->host_rd && (phys & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - 4)
+        return LOAD_BE32(pe->host_rd + (phys & MEM_PAGE_MASK));
+    if (!pe || !pe->host_rd)
+        return 0;
+    // Straddles a page (a descriptor is long-aligned, so never in a table
+    // walk): byte by byte, each through the table
+    uint32_t v = 0;
+    for (uint32_t i = 0; i < 4; i++)
+        v = (v << 8) | memory_phys_read8(phys + i);
+    return v;
+}
+
+bool memory_phys_write8(uint32_t phys, uint8_t value) {
+    bool writable;
+    uint8_t *host = memory_phys_host(phys, &writable);
+    if (!host || !writable)
+        return false; // unmapped, a device, or ROM
+    memory_host_written(host, 1); // a bus master (the AV's DSP) writing over cached code
+    *host = value;
+    return true;
+}
+
+// All-or-nothing big-endian write of `size` bytes: every byte is resolved to
+// writable host memory first, so a write that would fault part-way writes
+// nothing rather than leaving the leading bytes changed.
+static bool phys_write_n(uint32_t phys, uint32_t value, unsigned size) {
+    uint8_t *host[4];
+    for (unsigned i = 0; i < size; i++) {
+        bool writable;
+        host[i] = memory_phys_host(phys + i, &writable);
+        if (!host[i] || !writable)
+            return false; // unmapped, a device, or ROM: nothing written
+    }
+    for (unsigned i = 0; i < size; i++)
+        *host[i] = (uint8_t)(value >> (8 * (size - 1 - i))); // most significant byte first
+    return true;
+}
+
+bool memory_phys_write16(uint32_t phys, uint16_t value) {
+    return phys_write_n(phys, value, 2);
+}
+
+bool memory_phys_write32(uint32_t phys, uint32_t value) {
+    return phys_write_n(phys, value, 4);
 }
 
 // The direct dispatch: device offset from the descriptor, lane reversal as
@@ -1410,7 +1432,7 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
             // A cache-inhibited RAM page the 040 MMU kept off the fast path:
             // the read goes to the bus, so it pays the memory controller.
             if (g_uncached_read_cycles) {
-                uint8_t *host = mmu_phys_to_host(g_mmu, phys);
+                uint8_t *host = memory_phys_host(phys, NULL);
                 if (host) {
                     memory_io_penalty(g_uncached_read_cycles);
                     return load_be_n(host, size);
@@ -1865,8 +1887,8 @@ static inline __attribute__((always_inline)) void write_slow_n(uint32_t addr, ui
             // the store lands here -- invalidate the cached code, then
             // complete it through the physical host pointer.
             {
-                uint8_t *cp_host = mmu_phys_to_host(g_mmu, phys & ~(uint32_t)MEM_PAGE_MASK);
-                if (cp_host && mmu_phys_is_writable(g_mmu, phys) && memory_host_is_code(cp_host)) {
+                uint8_t *cp_host = memory_phys_host(phys & ~(uint32_t)MEM_PAGE_MASK, NULL);
+                if (cp_host && memory_phys_writable(phys) && memory_host_is_code(cp_host)) {
                     code_write_notify(cp_host + (phys & MEM_PAGE_MASK), size);
                     store_be_n(cp_host + (phys & MEM_PAGE_MASK), value, size);
                     return;
@@ -2483,10 +2505,19 @@ void memory_host_written(const uint8_t *host, uint32_t len) {
 // Operations
 // ============================================================================
 
-// Add a memory-mapped device to the memory map (linked list + page table)
+// A mapping's pages: its device, both directions, offsets from its base
+static void mapping_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    (void)page;
+    const mapping_t *map = owner;
+    *rd = *wr = (decode_side_t){
+        .kind = DECODE_DEVICE, .dev = &map->memory_interface, .dev_context = map->device, .base_addr = map->addr};
+}
+
+// Add a memory-mapped device to the memory map: a level-1 claim of the pages
+// it covers (memory.h), resolved to the device whenever they are asked
 void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, const memory_interface_t *iface,
                     void *device) {
-    // Add to linked list (for memory_map_print / memory_map_remove)
+    // Kept for memory_map_print and as the claim's owner
     mapping_t *map = (mapping_t *)calloc(1, sizeof(mapping_t));
     GS_ASSERTF(map != NULL, "memory_map_add: out of memory allocating mapping for '%s'", name ? name : "?");
 
@@ -2500,116 +2531,53 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
     map->next = mem->map;
     mem->map = map;
 
-    // Three registration mistakes that used to be silent.  All three are
-    // init-only, so the cost is nil, and each one produced a mapping that
-    // LOOKED registered -- it is in the linked list above and memory_map_print
-    // shows it -- while claiming the wrong pages or none at all.
+    // Registration mistakes that used to be silent.  All are init-only, so
+    // the cost is nil, and each one produced a mapping that LOOKED registered
+    // -- it is in the linked list above and memory_map_print shows it --
+    // while claiming the wrong pages or none at all.
     //
-    // 1. WRAP.  end_page is computed from `addr + size - 1` masked to the
-    //    address space.  If that overflows 32 bits, or exceeds the 24-bit
-    //    mask on a Plus or Lisa, end_page comes out BELOW start_page, the
-    //    loop body never runs, and the region claims nothing.
-    //    bart_claim_empty(cfg, 0xD0000000, 0x10000000, ...) sits one slot
-    //    away from this.
+    // 1. WRAP.  The last page is computed from `addr + size - 1` masked to
+    //    the address space.  If that overflows 32 bits, or exceeds the 24-bit
+    //    mask on a Plus or Lisa, it comes out BELOW the first page and the
+    //    region claims nothing.
     // 2. SUB-PAGE.  A region smaller than a page claims the whole page, so
-    //    two sub-page devices sharing one page silently collide -- the
-    //    second wins for the entire page, including the first one's bytes.
-    // 3. OVERLAP.  A later registration overwrites an earlier one's page
-    //    entries with no diagnostic, while the earlier mapping stays in the
-    //    list.  That layering-by-call-order is load-bearing and documented
-    //    only in prose (bart.c:262-264, "Called from the family memory
-    //    layout, BEFORE nubus_init"), and bart.c:295-303 records a real bug
-    //    caused by getting it wrong.
-    if (size == 0)
+    //    two sub-page devices sharing one page would collide (their claims
+    //    overlap, which memory_claim refuses).
+    // Overlap with another claim of the same level is memory_claim's
+    // assertion.
+    if (size == 0) {
         LOG(0, "memory_map_add('%s'): zero size at $%08X claims no pages", name ? name : "?", addr);
-    if (addr + size - 1 < addr)
+        return;
+    }
+    if (addr + size - 1 < addr) {
         LOG(0, "memory_map_add('%s'): $%08X + $%08X wraps the address space; the region will claim no pages",
             name ? name : "?", addr, size);
-    // Measured across every ROM in tests/data: exactly one hit, the IIfx's
-    // JMFB registering a 1 KB register window ('JMFB regs' at $F9200000+$400).
-    // It claims the whole 4 KB page and nothing else is in that page today,
-    // so it is a risk rather than a fault -- which is what level 2 is for.
+        return;
+    }
+    // A card's sub-page register block (the JMFB's 1 KB window) is a region
+    // its slot's claim resolves now, never a mapping here.
     if ((addr & (MEM_PAGE_SIZE - 1)) != 0 || (size & (MEM_PAGE_SIZE - 1)) != 0)
         LOG(2,
             "memory_map_add('%s'): $%08X+$%08X is not page-aligned; it claims whole pages and can collide with a "
             "neighbour in the same page",
             name ? name : "?", addr, size);
 
-    // Populate page table entries for the device's address range
-    if (g_page_table) {
-        uint32_t start_page = (addr & map_space_mask()) >> MEM_PAGE_SHIFT;
-        uint32_t end_page = ((addr + size - 1) & map_space_mask()) >> MEM_PAGE_SHIFT;
-        assert(start_page < g_page_count && "device start address exceeds page table bounds");
-        if (end_page < start_page)
-            LOG(0, "memory_map_add('%s'): page range $%X..$%X is inverted; the region claims no pages",
-                name ? name : "?", start_page, end_page);
-        for (uint32_t p = start_page; p <= end_page && p < g_page_count; p++) {
-            // Overlap: another device already owns this page.  Layering by
-            // call order is intentional in places, so this is a log and not
-            // a refusal -- but it must be visible.
-            if (pt(p)->dev && pt(p)->dev != &map->memory_interface)
-                LOG(2, "memory_map_add('%s'): page $%X was already claimed by a device at $%08X; replacing it",
-                    name ? name : "?", p, g_page_table[p].base_addr);
-            // AoS cold-path: register device handler
-            memory_page_set_device(p, &map->memory_interface, device, addr);
-
-            // SoA fast-path: zero entries force slow path for device I/O
-            if (g_supervisor_read)
-                g_supervisor_read[p] = 0;
-            if (g_supervisor_write)
-                g_supervisor_write[p] = 0;
-            if (g_user_read)
-                g_user_read[p] = 0;
-            if (g_user_write)
-                g_user_write[p] = 0;
-        }
-    }
-    if (g_mem_map_changed)
-        g_mem_map_changed(); // fetch caches hold host pointers the SoA cannot evict
-}
-
-// Clear page-table entries for [addr, addr+size) that point at `iface_ptr`.
-// Called by memory_map_remove before freeing the mapping so the page table
-// stops dereferencing a freed memory_interface.
-static void clear_page_table_for_mapping(uint32_t addr, uint32_t size, const memory_interface_t *iface_ptr) {
-    if (!g_page_table || size == 0)
+    uint32_t start_page = (addr & mem->address_mask) >> MEM_PAGE_SHIFT;
+    uint32_t end_page = ((addr + size - 1) & mem->address_mask) >> MEM_PAGE_SHIFT;
+    GS_ASSERTF(start_page < (uint32_t)mem->page_count, "memory_map_add('%s'): $%08X is beyond the page table",
+               name ? name : "?", addr);
+    if (end_page < start_page) {
+        LOG(0, "memory_map_add('%s'): page range $%X..$%X is inverted; the region claims no pages", name ? name : "?",
+            start_page, end_page);
         return;
-    uint32_t start_page = (addr & map_space_mask()) >> MEM_PAGE_SHIFT;
-    uint32_t end_page = ((addr + size - 1) & map_space_mask()) >> MEM_PAGE_SHIFT;
-    for (uint32_t p = start_page; p <= end_page && p < g_page_count; p++) {
-        if (pt(p)->dev == iface_ptr) {
-            memory_page_clear(p);
-            g_page_table[p].base_addr = 0;
-        }
     }
-    if (g_mem_map_changed)
-        g_mem_map_changed(); // ditto: a freed window may still be cached by PC
-}
-
-// Remove a memory-mapped device from the memory map: the mapping is found by
-// device and address, and its own size is used
-void memory_map_remove(memory_map_t *memory_map, uint32_t addr, void *device) {
-    if (!memory_map || !memory_map->map)
-        return; // empty list — nothing to remove
-    mapping_t *map = memory_map->map;
-
-    if (map->device == device && map->addr == addr) {
-        clear_page_table_for_mapping(map->addr, map->size, &map->memory_interface);
-        free(map->name);
-        memory_map->map = map->next;
-        free(map);
-    } else
-        while (map->next != NULL) {
-            if (map->next->device == device && map->next->addr == addr) {
-                mapping_t *tmp = map->next;
-                clear_page_table_for_mapping(tmp->addr, tmp->size, &tmp->memory_interface);
-                free(map->next->name);
-                map->next = map->next->next;
-                free(tmp);
-                break;
-            } else
-                map = map->next;
-        }
+    uint64_t span = ((uint64_t)end_page + 1 - start_page) << MEM_PAGE_SHIFT;
+    memory_claim(mem, &(decode_claim_t){.owner = map,
+                                        .base = start_page << MEM_PAGE_SHIFT,
+                                        .size = (uint32_t)span, // 0 only for the whole space: "to the top"
+                                        .level = 1,
+                                        .resolve = mapping_resolve,
+                                        .name = map->name});
 }
 
 uint8_t *ram_native_pointer(memory_map_t *mem, uint32_t addr) {
@@ -2638,118 +2606,22 @@ uint32_t memory_rom_size(memory_map_t *mem) {
 // Lifecycle: Page Table Population
 // ============================================================================
 
-// Populate page table entries for RAM (writable) and ROM (read-only) regions.
-// RAM pages cover [0, ram_size); ROM pages cover [rom_start_addr, rom_region_end)
-// with mirroring: guest ROM addresses wrap at rom_size within the host buffer.
-// Called from machine-specific layout callbacks (e.g. plus_memory_layout_init).
+// The plain layout as claims (memory.h): RAM writable from 0, and the ROM read-only
+// over [rom_start_addr, rom_region_end), repeating every 2 * rom_size from
+// rom_start_addr with the other half of each cycle empty -- on Mac hardware
+// address line A17 (relative to the ROM base) tells ROM from I/O, so the
+// 128 KB Plus ROM repeats every 256 KB.
 void memory_populate_pages(memory_map_t *mem, uint32_t rom_start_addr, uint32_t rom_region_end) {
-    if (!g_page_table || !mem->image)
+    if (!mem || !mem->image)
         return;
-
-    uint32_t ram_size = mem->ram_size;
-    uint32_t rom_size = mem->rom_size;
-
-    // RAM pages: 0x000000 – ram_size (writable, direct access)
-    uint32_t ram_pages = ram_size >> MEM_PAGE_SHIFT;
-    for (uint32_t p = 0; p < ram_pages && p < g_page_count; p++) {
-        assert((p << MEM_PAGE_SHIFT) < ram_size && "RAM page index out of bounds");
-        uint8_t *host_ptr = mem->image + (p << MEM_PAGE_SHIFT);
-        uint32_t guest_base = p << MEM_PAGE_SHIFT;
-        uintptr_t adjusted = MEM_RAM_ENTRY((uintptr_t)host_ptr - guest_base);
-
-        // AoS cold-path entry (device dispatch)
-        memory_page_set_host(p, host_ptr, true);
-
-        // SoA fast-path entries: RAM is readable and writable by all
-        // (write entries refused on a code page — memory_write_fill)
-        uintptr_t wadj = memory_write_fill(p, host_ptr, adjusted, MEM_WT_SUPER | MEM_WT_USER);
-        if (g_supervisor_read)
-            g_supervisor_read[p] = adjusted;
-        if (g_supervisor_write)
-            g_supervisor_write[p] = wadj;
-        if (g_user_read)
-            g_user_read[p] = adjusted;
-        if (g_user_write)
-            g_user_write[p] = wadj;
-        memory_logpoint_guard_page(p);
-    }
-
-    // ROM pages: rom_start_addr – rom_region_end (read-only, mirrored)
-    // On Mac hardware, address line A17 (relative to ROM base) distinguishes ROM from I/O:
-    //   offset % (2*rom_size) in [0, rom_size)       → ROM content
-    //   offset % (2*rom_size) in [rom_size, 2*rom_size) → I/O / undefined (left unmapped)
-    // This produces ROM mirrors at every 2*rom_size (256 KB for the 128 KB Plus ROM),
-    // matching the old flat-buffer copy loop: addr += 2 * ROM_SIZE.
-    uint32_t rom_start_page = (rom_start_addr & g_address_mask) >> MEM_PAGE_SHIFT;
-    uint32_t rom_end_page = (rom_region_end & g_address_mask) >> MEM_PAGE_SHIFT;
-    uint32_t rom_pages = rom_size >> MEM_PAGE_SHIFT; // content pages per ROM copy
-    uint32_t mirror_stride = rom_pages * 2; // mirror cycle in pages (A17 stride)
-
-    // Protect against a zero-length ROM (degenerate case)
-    if (rom_pages == 0)
-        return;
-
-    for (uint32_t p = rom_start_page; p < rom_end_page && p < g_page_count; p++) {
-        uint32_t offset_in_cycle = (p - rom_start_page) % mirror_stride;
-        if (offset_in_cycle >= rom_pages)
-            continue; // interleaved I/O / undefined range — leave page unmapped (returns 0)
-        uint8_t *host_ptr = mem->image + ram_size + (offset_in_cycle << MEM_PAGE_SHIFT);
-        uint32_t guest_base = p << MEM_PAGE_SHIFT;
-        uintptr_t adjusted = MEM_RAM_ENTRY((uintptr_t)host_ptr - guest_base);
-
-        // AoS cold-path entry
-        memory_page_set_host(p, host_ptr, false);
-
-        // SoA fast-path entries: ROM is read-only (write entries stay 0 → slow path)
-        if (g_supervisor_read)
-            g_supervisor_read[p] = adjusted;
-        if (g_user_read)
-            g_user_read[p] = adjusted;
-        memory_logpoint_guard_page(p);
-    }
-}
-
-// Populate page-table entries for a RAM-mirror region.  Each page in
-// [mirror_start, mirror_end) is set up as a full read+write alias of RAM at
-// (guest_page << MEM_PAGE_SHIFT) % ram_size.  This models the physical
-// address-bus wraparound on a Macintosh Plus: high address bits beyond the
-// installed RAM range are undecoded, so accesses in the unmapped gap fold
-// down into actual RAM.  The Plus ROM relies on this for its exception save
-// area at $3FFC80, which physically points into installed RAM on any Plus
-// with less than 4 MB.
-void memory_populate_ram_mirror(memory_map_t *mem, uint32_t mirror_start, uint32_t mirror_end) {
-    if (!g_page_table || !mem->image || mem->ram_size == 0)
-        return;
-    if (mirror_end <= mirror_start)
-        return;
-
-    uint32_t ram_size = mem->ram_size;
-    uint32_t start_page = (mirror_start & g_address_mask) >> MEM_PAGE_SHIFT;
-    uint32_t end_page = (mirror_end & g_address_mask) >> MEM_PAGE_SHIFT;
-
-    for (uint32_t p = start_page; p < end_page && p < g_page_count; p++) {
-        uint32_t guest_base = p << MEM_PAGE_SHIFT;
-        uint32_t ram_off = guest_base % ram_size;
-        uint8_t *host_ptr = mem->image + ram_off;
-        uintptr_t adjusted = MEM_RAM_ENTRY((uintptr_t)host_ptr - guest_base);
-
-        // AoS cold-path entry: same RAM image, just aliased at a different
-        // guest base.  Marked writable so the slow path treats it like RAM.
-        memory_page_set_host(p, host_ptr, true);
-
-        // SoA fast-path: full read+write on both supervisor and user sides
-        // (write entries refused on a code page — memory_write_fill).
-        uintptr_t wadj = memory_write_fill(p, host_ptr, adjusted, MEM_WT_SUPER | MEM_WT_USER);
-        if (g_supervisor_read)
-            g_supervisor_read[p] = adjusted;
-        if (g_supervisor_write)
-            g_supervisor_write[p] = wadj;
-        if (g_user_read)
-            g_user_read[p] = adjusted;
-        if (g_user_write)
-            g_user_write[p] = wadj;
-        memory_logpoint_guard_page(p);
-    }
+    if (mem->ram_size)
+        memory_claim_host(mem, 0, mem->ram_size, mem->image, mem->ram_size, true, 1, "RAM");
+    uint32_t start = (rom_start_addr & mem->address_mask) & ~(uint32_t)MEM_PAGE_MASK;
+    uint32_t end = (rom_region_end & mem->address_mask) & ~(uint32_t)MEM_PAGE_MASK;
+    if (mem->rom_size < MEM_PAGE_SIZE || end <= start)
+        return; // no whole ROM page, or no window
+    claim_host_period(mem, start, end - start, mem->image + mem->ram_size, mem->rom_size & ~(uint32_t)MEM_PAGE_MASK,
+                      2 * mem->rom_size, false, 1, "ROM");
 }
 
 // ============================================================================
@@ -2758,11 +2630,17 @@ void memory_populate_ram_mirror(memory_map_t *mem, uint32_t mirror_start, uint32
 // Selection: the fast-path aliases
 // ============================================================================
 
-// Change the CPU's address decode on `mem` at run time (see memory.h).
-void memory_map_set_cpu_decode(memory_map_t *mem, uint32_t cpu_address_mask, memory_bus_err_window_t bus_err) {
+// The CPU's address decode on `mem`: the board's, as each owner's cpu_decode
+// changes it (see memory.h).
+void memory_cpu_decode_changed(memory_map_t *mem) {
     if (!mem)
         return;
-    mem->cpu_address_mask = cpu_address_mask & mem->address_mask; // never wider than the page table
+    uint32_t mask = mem->address_mask;
+    memory_bus_err_window_t bus_err = mem->board_bus_err;
+    for (int i = 0; i < mem->n_claims; i++)
+        if (mem->claims[i].cpu_decode)
+            mem->claims[i].cpu_decode(mem->claims[i].owner, &mask, &bus_err);
+    mem->cpu_address_mask = mask & mem->address_mask; // never wider than the page table
     mem->bus_err = bus_err;
     if (g_installed_map != mem)
         return; // memory_map_select aliases both when the map is selected
@@ -2807,7 +2685,6 @@ void memory_map_select(memory_map_t *mem) {
     g_mem_map_changed = mem ? mem->cpu_hooks.map_changed : NULL;
     g_mem_logical_xlate = mem ? mem->cpu_hooks.logical_xlate : NULL;
     g_mem_logical_xlate_ctx = mem ? mem->cpu_hooks.ctx : NULL;
-    g_mem_host_fill = mem ? mem->host_fill : NULL;
     g_mmu = mem ? mem->pmmu : NULL;
     g_lisa_mmu = mem ? mem->lisa_mmu : NULL;
     if (mem && mem->cpu_hooks.selected)
@@ -2820,12 +2697,6 @@ void memory_map_set_cpu_hooks(memory_map_t *mem, const memory_cpu_hooks_t *hooks
         memory_map_select(mem);
 }
 
-void memory_map_set_host_fill(memory_map_t *mem, void (*fill)(uint32_t page_index, uint8_t *host_ptr, bool writable)) {
-    mem->host_fill = fill;
-    if (g_installed_map == mem)
-        g_mem_host_fill = fill;
-}
-
 void memory_map_set_pmmu(memory_map_t *mem, struct mmu_state *mmu) {
     mem->pmmu = mmu;
     if (g_installed_map == mem)
@@ -2836,78 +2707,6 @@ void memory_map_set_lisa_mmu(memory_map_t *mem, struct lisa_mmu *mmu) {
     mem->lisa_mmu = mmu;
     if (g_installed_map == mem)
         g_lisa_mmu = mmu;
-}
-
-// === Host-backed regions on the bus map ======================================
-
-// Fill one host window through the hook, page by page.
-static void host_fill_region(uint8_t *host_ptr, uint32_t phys_base, uint32_t size, bool writable) {
-    for (uint32_t off = 0; off < size; off += MEM_PAGE_SIZE)
-        g_mem_host_fill((phys_base + off) >> MEM_PAGE_SHIFT, host_ptr + off, writable);
-}
-
-// Runs only at machine build, on the map under construction -- the selected
-// one, whose aliases (g_mem_host_fill, g_mmu) this reads.
-void memory_map_host_region(memory_map_t *m, const char *name, uint8_t *host_ptr, uint32_t phys_base, uint32_t size,
-                            bool writable) {
-    (void)m; // the selected map: the one under construction
-    (void)name; // regions are matched by physical window, not name
-    // A machine that installed a page-fill hook owns its own physical view
-    // (the PowerPC families, whose page table no mmu_state_t manages).  The
-    // hook -- not the absence of g_mmu -- is the discriminator.
-    memory_map_t *sel = g_installed_map;
-    if (g_mem_host_fill && sel) {
-        if (!host_ptr || size == 0)
-            return;
-        host_fill_region(host_ptr, phys_base, size, writable);
-        // Re-registration of the same window replaces its record (same rule
-        // as mmu_register_host_region).
-        for (int i = 0; i < sel->host_fill_count; i++) {
-            mem_host_fill_region_t *r = &sel->host_fill_regions[i];
-            if (r->phys_base == phys_base && r->size == size) {
-                r->host = host_ptr;
-                r->writable = writable;
-                if (g_mem_map_changed)
-                    g_mem_map_changed();
-                return;
-            }
-        }
-        if (sel->host_fill_count >= MEM_HOST_FILL_MAX) {
-            LOG(0, "memory_map_host_region: fill list full (%d); region $%08X+$%X not recorded", MEM_HOST_FILL_MAX,
-                phys_base, size);
-            return;
-        }
-        sel->host_fill_regions[sel->host_fill_count++] =
-            (mem_host_fill_region_t){.host = host_ptr, .phys_base = phys_base, .size = size, .writable = writable};
-        if (g_mem_map_changed)
-            g_mem_map_changed();
-        return;
-    }
-    // 68k: the PMMU's host-region list, which its table walks resolve through
-    mmu_register_host_region(g_mmu, host_ptr, phys_base, size, writable);
-    if (g_mem_map_changed)
-        g_mem_map_changed(); // fetch caches hold host pointers the SoA cannot evict
-}
-
-void memory_map_host_region_alias(memory_map_t *m, uint32_t alias_phys_base, uint32_t original_phys_base) {
-    (void)m; // the selected map, as above
-    memory_map_t *sel = g_installed_map;
-    if (g_mem_host_fill && sel) {
-        // Machine-owned physical view: the alias is a second page fill of the
-        // same host bytes.  Card register windows are registered AFTER their
-        // aliases (display_card_24ac.c), so a device page still wins its page.
-        for (int i = 0; i < sel->host_fill_count; i++) {
-            const mem_host_fill_region_t *r = &sel->host_fill_regions[i];
-            if (r->phys_base == original_phys_base) {
-                host_fill_region(r->host, alias_phys_base, r->size, r->writable);
-                return;
-            }
-        }
-    } else if (mmu_register_host_region_alias(g_mmu, alias_phys_base, original_phys_base)) {
-        return;
-    }
-    LOG(1, "memory_map_host_region_alias: no host region at phys $%08X; alias $%08X dropped", original_phys_base,
-        alias_phys_base);
 }
 
 // ============================================================================
@@ -2930,20 +2729,23 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
     mem->rom_size = rom_size;
 
     // The board's bus-error window (the slow path's alias while selected).
+    mem->board_bus_err = bus_err;
     mem->bus_err = bus_err;
 
-    // The layout fills (memory_populate_pages, memory_populate_ram_mirror and
-    // the machines' own page fills) write SoA entries before anything
-    // tracks them, so the tracker starts overflowed: the first real
-    // invalidation zeroes the whole arrays, and the list is exact from then
-    // on.  On a machine whose MMU never invalidates (no PMMU) it simply
-    // stays that way, unused.
+    // The tracker starts overflowed: the first real invalidation zeroes the
+    // whole arrays, and the list is exact from then on, whatever a test
+    // harness planted in the arrays before anything tracked them.  On a
+    // machine whose MMU never invalidates (no PMMU) it simply stays that
+    // way, unused.
     mem->track_overflow = true;
     mem->dev_gen = 1; // a descriptor's gen 0 is never current
 
-    // Allocate the flat RAM+ROM image (ram_size + rom_size bytes)
+    // Allocate the flat RAM+ROM image (ram_size + rom_size bytes).  RAM is
+    // left uncleared: a new machine's power_on clears it and a restore reads
+    // it into place, so it is written exactly once (memory_map_power_on).
+    // The ROM region is filled below.
     size_t image_size = (size_t)ram_size + (size_t)rom_size;
-    mem->image = calloc(1, image_size);
+    mem->image = malloc(image_size);
     GS_ASSERTF(mem->image != NULL, "memory_map_init: out of memory allocating %zu-byte image", image_size);
 
     // Allocate page table sized for the given address space
@@ -2983,12 +2785,16 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
     // Selection also makes its image code region 0 (memory_map_select).
     memory_map_select(mem);
 
-    // The ROM is on the board from power-on: the region is created filled.
+    // The ROM is on the board from power-on: the region is created filled,
+    // zeros past a short image.
+    uint32_t rom_bytes = 0;
     if (rom && rom->data && rom->size) {
-        memcpy(mem->image + ram_size, rom->data, rom->size < rom_size ? rom->size : rom_size);
+        rom_bytes = rom->size < rom_size ? rom->size : rom_size;
+        memcpy(mem->image + ram_size, rom->data, rom_bytes);
         if (rom->path)
             mem->rom_filename = strdup(rom->path);
     }
+    memset(mem->image + ram_size + rom_bytes, 0, rom_size - rom_bytes);
 
     // Object-tree binding — instance_data is the memory_map_t itself,
     // memory.peek's accessors call into the global memory_read_* helpers
@@ -2996,6 +2802,13 @@ memory_map_t *memory_map_init(int address_bits, uint32_t ram_size, uint32_t rom_
     mem->memory_object = memory_object_new(mem, &mem->peek_object, &mem->poke_object);
 
     return mem;
+}
+
+void memory_map_power_on(memory_map_t *mem) {
+    if (!mem || !mem->image || !mem->ram_size)
+        return;
+    memory_host_written(mem->image, mem->ram_size); // cached code goes with it
+    memset(mem->image, 0, mem->ram_size);
 }
 
 // Load a saved map over one as built: RAM.  The ROM is a construction
@@ -3089,7 +2902,165 @@ void memory_map_print(memory_map_t *restrict mem) {
     }
 }
 
-// The node in the machine's tree (see the header).
-struct object *memory_map_object(memory_map_t *mem) {
-    return mem ? mem->memory_object : NULL;
+// === The decode dump ==========================================================
+//
+// What every physical page of the selected map decodes to, as text a build can
+// compare with another's: runs of pages that decode alike, each named by what
+// backs it rather than by host addresses.  RAM and ROM by their offset in the
+// map's image; other host memory (card VRAM, declaration ROMs) by the order its
+// buffers are first met, walking up the address space; devices likewise, by
+// their handlers and context, with the offset the handler sees.  Resolving a
+// page is pure (it fills the page table, a cache), so a dump changes nothing a
+// guest can see.
+
+#define DUMP_MAX_IDS 512
+
+typedef struct dump_buf {
+    const uint8_t *base;
+    size_t len;
+} dump_buf_t;
+
+typedef struct dump_dev {
+    const void *r8, *r32, *w32;
+    const void *ctx;
+} dump_dev_t;
+
+typedef struct dump_state {
+    const memory_map_t *m;
+    dump_buf_t bufs[DUMP_MAX_IDS];
+    int n_bufs;
+    dump_dev_t devs[DUMP_MAX_IDS];
+    int n_devs;
+} dump_state_t;
+
+// A host page's name: "ram+off", "rom+off", or "hostN+off"
+static void dump_host_name(dump_state_t *s, const uint8_t *p, char *out, size_t n) {
+    const memory_map_t *m = s->m;
+    if (!p) {
+        snprintf(out, n, "-");
+        return;
+    }
+    if (p >= m->image && p < m->image + m->ram_size) {
+        snprintf(out, n, "ram+%X", (unsigned)(p - m->image));
+        return;
+    }
+    if (p >= m->image + m->ram_size && p < m->image + m->ram_size + m->rom_size) {
+        snprintf(out, n, "rom+%X", (unsigned)(p - m->image - m->ram_size));
+        return;
+    }
+    for (int i = 0; i < s->n_bufs; i++) {
+        dump_buf_t *b = &s->bufs[i];
+        if (p >= b->base && p < b->base + b->len) {
+            snprintf(out, n, "host%d+%X", i, (unsigned)(p - b->base));
+            return;
+        }
+        if (p == b->base + b->len) { // the buffer continues
+            b->len += MEM_PAGE_SIZE;
+            snprintf(out, n, "host%d+%X", i, (unsigned)(p - b->base));
+            return;
+        }
+    }
+    if (s->n_bufs < DUMP_MAX_IDS) {
+        s->bufs[s->n_bufs] = (dump_buf_t){.base = p, .len = MEM_PAGE_SIZE};
+        snprintf(out, n, "host%d+0", s->n_bufs++);
+        return;
+    }
+    snprintf(out, n, "host?");
+}
+
+// A device's id: the order its handlers and context are first met
+static int dump_dev_id(dump_state_t *s, const page_entry_t *pe) {
+    dump_dev_t d = {.r8 = (const void *)pe->dev->read_uint8,
+                    .r32 = (const void *)pe->dev->read_uint32,
+                    .w32 = (const void *)pe->dev->write_uint32,
+                    .ctx = pe->dev_context};
+    for (int i = 0; i < s->n_devs; i++)
+        if (!memcmp(&s->devs[i], &d, sizeof d))
+            return i;
+    if (s->n_devs < DUMP_MAX_IDS) {
+        s->devs[s->n_devs] = d;
+        return s->n_devs++;
+    }
+    return -1;
+}
+
+// One page's description, with `delta` the part that advances a page per page
+// (so a run is pages whose descriptions match once the delta is taken out)
+typedef struct dump_page {
+    char what[112]; // kind and identity
+    int64_t off_rd, off_wr; // offsets that advance by a page along a run
+    bool has_rd, has_wr; // which of them a side has
+} dump_page_t;
+
+static void dump_describe(dump_state_t *s, uint32_t page, dump_page_t *d) {
+    const page_entry_t *pe = memory_phys_page(page);
+    uint32_t addr = page << MEM_PAGE_SHIFT;
+    d->off_rd = d->off_wr = 0;
+    d->has_rd = d->has_wr = false;
+    if (!pe || (!pe->host_rd && !pe->host_wr && !pe->dev)) {
+        bool berr = addr >= s->m->bus_err.lo && addr <= s->m->bus_err.hi;
+        snprintf(d->what, sizeof d->what, "empty%s", berr ? " berr" : "");
+        return;
+    }
+    if (pe->dev) {
+        int id = dump_dev_id(s, pe);
+        snprintf(d->what, sizeof d->what, "dev%d", id);
+        d->off_rd = d->off_wr = (int64_t)addr - (int64_t)pe->base_addr;
+        d->has_rd = d->has_wr = true;
+        return;
+    }
+    char rd[48], wr[48];
+    dump_host_name(s, pe->host_rd, rd, sizeof rd);
+    dump_host_name(s, pe->host_wr, wr, sizeof wr);
+    // The names carry the offset: split the "+off" off so a run can advance it
+    char *prd = strchr(rd, '+'), *pwr = strchr(wr, '+');
+    d->has_rd = prd != NULL;
+    d->has_wr = pwr != NULL;
+    if (prd) {
+        d->off_rd = (int64_t)strtoull(prd + 1, NULL, 16);
+        *prd = 0;
+    }
+    if (pwr) {
+        d->off_wr = (int64_t)strtoull(pwr + 1, NULL, 16);
+        *pwr = 0;
+    }
+    const char *kind = pe->host_wr == pe->host_rd ? "rw" : (pe->host_wr ? "split" : "ro");
+    snprintf(d->what, sizeof d->what, "%s %s %s", kind, rd, wr);
+}
+
+// One run, pages [first, end)
+static void dump_run(FILE *f, const dump_page_t *run, uint32_t first, uint32_t end) {
+    fprintf(f, "%08X-%08X %s", first << MEM_PAGE_SHIFT, (uint32_t)(((uint64_t)end << MEM_PAGE_SHIFT) - 1), run->what);
+    if (!strncmp(run->what, "dev", 3))
+        fprintf(f, " @%llX", (unsigned long long)run->off_rd);
+    else if (strncmp(run->what, "empty", 5))
+        fprintf(f, " @%llX/%llX", (unsigned long long)run->off_rd, (unsigned long long)run->off_wr);
+    fputc('\n', f);
+}
+
+void memory_decode_dump(memory_map_t *m, FILE *f) {
+    if (!m || !f || g_installed_map != m)
+        return;
+    dump_state_t *s = calloc(1, sizeof *s);
+    if (!s)
+        return;
+    s->m = m;
+    fprintf(f, "# decode dump: span $%08X cpu-mask $%08X berr $%08X-$%08X ram $%X rom $%X\n", m->address_mask,
+            m->cpu_address_mask, m->bus_err.lo, m->bus_err.hi, m->ram_size, m->rom_size);
+    uint32_t pages = (uint32_t)m->page_count;
+    dump_page_t run = {0}, cur;
+    uint32_t run_start = 0;
+    for (uint32_t p = 0; p < pages; p++) {
+        dump_describe(s, p, &cur);
+        int64_t step = (int64_t)(p - run_start) * MEM_PAGE_SIZE;
+        if (p > 0 && !strcmp(cur.what, run.what) && cur.off_rd == run.off_rd + (cur.has_rd ? step : 0) &&
+            cur.off_wr == run.off_wr + (cur.has_wr ? step : 0))
+            continue;
+        if (p > 0)
+            dump_run(f, &run, run_start, p);
+        run = cur;
+        run_start = p;
+    }
+    dump_run(f, &run, run_start, pages);
+    free(s);
 }

@@ -551,10 +551,6 @@ const char *atalk_afp_server_name(int index) {
     return (index >= 0 && index < AFP_MAX_SERVERS && g_afp_servers[index]) ? g_afp_servers[index]->object : NULL;
 }
 
-unsigned atalk_afp_server_socket(int index) {
-    return (index >= 0 && index < AFP_MAX_SERVERS && g_afp_servers[index]) ? g_afp_servers[index]->socket : 0;
-}
-
 afp_server_t *afp_server_at(int index) {
     return (index >= 0 && index < AFP_MAX_SERVERS) ? g_afp_servers[index] : NULL;
 }

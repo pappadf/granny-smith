@@ -77,6 +77,7 @@
 // `-flip` words are compensating for, seen from the other side.
 
 #include "checkpoint.h"
+#include "consistency.h"
 #include "log.h"
 #include "pci.h"
 #include "sym53c8xx.h"
@@ -581,6 +582,7 @@ static const pci_device_ops_t sym825_ops = {
     .teardown = sym825_teardown,
     .checkpoint_save = sym825_checkpoint_save,
     .checkpoint_restore = sym825_checkpoint_restore,
+    .checkpoint_check = sym53c8xx_checkpoint_check,
     .name = sym825_name,
 };
 
@@ -597,11 +599,7 @@ sym53c8xx_t *sym53c8xx_from_device(pci_device_t *dev) {
 // state (priv_size 0), so this sets `priv`.
 static int sym825_init_for(pci_device_t *dev, config_t *cfg, int channel) {
     int slot_index = dev->slot_index;
-    char owner[24];
-    // A slot card's events are named for its slot, the board's for their channel.
-    if (channel < 0)
-        snprintf(owner, sizeof owner, "53c825-slot%d", slot_index);
-    sym53c8xx_t *s = channel < 0 ? sym53c8xx_new_named(cfg, channel, owner) : sym53c8xx_new(cfg, channel);
+    sym53c8xx_t *s = sym53c8xx_new(cfg, channel);
     if (!s)
         return -1;
     dev->priv = s;
@@ -649,12 +647,32 @@ static int sym825_ch1_init(pci_device_t *dev, config_t *cfg, const rom_image_t *
     return sym825_init_for(dev, cfg, 1);
 }
 
+// The chip's bus is the card object's child (`<card>.bus`): the card's
+// connect hands it over.  The start and select-timeout flags are checked
+// against the queue at every load.
+static void sym825_connect_scsi_bus(pci_device_t *dev, struct scsi *bus, config_t *cfg) {
+    sym53c8xx_t *s = sym53c8xx_from_device(dev);
+    if (!s)
+        return;
+    sym53c8xx_attach_bus(s, bus);
+    consistency_add_check(cfg, sym53c8xx_queue_consistent, s, "53C825A start/select-timeout vs the queue");
+}
+
 // Two kinds rather than one, because a card kind's init takes no channel
 // argument and the two controllers are genuinely distinct devices on the
 // board — different IDSELs, different Grand Central lines, different drive
 // bays.  Both are BUILTIN: soldered down, instantiable only where a
 // machine's slot table names them, never offered on a socket.
+
+// The SCRIPTS processor's start and the selection time-out (each saved)
+static const event_decl_t sym825_events[] = {
+    {"script-start",   true },
+    {"select-timeout", true },
+    {NULL,             false}
+};
+
 const pci_card_kind_t sym53c825_ch0_kind = {
+    .events = sym825_events,
     .id = "sym53c825_0",
     .class_name = "sym53c825",
     .display_name = "Fast and wide SCSI-2 controller (channel 0)",
@@ -663,9 +681,12 @@ const pci_card_kind_t sym53c825_ch0_kind = {
     .ops = &sym825_ops,
     .decl = &sym825_decl,
     .init = sym825_ch0_init,
+    .brings_scsi_bus = true,
+    .connect_scsi_bus = sym825_connect_scsi_bus,
 };
 
 const pci_card_kind_t sym53c825_ch1_kind = {
+    .events = sym825_events,
     .id = "sym53c825_1",
     .class_name = "sym53c825",
     .display_name = "Fast and wide SCSI-2 controller (channel 1)",
@@ -674,26 +695,23 @@ const pci_card_kind_t sym53c825_ch1_kind = {
     .ops = &sym825_ops,
     .decl = &sym825_decl,
     .init = sym825_ch1_init,
+    .brings_scsi_bus = true,
+    .connect_scsi_bus = sym825_connect_scsi_bus,
 };
 
 // The same chip on a PCI card, for any machine's socket: a SCSI host
 // adapter of the PC kind, with no FCode PROM, so Open Firmware and the Mac
 // OS leave it alone and an operating system with its own 53C8xx driver --
-// Windows NT's symc810.sys -- drives it.  It brings its own SCSI bus, which
-// the machine builds as "pci_<slot>" once the card is seated
-// (machine_card_scsi_buses) and hands over here.
+// Windows NT's symc810.sys -- drives it.  It brings its own SCSI bus, its
+// child `<card>.bus`, as the soldered ones do.
 static int sym825_socket_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, const slot_opts_t *opts) {
     (void)opts;
     (void)rom;
     return sym825_init_for(dev, cfg, -1);
 }
 
-// Take the bus the machine built for this card.
-static void sym825_attach_scsi_bus(pci_device_t *dev, struct scsi *bus) {
-    sym53c8xx_attach_bus(sym53c8xx_from_device(dev), bus);
-}
-
 const pci_card_kind_t sym53c825_kind = {
+    .events = sym825_events,
     .id = "sym53c825",
     .display_name = "Symbios 53C825A SCSI card",
     .attach = PCI_ATTACH_PCI,
@@ -701,5 +719,6 @@ const pci_card_kind_t sym53c825_kind = {
     .ops = &sym825_ops,
     .decl = &sym825_decl,
     .init = sym825_socket_init,
-    .attach_scsi_bus = sym825_attach_scsi_bus,
+    .brings_scsi_bus = true,
+    .connect_scsi_bus = sym825_connect_scsi_bus,
 };

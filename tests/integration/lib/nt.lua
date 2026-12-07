@@ -136,7 +136,7 @@ function nt_screen(golden, ceiling)
             assert(spent < ceiling, F"nt_screen(REGEN): ${golden}: the screen never settled")
             machine.scheduler.run(20000000)
             spent = spent + 20000000
-            local now = machine.screen.checksum(0, 0, machine.screen.height, machine.screen.width)
+            local now = machine.screen.checksum(0, 0, machine.screen.source.height, machine.screen.source.width)
             if now == seen or now == seen2 then
                 still = still + 1
             else
@@ -244,9 +244,9 @@ function nt_installed_boot_rungs(nt_rom, nt_disk, nt_floppy, row, g_logon, g_inf
     -- points /chosen bootpath (/bandit/53c825@12/sd@0,0).  The golden image
     -- is never written: NT's writes (the page file, the profile, the event
     -- logs) go to the row's scratch delta.
-    machine.scsi2.bus.attach_hd(nt_disk, 0)
+    machine.board.pci_bridge[0].scsi[1].bus.attach_hd(nt_disk, 0)
     machine.board.pci_bridge[0].gc.floppy.drive[0].insert(nt_floppy)
-    assert(machine.scsi2.bus.device[0].type == "hd", "the installed NT disk is not at id 0 on the second controller")
+    assert(machine.board.pci_bridge[0].scsi[1].bus.device[0].type == "hd", "the installed NT disk is not at id 0 on the second controller")
     assert(machine.board.pci_bridge[0].gc.floppy.drive[0].present, "the boot floppy is not in the drive")
 
     -- B2

@@ -34,6 +34,7 @@
 
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -47,24 +48,40 @@ void system_write_checkpoint_data_loc(checkpoint_t *cp, const void *data, size_t
     (void)tag;
     (void)cp, (void)data, (void)size, (void)file, (void)line;
 }
+// A load that rejects what it read flags the checkpoint (scc_load)
+void checkpoint_set_error(checkpoint_t *cp) {
+    (void)cp;
+}
+
 void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, const char *tag, const char *file,
                                      int line) {
     (void)tag;
     (void)cp, (void)data, (void)size, (void)file, (void)line;
 }
-void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
-    (void)s, (void)sn, (void)src, (void)en, (void)cb;
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+    (void)s, (void)src, (void)en, (void)cb;
+    return stub_event_type(src, en, cb);
 }
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)periodic;
     (void)s, (void)cb, (void)src, (void)data, (void)cycles, (void)ns;
     return NULL;
 }
-void remove_event(struct scheduler *restrict s, event_callback_t cb, void *src) {
+void remove_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s, (void)cb, (void)src;
 }
-bool has_event(struct scheduler *restrict s, event_callback_t cb) {
+bool has_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
     (void)s, (void)cb;
     return false;
 }
@@ -79,7 +96,11 @@ double scheduler_time_ns(struct scheduler *restrict s) {
     (void)s;
     return 0.0;
 }
-void remove_event_by_data(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data) {
+void remove_event_by_data(struct scheduler *restrict s, sched_event_t ev_, uint64_t data) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s, (void)cb, (void)src, (void)data;
 }
 
@@ -89,6 +110,14 @@ void remove_event_by_data(struct scheduler *restrict s, event_callback_t cb, voi
 
 static void irq_sink(void *ctx, bool active) {
     (void)ctx, (void)active;
+}
+
+// An SCC with its interrupt connected to irq_sink
+static scc_t *new_scc(struct scheduler *sched) {
+    scc_t *scc = scc_init(sched, 0, 0);
+    if (scc)
+        line_connect(scc_irq(scc), irq_sink, NULL, NULL);
+    return scc;
 }
 
 #define CH_B_CTL 0 // Mac decode: +0 bCtl, +2 aCtl, +4 bData, +6 aData
@@ -126,7 +155,7 @@ static void raise_tx_pending(scc_t *scc, uint32_t ctl) {
 }
 
 static scc_t *make(void) {
-    scc_t *scc = scc_init(NULL, irq_sink, NULL);
+    scc_t *scc = new_scc(NULL);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_A_CTL, 2, VEC); // WR2 is shared; channel A is where drivers write it
     return scc;
@@ -174,7 +203,7 @@ TEST(test_channel_a_tx_status_differs) {
 // A vector with bits set in D7/D6 used to abort the emulator on the first
 // RR2B read.  Nothing about those bits is special.
 TEST(test_high_vector_is_not_fatal) {
-    scc_t *scc = scc_init(NULL, irq_sink, NULL);
+    scc_t *scc = new_scc(NULL);
     ASSERT_TRUE(scc != NULL);
     wr(scc, CH_A_CTL, 2, 0xC0);
     ASSERT_EQ_INT(0xC0 | 0x06, rd(scc, CH_B_CTL, 2));

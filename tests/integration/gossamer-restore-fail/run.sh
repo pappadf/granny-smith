@@ -40,19 +40,19 @@ assert(machine.board.grackle.heathrow.ata.attach_hd("$TEST_TMPDIR/ata.img", 0), 
 machine.scheduler.run(2000000000)
 assert(not gs.truthy(function() return checkpoint.load("$TRUNCATED_FILE") end), "the truncated checkpoint loaded")
 assert(machine.board.grackle.heathrow.ata.channel[0].device[0].type == "hd", "the running machine lost its ATA disk")
-assert(machine.board.grackle.heathrow.ata.channel[0].device[1].type == "none", "the running machine lost its ATA disk")
-assert(machine.board.grackle.heathrow.ata.channel[1].device[0].type == "none", "the running machine lost its ATA disk")
-assert(machine.board.grackle.heathrow.ata.channel[1].device[1].type == "none", "the running machine lost its ATA disk")
-local ata_reads = files.images[1].reads
+assert(gs.try(function() return machine.board.grackle.heathrow.ata.channel[0].device[1].type end, "none") == "none", "the running machine lost its ATA disk")
+assert(gs.try(function() return machine.board.grackle.heathrow.ata.channel[1].device[0].type end, "none") == "none", "the running machine lost its ATA disk")
+assert(gs.try(function() return machine.board.grackle.heathrow.ata.channel[1].device[1].type end, "none") == "none", "the running machine lost its ATA disk")
+local ata_reads = machine.board.grackle.heathrow.ata.channel[0].device[0].image.reads
 -- Up to 22 G more, sampled every 250 M: done once the Finder is the current
 -- application (CurApName, \$910, reads "Finder") and the ATA disk has been
 -- read since the failed restore.
 local spent = 0
-while spent < 22000000000 and not (gs.try(function() return machine.cpu.mmu.peek(0x910, 4) end, 0) == 0x0646696E and gs.try(function() return machine.cpu.mmu.peek(0x914, 2) end, 0) == 0x6465 and files.images[1].reads > ata_reads) do
+while spent < 22000000000 and not (gs.try(function() return machine.cpu.mmu.peek(0x910, 4) end, 0) == 0x0646696E and gs.try(function() return machine.cpu.mmu.peek(0x914, 2) end, 0) == 0x6465 and machine.board.grackle.heathrow.ata.channel[0].device[0].image.reads > ata_reads) do
     machine.scheduler.run(250000000)
     spent = spent + 250000000
 end
-assert(files.images[1].reads > ata_reads, "the running machine did no ATA I/O after the failed restore")
+assert(machine.board.grackle.heathrow.ata.channel[0].device[0].image.reads > ata_reads, "the running machine did no ATA I/O after the failed restore")
 assert(machine.debug.mac.globals.read("BootDrive") == 0x8023, "BootDrive is not the SCSI volume")
 assert(machine.debug.mac.globals.read("DSErrCode") == 0, "a system error during startup")
 echo(F"@@PERF {\\"row\\":\\"gossamer-restore-fail/finder\\",\\"instr\\":\${machine.scheduler.instr_count}}")

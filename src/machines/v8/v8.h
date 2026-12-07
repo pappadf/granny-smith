@@ -5,7 +5,7 @@
 // The V8 family: Apple's low-cost 68030 boards built around one custom
 // "VISA"-lineage decoder that absorbs the MDU, the RBV, the ASC and the
 // video timing of a Macintosh IIci into a single gate array.  Three chips of
-// the lineage are modelled here, each a model profile over one substrate:
+// the lineage are modelled here, each a model profile over one family:
 //
 //   V8    Macintosh LC, LC II   external monitor, VRAM SIMM, Ariel CLUT
 //   Eagle Macintosh Classic II  built-in 512x342 1-bit CRT, frame buffer in DRAM
@@ -18,7 +18,7 @@
 // docs/internals/machines/v8/v8.md.
 //
 // The Sonora-based boards (LC III, LC III+, LC 520, LC 550, Color Classic
-// II; sonora.c) are a second chip kind of the same substrate: the same I/O
+// II; sonora.c) are a second chip kind of the same family: the same I/O
 // island and RBV-style pseudo-VIA2, but a 32-bit-only decoder with ROM at
 // $40800000, VRAM at $60B00000, a bank-stitching RAM decoder, a CPU ID
 // register and its own video control registers.
@@ -27,7 +27,7 @@
 #define GS_MACHINES_V8_V8_H
 
 #include "m68k_board.h" // m68k_board_desc_t
-#include "machine_profile.h" // machine_substrate_t, builtin_video_desc_t
+#include "machine_profile.h" // builtin_video_desc_t
 #include "system_internal.h"
 
 #include <stdbool.h>
@@ -45,7 +45,7 @@ typedef enum v8_chip_kind {
     V8_KIND_SONORA = 1, // Sonora and its Ardbeg variant (sonora.c)
 } v8_chip_kind_t;
 
-// One model of the family: the hardware data the substrate is built from.
+// One model of the family: the hardware data the family is built from.
 // (Its decoder kind picks the board descriptor: v8_chip_ops_t, v8_internal.h.)
 typedef struct v8_board {
     v8_chip_kind_t kind;
@@ -84,8 +84,8 @@ typedef struct v8_board {
     uint32_t cpu_id;
 } v8_board_t;
 
-// The one substrate every V8-family model binds.
-extern const machine_substrate_t v8_substrate;
+// The family every V8-family model builds with.
+extern const struct object_build_ops v8_family;
 
 // The V8 family's I/O island ($50F00000, 256 KB) is the MDU's window table
 // (mdu_io_ranges_tbl); the Sonora island is the same rows plus Sonora's own

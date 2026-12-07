@@ -1,5 +1,5 @@
 // Per-machine identity for the checkpoint directory layout
-// (/opfs/checkpoints/<id>-<created>/). Mirrors app/web/js/checkpoint-machine.js.
+// (/opfs/checkpoints/<id>-<created>/).
 // The id+timestamp pair lives in localStorage; the C side reads it via
 // `machine.register(id, created)` so it can root delta/journal files
 // underneath the right directory.

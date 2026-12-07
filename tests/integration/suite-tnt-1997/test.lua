@@ -78,7 +78,7 @@ row_81{label = "pm8600-81-hd", model = "pm8600", rom = rom_97v2, rom_id = id_97v
 row_81{label = "pm9600-81-mach64", model = "pm9600", rom = rom_97, rom_id = id_97, card = "mach64_gx", box = 0x3D,
     finder = "goldens/pm9600-8.1-finder.png", about = "goldens/pm9600-8.1-about.png",
     check = function()
-        assert(gs.try(function() return machine.board.display_bridge.slot[7].card.name end, "(empty)") == "(empty)",
+        assert(gs.try(function() return machine.board.display_bridge.display.name end, "(empty)") == "(empty)",
             "no onboard video when a display card is seated")
     end}
 row_81{label = "pm9600-81-mach64-v2", model = "pm9600", rom = rom_97v2, rom_id = id_97v2, card = "mach64_gx", box = 0x3D,

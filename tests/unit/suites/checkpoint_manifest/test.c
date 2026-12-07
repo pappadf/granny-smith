@@ -15,17 +15,23 @@
 #include <string.h>
 #include <unistd.h>
 
-// checkpoint_machine.c reads the machine's images through system.c's
-// accessors; this suite stands in for system.c with a list of its own.
+// checkpoint_machine.c reads the images the machine's bays hold through the
+// image class's walk; this suite stands in for it with a list of its own.
 static config_t g_cfg; // zeroed: no machine profile, so no model/RAM fields
 static image_t *g_images[8];
 static int g_n_images;
 
-image_t *config_get_image(const config_t *cfg, int index) {
-    return cfg && index >= 0 && index < g_n_images ? g_images[index] : NULL;
+// The machine's RAM: no memory map here (nothing reads RAM in this suite)
+uint32_t memory_ram_size(memory_map_t *mem) {
+    (void)mem;
+    return 0;
 }
-int config_get_n_images(const config_t *cfg) {
-    return cfg ? g_n_images : 0;
+
+void image_nodes_each(struct object *root, void (*fn)(struct object *node, struct image *img, void *ud), void *ud) {
+    (void)root;
+    for (int i = 0; i < g_n_images; i++)
+        if (g_images[i])
+            fn(NULL, g_images[i], ud);
 }
 
 const char *build_id_get(void) {
@@ -42,10 +48,9 @@ static char *read_text(const char *path) {
     return buf;
 }
 
-// The image list is well-formed however many images there are and whichever
-// slots are empty: the first entry after an empty slot 0 used to be written
-// with a leading comma ("[,"), and the hand-grown buffer overran on a
-// failed realloc.  Enough long paths are attached here to need several
+// The image list is well-formed however many images there are: the first
+// entry after an empty bay used to be written with a leading comma ("[,"),
+// and the hand-grown buffer overran on a failed realloc.  Enough long paths are attached here to need several
 // growths of the old 256-byte buffer.
 TEST(test_image_list_is_well_formed) {
     char root[64] = "/tmp/cp_manifest_XXXXXX";
@@ -72,9 +77,9 @@ TEST(test_image_list_is_well_formed) {
     char path[128];
     snprintf(path, sizeof(path), "%s/manifest.json", checkpoint_machine_dir());
     const char *text = read_text(path);
-    ASSERT_TRUE(strstr(text, "\"images\": [\n    { \"index\": 1,") != NULL);
+    ASSERT_TRUE(strstr(text, "\"images\": [\n    { \"index\": 0,") != NULL);
     ASSERT_TRUE(strstr(text, "[,") == NULL);
-    ASSERT_TRUE(strstr(text, "\"index\": 5,") != NULL);
+    ASSERT_TRUE(strstr(text, "\"index\": 4,") != NULL);
     ASSERT_TRUE(strstr(text, "}\n  ]\n}\n") != NULL);
 
     // An empty list closes cleanly too.

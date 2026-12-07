@@ -68,19 +68,14 @@ struct av_enet {
     // --- pointers (nothing of the glue's own is checkpointed: the core is,
     // and the pending transfers are scheduler events) ---
     config_t *cfg;
+    sched_event_t ev_tx, ev_rx; // its event types (scheduler handles)
     mace_t *mace;
+    av_psc_t *psc; // its DMA channels and level-3 source (av_enet_connect)
+    atalk_conn_t *atalk; // the AAUI port's cable to the AppleTalk network (av_enet_connect)
 };
 
-static inline av_state_t *av_st(config_t *cfg) {
-    return (av_state_t *)cfg->machine_context;
-}
-
-static inline av_enet_t *enet_of(config_t *cfg) {
-    return av_st(cfg)->enet;
-}
-
 static av_psc_t *psc_of(av_enet_t *e) {
-    return av_st(e->cfg)->psc;
+    return e->psc;
 }
 
 // ============================================================
@@ -90,13 +85,13 @@ static av_psc_t *psc_of(av_enet_t *e) {
 static void av_enet_tx_event(void *source, uint64_t data);
 static void av_enet_rx_event(void *source, uint64_t data);
 
-// Arm `cb` `ns` from now unless it is already pending: a pending transfer
+// Arm `ev` `ns` from now unless it is already pending: a pending transfer
 // keeps its time.
-static void enet_arm(av_enet_t *e, event_callback_t cb, uint64_t ns) {
+static void enet_arm(av_enet_t *e, sched_event_t ev, uint64_t ns) {
     scheduler_t *s = e->cfg->scheduler;
-    if (!s || has_event(s, cb))
+    if (!s || has_event(s, ev))
         return;
-    scheduler_new_cpu_event(s, cb, e, 0, 0, ns);
+    scheduler_new_cpu_event(s, ev, 0, 0, ns);
 }
 
 // Wire time of a `len`-byte frame.
@@ -150,20 +145,17 @@ static void av_enet_rx_event(void *source, uint64_t data) {
     LOG(3, "ENetRd: %d-byte frame delivered", len);
     int next = mace_rx_pending(e->mace);
     if (next)
-        enet_arm(e, av_enet_rx_event, wire_ns(next));
+        enet_arm(e, e->ev_rx, wire_ns(next));
 }
 
-void av_enet_dma_touch(void *ctx) {
-    config_t *cfg = (config_t *)ctx;
-    av_state_t *st = av_st(cfg);
-    av_enet_t *e = st ? st->enet : NULL;
-    if (!e || !st->psc)
-        return;
-    if (av_psc_dma_remaining(st->psc, AV_PSC_DMA_MACE_TX) && mace_tx_ready(e->mace))
-        enet_arm(e, av_enet_tx_event, AV_ENET_TX_NS);
+void av_enet_dma_touch(void *ctx, uint32_t chan) {
+    (void)chan;
+    av_enet_t *e = ctx;
+    if (av_psc_dma_remaining(e->psc, AV_PSC_DMA_MACE_TX) && mace_tx_ready(e->mace))
+        enet_arm(e, e->ev_tx, AV_ENET_TX_NS);
     int len = mace_rx_pending(e->mace);
-    if (len && av_psc_dma_remaining(st->psc, AV_PSC_DMA_MACE_RX))
-        enet_arm(e, av_enet_rx_event, wire_ns(len));
+    if (len && av_psc_dma_remaining(e->psc, AV_PSC_DMA_MACE_RX))
+        enet_arm(e, e->ev_rx, wire_ns(len));
 }
 
 // ============================================================
@@ -172,31 +164,28 @@ void av_enet_dma_touch(void *ctx) {
 
 // INTR -> PSC level 3, bit 0 (MACE).
 static void enet_irq(void *ctx, bool level) {
-    av_enet_t *e = (av_enet_t *)ctx;
-    av_psc_t *psc = psc_of(e);
-    if (psc)
-        av_psc_level_source(psc, AV_PSC_L3, 0, level);
+    av_psc_level_source(psc_of((av_enet_t *)ctx), AV_PSC_L3, 0, level);
 }
 
 // The wire: what the MACE transmits reaches the AppleTalk network's
 // Ethernet port.
 static void enet_wire_tx(void *ctx, const uint8_t *frame, int len) {
     av_enet_t *e = (av_enet_t *)ctx;
-    if (e->cfg->atalk)
-        atalk_conn_ether_input(e->cfg->atalk, frame, (size_t)len);
+    if (e->atalk)
+        atalk_conn_ether_input(e->atalk, frame, (size_t)len);
 }
 
 static void enet_rx_ready(void *ctx) {
     av_enet_t *e = (av_enet_t *)ctx;
     int len = mace_rx_pending(e->mace);
     if (len && av_psc_dma_remaining(psc_of(e), AV_PSC_DMA_MACE_RX))
-        enet_arm(e, av_enet_rx_event, wire_ns(len));
+        enet_arm(e, e->ev_rx, wire_ns(len));
 }
 
 static void enet_tx_ready(void *ctx) {
     av_enet_t *e = (av_enet_t *)ctx;
     if (av_psc_dma_remaining(psc_of(e), AV_PSC_DMA_MACE_TX))
-        enet_arm(e, av_enet_tx_event, AV_ENET_TX_NS);
+        enet_arm(e, e->ev_tx, AV_ENET_TX_NS);
 }
 
 // The network's frames for this machine come in through the receiver.
@@ -209,35 +198,34 @@ static void enet_wire_rx(void *ctx, const uint8_t *frame, size_t len) {
 // I/O island handlers
 // ============================================================
 
-uint8_t av_enet_mace_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    (void)win_off; // this window's handler decodes from addr itself
-    return mace_read(enet_of(cfg)->mace, (addr & 0x1FFu) >> 4);
+// The MACE's registers on a $10 stride: the register port's register is the
+// window offset.
+static uint8_t av_enet_mace_read(void *chip, unsigned off, bool peek) {
+    av_enet_t *e = chip;
+    return peek ? mace_peek(e->mace, (off & 0x1FFu) >> 4) : mace_read(e->mace, (off & 0x1FFu) >> 4);
 }
 
-uint8_t av_enet_mace_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    (void)win_off;
-    return mace_peek(enet_of(cfg)->mace, (addr & 0x1FFu) >> 4);
+static void av_enet_mace_write(void *chip, unsigned off, uint8_t value) {
+    mace_write(((av_enet_t *)chip)->mace, (off & 0x1FFu) >> 4, value);
 }
 
-void av_enet_mace_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)win_off;
-    mace_write(enet_of(cfg)->mace, (addr & 0x1FFu) >> 4, value);
-}
+const reg_port8_t av_enet_mace_port = {.read = av_enet_mace_read, .write = av_enet_mace_write};
 
-uint8_t av_enet_prom_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    (void)win_off; // this window's handler decodes from addr itself
-    (void)cfg;
+static uint8_t av_enet_prom_read(void *chip, unsigned off, bool peek) {
+    (void)chip;
+    (void)peek;
     // One byte per 16-byte group, at offset $x1 of each.
-    if ((addr & 0xFu) != 1)
+    if ((off & 0xFu) != 1)
         return 0xFF;
-    return av_enet_prom[(addr >> 4) & 7];
+    return av_enet_prom[(off >> 4) & 7];
 }
 
-void av_enet_prom_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)win_off; // this window's handler decodes from addr itself
-    LOG(2, "PROM write $%X = $%02X ignored (read-only)", addr & 0xFFu, value);
-    (void)cfg;
+static void av_enet_prom_write(void *chip, unsigned off, uint8_t value) {
+    (void)chip;
+    LOG(2, "PROM write $%X = $%02X ignored (read-only)", off & 0xFFu, value);
 }
+
+const reg_port8_t av_enet_prom_port = {.read = av_enet_prom_read, .write = av_enet_prom_write};
 
 // ============================================================
 // Lifecycle
@@ -253,46 +241,44 @@ av_enet_t *av_enet_init(config_t *cfg) {
         free(e);
         return NULL;
     }
-    mace_set_irq(e->mace, enet_irq, e);
-    static const mace_ops_t ops = {.wire_tx = enet_wire_tx, .rx_ready = enet_rx_ready, .tx_ready = enet_tx_ready};
-    mace_set_ops(e->mace, &ops, e);
     // Registered at construction, before a checkpoint's event queue replays.
-    scheduler_new_event_type(cfg->scheduler, "enet", e, "tx", &av_enet_tx_event);
-    scheduler_new_event_type(cfg->scheduler, "enet", e, "rx", &av_enet_rx_event);
-    av_psc_set_enet_touch_hook(av_st(cfg)->psc, av_enet_dma_touch, cfg);
-    if (cfg->atalk)
-        atalk_conn_attach_ether(cfg->atalk, enet_wire_rx, e);
+    e->ev_tx = scheduler_new_event_type(cfg->scheduler, e, "tx", &av_enet_tx_event);
+    e->ev_rx = scheduler_new_event_type(cfg->scheduler, e, "rx", &av_enet_rx_event);
     return e;
 }
 
-// Load a saved MACE over one as built; its INT is re-driven to the PSC.
-void av_enet_load(av_enet_t *e, checkpoint_t *cp) {
-    mace_restore(e->mace, cp);
+void av_enet_connect(av_enet_t *e, av_psc_t *psc, atalk_conn_t *atalk) {
+    e->psc = psc;
+    // The MACE's host side: the cable, and this object's DMA pumps
+    static const mace_ops_t ops = {.wire_tx = enet_wire_tx, .rx_ready = enet_rx_ready, .tx_ready = enet_tx_ready};
+    mace_connect(e->mace, &ops, e);
+    // The MACE's interrupt reaches the PSC's level 3 through this object
+    line_connect(mace_irq(e->mace), enet_irq, e, NULL);
+    pulse_connect(av_psc_enet_touch(psc), av_enet_dma_touch, e);
+    e->atalk = atalk;
+    if (atalk)
+        atalk_conn_attach_ether(atalk, enet_wire_rx, e);
+}
+
+mace_t *av_enet_mace(av_enet_t *e) {
+    return e->mace;
 }
 
 void av_enet_delete(av_enet_t *e) {
     if (!e)
         return;
-    if (e->cfg->atalk)
-        atalk_conn_attach_ether(e->cfg->atalk, NULL, NULL);
+    if (e->atalk)
+        atalk_conn_attach_ether(e->atalk, NULL, NULL);
     if (e->cfg->scheduler)
         scheduler_forget_source(e->cfg->scheduler, e);
     mace_delete(e->mace);
     free(e);
 }
 
-void av_enet_checkpoint(av_enet_t *e, checkpoint_t *cp) {
-    if (!e || !cp)
-        return;
-    mace_checkpoint(e->mace, cp);
-}
-
 void av_enet_reset(av_enet_t *e) {
-    if (!e)
-        return;
     if (e->cfg->scheduler) {
-        remove_event(e->cfg->scheduler, &av_enet_tx_event, e);
-        remove_event(e->cfg->scheduler, &av_enet_rx_event, e);
+        remove_event(e->cfg->scheduler, e->ev_tx);
+        remove_event(e->cfg->scheduler, e->ev_rx);
     }
     mace_reset(e->mace);
 }

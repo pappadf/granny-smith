@@ -26,9 +26,8 @@ extern "C" {
 
 struct config;
 
-// Object-tree root: the top-level method table, and the per-cfg stubs.
-void root_install_class(void);
-void root_install(struct config *cfg);
+// Object-tree root: created with the top-level method table.
+void root_init(void);
 
 // Subsystem singletons, each attaching its own node at core_init time.
 void rom_init(void);
@@ -39,10 +38,6 @@ void pacing_init(void);
 void files_init(void);
 void log_class_init(void);
 void catalog_init(void);
-
-// Class registrations for singletons whose node is attached from elsewhere.
-void mouse_class_register(void);
-void screen_class_register(void);
 
 #ifdef __cplusplus
 }

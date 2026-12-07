@@ -198,13 +198,16 @@ struct cops {
     // to date from it whenever it is read (cops_clock_advance).
     double clock_epoch_ns;
 
-    // Pointers last (not checkpointed)
-    via_t *via1;
-    // The machine's power-off handler (cops_set_power_off_handler): wiring,
-    // set again at every build, so after via1 and outside the checkpoint.
-    void (*power_off_fn)(void *ctx);
-    void *power_off_ctx;
+    // Connections and pointers last (not checkpointed; cops.h): CRDY (VIA1
+    // PB6), the host side of port A, and the power-off request
+    line_t crdy_line;
+    cops_host_t host;
+    pulse_t power_off;
     struct scheduler *sched;
+    sched_event_t ev_pump, ev_mouse, ev_crdy; // its event types (scheduler handles)
+    // The host's keys held down, by ADB raw keycode: host input, not COPS
+    // state (cops_host_key)
+    bool key_held[128];
 };
 
 // === Real-time clock ========================================================
@@ -360,7 +363,7 @@ static void fifo_push(cops_t *c, uint8_t byte) {
 // Drive CRDY (PB6) — an input pin to the VIA, sourced by the COPS.
 static void cops_set_crdy(cops_t *c, bool high) {
     c->crdy = high;
-    via_input(c->via1, 1, COPS_CRDY_PIN, high);
+    line_drive(&c->crdy_line, high);
 }
 
 // Free-running CRDY toggle: models the COPS scan loop cycling between ready
@@ -370,15 +373,12 @@ static void cops_crdy_tick(void *source, uint64_t data) {
     (void)data;
     cops_t *c = (cops_t *)source;
     cops_set_crdy(c, !c->crdy);
-    scheduler_new_cpu_event(c->sched, &cops_crdy_tick, c, 0, COPS_CRDY_HALF_CYCLES, 0);
+    scheduler_new_cpu_event(c->sched, c->ev_crdy, 0, COPS_CRDY_HALF_CYCLES, 0);
 }
 
 // Present `byte` on port A (input pins) and pulse CA1 to flag data-available.
 static void cops_present_byte(cops_t *c, uint8_t byte) {
-    for (int pin = 0; pin < 8; pin++)
-        via_input(c->via1, 0, pin, (byte >> pin) & 1);
-    via_input_c(c->via1, 0, 0, false); // ensure CA1 low …
-    via_input_c(c->via1, 0, 0, true); // … then rising edge → IFR CA1
+    c->host.ops->present(c->host.peer, byte);
 }
 
 // Response pump: deliver the next queued byte once the host has consumed the
@@ -388,15 +388,15 @@ static void cops_pump(void *source, uint64_t data) {
     c->pump_scheduled = false;
     if (fifo_empty(c))
         return;
-    if (via_get_ifr(c->via1) & IFR_CA1_BIT) {
+    if (c->host.ops->unread(c->host.peer)) {
         // Previous byte still unread — try again shortly.
-        scheduler_new_cpu_event(c->sched, &cops_pump, c, PUMP_CHECK, COPS_PUMP_CYCLES, 0);
+        scheduler_new_cpu_event(c->sched, c->ev_pump, PUMP_CHECK, COPS_PUMP_CYCLES, 0);
         c->pump_scheduled = true;
         return;
     }
     if (data != PUMP_SEND) {
         // Read: leave the host its read-then-clear window before the next byte.
-        scheduler_new_cpu_event(c->sched, &cops_pump, c, PUMP_SEND, COPS_BYTE_GAP_CYCLES, 0);
+        scheduler_new_cpu_event(c->sched, c->ev_pump, PUMP_SEND, COPS_BYTE_GAP_CYCLES, 0);
         c->pump_scheduled = true;
         return;
     }
@@ -405,7 +405,7 @@ static void cops_pump(void *source, uint64_t data) {
     cops_present_byte(c, byte);
     LOG(2, "cops delivered 0x%02x", byte);
     if (!fifo_empty(c)) {
-        scheduler_new_cpu_event(c->sched, &cops_pump, c, 0, COPS_PUMP_CYCLES, 0);
+        scheduler_new_cpu_event(c->sched, c->ev_pump, 0, COPS_PUMP_CYCLES, 0);
         c->pump_scheduled = true;
     }
 }
@@ -413,7 +413,7 @@ static void cops_pump(void *source, uint64_t data) {
 static void cops_kick_pump(cops_t *c) {
     if (c->pump_scheduled || fifo_empty(c))
         return;
-    scheduler_new_cpu_event(c->sched, &cops_pump, c, 0, COPS_PUMP_CYCLES, 0);
+    scheduler_new_cpu_event(c->sched, c->ev_pump, 0, COPS_PUMP_CYCLES, 0);
     c->pump_scheduled = true;
 }
 
@@ -488,7 +488,7 @@ static void cops_mouse_tick(void *source, uint64_t data) {
         c->mouse_dy = (int8_t)input_clamp_delta(c->mouse_carry_y, -COPS_DELTA_MAX, COPS_DELTA_MAX, &c->mouse_carry_y);
         cops_kick_pump(c);
     }
-    scheduler_new_cpu_event(c->sched, &cops_mouse_tick, c, 0, c->mouse_interval, 0);
+    scheduler_new_cpu_event(c->sched, c->ev_mouse, 0, c->mouse_interval, 0);
     c->mouse_scheduled = true;
 }
 
@@ -496,11 +496,11 @@ static void cops_set_mouse(cops_t *c, bool enable, int nnn) {
     c->mouse_enabled = enable;
     c->mouse_interval = enable ? (uint64_t)nnn * COPS_MOUSE_4MS_CYCLES : 0;
     if (enable && c->mouse_interval && !c->mouse_scheduled) {
-        scheduler_new_cpu_event(c->sched, &cops_mouse_tick, c, 0, c->mouse_interval, 0);
+        scheduler_new_cpu_event(c->sched, c->ev_mouse, 0, c->mouse_interval, 0);
         c->mouse_scheduled = true;
     }
     if (!enable) {
-        remove_event(c->sched, &cops_mouse_tick, c);
+        remove_event(c->sched, c->ev_mouse);
         c->mouse_scheduled = false;
     }
 }
@@ -515,12 +515,29 @@ void cops_inject_key(cops_t *c, uint8_t code) {
     LOG(2, "cops inject key 0x%02x", code);
 }
 
-void cops_set_power_off_handler(cops_t *c, void (*fn)(void *ctx), void *ctx) {
-    if (!c)
-        return;
-    c->power_off_fn = fn;
-    c->power_off_ctx = ctx;
+line_t *cops_crdy(cops_t *c) {
+    return &c->crdy_line;
 }
+
+cops_host_t *cops_host(cops_t *c) {
+    return &c->host;
+}
+
+pulse_t *cops_power_off(cops_t *c) {
+    return &c->power_off;
+}
+
+// The host side's unconnected default: nothing hears a byte, and none is
+// ever left unread
+static void host_none_present(void *peer, uint8_t byte) {
+    (void)peer;
+    (void)byte;
+}
+static bool host_none_unread(void *peer) {
+    (void)peer;
+    return false;
+}
+static const cops_host_ops_t host_none = {.present = host_none_present, .unread = host_none_unread};
 
 bool cops_powered_off(const cops_t *c) {
     return c && c->supply_off;
@@ -627,8 +644,7 @@ static void cops_command(cops_t *c, uint8_t cmd) {
         // on the standby rail (reference cops.md §3.6).
         LOG(1, "cops power off ($%02x)", cmd);
         c->supply_off = true;
-        if (c->power_off_fn)
-            c->power_off_fn(c->power_off_ctx);
+        pulse_fire(&c->power_off, 0);
     } else if ((cmd & 0xF0) == 0x10) {
         // One clock digit, MSB-first (TODSET).  Outside a set sequence these
         // still arrive -- the ROM writes nibbles in other contexts -- so they
@@ -676,33 +692,39 @@ void cops_via_output(cops_t *c, uint8_t port, uint8_t value) {
 // Mirror of cops_checkpoint; defined below, used while constructing.
 static void cops_restore(cops_t *c, checkpoint_t *cp);
 
-cops_t *cops_init(via_t *via1, struct scheduler *scheduler) {
+cops_t *cops_init(struct scheduler *scheduler) {
     cops_t *c = (cops_t *)calloc(1, sizeof(*c));
     if (!c)
         return NULL;
-    c->via1 = via1;
+    c->host = (cops_host_t){.ops = &host_none}; // unconnected until the board connects it
     c->sched = scheduler;
     cops_clock_reset(c); // a load overwrites it
-    scheduler_new_event_type(scheduler, "cops", c, "pump", &cops_pump);
-    scheduler_new_event_type(scheduler, "cops", c, "mouse", &cops_mouse_tick);
-    scheduler_new_event_type(scheduler, "cops", c, "crdy", &cops_crdy_tick);
+    c->ev_pump = scheduler_new_event_type(scheduler, c, "pump", &cops_pump);
+    c->ev_mouse = scheduler_new_event_type(scheduler, c, "mouse", &cops_mouse_tick);
+    c->ev_crdy = scheduler_new_event_type(scheduler, c, "crdy", &cops_crdy_tick);
     return c;
 }
 
-// A fresh machine: start the free-running CRDY (PB6) toggle from ready
-// (low).  A restore does not run this: the scheduler's checkpointed queue
-// brings back this source's crdy, pump and mouse events, matching the
-// pump_scheduled / mouse_scheduled flags the load reads -- arming here too
-// ran TWO free-running CRDY togglers.
+// Power-on: start the free-running CRDY (PB6) toggle from ready (low),
+// driving no line -- VIA1's pin comes up low as its parameter.  The COPS runs
+// on the Lisa's standby supply (it watches the power switch and keeps the
+// clock), so a power cycle of the machine finds its toggler running and
+// leaves it, phase and all; only a machine just built has none to keep.  A
+// restore does not run this: the scheduler's checkpointed queue brings back
+// this source's crdy, pump and mouse events, matching the pump_scheduled /
+// mouse_scheduled flags the load reads.
 void cops_power_on(cops_t *c) {
-    cops_set_crdy(c, false);
-    scheduler_new_cpu_event(c->sched, &cops_crdy_tick, c, 0, COPS_CRDY_HALF_CYCLES, 0);
+    if (scheduler_count_events(c->sched, c->ev_crdy) != 0)
+        return;
+    c->crdy = false;
+    line_restore(&c->crdy_line, false);
+    scheduler_new_cpu_event(c->sched, c->ev_crdy, 0, COPS_CRDY_HALF_CYCLES, 0);
 }
 
-// Load a saved COPS over one as built, and re-drive CRDY's restored level.
+// The block only: CRDY's level is the COPS's (`crdy`), and VIA1 holds its
+// own copy of the pin in its block.
 void cops_load(cops_t *c, checkpoint_t *cp) {
     cops_restore(c, cp);
-    via_input(c->via1, 1, 6, c->crdy);
 }
 
 void cops_delete(cops_t *c) {
@@ -714,7 +736,7 @@ void cops_delete(cops_t *c) {
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
-CHECKPOINT_PREFIX(cops_t, via1);
+CHECKPOINT_PREFIX(cops_t, crdy_line);
 
 // Save the COPS's plain-data region: the response FIFO and its indices, the
 // CRDY phase, the command/mouse state and the warp target.  None of it is
@@ -734,4 +756,14 @@ static void cops_restore(cops_t *c, checkpoint_t *cp) {
     if (!c || !cp)
         return;
     checkpoint_load_prefix(cp, c, cops_t);
+}
+
+int cops_host_key(cops_t *c, int adb_code, uint8_t code, bool down) {
+    if (adb_code < 0 || adb_code >= 128)
+        return -1;
+    if (c->key_held[adb_code] == down)
+        return 0; // no transition: a repeat, or an up without its down
+    c->key_held[adb_code] = down;
+    cops_inject_key(c, (uint8_t)(down ? (code | 0x80) : (code & 0x7F)));
+    return 0;
 }

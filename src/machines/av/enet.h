@@ -13,6 +13,7 @@
 #define GS_MACHINES_AV_ENET_H
 
 #include "checkpoint.h"
+#include "reg_port.h"
 #include "system_internal.h"
 
 #include <stdint.h>
@@ -22,31 +23,34 @@ typedef struct av_enet av_enet_t;
 
 // === Lifecycle ==============================================================
 
-// Builds the core and its wiring (after the PSC); with `cp` the core's state
-// is read back.
+// Builds the core and its own wiring; the board connects it (av_enet_connect).
 av_enet_t *av_enet_init(config_t *cfg);
-// Load a saved MACE over one as built (av_enet_checkpoint's block).
-void av_enet_load(av_enet_t *e, checkpoint_t *cp);
+
+// Connect the MACE: the PSC's DMA touch hook and the AAUI port's cable
+// (`atalk`, NULL: none).
+struct av_psc;
+struct atalk_conn;
+void av_enet_connect(av_enet_t *e, struct av_psc *psc, struct atalk_conn *atalk);
 void av_enet_delete(av_enet_t *enet);
-void av_enet_checkpoint(av_enet_t *enet, checkpoint_t *cp);
+// The MACE core: the ethernet node's data, whose block is the core's
+// (mace_class).
+struct mace;
+struct mace *av_enet_mace(av_enet_t *enet);
 // The MACE's RESET pin (the board reset).
 void av_enet_reset(av_enet_t *enet);
 
-// === I/O island handlers ====================================================
+// === Register ports (the board's island rows, board_io.h) ======================
 
-// MACE registers (island $1C000, $10 stride).
-uint8_t av_enet_mace_read(config_t *cfg, uint32_t win_off, uint32_t addr);
-// The same register without its read side effects (board_io_range_t.peek_fn).
-uint8_t av_enet_mace_peek(config_t *cfg, uint32_t win_off, uint32_t addr);
-void av_enet_mace_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value);
-
-// Apple Ethernet address PROM (island $08000): 8 bytes at $x1 of each
-// 16-byte group, XOR of all eight == $FF.
-uint8_t av_enet_prom_read(config_t *cfg, uint32_t win_off, uint32_t addr);
-void av_enet_prom_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value);
+// MACE registers (island $1C000, $10 stride; an inspection without their
+// read side effects), and the Apple Ethernet address PROM (island $08000):
+// 8 bytes at $x1 of each 16-byte group, XOR of all eight == $FF.  The
+// register is the window offset; the chip is the av_enet_t.
+extern const reg_port8_t av_enet_mace_port;
+extern const reg_port8_t av_enet_prom_port;
 
 // The PSC's Ethernet-channel touch hook (av_psc_chan_touch_fn): the guest
-// programmed channel 1 or 2, so a waiting frame may move.
-void av_enet_dma_touch(void *ctx);
+// programmed channel 1 or 2, so a waiting frame may move.  Its context is the
+// av_enet_t.
+void av_enet_dma_touch(void *ctx, uint32_t chan);
 
 #endif // GS_MACHINES_AV_ENET_H

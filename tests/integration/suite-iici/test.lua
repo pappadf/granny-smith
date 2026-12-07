@@ -94,8 +94,8 @@ local function row_iici_701_fd()
     assert(machine.id == "iici", "iici-701-fd: machine.id != iici")
     assert(machine.rom.id == "368cadfe", "iici-701-fd: rom.id != 368cadfe")
     assert(machine.ram == 8192, "iici-701-fd: machine.ram != 8192")
-    assert(machine.screen.width == 640, "iici-701-fd: screen.width != 640")
-    assert(machine.screen.height == 480, "iici-701-fd: screen.height != 480")
+    assert(machine.screen.source.width == 640, "iici-701-fd: screen.width != 640")
+    assert(machine.screen.source.height == 480, "iici-701-fd: screen.height != 480")
     mac.assert_addr(false)
     mac.check("goldens/iici-7.0.1-640x480x1-finder.png")
     mac.about_box()
@@ -135,22 +135,22 @@ local function boot_iici_701_at_depth(spid)
     machine.scheduler.run(300000000)
     mac.wait_stable(900000000)
     assert(machine.rtc.pram.peek(0x58) == spid, F"iici-701-depths: savedMode rewritten by the ROM (wanted ${spid:02x})")
-    assert(machine.screen.width == 640, "iici-701-depths: width != 640")
-    assert(machine.screen.height == 480, "iici-701-depths: height != 480")
+    assert(machine.screen.source.width == 640, "iici-701-depths: width != 640")
+    assert(machine.screen.source.height == 480, "iici-701-depths: height != 480")
 end
 local function row_iici_701_depths()
     boot_iici_701_at_depth(0x81)
-    assert(machine.screen.depth == 2, F"iici-701-depths: savedMode $81 gave depth ${machine.screen.depth}, want 2")
+    assert(machine.screen.source.depth == 2, F"iici-701-depths: savedMode $81 gave depth ${machine.screen.source.depth}, want 2")
     mac.check("goldens/iici-7.0.1-640x480x2-finder.png")
     mac.report_row("7.0.1", "rbv", "fd-boot 2bpp")
 
     boot_iici_701_at_depth(0x82)
-    assert(machine.screen.depth == 4, F"iici-701-depths: savedMode $82 gave depth ${machine.screen.depth}, want 4")
+    assert(machine.screen.source.depth == 4, F"iici-701-depths: savedMode $82 gave depth ${machine.screen.source.depth}, want 4")
     mac.check("goldens/iici-7.0.1-640x480x4-finder.png")
     mac.report_row("7.0.1", "rbv", "fd-boot 4bpp")
 
     boot_iici_701_at_depth(0x83)
-    assert(machine.screen.depth == 8, F"iici-701-depths: savedMode $83 gave depth ${machine.screen.depth}, want 8")
+    assert(machine.screen.source.depth == 8, F"iici-701-depths: savedMode $83 gave depth ${machine.screen.source.depth}, want 8")
     mac.check("goldens/iici-7.0.1-640x480x8-finder.png")
     mac.report_row("7.0.1", "rbv", "fd-boot 8bpp")
     mac.report_perf("suite-iici/iici-701-depths", machine.scheduler.instr_count)
@@ -232,7 +232,7 @@ local function row_iici_71_cd_insert()
     machine.boot{model = "iici", ram = 8192, video_card = "builtin_rbv_video", rom = vars.ROM}
     machine.rtc.time = 3000000000
     machine.scsi.bus.attach_hd(hd_71, 0)
-    assert(machine.scsi.bus.device[3].type == "cdrom", "iici-71-cd-insert: no CD-ROM drive at ID 3")
+    assert(machine.scsi.bus.device[3].type == "cd", "iici-71-cd-insert: no CD-ROM drive at ID 3")
     assert(not machine.scsi.bus.device[3].present, "iici-71-cd-insert: the drive is not empty")
     machine.scheduler.run(300000000)
     mac.wait_stable(1200000000)
@@ -263,8 +263,8 @@ local function row_iici_71_hd()
     mac.wait_stable(1200000000)
     assert(machine.id == "iici", "iici-71-hd: machine.id != iici")
     assert(machine.ram == 8192, "iici-71-hd: machine.ram != 8192")
-    assert(machine.screen.width == 640, "iici-71-hd: screen.width != 640")
-    assert(machine.screen.depth == 1, "iici-71-hd: screen.depth != 1")
+    assert(machine.screen.source.width == 640, "iici-71-hd: screen.width != 640")
+    assert(machine.screen.source.depth == 1, "iici-71-hd: screen.depth != 1")
     -- The 24AC must NOT be present: this row exists to prove the card-free path,
     -- so an inherited card would make it silently re-measure the 24AC hang.
     assert(machine.nubus.slot[11].card.name == "Built-in video", "iici-71-hd: slot $B is not the built-in video")
@@ -334,8 +334,8 @@ local function row_iici_24ac_dual()
     -- The boot screen is the built-in RBV: seeding the Start Manager's
     -- default-video-device pointer (PRAM $80..$81, pram.md §7) does not move
     -- it — the ROM rewrites the high byte.
-    assert(machine.screen.width == 640, "iici-24ac-dual: primary width != 640")
-    assert(machine.screen.depth == 1, "iici-24ac-dual: primary depth != 1 (did the 24AC become the boot screen?)")
+    assert(machine.screen.source.width == 640, "iici-24ac-dual: primary width != 640")
+    assert(machine.screen.source.depth == 1, "iici-24ac-dual: primary depth != 1 (did the 24AC become the boot screen?)")
     -- The proof of engagement: counters, not pixels.
     assert(machine.nubus.slot[12].card.engine.fill_ops > 0, "iici-24ac-dual: 24AC engine did no fills under the OS")
     assert(machine.nubus.slot[12].card.engine.fill_bytes > 0, "iici-24ac-dual: 24AC engine filled no bytes")
@@ -374,7 +374,7 @@ local function row_iici_824_substitute()
     -- ext32Device) as on Apple's ROM.
     local gd = machine.cpu.mmu.peek(machine.cpu.mmu.peek(0x8A4, 4), 4)
     assert((machine.cpu.mmu.peek(gd + 20, 2) & 0x0100) ~= 0, "iici-824-substitute: the main GDevice is not ext32Device")
-    assert(machine.screen.width == 640, "iici-824-substitute: no picture from the card")
+    assert(machine.screen.source.width == 640, "iici-824-substitute: no picture from the card")
     -- The same settled 7.1 desktop the built-in RBV shows in iici-71-hd, pixel
     -- for pixel (the card is at 640x480x1 too), so that row's golden is reused;
     -- the asserts above are what tell the two configurations apart.
@@ -457,8 +457,8 @@ local function row_iici_mactest_diag()
     -- Start".
     mac.wait_stable(900000000)
     assert(machine.id == "iici", "iici-mactest-diag: machine.id != iici")
-    assert(machine.screen.width == 640, "iici-mactest-diag: primary width != 640")
-    assert(machine.screen.height == 480, "iici-mactest-diag: primary height != 480")
+    assert(machine.screen.source.width == 640, "iici-mactest-diag: primary width != 640")
+    assert(machine.screen.source.height == 480, "iici-mactest-diag: primary height != 480")
     mac.check("goldens/iici-mactest-640x480x1-main.png")
 
     -- Options ▸ Test Selections, uncheck Keyboard + Mouse, OK. Coordinates and
@@ -505,8 +505,8 @@ local function row_iici_portrait()
     assert(machine.nubus.slot[11].card.monitor == "15in_portrait", "iici-portrait: the built-in port's monitor")
     assert(machine.nubus.slot[11].card.sense == 1, "iici-portrait: the built-in port's sense code")
     assert(((machine.board.rbv.monp >> 3) & 7) == 1, "iici-portrait: RvMonP does not latch sense 1")
-    assert(machine.screen.width == 640, "iici-portrait: screen.width != 640")
-    assert(machine.screen.height == 870, "iici-portrait: screen.height != 870")
+    assert(machine.screen.source.width == 640, "iici-portrait: screen.width != 640")
+    assert(machine.screen.source.height == 870, "iici-portrait: screen.height != 870")
     machine.scheduler.run(150000000)
     -- The "?" disk blinks, so the screen never settles for wait_match's REGEN
     -- path: capture a fixed frame, and match by polling.
@@ -516,7 +516,7 @@ local function row_iici_portrait()
     else
         mac.wait_match("goldens/iici-640x870x1-no-disk.png", 400000000, 10000000)
     end
-    assert(machine.screen.height == 870, "iici-portrait: screen.height != 870 after boot")
+    assert(machine.screen.source.height == 870, "iici-portrait: screen.height != 870 after boot")
     assert(machine.cpu.mmu.peek(0x106, 2) == 80, "iici-portrait: ScreenRow != 80")
     mac.report_perf("suite-iici/iici-portrait", machine.scheduler.instr_count)
 end

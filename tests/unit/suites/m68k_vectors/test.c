@@ -66,7 +66,7 @@ static uint8_t *g_mem; // the flat host buffer behind every page
 // Executor differential (M68K_VECTORS_DIFF, default on): every replay also
 // runs through the executor CPU_TEST_PREDECODE did not select, from the
 // same established state, and the two results must agree element for
-// element and byte for byte — the proposal's "same guest timeline" oracle
+// element and byte for byte — a "same guest timeline" oracle
 // at instruction granularity, with randomized state, and independent of
 // whether either agrees with the model.
 static bool g_diff = true;
@@ -168,8 +168,9 @@ static bool init_test_memory(void) {
     // executor may cache (CPU_TEST_PREDECODE=1).
     memory_code_region_register(g_mem, TEST_MEM_SIZE);
 
+    // The buffer claims the whole space over the harness map's own layout
+    memory_claim_host(CTX->memory, 0, TEST_MEM_SIZE, g_mem, TEST_MEM_SIZE, true, 2, "test memory");
     for (int p = 0; p < (TEST_MEM_SIZE >> MEM_PAGE_SHIFT); p++) {
-        memory_page_set_host((uint32_t)p, g_mem + (p << MEM_PAGE_SHIFT), true);
         // Write entries through memory_write_fill: the code-page marks must
         // be able to find and suppress them.
         uintptr_t adjusted =

@@ -5,10 +5,10 @@ machine.boot{model = "iicx", ram = 8192, video_sense = 6, rom = vars.ROM}
 machine.floppy.drive[0].insert("../../data/systems/System_7_0_1.image")
 machine.rtc.pram.validate()
 machine.rtc.pram.poke(0x46, gs.bytes(0x002783a6a6000000, 8))
-assert(machine.screen.depth == 1, "the JMFB powers on at 1 bpp")
+assert(machine.screen.source.depth == 1, "the JMFB powers on at 1 bpp")
 recorder.start(F"${vars.WORK_DIR}/depth.mkv")
 machine.scheduler.run(49000000)
-assert(machine.screen.depth == 8, F"the driver did not reach 8 bpp (${machine.screen.depth})")
+assert(machine.screen.source.depth == 8, F"the driver did not reach 8 bpp (${machine.screen.source.depth})")
 assert(recorder.segments == 1, F"a depth change made ${recorder.segments} files")
 local frames = recorder.frames
 local paths = recorder.stop()
@@ -23,11 +23,11 @@ machine.screen.match(F"${vars.WORK_DIR}/depth-last.png")
 
 -- A mode larger than the canvas: the next segment
 machine.boot{model = "q700", ram = 8192, rom = "../../data/roms/q700-q900-420dbff3.rom", video_sense = 0}
-assert(machine.screen.width == 640, "the DAFB powers on at 640x480")
+assert(machine.screen.source.width == 640, "the DAFB powers on at 640x480")
 local base = F"${vars.WORK_DIR}/size.mkv"
 recorder.start(base)
 machine.scheduler.run(60000000)
-assert(machine.screen.width == 1152 and machine.screen.height == 870, "the driver set the two-page mode")
+assert(machine.screen.source.width == 1152 and machine.screen.source.height == 870, "the driver set the two-page mode")
 assert(recorder.segments == 2, F"${recorder.segments} files, want 2")
 frames = recorder.frames
 paths = recorder.stop()

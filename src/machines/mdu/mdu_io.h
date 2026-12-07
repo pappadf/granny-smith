@@ -15,9 +15,11 @@
 #ifndef GS_MACHINES_MDU_IO_H
 #define GS_MACHINES_MDU_IO_H
 
+#include "m68k_board.h" // m68k_core_t
 #include "m68k_board_io.h" // the shared engine (board_io_t + board_io_*)
 #include "m68k_board_overlay.h"
 #include "memory.h"
+#include "rbv_board.h" // rbv_board_devs_t
 #include "system_internal.h"
 
 #include <stdbool.h>
@@ -40,8 +42,8 @@ struct m68k_board_desc;
 
 // Cache the MDU device interfaces and install the board's window table + mirror
 // + unmapped-read value.
-void mdu_io_bind(mdu_io_t *io, config_t *cfg, const struct m68k_board_desc *desc, void *asc, void *floppy, void *rbv,
-                 struct nubus_card *video_card);
+void mdu_io_bind(mdu_io_t *io, config_t *cfg, const struct m68k_board_desc *desc, const m68k_core_t *core,
+                 const rbv_board_devs_t *devs, struct nubus_card *video_card);
 
 // The MDU family's ordered window table (sentinel-terminated).  Exposed for the
 // address-map unit test and for MDU machines' board descriptors.
@@ -80,23 +82,26 @@ const board_io_range_t *mdu_io_ranges(void);
 #define MDU_IO_ROW_RBV(name)                                                                                           \
     {0x26000, 0x28000, BOARD_DEV_RBV, MDU_DEV_IO_PENALTY, BOARD_IO_REG, NULL, NULL, (name), .reg_mask = 0x1FFF}
 
-// Unified MDU+RBV machine state — the single struct shared by the IIci and
-// IIsi (mirrors the GLUE-family unification).  Superset: the IIsi uses egret;
-// the IIci leaves egret NULL.
+// The board (machine.board, class mdu_board), one struct for the IIci and
+// IIsi: the MDU's own state -- the overlay and its I/O decode -- and the
+// chips beside it under the machine that it decodes and drives, its peers:
+// the 68k core and the devices the RBV boards share (rbv_board.h; the IIsi
+// has an Egret, the IIci none), and the built-in video, slot-space's card.
+// The family's construct and connect name them.
 typedef struct mdu_state {
-    struct asc *asc; // (the adb and floppy are cfg->adb / cfg->floppy)
-    struct egret *egret; // IIsi companion (ADB/RTC/PRAM/power); NULL on IIci
-    struct rbv *rbv; // RBV chip (VIA2 replacement + video control)
     struct nubus_card *video_card; // built-in RBV video pseudo-card
 
     m68k_board_overlay_t overlay; // ROM at $00000000, following VIA1 PA4 (line policy)
-    struct mmu_state *mmu;
 
     mdu_io_t mdu_io; // device handles for the shared MDU dispatcher
 
     memory_interface_t io_interface; // registered at the $50000000 I/O region
 
     struct object *board_object; // machine.board (mdu_board)
+    config_t *cfg; // the machine the board is (its lifecycle's way back)
+
+    m68k_core_t core;
+    rbv_board_devs_t devs;
 } mdu_state_t;
 
 #endif // GS_MACHINES_MDU_IO_H

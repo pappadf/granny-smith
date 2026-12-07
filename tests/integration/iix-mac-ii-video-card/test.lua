@@ -34,8 +34,8 @@ local row = {0x00, 0x47, 0x00, 0x08, 0xF0, 0xE5, 0x77, 0x46, 0x05, 0x1E, 0x1E, 0
 for i = 0, 15 do
     machine.memory.poke.b((0xF9080003 + i * 4), ((row[i + 1]) ~ 0xFF))
 end
-assert(machine.screen.width == 640, "width != 640")
-assert(machine.screen.height == 480, "height != 480")
+assert(machine.screen.source.width == 640, "width != 640")
+assert(machine.screen.source.height == 480, "height != 480")
 assert(machine.nubus.slot[9].card.framebuffer.depth == 8, "DepthTbl 8 bpp row did not select 8 bpp")
 
 -- =====================================================================

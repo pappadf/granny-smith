@@ -45,15 +45,18 @@
 // timing-set shape; the shipping ROM's own POST, Open Firmware and native
 // video driver for the bank registers, the sense port and the status bit.
 
+#include "display_class.h" // display_role_ops_t
 #include "regfile.h"
 #include "tnt.h"
 
 #include "display.h"
 #include "log.h"
-#include "page_fill.h"
+#include "machine_build.h"
 #include "ppc.h"
 #include "scheduler.h"
 
+#include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CATEGORY_NAME("platinum");
@@ -96,26 +99,14 @@ LOG_USE_CATEGORY_NAME("platinum");
 #define DAC_TYPE_NEW  0x84u // the "new" DACula (clock F = 15 MHz x c0 / (n+2) / 2^p)
 #define DAC_CLOCK_REF 15000000u
 
-static tnt_platinum_t *plat(config_t *cfg) {
-    return &tnt_st(cfg)->plat;
-}
-
-static uint32_t plat_vram_size(config_t *cfg) {
-    uint32_t kb = tnt_board(cfg)->vram_kb;
-    if (kb == 0 || kb * 1024u > TNT_VRAM_SIZE)
-        kb = 1024u;
-    return kb * 1024u;
-}
-
 // ============================================================
 // DRAM
 // ============================================================
 
 // The DIMMs as banks: the largest power-of-two DIMM (4..128 MB per bank)
 // that fits the remainder goes in the next slot, one bank per DIMM.
-static void plat_bank_inventory(config_t *cfg) {
-    tnt_platinum_t *p = plat(cfg);
-    uint32_t rest = cfg->ram_size, off = 0;
+static void plat_bank_inventory(tnt_platinum_t *p, uint32_t ram) {
+    uint32_t rest = ram, off = 0;
     memset(p->bank_size, 0, sizeof(p->bank_size));
     memset(p->bank_host_off, 0, sizeof(p->bank_host_off));
     for (unsigned k = 0; k < TNT_PLAT_BANKS && rest >= 0x400000u; k++) {
@@ -128,7 +119,7 @@ static void plat_bank_inventory(config_t *cfg) {
         rest -= size;
     }
     if (rest)
-        LOG(0, "RAM size $%X does not decompose into banks; $%X unmapped", cfg->ram_size, rest);
+        LOG(0, "RAM size $%X does not decompose into banks; $%X unmapped", ram, rest);
 }
 
 // A bank base register holds the bank's base address itself, on a 4 MB
@@ -142,7 +133,8 @@ static uint32_t plat_bank_base(const tnt_platinum_t *p, unsigned k) {
     return p->reg[PR_BANK0 + k] & PLAT_BANK_BASE_MASK;
 }
 
-static void plat_vram_map(config_t *cfg);
+static void plat_vram_map(tnt_platinum_t *p);
+static void plat_fresh(tnt_platinum_t *p);
 
 // The DRAM decode for one page (the claim's resolve): a bank decodes its
 // DIMM, aliased, from its base up to the next bank's base or 128 MB (at
@@ -151,8 +143,7 @@ static void plat_vram_map(config_t *cfg);
 // stop at the next bank.  A later bank wins where two meet; a page no bank
 // decodes is empty.
 static void plat_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    config_t *cfg = owner;
-    tnt_platinum_t *p = plat(cfg);
+    tnt_platinum_t *p = owner;
     uint32_t a = page << MEM_PAGE_SHIFT;
     uint8_t *host = NULL;
     for (unsigned k = 0; k < TNT_PLAT_BANKS; k++) {
@@ -171,7 +162,7 @@ static void plat_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_s
         if (base + window > PLAT_DECODE_TOP)
             window = PLAT_DECODE_TOP - base;
         if (a - base < window)
-            host = ram_native_pointer(cfg->memory_map, 0) + p->bank_host_off[k] + ((a - base) % size);
+            host = ram_native_pointer(p->map, 0) + p->bank_host_off[k] + ((a - base) % size);
     }
     if (host)
         *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
@@ -180,13 +171,12 @@ static void plat_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_s
 }
 
 // The DRAM decode (and the VRAM view) follow the bank registers.
-static void tnt_plat_remap(config_t *cfg) {
-    tnt_platinum_t *p = plat(cfg);
-    plat_vram_map(cfg);
+static void tnt_plat_remap(tnt_platinum_t *p) {
+    plat_vram_map(p);
     for (unsigned k = 0; k < TNT_PLAT_BANKS; k++)
         if (p->bank_size[k])
             LOG(3, "bank %u: $%X bytes at $%08X", k, p->bank_size[k], plat_bank_base(p, k));
-    memory_decode_changed(cfg->memory_map, 0, PLAT_DECODE_TOP);
+    memory_decode_changed(p->map, 0, PLAT_DECODE_TOP);
 }
 
 // ============================================================
@@ -219,27 +209,22 @@ static uint32_t plat_hunit(const tnt_platinum_t *p) {
 }
 
 // The DACula table, materialized for the depth (tnt_fb.c).
-static void plat_refresh_clut(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    tnt_fb_refresh_clut(st, &st->plat.pal, st->plat.dac_reg[DAC_CTRL]);
+static void plat_refresh_clut(tnt_platinum_t *p) {
+    tnt_fb_refresh_clut(&p->fb, &p->pal, p->dac_reg[DAC_CTRL]);
 }
 
 // The DACula hardware cursor (control register bit 1): the same scheme as
 // its RaDACal sibling on Control (control.c), composited by the shared
 // code (tnt_fb.c) over the programmed scan.  X is DACula registers $10
 // (high) / $11 (low).
-static void plat_compose(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    tnt_platinum_t *p = &st->plat;
-    tnt_fb_compose(st, &p->pal, p->dac_reg[DAC_CTRL], (uint32_t)p->dac_reg[0x10] << 8 | p->dac_reg[0x11],
-                   plat_scan_base(p), plat_vram_size(cfg));
+static void plat_compose(tnt_platinum_t *p) {
+    tnt_fb_compose(&p->fb, &p->pal, p->dac_reg[DAC_CTRL], (uint32_t)p->dac_reg[0x10] << 8 | p->dac_reg[0x11],
+                   plat_scan_base(p), p->vram_size);
 }
 
 // Re-derive the display descriptor from the timing set and the DACula.
-static void tnt_plat_update(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    tnt_platinum_t *p = &st->plat;
-    if (!st->blank)
+static void tnt_plat_update(tnt_platinum_t *p) {
+    if (!p->fb.blank)
         return;
     uint32_t bpp = plat_bpp(p);
     uint32_t pitch = p->reg[PR_PITCH];
@@ -251,43 +236,42 @@ static void tnt_plat_update(config_t *cfg) {
         width = 640u;
     if (height == 0 || height > 1536u)
         height = 480u;
-    st->display.format = tnt_fb_format(p->dac_reg[DAC_CTRL]);
-    st->display.par_w = 0;
-    st->display.par_h = 0;
-    st->display.crt_response = NULL;
+    p->fb.display.format = tnt_fb_format(p->dac_reg[DAC_CTRL]);
+    p->fb.display.par_w = 0;
+    p->fb.display.par_h = 0;
+    p->fb.display.crt_response = NULL;
     uint32_t stride = pitch ? pitch : width * (bpp / 8u);
     uint32_t base = plat_scan_base(p);
     bool blanked = p->reg[PR_DISP_OFF] != 0 || pitch == 0;
-    display_set_scanout(&st->display, blanked ? NULL : st->vram, plat_vram_size(cfg), base, stride, width, height,
-                        st->blank, TNT_VRAM_SIZE);
-    plat_refresh_clut(cfg);
-    st->display.shape_dirty = true;
-    st->display.fb_dirty = true;
-    st->display.clut_dirty = true;
-    plat_compose(cfg);
+    display_set_scanout(&p->fb.display, blanked ? NULL : p->fb.vram, p->vram_size, base, stride, width, height,
+                        p->fb.blank, TNT_VRAM_SIZE);
+    plat_refresh_clut(p);
+    p->fb.display.shape_dirty = true;
+    p->fb.display.fb_dirty = true;
+    p->fb.display.clut_dirty = true;
+    plat_compose(p);
     LOG(2, "mode: %ux%u %ubpp stride=%u base=+$%X dac_ctrl=$%02X%s", width, height, bpp, stride, base,
-        p->dac_reg[DAC_CTRL], st->display.bits == st->blank ? " BLANKED" : "");
+        p->dac_reg[DAC_CTRL], p->fb.display.bits == p->fb.blank ? " BLANKED" : "");
 }
 
-// The raster's descriptor (substrate.display), NULL before init.
-static struct display *tnt_plat_display(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    if (!st || !st->blank)
+// The raster's descriptor (the platinum class's display), NULL before init.
+display_t *tnt_plat_display(tnt_platinum_t *p) {
+    if (!p->fb.blank)
         return NULL;
-    return &st->display;
+    plat_fresh(p);
+    return &p->fb.display;
 }
 
 // The host frame: re-composite the cursor over live VRAM, mark the frame dirty.
-static void tnt_plat_host_vbl(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    if (!st || !st->blank)
+void tnt_plat_host_vbl(tnt_platinum_t *p) {
+    if (!p->fb.blank)
         return;
     // Back to live VRAM, then the cursor composite over it (a frame's worth
     // of guest drawing bypasses the renderer either way).
-    if (st->display.bits == st->compose)
-        st->display.bits = st->vram + plat_scan_base(&st->plat);
-    plat_compose(cfg);
-    st->display.fb_dirty = true;
+    if (p->fb.display.bits == p->fb.compose)
+        p->fb.display.bits = p->fb.vram + plat_scan_base(p);
+    plat_compose(p);
+    p->fb.display.fb_dirty = true;
 }
 
 // The programmed dot clock in Hz (the "new" DACula's formula), 0 while
@@ -300,8 +284,7 @@ static uint64_t plat_dot_clock_hz(const tnt_platinum_t *p) {
     return (uint64_t)DAC_CLOCK_REF * c0 / ((c1 & 0x1Fu) + 2u) / (1u << (c1 >> 5));
 }
 
-static uint64_t plat_frame_ns(config_t *cfg) {
-    tnt_platinum_t *p = plat(cfg);
+static uint64_t plat_frame_ns(tnt_platinum_t *p) {
     uint64_t dot = plat_dot_clock_hz(p);
     uint64_t htotal = ((uint64_t)p->reg[PR_HTOTAL] + 1u) * plat_hunit(p);
     uint64_t vtotal = p->reg[PR_VTOTAL] / 2u;
@@ -311,8 +294,7 @@ static uint64_t plat_frame_ns(config_t *cfg) {
 }
 
 // The frame phase as a line number, against the programmed totals.
-static bool plat_in_vblank(config_t *cfg) {
-    tnt_platinum_t *p = plat(cfg);
+static bool plat_in_vblank(tnt_platinum_t *p) {
     uint32_t vtotal = p->reg[PR_VTOTAL] / 2u;
     uint32_t von = p->reg[PR_VACT_ON] / 2u, voff = p->reg[PR_VACT_OFF] / 2u;
     if (!vtotal || vtotal > 4096u || voff <= von || voff > vtotal) {
@@ -321,7 +303,7 @@ static bool plat_in_vblank(config_t *cfg) {
         voff = 525u;
     }
     uint32_t line;
-    if (!tnt_fb_scan_line(cfg, plat_frame_ns(cfg), vtotal, &line))
+    if (!tnt_fb_scan_line(&p->fb, plat_frame_ns(p), vtotal, &line))
         return false;
     return line < von || line >= voff;
 }
@@ -344,24 +326,22 @@ static bool plat_in_vblank(config_t *cfg) {
 // until programmed.
 static void plat_vbl_event(void *source, uint64_t data) {
     (void)data;
-    config_t *cfg = (config_t *)source;
-    tnt_platinum_t *p = plat(cfg);
+    tnt_platinum_t *p = source;
     if (!p->reg[PR_DISP_OFF]) {
         p->vbl_pending = 1;
-        tnt_gc_set_source(cfg, PLAT_INT_VBL, true);
+        tnt_gc_set_source(p->gc, PLAT_INT_VBL, true);
     }
     p->vbl_armed = 1;
-    scheduler_new_cpu_event(cfg->scheduler, plat_vbl_event, cfg, 0, 0, plat_frame_ns(cfg));
+    scheduler_new_cpu_event(p->fb.sched, p->ev_vbl, 0, 0, plat_frame_ns(p));
 }
 
 // Start the retrace clock once; it runs for the machine's lifetime (a reset
 // does not cancel a pending scheduler event, so the armed flag survives it).
-static void plat_vbl_arm(config_t *cfg) {
-    tnt_platinum_t *p = plat(cfg);
+static void plat_vbl_arm(tnt_platinum_t *p) {
     if (p->vbl_armed)
         return;
     p->vbl_armed = 1;
-    scheduler_new_cpu_event(cfg->scheduler, plat_vbl_event, cfg, 0, 0, plat_frame_ns(cfg));
+    scheduler_new_cpu_event(p->fb.sched, p->ev_vbl, 0, 0, plat_frame_ns(p));
 }
 
 // ============================================================
@@ -373,8 +353,7 @@ static void plat_vbl_arm(config_t *cfg) {
 // read_platinum_sense complements the read for the same reason.
 // ============================================================
 
-static uint32_t plat_sense_read(config_t *cfg) {
-    tnt_platinum_t *p = plat(cfg);
+static uint32_t plat_sense_read(tnt_platinum_t *p) {
     uint32_t levels = p->reg[PR_SENSE] & ~(uint32_t)p->mon_grounded & 7u;
     return (p->reg[PR_SENSE] & ~7u) | (~levels & 7u);
 }
@@ -383,17 +362,16 @@ static uint32_t plat_sense_read(config_t *cfg) {
 // The register window
 // ============================================================
 
-static uint32_t plat_reg_read(config_t *cfg, unsigned idx) {
-    tnt_platinum_t *p = plat(cfg);
+static uint32_t plat_reg_read(tnt_platinum_t *p, unsigned idx) {
     switch (idx) {
     case PR_SENSE:
-        return plat_sense_read(cfg);
+        return plat_sense_read(p);
     case PR_STATUS:
-        return (p->reg[idx] & ~PLAT_STATUS_VBL) | (plat_in_vblank(cfg) ? PLAT_STATUS_VBL : 0u);
+        return (p->reg[idx] & ~PLAT_STATUS_VBL) | (plat_in_vblank(p) ? PLAT_STATUS_VBL : 0u);
     case PR_VBL_ACK:
         if (p->vbl_pending) {
             p->vbl_pending = 0;
-            tnt_gc_set_source(cfg, PLAT_INT_VBL, false);
+            tnt_gc_set_source(p->gc, PLAT_INT_VBL, false);
         }
         return p->reg[idx];
     default:
@@ -401,14 +379,14 @@ static uint32_t plat_reg_read(config_t *cfg, unsigned idx) {
     }
 }
 
-static void plat_reg_written(config_t *cfg, unsigned idx) {
+static void plat_reg_written(tnt_platinum_t *p, unsigned idx) {
     if (idx >= PR_BANK0 && idx < PR_BANK0 + TNT_PLAT_BANKS) {
-        tnt_plat_remap(cfg);
+        tnt_plat_remap(p);
         return;
     }
     switch (idx) {
     case PR_VRAM_CFG:
-        plat_vram_map(cfg);
+        plat_vram_map(p);
         break;
     case PR_FB_BASE:
     case PR_PITCH:
@@ -417,7 +395,7 @@ static void plat_reg_written(config_t *cfg, unsigned idx) {
     case PR_HACT_OFF:
     case PR_VACT_ON:
     case PR_VACT_OFF:
-        tnt_plat_update(cfg);
+        tnt_plat_update(p);
         break;
     default:
         break;
@@ -425,21 +403,20 @@ static void plat_reg_written(config_t *cfg, unsigned idx) {
 }
 
 // Byte read of the register window (offsets 0..$7FF), big-endian lanes.
-static uint8_t tnt_plat_read(config_t *cfg, uint32_t offset) {
+static uint8_t tnt_plat_read(tnt_platinum_t *p, uint32_t offset) {
     if (offset >= TNT_PLAT_REGS * 0x10u) {
         LOG(2, "read beyond the register file: +$%03X", offset);
         return 0;
     }
     uint32_t lane = offset & 0xFu;
-    uint32_t value = plat_reg_read(cfg, offset >> 4);
+    uint32_t value = plat_reg_read(p, offset >> 4);
     uint8_t b = (lane < 4) ? be_lane8(value, lane) : 0;
-    LOG(4, "read  +$%03X -> $%02X (reg $%08X) pc=$%08X", offset, b, value, ppc_get_pc(cfg->ppc));
+    LOG(4, "read  +$%03X -> $%02X (reg $%08X) pc=$%08X", offset, b, value, ppc_get_pc(p->cpu));
     return b;
 }
 
 // Byte write of the register window; a register acts once its last lane lands.
-static void tnt_plat_write(config_t *cfg, uint32_t offset, uint8_t value) {
-    tnt_platinum_t *p = plat(cfg);
+static void tnt_plat_write(tnt_platinum_t *p, uint32_t offset, uint8_t value) {
     if (offset >= TNT_PLAT_REGS * 0x10u || (offset & 0xFu) >= 4) {
         LOG(2, "write outside the register lanes: +$%03X = $%02X", offset, value);
         return;
@@ -448,11 +425,11 @@ static void tnt_plat_write(config_t *cfg, uint32_t offset, uint8_t value) {
     be_lane8_set(&p->reg[idx], offset & 3u, value);
     if (idx == PR_ID)
         p->reg[PR_ID] = PLAT_ID;
-    LOG(3, "write +$%03X = $%02X (reg now $%08X) pc=$%08X", offset, value, p->reg[idx], ppc_get_pc(cfg->ppc));
+    LOG(3, "write +$%03X = $%02X (reg now $%08X) pc=$%08X", offset, value, p->reg[idx], ppc_get_pc(p->cpu));
     // Act once the register's last lane lands (the bus writes longwords as
     // four byte lanes through the window's byte path).
     if ((offset & 3u) == 3u)
-        plat_reg_written(cfg, idx);
+        plat_reg_written(p, idx);
 }
 
 // ============================================================
@@ -461,8 +438,7 @@ static void tnt_plat_write(config_t *cfg, uint32_t offset, uint8_t value) {
 
 // A cell read: the indexed register port d2 (+$20) is the DACula's own
 // file, the rest are the shared ports (tnt_fb.c).
-static uint8_t dac_read(config_t *cfg, uint32_t offset, bool peek) {
-    tnt_platinum_t *p = plat(cfg);
+static uint8_t dac_read(tnt_platinum_t *p, uint32_t offset, bool peek) {
     if ((offset & 0x30u) != 0x20u)
         return tnt_dac_port_read(&p->dac, &p->pal, offset, peek);
     uint8_t a = ramdac_seq_addr(&p->dac);
@@ -472,28 +448,27 @@ static uint8_t dac_read(config_t *cfg, uint32_t offset, bool peek) {
 }
 
 // A DACula cell read (Grand Central +$1B000).
-static uint8_t tnt_plat_dac_read(config_t *cfg, uint32_t offset) {
-    return dac_read(cfg, offset, false);
+static uint8_t tnt_plat_dac_read(tnt_platinum_t *p, uint32_t offset) {
+    return dac_read(p, offset, false);
 }
 
 // The same cell without the read's RGB-phase step.
-static uint8_t tnt_plat_dac_peek(config_t *cfg, uint32_t offset) {
-    return dac_read(cfg, offset, true);
+static uint8_t tnt_plat_dac_peek(tnt_platinum_t *p, uint32_t offset) {
+    return dac_read(p, offset, true);
 }
 
 // A DACula cell write.
-static void tnt_plat_dac_write(config_t *cfg, uint32_t offset, uint8_t value) {
-    tnt_platinum_t *p = plat(cfg);
+static void tnt_plat_dac_write(tnt_platinum_t *p, uint32_t offset, uint8_t value) {
     uint8_t idx, a = ramdac_seq_addr(&p->dac);
     if ((offset & 0x30u) == 0x20u) {
         LOG(2, "DACula reg[$%02X] = $%02X", a, value);
         p->dac_reg[a] = value;
         if (a == DAC_CTRL || a == 0x10u || a == 0x11u)
-            tnt_plat_update(cfg);
+            tnt_plat_update(p);
     } else if (tnt_dac_port_write(&p->dac, &p->pal, offset, value, &idx)) {
         LOG(3, "CLUT[$%02X] = %02X %02X %02X pc=$%08X", idx, p->pal.clut[idx][0], p->pal.clut[idx][1],
-            p->pal.clut[idx][2], ppc_get_pc(cfg->ppc));
-        plat_refresh_clut(cfg);
+            p->pal.clut[idx][2], ppc_get_pc(p->cpu));
+        plat_refresh_clut(p);
     }
 }
 
@@ -502,9 +477,9 @@ static void tnt_plat_dac_write(config_t *cfg, uint32_t offset, uint8_t value) {
 // ============================================================
 
 static void vhole_log(void *ctx, uint32_t offset, bool write, uint32_t value) {
-    config_t *cfg = (config_t *)ctx;
-    LOG(2, "VRAM aperture +$%06X past the fitted VRAM: %s $%X pc=$%08X", offset + plat_vram_size(cfg),
-        write ? "write" : "read", value, ppc_get_pc(cfg->ppc));
+    tnt_platinum_t *p = ctx;
+    LOG(2, "VRAM aperture +$%06X past the fitted VRAM: %s $%X pc=$%08X", offset + p->vram_size,
+        write ? "write" : "read", value, ppc_get_pc(p->cpu));
 }
 static uint8_t vhole_read8(void *ctx, uint32_t offset) {
     vhole_log(ctx, offset, false, 0);
@@ -539,12 +514,12 @@ static void vhole_write32(void *ctx, uint32_t offset, uint32_t value) {
 // full 2 MB bank and sets 32 bpp modes the VRAM cannot hold.
 // ============================================================
 
-static bool plat_half_bank_wide(config_t *cfg) {
-    return plat_vram_size(cfg) == 0x100000u && (plat(cfg)->reg[PR_VRAM_CFG] & PLAT_VRAM_WIDE);
+static bool plat_half_bank_wide(tnt_platinum_t *p) {
+    return p->vram_size == 0x100000u && (p->reg[PR_VRAM_CFG] & PLAT_VRAM_WIDE);
 }
 
 static uint8_t vhalf_read8(void *ctx, uint32_t offset) {
-    return (offset & 4u) ? 0 : tnt_st((config_t *)ctx)->vram[offset];
+    return (offset & 4u) ? 0 : ((tnt_platinum_t *)ctx)->fb.vram[offset];
 }
 static uint16_t vhalf_read16(void *ctx, uint32_t offset) {
     return (uint16_t)((vhalf_read8(ctx, offset) << 8) | vhalf_read8(ctx, offset + 1));
@@ -554,7 +529,7 @@ static uint32_t vhalf_read32(void *ctx, uint32_t offset) {
 }
 static void vhalf_write8(void *ctx, uint32_t offset, uint8_t value) {
     if (!(offset & 4u))
-        tnt_st((config_t *)ctx)->vram[offset] = value;
+        ((tnt_platinum_t *)ctx)->fb.vram[offset] = value;
 }
 static void vhalf_write16(void *ctx, uint32_t offset, uint16_t value) {
     vhalf_write8(ctx, offset, (uint8_t)(value >> 8));
@@ -565,47 +540,37 @@ static void vhalf_write32(void *ctx, uint32_t offset, uint32_t value) {
     vhalf_write16(ctx, offset + 2, (uint16_t)value);
 }
 
-// Put the fitted VRAM on the page table: straight, or through the half
-// bank's even-longword view.
-static void plat_vram_map(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    if (!st->vram)
-        return;
-    uint32_t vsize = plat_vram_size(cfg);
-    bool half = plat_half_bank_wide(cfg);
-    for (uint32_t pg = 0; pg < (vsize >> MEM_PAGE_SHIFT); pg++) {
-        uint32_t p = (PLAT_VRAM_BASE >> MEM_PAGE_SHIFT) + pg;
-        if (half)
-            page_route_device(p, &st->plat_vhalf_if, cfg, PLAT_VRAM_BASE);
-        else
-            page_fill_identity_sv(p, st->vram + (pg << MEM_PAGE_SHIFT), true);
-    }
-    // The physical map moved under the MMU's caches.
-    if (cfg->ppc)
-        ppc_mmu_invalidate_all(cfg->ppc);
+// The frame-buffer aperture's page (the claim's resolve): the fitted VRAM,
+// straight or through the half bank's even-longword view, and the empty
+// sockets above it.
+static void plat_vram_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    tnt_platinum_t *p = owner;
+    uint32_t off = (page << MEM_PAGE_SHIFT) - PLAT_VRAM_BASE, vsize = p->vram_size;
+    if (off >= vsize) // offsets past the fitted VRAM (vhole_log)
+        *rd = *wr = (decode_side_t){
+            .kind = DECODE_DEVICE, .dev = &p->vram_if, .dev_context = p, .base_addr = PLAT_VRAM_BASE + vsize};
+    else if (plat_half_bank_wide(p))
+        *rd = *wr =
+            (decode_side_t){.kind = DECODE_DEVICE, .dev = &p->vhalf_if, .dev_context = p, .base_addr = PLAT_VRAM_BASE};
+    else
+        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = p->fb.vram + off};
+}
+
+// The aperture's decode follows the VRAM configuration register.
+static void plat_vram_map(tnt_platinum_t *p) {
+    memory_decode_changed(p->map, PLAT_VRAM_BASE, PLAT_VRAM_APERTURE);
 }
 
 // ============================================================
 // Lifecycle
 // ============================================================
 
-// The retrace event type (before the scheduler starts).
-static void tnt_plat_register_events(config_t *cfg) {
-    scheduler_new_event_type(cfg->scheduler, "platinum", cfg, "vbl", plat_vbl_event);
-}
-
-// Power-on registers (VRAM and the DIMM inventory survive).
-static void tnt_plat_reset(config_t *cfg) {
-    tnt_platinum_t *p = plat(cfg);
-    uint8_t mon = p->mon_grounded, armed = p->vbl_armed;
-    uint32_t bsize[TNT_PLAT_BANKS], boff[TNT_PLAT_BANKS];
-    memcpy(bsize, p->bank_size, sizeof bsize);
-    memcpy(boff, p->bank_host_off, sizeof boff);
-    memset(p, 0, sizeof(*p));
-    p->mon_grounded = mon;
+// Power-on registers (VRAM and the DIMM inventory survive), and the decode
+// and descriptor they give.
+static void plat_reset_regs(tnt_platinum_t *p) {
+    uint8_t armed = p->vbl_armed;
+    memset(p, 0, offsetof(tnt_platinum_t, bank_size));
     p->vbl_armed = armed;
-    memcpy(p->bank_size, bsize, sizeof bsize);
-    memcpy(p->bank_host_off, boff, sizeof boff);
     p->reg[PR_ID] = PLAT_ID;
     p->reg[PR_SENSE] = 7u;
     p->reg[PR_DISP_OFF] = 7u;
@@ -618,120 +583,197 @@ static void tnt_plat_reset(config_t *cfg) {
     }
     ramdac_seq_init(&p->dac, 0);
     ramdac_seq_init(&p->pal.crsr_seq, 0);
-    plat_vbl_arm(cfg);
-    tnt_plat_remap(cfg);
-    tnt_plat_update(cfg);
+}
+
+// The board's /RESET: the power-on registers; the retrace clock keeps
+// running (armed once, it re-arms itself).
+void tnt_plat_reset(tnt_platinum_t *p) {
+    plat_reset_regs(p);
+    plat_vbl_arm(p);
+    tnt_plat_remap(p);
+    tnt_plat_update(p);
+}
+
+// A load marked the descriptor stale: derive it from the registers.
+static void plat_fresh(tnt_platinum_t *p) {
+    if (!p->fb.stale)
+        return;
+    p->fb.stale = false;
+    tnt_plat_update(p);
 }
 
 static display_t *plat_fb_resolve(void *owner) {
-    return tnt_plat_display((config_t *)owner);
+    return tnt_plat_display(owner);
 }
 
 static uint64_t plat_fb_base(void *owner) {
-    config_t *cfg = (config_t *)owner;
-    tnt_state_t *st = tnt_st(cfg);
-    return display_guest_addr(&st->display, st->vram, plat_vram_size(cfg), PLAT_VRAM_BASE);
+    tnt_platinum_t *p = owner;
+    if (p->fb.blank)
+        plat_fresh(p);
+    return display_guest_addr(&p->fb.display, p->fb.vram, p->vram_size, PLAT_VRAM_BASE);
 }
 
-// The DIMM inventory, the strap, the buffers, the empty aperture and
-// machine.video; 0 on success.
-static int tnt_plat_init(config_t *cfg) {
-    tnt_state_t *st = tnt_st(cfg);
-    plat_bank_inventory(cfg);
-    st->plat.mon_grounded = (uint8_t)(~cfg->build_opts.builtin_sense & 7u);
-    if (tnt_fb_alloc(cfg, "Platinum") != 0)
-        return -1;
-    // The fitted VRAM on the page table (plat_vram_map, from the reset);
-    // the rest of the aperture answers as empty sockets.
-    uint32_t vsize = plat_vram_size(cfg);
-    st->plat_vhalf_if.read_uint8 = vhalf_read8;
-    st->plat_vhalf_if.read_uint16 = vhalf_read16;
-    st->plat_vhalf_if.read_uint32 = vhalf_read32;
-    st->plat_vhalf_if.write_uint8 = vhalf_write8;
-    st->plat_vhalf_if.write_uint16 = vhalf_write16;
-    st->plat_vhalf_if.write_uint32 = vhalf_write32;
-    st->plat_vram_if.read_uint8 = vhole_read8;
-    st->plat_vram_if.read_uint16 = vhole_read16;
-    st->plat_vram_if.read_uint32 = vhole_read32;
-    st->plat_vram_if.write_uint8 = vhole_write8;
-    st->plat_vram_if.write_uint16 = vhole_write16;
-    st->plat_vram_if.write_uint32 = vhole_write32;
-    memory_map_add(cfg->memory_map, PLAT_VRAM_BASE + vsize, PLAT_VRAM_APERTURE - vsize, "Platinum VRAM (empty)",
-                   &st->plat_vram_if, cfg);
-    st->display.response_dirty = true;
-    tnt_fb_attach_node(cfg, plat_fb_resolve, plat_fb_base, "Video (Platinum)");
-    return 0;
+// The DACula behind Grand Central +$1B000 (tnt.h).
+static uint8_t plat_dac_read(void *chip, uint32_t offset) {
+    return tnt_plat_dac_read(chip, offset);
+}
+static uint8_t plat_dac_peek(void *chip, uint32_t offset) {
+    return tnt_plat_dac_peek(chip, offset);
+}
+static void plat_dac_write(void *chip, uint32_t offset, uint8_t value) {
+    tnt_plat_dac_write(chip, offset, value);
+}
+const tnt_dac_ops_t tnt_platinum_dac = {.read = plat_dac_read, .peek = plat_dac_peek, .write = plat_dac_write};
+
+// The register window at $F8000000: byte cycles, wider ones big-endian.
+static uint8_t plat_win_read8(void *ctx, uint32_t offset) {
+    return tnt_plat_read(ctx, offset);
+}
+static void plat_win_write8(void *ctx, uint32_t offset, uint8_t value) {
+    tnt_plat_write(ctx, offset, value);
+}
+static uint16_t plat_win_read16(void *ctx, uint32_t offset) {
+    return (uint16_t)((plat_win_read8(ctx, offset) << 8) | plat_win_read8(ctx, offset + 1));
+}
+static uint32_t plat_win_read32(void *ctx, uint32_t offset) {
+    return ((uint32_t)plat_win_read16(ctx, offset) << 16) | plat_win_read16(ctx, offset + 2);
+}
+static void plat_win_write16(void *ctx, uint32_t offset, uint16_t value) {
+    plat_win_write8(ctx, offset, (uint8_t)(value >> 8));
+    plat_win_write8(ctx, offset + 1, (uint8_t)value);
+}
+static void plat_win_write32(void *ctx, uint32_t offset, uint32_t value) {
+    plat_win_write16(ctx, offset, (uint16_t)(value >> 16));
+    plat_win_write16(ctx, offset + 2, (uint16_t)value);
 }
 
-// Free the buffers and detach machine.video.
-static void tnt_plat_teardown(config_t *cfg) {
-    tnt_fb_free(cfg);
+// ============================================================
+// The object (machine_build.h)
+// ============================================================
+
+// Its block: the chip state -- everything before the DIMM inventory and the
+// monitor strap, which are construction data -- and its VRAM.  The decode
+// and the VRAM pages it owns follow the registers just read (its own
+// regions); the display descriptor derived from them is stale.
+static void plat_life_save(void *self, checkpoint_t *cp) {
+    tnt_platinum_t *p = self;
+    system_write_checkpoint_data(cp, p, offsetof(tnt_platinum_t, bank_size));
+    system_write_checkpoint_data(cp, p->fb.vram, TNT_VRAM_SIZE);
+}
+static void plat_life_load(void *self, checkpoint_t *cp) {
+    tnt_platinum_t *p = self;
+    system_read_checkpoint_data(cp, p, offsetof(tnt_platinum_t, bank_size));
+    system_read_checkpoint_data(cp, p->fb.vram, TNT_VRAM_SIZE);
+    tnt_plat_remap(p);
+    p->fb.stale = true;
 }
 
-// Claim Platinum's decode at construction: the buffers, the VRAM
-// aperture and the DRAM, through a power-on reset.
-static int plat_map(config_t *cfg, checkpoint_t *cp) {
-    if (tnt_plat_init(cfg) != 0)
-        return -1;
-    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
-                                                    .base = 0,
-                                                    .size = PLAT_DECODE_TOP,
-                                                    .level = 1,
-                                                    .resolve = plat_resolve,
-                                                    .name = "Platinum DRAM"});
-    // The retrace clock starts on a fresh machine only: on a restore its
-    // pending event comes back with the scheduler's queue
-    // (scheduler_restore_events), and the reset arming it here too ran
-    // two chains.  Marked armed, the reset leaves it to the queue.
-    if (cp)
-        tnt_st(cfg)->plat.vbl_armed = 1;
-    tnt_plat_reset(cfg);
-    return 0;
+// Power-on: the retrace clock, armed unless it
+// runs already -- a power cycle keeps the phase of the free-running clock
+// the build started.
+static void plat_power_on(void *self) {
+    plat_vbl_arm(self);
+}
+// The block: the registers, then the VRAM, each its size in this build
+static bool plat_check(const void *params, checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    (void)params, (void)facts;
+    const uint64_t sizes[] = {offsetof(tnt_platinum_t, bank_size), TNT_VRAM_SIZE};
+    return checkpoint_check_record_sizes(cp, path, sizes, 2);
+}
+static const object_life_t plat_life = {
+    .save = plat_life_save, .load = plat_life_load, .power_on = plat_power_on, .check = plat_check};
+
+// The DIMM inventory, the strap, the buffers, the register window, the empty
+// aperture, machine.video, the DRAM claim, and the power-on registers.
+static void *plat_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    tnt_platinum_t *p = calloc(1, sizeof *p);
+    if (!p)
+        return NULL;
+    uint32_t kb = tnt_board(cfg)->vram_kb;
+    if (kb == 0 || kb * 1024u > TNT_VRAM_SIZE)
+        kb = 1024u;
+    p->vram_size = kb * 1024u;
+    p->map = cfg->memory_map;
+    p->cpu = cfg->ppc;
+    plat_bank_inventory(p, memory_ram_size(cfg->memory_map));
+    p->mon_grounded = (uint8_t)(~(uint8_t)desc_int(desc_root(cfg->desc), "builtin_sense", MACHINE_SENSE_NONE) & 7u);
+    if (tnt_fb_alloc(&p->fb, cfg, "Platinum") != 0) {
+        free(p);
+        return NULL;
+    }
+    p->ev_vbl = scheduler_new_event_type(p->fb.sched, p, "vbl", plat_vbl_event);
+    p->window = (memory_interface_t){.read_uint8 = plat_win_read8,
+                                     .read_uint16 = plat_win_read16,
+                                     .read_uint32 = plat_win_read32,
+                                     .write_uint8 = plat_win_write8,
+                                     .write_uint16 = plat_win_write16,
+                                     .write_uint32 = plat_win_write32};
+    memory_map_add(cfg->memory_map, TNT_HH_BASE, MEM_PAGE_SIZE, "Platinum", &p->window, p);
+    // The aperture's claim: the fitted VRAM (plat_vram_resolve), the rest
+    // of it answering as empty sockets.
+    p->vhalf_if = (memory_interface_t){.read_uint8 = vhalf_read8,
+                                       .read_uint16 = vhalf_read16,
+                                       .read_uint32 = vhalf_read32,
+                                       .write_uint8 = vhalf_write8,
+                                       .write_uint16 = vhalf_write16,
+                                       .write_uint32 = vhalf_write32};
+    p->vram_if = (memory_interface_t){.read_uint8 = vhole_read8,
+                                      .read_uint16 = vhole_read16,
+                                      .read_uint32 = vhole_read32,
+                                      .write_uint8 = vhole_write8,
+                                      .write_uint16 = vhole_write16,
+                                      .write_uint32 = vhole_write32};
+    memory_claim(p->map, &(decode_claim_t){.owner = p,
+                                           .base = PLAT_VRAM_BASE,
+                                           .size = PLAT_VRAM_APERTURE,
+                                           .level = 1,
+                                           .resolve = plat_vram_resolve,
+                                           .name = "Platinum VRAM"});
+    p->fb.display.response_dirty = true;
+    tnt_fb_attach_node(&p->fb, plat_fb_resolve, plat_fb_base, p, "Video (Platinum)");
+    memory_claim(p->map, &(decode_claim_t){.owner = p,
+                                           .base = 0,
+                                           .size = PLAT_DECODE_TOP,
+                                           .level = 1,
+                                           .resolve = plat_resolve,
+                                           .name = "Platinum DRAM"});
+    plat_reset_regs(p);
+    tnt_plat_remap(p);
+    tnt_plat_update(p);
+    return p;
 }
 
-// Platinum's chip state rides the "tnt.av" part after Control's block.
-static void plat_save(tnt_state_t *st, checkpoint_t *cp) {
-    CP_FIELD(system_write_checkpoint_data, cp, st->plat);
+static void plat_destroy(void *state, config_t *cfg) {
+    tnt_platinum_t *p = state;
+    scheduler_forget_source(cfg->scheduler, p);
+    tnt_fb_free(&p->fb);
+    free(p);
 }
+static const object_build_ops_t plat_build = {.construct = plat_construct, .destroy = plat_destroy};
 
-// Restore the chip state, keeping what is construction data: the DIMM
-// inventory (the remap points page entries at ram + bank_host_off) and the
-// monitor strap, both kept from the build like Hammerhead's and Control's.
-static void plat_load(tnt_state_t *st, checkpoint_t *cp) {
-    tnt_platinum_t built = st->plat;
-    CP_FIELD(system_read_checkpoint_data, cp, st->plat);
-    memcpy(st->plat.bank_size, built.bank_size, sizeof st->plat.bank_size);
-    memcpy(st->plat.bank_host_off, built.bank_host_off, sizeof st->plat.bank_host_off);
-    st->plat.mon_grounded = built.mon_grounded;
+// Its raster as the machine's display (display_role_ops_t): the Catalyst
+// board's built-in video is no slot device.
+static display_t *plat_role_display(void *self) {
+    return tnt_plat_display(self);
 }
+static const display_role_ops_t plat_display_role = {.display = plat_role_display};
 
-// After the "tnt.av" part: the restored bank bases and display registers.
-static void plat_restored(config_t *cfg) {
-    tnt_plat_remap(cfg);
-    tnt_plat_update(cfg);
-}
-
-// Platinum as the Catalyst board's memory controller (tnt.h) ...
-const tnt_mc_ops_t tnt_platinum_mc = {
-    .name = "Platinum",
-    .read = tnt_plat_read,
-    .write = tnt_plat_write,
-    .map = plat_map,
-    .reset = tnt_plat_reset,
+// The retrace clock (saved)
+static const event_decl_t plat_events[] = {
+    {"vbl", true },
+    {NULL,  false}
 };
 
-// ... and as its video, whose raster is no slot device.
-const tnt_video_ops_t tnt_platinum_video_ops = {
-    .register_events = tnt_plat_register_events,
-    .dac_read = tnt_plat_dac_read,
-    .dac_peek = tnt_plat_dac_peek,
-    .dac_write = tnt_plat_dac_write,
-    .save = plat_save,
-    .load = plat_load,
-    .restored = plat_restored,
-    .teardown = tnt_plat_teardown,
-    .host_vbl = tnt_plat_host_vbl,
-    .display = tnt_plat_display,
+const class_desc_t tnt_platinum_class = {
+    .events = plat_events,
+    .build = &plat_build,
+    .life = &plat_life,
+    .name = "platinum",
+    .role = "display",
+    .role_ops = &plat_display_role,
+    .doc = "Platinum: the Catalyst board's memory controller and video",
 };
 
 // ============================================================

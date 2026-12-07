@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 // card_slots.c
-// The slot collection NuBus and PCI share (see card_slots.h).
+// What NuBus and PCI slots share (see card_slots.h).
 
 #include "card_slots.h"
 
-#include "machine_profile.h" // machine_object
-#include "root.h"
+#include "card_view.h"
+#include "machine_profile.h"
+#include "nubus.h" // nubus_slot_decl_t: a NuBus machine's slots that take no card
+#include "system_internal.h"
 #include "value.h"
 
 #include <stddef.h>
@@ -16,103 +18,51 @@
 // Operations
 // ============================================================================
 
-// The `slot` container over `view` under `parent`.
-static struct object *slots_container(card_slot_bus_t *b, card_slot_view_t *view, struct object *parent) {
-    struct object *slots = root_attach_stub(parent, object_collection_new(b->slots_desc, view, "slot"));
-    if (slots)
-        object_set_label(slots, "Slots");
-    return slots;
+void card_slot_register(struct config *cfg, card_slot_t *s) {
+    if (cfg && s && s->number > 0 && s->number < MACHINE_SLOTS_MAX)
+        cfg->card_slot[s->number] = s;
 }
 
-void card_slots_install(card_slot_bus_t *b, struct config *cfg, bool present) {
-    if (!cfg || !present)
-        return;
-    memset(b->views, 0, sizeof b->views);
-    int max = b->slots_desc->by_index.slots;
-    // Where the board says which node decodes a bus's slots, they are that
-    // node's, in a container per bus
-    int n_views = 0;
-    struct object *containers[CARD_SLOT_MAX_VIEWS] = {0};
-    for (int i = 0; b->holder && i < max; i++) {
-        struct object *node = object_cache_find(&b->nodes, i);
-        const card_slot_t *rec = node ? object_data(node) : NULL;
-        struct object *holder = rec ? b->holder(cfg, rec->bus) : NULL;
-        if (!holder)
+void card_slot_unregister(struct config *cfg, card_slot_t *s) {
+    if (cfg && s && s->number > 0 && s->number < MACHINE_SLOTS_MAX && cfg->card_slot[s->number] == s)
+        cfg->card_slot[s->number] = NULL;
+}
+
+card_slot_t *card_slot_find(struct config *cfg, int number) {
+    if (!cfg || number <= 0 || number >= MACHINE_SLOTS_MAX)
+        return NULL;
+    return cfg->card_slot[number];
+}
+
+void card_slot_drive_irq(struct config *cfg, int number, bool level) {
+    card_slot_t *s = card_slot_find(cfg, number);
+    if (s)
+        line_drive(&s->irq, level);
+}
+
+// A slot's request reached its receiver: tell it which slot.
+static void slot_irq_changed(void *rx, bool level) {
+    card_slot_t *s = rx;
+    s->irq_rx_fn(s->irq_rx, s->number, level);
+}
+
+void card_slots_connect_irq(struct config *cfg, void (*fn)(void *rx, int slot, bool level), void *rx) {
+    for (int i = 1; cfg && i < MACHINE_SLOTS_MAX; i++) {
+        card_slot_t *s = cfg->card_slot[i];
+        if (!s)
             continue;
-        int v = 0;
-        while (v < n_views && b->views[v].bus != rec->bus)
-            v++;
-        if (v == n_views) {
-            if (n_views == CARD_SLOT_MAX_VIEWS)
-                continue;
-            b->views[v] = (card_slot_view_t){.b = b, .bus = rec->bus};
-            containers[v] = slots_container(b, &b->views[v], holder);
-            n_views++;
-        }
+        s->irq_rx_fn = fn;
+        s->irq_rx = rx;
+        line_connect(&s->irq, fn ? slot_irq_changed : NULL, fn ? s : NULL, NULL);
     }
-    if (n_views) {
-        object_cache_set_parent(&b->nodes, containers[0]);
-        for (int i = 0; i < max; i++) {
-            struct object *node = object_cache_find(&b->nodes, i);
-            const card_slot_t *rec = node ? object_data(node) : NULL;
-            for (int v = 0; rec && v < n_views; v++)
-                if (b->views[v].bus == rec->bus && containers[v])
-                    object_set_logical_parent(node, containers[v], NULL, rec->number, NULL);
-        }
-        return;
+}
+
+void card_views_attach(struct object *card_node, const card_view_t *views, void *data) {
+    for (const card_view_t *v = views; card_node && v && v->name; v++) {
+        struct object *o = object_attach_new(card_node, v->cls, data, v->name, v->label, v->order);
+        if (o && v->advanced)
+            object_set_category(o, M_CAT_ADVANCED);
     }
-    // Else the glue decodes slot space: the bus node, `machine.<name>`.  It is
-    // emulated hardware, so under `machine`, not a meta object
-    b->views[0] = (card_slot_view_t){.b = b, .bus = -1};
-    struct object *bus = root_attach_stub(machine_object(), object_new(b->bus_class, cfg, b->name));
-    if (!bus)
-        return;
-    object_set_label(bus, b->label);
-    object_set_order(bus, b->order);
-    // Its `slot` container; the shared getter reaches the nodes through `b`
-    struct object *slots = slots_container(b, &b->views[0], bus);
-    if (slots)
-        object_cache_set_parent(&b->nodes, slots);
-}
-
-struct object *card_slots_entry(struct object *self, int index) {
-    const card_slot_view_t *view = (const card_slot_view_t *)object_data(self);
-    const card_slot_bus_t *b = view ? view->b : NULL;
-    if (!b || !b->owner || index < 0)
-        return NULL;
-    // A node exists for every declared slot: enumeration keys off it
-    struct object *node = object_cache_find(&b->nodes, index);
-    const card_slot_t *rec = node ? object_data(node) : NULL;
-    if (rec && view->bus >= 0 && rec->bus != view->bus)
-        return NULL; // another bus's slot
-    return node;
-}
-
-void card_slots_begin(card_slot_bus_t *b, const void *owner) {
-    card_slots_clear(b);
-    b->owner = owner;
-}
-
-struct object *card_slot_open(card_slot_bus_t *b, card_slot_t *rec, const char *label) {
-    rec->seated = false;
-    struct object *slot = object_cache_at(&b->nodes, rec->number, rec);
-    if (!slot)
-        return NULL;
-    object_set_label(slot, label ? label : "Slot");
-    object_set_order(slot, rec->number);
-    return slot;
-}
-
-struct object *card_slot_seat(struct object *slot, card_slot_t *rec, const class_desc_t *cls, void *card,
-                              const char *label) {
-    struct object *node = object_new(cls, card, "card");
-    if (!node)
-        return NULL;
-    if (label)
-        object_set_label(node, label);
-    object_attach(slot, node);
-    rec->seated = true;
-    return node;
 }
 
 // The card classes named so far (see the header).
@@ -120,7 +70,8 @@ struct object *card_slot_seat(struct object *slot, card_slot_t *rec, const class
 static class_desc_t g_card_classes[CARD_CLASSES_MAX];
 static int g_n_card_classes;
 
-const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *name, const char *role) {
+const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *name, const char *role,
+                                          const event_decl_t *events) {
     if (!name)
         return base;
     for (int i = 0; i < g_n_card_classes; i++)
@@ -132,16 +83,8 @@ const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *
     *c = *base;
     c->name = name;
     c->role = role;
+    c->events = events;
     return c;
-}
-
-void card_slots_clear(card_slot_bus_t *b) {
-    object_cache_clear(&b->nodes); // frees each slot node with its subtree
-    b->owner = NULL;
-}
-
-bool card_slots_owned_by(const card_slot_bus_t *b, const void *owner) {
-    return owner && b->owner == owner;
 }
 
 // The slot record a slot node carries.
@@ -156,5 +99,64 @@ DEF_GETTER(card_slot_attr_number) {
 
 DEF_GETTER(card_slot_attr_empty) {
     const card_slot_t *rec = slot_rec(self);
-    return val_bool(!rec || !rec->seated);
+    return val_bool(!rec || !rec->card);
+}
+
+// One attached child of a card node: its own view (deleted with its subtree),
+// or an object the engine built (left to the engine).
+static void delete_view(struct object *parent, struct object *child, void *ud) {
+    (void)parent;
+    struct object **views = ud;
+    if (object_owned_elsewhere(child))
+        return;
+    for (int i = 0; i < 16; i++)
+        if (!views[i]) {
+            views[i] = child;
+            return;
+        }
+}
+
+void card_slot_delete_views(struct object *card_node) {
+    if (!card_node)
+        return;
+    struct object *views[17] = {0};
+    object_each_attached(card_node, delete_view, views);
+    for (int i = 0; views[i]; i++)
+        object_delete_tree(views[i]);
+}
+
+// --- The machine's slots ------------------------------------------------------
+
+bool card_slots_rom(struct config *cfg, int slot, const uint8_t **data, size_t *size, const char **path) {
+    card_slot_t *s = card_slot_find(cfg, slot);
+    *path = NULL;
+    return s && s->card && s->ops && s->ops->rom && s->ops->rom(s, data, size, path);
+}
+
+// The slot whose card the monitor shows (see the header), or NULL.
+static card_slot_t *display_slot(struct config *cfg) {
+    for (int i = 1; cfg && i < MACHINE_SLOTS_MAX; i++) {
+        card_slot_t *s = cfg->card_slot[i];
+        if (s && s->card && s->ops && s->ops->holds_monitor && s->ops->holds_monitor(s))
+            return s;
+    }
+    for (int i = 1; cfg && i < MACHINE_SLOTS_MAX; i++) {
+        card_slot_t *s = cfg->card_slot[i];
+        if (s && s->card && s->seat.connected && s->ops && s->ops->display)
+            return s;
+    }
+    return NULL;
+}
+
+struct display *card_slots_display(struct config *cfg) {
+    card_slot_t *s = display_slot(cfg);
+    return s ? s->ops->display(s) : NULL;
+}
+
+void card_slots_power_cycle(struct config *cfg) {
+    for (int i = 1; cfg && i < MACHINE_SLOTS_MAX; i++) {
+        card_slot_t *s = cfg->card_slot[i];
+        if (s && s->card && s->ops && s->ops->power_cycle)
+            s->ops->power_cycle(s);
+    }
 }

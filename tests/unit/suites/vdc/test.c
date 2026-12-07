@@ -34,6 +34,7 @@
 
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -65,8 +66,12 @@ static struct {
 } s_events[MAX_EVENTS];
 static int s_event_count;
 
-event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, event_callback_t callback, void *source, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_t data, uint64_t cycles, uint64_t ns,
+                                    bool periodic) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)periodic;
     (void)sch;
     (void)data;
@@ -83,7 +88,20 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, event_callback_t callback,
     }
     return NULL;
 }
-void remove_event(scheduler_t *sch, event_callback_t callback, void *source) {
+bool has_event(scheduler_t *sch, sched_event_t ev_) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    (void)sch;
+    for (int i = 0; i < s_event_count; i++)
+        if (s_events[i].cb == (void (*)(void *, uint64_t))callback)
+            return true;
+    return false;
+}
+void remove_event(scheduler_t *sch, sched_event_t ev_) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)sch;
     (void)callback;
     (void)source;
@@ -92,13 +110,12 @@ void scheduler_forget_source(scheduler_t *sch, void *source) {
     (void)sch;
     (void)source;
 }
-void scheduler_new_event_type(scheduler_t *sch, const char *owner, void *source, const char *name,
-                              event_callback_t callback) {
+sched_event_t scheduler_new_event_type(scheduler_t *sch, void *source, const char *name, event_callback_t callback) {
     (void)sch;
-    (void)owner;
     (void)source;
     (void)name;
     (void)callback;
+    return stub_event_type(source, name, callback);
 }
 
 // Fire every event recorded for `source` once (the vdc field event).
@@ -109,25 +126,16 @@ static void fire_events(void *source) {
 }
 
 // --- memory plumbing civic touches at install time (not exercised) ---
-void page_fill_68k(uint32_t page_index, uint8_t *host_ptr, bool writable) {
-    (void)page_index;
-    (void)host_ptr;
-    (void)writable;
-}
-
-void page_set_68k_lazy(uint32_t page_index, uint8_t *host_ptr, bool writable) {
-    (void)page_index;
-    (void)host_ptr;
-    (void)writable;
-}
-void memory_map_host_region(memory_map_t *m, const char *name, uint8_t *host, uint32_t base, uint32_t size,
-                            bool writable) {
+void memory_claim_host(memory_map_t *m, uint32_t base, uint32_t size, uint8_t *host, uint32_t host_size, bool writable,
+                       uint8_t level, const char *name) {
     (void)m;
-    (void)name;
-    (void)host;
     (void)base;
     (void)size;
+    (void)host;
+    (void)host_size;
     (void)writable;
+    (void)level;
+    (void)name;
 }
 void memory_map_add(memory_map_t *m, uint32_t base, uint32_t size, const char *name, const memory_interface_t *iface,
                     void *ctx) {
@@ -141,25 +149,21 @@ void memory_map_add(memory_map_t *m, uint32_t base, uint32_t size, const char *n
 
 // --- VIA1 transport: record TREQ level + every byte Cuda clocks to the SR ---
 static int s_treq = 1;
-void via_input(via_t *via, int port, int pin, bool value) {
-    (void)via;
-    if (port == 1 && pin == 3)
-        s_treq = value ? 1 : 0;
+static void treq_in(void *rx, bool value) {
+    (void)rx;
+    s_treq = value ? 1 : 0;
 }
 #define SR_MAX 512
 static uint8_t s_sr_bytes[SR_MAX];
 static int s_sr_count;
-void via_input_sr(via_t *via, uint8_t byte) {
-    (void)via;
+static void sr_in(void *rx, uint32_t byte) {
+    (void)rx;
     if (s_sr_count < SR_MAX)
-        s_sr_bytes[s_sr_count++] = byte;
+        s_sr_bytes[s_sr_count++] = (uint8_t)byte;
 }
-// Cuda's sync-vs-byte-ack discriminator reads the host SR mode; input
-// mode (3) keeps the byte-ack reading for every existing test flow.
-uint8_t via_get_acr(const via_t *via) {
-    (void)via;
-    return 0x0C;
-}
+// Cuda's sync-vs-byte-ack discriminator pulls the host SR direction; left
+// unconnected it reads input mode, which keeps the byte-ack reading for every
+// existing test flow.
 
 // --- RTC / ADB (unused by the I2C paths) ---
 uint32_t rtc_get_seconds(const rtc_t *rtc) {
@@ -225,9 +229,6 @@ bool adb_has_data(const adb_t *adb) {
 uint64_t adb_autopoll_talk_ns(const adb_t *adb, uint16_t enable_mask) {
     (void)adb, (void)enable_mask;
     return 0;
-}
-void adb_set_data_hook(adb_t *adb, void (*hook)(void *ctx), void *ctx) {
-    (void)adb, (void)hook, (void)ctx;
 }
 bool adb_autopoll_next(adb_t *adb, uint16_t enable_mask, uint8_t *cmd_out, uint8_t *out_data, int *len_out) {
     (void)adb, (void)enable_mask, (void)cmd_out, (void)out_data, (void)len_out;
@@ -327,16 +328,19 @@ int debug_load_png_rgba(const char *filename, int width, int height, uint8_t *ou
 // ============================================================================
 
 static config_t s_cfg;
-static av_state_t s_st;
+static struct {
+    av_civic_t *civic;
+    av_vdc_t *vdc;
+    cuda_t *cuda;
+} s_st;
 
-#define CIVIC_BASE 0x50F36000u
-
-// Write one CIVIC 1-bit slot (byte lane 3 carries D[0]).
+// Write one CIVIC 1-bit slot (byte lane 3 carries D[0]; the port's register
+// is the window offset).
 static void civic_w(uint32_t off, uint8_t bit) {
-    av_civic_write(&s_cfg, off + 3, CIVIC_BASE + off + 3, bit); // (cfg, win_off, addr)
+    av_civic_write(s_st.civic, off + 3, bit);
 }
 static uint8_t civic_r(uint32_t off) {
-    return av_civic_read(&s_cfg, off + 3, CIVIC_BASE + off + 3);
+    return av_civic_read(s_st.civic, off + 3);
 }
 
 // Golden register tables (the shipping ROM's open path).
@@ -632,16 +636,21 @@ TEST(test_clock_gate_notifications) {
 int main(void) {
     memset(&s_cfg, 0, sizeof(s_cfg));
     memset(&s_st, 0, sizeof(s_st));
-    s_cfg.machine_context = &s_st;
-    s_st.psc = (av_psc_t *)&s_st; // any non-NULL handle will do
-    s_st.civic = av_civic_init(&s_cfg);
-    av_civic_cold(s_st.civic);
+    s_st.civic = av_civic_init(&s_cfg, 0); // sense lines all grounded, as a zeroed machine reads
     ASSERT_TRUE(s_st.civic != NULL);
     s_st.vdc = av_vdc_init(&s_cfg);
     ASSERT_TRUE(s_st.vdc != NULL);
-    s_st.cuda = cuda_init((struct via *)&s_st, NULL, NULL, NULL, /*mode3_clock=*/false);
+    // The PSC's slot line is the stub above (any handle will do)
+    av_civic_connect(s_st.civic, (av_psc_t *)&s_st, s_st.vdc);
+    av_civic_power_on(s_st.civic);
+    av_videoin_class.life->power_on(s_st.vdc); // the field clock runs
+    // Any non-NULL scheduler: Cuda registers its event types with it (the
+    // stubs above), which the tests fire by hand
+    s_st.cuda = cuda_init(NULL, (struct scheduler *)&s_cfg, /*mode3_clock=*/false);
     ASSERT_TRUE(s_st.cuda != NULL);
-    av_vdc_attach_cuda(s_st.vdc, s_st.cuda);
+    line_connect(cuda_treq(s_st.cuda), treq_in, NULL, NULL);
+    pulse_connect(cuda_sr_out(s_st.cuda), sr_in, NULL);
+    av_vdc_connect(s_st.vdc, s_st.cuda, s_st.civic);
 
     RUN(test_golden_open_sequence);
     RUN(test_status_bytes);

@@ -153,21 +153,33 @@ static const member_t sound_members[] = {
 
 // One class per sound chip or cell over the same members (a class names the
 // chip; `sound` serves the chips whose families have not taken theirs yet).
-#define SOUND_CLASS(var, class_name, class_doc)                                                                        \
+// The events of the sound cells that run their own clock (each saved): the
+// compact Macintosh's line-rate scan and the DAVbus frame tick.
+static const event_decl_t pwm_sound_events[] = {
+    {"pwm_scan", true },
+    {NULL,       false}
+};
+static const event_decl_t davbus_sound_events[] = {
+    {"tick", true },
+    {NULL,   false}
+};
+#define SOUND_CLASS(var, class_name, class_events, class_doc)                                                          \
     static const class_desc_t var = {                                                                                  \
+        .events = class_events,                                                                                        \
         .name = class_name,                                                                                            \
         .role = "sound",                                                                                               \
         .members = sound_members,                                                                                      \
         .n_members = sizeof sound_members / sizeof sound_members[0],                                                   \
         .doc = class_doc,                                                                                              \
     }
-SOUND_CLASS(sound_surface_class, "sound", "Sound output and capture");
-SOUND_CLASS(pwm_sound_class, "pwm_sound",
+SOUND_CLASS(sound_surface_class, "sound", NULL, "Sound output and capture");
+SOUND_CLASS(pwm_sound_class, "pwm_sound", pwm_sound_events,
             "The compact Macintosh's PWM sound: a buffer in RAM read out at the line rate");
-SOUND_CLASS(asc_sound_class, "asc", "The Apple Sound Chip (or EASC): FIFO and wavetable sound");
-SOUND_CLASS(psc_sound_class, "psc_sound", "The PSC's sound engine, with the Singer codec");
-SOUND_CLASS(amic_sound_class, "amic_sound", "The AMIC's sound engine, with the AWACS codec");
-SOUND_CLASS(davbus_sound_class, "davbus", "The DAVbus sound cell, with its AWACS or Screamer codec");
+SOUND_CLASS(asc_sound_class, "asc", NULL, "The Apple Sound Chip (or EASC): FIFO and wavetable sound");
+SOUND_CLASS(psc_sound_class, "psc_sound", NULL, "The PSC's sound engine, with the Singer codec");
+SOUND_CLASS(amic_sound_class, "amic_sound", NULL, "The AMIC's sound engine, with the AWACS codec");
+SOUND_CLASS(davbus_sound_class, "davbus", davbus_sound_events,
+            "The DAVbus sound cell, with its AWACS or Screamer codec");
 
 // The sound classes, by name.
 static const class_desc_t *const sound_classes[] = {&sound_surface_class, &pwm_sound_class,  &asc_sound_class,

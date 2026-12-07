@@ -63,16 +63,19 @@ beforeEach(() => {
 
 async function hdSelect(container: HTMLElement): Promise<HTMLSelectElement> {
   await waitFor(() => {
-    const sel = container.querySelector('#cfg-media-scsi-0') as HTMLSelectElement | null;
+    const sel = container.querySelector(
+      '#cfg-media-machine-scsi-bus-device-0',
+    ) as HTMLSelectElement | null;
     if (!sel || !Array.from(sel.options).some((o) => o.value === 'hd1.img'))
       throw new Error('not ready');
   });
-  return container.querySelector('#cfg-media-scsi-0') as HTMLSelectElement;
+  return container.querySelector('#cfg-media-machine-scsi-bus-device-0') as HTMLSelectElement;
 }
 
 // The Plus's default hard disk, SCSI ID 0.  The form re-renders around the rescan an upload triggers: query afresh.
 const hdValue = (container: HTMLElement) =>
-  (container.querySelector('#cfg-media-scsi-0') as HTMLSelectElement | null)?.value;
+  (container.querySelector('#cfg-media-machine-scsi-bus-device-0') as HTMLSelectElement | null)
+    ?.value;
 
 function choose(sel: HTMLSelectElement, value: string) {
   sel.value = value;

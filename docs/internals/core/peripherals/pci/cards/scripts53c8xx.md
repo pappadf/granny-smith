@@ -27,8 +27,8 @@ document pins); this page covers the emulator's engine.
 `scripts53c8xx.c` holds the engine and the chip lifecycle; `sym53c825.c`
 holds the PCI face and the parts of the register file that are not plain
 store-and-readback. The split follows DBDMA's: the engine reaches host
-memory through three narrow functions (`sym53c8xx_read_block`,
-`sym53c8xx_write_block`, `sym53c8xx_read32`), so it can be driven against a
+memory through two narrow functions (`sym53c8xx_read_block` and
+`sym53c8xx_write_block`), so it can be driven against a
 mock bus with no PCI, no machine and no SCSI devices underneath it — the
 only affordable way to cover five instruction classes and their negative
 cases.

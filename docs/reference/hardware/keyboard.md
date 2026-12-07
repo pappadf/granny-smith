@@ -32,7 +32,7 @@ paces its key transitions as scheduler events, and a scheduler source must be
 constructed with the machine, registered as an event type at construction
 so a checkpoint with typing in flight can restore, and
 forgotten in the machine's teardown. It used to be a process-lifetime facade
-with no such anchor, which is why `type` reached past the substrate into
+with no such anchor, which is why `type` reached past the machine into
 `adb_t` and so worked *only* on ADB Macs — the Plus and the Lisa answered
 "the machine has no keyboard".
 
@@ -57,8 +57,8 @@ names, the DOM codes and the typed characters all come from one table in
 can press, a script can name.
 
 An integer means **the same key on every machine**: key identity across the
-model is the ADB raw keycode (`machine_profile.h`'s `input_key`), names
-are resolved once above the substrate, and each machine translates from
+model is the ADB raw keycode (`system_input_key`), names
+are resolved once above the machine, and each machine translates from
 there — the Plus to M0110A wire codes, the Lisa to COPS keycodes
 (`lisa_keymap.c`). A key this keyboard has not got is an error rather than a
 substitution, so pressing `"control"` on a Lisa says so.
@@ -103,10 +103,11 @@ A call **refuses** a line longer than the machine's keyboard queue can hold,
 rather than letting the queue's overflow policy eat part of it (both queues
 keep releases and refuse presses when full, so a long line would lose
 characters).
-The budget is **per machine**, declared by the substrate as
-`key_queue_bytes`: the ADB ring and the Plus's M0110A queue are both 128
-bytes and a character costs two of them (four when shifted), so 96; the
-Lisa's COPS FIFO is 32 bytes and carries mouse reports too, so 24. It was one
+The budget is **per machine**, declared by its input controller as
+`key_queue_bytes` (`host_input_ops_t`; 0 for the default): the ADB ring and
+the Plus's M0110A queue are both 128 bytes and a character costs two of
+them (four when shifted), so 96; the Lisa's COPS takes the default too,
+since the OS drains its 32-byte FIFO as the paced transitions arrive. It was one
 constant sized for ADB, which was harmless only while `type` could not reach
 a Lisa. Type a line at a time and let the guest run; a line of *n* characters
 has landed after roughly 8·*n* ms of guest time.

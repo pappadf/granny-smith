@@ -1764,6 +1764,7 @@ int main(void) {
     // so the context is built by hand here.
     test_context_t *ctx = calloc(1, sizeof(test_context_t));
     ctx->memory = memory_map_init(32, 0x800000, 0x20000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(ctx->memory); // RAM comes up uncleared
     if (!ctx->memory) {
         printf("FAIL: memory_map_init\n");
         return 1;

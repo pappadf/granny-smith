@@ -23,15 +23,13 @@
 
 #include "m68k_board.h"
 #include "machine.h"
-#include "machine_checkpoint.h"
-#include "mdu.h" // mdu_substrate + mdu_board_t
+#include "mdu.h" // mdu_family + mdu_board_t
 #include "slot_tables.h"
 #include "system_internal.h"
 
 #include "adb.h"
 #include "asc.h"
 #include "builtin_rbv_video.h"
-#include "checkpoint.h"
 #include "cpu.h"
 #include "floppy.h"
 #include "iici_internal.h"
@@ -55,14 +53,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-// ============================================================
-// ROM overlay
-// ============================================================
-
-static void iici_set_rom_overlay(config_t *cfg, bool overlay) {
-    m68k_board_overlay_set_line(&iici_st(cfg)->overlay, overlay);
-}
 
 // ============================================================
 // I/O dispatcher (MDU island — IIcx map minus VIA2, plus VDAC + RBV)
@@ -115,10 +105,10 @@ static void iici_split_ram_banks(uint32_t ram_size, uint32_t *bank_a, uint32_t *
     *bank_b = 0;
 }
 
-static void iici_memory_layout_init(config_t *cfg) {
-    iici_state_t *st = iici_st(cfg);
+static void iici_memory_layout_init(iici_state_t *st, struct nubus_decode *slots) {
+    config_t *cfg = st->cfg;
 
-    uint32_t ram_size = cfg->ram_size;
+    uint32_t ram_size = memory_ram_size(cfg->memory_map);
     uint32_t rom_size = cfg->machine->rom_size;
     uint8_t *ram_base = ram_native_pointer(cfg->memory_map, 0);
     uint8_t *rom_data = ram_native_pointer(cfg->memory_map, ram_size);
@@ -141,11 +131,6 @@ static void iici_memory_layout_init(config_t *cfg) {
         memory_claim_host(cfg->memory_map, IICI_BANK_B_PHYS, IICI_BANK_WINDOW, bank_b,
                           bank_b_size & ~(uint32_t)MEM_PAGE_MASK, true, 1, "RAM bank B");
 
-    // Teach the PMMU-side physical resolver the same two-bank layout so
-    // table walks and TLB fills resolve Bank B (no-op when bank_b_size == 0
-    // — but ram_a_size must still be set so window mirroring resolves).
-    mmu_set_ram_bank_b(st->mmu, bank_a_size, bank_b, IICI_BANK_B_PHYS, bank_b_size, IICI_BANK_WINDOW);
-
     if (rom_size >= MEM_PAGE_SIZE)
         memory_claim_host(cfg->memory_map, IICI_ROM_START, IICI_ROM_END - IICI_ROM_START, rom_data, rom_size, false, 1,
                           "ROM");
@@ -153,37 +138,37 @@ static void iici_memory_layout_init(config_t *cfg) {
     board_io_fill_interface(&st->io_interface);
     memory_map_add(cfg->memory_map, IICI_IO_BASE, IICI_IO_SIZE, "I/O", &st->io_interface, &st->mdu_io);
 
-    // Wire any registered host regions (a socketed card's VRAM) and their
-    // Mode-24 slot aliases into the page table — same machinery as the IIcx
-    // VRAM/Mode-24 handling.  The built-in video needs none: its frame buffer
-    // is Bank A RAM, which the guest reaches through its own PMMU tables.
-    mmu_host_regions_fill_pages(st->mmu, page_set_68k_lazy, /*mode24_alias*/ true);
+    // The Mode-24 slot windows (a socketed card's frame buffer, above Bank
+    // A), which machine.nubus decodes -- as on the IIcx.  The built-in video
+    // needs none: its frame buffer is Bank A RAM, which the guest reaches
+    // through its own PMMU tables.
+    nubus_decode_claim_mode24(slots, bank_a_size);
 
-    m68k_board_overlay_init_line(&st->overlay, cfg, cfg->machine->name);
+    m68k_board_overlay_init_line(&st->overlay, cfg, st, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
 
 // ============================================================
-// VIA1 callbacks (the RBV / SCSI / sound wiring is shared: rbv_board.c, mdu_wire_rbv)
+// VIA1 callbacks (the RBV / SCSI / sound wiring is shared: rbv_board.c, mdu_connect)
 // ============================================================
 
 // VIA1 outputs.  Identical to the IIcx: floppy head-select + ROM overlay on
 // port A; ADB shift-state filtering + classic RTC on port B.
-static void iici_via1_output(void *context, uint8_t port, uint8_t output) {
-    config_t *cfg = (config_t *)context;
+static void iici_via1_pa(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
+    iici_state_t *st = context;
+    floppy_set_sel_signal(st->devs.floppy, (output & 0x20) != 0);
+    m68k_board_overlay_set_line(&st->overlay, (output & 0x10) != 0);
+}
 
-    if (port == 0) {
-        if (cfg->floppy)
-            floppy_set_sel_signal(cfg->floppy, (output & 0x20) != 0);
-        iici_set_rom_overlay(cfg, (output & 0x10) != 0);
-    } else {
-        // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
-        // ST-transition filter and its port-B shadow live in adb.c now.
-        if (cfg->adb)
-            adb_port_b_output(cfg->adb, output);
-        rtc_via1_pb_output(cfg->rtc, output);
-    }
+static void iici_via1_pb(void *context, uint8_t output, uint8_t changed) {
+    (void)changed;
+    iici_state_t *st = context;
+    // Bits 4-5: ADB state lines (ST0/ST1) -> ADB controller.  The
+    // ST-transition filter and its port-B shadow live in adb.c now.
+    adb_port_b_output(st->devs.adb, output);
+    rtc_via1_pb_output(st->core.rtc, output);
 }
 
 // ============================================================
@@ -234,68 +219,26 @@ static const m68k_board_desc_t iici_board_desc = {
 // Init / Teardown
 // ============================================================
 
-// IIci device construction (mdu_board_t.build_devices): everything after
-// the shared core/RTC/SCC/VIA1 prefix (mdu_construct).
-static int iici_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
-    iici_state_t *st = iici_st(cfg);
-    // The IIci bit-bangs the RTC on VIA1 (classic transceiver path).
-    rtc_set_via(cfg->rtc, cfg->via1);
-
-    // Machine-ID readback on VIA1 port A: PA6/PA4/PA2/PA1 = 1/0/1/1 for the
-    // production (no Parity Generator Card) IIci — mask $56, value $46 per
-    // InfoMacIIci.  (Verified at the assembler level during bring-up.)
-    via_input(cfg->via1, 0, 6, 1);
-    via_input(cfg->via1, 0, 4, 0);
-    via_input(cfg->via1, 0, 2, 1);
-    via_input(cfg->via1, 0, 1, 1);
-    // CA1 / CB1 idle high (VBL heartbeat + ADB clock reference edges).
-    via_input_c(cfg->via1, 0, 0, 1);
-    via_input_c(cfg->via1, 1, 0, 1);
-
-    // ADB on the VIA1 transceiver, the images, the 5380 (through the RBV,
-    // not a VIA2), the ASC and SWIM: no companion.
-    static const rbv_board_spec_t spec = {.companion = RBV_BOARD_NO_COMPANION};
-    const rbv_board_slots_t slots = {.rbv = &st->rbv, .asc = &st->asc};
-    if (rbv_board_build_devices(cfg, checkpoint, &spec, &slots) != 0)
-        return -1;
-
-    // RBV chip (VIA2 replacement + video control), the built-in port's
-    // monitor strapped on its sense lines (7, nothing connected, turns
-    // built-in video off).  IRQ → IPL 2; RvPowerOff → scheduler stop.
-    if (rbv_board_build_rbv(cfg, checkpoint, RBV_VARIANT_IICI, cfg->build_opts.builtin_sense, &slots) != 0)
-        return -1;
-    mdu_wire_rbv(cfg);
-
-    st->mmu = m68k_board_build_mmu(cfg, iici_board_desc.rom_base, iici_board_desc.rom_end);
-    if (!st->mmu)
-        return -1; // m68k_board_build_mmu reported the reason
+// The IIci's address decode (mdu_board_t.memory_layout).  The IIci bit-bangs
+// the RTC on VIA1 (classic transceiver path; connected in rbv_board_connect).
+static void iici_memory_layout(iici_state_t *st, struct nubus_decode *slots) {
+    config_t *cfg = st->cfg;
+    m68k_board_strap_mmu(cfg, cfg->machine->ram_max, iici_board_desc.rom_base, 0);
     // No TT1 preset (the GLUE machines identity-map NuBus $F0-$FF with one).
     // Reset leaves TT0/TT1 disabled and this ROM never loads them, so its
     // tables govern slot space -- and they map the built-in video's screen
     // base $FBB08000 to Bank A, which an identity TT1 would bypass.
 
-    cfg->nubus = nubus_init(cfg, cfg->machine->nubus_slots, checkpoint);
-    st->video_card = nubus_card(cfg->nubus, 0xB);
-    assert(st->video_card != NULL);
-    builtin_rbv_video_set_rbv(st->video_card, st->rbv);
-    // The RBV scans its frame buffer out of the BOTTOM of Bank A -- physical 0,
-    // the 320 KB the ROM keeps out of the logical RAM map (its level-A
-    // descriptor $00050019 starts logical 0 at physical $50000).  The ROM's own
-    // tables map the screen base $FBB08000 (and $00B08000 in 24-bit mode) to
-    // physical 0; A/UX builds its tables the same way.  The card points at Bank
-    // A when it is built (the slot's fb_in_ram), so every path to the screen --
-    // ROM tables, A/UX tables, a physical access -- lands where the renderer
-    // reads, as on the IIsi.
-
-    // Bind device handles + the board's I/O window table for the shared engine.
-    mdu_io_bind(&st->mdu_io, cfg, &iici_board_desc, st->asc, cfg->floppy, st->rbv, st->video_card);
-
-    iici_memory_layout_init(cfg);
-
-    // VIA1 is re-driven before the PMMU restore: the guest's tables start
-    // logical 0 at physical $50000, past the frame buffer (machine_part_pmmu)
-    machine_part_pmmu(cfg, checkpoint, st->mmu, cfg->via1, NULL);
-    return 0;
+    // Slot space is machine.nubus's claim; the built-in video is slot $B's
+    // card (mdu_connect).  The RBV scans its frame buffer out of the BOTTOM of
+    // Bank A -- physical 0, the 320 KB the ROM keeps out of the logical RAM
+    // map (its level-A descriptor $00050019 starts logical 0 at physical
+    // $50000).  The ROM's own tables map the screen base $FBB08000 (and
+    // $00B08000 in 24-bit mode) to physical 0; A/UX builds its tables the
+    // same way.  The card points at Bank A when it is built (the slot's
+    // fb_in_ram), so every path to the screen -- ROM tables, A/UX tables, a
+    // physical access -- lands where the renderer reads, as on the IIsi.
+    iici_memory_layout_init(st, slots);
 }
 
 // ============================================================
@@ -307,13 +250,22 @@ static int iici_build_devices(config_t *cfg, checkpoint_t *checkpoint) {
 static const uint32_t iici_ram_options_kb[] = {1024,  2048,  4096,  5120,  8192,  16384,  17408, 20480,
                                                32768, 65536, 66560, 69632, 81920, 131072, 0};
 
-// IIci board: the shared mdu_substrate reads its data descriptor + VIA1 hooks
-// + the device-construction body.
+// IIci board: the shared mdu_family reads its data descriptor + VIA1 hooks
+// + the address decode.
+// Machine-ID readback on VIA1 port A: PA6/PA4/PA2/PA1 = 1/0/1/1 for the
+// production (no Parity Generator Card) IIci -- mask $56, value $46 per
+// InfoMacIIci (verified at the assembler level during bring-up): PA4 is
+// tied low, the others read the idle high.
 static const mdu_board_t iici_board = {
     .desc = &iici_board_desc,
-    .via1_output = iici_via1_output,
-    .via1_shift_out = NULL, // ADB reads SR itself (BUG-004, glue.h)
-    .build_devices = iici_build_devices,
+    .via1_pa = iici_via1_pa, // VIA1's shift register: ADB reads it itself (BUG-004, glue.h)
+    .via1_pb = iici_via1_pb,
+    .via1_strap_low = 0x10,
+    .video_slot = 0xB,
+    // ADB on the VIA1 transceiver; the 5380 through the RBV, not a VIA2
+    .spec = {.companion = RBV_BOARD_NO_COMPANION},
+    .rbv_variant = RBV_VARIANT_IICI,
+    .memory_layout = iici_memory_layout,
 };
 
 const hw_profile_t machine_iici = {
@@ -342,6 +294,6 @@ const hw_profile_t machine_iici = {
     .nubus_slots = iici_slots,
 
     .pram = &pram_defaults_iici,
-    .substrate = &mdu_substrate, // shared MDU+RBV-family substrate
+    .family = &mdu_family, // the MDU+RBV family
     .board = &iici_board,
 };

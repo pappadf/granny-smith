@@ -19,11 +19,11 @@
 -- Run `slots` scheduler slots and report the host time and the guest
 -- instructions they took
 function scen_phase(name, slots)
-    local w0 = scheduler.host_wall_ns
+    local w0 = machine.scheduler.host_wall_ns
     local i0 = machine.cpu.instr_count
-    scheduler.run(slots)
+    machine.scheduler.run(slots)
     local di = machine.cpu.instr_count - i0
-    local ns = scheduler.host_wall_ns - w0
+    local ns = machine.scheduler.host_wall_ns - w0
     echo(F"@@SCEN {\"phase\":\"${name}\",\"ns\":${ns},\"instr\":${di}}")
 end
 
@@ -31,7 +31,7 @@ if vars.MODE == "boot" then
     -- CPI pinned at 2, the value the stretches and guards were placed with,
     -- so a change of the machine's default CPI does not move them (the
     -- checkpoint carries it into MODE=run)
-    scheduler.cpi = 2
+    machine.scheduler.cpi = 2
     machine.rtc.time = "2026-10-01T12:00:00"
     -- Open Firmware's factory boot, as the stretches were placed with: a new
     -- G3 is seeded with Apple's Mac OS X patch (nvramrc, `0 bootr`)

@@ -33,6 +33,7 @@
 #include "gs_assert.h"
 #include "image.h"
 #include "log.h"
+#include "media_ejected.h"
 #include "object.h"
 #include "platform.h"
 #include "scheduler.h"
@@ -271,10 +272,9 @@ int scsi_data_in_copy(scsi_t *scsi, const void *src, int have, int alloc) {
 // jitter" as a misconception, and sprints are sized to stop AT the next event,
 // so one lands on its cycle give or take the instruction-atomicity overshoot.
 //
-// The reason is ownership.  A scheduler event means a registration belonging to
-// one process, which has to sit below the checkpoint line and be re-armed on
-// restore.  A deadline is plain data: it rides in the saved block, and a
-// checkpoint taken mid-settle comes back mid-settle with nothing to re-arm.
+// The reason is simplicity.  A deadline is plain data: it rides in the saved
+// block, and a checkpoint taken mid-settle comes back mid-settle, with no
+// event type to register and no queue entry to save.
 void scsi_bus_settle_poll(scsi_t *scsi) {
     if (!scsi || !scsi->bus.data_out_pending)
         return;
@@ -708,7 +708,7 @@ void run_cmd(scsi_t *scsi) {
     // recovers from — the machine stalls at `cd` and never reaches the
     // diagnostic floppy.  Told NOT READY, it reads the sense, gives up on
     // the empty drive and boots the floppy, which is what the hardware does.
-    if (!scsi->devices[target].medium_present) {
+    if (!scsi_device_medium_present(scsi, (unsigned)target)) {
         bool start_unit = scsi->cmd.opcode == CMD_START_STOP_UNIT && (scsi->buf.data[4] & 0x01) != 0;
         if (start_unit || scsi_cmd_needs_medium(scsi->cmd.opcode)) {
             scsi_check_no_medium(scsi, target);
@@ -726,7 +726,7 @@ void run_cmd(scsi_t *scsi) {
         // device "is ready when medium access commands can be executed", and
         // one with no volume mounted "normally returns CHECK CONDITION status
         // and sets the sense key to NOT READY".
-        if (!scsi->devices[target].medium_present) {
+        if (!scsi_device_medium_present(scsi, (unsigned)target)) {
             scsi_check_no_medium(scsi, target);
         } else {
             phase_status(scsi, STATUS_GOOD);
@@ -1595,32 +1595,30 @@ void command_complete(scsi_t *scsi) {
 // Selection time-out
 // ============================================================================
 
-static void scsi_bus_seltmo_event(void *source, uint64_t data) {
-    (void)data;
-    scsi_t *bus = (scsi_t *)source;
-    scsi_select_timeout_fn fn = bus->seltmo_fn;
-    void *ctx = bus->seltmo_ctx;
-    bus->seltmo_fn = NULL;
-    bus->seltmo_ctx = NULL;
-    if (fn)
-        fn(ctx);
+// The bus's parent is told (its class operation).
+static void select_timed_out(scsi_t *bus) {
+    if (bus->controller_ops && bus->controller_ops->select_timed_out)
+        bus->controller_ops->select_timed_out(bus->controller);
 }
 
-void scsi_bus_arm_select_timeout(scsi_t *bus, uint64_t ns, scsi_select_timeout_fn fn, void *ctx) {
-    if (!bus || !fn)
+static void scsi_bus_seltmo_event(void *source, uint64_t data) {
+    (void)data;
+    select_timed_out((scsi_t *)source);
+}
+
+void scsi_bus_arm_select_timeout(scsi_t *bus, uint64_t ns) {
+    if (!bus)
         return;
     scheduler_t *s = bus->sched;
     if (!s) {
         // No scheduler underneath: the unit suites drive the models directly,
         // and there is no time for a wait to pass in.
-        fn(ctx);
+        select_timed_out(bus);
         return;
     }
-    bus->seltmo_fn = fn;
-    bus->seltmo_ctx = ctx;
-    remove_event(s, &scsi_bus_seltmo_event, bus);
+    remove_event(s, bus->ev_select_timeout);
     if (ns != 0) {
-        scheduler_new_cpu_event(s, &scsi_bus_seltmo_event, bus, 0, 0, ns);
+        scheduler_new_cpu_event(s, bus->ev_select_timeout, 0, 0, ns);
         return;
     }
     // A zero period: the driver selected before programming its time-out
@@ -1634,21 +1632,17 @@ void scsi_bus_arm_select_timeout(scsi_t *bus, uint64_t ns, scsi_select_timeout_f
     // What it must NOT do is call back synchronously: that would complete the
     // select-fail-report-retry cycle inside the driver's own register write,
     // which is the whole thing this helper exists to prevent.
-    scheduler_new_cpu_event(s, &scsi_bus_seltmo_event, bus, 0, 1, 0);
+    scheduler_new_cpu_event(s, bus->ev_select_timeout, 0, 1, 0);
 }
 
 void scsi_bus_cancel_select_timeout(scsi_t *bus) {
-    if (!bus)
-        return;
-    bus->seltmo_fn = NULL;
-    bus->seltmo_ctx = NULL;
-    if (bus->sched)
-        remove_event(bus->sched, &scsi_bus_seltmo_event, bus);
+    if (bus && bus->sched)
+        remove_event(bus->sched, bus->ev_select_timeout);
 }
 
 void scsi_bus_register_events(scsi_t *bus) {
     if (bus->sched)
-        scheduler_new_event_type(bus->sched, bus->path, bus, "select_timeout", &scsi_bus_seltmo_event);
+        bus->ev_select_timeout = scheduler_new_event_type(bus->sched, bus, "select_timeout", &scsi_bus_seltmo_event);
 }
 
 // A SCSI bus reset, as every device on the wire sees it.
@@ -1757,11 +1751,14 @@ void scsi_add_device(scsi_t *restrict scsi, int scsi_id, const char *vendor, con
     GS_ASSERTF(scsi_id < 7, "scsi_add_device: scsi_id %d is the initiator slot, expected 0..6", scsi_id);
 
     scsi->device_images[scsi_id] = image;
+    // The medium is the device's `image` child, as its description entry
+    // says (image_class.h)
+    if (image)
+        image_mounted(scsi->device_objects[scsi_id], image);
     scsi->devices[scsi_id].type = type;
     scsi->devices[scsi_id].block_size = block_size;
     scsi->devices[scsi_id].default_block_size = block_size;
     scsi->devices[scsi_id].read_only = read_only;
-    scsi->devices[scsi_id].medium_present = (image != NULL);
     scsi->devices[scsi_id].prevent_removal = false;
     memset(&scsi->devices[scsi_id].sense, 0, sizeof(scsi->devices[scsi_id].sense));
 
@@ -1959,7 +1956,7 @@ void scsi_external_release(scsi_t *scsi) {
 int scsi_eject_device(scsi_t *scsi, int id) {
     if (!scsi || id < 0 || id > 6)
         return -1;
-    if (!scsi->device_images[id] && !scsi->devices[id].medium_present)
+    if (!scsi->device_images[id])
         return 0;
 
     // PREVENT MEDIUM REMOVAL inhibits BOTH routes out of the drive, so the
@@ -1981,12 +1978,11 @@ int scsi_eject_device(scsi_t *scsi, int id) {
         return -2;
 
     image_t *img = scsi->device_images[id];
-    scsi->devices[id].medium_present = false;
     scsi->device_images[id] = NULL;
-    // The machine's image table owns the image: closed now, as the floppy's
-    // eject does, so the file is free at once.  It used to stay open, holding
-    // a table slot, until the machine went away.
-    config_release_image(system_running(), img);
+    // The bay owns the image: closed now, as the floppy's eject does, so the
+    // file is free at once; one with writes is listed as ejected
+    // (media_ejected.h).
+    ejected_release(system_running(), img);
     // Deliberately NOT clearing prevent_removal: S5.2.14 terminates the lock on
     // ALLOW, BUS DEVICE RESET or a reset condition, and never on removal.  It
     // cannot be set here anyway -- the check above returned, and a locked-but-
@@ -2034,45 +2030,20 @@ int scsi_get_bus_initiator(const scsi_t *scsi) {
     return scsi ? scsi->bus.initiator : -1;
 }
 
-uint8_t scsi_get_cmd_opcode(const scsi_t *scsi) {
-    return scsi ? scsi->cmd.opcode : 0;
-}
-
-int scsi_get_cmd_target(const scsi_t *scsi) {
-    return scsi ? (scsi->bus.target & 7) : -1;
-}
-
-uint32_t scsi_get_cmd_lba(const scsi_t *scsi) {
-    return scsi ? scsi->cmd.lba : 0;
-}
-
-// Narrowed deliberately: a transfer length is 16 bits on the wire, and the
-// field is wider only so the decode and the LOG lines do not have to cast.
-uint16_t scsi_get_cmd_tl(const scsi_t *scsi) {
-    return scsi ? (uint16_t)scsi->cmd.tl : 0;
-}
-
-uint16_t scsi_get_cmd_blk_sz(const scsi_t *scsi) {
-    if (!scsi)
-        return 0;
-    int t = scsi->bus.target & 7;
-    return scsi->devices[t].block_size;
-}
-
 bool scsi_device_present(const scsi_t *scsi, unsigned which) {
     return scsi_device_type(scsi, which) != scsi_dev_none;
 }
 
+// Whether a medium is in the slot: its image (not stored, so nothing on a
+// load can disagree with it).
 bool scsi_device_medium_present(const scsi_t *scsi, unsigned which) {
     if (!scsi || which > 7)
         return false;
-    return scsi->devices[which].medium_present;
+    return scsi->device_images[which] != NULL;
 }
 
 struct image *scsi_device_image(const scsi_t *scsi, unsigned which) {
     if (!scsi || which > 7 || scsi->devices[which].type == scsi_dev_none)
-        return NULL;
-    if (!scsi->devices[which].medium_present)
         return NULL;
     return scsi->device_images[which];
 }

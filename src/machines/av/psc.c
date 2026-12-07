@@ -26,12 +26,15 @@
 
 #include "checkpoint.h"
 #include "cpu.h"
+#include "dma_mem.h" // dma_mem_port_physical
 #include "irq_controller.h"
 #include "log.h"
 #include "machine.h"
+#include "machine_build.h"
 #include "object.h"
 #include "object_order.h"
 #include "scheduler.h"
+#include "sound_surface.h"
 #include "system.h"
 #include "via.h" // via_setclr
 
@@ -89,23 +92,18 @@ struct av_psc {
 
     // --- pointers (not checkpointed) ---
     config_t *cfg;
-    av_psc_dreq_fn dreq_fn; // live SCSI DREQ, published in the VIA2 IFR
-    av_psc_chan_touch_fn scsi_touch_fn; // "the guest programmed the SCSI channel"
-    void *scsi_touch_ctx;
-    av_psc_chan_touch_fn scc_touch_fn; // "the guest programmed an SCC channel"
-    void *scc_touch_ctx;
-    av_psc_chan_touch_fn enet_touch_fn; // "the guest programmed an Ethernet channel"
-    void *enet_touch_ctx;
-    void *dreq_ctx;
+    // Connections (psc.h): the live SCSI DREQ it publishes in the VIA2 IFR
+    // (pulled), the channel touches ("the guest programmed the SCSI / an SCC
+    // / an Ethernet channel"), the dspOverRun latch's observer (the DSP glue)
+    const line_t *dreq;
+    pulse_t scsi_touch;
+    pulse_t scc_touch;
+    pulse_t enet_touch;
+    pulse_t dsp;
     dma_mem_port_t mem; // guest-physical port for DMA (dma_mem.h)
-    av_psc_dsp_fn dsp_fn; // dspOverRun latch observer (the DSP glue)
-    void *dsp_ctx;
     struct object *object; // machine.psc; after the blob, never saved
+    av_singer_t *sound; // its sound engine (the child `sound`), whose frames its power-on starts
 };
-
-static inline av_psc_t *psc_of(config_t *cfg) {
-    return ((av_state_t *)cfg->machine_context)->psc;
-}
 
 // ============================================================
 // IPL derivation
@@ -173,9 +171,8 @@ void av_psc_tick60(av_psc_t *psc) {
     av_psc_level_latch(psc, AV_PSC_L6, 0); // L660HZ
 }
 
-void av_psc_set_dsp_hook(av_psc_t *psc, av_psc_dsp_fn fn, void *ctx) {
-    psc->dsp_fn = fn;
-    psc->dsp_ctx = ctx;
+pulse_t *av_psc_dsp(av_psc_t *psc) {
+    return &psc->dsp;
 }
 
 uint16_t av_psc_snd_read16(av_psc_t *psc, uint32_t off) {
@@ -198,10 +195,7 @@ void av_psc_dsp_frame_overrun(av_psc_t *psc) {
 // VIA2 window ($50F02000: $1A00 IFR / $1C00 IER / $1E00 SInt)
 // ============================================================
 
-uint8_t av_psc_via2_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    av_psc_t *psc = psc_of(cfg);
-    uint32_t off = win_off; // decoded by the engine; was (addr & island mask) - base
-    (void)addr;
+uint8_t av_psc_via2_read(av_psc_t *psc, uint32_t off) {
     switch (off) {
     case 0x1A00: {
         uint8_t ifr = (uint8_t)((psc->via2_level | psc->via2_latched) & 0x7F);
@@ -217,7 +211,7 @@ uint8_t av_psc_via2_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
         // interrupt instead, concludes the target went to an unexpected
         // phase, and retries the select forever.  It contributes to neither
         // the pending-summary bit nor the IPL.
-        if (psc->dreq_fn && psc->dreq_fn(psc->dreq_ctx))
+        if (line_get(psc->dreq))
             ifr |= 1u;
         return ifr;
     }
@@ -231,10 +225,7 @@ uint8_t av_psc_via2_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     }
 }
 
-void av_psc_via2_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    av_psc_t *psc = psc_of(cfg);
-    uint32_t off = win_off; // decoded by the engine; was (addr & island mask) - base
-    (void)addr;
+void av_psc_via2_write(av_psc_t *psc, uint32_t off, uint8_t value) {
     switch (off) {
     case 0x1A00:
         // Write-1-to-clear on the latched bits; level bits re-derive.
@@ -247,12 +238,22 @@ void av_psc_via2_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t v
         break;
     case 0x1E00:
         // VIA2InitCyclone ORs one byte of zeros in here; no writable state.
-        LOG(3, "VIA2 SInt write $%02X ignored (pc=%08X)", value, cpu_get_pc(cfg->cpu));
+        LOG(3, "VIA2 SInt write $%02X ignored (pc=%08X)", value, cpu_get_pc(psc->cfg->cpu));
         break;
     default:
         break;
     }
 }
+
+// The window's port: reads have no side effects.
+static uint8_t psc_via2_port_read(void *chip, unsigned reg, bool peek) {
+    (void)peek;
+    return av_psc_via2_read(chip, reg);
+}
+static void psc_via2_port_write(void *chip, unsigned reg, uint8_t value) {
+    av_psc_via2_write(chip, reg, value);
+}
+const reg_port8_t av_psc_via2_port = {.read = psc_via2_port_read, .write = psc_via2_port_write};
 
 // ============================================================
 // Sound block ($200-$21F)
@@ -308,25 +309,14 @@ static void psc_dma_complete(av_psc_t *psc, int n) {
     psc_update_dma_ipl(psc);
 }
 
-void av_psc_set_scsi_touch_hook(av_psc_t *psc, av_psc_chan_touch_fn fn, void *ctx) {
-    if (!psc)
-        return;
-    psc->scsi_touch_fn = fn;
-    psc->scsi_touch_ctx = ctx;
+pulse_t *av_psc_scsi_touch(av_psc_t *psc) {
+    return &psc->scsi_touch;
 }
-
-void av_psc_set_scc_touch_hook(av_psc_t *psc, av_psc_chan_touch_fn fn, void *ctx) {
-    if (!psc)
-        return;
-    psc->scc_touch_fn = fn;
-    psc->scc_touch_ctx = ctx;
+pulse_t *av_psc_scc_touch(av_psc_t *psc) {
+    return &psc->scc_touch;
 }
-
-void av_psc_set_enet_touch_hook(av_psc_t *psc, av_psc_chan_touch_fn fn, void *ctx) {
-    if (!psc)
-        return;
-    psc->enet_touch_fn = fn;
-    psc->enet_touch_ctx = ctx;
+pulse_t *av_psc_enet_touch(av_psc_t *psc) {
+    return &psc->enet_touch;
 }
 
 // True for the Ethernet channels (1 ENetRd, 2 ENetWr).
@@ -339,13 +329,12 @@ static bool psc_is_scc_chan(int n) {
     return n == AV_PSC_DMA_SCCA_RX || n == AV_PSC_DMA_SCCB || n == AV_PSC_DMA_SCCA_TX;
 }
 
-void av_psc_set_dreq_query(av_psc_t *psc, av_psc_dreq_fn fn, void *ctx) {
-    psc->dreq_fn = fn;
-    psc->dreq_ctx = ctx;
+const line_t **av_psc_dreq(av_psc_t *psc) {
+    return &psc->dreq;
 }
 
-void av_psc_set_memory_port(av_psc_t *psc, const dma_mem_port_t *port) {
-    psc->mem = port ? *port : (dma_mem_port_t){0};
+dma_mem_port_t *av_psc_mem(av_psc_t *psc) {
+    return &psc->mem;
 }
 
 bool av_psc_dma_ready(av_psc_t *psc, int chan) {
@@ -539,10 +528,8 @@ static uint64_t psc_utsc(config_t *cfg) {
 // PSC register block ($50F31000-$50F32FFF)
 // ============================================================
 
-uint8_t av_psc_reg_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    av_psc_t *psc = psc_of(cfg);
-    uint32_t off = win_off; // decoded by the engine; was (addr & island mask) - base
-    (void)addr;
+uint8_t av_psc_reg_read(av_psc_t *psc, uint32_t off) {
+    config_t *cfg = psc->cfg;
 
     // Level 3-6 interrupt register pairs ($130..$164, byte-wide).
     if (off >= 0x130 && off <= 0x167) {
@@ -628,10 +615,8 @@ uint8_t av_psc_reg_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
     }
 }
 
-void av_psc_reg_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    av_psc_t *psc = psc_of(cfg);
-    uint32_t off = win_off; // decoded by the engine; was (addr & island mask) - base
-    (void)addr;
+void av_psc_reg_write(av_psc_t *psc, uint32_t off, uint8_t value) {
+    config_t *cfg = psc->cfg;
 
     if (off >= 0x130 && off <= 0x167) {
         int level = (int)((off - 0x130) >> 4);
@@ -666,24 +651,24 @@ void av_psc_reg_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t va
         uint32_t sub = off & 0xF;
         if (sub < 2)
             psc_ctrl_write(psc, n, sub, value);
-        if (n == AV_PSC_DMA_SCSI && psc->scsi_touch_fn)
-            psc->scsi_touch_fn(psc->scsi_touch_ctx);
-        if (psc_is_scc_chan(n) && psc->scc_touch_fn)
-            psc->scc_touch_fn(psc->scc_touch_ctx);
-        if (psc_is_enet_chan(n) && psc->enet_touch_fn)
-            psc->enet_touch_fn(psc->enet_touch_ctx);
+        if (n == AV_PSC_DMA_SCSI)
+            pulse_fire(&psc->scsi_touch, (uint32_t)n);
+        if (psc_is_scc_chan(n))
+            pulse_fire(&psc->scc_touch, (uint32_t)n);
+        if (psc_is_enet_chan(n))
+            pulse_fire(&psc->enet_touch, (uint32_t)n);
         return;
     }
     if (off >= 0x1000 && off < 0x1000 + 0x20 * AV_PSC_DMA_CHANNELS) {
         int n = (int)((off - 0x1000) >> 5);
         int s = (int)((off >> 4) & 1);
         psc_set_write(psc, n, s, off & 0xF, value);
-        if (n == AV_PSC_DMA_SCSI && psc->scsi_touch_fn)
-            psc->scsi_touch_fn(psc->scsi_touch_ctx);
-        if (psc_is_scc_chan(n) && psc->scc_touch_fn)
-            psc->scc_touch_fn(psc->scc_touch_ctx);
-        if (psc_is_enet_chan(n) && psc->enet_touch_fn)
-            psc->enet_touch_fn(psc->enet_touch_ctx);
+        if (n == AV_PSC_DMA_SCSI)
+            pulse_fire(&psc->scsi_touch, (uint32_t)n);
+        if (psc_is_scc_chan(n))
+            pulse_fire(&psc->scc_touch, (uint32_t)n);
+        if (psc_is_enet_chan(n))
+            pulse_fire(&psc->enet_touch, (uint32_t)n);
         return;
     }
 
@@ -709,8 +694,7 @@ void av_psc_reg_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t va
             // FRMOVRN (L5 bit 1) is a level view of the sticky bit: it
             // re-latches until the host clears pdspFrameOvr itself.
             av_psc_level_source(psc, AV_PSC_L5, 1, (psc->dsp_overrun & 0x04) != 0);
-            if (psc->dsp_fn)
-                psc->dsp_fn(psc->dsp_ctx, psc->dsp_overrun, value);
+            pulse_fire(&psc->dsp, (uint32_t)psc->dsp_overrun | ((uint32_t)value << 8));
         }
         return;
     case 0x400:
@@ -726,9 +710,17 @@ void av_psc_reg_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t va
     }
 }
 
-// ============================================================
-// Lifecycle
-// ============================================================
+// The block's port.  A read of sndPhase samples the phase for the lanes of
+// its access, and an inspection takes that sample too, as the handler row
+// it replaces did.
+static uint8_t psc_reg_port_read(void *chip, unsigned reg, bool peek) {
+    (void)peek;
+    return av_psc_reg_read(chip, reg);
+}
+static void psc_reg_port_write(void *chip, unsigned reg, uint8_t value) {
+    av_psc_reg_write(chip, reg, value);
+}
+const reg_port8_t av_psc_reg_port = {.read = psc_reg_port_read, .write = psc_reg_port_write};
 
 // === Object node: machine.psc ===============================================
 //
@@ -832,7 +824,53 @@ static const member_t psc_members[] = {
          {.type = VK_UINT, .presentation_flags = VFLAG_HEX | VFLAG_VOLATILE, .get = psc_attr_sint_active, .set = NULL}                              },
 };
 
-static const class_desc_t psc_class = {
+// The PSC's block: interrupt state and the seven DMA channels.
+static void psc_life_save(void *self, checkpoint_t *cp) {
+    av_psc_checkpoint(self, cp);
+}
+static void psc_life_load(void *self, checkpoint_t *cp) {
+    av_psc_load(self, cp);
+}
+// Power-on: its sound engine's frame clock runs (a power cycle leaves it
+// where it is).
+static void psc_life_power_on(void *self) {
+    av_singer_start_frames(((av_psc_t *)self)->sound);
+}
+static const object_life_t psc_life = {.save = psc_life_save, .load = psc_life_load, .power_on = psc_life_power_on};
+
+// Built by the engine (machine_build.h): the PSC with its sound engine, the
+// Singer codec's frame engine, as its child `sound`.  Its DMA reaches guest
+// memory through the shared physical-memory pair.
+static void psc_build_children(const void *params, struct object_emit *e) {
+    (void)params;
+    object_emit_with(e, "sound", sound_class_named("psc_sound"), &av_singer_build_ops, 0, NULL);
+}
+static void *psc_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    av_psc_t *psc = av_psc_init(cfg);
+    if (psc)
+        *av_psc_mem(psc) = dma_mem_port_physical;
+    return psc;
+}
+// The sound engine plays the PSC's sound registers.
+static void psc_build_connect(struct object *self, config_t *cfg) {
+    av_psc_t *psc = machine_built_state(cfg, self);
+    psc->sound = machine_built_child(cfg, self, "sound");
+    av_singer_set_psc(psc->sound, psc);
+}
+static void psc_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    av_psc_delete(state);
+}
+static const object_build_ops_t psc_build = {.children = psc_build_children,
+                                             .construct = psc_build_construct,
+                                             .connect = psc_build_connect,
+                                             .destroy = psc_build_destroy};
+
+const class_desc_t av_psc_class = {
+    .build = &psc_build,
+    .life = &psc_life,
     .name = "psc",
     .doc = "PSC, the Quadra AV DMA and interrupt controller: interrupt state",
     .members = psc_members,
@@ -875,7 +913,8 @@ av_psc_t *av_psc_init(config_t *cfg) {
     if (!psc)
         return NULL;
     psc->cfg = cfg;
-    psc->object = object_attach_new(machine_object(), &psc_class, psc, "psc", NULL, OBJ_ORDER_IO_CONTROLLER);
+    psc->dreq = line_input_none(); // unconnected until the board connects it
+    psc->object = object_attach_new(machine_object(), &av_psc_class, psc, "psc", NULL, OBJ_ORDER_IO_CONTROLLER);
     return psc;
 }
 
@@ -894,9 +933,4 @@ void av_psc_checkpoint(av_psc_t *psc, checkpoint_t *cp) {
     if (!psc || !cp)
         return;
     AV_PSC_CP_FIELDS(system_write_checkpoint_data, cp, psc);
-}
-
-// The node (see the header).
-struct object *av_psc_object(av_psc_t *self) {
-    return self ? self->object : NULL;
 }

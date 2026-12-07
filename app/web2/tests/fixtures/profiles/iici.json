@@ -140,7 +140,7 @@
   ],
   "floppies": [
     {
-      "id": "fd0",
+      "path": "machine.floppy.drive[0]",
       "label": "Internal floppy drive",
       "types": [
         {
@@ -151,7 +151,7 @@
       "default": "hd"
     },
     {
-      "id": "fd1",
+      "path": "machine.floppy.drive[1]",
       "label": "External floppy drive",
       "types": [
         {
@@ -168,43 +168,50 @@
   ],
   "storage": [
     {
-      "id": "scsi",
+      "path": "machine.scsi.bus",
       "label": "SCSI",
       "kind": "scsi",
       "width": "narrow",
       "units": [
         {
           "unit": 0,
+          "bay": "machine.scsi.bus.device[0]",
           "label": "ID 0 \u00b7 Internal hard disk bay",
           "short": "ID 0"
         },
         {
           "unit": 1,
+          "bay": "machine.scsi.bus.device[1]",
           "label": "ID 1 \u00b7 External",
           "short": "ID 1"
         },
         {
           "unit": 2,
+          "bay": "machine.scsi.bus.device[2]",
           "label": "ID 2 \u00b7 External",
           "short": "ID 2"
         },
         {
           "unit": 3,
+          "bay": "machine.scsi.bus.device[3]",
           "label": "ID 3 \u00b7 External",
           "short": "ID 3"
         },
         {
           "unit": 4,
+          "bay": "machine.scsi.bus.device[4]",
           "label": "ID 4 \u00b7 External",
           "short": "ID 4"
         },
         {
           "unit": 5,
+          "bay": "machine.scsi.bus.device[5]",
           "label": "ID 5 \u00b7 External",
           "short": "ID 5"
         },
         {
           "unit": 6,
+          "bay": "machine.scsi.bus.device[6]",
           "label": "ID 6 \u00b7 External",
           "short": "ID 6"
         }
@@ -607,24 +614,21 @@
       "addressing": "24"
     },
     "floppies": {
-      "fd0": "hd",
-      "fd1": "none"
+      "machine.floppy.drive[0]": "hd",
+      "machine.floppy.drive[1]": "none"
     },
     "storage": [
       {
-        "bus": "scsi",
-        "unit": 0,
+        "bay": "machine.scsi.bus.device[0]",
         "type": "hd"
       },
       {
-        "bus": "scsi",
-        "unit": 3,
+        "bay": "machine.scsi.bus.device[3]",
         "type": "cd"
       }
     ],
     "startup": {
-      "bus": "scsi",
-      "unit": 0
+      "bay": "machine.scsi.bus.device[0]"
     },
     "cards": [],
     "displays": {

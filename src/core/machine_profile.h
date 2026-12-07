@@ -18,8 +18,8 @@
 #include "checkpoint.h"
 #include "common.h"
 #include "cpu.h" // cpu_has_fpu (profile_has_fpu)
-#include "machine_build_opts.h"
 #include "machine_config_decl.h"
+#include "machine_params.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -28,7 +28,6 @@
 struct config;
 struct nubus_slot_decl;
 struct image;
-struct image_list;
 struct object;
 struct object_build_ops; // object.h
 struct scsi;
@@ -133,8 +132,8 @@ typedef struct builtin_video_desc {
     // always available whether listed or not.
     bool (*monitor_at)(size_t i, const char **id, const char **monitor);
     // Resolve one of the tokens above to its monitor sense code; false if the
-    // token is not one of them.  RESOLVE ONLY -- the caller puts the answer
-    // into machine_build_opts_t and system_create carries it to the device.
+    // token is not one of them.  RESOLVE ONLY -- the resolver puts the answer
+    // in the description (builtin_sense) and the build carries it to the device.
     bool (*monitor_sense)(const char *id, uint8_t *out_sense);
     // The catalogue id of the monitor a stock machine has plugged in.
     const char *default_monitor;
@@ -172,38 +171,15 @@ struct aux_cpu_slot {
     uint32_t freq; // core clock in Hz
 };
 
-// Which bus a medium is attached through (media_slot_t below).
-typedef enum media_bus {
-    MEDIA_BUS_FLOPPY = 0, // unit = drive index
-    MEDIA_BUS_SCSI, // unit = SCSI id; the device-identity fields apply
-    // A machine's SECOND SCSI bus, where it has one.  The Apple Network
-    // Servers carry two fast/wide channels and a SCSI id names a device on
-    // neither without saying which channel it is on, so the bus has to
-    // ride along with the medium.
-    MEDIA_BUS_SCSI2,
-    MEDIA_BUS_PROFILE, // Lisa/XL parallel-port ProFile (unit unused)
-    // An ATA bus pair (the beige G3's two Heathrow cells): unit = cell * 2 +
-    // device.  A hard disk is the ATA device itself; a CD-ROM is an ATAPI
-    // drive, carried by the machine's ATAPI back end at SCSI id = unit.
-    MEDIA_BUS_ATA,
-    // The SCSI bus a PCI slot card brings with it (a 53C825A in a socket):
-    // unit = slot * CARD_SCSI_IDS + SCSI id, so one media bus names every
-    // card's bus.  The storage id is "pci_<slot>" (machine_storage_bus).
-    MEDIA_BUS_CARD,
-} media_bus_t;
-
-// SCSI ids per card bus, and the most PCI slots a card bus can sit in.
-#define CARD_SCSI_IDS   8
+// The most PCI slots a card's SCSI bus can sit in.
 #define CARD_SCSI_SLOTS 16
 
-// One medium to attach: the OPEN image handle plus the attachment
-// coordinates (media_attach).
+// One opened medium for a bay (system_media_open): the image handle plus,
+// for a SCSI or ATAPI target, the identity the device presents.
 typedef struct media_slot {
-    media_bus_t bus;
-    int unit; // floppy drive index / SCSI id
+    int unit; // the SCSI id (or ATA unit) the bay is at
     struct image *img; // open handle; the machine owns it once attached
-    // SCSI device identity (MEDIA_BUS_SCSI only): the drive presented to the
-    // guest.
+    // SCSI device identity: the drive presented to the guest.
     int scsi_type; // enum scsi_device_type value (1 = hd, 2 = cdrom)
     uint16_t block_size;
     bool read_only;
@@ -212,232 +188,106 @@ typedef struct media_slot {
     char revision[5];
 } media_slot_t;
 
-// A ProFile block: 512 data bytes plus a 20-byte tag.  A property of the
-// ProFile protocol (MEDIA_BUS_PROFILE), whatever machine the drive is on.
-#define PROFILE_BLOCK_SIZE 532
-
-// A place a medium goes: a bus and a unit on it (floppy drive index, SCSI id,
-// or 0 for the one ProFile), with the label of the storage bus it is on.
-// Derived from the profile's storage declarations (machine_config.h) so that
-// no caller -- the web frontend, headless, a script -- knows which bus a
-// machine's disks hang off.
+// A place a medium goes: a bay, by its canonical path (a SCSI or ATA
+// bus's "<bus>.device[<unit>]", the Lisa's "machine.disk"), with the label
+// of the storage bus it is on.  Derived from the profile's storage
+// declarations (machine_config.h) so that no caller -- the web frontend,
+// headless, a script -- knows which bus a machine's disks hang off.
 typedef struct media_bay {
-    media_bus_t bus;
-    int unit;
+    char path[MACHINE_STORAGE_BAY_MAX];
     const char *label;
 } media_bay_t;
 
 // Most default hard disks a caller asks for at once.
 #define MEDIA_HD_BAYS_MAX 14
 
-// Wire name of a bus, as the profile and the attach verbs spell it:
-// "floppy", "scsi", "scsi2", "profile".  The SCSI names are the bus objects'
-// own (machine.scsi, machine.scsi2).
-const char *media_bus_name(media_bus_t bus);
-// The reverse; false for an unknown name.
-bool media_bus_parse(const char *name, media_bus_t *out);
-
-// Machine lifecycle + host-input vtable.  The behavior half of a machine:
-// hw_profile_t is pure descriptor DATA and points at one of
-// these.  system.c / nubus.c / pci.c dispatch through it; every hook is
-// NULL-safe.
-// There is no checkpoint hook: init builds the machine, and on a restore
-// each device it builds reads its own block and registers itself as a
-// checkpoint part (machine_parts.h), which is what a save walks.
-typedef struct machine_substrate {
-    // How the machine is built (machine_build.h): the family's children,
-    // construct and connect run on the machine node, with the machine's
-    // description as parameters (machine_build_params_t).  A construct that
-    // fails makes system_create tear down what was built and return NULL,
-    // which machine_boot_apply already handles, so a machine that cannot be
-    // constructed rejects the boot instead of leaving a half-built config.
-    // The engine's objects are destroyed after `teardown`.
-    const struct object_build_ops *build;
-    // The board's /RESET net: every device THIS BOARD wires to it.
-    //
-    // /RESET is ONE bidirectional net with one destination list (MC68030 UM
-    // 3rd ed. §5.10.1; Guide to the Macintosh Family Hardware 2e, the 68000
-    // PDS signal table: "Master reset for entire board").  The emulator used
-    // to hold two lists -- system_reset_devices() reset cfg->scsi and
-    // cfg->nubus and nothing else, while substrate->reset re-armed the ROM
-    // overlay and disabled the MMU -- and they reset DISJOINT sets, which is
-    // how two lists always end up.  They are one list now, and both entry
-    // points call it.
-    //
-    // CPU-INTERNAL STATE IS NOT HERE.  On the 68030 the MMU is inside the
-    // CPU, so an external chip reset must not touch it; that half lives in
-    // cpu_hardware_reset / cpu_hardware_reset_040.  The dividing line is the
-    // package boundary, which is the only line the hardware draws.
-    //
-    // The ROM overlay IS here, and that is not arbitrary: the overlay is a
-    // VIA1 OUTPUT and VIA1 is on the net.  Guide p.256 -- "When VIA1 is
-    // reset, it pulls the Overlay signal high, which causes the
-    // memory-control IC (GLUE or MDU) to use the ROM overlay address map."
-    //
-    // NULL on the `lisa` substrate, and that is a GAP, not a statement about
-    // the hardware: the Lisa physically resets -- from a guest executing the
-    // 68000 RESET opcode among others -- and system_reset_devices falls back
-    // to system_reset_common_devices for it.  (The Plus had the same gap; it
-    // binds plus_bus_reset now.)
-    //
-    // Distinguish this from `nubus_slot_irq` and `pci_slot_irq` below, which
-    // are NULL because the bus genuinely is not on the board.  A NULL that
-    // means "no such hardware" and a NULL that means "not written yet" must
-    // not read the same way here, or this header becomes the reason nobody
-    // notices the second kind.
-    void (*bus_reset)(struct config *cfg);
-    // Power-on-only state: what switching the machine off and on clears that
-    // the /RESET net does NOT reach -- latches and SRAM a chip initialises only
-    // when power is applied.  Called by a power cycle (machine.restart) before
-    // its level-2 reset, never by a reset.  NULL on a board whose every
-    // volatile device is on the net.  The Lisa is the case that needs it: its
-    // MMU's START latch is "satisfied automatically at power-on time" and
-    // reset does not set it, while the descriptor RAM survives a reset and
-    // does not survive a power loss (Lisa Hardware Reference Manual §2.3.3,
-    // §4.7.2).
-    void (*power_on)(struct config *cfg);
-    void (*teardown)(struct config *cfg);
-
-    // The seeding step of a new machine (level 4 only): after every device is
-    // built with its factory content and before the first instruction, write
-    // the parameter-memory records that follow from the configuration in
-    // cfg->build_opts -- the startup device, AppleTalk on/off.  Not called on
-    // a restore, a reset or a power cycle: the store is state from then on.
-    // NULL on a machine with nothing to seed.
-    void (*seed)(struct config *cfg);
-
-    void (*trigger_vbl)(struct config *cfg);
-
-    // Drive NuBus slot `slot` ($9..$E) /NMRQ active/inactive.  `umbrella_edge`
-    // is true when this transition flips the "any slot asserted" aggregate.
-    // Every NuBus machine implements it, and each converts the slot number to
-    // its own controller's numbering ITSELF: GLUE → VIA2 port-A bit + CA1 on
-    // the umbrella edge; MCU → VIA2 PA1-5 + /SLOTIRQ; MDU → the RBV's slot
-    // register; OSS → OSS source bits; AV → PSC SInt bits 3-5; PDM → BART.
-    // There is deliberately no shared "convert slot to an IRQ source mask"
-    // helper: slot numbering matches a machine's interrupt-source numbering
-    // only by coincidence, and the one that existed put a IIci's slot $C on
-    // its NMI source (mdu.c).  Keeps nubus.c machine-agnostic — no cfg->via2
-    // poke.  NULL on the three substrates with no NuBus --
-    // `compact` (Plus), `lisa`, and `tnt`, which is PCI -- and they never
-    // reach it.
-    void (*nubus_slot_irq)(struct config *cfg, int slot, bool active);
-
-    // Drive PCI slot `slot`'s strapped INTA-D line active/inactive.  The
-    // PCI slot lines are level-sensitive and have no umbrella (each has
-    // its own source bit in the machine's interrupt controller), so there
-    // is no edge argument.  Implemented by every PCI machine (TNT → Grand
-    // Central externals 23-25 / 27-29); keeps pci.c machine-agnostic.
-    // NULL on machines without PCI slots.
-    void (*pci_slot_irq)(struct config *cfg, int slot, bool active);
-
-    // Floppy insertion + host-input injection + primary display.  The first
-    // five ARE bound by all 9 substrates (Macs route to the shared mac_*
-    // helpers, the Lisa to its FDC / COPS), so the NULL guards on them in
-    // system.c are defence-in-depth rather than a fallback path -- do not
-    // delete them, but do not read them as evidence that a substrate may skip
-    // these either.
-    //
-    // `display` is the built-in video that is no slot device (the Plus, the
-    // Lisa, the DAFB, CIVIC, Ariel); NULL where the built-in video, if any,
-    // is a NuBus or PCI device.  system_display() shows the device the
-    // configuration connected the monitor to, and this when no slot device
-    // has it.
-    int (*fd_insert)(struct config *cfg, int drive, struct image *disk);
-    bool (*fd_present)(struct config *cfg, int drive);
-    // Key identity across the whole model is the ADB RAW keycode (0x00-0x7F):
-    // what an ADB keyboard transmits, not the Mac OS "virtual" code its
-    // driver turns that into.  The two agree for every key but the arrows
-    // (raw $3B-$3E, virtual $7B-$7E) and the right-hand modifiers (raw
-    // $7B-$7D): a name that resolved to the virtual left arrow, $7B, pressed
-    // Right Shift on every ADB Mac.  This holds whatever the machine's own
-    // keyboard actually speaks.  That
-    // was already true for every Mac -- system_keyboard_update hands the same
-    // int to the ADB transceiver or to the Plus's M0110A, which converts on
-    // the wire with Guide 2e p.282's `(adb << 1) | 1` plus its keypad
-    // exceptions -- and the Lisa now joins, converting ADB to COPS from the
-    // boot ROM's own key table.  Name resolution happens ONCE, above the
-    // substrate, so a substrate never sees a key name.
-    int (*input_key)(struct config *cfg, int adb_code, bool down);
-    // Inject a byte in this machine's NATIVE keyboard encoding, direction bit
-    // and all.  Not portable and deliberately so: it exists for tests that
-    // drive a keyboard wire rather than press a key (the Lisa's COPS, whose
-    // bit 7 is down/up).  NULL on every machine that has no such notion, and
-    // the object surface reports that rather than guessing.
-    int (*input_key_raw)(struct config *cfg, uint8_t byte);
-    int (*input_mouse_move)(struct config *cfg, int x, int y, const char *mode);
-    int (*input_mouse_button)(struct config *cfg, bool down, const char *mode);
-    struct display *(*display)(struct config *cfg);
-
-    // media_attach hands one opened image handle (plus its attachment
-    // coordinates) to the running machine (0 = attached, the callee now owns
-    // the handle; <0 = the caller must close it).  Macs bind the shared
-    // cfg->floppy/cfg->scsi implementation in system.c
-    // (system_media_attach_std); the Lisa implements its own (parallel FDC +
-    // ProFile).
-    int (*media_attach)(struct config *cfg, const media_slot_t *slot);
-    // The runtime half of the same dispatch, for the machine-level attach and
-    // eject verbs (machine.attach_hd / attach_cdrom / eject_media):
-    // media_present says whether a medium is in (bus, unit) now; media_eject
-    // takes it out (0 = ejected, -1 = no such bay or nothing there, -2 = the
-    // guest has locked the door).  Macs bind system_media_present_std /
-    // system_media_eject_std; a second SCSI bus or a ProFile adds its own.
-    bool (*media_present)(struct config *cfg, media_bus_t bus, int unit);
-    int (*media_eject)(struct config *cfg, media_bus_t bus, int unit);
-    // The image in the hard-disk or CD bay (bus, unit) now, or NULL: what
-    // machine.storage names as the device's medium.  NULL hook = the standard
-    // cfg->scsi (system_media_image_std); a second SCSI bus, the ATA buses or
-    // a ProFile add their own.
-    struct image *(*media_image)(struct config *cfg, media_bus_t bus, int unit);
-
-    // How many key-transition bytes this machine's keyboard queue holds
-    // before it starts dropping, which is what keyboard.type costs itself
-    // against: it refuses a line it could not deliver rather than typing half
-    // of it.  0 means the ADB default.  The Lisa's COPS FIFO is 32 bytes
-    // against the ADB ring's 128, so this cannot be one constant -- and it
-    // was one constant, sized for ADB, until keyboard.type could reach a
-    // Lisa at all.
-    int key_queue_bytes;
-
-    // What a device list calls this machine's keyboard-and-mouse node
-    // (`machine.adb`, a path that is the same on every machine) when the
-    // machine has no ADB bus, and its one-line doc: the Lisa's COPS.  NULL
-    // takes the neutral "Keyboard & Mouse".  Not read on a machine with an
-    // ADB transceiver, whose node says ADB.
-    const char *input_label;
-    const char *input_doc;
-} machine_substrate_t;
-
 // The build engine's root step (machine_build.h), as the system drives it.
-// A family's parameters: the machine's description -- the model's profile and
-// the build options it was booted or restored with.
+// A family's parameters: the machine node's entry in the description
+// (machine_params.h), with the model's profile, and the typed reads of it
+// every family makes -- its RAM, floppy drives, slot table -- and the ROM
+// bytes the resolver found for the content id it names.
 typedef struct machine_build_params {
     const struct hw_profile *profile;
-    const machine_build_opts_t *opts;
+    const machine_desc_t *desc;
+    uint32_t ram_kb;
+    int floppies;
+    rom_image_t rom;
+    const machine_slots_t *slots;
 } machine_build_params_t;
 
 // Run the family's build operations on the machine node, with `params` (its
 // description) as the node's parameters.  0, or -1 when a construct failed
 // (out of memory, a resource gone): the machine is then partly built, and
-// machine_build_destroy takes down what exists.
-int machine_build(struct config *cfg, checkpoint_t *cp, const struct object_build_ops *family, const void *params);
+// machine_build_destroy takes down what exists.  A new machine is powered on
+// once it is built; a restore's (`restoring`) is left as built, for
+// machine_load_blocks.  No checkpoint reaches construction.
+int machine_build(struct config *cfg, bool restoring, const struct object_build_ops *family, const void *params);
+
+// The lifecycle of the machine's object `o` and what it is called with
+// (*self): its build operations' where they carry one (a shared class's
+// object, called with what its construct made), else its class's, called
+// with its data (object_life_resolve_fn; ctx is the machine).  What a block,
+// a power-on and a reset walk over the tree all call.
+const struct object_life *machine_object_life(void *ctx, struct object *o, void **self);
+
+// Enter each object the build made in the machine's description (cfg->desc):
+// its entry, by its canonical path, names its class.  False out of memory.
+bool machine_build_describe(struct config *cfg);
+
+// Write the block of every object of the machine that has one, under its
+// path (checkpoint_blocks.h).
+void machine_save_blocks(struct config *cfg, checkpoint_t *cp);
+
+// A restore, once the machine is built: every object with a block reads it.
+// Nothing runs after the loads.
+void machine_load_blocks(struct config *cfg, checkpoint_t *cp);
+
+// What a saved event names its source by (scheduler_set_source_key): the
+// path of the first object, in the tree's order, whose data or built state
+// is `source`.
+bool machine_source_key(void *cfg, void *source, char *buf, size_t size);
 
 // Whether the checkpoint `cp` holds what a build of `family` with `params`
-// reads: a block for every object the dry run (machine_describe) says saves
-// one, each one its class's check accepts.  Pure: it builds nothing, so a
-// restore runs it before it takes the running machine down.  The objects a
-// construct makes itself, and the parts registered beside the engine (the
-// media, a slot's card), are checked as before: by the restore that reads
-// them.
-bool machine_validate(checkpoint_t *cp, const struct object_build_ops *family, const void *params);
+// and the description `desc` reads: a block for every object the dry run
+// (machine_describe) says saves one, each one its class's check accepts, and
+// no block for an object it does not list; and every invariant across
+// blocks holds over the facts the checks emitted.  Pure: it builds nothing,
+// so a restore runs it before it takes the running machine down.
+bool machine_validate(checkpoint_t *cp, const struct object_build_ops *family, const void *params,
+                      const machine_desc_t *desc);
+
+// A child built while the machine runs -- a bay's medium, at an insert --
+// through the same engine that built the rest: `cls`'s construct and connect
+// over `params`, under `parent` as `name`.  Its node, or NULL when it could
+// not be built (nothing of it is left).  machine_destroy_child takes one
+// down again (an eject): its destroy, and its node.
+struct object *machine_build_child(struct config *cfg, struct object *parent, const char *name,
+                                   const struct class_desc *cls, const void *params);
+void machine_destroy_child(struct config *cfg, struct object *node);
+
+// The `nth` object (0: the first) under the machine node whose class carries
+// the role tag `role` (class_desc_t.role), in the tree's depth-first order:
+// its node, or its instance data.  NULL when the machine has none.  How code
+// that works on any model reaches a device -- the host's input to the
+// machine's ADB bus or keyboard, the media path to a floppy controller --
+// rather than through a pointer the machine publishes.
+struct object *machine_find_role_node(const char *role, int nth);
+
+// For a class in core built by the engine (machine_build.h has the rest):
+// what the construct of its child `name` made, that child's node, and saying
+// that its own construct failed.
+void *machine_built_child(struct config *cfg, struct object *parent, const char *name);
+struct object *machine_built_node(struct config *cfg, struct object *parent, const char *name);
+void machine_build_fail(const char *why);
+void *machine_find_role(const char *role, int nth);
 
 // Destroy every object the engine built, in the reverse of the order they were
-// constructed: the family's destroy on the machine node first, then each
-// object's class's destroy, then the nodes.
-void machine_build_destroy(struct config *cfg, const struct object_build_ops *family);
+// constructed: each object's class's destroy, then the nodes.  (A family root
+// keeps no state, so it has no destroy.)
+void machine_build_destroy(struct config *cfg);
 
-// Machine descriptor: static metadata for each emulated machine model.  The
-// behavior (lifecycle + host input) lives on the bound machine_substrate_t.
+// Machine descriptor: static metadata for each emulated machine model, and
+// the family that builds it.
 struct pram_defaults; // rtc.h
 
 typedef struct hw_profile {
@@ -476,6 +326,11 @@ typedef struct hw_profile {
     // drive' (ST3 = $FF) -- no floppy slots offered until a real New Age model
     // lands", which an absent field could not say.
     const floppy_slot_t *floppy_slots;
+    // The canonical path of the floppy controller that drives them, whose
+    // drive[n] is position n's bay: NULL is "machine.floppy" (every 68K
+    // machine, the Lisa included); a PowerPC board's is a cell of its I/O
+    // chip.
+    const char *floppy_path;
 
     // The CD-ROM drive this machine takes -- every CD-ROM drive its
     // configuration has, and any CD attach: the identity it answers INQUIRY
@@ -512,17 +367,18 @@ typedef struct hw_profile {
     // the card registry (nubus_card_fits_socket), not listed here.
     // Used by catalog.profile to enumerate cards per slot and build
     // the per-card video-mode catalog the configuration dialog needs.
-    // NULL for non-NuBus machines (Plus, …).  Every machine's `init` passes
-    // THIS pointer to nubus_init(), so the runtime view and the profile view
-    // are the same object -- not two initialisers that have to agree.
+    // NULL for non-NuBus machines (Plus, …).  Every machine builds its slots
+    // from THIS pointer (nubus_emit_slots), so the runtime view and the
+    // profile view are the same object -- not two initialisers that have to
+    // agree.
     //
     // They used to be two.  Eleven machines wrote the table into their board
     // descriptor as well, and this comment claimed the views were "guaranteed
     // identical" when the guarantee was really a hand-maintained invariant
     // nothing checked (they did all agree, as it happens).
     // The two feed different consumers -- the profile drives the config
-    // dialog and the boot document's slot checks, nubus_init builds what the guest
-    // sees -- so a divergence would have offered a card for a socket that
+    // dialog and the boot document's slot checks, the slots are built from it
+    // -- so a divergence would have offered a card for a socket that
     // never gets populated.  Reading the profile directly is what makes the
     // sentence above true rather than aspirational; the same is already so
     // for pci_slots, which the TNT reads from here.
@@ -536,6 +392,10 @@ typedef struct hw_profile {
     // catalog.profile view and the runtime view are identical by
     // construction.  NULL for non-PCI machines.
     const struct pci_slot_decl *pci_slots;
+    // The object that decodes each PCI bus, by the slot declarations' bus
+    // index: a path under the machine node ("board.pci_bridge[0]"), where
+    // the bus's slots and soldered functions are.  NULL for non-PCI machines.
+    const char *const *pci_bus_places;
 
     // The machine's built-in video as a display device (see
     // builtin_video_desc_t): what catalog.profile publishes as
@@ -549,7 +409,7 @@ typedef struct hw_profile {
     //
     // Family-specific scalar options (power supplies, keyswitch, …), NULL-id
     // terminated; NULL for none.  Memory (from ram_options) and AppleTalk
-    // (on every machine whose substrate seeds it) are added by the registry.
+    // (on every machine that seeds it into parameter memory) are added by the registry.
     const config_option_decl_t *options;
     // The storage buses (machine_config_decl.h), NULL-id terminated, and the
     // devices the default configuration puts on them.  The first hard disk
@@ -557,15 +417,9 @@ typedef struct hw_profile {
     const storage_bus_decl_t *storage;
     const storage_device_decl_t *default_storage;
     // The machine seeds AppleTalk's on/off state into its parameter memory
-    // (machine_substrate_t.seed), so it has the "AppleTalk" option.
+    // (config_seed.h), so it has the "AppleTalk" option.
     bool appletalk;
 
-    // Behavior: the lifecycle + host-input vtable for this machine.  Machines
-    // of the same chipset family SHARE one substrate (glue_substrate for
-    // SE/30-IIcx-IIx, mdu_substrate for IIci-IIsi, and so on).  A family with
-    // one machine still gets its own -- the IIfx and both PowerPC families --
-    // which is a statement about how many machines share the board, not about
-    // how much code the family writes for itself.
     //
     // The PRAM the machine powers up with (rtc.h pram_defaults_t; the
     // tables are machines/runtime/pram_defaults.c).  NULL: all zero -- the
@@ -574,25 +428,27 @@ typedef struct hw_profile {
     const struct pram_defaults *pram;
 
     // Check a configuration's Open Firmware variables ("nvram": n pairs
-    // packed as machine_build_opts_t.of_vars) by setting them on the board's
+    // packed as machine_desc_of_vars packs them) by setting them on the board's
     // factory store (of_nvram.h): NULL when it takes them all, else the
     // reason, with *bad naming the variable.  NULL hook: the model has no
     // NVRAM a configuration can set -- every 68k Mac, the PDM boards, and
     // the Network Servers, whose store starts blank.
     const char *(*of_nvram_check)(int n, const char *packed, const char **bad);
 
-    // "Bespoke substrate" is not "bespoke machine": every II-class 68k family,
-    // the IIfx included, builds its core through m68k_board_core_children /
-    // _construct / _connect (the Plus and the Lisa emit their own), and
-    // every family tears down through machine_teardown_config_devices.  What a family keeps for itself is what
-    // its hardware actually does differently -- for the IIfx, the OSS
-    // interrupt controller, the FMC ROM-invert POST window, the SCSI DMA
-    // engine, and a ROM overlay that doubles as a trip-wire.
-    const machine_substrate_t *substrate;
+    // How the machine is built (machine_build.h): the family's children and
+    // connect, run on the machine node with the machine's description as
+    // parameters (machine_build_params_t).  Machines of the same chipset
+    // family share one (glue_family for the SE/30, IIcx and IIx, mdu_family
+    // for the IIci and IIsi, and so on).  Everything a machine does after that --
+    // its resets, its power-on, its frame tick, its display, its floppy
+    // controller, its host input -- is an operation of one of the objects it
+    // builds: the board's lifecycle, a chip's, a connection made in the
+    // family's connect, or a role's operations (class_desc_t.role_ops).
+    const struct object_build_ops *family;
 
-    // Per-machine board descriptor — chipset-family data the shared substrate
-    // interprets.  Typed by convention: the family
-    // substrate casts it to its concrete type.  NULL where a substrate serves
+    // Per-machine board descriptor — chipset-family data the shared family
+    // interprets.  Typed by convention: the family casts it to its concrete
+    // type.  NULL where a family serves
     // exactly one machine and can therefore reach its data directly (Plus,
     // IIfx).  The IIfx does define a m68k_board_desc_t of its own -- it
     // simply has no second machine to vary against, so routing it through here
@@ -648,8 +504,6 @@ const hw_profile_t *const *machine_list(size_t *out_count);
 // machine.attach_hd's index and the headless hd= arguments name.  Writes up
 // to `max` into `out` and returns the count.
 int profile_hd_bays(const hw_profile_t *p, media_bay_t *out, int max);
-// The first of those: where "the hard disk" goes.  False with no bay at all.
-bool profile_default_hd_bay(const hw_profile_t *p, media_bay_t *out);
 // The default CD-ROM drive, on a machine that has one; false otherwise.
 bool profile_cdrom_bay(const hw_profile_t *p, media_bay_t *out);
 // How many floppy positions the machine has (its floppy_slots).
@@ -657,46 +511,43 @@ int profile_floppy_count(const hw_profile_t *p);
 // How many floppy drives THIS machine is built with: the configuration's
 // count (positions left empty are not built), else the profile's.
 int machine_floppy_count(const struct config *cfg);
-// Build SCSI bus `bus_id` (the object name, "scsi" / "scsi2") with the
-// configuration's CD-ROM drives on it; a load restores its device records
-// over them (scsi_load).
-struct scsi *machine_scsi_bus_init(struct config *cfg, const char *bus_id);
+// Build a SCSI bus on the node being constructed (`name` is that node's)
+// with the configuration's bays on it: each device the configuration puts on
+// it, by the bay's path, and its CD-ROM drives (empty; a load restores the
+// device records over them, scsi_load).  `own_node`: the bus is its own node,
+// `<controller>.bus` (scsi_init_bus), else a controller node with the bus
+// under it.
+struct scsi *machine_scsi_bus_init(struct config *cfg, const char *name, bool own_node);
 
 // A SCSI bus as the build engine makes it (machine_build.h): emitted with
-// these operations as a scsi_class node, named by its storage id (scsi,
-// scsi2); `ncr5380` seats a 5380 on it.
+// these operations as a scsi_class node; `ncr5380` seats a 5380 on it.  With
+// `own_node` it is emitted as the scsi_bus node `bus` of a controller whose
+// node is not the bus's (a 53C825A), which drives it.
 typedef struct machine_scsi_params {
-    bool ncr5380;
+    bool ncr5380; // a 5380 is the bus's register file
+    uint32_t ncr53c96_hz; // else a 53C96 at this clock drives it (scsi_controller), 0: none
+    bool bus_master; // the 53C96 is a bus master (its board's DMA pumps it)
+    bool mesh; // else a MESH cell drives it (scsi_controller); its board wires its IRQ and DBDMA
+    bool own_node; // the bus is its own node, `<controller>.bus` (scsi_bus_class): a 53C825A's
 } machine_scsi_params_t;
 extern const struct object_build_ops machine_scsi_build_ops;
 // The CD-ROM drive model storage entry `d` is built as: the model it names,
 // else the profile's (NULL when the machine takes no CD-ROM drive).
 const struct scsi_cd_drive *machine_cd_drive_model(const hw_profile_t *p, const machine_storage_dev_t *d);
-// Build the SCSI bus of every card in a PCI socket that brings one (a
-// 53C825A): "pci_<slot>", a checkpoint part of its own, handed to its card.
-// Called by a PCI family after its slot walk, in the same place on a boot
-// and a restore so the parts line up.
-void machine_card_scsi_buses(struct config *cfg, checkpoint_t *cp);
 
-// === Machine-level attach and eject (system.c) =============================
-// Open `path` as the medium `bay` takes (a hard disk, or with `cdrom` a CD)
-// and attach it through the substrate's media_attach.  Refuses an occupied
-// bay.  0 on success; -1 with the reason in `err`.
-int system_media_attach_path(struct config *cfg, const media_bay_t *bay, bool cdrom, const char *path, char *err,
-                             size_t errlen);
-// Take the medium out of (bus, unit) through the substrate's media_eject:
-// 0 ejected, -1 no such bay or nothing there, -2 the guest has locked it.
-int system_media_eject(struct config *cfg, media_bus_t bus, int unit);
-// The standard media_present / media_eject over cfg->floppy and cfg->scsi,
-// and the per-bus halves a substrate with a second SCSI bus reuses.
-bool system_media_present_std(struct config *cfg, media_bus_t bus, int unit);
-int system_media_eject_std(struct config *cfg, media_bus_t bus, int unit);
+// === Machine-level insert (system.c) =======================================
+// Put the image at `path` into the bay object at `bay->path`, through the
+// bay's own `insert` (a hard disk, or with `cdrom` a CD: the bay must take
+// that).  A SCSI bay the configuration has no device at yet is added by its
+// bus's attach_hd / attach_cdrom.  Refuses an occupied bay.  Returns the bay
+// object, or NULL with the reason in `err`.
+struct object *system_bay_insert(struct config *cfg, const media_bay_t *bay, bool cdrom, const char *path, char *err,
+                                 size_t errlen);
+// One SCSI target's medium, for a bay class over a SCSI bus (the ATAPI back
+// end): present, eject (0 ejected, -1 nothing there, -2 the guest has locked
+// it) and its image.
 bool system_media_present_scsi_bus(struct scsi *bus, int unit);
 int system_media_eject_scsi_bus(struct scsi *bus, int unit);
-// The image in the hard-disk or CD bay (bus, unit), through the substrate's
-// media_image (the standard cfg->scsi when it has none); NULL when empty.
-struct image *system_media_image(struct config *cfg, media_bus_t bus, int unit);
-struct image *system_media_image_std(struct config *cfg, media_bus_t bus, int unit);
 struct image *system_media_image_scsi_bus(struct scsi *bus, int unit);
 
 // === Object-model topology =================================================
@@ -707,16 +558,17 @@ struct image *system_media_image_scsi_bus(struct scsi *bus, int unit);
 // root.  Lazily created; a process-singleton that outlives every cfg.
 struct object *machine_object(void);
 
-// The expansion buses whose slots sit under the node that decodes them.
-enum { MACHINE_SLOTS_NUBUS, MACHINE_SLOTS_PCI, MACHINE_SLOTS_KINDS };
-#define MACHINE_SLOT_BUSES 4
+// What the running machine's configuration calls one of its bays, for the
+// bay objects' `label` and `position`: `label` is the bay's own name on its
+// bus ("ID 0 · Internal hard disk bay", "Master", "Internal floppy drive"),
+// `position` that with the bus's ("Internal SCSI · ID 0 · Internal hard disk
+// bay").  `bay` is the bay's canonical path (a floppy drive's included).
+// Empty strings with no machine or no such bay.
+void machine_bay_label(const char *bay, char *label, size_t label_len, char *position, size_t position_len);
 
-// The node that decodes the slots of `kind`'s bus `bus` (the board's NuBus
-// bridge, a PCI host bridge), their parent; NULL where the board named none.
-struct object *machine_slot_holder(struct config *cfg, int kind, int bus);
-
-// Name `node` as what decodes the slots of `kind`'s bus `bus` (bus -1: every bus).
-void machine_set_slot_holder(struct config *cfg, int kind, int bus, struct object *node);
+// What the running machine's configuration puts in the bay at path `bay`:
+// STORAGE_DEV_HD or STORAGE_DEV_CD, or 0 for no device there.
+unsigned machine_bay_type(const char *bay);
 
 // Set the machine node's display label to the active model name
 // ("Macintosh IIcx"), or NULL to clear it back to the bare "machine" segment.

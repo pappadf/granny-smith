@@ -28,6 +28,7 @@
 // fault reporting.  These calls pass both.
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -60,8 +61,12 @@ void av_vdc_clock_gate(struct av_vdc *vdc, bool clock_off) {
 static void (*s_frame_cb)(void *, uint64_t);
 static void *s_frame_src;
 
-event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, event_callback_t callback, void *source, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, sched_event_t ev_, uint64_t data, uint64_t cycles, uint64_t ns,
+                                    bool periodic) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)periodic;
     (void)sch;
     (void)data;
@@ -71,7 +76,17 @@ event_t *scheduler_new_cpu_event_ex(scheduler_t *sch, event_callback_t callback,
     s_frame_src = source;
     return NULL;
 }
-void remove_event(scheduler_t *sch, event_callback_t callback, void *source) {
+bool has_event(scheduler_t *sch, sched_event_t ev_) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    (void)sch;
+    return s_frame_cb && s_frame_cb == (void (*)(void *, uint64_t))callback;
+}
+void remove_event(scheduler_t *sch, sched_event_t ev_) {
+    event_callback_t callback = stub_ev_callback(ev_);
+    (void)callback;
+    void *source = stub_ev_source(ev_);
+    (void)source;
     (void)sch;
     (void)callback;
     (void)source;
@@ -81,37 +96,27 @@ void scheduler_forget_source(scheduler_t *sch, void *source) {
     (void)sch;
     (void)source;
 }
-void scheduler_new_event_type(scheduler_t *sch, const char *owner, void *source, const char *name,
-                              event_callback_t callback) {
+sched_event_t scheduler_new_event_type(scheduler_t *sch, void *source, const char *name, event_callback_t callback) {
     (void)sch;
-    (void)owner;
     (void)source;
     (void)name;
     (void)callback;
+    return stub_event_type(source, name, callback);
 }
 
 // --- memory: civic installs VRAM pages + the low alias; not exercised here
 // (the page-table globals come from support/stub_memory.c) ---
 
-void page_fill_68k(uint32_t page_index, uint8_t *host_ptr, bool writable) {
-    (void)page_index;
-    (void)host_ptr;
-    (void)writable;
-}
-
-void page_set_68k_lazy(uint32_t page_index, uint8_t *host_ptr, bool writable) {
-    (void)page_index;
-    (void)host_ptr;
-    (void)writable;
-}
-void memory_map_host_region(memory_map_t *m, const char *name, uint8_t *host, uint32_t base, uint32_t size,
-                            bool writable) {
+void memory_claim_host(memory_map_t *m, uint32_t base, uint32_t size, uint8_t *host, uint32_t host_size, bool writable,
+                       uint8_t level, const char *name) {
     (void)m;
-    (void)name;
-    (void)host;
     (void)base;
     (void)size;
+    (void)host;
+    (void)host_size;
     (void)writable;
+    (void)level;
+    (void)name;
 }
 void memory_map_add(memory_map_t *m, uint32_t base, uint32_t size, const char *name, const memory_interface_t *iface,
                     void *ctx) {
@@ -127,18 +132,18 @@ void memory_map_add(memory_map_t *m, uint32_t base, uint32_t size, const char *n
 // Register access helpers
 // ============================================================================
 
-#define CIVIC_BASE 0x50F36000u
-
 static config_t s_cfg;
-static av_state_t s_st;
+static struct {
+    av_civic_t *civic;
+} s_st;
 
 // One longword slot: only byte lane 3 carries D[0].
 static void slot_write(uint32_t off, uint32_t value) {
-    av_civic_write(&s_cfg, off + 3, CIVIC_BASE + off + 3, (uint8_t)(value & 1));
+    av_civic_write(s_st.civic, off + 3, (uint8_t)(value & 1));
 }
 
 static uint32_t slot_read(uint32_t off) {
-    return av_civic_read(&s_cfg, off + 3, CIVIC_BASE + off + 3) & 1;
+    return av_civic_read(s_st.civic, off + 3) & 1;
 }
 
 // dWriteCivic: stream the bits LSB->MSB ascending from the register base.
@@ -175,17 +180,16 @@ static uint32_t civic_read_reg(uint32_t off, int width) {
 #define R_HAL       0x380
 
 // Sebastian ($10 stride).
-#define SEB_BASE 0x50F30800u
 #define SEB_ADDR 0x00
 #define SEB_DATA 0x10
 #define SEB_PCBR 0x20
 
 static void seb_write(uint32_t reg, uint8_t v) {
-    av_civic_seb_write(&s_cfg, reg, SEB_BASE + reg, v);
+    av_civic_seb_write(s_st.civic, reg, v);
 }
 
 static uint8_t seb_read(uint32_t reg) {
-    return av_civic_seb_read(&s_cfg, reg, SEB_BASE + reg);
+    return av_civic_seb_read(s_st.civic, reg);
 }
 
 // ============================================================================
@@ -210,7 +214,7 @@ TEST(test_serial_codec) {
     ASSERT_EQ_INT((int)civic_read_reg(R_HAL, 12), 0x5A5);
 
     // Only D[0] of the datum is wired: a write of $FE stores a 0 bit.
-    av_civic_write(&s_cfg, R_HAL + 3, CIVIC_BASE + R_HAL + 3, 0xFE);
+    av_civic_write(s_st.civic, R_HAL + 3, 0xFE);
     ASSERT_EQ_INT((int)slot_read(R_HAL + 0), 0);
 }
 
@@ -412,14 +416,12 @@ TEST(test_overlay_stride_bounded) {
 }
 
 int main(void) {
-    s_cfg.machine_context = &s_st;
-    // civic.c only drives the slot-interrupt line when a PSC exists; the
-    // stub above records the calls, so any non-NULL handle will do.
-    s_st.psc = (av_psc_t *)&s_st;
-    s_cfg.build_opts.builtin_sense = 6; // the Hi-Res 13" the machine ships with
-    s_st.civic = av_civic_init(&s_cfg);
-    av_civic_cold(s_st.civic);
+    s_st.civic = av_civic_init(&s_cfg, 6); // the Hi-Res 13" the machine ships with
     ASSERT_TRUE(s_st.civic != NULL);
+    // The stub above records the PSC's slot-interrupt calls, so any handle
+    // will do; no digitizer (its clock-gate hook is stubbed)
+    av_civic_connect(s_st.civic, (av_psc_t *)&s_st, NULL);
+    av_civic_power_on(s_st.civic);
 
     RUN(test_serial_codec);
     RUN(test_direct_registers);

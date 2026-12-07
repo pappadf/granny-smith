@@ -5,7 +5,7 @@
 # Servers (fast/wide channel 1) and the Quadra 900/950 (the external 53C96)
 # each have a `machine.board.pci_bridge[0].gc.scsi[0]`.  It used to live in the family state, where
 # the shared media path and the shared /RESET could not see it:
-#   - machine.attach_media("scsi2", ...) on a Quadra 900 was refused (only
+#   - an attach to the second bus on a Quadra 900 was refused (only
 #     TNT carried wrappers for it);
 #   - no warm reset cleared the second bus, so a CD the OS had locked with
 #     PREVENT ALLOW MEDIUM REMOVAL stayed locked across a restart;

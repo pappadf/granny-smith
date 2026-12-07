@@ -24,7 +24,7 @@ local function pm7200(save_load)
     assert(checkpoint.load(w .. "/pm7200.gs"), "pm7200: load failed")
   end
   machine.scheduler.run(600000000)
-  return F"${machine.screen.width}x${machine.screen.height} checksum ${machine.screen.checksum()}"
+  return F"${machine.screen.source.width}x${machine.screen.source.height} checksum ${machine.screen.checksum()}"
 end
 local control = pm7200(false)
 local restored = pm7200(true)

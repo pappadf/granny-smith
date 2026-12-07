@@ -222,15 +222,15 @@ Example implementation section comment:
 
 Rules that had been re-derived from scratch in four different files
 before anyone wrote them down. The first is stated in full in
-[`../core/storage/checkpointing.md`](../internals/core/checkpointing.md) under
-"Struct layout guideline"; it is repeated here because that is not where
+[`checkpointing.md`](../internals/core/checkpointing.md) under
+"Blocks, by object path"; it is repeated here because that is not where
 people writing a new device look.
 
 **1. Plain data first, pointers last, `offsetof` as the boundary.**
 A device struct puts its POD fields first and every pointer at the end, so
 `system_write_checkpoint_data(cp, dev, offsetof(dev_t, first_pointer))` saves
 the whole value region in one block and no host address ever reaches the
-stream. The checkpoint stream is positional and carries no version field — a
+stream. A block is positional and carries no version field — a
 build-ID mismatch is rejected outright — so **layout is free to change, but a
 save and its restore must land in the same commit.** Mark the boundary in the
 struct with a comment; several modules already do.  Name it once with
@@ -240,9 +240,9 @@ which also tag the block with the type's name.
 
 **2. `scheduler_forget_source` in destructors, and nowhere else.**
 Every `*_delete` that owns a scheduler-visible object calls it before `free`.
-It also unregisters the event *types*, so calling it on a live device makes
-the next `scheduler_new_cpu_event` trip "event type not registered" — a live
-device that wants to cancel one event uses `remove_event` instead. The
+It also frees the event *types*, so on a live device it leaves the handles
+the device keeps dangling — a live device that wants to cancel one event uses
+`remove_event` instead. The
 comment on `scheduler_forget_source` in
 [`src/core/scheduler/scheduler.h`](../../src/core/scheduler/scheduler.h) carries
 the warning that guards it.

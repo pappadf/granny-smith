@@ -335,7 +335,7 @@ test('ANS 500: GUI-mode Setup draws in the browser', async ({ page }) => {
   // machine leaves `load` writing into nothing.
   await pick(page, '#cfg-opt-memory', /^64 MB$/);
   await pick(page, '#cfg-fd0', /boot-floppy\.img/);
-  await pick(page, '#cfg-media-scsi-2', /nt-disk\.img/);
+  await pick(page, '#cfg-media-machine-scsi-bus-device-2', /nt-disk\.img/);
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   await expect(page.locator('.toast .msg').filter({ hasText: 'Machine started' })).toBeVisible({
     timeout: 30_000,
@@ -381,11 +381,11 @@ test('ANS 500: GUI-mode Setup draws in the browser', async ({ page }) => {
   // emulation diverged under wasm; the same number means the canvas is lying.
   for (const probe of [
     'machine.screen.checksum()',
-    'machine.screen.width',
-    'machine.screen.height',
-    'machine.screen.depth',
+    'print(machine.screen.source.width)',
+    'print(machine.screen.source.height)',
+    'print(machine.screen.source.depth)',
     'machine.cpu.pc',
-    'machine.board.pci_bridge[0].slot[7].card.config.bar[0].base',
+    'machine.board.pci_bridge[0].display.config.bar[0].base',
   ]) {
     await sh(page, probe);
     await page.waitForTimeout(500);

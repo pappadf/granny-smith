@@ -64,7 +64,7 @@ bool ata_intrq(const ata_channel_t *ch) {
 
 // Drives INTRQ from the selected device; the consumer hears edges only
 static void update_line(ata_channel_t *ch) {
-    irq_line_set(&ch->irq, ata_intrq(ch));
+    line_set(&ch->irq, ata_intrq(ch));
 }
 
 static void post_intrq(ata_channel_t *ch, ata_dev_t *d) {
@@ -127,13 +127,12 @@ void ata_channel_free(ata_channel_t *ch) {
     free_resp(ch);
 }
 
-void ata_set_irq(ata_channel_t *ch, ata_irq_fn fn, void *ctx) {
-    irq_line_bind(&ch->irq, fn, ctx);
+line_t *ata_irq(ata_channel_t *ch) {
+    return &ch->irq;
 }
 
-void ata_set_dma_kick(ata_channel_t *ch, ata_dma_kick_fn fn, void *ctx) {
-    ch->dma_kick = fn;
-    ch->dma_ctx = ctx;
+pulse_t *ata_dma_kick(ata_channel_t *ch) {
+    return &ch->dma_kick;
 }
 
 void ata_set_atapi_bus(ata_channel_t *ch, struct scsi *bus) {
@@ -390,8 +389,7 @@ static void start_rw(ata_channel_t *ch, ata_dev_t *d, bool write, bool dma, uint
             return;
         }
         d->status = ATA_ST_DRDY | ATA_ST_DSC | ATA_ST_DRQ;
-        if (ch->dma_kick)
-            ch->dma_kick(ch->dma_ctx);
+        pulse_fire(&ch->dma_kick, 0);
         return;
     }
     if (write)
@@ -474,8 +472,7 @@ static void atapi_exec(ata_channel_t *ch, ata_dev_t *d) {
         d->status = ATA_ST_DRDY | ATA_ST_DRQ;
         if (ch->packet_dma) {
             ch->xfer = ATA_XFER_DMA_OUT;
-            if (ch->dma_kick)
-                ch->dma_kick(ch->dma_ctx);
+            pulse_fire(&ch->dma_kick, 0);
         } else {
             ch->xfer = ATA_XFER_PIO_OUT;
             post_intrq(ch, d);
@@ -512,8 +509,7 @@ static void atapi_exec(ata_channel_t *ch, ata_dev_t *d) {
         ch->xfer = ATA_XFER_DMA_IN;
         d->nsect = IR_IO;
         d->status = ATA_ST_DRDY | ATA_ST_DRQ;
-        if (ch->dma_kick)
-            ch->dma_kick(ch->dma_ctx);
+        pulse_fire(&ch->dma_kick, 0);
     } else {
         atapi_pio_chunk(ch, d);
     }
@@ -696,7 +692,7 @@ static void exec_command(ata_channel_t *ch, uint8_t cmd) {
 // ---- register access ---------------------------------------------------------
 
 // The ATAPI devices are whatever CD-ROMs sit on the back end at SCSI id
-// cell * 2 + device: a disc attached there (machine.atapi.attach_cdrom)
+// cell * 2 + device: a disc attached there (the controller's `atapi` back end)
 // appears on the channel, and one taken away leaves it.  Checked on every
 // register access, which costs two lookups and needs no attach hook.
 void ata_refresh_devices(ata_channel_t *ch) {
@@ -1034,11 +1030,11 @@ void ata_checkpoint_save(ata_channel_t *ch, checkpoint_t *cp) {
     checkpoint_save_prefix(cp, ch, ata_channel_t);
     system_write_checkpoint_data(cp, ch->buf, ATA_BUF_SIZE);
     checkpoint_write_blob(cp, ch->atapi_resp, ch->atapi_resp ? ch->atapi_resp_len : 0, "ata.resp");
-    for (int u = 0; u < 2; u++)
-        checkpoint_write_image_ref(cp, ch->img[u]);
+    uint8_t level = ch->irq.level; // INTRQ: the driver's saved level
+    system_write_checkpoint_data(cp, &level, sizeof level);
 }
 
-void ata_checkpoint_restore(ata_channel_t *ch, checkpoint_t *cp, const image_list_t *images) {
+void ata_checkpoint_restore(ata_channel_t *ch, checkpoint_t *cp) {
     free_resp(ch);
     checkpoint_load_prefix(cp, ch, ata_channel_t);
     system_read_checkpoint_data(cp, ch->buf, ATA_BUF_SIZE);
@@ -1050,15 +1046,11 @@ void ata_checkpoint_restore(ata_channel_t *ch, checkpoint_t *cp, const image_lis
         free_resp(ch);
         checkpoint_set_error(cp);
     }
-    for (int u = 0; u < 2; u++) {
-        char what[24];
-        snprintf(what, sizeof what, "ch%d dev%d", ch->index, u);
-        ch->img[u] = checkpoint_read_image_ref(cp, images, what, NULL);
-    }
-    for (int u = 0; u < 2; u++)
-        if (ch->dev[u].kind == ATA_DEV_HD && !ch->img[u])
-            ch->dev[u].kind = ATA_DEV_NONE;
-    // The line is whatever the restored state drives; the owner's restored
-    // interrupt controller already holds the matching source level.
-    ch->irq.level = ata_intrq(ch);
+    // Each device's disk is the one the restore handed its unit (the
+    // owner's image node, image_node_ops_t.hold).  INTRQ's level as saved,
+    // restored without calling the interrupt controller, which holds its own
+    // copy of the source level
+    uint8_t level = 0;
+    system_read_checkpoint_data(cp, &level, sizeof level);
+    line_restore(&ch->irq, level != 0);
 }

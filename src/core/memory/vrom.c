@@ -252,20 +252,12 @@ void vrom_offer_dir(const char *dir, const char *ext) {
     offer_registry_add_dir(&s_offers, dir, ext);
 }
 
-void vrom_offer_clear(void) {
-    offer_registry_clear(&s_offers);
-}
-
 const char *vrom_offer_find(const char *card_id, int idx, size_t *out_chip_size, uint32_t *out_crc) {
     uint64_t key = 0;
     const char *path = offer_registry_find(&s_offers, card_id, idx, out_chip_size, &key);
     if (out_crc)
         *out_crc = (uint32_t)key;
     return path;
-}
-
-bool vrom_card_catalogued(const char *card_id) {
-    return offer_registry_catalogued(&s_offers, card_id);
 }
 
 bool vrom_card_resolvable(const char *card_id, const char *rom) {
@@ -399,9 +391,4 @@ void vrom_init(struct object *parent) {
         object_set_category(s_vrom_object, M_CAT_ADVANCED);
         object_attach(parent, s_vrom_object);
     }
-}
-
-void vrom_delete(void) {
-    object_destroy(&s_vrom_object);
-    vrom_offer_clear();
 }

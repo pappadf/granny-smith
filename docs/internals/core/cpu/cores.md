@@ -41,7 +41,14 @@ The scheduler holds a four-entry `sched_cpu_if_t`
 `struct cpu *`; `cpu_sched_if()` in cpu.c is the 68K adapter.  One
 indirect call per sprint.  This is the seam the PowerPC core
 (`ppc_sched_if`, [ppc.md](ppc.md)) plugs into without touching the
-scheduler.
+scheduler.  A machine's scheduler is built before its main CPU, and the
+CPU's construct attaches the seam (`scheduler_attach_cpu`) and registers
+its own event types; its destroy detaches it.
+
+A main CPU's `power_on` sets a saved `reset_pending` flag and reads
+nothing; the core takes the reset (the 68k's vector fetch included) at the
+top of its next `run_sprint` or `poll_interrupt`, and `is_stopped` is false
+while it is pending.
 
 ## The core-module contract
 

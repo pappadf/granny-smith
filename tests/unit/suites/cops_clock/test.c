@@ -33,6 +33,7 @@
 
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -79,6 +80,19 @@ void via_output(via_t *via, int port, uint8_t value) {
     (void)via, (void)port, (void)value;
 }
 
+// The host side of port A the COPS is connected to: the byte on the pins,
+// then CA1's rising edge
+static void host_present(void *peer, uint8_t byte) {
+    for (int pin = 0; pin < 8; pin++)
+        via_input(peer, 0, pin, (byte >> pin) & 1);
+    via_input_c(peer, 0, 0, false);
+    via_input_c(peer, 0, 0, true);
+}
+static bool host_unread(void *peer) {
+    return (via_get_ifr(peer) & 0x02) != 0;
+}
+static const cops_host_ops_t test_host = {.present = host_present, .unread = host_unread};
+
 // ============================================================
 // A scheduler that fires on demand
 // ============================================================
@@ -91,8 +105,12 @@ static struct {
     bool live;
 } s_events[MAX_EVENTS];
 
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)periodic;
     (void)s, (void)cycles, (void)ns;
     for (int i = 0; i < MAX_EVENTS; i++)
@@ -105,14 +123,31 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback
         }
     return NULL;
 }
-void remove_event(struct scheduler *restrict s, event_callback_t cb, void *src) {
+void remove_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s;
     for (int i = 0; i < MAX_EVENTS; i++)
         if (s_events[i].live && s_events[i].cb == cb && s_events[i].src == src)
             s_events[i].live = false;
 }
-void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
-    (void)s, (void)sn, (void)src, (void)en, (void)cb;
+int scheduler_count_events(const struct scheduler *s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    const void *src = stub_ev_source(ev_);
+    (void)src;
+    (void)s;
+    int n = 0;
+    for (int i = 0; i < MAX_EVENTS; i++)
+        if (s_events[i].live && s_events[i].cb == cb && s_events[i].src == src)
+            n++;
+    return n;
+}
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+    (void)s, (void)src, (void)en, (void)cb;
+    return stub_event_type(src, en, cb);
 }
 // Emulated time, which the clock advances by.  Tests move it by hand.
 static double s_now_ns;
@@ -183,8 +218,9 @@ static cops_t *setup(void) {
     s_now_ns = 0;
     s_delivered_len = 0;
     s_pending_byte = 0;
-    cops_t *c = cops_init((via_t *)1, (struct scheduler *)1);
+    cops_t *c = cops_init((struct scheduler *)1);
     ASSERT_TRUE(c != NULL);
+    *cops_host(c) = (cops_host_t){.ops = &test_host, .peer = (void *)1};
     cops_power_on(c);
     return c;
 }

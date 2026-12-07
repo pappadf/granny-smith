@@ -130,10 +130,6 @@ struct ppc {
     uint32_t l2cr, ictc;
     uint32_t thrm[3];
     uint32_t mmcr[2], pmc[4], sia;
-    // Identity the machine profile chose (ppc_set_identity): PVR and the
-    // 750's HID1 PLL_CFG image.  Survive a hard reset (they are pins and
-    // mask ROM, not processor state).  Zero = the model's default.
-    uint32_t reset_pvr, reset_hid1;
     // 601: RTC pair (read SPR 4/5, write SPR 20/21).  604: TBU/TBL — the
     // timebase halves at their rebase instant (read via mftb, write SPR
     // 285/284); same rebase discipline, different tick semantics.
@@ -173,6 +169,11 @@ struct ppc {
     // event instead of running the idle loop, as the 68K core does for
     // STOP.  Any exception entry clears it.
     uint32_t dozing;
+    // A power-on's reset not yet taken: set by power_on and taken when the
+    // core next runs (ppc_reset, which clears it), after the board's /RESET
+    // net.  Saved, so a checkpoint taken before the first instruction
+    // resumes the same way.
+    uint32_t reset_pending;
     // The data-cache lines dcbz allocated over device pages (memory.h,
     // mem_lines_t; g_mem_lines points here while any is held).  In the
     // struct so a checkpoint carries them.
@@ -199,6 +200,12 @@ struct ppc {
     struct object *fpu_object; // machine.cpu.fpu
     struct object *mmu_object; // machine.cpu.mmu
     struct scheduler *scheduler; // time source (ppc_bind_time; NULL in tests)
+    sched_event_t ev_dec; // its event types (scheduler handles)
+    // Identity the machine profile chose (ppc_set_identity): PVR and the
+    // 750's HID1 PLL_CFG image.  Construction parameters, outside the saved
+    // block: they survive a hard reset (they are pins and mask ROM, not
+    // processor state).  Zero = the model's default.
+    uint32_t reset_pvr, reset_hid1;
 };
 
 // Instruction-field accessors, shared with the dependency-free disassembler.

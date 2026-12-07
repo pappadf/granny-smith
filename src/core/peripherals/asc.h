@@ -45,6 +45,10 @@ void asc_load(asc_t *asc, checkpoint_t *checkpoint);
 
 // Frees all resources associated with an ASC instance
 void asc_delete(asc_t *asc);
+// For a dry run (object_build_ops_t.made): the register view, `asc`, that
+// asc_init makes under the sound node -- the source of the chip's events.
+struct object_emit;
+void asc_made(struct object_emit *e);
 
 // Power On Clear: the chip state asc_init constructs, keeping the wiring and
 // the board's speaker mix.  A power cycle's half (POC* is the chip's power-on
@@ -56,19 +60,26 @@ void asc_checkpoint(asc_t *restrict asc, checkpoint_t *checkpoint);
 
 // === Wiring ===
 
-// Connects the ASC interrupt output to VIA2 CB1 (called after VIA2 creation).
-// Convenience wrapper over asc_set_irq_handler for the GLUE machines.
-void asc_set_via(asc_t *asc, via_t *via);
-
-// Installs a chipset-specific interrupt sink; `fn` receives the logical IRQ
-// level (true = asserted). RBV machines wire rbv_set_snd_irq (RvIFR bit 4);
-// OSS machines route to their per-source mask model. The chip model itself
-// stays chipset-agnostic.
-void asc_set_irq_handler(asc_t *asc, void (*fn)(void *ctx, bool active), void *ctx);
+// The interrupt output, active high (true = asserted): a computed line whose
+// receiver hears each change, and a reset's drop.  The GLUE machines connect
+// it to VIA2 CB1 (active low: via_ctl_in_low); RBV machines to RvIFR bit 4;
+// OSS machines to their per-source mask model.  The chip model itself stays
+// chipset-agnostic.
+line_t *asc_irq(asc_t *asc);
 
 // Selects the board's speaker mix (see asc_mix_t). Not checkpointed —
 // machines call this unconditionally right after asc_init.
 void asc_set_mix(asc_t *asc, asc_mix_t mix);
+
+// The sound block as the build engine makes it (machine_build.h): `sound`,
+// a node of the shared `asc` sound class, with these parameters -- the
+// board's speaker fold, and the variant a board carries (0: the ASC's own
+// version byte; fifo_only: no wavetable, always draining, the V8's).
+typedef struct asc_params {
+    asc_mix_t mix;
+    uint8_t version;
+    bool fifo_only;
+} asc_params_t;
 
 // Sets the chip's read-only VERSION byte ($800): $00 for the discrete ASC,
 // another value for an ASC block integrated into a decoder (the V8 family's

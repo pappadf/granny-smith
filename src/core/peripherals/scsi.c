@@ -18,6 +18,7 @@
 #include "image.h"
 #include "io_leaf.h"
 #include "log.h"
+#include "machine_profile.h"
 #include "object.h"
 #include "object_order.h"
 #include "platform.h"
@@ -32,26 +33,31 @@
 // scsi_init / scsi_delete reference them.
 extern const class_desc_t scsi_class;
 static const class_desc_t ncr5380_class;
-static const class_desc_t scsi_bus_class;
 static const class_desc_t scsi_devices_collection_class;
 
 // The image node's view of a slot (image_class.h).
 static struct image *scsi_node_image(void *dev, unsigned slot) {
     return scsi_device_image((scsi_t *)dev, slot);
 }
-static int scsi_node_eject(void *dev, unsigned slot) {
-    switch (scsi_eject_device((scsi_t *)dev, (int)slot)) {
-    case -2:
-        return IMAGE_EJECT_LOCKED;
-    case -1:
-    case 0:
-        return IMAGE_EJECT_EMPTY;
-    default:
-        return IMAGE_EJECT_OK;
-    }
+
+// A restore's medium for a slot (image_node_ops_t.hold): the bus's block
+// holds the rest.
+static void scsi_node_hold(void *dev, unsigned slot, struct image *img) {
+    scsi_t *scsi = dev;
+    if (slot < 8)
+        scsi->device_images[slot] = img;
 }
-static const image_node_ops_t scsi_image_ops = {.image = scsi_node_image, .eject = scsi_node_eject};
-static const class_desc_t scsi_device_class;
+
+// The image the slot holds, whatever its device record says yet (a restore
+// loads the record after the image, children first).
+static struct image *scsi_node_held(void *dev, unsigned slot) {
+    scsi_t *scsi = dev;
+    return slot < 8 ? scsi->device_images[slot] : NULL;
+}
+
+static const image_node_ops_t scsi_image_ops = {
+    .image = scsi_node_image, .held = scsi_node_held, .hold = scsi_node_hold};
+const class_desc_t scsi_device_class;
 
 #include <assert.h>
 #include <limits.h>
@@ -280,9 +286,9 @@ static void scsi_schedule_drq_service(scsi_t *scsi) {
     scheduler_t *s = scsi->sched;
     if (!s)
         return; // no scheduler (unit tests): fall back to poll-driven behaviour
-    scsi->chip5380->drq_pulse_last_size = scsi->buf.size;
-    remove_event(s, &scsi_drq_service, scsi);
-    scheduler_new_cpu_event(s, &scsi_drq_service, scsi, 0, SCSI_DRQ_PULSE_CYCLES, 0);
+    scsi->chip5380->drq_pulse_last_size = (uint32_t)scsi->buf.size;
+    remove_event(s, scsi->ev_drq_service);
+    scheduler_new_cpu_event(s, scsi->ev_drq_service, 0, SCSI_DRQ_PULSE_CYCLES, 0);
 }
 
 // The target's turnaround from the last DATA IN byte to STATUS phase.  On the
@@ -334,7 +340,7 @@ void scsi_cancel_drq_service(scsi_t *scsi) {
         return;
 
     if (scsi->sched)
-        remove_event(scsi->sched, &scsi_drq_service, scsi);
+        remove_event(scsi->sched, scsi->ev_drq_service);
 }
 
 // Perform SCSI bus reset: release all bus signals and return to bus-free state.
@@ -445,8 +451,8 @@ void scsi_5380_entered_status(scsi_t *scsi, bool from_data_in) {
     // tests) the deferral degrades to the old skip.
     if (from_data_in && (scsi->chip5380->reg.mr & MR_DMA)) {
         if (scsi->sched) {
-            remove_event(scsi->sched, &scsi_status_irq, scsi);
-            scheduler_new_cpu_event(scsi->sched, &scsi_status_irq, scsi, 0, SCSI_STATUS_IRQ_CYCLES, 0);
+            remove_event(scsi->sched, scsi->ev_status_irq);
+            scheduler_new_cpu_event(scsi->sched, scsi->ev_status_irq, 0, SCSI_STATUS_IRQ_CYCLES, 0);
         }
         return;
     }
@@ -1297,9 +1303,9 @@ scsi_5380_t *scsi_5380_attach(scsi_t *bus) {
     // chip is attached -- before the event queue is restored, which may hold
     // one.
     if (bus->sched)
-        scheduler_new_event_type(bus->sched, bus->path, bus, "drq_service", &scsi_drq_service);
+        bus->ev_drq_service = scheduler_new_event_type(bus->sched, bus, "drq_service", &scsi_drq_service);
     if (bus->sched)
-        scheduler_new_event_type(bus->sched, bus->path, bus, "status_irq", &scsi_status_irq);
+        bus->ev_status_irq = scheduler_new_event_type(bus->sched, bus, "status_irq", &scsi_status_irq);
 
     return chip;
 }
@@ -1317,11 +1323,17 @@ void scsi_add_cd_drive(scsi_t *bus, int id, const scsi_cd_drive_t *drive) {
     bus->cd_drive[id] = drive; // the model itself, even one not in the catalogue
 }
 
-const char *scsi_bus_path(const scsi_t *bus) {
-    return bus ? bus->path : "";
+void scsi_declare_bay(scsi_t *bus, int id, bool cd, const char *label, const char *position) {
+    if (!bus || id < 0 || id > 6)
+        return;
+    bus->bays[id].declared = true;
+    bus->bays[id].cd = cd;
+    snprintf(bus->bays[id].label, sizeof bus->bays[id].label, "%s", label ? label : "");
+    snprintf(bus->bays[id].position, sizeof bus->bays[id].position, "%s", position ? position : "");
 }
 
-scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, const char *name) {
+// A bus being built: its state, its own event, and nothing in the tree yet.
+static scsi_t *scsi_new(struct scheduler *sched) {
     scsi_t *scsi = (scsi_t *)malloc(sizeof(scsi_t));
     if (scsi == NULL)
         return NULL;
@@ -1332,8 +1344,6 @@ scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, con
     // registered as the bus is built: the event queue, restored after every
     // part, may hold one.
     scsi->sched = sched;
-    scsi->images = images; // where a load finds the media its devices name
-    snprintf(scsi->path, sizeof scsi->path, "machine.%s", (name && *name) ? name : "scsi");
     scsi_bus_register_events(scsi);
 
     // A bus, and nothing else.  Machines that have an NCR 5380 attach one with
@@ -1348,12 +1358,37 @@ scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, con
     scsi->buf.pos = 0;
     scsi->buf.max = MAX_CMD_SIZE;
     scsi->bus.initiator = INT_MAX;
+    return scsi;
+}
 
-    // If checkpoint provided, restore plain-data portion first
+// The bus's device collection and per-target entries under its bus node:
+// the device entries the indexed-child get() returns on demand.
+static void scsi_bind_devices(scsi_t *scsi) {
+    scsi->devices_object = object_new(&scsi_devices_collection_class, scsi, "device");
+    if (scsi->devices_object) {
+        object_set_label(scsi->devices_object, "Devices");
+        // The targets are the bus's: <controller>.bus.device[n].
+        object_attach(scsi->bus_object ? scsi->bus_object : scsi->object, scsi->devices_object);
+    }
+    for (int i = 0; i < 8; i++) {
+        scsi->device_links[i].scsi = scsi;
+        scsi->device_links[i].slot = i;
+        scsi->device_objects[i] = object_new(&scsi_device_class, &scsi->device_links[i], NULL);
+        // Callback-backed children: device[i] under the collection
+        object_set_logical_parent(scsi->device_objects[i], scsi->devices_object, NULL, i, NULL);
+        // Each device is a bay: its medium is its `image` child
+        // (image_class.h), there while it holds one.
+        scsi->image_nodes[i] = (image_node_t){.ops = &scsi_image_ops, .dev = scsi, .slot = (unsigned)i};
+        image_bay_register(scsi->device_objects[i], &scsi->image_nodes[i]);
+    }
+}
 
-    // Object-tree binding — instance_data is the scsi itself, with bus
-    // and devices children plus the per-slot device entries that the
-    // indexed-child get() returns on demand.
+scsi_t *scsi_init_named(struct scheduler *sched, const char *name) {
+    scsi_t *scsi = scsi_new(sched);
+    if (!scsi)
+        return NULL;
+    // Object-tree binding: the controller node (instance_data is the scsi
+    // itself) with its bus and the bus's devices
     bool primary = (name == NULL) || strcmp(name, "scsi") == 0;
     scsi->object = object_claim(&scsi_class, scsi, primary ? "scsi" : name, machine_object());
     if (scsi->object) {
@@ -1364,27 +1399,23 @@ scsi_t *scsi_init_named(struct scheduler *sched, const image_list_t *images, con
             object_set_category(scsi->bus_object, M_CAT_ADVANCED);
             object_attach(scsi->object, scsi->bus_object);
         }
-        scsi->devices_object = object_new(&scsi_devices_collection_class, scsi, "device");
-        if (scsi->devices_object) {
-            object_set_label(scsi->devices_object, "Devices");
-            // The targets are the bus's: <controller>.bus.device[n].
-            object_attach(scsi->bus_object ? scsi->bus_object : scsi->object, scsi->devices_object);
-        }
-        for (int i = 0; i < 8; i++) {
-            scsi->device_links[i].scsi = scsi;
-            scsi->device_links[i].slot = i;
-            scsi->device_objects[i] = object_new(&scsi_device_class, &scsi->device_links[i], NULL);
-            // The per-slot image node (image_class.h): returned by the
-            // device's `image` child lookup only when a medium is present.
-            scsi->image_nodes[i] = (image_node_t){.ops = &scsi_image_ops, .dev = scsi, .slot = (unsigned)i};
-            scsi->image_objects[i] = object_new(&image_class, &scsi->image_nodes[i], "image");
-            // Callback-backed children: device[i] under the collection,
-            // device[i].image under its device (for its path).
-            object_set_logical_parent(scsi->device_objects[i], scsi->devices_object, NULL, i, NULL);
-            object_set_logical_parent(scsi->image_objects[i], scsi->device_objects[i], "image", -1, NULL);
-        }
+        scsi_bind_devices(scsi);
     }
+    return scsi;
+}
 
+scsi_t *scsi_init_bus(struct scheduler *sched) {
+    scsi_t *scsi = scsi_new(sched);
+    if (!scsi)
+        return NULL;
+    // The bus is its own node, `<controller>.bus`, which it claims
+    scsi->object = object_claim(&scsi_bus_class, scsi, "bus", machine_object());
+    scsi->bus_object = scsi->object;
+    if (scsi->object) {
+        object_set_label(scsi->object, "SCSI bus");
+        object_set_category(scsi->object, M_CAT_ADVANCED);
+        scsi_bind_devices(scsi);
+    }
     return scsi;
 }
 
@@ -1398,38 +1429,24 @@ void scsi_load(scsi_t *scsi, checkpoint_t *checkpoint) {
     // pointer, so the block stops there.
     checkpoint_load_prefix(checkpoint, scsi, scsi_t);
 
-    for (int i = 0; i < 8; i++) {
-        // Backward compat: default HD values for old checkpoints missing
-        // these fields.
-        if (scsi->devices[i].block_size == 0)
-            scsi->devices[i].block_size = 512;
-        if (scsi->devices[i].default_block_size == 0)
-            scsi->devices[i].default_block_size = scsi->devices[i].block_size;
-        if (scsi->devices[i].type == scsi_dev_none && scsi->devices[i].vendor_id[0] != 0)
-            scsi->devices[i].type = scsi_dev_hd;
-        // A CD-ROM drive's model is a pointer, so it is not in the block:
-        // re-derive it from the INQUIRY identity, which is.
-        scsi->cd_drive[i] = scsi->devices[i].type == scsi_dev_cdrom
-                                ? scsi_cd_drive_by_identity((const char *)scsi->devices[i].vendor_id,
-                                                            (const char *)scsi->devices[i].product_id,
-                                                            (const char *)scsi->devices[i].revision)
-                                : NULL;
-
-        // The medium: re-opened by name.  medium_present is deliberately
-        // recomputed rather than restored -- it means "is there an image in
-        // this slot", and after a restore that is only knowable by whether
-        // the lookup succeeded.  Eject clears the image too (see
-        // scsi_eject_device), so the two cannot disagree.
-        char what[24];
-        snprintf(what, sizeof what, "SCSI id %d", i);
-        scsi->device_images[i] = checkpoint_read_image_ref(checkpoint, scsi->images, what, NULL);
-        scsi->devices[i].medium_present = scsi->device_images[i] != NULL;
-    }
+    // Nothing is back-filled or re-derived: the device records are as
+    // saved, a CD-ROM drive's model is the one the description built
+    // (scsi_add_cd_drive), and whether a medium is present is whether its
+    // image is (scsi_device_medium_present) -- the one the restore handed
+    // the slot (image_node_ops_t.hold).
 
     // Restore buffer contents (if any). The buf.data has been allocated above. Restore its max/size/pos first.
-    system_read_checkpoint_data(checkpoint, &scsi->buf.max, sizeof(scsi->buf.max));
-    system_read_checkpoint_data(checkpoint, &scsi->buf.size, sizeof(scsi->buf.size));
-    system_read_checkpoint_data(checkpoint, &scsi->buf.pos, sizeof(scsi->buf.pos));
+    uint64_t buf_meta[3] = {0, 0, 0}; // max, size, pos: fixed width (scsi_checkpoint)
+    system_read_checkpoint_data(checkpoint, buf_meta, sizeof buf_meta);
+    if (buf_meta[0] > INT_MAX || buf_meta[1] > INT_MAX || buf_meta[2] > INT_MAX) {
+        LOG(0, "SCSI restore: transfer buffer max=%llu size=%llu pos=%llu is not valid",
+            (unsigned long long)buf_meta[0], (unsigned long long)buf_meta[1], (unsigned long long)buf_meta[2]);
+        checkpoint_set_error(checkpoint);
+        return;
+    }
+    scsi->buf.max = (size_t)buf_meta[0];
+    scsi->buf.size = (size_t)buf_meta[1];
+    scsi->buf.pos = (size_t)buf_meta[2];
     // The meaningful staged region is [0 .. pos + size): data-out fills
     // [0..size); data-in keeps undelivered bytes at [pos..pos+size).  Grow
     // the buffer first so transfers larger than BUF_LIMIT round-trip.
@@ -1453,13 +1470,10 @@ void scsi_load(scsi_t *scsi, checkpoint_t *checkpoint) {
 
     // The attached 5380, if there is one: its own plain-data block, which
     // scsi_checkpoint writes after the bus's.  It stops at the runtime
-    // pointers (scsi_internal.h).  Then the restored pin levels are
-    // re-derived (their lines change only if the block disagrees).
-    if (scsi->chip5380) {
+    // pointers (scsi_internal.h).  Its IRQ and DRQ lines are computed from
+    // that block; no receiver is called.
+    if (scsi->chip5380)
         checkpoint_load_prefix(checkpoint, scsi->chip5380, scsi_5380_t);
-        scsi_update_irq(scsi);
-        scsi_update_drq(scsi);
-    }
 }
 
 // ============================================================================
@@ -1664,7 +1678,7 @@ void scsi_delete(scsi_t *scsi) {
 
     // Drop the queued DRQ service event BEFORE anything else.  Its `source` is
     // this scsi_t, and every machine deletes SCSI before the scheduler
-    // (machine_teardown.c, compact.c, tnt.c, mcu.c), so a queued pulse outlives
+    // (the build engine destroys it before the scheduler), so a queued pulse outlives
     // the free below and fires into released memory on the next tick.  The
     // 53C96 destructor has always done this; this one never did.
     scsi_cancel_drq_service(scsi);
@@ -1682,16 +1696,15 @@ void scsi_delete(scsi_t *scsi) {
         // Medium nodes first (children of the entry objects), then the
         // entries. Neither is attached to the tree, so cascade does not reach
         // them — free them explicitly here.
-        if (scsi->image_objects[i]) {
-            object_delete(scsi->image_objects[i]);
-            scsi->image_objects[i] = NULL;
-        }
+        image_bay_unregister(scsi->device_objects[i]);
         if (scsi->device_objects[i]) {
             object_delete(scsi->device_objects[i]);
             scsi->device_objects[i] = NULL;
         }
     }
     object_destroy(&scsi->devices_object);
+    if (scsi->bus_object == scsi->object)
+        scsi->bus_object = NULL; // a bus that is its own node (scsi_init_bus)
     object_destroy(&scsi->bus_object);
     object_destroy(&scsi->object);
     if (scsi->buf.data) {
@@ -1717,7 +1730,7 @@ void scsi_checkpoint(scsi_t *restrict scsi, checkpoint_t *checkpoint) {
     // One write for the whole plain-data region, the way via_t, scc_t and
     // rtc_t do it: bus signals, the command block, all eight device records
     // and the loopback flag.  Everything below `buf` in struct scsi is a
-    // pointer and is re-bound by the machine after a restore.
+    // pointer or wiring, set when the machine is built.
     //
     // This used to stop at `devices` and hand-copy eight fields per slot,
     // because an image_t* sat in the middle of the device record.  Moving
@@ -1728,18 +1741,16 @@ void scsi_checkpoint(scsi_t *restrict scsi, checkpoint_t *checkpoint) {
     // SENSE restored as NO SENSE.
     checkpoint_save_prefix(checkpoint, scsi, scsi_t);
 
-    // The medium in each slot, by name.  The image itself is re-opened on
-    // restore; only the filename is meaningful across processes.
-    for (int i = 0; i < 8; i++)
-        checkpoint_write_image_ref(checkpoint, scsi->device_images[i]);
+    // The medium in each slot is its image node's block, and the
+    // description's (a restore hands it back to the slot before this loads).
 
     // buf is its own case: the metadata is plain data but `data` is a pointer
     // to a variable-length region.  Persist the full staged span
     // [0 .. pos + size) and the read cursor so an in-flight transfer (possibly
     // larger than BUF_LIMIT) round-trips exactly.
-    system_write_checkpoint_data(checkpoint, &scsi->buf.max, sizeof(scsi->buf.max));
-    system_write_checkpoint_data(checkpoint, &scsi->buf.size, sizeof(scsi->buf.size));
-    system_write_checkpoint_data(checkpoint, &scsi->buf.pos, sizeof(scsi->buf.pos));
+    // Fixed width, so a wasm32 file and an x86-64 file agree.
+    uint64_t buf_meta[3] = {scsi->buf.max, scsi->buf.size, scsi->buf.pos};
+    system_write_checkpoint_data(checkpoint, buf_meta, sizeof buf_meta);
     size_t used = scsi->buf.pos + scsi->buf.size;
     if (used && scsi->buf.data)
         system_write_checkpoint_data(checkpoint, scsi->buf.data, used);
@@ -1786,21 +1797,53 @@ static scsi_t *scsi_dev_scsi(struct object *self, unsigned *slot_out) {
     return link->scsi;
 }
 
-static DEF_GETTER(scsi_dev_attr_id) {
+static DEF_GETTER(scsi_dev_attr_unit) {
     unsigned slot = 0;
     (void)scsi_dev_scsi(self, &slot);
     return val_int((int)slot);
 }
 
-static const char *const SCSI_DEV_TYPE_NAMES[] = {"none", "hd", "cdrom"};
+static const char *const SCSI_DEV_TYPE_NAMES[] = {"none", "hd", "cd"};
 
+// What the target is, or for a declared bay with no device in it, what the
+// bay takes.
 static DEF_GETTER(scsi_dev_attr_type) {
     unsigned slot = 0;
     scsi_t *scsi = scsi_dev_scsi(self, &slot);
     int t = scsi_device_type(scsi, slot);
+    if (scsi && slot < 8 && !scsi_device_present(scsi, slot) && scsi->bays[slot].declared)
+        t = scsi->bays[slot].cd ? scsi_dev_cdrom : scsi_dev_hd;
     if (t < 0 || t > 2)
         t = 0;
     return val_enum(t, SCSI_DEV_TYPE_NAMES, 3);
+}
+
+// The bay's name on its bus, and with the bus's ("" for a target no bay of
+// the configuration declares)
+static DEF_GETTER(scsi_dev_attr_label) {
+    unsigned slot = 0;
+    scsi_t *scsi = scsi_dev_scsi(self, &slot);
+    return val_str(scsi && slot < 8 ? scsi->bays[slot].label : "");
+}
+static DEF_GETTER(scsi_dev_attr_position) {
+    unsigned slot = 0;
+    scsi_t *scsi = scsi_dev_scsi(self, &slot);
+    return val_str(scsi && slot < 8 ? scsi->bays[slot].position : "");
+}
+
+// A CD-ROM drive's model: its configuration id and Apple's name ("" for
+// another device)
+static DEF_GETTER(scsi_dev_attr_model) {
+    unsigned slot = 0;
+    scsi_t *scsi = scsi_dev_scsi(self, &slot);
+    const scsi_cd_drive_t *d = scsi && slot < 8 ? scsi->cd_drive[slot] : NULL;
+    return val_str(d && d->id ? d->id : "");
+}
+static DEF_GETTER(scsi_dev_attr_model_name) {
+    unsigned slot = 0;
+    scsi_t *scsi = scsi_dev_scsi(self, &slot);
+    const scsi_cd_drive_t *d = scsi && slot < 8 ? scsi->cd_drive[slot] : NULL;
+    return val_str(d && d->name ? d->name : "");
 }
 
 static DEF_GETTER(scsi_dev_attr_vendor) {
@@ -1920,6 +1963,10 @@ static const arg_decl_t scsi_dev_insert_args[] = {
      .doc = "Host path or storage URI of the image to mount"},
 };
 
+struct object *scsi_device_object(scsi_t *bus, unsigned unit) {
+    return bus && unit < 8 ? bus->device_objects[unit] : NULL;
+}
+
 // `image` child lookup — return this device's medium node, but only when a
 // medium is actually loaded (so device[N].image resolves to nothing on an
 // empty/absent device, matching the "no medium" state).
@@ -1931,18 +1978,34 @@ static struct object *scsi_dev_image_lookup(struct object *self, const char *nam
         return NULL;
     if (slot >= 8)
         return NULL;
-    return scsi->image_objects[slot];
+    return image_object_in(self);
 }
 
 static const member_t scsi_device_members[] = {
     {.kind = MK_ATTR,
-     .name = "id",
+     .name = "unit",
      .doc = "SCSI ID 0-6 this device answers on (7 is the initiator, the Mac itself)",
-     .attr = {.type = VK_INT, .get = scsi_dev_attr_id, .set = NULL}},
+     .attr = {.type = VK_INT, .get = scsi_dev_attr_unit, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "label",
+     .doc = "The bay's name on its bus, as the configuration has it (\"ID 0 · Internal hard disk bay\")",
+     .attr = {.type = VK_STRING, .get = scsi_dev_attr_label, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "position",
+     .doc = "The bay's name with its bus's (\"Internal SCSI · ID 0 · Internal hard disk bay\")",
+     .attr = {.type = VK_STRING, .get = scsi_dev_attr_position, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "type",
-     .doc = "What is attached at this ID: \"hd\", \"cdrom\", or \"none\" for an empty slot",
+     .doc = "What the bay takes, or the target is: \"hd\" or \"cd\" (\"none\" for a target of no bay)",
      .attr = {.type = VK_ENUM, .get = scsi_dev_attr_type, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "model",
+     .doc = "A CD-ROM drive's model, as the configuration names it (\"applecd600i\"); \"\" for another device",
+     .attr = {.type = VK_STRING, .get = scsi_dev_attr_model, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "model_name",
+     .doc = "A CD-ROM drive's product name (\"AppleCD 600i\"); \"\" for another device",
+     .attr = {.type = VK_STRING, .get = scsi_dev_attr_model_name, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "vendor",
      .doc = "Vendor field of the INQUIRY response, as the guest's driver sees it",
@@ -1973,7 +2036,7 @@ static const member_t scsi_device_members[] = {
      .method = {.args = NULL, .nargs = 0, .result = VK_BOOL, .fn = scsi_dev_method_eject}},
     {.kind = MK_METHOD,
      .name = "insert",
-     .doc = "Mount a CD-ROM image into this slot",
+     .doc = "Put an image in this bay: a hard disk's, or a disc in a CD-ROM drive",
      .method = {.args = scsi_dev_insert_args, .nargs = 1, .result = VK_BOOL, .fn = scsi_dev_method_insert}},
     {.kind = MK_METHOD,
      .name = "info",
@@ -1986,7 +2049,7 @@ static const member_t scsi_device_members[] = {
      .child = {.cls = &image_class, .lookup = scsi_dev_image_lookup}},
 };
 
-static const class_desc_t scsi_device_class = {
+const class_desc_t scsi_device_class = {
     .name = "scsi_device",
     .role = "scsi_device",
     .members = scsi_device_members,
@@ -2042,7 +2105,8 @@ static struct object *scsi_devices_get(struct object *self, int index) {
     scsi_t *scsi = (scsi_t *)object_data(self);
     if (!scsi || index < 0 || index > 7)
         return NULL;
-    if (!scsi_device_present(scsi, (unsigned)index))
+    // A target, or a bay of the configuration with nothing in it
+    if (!scsi_device_present(scsi, (unsigned)index) && !scsi->bays[index].declared)
         return NULL;
     return scsi->device_objects[index];
 }
@@ -2074,15 +2138,41 @@ static DEF_SETTER(scsi_attr_loopback_set) {
     return val_none();
 }
 
+// A bus's attach_hd / attach_cdrom configured a device at `id`: its bay
+// (bus.device[id]) joins the description (system_storage_add_bay) and the
+// bus's bays, so it stays, empty, when the medium is ejected, and a
+// checkpoint rebuilds it.
+// Weak: a unit suite of the SCSI layer links no machine, and so no
+// description to add a bay to.
+bool system_storage_add_bay(struct config *cfg, const char *bay, unsigned type) __attribute__((weak));
+void machine_bay_label(const char *bay, char *label, size_t label_len, char *position, size_t position_len)
+    __attribute__((weak));
+
+static void scsi_attach_adds_bay(scsi_t *bus, int id, bool cd) {
+    if (!bus->bus_object || !system_storage_add_bay || !machine_bay_label)
+        return;
+    char path[OBJ_PATH_MAX], bay[OBJ_PATH_MAX + 16];
+    object_compute_path(bus->bus_object, path, sizeof path);
+    snprintf(bay, sizeof bay, "%s.device[%d]", path, id);
+    if (!system_storage_add_bay(system_config(), bay, cd ? STORAGE_DEV_CD : STORAGE_DEV_HD) || bus->bays[id].declared)
+        return;
+    char label[64], position[112];
+    machine_bay_label(bay, label, sizeof label, position, sizeof position);
+    scsi_declare_bay(bus, id, cd, label, position);
+}
+
 // `scsi.attach_hd(path, id)` — attach a hard-disk image at the given SCSI id.
-// Calls system_hd_attach directly.
 static DEF_METHOD(scsi_method_attach_hd) {
     int64_t id = argv[1].i;
     if (id < 0 || id > 6)
         return val_err("scsi.attach_hd: id must be 0..6");
-    // On THIS bus.  `machine.scsi2.attach_hd` has to reach the second
-    // fast/wide channel of an Apple Network Server, not the first one.
-    return val_bool(system_hd_attach_on((scsi_t *)object_data(self), argv[0].s, (int)id) == 0);
+    // On THIS bus.  `pci_bridge[0].scsi[1].bus.attach_hd` has to reach the
+    // second fast/wide channel of an Apple Network Server, not the first one.
+    scsi_t *bus = (scsi_t *)object_data(self);
+    bool ok = system_hd_attach_on(bus, argv[0].s, (int)id) == 0;
+    if (ok && bus)
+        scsi_attach_adds_bay(bus, (int)id, false);
+    return val_bool(ok);
 }
 
 // `scsi.attach_cdrom(path, id)` — attach a CD-ROM image at the given SCSI id.
@@ -2094,7 +2184,10 @@ static DEF_METHOD(scsi_method_attach_cdrom) {
     if (!cfg)
         return val_err("scsi.attach_cdrom: emulator not initialised");
     scsi_t *bus = (scsi_t *)object_data(self);
-    return val_bool(system_attach_scsi_cdrom(cfg, bus ? bus : cfg->scsi, argv[0].s, (int)id));
+    bool ok = system_attach_scsi_cdrom(cfg, bus, argv[0].s, (int)id);
+    if (ok && bus)
+        scsi_attach_adds_bay(bus, (int)id, true);
+    return val_bool(ok);
 }
 
 static const arg_decl_t scsi_attach_args[] = {
@@ -2142,7 +2235,18 @@ static void scsi_class_life_reset(void *self) {
 static const object_life_t scsi_class_life = {
     .save = scsi_class_life_save, .load = scsi_class_life_load, .reset = scsi_class_life_reset};
 
+// The controller's DRQ service, status interrupt and DMA pump, and the
+// selection time-out of the bus a single-bus controller is (each saved)
+static const event_decl_t scsi_events[] = {
+    {"dma_pump",       true },
+    {"drq_service",    true },
+    {"select_timeout", true },
+    {"status_irq",     true },
+    {NULL,             false}
+};
+
 const class_desc_t scsi_class = {
+    .events = scsi_events,
     .life = &scsi_class_life,
     .name = "scsi",
     .members = scsi_members,
@@ -2159,29 +2263,18 @@ static const class_desc_t ncr5380_class = {
     .doc = "The NCR 5380 SCSI controller and the bus it drives",
 };
 
-// The other controllers' nodes: the chip's own block is a part of its
-// board's (machine_part_scsi_chip), the bus's is the bus node's.
-static const class_desc_t ncr53c96_class = {
-    .name = "ncr53c96",
-    .role = "scsi_controller",
-    .doc = "The NCR 53C9x SCSI controller and the bus it drives",
-};
-static const class_desc_t mesh_class = {
-    .name = "mesh",
-    .role = "scsi_controller",
-    .doc = "The MESH SCSI controller cell and the bus it drives",
-};
-
-void scsi_set_controller_class(scsi_t *bus, const char *chip) {
-    if (!bus || !bus->object || !chip)
-        return;
-    if (strcmp(chip, "ncr53c96") == 0)
-        object_set_class(bus->object, &ncr53c96_class);
-    else if (strcmp(chip, "mesh") == 0)
-        object_set_class(bus->object, &mesh_class);
+// The bus's own node (see the header).
+void scsi_set_controller(scsi_t *bus, void *chip, const scsi_controller_ops_t *ops) {
+    if (bus) {
+        bus->controller = chip;
+        bus->controller_ops = ops;
+    }
 }
 
-// The bus's own node (see the header).
+void *scsi_controller(const scsi_t *bus) {
+    return bus ? bus->controller : NULL;
+}
+
 struct object *scsi_bus_object(scsi_t *bus) {
     return bus ? bus->bus_object : NULL;
 }
@@ -2189,12 +2282,38 @@ struct object *scsi_bus_object(scsi_t *bus) {
 // The bus's members: its signals, the terminator, and the verbs that put a
 // disk or a CD-ROM on it.
 static const member_t scsi_bus_all_members[] = {SCSI_BUS_SIGNAL_MEMBERS, SCSI_ATTACH_MEMBERS};
-static const class_desc_t scsi_bus_class = {
+
+// A bus that is its own node (scsi_init_bus: a card's, the card its
+// controller) carries the bus's block and takes the board's /RESET; under a
+// controller node the bus node presents the controller's data, and the
+// controller carries them.
+static bool scsi_bus_life_has_block(void *self) {
+    const scsi_t *scsi = self;
+    return scsi && scsi->object == scsi->bus_object;
+}
+static void scsi_bus_life_reset(void *self) {
+    if (scsi_bus_life_has_block(self))
+        scsi_reset_pin((scsi_t *)self);
+}
+static const object_life_t scsi_bus_life = {.save = scsi_class_life_save,
+                                            .load = scsi_class_life_load,
+                                            .reset = scsi_bus_life_reset,
+                                            .has_block = scsi_bus_life_has_block};
+
+// The selection time-out (saved)
+static const event_decl_t scsi_bus_events[] = {
+    {"select_timeout", true },
+    {NULL,             false}
+};
+
+const class_desc_t scsi_bus_class = {
+    .events = scsi_bus_events,
     .name = "scsi_bus",
     .role = "scsi_bus",
     .doc = "A SCSI bus: its signals and the targets on it, by ID",
     .members = scsi_bus_all_members,
     .n_members = sizeof(scsi_bus_all_members) / sizeof(scsi_bus_all_members[0]),
+    .life = &scsi_bus_life,
 };
 
 // The node in the machine's tree (see the header).

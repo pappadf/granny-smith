@@ -39,6 +39,7 @@
 
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -60,6 +61,11 @@ void system_write_checkpoint_data_loc(checkpoint_t *cp, const void *data, size_t
     s_w[s_slot] += size;
 }
 
+// A load that rejects what it read flags the checkpoint (scc_load)
+void checkpoint_set_error(checkpoint_t *cp) {
+    (void)cp;
+}
+
 void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, const char *tag, const char *file,
                                      int line) {
     (void)tag;
@@ -73,19 +79,30 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, 
 // Link stubs
 // ============================================================
 
-void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
-    (void)s, (void)sn, (void)src, (void)en, (void)cb;
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+    (void)s, (void)src, (void)en, (void)cb;
+    return stub_event_type(src, en, cb);
 }
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)periodic;
     (void)s, (void)cb, (void)src, (void)data, (void)cycles, (void)ns;
     return NULL;
 }
-void remove_event(struct scheduler *restrict s, event_callback_t cb, void *src) {
+void remove_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s, (void)cb, (void)src;
 }
-bool has_event(struct scheduler *restrict s, event_callback_t cb) {
+bool has_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
     (void)s, (void)cb;
     return false;
 }
@@ -100,7 +117,11 @@ double scheduler_time_ns(struct scheduler *restrict s) {
     (void)s;
     return 0.0;
 }
-void remove_event_by_data(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data) {
+void remove_event_by_data(struct scheduler *restrict s, sched_event_t ev_, uint64_t data) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s, (void)cb, (void)src, (void)data;
 }
 
@@ -115,6 +136,14 @@ static int s_irq_calls;
 static void irq_sink(void *ctx, bool active) {
     (void)ctx, (void)active;
     s_irq_calls++;
+}
+
+// An SCC with its interrupt connected to irq_sink
+static scc_t *new_scc(struct scheduler *sched) {
+    scc_t *scc = scc_init(sched, 7833600, 3686400); // C8M PCLK, 3.6864 MHz RTxC
+    if (scc)
+        line_connect(scc_irq(scc), irq_sink, NULL, NULL);
+    return scc;
 }
 
 #define CH_B_CTL 0 // Mac decode: +0 bCtl, +2 aCtl, +4 bData, +6 aData
@@ -154,9 +183,8 @@ TEST(test_save_restore_save_is_byte_identical) {
     s_w[0] = s_w[1] = s_r = 0;
 
     s_slot = 0;
-    scc_t *a = scc_init(NULL, irq_sink, NULL);
+    scc_t *a = new_scc(NULL);
     ASSERT_TRUE(a != NULL);
-    scc_set_clocks(a, 7833600, 3686400);
     stage_brg(a, CH_B_CTL, 0x1234); // channel B, the LocalTalk one
     stage_brg(a, CH_A_CTL, 0x5678);
     scc_checkpoint(a, (checkpoint_t *)1);
@@ -164,7 +192,7 @@ TEST(test_save_restore_save_is_byte_identical) {
     // Restore into a second instance, then save that one.
     s_r = 0;
     s_slot = 1;
-    scc_t *b = scc_init(NULL, irq_sink, NULL);
+    scc_t *b = new_scc(NULL);
     scc_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     scc_checkpoint(b, (checkpoint_t *)1);
@@ -190,7 +218,7 @@ TEST(test_both_channels_registers_survive) {
     s_w[0] = s_w[1] = s_r = 0;
 
     s_slot = 0;
-    scc_t *a = scc_init(NULL, irq_sink, NULL);
+    scc_t *a = new_scc(NULL);
     ASSERT_TRUE(a != NULL);
     stage_brg(a, CH_B_CTL, 0x1234);
     stage_brg(a, CH_A_CTL, 0x5678);
@@ -198,7 +226,7 @@ TEST(test_both_channels_registers_survive) {
 
     s_r = 0;
     s_slot = 1;
-    scc_t *b = scc_init(NULL, irq_sink, NULL);
+    scc_t *b = new_scc(NULL);
     scc_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
 
@@ -223,7 +251,7 @@ TEST(test_the_loopback_cable_survives) {
     s_w[0] = s_w[1] = s_r = 0;
 
     s_slot = 0;
-    scc_t *a = scc_init(NULL, irq_sink, NULL);
+    scc_t *a = new_scc(NULL);
     ASSERT_TRUE(a != NULL);
     scc_set_external_loopback(a, true);
     ASSERT_TRUE(scc_get_external_loopback(a));
@@ -231,7 +259,7 @@ TEST(test_the_loopback_cable_survives) {
 
     s_r = 0;
     s_slot = 1;
-    scc_t *b = scc_init(NULL, irq_sink, NULL);
+    scc_t *b = new_scc(NULL);
     scc_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     ASSERT_TRUE(scc_get_external_loopback(b));

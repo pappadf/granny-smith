@@ -5,6 +5,7 @@
 // Real-Time Clock (RTC) and Parameter RAM emulation for Mac Plus.
 
 #include "rtc.h"
+#include "description.h"
 
 #include "byte_store.h"
 #include "checkpoint.h"
@@ -47,8 +48,13 @@ struct rtc {
     unsigned char pram[256];
 
     /* Pointers and non-POD members last */
-    via_t *via;
+    // The serial data pin as the RTC drives it (rtc_data: VIA1 PB0 on the
+    // transceiver-RTC machines), and its 1 Hz output (rtc_one_hz: VIA1 CA2
+    // there; unconnected on the Egret/Cuda machines, which tick themselves).
+    line_t data;
+    pulse_t one_hz;
     struct scheduler *scheduler;
+    sched_event_t ev_one_second; // its event types (scheduler handles)
     struct object *object; // object-tree node; lifetime tied to this rtc
     struct object *pram_object; // rtc.pram child node (peek/poke/dump/...)
 
@@ -342,7 +348,7 @@ void rtc_input(rtc_t *restrict rtc, bool disable, bool clock, bool data) {
         }
     } else {
 
-        via_input(rtc->via, 1, 0, rtc->shift >> 7 & 1);
+        line_drive(&rtc->data, rtc->shift >> 7 & 1);
 
         if (!--rtc->tx_bits) {
             rtc->command = 0;
@@ -364,12 +370,9 @@ static void one_second_interrupt(void *source, uint64_t data) {
 
     // The RTC crystal increments `seconds` independently every second.  Its
     // 1 Hz output pin drives VIA1 CA2 only on the classic transceiver-RTC
-    // machines; Egret-class machines (IIsi) leave it unwired (rtc->via NULL)
-    // and source their 1-second tick from Egret instead.
-    if (rtc->via) {
-        via_input_c(rtc->via, 0, 1, 0);
-        via_input_c(rtc->via, 0, 1, 1);
-    }
+    // machines; Egret-class machines (IIsi) leave it unconnected and source
+    // their 1-second tick from Egret instead.
+    pulse_fire(&rtc->one_hz, 0);
 
     // No self re-arm: the event is periodic, so the scheduler re-arms it at
     // the SCHEDULED deadline rather than at this handler's dispatch time.
@@ -382,11 +385,9 @@ static void one_second_interrupt(void *source, uint64_t data) {
 // runtime assert it replaces was.
 static_assert(sizeof(time_t) >= 4, "time_t must hold at least 32 bits for the Mac epoch conversion");
 
-// The host's current local time as Mac seconds.  The Mac RTC holds local
-// time, not UTC: the OS shows the counter as-is and keeps the zone separately
-// (the Map control panel's offset in extended PRAM), so a counter seeded from
-// UTC shows a clock hours off everywhere but Greenwich (#351).
-static uint32_t wall_clock_seconds(void) {
+// The host's current local time as Mac seconds (rtc.h): a counter seeded
+// from UTC shows a clock hours off everywhere but Greenwich (#351).
+uint32_t rtc_host_local_seconds(void) {
     time_t now = time(NULL);
     // The host's offset from UTC right now, DST included.  Under Emscripten
     // localtime_r runs JS Date in the calling thread, so this is the
@@ -399,8 +400,30 @@ static uint32_t wall_clock_seconds(void) {
     return (uint32_t)unix_to_mac64((int64_t)now + offset);
 }
 
-void rtc_set_via(rtc_t *restrict rtc, via_t *via) {
-    rtc->via = via;
+// The store as a companion keeps it (rtc.h): the RTC's own
+static uint32_t store_get_seconds(void *peer) {
+    return rtc_get_seconds(peer);
+}
+static void store_set_seconds(void *peer, uint32_t s) {
+    rtc_set_seconds(peer, s);
+}
+static uint8_t store_pram_read(void *peer, uint8_t addr) {
+    return rtc_pram_read(peer, addr);
+}
+static void store_pram_write(void *peer, uint8_t addr, uint8_t value) {
+    rtc_pram_write(peer, addr, value);
+}
+const rtc_store_ops_t rtc_store_ops = {.get_seconds = store_get_seconds,
+                                       .set_seconds = store_set_seconds,
+                                       .pram_read = store_pram_read,
+                                       .pram_write = store_pram_write};
+
+line_t *rtc_data(rtc_t *rtc) {
+    return &rtc->data;
+}
+
+pulse_t *rtc_one_hz(rtc_t *rtc) {
+    return &rtc->one_hz;
 }
 
 // See rtc.h.  The same serial-state reset rtc_input performs on a clocked
@@ -418,8 +441,7 @@ void rtc_deselect(rtc_t *rtc) {
     // every later bit one place off -- which is how a restarted IIci failed
     // its own RTC test ($8A) and took the diagnostic path into a crash.
     rtc->clock = false;
-    if (rtc->via)
-        via_input(rtc->via, 1, 0, 1); // the data line released: PB0 reads its pull-up
+    line_drive(&rtc->data, true); // the data line released: PB0 reads its pull-up
 }
 
 void rtc_via1_pb_output(rtc_t *restrict rtc, uint8_t port_b) {
@@ -474,9 +496,10 @@ void rtc_pram_reset(rtc_t *rtc) {
 }
 
 // The checkpointed plain-data prefix, up to the first host pointer
-CHECKPOINT_PREFIX(rtc_t, via);
+CHECKPOINT_PREFIX(rtc_t, data);
 
-rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_defaults_t *defaults) {
+rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_defaults_t *defaults,
+                uint32_t seconds) {
     rtc_t *rtc = (rtc_t *)malloc(sizeof(rtc_t));
     if (rtc == NULL)
         return NULL;
@@ -488,7 +511,7 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_
     rtc->defaults = defaults;
     pram_defaults_apply(rtc->pram, defaults); // a load restores over it
 
-    rtc->seconds = wall_clock_seconds();
+    rtc->seconds = seconds; // a parameter: the host clock is the resolver's
 
     // The serial state machine starts waiting for a command byte.  Without
     // this, rx_bits and tx_bits are both zero after the memset and the only
@@ -502,13 +525,8 @@ rtc_t *rtc_init(struct scheduler *restrict scheduler, bool extended, const pram_
 
     LOG(1, "rtc_init: seconds=%u", rtc->seconds);
 
-    // Register event type for checkpointing
-    scheduler_new_event_type(scheduler, "rtc", rtc, "one_second", &one_second_interrupt);
-
-    // Arm the one-second interrupt ONCE, periodically.  A restore's event
-    // queue replaces it (scheduler_restore_events) with the saved one.
-    scheduler_new_cpu_event(rtc->scheduler, &one_second_interrupt, rtc, 0, 0, 1000000000ULL, true);
-    LOG(1, "rtc_init: scheduled one-second interrupt");
+    // Register event type for checkpointing; power_on arms it
+    rtc->ev_one_second = scheduler_new_event_type(scheduler, rtc, "one_second", &one_second_interrupt);
 
     // Object-tree binding — instance_data is the rtc itself, so getters
     // can recover it without consulting cfg.  rtc.pram is its own child
@@ -664,21 +682,60 @@ static void rtc_class_life_save(void *self, checkpoint_t *cp) {
 static void rtc_class_life_load(void *self, checkpoint_t *cp) {
     rtc_load((rtc_t *)self, cp);
 }
-static const object_life_t rtc_class_life = {.save = rtc_class_life_save, .load = rtc_class_life_load};
+// The clock chip is battery-backed and not on /RESET itself, but the reset
+// takes VIA1 off PB2, and with /CE floating high the chip abandons any
+// transfer the guest left half-done and lets go of its data line.
+static void rtc_class_life_reset(void *self) {
+    rtc_deselect((rtc_t *)self);
+}
+// The one-second interrupt runs from power-on, ONCE, periodically: a power
+// cycle leaves the running one alone (a restored machine's is the
+// checkpoint's).
+static void rtc_class_life_power_on(void *self) {
+    rtc_t *rtc = self;
+    if (!has_event(rtc->scheduler, rtc->ev_one_second))
+        scheduler_new_cpu_event(rtc->scheduler, rtc->ev_one_second, 0, 0, 1000000000ULL, true);
+}
+static const object_life_t rtc_class_life = {.save = rtc_class_life_save,
+                                             .load = rtc_class_life_load,
+                                             .power_on = rtc_class_life_power_on,
+                                             .reset = rtc_class_life_reset};
 
 // Built by the engine (machine_build.h)
 static void *rtc_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
     const rtc_params_t *p = params;
-    return rtc_init(cfg->scheduler, p->extended, p->defaults);
+    rtc_t *rtc = rtc_init(cfg->scheduler, p->extended, p->defaults, p->seconds);
+    // The configuration's records over the factory content (rtc_pram_seed_t)
+    for (int i = 0; rtc && p->seeded && i < 256; i++)
+        rtc->pram[i] = (uint8_t)((rtc->pram[i] & p->seed.keep[i]) | p->seed.set[i]);
+    return rtc;
 }
 static void rtc_build_destroy(void *state, struct config *cfg) {
     (void)cfg;
     rtc_delete(state);
 }
-static const object_build_ops_t rtc_build = {.construct = rtc_build_construct, .destroy = rtc_build_destroy};
+// The clock's entry: its parameter-memory seed and its power-on time (the PRAM defaults table is the model's)
+static const param_field_t rtc_fields[] = {
+    PARAM_FIELD(rtc_params_t, extended, PARAM_BOOL, "extended"),
+    PARAM_FIELD(rtc_params_t, seeded, PARAM_BOOL, "seeded"),
+    PARAM_FIELD(rtc_params_t, seed.keep, PARAM_BYTES, "seed_keep"),
+    PARAM_FIELD(rtc_params_t, seed.set, PARAM_BYTES, "seed_set"),
+    PARAM_FIELD(rtc_params_t, seconds, PARAM_UINT, "seconds"),
+};
+static const object_build_ops_t rtc_build = {.fields = rtc_fields,
+                                             .n_fields = sizeof rtc_fields / sizeof rtc_fields[0],
+                                             .construct = rtc_build_construct,
+                                             .destroy = rtc_build_destroy};
+
+// The one-second tick (saved)
+static const event_decl_t rtc_events[] = {
+    {"one_second", true },
+    {NULL,         false}
+};
 
 const class_desc_t rtc_class = {
+    .events = rtc_events,
     .build = &rtc_build,
     .params_size = sizeof(rtc_params_t),
     .life = &rtc_class_life,

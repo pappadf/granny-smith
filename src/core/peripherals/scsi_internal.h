@@ -279,8 +279,7 @@ struct scsi {
         // makes the %u the LOG lines already use correct rather than lucky.
         //
         // tl is 32 bits rather than the CDB's 16 so the same is true of it and
-        // so the assignments below do not narrow; scsi_get_cmd_tl() still
-        // returns uint16_t, which is the width the wire actually has.
+        // so the assignments below do not narrow.
         uint32_t lba; // logical block address
         uint32_t tl; // transfer length
     } cmd;
@@ -304,7 +303,6 @@ struct scsi {
         // MEDIUM REMOVAL commands, etc) to their default conditions".
         uint16_t default_block_size;
         bool unit_attention; // pending UNIT ATTENTION
-        bool medium_present; // true when disc is loaded
         bool prevent_removal; // PREVENT/ALLOW MEDIUM REMOVAL state
         struct {
             uint8_t key; // sense key
@@ -331,9 +329,6 @@ struct scsi {
         size_t pos; // data-in read cursor: index of the next byte to deliver
     } buf;
 
-    // The machine's images, which a load's media references name (scsi_load)
-    const image_list_t *images;
-
     // The NCR 5380 driving this bus, or NULL on the machines that have none.
     // The Quadras, the AVs, the PowerMacs and the Network Servers all used to
     // carry a full 5380 register file inside this struct and never touch it,
@@ -355,38 +350,43 @@ struct scsi {
     // The CD-ROM drive model at each target: NULL for a target that is not a
     // CD-ROM drive, or one whose identity matches no descriptor (it answers as
     // the SONY SCSI-1 family, the behaviour every drive had before models).
-    // A pointer, so it stays out of the saved block; a restore re-derives it
-    // from the restored INQUIRY identity, which is saved.
+    // A construction parameter (the description's drive model), so it stays
+    // out of the saved block and a load leaves it as the build seated it.
     const scsi_cd_drive_t *cd_drive[8];
 
-    // An armed selection time-out, if a controller is waiting on one.
-    //
-    // Below the plain-data line deliberately: fn is a host function pointer and
-    // ctx a host address, so neither may be written to a checkpoint.  A restore
-    // therefore lands with nothing armed -- the contract is spelled out on
-    // scsi_bus_arm_select_timeout() in scsi.h.  Its event type is registered
-    // when the bus is built, so a time-out pending at a save restores.
-    scsi_select_timeout_fn seltmo_fn;
-    void *seltmo_ctx;
+    // The bays the machine's configuration declares on this bus
+    // (scsi_declare_bay): each is a device[n] object whether or not a medium
+    // is in it.  Configuration, so not saved: a restore builds them again
+    // from the description.
+    struct {
+        bool declared;
+        bool cd; // a CD-ROM drive's bay, else a hard disk's
+        char label[64]; // "ID 0 · Internal hard disk bay"
+        char position[112]; // "Internal SCSI · ID 0 · Internal hard disk bay"
+    } bays[8];
+
+    // The controller's class operations (scsi_set_controller): what the bus
+    // calls when its selection time-out fires.  Static wiring, set when the
+    // controller is attached; the armed time-out itself is the bus's pending
+    // event in the scheduler's block.
+    const scsi_controller_ops_t *controller_ops;
 
     // The machine's scheduler (NULL in the unit suites, which have no time):
     // the bus's events are its, registered when the bus is built.
     struct scheduler *sched;
+    sched_event_t ev_drq_service, ev_status_irq, ev_select_timeout; // its event types (scheduler handles)
 
     scsi_5380_t *chip5380;
 
     struct object *object; // top-level scsi node
+    void *controller; // the chip that drives the bus when it is not the 5380 (a 53C96), or NULL
     struct object *bus_object; // scsi.bus child
     struct object *devices_object; // scsi.device collection
     struct object *device_objects[8]; // per-slot entry objects
-    struct object *image_objects[8]; // per-slot image nodes — device[N].image
-    image_node_t image_nodes[8]; // their data: this bus and the slot (image_class.h)
+    image_node_t image_nodes[8]; // each device as a bay: this bus and the slot (image_class.h)
     // Per-slot back-link used as instance_data on each device entry
     // object so accessors can recover (scsi, slot) cheaply.
     scsi_device_link_t device_links[8];
-    // The bus's object path (machine.scsi, machine.scsi2): its events are
-    // keyed by it, so two buses' events never share a name.
-    char path[48];
 };
 
 // ============================================================================
@@ -418,7 +418,7 @@ struct scsi_5380 {
     bool drq_active;
     // Buffer size at the last DRQ re-pulse; used to detect the host beginning
     // to drain a block so the re-pulse stops (one wake per block).
-    size_t drq_pulse_last_size;
+    uint32_t drq_pulse_last_size; // fixed width: saved
     // Internal end-of-DMA flag (phase changed while DMA active)
     bool end_of_dma;
     // A latched SCSI bus RST interrupt.  NCR 5380 design manual S8.3: "The NCR
@@ -440,7 +440,7 @@ struct scsi_5380 {
     scsi_msgsession_t msg;
 
     // ---- NOT saved -------------------------------------------------------
-    // Runtime pointers: re-bound by the machine after a restore.  Its DRQ
+    // Runtime pointers: set when the machine is built.  Its DRQ
     // service event type is registered when the chip is attached
     // (scsi_5380_attach), on the bus's scheduler.
     scsi_t *bus;

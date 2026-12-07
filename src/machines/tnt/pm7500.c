@@ -18,7 +18,7 @@
 static const uint32_t pm7500_ram_options_kb[] = {8192, TNT_RAM_TOTALS_KB, 0};
 
 // The internal fast-SCSI (MESH) bus carries the boot disks; the
-// 53C94 carries the CD-ROM drive and the external chain (machine.scsi2).
+// 53C94 carries the CD-ROM drive and the external chain (gc.scsi[0]).
 
 static const tnt_board_desc_t pm7500_board = {
     TNT_MAC_BOARD_COMMON,
@@ -48,13 +48,14 @@ const hw_profile_t machine_pm7500 = {
     // bus, the one also brought out to the external DB-25, not on the 10 MB/s
     // MESH bus that carries the internal hard disk ("a SCSI bus for external
     // SCSI devices and for the internal CD-ROM drive", ibid. S3) -- tnt.c
-    // builds that bus as `machine.scsi2`.  Measured: seating it on MESH
+    // builds that bus as Grand Central's `scsi[0]`.  Measured: seating it on MESH
     // instead breaks tnt-voodoo2-glide's Mac OS 8.1 startup.
     .storage = tnt_storage_7500,
     .default_storage = tnt_default_storage,
     .cdrom_drive = &scsi_cd_drive_applecd_600i,
 
     .pci_slots = tnt_pci_slots_1bandit,
+    .pci_bus_places = tnt_pci_bus_places,
 
     .builtin_video = &tnt_builtin_video,
 

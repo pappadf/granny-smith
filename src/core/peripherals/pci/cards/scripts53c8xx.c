@@ -35,6 +35,7 @@
 
 #include "checkpoint.h"
 #include "config_space.h"
+#include "gs_assert.h"
 #include "log.h"
 #include "memory.h"
 #include "pci.h"
@@ -72,7 +73,8 @@ static bool lanes_reversed(const sym53c8xx_t *s) {
 void sym53c8xx_read_block(sym53c8xx_t *s, uint32_t phys, uint8_t *buf, uint32_t len) {
     config_t *cfg = s->cfg;
     bool rev = lanes_reversed(s);
-    if (cfg && cfg->memory_map && phys < cfg->ram_size && len <= cfg->ram_size - phys) {
+    if (cfg && cfg->memory_map && phys < memory_ram_size(cfg->memory_map) &&
+        len <= memory_ram_size(cfg->memory_map) - phys) {
         const uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
         if (!rev)
             memcpy(buf, ram + phys, len);
@@ -88,7 +90,8 @@ void sym53c8xx_read_block(sym53c8xx_t *s, uint32_t phys, uint8_t *buf, uint32_t 
 void sym53c8xx_write_block(sym53c8xx_t *s, uint32_t phys, const uint8_t *buf, uint32_t len) {
     config_t *cfg = s->cfg;
     bool rev = lanes_reversed(s);
-    if (cfg && cfg->memory_map && phys < cfg->ram_size && len <= cfg->ram_size - phys) {
+    if (cfg && cfg->memory_map && phys < memory_ram_size(cfg->memory_map) &&
+        len <= memory_ram_size(cfg->memory_map) - phys) {
         uint8_t *ram = ram_native_pointer(cfg->memory_map, 0);
         if (!rev) {
             memory_host_written(ram + phys, len); // bus-master DMA over cached code
@@ -104,14 +107,6 @@ void sym53c8xx_write_block(sym53c8xx_t *s, uint32_t phys, const uint8_t *buf, ui
     }
     for (uint32_t i = 0; i < len; i++)
         memory_write_uint8_slow(rev ? ((phys + i) ^ 7u) : (phys + i), buf[i]);
-}
-
-// One big-endian longword of host memory.  SCRIPTS instructions are stored
-// in the host's byte order, and this host is big-endian.
-uint32_t sym53c8xx_read32(sym53c8xx_t *s, uint32_t phys) {
-    uint8_t b[4];
-    sym53c8xx_read_block(s, phys, b, 4);
-    return RD_BE32(b);
 }
 
 // ============================================================
@@ -542,7 +537,7 @@ static void exec_block_move(sym53c8xx_t *s, uint32_t insn, uint32_t dsps) {
         struct scheduler *sched = s->cfg ? s->cfg->scheduler : NULL;
         if (sched && !s->start_pending) {
             s->start_pending = true;
-            scheduler_new_cpu_event(sched, script_start_event, s, 0, 0, SYM825_YIELD_NS);
+            scheduler_new_cpu_event(sched, s->ev_script_start, 0, 0, SYM825_YIELD_NS);
         }
         LOG(4, "ch%d: DATA OUT armed but target not yet asking — waiting for REQ", s->channel);
         return;
@@ -619,7 +614,7 @@ static void sym53c8xx_arm_select_timeout(sym53c8xx_t *s) {
         select_timeout_event(s, 0);
         return;
     }
-    scheduler_new_cpu_event(sched, select_timeout_event, s, 0, 0, ns);
+    scheduler_new_cpu_event(sched, s->ev_select_timeout, 0, 0, ns);
 }
 
 // ============================================================
@@ -1148,7 +1143,7 @@ static void sym53c8xx_run(sym53c8xx_t *s) {
             s->running = false;
             if (!s->start_pending) {
                 s->start_pending = true;
-                scheduler_new_cpu_event(sched, script_start_event, s, 0, 0, SYM825_YIELD_NS);
+                scheduler_new_cpu_event(sched, s->ev_script_start, 0, 0, SYM825_YIELD_NS);
             }
             return;
         }
@@ -1241,7 +1236,7 @@ void sym53c8xx_start(sym53c8xx_t *s) {
     if (s->start_pending)
         return;
     s->start_pending = true;
-    scheduler_new_cpu_event(sched, script_start_event, s, 0, 0, SYM825_START_LATENCY_NS);
+    scheduler_new_cpu_event(sched, s->ev_script_start, 0, 0, SYM825_START_LATENCY_NS);
 }
 
 // ============================================================
@@ -1262,8 +1257,8 @@ void sym53c8xx_abort(sym53c8xx_t *s) {
     s->sist0_stacked = 0;
     s->sist1_stacked = 0;
     if (s->cfg && s->cfg->scheduler) {
-        remove_event(s->cfg->scheduler, select_timeout_event, s);
-        remove_event(s->cfg->scheduler, script_start_event, s);
+        remove_event(s->cfg->scheduler, s->ev_select_timeout);
+        remove_event(s->cfg->scheduler, s->ev_script_start);
     }
     sym53c8xx_raise_dma(s, SYM825_DSTAT_ABRT);
 }
@@ -1296,8 +1291,8 @@ void sym53c8xx_bus_reset(sym53c8xx_t *s) {
     s->sist0_stacked = 0;
     s->sist1_stacked = 0;
     if (s->cfg && s->cfg->scheduler) {
-        remove_event(s->cfg->scheduler, select_timeout_event, s);
-        remove_event(s->cfg->scheduler, script_start_event, s);
+        remove_event(s->cfg->scheduler, s->ev_select_timeout);
+        remove_event(s->cfg->scheduler, s->ev_script_start);
     }
     sym53c8xx_raise_scsi(s, SYM825_SIST0_RST, 0);
 }
@@ -1326,8 +1321,8 @@ void sym53c8xx_chip_reset(sym53c8xx_t *s) {
     s->select_timeout_armed = false;
     s->start_pending = false;
     if (s->cfg && s->cfg->scheduler) {
-        remove_event(s->cfg->scheduler, select_timeout_event, s);
-        remove_event(s->cfg->scheduler, script_start_event, s);
+        remove_event(s->cfg->scheduler, s->ev_select_timeout);
+        remove_event(s->cfg->scheduler, s->ev_script_start);
     }
     // The chip's own SCSI ID.  7 is the initiator convention on every SCSI
     // bus this repository models, and on this board it is what leaves ids
@@ -1338,11 +1333,6 @@ void sym53c8xx_chip_reset(sym53c8xx_t *s) {
 }
 
 sym53c8xx_t *sym53c8xx_new(config_t *cfg, int channel) {
-    // One per channel, since both of the Network Server's chips post their own.
-    return sym53c8xx_new_named(cfg, channel, channel ? "53c825-1" : "53c825-0");
-}
-
-sym53c8xx_t *sym53c8xx_new_named(config_t *cfg, int channel, const char *owner) {
     sym53c8xx_t *s = (sym53c8xx_t *)calloc(1, sizeof(*s));
     if (!s)
         return NULL;
@@ -1359,11 +1349,11 @@ sym53c8xx_t *sym53c8xx_new_named(config_t *cfg, int channel, const char *owner) 
     // ROM's own `check-disabled` at the Open Firmware prompt, after the
     // node came up `status "disabled"` with the chip otherwise perfect.
     s->gpio_strap = 0x01u;
-    // The selection time-out is a scheduled event, so the checkpoint has to
-    // know its name, and the name has to be this chip's alone.
+    // The selection time-out is a scheduled event: a checkpoint names it by
+    // the chip's object and the event's name.
     if (cfg && cfg->scheduler) {
-        scheduler_new_event_type(cfg->scheduler, owner, s, "select-timeout", select_timeout_event);
-        scheduler_new_event_type(cfg->scheduler, owner, s, "script-start", script_start_event);
+        s->ev_select_timeout = scheduler_new_event_type(cfg->scheduler, s, "select-timeout", select_timeout_event);
+        s->ev_script_start = scheduler_new_event_type(cfg->scheduler, s, "script-start", script_start_event);
     }
     sym53c8xx_chip_reset(s);
     return s;
@@ -1386,6 +1376,24 @@ void sym53c8xx_attach_bus(sym53c8xx_t *s, struct scsi *bus) {
         s->bus = bus;
 }
 
+// The consistency pass's invariants over the chip and the scheduler's queue
+// (consistency.h): start_pending holds exactly when
+// one script-start event is queued, select_timeout_armed exactly when one
+// select-timeout event is.  All blocks are one snapshot, so these hold after
+// every load if no load tidies.
+bool sym53c8xx_queue_consistent(void *ctx, char *why, size_t n) {
+    const sym53c8xx_t *s = ctx;
+    if (!s || !s->cfg || !s->cfg->scheduler)
+        return true;
+    int starts = scheduler_count_events(s->cfg->scheduler, s->ev_script_start);
+    int timeouts = scheduler_count_events(s->cfg->scheduler, s->ev_select_timeout);
+    if (starts == (s->start_pending ? 1 : 0) && timeouts == (s->select_timeout_armed ? 1 : 0))
+        return true;
+    snprintf(why, n, "%s: start_pending %d with %d script-start events, select_timeout_armed %d with %d select-timeout",
+             s->label, s->start_pending, starts, s->select_timeout_armed, timeouts);
+    return false;
+}
+
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(sym53c8xx_t, running);
 
@@ -1398,27 +1406,49 @@ void sym53c8xx_checkpoint_save(sym53c8xx_t *s, checkpoint_t *cp) {
     //
     // This used to name six members by hand and lost everything else.  See
     // sym53c8xx.h for what sits below the line and why.
+    GS_ASSERTF(!s->running, "53C8xx saved with a SCRIPT running");
     checkpoint_save_prefix(cp, s, sym53c8xx_t);
 }
 
+bool sym53c8xx_checkpoint_check(checkpoint_t *cp, const char *path, check_facts_t *facts) {
+    uint64_t size = 0;
+    if (!checkpoint_peek_record_size(cp, &size) || size != (uint64_t)sym53c8xx_t_cp_prefix)
+        return false;
+    sym53c8xx_t *s = calloc(1, sizeof *s);
+    if (!s)
+        return false;
+    checkpoint_load_prefix(cp, s, sym53c8xx_t);
+    bool ok = !checkpoint_has_error(cp);
+    check_fact_set(facts, path, "53c8xx.start_pending", s->start_pending ? 1 : 0);
+    check_fact_set(facts, path, "53c8xx.select_timeout_armed", s->select_timeout_armed ? 1 : 0);
+    free(s);
+    return ok;
+}
+
+bool sym53c8xx_queue_invariant(const check_facts_t *facts, char *why, size_t why_size) {
+    for (int i = 0; i < check_facts_count(facts); i++) {
+        const char *name = check_fact_name_at(facts, i);
+        const char *path = check_fact_path_at(facts, i);
+        const char *event = strcmp(name, "53c8xx.start_pending") == 0          ? "event:script-start"
+                            : strcmp(name, "53c8xx.select_timeout_armed") == 0 ? "event:select-timeout"
+                                                                               : NULL;
+        if (!event)
+            continue;
+        int64_t want = check_fact_value_at(facts, i);
+        int64_t have = check_fact_get(facts, path, event);
+        if (have != want) {
+            snprintf(why, why_size, "%s: %s %lld with %lld %s event(s) queued", path, name + 7, (long long)want,
+                     (long long)have, event + 6);
+            return false;
+        }
+    }
+    return true;
+}
+
+// Read the block, nothing else: a start pending and a select time-out armed
+// come back with their events, which the scheduler's block restores.
 void sym53c8xx_checkpoint_restore(sym53c8xx_t *s, checkpoint_t *cp) {
     if (!s || !cp)
         return;
     checkpoint_load_prefix(cp, s, sym53c8xx_t);
-
-    // The engine comes back HALTED with DSP intact, whatever it was doing.
-    // running is always false at save time anyway (it lives only inside
-    // sym53c8xx_run), but start_pending and select_timeout_armed can both be
-    // true, and each names a scheduler event this process does not have.
-    // Leaving them set would make sym53c8xx_start() return early forever.
-    //
-    // Halted-with-DSP-intact is a state a driver already knows how to leave:
-    // it is where every interrupt puts the chip, and the driver restarts it by
-    // writing DSP or strobing DCNTL[STD].
-    s->running = false;
-    s->start_pending = false;
-    s->select_timeout_armed = false;
-
-    s->irq = !s->irq; // force the pin to be re-derived
-    sym53c8xx_update_irq(s);
 }

@@ -48,6 +48,7 @@
 #include "checkpoint.h"
 #include "log.h"
 #include "machine.h"
+#include "machine_build.h"
 #include "object.h"
 #include "object_order.h"
 #include "pci.h"
@@ -55,6 +56,7 @@
 #include "regfile.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CATEGORY_NAME("grackle");
@@ -131,8 +133,7 @@ static void bank_window(const gos_grackle_t *g, unsigned n, uint32_t *lo, uint32
 // wrapped to its size; an access outside every enabled bank reads all-ones
 // and drops writes (§6), which an empty page gives.
 static void grackle_resolve(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
-    config_t *cfg = owner;
-    gos_grackle_t *g = &gos_st(cfg)->grackle;
+    gos_grackle_t *g = owner;
     *rd = *wr = (decode_side_t){.kind = DECODE_EMPTY};
     if (!(cfg32(g, G_MCCR1) & MCCR1_MEMGO))
         return;
@@ -145,14 +146,13 @@ static void grackle_resolve(void *owner, uint32_t page, decode_side_t *rd, decod
         bank_window(g, n, &lo, &hi);
         if (hi < lo || a < lo || a > hi)
             continue;
-        uint8_t *host = ram_native_pointer(cfg->memory_map, 0) + g->bank_host_off[n] +
-                        (uint32_t)(((uint64_t)(a - lo)) % g->bank_size[n]);
+        uint8_t *host =
+            ram_native_pointer(g->map, 0) + g->bank_host_off[n] + (uint32_t)(((uint64_t)(a - lo)) % g->bank_size[n]);
         *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = host};
     }
 }
 
-void gos_grackle_remap(config_t *cfg) {
-    gos_grackle_t *g = &gos_st(cfg)->grackle;
+static void gos_grackle_remap(gos_grackle_t *g) {
     if (!(cfg32(g, G_MCCR1) & MCCR1_MEMGO)) {
         LOG(3, "remap: MEMGO clear, no RAM decoded (enables $%02X)", g->cfg[G_BANK_EN]);
     } else {
@@ -170,7 +170,7 @@ void gos_grackle_remap(config_t *cfg) {
                     g->bank_host_off[n]);
         }
     }
-    memory_decode_changed(cfg->memory_map, 0, GOS_DECODE_TOP);
+    memory_decode_changed(g->map, 0, GOS_DECODE_TOP);
 }
 
 // Assign each populated DIMM side to a Grackle chip select, in slot order:
@@ -178,14 +178,12 @@ void gos_grackle_remap(config_t *cfg) {
 // interleaved organisation).  Storage is contiguous in host RAM, in the
 // same order, so a ROM that stacks the banks from 0 upward sees one
 // contiguous array.
-static void bank_inventory(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    gos_grackle_t *g = &st->grackle;
+static void bank_inventory(gos_grackle_t *g, gos_dimm_t *const *dimm) {
     uint32_t off = 0;
     memset(g->bank_size, 0, sizeof(g->bank_size));
     memset(g->bank_host_off, 0, sizeof(g->bank_host_off));
     for (unsigned k = 0; k < GOS_DIMMS; k++) {
-        const gos_dimm_t *d = &st->dimm[k];
+        const gos_dimm_t *d = dimm[k];
         for (unsigned s = 0; s < d->sides && s < 2; s++) {
             unsigned n = 2 * k + s;
             g->bank_size[n] = d->side_bytes;
@@ -199,8 +197,7 @@ static void bank_inventory(config_t *cfg) {
 // Grackle's own configuration space (bus 0, device 0)
 // ============================================================
 
-void gos_grackle_reset(config_t *cfg) {
-    gos_grackle_t *g = &gos_st(cfg)->grackle;
+void gos_grackle_reset(gos_grackle_t *g) {
     memset(g->cfg, 0, sizeof(g->cfg));
     g->cfg_addr = 0;
     // Identity, command/status, class (Table 3-10).
@@ -226,7 +223,7 @@ void gos_grackle_reset(config_t *cfg) {
     set_cfg32(g, G_MCCR1, 0xFF820000u);
     set_cfg32(g, G_MCCR2, 0x00000003u);
     set_cfg32(g, G_MCCR4, 0x00100000u);
-    gos_grackle_remap(cfg);
+    gos_grackle_remap(g);
 }
 
 // Read-only bytes of the file (identity, class, the error address) and the
@@ -238,14 +235,12 @@ static bool byte_read_only(uint32_t reg) {
 }
 
 static bool grackle_cfg_read(pci_device_t *dev, uint32_t reg, uint32_t *out) {
-    config_t *cfg = (config_t *)dev->priv;
-    *out = cfg32(&gos_st(cfg)->grackle, reg & 0xFCu);
+    *out = cfg32((const gos_grackle_t *)dev->priv, reg & 0xFCu);
     return true; // the whole 256-byte file is Grackle's own
 }
 
 static bool grackle_cfg_write(pci_device_t *dev, uint32_t reg, uint32_t byte, uint8_t value) {
-    config_t *cfg = (config_t *)dev->priv;
-    gos_grackle_t *g = &gos_st(cfg)->grackle;
+    gos_grackle_t *g = dev->priv;
     uint32_t at = (reg & 0xFCu) + (byte & 3u);
     if (byte_read_only(at)) {
         LOG(3, "write to read-only config $%02X = $%02X ignored", at, value);
@@ -285,13 +280,12 @@ static bool grackle_cfg_write(pci_device_t *dev, uint32_t reg, uint32_t byte, ui
     }
     g->cfg[at] = value;
     if (at >= 0xA8u && at < 0xB0u)
-        LOG(2, "%s = $%08X (pc $%08X)", at < 0xACu ? "PICR1" : "PICR2", cfg32(g, at & 0xFCu),
-            cfg->ppc ? ppc_get_pc(cfg->ppc) : 0);
+        LOG(2, "%s = $%08X (pc $%08X)", at < 0xACu ? "PICR1" : "PICR2", cfg32(g, at & 0xFCu), ppc_get_pc(g->cpu));
     // The memory map follows the bank registers, the enables and MEMGO.
     if ((at >= G_MSTART && at < G_BANK_EN + 1u) || at == G_MCCR1 + 2u) {
         if (old != value) {
             LOG(2, "memory config $%02X: $%02X -> $%02X", at, old, value);
-            gos_grackle_remap(cfg);
+            gos_grackle_remap(g);
         }
     } else if (at >= G_MCCR1 && at < G_MCCR4 + 4u && old != value) {
         LOG(3, "MCCR%u = $%08X", 1u + ((at - G_MCCR1) >> 2), cfg32(g, at & 0xFCu));
@@ -342,33 +336,31 @@ static bool cfg_decode(const gos_grackle_t *g, int *dev, uint32_t *fn, uint32_t 
     return true;
 }
 
-static uint8_t data_read8(config_t *cfg, uint32_t offset) {
-    gossamer_state_t *st = gos_st(cfg);
+static uint8_t data_read8(gos_grackle_t *g, uint32_t offset) {
     int dev;
     uint32_t fn, reg;
-    if (!cfg_decode(&st->grackle, &dev, &fn, &reg))
+    if (!cfg_decode(g, &dev, &fn, &reg))
         return 0xFF;
-    uint32_t v = pci_bus_cfg_read(st->bus, dev, fn, reg);
+    uint32_t v = pci_bus_cfg_read(g->bus, dev, fn, reg);
     return le_lane8(v, offset);
 }
 
-static void data_write8(config_t *cfg, uint32_t offset, uint8_t value) {
-    gossamer_state_t *st = gos_st(cfg);
+static void data_write8(gos_grackle_t *g, uint32_t offset, uint8_t value) {
     int dev;
     uint32_t fn, reg;
-    if (!cfg_decode(&st->grackle, &dev, &fn, &reg))
+    if (!cfg_decode(g, &dev, &fn, &reg))
         return;
     LOG(3, "config write dev $%02X reg $%02X+%u = $%02X", dev, reg, offset & 3u, value);
-    pci_bus_cfg_write(st->bus, dev, fn, reg, offset & 3u, value);
+    pci_bus_cfg_write(g->bus, dev, fn, reg, offset & 3u, value);
 }
 
 // CONFIG_ADDR: byte i of the port is byte i of the little-endian latch.
 static uint8_t addr_read8(void *ctx, uint32_t offset) {
-    return le_lane8(gos_st((config_t *)ctx)->grackle.cfg_addr, offset);
+    return le_lane8(((gos_grackle_t *)ctx)->cfg_addr, offset);
 }
 
 static void addr_write8(void *ctx, uint32_t offset, uint8_t value) {
-    gos_grackle_t *g = &gos_st((config_t *)ctx)->grackle;
+    gos_grackle_t *g = ctx;
     le_lane8_set(&g->cfg_addr, offset, value);
 }
 
@@ -378,7 +370,7 @@ static uint16_t addr_read16(void *ctx, uint32_t offset) {
 
 static uint32_t addr_read32(void *ctx, uint32_t offset) {
     (void)offset;
-    return GOS_LE32(gos_st((config_t *)ctx)->grackle.cfg_addr); // the stwbrx/lwbrx view
+    return GOS_LE32(((gos_grackle_t *)ctx)->cfg_addr); // the stwbrx/lwbrx view
 }
 
 static void addr_write16(void *ctx, uint32_t offset, uint16_t value) {
@@ -388,14 +380,14 @@ static void addr_write16(void *ctx, uint32_t offset, uint16_t value) {
 
 static void addr_write32(void *ctx, uint32_t offset, uint32_t value) {
     (void)offset;
-    gos_grackle_t *g = &gos_st((config_t *)ctx)->grackle;
+    gos_grackle_t *g = ctx;
     g->cfg_addr = GOS_LE32(value);
     LOG(4, "CONFIG_ADDR = $%08X", g->cfg_addr);
 }
 
 // CONFIG_DATA: byte n of the port is configuration byte (reg + n).
 static uint8_t cdata_read8(void *ctx, uint32_t offset) {
-    return data_read8((config_t *)ctx, offset);
+    return data_read8(ctx, offset);
 }
 
 static uint16_t cdata_read16(void *ctx, uint32_t offset) {
@@ -410,7 +402,7 @@ static uint32_t cdata_read32(void *ctx, uint32_t offset) {
 }
 
 static void cdata_write8(void *ctx, uint32_t offset, uint8_t value) {
-    data_write8((config_t *)ctx, offset, value);
+    data_write8(ctx, offset, value);
 }
 
 static void cdata_write16(void *ctx, uint32_t offset, uint16_t value) {
@@ -453,46 +445,11 @@ static void ia_write32(void *ctx, uint32_t o, uint32_t v) {
     ia_write8(ctx, o, (uint8_t)v);
 }
 
-uint16_t gos_board_id(config_t *cfg) {
-    return gos_board(cfg)->board_id;
-}
-
-// ROM bank 1: the board-identification latch answers the halfword at +4
-// (the boot program reads it with lhz, Darwin as the high half of a word
-// at +4, the nvramrc with `4+ w@`); the rest of the 8 MB is an absent ROM
-// and reads all-ones.
-static uint8_t board_read8(void *ctx, uint32_t o) {
-    config_t *cfg = (config_t *)ctx;
-    uint16_t id = gos_board_id(cfg);
-    if (o == 4)
-        return (uint8_t)(id >> 8);
-    if (o == 5)
-        return (uint8_t)id;
-    return 0xFF;
-}
-static uint16_t board_read16(void *ctx, uint32_t o) {
-    return (uint16_t)((board_read8(ctx, o) << 8) | board_read8(ctx, o + 1));
-}
-static uint32_t board_read32(void *ctx, uint32_t o) {
-    return ((uint32_t)board_read16(ctx, o) << 16) | board_read16(ctx, o + 2);
-}
-static void board_write8(void *ctx, uint32_t o, uint8_t v) {
-    (void)ctx;
-    LOG(2, "write to ROM bank 1 +$%X = $%02X dropped (FLASH_WR_EN clear)", o, v);
-}
-static void board_write16(void *ctx, uint32_t o, uint16_t v) {
-    board_write8(ctx, o, (uint8_t)v);
-}
-static void board_write32(void *ctx, uint32_t o, uint32_t v) {
-    board_write8(ctx, o, (uint8_t)v);
-}
-
 // Master-abort policy for the bus windows: trap only once the guest has
 // enabled TEA or MCP reporting (PICR1 bits 10/11).
 static bool grackle_abort_faults(void *ctx, bool write) {
     (void)write;
-    config_t *cfg = (config_t *)ctx;
-    return (cfg32(&gos_st(cfg)->grackle, G_PICR1) & (PICR1_TEA_EN | PICR1_MCP_EN)) != 0;
+    return (cfg32((const gos_grackle_t *)ctx, G_PICR1) & (PICR1_TEA_EN | PICR1_MCP_EN)) != 0;
 }
 
 // ============================================================
@@ -510,57 +467,58 @@ static void iface_set(memory_interface_t *mi, uint8_t (*r8)(void *, uint32_t), u
     mi->write_uint32 = w32;
 }
 
-void gos_grackle_init(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    bank_inventory(cfg);
+static void grackle_init(gos_grackle_t *g, config_t *cfg, gos_dimm_t *const *dimm) {
+    g->map = cfg->memory_map;
+    g->cpu = cfg->ppc;
+    bank_inventory(g, dimm);
 
     // The configuration ports: every word of each range aliases the port
     // (the decode ignores the low address bits beyond the byte lane).
-    iface_set(&st->cfg_addr_if, addr_read8, addr_read16, addr_read32, addr_write8, addr_write16, addr_write32);
-    iface_set(&st->cfg_data_if, cdata_read8, cdata_read16, cdata_read32, cdata_write8, cdata_write16, cdata_write32);
-    iface_set(&st->intack_if, ia_read8, ia_read16, ia_read32, ia_write8, ia_write16, ia_write32);
-    iface_set(&st->board_if, board_read8, board_read16, board_read32, board_write8, board_write16, board_write32);
-    memory_map_add(cfg->memory_map, GOS_CFG_ADDR_BASE, GOS_CFG_ADDR_SIZE, "Grackle CONFIG_ADDR", &st->cfg_addr_if, cfg);
-    memory_map_add(cfg->memory_map, GOS_CFG_DATA_BASE, GOS_CFG_DATA_SIZE, "Grackle CONFIG_DATA", &st->cfg_data_if, cfg);
-    memory_map_add(cfg->memory_map, GOS_INTACK_BASE, 0x00100000u, "Grackle INT ACK", &st->intack_if, cfg);
-    memory_map_add(cfg->memory_map, GOS_BOARD_BASE, GOS_BOARD_SIZE, "board register", &st->board_if, cfg);
+    iface_set(&g->cfg_addr_if, addr_read8, addr_read16, addr_read32, addr_write8, addr_write16, addr_write32);
+    iface_set(&g->cfg_data_if, cdata_read8, cdata_read16, cdata_read32, cdata_write8, cdata_write16, cdata_write32);
+    iface_set(&g->intack_if, ia_read8, ia_read16, ia_read32, ia_write8, ia_write16, ia_write32);
+    memory_map_add(cfg->memory_map, GOS_CFG_ADDR_BASE, GOS_CFG_ADDR_SIZE, "Grackle CONFIG_ADDR", &g->cfg_addr_if, g);
+    memory_map_add(cfg->memory_map, GOS_CFG_DATA_BASE, GOS_CFG_DATA_SIZE, "Grackle CONFIG_DATA", &g->cfg_data_if, g);
+    memory_map_add(cfg->memory_map, GOS_INTACK_BASE, 0x00100000u, "Grackle INT ACK", &g->intack_if, g);
 
-    // The one PCI bus, and Grackle's own header at device 0.
-    st->bus = pci_bus_create(cfg->pci, "Grackle", GOS_PCI_BUS);
-    pci_bus_set_abort_policy(st->bus, grackle_abort_faults, cfg);
-    st->grackle_dev.ops = &grackle_ops;
-    st->grackle_dev.decl = &grackle_decl;
-    st->grackle_dev.priv = cfg;
-    pci_bus_add_device(st->bus, &st->grackle_dev, GOS_DEV_GRACKLE); // its header: the grackle node's block
+    // The one PCI bus (the Grackle object's), and Grackle's own header at
+    // device 0.
+    g->bus = pci_bus_create(cfg, "Grackle", GOS_PCI_BUS);
+    pci_bus_set_abort_policy(g->bus, grackle_abort_faults, g);
+    g->dev.ops = &grackle_ops;
+    g->dev.decl = &grackle_decl;
+    g->dev.priv = g;
+    pci_bus_add_device(g->bus, &g->dev, GOS_DEV_GRACKLE); // its header: the grackle node's block
+    // The cards of the slots behind it, which its object was built with
+    pci_bus_seat_cards(cfg, g->bus, GOS_PCI_BUS);
 
     // Map B's windows.  PCI memory passes through 1:1; the 16 MB ISA-memory
     // alias reaches PCI memory 0; PCI I/O is 8 MB from 0 (the ROM's own
     // `ranges`: `01000000 0 0 fe000000 0 00800000`).
-    pci_bus_add_window(st->bus, PCI_SPACE_MEM, GOS_PCI_MEM_BASE, GOS_PCI_MEM_SIZE, GOS_PCI_MEM_BASE, 0xFFFFFFFFu,
+    pci_bus_add_window(g->bus, PCI_SPACE_MEM, GOS_PCI_MEM_BASE, GOS_PCI_MEM_SIZE, GOS_PCI_MEM_BASE, 0xFFFFFFFFu,
                        "PCI memory (Grackle)");
-    pci_bus_add_window(st->bus, PCI_SPACE_MEM, GOS_PCI_ISA_MEM, 0x01000000u, 0x0u, 0x00FFFFFFu,
+    pci_bus_add_window(g->bus, PCI_SPACE_MEM, GOS_PCI_ISA_MEM, 0x01000000u, 0x0u, 0x00FFFFFFu,
                        "PCI ISA memory (Grackle)");
-    pci_bus_add_window(st->bus, PCI_SPACE_IO, GOS_PCI_IO_BASE, GOS_PCI_IO_SIZE, 0x0u, 0x007FFFFFu, "PCI I/O (Grackle)");
+    pci_bus_add_window(g->bus, PCI_SPACE_IO, GOS_PCI_IO_BASE, GOS_PCI_IO_SIZE, 0x0u, 0x007FFFFFu, "PCI I/O (Grackle)");
 
     // The RAM decode space is the controller's claim; what it decodes follows
     // the bank registers (gos_grackle_remap).
-    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = cfg,
+    memory_claim(cfg->memory_map, &(decode_claim_t){.owner = g,
                                                     .base = 0,
                                                     .size = GOS_DECODE_TOP,
                                                     .level = 1,
                                                     .resolve = grackle_resolve,
                                                     .name = "Grackle DRAM"});
 
-    gos_grackle_reset(cfg);
+    gos_grackle_reset(g);
 }
 
 // ============================================================
-// Object node: machine.grackle (read-only register view)
+// Object node: machine.board.grackle (read-only register view, its block)
 // ============================================================
 
 static gos_grackle_t *grk_obj(struct object *self) {
-    gossamer_state_t *st = gos_st((config_t *)object_data(self));
-    return st ? &st->grackle : NULL;
+    return (gos_grackle_t *)object_data(self);
 }
 
 // Bytes of RAM the controller decodes right now: the enabled banks'
@@ -643,23 +601,66 @@ static const member_t grk_members[] = {
                                                             .method = {.args = grk_config_args, .nargs = 1, .result = VK_UINT, .fn = grk_method_config}},
 };
 
-static const class_desc_t grk_class = {
+// Its block: the register file and the CONFIG_ADDR latch, and its device-0
+// header.
+static void grk_life_save(void *self, checkpoint_t *cp) {
+    gos_grackle_t *g = self;
+    CP_FIELD(system_write_checkpoint_data, cp, g->cfg);
+    CP_FIELD(system_write_checkpoint_data, cp, g->cfg_addr);
+    CP_FIELD(system_write_checkpoint_data, cp, g->dev.cfg);
+}
+static void grk_life_load(void *self, checkpoint_t *cp) {
+    gos_grackle_t *g = self;
+    CP_FIELD(system_read_checkpoint_data, cp, g->cfg);
+    CP_FIELD(system_read_checkpoint_data, cp, g->cfg_addr);
+    CP_FIELD(system_read_checkpoint_data, cp, g->dev.cfg);
+    // The RAM decode follows the bank registers just read: its resolved
+    // pages are stale (the owner's own regions)
+    memory_decode_changed(g->map, 0, GOS_DECODE_TOP);
+}
+static const object_life_t grk_life = {.save = grk_life_save, .load = grk_life_load};
+
+// Its children: Heathrow at device $10, and the slots it decodes (k = 1..3,
+// with the on-board Rage), each with the card its seat names.
+static void grk_build_children(const void *params, struct object_emit *e) {
+    const machine_build_params_t *p = params;
+    object_emit_with(e, "heathrow", &gos_heathrow_class, gos_heathrow_class.build, sizeof(machine_build_params_t), p);
+    pci_emit_slots(e, gossamer_pci_bus_places[GOS_PCI_BUS], GOS_PCI_BUS, p->profile->pci_slots, p->slots);
+}
+
+// The bridge, its bus with the cards of its slots, its DRAM decode from the
+// DIMMs on Cuda's I2C bus (Heathrow's), at power-on.
+static void *grk_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    gos_grackle_t *g = calloc(1, sizeof *g);
+    if (!g)
+        return NULL;
+    gos_i2c_t *i2c = machine_built_child(cfg, machine_built_node(cfg, self, "heathrow"), "i2c");
+    grackle_init(g, cfg, i2c->dimm);
+    object_set_label(self, "Grackle");
+    object_set_order(self, OBJ_ORDER_HOST_BRIDGE);
+    return g;
+}
+
+// Heathrow on its bus.
+static void grk_build_connect(struct object *self, config_t *cfg) {
+    gos_grackle_t *g = machine_built_state(cfg, self);
+    gos_heathrow_pci_attach(machine_built_child(cfg, self, "heathrow"), g->bus);
+}
+static void grk_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    pci_bus_delete(((gos_grackle_t *)state)->bus);
+    free(state);
+}
+static const object_build_ops_t grk_build = {.children = grk_build_children,
+                                             .construct = grk_build_construct,
+                                             .connect = grk_build_connect,
+                                             .destroy = grk_build_destroy};
+
+const class_desc_t gos_grackle_class = {
+    .build = &grk_build,
+    .life = &grk_life,
     .name = "mpc106",
     .members = grk_members,
     .n_members = sizeof(grk_members) / sizeof(grk_members[0]),
 };
-
-void gos_grackle_attach_objects(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st || st->grackle_object)
-        return;
-    st->grackle_object =
-        object_attach_new(machine_object(), &grk_class, cfg, "grackle", "Grackle", OBJ_ORDER_HOST_BRIDGE);
-}
-
-void gos_grackle_detach_objects(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (st && st->grackle_object) {
-        object_destroy(&st->grackle_object);
-    }
-}

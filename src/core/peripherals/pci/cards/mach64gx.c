@@ -55,6 +55,7 @@
 
 #include "card.h"
 #include "card_registry.h"
+#include "card_view.h"
 #include "checkpoint.h"
 #include "config_space.h"
 #include "display.h"
@@ -3373,50 +3374,21 @@ static void mach64_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     mach64_ckpt_t c;
     system_read_checkpoint_data(cp, &c, sizeof(c));
     MACH64_STAGE_FIELDS(CP_STAGE_IN, &c, m);
-    // A checkpoint taken on a 4 MB card must not be restored into a 2 MB
-    // buffer: resize rather than truncate the stream.  The card is built from
-    // the STAGED options (`pci_option="vram=2m"`) and the stream is replayed
-    // into it afterwards, so the two sizes really can differ.
-    //
-    // All THREE buffers move together.  `blank` and `compose` are sized to
-    // vram_size in the factory, and that is what makes them adequate: every
-    // scan is bounded by vram_size, so a buffer of that size can always hold
-    // one.  Growing `vram` alone broke the invariant and turned the very next
-    // mach64_update() -- which this function calls below -- into a 2 MB heap
-    // WRITE overflow, twice over: memcpy into `compose` in mach64_compose and
-    // memset of `blank` here.
+    // The VRAM size is a construction parameter (the card's `vram=` option,
+    // from the description): a block from a card of another size is not this
+    // card's, and the restore fails -- nothing is resized to fit it.
     if (c.vram_size != m->vram_size) {
-        uint8_t *v = (uint8_t *)calloc(1, c.vram_size);
-        uint8_t *b = (uint8_t *)calloc(1, c.vram_size);
-        uint8_t *comp = (uint8_t *)calloc(1, c.vram_size);
-        if (v && b && comp) {
-            free(m->vram);
-            free(m->blank);
-            free(m->compose);
-            m->vram = v;
-            m->blank = b;
-            m->compose = comp;
-            m->vram_size = c.vram_size;
-        } else {
-            // Out of memory: keep the card exactly as it was.  The read below
-            // then asks for the staged size against a block holding
-            // c.vram_size, and every checkpoint format size-tags its blocks
-            // and fails the restore on a mismatch -- so this ends as a loud
-            // failed restore, which is the right answer.  Say why here, since
-            // the size-mismatch message alone would not mention the OOM.
-            free(v);
-            free(b);
-            free(comp);
-            LOG(0,
-                "Mach64: restore: out of memory resizing VRAM %u -> %u bytes; the restore will fail rather than "
-                "truncate",
-                m->vram_size, c.vram_size);
-        }
+        LOG(0, "Mach64: restore: checkpoint VRAM is %u bytes, this card has %u", c.vram_size, m->vram_size);
+        checkpoint_set_error(cp);
+        return;
     }
     system_read_checkpoint_data(cp, m->vram, m->vram_size);
+    // The card's own derived views, from what was just read
     mach64_refresh_clut(m);
     mach64_update(m);
-    mach64_irq_sync(m);
+    // Its interrupt line's level, restored silently from the registers that
+    // drive it: the interrupt controller holds its own copy of the source
+    m->irq_active = CRTC_INT_ENABLE_FOR(m->reg[DW_CRTC_INT_CNTL]);
 }
 
 static const pci_device_ops_t mach64_ops = {
@@ -3469,7 +3441,7 @@ static const pci_card_option_t mach64_options[] = {
 };
 
 // ============================================================
-// The object model — machine.pci.slot[N].card.*
+// The object model — <bridge>.slot[N].card.*
 // ============================================================
 
 static mach64_t *node_card(struct object *self) {
@@ -3519,8 +3491,9 @@ static const member_t monitor_members[] = {
      .doc = "The 6-bit extended code the guest's four-step walk assembled",
      .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = mon_attr_sensed_ext}},
 };
-static const class_desc_t mach64_monitor_class = {
-    .name = "monitor", .members = monitor_members, .n_members = sizeof(monitor_members) / sizeof(monitor_members[0])};
+static const class_desc_t mach64_monitor_class = {.name = "mach64_monitor",
+                                                  .members = monitor_members,
+                                                  .n_members = sizeof(monitor_members) / sizeof(monitor_members[0])};
 
 static DEF_GETTER(regs_attr_chip_id) {
     return val_uint(4, MACH64_CHIP_ID);
@@ -3597,7 +3570,7 @@ static const member_t regs_members[] = {
      .method = {.args = regs_read_arg, .nargs = 1, .result = VK_UINT, .fn = regs_method_read}},
 };
 static const class_desc_t mach64_regs_class = {
-    .name = "regs", .members = regs_members, .n_members = sizeof(regs_members) / sizeof(regs_members[0])};
+    .name = "mach64_regs", .members = regs_members, .n_members = sizeof(regs_members) / sizeof(regs_members[0])};
 
 static DEF_GETTER(dac_attr_index) {
     mach64_t *c = node_card(self);
@@ -3652,19 +3625,21 @@ static const member_t dac_members[] = {
 static const class_desc_t mach64_dac_class = {
     .name = "dac", .members = dac_members, .n_members = sizeof(dac_members) / sizeof(dac_members[0])};
 
-static void mach64_attach_objects(pci_device_t *dev, struct object *card_node) {
-    mach64_t *m = (mach64_t *)dev->priv;
-    if (!m || !card_node)
-        return;
-    // The framebuffer node is the generic layer's (pci_objects_build), with
-    // its base from mach64_fb_base.
-    object_attach_new(card_node, &mach64_monitor_class, m, "monitor", "Monitor", 20);
-    struct object *regs = object_attach_new(card_node, &mach64_regs_class, m, "regs", "Registers", 30);
-    object_set_category(regs, M_CAT_ADVANCED);
-    struct object *dac = object_attach_new(card_node, &mach64_dac_class, m, "dac",
-                                           m->gp ? "Palette DAC (integrated)" : "RAMDAC (IBM RGB514)", 40);
-    object_set_category(dac, M_CAT_ADVANCED);
-}
+// The card's views (card_view.h).  The framebuffer node is the generic
+// layer's (the card's object, pci_class.c), with its base from mach64_fb_base.
+// The Mach64 GX's DAC is the IBM RGB514, the Rage Pro's its integrated one.
+static const card_view_t mach64_gx_views[] = {
+    {.name = "monitor", .cls = &mach64_monitor_class, .label = "Monitor", .order = 20},
+    {.name = "regs", .cls = &mach64_regs_class, .label = "Registers", .order = 30, .advanced = true},
+    {.name = "dac", .cls = &mach64_dac_class, .label = "RAMDAC (IBM RGB514)", .order = 40, .advanced = true},
+    {0},
+};
+static const card_view_t ragepro_views[] = {
+    {.name = "monitor", .cls = &mach64_monitor_class, .label = "Monitor", .order = 20},
+    {.name = "regs", .cls = &mach64_regs_class, .label = "Registers", .order = 30, .advanced = true},
+    {.name = "dac", .cls = &mach64_dac_class, .label = "Palette DAC (integrated)", .order = 40, .advanced = true},
+    {0},
+};
 
 // ============================================================
 // The factory and the card kind
@@ -3736,7 +3711,7 @@ const pci_card_kind_t mach64_gx_kind = {
     .priv_size = sizeof(mach64_t),
     .init = mach64_init,
     .options = mach64_options,
-    .attach_objects = mach64_attach_objects,
+    .views = mach64_gx_views,
 };
 
 // ============================================================
@@ -3803,5 +3778,5 @@ const pci_card_kind_t ati_rage_pro_kind = {
     .decl = &ragepro_decl,
     .priv_size = sizeof(mach64_t),
     .init = ragepro_init,
-    .attach_objects = mach64_attach_objects,
+    .views = ragepro_views,
 };

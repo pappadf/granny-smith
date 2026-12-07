@@ -2,20 +2,21 @@
 // Copyright (c) pappadf
 
 // nubus.c
-// NuBus subsystem: the card-kind registry, the bus controller, and
+// NuBus, a library with no state: the card-kind registry, slot-entry
+// validation, the slot plan, the slot-space mapping the holder does, and
 // slot-IRQ routing.
 
 #include "nubus.h"
 #include "card.h"
 #include "card_registry.h"
+#include "card_slots.h"
 #include "checkpoint.h"
 #include "declrom.h"
 #include "display.h"
+#include "gs_assert.h"
 #include "log.h"
-#include "machine_parts.h"
-#include "machine_profile.h" // machine_substrate_t (slot-IRQ routing), the slot holder
-#include "object.h"
-#include "out.h"
+#include "machine_profile.h"
+#include "memory.h"
 #include "system_internal.h"
 #include "vrom.h"
 
@@ -28,22 +29,6 @@
 LOG_USE_CATEGORY_NAME("nubus");
 
 #define NUBUS_MAX_SLOTS 16 // slots are numbered $0..$F; we only populate $9..$E
-
-// Concrete bus state.  Hidden behind the opaque nubus_bus_t handle in
-// nubus.h so card drivers can't reach into it without the public API.
-struct nubus_bus {
-    config_t *cfg;
-    const nubus_slot_decl_t *slots; // the machine's slot table (topology)
-    nubus_card_t *cards[NUBUS_MAX_SLOTS]; // cards[$9..$E]; NULL elsewhere
-    // Which KIND seated each slot.  The object layer needs it to call
-    // attach_objects without testing card identity; PCI carries the same
-    // per-slot record.
-    const nubus_card_kind_t *seated_kind[NUBUS_MAX_SLOTS];
-    // How each socket was built: the entry its card was seated from, with
-    // the card resolved, or `empty`.  The bus's checkpoint block, so a
-    // restore seats exactly these.
-    slot_opts_t seated[NUBUS_MAX_SLOTS];
-};
 
 // The bus-error window constants in nubus.h are spelled as literals because
 // board descriptors are static initialisers; these pin them to the helpers
@@ -349,26 +334,14 @@ bool nubus_slot_entry_check(const nubus_slot_decl_t *slots, const char *model, c
     return true;
 }
 
-// === Bus controller =========================================================
+// === Slots ==================================================================
 
-// The largest declaration-ROM chip a card's block may carry (the 8•24 GC
-// v1.1's 64 KB).
-#define CARD_ROM_MAX (64u * 1024u)
-
-// A card's block: the declaration ROM it runs -- its source path and the chip
-// image, empty for a generated ROM -- then the card's own state.  The image
-// is always in the block, so a checkpoint restores the card it was saved with
-// whatever ROM files the host offers now.
-// A card's state: the block of its node, `<slot holder>.slot[N].card`.
-static void nubus_card_state_save(void *obj, checkpoint_t *cp) {
-    nubus_card_t *card = obj;
-    card->ops->checkpoint_save(card, cp);
-}
-
-// A card's state, loaded over the card as built.
-static void nubus_card_state_load(void *obj, checkpoint_t *cp) {
-    nubus_card_t *card = obj;
-    card->ops->checkpoint_restore(card, cp);
+const nubus_slot_decl_t *nubus_slot_decl_find(const nubus_slot_decl_t *slots, int slot) {
+    for (const nubus_slot_decl_t *s = slots; s && s->slot != 0; s++) {
+        if (s->slot == slot)
+            return s;
+    }
+    return NULL;
 }
 
 // The bus's slot-entry check as a card_entry_check_fn.
@@ -377,97 +350,64 @@ static bool slot_entry_check_thunk(const void *slots, const char *model, const s
     return nubus_slot_entry_check(slots, model, e, roms_final, why, why_len);
 }
 
-// A restore's slot table is a file the user supplied: every entry that seats
-// a card goes through the checks machine.boot applies to a document's, bar
-// the ROM file (the card's ROM comes from its own block, not from a path).  A
-// bad entry fails the restore, naming the slot.
-static bool slot_table_valid(slot_opts_t *seated, const nubus_slot_decl_t *slots, const char *model) {
+bool nubus_slot_seat_valid(const nubus_slot_decl_t *slots, const char *model, slot_opts_t *seat) {
     char why[256];
-    int n = card_slot_table_check(seated, NUBUS_MAX_SLOTS, slot_entry_check_thunk, slots, model, why, sizeof why);
-    if (n < 0)
+    if (card_slot_entry_valid(seat, seat->slot, slot_entry_check_thunk, slots, model, why, sizeof why))
         return true;
     if (!why[0])
-        LOG(0, "Error: the checkpoint's NuBus slot $%X entry is malformed", n);
+        LOG(0, "Error: the checkpoint's NuBus slot $%X entry is malformed", seat->slot);
     else
-        LOG(0, "Error: the checkpoint's NuBus slot $%X: %s", n, why);
+        LOG(0, "Error: the checkpoint's NuBus slot $%X: %s", seat->slot, why);
     return false;
 }
 
-// The canonical path of a seated card, the key of its block: the slot holder's
-// slot collection, else machine.nubus's (the glue decodes slot space).
-static void nubus_card_key(void *ctx, char *buf, size_t size) {
-    nubus_card_t *card = ctx;
-    struct object *holder = machine_slot_holder(card->bus->cfg, MACHINE_SLOTS_NUBUS, 0);
-    char base[96] = "machine.nubus";
-    if (holder)
-        object_compute_path(holder, base, sizeof base);
-    snprintf(buf, size, "%s.slot[%d].card", base, card->slot);
-}
-
-nubus_bus_t *nubus_init(config_t *cfg, const nubus_slot_decl_t *slots, checkpoint_t *cp) {
-    if (!cfg)
-        return NULL;
-    nubus_bus_t *bus = calloc(1, sizeof(*bus));
-    if (!bus)
-        return NULL;
-    bus->cfg = cfg;
-    bus->slots = slots;
-
-    // What each slot seats.  A boot takes the document's entry (validated
-    // before anything was built), else the slot's declared builtin / default
-    // card, so a machine boots as many cards as its sockets carry
-    // configuration for (multi-display).  Each seat is then made definite:
-    // which declaration ROM its card runs, and the monitor on its connector
-    // -- built-in video takes the build's monitor and connection, a socket's
-    // card the monitor its entry chose or its default.  A restore takes the
-    // definite seats its description gives, as they stand.
-    if (cfg->build_opts.slots_definite) {
-        for (int i = 0; i < cfg->build_opts.n_slots; i++) {
-            const slot_opts_t *e = &cfg->build_opts.slots[i];
-            if (e->slot > 0 && e->slot < NUBUS_MAX_SLOTS)
-                bus->seated[e->slot] = *e;
-        }
-        if (!slot_table_valid(bus->seated, slots, cfg->machine->id) && cp)
-            checkpoint_set_error(cp);
-    } else if (slots) {
-        for (const nubus_slot_decl_t *s = slots; s->slot != 0; s++) {
-            if (s->slot < 0 || s->slot >= NUBUS_MAX_SLOTS)
-                continue;
-            slot_opts_t *seat = &bus->seated[s->slot];
-            const slot_opts_t *entry = machine_build_opts_slot(&cfg->build_opts, s->slot);
+int nubus_plan_slots(const nubus_slot_decl_t *slots, const struct machine_slots *o, nubus_slot_plan_t *out, int max) {
+    int n = 0;
+    for (const nubus_slot_decl_t *s = slots; s && s->slot != 0 && n < max; s++) {
+        if (s->slot <= 0 || s->slot >= NUBUS_MAX_SLOTS)
+            continue;
+        if (s->kind != NUBUS_SLOT_BUILTIN && s->kind != NUBUS_SLOT_SOCKET)
+            continue; // no connector: no slot object
+        nubus_slot_plan_t *p = &out[n++];
+        memset(p, 0, sizeof *p);
+        p->decl = s;
+        slot_opts_t *seat = &p->seat;
+        if (o->slots_definite) {
+            // A restore: the definite seat its description gives
+            const slot_opts_t *e = machine_slots_find(o, s->slot);
+            if (e)
+                *seat = *e;
+            seat->slot = s->slot;
+        } else {
+            const slot_opts_t *entry = machine_slots_find(o, s->slot);
             if (entry)
                 *seat = *entry;
             seat->slot = s->slot;
-            if (s->kind != NUBUS_SLOT_BUILTIN && s->kind != NUBUS_SLOT_SOCKET)
-                seat->empty = true;
             const char *declared = s->kind == NUBUS_SLOT_BUILTIN ? s->builtin_card_id : s->default_card;
             if (!seat->empty && !seat->card[0] && declared)
                 snprintf(seat->card, sizeof seat->card, "%s", declared);
             if (seat->empty || !seat->card[0])
                 continue;
+            // Whether the card runs the substitute ROM is the resolver's
+            // decision, in the entry (machine_slots_resolve)
             const nubus_card_kind_t *kind = nubus_card_find(seat->card);
-            seat->substitute = nubus_entry_substitute(kind, seat);
             if (s->kind == NUBUS_SLOT_BUILTIN) {
                 // The port's own monitor row -- the one whose code the sense
                 // lines read, else its default (a video_sense= override) --
                 // unless none is plugged in; the sense lines read what the
                 // build resolved.
-                seat->connected = cfg->build_opts.builtin_connected;
-                if (cfg->build_opts.builtin_sense == MACHINE_SENSE_NONE)
+                seat->connected = o->builtin_connected;
+                if (o->builtin_sense == MACHINE_SENSE_NONE)
                     snprintf(seat->monitor, sizeof seat->monitor, "none");
                 for (const nubus_monitor_t *m = kind ? kind->monitors : NULL; m && m->id && !seat->monitor[0]; m++)
-                    if (m->sense_code == cfg->build_opts.builtin_sense)
+                    if (m->sense_code == o->builtin_sense)
                         snprintf(seat->monitor, sizeof seat->monitor, "%s", m->id);
                 nubus_entry_default_monitor(kind, seat);
-                seat->sense = cfg->build_opts.builtin_sense;
+                seat->sense = o->builtin_sense;
             } else {
                 nubus_entry_default_monitor(kind, seat);
             }
         }
-    }
-
-    for (int n = 0; slots && n < NUBUS_MAX_SLOTS; n++) {
-        slot_opts_t *seat = &bus->seated[n];
         if (seat->empty || !seat->card[0])
             continue;
         const nubus_card_kind_t *kind = nubus_card_find(seat->card);
@@ -475,251 +415,286 @@ nubus_bus_t *nubus_init(config_t *cfg, const nubus_slot_decl_t *slots, checkpoin
             seat->empty = true;
             continue;
         }
-        bus->seated_kind[n] = kind;
-        // The bus owns the allocation, so `bus` and `slot` are populated
-        // BEFORE init runs -- a card may assert its slot IRQ, or touch any
-        // other bus service, from card_init.
-        nubus_card_t *card = calloc(1, sizeof(*card));
-        if (!card) {
-            LOG(0, "nubus: out of memory seating slot $%X card '%s'", n, kind->id ? kind->id : "?");
-            bus->seated_kind[n] = NULL;
-            seat->empty = true;
-            continue;
-        }
-        card->ops = kind->ops;
-        card->bus = bus;
-        card->slot = n;
-        card->substitute = seat->substitute;
-        // Say so when a new machine's card runs the substitute declaration
-        // ROM: it can offer fewer modes and depths than Apple's (S1018-62)
-        if (card->substitute && !cp)
-            out_printf("NuBus slot $%X: %s runs Granny Smith's substitute declaration ROM%s\n", n,
-                       kind->display_name ? kind->display_name : kind->id,
-                       seat->custom_mode[0]                                              ? " (custom mode)"
-                       : vrom_card_resolvable(kind->id, seat->rom[0] ? seat->rom : NULL) ? ""
-                                                                                         : " (Apple's ROM not loaded)");
-
-        // On a restore the declaration ROM the card ran comes with the
-        // description (the checkpoint carried its bytes); init takes it.
-        card->restored_rom = cfg->build_opts.slot_rom[n];
-        // The bus seats the declaration ROM the card's init reads (and owns it)
-        int rc = -1;
-        if (!kind->declrom_bus_size || declrom_seat(card, kind, seat, cp))
-            rc = card->ops->init(card, cfg, cp, seat);
-        card->restored_rom = (rom_image_t){0};
-        if (rc != 0) {
-            // Typically a missing/invalid VROM file or out of memory.  Log
-            // it, so a boot-time failure does not manifest later as "the
-            // card is missing for unclear reasons".  A restore cannot go on
-            // without a card its checkpoint carries.
-            LOG(1, "nubus: slot $%X card '%s' failed to initialise", n, kind->id ? kind->id : "?");
-            if (cp) {
-                LOG(0, "Error: the checkpoint's slot $%X card '%s' could not be built", n, kind->id ? kind->id : "?");
-                checkpoint_set_error(cp);
-            }
-            free(card->declrom);
-            free(card->rom_path);
-            free(card->rom_chip);
-            free(card);
-            bus->seated_kind[n] = NULL;
-            seat->empty = true;
-            continue;
-        }
-        bus->cards[n] = card;
-        // The card's state: loaded over it once the machine is built
-        if (card->ops->checkpoint_save && card->ops->checkpoint_restore)
-            machine_part_keyed(cfg, cp, nubus_card_key, card, nubus_card_state_save, nubus_card_state_load, card);
+        // Apple's declaration ROM, when the card runs it, is the description's
+        // on a restore, else an offered file; a seat whose ROM no file offers
+        // was emptied by the resolver.  The plan asks no host.
+        p->kind = kind;
     }
-    // The object model's machine.nubus tree is built when the machine becomes
-    // the active one (system_install), not here: a build that fails must leave
-    // the running machine's tree alone.
-    return bus;
-}
-
-void nubus_delete(nubus_bus_t *bus) {
-    if (!bus)
-        return;
-    // Drop the object-model node trees before the cards they read go away
-    // (ownership-checked: on checkpoint restore this bus may already have
-    // been superseded by the new machine's tree).
-    nubus_objects_teardown_owned(bus);
-    for (int i = 0; i < NUBUS_MAX_SLOTS; i++) {
-        nubus_card_t *card = bus->cards[i];
-        if (!card)
-            continue;
-        if (card->ops && card->ops->teardown)
-            card->ops->teardown(card, bus->cfg);
-        free(card->declrom);
-        free(card->rom_path);
-        free(card->rom_chip);
-        free(card);
-        bus->cards[i] = NULL;
-    }
-    free(bus);
-}
-
-const nubus_slot_decl_t *nubus_slot_decl_get(nubus_bus_t *bus, int slot) {
-    if (!bus || !bus->slots)
-        return NULL;
-    for (const nubus_slot_decl_t *s = bus->slots; s->slot != 0; s++) {
-        if (s->slot == slot)
-            return s;
-    }
-    return NULL;
-}
-
-nubus_card_t *nubus_card(nubus_bus_t *bus, int slot) {
-    if (!bus || slot < 0 || slot >= NUBUS_MAX_SLOTS)
-        return NULL;
-    return bus->cards[slot];
-}
-
-const nubus_card_kind_t *nubus_seated_kind(nubus_bus_t *bus, int slot) {
-    if (!bus || slot < 0 || slot >= NUBUS_MAX_SLOTS)
-        return NULL;
-    return bus->seated_kind[slot];
-}
-
-const slot_opts_t *nubus_seat(nubus_bus_t *bus, int slot) {
-    if (!bus || slot < 0 || slot >= NUBUS_MAX_SLOTS)
-        return NULL;
-    return &bus->seated[slot];
-}
-
-bool nubus_startup_record(nubus_bus_t *bus, int slot, uint8_t rec[8]) {
-    const nubus_card_kind_t *k = nubus_seated_kind(bus, slot);
-    if (!k || !k->startup_record || !bus->cards[slot] || strcmp(bus->seated[slot].monitor, "none") == 0)
-        return false;
-    return k->startup_record(&bus->seated[slot], rec);
-}
-
-nubus_card_t *nubus_connected_display_card(nubus_bus_t *bus) {
-    for (int i = 0; bus && i < NUBUS_MAX_SLOTS; i++) {
-        nubus_card_t *card = bus->cards[i];
-        if (card && bus->seated[i].connected && card->ops && card->ops->display)
-            return card;
-    }
-    return NULL;
-}
-
-display_t *nubus_connected_display(nubus_bus_t *bus) {
-    nubus_card_t *card = nubus_connected_display_card(bus);
-    return card ? card->ops->display(card) : NULL;
-}
-
-void nubus_tick_vbl(nubus_bus_t *bus) {
-    if (!bus)
-        return;
-    for (int i = 0; i < NUBUS_MAX_SLOTS; i++) {
-        nubus_card_t *card = bus->cards[i];
-        if (card && card->ops && card->ops->on_vbl)
-            card->ops->on_vbl(card, bus->cfg);
-    }
-}
-
-// Assert the NuBus /RESET line: reset every populated card to its power-on
-// state.  Called from the CPU RESET instruction (system_reset_devices) so a
-// warm restart brings the cards back to power-on, exactly as the /RESET pin
-// does in hardware.  Cards without a reset hook keep their state (safe).
-void nubus_reset(nubus_bus_t *bus) {
-    if (!bus)
-        return;
-    for (int i = 0; i < NUBUS_MAX_SLOTS; i++) {
-        nubus_card_t *card = bus->cards[i];
-        if (card && card->ops && card->ops->reset)
-            card->ops->reset(card, bus->cfg);
-    }
-}
-
-// The power-cycle default: a card with VRAM comes up as a cold one does --
-// power-on registers, VRAM lost, the raster black -- rather than showing the
-// last session's picture until its ROM redraws.
-static void card_power_on_default(nubus_card_t *card, config_t *cfg) {
-    uint8_t *vram = NULL;
-    size_t size = card->ops->vram ? card->ops->vram(card, &vram) : 0;
-    if (!size || !vram)
-        return; // nothing the power held
-    // Registers first: the blank below paints the power-on raster
-    if (card->ops->reset)
-        card->ops->reset(card, cfg);
-    memset(vram, 0, size);
-    if (card->ops->display)
-        display_blank_raster(card->ops->display(card));
-}
-
-// A power cycle: every card's power_on hook, or the default (machine.restart;
-// the /RESET that follows is nubus_reset).
-void nubus_power_on(nubus_bus_t *bus) {
-    if (!bus)
-        return;
-    for (int i = 0; i < NUBUS_MAX_SLOTS; i++) {
-        nubus_card_t *card = bus->cards[i];
-        if (!card || !card->ops)
-            continue;
-        if (card->ops->power_on)
-            card->ops->power_on(card, bus->cfg);
-        else
-            card_power_on_default(card, bus->cfg);
-    }
-}
-
-// === Slot-IRQ aggregation ===================================================
-//
-// Each NuBus slot's /NMRQ line maps to a VIA2 PA bit (active-low):
-//   slot $9 → PA0 ... slot $E → PA5
-// The bus controller drives the per-slot bit and pulses CA1 on the
-// umbrella transition (no slot asserted → any slot asserted).
-
-// Drive a slot's /NMRQ line through the machine substrate: the bus owns the
-// slot-IRQ aggregate mask and the umbrella transition, the chipset owns HOW
-// the line reaches the CPU (GLUE/MCU → VIA2; MDU → the RBV; OSS → the OSS;
-// AV → the PSC; PDM → BART), including converting the slot number into
-// whatever its controller numbers sources by.  nubus.c stays machine-agnostic
-// — no cfg->via2 here.
-static void nubus_route_slot_irq(config_t *cfg, int slot, bool active) {
-    if (cfg && cfg->machine && cfg->machine->substrate->nubus_slot_irq)
-        cfg->machine->substrate->nubus_slot_irq(cfg, slot, active);
-}
-
-// The bus keeps NO aggregate of which slots are asserting, deliberately.
-//
-// It used to: a `slot_irq_mask` here computed an `umbrella_edge` that was
-// passed down to the substrate.  That was wrong, because only the chipset can
-// see the non-NuBus contributors to /SLOTIRQ -- the SE/30's built-in video,
-// the MCU's DAFB on PA6 and SONIC on PA0 -- so a bus-side OR was always a
-// partial one.  With the edge consumer gone the mask was maintained and
-// checkpointed but read by nothing, and it is now deleted.
-//
-// Do not bring it back as an edge source.  Its checkpointing exists in the
-// history for a reason (restoring it as zero while a slot was still asserting
-// made both edges compute from a lie), and reintroducing the mask without
-// that fix reintroduces the bug.  The chipset owns the OR.
-void nubus_assert_irq(nubus_card_t *card) {
-    if (!card || !card->bus)
-        return;
-    nubus_route_slot_irq(card->bus->cfg, card->slot, /*active*/ true);
-}
-
-void nubus_deassert_irq(nubus_card_t *card) {
-    if (!card || !card->bus)
-        return;
-    nubus_route_slot_irq(card->bus->cfg, card->slot, /*active*/ false);
-}
-
-int nubus_seats(const nubus_bus_t *bus, slot_opts_t *out, int max) {
-    int n = 0;
-    for (int i = 1; bus && i < NUBUS_MAX_SLOTS && n < max; i++)
-        if (bus->seated[i].slot == i)
-            out[n++] = bus->seated[i];
     return n;
 }
 
-bool nubus_card_rom(const nubus_bus_t *bus, int slot, const uint8_t **data, size_t *size, const char **path) {
-    const nubus_card_t *card = (bus && slot > 0 && slot < NUBUS_MAX_SLOTS) ? bus->cards[slot] : NULL;
-    if (!card || !card->rom_chip || !card->rom_chip_size)
-        return false; // no card, or a generated ROM the build makes again
-    *data = card->rom_chip;
-    *size = card->rom_chip_size;
-    *path = card->rom_path;
-    return true;
+// The slot card the machine has in `slot`, or NULL.
+nubus_card_t *nubus_slot_card(config_t *cfg, int slot) {
+    card_slot_t *s = card_slot_find(cfg, slot);
+    return s && cfg->machine && nubus_slot_decl_find(cfg->machine->nubus_slots, slot) ? s->card : NULL;
+}
+
+void nubus_region_host(nubus_regions_t *rs, const char *name, uint8_t *host, uint32_t addr, uint32_t size,
+                       bool writable) {
+    nubus_region_host_mirrored(rs, name, host, addr, size, size, writable);
+}
+
+void nubus_region_host_mirrored(nubus_regions_t *rs, const char *name, uint8_t *host, uint32_t addr, uint32_t size,
+                                uint32_t period, bool writable) {
+    if (rs->n < NUBUS_REGIONS_MAX)
+        rs->r[rs->n++] = (nubus_region_t){.kind = NUBUS_REGION_HOST,
+                                          .name = name,
+                                          .addr = addr,
+                                          .size = size,
+                                          .period = period,
+                                          .host = host,
+                                          .writable = writable};
+}
+
+void nubus_region_alias(nubus_regions_t *rs, uint32_t addr, uint32_t original) {
+    if (rs->n < NUBUS_REGIONS_MAX)
+        rs->r[rs->n++] = (nubus_region_t){.kind = NUBUS_REGION_ALIAS, .addr = addr, .original = original};
+}
+
+void nubus_region_device(nubus_regions_t *rs, uint32_t addr, uint32_t size, const char *name,
+                         const memory_interface_t *iface, void *ctx) {
+    if (rs->n < NUBUS_REGIONS_MAX)
+        rs->r[rs->n++] = (nubus_region_t){
+            .kind = NUBUS_REGION_DEVICE, .name = name, .addr = addr, .size = size, .iface = iface, .ctx = ctx};
+}
+
+// === Slot space: the holder's claims ========================================
+//
+// The object that holds the slots decodes their space: one level-1 claim per
+// slot it declares (a socket or a built-in) over the slot's standard space
+// ($Fs000000, 16 MB) and one over its super slot space ($s0000000, 256 MB).
+// A page resolves through the slot to the card seated there, by the regions
+// the card declares; a page no region covers, or a slot with no card, is
+// declined, so the level beneath answers -- a bridge's empty-slot window
+// (level 0), else nothing, which the board's bus-error window turns into a
+// fault or the bus floats.
+//
+// Where the card's regions overlap, the order is the one the map always had:
+// host memory (VRAM, a declaration ROM) over a register window, a register
+// window over a mirror (the 8*24 GC's command block inside its frame-buffer
+// mirror), and among host memory and mirrors the later declaration.
+
+struct nubus_decode {
+    config_t *cfg;
+    bool mode24; // the board has the Mode-24 slot window (nubus_decode_mode24)
+    uint32_t mode24_ram_top; // its floor: installed low RAM wins below it
+    struct {
+        bool known; // regions read
+        nubus_regions_t rs;
+    } slot[NUBUS_MAX_SLOTS];
+};
+
+// The regions of the card in `slot`, read once (a card's regions are fixed
+// for its life); NULL for an empty slot
+static const nubus_regions_t *decode_regions(nubus_decode_t *d, int slot) {
+    if (slot <= 0 || slot >= NUBUS_MAX_SLOTS)
+        return NULL;
+    if (!d->slot[slot].known) {
+        nubus_card_t *card = nubus_slot_card(d->cfg, slot);
+        d->slot[slot].rs.n = 0;
+        if (card && card->ops && card->ops->regions) {
+            card->ops->regions(card, &d->slot[slot].rs);
+            GS_ASSERTF(d->slot[slot].rs.n < NUBUS_REGIONS_MAX, "slot $%X: more regions than nubus_regions_t holds",
+                       slot);
+        }
+        d->slot[slot].known = true;
+    }
+    return d->slot[slot].rs.n ? &d->slot[slot].rs : NULL;
+}
+
+// Whether region `r` (or, for a mirror, the region it shows) covers page
+// address `a`; *off is `a`'s offset into the host bytes for host memory
+static const nubus_region_t *region_at(const nubus_regions_t *rs, const nubus_region_t *r, uint32_t a, uint32_t *off) {
+    if (r->kind == NUBUS_REGION_ALIAS) {
+        for (int i = 0; i < rs->n; i++) {
+            const nubus_region_t *o = &rs->r[i];
+            if (o->kind == NUBUS_REGION_HOST && o->addr == r->original) {
+                if (a < r->addr || a - r->addr >= o->size)
+                    return NULL;
+                *off = a - r->addr;
+                return o;
+            }
+        }
+        return NULL; // a mirror of nothing
+    }
+    // A region claims every page it touches (a register block smaller than a
+    // page answers its whole page)
+    uint32_t first = r->addr & ~(uint32_t)MEM_PAGE_MASK;
+    if (a < first || a > r->addr + (r->size - 1))
+        return NULL;
+    *off = a - r->addr;
+    if (r->kind == NUBUS_REGION_HOST)
+        *off %= r->period ? r->period : r->size;
+    return r;
+}
+
+// Page `a` of a slot whose card declares `rs`
+static void decode_resolve_card(const nubus_regions_t *rs, uint32_t a, decode_side_t *rd, decode_side_t *wr) {
+    const nubus_region_t *host = NULL, *dev = NULL;
+    uint32_t host_off = 0;
+    bool any_dev = false;
+    for (int i = 0; i < rs->n; i++) {
+        uint32_t off;
+        const nubus_region_t *r = &rs->r[i];
+        if (r->kind == NUBUS_REGION_DEVICE && region_at(rs, r, a, &off)) {
+            dev = r;
+            any_dev = true;
+        }
+    }
+    for (int i = 0; i < rs->n; i++) {
+        uint32_t off;
+        const nubus_region_t *r = &rs->r[i];
+        if (r->kind == NUBUS_REGION_DEVICE || (r->kind == NUBUS_REGION_ALIAS && any_dev))
+            continue; // a mirror never shadows a register window
+        const nubus_region_t *h = region_at(rs, r, a, &off);
+        if (h) {
+            host = h;
+            host_off = off;
+        }
+    }
+    if (host) {
+        *rd = (decode_side_t){.kind = DECODE_HOST, .host = host->host + host_off};
+        *wr = host->writable ? *rd : (decode_side_t){.kind = DECODE_EMPTY};
+    } else if (dev) {
+        *rd = *wr =
+            (decode_side_t){.kind = DECODE_DEVICE, .dev = dev->iface, .dev_context = dev->ctx, .base_addr = dev->addr};
+    }
+}
+
+// A page of standard or super slot space: through the slot to its card
+static void decode_resolve_slot(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    nubus_decode_t *d = owner;
+    uint32_t a = page << MEM_PAGE_SHIFT;
+    int slot = (a >> 28) == 0xFu ? (int)((a >> 24) & 0xFu) : (int)(a >> 28);
+    const nubus_regions_t *rs = decode_regions(d, slot);
+    if (rs)
+        decode_resolve_card(rs, a, rd, wr);
+}
+
+// The Mode-24 slot window: page $00sxxxxx shows the first megabyte of the
+// writable host memory the card in slot s declares in its standard space,
+// above the board's installed low RAM (which wins there)
+static void decode_resolve_mode24(void *owner, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    nubus_decode_t *d = owner;
+    uint32_t a = page << MEM_PAGE_SHIFT;
+    if (a < d->mode24_ram_top)
+        return;
+    int slot = (int)((a >> 20) & 0xFu);
+    uint32_t k = a & 0x000FFFFFu;
+    const nubus_regions_t *rs = decode_regions(d, slot);
+    const nubus_region_t *win = NULL;
+    for (int i = 0; rs && i < rs->n; i++) {
+        const nubus_region_t *r = &rs->r[i];
+        if (r->kind == NUBUS_REGION_HOST && r->writable && (r->addr >> 28) == 0xFu &&
+            (int)((r->addr >> 24) & 0xFu) == slot && k < r->size)
+            win = r;
+    }
+    if (win)
+        *rd = *wr = (decode_side_t){.kind = DECODE_HOST, .host = win->host + k};
+}
+
+void nubus_decode_mode24_resolve(nubus_decode_t *d, uint32_t page, decode_side_t *rd, decode_side_t *wr) {
+    if (d && d->mode24)
+        decode_resolve_mode24(d, page, rd, wr);
+}
+
+static const char *const s_std_names[NUBUS_MAX_SLOTS] = {
+    [0x9] = "NuBus slot $9", [0xA] = "NuBus slot $A", [0xB] = "NuBus slot $B",
+    [0xC] = "NuBus slot $C", [0xD] = "NuBus slot $D", [0xE] = "NuBus slot $E"};
+static const char *const s_super_names[NUBUS_MAX_SLOTS] = {
+    [0x9] = "NuBus super slot $9", [0xA] = "NuBus super slot $A", [0xB] = "NuBus super slot $B",
+    [0xC] = "NuBus super slot $C", [0xD] = "NuBus super slot $D", [0xE] = "NuBus super slot $E"};
+
+nubus_decode_t *nubus_decode_claim(config_t *cfg) {
+    nubus_decode_t *d = calloc(1, sizeof *d);
+    GS_ASSERTF(d != NULL, "out of memory for the slot decode");
+    d->cfg = cfg;
+    const nubus_slot_decl_t *slots = cfg->machine ? cfg->machine->nubus_slots : NULL;
+    for (const nubus_slot_decl_t *s = slots; s && s->slot; s++) {
+        if (s->kind != NUBUS_SLOT_SOCKET && s->kind != NUBUS_SLOT_BUILTIN)
+            continue; // no connector: nothing seats there
+        if (s->slot < 0x9 || s->slot > 0xE)
+            continue;
+        memory_claim(cfg->memory_map, &(decode_claim_t){.owner = d,
+                                                        .base = nubus_slot_base(s->slot),
+                                                        .size = 0x01000000u,
+                                                        .level = 1,
+                                                        .resolve = decode_resolve_slot,
+                                                        .name = s_std_names[s->slot]});
+        memory_claim(cfg->memory_map, &(decode_claim_t){.owner = d,
+                                                        .base = nubus_super_slot_base(s->slot),
+                                                        .size = 0x10000000u,
+                                                        .level = 1,
+                                                        .resolve = decode_resolve_slot,
+                                                        .name = s_super_names[s->slot]});
+    }
+    return d;
+}
+
+void nubus_decode_mode24(nubus_decode_t *d, uint32_t ram_top) {
+    if (!d)
+        return;
+    d->mode24 = true;
+    d->mode24_ram_top = ram_top;
+}
+
+void nubus_decode_claim_mode24(nubus_decode_t *d, uint32_t ram_top) {
+    if (!d)
+        return;
+    nubus_decode_mode24(d, ram_top);
+    memory_claim(d->cfg->memory_map, &(decode_claim_t){.owner = d,
+                                                       .base = NUBUS_MODE24_BASE,
+                                                       .size = NUBUS_MODE24_END - NUBUS_MODE24_BASE,
+                                                       .level = 2,
+                                                       .resolve = decode_resolve_mode24,
+                                                       .name = "Mode-24 slot window"});
+}
+
+void nubus_decode_free(nubus_decode_t *d) {
+    free(d);
+}
+
+void nubus_tick_vbl(config_t *cfg) {
+    for (int i = 0; i < NUBUS_MAX_SLOTS; i++) {
+        nubus_card_t *card = nubus_slot_card(cfg, i);
+        if (card && card->ops && card->ops->on_vbl)
+            card->ops->on_vbl(card, cfg);
+    }
+}
+
+// The NuBus /RESET line: every seated card to its power-on state, exactly as
+// the /RESET pin does in hardware.  Cards without a reset hook keep their
+// state (safe).
+void nubus_reset_cards(config_t *cfg) {
+    for (int i = 0; i < NUBUS_MAX_SLOTS; i++) {
+        nubus_card_t *card = nubus_slot_card(cfg, i);
+        if (card && card->ops && card->ops->reset)
+            card->ops->reset(card, cfg);
+    }
+}
+
+// === Slot interrupts ========================================================
+//
+// A card's /NMRQ is its slot's line (card_slots.h): the card drives it, and
+// the chipset that aggregates the slots -- VIA2 on GLUE and MCU, the RBV,
+// the OSS, the PSC, BART -- is its receiver, joined in the family's connect.
+// It also owns HOW the line reaches the CPU, including converting the slot
+// number into whatever its controller numbers sources by.
+//
+// No aggregate of which slots are asserting is kept here, deliberately.  It
+// used to be: a `slot_irq_mask` here computed an `umbrella_edge` passed down
+// to the chipset.  That was wrong, because only the chipset can see the
+// non-NuBus contributors to /SLOTIRQ -- the SE/30's built-in video, the MCU's
+// DAFB on PA6 and SONIC on PA0 -- so a bus-side OR was always a partial one.
+// Do not bring it back as an edge source: the chipset owns the OR.
+void nubus_assert_irq(nubus_card_t *card) {
+    if (!card)
+        return;
+    card_slot_drive_irq(card->cfg, card->slot, /*active*/ true);
+}
+
+void nubus_deassert_irq(nubus_card_t *card) {
+    if (!card)
+        return;
+    card_slot_drive_irq(card->cfg, card->slot, /*active*/ false);
 }

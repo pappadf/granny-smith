@@ -13,7 +13,7 @@
 #include "tnt.h"
 
 // The internal fast-SCSI (MESH) bus carries the boot disks; the
-// 53C94 carries the CD-ROM drive and the external chain (machine.scsi2).
+// 53C94 carries the CD-ROM drive and the external chain (gc.scsi[0]).
 
 static const tnt_board_desc_t pm8500_board = {
     TNT_MAC_BOARD_COMMON,
@@ -43,6 +43,7 @@ const hw_profile_t machine_pm8500 = {
     .cdrom_drive = &scsi_cd_drive_applecd_600i,
 
     .pci_slots = tnt_pci_slots_1bandit,
+    .pci_bus_places = tnt_pci_bus_places,
 
     .builtin_video = &tnt_builtin_video,
 

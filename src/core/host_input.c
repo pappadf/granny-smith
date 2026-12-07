@@ -5,12 +5,12 @@
 
 #include "host_input.h"
 
-#include "adb.h"
 #include "debug_mac.h"
 #include "host_keys.h"
 #include "log.h"
 #include "machine_profile.h"
 #include "object.h"
+#include "object_order.h"
 #include "scheduler.h"
 #include "system.h"
 #include "system_internal.h"
@@ -34,7 +34,7 @@ LOG_USE_CATEGORY_NAME("keyboard");
 // The default key-queue budget, in key-transition bytes: the ADB ring and the
 // Plus's M0110A queue are both 128 and a character costs two of them (four
 // when shifted), so a refused line is one that could not have survived the
-// ring's drop-oldest overflow anyway.  A substrate with a smaller queue says
+// ring's drop-oldest overflow anyway.  An input controller with a smaller queue says
 // so -- the Lisa's COPS FIFO is 32.
 #define KEY_QUEUE_BYTES_DEFAULT 96
 
@@ -44,8 +44,9 @@ LOG_USE_CATEGORY_NAME("keyboard");
 struct host_input {
     struct config *cfg;
     struct scheduler *sched;
+    sched_event_t ev_typed, ev_trace; // its event types (scheduler handles)
     int budget; // key-transition bytes this machine's queue holds
-    struct object *node; // machine.adb.keyboard
+    struct object *node; // machine.input; its children keyboard and mouse
 };
 
 // A keyboard.type() key transition coming due.  The payload is an ADB
@@ -69,11 +70,11 @@ static host_input_t *hi_from(struct object *self) {
 
 // Shared arg decode for press/down/up: a key NAME or an ADB raw keycode.
 // Both resolve to an ADB keycode here, once, because that is the model's
-// universal key identity -- see machine_profile.h's input_key.  Substrates
+// universal key identity -- see machine_profile.h's input_key.  Families
 // never see a name, and an integer means the same key on every machine.
 //
 // It used to render the integer back into "0x%02x" and hand the string down
-// for each substrate to re-parse, which is how `keyboard.press 0xC8` came to
+// for each machine to re-parse, which is how `keyboard.press 0xC8` came to
 // mean an ADB keycode on a Mac and a raw COPS wire byte on a Lisa.  The wire
 // form has its own method now (`keyboard.raw`).
 static int keyboard_arg_keycode(const value_t *arg) {
@@ -108,7 +109,7 @@ static value_t keyboard_method_press(struct object *self, const member_t *m, int
     if (code < 0)
         return val_err("keyboard.press: unknown key '%s'", as_written);
 
-    // Tap (down then up) through the machine substrate: Macs inject via the
+    // Tap (down then up) through the machine (system_input_key): Macs inject via the
     // keyboard / Toolbox path, the Lisa via its COPS — one uniform path.
     // A negative result here means this KEYBOARD has no
     // such key, which is a different thing from an unknown name: the Lisa has
@@ -214,7 +215,7 @@ static value_t keyboard_method_type(struct object *self, const member_t *m, int 
     // The first transition lands one spacing out, never "now": a zero delay
     // is not a schedulable event.
     uint64_t now = (uint64_t)scheduler_time_ns(hi->sched);
-    uint64_t pending = (uint64_t)scheduler_last_event_ns(hi->sched, &host_typed_key);
+    uint64_t pending = (uint64_t)scheduler_last_event_ns(hi->sched, hi->ev_typed);
     uint64_t at = (pending > now) ? pending + KEY_TYPE_SPACING : now + KEY_TYPE_SPACING;
 
     uint64_t typed = 0;
@@ -223,15 +224,15 @@ static value_t keyboard_method_type(struct object *self, const member_t *m, int 
         int code = host_keymap_ascii_to_adb(*p, &shift);
         // data: bit 0 = down, bits 7:1 = the ADB keycode
         if (shift) {
-            scheduler_new_cpu_event(hi->sched, &host_typed_key, hi, (KEY_SHIFT << 1) | 1u, 0, at - now);
+            scheduler_new_cpu_event(hi->sched, hi->ev_typed, (KEY_SHIFT << 1) | 1u, 0, at - now);
             at += KEY_TYPE_SPACING;
         }
-        scheduler_new_cpu_event(hi->sched, &host_typed_key, hi, ((uint64_t)code << 1) | 1u, 0, at - now);
+        scheduler_new_cpu_event(hi->sched, hi->ev_typed, ((uint64_t)code << 1) | 1u, 0, at - now);
         at += KEY_TYPE_SPACING;
-        scheduler_new_cpu_event(hi->sched, &host_typed_key, hi, (uint64_t)code << 1, 0, at - now);
+        scheduler_new_cpu_event(hi->sched, hi->ev_typed, (uint64_t)code << 1, 0, at - now);
         at += KEY_TYPE_SPACING;
         if (shift) {
-            scheduler_new_cpu_event(hi->sched, &host_typed_key, hi, KEY_SHIFT << 1, 0, at - now);
+            scheduler_new_cpu_event(hi->sched, hi->ev_typed, KEY_SHIFT << 1, 0, at - now);
             at += KEY_TYPE_SPACING;
         }
         typed++;
@@ -247,7 +248,7 @@ static DEF_GETTER(keyboard_attr_pending) {
     host_input_t *hi = hi_from(self);
     if (!hi || !hi->sched)
         return val_err("keyboard.pending: the machine has no keyboard");
-    return val_bool(has_event(hi->sched, &host_typed_key) || system_keyboard_input_pending());
+    return val_bool(has_event(hi->sched, hi->ev_typed) || system_keyboard_input_pending());
 }
 
 static const arg_decl_t keyboard_raw_args[] = {
@@ -301,6 +302,56 @@ static const class_desc_t keyboard_class = {
     .n_members = sizeof(keyboard_members) / sizeof(keyboard_members[0]),
 };
 
+// === The `machine.input` node ================================================
+//
+// It injects the host's keys and mouse movement into whatever carries them on
+// this machine, and groups the two as named children.  `keyboard.press` and
+// `mouse.move` route through the machine (system_input_*), so on a Mac Plus they
+// reach the VIA shift-register keyboard and the quadrature mouse, and on a
+// Lisa the COPS.  The emulated devices are elsewhere: an ADB bus under its
+// transceiver or companion, the Plus's under machine.board.
+//
+// What the node SHOWS is another matter: its label and doc are what a device
+// list prints, and a device list is read as what the machine contains.  So
+// they follow the machine: "ADB" only where there is an ADB bus, the
+// input controller's own name for its keyboard-and-mouse hardware where it gives one
+// (the Lisa's COPS), and the neutral default below everywhere else.
+#define INPUT_NODE_LABEL "Keyboard & Mouse"
+#define INPUT_NODE_DOC   "Keyboard and mouse: the host's input, injected into whatever carries them on this machine"
+
+// Typed keys are the guest's (saved); the debugger's mouse trace is not
+static const event_decl_t host_input_events[] = {
+    {"typed", true },
+    {"trace", false},
+    {NULL,    false}
+};
+
+const class_desc_t host_input_class = {
+    .events = host_input_events,
+    .name = "host_input",
+    .doc = INPUT_NODE_DOC,
+};
+
+// Build the node and its two children (the caller has set hi->cfg).
+static void input_nodes_new(host_input_t *hi) {
+    void *ctl = NULL;
+    const host_input_ops_t *ops = system_input_controller(&ctl);
+    const char *label = INPUT_NODE_LABEL, *doc = INPUT_NODE_DOC;
+    if (machine_find_role_node("adb", 0)) {
+        label = "ADB";
+        doc = "Apple Desktop Bus: keyboard and mouse";
+    } else if (ops && ops->label) {
+        label = ops->label;
+        doc = ops->doc ? ops->doc : doc;
+    }
+    hi->node = object_attach_new(machine_object(), &host_input_class, hi, "input", label, OBJ_ORDER_ADB);
+    if (!hi->node)
+        return;
+    object_set_doc(hi->node, doc);
+    object_attach_new(hi->node, &keyboard_class, hi, "keyboard", "Keyboard", 10);
+    host_mouse_attach(hi->node, hi);
+}
+
 // === Per-machine lifecycle ==================================================
 
 host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
@@ -312,7 +363,9 @@ host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
     hi->cfg = cfg;
     hi->sched = scheduler;
 
-    int declared = cfg->machine && cfg->machine->substrate ? cfg->machine->substrate->key_queue_bytes : 0;
+    void *ctl = NULL;
+    const host_input_ops_t *ops = system_input_controller(&ctl);
+    int declared = ops ? ops->key_queue_bytes : 0;
     hi->budget = declared > 0 ? declared : KEY_QUEUE_BYTES_DEFAULT;
 
     // Registered at construction, so a checkpoint taken with typing in flight
@@ -321,20 +374,20 @@ host_input_t *host_input_init(struct config *cfg, struct scheduler *scheduler) {
     // The mouse trace (debug_mac.c) is this machine's too, for the same
     // reason: a checkpoint with it running restores it.
     if (hi->sched) {
-        scheduler_new_event_type(hi->sched, "keyboard", hi, "typed", &host_typed_key);
-        scheduler_new_unsaved_event_type(hi->sched, "mouse", hi, "trace", &debug_mac_mouse_trace_tick);
+        hi->ev_typed = scheduler_new_event_type(hi->sched, hi, "typed", &host_typed_key);
+        hi->ev_trace = scheduler_new_unsaved_event_type(hi->sched, hi, "trace", &debug_mac_mouse_trace_tick);
     }
 
-    // instance_data is the host_input_t: this node is per machine, and that
-    // is what makes the scheduler source above legitimate.
-    hi->node = object_new(&keyboard_class, hi, "keyboard");
-    if (hi->node) {
-        object_set_label(hi->node, "Keyboard");
-        object_set_order(hi->node, 10);
-        object_attach(adb_bus_object(), hi->node);
-    }
-    LOG(2, "keyboard object ready (queue budget %d bytes)", hi->budget);
+    // instance_data is the host_input_t: these nodes are per machine, and
+    // that is what makes the scheduler source above legitimate (a saved
+    // event names it by the `input` node's path).
+    input_nodes_new(hi);
+    LOG(2, "input object ready (queue budget %d bytes)", hi->budget);
     return hi;
+}
+
+struct event_type *host_input_trace_event(host_input_t *hi) {
+    return hi ? hi->ev_trace : NULL;
 }
 
 void host_input_delete(host_input_t *hi) {

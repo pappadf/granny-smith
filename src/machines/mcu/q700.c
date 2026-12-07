@@ -12,7 +12,6 @@
 #include "machine_checkpoint.h"
 #include "mcu.h"
 
-#include "mac_host_io.h"
 #include "machine.h"
 #include "slot_tables.h"
 #include "system_internal.h"
@@ -52,43 +51,19 @@
 // through the /SLOTIRQ aggregate (A/UX level-3 remap not modeled).
 
 // ============================================================
-// Device construction (mcu_board_t.build_devices)
+// Board hooks (mcu_board_t)
 // ============================================================
 
-static int q700_build_devices(config_t *cfg, checkpoint_t *cp) {
-    const mcu_board_t *board = (const mcu_board_t *)cfg->machine->board;
-    const mcu_board_desc_t *desc = board->desc;
+// Model sense on VIA1 PA comes from the board descriptor ($C0: the ROM's
+// identify table matches PA & $56 == $40 for the Q700) plus the PA0
+// diagnostic strap, VIA1's parameters (mcu_children); the VIA1/VIA2 lines
+// idle high (Q700 VIA2 PA exposes D, E/PDS, video, Ethernet).
 
-    // The Q700 bit-bangs the classic RTC on VIA1.
-    rtc_set_via(cfg->rtc, cfg->via1);
-
-    // Model sense on VIA1 PA from the board descriptor ($C0: the ROM's
-    // identify table matches PA & $56 == $40 for the Q700) plus the PA0
-    // diagnostic strap; the VIA1/VIA2 lines idle (Q700 VIA2 PA exposes D,
-    // E/PDS, video, Ethernet).
-    quadra040_idle_lines(cfg, desc->via1_pa_model | 1u);
-
-    cfg->adb = adb_init(cfg->via1, cfg->scheduler);
-    machine_part_adb(cfg, cp, true);
-
-    quadra040_build_scsi0(cfg, cp, quadra040_scsi96_irq);
-
-    // SONIC Ethernet (~20 MHz part on the Q700), the EASC and the SWIM.
-    quadra040_build_sonic_asc_floppy(cfg, cp, quadra040_sonic_irq, quadra040_asc_irq);
-
-    if (mcu_build_dafb(cfg, cp) != 0)
-        return -1;
-
-    // Bus-side physical resolver for the 040 walker.
-    if (quadra040_build_bus_mmu(cfg) != 0)
-        return -1;
-
-    // Bind the I/O island + DAFB apertures + overlay, then arm the overlay.
-    mcu_io_bind(cfg);
-    mcu_memory_layout(cfg);
-
-    mcu_private_part(cfg, cp);
-    return 0;
+// The Q700 bit-bangs the classic RTC on VIA1, and its ADB transceiver hangs
+// off VIA1's shift register and PB4-5.
+static void q700_wire(mcu_board_state_t *b) {
+    machine_connect_rtc_via1(b->q.core.rtc, b->q.core.via1);
+    machine_connect_adb_via1(b->q.adb, b->q.core.via1);
 }
 
 // ============================================================
@@ -103,7 +78,7 @@ static const uint32_t q700_ram_options_kb[] = {4096, 8192, 20480, 36864, 69632, 
 // aligned with slot E (a PDS card precludes a NuBus card there — not modeled
 // as a constraint in v1).  The built-in DAFB video is pseudo-slot 9: its
 // declaration ROM lives in the system ROM and its apertures are mapped
-// directly by the substrate, so it is not a card on this bus.
+// directly by the family, so it is not a card on this bus.
 static const nubus_slot_decl_t q700_nubus_slots[] = {
     {.slot = 0xD, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot D", .fill_order = 1},
     {.slot = 0xE, .kind = NUBUS_SLOT_SOCKET, .label = "NuBus slot E", .fill_order = 2},
@@ -122,10 +97,9 @@ static const mcu_board_desc_t q700_board_desc = {
 
 static const mcu_board_t q700_board = {
     .desc = &q700_board_desc,
-    .via1_output = quadra040_via1_output,
-    .via1_shift_out = NULL, // ADB reads SR itself (BUG-004, glue.h)
-    .via2_output = quadra040_via2_output,
-    .build_devices = q700_build_devices,
+    .via1_pa = quadra040_via1_pa, // VIA1's SR: ADB reads it itself (BUG-004, glue.h)
+    .via1_pb = quadra040_via1_pb,
+    .wire = q700_wire,
 };
 
 const hw_profile_t machine_q700 = {
@@ -143,7 +117,7 @@ const hw_profile_t machine_q700 = {
 
     .ram_options = q700_ram_options_kb,
     .floppy_slots = mac_floppy_slots_1hd,
-    .storage = mac_storage_scsi_hd_bay,
+    .storage = mac_storage_scsi0_hd_bay,
     .default_storage = mac_default_storage_hd0_cd3,
     .appletalk = true,
     .builtin_video = &mcu_builtin_video_q700,
@@ -152,6 +126,6 @@ const hw_profile_t machine_q700 = {
     .nubus_slots = q700_nubus_slots,
 
     .pram = &pram_defaults_iifx,
-    .substrate = &mcu_substrate,
+    .family = &mcu_family,
     .board = &q700_board,
 };

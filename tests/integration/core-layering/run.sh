@@ -73,23 +73,63 @@ echo "core-layering: OK — no path fabrication in the ROM/vROM loader areas"
 # The build engine (machine_build.h) adds a kind of consumer: a family's
 # children() names the class of each object it emits, so a device's class is
 # imported by every family that builds one (adb_transceiver_class through
-# via_class below).
+# via_class below), and a dry run (machine_describe) names the nodes a
+# construct or the machine makes itself (host_input_class, scsi_device_class).
 ALLOWED_EXTERNAL_CLASSES="
 adb_transceiver_class
+atalk_link_class
+av_dsp_class
+av_new_age_class
+av_psc_class
+av_videoin_class
+cuda_object_class
+dbdma_class
 display_fb_class
+egret_object_class
 find_class
+gos_ata_class
+gos_bmac_class
+gos_grackle_class
+gos_heathrow_class
+host_input_class
+i2c_bus_class
 image_class
+iop_scc_class
+iop_swim_class
+iosb_class
 irq_router_class
+iw_printer_class
 keyboard_object_class
+lisa_mmu_class
+mace_class
 memory_class
+mesh_class
 mouse_object_class
+ncr53c96_class
+nubus_class
+nvram8k_class
+oss_class
+pdm_amic_class
+pdm_bart_class
+pdm_hmc_class
+pdm_swim3_class
+pdm_video_class
+rbv_class
 rtc_class
 scc_class
 scheduler_class
+scsi_bus_class
 scsi_class
+scsi_device_class
 shell_alias_class
-shell_command_class
 shell_class
+shell_command_class
+tnt_fdc_class
+tnt_gbus_class
+tnt_gc_class
+tnt_hammerhead_class
+tnt_lcd_class
+tnt_platinum_class
 via_class
 "
 

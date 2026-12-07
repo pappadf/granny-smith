@@ -16,15 +16,17 @@
 #include "mcu.h"
 #include "nubus.h" // nubus_slot_decl_t, for the shared socket table below
 
-// VIA1 hooks (the Caboose handshake on PB + SR); VIA2 is quadra040_via2_output.
-void q900_via1_output(void *context, uint8_t port, uint8_t output);
-void q900_via1_shift_out(void *context, uint8_t byte);
+// SCC chip INT (ORs with the SCC IOP host INT onto the level-4 source); its
+// context is the board.
+void q900_scc_irq(void *board, bool active);
 
-// SCC chip INT (ORs with the SCC IOP host INT onto the level-4 source).
-void q900_scc_irq(void *context, bool active);
+// The internal 53C96's INT (wire-ORs with the external one onto VIA2 CB2);
+// its context is the board.
+void q900_scsi96_irq(void *board, bool active);
 
-// The full tower device build (Caboose, IOPs, dual 53C96, DAFB, SONIC, …).
-int q900_build_devices(config_t *cfg, checkpoint_t *cp);
+// The tower's own connections (mcu_board_t.wire): the external 53C96,
+// Caboose, the IOPs.
+void q900_wire(mcu_board_state_t *st);
 
 // The tower's five NuBus '90 sockets $A-$E (q900.c).  Keeps the q900_ prefix
 // this header already uses for every shared tower fact; it is the Q950's

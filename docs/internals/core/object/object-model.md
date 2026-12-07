@@ -138,18 +138,19 @@ table. Each `member_t` is one of three kinds:
   cannot own a scheduler source, because the scheduler does not outlive the
   machine. `machine.input.keyboard` was a facade for that reason and its
   `type()` could only reach a machine that had an `adb_t` to borrow a
-  source from; it is per-machine now (`host_input.c`). A container with no
-  state of its own — `machine.adb` — can stay a singleton.
+  source from; it is per-machine now (`host_input.c`), and so is the whole
+  `machine.input` node with its `keyboard` and `mouse`: the data of all three
+  is the machine's `host_input_t`, which owns the typing queue.
 
-  `machine.adb` is also the one node whose **path and label part ways by
+  `machine.input` is also the one node whose **path and label part ways by
   machine**. The path is the machine-independent spelling of "the keyboard
-  and the mouse" and is `adb` on every model; a Plus and a Lisa have no ADB
-  bus, and a device list is read as what the machine contains. So the swap
-  step labels the node for the active machine (`adb_bus_describe`): "ADB"
-  where there is an ADB transceiver (`cfg->adb`), the substrate's
-  `input_label` where it gives one (the Lisa's "COPS"), and "Keyboard &
-  Mouse" otherwise — a Plus, or no machine at all. Its doc follows the same
-  rule.
+  and the mouse" and is `input` on every model; a Plus and a Lisa have no ADB
+  bus, and a device list is read as what the machine contains. So the node
+  is labelled when it is built (`host_input_init`): "ADB" where there is an
+  ADB bus (role `adb`), the input controller's label where the machine has
+  one (role `input_controller`, `host_input_ops_t.label`: the Lisa's
+  "COPS"), and "Keyboard & Mouse" otherwise — a Plus. Its doc follows
+  the same rule. With no machine there is no `machine.input`.
 - **`MK_METHOD`** — a callable taking declared `arg_decl_t` parameters
   and returning a `value_t`. Each parameter declares its kind,
   optional `width`, optional `enum_values`, optional `default_value`
@@ -206,8 +207,9 @@ or `<parent>["<key>"]` — as `meta.path` and the bridge report it. The
 resolver adopts any callback-backed child that was not registered the first
 time it hands one out (`object_entry_at`, `object_entry_by_key`,
 `object_named_child`), so a missed registration costs nothing but the path
-before first use. Reference children (`child.reference`, e.g.
-`screen.source`) get no logical parent.
+before first use. A reference to another object is not a child at all but
+an attribute's value (`machine.screen.source`): it prints as the object's
+own path, and no path continues through it.
 
 A module whose entries are objects of their own keeps them in an **entry
 cache**, `object_cache_t`: entries made on first use by index
@@ -225,21 +227,24 @@ weights named in `src/core/object/object_order.h`), fall in three domains:
 | Order | Node | Domain | Holds |
 |---|---|---|---|
 | 0 | `machine` | machine | the emulated computer that exists now |
-| 10 | `scheduler` | emulator | running the machine; its `mode` / `speed` / `min_speed` / `max_speed` are the host's pacing, reached through the machine (`mode` is the enum `paced` / `accelerated` / `turbo`) |
 | 20 | `checkpoint` | emulator | save / load / snapshot |
 | 21 | `pacing` | emulator | the host's pacing setting (`mode`, `speed`, `min_speed`, `max_speed`), there with or without a machine; advanced |
 | 22 | `predecode` | emulator | the predecoded executors' switch (`enabled`), tuning (`elide`, `pool_cap`, the thrash rule), counters and `hist` ([predecode.md](../cpu/predecode.md)); advanced |
 | 23 | `jit` | emulator | the PowerPC translation tier's switch (`enabled`), tuning, counters and `trace` ([ppc_jit.md](../cpu/ppc/ppc_jit.md)); `available` is 0 in native builds; advanced |
 | 24 | `recorder` | emulator | the screen and sound to a lossless `.mkv` on the guest's clock: `start`, `stop`, `rate`, `audio`, … ([record.md](../record/record.md)) |
-| 30 | `files` | emulator | host files and disk images (`ls`, `cp`, `create`, …, `download`), `files.images[n]` (the machine's configured images), `files.mounts[n]` (the image-VFS auto-mount cache, indexed by a never-reused mount serial; `find(path)`, `[n].unmount()`), `files.archive` |
-| 40 | `debug` | emulator | breakpoints, logpoints, watchpoints, `machine.debug.find` (memory search), `machine.debug.mac` |
+| 30 | `files` | emulator | host files and disk images (`ls`, `cp`, `create`, …, `download`), `files.mounts[n]` (the image-VFS auto-mount cache, indexed by a never-reused mount serial; `find(path)`, `[n].unmount()`), `files.archive` |
 | 50 | `log` | emulator | `log.set(cat, level=, …)`, `log.levels`, `log.category["<cat>"]` with `level` / `stdout` / `file` / `ts` / `pc` |
 | 60 | `shell` | emulator | `run`, `eval`, `expand`, `script_run`, `vars`, `keywords`, `shell.alias` |
 | 70 | `catalog` | emulator | what the emulator can build or fit: `models`, `profile(model)`, `nubus_cards`, `pci_cards`, `vroms`, `proms` |
 | 100 | `appletalk` | network | the simulated network |
 
 Each root child carries its **domain** (`object_set_domain`: machine,
-emulator or network), which draws the dividers at the tree's top.
+emulator or network), which draws the dividers at the tree's top.  The
+scheduler (`machine.scheduler`: running the machine; its `mode` / `speed` /
+`min_speed` / `max_speed` are the host's pacing, reached through the
+machine) and the debugger (`machine.debug`: breakpoints, logpoints,
+watchpoints, `find`, `mac`) are the machine's, so the root has neither, and
+the host's keyboard and mouse are `machine.input`.
 
 ### Metadata: docs and types
 
@@ -333,12 +338,23 @@ find role=scsi_device root=machine.board  only under that subtree
 `find` (a root method; `find{role = "scsi_bus"}` in Lua) answers object
 references in depth-first tree order.  A class may carry one **role** tag
 (`class_desc_t.role`; read as `<node>.meta.roles`): `floppy_controller`,
-`floppy_drive`, `scsi_controller`, `scsi_bus`, `scsi_device`,
+`floppy_fdc`, `floppy_drive`, `scsi_controller`, `scsi_bus`, `scsi_device`,
 `ata_controller`, `ata_device`, `disk`, `image`, `display`, `sound`,
-`ethernet`, `serial`, `via`, `rtc`, `interrupt_router`, `adb`, `nubus_slot`,
-`pci_slot`, `printer`.  The web page finds its floppy drives this way, and
-the test library's `M.role(r)` (`tests/integration/lib/mac.lua`) is the first
-object with a role.
+`ethernet`, `serial`, `via`, `rtc`, `interrupt_router`, `adb`, `keyboard`,
+`mouse`, `nubus_slot`, `pci_slot`, `printer`, `appletalk`, `video_in`,
+`audio_in` (grep `.role =` for the current set).  The web page finds its
+floppy drives this way, and the test library's `M.role(r)`
+(`tests/integration/lib/mac.lua`) is the first object with a role.  C code
+does the same: `machine_find_role(role, n)` returns the data of the `n`th
+object with that role in the same order (`machine_find_role_node` its
+node), skipping internal nodes.
+
+Every family builds the same core under `machine` before its own chips:
+`memory`, `scheduler` and `cpu` (with its `mmu` where the CPU has one); the
+boards built on `m68k_board_core_children` then add `interrupt_router`,
+`rtc`, `serial`, `via1` / `via2`, `appletalk` and `printer`
+(`machine_serial_children`).  Most families put the board's own decode and
+chips under `machine.board`; the bays are wherever their bus is.
 
 ## Path forms
 
@@ -673,28 +689,29 @@ Objects in the tree fall into two camps:
   `*_init` (or `*_class_register`) function and stay attached for the
   process lifetime. Their methods consult the active machine where
   needed but do not hold per-machine state on the object node itself.
-- **Cfg-scoped subsystems.** CPU, memory, scheduler, peripherals
-  (scc / rtc / via / scsi / floppy / sound / appletalk), and the per-
-  entry debug objects (breakpoints / logpoints / watchpoints) are attached when a
-  machine is created (`system_create` → the build engine, below) and
-  torn down when the machine is destroyed. The engine makes the node a
-  device's constructor claims (`object_claim`); its constructor is where
-  any built-in aliases the subsystem owns get registered.
+- **Machine objects.** Everything under `machine` — the CPU, memory,
+  scheduler, board, chips, buses, bays, cards — is built when a machine is
+  created (`system_create` → the build engine, below) and destroyed with
+  it. A few nodes are made by their owner rather than emitted (a bay's
+  `image` node, the indexed containers such as `scsi[n]`, `machine.input`,
+  the debugger); they are torn down with the machine too.
 
-The cfg-scoped install path (`root_install`) attaches the shell namespace,
-then runs every subsystem's **install hook**: a subsystem registers
-`root_register_install(install, uninstall)` once (storage from
-`files_init`, NuBus and PCI from their object build) and its install
-attaches its own nodes with `root_attach_stub` — `files.images`,
-the expansion slots (under their bridge, or `machine.nubus`) — so the object layer includes no
-subsystem header. It is idempotent for the
-same `cfg` and atomic across cfg changes.  `machine.boot` and
-`checkpoint.load` both validate, then destroy, then build: once everything
-that can be checked without a machine has been, `system_replace_begin`
-destroys the running machine (its tree goes with it), `system_create(new)`
-builds the new one, and `system_install(new)` runs `root_install(new)`.  A
-request that fails validation leaves the running machine's tree, label and
-state untouched; a build that fails after the destroy leaves no machine.
+The root is created once, with its class (the top-level methods), by
+`root_init` at `core_init` time, which also attaches the shell namespace.
+Everything a machine brings is in its own tree under `machine`, built and
+destroyed by the build engine; there are no per-machine install hooks.
+
+**One machine at a time.** `machine.boot` and `checkpoint.load` both
+validate, then destroy, then build: once everything that can be checked
+without a machine has been, `system_replace_begin` destroys the running
+machine (its tree goes with it), and `system_create(new)` builds the new one
+in place, as the running machine: there is no second machine, so nothing
+is built beside one, and the accessors that name the running machine
+(`system_scheduler`, `system_memory`, ...) name the one being built.
+`system_install(new)` then announces it (the label, the AppleTalk cable,
+`machine_booted`).  A request that fails validation leaves the running
+machine's tree, label and state untouched; a build that fails after the
+destroy leaves no machine (`machine_shut_down`).
 
 The result is that paths like `machine.cpu.pc` resolve as soon as a machine is
 booted and disappear cleanly when the machine is torn down, without
@@ -707,61 +724,203 @@ A machine is built one object at a time by the build engine
 
     build(parent, name, class, params):
         obj = new object of class, under parent
-        class.children(params, emit)    -- recurse
+        class.children(params, emit)    -- recurse: build each child
         class.construct(obj)            -- its own state
         class.connect(obj)              -- its descendants' wiring
 
 A class says how its objects are built in `class_desc_t.build`
-(`object_build_ops_t`) and how big their parameters are (`params_size`):
+(`object_build_ops_t`) and how big its parameter struct is
+(`params_size`); the engine keeps a copy of each object's parameters
+(`object_params`).  A class with no `build` (a view, a namespace, an object
+its owner makes) is not built by the engine.
+
+### Parameters and the description
+
+What an object is built as -- its **construction parameters** -- is its
+entry in the machine's **description** (`machine_desc_t`,
+`src/core/description.h`): a tree of (name, class, parameters) nested as
+the objects are, an entry found by the object's canonical path, its
+parameters a map of plain values.  The description is the one
+authoritative copy: a resolver produces it (from a boot document,
+`machine_config_resolve`, or from a checkpoint, `read_description`), the
+build reads it, a run-time attach or eject edits it, a checkpoint writes it
+([checkpointing.md](../checkpointing.md#the-description)).
+
+- **The root's parameters** are the machine's: the model, RAM, the ROM by
+  content id, the floppy count, the options, the startup device, the
+  built-in video port's strap, the slot table, the ejected media
+  (`machine_params.h`).  A family reads them through
+  `machine_build_params_t` (the description, and the typed reads every
+  family makes).  Where a parent cannot know a child's shape (a slot's
+  card) the child's parameters are carried in the parent's as a nested
+  value and passed through by `children()`.
+- **A described child** is one whose class and parameters only the
+  description knows: a bay's medium, the entry `<bay>.image`.  The engine
+  builds it from its entry once the bays exist, after the rest of the tree,
+  and the dry run lists it as the build makes it (`machine_describe` takes
+  the description).
+- **Parameters are attributes.**  An object's parameters read back as
+  read-only attributes of the object -- `machine.ram_kb`,
+  `machine.floppies`, `<bay>.image.source` -- where its class has no member
+  or child of that name (the path resolver's last resort,
+  `object_set_params_provider`), and all of them, shadowed or not, as
+  `<object>.meta.params`.  `machine.config` is the whole description.
+- **Field tables.**  A class whose parameters are a plain C struct
+  describes them once (`param_field_t`, `PARAM_FIELD`), and
+  `params_put` writes the struct into its entry and `params_match` compares them:
+  a slot's seat (`slot_opts_t`), a bay (`machine_storage_dev_t`), the
+  startup device, and every built object's parameters through its build
+  operations' table (`object_build_ops_t.fields`).
+- **Once built**, every object the build made is an entry with its class
+  and its parameters (`machine_build_describe`), so the description shows
+  the tree a restore of it will build; the restore's dry run checks each
+  entry against the parameters `children()` gives it (`params_match`).
 
 - `children(params, emit)` is **pure**: it names the objects an object has
-  for its parameters (`object_emit_child`, `object_emit_entry` for an
-  indexed collection's entry, `object_emit_with` for a class several devices
-  share, `object_emit_child_at` for one its family moves under a node of its
-  own).  It allocates nothing and reads no state.
+  for its parameters, in build order -- `object_emit_child`,
+  `object_emit_entry` for an entry of an indexed collection (`scsi[0]`,
+  `pci_bridge[1]`), `object_emit_with` / `object_emit_entry_with` for an
+  object of a class several devices share, built by the device's own
+  operations, and the `_at` forms for one that ends up under another node,
+  a `place` such as `board.amic` or `board.pci_bridge[0].gc`.  A placed
+  object is built at its place when that node exists already -- the family
+  emits it first -- else under its emitter, for the family to move
+  (`machine_node_move`); either way its emitter finds it by name.
+  `children` allocates nothing that outlives the call, reads no global and
+  does no I/O.  It is the only way the engine's objects come to exist.
 - `construct(self, params, cfg)` makes the object's state once its children
-  exist and returns it (NULL: the build fails).  It calls no other device;
-  the machine's infrastructure (memory map, scheduler, CPU) is `cfg`'s.
-  A device's constructor claims the node the engine made (`object_claim`),
-  so a device keeps its one constructor whether the engine or a family
-  builds it.
+  exist and returns it (NULL fails the build; `machine_build_fail` says
+  why).  It calls no other device; the machine's infrastructure (memory map,
+  scheduler, CPU) is reached through `cfg` (`machine_build_config()`).  A
+  device's constructor claims the node the engine made (`object_claim`),
+  so the same constructor serves a caller that builds the device alone.  A
+  construct may instead give the node other data (`object_set_data`), for a
+  block that spans the board.  What it returns is recorded before the
+  object's `connect` runs, and a parent reaches its children's state with
+  `machine_built_child` / `machine_built_state` / `machine_built_node`.
 - `connect(self, cfg)` joins the lines and ports among the object's
-  descendants: the only place connections are made.
-- `destroy(state, cfg)` frees what construct made, its node with it.
+  descendants whose lowest common ancestor it is: the only place
+  connections are made.  The shared recipes for common pairs (an RTC, an
+  ADB transceiver, a Cuda or an Egret on VIA1) are in
+  `src/machines/runtime/machine_checkpoint.h`.
+- `destroy(state, cfg)` frees what construct made and cancels the object's
+  own events.  A device's delete also frees the node it claimed; the engine
+  deletes every other node.
+- `made(params, emit)` (optional, pure like `children`) names the objects
+  a construct makes itself -- a SCSI bus and its `device[n]` bays, a
+  floppy controller's `drive[n]`, an ADB bus node -- so a dry run
+  (`machine_describe`) lists every object of the machine, the set a
+  checkpoint's index must equal.  The engine builds none of them.
+- **At run time** the same engine builds and destroys a child
+  (`machine_build_child`, `machine_destroy_child`): a bay's medium at an
+  insert and an eject, the one kind of object that comes and goes while a
+  machine runs.  The description entry is made first and the child built
+  from it, so `children()`'s rule -- an object exists because the
+  description says so -- holds while the machine runs.
+- `life` (optional) is the lifecycle of an object whose class several
+  devices share and so does not carry one: called with what the construct
+  returned.
 
-The root step runs a family's operations (`machine_substrate_t.build`) on
-the machine node with the machine's description (`machine_build_params_t`:
-the profile and the build options) as parameters; its construct's result
-is the family's state (`config_t.machine_context`).  A family emits the
-objects every board of its kind has (`m68k_board_core_children`,
-`ppc_core_children`, `quadra040_core_children`) and its own; its construct
-does what is still the board's (the decode, the chips the engine does not
-yet emit), its connect the wiring.  An object whose class saves a block is
-a checkpoint part keyed by its path as soon as it is built; a new
-machine's objects power on (`object_life_t.power_on`) once the whole
-machine is built and connected.  The objects are destroyed in the reverse
-of the order they were built, after the family's `teardown` (what its
-construct made beside the engine); `machine_teardown_config_devices`
-leaves what the engine built (`machine_build_owns`) to it.
+The order is one pass: an object's node is made, then its children are
+built (each with its own construct and connect), then its own construct,
+then its connect, once its whole subtree exists.  So no child's construct
+may reach its parent's state or a sibling; a sibling's wiring is their
+common ancestor's `connect`.  The engine records the objects in the order
+their nodes are made (a parent before its children).  The families emit the
+infrastructure first (`memory`, `scheduler`, `cpu`), so it exists for every
+later construct.  The scheduler comes before the CPU: the CPU's construct
+attaches the core to it (`scheduler_attach_cpu`) and registers the core's
+own event types there (the PowerPC decrementer, `ppc_bind_time`).
+
+**The root step.**  The `machine` node exists already.  A build runs the
+family's operations (`hw_profile_t.family`) on it with the machine's
+description as parameters (`machine_build_params_t`: the profile, the
+description, and the typed reads of its root entry), exactly as for any
+other object, except that a family root
+keeps no state: it has children and a connect, no construct and no
+destroy.  A family emits the objects every board of its kind has
+(`m68k_board_core_children`, `ppc_core_children`, `quadra040_children`) and
+its own chips; its board object keeps typed pointers to them (`m68k_core_t`,
+`ppc_core_t` and the family's own), and the root's connect first does the
+board's decode (memory claims, the I/O island tables), then the wiring.
+Once the engine reaches that step every object below the root is built and
+connected; among the wiring is each slot's interrupt line, which a card
+drives and the board or bridge that aggregates the slots receives
+(`card_slots_connect_irq`).  `config_t` holds the machine's infrastructure
+(memory map, CPU, scheduler, the 68k board's interrupt router) and its
+description (bays and ejected media included), and no device: core code finds
+a device by its role (`machine_find_role`, [above](#where-a-device-is-the-machines-tree-and-find)).
+
+**Teardown** (`machine_teardown_bracket` in `system.c`): the scheduler
+stops, the debugger goes, then `machine_build_destroy` runs every built
+object's `destroy` in the reverse of the order they were made -- children
+before their parent, the infrastructure last -- and deletes the remaining
+nodes.  What an object holds beside the engine (the V8 video's buffers, the
+IIfx FMC's inverted ROM image) is its own destroy's to free.
 
 Because `children` is pure, running it without building
 (`machine_describe`) lists exactly the objects a build makes, with their
-paths, classes and parameters.  Two things use that list:
+paths, classes, parameters and lifecycles.  Two things use that list:
 
 - **Validation before destroy.**  `checkpoint.load` checks, before it
   touches the running machine, that the checkpoint has a block for every
-  listed object whose class saves one, and that each is one the class can
-  read (`object_life_t.check`, a pure check of the block against the
-  object's parameters): `machine_validate`.
+  listed object that has one and none outside them, that each is one its
+  class can read (`object_life_t.check`, a pure check of the block against
+  the object's parameters, which may emit facts about it), and that every
+  invariant across blocks its classes list holds over those facts:
+  `machine_validate`.
 - **The consistency pass.**  A debug build checks after every build that
   the list is exactly what was built -- the same objects, in the same
   order, of the classes emitted, at the paths named -- so a `children` that
   is not pure, or a family that moves an object somewhere other than it
   declared, fails at once.
 
-The /RESET net is a lifecycle operation too: `object_life_t.reset` is
-what a chip's /RESET pin does to it, and a family's bus reset names its
-net (`machine_reset_net`).
+### What an object does over its life
+
+`class_desc_t.life` (`object_life_t`) holds what a machine's objects do once
+built; each operation takes the object's data, and a class leaves out what
+it does not have:
+
+| Operation | When it runs |
+|---|---|
+| `power_on(self)` | A new machine: once the whole machine is built and connected, over every built object in construction order (`machine_build`), never on a restore.  A power cycle (`machine.restart`): over the tree (`object_power_on_tree`).  It sets the object's volatile state -- what a power-up initialises and /RESET does not reach included (the Lisa MMU's START latch, the ASC's Power On Clear, Cuda's host handshake) --, writes only its own state and drives no line, so the order does not matter. |
+| `reset(self)` | The board's /RESET net: `object_reset_tree` over the machine's tree (`system_reset_devices`).  Each object on the net resets itself; a board object resets the decode state it holds (the ROM overlay) and the chips whose reset it fans out, a card its bus's RST#. |
+| `save(self, cp)` / `load(self, cp)` | The object's checkpoint block, keyed by its path: saved by a walk of the tree, loaded over the object as built once the whole machine exists ([checkpointing.md](../checkpointing.md)). |
+| `check(params, cp, path, facts)` | Pure: whether a saved block is one `load` can read, before anything is built.  It may emit named facts about the block (`check_fact_set`), keyed by an object's path. |
+| `invariants` | Conditions across blocks, each a pure function over every fact the checks of a restore emitted (a 53C8xx's pending start and the scheduler's queue): run once per restore, after the checks; a file that violates one is refused ([checkpointing.md](../checkpointing.md#check-the-block-before-anything-is-built)). |
+
+Every walk calls an object's build operations' life where they carry one
+(`object_build_ops_t.life`, a class several devices share, called with what
+its construct made), else its class's, called with its data
+(`machine_object_life`): the build's power-on, a power cycle's and a reset's
+walks over the tree, and the save and load of blocks.
+
+A class may also carry the operations core asks of an object in its role
+(`class_desc_t.role_ops`), found by the role (`machine_find_role_node`):
+a display controller's raster (`display_role_ops_t`: what `system_display`
+shows when no card has the monitor), a floppy controller's drives
+(`floppy_role_ops_t`: insert and present), a keyboard-and-mouse controller
+that takes the host's input itself (`host_input_ops_t`, role
+`input_controller`: the Lisa's COPS; on a Macintosh the keyboard and mouse
+are reached by their own roles).  The machine's frame tick is a connection:
+the scheduler fires its `frame` pulse (`scheduler_frame`) once per VBL
+frame-unit, and the family's connect wires it to the board, which turns it
+into the 60.15 Hz interrupt and its cards' VBLs.
+
+The CPU's `power_on` fetches nothing: it sets the saved `reset_pending`
+flag, and the reset -- the CPU half of a reset, the 68k's vector fetch from
+`$0`/`$4` included -- is taken when the CPU next runs (`cpu_run_sprint`,
+`ppc_if_run_sprint`), against the machine as power-on and the board's
+/RESET net left it.  So no `power_on` depends on another's (the vectors are
+ROM only once the overlay is armed), and a checkpoint taken before the first
+instruction resumes the same way.
+
+Non-volatile state is set by `construct` from the parameters, a load then
+replacing it: the parameter-memory records the configuration implies
+(`config_seed.h`) are the RTC's construction parameter
+(`rtc_params_t.seed`, computed by `mac_pram_seed` in the family's
+`children`), and an Open Firmware NVRAM's or the Lisa's are written by the
+construct of the chip that holds the store.
 
 ## Machine lifecycle
 
@@ -779,10 +938,10 @@ takes its place, so the core is as it was before the first boot.
 | Level | Operation | What it does | Entry point |
 |---|---|---|---|
 | 2 | `machine.reset` | **Warm reset** (the reset button): the board's /RESET net, then the CPU back to its reset vector. RAM is kept. | `machine_method_reset` → `system_machine_reset` (`src/core/system.c`) |
-| 3 | `machine.restart` | **Power cycle**: the same reset with the RAM cleared to the state a new machine's has, and the board's power-on-only state (`substrate->power_on`, and each NuBus card's `power_on`) back to its constructed values -- video VRAM included, so the old picture does not outlive the power. Nothing is torn down or rebuilt. | `machine_method_restart` → `system_machine_power_cycle` |
+| 3 | `machine.restart` | **Power cycle**: every object's `power_on` over the tree (`object_power_on_tree`: RAM cleared to the state a new machine's has, the ADB devices back at their defaults, the CPU's reset left pending, a board's power-on-only state, ...) and each expansion card's (`card_slots_power_cycle`) back to their constructed values -- video VRAM included, so the old picture does not outlive the power -- then the board's /RESET net; the CPU takes its reset when it next runs. Nothing is torn down or rebuilt. | `machine_method_restart` → `system_machine_power_cycle` |
 | -- | `machine.boot(...)` | **New machine from a document** ([Boot arguments](#boot-arguments)): validates the whole document and its ROM, destroys the old machine, builds the new one and installs it. | `machine_method_boot` → `machine_boot_apply` (`src/machines/machine.c`) |
-| -- | `checkpoint.load(path)` | Builds a new machine from a checkpoint: validates the file, its description, its ROM, the framing of every part and every image it names, then destroys the old machine and builds the saved one. | `system_checkpoint_load` (`src/core/system.c`) |
-| -- | `machine.shutdown` | **Shut down**: stops the machine and destroys it with nothing swapped in; no machine is left (`machine.created` false) until the next boot or load. Emits `machine_shut_down`. | `machine_method_shutdown` → `system_shut_down` (`src/core/system.c`; `tests/integration/machine-shutdown`) |
+| -- | `checkpoint.load(path)` | Builds a new machine from a checkpoint: validates the file, its description, its ROM, the framing of every part, every image it names and a block for every object the description builds, then destroys the old machine and builds the saved one. | `system_checkpoint_load` (`src/core/system.c`) |
+| -- | `machine.shutdown` | **Shut down**: stops the machine and destroys it with nothing in its place; no machine is left (`machine.created` false) until the next boot or load. Emits `machine_shut_down`. | `machine_method_shutdown` → `system_shut_down` (`src/core/system.c`; `tests/integration/machine-shutdown`) |
 
 Level 1 is the 68k `RESET` instruction: the /RESET net alone, with the CPU
 untouched (`system_reset_devices`). It has no verb -- it is an instruction
@@ -802,7 +961,7 @@ the level contract over every model in the registry.
 | Devices | New | **Kept** | **Kept** | New |
 | Model, RAM size, cards | From the document; each omitted field takes the model's default | Unchanged | Unchanged | From the checkpoint's description: the model, RAM size, each slot's seat and each card's ROM (its bytes in the checkpoint's files); a card's state is the block of its node |
 | ROM bytes | Read from the `rom=` file before the running machine is touched, and built into the new machine's ROM region at construction | Unchanged | Unchanged | From the checkpoint, by content or file reference |
-| RAM contents | Zeroed (fresh `calloc`) | **Cleared** to zero | **Kept** | Restored |
+| RAM contents | Cleared to zero by the memory's `power_on` (built uncleared) | **Cleared** to zero | **Kept** | Read into place (built uncleared, not cleared first) |
 | CPU registers | Reset | Reset vector, reset-state SR/VBR/CACR, MMU and TTx enables off | The same | Restored |
 | PRAM (RTC parameter RAM) | Family construction defaults (`rtc_init` → `pram_defaults_apply`; tables in `src/machines/runtime/pram_defaults.h`) | **Kept** | **Kept** | Restored |
 | NVRAM (`machine.nvram`: Grand Central on TNT/ANS, Heathrow on the beige G3) | Blank | **Kept** | **Kept** | From the checkpoint |
@@ -812,12 +971,12 @@ the level contract over every model in the registry.
 | ADB devices | New | Back at their default addresses (the bus loses power: `adb_power_on`) | Kept; the ROM's ADB SendReset resets them | Restored |
 | Host pacing (`pacing.mode`, `.speed`, `.min_speed`, `.max_speed`; also reached as `scheduler.*` while a machine runs) | Host state (the platform's run loop): untouched, and the new machine runs under it | Unchanged | Unchanged | Untouched: never in a checkpoint |
 | vROM/PROM offer registries | Process-global; survive | Survive | Survive | Survive |
-| A slot's ROM file (`vrom=`/`prom=`, a slot's `rom=`) | The document's, an argument of that slot's card; never written to the offer registries | Unchanged | Unchanged | From the card's part of the checkpoint, which carries the ROM's bytes (a checkpoint restores without the file) |
-| Each display device's monitor (the document's displays; `monitor=`, `video_sense=`) | The document's, an argument of the device: the built-in port's sense code, each card's monitor row and sense code in its slot entry | Unchanged | Unchanged | From the device's part of the checkpoint (a card's from the bus's slot table) |
-| Each NuBus card's declaration ROM: Apple's or its substitute | Decided as the bus seats the card | Unchanged | Unchanged | From the card's part of the checkpoint (Apple's bytes, or nothing for the substitute, which is regenerated) |
-| Object tree | Machine-scoped nodes rebuilt (`root_install`); process singletons (`machine`, `rom`, `vrom`, `prom`, `pacing`, `appletalk`) stay | Untouched | Untouched | Rebuilt |
+| A slot's ROM file (`vrom=`/`prom=`, a slot's `rom=`) | The document's, an argument of that slot's card; never written to the offer registries | Unchanged | Unchanged | From the checkpoint's description, which names the card's ROM by content; its bytes are in the checkpoint's files, so a checkpoint restores without the file |
+| Each display device's monitor (the document's displays; `monitor=`, `video_sense=`) | The document's, an argument of the device: the built-in port's sense code, each card's monitor row and sense code in its slot entry | Unchanged | Unchanged | From the checkpoint's description: the built-in port's sense and monitor, each slot's seat |
+| Each NuBus card's declaration ROM: Apple's or its substitute | Decided as the bus seats the card | Unchanged | Unchanged | From the checkpoint's description and files (Apple's bytes, or nothing for the substitute, which is regenerated) |
+| Object tree | Machine-scoped nodes rebuilt (the build engine); process singletons (`machine`, `rom`, `vrom`, `prom`, `pacing`, `appletalk`) stay | Untouched | Untouched | Rebuilt |
 | AppleTalk network (`appletalk.*`: the AFP server and its shares, the LaserWriter, the program-linking peer, their NBP names) | Host state: untouched, but for the LaserWriter, which restarts (a job in flight and what jobs made permanent go); the new machine plugs into it | Untouched | Untouched | As `machine.boot`: never in a checkpoint. Nor kept across a page reload: the web app saves none of it, and a reloaded page starts with only the default share |
-| The machine's AppleTalk connection (`cfg->atalk`: link state and counters, ATP transactions, its ASP / AFP / ADSP / PPC sessions, forks, Apple events) | New, with no sessions; the old machine's sessions closed | Kept | Kept | Its block restored (enabled flag, link counters, session and ATP transaction numbering), with no sessions: the guest sees a restarted server |
+| The machine's AppleTalk connection (`machine.appletalk`: link state and counters, ATP transactions, its ASP / AFP / ADSP / PPC sessions, forks, Apple events) | New, with no sessions; the old machine's sessions closed | Kept | Kept | Its block restored (enabled flag, link counters, session and ATP transaction numbering), with no sessions: the guest sees a restarted server |
 
 **`machine.boot` inherits nothing from the running machine.** The
 document is the whole specification. `model` and `rom` are required, and
@@ -849,14 +1008,15 @@ instructions executed, so the write lands before the ROM has looked at
 anything. There is no pre-boot form and no holder that survives into the
 next machine.
 
-**The /RESET net, and what a power cycle adds.** Each family binds one
-`substrate->bus_reset`: every device that board wires to /RESET. Levels 1
-and 2 both call it, and level 2 adds only the CPU half
-(`cpu_reset_to_vector_*`, `ppc_reset`). A power cycle runs one more,
-optional hook first, `substrate->power_on`, for state a power-up clears
-and /RESET does not reach: the Lisa MMU's START latch and descriptor RAM,
-the ASC's Power On Clear, the IIfx's OSS, IOPs and SCSI DMA, Cuda's host
-handshake. Two shared pieces belong to every board: the ADB bus loses
+**The /RESET net, and what a power cycle adds.** The net is the machine's
+tree: `system_reset_devices` runs every object's `reset`, each object on
+the net resetting itself and a board object the decode state it holds and
+the chips whose reset it fans out. Levels 1 and 2 both run it, and level 2
+adds only the CPU half (`cpu_reset_to_vector_*`, `ppc_reset`). A power
+cycle runs every object's `power_on` first, which also covers what a
+power-up clears and /RESET does not reach: the Lisa MMU's START latch and
+descriptor RAM, the ASC's Power On Clear, the IIfx's OSS, IOPs and SCSI
+DMA, Cuda's host handshake, the MEMC's video registers. Two shared pieces belong to every board: the ADB bus loses
 power with the machine (`adb_power_on`), and with VIA1 reset the RTC's
 `/CE` floats high, so the clock chip drops any half-done transfer
 (`rtc_deselect`).
@@ -868,10 +1028,12 @@ power with the machine (`adb_power_on`), and with VIA1 reset the RTC's
   `machine.reset` fetches the vectors through whatever map the OS left.
   What the hardware then does is the ROM's warm-start path and is not
   verified; `machine.restart` (power-on) is.
-- *A failed build.* `machine.boot` and `checkpoint.load` build the new
-  machine while the running one stays active; a build that fails is
-  discarded and the running machine is exactly as it was
-  (`tests/integration/checkpoint-failed-restore`).
+- *A failed build.* `machine.boot` and `checkpoint.load` check everything
+  they can before the running machine is destroyed, and a request rejected
+  there leaves it exactly as it was
+  (`tests/integration/checkpoint-failed-restore`).  A build that fails
+  after the destroy (the host out of memory, a file gone since the check)
+  leaves no machine (`machine_shut_down`).
 - Host-side state outside the construction configuration (volume,
   camera/microphone capture sources) is not part of a boot document. The frontend asserts it again (`app/web2/src/bus/boot.ts`,
   `reconcileUiWithMachine`). A restart keeps the machine, so the
@@ -923,24 +1085,30 @@ instead.
 one tree with every label written by the core
 (`src/machines/machine_config.c`): `options` (memory, AppleTalk, the
 Network Server's keyswitch and power supplies), `floppies` (each drive
-position and the drive types it takes, `none` where it may be empty),
-`storage` (each bus: its units with their position labels, reserved IDs,
-the buses it shares an ID space with, its bays, the device types it takes
-and whether the startup record can name a device on it), `slots` and the
+position, named by its drive's canonical `path` -- `machine.floppy.drive[0]`,
+`machine.board.grackle.heathrow.floppy.drive[0]` -- and the drive types it
+takes, `none` where it may be empty), `storage` (each bus, named by its
+canonical `path` -- `machine.scsi.bus`, `machine.scsi[1].bus`,
+`machine.board.grackle.heathrow.ata.channel[0]`; the Lisa's ProFile port,
+which has no bus object, by its one bay's, `machine.disk` -- with its units,
+each with its `bay` path and position labels, its reserved IDs, the paths
+of the buses it shares an ID space with, its bays, the device types it
+takes and whether the startup record can name a device on it), `slots` and the
 `cards` that fit them (with each card's ROM status, monitors, startup
 modes and options), `displays` (built-in video and its monitors) and the
 `monitors` catalogue (`src/core/peripherals/monitor_catalog.c`).
 `catalog.default_config(id)` is the model's default configuration as a
 document, which is also `catalog.profile(id).defaults`.
 
-The document mirrors the tree:
+The document mirrors the tree, and names every drive by its bay's
+canonical path -- there are no bus ids:
 
 ```json
 { "options":  { "memory": "8192", "appletalk": "active" },
-  "floppies": { "fd0": "hd", "fd1": "none" },
-  "storage":  [ { "bus": "scsi", "unit": 0, "type": "hd" },
-                { "bus": "scsi", "unit": 3, "type": "cd" } ],
-  "startup":  { "bus": "scsi", "unit": 0 },
+  "floppies": { "machine.floppy.drive[0]": "hd", "machine.floppy.drive[1]": "none" },
+  "storage":  [ { "bay": "machine.scsi.bus.device[0]", "type": "hd" },
+                { "bay": "machine.scsi.bus.device[3]", "type": "cd" } ],
+  "startup":  { "bay": "machine.scsi.bus.device[0]" },
   "cards":    [ { "slot": "nubus_c", "card": "mdc_8_24", "options": {} } ],
   "displays": { "builtin": { "monitor": "none" },
                 "nubus_c": { "monitor": "13in_rgb", "mode": "640x480x8" } } }
@@ -958,26 +1126,35 @@ absent key is the model's default, and within `options`, `floppies` and
 `displays` an absent member takes its default (an absent display device
 is unplugged when another one is connected).  `"storage": []` is a
 machine with no drives; `"startup": null` is "no default startup device"
-(the ROM searches).  A CD-ROM drive on a SCSI bus may name its drive
-`model` -- `{"bus": "scsi", "unit": 3, "type": "cd", "model": "applecd600i"}`
+(the ROM searches).  A document that names a device by a bus id and a
+unit (`{"bus": "scsi", "unit": 0, ...}`, the form before the bays had paths)
+is refused as such: `storage[]: unknown member 'bus'`.  A CD-ROM drive on a
+SCSI bus may name its drive
+`model` -- `{"bay": "machine.scsi.bus.device[3]", "type": "cd", "model": "applecd600i"}`
 -- one of the Apple drives `docs/internals/core/peripherals/scsi_cdrom.md`
 §1.1 lists; absent, it is the profile's (`hw_profile_t.cdrom_drive`).
 `startup` may also name a `partition`: the startup
 volume's partition number on that disk as attached (`files.identify`'s `volumes`),
 which a family whose firmware boots a partition seeds (the G3's Open
 Firmware `boot-device`, for an ATA disk); the others ignore it.  A `model` member must agree with `model=`.  Images
-are not configuration: they are attached after the boot to the device at a
-position (`machine.attach_media(bus, unit, type, path)`; `attach_hd(path,
-n)` and `attach_cdrom(path)` name the default configuration's Nth hard
-disk and its CD-ROM drive).  `machine.storage` lists the devices the
-running machine was built with -- `{bus, bus_label, unit, position, type,
-present, media, filename}` each, and `model` and `model_name` for a SCSI
-CD-ROM drive, kept with the machine and in its
-checkpoint -- which is what the web app's Images panel offers an image to.
-`media` is the device's bay as `attach_media` answers it (`{bus, id,
-label}`, what `machine.eject_media` takes) and `filename` the source path of
-the image in it (`""` when empty), so after a checkpoint restore the panel
-can tell which image is in which device (the substrate's `media_image`).
+are not configuration: they go after the boot into a bay.  Every device
+the configuration declares is a bay object, whether or not a medium is in
+it -- a floppy drive, a SCSI or ATA device, the Lisa's `machine.disk` --
+found by role (`find role=floppy_drive`, `scsi_device`, `ata_device`,
+`disk`) and named by its own path, with `label` (its name on its bus, "ID
+0 · Internal hard disk bay"), `position` (with the bus's, "Internal SCSI ·
+ID 0 · Internal hard disk bay"), `unit`, `type`, `present`, and a SCSI
+CD-ROM drive's `model` and `model_name`; its `insert(path)` and `eject()`
+change its medium, which is its `image` child.  This is what the web app's
+Images panel offers an image to, and after a checkpoint restore it reads
+`<bay>.image.source` to tell which image is in which bay.
+`machine.attach_hd(path, n)` and `machine.attach_cdrom(path)` are shorthand
+for the default configuration's Nth hard disk and its CD-ROM drive, and
+answer the bay (an object reference); a bus's `attach_hd(path, id)` /
+`attach_cdrom(path, id)` put a device at any ID, and add its bay to the
+machine's description: the bay stays, empty, when the medium is ejected,
+and a checkpoint rebuilds it.  A bay's `type` is `hd` or `cd` (a floppy
+drive's is `floppy`), what the description says it takes.
 
 The whole document is validated before anything is built, and a
 rejection names the node at fault: an option value the model does not
@@ -999,22 +1176,26 @@ than its 2 KB partition holds -- each set on a factory store to find out
 (V10).  `tests/integration/machine-config-validation` pins one case per
 rule.
 
-The document is a construction input only.  The **seeding step**
-(`machine_substrate_t.seed`, `src/machines/runtime/config_seed.h`) writes
-the parameter-memory records that follow from it -- AppleTalk's on/off
+The document is a construction input only.  The parameter-memory records
+that follow from it (`src/machines/runtime/config_seed.h`) are
+construction parameters of the store that holds them -- AppleTalk's on/off
 state in SysParam (with the rest of SysParam as the machine's own ROM
 initialises it, `pram_defaults_t.sysparam`) and the default startup
 device, then on the Open Firmware Macs the document's `nvram` variables
-(`of_nvram_setenv_packed`) -- once, when a new machine is built; never on
-a restore, a reset or a power cycle, after which the store is the guest's.
+(`of_nvram_setenv_packed`) -- set by the store's construct; a restore's
+load replaces them, and a reset or a power cycle never sees them, after
+which the store is the guest's.
 
 A running machine keeps no record of the document it was built from: each
 fact is read from the object that holds it -- `machine.id`, `machine.ram`,
 `machine.rom.path` / `.id`, each NuBus card's `id` and its
 `declrom.path` / `.crc` (the declaration ROM the card resolved), each PCI
-card's `id` (`find role=nubus_slot` / `role=pci_slot` lists the slots).  A checkpoint carries each fact in the part
-of the object it belongs to, and `checkpoint.load` builds from those parts
-(`src/core/machine_parts.h`; [checkpointing.md](../checkpointing.md)).
+card's `id` (`find role=nubus_slot` / `role=pci_slot` lists the slots).  The
+machine's description (`cfg->desc`, [above](#parameters-and-the-description))
+is what it was built with and what it has become since -- every object's
+parameters, the bays and their media, the ejected media: `machine.config`
+shows it, a checkpoint writes it, and `checkpoint.load` builds from it before
+each object loads its own block ([checkpointing.md](../checkpointing.md)).
 
 **Headless command line.** The CLI arguments fill the same document and
 call `machine_boot_apply` directly (`src/platform/headless/headless_main.c:1343-1350`):
@@ -1057,12 +1238,13 @@ singleton or cfg-scoped:
    checks — value ranges that depend on runtime state ("HD already
    attached at id %d", "frequency must be a power of two") — and
    discrimination on `VK_ANY` / `VK_NONE`-kind slots.
-3. **Attach the object** at the right lifecycle point — for cfg-scoped
-   classes, do it inside the existing `*_init` (next to the
-   `cfg->foo = foo_init(...)` call), or register a root install hook
-   (`root_register_install`) when the node belongs under a root stub;
-   for process-singletons, add a small `foo_class_register` and call it
-   from `core_init`. A collection is a `collection_desc_t` plus, when
+3. **Attach the object** at the right lifecycle point — for a machine
+   object, give the class build operations (`object_build_ops_t`:
+   `construct`, and `children` / `connect` / `destroy` as needed, with a
+   `params_size`), a lifecycle (`object_life_t`) if it has state to save,
+   power on or reset, and emit it from its parent's `children`
+   ([Building a machine](#building-a-machine)); for process-singletons, add
+   a small `foo_class_register` and call it from `core_init`. A collection is a `collection_desc_t` plus, when
    its entries are objects of their own, an `object_cache_t`.
 4. **Register any built-in aliases** the class wants to expose
    (`alias_register_builtin`); idempotent, so safe under repeated

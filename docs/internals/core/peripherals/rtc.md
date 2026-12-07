@@ -67,7 +67,7 @@ hardware's own reason, because nothing destroys the chip. What a reset does
 reach is the **serial interface**: when VIA1 is reset it stops driving
 port B, the RTC's `/CE` line floats to its pull-up, and the chip abandons
 any transfer the guest left half-done. `rtc_deselect` models that edge
-(`system_reset_common_devices` calls it right after `via_reset`): the
+(the /RESET walk, `object_reset_tree`, reaches it after `via_reset`): the
 command and shift state go back to waiting for a command byte, the data
 line is released, and the chip's idea of the clock line goes back to low.
 That last part matters — `rtc_input` acts only on a rising clock edge, so a

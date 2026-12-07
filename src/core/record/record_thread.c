@@ -127,10 +127,6 @@ void rec_coder_stats(const rec_coder_t *c, rec_stats_t *out) {
     out->err = __atomic_load_n(&c->st.err, __ATOMIC_ACQUIRE);
 }
 
-const char *rec_coder_message(const rec_coder_t *c) {
-    return c->msg;
-}
-
 // ============================================================================
 // Coder: audio
 // ============================================================================
@@ -822,10 +818,6 @@ void rec_worker_sync(rec_worker_t *w) {
 
 void rec_worker_stats(rec_worker_t *w, rec_stats_t *out) {
     rec_coder_stats(w->coder, out);
-}
-
-const char *rec_worker_message(rec_worker_t *w) {
-    return rec_coder_message(w->coder);
 }
 
 void rec_worker_free(rec_worker_t *w, rec_stats_t *final, char *msg, size_t msg_cap) {

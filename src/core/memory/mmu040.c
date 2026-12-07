@@ -6,7 +6,8 @@
 // fixed three-level table walk (MC68040UM §3).  A sibling of, not a patch
 // to, the 68030 PMMU in mmu.c: translation dispatches here through the
 // mmu_state_t.m040 link, while the physical resolver, SoA fill, and TLB
-// tracking are shared (mmu_fill_soa_page / mmu_read_physical_* in mmu.c).
+// tracking are shared (mmu_fill_soa_page in mmu.c); descriptors are read
+// through the page table (memory_phys_read32), as the 68030 PMMU reads them.
 
 #include "mmu040.h"
 
@@ -38,7 +39,7 @@ void mmu040_delete(mmu040_state_t *mmu) {
     free(mmu);
 }
 
-// Invalidate the software TLB.  When attached to a bus-side MMU state, reuse
+// Invalidate the software TLB.  When attached to the map's MMU state, reuse
 // the PMMU's tracked invalidation (fast path + dis→dis shortcut keyed on the
 // mirrored enable bit); otherwise zero the arrays directly (bare unit tests).
 void mmu040_invalidate_tlb(mmu040_state_t *mmu) {
@@ -59,7 +60,7 @@ void mmu040_invalidate_tlb(mmu040_state_t *mmu) {
 }
 
 // MOVEC to TC: only E (bit 15) and P (bit 14) are implemented bits.  The
-// enable state mirrors into the bus-side mmu_state_t so the memory.c
+// enable state mirrors into the map's mmu_state_t so the memory.c
 // fast-path checks (`g_mmu->enabled`) stay unchanged.
 void mmu040_set_tc(mmu040_state_t *mmu, uint32_t value) {
     if (!mmu)
@@ -164,16 +165,19 @@ typedef struct m040_walk_result {
     bool cache_inhibited; // CM = 2 or 3: accesses bypass the caches
 } m040_walk_result_t;
 
-// Fetch a descriptor longword from physical memory via the shared resolver.
+// Fetch a descriptor longword from physical memory: the page table
+// (memory_phys_read32), as the 68030 PMMU's walk does.
 static inline uint32_t desc_read(struct mmu_state *bus, uint32_t phys_addr) {
-    return mmu_read_physical_uint32(bus, phys_addr);
+    (void)bus;
+    return memory_phys_read32(phys_addr);
 }
 
 // Write a descriptor back (U/M bit updates).  Descriptor tables live in RAM;
 // the shared writer refuses ROM/unmapped targets, which is the right failure
 // mode for a garbage root.
 static inline void desc_write(struct mmu_state *bus, uint32_t phys_addr, uint32_t value) {
-    (void)mmu_write_physical_uint32(bus, phys_addr, value);
+    (void)bus;
+    (void)memory_phys_write32(phys_addr, value);
 }
 
 // Record one table level of the walk in the debugger's trace (no-op
@@ -349,9 +353,9 @@ static m040_walk_result_t m040_walk(mmu040_state_t *mmu, struct mmu_state *bus, 
 // its read fast-path entries so every read reaches the slow path, which
 // charges the bus cycles (memory_uncached_read_cycles).  The write entries
 // stay; only reads are priced.
-static void mmu040_uncached_read_page(struct mmu_state *bus, uint32_t emu_page, uint32_t phys_page) {
+static void mmu040_uncached_read_page(uint32_t emu_page, uint32_t phys_page) {
     uint32_t page_index = emu_page >> MEM_PAGE_SHIFT;
-    if (!g_uncached_read_cycles || page_index >= g_page_count || !mmu_phys_to_host(bus, phys_page))
+    if (!g_uncached_read_cycles || page_index >= g_page_count || !memory_phys_host(phys_page, NULL))
         return;
     if (g_supervisor_read)
         g_supervisor_read[page_index] = 0;
@@ -377,7 +381,7 @@ bool mmu040_handle_fault(struct mmu_state *bus, uint32_t logical_addr, bool writ
         }
         mmu_fill_soa_page(bus, emu_page, emu_page, supervisor, !supervisor, !TT040_W(tt));
         if (TT040_CM(tt) >= 2)
-            mmu040_uncached_read_page(bus, emu_page, emu_page);
+            mmu040_uncached_read_page(emu_page, emu_page);
         // Unmapped physical under a TTR: bus-error only inside the NuBus
         // window on reads; silent otherwise (same policy as the PMMU path).
         if (!write) {
@@ -429,7 +433,7 @@ bool mmu040_handle_fault(struct mmu_state *bus, uint32_t logical_addr, bool writ
     mmu_fill_soa_page(bus, emu_page, phys_page, fill_super, fill_user, writable);
     bool ok = mmu_fault_epilogue(bus, emu_page, phys_page, write, supervisor);
     if (r.cache_inhibited)
-        mmu040_uncached_read_page(bus, emu_page, phys_page);
+        mmu040_uncached_read_page(emu_page, phys_page);
     return ok;
 }
 

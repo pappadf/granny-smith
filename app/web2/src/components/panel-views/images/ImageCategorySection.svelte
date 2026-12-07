@@ -215,7 +215,7 @@
   // Mount / insert and unmount / eject through the one attach helper
   // (bus/media.ts): a floppy into `drive` (by default the first empty drive
   // the machine has), a hard disk or a CD into `device`, or the running machine's first empty
-  // device that takes it (machine.storage: the devices its configuration
+  // device that takes it (find by bay role: the devices its configuration
   // built, on whatever bus).  Every result is checked; an unmount ejects from
   // where the mount put it.
   async function mount(entry: OpfsEntry, device?: MachineDevice, drive?: number) {

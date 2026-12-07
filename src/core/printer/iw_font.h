@@ -52,7 +52,4 @@ typedef struct {
 // caller prints nothing and does not move).
 bool iw_font_glyph(const iw_font_sel_t *sel, uint8_t code, iw_glyph_t *out);
 
-// True when the generated tables for `sel`'s set are linked in.
-bool iw_font_has_tables(const iw_font_sel_t *sel);
-
 #endif // IW_FONT_H

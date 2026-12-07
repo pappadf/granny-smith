@@ -548,31 +548,6 @@ int chunk_cache_put(chunk_cache_t *c, const char *key, uint64_t idx, const void 
     return e ? 0 : -ENOMEM;
 }
 
-bool chunk_cache_peek(chunk_cache_t *c, const char *key, uint64_t idx, void *out, size_t cap, size_t *len) {
-    uint64_t h = cc_hash(key, idx);
-    bool found = false;
-    pthread_mutex_lock(&c->mu);
-    cc_entry_t *e = find_entry(c, h, key, idx);
-    if (e && e->state == CE_READY) {
-        found = true;
-        if (len)
-            *len = e->len;
-        if (out)
-            memcpy(out, e->data, e->len < cap ? e->len : cap);
-    } else if (!e) {
-        cc_spilled_t *s = find_spilled(c, h, key, idx);
-        if (s) {
-            found = true;
-            if (len)
-                *len = s->len;
-            if (out && pread(s->file->fd, out, s->len < cap ? s->len : cap, (off_t)s->off) < 0)
-                found = false;
-        }
-    }
-    pthread_mutex_unlock(&c->mu);
-    return found;
-}
-
 void chunk_cache_drop_key(chunk_cache_t *c, const char *key) {
     pthread_mutex_lock(&c->mu);
     for (int b = 0; b < CC_BUCKETS; b++) {

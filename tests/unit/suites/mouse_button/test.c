@@ -15,6 +15,7 @@
 
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -36,8 +37,12 @@ static struct {
     double at_ns;
 } g_ev;
 
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s, (void)cycles, (void)periodic;
     g_ev.armed = true;
     g_ev.cb = cb;
@@ -46,10 +51,15 @@ event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback
     g_ev.at_ns = g_now_ns + (double)ns;
     return NULL;
 }
-void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
-    (void)s, (void)sn, (void)src, (void)en, (void)cb;
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+    (void)s, (void)src, (void)en, (void)cb;
+    return stub_event_type(src, en, cb);
 }
-void remove_event_by_data(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data) {
+void remove_event_by_data(struct scheduler *restrict s, sched_event_t ev_, uint64_t data) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s, (void)cb, (void)src, (void)data;
 }
 void scheduler_forget_source(struct scheduler *s, void *source) {
@@ -59,13 +69,10 @@ double scheduler_time_ns(struct scheduler *restrict s) {
     (void)s;
     return g_now_ns;
 }
-void via_input(via_t *restrict via, int port, int bit, bool value) {
-    (void)via;
-    if (port == 1 && bit == 3)
-        g_pb3 = value;
-}
-void scc_dcd(scc_t *restrict scc, unsigned int ch, unsigned int dcd) {
-    (void)scc, (void)ch, (void)dcd;
+// The button's /SW line, on PB3
+static void sw_in(void *rx, bool level) {
+    (void)rx;
+    g_pb3 = level;
 }
 void system_read_checkpoint_data_loc(checkpoint_t *cp, void *data, size_t size, const char *tag, const char *file,
                                      int line) {
@@ -89,9 +96,6 @@ bool system_mouse_input_pending(void) {
 void debug_mac_set_trace_mouse(host_input_t *hi, bool enabled) {
     (void)hi, (void)enabled;
 }
-struct object *adb_bus_object(void) {
-    return NULL;
-}
 
 // Advance the guest clock by `ns`, firing the pending event if it falls due.
 static void advance(double ns) {
@@ -112,7 +116,8 @@ static mouse_t *make_mouse(void) {
     g_now_ns = 1e9; // long after power-on: the first level is not inside a hold
     g_pb3 = true;
     memset(&g_ev, 0, sizeof g_ev);
-    mouse_t *m = mouse_init((struct scheduler *)&fake_scheduler, NULL, NULL);
+    mouse_t *m = mouse_init((struct scheduler *)&fake_scheduler);
+    line_connect(mouse_sw(m), sw_in, NULL, NULL);
     ASSERT_TRUE(m != NULL);
     return m;
 }

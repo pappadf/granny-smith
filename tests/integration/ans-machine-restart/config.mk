@@ -2,8 +2,8 @@
 #
 # The power-cycle contract (nothing torn down, media kept) on the first
 # machine in the repository with TWO visible SCSI buses.  A SCSI id does not
-# identify a device here — `machine.scsi` is fast/wide channel 0 and
-# `machine.scsi2` is channel 1 — so both channels' media must still be on
+# identify a device here — `machine.board.pci_bridge[0].scsi[0]` is fast/wide channel 0 and
+# `machine.board.pci_bridge[0].scsi[1]` is channel 1 — so both channels' media must still be on
 # their own bus afterwards.
 
 TEST_NAME := ANS machine.restart

@@ -53,8 +53,8 @@ by the core's `rx_ready`/`tx_ready` hooks.
 
 ## Reset and checkpoint
 
-The board reset (`av_bus_reset`) resets the core (its RESET pin) and drops
-the pending pump events. The checkpoint part `mace` is the core's field
+The board reset (`av_board_reset`) resets the core (its RESET pin) and drops
+the pending pump events. The MACE's checkpoint block is the core's field
 list; the pumps are scheduler events and travel in the scheduler's queue.
 The AppleTalk side keeps nothing of the Ethernet across a checkpoint
 beyond what every connection keeps: to the restored Mac the server has

@@ -27,9 +27,9 @@ bool declrom_install_builtin(struct nubus_card *card, const char *card_id, const
     (void)card, (void)card_id, (void)chip, (void)chip_size, (void)bus_buf, (void)bus_size;
     return false;
 }
-bool declrom_load_vrom_card(struct nubus_card *card, const char *card_id, const char *rom, uint8_t *bus_buf,
-                            size_t bus_size, char **out_path) {
-    (void)card, (void)card_id, (void)rom, (void)bus_buf, (void)bus_size, (void)out_path;
+bool declrom_load_vrom_card(struct nubus_card *card, const char *card_id, const char *rom, const rom_image_t *restored,
+                            uint8_t *bus_buf, size_t bus_size, char **out_path) {
+    (void)card, (void)card_id, (void)rom, (void)restored, (void)bus_buf, (void)bus_size, (void)out_path;
     return false;
 }
 struct declrom_builder *gsvrom_generate(gsvrom_personality_t p, const struct nubus_monitor *monitors) {
@@ -106,16 +106,16 @@ bool memory_debug_write_uint32(uint32_t addr, uint32_t value) {
     (void)addr, (void)value;
     return false;
 }
-void memory_map_host_region(memory_map_t *m, const char *name, uint8_t *host_ptr, uint32_t phys_base, uint32_t size,
-                            bool writable) {
-    (void)m, (void)name, (void)host_ptr, (void)phys_base, (void)size, (void)writable;
+void nubus_region_host(nubus_regions_t *rs, const char *name, uint8_t *host, uint32_t addr, uint32_t size,
+                       bool writable) {
+    (void)rs, (void)name, (void)host, (void)addr, (void)size, (void)writable;
 }
-void memory_map_host_region_alias(memory_map_t *m, uint32_t alias_phys_base, uint32_t original_phys_base) {
-    (void)m, (void)alias_phys_base, (void)original_phys_base;
+void nubus_region_alias(nubus_regions_t *rs, uint32_t addr, uint32_t original) {
+    (void)rs, (void)addr, (void)original;
 }
-void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, const memory_interface_t *iface,
-                    void *device) {
-    (void)mem, (void)addr, (void)size, (void)name, (void)iface, (void)device;
+void nubus_region_device(nubus_regions_t *rs, uint32_t addr, uint32_t size, const char *name,
+                         const struct memory_interface *iface, void *ctx) {
+    (void)rs, (void)addr, (void)size, (void)name, (void)iface, (void)ctx;
 }
 
 // --- A card with just what gc_vidcomm reads: DRAM, the blank, the monitor ----

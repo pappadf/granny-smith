@@ -6,6 +6,7 @@
 // scheduler and debugger adapters, object class.  The interpreter lives in
 // ppc_run.c; model-specific behavior is discriminated on ppc_t.cpu_model.
 
+#include "description.h"
 #include "ppc_internal.h"
 #include "ppc_jit.h" // g_ppc_decode_gen
 #include "ppc_softfp.h"
@@ -115,6 +116,10 @@ void ppc_poll_interrupt(ppc_t *p) {
         p->dec_pending = 0;
         ppc_exception(p, PPC_VEC_DEC, 0, p->pc);
     }
+}
+
+bool ppc_ext_irq(const ppc_t *p) {
+    return p && p->ext_irq != 0;
 }
 
 void ppc_set_ext_irq(ppc_t *p, bool level) {
@@ -228,7 +233,7 @@ static void ppc_dec_event(void *source, uint64_t data) {
 void ppc_dec_arm(ppc_t *p) {
     if (!p->tick_mul || !p->scheduler)
         return;
-    remove_event(p->scheduler, ppc_dec_event, p);
+    remove_event(p->scheduler, p->ev_dec);
     uint32_t dec = ppc_dec_now(p);
     // Ticks until the sign transition: a non-negative DEC crosses below zero
     // after floor(dec/units_per_tick)+1 ticks; an already-negative DEC
@@ -241,7 +246,7 @@ void ppc_dec_arm(ppc_t *p) {
         ticks_until = (((uint64_t)dec + 0x100000000ull) >> shift) + 1u;
     // ticks→cycles, rounded up so the event never fires early.
     uint64_t cycles = (ticks_until * p->tick_div + p->tick_mul - 1) / p->tick_mul;
-    scheduler_new_cpu_event(p->scheduler, ppc_dec_event, p, 0, cycles, 0);
+    scheduler_new_cpu_event(p->scheduler, p->ev_dec, 0, cycles, 0);
 }
 
 void ppc_bind_time(ppc_t *p, struct scheduler *s, uint32_t freq_hz, uint32_t tick_hz) {
@@ -255,11 +260,11 @@ void ppc_bind_time(ppc_t *p, struct scheduler *s, uint32_t freq_hz, uint32_t tic
     p->scheduler = s;
     p->tick_mul = tick_hz / a;
     p->tick_div = freq_hz / a;
-    scheduler_new_event_type(s, "ppc", p, "dec", ppc_dec_event);
+    p->ev_dec = scheduler_new_event_type(s, p, "dec", ppc_dec_event);
     // No rebase: the stored base ticks are in the scheduler-cycle-derived
     // tick domain, which checkpoint restore reproduces exactly (cold init
-    // starts both at zero).  Only the expiry event needs re-arming.
-    ppc_dec_arm(p);
+    // starts both at zero).  The expiry event is armed by power_on, or is
+    // the checkpoint's.
 }
 
 // === SPR file (mfspr/mtspr Tables 10-4/10-5) ================================
@@ -704,31 +709,14 @@ uint32_t ppc_get_pc(ppc_t *restrict p) {
     return p->pc;
 }
 
-void ppc_set_pc(ppc_t *restrict p, uint32_t pc) {
-    p->pc = pc;
-}
-
 uint32_t ppc_get_gpr(ppc_t *restrict p, int n) {
     assert(n >= 0 && n < 32);
     return p->gpr[n];
 }
 
-void ppc_set_gpr(ppc_t *restrict p, int n, uint32_t value) {
-    assert(n >= 0 && n < 32);
-    p->gpr[n] = value;
-}
-
-uint32_t ppc_get_msr(ppc_t *restrict p) {
-    return p->msr;
-}
-
 void ppc_set_msr(ppc_t *restrict p, uint32_t value) {
     p->msr = value & ppc_msr_mask(p);
     ppc_update_active_maps(p);
-}
-
-bool ppc_is_supervisor(ppc_t *restrict p) {
-    return !(p->msr & PPC_MSR_PR);
 }
 
 // === Lifecycle ==============================================================
@@ -756,6 +744,7 @@ void ppc_reset(ppc_t *p) {
     // the timebase freezes, and the first firmware delay loop after the
     // reset spins forever with the machine apparently alive.
     struct scheduler *keep_sched = p->scheduler;
+    sched_event_t keep_ev_dec = p->ev_dec;
     uint32_t keep_tick_mul = p->tick_mul, keep_tick_div = p->tick_div;
     memset(p, 0, sizeof(*p));
     p->cpu_object = keep_cpu;
@@ -765,6 +754,7 @@ void ppc_reset(ppc_t *p) {
     p->reset_pvr = keep_pvr;
     p->reset_hid1 = keep_hid1;
     p->scheduler = keep_sched;
+    p->ev_dec = keep_ev_dec;
     p->tick_mul = keep_tick_mul;
     p->tick_div = keep_tick_div;
     // Both counters restart from NOW rather than from tick zero: they are
@@ -943,7 +933,6 @@ void ppc_delete(ppc_t *p) {
         return;
     memory_lines_drop_all(&p->dlines);
     // The decrementer event carries `p`; only the live re-arm path removed it.
-    // (No scheduler: the build engine destroyed it first, with its events.)
     if (p->scheduler)
         scheduler_forget_source(p->scheduler, p);
     object_destroy(&p->fpu_object);
@@ -969,7 +958,10 @@ void ppc_checkpoint(ppc_t *restrict p, checkpoint_t *checkpoint) {
 // === Scheduler adapter (the main-CPU seam) ==================================
 
 static void ppc_if_run_sprint(void *ctx, uint32_t *instructions) {
-    ppc_run((ppc_t *)ctx, instructions);
+    ppc_t *p = ctx;
+    if (p->reset_pending)
+        ppc_reset(p); // a power-on's reset, before the first instruction
+    ppc_run(p, instructions);
     memory_lines_age();
 }
 
@@ -1006,12 +998,16 @@ void ppc_check_power_mode(ppc_t *p) {
 
 // Stopped only while the core naps or dozes (ppc_check_power_mode).  Otherwise the
 // guest idles in loops, exactly as the real machine burns its CPU.
+// A core with a power-on reset pending is not: the reset ends the doze.
 static bool ppc_if_is_stopped(void *ctx) {
-    return ((ppc_t *)ctx)->dozing != 0;
+    return ((ppc_t *)ctx)->dozing != 0 && !((ppc_t *)ctx)->reset_pending;
 }
 
 static void ppc_if_poll_interrupt(void *ctx) {
-    ppc_poll_interrupt((ppc_t *)ctx);
+    ppc_t *p = ctx;
+    if (p->reset_pending)
+        ppc_reset(p);
+    ppc_poll_interrupt(p);
 }
 
 sched_cpu_if_t ppc_sched_if(ppc_t *p) {
@@ -1213,6 +1209,8 @@ static DEF_GETTER(attr_ppc_get) {
     ppc_t *p = ppc_from(self);
     if (!p)
         return val_err("cpu not initialised");
+    if (p->reset_pending)
+        ppc_reset(p); // a machine not yet run shows the registers it will start with
     int id = (int)(uintptr_t)m->attr.user_data;
     uint32_t raw;
     // The time-derived SPRs read live, exactly as mfspr/mftb do; on the
@@ -1242,6 +1240,8 @@ static DEF_SETTER(attr_ppc_set) {
     ppc_t *p = ppc_from(self);
     if (!p)
         return val_err("cpu not initialised");
+    if (p->reset_pending)
+        ppc_reset(p); // a write to a machine not yet run: take its reset first
     int id = (int)(uintptr_t)m->attr.user_data;
     uint32_t *slot = ppc_attr_slot(p, id);
     if (!slot)
@@ -1295,6 +1295,12 @@ static DEF_GETTER(ppc_attr_instr_count) {
     return val_uint(8, cpu_instr_count());
 }
 
+// `cpu.reset_pending` -- a power-on's reset not yet taken (ppc_t).
+static DEF_GETTER(ppc_attr_reset_pending) {
+    ppc_t *p = object_data(self);
+    return val_bool(p && p->reset_pending);
+}
+
 // `machine.cpu.frame([addr], [count], [before])` -- this CPU's debug frame,
 // the contract every CPU-like object shares (debug_frame_build; debug.frame
 // is the same call).
@@ -1344,6 +1350,9 @@ static const member_t ppc_members[] = {
     {.kind = MK_ATTR, .name = "instr_count", 
      .doc = "Instructions retired since the machine was created (the same count machine.cpu.instr_count gives on 68K)",
      .attr = {.type = VK_UINT, .get = ppc_attr_instr_count}},
+    {.kind = MK_ATTR, .name = "reset_pending", .flags = M_CAT_ADVANCED,
+     .doc = "True from a power-on until the core next runs and takes its reset",
+     .attr = {.type = VK_BOOL, .get = ppc_attr_reset_pending}},
     {.kind = MK_METHOD, .name = "frame", .examples = EXAMPLES("machine.cpu.frame", "machine.cpu.frame 0xfff00100 16"),
      .doc = "The CPU's debug frame: registers, a disassembly window and per-row translation",
      .method = {.result_doc = "{arch, pc, regs, rows, fpu?}", .args = debug_frame_args, .nargs = DEBUG_FRAME_NARGS, .result = VK_MAP, .fn = ppc_method_frame}},
@@ -1357,11 +1366,23 @@ static void ppc_life_save(void *self, checkpoint_t *cp) {
 static void ppc_life_load(void *self, checkpoint_t *cp) {
     ppc_load((ppc_t *)self, cp);
 }
-static const object_life_t ppc_life = {.save = ppc_life_save, .load = ppc_life_load};
+// Power-on: the reset is taken when the core next runs (ppc_reset, which
+// re-arms the decrementer's expiry event against its new base), after the
+// board's /RESET net; power_on itself changes nothing else.
+static void ppc_life_power_on(void *self) {
+    ((ppc_t *)self)->reset_pending = 1;
+}
+static const object_life_t ppc_life = {.save = ppc_life_save, .load = ppc_life_load, .power_on = ppc_life_power_on};
 
 // One class per processor over the same members.
+// The core's event: the decrementer's underflow (saved)
+static const event_decl_t ppc_events[] = {
+    {"dec", true },
+    {NULL,  false}
+};
 #define PPC_CLASS(var, class_name, class_doc)                                                                          \
     static const class_desc_t var = {                                                                                  \
+        .events = ppc_events,                                                                                          \
         .build = &ppc_build,                                                                                           \
         .params_size = sizeof(ppc_params_t),                                                                           \
         .life = &ppc_life,                                                                                             \
@@ -1371,20 +1392,29 @@ static const object_life_t ppc_life = {.save = ppc_life_save, .load = ppc_life_l
         .doc = class_doc,                                                                                              \
     }
 // Built by the engine (machine_build.h): the core, bound to the memory map's
-// CPU hooks, and the scheduler's view of it (cfg->main_cpu_if).  The board
-// binds its time base once the scheduler exists (ppc_bind_time).
+// CPU hooks, attached to the scheduler built before it, and its time base on
+// that scheduler at the tick its parameters give (ppc_bind_time registers the
+// decrementer's event type).
 static void *ppc_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
     const ppc_params_t *pp = params;
+    if (!cfg->scheduler)
+        return NULL; // no scheduler was built before it
     ppc_t *p = ppc_init(pp->model);
     if (!p) {
         LOG(0, "Error: out of memory constructing the PowerPC core");
         return NULL;
     }
+    // The board's straps (a load reads the registers over them, and the
+    // straps stay outside its block)
+    if (pp->set_identity)
+        ppc_set_identity(p, pp->pvr, pp->hid1);
     cfg->ppc = p;
     memory_cpu_hooks_t hooks = ppc_memory_hooks(p);
     memory_map_set_cpu_hooks(cfg->memory_map, &hooks);
-    cfg->main_cpu_if = ppc_sched_if(p);
+    sched_cpu_if_t cif = ppc_sched_if(p);
+    scheduler_attach_cpu(cfg->scheduler, &cif);
+    ppc_bind_time(p, cfg->scheduler, cfg->machine->freq, pp->tb_hz);
     return p;
 }
 
@@ -1392,13 +1422,24 @@ static void ppc_build_destroy(void *state, struct config *cfg) {
     ppc_t *p = state;
     if (cfg->ppc == p)
         cfg->ppc = NULL;
-    // The scheduler was built after the core, so the engine destroyed it first
-    if (cfg->scheduler != p->scheduler)
-        p->scheduler = NULL;
+    // The scheduler was built before the core and outlives it
+    if (cfg->scheduler)
+        scheduler_attach_cpu(cfg->scheduler, NULL);
     ppc_delete(p);
 }
 
-static const object_build_ops_t ppc_build = {.construct = ppc_build_construct, .destroy = ppc_build_destroy};
+// The CPU's entry
+static const param_field_t ppc_fields[] = {
+    PARAM_FIELD(ppc_params_t, model, PARAM_INT, "model"),
+    PARAM_FIELD(ppc_params_t, set_identity, PARAM_BOOL, "set_identity"),
+    PARAM_FIELD(ppc_params_t, pvr, PARAM_UINT, "pvr"),
+    PARAM_FIELD(ppc_params_t, hid1, PARAM_UINT, "hid1"),
+    PARAM_FIELD(ppc_params_t, tb_hz, PARAM_UINT, "tb_hz"),
+};
+static const object_build_ops_t ppc_build = {.fields = ppc_fields,
+                                             .n_fields = sizeof ppc_fields / sizeof ppc_fields[0],
+                                             .construct = ppc_build_construct,
+                                             .destroy = ppc_build_destroy};
 
 PPC_CLASS(ppc_cpu_class, "ppc601", "The main CPU, a PowerPC 601: registers and execution state");
 PPC_CLASS(ppc_cpu_class_604, "ppc604", "The main CPU, a PowerPC 604: registers and execution state");
@@ -1409,11 +1450,6 @@ const class_desc_t *ppc_class_for(int model) {
     return model == CPU_MODEL_PPC604   ? &ppc_cpu_class_604
            : model == CPU_MODEL_PPC750 ? &ppc_cpu_class_750
                                        : &ppc_cpu_class;
-}
-
-// The core's node in the machine's tree (see the header).
-struct object *ppc_object(ppc_t *p) {
-    return p ? p->cpu_object : NULL;
 }
 
 // === machine.cpu.mmu ========================================================
@@ -1620,6 +1656,8 @@ static DEF_GETTER(attr_fpr_get) {
     ppc_t *p = ppc_from(self);
     if (!p)
         return val_err("cpu not initialised");
+    if (p->reset_pending)
+        ppc_reset(p); // a machine not yet run shows the registers it will start with
     int idx = (int)(uintptr_t)m->attr.user_data;
     value_t v = (idx == 32) ? val_uint(4, p->fpscr) : val_uint(8, p->fpr[idx]);
     v.flags |= VFLAG_HEX;
@@ -1630,6 +1668,8 @@ static DEF_SETTER(attr_fpr_set) {
     ppc_t *p = ppc_from(self);
     if (!p)
         return val_err("cpu not initialised");
+    if (p->reset_pending)
+        ppc_reset(p); // a write to a machine not yet run: take its reset first
     int idx = (int)(uintptr_t)m->attr.user_data;
     if (idx == 32)
         p->fpscr = ppc_fpscr_derive((uint32_t)in.u); // FEX/VX stay derived

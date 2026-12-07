@@ -51,9 +51,6 @@ bool afp_applog_append(afp_applog_t *log, uint8_t op, const void *payload, uint1
 // Write one record of a compaction, from inside the dump callback.
 bool afp_applog_emit(afp_applog_t *log, uint8_t op, const void *payload, uint16_t len);
 
-// Records in the file (for tests and diagnostics).
-size_t afp_applog_records(const afp_applog_t *log);
-
 // Compact when due, and close.
 void afp_applog_close(afp_applog_t *log, size_t live);
 

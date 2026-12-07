@@ -20,11 +20,6 @@ void crumb_leave(crumb_phase_t previous) {
     (void)previous;
 }
 
-const char *crumb_phase_name(crumb_phase_t phase) {
-    (void)phase;
-    return "";
-}
-
 void crumb_tick_begin(uint32_t vbls, double host_us_per_vbl, double host_us_per_loop, uint32_t mode) {
     (void)vbls;
     (void)host_us_per_vbl;

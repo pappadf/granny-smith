@@ -37,7 +37,7 @@ int adb_mcu_adb_reply(adb_t *adb, const uint8_t *rx, int rx_len, uint8_t *tx, in
 }
 
 void adb_mcu_autopoll_arm(adb_mcu_autopoll_t *ap, bool enabled, adb_t *adb, struct scheduler *sched, uint8_t period_ms,
-                          event_callback_t talk_done, void *source) {
+                          sched_event_t talk_done) {
     if (!enabled || !adb || ap->talk_pending)
         return;
     // The device-selection rules live in adb.c, shared with the SWIM IOP too.
@@ -54,7 +54,7 @@ void adb_mcu_autopoll_arm(adb_mcu_autopoll_t *ap, bool enabled, adb_t *adb, stru
     uint64_t wait = adb_poll_wait_ns(now, ap->talk_start_ns, period);
     ap->talk_start_ns = now + (double)wait;
     ap->talk_pending = true;
-    scheduler_new_cpu_event(sched, talk_done, source, 0, 0, wait + talk_ns);
+    scheduler_new_cpu_event(sched, talk_done, 0, 0, wait + talk_ns);
 }
 
 bool adb_mcu_autopoll_collect(adb_mcu_autopoll_t *ap, bool enabled, adb_t *adb) {

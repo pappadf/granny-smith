@@ -14,6 +14,8 @@
 // state.
 
 #include "iw_printer.h"
+#include "description.h"
+#include "system_internal.h" // config_t: the machine a build constructs into
 
 #include "appletalk.h"
 #include "byteq.h"
@@ -59,8 +61,6 @@ LOG_USE_CATEGORY_NAME("imagewriter");
 #define IW_XON_FULL_FREE   266u
 #define IW_XON_RESUME_FREE 337u
 #define IW_DRAIN_TICK_NS   10000000ll
-// Checkpoint layout version of this part
-#define IW_CP_VERSION      2
 #define IW_DEFAULT_IDLE_MS 5000u
 
 // Paper choices
@@ -133,9 +133,13 @@ typedef struct {
 
 struct iw_printer {
     struct scheduler *scheduler;
-    scc_t *scc;
-    iw_port_wiring_t wiring[2];
-    bool wired_by_us[2]; // ready lines this printer wired (and unwires)
+    sched_event_t ev_process, ev_idle, ev_reply; // its event types (scheduler handles)
+    scc_t *scc; // where its replies go (the machine's connect)
+    // Its two lines into each SCC port (scc.h, scc_port_peer_t): on the
+    // port's cable, and ready to take data.  The levels are the printer's,
+    // saved with it; a load restores them without calling the SCC.
+    line_t present[2];
+    line_t ready[2];
     iw_settings_t set;
     iw_job_state_t job;
     iw_interp_t interp;
@@ -150,11 +154,19 @@ struct iw_printer {
 
 // The printer on LocalTalk: the AppleTalk ImageWriter
 static iw_printer_t *g_localtalk;
+// The machine's AppleTalk ImageWriter, once built: what the network pulls
+// when the machine is plugged in (iw_printer_network_plug)
+static iw_printer_t *g_network;
 
-static const class_desc_t iw_printer_class;
+const class_desc_t iw_printer_class;
 static void process_event(void *source, uint64_t data);
 static void idle_event(void *source, uint64_t data);
 static void reply_event(void *source, uint64_t data);
+
+// Whether this printer has an event of type `ev` (one of its own) queued
+static bool pending(const iw_printer_t *p, sched_event_t ev) {
+    return has_event(p->scheduler, ev);
+}
 static void update_ready(iw_printer_t *p);
 static void interpret(iw_printer_t *p, const uint8_t *data, size_t len);
 static void flush_input(iw_printer_t *p);
@@ -204,10 +216,6 @@ static void update_status(iw_printer_t *p) {
         return;
     memcpy(p->status, s, sizeof(s));
     printer_sink_status(iw_printer_name(p), p->status);
-}
-
-const char *iw_printer_status(const iw_printer_t *p) {
-    return p->status;
 }
 
 bool iw_printer_paper_out(const iw_printer_t *p) {
@@ -299,8 +307,8 @@ static void queue_reply(iw_printer_t *p, const uint8_t *data, size_t len) {
     }
     for (size_t i = 0; i < len && j->reply_len < sizeof(j->reply); i++)
         j->reply[j->reply_len++] = data[i];
-    if (p->scheduler && !has_event(p->scheduler, reply_event))
-        scheduler_new_cpu_event(p->scheduler, reply_event, p, 0, 0, IW_REPLY_BYTE_NS);
+    if (p->scheduler && !pending(p, p->ev_reply))
+        scheduler_new_cpu_event(p->scheduler, p->ev_reply, 0, 0, IW_REPLY_BYTE_NS);
 }
 
 // The interpreter answers (ESC ?): over a serial port, byte by byte.  Over
@@ -342,7 +350,7 @@ static void job_end(iw_printer_t *p) {
     iw_interp_end_job(&p->interp);
     j->job_active = false;
     if (p->scheduler)
-        remove_event(p->scheduler, idle_event, p);
+        remove_event(p->scheduler, p->ev_idle);
 
     if (p->set.capture && byteq_len(&p->capture)) {
         printer_capture_t cap = {.printer = iw_printer_name(p),
@@ -534,8 +542,8 @@ static void drain(iw_printer_t *p) {
         interpret(p, &b, 1);
         j->drain_credit_ns -= print_cost_ns(&before, &p->interp.st);
     }
-    if (byteq_len(&p->input) && !paused(p) && !has_event(p->scheduler, process_event))
-        scheduler_new_cpu_event(p->scheduler, process_event, p, 0, 0, IW_DRAIN_TICK_NS);
+    if (byteq_len(&p->input) && !paused(p) && !pending(p, p->ev_process))
+        scheduler_new_cpu_event(p->scheduler, p->ev_process, 0, 0, IW_DRAIN_TICK_NS);
     check_buffer(p);
 }
 
@@ -578,13 +586,13 @@ static void idle_event(void *source, uint64_t data) {
     double timeout = (double)p->set.idle_timeout_ms * 1e6;
     // A paused printer is not idle: its job waits for the operator
     if (paused(p)) {
-        scheduler_new_cpu_event(p->scheduler, idle_event, p, 0, 0, (uint64_t)timeout);
+        scheduler_new_cpu_event(p->scheduler, p->ev_idle, 0, 0, (uint64_t)timeout);
         return;
     }
     double quiet = scheduler_time_ns(p->scheduler) - p->job.last_rx_ns;
     if (quiet + 1.0 < timeout || byteq_len(&p->input)) {
         double left = timeout - quiet;
-        scheduler_new_cpu_event(p->scheduler, idle_event, p, 0, 0, (uint64_t)(left > 1e6 ? left : 1e6));
+        scheduler_new_cpu_event(p->scheduler, p->ev_idle, 0, 0, (uint64_t)(left > 1e6 ? left : 1e6));
         return;
     }
     job_end(p);
@@ -604,16 +612,28 @@ static void reply_event(void *source, uint64_t data) {
         scc_port_rx_byte(p->scc, ch, j->reply[j->reply_pos]);
     j->reply_pos++;
     if (j->reply_pos < j->reply_len)
-        scheduler_new_cpu_event(p->scheduler, reply_event, p, 0, 0, IW_REPLY_BYTE_NS);
+        scheduler_new_cpu_event(p->scheduler, p->ev_reply, 0, 0, IW_REPLY_BYTE_NS);
     else
         j->reply_pos = j->reply_len = 0;
 }
 
 // --- The serial port ----------------------------------------------------------------
 
-// A byte from the guest, inside its write to the SCC: queue it.
-static void port_tx_byte(void *ctx, uint8_t byte) {
+// The SCC port its connection puts it on: 0 (A), 1 (B), or -1 (none).
+static int conn_port(const iw_printer_t *p) {
+    if (p->set.connection == IW_CONN_SERIAL_A)
+        return 0;
+    if (p->set.connection == IW_CONN_SERIAL_B)
+        return 1;
+    return -1;
+}
+
+// A byte from the guest, inside its write to the SCC on port `ch`: queue it,
+// if the printer is on that port's cable.
+static void port_tx_byte(void *ctx, unsigned int ch, uint8_t byte) {
     iw_printer_t *p = ctx;
+    if (conn_port(p) != (int)ch)
+        return; // a byte from the other port reaches no printer
     // A host that ignores the busy line overruns a simulated buffer
     if (!byteq_append(&p->input, &byte, 1, buffer_size(p) ? buffer_size(p) : IW_INPUT_MAX)) {
         if (!p->job.dropped++)
@@ -624,65 +644,76 @@ static void port_tx_byte(void *ctx, uint8_t byte) {
         p->job.buffer_peak = (uint32_t)byteq_len(&p->input);
     check_buffer(p);
     p->job.last_rx_ns = scheduler_time_ns(p->scheduler);
-    if (!has_event(p->scheduler, process_event))
-        scheduler_new_cpu_event(p->scheduler, process_event, p, 0, 0, IW_PROCESS_DELAY_NS);
-    if (!has_event(p->scheduler, idle_event))
-        scheduler_new_cpu_event(p->scheduler, idle_event, p, 0, 0, (uint64_t)p->set.idle_timeout_ms * 1000000ull);
+    if (!pending(p, p->ev_process))
+        scheduler_new_cpu_event(p->scheduler, p->ev_process, 0, 0, IW_PROCESS_DELAY_NS);
+    if (!pending(p, p->ev_idle))
+        scheduler_new_cpu_event(p->scheduler, p->ev_idle, 0, 0, (uint64_t)p->set.idle_timeout_ms * 1000000ull);
 }
 
-static const scc_port_device_t iw_port_device_iw1 = {.name = "imagewriter", .tx_byte = port_tx_byte};
-static const scc_port_device_t iw_port_device_iw2 = {.name = "imagewriter2", .tx_byte = port_tx_byte};
+// What `machine.scc.<ch>.device` reports: asked of the printer
+static const char *port_name(void *ctx, unsigned int ch) {
+    const iw_printer_t *p = ctx;
+    if (conn_port(p) != (int)ch)
+        return NULL;
+    return p->set.icfg.model == IW_MODEL_IW1 ? "imagewriter" : "imagewriter2";
+}
+
+static const scc_port_peer_t iw_port_peer = {.name = port_name, .tx_byte = port_tx_byte};
 
 // Whether the printer takes data: selected, with paper
 static bool printer_ready(const iw_printer_t *p) {
     return !p->set.panel_deselected && p->interp.st.selected && !p->set.paper_out && !p->job.buffer_full;
 }
 
+// Drive the printer's lines into both SCC ports from its state: present on
+// the port its connection names, and there ready when it takes data (DTR) --
+// always, under XON/XOFF, where DTR stays up.  On the way in a port sees the
+// printer present before ready; on the way out not ready before absent.
+static void update_lines(iw_printer_t *p) {
+    bool ready = (p->set.icfg.dip2 & IW_DIP2_XONXOFF) ? true : printer_ready(p);
+    for (int n = 0; n < 2; n++) {
+        bool there = conn_port(p) == n;
+        if (there) {
+            line_set(&p->present[n], true);
+            line_set(&p->ready[n], ready);
+        } else {
+            line_set(&p->ready[n], false);
+            line_set(&p->present[n], false);
+        }
+    }
+}
+
 // Tell the host whether the printer takes data: the ready line (DTR), or
 // XON/XOFF when DIP switch 2-3 selects it.
 static void update_ready(iw_printer_t *p) {
-    if (p->set.connection != IW_CONN_SERIAL_A && p->set.connection != IW_CONN_SERIAL_B)
+    if (conn_port(p) < 0)
         return;
-    unsigned ch = p->set.connection == IW_CONN_SERIAL_A ? 0 : 1;
+    update_lines(p);
+    if (!(p->set.icfg.dip2 & IW_DIP2_XONXOFF))
+        return;
     bool ready = printer_ready(p);
-    if (p->set.icfg.dip2 & IW_DIP2_XONXOFF) {
-        scc_port_device_ready(p->scc, ch, true); // DTR stays up
-        if (!ready && !p->job.xoff_sent) {
-            uint8_t dc3 = 0x13;
-            p->job.xoff_sent = true;
-            queue_reply(p, &dc3, 1);
-        } else if (ready && p->job.xoff_sent) {
-            uint8_t dc1 = 0x11;
-            p->job.xoff_sent = false;
-            queue_reply(p, &dc1, 1);
-        }
-        return;
+    if (!ready && !p->job.xoff_sent) {
+        uint8_t dc3 = 0x13;
+        p->job.xoff_sent = true;
+        queue_reply(p, &dc3, 1);
+    } else if (ready && p->job.xoff_sent) {
+        uint8_t dc1 = 0x11;
+        p->job.xoff_sent = false;
+        queue_reply(p, &dc1, 1);
     }
-    scc_port_device_ready(p->scc, ch, ready);
 }
 
-// Plug into or out of the current connection's port.
+// Plug into or out of the current connection: a serial port's lines, or the
+// network's name.
 static void port_attach(iw_printer_t *p, bool attach) {
-    if (p->set.connection == IW_CONN_SERIAL_A || p->set.connection == IW_CONN_SERIAL_B) {
-        unsigned ch = p->set.connection == IW_CONN_SERIAL_A ? 0 : 1;
-        if (!p->scc)
-            return;
-        if (attach) {
-            // The machine's wiring of the printer's DTR, if not wired already
-            if (p->wiring[ch].wired && !p->wired_by_us[ch]) {
-                scc_set_port_ready_line(p->scc, ch, p->wiring[ch].pin, p->wiring[ch].ready_level);
-                p->wired_by_us[ch] = true;
-            }
-            scc_attach_port_device(p->scc, ch,
-                                   p->set.icfg.model == IW_MODEL_IW1 ? &iw_port_device_iw1 : &iw_port_device_iw2, p);
+    if (conn_port(p) >= 0) {
+        if (attach)
             update_ready(p);
-        } else {
-            scc_attach_port_device(p->scc, ch, NULL, NULL);
-            if (p->wired_by_us[ch]) {
-                scc_unwire_port_ready_line(p->scc, ch);
-                p->wired_by_us[ch] = false;
+        else
+            for (int n = 0; n < 2; n++) {
+                line_set(&p->ready[n], false);
+                line_set(&p->present[n], false);
             }
-        }
     } else if (p->set.connection == IW_CONN_LOCALTALK) {
         // The LocalTalk Option card: the printer on the network, by NBP name
         if (attach) {
@@ -698,6 +729,16 @@ static void port_attach(iw_printer_t *p, bool attach) {
 
 iw_printer_t *iw_printer_localtalk(void) {
     return g_localtalk;
+}
+
+void iw_printer_network_plug(void) {
+    if (g_network && g_network != g_localtalk)
+        port_attach(g_network, true);
+    // Carrier lost: the network's sessions are new, so a network job this
+    // printer still holds (one restored mid-job) has no session left to end
+    // it. It ends with what arrived, as when a workstation vanishes.
+    if (g_localtalk)
+        iw_printer_end_network_job(g_localtalk, true);
 }
 
 // Change the connection: the job in progress ends with the old one.
@@ -727,12 +768,6 @@ static void interp_setup(iw_printer_t *p) {
 
 // Restore everything iw_printer_checkpoint wrote.
 static void restore(iw_printer_t *p, checkpoint_t *cp) {
-    uint32_t version = 0;
-    system_read_checkpoint_data(cp, &version, sizeof(version), "iwver");
-    if (version != IW_CP_VERSION) {
-        checkpoint_set_error(cp);
-        return;
-    }
     system_read_checkpoint_data(cp, &p->set, sizeof(p->set), "iwset");
     system_read_checkpoint_data(cp, &p->job, sizeof(p->job), "iwjob");
     if (p->set.paper >= N_PAPERS || p->set.connection >= IW_CONN_COUNT || p->set.icfg.model >= IW_MODEL_COUNT ||
@@ -791,56 +826,78 @@ static void settle_connection(iw_printer_t *p) {
     }
 }
 
-static iw_printer_t *printer_build(struct scheduler *scheduler, scc_t *scc, const iw_port_wiring_t wiring[2],
-                                   bool network) {
+static iw_printer_t *printer_build(struct scheduler *scheduler, scc_t *scc, bool network) {
     iw_printer_t *p = calloc(1, sizeof(*p));
     if (!p)
         return NULL;
     p->scheduler = scheduler;
     p->scc = scc;
     p->network = network;
-    if (wiring)
-        memcpy(p->wiring, wiring, sizeof(p->wiring));
-    // Each printer's events under its own name, so a restore tells them apart
-    const char *ev = network ? "atalk_imagewriter" : "imagewriter";
+    // Each printer's events: a checkpoint names them by the printer's object
     if (scheduler) {
-        scheduler_new_event_type(scheduler, ev, p, "process", &process_event);
-        scheduler_new_event_type(scheduler, ev, p, "idle", &idle_event);
-        scheduler_new_event_type(scheduler, ev, p, "reply", &reply_event);
+        p->ev_process = scheduler_new_event_type(scheduler, p, "process", &process_event);
+        p->ev_idle = scheduler_new_event_type(scheduler, p, "idle", &idle_event);
+        p->ev_reply = scheduler_new_event_type(scheduler, p, "reply", &reply_event);
     }
     default_settings(&p->set, IW_MODEL_IW2);
     apply_paper(p);
     interp_setup(p);
     snprintf(p->job.last_outcome, sizeof(p->job.last_outcome), "%s", "");
     settle_connection(p);
-    port_attach(p, true);
+    // A serial printer's lines take their levels (nothing is connected yet);
+    // the AppleTalk ImageWriter publishes nothing from here: the network
+    // pulls its name when the machine is plugged in (machine_booted).
+    if (network)
+        g_network = p;
+    else
+        port_attach(p, true);
     update_status(p);
 
-    p->object = object_new(&iw_printer_class, p, network ? "imagewriter" : "printer");
-    if (p->object) {
+    p->object = object_claim(&iw_printer_class, p, network ? "imagewriter" : "printer",
+                             network ? atalk_object() : machine_object());
+    if (p->object)
         object_set_label(p->object, network ? "AppleTalk ImageWriter" : "ImageWriter");
-        object_attach(network ? atalk_object() : machine_object(), p->object);
-    }
     return p;
 }
 
-iw_printer_t *iw_printer_new(struct scheduler *scheduler, scc_t *scc, const iw_port_wiring_t wiring[2]) {
-    return printer_build(scheduler, scc, wiring, false);
+const scc_port_peer_t *iw_printer_port_peer(void) {
+    return &iw_port_peer;
 }
 
-iw_printer_t *iw_printer_new_network(struct scheduler *scheduler) {
-    return printer_build(scheduler, NULL, NULL, true);
+line_t *iw_printer_present_line(iw_printer_t *p, unsigned int ch) {
+    return p && ch < 2 ? &p->present[ch] : NULL;
 }
 
+line_t *iw_printer_ready_line(iw_printer_t *p, unsigned int ch) {
+    return p && ch < 2 ? &p->ready[ch] : NULL;
+}
+
+void iw_printer_connect(iw_printer_t *p, scc_t *scc) {
+    if (!p || p->network)
+        return;
+    p->scc = scc; // its replies' receiver; its lines are the board's to connect
+}
+
+// Load a saved printer over one as built: its settings, job, sheet and its
+// lines' levels, restored without calling the SCC (which holds its own
+// copies).  Which port it is on is its saved connection.  The AppleTalk
+// ImageWriter's model and connection are construction parameters: a block
+// that says otherwise is not this printer's.
 void iw_printer_load(iw_printer_t *p, checkpoint_t *cp) {
-    // Off the build's cable, and the build's sheet freed: the checkpoint's
-    // settings, sheet and cable replace them
-    port_attach(p, false);
-    iw_interp_free(&p->interp);
+    iw_interp_free(&p->interp); // the build's sheet: the checkpoint's replaces it
     restore(p, cp);
-    settle_connection(p);
-    // The cable is configuration: plug back in
-    port_attach(p, true);
+    if (p->network ? (p->set.icfg.model != IW_MODEL_IW2 || p->set.connection != IW_CONN_LOCALTALK)
+                   : p->set.connection == IW_CONN_LOCALTALK) {
+        LOG(0, "ImageWriter restore: connection %u, model %u is not this printer's", p->set.connection,
+            p->set.icfg.model);
+        checkpoint_set_error(cp);
+    }
+    uint8_t lines[4] = {0};
+    system_read_checkpoint_data(cp, lines, sizeof lines, "iwlines");
+    for (int n = 0; n < 2; n++) {
+        line_restore(&p->present[n], lines[n] != 0);
+        line_restore(&p->ready[n], lines[2 + n] != 0);
+    }
     update_status(p);
 }
 
@@ -868,7 +925,12 @@ void iw_printer_delete(iw_printer_t *p) {
         return;
     if (p->scheduler)
         scheduler_forget_source(p->scheduler, p);
-    port_attach(p, false);
+    // Off the network (process state); a serial port's lines go with it,
+    // calling nothing
+    if (p->set.connection == IW_CONN_LOCALTALK)
+        port_attach(p, false);
+    if (g_network == p)
+        g_network = NULL;
     object_destroy(&p->object);
     iw_interp_free(&p->interp);
     pdf_writer_free(p->pdf);
@@ -880,8 +942,6 @@ void iw_printer_delete(iw_printer_t *p) {
 void iw_printer_checkpoint(iw_printer_t *p, checkpoint_t *cp) {
     if (!p || !cp)
         return;
-    uint32_t version = IW_CP_VERSION;
-    system_write_checkpoint_data(cp, &version, sizeof(version), "iwver");
     system_write_checkpoint_data(cp, &p->set, sizeof(p->set), "iwset");
     system_write_checkpoint_data(cp, &p->job, sizeof(p->job), "iwjob");
     system_write_checkpoint_data(cp, &p->interp.st, sizeof(p->interp.st), "iwst");
@@ -899,6 +959,9 @@ void iw_printer_checkpoint(iw_printer_t *p, checkpoint_t *cp) {
     free(blob);
     checkpoint_write_blob(cp, byteq_data(&p->input), (uint32_t)byteq_len(&p->input), "iwin");
     checkpoint_write_blob(cp, byteq_data(&p->capture), (uint32_t)byteq_len(&p->capture), "iwcap");
+    // Its lines into the SCC's ports (iw_printer_load)
+    uint8_t lines[4] = {p->present[0].level, p->present[1].level, p->ready[0].level, p->ready[1].level};
+    system_write_checkpoint_data(cp, lines, sizeof lines, "iwlines");
 }
 
 // --- Object model --------------------------------------------------------------------
@@ -1147,8 +1210,8 @@ static DEF_SETTER(attr_tof_offset_set) {
 static void resume_input(iw_printer_t *p) {
     if (paused(p) || !byteq_len(&p->input) || !p->scheduler)
         return;
-    if (!has_event(p->scheduler, process_event))
-        scheduler_new_cpu_event(p->scheduler, process_event, p, 0, 0, IW_PROCESS_DELAY_NS);
+    if (!pending(p, p->ev_process))
+        scheduler_new_cpu_event(p->scheduler, p->ev_process, 0, 0, IW_PROCESS_DELAY_NS);
 }
 
 static DEF_GETTER(attr_localtalk_name) {
@@ -1516,7 +1579,38 @@ static void iw_printer_class_life_load(void *self, checkpoint_t *cp) {
 static const object_life_t iw_printer_class_life = {.save = iw_printer_class_life_save,
                                                     .load = iw_printer_class_life_load};
 
-static const class_desc_t iw_printer_class = {
+// Built by the engine (machine_build.h): a printer with no cable yet; its
+// machine connects the serial one to the SCC (iw_printer_connect).
+static void *iw_printer_build_construct(struct object *self, const void *params, struct config *cfg) {
+    (void)self;
+    const iw_printer_params_t *pp = params;
+    return printer_build(cfg->scheduler, NULL, pp->network);
+}
+static void iw_printer_build_destroy(void *state, struct config *cfg) {
+    (void)cfg;
+    iw_printer_delete(state);
+}
+// The printer's entry
+static const param_field_t iw_printer_fields[] = {
+    PARAM_FIELD(iw_printer_params_t, network, PARAM_BOOL, "network"),
+};
+static const object_build_ops_t iw_printer_build = {.fields = iw_printer_fields,
+                                                    .n_fields = sizeof iw_printer_fields / sizeof iw_printer_fields[0],
+                                                    .construct = iw_printer_build_construct,
+                                                    .destroy = iw_printer_build_destroy};
+
+// The printer's timers (each saved)
+static const event_decl_t iw_printer_events[] = {
+    {"idle",    true },
+    {"process", true },
+    {"reply",   true },
+    {NULL,      false}
+};
+
+const class_desc_t iw_printer_class = {
+    .events = iw_printer_events,
+    .build = &iw_printer_build,
+    .params_size = sizeof(iw_printer_params_t),
     .life = &iw_printer_class_life,
     .name = "imagewriter",
     .role = "printer",
@@ -1524,8 +1618,3 @@ static const class_desc_t iw_printer_class = {
     .members = iw_printer_members,
     .n_members = sizeof(iw_printer_members) / sizeof(iw_printer_members[0]),
 };
-
-// The node in the machine's tree (see the header).
-struct object *iw_printer_object(iw_printer_t *self) {
-    return self ? self->object : NULL;
-}

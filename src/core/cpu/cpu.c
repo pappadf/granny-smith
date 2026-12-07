@@ -5,6 +5,7 @@
 // CPU lifecycle, public API, and runtime dispatch for Motorola 68000.
 
 #include "cpu_internal.h"
+#include "description.h"
 
 #include "alias.h"
 #include "checkpoint.h"
@@ -15,6 +16,7 @@
 #include "fpu_internal.h"
 #include "memory.h"
 #include "mmu040.h"
+#include "mmu851.h"
 #include "object.h"
 #include "object_order.h"
 #include "predecode.h"
@@ -308,15 +310,29 @@ void cpu_set_ipl(cpu_t *restrict cpu, uint32_t value) {
     cpu->ipl = value;
 }
 
-// True if the CPU is halted by a STOP instruction (awaiting an interrupt).
+// True if the CPU is halted by a STOP instruction (awaiting an interrupt).  A
+// CPU with a power-on reset pending is not: the reset ends the STOP.
 bool cpu_is_stopped(cpu_t *restrict cpu) {
-    return cpu->stopped != 0;
+    return cpu->stopped != 0 && !cpu->reset_pending;
+}
+
+// The power-on reset, when one is pending (cpu_t.reset_pending): the CPU half
+// of a reset, by the model's own sequence, which clears the flag.
+static void cpu_take_reset(cpu_t *restrict cpu) {
+    if (__builtin_expect(!cpu->reset_pending, 1))
+        return;
+    if (cpu->cpu_model == CPU_MODEL_68040)
+        cpu_reset_to_vector_68040(cpu);
+    else
+        cpu_reset_to_vector_68030(cpu); // also the 68000's and the 68020's
 }
 
 // Service a pending interrupt if one is now eligible.  Used by the scheduler to
 // wake a STOP-halted CPU after an event raises the IPL (the check normally runs
-// only at instruction boundaries, which a stopped CPU never reaches).
+// only at instruction boundaries, which a stopped CPU never reaches).  A
+// pending power-on reset comes first.
 void cpu_poll_interrupt(cpu_t *restrict cpu) {
+    cpu_take_reset(cpu);
     cpu_check_interrupt(cpu);
 }
 
@@ -440,8 +456,8 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu) {
     }
 
     // The 68040 MMU is on-chip: the CPU owns its state (created here, freed
-    // in cpu_delete), unlike the 030 PMMU which machine code constructs and
-    // attaches via cpu_attach_mmu.  MOVEC in cpu_68040.c reaches it through
+    // in cpu_delete); the 030 PMMU is the CPU's `mmu` child
+    // (cpu_build_children).  MOVEC in cpu_68040.c reaches it through
     // cpu->mmu.  On checkpoint restore the register file follows the cpu_t
     // blob in the stream (see cpu_checkpoint).
     if (cpu->cpu_model == CPU_MODEL_68040)
@@ -459,7 +475,7 @@ cpu_t *cpu_init_fpu(int cpu_model, bool fpu) {
                 object_attach(cpu->cpu_object, cpu->fpu_object);
         }
         // The 040's on-chip MMU binds its inspector here (the 030 PMMU is
-        // machine-constructed and binds later via cpu_attach_mmu).
+        // the CPU's engine-built child).
         if (cpu->cpu_model == CPU_MODEL_68040 && cpu->mmu) {
             cpu->mmu_object = object_new(&mmu040_class, cpu->mmu, "mmu");
             if (cpu->mmu_object)
@@ -486,17 +502,27 @@ void cpu_load(cpu_t *cpu, checkpoint_t *checkpoint) {
     if (cpu->cpu_model == CPU_MODEL_68040 && cpu->mmu) {
         mmu040_state_t *m040 = (mmu040_state_t *)cpu->mmu;
         checkpoint_load_prefix(checkpoint, m040, mmu040_state_t);
-        // The bus walker took the as-built enable when the board attached it
-        if (m040->bus)
+        // The MMU state takes the loaded enable, and the translations the
+        // software TLB holds are stale: the CPU's own cache, dropped here
+        if (m040->bus) {
             mmu_attach_mmu040(m040->bus, m040);
+            mmu_invalidate_tlb(m040->bus);
+        }
     }
     if (cpu->fpu)
         system_read_checkpoint_data(checkpoint, cpu->fpu, sizeof(fpu_state_t));
 }
 
-// Attach an MMU instance to the CPU and bind a `cpu.mmu` child object.
-// Called by machine setup after the MMU is constructed.  Idempotent —
-// safe to call again after a checkpoint restore that replants cpu->mmu.
+struct mmu_state *cpu_mmu(cpu_t *cpu) {
+    if (!cpu || !cpu->mmu)
+        return NULL;
+    if (cpu->cpu_model == CPU_MODEL_68040)
+        return ((mmu040_state_t *)cpu->mmu)->bus;
+    return (mmu_state_t *)cpu->mmu;
+}
+
+// Attach an MMU instance to a CPU made outside the engine and bind a
+// `cpu.mmu` child object.  Idempotent.
 void cpu_attach_mmu(cpu_t *cpu, void *mmu) {
     if (!cpu)
         return;
@@ -505,22 +531,8 @@ void cpu_attach_mmu(cpu_t *cpu, void *mmu) {
         return;
     if (cpu->mmu_object)
         return; // already attached (idempotent)
-    // An empty PMMU socket (a 68020 without an MC68851) has no MMU to show:
-    // the state is only the bus map behind it.
     mmu_state_t *state = (mmu_state_t *)mmu;
-    if (state->pmmu_model == MMU_PMMU_ABSENT)
-        return;
     cpu->mmu_object = object_new(state->pmmu_model == MMU_PMMU_68851 ? &mmu851_class : &mmu_class, mmu, "mmu");
-    if (cpu->mmu_object)
-        object_attach(cpu->cpu_object, cpu->mmu_object);
-}
-
-// Bind a `cpu.mmu` child of an MMU kind this file does not model (the Lisa's
-// segment MMU), so every MMU is reached at the same path.  Idempotent.
-void cpu_attach_mmu_node(cpu_t *cpu, const class_desc_t *cls, void *data) {
-    if (!cpu || !cpu->cpu_object || !cls || cpu->mmu_object)
-        return;
-    cpu->mmu_object = object_new(cls, data, "mmu");
     if (cpu->mmu_object)
         object_attach(cpu->cpu_object, cpu->mmu_object);
 }
@@ -538,10 +550,12 @@ void cpu_delete(cpu_t *cpu) {
         fpu_free((fpu_state_t *)cpu->fpu);
         cpu->fpu = NULL;
     }
-    // The 040 MMU is CPU-owned (see cpu_init); the 030 PMMU belongs to the
-    // machine and must not be freed here.
+    // The 040 MMU is CPU-owned (see cpu_init), with the memory map's MMU
+    // state over it (cpu_build_construct); the PMMU is the mmu child's.
     if (cpu->cpu_model == CPU_MODEL_68040 && cpu->mmu) {
-        mmu040_delete((mmu040_state_t *)cpu->mmu);
+        mmu040_state_t *m040 = (mmu040_state_t *)cpu->mmu;
+        mmu_delete(m040->bus); // NULL-tolerant; clears g_mmu if it matches
+        mmu040_delete(m040);
         cpu->mmu = NULL;
     }
     free(cpu);
@@ -726,6 +740,7 @@ cpu_debug_if_t cpu_debug_if(cpu_t *cpu) {
 // register after each opaque call, which cost the decoders 2-5 % of their host
 // instructions per guest instruction (the bench gate's metric A).
 void cpu_run_sprint(cpu_t *restrict cpu, uint32_t *instructions) {
+    cpu_take_reset(cpu); // a power-on's reset, before the first instruction
     g_bus_fault_regfile = cpu->cpu_model == CPU_MODEL_68000 ? NULL : cpu->d; // d[8] then a[8]
     if (cpu->cpu_model == CPU_MODEL_68040)
         cpu_run_68040(cpu, instructions);
@@ -751,58 +766,69 @@ static cpu_t *cpu_from(struct object *self) {
     return cpu;
 }
 
+// The CPU as the debugger reads or writes it: a power-on's pending reset is
+// taken first, so a machine that has not yet run shows the registers its
+// first instruction will see, and a register written to it is not then
+// overwritten by the reset it was still owed.  Taking it early is invisible
+// to the guest: the reset comes before any instruction either way.
+static cpu_t *cpu_settled(struct object *self) {
+    cpu_t *cpu = cpu_from(self);
+    cpu_take_reset(cpu);
+    return cpu;
+}
+
 // === CPU class ==============================================================
 
 static DEF_GETTER(attr_cpu_pc) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(4, cpu_get_pc(cpu));
 }
 
 static DEF_GETTER(attr_cpu_sr) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(2, cpu_get_sr(cpu));
 }
 
 static DEF_GETTER(attr_cpu_ccr) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(1, cpu_get_sr(cpu) & 0xFFu);
 }
 
 static DEF_GETTER(attr_cpu_ssp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(4, cpu_get_ssp(cpu));
 }
 
 static DEF_GETTER(attr_cpu_usp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(4, cpu_get_usp(cpu));
 }
 
 static DEF_GETTER(attr_cpu_msp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(4, cpu_get_msp(cpu));
 }
 
 static DEF_GETTER(attr_cpu_vbr) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(4, cpu_get_vbr(cpu));
 }
 
 static DEF_GETTER(attr_cpu_sp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     return val_uint(4, cpu_get_an(cpu, 7));
 }
 
 // D0-D7 and A0-A7 share one getter/setter pair: the member's user_data holds
 // the register number, with A registers offset by 8 (see CPU_DREG_MEMBER).
 static DEF_GETTER(attr_cpu_reg) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     int n = (int)(uintptr_t)m->attr.user_data;
     return val_uint(4, n < 8 ? cpu_get_dn(cpu, n) : cpu_get_an(cpu, n - 8));
 }
 
 static DEF_SETTER(set_cpu_reg) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     int n = (int)(uintptr_t)m->attr.user_data;
     if (n < 8)
         cpu_set_dn(cpu, n, (uint32_t)in.u);
@@ -814,20 +840,20 @@ static DEF_SETTER(set_cpu_reg) {
 // === Setters for the named registers and CCR-bit attributes ===
 
 static DEF_SETTER(set_cpu_pc) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_set_pc(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 // The member's width (2) makes the object layer reject a value wider than SR.
 static DEF_SETTER(set_cpu_sr) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_set_sr(cpu, (uint16_t)in.u);
     return val_none();
 }
 
 static DEF_SETTER(set_cpu_ccr) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     uint16_t sr = cpu_get_sr(cpu);
     // Bits 5-7 of the CCR byte are unimplemented and read as zero
     sr = (sr & (uint16_t)~CPU_CCR_MASK) | (uint16_t)(in.u & CPU_CCR_MASK);
@@ -836,32 +862,32 @@ static DEF_SETTER(set_cpu_ccr) {
 }
 
 static DEF_SETTER(set_cpu_ssp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_set_ssp(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 static DEF_SETTER(set_cpu_usp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_set_usp(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 static DEF_SETTER(set_cpu_msp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_set_msp(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 static DEF_SETTER(set_cpu_vbr) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_set_vbr(cpu, (uint32_t)in.u);
     return val_none();
 }
 
 // `cpu.sp` aliases A7 (the active stack pointer).
 static DEF_SETTER(set_cpu_sp) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_set_an(cpu, 7, (uint32_t)in.u);
     return val_none();
 }
@@ -871,6 +897,11 @@ static DEF_SETTER(set_cpu_sp) {
 // shell.
 static DEF_GETTER(attr_cpu_instr_count) {
     return val_uint(8, cpu_instr_count());
+}
+
+// `cpu.reset_pending` -- a power-on's reset not yet taken (cpu_t).
+static DEF_GETTER(attr_cpu_reset_pending) {
+    return val_bool(cpu_from(self)->reset_pending != 0);
 }
 
 // `cpu.predecode` — 1 when the predecoded executor runs this CPU, 0 for the
@@ -893,7 +924,7 @@ static value_t set_cpu_predecode(struct object *self, const member_t *m, value_t
 // the contract every CPU-like object shares (debug_frame_build; debug.frame
 // is the same call).
 static DEF_METHOD(cpu_method_frame) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     cpu_debug_if_t dif = cpu_debug_if(cpu);
     return debug_frame_build(&dif, "machine.cpu.frame", argc, argv);
 }
@@ -903,11 +934,11 @@ static DEF_METHOD(cpu_method_frame) {
 // in typed form.  The member's user_data holds the bit's CPU_CCR_* mask.
 static DEF_GETTER(attr_cpu_cc_bit) {
     uint16_t mask = (uint16_t)(uintptr_t)m->attr.user_data;
-    return val_uint(1, (cpu_get_sr(cpu_from(self)) & mask) ? 1u : 0u);
+    return val_uint(1, (cpu_get_sr(cpu_settled(self)) & mask) ? 1u : 0u);
 }
 
 static DEF_SETTER(set_cpu_cc_bit) {
-    cpu_t *cpu = cpu_from(self);
+    cpu_t *cpu = cpu_settled(self);
     uint16_t mask = (uint16_t)(uintptr_t)m->attr.user_data;
     uint16_t sr = cpu_get_sr(cpu);
     if (in.u & 1u)
@@ -985,6 +1016,9 @@ static const member_t cpu_members[] = {
     ATTR_RW_BIT("n", CPU_CCR_NEGATIVE, "Negative flag"),
     ATTR_RW_BIT("x", CPU_CCR_EXTEND, "Extend flag — the carry out that multi-precision arithmetic carries in"),
     ATTR_RO_ADV("instr_count", attr_cpu_instr_count, "Instructions retired since the machine was created"),
+    {.kind = MK_ATTR, .name = "reset_pending", .flags = M_CAT_ADVANCED,
+     .doc = "True from a power-on until the CPU next runs and takes its reset (the vector fetch)",
+     .attr = {.type = VK_BOOL, .get = attr_cpu_reset_pending}},
     {.kind = MK_ATTR, .name = "predecode", .flags = M_CAT_ADVANCED,
      .doc = "1 when the predecoded executor runs this CPU, 0 for the switch core (mirrors predecode.enabled)",
      .attr = {.type = VK_UINT, .get = attr_cpu_predecode, .set = set_cpu_predecode}},
@@ -1001,27 +1035,90 @@ static void cpu_class_life_save(void *self, checkpoint_t *cp) {
 static void cpu_class_life_load(void *self, checkpoint_t *cp) {
     cpu_load((cpu_t *)self, cp);
 }
-static const object_life_t cpu_class_life = {.save = cpu_class_life_save, .load = cpu_class_life_load};
+// Power-on: the reset is taken when the CPU next runs, against the machine as
+// power-on and the board's /RESET net leave it (the vectors at $0/$4 are ROM
+// only once the overlay is armed); power_on itself reads nothing.
+static void cpu_class_life_power_on(void *self) {
+    ((cpu_t *)self)->reset_pending = 1;
+}
+static const object_life_t cpu_class_life = {
+    .save = cpu_class_life_save, .load = cpu_class_life_load, .power_on = cpu_class_life_power_on};
 
-// Built by the engine (machine_build.h): the main 68k CPU, which the
-// scheduler's construct then reaches through cfg->cpu.
-static void *cpu_build_construct(struct object *self, const void *params, struct config *cfg) {
-    (void)self;
+// The CPU's own child: its paged MMU, machine.cpu.mmu -- the 68030's PMMU,
+// or the MC68851 in a 68020's socket.  (The 68040's is part of the chip's
+// register file: cpu_init makes it.)  A 68020 with an empty socket has none.
+static void cpu_build_children(const void *params, struct object_emit *e) {
     const cpu_params_t *p = params;
+    if (p->model == CPU_MODEL_68030)
+        object_emit_child(e, "mmu", &mmu_class, NULL);
+    else if (p->model == CPU_MODEL_68020 && p->mmu851)
+        object_emit_child(e, "mmu", &mmu851_class, NULL);
+}
+
+// Find the CPU node's `mmu` child (built before the CPU)
+static void cpu_mmu_child_visit(struct object *parent, struct object *child, void *ud) {
+    (void)parent;
+    if (strcmp(object_name(child), "mmu") == 0)
+        *(void **)ud = object_data(child);
+}
+
+// Built by the engine (machine_build.h): the main 68k CPU, with its MMU, run
+// by the scheduler built before it (it attaches itself).
+static void *cpu_build_construct(struct object *self, const void *params, struct config *cfg) {
+    const cpu_params_t *p = params;
+    if (!cfg->scheduler)
+        return NULL; // no scheduler was built before it
     cpu_t *cpu = cpu_init_fpu(p->model, p->fpu);
+    if (!cpu)
+        return NULL;
+    if (cpu->cpu_model == CPU_MODEL_68040) {
+        // The 040's translation: the memory map's MMU state over the
+        // register file cpu_init made
+        mmu_state_t *mmu = mmu_init();
+        if (!mmu) {
+            cpu_delete(cpu);
+            return NULL;
+        }
+        mmu_attach_mmu040(mmu, (mmu040_state_t *)cpu->mmu);
+        memory_map_set_pmmu(cfg->memory_map, mmu);
+    } else {
+        // The 68030's PMMU or the 68020's MC68851: the child, the map's
+        // already.  The fault hook runs on the map's PMMU and the 68030
+        // bus-error path reads cpu->mmu (asserted equal there).
+        void *mmu = NULL;
+        object_each_attached(self, cpu_mmu_child_visit, &mmu);
+        cpu->mmu = mmu;
+    }
     cfg->cpu = cpu;
-    if (cpu)
-        cfg->main_cpu_if = cpu_sched_if(cpu);
+    sched_cpu_if_t cif = cpu_sched_if(cpu);
+    scheduler_attach_cpu(cfg->scheduler, &cif);
     return cpu;
 }
 
 static void cpu_build_destroy(void *state, struct config *cfg) {
+    cpu_t *cpu = state;
     if (cfg->cpu == state)
         cfg->cpu = NULL;
-    cpu_delete(state);
+    if (cfg->scheduler)
+        scheduler_attach_cpu(cfg->scheduler, NULL); // the scheduler outlives the core
+    if (cpu->cpu_model == CPU_MODEL_68040 && cfg->memory_map)
+        memory_map_set_pmmu(cfg->memory_map, NULL); // the 040's MMU state goes with the CPU
+    else
+        cpu->mmu = NULL; // the PMMU is its child's
+    cpu_delete(cpu);
 }
 
-static const object_build_ops_t cpu_build = {.construct = cpu_build_construct, .destroy = cpu_build_destroy};
+// The CPU's entry
+static const param_field_t cpu_fields[] = {
+    PARAM_FIELD(cpu_params_t, model, PARAM_INT, "model"),
+    PARAM_FIELD(cpu_params_t, fpu, PARAM_BOOL, "fpu"),
+    PARAM_FIELD(cpu_params_t, mmu851, PARAM_BOOL, "mmu851"),
+};
+static const object_build_ops_t cpu_build = {.fields = cpu_fields,
+                                             .n_fields = sizeof cpu_fields / sizeof cpu_fields[0],
+                                             .children = cpu_build_children,
+                                             .construct = cpu_build_construct,
+                                             .destroy = cpu_build_destroy};
 
 // One class per processor over the same members.
 #define CPU_CLASS(var, class_name, class_doc)                                                                          \
@@ -1287,8 +1384,8 @@ static DEF_METHOD(mmu030_method_descriptor) {
     value_t *items = NULL;
     size_t len = 0, cap = 0;
     for (uint32_t i = 0; i < count; i++, addr += is_long ? 8 : 4) {
-        uint32_t hi = mmu_read_physical_uint32(g_mmu, addr);
-        uint32_t lo = is_long ? mmu_read_physical_uint32(g_mmu, addr + 4) : hi;
+        uint32_t hi = memory_phys_read32(addr);
+        uint32_t lo = is_long ? memory_phys_read32(addr + 4) : hi;
         uint32_t dt = hi & 3;
         value_map_builder_t *b = val_map_new();
         debug_mmu_put_hex(b, "addr", addr);
@@ -1332,7 +1429,7 @@ static DEF_METHOD(mmu040_method_descriptor) {
     value_t *items = NULL;
     size_t len = 0, cap = 0;
     for (uint32_t i = 0; i < count; i++, addr += 4) {
-        uint32_t d = mmu_read_physical_uint32(g_mmu, addr);
+        uint32_t d = memory_phys_read32(addr);
         uint32_t dt = d & 3;
         value_map_builder_t *b = val_map_new();
         debug_mmu_put_hex(b, "addr", addr);
@@ -1516,7 +1613,84 @@ static const member_t mmu_members[] = {
                 .fn = mmu030_method_descriptor}},
 };
 
+// The PMMU's registers as its block, in canonical order, for both
+// directions.  tlb_was_enabled drives mmu_invalidate_tlb's disabled ->
+// disabled early-out, so a restored machine starts from the saved transition
+// state.
+#define MMU030_CP_FIELDS(OP, cp, mmu)                                                                                  \
+    CP_FIELD(OP, cp, (mmu)->tc);                                                                                       \
+    CP_FIELD(OP, cp, (mmu)->crp);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->srp);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->tt0);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->tt1);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->mmusr);                                                                                    \
+    CP_FIELD(OP, cp, (mmu)->enabled);                                                                                  \
+    CP_FIELD(OP, cp, (mmu)->tlb_was_enabled)
+
+// The MC68851's own registers (mmu.h), after the shared block: only an 851
+// carries them (the model is a construction fact, the same on both sides of
+// a checkpoint).
+#define MMU851_CP_FIELDS(OP, cp, mmu)                                                                                  \
+    CP_FIELD(OP, cp, (mmu)->drp);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->pcsr);                                                                                     \
+    CP_FIELD(OP, cp, (mmu)->ac);                                                                                       \
+    CP_FIELD(OP, cp, (mmu)->cal);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->val);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->scc);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->bad);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->bac);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->rpt);                                                                                      \
+    CP_FIELD(OP, cp, (mmu)->rpt_valid);                                                                                \
+    CP_FIELD(OP, cp, (mmu)->rpt_next)
+
+static void pmmu_life_save(void *self, checkpoint_t *cp) {
+    mmu_state_t *mmu = self;
+    MMU030_CP_FIELDS(system_write_checkpoint_data, cp, mmu);
+    if (mmu_is_68851(mmu)) {
+        MMU851_CP_FIELDS(system_write_checkpoint_data, cp, mmu);
+    }
+}
+static void pmmu_life_load(void *self, checkpoint_t *cp) {
+    mmu_state_t *mmu = self;
+    MMU030_CP_FIELDS(system_read_checkpoint_data, cp, mmu);
+    if (mmu_is_68851(mmu)) {
+        MMU851_CP_FIELDS(system_read_checkpoint_data, cp, mmu);
+    }
+}
+static const object_life_t pmmu_life = {.save = pmmu_life_save, .load = pmmu_life_load};
+
+// Built by the engine as the CPU's child (cpu_build_children): the PMMU at
+// power-on, the memory map's translation unit (g_mmu) from here on.  The
+// board straps it (mmu_set_board_strap) in its own construct.
+static void *pmmu_construct(config_t *cfg, mmu_pmmu_model_t model) {
+    mmu_state_t *mmu = mmu_init();
+    if (!mmu)
+        return NULL;
+    mmu_set_pmmu_model(mmu, model);
+    memory_map_set_pmmu(cfg->memory_map, mmu);
+    return mmu;
+}
+static void *pmmu030_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    return pmmu_construct(cfg, MMU_PMMU_68030);
+}
+static void *pmmu851_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    return pmmu_construct(cfg, MMU_PMMU_68851);
+}
+static void pmmu_build_destroy(void *state, config_t *cfg) {
+    if (cfg->memory_map)
+        memory_map_set_pmmu(cfg->memory_map, NULL);
+    mmu_delete(state); // also clears g_mmu if it matches
+}
+static const object_build_ops_t pmmu030_build = {.construct = pmmu030_build_construct, .destroy = pmmu_build_destroy};
+static const object_build_ops_t pmmu851_build = {.construct = pmmu851_build_construct, .destroy = pmmu_build_destroy};
+
 static const class_desc_t mmu_class = {
+    .build = &pmmu030_build,
+    .life = &pmmu_life,
     .name = "pmmu030",
     .doc = "The 68030 PMMU: translation registers; translate, walk, map, descriptor and peek",
     .members = mmu_members,
@@ -1613,6 +1787,8 @@ static const member_t mmu851_members[] = {
 };
 
 static const class_desc_t mmu851_class = {
+    .build = &pmmu851_build,
+    .life = &pmmu_life,
     .name = "pmmu851",
     .doc = "The MC68851 PMMU: translation and access-control registers; translate, walk, map, descriptor and peek",
     .members = mmu851_members,

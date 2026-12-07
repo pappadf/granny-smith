@@ -31,7 +31,7 @@ bytes of the 68000 bus; the ROM accesses it with `MOVEP`). Command block:
 geometry helpers (`iwm_disk_image_offset` / `iwm_sectors_per_track`), and the
 data is served with `disk_read_data` / `disk_write_data`. The per-machine
 `hw_profile_t.fd_insert` / `fd_present` hooks route floppy insertion here
-instead of the IWM/SWIM `cfg->floppy`.
+instead of the IWM/SWIM `the floppy object`.
 
 ### Completion — interrupt-driven (IPL 1) and deferred
 
@@ -95,9 +95,9 @@ A checkpoint restore **reattaches** the diskette that was in the drive; it
 does not insert it. The restored shared RAM already holds the true IST and
 IMsk, so a fresh disk-in event ($90) would be a phantom insertion nothing
 acknowledges: FDIR and level 1 would stay up and LOS would hang on the
-hourglass (#325). FDIR is re-derived from that RAM once the machine is built
-(`lisa_fdc_update_int`), alongside the other level-1 sources (VIA2's IRQ, the
-latched VBL), which are recomputed from their devices rather than saved
+hourglass (#325). FDIR's level is in the controller's block and comes back
+with it, as the other level-1 sources' (VIA2's IRQ, the latched VBL) come back
+with theirs; nothing is re-derived after the load
 (`tests/integration/lisa-floppy-at-boot` does the round trip).
 
 > Note: a faithful `STOP` instruction is a prerequisite for the deferred model to
@@ -138,7 +138,7 @@ to detect the machine and choose the **Twiggy vs Sony floppy driver** (see
 `docs/reference/machines/lisa/lisa.md` §16.2 for the full byte→model table). It is **not** a command-block
 field. A `calloc`-zeroed value reads as a Lisa 1 ⇒ the OS installs the Twiggy
 driver on our Sony hardware and OS startup strands. `machine_lisa` therefore sets
-it to `$A0` (`iob_sony`, Lisa 2/5) in `lisa_construct` via `lisa_fdc_set_diskrom()`;
+it to `$A0` (`iob_sony`, Lisa 2/5) as the controller's parameter (`lisa_fd_params_t`);
 `machine_macxl` leaves it `0` (MacWorks XL's loader-eject only matches SYSTYPE 0).
 Parameter memory (boot volume, contrast, etc.) also lives in this shared RAM at
 `$FCC181` (= byte 192, 32 words, `CHKPM` rotate-sum checksum; `docs/reference/machines/lisa/lisa.md` §13.4).
@@ -201,10 +201,12 @@ docs/reference/machines/lisa/lisa.md §13.3); and controller byte 10 reports the
 the loader picks the right block→(track,sector) geometry (see above).
 
 **Saving an ejected diskette.** An eject, the guest's `unclamp` or the
-host's `eject`, empties the drive (its `image` child goes) but leaves the
-image open in the machine's tracked list, for the reinsert cache. It is
-still `files.images[N]` there, with the OS's writes and the sector tags,
-and `files.images[N].export` saves it. This is the moment worth saving:
+host's `eject`, empties the drive (its `image` child goes) and closes the
+image, as every drive's eject does.  A diskette the OS wrote to is closed
+cleanly and listed in the machine's ejected media (`machine.ejected`),
+with the OS's writes and the sector tags; inserting the same file again
+continues it (the overmount stamp the OS checks survives), and
+`machine.export_ejected` saves it. This is the moment worth saving:
 the Lisa ejects a diskette itself once the OS has put it away cleanly
 (Housekeeping > Eject Micro Diskette), whereas a diskette exported while
 still in the drive is one the OS later reports "in use when the Lisa

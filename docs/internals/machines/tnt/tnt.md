@@ -20,7 +20,7 @@ Hammerhead's place (see "The Catalyst board" below).
 
 One file per model holds its board descriptor and its profile; what the
 Macintosh models share is written once in `tnt.h` — `TNT_MAC_PROFILE_COMMON`
-(bus width, ROM size, LocalTalk, the SuperDrive, the substrate and its
+(bus width, ROM size, LocalTalk, the SuperDrive, the family and its
 NVRAM check), `TNT_CPU_601` / `TNT_CPU_604`, `TNT_MAC_BOARD_COMMON` (the
 `$39` Hammerhead identifier, MESH, Chaos) and the strap macros
 (`TNT_BOXID_7500` / `_8500` / `_9500`, `TNT_HH_R20_7500` / `_9500`) with the
@@ -119,7 +119,7 @@ The board model is the chipset skeleton plus the DMA architecture:
   stand-in only materialises when no socket supplied a display card
   (`PCI_SLOT_BUILTIN_FALLBACK`).
 
-  So `tnt_bandit_claim_memory()` runs AFTER `pci_seat_slots()`: if the VCI
+  So `tnt_bandit_claim_memory()` runs once the buses hold their slots' cards: if the VCI
   bus has a device, Chaos keeps the window it needs to reach that device's
   apertures; if it is empty, Bandit 2 takes it.  The `$48` address-select
   register follows by construction — a bridge advertises the range only if
@@ -276,7 +276,7 @@ The board model is the chipset skeleton plus the DMA architecture:
   Until the synthesiser and both period registers are programmed (power
   on, the blanked window of a mode-set) the event runs at a nominal
   60 Hz.  This is Control's retrace and not the 60.15 Hz machine tick:
-  `tnt_trigger_vbl()` still feeds VIA1 CA1 once per scheduler frame-unit.
+  `tnt_vbl()` (the frame tick) still feeds VIA1 CA1 once per scheduler frame-unit.
   Scanout presents through the shared `display_t`; geometry derives from
   the blank-pair timing registers (width = (hsblank − heblank) × 2,
   height = (vsblank − veblank) / 2) with the pitch as the scan-line
@@ -297,7 +297,7 @@ The board model is the chipset skeleton plus the DMA architecture:
   `tnt.av` checkpoint layout moved), the depth code and the CLUT / DAC
   table it selects, the hardware-cursor composite, the retrace-period
   arithmetic and scan-line position, and the three host buffers plus the
-  `machine.video` node (`tnt_state_t.fb_node` / `video_node`).  Each chip
+  `machine.video` node (`tnt_fb_t.fb_node` / `video_node`).  Each chip
   keeps its CRTC, its clock, its register file, its VRAM decode and its
   VBL wiring.
 
@@ -408,6 +408,17 @@ deviation — it materialises only when no socket supplied a display card,
 and a seated real PCI display card (the Mach64 GX of `suite-tnt`'s
 `pm9500-76-mach64` row) boots the machine instead.
 
+Control is one object, `machine.board.display_bridge.display`: the display
+bridge's soldered function (its slot table entry names the function
+`display`, as the Network Server's 54M30 and the G3's Rage Pro are their
+bridges'), its node the PCI card's -- the generic header, its BARs and its
+block -- and its device data the chip (`tnt_control_t`: the registers,
+VRAM and RaDACal), started by the card's init (`tnt_control_start`) and
+reset by its PCI RST#.  Where it stands down (a 9500 whose socket supplies
+the display) or the board has none (the 7200, the Network Servers) there is
+no such object, and the board keeps only Control's clock synthesiser behind
+Cuda's I2C address $50, in its own block.
+
 ### Endianness
 
 The memory map stays big-endian; each LE register block (interrupt block,
@@ -511,7 +522,7 @@ symptom was #115 — "256 colours leaves Control uninitialised" — which was
 really "the second `machine.restart` on any store never boots"; the colour
 depth was the innocent bystander that made the reporter restart.
 `suite-tnt`'s `pm7500-76-8bpp-restart` holds it: a formatted store, the
-depth pinned through `machine.board.display_bridge.display.depth` (Control's record in the NVRAM), a power-cycle, the Finder at 8 bpp.
+depth pinned through `machine.board.pci_bridge[0].gc.control_depth` (Control's record in the NVRAM), a power-cycle, the Finder at 8 bpp.
 
 Known open items:
 
@@ -583,12 +594,10 @@ disk and floppy on the 7600 under the 1995 ROM).  Hardware reference:
 Grand Central, but **Platinum** (`platinum.c`) at `$F8000000` as memory
 controller *and* video, the DACula RAMDAC in Grand Central's `+$1B000`
 cell, and the 53C94 as the only SCSI bus.  A board delta, not a family:
-the board names two chip-ops tables instead of setting a flag tnt.c tests
-— `tnt_board_desc_t.mc` (the memory controller at `$F8000000`:
-`tnt_platinum_mc`, where every other board takes the default
-`tnt_hammerhead_mc`) and `.video` (the on-board video with the RAMDAC at GC
-`+$1B000`: `tnt_platinum_video_ops` against `tnt_control_video`), resolved
-once into `tnt_state_t.mc` / `.video` — plus two plain board facts,
+`tnt_board_desc_t.platinum` makes the family emit Platinum
+(`machine.board.platinum`, memory controller and on-board video) where every
+other board has Hammerhead and Control, and the board's RAMDAC port at GC
+`+$1B000` is Platinum's DACula — plus two plain board facts,
 `has_chaos` (clear) and `has_mesh` (clear: a Macintosh board without MESH
 has the 53C94 on `machine.board.pci_bridge[0].gc.scsi[0]` and no `scsi[1]`), and `vram_kb`.  Everything
 else — the island decode, DBDMA, Cuda, the interrupt fabric, NVRAM — is
@@ -601,11 +610,12 @@ shared unchanged.
 | `$F0000000` / `$F1000000` (`bandit.c`, `tnt.c`; `has_chaos`) | the Chaos bridge and its window | no Chaos; `$F1000000` is Platinum's VRAM aperture |
 | GC `+$1B000` (`grand_central.c` → `video->dac_*`) | RaDACal (`control.c`) | DACula (`platinum.c`) |
 | SCSI (`tnt.c`; `has_mesh`) | 53C94 on `gc.scsi[0]`, MESH on `gc.scsi[1]` | 53C94 on `gc.scsi[0]`; no `scsi[1]` |
-| Display (`video->display`) | Control, a PCI card on the Chaos bus | `substrate.display` → `tnt_plat_display` |
+| Display (`video->display`) | Control, a PCI card on the Chaos bus | the platinum class's display (`display_role_ops_t`) → `tnt_plat_display` |
 
 Hammerhead's register file is powered on (`tnt_hh_init`) on every board,
-the Catalyst board included: it is part of the `tnt` checkpoint part
-whatever the controller.  The Hammerhead hot path is one indirect call
+the Catalyst board included: it is in the memory controller's checkpoint
+block (`machine.board.hammerhead`, or `machine.board.platinum`) whatever
+the controller.  The Hammerhead hot path is one indirect call
 through the resolved table, with no per-access board test.
 
 The model's facts, each from the ROM's own behaviour
@@ -635,11 +645,13 @@ The model's facts, each from the ROM's own behaviour
 - **Width needs a unit.**  The horizontal timing registers count one, two
   or four dots by mode; `plat_hunit` takes the largest that fits the pitch.
 
-Platinum's state (`tnt_platinum_t`) rides the `tnt.av` checkpoint part only
-on a Platinum board (`tnt_video_ops_t.save`/`load`, after Control's block
-and the VRAM), so the Hammerhead boards' checkpoints are unchanged; the bank
-decode and the VRAM view are rebuilt from the restored registers
-(`video->restored`).
+Platinum's chip state (`tnt_platinum_t` up to its construction data, the
+DIMM inventory and the strap) follows Hammerhead's register file in the
+memory controller's block, only on a Platinum board
+(`tnt_video_ops_t.save`/`load`), so the Hammerhead boards' blocks are
+unchanged.  Its load re-decodes the banks and the VRAM view from the
+registers just read (`tnt_plat_remap`: the pages are marked unresolved) and
+marks the display descriptor stale.
 
 Verification: `suite-pm7200` — System 7.5.3 (with a checkpoint round trip),
 System 7.6 and Mac OS 8.1 from the 53C94 disk to the Finder and About box,
@@ -761,7 +773,7 @@ A healthy 700/150 settles on:
 The CPU figure is `075` rather than `150` because POST measures the clock
 by timing an instruction loop against the timebase, and the family models
 the 604 at CPI 2 — so the panel reports exactly half the profile's clock.
-That is a readout of a deliberate modelling choice (see `tnt_construct`), not a
+That is a readout of a deliberate modelling choice (see `tnt_children`), not a
 defect, and the ladder asserts what the ROM actually prints so that changing
 it would show up as a deliberate change.
 
@@ -793,15 +805,17 @@ it has its own document: **docs/internals/core/peripherals/pci/cards/scripts53c8
 also records the two board facts the ROM gave up (`GPIO0` is a presence
 strap; the chip is strapped **little**-endian, not big).
 
-The two channels are separate namespaces in the object model:
-`machine.scsi` is channel 0 (bays 0-3, Open Firmware's `disk0`..`disk3`)
-and `machine.scsi2` is channel 1 (bays 4-6, plus the 700's two rear
-drives). This is the first machine here where a SCSI id does not identify a
-device on its own, and `scsi_init_named` exists for it.  The second bus is
-`cfg->scsi2` (as on the Quadra 900/950), so the shared media path
-(`system_media_*_std`, `MEDIA_BUS_SCSI2`) and the shared /RESET
-(`system_reset_common_devices`) reach it as they reach `cfg->scsi`: a
-restart clears a PREVENT lock on the 53C94's CD-ROM drive.
+The two channels are separate controllers in the object model, soldered
+functions of Bandit 1 named by their role (`pci_slot_decl_t.function`):
+`machine.board.pci_bridge[0].scsi[0]` is channel 0 (bays 0-3, Open
+Firmware's `disk0`..`disk3`) and `scsi[1]` is channel 1 (bays 4-6, plus the
+700's two rear drives); each controller's bus is its own `bus` child
+(`scsi_init_bus`). This is the first machine here where a SCSI id does not
+identify a device on its own.  Each bus's bays are named by their paths
+(`machine.board.pci_bridge[0].scsi[1].bus.device[4]`), so the attach and
+eject verbs reach a drive through its bay object whichever bus it is on, and
+the board's /RESET reaches both buses as objects: a restart clears a
+PREVENT lock on a CD-ROM drive.
 
 The bays say where a drive physically sits, not which IDs a channel has:
 either channel takes a drive at any ID 0-6 (7 is the 53C825A's own). An ID
@@ -1076,7 +1090,7 @@ boots twice.
 | `ans-nt-install` | extended, fixture-gated | Windows NT 4.0 PowerPC installed end to end on the 2.26NT ROM from the [powermac-nt-hal](https://github.com/pappadf/powermac-nt-hal) boot floppy — `boot.of` (no NVRAM setting: the floppy switches the machine to little-endian itself), text-mode Setup, NT's restart through Cuda, `bootdisk.of`, GUI Setup — to the installed system's logon screen (rungs N1-N12; without a `product-id.txt` fixture it stops at GUI Setup's Registration page, N10). `NT_EXPORT=<path>` keeps the installed disk |
 | `ans-nt-installed-boot` | extended, gs-test-data | the disk `ans-nt-install` produces (gs-test-data `systems/winnt_4_0_ppc_ans_512mb.img`), cold-booted on the 2.26NT ROM through the boot floppy's `bootdisk.of` to the logon screen, then Ctrl+Alt+Del and a logon as Administrator from the ADB keyboard to the desktop (rungs B1-B5). Needs gs-test-data 9b20396 or later and skips before it |
 | `ans-nt-stock-boot` | extended, gs-test-data | the same boot on the **production 1.1.22 ROM**, the one every Network Server shipped with: since powermac-nt-hal 1741579 (6 November 2026) the floppy's firmware is an XCOFF the ROM's own `xcoff-loader` starts, walks FAT and ISO 9660 itself and reads the disk raw, so the 2.26NT ROM is no longer required. Rungs B1-B5 as above (shared in `lib/nt.lua`), 6.9 G instructions to the desktop against 8.3 G on 2.26NT. Needs gs-test-data 30b6b8e or later |
-| `tnt-pci-scsi-card` | matrix | a Power Macintosh 8500 with a Symbios 53C825A SCSI card in A1 (and its own SCSI bus, `pci_1`) and a Cirrus 54M30 in B1: System 7.6 boots from MESH to a desktop identical to the plain 8500's, the card bus takes drives and survives a checkpoint, a device on `pci_1` without the card is refused, and Open Firmware builds `/bandit/pci1000,3` and `/bandit/pci1013,a0` for the two |
+| `tnt-pci-scsi-card` | matrix | a Power Macintosh 8500 with a Symbios 53C825A SCSI card in A1 (and its own SCSI bus, `….slot[1].card.bus`) and a Cirrus 54M30 in B1: System 7.6 boots from MESH to a desktop identical to the plain 8500's, the card bus takes drives and survives a checkpoint, a device on that bus without the card is refused, and Open Firmware builds `/bandit/pci1000,3` and `/bandit/pci1013,a0` for the two |
 
 Note the probe words: this machine has `probe-scsi0`, `probe-scsi1` and
 `probe-scsi2`, one per controller. `probe-scsi` and `probe-scsi-all` do not

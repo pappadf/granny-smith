@@ -49,6 +49,12 @@ typedef struct av_vdc av_vdc_t;
 av_vdc_t *av_vdc_init(config_t *cfg);
 // Load a saved digitizer over one as built (av_vdc_checkpoint's block).
 void av_vdc_load(av_vdc_t *vdc, checkpoint_t *cp);
+
+// The digitizer as the build engine makes it (machine_build.h): an I2C
+// target of Cuda, machine.cuda.i2c.digitizer; the board attaches it to the
+// Cuda (av_vdc_connect).
+struct class_desc;
+extern const struct class_desc av_videoin_class;
 void av_vdc_delete(av_vdc_t *vdc);
 void av_vdc_checkpoint(av_vdc_t *vdc, checkpoint_t *cp);
 
@@ -67,10 +73,12 @@ void av_vdc_i2c_write(av_vdc_t *vdc, uint8_t slave, const uint8_t *data, int len
 // Returns the byte count placed in `out` (bounded by `maxlen`).
 int av_vdc_i2c_read(av_vdc_t *vdc, uint8_t slave, bool has_sub, uint8_t sub, uint8_t *out, int maxlen);
 
-// Put the DMSD and VDC behind `cuda`'s pseudo-command $22 (the three calls
-// above, as cuda_attach_i2c_targets hooks).  A NULL `vdc` detaches them.
+// Its peers (the board's connect): the DMSD and VDC behind `cuda`'s
+// pseudo-command $22 (the three calls above, behind cuda_connect_i2c), and
+// the CIVIC frame buffer it captures fields into.
 struct cuda;
-void av_vdc_attach_cuda(av_vdc_t *vdc, struct cuda *cuda);
+struct av_civic;
+void av_vdc_connect(av_vdc_t *vdc, struct cuda *cuda, struct av_civic *civic);
 
 // === Host source control (the machine.videoin surface + tests) ==============
 
@@ -87,9 +95,5 @@ bool av_vdc_connected(av_vdc_t *vdc);
 // CIVIC's VDCClk slot changed (1 = clock off).  Tracks the capture-engine
 // gate and pushes host camera-lifecycle notifications (platform_video_in_state).
 void av_vdc_clock_gate(av_vdc_t *vdc, bool clock_off);
-
-// Its node in the machine's tree.
-struct object;
-struct object *av_vdc_object(av_vdc_t *self);
 
 #endif // GS_MACHINES_AV_VDC_H

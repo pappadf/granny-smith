@@ -20,7 +20,7 @@ the inherited cells — and are cited from there, not restated.
 
 | File | What it models |
 |---|---|
-| `gossamer.c` | The substrate: construction order, bus reset, teardown, the checkpoint stream, the VIA/Cuda, SCC, MESH and SWIM3 glue, the PCI slot table (three slots plus the on-board ATI as slot "F1"), the media hooks. |
+| `gossamer.c` | The family: construction order, bus reset, teardown, the checkpoint stream, the VIA/Cuda, SCC, MESH and SWIM3 glue, the PCI slot table (three slots plus the on-board ATI as slot "F1"). |
 | `grackle.c` | The MPC106: its configuration registers behind the little-endian `CONFIG_ADDR`/`CONFIG_DATA` ports, the memory bank registers the RAM decode is rebuilt from, the PCI windows, the board-register page at `$FF000000`, and `machine.grackle`. |
 | `heathrow.c` | The I/O controller: its PCI header (`$106B:0010`, BAR0 512 KB), the two-bank interrupt controller, the feature-control and control-block registers, the NVRAM window, the cell decode (a byte range table, `hr_io_ranges`, on the shared I/O engine `machines/runtime/board_io.c`; the little-endian 16/32-bit faces keep their own paths), `machine.heathrow` and `machine.board.grackle.heathrow.nvram`. |
 | `gossamer_i2c.c` | The Cuda's I2C bus: the DIMMs' SPD EEPROMs (built from the RAM size), the personality card's ID EEPROM, and the TDA7433 audio processor the sound path's volume goes through (below). |
@@ -138,18 +138,18 @@ BMAC's on bank-2 sources 32/33 (`gos_dbdma_source`).
 `machine.grackle` (the bridge's registers), `machine.heathrow` (the
 interrupt controller, FCR, MBCR), `machine.board.grackle.heathrow.nvram` (peek/poke/dump/
 snapshot/restore/clear on the 8 KB store), `machine.board`,
-`machine.board.grackle.heathrow.scsi` (MESH), `machine.board.grackle.heathrow.ata` and `machine.atapi`
+`machine.board.grackle.heathrow.scsi` (MESH), `machine.board.grackle.heathrow.ata` and its ATAPI back end `machine.board.grackle.heathrow.ata.atapi`
 ([ata.md](../../core/peripherals/ata.md) §4), `machine.board.grackle.heathrow.ethernet`
 ([bmac.md](../../core/peripherals/bmac.md)), plus the PCI slots under `machine.board.grackle`,
-`machine.cpu`, `machine.adb`, `machine.screen`.
+`machine.cpu`, `machine.input`, `machine.screen`.
 
 ## 3. Checkpointing
 
-The core stream, ADB, Cuda, DBDMA and the floppy, then the substrate tail:
+Each object has its own block, keyed by its path ([checkpointing.md](../../core/checkpointing.md)):
 Grackle's configuration and address latch, the Heathrow block, the I2C
-state, the Screamer registers, the PCI bus, the image table, the MESH bus
-and chip, SWIM3, the ATAPI bus and the two ATA channels, and last BMAC.  The NVRAM
-is part of the Heathrow block; it survives `machine.reset` and
+state, the Screamer registers, the PCI bus, the MESH bus and chip, SWIM3,
+the ATAPI bus, the two ATA channels and BMAC among them; the disks are
+their bays' image nodes' blocks.  The NVRAM is part of the Heathrow block; it survives `machine.reset` and
 `machine.restart` because neither destroys the machine (the board
 battery), and a new machine (`machine.boot`) gets a new
 part. The new part holds what the board's own firmware formats

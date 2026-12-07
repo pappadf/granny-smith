@@ -18,6 +18,7 @@ test_context_t *test_harness_init(void) {
 
     // Initialize memory map: 24-bit address space, 4 MB RAM, 128 KB ROM, no checkpoint restore
     ctx->memory = memory_map_init(24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
+    memory_map_power_on(ctx->memory); // RAM comes up uncleared
     if (!ctx->memory) {
         free(ctx);
         return NULL;

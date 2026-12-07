@@ -126,10 +126,12 @@ bool checkpoint_embedded_close(checkpoint_t *cp) {
     (void)cp;
     return true;
 }
-const class_desc_t image_class = {.name = "image"};
-struct image *image_node_image(struct object *self) {
-    (void)self;
-    return NULL;
+// No bays in this suite: no image object holds an image
+void image_nodes_each(struct object *root, void (*fn)(struct object *node, struct image *img, void *ud), void *ud) {
+    (void)root, (void)fn, (void)ud;
+}
+void image_unmounted(struct image *img) {
+    (void)img;
 }
 
 bool checkpoint_part_end(checkpoint_t *cp) {
@@ -144,9 +146,10 @@ const char *checkpoint_machine_dir(void) {
 }
 
 // Never reached: no image here is attached through the volume wrapper.
-int image_wrap_volume(image_t *img) {
+int image_wrap_apply(image_t *img, const image_wrap_params_t *params) {
     (void)img;
-    return IMAGE_WRAP_NONE;
+    (void)params;
+    return -1;
 }
 
 // ============================================================

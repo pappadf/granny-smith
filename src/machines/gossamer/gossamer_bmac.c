@@ -5,7 +5,8 @@
 // Heathrow's Ethernet cell at +$11000 on the core BMAC model (bmac.c):
 // the bus edge (16-bit little-endian registers on 16-byte centres), the
 // feature-control bits that enable and reset it, its interrupt (source
-// $2A, bank 2) and DBDMA channels 2/3, and machine.bmac.
+// $2A, bank 2) and DBDMA channels 2/3, and its object
+// (machine.board.grackle.heathrow.ethernet).
 
 #include "gossamer.h"
 
@@ -30,52 +31,21 @@ LOG_USE_CATEGORY_NAME("heathrow");
 static const uint8_t gos_bmac_mac[6] = {0x00, 0x05, 0x02, 0x47, 0x53, 0x01};
 
 static void gos_bmac_irq(void *ctx, bool level) {
-    gos_set_source((config_t *)ctx, GOS_INT_BMAC, level);
+    gos_set_source(ctx, GOS_INT_BMAC, level);
 }
 
-void gos_bmac_init(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    st->bmac = bmac_init(gos_bmac_mac);
-    if (!st->bmac)
-        return;
-    bmac_set_irq(st->bmac, gos_bmac_irq, cfg);
-    bmac_attach_dbdma(st->bmac, st->dbdma, GOS_DMA_BMAC_TX, GOS_DMA_BMAC_RX);
-}
-
-// Load the cell over one as built.
-void gos_bmac_load(config_t *cfg, checkpoint_t *cp) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (st->bmac)
-        bmac_load(st->bmac, cp);
-}
-
-void gos_bmac_reset(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (st->bmac)
-        bmac_reset(st->bmac);
-}
-
-void gos_bmac_teardown(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (st && st->bmac) {
-        bmac_delete(st->bmac);
-        st->bmac = NULL;
-    }
-}
-
-void gos_bmac_checkpoint_save(config_t *cfg, checkpoint_t *cp) {
-    bmac_checkpoint(gos_st(cfg)->bmac, cp);
+// Its interrupt (source $2A, into Heathrow) and its DBDMA channels 2/3.
+void gos_bmac_connect(gos_heathrow_t *hr) {
+    line_connect(bmac_irq(hr->bmac), gos_bmac_irq, hr, NULL);
+    bmac_attach_dbdma(hr->bmac, hr->dbdma, GOS_DMA_BMAC_TX, GOS_DMA_BMAC_RX);
 }
 
 // The reset pulse (bit 31 rising) returns the cell to its power-on
 // registers; the drivers enable it (bits 29-30) around the pulse.
-void gos_bmac_fcr_changed(config_t *cfg, uint32_t old, uint32_t fcr) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st->bmac)
-        return;
+void gos_bmac_fcr_changed(bmac_t *b, uint32_t old, uint32_t fcr) {
     if ((fcr & FCR_ENET_RESET) && !(old & FCR_ENET_RESET)) {
         LOG(2, "BMAC cell reset");
-        bmac_reset(st->bmac);
+        bmac_reset(b);
     }
     if ((fcr ^ old) & FCR_ENET_ENABLE)
         LOG(2, "BMAC %s", (fcr & FCR_ENET_ENABLE) == FCR_ENET_ENABLE ? "enabled" : "disabled");
@@ -85,60 +55,59 @@ void gos_bmac_fcr_changed(config_t *cfg, uint32_t old, uint32_t fcr) {
 
 // A halfword cycle: the guest's lhbrx/sthbrx composes the little-endian
 // register value, so the big-endian bus view is its byte swap.
-uint16_t gos_bmac_read16(config_t *cfg, uint32_t off) {
-    uint16_t v = bmac_read(gos_st(cfg)->bmac, off);
+uint16_t gos_bmac_read16(bmac_t *b, uint32_t off) {
+    uint16_t v = bmac_read(b, off);
     return (uint16_t)((v >> 8) | (v << 8));
 }
 
-void gos_bmac_write16(config_t *cfg, uint32_t off, uint16_t value) {
-    bmac_write(gos_st(cfg)->bmac, off, (uint16_t)((value >> 8) | (value << 8)));
+void gos_bmac_write16(bmac_t *b, uint32_t off, uint16_t value) {
+    bmac_write(b, off, (uint16_t)((value >> 8) | (value << 8)));
 }
 
 // A word cycle (Open Firmware's `rl@-flip` / `rl!-flip`): the register is
 // the low half of the little-endian longword.
-uint32_t gos_bmac_read32(config_t *cfg, uint32_t off) {
-    uint16_t v = bmac_read(gos_st(cfg)->bmac, off);
+uint32_t gos_bmac_read32(bmac_t *b, uint32_t off) {
+    uint16_t v = bmac_read(b, off);
     return ((uint32_t)(v & 0xFFu) << 24) | ((uint32_t)(v >> 8) << 16);
 }
 
-void gos_bmac_write32(config_t *cfg, uint32_t off, uint32_t value) {
-    bmac_write(gos_st(cfg)->bmac, off, (uint16_t)(((value >> 24) & 0xFFu) | (((value >> 16) & 0xFFu) << 8)));
+void gos_bmac_write32(bmac_t *b, uint32_t off, uint32_t value) {
+    bmac_write(b, off, (uint16_t)(((value >> 24) & 0xFFu) | (((value >> 16) & 0xFFu) << 8)));
 }
 
 // A byte cycle: lane 0 of a register is its low byte.  (DBDMA's LOAD_QUAD
 // of STATUS after each transmitted frame arrives this way; reading the
 // register clears it whichever byte is asked for.)
-uint8_t gos_bmac_read8(config_t *cfg, uint32_t off) {
-    uint16_t v = bmac_read(gos_st(cfg)->bmac, off & ~1u);
+uint8_t gos_bmac_read8(bmac_t *b, uint32_t off) {
+    uint16_t v = bmac_read(b, off & ~1u);
     return (uint8_t)((off & 1u) ? v >> 8 : v);
 }
 
-void gos_bmac_write8(config_t *cfg, uint32_t off, uint8_t value) {
+void gos_bmac_write8(bmac_t *b, uint32_t off, uint8_t value) {
     LOG(2, "byte write to BMAC +$%03X = $%02X", off & 0xFFFu, value);
-    bmac_write(gos_st(cfg)->bmac, off & ~1u, value);
+    bmac_write(b, off & ~1u, value);
 }
 
 // The same cycles as inspections: bmac_peek leaves a read-to-clear STATUS set.
-uint16_t gos_bmac_peek16(config_t *cfg, uint32_t off) {
-    uint16_t v = bmac_peek(gos_st(cfg)->bmac, off);
+uint16_t gos_bmac_peek16(bmac_t *b, uint32_t off) {
+    uint16_t v = bmac_peek(b, off);
     return (uint16_t)((v >> 8) | (v << 8));
 }
 
-uint32_t gos_bmac_peek32(config_t *cfg, uint32_t off) {
-    uint16_t v = bmac_peek(gos_st(cfg)->bmac, off);
+uint32_t gos_bmac_peek32(bmac_t *b, uint32_t off) {
+    uint16_t v = bmac_peek(b, off);
     return ((uint32_t)(v & 0xFFu) << 24) | ((uint32_t)(v >> 8) << 16);
 }
 
-uint8_t gos_bmac_peek8(config_t *cfg, uint32_t off) {
-    uint16_t v = bmac_peek(gos_st(cfg)->bmac, off & ~1u);
+uint8_t gos_bmac_peek8(bmac_t *b, uint32_t off) {
+    uint16_t v = bmac_peek(b, off & ~1u);
     return (uint8_t)((off & 1u) ? v >> 8 : v);
 }
 
 // ---- machine.bmac --------------------------------------------------------------
 
 static bmac_t *obj_bmac(struct object *self) {
-    gossamer_state_t *st = gos_st((config_t *)object_data(self));
-    return st ? st->bmac : NULL;
+    return (bmac_t *)object_data(self);
 }
 
 static value_t bmac_attr_mac(struct object *self, const member_t *m) {
@@ -249,24 +218,35 @@ static const member_t bmac_members[] = {
      .method = {.args = bmac_receive_args, .nargs = 1, .result = VK_BOOL, .fn = bmac_method_receive}},
 };
 
-static const class_desc_t bmac_class = {
+// The cell's block.
+static void bmac_life_save(void *self, checkpoint_t *cp) {
+    bmac_checkpoint((bmac_t *)self, cp);
+}
+static void bmac_life_load(void *self, checkpoint_t *cp) {
+    bmac_load((bmac_t *)self, cp);
+}
+static const object_life_t bmac_life = {.save = bmac_life_save, .load = bmac_life_load};
+
+// The cell with its station address; the board wires its interrupt and
+// DMA (gos_bmac_connect).
+static void *bmac_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    (void)cfg;
+    object_set_label(self, "BMAC Ethernet");
+    object_set_order(self, OBJ_ORDER_ETHERNET);
+    return bmac_init(gos_bmac_mac);
+}
+static void bmac_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    bmac_delete(state);
+}
+static const object_build_ops_t bmac_build = {.construct = bmac_build_construct, .destroy = bmac_build_destroy};
+
+const class_desc_t gos_bmac_class = {
+    .build = &bmac_build,
+    .life = &bmac_life,
     .name = "bmac",
     .role = "ethernet",
     .members = bmac_members,
     .n_members = sizeof(bmac_members) / sizeof(bmac_members[0]),
 };
-
-void gos_bmac_attach_objects(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st || st->bmac_object)
-        return;
-    st->bmac_object =
-        object_attach_new(machine_object(), &bmac_class, cfg, "bmac", "BMAC Ethernet", OBJ_ORDER_ETHERNET);
-}
-
-void gos_bmac_detach_objects(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (st && st->bmac_object) {
-        object_destroy(&st->bmac_object);
-    }
-}

@@ -114,9 +114,9 @@ local function pdm_75_row(model, ram_kb, boxflag, want_bart, id, finder, about)
     boot_pdm_75(model, ram_kb, id)
     assert(machine.id == model, F"${model}: machine.id != ${model}")
     assert(machine.ram == ram_kb, F"${model}: machine.ram != ${ram_kb}")
-    assert(machine.screen.width == 640, F"${model}: not in 640x480")
-    assert(machine.screen.height == 480, F"${model}: not in 640x480")
-    assert(machine.screen.depth == 8, F"${model}: not 8 bpp")
+    assert(machine.screen.source.width == 640, F"${model}: not in 640x480")
+    assert(machine.screen.source.height == 480, F"${model}: not in 640x480")
+    assert(machine.screen.source.depth == 8, F"${model}: not 8 bpp")
     -- The Start Manager committed to the SCSI drive.
     assert(machine.debug.mac.globals.read("BootDrive") ~= 0, F"${model}: BootDrive == 0 (no startup device)")
     -- DynamicBoxFlag identity (ladder L16 mechanism, per-model value) —
@@ -194,8 +194,8 @@ local function row_8100_75_24ac()
     -- cardless row produces — a second screen off the canvas changes
     -- nothing on the first — so this row reuses that golden deliberately:
     -- the identity is itself the assertion.
-    assert(machine.screen.width == 640, "screen.width != 640")
-    assert(machine.screen.depth == 8, "built-in screen not 8 bpp")
+    assert(machine.screen.source.width == 640, "screen.width != 640")
+    assert(machine.screen.source.depth == 8, "built-in screen not 8 bpp")
     mac.check_ex("goldens/pm8100-7.5-640x480-finder.png", 0, 440, 20, 640)
     mac.report_row("7.5", "24ac", "nubus slot C hd-boot")
     mac.report_perf("suite-pdm/pm8100-75-24ac", machine.scheduler.instr_count)
@@ -295,12 +295,12 @@ end
 local function row_pdm_cd_device()
     machine.boot{model = "pm7100", ram = 24576, rom = vars.ROM}
     machine.board.amic.scsi[0].bus.attach_cdrom(cd_disc, 3)
-    assert(machine.board.amic.scsi[0].bus.device[3].type == "cdrom", "cd-device: SCSI 3 is not a CD-ROM")
+    assert(machine.board.amic.scsi[0].bus.device[3].type == "cd", "cd-device: SCSI 3 is not a CD-ROM")
     assert(machine.board.amic.scsi[0].bus.device[3].read_only, "cd-device: CD-ROM is not read-only")
     assert(machine.board.amic.scsi[0].bus.device[3].present, "cd-device: no medium present")
     assert(machine.board.amic.scsi[0].bus.device[3].block_size == 2048, F"cd-device: block_size ${machine.board.amic.scsi[0].bus.device[3].block_size}, want 2048 (a CD-ROM's Mode 1 sector)")
     -- The HD slots the same bus already served must be undisturbed by it.
-    assert(not gs.ok(function() return machine.board.amic.scsi[0].bus.device[0].type end), "cd-device: something is attached at SCSI 0")
+    assert(not machine.board.amic.scsi[0].bus.device[0].present, "cd-device: something is attached at SCSI 0")
     mac.report_row("rom", "curio", "rom-stage cd-device")
 end
 
@@ -483,7 +483,7 @@ local function row_pdm_floppy_boot()
     machine.board.amic.rtc.time = 0xE0000000
     machine.board.amic.floppy.drive[0].insert(fd_boot)
     assert(machine.board.amic.floppy.drive[0].present, "boot floppy not in FD0")
-    assert(not gs.ok(function() return machine.board.amic.scsi[0].bus.device[0].type end), "a SCSI disk is attached: this row must boot from the floppy")
+    assert(not machine.board.amic.scsi[0].bus.device[0].present, "a SCSI disk is attached: this row must boot from the floppy")
     -- Boot blocks, System, extensions, then the Installer's welcome screen.
     -- A budget, not a settle: a floppy boot has long quiet stretches while
     -- the drive works, and a stability wait lands on the first of them — an

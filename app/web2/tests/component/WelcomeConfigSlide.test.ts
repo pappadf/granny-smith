@@ -44,10 +44,32 @@ vi.mock('@/bus/emulator', async (importOriginal) => {
         return t ?? null;
       }
       if (path === 'machine.boot') return true;
-      if (path === 'machine.attach_media') return { bus: a[0], id: a[1], label: '' };
-      // find role=floppy_drive: one drive, as an object reference
-      if (path === 'find')
-        return [{ object: 'floppy_drive', name: '', path: 'machine.floppy.drive[0]' }];
+      // The booted Plus: one floppy drive and its SCSI CD-ROM drive's bay at
+      // ID 3, each an object reference that find answers by role.
+      if (path === 'machine.id') return 'plus';
+      if (path === 'find') {
+        const role = (args as { role?: string } | undefined)?.role;
+        if (role === 'floppy_drive')
+          return [{ object: 'floppy_drive', name: '', path: 'machine.floppy.drive[0]' }];
+        if (role === 'scsi_device')
+          return [{ object: 'scsi_device', name: '', path: 'machine.scsi.bus.device[3]' }];
+        return [];
+      }
+      if (path.startsWith('machine.scsi.bus.device[3].')) {
+        const member = path.slice('machine.scsi.bus.device[3].'.length);
+        if (member === 'type') return 'cd';
+        if (member === 'unit') return 3;
+        if (member === 'present') return false;
+        if (member === 'insert') return true;
+        if (member === 'position') {
+          const bus = (
+            helper.tree('plus') as {
+              storage: { path: string; label: string; units: { unit: number; label: string }[] }[];
+            }
+          ).storage.find((b) => b.path === 'machine.scsi.bus')!;
+          return `${bus.label} · ${bus.units.find((u) => u.unit === 3)!.label}`;
+        }
+      }
       if (path.startsWith('machine.floppy.drive[')) return true;
       return null;
     },
@@ -135,11 +157,11 @@ describe('WelcomeConfigSlide: the tree, rendered', () => {
     expect($(c, '#cfg-monitor')).toBeNull();
     expect(c.querySelectorAll('select[id^="cfg-fd"]:not([id^="cfg-fd-type"])').length).toBe(2);
     // The external drive can be taken out.
-    expect(labels($(c, '#cfg-fd-type-fd1'))).toContain('None');
+    expect(labels($(c, '#cfg-fd-type-machine-floppy-drive-1'))).toContain('None');
     const rows = Array.from(c.querySelectorAll('.device-row')).map((r) =>
       r.getAttribute('data-position'),
     );
-    expect(rows).toEqual(['scsi:0', 'scsi:3']);
+    expect(rows).toEqual(['machine.scsi.bus.device[0]', 'machine.scsi.bus.device[3]']);
     // Its ROM boots the highest SCSI ID: no startup device to choose.
     expect($(c, '#cfg-startup')).toBeNull();
   });
@@ -147,7 +169,7 @@ describe('WelcomeConfigSlide: the tree, rendered', () => {
   it('an empty floppy position has no disk picker until a drive is put there', async () => {
     const c = await open('iix');
     expect($(c, '#cfg-fd1')).toBeNull();
-    choose($(c, '#cfg-fd-type-fd1')!, 'hd');
+    choose($(c, '#cfg-fd-type-machine-floppy-drive-1')!, 'hd');
     await waitFor(() => expect($(c, '#cfg-fd1')).not.toBeNull());
   });
 
@@ -187,38 +209,46 @@ describe('WelcomeConfigSlide: the tree, rendered', () => {
 describe('WelcomeConfigSlide: storage', () => {
   it('adds a device at a free unit, never a used or reserved one', async () => {
     const c = await open('plus');
-    await fireEvent.click(c.querySelector('[data-testid="cfg-add-device-scsi"]')!);
-    const unit = $(c, '#cfg-add-unit-scsi')!;
+    await fireEvent.click(c.querySelector('[data-testid="cfg-add-device-machine-scsi-bus"]')!);
+    const unit = $(c, '#cfg-add-unit-machine-scsi-bus')!;
     const offered = Array.from(unit.options).map((o) => Number(o.value));
     expect(offered).toEqual([1, 2, 4, 5, 6]);
-    choose($(c, '#cfg-add-type-scsi')!, 'hd');
+    choose($(c, '#cfg-add-type-machine-scsi-bus')!, 'hd');
     choose(unit, '4');
     const add = button(c, 'Add');
     await fireEvent.click(add);
-    await waitFor(() => expect(c.querySelector('[data-position="scsi:4"]')).not.toBeNull());
+    await waitFor(() =>
+      expect(c.querySelector('[data-position="machine.scsi.bus.device[4]"]')).not.toBeNull(),
+    );
   });
 
   // S1018-27: one image at two SCSI ids is two targets writing one file.
   it('a hard-disk image another device has is not offered', async () => {
     const c = await open('plus');
-    await fireEvent.click(c.querySelector('[data-testid="cfg-add-device-scsi"]')!);
-    choose($(c, '#cfg-add-type-scsi')!, 'hd');
-    choose($(c, '#cfg-add-unit-scsi')!, '4');
+    await fireEvent.click(c.querySelector('[data-testid="cfg-add-device-machine-scsi-bus"]')!);
+    choose($(c, '#cfg-add-type-machine-scsi-bus')!, 'hd');
+    choose($(c, '#cfg-add-unit-machine-scsi-bus')!, '4');
     await fireEvent.click(button(c, 'Add'));
-    await waitFor(() => expect($(c, '#cfg-media-scsi-4')).not.toBeNull());
-    choose($(c, '#cfg-media-scsi-0')!, 'hd1.img');
-    await waitFor(() => expect(labels($(c, '#cfg-media-scsi-4'))).not.toContain('hd1.img'));
-    expect(labels($(c, '#cfg-media-scsi-4'))).toContain('hd2.img');
-    expect(labels($(c, '#cfg-media-scsi-0'))).toContain('hd1.img');
+    await waitFor(() => expect($(c, '#cfg-media-machine-scsi-bus-device-4')).not.toBeNull());
+    choose($(c, '#cfg-media-machine-scsi-bus-device-0')!, 'hd1.img');
+    await waitFor(() =>
+      expect(labels($(c, '#cfg-media-machine-scsi-bus-device-4'))).not.toContain('hd1.img'),
+    );
+    expect(labels($(c, '#cfg-media-machine-scsi-bus-device-4'))).toContain('hd2.img');
+    expect(labels($(c, '#cfg-media-machine-scsi-bus-device-0'))).toContain('hd1.img');
   });
 
   it('removing the startup disk moves the startup choice', async () => {
     const c = await open('iix');
-    choose($(c, '#cfg-media-scsi-0')!, 'hd1.img');
-    await waitFor(() => expect($(c, '#cfg-startup')!.value).toBe('scsi:0'));
-    const remove = c.querySelector('[data-position="scsi:0"] button') as HTMLButtonElement;
+    choose($(c, '#cfg-media-machine-scsi-bus-device-0')!, 'hd1.img');
+    await waitFor(() => expect($(c, '#cfg-startup')!.value).toBe('machine.scsi.bus.device[0]'));
+    const remove = c.querySelector(
+      '[data-position="machine.scsi.bus.device[0]"] button',
+    ) as HTMLButtonElement;
     await fireEvent.click(remove);
-    await waitFor(() => expect(c.querySelector('[data-position="scsi:0"]')).toBeNull());
+    await waitFor(() =>
+      expect(c.querySelector('[data-position="machine.scsi.bus.device[0]"]')).toBeNull(),
+    );
     expect($(c, '#cfg-startup')!.value).toBe('');
   });
 
@@ -227,14 +257,30 @@ describe('WelcomeConfigSlide: storage', () => {
     const heads = Array.from(c.querySelectorAll('.bus-head')).map((h) =>
       h.getAttribute('data-bus'),
     );
-    expect(heads).toEqual(['scsi', 'ata0', 'ata1']);
+    expect(heads).toEqual([
+      'machine.board.grackle.heathrow.scsi.bus',
+      'machine.board.grackle.heathrow.ata.channel[0]',
+      'machine.board.grackle.heathrow.ata.channel[1]',
+    ]);
     // An ATA bus takes hard disks only: no type picker.
-    await fireEvent.click(c.querySelector('[data-testid="cfg-add-device-ata0"]')!);
-    expect($(c, '#cfg-add-type-ata0')).toBeNull();
+    await fireEvent.click(
+      c.querySelector(
+        '[data-testid="cfg-add-device-machine-board-grackle-heathrow-ata-channel-0"]',
+      )!,
+    );
+    expect($(c, '#cfg-add-type-machine-board-grackle-heathrow-ata-channel-0')).toBeNull();
     const add = button(c, 'Add');
     await fireEvent.click(add);
-    await waitFor(() => expect(c.querySelector('[data-position="ata0:0"]')).not.toBeNull());
-    expect(Array.from($(c, '#cfg-startup')!.options).map((o) => o.value)).not.toContain('ata0:0');
+    await waitFor(() =>
+      expect(
+        c.querySelector(
+          '[data-position="machine.board.grackle.heathrow.ata.channel[0].device[0]"]',
+        ),
+      ).not.toBeNull(),
+    );
+    expect(Array.from($(c, '#cfg-startup')!.options).map((o) => o.value)).not.toContain(
+      'machine.board.grackle.heathrow.ata.channel[0].device[0]',
+    );
   });
 
   it('the Network Server: two channels and its keyswitch', async () => {
@@ -242,14 +288,16 @@ describe('WelcomeConfigSlide: storage', () => {
     expect(labels($(c, '#cfg-opt-keyswitch'))).toEqual(['Unlocked', 'Service', 'Locked']);
     expect(c.textContent).toContain('Internal SCSI bus 0');
     expect(c.textContent).toContain('Internal SCSI bus 1');
-    choose($(c, '#cfg-media-scsi-2')!, 'hd1.img');
-    await waitFor(() => expect($(c, '#cfg-startup')!.value).toBe('scsi:2'));
+    choose($(c, '#cfg-media-machine-board-pci-bridge-0-scsi-0-bus-device-2')!, 'hd1.img');
+    await waitFor(() =>
+      expect($(c, '#cfg-startup')!.value).toBe('machine.board.pci_bridge[0].scsi[0].bus.device[2]'),
+    );
   });
 
   it('the Lisa: one ProFile, no SCSI', async () => {
     const c = await open('lisa');
     expect(c.textContent).toContain('ProFile port');
-    expect(c.querySelector('[data-bus="scsi"]')).toBeNull();
+    expect(c.querySelector('[data-bus="machine.scsi.bus"]')).toBeNull();
   });
 
   // S1018-55: with the ProFile empty the boot ROM would stop at error 42
@@ -258,25 +306,27 @@ describe('WelcomeConfigSlide: storage', () => {
     const c = await open('lisa');
     expect($(c, '#cfg-startup')!.value).toBe('');
     expect(Array.from($(c, '#cfg-startup')!.options).map((o) => o.value)).toEqual(['']);
-    choose($(c, '#cfg-media-profile-0')!, 'hd1.img');
-    await waitFor(() => expect($(c, '#cfg-startup')!.value).toBe('profile:0'));
+    choose($(c, '#cfg-media-machine-disk')!, 'hd1.img');
+    await waitFor(() => expect($(c, '#cfg-startup')!.value).toBe('machine.disk'));
   });
 
   it('a hard disk with no image is dropped at Start, with a notice; images go to their device', async () => {
     const c = await open('plus');
-    choose($(c, '#cfg-media-scsi-3')!, 'system7.iso');
+    choose($(c, '#cfg-media-machine-scsi-bus-device-3')!, 'system7.iso');
     choose($(c, '#cfg-fd0')!, 'Disk_Tools.dsk');
-    await waitFor(() => expect($(c, '#cfg-media-scsi-3')!.value).toBe('system7.iso'));
+    await waitFor(() =>
+      expect($(c, '#cfg-media-machine-scsi-bus-device-3')!.value).toBe('system7.iso'),
+    );
     await start(c);
     const boot = lastBoot();
-    expect(boot.config.storage).toEqual([{ bus: 'scsi', unit: 3, type: 'cd' }]);
+    expect(boot.config.storage).toEqual([{ bay: 'machine.scsi.bus.device[3]', type: 'cd' }]);
     expect(boot.config.startup).toBeNull();
     expect(
       [...toasts.active, ...toasts.queued].some((t) => t.msg.includes('no hard disk at')),
     ).toBe(true);
     await waitFor(() => {
-      const attach = fake.calls.find((x) => x.path === 'machine.attach_media');
-      expect(attach?.args).toEqual(['scsi', 3, 'cd', '/opfs/images/cd/system7.iso']);
+      const attach = fake.calls.find((x) => x.path === 'machine.scsi.bus.device[3].insert');
+      expect(attach?.args).toEqual(['/opfs/images/cd/system7.iso']);
     });
     expect(fake.calls.some((x) => x.path === 'machine.floppy.drive[0].insert')).toBe(true);
   });

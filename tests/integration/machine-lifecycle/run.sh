@@ -52,7 +52,7 @@ echo ""
 echo "Step 2: Restore checkpoint → run 1M cycles → quit"
 
 cat > "$TEST_TMPDIR/step2.lua" << 'INNER'
--- Load saved checkpoint (exercises system_destroy + system_create restore path)
+-- Load saved checkpoint (exercises system_destroy, then system_create of the saved machine)
 assert(checkpoint.load("CHECKPOINT_PLACEHOLDER"), "step2 checkpoint load failed")
 -- Run 1M more cycles from restored state
 machine.scheduler.run(1000000)

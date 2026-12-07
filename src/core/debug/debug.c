@@ -20,6 +20,7 @@
 #include "debug_data.h"
 #include "debug_mac.h"
 #include "display.h"
+#include "display_class.h"
 #include "fpu.h"
 #include "gs_assert.h"
 #include "gs_lua.h"
@@ -28,10 +29,8 @@
 #include "log_categories.h"
 #include "memory.h"
 #include "mmu.h"
-#include "nubus.h"
 #include "object.h"
 #include "object_order.h"
-#include "pci.h"
 #include "scheduler.h"
 #include "shell.h"
 #include "storage_util.h"
@@ -734,10 +733,6 @@ void debug_exc_trace_dump(int filter) {
 static bool current_access_is_supervisor(void) {
     return g_active_write == g_supervisor_write;
 }
-
-// The debug_t whose construction installed g_mem_logpoint_hook; only its
-// teardown clears the hook (debug_init / debug_delete).
-static debug_t *g_mem_hook_owner = NULL;
 
 // Hook invoked from the memory slow path for every access on a logpoint page.
 // Walks the memory-logpoint chain and emits a log line for each one that
@@ -1700,10 +1695,6 @@ write_error:
 }
 
 // ============================================================================
-// FPU register dump (IMP-402)
-// ============================================================================
-
-// ============================================================================
 // Configurable status line / prompt (IMP-308)
 // ============================================================================
 
@@ -1802,10 +1793,10 @@ debug_t *debug_init(void) {
     }
 
     // Object-tree binding — instance_data on the debug node and its
-    // collection / mac children is the debug_t* itself.  The node joins the
-    // root, and the memory-logpoint hook is installed, when the machine
-    // becomes the active one (debug_activate): a machine that fails to build
-    // must not touch either.
+    // collection / mac children is the debug_t* itself: machine.debug, the
+    // machine's (never saved).  The machine is built as the running one, so
+    // the node and the process-global memory-logpoint hook are its from
+    // here until debug_cleanup.
     debug->object = object_new(&debug_class, debug, "debug");
     if (debug->object) {
         object_set_order(debug->object, OBJ_ORDER_DEBUG);
@@ -1818,7 +1809,7 @@ debug_t *debug_init(void) {
         debug->wp_collection_object = object_new(&wp_collection_class, debug, "watchpoints");
         if (debug->wp_collection_object)
             object_attach(debug->object, debug->wp_collection_object);
-        debug->find_object = object_new(&find_class, NULL, "find");
+        debug->find_object = object_new(&find_class, debug, "find");
         if (debug->find_object) {
             object_set_label(debug->find_object, "Find");
             object_attach(debug->object, debug->find_object);
@@ -1831,22 +1822,11 @@ debug_t *debug_init(void) {
             if (debug->mac_globals_object)
                 object_attach(debug->mac_object, debug->mac_globals_object);
         }
-    }
-
-    return debug;
-}
-
-void debug_activate(debug_t *debug) {
-    if (!debug)
-        return;
-    if (debug->object) {
-        // machine.debug: the debugger is the machine's (never saved)
         object_attach(machine_object(), debug->object);
     }
-    // The hook is process-global; this instance owns it until another is
-    // activated (see debug_delete).
     g_mem_logpoint_hook = debug_memory_logpoint_hook;
-    g_mem_hook_owner = debug;
+
+    return debug;
 }
 
 // ============================================================================
@@ -1890,22 +1870,8 @@ void debug_cleanup(debug_t *debug) {
     debug->logpoints = NULL;
     debug->pc_logpoints = NULL;
     debug->mem_logpoints = NULL;
-    // The hook is process-global but installed and cleared by cfg-scoped
-    // construction and teardown, and the documented reload order is
-    // system_create(new) THEN system_destroy(old).  Clearing unconditionally
-    // therefore removed the hook the NEW machine had just installed: its
-    // logpoints stayed registered -- pages forced onto the slow path, the
-    // fast-path cost paid -- with nothing to call, so none of them ever fired
-    // and nothing reported it.  root.c guards exactly this shape with
-    // g_installed_cfg (root.c:295-309); this is the same guard, keyed on the
-    // owning instance.  It used to compare the handler instead, which every
-    // instance installs, so the guard was always true and a checkpoint.load
-    // still cleared the new machine's hook: memory logpoints never fired
-    // after a load, even ones added afterwards (#172).
-    if (g_mem_hook_owner == debug) {
-        g_mem_logpoint_hook = NULL;
-        g_mem_hook_owner = NULL;
-    }
+    // The hook is the machine's, and the machine is going.
+    g_mem_logpoint_hook = NULL;
 
     // Free trace log buffer entries
     if (debug->trace_log_buffer) {
@@ -3037,18 +3003,6 @@ static uint32_t frame_anchor(const cpu_debug_if_t *dif, uint32_t pc, int before)
     return best;
 }
 
-value_t debug_translation_result(uint32_t phys, bool valid, const char *via) {
-    value_map_builder_t *b = val_map_new();
-    if (valid) {
-        value_t p = val_uint(4, phys);
-        p.flags |= VFLAG_HEX;
-        val_map_put(b, "phys", p);
-    }
-    val_map_put(b, "valid", val_bool(valid));
-    val_map_put(b, "via", val_str(via));
-    return val_map_finish(b);
-}
-
 bool debug_parse_space(int argc, const value_t *argv, int idx, bool *physical) {
     *physical = false;
     if (argc <= idx || argv[idx].kind == VK_NONE)
@@ -3260,7 +3214,7 @@ static DEF_METHOD(debug_method_step) {
     if (!scheduler_run_with_budget(s, (uint64_t)count))
         return val_err("debug.step: instruction count too large");
     while (scheduler_is_running(s))
-        scheduler_run_frame(s, system_config(), platform_pacing());
+        scheduler_run_frame(s, platform_pacing());
     return val_none();
 }
 
@@ -3629,8 +3583,23 @@ static const class_desc_t debug_mac_class = {
 
 // --- screen ---------------------------------------------------------------
 //
-// Wraps the legacy `screenshot` subcommand family. Each method
-// delegates to the framebuffer logic in this module.
+// machine.screen: the display the user sees, one per machine, with the
+// machine as its data and no saved state.  Each method reads the display
+// the machine's monitor is on (system_display_of) and delegates to the
+// framebuffer logic in this module; the geometry is the display's own, read
+// through `source`.
+
+struct screen {
+    struct config *cfg; // the machine whose display this is
+    struct object *node; // machine.screen
+};
+
+// The display the machine's screen shows, its pixels made current; NULL
+// when the monitor is on no display.
+static const display_t *screen_display(struct object *self) {
+    const screen_t *sc = object_data(self);
+    return sc ? system_display_synced_of(sc->cfg) : NULL;
+}
 
 static DEF_METHOD(screen_method_save) {
     const char *path = argv[0].s;
@@ -3638,7 +3607,7 @@ static DEF_METHOD(screen_method_save) {
         return val_err("screen.save: empty path");
     if (!path_has_ext(path, ".png"))
         return val_err("screen.save: path must end in .png (got '%s')", path);
-    const display_t *d = system_display_synced();
+    const display_t *d = screen_display(self);
     if (!d || !d->bits)
         return val_err("screen.save: framebuffer not available");
     if (save_framebuffer_as_png(d, path) < 0)
@@ -3684,7 +3653,7 @@ static int screen_parse_exclude_rects(const char *who, const display_t *d, int a
 
 static DEF_METHOD(screen_method_match) {
     const char *ref = argv[0].s;
-    const display_t *d = system_display_synced();
+    const display_t *d = screen_display(self);
     if (!d || !d->bits)
         return val_err("screen.match: framebuffer not available");
     int rect[SCREEN_MAX_EXCLUDE_RECTS * 4];
@@ -3714,7 +3683,7 @@ static DEF_METHOD(screen_method_match) {
 // ceiling and report a timeout instead of the actual mistake.
 static DEF_METHOD(screen_method_matches) {
     const char *ref = argv[0].s;
-    const display_t *d = system_display_synced();
+    const display_t *d = screen_display(self);
     if (!d || !d->bits)
         return val_err("screen.matches: framebuffer not available");
     int rect[SCREEN_MAX_EXCLUDE_RECTS * 4];
@@ -3731,7 +3700,7 @@ static DEF_METHOD(screen_method_matches) {
 static DEF_METHOD(screen_method_match_or_save) {
     const char *ref = argv[0].s;
     const char *actual = (argc >= 2 && argv[1].s && *argv[1].s) ? argv[1].s : NULL;
-    const display_t *d = system_display_synced();
+    const display_t *d = screen_display(self);
     if (!d || !d->bits)
         return val_err("screen.match_or_save: framebuffer not available");
     int result = match_framebuffer_with_png(d, ref, NULL, 0);
@@ -3755,7 +3724,7 @@ static DEF_METHOD(screen_method_match_or_save) {
 }
 
 static DEF_METHOD(screen_method_checksum) {
-    const display_t *d = system_display_synced();
+    const display_t *d = screen_display(self);
     if (!d || !d->bits)
         return val_err("screen.checksum: framebuffer not available");
     if (argc == 0)
@@ -3768,60 +3737,40 @@ static DEF_METHOD(screen_method_checksum) {
     return val_uint(4, framebuffer_region_checksum(d, (int)t, (int)l, (int)b, (int)r));
 }
 
-// `screen.width` / `screen.height` — read the active display's pixel
-// dimensions.  Lets e2e and integration tests stop hardcoding 512/342 so
-// they keep working when a IIcx/IIx with a 640x480 NuBus card boots.
-static DEF_GETTER(screen_attr_width) {
-    const display_t *d = system_display();
-    return val_int(d ? (int64_t)d->width : 0);
+// `machine.screen.source` — an attribute whose value is a reference to the
+// `framebuffer` view of the selected display (the one system_display
+// returns: a connected card, else the built-in video), which prints as its
+// canonical path.  The geometry is that object's (`source.width`,
+// `.height`, `.depth`, `.stride`, `.format`, `.par_w`, `.par_h`): the
+// screen has no second name for it.  Re-resolved on each read, so a card
+// swap or a machine teardown can never leave it dangling.  None when no
+// display has the monitor.
+typedef struct {
+    const display_t *want;
+    struct object *found;
+} screen_source_find_t;
+
+static bool screen_source_visit(struct object *o, const member_t *via, const char *path, bool basic, bool first,
+                                void *ud) {
+    (void)via, (void)path, (void)basic, (void)first;
+    screen_source_find_t *f = ud;
+    if (f->found)
+        return false;
+    if (object_class(o) == &display_fb_class && display_fb_object_display(o) == f->want) {
+        f->found = o;
+        return false;
+    }
+    return true;
 }
 
-static DEF_GETTER(screen_attr_height) {
-    const display_t *d = system_display();
-    return val_int(d ? (int64_t)d->height : 0);
-}
-
-// `screen.depth` — bits per pixel of the active display, whichever device
-// is driving it (built-in video or a NuBus card).  Per-card depth is
-// reachable as `nubus.slot[N].card.framebuffer.depth`, but the coverage
-// records the integration suites emit need the depth of the screen that
-// is actually live, without first knowing which device owns it.
-static DEF_GETTER(screen_attr_depth) {
-    const display_t *d = system_display();
-    // A fourth copy of the bits-per-pixel switch lived here -- and this is the
-    // one every integration row asserts on (`machine.screen.depth`), so it is
-    // the copy that had to stay right while the others drifted.  display.h
-    // owns it now.
-    return val_int(d ? (int)display_bpp(d->format) : 0);
-}
-
-// `screen.par_w` / `screen.par_h` — the active display's pixel aspect ratio
-// (one display pixel's width:height in host units; see display.h).  1:1 is
-// square (every Mac); the Lisa 2's 720x364 raster reports 2:3 so the frontend
-// can stretch it vertically.  0 in the descriptor normalizes to 1 here.
-static DEF_GETTER(screen_attr_par_w) {
-    const display_t *d = system_display();
-    return val_int(d && d->par_w ? (int64_t)d->par_w : 1);
-}
-
-static DEF_GETTER(screen_attr_par_h) {
-    const display_t *d = system_display();
-    return val_int(d && d->par_h ? (int64_t)d->par_h : 1);
-}
-
-// `machine.screen.source` — a non-owning reference edge to the framebuffer
-// node of the slot device the monitor is connected to (machine.screen.source
-// → reference → machine.nubus.slot[N].card.framebuffer, or the PCI one).
-// Re-resolved on each access, so a card swap or machine teardown can never
-// leave it dangling.  NULL (no source) when the built-in video that is no
-// slot device has the monitor.
-// Screen CAPTURE does not depend on this — it reads the substrate's
-// display_t — so this is a debugging convenience, not a correctness path.
-static struct object *screen_source_lookup(struct object *self, const char *name) {
-    (void)self;
-    (void)name;
-    struct object *pci_fb = pci_active_framebuffer_object();
-    return pci_fb ? pci_fb : nubus_active_framebuffer_object();
+static DEF_GETTER(screen_attr_source) {
+    const screen_t *sc = object_data(self);
+    screen_source_find_t f = {.want = sc ? system_display_of(sc->cfg) : NULL, .found = NULL};
+    if (!f.want)
+        return val_none();
+    const object_visitor_t v = {.object = screen_source_visit};
+    object_walk(machine_object(), &v, &f);
+    return f.found ? val_obj(f.found) : val_none();
 }
 
 static const arg_decl_t screen_save_args[] = {
@@ -3874,51 +3823,15 @@ static const arg_decl_t screen_checksum_args[] = {
      .validation_flags = OBJ_ARG_OPTIONAL | OBJ_ARG_GROUPED,
      .doc = "Region right edge"                                                                                         },
 };
-// Stride and format: every per-card framebuffer node has had these, and the
-// generic `screen` node -- the one node that exists on EVERY machine,
-// including the ones with built-in video and no card node at all -- did not.
-static DEF_GETTER(screen_attr_stride) {
-    const display_t *d = system_display();
-    return val_uint(4, d ? d->stride : 0);
-}
-static DEF_GETTER(screen_attr_format) {
-    const display_t *d = system_display();
-    return val_str(d ? display_format_name(d->format) : "");
-}
-
 static const member_t screen_members[] = {
     {.kind = MK_ATTR,
-     .name = "width",
-     .doc = "Active display width in pixels",
-     .attr = {.type = VK_INT, .get = screen_attr_width, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "height",
-     .doc = "Active display height in pixels",
-     .attr = {.type = VK_INT, .get = screen_attr_height, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "depth",
-     .doc = "Bits per pixel of the active display (1/2/4/8/16/32; 0 if unknown)",
-     .attr = {.type = VK_INT, .get = screen_attr_depth, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "stride",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Row stride in bytes (rowBytes) of the active display",
-     .attr = {.type = VK_UINT, .get = screen_attr_stride, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "format",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Pixel encoding of the active display",
-     .attr = {.type = VK_STRING, .get = screen_attr_format, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "par_w",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Pixel aspect ratio numerator (display pixel width; 1 = square)",
-     .attr = {.type = VK_INT, .get = screen_attr_par_w, .set = NULL}},
-    {.kind = MK_ATTR,
-     .name = "par_h",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Pixel aspect ratio denominator (display pixel height; 1 = square)",
-     .attr = {.type = VK_INT, .get = screen_attr_par_h, .set = NULL}},
+     .name = "source",
+     .doc = "The selected display's framebuffer (an object reference): its width, height, depth, stride, format, "
+            "par_w and par_h", .attr = {.type = VK_OBJECT,
+              .validation_flags = OBJ_ARG_NONE_OK,
+              .presentation_flags = VFLAG_VOLATILE,
+              .get = screen_attr_source,
+              .set = NULL}},
     {.kind = MK_METHOD,
      .name = "save",
      .doc = "Save the current framebuffer to a PNG file",
@@ -3943,12 +3856,6 @@ static const member_t screen_members[] = {
      .flags = M_CAT_ADVANCED,
      .doc = "Polynomial hash of the framebuffer (full screen or top/left/bottom/right region)",
      .method = {.args = screen_checksum_args, .nargs = 4, .result = VK_UINT, .fn = screen_method_checksum}},
-    {.kind = MK_CHILD,
-     .name = "source",
-     .flags = M_CAT_ADVANCED,
-     .doc = "Reference to the active card's framebuffer node driving this screen",
-     .label = "Source",
-     .child = {.cls = NULL, .reference = true, .lookup = screen_source_lookup}},
 };
 
 static const class_desc_t screen_class = {
@@ -3958,21 +3865,20 @@ static const class_desc_t screen_class = {
     .doc = "The machine's display",
 };
 
-// === Process-singleton lifecycle ============================================
-//
-// `screen` is a stateless facade — checksum/save read the framebuffer
-// from whatever machine is currently booted. Register once at
-// core_init.
+// === Per-machine lifecycle ==================================================
 
-static struct object *s_screen_object = NULL;
+screen_t *screen_init(struct config *cfg) {
+    screen_t *sc = calloc(1, sizeof *sc);
+    if (!sc)
+        return NULL;
+    sc->cfg = cfg;
+    sc->node = object_attach_new(machine_object(), &screen_class, sc, "screen", "Screen", OBJ_ORDER_SCREEN);
+    return sc;
+}
 
-void screen_class_register(void) {
-    if (s_screen_object)
+void screen_delete(screen_t *sc) {
+    if (!sc)
         return;
-    s_screen_object = object_new(&screen_class, NULL, "screen");
-    if (s_screen_object) {
-        object_set_label(s_screen_object, "Screen");
-        object_set_order(s_screen_object, OBJ_ORDER_SCREEN);
-        object_attach(machine_object(), s_screen_object);
-    }
+    object_destroy(&sc->node);
+    free(sc);
 }

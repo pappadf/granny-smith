@@ -34,6 +34,14 @@
 #include <stdio.h>
 #include <string.h>
 
+// An MMU strapped as a board would: a translated access with nothing behind
+// it in [fault_lo, fault_hi) times out (mmu_set_board_strap)
+static mmu_state_t *test_pmmu(uint32_t fault_lo, uint32_t fault_hi) {
+    mmu_state_t *m = mmu_init();
+    mmu_set_board_strap(m, &(mmu_board_strap_t){.fault_lo = fault_lo, .fault_hi = fault_hi});
+    return m;
+}
+
 // Logical/physical layout (identity-mapped except the hole):
 //   page 0x0000: vector table (mapped)
 //   page 0x3000: code page (mapped);  opcode at 0x3FFE
@@ -72,7 +80,7 @@ static void run_one(cpu_t *cpu) {
 static mmu_state_t *setup_mmu(cpu_t *cpu, memory_map_t *mem) {
     uint8_t *ram = ram_native_pointer(mem, 0);
 
-    mmu_state_t *mmu = mmu_init(ram, 0x400000, 0x8000000, NULL, 0, 0x40000000, 0x50000000);
+    mmu_state_t *mmu = test_pmmu(0x8000000, 0x40000000);
     if (!mmu)
         return NULL;
 

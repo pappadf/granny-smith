@@ -1,7 +1,7 @@
 # Compact family — Macintosh 128K, 512K, 512K enhanced, Plus, SE, SE FDHD, Classic
 
 `src/machines/compact/compact.c` implements every 68000 compact Macintosh as
-one substrate (`compact_substrate`) with a small per-model board descriptor
+one family (`compact_family`) with a small per-model board descriptor
 (`compact_board_t`, reached through `hw_profile_t.board`). Hardware
 reference: [compact.md](../../../reference/machines/compact/compact.md)
 (family) and its machine pages
@@ -50,23 +50,25 @@ clears vOverlay. The image exists only while the overlay is on — it is
 RAM from offset 0, wrapping on a board smaller than the 2 MB window — and
 the range is empty again once the ROM drops the overlay; the overlay
 object's `on_change` hook (`compact_pal_overlay_changed`) maps and clears
-it. Both generations take the shared `m68k_board_bus_reset` (overlay
-re-armed, then the common devices), and both map RAM back at zero with
-`m68k_board_overlay_map_ram_identity`, which wraps into the installed RAM.
+it. Both generations re-arm the overlay in the board's /RESET share (its
+class's reset; the other devices reset themselves), and in both a dropped overlay
+declines its pages, so the board's RAM claim answers at zero again.
 
 **BBU boards** (SE, SE FDHD, Classic) differ in four wired facts:
 
 1. *Overlay.* The BBU drops the overlay on the first access to
    $400000-$5FFFFF. This is the shared access-trigger object
    `m68k_board_overlay_t` (DROP_ON_ACCESS) over $400000-$57FFFF; the armed
-   flag is saved in the board's `compact` checkpoint part, since no VIA
-   line re-derives it.
+   flag is saved in the board's checkpoint block, since no VIA line
+   re-derives it.
 2. *ADB.* `adb.c` behind the VIA shift register and PB3-PB5, exactly as on
    the GLUE family (no shift-out callback; `adb.c` reads SR itself). There
    is no `keyboard.c` or `mouse.c` on these boards.
 3. *PA4 is vDriveSel* (SE, SE FDHD): it steers /ENBL1 to the lower or the
-   upper internal drive through `floppy_set_enbl_route`; /ENBL2 (the
-   external port) reaches no drive on those two models. The Classic has
+   upper internal drive.  The board drives a drive-select line from it,
+   saved in its block, and connects it to the floppy's drive-select input
+   (`floppy_drive_sel_in`), which reads its level on each select; /ENBL2
+   (the external port) reaches no drive on those two models. The Classic has
    one internal drive and leaves PA4 alone: its /ENBL2 is the external
    drive. PA3 is vSync, so there is no alternate sound buffer.
 4. *SCSI interrupt.* The 5380's IRQ joins the VIA on /IPL0 behind the PB6
@@ -84,10 +86,15 @@ handlers used to answer it.
 ## 2. Key types & files
 
 - `compact_board_t` — the per-model data above.
-- `compact_state_t` — the display descriptor, the PWM sound handle, the
-  overlay object (either policy) and the latched SCSI IRQ level.
-- `compact_substrate` — build (`compact_children`, `compact_construct`, `compact_connect`), bus reset, teardown, PRAM seed, VBL, host I/O
-  and media, and the display hook.
+- `compact_state_t` — the board object's state (`machine.board`): the
+  overlay (either policy), each chip's aperture decode, the latched SCSI
+  IRQ level and drive select, its own children (the video, the PWM sound,
+  the PAL boards' keyboard and mouse) and its peers under the machine (the
+  VIA, SCC, RTC, ADB transceiver, 5380 and floppy chip), which
+  `compact_connect` names.  The family keeps no state of its own.
+- `compact_family` — the build (`compact_children`, `compact_connect`, which connects the frame tick, `compact_vbl`);
+  the board's /RESET share is its class's reset, the PRAM records the RTC's parameters, the display the video class's
+  `display_role_ops_t`.
 
 ## 3. Behaviour/algorithms
 
@@ -101,7 +108,7 @@ SE and Classic, where its ROM's SCSI addresses ($580000 read, $580001
 write) fall.
 
 **RAM decode.** RAM below 4 MB repeats up to $400000
-(`memory_populate_ram_mirror`), except at 2.5 MB: there the two unequal
+(the board's RAM claim), except at 2.5 MB: there the two unequal
 SIMM rows decode separately — the 2 MB row at $000000 and the 512 KB row
 at $200000 repeating through $3FFFFF — and the SE ROM's sizing depends on
 it (a plain wrap of the 2.5 MB total aliases $280000 onto $000000 and the
@@ -112,7 +119,7 @@ has no speed control of its own: the board's disk-speed PWM sets its
 spindle, and the 64 KB ROM calibrates that by timing /TACH at two speed
 settings and dividing by the difference — a self-regulating drive gives a
 zero difference and a divide-by-zero Sad Mac (0F0004). Once a frame
-`compact_trigger_vbl` averages the disk-speed bytes (the low byte of each
+`compact_vbl` (the frame tick) averages the disk-speed bytes (the low byte of each
 of the 370 sound-buffer words, read through `sound_main_buffer`: always the
 main buffer, whichever one vSndPg2 selects for playback) as positions along the PWM's 63-state
 shift-register sequence and hands the resulting speed to
@@ -129,18 +136,17 @@ addresses beyond the original 20 bytes (see §7).
 ## 4. Object-model / shell surface
 
 Nothing family-specific: `machine.floppy`, `machine.scsi` (absent on the
-128K/512K/512Ke), `machine.adb` (keyboard and mouse on every model — the
+128K/512K/512Ke), `machine.input` (keyboard and mouse on every model — the
 PAL boards' quadrature mouse and M0110 keyboard sit behind the same
 `machine.input.mouse`/`.keyboard` input surface), `machine.via1`,
 `machine.sound`, `machine.screen`.
 
 ## 5. Checkpointing
 
-Parts in build order: memory, cpu, scheduler, irq, rtc, scc, appletalk,
-imagewriter, via1, sound, then `adb` (BBU) or `mouse` (PAL), images,
-`scsi` (with SCSI), `keyboard` (PAL), floppy, and `compact` (BBU: the
-overlay flag). The PAL overlay, the BBU drive-enable steering and the PWM
-spindle speed are not saved: VIA re-drive and the next VBL restore them.
+Each object the build makes has its own block, keyed by its path
+([checkpointing.md](../../core/checkpointing.md)); the board's block holds
+the BBU's overlay flag. The PAL overlay, the BBU drive-enable steering and
+the PWM spindle speed are not saved.
 
 ## 6. Testing
 

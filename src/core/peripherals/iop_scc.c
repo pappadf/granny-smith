@@ -210,16 +210,13 @@ static bool lt_ready(void *ctx) {
     return ((iop_t *)ctx)->scc.lt_open;
 }
 
+// Channel B's link is the IOP's while its LocalTalk driver is open, the
+// chip's otherwise: the divert is wired once (iop_scc_on_bind) and asked.
 static const scc_sdlc_divert_t lt_divert = {
+    .active = lt_ready,
     .ready = lt_ready,
     .rx_frame = lt_rx_frame,
 };
-
-// Claim channel B's link while the LocalTalk driver is open; give it back
-// to the chip otherwise.
-static void lt_sync_divert(iop_t *iop) {
-    scc_set_sdlc_divert(iop_scc_chip(iop), iop->scc.lt_open ? &lt_divert : NULL, iop);
-}
 
 static void lt_close(iop_t *iop) {
     iop_scc_state_t *s = &iop->scc;
@@ -228,7 +225,6 @@ static void lt_close(iop_t *iop) {
     memset(s->lt_nodes, 0, sizeof(s->lt_nodes));
     s->lt_rxq_count = 0;
     s->lt_rx_posted = false;
-    lt_sync_divert(iop);
 }
 
 // Acquire node `node` by lapENQ: true when nobody answered.
@@ -264,7 +260,6 @@ static void lt_command(iop_t *iop, uint8_t *msg) {
     case LT_OPEN:
         lt_close(iop);
         s->lt_open = true;
-        lt_sync_divert(iop);
         msg[1] = (uint8_t)(s->lt_wbuf >> 8);
         msg[2] = (uint8_t)s->lt_wbuf;
         LOG(2, "SCC IOP: LocalTalk driver open");
@@ -618,8 +613,9 @@ static void iop_scc_cancel_events(iop_t *iop) {
     memset(&iop->scc, 0, sizeof(iop->scc));
 }
 
-static void iop_scc_on_restore(iop_t *iop) {
-    lt_sync_divert(iop);
+// The divert is static wiring: the SCC asks it whether it is active.
+static void iop_scc_on_bind(iop_t *iop) {
+    scc_set_sdlc_divert(iop_scc_chip(iop), &lt_divert, iop);
 }
 
 static void iop_scc_on_delete(iop_t *iop) {
@@ -634,6 +630,6 @@ const iop_behavior_t iop_scc_behavior = {
     .on_run_start = iop_scc_on_run_start,
     .on_host_kick = iop_scc_on_host_kick,
     .cancel_events = iop_scc_cancel_events,
-    .on_restore = iop_scc_on_restore,
+    .on_bind = iop_scc_on_bind,
     .on_delete = iop_scc_on_delete,
 };

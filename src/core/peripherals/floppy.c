@@ -7,6 +7,7 @@
 // and SWIM (SE/30) controller types.
 
 #include "floppy.h"
+#include "description.h"
 #include "floppy_internal.h"
 #include "log.h"
 #include "memory_iface_sized.h"
@@ -40,6 +41,7 @@ static const class_desc_t floppy_controller_class;
 
 #include "image.h"
 #include "image_capture.h"
+#include "media_ejected.h"
 
 LOG_USE_CATEGORY_NAME("floppy");
 
@@ -148,16 +150,14 @@ static void floppy_drive_seek(floppy_t *floppy, unsigned drv, bool outward, int 
     }
 
     drive->step_settle_count = 1;
-    remove_event_by_data(floppy->scheduler, floppy_step_settle_callback, floppy, (uint64_t)drv);
-    scheduler_new_cpu_event(floppy->scheduler, floppy_step_settle_callback, floppy, (uint64_t)drv, 0,
-                            STEP_SETTLE_TIME_NS);
+    remove_event_by_data(floppy->scheduler, floppy->ev_step_settle, (uint64_t)drv);
+    scheduler_new_cpu_event(floppy->scheduler, floppy->ev_step_settle, (uint64_t)drv, 0, STEP_SETTLE_TIME_NS);
 
     // Zone-crossing step: the motor must change RPM, so /READY deasserts.
     if (old_rpm != iwm_track_rpm(drive->track)) {
         drive->speed_settling = true;
-        remove_event_by_data(floppy->scheduler, floppy_speed_settle_callback, floppy, (uint64_t)drv);
-        scheduler_new_cpu_event(floppy->scheduler, floppy_speed_settle_callback, floppy, (uint64_t)drv, 0,
-                                SPEED_SETTLE_TIME_NS);
+        remove_event_by_data(floppy->scheduler, floppy->ev_speed_settle, (uint64_t)drv);
+        scheduler_new_cpu_event(floppy->scheduler, floppy->ev_speed_settle, (uint64_t)drv, 0, SPEED_SETTLE_TIME_NS);
         LOG(1, "Drive %u: Step track %d ZONE CHANGE (%d->%d RPM), speed_settling=1", drv, drive->track, old_rpm,
             iwm_track_rpm(drive->track));
     }
@@ -185,22 +185,21 @@ static void floppy_drive_motor(floppy_t *floppy, unsigned drv, bool on, bool mod
         return;
     }
 
-    event_callback_t spinup_cb =
-        (floppy->type == FLOPPY_TYPE_SWIM) ? floppy_swim_motor_spinup_callback : floppy_motor_spinup_callback;
+    sched_event_t spinup = floppy->ev_motor_spinup;
 
     if (was_off && on) {
         drive->motor_spinning_up = true;
-        // By data, not by (callback, source): remove_event drops EVERY event
-        // with that pair whatever its data, so on a two-drive machine spinning
+        // By data, not by type alone: remove_event drops EVERY event of the
+        // type whatever its data, so on a two-drive machine spinning
         // up drive 1 cancelled drive 0's pending spin-up and left it
         // motor_spinning_up forever -- /READY stuck at 1 for the rest of the
         // run.
-        remove_event_by_data(floppy->scheduler, spinup_cb, floppy, (uint64_t)drv);
-        scheduler_new_cpu_event(floppy->scheduler, spinup_cb, floppy, (uint64_t)drv, 0, MOTOR_SPINUP_TIME_NS);
+        remove_event_by_data(floppy->scheduler, spinup, (uint64_t)drv);
+        scheduler_new_cpu_event(floppy->scheduler, spinup, (uint64_t)drv, 0, MOTOR_SPINUP_TIME_NS);
         LOG(2, "Drive %u: Motor ON (spinning up)", drv);
     } else if (!was_off && !on) {
         drive->motor_spinning_up = false;
-        remove_event_by_data(floppy->scheduler, spinup_cb, floppy, (uint64_t)drv);
+        remove_event_by_data(floppy->scheduler, spinup, (uint64_t)drv);
         LOG(2, "Drive %u: Motor OFF", drv);
     } else {
         LOG(4, "Drive %u: Motor %s (no change)", drv, drive->motoron ? "off" : "on");
@@ -653,8 +652,8 @@ void floppy_iwm_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
         // leaving offset > trk_len turned the write into an unbounded walk off
         // the end of the heap track buffer -- the equality could never fire
         // again.  offset is checkpointed plain data, so a corrupt checkpoint
-        // could supply one directly too; the restore path now resets an
-        // out-of-range offset.
+        // could supply one directly too; a load refuses an out-of-range
+        // one.
         size_t trk_len_w = floppy_track_len(drive, floppy->sel, drive->track);
         if (drive->offset < 0 || (size_t)drive->offset >= trk_len_w)
             drive->offset = 0;
@@ -702,12 +701,9 @@ void floppy_iwm_write(floppy_t *floppy, uint32_t offset, uint8_t byte) {
 // Public API
 // ============================================================================
 
-// Steer the drive-enable lines (floppy.h)
-void floppy_set_enbl_route(floppy_t *floppy, int enbl1_drive, int enbl2_drive) {
-    if (!floppy)
-        return;
-    floppy->enbl_route[0] = (int8_t)(enbl1_drive < 0 ? FLOPPY_NO_DRIVE : enbl1_drive);
-    floppy->enbl_route[1] = (int8_t)(enbl2_drive < 0 ? FLOPPY_NO_DRIVE : enbl2_drive);
+// The drive-select input the board connects (floppy.h)
+const line_t **floppy_drive_sel_in(floppy_t *floppy) {
+    return &floppy->drive_sel;
 }
 
 // The spindle speed the board's disk-speed PWM commands (0 = self-regulating)
@@ -776,6 +772,9 @@ int floppy_insert(floppy_t *floppy, int drive, image_t *disk) {
     }
 
     floppy->disk[drive] = disk;
+    // The disk is the drive's `image` child, as its description entry says
+    if (disk)
+        image_mounted(floppy->drive_objects[drive], disk);
     floppy_notify_present(floppy, drive, true);
 
     // The drive being loaded, not whichever the IWM SELECT line happens to
@@ -844,11 +843,6 @@ bool floppy_drive_motor_on(const floppy_t *floppy, unsigned drive) {
     // motoron is active-low: false = motor running.
     return !floppy->drives[drive].motoron;
 }
-const char *floppy_drive_disk_path(const floppy_t *floppy, unsigned drive) {
-    if (!floppy || drive >= NUM_DRIVES || !floppy->disk[drive])
-        return NULL;
-    return image_path(floppy->disk[drive]);
-}
 
 image_t *floppy_drive_image(const floppy_t *floppy, unsigned drive) {
     if (!floppy || drive >= NUM_DRIVES)
@@ -860,10 +854,16 @@ image_t *floppy_drive_image(const floppy_t *floppy, unsigned drive) {
 static image_t *floppy_node_image(void *dev, unsigned slot) {
     return floppy_drive_image((const floppy_t *)dev, slot);
 }
-static int floppy_node_eject(void *dev, unsigned slot) {
-    return floppy_drive_eject((floppy_t *)dev, slot) ? IMAGE_EJECT_OK : IMAGE_EJECT_EMPTY;
+
+// A restore's medium for a drive (image_node_ops_t.hold): its block holds the
+// rest.
+static void floppy_node_hold(void *dev, unsigned slot, image_t *img) {
+    floppy_t *floppy = dev;
+    if (slot < NUM_DRIVES)
+        floppy->disk[slot] = img;
 }
-static const image_node_ops_t floppy_image_ops = {.image = floppy_node_image, .eject = floppy_node_eject};
+
+static const image_node_ops_t floppy_image_ops = {.image = floppy_node_image, .hold = floppy_node_hold};
 
 // Frees and clears a drive's cached GCR track buffers.  iwm_track_data
 // malloc()s a buffer per (side, track) on first touch; zeroing the array
@@ -896,12 +896,11 @@ bool floppy_drive_eject(floppy_t *floppy, unsigned drive) {
     iwm_flush_modified_tracks(&floppy->drives[drive], disk, (int)drive);
     floppy_drive_drop_tracks(floppy, drive);
     floppy->disk[drive] = NULL;
-    // The machine's tracked images own the image_t; it is closed now rather
-    // than at teardown, so the ejected file is free at once (copy, rename,
-    // delete, replace) the way a real disk is out of the drive.  Inserting
-    // it again opens it afresh.  A restore of a checkpoint taken while it was
-    // in reopens it from the checkpoint's own image list.
-    config_release_image(system_running(), disk);
+    // The drive owns the image_t; it is closed now, so the ejected file is
+    // free at once (copy, rename, delete, replace) the way a real disk is out
+    // of the drive.  One with writes is listed as ejected, and inserting it
+    // again continues its delta (media_ejected.h).
+    ejected_release(system_running(), disk);
     floppy_notify_present(floppy, (int)drive, false);
     return true;
 }
@@ -961,61 +960,48 @@ static size_t floppy_residue_max(image_t *img, int t, bool other_capture) {
     return max + max / 50 + 16;
 }
 
-// Clamps checkpoint-supplied state that later code indexes with.  A checkpoint
-// is an untrusted file: the container validates per-block SIZES, not contents,
-// so a correctly-sized block with edited fields passes every existing check.
-//
-// Clamp rather than reject: by the time this runs the rest of the machine (RAM,
-// CPU, SCSI) is already restored and there is no unwind, so continuing from a
-// sane head position beats half-succeeding.  The LOG(1) lines are the point --
-// they turn a corrupt checkpoint from a mysterious hang into one grep.
-//
-// Order matters: `track` is clamped first because the `offset` bound derives
-// from it.
-static void floppy_validate_restored_state(floppy_t *floppy) {
-    for (int d = 0; d < NUM_DRIVES; d++) {
-        floppy_drive_t *drv = &floppy->drives[d];
-        // Signed on purpose: iwm_track_data's GS_ASSERT checks only the upper
-        // bound, and tracks[] is the last field of floppy_drive_t, so an
-        // out-of-range index yields a floppy_track_t-shaped view of adjacent
-        // memory whose `data` is then read AND written.
-        if (drv->track < 0 || drv->track >= NUM_TRACKS) {
-            LOG(1, "Drive %d: restored track %d out of range, clamping", d, drv->track);
-            drv->track = (drv->track < 0) ? 0 : NUM_TRACKS - 1;
-        }
-        // Both read paths index before they wrap.  The upper bound is the
-        // track's own length, known only once its buffer is there (a
-        // captured track's differs from the zone's), so iwm_track_data
-        // brings both positions inside the buffer whenever it hands one out.
-        if (drv->offset < 0 || drv->offset > FLOPPY_TRACK_BYTES_MAX) {
-            LOG(1, "Drive %d: restored offset %d outside any track, resetting", d, drv->offset);
-            drv->offset = 0;
-        }
-        if (drv->data_side != 0 && drv->data_side != 1)
-            drv->data_side = 0;
-        if (drv->write_hdr_start < -1 || drv->write_hdr_start > FLOPPY_TRACK_BYTES_MAX)
-            drv->write_hdr_start = -1;
+// Checks checkpoint-supplied state that later code indexes with.  A
+// checkpoint is an untrusted file: the container validates per-block SIZES,
+// not contents, so a correctly-sized block with edited fields passes every
+// existing check.  A block that fails is rejected (the restore fails, naming
+// the field), never tidied: a load does not normalise what it read.  `type`
+// is a construction parameter inside the block: a block saved by another
+// controller is rejected too.
+static bool floppy_restored_state_valid(const floppy_t *floppy, floppy_type_t built_type) {
+    if (floppy->type != built_type) {
+        LOG(0, "Floppy restore: the block is a type %d controller's, this one is type %d", (int)floppy->type,
+            (int)built_type);
+        return false;
     }
+    if (floppy->ism_fifo_count > ISM_FIFO_SIZE || floppy->mfm_buf_len > MFM_SECTOR_BUF_SIZE ||
+        floppy->mfm_buf_pos > floppy->mfm_buf_len) {
+        LOG(0, "Floppy restore: SWIM FIFO %u or sector buffer %u/%u is not valid", floppy->ism_fifo_count,
+            floppy->mfm_buf_pos, floppy->mfm_buf_len);
+        return false;
+    }
+    // ism_write_pos and ism_param_idx need no check: every use of the first
+    // is guarded by `< 512` before its store, and every use of the second
+    // masks with & 0x0F.  Neither can index out of range.
+    return true;
+}
 
-    if (floppy->ism_fifo_count > ISM_FIFO_SIZE) {
-        LOG(1, "SWIM: restored ism_fifo_count %u > %d, draining", floppy->ism_fifo_count, ISM_FIFO_SIZE);
-        floppy->ism_fifo_count = 0;
+// The same for a drive's block: its head state.
+static bool floppy_drive_restored_state_valid(const floppy_drive_t *drv, int d) {
+    // Signed on purpose: iwm_track_data's GS_ASSERT checks only the upper
+    // bound, and an out-of-range index into tracks[] yields a
+    // floppy_track_t-shaped view of adjacent memory whose `data` is then read
+    // AND written.  Both read paths index before they wrap; the upper bound
+    // of `offset` is the track's own length, known only once its buffer is
+    // there, so iwm_track_data brings both positions inside the buffer
+    // whenever it hands one out.
+    if (drv->track < 0 || drv->track >= NUM_TRACKS || drv->offset < 0 || drv->offset > FLOPPY_TRACK_BYTES_MAX ||
+        (drv->data_side != 0 && drv->data_side != 1) || drv->write_hdr_start < -1 ||
+        drv->write_hdr_start > FLOPPY_TRACK_BYTES_MAX) {
+        LOG(0, "Floppy restore: drive %d head state (track %d offset %d side %d header %d) is not valid", d, drv->track,
+            drv->offset, (int)drv->data_side, drv->write_hdr_start);
+        return false;
     }
-    // mfm_buf_len == 0 is this module's own "buffer invalid, rebuild from the
-    // image" sentinel (swim_handle_action_set sets it on a side/track change
-    // and honours it by calling mfm_build_sector), so zeroing re-derives.
-    // Truncating to the buffer size would hand the guest stale sector bytes.
-    if (floppy->mfm_buf_len > MFM_SECTOR_BUF_SIZE) {
-        LOG(1, "SWIM: restored mfm_buf_len %u > %d, discarding sector buffer", floppy->mfm_buf_len,
-            MFM_SECTOR_BUF_SIZE);
-        floppy->mfm_buf_len = 0;
-        floppy->mfm_buf_pos = 0;
-    }
-    if (floppy->mfm_buf_pos > floppy->mfm_buf_len)
-        floppy->mfm_buf_pos = floppy->mfm_buf_len;
-    // ism_write_pos and ism_param_idx are deliberately NOT clamped: every use
-    // of the first is guarded by `< 512` before its store, and every use of the
-    // second masks with & 0x0F.  Neither can index out of range.
+    return true;
 }
 
 int floppy_drive_count(const floppy_t *floppy) {
@@ -1056,7 +1042,7 @@ static void floppy_port_write(void *chip, unsigned reg, uint8_t value) {
 const reg_port8_t floppy_reg_port = {.read = floppy_port_read, .write = floppy_port_write};
 
 // Initializes a floppy controller of the given type (the board maps its window)
-floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives, const image_list_t *images) {
+floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_drives) {
     floppy_t *floppy = malloc(sizeof(floppy_t));
     if (!floppy) {
         LOG(1, "Floppy: Allocation failed");
@@ -1068,13 +1054,10 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
     for (int d = 0; d < NUM_DRIVES; d++)
         floppy->drives[d].write_hdr_start = -1;
     floppy->type = type;
-    floppy->enbl_route[0] = 0; // /ENBL1 -> drive 0, /ENBL2 -> drive 1
-    floppy->enbl_route[1] = 1;
     static const char *const type_name[] = {"IWM", "SWIM", "SWIM3", "New Age"};
     LOG(2, "Floppy: Controller created (type=%s)", type_name[type >= 0 && type <= 3 ? type : 0]);
 
     floppy->scheduler = scheduler;
-    floppy->images = images; // where a load finds the disks its drives name
 
     if (type == FLOPPY_TYPE_SWIM3 || type == FLOPPY_TYPE_NEW_AGE) {
         // SWIM3 has no memory-mapped register file of its own: the board
@@ -1086,14 +1069,18 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
         // armed.  New Age (the PSC island on the AV) is the same shape: its
         // own model times the /Ready handshake (core/peripherals/new_age.c).
     } else if (type == FLOPPY_TYPE_SWIM) {
-        scheduler_new_event_type(scheduler, "floppy", floppy, "motor_spinup", &floppy_swim_motor_spinup_callback);
-        scheduler_new_event_type(scheduler, "floppy", floppy, "ism_service", &floppy_swim_service_callback);
+        floppy->ev_motor_spinup =
+            scheduler_new_event_type(scheduler, floppy, "motor_spinup", &floppy_swim_motor_spinup_callback);
+        floppy->ev_ism_service =
+            scheduler_new_event_type(scheduler, floppy, "ism_service", &floppy_swim_service_callback);
         floppy_swim_setup(floppy);
     } else {
-        scheduler_new_event_type(scheduler, "floppy", floppy, "motor_spinup", &floppy_motor_spinup_callback);
+        floppy->ev_motor_spinup =
+            scheduler_new_event_type(scheduler, floppy, "motor_spinup", &floppy_motor_spinup_callback);
     }
-    scheduler_new_event_type(scheduler, "floppy", floppy, "step_settle", &floppy_step_settle_callback);
-    scheduler_new_event_type(scheduler, "floppy", floppy, "speed_settle", &floppy_speed_settle_callback);
+    floppy->ev_step_settle = scheduler_new_event_type(scheduler, floppy, "step_settle", &floppy_step_settle_callback);
+    floppy->ev_speed_settle =
+        scheduler_new_event_type(scheduler, floppy, "speed_settle", &floppy_speed_settle_callback);
 
     // Object-tree binding — instance_data is the floppy itself; the
     // drives collection child and per-drive entries follow.
@@ -1116,132 +1103,141 @@ floppy_t *floppy_init(floppy_type_t type, struct scheduler *scheduler, int n_dri
             floppy->drive_links[i].floppy = floppy;
             floppy->drive_links[i].slot = i;
             floppy->drive_objects[i] = object_new(&floppy_drive_class, &floppy->drive_links[i], NULL);
-            // Per-drive image node: the one image class (image_class.h).
-            floppy->image_nodes[i] = (image_node_t){.ops = &floppy_image_ops, .dev = floppy, .slot = (unsigned)i};
-            floppy->image_objects[i] = object_new(&image_class, &floppy->image_nodes[i], "image");
-            // Callback-backed children: drive[i] under the collection,
-            // drive[i].image under its drive (for its path).
+            // Callback-backed children: drive[i] under the collection
             object_set_logical_parent(floppy->drive_objects[i], floppy->drives_object, NULL, i, NULL);
-            object_set_logical_parent(floppy->image_objects[i], floppy->drive_objects[i], "image", -1, NULL);
+            // Each drive is a bay: its disk is its `image` child
+            // (image_class.h), there while it holds one.
+            floppy->image_nodes[i] = (image_node_t){.ops = &floppy_image_ops, .dev = floppy, .slot = (unsigned)i};
+            image_bay_register(floppy->drive_objects[i], &floppy->image_nodes[i]);
         }
     }
 
     return floppy;
 }
 
-// Load a saved floppy over one as built (floppy_init without its checkpoint).
-void floppy_load(floppy_t *floppy, checkpoint_t *checkpoint) {
-    LOG(3, "Floppy: Restoring from checkpoint");
+// The controller's block: its plain data (floppy_t's prefix), which holds
+// no pointer.  Its drives are blocks of their own (floppy_drive_save).
+static void floppy_save(floppy_t *floppy, checkpoint_t *checkpoint) {
+    checkpoint_save_prefix(checkpoint, floppy, floppy_t);
+}
 
-    // Read plain-data portion.  NOTE: tracks[][].data is inside this
-    // prefix, so the memcpy restores 320 host pointers out of the file.
-    // Every one of them is replaced below -- save writes has_data from
-    // `data != NULL`, so a NULL at save restores as NULL -- but nothing
-    // here may dereference one before that loop runs.
-    system_read_checkpoint_data(checkpoint, floppy, FLOPPY_CHECKPOINT_SIZE, "floppy");
-    floppy_validate_restored_state(floppy);
+// Load a saved controller over one as built.
+static void floppy_load(floppy_t *floppy, checkpoint_t *checkpoint) {
+    floppy_type_t built_type = floppy->type;
+    checkpoint_load_prefix(checkpoint, floppy, floppy_t);
+    if (!floppy_restored_state_valid(floppy, built_type))
+        checkpoint_set_error(checkpoint);
+}
 
-    // Restore disk images by filename
-    for (int i = 0; i < NUM_DRIVES; i++) {
-        char what[24];
-        snprintf(what, sizeof what, "floppy drive %d", i);
-        bool named = false;
-        floppy->disk[i] = checkpoint_read_image_ref(checkpoint, floppy->images, what, &named);
-        // A drive that held a disk tells the frontend whether it is back
-        if (named)
-            floppy_notify_present(floppy, i, floppy->disk[i] != NULL);
+// A drive's block: its plain data (floppy_drive_t's prefix), which disk's
+// capture its medium was, and each track's own fields -- the weak draw, and
+// the residue a guest wrote that has not reached the image -- one by one, so
+// no host pointer is in it.
+static void floppy_drive_save(floppy_t *floppy, int d, checkpoint_t *checkpoint) {
+    floppy_drive_t *drive = &floppy->drives[d];
+    checkpoint_save_prefix(checkpoint, drive, floppy_drive_t);
+    // Which capture the disk was, so a restore knows it reopened it (the
+    // disk itself is its image node's block, or its base)
+    uint32_t crc = floppy_capture_fingerprint(floppy->disk[d]);
+    system_write_checkpoint_data(checkpoint, &crc, sizeof crc, "floppy_capture");
+    for (int s = 0; s < NUM_SIDES; s++) {
+        for (int t = 0; t < NUM_TRACKS; t++) {
+            floppy_track_t *trk = &drive->tracks[s][t];
+            // A weak track's draw is redrawn from these on its first touch
+            uint8_t weak = trk->weak ? 1 : 0;
+            system_write_checkpoint_data(checkpoint, &weak, 1);
+            system_write_checkpoint_data(checkpoint, &trk->draw, sizeof trk->draw);
+            // Only the RESIDUE is saved: nibbles the guest wrote that have
+            // not reached the image.  A clean cached track is derived data
+            // -- iwm_track_data re-encodes it from the image on the next
+            // touch, which is exactly the post-restore state.  Sectors that
+            // completed are already in the image, because the GCR path
+            // writes them through (iwm_write_through).
+            uint8_t has_data = (trk->data != NULL && trk->modified);
+            system_write_checkpoint_data(checkpoint, &has_data, 1);
+            if (has_data) {
+                // Its length explicitly: a track's length is its own.
+                uint32_t size = (uint32_t)trk->size;
+                system_write_checkpoint_data(checkpoint, &size, sizeof size, "floppy_residue");
+                system_write_checkpoint_data(checkpoint, trk->data, trk->size);
+            }
+        }
     }
+}
+
+// Load a saved drive over one as built.
+static void floppy_drive_load(floppy_t *floppy, int d, checkpoint_t *checkpoint) {
+    floppy_drive_t *drive = &floppy->drives[d];
+    floppy_drive_drop_tracks(floppy, (unsigned)d);
+    checkpoint_load_prefix(checkpoint, drive, floppy_drive_t);
+    if (!floppy_drive_restored_state_valid(drive, d))
+        checkpoint_set_error(checkpoint);
+
+    // A drive that held a disk has it again (the restore handed it to the
+    // drive, image_node_ops_t.hold): the frontend is told it is back
+    if (floppy->disk[d])
+        floppy_notify_present(floppy, d, true);
 
     // A quick checkpoint's disk is its base plus the saved delta, so a
     // capture behind it must be the one it was taken with: the captured
     // tracks are what the drive served, and the sector view under the
     // delta is that capture's.  A consolidated checkpoint carries every
-    // block and its restore recreates a missing base, so the disk comes
-    // back whatever happened to the file: with the capture gone (the
-    // recreated base has none) its tracks are laid down from the restored
-    // sectors, and onto another capture they are that capture's, by the
-    // same rule (floppy_media_track) -- either way not the tracks the
-    // drive served, which is logged.  The residues stay: each is a whole
-    // track buffer as the drive held it, not a change to the capture,
-    // and holds guest writes the image does not have yet (a sector the
-    // driver rewrote reaches the image at the eject's flush).
+    // block and its restore rebuilds the disk without its base when the
+    // file is gone, so the disk comes back whatever happened to the file:
+    // with the capture gone (a disk with no base has none) its tracks are
+    // laid down from the restored sectors, and onto another capture they
+    // are that capture's, by the same rule (floppy_media_track) -- either
+    // way not the tracks the drive served, which is logged.  The residues
+    // stay: each is a whole track buffer as the drive held it, not a change
+    // to the capture, and holds guest writes the image does not have yet
+    // (a sector the driver rewrote reaches the image at the eject's flush).
     bool consolidated = checkpoint_get_kind(checkpoint) == CHECKPOINT_KIND_CONSOLIDATED;
-    bool capture_changed[NUM_DRIVES] = {false};
-    for (int i = 0; i < NUM_DRIVES; i++) {
-        uint32_t saved = 0;
-        system_read_checkpoint_data(checkpoint, &saved, sizeof saved, "floppy_capture");
-        uint32_t now = floppy_capture_fingerprint(floppy->disk[i]);
-        if (saved == now)
-            continue;
-        capture_changed[i] = true;
-        if (consolidated) {
-            LOG(0,
-                "Drive %d: the disk's bit-level capture is not the one the checkpoint was saved with "
-                "(CRC %08X, now %08X); its tracks come from the restored sectors",
-                i, saved, now);
-            continue;
-        }
+    bool capture_changed = false;
+    uint32_t saved = 0;
+    system_read_checkpoint_data(checkpoint, &saved, sizeof saved, "floppy_capture");
+    uint32_t now = floppy_capture_fingerprint(floppy->disk[d]);
+    if (saved != now) {
+        capture_changed = true;
         LOG(0,
             "Drive %d: the disk's bit-level capture is not the one the checkpoint was saved with "
-            "(CRC %08X, now %08X); refusing the restore",
-            i, saved, now);
-        checkpoint_set_error(checkpoint);
+            "(CRC %08X, now %08X); %s",
+            d, saved, now, consolidated ? "its tracks come from the restored sectors" : "refusing the restore");
+        if (!consolidated)
+            checkpoint_set_error(checkpoint);
     }
 
-    // Restore GCR track buffers: the residues, each saved with its own
-    // length.  A length is bounded before anything is allocated -- by
-    // the longest track this disk can have (floppy_residue_max) -- and
-    // every access is then bounded by it (floppy_track_len).  Once the
-    // stream is known bad there is nothing to stay aligned with, so stop
-    // reading.
-    bool tracks_ok = true;
-    for (int d = 0; d < NUM_DRIVES; d++) {
-        for (int s = 0; s < NUM_SIDES; s++) {
-            for (int t = 0; t < NUM_TRACKS; t++) {
-                floppy_track_t *trk = &floppy->drives[d].tracks[s][t];
-                trk->data = NULL; // scrubbed at save; never trust a file pointer
-                if (!tracks_ok) {
-                    trk->size = 0;
-                    trk->modified = false;
-                    trk->weak = false;
-                    continue;
-                }
-                uint8_t has_data = 0;
-                system_read_checkpoint_data(checkpoint, &has_data, 1);
-                trk->size = 0; // the prefix's value is stale; a residue carries its own
-                if (!has_data) {
-                    // A weak entry is not saved: the first touch redraws
-                    // the saved draw (`weak`, `draw`), the same bytes.
-                    trk->modified = false;
-                    continue;
-                }
-                trk->weak = false; // a residue holds guest writes: frozen
-                uint32_t size = 0;
-                system_read_checkpoint_data(checkpoint, &size, sizeof size, "floppy_residue");
-                size_t max = floppy_residue_max(floppy->disk[d], t, capture_changed[d]);
-                if (size == 0 || size > max) {
-                    LOG(1, "Drive %d: restored track %d side %d size %u, at most %zu", d, t, s, size, max);
-                    checkpoint_set_error(checkpoint);
-                    tracks_ok = false;
-                    trk->modified = false;
-                    continue;
-                }
-                trk->size = size;
-                if (has_data && trk->size > 0) {
-                    trk->data = malloc(trk->size);
-                    if (trk->data)
-                        system_read_checkpoint_data(checkpoint, trk->data, trk->size);
-                    else {
-                        // Consume bytes to keep stream aligned
-                        for (size_t k = 0; k < trk->size; k++) {
-                            uint8_t tmp;
-                            system_read_checkpoint_data(checkpoint, &tmp, 1);
-                        }
-                        trk->size = 0;
-                        trk->modified = false;
-                    }
-                }
+    // Each track: its weak draw, and its residue.  A residue's length is
+    // bounded before anything is allocated -- by the longest track this disk
+    // can have (floppy_residue_max) -- and every access is then bounded by it
+    // (floppy_track_len).  Once the stream is known bad there is nothing to
+    // stay aligned with, so stop reading.
+    for (int s = 0; s < NUM_SIDES && !checkpoint_has_error(checkpoint); s++) {
+        for (int t = 0; t < NUM_TRACKS && !checkpoint_has_error(checkpoint); t++) {
+            floppy_track_t *trk = &drive->tracks[s][t];
+            uint8_t weak = 0, has_data = 0;
+            system_read_checkpoint_data(checkpoint, &weak, 1);
+            system_read_checkpoint_data(checkpoint, &trk->draw, sizeof trk->draw);
+            system_read_checkpoint_data(checkpoint, &has_data, 1);
+            trk->weak = weak != 0;
+            if (!has_data)
+                continue; // a weak entry's first touch redraws the saved draw
+            trk->weak = false; // a residue holds guest writes: frozen
+            uint32_t size = 0;
+            system_read_checkpoint_data(checkpoint, &size, sizeof size, "floppy_residue");
+            size_t max = floppy_residue_max(floppy->disk[d], t, capture_changed);
+            if (size == 0 || size > max) {
+                LOG(1, "Drive %d: restored track %d side %d size %u, at most %zu", d, t, s, size, max);
+                checkpoint_set_error(checkpoint);
+                break;
             }
+            trk->data = malloc(size);
+            if (!trk->data) {
+                checkpoint_set_error(checkpoint);
+                break;
+            }
+            trk->size = size;
+            trk->modified = true;
+            system_read_checkpoint_data(checkpoint, trk->data, trk->size);
         }
     }
 }
@@ -1280,7 +1276,7 @@ void floppy_reset(floppy_t *floppy) {
     if (floppy->type == FLOPPY_TYPE_SWIM) {
         // remove_event and NOT scheduler_forget_source: a live device that
         // arms this again, and the primitive drops event-TYPE registrations.
-        remove_event(floppy->scheduler, &floppy_swim_service_callback, floppy);
+        remove_event(floppy->scheduler, floppy->ev_ism_service);
         floppy->ism_service_armed = false;
         floppy_swim_bus_reset(floppy);
     }
@@ -1301,10 +1297,7 @@ void floppy_delete(floppy_t *floppy) {
     for (int i = 0; i < NUM_DRIVES; i++) {
         // Medium nodes (children of the entries) first, then the entries.
         // Neither is attached, so cascade does not reach them.
-        if (floppy->image_objects[i]) {
-            object_delete(floppy->image_objects[i]);
-            floppy->image_objects[i] = NULL;
-        }
+        image_bay_unregister(floppy->drive_objects[i]);
         if (floppy->drive_objects[i]) {
             object_delete(floppy->drive_objects[i]);
             floppy->drive_objects[i] = NULL;
@@ -1322,83 +1315,11 @@ void floppy_delete(floppy_t *floppy) {
     free(floppy);
 }
 
-// Saves the floppy controller state to a checkpoint
-void floppy_checkpoint(floppy_t *restrict floppy, checkpoint_t *checkpoint) {
-    if (!floppy || !checkpoint)
-        return;
-    LOG(13, "Floppy: Checkpointing controller");
-
-    // Write the plain-data portion through a scrubbed copy.
-    //
-    // floppy_track_t::data sits INSIDE this prefix (it is a field of
-    // floppy_drive_t, which is a field of floppy_t before the `disk` boundary),
-    // so a straight memcpy wrote 320 live heap pointers -- 2560 bytes of ASLR
-    // addresses -- into every save file, and the restore then read them back
-    // over the pointers it had just carefully NULLed.  The per-track loop
-    // below replaces them, so nothing depended on the values; they were pure
-    // leak, pure noise to the RLE, and a trap for any future reader.  Scrubbing
-    // a copy fixes it without moving the field and churning every
-    // `drive->tracks[...]` call site.
-    uint8_t *prefix = malloc(FLOPPY_CHECKPOINT_SIZE);
-    if (!prefix) {
-        LOG(1, "Floppy: checkpoint allocation failed");
-        return;
-    }
-    memcpy(prefix, floppy, FLOPPY_CHECKPOINT_SIZE);
-    const size_t ptr_bytes = sizeof(((floppy_track_t *)0)->data);
-    for (int d = 0; d < NUM_DRIVES; d++) {
-        for (int s = 0; s < NUM_SIDES; s++) {
-            for (int t = 0; t < NUM_TRACKS; t++) {
-                size_t off =
-                    offsetof(floppy_t, drives) + (size_t)d * sizeof(floppy_drive_t) + offsetof(floppy_drive_t, tracks) +
-                    ((size_t)s * NUM_TRACKS + (size_t)t) * sizeof(floppy_track_t) + offsetof(floppy_track_t, data);
-                memset(prefix + off, 0, ptr_bytes);
-            }
-        }
-    }
-    system_write_checkpoint_data(checkpoint, prefix, FLOPPY_CHECKPOINT_SIZE, "floppy");
-    free(prefix);
-
-    // Write disk filenames for each drive
-    for (int i = 0; i < NUM_DRIVES; i++)
-        checkpoint_write_image_ref(checkpoint, floppy->disk[i]);
-
-    // ...and which capture each was, so a restore knows it reopened it.
-    for (int i = 0; i < NUM_DRIVES; i++) {
-        uint32_t crc = floppy_capture_fingerprint(floppy->disk[i]);
-        system_write_checkpoint_data(checkpoint, &crc, sizeof crc, "floppy_capture");
-    }
-
-    // Save GCR track buffers (preserves in-flight write data)
-    for (int d = 0; d < NUM_DRIVES; d++) {
-        for (int s = 0; s < NUM_SIDES; s++) {
-            for (int t = 0; t < NUM_TRACKS; t++) {
-                floppy_track_t *trk = &floppy->drives[d].tracks[s][t];
-                // Only the RESIDUE is saved: nibbles the guest wrote that have
-                // not reached the image.  A clean cached track is derived data
-                // -- iwm_track_data re-encodes it from the image on the next
-                // touch, which is exactly the post-restore state -- so saving
-                // it wrote up to ~1.2 MB per drive of reconstructible bytes.
-                // Sectors that completed are already in the image, because the
-                // GCR path now writes them through (iwm_write_through).
-                uint8_t has_data = (trk->data != NULL && trk->modified);
-                system_write_checkpoint_data(checkpoint, &has_data, 1);
-                if (has_data) {
-                    // Its length explicitly: a track's length is its own.
-                    uint32_t size = (uint32_t)trk->size;
-                    system_write_checkpoint_data(checkpoint, &size, sizeof size, "floppy_residue");
-                    system_write_checkpoint_data(checkpoint, trk->data, trk->size);
-                }
-            }
-        }
-    }
-}
-
 // === Object-model class descriptors =========================================
 //
 // `floppy` is the unified IWM/SWIM controller. Both Plus (IWM-only)
 // and SE/30 (SWIM dual-mode) attach a floppy_t at machine init, so
-// the object is always present when cfg->floppy is non-NULL.
+// the object is always present when the floppy object is non-NULL.
 //
 // Drive layout: `floppy.drives[0]` is the internal drive,
 // `floppy.drives[1]` is external. Indexed children are dense (always
@@ -1440,7 +1361,7 @@ static const member_t floppy_members[] = {
 
 // The floppy controller's lifecycle: its block, saved and loaded over it as built.
 static void floppy_class_life_save(void *self, checkpoint_t *cp) {
-    floppy_checkpoint((floppy_t *)self, cp);
+    floppy_save((floppy_t *)self, cp);
 }
 static void floppy_class_life_load(void *self, checkpoint_t *cp) {
     floppy_load((floppy_t *)self, cp);
@@ -1455,37 +1376,91 @@ static const object_life_t floppy_class_life = {
 // One class per controller chip, over the same members: the IWM, the SWIM,
 // and (until their families carry their own controller cells) the drives
 // the SWIM III and New Age boards hang off their I/O chips.
-// Built by the engine (machine_build.h): its drives over the machine's image
-// list (config_images).
+// Built by the engine (machine_build.h): the controller and its drives.
 static void *floppy_build_construct(struct object *self, const void *params, struct config *cfg) {
     (void)self;
     const floppy_params_t *p = params;
-    return floppy_init(p->type, cfg->scheduler, p->n_drives, config_images(cfg));
+    return floppy_init(p->type, cfg->scheduler, p->n_drives);
 }
 static void floppy_build_destroy(void *state, struct config *cfg) {
-    if (cfg->floppy == state)
-        cfg->floppy = NULL;
+    (void)cfg;
     floppy_delete(state);
 }
-static const object_build_ops_t floppy_build = {.construct = floppy_build_construct, .destroy = floppy_build_destroy};
+// What the controller's construct makes: its controller view and its drives
+static void floppy_build_made(const void *params, struct object_emit *e) {
+    (void)params;
+    object_emit_child(e, "controller", &floppy_controller_class, NULL);
+    for (int i = 0; i < NUM_DRIVES; i++)
+        object_emit_entry(e, "drive", i, &floppy_drive_class, NULL);
+}
+// A floppy controller's entry
+static const param_field_t floppy_fields[] = {
+    PARAM_FIELD(floppy_params_t, type, PARAM_INT, "type"),
+    PARAM_FIELD(floppy_params_t, n_drives, PARAM_INT, "n_drives"),
+};
+static const object_build_ops_t floppy_build = {.fields = floppy_fields,
+                                                .n_fields = sizeof floppy_fields / sizeof floppy_fields[0],
+                                                .construct = floppy_build_construct,
+                                                .destroy = floppy_build_destroy,
+                                                .made = floppy_build_made};
 
-#define FLOPPY_CLASS(var, class_name, class_doc)                                                                       \
+// The controller's drives as core asks them (floppy_role_ops_t).
+static int floppy_role_insert(void *self, int drive, image_t *disk) {
+    return floppy_insert(self, drive, disk);
+}
+static bool floppy_role_present(void *self, int drive) {
+    return floppy_is_inserted(self, drive);
+}
+static const floppy_role_ops_t floppy_role_ops = {.insert = floppy_role_insert, .present = floppy_role_present};
+
+// The drives' timers, per controller type (each saved): the SWIM's ISM
+// service, the motor spin-up where the controller times it, the head's step
+// and the speed change.
+static const event_decl_t floppy_iwm_events[] = {
+    {"motor_spinup", true },
+    {"speed_settle", true },
+    {"step_settle",  true },
+    {NULL,           false}
+};
+static const event_decl_t floppy_swim_events[] = {
+    {"ism_service",  true },
+    {"motor_spinup", true },
+    {"speed_settle", true },
+    {"step_settle",  true },
+    {NULL,           false}
+};
+static const event_decl_t floppy_drive_events[] = {
+    {"speed_settle", true },
+    {"step_settle",  true },
+    {NULL,           false}
+};
+#define FLOPPY_CLASS(var, class_name, class_events, class_doc)                                                         \
     static const class_desc_t var = {                                                                                  \
+        .events = class_events,                                                                                        \
         .life = &floppy_class_life,                                                                                    \
         .build = &floppy_build,                                                                                        \
         .params_size = sizeof(floppy_params_t),                                                                        \
         .name = class_name,                                                                                            \
         .role = "floppy_controller",                                                                                   \
+        .role_ops = &floppy_role_ops,                                                                                  \
         .members = floppy_members,                                                                                     \
         .n_members = sizeof(floppy_members) / sizeof(floppy_members[0]),                                               \
         .doc = class_doc,                                                                                              \
     }
-FLOPPY_CLASS(floppy_iwm_class, "iwm", "The IWM floppy controller and its drives");
-FLOPPY_CLASS(floppy_swim_class, "swim", "The SWIM floppy controller (IWM and ISM modes) and its drives");
-FLOPPY_CLASS(floppy_swim3_class, "swim3", "The SWIM III floppy controller cell and its drive");
-FLOPPY_CLASS(floppy_new_age_class, "new_age", "The New Age floppy controller and its drive");
+FLOPPY_CLASS(floppy_iwm_class, "iwm", floppy_iwm_events, "The IWM floppy controller and its drives");
+FLOPPY_CLASS(floppy_swim_class, "swim", floppy_swim_events,
+             "The SWIM floppy controller (IWM and ISM modes) and its drives");
+FLOPPY_CLASS(floppy_swim3_class, "swim3", floppy_drive_events, "The SWIM III floppy controller cell and its drive");
+FLOPPY_CLASS(floppy_new_age_class, "new_age", floppy_drive_events, "The New Age floppy controller and its drive");
 
 // The class of a controller of `type`.
+floppy_t *floppy_from_object(struct object *o) {
+    const class_desc_t *c = o ? object_class(o) : NULL;
+    bool ours =
+        c == &floppy_iwm_class || c == &floppy_swim_class || c == &floppy_swim3_class || c == &floppy_new_age_class;
+    return ours ? (floppy_t *)object_data(o) : NULL;
+}
+
 const class_desc_t *floppy_class_for(int type) {
     switch (type) {
     case FLOPPY_TYPE_IWM:
@@ -1596,10 +1571,32 @@ static floppy_t *floppy_drive_floppy(struct object *self, unsigned *slot_out) {
     return link->floppy;
 }
 
-static DEF_GETTER(floppy_drive_attr_index) {
+static DEF_GETTER(floppy_drive_attr_unit) {
     unsigned slot = 0;
     (void)floppy_drive_floppy(self, &slot);
     return val_int((int)slot);
+}
+
+// The drive's name as the configuration has it ("Internal floppy drive"): a
+// floppy drive is its own bay, so its label and its position are the same.
+static DEF_GETTER(floppy_drive_attr_label) {
+    char path[OBJ_PATH_MAX], label[64], position[112];
+    object_compute_path(self, path, sizeof path);
+    machine_bay_label(path, label, sizeof label, position, sizeof position);
+    return val_str(label);
+}
+static DEF_GETTER(floppy_drive_attr_position) {
+    char path[OBJ_PATH_MAX], label[64], position[112];
+    object_compute_path(self, path, sizeof path);
+    machine_bay_label(path, label, sizeof label, position, sizeof position);
+    return val_str(position);
+}
+
+// What the bay takes.
+static DEF_GETTER(floppy_drive_attr_type) {
+    (void)self;
+    (void)m;
+    return val_str("floppy");
 }
 
 static DEF_GETTER(floppy_drive_attr_present) {
@@ -1635,7 +1632,7 @@ static struct object *floppy_drive_image_lookup(struct object *self, const char 
         return NULL;
     if (slot >= NUM_DRIVES)
         return NULL;
-    return floppy->image_objects[slot];
+    return image_object_in(self);
 }
 
 // The format of the disk in the drive (its image's layout): gcr400, gcr800,
@@ -1731,9 +1728,21 @@ static const arg_decl_t floppy_drive_insert_args[] = {
 
 static const member_t floppy_drive_members[] = {
     {.kind = MK_ATTR,
-     .name = "index",
+     .name = "unit",
      .doc = "Drive number on the controller (0 = internal, 1 = second internal or external)",
-     .attr = {.type = VK_INT, .get = floppy_drive_attr_index, .set = NULL}},
+     .attr = {.type = VK_INT, .get = floppy_drive_attr_unit, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "label",
+     .doc = "The drive's name, as the configuration has it (\"Internal floppy drive\")",
+     .attr = {.type = VK_STRING, .get = floppy_drive_attr_label, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "position",
+     .doc = "Where the drive is: its name (a floppy drive is a bay of its own)",
+     .attr = {.type = VK_STRING, .get = floppy_drive_attr_position, .set = NULL}},
+    {.kind = MK_ATTR,
+     .name = "type",
+     .doc = "What the bay takes: \"floppy\"",
+     .attr = {.type = VK_STRING, .get = floppy_drive_attr_type, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "present",
      .doc = "True when a disk image is inserted in this drive",
@@ -1774,7 +1783,19 @@ static const member_t floppy_drive_members[] = {
      .method = {.args = floppy_drive_insert_args, .nargs = 2, .result = VK_BOOL, .fn = floppy_drive_method_insert}},
 };
 
+// A drive's lifecycle: its own block (floppy_drive_save)
+static void floppy_drive_life_save(void *self, checkpoint_t *cp) {
+    floppy_drive_link_t *link = self;
+    floppy_drive_save(link->floppy, link->slot, cp);
+}
+static void floppy_drive_life_load(void *self, checkpoint_t *cp) {
+    floppy_drive_link_t *link = self;
+    floppy_drive_load(link->floppy, link->slot, cp);
+}
+static const object_life_t floppy_drive_life = {.save = floppy_drive_life_save, .load = floppy_drive_life_load};
+
 static const class_desc_t floppy_drive_class = {
+    .life = &floppy_drive_life,
     .name = "floppy_drive",
     .role = "floppy_drive",
     .members = floppy_drive_members,
@@ -1807,9 +1828,4 @@ static const class_desc_t floppy_drives_collection_class = {
 // The node in the machine's tree (see the header).
 struct object *floppy_object(floppy_t *self) {
     return self ? self->object : NULL;
-}
-
-// The controller's register view (see the header).
-struct object *floppy_controller_object(floppy_t *floppy) {
-    return floppy ? floppy->controller_object : NULL;
 }

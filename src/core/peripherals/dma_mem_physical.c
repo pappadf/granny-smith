@@ -17,20 +17,20 @@
 static uint32_t phys_read(void *ctx, uint32_t phys, unsigned width) {
     (void)ctx;
     if (width == 1)
-        return mmu_read_physical_uint8(g_mmu, phys);
+        return memory_phys_read8(phys);
     if (width == 2)
-        return mmu_read_physical_uint16(g_mmu, phys);
-    return mmu_read_physical_uint32(g_mmu, phys);
+        return memory_phys_read16(phys);
+    return memory_phys_read32(phys);
 }
 
 static void phys_write(void *ctx, uint32_t phys, uint32_t value, unsigned width) {
     (void)ctx;
     if (width == 1)
-        mmu_write_physical_uint8(g_mmu, phys, (uint8_t)value);
+        memory_phys_write8(phys, (uint8_t)value);
     else if (width == 2)
-        mmu_write_physical_uint16(g_mmu, phys, (uint16_t)value);
+        memory_phys_write16(phys, (uint16_t)value);
     else
-        mmu_write_physical_uint32(g_mmu, phys, value);
+        memory_phys_write32(phys, value);
 }
 
 const dma_mem_port_t dma_mem_port_physical = {

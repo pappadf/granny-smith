@@ -17,7 +17,9 @@ local _ = machine.floppy.drive
 -- Drive 0: populated by --fd0=. After 50K cycles the head is at
 -- track 0, side 0, motor still spinning up. The inserted medium is a
 -- first-class node now (drive[N].image); its delta stem is image.delta.
-assert(machine.floppy.drive[0].index == 0)
+assert(machine.floppy.drive[0].unit == 0)
+assert(machine.floppy.drive[0].type == "floppy")
+assert(machine.floppy.drive[0].label == "Internal floppy drive", F"drive 0 is '${machine.floppy.drive[0].label}'")
 assert(machine.floppy.drive[0].present == true)
 assert(machine.floppy.drive[0].track == 0)
 assert(machine.floppy.drive[0].side == 0)
@@ -35,7 +37,7 @@ assert(machine.floppy.drive[0].image.writable, "inserted writable by default")
 assert(gs.contains(machine.floppy.drive[0].image.source, "System_6_0_8.dsk"))
 
 -- Drive 1: empty — the image node is absent (no medium loaded).
-assert(machine.floppy.drive[1].index == 1)
+assert(machine.floppy.drive[1].unit == 1)
 assert(machine.floppy.drive[1].present == false)
 assert(machine.floppy.drive[1].format == "")
 assert(gs.try(function() return machine.floppy.drive[1].image.kind end, "none") == "none", "an empty drive has an image node")

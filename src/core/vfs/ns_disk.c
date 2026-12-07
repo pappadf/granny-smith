@@ -762,21 +762,3 @@ static ns_t *open_disk(source_t *src) {
 const char *ns_disk_kind(ns_t *ns) {
     return (ns && ns->ops == &disk_ops) ? ((disk_ns_t *)ns->ctx)->kind : NULL;
 }
-
-ns_t *ns_open_hfs(source_t *src) {
-    ns_t *ns = ns_open_disk(src);
-    if (ns && strcmp(ns_disk_kind(ns), "HFS") != 0) {
-        ns_close(ns);
-        return NULL;
-    }
-    return ns;
-}
-
-ns_t *ns_open_ufs(source_t *src) {
-    ns_t *ns = ns_open_disk(src);
-    if (ns && strcmp(ns_disk_kind(ns), "UFS") != 0) {
-        ns_close(ns);
-        return NULL;
-    }
-    return ns;
-}

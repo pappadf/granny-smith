@@ -18,9 +18,13 @@
 #include "pdm.h"
 #include "regfile.h"
 
+#include "consistency.h"
+#include "floppy.h"
 #include "irq_controller.h"
 #include "log.h"
 #include "machine.h"
+#include "machine_build.h"
+#include "machine_checkpoint.h"
 #include "object.h"
 #include "object_order.h"
 #include "ppc.h"
@@ -28,8 +32,10 @@
 #include "scheduler.h"
 #include "scsi.h"
 #include "scsi_53c96.h"
+#include "sound_surface.h"
 #include "via.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CATEGORY_NAME("amic");
@@ -58,9 +64,9 @@ LOG_USE_CATEGORY_NAME("amic");
 #define DMA_FROZEN 0x20u
 #define DMA_IF     0x80u
 
-static void pdm_scsi_pump_arm(config_t *cfg); // SCSI DMA service loop (below)
-static void pdm_scc_tx_arm(config_t *cfg, int idx); // SCC transmit engine (below)
-static void pdm_scc_rx_arm(config_t *cfg, int idx); // SCC receive engine (below)
+static void pdm_scsi_pump_arm(pdm_amic_t *a); // SCSI DMA service loop (below)
+static void pdm_scc_tx_arm(pdm_amic_t *a, int idx); // SCC transmit engine (below)
+static void pdm_scc_rx_arm(pdm_amic_t *a, int idx); // SCC receive engine (below)
 static void pdm_scc_rx_a_event(void *source, uint64_t data);
 static void pdm_scc_rx_b_event(void *source, uint64_t data);
 
@@ -73,14 +79,13 @@ static void pdm_scc_rx_b_event(void *source, uint64_t data);
 // SCSI DRQ bits (0 = Curio, 2 = 53CF96) read the chips' DREQ outputs LIVE
 // — the SCSI Manager's Ck4DREQ polls them, never latches or enables them.
 // An inspection (`peek`) computes the same value without caching the levels.
-static uint8_t via2_dev_ifr(config_t *cfg, bool peek) {
-    pdm_state_t *st = pdm_st(cfg);
-    pdm_via2_t *v2 = &st->amic.via2;
+static uint8_t via2_dev_ifr(pdm_amic_t *a, bool peek) {
+    pdm_via2_t *v2 = &a->via2;
     // Slot flags: register reads active-low; internal any-slot aggregate
     // works on the asserted (low) bits -- the board's slot lines (the 9150's
     // FAT AMIC adds slot $A's at bit 1, "SLT4") and the bit-6 VBL -- gated
     // by the slot IER, whose writable mask ($78) is the only enable.
-    uint8_t slot_asserted = (uint8_t)(~v2->slot_ifr & (pdm_slot_irq_bits(cfg) | 0x40u));
+    uint8_t slot_asserted = (uint8_t)(~v2->slot_ifr & (a->slot_irq_bits | 0x40u));
     uint8_t levels = v2->dev_levels;
     if (slot_asserted & v2->slot_ier)
         levels |= 0x02u; // ANY SLOT
@@ -89,9 +94,9 @@ static uint8_t via2_dev_ifr(config_t *cfg, bool peek) {
     if (!peek)
         v2->dev_levels = levels;
     uint8_t ifr = levels & 0x7Fu;
-    if (st->scsi96[0] && scsi_53c96_dreq(st->scsi96[0]))
+    if (a->scsi96[0] && scsi_53c96_dreq(a->scsi96[0]))
         ifr |= 0x01u; // SCSI-A DRQ
-    if (st->scsi96[1] && scsi_53c96_dreq(st->scsi96[1]))
+    if (a->scsi96[1] && scsi_53c96_dreq(a->scsi96[1]))
         ifr |= 0x04u; // SCSI-B DRQ
     if (ifr & v2->dev_ier & 0x7Fu)
         ifr |= 0x80u;
@@ -101,26 +106,26 @@ static uint8_t via2_dev_ifr(config_t *cfg, bool peek) {
 // 53C9x INT pin levels (level-sensitive: the HAL declares the interrupt
 // LEVEL and clears it only by reading the chip's Interrupt register, which
 // drops the pin; writes of the "clear" values to the IFR are no-ops).
-void pdm_amic_set_scsi_irq(config_t *cfg, int chip, bool level) {
-    pdm_via2_t *v2 = &pdm_st(cfg)->amic.via2;
+static void pdm_amic_set_scsi_irq(pdm_amic_t *a, int chip, bool level) {
+    pdm_via2_t *v2 = &a->via2;
     uint8_t bit = chip ? 0x40u : 0x08u;
     if (level)
         v2->dev_levels |= bit;
     else
         v2->dev_levels &= (uint8_t)~bit;
-    pdm_amic_recompute(cfg);
+    pdm_amic_recompute(a);
 }
 
 // SWIM3's own IRQ pin (SwimIntReq*): pseudo-VIA2 device bit 5, dispatched
 // at 68k level 2.  Level-sensitive like the 53C9x INT lines — the chip
 // drops it when the driver reads (and clears) its Interrupt register.
-void pdm_amic_set_fdc_irq(config_t *cfg, bool level) {
-    pdm_via2_t *v2 = &pdm_st(cfg)->amic.via2;
+void pdm_amic_set_fdc_irq(pdm_amic_t *a, bool level) {
+    pdm_via2_t *v2 = &a->via2;
     if (level)
         v2->dev_levels |= 0x20u;
     else
         v2->dev_levels &= (uint8_t)~0x20u;
-    pdm_amic_recompute(cfg);
+    pdm_amic_recompute(a);
 }
 
 // NuBus slot /NMRQ levels.  Each connector's line runs from the slot to an
@@ -128,25 +133,42 @@ void pdm_amic_set_fdc_irq(config_t *cfg, bool level) {
 // ACTIVE LOW: slot $B is bit 2 ... slot $E bit 5, so an asserted line CLEARS
 // its bit.  Level-sensitive — the card drops /NMRQ when its handler has
 // serviced it; nothing here is write-1-to-clear.
-void pdm_amic_set_slot_irq(config_t *cfg, int slot, bool level) {
-    pdm_via2_t *v2 = &pdm_st(cfg)->amic.via2;
+void pdm_amic_set_slot_irq(pdm_amic_t *a, int slot, bool level) {
+    pdm_via2_t *v2 = &a->via2;
     uint8_t bit = (uint8_t)(1u << (slot - 9));
     if (level)
         v2->slot_ifr &= (uint8_t)~bit;
     else
         v2->slot_ifr |= bit;
-    pdm_amic_recompute(cfg);
+    pdm_amic_recompute(a);
 }
 
-void pdm_amic_set_source(config_t *cfg, int bit, bool level) {
-    pdm_state_t *st = pdm_st(cfg);
-    uint8_t old = st->icr_sources;
+static void pdm_amic_set_source(pdm_amic_t *a, int bit, bool level) {
+    uint8_t old = a->icr_sources;
     if (level)
-        st->icr_sources |= (uint8_t)(1u << bit);
+        a->icr_sources |= (uint8_t)(1u << bit);
     else
-        st->icr_sources &= (uint8_t) ~(1u << bit);
-    if (st->icr_sources != old)
-        pdm_amic_recompute(cfg);
+        a->icr_sources &= (uint8_t) ~(1u << bit);
+    if (a->icr_sources != old)
+        pdm_amic_recompute(a);
+}
+
+// The interrupt lines into the AMIC (their receivers' context the AMIC):
+// VIA1's aggregate IRQ → ICR bit 0; the SCC chip INT (one line for both
+// channels; channel discrimination is the guest's job via RR2B/RR3) → ICR
+// bit 2, 68k level 4; the 53C9x INT pins → the pseudo-VIA2 device bank
+// (level-sensitive).
+void pdm_amic_via1_irq(void *amic, bool active) {
+    pdm_amic_set_source(amic, PDM_ICR_VIA1, active);
+}
+void pdm_amic_scc_irq(void *amic, bool active) {
+    pdm_amic_set_source(amic, PDM_ICR_SCC, active);
+}
+static void pdm_amic_scsi0_irq(void *amic, bool active) {
+    pdm_amic_set_scsi_irq(amic, 0, active);
+}
+static void pdm_amic_scsi1_irq(void *amic, bool active) {
+    pdm_amic_set_scsi_irq(amic, 1, active);
 }
 
 // The combinational DMA-channel half of the flags mirror ($50F2A008):
@@ -175,32 +197,39 @@ static uint8_t dma_irq_summary(pdm_amic_t *a) {
 //     redelivers the stale level forever (the 68k dispatcher's "no
 //     source" jump-table entry exists precisely for these change
 //     interrupts).
-void pdm_amic_recompute(config_t *cfg) {
-    pdm_state_t *st = pdm_st(cfg);
-    pdm_amic_t *a = &st->amic;
-
+void pdm_amic_recompute(pdm_amic_t *a) {
     // Fold the pseudo-VIA2 aggregate into the source picture first
-    uint8_t dev = via2_dev_ifr(cfg, false);
+    uint8_t dev = via2_dev_ifr(a, false);
     if (dev & 0x80u)
-        st->icr_sources |= 1u << PDM_ICR_VIA2;
+        a->icr_sources |= 1u << PDM_ICR_VIA2;
     else
-        st->icr_sources &= (uint8_t) ~(1u << PDM_ICR_VIA2);
+        a->icr_sources &= (uint8_t) ~(1u << PDM_ICR_VIA2);
 
     // ...and the DMA source: the per-engine flag registers, gated by their
     // own enables, summarize combinationally through the $50F2A008/$0A
     // mirror bytes into one ICR source (handlers ack in the engine
     // registers; the mirrors are never written).
     if (dma_irq_summary(a) | pdm_awacs_irq_summary(a))
-        st->icr_sources |= 1u << PDM_ICR_DMA;
+        a->icr_sources |= 1u << PDM_ICR_DMA;
     else
-        st->icr_sources &= (uint8_t) ~(1u << PDM_ICR_DMA);
+        a->icr_sources &= (uint8_t) ~(1u << PDM_ICR_DMA);
 
-    uint8_t changed = st->icr_sources ^ a->icr_seen;
-    a->icr_seen = st->icr_sources;
+    uint8_t changed = a->icr_sources ^ a->icr_seen;
+    a->icr_seen = a->icr_sources;
     if (changed)
         a->icr_latch = 1;
-    if (cfg->ppc)
-        ppc_set_ext_irq(cfg->ppc, a->icr_mode ? a->icr_latch != 0 : st->icr_sources != 0);
+    ppc_set_ext_irq(a->cpu, a->icr_mode ? a->icr_latch != 0 : a->icr_sources != 0);
+}
+
+// The consistency pass's invariant: the CPU's latched external-interrupt
+// level is the one the AMIC's saved sources and latch drive.
+static bool pdm_amic_irq_consistent(void *ctx, char *why, size_t n) {
+    const pdm_amic_t *a = ctx;
+    bool want = a->icr_mode ? a->icr_latch != 0 : a->icr_sources != 0;
+    if (ppc_ext_irq(a->cpu) == want)
+        return true;
+    snprintf(why, n, "the AMIC drives %d, the CPU's input is %d", want, !want);
+    return false;
 }
 
 // ============================================================
@@ -216,14 +245,14 @@ void pdm_amic_recompute(config_t *cfg) {
 // five bits alias to the compact offsets).  Without the mirror the
 // dispatcher reads zeros, computes "no source", and never services the
 // asserted SCSI level — an interrupt storm that starves the whole 68k.
-static uint8_t via2_read(config_t *cfg, uint32_t off, bool peek) {
-    pdm_via2_t *v2 = &pdm_st(cfg)->amic.via2;
+static uint8_t via2_read(pdm_amic_t *a, uint32_t off, bool peek) {
+    pdm_via2_t *v2 = &a->via2;
     off &= 0x1Fu;
     switch (off) {
     case 0x02:
         return v2->slot_ifr; // active-low levels, unused bits high
     case 0x03:
-        return via2_dev_ifr(cfg, peek);
+        return via2_dev_ifr(a, peek);
     case 0x12:
         return v2->slot_ier;
     case 0x13:
@@ -233,8 +262,8 @@ static uint8_t via2_read(config_t *cfg, uint32_t off, bool peek) {
     }
 }
 
-static void via2_write(config_t *cfg, uint32_t off, uint8_t value) {
-    pdm_via2_t *v2 = &pdm_st(cfg)->amic.via2;
+static void via2_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
+    pdm_via2_t *v2 = &a->via2;
     off &= 0x1Fu; // low-five-bit partial decode (see via2_read)
     switch (off) {
     case 0x02:
@@ -260,7 +289,7 @@ static void via2_write(config_t *cfg, uint32_t off, uint8_t value) {
             v2->misc[off] = value;
         break;
     }
-    pdm_amic_recompute(cfg);
+    pdm_amic_recompute(a);
 }
 
 // ============================================================
@@ -270,7 +299,7 @@ static void via2_write(config_t *cfg, uint32_t off, uint8_t value) {
 // Channel-control write with the common bit vocabulary: RST self-clears
 // and stops the channel (SCSI keeps DIR and the bus-speed field), IF is
 // write-1-to-clear, the rest stores.
-static void dma_ctrl_write(config_t *cfg, pdm_dma_ch_t *ch, uint8_t value, uint8_t keep_on_rst) {
+static void dma_ctrl_write(pdm_amic_t *a, pdm_dma_ch_t *ch, uint8_t value, uint8_t keep_on_rst) {
     if (value & DMA_RST) {
         ch->ctrl &= keep_on_rst;
         ch->count = 0;
@@ -278,7 +307,7 @@ static void dma_ctrl_write(config_t *cfg, pdm_dma_ch_t *ch, uint8_t value, uint8
         uint8_t w = value & (uint8_t) ~(DMA_RST | DMA_IF);
         ch->ctrl = (uint8_t)((ch->ctrl & DMA_IF & ~(value & DMA_IF)) | w);
     }
-    pdm_amic_recompute(cfg);
+    pdm_amic_recompute(a);
 }
 
 // The DMA window's physical base ($50F31000-01; the low two bytes are
@@ -290,8 +319,7 @@ static uint32_t dma_window_base(pdm_amic_t *a) {
 
 // Byte lane helpers for the 32-bit address registers (MSB at +0)
 
-static uint8_t dma_read(config_t *cfg, uint32_t off) {
-    pdm_amic_t *a = &pdm_st(cfg)->amic;
+static uint8_t dma_read(pdm_amic_t *a, uint32_t off) {
     switch (off) {
     case 0x0000:
     case 0x0001:
@@ -379,8 +407,7 @@ static uint8_t dma_read(config_t *cfg, uint32_t off) {
     }
 }
 
-static void dma_write(config_t *cfg, uint32_t off, uint8_t value) {
-    pdm_amic_t *a = &pdm_st(cfg)->amic;
+static void dma_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
     switch (off) {
     case 0x0000:
     case 0x0001:
@@ -389,7 +416,7 @@ static void dma_write(config_t *cfg, uint32_t off, uint8_t value) {
         a->dma_base[off] = value;
         return;
     case 0x0C20:
-        dma_ctrl_write(cfg, &a->enet_tx, value, 0);
+        dma_ctrl_write(a, &a->enet_tx, value, 0);
         return;
     case 0x1000:
     case 0x1001:
@@ -412,7 +439,7 @@ static void dma_write(config_t *cfg, uint32_t off, uint8_t value) {
             LOG(4, "scsi dma A ctrl=$%02X addr=$%08X", value, a->scsi[0].addr);
             a->scsi[0].ctrl = value & (uint8_t) ~(DMA_RST | 0x10u); // FLUSH self-clears
             if (value & DMA_RUN)
-                pdm_scsi_pump_arm(cfg);
+                pdm_scsi_pump_arm(a);
         }
         return;
     case 0x1009:
@@ -421,11 +448,11 @@ static void dma_write(config_t *cfg, uint32_t off, uint8_t value) {
         } else {
             a->scsi[1].ctrl = value & (uint8_t) ~(DMA_RST | 0x10u);
             if (value & DMA_RUN)
-                pdm_scsi_pump_arm(cfg);
+                pdm_scsi_pump_arm(a);
         }
         return;
     case 0x1028:
-        dma_ctrl_write(cfg, &a->enet_rx, value, 0);
+        dma_ctrl_write(a, &a->enet_rx, value, 0);
         return;
     case 0x1030:
         a->enet_rx_head = value;
@@ -466,7 +493,7 @@ static void dma_write(config_t *cfg, uint32_t off, uint8_t value) {
         // the ROM programs a non-zero window base ($05780000 at HWInit).
         if (value & DMA_RST)
             a->floppy.addr = dma_window_base(a) + 0x15000u;
-        dma_ctrl_write(cfg, &a->floppy, value, 0);
+        dma_ctrl_write(a, &a->floppy, value, 0);
         LOG(4, "floppy dma ctrl=$%02X addr=$%08X count=%u", a->floppy.ctrl, a->floppy.addr, a->floppy.count);
         return;
     case 0x1100:
@@ -494,7 +521,7 @@ static void dma_write(config_t *cfg, uint32_t off, uint8_t value) {
             else if (r == 8) {
                 if (value & DMA_RST)
                     ch->xfer_off = 0; // RST rewinds the channel to its ring start
-                dma_ctrl_write(cfg, ch, value, 0x70u); // keep RELOAD/FROZEN/PAUSE
+                dma_ctrl_write(a, ch, value, 0x70u); // keep RELOAD/FROZEN/PAUSE
                 // PAUSE freezes the engine between quanta; nothing is ever in
                 // flight mid-slot here, so FROZEN mirrors it immediately (the
                 // pause protocol is "set PAUSE, poll until FROZEN reads 1").
@@ -504,9 +531,9 @@ static void dma_write(config_t *cfg, uint32_t off, uint8_t value) {
                     ch->ctrl &= (uint8_t)~DMA_FROZEN;
                 int idx = (int)((off - 0x1080u) >> 4);
                 if (idx == 0 || idx == 2)
-                    pdm_scc_tx_arm(cfg, idx);
+                    pdm_scc_tx_arm(a, idx);
                 else
-                    pdm_scc_rx_arm(cfg, idx);
+                    pdm_scc_rx_arm(a, idx);
             }
         }
         return;
@@ -539,8 +566,8 @@ static uint8_t *dma_host_ptr(uint32_t phys, bool write) {
     return host ? host + (phys & ((1u << MEM_PAGE_SHIFT) - 1u)) : NULL;
 }
 
-static uint8_t pdm_scsi_io_read(config_t *cfg, int chip, uint32_t off, bool peek) {
-    scsi_53c96_t *c = pdm_st(cfg)->scsi96[chip];
+static uint8_t pdm_scsi_io_read(pdm_amic_t *a, int chip, uint32_t off, bool peek) {
+    scsi_53c96_t *c = a->scsi96[chip];
     if (!c) {
         LOG(2, "read of absent SCSI chip %d at +$%03X", chip, off);
         return 0;
@@ -553,15 +580,15 @@ static uint8_t pdm_scsi_io_read(config_t *cfg, int chip, uint32_t off, bool peek
     return 0;
 }
 
-static void pdm_scsi_io_write(config_t *cfg, int chip, uint32_t off, uint8_t value) {
-    scsi_53c96_t *c = pdm_st(cfg)->scsi96[chip];
+static void pdm_scsi_io_write(pdm_amic_t *a, int chip, uint32_t off, uint8_t value) {
+    scsi_53c96_t *c = a->scsi96[chip];
     if (!c) {
         LOG(2, "write of absent SCSI chip %d at +$%03X = $%02X", chip, off, value);
         return;
     }
     if (off < 0x100u) {
         scsi_53c96_write(c, (off & 0xFFu) >> 4, value);
-        pdm_amic_recompute(cfg); // INT/DREQ levels may have moved
+        pdm_amic_recompute(a); // INT/DREQ levels may have moved
         return;
     }
     if (off < 0x200u) {
@@ -573,20 +600,18 @@ static void pdm_scsi_io_write(config_t *cfg, int chip, uint32_t off, uint8_t val
 
 // Only move bytes while the bus is in an information-transfer phase the
 // chip's DMA command covers — mirrors the AV pump's gate.
-static bool pdm_scsi_data_phase(config_t *cfg) {
-    int ph = scsi_get_bus_phase(cfg->scsi);
+static bool pdm_scsi_data_phase(pdm_amic_t *a) {
+    int ph = scsi_get_bus_phase(a->scsi_bus);
     return ph == scsi_data_in || ph == scsi_data_out || ph == scsi_command;
 }
 
 static void pdm_scsi_pump_event(void *source, uint64_t data) {
     (void)data;
-    config_t *cfg = (config_t *)source;
-    pdm_state_t *st = pdm_st(cfg);
-    pdm_amic_t *a = &st->amic;
+    pdm_amic_t *a = source;
     bool any_running = false;
     for (int chip = 0; chip < 2; chip++) {
         pdm_dma_ch_t *ch = &a->scsi[chip];
-        scsi_53c96_t *c96 = st->scsi96[chip];
+        scsi_53c96_t *c96 = a->scsi96[chip];
         if (!c96 || !(ch->ctrl & DMA_RUN))
             continue;
         any_running = true;
@@ -594,7 +619,7 @@ static void pdm_scsi_pump_event(void *source, uint64_t data) {
             continue; // no bus behind the 8100 fast chip: DREQ never asserts
         bool mem_to_scsi = (ch->ctrl & 0x40u) != 0; // DIR
         int moved = 0;
-        while (moved < PDM_SCSI_PUMP_MAX && pdm_scsi_data_phase(cfg) && scsi_53c96_dreq(c96)) {
+        while (moved < PDM_SCSI_PUMP_MAX && pdm_scsi_data_phase(a) && scsi_53c96_dreq(c96)) {
             uint8_t *host = dma_host_ptr(ch->addr, !mem_to_scsi);
             if (!host)
                 break; // window points outside RAM (or at ROM): drop the request
@@ -612,22 +637,22 @@ static void pdm_scsi_pump_event(void *source, uint64_t data) {
         // put it there — Drive Setup 2.0d5c2 hanging at "Setting drive
         // options..." on a 16-byte MODE SENSE the drive answered with 12 — is
         // recorded with it.
-        scsi_53c96_dma_end_if_short(c96, moved, mem_to_scsi, pdm_scsi_data_phase(cfg));
+        scsi_53c96_dma_end_if_short(c96, moved, mem_to_scsi, pdm_scsi_data_phase(a));
         if (moved) {
             LOG(4, "pump chip%d moved %d, addr now $%08X dreq=%d phase=%d", chip, moved, ch->addr, scsi_53c96_dreq(c96),
-                scsi_get_bus_phase(cfg->scsi));
-            pdm_amic_recompute(cfg);
+                scsi_get_bus_phase(a->scsi_bus));
+            pdm_amic_recompute(a);
         }
     }
     if (any_running)
-        scheduler_new_cpu_event(cfg->scheduler, pdm_scsi_pump_event, cfg, 0, 0, (uint64_t)PDM_SCSI_PUMP_NS);
+        scheduler_new_cpu_event(a->sched, a->ev_scsi_pump, 0, 0, (uint64_t)PDM_SCSI_PUMP_NS);
 }
 
 // Arm the pump when a SCSI channel starts running (ctrl-write hook; the
 // event keeps itself alive while any channel has RUN set).
-static void pdm_scsi_pump_arm(config_t *cfg) {
-    remove_event(cfg->scheduler, pdm_scsi_pump_event, cfg);
-    scheduler_new_cpu_event(cfg->scheduler, pdm_scsi_pump_event, cfg, 0, 0, (uint64_t)PDM_SCSI_PUMP_NS);
+static void pdm_scsi_pump_arm(pdm_amic_t *a) {
+    remove_event(a->sched, a->ev_scsi_pump);
+    scheduler_new_cpu_event(a->sched, a->ev_scsi_pump, 0, 0, (uint64_t)PDM_SCSI_PUMP_NS);
 }
 
 // ============================================================
@@ -658,8 +683,7 @@ static const uint32_t pdm_scc_ring[4] = {0x24000u, 0x22000u, 0x20000u, 0x26000u}
 
 // Deliver a completed transmit: feed `count` ring bytes to the ESCC, flush
 // the SDLC frame (Tx underrun/EOM), and set IF at terminal count.
-static void pdm_scc_tx_complete(config_t *cfg, int idx) {
-    pdm_amic_t *a = &pdm_st(cfg)->amic;
+static void pdm_scc_tx_complete(pdm_amic_t *a, int idx) {
     pdm_dma_ch_t *ch = &a->scc[idx];
     if (!(ch->ctrl & DMA_RUN) || (ch->ctrl & DMA_IF))
         return; // stopped (or already complete) since the event was armed
@@ -667,36 +691,36 @@ static void pdm_scc_tx_complete(config_t *cfg, int idx) {
     uint16_t n = ch->count;
     for (uint16_t i = 0; i < n; i++) {
         uint8_t *host = dma_host_ptr(ring + ((ch->addr + ch->xfer_off + i) & 0x1FFFu), false);
-        scc_reg_write(cfg->scc, idx == 0 ? 0u : 1u, true, host ? *host : 0xFFu); // aData / bData
+        scc_reg_write(a->core.scc, idx == 0 ? 0u : 1u, true, host ? *host : 0xFFu); // aData / bData
     }
-    scc_dma_tx_complete(cfg->scc, idx == 0 ? 0u : 1u);
+    scc_dma_tx_complete(a->core.scc, idx == 0 ? 0u : 1u);
     ch->xfer_off = (uint16_t)((ch->xfer_off + n) & 0x1FFFu); // live ring pointer advances
     ch->count = 0;
     ch->ctrl |= DMA_IF; // terminal count
     LOG(3, "scc tx dma ch%d delivered %u bytes", idx, n);
-    pdm_amic_recompute(cfg);
+    pdm_amic_recompute(a);
 }
 
 // Per-channel event trampolines (distinct callbacks so each channel owns
 // its own scheduler event identity).
 static void pdm_scc_tx_a_event(void *source, uint64_t data) {
     (void)data;
-    pdm_scc_tx_complete((config_t *)source, 0);
+    pdm_scc_tx_complete(source, 0);
 }
 
 static void pdm_scc_tx_b_event(void *source, uint64_t data) {
     (void)data;
-    pdm_scc_tx_complete((config_t *)source, 2);
+    pdm_scc_tx_complete(source, 2);
 }
 
 // Ctrl-write hook: (re)arm a starting transmit's completion event, or
 // cancel it when the channel is stopped or reset.
-static void pdm_scc_tx_arm(config_t *cfg, int idx) {
-    pdm_dma_ch_t *ch = &pdm_st(cfg)->amic.scc[idx];
-    event_callback_t fn = (idx == 0) ? pdm_scc_tx_a_event : pdm_scc_tx_b_event;
-    remove_event(cfg->scheduler, fn, cfg);
+static void pdm_scc_tx_arm(pdm_amic_t *a, int idx) {
+    pdm_dma_ch_t *ch = &a->scc[idx];
+    sched_event_t ev = (idx == 0) ? a->ev_scc_tx_a : a->ev_scc_tx_b;
+    remove_event(a->sched, ev);
     if ((ch->ctrl & DMA_RUN) && !(ch->ctrl & (DMA_IF | DMA_PAUSE)) && ch->count > 0)
-        scheduler_new_cpu_event(cfg->scheduler, fn, cfg, 0, 0, (uint64_t)(ch->count * PDM_SCC_TX_BYTE_NS));
+        scheduler_new_cpu_event(a->sched, ev, 0, 0, (uint64_t)(ch->count * PDM_SCC_TX_BYTE_NS));
 }
 
 // Receive channels (register blocks $1090 / $10B0).  The PDM-era .MPP LAP
@@ -712,8 +736,7 @@ static void pdm_scc_tx_arm(config_t *cfg, int idx) {
 // wire time.
 #define PDM_SCC_RX_READY_NS 10000.0
 
-static void pdm_scc_rx_complete(config_t *cfg, int idx) {
-    pdm_amic_t *a = &pdm_st(cfg)->amic;
+static void pdm_scc_rx_complete(pdm_amic_t *a, int idx) {
     pdm_dma_ch_t *ch = &a->scc[idx];
     if (!(ch->ctrl & DMA_RUN) || (ch->ctrl & DMA_IF))
         return; // stopped (or already complete) since the event was armed
@@ -722,7 +745,7 @@ static void pdm_scc_rx_complete(config_t *cfg, int idx) {
     unsigned moved = 0;
     while (ch->count) {
         uint8_t byte;
-        if (scc_dma_rx(cfg->scc, scc_ch, &byte, 1) == 0)
+        if (scc_dma_rx(a->core.scc, scc_ch, &byte, 1) == 0)
             break; // FIFO empty: the rest has not arrived yet
         uint32_t phys = ring + ((ch->addr + ch->xfer_off) & 0x1FFFu);
         uint8_t *host = dma_host_ptr(phys, true);
@@ -737,22 +760,22 @@ static void pdm_scc_rx_complete(config_t *cfg, int idx) {
     if (ch->count == 0) {
         ch->ctrl |= DMA_IF; // terminal count
         LOG(3, "scc rx dma ch%d delivered %u bytes", idx, moved);
-        pdm_amic_recompute(cfg);
+        pdm_amic_recompute(a);
     } else {
         // Short of the count: look again once more bytes can have arrived.
-        event_callback_t fn = (idx == 1) ? pdm_scc_rx_a_event : pdm_scc_rx_b_event;
-        scheduler_new_cpu_event(cfg->scheduler, fn, cfg, 0, 0, (uint64_t)PDM_SCC_RX_POLL_NS);
+        sched_event_t ev = (idx == 1) ? a->ev_scc_rx_a : a->ev_scc_rx_b;
+        scheduler_new_cpu_event(a->sched, ev, 0, 0, (uint64_t)PDM_SCC_RX_POLL_NS);
     }
 }
 
 static void pdm_scc_rx_a_event(void *source, uint64_t data) {
     (void)data;
-    pdm_scc_rx_complete((config_t *)source, 1);
+    pdm_scc_rx_complete(source, 1);
 }
 
 static void pdm_scc_rx_b_event(void *source, uint64_t data) {
     (void)data;
-    pdm_scc_rx_complete((config_t *)source, 3);
+    pdm_scc_rx_complete(source, 3);
 }
 
 // Ctrl-write hook for the receive channels: (re)arm on RUN, cancel on stop.
@@ -766,16 +789,16 @@ static void pdm_scc_rx_b_event(void *source, uint64_t data) {
 // its `CheckDMA` loop at IPL 1, so every one of those stalls is 20 ms with
 // VIA1 interrupt service starved: Ticks stop, and an autopoll packet landing
 // in the blackout desynchronizes the Cuda byte stream (#124).
-static void pdm_scc_rx_arm(config_t *cfg, int idx) {
-    pdm_dma_ch_t *ch = &pdm_st(cfg)->amic.scc[idx];
-    event_callback_t fn = (idx == 1) ? pdm_scc_rx_a_event : pdm_scc_rx_b_event;
-    remove_event(cfg->scheduler, fn, cfg);
+static void pdm_scc_rx_arm(pdm_amic_t *a, int idx) {
+    pdm_dma_ch_t *ch = &a->scc[idx];
+    sched_event_t ev = (idx == 1) ? a->ev_scc_rx_a : a->ev_scc_rx_b;
+    remove_event(a->sched, ev);
     if ((ch->ctrl & DMA_RUN) && !(ch->ctrl & (DMA_IF | DMA_PAUSE)) && ch->count > 0) {
-        unsigned have = scc_channel_rx_pending(cfg->scc, (idx == 1) ? 0u : 1u);
+        unsigned have = scc_channel_rx_pending(a->core.scc, (idx == 1) ? 0u : 1u);
         uint32_t missing = (ch->count > have) ? (uint32_t)(ch->count - have) : 0u;
         double ns = missing ? missing * PDM_SCC_TX_BYTE_NS : PDM_SCC_RX_READY_NS;
         LOG(4, "scc rx dma ch%d arm cnt=%u in fifo=%u, due in %.0f ns", idx, ch->count, have, ns);
-        scheduler_new_cpu_event(cfg->scheduler, fn, cfg, 0, 0, (uint64_t)ns);
+        scheduler_new_cpu_event(a->sched, ev, 0, 0, (uint64_t)ns);
     }
 }
 
@@ -797,40 +820,36 @@ static void pdm_scc_rx_arm(config_t *cfg, int idx) {
 // One step of the channel address + count after a byte has moved.  When
 // the count reaches zero the channel stops and raises DMAIF, which is how
 // raw/copy-protect reads terminate.
-static void fd_dma_advance(config_t *cfg, pdm_dma_ch_t *ch) {
+static void fd_dma_advance(pdm_amic_t *a, pdm_dma_ch_t *ch) {
     ch->addr = (ch->addr & 0xFFFF0000u) | ((ch->addr + 1u) & 0xFFFFu);
     if (ch->count > 0 && --ch->count == 0) {
         ch->ctrl = (uint8_t)((ch->ctrl & ~DMA_RUN) | DMA_IF);
         LOG(4, "floppy dma terminal count, IF set");
-        pdm_amic_recompute(cfg);
+        pdm_amic_recompute(a);
     }
 }
 
-bool pdm_amic_fd_dma_running(config_t *cfg) {
-    return (pdm_st(cfg)->amic.floppy.ctrl & DMA_RUN) != 0;
-}
-
-bool pdm_amic_fd_dma_to_device(config_t *cfg) {
-    return (pdm_st(cfg)->amic.floppy.ctrl & 0x40u) != 0; // DMADIR: 1 = memory -> SWIM3
+bool pdm_amic_fd_dma_running(pdm_amic_t *a) {
+    return (a->floppy.ctrl & DMA_RUN) != 0;
 }
 
 // Memory -> SWIM3 (write / format streams).  False when the channel is
 // stopped or its address is outside physical RAM.
-bool pdm_amic_fd_dma_get(config_t *cfg, uint8_t *out) {
-    pdm_dma_ch_t *ch = &pdm_st(cfg)->amic.floppy;
+bool pdm_amic_fd_dma_get(pdm_amic_t *a, uint8_t *out) {
+    pdm_dma_ch_t *ch = &a->floppy;
     if (!(ch->ctrl & DMA_RUN))
         return false;
     uint8_t *host = dma_host_ptr(ch->addr, false);
     if (!host)
         return false;
     *out = *host;
-    fd_dma_advance(cfg, ch);
+    fd_dma_advance(a, ch);
     return true;
 }
 
 // SWIM3 -> memory (read streams).
-bool pdm_amic_fd_dma_put(config_t *cfg, uint8_t value) {
-    pdm_dma_ch_t *ch = &pdm_st(cfg)->amic.floppy;
+bool pdm_amic_fd_dma_put(pdm_amic_t *a, uint8_t value) {
+    pdm_dma_ch_t *ch = &a->floppy;
     if (!(ch->ctrl & DMA_RUN))
         return false;
     uint8_t *host = dma_host_ptr(ch->addr, true);
@@ -838,7 +857,7 @@ bool pdm_amic_fd_dma_put(config_t *cfg, uint8_t value) {
         return false;
     memory_host_written(host, 1); // DMA byte over cached code
     *host = value;
-    fd_dma_advance(cfg, ch);
+    fd_dma_advance(a, ch);
     return true;
 }
 
@@ -849,8 +868,8 @@ bool pdm_amic_fd_dma_put(config_t *cfg, uint8_t value) {
 // The emulated monitor is the Hi-Res 640×480 at 66⅔ Hz (sense code 6, the
 // mode the ROM selects for PDM_MONITOR_SENSE).  The frame period 3/200 s
 // is an exact cycle count on every PDM clock (60/66/80 MHz).
-static uint64_t vbl_period_cycles(config_t *cfg) {
-    return (uint64_t)cfg->machine->freq * 3u / 200u;
+static uint64_t vbl_period_cycles(const pdm_amic_t *a) {
+    return (uint64_t)a->cpu_hz * 3u / 200u;
 }
 
 // Start of vertical blanking: assert the slot IFR VBL flag (bit 6,
@@ -860,42 +879,33 @@ static uint64_t vbl_period_cycles(config_t *cfg) {
 // enable bit only gates the interrupt, never the flag.
 static void pdm_vbl_event(void *source, uint64_t data) {
     (void)data;
-    config_t *cfg = (config_t *)source;
-    pdm_via2_t *v2 = &pdm_st(cfg)->amic.via2;
+    pdm_amic_t *a = source;
+    pdm_via2_t *v2 = &a->via2;
     v2->slot_ifr &= (uint8_t)~0x40u;
-    pdm_amic_recompute(cfg);
-    pdm_video_vbl(cfg); // guest drawing since the last frame needs re-upload
-    scheduler_new_cpu_event(cfg->scheduler, pdm_vbl_event, cfg, 0, vbl_period_cycles(cfg), 0);
+    pdm_amic_recompute(a);
+    pdm_video_vbl(a->video); // guest drawing since the last frame needs re-upload
+    scheduler_new_cpu_event(a->sched, a->ev_vbl, 0, vbl_period_cycles(a), 0);
 }
 
-// Arm the free-running VBL on a fresh boot (checkpoint restore rebinds
-// the pending event through the registered type instead).
-void pdm_amic_start_vbl(config_t *cfg) {
-    remove_event(cfg->scheduler, pdm_vbl_event, cfg);
-    scheduler_new_cpu_event(cfg->scheduler, pdm_vbl_event, cfg, 0, vbl_period_cycles(cfg), 0);
-}
-
-// Register the event types (called from pdm.c at construction so checkpoint
-// restore can rebind them).
-void pdm_amic_register_events(config_t *cfg) {
-    scheduler_new_event_type(cfg->scheduler, "amic", cfg, "vbl", pdm_vbl_event);
-    scheduler_new_event_type(cfg->scheduler, "amic", cfg, "scsi_pump", pdm_scsi_pump_event);
-    scheduler_new_event_type(cfg->scheduler, "amic", cfg, "scc_tx_a", pdm_scc_tx_a_event);
-    scheduler_new_event_type(cfg->scheduler, "amic", cfg, "scc_tx_b", pdm_scc_tx_b_event);
-    scheduler_new_event_type(cfg->scheduler, "amic", cfg, "scc_rx_a", pdm_scc_rx_a_event);
-    scheduler_new_event_type(cfg->scheduler, "amic", cfg, "scc_rx_b", pdm_scc_rx_b_event);
+// Register the event types (at construction, so a checkpoint's queue can
+// name them).
+static void pdm_amic_register_events(pdm_amic_t *a) {
+    a->ev_vbl = scheduler_new_event_type(a->sched, a, "vbl", pdm_vbl_event);
+    a->ev_scsi_pump = scheduler_new_event_type(a->sched, a, "scsi_pump", pdm_scsi_pump_event);
+    a->ev_scc_tx_a = scheduler_new_event_type(a->sched, a, "scc_tx_a", pdm_scc_tx_a_event);
+    a->ev_scc_tx_b = scheduler_new_event_type(a->sched, a, "scc_tx_b", pdm_scc_tx_b_event);
+    a->ev_scc_rx_a = scheduler_new_event_type(a->sched, a, "scc_rx_a", pdm_scc_rx_a_event);
+    a->ev_scc_rx_b = scheduler_new_event_type(a->sched, a, "scc_rx_b", pdm_scc_rx_b_event);
 }
 
 // ============================================================
 // ICR ($50F2A000)
 // ============================================================
 
-static uint8_t icr_read(config_t *cfg, uint32_t off) {
-    pdm_state_t *st = pdm_st(cfg);
-    pdm_amic_t *a = &st->amic;
+static uint8_t icr_read(pdm_amic_t *a, uint32_t off) {
     switch (off) {
     case 0x0:
-        return (uint8_t)((a->icr_latch << 7) | (a->icr_mode << 6) | (st->icr_sources & 0x3Fu));
+        return (uint8_t)((a->icr_latch << 7) | (a->icr_mode << 6) | (a->icr_sources & 0x3Fu));
     case 0x8:
         // DMA flag mirror: channel IF & IE per selector (bits 0-6)
         return dma_irq_summary(a);
@@ -907,9 +917,7 @@ static uint8_t icr_read(config_t *cfg, uint32_t off) {
     }
 }
 
-static void icr_write(config_t *cfg, uint32_t off, uint8_t value) {
-    pdm_state_t *st = pdm_st(cfg);
-    pdm_amic_t *a = &st->amic;
+static void icr_write(pdm_amic_t *a, uint32_t off, uint8_t value) {
     if (off != 0)
         return; // the flag mirrors are read-only
     uint8_t new_mode = (value >> 6) & 1u;
@@ -920,16 +928,12 @@ static void icr_write(config_t *cfg, uint32_t off, uint8_t value) {
         // Ack: clear the latch; still-asserted sources re-latch only on
         // their next assertion edge (see pdm_amic_recompute).
         a->icr_latch = 0;
-        LOG(3, "ICR ack (sources=$%02X)", st->icr_sources);
+        LOG(3, "ICR ack (sources=$%02X)", a->icr_sources);
     }
-    pdm_amic_recompute(cfg);
+    pdm_amic_recompute(a);
 }
 
-// ============================================================
-// Island dispatch
-// ============================================================
-
-// === Object node: machine.amic ==============================================
+// === Object node: machine.board.amic ========================================
 //
 // A 6100/7100/8100 routes everything through the AMIC's six-bit ICR and its
 // pseudo-VIA2 bank, and neither was reachable from the shell.  The AMIC has
@@ -939,7 +943,7 @@ static void icr_write(config_t *cfg, uint32_t off, uint8_t value) {
 // sources because that is the truth about this chip rather than a stand-in.
 
 static uint32_t amic_obj_pending(void *ctx) {
-    return pdm_st((config_t *)ctx)->icr_sources & 0x3Fu;
+    return ((const pdm_amic_t *)ctx)->icr_sources & 0x3Fu;
 }
 static uint32_t amic_obj_enabled(void *ctx) {
     (void)ctx;
@@ -949,10 +953,10 @@ static uint32_t amic_obj_enabled(void *ctx) {
 // follows the CPUINT latch, which an enabled source CHANGE sets and the
 // driver clears -- so a quiet source picture can still hold the line up.
 static uint32_t amic_obj_active(void *ctx) {
-    const pdm_state_t *st = pdm_st((config_t *)ctx);
-    if (st->amic.icr_mode)
-        return st->amic.icr_latch ? (st->icr_sources & 0x3Fu) : 0u;
-    return st->icr_sources & 0x3Fu;
+    const pdm_amic_t *a = ctx;
+    if (a->icr_mode)
+        return a->icr_latch ? (a->icr_sources & 0x3Fu) : 0u;
+    return a->icr_sources & 0x3Fu;
 }
 static int amic_obj_ipl(void *ctx) {
     return amic_obj_active(ctx) ? 1 : 0; // one PowerPC external-interrupt pin
@@ -969,19 +973,19 @@ static const irq_controller_ops_t amic_irq_ops = {
 #define AMIC_BYTE_ATTR(NAME, EXPR)                                                                                     \
     static value_t amic_attr_##NAME(struct object *self, const member_t *m) {                                          \
         (void)m;                                                                                                       \
-        const pdm_state_t *st = pdm_st((config_t *)object_data(self));                                                 \
-        (void)st;                                                                                                      \
+        const pdm_amic_t *a = object_data(self);                                                                       \
+        (void)a;                                                                                                       \
         value_t v = val_uint(1, (EXPR));                                                                               \
         v.flags |= VFLAG_HEX;                                                                                          \
         return v;                                                                                                      \
     }
 
-AMIC_BYTE_ATTR(mode, st->amic.icr_mode ? 1u : 0u)
-AMIC_BYTE_ATTR(latch, st->amic.icr_latch ? 1u : 0u)
-AMIC_BYTE_ATTR(slot_ifr, st->amic.via2.slot_ifr)
-AMIC_BYTE_ATTR(slot_ier, st->amic.via2.slot_ier)
-AMIC_BYTE_ATTR(dev_levels, st->amic.via2.dev_levels)
-AMIC_BYTE_ATTR(dev_ier, st->amic.via2.dev_ier)
+AMIC_BYTE_ATTR(mode, a->icr_mode ? 1u : 0u)
+AMIC_BYTE_ATTR(latch, a->icr_latch ? 1u : 0u)
+AMIC_BYTE_ATTR(slot_ifr, a->via2.slot_ifr)
+AMIC_BYTE_ATTR(slot_ier, a->via2.slot_ier)
+AMIC_BYTE_ATTR(dev_levels, a->via2.dev_levels)
+AMIC_BYTE_ATTR(dev_ier, a->via2.dev_ier)
 
 static const member_t amic_members[] = {
     IRQ_CONTROLLER_MEMBERS(&amic_irq_ops){
@@ -1013,36 +1017,6 @@ static const member_t amic_members[] = {
                                           .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = amic_attr_dev_ier, .set = NULL}   },
 };
 
-static const class_desc_t amic_class = {
-    .name = "amic",
-    .role = "interrupt_router",
-    .doc = "AMIC, the Power Mac 6100/7100/8100 I/O controller: interrupt state",
-    .members = amic_members,
-    .n_members = sizeof(amic_members) / sizeof(amic_members[0]),
-};
-
-void pdm_amic_attach_object(config_t *cfg) {
-    pdm_state_t *st = pdm_st(cfg);
-    if (!st || st->amic_object)
-        return;
-    st->amic_object = object_attach_new(machine_object(), &amic_class, cfg, "amic", NULL, OBJ_ORDER_IO_CONTROLLER);
-}
-
-void pdm_amic_detach_object(config_t *cfg) {
-    pdm_state_t *st = pdm_st(cfg);
-    if (st && st->amic_object) {
-        object_destroy(&st->amic_object);
-    }
-}
-
-void pdm_amic_init(config_t *cfg) {
-    pdm_amic_t *a = &pdm_st(cfg)->amic;
-    memset(a, 0, sizeof(*a));
-    a->via2.slot_ifr = 0x7Fu; // active-low: nothing asserted, unused bits high
-    a->vid_mode = 0x9Fu; // blanked + invalid mode code
-    a->floppy.addr = 0x15000u; // floppy DMA address reset value
-}
-
 // ============================================================
 // Island decode ($50F00000-$50F3FFFF)
 // ============================================================
@@ -1051,68 +1025,68 @@ void pdm_amic_init(config_t *cfg) {
 // block that spans two granules (the 6522 maps, SWIM3's $200-stride file,
 // the DMA register file) is one row of 8 KB.
 
-// The chip faces, as handler rows.
-BOARD_IO_ROW_READ(amic_awacs_read, pdm_awacs_read)
-BOARD_IO_ROW_WRITE(amic_awacs_write, pdm_awacs_write)
-BOARD_IO_ROW_READ(amic_swim3_read, pdm_swim3_read)
-BOARD_IO_ROW_READ(amic_swim3_peek, pdm_swim3_peek)
-BOARD_IO_ROW_WRITE(amic_swim3_write, pdm_swim3_write)
-BOARD_IO_ROW_READ(amic_ariel_read, pdm_ariel_read)
-BOARD_IO_ROW_READ(amic_ariel_peek, pdm_ariel_peek)
-BOARD_IO_ROW_WRITE(amic_ariel_write, pdm_ariel_write)
-BOARD_IO_ROW_READ(amic_video_read, pdm_video_ctl_read)
-BOARD_IO_ROW_WRITE(amic_video_write, pdm_video_ctl_write)
-BOARD_IO_ROW_READ(amic_icr_read, icr_read)
-BOARD_IO_ROW_WRITE(amic_icr_write, icr_write)
-BOARD_IO_ROW_READ(amic_dma_read, dma_read)
-BOARD_IO_ROW_WRITE(amic_dma_write, dma_write)
-BOARD_IO_ROW_WRITE(amic_via2_write, via2_write)
+// The chip faces, as owner rows (their owner the AMIC).
+BOARD_IO_AT_READ(amic_awacs_read, pdm_amic_t, pdm_awacs_read)
+BOARD_IO_AT_WRITE(amic_awacs_write, pdm_amic_t, pdm_awacs_write)
+BOARD_IO_AT_READ(amic_swim3_read, pdm_amic_t, pdm_swim3_read)
+BOARD_IO_AT_READ(amic_swim3_peek, pdm_amic_t, pdm_swim3_peek)
+BOARD_IO_AT_WRITE(amic_swim3_write, pdm_amic_t, pdm_swim3_write)
+BOARD_IO_AT_READ(amic_ariel_read, pdm_amic_t, pdm_ariel_read)
+BOARD_IO_AT_READ(amic_ariel_peek, pdm_amic_t, pdm_ariel_peek)
+BOARD_IO_AT_WRITE(amic_ariel_write, pdm_amic_t, pdm_ariel_write)
+BOARD_IO_AT_READ(amic_video_read, pdm_amic_t, pdm_video_ctl_read)
+BOARD_IO_AT_WRITE(amic_video_write, pdm_amic_t, pdm_video_ctl_write)
+BOARD_IO_AT_READ(amic_icr_read, pdm_amic_t, icr_read)
+BOARD_IO_AT_WRITE(amic_icr_write, pdm_amic_t, icr_write)
+BOARD_IO_AT_READ(amic_dma_read, pdm_amic_t, dma_read)
+BOARD_IO_AT_WRITE(amic_dma_write, pdm_amic_t, dma_write)
+BOARD_IO_AT_WRITE(amic_via2_write, pdm_amic_t, via2_write)
 
 // The Curio 53C94 (chip 0) and the 8100's 53CF96 (chip 1).
-static uint8_t amic_scsia_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t amic_scsia_read(void *owner, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    return pdm_scsi_io_read(cfg, 0, win_off, false);
+    return pdm_scsi_io_read(owner, 0, win_off, false);
 }
-static uint8_t amic_scsia_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t amic_scsia_peek(void *owner, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    return pdm_scsi_io_read(cfg, 0, win_off, true);
+    return pdm_scsi_io_read(owner, 0, win_off, true);
 }
-static void amic_scsia_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
+static void amic_scsia_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)addr;
-    pdm_scsi_io_write(cfg, 0, win_off, value);
+    pdm_scsi_io_write(owner, 0, win_off, value);
 }
-static uint8_t amic_scsib_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t amic_scsib_read(void *owner, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    return pdm_scsi_io_read(cfg, 1, win_off, false);
+    return pdm_scsi_io_read(owner, 1, win_off, false);
 }
-static uint8_t amic_scsib_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t amic_scsib_peek(void *owner, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    return pdm_scsi_io_read(cfg, 1, win_off, true);
+    return pdm_scsi_io_read(owner, 1, win_off, true);
 }
-static void amic_scsib_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
+static void amic_scsib_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
     (void)addr;
-    pdm_scsi_io_write(cfg, 1, win_off, value);
+    pdm_scsi_io_write(owner, 1, win_off, value);
 }
 
 // The pseudo-VIA2 bank, with its classic-VIA-stride aliases (see via2_read).
-static uint8_t amic_via2_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t amic_via2_read(void *owner, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    return via2_read(cfg, win_off, false);
+    return via2_read(owner, win_off, false);
 }
-static uint8_t amic_via2_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t amic_via2_peek(void *owner, uint32_t win_off, uint32_t addr) {
     (void)addr;
-    return via2_read(cfg, win_off, true);
+    return via2_read(owner, win_off, true);
 }
 
 // The diagnostic port: bit 0 must read 1 or boot detours to the ROM monitor.
-static uint8_t amic_diag_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    (void)cfg, (void)win_off, (void)addr;
+static uint8_t amic_diag_read(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)owner, (void)win_off, (void)addr;
     return 0x01u;
 }
 
 // Writes to the diagnostic port are acknowledged and dropped.
-static void amic_diag_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)cfg, (void)win_off, (void)addr, (void)value;
+static void amic_diag_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    (void)owner, (void)win_off, (void)addr, (void)value;
 }
 
 // The Ethernet ID PROM and MACE blocks: declared in the decode, nothing
@@ -1128,14 +1102,14 @@ static void amic_diag_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint
 // MkLinux probes for Ethernet here and an all-ones ID PROM is a different
 // answer from an empty one.  So they read 0, deliberately, until better
 // evidence about the PDM address map says otherwise.
-static uint8_t amic_empty_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
-    (void)cfg, (void)win_off, (void)addr;
+static uint8_t amic_empty_read(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)owner, (void)win_off, (void)addr;
     return 0;
 }
 
 // A write to a declared-but-empty block: nothing latches it.
-static void amic_empty_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)cfg, (void)win_off;
+static void amic_empty_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    (void)owner, (void)win_off;
     LOG(2, "write of unwired island offset $%05X = $%02X", addr, value);
 }
 
@@ -1149,44 +1123,188 @@ static const board_io_range_t amic_io_ranges[] = {
     {OFF_VIA1, OFF_VIA1 + 0x2000, BOARD_DEV_VIA1, 0, BOARD_IO_REG, NULL, NULL, "via1", .reg_shift = 9, .reg_mask = 15,
      .lane_mask = 1, .lane_sel = 0, .lane_idle = 0},
     {OFF_SCC, OFF_SCC + 0x1000, BOARD_DEV_SCC, 0, BOARD_IO_REG, NULL, NULL, "scc", .reg_shift = 1, .reg_mask = 3},
-    {OFF_EPROM, OFF_EPROM + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_empty_read, amic_empty_write, "eprom"},
-    {OFF_MACE, OFF_MACE + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_empty_read, amic_empty_write, "mace"},
-    {OFF_SCSIA, OFF_SCSIA + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_scsia_read, amic_scsia_write, "scsi_a",
-     .peek_fn = amic_scsia_peek},
-    {OFF_SCSIB, OFF_SCSIB + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_scsib_read, amic_scsib_write, "scsi_b",
-     .peek_fn = amic_scsib_peek},
-    {OFF_SOUND, OFF_SOUND + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_awacs_read, amic_awacs_write, "sound"},
-    {OFF_SWIM3, OFF_SWIM3 + 0x2000, 0, 0, BOARD_IO_NORMAL, amic_swim3_read, amic_swim3_write, "swim3",
-     .peek_fn = amic_swim3_peek},
-    {OFF_ARIEL, OFF_ARIEL + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_ariel_read, amic_ariel_write, "ariel",
-     .peek_fn = amic_ariel_peek},
-    {OFF_VIA2, OFF_VIA2 + 0x2000, 0, 0, BOARD_IO_NORMAL, amic_via2_read, amic_via2_write, "via2",
-     .peek_fn = amic_via2_peek},
-    {OFF_VIDEO, OFF_VIDEO + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_video_read, amic_video_write, "video"},
-    {OFF_ICR, OFF_ICR + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_icr_read, amic_icr_write, "icr"},
-    {OFF_DIAG, OFF_DIAG + 0x1000, 0, 0, BOARD_IO_NORMAL, amic_diag_read, amic_diag_write, "diag"},
-    {OFF_DMA, OFF_DMA + 0x2000, 0, 0, BOARD_IO_NORMAL, amic_dma_read, amic_dma_write, "dma"},
+    {OFF_EPROM, OFF_EPROM + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "eprom", .read_at = amic_empty_read,
+     .write_at = amic_empty_write},
+    {OFF_MACE, OFF_MACE + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "mace", .read_at = amic_empty_read,
+     .write_at = amic_empty_write},
+    {OFF_SCSIA, OFF_SCSIA + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "scsi_a", .read_at = amic_scsia_read,
+     .write_at = amic_scsia_write, .peek_at = amic_scsia_peek},
+    {OFF_SCSIB, OFF_SCSIB + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "scsi_b", .read_at = amic_scsib_read,
+     .write_at = amic_scsib_write, .peek_at = amic_scsib_peek},
+    {OFF_SOUND, OFF_SOUND + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "sound", .read_at = amic_awacs_read,
+     .write_at = amic_awacs_write},
+    {OFF_SWIM3, OFF_SWIM3 + 0x2000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "swim3", .read_at = amic_swim3_read,
+     .write_at = amic_swim3_write, .peek_at = amic_swim3_peek},
+    {OFF_ARIEL, OFF_ARIEL + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "ariel", .read_at = amic_ariel_read,
+     .write_at = amic_ariel_write, .peek_at = amic_ariel_peek},
+    {OFF_VIA2, OFF_VIA2 + 0x2000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "via2", .read_at = amic_via2_read,
+     .write_at = amic_via2_write, .peek_at = amic_via2_peek},
+    {OFF_VIDEO, OFF_VIDEO + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "video", .read_at = amic_video_read,
+     .write_at = amic_video_write},
+    {OFF_ICR, OFF_ICR + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "icr", .read_at = amic_icr_read,
+     .write_at = amic_icr_write},
+    {OFF_DIAG, OFF_DIAG + 0x1000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "diag", .read_at = amic_diag_read,
+     .write_at = amic_diag_write},
+    {OFF_DMA, OFF_DMA + 0x2000, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "dma", .read_at = amic_dma_read,
+     .write_at = amic_dma_write},
     {0}, // sentinel: end == 0
 };
 
-void pdm_amic_io_bind(config_t *cfg) {
-    board_io_t *io = &pdm_st(cfg)->amic_io;
-    // Undecoded island space reads 0, as it always has here (see the EPROM note).
-    board_io_install_table(io, cfg, amic_io_ranges, PDM_AMIC_ISLAND_SIZE - 1u, 0);
-    board_io_mark_untimed(io);
-    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
-    board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
-    board_io_validate(io, cfg->machine->id);
+// The AMIC's block: its register file and the ICR sources.
+static void amic_life_save(void *self, checkpoint_t *cp) {
+    system_write_checkpoint_data(cp, self, PDM_AMIC_SAVED, "amic");
+}
+static void amic_life_load(void *self, checkpoint_t *cp) {
+    pdm_amic_t *a = self;
+    system_read_checkpoint_data(cp, a, PDM_AMIC_SAVED, "amic");
+    pdm_video_mark_stale(a->video); // its scanout and Ariel's palette
 }
 
-uint8_t pdm_amic_read(config_t *cfg, uint32_t offset) {
-    return board_io_direct_read_uint8(&pdm_st(cfg)->amic_io, offset);
+// Power-on: the register file's power-on values,
+// and the free-running VBL raster armed on its frame grid from the
+// scheduler's time zero -- the raster is an oscillator that runs from the
+// moment the machine exists, so a power cycle (machine.restart) keeps the
+// phase it has had since the build, as the never-cancelled raster did.
+static void amic_power_on(void *self) {
+    pdm_amic_t *a = self;
+    pdm_amic_reset(a);
+    uint64_t period = vbl_period_cycles(a);
+    uint64_t now = scheduler_cpu_cycles(a->sched);
+    remove_event(a->sched, a->ev_vbl);
+    scheduler_new_cpu_event(a->sched, a->ev_vbl, 0, period - now % period, 0);
+}
+static const object_life_t amic_life = {.save = amic_life_save, .load = amic_life_load, .power_on = amic_power_on};
+
+// The cells the AMIC decodes, in the order they are built (machine_build.h):
+// Ariel's scanout for the monitor strapped to the built-in port (a parameter
+// of the build: the document's on a boot, the description's on a restore;
+// PDM_SENSE_NONE is what lets a NuBus card be the only screen), the sound
+// engine, the SuperDrive with its SWIM3, the Curio SCSI bus with its 53C94
+// cell (20 MHz SCSI clock -- the divided "Ethernet" oscillator; a bus master,
+// the AMIC's pump) and on the 8100 the fast 53CF96.  The PowerPC core's
+// low-speed cells join it from the root (pdm_amic_take_core).
+static void amic_children(const void *params, struct object_emit *e) {
+    const machine_build_params_t *p = params;
+    const pdm_board_desc_t *bd = (const pdm_board_desc_t *)p->profile->board;
+    object_emit_child(e, "display", &pdm_video_class, &p->slots->builtin_sense);
+    object_emit_with(e, "sound", sound_class_named("amic_sound"), &pdm_awacs_build_ops, 0, NULL);
+    // The internal SuperDrive behind SWIM3.  No memory map: PDM decodes the
+    // controller through the AMIC island, not through a floppy region of its
+    // own, so the shared module only carries the drive and media.
+    int drives = p->floppies;
+    object_emit_with(e, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM3), floppy_class_for(FLOPPY_TYPE_SWIM3)->build,
+                     sizeof(floppy_params_t), &(floppy_params_t){.type = FLOPPY_TYPE_SWIM3, .n_drives = drives});
+    object_emit_child_at(e, "board.amic.floppy", "fdc", &pdm_swim3_class, NULL);
+    // hd=/cd= media land on the Curio bus on all models
+    object_emit_entry_with(e, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                           &(machine_scsi_params_t){.ncr53c96_hz = 20000000, .bus_master = true});
+    if (bd->has_fast_scsi)
+        // The 8100's discrete 53CF96 (40 MHz) on an empty bus of its own
+        // (scsi[1], no bays): every select times out, the empty-bus
+        // presentation
+        object_emit_entry_with(e, "scsi", 1, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                               &(machine_scsi_params_t){.ncr53c96_hz = 40000000});
 }
 
-uint8_t pdm_amic_peek(config_t *cfg, uint32_t offset) {
-    return board_io_direct_peek_uint8(&pdm_st(cfg)->amic_io, offset);
+// Built by the engine (machine_build.h): the register file at its /RESET
+// values, the typed pointers to its cells, its events and its island decode.
+static void *amic_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)params;
+    pdm_amic_t *a = calloc(1, sizeof *a);
+    if (!a)
+        return NULL;
+    a->sched = cfg->scheduler;
+    a->cpu = cfg->ppc;
+    a->cpu_hz = cfg->machine->freq;
+    a->slot_irq_bits = pdm_slot_irq_bits(pdm_board(cfg));
+    pdm_amic_reset(a);
+    a->video = machine_built_child(cfg, self, "display");
+    a->awacs = machine_built_child(cfg, self, "sound");
+    a->fd = machine_built_child(cfg, self, "floppy");
+    a->swim3 = machine_built_child(cfg, self, "fdc");
+    a->scsi_bus = machine_built_state(cfg, machine_indexed_entry(cfg, self, "scsi", 0));
+    a->scsi96[0] = scsi_controller(a->scsi_bus);
+    a->scsi96[1] = scsi_controller(machine_built_state(cfg, machine_indexed_entry(cfg, self, "scsi", 1)));
+    pdm_amic_register_events(a);
+    pdm_awacs_register_events(a);
+    // The island decode: the table now, the VIA and SCC rows once the root
+    // hands the cells over (pdm_amic_take_core).  Undecoded island space reads
+    // 0, as it always has here (see the EPROM note).
+    board_io_install_table(&a->io, cfg, amic_io_ranges, PDM_AMIC_ISLAND_SIZE - 1u, 0);
+    board_io_set_owner(&a->io, a);
+    board_io_mark_untimed(&a->io);
+    object_set_order(self, OBJ_ORDER_IO_CONTROLLER);
+    return a;
 }
 
-void pdm_amic_write(config_t *cfg, uint32_t offset, uint8_t value) {
-    board_io_direct_write_uint8(&pdm_st(cfg)->amic_io, offset, value);
+// Its cells' wiring: the 53C9x INT pins into the pseudo-VIA2 device bank,
+// the SWIM3 on its drive and the floppy DMA, the scanout and the sound
+// engine on the register file.
+static void amic_build_connect(struct object *self, config_t *cfg) {
+    pdm_amic_t *a = machine_built_state(cfg, self);
+    line_connect(scsi_53c96_irq_line(a->scsi96[0]), pdm_amic_scsi0_irq, a, NULL);
+    if (a->scsi96[1])
+        line_connect(scsi_53c96_irq_line(a->scsi96[1]), pdm_amic_scsi1_irq, a, NULL);
+    pdm_swim3_bind(a);
+    a->video->amic = a;
+    a->awacs->amic = a;
+    consistency_add_check(cfg, pdm_amic_irq_consistent, a, "AMIC -> CPU external interrupt");
+}
+
+static void amic_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
+}
+static const object_build_ops_t amic_build = {.children = amic_children,
+                                              .construct = amic_build_construct,
+                                              .connect = amic_build_connect,
+                                              .destroy = amic_build_destroy};
+
+// The DMA engines' pumps, the sound output and the VBL clock (each saved)
+static const event_decl_t pdm_amic_events[] = {
+    {"scc_rx_a",  true },
+    {"scc_rx_b",  true },
+    {"scc_tx_a",  true },
+    {"scc_tx_b",  true },
+    {"scsi_pump", true },
+    {"sndout",    true },
+    {"vbl",       true },
+    {NULL,        false}
+};
+
+const class_desc_t pdm_amic_class = {
+    .events = pdm_amic_events,
+    .build = &amic_build,
+    .life = &amic_life,
+    .name = "amic",
+    .role = "interrupt_router",
+    .doc = "AMIC, the Power Mac 6100/7100/8100 I/O controller: interrupt state",
+    .members = amic_members,
+    .n_members = sizeof(amic_members) / sizeof(amic_members[0]),
+};
+
+void pdm_amic_take_core(pdm_amic_t *a, const ppc_core_t *core, const char *model) {
+    a->core = *core;
+    board_io_bind_port(&a->io, BOARD_DEV_VIA1, core->via1, &via_reg_port);
+    board_io_bind_port(&a->io, BOARD_DEV_SCC, core->scc, &scc_reg_port);
+    board_io_validate(&a->io, model);
+}
+
+void pdm_amic_reset(pdm_amic_t *a) {
+    memset(a, 0, PDM_AMIC_SAVED);
+    a->via2.slot_ifr = 0x7Fu; // active-low: nothing asserted, unused bits high
+    a->vid_mode = 0x9Fu; // blanked + invalid mode code
+    a->floppy.addr = 0x15000u; // floppy DMA address reset value
+}
+
+uint8_t pdm_amic_read(pdm_amic_t *a, uint32_t offset) {
+    return board_io_direct_read_uint8(&a->io, offset);
+}
+
+uint8_t pdm_amic_peek(pdm_amic_t *a, uint32_t offset) {
+    return board_io_direct_peek_uint8(&a->io, offset);
+}
+
+void pdm_amic_write(pdm_amic_t *a, uint32_t offset, uint8_t value) {
+    board_io_direct_write_uint8(&a->io, offset, value);
 }

@@ -1,11 +1,14 @@
 -- Configuration seeding and persistence (see config.mk).
 
+local mac = dofile("../lib/mac.lua")
+
 -- The machine the document built: cards, storage.
 local function assert_built(when)
     assert(machine.board.nubus_bridge.slot[12].card.id == "mdc_8_24", F"${when}: slot C's card")
     assert(machine.board.nubus_bridge.slot[13].card.id == "display_card_24ac", F"${when}: slot D's card")
-    assert(#machine.storage == 3, F"${when}: ${#machine.storage} storage devices")
-    assert(gs.contains(F"${machine.storage}", "\"bus\":\"scsi2\",\"bus_label\":\"External SCSI\",\"unit\":5"), F"${when}: the external disk")
+    local bays = mac.storage_bays()
+    assert(#bays == 3, F"${when}: ${#bays} storage bays")
+    assert(gs.contains(machine.scsi[1].bus.device[5].position, "External SCSI"), F"${when}: the external disk")
 end
 
 -- The three records as the guest left them: AppleTalk active on the printer
@@ -16,7 +19,7 @@ local function assert_guest_records(when)
     assert(machine.rtc.pram.peek(0x48) == 0x82, F"${when}: the guest's video mode was lost")
 end
 
-machine.boot{model = "q900", rom = vars.ROM, config = "{\"options\":{\"appletalk\":\"inactive\"},\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"mdc_8_24\"},{\"slot\":\"nubus_d\",\"card\":\"display_card_24ac\"}],\"displays\":{\"builtin\":{\"monitor\":\"13in_rgb\",\"mode\":\"640x480x8\"}},\"storage\":[{\"bus\":\"scsi\",\"unit\":2,\"type\":\"hd\"},{\"bus\":\"scsi\",\"unit\":3,\"type\":\"cd\"},{\"bus\":\"scsi2\",\"unit\":5,\"type\":\"hd\"}],\"startup\":{\"bus\":\"scsi\",\"unit\":2}}"}
+machine.boot{model = "q900", rom = vars.ROM, config = "{\"options\":{\"appletalk\":\"inactive\"},\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"mdc_8_24\"},{\"slot\":\"nubus_d\",\"card\":\"display_card_24ac\"}],\"displays\":{\"builtin\":{\"monitor\":\"13in_rgb\",\"mode\":\"640x480x8\"}},\"storage\":[{\"bay\":\"machine.scsi[0].bus.device[2]\",\"type\":\"hd\"},{\"bay\":\"machine.scsi[0].bus.device[3]\",\"type\":\"cd\"},{\"bay\":\"machine.scsi[1].bus.device[5]\",\"type\":\"hd\"}],\"startup\":{\"bay\":\"machine.scsi[0].bus.device[2]\"}}"}
 
 -- --- Seeded at construction. ---------------------------------------------------
 assert(machine.scheduler.instr_count == 0, "the machine ran before the read")

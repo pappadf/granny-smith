@@ -24,10 +24,10 @@ mac.check("desktop.png")
 -- disk-in event and raises FDIR / level 1 that nothing acknowledges, and the
 -- OS hung on the hourglass.  Straight after the load no interrupt source may
 -- be pending: the saved machine had none.
-assert(machine.irq == 0, "an interrupt was pending at the save")
+assert(machine.interrupt_router.pending == 0, "an interrupt was pending at the save")
 assert(checkpoint.save(F"${vars.WORK_DIR}/floppy.gscp"), "checkpoint save failed")
 assert(checkpoint.load(F"${vars.WORK_DIR}/floppy.gscp"), "checkpoint load failed")
-assert(machine.irq == 0, "the restore raised an interrupt nothing will acknowledge")
+assert(machine.interrupt_router.pending == 0, "the restore raised an interrupt nothing will acknowledge")
 assert(machine.floppy.drive[0].present, "the diskette did not come back with the checkpoint")
 
 -- The restored desktop still responds: pressing on the Housekeeping menu

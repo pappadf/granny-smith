@@ -27,26 +27,29 @@
 
 #include "checkpoint.h"
 #include "common.h"
+#include "line.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 
 struct scheduler;
 struct image;
-struct image_list;
 typedef struct image image_t;
 typedef struct lisa_fdc lisa_fdc_t;
 
 // Raised/cleared when the controller asserts FDIR (drive interrupt request).
 // The machine wires this to VIA1 PB4 (and, if it chooses, IPL 1).
-typedef void (*lisa_fdc_fdir_fn)(void *ctx, bool asserted);
 
 // === Lifecycle =============================================================
 
-// `images`: the restored image list a restore resolves the saved diskette in
-// (NULL on a cold build).
-lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler, lisa_fdc_fdir_fn fdir_cb, void *fdir_ctx,
-                          const struct image_list *images);
+lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler);
+// The FDIR line (VIA1 PB4 and the level-1 interrupt), true = asserted: a
+// computed line whose receiver hears every set; the board connects it.
+line_t *lisa_fdc_fdir(lisa_fdc_t *fdc);
+// A restore, before the blocks load: the diskette the drive held (its image
+// node's, image_node_ops_t.hold), reattached by the load.
+struct image;
+void lisa_fdc_hold(lisa_fdc_t *fdc, struct image *disk);
 // Load a saved FDC over one as built (lisa_fdc_checkpoint's block).
 void lisa_fdc_load(lisa_fdc_t *fdc, checkpoint_t *cp);
 // Set the disk-controller ROM id ($FCC031) the boot ROM reads to detect the
@@ -61,9 +64,6 @@ void lisa_fdc_checkpoint(lisa_fdc_t *fdc, checkpoint_t *cp);
 // the caller (the machine's image list).
 void lisa_fdc_insert(lisa_fdc_t *fdc, image_t *image);
 void lisa_fdc_eject(lisa_fdc_t *fdc);
-// Drive FDIR through the callback from the latched events and the interrupt
-// mask in shared RAM (after a checkpoint restore, once the machine is built).
-void lisa_fdc_update_int(lisa_fdc_t *fdc);
 bool lisa_fdc_disk_present(const lisa_fdc_t *fdc);
 // The inserted image (NULL if the drive is empty).
 image_t *lisa_fdc_image(const lisa_fdc_t *fdc);

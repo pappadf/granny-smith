@@ -10,7 +10,7 @@
 // pending) costs zero events until a kick.
 //
 // Board wiring (docs/internals/machines/av/dsp.md):
-//   * bus hooks — guest-physical through the bus resolver (the PSC-DMA
+//   * bus hooks — guest-physical through the page table (the PSC-DMA
 //     pattern; the CPU MMU is deliberately not in the path); the host
 //     decoder never maps the on-chip $5003xxxx window (the core decodes
 //     it internally); accesses into ROM/NuBus space ($40000000+) fault →
@@ -66,18 +66,15 @@ struct av_dsp {
 
     // --- pointers (not checkpointed) ---
     config_t *cfg;
+    sched_event_t ev_burst; // its event types (scheduler handles)
     dsp3210_t *core; // heap-allocated (embeds the 64 KB on-chip window)
     struct object *object; // the machine.dsp node
+    av_psc_t *psc; // the PSC its doorbell rings (av_dsp_connect)
 };
 
-static const class_desc_t av_dsp_class;
+const class_desc_t av_dsp_class;
 
 static void av_dsp_burst_event(void *source, uint64_t data);
-
-static inline av_psc_t *dsp_psc(av_dsp_t *d) {
-    av_state_t *st = (av_state_t *)d->cfg->machine_context;
-    return st ? st->psc : NULL;
-}
 
 // ============================================================
 // Bus hooks: guest-physical, never the CPU MMU
@@ -114,10 +111,10 @@ static uint32_t av_dsp_bus_read(void *ctx, uint32_t addr, int size, int *fault) 
         return 0;
     }
     if (size == 1)
-        return mmu_read_physical_uint8(g_mmu, addr);
+        return memory_phys_read8(addr);
     if (size == 2)
-        return mmu_read_physical_uint16(g_mmu, addr);
-    return mmu_read_physical_uint32(g_mmu, addr);
+        return memory_phys_read16(addr);
+    return memory_phys_read32(addr);
 }
 
 static void av_dsp_bus_write(void *ctx, uint32_t addr, uint32_t val, int size, int *fault) {
@@ -132,11 +129,11 @@ static void av_dsp_bus_write(void *ctx, uint32_t addr, uint32_t val, int size, i
         return;
     }
     if (size == 1)
-        mmu_write_physical_uint8(g_mmu, addr, (uint8_t)val);
+        memory_phys_write8(addr, (uint8_t)val);
     else if (size == 2)
-        mmu_write_physical_uint16(g_mmu, addr, (uint16_t)val);
+        memory_phys_write16(addr, (uint16_t)val);
     else
-        mmu_write_physical_uint32(g_mmu, addr, val);
+        memory_phys_write32(addr, val);
 }
 
 // ============================================================
@@ -145,10 +142,9 @@ static void av_dsp_bus_write(void *ctx, uint32_t addr, uint32_t val, int size, i
 
 static void av_dsp_bio_transition(void *ctx, uint8_t old_pins, uint8_t new_pins) {
     av_dsp_t *d = (av_dsp_t *)ctx;
-    av_psc_t *psc = dsp_psc(d);
-    if (psc && ((old_pins ^ new_pins) & 1)) {
+    if ((old_pins ^ new_pins) & 1) {
         LOG(3, "BIO0 %d->%d: L5 bit 0 latched (doorbell)", old_pins & 1, new_pins & 1);
-        av_psc_level_latch(psc, AV_PSC_L5, 0);
+        av_psc_level_latch(d->psc, AV_PSC_L5, 0);
     }
 }
 
@@ -161,7 +157,7 @@ static void av_dsp_arm(av_dsp_t *d, uint64_t cycles) {
     if (d->burst_armed)
         return;
     d->burst_armed = 1;
-    scheduler_new_cpu_event(d->cfg->scheduler, &av_dsp_burst_event, d, 0, cycles, 0);
+    scheduler_new_cpu_event(d->cfg->scheduler, d->ev_burst, 0, cycles, 0);
 }
 
 static void av_dsp_burst_event(void *source, uint64_t data) {
@@ -225,18 +221,8 @@ void av_dsp_overrun_write(av_dsp_t *d, uint8_t bits, uint8_t written) {
     }
 }
 
-void av_dsp_overrun_hook(void *ctx, uint8_t bits, uint8_t written) {
-    av_dsp_overrun_write((av_dsp_t *)ctx, bits, written);
-}
-
-void av_dsp_irq(av_dsp_t *d, int vector) {
-    if (!d || !d->started || d->reset_held)
-        return;
-    dsp3210_request_interrupt(d->core, vector);
-    // Wake a parked core promptly: burst at the next cycle, and end the
-    // main sprint at the next instruction boundary (the IRQ trick).
-    av_dsp_arm(d, 1);
-    cpu_reschedule(d->cfg->scheduler);
+void av_dsp_overrun_hook(void *ctx, uint32_t word) {
+    av_dsp_overrun_write((av_dsp_t *)ctx, (uint8_t)word, (uint8_t)(word >> 8));
 }
 
 // Frame tick: a short active-low pulse on EXT1 (IR1N), width in core time
@@ -363,7 +349,7 @@ static int dsp_peek_word(av_dsp_t *d, uint32_t addr, uint32_t *out) {
         return dsp3210_peek(d->core, addr, 4, out);
     if (addr >= 0x40000000u)
         return -1;
-    *out = mmu_read_physical_uint32(g_mmu, addr & ~3u);
+    *out = memory_phys_read32(addr & ~3u);
     return 0;
 }
 
@@ -551,16 +537,40 @@ static const member_t av_dsp_members[] = {
      .method = {.args = debug_frame_args, .nargs = DEBUG_FRAME_NARGS, .result = VK_MAP, .fn = dsp_method_frame}},
 };
 
-static const class_desc_t av_dsp_class = {
+// The DSP3210's block, and the build engine's construction of it (machine_build.h).
+static void dsp_life_save(void *self, checkpoint_t *cp) {
+    av_dsp_checkpoint(self, cp);
+}
+static void dsp_life_load(void *self, checkpoint_t *cp) {
+    av_dsp_load(self, cp);
+}
+static const object_life_t dsp_life = {.save = dsp_life_save, .load = dsp_life_load};
+static void *dsp_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    return av_dsp_init(cfg);
+}
+static void dsp_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    av_dsp_delete(state);
+}
+static const object_build_ops_t dsp_build = {.construct = dsp_build_construct, .destroy = dsp_build_destroy};
+
+// The DSP's run burst (saved)
+static const event_decl_t av_dsp_events[] = {
+    {"burst", true },
+    {NULL,    false}
+};
+
+const class_desc_t av_dsp_class = {
+    .events = av_dsp_events,
+    .build = &dsp_build,
+    .life = &dsp_life,
     .name = "dsp3210",
     .doc = "The AT&T DSP3210 on the AV Macs: registers, step, disassembly",
     .members = av_dsp_members,
     .n_members = sizeof(av_dsp_members) / sizeof(av_dsp_members[0]),
 };
-
-// ============================================================
-// Lifecycle
-// ============================================================
 
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(av_dsp_t, cfg);
@@ -598,7 +608,7 @@ av_dsp_t *av_dsp_init(config_t *cfg) {
 
     av_dsp_wire(d);
 
-    scheduler_new_event_type(cfg->scheduler, "dsp", d, "burst", &av_dsp_burst_event);
+    d->ev_burst = scheduler_new_event_type(cfg->scheduler, d, "burst", &av_dsp_burst_event);
 
     d->object = object_attach_new(machine_object(), &av_dsp_class, d, "dsp", "DSP3210", OBJ_ORDER_DSP);
 
@@ -631,7 +641,6 @@ void av_dsp_checkpoint(av_dsp_t *d, checkpoint_t *cp) {
     system_write_checkpoint_data(cp, d->core, DSP3210_CHECKPOINT_SIZE);
 }
 
-// The node (see the header).
-struct object *av_dsp_object(av_dsp_t *self) {
-    return self ? self->object : NULL;
+void av_dsp_connect(av_dsp_t *d, av_psc_t *psc) {
+    d->psc = psc;
 }

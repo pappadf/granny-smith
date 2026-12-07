@@ -13,7 +13,7 @@
 
 #include "checkpoint.h"
 #include "display.h"
-#include "irq_line.h"
+#include "line.h"
 #include "memory.h"
 
 #include <stdbool.h>
@@ -34,9 +34,6 @@ struct scheduler;
 
 typedef struct dafb dafb_t;
 
-// Video interrupt output (level; VIA2 PA6 + the /SLOTIRQ aggregate).
-typedef irq_fn dafb_irq_cb;
-
 // Create the DAFB with `vram_size` bytes of installed VRAM (512 KiB / 1 MiB /
 // 2 MiB; the CPU aperture is fixed at 2 MiB regardless) and the monitor
 // `monitor` strapped to its port, an indexed sense code (below): what the
@@ -48,13 +45,19 @@ void dafb_load(dafb_t *dafb, checkpoint_t *cp);
 void dafb_delete(dafb_t *dafb);
 void dafb_checkpoint(dafb_t *dafb, checkpoint_t *cp);
 
-// Attach the scheduler: Swatch VBL/cursor events run from the programmed
-// timing (a 60.15 Hz fallback covers the pre-mode-set window).  On a
-// restore (`cp` non-NULL) the frame event comes back with the event queue.
+// Attach the scheduler and register the frame event: Swatch VBL/cursor
+// events run from the programmed timing (a 60.15 Hz fallback covers the
+// pre-mode-set window).
 void dafb_attach_scheduler(dafb_t *dafb, struct scheduler *sched);
 
-// Video interrupt output — level-sensitive.
-void dafb_set_irq_callback(dafb_t *dafb, dafb_irq_cb cb, void *context);
+// Power-on: arm the frame event unless it is already pending (it re-arms
+// itself, so a power cycle keeps its phase; a load brings it back with the
+// event queue).
+void dafb_start_frames(dafb_t *dafb);
+
+// The video interrupt output, active high (line.h): VIA2 PA6 and the
+// /SLOTIRQ aggregate.
+line_t *dafb_irq(dafb_t *dafb);
 
 // Monitor on the sense lines, in Apple's INDEXED numbering
 // (DepVideoEqu.a's indexedSense* equates): 0..7 is the passive 3-bit code
@@ -88,19 +91,20 @@ void dafb_set_ac842a(dafb_t *dafb, bool ac842a);
 // linear 16 bpp CLUT.
 void dafb_set_antelope(dafb_t *dafb, bool antelope);
 
-// TurboSCSI DRQ observation: channel `chan` (0/1) control
-// register reads present the controller's live DRQ in bit 9.
-typedef bool (*dafb_drq_query_fn)(void *context);
-void dafb_set_scsi_drq_query(dafb_t *dafb, int chan, dafb_drq_query_fn fn, void *context);
+// TurboSCSI DRQ observation: channel `chan` (0/1) control register reads
+// present the controller's live DRQ in bit 9.  The slot for that
+// controller's DREQ line (scsi_53c96_dreq_line); unconnected, it reads low.
+const line_t **dafb_scsi_drq(dafb_t *dafb, int chan);
 
 // Host pointer to the VRAM buffer (for page-table mapping).
-// A power cycle: VRAM cleared, the power-on raster blanked.
+// Power-on (a new machine, and a power cycle): VRAM cleared, the power-on
+// raster blanked.
 void dafb_power_on(dafb_t *dafb);
 
 uint8_t *dafb_vram(dafb_t *dafb);
 uint32_t dafb_vram_size(dafb_t *dafb);
 
-// The scanout display (substrate .display hook).
+// The scanout display (the dafb class's display_role_ops_t).
 display_t *dafb_display(dafb_t *dafb);
 
 // Attach machine.video{,.framebuffer} for this chip.  Called once the object

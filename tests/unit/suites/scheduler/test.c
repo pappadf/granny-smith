@@ -69,6 +69,7 @@
 
 #include "checkpoint.h"
 #include "gs_assert.h"
+#include "line.h"
 #include "memory.h"
 #include "object.h"
 #include "scheduler.h"
@@ -173,8 +174,9 @@ uint32_t platform_current_client(void) {
     return g_client;
 }
 
-void trigger_vbl(config_t *restrict config) {
-    (void)config;
+// The frame tick's receiver (scheduler_frame), connected by test_scheduler_new.
+static void test_frame(void *rx, uint32_t word) {
+    (void)rx, (void)word;
     g_host.vbls++;
 }
 
@@ -269,6 +271,19 @@ struct object *object_root(void) {
 }
 struct object *machine_object(void) {
     return NULL;
+}
+void object_compute_path(struct object *o, char *buf, size_t size) {
+    (void)o;
+    if (size)
+        buf[0] = '\0';
+}
+// A saved event names its source by its object's path: here every source is
+// "the object at" its address, which is the same before and after a restore
+// because the sources are this file's globals.
+bool machine_source_key(void *ctx, void *source, char *buf, size_t size) {
+    (void)ctx;
+    snprintf(buf, size, "machine.object_%p", source);
+    return true;
 }
 struct object *object_new(const class_desc_t *cls, void *instance_data, const char *name) {
     (void)cls;
@@ -417,12 +432,25 @@ static void test_poll_interrupt(void *ctx) {
 static const sched_cpu_if_t g_test_cpu_if = {&g_dummy_cpu, test_run_sprint, test_is_stopped, test_poll_interrupt};
 #define TEST_CPU (&g_test_cpu_if)
 
+// A scheduler running the stub CPU.
+static scheduler_t *test_scheduler_new(void) {
+    scheduler_t *s = scheduler_init();
+    if (s) {
+        scheduler_attach_cpu(s, TEST_CPU);
+        pulse_connect(scheduler_frame(s), test_frame, NULL);
+    }
+    return s;
+}
+
+static sched_event_t g_ping_ev; // the ping's event type with g_sched
+
 // Self-rescheduling event: fires every 77,777 cycles forever, so sprints get
 // clamped at event boundaries and the interleaving is non-trivial.
 static void ping_event(void *source, uint64_t data) {
     (void)data;
     g_host.pings++;
-    scheduler_new_cpu_event(g_sched, ping_event, source, 0, 77777, 0);
+    (void)source;
+    scheduler_new_cpu_event(g_sched, g_ping_ev, 0, 77777, 0);
 }
 
 // Stops the run mid-frame, the way the shell's `scheduler.run N` budget event
@@ -455,12 +483,12 @@ static void test_set_min_speed(scheduler_t *s, double multiplier) {
 static scheduler_t *fresh_scheduler(bool with_ping) {
     *platform_pacing() = HOST_PACING_DEFAULT; // each test starts from the host default
     g_host = HOST_MODEL_DEFAULT;
-    scheduler_t *s = scheduler_init(TEST_CPU);
+    scheduler_t *s = test_scheduler_new();
     ASSERT_TRUE(s != NULL);
     g_sched = s;
     if (with_ping) {
-        scheduler_new_event_type(s, "test", &g_dummy_cfg, "ping", ping_event);
-        scheduler_new_cpu_event(s, ping_event, &g_dummy_cfg, 0, 77777, 0);
+        g_ping_ev = scheduler_new_event_type(s, &g_dummy_cfg, "ping", ping_event);
+        scheduler_new_cpu_event(s, g_ping_ev, 0, 77777, 0);
     }
     return s;
 }
@@ -698,7 +726,7 @@ TEST(test_single_timeline_across_modes) {
     // (c) headless-style: exactly `frames` back-to-back frame-units
     s = fresh_scheduler(true);
     for (uint64_t f = 0; f < frames; f++)
-        scheduler_run_frame(s, TEST_CFG, platform_pacing());
+        scheduler_run_frame(s, platform_pacing());
     uint64_t headless_cycles = scheduler_cpu_cycles(s);
     uint64_t headless_instr = cpu_instr_count();
     uint64_t headless_pings = g_host.pings;
@@ -751,7 +779,7 @@ TEST(test_short_runs_dont_multiply_vbls) {
     // Reference: whole frame-units back to back — one VBL each, by definition.
     scheduler_t *s = fresh_scheduler(false);
     for (int f = 0; f < frames; f++)
-        scheduler_run_frame(s, TEST_CFG, platform_pacing());
+        scheduler_run_frame(s, platform_pacing());
     uint64_t whole_cycles = scheduler_cpu_cycles(s);
     uint64_t whole_vbls = g_host.vbls;
     teardown(s);
@@ -764,11 +792,11 @@ TEST(test_short_runs_dont_multiply_vbls) {
     ASSERT_TRUE(slice > 0);
 
     s = fresh_scheduler(false);
-    scheduler_new_event_type(s, "test", &g_dummy_cfg, "stop", stop_event);
+    sched_event_t stop = scheduler_new_event_type(s, &g_dummy_cfg, "stop", stop_event);
     uint64_t calls = 0;
     while (scheduler_cpu_cycles(s) < whole_cycles) {
-        scheduler_new_cpu_event(s, stop_event, &g_dummy_cfg, 0, slice, 0);
-        scheduler_run_frame(s, TEST_CFG, platform_pacing());
+        scheduler_new_cpu_event(s, stop, 0, slice, 0);
+        scheduler_run_frame(s, platform_pacing());
         calls++;
     }
     uint64_t chopped_vbls = g_host.vbls;
@@ -795,7 +823,7 @@ TEST(test_accelerated_timebase_invariant) {
     // Reference: authentic paced run
     scheduler_t *s = fresh_scheduler(true);
     for (int f = 0; f < frames; f++)
-        scheduler_run_frame(s, TEST_CFG, platform_pacing());
+        scheduler_run_frame(s, platform_pacing());
     uint64_t ref_cycles = scheduler_cpu_cycles(s);
     uint64_t ref_instr = cpu_instr_count();
     uint64_t ref_pings = g_host.pings;
@@ -807,7 +835,7 @@ TEST(test_accelerated_timebase_invariant) {
         test_set_mode(s, schedule_accelerated);
         test_set_speed(s, speeds[i]);
         for (int f = 0; f < frames; f++)
-            scheduler_run_frame(s, TEST_CFG, platform_pacing());
+            scheduler_run_frame(s, platform_pacing());
 
         // Timebase: total cycles within one instruction's truncation per frame
         int64_t drift = (int64_t)scheduler_cpu_cycles(s) - (int64_t)ref_cycles;
@@ -854,13 +882,13 @@ TEST(test_accelerated_mode_switch_hygiene) {
     // Authentic per-frame instruction count (paced, speed setting present)
     test_set_speed(s, 8.0); // must be inert outside accelerated
     uint64_t i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     uint64_t paced_instr = cpu_instr_count() - i0;
 
     // Accelerated at 8x: ~8x the instructions per frame
     test_set_mode(s, schedule_accelerated);
     i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     uint64_t accel_instr = cpu_instr_count() - i0;
     ASSERT_TRUE(accel_instr > paced_instr * 7 && accel_instr < paced_instr * 9);
 
@@ -869,7 +897,7 @@ TEST(test_accelerated_mode_switch_hygiene) {
     test_set_mode(s, schedule_paced);
     i0 = cpu_instr_count();
     uint64_t c0 = scheduler_cpu_cycles(s);
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     uint64_t di = cpu_instr_count() - i0;
     ASSERT_TRUE(di == paced_instr);
     ASSERT_TRUE(scheduler_cpu_cycles(s) - c0 == di * DEFAULT_CPI);
@@ -882,7 +910,7 @@ TEST(test_accelerated_speed_clamp) {
     // Authentic reference frame
     scheduler_t *s = fresh_scheduler(false);
     uint64_t i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     uint64_t ref = cpu_instr_count() - i0;
     teardown(s);
 
@@ -891,7 +919,7 @@ TEST(test_accelerated_speed_clamp) {
     test_set_mode(s, schedule_accelerated);
     test_set_speed(s, 0.25);
     i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     ASSERT_TRUE(cpu_instr_count() - i0 == ref);
     teardown(s);
 
@@ -900,7 +928,7 @@ TEST(test_accelerated_speed_clamp) {
     test_set_mode(s, schedule_accelerated);
     test_set_speed(s, 100.0);
     i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     double ratio = (double)(cpu_instr_count() - i0) / (double)ref;
     ASSERT_TRUE(ratio > 8.0 * 0.99 && ratio < 8.0 * 1.01);
     teardown(s);
@@ -930,7 +958,7 @@ TEST(test_accelerated_paced_pacing) {
 static uint64_t authentic_per_frame(void) {
     scheduler_t *s = fresh_scheduler(false);
     uint64_t i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     uint64_t pf = cpu_instr_count() - i0;
     teardown(s);
     return pf;
@@ -996,7 +1024,7 @@ static void gov_drive_until(double *now, double until) {
 // is untouched -- usable while the host is behind and no tick is clean).
 static double speed_now(scheduler_t *s, uint64_t pf1) {
     uint64_t i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     return (double)(cpu_instr_count() - i0) / (double)pf1;
 }
 
@@ -1261,7 +1289,7 @@ TEST(test_governor_max_speed_cap) {
     // A pinned speed is clamped to the cap as well
     test_set_speed(s, 8.0);
     uint64_t i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     double pinned = (double)(cpu_instr_count() - i0) / (double)pf1;
     ASSERT_TRUE(pinned > 2.9 && pinned < 3.1);
     teardown(s);
@@ -1278,20 +1306,20 @@ TEST(test_governor_pin_unpin) {
 
     // Auto, no main-loop ticks yet: the governor rests at the authentic speed
     uint64_t i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     ASSERT_TRUE(cpu_instr_count() - i0 == pf1);
 
     // Pin 4x: takes effect immediately, no governor involved
     test_set_speed(s, 4.0);
     i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     double pinned = (double)(cpu_instr_count() - i0) / (double)pf1;
     ASSERT_TRUE(pinned > 3.9 && pinned < 4.1);
 
     // Unpin (0 = auto): back to the resting speed until the main loop ticks
     test_set_speed(s, 0.0);
     i0 = cpu_instr_count();
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     ASSERT_TRUE(cpu_instr_count() - i0 == pf1);
     teardown(s);
 }
@@ -1317,16 +1345,16 @@ TEST(test_ns_delay_rounds_sub_cycle_up_to_one_cycle) {
     scheduler_t *s = fresh_scheduler(false);
     int src = 0;
     scheduler_set_frequency(s, 1000000);
-    scheduler_new_event_type(s, "probe", &src, "a", forget_cb_a);
+    sched_event_t ev_a = scheduler_new_event_type(s, &src, "a", forget_cb_a);
     ASSERT_TRUE(scheduler_cpu_cycles(s) == 0);
 
     const uint64_t delays[] = {1, 999, 1000, 1999, 2000};
     const double want_ns[] = {1000.0, 1000.0, 1000.0, 1000.0, 2000.0}; // 1, 1, 1, 1 (floored), 2 cycles
     for (size_t i = 0; i < sizeof(delays) / sizeof(delays[0]); i++) {
-        scheduler_new_cpu_event(s, forget_cb_a, &src, 0, 0, delays[i]);
-        ASSERT_TRUE(scheduler_last_event_ns(s, forget_cb_a) == want_ns[i]);
+        scheduler_new_cpu_event(s, ev_a, 0, 0, delays[i]);
+        ASSERT_TRUE(scheduler_last_event_ns(s, ev_a) == want_ns[i]);
         scheduler_forget_source(s, &src);
-        scheduler_new_event_type(s, "probe", &src, "a", forget_cb_a);
+        ev_a = scheduler_new_event_type(s, &src, "a", forget_cb_a);
     }
     teardown(s);
 }
@@ -1338,9 +1366,9 @@ TEST(test_ns_delay_conversion_does_not_overflow) {
     scheduler_t *s = fresh_scheduler(false);
     int src = 0;
     scheduler_set_frequency(s, 1000000);
-    scheduler_new_event_type(s, "probe", &src, "a", forget_cb_a);
-    scheduler_new_cpu_event(s, forget_cb_a, &src, 0, 0, 1000000000000000000ULL + 1999);
-    double got = scheduler_last_event_ns(s, forget_cb_a);
+    sched_event_t ev_a = scheduler_new_event_type(s, &src, "a", forget_cb_a);
+    scheduler_new_cpu_event(s, ev_a, 0, 0, 1000000000000000000ULL + 1999);
+    double got = scheduler_last_event_ns(s, ev_a);
     // 1e15 + 1 cycles; a wrapped product would land many orders away.
     ASSERT_TRUE(got > 1e18 - 1e4 && got < 1e18 + 1e4);
     scheduler_forget_source(s, &src);
@@ -1348,9 +1376,9 @@ TEST(test_ns_delay_conversion_does_not_overflow) {
     // A frequency that is not a divisor of 1e9: 15.6672 MHz (the Plus clock),
     // one second and a half -- 15667200 + 7833600 cycles exactly.
     scheduler_set_frequency(s, 15667200);
-    scheduler_new_event_type(s, "probe", &src, "a", forget_cb_a);
-    scheduler_new_cpu_event(s, forget_cb_a, &src, 0, 0, 1500000000ULL);
-    double cycles = scheduler_last_event_ns(s, forget_cb_a) * 15667200.0 / 1e9;
+    ev_a = scheduler_new_event_type(s, &src, "a", forget_cb_a);
+    scheduler_new_cpu_event(s, ev_a, 0, 0, 1500000000ULL);
+    double cycles = scheduler_last_event_ns(s, ev_a) * 15667200.0 / 1e9;
     ASSERT_TRUE(cycles > 23500800.0 - 0.01 && cycles < 23500800.0 + 0.01);
     teardown(s);
 }
@@ -1368,22 +1396,22 @@ TEST(test_last_event_ns_reports_the_furthest_pending) {
     scheduler_t *s = fresh_scheduler(false);
     int src = 0;
 
-    scheduler_new_event_type(s, "typer", &src, "a", forget_cb_a);
-    scheduler_new_event_type(s, "typer", &src, "b", forget_cb_b);
+    sched_event_t ev_a = scheduler_new_event_type(s, &src, "a", forget_cb_a);
+    sched_event_t ev_b = scheduler_new_event_type(s, &src, "b", forget_cb_b);
 
     // Nothing queued: nothing due.
-    ASSERT_TRUE(scheduler_last_event_ns(s, forget_cb_a) == 0.0);
+    ASSERT_TRUE(scheduler_last_event_ns(s, ev_a) == 0.0);
 
     // Three under callback a, deliberately out of time order so "last"
     // cannot be "whatever was added most recently" or "head of the queue".
-    scheduler_new_cpu_event(s, forget_cb_a, &src, 0, 5000, 0);
-    scheduler_new_cpu_event(s, forget_cb_a, &src, 0, 20000, 0);
-    scheduler_new_cpu_event(s, forget_cb_a, &src, 0, 9000, 0);
+    scheduler_new_cpu_event(s, ev_a, 0, 5000, 0);
+    scheduler_new_cpu_event(s, ev_a, 0, 20000, 0);
+    scheduler_new_cpu_event(s, ev_a, 0, 9000, 0);
     // One under b, further out than any of them.
-    scheduler_new_cpu_event(s, forget_cb_b, &src, 0, 90000, 0);
+    scheduler_new_cpu_event(s, ev_b, 0, 90000, 0);
 
-    double last_a = scheduler_last_event_ns(s, forget_cb_a);
-    double last_b = scheduler_last_event_ns(s, forget_cb_b);
+    double last_a = scheduler_last_event_ns(s, ev_a);
+    double last_b = scheduler_last_event_ns(s, ev_b);
     ASSERT_TRUE(last_a > 0.0 && last_b > 0.0);
 
     // The ratio is the assertion, so this says nothing about the clock: b's
@@ -1396,8 +1424,8 @@ TEST(test_last_event_ns_reports_the_furthest_pending) {
 
     // Draining takes the answer back to zero, which is what makes it safe to
     // derive rather than remember: there is nothing to go stale.
-    scheduler_forget_source(s, &src);
-    ASSERT_TRUE(scheduler_last_event_ns(s, forget_cb_a) == 0.0);
+    remove_event(s, ev_a);
+    ASSERT_TRUE(scheduler_last_event_ns(s, ev_a) == 0.0);
 
     teardown(s);
 }
@@ -1410,14 +1438,14 @@ TEST(test_forget_source_drops_events_and_types) {
     const int types0 = scheduler_event_type_count(s);
     const int events0 = scheduler_pending_events(s);
 
-    scheduler_new_event_type(s, "victim", &victim, "a", forget_cb_a);
-    scheduler_new_event_type(s, "victim", &victim, "b", forget_cb_b);
-    scheduler_new_event_type(s, "bystander", &bystander, "a", forget_cb_a);
+    sched_event_t victim_a = scheduler_new_event_type(s, &victim, "a", forget_cb_a);
+    sched_event_t victim_b = scheduler_new_event_type(s, &victim, "b", forget_cb_b);
+    sched_event_t bystander_a = scheduler_new_event_type(s, &bystander, "a", forget_cb_a);
     ASSERT_EQ_INT(scheduler_event_type_count(s), types0 + 3);
 
-    scheduler_new_cpu_event(s, forget_cb_a, &victim, 0, 1000, 0);
-    scheduler_new_cpu_event(s, forget_cb_b, &victim, 0, 2000, 0);
-    scheduler_new_cpu_event(s, forget_cb_a, &bystander, 0, 3000, 0);
+    scheduler_new_cpu_event(s, victim_a, 0, 1000, 0);
+    scheduler_new_cpu_event(s, victim_b, 0, 2000, 0);
+    scheduler_new_cpu_event(s, bystander_a, 0, 3000, 0);
     ASSERT_EQ_INT(scheduler_pending_events(s), events0 + 3);
 
     scheduler_forget_source(s, &victim);
@@ -1437,7 +1465,7 @@ TEST(test_forget_source_drops_events_and_types) {
 
     // The surviving row still resolves, i.e. the table was compacted rather
     // than left with a hole the three linear scans would trip over.
-    scheduler_new_cpu_event(s, forget_cb_a, &bystander, 0, 4000, 0);
+    scheduler_new_cpu_event(s, bystander_a, 0, 4000, 0);
     ASSERT_EQ_INT(scheduler_pending_events(s), events0 + 2);
 
     scheduler_delete(s);
@@ -1461,10 +1489,11 @@ TEST(test_checkpoint_carries_no_host_timing) {
 
     g_host.now = 1000.0;
     g_cp_slot = 0;
-    scheduler_t *a = scheduler_init(TEST_CPU);
+    scheduler_t *a = test_scheduler_new();
     ASSERT_TRUE(a != NULL);
     scheduler_set_frequency(a, 16000000);
     scheduler_set_cpi(a, 4);
+    scheduler_set_source_key(a, machine_source_key, NULL);
     scheduler_checkpoint(a, (checkpoint_t *)1);
     ASSERT_TRUE(g_cp_w[0] > 0);
 
@@ -1472,9 +1501,11 @@ TEST(test_checkpoint_carries_no_host_timing) {
     g_host.now = 987654.0;
     g_cp_r = 0;
     g_cp_slot = 1;
-    scheduler_t *b = scheduler_init(TEST_CPU);
+    scheduler_t *b = test_scheduler_new();
+    scheduler_set_source_key(b, machine_source_key, NULL);
     scheduler_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
+    scheduler_set_source_key(b, machine_source_key, NULL);
     scheduler_checkpoint(b, (checkpoint_t *)1);
 
     ASSERT_EQ_INT((int)g_cp_w[0], (int)g_cp_w[1]);
@@ -1545,10 +1576,11 @@ static void cp_save_valid(uint32_t cpi) {
     g_cp_w[0] = g_cp_w[1] = g_cp_r = 0;
     g_cp_slot = 0;
     g_host.now = 1000.0;
-    scheduler_t *a = scheduler_init(TEST_CPU);
+    scheduler_t *a = test_scheduler_new();
     ASSERT_TRUE(a != NULL);
     scheduler_set_frequency(a, 16000000);
     scheduler_set_cpi(a, cpi);
+    scheduler_set_source_key(a, machine_source_key, NULL);
     scheduler_checkpoint(a, (checkpoint_t *)1); // the counters, then the queue
     ASSERT_TRUE(g_cp_w[0] > 0);
     scheduler_delete(a);
@@ -1564,7 +1596,8 @@ TEST(test_restore_refuses_zero_cpi) {
     g_cp_errors = 0;
     // Without the fix this does not return: cpu_cycles / 0 raises SIGFPE here
     // and traps on wasm.
-    scheduler_t *b = scheduler_init(TEST_CPU);
+    scheduler_t *b = test_scheduler_new();
+    scheduler_set_source_key(b, machine_source_key, NULL);
     scheduler_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     ASSERT_EQ_INT(g_cp_errors, 1);
@@ -1580,12 +1613,14 @@ TEST(test_restore_runs_under_the_host_pacing) {
     ASSERT_EQ_INT((int)scheduler_effective_speed_x256(a), 4 * 256);
     g_cp_w[0] = g_cp_w[1] = g_cp_r = 0;
     g_cp_slot = 0;
+    scheduler_set_source_key(a, machine_source_key, NULL);
     scheduler_checkpoint(a, (checkpoint_t *)1);
     teardown(a);
 
     *platform_pacing() = HOST_PACING_DEFAULT; // the host now paces
     g_cp_r = 0;
-    scheduler_t *b = scheduler_init(TEST_CPU);
+    scheduler_t *b = test_scheduler_new();
+    scheduler_set_source_key(b, machine_source_key, NULL);
     scheduler_load(b, (checkpoint_t *)1);
     ASSERT_TRUE(b != NULL);
     ASSERT_EQ_INT((int)scheduler_effective_speed_x256(b), 256);
@@ -1617,7 +1652,8 @@ TEST(test_restore_refuses_absurd_event_count) {
     cp_poke_u32(g_cp_w[0] - 4, 50000u);
 
     g_cp_errors = 0;
-    scheduler_t *b = scheduler_init(TEST_CPU);
+    scheduler_t *b = test_scheduler_new();
+    scheduler_set_source_key(b, machine_source_key, NULL);
     scheduler_load(b, (checkpoint_t *)1); // the queue is the scheduler's block
     ASSERT_TRUE(b != NULL);
     ASSERT_EQ_INT(g_cp_errors, 1);
@@ -1636,11 +1672,12 @@ static void cp_save_with_one_event(void) {
     g_cp_w[0] = g_cp_w[1] = g_cp_r = 0;
     g_cp_slot = 0;
     g_host.now = 1000.0;
-    scheduler_t *a = scheduler_init(TEST_CPU);
+    scheduler_t *a = test_scheduler_new();
     ASSERT_TRUE(a != NULL);
     scheduler_set_frequency(a, 16000000);
-    scheduler_new_event_type(a, "net", &g_restore_owner, "poll", ping_event);
-    scheduler_new_cpu_event(a, ping_event, &g_restore_owner, 7, 0, 1000000);
+    sched_event_t poll = scheduler_new_event_type(a, &g_restore_owner, "poll", ping_event);
+    scheduler_new_cpu_event(a, poll, 7, 0, 1000000);
+    scheduler_set_source_key(a, machine_source_key, NULL);
     scheduler_checkpoint(a, (checkpoint_t *)1);
     scheduler_delete(a);
     g_cp_r = 0;
@@ -1649,9 +1686,10 @@ static void cp_save_with_one_event(void) {
 TEST(test_restore_resolves_a_registered_event) {
     cp_save_with_one_event();
     g_cp_errors = 0;
-    scheduler_t *b = scheduler_init(TEST_CPU);
+    scheduler_t *b = test_scheduler_new();
     ASSERT_TRUE(b != NULL);
-    scheduler_new_event_type(b, "net", &g_restore_owner, "poll", ping_event); // built before the load
+    scheduler_new_event_type(b, &g_restore_owner, "poll", ping_event); // built before the load
+    scheduler_set_source_key(b, machine_source_key, NULL);
     scheduler_load(b, (checkpoint_t *)1);
     ASSERT_EQ_INT(g_cp_errors, 0);
     ASSERT_EQ_INT(scheduler_pending_device_events(b), 1);
@@ -1661,9 +1699,10 @@ TEST(test_restore_resolves_a_registered_event) {
 TEST(test_restore_refuses_an_event_whose_type_is_not_registered) {
     cp_save_with_one_event();
     g_cp_errors = 0;
-    scheduler_t *b = scheduler_init(TEST_CPU);
+    scheduler_t *b = test_scheduler_new();
     ASSERT_TRUE(b != NULL);
     // Nothing registers "net.poll" this time.
+    scheduler_set_source_key(b, machine_source_key, NULL);
     scheduler_load(b, (checkpoint_t *)1);
     ASSERT_EQ_INT(g_cp_errors, 1);
     ASSERT_EQ_INT(scheduler_pending_device_events(b), 0);
@@ -1678,15 +1717,15 @@ TEST(test_restore_refuses_an_event_whose_type_is_not_registered) {
 // reported only a count.
 TEST(test_pending_event_counts_track_the_queue) {
     g_host.now = 1000.0;
-    scheduler_t *s = scheduler_init(TEST_CPU);
+    scheduler_t *s = test_scheduler_new();
     ASSERT_TRUE(s != NULL);
     ASSERT_EQ_INT(scheduler_pending_device_events(s), 0);
 
     int owner_a = 0, owner_b = 0;
-    scheduler_new_event_type(s, "a", &owner_a, "tick", ping_event);
-    scheduler_new_event_type(s, "b", &owner_b, "tick", ping_event);
-    scheduler_new_cpu_event(s, ping_event, &owner_a, 0, 0, 1000000);
-    scheduler_new_cpu_event(s, ping_event, &owner_b, 0, 0, 2000000);
+    sched_event_t tick_a = scheduler_new_event_type(s, &owner_a, "tick", ping_event);
+    sched_event_t tick_b = scheduler_new_event_type(s, &owner_b, "tick", ping_event);
+    scheduler_new_cpu_event(s, tick_a, 0, 0, 1000000);
+    scheduler_new_cpu_event(s, tick_b, 0, 0, 2000000);
     ASSERT_EQ_INT(scheduler_pending_device_events(s), 2);
 
     // Forgetting one source leaves the other's event alone -- which is what
@@ -1713,27 +1752,30 @@ static uint64_t g_periodic_stamps[8];
 static scheduler_t *g_periodic_sched;
 static bool g_cancel_self;
 
+static sched_event_t g_periodic_ev;
+
 static void periodic_event(void *source, uint64_t data) {
     (void)data;
     if (g_periodic_fires < 8)
         g_periodic_stamps[g_periodic_fires] = scheduler_cpu_cycles(g_periodic_sched);
     g_periodic_fires++;
     if (g_cancel_self)
-        remove_event(g_periodic_sched, periodic_event, source);
+        remove_event(g_periodic_sched, g_periodic_ev);
+    (void)source;
 }
 
 TEST(test_periodic_repeats_without_self_rearm) {
     int owner = 0;
     g_host.now = 1000.0;
-    scheduler_t *s = scheduler_init(TEST_CPU);
+    scheduler_t *s = test_scheduler_new();
     g_periodic_sched = s;
     g_periodic_fires = 0;
     g_cancel_self = false;
     scheduler_set_frequency(s, 1000000); // 1 MHz: 1 cycle == 1 us
-    scheduler_new_event_type(s, "probe", &owner, "tick", periodic_event);
+    g_periodic_ev = scheduler_new_event_type(s, &owner, "tick", periodic_event);
 
     // Armed ONCE, with no re-arm anywhere in the handler.
-    scheduler_new_cpu_event(s, periodic_event, &owner, 0, 100, 0, true);
+    scheduler_new_cpu_event(s, g_periodic_ev, 0, 100, 0, true);
     ASSERT_EQ_INT(scheduler_pending_device_events(s), 1);
 
     scheduler_run_instructions(s, 1000);
@@ -1749,13 +1791,13 @@ TEST(test_periodic_repeats_without_self_rearm) {
 TEST(test_periodic_does_not_drift) {
     int owner = 0;
     g_host.now = 1000.0;
-    scheduler_t *s = scheduler_init(TEST_CPU);
+    scheduler_t *s = test_scheduler_new();
     g_periodic_sched = s;
     g_periodic_fires = 0;
     g_cancel_self = false;
     scheduler_set_frequency(s, 1000000);
-    scheduler_new_event_type(s, "probe", &owner, "tick", periodic_event);
-    scheduler_new_cpu_event(s, periodic_event, &owner, 0, 100, 0, true);
+    g_periodic_ev = scheduler_new_event_type(s, &owner, "tick", periodic_event);
+    scheduler_new_cpu_event(s, g_periodic_ev, 0, 100, 0, true);
 
     scheduler_run_instructions(s, 2000);
     ASSERT_TRUE(g_periodic_fires >= 3);
@@ -1772,13 +1814,13 @@ TEST(test_periodic_does_not_drift) {
 TEST(test_periodic_can_be_cancelled_from_its_own_handler) {
     int owner = 0;
     g_host.now = 1000.0;
-    scheduler_t *s = scheduler_init(TEST_CPU);
+    scheduler_t *s = test_scheduler_new();
     g_periodic_sched = s;
     g_periodic_fires = 0;
     g_cancel_self = true;
     scheduler_set_frequency(s, 1000000);
-    scheduler_new_event_type(s, "probe", &owner, "tick", periodic_event);
-    scheduler_new_cpu_event(s, periodic_event, &owner, 0, 100, 0, true);
+    g_periodic_ev = scheduler_new_event_type(s, &owner, "tick", periodic_event);
+    scheduler_new_cpu_event(s, g_periodic_ev, 0, 100, 0, true);
 
     scheduler_run_instructions(s, 2000);
     ASSERT_EQ_INT(g_periodic_fires, 1); // fired once, then stopped itself
@@ -1791,13 +1833,13 @@ TEST(test_periodic_can_be_cancelled_from_its_own_handler) {
 TEST(test_periodic_is_cancelled_by_forget_source) {
     int owner = 0;
     g_host.now = 1000.0;
-    scheduler_t *s = scheduler_init(TEST_CPU);
+    scheduler_t *s = test_scheduler_new();
     g_periodic_sched = s;
     g_periodic_fires = 0;
     g_cancel_self = false;
     scheduler_set_frequency(s, 1000000);
-    scheduler_new_event_type(s, "probe", &owner, "tick", periodic_event);
-    scheduler_new_cpu_event(s, periodic_event, &owner, 0, 100, 0, true);
+    g_periodic_ev = scheduler_new_event_type(s, &owner, "tick", periodic_event);
+    scheduler_new_cpu_event(s, g_periodic_ev, 0, 100, 0, true);
     ASSERT_EQ_INT(scheduler_pending_device_events(s), 1);
 
     scheduler_forget_source(s, &owner);
@@ -1813,13 +1855,13 @@ TEST(test_periodic_is_cancelled_by_forget_source) {
 TEST(test_one_shot_still_fires_once) {
     int owner = 0;
     g_host.now = 1000.0;
-    scheduler_t *s = scheduler_init(TEST_CPU);
+    scheduler_t *s = test_scheduler_new();
     g_periodic_sched = s;
     g_periodic_fires = 0;
     g_cancel_self = false;
     scheduler_set_frequency(s, 1000000);
-    scheduler_new_event_type(s, "probe", &owner, "tick", periodic_event);
-    scheduler_new_cpu_event(s, periodic_event, &owner, 0, 100, 0);
+    g_periodic_ev = scheduler_new_event_type(s, &owner, "tick", periodic_event);
+    scheduler_new_cpu_event(s, g_periodic_ev, 0, 100, 0);
 
     scheduler_run_instructions(s, 2000);
     ASSERT_EQ_INT(g_periodic_fires, 1);
@@ -1841,7 +1883,7 @@ TEST(test_a_mode_reports_its_owner_and_its_reason) {
     ASSERT_TRUE(strstr(g_last_event, "\"budget\":1000") != NULL);
     ASSERT_EQ_INT(scheduler_run_owner(s), 7);
     while (scheduler_is_running(s))
-        scheduler_run_frame(s, TEST_CFG, platform_pacing());
+        scheduler_run_frame(s, platform_pacing());
     ASSERT_EQ_INT(g_events, 2);
     ASSERT_TRUE(strstr(g_last_event, "\"event\":\"mode_ended\"") != NULL);
     ASSERT_TRUE(strstr(g_last_event, "\"reason\":\"budget\"") != NULL);
@@ -1854,7 +1896,7 @@ TEST(test_a_mode_reports_its_owner_and_its_reason) {
     ASSERT_TRUE(scheduler_run_with_budget(s, 0));
     ASSERT_EQ_INT(g_events, 3);
     ASSERT_TRUE(strstr(g_last_event, "\"owner\":0") != NULL);
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     ASSERT_TRUE(scheduler_is_running(s));
     ASSERT_EQ_INT(g_events, 3);
     // A client's stop does not end a mode it does not own; any-owner does.
@@ -1921,11 +1963,11 @@ TEST(test_a_stop_with_an_empty_queue_still_sees_the_next_vbl) {
     g_host.cpu_mode = FAKE_STOP;
     g_host.cpu_k = 10;
     uint64_t c0 = scheduler_cpu_cycles(s);
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     uint64_t frame_cycles = scheduler_cpu_cycles(s) - c0;
     ASSERT_TRUE(frame_cycles > 0);
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
-    scheduler_run_frame(s, TEST_CFG, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
+    scheduler_run_frame(s, platform_pacing());
     ASSERT_EQ_INT((long long)g_host.vbls, 3); // one VBL per frame, the sleeping frames included
     ASSERT_EQ_INT((long long)(scheduler_cpu_cycles(s) - c0), (long long)(3 * frame_cycles)); // time passed
     ASSERT_EQ_INT((long long)g_host.cpu_executed, 10); // the CPU ran only until its STOP
@@ -1972,9 +2014,9 @@ TEST(test_a_breakpoint_stop_leaves_no_overdue_event) {
     scheduler_t *s = fresh_scheduler(false);
     scheduler_set_cpi(s, 10);
     g_bp_fires = 0;
-    scheduler_new_event_type(s, "test", &g_dummy_cfg, "bp", bp_event);
-    scheduler_new_cpu_event(s, bp_event, &g_dummy_cfg, 0, 8, 0); // due inside the first instruction
-    scheduler_new_cpu_event(s, bp_event, &g_dummy_cfg, 0, 1000, 0); // a later one, still queued at the stop
+    sched_event_t bp = scheduler_new_event_type(s, &g_dummy_cfg, "bp", bp_event);
+    scheduler_new_cpu_event(s, bp, 0, 8, 0); // due inside the first instruction
+    scheduler_new_cpu_event(s, bp, 0, 1000, 0); // a later one, still queued at the stop
     g_host.debugger_on = true;
     g_host.break_after = 1; // break on the second instruction
     uint64_t c0 = scheduler_cpu_cycles(s);

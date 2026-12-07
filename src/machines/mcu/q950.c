@@ -33,11 +33,10 @@ static const mcu_board_desc_t q950_board_desc = {
 
 static const mcu_board_t q950_board = {
     .desc = &q950_board_desc,
-    .via1_output = q900_via1_output,
-    .via1_shift_out = q900_via1_shift_out,
-    .via2_output = quadra040_via2_output,
-    .build_devices = q900_build_devices,
+    .tower = true,
+    .wire = q900_wire,
     .scc_irq = q900_scc_irq,
+    .scsi96_irq = q900_scsi96_irq,
 };
 
 const hw_profile_t machine_q950 = {
@@ -64,6 +63,6 @@ const hw_profile_t machine_q950 = {
     .nubus_slots = q900_nubus_slots, // same Eclipse board (q900_internal.h)
 
     .pram = &pram_defaults_q950,
-    .substrate = &mcu_substrate,
+    .family = &mcu_family,
     .board = &q950_board,
 };

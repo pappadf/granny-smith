@@ -1,110 +1,129 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) pappadf
 // card_slots.h
-// The slot collection NuBus (nubus_class.c) and PCI (pci_class.c) build the
-// same way, the object-model half of the card-registry layer
-// (card_registry.h): the bus node `machine.<bus>` with its `slot`
-// container, one slot node per slot the machine declares, and the `card`
-// child of a populated one.
+// What NuBus (nubus_class.c) and PCI (pci_class.c) slots share, the
+// object-model half of the card-registry layer (card_registry.h).
 //
-// Every declared slot has a node, populated or not.  An empty slot is its
-// node with `empty` true and no `card` child; a populated one has `empty`
-// false and its card under `card`.  Each bus adds its own members to the
-// slot class (PCI's declaration: label, bus, device, irq) and its own card
-// subtree; the shared part is how the nodes come into being and what
-// `number` and `empty` say.
+// A slot is an object the build engine makes: `<holder>.slot[N]`, an entry of
+// the object that decodes the bus's slot space (machine.nubus, a NuBus bridge,
+// a PCI host bridge), one per slot the machine declares, populated or not.  A
+// populated one has its card as its `card` child, an object of the card's own
+// class, which the slot's children() declares; an empty one has none.  Nothing
+// seats a card after the build: a slot is built with the card its seat names.
+//
+// Every slot keeps a record (card_slot_t) that says what it was built from and
+// reaches its card; the machine lists its slot records by slot number
+// (config_t.card_slot), which is how the machine-wide questions are answered
+// without a bus object: which display the monitor shows, what the
+// checkpoint's description says the slots hold, which ROM each card runs, and
+// what a power cycle does to the cards.  No machine has both buses, and slot
+// numbers are unique on a machine.
 
 #ifndef CARD_SLOTS_H
 #define CARD_SLOTS_H
 
 // === Includes ===
 
+#include "line.h"
+#include "machine_params.h" // slot_opts_t
 #include "object.h"
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 struct config;
+struct display;
 
 // === Type Definitions ===
 
-// One slot node's instance data: which slot it is, and whether a card node
-// sits under it.  Each bus keeps one per slot.
+struct card_slot;
+
+// What a bus's slot answers about its card.  Every hook is optional.
+typedef struct card_slot_ops {
+    // The display the card produces now, or NULL (none, or not producing).
+    struct display *(*display)(struct card_slot *s);
+    // The card holds the monitor whatever the configuration connected it to
+    // (a pass-through 3D card while it drives the output).
+    bool (*holds_monitor)(struct card_slot *s);
+    // The ROM chip image the card runs, for the checkpoint to carry: false for
+    // no card, or a ROM the build makes again.
+    bool (*rom)(const struct card_slot *s, const uint8_t **data, size_t *size, const char **path);
+    // A power cycle (machine.restart): the card loses what power loses.
+    void (*power_cycle)(struct card_slot *s);
+} card_slot_ops_t;
+
+// One slot's record: the slot node's instance data.
 typedef struct card_slot {
     int number; // the slot number, as `slot[N]` indexes it
-    int bus; // the bus it is on, by the family's index (0 where there is one)
-    bool seated; // a `card` child is attached
+    int bus; // the bus it is on, by the family's index (0 for NuBus)
+    // What the checkpoint's description says about the slot: `described`
+    // false where it says nothing (an empty PCI socket the document did not
+    // name).  NuBus seats are always definite.
+    bool described;
+    slot_opts_t seat;
+    void *card; // the seated card (nubus_card_t, pci_device_t); NULL: empty
+    struct object *node; // the slot node
+    struct object *fb; // the card's framebuffer node (NULL: no display)
+    const card_slot_ops_t *ops;
+    // The slot's interrupt request (NuBus /NMRQ, a PCI slot's strapped INTx),
+    // true while the card requests.  The card drives it (card_slot_drive_irq);
+    // the board or bridge that aggregates the slots' requests is its receiver,
+    // joined in the family's connect (card_slots_connect_irq).  The level is
+    // not saved: the card's own registers hold the request, and the receiver
+    // keeps the latch the guest reads.
+    line_t irq;
+    void (*irq_rx_fn)(void *rx, int slot, bool level);
+    void *irq_rx;
 } card_slot_t;
-
-struct card_slot_bus;
-
-// One `slot` container's view: the slots of one bus (or every slot, `bus` -1).
-typedef struct card_slot_view {
-    struct card_slot_bus *b;
-    int bus;
-} card_slot_view_t;
-
-#define CARD_SLOT_MAX_VIEWS 4
-
-// One bus's slot collection.  The bus fills the descriptor half statically;
-// the live half is this module's.
-typedef struct card_slot_bus {
-    const char *name; // the bus node's path segment ("nubus", "pci")
-    const char *label; // its SYSTEM-tree label ("NuBus", "PCI")
-    int order; // its object_order under `machine` (OBJ_ORDER_*)
-    const class_desc_t *bus_class; // the bus node's class
-    const collection_desc_t *slots_desc; // the `slot` container; its by_index.get is card_slots_entry
-    // The node that decodes the slots on bus `bus` (the board's bridge),
-    // their parent; NULL for none (the slots go under machine.<name>).
-    struct object *(*holder)(struct config *cfg, int bus);
-    object_cache_t nodes; // live: the slot nodes, by slot number
-    const void *owner; // live: the bus the nodes describe (NULL: none built)
-    card_slot_view_t views[CARD_SLOT_MAX_VIEWS]; // live: the containers' views
-} card_slot_bus_t;
-
-// The slot cache's initialiser, for the descriptor's `nodes` member.
-#define CARD_SLOT_NODES(slot_cls) OBJECT_CACHE((slot_cls), "slot")
 
 // === Operations ===
 
-// The root-install body (a bus's root_install_fn): attaches `machine.<bus>`
-// and its `slot` container under the machine node when `present` (the
-// machine has the bus).  Where the board says which node decodes a bus's
-// slots (`holder`), that node gets a `slot` container of its own and the
-// bus's slots are its, and there is no `machine.<bus>`.
-void card_slots_install(card_slot_bus_t *b, struct config *cfg, bool present);
+// Put slot `s` in its machine's list (its construct), or take it out (its
+// destroy).
+void card_slot_register(struct config *cfg, card_slot_t *s);
+void card_slot_unregister(struct config *cfg, card_slot_t *s);
 
-// The `slot` container's by_index getter, shared: the slot node for `index`,
-// or NULL for a slot the machine does not declare.
-struct object *card_slots_entry(struct object *self, int index);
+// The machine's slot record for `number`, or NULL.
+card_slot_t *card_slot_find(struct config *cfg, int number);
 
-// Start a build of `owner`'s slot nodes, dropping any earlier ones.
-void card_slots_begin(card_slot_bus_t *b, const void *owner);
+// The card in slot `number` drives its interrupt request.  Every drive
+// reaches the receiver, a repeated level included: a card re-asserts its
+// request on each event that raises it (each VBL), and the receiver latches
+// it each time, as it latches the hardware's level.  Unconnected, nothing.
+void card_slot_drive_irq(struct config *cfg, int number, bool level);
 
-// The node of declared slot `rec->number` (made now, `rec` its instance
-// data), labelled `label` ("Slot" when NULL) and ordered by its number;
-// empty until card_slot_seat.  NULL when it cannot be made.
-struct object *card_slot_open(card_slot_bus_t *b, card_slot_t *rec, const char *label);
+// Join every slot's interrupt request to the board or bridge that aggregates
+// them: `fn(rx, slot, level)` on each drive.  For the family's connect; a
+// NULL `fn` disconnects them (a machine being destroyed).
+void card_slots_connect_irq(struct config *cfg, void (*fn)(void *rx, int slot, bool level), void *rx);
 
-// Seat a card node under `slot` (made by card_slot_open with `rec`): class
-// `cls` over `card`, named `card`, labelled `label`.  The slot reads
-// populated from here on.  Returns the card node, or NULL.
-struct object *card_slot_seat(struct object *slot, card_slot_t *rec, const class_desc_t *cls, void *card,
-                              const char *label);
-
-// The class of a card node: `base` (the bus's card members) named `name`
-// with role `role`, one per name for the life of the process.
-const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *name, const char *role);
-
-// Free every slot node and its subtree.
-void card_slots_clear(card_slot_bus_t *b);
-
-// Do the nodes describe `owner`?  On checkpoint restore the new machine's
-// tree is built BEFORE the old machine is destroyed, so the old bus's
-// teardown asks first and leaves the new tree alone.
-bool card_slots_owned_by(const card_slot_bus_t *b, const void *owner);
+// The class of a card node: `base` (the bus's card members, lifecycle and
+// build operations) named `name` with role `role` and the event types
+// `events` its device registers (NULL: none), one per name for the life of
+// the process.
+const class_desc_t *card_slot_class_named(const class_desc_t *base, const char *name, const char *role,
+                                          const event_decl_t *events);
 
 // The slot node's `number` and `empty` attributes, for each bus's slot class.
 value_t card_slot_attr_number(struct object *self, const struct member *m);
 value_t card_slot_attr_empty(struct object *self, const struct member *m);
+
+// Delete the nodes a card attached under its own node (its views: `config`,
+// `framebuffer`, a kind's own), leaving the engine's children to the engine.
+void card_slot_delete_views(struct object *card_node);
+
+// --- The machine's slots ------------------------------------------------------
+
+// The ROM the card in `slot` runs, for the checkpoint to carry (see
+// card_slot_ops_t.rom).
+bool card_slots_rom(struct config *cfg, int slot, const uint8_t **data, size_t *size, const char **path);
+
+// The display the monitor shows: a card that holds it, else the card the
+// configuration connected it to (its seat's `connected`), else NULL.
+struct display *card_slots_display(struct config *cfg);
+
+// A power cycle: every card's power_cycle, in slot order.
+void card_slots_power_cycle(struct config *cfg);
 
 #endif // CARD_SLOTS_H

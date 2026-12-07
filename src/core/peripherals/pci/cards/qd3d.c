@@ -72,10 +72,11 @@
 // (null).  A frame's pixels reach host memory when the frame completes, at
 // the time its size gives it, whichever backend drew them.
 
+#include "card_view.h"
 #include "checkpoint.h"
 #include "common.h"
 #include "log.h"
-#include "machine_build_opts.h"
+#include "machine_params.h"
 #include "object.h"
 #include "pci.h"
 #include "qd3d_raster.h"
@@ -188,6 +189,7 @@ typedef struct qd3d {
     // ---- runtime only ----
     pci_device_t *dev;
     config_t *cfg;
+    sched_event_t ev_frame_done; // its event types (scheduler handles)
     qd3d_dma_t dma;
     q3_target_t tgt; // the renderer's own state (qd3d_raster.h)
     q3_raster_t *raster; // where the renderer runs: sw, null or thread
@@ -595,7 +597,7 @@ static void frame_done_event(void *source, uint64_t data) {
 static void frame_cut_short(qd3d_t *q) {
     if (!q->irq_pending)
         return;
-    remove_event(q->cfg->scheduler, frame_done_event, q);
+    remove_event(q->cfg->scheduler, q->ev_frame_done);
     q->irq_pending = 0;
     frame_output(q);
 }
@@ -611,7 +613,7 @@ static void frame_start(qd3d_t *q) {
     frame_walk(q);
     uint64_t ns = 20000 + q->frame_pixels * 50 + q->frame_objects * 100;
     q->irq_pending = 1;
-    scheduler_new_cpu_event(q->cfg->scheduler, frame_done_event, q, 0, 0, ns);
+    scheduler_new_cpu_event(q->cfg->scheduler, q->ev_frame_done, 0, 0, ns);
 }
 
 // ============================================================
@@ -776,7 +778,7 @@ static void qd3d_reset(pci_device_t *dev, config_t *cfg) {
     (void)cfg;
     qd3d_t *q = (qd3d_t *)dev->priv;
     // A frame in flight is dropped with the rest of the machine's state.
-    remove_event(q->cfg->scheduler, frame_done_event, q);
+    remove_event(q->cfg->scheduler, q->ev_frame_done);
     q3_raster_sync(q->raster);
     q->tgt.out_len = 0;
     update_irq(q, false);
@@ -920,7 +922,7 @@ static int qd3d_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom, c
 
     pci_bar_backing_iface(dev, 0, &qd3d_bar_iface, q);
 
-    scheduler_new_event_type(cfg->scheduler, "qd3d", q, "frame-done", frame_done_event);
+    q->ev_frame_done = scheduler_new_event_type(cfg->scheduler, q, "frame-done", frame_done_event);
     q->port_state = PORT_HEADER;
     LOG(1, "seated in slot %d (revision %u, %u texels), raster backend %s", dev->slot_index, QD3D_REVISION,
         QD3D_TEX_TEXELS, q3_raster_name(q->raster));
@@ -1034,20 +1036,21 @@ static const class_desc_t renderer_class = {
     .n_members = sizeof(renderer_members) / sizeof(renderer_members[0]),
 };
 
-static void qd3d_attach_objects(pci_device_t *dev, struct object *card_node) {
-    qd3d_t *q = (qd3d_t *)dev->priv;
-    if (!q || !card_node)
-        return;
-    struct object *r = object_new(&renderer_class, q, "renderer");
-    if (r) {
-        object_set_label(r, "Renderer");
-        object_set_order(r, 10);
-        object_attach(card_node, r);
-    }
-}
+// The card's views (card_view.h).
+static const card_view_t qd3d_views[] = {
+    {.name = "renderer", .cls = &renderer_class, .label = "Renderer", .order = 10},
+    {0},
+};
+
+// The card's event: the end of a frame's rendering (saved)
+static const event_decl_t qd3d_events[] = {
+    {"frame-done", true },
+    {NULL,         false}
+};
 
 const pci_card_kind_t qd3d_kind = {
     .id = "qd3d",
+    .events = qd3d_events,
     .display_name = "Apple QuickDraw 3D Accelerator Card",
     .attach = PCI_ATTACH_PCI,
     .card_class = "other",
@@ -1056,5 +1059,5 @@ const pci_card_kind_t qd3d_kind = {
     .priv_size = sizeof(qd3d_t),
     .init = qd3d_init,
     .accepts_option = qd3d_accepts_option,
-    .attach_objects = qd3d_attach_objects,
+    .views = qd3d_views,
 };

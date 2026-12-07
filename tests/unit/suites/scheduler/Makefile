@@ -13,6 +13,7 @@ EXTRA_SRCS   := ../../../../src/core/scheduler/scheduler.c \
                 ../../../../src/core/scheduler/governor.c \
                 ../../../../src/core/scheduler/pacing.c \
                 ../../../../src/core/scheduler/scheduler_class.c \
+                ../../../../src/core/object/check_facts.c \
                 ../../../../src/core/event/event.c
 # $(CURDIR) comes FIRST so this suite's platform_clock.h (extern, controllable
 # host_time_ms) shadows the support default (static inline, always 0.0).  That

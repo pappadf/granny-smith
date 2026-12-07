@@ -18,6 +18,7 @@
 
 #include "checkpoint.h"
 #include "display.h"
+#include "reg_port.h"
 #include "system_internal.h"
 
 #include <stdbool.h>
@@ -32,11 +33,12 @@ typedef struct av_civic av_civic_t;
 
 // === Lifecycle ==============================================================
 
-av_civic_t *av_civic_init(config_t *cfg);
+av_civic_t *av_civic_init(config_t *cfg, uint8_t sense);
 // Load a saved CIVIC over one as built (av_civic_checkpoint's block).
 void av_civic_load(av_civic_t *cv, checkpoint_t *cp);
-// A fresh machine's first picture: black.
-void av_civic_cold(av_civic_t *cv);
+// The size of the block's first record, the registers (av_civic_checkpoint);
+// the VRAM, AV_CIVIC_VRAM_SIZE bytes, follows.
+size_t av_civic_registers_size(void);
 void av_civic_delete(av_civic_t *cv);
 void av_civic_checkpoint(av_civic_t *cv, checkpoint_t *cp);
 
@@ -45,21 +47,31 @@ void av_civic_checkpoint(av_civic_t *cv, checkpoint_t *cp);
 // resolver exists.
 void av_civic_install_memory(config_t *cfg, av_civic_t *cv);
 
-// === I/O island handlers ====================================================
+// Its peers (the board's connect): the PSC whose slot interrupt (bit 6, VBL
+// and VDC field) it drives, and the digitizer its VDCClk gate clocks.
+struct av_psc;
+struct av_vdc;
+void av_civic_connect(av_civic_t *cv, struct av_psc *psc, struct av_vdc *vdc);
 
-// CIVIC serial registers (island $36000; also aliased at $50036000).
-uint8_t av_civic_read(config_t *cfg, uint32_t win_off, uint32_t addr);
-void av_civic_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value);
+// === Register ports (the board's island rows, board_io.h) ======================
+
+// CIVIC serial registers (island $36000; also aliased at $50036000), `off`
+// the window offset.
+uint8_t av_civic_read(av_civic_t *cv, uint32_t off);
+void av_civic_write(av_civic_t *cv, uint32_t off, uint8_t value);
 
 // Sebastian RAMDAC (island $30800: index/data/PCBR, $10 stride).
-uint8_t av_civic_seb_read(config_t *cfg, uint32_t win_off, uint32_t addr);
-// The same register without the RGBA phase step (board_io_range_t.peek_fn).
-uint8_t av_civic_seb_peek(config_t *cfg, uint32_t win_off, uint32_t addr);
-void av_civic_seb_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value);
+uint8_t av_civic_seb_read(av_civic_t *cv, uint32_t off);
+void av_civic_seb_write(av_civic_t *cv, uint32_t off, uint8_t value);
 
 // Endeavor/Clifton/PUMA clock synthesizer (island $2E000).
-uint8_t av_civic_clk_read(config_t *cfg, uint32_t win_off, uint32_t addr);
-void av_civic_clk_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value);
+uint8_t av_civic_clk_read(av_civic_t *cv, uint32_t off);
+void av_civic_clk_write(av_civic_t *cv, uint32_t off, uint8_t value);
+
+// The three as register ports, the register the window offset (reg_port.h).
+extern const reg_port8_t av_civic_reg_port;
+extern const reg_port8_t av_civic_seb_port;
+extern const reg_port8_t av_civic_clk_port;
 
 // === Video-in datapath hooks (consumed by vdc.c) ============================
 
@@ -72,7 +84,8 @@ bool av_civic_bus64(av_civic_t *cv); // BusSize $04C (1 = graphics only)
 // The 2 MB VRAM backing array (the video-in buffer lives at $100800).
 uint8_t *av_civic_vram(av_civic_t *cv);
 
-// A power cycle: VRAM cleared and the scanned raster blanked.
+// Power-on (its class's): VRAM cleared, the scanned raster blanked and the
+// frame clock running (a power cycle keeps its phase).
 void av_civic_power_on(av_civic_t *cv);
 
 // /RESET: VRAM survives, but the raster scans out black until the ROM sets
@@ -85,7 +98,7 @@ void av_civic_vdc_field(av_civic_t *cv);
 
 // === Display ================================================================
 
-// The scanout display (substrate .display hook).
+// The scanout display (the civic class's display_role_ops_t).
 display_t *av_civic_display(av_civic_t *cv);
 
 #endif // GS_MACHINES_AV_CIVIC_H

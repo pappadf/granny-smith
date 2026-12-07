@@ -141,7 +141,7 @@ test("perf-boot-governor: pm8500 System 7.6 boot under the governor (trace)", as
   await expect(model.locator('option[value="pm8500"]')).toHaveCount(1, { timeout: 30_000 });
   await model.selectOption("pm8500");
   await page.locator("#cfg-opt-memory").selectOption({ label: "32 MB" });
-  await page.locator("#cfg-media-scsi-0").selectOption({ label: path.basename(HD) });
+  await page.locator('[data-device-type="hd"] [id^="cfg-media-"] >> nth=0').selectOption({ label: path.basename(HD) });
   await page.getByRole("button", { name: "Start", exact: true }).click();
   if (profiler) await profiler.start();
   const t0 = Date.now();

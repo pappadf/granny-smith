@@ -466,7 +466,7 @@ static void swim3_engine_event(void *source, uint64_t data);
 
 // Arm the engine's next service slot.
 static void swim3_arm(swim3_t *sw, double delay_ns) {
-    remove_event(sw->sched, swim3_engine_event, sw);
+    remove_event(sw->sched, sw->ev_engine);
     if (delay_ns < 1000.0)
         delay_ns = 1000.0; // one service slot is never shorter than a us
     sw->engine_running = 1;
@@ -474,7 +474,7 @@ static void swim3_arm(swim3_t *sw, double delay_ns) {
     // fraction of a nanosecond before it, or swim3_next_header computes the
     // same header again and a continuous transfer delivers one sector
     // twice (seen as duplicate sectors in Open Firmware's track reads).
-    scheduler_new_cpu_event(sw->sched, swim3_engine_event, sw, 0, 0, (uint64_t)ceil(delay_ns));
+    scheduler_new_cpu_event(sw->sched, sw->ev_engine, 0, 0, (uint64_t)ceil(delay_ns));
 }
 
 static void swim3_stop(swim3_t *sw) {
@@ -484,7 +484,7 @@ static void swim3_stop(swim3_t *sw) {
     // destroys that record first — an `if (!engine_running) return` here let
     // the armed event outlive the reset.  remove_event on a non-armed event is
     // a no-op, so the flag never has to be trusted for correctness.
-    remove_event(sw->sched, swim3_engine_event, sw);
+    remove_event(sw->sched, sw->ev_engine);
     sw->engine_running = 0;
 }
 
@@ -709,5 +709,5 @@ void swim3_engine_update(swim3_t *sw) {
 }
 
 void swim3_xfer_register_events(swim3_t *sw) {
-    scheduler_new_event_type(sw->sched, "swim3", sw, "engine", swim3_engine_event);
+    sw->ev_engine = scheduler_new_event_type(sw->sched, sw, "engine", swim3_engine_event);
 }

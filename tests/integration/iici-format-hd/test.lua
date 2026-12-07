@@ -46,9 +46,9 @@ machine.floppy.drive[0].insert("../../data/systems/SSW-6.08-800K/SSW 6.0.8-800k 
 machine.scheduler.run(60000000)
 mac.wait_stable(900000000)
 assert(machine.id == "iici", "machine.id != iici")
-assert(machine.screen.width == 640, "screen.width != 640")
-assert(machine.screen.height == 480, "screen.height != 480")
-assert(machine.screen.depth == 1, "screen.depth != 1")
+assert(machine.screen.source.width == 640, "screen.width != 640")
+assert(machine.screen.source.height == 480, "screen.height != 480")
+assert(machine.screen.source.depth == 1, "screen.depth != 1")
 mac.check("desktop.png")
 
 -- Double-click the "Utilities" floppy icon (top-right) to open its window.

@@ -58,10 +58,10 @@ int adb_mcu_adb_reply(adb_t *adb, const uint8_t *rx, int rx_len, uint8_t *tx, in
 // Start the next auto-poll Talk if auto-poll is `enabled`, no Talk is
 // running and a device has data: once the host's poll period (`period_ms`,
 // 0 = the ADB default) is up since the last one, plus the Talk's own bus
-// time.  `talk_done` (registered by the chip on `source`) fires when it
-// completes.  The caller has already handled a packet still waiting.
+// time.  `talk_done` (the chip's event type) fires when it completes.  The
+// caller has already handled a packet still waiting.
 void adb_mcu_autopoll_arm(adb_mcu_autopoll_t *ap, bool enabled, adb_t *adb, struct scheduler *sched, uint8_t period_ms,
-                          event_callback_t talk_done, void *source);
+                          struct event_type *talk_done);
 
 // The Talk has completed (call from `talk_done`): build the unsolicited
 // adbPkt from the device's reply.  False when auto-poll was turned off

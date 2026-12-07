@@ -22,10 +22,12 @@ assert(machine.board.grackle.slot[2].irq == 24, "B1 interrupt line")
 assert(machine.board.grackle.slot[3].firmware_name == "C1", "slot 3 label")
 assert(machine.board.grackle.slot[3].device == 15, "C1 IDSEL")
 assert(machine.board.grackle.slot[3].irq == 25, "C1 interrupt line")
-assert(machine.board.grackle.slot[4].firmware_name == "F1", "the on-board graphics' slot name")
-assert(machine.board.grackle.slot[4].device == 18, "the Rage Pro's IDSEL")
-assert(machine.board.grackle.slot[4].irq == 22, "the Rage Pro's interrupt source")
-assert(machine.board.grackle.slot[4].card.name == "ATI 3D Rage Pro", "the Rage Pro is seated from the slot table")
+-- The Rage Pro is soldered to Grackle: its `display`, not a slot, with its
+-- Heathrow source in its interrupt LINE register (its IDSEL is the config
+-- cycle's).
+assert(machine.board.grackle.display.name == "ATI 3D Rage Pro", "the Rage Pro is seated from the slot table")
+assert(machine.board.grackle.display.config.interrupt_line == 22, "the Rage Pro's interrupt source")
+assert(not gs.ok(function() return machine.board.grackle.slot[4].number end), "the on-board graphics is no slot")
 
 -- --- The config-cycle contract: empty sockets read all-ones. -----------------
 machine.memory.poke.l(0xFEC00000, 0x00680080) -- device 13 (A1)

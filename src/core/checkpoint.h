@@ -34,6 +34,13 @@ checkpoint_t *checkpoint_open_read(const char *filename);
 // Opens a checkpoint file for writing with the specified kind
 checkpoint_t *checkpoint_open_write(const char *filename, checkpoint_kind_t kind);
 
+// Whether the machine was running when the checkpoint was saved: an
+// annotation for the caller of a load, which decides whether to run the
+// restored machine.  It is not machine state and no load reads it (a
+// restored machine is stopped).  Set before close; read after open.
+void checkpoint_set_was_running(checkpoint_t *checkpoint, bool running);
+bool checkpoint_was_running(const checkpoint_t *checkpoint);
+
 // Closes a checkpoint file and frees resources.  A consolidated checkpoint
 // is written to "<filename>.tmp" and renamed over `filename` here, when no
 // error occurred (else the partial file is removed and `filename` is left
@@ -55,7 +62,8 @@ checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint);
 // === Parts ===
 //
 // A checkpoint is a set of named parts, each one contiguous run of blocks,
-// found through the file's index by name (machine_parts.h names a machine's).
+// found through the file's index by name (a machine's are its objects' paths,
+// checkpoint_blocks.h).
 
 // Writing: start the part `name`; what is written next belongs to it, until
 // the next part begins.  A name longer than 31 bytes, or one already written,
@@ -79,6 +87,11 @@ bool checkpoint_part_peek(checkpoint_t *checkpoint, const char *name);
 // checkpoint_part_peek.  False when the part has no record left.
 bool checkpoint_peek_record_size(checkpoint_t *checkpoint, uint64_t *size);
 
+// Reading, for a check: the next `n` records' sizes are `sizes` (0: any), each
+// skipped once seen.  False, logged with `path`, at the first that differs
+// or is missing.
+bool checkpoint_check_record_sizes(checkpoint_t *checkpoint, const char *path, const uint64_t *sizes, int n);
+
 // Reading: walk every record of every part -- size, tag, encoding, payload
 // -- and check that each lies inside its part and the last ends exactly at
 // the part's end.  A file whose framing is damaged anywhere is refused here,
@@ -97,6 +110,11 @@ const char *checkpoint_unread_part(checkpoint_t *checkpoint);
 
 // Whether the file (reading) or the stream so far (writing) has part `name`.
 bool checkpoint_has_part(checkpoint_t *checkpoint, const char *name);
+
+// Reading: the parts the index lists, by position (0 .. count-1): what a
+// restore checks against the objects its description makes.
+uint32_t checkpoint_part_count(checkpoint_t *checkpoint);
+const char *checkpoint_part_name(checkpoint_t *checkpoint, uint32_t i);
 
 // === Liveness during long checkpoint work ===
 
@@ -119,7 +137,7 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
 
 // === Block tags ===
 //
-// A machine's checkpoint is a set of named parts (machine_parts.h), found by
+// A machine's checkpoint is a set of named parts (checkpoint_blocks.h), found by
 // name, so a part read by the wrong machine fails at that part.  Within a
 // part, blocks are read in the order they were written, and the tags catch
 // a part whose own save and restore disagree -- different sizes would
@@ -181,7 +199,8 @@ void system_write_checkpoint_data_loc(checkpoint_t *checkpoint, const void *data
 //     #define DEV_CP_FIELDS(OP, cp, d) CP_FIELD(OP, cp, (d)->a); CP_FIELD(OP, cp, (d)->b)
 //     DEV_CP_FIELDS(system_write_checkpoint_data, cp, d);   // save
 //     DEV_CP_FIELDS(system_read_checkpoint_data, cp, d);    // restore
-// Restore-only fixups go after the list, never between its entries.
+// What a load derives from the fields read goes after the list, never between
+// its entries.
 #define CP_FIELD(OP, cp, lv) OP((cp), &(lv), sizeof(lv))
 #define CP_ARRAY(OP, cp, a)  OP((cp), (a), sizeof(a))
 
@@ -334,14 +353,12 @@ struct class_desc;
 // next quick save is renamed over at close; the write itself runs on the
 // I/O worker (io/io_worker.h) when there is one, and while it is in flight
 // the quick buffer is the worker's: checkpoint_quick_in_flight says so, a
-// save due meanwhile is skipped (counted), and a caller that must see the
+// save due meanwhile is skipped, and a caller that must see the
 // file complete (a snapshot, a load, a clear) waits with
 // checkpoint_quick_wait, bounded by that one write.
 void checkpoint_publish_next(const char *final_path);
 bool checkpoint_quick_in_flight(void);
 void checkpoint_quick_wait(void);
-uint32_t checkpoint_quick_skipped(void);
-void checkpoint_quick_note_skipped(void);
 
 void checkpoint_init(void);
 void checkpoint_delete(void);

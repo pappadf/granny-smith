@@ -23,6 +23,13 @@ typedef struct event event_t;
 
 typedef void (*event_callback_t)(void *source, uint64_t data);
 
+// An event type: what registering (source, event name, callback) returns.
+// The owner keeps the handle in its state and posts, cancels and asks about
+// its events through it, so no scheduling call searches a table.  Valid until
+// scheduler_forget_source(source) or the scheduler's deletion.
+struct event_type;
+typedef struct event_type *sched_event_t;
+
 #define NS_PER_SEC 1000000000ULL
 
 // The Macintosh vertical-blanking rate: 60.15 Hz, the tick that paces Ticks,
@@ -121,8 +128,8 @@ typedef struct scheduler scheduler_t;
 
 // What the scheduler needs from "the main CPU" — the four-entry seam that
 // lets a future main-CPU architecture replace the 68K without touching the
-// scheduler.  The struct is
-// copied at scheduler_init; the ctx outlives the scheduler.
+// scheduler.  The CPU attaches it (scheduler_attach_cpu), which copies it;
+// the ctx is detached before the core is freed.
 typedef struct sched_cpu_if {
     void *ctx; // the core instance
     void (*run_sprint)(void *ctx, uint32_t *instructions); // burn-down sprint
@@ -135,17 +142,41 @@ sched_cpu_if_t cpu_sched_if(struct cpu *cpu);
 
 // === Lifecycle (Constructor / Destructor / Checkpoint) ===
 
-// Create and initialize a scheduler, optionally restoring from checkpoint.
-// The interface struct is copied; every entry must be non-NULL.
-struct scheduler *scheduler_init(const sched_cpu_if_t *cpu);
+// Create a scheduler with an empty queue and no CPU.  A machine's scheduler is
+// built before its main CPU, whose construct attaches itself and registers
+// its event types (the PowerPC decrementer).
+struct scheduler *scheduler_init(void);
+
+// The main CPU the scheduler runs: `cpu` is copied, and every entry must be
+// non-NULL; NULL detaches it (the core is being destroyed).  Nothing runs
+// before a CPU is attached.
+void scheduler_attach_cpu(struct scheduler *s, const sched_cpu_if_t *cpu);
 
 // What a saved event names its source by: the path of the object whose state
-// `source` is, written into `buf` (false: none; the type's name is used).
+// `source` is, written into `buf` (false: none -- an event of a saved type
+// whose source is no object's fails the save).
 typedef bool (*scheduler_source_key_fn)(void *ctx, void *source, char *buf, size_t size);
 
-// Key saved events by their source's object (the machine's part list).
+// Key saved events by their source's object (the machine's tree,
+// machine_source_key).
 void scheduler_set_source_key(struct scheduler *s, scheduler_source_key_fn fn, void *ctx);
+
+// Say that `source`'s events are `object`'s, for a source that is not the
+// data of any object (a chip a card's object wraps): a saved event names its
+// source by that object's path.
+struct object;
+void scheduler_set_source_object(struct scheduler *s, const void *source, struct object *object);
+
+// The path of the object whose state the event type `ev` is an event of
+// (false, buf "": none).
+bool scheduler_event_source(struct scheduler *s, sched_event_t ev, char *buf, size_t size);
 // Load a saved scheduler over one as built (scheduler_checkpoint's block).
+// Whether a saved scheduler block is one scheduler_load can read (object_life_t
+// check): its counters in range and its queue's length bounded.  Each
+// pending event is the fact ("<source path>", "event:<name>") counted, for
+// the invariants of the sources' classes.
+bool scheduler_check_block(checkpoint_t *cp, const char *path, check_facts_t *facts);
+
 void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint);
 
 // Free all resources associated with a scheduler instance
@@ -170,32 +201,34 @@ void scheduler_freeze_queue(struct scheduler *s, bool frozen);
 
 // Event management
 
-// Check if an event with the given callback is currently scheduled.  A linear
-// walk of the queue -- O(n), deliberately: the queue is a handful of entries
-// deep, so no index is kept.  Fine for "arm unless already armed" checks;
-// keep it off per-instruction paths.
-bool has_event(struct scheduler *restrict s, event_callback_t callback);
+// Whether an event of type `ev` is pending (false for a NULL handle).  A
+// linear walk of the queue -- O(n), deliberately: the queue is a handful of
+// entries deep, so no index is kept.  Fine for "arm unless already armed"
+// checks; keep it off per-instruction paths.
+bool has_event(struct scheduler *restrict s, sched_event_t ev);
+// How many events of type `ev` are queued (read-only: the consistency pass's
+// invariants, consistency.h).
+int scheduler_count_events(const struct scheduler *s, sched_event_t ev);
 
-// When the last event still queued for this callback is due, in emulated
+// When the last event of type `ev` still queued is due, in emulated
 // nanoseconds (the scheduler_time_ns clock); 0 if none is queued.  See the
 // definition for why keyboard.type wants this rather than a shadow copy of
 // the same instant.
-double scheduler_last_event_ns(struct scheduler *restrict s, event_callback_t callback);
+double scheduler_last_event_ns(struct scheduler *restrict s, sched_event_t ev);
 
 // Arm an event to fire after `cycles` CPU cycles or `ns` nanoseconds.  Exactly
 // one of the two must be non-zero; a delay in ns is converted to cycles at the
 // machine's clock (truncating, except that a sub-cycle delay rounds up to one
-// cycle).  The (callback, source) pair must already be registered with
-// scheduler_new_event_type.
+// cycle).  `ev` is the handle scheduler_new_event_type returned.
 //
-// An optional SEVENTH argument makes the event periodic: it re-arms itself
+// An optional SIXTH argument makes the event periodic: it re-arms itself
 // inside the scheduler at timestamp + the interval it was armed with, until
 // something cancels it.
 //
-//     scheduler_new_cpu_event(s, cb, dev, 0, 0, ns);        // one-shot
-//     scheduler_new_cpu_event(s, cb, dev, 0, 0, ns, true);  // every ns
+//     scheduler_new_cpu_event(s, dev->ev_tick, 0, 0, ns);        // one-shot
+//     scheduler_new_cpu_event(s, dev->ev_tick, 0, 0, ns, true);  // every ns
 //
-// There is no separate periodic API and no handle type, deliberately.  The
+// There is no separate periodic API, deliberately.  The
 // units question is already answered here -- a scheduler_periodic_arm() would
 // have to duplicate the cycles/ns handling or pick one and be wrong for half
 // its callers -- and cancellation is already answered too: remove_event() and
@@ -208,23 +241,21 @@ double scheduler_last_event_ns(struct scheduler *restrict s, event_callback_t ca
 //
 // A handler MAY cancel its own event: the next occurrence is inserted before
 // the callback runs, so remove_event() from inside the handler finds it.
-event_t *scheduler_new_cpu_event_ex(struct scheduler *s, event_callback_t callback, void *source, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic);
+event_t *scheduler_new_cpu_event_ex(struct scheduler *s, sched_event_t ev, uint64_t data, uint64_t cycles, uint64_t ns,
+                                    bool periodic);
 
-#define SCHED_EV_SELECT_7(p1, p2, p3, p4, p5, p6, p7, NAME, ...) NAME
-#define SCHED_EV_PERIODIC(s, cb, src, d, cyc, ns, per)                                                                 \
-    scheduler_new_cpu_event_ex((s), (cb), (src), (d), (cyc), (ns), (per))
-#define SCHED_EV_ONESHOT(s, cb, src, d, cyc, ns) scheduler_new_cpu_event_ex((s), (cb), (src), (d), (cyc), (ns), false)
-#define scheduler_new_cpu_event(...)             SCHED_EV_SELECT_7(__VA_ARGS__, SCHED_EV_PERIODIC, SCHED_EV_ONESHOT)(__VA_ARGS__)
+#define SCHED_EV_SELECT_6(p1, p2, p3, p4, p5, p6, NAME, ...) NAME
+#define SCHED_EV_PERIODIC(s, ev, d, cyc, ns, per)            scheduler_new_cpu_event_ex((s), (ev), (d), (cyc), (ns), (per))
+#define SCHED_EV_ONESHOT(s, ev, d, cyc, ns)                  scheduler_new_cpu_event_ex((s), (ev), (d), (cyc), (ns), false)
+#define scheduler_new_cpu_event(...)                         SCHED_EV_SELECT_6(__VA_ARGS__, SCHED_EV_PERIODIC, SCHED_EV_ONESHOT)(__VA_ARGS__)
 
 // Drop every queued event and the event-type registration held for `source`.
 // One call per destructor, keyed on the object alone, so the cleanup cannot be
 // half-done the way N-callbacks-N-remove_event calls repeatedly was.  Call it
 // from any *_delete that owns a scheduler-visible object, before free().
 //
-// DESTRUCTORS ONLY.  It also removes the event-TYPE registrations, so a device
-// that is still alive and schedules again afterwards trips
-// scheduler_new_cpu_event's "event type not registered" assert.  To cancel one
+// DESTRUCTORS ONLY.  It also frees the event TYPES, so the handles a device
+// still alive keeps would dangle.  To cancel one
 // pending thing on a live device -- scsi_cancel_drq_service, phase_free,
 // sym53c8xx_chip_reset -- use remove_event, which leaves the registration
 // standing.  (Learned the hard way: routing scsi_cancel_drq_service through
@@ -235,23 +266,38 @@ void scheduler_forget_source(struct scheduler *restrict s, void *source);
 // types.  The scheduler object nodes will want both; scheduler_forget_source
 // is untestable without them, since `struct scheduler` is opaque.
 int scheduler_pending_events(const struct scheduler *s);
+// Whether the queue is empty, as a build leaves it: a construct, connect or
+// load posts nothing; the timers a device runs from power-on are armed by its
+// power_on.  An event pending is logged by name and asserted, `when` saying
+// at what point (false: not empty).
+bool scheduler_queue_idle(const struct scheduler *s, const char *when);
 int scheduler_pending_device_events(const struct scheduler *s);
 int scheduler_event_type_count(const struct scheduler *s);
+// The registered type `i` (0 .. scheduler_event_type_count - 1), its name and
+// its saved bit: what the build's consistency pass checks each type's class
+// table against.
+sched_event_t scheduler_event_type_at(const struct scheduler *s, int i);
+const char *scheduler_event_type_name(sched_event_t ev);
+bool scheduler_event_type_saved(sched_event_t ev);
 
-// Remove all events matching the given callback (and optionally source) from the queue
-void remove_event(struct scheduler *restrict s, event_callback_t callback, void *source);
+// Cancel every pending event of type `ev`
+void remove_event(struct scheduler *restrict s, sched_event_t ev);
 
-// Remove events matching callback, source, and data value
-void remove_event_by_data(struct scheduler *restrict s, event_callback_t callback, void *source, uint64_t data);
+// Cancel the pending events of type `ev` that carry this data value
+void remove_event_by_data(struct scheduler *restrict s, sched_event_t ev, uint64_t data);
 
-// Register a new event type for checkpoint save/restore
-void scheduler_new_event_type(struct scheduler *s, const char *source_name, void *source, const char *event_name,
-                              event_callback_t callback);
+// Register an event type: (source, event name), dispatched as
+// callback(source, data).  Returns the handle the owner keeps in its state
+// and schedules through.  A saved event names its source by the path of the
+// object whose state `source` is (scheduler_set_source_key), so no source has
+// a name of its own.  Registered in construct.
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *source, const char *event_name,
+                                       event_callback_t callback);
 // Register an event type a checkpoint never carries: a run's stop, a
 // debugger aid, a host-side timer.  Its pending events are left out of a
 // save, and a checkpoint that holds one is refused.
-void scheduler_new_unsaved_event_type(struct scheduler *s, const char *source_name, void *source,
-                                      const char *event_name, event_callback_t callback);
+sched_event_t scheduler_new_unsaved_event_type(struct scheduler *s, void *source, const char *event_name,
+                                               event_callback_t callback);
 
 // Time and cycle queries
 
@@ -282,7 +328,14 @@ void scheduler_main_loop(config_t *restrict config, double now_msecs, const host
 // the thread emulates nearly all of the time.
 void scheduler_set_turbo_slice(double secs);
 
-// Run one VBL frame-unit: pulse the machine's VBL line (trigger_vbl) then run
+// The frame tick: a pulse fired at the start of every VBL frame-unit
+// (scheduler_run_frame).  The board connects it, in its family's connect, to
+// what turns it into the machine's 60.15 Hz interrupt.  Unconnected (a unit
+// suite), nothing happens.
+struct pulse;
+struct pulse *scheduler_frame(struct scheduler *s);
+
+// Run one VBL frame-unit: fire the frame tick (scheduler_frame) then run
 // exactly one VBL period of emulated time.  This is the atomic unit shared by
 // every target's run loop — web2's scheduler_main_loop() calls it once per
 // host-clock VBL, the headless pump calls it once per synthetic tick — so the
@@ -292,7 +345,7 @@ void scheduler_set_turbo_slice(double secs);
 // resumed by the next call rather than restarted, so the VBL line is pulsed
 // once per VBL period of emulated time however finely the caller steps.
 // `pacing` is the host's setting the frame runs under (scheduler_apply_pacing).
-void scheduler_run_frame(struct scheduler *restrict s, config_t *config, const host_pacing_t *pacing);
+void scheduler_run_frame(struct scheduler *restrict s, const host_pacing_t *pacing);
 
 // Called at the end of scheduler_run_frame when it completed a frame-unit
 // (its whole cycle budget ran: a frame cut short calls nothing, the call
@@ -386,8 +439,8 @@ typedef struct {
 void scheduler_perf_take(struct scheduler *s, scheduler_perf_t *out);
 
 // Emit the speed event for the current effective speed, whether or not it
-// changed.  The install step calls it: the speed a machine settled on while it
-// was built was not announced (event_hold).
+// changed.  The install step calls it, so the page hears the new machine's
+// speed after machine_replacing whatever its build announced.
 void scheduler_announce_speed(struct scheduler *s);
 
 // Set the CPU clock frequency in Hz (e.g. 7833600 for Plus, 15667200 for SE/30)
@@ -418,10 +471,9 @@ void cpu_reschedule(struct scheduler *s);
 struct object;
 struct object *scheduler_object(struct scheduler *s);
 
-// The scheduler as the build engine makes it (machine_build.h): over the
-// machine's main CPU (built before it; its construct publishes
-// cfg->main_cpu_if), at the model's clock and CPI (0: the default).  Its
-// construct sets cfg->scheduler.
+// The scheduler as the build engine makes it (machine_build.h): built before
+// the machine's main CPU, which attaches itself (scheduler_attach_cpu), at the
+// model's clock and CPI (0: the default).  Its construct sets cfg->scheduler.
 typedef struct scheduler_params {
     uint32_t frequency;
     uint32_t cpi;

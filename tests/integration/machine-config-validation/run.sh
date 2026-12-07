@@ -48,24 +48,31 @@ boot_case v1-value iici "$IICI" '{"options":{"memory":"12345"}}' \
     'options.memory: "12345" is not one of the model'"'"'s memory sizes'
 boot_case v1-option iici "$IICI" '{"options":{"bogus":"x"}}' "options: model 'iici' has no option 'bogus'"
 
-# V2: a floppy position takes its own drive types.
-boot_case v2 iici "$IICI" '{"floppies":{"fd0":"800k"}}' 'floppies.fd0: "800k" is not a drive type this position takes'
+# V2: a floppy position, named by its drive's path, takes its own drive types.
+boot_case v2 iici "$IICI" '{"floppies":{"machine.floppy.drive[0]":"800k"}}' \
+    'floppies["machine.floppy.drive[0]"]: "800k" is not a drive type this position takes'
+boot_case v2-path iici "$IICI" '{"floppies":{"fd0":"hd"}}' "floppies: model 'iici' has no floppy drive 'fd0'"
 
-# V3: a bus the model has, a unit it has, one ID space across connectors,
-# a device type the bus takes.
-boot_case v3-bus iici "$IICI" '{"storage":[{"bus":"nope","unit":0,"type":"hd"}]}' \
-    "storage[0]: model 'iici' has no bus 'nope'"
-boot_case v3-unit iici "$IICI" '{"storage":[{"bus":"scsi","unit":7,"type":"hd"}]}' 'storage[0]: "SCSI" has no unit 7'
+# V3: a bay the model has (by its canonical path), a unit its bus has, one
+# ID space across connectors, a device type the bus takes.  A device named by
+# a bus id and a unit is a document of the old form.
+boot_case v3-bay iici "$IICI" '{"storage":[{"bay":"machine.scsi.bus.device[nope]","type":"hd"}]}' \
+    "storage[0]: model 'iici' has no bay 'machine.scsi.bus.device[nope]'"
+boot_case v3-bus iici "$IICI" '{"storage":[{"bus":"scsi","unit":0,"type":"hd"}]}' \
+    "storage[]: unknown member 'bus'"
+boot_case v3-unit iici "$IICI" '{"storage":[{"bay":"machine.scsi.bus.device[7]","type":"hd"}]}' \
+    'storage[0]: "SCSI" has no unit 7'
 boot_case v3-shared q900 "$Q900" \
-    '{"storage":[{"bus":"scsi","unit":1,"type":"hd"},{"bus":"scsi2","unit":1,"type":"hd"}]}' \
+    '{"storage":[{"bay":"machine.scsi[0].bus.device[1]","type":"hd"},{"bay":"machine.scsi[1].bus.device[1]","type":"hd"}]}' \
     'storage[1]: ID 1 · External on "External SCSI" is already used on "Internal SCSI" (shared ID space)'
-boot_case v3-type lisa "$LISA" '{"storage":[{"bus":"profile","unit":0,"type":"cd"}]}' \
+boot_case v3-type lisa "$LISA" '{"storage":[{"bay":"machine.disk","type":"cd"}]}' \
     'storage[0]: "ProFile port" takes no CD-ROM drive'
 # ...and a SCSI CD-ROM drive may name a drive model the catalogue has; nothing
 # else has a model.
-boot_case v3-cd-model iici "$IICI" '{"storage":[{"bus":"scsi","unit":3,"type":"cd","model":"nope"}]}' \
+boot_case v3-cd-model iici "$IICI" '{"storage":[{"bay":"machine.scsi.bus.device[3]","type":"cd","model":"nope"}]}' \
     "storage[0]: no CD-ROM drive model 'nope'"
-boot_case v3-hd-model iici "$IICI" '{"storage":[{"bus":"scsi","unit":0,"type":"hd","model":"applecd600i"}]}' \
+boot_case v3-hd-model iici "$IICI" \
+    '{"storage":[{"bay":"machine.scsi.bus.device[0]","type":"hd","model":"applecd600i"}]}' \
     'storage[0]: only a CD-ROM drive on a SCSI bus has a model'
 
 # V4: a slot the model has, a card that fits it, one card per slot.
@@ -106,13 +113,14 @@ boot_case v7-builtin-depth iici "$IICI" '{"displays":{"builtin":{"monitor":"13in
     'displays.builtin: mode "640x480x16" is not one of the built-in video'"'"'s modes on that monitor'
 
 # V9: the startup device is in storage, on a bus the startup record can name.
-boot_case v9-absent iici "$IICI" '{"startup":{"bus":"scsi","unit":5}}' 'startup: no device at scsi unit 5 in storage'
+boot_case v9-absent iici "$IICI" '{"startup":{"bay":"machine.scsi.bus.device[5]"}}' \
+    'startup: no device in bay machine.scsi.bus.device[5] in storage'
 boot_case v9-bus ans500 "$ANS" \
-    '{"storage":[{"bus":"scsi2","unit":4,"type":"hd"}],"startup":{"bus":"scsi2","unit":4}}' \
+    '{"storage":[{"bay":"machine.board.pci_bridge[0].scsi[1].bus.device[4]","type":"hd"}],"startup":{"bay":"machine.board.pci_bridge[0].scsi[1].bus.device[4]"}}' \
     'startup: ID 4 · Front bay 4 on "Internal SCSI bus 1" — this machine'"'"'s startup record cannot name that bus'
 # A model with no startup-device record (the Plus boots the highest SCSI ID)
 # ignores the member rather than refusing a saved document that names one.
-boot_case v9-none plus "$PLUS" '{"startup":{"bus":"scsi","unit":0}}' OK
+boot_case v9-none plus "$PLUS" '{"startup":{"bay":"machine.scsi.bus.device[0]"}}' OK
 
 # V10: Open Firmware variables the model's NVRAM has, values they take.
 boot_case v10-model iici "$IICI" '{"nvram":{"auto-boot?":"true"}}' \
@@ -124,7 +132,7 @@ boot_case v10-value pmg3dt "$G3" '{"nvram":{"auto-boot?":"maybe"}}' 'nvram.auto-
 boot_case ok-card iici "$IICI" \
     '{"cards":[{"slot":"nubus_c","card":"mdc_8_24"}],"displays":{"nubus_c":{"monitor":"13in_rgb","mode":"640x480x8"}}}' OK
 boot_case ok-shared q900 "$Q900" \
-    '{"storage":[{"bus":"scsi","unit":1,"type":"hd"},{"bus":"scsi2","unit":2,"type":"hd"}],"startup":null}' OK
+    '{"storage":[{"bay":"machine.scsi[0].bus.device[1]","type":"hd"},{"bay":"machine.scsi[1].bus.device[2]","type":"hd"}],"startup":null}' OK
 boot_case ok-empty iici "$IICI" '{"storage":[],"cards":[],"startup":null}' OK
 
 # V10's twin: the variables are in the new machine's NVRAM before it runs.
@@ -141,10 +149,10 @@ fi
 
 # A CD-ROM drive's model is the drive the bus is built with: an AppleCD 600i
 # in a IIci answers INQUIRY as one (the product field is space-padded to its
-# sixteen bytes), and machine.storage names it.
+# sixteen bytes), and the bay names it.
 script="$WORK_DIR/cd-model.lua"
-printf 'machine.boot{model = "iici", rom = "%s", config = "{\\"storage\\":[{\\"bus\\":\\"scsi\\",\\"unit\\":3,\\"type\\":\\"cd\\",\\"model\\":\\"applecd600i\\"}]}"}\n' "$IICI" > "$script"
-printf '%s\n' 'echo(F"CD ${machine.storage[1].model}|${machine.scsi.bus.device[3].vendor}|${machine.scsi.bus.device[3].product}")' 'quit()' >> "$script"
+printf 'machine.boot{model = "iici", rom = "%s", config = "{\\"storage\\":[{\\"bay\\":\\"machine.scsi.bus.device[3]\\",\\"type\\":\\"cd\\",\\"model\\":\\"applecd600i\\"}]}"}\n' "$IICI" > "$script"
+printf '%s\n' 'echo(F"CD ${machine.scsi.bus.device[3].model}|${machine.scsi.bus.device[3].vendor}|${machine.scsi.bus.device[3].product}")' 'quit()' >> "$script"
 "$HEADLESS_BIN" rom="$IICI" script="$script" --speed=turbo > "$WORK_DIR/cd-model.out" 2>&1 || true
 n=$((n + 1))
 if ! grep -qx 'CD applecd600i|MATSHITA|CD-ROM CR-8005A ' "$WORK_DIR/cd-model.out"; then

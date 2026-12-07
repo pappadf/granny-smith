@@ -29,7 +29,7 @@
 // Everything this generation shares with the Quadra 700 -- the 53C96,
 // SONIC, EASC, SWIM, DAFB-compatible video, NuBus controller, overlay,
 // /SLOTIRQ and the island plumbing -- is mcu/quadra040.h's, whose block is
-// the first member of memc_state_t.
+// the first member of memc_board_state_t (the board object's state).
 //
 // Machine identity is the CPU-ID register at $5FFFFFFC, $A55A2BAD on every
 // member, plus the four VIA1 port-A straps PA6/PA4/PA2/PA1, which name the
@@ -133,7 +133,7 @@ typedef enum memc_adb {
     MEMC_ADB_CUDA, // a Cuda on VIA1's SR and PB3-PB5 (the MEMCjr boards)
 } memc_adb_t;
 
-// The MEMC board descriptor: per-model data the shared substrate reads.
+// The MEMC board descriptor: per-model data the shared family reads.
 typedef struct memc_board_desc {
     m68k_board_desc_t common; // the fields the shared 68k code reads
     memc_chip_t chip; // MEMC or MEMCjr
@@ -174,16 +174,20 @@ extern const board_io_range_t memcjr_io_ranges[];
     .common = M68K040_BOARD_COMMON("MEMCjr+PrimeTime", memcjr_io_ranges), .chip = MEMC_CHIP_MEMCJR,                    \
     .adb = MEMC_ADB_CUDA, .video_latch = true, .vram_size = 0x00100000u
 
-// Unified MEMC-family machine state (cfg->machine_context).
-typedef struct memc_state {
-    quadra040_t q; // the shared 040 Quadra device block -- first, for quadra040_st()
+// The MEMC board's state (machine.board, class memc_board): the 040 boards'
+// shared part, the memory controller's registers and the bank map they
+// drive, the CPU-ID page, the video latch, and the board's pointers to the
+// Cuda and the IOSB (the family's connect).
+typedef struct memc_board_state {
+    quadra040_t q; // the 040 boards' shared part -- first, for the shared code
+    const memc_board_desc_t *desc; // the profile's board
     struct cuda *cuda; // the Cuda (ADB, PRAM, clock) on MEMC_ADB_CUDA boards; NULL otherwise
 
     cpuid_page_t cpuid; // the CPU-ID page at $5FFFF000
     memory_interface_t video_interface; // video_latch: the video registers seen through the latch
     const memory_interface_t *dafb_iface; // video_latch: the frame-buffer controller's own face
 
-    iosb_t iosb; // IOSB configuration registers ($18000)
+    iosb_t *iosb; // IOSB configuration registers ($18000; machine.iosb)
 
     // MEMC/MEMCjr register file and the bank map it drives.
     uint32_t memc_regs[MEMCJR_REG_COUNT];
@@ -191,16 +195,11 @@ typedef struct memc_state {
     uint32_t bank_size[MEMC_MAX_BANKS]; // installed bytes per bank (0 = empty)
     uint32_t bank_image_off[MEMC_MAX_BANKS]; // where the bank lives in the flat RAM image
     m68k_board_ram_t ram; // the RAM decode's claim (m68k_board.h)
-} memc_state_t;
+} memc_board_state_t;
 
-// The family's machine state.
-static inline memc_state_t *memc_st(config_t *cfg) {
-    return (memc_state_t *)cfg->machine_context;
-}
-
-// The one MEMC substrate; c610/c650/q610/q650/q800 and lc475/lc575/q605
+// The MEMC family; c610/c650/q610/q650/q800 and lc475/lc575/q605
 // bind it.
-extern const machine_substrate_t memc_substrate;
+extern const struct object_build_ops memc_family;
 
 // The built-in video as a display device (the monitors the WombatDAFB
 // drives: quadra040's DAFB table).
@@ -215,9 +214,5 @@ extern const builtin_video_desc_t memcjr_builtin_video;
 // On a MEMCjr board bank 0 is the soldered RAM and banks 1-2 the SIMM's
 // sides (1/4/16 MB single-sided, 2/8/32 MB double-sided).
 bool memc_ram_banks(const memc_board_desc_t *desc, uint32_t ram, uint32_t size[MEMC_MAX_BANKS]);
-
-// The MEMC register window (I/O island $0E000), as board_io handler rows.
-uint8_t memc_reg_read(config_t *cfg, uint32_t win_off, uint32_t addr);
-void memc_reg_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value);
 
 #endif // GS_MACHINES_MEMC_H

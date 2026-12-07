@@ -339,7 +339,7 @@ that keeps up (or with `min_speed = 1`).
 ## Target-Specific Pacing
 
 Both targets run the **same** execution model — a sequence of *VBL frame-units*,
-each `scheduler_run_frame()`: pulse the VBL line (`trigger_vbl()`), then run one
+each `scheduler_run_frame()`: fire the frame tick (`scheduler_frame`, the board's VBL), then run one
 VBL period (~16.63 ms) of guest time. They differ only in **pacing** — how fast
 the run loop issues frame-units.
 

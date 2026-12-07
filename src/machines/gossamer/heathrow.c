@@ -54,14 +54,19 @@
 
 #include "gossamer.h"
 
-#include "byte_store.h"
 #include "checkpoint.h"
+#include "chip_classes.h"
+#include "consistency.h"
 #include "davbus.h"
 #include "dbdma.h"
 #include "escc_dbdma.h"
+#include "floppy.h"
 #include "irq_controller.h"
 #include "log.h"
 #include "machine.h"
+#include "machine_build.h"
+#include "machine_checkpoint.h"
+#include "nvram8k.h"
 #include "object.h"
 #include "object_order.h"
 #include "of_nvram.h"
@@ -69,10 +74,16 @@
 #include "ppc.h"
 #include "regfile.h"
 #include "scc.h"
+#include "scheduler.h"
+#include "scsi.h"
 #include "scsi_mesh.h"
+#include "sound_surface.h"
 #include "swim3.h"
+#include "swim3_dbdma.h"
 #include "via.h"
 
+#include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 LOG_USE_CATEGORY_NAME("heathrow");
@@ -156,9 +167,19 @@ static uint32_t hr_request(const gos_heathrow_t *hr, int b) {
     return (hr->events[b] | (hr->levels[b] & hr_level_sources[b])) & hr->mask[b];
 }
 
-void gos_recompute_irq(config_t *cfg) {
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
-    ppc_set_ext_irq(cfg->ppc, (hr_request(hr, 0) | hr_request(hr, 1)) != 0);
+void gos_recompute_irq(gos_heathrow_t *hr) {
+    ppc_set_ext_irq(hr->cpu, (hr_request(hr, 0) | hr_request(hr, 1)) != 0);
+}
+
+// The consistency pass's invariant (consistency.h): the CPU's latched
+// external-interrupt level is the one the controller's saved inputs compute.
+static bool gos_irq_consistent(void *ctx, char *why, size_t n) {
+    const gos_heathrow_t *hr = ctx;
+    bool want = (hr_request(hr, 0) | hr_request(hr, 1)) != 0;
+    if (ppc_ext_irq(hr->cpu) == want)
+        return true;
+    snprintf(why, n, "Heathrow requests %d, the CPU's input is %d", want, !want);
+    return false;
 }
 
 // An enabled source edge sets the bank's output latch.
@@ -168,10 +189,9 @@ static void hr_edge(gos_heathrow_t *hr, int b, uint32_t bit) {
         hr->latch[b] |= bit;
 }
 
-void gos_set_source(config_t *cfg, int n, bool level) {
+void gos_set_source(gos_heathrow_t *hr, int n, bool level) {
     if (n < 0 || n >= GOS_INT_SOURCES)
         return;
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
     int b = n >> 5;
     uint32_t bit = 1u << (n & 31);
     bool was = (hr->levels[b] & bit) != 0;
@@ -190,11 +210,10 @@ void gos_set_source(config_t *cfg, int n, bool level) {
     if (was != level)
         LOG(3, "source %d %s (bank %d events=$%08X levels=$%08X mask=$%08X latch=$%08X)", n,
             level ? "asserted" : "cleared", b + 1, hr->events[b], hr->levels[b], hr->mask[b], hr->latch[b]);
-    gos_recompute_irq(cfg);
+    gos_recompute_irq(hr);
 }
 
-static uint32_t int_read(config_t *cfg, int b, uint32_t reg) {
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
+static uint32_t int_read(gos_heathrow_t *hr, int b, uint32_t reg) {
     switch (reg) {
     case INT_EVENTS:
         return hr->events[b];
@@ -207,9 +226,7 @@ static uint32_t int_read(config_t *cfg, int b, uint32_t reg) {
     }
 }
 
-static void int_write(config_t *cfg, int b, uint32_t reg, uint32_t value) {
-    gossamer_state_t *st = gos_st(cfg);
-    gos_heathrow_t *hr = &st->hr;
+static void int_write(gos_heathrow_t *hr, int b, uint32_t reg, uint32_t value) {
     switch (reg) {
     case INT_EVENTS:
     case INT_CLEAR:
@@ -229,7 +246,7 @@ static void int_write(config_t *cfg, int b, uint32_t reg, uint32_t value) {
                 continue;
             uint32_t bit = 1u << (src & 31);
             if ((value & bit) && (hr->levels[b] & bit))
-                gos_set_source(cfg, src, false);
+                gos_set_source(hr, src, false);
         }
         break;
     case INT_MASK: {
@@ -238,7 +255,7 @@ static void int_write(config_t *cfg, int b, uint32_t reg, uint32_t value) {
         uint32_t newly = value & ~hr->mask[b];
         hr->mask[b] = value;
         hr->latch[b] |= (hr->events[b] | hr->levels[b]) & newly;
-        LOG(3, "mask%d = $%08X (pc=$%08X)", b + 1, value, ppc_get_pc(cfg->ppc));
+        LOG(3, "mask%d = $%08X (pc=$%08X)", b + 1, value, ppc_get_pc(hr->cpu));
         break;
     }
     default:
@@ -246,7 +263,7 @@ static void int_write(config_t *cfg, int b, uint32_t reg, uint32_t value) {
         LOG(3, "write to read-only Levels%d ($%08X) ignored", b + 1, value);
         break;
     }
-    gos_recompute_irq(cfg);
+    gos_recompute_irq(hr);
 }
 
 // ============================================================
@@ -254,8 +271,7 @@ static void int_write(config_t *cfg, int b, uint32_t reg, uint32_t value) {
 // ============================================================
 
 // The 32-bit little-endian value of the control longword at `reg`.
-static uint32_t ctrl_read32le(config_t *cfg, uint32_t reg) {
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
+static uint32_t ctrl_read32le(gos_heathrow_t *hr, uint32_t reg) {
     switch (reg) {
     case 0x30u:
         // +$30/+$31 unknown on the desktop; +$32 brightness, +$33 contrast.
@@ -269,19 +285,18 @@ static uint32_t ctrl_read32le(config_t *cfg, uint32_t reg) {
     }
 }
 
-static void fcr_changed(config_t *cfg, uint32_t old, uint32_t fcr) {
+static void fcr_changed(gos_heathrow_t *hr, uint32_t old, uint32_t fcr) {
     // reset_scc: the cell is held in reset while the bit is set; the
     // falling edge releases it (Apple and Linux pulse it for 15 ms).
-    if ((fcr & FCR_RESET_SCC) && !(old & FCR_RESET_SCC) && cfg->scc)
-        scc_reset(cfg->scc);
-    gos_ata_fcr_changed(cfg, old, fcr); // the ATA cells' enables and RESET- lines
-    gos_bmac_fcr_changed(cfg, old, fcr); // the Ethernet cell's enable and reset pulse
+    if ((fcr & FCR_RESET_SCC) && !(old & FCR_RESET_SCC))
+        scc_reset(hr->core.scc);
+    gos_ata_fcr_changed(hr->ata, old, fcr); // the ATA cells' enables and RESET- lines
+    gos_bmac_fcr_changed(hr->bmac, old, fcr); // the Ethernet cell's enable and reset pulse
     if (old != fcr)
-        LOG(2, "FCR $%08X -> $%08X (pc=$%08X)", old, fcr, ppc_get_pc(cfg->ppc));
+        LOG(2, "FCR $%08X -> $%08X (pc=$%08X)", old, fcr, ppc_get_pc(hr->cpu));
 }
 
-static void ctrl_write32le(config_t *cfg, uint32_t reg, uint32_t v) {
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
+static void ctrl_write32le(gos_heathrow_t *hr, uint32_t reg, uint32_t v) {
     switch (reg) {
     case 0x30u:
         hr->reg30 = (uint16_t)v;
@@ -295,7 +310,7 @@ static void ctrl_write32le(config_t *cfg, uint32_t reg, uint32_t v) {
     case CTRL_FCR: {
         uint32_t old = hr->fcr;
         hr->fcr = v;
-        fcr_changed(cfg, old, v);
+        fcr_changed(hr, old, v);
         break;
     }
     default:
@@ -306,32 +321,30 @@ static void ctrl_write32le(config_t *cfg, uint32_t reg, uint32_t v) {
 
 // Byte `k` (0..3) of the control longword at `reg`: byte k of the
 // little-endian register (the 8600 byte dump returned exactly that).
-static uint8_t ctrl_read8(config_t *cfg, uint32_t off) {
+static uint8_t ctrl_read8(gos_heathrow_t *hr, uint32_t off) {
     uint32_t reg = off & 0x3Cu;
-    return le_lane8(ctrl_read32le(cfg, reg), off);
+    return le_lane8(ctrl_read32le(hr, reg), off);
 }
 
-static void ctrl_write8(config_t *cfg, uint32_t off, uint8_t value) {
+static void ctrl_write8(gos_heathrow_t *hr, uint32_t off, uint8_t value) {
     uint32_t reg = off & 0x3Cu;
-    uint32_t v = ctrl_read32le(cfg, reg);
+    uint32_t v = ctrl_read32le(hr, reg);
     le_lane8_set(&v, off, value);
-    ctrl_write32le(cfg, reg, v);
+    ctrl_write32le(hr, reg, v);
 }
 
 // ============================================================
 // NVRAM: byte n at +$60000 + 16n (flat, no bank port)
 // ============================================================
 
-static uint8_t nvram_read(config_t *cfg, uint32_t off) {
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
+static uint8_t nvram_read(gos_heathrow_t *hr, uint32_t off) {
     uint32_t idx = (off >> 4) & (GOS_NVRAM_SIZE - 1u);
     if ((off & 0xFu) != 0)
         LOG(3, "NVRAM read off-centre +$%05X", off);
     return hr->nvram[idx];
 }
 
-static void nvram_write(config_t *cfg, uint32_t off, uint8_t value) {
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
+static void nvram_write(gos_heathrow_t *hr, uint32_t off, uint8_t value) {
     uint32_t idx = (off >> 4) & (GOS_NVRAM_SIZE - 1u);
     if ((off & 0xFu) != 0) {
         LOG(2, "NVRAM write off-centre +$%05X = $%02X ignored", off, value);
@@ -350,9 +363,24 @@ static void nvram_write(config_t *cfg, uint32_t off, uint8_t value) {
 // (runtime/escc_dbdma.c); Heathrow puts channel A's on GOS_DMA_SCCA_TX/RX
 // and B's two above each.
 
-void gos_scc_dma_init(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    escc_dbdma_init(&st->escc_dma, cfg, st->dbdma, (int)GOS_DMA_SCCA_TX, (int)GOS_DMA_SCCA_RX);
+void gos_heathrow_take_core(gos_heathrow_t *hr, const ppc_core_t *core, const char *model) {
+    hr->core = *core;
+    escc_dbdma_init(&hr->escc_dma, core->scc, hr->dbdma, (int)GOS_DMA_SCCA_TX, (int)GOS_DMA_SCCA_RX);
+    board_io_bind_port(&hr->io, BOARD_DEV_VIA1, core->via1, &via_reg_port);
+    board_io_bind_port(&hr->io, BOARD_DEV_SCC, core->scc, &scc_reg_port);
+    board_io_validate(&hr->io, model);
+}
+
+// The interrupt lines into Heathrow: VIA1's (source $12), and the SCC's,
+// split per channel (sources $0F/$10).
+void gos_heathrow_via1_irq(void *hr, bool active) {
+    gos_set_source(hr, GOS_INT_VIA, active);
+}
+void gos_heathrow_scc_irq(void *ctx, bool active) {
+    gos_heathrow_t *hr = ctx;
+    unsigned chans = active ? scc_irq_channels(hr->core.scc) : 0;
+    gos_set_source(hr, GOS_INT_SCCA, (chans & 1) != 0);
+    gos_set_source(hr, GOS_INT_SCCB, (chans & 2) != 0);
 }
 
 // ============================================================
@@ -363,128 +391,155 @@ void gos_scc_dma_init(config_t *cfg) {
 // shared I/O engine (board_io.h).
 
 // A byte store to a block that only answers reads: nothing latches it.
-static void hr_open_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
-    (void)cfg, (void)win_off;
+static void hr_open_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    (void)owner, (void)win_off;
     LOG(1, "byte write of unwired Heathrow offset +$%05X = $%02X", addr, value);
 }
 
 // The two interrupt banks (+$10 bank 2, +$20 bank 1), byte j of each
 // little-endian register; +$00..+$0F decodes nothing and reads 0.
-static uint8_t hr_ints_read8(config_t *cfg, uint32_t off, uint32_t addr) {
+static uint8_t hr_ints_read8(void *owner, uint32_t off, uint32_t addr) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
     if (off < HR_INTS2)
         return 0;
     int b = (off < HR_INTS1) ? 1 : 0;
     uint32_t base = b ? HR_INTS2 : HR_INTS1;
-    return le_lane8(int_read(cfg, b, (off - base) & 0xCu), off);
+    return le_lane8(int_read(hr, b, (off - base) & 0xCu), off);
 }
 
 // A byte store into an interrupt register merges into its current value
 // (only the mask holds one; the others are strobes).
-static void hr_ints_write8(config_t *cfg, uint32_t off, uint32_t addr, uint8_t value) {
+static void hr_ints_write8(void *owner, uint32_t off, uint32_t addr, uint8_t value) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
     if (off < HR_INTS2)
         return;
     int b = (off < HR_INTS1) ? 1 : 0;
     uint32_t base = b ? HR_INTS2 : HR_INTS1;
     uint32_t reg = (off - base) & 0xCu;
-    uint32_t cur = (reg == INT_MASK) ? gos_st(cfg)->hr.mask[b] : 0;
+    uint32_t cur = (reg == INT_MASK) ? hr->mask[b] : 0;
     le_lane8_set(&cur, off, value);
-    int_write(cfg, b, reg, cur);
+    int_write(hr, b, reg, cur);
 }
 
 // The byte-accessible control block (+$30..+$3F), addressed by island offset.
-static uint8_t hr_ctrl_read8(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t hr_ctrl_read8(void *owner, uint32_t win_off, uint32_t addr) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    return ctrl_read8(cfg, HR_CTRL + win_off);
+    return ctrl_read8(hr, HR_CTRL + win_off);
 }
-static void hr_ctrl_write8(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
+static void hr_ctrl_write8(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    ctrl_write8(cfg, HR_CTRL + win_off, value);
+    ctrl_write8(hr, HR_CTRL + win_off, value);
 }
 
 // Byte k of a DBDMA channel's little-endian register.
-static uint8_t hr_dbdma_read8(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t hr_dbdma_read8(void *owner, uint32_t win_off, uint32_t addr) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    uint32_t v = dbdma_reg_read(gos_st(cfg)->dbdma, (int)(win_off >> 8), win_off & 0xFCu);
+    uint32_t v = dbdma_reg_read(hr->dbdma, (int)(win_off >> 8), win_off & 0xFCu);
     return le_lane8(v, win_off);
 }
 
 // MESH, the internal SCSI controller.
-static uint8_t hr_mesh_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t hr_mesh_read(void *owner, uint32_t win_off, uint32_t addr) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    return mesh_read(gos_st(cfg)->mesh, win_off);
+    return mesh_read(hr->mesh, win_off);
 }
-static uint8_t hr_mesh_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t hr_mesh_peek(void *owner, uint32_t win_off, uint32_t addr) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    return mesh_peek(gos_st(cfg)->mesh, win_off);
+    return mesh_peek(hr->mesh, win_off);
 }
-static void hr_mesh_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
+static void hr_mesh_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    mesh_write(gos_st(cfg)->mesh, win_off, value);
+    mesh_write(hr->mesh, win_off, value);
 }
 
 // BMAC Ethernet (gossamer_bmac.c), byte face.
-BOARD_IO_ROW_READ(hr_bmac_read, gos_bmac_read8)
-BOARD_IO_ROW_READ(hr_bmac_peek, gos_bmac_peek8)
-BOARD_IO_ROW_WRITE(hr_bmac_write, gos_bmac_write8)
+static uint8_t hr_bmac_read(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)addr;
+    return gos_bmac_read8(((gos_heathrow_t *)owner)->bmac, win_off);
+}
+static uint8_t hr_bmac_peek(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)addr;
+    return gos_bmac_peek8(((gos_heathrow_t *)owner)->bmac, win_off);
+}
+static void hr_bmac_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    (void)addr;
+    gos_bmac_write8(((gos_heathrow_t *)owner)->bmac, win_off, value);
+}
 
 // The ESCC aperture: only the four channel registers (+$00..+$3F) reach the
 // cell (runtime/escc_dbdma.c).
-static uint8_t hr_escc_read(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t hr_escc_read(void *owner, uint32_t win_off, uint32_t addr) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    return escc_aperture_read(cfg->scc, win_off, false);
+    return escc_aperture_read(hr->core.scc, win_off, false);
 }
-static uint8_t hr_escc_peek(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t hr_escc_peek(void *owner, uint32_t win_off, uint32_t addr) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    return escc_aperture_read(cfg->scc, win_off, true);
+    return escc_aperture_read(hr->core.scc, win_off, true);
 }
-static void hr_escc_write(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
+static void hr_escc_write(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    if (!escc_aperture_write(&gos_st(cfg)->escc_dma, cfg->scc, win_off, value))
+    if (!escc_aperture_write(&hr->escc_dma, hr->core.scc, win_off, value))
         LOG(3, "ESCC +$%03X = $%02X (not a channel register; ignored)", win_off, value);
 }
 
 // Byte k of a DAVbus (Screamer) little-endian register; the block answers
 // byte stores only as longwords (hr_write32).
-static uint8_t hr_davbus_read8(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t hr_davbus_read8(void *owner, uint32_t win_off, uint32_t addr) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    uint32_t v = davbus_read32(&gos_st(cfg)->screamer_host, win_off & ~3u);
+    uint32_t v = davbus_read32(&hr->screamer->host, win_off & ~3u);
     return le_lane8(v, win_off);
 }
 
 // SWIM3: sixteen byte-wide registers on $10 centres (the row's STRIDE_16
 // hands over the register number).
-static uint8_t hr_swim3_read(config_t *cfg, uint32_t reg, uint32_t addr) {
+static uint8_t hr_swim3_read(void *owner, uint32_t reg, uint32_t addr) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    return swim3_read(&gos_st(cfg)->swim3, reg);
+    return swim3_read(&hr->fdc->chip, reg);
 }
-static uint8_t hr_swim3_peek(config_t *cfg, uint32_t reg, uint32_t addr) {
+static uint8_t hr_swim3_peek(void *owner, uint32_t reg, uint32_t addr) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    return swim3_peek(&gos_st(cfg)->swim3, reg);
+    return swim3_peek(&hr->fdc->chip, reg);
 }
-static void hr_swim3_write(config_t *cfg, uint32_t reg, uint32_t addr, uint8_t value) {
+static void hr_swim3_write(void *owner, uint32_t reg, uint32_t addr, uint8_t value) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    swim3_write(&gos_st(cfg)->swim3, reg, value);
+    swim3_write(&hr->fdc->chip, reg, value);
 }
 
 // The two ATA cells (gossamer_ata.c), which decode by island offset.
-static uint8_t hr_ata_read8(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t hr_ata_read8(void *owner, uint32_t win_off, uint32_t addr) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    return gos_ata_read8(cfg, GOS_HR_ATA0 + win_off);
+    return gos_ata_read8(hr->ata, GOS_HR_ATA0 + win_off);
 }
-static uint8_t hr_ata_peek8(config_t *cfg, uint32_t win_off, uint32_t addr) {
+static uint8_t hr_ata_peek8(void *owner, uint32_t win_off, uint32_t addr) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    return gos_ata_peek8(cfg, GOS_HR_ATA0 + win_off);
+    return gos_ata_peek8(hr->ata, GOS_HR_ATA0 + win_off);
 }
-static void hr_ata_write8(config_t *cfg, uint32_t win_off, uint32_t addr, uint8_t value) {
+static void hr_ata_write8(void *owner, uint32_t win_off, uint32_t addr, uint8_t value) {
+    gos_heathrow_t *hr = owner;
     (void)addr;
-    gos_ata_write8(cfg, GOS_HR_ATA0 + win_off, value);
+    gos_ata_write8(hr->ata, GOS_HR_ATA0 + win_off, value);
 }
 
 // The NVRAM window: byte j at +j*$10.
-BOARD_IO_ROW_READ(hr_nvram_read, nvram_read)
-BOARD_IO_ROW_WRITE(hr_nvram_write, nvram_write)
+BOARD_IO_AT_READ(hr_nvram_read, gos_heathrow_t, nvram_read)
+BOARD_IO_AT_WRITE(hr_nvram_write, gos_heathrow_t, nvram_write)
 
 // Heathrow's byte-wide island map.  No bus penalty on any row (the island is
 // untimed).  The legacy SCC aperture's low offset bits carry the chip's A/B
@@ -492,39 +547,46 @@ BOARD_IO_ROW_WRITE(hr_nvram_write, nvram_write)
 //
 //   base         end            device           pen xform  rd wr  read_fn  write_fn  name
 static const board_io_range_t hr_io_ranges[] = {
-    {0x00000u, HR_CTRL, 0, 0, BOARD_IO_NORMAL, hr_ints_read8, hr_ints_write8, "ints"},
-    {HR_CTRL, 0x00040u, 0, 0, BOARD_IO_NORMAL, hr_ctrl_read8, hr_ctrl_write8, "ctrl"},
-    {HR_DBDMA, HR_DBDMA_END, 0, 0, BOARD_IO_NORMAL, hr_dbdma_read8, hr_open_write, "dbdma"},
-    {HR_MESH, HR_MESH + 0x1000u, 0, 0, BOARD_IO_NORMAL, hr_mesh_read, hr_mesh_write, "mesh", .peek_fn = hr_mesh_peek},
-    {HR_BMAC, HR_BMAC + 0x1000u, 0, 0, BOARD_IO_NORMAL, hr_bmac_read, hr_bmac_write, "bmac", .peek_fn = hr_bmac_peek},
+    {0x00000u, HR_CTRL, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "ints", .read_at = hr_ints_read8,
+     .write_at = hr_ints_write8},
+    {HR_CTRL, 0x00040u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "ctrl", .read_at = hr_ctrl_read8,
+     .write_at = hr_ctrl_write8},
+    {HR_DBDMA, HR_DBDMA_END, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "dbdma", .read_at = hr_dbdma_read8,
+     .write_at = hr_open_write},
+    {HR_MESH, HR_MESH + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "mesh", .read_at = hr_mesh_read,
+     .write_at = hr_mesh_write, .peek_at = hr_mesh_peek},
+    {HR_BMAC, HR_BMAC + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "bmac", .read_at = hr_bmac_read,
+     .write_at = hr_bmac_write, .peek_at = hr_bmac_peek},
     {HR_SCCLEG, HR_SCCLEG + 0x1000u, BOARD_DEV_SCC, 0, BOARD_IO_REG, NULL, NULL, "scc_legacy", .reg_shift = 1,
      .reg_mask = 3},
-    {HR_ESCC, HR_ESCC + 0x1000u, 0, 0, BOARD_IO_NORMAL, hr_escc_read, hr_escc_write, "escc", .peek_fn = hr_escc_peek},
-    {HR_DAVBUS, HR_DAVBUS + 0x1000u, 0, 0, BOARD_IO_NORMAL, hr_davbus_read8, hr_open_write, "davbus"},
-    {HR_SWIM3, HR_SWIM3 + 0x1000u, 0, 0, BOARD_IO_STRIDE_16, hr_swim3_read, hr_swim3_write, "swim3",
-     .peek_fn = hr_swim3_peek},
+    {HR_ESCC, HR_ESCC + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "escc", .read_at = hr_escc_read,
+     .write_at = hr_escc_write, .peek_at = hr_escc_peek},
+    {HR_DAVBUS, HR_DAVBUS + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "davbus", .read_at = hr_davbus_read8,
+     .write_at = hr_open_write},
+    {HR_SWIM3, HR_SWIM3 + 0x1000u, 0, 0, BOARD_IO_STRIDE_16, NULL, NULL, "swim3", .read_at = hr_swim3_read,
+     .write_at = hr_swim3_write, .peek_at = hr_swim3_peek},
     {HR_VIA, HR_VIA + 0x2000u, BOARD_DEV_VIA1, 0, BOARD_IO_REG, NULL, NULL, "via1", .reg_shift = 9, .reg_mask = 15,
      .lane_mask = 1, .lane_sel = 0, .lane_idle = 0},
-    {GOS_HR_ATA0, GOS_HR_ATA_END, 0, 0, BOARD_IO_NORMAL, hr_ata_read8, hr_ata_write8, "ata", .peek_fn = hr_ata_peek8},
-    {HR_NVRAM, HR_NVRAM_END, 0, 0, BOARD_IO_NORMAL, hr_nvram_read, hr_nvram_write, "nvram"},
+    {GOS_HR_ATA0, GOS_HR_ATA_END, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "ata", .read_at = hr_ata_read8,
+     .write_at = hr_ata_write8, .peek_at = hr_ata_peek8},
+    {HR_NVRAM, HR_NVRAM_END, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "nvram", .read_at = hr_nvram_read,
+     .write_at = hr_nvram_write},
     {0}, // sentinel: end == 0
 };
 
 // Install Heathrow's byte decode table and bind its VIA and SCC rows.
-static void hr_io_bind(config_t *cfg) {
-    board_io_t *io = &gos_st(cfg)->hr_io;
+static void hr_io_install(gos_heathrow_t *hr, config_t *cfg) {
+    board_io_t *io = &hr->io;
     // Undecoded island space reads 0, as it always has here.
     board_io_install_table(io, cfg, hr_io_ranges, GOS_HEATHROW_SIZE - 1u, 0);
+    board_io_set_owner(io, hr);
     board_io_mark_untimed(io);
-    board_io_bind_port(io, BOARD_DEV_VIA1, cfg->via1, &via_reg_port);
-    board_io_bind_port(io, BOARD_DEV_SCC, cfg->scc, &scc_reg_port);
-    board_io_validate(io, cfg->machine->id);
 }
 
 // One island byte: the guest's read, or an inspection (`peek`) routed to each
 // chip's side-effect-free peek.
 static uint8_t hr_access8(void *ctx, uint32_t off, bool peek) {
-    board_io_t *io = &gos_st((config_t *)ctx)->hr_io;
+    board_io_t *io = &((gos_heathrow_t *)ctx)->io;
     return peek ? board_io_direct_peek_uint8(io, off) : board_io_direct_read_uint8(io, off);
 }
 
@@ -536,31 +598,30 @@ static uint8_t hr_peek8(void *ctx, uint32_t off) {
 }
 
 static void hr_write8(void *ctx, uint32_t off, uint8_t value) {
-    board_io_direct_write_uint8(&gos_st((config_t *)ctx)->hr_io, off, value);
+    board_io_direct_write_uint8(&((gos_heathrow_t *)ctx)->io, off, value);
 }
 
 // 32-bit access: the little-endian register blocks.  `value` at this edge
 // is the big-endian bus view; GOS_LE32 recovers the register value the
 // guest composed with stwbrx.
 static uint32_t hr_access32(void *ctx, uint32_t off, bool peek) {
-    config_t *cfg = (config_t *)ctx;
-    gossamer_state_t *st = gos_st(cfg);
+    gos_heathrow_t *hr = ctx;
     if (off >= HR_INTS2 && off < HR_CTRL) {
         int b = (off < HR_INTS1) ? 1 : 0;
-        return GOS_LE32(int_read(cfg, b, (off - (b ? HR_INTS2 : HR_INTS1)) & 0xCu));
+        return GOS_LE32(int_read(hr, b, (off - (b ? HR_INTS2 : HR_INTS1)) & 0xCu));
     }
     if (off >= HR_CTRL && off < 0x40u)
-        return GOS_LE32(ctrl_read32le(cfg, off & 0x3Cu));
+        return GOS_LE32(ctrl_read32le(hr, off & 0x3Cu));
     if (off >= HR_DBDMA && off < HR_DBDMA_END) {
         int chan = (int)((off - HR_DBDMA) >> 8);
-        return GOS_LE32(dbdma_reg_read(st->dbdma, chan, off & 0xFFu));
+        return GOS_LE32(dbdma_reg_read(hr->dbdma, chan, off & 0xFFu));
     }
     if ((off & 0xFF000u) == HR_DAVBUS)
-        return GOS_LE32(davbus_read32(&st->screamer_host, off - HR_DAVBUS));
+        return GOS_LE32(davbus_read32(&hr->screamer->host, off - HR_DAVBUS));
     if (off >= GOS_HR_ATA0 && off < GOS_HR_ATA_END)
-        return peek ? gos_ata_peek32(cfg, off) : gos_ata_read32(cfg, off);
+        return peek ? gos_ata_peek32(hr->ata, off) : gos_ata_read32(hr->ata, off);
     if ((off & 0xFF000u) == HR_BMAC)
-        return peek ? gos_bmac_peek32(cfg, off - HR_BMAC) : gos_bmac_read32(cfg, off - HR_BMAC);
+        return peek ? gos_bmac_peek32(hr->bmac, off - HR_BMAC) : gos_bmac_read32(hr->bmac, off - HR_BMAC);
     // A longword cycle to a byte-wide cell: the cell drives lane 0, the
     // most significant byte on this big-endian bus.
     return ((uint32_t)hr_access8(ctx, off, peek) << 24);
@@ -574,32 +635,31 @@ static uint32_t hr_peek32(void *ctx, uint32_t off) {
 }
 
 static void hr_write32(void *ctx, uint32_t off, uint32_t value) {
-    config_t *cfg = (config_t *)ctx;
-    gossamer_state_t *st = gos_st(cfg);
+    gos_heathrow_t *hr = ctx;
     if (off >= HR_INTS2 && off < HR_CTRL) {
         int b = (off < HR_INTS1) ? 1 : 0;
-        int_write(cfg, b, (off - (b ? HR_INTS2 : HR_INTS1)) & 0xCu, GOS_LE32(value));
+        int_write(hr, b, (off - (b ? HR_INTS2 : HR_INTS1)) & 0xCu, GOS_LE32(value));
         return;
     }
     if (off >= HR_CTRL && off < 0x40u) {
-        ctrl_write32le(cfg, off & 0x3Cu, GOS_LE32(value));
+        ctrl_write32le(hr, off & 0x3Cu, GOS_LE32(value));
         return;
     }
     if (off >= HR_DBDMA && off < HR_DBDMA_END) {
         int chan = (int)((off - HR_DBDMA) >> 8);
-        dbdma_reg_write(st->dbdma, chan, off & 0xFFu, GOS_LE32(value));
+        dbdma_reg_write(hr->dbdma, chan, off & 0xFFu, GOS_LE32(value));
         return;
     }
     if ((off & 0xFF000u) == HR_DAVBUS) {
-        davbus_write32(&st->screamer_host, off - HR_DAVBUS, GOS_LE32(value));
+        davbus_write32(&hr->screamer->host, off - HR_DAVBUS, GOS_LE32(value));
         return;
     }
     if (off >= GOS_HR_ATA0 && off < GOS_HR_ATA_END) {
-        gos_ata_write32(cfg, off, value);
+        gos_ata_write32(hr->ata, off, value);
         return;
     }
     if ((off & 0xFF000u) == HR_BMAC) {
-        gos_bmac_write32(cfg, off - HR_BMAC, value);
+        gos_bmac_write32(hr->bmac, off - HR_BMAC, value);
         return;
     }
     hr_write8(ctx, off, (uint8_t)(value >> 24));
@@ -610,11 +670,11 @@ static void hr_write32(void *ctx, uint32_t off, uint32_t value) {
 // The ATA data register and BMAC's registers are the exceptions: 16-bit
 // ports (gossamer_ata.c, gossamer_bmac.c).
 static uint16_t hr_access16(void *ctx, uint32_t off, bool peek) {
-    config_t *cfg = (config_t *)ctx;
+    gos_heathrow_t *hr = ctx;
     if (off >= GOS_HR_ATA0 && off < GOS_HR_ATA_END)
-        return peek ? gos_ata_peek16(cfg, off) : gos_ata_read16(cfg, off);
+        return peek ? gos_ata_peek16(hr->ata, off) : gos_ata_read16(hr->ata, off);
     if ((off & 0xFF000u) == HR_BMAC)
-        return peek ? gos_bmac_peek16(cfg, off - HR_BMAC) : gos_bmac_read16(cfg, off - HR_BMAC);
+        return peek ? gos_bmac_peek16(hr->bmac, off - HR_BMAC) : gos_bmac_read16(hr->bmac, off - HR_BMAC);
     return (uint16_t)((hr_access8(ctx, off, peek) << 8) | hr_access8(ctx, off + 1, peek));
 }
 
@@ -627,11 +687,11 @@ static uint16_t hr_peek16(void *ctx, uint32_t off) {
 
 static void hr_write16(void *ctx, uint32_t off, uint16_t value) {
     if (off >= GOS_HR_ATA0 && off < GOS_HR_ATA_END) {
-        gos_ata_write16((config_t *)ctx, off, value);
+        gos_ata_write16(((gos_heathrow_t *)ctx)->ata, off, value);
         return;
     }
     if ((off & 0xFF000u) == HR_BMAC) {
-        gos_bmac_write16((config_t *)ctx, off - HR_BMAC, value);
+        gos_bmac_write16(((gos_heathrow_t *)ctx)->bmac, off - HR_BMAC, value);
         return;
     }
     hr_write8(ctx, off, (uint8_t)(value >> 8));
@@ -664,32 +724,29 @@ static const pci_device_ops_t hr_pci_ops = {
     .name = hr_pci_name,
 };
 
-void gos_heathrow_pci_attach(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    hr_io_bind(cfg);
-    st->heathrow_if.read_uint8 = hr_read8;
-    st->heathrow_if.read_uint16 = hr_read16;
-    st->heathrow_if.read_uint32 = hr_read32;
-    st->heathrow_if.peek_uint8 = hr_peek8;
-    st->heathrow_if.peek_uint16 = hr_peek16;
-    st->heathrow_if.peek_uint32 = hr_peek32;
-    st->heathrow_if.write_uint8 = hr_write8;
-    st->heathrow_if.write_uint16 = hr_write16;
-    st->heathrow_if.write_uint32 = hr_write32;
-    st->heathrow_dev.ops = &hr_pci_ops;
-    st->heathrow_dev.decl = &hr_decl;
-    st->heathrow_dev.priv = cfg;
-    pci_cfg_reset(&st->heathrow_dev);
-    pci_bar_backing_iface(&st->heathrow_dev, 0, &st->heathrow_if, cfg);
-    pci_bus_add_device(st->bus, &st->heathrow_dev, GOS_DEV_HEATHROW); // its header: the heathrow node's block
+void gos_heathrow_pci_attach(gos_heathrow_t *hr, pci_bus_t *bus) {
+    hr->interface.read_uint8 = hr_read8;
+    hr->interface.read_uint16 = hr_read16;
+    hr->interface.read_uint32 = hr_read32;
+    hr->interface.peek_uint8 = hr_peek8;
+    hr->interface.peek_uint16 = hr_peek16;
+    hr->interface.peek_uint32 = hr_peek32;
+    hr->interface.write_uint8 = hr_write8;
+    hr->interface.write_uint16 = hr_write16;
+    hr->interface.write_uint32 = hr_write32;
+    hr->dev.ops = &hr_pci_ops;
+    hr->dev.decl = &hr_decl;
+    hr->dev.priv = hr;
+    pci_cfg_reset(&hr->dev);
+    pci_bar_backing_iface(&hr->dev, 0, &hr->interface, hr);
+    pci_bus_add_device(bus, &hr->dev, GOS_DEV_HEATHROW); // its header: the heathrow node's block
 }
 
 // ============================================================
 // Power-on state
 // ============================================================
 
-void gos_heathrow_init(config_t *cfg) {
-    gos_heathrow_t *hr = &gos_st(cfg)->hr;
+void gos_heathrow_reset(gos_heathrow_t *hr) {
     // Everything masked, nothing latched, the power-on clear mode.  The
     // NVRAM contents are deliberately untouched: the store is non-volatile.
     memset(hr->events, 0, sizeof(hr->events));
@@ -709,11 +766,12 @@ void gos_heathrow_init(config_t *cfg) {
 }
 
 // ============================================================
-// Object nodes: machine.heathrow (interrupt controller), machine.nvram
+// Object nodes: machine.board.grackle.heathrow (interrupt controller) and
+// its nvram
 // ============================================================
 
 static gos_heathrow_t *hr_obj(void *ctx) {
-    return &gos_st((config_t *)ctx)->hr;
+    return (gos_heathrow_t *)ctx;
 }
 
 static uint32_t hr_obj_pending(void *ctx) {
@@ -795,178 +853,267 @@ static const member_t hr_members[] = {
                                                                                        .attr = {.type = VK_UINT, .get = hr_attr_clear_mode, .set = NULL}                                              },
 };
 
-static const class_desc_t hr_class = {
+// ============================================================
+// Its cells (machine_build.h)
+// ============================================================
+
+// The DBDMA engine's view of memory: the RAM a bus master reaches, DMA
+// writes over cached code marked.
+static void gos_dbdma_mem_read(void *ctx, uint32_t phys, uint8_t *buf, uint32_t len) {
+    gos_heathrow_t *hr = ctx;
+    if (phys < hr->ram_size && len <= hr->ram_size - phys) {
+        memcpy(buf, ram_native_pointer(hr->map, 0) + phys, len);
+        return;
+    }
+    for (uint32_t i = 0; i < len; i++)
+        buf[i] = memory_read_uint8_slow(phys + i);
+}
+
+static void gos_dbdma_mem_write(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len) {
+    gos_heathrow_t *hr = ctx;
+    if (phys < hr->ram_size && len <= hr->ram_size - phys) {
+        uint8_t *dst = ram_native_pointer(hr->map, 0) + phys;
+        memory_host_written(dst, len); // bus-master DMA over cached code
+        memcpy(dst, buf, len);
+        return;
+    }
+    for (uint32_t i = 0; i < len; i++)
+        memory_write_uint8_slow(phys + i, buf[i]);
+}
+
+// A channel's completion: its interrupt source (the table, gos_dbdma_source).
+static void gos_dbdma_irq(void *ctx, uint32_t chan) {
+    int src = gos_dbdma_source((int)chan);
+    if (src >= 0)
+        gos_set_source(ctx, src, true);
+}
+
+// The DBDMA engine (heathrow.dma): thirteen channel blocks; Heathrow gives
+// it its memory port and takes its interrupts in connect.
+static void *dma_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    (void)cfg;
+    return dbdma_init(DBDMA_CHANNELS_HEATHROW);
+}
+static void dma_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    dbdma_delete(state);
+}
+static const object_build_ops_t dma_build = {.construct = dma_build_construct, .destroy = dma_build_destroy};
+
+// The SWIM3 cell (heathrow.floppy.fdc): the chip and its DBDMA channel-1
+// port, the ring in its block.
+static void fdc_life_save(void *self, checkpoint_t *cp) {
+    gos_fdc_t *f = self;
+    swim3_checkpoint(&f->chip, cp);
+    CP_FIELD(system_write_checkpoint_data, cp, f->port.ring);
+}
+static void fdc_life_load(void *self, checkpoint_t *cp) {
+    gos_fdc_t *f = self;
+    swim3_restore(&f->chip, cp);
+    CP_FIELD(system_read_checkpoint_data, cp, f->port.ring);
+}
+static const object_life_t fdc_life = {.save = fdc_life_save, .load = fdc_life_load};
+// Its scheduler now, for its events; the drive and Heathrow's channel once,
+// in Heathrow's connect.
+static void *fdc_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    gos_fdc_t *f = calloc(1, sizeof *f);
+    if (!f)
+        return NULL;
+    f->chip.sched = cfg->scheduler;
+    swim3_register_events(&f->chip);
+    swim3_xfer_register_events(&f->chip);
+    return f;
+}
+static void fdc_build_destroy(void *state, config_t *cfg) {
+    scheduler_forget_source(cfg->scheduler, &((gos_fdc_t *)state)->chip);
+    free(state);
+}
+static const object_build_ops_t fdc_build = {.construct = fdc_build_construct, .destroy = fdc_build_destroy};
+static const class_desc_t gos_fdc_class = {
+    .events = swim3_events,
+    .build = &fdc_build,
+    .life = &fdc_life,
+    .name = "heathrow_swim3",
+    .role = "floppy_fdc",
+    .doc = "The SWIM3 floppy controller cell at Heathrow +$15000, on DBDMA channel 1",
+};
+
+// The SWIM3's interrupt (source $13).
+static void fd_set_irq(void *ctx, bool level) {
+    gos_set_source(ctx, GOS_INT_SWIM3, level);
+}
+
+// The Screamer cell (heathrow.sound): the DAVbus register block in its block.
+static void screamer_part_save(void *obj, checkpoint_t *cp) {
+    CP_FIELD(system_write_checkpoint_data, cp, ((gos_screamer_t *)obj)->regs);
+}
+static void screamer_part_load(void *obj, checkpoint_t *cp) {
+    CP_FIELD(system_read_checkpoint_data, cp, ((gos_screamer_t *)obj)->regs);
+}
+static void *screamer_build_construct(struct object *self, const void *params, config_t *cfg) {
+    (void)self;
+    (void)params;
+    gos_screamer_t *s = calloc(1, sizeof *s);
+    if (!s)
+        return NULL;
+    davbus_host_t *h = &s->host;
+    h->regs = &s->regs;
+    h->sched = cfg->scheduler;
+    h->out_chan = GOS_DMA_AUD_OUT;
+    h->input = true; // the record channel runs (silence): see davbus.c
+    h->in_chan = GOS_DMA_AUD_IN;
+    h->cpu_hz = cfg->machine->freq;
+    h->screamer = true;
+    davbus_register_events(h);
+    davbus_init(h);
+    davbus_reset(h);
+    return s;
+}
+static void screamer_build_destroy(void *state, config_t *cfg) {
+    gos_screamer_t *s = state;
+    scheduler_forget_source(cfg->scheduler, &s->host);
+    davbus_teardown(&s->host); // the sound node with it
+    free(s);
+}
+static const object_life_t screamer_life = {.save = screamer_part_save, .load = screamer_part_load};
+static const object_build_ops_t gos_screamer_build = {
+    .construct = screamer_build_construct, .destroy = screamer_build_destroy, .life = &screamer_life};
+
+// MESH's interrupt (source $0C) and its DBDMA kicks (channel 0).
+static void gos_mesh_irq(void *ctx, bool level) {
+    gos_set_source(ctx, GOS_INT_MESH, level);
+}
+static void gos_mesh_dbdma_kick(void *ctx, uint32_t word) {
+    (void)word;
+    dbdma_kick(((gos_heathrow_t *)ctx)->dbdma, GOS_DMA_MESH);
+}
+
+// ============================================================
+// The object (machine_build.h)
+// ============================================================
+
+// Heathrow's block: its registers (the store is the nvram node's), and its
+// PCI header.
+static void hr_life_save(void *self, checkpoint_t *cp) {
+    gos_heathrow_t *hr = self;
+    system_write_checkpoint_data(cp, hr, offsetof(gos_heathrow_t, nvram));
+    CP_FIELD(system_write_checkpoint_data, cp, hr->dev.cfg);
+}
+static void hr_life_load(void *self, checkpoint_t *cp) {
+    gos_heathrow_t *hr = self;
+    system_read_checkpoint_data(cp, hr, offsetof(gos_heathrow_t, nvram));
+    CP_FIELD(system_read_checkpoint_data, cp, hr->dev.cfg);
+}
+static const object_life_t hr_life = {.save = hr_life_save, .load = hr_life_load};
+
+#define GOS_HR "board.grackle.heathrow"
+
+// Its cells, in the order they are built: the non-volatile store behind
+// +$60000, the DBDMA engine, the I2C bus behind Cuda (Cuda is the core's;
+// the root moves the bus under it), the SuperDrive and its SWIM3, the MESH
+// bus, the Screamer cell, the ATA cells and the BMAC.
+static void hr_build_children(const void *params, struct object_emit *e) {
+    const machine_build_params_t *p = params;
+    // A new board's store holds what its own firmware formats (of_nvram.h): OF
+    // 2.4's variables and the ROM's parameter RAM defaults.  The Rev A ROM's OF
+    // 2.0f1 accepts it as it stands (its own format differs in one default,
+    // diag-device).
+    object_emit_child(e, "nvram", &nvram8k_class, &(nvram8k_params_t){.defaults = &of_nvram_defaults_g3});
+    object_emit_with(e, "dma", &dbdma_class, &dma_build, 0, NULL);
+    object_emit_with_at(e, GOS_HR ".cuda", "i2c", &i2c_bus_class, &gos_i2c_build_ops, 0, NULL);
+    int drives = p->floppies;
+    object_emit_with(e, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM3), floppy_class_for(FLOPPY_TYPE_SWIM3)->build,
+                     sizeof(floppy_params_t), &(floppy_params_t){.type = FLOPPY_TYPE_SWIM3, .n_drives = drives});
+    object_emit_child_at(e, GOS_HR ".floppy", "fdc", &gos_fdc_class, NULL);
+    object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
+                     &(machine_scsi_params_t){.mesh = true});
+    object_emit_with(e, "sound", sound_class_named("davbus"), &gos_screamer_build, 0, NULL);
+    object_emit_child(e, "ata", &gos_ata_class, NULL);
+    object_emit_child(e, "ethernet", &gos_bmac_class, NULL);
+}
+
+// The chip at power-on over its store, the typed pointers to its cells, and
+// its island decode (the VIA and SCC rows once the root hands them over).
+static void *hr_build_construct(struct object *self, const void *params, config_t *cfg) {
+    gos_heathrow_t *hr = calloc(1, sizeof *hr);
+    if (!hr)
+        return NULL;
+    gos_heathrow_reset(hr);
+    hr->cpu = cfg->ppc;
+    hr->map = cfg->memory_map;
+    hr->ram_size = memory_ram_size(cfg->memory_map);
+    hr->nvram = ((nvram8k_t *)machine_built_child(cfg, self, "nvram"))->bytes;
+    // The configuration's records in the store it holds (non-volatile: a
+    // load replaces them)
+    gos_nvram_seed(hr->nvram, params);
+    hr->dbdma = machine_built_child(cfg, self, "dma");
+    hr->i2c = machine_built_child(cfg, self, "i2c");
+    hr->floppy = machine_built_child(cfg, self, "floppy");
+    hr->fdc = machine_built_child(cfg, self, "fdc");
+    hr->scsi = machine_built_child(cfg, self, "scsi");
+    hr->mesh = scsi_controller(hr->scsi);
+    hr->screamer = machine_built_child(cfg, self, "sound");
+    hr->ata = machine_built_child(cfg, self, "ata");
+    hr->bmac = machine_built_child(cfg, self, "ethernet");
+    hr_io_install(hr, cfg);
+    object_set_label(self, "Heathrow");
+    object_set_order(self, OBJ_ORDER_IO_CONTROLLER);
+    return hr;
+}
+
+// Its cells' wiring: the DBDMA engine's memory port and interrupts, the
+// SuperDrive on its SWIM3 and channel 1, the Screamer on channels 8/9 with
+// the TDA7433 after it, MESH on channel 0, the ATA cells and the BMAC.
+static void hr_build_connect(struct object *self, config_t *cfg) {
+    gos_heathrow_t *hr = machine_built_state(cfg, self);
+    *dbdma_mem(hr->dbdma) =
+        (dma_mem_port_t){.read_block = gos_dbdma_mem_read, .write_block = gos_dbdma_mem_write, .ctx = hr};
+    pulse_connect(dbdma_irq(hr->dbdma), gos_dbdma_irq, hr);
+
+    swim3_dbdma_bind(&hr->fdc->port, &hr->fdc->chip, hr->floppy, cfg->scheduler);
+    swim3_dbdma_init(&hr->fdc->port, hr->dbdma, GOS_DMA_SWIM3, fd_set_irq, hr);
+
+    davbus_host_t *snd = &hr->screamer->host;
+    snd->dbdma = hr->dbdma;
+    snd->post_gains = gos_tda7433_gains;
+    snd->post_ctx = hr->i2c->tda7433;
+    davbus_connect(snd);
+
+    line_connect(mesh_irq_line(hr->mesh), gos_mesh_irq, hr, NULL);
+    pulse_connect(mesh_dbdma_kick(hr->mesh), gos_mesh_dbdma_kick, hr);
+    dbdma_port_t mesh_port = {
+        .out = mesh_port_out,
+        .in = mesh_port_in,
+        .s_bits = NULL,
+        .burst = MESH_DMA_BURST,
+        .ctx = hr->mesh,
+    };
+    *dbdma_chan_port(hr->dbdma, GOS_DMA_MESH) = mesh_port;
+
+    gos_ata_connect(hr);
+    gos_bmac_connect(hr);
+    consistency_add_check(cfg, gos_irq_consistent, hr, "Heathrow -> CPU external interrupt");
+}
+
+static void hr_build_destroy(void *state, config_t *cfg) {
+    (void)cfg;
+    free(state);
+}
+
+static const object_build_ops_t hr_build = {.children = hr_build_children,
+                                            .construct = hr_build_construct,
+                                            .connect = hr_build_connect,
+                                            .destroy = hr_build_destroy};
+
+const class_desc_t gos_heathrow_class = {
+    .build = &hr_build,
+    .life = &hr_life,
     .name = "heathrow",
     .role = "interrupt_router",
     .members = hr_members,
     .n_members = sizeof(hr_members) / sizeof(hr_members[0]),
 };
-
-// machine.nvram: the flat 8 KB store (the tnt shape: peek/poke/dump/
-// snapshot/restore/clear).
-static uint8_t *nvram_store(struct object *self) {
-    gossamer_state_t *st = gos_st((config_t *)object_data(self));
-    return st ? st->hr.nvram : NULL;
-}
-
-// peek/poke/dump/snapshot/restore: the shared byte-store methods.
-static const byte_store_ops_t gos_nvram_ops = {
-    .store = nvram_store,
-    .size = GOS_NVRAM_SIZE,
-    .what = "nvram",
-    .missing = "nvram not available",
-};
-BYTE_STORE_METHODS(nvram_method, gos_nvram_ops)
-
-static value_t nvram_method_clear(struct object *self, const member_t *m, int argc, const value_t *argv) {
-    (void)m;
-    (void)argc;
-    (void)argv;
-    config_t *cfg = (config_t *)object_data(self);
-    if (!cfg || !gos_st(cfg))
-        return val_err("nvram not available");
-    gos_nvram_clear(cfg);
-    return val_bool(true);
-}
-
-// The named fields (tnt's grand_central.c has the same set, plus depth).
-static const arg_decl_t nvram_getenv_args[] = {
-    {.name = "name", .kind = VK_STRING, .doc = "Open Firmware variable, e.g. \"boot-device\""},
-};
-static const arg_decl_t nvram_setenv_args[] = {
-    {.name = "name",  .kind = VK_STRING, .doc = "Open Firmware variable"                 },
-    {.name = "value", .kind = VK_STRING, .doc = "true/false, a hex number, or the string"},
-};
-
-static value_t nvram_method_getenv(struct object *self, const member_t *m, int argc, const value_t *argv) {
-    (void)m;
-    (void)argc;
-    uint8_t *nv = nvram_store(self);
-    if (!nv)
-        return val_err("nvram not available");
-    char buf[OF_NVRAM_OF_SIZE + 1];
-    if (of_nvram_getenv(nv, argv[0].s, buf, sizeof(buf)) == OF_VAR_NONE)
-        return val_err("nvram.getenv: no variable '%s' (or no valid Open Firmware partition)", argv[0].s);
-    return val_str(buf);
-}
-
-static value_t nvram_method_setenv(struct object *self, const member_t *m, int argc, const value_t *argv) {
-    (void)m;
-    (void)argc;
-    uint8_t *nv = nvram_store(self);
-    if (!nv)
-        return val_err("nvram not available");
-    const char *err = of_nvram_setenv(nv, argv[0].s, argv[1].s);
-    if (err)
-        return val_err("nvram.setenv %s: %s", argv[0].s, err);
-    return val_none();
-}
-
-static value_t nvram_attr_startup_disk(struct object *self, const member_t *m) {
-    (void)m;
-    uint8_t *nv = nvram_store(self);
-    return val_int(nv ? of_nvram_startup_scsi(nv) : -1);
-}
-
-static value_t nvram_attr_startup_disk_set(struct object *self, const member_t *m, value_t in) {
-    (void)m;
-    uint8_t *nv = nvram_store(self);
-    bool ok = true;
-    int64_t id = val_as_i64(&in, &ok);
-    value_free(&in);
-    if (!nv)
-        return val_err("nvram not available");
-    if (!ok || id < -1 || id > 6)
-        return val_err("nvram.startup_disk: a SCSI ID 0..6, or -1 for no default");
-    of_nvram_set_startup_scsi(nv, (int)id, &of_nvram_defaults_g3);
-    return val_none();
-}
-
-static value_t nvram_attr_size(struct object *self, const member_t *m) {
-    (void)self;
-    (void)m;
-    return val_uint(4, GOS_NVRAM_SIZE);
-}
-
-static const arg_decl_t nvram_peek_args[] = {
-    {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "byte offset (0..$1FFF)"},
-};
-static const arg_decl_t nvram_poke_args[] = {
-    {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "byte offset (0..$1FFF)"},
-    {.name = "bytes", .kind = VK_BYTES, .doc = "1..N bytes to write (use the :N integer-width suffix)"},
-};
-static const arg_decl_t nvram_dump_args[] = {
-    {.name = "addr", .kind = VK_UINT, .presentation_flags = VFLAG_HEX, .doc = "byte offset (0..$1FFF)"},
-    {.name = "n", .kind = VK_UINT, .doc = "byte count"},
-};
-static const arg_decl_t nvram_restore_args[] = {
-    {.name = "bytes", .kind = VK_BYTES, .doc = "8192-byte buffer (typically from nvram.snapshot)"},
-};
-
-static const member_t nvram_members[] = {
-    {.kind = MK_ATTR,
-     .name = "size",
-     .doc = "Store size in bytes",
-     .attr = {.type = VK_UINT, .get = nvram_attr_size, .set = NULL}                                   },
-    {.kind = MK_METHOD,
-     .name = "peek",
-     .doc = "Read one byte (XPRAM at $1300, Name Registry at $1400, Open Firmware at $1800)",
-     .method = {.args = nvram_peek_args, .nargs = 1, .result = VK_UINT, .fn = nvram_method_peek}      },
-    {.kind = MK_METHOD,
-     .name = "poke",
-     .doc = "Write 1..N bytes at an offset",
-     .method = {.args = nvram_poke_args, .nargs = 2, .result = VK_NONE, .fn = nvram_method_poke}      },
-    {.kind = MK_METHOD,
-     .name = "dump",
-     .doc = "Read N bytes starting at an offset",
-     .method = {.args = nvram_dump_args, .nargs = 2, .result = VK_BYTES, .fn = nvram_method_dump}     },
-    {.kind = MK_METHOD,
-     .name = "snapshot",
-     .doc = "Read the whole 8 KB store",
-     .method = {.args = NULL, .nargs = 0, .result = VK_BYTES, .fn = nvram_method_snapshot}            },
-    {.kind = MK_METHOD,
-     .name = "restore",
-     .doc = "Write the whole store from a snapshot",
-     .method = {.args = nvram_restore_args, .nargs = 1, .result = VK_NONE, .fn = nvram_method_restore}},
-    {.kind = MK_METHOD,
-     .name = "clear",
-     .doc = "Pull the battery: back to the store a new board carries",
-     .method = {.args = NULL, .nargs = 0, .result = VK_BOOL, .fn = nvram_method_clear}                },
-    {.kind = MK_METHOD,
-     .name = "getenv",
-     .doc = "Read an Open Firmware variable, as printenv shows it",
-     .method = {.args = nvram_getenv_args, .nargs = 1, .result = VK_STRING, .fn = nvram_method_getenv}},
-    {.kind = MK_METHOD,
-     .name = "setenv",
-     .doc = "Set an Open Firmware variable, as setenv does (repacks, re-checksums)",
-     .method = {.args = nvram_setenv_args, .nargs = 2, .result = VK_NONE, .fn = nvram_method_setenv}  },
-    {.kind = MK_ATTR,
-     .name = "startup_disk",
-     .doc = "Mac OS's default startup device as a SCSI ID (XPRAM $78-$7B); -1 = none",
-     .attr = {.type = VK_INT, .get = nvram_attr_startup_disk, .set = nvram_attr_startup_disk_set}     },
-};
-
-static const class_desc_t nvram_class = {
-    .name = "nvram8k",
-    .members = nvram_members,
-    .n_members = sizeof(nvram_members) / sizeof(nvram_members[0]),
-};
-
-void gos_heathrow_attach_objects(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (!st || st->hr_object)
-        return;
-    st->hr_object =
-        object_attach_new(machine_object(), &hr_class, cfg, "heathrow", "Heathrow", OBJ_ORDER_IO_CONTROLLER);
-    st->nvram_object = object_attach_new(machine_object(), &nvram_class, cfg, "nvram", "NVRAM", OBJ_ORDER_NVRAM);
-}
-
-void gos_heathrow_detach_objects(config_t *cfg) {
-    gossamer_state_t *st = gos_st(cfg);
-    if (st && st->nvram_object) {
-        object_destroy(&st->nvram_object);
-    }
-    if (st && st->hr_object) {
-        object_destroy(&st->hr_object);
-    }
-}

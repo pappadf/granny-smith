@@ -134,14 +134,17 @@ export async function initEmulator(config: MachineConfig): Promise<void> {
   // reported rather than booting the machine without it and no hint.  The
   // boot itself still proceeds.  The startup device is the document's, so
   // nothing here records one.
-  for (const [id, path] of Object.entries(config.floppies ?? {})) {
-    const drive = Number(id.replace(/^fd/, ''));
-    if (!path || !Number.isInteger(drive)) continue;
+  // A floppy goes in the drive its key names (the drive's path), the
+  // profile's position that many drives in.
+  const profile = await getProfile(config.model).catch(() => null);
+  for (const [bay, path] of Object.entries(config.floppies ?? {})) {
+    const drive = profile?.floppies.findIndex((f) => f.path === bay) ?? -1;
+    if (!path || drive < 0) continue;
     reportMount(path, await insertFloppy(path, null, drive), `Floppy ${drive + 1}`);
   }
   for (const m of config.media ?? []) {
     const what = m.type === 'cd' ? 'CD-ROM' : 'Hard disk';
-    reportMount(m.path, await attachMedia(m.bus, m.unit, m.type, m.path), what);
+    reportMount(m.path, await attachMedia(m.bay, m.path), what);
   }
 
   await reconcileUiWithMachine('boot');
@@ -222,8 +225,15 @@ export async function reconcileUiWithMachine(origin: MachineOrigin): Promise<voi
   }
   debug.sectionsModel = model;
   // Every restore entry point (background resume, Open Checkpoint, a drop,
-  // the Checkpoints tab) brings the page's run state into line here.
+  // the Checkpoints tab) brings the page's run state into line here.  The
+  // core leaves a restored machine stopped; the checkpoint notes whether it
+  // was running when saved (checkpoint.was_running, not machine state), and
+  // the page, its caller, runs it again if it was.
   if (origin === 'restore' && model) {
+    if ((await gsEval('checkpoint.was_running')) === true) {
+      const run = await gsEval('machine.scheduler.run');
+      if (!gsOk(run)) showNotification(`Could not run the machine: ${gsErrorText(run)}`, 'error');
+    }
     const running = (await gsEval('machine.scheduler.running')) === true;
     setRunStateMirror(running);
     machine.status = running ? 'running' : 'paused';

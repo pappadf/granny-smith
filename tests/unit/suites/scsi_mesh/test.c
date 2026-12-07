@@ -28,6 +28,7 @@
 #include "scsi_mesh.h"
 #include "test_assert.h"
 
+#include "stub_event_type.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -82,12 +83,12 @@ void system_read_checkpoint_data_loc(checkpoint_t *cp, void *d, size_t n, const 
 config_t *system_config(void) {
     return NULL;
 }
-// An eject hands its image back to the running machine's table; this suite
+// An eject closes the image its bay held (ejected_release); this suite
 // has no machine, and its images are its own.
 config_t *system_running(void) {
     return NULL;
 }
-void config_release_image(config_t *cfg, image_t *image) {
+void ejected_release(config_t *cfg, image_t *image) {
     (void)cfg;
     (void)image;
 }
@@ -113,10 +114,6 @@ bool checkpoint_has_error(checkpoint_t *checkpoint) {
     (void)checkpoint;
     return false;
 }
-int system_hd_attach(const char *path, int scsi_id) {
-    (void)path, (void)scsi_id;
-    return -1;
-}
 int system_hd_attach_on(struct scsi *bus, const char *path, int scsi_id) {
     (void)bus, (void)path, (void)scsi_id;
     return -1;
@@ -133,22 +130,33 @@ uint64_t scheduler_cpu_cycles(struct scheduler *restrict s) {
     (void)s;
     return 0;
 }
-void scheduler_new_event_type(struct scheduler *s, const char *sn, void *src, const char *en, event_callback_t cb) {
-    (void)s, (void)sn, (void)src, (void)en, (void)cb;
+sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
+    (void)s, (void)src, (void)en, (void)cb;
+    return stub_event_type(src, en, cb);
 }
-event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, event_callback_t cb, void *src, uint64_t data,
-                                    uint64_t cycles, uint64_t ns, bool periodic) {
+event_t *scheduler_new_cpu_event_ex(struct scheduler *restrict s, sched_event_t ev_, uint64_t data, uint64_t cycles,
+                                    uint64_t ns, bool periodic) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)periodic;
     (void)s, (void)cb, (void)src, (void)data, (void)cycles, (void)ns;
     return NULL;
 }
-void remove_event(struct scheduler *restrict s, event_callback_t cb, void *src) {
+void remove_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
+    void *src = stub_ev_source(ev_);
+    (void)src;
     (void)s, (void)cb, (void)src;
 }
 // The DMA pump asks whether it is already queued.  These tests drive the port
 // directly rather than through the scheduler, so "never queued" is the right
 // answer: every mesh_pump_arm re-arms into the no-op above.
-bool has_event(struct scheduler *restrict s, event_callback_t cb) {
+bool has_event(struct scheduler *restrict s, sched_event_t ev_) {
+    event_callback_t cb = stub_ev_callback(ev_);
+    (void)cb;
     (void)s, (void)cb;
     return false;
 }
@@ -230,8 +238,9 @@ static void on_irq(void *ctx, bool level) {
     (void)ctx;
     s_irq_level = level ? 1 : 0;
 }
-static void on_kick(void *ctx) {
+static void on_kick(void *ctx, uint32_t word) {
     (void)ctx;
+    (void)word;
     s_dbdma_kicks++;
 }
 
@@ -240,14 +249,14 @@ static void on_kick(void *ctx) {
 static void setup(void) {
     s_irq_level = 0;
     s_dbdma_kicks = 0;
-    s_bus = scsi_init_named(NULL, NULL, "scsi");
+    s_bus = scsi_init_named(NULL, "scsi");
     ASSERT_TRUE(s_bus != NULL);
     scsi_add_device(s_bus, TARGET, "GS", "SCRATCH", "1.0", NULL, scsi_dev_hd, BLK, false);
     s_m = mesh_init(NULL);
     ASSERT_TRUE(s_m != NULL);
     mesh_attach_bus(s_m, s_bus);
     line_connect(mesh_irq_line(s_m), on_irq, NULL, NULL);
-    mesh_set_dbdma_kick(s_m, on_kick, NULL);
+    pulse_connect(mesh_dbdma_kick(s_m), on_kick, NULL);
     mesh_reset(s_m);
 }
 
@@ -325,7 +334,7 @@ TEST(dataout_without_dma_stops_when_the_target_leaves_data_out) {
 // all.  The buggy form falls through to pump_in and retires the command.
 TEST(datain_with_dma_never_pumps_the_fifo) {
     setup();
-    mesh_set_dbdma_kick(s_m, NULL, NULL); // no channel attached
+    pulse_connect(mesh_dbdma_kick(s_m), NULL, NULL); // no channel attached
     wr(R_DEST_ID, TARGET);
     wr(R_SEQUENCE, SEQ_SELECT);
     ASSERT_TRUE(s_m->connected);
@@ -438,7 +447,7 @@ TEST(reset_clears_state_but_keeps_the_wiring) {
     // Still wired: the bus, the interrupt line and the DMA channel.
     ASSERT_TRUE(s_m->bus == s_bus);
     ASSERT_TRUE(s_m->irq.on_change == on_irq);
-    ASSERT_TRUE(s_m->dbdma_kick == on_kick);
+    ASSERT_TRUE(s_m->dbdma_kick.fn == on_kick);
 
     // ...and it still works afterwards.
     wr(R_DEST_ID, TARGET);

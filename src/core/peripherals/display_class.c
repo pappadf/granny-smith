@@ -52,33 +52,60 @@ static DEF_GETTER(fb_attr_clut_len) {
     return val_uint(4, d ? d->clut_len : 0);
 }
 
+// The pixel aspect ratio (one display pixel's width:height in host units;
+// see display.h).  1:1 is square (every Mac); the Lisa 2's 720x364 raster
+// reports 2:3 so the frontend can stretch it vertically.  0 in the
+// descriptor normalizes to 1 here.
+static DEF_GETTER(fb_attr_par_w) {
+    display_t *d = node_disp(self);
+    return val_uint(4, d && d->par_w ? d->par_w : 1);
+}
+static DEF_GETTER(fb_attr_par_h) {
+    display_t *d = node_disp(self);
+    return val_uint(4, d && d->par_h ? d->par_h : 1);
+}
+
+display_t *display_fb_object_display(struct object *fb) {
+    return object_class(fb) == &display_fb_class ? node_disp(fb) : NULL;
+}
+
 static const member_t fb_members[] = {
     {.kind = MK_ATTR,
      .name = "base",
      .doc = "Guest physical address of the first displayed byte (0 when the frame is not in guest memory)",
-     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = fb_attr_base}                                                                          },
+     .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, .get = fb_attr_base}},
     {.kind = MK_ATTR,
      .name = "width",
      .doc = "Active width in pixels",
-     .attr = {.type = VK_UINT, .get = fb_attr_width}                                                                                                          },
+     .attr = {.type = VK_UINT, .get = fb_attr_width}},
     {.kind = MK_ATTR,
      .name = "height",
      .doc = "Active height in pixels",
-     .attr = {.type = VK_UINT, .get = fb_attr_height}                                                                                                         },
+     .attr = {.type = VK_UINT, .get = fb_attr_height}},
     {.kind = MK_ATTR,
      .name = "stride",
      .doc = "Row stride in bytes (rowBytes)",
-     .attr = {.type = VK_UINT, .get = fb_attr_stride}                                                                                                         },
-    {.kind = MK_ATTR, .name = "depth",  .doc = "Bits per pixel",                                            .attr = {.type = VK_UINT, .get = fb_attr_depth}   },
-    {.kind = MK_ATTR, .name = "format", .doc = "Pixel encoding",                                            .attr = {.type = VK_STRING, .get = fb_attr_format}},
+     .attr = {.type = VK_UINT, .get = fb_attr_stride}},
+    {.kind = MK_ATTR, .name = "depth", .doc = "Bits per pixel", .attr = {.type = VK_UINT, .get = fb_attr_depth}},
+    {.kind = MK_ATTR, .name = "format", .doc = "Pixel encoding", .attr = {.type = VK_STRING, .get = fb_attr_format}},
     {.kind = MK_ATTR,
      .name = "clut_len",
      .doc = "Palette entries the current format uses (0 for a direct format)",
-     .attr = {.type = VK_UINT, .get = fb_attr_clut_len}                                                                                                       },
+     .attr = {.type = VK_UINT, .get = fb_attr_clut_len}},
     {.kind = MK_ATTR,
      .name = "raw_size",
      .doc = "Active framebuffer size in bytes (stride x height)",
-     .attr = {.type = VK_UINT, .get = fb_attr_raw_size}                                                                                                       },
+     .attr = {.type = VK_UINT, .get = fb_attr_raw_size}},
+    {.kind = MK_ATTR,
+     .name = "par_w",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Pixel aspect ratio numerator (display pixel width; 1 = square)",
+     .attr = {.type = VK_UINT, .get = fb_attr_par_w}},
+    {.kind = MK_ATTR,
+     .name = "par_h",
+     .flags = M_CAT_ADVANCED,
+     .doc = "Pixel aspect ratio denominator (display pixel height; 1 = square)",
+     .attr = {.type = VK_UINT, .get = fb_attr_par_h}},
 };
 
 const class_desc_t display_fb_class = {.name = "framebuffer",
@@ -94,6 +121,12 @@ static const class_desc_t display_video_class = {.name = "video",
                                                  .doc = "The built-in video output: geometry and framebuffer",
                                                  .members = fb_members,
                                                  .n_members = sizeof(fb_members) / sizeof(fb_members[0])};
+
+struct object *display_attach_framebuffer(struct object *parent, display_fb_node_t *node) {
+    if (!parent || !node)
+        return NULL;
+    return object_attach_new(parent, &display_fb_class, node, "framebuffer", "Framebuffer", 10);
+}
 
 // --- machine.video, for the soldered-down producers -------------------------
 

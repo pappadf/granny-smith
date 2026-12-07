@@ -18,6 +18,8 @@
 #ifndef LISA_MMU_H
 #define LISA_MMU_H
 
+#include "line.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -84,10 +86,15 @@ bool lisa_mmu_translate(lisa_mmu_t *m, uint32_t addr, bool supervisor, uint32_t 
 void lisa_mmu_debug_translate(lisa_mmu_t *m, uint32_t addr, bool supervisor, int ctx, mmu_xlate_t *x,
                               mmu_trace_t *trace);
 
-// Put this MMU in the object model as `machine.cpu.mmu`, the node every MMU
-// kind has (its translate/peek answer as the 68K and PowerPC ones do).
-struct cpu;
-void lisa_mmu_attach_object(lisa_mmu_t *m, struct cpu *cpu);
+// The MMU as the build engine makes it (machine_build.h): the board's `mmu`
+// (machine.board.mmu), over the machine's memory map, a part of the
+// checkpoint by its path.  Its translate/walk/map/peek answer as every other
+// MMU kind's do.
+typedef struct lisa_mmu_params {
+    bool ram_high; // lisa_mmu_init's ram_high: the Lisa 2's layout, not the Macintosh XL's
+} lisa_mmu_params_t;
+struct class_desc;
+extern const struct class_desc lisa_mmu_class;
 
 // Save / restore descriptor RAM + latches (checkpoint parity).
 void lisa_mmu_checkpoint(lisa_mmu_t *m, checkpoint_t *cp);
@@ -111,18 +118,18 @@ uint32_t lisa_mmu_video_base(const lisa_mmu_t *m);
 // True when the vertical-retrace (VBL) interrupt is enabled (VTMSK latch).
 bool lisa_mmu_vbl_enabled(const lisa_mmu_t *m);
 
-// Set the level-7 parity-NMI callback.  The MMU asserts it (active=true) when a
-// read hits a location written with deliberately-bad parity (the ROM's PARTST),
-// and clears it (active=false) on PAROFF.  The machine routes it to the CPU IPL.
-void lisa_mmu_set_nmi(lisa_mmu_t *m, void (*cb)(void *ctx, bool active), void *ctx);
+// The level-7 parity NMI (a line, driven on every assertion).  The MMU asserts
+// it when a read hits a location written with deliberately-bad parity (the
+// ROM's PARTST), and clears it on PAROFF.  The machine routes it to the CPU
+// IPL.
+line_t *lisa_mmu_nmi(lisa_mmu_t *m);
 
 // Pulse the Status Register vertical-retrace bit (bit 2) for one frame so the
 // ROM's video test / the OS VBL handler observe a retrace.  Called by the
-// machine's trigger_vbl.  Returns the prior bit state.
+// machine's frame tick (lisa_vbl).  Returns the prior bit state.
 void lisa_mmu_set_vbl_active(lisa_mmu_t *m, bool active);
-// True while a VBL interrupt is latched (set by trigger_vbl, cleared on ack).
-bool lisa_mmu_vbl_active(const lisa_mmu_t *m);
-void lisa_mmu_set_vbl_ack(lisa_mmu_t *m, void (*cb)(void *ctx), void *ctx);
+// Fired when the OS's read of the Status Register acks the latched VBL.
+pulse_t *lisa_mmu_vbl_ack(lisa_mmu_t *m);
 
 // Provide the cycle counter the Status Register's vertical-retrace bit is
 // derived from.  The video state machine scans continuously, so bit 2 is a pure
