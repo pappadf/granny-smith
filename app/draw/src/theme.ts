@@ -54,7 +54,7 @@ export const CATEGORICAL_WIDE: readonly string[] = [
   '#a0cbe8',
   '#ffbe7d',
   '#8cd17d',
-  '#b6992d',
+  '#6a51a3',
   '#499894',
   '#d37295',
   '#17becf',
