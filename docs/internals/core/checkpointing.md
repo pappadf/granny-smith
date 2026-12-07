@@ -332,7 +332,8 @@ before anything is built.
    from each build's `made` hook), `machine_validate`: a block for every
    object the description builds that has one, each accepted by its
    class's `check`; each entry holding the parameters the dry run gives
-   its object; every part the index names is exactly one of the dry
+   its object; each pending event one its source's class declares saved
+   (`class_desc_t.events`); every part the index names is exactly one of the dry
    run's paths (a block of no object the description makes is a file of
    another machine, or a damaged one); and every invariant across blocks
    over the facts the checks emitted. A failure here leaves the running machine as it was.

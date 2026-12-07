@@ -319,7 +319,15 @@ static const class_desc_t keyboard_class = {
 #define INPUT_NODE_LABEL "Keyboard & Mouse"
 #define INPUT_NODE_DOC   "Keyboard and mouse: the host's input, injected into whatever carries them on this machine"
 
-static const class_desc_t host_input_class = {
+// Typed keys are the guest's (saved); the debugger's mouse trace is not
+static const event_decl_t host_input_events[] = {
+    {"typed", true },
+    {"trace", false},
+    {NULL,    false}
+};
+
+const class_desc_t host_input_class = {
+    .events = host_input_events,
     .name = "host_input",
     .doc = INPUT_NODE_DOC,
 };

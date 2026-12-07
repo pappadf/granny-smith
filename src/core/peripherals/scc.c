@@ -2407,7 +2407,18 @@ static const object_build_ops_t scc_build = {.fields = scc_fields,
                                              .construct = scc_build_construct,
                                              .destroy = scc_build_destroy};
 
+// The baud generators, paced transmit, the line input and the end of a
+// message (each saved)
+static const event_decl_t scc_events[] = {
+    {"brg",     true },
+    {"tx",      true },
+    {"line_in", true },
+    {"tx_eom",  true },
+    {NULL,      false}
+};
+
 const class_desc_t scc_class = {
+    .events = scc_events,
     .build = &scc_build,
     .params_size = sizeof(scc_params_t),
     .life = &scc_class_life,

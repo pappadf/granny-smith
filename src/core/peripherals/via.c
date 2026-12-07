@@ -1416,7 +1416,16 @@ static const object_build_ops_t via_build = {.fields = via_fields,
                                              .construct = via_build_construct,
                                              .destroy = via_build_destroy};
 
+// The timers and the shift register (each saved)
+static const event_decl_t via_events[] = {
+    {"t1", true },
+    {"t2", true },
+    {"sr", true },
+    {NULL, false}
+};
+
 const class_desc_t via_class = {
+    .events = via_events,
     .build = &via_build,
     .params_size = sizeof(via_params_t),
     .life = &via_class_life,

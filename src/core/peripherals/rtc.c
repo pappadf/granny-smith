@@ -728,7 +728,14 @@ static const object_build_ops_t rtc_build = {.fields = rtc_fields,
                                              .construct = rtc_build_construct,
                                              .destroy = rtc_build_destroy};
 
+// The one-second tick (saved)
+static const event_decl_t rtc_events[] = {
+    {"one_second", true },
+    {NULL,         false}
+};
+
 const class_desc_t rtc_class = {
+    .events = rtc_events,
     .build = &rtc_build,
     .params_size = sizeof(rtc_params_t),
     .life = &rtc_class_life,

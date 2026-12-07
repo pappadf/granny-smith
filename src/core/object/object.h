@@ -310,6 +310,16 @@ typedef struct check_invariant {
     bool (*holds)(const check_facts_t *facts, char *why, size_t why_size);
 } check_invariant_t;
 
+// An event type a class's objects register (scheduler_new_event_type), by
+// name, with its saved bit: what a restore's validation checks a saved
+// event against before anything is built.  `name` "*": every name (the
+// class's names are its caller's, all unsaved).  A table ends with a NULL
+// name.
+typedef struct event_decl {
+    const char *name;
+    bool saved;
+} event_decl_t;
+
 typedef struct object_life {
     void (*save)(void *self, struct checkpoint *cp); // write this object's block
     void (*load)(void *self, struct checkpoint *cp); // read it over the object as built
@@ -436,6 +446,11 @@ typedef struct class_desc {
     // namespace, or an object its owner makes).
     const object_build_ops_t *build;
     size_t params_size;
+    // The event types the class's objects register, each with its saved bit
+    // (event_decl_t).  A restore refuses a pending event its source's class
+    // declares unsaved, or, where the class has a table, does not declare.
+    // NULL: the class's events are bound as the queue loads.
+    const event_decl_t *events;
 } class_desc_t;
 
 // === Root object =============================================================

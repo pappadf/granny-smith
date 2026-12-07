@@ -34,6 +34,10 @@ struct scheduler;
 
 typedef struct host_input host_input_t;
 
+// The class of `machine.input`, a node the machine makes itself (for a dry
+// run, which lists it with the objects it builds).
+extern const struct class_desc host_input_class;
+
 // Build this machine's `machine.input` node, with its `keyboard` and `mouse`
 // children; the data of all three is the host_input_t.  Called once per
 // machine from system_create, after the machine has built the scheduler.

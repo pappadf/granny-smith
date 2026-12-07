@@ -9,6 +9,7 @@
 #include "card_slots.h" // card_slots_connect_irq
 #include "checkpoint_blocks.h"
 #include "gs_assert.h"
+#include "host_input.h" // machine.input, a node the machine makes
 #include "image_class.h" // the medium a bay's entry carries
 #include "log.h"
 #include "machine_checkpoint.h" // machine_indexed_put, the indexed collections
@@ -580,6 +581,10 @@ void machine_describe(const object_build_ops_t *family, const void *params, cons
         m.made = true;
         family->made(params, &m);
     }
+    // The nodes the machine makes itself that are event sources
+    char input[BUILD_PATH_MAX];
+    snprintf(input, sizeof input, "machine.input");
+    fn(ud, input, &host_input_class, NULL, NULL, NULL, true);
     struct describe_described d = {.fn = fn, .ud = ud};
     described_each(desc, describe_described_one, &d);
 }
@@ -596,23 +601,58 @@ struct validate {
     // The invariants of the classes the description builds, each once
     const check_invariant_t *invariants[VALIDATE_INVARIANTS_MAX];
     int n_invariants;
-    // Every object the description makes, by path: what the index may name
+    // Every object the description makes, by path: what the index may name;
+    // and its class (what the events its queue holds are checked against)
     char (*paths)[BUILD_PATH_MAX];
+    const class_desc_t **classes;
     int n_paths, cap_paths;
 };
 
-static void validate_note_path(struct validate *v, const char *path) {
+static void validate_note_path(struct validate *v, const char *path, const class_desc_t *cls) {
     if (v->n_paths == v->cap_paths) {
         int cap = v->cap_paths ? v->cap_paths * 2 : 256;
         char(*p)[BUILD_PATH_MAX] = realloc(v->paths, (size_t)cap * sizeof *p);
-        if (!p) {
+        if (p)
+            v->paths = p;
+        const class_desc_t **c = realloc(v->classes, (size_t)cap * sizeof *c);
+        if (c)
+            v->classes = c;
+        if (!p || !c) {
             v->ok = false;
             return;
         }
-        v->paths = p;
         v->cap_paths = cap;
     }
+    v->classes[v->n_paths] = cls;
     snprintf(v->paths[v->n_paths++], BUILD_PATH_MAX, "%s", path);
+}
+
+// The pending events the scheduler's check found ("event:<name>" facts, by
+// source path) against their sources' classes' tables: one a class
+// declares unsaved, or one a class with a table does not declare, is a
+// file no save writes.
+static void validate_events(struct validate *v) {
+    for (int i = 0; i < check_facts_count(v->facts); i++) {
+        const char *name = check_fact_name_at(v->facts, i);
+        if (strncmp(name, "event:", 6) != 0)
+            continue;
+        name += 6;
+        const char *src = check_fact_path_at(v->facts, i);
+        const class_desc_t *cls = NULL;
+        for (int k = 0; k < v->n_paths && !cls; k++)
+            if (strcmp(v->paths[k], src) == 0)
+                cls = v->classes[k];
+        if (!cls || !cls->events)
+            continue; // bound as the queue loads
+        const event_decl_t *d = cls->events;
+        while (d->name && strcmp(d->name, "*") != 0 && strcmp(d->name, name) != 0)
+            d++;
+        if (!d->name || !d->saved) {
+            LOG(0, "Error: the checkpoint holds a pending '%s.%s' event, %s", src, name,
+                d->name ? "a type no checkpoint carries" : "which its object never posts");
+            v->ok = false;
+        }
+    }
 }
 
 // One object a build would make: a class that saves a block must find its
@@ -621,7 +661,7 @@ static void validate_note_path(struct validate *v, const char *path) {
 static void validate_one(void *ud, const char *path, const class_desc_t *cls, const object_build_ops_t *ops,
                          const object_life_t *life, const void *params, bool made) {
     struct validate *v = ud;
-    validate_note_path(v, path);
+    validate_note_path(v, path, cls);
     // The entry holds the parameters the object's parent gives it
     const char *field = NULL;
     if (ops && ops->fields && !params_match(desc_find(v->desc, path), ops->fields, ops->n_fields, params, &field)) {
@@ -670,6 +710,9 @@ bool machine_validate(checkpoint_t *cp, const object_build_ops_t *family, const 
             v.ok = false;
         }
     }
+    // Every pending event against its source's class's event table
+    if (v.ok)
+        validate_events(&v);
     // Every invariant across blocks, over the facts the checks emitted
     for (int i = 0; v.ok && i < v.n_invariants; i++) {
         char why[256] = "";
@@ -680,6 +723,7 @@ bool machine_validate(checkpoint_t *cp, const object_build_ops_t *family, const 
     }
     check_facts_free(v.facts);
     free(v.paths);
+    free(v.classes);
     return v.ok && !checkpoint_has_error(cp);
 }
 

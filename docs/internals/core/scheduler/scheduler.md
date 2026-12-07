@@ -1095,6 +1095,17 @@ not the guest's: the scheduler's own `run_stop`, the debugger's mouse trace,
 and AppleTalk's timers (the network is host-side; a restore is a server
 restart, with no transaction in flight).
 
+A class also declares its event types statically, with their saved bits
+(`class_desc_t.events`, an `event_decl_t` table): the scheduler (`run_stop`,
+unsaved), the host input (`typed`, saved; `trace`, unsaved), the VIA, the
+RTC and the SCC.  The scheduler's `check` turns each pending event of a file
+into a fact `event:<name>` on its source's path, and a restore's validation
+(`machine_validate`) finds the source's class in the dry run: an event its
+class declares unsaved, or one a class with a table does not declare, is
+refused there, before the running machine is touched.  A class without a
+table has its events bound as the queue loads, where an unsaved or unknown
+type is refused too, though only after the running machine is gone.
+
 ### 11.2 Restore
 
 The scheduler's state and its event queue are the scheduler object's block

@@ -343,7 +343,14 @@ static const object_build_ops_t scheduler_build = {.fields = scheduler_fields,
                                                    .construct = scheduler_build_construct,
                                                    .destroy = scheduler_build_destroy};
 
+// The scheduler's own event: a run's stop, which no checkpoint carries
+static const event_decl_t scheduler_events[] = {
+    {"run_stop", false},
+    {NULL,       false}
+};
+
 const class_desc_t scheduler_class = {
+    .events = scheduler_events,
     .build = &scheduler_build,
     .params_size = sizeof(scheduler_params_t),
     .name = "scheduler",
