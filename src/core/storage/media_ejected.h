@@ -22,8 +22,10 @@
 struct config;
 
 // Hand an image its drive gave up to the list: a writable image with a base
-// and at least one block in its delta is closed cleanly and listed; any
-// other is closed.  The image is gone either way.
+// and at least one block in its delta is closed cleanly and listed; a
+// writable one whose delta holds no block is closed and its instance files
+// (delta and journal) deleted; any other is closed.  The image is gone
+// either way.
 void ejected_release(struct config *cfg, image_t *image);
 
 // Append an entry (a copy of `m`).  False when out of memory.

@@ -285,6 +285,22 @@ continues the newest such disk from its state, in any bay that takes the
 kind, and drops the entry. `machine.ejected` lists them and
 `machine.export_ejected` writes one out.
 
+A writable disk ejected with nothing in its delta leaves no entry, and its
+instance files (`<id>.delta`, `<id>.journal`) are deleted: they hold nothing
+of the disk.  A quick checkpoint saved while it was attached names that
+instance, so its probe finds the delta gone and refuses it before the
+running machine is touched -- as it refuses one whose delta has been
+committed again since (the commit generation).
+
+An entry a consolidated restore rebuilt without its base (the base file is
+gone) is a disk whose every block is in its delta, and today it is listed
+without its source key, so a later insert of the base, should it come back,
+opens afresh rather than continuing it.  Keeping the key needs the entry to
+say that its delta holds the whole disk, so that its open does not ask for
+the base: a field of `image_medium_t` honoured by `image_medium_open` and by
+the restore that rebuilds the entry (`checkpoint_images.c`), not something
+the list (`media_ejected.c`) can decide on its own.
+
 A quick save reopens each entry's delta, commits it, closes it cleanly and
 records the new generation in the entry; its restore rolls the delta back to
 that commit (refusing another generation) and closes it cleanly again. A

@@ -12,8 +12,10 @@
 #include "system.h"
 #include "system_internal.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 LOG_USE_CATEGORY_NAME("image");
 
@@ -47,12 +49,38 @@ bool ejected_add(config_t *cfg, const image_medium_t *m) {
     return true;
 }
 
+// Delete an instance's files, "<stem>.delta" and "<stem>.journal".
+static void remove_instance(const char *stem) {
+    char path[4096];
+    if (snprintf(path, sizeof path, "%s.delta", stem) < (int)sizeof path)
+        unlink(path);
+    if (snprintf(path, sizeof path, "%s.journal", stem) < (int)sizeof path)
+        unlink(path);
+}
+
 void ejected_release(config_t *cfg, image_t *image) {
     if (!image)
         return;
+    // A writable disk whose delta holds nothing leaves no entry, and its
+    // instance files go with it: nothing of the disk is in them.  A quick
+    // checkpoint saved while it was attached names that instance; its probe
+    // then finds the delta gone and refuses the checkpoint before the running
+    // machine is touched, as it refuses one whose delta has moved on since
+    // (the commit generation).
+    if (image_is_writable(image) && !image_has_blocks(image)) {
+        const char *instance = image_path(image);
+        char *stem = instance && *instance ? strdup(instance) : NULL;
+        image_close(image);
+        if (stem) {
+            remove_instance(stem);
+            free(stem);
+        }
+        return;
+    }
     image_medium_t m;
     // Only a disk an insert can match again is kept: one with a base (its
-    // source key) and a delta that holds something.
+    // source key) and a delta that holds something (a writable blank, with
+    // no source key, is closed with its delta)
     if (cfg && image_is_writable(image) && image_has_blocks(image) && image_medium_of(image, &m)) {
         bool kept = m.key && *m.key && m.name && *m.name && m.instance && ejected_add(cfg, &m);
         if (kept)
