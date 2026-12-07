@@ -1,120 +1,138 @@
 <script lang="ts">
-  import Hint from '@/components/ui/Hint.svelte';
+  // The Logs panel: one record store (state/logStore) and four views of it
+  // (the table, the Timeline, the Sequence view and the Pivot), the log
+  // settings, the loaded profile and the exports.  The views share the
+  // Timeline's window and the selection (state/logViews).
   import Button from '@/components/ui/Button.svelte';
   import Checkbox from '@/components/ui/Checkbox.svelte';
-  import Select from '@/components/ui/Select.svelte';
-  import { logs, setLogsPaused, setCategoryShown } from '@/state/logs.svelte';
-  import { visibleEntries, entryText } from '@/lib/logView';
-  import { copyText } from '@/lib/clipboard';
-  import { showNotification } from '@/state/toasts.svelte';
-  import { logsPanelHeader } from './logsHeader.svelte';
-  import LogLine from './LogLine.svelte';
-  import CategoryLevelsPopover from './CategoryLevelsPopover.svelte';
-  import { stickToBottom } from '@/lib/stickToBottom.svelte';
+  import SegmentedControl from '@/components/ui/SegmentedControl.svelte';
+  import { openContextMenu, type ContextMenuItem } from '@/components/common/ContextMenu.svelte';
+  import { logStore, clearLogStore } from '@/state/logStore.svelte';
+  import { logViews, followLive, type LogViewName } from '@/state/logViews.svelte';
+  import {
+    dropProfile,
+    exportLogs,
+    saveProfile,
+    useBuiltinProfile,
+    useProfileFile,
+  } from '@/state/logProfiles.svelte';
+  import { builtinProfiles } from '@/logstore/profile';
+  import { logFilter, filteredStreams } from './logFilter.svelte';
+  import LogTable from './LogTable.svelte';
+  import LogTimeline from './LogTimeline.svelte';
+  import LogSequence from './LogSequence.svelte';
+  import LogPivot from './LogPivot.svelte';
+  import LogSettingsPopover from './LogSettingsPopover.svelte';
 
-  // Zebra rows (--gs-row-alt): off by default.
-  let { striped = false }: { striped?: boolean } = $props();
+  const VIEWS = [
+    { value: 'table' as const, label: 'Table' },
+    { value: 'timeline' as const, label: 'Timeline' },
+    { value: 'sequence' as const, label: 'Sequence' },
+    { value: 'pivot' as const, label: 'Pivot' },
+  ];
 
-  const showPopover = $derived(logsPanelHeader.popoverOpen);
+  let fileInput = $state<HTMLInputElement | null>(null);
 
-  // Autoscroll: while it is on and the list is at the bottom, new lines
-  // keep it there; scrolling up unpins it until the user scrolls back
-  // down, as in the Terminal (lib/stickToBottom).  Turning it on jumps to
-  // the bottom.
-  // What the view shows: the buffer, or the lines it held when paused,
-  // through the level and category filters (lib/logView).
-  const source = $derived(logs.frozen ?? logs.entries);
-  const shown = $derived(visibleEntries(source, { maxLevel: logs.maxLevel, hidden: logs.hidden }));
-  const scroll = stickToBottom(() => shown.length);
-  $effect(() => {
-    if (logs.autoscroll) scroll.follow();
-  });
+  function menuAt(ev: MouseEvent, items: ContextMenuItem[]): void {
+    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    openContextMenu(items, r.left, r.bottom);
+  }
 
-  const cats = $derived([...new Set(logs.entries.map((e) => e.cat))].sort());
-  const catCount = $derived(cats.length);
-  const hiddenCount = $derived(cats.filter((c) => logs.hidden[c]).length);
-
-  // The level filter's choices: all, or up to 0..9.
-  const LEVELS = ['all', ...Array.from({ length: 10 }, (_, i) => String(i))];
-  let levelChoice = $state(logs.maxLevel === null ? 'all' : String(logs.maxLevel));
-  $effect(() => {
-    logs.maxLevel = levelChoice === 'all' ? null : Number(levelChoice);
-  });
-
-  let catsOpen = $state(false);
-
-  async function copyShown() {
-    const ok = await copyText(shown.map(entryText).join('\n') + '\n');
-    showNotification(
-      ok ? `Copied ${shown.length} log lines` : 'The browser refused the clipboard',
-      ok ? 'info' : 'error',
+  function profileMenu(ev: MouseEvent): void {
+    const loaded = logViews.loaded?.profile.name;
+    const items: ContextMenuItem[] = builtinProfiles().map((p) => ({
+      label: p.name,
+      title: p.doc,
+      checked: p.name === loaded,
+      action: () => void useBuiltinProfile(p.name),
+    }));
+    items.push(
+      { sep: true },
+      { label: 'Load from file…', action: () => fileInput?.click() },
+      { label: 'Save loaded profile…', disabled: !loaded, action: () => saveProfile() },
+      { label: 'Unload', disabled: !loaded, action: () => void dropProfile() },
     );
+    menuAt(ev, items);
+  }
+
+  function exportMenu(ev: MouseEvent): void {
+    const streams = logStore.meta ? filteredStreams(logStore.meta) : [];
+    menuAt(ev, [
+      { label: 'CSV', icon: 'download', action: () => void exportLogs('csv', streams) },
+      { label: 'JSON lines', icon: 'download', action: () => void exportLogs('jsonl', streams) },
+      {
+        label: 'Perfetto trace',
+        icon: 'download',
+        action: () => void exportLogs('perfetto', streams),
+      },
+    ]);
+  }
+
+  async function onFile(ev: Event): Promise<void> {
+    const input = ev.currentTarget as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = '';
+    if (f) await useProfileFile(f);
   }
 </script>
 
 <div class="logs-view">
-  <div class="logs-filter" role="toolbar" aria-label="Log view filters">
-    <span class="lbl">Levels</span>
-    <Select size="inline" bind:value={levelChoice} aria-label="Show log levels up to">
-      {#each LEVELS as l (l)}<option value={l}>{l === 'all' ? 'all' : `≤ ${l}`}</option>{/each}
-    </Select>
-    <Button class="filter-btn" onclick={() => (catsOpen = !catsOpen)} aria-expanded={catsOpen}>
-      Categories{hiddenCount ? ` (${hiddenCount} hidden)` : ''}
+  <div class="logs-bar" role="toolbar" aria-label="Logs">
+    <SegmentedControl
+      options={VIEWS}
+      value={logViews.view}
+      onChange={(v: LogViewName) => (logViews.view = v)}
+      label="Logs view"
+      size="sm"
+    />
+    <Button
+      size="sm"
+      onclick={() => (logViews.settingsOpen = true)}
+      title="Levels by class, role and path; the store"
+    >
+      Levels
     </Button>
+    <Button
+      size="sm"
+      onclick={profileMenu}
+      aria-haspopup="menu"
+      title="Load a profile: logpoints, levels and view rules"
+    >
+      {logViews.loaded ? logViews.loaded.profile.name : 'Profile'} ▾
+    </Button>
+    <span class="grow"></span>
+    {#if !logViews.live}
+      <Button size="sm" onclick={followLive} title="Follow the newest records">Live</Button>
+    {/if}
     <Checkbox
       size="sm"
-      class="pause-toggle"
-      title="Hold the view still; lines go on collecting"
-      checked={logs.frozen !== null}
-      onchange={setLogsPaused}
+      title="Hold the table still; records go on collecting"
+      checked={logFilter.paused}
+      onchange={(v: boolean) => (logFilter.paused = v)}
       label="pause"
     />
-    <Button class="filter-btn" onclick={copyShown} title="Copy the lines shown">Copy</Button>
+    <Button size="sm" onclick={exportMenu} aria-haspopup="menu" title="Save the records shown">
+      Export ▾
+    </Button>
+    <Button size="sm" onclick={() => clearLogStore()} title="Empty the record store">Clear</Button>
+    <input
+      type="file"
+      accept=".json,application/json"
+      hidden
+      bind:this={fileInput}
+      onchange={onFile}
+    />
   </div>
-  {#if catsOpen}
-    <div class="logs-cats" aria-label="Categories shown">
-      {#if cats.length === 0}
-        <span class="lbl">No categories have logged yet.</span>
-      {/if}
-      {#each cats as c (c)}
-        <Checkbox
-          size="sm"
-          class="cat-toggle"
-          checked={!logs.hidden[c]}
-          onchange={(v: boolean) => setCategoryShown(c, v)}
-          label={c}
-        />
-      {/each}
-    </div>
-  {/if}
-  <div
-    class="logs-scroll"
-    data-striped={striped || undefined}
-    {@attach logs.autoscroll ? scroll.attach : undefined}
-  >
-    {#if shown.length === 0}
-      <Hint class="logs-empty" inset="view">
-        No log lines yet. Boot a machine and bring a category up with <code>
-          log.set &lt;category&gt; &lt;level&gt;
-        </code>
-        in the terminal, or use the <strong>Levels</strong> button above.
-      </Hint>
-    {:else}
-      {#each shown as entry, i (i)}
-        <LogLine {entry} />
-      {/each}
+  <div class="logs-body">
+    {#if logViews.view === 'table'}<LogTable />
+    {:else if logViews.view === 'timeline'}<LogTimeline />
+    {:else if logViews.view === 'sequence'}<LogSequence />
+    {:else}<LogPivot />
     {/if}
   </div>
-  <Hint as="div" inset="statusline" class="logs-status">
-    {shown.length === logs.entries.length
-      ? `${logs.entries.length} lines`
-      : `${shown.length} of ${logs.entries.length} lines`} · {catCount} categories · autoscroll: {logs.autoscroll
-      ? 'on'
-      : 'off'}{logs.frozen ? ' · paused' : ''}
-  </Hint>
 </div>
 
-<CategoryLevelsPopover open={showPopover} onClose={() => (logsPanelHeader.popoverOpen = false)} />
+<LogSettingsPopover open={logViews.settingsOpen} onClose={() => (logViews.settingsOpen = false)} />
 
 <style>
   .logs-view {
@@ -124,8 +142,7 @@
     flex-direction: column;
     min-height: 0;
   }
-  .logs-filter,
-  .logs-cats {
+  .logs-bar {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -134,17 +151,12 @@
     border-bottom: var(--gs-border-width) solid var(--gs-border);
     font-size: var(--gs-font-size-xs);
   }
-  .lbl {
-    color: var(--gs-text-muted);
-  }
-  .logs-scroll {
+  .grow {
     flex: 1 1 auto;
-    overflow-y: auto;
-    min-height: 0;
-    padding: var(--gs-space-1) 0;
-    background: var(--gs-surface-app);
   }
-  .logs-scroll[data-striped] > :global(:nth-child(even)) {
-    background: var(--gs-row-alt);
+  .logs-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
   }
 </style>

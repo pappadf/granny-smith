@@ -437,7 +437,10 @@ export class Mailbox {
     this.reading = true;
     try {
       let sliceStart = performance.now();
-      while ((this.pending.size > 0 || this.listeners.size > 0 || this.recordListeners.size > 0) && !this.failed) {
+      while (
+        (this.pending.size > 0 || this.listeners.size > 0 || this.recordListeners.size > 0) &&
+        !this.failed
+      ) {
         const head = Atomics.load(this.ctrl, C_EVT_HEAD) >>> 0;
         if (head === this.rd) {
           if (Atomics.load(this.ctrl, C_STATUS) === STATUS_LOST) {

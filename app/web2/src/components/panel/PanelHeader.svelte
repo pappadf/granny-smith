@@ -1,12 +1,8 @@
 <script lang="ts">
   import { layout, PANEL_TABS, setActiveTab, type PanelTab } from '@/state/layout.svelte';
   import Tabs from '../ui/Tabs.svelte';
-  import { logs, clearLogs, downloadLogs, setAutoscroll } from '@/state/logs.svelte';
-  import { toggleLogsPopover } from '../panel-views/logs/logsHeader.svelte';
   import CreateCheckpointButton from '../panel-views/checkpoints/CreateCheckpointButton.svelte';
   import DebugToolbar from '../panel-views/debug/DebugToolbar.svelte';
-  import Button from '../ui/Button.svelte';
-  import Checkbox from '../ui/Checkbox.svelte';
   import IconButton from '../ui/IconButton.svelte';
   import { createCheckpoint } from '../panel-views/checkpoints/CreateCheckpointButton.svelte';
   import { openContextMenu, type ContextMenuItem } from '../common/ContextMenu.svelte';
@@ -41,11 +37,7 @@
   // What the header spends on neither the tabs nor the actions (padding,
   // gaps), learnt while the actions show inline.
   let overhead = $state(0);
-  const hasActions = $derived(
-    layout.activeTab === 'logs' ||
-      layout.activeTab === 'checkpoints' ||
-      layout.activeTab === 'debug',
-  );
+  const hasActions = $derived(layout.activeTab === 'checkpoints' || layout.activeTab === 'debug');
   const folded = $derived.by(() => {
     const w = actionWidths[layout.activeTab];
     if (!hasActions || w === undefined) return false;
@@ -84,18 +76,6 @@
 
   function actionItems(): ContextMenuItem[] {
     switch (layout.activeTab) {
-      case 'logs':
-        return [
-          { label: 'Levels…', action: () => toggleLogsPopover() },
-          {
-            label: 'Autoscroll',
-            checked: logs.autoscroll,
-            action: () => setAutoscroll(!logs.autoscroll),
-          },
-          { sep: true },
-          { label: 'Clear', action: () => clearLogs() },
-          { label: 'Save to computer…', icon: 'download', action: () => downloadLogs() },
-        ];
       case 'checkpoints':
         return [{ label: 'Create Checkpoint', action: () => void createCheckpoint() }];
       case 'debug':
@@ -147,33 +127,7 @@
     </div>
   {:else}
     <div class="panel-actions" bind:this={actionsEl}>
-      {#if layout.activeTab === 'logs'}
-        <Button
-          class="action-btn"
-          onclick={() => toggleLogsPopover()}
-          title="Set per-category log levels"
-        >
-          Levels
-        </Button>
-        <Checkbox
-          size="sm"
-          class="action-toggle"
-          title="Scroll to newest line automatically"
-          checked={logs.autoscroll}
-          onchange={setAutoscroll}
-          label="autoscroll"
-        />
-        <Button class="action-btn" onclick={() => clearLogs()} title="Clear the log buffer">
-          Clear
-        </Button>
-        <Button
-          class="action-btn"
-          onclick={() => downloadLogs()}
-          title="Save the log buffer to your computer as text"
-        >
-          Download
-        </Button>
-      {:else if layout.activeTab === 'checkpoints'}
+      {#if layout.activeTab === 'checkpoints'}
         <CreateCheckpointButton />
       {:else if layout.activeTab === 'debug'}
         <DebugToolbar />

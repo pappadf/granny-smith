@@ -21,6 +21,7 @@ interface LogViewsState {
   live: boolean;
   selection: LogSelection;
   loaded: LoadedProfile | null;
+  settingsOpen: boolean; // the Levels dialog
 }
 
 export const logViews: LogViewsState = $state({
@@ -29,6 +30,7 @@ export const logViews: LogViewsState = $state({
   live: true,
   selection: { span: null, seq: null, stream: null },
   loaded: null,
+  settingsOpen: false,
 });
 
 // The loaded profile's rules, or null

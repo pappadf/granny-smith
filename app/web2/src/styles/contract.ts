@@ -236,7 +236,7 @@ export const TOKENS: readonly TokenSpec[] = [
   der('--gs-log-high-fg', '--gs-danger-fg', 'level 0–1 (the loudest)'),
   der('--gs-log-mid-fg', '--gs-warning-fg', 'level 2–3'),
   der('--gs-log-low-fg', '--gs-log-fg', 'level 4 and up'),
-  der('--gs-log-meta-fg', '--gs-text-muted', 'the category and level columns'),
+  der('--gs-log-meta-fg', '--gs-text-muted', 'the source and level columns'),
   // --- Console ----------------------------------------------------------------
   sem('--gs-console-bg', 'color', 'the console surface'),
   sem('--gs-console-fg', 'color', 'console text'),

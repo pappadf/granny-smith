@@ -217,7 +217,7 @@ export const STORIES: readonly StoryDef[] = [
   },
   {
     name: 'Logs',
-    variants: ['entries', 'empty', 'levels'],
+    variants: ['entries', 'empty', 'levels', 'timeline', 'sequence', 'pivot'],
     width: 800,
     height: 360,
     load: () => import('./stories/Logs.story.svelte'),
